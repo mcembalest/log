@@ -19,7 +19,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { COMPACT_AT, CONTEXT_LIMIT, compaction, recordUsageDaily, readSnapshots, stream, usageReport } from "./usage/cost.ts";
-import { compactionHook, compactionText, threadTodos } from "./harness/compaction.ts";
+import { compactionHook, compactionText, handoffTool, threadTodos } from "./harness/compaction.ts";
 import { viewHook } from "./harness/view.ts";
 import { mailer } from "./harness/mail.ts";
 import { incidentTool } from "./memory/incident.ts";
@@ -51,7 +51,7 @@ import { costHistory } from "./usage/costhistory.ts";
 import { claudeCodeCalls } from "./usage/claudecode.ts";
 import { costGates, ORGAN_THREADS, WORKERS_THREAD } from "./usage/cost-items.ts";
 import { MAIN, ORGANS } from "./server/organs.ts";
-import { closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, PENDING_MS, sharedList, sweepGates, todoLine, Todos, todoTool, todoView, withError, withPending, withPriority } from "./todos/todos.ts";
+import { closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, PENDING_MS, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoTool, todoView, withError, withPending, withPriority } from "./todos/todos.ts";
 import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
 import { createPluginRegistry } from "./server/plugins.ts";
@@ -249,8 +249,8 @@ for (const e of [replaySafe, bashCap]) registry.install(e);
 registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }) }));
 registry.install(
 	defineExtension({
-		name: "rexcel",
-		tools: [todoTool, historyTool({ harness: () => harness }), standingTool({ harness: () => harness, home }), keysTool({ db: keysDb }), memoryTool({ db: memDb }), incidentTool({ harness: () => harness }), listenerTool, sqlTool({ defaultDb: dbPath, recordPlan: createSqlPlanStore(dbPath) })],
+		name: "rexcel", namespaces: [todoNamespace],
+		tools: [todoTool, handoffTool(), historyTool({ harness: () => harness }), standingTool({ harness: () => harness, home }), keysTool({ db: keysDb }), memoryTool({ db: memDb }), incidentTool({ harness: () => harness }), listenerTool, sqlTool({ defaultDb: dbPath, recordPlan: createSqlPlanStore(dbPath) })],
 		// Every compaction, in every thread, is lossless and makes no model call: pi's verbatim tail plus a fixed text of
 		// the thread's open todos and the user's own messages from the replaced range (compaction.ts); scripts search the
 		// rest, verbatim in log.sqlite, with tools.history (history.ts).
@@ -833,18 +833,17 @@ export const dist = process.env.REXCEL_DIST ?? join(dir, "web", "dist");
 export const media = join(home, "media");
 mkdirSync(media, { recursive: true });
 
-// A rebuilt UI reloads every open view. A view that slept through the broadcast (a phone in a pocket) learns on
-// reconnect: every reset carries the build (index.html's script name), and a view running another one reloads.
-let build = buildId(dist);
-let reloadTimer;
+// Rebuilt UI: notify open views once per real hash change (never mid-build or on pdfjs copies).
+let build = buildId(dist), reloadTimer;
 watch(dist, { recursive: true }, () => {
 	clearTimeout(reloadTimer);
 	reloadTimer = setTimeout(() => {
+		const next = buildId(dist);
+		if (!next || !existsSync(join(dist, "assets", next))) return;
 		files = new Map();
-		build = buildId(dist);
-		broadcast({ type: "reload" });
 		warm();
-	}, 500);
+		if (next !== build) broadcast({ type: "reload", build: (build = next) });
+	}, 1200);
 });
 
 // Responses go out brotli- or gzip-compressed when the client takes it (the bundle is ~470 KB as is, ~120 KB as
@@ -1136,13 +1135,8 @@ const serve = async (req, res) => {
 	try {
 		let entry = files.get(file);
 		if (!entry) files.set(file, (entry = { data: await readBuilt(file) }));
-		// Vite names what's under /assets by its content hash, so it never changes. index.html is checked every time,
-		// or a phone would keep an old build; the icons and manifest can be a day stale.
-		const cache = url.pathname.startsWith("/assets/")
-			? "public, max-age=31536000, immutable"
-			: extname(file) === ".html"
-				? "no-cache"
-				: "public, max-age=86400";
+		// /assets are content-hashed; index.html uses no-store so iOS Safari never serves a stale build.
+		const cache = url.pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : extname(file) === ".html" ? "no-store, no-cache, must-revalidate" : "public, max-age=86400";
 		send(req, res, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": cache }, entry.data, entry);
 	} catch {
 		res.writeHead(404).end();

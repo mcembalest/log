@@ -9,9 +9,9 @@
     "land-check": "node --experimental-strip-types --no-warnings scripts/typecheck.ts"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.9.1",
-    "@earendil-works/pi-ai": "1.9.1",
-    "@earendil-works/pi-durable": "1.9.1",
+    "@earendil-works/chord": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-durable": "1.10.0",
     "@mozilla/readability": "0.6.0",
     "effect": "4.2.0",
     "turndown": "7.2.5",

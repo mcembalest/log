@@ -527,9 +527,11 @@ export function Sys1FanoutBox({
           <text x={x + 20} y={y + 15.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
             sys1
           </text>
-          <text x={x + 54} y={y + 15} fill="currentColor" fillOpacity={0.55} fontSize={8.5} className="font-mono">
-            {cut(`${fan.model} · ×${fan.count}`, Math.max(8, Math.floor((w - 190) / 5.2)))}
-          </text>
+          {w - 58 - sig.length * 5.4 - 16 >= 26 && (
+            <text x={x + 54} y={y + 15} fill="currentColor" fillOpacity={0.55} fontSize={8.5} className="font-mono">
+              {cut(`${fan.model} · ×${fan.count}`, Math.max(4, Math.floor((w - 58 - sig.length * 5.4 - 16) / 5.2)))}
+            </text>
+          )}
           <text x={x + w - 9} y={y + 15} textAnchor="end" fill="currentColor" fillOpacity={0.6} fontSize={8.8} className="font-mono">
             {sig}
           </text>
@@ -539,24 +541,47 @@ export function Sys1FanoutBox({
         </g>,
       )}
 
-      {/* Top fan-out wires (⊗ ×N) from header center to top-row question heads */}
+      {/* Top fan-out wires (⊗ ×N) and bottom fan-in wires; when rows wrap on narrow screens, connect stacked rows cleanly */}
       <g fill="none" strokeLinecap="round">
-        {placedHeads
-          .filter((p) => p.r === 0)
-          .map((p) => {
-            const tx = p.x + p.w / 2
-            const d = `M${cx} ${busTopY} C${cx} ${busTopY + FAN_H * 0.65} ${tx} ${p.y - FAN_H * 0.55} ${tx} ${p.y}`
-            return <path key={`in-${p.head.id}`} d={d} className="stroke-emerald-600/50 dark:stroke-emerald-400/50" strokeWidth={Math.min(2.8, 1.1 + Math.log10(fan.count + 1) * 0.8)} />
-          })}
-        {/* Bottom fan-in aggregation wires from bottom-row heads to output port */}
-        {placedHeads
-          .filter((p) => p.r === rows - 1)
-          .map((p) => {
-            const bx = p.x + p.w / 2
-            const by = p.y + p.h
-            const d = `M${bx} ${by} C${bx} ${by + FAN_H * 0.65} ${cx} ${busBotY - FAN_H * 0.55} ${cx} ${busBotY}`
-            return <path key={`out-${p.head.id}`} d={d} className="stroke-emerald-600/55 dark:stroke-emerald-400/55" strokeWidth={Math.min(2.8, 1.1 + Math.log10(fan.count + 1) * 0.8)} />
-          })}
+        {(() => {
+          const sw = Math.min(2.8, 1.1 + Math.log10(fan.count + 1) * 0.8)
+          const els: React.ReactNode[] = []
+          for (const p of placedHeads) {
+            if (p.r === 0) {
+              const tx = p.x + p.w / 2
+              els.push(
+                <path
+                  key={`in-${p.head.id}`}
+                  d={`M${cx} ${busTopY} C${cx} ${busTopY + FAN_H * 0.65} ${tx} ${p.y - FAN_H * 0.55} ${tx} ${p.y}`}
+                  className="stroke-emerald-600/50 dark:stroke-emerald-400/50"
+                  strokeWidth={sw}
+                />,
+              )
+            }
+            if (p.r === rows - 1) {
+              const bx = p.x + p.w / 2
+              const by = p.y + p.h
+              els.push(
+                <path
+                  key={`out-${p.head.id}`}
+                  d={`M${bx} ${by} C${bx} ${by + FAN_H * 0.65} ${cx} ${busBotY - FAN_H * 0.55} ${cx} ${busBotY}`}
+                  className="stroke-emerald-600/55 dark:stroke-emerald-400/55"
+                  strokeWidth={sw}
+                />,
+              )
+            }
+          }
+          if (rows > 1) {
+            for (let r = 0; r < rows - 1; r++) {
+              const yA = gridTop + r * (HEAD_H + ROW_GAP) + HEAD_H
+              const yB = gridTop + (r + 1) * (HEAD_H + ROW_GAP)
+              els.push(
+                <line key={`row-${r}`} x1={cx} y1={yA} x2={cx} y2={yB} className="stroke-emerald-600/45 dark:stroke-emerald-400/45" strokeWidth={sw} />,
+              )
+            }
+          }
+          return els
+        })()}
       </g>
 
       {/* Fan-out pill badge (⊗ ×N) */}

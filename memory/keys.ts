@@ -14,7 +14,7 @@ import { defineTool } from "@earendil-works/pi-durable";
 
 export const KINDS = ["promise", "wait", "constraint"];
 export const MAX_VALUE = 800;
-export const SECTION_CAP = 4_000; // tokens of keys shown; older ones past it are counted, not shown
+export const SECTION_CAP = 1_800; // tokens of keys shown; older ones past it are counted, not shown (was 4,000; threads pile up unretired keys)
 const tokens = (s) => Math.ceil(s.length / 4);
 
 export const openKeys = (dbPath) => {
@@ -93,7 +93,7 @@ export const keysSection = (db, cid, { live = false } = {}) => {
 	const keys = live
 		? keysAt(db, cid)
 		: (() => {
-				const c = db.prepare(`SELECT max(id) AS id FROM entries WHERE conversation_id = ? AND head IS NOT NULL AND json_extract(record,'$.kind') = 'pi.compaction'`).get(cid)?.id;
+				const c = db.prepare(`SELECT max(id) AS id FROM entries WHERE conversation_id = ? AND head IS NOT NULL AND json_extract(record,'$.kind') IN ('pi.compaction', 'pi.reset')`).get(cid)?.id;
 				return c ? keysAt(db, cid, c - 1) : [];
 			})();
 	const lines = [];

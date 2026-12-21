@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useFold } from "@/lib/fold"
 import { useView } from "@/lib/view"
 import { Skeleton } from "@/components/ui/skeleton"
-import { SqlCompoundBox, sqlCompoundHeight, sqlPreferredWidth, type SqlPlan } from "@/components/SqlWiring"
+import { SqlCompoundBox, SqlScrollBody, sqlCompoundHeight, sqlNeedsScroll, sqlPreferredWidth, type SqlPlan } from "@/components/SqlWiring"
 import {
   collapseSys1Calls,
   Sys1FanoutBox,
@@ -544,6 +544,7 @@ function MorphismBox({ call, x, y, w, h, axisSpan }: Placed & { axisSpan: number
         barFrac={barFrac}
         bad={bad}
         running={running}
+        scrollOverlay={sqlNeedsScroll(call.sqlPlan, w)}
         onHeaderPopover={(node) => (
           <CallPopover call={call} ms={ms} eff={eff}>
             {node}
@@ -664,8 +665,10 @@ function StringDiagram({ calls, summary, width, axisSpan }: { calls: CodemodeCal
   const l = useMemo(() => (width ? layoutDiagram(gs, width, summary?.live, summary?.inBytes) : undefined), [gs, width, summary?.live, summary?.inBytes])
   if (!l) return null
   const retLabel = summary?.live ? "running…" : summary?.inBytes ? `return · ${fmtBytes(summary.inBytes)}` : "return"
+  const scrollSql = l.boxes.filter((b) => b.call.sqlPlan && b.h > BOX_H + 10 && sqlNeedsScroll(b.call.sqlPlan, b.w))
   return (
     <div className="flex w-full justify-center">
+      <div className="relative" style={{ width: l.wd, height: l.height }}>
       <svg width={l.wd} height={l.height} viewBox={`0 0 ${l.wd} ${l.height}`} className="block overflow-visible" role="img" aria-label={`Wiring diagram of ${calls.length} calls`}>
         <g fill="none" strokeLinecap="round">
           {l.wires.map((w, i) => (
@@ -703,6 +706,10 @@ function StringDiagram({ calls, summary, width, axisSpan }: { calls: CodemodeCal
           <MorphismBox key={b.call.id} {...b} axisSpan={axisSpan} />
         ))}
       </svg>
+      {scrollSql.map((b) => (
+        <SqlScrollBody key={`scroll-${b.call.id}`} plan={b.call.sqlPlan!} boxX={b.x} boxY={b.y} boxW={b.w} />
+      ))}
+      </div>
     </div>
   )
 }

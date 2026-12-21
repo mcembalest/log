@@ -1,8 +1,13 @@
 // Nested relational-algebra wiring diagram for SQL inside Codemode's monoidal string diagram.
 // Renders DuckDB EXPLAIN ANALYZE operator DAGs (or SQL AST fallbacks) flowing top-to-bottom:
-// table/parquet scans (R) -> filter (σ) -> binary join (⋈, two converging wires) -> group/agg (γ) -> sort/limit (τ) -> project (π),
-// with row-weighted Bézier wires, inline cardinality pills, per-operator latency bars, and click-to-inspect popovers.
-import { useId, useMemo } from "react"
+// table/parquet scans (R) -> filter (σ) -> binary join (⋈) -> group/agg (γ) -> sort/limit (τ) -> project (π).
+//
+// Layout invariants (UI = f(props)):
+// 1. Every child sits exactly one layer above its parent (Δlayer = 1), so edges never cross intermediate boxes or pills.
+// 2. Exact bottom-up required width reqW guarantees every node has width >= MIN_LEAF_W (never crushed or overlapping).
+// 3. When intrinsicW exceeds the available box width (e.g. a 9-leaf CTE query on a 390px phone), the outer frame stays
+//    strictly inside the card while the inner DAG renders at full intrinsicW inside a native horizontal scroll strip.
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 
@@ -30,13 +35,15 @@ export type SqlPlan = {
   root: SqlPlanNode
 }
 
+export const SQL_HEADER_H = 34
+export const SQL_FOOTER_H = 12
 const OP_H = 30
 const LAYER_GAP = 18
 const SIBLING_GAP = 8
-const HEADER_H = 34
-const FOOTER_H = 12
-const PAD_X = 12
-const MIN_NODE_W = 72
+const PAD_X = 10
+const PAD_TOP = 6
+const PAD_BOT = 8
+const MIN_LEAF_W = 92
 const MAX_NODE_W = 290
 
 const fmtRows = (n?: number) => {
@@ -144,94 +151,89 @@ type SqlEdge = {
   centered?: boolean
 }
 
-// Compute bottom-up height (leaves = scans at top layer 0, root = output at bottom layer maxDepth).
 function measurePlan(root: SqlPlanNode) {
   let count = 0
   let maxDepth = 0
-  let maxLeaves = 0
   let maxMs = 0.01
+  const reqW = new Map<SqlPlanNode, number>()
 
-  const depthOf = (n: SqlPlanNode): number => {
+  const walk = (n: SqlPlanNode, depthFromRoot: number): number => {
     count++
+    if (depthFromRoot > maxDepth) maxDepth = depthFromRoot
     if (n.ms && n.ms > maxMs) maxMs = n.ms
     if (!n.children.length) {
-      maxLeaves++
-      return 0
+      reqW.set(n, MIN_LEAF_W)
+      return MIN_LEAF_W
     }
-    const d = 1 + Math.max(...n.children.map(depthOf))
-    if (d > maxDepth) maxDepth = d
-    return d
+    const kidReqs = n.children.map((c) => walk(c, depthFromRoot + 1))
+    const sum = kidReqs.reduce((a, b) => a + b, 0) + SIBLING_GAP * (n.children.length - 1)
+    const need = Math.max(MIN_LEAF_W, sum)
+    reqW.set(n, need)
+    return need
   }
-  depthOf(root)
-  return { count, maxDepth, maxLeaves: Math.max(1, maxLeaves), maxMs }
+  const minInnerW = walk(root, 0)
+  return { count, maxDepth, minInnerW, maxMs, reqW }
+}
+
+export function sqlBodyHeight(plan: SqlPlan): number {
+  const { maxDepth } = measurePlan(plan.root)
+  const layers = maxDepth + 1
+  return PAD_TOP + layers * OP_H + Math.max(0, layers - 1) * LAYER_GAP + PAD_BOT
 }
 
 export function sqlCompoundHeight(plan: SqlPlan): number {
-  const { maxDepth } = measurePlan(plan.root)
-  const layers = maxDepth + 1
-  return HEADER_H + layers * OP_H + Math.max(0, layers - 1) * LAYER_GAP + FOOTER_H + 14
+  return SQL_HEADER_H + sqlBodyHeight(plan) + SQL_FOOTER_H
+}
+
+// Minimum non-overlapping width for the whole SQL compound box.
+export function sqlIntrinsicWidth(plan: SqlPlan): number {
+  const { minInnerW } = measurePlan(plan.root)
+  return minInnerW + PAD_X * 2
 }
 
 export function sqlPreferredWidth(plan: SqlPlan, maxWidth: number): number {
-  const { maxLeaves } = measurePlan(plan.root)
-  const want = maxLeaves > 1 ? Math.max(380, maxLeaves * 195 + PAD_X * 2) : 380
+  const intrinsic = sqlIntrinsicWidth(plan)
+  const want = Math.max(320, Math.min(intrinsic, 960))
   return Math.min(maxWidth, want)
 }
 
-function layoutPlan(plan: SqlPlan, boxX: number, boxY: number, boxW: number) {
-  const { maxDepth, maxMs } = measurePlan(plan.root)
-  const innerW = Math.max(160, boxW - PAD_X * 2)
-  const startX = boxX + PAD_X
-  const startY = boxY + HEADER_H + 6
+export function sqlNeedsScroll(plan: SqlPlan, boxW: number): boolean {
+  return sqlIntrinsicWidth(plan) > boxW + 1
+}
 
-  // Assign each node its bottom-up height so leaves sit near the top and root sits at the bottom.
-  const heightMap = new Map<SqlPlanNode, number>()
-  const leafSpan = new Map<SqlPlanNode, number>()
-  const compute = (n: SqlPlanNode): { h: number; leaves: number } => {
-    if (!n.children.length) {
-      heightMap.set(n, 0)
-      leafSpan.set(n, 1)
-      return { h: 0, leaves: 1 }
-    }
-    let maxH = 0
-    let sumL = 0
-    for (const c of n.children) {
-      const r = compute(c)
-      if (r.h > maxH) maxH = r.h
-      sumL += r.leaves
-    }
-    const h = maxH + 1
-    heightMap.set(n, h)
-    leafSpan.set(n, Math.max(1, sumL))
-    return { h, leaves: Math.max(1, sumL) }
-  }
-  compute(plan.root)
+// Pure planar tree layout: every child sits at layer = parentLayer - 1 (Δlayer = 1) inside a disjoint
+// horizontal sub-interval whose width is >= reqW(child). Guarantees zero box overlaps and zero wire-box crossings.
+function layoutPlan(plan: SqlPlan, originX: number, originY: number, containerW: number) {
+  const { maxDepth, maxMs, minInnerW, reqW } = measurePlan(plan.root)
+  const innerW = Math.max(minInnerW, containerW - PAD_X * 2)
+  const startX = originX + PAD_X
+  const startY = originY + PAD_TOP
 
-  // Place nodes recursively within horizontal slot [slotLeft, slotRight] so subtrees never collide.
   const placed: PlacedOp[] = []
   const byNode = new Map<SqlPlanNode, PlacedOp>()
 
-  const place = (n: SqlPlanNode, slotL: number, slotR: number, topLayer: number) => {
+  const place = (n: SqlPlanNode, slotL: number, slotR: number, layer: number) => {
     const slotW = slotR - slotL
-    const h = heightMap.get(n) ?? 0
-    // Place root at maxDepth; children directly above their parent (leaves float nicely to their natural top layer)
-    const layer = n === plan.root ? maxDepth : Math.min(topLayer, h)
     const y = startY + layer * (OP_H + LAYER_GAP)
-    const desiredW = n.children.length > 1 ? Math.min(MAX_NODE_W, Math.max(MIN_NODE_W, slotW * 0.72)) : Math.min(MAX_NODE_W, Math.max(MIN_NODE_W, slotW - 4))
-    const w = Math.min(slotW - 2, desiredW)
+    const desiredW =
+      n.children.length > 1
+        ? Math.min(MAX_NODE_W, Math.max(MIN_LEAF_W, slotW * 0.62))
+        : Math.min(MAX_NODE_W, Math.max(MIN_LEAF_W, slotW))
+    const w = Math.min(slotW, desiredW)
     const cx = (slotL + slotR) / 2
     const p: PlacedOp = { node: n, x: cx - w / 2, y, w, h: OP_H, layer }
     placed.push(p)
     byNode.set(n, p)
 
     if (n.children.length) {
-      const totalLeaves = n.children.reduce((s, c) => s + (leafSpan.get(c) ?? 1), 0)
       const totalGap = SIBLING_GAP * (n.children.length - 1)
-      const avail = Math.max(60, slotW - totalGap)
+      const avail = Math.max(0, slotW - totalGap)
+      const sumReq = n.children.reduce((s, c) => s + (reqW.get(c) ?? MIN_LEAF_W), 0)
+      const extra = Math.max(0, avail - sumReq)
       let curL = slotL
       n.children.forEach((c) => {
-        const frac = (leafSpan.get(c) ?? 1) / totalLeaves
-        const cw = avail * frac
+        const cr = reqW.get(c) ?? MIN_LEAF_W
+        const cw = sumReq > 0 ? cr + extra * (cr / sumReq) : avail / n.children.length
         place(c, curL, curL + cw, Math.max(0, layer - 1))
         curL += cw + SIBLING_GAP
       })
@@ -239,7 +241,6 @@ function layoutPlan(plan: SqlPlan, boxX: number, boxY: number, boxW: number) {
   }
   place(plan.root, startX, startX + innerW, maxDepth)
 
-  // Build curved Bézier wires from each child (bottom) -> parent (top port, spread for binary joins).
   const edges: SqlEdge[] = []
   for (const p of placed) {
     const kids = p.node.children
@@ -251,22 +252,22 @@ function layoutPlan(plan: SqlPlan, boxX: number, boxY: number, boxW: number) {
       const portFrac = kids.length === 1 ? 0.5 : (idx + 0.65) / (kids.length + 0.3)
       const x2 = p.x + p.w * portFrac
       const y2 = p.y
-      const dy = Math.max(8, (y2 - y1) * 0.52)
+      const dy = Math.max(6, (y2 - y1) * 0.55)
       const d = `M${x1.toFixed(1)} ${y1.toFixed(1)}C${x1.toFixed(1)} ${(y1 + dy).toFixed(1)} ${x2.toFixed(1)} ${(y2 - dy).toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`
       const rowLabel = fmtRows(kid.rows)
       edges.push({
         d,
         strokeW: rowWireW(kid.rows),
         label: rowLabel || undefined,
-        lx: x1 === x2 ? x1 + 6 : (x1 + x2) / 2,
+        lx: Math.abs(x1 - x2) < 1 ? x1 + 6 : (x1 + x2) / 2,
         ly: (y1 + y2) / 2,
-        centered: x1 !== x2,
+        centered: Math.abs(x1 - x2) >= 1,
       })
     })
   }
 
   const rootPlaced = byNode.get(plan.root)
-  return { placed, edges, maxMs, rootPlaced }
+  return { placed, edges, maxMs, rootPlaced, fullW: innerW + PAD_X * 2 }
 }
 
 function OpPopover({ node, plan, children }: { node: SqlPlanNode; plan: SqlPlan; children: React.ReactNode }) {
@@ -298,103 +299,33 @@ function OpPopover({ node, plan, children }: { node: SqlPlanNode; plan: SqlPlan;
   )
 }
 
-export function SqlCompoundBox({
+function SqlPlanNodes({
   plan,
-  x,
-  y,
-  w,
-  h,
-  title,
-  meta,
-  barFrac,
-  bad,
-  running,
-  onHeaderPopover,
+  originX,
+  originY,
+  containerW,
+  bodyH,
 }: {
   plan: SqlPlan
-  x: number
-  y: number
-  w: number
-  h: number
-  title: string
-  meta: string
-  barFrac: number
-  bad?: boolean
-  running?: boolean
-  onHeaderPopover: (node: React.ReactNode) => React.ReactNode
+  originX: number
+  originY: number
+  containerW: number
+  bodyH: number
 }) {
   const clipPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "")
-  const layout = useMemo(() => layoutPlan(plan, x, y, w), [plan, x, y, w])
-  const innerW = Math.max(12, w - 16)
-  const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
-  const rootRows = layout.rootPlaced?.node.rows
-  const outExt = plan.outPath?.split(".").pop()?.toLowerCase()
-  const sig = plan.outPath
-    ? `SQL → ${outExt || "file"}${rootRows !== undefined ? `[${fmtRows(rootRows)}]` : ""}`
-    : rootRows !== undefined
-      ? `SQL → Rows[${fmtRows(rootRows)}]`
-      : "SQL → Rows"
-  const scannedMeta = plan.bytesScanned ? `${fmtBytes(plan.bytesScanned)} scanned` : ""
-  const fullMeta = [meta, scannedMeta].filter(Boolean).join(" · ")
+  const layout = useMemo(() => layoutPlan(plan, originX, originY, containerW), [plan, originX, originY, containerW])
+  const outX = layout.rootPlaced ? layout.rootPlaced.x + layout.rootPlaced.w / 2 : originX + layout.fullW / 2
+  const outY1 = layout.rootPlaced ? layout.rootPlaced.y + layout.rootPlaced.h : originY + bodyH
 
   return (
-    <g className={cn(bad && "text-red-500", running && "animate-pulse")}>
-      {/* Compound outer morphism frame */}
-      <rect
-        x={x + 0.75}
-        y={y + 0.75}
-        width={w - 1.5}
-        height={h - 1.5}
-        rx={9}
-        className={cn(bad ? "fill-red-500/[0.06]" : "fill-cyan-500/[0.03] dark:fill-cyan-400/[0.045]")}
-        stroke="currentColor"
-        strokeOpacity={bad ? 0.8 : 0.42}
-        strokeWidth={1.25}
-        strokeDasharray={running ? "4 3" : undefined}
-      />
-      {/* Left cyan accent rail */}
-      <rect
-        x={x + 1.5}
-        y={y + 7}
-        width={2.5}
-        height={HEADER_H - 12}
-        rx={1.25}
-        className={bad ? "fill-red-500" : "fill-cyan-500/80 dark:fill-cyan-400/80"}
-      />
-      {/* Header divider */}
-      <line x1={x + 8} y1={y + HEADER_H} x2={x + w - 8} y2={y + HEADER_H} stroke="currentColor" strokeOpacity={0.12} strokeWidth={1} />
-
-      {/* Clickable header opening the full call Popover */}
-      {onHeaderPopover(
-        <g role="button" tabIndex={0} className="cursor-pointer outline-none">
-          <rect x={x + 4} y={y + 2} width={w - 8} height={HEADER_H - 3} rx={6} fill="transparent" />
-          <polygon
-            points={`${x + 12},${y + 9} ${x + 15.5},${y + 12.5} ${x + 12},${y + 16} ${x + 8.5},${y + 12.5}`}
-            className="fill-none stroke-cyan-600 dark:stroke-cyan-400"
-            strokeWidth={1.3}
-          />
-          <text x={x + 20} y={y + 15.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
-            {title}
-          </text>
-          <text x={x + 20 + title.length * 6.8 + 6} y={y + 15} fill="currentColor" fillOpacity={0.48} fontSize={8.5} className="font-mono">
-            {plan.engine}{plan.source === "profile" ? " · live plan" : ""}
-          </text>
-          <text x={x + w - 9} y={y + 15} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={9} className="font-mono">
-            {sig}
-          </text>
-          <text x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.8} className="font-mono tabular-nums">
-            {cut(fullMeta, Math.max(10, Math.floor((w - 20) / 5.4)))}
-          </text>
-        </g>,
-      )}
-
-      {/* Internal relational-algebra wires (row-weighted Bézier curves) */}
+    <g>
+      {/* Internal relational-algebra wires (Δlayer = 1, planar) */}
       <g fill="none" strokeLinecap="round">
         {layout.edges.map((e, i) => (
           <path key={i} d={e.d} className="stroke-cyan-700/45 dark:stroke-cyan-300/45" strokeWidth={e.strokeW} />
         ))}
       </g>
-      {/* Inline row cardinality labels on wires (with surface pill on curved branches so wires never cut through digits) */}
+      {/* Inline row cardinality pills (guaranteed inside the box-free LAYER_GAP band) */}
       <g>
         {layout.edges.map((e, i) => {
           if (!e.label) return null
@@ -411,33 +342,32 @@ export function SqlCompoundBox({
                   className="fill-background/95 stroke-cyan-700/20 dark:stroke-cyan-300/20"
                   strokeWidth={0.75}
                 />
-                <text x={e.lx} y={e.ly + 2.8} textAnchor="middle" fill="currentColor" fillOpacity={0.75} fontSize={7.8} className="font-mono tabular-nums">
+                <text x={e.lx} y={e.ly + 2.8} textAnchor="middle" fill="currentColor" fillOpacity={0.78} fontSize={7.8} className="font-mono tabular-nums">
                   {e.label}
                 </text>
               </g>
             )
           }
           return (
-            <text key={i} x={e.lx} y={e.ly + 2.8} textAnchor="start" fill="currentColor" fillOpacity={0.62} fontSize={7.8} className="font-mono tabular-nums">
+            <text key={i} x={e.lx} y={e.ly + 2.8} textAnchor="start" fill="currentColor" fillOpacity={0.65} fontSize={7.8} className="font-mono tabular-nums">
               {e.label}
             </text>
           )
         })}
       </g>
 
-      {/* Output stub from root operator to compound box bottom port */}
+      {/* Output stub from root operator to bottom of body */}
       {layout.rootPlaced && (
         <line
-          x1={layout.rootPlaced.x + layout.rootPlaced.w / 2}
-          y1={layout.rootPlaced.y + layout.rootPlaced.h}
-          x2={x + w / 2}
-          y2={y + h - 8}
+          x1={outX}
+          y1={outY1}
+          x2={outX}
+          y2={originY + bodyH}
           className="stroke-cyan-700/45 dark:stroke-cyan-300/45"
           strokeWidth={rowWireW(layout.rootPlaced.node.rows)}
         />
       )}
 
-      {/* Relational-algebra operator nodes (each clipped cleanly to its box bounds so narrow screens never overflow) */}
       <defs>
         {layout.placed.map((p) => (
           <clipPath key={p.node.id} id={`${clipPrefix}-${p.node.id}`}>
@@ -449,7 +379,7 @@ export function SqlCompoundBox({
         const st = OP_STYLES[p.node.op] ?? OP_STYLES.op
         const opFrac = p.node.ms !== undefined && layout.maxMs > 0 ? Math.min(1, p.node.ms / layout.maxMs) : 0
         const opBarW = opFrac > 0 ? Math.max(2.5, opFrac * Math.max(8, p.w - 10)) : 0
-        const maxChars = Math.max(3, Math.floor((p.w - 28) / 5.4))
+        const maxChars = Math.max(4, Math.floor((p.w - 28) / 5.3))
         const subBits = [
           p.node.rows !== undefined ? `${fmtRows(p.node.rows)}r` : "",
           p.node.ms !== undefined ? fmtMs(p.node.ms) : "",
@@ -460,24 +390,18 @@ export function SqlCompoundBox({
               <title>{`${p.node.sym} ${p.node.op}: ${p.node.label}${subBits.length ? " (" + subBits.join(" · ") + ")" : ""}`}</title>
               <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={5.5} className={cn("transition-colors", st.fill, st.stroke)} strokeWidth={1.1} />
               <g clipPath={`url(#${clipPrefix}-${p.node.id})`}>
-                {/* Algebraic symbol badge */}
                 <rect x={p.x + 3.5} y={p.y + 4.5} width={16} height={16} rx={3.5} className={st.badgeFill} />
                 <text x={p.x + 11.5} y={p.y + 15.8} textAnchor="middle" fontSize={10.5} fontWeight={700} className={cn("font-mono", st.badgeText)}>
                   {p.node.sym}
                 </text>
-                {/* Operator label */}
-                {p.w >= 46 && (
-                  <text x={p.x + 23.5} y={p.y + 13} fill="currentColor" fillOpacity={0.86} fontSize={8.8} fontWeight={500} className="font-mono">
-                    {cut(p.node.label, maxChars)}
-                  </text>
-                )}
-                {/* Row count + timing micro-line */}
-                {p.w >= 54 && subBits.length > 0 && (
-                  <text x={p.x + 23.5} y={p.y + 23.2} fill="currentColor" fillOpacity={0.5} fontSize={7.8} className="font-mono tabular-nums">
+                <text x={p.x + 23.5} y={p.y + 13} fill="currentColor" fillOpacity={0.88} fontSize={8.8} fontWeight={500} className="font-mono">
+                  {cut(p.node.label, maxChars)}
+                </text>
+                {subBits.length > 0 && (
+                  <text x={p.x + 23.5} y={p.y + 23.2} fill="currentColor" fillOpacity={0.52} fontSize={7.8} className="font-mono tabular-nums">
                     {cut(subBits.join(" · "), maxChars)}
                   </text>
                 )}
-                {/* Per-operator latency micro-bar */}
                 {opBarW > 0 && (
                   <rect x={p.x + 5} y={p.y + p.h - 3.5} width={opBarW} height={1.8} rx={0.9} className="fill-cyan-600/70 dark:fill-cyan-400/70" />
                 )}
@@ -486,6 +410,173 @@ export function SqlCompoundBox({
           </OpPopover>
         )
       })}
+    </g>
+  )
+}
+
+// Standalone native-scrollable body rendered as an HTML overlay inside wide SQL boxes so iOS Safari gets
+// smooth touch pan with zero foreignObject quirks and every node keeps >= MIN_LEAF_W width.
+export function SqlScrollBody({ plan, boxX, boxY, boxW }: { plan: SqlPlan; boxX: number; boxY: number; boxW: number }) {
+  const fullW = sqlIntrinsicWidth(plan)
+  const bodyH = sqlBodyHeight(plan)
+  const viewW = Math.max(40, boxW - 4)
+  const scroller = useRef<HTMLDivElement>(null)
+  const [fade, setFade] = useState<{ left: boolean; right: boolean }>({ left: false, right: true })
+
+  // Compute the initial horizontal focus: center on the top-most operators so a narrow viewport
+  // immediately opens onto dense operators (never empty void above lower CTE branches).
+  const initialX = useMemo(() => {
+    const l = layoutPlan(plan, 0, 0, fullW)
+    const topNodes = l.placed.filter((p) => p.layer <= 1)
+    if (!topNodes.length) return (fullW - viewW) / 2
+    const minX = Math.min(...topNodes.map((p) => p.x))
+    const maxX = Math.max(...topNodes.map((p) => p.x + p.w))
+    const mid = (minX + maxX) / 2
+    return Math.max(0, Math.min(fullW - viewW, Math.round(mid - viewW / 2)))
+  }, [plan, fullW, viewW])
+
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    el.scrollLeft = initialX
+    const update = () => setFade({ left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 })
+    update()
+    el.addEventListener("scroll", update, { passive: true })
+    return () => el.removeEventListener("scroll", update)
+  }, [initialX])
+
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: boxX + 2,
+        top: boxY + SQL_HEADER_H + 1,
+        width: viewW,
+        height: bodyH + 2,
+      }}
+      className="overflow-hidden"
+    >
+      <div
+        ref={scroller}
+        className="h-full w-full overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:thin]"
+        data-sql-scroll
+      >
+        <svg width={fullW} height={bodyH} viewBox={`0 0 ${fullW} ${bodyH}`} className="block text-foreground" role="img" aria-label="Scrollable SQL operator DAG">
+          <SqlPlanNodes plan={plan} originX={0} originY={0} containerW={fullW} bodyH={bodyH} />
+        </svg>
+      </div>
+      {fade.left && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 left-0 w-5 bg-gradient-to-r from-background/85 to-transparent"
+        />
+      )}
+      {fade.right && (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 right-0 w-5 bg-gradient-to-l from-background/85 to-transparent"
+        />
+      )}
+    </div>
+  )
+}
+
+export function SqlCompoundBox({
+  plan,
+  x,
+  y,
+  w,
+  h,
+  title,
+  meta,
+  barFrac,
+  bad,
+  running,
+  scrollOverlay,
+  onHeaderPopover,
+}: {
+  plan: SqlPlan
+  x: number
+  y: number
+  w: number
+  h: number
+  title: string
+  meta: string
+  barFrac: number
+  bad?: boolean
+  running?: boolean
+  scrollOverlay?: boolean
+  onHeaderPopover: (node: React.ReactNode) => React.ReactNode
+}) {
+  const innerW = Math.max(12, w - 16)
+  const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
+  const bodyH = sqlBodyHeight(plan)
+  const rootRows = plan.root.rows
+  const outExt = plan.outPath?.split(".").pop()?.toLowerCase()
+  const sig = plan.outPath
+    ? `SQL → ${outExt || "file"}${rootRows !== undefined ? `[${fmtRows(rootRows)}]` : ""}`
+    : rootRows !== undefined
+      ? `SQL → Rows[${fmtRows(rootRows)}]`
+      : "SQL → Rows"
+  const scannedMeta = plan.bytesScanned ? `${fmtBytes(plan.bytesScanned)} scanned` : ""
+  const scrollHint = scrollOverlay ? "↔ swipe" : ""
+  const fullMeta = [meta, scannedMeta, scrollHint].filter(Boolean).join(" · ")
+  const engineLabel = `${plan.engine}${plan.source === "profile" ? " · live plan" : ""}`
+  const engineX = x + 20 + title.length * 6.8 + 6
+  const sigW = sig.length * 5.6 + 14
+  const engineBudget = Math.floor((x + w - sigW - engineX) / 5.2)
+
+  return (
+    <g className={cn(bad && "text-red-500", running && "animate-pulse")}>
+      <rect
+        x={x + 0.75}
+        y={y + 0.75}
+        width={w - 1.5}
+        height={h - 1.5}
+        rx={9}
+        className={cn(bad ? "fill-red-500/[0.06]" : "fill-cyan-500/[0.03] dark:fill-cyan-400/[0.045]")}
+        stroke="currentColor"
+        strokeOpacity={bad ? 0.8 : 0.42}
+        strokeWidth={1.25}
+        strokeDasharray={running ? "4 3" : undefined}
+      />
+      <rect
+        x={x + 1.5}
+        y={y + 7}
+        width={2.5}
+        height={SQL_HEADER_H - 12}
+        rx={1.25}
+        className={bad ? "fill-red-500" : "fill-cyan-500/80 dark:fill-cyan-400/80"}
+      />
+      <line x1={x + 8} y1={y + SQL_HEADER_H} x2={x + w - 8} y2={y + SQL_HEADER_H} stroke="currentColor" strokeOpacity={0.12} strokeWidth={1} />
+
+      {onHeaderPopover(
+        <g role="button" tabIndex={0} className="cursor-pointer outline-none">
+          <rect x={x + 4} y={y + 2} width={w - 8} height={SQL_HEADER_H - 3} rx={6} fill="transparent" />
+          <polygon
+            points={`${x + 12},${y + 9} ${x + 15.5},${y + 12.5} ${x + 12},${y + 16} ${x + 8.5},${y + 12.5}`}
+            className="fill-none stroke-cyan-600 dark:stroke-cyan-400"
+            strokeWidth={1.3}
+          />
+          <text x={x + 20} y={y + 15.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
+            {title}
+          </text>
+          {engineBudget >= 6 && (
+            <text x={engineX} y={y + 15} fill="currentColor" fillOpacity={0.48} fontSize={8.5} className="font-mono">
+              {cut(engineLabel, engineBudget)}
+            </text>
+          )}
+          <text x={x + w - 9} y={y + 15} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={9} className="font-mono">
+            {sig}
+          </text>
+          <text x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.6} className="font-mono tabular-nums">
+            {cut(fullMeta, Math.max(12, Math.floor((w - 20) / 5.2)))}
+          </text>
+        </g>,
+      )}
+
+      {/* Render inline inside SVG when it fits; otherwise Codemode overlays <SqlScrollBody> cleanly */}
+      {!scrollOverlay && <SqlPlanNodes plan={plan} originX={x} originY={y + SQL_HEADER_H} containerW={w} bodyH={bodyH} />}
 
       {/* Outer globally-scaled latency bar flush along compound box bottom */}
       <rect x={x + 8} y={y + h - 6} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />

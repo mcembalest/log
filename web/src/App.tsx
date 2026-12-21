@@ -19,7 +19,7 @@ import { useMobile } from "@/lib/mobile"
 import { RawBar, RawLog, useRaw } from "@/components/RawView"
 import { type Modal, openModal, useModals } from "@/lib/modals"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { initialDraft, draftNow, submit, stop, Composer } from "@/components/Composer"
+import { initialDraft, submit, stop, Composer } from "@/components/Composer"
 import { Replies } from "@/components/Message"
 import { viewerMarkdown } from "@/components/Prose"
 import { InfoHost, Section } from "@/components/InfoModal"
@@ -55,25 +55,11 @@ type Event =
   | { type: "queue"; queue: Queued[] }
   | { type: "model"; model: string }
   | { type: "neon"; plan: string }
-  | { type: "reload" }
+  | { type: "reload"; build?: string }
 
 const updated = new Set<() => void>()
 let updatePending = false
-// What holds a reload: typing (a draft in any composer, or text in the focused field), unsaved edits (data-dirty), and
-// what a reload can't bring back (a card, a popover, a confirm). Modals don't: the stack comes back from history
-// (lib/modals), drafts from localStorage, and readers' scroll from sessionStorage (saveReading), so the user stays in
-// their thread across an update.
-const busyForReload = () => {
-  const a = document.activeElement as HTMLElement | null
-  return (
-    !!draftNow.text?.trim() ||
-    !!draftNow.images?.length ||
-    [...document.querySelectorAll<HTMLTextAreaElement>("textarea[data-composer]")].some((t) => t.value.trim()) ||
-    // a field being typed in (an empty composer that only has focus loses nothing: autofocus brings it back)
-    (!!a && (((a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && !["button", "checkbox", "radio", "range"].includes((a as HTMLInputElement).type))) && !!(a as HTMLInputElement).value.trim()) || a.isContentEditable)) ||
-    !!document.querySelector("[data-card]:not([data-modal]), [data-dirty], [role=alertdialog], :popover-open")
-  )
-}
+const ownBuild = () => document.querySelector<HTMLScriptElement>('script[type=module][src*="/assets/index-"]')?.src
 // Readers' scroll positions (FileViewer and others marked data-scroll data-reading), kept for the next load.
 const READING = "log.reading"
 function reload() {
@@ -98,17 +84,14 @@ function reload() {
   }
   window.setTimeout(tick, 250)
 })()
-function requestReload() {
-  if (!busyForReload()) return reload()
+// Never force-reload out from under a live view (especially on mobile during rapid UI builds or Safari cache edge
+// cases); show the non-disruptive UpdatePill instead so the user reloads when ready.
+function requestReload(targetBuild?: string) {
+  const own = ownBuild()
+  if (targetBuild && own && own.endsWith(targetBuild)) return
   if (updatePending) return
   updatePending = true
   updated.forEach((fn) => fn())
-  const check = window.setInterval(() => {
-    if (!busyForReload()) {
-      window.clearInterval(check)
-      reload()
-    }
-  }, 1000)
 }
 function useUpdatePending() {
   return useSyncExternalStore(
@@ -193,11 +176,11 @@ function useLog() {
       // Artifacts' list and the open artifact's thread ride this stream (components/ArtifactCard).
       if (event.type.startsWith("artifact:")) return artifactEvent(event as unknown as Parameters<typeof artifactEvent>[0])
       if (event.type === "reload") {
-        requestReload()
+        requestReload(event.build)
       } else if (event.type === "reset") {
-        // Missed a rebuild while asleep: the server's build differs from the script this page runs.
-        const own = document.querySelector<HTMLScriptElement>('script[type=module][src*="/assets/index-"]')?.src
-        if (event.build && own && !own.endsWith(event.build)) return requestReload()
+        // Missed a rebuild while asleep: flag UpdatePill without dropping the fresh transcript state.
+        const own = ownBuild()
+        if (event.build && own && !own.endsWith(event.build)) requestReload(event.build)
         setMessages(event.messages)
         setMore(event.more ?? false)
         if (event.model) setModel(event.model)

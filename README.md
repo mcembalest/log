@@ -2,7 +2,9 @@
 
 A personal log you talk to. One SQLite file holds every message, tool call, memory topic, standing ask, todo, artifact version, and usage record; an agent system reads and writes it through a main chat, rooms, per-artifact threads, and specialized organs.
 
-TypeScript on [Bun](https://bun.sh), built on [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable), with a React + Vite + [shadcn/ui](https://ui.shadcn.com) interface and optional [Rex](https://www.superlogical.com/rex/docs/what-is-rex) terminal workers. Full architecture: **[docs/Log.md](docs/Log.md)**.
+TypeScript on [Bun](https://bun.sh), built on [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable) and [chord](https://www.npmjs.com/package/@earendil-works/chord), with a React + Vite + [shadcn/ui](https://ui.shadcn.com) interface and optional [Rex](https://www.superlogical.com/rex/docs/what-is-rex) terminal workers. Full architecture: **[docs/Log.md](docs/Log.md)**.
+
+![Codemode Dual ASIC wiring diagram: DuckDB relational-algebra SQL DAG feeding 12 parallel System One classifiers](docs/shots/wiring.png)
 
 ## Architecture at a glance
 
@@ -21,7 +23,8 @@ TypeScript on [Bun](https://bun.sh), built on [pi-durable](https://www.npmjs.com
 
 - **One durable record (`log.sqlite`).** Every thread is a durable `pi-durable` conversation in one SQLite database. Restarts resume mid-turn; history is append-only and never summarized away.
 - **Context as a view, not an ever-growing transcript ([harness/view.ts](harness/view.ts)).** Before each model call, a prefix-stable view freezes the leading system prompt and standing asks between compactions, stays strictly append-only while a session is warm for near-100% KV-cache hits, collapses old tool outputs across cold idle boundaries into one-line pointers fetchable via `tools.history`, and runs routine wakes (daily rounds, job notes, mail sweeps) *lean*—rules and current turn only, without reloading the full transcript.
-- **Lossless compaction ([harness/compaction.ts](harness/compaction.ts)).** No model-written summaries. Compaction keeps pinned core rules, the thread's standing asks (exact user quotes), live keys, open todos, verbatim user messages, and a recent raw tail, with full-history search for everything older.
+- **Lossless compaction + manual `handoff` ([harness/compaction.ts](harness/compaction.ts), [harness/handoff.ts](harness/handoff.ts), [memory/history.ts](memory/history.ts)).** No model-written summaries. Automatic compaction keeps pinned core rules, the thread's standing asks (exact user quotes), bounded live keys, open todos, verbatim user messages, and a recent raw tail; a model-only `handoff` tool (`pi.reset`) lets the user pivot cleanly to a fresh context on demand while keeping the full verbatim record searchable via `tools.history` (`query`, `tail`, `around`, `before`, `full`).
+- **Lazy Code Mode namespaces ([artifacts/tool.ts](artifacts/tool.ts), [todos/todos.ts](todos/todos.ts)).** Detailed reference manuals (`log_artifacts`, `log_todos`) stay out of every turn's tool definitions and load on demand inside scripts via `describeNamespace(...)`, keeping the per-turn tool-definition floor lean.
 - **Semantic recall + zero-output-token Decisions classifier ([memory/recall.ts](memory/recall.ts), [harness/google-decisions.ts](harness/google-decisions.ts)).** Local embeddings (`nomic-embed-text`) pull candidate memory paragraphs and past user messages; `gemini-decision-2` precision-filters them in a single prefill pass (0 output tokens) and also triages queued inter-thread mail before waking idle threads.
 - **Typed inter-thread mail ([harness/mail.ts](harness/mail.ts), [harness/refs.ts](harness/refs.ts)).** Threads communicate via mailboxes delivered into the recipient's next wake (with 6 h / 24 h FYI sweep bounds, or `now: true` when urgent). Letters carry a `kind` (`ask`, `report`, `fyi`) and `refs` (`commit:`, `entry:`, `todo:`, `path:`) verified `✓`/`✗` on send.
 - **Multi-provider harness, codemode, native DuckDB SQL & System One ASIC wiring ([harness/harness.ts](harness/harness.ts), [harness/models.ts](harness/models.ts), [harness/codemode.ts](harness/codemode.ts), [harness/sql.ts](harness/sql.ts)).** Runs Anthropic (Claude), Google (Gemini via direct `pi-ai` and Decisions API, or ACP), and OpenAI behind one capability registry, with a sandboxed JavaScript `codemode` runtime, an MCP tool bridge ([harness/mcp-shim.ts](harness/mcp-shim.ts)), native DuckDB SQL (`tools.sql` supporting Parquet/JSON/CSV, read-only SQLite federation, in-memory JS table injection, and zero-token Parquet/JSON exports), and calibrated System One classifiers (`models.classify`, zero output tokens). Every codemode step renders as a full-width monoidal string wiring diagram with nested relational-algebra SQL operator DAGs (`R`, `σ`, `π`, `γ`, `∪`, `⋈`, `τ`), row-weighted wires, scanned-byte telemetry, per-operator timings, and emerald System One fan-out/aggregation ASIC boxes (`⊗ ×N`, stacked choice posteriors, boolean probability gauges with Chow uncertainty alerts, and score histograms) ([web/src/components/Codemode.tsx](web/src/components/Codemode.tsx), [web/src/components/SqlWiring.tsx](web/src/components/SqlWiring.tsx), [web/src/components/Sys1Wiring.tsx](web/src/components/Sys1Wiring.tsx)).
@@ -30,6 +33,10 @@ TypeScript on [Bun](https://bun.sh), built on [pi-durable](https://www.npmjs.com
 ## Interface
 
 The screenshots below are from the bundled demo (`web/demo`) with made-up data. Desktop uses a left rail of first-class pages beside the chat; phone (`390 px`) uses a bottom tab bar.
+
+**Codemode Dual ASIC Wiring.** Every sandboxed script renders inline as a monoidal string diagram with byte-compression strip, nested DuckDB relational-algebra operator DAGs (`R`, `σ`, `π`, `γ`, `⋈`, `τ`), and emerald System One (`models.classify`, zero output tokens) fan-out posteriors with Chow uncertainty counts.
+
+![Codemode Dual ASIC wiring diagram](docs/shots/wiring.png)
 
 **Threads.** Main chat with the side rail, live interleaved thinking and tool trace (`Thinking` toggle), KaTeX LaTeX rendering, `Context` inspector, and `Raw` log.
 
@@ -51,11 +58,13 @@ The screenshots below are from the bundled demo (`web/demo`) with made-up data. 
 
 ![Workers](docs/shots/sheet.png)
 
-**Context.** Live breakdown of what a thread's model actually reads on each call (stacked Bars, interactive token Map, and sawtooth call history).
+**Context.** Live breakdown of what a thread's model actually reads on each call — both sawtooth call history (`Bars`) and an interactive token-share treemap (`Map`) where every tile opens its exact text.
 
-![Context](docs/shots/context.png)
+![Context bars and sawtooth history](docs/shots/context.png)
 
-**Phone.** The same UI at `390 px`.
+![Context interactive token map](docs/shots/context-map.png)
+
+**Phone.** The same UI at `390 px`, including swipeable planar SQL/System One wiring diagrams.
 
 <img src="docs/shots/phone.png" width="300" alt="On a phone">
 
@@ -66,7 +75,7 @@ Click any folder or entry point to browse:
 | Path | Role |
 |---|---|
 | [log.ts](log.ts) | HTTP/SSE server, main chat, API routes, and harness wiring |
-| [harness/](harness/) | Per-call views ([view.ts](harness/view.ts)), lossless compaction ([compaction.ts](harness/compaction.ts)), mail ([mail.ts](harness/mail.ts)), checked refs ([refs.ts](harness/refs.ts)), multi-provider adapters ([models.ts](harness/models.ts), [acp.ts](harness/acp.ts)), Decisions classifier ([google-decisions.ts](harness/google-decisions.ts)), codemode ([codemode.ts](harness/codemode.ts)), native DuckDB SQL + profiling plans ([sql.ts](harness/sql.ts)), and live context breakdown ([context.ts](harness/context.ts)) |
+| [harness/](harness/) | Per-call views ([view.ts](harness/view.ts)), lossless compaction ([compaction.ts](harness/compaction.ts)), manual context handoff ([handoff.ts](harness/handoff.ts)), mail ([mail.ts](harness/mail.ts)), checked refs ([refs.ts](harness/refs.ts)), multi-provider adapters ([models.ts](harness/models.ts), [acp.ts](harness/acp.ts)), Decisions classifier ([google-decisions.ts](harness/google-decisions.ts)), codemode ([codemode.ts](harness/codemode.ts)), native DuckDB SQL + profiling plans ([sql.ts](harness/sql.ts)), and live context breakdown ([context.ts](harness/context.ts)) |
 | [memory/](memory/) | Append-only memory table ([memtable.ts](memory/memtable.ts)), pinned core ([pins.ts](memory/pins.ts)), standing asks ([standing.ts](memory/standing.ts)), thread keys ([keys.ts](memory/keys.ts)), semantic recall ([recall.ts](memory/recall.ts)), history search ([history.ts](memory/history.ts)), and incident logging ([incident.ts](memory/incident.ts)) |
 | [artifacts/](artifacts/) | Versioned artifacts and file-backed sync ([artifacts.ts](artifacts/artifacts.ts), [filebacked.ts](artifacts/filebacked.ts)), rooms ([rooms.ts](artifacts/rooms.ts)), tool surface ([tool.ts](artifacts/tool.ts)), per-thread clothes/themes ([clothes.ts](artifacts/clothes.ts)), and PDF/HTML rendering ([render.ts](artifacts/render.ts), [pdf.ts](artifacts/pdf.ts)) |
 | [todos/](todos/) | Shared todo list, ownership, gates, cost caps, and weekly review ([todos.ts](todos/todos.ts), [owners.ts](todos/owners.ts)) |
@@ -105,7 +114,7 @@ bun log.ts
 ### Tests and verification
 
 ```bash
-bun test harness/view.test.ts          # prefix-stability and view tests
+bun test harness/view.test.ts harness/handoff.test.ts memory/history.test.ts
 cd specs/tla && ./run.sh               # TLA+ model checks (everystate) + todo trace check
 ```
 

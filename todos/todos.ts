@@ -356,33 +356,30 @@ const renderList = (items, changed, all) => {
 	if (hidden) parts.push(`${hidden} done items not shown`);
 	return parts.join("\n") || "Todo list cleared.";
 };
+export const TODO_INSTRUCTIONS =
+	"Optional per-item fields:\n" +
+	"- parent: parent todo id; next: short next step; worker: worker cel name; waits: todo id this waits on (skips stall timer).\n" +
+	"- owner: thread id or 'main' (defaults to creator; tell the owner—never gate or set jobs for a todo you don't own).\n" +
+	"- gate: approval needed from the user; choices: e.g. ['Keep', 'Discard'] (each becomes a button); detail: markdown context (what is decided and why now, choices and where they lead, your pick, where to read more; kept until replaced).\n" +
+	"- outcome: one plain sentence when done/progressing (what was done and where, e.g. commit hash); who: 'max' | 'log'; due: YYYY-MM-DD; someday: true (folded under Quiet); priority: true (the user's tap only, preserve it).\n" +
+	"- Weekly review: reviewed: true (stamps time, skips next 7d); review: [ids] on weekly review gate (the user answers keep/someday/drop).\n" +
+	"- Cost gate ($100 auto-opened by server as 'Still worth it?' Keep going / Cap at $N / Stop): Keep going -> drop gate; Cap -> drop gate + cap: N (0 clears); Stop -> stop work and close with outcome.\n" +
+	"- retry: { n, why } only after a refused/failed/spent approval (retry: null clears stale); #ERR worker items should become a gate like ['Retry', 'Rewrite the brief', 'Drop'].\n" +
+	"- Commits for a todo end with trailer 'Todo: <id>'. Pass revision as base on writes; with set, base is optional and refuses only if a named item changed. With items, omitted open items are removed (done kept).";
+
+export const todoNamespace = {
+	name: "log_todos",
+	description: "Detailed todo fields, gates, cost caps, weekly review, retry and conflict rules",
+	instructions: TODO_INSTRUCTIONS,
+};
+
 export const todoTool = defineTool({
 	name: "todo",
 	description:
-		"Change your todo list, which people see at the top of the log. Prefer patches: set: [{id, ...fields}] and drop: [ids] change only what they name. " +
-		"With items (the whole list, in order, keeping ids) an open item you leave out is removed, but done items you leave out are kept; remove one with drop. " +
-		"A write answers with the changed items; a bare call lists the open ones and a count of the done (done: true shows them all). Mark items active while you work on them and done when finished. Optional per item: parent (id of the todo " +
-		"it is part of), next (the next step, short), worker (the worker's name when a worker cel does it), gate (what you " +
-		"wait on the user to approve), owner (the thread that answers for it: a thread id or \"main\"; a new item defaults to your own thread; others tell the owner, and flags naming the todo go to it), choices (with a gate that is a choice rather than a yes, the answers they pick between, " +
-		"e.g. [\"Keep\", \"Discard\"]; each becomes a button), detail (with every gate; also allowed without a gate, for a plan or steps the user should see on the todo: markdown the user can open for context: what is decided and why now, " +
-		"each choice in plain words and where it leads, your pick and why, where to read more; kept until you send a new one), outcome (when it is done or has made real progress: one plain " +
-		"sentence saying what was done and where, e.g. \"Gates get one button per choice; live in 3c20702.\"; kept until you " +
-		"send a new one), who (whose move it is: \"max\" when the next step is the user's own hands, " +
-			"e.g. booking flights or making a token; \"log\" when log or a worker holds it; an open gate counts as the user's anyway), due (a date it must be done by, " +
-			"YYYY-MM-DD; shown as \"by Sun Nov 15 · 2 days\", red once passed), someday (true: kept but parked out of the way, folded under Quiet), priority (true: the user starred it; floats to the top; the user's tap only, keep it as it is), reviewed " +
-			"(true when the weekly review has just covered it: the server stamps the time, and the item stays off the next review for 7 days), review (on " +
-			"the weekly review gate only: the ids it asks about; the user answers keep / someday / drop for each and one message comes back, " +
-			"\"[todo <gate id>] <id>: keep; <id>: drop; ...\"), cap (dollars: when the user answers a cost gate \"Cap at $N\", send cap: N with the gate " +
-			"removed; the server gates again when the todo's cost reaches it; 0 clears it). The server itself opens a cost gate, \"Still worth it?\" " +
-			"with choices Keep going / Cap at $N / Stop, the first time a todo's cost (its jobs and its parts') reaches $100: on Keep going, remove the " +
-			"gate; on Cap, remove it and send cap; on Stop, stop its work and close it with an outcome saying so.Commits for a todo end with a trailer line \"Todo: <id>\". The user steers a todo with messages starting [todo <id>]. Send an empty list to clear it. " +
-		"An item the server marked with error (#ERR: its worker failed again and again) should become a gate with choices like [\"Retry\", \"Rewrite the brief\", \"Drop\"]. " +
-		"Use it for work of three or more steps. " +
-		"Another thread may write this list too: each result ends with the list's revision; pass it back as base on your next " +
-		"write. If someone changed an item since your base, the write is refused and names the items: read the list again " +
-		"and resend. Leaving out an item's gate removes it; the result says so (gate removed on <id>). " +
-		"To change a few items, prefer set: [{id, ...fields}] (instead of items): it changes only the fields given on the items named (null removes a field; " +
-		"an unknown id is added at the end and needs text and status), and drop: [ids] removes items. With set, base is optional and refuses only if a named item changed since.",
+		"Read or patch the todo list shown at the top of Log (use for 3+ step work). Bare call lists open items + done count (done: true shows all). " +
+		"Prefer patches: set: [{id, ...fields}] (null removes a field; unknown id appends with text+status) and drop: [ids]; pass base revision to avoid races. " +
+		"Key fields: status (pending|active|done), next, owner, gate, choices, detail (with every gate), outcome, who (max|log), due (YYYY-MM-DD), parent, waits, someday. " +
+		"Commits for a todo end with trailer 'Todo: <id>'. For full field/cost-gate/review/retry rules, call describeNamespace('log_todos') in codemode.",
 	parameters: {
 		type: "object",
 		properties: {

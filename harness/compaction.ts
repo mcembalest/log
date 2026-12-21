@@ -6,6 +6,7 @@
 // sections, so the text does not copy them. When it compacts (the 45k-150k band) is cost.ts.
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { CompactionTask, hook } from "@earendil-works/pi-durable";
+export { handoffTool } from "./handoff.ts";
 
 // The hook returns pi-durable's finished-compaction shape, { kind: "summary", summary: text } (pi wraps the text in its
 // own SUMMARY_PREFIX and places it with `head` = pi's firstKept), for every compaction in every thread: threshold,

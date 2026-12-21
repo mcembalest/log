@@ -153,41 +153,37 @@ export const updateIn = async (tx, id, { source, edits, message, by, writer, bas
 };
 
 const ACTIONS = ["create", "update", "read", "delete", "tell", "room", "move", "list", "flag", "wear", "panel"];
+
+// Detailed reference kept out of every turn's direct tool schema; loaded on demand via pi-durable 1.10 api("log_artifacts").
+export const ARTIFACT_INSTRUCTIONS =
+	"Types: react (TSX default export; may import react, lucide-react, @xyflow/react, elkjs, @/components/ui/<name>, cn from @/lib/utils; Tailwind works), " +
+	"html (whole page; Tailwind works), markdown, svg, code. No network.\n" +
+	"File-backed: create {path} opens a text file (same path opens same artifact; binaries refused; read-only if server can't write); each version writes to the file, outside edits become versions, and stale updates refuse unless base matches.\n" +
+	"Rooms: a room is a thread holding artifacts/rooms (main chat is outermost). Every thing has one home room. Home room may update/move/retitle/delete; anyone may read/tell. delete {id} on a room moves members up.\n" +
+	"Tell & Flag: tell is mail (read now if working, else next wake; now: true only when urgent); give kind (ask|report|fyi) and verifiable refs [commit:<hash>[@<repo>], entry:<id>, todo:<id>, path:<file>]. flag {text} goes to main chat (or todo owner if todo named).\n" +
+	"Clothes: shape the whole window (thread, artifact, split). wear {clothes: {garments, theme?, css?, layout?}} replaces outfit; wear {put: garment} adds/replaces by id; wear {take: id} removes; wear {layout} sets layout only; wear {} reads.\n" +
+	"Garment: {id?, where, title?, summary?, expiresAt?, height?, folded?, bare?} holding one of artifact (id, live), cel (address, live terminal), view ('meaning'), url (https page), live ({state, headline?, progress?, startedAt?, rows?, foot?}), or inline html/svg/markdown.\n" +
+	"where: top | bottom | side | behind | instead | full | float (minimizable corner popup; expiresAt for ephemeral) | room (room panel above grid: best stage for canvases/tui).\n" +
+	"theme: {accent, background, foreground, font: sans|serif|mono, radius} (background+foreground repaint every surface—pick strong contrast). css: nested in whole window (bare rules style root; rules like h1 {...} or [data-artifact-thread] {...} style insides; :scope does nothing). layout: {split: 0.15-0.85, side: left|right, stack?: true}.\n" +
+	"panel {id | cel | view} puts at top (off: true unpins); create {..., panel: true} creates and pins. thread: dress another thread only when the user asks.\n" +
+	"Craft: one distinct idea per thread, fast to appear, no stock gradients/starfields, no clipped labels. Verify dark+light with `node ~/Workers/tests/clothes-shot.mjs <id>` and read ~/Workers/shots/clothes-<id>-phone-{dark,light}.png; beat Plain or stay plain.";
+
+export const artifactNamespace = {
+	name: "log_artifacts",
+	description: "Detailed guide for artifact clothes/garments/theme/css/layout/screenshots, rooms, and file-backed conflicts",
+	instructions: ARTIFACT_INSTRUCTIONS,
+};
+
 export const artifactTool = defineTool({
 	name: "artifact",
 	description:
-		"Artifacts: a page, diagram, document or snippet the user sees in its own panel, each with its own thread for iterating " +
-		"on it. create {title, type, source} makes one (version 1) and opens its thread; the chat shows a card, so don't " +
-		"repeat the source in your answer. update {id, source | edits[]} makes a new version (edits: exact-text " +
-		"replacements, like the edit tool); update {id, title} renames it; update {id, path} moves a file-backed artifact's file, or makes one with no file file-backed there (same id, thread and versions); delete {id} takes it off the list (the user asks first); tell {id, text} drops a message from you into its thread, shown as third person (not the user's). read {id, version?} returns the source. Types: react (TSX module whose " +
-		"default export is a component; may import react, lucide-react, @xyflow/react, elkjs, and shadcn/ui as in web/src: @/components/ui/<name> and cn from @/lib/utils, with log's theme in light and dark; Tailwind classes work), " +
-		"html (a whole page; Tailwind classes work), markdown, svg, code. No network: everything an artifact uses comes " +
-		"from that list or is inline. A file can be an artifact: create {path} opens it (type from its extension; the same " +
-		"path opens the same artifact), each version is written to the file, edits made outside become versions, and an " +
-		"update made from an older version than the file's is refused as a conflict (pass base: the version you read). " +
-		"Files the server can't write open read-only; binaries (PDFs, images) are refused. " +
-		"Rooms: a room is a thread that holds artifacts and other rooms; the main chat is the outermost room. Every thing " +
-		"has one home room. room {title, room?} makes a room; create {..., room?} makes an artifact in one (default: your " +
-		"own room); move {id, room} changes a thing's home; list {room?} shows a room's members. A thing's home room may " +
-		"update, move, retitle and delete it; anyone may read it and tell its thread (tell is mail: read now if the thread is working, else at its next wake; tell {id, text, now: true} wakes it, only when the answer can't wait, e.g. The user is waiting on it; give a tell its kind (ask, report, fyi) and refs the receiver can check, e.g. refs [commit:249751f, entry:12345], instead of claims to take on trust). update {id, title} renames a room; " +
-		"delete {id} on a room moves its members up to its home. flag {text}: something needs the user's decision; it goes " +
-		"straight to the main chat, which makes it a gated todo; flag {text, todo} " +
-		"about a todo another thread owns goes to its owner instead. A tell or flag that names a todo ends with that todo's state now. " +
-		"Clothes: the whole window your thread lives in (thread, artifact, the way the two share it) is yours to shape, liquid and unlike any other thread's; the user says when something looks wrong. One call: wear {clothes: {garments, theme?, css?, layout?}} " +
-		"replaces the whole outfit, wear {put: garment} adds or replaces one (by id), wear {take: id} removes one, wear {layout} sets only the layout, wear {} " +
-		"reads it. A garment is {id?, where, title?, summary?, expiresAt?, height?, folded?, bare?} holding one of artifact (an id, live at its " +
-		"newest version), cel (an address, its terminal live), view (meaning: your thread's Meaning chart), url (an https " +
-		"page shown live in its own origin, e.g. a notebook served on the tailnet; inline html can't host one), live ({state, headline?, progress?, startedAt?, rows?, foot?}: flicker-free status/progress card), or inline html, svg or markdown. where: top (above the chat), bottom (above the composer), side (a column " +
-		"beside the chat), behind (a layer under the messages, e.g. a quiet animation), instead (in place of the chat; the user " +
-		"can flip back), full (over the whole view until the user closes it), float (floating, minimizable corner popup over the thread; set expiresAt for an ephemeral lifetime), room (a room's own panel, above its grid and sized to it: the place for canvases, visualizations and tui apps, since the user finds a room's panel the better stage; top in a thread that is not a room). theme {accent, background, foreground, font: " +
-		"sans|serif|mono, radius} takes CSS values and paints the whole window; css is nested in the whole window (header, artifact and thread: bare declarations style its root, rules like h1 {…} or [data-artifact-thread] {…} its insides; :scope does nothing). layout {split: the thread's share of the width 0.15-0.85, side: left|right for the thread, stack: true puts the thread above the artifact} (the user can drag the divider; their drag wins). thread: dress another thread's " +
-		"view, only when the user asks. panel {id | cel | view} is shorthand for put at top, off: true takes it; create {..., " +
-		"panel: true} makes an artifact and puts it on. Be visual: wear what the user should see while you work. " +
-		"Dress beautifully and as yourself: one idea drawn from what your thread is and does, so no two threads look " +
-		"alike, and let it change as your work changes (a wide artifact while it is being written, a wide thread while talking); " +
-		"no stock gradients or starfields, readable contrast. The user wants it flawless and beautiful as built, fast to appear (never a blank wait; keep the last picture while fetching) and smooth in motion where it moves: no overprinted labels, clipped charts or seams; look before you keep it, in dark (the user's) and light (node ~/Workers/tests/clothes-shot.mjs <your " +
-		"artifact id>, then read ~/Workers/shots/clothes-<id>-phone-dark.png and -light.png) and beat Plain or stay plain. A " +
-		"background or foreground repaints every surface from that pair, so pick the two with strong contrast.",
+		"Artifacts, rooms, thread mail, flags, and thread clothes. " +
+		"create {title, type, source, room?, panel?} or create {path, room?} (don't repeat source in chat); " +
+		"update {id, source | edits[] | title | path, base?}; read {id, version?}; delete {id} (the user asks first). " +
+		"Rooms: room {title, room?}, move {id, room}, list {room?}. " +
+		"Mail/Flags: tell {id, text, kind: ask|report|fyi, refs?, now?}; flag {text, todo?} (goes to main chat or todo owner). " +
+		"Clothes: wear {clothes | put | take | layout | {}} or panel {id | cel | view, height?, off?}. " +
+		"For full clothes/garments/theme/css/layout/screenshot & file-backed rules, call describeNamespace('log_artifacts') in codemode.",
 	parameters: {
 		type: "object",
 		required: ["action"],
@@ -332,7 +328,7 @@ export const artifactTool = defineTool({
 	},
 });
 
-export const artifactExtension = defineExtension({ name: "artifacts", tools: [artifactTool] });
+export const artifactExtension = defineExtension({ name: "artifacts", namespaces: [artifactNamespace], tools: [artifactTool] });
 
 // The chat's line for an artifact call (log.ts's toMessage): what it did, and which artifact, for the card.
 export const artifactStep = (c) => {

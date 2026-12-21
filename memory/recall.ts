@@ -122,7 +122,7 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 		try { const j = JSON.parse(readFileSync(`${home}/recall.json`, "utf8")); return j.threads === "all" ? "all" : new Set((j.threads ?? []).map(Number)); } catch { return new Set(); }
 	};
 	const lastCompaction = (thread) =>
-		log.prepare(`SELECT max(id) m FROM entries WHERE conversation_id = ? AND json_extract(record,'$.kind') = 'pi.compaction'`).get(thread)?.m ?? 0;
+		log.prepare(`SELECT max(id) m FROM entries WHERE conversation_id = ? AND json_extract(record,'$.kind') IN ('pi.compaction', 'pi.reset')`).get(thread)?.m ?? 0;
 	const day = (at) => (at ? new Date(at).toLocaleDateString("en-CA", { timeZone: TZ }).slice(5) : "");
 	const clip = (s) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > CHARS ? t.slice(0, CHARS - 1) + "…" : t; };
 

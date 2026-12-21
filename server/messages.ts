@@ -13,6 +13,7 @@ const ABORTED_TOOL = /^<harness>\n\[error\] Tool \S+ was aborted/;
 // A message's id is its entry's id: stable, and increasing through the whole history.
 // A compaction sits where it happened, as a grey line that opens to its text (todos, the user's messages, the history line).
 export const COMPACTION = "pi.compaction";
+export const RESET = "pi.reset";
 // pi-durable wraps the text in its own prefix and <summary> tags; the line shows only the text.
 const SUMMARY = /^[\s\S]*?<summary>\n?|\n?<\/summary>[\s\S]*$/g;
 // A model call that failed (out of credits, overloaded, ...): the provider's own sentence, for the view's "Couldn't reply".
@@ -30,6 +31,8 @@ export const toMessage = (entry) => {
 	const i = entry.id;
 	if (entry.kind === COMPACTION)
 		return { id: i, role: "event", text: `[event · context compacted: earlier history is verbatim and searchable]\n${text(message).replace(SUMMARY, "")}` };
+	if (entry.kind === RESET)
+		return { id: i, role: "event", text: `[event · context handoff: earlier history is verbatim and searchable]\n${text(message)}` };
 	if (entry.kind === EVENT) return { id: i, role: "event", text: entry.data.text, at: entry.data.at };
 	if (entry.kind === THIRD) return { id: i, role: "third", text: entry.data.text, at: entry.data.at, by: entry.data.by };
 	if (entry.kind === USER)
