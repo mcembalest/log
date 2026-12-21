@@ -1,4 +1,5 @@
 import { defineExtension, wrapTool } from "@earendil-works/pi-durable";
+import { byteLen } from "../server/codemode-calls.ts";
 
 // Code mode: the model may write one JavaScript script that calls these same tools (await tools.bash({ command }), ...)
 // in a QuickJS sandbox, so a fan-out over many cels or files returns a few lines instead of every output. Scripts
@@ -28,3 +29,25 @@ export const bashCap = defineExtension({
 		})),
 	],
 });
+
+// Records the out-of-context output size of every nested codemode tool call (identified by toolCallId "<parent>/c<n>")
+// so the Context-Boundary Execution Strip shows exact out -> in byte compression even after pi-durable prunes temp docs.
+const METERED_TOOLS = ["read", "write", "edit", "bash", "history", "memory", "standing", "keys", "todo", "artifact"];
+export const codemodeMeter = (record: (nestedCallId: string, outBytes: number) => void) =>
+	defineExtension({
+		name: "codemode-meter",
+		wraps: METERED_TOOLS.map((name) =>
+			wrapTool({ name } as any, (tool: any) => ({
+				...tool,
+				execute: async (args: any, api: any, context: any) => {
+					const res = await tool.execute(args, api, context);
+					const cid = (api as any)?.callId;
+					if (typeof cid === "string" && cid.includes("/")) {
+						const sz = byteLen((res as any)?.structuredOutput ?? (res as any)?.content ?? res);
+						record(cid, sz);
+					}
+					return res;
+				},
+			})),
+		),
+	});

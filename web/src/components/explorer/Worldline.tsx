@@ -5,6 +5,7 @@
 // (lib/explorer origins): the user's, Log's own, or untraced; a lane's right-hand figure is its share started on its own. Lanes and time are a chart's two scales, not a hand-placed diagram. Day or week, fit to the width;
 // on a phone it scrolls, opening at now. Tapping a name opens its sheet (#explore/<id>).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { explorerData, origins, type Origin, type XData, type XNode } from "@/lib/explorer"
 import { openModal } from "@/lib/modals"
 import { ordered } from "./Explorer"
@@ -57,7 +58,7 @@ async function inside(id: string, from: number, to: number): Promise<Row[]> {
   ]
 }
 
-export function Worldline({ span }: { span: "day" | "week" }) {
+export function Worldline({ span, onSpan, focus }: { span: "day" | "week"; onSpan?: (s: "day" | "week") => void; focus?: string }) {
   const [data, setData] = useState<XData>()
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -71,7 +72,10 @@ export function Worldline({ span }: { span: "day" | "week" }) {
     }
   }, [])
   const order = useMemo(() => data && ordered(data), [data])
-  const [open, setOpen] = useState<string>()
+  const [open, setOpen] = useState<string | undefined>(() => (focus && opens(focus) ? focus : undefined))
+  useEffect(() => {
+    if (focus && opens(focus)) setOpen(focus)
+  }, [focus])
   const [zoom, setZoom] = useState(1)
   const [insides, setInsides] = useState<Row[]>()
   useEffect(() => {
@@ -138,7 +142,8 @@ export function Worldline({ span }: { span: "day" | "week" }) {
   // The finer the zoom, the finer the ticks: 6 h, an hour, 10 minutes.
   const step = pxPerHour >= 400 ? HOUR / 6 : pxPerHour >= 60 ? HOUR : span === "day" || pxPerHour >= 20 ? 6 * HOUR : DAY
   const d = new Date(t0)
-  d.setMinutes(0, 0, 0)
+  if (step >= DAY) d.setHours(0, 0, 0, 0)
+  else d.setMinutes(0, 0, 0)
   for (let t = d.getTime() + step; t < t1; t += step) {
     const at = new Date(t)
     if (at.getHours() === 0 && at.getMinutes() === 0) ticks.push({ t, label: at.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }), major: true })
@@ -154,10 +159,21 @@ export function Worldline({ span }: { span: "day" | "week" }) {
         (rounds, listeners, notices and what they set going), {pct(all.unknown, moves.length)} untraced, of {moves.length.toLocaleString()} moves. Traced from
         the last thing that reached each sender; entries don't record their cause.
       </p>
-      <div className="flex items-center gap-2 text-meta text-muted-foreground">
-        <button className="size-7 rounded-full border" onClick={() => zoomAt(1 / 3)} aria-label="Zoom out">−</button>
-        <button className="size-7 rounded-full border" onClick={() => zoomAt(3)} aria-label="Zoom in">+</button>
-        <span>Tap a thread or cels to open it; pinch or + to go closer; tap a bar for its records.</span>
+      <div className="flex flex-wrap items-center gap-2 text-meta text-muted-foreground">
+        {onSpan && (
+          <ToggleGroup type="single" variant="outline" size="sm" value={span} onValueChange={(v) => v && onSpan(v as "day" | "week")} data-worldline-span>
+            <ToggleGroupItem value="day">24h</ToggleGroupItem>
+            <ToggleGroupItem value="week">7d</ToggleGroupItem>
+          </ToggleGroup>
+        )}
+        <button className="size-7 rounded-full border hover:bg-muted" onClick={() => zoomAt(1 / 3)} aria-label="Zoom out">−</button>
+        <button className="size-7 rounded-full border hover:bg-muted" onClick={() => zoomAt(3)} aria-label="Zoom in">+</button>
+        {zoom > 1.05 && (
+          <button className="rounded-full border px-2 py-0.5 text-note tabular-nums hover:bg-muted" onClick={() => setZoom(1)}>
+            {zoom.toFixed(zoom < 10 ? 1 : 0)}× · reset
+          </button>
+        )}
+        <span className="text-pretty">Tap a thread or cels to open its model &amp; tool bars; pinch or + to zoom; tap a bar for records.</span>
       </div>
     <div className="flex">
       <svg width={LABEL} height={H + 18} className="shrink-0" role="img" aria-label="Log's threads and stores, top to bottom by purpose">
@@ -199,14 +215,20 @@ export function Worldline({ span }: { span: "day" | "week" }) {
         data-zoom={zoom}
       >
         <svg width={W} height={H + 18} role="img" aria-label={`Every move between them over the last ${span}`}>
-          {ticks.map((k) => (
-            <g key={k.t}>
-              <line x1={x(k.t)} x2={x(k.t)} y1={0} y2={H} strokeWidth={0.5} className={k.major ? "stroke-muted-foreground/40" : "stroke-muted-foreground/15"} />
-              <text x={x(k.t) + 2} y={H + 13} fontSize={10} className="fill-muted-foreground">
-                {k.label}
-              </text>
-            </g>
-          ))}
+          {ticks.map((k) => {
+            const kx = x(k.t)
+            const hideLabel = x(t1) - kx < 46
+            return (
+              <g key={k.t}>
+                <line x1={kx} x2={kx} y1={0} y2={H} strokeWidth={0.5} className={k.major ? "stroke-muted-foreground/40" : "stroke-muted-foreground/15"} />
+                {!hideLabel && (
+                  <text x={kx + 2} y={H + 13} fontSize={10} className="fill-muted-foreground">
+                    {k.label}
+                  </text>
+                )}
+              </g>
+            )
+          })}
           {lanes.map((n) => (
             <line key={n.id} x1={x(t0)} x2={x(t1)} y1={y.get(n.id)!} y2={y.get(n.id)!} strokeWidth={0.5} className="stroke-muted-foreground/25" />
           ))}

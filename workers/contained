@@ -57,6 +57,7 @@ settings=$(jq -cn --arg c "$hookcmd" '{preferredNotifChannel: "terminal_bell", p
   settings='{"preferredNotifChannel":"terminal_bell","promptSuggestionEnabled":false}'
 run=(claude --settings "$settings" "$@") it=-it argv0=claude-contained
 if [ "${1:-}" = --exec ]; then shift; run=("$@"); argv0=contained-exec; [ -t 0 ] || it=-i; fi
+if [ "${1:-}" = --headless ]; then shift; run=(claude -p --output-format stream-json --verbose --permission-mode auto --settings "$settings" "$@"); it=-i; argv0=claude-contained; fi
 fail() { echo "contained: $*" >&2; exit 1; }
 id=$(jq -r '.id // empty' "$job"); wt=$(jq -r '.worktree // empty' "$job"); brief=$(jq -r '.brief // empty' "$job")
 data=$(jq -r '.data.cwd // empty' "$job")
@@ -175,7 +176,7 @@ if [ -n "$gd" ]; then
   fi
 fi
 "$C" network inspect "$name" > /dev/null 2>&1 || "$C" network create --label "log.job=$id" --label "log.home=$H" "$name" > /dev/null || fail "network create $name failed"
-[ "$argv0" = claude-contained ] && printf '\e]0;%s (contained)\a' "$name"
+[ "$argv0" = claude-contained ] && [ "$it" = -it ] && printf '\e]0;%s (contained)\a' "$name"
 exec -a "$argv0" "$C" run --rm "$it" --init --name "$name" --label "log.job=$id" --label "log.home=$H" --network "$name" \
   --cap-add CAP_NET_ADMIN -e "LOG_ALLOW=$allow" \
   -c "${LOG_WORKER_CPUS:-4}" -m "${LOG_WORKER_MEMORY:-4G}" -w "$wt" "${m[@]}" \

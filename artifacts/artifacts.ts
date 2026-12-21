@@ -13,7 +13,7 @@
 // web/ by vite.artifact.config.ts): React, ReactDOM, lucide-react, @xyflow/react, elkjs and shadcn/ui (ui.ts), no CDN. React/TSX
 // sources are compiled here with esbuild, and their Tailwind classes compiled with web/'s Tailwind, per version.
 import { rawView } from "./raw.ts";
-import { liveThinking } from "../server/messages.ts";
+import { liveThinking, recent, TURNS } from "../server/messages.ts";
 import { contextView } from "../harness/context.ts";
 import { COMPACT_AT, CONTEXT_LIMIT } from "../usage/cost.ts";
 import { readFileSync, realpathSync, statSync, watch } from "node:fs";
@@ -226,18 +226,22 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 		if (t) return t.ready;
 		const conv = await harness.conversation(id, ctx);
 		if (!conv || !known(id) || id === root.id) return undefined;
-		t = { id, conv, messages: [], lastEntry: 0, live: { busy: false, text: "", thinking: "" }, queue: [], value: undefined, tools: new Map(), doc: undefined, runTask: undefined, stops: [], idle: undefined };
+		t = { id, conv, messages: [], lastEntry: 0, oldest: Infinity, moreEntries: false, live: { busy: false, text: "", thinking: "" }, queue: [], value: undefined, tools: new Map(), doc: undefined, runTask: undefined, stops: [], idle: undefined };
 		threads.set(id, t);
 		const send = (event) => {
 			for (const c of clients) if (c.open === id) write(c.res, event);
 		};
+		const indexTool = (entry: any) => {
+			// Where each tool call and its result are, for the step's view (log.ts's /api/tool/<id>).
+			const model = entry.model?.[0];
+			if (model?.role === "assistant") for (const c of model.content ?? []) c.type === "toolCall" && t.tools.set(c.id, { ...(t.tools.get(c.id) ?? {}), call: entry.id });
+			else if (model?.role === "toolResult") t.tools.set(model.toolCallId, { ...(t.tools.get(model.toolCallId) ?? {}), result: entry.id });
+		};
 		const add = (entry) => {
 			if (entry.id <= t.lastEntry) return undefined;
 			t.lastEntry = entry.id;
-			// Where each tool call and its result are, for the step's view (log.ts's /api/tool/<id>).
-			const model = entry.model?.[0];
-			if (model?.role === "assistant") for (const c of model.content ?? []) c.type === "toolCall" && t.tools.set(c.id, { call: entry.id });
-			else if (model?.role === "toolResult" && t.tools.has(model.toolCallId)) t.tools.get(model.toolCallId).result = entry.id;
+			if (entry.id < t.oldest) t.oldest = entry.id;
+			indexTool(entry);
 			const m = toMessage(entry);
 			if (m) t.messages.push(m);
 			return m;
@@ -252,9 +256,35 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			} while (cursor !== undefined);
 			return out;
 		};
+		// Load older entries on demand (Show earlier) in descending pages so cold opens stay instant on long threads.
+		t.loadOlder = async (wantAll = false) => {
+			if (!t.moreEntries || !Number.isFinite(t.oldest)) return;
+			const prepend: any[] = [];
+			let cursor: any;
+			do {
+				const page: any = await conv.entries({ maxEntryId: t.oldest - 1, order: "descending" }, 400, cursor, ctx);
+				if (!page.items.length) {
+					t.moreEntries = false;
+					break;
+				}
+				const batch = [...page.items].reverse();
+				t.oldest = batch[0].id;
+				t.moreEntries = page.next !== undefined;
+				for (const e of batch) {
+					indexTool(e);
+					const m = toMessage(e);
+					if (m) prepend.push(m);
+				}
+				cursor = wantAll ? page.next : undefined;
+			} while (wantAll && cursor !== undefined);
+			if (prepend.length) t.messages = [...prepend, ...t.messages].sort((a, b) => a.id - b.id);
+		};
 		t.ready = (async () => {
 			const view = await conv.watch(ctx);
-			for (const e of await after(0)) add(e);
+			// Tail-only initial load: 400 newest entries (~20-40 turns) instead of scanning thousands of historical entries.
+			const tail = await conv.entries({ order: "descending" }, 400, undefined, ctx);
+			t.moreEntries = tail.next !== undefined;
+			for (const e of [...tail.items].reverse()) add(e);
 			const update = async (value) => {
 				const gap = value.before !== undefined && value.before > t.lastEntry ? await after(t.lastEntry, value.before) : [];
 				for (const e of [...gap, ...value.entries]) {
@@ -316,7 +346,8 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 		if (c.open !== open || !clients.has(c)) return;
 		if (!t) return write(c.res, { type: "artifact:missing", id: open });
 		clearTimeout(t.idle);
-		write(c.res, { type: "artifact:reset", id: open, messages: t.messages, ...t.live, queue: t.queue });
+		const slice = recent(t.messages);
+		write(c.res, { type: "artifact:reset", id: open, messages: slice.messages, more: slice.more || t.moreEntries, ...t.live, queue: t.queue });
 		if (t.doc) write(c.res, { type: "artifact:meta", id: open, artifact: meta(open, t.doc) });
 	};
 	// A stream joins (?view=<id>, and ?open=<artifact id> to start with one open); returns its leaving.
@@ -390,7 +421,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			const a = JSON.parse((await body(req)) || "{}");
 			try {
 				const t = Number(a.thread) || root.id;
-				const change = a.take ? { take: a.take } : a.put ? { put: a.put } : {};
+				const change = a.clear ? { clothes: { garments: [] } } : a.take ? { take: a.take } : a.put ? { put: a.put } : {};
 				return json(req, res, told(t, await root.commit((tx) => dress(tx, t, change), ctx))), true;
 			} catch (e) {
 				return res.writeHead(400, { "content-type": "text/plain" }).end(e.message), true;
@@ -577,6 +608,25 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 				cursor = page.next;
 			} while (cursor !== undefined && out.length < want && seen < 400);
 			return json(req, res, out.reverse()), true;
+		}
+		if (what === "messages" && req.method === "GET") {
+			const t = known(id) ? await thread(id).catch(() => undefined) : undefined;
+			if (!t) return res.writeHead(404).end(), true;
+			const before = Number(url.searchParams.get("before"));
+			const all = url.searchParams.get("turns") === "all";
+			const want = all ? Infinity : Number(url.searchParams.get("turns")) || TURNS;
+			if (all) await t.loadOlder(true);
+			else {
+				let end = before > 0 ? t.messages.findIndex((m: any) => m.id >= before) : t.messages.length;
+				while (t.moreEntries && recent(t.messages.slice(0, end < 0 ? t.messages.length : end), want).more === false) {
+					await t.loadOlder(false);
+					end = before > 0 ? t.messages.findIndex((m: any) => m.id >= before) : t.messages.length;
+				}
+			}
+			const end = before > 0 ? t.messages.findIndex((m: any) => m.id >= before) : t.messages.length;
+			const older = t.messages.slice(0, end < 0 ? t.messages.length : end);
+			const slice = recent(older, want);
+			return json(req, res, { messages: slice.messages, more: slice.more || t.moreEntries }), true;
 		}
 		if (what === "send" && req.method === "POST") {
 			// {text, images?, replyTo?, via?}: replyTo is a message id in this thread; via "card" from a live block (log.ts userInput).

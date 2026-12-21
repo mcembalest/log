@@ -16,8 +16,9 @@ import { cn } from "@/lib/utils"
 
 const WorkerCel = lazy(() => import("@/components/Sheet").then((m) => ({ default: m.WorkerCel })))
 const Meaning = lazy(() => import("@/components/explorer/Meaning").then((m) => ({ default: m.Meaning })))
+const UiStudio = lazy(() => import("@/components/UiStudio"))
 
-export type Where = "top" | "bottom" | "side" | "behind" | "instead" | "full" | "room" | "float"
+export type Where = "top" | "bottom" | "side" | "behind" | "instead" | "full" | "room" | "stage" | "float"
 export type LiveState = "running" | "done" | "pending" | "error"
 export type LiveRow = { label: string; state?: LiveState; detail?: string; metric?: string; frac?: number }
 export type LiveCard = { state: LiveState; headline?: string; progress?: [number, number]; startedAt?: number; rows?: LiveRow[]; foot?: string }
@@ -319,6 +320,47 @@ export function RoomWear({ thread, children }: { thread: number; children: React
   )
 }
 
+// A thread's stage garment (where: "stage"): sits as the default interactive stage beside the thread (with a one-tap
+// switch back to the artifact's memo/source).
+export function useStage(thread: number | undefined): Garment | undefined {
+  const w = useWear(thread)
+  return worn(w, "stage")[0]
+}
+export function StageBody({ thread, garment }: { thread: number; garment: Garment }) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-garment={garment.id} data-region-where="stage">
+      <Body thread={thread} g={garment} fill />
+    </div>
+  )
+}
+export function StagePane({ thread, garment, memoLabel = "Memo", children }: { thread: number; garment: Garment; memoLabel?: string; children: ReactNode }) {
+  const [view, setView] = useView<"stage" | "memo">(`clothes.${thread}.stage`, "stage")
+  const stageLabel = garment.title ?? "Studio"
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-background px-3 py-1.5">
+        <div className="inline-flex rounded-lg bg-muted p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setView("stage")}
+            className={cn("rounded-md px-2.5 py-1 font-medium transition-colors", view === "stage" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground")}
+          >
+            {stageLabel}
+          </button>
+          <button
+            type="button"
+            onClick={() => setView("memo")}
+            className={cn("rounded-md px-2.5 py-1 font-medium transition-colors", view === "memo" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground")}
+          >
+            {memoLabel}
+          </button>
+        </div>
+      </div>
+      {view === "stage" ? <StageBody thread={thread} garment={garment} /> : children}
+    </div>
+  )
+}
+
 // The Plain switch: the thread as it looks undressed, for when its clothes get in the way.
 export function PlainToggle() {
   const w = useContext(WearCtx)
@@ -444,6 +486,8 @@ function Body({ thread, g, fill, now }: { thread: number; g: Garment; fill?: boo
           <div className="px-3 py-2">
             <Meaning fixed={String(thread)} />
           </div>
+        ) : g.view === "ui-studio" ? (
+          <UiStudio />
         ) : null
       ) : "url" in g ? (
         <iframe title={g.title ?? g.id} src={g.url} allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" className="block w-full border-0 bg-background" style={{ height: h ?? 480 }} />

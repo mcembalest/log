@@ -467,8 +467,7 @@ export const startEvents = ({
 		const removedNow = []; // closed "removed" in this pass: a renamed formula below may continue one
 		const open = store.open();
 		for (const job of open) {
-			// `rexcel set --replace` with the very same line: the engine sees no change and runs nothing new, so the run
-			// going on is the new record's; else both records stay open, both claiming the formula.
+			// Same line re-set via --replace: engine runs nothing new, so hand the active run to the new record.
 			const by = job.replacedBy && store.read(job.replacedBy.job);
 			if (by && !by.closed && by.addr === job.addr && by.formula === job.formula && formulas.get(job.addr) === job.formula) {
 				handOver(job, by);
@@ -478,7 +477,6 @@ export const startEvents = ({
 				claimed.add(job.addr);
 				continue;
 			}
-			// Renamed by the engine: its block now has another address, whose formula is this one, renamed.
 			const at = job.block && labels.get(job.block);
 			if (at && at !== job.addr && formulas.has(at) && shape(formulas.get(at)) === shape(job.formula)) {
 				event(job, "renamed", `cel(${job.addr}) -> cel(${at})`);
@@ -487,9 +485,7 @@ export const startEvents = ({
 				claimed.add(at);
 				continue;
 			}
-			// Its -b refs rewritten by the engine (a cel it reads was split or moved: 1.001 -> 1.0010): the same job, reading
-			// the new address. Not a replacement, unless `rexcel set` queued exactly the new line here; else a rewrite
-			// would close a running checker "replaced" and open a record that never sees its run.
+			// Rewritten -b refs after a split/move: still the same job unless `rexcel set` queued that exact line here.
 			const now_ = formulas.get(job.addr);
 			if (now_ !== undefined && shape(now_) === shape(job.formula) && !open.some((j) => j.id !== job.id && j.addr === job.addr && j.formula === now_)) {
 				event(job, "renamed", `reads ${refsOf(now_).map((a) => `cel(${a})`).join(", ") || "no cel"} now (was ${refsOf(job.formula).map((a) => `cel(${a})`).join(", ")})`);
@@ -499,10 +495,7 @@ export const startEvents = ({
 				claimed.add(job.addr);
 				continue;
 			}
-			// rexcel set writes its queued record a moment before the formula. Only its records wait for the file: one this
-			// watcher opened from the file (setBy macros or rerun, or adopted) was there already, so another formula there now
-			// replaced it. `echo shell-ok` written 1s after the cycle formula's job opened kept that job
-			// (queued, under QUEUED_MS); its run went to the old job and its own job, opened 10s later, stayed queued.
+			// rexcel set writes its queued record slightly before the formula; watcher-opened records were already there.
 			if (job.outcome === "queued" && !job.setBy && !job.adopted && now - (job.set ?? 0) < QUEUED_MS) {
 				claimed.add(job.addr);
 				continue;
@@ -513,31 +506,36 @@ export const startEvents = ({
 				removedNow.push(job);
 			}
 		}
-		// A job that ended on its own (DONE:, exit, ...) still stands for its formula while the formula stays.
+		// A closed job (DONE:, exit, ...) still stands for its formula while the formula stays; track by live block too
+		// so a dead job at the new address cannot shadow a renamed closed job on the next tick.
 		const latest = new Map();
-		for (const j of store.all()) latest.set(j.addr, j);
-		for (const [addr, j] of latest) {
-			if (!j.closed || j.closedBy === "replaced" || j.closedBy === "removed") continue;
-			const at = j.block && labels.get(j.block);
+		const latestByBlock = new Map();
+		for (const j of store.all()) {
+			latest.set(j.addr, j);
+			if (j.block) latestByBlock.set(j.block, j);
+		}
+		const claimClosed = (j: any, addr: string, at: string | undefined) => {
+			if (!j.closed || j.closedBy === "replaced" || j.closedBy === "removed") return;
 			if (at && at !== addr && formulas.has(at) && shape(formulas.get(at)) === shape(j.formula) && !claimed.has(at)) {
-				Object.assign(j, { addr: at, formula: formulas.get(at) }); // renamed by the engine after it ended
+				Object.assign(j, { addr: at, formula: formulas.get(at) });
 				save(j);
 				claimed.add(at);
-			} else if (formulas.get(addr) === j.formula) claimed.add(addr);
+			} else if ((!at || at === addr) && formulas.get(addr) === j.formula) claimed.add(addr);
+		};
+		for (const [block, j] of latestByBlock) {
+			const at = blocks.has(block) ? labels.get(block) : undefined;
+			if (at && !claimed.has(at)) claimClosed(j, j.addr, at);
 		}
+		for (const [addr, j] of latest) if (!claimed.has(addr)) claimClosed(j, addr, j.block && labels.get(j.block));
 		for (const [addr, formula] of formulas) {
 			if (claimed.has(addr)) continue;
-			// A formula nobody queued: typed in the macro bar, edited by hand, or there before this watcher started.
 			const set = first ? undefined : now;
 			const job = { id: jobId(now, addr), ...describe(addr, formula), set, outcome: "queued", runs: [], events: [] };
-			// The engine renamed a cel and this pass missed it (its label not read yet), so the job closed
-			// "removed" and its formula, renamed, has no record: the new record continues the old one. It carries the old
-			// one's id (continues), agent, worktree, scratch and container, so the old one's residue is held while it is
-			// open (jobs.ts heldBy) and goes when it closes.
+			// If a renamed cel closed "removed" before its label refreshed, link the new record so its residue stays held.
 			const sameShape = [...formulas].filter(([a, f]) => !claimed.has(a) && shape(f) === shape(formula)).length;
 			const link = continued(addr, formula, removedNow, now, sameShape);
 			if (!set) job.adopted = true;
-			else job.setBy = "macros"; // its set is when this watcher noticed it (jobs.ts resultFrom)
+			else job.setBy = "macros";
 			while (store.read(job.id)) job.id += "+";
 			if (link) carry(job, link.was, RESIDUE, { unsure: link.unsure });
 			save(job);

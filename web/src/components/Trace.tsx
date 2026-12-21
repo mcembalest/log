@@ -158,7 +158,13 @@ const Thought = memo(function Thought({ text, live }: { text: string; live?: boo
               live && !open && "trace-fade-top max-h-[7.5rem] overflow-hidden",
             )}
           >
-            {text.trim()}
+            {text.trim().split(/(\*\*[^*\n]+\*\*)/g).map((seg, idx) =>
+              seg.startsWith("**") && seg.endsWith("**") && seg.length > 4 ? (
+                <strong key={idx} className="font-semibold not-italic text-foreground/85">{seg.slice(2, -2)}</strong>
+              ) : (
+                <Fragment key={idx}>{seg}</Fragment>
+              ),
+            )}
             {live && <span className="trace-caret" />}
           </div>
         )}
@@ -220,7 +226,7 @@ const Action = memo(function Action({ tool }: { tool: Tool }) {
         <span className="truncate font-mono text-muted-foreground" title={tool.summary}>{lean(tool.summary)}</span>
       </button>
       {code && tool.id && (
-        <div className="mt-1 max-w-[min(42rem,100%)] rounded-lg border border-emerald-500/20 bg-emerald-500/[0.03] px-3 pt-1">
+        <div className="mt-1 w-full max-w-[min(42rem,100%)] rounded-lg border border-emerald-500/20 bg-emerald-500/[0.03] px-3 pt-1">
           <CodemodeStep id={tool.id} />
         </div>
       )}

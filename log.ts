@@ -70,11 +70,12 @@ import { drivers, setWorkerModel, signedIn, warmAccounts, WORKER_MODELS } from "
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, setNeonPlan, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
+import { createCodemodeInspector, createCodemodeMeterStore } from "./server/codemode-calls.ts";
 import { migrate as migrateSideFiles } from "./scripts/one-record.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
 import { authPath, credentials, envModel, modelName, MODELS, piAdapters } from "./harness/models.ts";
-import { bashCap, replaySafe } from "./harness/codemode.ts";
+import { bashCap, codemodeMeter, replaySafe } from "./harness/codemode.ts";
 import { harnessText, latentText, memoryText, preambleText, rexcelText, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, recent, text, toMessage, TURNS } from "./server/messages.ts";
@@ -287,7 +288,7 @@ registry.install(
 );
 
 // Artifacts (artifacts.ts): the artifact tool, here and in each artifact's own thread.
-registry.install(artifactExtension);
+for (const e of [artifactExtension, codemodeMeter(createCodemodeMeterStore(dbPath))]) registry.install(e);
 // The harnesses' one GenerationTask extension (harness.ts): which thread a request is for, for a harness that keeps
 // its own session (Neon), and that harness's own tool calls committed as entries after each response.
 registry.install(harnesses.extension());
@@ -381,36 +382,10 @@ const toolCall = async (id) => {
 				c.type === "image" ? { type: "image", src: `data:${c.mimeType};base64,${c.data}` } : { type: "text", text: c.text ?? "" },
 			),
 		},
-		...(call.name === "codemode" && { calls: codemodeCalls(result?.details?.calls, resultEntry?.byTaskId) }),
+		...(call.name === "codemode" && inspectCodemode(id, result, resultEntry?.byTaskId, where.call)),
 	};
 };
-
-// A codemode script's tool calls, for the wiring diagram under its step: the result's details (name, args cut for
-// display, status, error) in call order, each with when it ran, from its nested pi.tool task (keyed c<id>, owned by
-// the codemode call's task). Read-only, straight from log.sqlite: the harness keeps no API for a task's children.
-let tasksDb;
-const codemodeCalls = (calls, taskId) => {
-	if (!Array.isArray(calls)) return undefined;
-	const times = new Map();
-	if (Number.isInteger(taskId)) {
-		try {
-			tasksDb ??= new DatabaseSync(dbPath, { readOnly: true });
-			const rows = tasksDb
-				.prepare(
-					`SELECT json_extract(record, '$.input.key') AS key, json_extract(record, '$.startedAt') AS start, json_extract(record, '$.endedAt') AS end
-					 FROM tasks WHERE id > ? AND json_extract(record, '$.input.kind') = 'nested' AND json_extract(record, '$.input.parent') = ?`,
-				)
-				.all(taskId, taskId);
-			for (const r of rows) times.set(r.key, r);
-		} catch (e) {
-			console.log(`log: codemode call times: ${e.message}`);
-		}
-	}
-	return calls.map((c) => {
-		const t = times.get(`c${c.id}`);
-		return { ...c, ...(t?.start != null && { start: t.start }), ...(t?.end != null && { end: t.end }) };
-	});
-};
+const inspectCodemode = createCodemodeInspector(dbPath);
 
 const clients = new Set();
 const broadcast = (event) => {
@@ -727,7 +702,7 @@ startTailnet({
 	tell: (note) => root.submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at: Date.now() } }, whenBusy: "followUp" }, ctx),
 });
 // The sheet viewer and remote control (sheet.ts): layout, live cel streams, typing into a cel.
-const sheetView = startSheet({ home, session: SHEET, stuck: (b) => events?.stuck(b), jobs: () => jobStore.all(), todos: () => todos });
+const sheetView = startSheet({ home, session: SHEET, stuck: (b) => events?.stuck(b), jobs: () => jobStore.all(), todos: () => todos, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)) });
 setInterval(() => tidySheet({ home, jobs: () => jobStore.all() }), 3600_000).unref();
 const usageOverview = createOverview({ home, getQuota: (since?: number) => quotaReport({ home, prices: NEON_KEY_PRICES, since, claudeCode: since ? claudeCodeCalls({ since }) : undefined }) });
 // Lifetime cost per day and moments, for the Cost explorer (costhistory.ts): GET /api/cost/daily.
@@ -1123,7 +1098,7 @@ const serve = async (req, res) => {
 	if (url.pathname.startsWith("/api/cost/")) if (await costView.handle(req, res, url, { json })) return;
 	if (jobsView(req, res, url)) return;
 	if (whyView(req, res, url)) return;
-	if (url.pathname.startsWith("/api/sheet") || url.pathname.startsWith("/api/cel/")) if (await sheetView.handle(req, res, url, { json })) return;
+	if (url.pathname.startsWith("/api/sheet") || url.pathname.startsWith("/api/cel/") || url.pathname === "/api/runs" || url.pathname.startsWith("/api/runs/")) if (await sheetView.handle(req, res, url, { json })) return;
 	// "Something's wrong" from a screen (the routing map is web/src/lib/dispatch.ts):
 	// {to, screen, item?, tab?, title?, text, url, at} lands in the owner thread `to` as a third-person message, and a
 	// one-line copy goes to the Log room, which watches for repeats and drift. Answers {to, name, copy?}.

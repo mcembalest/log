@@ -1,13 +1,17 @@
-// A codemode step, opened under the turn's steps: a wiring diagram of the calls it made, then the script (highlighted,
-// first lines only until Show all). The calls come from the server (GET /api/tool/<id>: the result's details joined with
-// each nested task's start and end), never from parsing the script. Calls that overlapped in time split the wire
-// (parallel); groups that didn't follow each other down it (sequential).
-// Hand-rolled SVG: no stock shadcn component draws a diagram; each box's detail is a stock Popover (tap) plus a title (hover).
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+// A codemode step: (1) Tufte summary + out-of-context vs. returned byte compression hairline,
+// (2) an enriched monoidal string diagram (Wiring: ∘ sequential, ⊗ parallel, typed effect-encoded morphism boxes,
+// byte-weighted wires, and embedded globally-consistent latency bars) with a 1-tap toggle to a globally-scaled
+// Waterfall timeline (both sharing one linear ms scale across all mounted messages), and
+// (3) the script folded behind a one-line toggle.
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { ChevronRight } from "lucide-react"
 import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useFold } from "@/lib/fold"
+import { useView } from "@/lib/view"
 import { Skeleton } from "@/components/ui/skeleton"
+
+export type EffectClass = "read" | "write" | "model"
 
 export type CodemodeCall = {
   id: number
@@ -18,112 +22,310 @@ export type CodemodeCall = {
   error?: string
   start?: number
   end?: number
+  outputBytes?: number
+  effect?: EffectClass
 }
 
-const LINES = 8
+export type CodemodeSummary = {
+  outBytes: number
+  inBytes: number
+  ratio?: number
+  wallMs?: number
+  t0?: number
+  t1?: number
+  reads: number
+  writes: number
+  models: number
+  errors: number
+  live?: boolean
+}
+
+type ToolPayload = {
+  arguments: Record<string, unknown>
+  calls?: CodemodeCall[]
+  summary?: CodemodeSummary
+  result?: unknown
+}
 
 let hljsPromise: Promise<typeof import("highlight.js/lib/common").default> | undefined
 
-// Show all or not is kept by the step's id (lib/fold).
-export function Script({ id, code }: { id: string; code: string }) {
-  const [all, setAll] = useFold(id)
+export function Script({ id, code, defaultOpen = false }: { id: string; code: string; defaultOpen?: boolean }) {
+  const [stored, setStored] = useFold(id)
+  const open = defaultOpen ? !stored : stored
+  const toggle = () => setStored(!stored)
   const [html, setHtml] = useState<string>()
   const lines = code.replace(/\n$/, "").split("\n")
-  // Hiding just a line or two saves nothing.
-  const long = lines.length > LINES + 2
-  const shown = all || !long ? code : lines.slice(0, LINES).join("\n")
+
   useEffect(() => {
+    if (!open) return
     let live = true
     setHtml(undefined)
     ;(hljsPromise ??= import("highlight.js/lib/common").then((m) => m.default)).then((hljs) => {
-      if (live) setHtml(hljs.highlight(shown, { language: "javascript", ignoreIllegals: true }).value)
+      if (live) setHtml(hljs.highlight(code, { language: "javascript", ignoreIllegals: true }).value)
     })
     return () => {
       live = false
     }
-  }, [shown])
+  }, [code, open])
+
   return (
     <div className="flex flex-col gap-1">
-      <div className="overflow-x-auto rounded-lg bg-black/5 dark:bg-white/5">
-        {html !== undefined ? (
-          <pre className="hljs p-3 font-mono text-xs leading-relaxed" dangerouslySetInnerHTML={{ __html: html }} />
-        ) : (
-          <pre className="p-3 font-mono text-xs leading-relaxed">{shown}</pre>
-        )}
-      </div>
-      {long && (
-        <button onClick={() => setAll(!all)} aria-expanded={all} data-fold={id} data-use="Expand all" className="w-fit text-meta text-muted-foreground hover:text-foreground max-sm:min-h-10 max-sm:text-xs">
-          {all ? "Show less" : `Show all ${lines.length} lines`}
-        </button>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        data-fold={id}
+        data-use="Toggle script"
+        className="inline-flex w-fit items-center gap-1 py-0.5 font-mono text-[11px] text-muted-foreground transition-colors hover:text-foreground max-sm:min-h-8"
+      >
+        <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
+        <span>script · {lines.length} {lines.length === 1 ? "line" : "lines"}</span>
+      </button>
+      {open && (
+        <div className="max-h-72 overflow-auto rounded-md bg-black/5 dark:bg-white/5">
+          {html !== undefined ? (
+            <pre className="hljs p-2.5 font-mono text-[11px] leading-relaxed" dangerouslySetInnerHTML={{ __html: html }} />
+          ) : (
+            <pre className="p-2.5 font-mono text-[11px] leading-relaxed">{code}</pre>
+          )}
+        </div>
       )}
     </div>
   )
 }
 
-// What a box says after the tool's name: the command, path or the like, cut to ~40 characters.
-const summary = (args: string) => {
-  let a: unknown
-  try {
-    a = JSON.parse(args)
-  } catch {
-    // Cut for display, so no longer JSON: take the command or path from its start.
-    const m = /^\{"(?:command|path|pattern|url|query)":"((?:[^"\\]|\\.)*)/.exec(args)
-    a = m ? { command: m[1].replace(/\\(.)/g, "$1") } : args
-  }
-  const o = (a && typeof a === "object" ? a : {}) as Record<string, unknown>
-  const what = o.command ?? o.path ?? o.pattern ?? o.url ?? o.query ?? (Array.isArray(a) && typeof a[0] === "string" ? a[0] : undefined)
-  const text = typeof what === "string" ? (what.split("\n").find((l) => l.trim()) ?? "") : typeof a === "string" ? a : args
-  return text.length > 40 ? `${text.slice(0, 40)}…` : text
+const fmtBytes = (b?: number) => {
+  if (!b || b <= 0) return "0 B"
+  if (b < 1024) return `${b} B`
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`
+  return `${(b / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const seconds = (ms?: number) => (ms === undefined ? "" : ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)} s`)
+const fmtMs = (ms?: number) => {
+  if (ms === undefined) return ""
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  if (ms >= 60_000) {
+    const m = Math.floor(ms / 60_000)
+    const s = Math.round((ms % 60_000) / 1000)
+    return s ? `${m}m ${s}s` : `${m}m`
+  }
+  const s = ms / 1000
+  return Number.isInteger(s) ? `${s} s` : `${s.toFixed(ms < 10000 ? 2 : 1)} s`
+}
 
-// Calls in groups that overlapped in time, in time order. Calls without times (an older record) each stand alone.
-function groups(calls: CodemodeCall[]): CodemodeCall[][] {
-  const timed = calls.filter((c) => c.start !== undefined && c.end !== undefined).sort((a, b) => a.start! - b.start! || a.id - b.id)
+// Globally consistent linear time scale shared across all mounted codemode strips:
+// every latency bar in every message uses the same pixels-per-millisecond, snapped up to clean Tufte ticks.
+const FLOOR_MS = 1000
+const NICE_MS = [1000, 2000, 5000, 10000, 15000, 20000, 30000, 45000, 60000, 90000, 120000, 180000, 300000, 600000]
+const niceCeil = (ms: number) => NICE_MS.find((t) => t >= ms) ?? Math.ceil(ms / 60_000) * 60_000
+
+const stripSpans = new Map<string, number>()
+const spanListeners = new Set<() => void>()
+let globalScaleMs = FLOOR_MS
+const recomputeScale = () => {
+  let max = FLOOR_MS
+  for (const v of stripSpans.values()) if (v > max) max = v
+  const next = niceCeil(max)
+  if (next !== globalScaleMs) {
+    globalScaleMs = next
+    for (const l of spanListeners) l()
+  }
+}
+const subscribeScale = (l: () => void) => {
+  spanListeners.add(l)
+  return () => spanListeners.delete(l)
+}
+function useGlobalSpan(key: string, localSpan?: number) {
+  useEffect(() => {
+    if (localSpan !== undefined && localSpan > 0) stripSpans.set(key, localSpan)
+    else stripSpans.delete(key)
+    recomputeScale()
+    return () => {
+      stripSpans.delete(key)
+      recomputeScale()
+    }
+  }, [key, localSpan])
+  return useSyncExternalStore(subscribeScale, () => globalScaleMs)
+}
+
+const unesc = (s: string) => s.replace(/\\([nrt"\\])/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c))
+
+const parseArgs = (args: string): Record<string, unknown> => {
+  try {
+    const parsed = JSON.parse(args)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+  } catch {
+    const m = /^\{"(command|path|pattern|url|query|action)":"((?:[^"\\]|\\.)*)/.exec(args)
+    if (m) return { [m[1]]: unesc(m[2]) }
+  }
+  return {}
+}
+
+const targetOf = (args: string): string => {
+  const o = parseArgs(args)
+  if (typeof o.path === "string") {
+    const clean = o.path.replace(/^\/Users\/[^/]+\/(?:Code\/[^/]+\/)?/, "")
+    const parts = clean.split("/").filter(Boolean)
+    return parts.length > 2 ? parts.slice(-2).join("/") : clean
+  }
+  if (typeof o.command === "string") {
+    const lines = o.command
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#") && !/^export\s+PATH=/.test(l) && !/^cd\s+\S+$/.test(l) && !/^sleep\s+\d+$/.test(l))
+    return (lines[0] ?? o.command.trim()).replace(/^(?:(?:export PATH=\S+|cd \S+)\s*(?:&&|;)\s*)+/, "")
+  }
+  if (typeof o.query === "string") return o.query
+  if (typeof o.pattern === "string") return o.pattern
+  if (typeof o.url === "string") return o.url.replace(/^https?:\/\//, "")
+  if (typeof o.action === "string") return [o.action, o.id ?? o.title ?? ""].filter(Boolean).join(" ")
+  if (typeof o.topic === "string") return o.topic
+  return ""
+}
+
+const inferEffect = (c: CodemodeCall): EffectClass => {
+  if (c.effect) return c.effect
+  const low = c.name.toLowerCase()
+  if (low.includes("classify") || low.includes("generateimage")) return "model"
+  if (["read", "grep", "find", "ls", "history"].includes(low)) return "read"
+  return "write"
+}
+
+// Concise morphism type signature for a call box (read/write/model semantics at a glance).
+const typeTag = (c: CodemodeCall): string => {
+  const n = c.name.toLowerCase()
+  const o = parseArgs(c.args)
+  if (n === "read") return typeof o.path === "string" && /\.(png|jpe?g|gif|webp)$/i.test(o.path) ? "path→img" : "path→str"
+  if (n === "edit") return "Δ file"
+  if (n === "write") return "→ file"
+  if (n === "bash") return "sh→out"
+  if (n === "grep" || n === "find" || n === "ls") return "fs→list"
+  if (n === "history") return "log→hits"
+  if (n === "todo") return o.set || o.items || o.drop ? "todo Δ" : "→ todos"
+  if (n === "artifact") return typeof o.action === "string" ? `art·${o.action}` : "art"
+  if (n === "memory") return o.write ? "mem Δ" : "mem→str"
+  if (n === "standing") return o.list ? "→ asks" : "ask Δ"
+  if (n === "keys") return o.set || o.drop ? "key Δ" : "→ keys"
+  if (n.includes("classify")) return "cls ◆"
+  if (n.includes("generateimage")) return "img ◆"
+  return inferEffect(c)
+}
+
+const wireWidth = (bytes?: number) => {
+  if (!bytes || bytes <= 0) return 1.35
+  return Math.min(3.2, 1.35 + Math.log10(1 + bytes / 256) * 0.72)
+}
+
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s)
+
+// Hairline context-compression strip: how much data stayed out of context vs. crossed into the model.
+function CompressionStrip({ summary, callCount, axisSpan }: { summary?: CodemodeSummary; callCount: number; axisSpan?: number }) {
+  if (!summary) return null
+  const { outBytes, inBytes, ratio, wallMs, reads, writes, models, errors, live } = summary
+  const total = outBytes + inBytes
+  const inFrac = total > 0 && inBytes > 0 ? Math.max(0.03, Math.min(0.95, inBytes / total)) : 0
+  const bits: string[] = []
+  bits.push(`${callCount} ${callCount === 1 ? "call" : "calls"}`)
+  if (wallMs !== undefined) bits.push(fmtMs(wallMs))
+  const eff: string[] = []
+  if (reads) eff.push(`${reads}r`)
+  if (writes) eff.push(`${writes}w`)
+  if (models) eff.push(`${models}m`)
+  if (eff.length) bits.push(eff.join(" "))
+  if (errors) bits.push(`${errors} err`)
+
+  return (
+    <div className="flex flex-col gap-1 pb-0.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+        <span className="font-mono text-muted-foreground">
+          {bits.join(" · ")}
+          {live && <span className="ml-1.5 text-emerald-600 dark:text-emerald-400">live</span>}
+        </span>
+        <span className="font-mono text-muted-foreground">
+          {!live && (outBytes > 0 || inBytes > 0) ? (
+            outBytes > 0 ? (
+              <>
+                <span>{fmtBytes(outBytes)} out</span>
+                <span className="mx-1 opacity-50">→</span>
+                <span className="text-foreground">{fmtBytes(inBytes)} in</span>
+                {ratio !== undefined && ratio >= 1.2 && (
+                  <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({ratio >= 10 ? Math.round(ratio) : ratio}×)</span>
+                )}
+              </>
+            ) : (
+              <span className="text-foreground">{fmtBytes(inBytes)} returned</span>
+            )
+          ) : axisSpan ? (
+            <span className="opacity-65">scale {fmtMs(axisSpan)}</span>
+          ) : null}
+        </span>
+      </div>
+      {!live && outBytes > 0 && (
+        <div
+          className="flex h-[3px] w-full overflow-hidden rounded-full bg-foreground/12"
+          title={`${fmtBytes(outBytes)} processed out of context, ${fmtBytes(inBytes)} returned to model`}
+        >
+          <div className="h-full bg-foreground/30" style={{ width: `${(1 - inFrac) * 100}%` }} />
+          <div className="h-full bg-emerald-500" style={{ width: `${inFrac * 100}%` }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ---- Enriched Monoidal String Diagram (Wiring) ----
+// Calls grouped by temporal overlap (⊗ parallel) in sequential order (∘). Each morphism box encodes:
+// effect class (○ read, ● write, ◆ model, ✕ error), type signature, target, latency + output bytes,
+// and an embedded bottom latency bar on the global linear scale shared across messages.
+function groupsOf(calls: CodemodeCall[]): CodemodeCall[][] {
+  const timed = calls.filter((c) => c.start !== undefined).sort((a, b) => a.start! - b.start! || a.id - b.id)
   if (timed.length < calls.length) return [...calls].sort((a, b) => a.id - b.id).map((c) => [c])
   const out: CodemodeCall[][] = []
   let end = -Infinity
+  const now = Date.now()
   for (const c of timed) {
+    const ce = c.end ?? (c.status === "running" ? now : c.start! + (c.durationMs ?? 0))
     if (c.start! < end) out.at(-1)!.push(c)
     else out.push([c])
-    end = Math.max(end, c.end!)
+    end = Math.max(end, ce)
   }
   return out
 }
 
-// The diagram's measures, in px. A stage (a wire segment and a row of boxes) comes to about 40-60 px.
-const BOX_H = 46 // a box: name, argument, duration
-const GAP = 16 // the wire between two stages
-const FAN = 16 // a split or merge
-const BUS = 9 // from a row's bus to its boxes, when a parallel group wraps
-const ROW_GAP = 6 // between the wrapped rows of one group
-const SEP = 8 // between boxes side by side
-const MIN_W = 96 // narrower than this, a group wraps into rows instead
-const ONE_W = 240 // the widest a box gets
-const MAX_W = 640 // the widest the whole diagram gets
-const RAIL = 10 // room either side of a wrapped group for its rails
-const TERM = 22 // the script and return terminals
+const BOX_H = 50
+const GAP = 16
+const FAN = 16
+const BUS = 9
+const ROW_GAP = 6
+const SEP = 8
+const MIN_W = 112
+const ONE_W = 264
+const MAX_W = 640
+const RAIL = 10
+const TERM = 20
 
 type Placed = { call: CodemodeCall; x: number; y: number; w: number }
+type Wire = { d: string; strokeW: number; emerald?: boolean; dashed?: boolean }
 type Mark = { x: number; y: number; text: string; end?: boolean }
 
-// Lays the groups out top to bottom on one trunk at the middle: a single call sits on it; a parallel group splits it
-// into one wire per call and merges them again; a group too wide for one row wraps, its rows hung between two rails.
-function layout(gs: CodemodeCall[][], width: number) {
+function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBytes?: number) {
   const wd = Math.min(width, MAX_W)
   const cx = Math.round(wd / 2)
   const boxes: Placed[] = []
-  const wires: string[] = []
+  const wires: Wire[] = []
   const dots: [number, number][] = []
   const marks: Mark[] = []
   let y = TERM
+  let prevBytes = 0
+
   gs.forEach((g, i) => {
-    wires.push(`M${cx} ${y}v${GAP}`)
+    wires.push({ d: `M${cx} ${y}v${GAP}`, strokeW: wireWidth(prevBytes) })
     const mid = y + GAP / 2 + 3.5
-    if (i > 0) marks.push({ x: cx - 7, y: mid, text: "∘", end: true })
-    if (g.length > 1) marks.push({ x: cx + 7, y: mid, text: `⊗ parallel ×${g.length}` })
+    if (i > 0) marks.push({ x: cx - 8, y: mid, text: "∘", end: true })
+    if (g.length > 1) marks.push({ x: cx + 8, y: mid, text: `⊗ ×${g.length}` })
     y += GAP
+    prevBytes = g.reduce((n, c) => n + (c.outputBytes ?? 0), 0)
+
     if (g.length === 1) {
       const w = Math.min(wd, ONE_W)
       boxes.push({ call: g[0], x: cx - w / 2, y, w })
@@ -140,100 +342,364 @@ function layout(gs: CodemodeCall[][], width: number) {
     const mx = (j: number) => colX(j) + w / 2
     dots.push([cx, y])
     if (oneRow) {
-      // Split, one box per wire, merge: the wires bend out from the trunk and back.
       const top = y + FAN
       const bottom = top + BOX_H
       g.forEach((c, j) => {
         boxes.push({ call: c, x: colX(j), y: top, w })
-        wires.push(`M${cx} ${y}C${cx} ${y + FAN * 0.6} ${mx(j)} ${top - FAN * 0.6} ${mx(j)} ${top}`)
-        wires.push(`M${mx(j)} ${bottom}C${mx(j)} ${bottom + FAN * 0.6} ${cx} ${bottom + FAN * 0.4} ${cx} ${bottom + FAN}`)
+        wires.push({ d: `M${cx} ${y}C${cx} ${y + FAN * 0.6} ${mx(j)} ${top - FAN * 0.6} ${mx(j)} ${top}`, strokeW: 1.3 })
+        wires.push({
+          d: `M${mx(j)} ${bottom}C${mx(j)} ${bottom + FAN * 0.6} ${cx} ${bottom + FAN * 0.4} ${cx} ${bottom + FAN}`,
+          strokeW: wireWidth(c.outputBytes),
+          dashed: c.status === "running",
+        })
       })
       y = bottom + FAN
     } else {
-      // Wrapped: each row hangs off its own bus; a rail at the left feeds the buses above, one at the right takes
-      // the buses below down to the merge.
       const rows = Math.ceil(g.length / cols)
       const xl = x0 - RAIL / 2 - 2
       const xr = x0 + cols * w + (cols - 1) * SEP + RAIL / 2 + 2
       const rowH = BUS + BOX_H + BUS + ROW_GAP
-      wires.push(`M${cx} ${y}v${FAN}`)
+      wires.push({ d: `M${cx} ${y}v${FAN}`, strokeW: 1.3 })
       const first = y + FAN
       for (let r = 0; r < rows; r++) {
         const ry = first + r * rowH
         const row = g.slice(r * cols, (r + 1) * cols)
         const yb = ry + BUS + BOX_H + BUS
-        wires.push(`M${xl} ${ry}H${mx(row.length - 1)}`, `M${mx(0)} ${yb}H${xr}`)
+        wires.push({ d: `M${xl} ${ry}H${mx(row.length - 1)}`, strokeW: 1.25 })
+        wires.push({ d: `M${mx(0)} ${yb}H${xr}`, strokeW: 1.4 })
         row.forEach((c, j) => {
           boxes.push({ call: c, x: colX(j), y: ry + BUS, w })
-          wires.push(`M${mx(j)} ${ry}v${BUS}`, `M${mx(j)} ${yb - BUS}v${BUS}`)
+          wires.push({ d: `M${mx(j)} ${ry}v${BUS}`, strokeW: 1.25 })
+          wires.push({ d: `M${mx(j)} ${yb - BUS}v${BUS}`, strokeW: wireWidth(c.outputBytes), dashed: c.status === "running" })
         })
       }
       const last = first + (rows - 1) * rowH
       const lastBottom = last + BUS + BOX_H + BUS
-      wires.push(`M${xl} ${first}V${last}`, `M${xr} ${first + BUS + BOX_H + BUS}V${lastBottom}`, `M${cx} ${lastBottom}v${FAN}`)
+      wires.push({ d: `M${xl} ${first}V${last}`, strokeW: 1.25 })
+      wires.push({ d: `M${xr} ${first + BUS + BOX_H + BUS}V${lastBottom}`, strokeW: 1.4 })
+      wires.push({ d: `M${cx} ${lastBottom}v${FAN}`, strokeW: wireWidth(prevBytes) })
       y = lastBottom + FAN
     }
     dots.push([cx, y])
   })
-  wires.push(`M${cx} ${y}v${GAP}`)
+
+  wires.push({ d: `M${cx} ${y}v${GAP}`, strokeW: wireWidth(inBytes), emerald: !live && !!inBytes, dashed: !!live })
   y += GAP
   return { wd, cx, boxes, wires, dots, marks, height: y + TERM }
 }
 
-const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s)
-
-function Box({ call, x, y, w }: Placed) {
-  const ms = call.durationMs ?? (call.start !== undefined && call.end !== undefined ? call.end - call.start : undefined)
+function CallPopover({ call, ms, eff, children }: { call: CodemodeCall; ms?: number; eff: EffectClass; children: React.ReactNode }) {
   const bad = call.status === "error"
-  const running = call.status === "running"
-  const tip = [call.name, seconds(ms), call.status !== "ok" && call.status].filter(Boolean).join(" · ")
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <g role="button" tabIndex={0} aria-label={tip} className={cn("group cursor-pointer outline-none", bad && "text-red-600 dark:text-red-400", running && "animate-pulse")}>
-          <title>{tip}</title>
-          <rect
-            x={x + 0.75}
-            y={y + 0.75}
-            width={w - 1.5}
-            height={BOX_H - 1.5}
-            rx={7}
-            className="fill-background transition-colors group-hover:fill-muted group-focus-visible:fill-muted"
-            stroke="currentColor"
-            strokeOpacity={bad ? 0.9 : 0.5}
-            strokeWidth={1.5}
-            strokeDasharray={call.status === "cancelled" || running ? "4 3" : undefined}
-          />
-          <text x={x + 8} y={y + 15} fill="currentColor" fontSize={11.5} fontWeight={600}>
-            {cut(call.name, Math.floor((w - 16) / 6.8))}
-          </text>
-          <text x={x + 8} y={y + 28} fill="currentColor" fillOpacity={0.75} fontSize={10} className="font-mono">
-            {cut(summary(call.args), Math.floor((w - 16) / 6.1))}
-          </text>
-          <text x={x + 8} y={y + 40} fill="currentColor" fillOpacity={0.55} fontSize={9.5} className="tabular-nums">
-            {[seconds(ms), call.status !== "ok" && call.status].filter(Boolean).join(" · ")}
-          </text>
-        </g>
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
       <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] text-xs" align="start">
-        <div className="flex items-center gap-2">
-          <span className="font-medium">{call.name}</span>
-          <span className={cn(bad ? "text-red-500" : call.status === "ok" ? "text-green-600 dark:text-green-500" : "text-muted-foreground")}>{call.status}</span>
-          <span className="ml-auto tabular-nums text-muted-foreground">{seconds(ms)}</span>
+        <div className="flex items-center gap-1.5 pb-1">
+          <span className="font-mono font-semibold">{call.name}</span>
+          <span className="rounded bg-muted px-1.5 py-px font-mono text-[10px] text-muted-foreground">{typeTag(call)}</span>
+          <span className="font-mono text-[10px] text-muted-foreground/75">{eff}</span>
+          <span className={cn(bad ? "text-red-500" : call.status === "ok" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+            {call.status}
+          </span>
+          <span className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground">
+            {[fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : ""].filter(Boolean).join(" · ")}
+          </span>
         </div>
         <pre className="max-h-48 overflow-auto font-mono text-meta whitespace-pre-wrap break-all text-muted-foreground">{call.args}</pre>
-        {call.error && <pre className="max-h-32 overflow-auto font-mono text-meta whitespace-pre-wrap text-red-500">{call.error}</pre>}
+        {call.error && <pre className="mt-1 max-h-32 overflow-auto font-mono text-meta whitespace-pre-wrap text-red-500">{call.error}</pre>}
       </PopoverContent>
     </Popover>
   )
 }
 
-// The calls as a string diagram, read top to bottom: the script's wire runs down to its return, through a box per
-// call; calls that ran at once split the wire and merge it again. Sized to its container, so it never scrolls sideways.
-export function Wiring({ calls }: { calls: CodemodeCall[] }) {
-  const gs = useMemo(() => groups(calls), [calls])
+function MorphismBox({ call, x, y, w, axisSpan }: Placed & { axisSpan: number }) {
+  const eff = inferEffect(call)
+  const bad = call.status === "error"
+  const running = call.status === "running"
+  const ms = call.durationMs ?? (call.start !== undefined && call.end !== undefined ? call.end - call.start : undefined)
+  const tgt = targetOf(call.args)
+  const sig = typeTag(call)
+  const tip = [call.name, sig, tgt, fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : "", call.status !== "ok" ? call.status : ""].filter(Boolean).join(" · ")
+
+  // Globally consistent latency bar flush along the box's bottom edge: exact same ms-to-fraction ratio across all messages.
+  const innerW = Math.max(8, w - 16)
+  const barFrac = ms !== undefined && axisSpan > 0 ? Math.min(1, Math.max(0, ms / axisSpan)) : running ? 0.5 : 0
+  const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
+  const meta = [running ? "running…" : fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : ""].filter(Boolean).join(" · ")
+  const sigChars = sig.length
+  const nameBudget = Math.max(5, Math.floor((w - 28 - sigChars * 5.6) / 6.6))
+
+  return (
+    <CallPopover call={call} ms={ms} eff={eff}>
+      <g role="button" tabIndex={0} aria-label={tip} className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}>
+        <title>{tip}</title>
+        {/* Box frame: effect-coded */}
+        <rect
+          x={x + 0.75}
+          y={y + 0.75}
+          width={w - 1.5}
+          height={BOX_H - 1.5}
+          rx={7}
+          className={cn(
+            "transition-colors",
+            bad ? "fill-red-500/[0.08]" : eff === "model" ? "fill-emerald-500/[0.06]" : "fill-background group-hover:fill-muted/70",
+          )}
+          stroke="currentColor"
+          strokeOpacity={bad ? 0.85 : eff === "write" ? 0.55 : eff === "model" ? 0.65 : 0.35}
+          strokeWidth={eff === "write" || bad ? 1.5 : 1.15}
+          strokeDasharray={call.status === "cancelled" || running ? "4 3" : undefined}
+        />
+        {/* Left effect accent bar for mutations & model calls */}
+        {(eff === "write" || eff === "model" || bad) && (
+          <rect
+            x={x + 1.5}
+            y={y + 6}
+            width={2.5}
+            height={BOX_H - 12}
+            rx={1.25}
+            className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/65")}
+          />
+        )}
+        {/* Row 1: glyph + tool name (left), type signature (right) */}
+        {bad ? (
+          <text x={x + 11} y={y + 15} fontSize={9} fontWeight={700} fill="currentColor" textAnchor="middle">
+            ✕
+          </text>
+        ) : eff === "write" ? (
+          <circle cx={x + 11} cy={y + 11.5} r={2.3} fill="currentColor" fillOpacity={0.85} />
+        ) : eff === "model" ? (
+          <polygon points={`${x + 11},${y + 8.5} ${x + 14},${y + 11.5} ${x + 11},${y + 14.5} ${x + 8},${y + 11.5}`} className="fill-emerald-500" />
+        ) : (
+          <circle cx={x + 11} cy={y + 11.5} r={2.2} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.1} />
+        )}
+        <text x={x + 18} y={y + 14.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
+          {cut(call.name, nameBudget)}
+        </text>
+        <text x={x + w - 8} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={9} className="font-mono">
+          {sig}
+        </text>
+        {/* Row 2: target */}
+        <text x={x + 9} y={y + 27.5} fill="currentColor" fillOpacity={0.75} fontSize={9.8} className="font-mono">
+          {cut(tgt || "—", Math.max(6, Math.floor((w - 18) / 5.9)))}
+        </text>
+        {/* Row 3: latency + bytes */}
+        <text x={x + 9} y={y + 39} fill="currentColor" fillOpacity={0.58} fontSize={9} className="font-mono tabular-nums">
+          {cut(meta, Math.max(6, Math.floor((w - 18) / 5.5)))}
+        </text>
+        {/* Bottom globally-scaled latency bar */}
+        <rect x={x + 8} y={y + BOX_H - 6.5} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />
+        {barW > 0 && (
+          <rect
+            x={x + 8}
+            y={y + BOX_H - 6.5}
+            width={barW}
+            height={2.8}
+            rx={1.4}
+            className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/75")}
+          />
+        )}
+      </g>
+    </CallPopover>
+  )
+}
+
+function Terminal({ x, y, label, top, emerald }: { x: number; y: number; label: string; top?: boolean; emerald?: boolean }) {
+  return (
+    <g className={emerald ? "text-emerald-600 dark:text-emerald-400" : undefined}>
+      <circle cx={x} cy={y} r={3.2} className="fill-background" stroke="currentColor" strokeOpacity={emerald ? 0.9 : 0.6} strokeWidth={1.5} />
+      <text x={x} y={top ? y - 8 : y + 15} textAnchor="middle" fill="currentColor" fillOpacity={emerald ? 0.9 : 0.58} fontSize={9.5} fontWeight={500} className="font-mono tracking-wide">
+        {label}
+      </text>
+    </g>
+  )
+}
+
+function StringDiagram({ calls, summary, width, axisSpan }: { calls: CodemodeCall[]; summary?: CodemodeSummary; width: number; axisSpan: number }) {
+  const gs = useMemo(() => groupsOf(calls), [calls])
+  const l = useMemo(() => (width ? layoutDiagram(gs, width, summary?.live, summary?.inBytes) : undefined), [gs, width, summary?.live, summary?.inBytes])
+  if (!l) return null
+  const retLabel = summary?.live ? "running…" : summary?.inBytes ? `return · ${fmtBytes(summary.inBytes)}` : "return"
+  return (
+    <div className="flex w-full justify-center">
+      <svg width={l.wd} height={l.height} viewBox={`0 0 ${l.wd} ${l.height}`} className="block overflow-visible" role="img" aria-label={`Wiring diagram of ${calls.length} calls`}>
+        <g fill="none" strokeLinecap="round">
+          {l.wires.map((w, i) => (
+            <path
+              key={i}
+              d={w.d}
+              stroke="currentColor"
+              className={w.emerald ? "text-emerald-500" : undefined}
+              strokeOpacity={w.emerald ? 0.75 : 0.42}
+              strokeWidth={w.strokeW}
+              strokeDasharray={w.dashed ? "3 3" : undefined}
+            />
+          ))}
+        </g>
+        <g fill="currentColor" fillOpacity={0.55}>
+          {l.dots.map(([x, y], i) => (
+            <circle key={i} cx={x} cy={y} r={2.3} />
+          ))}
+        </g>
+        <g fill="currentColor" fillOpacity={0.55}>
+          {l.marks.map((m, i) => (
+            <text key={i} x={m.x} y={m.y} textAnchor={m.end ? "end" : "start"} fontSize={m.end ? 15 : 9.5} className="font-mono">
+              {m.text}
+            </text>
+          ))}
+        </g>
+        <Terminal x={l.cx} y={TERM} label="script" top />
+        {axisSpan > 1 && (
+          <text x={l.wd - 2} y={TERM - 8} textAnchor="end" fill="currentColor" fillOpacity={0.42} fontSize={8.5} className="font-mono tabular-nums">
+            bar / {fmtMs(axisSpan)}
+          </text>
+        )}
+        <Terminal x={l.cx} y={l.height - TERM} label={retLabel} emerald={!summary?.live && !!summary?.inBytes} />
+        {l.boxes.map((b) => (
+          <MorphismBox key={b.call.id} {...b} axisSpan={axisSpan} />
+        ))}
+      </svg>
+    </div>
+  )
+}
+
+// ---- Globally-Scaled Waterfall Timeline ----
+function Waterfall({
+  model,
+  summary,
+  width,
+  axisSpan,
+}: {
+  model: { sorted: CodemodeCall[]; hasTime: boolean; t0: number; t1: number; span: number }
+  summary?: CodemodeSummary
+  width: number
+  axisSpan: number
+}) {
+  const gutterW = Math.min(180, Math.max(116, Math.round(width * 0.44)))
+  const metaW = 46
+  const trackW = Math.max(48, width - gutterW - metaW - 12)
+  const rowH = 22
+  const padTop = 4
+  const padBot = 14
+  const totalH = padTop + model.sorted.length * rowH + padBot
+  const endX = model.hasTime ? gutterW + Math.min(1, model.span / axisSpan) * trackW : gutterW + trackW
+
+  return (
+    <svg width={width} height={totalH} viewBox={`0 0 ${width} ${totalH}`} className="block overflow-visible" role="img" aria-label={`Execution timeline of ${model.sorted.length} calls`}>
+      <defs>
+        <pattern id="cm-hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <line x1="0" y1="0" x2="0" y2="5" stroke="currentColor" strokeOpacity="0.55" strokeWidth="1.4" />
+        </pattern>
+      </defs>
+      {/* Shared global scale boundaries (0 .. axisSpan) */}
+      <line x1={gutterW} y1={padTop} x2={gutterW} y2={totalH - padBot} stroke="currentColor" strokeOpacity={0.14} strokeWidth={1} />
+      <line x1={gutterW + trackW} y1={padTop} x2={gutterW + trackW} y2={totalH - padBot} stroke="currentColor" strokeOpacity={0.1} strokeWidth={1} />
+      {/* This script's own completion hairline within the global scale */}
+      {model.hasTime && (
+        <line
+          x1={endX}
+          y1={padTop}
+          x2={endX}
+          y2={totalH - padBot}
+          stroke="currentColor"
+          strokeOpacity={summary?.live ? 0.35 : 0.24}
+          strokeWidth={1}
+          strokeDasharray={summary?.live ? "2 2" : undefined}
+        />
+      )}
+      {model.sorted.map((c, i) => {
+        const y = padTop + i * rowH
+        const eff = inferEffect(c)
+        const bad = c.status === "error"
+        const running = c.status === "running"
+        const ms = c.durationMs ?? (c.start !== undefined && c.end !== undefined ? c.end - c.start : undefined)
+        const fracStart = model.hasTime && c.start !== undefined ? Math.max(0, Math.min(1, (c.start - model.t0) / axisSpan)) : i / model.sorted.length
+        const fracEnd =
+          model.hasTime && c.start !== undefined
+            ? running
+              ? Math.min(1, model.span / axisSpan)
+              : Math.min(1, ((c.end ?? c.start + (ms ?? 1)) - model.t0) / axisSpan)
+            : (i + 1) / model.sorted.length
+        const bx = gutterW + fracStart * trackW
+        const bw = Math.max(3, Math.min(gutterW + trackW - bx, (fracEnd - fracStart) * trackW))
+        const tgt = targetOf(c.args)
+        const labelBudget = Math.max(8, Math.floor((gutterW - 22) / 6.3))
+        const label = tgt ? cut(`${c.name} ${tgt}`, labelBudget) : cut(c.name, labelBudget)
+        const tip = [c.name, typeTag(c), tgt, fmtMs(ms), c.outputBytes ? fmtBytes(c.outputBytes) : "", c.status !== "ok" ? c.status : ""].filter(Boolean).join(" · ")
+        const barY = y + 6
+        const barH = 10
+
+        return (
+          <CallPopover key={c.id} call={c} ms={ms} eff={eff}>
+            <g role="button" tabIndex={0} aria-label={tip} className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}>
+              <title>{tip}</title>
+              <rect x={0} y={y} width={width} height={rowH} rx={3} className="fill-transparent transition-colors group-hover:fill-foreground/[0.04]" />
+              {bad ? (
+                <text x={5} y={y + 14.5} fontSize={9.5} fontWeight={700} fill="currentColor" textAnchor="middle">
+                  ✕
+                </text>
+              ) : eff === "write" ? (
+                <circle cx={5} cy={y + 11} r={2.6} fill="currentColor" fillOpacity={0.85} />
+              ) : eff === "model" ? (
+                <polygon points={`5,${y + 7.5} 8,${y + 11} 5,${y + 14.5} 2,${y + 11}`} className="fill-emerald-500" />
+              ) : (
+                <circle cx={5} cy={y + 11} r={2.4} fill="none" stroke="currentColor" strokeOpacity={0.5} strokeWidth={1.1} />
+              )}
+              <text
+                x={13}
+                y={y + 14.5}
+                fontSize={10.5}
+                fontWeight={eff === "write" ? 500 : 400}
+                fill="currentColor"
+                fillOpacity={bad ? 0.95 : eff === "write" ? 0.9 : 0.72}
+                className="font-mono"
+              >
+                {label}
+              </text>
+              {bad ? (
+                <rect x={bx} y={barY} width={bw} height={barH} rx={2} className="fill-red-500/85" />
+              ) : eff === "write" ? (
+                <rect x={bx} y={barY} width={bw} height={barH} rx={2} fill="currentColor" fillOpacity={running ? 0.45 : 0.78} />
+              ) : eff === "model" ? (
+                <g className="text-emerald-600 dark:text-emerald-400">
+                  <rect x={bx} y={barY} width={bw} height={barH} rx={2} fill="url(#cm-hatch)" stroke="currentColor" strokeWidth={1.2} />
+                </g>
+              ) : (
+                <rect
+                  x={bx}
+                  y={barY}
+                  width={bw}
+                  height={barH}
+                  rx={2}
+                  className="fill-background"
+                  stroke="currentColor"
+                  strokeOpacity={0.55}
+                  strokeWidth={1.2}
+                  strokeDasharray={running ? "3 2" : undefined}
+                />
+              )}
+              <text x={width - 2} y={y + 14.5} textAnchor="end" fontSize={9.5} fill="currentColor" fillOpacity={0.55} className="font-mono tabular-nums">
+                {running ? "…" : fmtMs(ms)}
+              </text>
+            </g>
+          </CallPopover>
+        )
+      })}
+      <text x={gutterW} y={totalH - 2} fontSize={9} fill="currentColor" fillOpacity={0.42} className="font-mono tabular-nums">
+        0
+      </text>
+      <text x={gutterW + trackW} y={totalH - 2} textAnchor="end" fontSize={9} fill="currentColor" fillOpacity={0.42} className="font-mono tabular-nums">
+        {model.hasTime ? fmtMs(axisSpan) : summary?.live ? "running" : ""}
+      </text>
+    </svg>
+  )
+}
+
+export function Wiring({ calls, summary, scaleKey }: { calls: CodemodeCall[]; summary?: CodemodeSummary; scaleKey?: string }) {
+  const autoKey = useId()
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
+  const [mode, setMode] = useView<"wiring" | "waterfall">("codemode.view", "wiring")
+
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
@@ -242,67 +708,104 @@ export function Wiring({ calls }: { calls: CodemodeCall[] }) {
     setWidth(el.clientWidth)
     return () => ro.disconnect()
   }, [])
-  const l = useMemo(() => (width ? layout(gs, width) : undefined), [gs, width])
-  if (!calls.length) return <div className="text-meta text-muted-foreground">No tool calls.</div>
+
+  const model = useMemo(() => {
+    if (!calls.length) return undefined
+    const sorted = [...calls].sort((a, b) => (a.start ?? a.id) - (b.start ?? b.id) || a.id - b.id)
+    const starts = sorted.map((c) => c.start).filter((x): x is number => x !== undefined)
+    const ends = sorted.map((c) => c.end).filter((x): x is number => x !== undefined)
+    const now = Date.now()
+    const hasTime = starts.length > 0
+    const t0 = summary?.t0 ?? (hasTime ? Math.min(...starts) : 0)
+    const t1Raw = summary?.t1 ?? (ends.length ? Math.max(...ends) : now)
+    const t1 = Math.max(t1Raw, summary?.live ? now : t1Raw, t0 + 1)
+    const span = Math.max(1, t1 - t0)
+    return { sorted, hasTime, t0, t1, span }
+  }, [calls, summary])
+
+  const globalSpan = useGlobalSpan(scaleKey ?? autoKey, model?.hasTime ? model.span : undefined)
+  const axisSpan = model?.hasTime ? Math.max(globalSpan, model.span) : 1
+
+  if (!calls.length) {
+    return (
+      <div className="flex flex-col gap-1">
+        <CompressionStrip summary={summary} callCount={0} />
+        <div className="font-mono text-[11px] text-muted-foreground">pure compute · no tool calls</div>
+      </div>
+    )
+  }
+
   return (
-    <div ref={ref} className="w-full min-w-0 text-foreground">
-      {l && (
-        <svg width={l.wd} height={l.height} viewBox={`0 0 ${l.wd} ${l.height}`} className="block overflow-visible" role="img" aria-label={`Wiring of ${calls.length} tool calls`}>
-          <g fill="none" stroke="currentColor" strokeOpacity={0.45} strokeWidth={1.5} strokeLinecap="round">
-            {l.wires.map((d, i) => (
-              <path key={i} d={d} />
-            ))}
-          </g>
-          <g fill="currentColor" fillOpacity={0.55}>
-            {l.dots.map(([x, y], i) => (
-              <circle key={i} cx={x} cy={y} r={2.5} />
-            ))}
-          </g>
-          <g fill="currentColor" fillOpacity={0.55} fontSize={10}>
-            {l.marks.map((m, i) => (
-              <text key={i} x={m.x} y={m.y} textAnchor={m.end ? "end" : "start"} fontSize={m.end ? 17 : 10}>
-                {m.text}
-              </text>
-            ))}
-          </g>
-          <Terminal x={l.cx} y={TERM} label="script" top />
-          <Terminal x={l.cx} y={l.height - TERM} label="return" />
-          {l.boxes.map((b) => (
-            <Box key={b.call.id} {...b} />
-          ))}
-        </svg>
+    <div ref={ref} className="flex w-full min-w-0 flex-col gap-1 text-foreground">
+      <CompressionStrip summary={summary} callCount={calls.length} axisSpan={model?.hasTime ? axisSpan : undefined} />
+      {width > 0 && model && (
+        mode === "waterfall" ? (
+          <Waterfall model={model} summary={summary} width={width} axisSpan={axisSpan} />
+        ) : (
+          <StringDiagram calls={calls} summary={summary} width={width} axisSpan={axisSpan} />
+        )
       )}
+      <div className="flex items-center justify-between gap-2 pt-0.5 font-mono text-[9.5px] text-muted-foreground/75">
+        <span className="truncate">○ read · ● write · ◆ model</span>
+        <span className="inline-flex shrink-0 items-center gap-1 rounded border border-border/60 bg-background/60 p-px">
+          <button
+            type="button"
+            onClick={() => setMode("wiring")}
+            className={cn("rounded-[3px] px-1.5 py-px transition-colors", mode !== "waterfall" ? "bg-foreground/12 text-foreground" : "hover:text-foreground")}
+          >
+            wiring
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode("waterfall")}
+            className={cn("rounded-[3px] px-1.5 py-px transition-colors", mode === "waterfall" ? "bg-foreground/12 text-foreground" : "hover:text-foreground")}
+          >
+            timeline
+          </button>
+        </span>
+      </div>
     </div>
   )
 }
 
-// The script's input at the top, its return at the bottom: a ring on the wire and a label beyond it.
-function Terminal({ x, y, label, top }: { x: number; y: number; label: string; top?: boolean }) {
-  return (
-    <g>
-      <circle cx={x} cy={y} r={3.5} className="fill-background" stroke="currentColor" strokeOpacity={0.6} strokeWidth={1.5} />
-      <text x={x} y={top ? y - 9 : y + 17} textAnchor="middle" fill="currentColor" fillOpacity={0.6} fontSize={10} fontWeight={500} className="tracking-wide uppercase">
-        {label}
-      </text>
-    </g>
-  )
-}
+const toolCache = new Map<string, ToolPayload>()
 
-// The step itself, fetched when the steps are opened.
-// While the script still runs (no result yet), it is fetched again every 1.5 s, so its wiring appears when it returns.
 export function CodemodeStep({ id }: { id: string }) {
-  const [call, setCall] = useState<{ arguments: Record<string, unknown>; calls?: CodemodeCall[]; result?: unknown } | null>()
+  const cached = toolCache.get(id)
+  const [call, setCall] = useState<ToolPayload | null | undefined>(cached)
+  const [near, setNear] = useState(!!cached)
+  const host = useRef<HTMLDivElement>(null)
+
   useEffect(() => {
+    if (near || !host.current) return
+    if (typeof IntersectionObserver === "undefined") return setNear(true)
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true)
+          io.disconnect()
+        }
+      },
+      { rootMargin: "350px 0px" },
+    )
+    io.observe(host.current)
+    return () => io.disconnect()
+  }, [near])
+
+  useEffect(() => {
+    if (!near) return
+    if (cached && cached.result) return
     let live = true
     let timer: ReturnType<typeof setTimeout>
     const load = () =>
       fetch(`/api/tool/${encodeURIComponent(id)}`)
         .then((r) => (r.ok ? r.json() : null))
         .then(
-          (c) => {
+          (c: ToolPayload | null) => {
             if (!live) return
+            if (c) toolCache.set(id, c)
             setCall(c)
-            if (c && !c.result) timer = setTimeout(load, 1500)
+            if (c && !c.result) timer = setTimeout(load, 900)
           },
           () => live && setCall(null),
         )
@@ -311,13 +814,14 @@ export function CodemodeStep({ id }: { id: string }) {
       live = false
       clearTimeout(timer)
     }
-  }, [id])
-  if (call === undefined) return <Skeleton className="h-16 rounded-lg bg-black/5 dark:bg-white/5" />
+  }, [id, near, cached])
+
+  if (!near || call === undefined) return <div ref={host}><Skeleton className="h-12 rounded-lg bg-black/5 dark:bg-white/5" /></div>
   if (call === null) return null
   const code = typeof call.arguments.code === "string" ? call.arguments.code : ""
   return (
-    <div className="flex flex-col gap-2 pt-1 pb-2">
-      {call.calls ? <Wiring calls={call.calls} /> : <div className="text-meta text-muted-foreground animate-pulse">running…</div>}
+    <div ref={host} className="flex flex-col gap-1.5 pt-1 pb-1.5">
+      {call.calls ? <Wiring calls={call.calls} summary={call.summary} scaleKey={id} /> : <div className="font-mono text-[11px] text-muted-foreground animate-pulse">starting script…</div>}
       {code && <Script id={`tool:${id}:code`} code={code} />}
     </div>
   )

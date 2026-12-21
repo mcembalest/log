@@ -2,7 +2,7 @@
 // talking to the artifact's conversation) and the artifact on the right: Preview | Code, the version switcher,
 // copy and full screen. On a phone, tabs: Thread | Artifact. Loaded on demand by ArtifactHost (ArtifactCard.tsx).
 // A room opens the same way: its thread on the left and its members on the right. Above either, the home path.
-import { ChatArea, Dress, PlainToggle, Region, RoomWear, useWear } from "@/components/Clothes"
+import { ChatArea, Dress, PlainToggle, Region, RoomWear, StageBody, StagePane, useStage, useWear } from "@/components/Clothes"
 import {
   Fragment,
   useCallback,
@@ -41,6 +41,7 @@ import {
 } from "@/App";
 import {
   closeAll,
+  earlierArtifact,
   type ArtifactMeta,
   homePath,
   isRoom,
@@ -139,59 +140,32 @@ function ArtifactBody({ id, pin }: { id: number; pin?: ReactNode }) {
   const { thread, rooms } = useArtifacts();
   const mobile = useMobile();
   const room = isRoom(rooms, id);
+  const stage = useStage(id);
   const artifact = thread.artifact;
-  // Kept (lib/view), so a reload after an update returns to the same side.
-  const [kept, setKept] = useView<"thread" | "artifact">(`artifact.${id}.tab`, "artifact");
-  const [pinTab, setPinTab] = useState<"thread" | "artifact">("thread");
-  const [tab, setTab] = pin ? [pinTab, setPinTab] : [kept, setKept];
-
-  if (thread.missing)
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="m-auto text-sm text-muted-foreground">
-          No such artifact.
-        </div>
-      </div>
-    );
-
+  const [kept, setKept] = useView<"thread" | "artifact" | "stage" | undefined>(`artifact.${id}.tab`, undefined);
+  const [pinTab, setPinTab] = useState<"thread" | "artifact" | "stage">("thread");
+  const rawTab = pin ? pinTab : kept;
+  const tab = rawTab ? (!stage && rawTab === "stage" ? "artifact" : rawTab) : stage ? "stage" : "artifact";
+  const setTab = pin ? setPinTab : setKept;
+  if (thread.missing) return <div className="flex min-h-0 flex-1 flex-col"><div className="m-auto text-sm text-muted-foreground">No such artifact.</div></div>;
   const threadPane = <Thread key={id} id={id} room={!!room} pin={pin} />;
-  const panel = room ? (
-    <RoomWear thread={id}><RoomPanel id={id} /></RoomWear>
-  ) : artifact ? (
-    <Panel artifact={artifact} />
-  ) : (
-    <div className="m-auto text-sm text-muted-foreground">Loading…</div>
-  );
+  const docPanel = room ? <RoomWear thread={id}><RoomPanel id={id} /></RoomWear> : artifact ? <Panel artifact={artifact} /> : <div className="m-auto text-sm text-muted-foreground">Loading…</div>;
   if (mobile)
     return (
       <div className="flex min-h-0 flex-1 flex-col">
-        <Tabs
-          value={tab}
-          onValueChange={(v) => setTab(v as typeof tab)}
-          className="min-h-0 flex-1 gap-0"
-        >
+        <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)} className="min-h-0 flex-1 gap-0">
           <TabsList className="mx-auto my-1.5">
+            {stage && <TabsTrigger value="stage">{stage.title ?? "Studio"}</TabsTrigger>}
             <TabsTrigger value="thread">Thread</TabsTrigger>
-            <TabsTrigger value="artifact">{room ? "Room" : "Artifact"}</TabsTrigger>
+            <TabsTrigger value="artifact">{room ? "Room" : stage ? "Memo" : "Artifact"}</TabsTrigger>
           </TabsList>
-          {/* Both stay mounted, so the thread keeps its place and the frame its state. */}
-          <TabsContent
-            value="thread"
-            forceMount
-            className="min-h-0 flex-1 data-[state=inactive]:hidden"
-          >
-            {threadPane}
-          </TabsContent>
-          <TabsContent
-            value="artifact"
-            forceMount
-            className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"
-          >
-            {panel}
-          </TabsContent>
+          {stage && <TabsContent value="stage" className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"><StageBody thread={id} garment={stage} /></TabsContent>}
+          <TabsContent value="thread" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">{threadPane}</TabsContent>
+          <TabsContent value="artifact" className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">{docPanel}</TabsContent>
         </Tabs>
       </div>
     );
+  const panel = stage && !room ? <StagePane thread={id} garment={stage}>{docPanel}</StagePane> : docPanel;
   return <Liquid id={id} thread={threadPane} panel={panel} />;
 }
 
@@ -221,13 +195,10 @@ function Breadcrumb({ id, title, room }: { id: number; title: string; room: bool
               <ChevronRight className="size-3.5 text-muted-foreground/60" />
             </span>
           )}
-          <span className={cn("flex min-w-0 items-center gap-1", i > 0 && i < path.length - 1 && "max-sm:hidden", r.home == null ? "shrink-0" : "shrink")}>
+          <span className={cn("flex min-w-0 shrink items-center gap-1", i > 0 && i < path.length - 1 && "max-sm:hidden")}>
           <button
             onClick={() => (r.home == null ? closeAll() : openArtifact(r.id))}
-            className={cn(
-              "max-w-[9rem] min-w-0 truncate text-muted-foreground transition-colors hover:text-foreground",
-              r.home == null ? "shrink-0" : "shrink",
-            )}
+            className="max-w-[9rem] min-w-0 shrink truncate text-muted-foreground transition-colors hover:text-foreground"
             data-breadcrumb-room={r.id}
             data-use={r.home == null ? "Main chat" : "Open room"}
           >
@@ -238,7 +209,7 @@ function Breadcrumb({ id, title, room }: { id: number; title: string; room: bool
         </Fragment>
       ))}
       {room && <Folder className="size-3.5 shrink-0 text-muted-foreground" />}
-      <span className="min-w-0 shrink truncate">{title}</span>
+      <span className="shrink-0 pr-0.5 truncate max-w-[14rem]">{title}</span>
     </nav>
   );
 }
@@ -263,8 +234,9 @@ function RoomPanel({ id }: { id: number }) {
 function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode }) {
   const { thread } = useArtifacts()
   const mobile = useMobile()
-  const { messages, live, queue } = thread
-  const t = useTranscript({ messages, live, queue })
+  const { messages, more, live, queue } = thread
+  const onEarlier = useCallback((all?: boolean) => earlierArtifact(id, all), [id])
+  const t = useTranscript({ messages, live, queue, more, earlier: onEarlier })
   const rawOn = useRaw()
   const wear = useWear(id)
   const connected = useConnected()

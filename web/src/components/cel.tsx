@@ -18,8 +18,20 @@ export type Status = { state?: string; kind?: string; app?: string; msg?: string
 type Choices = { question?: string; options: { n: number; label: string; selected?: boolean }[] }
 // A job, as sheet.ts gives it: title (its brief's first line), todo, check (it reads a builder), the address it
 // waits on, outcome, start and end (ms), cost (USD) and its last result line.
-export type Run = { name: string; outcome?: string; start?: number; end?: number; cost?: number; result?: string }
-export type Job = Run & { title?: string; todo?: string; check?: boolean; waitingOn?: string; model?: string; modelWanted?: string }
+export type Run = { id?: string; name: string; outcome?: string; start?: number; end?: number; cost?: number; result?: string }
+export type Job = Run & {
+  title?: string
+  set?: number
+  todo?: string
+  check?: boolean
+  waitingOn?: string
+  model?: string
+  modelWanted?: string
+  contained?: boolean
+  landed?: string
+  canLand?: boolean
+  from?: { id: string; title?: string }
+}
 // From sheet.ts: state is the cel's one state (stateOf); since (ms) is when its program status last changed; program
 // and cwd are the foreground process; worker is its job's name; formula its line in the macros file and reads the
 // addresses that line reads (-b); runs the cel's earlier jobs, newest first; choices a blocked cel's menu; done its
@@ -27,6 +39,8 @@ export type Job = Run & { title?: string; todo?: string; check?: boolean; waitin
 export type State = "needs" | "working" | "waiting" | "idle"
 export type CelInfo = {
   label: string
+  title?: string
+  repo?: string
   placement?: string
   cols?: number
   rows?: number
@@ -320,6 +334,7 @@ const tilde = (p?: string) => p?.replace(/^\/Users\/[^/]+/, "~")
 // where it runs.
 export const titleOf = (i: CelInfo) =>
   (i.job?.title && `${i.job.check ? "check: " : ""}${i.job.title}`) ||
+  i.title ||
   (i.job && i.formula && !i.formula.startsWith(">") ? i.formula.replace(/^cd \S+ && /, "") : undefined) ||
   (["macro", "log"].includes(i.label) ? i.label : undefined) ||
   ([i.status?.app ?? i.program, tilde(i.cwd)].filter(Boolean).join(" · ") || celName(i))
@@ -346,6 +361,16 @@ export const postCel = async (block: string, action: string, body: Record<string
     return j.error ? String(j.error) : undefined
   } catch {
     return "not sent"
+  }
+}
+
+export const postSheet = async (action: "set" | "rm" | "land", body: Record<string, unknown>) => {
+  try {
+    const r = await fetch(`/api/sheet/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    const j = await r.json().catch(() => ({}))
+    return j.error ? { error: String(j.error) } : { ok: true, out: typeof j.out === "string" ? j.out : undefined }
+  } catch {
+    return { error: "request failed" }
   }
 }
 

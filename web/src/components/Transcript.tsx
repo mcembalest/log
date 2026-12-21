@@ -186,7 +186,7 @@ export const MyTurn = memo(function MyTurn({ message }: { message: Message }) {
 
 // The transcript shows its last TURNS turns at first, and TURNS more each time Show earlier is tapped, so a long
 // conversation doesn't lay out (and keep in memory) every message, markdown tree and live block at once.
-const TURNS = 60
+const TURNS = 24
 
 // A message sent while log is busy, waiting to be placed. A follow-up waits for the answer; Steer makes it
 // join the running work after the current tool round instead.
@@ -555,11 +555,18 @@ export function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<t
       )}
       {items.map((item) =>
         "key" in item ? (
-          <LatentRun key={item.key} fold={item}>
-            {item.turns.map((turn) => one(turn, false))}
-          </LatentRun>
+          <div key={item.key} className="[content-visibility:auto] [contain-intrinsic-size:auto_32px]">
+            <LatentRun fold={item}>
+              {item.turns.map((turn) => one(turn, false))}
+            </LatentRun>
+          </div>
         ) : (
-          one(item, item === last)
+          <div
+            key={item.role === "assistant" ? item.messages[0].id : item.message.id}
+            className={item === last ? undefined : "[content-visibility:auto] [contain-intrinsic-size:auto_110px]"}
+          >
+            {one(item, item === last)}
+          </div>
         ),
       )}
       {(turns.at(-1)?.role !== "assistant" || folded) && pending}

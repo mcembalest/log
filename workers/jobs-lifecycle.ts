@@ -474,7 +474,7 @@ const tidyOwn = (j, { keepDirty = false, keepBranch = true } = {}) => {
 // as transcriptResult finds it: the cel's block and the job's message) and commits (the hashes carrying its trailer,
 // oldest first, in any of its repos); `rexcel why` fills in a record that lacks them.
 const HOOK_MARK = "rexcel job trailer";
-export const JOB_ID = /^\d{8}-\d{6}-[01]*\.[01]*\+*$/;
+export const JOB_ID = /^(?:\d{8}-\d{6}-[01]*\.[01]*\+*|run-\d{8}-\d{6}-[0-9a-f]{4,12})$/;
 // The hook (hookText) runs `jobs.ts trailer`: the barrel is the CLI entry, not this file.
 export const jobsFile = join(dirname(fileURLToPath(import.meta.url)), "jobs.ts");
 // A folder in a data repo is answered from the path (dataRootOf): no Mac git reads a data repo's .git.

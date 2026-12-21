@@ -41,7 +41,7 @@ export type RoomItem = Placed & { id: number; title: string; call?: string; upda
 export type ArtifactVersion = { n: number; at: number; message?: string; by?: number | string; who?: string }
 export type ArtifactMeta = { id: number; title: string; type: ArtifactType; language?: string; version: number; versions: ArtifactVersion[]; path?: string; readOnly?: boolean }
 // queue: what was sent while the thread was busy, waiting to be placed.
-export type ThreadState = { messages: Message[]; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; artifact?: ArtifactMeta; missing?: boolean }
+export type ThreadState = { messages: Message[]; more?: boolean; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; artifact?: ArtifactMeta; missing?: boolean }
 
 type State = { list: ArtifactItem[]; rooms: RoomItem[]; open?: number; thread: ThreadState }
 const empty = (): ThreadState => ({ messages: [], live: { busy: false, text: "" }, queue: [] })
@@ -63,7 +63,7 @@ export const useArtifacts = () => useSyncExternalStore(subscribe, () => state)
 // reconnected (and forgot) is told again.
 type ArtifactEvent =
   | { type: "artifact:list"; artifacts: ArtifactItem[]; rooms?: RoomItem[]; open: number | null }
-  | { type: "artifact:reset"; id: number; messages: Message[]; busy: boolean; text?: string; thinking?: string; queue?: Queued[] }
+  | { type: "artifact:reset"; id: number; messages: Message[]; more?: boolean; busy: boolean; text?: string; thinking?: string; queue?: Queued[] }
   | { type: "artifact:queue"; id: number; queue: Queued[] }
   | { type: "artifact:message"; id: number; message: Message }
   | { type: "artifact:live"; id: number; busy: boolean; text: string; thinking?: string }
@@ -80,7 +80,7 @@ export function artifactEvent(ev: ArtifactEvent) {
     return
   }
   if (ev.id !== state.open) return
-  if (ev.type === "artifact:reset") setThread((t) => ({ ...t, messages: ev.messages, live: { busy: ev.busy, text: ev.text ?? "", thinking: ev.thinking }, queue: ev.queue ?? [], missing: false }))
+  if (ev.type === "artifact:reset") setThread((t) => ({ ...t, messages: ev.messages, more: ev.more, live: { busy: ev.busy, text: ev.text ?? "", thinking: ev.thinking }, queue: ev.queue ?? [], missing: false }))
   else if (ev.type === "artifact:queue") setThread((t) => ({ ...t, queue: ev.queue }))
   else if (ev.type === "artifact:message")
     setThread((t) => ({ ...t, messages: [...t.messages, ev.message], live: ev.message.role === "assistant" ? { ...t.live, text: "", thinking: "" } : t.live }))
@@ -103,6 +103,19 @@ follow()
 // Something threadOf reads changed (a todo's owner arrived): follow again.
 export const refollow = follow
 export const openArtifact = (id: number) => openModal({ kind: "artifact", id })
+export async function earlierArtifact(id: number, all?: boolean) {
+  const first = state.thread.messages[0]?.id
+  if (!first || state.open !== id) return
+  const r = await fetch(`/api/artifacts/${id}/messages?before=${first}${all ? "&turns=all" : ""}`)
+  if (!r.ok) return
+  const d = (await r.json()) as { messages: Message[]; more?: boolean }
+  if (state.open !== id) return
+  setThread((t) => {
+    const have = new Set(t.messages.map((m) => m.id))
+    const add = d.messages.filter((m) => !have.has(m.id))
+    return { ...t, messages: [...add, ...t.messages], more: d.more }
+  })
+}
 // ---- Rooms ----
 // The main chat is the room with no home. A member is homed in a room.
 export type Member = { kind: "room"; item: RoomItem } | { kind: "artifact"; item: ArtifactItem }

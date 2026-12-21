@@ -69,7 +69,7 @@ export const toMessage = (entry) => {
 // The view shows its last TURNS turns at first (web/src/App.tsx), so a new view is sent only those, and asks for
 // older ones with GET /api/messages?before=<id> when Show earlier is tapped. A turn starts at a user message, or at
 // the first assistant message after one, as the view's toTurns counts them.
-export const TURNS = 60;
+export const TURNS = 24;
 export const recent = (list, turns = TURNS) => {
 	const starts = list.flatMap((m, i) => (i === 0 || m.role !== "assistant" || list[i - 1].role !== "assistant" ? [i] : []));
 	const from = starts.length > turns ? starts[starts.length - turns] : 0;

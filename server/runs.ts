@@ -18,19 +18,21 @@ const db = (home) => {
 			id TEXT PRIMARY KEY, kind TEXT NOT NULL, thread TEXT, todo TEXT, place TEXT, status TEXT,
 			started INTEGER, ended INTEGER, cost REAL, result TEXT, checks TEXT, record TEXT NOT NULL, at INTEGER NOT NULL)`);
 		if (!d.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'parent'").get()) d.exec("ALTER TABLE runs ADD COLUMN parent TEXT");
+		if (!d.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'depends_on'").get()) d.exec("ALTER TABLE runs ADD COLUMN depends_on TEXT");
 		ready.add(home);
 	}
 	return d;
 };
 
 // parent: what the record continues, else what an earlier row's replacedBy names, kept once known.
-const UPSERT = `INSERT INTO runs (id, kind, thread, todo, place, status, started, ended, cost, result, checks, record, at, parent)
-	VALUES (?1, 'job', ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-	ON CONFLICT(id) DO UPDATE SET thread = ?2, todo = ?3, place = ?4, status = ?5, started = ?6, ended = ?7, cost = ?8,
-		result = ?9, checks = ?10, record = ?11, at = ?12, parent = coalesce(?13, parent)`;
+const UPSERT = `INSERT INTO runs (id, kind, thread, todo, place, status, started, ended, cost, result, checks, record, at, parent, depends_on)
+	VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+	ON CONFLICT(id) DO UPDATE SET kind = ?2, thread = ?3, todo = ?4, place = ?5, status = ?6, started = ?7, ended = ?8, cost = ?9,
+		result = ?10, checks = ?11, record = ?12, at = ?13, parent = coalesce(?14, parent), depends_on = coalesce(?15, depends_on)`;
 const CHILD = "UPDATE runs SET parent = coalesce(parent, ?1) WHERE id = ?2";
 const row = (j) => [
 	String(j.id),
+	j.runner === "structured" ? "run" : "job",
 	j.from == null ? null : String(j.from),
 	j.todo ?? null,
 	j.contained ? "container" : "mac",
@@ -42,7 +44,8 @@ const row = (j) => [
 	JSON.stringify([...new Set([j.landed?.commit, ...(j.commits ?? [])].filter(Boolean))]),
 	JSON.stringify(j),
 	Date.now(),
-	j.continues ?? null,
+	j.parent ?? j.continues ?? null,
+	Array.isArray(j.dependsOn) && j.dependsOn.length ? JSON.stringify(j.dependsOn) : null,
 ];
 const link = (d, j) => j.replacedBy?.job && d.prepare(CHILD).run(String(j.id), String(j.replacedBy.job));
 
@@ -67,4 +70,48 @@ export const putJobRuns = (jobs, home = logHome()) => {
 		throw e;
 	}
 	return jobs.length;
+};
+const parseRow = (r: any) => {
+	if (!r) return undefined;
+	let record: any;
+	try {
+		record = JSON.parse(r.record);
+	} catch {}
+	return {
+		id: r.id,
+		kind: r.kind,
+		thread: r.thread ?? undefined,
+		todo: r.todo ?? undefined,
+		place: r.place ?? undefined,
+		status: r.status ?? undefined,
+		started: r.started ?? undefined,
+		ended: r.ended ?? undefined,
+		cost: r.cost ?? undefined,
+		result: r.result ?? undefined,
+		checks: r.checks ? JSON.parse(r.checks) : [],
+		parent: r.parent ?? undefined,
+		dependsOn: r.depends_on ? JSON.parse(r.depends_on) : [],
+		at: r.at,
+		record,
+	};
+};
+export const readRun = (id: string, home = logHome()) => {
+	if (!existsSync(`${home}/log.sqlite`)) return undefined;
+	return parseRow(db(home).prepare("SELECT * FROM runs WHERE id = ?1").get(id));
+};
+export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit?: number; kind?: string; status?: string } = {}) => {
+	if (!existsSync(`${home}/log.sqlite`)) return [];
+	const where: string[] = [];
+	const params: any[] = [];
+	if (kind) {
+		where.push(`kind = ?${params.length + 1}`);
+		params.push(kind);
+	}
+	if (status) {
+		where.push(`status = ?${params.length + 1}`);
+		params.push(status);
+	}
+	const sql = `SELECT * FROM runs ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY COALESCE(started, at) DESC LIMIT ?${params.length + 1}`;
+	params.push(Math.max(1, Math.min(500, limit)));
+	return db(home).prepare(sql).all(...params).map(parseRow);
 };

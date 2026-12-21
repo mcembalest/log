@@ -26,17 +26,17 @@ export const Clothes = defineDoc({
 	checkpointWhen: () => true, // small; each change a whole base
 });
 
-export const WHERE = ["top", "bottom", "side", "behind", "instead", "full", "room", "float"];
-export const VIEWS = ["meaning"];
+export const WHERE = ["top", "bottom", "side", "behind", "instead", "full", "room", "stage", "float"];
+export const VIEWS = ["meaning", "ui-studio"];
 const WHAT = ["artifact", "cel", "view", "url", "html", "svg", "markdown", "live"];
 
 const LIVE_STATES = ["running", "done", "pending", "error"];
-function liveOf(x) {
+function liveOf(x: any) {
 	if (!x || typeof x !== "object") throw new Error("live: an object { state, headline?, progress?, startedAt?, rows?, foot? }");
 	const state = LIVE_STATES.includes(x.state) ? x.state : "running";
 	const progress = Array.isArray(x.progress) && x.progress.length === 2 && Number.isFinite(Number(x.progress[0])) && Number.isFinite(Number(x.progress[1])) ? [Number(x.progress[0]), Number(x.progress[1])] : undefined;
 	const rows = Array.isArray(x.rows)
-		? x.rows.slice(0, 40).map((r) => ({
+		? x.rows.slice(0, 40).map((r: any) => ({
 				label: String(r?.label ?? ""),
 				...(LIVE_STATES.includes(r?.state) && { state: r.state }),
 				...(r?.detail && { detail: String(r.detail) }),
@@ -55,9 +55,9 @@ function liveOf(x) {
 }
 
 // Drop ephemeral garments whose expiresAt has passed.
-export const prune = (c, now = Date.now()) => {
+export const prune = (c: any, now = Date.now()) => {
 	if (!c || !Array.isArray(c.garments)) return { garments: [] };
-	const garments = c.garments.filter((g) => !(typeof g.expiresAt === "number" && g.expiresAt <= now));
+	const garments = c.garments.filter((g: any) => !(typeof g.expiresAt === "number" && g.expiresAt <= now));
 	return garments.length === c.garments.length ? c : { ...c, garments };
 };
 

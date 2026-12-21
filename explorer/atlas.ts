@@ -34,15 +34,22 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 		const bins = days <= 1 ? 24 : days <= 7 ? days * 4 : days; // hours, quarter days, days
 		const width = (Date.now() - since) / bins;
 		const spark = new Map<number, number[]>();
+		const lastAt = new Map<number, number>();
+		const turns = new Map<number, number>();
 		for (const r of all(
-			`SELECT conversation_id AS id, CAST((json_extract(record, '$.model[0].timestamp') - ?) / ? AS INTEGER) AS b, count(*) AS n FROM entries
+			`SELECT conversation_id AS id, CAST((json_extract(record, '$.model[0].timestamp') - ?) / ? AS INTEGER) AS b, count(*) AS n, max(json_extract(record, '$.model[0].timestamp')) AS lastAt FROM entries
 			 WHERE json_extract(record, '$.model[0].role') = 'assistant' AND json_extract(record, '$.model[0].timestamp') >= ? GROUP BY id, b`,
 			since, width, since,
 		)) {
-			const row = spark.get(Number(r.id)) ?? Array(bins).fill(0);
+			const id = Number(r.id);
+			const n = Number(r.n);
+			const row = spark.get(id) ?? Array(bins).fill(0);
 			const b = Math.min(bins - 1, Math.max(0, Number(r.b)));
-			row[b] += Number(r.n);
-			spark.set(Number(r.id), row);
+			row[b] += n;
+			spark.set(id, row);
+			turns.set(id, (turns.get(id) ?? 0) + n);
+			const ts = Number(r.lastAt ?? 0);
+			if (ts > (lastAt.get(id) ?? 0)) lastAt.set(id, ts);
 		}
 		// Knowledge: each live memory topic, and the threads whose entries it cites.
 		const topics = all(
@@ -79,6 +86,8 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 				keys: keys.get(t.id) ?? 0,
 				jobs: jobs.get(t.id) ?? { n: 0, usd: 0 },
 				usd: cost.get(t.id) ?? 0,
+				turns: turns.get(t.id) ?? 0,
+				lastAt: lastAt.get(t.id) ?? null,
 				spark: spark.get(t.id) ?? [],
 				said: asked.get(t.id) ?? 0,
 				knows: topics.filter((k) => k.threads.includes(t.id)).map((k) => k.topic),
@@ -90,7 +99,11 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 			const [from, to] = k.split(">").map(Number);
 			return { from, to, n };
 		}).filter((e) => known.has(e.from) && known.has(e.to));
-		return { since, days, threads, edges, topics: topics.length };
+		const knowledge = topics
+			.map((k) => ({ topic: k.topic, threads: k.threads.filter((id) => known.has(id)) }))
+			.filter((k) => k.threads.length > 0)
+			.sort((a, b) => b.threads.length - a.threads.length || a.topic.localeCompare(b.topic));
+		return { since, days, threads, edges, topics: topics.length, knowledge };
 	} finally {
 		db.close();
 	}

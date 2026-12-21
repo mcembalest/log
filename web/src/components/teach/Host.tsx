@@ -54,8 +54,8 @@ export function Lesson({ topic, onClose }: { topic: Topic; onClose: () => void }
     <Modal wide title="How Log works" icon={<img src="/log.svg" alt="" className="size-6 rounded-full ring-1 ring-black/5 dark:ring-white/10" />} onClose={onClose} data-modal="teach">
       {/* --panel: the modal's own background (Modal.tsx: bg-background, and bg-card in a dark Drawer), for the
           diagrams' label halos (kit Label). */}
-      <div className="px-5 pt-4 pb-10 [--panel:var(--background)] sm:px-12 sm:pt-6 dark:in-data-[vaul-drawer-direction]:[--panel:var(--card)]">
-        <Tabs value={tab} onValueChange={(t) => openTeach(t as Topic)} className="mb-6 gap-4">
+      <div className="px-4 pt-3 pb-8 [--panel:var(--background)] sm:px-8 sm:pt-4 dark:in-data-[vaul-drawer-direction]:[--panel:var(--card)]">
+        <Tabs value={tab} onValueChange={(t) => openTeach(t as Topic)} className="mb-3 gap-2">
           <TabRow tab={tab} />
         </Tabs>
         <Suspense fallback={<Skeleton className="h-96 w-full rounded-lg bg-muted/50" />}>
