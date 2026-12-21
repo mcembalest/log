@@ -1,23 +1,12 @@
-// The Cost explorer opens on today, by hour (components/CostToday). Lifetime, a toggle away, is the overall cost (lib/cost
-// overall: log's own calls plus Claude Code's) over its whole life, per week, day or hour, as single-colour bars, with the
-// moments that explain it (the user's life, big builds, tool switches) as thin vertical rules, like supply-chain shocks on a
-// price chart. Where it went (log and Claude Code apart, log's parts and models, cost per model call, the ledger) waits in
-// "What it was spent on" (CostToday SpentOn), collapsed. Opened from the Usage icon in the top bar (lib/cost): a wide modal
-// (components/Modal) at #cost.
-//
-// Data: GET /api/cost/daily[?by=hour] (costhistory.ts): every model call in log.sqlite, reconciled with the usage snapshots
-// for compactions, every Claude Code call (claudeCode, per bucket), plus the moments records (usage/moments.ts) and
-// auto-flagged shock days. Weeks are summed here from the day buckets, Monday to Sunday in local time.
-//
-// The charts are hand-built SVG (no chart library is a dependency), drawn at the container's real pixel width so text
-// stays crisp at 390 and at 2560. Moment labels go into up to three lanes and fold into numbered dots (details below
-// the chart) when they would collide or the screen is narrow. Cost per model call is a second chart on the same time
-// axis, never a second y-scale.
+// The Cost explorer (modal #cost): Today cockpit (CostToday), 7-day Health & Reactions (UsageHealth), Lifetime
+// explorer (weekly/daily/hourly bars with moments and shock days), and Workers jobs. Charts are hand-built SVG at the
+// container's pixel width (crisp from 390 to 2560 px).
 import { TZ } from "@/lib/instance"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { ExternalLink, Scissors, ZoomIn, ZoomOut } from "lucide-react"
 import { Modal } from "@/components/Modal"
 import { CostToday, SpentOn } from "@/components/CostToday"
+import { UsageHealth } from "@/components/UsageHealth"
 import { Workers } from "@/components/Workers"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Button } from "@/components/ui/button"
@@ -186,7 +175,7 @@ const useCost = (by: "day" | "hour", open: boolean) => {
 
 // Opens on today, by hour and cause (components/CostToday); the lifetime explorer and the workers' jobs
 // (components/Workers) are one toggle away. #cost/workers opens on the workers.
-type Span = "today" | "lifetime" | "workers"
+type Span = "today" | "health" | "lifetime" | "workers"
 export function CostModal({ span: first, onClose }: { span?: "workers"; onClose: () => void }) {
   const [span, setSpan] = useState<Span>(first ?? "today")
   return (
@@ -195,10 +184,12 @@ export function CostModal({ span: first, onClose }: { span?: "workers"; onClose:
       title="Usage"
       sub={
         span === "today"
-          ? "The day's cost, hour by hour; pick an hour for its minutes."
-          : span === "lifetime"
-            ? "Every week, day or hour since the first message, with the moments that explain the jumps."
-            : "What each worker job cost, how long it took and how it ended, by model."
+          ? "Provider & payer ledger, live quotas, stacked hourly spend, and top threads."
+          : span === "health"
+            ? "7-day cache anatomy, mid-turn busts, Decisions API ROI, thread context health, and automated reactions."
+            : span === "lifetime"
+              ? "Every week, day or hour since the first message, with the moments that explain the jumps."
+              : "What each worker job cost, how long it took and how it ended, by model."
       }
       lesson="usage"
       onClose={onClose}
@@ -207,10 +198,11 @@ export function CostModal({ span: first, onClose }: { span?: "workers"; onClose:
       <div className="flex flex-col gap-6 px-4 pt-4 pb-8 sm:px-8 sm:pt-6">
         <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={span} onValueChange={(v) => v && setSpan(v as Span)} className="self-start">
           <ToggleGroupItem value="today">Today</ToggleGroupItem>
+          <ToggleGroupItem value="health">Health</ToggleGroupItem>
           <ToggleGroupItem value="lifetime">Lifetime</ToggleGroupItem>
           <ToggleGroupItem value="workers">Workers</ToggleGroupItem>
         </ToggleGroup>
-        {span === "today" ? <CostToday /> : span === "lifetime" ? <Explorer open /> : <Workers />}
+        {span === "today" ? <CostToday /> : span === "health" ? <UsageHealth /> : span === "lifetime" ? <Explorer open /> : <Workers />}
       </div>
     </Modal>
   )

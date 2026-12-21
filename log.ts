@@ -69,6 +69,7 @@ import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile,
 import { drivers, setWorkerModel, signedIn, warmAccounts, WORKER_MODELS } from "./harness/drivers.ts";
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, setNeonPlan, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
+import { createOverview } from "./usage/overview.ts";
 import { migrate as migrateSideFiles } from "./scripts/one-record.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
@@ -728,6 +729,7 @@ startTailnet({
 // The sheet viewer and remote control (sheet.ts): layout, live cel streams, typing into a cel.
 const sheetView = startSheet({ home, session: SHEET, stuck: (b) => events?.stuck(b), jobs: () => jobStore.all(), todos: () => todos });
 setInterval(() => tidySheet({ home, jobs: () => jobStore.all() }), 3600_000).unref();
+const usageOverview = createOverview({ home, getQuota: (since?: number) => quotaReport({ home, prices: NEON_KEY_PRICES, since, claudeCode: since ? claudeCodeCalls({ since }) : undefined }) });
 // Lifetime cost per day and moments, for the Cost explorer (costhistory.ts): GET /api/cost/daily.
 // tell: cost-items.ts's $100 alert, a third-person note into a thread (the Todos thread), as `artifact tell` sends it.
 const costView = costHistory({
@@ -1013,24 +1015,18 @@ const serve = async (req, res) => {
 		const taskId = await c.taskId;
 		return json(req, res, { taskId, ...(c.already && { already: true }) });
 	}
-	// Quota state per provider and plan (quota.ts).
+	if (url.pathname === "/api/usage/overview") return json(req, res, usageOverview(url.searchParams.get("day") ?? undefined));
 	if (url.pathname === "/api/usage/quota") {
-		// ?since=<ms> (the day's start) adds `today`: turns, tokens and dollars per provider/plan, Claude Code included.
 		const since = Number(url.searchParams.get("since")) || undefined;
 		return json(req, res, quotaReport({ home, prices: NEON_KEY_PRICES, since, ...(since && { claudeCode: claudeCodeCalls({ since }) }) }));
 	}
-	// Numbers as views (usage/views.sql, usage/view.ts; the records behind every number): GET /api/q/<name>
-	// ?day=YYYY-MM-DD (default today, local) &rows=1 → { value, sql, rowsView, rowsSql, rows }. Read-only, in a child so a
-	// 0.4 s query never blocks the server.
 	if (url.pathname.startsWith("/api/q/")) {
 		const name = decodeURIComponent(url.pathname.slice("/api/q/".length)), day = url.searchParams.get("day");
 		if (!/^[\w-]+$/.test(name) || (day && !/^\d{4}-\d\d-\d\d$/.test(day))) return json(req, res, { error: "bad name or day" });
-		// ?thread= digits, ?from= ?to= ms or a local day (YYYY-MM-DD), ?todo= a todo id, ?job= a job id: passed through as :thread :from :to :todo :job.
 		const pass = [["thread", /^\d+$/], ["from", /^(\d+|\d{4}-\d\d-\d\d)$/], ["to", /^(\d+|\d{4}-\d\d-\d\d)$/], ["todo", /^[\w.-]{1,80}$/], ["job", /^\d{8}-\d{6}-[.\d]+$/]].flatMap(([k, re]) => (re.test(url.searchParams.get(k) ?? "") ? [`--${k}`, url.searchParams.get(k)] : []));
 		const args = [join(dir, "usage/view.ts"), name, "--api", ...(day ? ["--day", day] : []), ...pass, ...(url.searchParams.get("rows") ? ["--rows"] : [])];
 		return json(req, res, await qCached(args, { day, to: url.searchParams.get("to"), home }));
 	}
-	// Snapshot deltas (log_state "usage") and, under `telemetry`, the roll-ups from spans: today / 7 / 30 days and per day.
 	if (url.pathname === "/api/usage") return json(req, res, { ...usageReport(readSnapshots(home), await lifetime()), telemetry: await tel.rollup() });
 	// One answer's trace, for the timeline under its steps: ?entry=<id>[,<id>...] (the turn's first and last message).
 	if (url.pathname === "/api/trace") {

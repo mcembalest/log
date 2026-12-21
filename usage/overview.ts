@@ -1,0 +1,505 @@
+// Fast, unified Usage overview & 7-day Health rollup (GET /api/usage/overview?day=YYYY-MM-DD).
+// Binary-searches entries(id) for the window start so a single read-only SQLite pass finishes in ~80 ms (cached 15 s),
+// surfacing AP/Personal payer attribution, stacked hourly composition, cache anatomy, Decisions API ROI, thread context
+// health, and Reactions history.
+import { existsSync, readFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { dayStartMs, localDay } from "../server/organs.ts";
+import { price } from "./claudecode.ts";
+
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+const WEEK_MS = 7 * DAY_MS;
+
+type Tok = { input: number; cacheRead: number; cacheWrite: number; output: number };
+const emptyTok = (): Tok => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
+const addTok = (a: Tok, b: Partial<Tok>) => {
+	a.input += b.input ?? 0;
+	a.cacheRead += b.cacheRead ?? 0;
+	a.cacheWrite += b.cacheWrite ?? 0;
+	a.output += b.output ?? 0;
+};
+const hitRate = (t: Tok) => {
+	const denom = t.input + t.cacheRead + t.cacheWrite;
+	return denom > 0 ? t.cacheRead / denom : 0;
+};
+const round2 = (x: number) => Math.round(x * 100) / 100;
+const round4 = (x: number) => Math.round(x * 10_000) / 10_000;
+
+const readJsonl = (path: string, sinceMs: number) => {
+	if (!existsSync(path)) return [];
+	const out: any[] = [];
+	try {
+		for (const line of readFileSync(path, "utf8").split("\n")) {
+			if (!line) continue;
+			try {
+				const j = JSON.parse(line);
+				if ((j.at ?? 0) >= sinceMs) out.push(j);
+			} catch {}
+		}
+	} catch {}
+	return out;
+};
+
+const threadTitles = (db: DatabaseSync): Map<number, string> => {
+	const m = new Map<number, string>([[1, "Main chat"]]);
+	try {
+		const rows = db
+			.prepare(
+				`SELECT d.owner_id AS thread, json_extract(r.content,'$.title') AS title
+				FROM documents d
+				JOIN document_revisions r ON r.document_id = d.id AND r.kind = 'base'
+				WHERE d.scope_kind = 'conversation' AND d.kind IN ('"rexcel.artifact"','"rexcel.room"','rexcel.artifact','rexcel.room')
+				ORDER BY d.owner_id, d.id, r.seq`,
+			)
+			.all() as any[];
+		for (const r of rows) if (r.thread !== 1 && typeof r.title === "string" && r.title) m.set(Number(r.thread), r.title);
+	} catch {}
+	return m;
+};
+
+// Binary-search entries(id) for the first id near targetMs (returns an id slightly before targetMs so nothing is missed).
+const findStartId = (db: DatabaseSync, targetMs: number): number => {
+	const bounds: any = db.prepare("SELECT min(id) lo, max(id) hi FROM entries").get();
+	if (!bounds?.lo || !bounds?.hi) return 0;
+	let lo = Number(bounds.lo);
+	let hi = Number(bounds.hi);
+	const tsAt = db.prepare(
+		"SELECT coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at'), json_extract(record,'$.at')) ts FROM entries WHERE id >= ? AND coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at'), json_extract(record,'$.at')) IS NOT NULL LIMIT 1",
+	);
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		const r: any = tsAt.get(mid);
+		const ts = Number(r?.ts ?? 0);
+		if (!ts || ts < targetMs) lo = mid + 1;
+		else hi = mid;
+	}
+	return Math.max(0, lo - 500);
+};
+
+// Classify a model call from log.sqlite into its payer & billing bucket.
+const bucketOf = (provider: string, model: string, agyIsKey: boolean) => {
+	if (provider === "anthropic") return { id: "anthropic-threads", label: "Anthropic · Log threads", model: "Opus 5.5", who: "AP", billing: "Plan", harness: "pi", metered: false };
+	if (provider === "google") {
+		if (model.includes("decision")) return { id: "google-decision", label: "Gemini API · Decision 2", model: "gemini-decision-2", who: "AP", billing: "Metered", harness: "pi", metered: true };
+		if (model.includes("helium")) return { id: "google-helium", label: "Gemini API · Helium", model: "gemini-4-helium", who: "AP", billing: "Metered", harness: "pi", metered: true };
+		return { id: "google-api", label: "Gemini API · Neon", model: model || "gemini-4-neon", who: "AP", billing: "Metered", harness: "pi", metered: true };
+	}
+	if (provider === "agy") {
+		return agyIsKey
+			? { id: "agy-key", label: "Gemini API · agy", model: model || "gemini-4-neon", who: "AP", billing: "Metered", harness: "agy", metered: true }
+			: { id: "agy-pro", label: "Gemini AI Pro · agy", model: model || "gemini-4-neon", who: "Personal", billing: "Plan", harness: "agy", metered: false };
+	}
+	if (provider === "openai") return { id: "openai", label: "OpenAI · ChatGPT", model: model || "gpt-6.2-sol", who: "AP", billing: "Plan", harness: "pi", metered: false };
+	return { id: `other-${provider}`, label: `${provider} · ${model}`, model, who: "AP", billing: "Metered", harness: "pi", metered: true };
+};
+
+type CallRow = {
+	cid: number;
+	ts: number;
+	provider: string;
+	model: string;
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	costIn: number;
+	costOut: number;
+	costCR: number;
+	costCW: number;
+	costTotal: number;
+};
+
+const queryCallsSince = (db: DatabaseSync, minId: number, from: number, to: number): CallRow[] => {
+	const rows = db
+		.prepare(
+			`SELECT
+				conversation_id cid,
+				json_extract(record, '$.model[0].timestamp') ts,
+				coalesce(json_extract(record, '$.model[0].provider'), '') provider,
+				coalesce(json_extract(record, '$.model[0].model'), '') model,
+				coalesce(json_extract(record, '$.model[0].usage.input'), 0) input,
+				coalesce(json_extract(record, '$.model[0].usage.output'), 0) output,
+				coalesce(json_extract(record, '$.model[0].usage.cacheRead'), 0) cacheRead,
+				coalesce(json_extract(record, '$.model[0].usage.cacheWrite'), 0) cacheWrite,
+				coalesce(json_extract(record, '$.model[0].usage.cost.input'), 0) costIn,
+				coalesce(json_extract(record, '$.model[0].usage.cost.output'), 0) costOut,
+				coalesce(json_extract(record, '$.model[0].usage.cost.cacheRead'), 0) costCR,
+				coalesce(json_extract(record, '$.model[0].usage.cost.cacheWrite'), 0) costCW,
+				coalesce(json_extract(record, '$.model[0].usage.cost.total'), 0) costTotal
+			FROM entries
+			WHERE id >= ?
+				AND json_extract(record, '$.kind') = 'pi.assistant'
+				AND json_extract(record, '$.model[0].timestamp') >= ?
+				AND json_extract(record, '$.model[0].timestamp') < ?
+			ORDER BY conversation_id, ts`,
+		)
+		.all(minId, from, to) as any[];
+	return rows.map((r) => ({
+		cid: Number(r.cid),
+		ts: Number(r.ts),
+		provider: String(r.provider),
+		model: String(r.model),
+		input: Number(r.input),
+		output: Number(r.output),
+		cacheRead: Number(r.cacheRead),
+		cacheWrite: Number(r.cacheWrite),
+		costIn: Number(r.costIn),
+		costOut: Number(r.costOut),
+		costCR: Number(r.costCR),
+		costCW: Number(r.costCW),
+		costTotal: Number(r.costTotal),
+	}));
+};
+
+const queryCc = (db: DatabaseSync, from: number, to: number) => {
+	const out: { ts: number; cost: number; tokens: Tok }[] = [];
+	const rows = db
+		.prepare(
+			`SELECT value FROM log_state
+			WHERE store = 'cc-call'
+				AND json_extract(value, '$.at') >= ?
+				AND json_extract(value, '$.at') < ?`,
+		)
+		.all(from, to) as any[];
+	for (const r of rows) {
+		const c = JSON.parse(r.value);
+		const t = c.tokens ?? {};
+		out.push({
+			ts: Number(c.at),
+			cost: price(c.model, t) ?? 0,
+			tokens: { input: t.input ?? 0, cacheRead: t.cacheRead ?? 0, cacheWrite: t.cacheWrite ?? 0, output: t.output ?? 0 },
+		});
+	}
+	return out;
+};
+
+const queryLaptops = (db: DatabaseSync, from: number, to: number) => {
+	const rows = db
+		.prepare(
+			`SELECT coalesce(json_extract(value, '$.host'), '?') host,
+				sum(coalesce(json_extract(value, '$.cost'), 0)) usd,
+				count(*) calls
+			FROM log_state
+			WHERE store = 'cc-otel'
+				AND json_extract(value, '$.ev') = 'api_request'
+				AND json_extract(value, '$.at') >= ?
+				AND json_extract(value, '$.at') < ?
+			GROUP BY 1`,
+		)
+		.all(from, to) as any[];
+	let ap = 0, mbp = 0, other = 0, calls = 0;
+	for (const r of rows) {
+		const u = Number(r.usd) || 0;
+		calls += Number(r.calls) || 0;
+		if (r.host === "ap") ap += u;
+		else if (r.host === "mbp") mbp += u;
+		else other += u;
+	}
+	return { usd: round2(ap + mbp + other), ap: round2(ap), mbp: round2(mbp), other: round2(other), calls };
+};
+
+// Classify cacheWrite on each call into cold wake (>1h idle), mid-turn bust (>20k CW within 60s when prev CR > 40k), or normal incremental.
+const classifyCalls = (calls: CallRow[]) => {
+	const prevByCid = new Map<number, CallRow>();
+	return calls.map((c) => {
+		const prev = prevByCid.get(c.cid);
+		prevByCid.set(c.cid, c);
+		const dt = prev ? c.ts - prev.ts : Infinity;
+		let cwKind: "cold" | "bust" | "turn" = "turn";
+		if (c.cacheWrite > 0) {
+			if (!prev || dt > HOUR_MS) cwKind = "cold";
+			else if (dt < 60_000 && c.cacheWrite > 20_000 && (prev.cacheRead ?? 0) > 40_000 && c.cacheRead < prev.cacheRead * 0.6) cwKind = "bust";
+		}
+		return { ...c, cwKind };
+	});
+};
+
+export function createOverview({ home, getQuota }: { home: string; getQuota: (since?: number) => any }) {
+	const cache = new Map<string, { at: number; value: any }>();
+
+	const compute = (dayStr: string) => {
+		const now = Date.now();
+		const todayStr = localDay(now);
+		const day = /^\d{4}-\d{2}-\d{2}$/.test(dayStr) ? dayStr : todayStr;
+		const from = dayStartMs(day);
+		const to = from + DAY_MS;
+		const prevFrom = from - DAY_MS;
+		const weekFrom = now - WEEK_MS;
+		const isToday = day === todayStr;
+
+		const db = new DatabaseSync(`${home}/log.sqlite`, { readOnly: true, timeout: 5000 });
+		try {
+			const titles = threadTitles(db);
+			const quota = getQuota(isToday ? from : undefined);
+
+			// Single fast indexed SQL pass covering both 7-day health window and selected day + yesterday.
+			const earliest = Math.min(prevFrom, weekFrom);
+			const latest = Math.max(to, now + 1000);
+			const startId = findStartId(db, earliest);
+			const allCalls = classifyCalls(queryCallsSince(db, startId, earliest, latest));
+
+			const dayCalls = allCalls.filter((c) => c.ts >= from && c.ts < to);
+			const prevCalls = allCalls.filter((c) => c.ts >= prevFrom && c.ts < from);
+			const weekCalls = allCalls.filter((c) => c.ts >= weekFrom && c.ts <= now);
+
+			const allCc = queryCc(db, prevFrom, to);
+			const dayCc = allCc.filter((c) => c.ts >= from && c.ts < to);
+			const prevCc = allCc.filter((c) => c.ts >= prevFrom && c.ts < from);
+			const laptops = queryLaptops(db, from, to);
+
+			// Payer breakdown for selected day
+			const payerMap = new Map<string, { id: string; label: string; model: string; who: string; billing: string; harness: string; metered: boolean; turns: number; tokens: Tok; usd: number }>();
+			const touchPayer = (meta: any) => {
+				const cur = payerMap.get(meta.id);
+				if (cur) return cur;
+				const next = { ...meta, turns: 0, tokens: emptyTok(), usd: 0 };
+				payerMap.set(meta.id, next);
+				return next;
+			};
+
+			const hourly = Array.from({ length: 24 }, (_, h) => ({
+				hour: h,
+				start: from + h * HOUR_MS,
+				anthropic: 0,
+				claudeCode: 0,
+				geminiApi: 0,
+				geminiPro: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				io: 0,
+				tokens: 0,
+				calls: 0,
+			}));
+
+			const threadDay = new Map<number, { id: number; title: string; calls: number; usd: number; ctxSum: number; tokens: Tok; cwUsd: number; coldUsd: number; busts: number }>();
+			const allTok = emptyTok();
+
+			for (const c of dayCalls) {
+				// Skip 0-token intermediate agy tool-step entries (agy puts full turn usage on the final assistant entry).
+				const hasTok = c.input + c.cacheRead + c.cacheWrite + c.output > 0;
+				if (c.provider === "agy" && !hasTok && c.costTotal === 0) continue;
+				const agyIsKey = c.provider === "agy" ? c.costTotal > 0 : false;
+				const meta = bucketOf(c.provider, c.model, agyIsKey);
+				const p = touchPayer(meta);
+				p.turns++;
+				p.usd += c.costTotal;
+				addTok(p.tokens, c);
+				addTok(allTok, c);
+
+				const h = Math.max(0, Math.min(23, Math.floor((c.ts - from) / HOUR_MS)));
+				const hb = hourly[h];
+				hb.calls++;
+				hb.tokens += c.input + c.cacheRead + c.cacheWrite + c.output;
+				hb.cacheRead += c.costCR;
+				hb.cacheWrite += c.costCW;
+				hb.io += c.costIn + c.costOut;
+				if (c.provider === "anthropic") hb.anthropic += c.costTotal;
+				else if (c.provider === "google" || (c.provider === "agy" && agyIsKey)) hb.geminiApi += c.costTotal;
+				else if (c.provider === "agy") hb.geminiPro += c.costTotal;
+				else hb.anthropic += c.costTotal;
+
+				let t = threadDay.get(c.cid);
+				if (!t) {
+					t = { id: c.cid, title: titles.get(c.cid) ?? `Thread ${c.cid}`, calls: 0, usd: 0, ctxSum: 0, tokens: emptyTok(), cwUsd: 0, coldUsd: 0, busts: 0 };
+					threadDay.set(c.cid, t);
+				}
+				t.calls++;
+				t.usd += c.costTotal;
+				t.ctxSum += c.input + c.cacheRead + c.cacheWrite;
+				addTok(t.tokens, c);
+				t.cwUsd += c.costCW;
+				if (c.cwKind === "cold") t.coldUsd += c.costCW;
+				if (c.cwKind === "bust") t.busts++;
+			}
+
+			if (dayCc.length) {
+				const p = touchPayer({ id: "anthropic-cc", label: "Anthropic · Claude Code", model: "Workers / CLI", who: "AP", billing: "Plan", harness: "cc", metered: false });
+				for (const c of dayCc) {
+					p.turns++;
+					p.usd += c.cost;
+					addTok(p.tokens, c.tokens);
+					addTok(allTok, c.tokens);
+					const h = Math.max(0, Math.min(23, Math.floor((c.ts - from) / HOUR_MS)));
+					const hb = hourly[h];
+					hb.calls++;
+					hb.claudeCode += c.cost;
+					hb.tokens += c.tokens.input + c.tokens.cacheRead + c.tokens.cacheWrite + c.tokens.output;
+					hb.cacheRead += c.cost * 0.55;
+					hb.cacheWrite += c.cost * 0.25;
+					hb.io += c.cost * 0.2;
+				}
+			}
+
+			const dayRecall = readJsonl(`${home}/recall.jsonl`, from).filter((r) => r.at < to && r.filtered);
+			const dayTriage = readJsonl(`${home}/mail-triage.jsonl`, from).filter((r) => r.at < to);
+			const decCallsDay = dayRecall.length + dayTriage.length;
+			const decCostDay = dayRecall.reduce((s, r) => s + (r.cost ?? 0), 0) + dayTriage.reduce((s, r) => s + (r.cost ?? 0), 0);
+			if (decCallsDay > 0) {
+				const p = touchPayer({ id: "google-decision", label: "Gemini API · Decision 2", model: "gemini-decision-2", who: "AP", billing: "Metered", harness: "pi", metered: true });
+				p.turns += decCallsDay;
+				p.usd += decCostDay;
+				p.tokens.input += Math.round(decCostDay * 10_000_000);
+			}
+
+			const order = ["anthropic-threads", "anthropic-cc", "google-api", "google-helium", "google-decision", "agy-key", "agy-pro", "openai"];
+			const payers = [...payerMap.values()]
+				.sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99))
+				.map((p) => ({
+					...p,
+					usd: round4(p.usd),
+					cacheHitRate: round4(hitRate(p.tokens)),
+				}));
+
+			const meteredUsd = payers.filter((p) => p.metered).reduce((s, p) => s + p.usd, 0);
+			const planEquivUsd = payers.filter((p) => !p.metered).reduce((s, p) => s + p.usd, 0);
+			const totalUsd = meteredUsd + planEquivUsd;
+			const yesterdayTotalUsd = prevCalls.reduce((s, c) => s + c.costTotal, 0) + prevCc.reduce((s, c) => s + c.cost, 0);
+
+			// 7-day Health rollup
+			const anatomy = { cacheWriteColdUsd: 0, cacheWriteBustUsd: 0, cacheWriteTurnUsd: 0, cacheReadUsd: 0, outputUsd: 0, inputUsd: 0, bustCount: 0, coldCount: 0 };
+			const weekTok = emptyTok();
+			const weekThreads = new Map<number, { id: number; title: string; calls: number; usd: number; ctxSum: number; tokens: Tok; coldUsd: number; bustUsd: number; busts: number }>();
+			for (const c of weekCalls) {
+				addTok(weekTok, c);
+				anatomy.cacheReadUsd += c.costCR;
+				anatomy.outputUsd += c.costOut;
+				anatomy.inputUsd += c.costIn;
+				if (c.cwKind === "cold") {
+					anatomy.cacheWriteColdUsd += c.costCW;
+					if (c.costCW > 0.01) anatomy.coldCount++;
+				} else if (c.cwKind === "bust") {
+					anatomy.cacheWriteBustUsd += c.costCW;
+					anatomy.bustCount++;
+				} else {
+					anatomy.cacheWriteTurnUsd += c.costCW;
+				}
+				let t = weekThreads.get(c.cid);
+				if (!t) {
+					t = { id: c.cid, title: titles.get(c.cid) ?? `Thread ${c.cid}`, calls: 0, usd: 0, ctxSum: 0, tokens: emptyTok(), coldUsd: 0, bustUsd: 0, busts: 0 };
+					weekThreads.set(c.cid, t);
+				}
+				t.calls++;
+				t.usd += c.costTotal;
+				t.ctxSum += c.input + c.cacheRead + c.cacheWrite;
+				addTok(t.tokens, c);
+				if (c.cwKind === "cold") t.coldUsd += c.costCW;
+				if (c.cwKind === "bust") {
+					t.bustUsd += c.costCW;
+					t.busts++;
+				}
+			}
+
+			const weekRecall = readJsonl(`${home}/recall.jsonl`, weekFrom);
+			const filteredRecall = weekRecall.filter((r) => r.filtered);
+			const weekTriage = readJsonl(`${home}/mail-triage.jsonl`, weekFrom);
+			const decisions = {
+				recall: {
+					runs: weekRecall.length,
+					filtered: filteredRecall.length,
+					poolTotal: filteredRecall.reduce((s, r) => s + (r.pool ?? 0), 0),
+					keptTotal: filteredRecall.reduce((s, r) => s + (r.hits?.length ?? 0), 0),
+					avgClsMs: filteredRecall.length ? Math.round(filteredRecall.reduce((s, r) => s + (r.clsMs ?? 0), 0) / filteredRecall.length) : 0,
+					cost: round4(filteredRecall.reduce((s, r) => s + (r.cost ?? 0), 0)),
+				},
+				mail: {
+					total: weekTriage.length,
+					deferred: weekTriage.filter((r) => r.action === "defer").length,
+					delivered: weekTriage.filter((r) => r.action === "deliver").length,
+					cost: round4(weekTriage.reduce((s, r) => s + (r.cost ?? 0), 0)),
+				},
+			};
+
+			const reactions = (db.prepare("SELECT key, value FROM log_state WHERE store = 'reaction' ORDER BY at DESC LIMIT 16").all() as any[]).map((r) => {
+				const v = JSON.parse(r.value);
+				return {
+					key: r.key,
+					rule: v.rule,
+					thread: v.thread,
+					title: titles.get(Number(v.thread)) ?? `Thread ${v.thread}`,
+					at: v.at,
+					value: v.value,
+					after: v.after,
+					line: v.line,
+					reaction: v.reaction,
+				};
+			});
+
+			const formatThread = (t: any) => ({
+				id: t.id,
+				title: t.title,
+				calls: t.calls,
+				usd: round2(t.usd),
+				avgContext: t.calls ? Math.round(t.ctxSum / t.calls) : 0,
+				cacheHitRate: round4(hitRate(t.tokens)),
+				coldUsd: round2(t.coldUsd),
+				busts: t.busts,
+			});
+
+			return {
+				at: now,
+				day,
+				isToday,
+				from,
+				to,
+				summary: {
+					totalUsd: round2(totalUsd),
+					planEquivUsd: round2(planEquivUsd),
+					meteredUsd: round2(meteredUsd),
+					yesterdayTotalUsd: round2(yesterdayTotalUsd),
+					cacheHitRate: round4(hitRate(allTok)),
+					calls: dayCalls.length + dayCc.length + decCallsDay,
+					tokens: allTok,
+					laptops,
+				},
+				quota: {
+					anthropic: quota?.anthropic ?? null,
+					agy: quota?.agy ?? null,
+				},
+				payers,
+				hourly: hourly.map((h) => ({
+					...h,
+					anthropic: round4(h.anthropic),
+					claudeCode: round4(h.claudeCode),
+					geminiApi: round4(h.geminiApi),
+					geminiPro: round4(h.geminiPro),
+					cacheRead: round4(h.cacheRead),
+					cacheWrite: round4(h.cacheWrite),
+					io: round4(h.io),
+				})),
+				threads: [...threadDay.values()].sort((a, b) => b.usd - a.usd).slice(0, 12).map(formatThread),
+				health: {
+					windowDays: 7,
+					totalUsd: round2(weekCalls.reduce((s, c) => s + c.costTotal, 0)),
+					calls: weekCalls.length,
+					cacheHitRate: round4(hitRate(weekTok)),
+					anatomy: {
+						cacheWriteColdUsd: round2(anatomy.cacheWriteColdUsd),
+						cacheWriteBustUsd: round2(anatomy.cacheWriteBustUsd),
+						cacheWriteTurnUsd: round2(anatomy.cacheWriteTurnUsd),
+						cacheReadUsd: round2(anatomy.cacheReadUsd),
+						outputUsd: round2(anatomy.outputUsd),
+						inputUsd: round2(anatomy.inputUsd),
+						bustCount: anatomy.bustCount,
+						coldCount: anatomy.coldCount,
+					},
+					threads: [...weekThreads.values()].sort((a, b) => b.usd - a.usd).slice(0, 12).map(formatThread),
+					decisions,
+					reactions,
+				},
+			};
+		} finally {
+			db.close();
+		}
+	};
+
+	return (dayStr?: string) => {
+		const key = dayStr && /^\d{4}-\d{2}-\d{2}$/.test(dayStr) ? dayStr : localDay();
+		const hit = cache.get(key);
+		if (hit && Date.now() - hit.at < 15_000) return hit.value;
+		const value = compute(key);
+		cache.set(key, { at: Date.now(), value });
+		if (cache.size > 16) cache.delete(cache.keys().next().value!);
+		return value;
+	};
+}

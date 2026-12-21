@@ -6,6 +6,7 @@
 // Data: GET /api/cost/daily?by=hour&from&to&calls=1 for the day (its buckets carry total, claudeCode, causes and threads;
 // its calls are log's model calls), the same for the day before (the header's comparison), and ?by=minute&from&to for
 // the hour picked (costhistory.ts).
+import { openArtifact } from "@/components/ArtifactCard"
 import { TZ } from "@/lib/instance"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
@@ -15,53 +16,15 @@ import { cn } from "@/lib/utils"
 import { ClaudeCodeSection, LedgerLine, type ClaudeCode, type Ledger } from "@/components/ClaudeCode"
 import { usd, tokens, fmtHour, useWidth, niceTicks, axisUsd, axisTokens, overall, overallTokens, cents, barPath, type Metric } from "@/lib/cost"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { UsageTable } from "@/components/UsageTable"
+import { QuotaStrip, UsageTable } from "@/components/UsageTable"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Num } from "@/components/Num"
 import { fetchQ } from "@/components/Records"
+import { useOverview, type HourRow, type ThreadRow } from "@/lib/usageOverview"
 
 // The header's figure is Usage's named view cost-today (usage/views.sql: log's turns plus the day's jobs, from
 // log.sqlite and the job records), so a tap opens exactly the rows it adds up.
 const nyDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: TZ })
-// The chart's dollars from the same views (cost-by-hour, cost-by-minute: [{hour, minute?, threads, claude_code}]),
-// laid over telemetry's dense buckets, which keep tokens, causes and calls. Keyed by New York hour and minute.
-type Cell = { threads: number | null; claude_code: number | null }
-const nyHM = (ms: number) => {
-  const [h, m] = new Date(ms).toLocaleTimeString("en-GB", { timeZone: TZ, hour12: false }).split(":").map(Number)
-  return { h: h % 24, m }
-}
-function useCells(name: "cost-by-hour" | "cost-by-minute", day: number) {
-  const [v, setV] = useState<{ day: number; cells: Map<string, Cell> }>()
-  useEffect(() => {
-    let gone = false
-    const load = () =>
-      fetchQ(name, nyDay(day), false).then(
-        (q) => {
-          const cells = new Map<string, Cell>()
-          for (const r of (Array.isArray(q.value) ? q.value : []) as Record<string, number | null>[])
-            cells.set(r.minute == null ? `${r.hour}` : `${r.hour}:${r.minute}`, { threads: r.threads, claude_code: r.claude_code })
-          if (!gone) setV({ day, cells })
-        },
-        () => {},
-      )
-    load()
-    const timer = day + 86_400_000 > Date.now() ? setInterval(load, 60_000) : undefined
-    return () => {
-      gone = true
-      clearInterval(timer)
-    }
-  }, [name, day])
-  return v?.day === day ? v.cells : undefined
-}
-function overlay<B extends Bucket>(buckets: B[], cells: Map<string, Cell> | undefined, byMinute: boolean): B[] {
-  if (!cells) return buckets
-  return buckets.map((b) => {
-    const { h, m } = nyHM(b.start)
-    const c = cells.get(byMinute ? `${h}:${m}` : `${h}`)
-    const cc = c?.claude_code ?? 0
-    return { ...b, total: c?.threads ?? 0, claudeCode: b.claudeCode ? { ...b.claudeCode, total: cc } : cc ? { total: cc, calls: 0, cwds: {} } : b.claudeCode }
-  })
-}
 
 export function useDayTotal(day: number) {
   const [v, setV] = useState<{ day: number; usd: number | null; row?: Record<string, number | null> }>()
@@ -85,25 +48,10 @@ export function useDayTotal(day: number) {
   return v?.day === day ? v : undefined
 }
 
-// The laptops' Claude Code that day (view laptops: their OTel export), shown beside the total, never in it: the work
-// laptop runs on AP's key, and folding it in would hide Log's own trend.
-function useLaptops(day: number) {
-  const [v, setV] = useState<{ day: number; row?: { usd: number | null; ap: number | null; mbp: number | null } }>()
-  useEffect(() => {
-    let gone = false
-    const load = () =>
-      fetchQ("laptops", nyDay(day), false).then(
-        (q) => !gone && setV({ day, row: Array.isArray(q.value) ? (q.value[0] as { usd: number | null; ap: number | null; mbp: number | null }) : undefined }),
-        () => {},
-      )
-    load()
-    const timer = day + 86_400_000 > Date.now() ? setInterval(load, 60_000) : undefined
-    return () => {
-      gone = true
-      clearInterval(timer)
-    }
-  }, [day])
-  return v?.day === day ? v.row : undefined
+// Kept for teach/parts-more.ts symbol linkage; live laptops figures now come directly from /api/usage/overview.
+export function useLaptops(day: number) {
+  const { data } = useOverview(nyDay(day))
+  return data?.summary.laptops
 }
 
 export const CAUSES = [
@@ -216,81 +164,383 @@ export function SpentOn({ children }: { children: ReactNode }) {
   )
 }
 
-export function CostToday() {
-  const [day, setDay] = useState(() => midnight(Date.now()))
-  const [picked, setPicked] = useState<string>()
-  const [metric, setMetric] = useState<Metric>("usd")
-  const isToday = day === midnight(Date.now())
-  const data = useWindow({ by: "hour", from: day, to: addDays(day, 1), calls: true })
-  const dayView = useDayTotal(day)
-  const total = dayView?.usd
-  const prior = useDayTotal(addDays(day, -1))?.usd
-  const laptops = useLaptops(day)
-  const before = useWindow({ by: "hour", from: addDays(day, -1), to: day })
-  // The hour opened below the chart: the one picked, else the latest that cost anything.
-  const hour = data?.days.find((b) => b.date === picked) ?? [...(data?.days ?? [])].reverse().find((b) => overall(b) > 0)
-  const rawMinutes = useWindow(hour ? { by: "minute", from: hour.start, to: hour.start + HOUR } : undefined)
-  const hourCells = useCells("cost-by-hour", day)
-  const minuteCells = useCells("cost-by-minute", day)
-  const hours = useMemo(() => (data ? overlay(data.days, hourCells, false) : []), [data, hourCells])
-  const minutes = useMemo(() => (rawMinutes ? { ...rawMinutes, days: overlay(rawMinutes.days, minuteCells, true) } : rawMinutes), [rawMinutes, minuteCells])
-  const hourShown = hour && hours.find((b) => b.start === hour.start)
+type StackMode = "provider" | "anatomy"
 
-  const step = (n: number) => {
-    setDay((d) => addDays(d, n))
-    setPicked(undefined)
+const PROVIDER_STACK = [
+  { key: "anthropic", label: "Anthropic threads", short: "Anthropic", fill: "fill-viz-model", dot: "bg-viz-model" },
+  { key: "claudeCode", label: "Claude Code", short: "Claude Code", fill: "fill-viz-other", dot: "bg-viz-other" },
+  { key: "geminiApi", label: "AP Gemini API", short: "Gemini API", fill: "fill-viz-tool", dot: "bg-viz-tool" },
+  { key: "geminiPro", label: "Personal Gemini", short: "Gemini Pro", fill: "fill-viz-c4", dot: "bg-viz-c4" },
+] as const
+
+const ANATOMY_STACK = [
+  { key: "cacheWrite", label: "Cache write", short: "Write", fill: "fill-viz-tool", dot: "bg-viz-tool" },
+  { key: "cacheRead", label: "Cache read", short: "Read", fill: "fill-viz-model", dot: "bg-viz-model" },
+  { key: "io", label: "Output + input", short: "Output/in", fill: "fill-viz-other", dot: "bg-viz-other" },
+] as const
+
+const hourTotal = (h: HourRow) => h.anthropic + h.claudeCode + h.geminiApi + h.geminiPro
+
+function StackedHourChart({
+  day,
+  hours,
+  picked,
+  onPick,
+  metric,
+  stack,
+}: {
+  day: number
+  hours: HourRow[]
+  picked?: number
+  onPick: (h: number) => void
+  metric: Metric
+  stack: StackMode
+}) {
+  const [hover, setHover] = useState<number>()
+  const [ref, width] = useWidth()
+  const to = addDays(day, 1)
+  const series = stack === "provider" ? PROVIDER_STACK : ANATOMY_STACK
+  const left = width >= 640 ? 48 : 40
+  const right = 6
+  const height = width >= 640 ? 220 : 170
+  const plotW = Math.max(10, width - left - right)
+  const top = 6
+  const base = top + height
+  const x = (t: number) => left + ((t - day) / (to - day)) * plotW
+  const val = (h: HourRow) => (metric === "tokens" ? h.tokens : hourTotal(h))
+  const yTicks = niceTicks(Math.max(...hours.map(val), metric === "tokens" ? 1 : 0.01))
+  const yMax = yTicks.at(-1)!
+  const y = (v: number) => base - (v / yMax) * height
+  const every = width >= 900 ? 2 : width >= 500 ? 3 : 6
+  const ticks = useMemo(() => {
+    const out = []
+    const d = new Date(day)
+    for (let h = 0; h <= 24; h += every) {
+      const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h).getTime()
+      out.push({ t, text: h === 24 ? "" : fmtHour(t) })
+    }
+    return out
+  }, [day, every])
+  const focus = hover ?? picked
+  const shown = focus !== undefined ? hours[focus] : undefined
+  const hit = (clientX: number, el: SVGSVGElement) => {
+    const t = day + ((clientX - el.getBoundingClientRect().left - left) / plotW) * (to - day)
+    const idx = Math.floor((t - day) / HOUR)
+    return idx >= 0 && idx < 24 ? idx : undefined
   }
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex items-center gap-1">
-        <Button variant="ghost" size="icon-sm" aria-label="Day before" onClick={() => step(-1)}>
-          <ChevronLeft />
-        </Button>
-        <div className="min-w-0 flex-1 truncate text-center text-sm font-medium sm:flex-none sm:px-2">{isToday ? `Today, ${fmtDay(day)}` : fmtDay(day)}</div>
-        <Button variant="ghost" size="icon-sm" aria-label="Day after" disabled={isToday} onClick={() => step(1)}>
-          <ChevronRight />
-        </Button>
-        {!isToday && (
-          <Button variant="ghost" size="sm" onClick={() => step(Math.round((midnight(Date.now()) - day) / 86_400_000))}>
-            Today
-          </Button>
+    <div ref={ref} className="flex flex-col gap-2 select-none">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs tabular-nums">
+        <div className="min-h-5 text-muted-foreground" data-reading>
+          {shown ? (
+            <>
+              <span>
+                {fmtHour(shown.start)}–{fmtHour(shown.start + HOUR)}
+              </span>
+              {" · "}
+              <span className="font-medium text-foreground">{metric === "tokens" ? `${tokens(shown.tokens)} tokens` : usd(hourTotal(shown))}</span>
+              {metric === "usd" && hourTotal(shown) > 0 && (
+                <span className="ml-2 text-muted-foreground">
+                  {series
+                    .filter((s) => (shown as any)[s.key] > 0.005)
+                    .map((s) => `${s.short} ${usd((shown as any)[s.key])}`)
+                    .join(" · ")}
+                </span>
+              )}
+            </>
+          ) : (
+            "Hover or tap an hour to inspect its minutes."
+          )}
+        </div>
+        {metric === "usd" && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted-foreground">
+            {series.map((s) => (
+              <span key={s.key} className="inline-flex items-center gap-1.5">
+                <span className={cn("size-2 rounded-xs", s.dot)} />
+                {s.label}
+              </span>
+            ))}
+          </div>
         )}
       </div>
 
-      {data === null ? (
-        <div className="text-sm text-muted-foreground">Couldn't load the day's cost.</div>
-      ) : !data ? (
-        <Skeleton className="h-80 rounded-xl bg-muted/60" />
+      {width > 0 && (
+        <svg
+          width={width}
+          height={base + 24}
+          className="block cursor-pointer touch-pan-y"
+          role="img"
+          aria-label={metric === "tokens" ? "Tokens by hour" : "Cost by hour"}
+          onPointerMove={(e) => e.pointerType === "mouse" && setHover(hit(e.clientX, e.currentTarget))}
+          onPointerLeave={() => setHover(undefined)}
+          onClick={(e) => {
+            const h = hit(e.clientX, e.currentTarget)
+            if (h !== undefined) onPick(h)
+          }}
+        >
+          {yTicks.map((t) => (
+            <g key={t}>
+              <line x1={left} x2={width - right} y1={y(t)} y2={y(t)} className="stroke-border" strokeWidth={1} />
+              <text x={left - 6} y={y(t)} dy="0.32em" textAnchor="end" className="fill-muted-foreground tabular-nums" fontSize={11}>
+                {metric === "tokens" ? axisTokens(t) : axisUsd(t)}
+              </text>
+            </g>
+          ))}
+          {focus !== undefined && hours[focus] && (
+            <rect x={x(hours[focus].start)} width={x(hours[focus].start + HOUR) - x(hours[focus].start)} y={top} height={height} className="fill-muted/80" />
+          )}
+          {hours.map((h) => {
+            const total = val(h)
+            if (total <= 0) return null
+            const x0 = x(h.start)
+            const w = x(h.start + HOUR) - x0
+            const gap = Math.min(2.5, w * 0.22)
+            const bx = x0 + gap / 2
+            const bw = Math.max(1, w - gap)
+            const dim = focus !== undefined && h.hour !== focus
+            if (metric === "tokens") {
+              return <path key={h.hour} d={barPath(bx, y(total), bw, base)} className={cn("fill-viz-model", dim && "opacity-45")} />
+            }
+            let acc = 0
+            const active = series.filter((s) => (h as any)[s.key] > 0)
+            return (
+              <g key={h.hour} className={cn(dim && "opacity-45")}>
+                {active.map((s, idx) => {
+                  const v = (h as any)[s.key] as number
+                  const yBot = y(acc)
+                  acc += v
+                  const yTop = y(acc)
+                  const segH = Math.max(0.75, yBot - yTop)
+                  if (idx === active.length - 1) {
+                    return <path key={s.key} d={barPath(bx, yTop, bw, yBot)} className={s.fill} />
+                  }
+                  return <rect key={s.key} x={bx} y={yTop} width={bw} height={segH} className={s.fill} />
+                })}
+              </g>
+            )
+          })}
+          <line x1={left} x2={width - right} y1={base} y2={base} className="stroke-muted-foreground/50" strokeWidth={1} />
+          {ticks
+            .filter((t) => t.t >= day && t.t <= to)
+            .map((t) => (
+              <text key={t.t} x={x(t.t)} y={base + 17} textAnchor="middle" className="fill-muted-foreground tabular-nums" fontSize={11}>
+                {t.text}
+              </text>
+            ))}
+        </svg>
+      )}
+    </div>
+  )
+}
+
+function DayThreads({ threads }: { threads: ThreadRow[] }) {
+  if (!threads.length) return null
+  const top = threads.slice(0, 8)
+  const maxUsd = Math.max(...top.map((t) => t.usd), 0.01)
+  return (
+    <section className="flex flex-col gap-2" aria-label="Busiest threads today">
+      <div className="flex items-baseline justify-between gap-3">
+        <h3 className="text-meta font-medium tracking-wide text-muted-foreground uppercase">Top threads</h3>
+        <span className="text-meta text-muted-foreground">Avg context · cache hit · cold / busts</span>
+      </div>
+      <ul className="flex flex-col divide-y text-xs tabular-nums">
+        {top.map((t) => (
+          <li key={t.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 py-2 sm:grid-cols-[minmax(0,1.5fr)_3rem_4.25rem_3.5rem_4.5rem_minmax(4.5rem,1fr)_4.25rem]">
+            <button
+              type="button"
+              onClick={() => t.id !== 1 && openArtifact(t.id)}
+              className={cn("truncate text-left font-medium", t.id !== 1 && "cursor-pointer hover:underline")}
+            >
+              {t.title}
+            </button>
+            <span className="hidden text-right text-muted-foreground sm:inline">{t.calls}</span>
+            <span className={cn("hidden text-right sm:inline", t.avgContext > 120_000 ? "font-medium text-amber-500" : "text-muted-foreground")}>
+              {tokens(t.avgContext)}
+            </span>
+            <span className="hidden text-right text-muted-foreground sm:inline">{Math.round(t.cacheHitRate * 100)}%</span>
+            <span className="hidden text-right sm:inline">
+              <span className="text-muted-foreground">{cents(t.coldUsd)}</span>
+              {t.busts > 0 && <span className="ml-1 font-medium text-rose-500">· {t.busts}b</span>}
+            </span>
+            <span className="hidden h-1.5 overflow-hidden rounded-full bg-muted sm:block">
+              <span className="block h-full rounded-full bg-viz-model" style={{ width: `${(t.usd / maxUsd) * 100}%` }} />
+            </span>
+            <span className="text-right font-medium">{cents(t.usd)}</span>
+            <span className="col-span-2 text-meta text-muted-foreground sm:hidden">
+              {t.calls} calls · {tokens(t.avgContext)} ctx · {Math.round(t.cacheHitRate * 100)}% hit
+              {t.busts > 0 ? ` · ${t.busts} busts` : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+export function CostToday() {
+  const [day, setDay] = useState(() => midnight(Date.now()))
+  const [pickedHour, setPickedHour] = useState<number>()
+  const [metric, setMetric] = useState<Metric>("usd")
+  const [stack, setStack] = useState<StackMode>("provider")
+  const [breakdownOpen, setBreakdownOpen] = useState(false)
+  const isToday = day === midnight(Date.now())
+  const dayKey = nyDay(day)
+  const { data: overview } = useOverview(dayKey)
+
+  // Picked hour (defaults to the latest hour with spend) for optional minute drilldown.
+  const activeHour = useMemo(() => {
+    if (!overview) return undefined
+    if (pickedHour !== undefined) return overview.hourly[pickedHour]
+    return [...overview.hourly].reverse().find((h) => hourTotal(h) > 0)
+  }, [overview, pickedHour])
+
+  const rawMinutes = useWindow(activeHour && hourTotal(activeHour) > 0 ? { by: "minute", from: activeHour.start, to: activeHour.start + HOUR } : undefined)
+  // Full call log / Claude Code detail is only fetched when the user expands "Full call log & Claude Code".
+  const detailData = useWindow(breakdownOpen ? { by: "hour", from: day, to: addDays(day, 1), calls: true } : undefined)
+  const detailHour = detailData && activeHour ? detailData.days.find((b) => b.start === activeHour.start) : undefined
+
+  const step = (n: number) => {
+    setDay((d) => addDays(d, n))
+    setPickedHour(undefined)
+  }
+
+  const s = overview?.summary
+  const deltaPct = s && s.yesterdayTotalUsd > 0 ? Math.round(((s.totalUsd - s.yesterdayTotalUsd) / s.yesterdayTotalUsd) * 100) : undefined
+  const laptopParts = s?.laptops
+    ? [
+        s.laptops.ap > 0 && `ap ${cents(s.laptops.ap)}`,
+        s.laptops.mbp > 0 && `mbp ${cents(s.laptops.mbp)}`,
+        s.laptops.other > 0 && `other ${cents(s.laptops.other)}`,
+      ].filter(Boolean)
+    : []
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* Header row: Day stepper + Total figure + Live Quota sparkbars */}
+      <div className="flex flex-col gap-4 border-b pb-5">
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" size="icon-sm" aria-label="Day before" onClick={() => step(-1)}>
+            <ChevronLeft />
+          </Button>
+          <div className="min-w-0 flex-1 truncate text-center text-sm font-medium sm:flex-none sm:px-2">{isToday ? `Today, ${fmtDay(day)}` : fmtDay(day)}</div>
+          <Button variant="ghost" size="icon-sm" aria-label="Day after" disabled={isToday} onClick={() => step(1)}>
+            <ChevronRight />
+          </Button>
+          {!isToday && (
+            <Button variant="ghost" size="sm" onClick={() => step(Math.round((midnight(Date.now()) - day) / 86_400_000))}>
+              Today
+            </Button>
+          )}
+        </div>
+
+        {!overview ? (
+          <Skeleton className="h-24 rounded-xl bg-muted/60" />
+        ) : (
+          <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
+            <div className="flex flex-col gap-1" data-day-total>
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <span className="text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">
+                  <Num q="cost-today" day={dayKey}>
+                    {cents(s!.totalUsd)}
+                  </Num>
+                </span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {s!.meteredUsd > 0 && (
+                    <>
+                      <span className="font-medium text-foreground">{cents(s!.meteredUsd)}</span> metered API
+                      {s!.planEquivUsd > 0 ? " · " : ""}
+                    </>
+                  )}
+                  {s!.planEquivUsd > 0 && <>≈{cents(s!.planEquivUsd)} plan equiv</>}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+                <span>
+                  vs {cents(s!.yesterdayTotalUsd)} {isToday ? "yesterday" : "prior day"}
+                  {deltaPct !== undefined && (
+                    <span className={cn("ml-1 font-medium", deltaPct <= 0 ? "text-emerald-500" : "text-amber-500")}>
+                      ({deltaPct > 0 ? `+${deltaPct}%` : `${deltaPct}%`})
+                    </span>
+                  )}
+                </span>
+                <span>·</span>
+                <span>
+                  <span className="font-medium text-foreground">{Math.round(s!.cacheHitRate * 100)}%</span> cache hit · {s!.calls.toLocaleString()} calls
+                </span>
+                {s!.laptops.usd > 0 && (
+                  <>
+                    <span>·</span>
+                    <span data-laptops>
+                      laptops{" "}
+                      <Num q="laptops" day={dayKey}>
+                        {cents(s!.laptops.usd)}
+                      </Num>
+                      {laptopParts.length > 0 ? ` (${laptopParts.join(", ")})` : ""}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+            {isToday && <QuotaStrip overview={overview} />}
+          </div>
+        )}
+      </div>
+
+      {!overview ? (
+        <Skeleton className="h-72 rounded-xl bg-muted/60" />
       ) : (
         <>
-          <UsageTable day={day} isToday={isToday} view={dayView?.row} dayName={nyDay(day)} />
-          <div className="flex flex-col gap-0.5" data-day-total>
-            <div className="text-3xl font-semibold tracking-tight tabular-nums sm:text-4xl">
-              {total === undefined ? <Skeleton className="h-9 w-32 rounded-md bg-muted/60 sm:h-10" /> : total === null ? cents(overall(data)) : <Num q="cost-today" day={nyDay(day)}>{cents(total)}</Num>}
+          <UsageTable payers={overview.payers} dayName={dayKey} />
+
+          <div className="flex flex-col gap-3 border-t pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={metric} onValueChange={(v) => v && setMetric(v as Metric)} aria-label="Chart unit">
+                <ToggleGroupItem value="usd">Dollars</ToggleGroupItem>
+                <ToggleGroupItem value="tokens">Tokens</ToggleGroupItem>
+              </ToggleGroup>
+              {metric === "usd" && (
+                <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={stack} onValueChange={(v) => v && setStack(v as StackMode)} aria-label="Stack mode">
+                  <ToggleGroupItem value="provider">By provider</ToggleGroupItem>
+                  <ToggleGroupItem value="anatomy">By anatomy</ToggleGroupItem>
+                </ToggleGroup>
+              )}
             </div>
-            <div className="text-xs text-muted-foreground tabular-nums">
-              {prior != null ? `vs ${cents(prior)} ${isToday ? "yesterday" : "the day before"}` : before ? `vs ${cents(overall(before))} ${isToday ? "yesterday" : "the day before"}` : " "}
-            </div>
-            {!!laptops?.usd && (
-              <div className="text-xs text-muted-foreground tabular-nums" data-laptops>
-                laptops:{" "}
-                <Num q="laptops" day={nyDay(day)}>
-                  {cents(laptops.usd)}
-                </Num>{" "}
-                (ap {cents(laptops.ap ?? 0)}, mbp {cents(laptops.mbp ?? 0)})
-              </div>
+
+            <StackedHourChart day={day} hours={overview.hourly} picked={activeHour?.hour} onPick={setPickedHour} metric={metric} stack={stack} />
+
+            {activeHour && hourTotal(activeHour) > 0 && (
+              <MinuteChart
+                hour={{
+                  date: String(activeHour.hour),
+                  start: activeHour.start,
+                  total: hourTotal(activeHour),
+                  calls: activeHour.calls,
+                  causes: { io: activeHour.io, cacheRead: activeHour.cacheRead, turn: activeHour.cacheWrite, idle: 0, compaction: 0, compactionCall: 0, warm: 0 },
+                  threads: {},
+                  tokens: { input: activeHour.tokens, output: 0, cacheRead: 0, cacheWrite: 0 },
+                }}
+                minutes={rawMinutes}
+                metric={metric}
+              />
             )}
           </div>
-          <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={metric} onValueChange={(v) => v && setMetric(v as Metric)} className="self-start" aria-label="Chart unit">
-            <ToggleGroupItem value="usd">Dollars</ToggleGroupItem>
-            <ToggleGroupItem value="tokens">Tokens</ToggleGroupItem>
-          </ToggleGroup>
-          <HourChart day={day} buckets={hours} picked={hour?.date} onPick={setPicked} metric={metric} />
-          {hourShown && <MinuteChart hour={hourShown} minutes={minutes} metric={metric} />}
-          <SpentOn>
-            <DayBreakdown data={data} hour={hour} />
-          </SpentOn>
+
+          <div className="border-t pt-5">
+            <DayThreads threads={overview.threads} />
+          </div>
+
+          <Collapsible open={breakdownOpen} onOpenChange={setBreakdownOpen} className="flex flex-col gap-4 border-t pt-2" data-spent-on>
+            <CollapsibleTrigger asChild>
+              <Button variant="ghost" size="sm" className="group -ml-2 self-start">
+                Full call log & Claude Code breakdown
+                <ChevronDown className="transition-transform group-data-[state=open]:rotate-180" />
+              </Button>
+            </CollapsibleTrigger>
+            <CollapsibleContent className="flex flex-col gap-6">
+              {!detailData ? <Skeleton className="h-40 rounded-xl bg-muted/60" /> : <DayBreakdown data={detailData} hour={detailHour} />}
+            </CollapsibleContent>
+          </Collapsible>
         </>
       )}
     </div>
@@ -406,29 +656,6 @@ function Reading({ text, b, hint, metric }: { text: string; b?: Bucket; hint: st
       ) : (
         hint
       )}
-    </div>
-  )
-}
-
-function HourChart({ day, buckets, picked, onPick, metric }: { day: number; buckets: Bucket[]; picked?: string; onPick: (k: string) => void; metric: Metric }) {
-  const [hover, setHover] = useState<string>()
-  const to = addDays(day, 1)
-  const [ref, width] = useWidth()
-  const every = width >= 900 ? 2 : width >= 500 ? 3 : 6
-  const ticks = useMemo(() => {
-    const out = []
-    const d = new Date(day)
-    for (let h = 0; h <= 24; h += every) {
-      const t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), h).getTime()
-      out.push({ t, text: h === 24 ? "" : fmtHour(t) })
-    }
-    return out
-  }, [day, every])
-  const shown = buckets.find((b) => b.date === (hover ?? picked))
-  return (
-    <div ref={ref} className="flex flex-col gap-2">
-      <Reading text={shown ? `${fmtHour(shown.start)}–${fmtHour(shown.start + HOUR)}` : ""} b={shown} hint="Hover or tap an hour." metric={metric} />
-      <Bars metric={metric} label={metric === "tokens" ? "Tokens by hour" : "Cost by hour"} buckets={buckets} slot={HOUR} from={day} to={to} height={width >= 640 ? 240 : 180} picked={picked} hover={hover} onHover={setHover} onPick={onPick} ticks={ticks} />
     </div>
   )
 }
