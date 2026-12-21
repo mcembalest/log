@@ -31,6 +31,77 @@ export const byteLen = (v: unknown): number => {
 	}
 };
 
+// Extract compact System One (models.classify) metadata + calibrated answers from nested call args & document_revisions.
+type Sys1CallInfo = {
+	model: string;
+	hasImages: boolean;
+	imageCount: number;
+	stateBytes: number;
+	statePreview?: string;
+	inputTokens?: number;
+	costUsd?: number;
+	questions: Record<string, { type: "choice" | "score" | "bool"; instructions?: string; labels?: string[] }>;
+	answers?: Record<string, any>;
+};
+
+const isClassifyName = (name?: string) => !!name && (name === "pi.codemode.models.classify" || name === "models.classify" || name === "classify");
+
+const extractSys1Info = (fullArgs: string, outcomeJson?: any): Sys1CallInfo | undefined => {
+	try {
+		const a = JSON.parse(fullArgs);
+		const ctx = a?.context;
+		if (!ctx || typeof ctx !== "object" || !ctx.questions || typeof ctx.questions !== "object") return undefined;
+		const model = typeof a?.model?.id === "string" ? a.model.id : typeof a?.model === "string" ? a.model : "classifier";
+		const images = Array.isArray(ctx.images) ? ctx.images : [];
+		const stateStr = JSON.stringify(ctx.state ?? {});
+		let statePreview = "";
+		if (ctx.state && typeof ctx.state === "object") {
+			const prefKeys = ["subject", "title", "id", "name", "arch", "corpus", "text", "body"];
+			for (const k of prefKeys) {
+				if (typeof ctx.state[k] === "string" && ctx.state[k].trim()) {
+					statePreview = ctx.state[k].trim().replace(/\s+/g, " ").slice(0, 48);
+					break;
+				}
+			}
+			if (!statePreview) statePreview = stateStr.slice(0, 48);
+		}
+		const questions: Sys1CallInfo["questions"] = {};
+		for (const [qid, q] of Object.entries<any>(ctx.questions)) {
+			if (!q || typeof q !== "object") continue;
+			const qt = q.type === "choice" || q.type === "score" || q.type === "bool" ? q.type : "choice";
+			const labels =
+				qt === "choice" && q.criteria && typeof q.criteria === "object"
+					? Object.keys(q.criteria)
+					: qt === "score" && Array.isArray(q.criteria)
+						? q.criteria.map(String)
+						: undefined;
+			questions[qid] = {
+				type: qt,
+				instructions: typeof q.instructions === "string" ? q.instructions : undefined,
+				labels,
+			};
+		}
+		const outObj = outcomeJson?.structuredOutput ?? outcomeJson?.result?.structuredOutput ?? outcomeJson;
+		const answers = outObj?.answers && typeof outObj.answers === "object" ? outObj.answers : undefined;
+		const usage = outObj?.usage ?? outcomeJson?.usage;
+		const inputTokens = typeof usage?.input === "number" ? usage.input : typeof usage?.totalTokens === "number" ? usage.totalTokens : undefined;
+		const costUsd = typeof usage?.cost?.total === "number" ? usage.cost.total : undefined;
+		return {
+			model,
+			hasImages: images.length > 0,
+			imageCount: images.length,
+			stateBytes: Buffer.byteLength(stateStr, "utf8"),
+			statePreview: statePreview || undefined,
+			inputTokens,
+			costUsd,
+			questions,
+			answers,
+		};
+	} catch {
+		return undefined;
+	}
+};
+
 // Extract an inline SQL statement from a bash sqlite3/duckdb command for fallback relational-algebra wiring.
 const extractBashSql = (args: string): SqlPlan | undefined => {
 	try {
@@ -53,7 +124,7 @@ export const createCodemodeMeterStore = (dbPath: string) => {
 		if (wdb) return wdb;
 		wdb = new DatabaseSync(dbPath);
 		wdb.exec(
-			"PRAGMA busy_timeout = 3000; CREATE TABLE IF NOT EXISTS codemode_bytes (call_id TEXT PRIMARY KEY, out_bytes INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS codemode_sql_plans (call_id TEXT PRIMARY KEY, plan_json TEXT NOT NULL)",
+			"PRAGMA busy_timeout = 3000; CREATE TABLE IF NOT EXISTS codemode_bytes (call_id TEXT PRIMARY KEY, out_bytes INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS codemode_sql_plans (call_id TEXT PRIMARY KEY, plan_json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS codemode_sys1_results (call_id TEXT PRIMARY KEY, result_json TEXT NOT NULL)",
 		);
 		return wdb;
 	};
@@ -61,6 +132,26 @@ export const createCodemodeMeterStore = (dbPath: string) => {
 		try {
 			if (!nestedCallId || outBytes <= 0) return;
 			ensure().prepare("INSERT OR REPLACE INTO codemode_bytes (call_id, out_bytes) VALUES (?, ?)").run(nestedCallId, outBytes);
+		} catch {}
+	};
+};
+
+export const createSys1ResultStore = (dbPath: string) => {
+	let wdb: DatabaseSync | undefined;
+	const ensure = () => {
+		if (wdb) return wdb;
+		wdb = new DatabaseSync(dbPath);
+		wdb.exec(
+			"PRAGMA busy_timeout = 3000; CREATE TABLE IF NOT EXISTS codemode_sys1_results (call_id TEXT PRIMARY KEY, result_json TEXT NOT NULL)",
+		);
+		return wdb;
+	};
+	return (nestedCallId: string, result: unknown) => {
+		try {
+			if (!nestedCallId || !result) return;
+			ensure()
+				.prepare("INSERT OR REPLACE INTO codemode_sys1_results (call_id, result_json) VALUES (?, ?)")
+				.run(nestedCallId, JSON.stringify(result));
 		} catch {}
 	};
 };
@@ -106,8 +197,10 @@ export const createCodemodeInspector = (dbPath: string) => {
 				{ taskId: number; fullCallId?: string; name?: string; args?: string; start?: number; end?: number; status?: string }
 			>();
 			const sizesByTask = new Map<number, number>();
+			const docsByTask = new Map<number, any>();
 			const sizesByCall = new Map<string, number>();
 			const plansByCall = new Map<string, SqlPlan>();
+			const sys1ByCall = new Map<string, any>();
 			let scriptStart: number | undefined;
 			let scriptEnd: number | undefined;
 
@@ -125,6 +218,17 @@ export const createCodemodeInspector = (dbPath: string) => {
 				for (const pr of pRows) {
 					try {
 						plansByCall.set(pr.call_id, JSON.parse(pr.plan_json));
+					} catch {}
+				}
+			} catch {}
+
+			try {
+				const sRows = d
+					.prepare("SELECT call_id, result_json FROM codemode_sys1_results WHERE call_id LIKE ?")
+					.all(`${callId}/%`) as { call_id: string; result_json: string }[];
+				for (const sr of sRows) {
+					try {
+						sys1ByCall.set(sr.call_id, JSON.parse(sr.result_json));
 					} catch {}
 				}
 			} catch {}
@@ -185,6 +289,14 @@ export const createCodemodeInspector = (dbPath: string) => {
 					if (m) {
 						const tid = Number(m[1]);
 						sizesByTask.set(tid, Math.max(sizesByTask.get(tid) ?? 0, Math.max(0, dr.len - 48)));
+						if (dr.content.includes('"answers"') || dr.content.includes('"structuredOutput"')) {
+							try {
+								const parsed = JSON.parse(dr.content);
+								if (parsed?.outcome || parsed?.structuredOutput || parsed?.answers) {
+									docsByTask.set(tid, parsed.outcome ?? parsed);
+								}
+							} catch {}
+						}
 					}
 				}
 			}
@@ -210,6 +322,8 @@ export const createCodemodeInspector = (dbPath: string) => {
 					const fullArgs = t?.args ?? (typeof c.args === "string" ? c.args : JSON.stringify(c.args ?? {}));
 					const outBytes = (t?.fullCallId ? sizesByCall.get(t.fullCallId) : undefined) ?? (t ? sizesByTask.get(t.taskId) : undefined) ?? 0;
 					const sqlPlan = attachPlan(c.name, fullArgs, t?.fullCallId);
+					const sys1Out = (t?.fullCallId ? sys1ByCall.get(t.fullCallId) : undefined) ?? (t ? docsByTask.get(t.taskId) : undefined);
+					const sys1 = isClassifyName(t?.name ?? c.name) ? extractSys1Info(fullArgs, sys1Out) : undefined;
 					return {
 						...c,
 						args: fullArgs.length > 1500 ? fullArgs.slice(0, 1500) : fullArgs,
@@ -218,6 +332,7 @@ export const createCodemodeInspector = (dbPath: string) => {
 						outputBytes: outBytes,
 						effect: classifyEffect(c.name, fullArgs),
 						...(sqlPlan && { sqlPlan }),
+						...(sys1 && { sys1 }),
 					};
 				});
 			} else if (times.size > 0) {
@@ -229,6 +344,8 @@ export const createCodemodeInspector = (dbPath: string) => {
 						const outBytes = (t.fullCallId ? sizesByCall.get(t.fullCallId) : undefined) ?? sizesByTask.get(t.taskId) ?? 0;
 						const name = t.name ?? "tool";
 						const sqlPlan = attachPlan(name, args, t.fullCallId);
+						const sys1Out = (t.fullCallId ? sys1ByCall.get(t.fullCallId) : undefined) ?? docsByTask.get(t.taskId);
+						const sys1 = isClassifyName(name) ? extractSys1Info(args, sys1Out) : undefined;
 						return {
 							id: numId,
 							name,
@@ -240,6 +357,7 @@ export const createCodemodeInspector = (dbPath: string) => {
 							outputBytes: outBytes,
 							effect: classifyEffect(name, args),
 							...(sqlPlan && { sqlPlan }),
+							...(sys1 && { sys1 }),
 						};
 					});
 			}

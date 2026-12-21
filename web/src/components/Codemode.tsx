@@ -11,6 +11,14 @@ import { useFold } from "@/lib/fold"
 import { useView } from "@/lib/view"
 import { Skeleton } from "@/components/ui/skeleton"
 import { SqlCompoundBox, sqlCompoundHeight, sqlPreferredWidth, type SqlPlan } from "@/components/SqlWiring"
+import {
+  collapseSys1Calls,
+  Sys1FanoutBox,
+  sys1CompoundHeight,
+  sys1PreferredWidth,
+  type Sys1CallInfo,
+  type Sys1Fanout,
+} from "@/components/Sys1Wiring"
 
 export type EffectClass = "read" | "write" | "model"
 
@@ -26,6 +34,8 @@ export type CodemodeCall = {
   outputBytes?: number
   effect?: EffectClass
   sqlPlan?: SqlPlan
+  sys1?: Sys1CallInfo
+  sys1Fanout?: Sys1Fanout
 }
 
 export type CodemodeSummary = {
@@ -281,8 +291,9 @@ function CompressionStrip({ summary, callCount, axisSpan }: { summary?: Codemode
 // effect class (○ read, ● write, ◆ model, ✕ error), type signature, target, latency + output bytes,
 // and an embedded bottom latency bar on the global linear scale shared across messages.
 function groupsOf(calls: CodemodeCall[]): CodemodeCall[][] {
-  const timed = calls.filter((c) => c.start !== undefined).sort((a, b) => a.start! - b.start! || a.id - b.id)
-  if (timed.length < calls.length) return [...calls].sort((a, b) => a.id - b.id).map((c) => [c])
+  const collapsed = collapseSys1Calls(calls)
+  const timed = collapsed.filter((c) => c.start !== undefined).sort((a, b) => a.start! - b.start! || a.id - b.id)
+  if (timed.length < collapsed.length) return [...collapsed].sort((a, b) => a.id - b.id).map((c) => [c])
   const out: CodemodeCall[][] = []
   let end = -Infinity
   const now = Date.now()
@@ -331,15 +342,35 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
 
     if (g.length === 1) {
       const c = g[0]
-      const h = c.sqlPlan ? sqlCompoundHeight(c.sqlPlan) : BOX_H
-      const w = c.sqlPlan ? sqlPreferredWidth(c.sqlPlan, wd) : Math.min(wd, ONE_W)
+      const w = c.sqlPlan
+        ? sqlPreferredWidth(c.sqlPlan, wd)
+        : c.sys1Fanout
+          ? sys1PreferredWidth(c.sys1Fanout, wd)
+          : Math.min(wd, ONE_W)
+      const h = c.sqlPlan ? sqlCompoundHeight(c.sqlPlan) : c.sys1Fanout ? sys1CompoundHeight(c.sys1Fanout, w) : BOX_H
       boxes.push({ call: c, x: cx - w / 2, y, w, h })
       y += h
       return
     }
-    // Proportional width allocation: wide SQL compound DAGs get the room they need beside small calls
-    const prefOf = (c: CodemodeCall, maxRoom: number) => (c.sqlPlan ? sqlPreferredWidth(c.sqlPlan, maxRoom) : Math.min(maxRoom, ONE_W))
-    const minOf = (c: CodemodeCall) => (c.sqlPlan ? Math.min(300, Math.max(200, sqlPreferredWidth(c.sqlPlan, wd) * 0.62)) : MIN_W)
+    // Proportional width allocation: wide SQL / Sys1 compound DAGs get the room they need beside small calls
+    const prefOf = (c: CodemodeCall, maxRoom: number) =>
+      c.sqlPlan
+        ? sqlPreferredWidth(c.sqlPlan, maxRoom)
+        : c.sys1Fanout
+          ? sys1PreferredWidth(c.sys1Fanout, maxRoom)
+          : Math.min(maxRoom, ONE_W)
+    const minOf = (c: CodemodeCall) =>
+      c.sqlPlan
+        ? Math.min(300, Math.max(200, sqlPreferredWidth(c.sqlPlan, wd) * 0.62))
+        : c.sys1Fanout
+          ? Math.min(320, Math.max(210, sys1PreferredWidth(c.sys1Fanout, wd) * 0.62))
+          : MIN_W
+    const boxHeightOf = (c: CodemodeCall, cw: number) =>
+      c.sqlPlan && cw >= 180
+        ? sqlCompoundHeight(c.sqlPlan)
+        : c.sys1Fanout && cw >= 180
+          ? sys1CompoundHeight(c.sys1Fanout, cw)
+          : BOX_H
     const prefs = g.map((c) => prefOf(c, wd))
     const mins = g.map((c) => minOf(c))
     const totalPref = prefs.reduce((a, b) => a + b, 0) + SEP * (g.length - 1)
@@ -368,7 +399,7 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
         return x
       })
       const top = y + FAN
-      const hs = g.map((c, j) => (c.sqlPlan && widths[j] >= 180 ? sqlCompoundHeight(c.sqlPlan) : BOX_H))
+      const hs = g.map((c, j) => boxHeightOf(c, widths[j]))
       const rowBoxH = Math.max(BOX_H, ...hs)
       const bottom = top + rowBoxH
       g.forEach((c, j) => {
@@ -401,7 +432,7 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
             : rowPrefs.map((p) => (p / rowPrefs.reduce((a, b) => a + b, 0)) * avail)
         const rowBoxH = Math.max(
           BOX_H,
-          ...curItems.map((c, j) => (c.sqlPlan && widths[j] >= 180 ? sqlCompoundHeight(c.sqlPlan) : BOX_H)),
+          ...curItems.map((c, j) => boxHeightOf(c, widths[j])),
         )
         packedRows.push({ items: curItems, widths, rowBoxH })
         curItems = []
@@ -437,7 +468,7 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
         wires.push({ d: `M${mxs[0]} ${yb}H${xr}`, strokeW: 1.4 })
         row.items.forEach((c, j) => {
           const cw = row.widths[j]
-          const ch = c.sqlPlan && cw >= 180 ? sqlCompoundHeight(c.sqlPlan) : BOX_H
+          const ch = boxHeightOf(c, cw)
           boxes.push({ call: c, x: xs[j], y: ry + BUS, w: cw, h: ch })
           wires.push({ d: `M${mxs[j]} ${ry}v${BUS}`, strokeW: 1.25 })
           wires.push({ d: `M${mxs[j]} ${ry + BUS + ch}v${yb - (ry + BUS + ch)}`, strokeW: wireWidth(c.outputBytes), dashed: c.status === "running" })
@@ -510,6 +541,27 @@ function MorphismBox({ call, x, y, w, h, axisSpan }: Placed & { axisSpan: number
         h={h}
         title={call.name}
         meta={meta}
+        barFrac={barFrac}
+        bad={bad}
+        running={running}
+        onHeaderPopover={(node) => (
+          <CallPopover call={call} ms={ms} eff={eff}>
+            {node}
+          </CallPopover>
+        )}
+      />
+    )
+  }
+
+  if (call.sys1Fanout && h > BOX_H + 10) {
+    return (
+      <Sys1FanoutBox
+        fan={call.sys1Fanout}
+        x={x}
+        y={y}
+        w={w}
+        h={h}
+        wallMs={ms}
         barFrac={barFrac}
         bad={bad}
         running={running}

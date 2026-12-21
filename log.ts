@@ -70,7 +70,7 @@ import { drivers, setWorkerModel, signedIn, warmAccounts, WORKER_MODELS } from "
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, setNeonPlan, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
-import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, sqlTool } from "./server/codemode-calls.ts";
+import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, createSys1ResultStore, sqlTool } from "./server/codemode-calls.ts";
 import { migrate as migrateSideFiles } from "./scripts/one-record.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
@@ -287,7 +287,7 @@ registry.install(
 );
 
 // Artifacts (artifacts.ts): the artifact tool, here and in each artifact's own thread.
-for (const e of [artifactExtension, codemodeMeter(createCodemodeMeterStore(dbPath))]) registry.install(e);
+for (const e of [artifactExtension, codemodeMeter(createCodemodeMeterStore(dbPath), createSys1ResultStore(dbPath))]) registry.install(e);
 // The harnesses' one GenerationTask extension (harness.ts): which thread a request is for, for a harness that keeps
 // its own session (Neon), and that harness's own tool calls committed as entries after each response.
 registry.install(harnesses.extension());
