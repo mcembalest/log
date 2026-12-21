@@ -4,8 +4,6 @@ A personal log you talk to. One SQLite file holds every message, tool call, memo
 
 TypeScript on [Bun](https://bun.sh), built on [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable) and [chord](https://www.npmjs.com/package/@earendil-works/chord), with a React + Vite + [shadcn/ui](https://ui.shadcn.com) interface and optional [Rex](https://www.superlogical.com/rex/docs/what-is-rex) terminal workers. Full architecture: **[docs/Log.md](docs/Log.md)**.
 
-![Codemode Dual ASIC wiring diagram: DuckDB relational-algebra SQL DAG feeding 12 parallel System One classifiers](docs/shots/wiring.png)
-
 ## Architecture at a glance
 
 ```
@@ -34,10 +32,6 @@ TypeScript on [Bun](https://bun.sh), built on [pi-durable](https://www.npmjs.com
 
 The screenshots below are from the bundled demo (`web/demo`) with made-up data. Desktop uses a left rail of first-class pages beside the chat; phone (`390 px`) uses a bottom tab bar.
 
-**Codemode Dual ASIC Wiring.** Every sandboxed script renders inline as a monoidal string diagram with byte-compression strip, nested DuckDB relational-algebra operator DAGs (`R`, `σ`, `π`, `γ`, `⋈`, `τ`), and emerald System One (`models.classify`, zero output tokens) fan-out posteriors with Chow uncertainty counts.
-
-![Codemode Dual ASIC wiring diagram](docs/shots/wiring.png)
-
 **Threads.** Main chat with the side rail, live interleaved thinking and tool trace (`Thinking` toggle), KaTeX LaTeX rendering, `Context` inspector, and `Raw` log.
 
 ![Main thread](docs/shots/chat.png)
@@ -64,7 +58,11 @@ The screenshots below are from the bundled demo (`web/demo`) with made-up data. 
 
 ![Context interactive token map](docs/shots/context-map.png)
 
-**Phone.** The same UI at `390 px`, including swipeable planar SQL/System One wiring diagrams.
+**Codemode execution view.** Sandboxed scripts render inline as monoidal string diagrams with byte-compression strips, nested DuckDB relational-algebra operator DAGs (`R`, `σ`, `π`, `γ`, `⋈`, `τ`), and parallel System One (`models.classify`) posterior bars.
+
+![Codemode wiring diagram](docs/shots/wiring.png)
+
+**Phone.** The same UI at `390 px`.
 
 <img src="docs/shots/phone.png" width="300" alt="On a phone">
 
