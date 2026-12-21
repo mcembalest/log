@@ -7,8 +7,9 @@
 //     where: room (a room's own panel, above its grid; top in a thread that isn't a room) | top (above the chat) | bottom (above the composer) | side (a column beside the chat; above it on a phone)
 //            | behind (a layer under the chat's messages) | instead (in place of the chat; the user can flip back)
 //            | full (over the whole view until the user closes it)
+//            | float (floating, minimizable corner popup over the thread; optional summary + expiresAt for ephemeral panels)
 //     what:  artifact (id, live at its newest version) | cel (address, its terminal live) | view (meaning)
-//            | html | svg | markdown (inline source)
+//            | url | html | svg | markdown (inline source) | live (structured flicker-free status/progress card)
 //   Theme: { accent?, background?, foreground?, font?: sans | serif | mono, radius? } (CSS values)
 //   css: any CSS, scoped to this thread's view.
 //
@@ -25,9 +26,40 @@ export const Clothes = defineDoc({
 	checkpointWhen: () => true, // small; each change a whole base
 });
 
-export const WHERE = ["top", "bottom", "side", "behind", "instead", "full", "room"];
+export const WHERE = ["top", "bottom", "side", "behind", "instead", "full", "room", "float"];
 export const VIEWS = ["meaning"];
-const WHAT = ["artifact", "cel", "view", "url", "html", "svg", "markdown"];
+const WHAT = ["artifact", "cel", "view", "url", "html", "svg", "markdown", "live"];
+
+const LIVE_STATES = ["running", "done", "pending", "error"];
+function liveOf(x) {
+	if (!x || typeof x !== "object") throw new Error("live: an object { state, headline?, progress?, startedAt?, rows?, foot? }");
+	const state = LIVE_STATES.includes(x.state) ? x.state : "running";
+	const progress = Array.isArray(x.progress) && x.progress.length === 2 && Number.isFinite(Number(x.progress[0])) && Number.isFinite(Number(x.progress[1])) ? [Number(x.progress[0]), Number(x.progress[1])] : undefined;
+	const rows = Array.isArray(x.rows)
+		? x.rows.slice(0, 40).map((r) => ({
+				label: String(r?.label ?? ""),
+				...(LIVE_STATES.includes(r?.state) && { state: r.state }),
+				...(r?.detail && { detail: String(r.detail) }),
+				...(r?.metric && { metric: String(r.metric) }),
+				...(typeof r?.frac === "number" && Number.isFinite(r.frac) && { frac: Math.max(0, Math.min(1, r.frac)) }),
+			}))
+		: undefined;
+	return {
+		state,
+		...(x.headline && { headline: String(x.headline) }),
+		...(progress && { progress }),
+		...(Number(x.startedAt) > 0 && { startedAt: Math.round(Number(x.startedAt)) }),
+		...(rows && { rows }),
+		...(x.foot && { foot: String(x.foot) }),
+	};
+}
+
+// Drop ephemeral garments whose expiresAt has passed.
+export const prune = (c, now = Date.now()) => {
+	if (!c || !Array.isArray(c.garments)) return { garments: [] };
+	const garments = c.garments.filter((g) => !(typeof g.expiresAt === "number" && g.expiresAt <= now));
+	return garments.length === c.garments.length ? c : { ...c, garments };
+};
 
 // Who hears a change (artifacts.ts sends it down every view's stream as artifact:clothes).
 const hears = new Set();
@@ -60,13 +92,17 @@ export function garment(g) {
 		// origin, and a page framed inside it inherits that, so apps that need storage or sockets go blank there.
 		v = String(v);
 		if (!/^https:\/\//.test(v)) throw new Error(`url: an https address, not ${g[k]}`);
+	} else if (k === "live") {
+		v = liveOf(v);
 	} else v = String(v);
-	const id = String(g.id ?? `${k}:${k === "html" || k === "svg" || k === "markdown" ? Math.random().toString(36).slice(2, 7) : v}`);
+	const id = String(g.id ?? `${k}:${k === "html" || k === "svg" || k === "markdown" || k === "live" ? Math.random().toString(36).slice(2, 7) : v}`);
 	return {
 		id,
 		where,
 		[k]: v,
 		...(g.title && { title: String(g.title) }),
+		...(g.summary && { summary: String(g.summary) }),
+		...(Number(g.expiresAt) > 0 && { expiresAt: Math.round(Number(g.expiresAt)) }),
 		...(Number(g.height) > 0 && { height: Math.min(2000, Math.round(Number(g.height))) }),
 		...(g.folded === true && { folded: true }),
 		...(g.bare === true && { bare: true }),
@@ -101,7 +137,7 @@ function layoutOf(l) {
 export async function dress(tx, thread, change) {
 	const doc = await tx.doc(Clothes, thread);
 	// A plain copy: the doc is the commit's overlay, unusable once the commit settles.
-	const now = JSON.parse(JSON.stringify({ garments: doc.garments ?? [], ...(doc.theme && { theme: doc.theme }), ...(doc.css && { css: doc.css }), ...(doc.layout && { layout: doc.layout }) }));
+	const now = prune(JSON.parse(JSON.stringify({ garments: doc.garments ?? [], ...(doc.theme && { theme: doc.theme }), ...(doc.css && { css: doc.css }), ...(doc.layout && { layout: doc.layout }) })));
 	let next;
 	if (change.clothes) next = outfit(change.clothes);
 	else if (change.put) {

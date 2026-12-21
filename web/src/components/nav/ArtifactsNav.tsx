@@ -1,20 +1,27 @@
-// Artifacts in the nav shell: the list exactly as it is (RoomTree: the main chat's tiles, rooms as folds,
-// the Archive last, ⋯ Rename and Delete, the hover preview), inside the shared frame. A search lists hits as the shell's
-// rows, each with where it lives; the preview and the open (thread left, editor right) are the artifact's own.
+// Artifacts in the nav shell: macOS Finder-style columns (ArtifactsColumns) or the icon-grid RoomTree, switched in the
+// toolbar (remembered in view state). A search lists hits as the shell's rows, each with where it lives; the preview
+// and the open (thread left, editor right) are the artifact's own.
 import { useMemo, useState } from "react"
-import { Folder } from "lucide-react"
+import { Columns3, Folder, LayoutGrid } from "lucide-react"
 import { PreviewTrigger } from "@/components/ArtifactPreview"
 import { homePath, MemberOrder, openArtifact, rootOf, RoomTree, typeIcon, useArtifacts, type Member } from "@/components/ArtifactCard"
 import { CostAlert } from "@/components/CostAlert"
-import { costIn, useThreadCosts } from "@/lib/threadCost"
+import { ArtifactsColumns } from "@/components/nav/ArtifactsColumns"
 import { matches, NavRow, NavShell, NoHits, useSort } from "@/components/nav/Shell"
+import { costIn, useThreadCosts } from "@/lib/threadCost"
+import { cn } from "@/lib/utils"
+import { adopt, useView } from "@/lib/view"
 
 const SORTS = { recent: "Recent", name: "Name", cost: "Cost" }
+type ViewMode = "columns" | "grid"
+adopt("nav.view.artifacts", "nav.view.artifacts", (s) => s)
 
 export function ArtifactsNav({ onClose }: { onClose: () => void }) {
   const { list, rooms } = useArtifacts()
   const [q, setQ] = useState("")
   const [sort, setSort] = useSort<keyof typeof SORTS>("artifacts", SORTS, "recent")
+  const [rawView, setView] = useView<string>("nav.view.artifacts", "columns")
+  const view: ViewMode = rawView === "grid" ? "grid" : "columns"
   // Cost: this week's figure (/api/cost/items, a room summing its members), the highest first.
   const week = useThreadCosts().week
   const order = useMemo(() => {
@@ -24,6 +31,40 @@ export function ArtifactsNav({ onClose }: { onClose: () => void }) {
   }, [sort, week, list, rooms])
   const n = list.length
   const r = rooms.filter((x) => x.home != null).length
+  const searching = !!q.trim()
+  const columnsMode = !searching && view === "columns"
+  const viewToggle = (
+    <div role="group" aria-label="View mode" className="inline-flex h-9 shrink-0 items-center rounded-md border bg-muted/40 p-0.5" data-artifacts-view-toggle>
+      <button
+        type="button"
+        aria-pressed={view === "columns"}
+        onClick={() => setView("columns")}
+        title="Columns view"
+        data-artifacts-view="columns"
+        className={cn(
+          "inline-flex h-7.5 items-center gap-1 rounded-sm px-2 text-xs transition-colors",
+          view === "columns" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <Columns3 className="size-3.5" />
+        <span className="hidden sm:inline">Columns</span>
+      </button>
+      <button
+        type="button"
+        aria-pressed={view === "grid"}
+        onClick={() => setView("grid")}
+        title="Grid view"
+        data-artifacts-view="grid"
+        className={cn(
+          "inline-flex h-7.5 items-center gap-1 rounded-sm px-2 text-xs transition-colors",
+          view === "grid" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+        )}
+      >
+        <LayoutGrid className="size-3.5" />
+        <span className="hidden sm:inline">Grid</span>
+      </button>
+    </div>
+  )
   return (
     <NavShell
       organ="artifacts"
@@ -31,15 +72,27 @@ export function ArtifactsNav({ onClose }: { onClose: () => void }) {
       lesson="artifacts"
       q={q}
       setQ={setQ}
-      placeholder="Search artifacts and rooms"
+      placeholder="Search"
       sorts={SORTS}
       sort={sort}
       setSort={setSort}
+      tools={viewToggle}
+      flush={columnsMode}
       onClose={onClose}
     >
-      <div className="p-2 @3xl/nav:px-5 @3xl/nav:py-4">
-        <MemberOrder.Provider value={order}>{q.trim() ? <Hits q={q} order={order} /> : <RoomTree room={rootOf(rooms)} label="Main chat" empty="No artifacts yet. Ask log for a page, a diagram or a document, or open a file as one." />}</MemberOrder.Provider>
-      </div>
+      {columnsMode ? (
+        <ArtifactsColumns order={order} archiveLast={sort !== "cost"} />
+      ) : (
+        <div className="p-2 @3xl/nav:px-5 @3xl/nav:py-4">
+          <MemberOrder.Provider value={order}>
+            {searching ? (
+              <Hits q={q} order={order} />
+            ) : (
+              <RoomTree room={rootOf(rooms)} label="Main chat" empty="No artifacts yet. Ask log for a page, a diagram or a document, or open a file as one." />
+            )}
+          </MemberOrder.Provider>
+        </div>
+      )}
     </NavShell>
   )
 }

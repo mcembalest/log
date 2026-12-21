@@ -39,6 +39,7 @@ export function NavShell({
   beside,
   tools,
   chips,
+  flush,
   children,
   onClose,
 }: {
@@ -56,6 +57,7 @@ export function NavShell({
   beside?: ReactNode // a thread left of the list (the Library's shelf), as an artifact's view
   tools?: ReactNode // the organ's own controls beside Sort (the Library's Filter)
   chips?: ReactNode // a row under the search (the Library's chosen filters)
+  flush?: boolean // fills the modal body edge-to-edge without outer scrolling (Finder columns)
   children: ReactNode
   onClose: () => void
 }) {
@@ -99,7 +101,7 @@ export function NavShell({
         </Split>
       ) : (
         // Its width is the container the organ lays out by: one column in a drawer, rooms and groups side by side on a page.
-        <div className="@container/nav">{children}</div>
+        <div className={cn("@container/nav", flush && "flex min-h-0 flex-1 flex-col overflow-hidden")}>{children}</div>
       )}
     </Modal>
   )

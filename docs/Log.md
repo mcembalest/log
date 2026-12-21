@@ -41,15 +41,15 @@ A thread does its own work. The thread that holds the context edits, tests and c
 
 ## How the parts talk
 
-- **Tell.** `artifact tell` drops a message into another thread, marked as third person so the receiver knows it is not the user speaking.
-- **Flag.** Something that needs the user's decision climbs the room tree: each room settles it or passes it up, and the main chat makes it a gated todo. A flag that is plainly the user's call by kind (a package, spending, a deletion, anything public) goes straight to the main chat. Design and UX changes are not flagged: they ship revertible. A flag about a todo goes to that todo's owner.
-- **Job notes.** Workers report as `[job · …]` notes, heard only for a report (done, failed, verified) or a decision (blocked, stopped, exited, lease expired). They go to the Workers thread and to the thread that set the job.
-- **Event notes.** Listeners (`listeners.ts`) watch outside sources, such as the software the user follows, and post `[event · …]` notes to an owner thread. A daily round wakes every thread that has standing asks or owned todos, so each checks its work against them even when nothing has arrived.
+- **Tell (typed mail).** `artifact tell` posts a third-person letter carrying a `kind` (`ask`, `report`, `fyi`) and checkable `refs` (`commit:`, `entry:`, `todo:`, `path:`, verified `✓`/`✗` on send). If the receiving thread is working it reads the letter now; otherwise it waits in a mailbox (`harness/mail.ts`) until the thread's next wake, bounded by a sweep (6 h for asks/reports, 24 h for FYI-only or classifier-deferred boxes; `now: true` wakes immediately when urgent).
+- **Flag.** Something that needs the user's decision goes straight to the main chat, which makes it a gated todo. A flag about a todo owned by another thread goes straight to that owner. Design and UX changes are not flagged: they ship revertible.
+- **Job notes.** Workers report as `[job · …]` notes, heard only for a report (done, failed, verified) or a decision (blocked, stopped, exited, lease expired). They go to the thread that set the job (and otherwise to the Workers thread).
+- **Event notes.** Listeners (`listeners.ts`) watch outside sources, such as the software the user follows, and post `[event · …]` notes to an owner thread. A daily round checks each thread in code first and wakes it only when something is new, waiting in its mailbox, or open.
 - **The latent channel.** Job notes, event notes and third-person messages reach the model unchanged but fold out of the user's view. A turn that answers only latent messages and has nothing for the user ends with `·`, and the view folds it away.
 
 ## Who decides
 
-The agents settle routine technical work, tool choices, read-only work and reversible cleanup on their own. The user decides design and interface changes, data deletions, packages, spending, anything public and anything that contradicts an earlier decision. Those reach the user as gates: a todo with a question, one button per choice, and a folded explanation of each option.
+The agents settle routine technical work, tool choices, read-only work, reversible cleanup, and revertible design/UX changes on their own. The user decides data deletions, packages, spending, anything public, and anything that contradicts an earlier decision. Those reach the user as gates: a todo with a question, one button per choice, and a folded explanation of each option.
 
 ## The organs
 
@@ -65,17 +65,19 @@ The agents settle routine technical work, tool choices, read-only work and rever
 
 **Usage.** Cost and use are views over `log.sqlite`, never separate tallies. Every number names a query (`usage/views.sql`, `GET /api/q/<name>`) whose rows are one tap away. Each model call's tokens and cost are on its history entry. `usage/flow.ts` draws the daily flow of messages between organs and trips notes only when something is off. `use.ts` counts what the user opens and taps, which backs proposals to change the view.
 
-**UI.** One Vite + React app (`web/src`) reads each organ's API. Every open view reloads after a rebuild. Decisions show as one-tap cards and depth lives in modals. Each thread can dress its own view with panels of artifacts, cels or live views.
+**UI.** One Vite + React app (`web/src`) reads each organ's API, with a side rail of first-class pages on desktop and a bottom tab bar on mobile. Every open view reloads after a rebuild (pausing while reading). Chat interleaves live thinking and tool steps (`Trace.tsx`) with KaTeX math; Artifacts includes a Finder-style Columns browser; Context shows Bars and an interactive token Map; Usage shows a Tufte Today cockpit and Health tab. Decisions show as one-tap cards, and each thread can dress its own view with panels of artifacts, cels or live views.
 
 ## History and context
 
 All history is in one SQLite file, written through pi-durable: every message, tool call and event is an entry, and nothing is rewritten. One process writes it at a time (`heal.ts`).
 
+Each model call reads a **view** of the record (`harness/view.ts`), not the raw growing transcript: the leading system message stays immutable for KV-cache stability, old tool outputs past a quantized boundary (frozen mid-turn) collapse to one-line pointers fetchable with `tools.history`, and routine wakes (daily rounds, job notes, swept mail) run *lean* with only rules and the current turn. Semantic recall (`memory/recall.ts`) embeds unpinned memory and past user messages locally and precision-filters candidates with a zero-output-token classifier (`harness/google-decisions.ts`) so relevant context rides along with each user message without mutating the cached system prompt.
+
 Compaction is lossless by design: no model-written summary. When a conversation is compacted, it keeps the pinned topics, the standing ledger, live keys, open todos, the user's own messages verbatim and a recent raw tail, plus a pointer to search the rest of the history (`compaction.ts`, `history.ts`). It is judged by real incidents (a question asked again, work redone, a standing ask broken), each recorded as an entry (`incident.ts`), not by a score.
 
 ## Seams
 
-- **Harness.** Log is not wired to one agent harness (`harness.ts`). Durable history is separate from the agent loop, and each harness declares its capabilities, so core code has no provider checks. One ACP adapter (`acp.ts`) serves any ACP command-line agent, `pi-ai` serves direct APIs, and Log's tools reach every harness through one MCP bridge (`mcp-shim.ts`).
+- **Harness.** Log is not wired to one agent harness (`harness.ts`). Durable history is separate from the agent loop, and each harness declares its capabilities, so core code has no provider checks. Direct `pi-ai` adapters serve Anthropic, Google (including the Decisions classifier), and OpenAI (`models.ts`); an ACP adapter (`acp.ts`) serves ACP command-line agents; and Log's tools reach every harness through one MCP bridge (`mcp-shim.ts`) plus a JavaScript `codemode` sandbox (`codemode.ts`).
 - **Workers.** Formulas in, job records out (above).
 - **Plugins.** Integrations specific to a user (mail, scanning, publishing, backups, voice) sit behind `plugins.ts` and are not part of the core.
 - **Places.** Where things live on disk is one list (`places.ts`): the state folder, Ref, Artifacts, Code and the workers' scratch folder, each relative to the home folder.

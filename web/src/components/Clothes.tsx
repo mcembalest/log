@@ -5,7 +5,7 @@
 //   <ChatArea>   wraps the chat's scroller: side column, behind layer, and instead (in place of the chat)
 // The user can take any garment off (×), fold one, flip an "instead" back to the chat, or see the thread plain (Plain).
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
-import { ChevronDown, ChevronRight, Maximize2, MessageSquare, Shirt, X } from "lucide-react"
+import { Check, ChevronDown, ChevronRight, ChevronUp, LoaderCircle, Maximize2, MessageSquare, Minus, Shirt, X } from "lucide-react"
 import Markdown from "react-markdown"
 import { viewerMarkdown } from "@/App"
 import { openArtifact, useArtifacts } from "@/components/ArtifactCard"
@@ -17,8 +17,11 @@ import { cn } from "@/lib/utils"
 const WorkerCel = lazy(() => import("@/components/Sheet").then((m) => ({ default: m.WorkerCel })))
 const Meaning = lazy(() => import("@/components/explorer/Meaning").then((m) => ({ default: m.Meaning })))
 
-export type Where = "top" | "bottom" | "side" | "behind" | "instead" | "full" | "room"
-export type Garment = { id: string; where: Where; title?: string; height?: number; folded?: boolean; bare?: boolean } & (
+export type Where = "top" | "bottom" | "side" | "behind" | "instead" | "full" | "room" | "float"
+export type LiveState = "running" | "done" | "pending" | "error"
+export type LiveRow = { label: string; state?: LiveState; detail?: string; metric?: string; frac?: number }
+export type LiveCard = { state: LiveState; headline?: string; progress?: [number, number]; startedAt?: number; rows?: LiveRow[]; foot?: string }
+export type Garment = { id: string; where: Where; title?: string; summary?: string; expiresAt?: number; height?: number; folded?: boolean; bare?: boolean } & (
   | { artifact: number }
   | { cel: string }
   | { view: string }
@@ -26,6 +29,7 @@ export type Garment = { id: string; where: Where; title?: string; height?: numbe
   | { html: string }
   | { svg: string }
   | { markdown: string }
+  | { live: LiveCard }
 )
 export type Outfit = {
   garments: Garment[]
@@ -103,6 +107,7 @@ export function Dress({ wear, className, attrs, children }: { wear: Wear; classN
   }, [style])
   const css = !wear.plain && wear.outfit?.css
   const full = worn(wear, "full")
+  const floats = worn(wear, "float")
   return (
     <WearCtx.Provider value={wear}>
       <div className={cn("relative", (t?.background || t?.foreground) && "bg-background text-foreground", className)} style={style} data-dress={wear.thread} {...attrs}>
@@ -110,9 +115,156 @@ export function Dress({ wear, className, attrs, children }: { wear: Wear; classN
         {/* the thread's css reaches its whole window: header, artifact and thread */}
         {css && <style>{`[data-modal]:has([data-dress="${wear.thread}"]), [data-dress="${wear.thread}"]:not([data-modal] *) { ${css} }`}</style>}
         {children}
+        {floats.length > 0 && <FloatStack thread={wear.thread!} garments={floats} />}
         {full.length > 0 && <Full thread={wear.thread!} garments={full} />}
       </div>
     </WearCtx.Provider>
+  )
+}
+
+const fmtSec = (s: number) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`)
+
+function StatusDot({ state }: { state?: LiveState }) {
+  if (state === "running") {
+    return (
+      <span className="relative inline-flex size-2 shrink-0" aria-label="running">
+        <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-500/60 motion-safe:animate-ping" />
+        <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+      </span>
+    )
+  }
+  if (state === "done") return <Check className="size-3 shrink-0 text-emerald-500" aria-label="done" />
+  if (state === "error") return <span className="inline-flex size-2 shrink-0 rounded-full bg-destructive" aria-label="error" />
+  return <span className="inline-flex size-2 shrink-0 rounded-full bg-muted-foreground/50" aria-label="idle" />
+}
+
+// Floating, minimizable corner popups (where: "float"), scoped to this thread's view. Ephemeral garments expire
+// automatically once expiresAt passes.
+function FloatStack({ thread, garments }: { thread: number; garments: Garment[] }) {
+  const [now, setNow] = useState(() => Date.now())
+  const tick = garments.some((g) => ("live" in g && g.live.state === "running" && g.live.startedAt) || typeof g.expiresAt === "number")
+  useEffect(() => {
+    if (!tick) return
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [tick])
+  const active = garments.filter((g) => !(typeof g.expiresAt === "number" && g.expiresAt <= now))
+  if (!active.length) return null
+  return (
+    <div
+      className="pointer-events-none absolute right-3 bottom-28 z-30 flex flex-col items-end gap-2 sm:right-5 sm:bottom-24"
+      data-region-where="float"
+    >
+      {active.map((g) => (
+        <FloatItem key={g.id} thread={thread} g={g} now={now} />
+      ))}
+    </div>
+  )
+}
+
+function FloatItem({ thread, g, now }: { thread: number; g: Garment; now: number }) {
+  const [open, setOpen] = useView<boolean>(`clothes.${thread}.${g.id}.open`, !g.folded)
+  const title = g.title ?? g.id
+  const live = "live" in g ? g.live : undefined
+  const elapsed = live?.startedAt && live.state === "running" ? fmtSec(Math.max(0, Math.floor((now - live.startedAt) / 1000))) : undefined
+  const pct = live?.progress && live.progress[1] > 0 ? Math.max(0, Math.min(100, (live.progress[0] / live.progress[1]) * 100)) : undefined
+
+  if (!open) {
+    return (
+      <div
+        data-garment={g.id}
+        data-float-mini=""
+        className="pointer-events-auto inline-flex max-w-[min(calc(100vw-1.5rem),22rem)] items-center gap-1 rounded-full border border-border/80 bg-background/95 py-1 pr-1.5 pl-3 text-xs shadow-lg shadow-black/10 backdrop-blur-md transition-colors hover:border-foreground/25 dark:shadow-black/45"
+      >
+        <button type="button" onClick={() => setOpen(true)} className="flex min-w-0 items-center gap-2 text-left" aria-expanded={false} title={`Expand ${title}`}>
+          <StatusDot state={live?.state} />
+          <span className="truncate font-medium text-foreground">{title}</span>
+          {g.summary && <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground">{g.summary}</span>}
+          {elapsed && <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground/80">{elapsed}</span>}
+          <ChevronUp className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+        <button type="button" onClick={() => takeOff(thread, g.id)} aria-label="Dismiss" className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+          <X className="size-3" />
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <section
+      data-garment={g.id}
+      data-float-open=""
+      className="pointer-events-auto w-[min(calc(100vw-1.5rem),24rem)] overflow-hidden rounded-xl border border-border/80 bg-background/95 shadow-xl shadow-black/12 backdrop-blur-md dark:shadow-black/50"
+    >
+      <div className="flex items-center gap-2 px-3 py-2 text-xs">
+        <button type="button" onClick={() => setOpen(false)} className="flex min-w-0 flex-1 items-center gap-2 text-left" aria-expanded={true} title={`Minimize ${title}`}>
+          <StatusDot state={live?.state} />
+          <span className="truncate font-medium text-foreground">{title}</span>
+          {g.summary && <span className="truncate font-mono text-[11px] tabular-nums text-muted-foreground">{g.summary}</span>}
+        </button>
+        {elapsed && <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{elapsed}</span>}
+        <button type="button" onClick={() => setOpen(false)} aria-label="Minimize" title="Minimize" className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+          <Minus className="size-3.5" />
+        </button>
+        <button type="button" onClick={() => takeOff(thread, g.id)} aria-label="Dismiss" title="Dismiss" className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+          <X className="size-3.5" />
+        </button>
+      </div>
+      {pct !== undefined ? (
+        <div className="h-[2px] w-full bg-muted">
+          <div className={cn("h-full transition-[width] duration-500 ease-out", live?.state === "error" ? "bg-destructive" : "bg-emerald-500")} style={{ width: `${pct}%` }} />
+        </div>
+      ) : (
+        <div className="border-t border-border/60" />
+      )}
+      <div className="max-h-[44dvh] overflow-y-auto overscroll-contain">
+        <Body thread={thread} g={g} now={now} />
+      </div>
+    </section>
+  )
+}
+
+function LiveBody({ live, expiresAt, now }: { live: LiveCard; expiresAt?: number; now?: number }) {
+  const left = expiresAt && now ? Math.max(0, Math.ceil((expiresAt - now) / 1000)) : undefined
+  return (
+    <div className="flex flex-col text-xs">
+      {live.headline && <div className="px-3 pt-2 pb-1 text-[11px] text-muted-foreground">{live.headline}</div>}
+      {live.rows && live.rows.length > 0 && (
+        <div className="flex flex-col divide-y divide-border/40 px-3 py-1">
+          {live.rows.map((r, i) => (
+            <div key={`${r.label}-${i}`} className="flex items-center gap-2 py-1.5">
+              <span className="flex size-3.5 shrink-0 items-center justify-center">
+                {r.state === "running" ? (
+                  <LoaderCircle className="size-3 text-emerald-500 motion-safe:animate-spin" />
+                ) : r.state === "done" ? (
+                  <Check className="size-3 text-emerald-500" />
+                ) : r.state === "error" ? (
+                  <span className="size-1.5 rounded-full bg-destructive" />
+                ) : (
+                  <span className="size-1.5 rounded-full bg-muted-foreground/35" />
+                )}
+              </span>
+              <span className={cn("min-w-0 flex-1 truncate font-mono text-[11px]", r.state === "pending" ? "text-muted-foreground/65" : "text-foreground")}>
+                {r.label}
+                {r.detail && <span className="ml-1.5 font-sans text-[11px] text-muted-foreground">{r.detail}</span>}
+              </span>
+              {r.frac !== undefined && (
+                <span className="hidden h-1 w-10 shrink-0 overflow-hidden rounded-full bg-muted sm:inline-block" aria-hidden>
+                  <span className="block h-full rounded-full bg-foreground/65 transition-[width] duration-300" style={{ width: `${Math.round(r.frac * 100)}%` }} />
+                </span>
+              )}
+              {r.metric && <span className={cn("shrink-0 font-mono text-[11px] tabular-nums", r.state === "running" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>{r.metric}</span>}
+            </div>
+          ))}
+        </div>
+      )}
+      {(live.foot || left !== undefined || live.progress) && (
+        <div className="flex items-center justify-between gap-2 border-t border-border/50 bg-muted/25 px-3 py-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+          <span className="truncate">{live.foot ?? ""}</span>
+          <span className="shrink-0">{left !== undefined ? `closes in ${fmtSec(left)}` : live.progress ? `${live.progress[0]}/${live.progress[1]}` : ""}</span>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -273,7 +425,7 @@ function Piece({ thread, g, fill }: { thread: number; g: Garment; fill?: boolean
 }
 
 // What a garment holds. fill: it takes the whole box it is given (behind, instead, full).
-function Body({ thread, g, fill }: { thread: number; g: Garment; fill?: boolean }) {
+function Body({ thread, g, fill, now }: { thread: number; g: Garment; fill?: boolean; now?: number }) {
   const { list } = useArtifacts()
   const h = fill ? "100%" : g.height
   return (
@@ -301,6 +453,8 @@ function Body({ thread, g, fill }: { thread: number; g: Garment; fill?: boolean 
         <iframe title={g.title ?? g.id} sandbox="" srcDoc={`<!doctype html><style>html,body{margin:0;height:100%}svg{width:100%;height:100%}</style>${g.svg}`} className="block w-full border-0 bg-transparent" style={{ height: h ?? 200 }} />
       ) : "markdown" in g ? (
         <MarkdownBody source={g.markdown} height={typeof h === "number" ? h : undefined} />
+      ) : "live" in g ? (
+        <LiveBody live={g.live} expiresAt={g.expiresAt} now={now} />
       ) : null}
     </Suspense>
   )

@@ -298,7 +298,7 @@ export function TileGrid({ members }: { members: Member[] }) {
 // (confirmed in an AlertDialog). Both go to /api/rooms as the user. Delete takes the thing off the list (server: deleteIn);
 // its document, versions and thread stay in the durable history, and a room's members move up to its home. The list
 // updates from the artifacts event stream.
-type Act = { m: Member; what: "rename" | "delete" | "room" | "move" }
+export type Act = { m: Member; what: "rename" | "delete" | "room" | "move" }
 const Ask = createContext<((a: Act) => void) | null>(null)
 // The nav shell's Sort (flag nav, components/nav/ArtifactsNav): one order for every room's tiles and sub-rooms. None: newest
 // first, as always.
@@ -313,7 +313,7 @@ const post = async (body: object) => {
 }
 
 // ⋯ beside a tile or a room's title: shown on hover or focus where there is a pointer, always on touch.
-function MoreMenu({ m, ask, className }: { m: Member; ask: (a: Act) => void; className?: string }) {
+export function MoreMenu({ m, ask, className }: { m: Member; ask: (a: Act) => void; className?: string }) {
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
@@ -630,6 +630,17 @@ function RoomSection({ room, depth }: { room: RoomItem; depth: number }) {
   )
 }
 
+export function MemberDialogs({ pending, onDone }: { pending: Act | null; onDone: () => void }) {
+  return (
+    <>
+      <RenameDialog m={pending?.what === "rename" ? pending.m : null} onDone={onDone} />
+      <NewRoomDialog m={pending?.what === "room" ? pending.m : null} onDone={onDone} />
+      <MoveDialog m={pending?.what === "move" ? pending.m : null} onDone={onDone} />
+      <DeleteDialog m={pending?.what === "delete" ? pending.m : null} onDone={onDone} />
+    </>
+  )
+}
+
 // A room's contents, the same wherever a room is shown (the Artifacts list for the main chat, a room's panel): its own
 // artifacts as tiles, then a foldable section per room homed in it, the Archive last; every tile and
 // room title has the ⋯ menu (Rename, Delete). `label` heads the tiles when given (the list's "Main chat").
@@ -660,10 +671,7 @@ export function RoomTree({ room, label, empty }: { room: number | undefined; lab
         )}
         {!here.length && <div className="px-2 py-8 text-center text-note text-muted-foreground">{empty}</div>}
       </div>
-      <RenameDialog m={pending?.what === "rename" ? pending.m : null} onDone={() => setPending(null)} />
-      <NewRoomDialog m={pending?.what === "room" ? pending.m : null} onDone={() => setPending(null)} />
-      <MoveDialog m={pending?.what === "move" ? pending.m : null} onDone={() => setPending(null)} />
-      <DeleteDialog m={pending?.what === "delete" ? pending.m : null} onDone={() => setPending(null)} />
+      <MemberDialogs pending={pending} onDone={() => setPending(null)} />
     </Ask.Provider>
   )
 }

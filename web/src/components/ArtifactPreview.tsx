@@ -54,7 +54,7 @@ function useLoad<T>(load: () => Promise<T> | undefined, deps: unknown[]): T | un
   return v
 }
 
-const ago = (t: number) => {
+export const ago = (t: number) => {
   const s = Math.max(0, (Date.now() - t) / 1000)
   if (s < 60) return "just now"
   if (s < 3600) return `${Math.floor(s / 60)}m ago`
@@ -97,7 +97,7 @@ export function Preview({ m }: { m: Member }) {
 
 const Fade = () => <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-linear-to-t from-background to-transparent" />
 
-function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }) {
+export function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }) {
   const { id, version, type } = m.item
   const framed = type === "html" || type === "react" || type === "svg"
   const src = useLoad(() => (framed ? undefined : sourceOf(id, version)), [id, version, framed])
@@ -158,7 +158,7 @@ function RoomPeek({ id }: { id: number }) {
   )
 }
 
-function Recent({ id }: { id: number }) {
+export function Recent({ id }: { id: number }) {
   const said = useLoad(() => recentOf(id), [id])
   if (said === undefined) return <div className="h-8" />
   if (said === "error" || !said.length) return <div className="text-xs text-muted-foreground">No messages yet.</div>

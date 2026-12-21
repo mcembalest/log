@@ -29,7 +29,7 @@ import { Todos } from "../todos/todos.ts";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { stagedGitAsync } from "../workers/safegit.ts";
 import { logHome, placePath } from "../server/places.ts";
-import { Clothes, dress, onClothes, told } from "./clothes.ts";
+import { Clothes, dress, onClothes, prune, told } from "./clothes.ts";
 import { del as stateDel, entries as stateEntries } from "../server/state.ts";
 import { makeRenderer } from "./render.ts";
 import { deleteIn, flagEnv, flagNotes, flagUp, httpWriter, idOf, migrateRooms, nameOf, roomActIn, roomCreateIn, version, writerText } from "./rooms.ts";
@@ -384,13 +384,14 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			}
 		}
 		if (p === "/api/artifacts") return json(req, res, index), true;
-		// A thread's clothes (clothes.ts): GET ?thread=ID; POST {thread, take: garment id} as the user (taking one off).
-		if (p === "/api/clothes" && req.method === "GET") return json(req, res, (await harness.snapshot(Clothes, Number(url.searchParams.get("thread")) || root.id, ctx).catch(() => undefined)) ?? { garments: [] }), true;
+		// A thread's clothes (clothes.ts): GET ?thread=ID; POST {thread, put | take} to update or take a garment off.
+		if (p === "/api/clothes" && req.method === "GET") return json(req, res, prune((await harness.snapshot(Clothes, Number(url.searchParams.get("thread")) || root.id, ctx).catch(() => undefined)) ?? { garments: [] })), true;
 		if (p === "/api/clothes" && req.method === "POST") {
 			const a = JSON.parse((await body(req)) || "{}");
 			try {
 				const t = Number(a.thread) || root.id;
-				return json(req, res, told(t, await root.commit((tx) => dress(tx, t, a.take ? { take: a.take } : {}), ctx))), true;
+				const change = a.take ? { take: a.take } : a.put ? { put: a.put } : {};
+				return json(req, res, told(t, await root.commit((tx) => dress(tx, t, change), ctx))), true;
 			} catch (e) {
 				return res.writeHead(400, { "content-type": "text/plain" }).end(e.message), true;
 			}
