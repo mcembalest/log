@@ -1,12 +1,12 @@
 // One cost per item, for the cost pills (web/src/components/CostPill.tsx; web/UI.md §Rules 7): every job, todo, artifact
-// and room, in dollars at API list price, the same price as /api/cost/daily (costhistory.mjs). Read-only, apart from
-// log_state "cost-alerts" (state.mjs).
+// and room, in dollars at API list price, the same price as /api/cost/daily (costhistory.ts). Read-only, apart from
+// log_state "cost-alerts" (state.ts).
 //
 // What each item holds (its parts; a container's parts are the union of what it holds, so nothing is counted twice):
 // - job: its record's usage.cost ($REXCEL_HOME/jobs/<id>.json; a running job, what it has used so far, else 0). When one
 //   Claude Code session served several jobs whose windows overlap (each record counts the session's calls between its
 //   start and its end, 5 s either side, as workers/jobs.ts's joinUsage does), a call is kept only by the job whose run
-//   it falls in (costhistory.mjs's jobRuns: the run that started last at or before it) and taken off the others'.
+//   it falls in (costhistory.ts's jobRuns: the run that started last at or before it) and taken off the others'.
 // - todo: the jobs whose record has that todo, plus its parts (todos whose parent is it, all the way down).
 // A job with no brief and no todo (a resume or continue formula, which names no brief) takes the brief and the todo of
 // the job before it in the same cel (same addr; the latest one by start, else set), but only when it continues that
@@ -22,7 +22,7 @@
 // - room: its own thread (and the jobs that name it, as for an artifact), plus everything homed in it, recursively;
 //   references don't count. The main chat is the outermost room, and its thread counts once; it is artifacts["1"] too.
 //   One-off runs count on a room too (TEMP_ROOMS: temp:reorder and temp:probe, a benchmark's runs, on
-//   its room), as a `temp:<word>` part: the Claude Code calls costhistory.mjs's sourceOf keys temp:<word>.
+//   its room), as a `temp:<word>` part: the Claude Code calls costhistory.ts's sourceOf keys temp:<word>.
 // Artifacts and rooms go on, so they carry two figures (UI.md §Rules 7): lifetime, and week, the rolling 7 days before
 // `at` (a log call by its time, a job by its start). Their thread part is web/src/lib/threadCost.ts's daily figure, so an
 // artifact minus its jobs equals what that file showed from /api/cost/daily.
@@ -52,7 +52,7 @@ import { MAIN, ORGANS, ORGAN_THREADS } from "../server/organs.ts";
 import { ackReturnsAt, dailyCost, jobRuns, readAll, REARM_BELOW, sourceOf } from "./costhistory.ts";
 
 export const ALERT_USD = 100;
-// The organ threads (organs.mjs: ids are instance data in <log home>/organs.json) get the todo tool and write the user's one
+// The organ threads (organs.ts: ids are instance data in <log home>/organs.json) get the todo tool and write the user's one
 // shared list, so an owner closes its own todos rather than relaying "please mark it done" to Todos. Every other room
 // and artifact thread has neither.
 export const TODOS_THREAD = ORGANS.todos ?? MAIN;
@@ -62,7 +62,7 @@ const SLACK = 5_000; // workers/jobs.ts's joinUsage window slack
 const round = (n) => Math.round(n * 1e4) / 1e4;
 const KINDS = ["job", "todo", "artifact", "room"];
 const WEEKLY = new Set(["artifact", "room"]); // marked by their last 7 days
-// One-off runs (costhistory.mjs's temp:<word> sources) that count on a room's pill, temp word -> room id: ReOrdering's
+// One-off runs (costhistory.ts's temp:<word> sources) that count on a room's pill, temp word -> room id: ReOrdering's
 // benchmark runs (~/Code/reordering/runs/run.py, reorder-…) and its probes (probe-…) go to the ReOrdering room.
 export const TEMP_ROOMS = { reorder: 60868, probe: 60868 };
 
@@ -102,7 +102,7 @@ const applyDelta = (doc, ops) => {
 	return doc;
 };
 
-// The artifact index (artifacts.mjs's ArtifactIndex: items, rooms, root) and every todo list (todos.mjs), from log.sqlite.
+// The artifact index (artifacts.ts's ArtifactIndex: items, rooms, root) and every todo list (todos.ts), from log.sqlite.
 export const readLog = (dbPath) => {
 	const out = { items: [], rooms: [], root: 1, todos: [] };
 	let db;
@@ -231,7 +231,7 @@ export const jobCosts = (jobs, { jobsDir, claudeRoot = CLAUDE_ROOT, sessionFiles
 	return { cost, removed };
 };
 
-// { word: { lifetime, week } }: the Claude Code calls whose source is temp:<word> (costhistory.mjs sourceOf; a call a
+// { word: { lifetime, week } }: the Claude Code calls whose source is temp:<word> (costhistory.ts sourceOf; a call a
 // job record or brief claims is that job's, not a temp run's), for the words TEMP_ROOMS gives a room.
 export const tempCosts = ({ claudeRoot = CLAUDE_ROOT, jobsDir, runs, now = Date.now(), calls } = {}) => {
 	runs ??= jobsDir ? jobRuns(jobsDir) : new Map();
@@ -619,7 +619,7 @@ export const costItems = ({ home, threads, weekThreads = () => ({}), claude = CL
 	};
 };
 
-// `node cost-items.mjs [home] [id [kind]]`: the items (or one item's parts), from the real files; no alerts.
+// `bun cost-items.ts [home] [id [kind]]`: the items (or one item's parts), from the real files; no alerts.
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
 	const home = process.argv[2] ?? logHome();
 	const paths = { dbPath: `${home}/log.sqlite`, telemetryPath: `${home}/telemetry.sqlite` };
@@ -654,7 +654,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 }
 
 // ---- The cost gate (web/UI.md §Rules 7) ----
-// A todo's cost is GET /api/cost/items' todos[id] (cost-items.mjs: its jobs and its parts', each once). The first time
+// A todo's cost is GET /api/cost/items' todos[id] (cost-items.ts: its jobs and its parts', each once). The first time
 // it reaches COST_ALERT the server opens one gate on it, "Still worth it?", once only (costAlertAt), its detail listing
 // the biggest jobs. An item that already has a gate keeps it; the cost gate opens on the first check after that gate
 // closes. "Cap at $N" makes the Todos thread store cap; reaching the cap gates again (and spends the cap).
@@ -675,7 +675,7 @@ export const costDetail = (usd, parts = [], top = 8) => {
 	return [`**${dollars(usd)}** so far, at API list price, across ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}. Biggest first:`, "", ...lines].join("\n");
 };
 // The list with cost gates opened: { items, opened: [{ id, text, usd, cap? }] }. costs: { id: usd }; explain(id) ->
-// { parts } (cost-items.mjs) for the detail.
+// { parts } (cost-items.ts) for the detail.
 export const costGates = (items, costs, now = Date.now(), explain = () => undefined, limit = COST_ALERT) => {
 	const opened = [];
 	const byId = new Map(items.map((t) => [t.id, t]));

@@ -3,11 +3,14 @@
 import { postOnce } from "@/lib/send"
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react"
 import Markdown, { type Components } from "react-markdown"
+import rehypeKatex from "rehype-katex"
 import rehypeRaw from "rehype-raw"
 import rehypeSanitize from "rehype-sanitize"
 import remarkBreaks from "remark-breaks"
 import remarkGfm from "remark-gfm"
+import remarkMath from "remark-math"
 import type { PluggableList } from "unified"
+import { remarkLatex } from "@/lib/remark-latex"
 import type { Element, ElementContent } from "hast"
 import { Check, Copy, Maximize2, X } from "lucide-react"
 import { Tweet } from "@/components/Tweet"
@@ -29,7 +32,7 @@ import { liveHeight, mayExpand, maySend, touchCounts } from "@/lib/liveSend"
 
 // Where a live block's log.send goes: the main chat, unless the block is inside an artifact's thread (ArtifactView
 // provides that thread's sender), so a Qcard answered there stays there. via "card": always, from a live block; the
-// server marks the message for the model and keeps data.via (log.mjs userInput).
+// server marks the message for the model and keeps data.via (log.ts userInput).
 export type LiveSender = (text: string, via: "card") => unknown
 export const Sender = createContext<LiveSender>((text, via) => postOnce("/api/send", { text, via }))
 
@@ -394,10 +397,12 @@ const components: Components = {
 // The user's own messages: same markdown, but a ```live block they type shows as code rather than running.
 const mineComponents: Components = { p: tweetParagraph, table: components.table, a: components.a, img: components.img, code: components.code }
 
-const assistantPlugins = [remarkGfm]
-const minePlugins = [remarkGfm, remarkBreaks]
-// Artifact markdown may carry HTML (sanitized, htmlSchema.ts); chat messages never do.
-const viewerRehype: PluggableList = [rehypeRaw, [rehypeSanitize, htmlSchema], rehypeFragmentLinks, rehypeToc]
+const mathPlugins: PluggableList = [[remarkMath, { singleDollarTextMath: false }], remarkLatex]
+const katexRehype: PluggableList = [[rehypeKatex, { throwOnError: false, strict: "ignore" }]]
+const assistantPlugins: PluggableList = [remarkGfm, ...mathPlugins]
+const minePlugins: PluggableList = [remarkGfm, ...mathPlugins, remarkBreaks]
+// Artifact markdown may carry HTML (sanitized, htmlSchema.ts); chat messages never do. KaTeX runs after sanitize.
+const viewerRehype: PluggableList = [rehypeRaw, [rehypeSanitize, htmlSchema], ...katexRehype, rehypeFragmentLinks, rehypeToc]
 
 // Rendered markdown is shadcn Typeset (typeset.css) with our presets (index.css: typeset-chat for bubbles, typeset-docs for
 // viewers), which also keep the ~90-character measure. What Typeset doesn't cover, the bubble's tones: translucent code
@@ -412,7 +417,7 @@ export function Prose({ text: full, caret, mine }: { text: string; caret?: boole
   const { text, building } = caret ? closedLive(full) : { text: full, building: false }
   return (
     <div className={cn(caret && !building && "caret", "typeset typeset-chat", tone[mine ? "user" : "assistant"])}>
-      <Markdown components={mine ? mineComponents : components} remarkPlugins={mine ? minePlugins : assistantPlugins}>
+      <Markdown components={mine ? mineComponents : components} remarkPlugins={mine ? minePlugins : assistantPlugins} rehypePlugins={katexRehype}>
         {mine ? text : celLinks(text)}
       </Markdown>
       {building && <Skeleton className="h-10 rounded-lg bg-black/5 dark:bg-white/5" />}
@@ -421,7 +426,7 @@ export function Prose({ text: full, caret, mine }: { text: string; caret?: boole
 }
 
 // How the file viewer renders markdown: as log's answers are.
-export const viewerMarkdown: MarkdownSetup = { components, plugins: assistantPlugins, rehype: viewerRehype, remarkRehype: htmlRemarkRehype, className: cn("typeset typeset-docs [--toc-on:var(--foreground)] [--toc-off:var(--muted-foreground)]", tone.assistant) }
+export const viewerMarkdown: MarkdownSetup = { components, plugins: assistantPlugins, rehype: viewerRehype, mathRehype: katexRehype, remarkRehype: htmlRemarkRehype, className: cn("typeset typeset-docs [--toc-on:var(--foreground)] [--toc-off:var(--muted-foreground)]", tone.assistant) }
 
 export function CopyButton({ text, className }: { text: string; className?: string }) {
   const [copied, setCopied] = useState(false)

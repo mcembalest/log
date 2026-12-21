@@ -1,5 +1,5 @@
 // history: a script-only search of the calling conversation's own raw past. Compaction
-// replaces what the model sees with a short fixed text (compaction.mjs), but never changes the conversation's entries, so every message, answer
+// replaces what the model sees with a short fixed text (compaction.ts), but never changes the conversation's entries, so every message, answer
 // and tool result is still there. `callers: ["tools"]`: the model is never offered it (no tool definition in any
 // request); codemode scripts call `await tools.history({ query, kind?, from?, to?, limit? })` and find it with
 // searchTools(). Read-only, and only the calling conversation's own (fork-aware) entries, never another's.
@@ -26,7 +26,7 @@ export const entryText = (e) => {
 	if (!text) return undefined;
 	const at = Number.isFinite(e.data?.at) ? e.data.at : m?.timestamp;
 	const tool = m?.role === "toolResult" ? m.toolName : undefined;
-	// via "card": a live block's text after the user's click, not their typing (log.mjs userInput).
+	// via "card": a live block's text after the user's click, not their typing (log.ts userInput).
 	const via = e.kind === "log.user" && e.data?.via ? { via: String(e.data.via) } : {};
 	return { id: e.id, ...(at !== undefined && { at: new Date(at).toISOString() }), kind, ...via, ...(tool && { tool }), text };
 };

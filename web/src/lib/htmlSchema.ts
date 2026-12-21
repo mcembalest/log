@@ -1,5 +1,5 @@
 // The one sanitize schema for HTML inside markdown artifacts: the viewer (Prose.tsx), the share
-// build (share/build.ts) and the PDF (scripts/md2html.mjs) all use it. rehype-sanitize's default (GitHub's), plus `style`
+// build (share/build.ts) and the PDF (scripts/md2html.ts) all use it. rehype-sanitize's default (GitHub's), plus `style`
 // and `class` on every element and the tags people use for layout. Still no script, iframe, object, embed, form or on*
 // attributes, and URLs keep the default protocols (http, https, mailto, tel; relative paths such as /media/… pass).
 // Plain JS in a .ts file, so node runs it with its types stripped (as web/src/lib/tweet.ts).
@@ -73,9 +73,12 @@ export const rehypeToc = () => (tree: any) => {
 
 export const htmlSchema = {
 	...defaultSchema,
-	tagNames: [...new Set([...(defaultSchema.tagNames ?? []), ...layout, "div", "span", "details", "summary", "sub", "sup", "img", "br"])],
+	tagNames: [...new Set([...(defaultSchema.tagNames ?? []), ...layout, "div", "span", "details", "summary", "sub", "sup", "img", "br", "video", "source"])],
 	attributes: {
 		...defaultSchema.attributes,
 		"*": [...(defaultSchema.attributes?.["*"] ?? []), "style", "className", "class"],
+		// An artifact can carry a playable video (e.g. a cut in /media); no autoplay.
+		video: ["src", "poster", "controls", "preload", "playsInline", "loop", "muted", "width", "height"],
+		source: ["src", "type"],
 	},
 }

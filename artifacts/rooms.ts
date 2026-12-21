@@ -315,7 +315,7 @@ export const writerText = (v, name = String) => {
 	if (w.kind === "max") return "The user (web)";
 	return w.via ? `unknown (${w.via})` : "unknown";
 };
-// An HTTP request's writer: the user when the browser says the request came from log's own page (origin.mjs sameOrigin:
+// An HTTP request's writer: the user when the browser says the request came from log's own page (origin.ts sameOrigin:
 // Origin one of the view's own, Sec-Fetch-Site same-origin when sent; a page's script can set neither). A token
 // holder (a script) or anything else is an unknown HTTP caller.
 export const httpWriter = (req) => (sameOrigin(req) ? { kind: "max", via: "web" } : { kind: "unknown", via: "http" });

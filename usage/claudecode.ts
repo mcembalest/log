@@ -10,15 +10,15 @@
 //   stays unpriced (counted, not guessed). Fast mode (usage.speed "fast") is priced higher and not modelled; such
 //   calls are counted in `fast`.
 // - Claude Code deletes session logs after cleanupPeriodDays (30 by default). claudeCodeCalls therefore keeps its own
-//   index in log.sqlite (state.mjs; only for the real ROOT, or when `index`, a log home, is passed): log_state "cc-call",
+//   index in log.sqlite (state.ts; only for the real ROOT, or when `index`, a log home, is passed): log_state "cc-call",
 //   one record per call by id (what claudeCodeCalls returns, owned strings), and "cc-file", one per session file by
 //   path (read offset, size, mtime, cwd, the briefs its prompts named; a call's `wait` is its model time in ms), and "cc-tool", each tool call's two halves
 //   ("u:<id>" { at, name, what, session, cwd, sub } when asked, "r:<id>" { at, error } when answered; usage/views.sql
 //   pairs them into tool waits; backfilled). A restart reads only the bytes past each offset,
-//   calls whose file is gone stay, a file that shrank is read again from 0, and `node claudecode.mjs --rebuild` rebuilds
+//   calls whose file is gone stay, a file that shrank is read again from 0, and `bun claudecode.ts --rebuild` rebuilds
 //   it from the files that remain.
 //
-// Exports, for costhistory.mjs (the Usage modal's Claude Code series) and jobs.mjs (one job's tokens):
+// Exports, for costhistory.ts (the Usage modal's Claude Code series) and jobs.ts (one job's tokens):
 // - PRICES, price(model, tokens): the table and one call's dollars.
 // - readSession(path): one session file, read incrementally (only the bytes appended since the last read): its Rex
 //   blocks (REX_BLOCK in its hooks), cwd, user prompts and calls by message.id.
@@ -177,7 +177,7 @@ export const readSession = (path) => {
 	let hit = sessions.get(path);
 	if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) return hit.s;
 	if (!hit || st.size < hit.offset) {
-		hit = { size: 0, mtime: 0, offset: 0, s: { path, blocks: new Set(), prompts: [], calls: new Map(), cwd: undefined, first: Infinity, last: 0 } };
+		hit = { size: 0, mtime: 0, offset: 0, s: { path, blocks: new Set(), prompts: [], calls: new Map(), tools: [], cwd: undefined, first: Infinity, last: 0 } };
 		sessions.set(path, hit);
 	}
 	scan(path, hit, st.size, (line) => take(hit.s, line));
@@ -358,7 +358,7 @@ const indexFor = (root, index) => {
 	return ix;
 };
 
-// Forgets the index and parses every session file that remains again (node claudecode.mjs --rebuild).
+// Forgets the index and parses every session file that remains again (bun claudecode.ts --rebuild).
 export const rebuildIndex = ({ root = ROOT, index } = {}) => {
 	const [home, key] = indexKey(root, index);
 	indexes.delete(key);
@@ -394,7 +394,7 @@ export const stamp = (root = ROOT) => {
 	return `${n}:${h}`;
 };
 
-// `node claudecode.mjs [since-ms]`: calls, cost and the top folders since then (default: local midnight).
+// `bun claudecode.ts [since-ms]`: calls, cost and the top folders since then (default: local midnight).
 if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
 	const d = new Date();
 	const since = Number(process.argv.slice(2).find((a) => !a.startsWith("--"))) || new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();

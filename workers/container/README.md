@@ -41,7 +41,7 @@ Mac's home path, holding only these mounts:
 
 No Mac git that writes a work tree (a checkout, merge, reset, read-tree -u, checkout-index) reaches a tree any of these
 rw mounts (or the log shell's) is in: the job's own worktree is checked out once, at set time, before its container
-exists, and after that no Mac git uses it or its git dir (BRIEF-safegit-3). `workers/mountlint-check.mjs` runs this
+exists, and after that no Mac git uses it or its git dir (BRIEF-safegit-3). `workers/mountlint-check.ts` runs this
 script against a fake container CLI, takes every rw `-v` it passes, and checks each against every Mac git call site
 that writes a work tree (BRIEF-safegit-8, -9).
 Its network reaches only the Anthropic API (see Network).
@@ -59,12 +59,12 @@ these jobs don't land:
 | the repo's `.git` (by any name the Mac's disk opens as `.git`) | **not mounted** |
 | the brief, `~/.claude/projects/<the --cwd's folder>`, `/scratch` | as above |
 
-- **Set:** `rexcel set` hashes every file under the `--cwd` in Node (workers/safegit.mjs `treeHashes`: no symlink
+- **Set:** `rexcel set` hashes every file under the `--cwd` in Node (workers/safegit.ts `treeHashes`: no symlink
   followed) into `<home>/data-jobs/<id>.json`, a Mac-only file. Its formula tells the agent to edit in place, with no
-  git, and end DONE. `workers/contained` asks `jobs.mjs data-mounts` for the mounts just before it starts the container:
+  git, and end DONE. `workers/contained` asks `jobs.ts data-mounts` for the mounts just before it starts the container:
   the `--cwd` must still be the folder the set hashed (each folder from the repo's top down the same dev/ino, none a
   symlink), else nothing starts.
-- **Commit:** when the job ends DONE (or VERIFIED), events.mjs runs `rexcel land JOB` once its container is gone, which
+- **Commit:** when the job ends DONE (or VERIFIED), events.ts runs `rexcel land JOB` once its container is gone, which
   for a data-repo job (`landData`) only commits: it hashes the `--cwd` again (twice, the same both times), and makes one
   commit of every regular file added, changed or deleted, with `Job:` and `Todo:` trailers, through stagedGit (each file
   copied O_NOFOLLOW into the Mac-only staging tree, and only if its bytes are the ones hashed). A symlink, a `.git` name
@@ -75,10 +75,10 @@ these jobs don't land:
   changed since (`--force` puts the old bytes back anyway), writes the old bytes back from inside the job's own
   container (`workers/contained JOB.json --exec node -e …`: the same mounts, so the mount decides, here too), and
   commits that, with the trailers.
-- **Artifact versions:** each write is still a new version of its artifact (artifacts.mjs watches the files: "edited
-  outside", attributed to the job by its transcript). While the job is open, or done and not committed, artifacts.mjs
-  leaves those files' git commits to the job's one commit (jobs.mjs `heldDataDirs`), so the job's edits revert as one.
-- A worktree of ~/Artifacts set before -9 is never fast-forwarded: its land is refused (safegit.mjs
+- **Artifact versions:** each write is still a new version of its artifact (artifacts.ts watches the files: "edited
+  outside", attributed to the job by its transcript). While the job is open, or done and not committed, artifacts.ts
+  leaves those files' git commits to the job's one commit (jobs.ts `heldDataDirs`), so the job's edits revert as one.
+- A worktree of ~/Artifacts set before -9 is never fast-forwarded: its land is refused (safegit.ts
   `landTargetWhy`); set the job again.
 
 **Why the job has a git dir of its own:** a container that can write any part of a repo's `.git`
@@ -88,7 +88,7 @@ read-only. At `rexcel set` the Mac makes a bare repo for the job by fetching the
 hardlinks or alternates), with `job/<id>`, the repo's main branch and any `job/…` branch the brief names (to
 cherry-pick), and checks the worktree out of it. The container writes that git dir freely; the Mac never runs git in
 it, reads only its branch's ref file and (by the pack protocol, through a shim of its own) its objects, and lands from
-a clean repo. The audit of every writable path is in `workers/safegit.mjs`. An unlanded job's branch moves into the repo
+a clean repo. The audit of every writable path is in `workers/safegit.ts`. An unlanded job's branch moves into the repo
 when `rexcel tidy` removes its worktree (7 days after it ended), as it stayed there before.
 
 ## Design points
@@ -113,7 +113,7 @@ when `rexcel tidy` removes its worktree (7 days after it ended), as it stayed th
   That puts the block in the transcript, where `transcriptResult` matches it, so DONE:/FAILED: settle the record as for
   any agent job.
 - **Job trailer:** the repo's prepare-commit-msg hook runs the Mac's node, which isn't reachable from inside. The image
-  sets `core.hooksPath` to its own hook, which runs `trailer.mjs` (the same file jobs.mjs imports, `withJobTrailer`)
+  sets `core.hooksPath` to its own hook, which runs `trailer.mjs` (the same file jobs.ts imports, `withJobTrailer`)
   with `LOG_JOB`. `Job:` then `Todo:` end each commit.
 - **Landing:** rexcel isn't in the container, so a builder ends with `DONE: <commit>` (a checker, one that reads a cel with `-b` or asks for VERIFIED:, ends with `VERIFIED: <tip>` or `FAILED: <why>`) and **whoever set it runs
   `rexcel land <id>`** (the formula says so). `rexcel land` itself is unchanged; it also removes the container first.
@@ -172,9 +172,9 @@ when `rexcel tidy` removes its worktree (7 days after it ended), as it stayed th
   - **What remains:** the allowed hosts themselves. The agent can still send what it sees to `api.anthropic.com`,
     e.g. under another account's key, since the proxy doesn't look inside TLS. Auto mode is the layer for that.
 - **Lifecycle:** containers run `--rm` with the name `log-<id>` and labels `log.job=<id>` and `log.home=<home>`.
-  - When the job's record closes (DONE:, FAILED:, removed by `rexcel rm`, replaced, closed), events.mjs (`unContain`)
+  - When the job's record closes (DONE:, FAILED:, removed by `rexcel rm`, replaced, closed), events.ts (`unContain`)
     removes the container and network 10 s later. The cel keeps the screen it showed. `rexcel land` removes them too.
-  - `rexcel tidy` (jobs.mjs `tidyContainers`) removes every container and network of its home whose job is closed or
+  - `rexcel tidy` (jobs.ts `tidyContainers`) removes every container and network of its home whose job is closed or
     gone, and closed jobs' scratch folders. Containers of open jobs, and of other homes, stay.
   - Closing a cel's terminal kills the container CLI but **not the container** (seen with a stand-in). The record
     closes "closed", so the two steps above still remove it.
@@ -186,7 +186,7 @@ when `rexcel tidy` removes its worktree (7 days after it ended), as it stayed th
 
 ## Tests
 The isolation and egress findings above came from the contained bench, removed with the rest of the benches
-(BRIEF-bench-delete); a change to the mounts or the firewall is checked by hand in the job that makes it. The mount lint stays: `node workers/mountlint-check.mjs live` on the Mac (or
+(BRIEF-bench-delete); a change to the mounts or the firewall is checked by hand in the job that makes it. The mount lint stays: `bun workers/mountlint-check.ts live` on the Mac (or
 `fixture DIR` with `HOME=DIR/home`).
 
 - **Land check:** `rexcel land` runs main's `package.json` `land-check` (`tsc -p .` here) inside the job's container

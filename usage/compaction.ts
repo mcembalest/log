@@ -25,7 +25,7 @@
 //   history  calls of the script-only `history` tool per day (nested tool entries named history).
 //   growth   tokens the context grows per call between compactions; span* = sqrt(2 x cost x growth / read price), the
 //            span (cap - context after) that minimises reads + compaction cost per call.
-// node usage/compaction.mjs [days=14] [--rows]
+// bun usage/compaction.ts [days=14] [--rows]
 import { assistants, compactions, isQuota, open, PATHS, PUBLISHED, price, requests } from "./audit/lib.ts";
 
 const days = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 14);

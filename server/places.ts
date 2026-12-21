@@ -1,11 +1,11 @@
-// Places: the one list of where things live on the mini. files.mjs ROOTS and backup.mjs REPOS
+// Places: the one list of where things live on the mini. files.ts ROOTS and backup.ts REPOS
 // read it. Today it holds the CURRENT paths; an old path becomes
 // an alias here rather than a symlink on disk. Paths are relative to $HOME.
 //   key      one per place
 //   path     where it is now, relative to $HOME
 //   aliases  old paths (relative to $HOME) that still name it
-//   root     the file viewer may open files under it (files.mjs)
-//   backup   the key of its bundle in backup.mjs when it is a git repo it bundles (the key stays [a-z]+: prune groups by it)
+//   root     the file viewer may open files under it (files.ts)
+//   backup   the key of its bundle in backup.ts when it is a git repo it bundles (the key stays [a-z]+: prune groups by it)
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -41,7 +41,7 @@ export const placed = (text) =>
 const abs = (p, home) => join(home, p);
 export const placePath = (key, home = homedir()) => abs(PLACES[key].path, home);
 export const roots = (home = homedir()) => Object.values(PLACES).filter((p) => p.root).map((p) => abs(p.path, home));
-// The git repos backup.mjs bundles: the places marked backup, and every other repo directly under the code place, keyed
+// The git repos backup.ts bundles: the places marked backup, and every other repo directly under the code place, keyed
 // by its folder name's letters.
 export const repos = (home = homedir()) => {
 	const out = Object.fromEntries(Object.values(PLACES).filter((p) => p.backup).map((p) => [p.backup, abs(p.path, home)]));

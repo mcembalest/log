@@ -4,7 +4,7 @@ import { localDay, MAIN, ORGANS } from "../server/organs.ts";
 import { thirdInput } from "../artifacts/docs.ts";
 import { get as getState } from "../server/state.ts";
 
-// The daily flow reading (usage/flow.mjs): from 06:00, once a day, a child stores the last 30 days
+// The daily flow reading (usage/flow.ts): from 06:00, once a day, a child stores the last 30 days
 // (log_state "flow"), redraws ~/.log/media/log-flow-30d.png and prints the triggers that tripped; each is posted to the Usage
 // thread as a third-person note. Nothing tripped, nothing posted. Plain code: it wakes the thread only on a trip.
 const USAGE_THREAD = ORGANS.usage ?? MAIN;

@@ -4,7 +4,7 @@
 // Log room as a one-line copy, so it can watch for repeats and drift; it does not route.
 //
 // The routing map lives here and only here: a lookup by the top modal's kind, never a judgment. The server (POST
-// /api/dispatch in log.mjs) checks the thread exists and delivers. Live: the ? menu on every
+// /api/dispatch in log.ts) checks the thread exists and delivers. The ? menu on every
 // window and on the main chat.
 import { postOnce } from "@/lib/send"
 import { type Modal, modals } from "@/lib/modals"

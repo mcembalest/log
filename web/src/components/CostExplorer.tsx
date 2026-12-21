@@ -5,7 +5,7 @@
 // "What it was spent on" (CostToday SpentOn), collapsed. Opened from the Usage icon in the top bar (lib/cost): a wide modal
 // (components/Modal) at #cost.
 //
-// Data: GET /api/cost/daily[?by=hour] (costhistory.mjs): every model call in log.sqlite, reconciled with the usage snapshots
+// Data: GET /api/cost/daily[?by=hour] (costhistory.ts): every model call in log.sqlite, reconciled with the usage snapshots
 // for compactions, every Claude Code call (claudeCode, per bucket), plus the moments records (usage/moments.ts) and
 // auto-flagged shock days. Weeks are summed here from the day buckets, Monday to Sunday in local time.
 //
@@ -30,7 +30,7 @@ import { Num } from "@/components/Num"
 import { fetchQ } from "@/components/Records"
 
 // A span's cost from the named views (usage/views.sql: cost-today for one New York day, cost-span for several). The
-// figure shown stays the chart's own (costhistory.mjs); it opens the view's rows only where the two agree to the cent,
+// figure shown stays the chart's own (costhistory.ts); it opens the view's rows only where the two agree to the cent,
 // since older days still hold ledger-only compaction calls no row can show (the user decides what Lifetime means;
 // UI.md rule 14).
 const nyDay = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: TZ })

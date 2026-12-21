@@ -43,7 +43,7 @@ export const send = (req, res, headers, data, cache) => {
 	res.writeHead(200, { ...headers, "content-length": data.length }).end(data);
 };
 export const json = (req, res, value) => send(req, res, { "content-type": "application/json" }, Buffer.from(JSON.stringify(value)));
-// A built file's bytes; index.html carries this instance's organ threads and time zone (organs.mjs) as window.__log.
+// A built file's bytes; index.html carries this instance's organ threads and time zone (organs.ts) as window.__log.
 export const readBuilt = async (file) =>
 	basename(file) === "index.html" ? Buffer.from(String(await readFile(file)).replace("</head>", `${instanceScript()}</head>`)) : readFile(file);
 

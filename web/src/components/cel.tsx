@@ -1,6 +1,6 @@
 // One cel, live: the parts of the Workers window (components/Sheet) that show and drive a terminal, and the data they
 // share. Read (re-wrapped at the viewer's width) or Screen (as the Mac draws it). Read-only until "Control": then a
-// composer (and a key row, on touch) go to that cel only. Lazy: xterm.js loads with this chunk. The server (sheet.mjs)
+// composer (and a key row, on touch) go to that cel only. Lazy: xterm.js loads with this chunk. The server (sheet.ts)
 // does all the talking to Rex; frames are repainted whole at the cel's own size and scaled to fit.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { Terminal as XTerm } from "@xterm/xterm"
@@ -16,11 +16,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 
 export type Status = { state?: string; kind?: string; app?: string; msg?: string; at?: string }
 type Choices = { question?: string; options: { n: number; label: string; selected?: boolean }[] }
-// A job, as sheet.mjs gives it: title (its brief's first line), todo, check (it reads a builder), the address it
+// A job, as sheet.ts gives it: title (its brief's first line), todo, check (it reads a builder), the address it
 // waits on, outcome, start and end (ms), cost (USD) and its last result line.
 export type Run = { name: string; outcome?: string; start?: number; end?: number; cost?: number; result?: string }
 export type Job = Run & { title?: string; todo?: string; check?: boolean; waitingOn?: string; model?: string; modelWanted?: string }
-// From sheet.mjs: state is the cel's one state (stateOf); since (ms) is when its program status last changed; program
+// From sheet.ts: state is the cel's one state (stateOf); since (ms) is when its program status last changed; program
 // and cwd are the foreground process; worker is its job's name; formula its line in the macros file and reads the
 // addresses that line reads (-b); runs the cel's earlier jobs, newest first; choices a blocked cel's menu; done its
 // DONE: line; stuck the events watchdog's word.
@@ -329,6 +329,7 @@ export function Glyph({ i, className }: { i?: CelInfo; className?: string }) {
   const s = i?.state
   const c = cn("size-3.5 shrink-0", className)
   const title = [s ?? "no status", i?.status?.kind, i?.stuck && "stuck"].filter(Boolean).join(" · ")
+  if (s === "needs" && i && stopped(i)) return <CircleAlert aria-label={title} className={cn(c, "text-muted-foreground")} />
   if (s === "needs") {
     const Icon = i?.status?.state !== "blocked" ? CircleAlert : i.status.kind === "permission" || i.status.kind === "auth" ? Lock : CircleHelp
     return <Icon aria-label={title} className={cn(c, "text-destructive")} />

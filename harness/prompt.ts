@@ -42,7 +42,7 @@ export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LA
 	`This conversation is one durable root conversation in SQLite at ${dbPath}; it outlives any view, ` +
 	`and you can read your own history there (sqlite3 -readonly, table entries, JSON in record). ` +
 	`People see it as a chat at http://localhost:${PORT}: your text and one line naming each tool ` +
-	`call, never tool output, so report what you find. ` +
+	`call, never tool output, so report what you find. For math, use \\(...\\) inline and \\[...\\] or $$...$$ display (single $ stays plain text). ` +
 	`Secrets are in the Keychain by name (list: GET /api/secrets); use one only inline, e.g. TOKEN=$(security find-generic-password -s NAME -w) cmd, and never print it: tool output is saved. ` +
 	(LAUNCHD
 		? `The server runs under launchd (${SERVER_LABEL}, logs in ~/.rexcel/logs), outside Rex, so it survives a Rex server restart; your rex commands target session rexcel via REX_SESSION, except rex do, which needs -s rexcel. A Rex server restart turns every cel back into a shell: run one only when no long run is mid-way, and tell the user after. `

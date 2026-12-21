@@ -1,4 +1,4 @@
-// Log must never sit half-dead. Four parts, used by log.mjs:
+// Log must never sit half-dead. Four parts, used by log.ts:
 //
 // - One writer. pi-durable's SqliteStorage reads durable_metadata.next_id once at open and mints IDs from memory after
 //   that, so a second process writing the same log.sqlite hands out IDs the first one also hands out: the first commit
@@ -9,7 +9,7 @@
 //   drops it when the process ends however it ends (kill -9 included), and a second process refuses to start.
 // - Self-heal. A failed Session never recovers (pi-durable: "close and reopen it"), so log does not keep serving it:
 //   it records why and exits, and launchd (KeepAlive) or `rexcel serve` starts it again on a fresh Session.
-// - A crash-loop brake. Each run is a row in log_state "heal" (state.mjs); after 3 fast unplanned exits in a row the next start
+// - A crash-loop brake. Each run is a row in log_state "heal" (state.ts); after 3 fast unplanned exits in a row the next start
 //   first checks every live document replays (docsCheck), sets aside the bad tail of a pi.live one (copied to
 //   $LOG_HOME/repair first) and records what it found.
 // - What to tell the user (notice()) and GET /api/health (health()).
@@ -27,8 +27,8 @@
 // - The second-writer watch (watchWriters()): a process on code from before the writer lock can still open the file;
 //   the live log sees durable_metadata.next_id pass its own and restarts on a fresh Session, saying so.
 //
-// CLI: node heal.mjs check [HOME] [--repair]   replays every live document; --repair takes the writer lock first, so
-//      it refuses while log runs.        node heal.mjs runs [HOME]   the run ledger.
+// CLI: bun heal.ts check [HOME] [--repair]   replays every live document; --repair takes the writer lock first, so
+//      it refuses while log runs.        bun heal.ts runs [HOME]   the run ledger.
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -71,7 +71,7 @@ export function takeWriterLock(dbPath, info = {}) {
 
 // ---- The run ledger ----
 
-// log_state "heal" (state.mjs).
+// log_state "heal" (state.ts).
 const readState = (home) => {
 	try {
 		return { runs: [], ...getDoc("heal", {}, home) };
@@ -423,7 +423,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	if (cmd === "check") {
 		const repair = rest.includes("--repair");
 		if (repair) {
-			const lock = takeWriterLock(dbPath, { by: "heal.mjs check --repair" });
+			const lock = takeWriterLock(dbPath, { by: "heal.ts check --repair" });
 			if (!lock.ok) {
 				console.log(`heal: log.sqlite has a writer (pid ${lock.owner?.pid ?? "?"}${lock.owner?.port ? `, port ${lock.owner.port}` : ""}); stop it first`);
 				process.exit(3);
@@ -435,7 +435,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	} else if (cmd === "runs") {
 		console.log(JSON.stringify(readState(home), null, 1));
 	} else {
-		console.log("usage: node heal.mjs check [HOME] [--repair] | runs [HOME]");
+		console.log("usage: bun heal.ts check [HOME] [--repair] | runs [HOME]");
 		process.exit(2);
 	}
 }

@@ -11,7 +11,7 @@ const HOUR = 3_600_000;
 // Explicit 1h prompt caching only (Anthropic): quota and implicit-cache models (write1h === 0, e.g. Gemini) have no cache writes.
 const all = assistants().filter((r) => r.u && !isQuota(r) && (PUBLISHED[r.model]?.write1h ?? 0) > 0);
 const comps = compactions();
-// Restarts: log appends a usage snapshot at every startup (cost.mjs recordUsageDaily), and once on a date change.
+// Restarts: log appends a usage snapshot at every startup (cost.ts recordUsageDaily), and once on a date change.
 const snaps = snapshots().map((s) => s.at);
 const db = open(PATHS.log);
 const systems = db

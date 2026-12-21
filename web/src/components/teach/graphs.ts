@@ -1,5 +1,5 @@
 // How Log works' pictures as graphs: names, the real flows between them, and the order things travel them. No
-// coordinates: ELK lays every picture out (./layout.mjs writes ./layout.json, check.ts fails if it is stale or if a
+// coordinates: ELK lays every picture out (./layout.ts writes ./layout.json, check.ts fails if it is stale or if a
 // picture carries a hand-written coordinate), and ./Diagram.tsx draws ELK's boxes and routes: proper diagram
 // software, nothing hand-rolled.
 //
@@ -150,8 +150,9 @@ const ref: Graph = {
 const memory: Graph = {
   id: "memory",
   label:
-    "Left to right: the user opens the Memory window, which edits and pins topics, rows of log.sqlite. Each turn a thread has in mind, in order, after the prompt: pinned topics, from the memory and pins tables; standing asks, from standing; keys, as they are; the compaction and the recent entries, from entries; with each message of the user's, recall: the topic paragraphs and their past messages nearest in meaning. A thread writes back into entries.",
+    "Left to right: the user opens the Memory window, which edits and pins topics, rows of log.sqlite. Each turn a thread has in mind, in order, after the prompt: pinned topics, from the memory and pins tables; standing asks, from standing; keys, as they are; the compaction and the recent entries, from entries; with each message of the user's, recall: the topic paragraphs and their past messages nearest in meaning. A thread writes back into entries, and through its tools into memory, standing and keys; the user corrects it from the Memory window.",
   dir: "RIGHT",
+  elk: { "elk.layered.spacing.edgeEdgeBetweenLayers": "4", "elk.layered.spacing.edgeNodeBetweenLayers": "6", "elk.layered.thoroughness": "30" },
   // Where a table and what's in mind share a name (keys), it is one name; a line only where the names differ.
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "memory/max", p: 0 },
@@ -165,11 +166,11 @@ const memory: Graph = {
     { id: "entries", name: "entries", mono: true, size: SIZE.small, part: "memory/entries", p: 2 },
     { id: "m-head", name: "in mind", view: true, part: "memory/prompt", p: 3 },
     { id: "m-topics", name: "pinned topics", part: "memory/facts", p: 3 },
+    { id: "m-compaction", name: "the compaction", part: "memory/summary", p: 3 },
     { id: "m-asks", name: "standing asks", part: "memory/thread", p: 3 },
     { id: "keys", name: "keys", mono: true, part: "memory/keys", p: 3 },
-    { id: "m-compaction", name: "the compaction", part: "memory/summary", p: 3 },
-    { id: "m-entries", name: "recent entries", part: "memory/compaction", p: 3 },
     { id: "m-recall", name: "recall", part: "memory/recall", p: 3 },
+    { id: "m-entries", name: "recent entries", part: "memory/compaction", p: 3 },
   ],
   edges: [
     // ev: memory/memory.ts:pinnedSection (log.ts section "pinned")
@@ -184,6 +185,12 @@ const memory: Graph = {
     { from: "entries", to: "m-entries", trip: 4 },
     // ev: every thread's turn writes its entries to log.sqlite: log.ts:commit
     { from: "thread", to: "entries", part: "memory/facts", trip: 5 },
+    // ev: memory/memtable.ts:memoryTool (tools.memory writes a topic row)
+    { from: "thread", to: "memory", part: "memory/facts", trip: 5 },
+    // ev: memory/standing.ts:standingTool (tools.standing records an ask)
+    { from: "thread", to: "standing", part: "memory/standing", trip: 5 },
+    // ev: memory/keys.ts:keysTool (tools.keys writes a key)
+    { from: "thread", to: "keys", part: "memory/keys", trip: 5 },
     // ev: memory/recall.ts:openRecall indexes unpinned topics by paragraph; log.ts:recalled adds them to the user's message
     { from: "memory", to: "m-recall", part: "memory/recall", trip: 4 },
     // ev: memory/recall.ts:openRecall indexes the user's own log.user entries from before the thread's last compaction
@@ -194,6 +201,8 @@ const memory: Graph = {
     { from: "view", to: "memory", part: "memory/edits", trip: 7 },
     // ev: memory/pins.ts:addPin, memory/memory.ts:handleMemory
     { from: "view", to: "pins", part: "memory/pins-arrow", trip: 7 },
+    // ev: web/src/components/MemoryModal.tsx:PREFIX (Correct the context sends "[memory] correct the context: " to the thread)
+    { from: "max", to: "thread", part: "memory/max", trip: 8 },
   ],
 }
 
@@ -202,29 +211,26 @@ const memory: Graph = {
 const todos: Graph = {
   id: "todos",
   label:
-    "The main chat adds a todo to log.todos, the one list. A gate goes up through Todos, the window, to the user; their tap goes to the Todos thread, which closes it on the list. Workers' commits carry Todo: <id>, so the todo lists its work.",
-  // The fewest true lines: two writers, the gate up, the tap down, the work in. Read top to bottom by the dot.
+    "A todo's owner thread (the main chat, or the thread whose work it is) adds it to log.todos, the one list. A gate goes up through Todos, the window, to the user; their tap goes back to that owner (the Todos thread for the main chat's), which closes it on the list. Commits carry Todo: <id>, so the todo lists its work.",
+  // The fewest true lines: owners write, the gate up, the tap down to the owner, the work in. Read top to bottom by the dot.
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "todos/max", p: 0 },
     { id: "view", name: "Todos", sees: true, size: SIZE.big, part: "todos/list", p: 1 },
-    { id: "thread", name: "Todos thread", part: "todos/threads", p: 1 },
-    { id: "main", name: "the main chat", part: "todos/threads", p: 2 },
+    { id: "owner", name: "its owner thread", part: "todos/threads", p: 2 },
     { id: "doc", name: "log.todos", mono: true, part: "todos/doc", p: 3 },
-    { id: "workers", name: "workers", part: "todos/workers", p: 4 },
+    { id: "commits", name: "commits", part: "todos/commits", p: 4 },
   ],
   edges: [
-    // ev: todos/todos.ts:todoTool; todo tool calls: main chat 107
-    { from: "main", to: "doc", label: "adds", part: "todos/tool", trip: 1 },
+    // ev: todos/todos.ts:todoTool, todos/owners.ts:ownersKeepTodos; todo writes: log 40, main 28, UI 28, room 17, Todos 16, Workers 14, Usage 12
+    { from: "owner", to: "doc", label: "adds · closes", both: true, part: "todos/tool", trip: 1 },
     // ev: todos/todos.ts:GATES
     { from: "doc", to: "view", label: "a gate", part: "todos/gate", trip: 2 },
     // ev: server/push.ts:gatePushes; use taps: open todos 253, "Todos: n waiting on you" 165
     { from: "view", to: "max", label: "pushed", part: "todos/gate", trip: 3 },
-    // ev: log.ts:todoWord sends a tap to the Todos thread (TODOS_THREAD); use taps: (todo row) 358, Approve 161
-    { from: "max", to: "thread", label: "taps", part: "todos/tap", trip: 4 },
-    // ev: todos/todos.ts:todoTool; todo tool calls: Todos thread 345
-    { from: "thread", to: "doc", label: "closes", part: "todos/tool", trip: 6 },
-    // ev: todos/todos.ts:declared (Todo: trailers; 843 in ~/Code/log's history)
-    { from: "workers", to: "doc", label: "Todo: <id>", mono: true, part: "todos/commits", trip: 5 },
+    // ev: log.ts:todoWord sends a tap to the owner, the Todos thread only for main's; [todo] taps: owners 8, Todos 7; open todos 12-17: 15 of 21 owned by threads
+    { from: "max", to: "owner", label: "taps", part: "todos/tap", trip: 4 },
+    // ev: todos/todos.ts:declared (Todo: trailers, threads' and workers' commits)
+    { from: "commits", to: "doc", label: "Todo: <id>", mono: true, part: "todos/commits", trip: 5 },
   ],
 }
 
@@ -371,16 +377,17 @@ const jobLife: Graph = {
 const usage: Graph = {
   id: "usage",
   label:
-    "Every thread's call writes an entry and a span in telemetry.sqlite; Claude Code's calls are indexed into cc-call; the user's taps go to use. Usage reads entries, telemetry.sqlite and cc-call, and shows the user.",
-  // Four stores in one row: a little less room between names, so the row and its labels fit the frame.
-  elk: { "elk.spacing.nodeNode": "18" },
+    "Every thread's call writes an entry and a span in telemetry.sqlite; Claude Code's calls are indexed into cc-call; on the laptops it also posts them to cc-otel. Usage reads all four, ties Claude Code's calls to their jobs by the job records, and shows the user.",
+  // Four stores in one row: a little less room between names, so the row and its labels fit the frame. Job records,
+  // which tie Claude Code's calls to their jobs, are in the reads' part (Workers draws them).
+  elk: { "elk.spacing.nodeNode": "8" },
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "usage/max", p: 0 },
     { id: "view", name: "Usage", sees: true, part: "usage/view", p: 1 },
-    { id: "use", name: "use", mono: true, size: SIZE.small, part: "usage/use", p: 2 },
     { id: "entries", name: "entries", mono: true, size: SIZE.small, part: "usage/entries", p: 2 },
     { id: "telemetry", name: "telemetry.sqlite", mono: true, size: SIZE.small, part: "usage/telemetry", p: 2 },
     { id: "cc", name: "cc-call", mono: true, size: SIZE.small, part: "usage/cc-call", p: 2 },
+    { id: "otel", name: "cc-otel", mono: true, size: SIZE.small, part: "usage/cc-otel", p: 2 },
     { id: "thread", name: "every thread", part: "usage/calls", p: 3 },
     { id: "claude", name: "Claude Code", part: "usage/claude-code", p: 3 },
   ],
@@ -391,14 +398,16 @@ const usage: Graph = {
     { from: "thread", to: "telemetry", label: "a span", part: "usage/each-call", trip: 1 },
     // ev: usage/claudecode.ts:claudeCodeCalls (log_state cc-call)
     { from: "claude", to: "cc", label: "indexed", part: "usage/claude-code", trip: 2 },
-    // ev: usage/use-api.ts:handleUse; web/src/lib/use.ts:sendBeacon
-    { from: "max", to: "use", label: "taps", part: "usage/use", trip: 3 },
+    // ev: usage/otel.ts:handleOtel (Claude Code's OTLP logs export, appended to log_state cc-otel)
+    { from: "claude", to: "otel", label: "OTLP", part: "usage/cc-otel", trip: 2 },
     // ev: usage/costhistory.ts:dailyCost reads entries (usage/costhistory.ts:readAll)
     { from: "entries", to: "view", part: "usage/thread-reads", trip: 4 },
     // ev: usage/costhistory.ts:dailyCost reads telemetry.sqlite (telemetryPath)
     { from: "telemetry", to: "view", part: "usage/thread-reads", trip: 4 },
     // ev: usage/costhistory.ts:dailyCost reads Claude Code's calls (claudeCodeCalls)
     { from: "cc", to: "view", part: "usage/thread-reads", trip: 4 },
+    // ev: usage/views.sql laptops (log_state cc-otel); web/src/components/CostToday.tsx:useLaptops
+    { from: "otel", to: "view", part: "usage/thread-reads", trip: 4 },
     // ev: web/src/components/CostExplorer.tsx:CostModal; use taps: open cost 19
     { from: "view", to: "max", label: "shows", part: "usage/view", trip: 5 },
   ],
@@ -460,7 +469,7 @@ const message: Graph = {
     // ev: todos/todos.ts:ownerOf ([todo id] goes to the todo's owner thread); log.ts:recalled feeds the turn
     { from: "recall", to: "turn", label: "to its thread or todo owner", straight: true, part: "todos/tap", trip: 3 },
     // ev: log.ts:todoWord marks a [todo id] pending and sends it to the owner (todos/todos.ts:ownerId), the Todos thread only for main's
-    // ev: harness/codemode.ts:codemodeNames
+    // ev: harness/codemode.ts:replaySafe
     { from: "turn", to: "tools", part: "log/tools", trip: 4 },
     // ev: harness/mail.ts:post (a tell waits in the mailbox until the receiver wakes, or wakes it when marked now)
     { from: "turn", to: "mail", label: "mail", part: "artifacts/tell", trip: 4 },
@@ -623,10 +632,11 @@ const servicesIn: Graph = {
 
 const servicesUp: Graph = {
   id: "services-up",
-  elk: { "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.layered.spacing.edgeEdgeBetweenLayers": "4" },
-  label: "Keeping the services up: launchd restarts each one when it exits; the watchdog asks log.server's health each minute and beats to a dead-man on Cloudflare, which tells the user after 15 silent minutes; the engine writes the job records log.server hears; log.server copies its state to R2 daily.",
+  elk: { "elk.spacing.nodeNode": "22", "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.layered.spacing.edgeEdgeBetweenLayers": "4" },
+  label: "Keeping the services up: launchd restarts each one when it exits; the watchdog asks log.server's health each minute and beats to a dead-man on Cloudflare, which tells the user after 15 silent minutes; the engine writes the job records log.server hears; rune-motion-export reads titles from it; log.server copies its state to R2 daily.",
   nodes: [
     { id: "log.engine", name: "log.engine", mono: true, size: SIZE.small, part: "services/engine", p: 0 },
+    { id: "rune-motion-export", name: "rune-motion-export", mono: true, size: SIZE.small, part: "services/rune-motion-export", p: 0 },
     { id: "log.watchdog", name: "log.watchdog", mono: true, size: SIZE.small, part: "log/watchdog", p: 0 },
     { id: "log.server", name: "log.server", mono: true, size: SIZE.big, part: "log/process", p: 1 },
     { id: "deadman", name: "dead-man", sub: ["Cloudflare"], size: SIZE.small, part: "log/watchdog", p: 1 },
@@ -640,6 +650,8 @@ const servicesUp: Graph = {
     { from: "log.watchdog", to: "log.server", label: "health", part: "log/watchdog", trip: 1 },
     // ev: server/watchdog.ts (POST beat to deadman/ each minute)
     { from: "log.watchdog", to: "deadman", label: "beats", part: "log/watchdog", trip: 1 },
+    // ev: ~/Workers/rune/motion/export.ts (GET /api/artifacts, /api/rooms for titles)
+    { from: "rune-motion-export", to: "log.server", label: "titles", part: "services/rune-motion-export", trip: 1 },
     // ev: server/backup.ts#resticDaily (log.ts runBackup)
     { from: "log.server", to: "r2", label: "daily", part: "services/r2", trip: 2 },
     // ev: deadman/worker.ts:LATE

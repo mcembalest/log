@@ -1,7 +1,7 @@
 // CDP check for the contents list in headless Chrome at 1280 and 390 px, for the share (built from
 // the live artifact with share/build.ts, served locally) and, given a vite dev server proxying a live log, the viewer
 // (its source gets an empty <div class="toc"> on the way in if it has none; nothing is written).
-// Shots go to ~/Workers/shots/md-toc/. Usage: node scripts/md-toc-view.mjs [viewer url] [artifact id]
+// Shots go to ~/Workers/shots/md-toc/. Usage: bun scripts/md-toc-view.ts [viewer url] [artifact id]
 import { execFileSync, spawn } from "node:child_process"
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"

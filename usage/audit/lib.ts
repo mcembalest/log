@@ -1,13 +1,13 @@
 // Shared raw readers and the published price table for the cost audit (analysis/cost-audit.md).
-// Independent by design: no import of costhistory.mjs, telemetry.mjs or cost.mjs, and no use of pi-ai's price table
-// (1-prices.mjs reads that one only to compare it). Every database is opened read-only.
+// Independent by design: no import of costhistory.ts, telemetry.ts or cost.ts, and no use of pi-ai's price table
+// (1-prices.ts reads that one only to compare it). Every database is opened read-only.
 import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 
 export const HOME = process.env.REXCEL_HOME ?? `${process.env.HOME}/.rexcel`;
 // Where ~/.claude/projects lives. An agy shell sets HOME to ~/.agy-personal or ~/.agy-key, which has no .claude, so fall
-// back to the account's real home (as places.mjs does); an explicit HOME that has one, or a fixture's REXCEL_HOME with
+// back to the account's real home (as places.ts does); an explicit HOME that has one, or a fixture's REXCEL_HOME with
 // its own HOME, is respected.
 export const REAL_HOME = (() => {
 	const h = process.env.HOME;
@@ -45,14 +45,14 @@ export const PUBLISHED = {
 	"gemini-4-neon": { input: 3, write5m: 0, write1h: 0, read: 0.15, output: 15 },
 	"claude-haiku-5-5": { input: 0.1, write5m: 0.125, write1h: 0.2, read: 0.01, output: 0.5, long: { over: 100_000, input: 0.5, write5m: 0.625, write1h: 1, read: 0.05, output: 2.5 } },
 };
-// Subscription-quota providers: $0 per token, no Anthropic price row (kept here, not imported from cost.mjs QUOTA, so this
+// Subscription-quota providers: $0 per token, no Anthropic price row (kept here, not imported from cost.ts QUOTA, so this
 // file stays independent). Neon (agy/gemini-4-neon) usage semantics changed at NEON_STEP_USAGE_AT:
 //   before NEON_STEP_USAGE_AT each answer carried agy's cumulative conversation usage (input/output/cacheRead/totalTokens
 //   summed over every earlier turn), so summing answers double-counts; from it, input/output/cacheRead are the sums of that
 //   response's own agent_response steps and add up, while totalTokens is the context of the response's LAST model call
 //   (not a sum, can be below input + cacheRead + output). Never add totalTokens across answers, and never price quota calls.
 export const QUOTA = { agy: "AI Pro subscription quota" };
-// Neon on a paid API key (plan "key"): agy.mjs records responseModel gemini-4-neon-<effort>@key and a real cost, at Gemini 4
+// Neon on a paid API key (plan "key"): agy.ts records responseModel gemini-4-neon-<effort>@key and a real cost, at Gemini 4
 // Neon's published paid rates ($3 in / $15 out incl. thinking / $0.15 cache read, no cache-write fee). Not quota.
 export const isKey = (r) => Boolean(r?.responseModel?.endsWith("@key"));
 export const isQuota = (r) => (Boolean(QUOTA[r?.provider]) || r?.model === "gemini-4-neon") && !isKey(r);
@@ -144,7 +144,7 @@ export const abortedCalls = (rids, spans = requests()) => {
 		.map((s) => ({ e: s.e, cost: s.a["cost.total"], thread: threads.get(s.t) }));
 };
 
-// The lifetime snapshots (cost.mjs): log_state "usage" in log.sqlite.
+// The lifetime snapshots (cost.ts): log_state "usage" in log.sqlite.
 export const snapshots = () => {
 	const db = open(PATHS.log);
 	try {

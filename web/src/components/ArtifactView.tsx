@@ -11,11 +11,11 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { Check, ChevronLeft, ChevronRight, Copy, Ellipsis, ExternalLink, Folder, Maximize2, Minimize2, RefreshCw, Search, Share2, X } from "lucide-react";
 import { Modal } from "@/components/Modal";
-import { FindBar, type FindMarks } from "@/components/FindBar";
+import { CheckOutput, useCheck } from "@/components/ArtifactCheck";
+import { FindBar, FindLayer, type FindMarks } from "@/components/FindBar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { createPortal } from "react-dom";
 import Markdown from "react-markdown";
@@ -394,7 +394,7 @@ const frameOf = (id: number, n: number) => {
   return frames.get(key)!;
 };
 
-// "Sync live version" (sharing.mjs): only on an artifact that has a share. A tap republishes its newest version to the
+// "Sync live version" (sharing.ts): only on an artifact that has a share. A tap republishes its newest version to the
 // share's fixed URL; nothing is published otherwise.
 type Share = { url: string; live: { version: number; at: number } | null; pendingCount?: number };
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -458,7 +458,7 @@ function SyncLive({ id, version }: { id: number; version: number }) {
   );
 }
 
-// The Share button and its modal (sharing.mjs): make a private web page of the artifact, say who may open it, and push
+// The Share button and its modal (sharing.ts): make a private web page of the artifact, say who may open it, and push
 // the newest version to it. POST /api/share/<id> {emails} creates the share if there is none, sets the emails, then syncs.
 const EMAIL_RE = /^[^\s@,;<>()"]+@[^\s@,;<>()"]+\.[^\s@,;<>()"]+$/;
 type Preview = { on: boolean; title: string; description: string; image: string };
@@ -747,7 +747,7 @@ function KeyLinks({ id, rec, onSaved }: { id: number; rec: ShareRec; onSaved: (r
 }
 type NameCheck = { ok: boolean; valid: boolean; host: string | null; reason: string };
 const NAME_RE = /^[a-z0-9]([a-z0-9-]{0,56}[a-z0-9])?$/;
-// The default share name: a slug of the title (the same as sharing.mjs's).
+// The default share name: a slug of the title (the same as sharing.ts's).
 const slugOf = (title: string) =>
   title.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 58).replace(/^-+|-+$/g, "");
 // The name field: "<name>.pages.dev" with a live (debounced) availability line from GET /api/share/<id>/name.
@@ -966,7 +966,7 @@ function ShareButton({ artifact }: { artifact: ArtifactMeta }) {
   );
 }
 
-// Download PDF: the newest version printed on demand by log (GET /api/artifacts/<id>/pdf, pdf.mjs), so no copy has to
+// Download PDF: the newest version printed on demand by log (GET /api/artifacts/<id>/pdf, pdf.ts), so no copy has to
 // be kept in sync; "My notes only" stops at the ## Agent notes heading (the user's part, for colleagues). The share sheet on phones, a
 // download elsewhere; never navigates log away (lib/download). Opening the menu fetches both ahead for the share sheet.
 // The PDF's url and file name for the full version or "my notes only", and the prefetch the menu does on open.
@@ -1125,6 +1125,7 @@ function Panel({ artifact }: { artifact: ArtifactMeta }) {
     setFinding(false);
     setDraft(undefined);
   };
+  const { checkable, checking, checked, check, goto } = useCheck({ artifact, draft, setDraft, dirty, edit, editor });
   return (
     <div
       className={cn(
@@ -1158,6 +1159,11 @@ function Panel({ artifact }: { artifact: ArtifactMeta }) {
             Edit
           </ToggleGroupItem>
         </ToggleGroup>
+        {checkable && (
+          <Button size="sm" onClick={() => void check()} disabled={checking} title="Save and run the checker (⌘↵)" data-artifact-check>
+            {checking ? "Checking…" : "Check"}
+          </Button>
+        )}
         {draft ? (
           <Button
             size="sm"
@@ -1283,7 +1289,11 @@ function Panel({ artifact }: { artifact: ArtifactMeta }) {
               }
               if ((e.metaKey || e.ctrlKey) && e.key === "s") {
                 e.preventDefault();
-                void save();
+                void (checkable ? check() : save());
+              }
+              if (checkable && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                void check();
               }
             }}
             data-artifact-editor
@@ -1328,6 +1338,7 @@ function Panel({ artifact }: { artifact: ArtifactMeta }) {
           />
         ) : null}
       </div>
+      {checkable && checked && <CheckOutput result={checked} onLine={goto} />}
     </div>
   );
 }
@@ -1421,56 +1432,5 @@ function FileEmbed({ path, title }: { path: string; title?: string }) {
     </>
   ) : (
     box
-  );
-}
-
-// The find highlight layer: a mirror of the editor textarea (same box, font and wrapping, transparent text) behind it,
-// with every match in a <mark>. WebKit paints no selection in an unfocused textarea, so the current match needs this.
-function FindLayer({ ta, text, marks }: { ta: RefObject<HTMLTextAreaElement | null>; text: string; marks: FindMarks }) {
-  const box = useRef<HTMLDivElement>(null);
-  const inner = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const t = ta.current;
-    if (!t) return;
-    const sync = () => {
-      if (box.current) box.current.style.width = `${t.clientWidth}px`;
-      if (inner.current) inner.current.style.transform = `translateY(${-t.scrollTop}px)`;
-    };
-    sync();
-    t.addEventListener("scroll", sync);
-    const ro = new ResizeObserver(sync);
-    ro.observe(t);
-    return () => {
-      t.removeEventListener("scroll", sync);
-      ro.disconnect();
-    };
-  }, [ta, text, marks]);
-  const parts: ReactNode[] = [];
-  let at = 0;
-  marks.starts.forEach((s, i) => {
-    if (s < at) return;
-    parts.push(text.slice(at, s));
-    parts.push(
-      <mark
-        key={s}
-        data-find-mark={i === marks.cur ? "current" : ""}
-        className={cn("rounded-sm text-transparent", i === marks.cur ? "bg-orange-400/80" : "bg-yellow-300/40")}
-      >
-        {text.slice(s, s + marks.len)}
-      </mark>,
-    );
-    at = s + marks.len;
-  });
-  parts.push(text.slice(at), "\n");
-  return (
-    <div ref={box} aria-hidden className="pointer-events-none absolute top-0 left-0 h-full overflow-hidden" data-find-layer>
-      <div
-        ref={inner}
-        className="p-4 font-mono text-sm leading-relaxed break-words whitespace-pre-wrap text-transparent"
-        style={{ overflowWrap: "break-word", tabSize: 8 }}
-      >
-        {parts}
-      </div>
-    </div>
   );
 }

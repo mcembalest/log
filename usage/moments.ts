@@ -1,4 +1,4 @@
-// The Lifetime chart's moments are records (log_state store "moments", one per date; costhistory.mjs reads them), so the
+// The Lifetime chart's moments are records (log_state store "moments", one per date; costhistory.ts reads them), so the
 // Usage thread edits them here, not in a file. Usage:
 //   node usage/moments.ts add <date> <title> [--kind life|build|tool|shock] [--note <text>]   (refuses a date that is there)
 //   node usage/moments.ts set <date> <title> [--kind ...] [--note ...]                        (add or replace)
@@ -28,4 +28,4 @@ else if ((cmd === "add" || cmd === "set") && date && title) {
 	const r = stateDb().prepare("DELETE FROM log_state WHERE store = 'moments' AND key = ?").run(date);
 	if (!r.changes) die(`no moment at ${date}`);
 	console.log(`moments: rm ${date}`);
-} else die("usage: node usage/moments.ts add|set <date> <title> [--kind k] [--note n] | rm <date> | list");
+} else die("usage: bun usage/moments.ts add|set <date> <title> [--kind k] [--note n] | rm <date> | list");

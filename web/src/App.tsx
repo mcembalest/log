@@ -44,11 +44,13 @@ export type ReplyTo = { id: number; author: "log" | "me" | "event"; excerpt: str
 // images: the /media URLs of what the user attached.
 export type Queued = { id: string; mode: "steer" | "followUp"; text: string; replyTo?: ReplyTo; event?: boolean; by?: string; images?: string[] }
 // from: the device the user sent it from (iPhone, MacBook…).
-export type Message = { id: number; role: "user" | "assistant" | "event" | "third"; text: string; at?: number; from?: string; by?: string; tools?: Tool[]; stopped?: boolean; error?: string; replyTo?: ReplyTo; images?: string[]; cost?: number }
+export type Message = { id: number; role: "user" | "assistant" | "event" | "third"; text: string; at?: number; from?: string; by?: string; tools?: Tool[]; stopped?: boolean; error?: string; replyTo?: ReplyTo; images?: string[]; cost?: number; parts?: Part[] }
+// A reply in the order the model made it (server/messages.ts): thinking, text, and tool calls by index into tools.
+export type Part = { k: "think"; text: string } | { k: "text"; text: string } | { k: "tool"; i: number }
 type Event =
-  | { type: "reset"; build?: string; messages: Message[]; more?: boolean; model?: string; models?: string[]; neonPlan?: string; busy?: boolean; text?: string; todos?: Todo[]; queue?: Queued[] }
+  | { type: "reset"; build?: string; messages: Message[]; more?: boolean; model?: string; models?: string[]; neonPlan?: string; busy?: boolean; text?: string; thinking?: string; todos?: Todo[]; queue?: Queued[] }
   | { type: "message"; message: Message }
-  | { type: "live"; busy: boolean; text: string }
+  | { type: "live"; busy: boolean; text: string; thinking?: string }
   | { type: "todos"; todos: Todo[] }
   | { type: "queue"; queue: Queued[] }
   | { type: "model"; model: string }
@@ -148,7 +150,7 @@ export const useConnected = () =>
 
 function useLog() {
   const [messages, setMessages] = useState<Message[]>([])
-  const [live, setLive] = useState({ busy: false, text: "" })
+  const [live, setLive] = useState<{ busy: boolean; text: string; thinking?: string }>({ busy: false, text: "" })
   const [model, setModel] = useState("")
   const [models, setModels] = useState<string[]>([])
   const [neonPlan, setNeonPlan] = useState("")
@@ -202,14 +204,14 @@ function useLog() {
         if (event.models) setModels(event.models)
         if (event.neonPlan) setNeonPlan(event.neonPlan)
         // A reset after the transcript shrinks carries only messages; keep the rest.
-        if (event.busy !== undefined) setLive({ busy: event.busy, text: event.text ?? "" })
+        if (event.busy !== undefined) setLive({ busy: event.busy, text: event.text ?? "", thinking: event.thinking })
         if (event.todos) setTodos(event.todos)
         if (event.queue) setQueue(event.queue)
       } else if (event.type === "message") {
         setMessages((m) => [...m, event.message])
-        if (event.message.role === "assistant") setLive((l) => ({ ...l, text: "" }))
+        if (event.message.role === "assistant") setLive((l) => ({ ...l, text: "", thinking: "" }))
       } else if (event.type === "live") {
-        setLive({ busy: event.busy, text: event.text })
+        setLive({ busy: event.busy, text: event.text, thinking: event.thinking })
       } else if (event.type === "todos") {
         setTodos(event.todos)
       } else if (event.type === "queue") {
@@ -242,42 +244,73 @@ function useLog() {
   return { messages, more, earlier, live, model, models, neonPlan, connected, todos, queue }
 }
 
-// The two driver rows of the card (drivers.mjs): Threads (what log's threads run on) and Workers (what a job's agent runs
+// The two driver rows of the card (drivers.ts): Threads (what log's threads run on) and Workers (what a job's agent runs
 // on when its formula doesn't say). The server sends each option as one finished phrase (model · harness · payer); a
 // Threads choice is the existing POST /api/model, plus POST /api/neon for a Neon row, and a Workers choice is POST
 // /api/drivers. Refetched when the model or the Neon plan changes, so it follows a switch made elsewhere.
-type DriverRow = { label: string; current: string; options: { id: string; label: string; model?: string; plan?: string }[]; unlisted?: string }
+type DriverOption = { id: string; label: string; model?: string; plan?: string; quota?: string; who?: string; email?: string; how?: string }
+type DriverRow = { label: string; current: string; options: DriverOption[]; unlisted?: string }
 type Drivers = { threads: DriverRow; workers: DriverRow }
 const post = (url: string, body: object) => fetch(url, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
 
-// Each option's plan state (Usage's GET /api/usage/quota `plans`), by the option's plan: a Neon row's own, else Claude's.
+// Each option's plan state (Usage's GET /api/usage/quota `plans`), by the option's quota key.
 type Plans = Record<string, string>
-const planKey = (o: { plan?: string }) => (o.plan === "pro" ? "ai-pro" : o.plan === "key" ? "api-key" : "claude")
+const planKey = (o: { plan?: string; quota?: string }) => o.quota ?? (o.plan === "pro" ? "ai-pro" : o.plan === "key" ? "api-key" : "claude")
 
-// The plan state goes on its own line, under the select and under each option, so at 390 it wraps instead of being cut.
+// Each option: the model, whose account pays (an AP or Personal tag; the email on hover), then on its own line how it
+// pays and the plan's state, so at 390 it wraps instead of being cut.
+function Whose({ o }: { o: DriverOption }) {
+  if (!o.who) return null
+  return (
+    <span
+      title={o.email}
+      className={cn(
+        "shrink-0 rounded-full border px-1.5 text-(length:--text-meta) leading-4 font-medium",
+        o.who === "AP" ? "border-sky-500/50 text-sky-600 dark:text-sky-400" : "border-amber-500/50 text-amber-700 dark:text-amber-400",
+      )}
+    >
+      {o.who}
+    </span>
+  )
+}
+const detail = (o: DriverOption, plans?: Plans) => [o.how, plans?.[planKey(o)]].filter(Boolean).join(" · ")
+
 function DriverSelect({ row, plans, onChoose }: { row: DriverRow; plans?: Plans; onChoose: (id: string) => void }) {
   const mobile = useMobile()
   const current = row.options.find((o) => o.id === row.current)
-  const state = current && plans?.[planKey(current)]
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <span className="text-(length:--text-meta) text-muted-foreground">{row.label}</span>
       <Select value={row.current} onValueChange={(v) => v !== row.current && onChoose(v)}>
         <SelectTrigger aria-label={row.label} className={cn("w-full min-w-0", mobile && "min-h-10")}>
-          <SelectValue placeholder={row.unlisted || "Not set"}>{current?.label}</SelectValue>
+          <SelectValue placeholder={row.unlisted || "Not set"}>
+            {current && (
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="truncate">{current.label}</span>
+                <Whose o={current} />
+              </span>
+            )}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {row.options.map((o) => (
             <SelectItem key={o.id} value={o.id}>
               <span className="flex min-w-0 flex-col">
-                {o.label}
-                {plans?.[planKey(o)] && <span className="text-(length:--text-meta) text-muted-foreground">{plans[planKey(o)]}</span>}
+                <span className="flex items-center gap-2">
+                  {o.label}
+                  <Whose o={o} />
+                </span>
+                {detail(o, plans) && <span className="text-(length:--text-meta) text-muted-foreground">{detail(o, plans)}</span>}
               </span>
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
-      {state && <span className="text-(length:--text-meta) text-muted-foreground">{state}</span>}
+      {current && detail(current, plans) && (
+        <span className="text-(length:--text-meta) text-muted-foreground" title={current.email}>
+          {detail(current, plans)}
+        </span>
+      )}
     </div>
   )
 }

@@ -334,7 +334,7 @@ export const artifactTool = defineTool({
 
 export const artifactExtension = defineExtension({ name: "artifacts", tools: [artifactTool] });
 
-// The chat's line for an artifact call (log.mjs's toMessage): what it did, and which artifact, for the card.
+// The chat's line for an artifact call (log.ts's toMessage): what it did, and which artifact, for the card.
 export const artifactStep = (c) => {
 	const a = c.arguments ?? {};
 	const summary =

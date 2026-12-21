@@ -2,7 +2,7 @@ import { copyFileSync } from "fs"
 import path from "path"
 import { defineConfig, type Plugin } from "vite"
 
-// Our own bundle for artifacts (log serves it at /artifact-runtime/, artifacts.mjs): the libraries an artifact may
+// Our own bundle for artifacts (log serves it at /artifact-runtime/, artifacts.ts): the libraries an artifact may
 // import, as ES modules that one import map in each artifact's frame points bare imports at. Built from web/'s own
 // node_modules, so it works offline and needs no CDN. One build with every entry, so React is a single shared chunk.
 // Into dist-runtime, not dist: log reloads every open view when dist changes, and this bundle changes nothing there.

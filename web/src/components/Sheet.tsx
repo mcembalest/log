@@ -2,7 +2,7 @@
 // anything needs the user, then Needs you (each blocked cel's answer one tap away), then three views of the same cels (the
 // last one used is kept on this device): Map (the sheet's real shape), By state, By todo. A tap on a cel opens its
 // panel (job, todo, state, time, cost; formula, earlier runs and live screen folded under it): beside the view when
-// wide, replacing it (with Back) when narrow. Data: /api/sheet (sheet.mjs), polled while open; nothing here parses a
+// wide, replacing it (with Back) when narrow. Data: /api/sheet (sheet.ts), polled while open; nothing here parses a
 // formula. The cel's terminal parts (Read, Screen, Control) are components/cel.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, X } from "lucide-react"
@@ -26,19 +26,19 @@ import { fit, mapHeight, type Rect } from "@/components/mapFit"
 export { WorkerCel } from "@/components/cel"
 
 type Row = [string, CelInfo]
-// A job or run sheet.mjs found stale (a "running" record on an idle cel), drawn grey. The rule is sheet.mjs's.
+// A job or run sheet.ts found stale (a "running" record on an idle cel), drawn grey. The rule is sheet.ts's.
 type Stale = { stale?: boolean }
-// A cel sheet.mjs calls working though Rex says idle: its agent sits at its prompt with background shells or monitors.
+// A cel sheet.ts calls working though Rex says idle: its agent sits at its prompt with background shells or monitors.
 const bgOf = (i: CelInfo) => (i as CelInfo & { background?: string }).background
 const inBg = (i: CelInfo) => (bgOf(i) ? `${bgOf(i)} in background` : undefined)
-// The server's state; from the program status alone while log still runs a sheet.mjs older than this window.
+// The server's state; from the program status alone while log still runs a sheet.ts older than this window.
 const hasWork = (i: CelInfo) => !!(i.formula || i.job)
 // ---- Costs (UI.md §Rules 7 v16): pills only in the cel's panel; rows, tiles and todo headings show only the ! alert
 // ($100+, acknowledged from its popover in components/CostAlert until the next $100 step).
 const Alert = ({ cost, kind, id, className }: { cost?: number; kind: "job" | "todo"; id?: string; className?: string }) => (id ? <CostAlert cost={cost} item={{ kind, id }} className={className} /> : null)
 const jobId = (j?: unknown) => (j as { id?: string } | undefined)?.id
 // GET /api/cost/items ({ jobs, todos } by id, in dollars) is the one source once log serves it. While it answers 404
-// (or anything not JSON), the sheet's own figures stand in: each job record's usage.cost, and sheet.mjs's todoCosts.
+// (or anything not JSON), the sheet's own figures stand in: each job record's usage.cost, and sheet.ts's todoCosts.
 type Items = { jobs?: Record<string, number>; todos?: Record<string, number> }
 type Costs = { job: (j?: { cost?: number }) => number | undefined; todo: (t: string) => number | undefined }
 function useCosts(sheet?: Sheet): Costs {
@@ -63,8 +63,13 @@ const num = (n: number) => WORDS[n] ?? String(n)
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const dur = (ms: number, m = Math.floor(ms / 60000)) => (m < 1 ? "<1m" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`)
 const ago = (at?: number) => (at ? `${dur(Date.now() - at)} ago` : "")
-// A working cel in a word or two: its todo, else its job's title up to the first comma, else its address.
-const short = (i: CelInfo) => i.job?.todo ?? i.job?.title?.split(/[,:(]/)[0].trim() ?? celName(i)
+// A working cel in a word or two: its todo, else its job's title up to the first comma, else the script its shell
+// formula runs (rune/serve.ts), else its bare address (no cel(…) inside the sentence's parentheses).
+const script = (f?: string) => {
+  const file = f && !f.startsWith(">") ? f.split(/\s+/).filter((w) => /[./]/.test(w) && !w.startsWith("-")).pop() : undefined
+  return file?.split("/").slice(-2).join("/")
+}
+const short = (i: CelInfo) => i.job?.todo ?? i.job?.title?.split(/[,:(]/)[0].trim() ?? script(i.formula) ?? i.label
 
 // The status sentence, from the cels' states alone: "Nothing needs you. Two working (mark-final, e1-noise); one check
 // waits on cel(00.00); four idle." Idle counts only cels with work of their own.
@@ -79,13 +84,16 @@ function sentence(rows: Row[]) {
     const n = `${num(cs.length)} ${what}${cs.length === 1 ? "" : "s"}`
     parts.push(addr ? `${n} wait${cs.length === 1 ? "s" : ""} on cel(${addr})` : `${n} queued`)
   }
-  if (idle.length) parts.push(`${num(idle.length)} idle`)
+  const halted = rows.filter(([, i]) => stopped(i)).map(([, i]) => i)
+  if (halted.length) parts.push(`${num(halted.length)} stopped (${halted.map(short).join(", ")})`)
+  const rest = idle.filter((i) => !stopped(i))
+  if (rest.length) parts.push(`${num(rest.length)} idle`)
   return parts.length ? `${first} ${cap(parts.join("; "))}.` : first
 }
 
 // What a cel's row says under its title: the question, its agent's words, what it waits on, or how its job ended.
 const noteOf = (i: CelInfo) => {
-  if (stopped(i)) return "stopped, log is restarting it"
+  if (stopped(i)) return ["stopped", ago(i.since), i.status?.msg].filter(Boolean).join(" · ")
   const s = stateOf(i)
   if (s === "needs") return i.choices?.question ?? i.status?.msg ?? i.job?.result ?? i.job?.outcome
   if (s === "waiting") return i.job?.waitingOn ? `waiting on cel(${i.job.waitingOn})` : "queued"

@@ -1,6 +1,6 @@
 // Attachments from the composer. Images: each is shrunk to at most 2048px on its longest side and re-encoded on a canvas,
 // which drops its EXIF (a phone photo's location with it) and turns it upright, then uploaded to the server's media
-// folder (POST /api/upload, see media.mjs). Any other file goes up as it is (log reads it by path). What the browser can't decode (HEIC on a desktop browser) goes up as is,
+// folder (POST /api/upload, see media.ts). Any other file goes up as it is (log reads it by path). What the browser can't decode (HEIC on a desktop browser) goes up as is,
 // and the server converts it.
 
 const MAX_SIDE = 2048
@@ -68,7 +68,7 @@ export const displayName = (src: string) => {
 export const formatSize = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1024 **2).toFixed(n < 10 * 1024 ** 2 ? 1 : 0)} MB`
 
-// The server's cap on a file (media.mjs); an image is shrunk well below its own.
+// The server's cap on a file (media.ts); an image is shrunk well below its own.
 export const MAX_FILE = 512 * 1024 * 1024
 
 // Uploads one attachment; answers its /media URL. A file reports progress (0–1) as it goes up; it is sent as it is.

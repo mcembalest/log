@@ -9,7 +9,7 @@ import { cachedPdfTail } from "../artifacts/pdftail.ts";
 import { roots as placeRoots } from "../server/places.ts";
 
 const home = homedir();
-const ROOTS = placeRoots(home); // places.mjs: .log, Ref, Artifacts, Code
+const ROOTS = placeRoots(home); // places.ts: .log, Ref, Artifacts, Code
 let realRoots;
 const roots = async () =>
 	(realRoots ??= (await Promise.all(ROOTS.map((r) => realpath(r).catch(() => undefined)))).filter(Boolean));
@@ -160,7 +160,7 @@ const range = (header, size) => {
 // Files up to this size go out whole (and compressed); bigger ones by range, and the viewer pages through text.
 const WHOLE = 2 * 1024 * 1024;
 
-// tail: bytes served after the file's own (a PDF's page dictionaries, for the reader; see pdftail.mjs).
+// tail: bytes served after the file's own (a PDF's page dictionaries, for the reader; see pdftail.ts).
 const serve = async (req, res, send, real, st, type, cache, tail) => {
 	const headers = {
 		"content-type": type,
@@ -233,7 +233,7 @@ export async function handleFiles(req, res, url, { media, send, pageOnEmbed }) {
 		const { type, kind } = await describe(at.real, st);
 		if (url.searchParams.has("meta")) return sendJson(res, 200, { ...base, kind, type }), true;
 		// The main port: a PDF or SVG (by the type served, whatever the name) that a browser would render as a page goes
-		// to the embed origin (origin.mjs embedFile; log.mjs passes pageOnEmbed on the main port only).
+		// to the embed origin (origin.ts embedFile; log.ts passes pageOnEmbed on the main port only).
 		if (pageOnEmbed && ACTIVE_TYPES.has(type) && pageOnEmbed(req, res)) return true;
 		// The reader (?reader=1) gets a PDF's page dictionaries again at its end; a download gets the file as it is.
 		const tail = kind === "pdf" && url.searchParams.has("reader") ? await cachedPdfTail(at.real, st) : null;

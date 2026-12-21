@@ -35,7 +35,7 @@
 -- background tasks still running (bg_busy), until its verdict has stood: settle_or_hold) it waits, and runs once that
 -- cel settles: a checker set beside its builder checks finished work. Only a run there is a settle: a turn the engine
 -- didn't begin, on a cel whose verdict stood with shells open, is their news and reruns nothing.
--- The waits records say which formulas wait and on what, for the job's record (events.mjs). A shell formula whose cel runs
+-- The waits records say which formulas wait and on what, for the job's record (events.ts). A shell formula whose cel runs
 -- an agent waits for a shell (on "a shell"). A formula that depends on itself never runs: #CYCLE, shown once per
 -- change (typed at a shell, never into an agent), and in the cycles records either way.
 -- A formula for an address that doesn't exist grows the sheet: the cel one split away (drop the
@@ -51,14 +51,14 @@ io.stderr = { write = function(_, ...) print((table.concat({ ... }):gsub("\n$", 
 local ADDR = "[01]*%.[01]*"
 local path = rex.args.macros
 -- Worker cels only: Claude Code rings the terminal bell on a permission prompt and when it waits for input,
--- which Rex reports as terminal.bell: events.mjs's catch-all for blocked, when no PermissionRequest
+-- which Rex reports as terminal.bell: events.ts's catch-all for blocked, when no PermissionRequest
 -- hook said so first. The user's own terminals keep their own setting (~/.claude/settings.json is never touched).
 -- promptSuggestionEnabled false hides the grey suggested next prompt in the input box (https://code.claude.com/docs/en/settings-reference#promptsuggestionenabled); the box is
 -- read with its styles anyway (bottom()), since the user's own sessions show suggestions.
 -- The same object carries Claude Code hooks (workers/hooks.ts): each of HOOK_EVENTS
 -- appends its stdin payload plus _ts (ms) as one line to $REXCEL_HOME/hooks/<REX_BLOCK>.jsonl (REX_BLOCK: Rex's id of the
--- cel, in every cel's environment), which events.mjs reads onto the job's record and decides on (background work,
--- blocked: hooks.mjs turnOf), telling this engine of background work in its background records (bg_busy). Records: see Records, below.
+-- cel, in every cel's environment), which events.ts reads onto the job's record and decides on (background work,
+-- blocked: hooks.ts turnOf), telling this engine of background work in its background records (bg_busy). Records: see Records, below.
 -- The command is tiny and fails silent (exit 0 always, 5 s timeout, stderr dropped, nothing on stdout, which Claude Code
 -- would read); it needs only sh, mkdir and jq. A home path that isn't plain ([%w/._-]) gets no hooks rather than quoting.
 local HOOK_EVENTS = { "SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "PermissionRequest", "Notification", "SessionEnd" }
@@ -213,7 +213,7 @@ local function rename_refs(line, renames)
 end
 
 -- Rename every address in the file at once, so swaps don't chain. Written whole (a temporary file, then a rename), so
--- a reader in another process (events.mjs, rexcel) never sees it half written. source: the file's text as the caller
+-- a reader in another process (events.ts, rexcel) never sees it half written. source: the file's text as the caller
 -- read it (default: read now). Returns the text written, so relabel can take exactly that as loaded, never a re-read.
 local function rewrite(renames, source)
   local out = {}
@@ -352,13 +352,13 @@ end
 local home = path:gsub("[^/]*$", "")
 
 -- Records ------------------------------------------
--- What the engine keeps and what others tell it are log_state records in log.sqlite (state.mjs), like everything Log
+-- What the engine keeps and what others tell it are log_state records in log.sqlite (state.ts), like everything Log
 -- writes; no side files. Lua in Rex can't open sqlite, so the engine runs /usr/bin/sqlite3: one long-lived process it
 -- asks each second (never a process per tick), and a short one (rex.exec) only for rare reads and its own writes.
 --   The engine's own (OWN), kept in memory, read once at start and written whole on each change:
 --     grown (block_id -> { addr, at }), agents (undelivered), waits, cycles, gone, cwds (address -> entry), launched
 --     (block_id -> { pid, addr, job, at }: the agent the engine started in that cel; rexcel set reads it)
---   Others' it reads each second (POLLED): background and settled (events.mjs; block_id -> entry), resend (jobs.mjs).
+--   Others' it reads each second (POLLED): background and settled (events.ts; block_id -> entry), resend (jobs.ts).
 --   models (rexcel set, which writes it before the formula): read at once, once per formula (model_entry).
 --   Others' it takes (reads and deletes, at once) when it uses them: dirs (rexcel set: address -> folder) and
 --     stopped (rexcel stop: block_id -> ms).
@@ -958,11 +958,11 @@ local function shows_working(id)
 end
 
 -- Background work: whether an agent idle at its prompt still has background tasks running, so it hasn't finished (a
--- DONE:, FAILED: or VERIFIED: line printed meanwhile is interim; events.mjs). From its Claude Code hooks as events.mjs
+-- DONE:, FAILED: or VERIFIED: line printed meanwhile is interim; events.ts). From its Claude Code hooks as events.ts
 -- reads them (its "background" records: block_id -> { at = ms read, n = its last Stop's background tasks, pending = that turn's
 -- Stop not read yet }). An entry read before the cel last began working, or pending, is waited on for BG_WAIT seconds
 -- after the cel went idle, then taken as none (a missed hook never holds a cel); no entry (an old Claude Code, or its job
--- closed: events.mjs drops it): none. events.mjs rereads an open job's entry each tick, so one older than BG_TRUST (its
+-- closed: events.ts drops it): none. events.ts rereads an open job's entry each tick, so one older than BG_TRUST (its
 -- TODO_SET_MS) is a watcher that stopped: none.
 local BG_WAIT, BG_TRUST = 30, 600
 local worked, idled = {}, {} -- block_id -> when it last reported working (a message typed before that has been taken up), stopped
@@ -1322,7 +1322,7 @@ end
 local function same_dir(a, b) return a == b or realpath(a) == realpath(b) end
 
 -- cwds: address -> { formula, cwd, at (ms), want, warn } for each delivered message formula: the folder its agent
--- really ran in, which events.mjs writes into the job's record (cwd), with warn ("agent runs in X, not DIR") when that
+-- really ran in, which events.ts writes into the job's record (cwd), with warn ("agent runs in X, not DIR") when that
 -- isn't the folder --cwd gave. model: what the agent runs on (running_model); modelWant and modelWarn ("agent runs on X,
 -- not Y") when `rexcel set --model` asked for another and the formula had no /clear to restart it.
 local function record_cwd(t, cmd, fg, want, mwant)
@@ -1393,7 +1393,7 @@ local function write_tty(pid, data)
 end
 
 -- No agent took the message: stop trying (until the formula changes), say why on the cel, and report it as the
--- cel's program status (OSC 7501 error, app agent-start, msg the line), which events.mjs turns into the job's FAILED.
+-- cel's program status (OSC 7501 error, app agent-start, msg the line), which events.ts turns into the job's FAILED.
 local function give_up(t, id, fg, why)
   gave_up[t], pending[t], first[t], started[id], exiting[t] = true, nil, nil, nil, nil
   drop(t)
@@ -1429,7 +1429,7 @@ end
 -- notice printed over the box just then can fool them while the text stays in the box and the job stays queued. WATCH s after the send, if the agent hasn't worked since and its
 -- box holds the whole message, Enter once more; WATCH s after that, still so, it fails loudly: the box is cleared
 -- (Ctrl-U), stderr and the #AGENT line say "typed, not sent" with the enter why, and the job closes FAILED, which
--- events.mjs tells as blocked: typed, not sent. WATCH: Claude Code's notice and box settle
+-- events.ts tells as blocked: typed, not sent. WATCH: Claude Code's notice and box settle
 -- well inside it, and a turn shows working within a second or two of its Enter.
 local WATCH = tonumber(rex.args.watch) or 10
 local watch_gen = {} -- address -> its last delivery's number: a newer delivery, a resend or a new formula ends a watch
@@ -1580,7 +1580,7 @@ local function message(t, id, cmd)
       -- In the formula's folder when `rexcel set --cwd` gave one (the cel's shell may be anywhere), on its model.
       local cwd = want
       type_into(id, "clear; " .. (cwd and ("cd '" .. cwd:gsub("'", "'\\''") .. "' && ") or "") .. start .. " --model " .. (mwant or (function()
-        -- The contact card's Workers row (drivers.mjs) sets the default: models["default"] = { model } in the same record
+        -- The contact card's Workers row (drivers.ts) sets the default: models["default"] = { model } in the same record
         -- rexcel set writes per cel. Order: rex.args.model (explicit), the record, MODEL; unreadable or garbled -> MODEL.
         -- Inline, not a top-level local: the main chunk is at Lua's 200-local limit.
         if rex.args.model then return MODEL end
@@ -1596,7 +1596,7 @@ local function message(t, id, cmd)
 end
 
 -- A shell formula reports its own program status (Rex's OSC 7501: working, then done or error by its exit status), so
--- the job watcher (events.mjs) sees its runs as it sees an agent's. "clear" first wipes the typed line off the screen.
+-- the job watcher (events.ts) sees its runs as it sees an agent's. "clear" first wipes the typed line off the screen.
 local function reported(cmd)
   return "clear; printf '\\e]7501;state=working:app=formula\\e\\\\'; " .. cmd ..
     "; rexcel_s=$?; printf '\\e]7501;state=%s:app=formula\\e\\\\' \"$([ $rexcel_s = 0 ] && echo done || echo error)\""
@@ -1610,8 +1610,8 @@ end
 -- landed yet), or for BOOT seconds after something was typed into it that it hasn't reported working on yet.
 
 -- block_id -> { at = its "settled" record's ms, stamp }: a cel settled on a verdict that stood with background shells
--- still open (events.mjs). Not busy for them; a turn it then takes with no run begun by the engine
--- since (stamp) is that work's news, not a settle, unless events.mjs writes a newer entry (a corrected verdict).
+-- still open (events.ts). Not busy for them; a turn it then takes with no run begun by the engine
+-- since (stamp) is that work's news, not a settle, unless events.ts writes a newer entry (a corrected verdict).
 local standing = {}
 local function busy(a)
   if macros[a] and (pending[a] or sending[a]) then return true end
@@ -1665,7 +1665,7 @@ end
 
 -- A cyclic formula never runs. It is shown once per formula change: typed as an echo at a shell; never typed into an
 -- agent (its reply would settle the cel and rerun the formula, which would type it again), only written to the engine
--- log. Either way "cycles" (address -> { formula, line, at (ms) }) has it, which events.mjs makes the job's outcome.
+-- log. Either way "cycles" (address -> { formula, line, at (ms) }) has it, which events.ts makes the job's outcome.
 local function cycle(t, id)
   pending[t] = nil
   waiting(t, nil)
@@ -1681,7 +1681,7 @@ end
 
 -- A formula reading a cel that exists nowhere (closed, or split away under a name nothing has now, and no formula to grow
 -- it) has nothing to wait for: it fails at once, once per formula change, never runs, and "gone" (address ->
--- { formula, line, ref, at }) has its line, which events.mjs makes its job's FAILED result. Shown as an echo at a shell,
+-- { formula, line, ref, at }) has its line, which events.ts makes its job's FAILED result. Shown as an echo at a shell,
 -- never typed into an agent.
 local gone_shown = {} -- address -> the formula whose gone line was written
 gone = function(t, a, how, formula)
@@ -1733,7 +1733,7 @@ local function run(t)
   if on then waiting(t, on); pending[t] = true; return end
   if cmd:sub(1, 1) == ">" then waiting(t, nil); return message(t, id, cmd) end
   -- A shell formula is typed only at a shell. With an agent in front it waits for a shell (the agent exits), and
-  -- "waits" says so ("a shell"); its job never takes the agent's runs (events.mjs counts only app=formula).
+  -- "waits" says so ("a shell"); its job never takes the agent's runs (events.ts counts only app=formula).
   local p = rex.block.call(TERM, "process", { block_id = id })
   if not (p and is_shell(p.foreground)) then
     waiting(t, p and is_agent(p.foreground) and "a shell" or nil)
@@ -1839,12 +1839,12 @@ if rex.args.run then
   return
 end
 
--- resend (jobs.mjs resend; read each second): address -> { formula, job, at }: `rexcel set --replace` with the very line the cel has,
+-- resend (jobs.ts resend; read each second): address -> { formula, job, at }: `rexcel set --replace` with the very line the cel has,
 -- on a job that never started (its message typed and never sent). The macros file doesn't change,
 -- so it is run as a changed formula would be: delivered again (Ctrl-U, the text, Enter, the Enter checked, the watch).
 -- Not if the agent did work on it since the engine sent it (the record lagged): the message went, once is enough.
 -- Taken once a formula of the cel isn't being typed; an entry whose formula isn't the cel's any more is dropped, and so
--- is one for a shell formula (jobs.mjs writes none): a command is never run again by a resend.
+-- is one for a shell formula (jobs.ts writes none): a command is never run again by a resend.
 -- address -> the resend taken whose record couldn't be deleted: not taken again (typed twice) when the poll still has it.
 local undropped = {}
 local function resend_sig(e) return type(e) == "table" and (tostring(e.job) .. " " .. tostring(e.at) .. " " .. tostring(e.formula)) or "" end
@@ -1895,7 +1895,7 @@ rex.on("session_view_changed", function() soon("view", 0.3, relabel) end)
 -- unfinished work, and the stamp would end the guard that keeps the cel busy until its real settle (a reader typed to
 -- in the second between its last turn and that settle, and again at the settle). It is held; it settles once a later
 -- turn ends without background work, or, checked each second, once the background work is gone.
--- A held cel whose verdict stood (events.mjs writes a "settled" record: block_id -> { at (ms), mark, shells, job } once the
+-- A held cel whose verdict stood (events.ts writes a "settled" record: block_id -> { at (ms), mark, shells, job } once the
 -- agent sat idle on a final mark, screen unchanged, for its settleMin) settles then, background shells open or not.
 -- From then on it is standing: a turn the engine didn't begin (Claude Code's news of a shell that ended or was killed)
 -- doesn't settle it again, so its readers don't rerun; only a newer "settled" record (the news changed

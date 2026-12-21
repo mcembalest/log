@@ -1,6 +1,6 @@
 // The Scan control panel, at /scan: every switch, mode and threshold of Scan.app (the CZUR page scanner, ~/Code/scan),
-// changed live. Scan serves GET /state, POST /set, POST /action and an SSE /events on 127.0.0.1:4789; log.mjs proxies them
-// as /api/scan/* (scan.mjs), so this works from the phone too. Scan sends the whole state on every change (a key pressed
+// changed live. Scan serves GET /state, POST /set, POST /action and an SSE /events on 127.0.0.1:4789; log.ts proxies them
+// as /api/scan/* (scan.ts), so this works from the phone too. Scan sends the whole state on every change (a key pressed
 // in the app arrives here as it happens), and the page never keeps a value of its own except while a change is on the way.
 // Hand-rolled: this is a page, not a modal, because Scan opens it in its own window (⌘, in the app).
 import { useCallback, useEffect, useState } from "react"

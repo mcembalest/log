@@ -1,5 +1,5 @@
 // Keys: promise, wait and constraint keys
-// written as they happen. A compaction (compaction.mjs) keeps a verbatim tail and a fixed text, not a model's account of
+// written as they happen. A compaction (compaction.ts) keeps a verbatim tail and a fixed text, not a model's account of
 // the rest; the keys are what the thread carries across it besides its todos, standing asks and verbatim history.
 //
 // The table `keys` in log.sqlite is append-only: every version of a key is a row, a newer version under the same name

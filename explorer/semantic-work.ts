@@ -1,4 +1,4 @@
-// One thread's path through meaning, computed off the server's event loop (a worker thread of ./semantic.mjs).
+// One thread's path through meaning, computed off the server's event loop (a worker thread of ./semantic.ts).
 // Turns: what came in (the user, third-person notes) and what the thread said, in order (as ~/Workers/explorer/semantic/turns.mjs).
 // Each is embedded once by nomic-embed-text v1.5 on the local llama-server (local, free) and kept in
 // $LOG_HOME/semantic.sqlite, a cache that can be rebuilt. Then, in the thread's top 6 principal directions (where tests

@@ -3,7 +3,7 @@ import { handleFiles } from "../ref/files.ts";
 import { embedPort, embedServe } from "./origin.ts";
 import { body, json, send } from "./http.ts";
 
-// The embed origin (origin.mjs): GET/HEAD of /api/artifacts/embed, /api/artifacts/<id>/frame and active /media files,
+// The embed origin (origin.ts): GET/HEAD of /api/artifacts/embed, /api/artifacts/<id>/frame and active /media files,
 // with the sandbox CSP as a header. Bound like the main port. Taken or failing, log goes on without it (embeds then
 // fail to load; nothing falls back to the main port).
 export const startEmbed = ({ media, artifacts }) => {

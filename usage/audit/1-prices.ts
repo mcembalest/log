@@ -13,7 +13,7 @@ const table = JSON.parse(readFileSync(`${piDir}dist/providers/data/anthropic.jso
 const all = assistants();
 const quotaModels = [...new Set(all.filter(isQuota).map((r) => r.model))];
 // Neon on a paid key (responseModel ...@key) is priced at Gemini's published rates, not pi-ai's Anthropic table: checked
-// below against agy.mjs NEON_KEY_PRICES.
+// below against agy.ts NEON_KEY_PRICES.
 const used = [...new Set(all.filter((r) => !isQuota(r) && r.model !== "gemini-4-neon").map((r) => r.model))];
 const keyCalls = all.filter((r) => r.model === "gemini-4-neon" && !isQuota(r)).length;
 // A quota model's responseModel carries an effort suffix (gemini-4-neon-<effort>): not a fallback.
@@ -50,14 +50,14 @@ const writes = rows.reduce((n, r) => n + (r.u.cacheWrite ?? 0), 0);
 const w1h = rows.reduce((n, r) => n + Math.min(r.u.cacheWrite1h ?? 0, r.u.cacheWrite ?? 0), 0);
 const noField = rows.filter((r) => (r.u.cacheWrite ?? 0) > 0 && r.u.cacheWrite1h === undefined).length;
 console.log(`cache writes in entries: ${writes} tokens, of which the API reported ${w1h} as 1h (${writes ? ((100 * w1h) / writes).toFixed(1) : "0.0"}%); calls with writes but no cacheWrite1h field: ${noField}`);
-// Neon "pro" is quota ($0); "key" (@key) is $3 / $15 / $0.15 per MTok, in agy.mjs and PUBLISHED alike.
+// Neon "pro" is quota ($0); "key" (@key) is $3 / $15 / $0.15 per MTok, in agy.ts and PUBLISHED alike.
 const neon = PUBLISHED["gemini-4-neon"];
 const neonSame = neon.input === NEON_KEY_PRICES.input && neon.output === NEON_KEY_PRICES.output && neon.read === NEON_KEY_PRICES.cacheRead && neon.write5m === NEON_KEY_PRICES.cacheWrite && neon.write1h === NEON_KEY_PRICES.cacheWrite;
 console.log(`gemini-4-neon: pro = quota ($0); key = ${neon.input} / ${neon.output} / ${neon.read} (${keyCalls} paid-key calls in entries); agy.mjs ${neonSame ? "matches" : "DIFFERS from"} published`);
 if (!neonSame) bad++;
 verdict("prices", bad === 0, `${used.length} models, ${bad} differ from ${PRICING_URL}`);
 
-// Claude Code's own table (claudecode.mjs PRICES, LONG_PRICES) against PUBLISHED, for every model in Claude Code's calls
+// Claude Code's own table (claudecode.ts PRICES, LONG_PRICES) against PUBLISHED, for every model in Claude Code's calls
 // still on disk. A model with no row there, or a row that differs, fails.
 const cc = [...new Set(claudeCodeCalls().map((c) => c.model))].sort();
 const row = (p) => [p.input, p.write5m, p.write1h, p.read, p.output];

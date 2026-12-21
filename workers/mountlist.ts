@@ -55,7 +55,7 @@ export const entries = (kind, ctx = {}) => {
 	if (!/^[0-9A-Za-z][0-9A-Za-z.+_-]*$/.test(id)) return [];
 	const own = join(lh, "contained", id);
 	const out = [e(join(own, "scratch"), true, "its /scratch"), e(join(own, "brief"), false, "its brief copy")];
-	// A night routine job's folder (night.mjs fillNight), read-only at /vetdb: <log home>/vetdb/
+	// A night routine job's folder (night.ts fillNight), read-only at /vetdb: <log home>/vetdb/
 	// <night>/<its name>, made and filled by the Mac before the set. No container writes vetdb or any parent of it.
 	const v = vetdbOf(j, lh);
 	if (v) out.push(e(v, false, "its night folder (/vetdb)"));
@@ -82,7 +82,7 @@ export const entries = (kind, ctx = {}) => {
 	return out;
 };
 
-// A job's night folder (night.mjs), or undefined: its record's brief is <…>/vetdb/<YYYY-MM-DD>/<name>/brief.md (rexcel set
+// A job's night folder (night.ts), or undefined: its record's brief is <…>/vetdb/<YYYY-MM-DD>/<name>/brief.md (rexcel set
 // --task, as the night routine sets it), <name> is the record's own name, and the record has no
 // origin (an old record set from log's former contained shell has one). The folder is <log home>/vetdb/<night>/<name>:
 // one per job, never the night's or vetdb itself.
@@ -111,10 +111,10 @@ export const check = (kind, ctx, mounts) => {
 	return bad;
 };
 
-// CLI: node mountlist.mjs check KIND [--job JOB.json] [--home LOGHOME] MODE SRC [MODE SRC]...
+// CLI: bun mountlist.ts check KIND [--job JOB.json] [--home LOGHOME] MODE SRC [MODE SRC]...
 //   exit 0 when every source passes, else 1 naming each refusal. Run just before `container run` / `container build`.
-//   node mountlist.mjs list KIND [--job JOB.json] [--home LOGHOME]   the entries, "rw|ro<TAB>PATH<TAB>REAL"
-//   node mountlist.mjs node-modules   the fixed source of a worktree job's node_modules mount (~/Code/log/node_modules)
+//   bun mountlist.ts list KIND [--job JOB.json] [--home LOGHOME]   the entries, "rw|ro<TAB>PATH<TAB>REAL"
+//   bun mountlist.ts node-modules   the fixed source of a worktree job's node_modules mount (~/Code/log/node_modules)
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
 	const [cmd, kind, ...rest] = process.argv.slice(2);
 	const ctx = {};
@@ -142,7 +142,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
 		process.exit(0);
 	}
 	if (cmd !== "check" || !kind || pairs.length % 2) {
-		console.error("usage: node mountlist.mjs check KIND [--job JOB.json] [--home LOGHOME] MODE SRC [MODE SRC]... | list KIND [...]");
+		console.error("usage: bun mountlist.ts check KIND [--job JOB.json] [--home LOGHOME] MODE SRC [MODE SRC]... | list KIND [...]");
 		process.exit(2);
 	}
 	const mounts = [];

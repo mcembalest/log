@@ -21,11 +21,11 @@
 #     worktree, its .git file or the record; a worktree that already has a node_modules (file, folder or symlink) is
 #     refused. A data-repo job doesn't get it;
 #   a scratch folder, /scratch (<home>/contained/<id>/scratch, removed by rexcel tidy once the job closed);
-#   a night routine job's folder, read-only at /vetdb (<home>/vetdb/<night>/<name>; night.mjs, below).
+#   a night routine job's folder, read-only at /vetdb (<home>/vetdb/<night>/<name>; night.ts, below).
 # A data-repo job (its record has data, its --cwd in ~/Artifacts) has no worktree and no git
 # dir: instead of those two, the data repo's root, whole, read-write, with its .git covered by an empty folder read-only
-# (jobs.mjs dataMounts, as the Mac's threads have it); its --cwd is only its working folder. The rest as
-# below. The Mac commits what it changed under its --cwd when it ends (jobs.mjs landData).
+# (jobs.ts dataMounts, as the Mac's threads have it); its --cwd is only its working folder. The rest as
+# below. The Mac commits what it changed under its --cwd when it ends (jobs.ts landData).
 # Every mount source is in the fixed list (workers/mountlist.ts), checked by realpath just before
 # `container run`, and no folder on any source's way is one a container writes (the mount lint, workers/mountlint-check.ts), so none
 # can be swapped for a symlink between the check and the run.
@@ -48,7 +48,7 @@ H=$(cd "$(dirname "$job")/.." && pwd -P) # the home whose jobs/ holds the record
 shift
 # The one --settings object (as engine.lua AGENT's) also carries Claude Code hooks (
 # workers/hooks.ts): each event appends its stdin payload plus _ts (ms) as one line to /scratch/hook-events.jsonl
-# (<home>/contained/<id>/scratch on the Mac), which events.mjs reads onto the job's record and decides on. Tiny and
+# (<home>/contained/<id>/scratch on the Mac), which events.ts reads onto the job's record and decides on. Tiny and
 # silent: exit 0 always, 5 s timeout, stderr dropped, nothing on stdout; jq is in the image. Built with jq here; without it, no hooks.
 hookcmd='jq -c "._ts=(now*1000|floor)" >> /scratch/hook-events.jsonl 2>/dev/null; exit 0'
 settings=$(jq -cn --arg c "$hookcmd" '{preferredNotifChannel: "terminal_bell", promptSuggestionEnabled: false,
@@ -65,7 +65,7 @@ allow="api.anthropic.com $(jq -r '.contained.allow // [] | join(" ")' "$job")"
 NODE=${NODE:-$(command -v node || echo "$HOME/.local/share/pi-node/current/bin/node")}
 name=$(jq -r '.contained.name // empty' "$job"); [ -n "$name" ] || name=log-$(tr -cs 'a-zA-Z0-9\n' - <<< "$id" | sed 's/-*$//')
 if [ -n "$data" ]; then
-  # A data-repo job: no worktree and no git dir. jobs.mjs
+  # A data-repo job (: its --cwd in ~/Artifacts): no worktree and no git dir. jobs.ts
   # data-mounts names the mounts: the repo's root read-write, whole, and its .git covered by this
   # job's empty folder read-only. No subfolder is ever a mount source (its parent would be the log shell's to swap);
   # the --cwd is only -w. The mount decides what it writes, as for the log shell.
@@ -100,7 +100,7 @@ cd "$wt" || exit 1
 m=(-v "$wt:$wt" -v "$gd:$gd")
 chk=(rw "$wt" rw "$gd")
 # log's node_modules, so a job's units and checkers resolve log's dependencies with no network and
-# no prompt: the fixed source ~/Code/log/node_modules (mountlist.mjs; no container writes any of its parents), read-only
+# no prompt: the fixed source ~/Code/log/node_modules (mountlist.ts; no container writes any of its parents), read-only
 # at the worktree's node_modules path. Not the repo's .git's neighbour (the worktree's .git file is the container's to
 # write) and not through a symlink the worktree holds. Checked in the list below with the rest; the worktree's own
 # node_modules is checked just before the run.
@@ -137,10 +137,10 @@ for p in "${chk[@]}" "$H/contained/$id/brief"; do
 done
 m+=(-v "$proj:$proj" -v "$H/contained/$id/scratch:/scratch")
 chk+=(rw "$proj" rw "$H/contained/$id/scratch")
-# The brief: copied by jobs.mjs brief-copy (a regular file only, never through a symlink: the log shell writes
+# The brief: copied by jobs.ts brief-copy (a regular file only, never through a symlink: the log shell writes
 # ~/Workers/briefs), into a folder mounted read-only at the brief's own folder. One from ~/Workers/briefs
 # is in the worktree too (briefs/X, committed by rexcel set), so a brief that can't be copied is said, not fatal.
-# A night routine job (night.mjs): its brief is <home>/vetdb/<night>/<its name>/brief.md, in a
+# A night routine job (night.ts): its brief is <home>/vetdb/<night>/<its name>/brief.md, in a
 # folder the Mac made and filled before the set (the brief with its digest, a copy of UI.md, the database copy), under
 # <home>/vetdb, which no container writes. That one folder, read-only, at /vetdb and at its own path (where the
 # formula's note names the brief); never the night's or vetdb. Not one log's shell set (the record's origin), and the

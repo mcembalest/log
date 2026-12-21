@@ -1,4 +1,4 @@
-import { defineExtension, wrapSection, wrapTool } from "@earendil-works/pi-durable";
+import { defineExtension, wrapTool } from "@earendil-works/pi-durable";
 
 // Code mode: the model may write one JavaScript script that calls these same tools (await tools.bash({ command }), ...)
 // in a QuickJS sandbox, so a fan-out over many cels or files returns a few lines instead of every output. Scripts
@@ -8,23 +8,22 @@ import { defineExtension, wrapSection, wrapTool } from "@earendil-works/pi-durab
 // to the script, or the model, as interrupted. todo is replay-safe already.
 export const replaySafe = defineExtension({ name: "replay", wraps: ["read", "write"].map((name) => wrapTool({ name }, (tool) => ({ ...tool, replay: "safe" }))) });
 
-// The codemode section lists full declarations only within a small budget (the cheapest tools: read, write, bash, edit),
-// then every other callable tool by name; scripts get any declaration with describeTool() (the
-// default 3k budget would repeat declarations the model already has as tools).
-export const CODEMODE_BUDGET = 700;
-
-export const codemodeNames = defineExtension({
-	name: "codemode-names",
+// A thread's bash stops at BASH_CAP_S whatever timeout it asks for: the user's message waits behind a running tool
+// And an unbounded grep held main for 2.4 h. Longer work goes to a job or the background.
+export const BASH_CAP_S = 300;
+export const bashCap = defineExtension({
+	name: "bash-cap",
 	wraps: [
-		wrapSection("codemode", (s) => ({
-			...s,
-			render: async (input, context) => {
-				const text = await s.render(input, context);
-				if (text === undefined) return text;
-				const rest = input.agent.callable
-					.filter((t) => !t.name.startsWith("pi.codemode.") && t.deferred !== true && !text.includes(`### \`${t.name}\``))
-					.map((t) => t.name);
-				return rest.length ? `${text}\n\nAlso callable, declarations not listed (get one with \`await describeTool(name)\`): ${rest.join(", ")}.` : text;
+		wrapTool({ name: "bash" }, (tool) => ({
+			...tool,
+			execute: async (args, api, context) => {
+				const timeout = Math.min(args.timeout ?? BASH_CAP_S, BASH_CAP_S);
+				try {
+					return await tool.execute({ ...args, timeout }, api, context);
+				} catch (e) {
+					if (!/timed out/.test(String(e?.message))) throw e;
+					throw new Error(`${e.message}. A thread's bash stops at ${BASH_CAP_S} s so the user's messages aren't held behind it: run longer work as a job (rexcel set) or in the background (nohup … &, then check).`);
+				}
 			},
 		})),
 	],

@@ -1,6 +1,6 @@
 // log's telemetry: pi's own spans and metrics (pi-durable phases, pi-ai model calls, harness tool spans), stored by chord's
 // SQLite recorder in $REXCEL_HOME/telemetry.sqlite. Attributes are IDs and numbers only, never prompt or answer text.
-// What a span means depends on the harness that made it, asked through the seam (harness.mjs: capabilitiesOf, billingOf).
+// What a span means depends on the harness that made it, asked through the seam (harness.ts: capabilitiesOf, billingOf).
 // - traceFor(entryIds, at): the trace of one answer, as bars for the view's timeline (GET /api/trace).
 // - rollup(now): cost, cache hit rate and time to first chunk, today / 7 / 30 days, per model, and per day.
 import { DatabaseSync } from "node:sqlite";
@@ -15,7 +15,7 @@ export const RETENTION_MS = 90 * DAY;
 const DIRECT = Object.freeze({ id: "pi-ai", loop: "pi-durable", ownsSession: false, caching: "explicit", measuresModelCalls: true, nativeTools: false });
 const METERED = Object.freeze({ kind: "metered" });
 
-// opts: { capabilitiesOf(providerId), billingOf({ provider, model, cost }), logDbPath } (harness.mjs's registry, and
+// opts: { capabilitiesOf(providerId), billingOf({ provider, model, cost }), logDbPath } (harness.ts's registry, and
 // log.sqlite for traces recorded before harness tool spans existed).
 export const openTelemetry = async (path, { capabilitiesOf, billingOf, logDbPath } = {}) => {
 	const db = await openNodeSqliteDatabase(path);

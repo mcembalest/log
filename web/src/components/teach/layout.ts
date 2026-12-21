@@ -1,10 +1,10 @@
 // Lays out How Log works' pictures with ELK (elkjs, the layered algorithm, orthogonal routes) and writes ./layout.json,
 // which ./Diagram.tsx draws. Nothing in a picture is placed by hand: the graphs (./graphs.ts) are names, flows and
 // partitions (the user first), and ELK computes every box, bend and label position. ELK is deterministic (a fixed seed), so
-// the same graphs give the same file, and check.mjs fails when layout.json is stale.
+// the same graphs give the same file, and check.ts fails when layout.json is stale.
 //
 //   node web/src/components/teach/layout.ts          rewrite layout.json
-//   import { layoutAll } from "./layout.ts"          the layouts, for check.mjs
+//   import { layoutAll } from "./layout.ts"          the layouts, for check.ts
 //
 // Run at build time, not in the browser: elkjs is 1.6 MB, and the pictures don't change between builds.
 import { readFileSync, writeFileSync } from "node:fs"
@@ -192,7 +192,7 @@ function flatten(g, out) {
 }
 
 
-// What a picture must never do, checked on ELK's output (check.mjs 8 fails on any; layout.mjs prints them):
+// What a picture must never do, checked on ELK's output (check.ts 8 fails on any; layout.ts prints them):
 // - crosses: a line (and so the dot that rides it) through a label's text or through a name it doesn't join;
 // - crossing: two lines crossing;
 // - bends: a line with more than 2 bends; straight: a line on the main path (straight) with any bend;

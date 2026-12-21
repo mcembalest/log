@@ -7,7 +7,7 @@
 //
 // Storage: one file per job, $REXCEL_HOME/jobs/<id>.json. Chosen over one jobs.jsonl because a record is updated
 // several times while its job runs (start, each turn, the checker's verdict, the token join minutes later) by two
-// writers (`rexcel set` creates it queued, events.mjs fills it in): a file per job is replaced atomically (write, then
+// writers (`rexcel set` creates it queued, events.ts fills it in): a file per job is replaced atomically (write, then
 // rename) without rewriting or locking the others, and `ls -t jobs | head` or `cat jobs/<id>.json` is all log needs.
 // id: <set time, local, YYYYMMDD-HHMMSS>-<address>, e.g. 20300102-140500-1.0 (an address alone repeats; with the second
 // it was set it doesn't, and it sorts by time).
@@ -323,7 +323,7 @@ export const openStore = (home) => {
 		} catch {}
 		return job;
 	};
-	// Open: not closed yet (events.mjs closes a job once, with closed: <time> and closedBy: <why>).
+	// Open: not closed yet (events.ts closes a job once, with closed: <time> and closedBy: <why>).
 	return { dir, read, all, write, open: () => all().filter((j) => !j.closed) };
 };
 
@@ -406,7 +406,7 @@ export const todoRefusal = (j) => `refused: todo ${j.todo} already has job ${j.i
 // `rexcel stop ADDR` interrupts the cel (Escape to its agent, Ctrl-C to its shell) and closes its open record
 // "stopped": its last run ends there, and an event says who stopped it and when. The formula stays, so the formula
 // bar still says why the cel exists; a closed record isn't working, so a later `rexcel set` needs no --replace.
-// rexcel closes the record before it sends the keys, so the watcher (events.mjs) finds no open job when the cel goes
+// rexcel closes the record before it sends the keys, so the watcher (events.ts) finds no open job when the cel goes
 // idle, and neither ends a run of its own nor tells log "stopped" without saying who.
 export const stopJob = (job, at, by = "rexcel stop") => {
 	const partly = partlyRun(job);
@@ -428,7 +428,7 @@ export const stopJob = (job, at, by = "rexcel stop") => {
 // (git status there, then). Wording only: nothing reruns. undefined for a job that never started, or whose work ended
 // on its own mark (a checker's last verdict, say) before it closed.
 // A job's worktree is the container's to write (its .git file included): git never runs there, nor with it as a work
-// tree; worktreeDirty (safegit.mjs) hashes its files in Node against its branch's tip, read in a clean repo
+// tree; worktreeDirty (safegit.ts) hashes its files in Node against its branch's tip, read in a clean repo
 // Any other folder a container writes (sealed) gets no git status either.
 export const uncommitted = (cwd, job) => {
 	if (!cwd) return "its folder unknown";
@@ -475,7 +475,7 @@ export const failStreak = (jobs, key, now = Date.now(), windowHours = 24) => {
 
 // ---- Tokens and cost from Claude Code's sessions ----
 
-// The table, the session reader and the file walk are claudecode.mjs, shared with the Usage modal's Claude Code series.
+// The table, the session reader and the file walk are claudecode.ts, shared with the Usage modal's Claude Code series.
 // The engine's "waits" records (engine.lua waiting; log_state in log.sqlite): address -> { formula, on, since }.
 export const readWaits = (home) => {
 	try {

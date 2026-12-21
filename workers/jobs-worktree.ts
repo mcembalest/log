@@ -1,4 +1,4 @@
-// Worktrees (rexcel set --worktree, rexcel land), Claude Code's trust of them, and data-repo jobs (see the head of jobs-store.mjs).
+// Worktrees (rexcel set --worktree, rexcel land), Claude Code's trust of them, and data-repo jobs (see the head of jobs-store.ts).
 import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -388,7 +388,7 @@ export const landJob = (store, job, at = Date.now()) => {
 	delete r.del;
 	store.write(rec);
 	// Landed, the rest of its residue goes (its scratch, container, browsers), once it is closed (a
-	// job that lands itself before its DONE: at that close, by events.mjs).
+	// job that lands itself before its DONE: at that close, by events.ts).
 	if (r.ok && rec.closed) cleanupJob(store, rec, { at });
 	return r;
 };
@@ -398,11 +398,11 @@ export const landJob = (store, job, at = Date.now()) => {
 // its .git covered by an empty folder (dataMounts; no subfolder is a mount source, the --cwd is only
 // the working folder); it writes the files in place, so the mount decides. At set
 // time the Mac hashes every file under the --cwd (safegit treeHashes) into <home>/data-jobs/<id>.json, a Mac-only file
-// (no container mounts it rw; the log shell sees ~/.log read-only). When the job ends DONE (events.mjs, after its
+// (no container mounts it rw; the log shell sees ~/.log read-only). When the job ends DONE (events.ts, after its
 // container went) or by `rexcel land JOB`, landData hashes again and commits what changed under its --cwd, one commit
 // with Job: and Todo: trailers, through stagedGit (dataCommit). `rexcel revert JOB` (revertData) writes the commit's
 // old bytes back from inside the job's own container, then commits that. While a data-repo job is open, or done and
-// not yet committed, artifacts.mjs leaves the versions of files under its --cwd to that commit (heldDataDirs), so a
+// not yet committed, artifacts.ts leaves the versions of files under its --cwd to that commit (heldDataDirs), so a
 // job's edits are one commit, revertable as one; each write is still a new artifact version (the watcher).
 export const dataJobFile = (home, id) => join(home, "data-jobs", `${id}.json`);
 const folderIds = (root, rel) => {
@@ -452,7 +452,7 @@ export const makeDataJob = (job, { home = logHome() } = {}) => {
 	writeFileSync(base, JSON.stringify({ id: job.id, repo: d.root, rel: d.rel, at: Date.now(), files: Object.fromEntries(h.files) }), { flag: "wx", mode: 0o600 });
 	return { data: { repo: d.root, rel: d.rel, cwd: d.cwd, ids: d.ids, base, files: h.files.size } };
 };
-// What workers/contained mounts for a data-repo job (jobs.mjs data-mounts): { mounts: [[mode, source, target]] } or
+// What workers/contained mounts for a data-repo job (jobs.ts data-mounts): { mounts: [[mode, source, target]] } or
 // { why }. The data repo's root, whole, read-write (as the Mac's threads have it), and its .git covered by
 // the job's empty folder (<log home>/contained/<id>/empty) read-only. Never a subfolder: a subfolder's parent is the threads'
 // to write, so it could be swapped for a symlink after any check and before the run. The --cwd is only the container's working folder. workers/contained checks every source against
@@ -470,14 +470,14 @@ export const dataMounts = (job, home = homedir(), lh = logHome()) => {
 	if (git) out.push(["ro", join(lh, "contained", job.id, "empty"), join(d.repo, ".git")]);
 	return { mounts: out };
 };
-// The --cwd folders artifacts.mjs leaves to a data-repo job's own commit: open, or ended DONE and not yet committed, or
+// The --cwd folders artifacts.ts leaves to a data-repo job's own commit: open, or ended DONE and not yet committed, or
 // being reverted.
 export const heldDataDirs = (home = logHome(), store = openStore(home)) =>
 	store
 		.all()
 		.filter((j) => j.data?.cwd && (j.data.reverting || (!j.landed && (!j.closed || OK.has(j.outcome)))))
 		.map((j) => j.data.cwd);
-// A lock per job (mkdir), stale after 10 min: the close's land and a `rexcel land` never both commit (jobs-shared.mjs
+// A lock per job (mkdir), stale after 10 min: the close's land and a `rexcel land` never both commit (jobs-shared.ts
 // acquireDirLock: a lock let go between a waiter's mkdir and stat is tried again, never removed; a stale one is broken
 // by one rename; its holder removes only its own).
 const withDataLock = (home, id, fn) => {

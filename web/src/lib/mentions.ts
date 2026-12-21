@@ -1,4 +1,4 @@
-// Which threads mention a file (GET /api/mentions, mentions.mjs), cached a minute per path.
+// Which threads mention a file (GET /api/mentions, mentions.ts), cached a minute per path.
 export type Mention = { thread: number; title: string; count: number; lastId: number }
 const got = new Map<string, Promise<Mention[]>>()
 export const mentionsOf = (path: string): Promise<Mention[]> => {

@@ -1,4 +1,4 @@
-// A job's tokens and cost, and its result, from the Claude Code session it ran in (see the head of jobs-store.mjs).
+// A job's tokens and cost, and its result, from the Claude Code session it ran in (see the head of jobs-store.ts).
 import { readFileSync } from "node:fs";
 import { price, readSession, sessionsSince } from "../usage/claudecode.ts";
 import { homedir } from "node:os";
@@ -83,7 +83,7 @@ export const modelShown = (j) => (j.model ? (j.modelWanted && j.modelWanted !== 
 
 // ---- A job's result from its Claude Code transcript ----
 // Claude Code's last redraw can break (a frozen spinner, the final message never drawn, its DONE:
-// line wrapped or missing), so the screen can lose a result its transcript has. events.mjs reads an agent job's result
+// line wrapped or missing), so the screen can lose a result its transcript has. events.ts reads an agent job's result
 // here first and falls back to the screen only when this finds no transcript.
 //
 // The session is the one whose transcript holds the cel's block id (REX_BLOCK, from Rex's SessionStart hook) and, among
@@ -218,4 +218,4 @@ export const transcriptResult = (job, { root = join(homedir(), ".claude", "proje
 
 // ---- What a list shows ----
 // engine.lua's "waits" records (log_state; address -> { formula, on, since }) is the truth about waiting; a record's
-// outcome follows it within a couple of seconds (events.mjs), or not at all for a record events.mjs never matched.
+// outcome follows it within a couple of seconds (events.ts), or not at all for a record events.ts never matched.

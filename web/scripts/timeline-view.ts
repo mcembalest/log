@@ -3,7 +3,7 @@
 // two rows) are built with share/build.ts against a stub server and served locally. The viewer (when a vite dev server is
 // given, e.g. http://localhost:5199 proxying a live log): the test artifact (LOG_TEST_ARTIFACT) is opened with its History table wrapped in
 // <div class="timeline"> on the way in (the artifact itself is not changed). Shots go to ~/Workers/shots/timeline-what/.
-// Usage: node scripts/timeline-view.mjs [viewer url]
+// Usage: bun scripts/timeline-view.ts [viewer url]
 import { execFile, spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs"
 import { createServer } from "node:http"

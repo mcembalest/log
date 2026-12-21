@@ -179,7 +179,7 @@ export const PARTS: Part[] = [
     id: "log/backup",
     name: "backups",
     sub: "daily: local, and restic on R2",
-    lines: ["Each day a snapshot of log.sqlite (memory included) and bundles of the code go to backups/, then restic sends those, ~/Artifacts, ~/Ref and media/ to R2, encrypted.", "restic keeps 14 days, 8 weeks and 12 months."],
+    lines: ["Each day a snapshot of log.sqlite (memory included) and code bundles go to backups/ (newest 3 stay); restic then sends ~/Artifacts, ~/Ref, media/, the bundles and a slim database copy to R2, encrypted.", "The slim copy keeps the thread history, not tool results, system prompts or runtime tables; the full database stays local. restic keeps 14 days, 8 weeks and 12 months."],
     links: [
       { file: "server/backup.ts", sym: "backup", does: "the daily backup" },
       { file: "server/backup.ts", sym: "BACKUP_DIR", does: "where the local dailies go" },
@@ -414,7 +414,7 @@ export const PARTS: Part[] = [
     sub: "what rides along with the user's message",
     lines: [
       "With each message of the user's, the unpinned topic paragraphs and past messages of their nearest in meaning ride along, each with its source.",
-      "Local embeddings, about 35 ms, free; in the message, not the prompt, so the cache holds. On in every thread.",
+      "Local embeddings, about 65 ms, free; in the message, not the prompt, so the cache holds. On in every thread.",
     ],
     links: [
       { file: "memory/recall.ts", sym: "openRecall", does: "the index and the search" },
@@ -426,14 +426,14 @@ export const PARTS: Part[] = [
     id: "memory/table",
     name: "memory",
     sub: "a table in log.sqlite",
-    lines: ["One topic per fact area, grouped by the first part of its path; every version is a row, each citing the entries it rests on.", "The old git history came in version for version; most of it is still uncited, and gets cited as it is touched."],
+    lines: ["One topic per fact area, grouped by the first part of its path; every version is a row, each citing the entries it rests on.", "The old git history came in version for version; all but 3 of the 22 topics now cite the user's entries, the rest as they are touched."],
     links: [{ file: "memory/memtable.ts", sym: "writeTopic", does: "every write is a new row" }, { file: "scripts/memory-rows-check.ts", does: "the import's proof" }, { part: "log/files" }],
   },
   {
     id: "memory/pinned",
     name: "pins",
     sub: "which topics are always in mind",
-    lines: ["Rows of the pins table in log.sqlite; today only core is pinned, about 455 tokens, every line quoting the user with its entry id, in every prompt."],
+    lines: ["Rows of the pins table in log.sqlite; today only core is pinned, about 480 tokens, every line quoting the user with its entry id, in every prompt."],
     links: [
       { file: "memory/pins.ts", sym: "pinPaths", does: "the pinned paths, in order" },
       { file: "memory/memory.ts", sym: "PIN_CAP", does: "the budget" },
@@ -531,7 +531,7 @@ export const PARTS: Part[] = [
     id: "todos/threads",
     name: "its writers",
     sub: "each owner writes its own",
-    lines: ["The main chat and the Todos thread write the user's one list, and every owner thread edits its own items there.", "The Todos thread is no middleman: it answers for main's todos and the list's hygiene. A question waiting on the user goes on a todo as a gate, never only as a card in a chat."],
+    lines: ["Every owner thread, the main chat among them, adds and closes its own items on the user's one list.", "The Todos thread is no middleman: it answers for main's todos and the list's hygiene. A question waiting on the user goes on a todo as a gate, never only as a card in a chat."],
     links: [{ file: "todos/todos.ts", sym: "sharedList", does: "the shared list" }, { file: "todos/owners.ts", sym: "ownersKeepTodos", does: "owners edit their own" }, { file: "todos/todos.ts", sym: "staleIds", does: "the refusal" }],
   },
   {
@@ -583,8 +583,8 @@ export const PARTS: Part[] = [
     id: "todos/commits",
     name: "commits",
     sub: "in any repo",
-    lines: ["Every repo under ~/Code is searched for Todo: trailers; a commit may name several todos."],
-    links: [{ file: "todos/todos.ts", sym: "declared", does: "the search" }],
+    lines: ["A thread or a worker ends each commit for a todo with a Todo: trailer; every repo under ~/Code is searched for them, and a commit may name several todos."],
+    links: [{ file: "todos/todos.ts", sym: "declared", does: "the search" }, { part: "todos/workers" }],
   },
   {
     id: "todos/jobs",
@@ -680,7 +680,7 @@ export const PARTS: Part[] = [
   {
     id: "artifacts/tell",
     name: "tell · flag",
-    lines: ["artifact tell mails a third-person message to any thread (read at its next wake, or at once with now); artifact flag climbs one room at a time to the main chat, where it becomes a gated todo; a flag plainly the user's call (a package, spending, a deletion, anything public) goes straight there. Design and UX aren't flagged: they ship revertible.", "A flag naming a todo goes straight to its owner."],
+    lines: ["artifact tell mails a third-person message to any thread, read at its next wake or at once with now; a box of only fyi letters waits 24 h, else 6 h.", "artifact flag climbs one room at a time to the main chat as a gated todo; the user's calls (a package, spending, a deletion, anything public) go straight there; one naming a todo, to its owner."],
     links: [{ part: "artifacts/others" }, 
       { file: "artifacts/docs.ts", sym: "thirdInput", does: "a third-person message" },
       { file: "artifacts/rooms.ts", sym: "flagUp", does: "a flag, up one room" },
@@ -781,14 +781,14 @@ export const PARTS: Part[] = [
     id: "workers/thread",
     name: "the Workers thread",
     sub: "tidies the sheet",
-    lines: ["Gets every job note and closes the cels whose work is reported. Since the user's 11-30 call, each thread sets, follows and lands its own jobs and restarts what it changed."],
+    lines: ["Hears notes of jobs no other thread set (main's, the night's) and closes reported cels. Since the user's 11-30 call, each thread sets, follows and lands its own jobs and restarts what it changed."],
     links: [{ file: "harness/prompt.ts", sym: "WORKERS_ROLE", does: "its role" }, { part: "workers/land" }],
   },
   {
     id: "workers/agent",
     name: "an agent",
-    sub: "works a brief, contained by default",
-    lines: ["By default Claude Code works the brief in an Apple container that sees only its own worktree of the repo, the brief and a scratch folder; its network reaches only the model API.", "--uncontained runs it on the Mac, for jobs that need it."],
+    sub: "works its formula, contained by default",
+    lines: ["By default Claude Code works the ask in an Apple container that sees only its worktree, a named brief and a scratch folder; its network reaches only the model API.", "--uncontained runs it on the Mac, for jobs that need it."],
     links: [{ file: "rexcel", sym: "set_", does: "rexcel set: contained by default" }, { file: "workers/container/README.md", does: "the container" }, { part: "workers/checker" }],
   },
   {
@@ -808,7 +808,7 @@ export const PARTS: Part[] = [
   {
     id: "workers/asker",
     name: "a thread",
-    sub: "the one that owns the todo",
+    sub: "the one that set the job",
     lines: ["The thread holding the context does its own work, and sets a job only for long or parallel work. It follows the job's note and lands it; the report reaches the user through it."],
     links: [{ part: "workers/notes" }, { part: "workers/max" }, { part: "log/bus" }],
   },
@@ -823,7 +823,7 @@ export const PARTS: Part[] = [
     id: "workers/notes",
     name: "job notes",
     sub: "reports and decisions only",
-    lines: ["A report (DONE, FAILED, VERIFIED) or a decision (blocked, stopped, lease expired, #ERR) goes to the Workers thread as one note, and to the thread that set the job."],
+    lines: ["A report (DONE, FAILED, VERIFIED) or a decision (blocked, stopped, lease expired, #ERR) goes as one note to the thread that set the job, else to the Workers thread."],
     links: [{ file: "log.ts", sym: "deliver", does: "where a note goes" }, { part: "workers/thread" }, { part: "log/bus" }],
   },
   {
@@ -849,7 +849,7 @@ export const PARTS: Part[] = [
     id: "workers/branch",
     name: "job/<id>",
     sub: "its branch, in a worktree",
-    lines: ["A job works on its own branch in a worktree of its repo, its brief committed there; each commit ends with Job: and Todo: trailers."],
+    lines: ["A job works on its own branch in a worktree of its repo, a named brief committed there; each commit ends with Job: and Todo: trailers."],
     links: [{ file: "rexcel", sym: "set_", does: "the worktree and branch" }, { part: "workers/land" }],
   },
   {
@@ -942,7 +942,7 @@ export const PARTS: Part[] = [
     name: "use",
     sub: "log_state: what he opens, taps",
     lines: ["The evidence for cutting: a view or control nobody opens is a candidate to remove."],
-    links: [{ file: "web/src/lib/use.ts", does: "what the app sends" }, { file: "usage/use-api.ts", sym: "handleUse", does: "where it is kept" }],
+    links: [{ part: "usage/use" }, { file: "web/src/lib/use.ts", does: "what the app sends" }, { file: "usage/use-api.ts", sym: "handleUse", does: "where it is kept" }],
   },
   {
     id: "ui/web",

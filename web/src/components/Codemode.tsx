@@ -289,12 +289,28 @@ function Terminal({ x, y, label, top }: { x: number; y: number; label: string; t
 }
 
 // The step itself, fetched when the steps are opened.
+// While the script still runs (no result yet), it is fetched again every 1.5 s, so its wiring appears when it returns.
 export function CodemodeStep({ id }: { id: string }) {
-  const [call, setCall] = useState<{ arguments: Record<string, unknown>; calls?: CodemodeCall[] } | null>()
+  const [call, setCall] = useState<{ arguments: Record<string, unknown>; calls?: CodemodeCall[]; result?: unknown } | null>()
   useEffect(() => {
-    fetch(`/api/tool/${encodeURIComponent(id)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then(setCall, () => setCall(null))
+    let live = true
+    let timer: ReturnType<typeof setTimeout>
+    const load = () =>
+      fetch(`/api/tool/${encodeURIComponent(id)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then(
+          (c) => {
+            if (!live) return
+            setCall(c)
+            if (c && !c.result) timer = setTimeout(load, 1500)
+          },
+          () => live && setCall(null),
+        )
+    load()
+    return () => {
+      live = false
+      clearTimeout(timer)
+    }
   }, [id])
   if (call === undefined) return <Skeleton className="h-16 rounded-lg bg-black/5 dark:bg-white/5" />
   if (call === null) return null

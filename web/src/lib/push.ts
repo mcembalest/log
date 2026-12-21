@@ -1,7 +1,7 @@
-// Web Push (server: push.mjs, which pushes each new gate). The service worker (public/sw.js) shows the notifications
+// Web Push (server: push.ts, which pushes each new gate). The service worker (public/sw.js) shows the notifications
 // and opens the gate's todo when one is tapped; this registers it, and subscribes from the contact card.
 
-// This view, on the events stream (artifacts.mjs keeps which artifact each view has open).
+// This view, on the events stream (artifacts.ts keeps which artifact each view has open).
 export const viewId = Math.random().toString(36).slice(2, 12)
 export const eventsUrl = () => `/api/events?view=${viewId}`
 

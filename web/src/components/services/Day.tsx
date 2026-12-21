@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react"
 
 type Svc = { name: string; state: string; pid?: number; runs?: number; lastExit?: string; interval?: number; ports: number[]; upS?: number; health?: { ok: boolean; ms: number } }
-type Data = { at: number; services: Svc[]; deploys: { at: number; line: string }[]; history: { at: number; name: string; what: string }[]; requests?: Record<string, [number, number][]> } // requests: [ms, n]
+type Data = { at: number; services: Svc[]; deploys: { at: number; line: string }[]; history: { at: number; name: string; what: string }[]; requests?: Record<string, [number, number][]>; requestsLastHour?: Record<string, number> } // requests: [ms, n]
 
 const KEPT = "services.day.v2"
 export function useServices() {

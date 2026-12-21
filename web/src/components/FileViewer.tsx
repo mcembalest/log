@@ -37,7 +37,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Item as RowItem } from "@/components/ui/item"
 
-export type MarkdownSetup = { components: Components; plugins: PluggableList; rehype?: PluggableList; remarkRehype?: Record<string, unknown>; className: string }
+export type MarkdownSetup = { components: Components; plugins: PluggableList; rehype?: PluggableList; mathRehype?: PluggableList; remarkRehype?: Record<string, unknown>; className: string }
 
 type Kind = "markdown" | "code" | "text" | "json" | "csv" | "tsv" | "image" | "pdf" | "binary" | "dir"
 type Meta = { path: string; name: string; root: string; size: number; mtime: number; kind: Kind; type?: string }
@@ -335,7 +335,7 @@ function JumpTo({ label, max, value, go }: { label: string; max: number; value: 
 // page's shape (a book's pages agree) and corrected when drawn, so a 355-page scan opens at once.
 // A big file is read by range only: pdf.js otherwise streams the whole file alongside, which over the phone's link
 // fills the Mac's upload queue and holds up the ranges the first page needs. A small one streams (it's there in about
-// a second). ?reader=1 has the server copy a scan's page dictionaries to the end (files.mjs, pdftail.mjs), so opening
+// a second). ?reader=1 has the server copy a scan's page dictionaries to the end (files.ts, pdftail.ts), so opening
 // doesn't read nearly the whole file to find them.
 const PDF_STREAM_MAX = 4 * 1024 * 1024
 function Pdf({ path, size, place, onPlace }: { path: string; size: number; place?: Pos; onPlace: OnPlace }) {
@@ -1040,7 +1040,7 @@ export default function FileViewer({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {/* A text file opens as an artifact: its own thread to edit it, each version written back (artifacts.mjs). */}
+      {/* A text file opens as an artifact: its own thread to edit it, each version written back (artifacts.ts). */}
       {offerArtifact && meta && (["markdown", "code", "text", "json", "csv", "tsv"].includes(meta.kind) || /\.svg$/i.test(meta.path)) && (
         <Button variant="ghost" size="icon" onClick={() => asArtifact(meta.path)} title="Open as artifact" aria-label="Open as artifact" data-open-artifact className={icon}>
           <SquarePen />

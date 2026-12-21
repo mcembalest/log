@@ -3,7 +3,7 @@
 // (log's compaction) eroded old constraints: the AAF thread compacted 17 times in two days and twice lost his diagram goals.
 //
 // The ledger is rows of log.sqlite's table `standing`, append-only like `keys`
-// (keys.mjs): one row per version of a ledger line. There are no ledger files: scripts/standing-rows.ts imported every
+// (keys.ts): one row per version of a ledger line. There are no ledger files: scripts/standing-rows.ts imported every
 // line of the old views (~/.log's standing folder, *.migrated snapshots too) and scripts/standing-rows-check.ts proved
 // them before the folder was removed.
 //
@@ -39,8 +39,8 @@
 // new section goes last, behind a thread's instructions, and re-sends every section). pi-durable re-sends only a
 // section that changed, so a change re-sends this section alone.
 //
-//   node standing.mjs --show CID           print a ledger section as the model sees it
-//   node standing.mjs --ledger CID         print a thread's whole ledger, standing and replaced
+//   bun standing.ts --show CID           print a ledger section as the model sees it
+//   bun standing.ts --ledger CID         print a thread's whole ledger, standing and replaced
 import { defineTool } from "@earendil-works/pi-durable";
 import { logHome } from "../server/places.ts";
 import { stateDb } from "../server/state.ts";
@@ -93,7 +93,7 @@ export const readLedger = (home, cid) => {
 	return l;
 };
 
-// The ledger as people read it (what the files were): node standing.mjs --ledger CID.
+// The ledger as people read it (what the files were): bun standing.ts --ledger CID.
 export const renderLedger = (cid, l) =>
 	[
 		`# Standing asks · conversation ${cid}`,
@@ -101,7 +101,7 @@ export const renderLedger = (cid, l) =>
 		"The user's standing instructions for this thread's work, quoted exactly from their messages (whitespace collapsed): " +
 			"[message id · date · how it got here (said: the user said it outright; confirmed: the user confirmed it when asked; relayed: " +
 			"from another thread, confirmed there) · topic (added)]. Rows of log.sqlite's standing table, kept by " +
-			"~/Code/log/standing.mjs.",
+			"~/Code/log/memory/standing.ts.",
 		"",
 		"## Standing",
 		...l.asks.map(lineOf),
@@ -165,7 +165,7 @@ const DAY = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit"
 const dateOf = (at) => (Number.isFinite(at) ? DAY.format(new Date(at)) : "date unknown");
 
 // The user's own messages among hook or storage entries: [{ id, at, text, via? }], oldest first. kinds: log.third too for a
-// relayed instruction. via "card": a live block's log.send after their click (log.mjs userInput; briefs/
+// relayed instruction. via "card": a live block's log.send after their click (log.ts userInput; briefs/
 // The words are the block's, which a thread wrote, so they are shown marked and never quoted
 // as his (applyAsks).
 export const maxMessages = (entries, kinds = [USER]) =>
@@ -178,6 +178,22 @@ const nextKey = (l, id) => {
 	const used = new Set([...l.asks, ...l.replaced].map((a) => a.key));
 	if (!used.has(String(id))) return String(id);
 	for (let n = 2; ; n++) if (!used.has(`${id}.${n}`)) return `${id}.${n}`;
+};
+
+// One ask's words for comparing: case, spacing and closing punctuation ignored.
+const same = (q: string): string => collapse(q).toLowerCase().replace(/[\s.!?…]+$/, "");
+const RANK: Record<string, number> = { said: 0, confirmed: 1, relayed: 2 };
+
+// The asks with repeated words dropped (one quote recorded twice, e.g. said here and relayed from another thread): the
+// best-sourced copy stays, the newest among equals, in its place.
+type Ask = { key: string; how?: string; quote: string };
+export const distinct = <A extends Ask>(asks: A[]): A[] => {
+	const best = new Map<string, A>();
+	for (const a of asks) {
+		const k = same(a.quote), b = best.get(k);
+		if (!b || (RANK[a.how ?? "said"] ?? 2) <= (RANK[b.how ?? "said"] ?? 2)) best.set(k, a);
+	}
+	return asks.filter((a) => best.get(same(a.quote)) === a);
 };
 
 // Applies asks ({ id, quote, how?, topic?, replaces?: [key], standing?: false }) from these messages to the ledger, in
@@ -207,7 +223,7 @@ export const applyAsks = (l, asks, messages) => {
 			out.rejected.push(`${m.id}: how must be said, confirmed or relayed, not ${JSON.stringify(String(how))}`);
 			continue;
 		}
-		if (a.standing !== false && l.asks.some((x) => x.quote === quote)) continue;
+		if (a.standing !== false && l.asks.some((x) => same(x.quote) === same(quote))) continue;
 const key = a.standing === false ? String(m.id) : nextKey(l, m.id);
 		for (const r of [a.replaces ?? []].flat().map(String)) {
 			const i = l.asks.findIndex((x) => x.key === r);
@@ -248,6 +264,7 @@ export const HOW =
 // The "standing" section for conversation cid: never undefined, so it is present from the first request.
 export const standingSection = (home, cid) => {
 	const l = readLedger(home, cid);
+	l.asks = distinct(l.asks);
 	if (!l.asks.length && !l.replaced.length) return `The user's standing asks for this thread: none recorded yet.\n\n${HOW}`;
 	const lines = [];
 	let used = 0;
@@ -353,5 +370,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	const [, , cmd, cid] = process.argv;
 	if (cmd === "--show" && cid) console.log(standingSection(undefined, Number(cid)));
 	else if (cmd === "--ledger" && cid) console.log(renderLedger(cid, readLedger(undefined, Number(cid))));
-	else (console.log("usage: node standing.mjs --show CID | --ledger CID   (LOG_HOME picks the home)"), (process.exitCode = 2));
+	else (console.log("usage: bun standing.ts --show CID | --ledger CID   (LOG_HOME picks the home)"), (process.exitCode = 2));
 }

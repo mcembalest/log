@@ -1,6 +1,6 @@
 // "Give log a secret…" (#secrets, from the contact card's More…): a token goes from this field to the macOS Keychain
 // (service = the name, account log) and nowhere else. Not the chat, log.sqlite, a backup, log_state use or a log line.
-// The value is read from the field when Save is tapped and the field is cleared in the same step. Server: secrets.mjs.
+// The value is read from the field when Save is tapped and the field is cleared in the same step. Server: secrets.ts.
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 import { Modal } from "@/components/Modal"

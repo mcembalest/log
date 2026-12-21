@@ -1,6 +1,6 @@
 // How the user uses the view: small events, batched to
-// POST /api/use (server: use.mjs), which appends them to log_state "use" in log.sqlite on the mini. The Usage thread reads them
-// (usage/use.mjs) to see what is opened, what is tapped and what is on screen but never touched.
+// POST /api/use (server: use.ts), which appends them to log_state "use" in log.sqlite on the mini. The Usage thread reads them
+// (usage/use.ts) to see what is opened, what is tapped and what is on screen but never touched.
 //
 // Recorded: a modal opening and closing (every modal is on the one stack in lib/modals: a todo, an artifact or room, the
 // cost view, ...) with how long it was open while the view was visible; each tap on a control, with its label and where

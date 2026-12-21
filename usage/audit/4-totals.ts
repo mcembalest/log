@@ -1,5 +1,5 @@
 // Check 4: lifetime, last 7 days and today, from independent sums vs GET /api/cost/daily and the usage snapshots.
-// Independent sums: pi.assistant entries recomputed at published prices (lib.mjs) + telemetry spans that match no entry
+// Independent sums: pi.assistant entries recomputed at published prices (lib.ts) + telemetry spans that match no entry
 // (compaction calls and aborted requests). Lifetime also from pi-durable's own ledger (pi.usage docs),
 // which counts compaction calls from day one.
 // node usage/audit/4-totals.ts [port]
@@ -9,7 +9,7 @@ const port = process.argv[2] ?? process.env.REXCEL_PORT ?? 4747;
 const now = Date.now();
 const entries = assistants().filter((r) => r.u);
 // A subscription-quota call (Neon) costs $0 and has no published row; any other unpriced model stays NaN so a missing
-// Anthropic model still fails. Never sum quota totalTokens (see lib.mjs NEON_STEP_USAGE_AT): only dollars are summed here.
+// Anthropic model still fails. Never sum quota totalTokens (see lib.ts NEON_STEP_USAGE_AT): only dollars are summed here.
 const priced = (r) => (isQuota(r) ? 0 : price(r.model, r.u));
 const rids = new Set(entries.map((r) => r.rid).filter(Boolean));
 const spans = requests();
@@ -66,7 +66,7 @@ const abortedCost = (lo, hi) => abortedList.filter((c) => c.e >= lo && c.e < hi)
 const aborted = abortedCost(-Infinity, Infinity);
 console.log(`  aborted after billing, no entry: API ${usd(apiAborted)}, telemetry ${usd(aborted)}; left out of the ledger comparisons`);
 cmp("API total - pings - aborted vs ledger", api.total - apiWarm - apiAborted, led, "see report");
-// The API's own ledger check (costhistory.mjs): ledger - total, and the flag over $0.01.
+// The API's own ledger check (costhistory.ts): ledger - total, and the flag over $0.01.
 if (api.ledger) {
 	console.log(`  /api/cost/daily ledger: ${usd(api.ledger.total)}, gap ${usd(api.ledger.gap)}, placed ${usd(api.ledger.placed)}, flag ${api.ledger.flag}; threads off: ${JSON.stringify(api.ledger.threads)}`);
 	cmp("API's ledger vs the ledger read here", api.ledger.total, led + tools, "the API reads pi.usage differently");

@@ -91,7 +91,19 @@ function Shell({ open, setOpen, anchor, card }: { open: boolean; setOpen: (o: bo
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverAnchor asChild>{anchor}</PopoverAnchor>
-      <PopoverContent data-dispatch align="end" sideOffset={6} collisionPadding={8} className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl p-3">
+      <PopoverContent
+        // The ? menu, still fading out, takes focus as the pointer leaves its item; that isn't the user leaving the form,
+        // so the form stays open and its field gets focus back.
+        onFocusOutside={(e) => {
+          if (!(e.target as Element | null)?.closest?.("[data-help-menu]")) return
+          e.preventDefault()
+          setTimeout(() => document.querySelector<HTMLElement>("[data-dispatch-form] textarea")?.focus())
+        }}
+        data-dispatch
+        align="end"
+        sideOffset={6}
+        collisionPadding={8}
+        className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl p-3">
         <h3 className="pb-1 text-sm font-semibold">Something's wrong</h3>
         <ReportForm card={card} />
       </PopoverContent>

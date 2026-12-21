@@ -1,11 +1,12 @@
 // The artifact editor's find and replace bar (ArtifactView, edit mode): Find with its count, previous and next and match
 // case, then Replace and All. Replacements go through execCommand("insertText") on the textarea so ⌘Z undoes them.
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react"
 import { ArrowDown, ArrowUp, X } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Toggle } from "@/components/ui/toggle"
+import { cn } from "@/lib/utils"
 import { currentMatch, findAll, offsetTop, replaceAll } from "@/lib/find"
 
 export type FindMarks = { starts: number[]; cur: number; len: number }
@@ -185,4 +186,55 @@ export function FindBar({
       </div>
     </div>
   )
+}
+
+// The find highlight layer: a mirror of the editor textarea (same box, font and wrapping, transparent text) behind it,
+// with every match in a <mark>. WebKit paints no selection in an unfocused textarea, so the current match needs this.
+export function FindLayer({ ta, text, marks }: { ta: RefObject<HTMLTextAreaElement | null>; text: string; marks: FindMarks }) {
+  const box = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const t = ta.current;
+    if (!t) return;
+    const sync = () => {
+      if (box.current) box.current.style.width = `${t.clientWidth}px`;
+      if (inner.current) inner.current.style.transform = `translateY(${-t.scrollTop}px)`;
+    };
+    sync();
+    t.addEventListener("scroll", sync);
+    const ro = new ResizeObserver(sync);
+    ro.observe(t);
+    return () => {
+      t.removeEventListener("scroll", sync);
+      ro.disconnect();
+    };
+  }, [ta, text, marks]);
+  const parts: ReactNode[] = [];
+  let at = 0;
+  marks.starts.forEach((s, i) => {
+    if (s < at) return;
+    parts.push(text.slice(at, s));
+    parts.push(
+      <mark
+        key={s}
+        data-find-mark={i === marks.cur ? "current" : ""}
+        className={cn("rounded-sm text-transparent", i === marks.cur ? "bg-orange-400/80" : "bg-yellow-300/40")}
+      >
+        {text.slice(s, s + marks.len)}
+      </mark>,
+    );
+    at = s + marks.len;
+  });
+  parts.push(text.slice(at), "\n");
+  return (
+    <div ref={box} aria-hidden className="pointer-events-none absolute top-0 left-0 h-full overflow-hidden" data-find-layer>
+      <div
+        ref={inner}
+        className="p-4 font-mono text-sm leading-relaxed break-words whitespace-pre-wrap text-transparent"
+        style={{ overflowWrap: "break-word", tabSize: 8 }}
+      >
+        {parts}
+      </div>
+    </div>
+  );
 }

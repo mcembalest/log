@@ -1,4 +1,4 @@
-// The one watcher on the sheet's cels. It keeps the job records (jobs.mjs) and tells log only what log must hear.
+// The one watcher on the sheet's cels. It keeps the job records (jobs.ts) and tells log only what log must hear.
 //
 // The registry is the macros file: a formula is a job. A new or changed formula opens a job record (or adopts the
 // queued one `rexcel set` wrote), a replaced or removed one closes it, and an address the engine renames moves with
@@ -14,12 +14,12 @@
 //     status with no PermissionRequest hook is auto mode's own check, told only if it holds HOOK_LATE_MS; a bell while the
 //     agent waits on background work of its own is not blocked: see "waiting" below); stopped (an agent ended its turn without a mark; not a checker's);
 //   exited or closed before a result; lease expired; #ERR.
-// The result line is read when a run ends from the agent's Claude Code transcript (jobs.mjs transcriptResult: the last
+// The result line is read when a run ends from the agent's Claude Code transcript (jobs.ts transcriptResult: the last
 // line of its last text after the job's own message, if it is a DONE:, FAILED: or VERIFIED: line), because Claude
 // Code's last redraw can lose it. Only with no transcript found
 // is it read off the cel's screen (the last such line after the last echo of the job's message). The record says
 // which (result-source: transcript, message, or fallback). A run ends only when the agent is idle with no background
-// tasks (its last Stop hook's background_tasks, hooks.mjs turnOf): a mark printed while they run is
+// tasks (its last Stop hook's background_tasks, hooks.ts turnOf): a mark printed while they run is
 // interim, unless it stands: idle with them still open, its last text ending on a mark (DONE:,
 // VERIFIED:, FAILED:) with nothing after it (the transcript's, else the Stop's last message), and its screen unchanged
 // for settleMin (5) minutes, the run closes on that mark with "background shells left open (k)"
@@ -27,7 +27,7 @@
 // an idle agent's screen is still (a working one redraws its spinner every second), and 5 is past any pause in a stand-in
 // or a bench that writes to the screen, yet short beside the 10-minute lease; a mark followed by more output, or a
 // screen still changing, stays interim (PLAN-check). The log_state store "background" (block -> { at, n,
-// pending }; state.mjs, log.sqlite) tells engine.lua what the hooks say of background work; "settled" (block -> { at,
+// pending }; state.ts, log.sqlite) tells engine.lua what the hooks say of background work; "settled" (block -> { at,
 // mark, shells, job }) tells it of a
 // verdict that stood, and it then settles the cel for its readers. Its background work's news after that (Claude Code
 // starts a turn when a shell ends or is killed) is not a new run: no rerun record, nothing told, unless the news turn
@@ -69,7 +69,7 @@ import { CONTAINER, containerName, describe, failStreak, FINAL, jobId, joinUsage
 const BATCH_MS = 5_000;
 const TICK_MS = 15_000;
 const NO_STATUS_MS = 90_000;
-const JOBS_MJS = new URL("./jobs.ts", import.meta.url).pathname; // a data-repo job's commit: jobs.mjs land
+const JOBS_MJS = new URL("./jobs.ts", import.meta.url).pathname; // a data-repo job's commit: jobs.ts land
 const CONTAIN_GRACE_MS = 10_000; // a closed contained job's container lives this long after (unContain)
 const DAY_MS = 86_400_000;
 // Record fields written by others (rexcel land, cleanupJob, tidy, revert, --replace, rexcel fix) after the watcher read
@@ -79,6 +79,7 @@ const STUCK_MS = 120_000;
 const HOOK_LATE_MS = 30_000; // how long after a cel went idle its turn's Stop hook is waited for (bgOf)
 const WAITS_MS = 2_000; // how often the engine's "waits" and "cycles" records (engine.lua) are read, and the macros file if it changed
 const NOT_STARTED_MS = 10 * 60_000; // a queued agent job with no run this long after it was set, its cel not busy, is told once
+const BUSY_UNDELIVERED_MS = 30 * 60_000; // the same for a cel busy with earlier work that never took the message
 const QUEUED_MS = 30_000; // a queued record whose formula isn't in the macros file yet (rexcel set writes it first)
 const RECONCILE_MS = 30_000; // how often an idle cel's open job is checked against its transcript and its foreground
 const SHELL_MS = 10_000; // how long a cel must sit at a bare shell before its job closes "ended"
@@ -246,7 +247,7 @@ export const startEvents = ({
 		}
 		return store.write(job);
 	};
-	// Its Claude Code hooks' file read on into job.hooks and its timeline (hooks.mjs). Returns whether the record changed
+	// Its Claude Code hooks' file read on into job.hooks and its timeline (hooks.ts). Returns whether the record changed
 	// (the caller saves). Each read also tells engine.lua what the hooks say of background work, in the log_state store
 	// "background" (block -> { at: when read, n: background tasks, pending: its turn's Stop not read yet, job }), which
 	// the engine reads each second; it trusts an entry only if read after its cel last began working (else it waits for
@@ -371,7 +372,7 @@ export const startEvents = ({
 	const jobOn = (block) => store.open().filter((j) => j.block === block).at(-1);
 
 	// ---- Continuing records ----
-	// RESIDUE: what a record that continues another takes from it (jobs.mjs residueOf/heldBy read these).
+	// RESIDUE: what a record that continues another takes from it (jobs.ts residueOf/heldBy read these).
 	const RESIDUE = ["block", "agent", "start", "cwd", "cwdAt", "brief", "todo", "from", "origin", "model", "contained", "worktree", "gitDir", "branch", "repo", "base", "briefCopy", "uncontained", "agentPid"];
 	const OWN = ["contained", "worktree", "gitDir", "branch", "repo", "base", "briefCopy", "agentPid"]; // a rerun's: the rest it has
 	// carried: the keys it took (an unsure link, undone when the cel turns out to be another: confirmLinks).
@@ -532,11 +533,11 @@ export const startEvents = ({
 			// The engine renamed a cel and this pass missed it (its label not read yet), so the job closed
 			// "removed" and its formula, renamed, has no record: the new record continues the old one. It carries the old
 			// one's id (continues), agent, worktree, scratch and container, so the old one's residue is held while it is
-			// open (jobs.mjs heldBy) and goes when it closes. Tidy took a running job's scratch this way.
+			// open (jobs.ts heldBy) and goes when it closes.
 			const sameShape = [...formulas].filter(([a, f]) => !claimed.has(a) && shape(f) === shape(formula)).length;
 			const link = continued(addr, formula, removedNow, now, sameShape);
 			if (!set) job.adopted = true;
-			else job.setBy = "macros"; // its set is when this watcher noticed it (jobs.mjs resultFrom)
+			else job.setBy = "macros"; // its set is when this watcher noticed it (jobs.ts resultFrom)
 			while (store.read(job.id)) job.id += "+";
 			if (link) carry(job, link.was, RESIDUE, { unsure: link.unsure });
 			save(job);
@@ -693,7 +694,7 @@ export const startEvents = ({
 	// ---- Sightings: when this watcher saw each cel start working ----
 	// A screen has no timestamps, so a mark read off it is a job's only if this watcher saw the cel start working (a
 	// status change to working, a run of the job's own starting, or a run already working at reconnect that Rex says
-	// began then) at or after the job's set time (jobs.mjs resultFrom). Kept per block, across jobs: a cel working on the
+	// began then) at or after the job's set time (jobs.ts resultFrom). Kept per block, across jobs: a cel working on the
 	// last job when the new one is set gives no sighting until it starts again. An exit forgets the cel's status. A job 2 s old took the previous run's DONE: off the screen.
 	const workingAt = new Map(); // block -> when it last started working
 	const stateOf = new Map(); // block -> its last root status
@@ -768,7 +769,7 @@ export const startEvents = ({
 		return `${key} · ${fails.length} failures in ${cfg.windowHours}h · ${oneLine(result ?? outcome, 160)}`;
 	};
 	// Closes a job: its end, wall time and outcome (a standing job, one with -b refs, keeps its last verdict).
-	// Replaced or lease expired mid-work, its closing event says it may have partly run (jobs.mjs partlyRun).
+	// Replaced or lease expired mid-work, its closing event says it may have partly run (jobs.ts partlyRun).
 	const finish = (job, outcome, result, at = clock()) => {
 		if (job.closed) return;
 		// Replaced, removed, closed or expired: a result line its transcript already has is its outcome (
@@ -791,12 +792,12 @@ export const startEvents = ({
 		scheduleJoin(job);
 		if (job.contained || job.worktree || job.agentPid) unContain(job);
 	};
-	// A job's own residue goes when it closes (jobs.mjs cleanupJob: its container, network, scratch,
+	// A job's own residue goes when it closes (jobs.ts cleanupJob: its container, network, scratch,
 	// browsers, and by its outcome its worktree and git dir), CONTAIN_GRACE_MS later so its last turn's transcript is
 	// written; the cel keeps the screen it showed. By then a record that continues it (a rename's, a rerun's) holds the
-	// residue, and cleanupJob leaves it all. Async: `jobs.mjs cleanup ID` runs in its own process; the watcher doesn't wait.
+	// residue, and cleanupJob leaves it all. Async: `jobs.ts cleanup ID` runs in its own process; the watcher doesn't wait.
 	// A data-repo job (job.data) that ended DONE or VERIFIED has its changes under its --cwd committed by
-	// the Mac then, once its container is gone (`rexcel land JOB`: jobs.mjs landData, through stagedGit; nothing checked
+	// the Mac then, once its container is gone (`rexcel land JOB`: jobs.ts landData, through stagedGit; nothing checked
 	// out). One that failed is left as it is: its files stay as written, uncommitted, for the user or log to look at.
 	const jobsEnv = { ...process.env, LOG_HOME: home, REXCEL_HOME: home };
 	const uncontaining = new Set(); // the jobs whose cleanup this watcher has started (seed's sweep starts no second)
@@ -886,7 +887,7 @@ export const startEvents = ({
 		by.agent ??= job.agent;
 		if (job.cwdAt && !by.cwdAt) Object.assign(by, { cwd: job.cwd, cwdAt: job.cwdAt });
 		// Linked like a rename's record. The agent, its container and worktree are the old record's,
-		// so the new one holds that residue while it is open (jobs.mjs heldBy) and its cleanup takes it when it closes.
+		// so the new one holds that residue while it is open (jobs.ts heldBy) and its cleanup takes it when it closes.
 		if (!by.continues && !job.continuedBy) carry(by, job);
 		save(by);
 		event(job, "replaced", `by the same formula (job ${by.id}), which takes its run`);
@@ -943,7 +944,7 @@ export const startEvents = ({
 		save(target);
 	};
 
-	// An agent job's transcript (jobs.mjs transcriptResult), once Claude Code has finished writing its turn: it writes
+	// An agent job's transcript (jobs.ts transcriptResult), once Claude Code has finished writing its turn: it writes
 	// the turn's end before it reports done, but a run end can be read a moment early, so an unfinished turn is read
 	// again for up to 8 s. A turn end older than the cel's last start of work is an earlier turn's (the
 	// PLAN-check: its turn before the background work had ended, so its final FAILED: wasn't written yet and the run was
@@ -1117,7 +1118,7 @@ export const startEvents = ({
 		// (/clear doesn't empty the scrollback, so the screen above it still holds the cel's earlier work.)
 		if (lastPrompt(shown) === "/clear") return;
 		// The transcript first: its last text after this job's message, whose last line is the mark or isn't (a mark
-		// quoted earlier, or an earlier job's in the same session, never counts; jobs.mjs). No transcript: the screen.
+		// quoted earlier, or an earlier job's in the same session, never counts; jobs.ts). No transcript: the screen.
 		// Only what follows this job's message is this run's: a mark above it (an earlier job's, scrollback /clear left)
 		// is not, recorded or not. No echo found (wrapped away, shown as a paste): the old rule, a mark no record on this
 		// block has yet is fresh, and the job says so (result-source: fallback).
@@ -1430,7 +1431,7 @@ export const startEvents = ({
 				// status starts a run (not read as more of a stale "working"), and the watchdog checks the job soon.
 				if (!isShell(body.foreground)) {
 					// An uncontained agent's pid, so its cleanup finds the browsers it started among its
-					// descendants (jobs.mjs jobBrowsers). A contained one's run in its container and go with it.
+					// descendants (jobs.ts jobBrowsers). A contained one's run in its container and go with it.
 					const pid = body.foreground?.pid;
 					if (job.kind === "agent" && !job.contained && Number.isInteger(pid) && pid > 1 && job.agentPid !== pid) {
 						job.agentPid = pid;
@@ -1472,7 +1473,7 @@ export const startEvents = ({
 
 	// ---- Token join ----
 	// A job's usage is joined when it closes, again a minute later (Claude Code writes its session as it goes), and
-	// every few minutes while it runs; so are its transcript and the commits carrying its Job trailer (jobs.mjs traceJob).
+	// every few minutes while it runs; so are its transcript and the commits carrying its Job trailer (jobs.ts traceJob).
 	const joins = new Map();
 	const joinNow = (id) => {
 		const job = store.read(id);
@@ -1488,7 +1489,7 @@ export const startEvents = ({
 				log("events: trace failed", e);
 			}
 			// The scan takes seconds: what it found goes onto the record as it is now (a land, a cleanup or new events may
-			// have been written meanwhile), as jobs-lifecycle.mjs why() does, never the copy read before it.
+			// have been written meanwhile), as jobs-lifecycle.ts why() does, never the copy read before it.
 			const fresh = store.read(id) ?? job;
 			fresh.usage = job.usage;
 			if (!fresh.model || fresh.model === "default") fresh.model = job.model;
@@ -1679,14 +1680,13 @@ export const startEvents = ({
 				save(job);
 				continue;
 			}
-			// Queued NOT_STARTED_MS after it was set with no run, and its cel not busy: its message may sit typed but unsent in
-			// the prompt (seen when several jobs are set within the same second). Told once, with the screen, so its thread can re-set it.
-			if (job.outcome === "queued" && !job.checks && !job.runs?.length && job.set && now - job.set >= NOT_STARTED_MS && !job.notStartedTold && !(await celNow(job.block))?.busy) {
-				// Its own message sitting whole in the box (it ends with the note naming this job): one Enter, as a person
-				// would. Told only if that doesn't start it.
+			// Queued with no run: cel idle, its message may sit unsent (one Enter first); busy and never delivered, an earlier
+			// agent holds the cel. Told once, with the screen.
+			const busy = job.outcome === "queued" && !job.checks && !job.runs?.length && job.set && now - job.set >= NOT_STARTED_MS && !job.notStartedTold ? !!(await celNow(job.block))?.busy : undefined;
+			if (busy === false || (busy && !job.cwdAt && now - job.set >= BUSY_UNDELIVERED_MS)) {
 				const sq = (t) => String(t ?? "").replace(/\s+/g, "");
 				const tailOf = sq(job.formula).slice(-60);
-				if (!job.nudged && tailOf && sq(await screen(job.block)).includes(tailOf)) {
+				if (!busy && !job.nudged && tailOf && sq(await screen(job.block)).includes(tailOf)) {
 					job.nudged = now;
 					await run(["send", "-s", session, "-b", job.block, "\r"]);
 					event(job, "nudged", "its message sat unsent in the box: one Enter");
@@ -1695,7 +1695,7 @@ export const startEvents = ({
 				}
 				if (job.nudged && now - job.nudged < 60_000) continue;
 				job.notStartedTold = now;
-				const why = `queued ${Math.round((now - job.set) / 60_000)} min with no run; its message may sit unsent in the prompt (re-set it with --replace)`;
+				const why = `queued ${Math.round((now - job.set) / 60_000)} min with no run; ${busy ? "its cel is busy with earlier work (rexcel rm it, or set the job elsewhere)" : "its message may sit unsent in the prompt (re-set it with --replace)"}`;
 				event(job, "not started", why);
 				save(job);
 				tell(job, "not started", why, { excerpt: tail(await screen(job.block)) });
@@ -1704,10 +1704,10 @@ export const startEvents = ({
 			// Rex's status, not the last event seen (an end can be missed), decides whether the cel is idle.
 			await reconcile(job, l, now);
 			if (job.closed) continue;
-			// Idle with background work (or its Stop hook not read yet): its run ends once its last Stop says none (or the
+			// Idle or errored with background work (or its Stop not read yet; an API error fires none): its run ends once its last Stop says none (or the
 			// Stop is HOOK_LATE_MS late), or on its verdict once that has stood settleMin minutes with the screen unchanged
 			// (runEnded's standing).
-			if (job.bg && (["done", "idle"].includes(l.state) || l.waiting) && job.runs?.at(-1) && !job.runs.at(-1).end) {
+			if (job.bg && (["done", "idle", "error"].includes(l.state) || l.waiting) && job.runs?.at(-1) && !job.runs.at(-1).end) {
 				const bg = bgOf(job, l.stateAt);
 				const s = await screen(job.block);
 				if (bg === 0) await runEnded(job.block, job, l.state, l.msg, s, undefined, { bg });
@@ -1804,7 +1804,7 @@ export const startEvents = ({
 	};
 
 	// ---- The stream, restarted if it ends ----
-	// It ends when the Rex server goes away (or restarts). It is started again once Rex answers (health, rexhealth.mjs),
+	// It ends when the Rex server goes away (or restarts). It is started again once Rex answers (health, rexhealth.ts),
 	// backing off while it keeps failing, and says so once when it has held for a while again.
 	let child;
 	let stopped = false;

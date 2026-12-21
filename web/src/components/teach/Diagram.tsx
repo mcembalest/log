@@ -1,9 +1,9 @@
 // Draws one of How Log works' pictures from its graph (./graphs.ts) and ELK's layout of it (./layout.json, written by
-// ./layout.mjs): every position, bend and label place comes from ELK; this file only turns them into SVG. A name is
+// ./layout.ts): every position, bend and label place comes from ELK; this file only turns them into SVG. A name is
 // text in its box, an edge is ELK's orthogonal route as a hairline path with a small arrowhead, a label sits where ELK
 // put it, and a dot rides the routed path itself (kit Trip), in story order.
 import type { Topic } from "@/lib/teach"
-import { Flow, MONO, Name as Text, PartLink, Pic, To, Trip, type Dir } from "./kit"
+import { Flow, Live, MONO, Name as Text, PartLink, Pic, To, Trip, type Dir } from "./kit"
 import { GRAPH, LINE, PAD, SIZE, SUB, type GEdge, type GNode, type Graph } from "./graphs"
 import LAYOUT from "./layout.json"
 
@@ -86,7 +86,8 @@ function Edge({ e, pts, label }: { e: GEdge; pts: [number, number][]; label?: Bo
   )
 }
 
-export function Diagram({ id }: { id: string }) {
+// rates: requests in the last hour per edge, keyed "from>to" (the Services tab passes /api/services' counts).
+export function Diagram({ id, rates }: { id: string; rates?: Record<string, number> }) {
   const g = GRAPH.get(id)!
   const L = LAYOUTS[id]
   const { trips, T } = schedule(g, L)
@@ -94,7 +95,7 @@ export function Diagram({ id }: { id: string }) {
     <Pic h={Math.ceil(L.h)} label={g.label} T={T}>
       {(g.groups ?? []).map((gr) => {
         const b = L.boxes[gr.id]
-        // A divider's name: in the top padding ELK keeps for it (layout.mjs), at the group's left.
+        // A divider's name: in the top padding ELK keeps for it (layout.ts), at the group's left.
         const lb = b.label ?? (gr.name ? { x: b.x + 2, y: b.y + 2, w: gr.name.length * SIZE.small * 0.55 + 8, h: SIZE.small + 6 } : undefined)
         const outline = gr.style === "outline"
         const name = gr.name && lb && (
@@ -123,6 +124,7 @@ export function Diagram({ id }: { id: string }) {
       {g.nodes.map((n) => (
         <Name key={n.id} n={n} b={L.boxes[n.id]} />
       ))}
+      {rates && g.edges.map((e, i) => <Live key={`live${i}`} d={pathOf(L.edges[i].points)} len={length(L.edges[i].points)} n={rates[`${e.from}>${e.to}`] ?? 0} />)}
       {trips.map((t, i) => (
         <Trip key={i} d={t.d} at={t.at} />
       ))}

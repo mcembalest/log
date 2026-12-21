@@ -1,9 +1,9 @@
 // Notes left on a shared page (share/functions/api/feedback.ts) wait in a Workers KV namespace. Nothing polls them all day:
 // startFeedback returns { tick, wake, stop }; wake(ms = 24 h) reads them now through the Cloudflare API (token: Keychain
 // item cloudflare-api, read here and never logged) and again each `every` (5 min) until `ms` after the latest wake, then
-// stops by itself. log.mjs wakes it after a share's sync, at startup when a sync was within 24 h, and tick()s it when a share
+// stops by itself. log.ts wakes it after a share's sync, at startup when a sync was within 24 h, and tick()s it when a share
 // panel opens. A tick sends each artifact's new notes as ONE third-person message into its thread (tell), appends them to
-// log_state "feedback" (state.mjs) and deletes them from KV. Each note is also pushed onto the share's stack (sharing.mjs:
+// log_state "feedback" (state.ts) and deletes them from KV. Each note is also pushed onto the share's stack (sharing.ts:
 // the share's `pending`) until a sync clears it; the stack is not re-told. Names: a share may carry names {email: "Full Name"}; else the address stands alone.
 // A note left through a key link has {from: <label>, via: "key"} and no email; line() shows the label.
 import { execFile } from "node:child_process";

@@ -1,5 +1,5 @@
 // Small helpers the other workers/jobs-*.mjs modules share: paths, git, the container CLI, Claude Code's trust file, a job's
-// changed files. No module of jobs-*.mjs sits below this one (see jobs.mjs for the layers).
+// changed files. No module of jobs-*.mjs sits below this one (see jobs.ts for the layers).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -18,7 +18,7 @@ export const short = (sha) => String(sha ?? "").slice(0, 8);
 // is a git folder Claude Code hasn't trusted (no inheritance from a trusted parent), so rexcel marks exactly that path
 // trusted in ~/.claude.json (projects[<path>].hasTrustDialogAccepted) and removes the entry when the job lands or is
 // tidied. No other project's entry is touched. Running Claude Code processes rewrite the file often: the write is a temp
-// file in the same folder renamed over it, and rexcel set re-reads the entry just before starting the agent (jobs.mjs
+// file in the same folder renamed over it, and rexcel set re-reads the entry just before starting the agent (jobs.ts
 // trust again once if it's gone). The key is the real path, as rexcel untrusted resolves it.
 export const claudeConfig = () => join(homedir(), ".claude.json");
 export const realOr = (p) => {
@@ -98,7 +98,7 @@ export const dataChanged = (job) => {
 // A contained job is a worktree job whose agent runs in an Apple container (workers/contained; image log-worker, built by
 // workers/container/build.sh) named containerName(id), on a network of the same name, both labelled log.job=<id>, with
 // a scratch folder <home>/contained/<id>. The record keeps contained { name, image }. The container goes when the job
-// ends (events.mjs, on close: cleanupJob), when it lands, and with `rexcel tidy` (tidyContainers: every log.job container
+// ends (events.ts, on close: cleanupJob), when it lands, and with `rexcel tidy` (tidyContainers: every log.job container
 // or network whose job is closed, not running and held by no open record, and those jobs' scratch folders).
 export const CONTAINER = process.env.CONTAINER || join(homedir(), ".local/container/bin/container");
 // Runs of anything not a letter or digit become one "-", none at the end: Apple container refuses a name ending in "-"

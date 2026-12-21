@@ -1,5 +1,5 @@
 // Markdown on stdin to static HTML on stdout, rendered as the artifact view renders it (react-markdown + remark-gfm, and
-// its sanitized raw HTML: src/lib/htmlSchema.ts). Lives in web/ so its imports resolve from web/node_modules. Used by pdf.mjs
+// its sanitized raw HTML: src/lib/htmlSchema.ts). Lives in web/ so its imports resolve from web/node_modules. Used by pdf.ts
 // (an artifact's Download PDF).
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";

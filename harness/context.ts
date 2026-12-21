@@ -5,7 +5,7 @@
 //   sized by its characters / 4 and scaled so the parts add up to `now`. Rules are the system prompt's sections.
 // - calls: the context size of each recent model call, oldest first, so filling and compactions show as a line.
 
-import { buildView, viewOn } from "./view.ts";
+import { buildView, leanOn, leanView, viewOn } from "./view.ts";
 
 const tok = (s) => Math.round(String(s ?? "").length / 4);
 const textOf = (c) =>
@@ -80,8 +80,10 @@ const callWhat = (a = {}) => String(a.command ?? a.path ?? a.code ?? a.query ?? 
 
 export const contextView = async (conv, ctx, { compactAt, limit }) => {
 	const raw = await conv.context(ctx);
-	// What the call reads: the view (harness/view.ts) in a thread that has it on, else the plain context.
-	const view = viewOn(conv.id) ? { ...raw, messages: buildView(raw.messages) } : raw;
+	// What the call reads, as harness/view.ts's hook decides: a lean wake's system prompt and this run only, else the
+	// view in a thread that has it on, else the plain context.
+	const lean = leanOn(conv.id) && leanView(raw.messages);
+	const view = lean ? { ...raw, messages: lean } : viewOn(conv.id) ? { ...raw, messages: buildView(raw.messages) } : raw;
 	const callOf = new Map(); // toolCallId -> "name: what", so a result is labelled by the call that made it
 	const sections = new Map(); // name -> text, the newest value wins (only changes are re-sent)
 	const groups = new Map(); // name -> {tokens, n, last}
@@ -125,5 +127,5 @@ export const contextView = async (conv, ctx, { compactAt, limit }) => {
 	const parts = [...groups.values()]
 		.map(({ last, items, ...g }) => ({ ...g, tokens: Math.round(g.tokens * scale), ...(g.text ? {} : { sample: last }), items: capItems((items ?? []).map((x) => ({ ...x, tokens: Math.round(x.tokens * scale) }))) }))
 		.sort((a, b) => b.tokens - a.tokens);
-	return { now, estimated: estimate, compactAt, limit, model: agent?.model, parts, calls: calls.slice(-200), since: view.head?.id ?? null };
+	return { now, estimated: estimate, compactAt, limit, model: agent?.model, parts, calls: calls.slice(-200), since: view.head?.id ?? null, lean: !!lean };
 };

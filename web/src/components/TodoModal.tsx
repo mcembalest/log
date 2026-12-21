@@ -5,7 +5,7 @@
 // the commits whose Todo: trailer names it (unlanded ones folded). Steering never edits the list: a gate's answer
 // or the text box sends an ordinary chat message as the user, tagged "[todo <id>] …", and log updates the list with its todo
 // tool. (No Do this next / Pause / Drop / Split / Edit row.)
-// Safety (todos.mjs, events.mjs): a todo whose worker kept failing shows a quiet #ERR in its row and modal, with the why
+// Safety (todos.ts, events.ts): a todo whose worker kept failing shows a quiet #ERR in its row and modal, with the why
 // and the attempts in the modal. Gates parked after
 // parkDays are listed under Parked, after the others, still answerable, and not counted.
 // A tap shows at once: the server writes the user's word onto the todo as `pending` the moment
@@ -76,7 +76,7 @@ export type Todo = {
   costGate?: boolean // this gate is the cost gate
   cap?: number // dollars: after "Cap at $N", gates again when the cost reaches it
   owner?: number | "main" // briefs/BRIEF-coord.md: the thread that answers for it (a thread id, or the main chat)
-  waits?: string // the id of the todo this one waits on (todos.mjs; may be absent)
+  waits?: string // the id of the todo this one waits on (todos.ts; may be absent)
   retry?: { why: string; n: number } // a gate that re-requests after a failed land or job (the server may add it; may be absent)
 }
 type Tap = { text: string; at: number }
@@ -104,7 +104,7 @@ export function Mark({ status }: { status: Todo["status"] }) {
   )
 }
 
-// #ERR: its worker failed again and again (events.mjs); the modal says why. Quiet, in the destructive tone.
+// #ERR: its worker failed again and again (events.ts); the modal says why. Quiet, in the destructive tone.
 export function Err({ error }: { error?: Todo["error"] }) {
   if (!error) return null
   return (
@@ -291,7 +291,7 @@ function Detail({ text, md, id }: { text: string; md: MarkdownSetup; id: string 
   let at = 0
   let n = 0
   const prose = (s: string) => s.trim() && (
-    <Markdown key={`m${n++}`} components={components} remarkPlugins={md.plugins}>
+    <Markdown key={`m${n++}`} components={components} remarkPlugins={md.plugins} rehypePlugins={md.mathRehype}>
       {s}
     </Markdown>
   )

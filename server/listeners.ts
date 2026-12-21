@@ -9,7 +9,7 @@
 // - One scheduler tick every 60 s (startListeners) walks the rows that are due (`every`, ≥ 1 min; when each last ran is
 //   the row's `last_run` (ms, written when a run starts; null = never ran, due), so a restart doesn't make every listener
 //   due at the first tick). No per-listener timers.
-// - Action `note`: a latent `[event · listener NAME]` note to the owning thread (log.mjs's deliver), with the message id, date, sender, subject and the verbatim plain-text body. Its dedupe row (and, on a
+// - Action `note`: a latent `[event · listener NAME]` note to the owning thread (log.ts's deliver), with the message id, date, sender, subject and the verbatim plain-text body. Its dedupe row (and, on a
 //   batch's last event, the cursor) is committed in one transaction just before the note is queued.
 // - Cap: N matches per local day; the next match pauses the listener (paused 2), is not delivered and not recorded (so a
 //   resume delivers it), and the thread is told once.
@@ -23,7 +23,7 @@
 //   an exit code, and three in a row tell the thread once. The note carries files, diffstat and the report path, and asks the thread
 //   to decide (nothing / todo / tell) and to check for cruft a new upstream feature could replace.
 //
-// The tool (log.mjs wraps listenerOp in defineTool as LISTENER_TOOL, a script-only tool like standing):
+// The tool (log.ts wraps listenerOp in defineTool as LISTENER_TOOL, a script-only tool like standing):
 // add / list / remove / pause / resume / test, on the calling thread's own listeners only, at most 10 per thread.
 import { mailbox } from "../harness/mail.ts";
 import { execFile } from "node:child_process";

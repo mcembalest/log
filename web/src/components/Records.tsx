@@ -80,7 +80,7 @@ function Line({ r, cols, open, on, toggle }: { r: Row; cols: string[]; open?: (r
   )
 }
 
-// One entry as stored, from the raw view's endpoint (raw.mjs): the main chat's or its thread's.
+// One entry as stored, from the raw view's endpoint (raw.ts): the main chat's or its thread's.
 function EntryJson({ entry, thread }: { entry: number; thread?: number }) {
   const [json, setJson] = useState<string>()
   useEffect(() => {

@@ -1,9 +1,9 @@
 // How log's context compacts: losslessly, with no model call. pi chooses the cut and keeps a
 // verbatim recent tail (everything from `firstKept` on); the hook replaces the range before it with a short fixed text
 // that this code builds (compactionText): the thread's open todos, the user's own messages from the replaced range verbatim,
-// and one line pointing at log.sqlite, where every entry stays verbatim and tools.history (history.mjs) searches it.
-// Pinned files, the standing-asks ledger (standing.mjs) and the keys (keys.mjs) already reach every request as system
-// sections, so the text does not copy them. When it compacts (the 45k-150k band) is cost.mjs.
+// and one line pointing at log.sqlite, where every entry stays verbatim and tools.history (history.ts) searches it.
+// Pinned files, the standing-asks ledger (standing.ts) and the keys (keys.ts) already reach every request as system
+// sections, so the text does not copy them. When it compacts (the 45k-150k band) is cost.ts.
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { CompactionTask, hook } from "@earendil-works/pi-durable";
 
@@ -11,10 +11,10 @@ import { CompactionTask, hook } from "@earendil-works/pi-durable";
 // own SUMMARY_PREFIX and places it with `head` = pi's firstKept), for every compaction in every thread: threshold,
 // manual and overflow alike. `text(compaction, api, context)` builds it (compactionText over the thread's open todos).
 //
-// `midTurn(conversationId)`: a turn of a harness that owns its session (harness.mjs: Neon's agy) is running in that
+// `midTurn(conversationId)`: a turn of a harness that owns its session (harness.ts: Neon's agy) is running in that
 // thread. A threshold compaction is declined then: the harness holds the turn's context itself, so the entry cannot
 // shrink it before the turn ends, and pi would ask again after every tool round. The next turn's own check compacts, and that turn starts a new session from the
-// compaction text and the kept messages (acp.mjs).
+// compaction text and the kept messages (acp.ts).
 //
 // A compaction admitted while the conversation is busy is placed at its next boundary, a tool round inside that turn
 // (then the next turn, still over the line on the CLI's own usage, compacts again). So a finished entry is held while a
@@ -67,7 +67,7 @@ const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 export const todoBrief = (t) =>
 	`- [${t.status ?? "pending"}] ${t.id}: ${oneLine(t.text)}${t.next ? ` · next: ${oneLine(t.next)}` : ""}${t.gate ? ` · gate: ${oneLine(t.gate)}` : ""}`;
 
-// The thread's open todos (owner = this thread, todos.mjs ownerOf): on the user's one list (`main`, the root conversation's
+// The thread's open todos (owner = this thread, todos.ts ownerOf): on the user's one list (`main`, the root conversation's
 // Todos doc), those whose owner is `cid` ("main" for the root); for a thread other than the root, also its own plan's
 // (`own`, its Todos doc) items owned by it or by no one. Deduplicated by id, in list order.
 export const threadTodos = ({ cid, rootId, main = [], own = [] }) => {
@@ -100,7 +100,7 @@ export const VERBATIM_HEADING = "The user's messages since the last compaction (
 export const VERBATIM_MAX_TOKENS = 4_000;
 const USER = "log.user";
 
-// "Sat 2030-01-05 19:26 EST", local time, as log.mjs stamps inputs.
+// "Sat 2030-01-05 19:26 EST", local time, as log.ts stamps inputs.
 export const stamp = (at) => {
 	const p = Object.fromEntries(
 		new Intl.DateTimeFormat("en-US", {
@@ -119,7 +119,7 @@ export const verbatimBlock = (entries, max = VERBATIM_MAX_TOKENS) => {
 	const shown = [];
 	let tokens = estimateTextTokens(VERBATIM_HEADING) + 40; // the heading and an omitted line
 	for (let i = said.length - 1; i >= 0; i--) {
-		// via "card": a live block's log.send after his click (log.mjs userInput): the card's words, marked as such.
+		// via "card": a live block's log.send after his click (log.ts userInput): the card's words, marked as such.
 		const { text, at, from, via } = said[i].data;
 		const one = `[${Number.isFinite(at) ? stamp(at) : "time unknown"}${from ? ` · ${from}` : ""}${via ? ` · via a ${via}, not typed` : ""}]\n${text}`;
 		const t = estimateTextTokens(one) + 1;

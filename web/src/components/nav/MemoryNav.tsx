@@ -376,6 +376,7 @@ function MemoryPeek({ part, data }: { part: Part; data: MemoryData }) {
               <Markdown
                 components={viewerMarkdown.components}
                 remarkPlugins={viewerMarkdown.plugins}
+                rehypePlugins={viewerMarkdown.mathRehype}
               >
                 {head.replace(/^---\n[\s\S]*?\n---\n/, "")}
               </Markdown>

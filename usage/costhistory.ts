@@ -8,7 +8,7 @@
 //   matches no pi.assistant entry is a compaction call, counted at its own time, on the thread whose pi.compaction
 //   entry it wrote (ended within a few seconds of it). A call that started within 1 s of such a call and wrote no
 //   entry of its own (a parallel compaction whose summary was dropped) goes on that call's thread.
-// - Before that, the lifetime snapshots (cost.mjs, log_state "usage") count them: the gap between two snapshots and the calls in
+// - Before that, the lifetime snapshots (cost.ts, log_state "usage") count them: the gap between two snapshots and the calls in
 //   between is put on that interval's compaction entries (split evenly), or on the later snapshot's bucket when there
 //   were none, as "other".
 // - The reference is pi-durable's own ledger: each conversation's pi.usage document, written in the same commit as each
@@ -18,7 +18,7 @@
 //   span matched (placed), as compactionCall cost, never more than the whole gap; what can't be placed stays in gap,
 //   and flag says |gap| > $0.01.
 //
-// Claude Code (claudecode.mjs): every Claude Code session on this machine (~/.claude/projects), the user's own and the
+// Claude Code (claudecode.ts): every Claude Code session on this machine (~/.claude/projects), the user's own and the
 // workers', priced with the same published table. A series of its own, `claudeCode`, never part of log's total: per
 // bucket { total, calls, cwds }, and overall { total, calls, models, cwds: { folder: { cost, calls } }, unpriced, fast,
 // first (the oldest call still on disk) }. A folder is where its session started.
@@ -498,7 +498,7 @@ export const dailyCost = ({ dbPath, telemetryPath, momentsPath, moments: momentR
 		d.threads[th] = (d.threads[th] ?? 0) + f.cost;
 	}
 
-	// Claude Code, its own series (claudecode.mjs).
+	// Claude Code, its own series (claudecode.ts).
 	const cc = (claude ?? claudeCodeCalls({ root: claudeRoot, since: Number.isFinite(lo) ? lo : 0 })).filter((c) => inWindow(c.at));
 	const ccAll = { total: 0, calls: 0, models: {}, cwds: {}, sources: {}, unpriced: 0, fast: 0, first: cc[0]?.at ?? null };
 	const runs = jobsDir ? jobRuns(jobsDir) : new Map();
@@ -640,7 +640,7 @@ const localMidnight = (t) => {
 
 // The route, cached: recomputed only when one of the files changed, and looked at no more than every 30s.
 // claude: where Claude Code keeps its sessions (default ~/.claude/projects).
-// tell(id, text): a third-person message into a thread, for cost-items.mjs's $100 alert (GET /api/cost/items).
+// tell(id, text): a third-person message into a thread, for cost-items.ts's $100 alert (GET /api/cost/items).
 // costItems' threads() and weekThreads(from), both from one read(): costItems asks threads() first, which reads, then
 // weekThreads() on that same data, so week ≤ lifetime for every thread. (get().threads is cached, and lagged a live
 // thread's newest calls behind the fresh week.) About 8 ms over the read; /api/cost/daily's cache is untouched.
@@ -657,7 +657,7 @@ export const itemThreads = (read) => {
 // worth it?" gate: the ! leaves every row in every client until the item reaches the next $100 above what it was
 // acknowledged at (acknowledged at $134, it returns at $200). An artifact or room whose week falls below $80 loses its
 // acknowledgement, so climbing back over is news too (checked once a minute, and on every GET).
-// Store: log_state "cost-acks" (state.mjs), { "<kind>:<id>": { usd, at } }.
+// Store: log_state "cost-acks" (state.ts), { "<kind>:<id>": { usd, at } }.
 // POST /api/cost/ack { key, usd } → { key, usd, at }; GET /api/cost/acks → { "<kind>:<id>": { usd, at } }.
 export const ACK_STEP = 100;
 const ACK_KEY = /^(job|todo|artifact|room):[\w.-]{1,128}$/;
@@ -738,7 +738,7 @@ export const costAcks = ({ home, items = () => undefined, tick = 60_000, now = D
 	};
 };
 
-// Moments are records, log_state store "moments", one per date (`node usage/moments.mjs add|set|rm`). $LOG_MOMENTS, a
+// Moments are records, log_state store "moments", one per date (`bun usage/moments.ts add|set|rm`). $LOG_MOMENTS, a
 // JSON file, replaces them for tests only.
 export const momentsPath = (env = process.env) => env.LOG_MOMENTS;
 export const momentRows = (home, env = process.env) =>
@@ -792,7 +792,7 @@ export const costHistory = ({ home, claude = CLAUDE_ROOT, tell }) => {
 			return "-";
 		}
 	};
-	// Claude Code's whole history on disk is read once (about 1.5 s for 750 MB; 3 GB), once ever: the index in log.sqlite (claudecode.mjs) keeps the parsed calls, so a restart
+	// Claude Code's whole history on disk is read once (about 1.5 s for 750 MB; 3 GB), once ever: the index in log.sqlite (claudecode.ts) keeps the parsed calls, so a restart
 	// reads only what the sessions appended since, and calls whose log Claude Code deleted stay counted:
 	// read it soon after startup rather than on the first request.
 	setTimeout(() => {
@@ -842,7 +842,7 @@ export const costHistory = ({ home, claude = CLAUDE_ROOT, tell }) => {
 	};
 };
 
-// `node costhistory.mjs [home] [by] [date]` prints the summary; with a date, that day's buckets and causes.
+// `bun costhistory.ts [home] [by] [date]` prints the summary; with a date, that day's buckets and causes.
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const home = process.argv[2] ?? logHome();
 	const by = process.argv[3] ?? "day";

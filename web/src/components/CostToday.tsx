@@ -5,7 +5,7 @@
 //
 // Data: GET /api/cost/daily?by=hour&from&to&calls=1 for the day (its buckets carry total, claudeCode, causes and threads;
 // its calls are log's model calls), the same for the day before (the header's comparison), and ?by=minute&from&to for
-// the hour picked (costhistory.mjs).
+// the hour picked (costhistory.ts).
 import { TZ } from "@/lib/instance"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react"
@@ -83,6 +83,27 @@ export function useDayTotal(day: number) {
     }
   }, [day])
   return v?.day === day ? v : undefined
+}
+
+// The laptops' Claude Code that day (view laptops: their OTel export), shown beside the total, never in it: the work
+// laptop runs on AP's key, and folding it in would hide Log's own trend.
+function useLaptops(day: number) {
+  const [v, setV] = useState<{ day: number; row?: { usd: number | null; ap: number | null; mbp: number | null } }>()
+  useEffect(() => {
+    let gone = false
+    const load = () =>
+      fetchQ("laptops", nyDay(day), false).then(
+        (q) => !gone && setV({ day, row: Array.isArray(q.value) ? (q.value[0] as { usd: number | null; ap: number | null; mbp: number | null }) : undefined }),
+        () => {},
+      )
+    load()
+    const timer = day + 86_400_000 > Date.now() ? setInterval(load, 60_000) : undefined
+    return () => {
+      gone = true
+      clearInterval(timer)
+    }
+  }, [day])
+  return v?.day === day ? v.row : undefined
 }
 
 export const CAUSES = [
@@ -204,6 +225,7 @@ export function CostToday() {
   const dayView = useDayTotal(day)
   const total = dayView?.usd
   const prior = useDayTotal(addDays(day, -1))?.usd
+  const laptops = useLaptops(day)
   const before = useWindow({ by: "hour", from: addDays(day, -1), to: day })
   // The hour opened below the chart: the one picked, else the latest that cost anything.
   const hour = data?.days.find((b) => b.date === picked) ?? [...(data?.days ?? [])].reverse().find((b) => overall(b) > 0)
@@ -250,6 +272,15 @@ export function CostToday() {
             <div className="text-xs text-muted-foreground tabular-nums">
               {prior != null ? `vs ${cents(prior)} ${isToday ? "yesterday" : "the day before"}` : before ? `vs ${cents(overall(before))} ${isToday ? "yesterday" : "the day before"}` : " "}
             </div>
+            {!!laptops?.usd && (
+              <div className="text-xs text-muted-foreground tabular-nums" data-laptops>
+                laptops:{" "}
+                <Num q="laptops" day={nyDay(day)}>
+                  {cents(laptops.usd)}
+                </Num>{" "}
+                (ap {cents(laptops.ap ?? 0)}, mbp {cents(laptops.mbp ?? 0)})
+              </div>
+            )}
           </div>
           <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={metric} onValueChange={(v) => v && setMetric(v as Metric)} className="self-start" aria-label="Chart unit">
             <ToggleGroupItem value="usd">Dollars</ToggleGroupItem>

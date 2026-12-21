@@ -1,9 +1,9 @@
 // Memory as rows: log's long-term memory is the table `memory` in log.sqlite, append-only
-// like `keys` (keys.mjs). There are no Memory files: the import (scripts/memory-rows.ts) carried every version of every
+// like `keys` (keys.ts). There are no Memory files: the import (scripts/memory-rows.ts) carried every version of every
 // file from the old git repo in, and scripts/memory-rows-check.ts proved it byte for byte before the repo was removed.
 //
 //   memory(id, topic, text, cites, at, by, commit, deleted)
-//     topic    the old path without .md ("me/preferences"), so a pin (pins.mjs, "me/preferences.md") maps 1:1
+//     topic    the old path without .md ("me/preferences"), so a pin (pins.ts, "me/preferences.md") maps 1:1
 //     text     the version's text (a BLOB only for an imported version whose bytes aren't UTF-8)
 //     cites    JSON array of log.sqlite entry ids the version rests on ([] for imported history)
 //     at       ms; an imported version's git author date

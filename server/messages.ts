@@ -51,8 +51,19 @@ export const toMessage = (entry) => {
 			const what = String(args.command ?? args.CommandLine ?? args.path ?? args.Path ?? args.query ?? args.code ?? JSON.stringify(args));
 			return { id: c.id, name: c.name, summary: what.split("\n").find((l) => l.trim()) ?? "" };
 		});
+	// parts: the reply in the order the model made it (thinking, text, tool calls), for the view's trace; only when it
+	// thought, as without thinking text then tools is the order anyway. A tool part is an index into tools.
+	const content = message.content ?? [];
+	let n = 0;
+	const parts = content.some((c: any) => c.type === "thinking")
+		? content.flatMap((c: any) =>
+				c.type === "thinking" ? (c.thinking?.trim() || c.redacted ? [{ k: "think", text: c.redacted ? "" : c.thinking }] : [])
+				: c.type === "text" ? (c.text?.trim() ? [{ k: "text", text: c.text }] : [])
+				: c.type === "toolCall" ? [{ k: "tool", i: n++ }]
+				: [])
+		: undefined;
 	// at: when the step began, so the contact card can say how long the current tool has been running.
-	return { id: i, role: "assistant", text: text(message), tools, at: message.timestamp, ...(message.usage?.cost?.total > 0 && { cost: message.usage.cost.total }), ...(message.stopReason === "aborted" && { stopped: true }), ...(message.stopReason === "error" && { error: failure(message.errorMessage) }) };
+	return { id: i, role: "assistant", text: text(message), tools, ...(parts && { parts }), at: message.timestamp, ...(message.usage?.cost?.total > 0 && { cost: message.usage.cost.total }), ...(message.stopReason === "aborted" && { stopped: true }), ...(message.stopReason === "error" && { error: failure(message.errorMessage) }) };
 };
 
 // The view shows its last TURNS turns at first (web/src/App.tsx), so a new view is sent only those, and asks for
@@ -65,3 +76,7 @@ export const recent = (list, turns = TURNS) => {
 	return { messages: list.slice(from), more: from > 0 };
 };
 
+
+// The thinking of the answer streaming now (a LiveDoc value), for the view's trace while it runs.
+export const liveThinking = (value: any) =>
+	(value?.generation?.message?.content ?? []).flatMap((c: any) => (c.type === "thinking" && c.thinking ? [c.thinking] : [])).join("\n\n");

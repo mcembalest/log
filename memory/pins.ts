@@ -1,8 +1,8 @@
 // The pinned memory topics: rows of log.sqlite's `pins` table.
-// path is the topic plus ".md" (me/preferences.md for the topic me/preferences, memtable.mjs), as when topics were
+// path is the topic plus ".md" (me/preferences.md for the topic me/preferences, memtable.ts), as when topics were
 // files. position orders them (the prompt takes them in order until the pin budget); `by` says who pinned.
 //   pins(path PRIMARY KEY, position, at ms, by)
-//   node ~/Code/log/pins.mjs add|rm <topic> | list     (LOG_HOME picks the home; a topic like me/preferences)
+//   bun ~/Code/log/memory/pins.ts add|rm <topic> | list     (LOG_HOME picks the home; a topic like me/preferences)
 import { logHome } from "../server/places.ts";
 import { stateDb } from "../server/state.ts";
 
@@ -42,5 +42,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 			const changed = cmd === "add" ? addPin(`${topic}.md`, "agent") : removePin(`${topic}.md`);
 			console.log(`${cmd} ${topic}: ${changed ? "done" : "no change"}`);
 		}
-	} else (console.log("usage: node pins.mjs add|rm <topic, like me/preferences> | list"), (process.exitCode = 2));
+	} else (console.log("usage: bun pins.ts add|rm <topic, like me/preferences> | list"), (process.exitCode = 2));
 }

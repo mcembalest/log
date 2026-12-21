@@ -1,4 +1,4 @@
-// Check 2: every pi.assistant entry's recorded usage.cost.total vs tokens x published price (lib.mjs), recomputed here.
+// Check 2: every pi.assistant entry's recorded usage.cost.total vs tokens x published price (lib.ts), recomputed here.
 // Also checks that the recorded parts add up to the recorded total.
 // node usage/audit/2-per-call.ts
 import { assistants, isQuota, price, usd, verdict } from "./lib.ts";

@@ -8,7 +8,7 @@ import { dataRootOf, HARD_FLAGS, hardEnv, inWritable, repoGuard, sealed, stagedG
 // ---- Who wrote a file from outside ----
 // Only evidence counts, cheapest sound kind first; with none the writer is unknown. Two kinds:
 //   - a rexcel job: an agent job open around the write whose Claude Code transcript (found by the job's cel block, as
-//     jobs.mjs's joinUsage finds it) has a file-writing tool call (Write, Edit, MultiEdit, NotebookEdit) on exactly
+//     jobs.ts's joinUsage finds it) has a file-writing tool call (Write, Edit, MultiEdit, NotebookEdit) on exactly
 //     this path in the JOB_WINDOW before the file's mtime.
 //     Exactly one such job, or it stays unknown.
 //   - a git commit: the newest commit touching the path, committed at or after the write (git's time is in seconds),
@@ -75,9 +75,9 @@ export const jobWriter = (path, mtime, { home, projects = process.env.REXCEL_CLA
 	);
 	return hits.length === 1 ? { kind: "job", id: hits[0].id, cel: hits[0].addr } : undefined;
 };
-// Never in a folder a container writes (a contained job's worktree or git dir: safegit.mjs sealed), and hardened
+// Never in a folder a container writes (a contained job's worktree or git dir: safegit.ts sealed), and hardened
 // (HARD_FLAGS) elsewhere. A file in ~/Artifacts (a container may write
-// it) is looked up through safegit.mjs stagedGit (the data repo's own .git over a Mac-only staging tree; nothing of
+// it) is looked up through safegit.ts stagedGit (the data repo's own .git over a Mac-only staging tree; nothing of
 // the tree read, so a nested repo there is never found); a file in any other folder a container writes gets no git at
 // all (a repo found there would be the container's); elsewhere git runs in the file's folder past repoGuard.
 // mk(rel, lit): the args, given the file as a revision path (rel) and as a pathspec (lit).

@@ -1,4 +1,4 @@
-# Bun is the installer only; Node runs everything. Mirrors ~/.npmrc.
+# Bun installs and runs Log. Mirrors ~/.npmrc.
 [install]
 exact = true
 ignoreScripts = true

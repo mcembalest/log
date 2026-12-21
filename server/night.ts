@@ -3,7 +3,7 @@
 // Tonight card, no hourly ticks and no morning note: a fixed
 // routine, no card. The jobs are listed in ROUTINE below or in the config's `jobs`; their reports go to each todo's
 // owner as usual. NIGHT.md keeps the rule for what may run unattended.
-// Config: log_state "night" ({ routine, enabled, beside, jobs }; `node state.mjs set night '<json>'`). State:
+// Config: log_state "night" ({ routine, enabled, beside, jobs }; `bun state.ts set night '<json>'`). State:
 // log_state "night-state": { last (the
 // night's date, named by the routine's own date), runs: [{ night, at, name, todo, kind, set|error, id, dir }] }. It
 // fires at most once a night; after downtime it runs once on the next start if the time passed unfired, never twice.
@@ -26,7 +26,7 @@ import { memoryDb, readTopic, stringOf } from "../memory/memtable.ts";
 // container, changed only by a landed commit); the routine never reads ~/Workers/briefs, which the log shell writes.
 // Before the job is set, the Mac makes its folder <log home>/vetdb/<night>/<job name> (fillNight) and fills it:
 //   brief.md          the template with tonight's digest (digestOf: today's ~/Code/log commit subjects, today's
-//                     decisions-history entries (the memory topic, memtable.mjs; git read by safegit's git)
+//                     decisions-history entries (the memory topic, memtable.ts; git read by safegit's git)
 //   UI.md             a copy of ~/Artifacts/Log/UI.md (readIn: a regular file, every folder on its way a real one)
 //   night-log.sqlite  `db: true` only: a consistent copy of log.sqlite (VACUUM INTO, read-only on the source)
 // then sets it with `--task <that folder>/brief.md`. workers/contained mounts that one folder (never the night's, never
@@ -36,7 +36,7 @@ import { memoryDb, readTopic, stringOf } from "../memory/memtable.ts";
 // container starts: no waiting. The server removes a folder once its job's record closes (reapCopies, every check), and
 // the next routine's start removes any left from an earlier night (sweepCopies); each by lstat, only the names the Mac
 // writes, never through a link, one try per folder so one bad entry can't stop the routine.
-// vet-memos and rex-experiment are data-repo jobs: each --cwd must be a subfolder of ~/Artifacts (jobs.mjs dataCwd
+// vet-memos and rex-experiment are data-repo jobs : each --cwd must be a subfolder of ~/Artifacts (jobs.ts dataCwd
 // refuses the repo's top), has no worktree and doesn't land; the Mac commits its changes when it ends DONE. Their
 // "job <id>: <cwd> (data-repo job)" line parses with jobIdOf like a worktree job's.
 export const ROUTINE = [
@@ -168,7 +168,7 @@ export const templateOf = (job, repo) => {
 };
 // Tonight's digest for the briefs: the subjects of ~/Code/log's commits since `since` (safegit's git, in the Mac's own
 // checkout `repo`), the entries of the memory topic decisions-history dated `night` (each "- <date> …" line and the
-// indented lines under it; memtable.mjs, a row of log.sqlite), and the bytes of ~/Artifacts/Log/UI.md. ~/Artifacts is the
+// indented lines under it; memtable.ts, a row of log.sqlite), and the bytes of ~/Artifacts/Log/UI.md. ~/Artifacts is the
 // log shell's to write: it is read by safegit readIn (every folder on the way a real one, the file opened O_NOFOLLOW,
 // checked again after), so no link there makes the Mac copy another file into the job's folder. { text, ui } (ui
 // undefined when unreadable).
@@ -405,7 +405,7 @@ export const startNight = ({
 	return setInterval(check, every).unref();
 };
 
-// `node night.mjs [home]` prints the routine and tonight's time, then the last results.
+// `bun night.ts [home]` prints the routine and tonight's time, then the last results.
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const home = process.argv[2] ?? logHome();
 	const cfg = readConfig(home);

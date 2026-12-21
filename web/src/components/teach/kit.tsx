@@ -7,7 +7,7 @@
 // direction, one dot per trip, in story order on one cycle per picture (Trip). The one accent: the dots, and what the user sees.
 // Reduced motion: the lines stay, the dots go. Depth is in the part modals (./parts.ts), one tap away.
 // Every word is at least 14 of 440 units, so it is 11px in the 350px frame at 390 and nothing scrolls sideways.
-// Nothing here is placed by hand: ELK lays every picture out (./graphs.ts, ./layout.mjs) and ./Diagram.tsx draws it with
+// Nothing here is placed by hand: ELK lays every picture out (./graphs.ts, ./layout.ts) and ./Diagram.tsx draws it with
 // these pieces, so Flow, Label and Trip only ever get ELK's routes and label boxes.
 import { createContext, useContext, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type SVGProps } from "react"
 import { cn } from "@/lib/utils"
@@ -66,6 +66,28 @@ export function Trip({ d, at: [t0, t1] }: { d: string; at: [number, number] }) {
       <animateMotion dur={`${T}s`} repeatCount="indefinite" path={d} keyPoints="0;0;1;1" keyTimes={`0;${a};${b};1`} calcMode="linear" />
       <animate attributeName="opacity" dur={`${T}s`} repeatCount="indefinite" values="0;1;0" keyTimes={`0;${a};${b}`} calcMode="discrete" />
     </circle>
+  )
+}
+
+// Live traffic on a path: n requests in the last hour, replayed in a minute, one small dot each, evenly spaced (the
+// server keeps counts per minute, not instants). A dot takes as long as a story trip on that path; m dots share it.
+export function Live({ d, len, n }: { d: string; len: number; n: number }) {
+  const reduced = useReducedMotion()
+  if (reduced || !(n > 0)) return null
+  const gap = 60 / n
+  const ride = 0.5 + len / 180
+  const m = Math.ceil(ride / gap)
+  const D = (m * gap).toFixed(3)
+  const k = Math.min(ride / (m * gap), 1).toFixed(4)
+  return (
+    <g aria-hidden className="pointer-events-none">
+      {Array.from({ length: m }, (_, i) => (
+        <circle key={i} r={2.4} opacity={0} className="fill-foreground/70">
+          <animateMotion dur={`${D}s`} begin={`${(i * gap).toFixed(3)}s`} repeatCount="indefinite" path={d} keyPoints="0;1;1" keyTimes={`0;${k};1`} calcMode="linear" />
+          <animate attributeName="opacity" dur={`${D}s`} begin={`${(i * gap).toFixed(3)}s`} repeatCount="indefinite" values="1;0" keyTimes={`0;${k}`} calcMode="discrete" />
+        </circle>
+      ))}
+    </g>
   )
 }
 

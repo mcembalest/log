@@ -1,8 +1,8 @@
 // How the user uses the view, for the Usage system
 // beside cost and telemetry. POST /api/use { events: [...] } (web/src/lib/use.ts) appends one line per event to
-// log_state "use" (state.mjs), stamped with the sending device the way /api/send tells them apart. Nothing else reads or
-// sends it: usage/use.mjs summarizes it for the Usage thread, and it leaves the mini only inside the encrypted
-// R2 backup (backup.mjs, inside log.sqlite).
+// log_state "use" (state.ts), stamped with the sending device the way /api/send tells them apart. Nothing else reads or
+// sends it: usage/use.ts summarizes it for the Usage thread, and it leaves the mini only inside the encrypted
+// R2 backup (backup.ts, inside log.sqlite).
 //
 // Only the live view records. A POST whose Origin (else Referer) is not log's own port on localhost (4747) or Tailscale
 // serve's https://<host>.ts.net is refused (403, nothing written), so a Vite preview (:4878, proxying /api here) or a
@@ -79,7 +79,7 @@ export const fromView = (headers, port) => {
 	return u.protocol === "https:" && u.hostname.endsWith(".ts.net") && !u.port;
 };
 
-// log.mjs: if (await handleUse(req, res, url, { home, sender })) return;
+// log.ts: if (await handleUse(req, res, url, { home, sender })) return;
 export async function handleUse(req, res, url, { home, sender, port = Number(process.env.REXCEL_PORT) || 4747 }) {
 	if (url.pathname !== "/api/use") return false;
 	if (req.method !== "POST") return res.writeHead(405).end(), true;

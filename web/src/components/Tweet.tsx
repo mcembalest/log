@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { cardDate, pieces, tweetRef, type Facet } from "@/lib/tweet"
 
-// A tweet link on a line of its own, drawn as a static card from its snapshot (tweets.mjs: frozen on the first look, its
+// A tweet link on a line of its own, drawn as a static card from its snapshot (tweets.ts: frozen on the first look, its
 // pictures served from /media/tweets). No X script, no counts. Until the snapshot loads, or if it never does, the plain link.
 
 type Media = { type: string; url?: string; thumbnail_url?: string; width?: number; height?: number; altText?: string }

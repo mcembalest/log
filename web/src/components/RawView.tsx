@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { Braces, ChevronRight } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Toggle } from "@/components/ui/toggle"
+import { ThinkingToggle } from "@/components/Trace"
 import { Item } from "@/components/ui/item"
 import { cn } from "@/lib/utils"
 import { adopt, setView, useView } from "@/lib/view"
@@ -179,6 +180,7 @@ export function RawBar({ before, context }: { before?: ReactNode; context?: stri
   return (
     <div className="flex justify-end px-3 pt-1.5">
       {before}
+      <ThinkingToggle />
       {context && <ContextButton url={context} />}
       <RawToggle />
     </div>

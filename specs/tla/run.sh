@@ -38,6 +38,7 @@ if [ -x "$ES" ]; then
   expect "JobResidue bug (mbox checker leak)" 13 JobResidue.tla JobResidue_MboxNoRestart.cfg
   expect "JobResidue bug (unContain lost on restart)" 13 JobResidue.tla JobResidue_BuilderRestart.cfg
   expect "BuilderCheckerLease open bug (todoGuard TOCTOU)" 12 BuilderCheckerLease.tla BuilderCheckerLease_TodoGuard.cfg
+  expect "TodoLifecycle without sweepGates (gate never leaves view)" 13 TodoLifecycle.tla TodoLifecycle_NoSweep.cfg
   expect "BuilderCheckerLease open bug (queued never expires)" 13 BuilderCheckerLease.tla BuilderCheckerLease_Queued.cfg
   # Trace check: every todo's recorded history in log.sqlite is a behaviour of TodoLifecycle (todo-trace.ts).
   BUN=${BUN:-$(command -v bun || echo "$HOME/.bun/bin/bun")}

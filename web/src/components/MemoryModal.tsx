@@ -3,8 +3,8 @@
 // window: it steers every reply). Each part is one row: what it is, how it crosses the boundary (always, by
 // compaction, on demand) and its size. Driving is moving a part across, or changing it: Pin / Unpin a memory topic
 // (POST /api/memory/pin), Edit it (MemoryTopic's Edit, POST /api/memory/topic: a new version by the user), Correct the
-// context (a message to log). Recent changes, the newest memory rows, sit quietly at the bottom. Server: memory.mjs;
-// topics are rows of log.sqlite's memory table (memtable.mjs), not files.
+// context (a message to log). Recent changes, the newest memory rows, sit quietly at the bottom. Server: memory.ts;
+// topics are rows of log.sqlite's memory table (memtable.ts), not files.
 import { useCallback, useEffect, useState } from "react"
 import Markdown from "react-markdown"
 import { ArrowUp, Pin, PinOff } from "lucide-react"
@@ -259,7 +259,7 @@ export function SummaryView({ md, send }: { md: MarkdownSetup; send: (text: stri
         <div className="text-note text-muted-foreground">No compaction yet.</div>
       ) : (
         <div className={cn(md.className, "max-w-none text-note")}>
-          <Markdown components={md.components} remarkPlugins={md.plugins}>
+          <Markdown components={md.components} remarkPlugins={md.plugins} rehypePlugins={md.mathRehype}>
             {summary.markdown}
           </Markdown>
         </div>

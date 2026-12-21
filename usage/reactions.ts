@@ -95,15 +95,16 @@ const RULES = [
 	},
 	{
 		id: "mail-late",
-		line: "a letter delivered more than 12 h after it was sent (mail wakes a thread at 6 h since 7d5dd17)",
+		line: "a letter delivered later than the sweep allows: 24 h for fyi, 6 h otherwise, plus the 10-min sweep (harness/mail.ts, 15262f2)",
 		since: 1796647029000, // The 6 h sweep
 		owner: LOG_ROOM,
-		reaction: "Mail is reaching these threads late despite the 6 h sweep; the mail design is yours.",
+		reaction: "Mail is reaching these threads later than the sweep allows (24 h fyi, 6 h else); the mail design is yours.",
 		measure: (w) => {
 			const out = new Map();
 			for (const [t, rs] of byThread(run("mail-age", w))) {
-				const late = rs.filter((r) => r.age_h > 12 && r.sent_ms >= (w.since ?? 0));
-				if (late.length) out.set(t, { value: Math.max(...late.map((r) => r.age_h)), say: `${late.length} letters arrived over 12 h old, the oldest ${Math.max(...late.map((r) => r.age_h))} h` });
+				const late = rs.filter((r) => r.age_h > r.allowed_h && r.sent_ms >= (w.since ?? 0));
+				const over = Math.max(...late.map((r) => r.age_h - r.allowed_h));
+				if (late.length) out.set(t, { value: over, say: `${late.length} letters arrived past their sweep age (24 h fyi, 6 h else), the worst ${over.toFixed(2)} h over` });
 			}
 			return out;
 		},

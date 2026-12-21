@@ -1,6 +1,7 @@
 // The Cost modal's Today tab opens on this: one row per provider/plan in use today (turns, tokens, dollars, quota), from
-// GET /api/usage/quota?since=<local midnight> (quota.mjs). Anthropic's quota is its rate-limit headers (5h, 7d, overage);
-// Gemini AI Pro's is the last 429 and its reset, or today's share of the week's tokens. Claude Code has no quota headers.
+// GET /api/usage/quota?since=<local midnight> (quota.ts). Anthropic's quota is its rate-limit headers (5h, 7d, overage);
+// Gemini AI Pro's is the last 429 and its reset, or today's share of the week's tokens. Claude Code sends no quota
+// headers but runs on the same Claude plan, so its row points to the windows above (the contact card shows one plan).
 import { Num } from "@/components/Num"
 import { useEffect, useState, type ReactNode } from "react"
 import { tokens, usd } from "@/lib/cost"
@@ -74,7 +75,7 @@ export function UsageTable({ day, isToday, view, dayName }: { day: number; isTod
   const t = q.today
   const rows: { name: string; row: Row; quota: ReactNode; equiv?: boolean; v?: number | null; q?: string }[] = [
     { name: "Anthropic (log threads)", row: t.anthropic, quota: anthropicQuota(q), v: view?.threads, q: "thread-cost" },
-    { name: "Anthropic (Claude Code)", row: t.claudeCode, quota: "—", v: view?.claude_code, q: "cost-today" },
+    { name: "Anthropic (Claude Code)", row: t.claudeCode, quota: t.anthropic.turns > 0 ? "same Claude plan as above" : anthropicQuota(q), v: view?.claude_code, q: "cost-today" },
     { name: "Gemini AI Pro", row: t.agyPro, quota: proQuota(q, t.agyPro), equiv: true },
     { name: "Gemini key", row: t.agyKey, quota: "—" },
   ].filter((r) => r.row.turns > 0)

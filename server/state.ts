@@ -1,7 +1,7 @@
 // The state log keeps outside its conversations, in log.sqlite's
-// table `log_state`, not in side files under ~/.log. Like `keys` (keys.mjs) and `listeners` (listeners.mjs) it is a
+// table `log_state`, not in side files under ~/.log. Like `keys` (keys.ts) and `listeners` (listeners.ts) it is a
 // plain table beside pi-durable's own, not a pi-durable document: these stores belong to the server, not to one
-// conversation, several are read and written synchronously before the Session opens (heal.mjs) or from other processes
+// conversation, several are read and written synchronously before the Session opens (heal.ts) or from other processes
 // (workers/gws-guard, usage/*.mjs), and none needs a commit with entries.
 //
 //   log_state(store, key, value, at)   value is JSON; at is ms when written
@@ -89,7 +89,7 @@ export const lines = (store, home, { after = -1 } = {}) =>
 		.all(store, after)
 		.map((r) => JSON.parse(r.value));
 
-// `node state.mjs get <store>` prints a document (a log: its lines); `node state.mjs set <store> '<json>'` replaces one,
+// `bun state.ts get <store>` prints a document (a log: its lines); `bun state.ts set <store> '<json>'` replaces one,
 // for the stores people set by hand (night, pdf). LOG_HOME picks the home.
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const [cmd, store, json] = process.argv.slice(2);
@@ -97,5 +97,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	else if (cmd === "get" && store) {
 		const doc = getDoc(store, undefined);
 		console.log(JSON.stringify(doc !== undefined ? doc : lines(store), null, 1));
-	} else console.log("usage: node state.mjs get <store> | set <store> '<json>'"), (process.exitCode = 2);
+	} else console.log("usage: bun state.ts get <store> | set <store> '<json>'"), (process.exitCode = 2);
 }

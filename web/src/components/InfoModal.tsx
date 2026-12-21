@@ -218,7 +218,7 @@ function ZoomImage({ src }: { src: string }) {
 }
 
 // One tool call in full: a wide modal, stacked on Info.
-function ToolModal({ id, onClose }: { id: string; onClose: () => void }) {
+export function ToolModal({ id, onClose }: { id: string; onClose: () => void }) {
   const [call, setCall] = useState<ToolCall | "missing">()
   useEffect(() => {
     fetch(`/api/tool/${encodeURIComponent(id)}`)

@@ -14,6 +14,7 @@ import { setRaw } from "@/components/RawView"
 import type { Queued, Message } from "@/App"
 import { widthOf, measure, Bubble, TurnCost, MessageBubble, QueuedBubble } from "@/components/Message"
 import { Prose } from "@/components/Prose"
+import { TraceTurn, useThinking } from "@/components/Trace"
 
 // Scrolls to a message's bubble and lights it up for a moment (useTranscript's jump finds it, within its transcript).
 function flash(el: HTMLElement, smooth = true) {
@@ -42,7 +43,7 @@ export function toTurns(messages: Message[]): Turn[] {
 
 // ---- Latent messages (preview flag `latent`) ----
 // Job and event notes and third-person drop-ins are latent: the model still gets them unchanged, and log's instructions
-// (log.mjs, section "latent") have it end a turn that has nothing for the user with a final text of exactly QUIET. Each run of
+// (log.ts, section "latent") have it end a turn that has nothing for the user with a final text of exactly QUIET. Each run of
 // consecutive latent messages and their quiet replies folds into one thin row ("6 notes · 19:52–20:03") that opens
 // inline to the turns as they render without the flag. The user's own messages, a compaction line, any reply that isn't
 // quiet, and a latent message whose reply isn't (or hasn't come yet) show as before.
@@ -126,10 +127,11 @@ export const AssistantTurn = memo(function AssistantTurn({ messages, tail, retry
   const failed = messages.at(-1)?.error
   // The turn's model calls, summed: shown only in a bubble's menu (UI.md §Rules 7: pills where you go looking).
   const cost = messages.reduce((s, m) => s + (m.cost ?? 0), 0)
+  const trace = useThinking()
   return (
     <TurnCost.Provider value={tail ? undefined : cost}>
     <div className="flex flex-col gap-1">
-      {messages.map((m, i) => (
+      {trace ? <TraceTurn messages={messages} /> : messages.map((m, i) => (
         <Fragment key={m.id}>
           {m.text.trim() && (
             <div data-log={m.id}>
@@ -188,7 +190,7 @@ const TURNS = 60
 
 // A message sent while log is busy, waiting to be placed. A follow-up waits for the answer; Steer makes it
 // join the running work after the current tool round instead.
-// A note from the cel event watcher (events.mjs), not from the user: a small grey centered line per event or job report
+// A note from the cel event watcher (events.ts), not from the user: a small grey centered line per event or job report
 // ("[job · 23:41:05 · cel(1.0) · brief.md · todo x] done: DONE: …"), its screen excerpt and records hidden until tapped.
 // Open or folded is kept by the message's id (lib/fold).
 export const EventLine = memo(function EventLine({ id, text, queued }: { id: string; text: string; queued?: boolean }) {
@@ -312,7 +314,7 @@ function useActivity(turns?: Turn[]) {
 // The main chat's and an artifact thread's scrolling, shared: where the view stays, the "New message" pill, Show
 // earlier, and jumping to a message (a quote's original). main is the scrolling element, content what it scrolls.
 // more/earlier: older messages still on the server (the main chat's), fetched when Show earlier runs out.
-export function useTranscript({ messages, live, queue, more = false, earlier }: { messages: Message[]; live: { busy: boolean; text: string }; queue: Queued[]; more?: boolean; earlier?: (all?: boolean) => Promise<void> }) {
+export function useTranscript({ messages, live, queue, more = false, earlier }: { messages: Message[]; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; more?: boolean; earlier?: (all?: boolean) => Promise<void> }) {
   const main = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
   // What log adds never moves the view, even at the bottom: a "New message" pill offers the way down instead. Only the user
@@ -491,9 +493,22 @@ export function useTranscript({ messages, live, queue, more = false, earlier }: 
 }
 
 // The answer still streaming in, shown inside the current turn, above its steps.
-export function Pending({ live, turns }: { live: { busy: boolean; text: string }; turns?: Turn[] }) {
+export function Pending({ live, turns }: { live: { busy: boolean; text: string; thinking?: string }; turns?: Turn[] }) {
   const mobile = useMobile()
+  const trace = useThinking()
   if (!live.busy) return null
+  // With the trace on, the thought streaming now shows on its spine, and stays above the answer once that starts.
+  if (trace && live.thinking?.trim())
+    return (
+      <div data-log="live" className="flex flex-col gap-1">
+        <TraceTurn messages={[]} live={live.thinking} done={!!live.text} />
+        {live.text && (
+          <Bubble role="assistant" wide={widthOf(live.text, mobile)}>
+            <Prose text={live.text} caret />
+          </Bubble>
+        )}
+      </div>
+    )
   return live.text ? (
     <div data-log="live">
       <Bubble role="assistant" wide={widthOf(live.text, mobile)}>
@@ -507,7 +522,7 @@ export function Pending({ live, turns }: { live: { busy: boolean; text: string }
 
 // What a transcript shows inside its content: Show earlier, the last `shown` turns, the answer streaming in, and
 // what waits in the queue. retry/onSteer: the conversation's own.
-export function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<typeof useTranscript>; live: { busy: boolean; text: string }; queue: Queued[]; retry: () => void; onSteer?: (id: string) => void }) {
+export function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<typeof useTranscript>; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; retry: () => void; onSteer?: (id: string) => void }) {
   const mobile = useMobile()
   const { turns, shown } = t
   const pending = live.busy && <Pending live={live} turns={turns} />

@@ -32,19 +32,19 @@ Principles from the user.
 What Rex can't do today, and Rexcel works around: no per-pane colors, no shell titles (OSC titles
 are ignored for shells, hence prompt.zsh), no hover, and panes are opaque (floating layers can
 overlay, but nothing is transparent). No feedback notes are kept (2 Nov); log checks Rex updates daily instead
-(the Rex thread's `software` listener, listeners.mjs).
+(the Rex thread's `software` listener, listeners.ts).
 
 ## One worktree per job
 
 `rexcel set ADDR '> …' --cwd REPO --worktree --uncontained` gives the job its own git worktree (a message formula
 without `--uncontained` runs contained, which is always a worktree job: workers/container/README.md),
-`~/.rexcel/worktrees/<repo>-<job>` on branch `job/<job>` from the repo's HEAD (places.mjs `worktreeRoot`). Its
+`~/.rexcel/worktrees/<repo>-<job>` on branch `job/<job>` from the repo's HEAD (places.ts `worktreeRoot`). Its
 agent starts there fresh (the formula gains `/clear |`), so two jobs in one repo never see each other's half-done
 files, and the live checkout changes only when a job lands. The formula tells the agent to run `rexcel land JOB`
 before DONE: it rebases the branch onto main and fast-forwards main, one landing per repo at a time, then removes the
 worktree and branch. A conflict, or uncommitted changes in main to a file the job changed, stops it; nothing is forced,
 the branch stays, and the agent reports FAILED with the reason. Each job cleans up after itself when it closes
-(BRIEF-cruft-jobend, jobs.mjs `cleanupJob`), its own residue only: landed or a checker's verdict, everything; DONE and
+(BRIEF-cruft-jobend, jobs.ts `cleanupJob`), its own residue only: landed or a checker's verdict, everything; DONE and
 not landed yet, its container, network and scratch (the worktree and git dir wait for the land); FAILED, stopped or
 removed, all of it at once, its branch first kept in the repo so `rexcel land` still lands good commits. Nothing an
 open record holds (a record continuing it after a rename, or after a replace by the same formula; a rename whose
@@ -71,7 +71,7 @@ brief, todo, log thread, and `transcript`, the Claude Code session it ran in; th
 A run ends on its agent's last mark (DONE:, VERIFIED:, FAILED:). A mark printed while background shells still run is
 interim: the run ends when they do (PLAN-check, 14 Nov, printed FAILED: while its bench still ran). A mark stands when
 the agent sits idle on it, nothing printed after it, its screen unchanged for 5 minutes: the run closes on it with
-"background shells left open (k)" and the engine settles the cel for its readers (events.mjs, a "settled" record in log.sqlite). Only a new
+"background shells left open (k)" and the engine settles the cel for its readers (events.ts, a "settled" record in log.sqlite). Only a new
 run of a cel is a settle: a turn the engine didn't type (the news of a shell ending or killed), a record corrected by
 hand or by `rexcel fix`, never reruns a `-b` reader, and a checker's news turn is no new record. Checker formulas say
 it: "Stop your own polling loops and background shells before you print the verdict." (briefs/README.md has the words.)

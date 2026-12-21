@@ -2,7 +2,7 @@
 // - Anthropic: pi-ai's `onResponse` stream option gives each HTTP response's headers; the `anthropic-ratelimit-*` ones
 //   (unified-* too, on subscription auth) become `quota.*` attributes on the request's telemetry span.
 // - Gemini AI Pro (agy): an `Individual quota reached` / 429 answer, and each pro/key plan switch, is a row of
-//   log_state "quota" (one record per line). agy.mjs parses the text; this file appends and reports.
+//   log_state "quota" (one record per line). agy.ts parses the text; this file appends and reports.
 // - quotaReport() is GET /api/usage/quota: the latest state, the last exhaustion, and turns/tokens since the reset.
 import { TZ } from "../server/organs.ts";
 import { join } from "node:path";
@@ -98,7 +98,7 @@ export const planStates = (report, now = Date.now()) => {
 	};
 };
 
-// opts: { home, telemetryPath?, now?, prices, since? (ms: local midnight, for `today`), claudeCode? (claudecode.mjs calls since then) } (prices: agy.mjs's NEON_KEY_PRICES, $ per million tokens).
+// opts: { home, telemetryPath?, now?, prices, since? (ms: local midnight, for `today`), claudeCode? (claudecode.ts calls since then) } (prices: agy.ts's NEON_KEY_PRICES, $ per million tokens).
 export const quotaReport = ({ home, telemetryPath = join(home, "telemetry.sqlite"), now = Date.now(), prices, since, claudeCode }) => {
 	const rows = readQuota(home);
 	const exhausted = rows.filter((r) => r.kind === "exhausted").sort((a, b) => a.at - b.at);
@@ -118,9 +118,10 @@ export const quotaReport = ({ home, telemetryPath = join(home, "telemetry.sqlite
 			for (const r of db.prepare(SPANS).all(Math.min(anchor, now - WEEK, since ?? Infinity))) {
 				const a = JSON.parse(r.a ?? "{}");
 				const key = isKeyTurn(a);
-				if (a.provider === "agy") {
-					if (r.at >= anchor) sum(agy[key ? "key" : "pro"], a);
-					if (since !== undefined && r.at >= since) sum(today[key ? "agyKey" : "agyPro"], a);
+				if (a.provider === "agy" || a.provider === "google") {
+					const paid = a.provider === "google" || key;
+					if (r.at >= anchor) sum(agy[paid ? "key" : "pro"], a);
+					if (since !== undefined && r.at >= since) sum(today[paid ? "agyKey" : "agyPro"], a);
 				} else if (a.provider === "anthropic") {
 					if (r.at >= now - WEEK) sum(anthropic, a);
 					if (since !== undefined && r.at >= since) sum(today.anthropic, a);

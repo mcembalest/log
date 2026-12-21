@@ -1,4 +1,4 @@
-// The Usage modal's Workers view: every job Rexcel ran for log (one job record each, jobs.mjs), over time, so the user can
+// The Usage modal's Workers view: every job Rexcel ran for log (one job record each, jobs.ts), over time, so the user can
 // compare worker systems by spend, tokens and how often they succeed. One compact table: a line per model on top
 // (jobs, how many ended well, median wall time, tokens and cost per job), then each job, newest first, by day.
 //
@@ -7,6 +7,7 @@
 // hollow: time and folder only, or no session found). Shell formulas have no model and no tokens.
 import { useEffect, useMemo, useState } from "react"
 import { usd } from "@/lib/cost"
+import { Num } from "@/components/Num"
 import { cn } from "@/lib/utils"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -129,10 +130,10 @@ export function Workers() {
     }).sort((a, b) => b.n - a.n)
   }, [shown])
   const days = useMemo(() => {
-    const out: { day: string; jobs: Job[]; cost: number }[] = []
+    const out: { day: string; iso: string; jobs: Job[]; cost: number }[] = []
     for (const j of shown) {
       const d = fmtDay(at(j))
-      if (out.at(-1)?.day !== d) out.push({ day: d, jobs: [], cost: 0 })
+      if (out.at(-1)?.day !== d) out.push({ day: d, iso: new Date(at(j)).toLocaleDateString("en-CA"), jobs: [], cost: 0 })
       out.at(-1)!.jobs.push(j)
       out.at(-1)!.cost += j.usage?.cost ?? 0
     }
@@ -202,7 +203,9 @@ export function Workers() {
               <div key={d.day} className="flex flex-col">
                 <div className="flex items-baseline justify-between border-b border-border/50 pt-3 pb-1 text-xs font-medium text-muted-foreground">
                   <span>{d.day}</span>
-                  <span className="tabular-nums">{usd(d.cost)}</span>
+                  <Num q="jobs-cost" day={d.iso} className="tabular-nums">
+                    {usd(d.cost)}
+                  </Num>
                 </div>
                 {d.jobs.map((j) => (
                   <div
@@ -222,7 +225,13 @@ export function Workers() {
                     </span>
                     <span className="hidden text-right sm:inline">{dur(j.wall)}</span>
                     <span className="hidden text-right sm:inline">{tokens(j.usage?.tokens)}</span>
-                    <span className="text-right sm:text-right">{j.usage && j.usage.confidence !== "none" ? usd(j.usage.cost) : "–"}</span>
+                    <span className="text-right sm:text-right">
+                      {j.usage && j.usage.confidence !== "none" ? (
+                        <Num q="job-cost" args={{ job: j.id, from: j.id.slice(0, 4) + "-" + j.id.slice(4, 6) + "-" + j.id.slice(6, 8) }} className="tabular-nums">
+                          {usd(j.usage.cost)}
+                        </Num>
+                      ) : "–"}
+                    </span>
                     <span className="hidden items-center justify-end sm:flex">
                       <Sure u={j.usage} />
                     </span>

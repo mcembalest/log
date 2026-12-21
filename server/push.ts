@@ -1,9 +1,9 @@
 // Web Push for log's Home Screen app, with node:crypto only: a VAPID ES256 JWT (RFC 8292) and aes128gcm payload
 // encryption (RFC 8291). The VAPID private key is made once and kept in the macOS Keychain (service rexcel-vapid).
-// Subscriptions are in log_state "push" (state.mjs).
+// Subscriptions are in log_state "push" (state.ts).
 //
 // When: a new gate, and nothing else. A gate is new when an open one appears or its
-// text changes (todos.mjs's gateAt), and it is pushed once, whether or not a view of log is visible. Not for a parked
+// text changes (todos.ts's gateAt), and it is pushed once, whether or not a view of log is visible. Not for a parked
 // gate, one the user has already tapped (pending), or one rewritten with the same text. Each push: title = the todo's text, body = the gate and its choices, url =
 // /#todo/<id> (opens its modal), and a topic of its own so one gate's push never replaces another's. Replies aren't pushed.
 //
@@ -196,7 +196,7 @@ export function startPush({ home }) {
 		return res.writeHead(404).end(), true;
 	};
 
-	// One line to every subscribed device (heal.mjs's restart notice); tag/topic: a newer one replaces one still waiting.
+	// One line to every subscribed device (heal.ts's restart notice); tag/topic: a newer one replaces one still waiting.
 	const notify = (body, tag = "log") => sendAll({ title: "log", body, tag, url: "/" }, tag).catch((e) => console.log("push: notify failed", e.message));
 
 	return { handle, todos, notify };

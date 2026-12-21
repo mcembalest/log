@@ -1,7 +1,7 @@
 // GET /api/mentions?path=<path>: which threads mention a file, for the nav shell (Library addendum), so a
 // Library item opens beside the thread that talks about it most. Read-only, straight from log.sqlite: a thread mentions
 // an item when one of its entries' records contains the item's file name without its extension (so x.pdf and its text
-// twin x.txt both count). Answers [{thread, title, count, lastId}], most mentions first; titles from artifacts.mjs.
+// twin x.txt both count). Answers [{thread, title, count, lastId}], most mentions first; titles from artifacts.ts.
 // One scan of entries per path, kept a minute.
 import { DatabaseSync } from "node:sqlite";
 

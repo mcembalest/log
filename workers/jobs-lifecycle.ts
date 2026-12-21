@@ -1,4 +1,4 @@
-// Containers, a job's residue, browsers it started, job-end cleanup, tidy, the Job trailer and /api/why (see the head of jobs-store.mjs).
+// Containers, a job's residue, browsers it started, job-end cleanup, tidy, the Job trailer and /api/why (see the head of jobs-store.ts).
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { sessionsSince } from "../usage/claudecode.ts";
@@ -18,7 +18,7 @@ export const mayRun = (j, running) => !!j.contained && (!running || running.has(
 // ---- Residue: what a job leaves, and who holds it ----
 // A job's residue: its container and network (containerOf), its scratch folder (scratchOf: <home>/contained/<id>, which
 // holds a contained job's own git dir), its worktree, its branch, and the browsers it started. A record that continues
-// another (continues: <old id>, written when the engine's rename made a new record for the same agent; events.mjs)
+// another (continues: <old id>, written when the engine's rename made a new record for the same agent; events.ts)
 // carries the old one's container, scratch and worktree, so its residue is the old one's too.
 // Nothing removes a residue that an open record holds (heldBy): one whose lineage (it, what it continues, and so on)
 // is the residue's job, or that names the same scratch, worktree, git dir or container. A closed record's residue is
@@ -83,7 +83,7 @@ export const jobBrowsers = (job, home = logHome(), procs = psList()) => {
 		const m = p.cmd.match(PROFILE);
 		if (m && under(realOr(resolve(m[1] ?? m[2] ?? m[3])))) hit.add(p.pid);
 	}
-	// Browsers among the agent's descendants (agentPid: events.mjs records the cel's foreground agent's pid), only while
+	// Browsers among the agent's descendants (agentPid: events.ts records the cel's foreground agent's pid), only while
 	// that pid is still the agent (cleanupJob also runs at a land, maybe days on, when the pid may be another's).
 	if (Number.isInteger(job.agentPid) && job.agentPid > 1 && stillAgent(job, procs)) {
 		const seen = new Set();
@@ -118,7 +118,7 @@ const killAll = (pids) => {
 
 // ---- Job-end cleanup ----
 // "When a job lands or fails, Workers removes that job's own residue (worktree, container, network, scratch, browsers
-// it started); never another job's.". cleanupJob runs when a record closes (events.mjs finish,
+// it started); never another job's.". cleanupJob runs when a record closes (events.ts finish,
 // after its grace; `rexcel stop`, after the keys) and after a land:
 //   landed: everything (landJob removes the worktree, git dir and branch; this the container, network, scratch);
 //   a checker's verdict (VERIFIED or FAILED): everything; it never lands (its branch holds only its brief commit);
@@ -305,7 +305,7 @@ export const agentPidLives = (j) => {
 // never one whose record is open, missing, or held by an open record), and closed jobs' scratch folders on the same
 // terms, and uncontained cels' hook files ($home/hooks/<block>.jsonl, workers/hooks.ts) once every record on that cel
 // closed that long ago (one no record names, TIDY_AFTER after it was last written). Their age limit is TIDY_CONTAINER_AFTER from the close: job-end cleanup takes them CONTAIN_GRACE_MS after it
-// (events.mjs), and a renamed cel's new record may still be claiming them; tidy sweeps what predates that.
+// (events.ts), and a renamed cel's new record may still be claiming them; tidy sweeps what predates that.
 // When `container ls` fails, whether a container runs is unknown: then no contained job's container, network or scratch
 // is touched (class 1 never reads "not running" from a listing that isn't there). Returns what went, as lines.
 export const TIDY_CONTAINER_AFTER = TODO_SET_MS;
@@ -470,12 +470,12 @@ const tidyOwn = (j, { keepDirty = false, keepBranch = true } = {}) => {
 // never fails a commit. A repo with a prepare-commit-msg of its own is left as it is (`rexcel set` warns). The hook reads
 // the records of logHome() and of every home a job was set from in that repo (git config rexcel.home, so a scratch
 // workbook's jobs are found too).
-// At its token join (events.mjs) a job's record gains transcript (the path of its Claude Code session's .jsonl, found
+// At its token join (events.ts) a job's record gains transcript (the path of its Claude Code session's .jsonl, found
 // as transcriptResult finds it: the cel's block and the job's message) and commits (the hashes carrying its trailer,
 // oldest first, in any of its repos); `rexcel why` fills in a record that lacks them.
 const HOOK_MARK = "rexcel job trailer";
 export const JOB_ID = /^\d{8}-\d{6}-[01]*\.[01]*\+*$/;
-// The hook (hookText) runs `jobs.mjs trailer`: the barrel is the CLI entry, not this file.
+// The hook (hookText) runs `jobs.ts trailer`: the barrel is the CLI entry, not this file.
 export const jobsFile = join(dirname(fileURLToPath(import.meta.url)), "jobs.ts");
 // A folder in a data repo is answered from the path (dataRootOf): no Mac git reads a data repo's .git.
 export const toplevel = (dir) => (dir && existsSync(dir) ? (dataRootOf(dir) ? { out: dataRootOf(dir).root } : git(dir, ["rev-parse", "--show-toplevel"])) : { ok: false }).out || undefined;
@@ -524,7 +524,7 @@ export const committingJob = (homes, { block, top } = {}) => {
 	const agent = (j) => (j?.kind === "agent" ? j : undefined);
 	return (block && agent(newest(open.filter((j) => j.block === block)))) || (top && agent(newest(open.filter((j) => j.worktree === top)))) || undefined;
 };
-// The hook's work: node jobs.mjs trailer MSGFILE [SOURCE [SHA]], in the repo being committed to.
+// The hook's work: bun jobs.ts trailer MSGFILE [SOURCE [SHA]], in the repo being committed to.
 export const trailer = (msgFile, source) => {
 	const block = process.env.REX_BLOCK;
 	// unsealed: a hook runs only inside a git already running here, an uncontained job's commit on the Mac (a contained
@@ -595,7 +595,7 @@ export const why = (repo, rev, homes = [logHome()]) => {
 		commits: job.commits,
 	};
 };
-// GET /api/why/<repo>/<commit>: why() as JSON. <repo> is a place (places.mjs: log, memory, …) or a folder in ~/Code
+// GET /api/why/<repo>/<commit>: why() as JSON. <repo> is a place (places.ts: log, memory, …) or a folder in ~/Code
 // (aplang); <commit> a hash, 4-40 hex digits. 404 for an unknown repo or commit.
 export const handleWhy = (home) => (req, res, url) => {
 	const m = url.pathname.match(/^\/api\/why\/([A-Za-z0-9_.-]+)\/([0-9a-fA-F]{4,40})$/);

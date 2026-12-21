@@ -9,7 +9,7 @@
 // with a 302 to the embed origin and serves them no more.
 //
 // Every state-changing request to the main port (any method but GET and HEAD) passes sameOrigin, or carries the local
-// token (tokenOk), or is refused (log.mjs serve; analysis/origin-sweep.md lists the routes). sameOrigin passes only
+// token (tokenOk), or is refused (log.ts serve; analysis/origin-sweep.md lists the routes). sameOrigin passes only
 // when Origin is exactly one of the web view's own origins (webOrigins) and Sec-Fetch-Site, when sent, is same-origin:
 // a missing Origin, "null" (a sandboxed frame), the embed origin and anything else are refused.
 //
@@ -42,7 +42,7 @@ const asOrigin = (s) => {
 };
 const many = (v) => (Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : []).map(asOrigin).filter(Boolean);
 
-// Set once at startup by log.mjs: origins.json and the tailnet's https origin (https://<DNSName>).
+// Set once at startup by log.ts: origins.json and the tailnet's https origin (https://<DNSName>).
 const config = { file: {}, tailnet: undefined };
 export const configureOrigins = ({ file, tailnet } = {}) => {
 	if (file) config.file = file && typeof file === "object" ? file : {};
@@ -88,7 +88,7 @@ export const sameOrigin = (req) => {
 
 // ---- The local token: non-browser clients (a script of the user's) send it as x-log-token ----
 export const TOKEN_HEADER = "x-log-token";
-// The account's real home (not $HOME), as places.mjs takes it.
+// The account's real home (not $HOME), as places.ts takes it.
 const accountHome = () => {
 	try {
 		return userInfo().homedir;
@@ -122,7 +122,7 @@ export const readOnlyMethod = (m) => m === "GET" || m === "HEAD";
 export const writeAllowed = (req, token) => readOnlyMethod(req.method) || sameOrigin(req) || tokenOk(req, token);
 
 // ---- What only the embed origin serves ----
-// /media files a browser could render as active content, by extension (files.mjs types by extension; anything else
+// /media files a browser could render as active content, by extension (files.ts types by extension; anything else
 // it serves as text/plain or binary with nosniff, or as video/audio).
 export const EMBED_MEDIA = /\.(html?|xhtml|xht|svg|svgz|xml|xsl|xslt|pdf)$/i;
 export const embedOnly = (pathname) => {
@@ -142,7 +142,7 @@ export const embedOnly = (pathname) => {
 // does. The view's own fetches (Sec-Fetch-Dest: empty: the PDF reader's ranges, the text views of .svg/.html/.xml)
 // and an <img> (image: an SVG there can't script) stay on the main port: a cross-origin redirect would strip their
 // Origin and the embed origin's CORS with it, and neither renders the bytes as a document. ?meta is JSON: main port.
-// files.mjs checks the type it actually serves too (pageOnEmbed), so a name like x.txt linked to a PDF goes as well.
+// files.ts checks the type it actually serves too (pageOnEmbed), so a name like x.txt linked to a PDF goes as well.
 export const embedFile = (url) => url.pathname === "/api/file" && !url.searchParams.has("meta") && EMBED_MEDIA.test(String(url.searchParams.get("path") ?? "").replace(/[\s.]+$/, ""));
 export const rendersAsPage = (req) => !["empty", "image"].includes(req.headers?.["sec-fetch-dest"]);
 // Where the web view behind this request finds the embed origin: on localhost, the same host at the embed port;
@@ -154,7 +154,7 @@ export const embedBaseFor = (req) => {
 	return embedOrigin();
 };
 
-// The policy every embed response carries as a header. The current frame policy (artifacts.mjs CSP), with the
+// The policy every embed response carries as a header. The current frame policy (artifacts.ts CSP), with the
 // bundle's origin being the web view's (the frame loads /artifact-runtime from there), and nothing that can post.
 export const embedCsp = () => {
 	const web = [...webOrigins()].join(" ");
@@ -164,8 +164,8 @@ export const embedCsp = () => {
 		`font-src data: ${web}; media-src data: blob:; worker-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'`
 	);
 };
-// The embed port's handler: GET/HEAD of embedOnly paths only, each answered through handle(req, res, url) (log.mjs
-// routes them to artifacts.mjs and files.mjs) with the CSP and nosniff on every response, whatever it set itself
+// The embed port's handler: GET/HEAD of embedOnly paths only, each answered through handle(req, res, url) (log.ts
+// routes them to artifacts.ts and files.ts) with the CSP and nosniff on every response, whatever it set itself
 // (a stricter CSP it set stays: both apply). The web view reads frames across origins: CORS for its origins only.
 export const embedServe = (handle) => async (req, res) => {
 	const csp = embedCsp();
@@ -197,7 +197,7 @@ export const embedServe = (handle) => async (req, res) => {
 	} catch {
 		return res.writeHead(400).end();
 	}
-	// /api/file: any file (files.mjs decides what it is; everything here goes out under the sandbox CSP).
+	// /api/file: any file (files.ts decides what it is; everything here goes out under the sandbox CSP).
 	if (!embedOnly(url.pathname) && url.pathname !== "/api/file") return res.writeHead(404, { "content-type": "text/plain" }).end("not served on the embed origin");
 	if (!(await handle(req, res, url))) res.writeHead(404).end();
 };
@@ -208,7 +208,7 @@ export const toEmbed = (req, res) => {
 	if (!base) return res.writeHead(403, { "content-type": "text/plain" }).end("served on the embed origin only, and none is configured for this host (EMBED_ORIGIN)");
 	return res.writeHead(302, { location: `${base}${req.url}`, "cache-control": "no-store" }).end();
 };
-// The main port's first word on every request (log.mjs serve, before any route): an embedOnly path goes to the embed
+// The main port's first word on every request (log.ts serve, before any route): an embedOnly path goes to the embed
 // origin; a state-changing request that is neither the view's (sameOrigin) nor the token's is refused, its body unread;
 // /api/origins says where this view's embed origin is. True when it answered.
 export const frontDoor = (req, res, url, token) => {

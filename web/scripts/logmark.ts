@@ -1,6 +1,6 @@
 // Draws the log mark: a log lying on its side, cut end showing, with saw cuts along its top at log10(1..10),
 // bunching toward the far end like a slide rule's C scale. Deterministic.
-// Regenerate: node scripts/logmark.mjs > public/log.svg; node scripts/logmark.mjs --mono > public/log-mono.svg
+// Regenerate: bun scripts/logmark.ts > public/log.svg; bun scripts/logmark.ts --mono > public/log-mono.svg
 const f = (n) => n.toFixed(2);
 const lg = Math.log10;
 const C = { disc: "#f4e8d4", bark: "#5e3a22", barkLine: "#3f2616", face0: "#f6dcae", face1: "#d9a466", ring: "#a8693a", cut: "#f0cf98", pith: "#8a5530" };

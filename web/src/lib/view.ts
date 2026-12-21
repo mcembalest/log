@@ -2,7 +2,7 @@
 //
 // One store for what each view remembers: which file Ref had open, Library's sort and
 // filters, the Workers sheet's view, the raw toggle, each organ's sort, folds. Kept on the server (GET/PUT /api/view,
-// view.mjs, log_state "view"), so the phone and the Mac share it, and mirrored in localStorage ("log.view") so the
+// view.ts, log_state "view"), so the phone and the Mac share it, and mirrored in localStorage ("log.view") so the
 // first paint has it before the server answers. Once the server answers, its values win (except a write still on its
 // way). Writes go to the mirror at once and to the server ~300 ms later, the last one per key. Other devices pick a
 // change up when they next load; no live push. A value is at most 2 KB as JSON (the server refuses more).

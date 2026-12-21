@@ -1,5 +1,5 @@
 // shadcn/ui for artifacts: log's own components (src/components/ui) and cn, so a room's TSX imports Card, Tabs, Dialog…
-// the way web/src does ("@/components/ui/<name>", "@/lib/utils"; artifacts/render.mjs maps each to this file).
+// the way web/src does ("@/components/ui/<name>", "@/lib/utils"; artifacts/render.ts maps each to this file).
 // Sonner is left out: it needs next-themes and the app's Toaster.
 export * from "../src/components/ui/alert-dialog"
 export * from "../src/components/ui/badge"

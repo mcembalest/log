@@ -54,7 +54,7 @@
 #                    again just before it writes; a block that moved meanwhile gets nothing, its job closes "removed")
 #   rexcel stop ADDR interrupt a cel's job (Escape its agent, twice if still busy after 2 s; Ctrl-C its shell) and close
 #                    its record "stopped"; its formula stays, and a later set needs no --replace (rm closes the cel)
-#   rexcel jobs [N]  the last N job records ($REXCEL_HOME/jobs, jobs.mjs)
+#   rexcel jobs [N]  the last N job records ($REXCEL_HOME/jobs, jobs.ts)
 #   rexcel fix ID... [--from THREAD]  have the job watcher re-read those records' transcripts and correct their outcomes
 #                    (a "fixed" event; log, and THREAD, hear what it found)
 #   rexcel worker NAME TASK.md [--cwd DIR] [--cmd CMD] [--todo ID] [--in ADDR | --split ADDR right|below]  the older
@@ -62,7 +62,7 @@
 #   rexcel untrusted DIR...  which folders Claude Code does not trust yet
 #   rexcel google [status|import FILE.json|login|install-guard|uninstall-guard]  Google auth (gws; client in Keychain);
 #                    install-guard points gws at workers/gws-guard, which refuses writes without --log-write
-#   rexcel slides URL | decks [n] | gfile URL | mail search Q [n] | cal [days]  read Google (google.mjs)
+#   rexcel slides URL | decks [n] | gfile URL | mail search Q [n] | cal [days]  read Google (google.ts)
 # Cels are named by position (see engine.lua). The macros file $REXCEL_HOME/macros is the sheet's program: a line
 # "ADDR = command" runs a shell command in the cel, "ADDR = > message" types a message to the agent in it (starting
 # claude if the cel is at a shell prompt). Either reruns when a cel it reads with -b settles. A formula for an address
@@ -81,7 +81,7 @@
 # message goes to it as it is, and the record notes the mismatch (modelWarning).
 set -u
 DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-H=${LOG_HOME:-${REXCEL_HOME:-$HOME/.rexcel}} # LOG_HOME, else the older REXCEL_HOME, else ~/.rexcel (places.mjs logHome)
+H=${LOG_HOME:-${REXCEL_HOME:-$HOME/.rexcel}} # LOG_HOME, else the older REXCEL_HOME, else ~/.rexcel (places.ts logHome)
 M=$H/macros
 NODE=$HOME/.local/share/pi-node/current/bin/node
 BUN=$HOME/.bun/bin/bun
@@ -101,7 +101,7 @@ export REXCEL_HOME=$H LOG_HOME=$H
 S=${REXCEL_SESSION:-rexcel}
 
 # Records: what rexcel tells the engine (models, dirs, stopped) and reads of it (waits, resend) are log_state records in
-# $H/log.sqlite (state.mjs; workers/engine.lua Records), through sqlite3. rec_put STORE KEY JSON, rec_get STORE KEY
+# $H/log.sqlite (state.ts; workers/engine.lua Records), through sqlite3. rec_put STORE KEY JSON, rec_get STORE KEY
 # (prints the JSON, nothing if none), rec_del STORE KEY, rec_keys STORE (a JSON list).
 rec() { /usr/bin/sqlite3 -bail -cmd ".timeout 5000" "$H/log.sqlite" "CREATE TABLE IF NOT EXISTS log_state (store TEXT NOT NULL, key TEXT NOT NULL,
   value TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (store, key)); $1"; }
@@ -238,8 +238,9 @@ busy() {
 }
 
 # beside X: where a formula reading X goes, as "ADDR<tab>how": an idle neighbour, or a split of X.
+# $2: more cels to count busy (JSON list; see working).
 beside() {
-  jq -nr --argjson F "$(frames)" --argjson busy "$(jq -nc --argjson a "$(busy)" --argjson b "$(foreigners)" '$a + $b | unique')" --rawfile m "$M" --arg x "$1" "$GEO"'
+  jq -nr --argjson F "$(frames)" --argjson busy "$(jq -nc --argjson a "$(busy)" --argjson b "$(foreigners)" --argjson c "${2:-[]}" '$a + $b + $c | unique')" --rawfile m "$M" --arg x "$1" "$GEO"'
     ($F[$x] // ("? cel(\($x)) is not in the layout\n" | halt_error(1))) as $X | reads($m) as $R |
     ([$R[] | select(index($x)) | .[] | select(. != $x)] | unique) as $mine |
     ([$R[] | select(index($x) | not) | .[]] | unique) as $others |
@@ -253,6 +254,13 @@ beside() {
       "\(.s[1][0])\ta new cel \(.side | of) cel(\($x)), split from it; cel(\($x)) is now cel(\(.s[0][0]))" +
         (.broke | if length > 0 then "; ! breaks its edge to " + (map("cel(\(.))") | join(", ")) else "" end)
     end'
+}
+
+# working ADDR: true when the cel's agent is mid-turn though no open record says so (a thread's follow-up into a cel whose
+# job closed; the night's vet-code went beside .00 into .010 under an hour-long aplang follow-up and was lost).
+# Claude Code's spinner line ends its screen: "✢ Coalescing… (58m 27s · ↓ 76.6k tokens)".
+working() {
+  rex capture -s "$S" -b "$1" --trim 2>/dev/null | tail -12 | grep -Eq '^[^[:space:]]+ [^ ]+… \([0-9]+[hms]'
 }
 
 # far ADDR FORMULA: the -b inputs of FORMULA that ADDR (or the half it would grow into) doesn't share an edge with.
@@ -272,7 +280,7 @@ far() {
 # 30 s on, is stale: it is renamed aside first (a rename is atomic, so of two waiters that both see it stale only one
 # moves it) and removed there, never `rm -rf` in place, which could remove a lock someone else just took. If the lock
 # renamed aside turns out not to be the stale one seen (it was broken and retaken in between), it is put back.
-# Readers (the engine's tick, events.mjs, the bar) take no lock: every write is still a whole-file rename.
+# Readers (the engine's tick, events.ts, the bar) take no lock: every write is still a whole-file rename.
 with_macros_lock() {
   local lock=$H/.macros.lock start at now r=0
   start=$(date +%s)
@@ -342,7 +350,7 @@ held() {
 }
 
 # unqueue JOB_ID SNAP: undo a job set --block whose block moved before its formula was written. Design: a snapshot, not
-# a field-by-field reversal. set_ copied (snapshot, before jobs.mjs queue) every record queue may write besides its own
+# a field-by-field reversal. set_ copied (snapshot, before jobs.ts queue) every record queue may write besides its own
 # (the cel's open records: guard's refuse) and the cel's resend record into SNAP; here each one queue did write (it names this job
 # in replacedBy, or holds its resend entry) is put back byte for byte: outcome, closed, closedBy, end, replacedBy and runs
 # as they were, so a same-formula --replace leaves the running job with its one open record and its run. The job's own
@@ -372,7 +380,7 @@ unqueue() {
   return 0
 }
 
-# rm ADDR [--block BLOCK_ID]: the formula goes, and with it its job (events.mjs closes the record "removed" unless it
+# rm ADDR [--block BLOCK_ID]: the formula goes, and with it its job (events.ts closes the record "removed" unless it
 # ended already); the engine closes the cel if a formula grew it, and clears the box of an agent still holding its
 # message unsent. --block: refused (exit 3) unless cel ADDR is that block now.
 rm_formula() {
@@ -418,7 +426,7 @@ is_block() {
   return 1
 }
 
-# stop ADDR (or JOBID: that record alone, no keys): closes the cel's open records "stopped", whatever their outcome (jobs.mjs stopJob: an event "stopped by rexcel stop" and the time),
+# stop ADDR (or JOBID: that record alone, no keys): closes the cel's open records "stopped", whatever their outcome (jobs.ts stopJob: an event "stopped by rexcel stop" and the time),
 # then interrupts it with the keys the engine types with (com.superlogical.terminal.write): Escape to an agent, a second
 # one if it still reports working or blocked after 2 s; Ctrl-C to a shell formula. The record closes first, so the job
 # watcher finds no open job when the cel goes idle. A shell formula's wrapper (engine.lua reported()) reports done or
@@ -481,7 +489,7 @@ stop_() {
     fi
   fi
   [ -n "$ids" ] && echo "cel($t): $(cut -f1 <<< "$ids" | paste -sd, -) stopped" || echo "cel($t): no open job; interrupted"
-  # Each stopped job's own residue goes now its agent is interrupted (jobs.mjs cleanupJob).
+  #: each stopped job's own residue goes now its agent is interrupted (jobs.ts cleanupJob).
   local id
   for id in $(cut -f1 <<< "$ids"); do "$NODE" "$DIR/workers/jobs.ts" cleanup "$id" > /dev/null || true; done
   if working; then echo "! cel($t) still reports working" >&2; return 1; fi
@@ -546,13 +554,13 @@ macro() {
 
 # ---- Jobs ----
 # A job is a formula on a cel. log gives one with `rexcel set`; Rexcel runs it and keeps one record per job in
-# $H/jobs/<id>.json (jobs.mjs; events.mjs, inside log, is the one watcher that fills it in). The macros file is the only
+# $H/jobs/<id>.json (jobs.ts; events.ts, inside log, is the one watcher that fills it in). The macros file is the only
 # registry: no worker list, no registration. A job's todo is --todo ID, else a "Todo: ID" line in its brief (the first
 # *.md its message names); a repeated failure marks that todo #ERR.
 
 # Folders (of those given) that Claude Code has not been told to trust: a worker started in one waits on
 # "Do you trust the files in this folder?". Read-only. rexcel trusts the worktrees it creates (set --worktree, see
-# jobs.mjs trustWorktree); any other folder still needs a person to trust it once.
+# jobs.ts trustWorktree); any other folder still needs a person to trust it once.
 untrusted() {
   local cfg=$HOME/.claude.json d
   [ -f "$cfg" ] || return 0
@@ -592,7 +600,7 @@ worker() {
 }
 
 # rexcel set ADDR 'FORMULA' [--cwd DIR] [--name NAME] [--task FILE] [--todo ID]: what `ADDR = FORMULA` does in the macro
-# bar, plus the job's record, queued (jobs.mjs queue): its name (default: the brief's file name, NAME-check for a
+# bar, plus the job's record, queued (jobs.ts queue): its name (default: the brief's file name, NAME-check for a
 # checker, one whose formula reads another cel with -b; else cel-ADDR), brief (default: the first *.md the formula
 # names, found from DIR) and todo (default: the brief's "Todo: ID" line). --cwd: where a grown cel, or the agent, opens.
 # --model haiku|sonnet|opus (message formulas only): the model the cel's agent runs on, kept in the job's record (model)
@@ -663,7 +671,7 @@ set_() {
   if [[ $f == \>* ]] && [ -z "$wt" ] && [ -n "$(untrusted "${cwd:-$PWD}")" ]; then
     echo "? Claude Code doesn't trust ${cwd:-$PWD} yet: trust it once by hand, or use --cwd a trusted folder" >&2; return 1
   fi
-  # --worktree: an agent job only. jobs.mjs queue makes the worktree and gives the formula its landing note.
+  # --worktree: an agent job only. jobs.ts queue makes the worktree and gives the formula its landing note.
   local lander=$DIR/rexcel # how the agent runs rexcel land: naming a scratch home, which its shell doesn't have
   [ "$H" = "$HOME/.rexcel" ] || lander="REXCEL_HOME=$H $lander"
   if [ -n "$wt" ]; then
@@ -675,7 +683,7 @@ set_() {
   if [ -n "$ct" ]; then
     # A folder outside a git repo (~/Workers, say) is refused rather than mounted: containment is a worktree the setter
     # lands after reading it, and a mounted folder would take the agent's edits live (workers/container/README.md).
-    # (Through jobs.mjs: safegit's hardened git, which never runs in a folder a container writes.)
+    # (Through jobs.ts: safegit's hardened git, which never runs in a folder a container writes.)
     "$NODE" "$DIR/workers/jobs.ts" toplevel "${cwd:-$PWD}" > /dev/null 2>&1 || {
       echo "? contained: ${cwd:-$PWD} is not in a git repo; a contained job works in a worktree of one. Use --cwd a repo, $ctwhy" >&2; return 1; }
     local cc=${CONTAINER:-$HOME/.local/container/bin/container}
@@ -690,8 +698,15 @@ set_() {
   fi
   # --beside X: the address comes from the layout (see Adjacency), printed first. Otherwise warn when it breaks R ⊆ A.
   if [ -n "$x" ]; then
-    r=$(beside "$x") || return 1
-    t=${r%%$'\t'*}
+    local wk="[]" i
+    for i in 1 2 3 4; do
+      r=$(beside "$x" "$wk") || return 1
+      t=${r%%$'\t'*}
+      case "$r" in *"split from it"*) break ;; esac
+      working "$t" || break
+      echo "! cel($t): its agent is mid-turn with no open job; not that one" >&2
+      wk=$(jq -nc --argjson w "$wk" --arg t "$t" '$w + [$t]')
+    done
     echo "cel($t): ${r#*$'\t'}"
     jq -ne --arg f "$f" --arg x "$x" "$GEO"' $f | refs | any(. == $x)' > /dev/null || echo "! the formula doesn't read -b $x" >&2
   else
@@ -699,7 +714,7 @@ set_() {
   fi
   [ -z "$blk" ] || [ -z "$x" ] || is_block "$t" "$blk" || return 3 # --beside: the cel it chose
   # A refused address writes nothing: no dirs record, no job record. Nor does a cel with a working job, unless
-  # --replace (jobs.mjs guard prints which job; it also warns when the brief's Files overlap a working job's).
+  # --replace (jobs.ts guard prints which job; it also warns when the brief's Files overlap a working job's).
   reachable "$t" || return 1
   # A cel running a program no formula started (the user's own Claude Code, say) is refused before anything is made or
   # typed, unless --take; --replace alone never overrides it.
@@ -728,7 +743,7 @@ set_() {
     done
   fi
   q=$("$NODE" "$DIR/workers/jobs.ts" queue "$t" "$f" --cwd "${cwd:-$PWD}" --name "$name" --task "$task" --todo "$todo" ${model:+--model "$model"} ${from:+--from "$from"} ${replace:+--replace} ${wt:+--worktree --rexcel "$lander"} ${ct:+--contained} ${allow:+--allow "$allow"} ${unc:+--uncontained}) || { [ -z "$snap" ] || rm -rf "$snap"; return 1; }
-  # A worktree job: its agent opens in the worktree, on the formula jobs.mjs wrote (lines 2 and 3).
+  # A worktree job: its agent opens in the worktree, on the formula jobs.ts wrote (lines 2 and 3).
   # A data-repo job has no worktree to trust on the Mac: its agent starts in the container, whose own
   # config trusts its folder (workers/container/entry.sh).
   local dj=""
@@ -738,7 +753,7 @@ set_() {
     echo "job $(head -1 <<< "$q"): $cwd (data-repo job)" >&2
   elif [ -n "$wt" ]; then
     cwd=$(sed -n 2p <<< "$q"); f=$(sed -n '3,$p' <<< "$q")
-    # A new worktree is a git folder Claude Code hasn't trusted (it doesn't inherit its parent's trust); jobs.mjs queue
+    # A new worktree is a git folder Claude Code hasn't trusted (it doesn't inherit its parent's trust); jobs.ts queue
     # marked it trusted in ~/.claude.json. A running Claude Code may have rewritten the file since: check just before the
     # agent starts, mark it once more if it's gone, and if it's still missing undo it (worktree, branch, record) and refuse.
     if [ -n "$(untrusted "$cwd")" ]; then "$NODE" "$DIR/workers/jobs.ts" trust "$cwd"; sleep 0.2; fi
@@ -770,7 +785,7 @@ set_() {
 # cwd, model, ct, unc, q, and sets dprev, mprev): bash's dynamic scope. Returns 3, every write undone or none made, if
 # the --block block isn't cel $t (set_ then unqueues the job).
 set_locked() {
-  # --block: the check above was seconds ago (jobs.mjs queue, the worktree); the block must still be cel $t, and every
+  # --block: the check above was seconds ago (jobs.ts queue, the worktree); the block must still be cel $t, and every
   # write below (dirs, models, the formula) is to that address, or none is made (exit 3) and the job undone.
   if [ -n "$blk" ] && ! held "$t" "$blk"; then return 3; fi
   dprev=$(rec_get dirs "$t") || return 1; mprev=$(rec_get models "$t") || return 1
@@ -804,7 +819,7 @@ done_() {
 }
 
 # ---- Google (read-only except Slides, read-write, writes guarded) ----
-# gws (~/.local/bin) does the API calls; google.mjs formats them. The OAuth client (Desktop app, Internal) lives in
+# gws (~/.local/bin) does the API calls; google.ts formats them. The OAuth client (Desktop app, Internal) lives in
 # the Keychain as rexcel-google-oauth; gws keeps the refresh token in ~/.config/gws/credentials.enc, its AES key in
 # the Keychain. Neither is ever written in plain text here: login deletes the client_secret.json gws drops.
 # AP Google, so writes are guarded: `rexcel google install-guard` points ~/.local/bin/gws
@@ -868,9 +883,9 @@ case ${1:-open} in
     if jq -e .created <<< "$out" > /dev/null 2>&1; then sleep 1; tidy; fi
     open -a log ;;
   tidy) [ "${2:-}" = worktrees ] || tidy; "$NODE" "$DIR/workers/jobs.ts" tidy ;; # rexcel tidy [worktrees]: the sheet, then old worktrees
-  # land: jobs.mjs landJob, every git call through workers/safegit.ts (a clean repo, never the .git a container wrote)
+  # land: jobs.ts landJob, every git call through workers/safegit.ts (a clean repo, never the .git a container wrote)
   land) shift; "$NODE" "$DIR/workers/jobs.ts" land "$@" ;;
-  # revert: a data-repo job's commit undone (jobs.mjs revertData)
+  # revert: a data-repo job's commit undone (jobs.ts revertData)
   revert) shift; "$NODE" "$DIR/workers/jobs.ts" revert "$@" ;;
   move-briefs) shift; "$NODE" "$DIR/workers/jobs.ts" move-briefs "$@" ;; # rexcel move-briefs [REPO]: the briefs left in ~/Code/log/briefs to ~/Workers/briefs
   why) shift; "$NODE" "$DIR/workers/jobs.ts" why "$@" ;;
@@ -882,7 +897,7 @@ case ${1:-open} in
     fi
     export PATH="$(dirname "$NODE"):$PATH"
     caffeinate -is -w $$ & # keep the Mac awake while log serves (display may still sleep), so the phone can reach it
-    # log.mjs exits 3 when another log server holds port 4747: wait for it instead of spinning.
+    # log.ts exits 3 when another log server holds port 4747: wait for it instead of spinning.
     while :; do "$NODE" --no-warnings=ExperimentalWarning "$DIR/log.ts"; [ $? = 3 ] && sleep 10 || sleep 1; done ;;
   daemon) # launchd's log (KeepAlive restarts it). Runs on Bun; $H/runtime "node" runs it on Node, and a Bun log that
     # exits within a minute of starting writes "node" there, so the restart launchd makes is on Node.
@@ -905,7 +920,7 @@ case ${1:-open} in
   fix) shift; "$NODE" "$DIR/workers/jobs.ts" fix "$@" ;; # rexcel fix ID... [--from THREAD]: the watcher re-reads each record's transcript
   set) shift; set_ "$@" ;;
   help|-h|--help) sed -n '2,/^set -u$/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//' ;; # this file's header: commands, Which model
-  cels) frames | jq -r 'keys[]' ;; # rexcel cels: the addresses of the cels in the layout, one a line (night.mjs's beside fallback)
+  cels) frames | jq -r 'keys[]' ;; # rexcel cels: the addresses of the cels in the layout, one a line (night.ts's beside fallback)
   adjacent) shift; jq -nre --argjson f "$1" --argjson g "$2" "$GEO"' adjacent($f; $g)' ;; # rexcel adjacent F G: frames [x0,y0,x1,y1] share an edge
   rm) shift; t=$(addr "${1:-}") || { echo "usage: rexcel rm ADDR [--block BLOCK_ID]" >&2; exit 2; }; shift; rm_formula "$t" "$@" ;;
   detach) shift; t=$(addr "${1:-}") || { echo "usage: rexcel detach ADDR" >&2; exit 2; }; detach_cel "$t" ;;

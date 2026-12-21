@@ -7,7 +7,7 @@
 // happened during its spans (time, other messages and commits) is only a guess, shown apart and faint.
 //
 // Safety (Sestoft, Little, van der Aalst; LOG.md, the Log design; it was analysis/substrate-reading.md §5 E, G, H). Also server-held and carried by id:
-// `error` ({ why, at, attempts }: its worker failed `fails` times, set by events.mjs through withError, cleared when log
+// `error` ({ why, at, attempts }: its worker failed `fails` times, set by events.ts through withError, cleared when log
 // sends it done or an attempt succeeds); a gate's `gateAt` (when it opened; carried while the gate text is unchanged),
 // and `parked`. Open gates are capped (GATES: { cap, parkDays }); parked gates
 // aren't counted. A write over the cap is kept, and its result
@@ -320,7 +320,7 @@ export const closedPerDay = (dbPath, now = Date.now()) => {
 };
 
 // Threads that keep the user's one list (the main chat's) rather than a list of their own: the Todos memo thread, which
-// runs the daily todo note, and the Workers thread. log.mjs fills it.
+// runs the daily todo note, and the Workers thread. log.ts fills it.
 export const sharedList = { root: undefined, threads: new Set(), ids: () => new Set(), ownedBy: (_id) => new Set() };
 export const listOwner = (id) => (sharedList.root !== undefined && sharedList.threads.has(id) ? sharedList.root : id);
 // Any other thread's todo tool keeps that thread's own small plan. A write from such a thread that carries the user's list
@@ -386,7 +386,7 @@ export const todoTool = defineTool({
 	parameters: {
 		type: "object",
 		properties: {
-			set: { type: "array", description: "Patch: [{id, ...fields}]; only the named items and fields change; null removes a field", items: { type: "object", required: ["id"] } },
+			set: { type: "array", description: "Patch: [{id, ...fields}]; only the named items and fields change; null removes a field", items: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: true } },
 			drop: { type: "array", items: { type: "string" }, description: "Ids of items to remove" },
 			done: { type: "boolean", description: "true: show done items too (a write or a bare read lists open items and what changed)" },
 			base: { type: "number", description: "The revision your copy of the list is from (the last todo result's \"revision N\")" },
@@ -643,7 +643,7 @@ const declared = async (id, rs) => {
 	return all.flat().filter((c) => c.todos.includes(id));
 };
 
-// opts: { stuck: (block) => stuck record (optional), todos: () => items, messages: () => view messages, threadMessages: () => (or a promise of) the Todos thread's view messages, dbPath, jobs: () => job records (jobs.mjs) }
+// opts: { stuck: (block) => stuck record (optional), todos: () => items, messages: () => view messages, threadMessages: () => (or a promise of) the Todos thread's view messages, dbPath, jobs: () => job records (jobs.ts) }
 export const todoView = ({ todos, messages, threadMessages = () => [], dbPath, jobs = () => [], stuck, home = HOME }) => {
 	// Work tied to the todo, not to the hours it was active: the assistant turns that answer its own [todo <id>] messages
 	// (up to the next user, event or third message) and its jobs' usage.cost. No tied work: no cost (not $0.00).
@@ -664,7 +664,7 @@ export const todoView = ({ todos, messages, threadMessages = () => [], dbPath, j
 			if (j.todo === id && j.usage?.cost !== undefined) (cost += j.usage.cost), (has = true), steps++;
 		return { ...(has && { cost }), steps };
 	};
-	// The todo's worker: its latest job record (events.mjs) by the worker's name, else by the todo's id.
+	// The todo's worker: its latest job record (events.ts) by the worker's name, else by the todo's id.
 	const worker = (name, id) => {
 		const j = jobs().findLast((x) => (name && x.name === name) || x.todo === id);
 		if (!j) return name ? { name } : undefined;

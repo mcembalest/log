@@ -33,7 +33,7 @@ const aboutStats = () => {
       return []
     }
   }
-  // The server's files: log.mjs and every relative module it imports or runs as a child, followed (no list to keep up).
+  // The server's files: log.ts and every relative module it imports or runs as a child, followed (no list to keep up).
   const server: string[] = []
   const follow = (f: string) => {
     if (server.includes(f)) return

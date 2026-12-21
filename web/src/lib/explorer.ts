@@ -1,4 +1,4 @@
-// The Log explorer's data (components/explorer): one week of Log's real movements from GET /api/explorer (log.mjs,
+// The Log explorer's data (components/explorer): one week of Log's real movements from GET /api/explorer (log.ts,
 // read-only over log.sqlite): every message the user sends, every tell between threads, every event that wakes one, and
 // what threads write to the stores. Shared by the picture and its node sheets, fetched once and refreshed while open.
 

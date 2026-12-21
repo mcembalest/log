@@ -3,7 +3,7 @@
 //
 // GET  /api/sheet                  windows (leaf rects from Rex's split tree), every cel's label, size, program status
 //                                  (with kind, and since: when its state last changed), foreground program and cwd, last
-//                                  meaningful line of text; its job from the job records (events.mjs): title (its brief's
+//                                  meaningful line of text; its job from the job records (events.ts): title (its brief's
 //                                  first line), todo, the addresses it reads (-b in the macros file), outcome, time, cost,
 //                                  and the cel's earlier runs; its one state (stateOf: needs, working, waiting, idle); a
 //                                  blocked cel's question and numbered choices read off its screen, a done cel's DONE:
@@ -131,7 +131,7 @@ const lastDone = (text) => {
 };
 
 // Busy though Rex says idle: an agent (a root status record whose app isn't a formula, as engine.lua's idle_with_bg)
-// at its prompt with background tasks (its job's last Stop hook, hooks.mjs turnOf, as events.mjs and the engine's bg_busy
+// at its prompt with background tasks (its job's last Stop hook, hooks.ts turnOf, as events.ts and the engine's bg_busy
 // read them), or with a turn's spinner under its input box ("esc to interrupt" in the status line, engine.lua's
 // shows_working). Rex's block status reads idle for both. Returns { background: "2 background tasks" } or
 // { spinning: true }, or undefined when the cel is truly idle. Only asked of a cel Rex calls neither working nor blocked.
@@ -150,7 +150,7 @@ const agentIdle = (st) => !!st && st.app !== "formula" && st.state !== "working"
 
 // todos: the todo list (each { id, parent }), for summing a todo's parts into its cost; without it, a todo's own jobs only.
 export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], todos = () => [], log = console.log }) => {
-	// ---- Jobs: each cel's job and earlier runs, from the job records (events.mjs keeps them, oldest first) ----
+	// ---- Jobs: each cel's job and earlier runs, from the job records (events.ts keeps them, oldest first) ----
 	// A cel's records are those run on its block, and a queued one (no block yet) set at its address. Its job is the
 	// latest, unless that one was removed or replaced (then the cel has none); the rest are its earlier runs.
 	const jobsOf = (block, label) => {
@@ -183,7 +183,7 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 	});
 	// A stale record: one that still says "running" while nothing runs it, because its cel is truly idle (its current
 	// job: stateOf says idle, so not at a prompt with background shells or monitors, and no spinner) or a later job has
-	// taken the cel (an earlier run). Its run ended without events.mjs closing the record. It shows
+	// taken the cel (an earlier run). Its run ended without events.ts closing the record. It shows
 	// as ended and greyed (stale), never as "running" under "Idle". Its end, never recorded, is taken as when the cel's
 	// status last changed (since), if that is after its start. The one rule; the window only draws it.
 	const STALE = "ended (record not closed)";

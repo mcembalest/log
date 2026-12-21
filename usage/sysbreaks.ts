@@ -3,7 +3,7 @@
 // Grouped by the changed sections and by ISO week. Also: fx's two headline metrics per day, the cache-read share of
 // later input (calls after a thread's first) and prefix breaks (calls whose cache read fell below 90% of the previous
 // call's cached prefix, within the 1h cache life and without a compaction in between).
-// node usage/sysbreaks.mjs [days=14]
+// bun usage/sysbreaks.ts [days=14]
 import { assistants, compactions, isQuota, open, PATHS, PUBLISHED } from "./audit/lib.ts";
 
 const days = Number(process.argv[2] ?? 14);

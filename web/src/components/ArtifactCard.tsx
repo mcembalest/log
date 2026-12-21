@@ -1,4 +1,4 @@
-// Artifacts in log's view (server: artifacts.mjs): the store (fed by log's event stream), the chat's cards, and the
+// Artifacts in log's view (server: artifacts.ts): the store (fed by log's event stream), the chat's cards, and the
 // Artifacts system's list (its top-bar icon, #artifacts). An artifact opens as a modal at #artifact/<id>
 // (lib/modals; components/ArtifactView: its thread beside it). A room opens the same way (its thread beside its
 // members): rooms are folders, the main chat the outermost one, and the list shows the whole tree as tiles.
@@ -41,7 +41,7 @@ export type RoomItem = Placed & { id: number; title: string; call?: string; upda
 export type ArtifactVersion = { n: number; at: number; message?: string; by?: number | string; who?: string }
 export type ArtifactMeta = { id: number; title: string; type: ArtifactType; language?: string; version: number; versions: ArtifactVersion[]; path?: string; readOnly?: boolean }
 // queue: what was sent while the thread was busy, waiting to be placed.
-export type ThreadState = { messages: Message[]; live: { busy: boolean; text: string }; queue: Queued[]; artifact?: ArtifactMeta; missing?: boolean }
+export type ThreadState = { messages: Message[]; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; artifact?: ArtifactMeta; missing?: boolean }
 
 type State = { list: ArtifactItem[]; rooms: RoomItem[]; open?: number; thread: ThreadState }
 const empty = (): ThreadState => ({ messages: [], live: { busy: false, text: "" }, queue: [] })
@@ -63,10 +63,10 @@ export const useArtifacts = () => useSyncExternalStore(subscribe, () => state)
 // reconnected (and forgot) is told again.
 type ArtifactEvent =
   | { type: "artifact:list"; artifacts: ArtifactItem[]; rooms?: RoomItem[]; open: number | null }
-  | { type: "artifact:reset"; id: number; messages: Message[]; busy: boolean; text?: string; queue?: Queued[] }
+  | { type: "artifact:reset"; id: number; messages: Message[]; busy: boolean; text?: string; thinking?: string; queue?: Queued[] }
   | { type: "artifact:queue"; id: number; queue: Queued[] }
   | { type: "artifact:message"; id: number; message: Message }
-  | { type: "artifact:live"; id: number; busy: boolean; text: string }
+  | { type: "artifact:live"; id: number; busy: boolean; text: string; thinking?: string }
   | { type: "artifact:meta"; id: number; artifact: ArtifactMeta }
   | { type: "artifact:missing"; id: number }
   | { type: "artifact:clothes"; thread: number; clothes: Outfit }
@@ -80,11 +80,11 @@ export function artifactEvent(ev: ArtifactEvent) {
     return
   }
   if (ev.id !== state.open) return
-  if (ev.type === "artifact:reset") setThread((t) => ({ ...t, messages: ev.messages, live: { busy: ev.busy, text: ev.text ?? "" }, queue: ev.queue ?? [], missing: false }))
+  if (ev.type === "artifact:reset") setThread((t) => ({ ...t, messages: ev.messages, live: { busy: ev.busy, text: ev.text ?? "", thinking: ev.thinking }, queue: ev.queue ?? [], missing: false }))
   else if (ev.type === "artifact:queue") setThread((t) => ({ ...t, queue: ev.queue }))
   else if (ev.type === "artifact:message")
-    setThread((t) => ({ ...t, messages: [...t.messages, ev.message], live: ev.message.role === "assistant" ? { ...t.live, text: "" } : t.live }))
-  else if (ev.type === "artifact:live") setThread((t) => ({ ...t, live: { busy: ev.busy, text: ev.text } }))
+    setThread((t) => ({ ...t, messages: [...t.messages, ev.message], live: ev.message.role === "assistant" ? { ...t.live, text: "", thinking: "" } : t.live }))
+  else if (ev.type === "artifact:live") setThread((t) => ({ ...t, live: { busy: ev.busy, text: ev.text, thinking: ev.thinking } }))
   else if (ev.type === "artifact:meta") setThread((t) => ({ ...t, artifact: ev.artifact }))
   else if (ev.type === "artifact:missing") setThread((t) => ({ ...t, missing: true }))
 }

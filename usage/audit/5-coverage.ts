@@ -1,6 +1,6 @@
 // Check 5: what costs money and isn't counted. log's own paths (compaction, threads, codemode models, night, events,
 // updates) and the workers' Claude Code sessions (~/.claude/projects/**/*.jsonl, message.usage), priced with the same
-// published table (lib.mjs). Read-only.
+// published table (lib.ts). Read-only.
 // node usage/audit/5-coverage.ts [port]
 import { createReadStream, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -55,7 +55,7 @@ const classifyCalls = db.prepare(`SELECT count(*) AS n FROM entries WHERE record
 console.log(`codemode models: ledger tools bucket ${usd(toolsCost)} over ${led.length} conversations; entries naming pi.codemode.models.*: ${classifyCalls}`);
 console.log(`  note: harness.usage().models (the usage snapshots) and the API both leave the tools bucket out; it is $0 today`);
 
-// Night, events, gate sweep, updates: they submit notes into the main thread (log.mjs root.submit), so the turns they
+// Night, events, gate sweep, updates: they submit notes into the main thread (log.ts root.submit), so the turns they
 // cause are ordinary pi.assistant entries. Their own code makes no model call.
 const kinds = Object.fromEntries(db.prepare(`SELECT json_extract(record,'$.kind') AS k, count(*) AS n FROM entries WHERE json_extract(record,'$.kind') IN ('log.event','log.third') GROUP BY k`).all().map((r) => [r.k, r.n]));
 const dir = new URL("../../", import.meta.url).pathname;

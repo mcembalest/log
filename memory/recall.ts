@@ -19,8 +19,11 @@ const MODEL = `${homedir()}/.cache/huggingface/hub/models--nomic-ai--nomic-embed
 const ARGS = ["-m", MODEL, "--embedding", "--pooling", "mean", "-np", "1", "-c", "2048", "-b", "2048", "-ub", "2048", "--port", String(PORT), "--host", "127.0.0.1"];
 const RECALL_MS = 2500;
 const IDLE = 30 * 60e3; // the server (about 250 MB) stops after 30 idle minutes; it starts again in about 0.2 s
-const MIN_SCORE = { memory: 0.66, max: 0.68 }; // cosine floors; raised 12-05 after 30 real recalls: hits below these were mostly noise
+const MIN_SCORE = { memory: 0.66, max: 0.72 }; // cosine floors when decision filter isn't used
+const POOL_SCORE = { memory: 0.58, max: 0.65 }; // wider cosine pool when gemini-decision-2 filters for precision
 const TOP = { memory: 3, max: 3 };
+const POOL_TOP = { memory: 6, max: 6 };
+const DECISION_MIN_P = 0.55; // minimum P(relevant) from gemini-decision-2 to include a candidate in <recall>
 const CHARS = 280; // per hit
 
 const url = `http://127.0.0.1:${PORT}`;
@@ -64,7 +67,7 @@ export const paragraphs = (text) => {
 // speaking") and old handoffs. Their shared boilerplate made them recall each other.
 const notMax = (t: string) => /^\[(From |Handoff)/.test(t.trim()) || /Not the user speaking/.test(t.slice(0, 300));
 
-export function openRecall({ dbPath, home }) {
+export function openRecall({ dbPath, home, classify = undefined }: { dbPath: string; home: string; classify?: ((ctx: any, timeoutMs?: number) => Promise<any>) | undefined }) {
 	const store = new DatabaseSync(`${home}/recall.sqlite`);
 	store.exec(`CREATE TABLE IF NOT EXISTS vecs (key TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, thread INTEGER, at INTEGER, text TEXT NOT NULL, v BLOB NOT NULL)`);
 	const log = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
@@ -123,38 +126,83 @@ export function openRecall({ dbPath, home }) {
 	const day = (at) => (at ? new Date(at).toLocaleDateString("en-CA", { timeZone: TZ }).slice(5) : "");
 	const clip = (s) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > CHARS ? t.slice(0, CHARS - 1) + "…" : t; };
 
-	const search = async (text, thread) => {
+	const search = async (text: any, thread: any, { pool = false } = {}) => {
 		await refresh();
 		const [q] = await embed(["search_query: " + text.slice(0, 2000)]);
 		const since = lastCompaction(thread); // what this thread still holds verbatim is not recalled
-		const scored = [];
+		const floors: any = pool ? POOL_SCORE : MIN_SCORE;
+		const caps: any = pool ? POOL_TOP : TOP;
+		const scored: any[] = [];
 		for (const x of mem.values()) {
 			if (x.kind === "max" && x.thread === thread && Number(x.ref.slice(1)) > since) continue;
 			if (x.kind === "max" && x.text.trim() === text.trim()) continue;
 			let s = 0;
 			for (let i = 0; i < q.length; i++) s += q[i] * x.v[i];
-			if (s >= MIN_SCORE[x.kind]) scored.push({ ...x, s });
+			if (s >= floors[x.kind]) scored.push({ ...x, s });
 		}
 		scored.sort((a, b) => b.s - a.s);
-		const pick = (kind) => { const seen = new Set(); return scored.filter((x) => x.kind === kind && !seen.has(x.text) && seen.add(x.text)).slice(0, TOP[kind]); };
+		const pick = (kind: string) => { const seen = new Set(); return scored.filter((x) => x.kind === kind && !seen.has(x.text) && seen.add(x.text)).slice(0, caps[kind]); };
 		return [...pick("memory"), ...pick("max")];
 	};
 
+	// Precision-filter cosine candidates in one shared-prefill Decisions API call (~$0.00004, 0 output tokens).
+	// Falls back to the stricter cosine floor if the classifier is unavailable or slow.
+	const filterHits = async (text: string, pool: any[]) => {
+		const fallback = () => {
+			const pick = (kind: string) => pool.filter((x) => x.kind === kind && x.s >= (MIN_SCORE as any)[kind]).slice(0, (TOP as any)[kind]);
+			return { hits: [...pick("memory"), ...pick("max")], filtered: false, clsMs: 0, cost: 0 };
+		};
+		if (!classify || !pool.length) return fallback();
+		const t1 = Date.now();
+		const state = {
+			user_message: text.slice(0, 1200),
+			candidates: Object.fromEntries(pool.map((h, i) => [`c${i}`, { kind: h.kind, source: h.ref, excerpt: clip(h.text) }])),
+		};
+		const questions = Object.fromEntries(
+			pool.map((_, i) => [
+				`c${i}`,
+				{
+					type: "bool",
+					instructions: `Is candidate c${i} genuinely relevant background or a prior preference/fact that helps answer user_message?`,
+					criteria: {
+						true: "Directly relevant to the topic, entity, preference, or decision in user_message.",
+						false: "Unrelated topic, superficial word overlap, or unhelpful noise.",
+					},
+				},
+			]),
+		);
+		const res = await classify({ state, questions }, 1600);
+		const clsMs = Date.now() - t1;
+		if (!res?.answers) return fallback();
+		const scored = pool
+			.map((h, i) => ({ ...h, p: res.answers[`c${i}`]?.probability ?? 0 }))
+			.filter((h) => h.p >= DECISION_MIN_P)
+			.sort((a, b) => b.p - a.p);
+		const pick = (kind: string) => scored.filter((x) => x.kind === kind).slice(0, (TOP as any)[kind]);
+		return { hits: [...pick("memory"), ...pick("max")], filtered: true, clsMs, cost: res.usage?.cost?.total ?? 0 };
+	};
+
 	// The <recall> block for the user's message text in thread (empty when off, short, slow or nothing is near).
-	const recall = async (text, thread) => {
+	const recall = async (text: any, thread: any) => {
 		const t0 = Date.now();
 		thread = Number(thread);
 		const on = threads();
 		if (!(on === "all" || on.has(thread)) || typeof text !== "string" || text.trim().split(/\s+/).length < 4) return "";
-		let hits = [], error;
+		let hits: any[] = [], error: any, meta: Record<string, any> = {};
 		try {
-			hits = await Promise.race([
-				(async () => ((await server()) ? search(text, thread) : []))(),
+			const res: any = await Promise.race([
+				(async () => {
+					if (!(await server())) return { hits: [] };
+					const pool = await search(text, thread, { pool: Boolean(classify) });
+					const f = await filterHits(text, pool);
+					return { hits: f.hits, pool: pool.length, filtered: f.filtered, clsMs: f.clsMs, cost: f.cost };
+				})(),
 				new Promise((ok) => setTimeout(() => ok(null), RECALL_MS)),
 			]);
-			if (hits === null) { error = "timeout"; hits = []; }
-		} catch (e) { error = e.message; }
-		try { appendFileSync(`${home}/recall.jsonl`, JSON.stringify({ at: t0, thread, ms: Date.now() - t0, ...(error && { error }), hits: hits.map((h) => ({ ref: h.ref, s: +h.s.toFixed(3), text: h.text.slice(0, 80) })) }) + "\n"); } catch {}
+			if (res === null) { error = "timeout"; hits = []; }
+			else { hits = res.hits; meta = { pool: res.pool, filtered: res.filtered, clsMs: res.clsMs, ...(res.cost ? { cost: +res.cost.toFixed(6) } : {}) }; }
+		} catch (e: any) { error = e.message; }
+		try { appendFileSync(`${home}/recall.jsonl`, JSON.stringify({ at: t0, thread, ms: Date.now() - t0, ...meta, ...(error && { error }), hits: hits.map((h) => ({ ref: h.ref, s: +h.s.toFixed(3), ...(h.p !== undefined ? { p: +h.p.toFixed(3) } : {}), text: h.text.slice(0, 80) })) }) + "\n"); } catch {}
 		if (!hits.length) return "";
 		const lines = hits.map((h) =>
 			h.kind === "memory" ? `- memory ${h.ref}: ${clip(h.text)}` : `- the user, ${h.ref} (${day(h.at)}, thread ${h.thread}): "${clip(h.text)}"`,

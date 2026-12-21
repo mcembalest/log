@@ -1,7 +1,7 @@
 // Give log a secret without it entering the conversation. The view's "Give log a secret…"
 // form POSTs {name, value}; the value goes straight into the macOS Keychain (service=<name>, account=log) and nowhere
 // else: not log.sqlite, not a journal, not the usage events, not a log line, not argv (`security -i` takes the command on
-// stdin, the value as hex, so no quoting can go wrong and `ps` never shows it). log_state "secrets" (state.mjs) keeps
+// stdin, the value as hex, so no quoting can go wrong and `ps` never shows it). log_state "secrets" (state.ts) keeps
 // the names and dates only. No endpoint returns a value. Read one with `security find-generic-password -s <name> -w`, which never raises an allow dialog (/usr/bin/security wrote it and is trusted)
 // (a value containing a newline comes back from -w as hex).
 import { sameOrigin } from "./origin.ts";
@@ -25,8 +25,8 @@ const security = (script) =>
 export const keychainSet = (name, value) => security(`add-generic-password -U -s ${name} -a ${ACCOUNT} -T /usr/bin/security -X ${Buffer.from(value, "utf8").toString("hex")}\n`);
 export const keychainDelete = (name) => security(`delete-generic-password -s ${name} -a ${ACCOUNT}\n`);
 
-// The request is from the page itself: a custom header (a cross-site form can't send one) and sameOrigin (origin.mjs:
-// Origin exactly one of the web view's own origins; log.mjs checks that for every state-changing request too).
+// The request is from the page itself: a custom header (a cross-site form can't send one) and sameOrigin (origin.ts:
+// Origin exactly one of the web view's own origins; log.ts checks that for every state-changing request too).
 export const fromPage = (req) => req.headers["x-log-secret"] === "1" && sameOrigin(req);
 
 export function secrets(home, { onStored } = {}) {

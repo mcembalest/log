@@ -3,13 +3,13 @@
 // (nor any other git that writes a work tree) targets a tree a container can write. Both sides are read from the code:
 //   - what containers write: the rw mounts of every container kind, from the code that builds them, not restated here:
 //     a contained job and a checker (workers/contained JOB.json --exec); and (-9) a data-repo job
-//     (the same script on a record whose --cwd is in ~/Artifacts: jobs.mjs data-mounts), each run against a fake
+//     (the same script on a record whose --cwd is in ~/Artifacts: jobs.ts data-mounts), each run against a fake
 //     container CLI that records `container run`'s argv;
 //   - what the Mac's git writes as a work tree: every call site in the Mac's code (CODE below) of a git verb that writes
 //     one (JS_WRITERS, SH_WRITERS), each of which must be one of the classes in SITES, or the lint fails it as unclassified. A class
 //     says what tree it writes, and the lint checks every rw mount against it:
 //       land        landJob's fast-forward (fromClean merge --ff-only) into a job's repo: the code refuses any repo
-//                   safegit.mjs landTargetWhy refuses (before the merge, and before makeWorktree makes a worktree of it);
+//                   safegit.ts landTargetWhy refuses (before the merge, and before makeWorktree makes a worktree of it);
 //                   so every git work tree a container mounts rw, or holds an rw mount, must be one landTargetWhy refuses
 //       new         a worktree the Mac makes (git worktree add) at a path that doesn't exist yet: a job's, under the
 //                   worktree root, before its container exists; a Mac temp folder's (web-build): no rw mount
@@ -138,7 +138,7 @@ const jobRw = (home, logHome, bin, { id, worktree, brief, checks, wtRoot, name, 
 	return { rw: all.filter((x) => x.mode === "rw"), all, own: [real(worktree), real(gitDir)], ctx: { logHome, job: JSON.parse(readFileSync(rec, "utf8")) }, wtRoot };
 };
 
-// A data-repo job: workers/contained on a record whose --cwd is a folder of ~/Artifacts (jobs.mjs
+// A data-repo job : workers/contained on a record whose --cwd is a folder of ~/Artifacts (jobs.ts
 // dataCwd makes its data, as rexcel set does).
 const dataJobRw = async (home, logHome, bin, { id, cwd }) => {
 	const { dataCwd } = await import(join(R, "workers/jobs.ts"));
@@ -394,7 +394,7 @@ if (mode === "fixture") {
 	bad = [...codeGuards(), ...(await lint(rw, sites)), ...(await walk(kinds))];
 	console.log(`checked ${rw.length} rw paths (live home ${homedir()}) against ${sites.length} Mac git call sites that write a work tree; walked the parents of ${kinds.reduce((n, k) => n + k.all.length, 0)} mount sources`);
 } else {
-	console.error("usage: node workers/mountlint-check.ts fixture DIR [--extra-rw PATH]... [--extra-ro PATH]... [--job-in DIR] [--code FILE]... [-v] | live [--code FILE]... [-v]");
+	console.error("usage: bun workers/mountlint-check.ts fixture DIR [--extra-rw PATH]... [--extra-ro PATH]... [--job-in DIR] [--code FILE]... [-v] | live [--code FILE]... [-v]");
 	process.exit(2);
 }
 for (const b of bad) console.log(`FAIL ${b}`);

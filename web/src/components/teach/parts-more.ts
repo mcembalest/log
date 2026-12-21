@@ -82,7 +82,7 @@ export const MORE: Part[] = [
     name: "the Usage thread",
     sub: "acts on it",
     lines: ["Every number is a named view (usage/views.sql) served at /api/q, its rows a tap away; the Usage thread writes views, commits fixes and sends reactions.", "At 06:00 each thread past a rule's line gets that rule's reaction by mail; a week later the same measure is taken again."],
-    links: [{ file: "usage/flow.ts", does: "the daily flow reading and its triggers" }, { memo: "~/Artifacts/Log/Usage.md" }],
+    links: [{ file: "usage/flow.ts", does: "the daily flow reading and its triggers" }, { file: "usage/qcache.ts", sym: "qCached", does: "caches /api/q (today 60 s, past days 1 h)" }, { memo: "~/Artifacts/Log/Usage.md" }],
   },
   {
     id: "usage/calls",
@@ -101,7 +101,7 @@ export const MORE: Part[] = [
   {
     id: "usage/thread-reads",
     name: "reads all four",
-    lines: ["Views read entries, spans, Claude Code calls and taps by hour, cause, thread and source, each answering ?thread=, ?todo= and a window."],
+    lines: ["Views read entries, spans, Claude Code's calls (cc-call, cc-otel) and job records by hour, cause, thread and source, each answering ?thread=, ?todo= and a window.", "A job record lists its sessions, which ties each Claude Code call to the job it served."],
     links: [{ part: "usage/thread" }, { file: "usage/flow.ts", sym: "triggers", does: "the 06:00 flow reading, and what wakes the thread" }],
   },
   {
@@ -144,6 +144,13 @@ export const MORE: Part[] = [
     sub: "log_state, each Claude Code call",
     lines: ["Claude Code deletes its logs after 30 days, so each call is kept here once read, with the file it came from in cc-file."],
     links: [{ file: "usage/claudecode.ts", sym: "claudeCodeCalls", does: "keeps its own index" }],
+  },
+  {
+    id: "usage/cc-otel",
+    name: "cc-otel",
+    sub: "log_state, each laptop call",
+    lines: ["Claude Code on the user's laptops posts its own model and tool calls to log.server over OTLP; never prompts or code, only model, cost, tokens and time.", "Shown beside the day's total, never in it: the laptops run on AP's key."],
+    links: [{ file: "usage/otel.ts", sym: "handleOtel", does: "takes the export" }, { file: "web/src/components/CostToday.tsx", sym: "useLaptops", does: "the laptops line" }],
   },
   {
     id: "usage/use",
@@ -211,7 +218,7 @@ export const MORE: Part[] = [
     id: "services/r2",
     name: "R2",
     sub: "off the mini",
-    lines: ["Each day log.server snapshots its state and sends it, encrypted with restic, to a private Cloudflare R2 bucket."],
+    lines: ["Each day log.server sends its files and a slim copy of its database (the thread history), encrypted with restic, to a private Cloudflare R2 bucket."],
     links: [{ file: "server/backup.ts", sym: "resticDaily", does: "the daily copy" }],
   },
 ]

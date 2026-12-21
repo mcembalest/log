@@ -123,7 +123,11 @@ Next ==
   \/ CostGate
   \/ Star
 
-Spec == Init /\ [][Next]_vars
+\* Fairness: the timers run. expirePending and sweepGates fire whenever they can (both are on the server's sweep).
+Spec == Init /\ [][Next]_vars /\ WF_vars(Expire) /\ WF_vars(Park)
+
+\* The same with sweepGates stopped: GateLeavesView must then fail (the property is not vacuous).
+SpecNoSweep == Init /\ [][Next]_vars /\ WF_vars(Expire)
 
 \* A done todo carries no #ERR, no star, no cap and no parked gate (merge, withError, withPriority).
 DoneIsQuiet == status = "done" => (~err /\ ~star /\ ~cap /\ ~parked)
@@ -133,5 +137,15 @@ ParkedIsGate == parked => (gate /\ Open)
 
 \* The $100 cost gate opens at most once for a todo while it is on the list (costAlertAt is never cleared).
 CostGateOnce == alerts <= 1
+
+\* Liveness (leads-to). The user's tap is always settled: handled by the owner, or marked "not handled". It does not
+\* promise the owner handles it; nothing in todos.ts can.
+TapSettles == (tap = "pending") ~> (tap # "pending")
+
+\* An open gate does not sit in view forever: it is answered, closed, or parked by sweepGates.
+GateLeavesView == (gate /\ Open /\ ~parked) ~> (~gate \/ ~Open \/ parked)
+
+\* Latching: once the $100 gate has opened, costAlertAt stays until the item leaves the list.
+AlertLatches == [][alerted => (alerted' \/ status' = "none")]_vars
 
 ====

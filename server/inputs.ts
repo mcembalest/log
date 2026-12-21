@@ -5,10 +5,10 @@ import { CLI as TAILSCALE } from "./tailnet.ts";
 // Each input is stamped with its local send time and sending device for the model ("[Fri 2030-01-04 11:36 EDT · iPhone]
 // text"), so the system prompt stays static and cacheable. The entry keeps the clean text, time and device for the view.
 // A reply to an earlier message says so after the stamp: (replying to log: "first line of it"). Attached images
-// (media.mjs) follow the text as image content; any other attached file is named after it by path, for
+// (media.ts) follow the text as image content; any other attached file is named after it by path, for
 // log to read with its tools. The entry keeps all their /media URLs, in `images` (the name predates documents).
 export const USER = "log.user";
-// Notes from the cel event watcher (events.mjs), shown as system lines, never as the user's.
+// Notes from the cel event watcher (events.ts), shown as system lines, never as the user's.
 export const EVENT = "log.event";
 const stamp = (at) => {
 	const p = Object.fromEntries(

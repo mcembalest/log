@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The MCP server an ACP harness (acp.mjs) starts for a turn: a stdio shim that runs nothing itself. tools/list and
+// The MCP server an ACP harness (acp.ts) starts for a turn: a stdio shim that runs nothing itself. tools/list and
 // tools/call go to log (POST $LOG_MCP_URL with the local token from $LOG_MCP_TOKEN_FILE), which turns each call into an
 // ordinary tool call of the thread's pi-durable run, so it runs exactly as Opus's would. The harness is $LOG_MCP_HARNESS
 // (its adapter id, for log's router); the thread is $LOG_MCP_THREAD or the name of the thread's folder the CLI runs in

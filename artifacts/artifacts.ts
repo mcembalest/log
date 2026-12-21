@@ -13,10 +13,12 @@
 // web/ by vite.artifact.config.ts): React, ReactDOM, lucide-react, @xyflow/react, elkjs and shadcn/ui (ui.ts), no CDN. React/TSX
 // sources are compiled here with esbuild, and their Tailwind classes compiled with web/'s Tailwind, per version.
 import { rawView } from "./raw.ts";
+import { liveThinking } from "../server/messages.ts";
 import { contextView } from "../harness/context.ts";
 import { COMPACT_AT, CONTEXT_LIMIT } from "../usage/cost.ts";
 import { readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { readFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { basename, dirname, extname, join, normalize } from "node:path";
 import { locate } from "../ref/files.ts";
 import { artifactPdf, fileName as pdfName } from "./pdf.ts";
@@ -119,7 +121,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 	};
 	// A file under an open data-repo job's --cwd (or one done and not yet committed, or being reverted)
 	// is that job's to commit: its version is made here as for any outside edit, its git commit is the job's one commit
-	// (jobs.mjs landData, Job: and Todo: trailers), so the job's edits revert as one.
+	// (jobs.ts landData, Job: and Todo: trailers), so the job's edits revert as one.
 	const held = () => {
 		try {
 			return heldDataDirs(logHome());
@@ -215,8 +217,8 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 	const nameIn = (x) => nameOf({ root: root.id, rooms, items: index }, x);
 	const meta = (id, doc) => ({ id, title: doc.title, type: doc.type, language: doc.language, path: doc.path, readOnly: doc.readOnly, version: doc.version, versions: doc.versions.map(({ source: _, ...v }) => ({ ...v, who: writerText(v, nameIn) })) });
 
-	// An open thread: its messages (the main chat's shape, by log.mjs's toMessage), its run, its queue (inputs sent
-	// while it was busy, by log.mjs's queueOf), where its steps are, and its document, kept while a view has it open
+	// An open thread: its messages (the main chat's shape, by log.ts's toMessage), its run, its queue (inputs sent
+	// while it was busy, by log.ts's queueOf), where its steps are, and its document, kept while a view has it open
 	// and for a minute after.
 	const threads = new Map();
 	const thread = async (id) => {
@@ -224,7 +226,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 		if (t) return t.ready;
 		const conv = await harness.conversation(id, ctx);
 		if (!conv || !known(id) || id === root.id) return undefined;
-		t = { id, conv, messages: [], lastEntry: 0, live: { busy: false, text: "" }, queue: [], value: undefined, tools: new Map(), doc: undefined, runTask: undefined, stops: [], idle: undefined };
+		t = { id, conv, messages: [], lastEntry: 0, live: { busy: false, text: "", thinking: "" }, queue: [], value: undefined, tools: new Map(), doc: undefined, runTask: undefined, stops: [], idle: undefined };
 		threads.set(id, t);
 		const send = (event) => {
 			for (const c of clients) if (c.open === id) write(c.res, event);
@@ -232,7 +234,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 		const add = (entry) => {
 			if (entry.id <= t.lastEntry) return undefined;
 			t.lastEntry = entry.id;
-			// Where each tool call and its result are, for the step's view (log.mjs's /api/tool/<id>).
+			// Where each tool call and its result are, for the step's view (log.ts's /api/tool/<id>).
 			const model = entry.model?.[0];
 			if (model?.role === "assistant") for (const c of model.content ?? []) c.type === "toolCall" && t.tools.set(c.id, { call: entry.id });
 			else if (model?.role === "toolResult" && t.tools.has(model.toolCallId)) t.tools.get(model.toolCallId).result = entry.id;
@@ -271,8 +273,8 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 				if (call.kind !== "value") return;
 				t.runTask = call.value?.run?.taskId;
 				const block = call.value?.generation?.message?.content?.find((c) => c.type === "text");
-				const next = { busy: call.value?.run !== undefined, text: block?.text ?? "" };
-				if (next.busy !== t.live.busy || next.text !== t.live.text) send({ type: "artifact:live", id, ...next });
+				const next = { busy: call.value?.run !== undefined, text: block?.text ?? "", thinking: liveThinking(call.value) };
+				if (next.busy !== t.live.busy || next.text !== t.live.text || next.thinking !== t.live.thinking) send({ type: "artifact:live", id, ...next });
 				t.live = next;
 			});
 			const docWatch = await harness.watchDoc(Artifact, id, ctx);
@@ -366,7 +368,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 		if (!p.startsWith("/api/artifacts") && p !== "/api/rooms" && p !== "/api/clothes") return false;
 		if (p === "/api/artifacts" && req.method === "POST") {
 			// Create without a model call: {title, type, source}, or {path} to open a file (the view's "Open as artifact"),
-			// limited to what the file viewer may show (files.mjs); the same path answers its artifact.
+			// limited to what the file viewer may show (files.ts); the same path answers its artifact.
 			const a = JSON.parse((await body(req)) || "{}");
 			const { model } = await root.agent(ctx);
 			try {
@@ -382,7 +384,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			}
 		}
 		if (p === "/api/artifacts") return json(req, res, index), true;
-		// A thread's clothes (clothes.mjs): GET ?thread=ID; POST {thread, take: garment id} as the user (taking one off).
+		// A thread's clothes (clothes.ts): GET ?thread=ID; POST {thread, take: garment id} as the user (taking one off).
 		if (p === "/api/clothes" && req.method === "GET") return json(req, res, (await harness.snapshot(Clothes, Number(url.searchParams.get("thread")) || root.id, ctx).catch(() => undefined)) ?? { garments: [] }), true;
 		if (p === "/api/clothes" && req.method === "POST") {
 			const a = JSON.parse((await body(req)) || "{}");
@@ -431,7 +433,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 		}
 		if (p === "/api/artifacts/embed") {
 			// A .tsx or .html file's frame, for a memo that embeds it (`![…](x.tsx)` in markdown): the same frame a react
-			// or html artifact gets, for the files the file viewer may show (files.mjs), rebuilt when the file changes.
+			// or html artifact gets, for the files the file viewer may show (files.ts), rebuilt when the file changes.
 			const at = await locate(String(url.searchParams.get("path") ?? ""), join(home, "media"));
 			if (at.error) return res.writeHead(at.status, { "content-type": "text/plain" }).end(at.error), true;
 			const type = /\.tsx$/i.test(at.real) ? "react" : /\.html?$/i.test(at.real) ? "html" : undefined;
@@ -499,7 +501,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			return json(req, res, { ...meta(id, doc), n, source: v.source, message: v.message, at: v.at }), true;
 		}
 		if (what === "pdf" && req.method === "GET") {
-			// The newest markdown version as a PDF, printed on demand (pdf.mjs); ?short=1 stops at the `## Agent notes` line,
+			// The newest markdown version as a PDF, printed on demand (pdf.ts); ?short=1 stops at the `## Agent notes` line,
 			// ?download=1 makes it an attachment.
 			const doc = await docOf(id);
 			if (!doc) return res.writeHead(404).end(), true;
@@ -514,6 +516,17 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 				res.writeHead(500, { "content-type": "text/plain" }).end(`Couldn't print the PDF: ${e.message}`);
 			}
 			return true;
+		}
+		if (what === "check") {
+			// A file-backed artifact whose folder holds an executable `check` (e.g. a proof checker's playground) gets a
+			// Check button: GET says whether it has one, POST runs it there (60 s) and returns {code, text}.
+			const doc = await docOf(id);
+			const script = doc?.path && join(dirname(doc.path), "check");
+			const has = !!script && (() => { try { return (statSync(script).mode & 0o111) !== 0; } catch { return false; } })();
+			if (req.method === "GET") return json(req, res, { has }), true;
+			if (req.method !== "POST" || !has) return res.writeHead(404).end(), true;
+			const r = await new Promise((done) => execFile(script, [], { cwd: dirname(doc.path), timeout: 60_000, maxBuffer: 1 << 24 }, (e, out, err) => done({ code: e ? (typeof e.code === "number" ? e.code : 1) : 0, text: `${out}${err}`.trimEnd() })));
+			return json(req, res, r), true;
 		}
 		if (what === "versions") {
 			const doc = await docOf(id);
@@ -531,13 +544,13 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			return true;
 		}
 		if (what === "raw") {
-			// The thread's raw durable view: every entry as stored (raw.mjs). Read-only.
+			// The thread's raw durable view: every entry as stored (raw.ts). Read-only.
 			const conv = known(id) && id !== root.id && (await harness.conversation(id, ctx).catch(() => undefined));
 			const out = conv && (await rawView(conv, ctx, url.searchParams).catch(() => undefined));
 			return out ? json(req, res, out) : res.writeHead(404).end(), true;
 		}
 		if (what === "context") {
-			// What fills the thread's context, live (context.mjs). Read-only.
+			// What fills the thread's context, live (context.ts). Read-only.
 			const conv = known(id) && id !== root.id && (await harness.conversation(id, ctx).catch(() => undefined));
 			const out = conv && (await contextView(conv, ctx, { compactAt: COMPACT_AT, limit: CONTEXT_LIMIT }).catch((e) => (console.log(`log: context ${id}: ${e?.message ?? e}`), undefined)));
 			return out ? json(req, res, out) : res.writeHead(404).end(), true;
@@ -565,7 +578,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			return json(req, res, out.reverse()), true;
 		}
 		if (what === "send" && req.method === "POST") {
-			// {text, images?, replyTo?, via?}: replyTo is a message id in this thread; via "card" from a live block (log.mjs userInput).
+			// {text, images?, replyTo?, via?}: replyTo is a message id in this thread; via "card" from a live block (log.ts userInput).
 			const t = known(id) ? await thread(id).catch(() => undefined) : undefined;
 			if (!t) return res.writeHead(404).end(), true;
 			const sent = JSON.parse((await body(req)) || "{}");
@@ -618,7 +631,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			if (conv) await conv.configure({ model }, ctx).catch((e) => console.error("artifact thread model:", i.id, e.message));
 		}
 	};
-	// For log.mjs: a step in an open thread (its conversation and entries), and a message of one.
+	// For log.ts: a step in an open thread (its conversation and entries), and a message of one.
 	const toolWhere = (callId) => {
 		for (const t of threads.values()) if (t.tools.has(callId)) return { conv: t.conv, ...t.tools.get(callId) };
 	};
@@ -630,7 +643,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 	};
 	// A thread's title (an artifact's or a room's), for POST /api/dispatch; undefined when there's no such thread.
 	const title = (id) => (index.find((i) => i.id === id) ?? rooms.find((r) => r.id === id))?.title;
-	// A thread's view messages (loaded if need be), for a todo's "Said about it" (todos.mjs); [] when there is no such thread.
+	// A thread's view messages (loaded if need be), for a todo's "Said about it" (todos.ts); [] when there is no such thread.
 	const threadMessages = async (id) => (await thread(id).catch(() => undefined))?.messages ?? [];
 	return { handle, attach, list: () => index, rooms: () => rooms, setModel, toolWhere, message, title, threadMessages };
 };

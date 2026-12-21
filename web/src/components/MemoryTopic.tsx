@@ -1,6 +1,6 @@
-// One memory topic (a row of log.sqlite's `memory` table, memtable.mjs), opened from the Memory
+// One memory topic (a row of log.sqlite's `memory` table, memtable.ts), opened from the Memory
 // window: its live text, who wrote it and when, and Edit. The user's save is a new version written by "max" (POST
-// /api/memory/topic, memory.mjs), refused (409) if the topic moved on since they opened it; base is the version they read.
+// /api/memory/topic, memory.ts), refused (409) if the topic moved on since they opened it; base is the version they read.
 import { useCallback, useEffect, useState } from "react"
 import Markdown from "react-markdown"
 import { Pencil } from "lucide-react"
@@ -92,7 +92,7 @@ export function TopicView({ topic, md, onSaved }: { topic: string; md: MarkdownS
         </Button>
       </div>
       <div className={cn(md.className, "max-w-none text-note")}>
-        <Markdown components={md.components} remarkPlugins={md.plugins}>
+        <Markdown components={md.components} remarkPlugins={md.plugins} rehypePlugins={md.mathRehype}>
           {t.text.replace(/^---\n[\s\S]*?\n---\n/, "")}
         </Markdown>
       </div>

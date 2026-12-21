@@ -34,6 +34,10 @@ select thread, count(*) calls, round(sum(cost), 2) usd from (@turns) group by th
 select id job, datetime(at/1000, 'unixepoch', 'localtime') at, thread, todo, brief, model, outcome, round(cost, 2) cost
 from jobs where at >= :from and at < :to order by at;
 
+-- jobs-cost: the window's job cost (Workers' day totals, a day being the window). Rows: jobs.
+-- @name jobs-cost  @rows jobs
+select round(sum(cost), 2) usd, count(*) jobs from jobs where at >= :from and at < :to;
+
 -- cc: every Claude Code call in the window (workers, checkers, the user's own sessions), priced, with its job when it ran in one.
 -- @name cc
 select id, datetime(at/1000, 'unixepoch', 'localtime') at, model, job, cwd, round(cost, 4) cost from cc where at >= :from and at < :to order by at;
@@ -377,11 +381,14 @@ from l.entries where json_extract(record,'$.kind') = 'log.user' and json_extract
   and json_extract(record,'$.data.text') not like '[%'
 order by id desc;
 
--- mail-age: every letter delivered in the window: thread, delivered at, who sent it, its age at delivery in hours, sent_ms
+-- mail-age: every letter delivered in the window: thread, delivered at, who sent it, its kind, its age at delivery in hours,
+-- the age the sweep allows it (harness/mail.ts sweepMail: 24 h for an fyi box, else 6 h, plus 15 min: the 10-min sweep and the wake that delivers it; 6.18 h seen 12-19), sent_ms.
 -- ?thread= keeps one thread.
 -- @name mail-age
 select e.id e, e.conversation_id thread, datetime(json_extract(e.record,'$.data.at')/1000, 'unixepoch', 'localtime') delivered,
-  json_extract(l.value,'$.by') sender, round((json_extract(e.record,'$.data.at') - json_extract(l.value,'$.at')) / 3.6e6, 2) age_h,
+  json_extract(l.value,'$.by') sender, coalesce(json_extract(l.value,'$.kind'), json_extract(l.value,'$.data.kind')) kind,
+  round((json_extract(e.record,'$.data.at') - json_extract(l.value,'$.at')) / 3.6e6, 2) age_h,
+  case when coalesce(json_extract(l.value,'$.kind'), json_extract(l.value,'$.data.kind')) = 'fyi' then 24.25 else 6.25 end allowed_h,
   json_extract(l.value,'$.at') sent_ms
 from l.entries e, json_each(json_extract(e.record,'$.data.letters')) l
 where json_extract(e.record,'$.kind') = 'log.third' and json_extract(e.record,'$.data.by') = 'mail'
@@ -436,11 +443,12 @@ order by p.cw desc;
 select thread, count(*) busts, round(sum(usd), 2) usd from (@cache-busts) where not after_compaction group by thread order by usd desc;
 
 -- wake-turns: every turn in the window that something other than the user started (wake = the daily round, machine = a job,
--- event or flow note, talk = mail or a tell), one row per turn: thread, cause, calls, cost, the context its first call
+-- event or flow note, sweep = mail the 6-h sweep delivered on its own (before 0ba3ac3's marker: its oldest letter 6 h+ old
+-- and no model call in the minute before, which matched 16 of 16 marked ones), talk = other mail or a tell), one row per turn: thread, cause, calls, cost, the context its first call
 -- loaded (k tokens), what it produced (output tokens, tool calls) and whether it ended '·' (nothing for the user). The
 -- before for running routine wakes context-free (MindRoom's history_limit: 0). ?thread= keeps one thread.
 -- @name wake-turns
-with ev as (
+with ev0 as (
   select id, conversation_id c, json_extract(record,'$.kind') kind,
     coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) at,
     json_extract(record,'$.model[0].usage.cost.total') cost,
@@ -450,11 +458,17 @@ with ev as (
     case when json_extract(record,'$.kind') = 'pi.assistant' then (select group_concat(json_extract(v.value,'$.text'), '') from json_each(json_extract(record,'$.model[0].content')) v where json_extract(v.value,'$.type') = 'text') end txt,
     case json_extract(record,'$.kind') when 'log.user' then 'max'
       when 'log.event' then case when json_extract(record,'$.data.text') like '[event · daily round]%' then 'wake' else 'machine' end
-      when 'log.third' then case when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (%' then 'machine' else 'talk' end end cause
+      when 'log.third' then case when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (%' then 'machine'
+        when json_extract(record,'$.data.text') like '[mail · waited over %' then 'sweep'
+        when json_extract(record,'$.data.by') = 'mail' then 'mail' else 'talk' end end cause0,
+    (select min(json_extract(x.value,'$.at')) from json_each(json_extract(record,'$.data.letters')) x) oldest
   from l.entries where json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) >= :from - 86400000
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) < :to
     and (:thread is null or conversation_id = :thread)),
+ev as (select *, case when cause0 = 'mail' then
+    case when at - oldest >= 21600000 and at - coalesce(max(case when kind = 'pi.assistant' then at end) over (partition by c order by id rows between unbounded preceding and 1 preceding), 0) > 60000
+      then 'sweep' else 'talk' end else cause0 end cause from ev0),
 t as (select *, max(case when cause is not null then id end) over (partition by c order by id) trig from ev),
 calls as (select t.*, first_value(ctx) over w first_ctx, last_value(txt) over w last_txt
   from t where kind = 'pi.assistant' and cost is not null
@@ -463,7 +477,7 @@ select calls.trig e, calls.c thread, e2.cause, datetime(min(calls.at)/1000, 'uni
   round(sum(calls.cost), 3) usd, round(max(calls.first_ctx) / 1000.0) ctx_k, sum(calls.out) out_tokens, sum(calls.tools) tool_calls,
   trim(max(calls.last_txt)) = '·' dot
 from calls join ev e2 on e2.id = calls.trig
-where e2.cause in ('wake', 'machine', 'talk') and calls.at >= :from and calls.at < :to
+where e2.cause in ('wake', 'machine', 'talk', 'sweep') and calls.at >= :from and calls.at < :to
 group by calls.c, calls.trig order by usd desc;
 
 -- wake-cost: per thread and cause in the window, the non-user turns: how many, their cost, the average context loaded
@@ -499,7 +513,7 @@ select w.e, w.thread, case when w.thread in (16670, 25243, 16685, 17437, 16694) 
       or lower(json_extract(m.record,'$.data.text')) like '%i said%' or lower(json_extract(m.record,'$.data.text')) like '%once again%'
       or lower(json_extract(m.record,'$.data.text')) like '%told you%' or lower(json_extract(m.record,'$.data.text')) like '%wrong%'
       or lower(json_extract(m.record,'$.data.text')) like '%redo%' or lower(json_extract(m.record,'$.data.text')) like '%undo%')) corrections
-from (@wake-turns) w where w.cause in ('wake', 'machine') order by corrections desc, w.usd desc;
+from (@wake-turns) w where w.cause in ('wake', 'machine', 'sweep') order by corrections desc, w.usd desc;
 
 -- ap-laptop-calls: Claude Code on the work laptop (host ap) before its OTel export, from the copy of its session files
 -- (~/.log/ap-claude, indexed apart; not in Log's totals): each model call, priced at published API prices (what AP's
@@ -513,3 +527,30 @@ where at >= :from and at < :to order by at desc;
 select date(at/1000 - 18000, 'unixepoch') day, count(*) calls, round(sum(cost), 2) usd,
   round(100 * sum(case when model like '%opus%' then cost else 0 end) / sum(cost)) opus_pct
 from apcc where at >= :from and at < :to group by day order by day;
+
+-- laptops: the laptops' Claude Code in the window as one figure beside cost-today's total (not in it: the work laptop
+-- is AP work on AP's key), with each host's share. Rows: laptop-calls.
+-- @name laptops  @rows laptop-calls
+select round(sum(cost), 2) usd, round(sum(case when host = 'ap' then cost else 0 end), 2) ap,
+  round(sum(case when host = 'mbp' then cost else 0 end), 2) mbp, count(*) calls from (@laptop-calls) where ev = 'api_request';
+
+-- job-calls: one job's Claude Code calls (:job): its record's sessions (usage.sessions), from its start to its end, 5 s
+-- either side, as workers/jobs-usage.ts joinUsage counts them. Rows are cc calls.
+-- @name job-calls
+select datetime(c.at/1000, 'unixepoch', 'localtime') at, c.model, round(c.cost, 4) cost, c.id from cc c, jobs j
+where j.id = :job and c.session in (select value from json_each(j.sessions))
+  and c.at >= j.started - 5000 and c.at <= coalesce(j.ended, strftime('%s', 'now') * 1000) + 5000 order by c.at;
+
+-- job-cost: one job's cost as the pills price it (Workers' Cost column). Rows: job-calls.
+-- @name job-cost  @rows job-calls
+select round(cost, 4) usd, (select count(*) from (@job-calls)) calls from jobs where id = :job;
+
+-- moments: the big moments marked on the cost axis (log_state "moments", edited with usage/moments.ts), oldest first.
+-- @name moments
+select key date, json_extract(value,'$.title') title, json_extract(value,'$.kind') kind, json_extract(value,'$.note') note
+from l.log_state where store = 'moments' order by key;
+
+-- laptop-days: the laptops' Claude Code cost per day in the window, beside cost-by-day (not in it). Rows: laptop-calls.
+-- @name laptop-days  @rows laptop-calls
+select substr(at, 1, 10) day, round(sum(cost), 2) usd, sum(ev = 'api_request') calls from (@laptop-calls)
+where ev = 'api_request' group by day order by day;

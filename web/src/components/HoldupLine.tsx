@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils"
 
 const WorkerCel = lazy(() => import("@/components/Sheet").then((m) => ({ default: m.WorkerCel })))
 
-// Each open item's live record, from GET /api/todos (todos.mjs liveLines). An older server answers that path with the
+// Each open item's live record, from GET /api/todos (todos.ts liveLines). An older server answers that path with the
 // page itself, so anything that isn't the JSON leaves the lines out. Refetched when `key` changes, and every 30s.
 export function useTodosLive(key = "") {
   const [live, setLive] = useState<Record<string, Live>>({})

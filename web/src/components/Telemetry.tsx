@@ -1,9 +1,10 @@
-// What log's telemetry shows (server: telemetry.mjs): one answer's trace as a small timeline in its Info, fetched only
+// What log's telemetry shows (server: telemetry.ts): one answer's trace as a small timeline in its Info, fetched only
 // when opened.
 //
 // Hand-rolled: shadcn's chart is Recharts, which has no timeline (Gantt) form, and a 30-bar sparkline doesn't need it.
 import { useEffect, useMemo, useState } from "react"
 import { cn } from "@/lib/utils"
+import { usd } from "@/lib/cost"
 import { Skeleton } from "@/components/ui/skeleton"
 
 type Bar = {
@@ -22,7 +23,7 @@ type Bar = {
   resumed?: boolean
   outcome?: string
 }
-// What ran the turn (harness.mjs capabilities, as /api/trace sends them): everything below is drawn from what is declared
+// What ran the turn (harness.ts capabilities, as /api/trace sends them): everything below is drawn from what is declared
 // and what is present, never from which harness or provider it was. A source is host (pi-durable ran the tool), mcp (Log's
 // tool, called by an external harness) or native (the harness's own tool).
 type Harness = {
@@ -44,7 +45,6 @@ type Trace = {
 
 export const ms = (n?: number) =>
   n === undefined ? "–" : n < 1000 ? `${Math.round(n)} ms` : n < 60_000 ? `${(n / 1000).toFixed(1)} s` : `${Math.floor(n / 60_000)}m ${Math.round((n % 60_000) / 1000)}s`
-export const usd = (n?: number) => (n === undefined ? "–" : n >= 10 ? `$${n.toFixed(0)}` : n >= 0.1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toFixed(3)}` : "$0")
 export const pct = (n?: number) => (n === undefined ? "–" : `${Math.round(n * 100)}%`)
 const tok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(n))
 

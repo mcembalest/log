@@ -1,8 +1,8 @@
 // How the user used the view, the last N days: the Usage thread runs this in its daily routine, from the
-// events web/src/lib/use.ts records and use.mjs appends to log_state "use".
+// events web/src/lib/use.ts records and use.ts appends to log_state "use" .
 // What was opened and for how long, which controls were tapped, and which were on screen but never tapped, with the
 // counts that back a proposal ("Pause/Drop/Split: 0 taps in 7 days, on screen in 14 todo opens").
-// Usage: node usage/use.mjs [days, default 7] [--now ms]   (LOG_HOME picks the home)
+// Usage: bun usage/use.ts [days, default 7] [--now ms]   (LOG_HOME picks the home)
 import { lines } from "../server/state.ts";
 
 const args = process.argv.slice(2);
@@ -14,7 +14,7 @@ const now = Number(opt("--now") ?? Date.now());
 const days = Number(args[0] ?? 7);
 const since = now - days * 86_400_000;
 
-// Written within a day of its own time (use.mjs refuses one further off), so `at` narrows the read.
+// Written within a day of its own time (use.ts refuses one further off), so `at` narrows the read.
 const events = lines("use", undefined, { after: since - 86_400_000 }).filter((e) => e.t >= since && e.t <= now);
 events.sort((a, b) => a.t - b.t);
 

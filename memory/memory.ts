@@ -1,7 +1,7 @@
 // What can steer log, as one whole with one boundary: the parts in mind (inside the context
 // window, steering every reply) and the parts known (steering only when log reads them). Each part says how it
 // crosses: "always" (the prompt, pinned topics), "compaction" (the compaction text carries it), "on demand" (log reads it).
-// Long-term memory is rows of log.sqlite's `memory` table (memtable.mjs), not files.
+// Long-term memory is rows of log.sqlite's `memory` table (memtable.ts), not files.
 //
 // - GET  /api/memory          { inMind, onDisk, commits, pinBudget }, cached 10 s (dropped on every write). `commits`
 //                             keeps its name: the newest memory rows, as { at, subject, files: ["memory:<topic>"] }.
@@ -9,9 +9,9 @@
 // - GET  /api/memory/topic?topic=me/x[&raw=1]  a live topic: { topic, text, version, at, by, cites } (raw: the text alone).
 // - POST /api/memory/topic    { topic, text, base }: the user's edit in the Memory window, a new row with by "max"; base is
 //                             the version they read (null for a new topic): 409 if the topic moved on since.
-// - POST /api/memory/pin      { path, pinned }: adds or removes a row of log.sqlite's `pins` table (pins.mjs); path is
+// - POST /api/memory/pin      { path, pinned }: adds or removes a row of log.sqlite's `pins` table (pins.ts); path is
 //                             a topic ("me/x", "memory:me/x" or "me/x.md"), stored as "<topic>.md".
-// Pins: rows of `pins` (a topic plus ".md", position). pinnedSection() is log.mjs's "pinned" prompt section: read when
+// Pins: rows of `pins` (a topic plus ".md", position). pinnedSection() is log.ts's "pinned" prompt section: read when
 // the section is rendered (before every model request), so a pin is in mind next turn.
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -83,7 +83,7 @@ export const pinned = async () => {
 	return { files, skipped, used, cap: PIN_CAP };
 };
 
-// log.mjs's "pinned" section; undefined (no section) when nothing is pinned; null before the import (pinSections then
+// log.ts's "pinned" section; undefined (no section) when nothing is pinned; null before the import (pinSections then
 // keeps what the thread was shown).
 export const pinnedSection = async () => {
 	const p = await pinned();
@@ -314,12 +314,20 @@ const readBody = (req) =>
 	});
 const text = (res, status, s) => (res.writeHead(status, { "content-type": "text/plain" }).end(s), true);
 
-let cache;
+// Stale while revalidate: the modal opens on the last build at once (a cold build takes up to 6 s); a write clears it.
+let cache, building, gen = 0;
+const rebuild = (dbPath) => {
+	const g = gen;
+	return (building ??= build(dbPath)
+		.then((value) => (g === gen && (cache = { at: Date.now(), value }), cache ?? { value }))
+		.finally(() => g === gen && (building = undefined)));
+};
 export async function handleMemory(req, res, url, { json, dbPath, body = readBody }) {
 	const p = url.pathname;
 	if (p === "/api/memory") {
-		if (!cache || Date.now() - cache.at > 10_000) cache = { at: Date.now(), value: await build(dbPath) };
-		json(req, res, cache.value);
+		const stale = cache;
+		if (stale && Date.now() - stale.at > 10_000) rebuild(dbPath).catch(() => {});
+		json(req, res, (stale ?? (await rebuild(dbPath))).value);
 		return true;
 	}
 	if (p === "/api/memory/summary") {
@@ -354,13 +362,13 @@ export async function handleMemory(req, res, url, { json, dbPath, body = readBod
 				if (typeof b.pinned !== "boolean") return text(res, 400, "pinned: true or false");
 				if (b.pinned && !readTopic(mem(), topic)) return text(res, 404, `No topic ${topic}.`);
 				const changed = pin(topic, b.pinned);
-				cache = undefined;
+				(cache = undefined), (building = undefined), gen++;
 				json(req, res, { path: topic, pinned: b.pinned, changed });
 				return true;
 			}
 			if (typeof b.text !== "string") return text(res, 400, "text: a string");
 			const r = writeTopic(mem(), { topic, text: b.text, by: "max", base: b.base ?? null });
-			cache = undefined;
+			(cache = undefined), (building = undefined), gen++;
 			if (r.conflict) {
 				res.writeHead(409, { "content-type": "application/json" }).end(JSON.stringify({ error: "changed since you opened it", version: r.version }));
 				return true;

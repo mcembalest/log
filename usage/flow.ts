@@ -1,10 +1,10 @@
 // Log's daily flow, as code: messages between its organs, model cost, jobs; the diagram; and the
 // triggers that wake the Usage thread (the Usage thread) only when something trips. No model calls. Reads log.sqlite and
-// $LOG_HOME/jobs read-only; writes only through state.mjs (log_state store "flow", key = the day) and the PNG.
-// Usage: node usage/flow.mjs [--days N, default 30] [--json] [--svg [file]] [--png [file]]
+// $LOG_HOME/jobs read-only; writes only through state.ts (log_state store "flow", key = the day) and the PNG.
+// Usage: bun usage/flow.ts [--days N, default 30] [--json] [--svg [file]] [--png [file]]
 //                            [--triggers [--dry]]   print the tripped notes (--dry: write nothing)
 //                            [--daily]              the 06:00 run: store the 30 days, redraw the PNG, print {notes} as JSON
-// log.mjs runs --daily once a day (which also runs usage/reactions.ts) and posts each note to the Usage thread (by: "Usage (flow)"), as backup.mjs is run.
+// log.ts runs --daily once a day (which also runs usage/reactions.ts) and posts each note to the Usage thread (by: "Usage (flow)"), as backup.ts is run.
 import { react } from "./reactions.ts";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
@@ -18,8 +18,8 @@ import { logHome } from "../server/places.ts";
 import { set } from "../server/state.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const DAY = 86_400_000; // days are the instance's local days (organs.mjs TZ)
-const ORG = ORGAN_NAMES; // organs.mjs: this instance's organ threads, by id
+const DAY = 86_400_000; // days are the instance's local days (organs.ts TZ)
+const ORG = ORGAN_NAMES; // organs.ts: this instance's organ threads, by id
 const node = (cid) => ORG[cid] ?? "work threads";
 const ymd = (t) => localDay(t);
 const hr = (t) => new Date(t).getHours();

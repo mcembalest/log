@@ -13,7 +13,7 @@
 //   uncontained: $REXCEL_HOME/hooks/<REX_BLOCK>.jsonl, one per cel (Rex's block id, in every cel's environment); an agent
 //                a cel keeps across jobs keeps appending to it, so a job reads it only from where it first looked (a tail
 //                at most TAIL_START back) and only lines stamped at or after its set. rexcel tidy removes it once every
-//                record on its cel closed (jobs-lifecycle.mjs tidyContainers).
+//                record on its cel closed (jobs-lifecycle.ts tidyContainers).
 // The file is the agent's environment's to write: hostile. Bytes are capped per job (MAX_KEPT parsed, MAX_SCAN scanned in
 // all, so an overlong line is skipped, not read whole), lines over MAX_LINE are dropped, each line is JSON.parse'd in a
 // try, only known fields of the right type are kept, and no payload value is ever a path, a command or code.
@@ -122,7 +122,7 @@ export const readHooks = (job, { home, event = () => {}, old, now = Date.now() }
 				changed = true;
 			}
 			if (size < h.offset) Object.assign(h, { offset: 0, skip: false, truncated: (h.truncated ?? 0) + 1 }); // rewritten
-			// Timeline lines live in h.log, not job.events: an event there would move heartbeat() (jobs-store.mjs) and so the
+			// Timeline lines live in h.log, not job.events: an event there would move heartbeat() (jobs-store.ts) and so the
 			// todo lease, and would share EVENTS_KEPT with the events neverStarted reads (CHECK-hooks-phase1).
 			const shown = () => h.log?.length ?? 0;
 			let pos = h.offset;

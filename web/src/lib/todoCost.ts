@@ -1,6 +1,6 @@
 // What a todo has cost, for its ! on a row ($100+) and its own window (web/UI.md §Rules 7).
 // Source: the Usage thread's GET /api/cost/items, whose todos[id] already holds the todo's jobs and its parts', each
-// once (cost-items.mjs), so nothing is added up here. A todo's window asks ?explain=1&id=<id>&kind=todo for the jobs
+// once (cost-items.ts), so nothing is added up here. A todo's window asks ?explain=1&id=<id>&kind=todo for the jobs
 // behind its number. An older server (no route, or the page itself) leaves costs empty: no pills, no section.
 import { useEffect, useState, useSyncExternalStore } from "react"
 

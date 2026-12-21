@@ -3,6 +3,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "katex/dist/katex.min.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -359,4 +360,58 @@ html[data-mobile] .mobile-sheet {
   border-radius: 0;
   font-size: inherit;
   line-height: inherit;
+}
+
+/* KaTeX math in chat bubbles and docs: match surrounding type scale, scroll long display equations horizontally. */
+:is(.typeset-chat, .typeset-docs) .katex {
+  font-size: 1.04em;
+}
+:is(.typeset-chat, .typeset-docs) .katex-display {
+  margin: 0.65em 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.15em 0;
+}
+
+/* The trace (components/Trace.tsx): a hairline spine from thought to action, glowing at its end while it runs. */
+.trace-spine::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.6rem;
+    bottom: 0.6rem;
+    width: 1px;
+    background: linear-gradient(to bottom, color-mix(in oklab, #8b5cf6 55%, transparent), color-mix(in oklab, var(--color-brand) 45%, transparent));
+}
+.trace-live::after {
+    content: "";
+    position: absolute;
+    left: -2px;
+    bottom: 0.2rem;
+    width: 5px;
+    height: 2.5rem;
+    border-radius: 3px;
+    background: linear-gradient(to bottom, transparent, color-mix(in oklab, #8b5cf6 70%, transparent));
+    filter: blur(2px);
+    animation: trace-breathe 1.6s ease-in-out infinite;
+}
+@keyframes trace-breathe {
+    0%, 100% { opacity: 0.35; }
+    50% { opacity: 1; }
+}
+.trace-fade { mask-image: linear-gradient(to bottom, #000 55%, transparent); }
+.trace-fade-top { mask-image: linear-gradient(to top, #000 70%, transparent); }
+.trace-caret::after {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 0.9em;
+    margin-left: 3px;
+    vertical-align: -0.1em;
+    border-radius: 1px;
+    background: #8b5cf6;
+    animation: caret-blink 1.05s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .trace-live::after, .trace-caret::after { animation: none; }
 }

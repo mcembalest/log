@@ -1,14 +1,14 @@
 // Job records: the one thing Rexcel leaves behind for log. log writes formulas (`rexcel set` / `rexcel rm`); Rexcel
 // runs them and keeps one record per job; log reads the records. Nothing else crosses.
 //
-// This file is the barrel and the command line (the rexcel script's `node jobs.mjs SUBCOMMAND`); the code is in
+// This file is the barrel and the command line (the rexcel script's `bun jobs.ts SUBCOMMAND`); the code is in
 // sibling modules, each importing only those above it:
-//   jobs-shared.mjs     paths, git, the container CLI, Claude Code's trust file, a data-repo job's changed files
-//   jobs-store.mjs      the records (their fields are described at its head): macros, briefs, store, guards, /api/jobs
-//   jobs-usage.mjs      tokens, cost and a job's result, from its Claude Code transcript
-//   jobs-lifecycle.mjs  containers, residue, job-end cleanup, tidy, the Job trailer, /api/why
-//   jobs-worktree.mjs   worktrees, landing, data-repo jobs
-// Every import of jobs.mjs (log.mjs, events.mjs, sheet.mjs, the bench) keeps working: each symbol is re-exported here.
+//   jobs-shared.ts     paths, git, the container CLI, Claude Code's trust file, a data-repo job's changed files
+//   jobs-store.ts      the records (their fields are described at its head): macros, briefs, store, guards, /api/jobs
+//   jobs-usage.ts      tokens, cost and a job's result, from its Claude Code transcript
+//   jobs-lifecycle.ts  containers, residue, job-end cleanup, tidy, the Job trailer, /api/why
+//   jobs-worktree.ts   worktrees, landing, data-repo jobs
+// Every import of jobs.ts (log.ts, events.ts, sheet.ts, the bench) keeps working: each symbol is re-exported here.
 import { constants as fsc, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { logHome, worktreeRoot } from "../server/places.ts";
@@ -27,16 +27,16 @@ export { TIDY_AFTER, TIDY_CONTAINER_AFTER, agentMayLive, agentPidLives, cleanupJ
 export { CONTAINER, acquireDirLock, claudeConfig, containerName, containerOf, dataChanged, isTrusted, removeContainer, repoLockPath, runningContainers, scratchOf, trustWorktree, untrustWorktree, withDirLock, withLock } from "./jobs-shared.ts";
 
 // ---- The command line (the rexcel script) ----
-// node jobs.mjs queue ADDR FORMULA [--cwd DIR] [--model M] [--name NAME] [--task FILE] [--todo ID]: `rexcel set` writes the job's
+// bun jobs.ts queue ADDR FORMULA [--cwd DIR] [--model M] [--name NAME] [--task FILE] [--todo ID]: `rexcel set` writes the job's
 // record, queued, just before its formula (so the record holds who set it, where and when); prints the job's id.
-// node jobs.mjs stop ADDR: closes ADDR's open records "stopped" (stopJob); prints each one's id and kind, tab-separated
+// bun jobs.ts stop ADDR: closes ADDR's open records "stopped" (stopJob); prints each one's id and kind, tab-separated
 // (exit 4 when there is none).
-// node jobs.mjs ls [N]: the last N records (default 10), one line each: id, name, outcome, model, verdict, usage, result.
-// node jobs.mjs fix ID... [--from THREAD]: marks records refix (and names the thread that set them, for one that has
-// none); the watcher (events.mjs) re-reads each one's transcript, corrects its outcome with a "fixed" event and tells log
+// bun jobs.ts ls [N]: the last N records (default 10), one line each: id, name, outcome, model, verdict, usage, result.
+// bun jobs.ts fix ID... [--from THREAD]: marks records refix (and names the thread that set them, for one that has
+// none); the watcher (events.ts) re-reads each one's transcript, corrects its outcome with a "fixed" event and tells log
 // (and that thread) what it found. Exit 4 if an id has no record.
-// node jobs.mjs why COMMIT [--repo DIR] [--json]: the job behind a commit (see Job trailer); exit 1 if no such commit.
-// node jobs.mjs trailer MSGFILE [SOURCE]: the prepare-commit-msg hook's work.
+// bun jobs.ts why COMMIT [--repo DIR] [--json]: the job behind a commit (see Job trailer); exit 1 if no such commit.
+// bun jobs.ts trailer MSGFILE [SOURCE]: the prepare-commit-msg hook's work.
 const TODO_LOCK_WAIT = 15_000;
 const TODO_LOCK_STALE = 300_000;
 export const todoLockPath = (home, todo) => join(home, "locks", `todo-${String(todo).replace(/[^A-Za-z0-9._-]+/g, "_")}.lock`);
@@ -65,7 +65,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 			else opt[rest[i].replace(/^--/, "")] = rest[++i];
 		}
 		if (!ADDR.test(addr ?? "") || !formula) {
-			console.error("usage: node jobs.mjs queue ADDR FORMULA [--cwd DIR] [--model M] [--name NAME] [--task FILE] [--todo ID] [--from THREAD] [--replace] [--worktree --rexcel CMD] [--contained [--allow HOSTS]] [--uncontained]");
+			console.error("usage: bun jobs.ts queue ADDR FORMULA [--cwd DIR] [--model M] [--name NAME] [--task FILE] [--todo ID] [--from THREAD] [--replace] [--worktree --rexcel CMD] [--contained [--allow HOSTS]] [--uncontained]");
 			process.exit(2);
 		}
 		const at = Date.now();
@@ -91,7 +91,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 		const todoLock = job.todo && !job.checks && !opt.replace ? lockTodo(home, job.todo) : undefined;
 		while (store.read(job.id)) job.id += "+";
 		// A cel with a working job is refused (exit 3, nothing written) unless --replace; then the old record names its
-		// replacement (events.mjs closes it "replaced" once the formula lands). Files shared with a working job elsewhere:
+		// replacement (events.ts closes it "replaced" once the formula lands). Files shared with a working job elsewhere:
 		// one warning line each, and the set goes on.
 		let macros = "";
 		try {
@@ -246,7 +246,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 		}
 		console.log(r.already ? `reverted earlier${r.commit ? ` at ${short(r.commit)}` : ""}` : `reverted ${r.files.length} file${r.files.length === 1 ? "" : "s"}${r.commit ? ` at ${short(r.commit)}` : " (nothing to commit)"}`);
 	} else if (cmd === "data-mounts") {
-		// node jobs.mjs data-mounts JOB.json: workers/contained's mounts for a data-repo job, "MODE<TAB>SOURCE<TAB>TARGET"
+		// bun jobs.ts data-mounts JOB.json: workers/contained's mounts for a data-repo job, "MODE<TAB>SOURCE<TAB>TARGET"
 		// lines (dataMounts), the log home the one whose jobs/ holds the record.
 		let j;
 		try {
@@ -329,7 +329,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 	} else if (cmd === "root") {
 		console.log(worktreeRoot());
 	} else if (cmd === "brief-copy") {
-		// node jobs.mjs brief-copy BRIEF DIR: workers/contained's copy of a job's brief into the folder it mounts read-only:
+		// bun jobs.ts brief-copy BRIEF DIR: workers/contained's copy of a job's brief into the folder it mounts read-only:
 		// a regular file of at most 1 MiB (readBrief for one in ~/Workers/briefs). Exit 1, saying why, when it can't.
 		const [src, dir] = args;
 		const r = !src ? { why: "no brief" } : dirname(src) === briefsDir() ? readBrief(src) : readRegular(src);
@@ -348,12 +348,12 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 		if (!top) process.exit(1);
 		console.log(top);
 	} else if (cmd === "cleanup") {
-		// node jobs.mjs cleanup ID: a closed job's own residue (cleanupJob); prints its "cleaned" line. events.mjs runs it
+		// bun jobs.ts cleanup ID: a closed job's own residue (cleanupJob); prints its "cleaned" line. events.ts runs it
 		// when a record closes, rexcel stop after its keys. Exit 4 if no record, 1 if it is still open.
 		const id = (args[0] ?? "").replace(/^.*\//, "").replace(/\.json$/, "");
 		const job = id && store.read(id);
 		if (!job) {
-			console.error(id ? `? no record ${id}` : "usage: node jobs.mjs cleanup ID");
+			console.error(id ? `? no record ${id}` : "usage: bun jobs.ts cleanup ID");
 			process.exit(id ? 4 : 2);
 		}
 		const r = cleanupJob(store, job);
@@ -367,7 +367,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 		const [addr] = args;
 		const byId = JOB_ID.test(addr ?? "") && store.read(addr);
 		if (!ADDR.test(addr ?? "") && !byId) {
-			console.error("usage: node jobs.mjs stop ADDR|ID");
+			console.error("usage: bun jobs.ts stop ADDR|ID");
 			process.exit(2);
 		}
 		const at = Date.now();
@@ -383,7 +383,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 		for (let i = 0; i < args.length; i++) if (args[i] === "--from") from = args[++i];
 		else ids.push(args[i].replace(/^.*\//, "").replace(/\.json$/, ""));
 		if (!ids.length) {
-			console.error("usage: node jobs.mjs fix ID... [--from THREAD]");
+			console.error("usage: bun jobs.ts fix ID... [--from THREAD]");
 			process.exit(2);
 		}
 		let missing = 0;
@@ -405,7 +405,7 @@ if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).
 		for (const j of store.all().slice(-(Number(args[0]) || 10)))
 			console.log([j.id, j.name, shownOutcome(j, waits), modelShown(j), j.verdict?.outcome ?? "", showUsage(j.usage), j.result ?? ""].join("\t"));
 	} else {
-		console.error("usage: node jobs.mjs queue ADDR FORMULA [...] | stop ADDR | fix ID... [--from THREAD] | ls [N] | land ID | tidy | root | why COMMIT [--repo DIR] [--json] | trailer MSGFILE [SOURCE]");
+		console.error("usage: bun jobs.ts queue ADDR FORMULA [...] | stop ADDR | fix ID... [--from THREAD] | ls [N] | land ID | tidy | root | why COMMIT [--repo DIR] [--json] | trailer MSGFILE [SOURCE]");
 		process.exit(2);
 	}
 }

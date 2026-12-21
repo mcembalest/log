@@ -1,9 +1,9 @@
 // Neon threads: a thread whose model is Neon runs each turn through the Antigravity CLI
 // over ACP (`agy-pro acp` / `agy-key acp`), while pi-durable keeps the thread's history. Everything generic — the ACP
-// protocol, sessions, prompts, MCP bridging of Log's tools, native tool recording and spans — is acp.mjs; this file is
+// protocol, sessions, prompts, MCP bridging of Log's tools, native tool recording and spans — is acp.ts; this file is
 // only Antigravity's preset:
 //
-// - Effort: log_state "neon" (state.mjs) {"effort": "high"} (low, medium, high, xhigh), set via session/set_config_option
+// - Effort: log_state "neon" (state.ts) {"effort": "high"} (low, medium, high, xhigh), set via session/set_config_option
 //   ("thought_level") before each prompt: no rebuild, no restart.
 // - Plan: the same file's "plan" says what pays for Neon (the contact card's switch, POST /api/neon): "pro" runs
 //   ~/.local/bin/agy-pro (the user's AI Pro sign-in, subscription quota, $0), "key" runs ~/.local/bin/agy-key (their paid
@@ -25,7 +25,7 @@ export const AGY = "agy";
 // Bytes of UTF-8, not characters: agy cuts a single user message at 192,000 bytes, end first.
 export const PROMPT_MAX = 180_000;
 export const NEON_ID = "gemini-4-neon";
-// The contact card's Neon (log.mjs MODELS): the effort is not part of the stored model, so changing it needs no
+// The contact card's Neon (log.ts MODELS): the effort is not part of the stored model, so changing it needs no
 // configure() of any thread.
 export const NEON = { provider: AGY, modelId: NEON_ID };
 export const EFFORTS = ["low", "medium", "high", "xhigh"];
@@ -183,7 +183,7 @@ export const agyPreset = {
 		const plan = home ? neonPlan(home) : DEFAULT_PLAN;
 		const on = plan === "key" ? "The user's paid Gemini API key (billed per token)" : "The user's AI Pro sign-in (subscription quota)";
 		return (
-			`Model: Gemini 4 Neon (${model?.modelId ?? NEON_ID}), run through the Antigravity CLI (agy acp) on ${on} (~/Code/log/agy.mjs, acp.mjs). ` +
+			`Model: Gemini 4 Neon (${model?.modelId ?? NEON_ID}), run through the Antigravity CLI (agy acp) on ${on} (~/Code/log/harness/agy.ts, acp.ts). ` +
 			"Log's tools reach you via MCP (server log) and run in log's shell; agy's own shell, file and web tools run on the Mac itself. " +
 			"Both are shown to the user as steps and recorded in this conversation's history (log.sqlite). "
 		);
@@ -199,7 +199,7 @@ const active = new Set();
 // opts: { home, bin?, mcpUrl?, mcpTokenFile?, node?, shim?, idleMs?, log?, isRunning?(thread), env?, onPermission? }.
 export const agyAdapter = (opts = {}) => {
 	const a = acp.createAcpAdapter(agyPreset, { promptMax: PROMPT_MAX, ...opts });
-	// An error answer is where the quota text surfaces (acp.mjs errorOut / finish): note it as it ends, whoever reads it.
+	// An error answer is where the quota text surfaces (acp.ts errorOut / finish): note it as it ends, whoever reads it.
 	if (opts.home && a.provider) {
 		for (const fn of ["stream", "streamSimple"]) {
 			const inner = a.provider[fn];
@@ -221,13 +221,15 @@ export const agyAdapter = (opts = {}) => {
 };
 export const agyProvider = agyAdapter;
 
-// The registry's hooks (harness.mjs) for Neon alone: payload.thread for provider agy, and its native tool calls
+// The registry's hooks (harness.ts) for Neon alone: payload.thread for provider agy, and its native tool calls
 // committed on afterResponse.
 export const agyHooks = defineExtension({
 	name: "agy-thread",
 	hooks: [
 		harnessHooks((providerId) =>
-			providerId === AGY ? [{ capabilities: agyPreset.capabilities, drainOwnTools: (cid) => [...active].flatMap((a) => a.drainOwnTools(cid)) }] : [],
+			providerId === AGY || providerId === null
+				? [{ providerId: AGY, modelId: NEON_ID, capabilities: agyPreset.capabilities, drainOwnTools: (cid) => [...active].flatMap((a) => a.drainOwnTools(cid)) }]
+				: [],
 		),
 	],
 });

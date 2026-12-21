@@ -4,13 +4,14 @@
   "type": "module",
   "description": "Log's server code. The pi packages used to resolve from a stray install in ~/Work (PLAN rev 4.1, step 3).",
   "scripts": {
-    "check": "tsc -p .",
-    "land-check": "tsc -p ."
+    "check": "bun scripts/typecheck.ts",
+    "check:all": "tsc -p .",
+    "land-check": "node --experimental-strip-types --no-warnings scripts/typecheck.ts"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.8.0",
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-durable": "1.8.0",
+    "@earendil-works/chord": "1.9.1",
+    "@earendil-works/pi-ai": "1.9.1",
+    "@earendil-works/pi-durable": "1.9.1",
     "@mozilla/readability": "0.6.0",
     "effect": "4.2.0",
     "turndown": "7.2.5",

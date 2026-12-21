@@ -1,7 +1,7 @@
 // Where the user was in each thing they read in the view's reader (~/Ref), shared by the phone and the Mac:
 // GET /api/reading → { "<path>": { pos, label, t, done? } }; PUT /api/reading { path, pos, label, done? } records one
 // ("done": marked finished; left as it was when the PUT doesn't say).
-// Kept in log_state "reading" (state.mjs), newest 500.
+// Kept in log_state "reading" (state.ts), newest 500.
 import { getDoc, setDoc } from "../server/state.ts";
 import { check } from "../scripts/ref-catalog.ts";
 

@@ -29,7 +29,7 @@ export const WHERE = ["top", "bottom", "side", "behind", "instead", "full", "roo
 export const VIEWS = ["meaning"];
 const WHAT = ["artifact", "cel", "view", "url", "html", "svg", "markdown"];
 
-// Who hears a change (artifacts.mjs sends it down every view's stream as artifact:clothes).
+// Who hears a change (artifacts.ts sends it down every view's stream as artifact:clothes).
 const hears = new Set();
 export const onClothes = (f) => (hears.add(f), () => hears.delete(f));
 export const told = (thread, clothes) => {

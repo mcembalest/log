@@ -1,4 +1,4 @@
-// A thread's context, live: what the model reads on every call, how full it is, and what fills it (context.mjs). The
+// A thread's context, live: what the model reads on every call, how full it is, and what fills it (context.ts). The
 // button sits beside Raw; the modal polls while open, so a thread filling too fast, or rules piling up, can be felt.
 import { Fragment, useCallback, useEffect, useState } from "react"
 import { Gauge } from "lucide-react"
@@ -8,7 +8,7 @@ import { openModal } from "@/lib/modals"
 
 type Item = { label: string; tokens: number; text?: string; rest?: boolean; source?: { kind: "memory"; topic: string } | { kind: "standing"; key: string } | { kind: "key"; name: string } }
 type Part = { key: string; group: "rules" | "tools" | "conversation" | "results"; label: string; tokens: number; n: number; text?: string; sample?: string; items?: Item[] }
-type Ctx = { now: number; estimated: number; compactAt: number; limit: number; parts: Part[]; calls: { at: number; tokens: number }[] }
+type Ctx = { now: number; estimated: number; compactAt: number; limit: number; parts: Part[]; calls: { at: number; tokens: number }[]; lean?: boolean }
 
 const GROUPS = [
   { id: "rules", name: "Rules", note: "the system prompt: pinned memory, standing asks, keys, harness text", color: "bg-amber-500", stroke: "#f59e0b" },
@@ -128,6 +128,7 @@ function MapBody({ d }: { d: Ctx }) {
     <>
       <p>
         <b>{k(d.now)}</b> tokens on the last call ({Math.round((100 * d.now) / d.limit)}% of {k(d.limit)}; compaction at {k(d.compactAt)}).{" "}
+        {d.lean && "A routine wake: the rules and this run only, the transcript out of view. "}
         {byGroup.map((g, i) => (
           <span key={g.id}>
             {i ? (i === byGroup.length - 1 ? " and " : ", ") : ""}
@@ -201,7 +202,7 @@ function BarsBody({ d }: { d: Ctx }) {
   return (
     <>
       <p>
-        <b>{k(d.now)}</b> tokens of {k(d.limit)} on the last call. Compaction starts at {k(d.compactAt)}. Rules are{" "}
+        <b>{k(d.now)}</b> tokens of {k(d.limit)} on the last call. Compaction starts at {k(d.compactAt)}.{d.lean && " A routine wake: the rules and this run only."} Rules are{" "}
         <b>{k(byGroup[0].tokens)}</b> of it, sent on every call.
       </p>
       <div>

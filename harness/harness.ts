@@ -1,5 +1,5 @@
 // Log's harness seam: what runs a thread's model turns, declared once, so the rest of
-// log (log.mjs, telemetry.mjs, compaction.mjs, the view) asks capabilities instead of comparing provider strings.
+// log (log.ts, telemetry.ts, compaction.ts, the view) asks capabilities instead of comparing provider strings.
 //
 // A HarnessAdapter grafts one way of running turns onto pi-durable:
 //   { id, providerId, provider (a pi-ai provider for Models), models?, capabilities, billing(info), describe(model),
@@ -12,8 +12,8 @@
 //     measuresModelCalls: boolean,        // each pi.ai.request span is one real model call
 //     nativeTools: boolean,               // the harness runs tools of its own (recorded as log.harness.tool spans)
 //   }
-// Two kinds today: piAiAdapter (a direct-API pi-ai provider: Anthropic) and acp.mjs's createAcpAdapter (an ACP agent
-// CLI: agy.mjs's Neon). The registry routes by provider id and gives pi-durable one extension for all of them.
+// Two kinds today: piAiAdapter (a direct-API pi-ai provider: Anthropic) and acp.ts's createAcpAdapter (an ACP agent
+// CLI: agy.ts's Neon). The registry routes by provider id and gives pi-durable one extension for all of them.
 import { AssistantEntry, defineExtension, GenerationTask, hook, LiveDoc, ToolResultEntry } from "@earendil-works/pi-durable";
 
 export const DEFAULT_PI_AI_CAPABILITIES = Object.freeze({ loop: "pi-durable", ownsSession: false, caching: "explicit", measuresModelCalls: true, nativeTools: false });
@@ -50,6 +50,8 @@ export const commitOwnTools = (runtime, context, message, own) =>
 				stopReason: "toolUse",
 				timestamp: t.startedAt,
 			};
+			// A cut turn's calls drained by a later answer on another model keep the model that made them.
+			if (t.provider) Object.assign(call, { api: t.api ?? call.api, provider: t.provider, model: t.model ?? call.model });
 			const result = {
 				role: "toolResult",
 				toolCallId: t.id,
@@ -70,8 +72,10 @@ export const commitOwnTools = (runtime, context, message, own) =>
 //   provider only the conversation's session UUID, and which run asks (payload.run: pi.live's run.first, the run's
 //   first entry, fixed while its generation is handed from one tool round to the next), so a turn left live by a
 //   stopped run is never continued by the next one; an adapter's own beforeProviderRequest replaces that.
-// - afterResponse: the adapter's own tool calls of this thread that finished (acp.mjs spools each as it ends, so those of
-//   a response cut by a restart are drained by the reopened run's answer) become durable entries.
+// - afterResponse: the adapter's own tool calls of this thread that finished (acp.ts spools each as it ends, so those of
+//   a response cut by a restart are drained by the reopened run's answer) become durable entries. adaptersFor(null)
+//   names every adapter that spools, drained on any answer: a Stopped Neon turn records no answer of its own, and if
+//   The user then switches the thread to Opus, only an Opus answer comes next (seen 12-20: 38 Neon steps stranded).
 export const harnessHooks = (adaptersFor) =>
 	hook(GenerationTask, {
 		beforeProviderRequest: async (req, runtime, context) => {
@@ -86,7 +90,12 @@ export const harnessHooks = (adaptersFor) =>
 			return undefined;
 		},
 		afterResponse: async (message, runtime, context) => {
-			const own = adaptersFor(message?.provider).flatMap((a) => a.drainOwnTools?.(runtime.conversationId) ?? []);
+			const mine = adaptersFor(message?.provider);
+			const others = adaptersFor(null).filter((a) => !mine.includes(a));
+			const own = [
+				...mine.flatMap((a) => a.drainOwnTools?.(runtime.conversationId) ?? []),
+				...others.flatMap((a) => (a.drainOwnTools?.(runtime.conversationId) ?? []).map((t) => ({ provider: a.providerId, model: a.modelId, api: a.api, ...t }))),
+			];
 			if (own.length) await commitOwnTools(runtime, context, message, own);
 		},
 	});
@@ -139,6 +148,7 @@ export const createHarnessRegistry = () => {
 				name: "log-harnesses",
 				hooks: [
 					harnessHooks((providerId) => {
+						if (providerId === null) return [...byProvider.values()].filter((a) => a.drainOwnTools);
 						const a = byProvider.get(providerId);
 						return a ? [a] : [];
 					}),

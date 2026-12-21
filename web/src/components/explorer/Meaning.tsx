@@ -6,7 +6,7 @@
 // centre (turns with no gap of 2 h) a faint dot, and through them the thread's slow path, a Gaussian-weighted mean of
 // its turns (σ one day, well under the 5.4 d drift) every 12 hours, dated. Averages sit near the middle, so that chart is
 // magnified (its factor printed), the regions' centres alike, named at the rim in their direction when beyond it.
-// Speakers' own means are taken out on the server (semantic-work.mjs), so the axes are topics, not who is talking. Regions split inside
+// Speakers' own means are taken out on the server (semantic-work.ts), so the axes are topics, not who is talking. Regions split inside
 // their parent; tapping a region's name zooms into it and re-reads its axes, the trail leads back out. Tapping near a
 // turn shows it. Near on a chart is near in meaning only roughly: a chart is a projection.
 import { useEffect, useMemo, useState } from "react"

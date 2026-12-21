@@ -1,4 +1,4 @@
-// The holdup line: what a todo is waiting on, worded from the server's records (todos.mjs liveLines), never written by
+// The holdup line: what a todo is waiting on, worded from the server's records (todos.ts liveLines), never written by
 // an AI. Pure: no React, so node can run it. <HoldupLine /> draws the model this returns.
 //   <label> · cel(<addr>) · <model> · <dur> · <doing> · <then/since>     (absent fields skipped)
 

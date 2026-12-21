@@ -6,7 +6,7 @@ export const openCost = () => openModal({ kind: "cost" })
 // Formatting and chart helpers shared by the cost views (CostToday, CostExplorer, ClaudeCode, Workers).
 
 export const usd = (n?: number) =>
-  n === undefined || !Number.isFinite(n) ? "–" : n >= 100 ? `$${n.toFixed(0)}` : n >= 1 ? `$${n.toFixed(2)}` : n >= 0.01 ? `$${n.toFixed(3)}` : n > 0 ? `$${n.toFixed(4)}` : "$0"
+  n === undefined || !Number.isFinite(n) ? "–" : n >= 100 ? `$${n.toFixed(0)}` : n >= 0.1 ? `$${n.toFixed(2)}` : n >= 0.01 ? `$${n.toFixed(3)}` : n > 0 ? `$${n.toFixed(4)}` : "$0"
 export const tokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(Math.round(n)))
 export const fmtHour = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: "numeric" })
 
@@ -68,7 +68,7 @@ export const costMark = (n?: number): string | null => {
 
 // ---- Acknowledged ! ----
 // The user acknowledges a row's ! from its popover (components/CostAlert) or by answering its todo's "Still worth it?" gate.
-// Held on the server (GET /api/cost/acks, POST /api/cost/ack; costhistory.mjs), so every client agrees: refetched every
+// Held on the server (GET /api/cost/acks, POST /api/cost/ack; costhistory.ts), so every client agrees: refetched every
 // 15 s while a ! is on screen and whenever the page comes back into view. It shows again at the next $100 above the
 // acknowledged figure; an artifact or room whose week dips below $100 loses its acknowledgement on the server.
 export type CostKind = "job" | "todo" | "artifact" | "room"

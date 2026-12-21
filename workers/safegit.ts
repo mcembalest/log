@@ -46,7 +46,7 @@
 //                                         filters: run on the Mac's next git there     a clean repo; dirty checks are
 //                                                                                       worktreeDirty: files hashed in Node,
 //                                                                                       no git (-3); the trace of its commits
-//                                                                                       (jobs.mjs reposOf) skips the worktree;
+//                                                                                       (jobs.ts reposOf) skips the worktree;
 //                                                                                       the shim's upload-pack reads the shim's
 //                                                                                       config, not the job's
 //   <job git dir>/hooks/                  run on a Mac commit, merge, checkout there    likewise; and core.hooksPath=/dev/null
@@ -99,7 +99,7 @@
 //     in a clean repo;
 //   - git() refuses a cwd, GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY or GIT_COMMON_DIR under
 //     worktreeRoot() or <home>/contained/ (sealed()), except makeJobRepo at set time (unsealed: no container yet) and
-//     the commit hook (jobs.mjs trailer: it runs only inside a git already running there, an uncontained job's);
+//     the commit hook (jobs.ts trailer: it runs only inside a git already running there, an uncontained job's);
 //   - defence in depth on every git the Mac runs: SAFE_FLAGS/SAFE_ENV here (HARD_FLAGS/hardEnv for callers outside):
 //     core.fsmonitor=false, core.hooksPath=/dev/null, diff.external=, core.pager=cat, submodule.recurse=false,
 //     core.attributesFile=/dev/null, GIT_ATTR_NOSYSTEM, GIT_CONFIG_NOSYSTEM. Here, also no global config at all
@@ -123,39 +123,39 @@
 //     poison
 //   safegit fromClean                       the repo; objects the clean's     main's checkout           landJob's merge --ff-only
 //   safegit IDENTITY, scrub                 none (~/.gitconfig); the call's   -                         config reads
-//   jobs.mjs uncommitted, partlyRun         Node for a job's worktree;        that folder (refused      at close (events.mjs), rexcel jobs
-//     (events.mjs close, jobs.mjs ls)       status in any other cwd           when sealed)
-//   jobs.mjs makeWorktree                   job.cwd (toplevel; refused when   -; `worktree add` from    rexcel set
+//   jobs.ts uncommitted, partlyRun         Node for a job's worktree;        that folder (refused      at close (events.ts), rexcel jobs
+//     (events.ts close, jobs.ts ls)       status in any other cwd           when sealed)
+//   jobs.ts makeWorktree                   job.cwd (toplevel; refused when   -; `worktree add` from    rexcel set
 //                                           sealed), the repo                 the repo (uncontained)
-//   jobs.mjs makeJobRepo                    the job's git dir (unsealed)      `worktree add` makes it   at set time, before any container
-//   jobs.mjs unmakeWorktree                 the repo (prune, branch -D)       none: rmSync              rexcel set's undo
-//   jobs.mjs withLock, dirtyPaths           the repo                          main's checkout           status --ignore-submodules=all
-//   jobs.mjs landJob                        the repo; a temp clean repo       main's; the clean repo's  rexcel land; the job's worktree only
+//   jobs.ts makeJobRepo                    the job's git dir (unsealed)      `worktree add` makes it   at set time, before any container
+//   jobs.ts unmakeWorktree                 the repo (prune, branch -D)       none: rmSync              rexcel set's undo
+//   jobs.ts withLock, dirtyPaths           the repo                          main's checkout           status --ignore-submodules=all
+//   jobs.ts landJob                        the repo; a temp clean repo       main's; the clean repo's  rexcel land; the job's worktree only
 //                                           (checkout, rebase, diff)                                    by worktreeDirty, removed by rmSync
-//   jobs.mjs tidyWorktrees, tidyOwn         the repo; a temp clean repo       none: rmSync, prune       rexcel tidy (never worktree remove)
-//   jobs.mjs toplevel, reposOf, commitsOf,  job.repo, job.cwd, the brief's    -                         refused when sealed (the worktree
+//   jobs.ts tidyWorktrees, tidyOwn         the repo; a temp clean repo       none: rmSync, prune       rexcel tidy (never worktree remove)
+//   jobs.ts toplevel, reposOf, commitsOf,  job.repo, job.cwd, the brief's    -                         refused when sealed (the worktree
 //     installHook, why                      folder, why's repo                                          and git dir are never asked)
-//   jobs.mjs trailer (the commit hook)      the committing repo (unsealed)    -                         an uncontained job's commit only
-//   jobs.mjs toplevel (CLI)                 rexcel set --contained's --cwd    -                         refused when sealed
-//   events.mjs tipOf                        j.repo via gitOut (a contained    -                         a checker's pinned tip
+//   jobs.ts trailer (the commit hook)      the committing repo (unsealed)    -                         an uncontained job's commit only
+//   jobs.ts toplevel (CLI)                 rexcel set --contained's --cwd    -                         refused when sealed
+//   events.ts tipOf                        j.repo via gitOut (a contained    -                         a checker's pinned tip
 //                                           job's tip: jobRef, no git)
 //   rexcel                                  only set --contained's check      -                         land, tidy, jobs, why and unmake are
-//                                           (jobs.mjs toplevel)                                         jobs.mjs
+//                                           (jobs.ts toplevel)                                         jobs.ts
 //   workers/contained                       none                              -                         mounts only
 //   workers/web-build.sh                    log's checkout; a Mac temp        the temp worktree of a    hardened sgit()
 //                                           worktree of main's sha            landed sha
-//   memory.mjs, artifacts.mjs (commits)     the staging tree                  the same                  -5: stagedGitAsync
-//   artifacts.mjs commitWriter, inRepo      a data repo's file: stagedGit;    -                         refused when sealed, in another
+//   memory.ts, artifacts.ts (commits)     the staging tree                  the same                  -5: stagedGitAsync
+//   artifacts.ts commitWriter, inRepo      a data repo's file: stagedGit;    -                         refused when sealed, in another
 //                                           else the file's folder                                      writable root (inWritable) or by
 //                                                                                                       repoGuard; HARD_FLAGS
-//   todos.mjs, backup.mjs                   a data repo: stagedGit(Async)     -                         HARD_FLAGS; another writable root:
+//   todos.ts, backup.ts                   a data repo: stagedGit(Async)     -                         HARD_FLAGS; another writable root:
 //                                           (history only); else ~/Code/*,                              no git (todos); the rest read-only
 //                                           ~/Work/*                                                    to every container
-//   jobs.mjs landJob                        the repo                          main's checkout           checkoutWhy (-4): no .git in a part
+//   jobs.ts landJob                        the repo                          main's checkout           checkoutWhy (-4): no .git in a part
 //                                                                                                       of it a container writes (none, -8);
 //                                                                                                       landTargetWhy (-9): never a data repo
 //                                                                                                       or a tree a container writes
-//   jobs.mjs landData, revertData (-9)      the staging tree (dataCommit:     the Mac-only staging      a data-repo job's one commit; the tree
+//   jobs.ts landData, revertData (-9)      the staging tree (dataCommit:     the Mac-only staging      a data-repo job's one commit; the tree
 //                                           stagedGit); none for the hashes   tree                      only hashed in Node (treeHashes) and
 //                                                                                                       copied by readIn; a revert's writes
 //                                                                                                       are the job's container's, not the Mac's
@@ -204,8 +204,8 @@ export const SAFE_FLAGS = Object.freeze([
 	"-c", "core.attributesFile=/dev/null",
 	"-c", "advice.graftFileDeprecated=false",
 ]);
-// The defence-in-depth flags for git the Mac runs outside this file (memory.mjs, artifacts.mjs,
-// todos.mjs, events.mjs, backup.mjs, log.mjs): the same, less the ones only
+// The defence-in-depth flags for git the Mac runs outside this file (memory.ts, artifacts.ts,
+// todos.ts, events.ts, backup.ts, log.ts): the same, less the ones only
 // a fetch needs. Callers add --no-ext-diff and --ignore-submodules=all on the commands that take them (status, diff,
 // diff-files, log -p, show); hardEnv() is their environment (no system attributes; global config kept, for identity).
 export const HARD_FLAGS = Object.freeze([
@@ -224,7 +224,7 @@ export const hardEnv = (env = process.env) => ({ ...env, GIT_ATTR_NOSYSTEM: "1",
 
 // ---- Trees a container writes ----
 // Data-repo jobs write ~/Artifacts (everything but their top .git, an empty read-only mount), and the Mac
-// runs git over them (memory.mjs and artifacts.mjs commits, todos.mjs and backup.mjs history). The hole: a nested repo
+// runs git over them (memory.ts and artifacts.ts commits, todos.ts and backup.ts history). The hole: a nested repo
 // a container makes there
 // (sub/.git, a folder or a gitdir file) has a config of its own, and a status or diff that looks inside it (git -C <data repo>
 // add sub, then status --ignore-submodules=none, or a .gitmodules with ignore = none, either of which beats
@@ -240,14 +240,14 @@ export const hardEnv = (env = process.env) => ({ ...env, GIT_ATTR_NOSYSTEM: "1",
 // Drivers (filter.<n>.clean/smudge/process, diff.<n>.textconv/command, merge.<n>.driver) and every other program a git
 // config can name come only from Mac files: the top repo's .git/config, the -c flags and (-5, staged git) the stage's own
 // global config, which holds identity and excludesFile only. The top .git of ~/Artifacts is covered by an
-// empty read-only folder in a data-repo job (jobs.mjs
+// empty read-only folder in a data-repo job (jobs.ts
 // dataMounts), and no container mounts the home folder itself. The staging
 // tree never holds a .git, .gitmodules or .gitattributes, so no nested repo's config and no attribute of the
 // container's is ever read.
 //
-// Every Mac git on a container-writable tree: memory.mjs, artifacts.mjs
-// (versionCommits; commitWriter and inRepo for a data repo's file), todos.mjs and backup.mjs on ~/Artifacts:
-// stagedGit(Async). jobs.mjs landJob (main's checkout, checkoutWhy, before the fast-forward writes it).
+// Every Mac git on a container-writable tree: memory.ts, artifacts.ts
+// (versionCommits; commitWriter and inRepo for a data repo's file), todos.ts and backup.ts on ~/Artifacts:
+// stagedGit(Async). jobs.ts landJob (main's checkout, checkoutWhy, before the fast-forward writes it).
 // (Long-term memory was a data repo too made it rows of log.sqlite.)
 export const dataRoots = (home = homedir()) => [join(home, "Artifacts")];
 // Every folder a container can write (workers/contained: a job's worktree and git dir, a data-repo job's data repo; and
@@ -358,7 +358,7 @@ const refusal = (top, all) =>
 		: `refused: ${top} has ${all.slice(0, 6).map(([p, w]) => `${w} (${p})`).join("; ")}${all.length > 6 ? `; and ${all.length - 6} more` : ""}. ` +
 		"A nested repo or submodule there has a config the container can write, which git would read (filters, textconv, fsmonitor run on the Mac); " +
 		"no Mac git runs over the tree until it is gone (BRIEF-safegit-4). The user removes it or moves it out.";
-// A code repo's checkout (gates.mjs landCheck, deployCheck; jobs.mjs landJob before main's fast-forward): no container
+// A code repo's checkout (gates.mjs landCheck, deployCheck; jobs.ts landJob before main's fast-forward): no container
 // writes it except the folders of it under writableRoots (none; was ~/Code/log/briefs), so those are walked (every .git there is
 // nested). The rest of the checkout is the Mac's: not walked (Claude Code's own worktrees, node_modules' git deps would
 // refuse every land for nothing). A gitlink or .gitmodules in its index or HEAD (a job may land one) is
@@ -379,7 +379,7 @@ export const checkoutWhy = (repo, home = homedir()) => {
 	}
 	return refusal(top, found);
 };
-// For a history-only git started in folder cwd (artifacts.mjs commitWriter, inRepo: log, show, rev-parse; no work tree
+// For a history-only git started in folder cwd (artifacts.ts commitWriter, inRepo: log, show, rev-parse; no work tree
 // read): the repo git would find there, walking up as git does (lstat of <dir>/.git, which the disk matches as git's own
 // open does). undefined when it may run, else why not: a repo found at or below a writable root is the container's,
 // except a data repo's top, whose .git is the Mac's (a nested repo below it is found first, on the way up). Git that
@@ -1279,7 +1279,7 @@ export const stagedForm = (repo, f) => {
 // files, by hashing in Node against the hashes taken at set time (treeHashes), and their bytes copied into the Mac-only
 // staging tree (readIn: O_NOFOLLOW, every folder lstat()ed before and after, dev/ino rechecked). The Mac writes nothing
 // in the data tree: git's work tree is the staging tree, and its git dir the stage's own (-7), carried back to the
-// repo's .git by syncOut. A revert (rexcel revert JOB, jobs.mjs revertData) writes the old bytes back from inside the
+// repo's .git by syncOut. A revert (rexcel revert JOB, jobs.ts revertData) writes the old bytes back from inside the
 // job's own container (the same mounts: its --cwd only), then commits the same way.
 // landTargetWhy: why the Mac's git may not check out, merge or reset into repo's work tree (a data repo, or any tree a
 // container writes, or a contained job's folders), or undefined. landJob and makeWorktree refuse such a repo first, and
