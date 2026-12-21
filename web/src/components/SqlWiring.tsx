@@ -1,0 +1,504 @@
+// Nested relational-algebra wiring diagram for SQL inside Codemode's monoidal string diagram.
+// Renders DuckDB EXPLAIN ANALYZE operator DAGs (or SQL AST fallbacks) flowing top-to-bottom:
+// table/parquet scans (R) -> filter (σ) -> binary join (⋈, two converging wires) -> group/agg (γ) -> sort/limit (τ) -> project (π),
+// with row-weighted Bézier wires, inline cardinality pills, per-operator latency bars, and click-to-inspect popovers.
+import { useId, useMemo } from "react"
+import { cn } from "cn"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+
+export type SqlOpKind = "scan" | "filter" | "join" | "agg" | "project" | "sort" | "limit" | "union" | "op"
+
+export type SqlPlanNode = {
+  id: string
+  op: SqlOpKind
+  sym: string
+  label: string
+  detail?: string
+  rows?: number
+  bytes?: number
+  ms?: number
+  children: SqlPlanNode[]
+}
+
+export type SqlPlan = {
+  engine: "duckdb" | "sqlite"
+  source: "profile" | "ast"
+  query: string
+  totalMs?: number
+  bytesScanned?: number
+  outPath?: string
+  root: SqlPlanNode
+}
+
+const OP_H = 30
+const LAYER_GAP = 18
+const SIBLING_GAP = 8
+const HEADER_H = 34
+const FOOTER_H = 12
+const PAD_X = 12
+const MIN_NODE_W = 72
+const MAX_NODE_W = 290
+
+const fmtRows = (n?: number) => {
+  if (n === undefined || n === null || Number.isNaN(n)) return ""
+  if (n < 1000) return String(n)
+  if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`
+  return `${(n / 1_000_000).toFixed(1)}M`
+}
+
+const fmtMs = (ms?: number) => {
+  if (ms === undefined) return ""
+  if (ms < 0.05) return "<0.1 ms"
+  if (ms < 10) return `${ms.toFixed(1)} ms`
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  return `${(ms / 1000).toFixed(2)} s`
+}
+
+const fmtBytes = (b?: number) => {
+  if (!b || b <= 0) return ""
+  if (b < 1024) return `${b} B`
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`
+  return `${(b / (1024 * 1024)).toFixed(1)} MB`
+}
+
+const cut = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, Math.max(1, n - 1))}…`)
+
+const rowWireW = (rows?: number) => {
+  if (rows === undefined || rows <= 0) return 1.15
+  return Math.min(3.4, Math.max(1.15, 0.9 + Math.log10(rows + 1) * 0.48))
+}
+
+type OpStyle = { fill: string; stroke: string; badgeFill: string; badgeText: string }
+const OP_STYLES: Record<SqlOpKind, OpStyle> = {
+  scan: {
+    fill: "fill-slate-500/[0.06] dark:fill-slate-400/[0.08]",
+    stroke: "stroke-slate-500/45 dark:stroke-slate-400/45",
+    badgeFill: "fill-slate-500/15 dark:fill-slate-400/20",
+    badgeText: "fill-slate-700 dark:fill-slate-200",
+  },
+  filter: {
+    fill: "fill-amber-500/[0.07] dark:fill-amber-400/[0.09]",
+    stroke: "stroke-amber-600/50 dark:stroke-amber-400/55",
+    badgeFill: "fill-amber-500/20",
+    badgeText: "fill-amber-700 dark:fill-amber-300",
+  },
+  join: {
+    fill: "fill-indigo-500/[0.08] dark:fill-indigo-400/[0.11]",
+    stroke: "stroke-indigo-600/55 dark:stroke-indigo-400/60",
+    badgeFill: "fill-indigo-500/20",
+    badgeText: "fill-indigo-700 dark:fill-indigo-300",
+  },
+  agg: {
+    fill: "fill-cyan-500/[0.08] dark:fill-cyan-400/[0.10]",
+    stroke: "stroke-cyan-600/55 dark:stroke-cyan-400/60",
+    badgeFill: "fill-cyan-500/20",
+    badgeText: "fill-cyan-700 dark:fill-cyan-300",
+  },
+  sort: {
+    fill: "fill-violet-500/[0.06] dark:fill-violet-400/[0.09]",
+    stroke: "stroke-violet-600/45 dark:stroke-violet-400/50",
+    badgeFill: "fill-violet-500/18",
+    badgeText: "fill-violet-700 dark:fill-violet-300",
+  },
+  limit: {
+    fill: "fill-violet-500/[0.06] dark:fill-violet-400/[0.09]",
+    stroke: "stroke-violet-600/45 dark:stroke-violet-400/50",
+    badgeFill: "fill-violet-500/18",
+    badgeText: "fill-violet-700 dark:fill-violet-300",
+  },
+  project: {
+    fill: "fill-foreground/[0.03]",
+    stroke: "stroke-foreground/30",
+    badgeFill: "fill-foreground/10",
+    badgeText: "fill-foreground/80",
+  },
+  union: {
+    fill: "fill-emerald-500/[0.07]",
+    stroke: "stroke-emerald-600/50 dark:stroke-emerald-400/55",
+    badgeFill: "fill-emerald-500/20",
+    badgeText: "fill-emerald-700 dark:fill-emerald-300",
+  },
+  op: {
+    fill: "fill-foreground/[0.03]",
+    stroke: "stroke-foreground/30",
+    badgeFill: "fill-foreground/10",
+    badgeText: "fill-foreground/80",
+  },
+}
+
+type PlacedOp = {
+  node: SqlPlanNode
+  x: number
+  y: number
+  w: number
+  h: number
+  layer: number
+}
+
+type SqlEdge = {
+  d: string
+  strokeW: number
+  label?: string
+  lx: number
+  ly: number
+  centered?: boolean
+}
+
+// Compute bottom-up height (leaves = scans at top layer 0, root = output at bottom layer maxDepth).
+function measurePlan(root: SqlPlanNode) {
+  let count = 0
+  let maxDepth = 0
+  let maxLeaves = 0
+  let maxMs = 0.01
+
+  const depthOf = (n: SqlPlanNode): number => {
+    count++
+    if (n.ms && n.ms > maxMs) maxMs = n.ms
+    if (!n.children.length) {
+      maxLeaves++
+      return 0
+    }
+    const d = 1 + Math.max(...n.children.map(depthOf))
+    if (d > maxDepth) maxDepth = d
+    return d
+  }
+  depthOf(root)
+  return { count, maxDepth, maxLeaves: Math.max(1, maxLeaves), maxMs }
+}
+
+export function sqlCompoundHeight(plan: SqlPlan): number {
+  const { maxDepth } = measurePlan(plan.root)
+  const layers = maxDepth + 1
+  return HEADER_H + layers * OP_H + Math.max(0, layers - 1) * LAYER_GAP + FOOTER_H + 14
+}
+
+export function sqlPreferredWidth(plan: SqlPlan, maxWidth: number): number {
+  const { maxLeaves } = measurePlan(plan.root)
+  const want = maxLeaves > 1 ? Math.max(380, maxLeaves * 195 + PAD_X * 2) : 380
+  return Math.min(maxWidth, want)
+}
+
+function layoutPlan(plan: SqlPlan, boxX: number, boxY: number, boxW: number) {
+  const { maxDepth, maxMs } = measurePlan(plan.root)
+  const innerW = Math.max(160, boxW - PAD_X * 2)
+  const startX = boxX + PAD_X
+  const startY = boxY + HEADER_H + 6
+
+  // Assign each node its bottom-up height so leaves sit near the top and root sits at the bottom.
+  const heightMap = new Map<SqlPlanNode, number>()
+  const leafSpan = new Map<SqlPlanNode, number>()
+  const compute = (n: SqlPlanNode): { h: number; leaves: number } => {
+    if (!n.children.length) {
+      heightMap.set(n, 0)
+      leafSpan.set(n, 1)
+      return { h: 0, leaves: 1 }
+    }
+    let maxH = 0
+    let sumL = 0
+    for (const c of n.children) {
+      const r = compute(c)
+      if (r.h > maxH) maxH = r.h
+      sumL += r.leaves
+    }
+    const h = maxH + 1
+    heightMap.set(n, h)
+    leafSpan.set(n, Math.max(1, sumL))
+    return { h, leaves: Math.max(1, sumL) }
+  }
+  compute(plan.root)
+
+  // Place nodes recursively within horizontal slot [slotLeft, slotRight] so subtrees never collide.
+  const placed: PlacedOp[] = []
+  const byNode = new Map<SqlPlanNode, PlacedOp>()
+
+  const place = (n: SqlPlanNode, slotL: number, slotR: number, topLayer: number) => {
+    const slotW = slotR - slotL
+    const h = heightMap.get(n) ?? 0
+    // Place root at maxDepth; children directly above their parent (leaves float nicely to their natural top layer)
+    const layer = n === plan.root ? maxDepth : Math.min(topLayer, h)
+    const y = startY + layer * (OP_H + LAYER_GAP)
+    const desiredW = n.children.length > 1 ? Math.min(MAX_NODE_W, Math.max(MIN_NODE_W, slotW * 0.72)) : Math.min(MAX_NODE_W, Math.max(MIN_NODE_W, slotW - 4))
+    const w = Math.min(slotW - 2, desiredW)
+    const cx = (slotL + slotR) / 2
+    const p: PlacedOp = { node: n, x: cx - w / 2, y, w, h: OP_H, layer }
+    placed.push(p)
+    byNode.set(n, p)
+
+    if (n.children.length) {
+      const totalLeaves = n.children.reduce((s, c) => s + (leafSpan.get(c) ?? 1), 0)
+      const totalGap = SIBLING_GAP * (n.children.length - 1)
+      const avail = Math.max(60, slotW - totalGap)
+      let curL = slotL
+      n.children.forEach((c) => {
+        const frac = (leafSpan.get(c) ?? 1) / totalLeaves
+        const cw = avail * frac
+        place(c, curL, curL + cw, Math.max(0, layer - 1))
+        curL += cw + SIBLING_GAP
+      })
+    }
+  }
+  place(plan.root, startX, startX + innerW, maxDepth)
+
+  // Build curved Bézier wires from each child (bottom) -> parent (top port, spread for binary joins).
+  const edges: SqlEdge[] = []
+  for (const p of placed) {
+    const kids = p.node.children
+    kids.forEach((kid, idx) => {
+      const kp = byNode.get(kid)
+      if (!kp) return
+      const x1 = kp.x + kp.w / 2
+      const y1 = kp.y + kp.h
+      const portFrac = kids.length === 1 ? 0.5 : (idx + 0.65) / (kids.length + 0.3)
+      const x2 = p.x + p.w * portFrac
+      const y2 = p.y
+      const dy = Math.max(8, (y2 - y1) * 0.52)
+      const d = `M${x1.toFixed(1)} ${y1.toFixed(1)}C${x1.toFixed(1)} ${(y1 + dy).toFixed(1)} ${x2.toFixed(1)} ${(y2 - dy).toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`
+      const rowLabel = fmtRows(kid.rows)
+      edges.push({
+        d,
+        strokeW: rowWireW(kid.rows),
+        label: rowLabel || undefined,
+        lx: x1 === x2 ? x1 + 6 : (x1 + x2) / 2,
+        ly: (y1 + y2) / 2,
+        centered: x1 !== x2,
+      })
+    })
+  }
+
+  const rootPlaced = byNode.get(plan.root)
+  return { placed, edges, maxMs, rootPlaced }
+}
+
+function OpPopover({ node, plan, children }: { node: SqlPlanNode; plan: SqlPlan; children: React.ReactNode }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] text-xs" align="start">
+        <div className="flex items-center gap-1.5 pb-1">
+          <span className="inline-flex size-5 items-center justify-center rounded bg-cyan-500/15 font-mono text-[11px] font-semibold text-cyan-700 dark:text-cyan-300">
+            {node.sym}
+          </span>
+          <span className="font-mono font-semibold">{node.op}</span>
+          <span className="rounded bg-muted px-1.5 py-px font-mono text-[10px] text-muted-foreground">{plan.engine}</span>
+          <span className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground">
+            {[node.rows !== undefined ? `${fmtRows(node.rows)} rows` : "", fmtBytes(node.bytes), fmtMs(node.ms)].filter(Boolean).join(" · ")}
+          </span>
+        </div>
+        <div className="font-mono text-[11px] text-foreground break-words pb-1">{node.label}</div>
+        {node.detail && (
+          <pre className="max-h-36 overflow-auto rounded bg-muted/60 p-1.5 font-mono text-[10px] whitespace-pre-wrap break-all text-muted-foreground">
+            {node.detail}
+          </pre>
+        )}
+        <pre className="mt-1.5 max-h-28 overflow-auto font-mono text-[10px] whitespace-pre-wrap break-all text-muted-foreground/80">
+          {plan.query}
+        </pre>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function SqlCompoundBox({
+  plan,
+  x,
+  y,
+  w,
+  h,
+  title,
+  meta,
+  barFrac,
+  bad,
+  running,
+  onHeaderPopover,
+}: {
+  plan: SqlPlan
+  x: number
+  y: number
+  w: number
+  h: number
+  title: string
+  meta: string
+  barFrac: number
+  bad?: boolean
+  running?: boolean
+  onHeaderPopover: (node: React.ReactNode) => React.ReactNode
+}) {
+  const clipPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "")
+  const layout = useMemo(() => layoutPlan(plan, x, y, w), [plan, x, y, w])
+  const innerW = Math.max(12, w - 16)
+  const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
+  const rootRows = layout.rootPlaced?.node.rows
+  const outExt = plan.outPath?.split(".").pop()?.toLowerCase()
+  const sig = plan.outPath
+    ? `SQL → ${outExt || "file"}${rootRows !== undefined ? `[${fmtRows(rootRows)}]` : ""}`
+    : rootRows !== undefined
+      ? `SQL → Rows[${fmtRows(rootRows)}]`
+      : "SQL → Rows"
+  const scannedMeta = plan.bytesScanned ? `${fmtBytes(plan.bytesScanned)} scanned` : ""
+  const fullMeta = [meta, scannedMeta].filter(Boolean).join(" · ")
+
+  return (
+    <g className={cn(bad && "text-red-500", running && "animate-pulse")}>
+      {/* Compound outer morphism frame */}
+      <rect
+        x={x + 0.75}
+        y={y + 0.75}
+        width={w - 1.5}
+        height={h - 1.5}
+        rx={9}
+        className={cn(bad ? "fill-red-500/[0.06]" : "fill-cyan-500/[0.03] dark:fill-cyan-400/[0.045]")}
+        stroke="currentColor"
+        strokeOpacity={bad ? 0.8 : 0.42}
+        strokeWidth={1.25}
+        strokeDasharray={running ? "4 3" : undefined}
+      />
+      {/* Left cyan accent rail */}
+      <rect
+        x={x + 1.5}
+        y={y + 7}
+        width={2.5}
+        height={HEADER_H - 12}
+        rx={1.25}
+        className={bad ? "fill-red-500" : "fill-cyan-500/80 dark:fill-cyan-400/80"}
+      />
+      {/* Header divider */}
+      <line x1={x + 8} y1={y + HEADER_H} x2={x + w - 8} y2={y + HEADER_H} stroke="currentColor" strokeOpacity={0.12} strokeWidth={1} />
+
+      {/* Clickable header opening the full call Popover */}
+      {onHeaderPopover(
+        <g role="button" tabIndex={0} className="cursor-pointer outline-none">
+          <rect x={x + 4} y={y + 2} width={w - 8} height={HEADER_H - 3} rx={6} fill="transparent" />
+          <polygon
+            points={`${x + 12},${y + 9} ${x + 15.5},${y + 12.5} ${x + 12},${y + 16} ${x + 8.5},${y + 12.5}`}
+            className="fill-none stroke-cyan-600 dark:stroke-cyan-400"
+            strokeWidth={1.3}
+          />
+          <text x={x + 20} y={y + 15.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
+            {title}
+          </text>
+          <text x={x + 20 + title.length * 6.8 + 6} y={y + 15} fill="currentColor" fillOpacity={0.48} fontSize={8.5} className="font-mono">
+            {plan.engine}{plan.source === "profile" ? " · live plan" : ""}
+          </text>
+          <text x={x + w - 9} y={y + 15} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={9} className="font-mono">
+            {sig}
+          </text>
+          <text x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.8} className="font-mono tabular-nums">
+            {cut(fullMeta, Math.max(10, Math.floor((w - 20) / 5.4)))}
+          </text>
+        </g>,
+      )}
+
+      {/* Internal relational-algebra wires (row-weighted Bézier curves) */}
+      <g fill="none" strokeLinecap="round">
+        {layout.edges.map((e, i) => (
+          <path key={i} d={e.d} className="stroke-cyan-700/45 dark:stroke-cyan-300/45" strokeWidth={e.strokeW} />
+        ))}
+      </g>
+      {/* Inline row cardinality labels on wires (with surface pill on curved branches so wires never cut through digits) */}
+      <g>
+        {layout.edges.map((e, i) => {
+          if (!e.label) return null
+          const pillW = Math.max(12, e.label.length * 5.1 + 6)
+          if (e.centered) {
+            return (
+              <g key={i}>
+                <rect
+                  x={e.lx - pillW / 2}
+                  y={e.ly - 5.5}
+                  width={pillW}
+                  height={11}
+                  rx={3}
+                  className="fill-background/95 stroke-cyan-700/20 dark:stroke-cyan-300/20"
+                  strokeWidth={0.75}
+                />
+                <text x={e.lx} y={e.ly + 2.8} textAnchor="middle" fill="currentColor" fillOpacity={0.75} fontSize={7.8} className="font-mono tabular-nums">
+                  {e.label}
+                </text>
+              </g>
+            )
+          }
+          return (
+            <text key={i} x={e.lx} y={e.ly + 2.8} textAnchor="start" fill="currentColor" fillOpacity={0.62} fontSize={7.8} className="font-mono tabular-nums">
+              {e.label}
+            </text>
+          )
+        })}
+      </g>
+
+      {/* Output stub from root operator to compound box bottom port */}
+      {layout.rootPlaced && (
+        <line
+          x1={layout.rootPlaced.x + layout.rootPlaced.w / 2}
+          y1={layout.rootPlaced.y + layout.rootPlaced.h}
+          x2={x + w / 2}
+          y2={y + h - 8}
+          className="stroke-cyan-700/45 dark:stroke-cyan-300/45"
+          strokeWidth={rowWireW(layout.rootPlaced.node.rows)}
+        />
+      )}
+
+      {/* Relational-algebra operator nodes (each clipped cleanly to its box bounds so narrow screens never overflow) */}
+      <defs>
+        {layout.placed.map((p) => (
+          <clipPath key={p.node.id} id={`${clipPrefix}-${p.node.id}`}>
+            <rect x={p.x + 1} y={p.y + 1} width={Math.max(1, p.w - 2)} height={Math.max(1, p.h - 2)} rx={4.5} />
+          </clipPath>
+        ))}
+      </defs>
+      {layout.placed.map((p) => {
+        const st = OP_STYLES[p.node.op] ?? OP_STYLES.op
+        const opFrac = p.node.ms !== undefined && layout.maxMs > 0 ? Math.min(1, p.node.ms / layout.maxMs) : 0
+        const opBarW = opFrac > 0 ? Math.max(2.5, opFrac * Math.max(8, p.w - 10)) : 0
+        const maxChars = Math.max(3, Math.floor((p.w - 28) / 5.4))
+        const subBits = [
+          p.node.rows !== undefined ? `${fmtRows(p.node.rows)}r` : "",
+          p.node.ms !== undefined ? fmtMs(p.node.ms) : "",
+        ].filter(Boolean)
+        return (
+          <OpPopover key={p.node.id} node={p.node} plan={plan}>
+            <g role="button" tabIndex={0} className="group cursor-pointer outline-none">
+              <title>{`${p.node.sym} ${p.node.op}: ${p.node.label}${subBits.length ? " (" + subBits.join(" · ") + ")" : ""}`}</title>
+              <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={5.5} className={cn("transition-colors", st.fill, st.stroke)} strokeWidth={1.1} />
+              <g clipPath={`url(#${clipPrefix}-${p.node.id})`}>
+                {/* Algebraic symbol badge */}
+                <rect x={p.x + 3.5} y={p.y + 4.5} width={16} height={16} rx={3.5} className={st.badgeFill} />
+                <text x={p.x + 11.5} y={p.y + 15.8} textAnchor="middle" fontSize={10.5} fontWeight={700} className={cn("font-mono", st.badgeText)}>
+                  {p.node.sym}
+                </text>
+                {/* Operator label */}
+                {p.w >= 46 && (
+                  <text x={p.x + 23.5} y={p.y + 13} fill="currentColor" fillOpacity={0.86} fontSize={8.8} fontWeight={500} className="font-mono">
+                    {cut(p.node.label, maxChars)}
+                  </text>
+                )}
+                {/* Row count + timing micro-line */}
+                {p.w >= 54 && subBits.length > 0 && (
+                  <text x={p.x + 23.5} y={p.y + 23.2} fill="currentColor" fillOpacity={0.5} fontSize={7.8} className="font-mono tabular-nums">
+                    {cut(subBits.join(" · "), maxChars)}
+                  </text>
+                )}
+                {/* Per-operator latency micro-bar */}
+                {opBarW > 0 && (
+                  <rect x={p.x + 5} y={p.y + p.h - 3.5} width={opBarW} height={1.8} rx={0.9} className="fill-cyan-600/70 dark:fill-cyan-400/70" />
+                )}
+              </g>
+            </g>
+          </OpPopover>
+        )
+      })}
+
+      {/* Outer globally-scaled latency bar flush along compound box bottom */}
+      <rect x={x + 8} y={y + h - 6} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />
+      {barW > 0 && (
+        <rect
+          x={x + 8}
+          y={y + h - 6}
+          width={barW}
+          height={2.8}
+          rx={1.4}
+          className={bad ? "fill-red-500" : "fill-cyan-600/80 dark:fill-cyan-400/80"}
+        />
+      )}
+    </g>
+  )
+}

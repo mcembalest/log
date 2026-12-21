@@ -289,12 +289,14 @@ from jobs where at < :to and coalesce(ended, at) >= :from order by at;
 
 -- turn-shape: every log-thread model call in the window with what drove its cost: cause (as turns: max, talk, wake,
 -- machine), whether its turn ended in '·' (dot), the hours since the thread's previous call (gap_h), and the part of its
--- cost spent rewriting the cache (cache_write; cold = after more than an hour of quiet). ?thread= keeps one thread.
+-- cost spent on uncached prompt tokens (cache_write + uncached input, so implicit-caching providers like Google/OpenAI
+-- count alongside Anthropic's cacheWrite; cold = after more than an hour of quiet). ?thread= keeps one thread.
 -- @name turn-shape
 with ev as (
   select id, conversation_id c, json_extract(record,'$.kind') kind,
     coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) at,
-    json_extract(record,'$.model[0].usage.cost.total') cost, json_extract(record,'$.model[0].usage.cost.cacheWrite') cw,
+    json_extract(record,'$.model[0].usage.cost.total') cost,
+    coalesce(json_extract(record,'$.model[0].usage.cost.cacheWrite'), 0) + coalesce(json_extract(record,'$.model[0].usage.cost.input'), 0) cw,
     case when json_extract(record,'$.kind') = 'pi.assistant' then
       (select group_concat(json_extract(v.value,'$.text'), '') from json_each(json_extract(record,'$.model[0].content')) v where json_extract(v.value,'$.type') = 'text') end txt,
     case json_extract(record,'$.kind') when 'log.user' then 'max'
@@ -420,13 +422,15 @@ select host, round(sum(cost), 2) usd, sum(ev = 'api_request') calls, round(sum(c
 from (@laptop-calls) group by host order by usd desc;
 
 -- cache-busts: log-thread calls in the window whose cached prefix broke while the cache was still warm (under an hour
--- since the thread's previous call): it read back less than 90% of what the previous call had cached (read + written),
--- and rewrote the rest. These are self-inflicted (the prompt's prefix changed), unlike cold reloads after an idle hour,
--- which turn-shape's cold counts. after_compaction: a compaction came between (an expected rewrite). ?thread= keeps one.
+-- since the thread's previous call): it read back less than 90% of what the previous call had cached (cacheRead +
+-- uncached prompt tokens, covering both Anthropic's explicit cacheWrite and Google/OpenAI's implicit input), and rewrote
+-- the rest. These are self-inflicted (the prompt's prefix changed), unlike cold reloads after an idle hour, which
+-- turn-shape's cold counts. after_compaction: a compaction came between (an expected rewrite). ?thread= keeps one.
 -- @name cache-busts
 with c as (select id, conversation_id thread, json_extract(record,'$.model[0].timestamp') at,
-    coalesce(json_extract(record,'$.model[0].usage.cacheRead'), 0) rd, coalesce(json_extract(record,'$.model[0].usage.cacheWrite'), 0) wr,
-    json_extract(record,'$.model[0].usage.cost.cacheWrite') cw
+    coalesce(json_extract(record,'$.model[0].usage.cacheRead'), 0) rd,
+    coalesce(json_extract(record,'$.model[0].usage.cacheWrite'), 0) + coalesce(json_extract(record,'$.model[0].usage.input'), 0) wr,
+    coalesce(json_extract(record,'$.model[0].usage.cost.cacheWrite'), 0) + coalesce(json_extract(record,'$.model[0].usage.cost.input'), 0) cw
   from l.entries where json_extract(record,'$.kind') = 'pi.assistant' and id > 2700
     and json_extract(record,'$.model[0].timestamp') >= :from - 3600000 and json_extract(record,'$.model[0].timestamp') < :to
     and json_extract(record,'$.model[0].usage.cost.total') is not null and (:thread is null or conversation_id = :thread)),

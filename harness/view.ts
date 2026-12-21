@@ -1,14 +1,18 @@
 // What a thread's model reads on each call is a view of its record, not the record as it grew (docs/threads.md).
 // pi-durable's beforeRequest hook replaces one request's messages and leaves the transcript as it is, so the record
 // stays verbatim (log.sqlite) and only the view changes:
-// - the newest material is sent whole: everything after a boundary at a user message, chosen so that at least KEEP
-//   tokens follow it and moved only when the record grows past a multiple of STEP tokens (prefix stability, after
-//   "Git, Nix, Bazel for prompts": the stubbed prefix changes once per STEP, not at every new message, steer or letter);
-// - before it, the user's and other threads' messages and the thread's own replies stay verbatim; thinking is dropped;
-//   a tool call keeps its name and short arguments (long strings are clipped); a tool result over STUB_MIN tokens
-//   becomes a one-line stub naming the call and the entry that holds it, which tools.history({ id, full: true }) returns.
-// Each request rebuilds it the same way from the same messages (stubs depend only on the record, never on the clock or
-// on what is in memory), so the cached prefix survives turns, steers, letters and server restarts.
+// - while a thread is warm (consecutive full-view turns within COLD_GAP_MS), the boundary NEVER moves — the view is
+//   strictly append-only so the KV cache holds at ~99% hit rate (on Neon's 20x cacheRead discount, moving the boundary
+//   while warm costs $0.40-$1.20 to save $0.002-$0.007/call);
+// - across a cold gap (> COLD_GAP_MS idle, when the cache has already expired), the boundary advances to KEEP tokens
+//   before the cold turn's start, stubbing earlier tool outputs to shrink the cold reload and then locking again for
+//   the entire new warm session;
+// - before the boundary, the user's and other threads' messages and the thread's own replies stay verbatim; thinking is
+//   dropped; a tool call keeps its name and short arguments (long strings are clipped); a tool result over STUB_MIN
+//   tokens becomes a one-line stub naming the call and the entry that holds it, which tools.history({ id, full: true })
+//   returns.
+// Each request rebuilds it deterministically from the persisted message timestamps alone (no in-memory state), so the
+// cached prefix survives turns, steers, letters and server restarts.
 // On for the threads in VIEW_THREADS (the pilot), or every thread with LOG_VIEW=all.
 import { GenerationTask, hook } from "@earendil-works/pi-durable";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
@@ -56,7 +60,7 @@ const NOTE = "(Routine wake: your transcript is out of view to save cost; your r
 // routine run keeps it lean (12-15: the daily round's own mailbox delivery flipped this thread's wake to the full 256k
 // view, $2.06); the user joining it, or a note steered into a run they started, gets the full view.
 const MAIL = /^(\d+ messages from other threads|\[[^\]]* · third person: )/;
-export const leanView = (messages) => {
+export const leanView = (messages: any[], extraSections?: Record<string, string>) => {
 	let start = -1;
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i];
@@ -70,26 +74,28 @@ export const leanView = (messages) => {
 	}
 	const m = messages[start];
 	const content = typeof m.content === "string" ? NOTE + m.content : [{ type: "text", text: NOTE }, ...(m.content ?? [])];
-	return [...foldSystem(messages.slice(0, start)), { ...m, content }, ...messages.slice(start + 1)];
+	const head = foldSystem(messages.slice(0, start), extraSections);
+	return [...head, { ...m, content }, ...messages.slice(start + 1)];
 };
 export const viewOn = (cid) => process.env.LOG_VIEW !== "off" && (process.env.LOG_VIEW !== "pilot" || VIEW_THREADS.has(Number(cid)));
 
 const tok = (s) => Math.round(String(s ?? "").length / 4);
 export const STUB_MIN = 200; // tokens: a result this small stays verbatim
 const ARG_MAX = 600; // characters: a longer string argument of an earlier call is clipped
-export const KEEP = 40_000; // tokens: at least this much of the newest record stays whole
-export const STEP = 40_000; // tokens: the boundary moves only when the record grows past a multiple of this
+export const KEEP = 40_000; // tokens: at least this much before a cold gap stays whole
+export const COLD_GAP_MS = 60 * 60_000; // 1 hour: only advance the stub boundary across a cold gap, never while warm
 
 // Every "Updated system prompt section" since the last compaction stays in the transcript; lean wakes drop the whole
 // transcript anyway, so folding them into one leading message saves ~70k of superseded updates with no prefix to break.
-const foldSystem = (messages: any[]) => {
+// extraSections refreshes sections frozen between compactions (standing, keys) since lean wakes drop the transcript.
+const foldSystem = (messages: any[], extraSections?: Record<string, string>) => {
 	const head = getCurrentSystemMessage(messages.filter((m) => m.role === "system"));
-	return head ? [head] : [];
+	if (!head) return [];
+	if (!extraSections || !Object.keys(extraSections).length) return [head];
+	return [{ ...head, sections: { ...(head.sections ?? {}), ...extraSections } }];
 };
 
 // The start of the current in-flight turn: the first user message after the last finished assistant turn.
-// Freezing boundary() at turnStart means a multi-step tool loop never shifts its own prefix mid-turn (eliminating
-// mid-turn KV cache busts when tool outputs cross a STEP multiple).
 export const currentTurnStart = (messages: any[]) => {
 	let start = messages.length;
 	for (let i = messages.length - 1; i >= 0; i--) {
@@ -100,17 +106,45 @@ export const currentTurnStart = (messages: any[]) => {
 	return start;
 };
 
+// The index of the latest full-view turn that started after > COLD_GAP_MS idle (when the cache was already cold),
+// or -1 if no cold gap has occurred since the last compaction. Routine lean wakes do not touch the full-view cache,
+// so they do not reset lastAsstTs; mid-turn steers (after stopReason === "toolUse") never advance the cut.
+export const coldLimit = (messages: any[], limit = currentTurnStart(messages)) => {
+	let lastAsstTs: number | undefined;
+	let lastAsstStop: string | undefined;
+	let inRoutine = false;
+	let cut = -1;
+	const end = Math.min(limit, messages.length - 1);
+	for (let i = 0; i <= end; i++) {
+		const m = messages[i];
+		if (m.role === "user") {
+			if (lastAsstStop !== "toolUse") {
+				inRoutine = ROUTINE.test(textOf(m.content).trimStart());
+				if (!inRoutine && lastAsstTs !== undefined && typeof m.timestamp === "number" && m.timestamp - lastAsstTs > COLD_GAP_MS) {
+					cut = i;
+				}
+			}
+		} else if (m.role === "assistant") {
+			lastAsstStop = m.stopReason;
+			if (!inRoutine && typeof m.timestamp === "number") lastAsstTs = m.timestamp;
+		}
+	}
+	return cut;
+};
+
 const sizeOf = (m: any) => tok(m.role === "toolResult" ? resultText(m.content) : typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""));
-// The first message sent whole: the last user message at or before the quantized point KEEP tokens before the current turn.
+// The first message sent whole: the last user message at or before KEEP tokens prior to the latest cold gap.
+// Frozen across all warm turns and tool loops; only advances when a new turn starts after > COLD_GAP_MS idle.
 export const boundary = (messages: any[]) => {
-	const limit = currentTurnStart(messages);
+	const cut = coldLimit(messages);
+	if (cut <= 0) return -1;
 	const pos: number[] = [];
 	let total = 0;
-	for (let i = 0; i < limit; i++) pos.push(total), (total += sizeOf(messages[i]));
-	const q = Math.floor((total - KEEP) / STEP) * STEP;
+	for (let i = 0; i < cut; i++) pos.push(total), (total += sizeOf(messages[i]));
+	const q = total - KEEP;
 	if (q <= 0) return -1;
 	let start = -1;
-	for (let i = 0; i < limit && pos[i] <= q; i++) if (messages[i].role === "user") start = i;
+	for (let i = 0; i < cut && pos[i] <= q; i++) if (messages[i].role === "user") start = i;
 	return start;
 };
 
@@ -192,11 +226,16 @@ const entryIndex = async (api, context) => {
 	return known;
 };
 
-export const viewHook = () =>
+export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Record<string, string> } = {}) =>
 	hook(GenerationTask, {
 		beforeRequest: async ({ messages }, api, context) => {
-			const lean = leanOn(api.conversationId) && leanView(messages);
-			if (lean) return { messages: lean };
+			if (leanOn(api.conversationId)) {
+				const lean = leanView(messages);
+				if (lean) {
+					const extra = leanSections?.(Number(api.conversationId));
+					return { messages: extra ? leanView(messages, extra)! : lean };
+				}
+			}
 			if (!viewOn(api.conversationId)) return undefined;
 			try {
 				const index = await entryIndex(api, context);

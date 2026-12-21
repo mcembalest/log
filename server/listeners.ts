@@ -43,9 +43,25 @@ const DEFAULT_EVERY = "5m";
 const DEFAULT_CAP = 20;
 const MAX_CAP = 500;
 
+const isBusy = (e: unknown) => /database is locked|SQLITE_BUSY/i.test(String((e as { message?: unknown })?.message ?? e));
+// Retry SQLITE_BUSY asynchronously so in-process pi-durable transactions can resume and commit on the event loop.
+export const retryBusy = async <T>(fn: () => T, limitMs = 5000): Promise<T> => {
+	const end = Date.now() + limitMs;
+	let wait = 2;
+	for (;;) {
+		try {
+			return fn();
+		} catch (e) {
+			if (!isBusy(e) || Date.now() >= end) throw e;
+			await new Promise((r) => setTimeout(r, wait));
+			wait = Math.min(wait * 2, 100);
+		}
+	}
+};
+
 // ---- The store ----
 
-export const openListenerStore = (dbPath) => {
+export const openListenerStore = (dbPath: string, { busyTimeout = 5000 } = {}) => {
 	const db = new DatabaseSync(dbPath, { timeout: 5000 });
 	db.exec(`CREATE TABLE IF NOT EXISTS listeners (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, thread INTEGER NOT NULL, name TEXT NOT NULL, source TEXT NOT NULL,
@@ -56,6 +72,7 @@ export const openListenerStore = (dbPath) => {
 		cost REAL NOT NULL DEFAULT 0, PRIMARY KEY (listener, event_id));`);
 	// Older tables have no last_run.
 	if (!db.prepare("PRAGMA table_info(listeners)").all().some((c) => c.name === "last_run")) db.exec("ALTER TABLE listeners ADD COLUMN last_run INTEGER");
+	if (busyTimeout !== 5000) db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
 	const row = (r) => r && { ...r, params: JSON.parse(r.params) };
 	const q = {
 		all: db.prepare("SELECT * FROM listeners ORDER BY id"),
@@ -470,7 +487,7 @@ export const dailySource = ({ db, now = Date.now }) => {
 			return { at: params.at, ...(typeof params.label === "string" && params.label ? { label: params.label } : {}) };
 		},
 		// Nothing before now counts as new for the first round.
-		start: async (_params, l) => JSON.stringify({ day: null, eid: l ? maxEid(l.thread) : 0, at: now() }),
+		start: async (_params, l) => JSON.stringify({ day: null, eid: l ? await retryBusy(() => maxEid(l.thread)) : 0, at: now() }),
 		poll: async (params, cursor, l) => {
 			const t = now();
 			const c = readCursor(cursor);
@@ -479,10 +496,13 @@ export const dailySource = ({ db, now = Date.now }) => {
 			const due = new Date(t);
 			due.setHours(h, m, 0, 0);
 			if (c.day === dayOf(t) || t < due.getTime()) return { ids: [], cursor };
-			const eid = maxEid(l.thread);
+			const { eid, kinds, todos, open } = await retryBusy(() => ({
+				eid: maxEid(l.thread),
+				kinds: Object.fromEntries(fresh(l.thread, c.eid ?? 0).map((r) => [r.kind, r.n])),
+				todos: touched(l.thread, c.at ?? 0),
+				open: stale(l.thread, t),
+			}));
 			const next = JSON.stringify({ day: dayOf(t), eid, at: t });
-			const kinds = Object.fromEntries(fresh(l.thread, c.eid ?? 0).map((r) => [r.kind, r.n]));
-			const todos = touched(l.thread, c.at ?? 0);
 			const n = Object.values(kinds).reduce((a, b) => a + b, 0) + todos;
 			const id = `daily-${l.id}-${dayOf(t)}`;
 			const parts = [
@@ -491,7 +511,6 @@ export const dailySource = ({ db, now = Date.now }) => {
 				kinds["log.event"] && `${kinds["log.event"]} event${kinds["log.event"] === 1 ? "" : "s"}`,
 				todos && `${todos} owned todo${todos === 1 ? "" : "s"} touched`,
 			].filter(Boolean);
-			const open = stale(l.thread, t);
 			const mail = mailbox(l.thread).length;
 			if (mail) parts.push(`${mail} letter${mail === 1 ? "" : "s"} waiting in its mailbox`);
 			// Code first (docs/threads.md): no wake when nothing is new, nothing waits and the thread owns no open todo.
@@ -555,12 +574,14 @@ export const startListeners = ({ store, sources, deliver, now = Date.now, every 
 		const src = sources[l.source];
 		if (!src) return log(`log: listener ${l.id}: no source ${l.source}`);
 		if (!l.cursor) {
-			store.setCursor(l.id, await src.start(l.params, l));
+			const cur = await src.start(l.params, l);
+			await retryBusy(() => store.setCursor(l.id, cur));
 			return log(`log: listener ${l.id}: started (no backfill)`);
 		}
 		const { ids, cursor, reset } = await src.poll(l.params, l.cursor, l);
 		if (reset) log(`log: listener ${l.id}: cursor unknown to the source, restarted from now`);
-		const fresh = ids.filter((id) => !store.seen(l.id, id));
+		const fresh = [];
+		for (const id of ids) if (!(await retryBusy(() => store.seen(l.id, id)))) fresh.push(id);
 		const evs = [];
 		for (const id of fresh) evs.push(await src.event(id));
 		let fired = 0, skipped = 0;
@@ -569,27 +590,27 @@ export const startListeners = ({ store, sources, deliver, now = Date.now, every 
 			const lastOne = i === fresh.length - 1 ? cursor : undefined;
 			const ev = evs[i];
 			if (!ev) {
-				store.record(l.id, id, 0, at, lastOne);
+				await retryBusy(() => store.record(l.id, id, 0, at, lastOne));
 				skipped++;
 				continue;
 			}
-			if (store.firedSince(l.id, midnight(at)) >= l.cap) {
-				store.setPaused(l.id, 2);
+			if ((await retryBusy(() => store.firedSince(l.id, midnight(at)))) >= l.cap) {
+				await retryBusy(() => store.setPaused(l.id, 2));
 				log(`log: listener ${l.id}: cap ${l.cap}/day reached at ${id}; paused`);
 				await deliver(l.thread, capText(l, id, src.noun)).catch((e) => log(`log: listener ${l.id}: cap note failed (${e?.message ?? e})`));
 				return;
 			}
 			const body = await src.body(id);
-			store.record(l.id, id, 1, at, lastOne);
+			await retryBusy(() => store.record(l.id, id, 1, at, lastOne));
 			try {
 				await deliver(l.thread, src.note(l, ev, body));
 				fired++;
 			} catch (e) {
-				store.mark(l.id, id, -1);
+				await retryBusy(() => store.mark(l.id, id, -1));
 				log(`log: listener ${l.id}: note for ${id} not delivered (${e?.message ?? e})`);
 			}
 		}
-		if (!fresh.length && cursor !== l.cursor) store.setCursor(l.id, cursor);
+		if (!fresh.length && cursor !== l.cursor) await retryBusy(() => store.setCursor(l.id, cursor));
 		if (fresh.length) log(`log: listener ${l.id}: ${fresh.length} new, ${fired} fired, ${skipped} skipped`);
 	};
 	const tick = async () => {
@@ -597,11 +618,10 @@ export const startListeners = ({ store, sources, deliver, now = Date.now, every 
 		busy = true;
 		try {
 			const t = now();
-			store.prune(t);
-			for (const l of store.all(log)) {
+			await retryBusy(() => store.prune(t));
+			for (const l of await retryBusy(() => store.all(log))) {
 				if (l.paused || (l.last_run != null && t - l.last_run < l.every)) continue;
-				store.setLastRun(l.id, t);
-				await pollOne(l).then(
+				await retryBusy(() => store.setLastRun(l.id, t)).then(() => pollOne(l)).then(
 					() => failing.delete(l.id),
 					async (e) => {
 						log(`log: listener ${l.id}: poll failed (${e?.message ?? e})`);
@@ -661,8 +681,8 @@ const statusOf = (l) => (l.paused === 2 ? "paused (cap reached)" : l.paused ? "p
 // One op for thread `thread`; resolves the text the thread sees. A thread reaches only its own listeners: any other id
 // or name is "no listener … in this thread", whether or not it exists elsewhere.
 export const listenerOp = async ({ store, sources, now = Date.now }, thread, args = {}) => {
-	const own = () => {
-		const mine = store.mine(thread);
+	const own = async () => {
+		const mine = await retryBusy(() => store.mine(thread));
 		const l = args.id !== undefined ? mine.find((x) => x.id === Number(args.id)) : args.name !== undefined ? mine.find((x) => x.name === args.name) : undefined;
 		if (args.id === undefined && args.name === undefined) throw new Error(`listener ${args.op}: give id or name`);
 		if (!l) throw new Error(`listener ${args.op}: no listener ${args.id ?? JSON.stringify(args.name)} in this thread`);
@@ -677,10 +697,10 @@ export const listenerOp = async ({ store, sources, now = Date.now }, thread, arg
 			if ((args.action ?? "note") !== "note") throw new Error('listener add: action must be "note" (code actions come later)');
 			const every = parseEvery(args.every ?? src.defaultEvery);
 			const cap = parseCap(args.cap);
-			const mine = store.mine(thread);
+			const mine = await retryBusy(() => store.mine(thread));
 			if (mine.length >= MAX_PER_THREAD) throw new Error(`listener add: this thread has ${mine.length} listeners, the most there can be; remove one first`);
 			if (mine.some((x) => x.name === args.name)) throw new Error(`listener add: this thread already has a listener named ${args.name}`);
-			const id = store.add({ thread, name: args.name, source: args.source, params, action: "note", every, cap }, now());
+			const id = await retryBusy(() => store.add({ thread, name: args.name, source: args.source, params, action: "note", every, cap }, now()));
 			if (args.source === "daily") return `Added listener ${id} "${args.name}": ${src.describe(params)}. At most ${cap} a day.`;
 			return (
 					`Added listener ${id} "${args.name}". It runs ${src.describe(params)} every ${showEvery(every)}; when files changed, ` +
@@ -689,37 +709,39 @@ export const listenerOp = async ({ store, sources, now = Date.now }, thread, arg
 				);
 		}
 		case "list": {
-			const mine = store.mine(thread);
+			const mine = await retryBusy(() => store.mine(thread));
 			if (!mine.length) return "No listeners in this thread.";
 			const today = midnight(now());
-			return mine
-				.map((l) => {
-					const s = store.stats(l.id);
-					return (
-						`${l.id} ${l.name} · ${statusOf(l)} · ${l.source}${l.params.label ? ` ${l.params.label}` : l.params.tool ? ` ${l.params.tool}` : ""} · every ${showEvery(l.every)} · ` +
-						`${store.firedSince(l.id, today)}/${l.cap} today, ${s.fired ?? 0} fired of ${s.seen} seen` +
-						`${s.failed ? `, ${s.failed} not delivered` : ""}${s.last ? `, last ${new Date(s.last).toISOString()}` : ""} · cost $${(s.cost ?? 0).toFixed(2)}`
-					);
-				})
-				.join("\n");
+			return await retryBusy(() =>
+				mine
+					.map((l) => {
+						const s = store.stats(l.id);
+						return (
+							`${l.id} ${l.name} · ${statusOf(l)} · ${l.source}${l.params.label ? ` ${l.params.label}` : l.params.tool ? ` ${l.params.tool}` : ""} · every ${showEvery(l.every)} · ` +
+							`${store.firedSince(l.id, today)}/${l.cap} today, ${s.fired ?? 0} fired of ${s.seen} seen` +
+							`${s.failed ? `, ${s.failed} not delivered` : ""}${s.last ? `, last ${new Date(s.last).toISOString()}` : ""} · cost $${(s.cost ?? 0).toFixed(2)}`
+						);
+					})
+					.join("\n"),
+			);
 		}
 		case "remove": {
-			const l = own();
-			store.remove(l.id);
+			const l = await own();
+			await retryBusy(() => store.remove(l.id));
 			return `Removed listener ${l.id} "${l.name}".`;
 		}
 		case "pause": {
-			const l = own();
-			store.setPaused(l.id, 1);
+			const l = await own();
+			await retryBusy(() => store.setPaused(l.id, 1));
 			return `Paused listener ${l.id} "${l.name}".`;
 		}
 		case "resume": {
-			const l = own();
-			store.setPaused(l.id, 0);
+			const l = await own();
+			await retryBusy(() => store.setPaused(l.id, 0));
 			return `Resumed listener ${l.id} "${l.name}"${l.paused === 2 ? ` (its cap is ${l.cap}/day; today's count still stands)` : ""}.`;
 		}
 		case "test": {
-			const l = own();
+			const l = await own();
 			const src = sources[l.source];
 			const ids = await src.latest(l.params, TEST_N);
 			const evs = [];

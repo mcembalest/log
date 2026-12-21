@@ -10,6 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useFold } from "@/lib/fold"
 import { useView } from "@/lib/view"
 import { Skeleton } from "@/components/ui/skeleton"
+import { SqlCompoundBox, sqlCompoundHeight, sqlPreferredWidth, type SqlPlan } from "@/components/SqlWiring"
 
 export type EffectClass = "read" | "write" | "model"
 
@@ -24,6 +25,7 @@ export type CodemodeCall = {
   end?: number
   outputBytes?: number
   effect?: EffectClass
+  sqlPlan?: SqlPlan
 }
 
 export type CodemodeSummary = {
@@ -200,6 +202,7 @@ const typeTag = (c: CodemodeCall): string => {
   if (n === "write") return "→ file"
   if (n === "bash") return "sh→out"
   if (n === "grep" || n === "find" || n === "ls") return "fs→list"
+  if (n === "sql") return "sql→rows"
   if (n === "history") return "log→hits"
   if (n === "todo") return o.set || o.items || o.drop ? "todo Δ" : "→ todos"
   if (n === "artifact") return typeof o.action === "string" ? `art·${o.action}` : "art"
@@ -298,13 +301,13 @@ const FAN = 16
 const BUS = 9
 const ROW_GAP = 6
 const SEP = 8
-const MIN_W = 112
-const ONE_W = 264
-const MAX_W = 640
+const MIN_W = 120
+const ONE_W = 284
+const MAX_W = 1280
 const RAIL = 10
 const TERM = 20
 
-type Placed = { call: CodemodeCall; x: number; y: number; w: number }
+type Placed = { call: CodemodeCall; x: number; y: number; w: number; h: number }
 type Wire = { d: string; strokeW: number; emerald?: boolean; dashed?: boolean }
 type Mark = { x: number; y: number; text: string; end?: boolean }
 
@@ -327,56 +330,124 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
     prevBytes = g.reduce((n, c) => n + (c.outputBytes ?? 0), 0)
 
     if (g.length === 1) {
-      const w = Math.min(wd, ONE_W)
-      boxes.push({ call: g[0], x: cx - w / 2, y, w })
-      y += BOX_H
+      const c = g[0]
+      const h = c.sqlPlan ? sqlCompoundHeight(c.sqlPlan) : BOX_H
+      const w = c.sqlPlan ? sqlPreferredWidth(c.sqlPlan, wd) : Math.min(wd, ONE_W)
+      boxes.push({ call: c, x: cx - w / 2, y, w, h })
+      y += h
       return
     }
-    const fit = (room: number) => Math.max(1, Math.floor((room + SEP) / (MIN_W + SEP)))
-    const oneRow = fit(wd) >= g.length
-    const room = oneRow ? wd : wd - 2 * RAIL
-    const cols = Math.min(g.length, fit(room))
-    const w = Math.min(ONE_W, (room - SEP * (cols - 1)) / cols)
-    const x0 = cx - (cols * w + (cols - 1) * SEP) / 2
-    const colX = (j: number) => x0 + j * (w + SEP)
-    const mx = (j: number) => colX(j) + w / 2
+    // Proportional width allocation: wide SQL compound DAGs get the room they need beside small calls
+    const prefOf = (c: CodemodeCall, maxRoom: number) => (c.sqlPlan ? sqlPreferredWidth(c.sqlPlan, maxRoom) : Math.min(maxRoom, ONE_W))
+    const minOf = (c: CodemodeCall) => (c.sqlPlan ? Math.min(300, Math.max(200, sqlPreferredWidth(c.sqlPlan, wd) * 0.62)) : MIN_W)
+    const prefs = g.map((c) => prefOf(c, wd))
+    const mins = g.map((c) => minOf(c))
+    const totalPref = prefs.reduce((a, b) => a + b, 0) + SEP * (g.length - 1)
+    const totalMin = mins.reduce((a, b) => a + b, 0) + SEP * (g.length - 1)
+    const oneRow = totalMin <= wd
     dots.push([cx, y])
     if (oneRow) {
+      let widths: number[]
+      if (totalPref <= wd) {
+        widths = prefs
+      } else {
+        const avail = Math.max(80, wd - SEP * (g.length - 1))
+        const sumP = prefs.reduce((a, b) => a + b, 0)
+        widths = prefs.map((p, idx) => Math.max(mins[idx], (p / sumP) * avail))
+        const over = widths.reduce((a, b) => a + b, 0) - avail
+        if (over > 0.5) {
+          const scale = avail / widths.reduce((a, b) => a + b, 0)
+          widths = widths.map((w) => w * scale)
+        }
+      }
+      const totalW = widths.reduce((a, b) => a + b, 0) + SEP * (g.length - 1)
+      let curX = cx - totalW / 2
+      const xs = widths.map((w) => {
+        const x = curX
+        curX += w + SEP
+        return x
+      })
       const top = y + FAN
-      const bottom = top + BOX_H
+      const hs = g.map((c, j) => (c.sqlPlan && widths[j] >= 180 ? sqlCompoundHeight(c.sqlPlan) : BOX_H))
+      const rowBoxH = Math.max(BOX_H, ...hs)
+      const bottom = top + rowBoxH
       g.forEach((c, j) => {
-        boxes.push({ call: c, x: colX(j), y: top, w })
-        wires.push({ d: `M${cx} ${y}C${cx} ${y + FAN * 0.6} ${mx(j)} ${top - FAN * 0.6} ${mx(j)} ${top}`, strokeW: 1.3 })
+        const cw = widths[j]
+        const ch = hs[j]
+        const mxj = xs[j] + cw / 2
+        boxes.push({ call: c, x: xs[j], y: top, w: cw, h: ch })
+        wires.push({ d: `M${cx} ${y}C${cx} ${y + FAN * 0.6} ${mxj} ${top - FAN * 0.6} ${mxj} ${top}`, strokeW: 1.3 })
         wires.push({
-          d: `M${mx(j)} ${bottom}C${mx(j)} ${bottom + FAN * 0.6} ${cx} ${bottom + FAN * 0.4} ${cx} ${bottom + FAN}`,
+          d: `M${mxj} ${top + ch}C${mxj} ${bottom + FAN * 0.6} ${cx} ${bottom + FAN * 0.4} ${cx} ${bottom + FAN}`,
           strokeW: wireWidth(c.outputBytes),
           dashed: c.status === "running",
         })
       })
       y = bottom + FAN
     } else {
-      const rows = Math.ceil(g.length / cols)
-      const xl = x0 - RAIL / 2 - 2
-      const xr = x0 + cols * w + (cols - 1) * SEP + RAIL / 2 + 2
-      const rowH = BUS + BOX_H + BUS + ROW_GAP
+      const room = wd - 2 * RAIL
+      // Pack calls into wrapped rows respecting each call's minimum readable width (so SQL DAGs get full width!)
+      const packedRows: { items: CodemodeCall[]; widths: number[]; rowBoxH: number }[] = []
+      let curItems: CodemodeCall[] = []
+      let curMinSum = 0
+      const flushRow = () => {
+        if (!curItems.length) return
+        const rowPrefs = curItems.map((c) => prefOf(c, room))
+        const rowPrefSum = rowPrefs.reduce((a, b) => a + b, 0) + SEP * (curItems.length - 1)
+        const avail = Math.max(80, room - SEP * (curItems.length - 1))
+        const widths =
+          rowPrefSum <= room
+            ? rowPrefs
+            : rowPrefs.map((p) => (p / rowPrefs.reduce((a, b) => a + b, 0)) * avail)
+        const rowBoxH = Math.max(
+          BOX_H,
+          ...curItems.map((c, j) => (c.sqlPlan && widths[j] >= 180 ? sqlCompoundHeight(c.sqlPlan) : BOX_H)),
+        )
+        packedRows.push({ items: curItems, widths, rowBoxH })
+        curItems = []
+        curMinSum = 0
+      }
+      for (const c of g) {
+        const m = Math.min(room, minOf(c))
+        if (curItems.length > 0 && curMinSum + SEP + m > room) flushRow()
+        curItems.push(c)
+        curMinSum += (curItems.length > 1 ? SEP : 0) + m
+      }
+      flushRow()
+
+      const maxRowW = Math.max(...packedRows.map((r) => r.widths.reduce((a, b) => a + b, 0) + SEP * (r.items.length - 1)))
+      const xl = cx - maxRowW / 2 - RAIL / 2 - 2
+      const xr = cx + maxRowW / 2 + RAIL / 2 + 2
       wires.push({ d: `M${cx} ${y}v${FAN}`, strokeW: 1.3 })
       const first = y + FAN
-      for (let r = 0; r < rows; r++) {
-        const ry = first + r * rowH
-        const row = g.slice(r * cols, (r + 1) * cols)
-        const yb = ry + BUS + BOX_H + BUS
-        wires.push({ d: `M${xl} ${ry}H${mx(row.length - 1)}`, strokeW: 1.25 })
-        wires.push({ d: `M${mx(0)} ${yb}H${xr}`, strokeW: 1.4 })
-        row.forEach((c, j) => {
-          boxes.push({ call: c, x: colX(j), y: ry + BUS, w })
-          wires.push({ d: `M${mx(j)} ${ry}v${BUS}`, strokeW: 1.25 })
-          wires.push({ d: `M${mx(j)} ${yb - BUS}v${BUS}`, strokeW: wireWidth(c.outputBytes), dashed: c.status === "running" })
+      let ry = first
+      let lastTop = first
+      let lastBottom = first
+      packedRows.forEach((row, rIdx) => {
+        const rowW = row.widths.reduce((a, b) => a + b, 0) + SEP * (row.items.length - 1)
+        let curX = cx - rowW / 2
+        const xs = row.widths.map((w) => {
+          const x = curX
+          curX += w + SEP
+          return x
         })
-      }
-      const last = first + (rows - 1) * rowH
-      const lastBottom = last + BUS + BOX_H + BUS
-      wires.push({ d: `M${xl} ${first}V${last}`, strokeW: 1.25 })
-      wires.push({ d: `M${xr} ${first + BUS + BOX_H + BUS}V${lastBottom}`, strokeW: 1.4 })
+        const mxs = row.widths.map((w, j) => xs[j] + w / 2)
+        const yb = ry + BUS + row.rowBoxH + BUS
+        wires.push({ d: `M${xl} ${ry}H${mxs[mxs.length - 1]}`, strokeW: 1.25 })
+        wires.push({ d: `M${mxs[0]} ${yb}H${xr}`, strokeW: 1.4 })
+        row.items.forEach((c, j) => {
+          const cw = row.widths[j]
+          const ch = c.sqlPlan && cw >= 180 ? sqlCompoundHeight(c.sqlPlan) : BOX_H
+          boxes.push({ call: c, x: xs[j], y: ry + BUS, w: cw, h: ch })
+          wires.push({ d: `M${mxs[j]} ${ry}v${BUS}`, strokeW: 1.25 })
+          wires.push({ d: `M${mxs[j]} ${ry + BUS + ch}v${yb - (ry + BUS + ch)}`, strokeW: wireWidth(c.outputBytes), dashed: c.status === "running" })
+        })
+        lastTop = ry
+        lastBottom = yb
+        if (rIdx < packedRows.length - 1) ry = yb + ROW_GAP
+      })
+      wires.push({ d: `M${xl} ${first}V${lastTop}`, strokeW: 1.25 })
+      wires.push({ d: `M${xr} ${first + BUS + packedRows[0].rowBoxH + BUS}V${lastBottom}`, strokeW: 1.4 })
       wires.push({ d: `M${cx} ${lastBottom}v${FAN}`, strokeW: wireWidth(prevBytes) })
       y = lastBottom + FAN
     }
@@ -412,7 +483,7 @@ function CallPopover({ call, ms, eff, children }: { call: CodemodeCall; ms?: num
   )
 }
 
-function MorphismBox({ call, x, y, w, axisSpan }: Placed & { axisSpan: number }) {
+function MorphismBox({ call, x, y, w, h, axisSpan }: Placed & { axisSpan: number }) {
   const eff = inferEffect(call)
   const bad = call.status === "error"
   const running = call.status === "running"
@@ -428,6 +499,28 @@ function MorphismBox({ call, x, y, w, axisSpan }: Placed & { axisSpan: number })
   const meta = [running ? "running…" : fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : ""].filter(Boolean).join(" · ")
   const sigChars = sig.length
   const nameBudget = Math.max(5, Math.floor((w - 28 - sigChars * 5.6) / 6.6))
+
+  if (call.sqlPlan && h > BOX_H + 10) {
+    return (
+      <SqlCompoundBox
+        plan={call.sqlPlan}
+        x={x}
+        y={y}
+        w={w}
+        h={h}
+        title={call.name}
+        meta={meta}
+        barFrac={barFrac}
+        bad={bad}
+        running={running}
+        onHeaderPopover={(node) => (
+          <CallPopover call={call} ms={ms} eff={eff}>
+            {node}
+          </CallPopover>
+        )}
+      />
+    )
+  }
 
   return (
     <CallPopover call={call} ms={ms} eff={eff}>

@@ -88,10 +88,14 @@ const INSTRUCTION =
 	"These keys, your todos and your standing asks are what stays in view when your context is compacted; the rest stays verbatim in log.sqlite (tools.history).";
 
 // The "keys" section for cid, in every thread: the live keys as of the newest pi.compaction entry (or of the start),
-// newest first up to the cap.
-export const keysSection = (db, cid) => {
-	const c = db.prepare(`SELECT max(id) AS id FROM entries WHERE conversation_id = ? AND head IS NOT NULL AND json_extract(record,'$.kind') = 'pi.compaction'`).get(cid)?.id;
-	const keys = c ? keysAt(db, cid, c - 1) : [];
+// newest first up to the cap. With { live: true }, returns all live keys now (used by lean wakes, which drop the transcript).
+export const keysSection = (db, cid, { live = false } = {}) => {
+	const keys = live
+		? keysAt(db, cid)
+		: (() => {
+				const c = db.prepare(`SELECT max(id) AS id FROM entries WHERE conversation_id = ? AND head IS NOT NULL AND json_extract(record,'$.kind') = 'pi.compaction'`).get(cid)?.id;
+				return c ? keysAt(db, cid, c - 1) : [];
+			})();
 	const lines = [];
 	let used = 0;
 	for (let i = keys.length - 1; i >= 0; i--) {

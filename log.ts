@@ -23,7 +23,7 @@ import { compactionHook, compactionText, threadTodos } from "./harness/compactio
 import { viewHook } from "./harness/view.ts";
 import { mailer } from "./harness/mail.ts";
 import { incidentTool } from "./memory/incident.ts";
-import { standingSection, standingTool } from "./memory/standing.ts";
+import { standingForPrompt, standingSection, standingTool } from "./memory/standing.ts";
 import { keysSection, keysTool, openKeys } from "./memory/keys.ts";
 import { memoryDb, memoryTool } from "./memory/memtable.ts";
 import { handleExplorer, hear } from "./explorer/http.ts";
@@ -70,7 +70,7 @@ import { drivers, setWorkerModel, signedIn, warmAccounts, WORKER_MODELS } from "
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, setNeonPlan, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
-import { createCodemodeInspector, createCodemodeMeterStore } from "./server/codemode-calls.ts";
+import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, sqlTool } from "./server/codemode-calls.ts";
 import { migrate as migrateSideFiles } from "./scripts/one-record.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
@@ -166,7 +166,7 @@ let settleMs; // how long this run holds before telling the user about the exits
 process.on("exit", (code) => endRun(home, code === 0 ? "exit" : `exit ${code}`));
 // Listeners (listeners.ts, analysis/listeners/DESIGN.md): thread-defined outside streams, in log.sqlite's own tables
 // `listeners` and `listener_runs`; the `listener` tool (script-only, like standing) and one 60 s tick below.
-const listenerStore = openListenerStore(dbPath);
+const listenerStore = openListenerStore(dbPath, { busyTimeout: 0 });
 // Keys (keys.ts): the `keys` table, its script-only tool and the keys section, in every thread.
 const keysDb = openKeys(dbPath);
 const listenerSources = { software: softwareSource(), daily: dailySource({ db: listenerStore.db }) };
@@ -250,7 +250,7 @@ registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox({ memory
 registry.install(
 	defineExtension({
 		name: "rexcel",
-		tools: [todoTool, historyTool({ harness: () => harness }), standingTool({ harness: () => harness, home }), keysTool({ db: keysDb }), memoryTool({ db: memDb }), incidentTool({ harness: () => harness }), listenerTool],
+		tools: [todoTool, historyTool({ harness: () => harness }), standingTool({ harness: () => harness, home }), keysTool({ db: keysDb }), memoryTool({ db: memDb }), incidentTool({ harness: () => harness }), listenerTool, sqlTool({ defaultDb: dbPath, recordPlan: createSqlPlanStore(dbPath) })],
 		// Every compaction, in every thread, is lossless and makes no model call: pi's verbatim tail plus a fixed text of
 		// the thread's open todos and the user's own messages from the replaced range (compaction.ts); scripts search the
 		// rest, verbatim in log.sqlite, with tools.history (history.ts).
@@ -262,8 +262,8 @@ registry.install(
 				},
 				midTurn: (cid) => harnesses.midTurn(cid),
 			}),
-			// Each call reads a view of the record (harness/view.ts, docs/threads.md): old tool output as stubs.
-			viewHook(),
+			// Each call reads a view of the record (harness/view.ts): append-only while warm, stubbed across cold gaps.
+			viewHook({ leanSections: (cid) => ({ standing: `<standing>\n${standingSection(home, cid)}\n</standing>`, keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>` }) }),
 			mail.hook, // tells wait in a mailbox until the thread wakes, or 6 h (harness/mail.ts)
 		],
 		sections: [
@@ -276,9 +276,8 @@ registry.install(
 			// Pinned memory topics in full as of the last compaction, then what changed since as a short diff (pinSections).
 			section("pinned", async (input) => pinSections({ shown: input.shown, current: await pinnedSection(), fresh: freshPrompt(dbPath, input.conversationId) }).pinned),
 			section("pinned-changes", async (input) => pinSections({ shown: input.shown, current: await pinnedSection(), fresh: freshPrompt(dbPath, input.conversationId) }).changes, { tag: false }),
-			// The user's standing asks for this thread's work, in their words (standing.ts): rows of log.sqlite outside
-			// compaction, read before every request; never omitted, so it never arrives later as a new section.
-			section("standing", (input) => standingSection(home, input.conversationId)),
+			// Standing asks (standing.ts): frozen between compactions so mid-epoch writes don't bust Gemini's KV cache.
+			section("standing", (input) => standingForPrompt({ home, cid: input.conversationId, shown: input.shown, fresh: freshPrompt(dbPath, input.conversationId) })),
 			// The keys (keys.ts), in every thread; as of the newest compaction, so the cache holds between them.
 			section("keys", (input) => keysSection(keysDb, input.conversationId)),
 			// An artifact thread's share state, from the record (log_state "shares"), read each turn; empty for any other thread.

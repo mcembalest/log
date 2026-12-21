@@ -161,7 +161,8 @@ const range = (header, size) => {
 const WHOLE = 2 * 1024 * 1024;
 
 // tail: bytes served after the file's own (a PDF's page dictionaries, for the reader; see pdftail.ts).
-const serve = async (req, res, send, real, st, type, cache, tail) => {
+// Returns true when it attached a read stream to `real` (which then owns closing an open FileHandle via `onClose`).
+const serve = async (req, res, send, real, st, type, cache, tail: Buffer | null = null, onClose?: () => void) => {
 	const headers = {
 		"content-type": type,
 		"accept-ranges": "bytes",
@@ -177,27 +178,51 @@ const serve = async (req, res, send, real, st, type, cache, tail) => {
 	else if (type !== "application/pdf") headers["content-security-policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
 	const size = st.size + (tail?.length ?? 0);
 	// Bytes start..end (inclusive) of the file followed by its tail.
-	// real: a path, or an open FileHandle (the /media route), read by position, left open (its caller closes it).
-	const stream = (o) => (typeof real === "string" ? createReadStream(real, o) : createReadStream(null, { ...o, fd: real, autoClose: false }));
+	// real: a path, or an open FileHandle (the /media route), read by position, closed when the stream ends.
+	const stream = (o) => {
+		const file = typeof real === "string" ? createReadStream(real, o) : createReadStream(null, { ...o, fd: real, autoClose: false });
+		if (onClose) {
+			file.once("close", onClose);
+			file.once("error", onClose);
+		}
+		res.once("close", () => file.destroy());
+		if (res.destroyed) {
+			file.destroy();
+			onClose?.();
+		}
+		return file;
+	};
 	const body = (start, end) => {
-		if (!tail || end < st.size) return stream({ start, end }).pipe(res);
+		if (!tail || end < st.size) {
+			stream({ start, end }).pipe(res);
+			return true;
+		}
 		const piece = tail.subarray(Math.max(0, start - st.size), end - st.size + 1);
-		if (start >= st.size) return res.end(piece);
+		if (start >= st.size) {
+			res.end(piece);
+			return false;
+		}
 		const file = stream({ start, end: st.size - 1 });
 		file.pipe(res, { end: false });
 		file.on("end", () => res.end(piece));
+		return true;
 	};
 	const r = range(req.headers.range, size);
-	if (r === null) return res.writeHead(416, { "content-range": `bytes */${size}` }).end();
+	if (r === null) return res.writeHead(416, { "content-range": `bytes */${size}` }).end(), false;
 	if (r) {
 		const [start, end] = r;
 		res.writeHead(206, { ...headers, "content-range": `bytes ${start}-${end}/${size}`, "content-length": end - start + 1 });
 		return body(start, end);
 	}
 	const whole = async () => (typeof real === "string" ? readFile(real) : real.readFile());
-	if (size <= WHOLE) return send(req, res, headers, tail ? Buffer.concat([await whole(), tail]) : await whole());
+	if (size <= WHOLE) {
+		const data = await whole();
+		onClose?.();
+		send(req, res, headers, tail ? Buffer.concat([data, tail]) : data);
+		return false;
+	}
 	res.writeHead(200, { ...headers, "content-length": size });
-	body(0, size - 1);
+	return body(0, size - 1);
 };
 
 // Answers true when it handled the request.
@@ -256,15 +281,18 @@ export async function handleFiles(req, res, url, { media, send, pageOnEmbed }) {
 		if (!fh) return res.writeHead(404).end(), true;
 		let closed = false;
 		const close = () => closed || ((closed = true), fh.close().catch(() => {}));
+		if (res.destroyed || res.writableEnded) return close(), true;
 		res.once("close", close);
+		res.once("finish", close);
+		let streamed = false;
 		try {
 			const st = await fh.stat();
 			const { type, kind } = await describe(join(media, name), st, fh);
+			if (res.destroyed || res.writableEnded) return true;
 			// An image keeps its name, so a week is safe; a note may be rewritten.
-			await serve(req, res, send, fh, st, type, kind === "image" ? "public, max-age=604800" : "no-cache");
-		} catch (e) {
-			close();
-			throw e;
+			streamed = await serve(req, res, send, fh, st, type, kind === "image" ? "public, max-age=604800" : "no-cache", undefined, close);
+		} finally {
+			if (!streamed) close();
 		}
 		return true;
 	}

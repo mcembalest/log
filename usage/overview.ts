@@ -199,17 +199,22 @@ const queryLaptops = (db: DatabaseSync, from: number, to: number) => {
 	return { usd: round2(ap + mbp + other), ap: round2(ap), mbp: round2(mbp), other: round2(other), calls };
 };
 
-// Classify cacheWrite on each call into cold wake (>1h idle), mid-turn bust (>20k CW within 60s when prev CR > 40k), or normal incremental.
+// Classify uncached prompt tokens (explicit cacheWrite on Anthropic, uncached input on Google/OpenAI) into
+// cold wake (>1h idle), warm bust (>20k uncached within 1h when prev prompt >40k, cacheRead < 60% of prev,
+// and prompt didn't shrink >50% as in a compaction or lean wake), or normal incremental turn.
 const classifyCalls = (calls: CallRow[]) => {
 	const prevByCid = new Map<number, CallRow>();
 	return calls.map((c) => {
 		const prev = prevByCid.get(c.cid);
 		prevByCid.set(c.cid, c);
 		const dt = prev ? c.ts - prev.ts : Infinity;
+		const uncached = c.cacheWrite + c.input;
+		const prompt = uncached + c.cacheRead;
+		const prevPrompt = prev ? prev.input + prev.cacheRead + prev.cacheWrite : 0;
 		let cwKind: "cold" | "bust" | "turn" = "turn";
-		if (c.cacheWrite > 0) {
+		if (uncached > 0) {
 			if (!prev || dt > HOUR_MS) cwKind = "cold";
-			else if (dt < 60_000 && c.cacheWrite > 20_000 && (prev.cacheRead ?? 0) > 40_000 && c.cacheRead < prev.cacheRead * 0.6) cwKind = "bust";
+			else if (dt < HOUR_MS && uncached > 20_000 && prevPrompt > 40_000 && c.cacheRead < prevPrompt * 0.6 && prompt >= prevPrompt * 0.5) cwKind = "bust";
 		}
 		return { ...c, cwKind };
 	});
@@ -308,8 +313,9 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				t.usd += c.costTotal;
 				t.ctxSum += c.input + c.cacheRead + c.cacheWrite;
 				addTok(t.tokens, c);
-				t.cwUsd += c.costCW;
-				if (c.cwKind === "cold") t.coldUsd += c.costCW;
+				const uncachedUsd = c.costCW + c.costIn;
+				t.cwUsd += uncachedUsd;
+				if (c.cwKind === "cold") t.coldUsd += uncachedUsd;
 				if (c.cwKind === "bust") t.busts++;
 			}
 
@@ -362,17 +368,18 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 			const weekThreads = new Map<number, { id: number; title: string; calls: number; usd: number; ctxSum: number; tokens: Tok; coldUsd: number; bustUsd: number; busts: number }>();
 			for (const c of weekCalls) {
 				addTok(weekTok, c);
+				const uncachedUsd = c.costCW + c.costIn;
 				anatomy.cacheReadUsd += c.costCR;
 				anatomy.outputUsd += c.costOut;
-				anatomy.inputUsd += c.costIn;
 				if (c.cwKind === "cold") {
-					anatomy.cacheWriteColdUsd += c.costCW;
-					if (c.costCW > 0.01) anatomy.coldCount++;
+					anatomy.cacheWriteColdUsd += uncachedUsd;
+					if (uncachedUsd > 0.01) anatomy.coldCount++;
 				} else if (c.cwKind === "bust") {
-					anatomy.cacheWriteBustUsd += c.costCW;
+					anatomy.cacheWriteBustUsd += uncachedUsd;
 					anatomy.bustCount++;
 				} else {
 					anatomy.cacheWriteTurnUsd += c.costCW;
+					anatomy.inputUsd += c.costIn;
 				}
 				let t = weekThreads.get(c.cid);
 				if (!t) {
@@ -383,9 +390,9 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				t.usd += c.costTotal;
 				t.ctxSum += c.input + c.cacheRead + c.cacheWrite;
 				addTok(t.tokens, c);
-				if (c.cwKind === "cold") t.coldUsd += c.costCW;
+				if (c.cwKind === "cold") t.coldUsd += uncachedUsd;
 				if (c.cwKind === "bust") {
-					t.bustUsd += c.costCW;
+					t.bustUsd += uncachedUsd;
 					t.busts++;
 				}
 			}

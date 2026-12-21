@@ -38,36 +38,81 @@ const median = (xs) => {
 	return s.length ? (s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0;
 };
 
+// Binary-search entries(id) for the first id near targetMs (after 2700), with a 500-row safety margin.
+const findStartId = (db: DatabaseSync, targetMs: number): number => {
+	const bounds = db.prepare("SELECT min(id) lo, max(id) hi FROM entries WHERE id > 2700").get() as { lo?: number; hi?: number } | undefined;
+	if (!bounds?.lo || !bounds?.hi) return 2701;
+	let lo = Number(bounds.lo), hi = Number(bounds.hi);
+	const tsAt = db.prepare(
+		"SELECT coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at'), json_extract(record,'$.at')) ts FROM entries WHERE id >= ? AND coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at'), json_extract(record,'$.at')) IS NOT NULL LIMIT 1",
+	);
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+		const ts = Number((tsAt.get(mid) as { ts?: number } | undefined)?.ts ?? 0);
+		if (!ts || ts < targetMs) lo = mid + 1;
+		else hi = mid;
+	}
+	return Math.max(2701, lo - 500);
+};
+const triggerOf = (k: string, meta: string | null) =>
+	k === "log.user" ? { cls: "max", src: "User" }
+	: k === "log.event" ? { cls: "machine", src: "clocks", wake: /^\[event · daily round\]/.test(meta ?? "") }
+	: ((s) => ({ cls: ["jobs", "clocks", "other"].includes(s) ? "machine" : "talk", src: s }))(fromBy(meta));
+
+type FlowRow = { id: number; c: number; k: string; t: number | null; meta: string | null; cost: number | null; stop: string | null; content: string | null };
+
 // Everything in [from, to), as plain lists the summaries below cut by window.
 export const read = (home, from, to) => {
-	const db = new DatabaseSync(`${home}/log.sqlite`, { readOnly: true });
+	const db = new DatabaseSync(`${home}/log.sqlite`, { readOnly: true, timeout: 5000 });
 	const msgs = []; // { t, c, kind: user|third|event, src }
 	const turns = []; // { t, c, cost, folded, cls, src }  a turn's cost, kept to where it ended; cls max|talk|machine by its trigger
-	const last = {}, cur = {}; // per conversation: the latest trigger entry, and the trigger of the turn under way
+	const last: Record<number, ReturnType<typeof triggerOf> | null> = {}, cur: Record<number, ReturnType<typeof triggerOf>> = {}; // per conversation: the latest trigger entry, and the trigger of the turn under way
 	const calls = []; // { t, c, cost }          each model call
-	const acc = {};
-	for (const { c, r } of db.prepare("SELECT conversation_id c, record r FROM entries WHERE id > 2700 ORDER BY id").all()) {
-		const e = JSON.parse(r);
-		const k = e.kind;
+	const acc: Record<number, number> = {};
+	const startId = findStartId(db, from - 3 * DAY);
+	const prior = db.prepare(
+		`SELECT json_extract(record, '$.kind') k,
+		        CASE json_extract(record, '$.kind') WHEN 'log.third' THEN json_extract(record, '$.data.by') WHEN 'log.event' THEN json_extract(record, '$.data.text') END meta
+		 FROM entries
+		 WHERE conversation_id = ? AND id < ? AND id > 2700
+		   AND json_extract(record, '$.kind') IN ('log.user', 'log.third', 'log.event')
+		 ORDER BY id DESC LIMIT 1`,
+	);
+	const stmt = db.prepare(
+		`SELECT id, conversation_id c, json_extract(record, '$.kind') k,
+		        CASE json_extract(record, '$.kind') WHEN 'pi.assistant' THEN json_extract(record, '$.model[0].timestamp') ELSE json_extract(record, '$.data.at') END t,
+		        CASE json_extract(record, '$.kind') WHEN 'log.third' THEN json_extract(record, '$.data.by') WHEN 'log.event' THEN json_extract(record, '$.data.text') END meta,
+		        CASE json_extract(record, '$.kind') WHEN 'pi.assistant' THEN json_extract(record, '$.model[0].usage.cost.total') END cost,
+		        CASE json_extract(record, '$.kind') WHEN 'pi.assistant' THEN json_extract(record, '$.model[0].stopReason') END stop,
+		        CASE WHEN json_extract(record, '$.kind') = 'pi.assistant' AND json_extract(record, '$.model[0].stopReason') IN ('stop', 'end_turn', 'endTurn')
+		             THEN json_extract(record, '$.model[0].content') END content
+		 FROM entries
+		 WHERE id >= ? AND json_extract(record, '$.kind') IN ('log.user', 'log.third', 'log.event', 'pi.assistant')
+		 ORDER BY id`,
+	);
+	for (const row of stmt.iterate(startId) as Iterable<FlowRow>) {
+		const { id, c, k, t, meta } = row;
 		if (k === "log.user" || k === "log.third" || k === "log.event") {
-			const t = e.data?.at;
-			last[c] = k === "log.user" ? { cls: "max", src: "User" }
-				: k === "log.event" ? { cls: "machine", src: "clocks", wake: /^\[event · daily round\]/.test(e.data?.text ?? "") }
-				: ((s) => ({ cls: ["jobs", "clocks", "other"].includes(s) ? "machine" : "talk", src: s }))(fromBy(e.data?.by));
-			if (!(t >= from && t < to)) continue;
+			last[c] = triggerOf(k, meta);
+			if (!(t != null && t >= from && t < to)) continue;
 			if (k === "log.user") msgs.push({ t, c, kind: "user", src: "User" });
-			else if (k === "log.third") msgs.push({ t, c, kind: "third", src: fromBy(e.data.by) });
-			else msgs.push({ t, c, kind: "event", src: /^\[(job|event) · \d\d:\d\d(:\d\d)? · cel|cel\(/.test(e.data?.text ?? "") ? "jobs" : "clocks" });
+			else if (k === "log.third") msgs.push({ t, c, kind: "third", src: fromBy(meta) });
+			else msgs.push({ t, c, kind: "event", src: /^\[(job|event) · \d\d:\d\d(:\d\d)? · cel|cel\(/.test(meta ?? "") ? "jobs" : "clocks" });
 		} else if (k === "pi.assistant") {
-			const m = e.model?.[0];
-			const t = m?.timestamp;
-			if (!(t >= from && t < to)) continue;
-			const cost = m.usage?.cost?.total ?? 0;
-			cur[c] ??= last[c] ?? { cls: "machine", src: "clocks" };
+			if (!(t != null && t >= from && t < to)) continue;
+			const cost = row.cost ?? 0;
+			if (cur[c] === undefined) {
+				if (!(c in last)) {
+					const p = prior.get(c, id) as { k: string; meta: string | null } | undefined;
+					last[c] = p ? triggerOf(p.k, p.meta) : null;
+				}
+				cur[c] = last[c] ?? { cls: "machine", src: "clocks" };
+			}
 			calls.push({ t, c, cost });
 			acc[c] = (acc[c] ?? 0) + cost;
-			if (TURN_END.includes(m.stopReason)) {
-				const txt = (m.content ?? []).filter((x) => x.type === "text").map((x) => x.text).join("").trim();
+			if (row.stop && TURN_END.includes(row.stop)) {
+				const blocks: Array<{ type?: string; text?: string }> = row.content ? JSON.parse(row.content) : [];
+				const txt = blocks.filter((x) => x.type === "text").map((x) => x.text ?? "").join("").trim();
 				turns.push({ t, c, cost: acc[c], folded: txt === "·" || txt === "", ...cur[c] });
 				acc[c] = 0;
 				delete cur[c];

@@ -286,6 +286,16 @@ if (left) parts.push(`(${left} older standing ask${left === 1 ? "" : "s"} past t
 	return parts.join("\n\n");
 };
 
+const untag = (s: string | undefined, key: string) =>
+	s?.startsWith(`<${key}>\n`) && s.endsWith(`\n</${key}>`) ? s.slice(key.length + 3, -(key.length + 4)) : s;
+
+// For pi-durable's "standing" section: keep the section frozen between compactions (like "keys" and "pinned"),
+// because updating a system section mid-epoch collapses into systemInstruction on Google Gemini and busts 100% of
+// the KV cache. Standing asks recorded mid-epoch sit verbatim in the transcript as tools.standing results; lean wakes
+// (which drop the transcript) refresh from standingSection directly (viewHook leanSections).
+export const standingForPrompt = ({ home, cid, shown = {}, fresh = false }: { home: string; cid: number | string; shown?: Record<string, string | undefined>; fresh?: boolean }) =>
+	!fresh && shown.standing !== undefined ? untag(shown.standing, "standing") : standingSection(home, cid);
+
 // ---- The thread's own tool ----
 
 const RECENT = 300; // of the user's messages searched for a quote

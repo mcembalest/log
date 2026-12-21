@@ -32,7 +32,7 @@ export const bashCap = defineExtension({
 
 // Records the out-of-context output size of every nested codemode tool call (identified by toolCallId "<parent>/c<n>")
 // so the Context-Boundary Execution Strip shows exact out -> in byte compression even after pi-durable prunes temp docs.
-const METERED_TOOLS = ["read", "write", "edit", "bash", "history", "memory", "standing", "keys", "todo", "artifact"];
+const METERED_TOOLS = ["read", "write", "edit", "bash", "history", "memory", "standing", "keys", "todo", "artifact", "sql"];
 export const codemodeMeter = (record: (nestedCallId: string, outBytes: number) => void) =>
 	defineExtension({
 		name: "codemode-meter",

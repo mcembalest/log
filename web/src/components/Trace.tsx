@@ -226,7 +226,7 @@ const Action = memo(function Action({ tool }: { tool: Tool }) {
         <span className="truncate font-mono text-muted-foreground" title={tool.summary}>{lean(tool.summary)}</span>
       </button>
       {code && tool.id && (
-        <div className="mt-1 w-full max-w-[min(42rem,100%)] rounded-lg border border-emerald-500/20 bg-emerald-500/[0.03] px-3 pt-1">
+        <div className="mt-1 w-full rounded-lg border border-emerald-500/20 bg-emerald-500/[0.03] px-3 pt-1">
           <CodemodeStep id={tool.id} />
         </div>
       )}
