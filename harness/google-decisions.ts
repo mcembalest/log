@@ -164,6 +164,27 @@ const PREFERRED_CLASSIFIERS = [
 	{ provider: "cloudflare-workers-ai", id: "@cf/cloudflare/clef" },
 	{ provider: "typesafe", id: "jev-1.16.0" },
 ];
+const PREFERRED_VISION_CLASSIFIERS = [
+	{ provider: "cloudflare-workers-ai", id: "@cf/cloudflare/clef-2" },
+	{ provider: "google", id: GEMINI_DECISION_2.id },
+	{ provider: "cloudflare-workers-ai", id: "@cf/cloudflare/clef-omni" },
+];
+// Zero-output-token multimodal System One helper (prefers @cf/cloudflare/clef-2, up to 32 images/req, failing over to gemini-decision-2).
+export const makeVisionClassifier = (models: any) => async (context: ClassifierContext, timeoutMs = 4000): Promise<ClassifierResult | undefined> => {
+	try {
+		const avail = await models.getAvailableOfType("classifier");
+		if (!avail?.length) return undefined;
+		const ordered = PREFERRED_VISION_CLASSIFIERS.map((p) => avail.find((x: any) => x.provider === p.provider && x.id === p.id)).filter(Boolean);
+		for (const m of ordered.slice(0, 2)) {
+			const res: ClassifierResult = await models.classify(m, context, { timeoutMs }).catch(() => undefined as any);
+			if (res?.stopReason === "stop") return res;
+		}
+		return undefined;
+	} catch {
+		return undefined;
+	}
+};
+
 export const makeDecisionClassifier = (models: any) => async (context: ClassifierContext, timeoutMs = 1500): Promise<ClassifierResult | undefined> => {
 	try {
 		const avail = await models.getAvailableOfType("classifier");

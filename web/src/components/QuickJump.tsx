@@ -1,17 +1,19 @@
-// QuickJump (Cmd+K / top-bar search button): instant unified jump across Log's systems, artifacts/rooms, and todos.
-// Inspired by pi-roam's unified command/mention switcher; zero extra dependencies.
+// QuickJump (Cmd+K / top-bar search button): instant unified jump across Log's systems, live Rexcel cels + listening
+// TCP ports, ~/Ref files, artifacts/rooms, and open todos. Inspired by pi-roam's unified switcher; zero extra deps.
 import { useEffect, useMemo, useRef, useState } from "react"
-import { CheckSquare, FileText, Folder, Layers, Search, Sparkles, Terminal, X } from "lucide-react"
+import { BookOpen, CheckSquare, FileText, Folder, Layers, Search, Sparkles, Terminal, X } from "lucide-react"
 import { LIBRARY, openModal, type Modal } from "@/lib/modals"
 import { Button } from "@/components/ui/button"
 import type { Todo } from "@/components/TodoModal"
 import { cn } from "@/lib/utils"
 
 type ArtifactSummary = { id: number; title?: string; type?: string; room?: number | null }
+type DirEntry = { name: string; dir?: boolean }
+type SheetCelLite = { label?: string; state?: string; formula?: string; title?: string; job?: { title?: string; todo?: string }; ports?: number[]; proc?: string }
 
 type Entry = {
   id: string
-  group: "Systems" | "Artifacts" | "Todos"
+  group: "Systems" | "Cels" | "Ref" | "Artifacts" | "Todos"
   title: string
   hint?: string
   modal: Modal
@@ -33,6 +35,8 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
   const [q, setQ] = useState("")
   const [idx, setIdx] = useState(0)
   const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([])
+  const [cels, setCels] = useState<[string, SheetCelLite][]>([])
+  const [refFiles, setRefFiles] = useState<DirEntry[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -55,13 +59,39 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
     setTimeout(() => inputRef.current?.focus(), 10)
     fetch("/api/artifacts")
       .then((r) => (r.ok ? r.json() : []))
-      .then((list) => {
-        if (Array.isArray(list)) setArtifacts(list)
+      .then((list) => Array.isArray(list) && setArtifacts(list))
+      .catch(() => {})
+    fetch("/api/sheet")
+      .then((r) => (r.ok ? r.json() : undefined))
+      .then((s) => {
+        if (s?.cels && typeof s.cels === "object") setCels(Object.entries(s.cels as Record<string, SheetCelLite>))
       })
+      .catch(() => {})
+    fetch(`/api/dir?path=${encodeURIComponent(LIBRARY)}`)
+      .then((r) => (r.ok ? r.json() : undefined))
+      .then((d) => Array.isArray(d?.entries) && setRefFiles(d.entries))
       .catch(() => {})
   }, [open])
 
   const items = useMemo<Entry[]>(() => {
+    const celEntries: Entry[] = cels.slice(0, 30).map(([addr, c]) => {
+      const ports = c.ports?.length ? ` · :${c.ports.join(" :")}` : ""
+      const label = c.job?.title || c.title || c.formula || c.proc || "shell"
+      return {
+        id: `cel:${addr}`,
+        group: "Cels",
+        title: `cel ${addr} · ${label.slice(0, 56)}`,
+        hint: `${c.state || "idle"}${ports}`,
+        modal: { kind: "sheet", cel: { label: addr } },
+      }
+    })
+    const refEntries: Entry[] = refFiles.slice(0, 40).map((f) => ({
+      id: `ref:${f.name}`,
+      group: "Ref",
+      title: f.name,
+      hint: f.dir ? "~/Ref folder" : "~/Ref file",
+      modal: { kind: "file", path: `${LIBRARY}/${f.name}` },
+    }))
     const todoEntries: Entry[] = todos
       .filter((t) => t.status !== "done")
       .slice(0, 40)
@@ -79,17 +109,17 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
       hint: `${a.type || "doc"} · #${a.id}`,
       modal: { kind: "artifact", id: a.id },
     }))
-    const all = [...SYSTEM_ENTRIES, ...todoEntries, ...artEntries]
+    const all = [...SYSTEM_ENTRIES, ...celEntries, ...refEntries, ...todoEntries, ...artEntries]
     const needle = q.trim().toLowerCase()
-    if (!needle) return [...SYSTEM_ENTRIES, ...todoEntries.slice(0, 6), ...artEntries.slice(0, 10)]
+    if (!needle) return [...SYSTEM_ENTRIES, ...celEntries.slice(0, 4), ...refEntries.slice(0, 4), ...todoEntries.slice(0, 5), ...artEntries.slice(0, 6)]
     const terms = needle.split(/\s+/)
     return all
       .filter((e) => {
         const hay = `${e.title} ${e.hint ?? ""} ${e.group}`.toLowerCase()
         return terms.every((t) => hay.includes(t))
       })
-      .slice(0, 24)
-  }, [q, todos, artifacts])
+      .slice(0, 26)
+  }, [q, todos, artifacts, cels, refFiles])
 
   useEffect(() => {
     setIdx(0)
@@ -139,7 +169,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                     pick(items[idx])
                   }
                 }}
-                placeholder="Jump to system, artifact, room, or todo…"
+                placeholder="Jump to system, cel/:port, ~/Ref file, artifact, or todo…"
                 className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
               />
               <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-muted">
@@ -152,7 +182,9 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
               ) : (
                 items.map((item, i) => {
                   const Icon =
-                    item.group === "Todos" ? CheckSquare
+                    item.group === "Cels" ? Terminal
+                    : item.group === "Ref" ? BookOpen
+                    : item.group === "Todos" ? CheckSquare
                     : item.group === "Artifacts" ? (item.hint?.startsWith("room") ? Folder : FileText)
                     : item.id === "sys:workers" ? Terminal
                     : item.id === "sys:explorer" ? Sparkles
