@@ -122,14 +122,21 @@ export function useWide() {
 }
 const finePointer = () => window.matchMedia("(pointer: fine)").matches
 
-// ---- The sheet, polled while the viewer is open ----
+// ---- The sheet: pushed immediately via Rex's native `rex events --json` SSE stream (log:sheet), with slow safety poll ----
 export function useSheet() {
   const [sheet, setSheet] = useState<Sheet>()
   const [error, setError] = useState(false)
   useEffect(() => {
     let alive = true
+    let inflight = false
     let timer: ReturnType<typeof setTimeout>
+    const schedule = () => {
+      clearTimeout(timer)
+      if (alive) timer = setTimeout(load, document.hidden ? 30_000 : 12_000)
+    }
     const load = async () => {
+      if (inflight) return
+      inflight = true
       try {
         const r = await fetch("/api/sheet")
         if (!r.ok) throw new Error(String(r.status))
@@ -137,13 +144,22 @@ export function useSheet() {
         if (alive) (setSheet((old) => (old && JSON.stringify(old) === JSON.stringify(s) ? old : s)), setError(false))
       } catch {
         if (alive) setError(true)
+      } finally {
+        inflight = false
+        schedule()
       }
-      if (alive) timer = setTimeout(load, document.hidden ? 5000 : 1500)
     }
+    const onPush = () => {
+      if (!document.hidden) load()
+    }
+    window.addEventListener("log:sheet", onPush)
+    document.addEventListener("visibilitychange", onPush)
     load()
     return () => {
       alive = false
       clearTimeout(timer)
+      window.removeEventListener("log:sheet", onPush)
+      document.removeEventListener("visibilitychange", onPush)
     }
   }, [])
   return { sheet, error }

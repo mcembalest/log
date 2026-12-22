@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils"
 import { Toaster } from "@/components/ui/sonner"
 import { openAbout } from "@/lib/about"
 import { MainHelp } from "@/components/Dispatch"
+import { QuickJump } from "@/components/QuickJump"
 import { gatesOf, overdueOf, type Todo } from "@/components/TodoModal"
 import { Notifications } from "@/components/Notifications"
 import { eventsUrl } from "@/lib/push"
@@ -55,6 +56,7 @@ type Event =
   | { type: "queue"; queue: Queued[] }
   | { type: "model"; model: string }
   | { type: "neon"; plan: string }
+  | { type: "sheet" }
   | { type: "reload"; build?: string }
 
 const updated = new Set<() => void>()
@@ -203,6 +205,8 @@ function useLog() {
         setModel(event.model)
       } else if (event.type === "neon") {
         setNeonPlan(event.plan)
+      } else if (event.type === "sheet") {
+        window.dispatchEvent(new Event("log:sheet"))
       }
     }
     // A phone suspends a page in the background, and the stream it comes back with can still say it is open while
@@ -808,6 +812,7 @@ export default function App() {
                 <SystemButton name="UI" todos={todos} />
               </>
             )}
+            <QuickJump todos={todos} />
             {/* How log works and Something's wrong… (components/Dispatch); ⌘⇧E with no window open. */}
             <MainHelp onAbout={openAbout} />
             {!mobile && !inWindow && app && <WindowButton />}

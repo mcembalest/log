@@ -636,7 +636,7 @@ startFlow({ dir, home, harness, ctx });
 // as one note per ~5s batch; everything else stays in the record. The note is an input, so it wakes log when idle and
 // waits as a follow-up when log is busy; the view shows it as a grey system line.
 // The Rex server, watched (rexhealth.ts): the engine and the events stream wait for it and reconnect through it.
-const rex = watchRex();
+const rex = watchRex({ onChange: () => broadcast({ type: "sheet" }) });
 
 // While log is busy the notes wait in events.ts (so a stuck note can still be dropped if the cel moves on). A worker
 // that keeps failing marks its todo #ERR (withError, todos.ts); a success clears it.

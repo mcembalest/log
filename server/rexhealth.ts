@@ -10,8 +10,9 @@ import { EventEmitter } from "node:events";
 
 export type RexWatcher = EventEmitter & { isUp: () => boolean; ready: () => Promise<unknown>; close: () => void };
 
-export const watchRex = ({ every = 3000, log = console.log } = {}): RexWatcher => {
+export const watchRex = ({ every = 3000, log = console.log, onChange }: { every?: number; log?: typeof console.log; onChange?: () => void } = {}): RexWatcher => {
 	const rex = new EventEmitter() as RexWatcher;
+	if (onChange) for (const ev of ["change", "up", "down"]) rex.on(ev, onChange);
 	let up: boolean | undefined; // undefined until the first answer or miss
 	let instance: string | undefined;
 	let version: string | undefined;
@@ -48,11 +49,22 @@ export const watchRex = ({ every = 3000, log = console.log } = {}): RexWatcher =
 		retryTimer.unref?.();
 	};
 
+	let changeTimer: ReturnType<typeof setTimeout> | undefined;
+	const bumpChange = () => {
+		if (closed || changeTimer) return;
+		changeTimer = setTimeout(() => {
+			changeTimer = undefined;
+			if (!closed) rex.emit("change");
+		}, 180);
+		changeTimer.unref?.();
+	};
+
 	const holdStream = () => {
 		if (closed) return;
-		const p = spawn("rex", ["events", "--json", "--autostart=false"], { stdio: ["ignore", "ignore", "ignore"] });
+		const p = spawn("rex", ["events", "--json", "--autostart=false"], { stdio: ["ignore", "pipe", "ignore"] });
 		stream = p;
 		p.unref?.();
+		p.stdout?.on("data", bumpChange);
 		let ended = false;
 		const onEnd = () => {
 			if (ended) return;

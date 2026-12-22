@@ -1,0 +1,188 @@
+// QuickJump (Cmd+K / top-bar search button): instant unified jump across Log's systems, artifacts/rooms, and todos.
+// Inspired by pi-roam's unified command/mention switcher; zero extra dependencies.
+import { useEffect, useMemo, useRef, useState } from "react"
+import { CheckSquare, FileText, Folder, Layers, Search, Sparkles, Terminal, X } from "lucide-react"
+import { LIBRARY, openModal, type Modal } from "@/lib/modals"
+import { Button } from "@/components/ui/button"
+import type { Todo } from "@/components/TodoModal"
+import { cn } from "@/lib/utils"
+
+type ArtifactSummary = { id: number; title?: string; type?: string; room?: number | null }
+
+type Entry = {
+  id: string
+  group: "Systems" | "Artifacts" | "Todos"
+  title: string
+  hint?: string
+  modal: Modal
+}
+
+const SYSTEM_ENTRIES: Entry[] = [
+  { id: "sys:workers", group: "Systems", title: "Workers / Sheet", hint: "Rexcel cels & jobs", modal: { kind: "sheet" } },
+  { id: "sys:artifacts", group: "Systems", title: "Artifacts & Rooms", hint: "Browse all threads", modal: { kind: "artifacts" } },
+  { id: "sys:todos", group: "Systems", title: "Todos", hint: "Open list & gates", modal: { kind: "todos" } },
+  { id: "sys:ref", group: "Systems", title: "Ref Library", hint: "~/Ref papers & PDFs", modal: { kind: "file", path: LIBRARY } },
+  { id: "sys:memory", group: "Systems", title: "Memory", hint: "Pinned & long-term topics", modal: { kind: "memory" } },
+  { id: "sys:usage", group: "Systems", title: "Usage & Cost", hint: "Spend & reactions", modal: { kind: "cost" } },
+  { id: "sys:explorer", group: "Systems", title: "Log Explorer", hint: "How Log works", modal: { kind: "teach", topic: "explorer" } },
+  { id: "sys:secrets", group: "Systems", title: "Secrets", hint: "Keychain list", modal: { kind: "secrets" } },
+]
+
+export function QuickJump({ todos }: { todos: Todo[] }) {
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState("")
+  const [idx, setIdx] = useState(0)
+  const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([])
+  const inputRef = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        setOpen((v) => !v)
+      } else if (e.key === "Escape") {
+        setOpen(false)
+      }
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    setQ("")
+    setIdx(0)
+    setTimeout(() => inputRef.current?.focus(), 10)
+    fetch("/api/artifacts")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list) => {
+        if (Array.isArray(list)) setArtifacts(list)
+      })
+      .catch(() => {})
+  }, [open])
+
+  const items = useMemo<Entry[]>(() => {
+    const todoEntries: Entry[] = todos
+      .filter((t) => t.status !== "done")
+      .slice(0, 40)
+      .map((t) => ({
+        id: `todo:${t.id}`,
+        group: "Todos",
+        title: t.text,
+        hint: t.gate ? `gate · ${t.id}` : `${t.status} · ${t.id}`,
+        modal: { kind: "todo", id: t.id },
+      }))
+    const artEntries: Entry[] = artifacts.slice(0, 120).map((a) => ({
+      id: `art:${a.id}`,
+      group: "Artifacts",
+      title: a.title || `Artifact ${a.id}`,
+      hint: `${a.type || "doc"} · #${a.id}`,
+      modal: { kind: "artifact", id: a.id },
+    }))
+    const all = [...SYSTEM_ENTRIES, ...todoEntries, ...artEntries]
+    const needle = q.trim().toLowerCase()
+    if (!needle) return [...SYSTEM_ENTRIES, ...todoEntries.slice(0, 6), ...artEntries.slice(0, 10)]
+    const terms = needle.split(/\s+/)
+    return all
+      .filter((e) => {
+        const hay = `${e.title} ${e.hint ?? ""} ${e.group}`.toLowerCase()
+        return terms.every((t) => hay.includes(t))
+      })
+      .slice(0, 24)
+  }, [q, todos, artifacts])
+
+  useEffect(() => {
+    setIdx(0)
+  }, [q])
+
+  const pick = (entry?: Entry) => {
+    if (!entry) return
+    setOpen(false)
+    openModal(entry.modal)
+  }
+
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        onClick={() => setOpen(true)}
+        aria-label="Quick jump (Cmd+K)"
+        title="Quick jump (⌘K)"
+        className="text-muted-foreground hover:text-foreground"
+      >
+        <Search className="size-4" />
+      </Button>
+      {open && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-3 pt-[12vh] backdrop-blur-xs"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setOpen(false)
+          }}
+        >
+          <div className="flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border bg-background shadow-2xl">
+            <div className="flex items-center gap-2 border-b px-3 py-2.5">
+              <Search className="size-4 shrink-0 text-muted-foreground" />
+              <input
+                ref={inputRef}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault()
+                    setIdx((i) => Math.min(items.length - 1, i + 1))
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault()
+                    setIdx((i) => Math.max(0, i - 1))
+                  } else if (e.key === "Enter") {
+                    e.preventDefault()
+                    pick(items[idx])
+                  }
+                }}
+                placeholder="Jump to system, artifact, room, or todo…"
+                className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              />
+              <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-muted">
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="overflow-y-auto p-1.5">
+              {items.length === 0 ? (
+                <div className="px-3 py-6 text-center text-xs text-muted-foreground">No matches</div>
+              ) : (
+                items.map((item, i) => {
+                  const Icon =
+                    item.group === "Todos" ? CheckSquare
+                    : item.group === "Artifacts" ? (item.hint?.startsWith("room") ? Folder : FileText)
+                    : item.id === "sys:workers" ? Terminal
+                    : item.id === "sys:explorer" ? Sparkles
+                    : Layers
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onMouseEnter={() => setIdx(i)}
+                      onClick={() => pick(item)}
+                      className={cn(
+                        "flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
+                        i === idx ? "bg-muted text-foreground" : "text-foreground/85 hover:bg-muted/60",
+                      )}
+                    >
+                      <Icon className="size-4 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
+                      {item.hint && <span className="shrink-0 truncate text-[11px] text-muted-foreground max-w-44">{item.hint}</span>}
+                    </button>
+                  )
+                })
+              )}
+            </div>
+            <div className="flex items-center justify-between border-t px-3 py-1.5 text-[11px] text-muted-foreground">
+              <span>↑↓ move · ↵ open · esc close</span>
+              <span>⌘K</span>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
