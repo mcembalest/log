@@ -41,7 +41,8 @@ export const cloudflareApiKey = (): string | undefined => process.env.CLOUDFLARE
 // The models the view's toggle offers, by the alias it shows ("Opus", "Fable", "NeonApi", "Neon", "GPT").
 // NeonApi is Gemini 4 Neon direct via pi-ai on AP's paid Gemini API key (Keychain gemini-api-work);
 // Neon is Gemini 4 Neon via Antigravity CLI (agy-pro acp) on personal AI Pro subscription quota.
-export const MODELS = {
+export type ModelRef = { provider: string; modelId: string };
+export const MODELS: Record<"Opus" | "Fable" | "NeonApi" | "Neon" | "GPT", ModelRef> = {
 	Opus: { provider: "anthropic", modelId: "claude-opus-5-6" },
 	Fable: { provider: "anthropic", modelId: "claude-fable-5-2" },
 	NeonApi: { provider: "google", modelId: "gemini-4-neon" },
@@ -49,14 +50,14 @@ export const MODELS = {
 	// Through pi's "Sign in with ChatGPT" (scripts/login.ts openai); offered only once that sign-in is in auth.json.
 	GPT: { provider: "openai", modelId: "gpt-6.2-sol" },
 };
-export const modelName = (m) =>
-	Object.keys(MODELS).find((k) => MODELS[k].provider === m?.provider && MODELS[k].modelId === m?.modelId) ?? m?.modelId ?? "";
+export const modelName = (m?: Partial<ModelRef> | null): string =>
+	(Object.keys(MODELS) as Array<keyof typeof MODELS>).find((k) => MODELS[k].provider === m?.provider && MODELS[k].modelId === m?.modelId) ?? m?.modelId ?? "";
 // REXCEL_MODEL, when set, overrides the conversation's stored model at startup; otherwise the stored one (the
 // toggle's last choice) stays, and Opus is only the first run's default.
 // It names a MODELS key (Opus, Neon), "<provider>/<modelId>", or a bare model id of Opus's provider.
-const parseModel = (s) => {
+const parseModel = (s?: string): ModelRef | undefined => {
 	if (!s) return undefined;
-	if (Object.hasOwn(MODELS, s)) return MODELS[s];
+	if (Object.hasOwn(MODELS, s)) return MODELS[s as keyof typeof MODELS];
 	const i = s.indexOf("/");
 	return i > 0 ? { provider: s.slice(0, i), modelId: s.slice(i + 1) } : { provider: MODELS.Opus.provider, modelId: s };
 };
@@ -132,7 +133,7 @@ export const signForeignCalls = (model: any, context: any) => {
 export const piAdapters = (home?: string): any[] => {
 	const google = googleProvider();
 	const innerSimple = google.streamSimple;
-	const baseModels = google.getAllModels();
+	const baseModels = google.getAllModels?.() ?? [];
 	const hasHelium = baseModels.some((m: any) => m.id === GEMINI_4_HELIUM.id);
 	const hasDecision = baseModels.some((m: any) => m.id === GEMINI_DECISION_2.id);
 	const googleWithExtras = createProvider({
@@ -149,7 +150,7 @@ export const piAdapters = (home?: string): any[] => {
 		classifiers: { "google-decisions": googleDecisionsApi },
 	});
 	const tsBase = typesafeProvider();
-	const tsModels = tsBase.getAllModels();
+	const tsModels = tsBase.getAllModels?.() ?? [];
 	const jevLatest = tsModels.find((m: any) => m.id === "jev-latest");
 	const hasJev116 = tsModels.some((m: any) => m.id === "jev-1.16.0");
 	const typesafe = jevLatest && !hasJev116
@@ -159,7 +160,7 @@ export const piAdapters = (home?: string): any[] => {
 				baseUrl: tsBase.baseUrl,
 				auth: tsBase.auth,
 				models: [...tsModels, { ...jevLatest, id: "jev-1.16.0", name: "Jev 1.16 (LTSafe)", cost: { input: 0.042, output: 0, cacheRead: 0.042, cacheWrite: 0 } }],
-				classifiers: { "typesafe-system-one": { classify: (model, context, options) => tsBase.classify(model, context, options) } },
+				classifiers: { "typesafe-system-one": { classify: (model, context, options) => tsBase.classify!(model, context, options) } },
 			})
 		: tsBase;
 	return [

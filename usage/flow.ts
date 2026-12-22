@@ -348,4 +348,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 		const tot = sp.max[0] + sp.talk[0] + sp.machine[0];
 		console.log(`7-day split of ${usd(tot)} thread spend: ${Object.entries(sp).map(([k, [c, n]]) => `${k} ${usd(c)} (${Math.round((100 * c) / tot)}%, ${n} turns)`).join(", ")}`);
 	} else if (has("--json")) console.log(JSON.stringify(F));
+	// elkjs keeps Bun's event loop alive after drawSvg(); exit once stdout drains so --daily/--svg/--png don't hit timeout.
+	if (doDraw) process.stdout.write("", () => process.exit(0));
 }

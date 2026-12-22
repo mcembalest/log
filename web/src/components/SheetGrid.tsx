@@ -71,7 +71,7 @@ export function SheetGrid({
   useEffect(() => {
     const el = gridRef.current
     if (!el || typeof ResizeObserver === "undefined") return
-    const update = (width: number) => setGridCols(width >= 880 ? 3 : width >= 640 ? 2 : 1)
+    const update = (width: number) => setGridCols(width >= 880 ? 3 : 2)
     update(el.clientWidth)
     const ro = new ResizeObserver((entries) => {
       for (const e of entries) update(e.contentRect.width)
@@ -189,7 +189,7 @@ export function SheetGrid({
     if (!rows.length || mode === "bus") return
     const idx = rows.findIndex((r) => r.block === cursor)
     const cur = idx < 0 ? 0 : idx
-    const cols = mode === "grid2d" ? (window.innerWidth >= 1200 ? 3 : window.innerWidth >= 640 ? 2 : 1) : 1
+    const cols = mode === "grid2d" ? gridCols : 1
     if (e.key === "ArrowDown" || e.key === "j") {
       e.preventDefault()
       const next = rows[Math.min(rows.length - 1, cur + cols)]
@@ -251,75 +251,13 @@ export function SheetGrid({
     >
       {/* ---- Pinned Excel Formula Bar ---- */}
       <div className="border-b border-border/80 bg-muted/25">
-        <div className="flex flex-wrap items-stretch sm:flex-nowrap">
-          <button
-            type="button"
-            onClick={copyRef}
-            title={activeRow ? `Copy #sheet/${activeRow.info.label}` : "No cel selected"}
-            className="flex min-w-[88px] shrink-0 items-center justify-between gap-1.5 border-r border-border/70 px-2.5 py-2 font-mono text-xs hover:bg-muted/60"
-          >
-            {editing === "new" ? (
-              <span className="font-medium text-brand-text">+ new</span>
-            ) : activeRow ? (
-              <>
-                <span className="inline-flex min-w-0 items-center gap-1.5">
-                  <Glyph i={activeRow.info} />
-                  <span className="truncate font-medium text-foreground">{activeRow.info.label}</span>
-                </span>
-                {copied && <Check className="h-3 w-3 shrink-0 text-emerald-500" />}
-              </>
-            ) : (
-              <span className="text-muted-foreground">sheet</span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowFx(!showFx)}
-            title="Show formulas (`)"
-            className={`flex w-9 shrink-0 items-center justify-center border-r border-border/70 font-serif text-sm italic transition-colors ${
-              showFx ? "bg-brand/15 font-semibold text-brand-text" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-            }`}
-          >
-            fx
-          </button>
-
-          {!editing ? (
-            <button
-              type="button"
-              onClick={() => startEditCel()}
-              className="hidden min-w-0 flex-1 items-center truncate px-3 py-2 text-left text-xs hover:bg-background/60 sm:flex"
-            >
-              {activeRow?.info.formula ? (
-                <span className="truncate font-mono text-[11.5px] text-foreground/90">
-                  <FormulaTokens formula={activeRow.info.formula} onJump={jumpToAddr} />
-                </span>
-              ) : (
-                <span className="truncate font-mono text-[11.5px] text-muted-foreground/60">Click to set a formula (&gt; prompt or command)…</span>
-              )}
-            </button>
-          ) : (
-            <div className="hidden min-w-0 flex-1 items-center px-3 py-2 font-mono text-[11px] text-muted-foreground sm:flex">
-              {editing === "new" ? "New cel (auto 2D split)" : `Editing cel(${activeRow?.info.label})`}
-            </div>
-          )}
-
-          {/* Mobile quick New button on row 1 so row 1 is balanced */}
-          <button
-            type="button"
-            onClick={startNewCel}
-            className="ml-auto mr-1.5 my-1 inline-flex items-center gap-1 rounded bg-brand/12 px-2.5 py-1 text-[11px] font-medium text-brand-text hover:bg-brand/20 sm:hidden"
-          >
-            <Plus className="h-3 w-3" />
-            <span>New</span>
-          </button>
-
-          {/* Liquid 4-Mode Switcher + New */}
-          <div className="flex w-full shrink-0 items-center justify-between gap-0.5 border-t border-border/60 px-1.5 py-1 sm:ml-auto sm:w-auto sm:justify-start sm:border-t-0 sm:border-l sm:border-border/70">
+        <div className="flex flex-col sm:flex-row sm:items-stretch">
+          {/* Mode switcher + New: row 1 on mobile, right end of bar on desktop */}
+          <div className="order-1 flex shrink-0 items-center gap-0.5 px-1.5 py-1 sm:order-2 sm:border-l sm:border-border/70">
             {(
               [
                 ["grid2d", "2D", Grid2x2],
-                ["sheet", "Sheet", Rows3],
+                ["sheet", "Table", Rows3],
                 ["bus", "Bus", Network],
                 ["panes", "Panes", LayoutGrid],
               ] as const
@@ -339,29 +277,68 @@ export function SheetGrid({
             <button
               type="button"
               onClick={startNewCel}
-              className="ml-1 hidden items-center gap-1 rounded bg-brand/12 px-2 py-1 text-[11px] font-medium text-brand-text hover:bg-brand/20 sm:inline-flex"
+              className="ml-1 inline-flex shrink-0 items-center gap-1 rounded bg-brand/12 px-2 py-1 text-[11px] font-medium text-brand-text hover:bg-brand/20"
             >
               <Plus className="h-3 w-3" />
               <span>New</span>
             </button>
           </div>
-        </div>
 
-        {!editing && (
-          <button
-            type="button"
-            onClick={() => startEditCel()}
-            className="flex w-full items-center border-t border-border/60 bg-background/40 px-2.5 py-1.5 text-left text-xs hover:bg-background/70 sm:hidden"
-          >
-            {activeRow?.info.formula ? (
-              <span className="truncate font-mono text-[11px] text-foreground/90">
-                <FormulaTokens formula={activeRow.info.formula} onJump={jumpToAddr} />
-              </span>
+          {/* Unified Excel formula bar ([cel] [fx] [formula]): row 2 on mobile, left flex-1 on desktop */}
+          <div className="order-2 flex min-w-0 flex-1 items-stretch border-t border-border/60 bg-background/30 sm:order-1 sm:border-t-0 sm:bg-transparent">
+            <button
+              type="button"
+              onClick={copyRef}
+              title={activeRow ? `Copy #sheet/${activeRow.info.label}` : "No cel selected"}
+              className="flex min-w-[68px] shrink-0 items-center justify-between gap-1.5 border-r border-border/70 px-2.5 py-1.5 font-mono text-xs hover:bg-muted/60 sm:min-w-[88px] sm:py-2"
+            >
+              {editing === "new" ? (
+                <span className="font-medium text-brand-text">+ new</span>
+              ) : activeRow ? (
+                <>
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <Glyph i={activeRow.info} />
+                    <span className="truncate font-medium text-foreground">{activeRow.info.label}</span>
+                  </span>
+                  {copied && <Check className="h-3 w-3 shrink-0 text-emerald-500" />}
+                </>
+              ) : (
+                <span className="text-muted-foreground">sheet</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowFx(!showFx)}
+              title="Show formulas (`)"
+              className={`flex w-8 shrink-0 items-center justify-center border-r border-border/70 font-serif text-sm italic transition-colors sm:w-9 ${
+                showFx ? "bg-brand/15 font-semibold text-brand-text" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              fx
+            </button>
+
+            {!editing ? (
+              <button
+                type="button"
+                onClick={() => startEditCel()}
+                className="flex min-w-0 flex-1 items-center truncate px-2.5 py-1.5 text-left text-xs hover:bg-background/60 sm:px-3 sm:py-2"
+              >
+                {activeRow?.info.formula ? (
+                  <span className="truncate font-mono text-[11px] text-foreground/90 sm:text-[11.5px]">
+                    <FormulaTokens formula={activeRow.info.formula} onJump={jumpToAddr} />
+                  </span>
+                ) : (
+                  <span className="truncate font-mono text-[11px] text-muted-foreground/60 sm:text-[11.5px]">Set a formula (&gt; prompt or command)…</span>
+                )}
+              </button>
             ) : (
-              <span className="truncate font-mono text-[11px] text-muted-foreground/60">Tap to set a formula (&gt; prompt or command)…</span>
+              <div className="flex min-w-0 flex-1 items-center px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground sm:px-3 sm:py-2">
+                {editing === "new" ? "New cel (auto 2D split)" : `Editing cel(${activeRow?.info.label})`}
+              </div>
             )}
-          </button>
-        )}
+          </div>
+        </div>
 
         {editing && (
           <div className="space-y-2 border-t border-border/70 bg-background px-3 py-2.5">
@@ -521,13 +498,13 @@ export function SheetGrid({
         <SheetPanes cels={w.cels} aspect={w.aspect} blocks={blocks} picked={picked} onPick={onPick} />
       ) : mode === "grid2d" ? (
         <div>
-          <div className="hidden grid-cols-2 border-b border-border/60 bg-muted/25 font-mono text-[10px] font-medium tracking-widest text-muted-foreground/75 sm:grid @[880px]:grid-cols-3">
-            <div className="border-r border-border/50 px-3 py-1 text-center">A</div>
-            <div className="px-3 py-1 text-center @[880px]:border-r @[880px]:border-border/50">B</div>
+          <div className="grid grid-cols-2 border-b border-border/60 bg-muted/25 font-mono text-[10px] font-medium tracking-widest text-muted-foreground/75 @[880px]:grid-cols-3">
+            <div className="border-r border-border/50 px-2 py-1 text-center sm:px-3">A</div>
+            <div className="px-2 py-1 text-center sm:px-3 @[880px]:border-r @[880px]:border-border/50">B</div>
             <div className="hidden px-3 py-1 text-center @[880px]:block">C</div>
           </div>
 
-          <div className="grid grid-cols-1 gap-px bg-border/65 sm:grid-cols-2 @[880px]:grid-cols-3">
+          <div className="grid grid-cols-2 gap-px bg-border/65 @[880px]:grid-cols-3">
             {rows.map((row, idx) => (
               <CelTile2D
                 key={row.block}
@@ -563,15 +540,15 @@ export function SheetGrid({
               type="button"
               onClick={startNewCel}
               style={remInRow > 1 ? { gridColumn: `span ${remInRow} / span ${remInRow}` } : undefined}
-              className={`flex items-center justify-center gap-2 bg-background px-4 text-center text-xs text-muted-foreground/75 transition-colors hover:bg-muted/25 hover:text-foreground ${
-                remInRow === gridCols ? "min-h-[64px] flex-row py-3" : "min-h-[176px] flex-col py-6"
+              className={`flex items-center justify-center gap-2 bg-background px-3 text-center text-xs text-muted-foreground/75 transition-colors hover:bg-muted/25 hover:text-foreground sm:px-4 ${
+                remInRow === gridCols ? "min-h-[56px] flex-row py-2.5 sm:min-h-[64px] sm:py-3" : "min-h-[148px] flex-col py-4 sm:min-h-[176px] sm:py-6"
               }`}
             >
-              <div className="flex h-7 w-7 items-center justify-center rounded-full border border-dashed border-border/90">
+              <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-dashed border-border/90 sm:h-7 sm:w-7">
                 <Plus className="h-3.5 w-3.5" />
               </div>
               <span className="font-mono text-[11px]">Set new cel</span>
-              <span className="text-[10.5px] text-muted-foreground/60">&gt; prompt or shell command</span>
+              <span className="hidden text-[10.5px] text-muted-foreground/60 sm:inline">&gt; prompt or shell command</span>
             </button>
           </div>
         </div>

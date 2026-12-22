@@ -33,12 +33,12 @@ export const DEFAULT_EFFORT = "high";
 // Log's tools agy may call, when the thread offers them.
 export const NEON_TOOLS = ["bash", "read", "write", "edit", "todo", "artifact", "history", "codemode"];
 
-export const agyDir = (home) => join(home, "agy");
-export const threadDir = (home, thread) => join(agyDir(home), String(thread).replace(/[^\w.-]/g, "_"));
+export const agyDir = (home: string) => join(home, "agy");
+export const threadDir = (home: string, thread: string | number) => join(agyDir(home), String(thread).replace(/[^\w.-]/g, "_"));
 
 export const PLANS = ["pro", "key"];
 export const DEFAULT_PLAN = "pro";
-const neonSettings = (home) => {
+const neonSettings = (home: string): Record<string, any> => {
 	try {
 		const o = getDoc("neon", {}, home);
 		return o && typeof o === "object" ? o : {};
@@ -46,18 +46,18 @@ const neonSettings = (home) => {
 		return {};
 	}
 };
-export const neonPlan = (home) => {
+export const neonPlan = (home: string): string => {
 	const p = neonSettings(home).plan;
 	return PLANS.includes(p) ? p : DEFAULT_PLAN;
 };
-export const setNeonPlan = (home, plan) => {
+export const setNeonPlan = (home: string, plan: string): string => {
 	if (!PLANS.includes(plan)) throw new Error(`plan must be one of ${PLANS.join(", ")}`);
 	const from = neonPlan(home);
 	if (from !== plan) try { appendQuota(home, { at: Date.now(), provider: AGY, plan, kind: "plan", from, to: plan }); } catch {}
-	setDoc("neon", { ...neonSettings(home), plan }, home);
+	setDoc("neon", { ...neonSettings(home), plan }, home, Date.now());
 	return plan;
 };
-export const neonEffort = (home) => {
+export const neonEffort = (home: string): string => {
 	const e = neonSettings(home).effort;
 	return EFFORTS.includes(e) ? e : DEFAULT_EFFORT;
 };
@@ -75,7 +75,19 @@ export const agyBin = (env = process.env, plan = DEFAULT_PLAN) => {
 
 // Written into <log home>/agy/plugin/ for backwards compatibility, and read as the source of url/tokenFile when the
 // adapter is built without them.
-export const pluginFiles = ({ home, url, tokenFile, node = process.execPath, shim = join(import.meta.dirname, "agy-mcp.ts") }) => {
+export const pluginFiles = ({
+	home,
+	url,
+	tokenFile,
+	node = process.execPath,
+	shim = join(import.meta.dirname, "agy-mcp.ts"),
+}: {
+	home: string;
+	url?: string;
+	tokenFile?: string;
+	node?: string;
+	shim?: string;
+}) => {
 	const dir = join(agyDir(home), "plugin");
 	const manifest = {
 		name: acp.PLUGIN,
@@ -85,7 +97,7 @@ export const pluginFiles = ({ home, url, tokenFile, node = process.execPath, shi
 	const mcpConfig = { mcpServers: { [acp.SERVER]: { command: node, args: [shim], env: { LOG_AGY_URL: url, LOG_AGY_TOKEN_FILE: tokenFile, LOG_AGY_HOME: agyDir(home) } } } };
 	return { dir, file: join(dir, "plugin.json"), manifest, mcpFile: join(dir, "mcp_config.json"), mcpConfig };
 };
-export const writePlugin = (opts) => {
+export const writePlugin = (opts: Parameters<typeof pluginFiles>[0]) => {
 	const p = pluginFiles(opts);
 	mkdirSync(p.dir, { recursive: true });
 	writeFileSync(p.file, `${JSON.stringify(p.manifest, null, 2)}\n`);
@@ -98,23 +110,23 @@ export const writePlugin = (opts) => {
 // Gemini 4 Neon's published paid-API rates ($ per million tokens), used when plan is "key" (AI Pro stays $0 quota).
 // Output includes thinking tokens; implicit caching has no write fee.
 export const NEON_KEY_PRICES = { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 };
-const keyCost = ({ input, output, cacheRead }) => {
+const keyCost = ({ input, output, cacheRead }: { input: number; output: number; cacheRead: number }) => {
 	const c = { input: (input * NEON_KEY_PRICES.input) / 1e6, output: (output * NEON_KEY_PRICES.output) / 1e6, cacheRead: (cacheRead * NEON_KEY_PRICES.cacheRead) / 1e6, cacheWrite: 0 };
 	return { ...c, total: c.input + c.output + c.cacheRead };
 };
-export const usageOfAcp = (u, contextUsed = 0, plan = DEFAULT_PLAN) => acp.usageOfAcp(u, contextUsed, plan === "key" ? keyCost : undefined);
+export const usageOfAcp = (u: any, contextUsed = 0, plan = DEFAULT_PLAN) => acp.usageOfAcp(u, contextUsed, plan === "key" ? keyCost : undefined);
 export const usageOf = acp.usageOf;
 
 // "Resets in 47m34s" (also 4d2h, 1h5m) as ms; undefined when the text has no reset time.
-export const parseReset = (text) => {
+export const parseReset = (text: unknown) => {
 	const m = /resets?\s+in\s+((?:\d+(?:\.\d+)?\s*[dhms]\s*)+)/i.exec(String(text));
 	if (!m) return undefined;
-	const unit = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
+	const unit: Record<string, number> = { d: 86_400_000, h: 3_600_000, m: 60_000, s: 1000 };
 	return [...m[1].matchAll(/(\d+(?:\.\d+)?)\s*([dhms])/gi)].reduce((t, [, n, u]) => t + Number(n) * unit[u.toLowerCase()], 0);
 };
 // Text that says the quota is used up: "Individual quota reached", RESOURCE_EXHAUSTED, or a 429 in the same message as
 // "quota". A bare 429 is not enough ("line 429" of a stack trace).
-export const isExhaustion = (text) => {
+export const isExhaustion = (text: unknown) => {
 	const t = String(text);
 	return /individual quota reached|resource_exhausted/i.test(t) || (/\b429\b/.test(t) && /quota/i.test(t));
 };
@@ -122,12 +134,12 @@ const RETRY_MS = 10 * 60_000;
 // An agy answer that says the quota is used up: one "exhausted" row per plan per reset window, with the reset time as
 // an absolute ms. Retries (same plan, same reset time, or within 10 min) return the existing row. Returns the row, or
 // undefined for any other text.
-export const recordExhausted = (home, text, at = Date.now()) => {
+export const recordExhausted = (home: string, text: unknown, at = Date.now()) => {
 	if (!isExhaustion(text)) return;
 	const ms = parseReset(text);
 	const plan = neonPlan(home);
 	const resetsAt = ms !== undefined ? at + ms : undefined;
-	const prior = readQuota(home).findLast((r) => r.kind === "exhausted" && r.plan === plan);
+	const prior = readQuota(home).findLast((r: any) => r.kind === "exhausted" && r.plan === plan);
 	if (prior) {
 		const sameWindow = resetsAt !== undefined && prior.resetsAt !== undefined ? Math.abs(resetsAt - prior.resetsAt) < RETRY_MS : at - prior.at < RETRY_MS || (resetsAt === undefined && prior.resetsAt > at);
 		if (sameWindow) return prior;
@@ -139,7 +151,7 @@ export const recordExhausted = (home, text, at = Date.now()) => {
 
 // ---- The preset ----
 
-const isKey = ({ cost, responseModel } = {}) => (cost ?? 0) > 0 || String(responseModel ?? "").endsWith("@key");
+const isKey = ({ cost, responseModel }: { cost?: number; responseModel?: string } = {}) => (cost ?? 0) > 0 || String(responseModel ?? "").endsWith("@key");
 
 export const agyPreset = {
 	id: "acp:agy",
@@ -152,7 +164,7 @@ export const agyPreset = {
 	dirName: "agy",
 	legacyEnv: true,
 	hostTools: NEON_TOOLS,
-	capabilities: { loop: "external", ownsSession: true, caching: "implicit", measuresModelCalls: false, nativeTools: true },
+	capabilities: { loop: "external" as const, ownsSession: true, caching: "implicit" as const, measuresModelCalls: false, nativeTools: true },
 	model: {
 		id: NEON_ID,
 		name: "Gemini 4 Neon (agy)",
@@ -164,8 +176,8 @@ export const agyPreset = {
 		maxTokens: 64_000,
 	},
 	shim: join(import.meta.dirname, "agy-mcp.ts"),
-	mcpConfigFile: (home) => pluginFiles({ home }).mcpFile,
-	resolveRun: (home, env) => {
+	mcpConfigFile: (home: string) => pluginFiles({ home }).mcpFile,
+	resolveRun: (home: string, env: NodeJS.ProcessEnv) => {
 		const plan = neonPlan(home);
 		const effort = neonEffort(home);
 		return {
@@ -176,10 +188,10 @@ export const agyPreset = {
 			meta: { plan, effort },
 		};
 	},
-	sessionNewMeta: (systemAppend) => ({ antigravity: { systemPrompt: { append: systemAppend } } }),
-	priceUsage: (raw, contextUsed, run) => usageOfAcp(raw, contextUsed, run.meta.plan),
-	billing: (info) => (isKey(info) ? { kind: "metered", label: "Gemini API key" } : { kind: "quota", label: "AI Pro subscription quota" }),
-	describe: (model, home) => {
+	sessionNewMeta: (systemAppend: string) => ({ antigravity: { systemPrompt: { append: systemAppend } } }),
+	priceUsage: (raw: any, contextUsed: number, run: any) => usageOfAcp(raw, contextUsed, run.meta.plan),
+	billing: (info: any) => (isKey(info) ? { kind: "metered", label: "Gemini API key" } : { kind: "quota", label: "AI Pro subscription quota" }),
+	describe: (model?: { modelId?: string }, home?: string) => {
 		const plan = home ? neonPlan(home) : DEFAULT_PLAN;
 		const on = plan === "key" ? "The user's paid Gemini API key (billed per token)" : "The user's AI Pro sign-in (subscription quota)";
 		return (
@@ -189,24 +201,25 @@ export const agyPreset = {
 		);
 	},
 	// A conversation begun on the other plan lives in the other wrapper's agy home.
-	canResume: (known, run) => !known?.plan || known.plan === run.meta.plan,
-	saveKnown: (base, run) => ({ ...base, plan: run.meta.plan }),
+	canResume: (known: any, run: any) => !known?.plan || known.plan === run.meta.plan,
+	saveKnown: (base: Record<string, any>, run: any) => ({ ...base, plan: run.meta.plan }),
 };
 
 // Adapters made here, for agyHooks (callers that install it rather than the registry's extension).
-const active = new Set();
+const active = new Set<any>();
 
 // opts: { home, bin?, mcpUrl?, mcpTokenFile?, node?, shim?, idleMs?, log?, isRunning?(thread), env?, onPermission? }.
-export const agyAdapter = (opts = {}) => {
+export const agyAdapter = (opts: Record<string, any> = {}) => {
 	const a = acp.createAcpAdapter(agyPreset, { promptMax: PROMPT_MAX, ...opts });
 	// An error answer is where the quota text surfaces (acp.ts errorOut / finish): note it as it ends, whoever reads it.
 	if (opts.home && a.provider) {
+		const prov = a.provider as Record<string, any>;
 		for (const fn of ["stream", "streamSimple"]) {
-			const inner = a.provider[fn];
+			const inner = prov[fn];
 			if (typeof inner !== "function") continue;
-			a.provider[fn] = (...args) => {
-				const s = inner.apply(a.provider, args);
-				s.result?.().then((m) => m?.stopReason === "error" && recordExhausted(opts.home, m.errorMessage), () => {});
+			prov[fn] = (...args: any[]) => {
+				const s = inner.apply(prov, args);
+				s.result?.().then((m: any) => m?.stopReason === "error" && recordExhausted(opts.home, m.errorMessage), () => {});
 				return s;
 			};
 		}
@@ -228,7 +241,7 @@ export const agyHooks = defineExtension({
 	hooks: [
 		harnessHooks((providerId) =>
 			providerId === AGY || providerId === null
-				? [{ providerId: AGY, modelId: NEON_ID, capabilities: agyPreset.capabilities, drainOwnTools: (cid) => [...active].flatMap((a) => a.drainOwnTools(cid)) }]
+				? [{ id: agyPreset.id, providerId: AGY, modelId: NEON_ID, capabilities: agyPreset.capabilities, drainOwnTools: (cid: any) => [...active].flatMap((a: any) => a.drainOwnTools(cid)) }]
 				: [],
 		),
 	],
@@ -237,6 +250,6 @@ export const agyHooks = defineExtension({
 // ---- The ACP helpers, re-exported (older callers) ----
 
 export const { PLUGIN, SERVER, allowOf, RESUME_MAX, systemOf, systemDigests, systemUpdate, strictSchema, isLogMcpTool, extractToolOutput } = acp;
-export const renderMessage = (m, self = AGY) => acp.renderMessage(m, self);
-export const buildPrompt = (o) => acp.buildPrompt({ self: AGY, max: PROMPT_MAX, ...o });
-export const resumePoint = (messages, started, self = AGY) => acp.resumePoint(messages, started, self);
+export const renderMessage = (m: any, self = AGY, cut?: string) => acp.renderMessage(m, self, cut);
+export const buildPrompt = (o: Record<string, any>) => acp.buildPrompt({ self: AGY, max: PROMPT_MAX, ...o } as any);
+export const resumePoint = (messages: readonly any[], started?: (conversation: string) => number | undefined, self = AGY) => acp.resumePoint(messages, started, self);

@@ -69,19 +69,13 @@ import { markRoom } from "@/lib/use";
 import { postOnce } from "@/lib/send";
 import { usd } from "@/lib/cost";
 import { CostPill } from "@/components/CostPill";
+import { Num } from "@/components/Num";
 import { costIn, useThreadCosts } from "@/lib/threadCost";
 import { embedFetch } from "@/lib/embed";
 import { DocNotes, useDocNotes } from "@/components/DocNotes";
 
-const EXT: Record<string, string> = {
-  react: "tsx",
-  html: "html",
-  svg: "svg",
-  markdown: "md",
-};
-const fileName = (a: ArtifactMeta) =>
-  a.path?.split("/").pop() ??
-  `artifact.${a.type === "code" ? (a.language ?? "txt") : EXT[a.type]}`;
+const EXT: Record<string, string> = { react: "tsx", html: "html", svg: "svg", markdown: "md" };
+const fileName = (a: ArtifactMeta) => a.path?.split("/").pop() ?? `artifact.${a.type === "code" ? (a.language ?? "txt") : EXT[a.type]}`;
 
 // A wide modal (components/Modal) at #artifact/<id>: the home path as its title, the file it writes to under it, the
 // artifact's or the room's lesson. Esc in the composer leaves the composer; the full-screen preview takes Esc first.
@@ -102,7 +96,9 @@ export default function ArtifactView({ id, onClose, pin }: { id: number; onClose
   const spent = life > 0 && (
     <span className="flex shrink-0 items-center gap-1.5 tabular-nums" data-artifact-cost>
       <CostPill cost={week} />
-      {usd(week) === usd(life) ? usd(life) : `${usd(week)} this week · ${usd(life)} lifetime`}
+      <Num q={room ? "room-cost" : "artifact-cost"} args={{ thread: String(id) }}>
+        {usd(week) === usd(life) ? usd(life) : `${usd(week)} this week · ${usd(life)} lifetime`}
+      </Num>
     </span>
   );
   // A file-backed artifact: where each version is written.

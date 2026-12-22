@@ -7,7 +7,7 @@ import { byteLen } from "../server/codemode-calls.ts";
 // replay policy. read and write may rerun after a crash (reading again, or writing the same content again, is
 // harmless); bash and edit may not (a command could act twice, an edit apply twice), so an interrupted one is reported
 // to the script, or the model, as interrupted. todo is replay-safe already.
-export const replaySafe = defineExtension({ name: "replay", wraps: ["read", "write"].map((name) => wrapTool({ name }, (tool) => ({ ...tool, replay: "safe" }))) });
+export const replaySafe = defineExtension({ name: "replay", wraps: ["read", "write"].map((name) => wrapTool({ name } as any, (tool: any) => ({ ...tool, replay: "safe" }))) });
 
 // A thread's bash stops at BASH_CAP_S whatever timeout it asks for: the user's message waits behind a running tool
 // And an unbounded grep held main for 2.4 h. Longer work goes to a job or the background.
@@ -15,7 +15,7 @@ export const BASH_CAP_S = 300;
 export const bashCap = defineExtension({
 	name: "bash-cap",
 	wraps: [
-		wrapTool({ name: "bash" }, (tool) => ({
+		wrapTool({ name: "bash" } as any, (tool: any) => ({
 			...tool,
 			subject: (args: any): Record<string, string> => {
 				const raw = typeof args?.command === "string" ? args.command : "";
@@ -27,13 +27,14 @@ export const bashCap = defineExtension({
 					raw.trim();
 				return { command: line.slice(0, 160) };
 			},
-			execute: async (args, api, context) => {
-				const timeout = Math.min(args.timeout ?? BASH_CAP_S, BASH_CAP_S);
+			execute: async (args: Record<string, any>, api: any, context: any) => {
+				const timeout = Math.min(args?.timeout ?? BASH_CAP_S, BASH_CAP_S);
 				try {
 					return await tool.execute({ ...args, timeout }, api, context);
-				} catch (e) {
-					if (!/timed out/.test(String(e?.message))) throw e;
-					throw new Error(`${e.message}. A thread's bash stops at ${BASH_CAP_S} s so the user's messages aren't held behind it: run longer work as a job (rexcel set) or in the background (nohup … &, then check).`);
+				} catch (e: unknown) {
+					const msg = e instanceof Error ? e.message : String(e);
+					if (!/timed out/.test(msg)) throw e;
+					throw new Error(`${msg}. A thread's bash stops at ${BASH_CAP_S} s so the user's messages aren't held behind it: run longer work as a job (rexcel set) or in the background (nohup … &, then check).`);
 				}
 			},
 		})),

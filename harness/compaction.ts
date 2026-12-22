@@ -29,7 +29,7 @@ export { handoffTool } from "./handoff.ts";
 // history line (the verbatim tail is still pi's), and the error is logged once per process.
 export const HOLD_POLL_MS = 1_000;
 let textFailed = false;
-const safeText = async (text, c, api, context) => {
+const safeText = async (text: (c: any, api: any, context: any) => Promise<string> | string, c: any, api: any, context: any): Promise<string> => {
 	try {
 		return await text(c, api, context);
 	} catch (e) {
@@ -38,19 +38,19 @@ const safeText = async (text, c, api, context) => {
 		return HISTORY_LINE;
 	}
 };
-export const compactionHook = ({ text, midTurn, holdMs = HOLD_POLL_MS }) =>
+export const compactionHook = ({ text, midTurn, holdMs = HOLD_POLL_MS }: { text: (c: any, api: any, context: any) => Promise<string> | string; midTurn?: (cid: any) => boolean; holdMs?: number }) =>
 	hook(CompactionTask, {
 		beforeCompact: async (c, api, context) => {
 			let busy = false;
 			try {
 				busy = !!midTurn?.(api.conversationId);
 			} catch {}
-			if (c.reason === "threshold" && busy) return { kind: "decline" };
-			const decision = { kind: "summary", summary: await safeText(text, c, api, context) };
+			if (c.reason === "threshold" && busy) return { kind: "decline" as const };
+			const decision = { kind: "summary" as const, summary: await safeText(text, c, api, context) };
 			if (c.reason !== "overflow" && busy) {
 				console.log(`log: compaction of ${api.conversationId} (${c.reason}) is ready mid-turn; held until the turn ends`);
-				while ((() => { try { return midTurn(api.conversationId); } catch { return false; } })()) {
-					if (api.signal?.aborted) return { kind: "decline" };
+				while ((() => { try { return !!midTurn?.(api.conversationId); } catch { return false; } })()) {
+					if (context.abortSignal?.aborted) return { kind: "decline" as const };
 					await new Promise((r) => setTimeout(r, holdMs));
 				}
 			}
@@ -64,23 +64,23 @@ export const HISTORY_LINE = "Earlier history is verbatim in log.sqlite; search i
 export const TODOS_HEADING = "Open todos owned by this thread:";
 
 // One line per open todo: "- [active] id: text · next: … · gate: …".
-const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
-export const todoBrief = (t) =>
+const oneLine = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
+export const todoBrief = (t: any) =>
 	`- [${t.status ?? "pending"}] ${t.id}: ${oneLine(t.text)}${t.next ? ` · next: ${oneLine(t.next)}` : ""}${t.gate ? ` · gate: ${oneLine(t.gate)}` : ""}`;
 
 // The thread's open todos (owner = this thread, todos.ts ownerOf): on the user's one list (`main`, the root conversation's
 // Todos doc), those whose owner is `cid` ("main" for the root); for a thread other than the root, also its own plan's
 // (`own`, its Todos doc) items owned by it or by no one. Deduplicated by id, in list order.
-export const threadTodos = ({ cid, rootId, main = [], own = [] }) => {
+export const threadTodos = ({ cid, rootId, main = [], own = [] }: { cid: number | string; rootId: number | string; main?: any[]; own?: any[] }) => {
 	const id = Number(cid);
-	const owner = (t) => (t.owner === "main" ? Number(rootId) : t.owner == null || t.owner === "" ? undefined : Number(t.owner));
+	const owner = (t: any) => (t.owner === "main" ? Number(rootId) : t.owner == null || t.owner === "" ? undefined : Number(t.owner));
 	const mine = [...main.filter((t) => owner(t) === id), ...(id === Number(rootId) ? [] : own.filter((t) => owner(t) === undefined || owner(t) === id))];
-	const seen = new Set();
+	const seen = new Set<string>();
 	return mine.filter((t) => t && t.status !== "done" && !seen.has(t.id) && seen.add(t.id));
 };
 
 // todos: the thread's open todos; entries: the compaction's entries (the replaced range). Returns the text.
-export const compactionText = ({ todos = [], entries = [] } = {}) => {
+export const compactionText = ({ todos = [], entries = [] }: { todos?: any[]; entries?: any[] } = {}) => {
 	const open = todos.filter((t) => t && t.status !== "done");
 	const parts = [open.length ? `${TODOS_HEADING}\n${open.map(todoBrief).join("\n")}` : `${TODOS_HEADING} none.`];
 	const verbatim = verbatimBlock(entries);
@@ -102,7 +102,7 @@ export const VERBATIM_MAX_TOKENS = 4_000;
 const USER = "log.user";
 
 // "Sat 2030-01-05 19:26 EST", local time, as log.ts stamps inputs.
-export const stamp = (at) => {
+export const stamp = (at: number | string | Date) => {
 	const p = Object.fromEntries(
 		new Intl.DateTimeFormat("en-US", {
 			weekday: "short", year: "numeric", month: "2-digit", day: "2-digit",
@@ -115,8 +115,8 @@ export const stamp = (at) => {
 };
 
 // entries: the compaction's entries. Returns { text ("" when he said nothing), messages, kept, omitted, tokens }.
-export const verbatimBlock = (entries, max = VERBATIM_MAX_TOKENS) => {
-	const said = entries.filter((e) => e.kind === USER && typeof e.data?.text === "string" && e.data.text.trim());
+export const verbatimBlock = (entries: readonly any[], max = VERBATIM_MAX_TOKENS) => {
+	const said = entries.filter((e: any) => e.kind === USER && typeof e.data?.text === "string" && e.data.text.trim());
 	const shown = [];
 	let tokens = estimateTextTokens(VERBATIM_HEADING) + 40; // the heading and an omitted line
 	for (let i = said.length - 1; i >= 0; i--) {

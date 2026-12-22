@@ -19,7 +19,7 @@ const expand = (sql) => sql.replace(/@([\w-]+)/g, (_, n) => expand(views[n].sql)
 // params: thread, todo, job (ids), from/to (ms; override the day). Views read them as :thread, :todo, :job, :from, :to.
 // jobCost: {jobId: usd} from cost-items.ts (GET /api/cost/items .jobs), the pills' price: a record's cost less the calls
 // another job's run owns when one Claude Code session served several jobs. Without it a job costs its record's usage.cost.
-export const run = (name, { day, rows = false, home = process.env.LOG_HOME ?? `${homedir()}/.log`, jobsHome = `${homedir()}/.rexcel`, params = {}, jobCost = {}, ledger = {} } = {}) => {
+export const run = (name, { day, rows = false, home = process.env.LOG_HOME ?? `${homedir()}/.log`, jobsHome = `${homedir()}/.rexcel`, params = {}, jobCost = {}, ledger = {}, itemParts = [] } = {}) => {
 	const v = views[rows ? views[name].rows ?? name : name];
 	if (!v) throw new Error(`no view ${name}; have ${Object.keys(views).join(", ")}`);
 	day ??= localDay(); // today, in the instance's zone
@@ -80,6 +80,13 @@ export const run = (name, { day, rows = false, home = process.env.LOG_HOME ?? `$
 				ct.run(k.slice(2), u.at, r?.at ?? null, u.name ?? null, u.what ?? null, u.cwd?.match(/(\d{8}-\d{6}-[.\d]+)/)?.[1] ?? null, u.cwd ?? null, u.sub ? 1 : 0, r?.error ? 1 : 0);
 			}
 		}
+		if (/\bitem_parts\b/.test(expand(v.sql))) {
+			db.exec("CREATE TABLE item_parts (kind TEXT, thread INTEGER, job TEXT, title TEXT, todo TEXT, week REAL, usd REAL, shared INTEGER)");
+			const ins = db.prepare("INSERT INTO item_parts VALUES (?,?,?,?,?,?,?,?)");
+			for (const p of itemParts as Array<{ kind?: string; id?: string | number; title?: string; name?: string; part?: string; todo?: string; week?: number; usd?: number; shared?: boolean }>) {
+				ins.run(p.kind ?? null, p.kind === "thread" ? Number(p.id) || null : null, p.kind === "job" ? String(p.id ?? "") : null, p.title ?? p.name ?? p.part ?? null, p.todo ?? null, Number(p.week ?? 0), Number(p.usd ?? 0), p.shared ? 1 : null);
+			}
+		}
 		const st = db.prepare(expand(v.sql));
 		st.setAllowUnknownNamedParameters(true); // views over the list as it stands (todos) take no day
 		return st.all({ from, to, thread: Number(params.thread) || null, todo: params.todo ?? null, job: params.job ?? null });
@@ -87,20 +94,29 @@ export const run = (name, { day, rows = false, home = process.env.LOG_HOME ?? `$
 };
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-	// The pills' job prices, from the running server (it keeps them current each minute); a view runs without them if it's down.
-	// costhistory's count (the charts' numbers: entries plus what only telemetry and pi-durable's ledger hold), from the server.
-	const ledger = await fetch("http://localhost:4747/api/cost/daily", { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).catch(() => ({}));
-	const jobCost = await fetch("http://localhost:4747/api/cost/items", { signal: AbortSignal.timeout(2000) }).then((r) => r.json()).then((d) => d.jobs ?? {}).catch(() => ({}));
 	const a = process.argv.slice(2), opt = (f) => a.includes(f) ? a[a.indexOf(f) + 1] : undefined;
+	const isItemView = /^(artifact-cost|room-cost|artifact-parts)$/.test(a[0] ?? "");
+	const itemId = opt("--thread");
+	let itemParts: unknown[] = [];
+	if (isItemView && itemId) {
+		const res = await fetch(`http://localhost:4747/api/cost/items?explain=1&kind=${a[0] === "room-cost" ? "room" : "artifact"}&id=${encodeURIComponent(itemId)}`, { signal: AbortSignal.timeout(15000) });
+		if (!res.ok) throw new Error(`cost items explain HTTP ${res.status}`);
+		const d = await res.json();
+		if (!Array.isArray(d?.parts)) throw new Error("cost items explain missing parts");
+		itemParts = d.parts;
+	}
+	// The pills' job prices and costhistory's count, from the running server (skipped for item views that only read item_parts).
+	const ledger = isItemView ? {} : await fetch("http://localhost:4747/api/cost/daily", { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).catch(() => ({}));
+	const jobCost = isItemView ? {} : await fetch("http://localhost:4747/api/cost/items", { signal: AbortSignal.timeout(2000) }).then((r) => r.json()).then((d) => d.jobs ?? {}).catch(() => ({}));
 	if (a.includes("--api")) { // what GET /api/q/<name> serves: the number, its SQL, and with --rows the records behind it
 		// Written with stdout.write and no process.exit(), which would cut a piped stdout at 64 KB.
 		const day = opt("--day"), v = views[a[0]], params = Object.fromEntries(["thread", "todo", "job", "from", "to"].filter((k) => opt(`--${k}`)).map((k) => [k, opt(`--${k}`)]));
 		const rows = (r) => ({ rows: r.slice(0, 500), ...(r.length > 500 && { more: r.length - 500 }) });
 		process.stdout.write(JSON.stringify(!v ? { error: `no view ${a[0]}`, views: Object.keys(views) }
-			: { name: a[0], day, value: run(a[0], { day, params, jobCost, ledger }), sql: v.sql, rowsView: v.rows ?? a[0], rowsSql: views[v.rows ?? a[0]].sql, ...(a.includes("--rows") && rows(run(a[0], { day, rows: true, params, jobCost, ledger }))) }) + "\n");
+			: { name: a[0], day, value: run(a[0], { day, params, jobCost, ledger, itemParts }), sql: v.sql, rowsView: v.rows ?? a[0], rowsSql: views[v.rows ?? a[0]].sql, ...(a.includes("--rows") && rows(run(a[0], { day, rows: true, params, jobCost, ledger, itemParts }))) }) + "\n");
 	} else {
 		const params = Object.fromEntries(["thread", "todo", "job", "from", "to"].filter((k) => opt(`--${k}`)).map((k) => [k, opt(`--${k}`)]));
-		const out = run(a[0], { day: opt("--day"), rows: a.includes("--rows"), params, jobCost, ledger });
+		const out = run(a[0], { day: opt("--day"), rows: a.includes("--rows"), params, jobCost, ledger, itemParts });
 		if (a.includes("--json")) console.log(JSON.stringify(out));
 		else console.table(out.slice(0, 40)), out.length > 40 && console.log(`… ${out.length} rows`);
 	}

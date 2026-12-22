@@ -176,8 +176,8 @@ export function UsageHealth({ overview }: { overview?: Overview | null }) {
               </span>
               <span className="text-right font-medium">{cents(t.usd)}</span>
               <span className="col-span-2 text-meta text-muted-foreground sm:hidden">
-                {t.calls} calls · {tokens(t.avgContext)} avg ctx · {pct(t.cacheHitRate)} hit · cold {cents(t.coldUsd)}
-                {t.busts > 0 ? ` · ${t.busts} busts` : ""}
+                {t.calls} call{t.calls === 1 ? "" : "s"} · {tokens(t.avgContext)} avg ctx · {pct(t.cacheHitRate)} hit · cold {cents(t.coldUsd)}
+                {t.busts > 0 ? ` · ${t.busts} bust${t.busts === 1 ? "" : "s"}` : ""}
               </span>
             </li>
           ))}

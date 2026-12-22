@@ -1,6 +1,7 @@
 // QuickJump (Cmd+K / top-bar search button): instant unified jump across Log's systems, live Rexcel cels + listening
 // TCP ports, ~/Ref files, artifacts/rooms, and open todos. Inspired by pi-roam's unified switcher; zero extra deps.
 import { useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { BookOpen, CheckSquare, FileText, Folder, Layers, Search, Sparkles, Terminal, X } from "lucide-react"
 import { LIBRARY, openModal, type Modal } from "@/lib/modals"
 import { Button } from "@/components/ui/button"
@@ -143,78 +144,80 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
       >
         <Search className="size-4" />
       </Button>
-      {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-3 pt-[12vh] backdrop-blur-xs"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setOpen(false)
-          }}
-        >
-          <div className="flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border bg-background shadow-2xl">
-            <div className="flex items-center gap-2 border-b px-3 py-2.5">
-              <Search className="size-4 shrink-0 text-muted-foreground" />
-              <input
-                ref={inputRef}
-                value={q}
-                onChange={(e) => setQ(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault()
-                    setIdx((i) => Math.min(items.length - 1, i + 1))
-                  } else if (e.key === "ArrowUp") {
-                    e.preventDefault()
-                    setIdx((i) => Math.max(0, i - 1))
-                  } else if (e.key === "Enter") {
-                    e.preventDefault()
-                    pick(items[idx])
-                  }
-                }}
-                placeholder="Jump to system, cel/:port, ~/Ref file, artifact, or todo…"
-                className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-              />
-              <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-muted">
-                <X className="size-4" />
-              </button>
+      {open &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 p-3 pt-[12vh] backdrop-blur-xs"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setOpen(false)
+            }}
+          >
+            <div className="flex max-h-[70vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border bg-background shadow-2xl">
+              <div className="flex items-center gap-2 border-b px-3 py-2.5">
+                <Search className="size-4 shrink-0 text-muted-foreground" />
+                <input
+                  ref={inputRef}
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault()
+                      setIdx((i) => Math.min(items.length - 1, i + 1))
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault()
+                      setIdx((i) => Math.max(0, i - 1))
+                    } else if (e.key === "Enter") {
+                      e.preventDefault()
+                      pick(items[idx])
+                    }
+                  }}
+                  placeholder="Jump to system, cel/:port, ~/Ref file, artifact, or todo…"
+                  className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+                />
+                <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-muted">
+                  <X className="size-4" />
+                </button>
+              </div>
+              <div className="overflow-y-auto p-1.5">
+                {items.length === 0 ? (
+                  <div className="px-3 py-6 text-center text-xs text-muted-foreground">No matches</div>
+                ) : (
+                  items.map((item, i) => {
+                    const Icon =
+                      item.group === "Cels" ? Terminal
+                      : item.group === "Ref" ? BookOpen
+                      : item.group === "Todos" ? CheckSquare
+                      : item.group === "Artifacts" ? (item.hint?.startsWith("room") ? Folder : FileText)
+                      : item.id === "sys:workers" ? Terminal
+                      : item.id === "sys:explorer" ? Sparkles
+                      : Layers
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onMouseEnter={() => setIdx(i)}
+                        onClick={() => pick(item)}
+                        className={cn(
+                          "flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
+                          i === idx ? "bg-muted text-foreground" : "text-foreground/85 hover:bg-muted/60",
+                        )}
+                      >
+                        <Icon className="size-4 shrink-0 text-muted-foreground" />
+                        <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
+                        {item.hint && <span className="shrink-0 truncate text-[11px] text-muted-foreground max-w-44">{item.hint}</span>}
+                      </button>
+                    )
+                  })
+                )}
+              </div>
+              <div className="hidden items-center justify-between border-t px-3 py-1.5 text-[11px] text-muted-foreground sm:flex">
+                <span>↑↓ move · ↵ open · esc close</span>
+                <span>⌘K</span>
+              </div>
             </div>
-            <div className="overflow-y-auto p-1.5">
-              {items.length === 0 ? (
-                <div className="px-3 py-6 text-center text-xs text-muted-foreground">No matches</div>
-              ) : (
-                items.map((item, i) => {
-                  const Icon =
-                    item.group === "Cels" ? Terminal
-                    : item.group === "Ref" ? BookOpen
-                    : item.group === "Todos" ? CheckSquare
-                    : item.group === "Artifacts" ? (item.hint?.startsWith("room") ? Folder : FileText)
-                    : item.id === "sys:workers" ? Terminal
-                    : item.id === "sys:explorer" ? Sparkles
-                    : Layers
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onMouseEnter={() => setIdx(i)}
-                      onClick={() => pick(item)}
-                      className={cn(
-                        "flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
-                        i === idx ? "bg-muted text-foreground" : "text-foreground/85 hover:bg-muted/60",
-                      )}
-                    >
-                      <Icon className="size-4 shrink-0 text-muted-foreground" />
-                      <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
-                      {item.hint && <span className="shrink-0 truncate text-[11px] text-muted-foreground max-w-44">{item.hint}</span>}
-                    </button>
-                  )
-                })
-              )}
-            </div>
-            <div className="flex items-center justify-between border-t px-3 py-1.5 text-[11px] text-muted-foreground">
-              <span>↑↓ move · ↵ open · esc close</span>
-              <span>⌘K</span>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </>
   )
 }

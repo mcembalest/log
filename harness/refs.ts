@@ -4,12 +4,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { Database } from "bun:sqlite";
+import { DatabaseSync } from "node:sqlite";
 
-const expand = (p) => String(p).replace(/^~(?=\/|$)/, homedir());
+const expand = (p: string) => String(p).replace(/^~(?=\/|$)/, homedir());
 const REPOS = ["~/Code/log", "~/Artifacts", "~/Ref"];
 
-const commitIn = (hash, dirs) => {
+const commitIn = (hash: string, dirs: string[]) => {
 	for (const d of dirs) {
 		try {
 			execFileSync("git", ["-C", expand(d), "cat-file", "-e", `${hash}^{commit}`], { stdio: "ignore", timeout: 3000 });
@@ -18,8 +18,14 @@ const commitIn = (hash, dirs) => {
 	}
 };
 
+export interface CheckedRef {
+	ref: string;
+	ok: boolean;
+	why: string;
+}
+
 // refs: strings; todoIds: ids on the user's list (open or done); db: log.sqlite path.
-export const checkRefs = (refs, { todoIds = new Set(), db } = {}) =>
+export const checkRefs = (refs: unknown, { todoIds = new Set<string>(), db }: { todoIds?: Set<string>; db?: string } = {}): CheckedRef[] =>
 	(Array.isArray(refs) ? refs : []).slice(0, 12).map((raw) => {
 		const s = String(raw).trim();
 		const [kind, ...rest] = s.split(":");
@@ -34,12 +40,12 @@ export const checkRefs = (refs, { todoIds = new Set(), db } = {}) =>
 			const id = Number(v);
 			if (!Number.isInteger(id) || !db) return { ref: s, ok: false, why: "not an entry id" };
 			try {
-				const h = new Database(db, { readonly: true });
-				const row = h.query("select json_extract(record,'$.kind') k from entries where id = ?").get(id);
+				const h = new DatabaseSync(db, { readOnly: true });
+				const row = h.prepare("select json_extract(record,'$.kind') k from entries where id = ?").get(id) as { k?: string } | undefined;
 				h.close();
-				return row ? { ref: s, ok: true, why: row.k } : { ref: s, ok: false, why: "no such entry" };
-			} catch (e) {
-				return { ref: s, ok: false, why: `unreadable (${e?.message ?? e})` };
+				return row ? { ref: s, ok: true, why: String(row.k ?? "") } : { ref: s, ok: false, why: "no such entry" };
+			} catch (e: unknown) {
+				return { ref: s, ok: false, why: `unreadable (${e instanceof Error ? e.message : String(e)})` };
 			}
 		}
 		if (kind === "todo") return todoIds.has(v) ? { ref: s, ok: true, why: "on the list" } : { ref: s, ok: false, why: "not on the list" };
@@ -47,4 +53,4 @@ export const checkRefs = (refs, { todoIds = new Set(), db } = {}) =>
 		return { ref: s, ok: false, why: "unknown kind (commit:, entry:, todo:, path:)" };
 	});
 
-export const refsLine = (checked) => (checked.length ? `\nChecks: ${checked.map((c) => `${c.ok ? "✓" : "✗"} ${c.ref} (${c.why})`).join(" · ")}` : "");
+export const refsLine = (checked: CheckedRef[]) => (checked.length ? `\nChecks: ${checked.map((c) => `${c.ok ? "✓" : "✗"} ${c.ref} (${c.why})`).join(" · ")}` : "");

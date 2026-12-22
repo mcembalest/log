@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
-const env = (k) => process.env[`LOG_MCP_${k}`] || process.env[`LOG_AGY_${k}`] || "";
+const env = (k: string) => process.env[`LOG_MCP_${k}`] || process.env[`LOG_AGY_${k}`] || "";
 const url = env("URL") || "http://127.0.0.1:4747/api/mcp";
 const token = (() => {
 	try {
@@ -24,8 +24,8 @@ const thread = env("THREAD") || (home && resolve(dirname(process.cwd())) === res
 const turn = env("TURN") || undefined;
 const harness = process.env.LOG_MCP_HARNESS || undefined;
 
-const send = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
-const ask = async (method, params) => {
+const send = (m: unknown) => process.stdout.write(`${JSON.stringify(m)}\n`);
+const ask = async (method: string, params?: unknown): Promise<any> => {
 	const r = await fetch(url, {
 		method: "POST",
 		headers: { "content-type": "application/json", "x-log-token": token },
@@ -35,9 +35,9 @@ const ask = async (method, params) => {
 	return r.json();
 };
 
-const handle = async (m) => {
-	const reply = (result) => m.id !== undefined && send({ jsonrpc: "2.0", id: m.id, result });
-	const fail = (message, code = -32603) => m.id !== undefined && send({ jsonrpc: "2.0", id: m.id, error: { code, message } });
+const handle = async (m: any) => {
+	const reply = (result: unknown) => m.id !== undefined && send({ jsonrpc: "2.0", id: m.id, result });
+	const fail = (message: string, code = -32603) => m.id !== undefined && send({ jsonrpc: "2.0", id: m.id, error: { code, message } });
 	try {
 		if (m.method === "initialize")
 			return reply({ protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "log", version: "1.0.0" } });
@@ -51,9 +51,10 @@ const handle = async (m) => {
 			return reply(r);
 		}
 		return fail(`Method not found: ${m.method}`, -32601);
-	} catch (e) {
-		if (m.method === "tools/call") return reply({ isError: true, content: [{ type: "text", text: `log could not run the tool: ${e.message}` }] });
-		fail(e.message);
+	} catch (e: unknown) {
+		const msg = e instanceof Error ? e.message : String(e);
+		if (m.method === "tools/call") return reply({ isError: true, content: [{ type: "text", text: `log could not run the tool: ${msg}` }] });
+		fail(msg);
 	}
 };
 

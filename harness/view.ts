@@ -52,34 +52,41 @@ export const VIEW_THREADS = new Set([16670, 25243]);
 // turn that finds real work reads what it needs with tools.history. Pilot: LEAN_THREADS; LOG_LEAN=all|off.
 export const LEAN_THREADS = new Set([16670, 25243, 16685, 17437, 16694]);
 // On for every thread since the 12-12 verdict (Usage: pilot flat, control +$6/day, no quality loss); LOG_LEAN=pilot|off.
-export const leanOn = (cid) => process.env.LOG_LEAN !== "off" && (process.env.LOG_LEAN !== "pilot" || LEAN_THREADS.has(Number(cid)));
-const ROUTINE = /^\[(event|job|mail) · /; // mail: old mail the 6-h sweep delivers on its own (harness/mail.ts)
-const textOf = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => (p.type === "text" ? p.text : "")).join(""));
+export const leanOn = (cid: number | string) => process.env.LOG_LEAN !== "off" && (process.env.LOG_LEAN !== "pilot" || LEAN_THREADS.has(Number(cid)));
+// Routine wakes: direct `[event · …]` / `[mail · …]` or thirdInput-wrapped `[job · …]` from Rexcel jobs (log.ts).
+const ROUTINE = /^(?:\[[^\]]* · third person: [^\]]*\]\s*)?\[(event|job|mail) · /;
+const textOf = (c: any): string => (typeof c === "string" ? c : (c ?? []).map((p: any) => (p.type === "text" ? p.text : "")).join(""));
 const NOTE = "(Routine wake: your transcript is out of view to save cost; your rules, todos, standing asks and keys are above, and tools.history reads anything earlier. If this needs real work, read what you need first.)\n\n";
 // The run's messages from its routine trigger on, or undefined when the run was not started by one. Mail steered into a
 // routine run keeps it lean (12-15: the daily round's own mailbox delivery flipped this thread's wake to the full 256k
 // view, $2.06); the user joining it, or a note steered into a run they started, gets the full view.
 const MAIL = /^(\d+ messages from other threads|\[[^\]]* · third person: )/;
-export const leanView = (messages: any[], extraSections?: Record<string, string>) => {
+// Index of the routine trigger that started the current turn, or -1 if the turn is not a lean wake.
+export const leanStart = (messages: readonly any[]) => {
 	let start = -1;
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i];
 		if (m.role === "assistant" && m.stopReason !== "toolUse") break; // the previous run's last answer
 		if (m.role === "user") start = i;
 	}
-	if (start < 0 || !ROUTINE.test(textOf(messages[start].content).trimStart())) return undefined;
+	if (start < 0 || !ROUTINE.test(textOf(messages[start].content).trimStart())) return -1;
 	for (let i = start + 1; i < messages.length; i++) {
 		const t = textOf(messages[i].content).trimStart();
-		if (messages[i].role === "user" && !ROUTINE.test(t) && !MAIL.test(t)) return undefined;
+		if (messages[i].role === "user" && !ROUTINE.test(t) && !MAIL.test(t)) return -1;
 	}
+	return start;
+};
+export const leanView = (messages: readonly any[], extraSections?: Record<string, string>) => {
+	const start = leanStart(messages);
+	if (start < 0) return undefined;
 	const m = messages[start];
 	const content = typeof m.content === "string" ? NOTE + m.content : [{ type: "text", text: NOTE }, ...(m.content ?? [])];
 	const head = foldSystem(messages.slice(0, start), extraSections);
 	return [...head, { ...m, content }, ...messages.slice(start + 1)];
 };
-export const viewOn = (cid) => process.env.LOG_VIEW !== "off" && (process.env.LOG_VIEW !== "pilot" || VIEW_THREADS.has(Number(cid)));
+export const viewOn = (cid: number | string) => process.env.LOG_VIEW !== "off" && (process.env.LOG_VIEW !== "pilot" || VIEW_THREADS.has(Number(cid)));
 
-const tok = (s) => Math.round(String(s ?? "").length / 4);
+const tok = (s: unknown) => Math.round(String(s ?? "").length / 4);
 export const STUB_MIN = 200; // tokens: a result this small stays verbatim
 const ARG_MAX = 600; // characters: a longer string argument of an earlier call is clipped
 export const KEEP = 40_000; // tokens: at least this much before a cold gap stays whole
@@ -88,7 +95,7 @@ export const COLD_GAP_MS = 60 * 60_000; // 1 hour: only advance the stub boundar
 // Every "Updated system prompt section" since the last compaction stays in the transcript; lean wakes drop the whole
 // transcript anyway, so folding them into one leading message saves ~70k of superseded updates with no prefix to break.
 // extraSections refreshes sections frozen between compactions (standing, keys) since lean wakes drop the transcript.
-const foldSystem = (messages: any[], extraSections?: Record<string, string>) => {
+const foldSystem = (messages: readonly any[], extraSections?: Record<string, string>) => {
 	const head = getCurrentSystemMessage(messages.filter((m) => m.role === "system"));
 	if (!head) return [];
 	if (!extraSections || !Object.keys(extraSections).length) return [head];
@@ -96,7 +103,7 @@ const foldSystem = (messages: any[], extraSections?: Record<string, string>) => 
 };
 
 // The start of the current in-flight turn: the first user message after the last finished assistant turn.
-export const currentTurnStart = (messages: any[]) => {
+export const currentTurnStart = (messages: readonly any[]) => {
 	let start = messages.length;
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i];
@@ -109,7 +116,7 @@ export const currentTurnStart = (messages: any[]) => {
 // The index of the latest full-view turn that started after > COLD_GAP_MS idle (when the cache was already cold),
 // or -1 if no cold gap has occurred since the last compaction. Routine lean wakes do not touch the full-view cache,
 // so they do not reset lastAsstTs; mid-turn steers (after stopReason === "toolUse") never advance the cut.
-export const coldLimit = (messages: any[], limit = currentTurnStart(messages)) => {
+export const coldLimit = (messages: readonly any[], limit = currentTurnStart(messages)) => {
 	let lastAsstTs: number | undefined;
 	let lastAsstStop: string | undefined;
 	let inRoutine = false;
@@ -135,7 +142,7 @@ export const coldLimit = (messages: any[], limit = currentTurnStart(messages)) =
 const sizeOf = (m: any) => tok(m.role === "toolResult" ? resultText(m.content) : typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""));
 // The first message sent whole: the last user message at or before KEEP tokens prior to the latest cold gap.
 // Frozen across all warm turns and tool loops; only advances when a new turn starts after > COLD_GAP_MS idle.
-export const boundary = (messages: any[]) => {
+export const boundary = (messages: readonly any[]) => {
 	const cut = coldLimit(messages);
 	if (cut <= 0) return -1;
 	const pos: number[] = [];
@@ -148,23 +155,23 @@ export const boundary = (messages: any[]) => {
 	return start;
 };
 
-const resultText = (content) =>
-	typeof content === "string" ? content : (content ?? []).map((c) => (c.type === "text" ? c.text : c.type === "image" ? "x".repeat(6000) : "")).join("\n");
-const what = (a = {}) =>
+const resultText = (content: any): string =>
+	typeof content === "string" ? content : (content ?? []).map((c: any) => (c.type === "text" ? c.text : c.type === "image" ? "x".repeat(6000) : "")).join("\n");
+const what = (a: Record<string, any> = {}): string =>
 	String(a.command ?? a.path ?? a.code ?? a.query ?? a.text ?? JSON.stringify(a))
 		.split("\n")
 		.find((l) => l.trim() && !/^\s*\/\//.test(l))
 		?.slice(0, 120) ?? "";
-const clipArgs = (v) =>
+const clipArgs = (v: any): any =>
 	typeof v === "string" ? (v.length > ARG_MAX ? `${v.slice(0, ARG_MAX / 2)}…[clipped from ${v.length} chars]` : v)
 	: Array.isArray(v) ? v.map(clipArgs)
 	: v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clipArgs(x)]))
 	: v;
 
 // messages: pi-ai messages as pi-durable built them; entryOf(toolCallId) -> the result's entry id, if known.
-export const buildView = (messages: any[], entryOf: (id: string) => number | undefined = () => undefined) => {
+export const buildView = (messages: readonly any[], entryOf: (id: string) => number | undefined = () => undefined): any[] => {
 	const start = boundary(messages);
-	if (start <= 0) return messages;
+	if (start <= 0) return messages as any[];
 	const calls = new Map<string, string>(); // toolCallId -> "name: what"
 	// Keep messages[0] verbatim so advancing `start` never mutates token 0; fold superseded pre-boundary system updates
 	// into a single compact delta placed right before `start`.
@@ -204,45 +211,57 @@ export const buildView = (messages: any[], entryOf: (id: string) => number | und
 
 // toolCallId -> entry id, per conversation: the whole record is scanned once, then only entries newer than the last
 // scan, so a stub's text is the same before and after a server restart.
-const ids = new Map();
-const entryIndex = async (api, context) => {
+const ids = new Map<number, Map<string, number>>();
+const entryIndex = async (api: any, context: any): Promise<Map<string, number>> => {
 	const cid = Number(api.conversationId);
 	let known = ids.get(cid);
 	const fresh = !known;
-	if (fresh) ids.set(cid, (known = new Map()));
-	let cursor;
+	if (fresh) ids.set(cid, (known = new Map<string, number>()));
+	let cursor: any;
 	for (let pages = 0; pages < (fresh ? 1000 : 1); pages++) {
-		const page = await api.entries({ order: "descending" }, 500, cursor, context);
+		const page: any = await api.entries({ order: "descending" }, 500, cursor, context);
 		let seen = false;
 		for (const e of page.items ?? []) {
 			const m = e.model?.[0];
 			if (m?.role !== "toolResult" || !m.toolCallId) continue;
-			if (known.has(m.toolCallId)) seen = true;
-			else known.set(m.toolCallId, e.id);
+			if (known!.has(m.toolCallId)) seen = true;
+			else known!.set(m.toolCallId, e.id);
 		}
 		if (!page.next || (!fresh && seen)) break;
 		cursor = page.next;
 	}
-	return known;
+	return known!;
 };
 
-export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Record<string, string> } = {}) =>
-	hook(GenerationTask, {
+export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Record<string, string> } = {}) => {
+	// Snapshot live lean sections once per lean turn so mid-turn tools.keys / tools.standing writes don't mutate
+	// token 0 (systemInstruction) and bust the KV cache for the remaining calls of the same turn.
+	const leanSnap = new Map<number, { key: string; extra?: Record<string, string> }>();
+	return hook(GenerationTask, {
 		beforeRequest: async ({ messages }, api, context) => {
+			const cid = Number(api.conversationId);
 			if (leanOn(api.conversationId)) {
-				const lean = leanView(messages);
-				if (lean) {
-					const extra = leanSections?.(Number(api.conversationId));
-					return { messages: extra ? leanView(messages, extra)! : lean };
+				const start = leanStart(messages);
+				if (start >= 0) {
+					const m: any = messages[start];
+					const key = `${start}:${m.timestamp ?? ""}:${textOf(m.content).slice(0, 80)}`;
+					let snap = leanSnap.get(cid);
+					if (!snap || snap.key !== key) {
+						snap = { key, extra: leanSections?.(cid) };
+						leanSnap.set(cid, snap);
+					}
+					return { messages: leanView(messages, snap.extra)! };
 				}
 			}
+			leanSnap.delete(cid);
 			if (!viewOn(api.conversationId)) return undefined;
 			try {
 				const index = await entryIndex(api, context);
 				return { messages: buildView(messages, (id) => index.get(id)) };
-			} catch (e) {
-				console.error(`log: view for ${api.conversationId} failed; sent the plain context:`, e?.message ?? e);
+			} catch (e: unknown) {
+				console.error(`log: view for ${api.conversationId} failed; sent the plain context:`, e instanceof Error ? e.message : e);
 				return undefined;
 			}
 		},
 	});
+};

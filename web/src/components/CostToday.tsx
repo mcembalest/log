@@ -368,8 +368,8 @@ function DayThreads({ threads }: { threads: ThreadRow[] }) {
             </span>
             <span className="text-right font-medium">{cents(t.usd)}</span>
             <span className="col-span-2 text-meta text-muted-foreground sm:hidden">
-              {t.calls} calls · {tokens(t.avgContext)} ctx · {Math.round(t.cacheHitRate * 100)}% hit
-              {t.busts > 0 ? ` · ${t.busts} busts` : ""}
+              {t.calls} call{t.calls === 1 ? "" : "s"} · {tokens(t.avgContext)} ctx · {Math.round(t.cacheHitRate * 100)}% hit
+              {t.busts > 0 ? ` · ${t.busts} bust${t.busts === 1 ? "" : "s"}` : ""}
             </span>
           </li>
         ))}

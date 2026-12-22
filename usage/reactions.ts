@@ -30,13 +30,13 @@ const byThread = (rows) => {
 const RULES = [
 	{
 		id: "mail-empty",
-		line: "talk-woken spend over $8 in 7 days, 60% or more of it in turns that ended '·'",
+		line: "talk-woken spend over $8 in 7 days, 60% or more of it in turns that ended '·' without edits, commits or tells",
 		reaction: "Your mail-woken turns are mostly empty. Ask the senders to mail you (not `now`) unless the user is waiting, and read your mail in your daily round instead of waking for it.",
 		measure: (w) => {
 			const out = new Map();
 			for (const [t, rs] of byThread(run("turn-shape", { ...w, rows: false }))) {
-				const talk = rs.filter((r) => r.cause === "talk"), all = sum(talk, (r) => r.cost), dot = sum(talk.filter((r) => r.dot), (r) => r.cost);
-				if (all > 8 && dot / all >= 0.6) out.set(t, { value: dot, say: `${usd(dot)} of ${usd(all)} talk-woken spend went to turns that ended '·' (${Math.round((100 * dot) / all)}%)` });
+				const talk = rs.filter((r) => r.cause === "talk"), all = sum(talk, (r) => r.cost), dot = sum(talk.filter((r) => r.dot && !r.worked), (r) => r.cost);
+				if (all > 8 && dot / all >= 0.6) out.set(t, { value: dot, say: `${usd(dot)} of ${usd(all)} talk-woken spend went to empty '·' turns (${Math.round((100 * dot) / all)}%)` });
 			}
 			return out;
 		},

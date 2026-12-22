@@ -842,7 +842,7 @@ export default function App() {
           onScroll={t.onScroll}
           className={cn("flex-1 overflow-y-auto [overflow-anchor:none]", mobile && "overscroll-contain", rawOn && "hidden")}
         >
-          <div ref={content} className={cn(column, "flex flex-col gap-2 py-4")}>
+          <div ref={content} className={cn(column, "flex flex-col gap-2 py-4", !wear.plain && wear.outfit?.garments.some((g) => g.where === "float") && "pb-14")}>
             <Transcript t={t} live={live} queue={queue} retry={retry} />
           </div>
         </main>

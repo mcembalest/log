@@ -11,8 +11,8 @@ import { del, entries, get, set } from "../server/state.ts";
 
 const STORE = "mail";
 
-export const mailbox = (cid, home) => get(STORE, String(cid), [], home);
-export const post = (cid, letter, home) => {
+export const mailbox = (cid: number | string, home?: string): any[] => get(STORE, String(cid), [], home);
+export const post = (cid: number | string, letter: any, home?: string) => {
 	let bbId = letter?.bbId;
 	if (!bbId) {
 		try {
@@ -33,11 +33,11 @@ export const post = (cid, letter, home) => {
 	const entry = bbId ? { ...letter, bbId } : letter;
 	set(STORE, String(cid), [...mailbox(cid, home), entry], home);
 };
-const take = (cid, home) => {
+const take = (cid: number | string, home?: string): any[] => {
 	const box = mailbox(cid, home);
 	if (box.length) {
 		del(STORE, String(cid), home);
-		const ids = box.map((l) => l?.bbId).filter((id): id is number => typeof id === "number");
+		const ids = box.map((l: any) => l?.bbId).filter((id: unknown): id is number => typeof id === "number");
 		if (ids.length) {
 			try {
 				markRead(ids, home);
@@ -163,13 +163,13 @@ export const sweepMail = async ({ deliver, home, classify = undefined, localClas
 };
 
 // One message holding every letter, oldest first.
-export const letters = (box) =>
+export const letters = (box: any[]): string =>
 	box.length === 1
 		? box[0].text
-		: `${box.length} messages from other threads, read now:\n\n${box.map((l, i) => `${i + 1}. ${l.text}`).join("\n\n")}`;
+		: `${box.length} messages from other threads, read now:\n\n${box.map((l: any, i: number) => `${i + 1}. ${l.text}`).join("\n\n")}`;
 
 // deliver(cid, text, box): submits the mail into the thread's running work (a steer). home: log's folder.
-export const mailHook = ({ deliver, home }) =>
+export const mailHook = ({ deliver, home }: { deliver: (cid: number | string, text: string, box: any[]) => unknown; home?: string }) =>
 	hook(GenerationTask, {
 		beforeRequest: async (_request, api) => {
 			const cid = api.conversationId;
@@ -185,8 +185,8 @@ export const mailHook = ({ deliver, home }) =>
 
 // Wiring for log.ts: the hook for the harness, and a 10-minute sweep for old mail once the harness is open.
 export const mailer = ({ conversation, kind, home, ctx, classify = undefined }: any) => {
-	const deliver = async (cid, text, box) =>
-		(await conversation(Number(cid)))?.submit({ type: "input", content: text, entry: { kind, data: { text, at: Date.now(), by: "mail", letters: box.map((l) => l.data ?? { by: l.by, at: l.at }) } }, whenBusy: "steer" }, ctx);
+	const deliver = async (cid: number | string, text: string, box: any[]) =>
+		(await conversation(Number(cid)))?.submit({ type: "input", content: text, entry: { kind, data: { text, at: Date.now(), by: "mail", letters: box.map((l: any) => l.data ?? { by: l.by, at: l.at }) } }, whenBusy: "steer" }, ctx);
 	const sweep = () => {
 		Promise.resolve(sweepMail({ deliver, home, classify })).catch((e) => console.log("log: mail sweep failed", e?.message ?? e));
 	};

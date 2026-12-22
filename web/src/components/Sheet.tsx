@@ -70,6 +70,9 @@ const script = (f?: string) => {
 }
 const short = (i: CelInfo) => i.job?.todo ?? i.job?.title?.split(/[,:(]/)[0].trim() ?? script(i.formula) ?? i.label
 
+const isCelAddr = (s: string) => /^[01]*\.[01]*$/.test(s)
+const waitTarget = (s: string) => (isCelAddr(s) ? `cel(${s})` : s)
+
 // The status sentence, from the cels' states alone: "Nothing needs you. Two working (mark-final, e1-noise); one check
 // waits on cel(00.00); four idle." Idle counts only cels with work of their own.
 function sentence(rows: Row[]) {
@@ -81,7 +84,7 @@ function sentence(rows: Row[]) {
     const cs = waiting.filter((i) => (i.job?.waitingOn ?? "") === addr)
     const what = cs.every((i) => i.job?.check) ? "check" : "job"
     const n = `${num(cs.length)} ${what}${cs.length === 1 ? "" : "s"}`
-    parts.push(addr ? `${n} wait${cs.length === 1 ? "s" : ""} on cel(${addr})` : `${n} queued`)
+    parts.push(addr ? `${n} wait${cs.length === 1 ? "s" : ""} on ${waitTarget(addr)}` : `${n} queued`)
   }
   const halted = rows.filter(([, i]) => stopped(i)).map(([, i]) => i)
   if (halted.length) parts.push(`${num(halted.length)} stopped (${halted.map(short).join(", ")})`)
@@ -95,7 +98,7 @@ const noteOf = (i: CelInfo) => {
   if (stopped(i)) return ["stopped", ago(i.since), i.status?.msg].filter(Boolean).join(" · ")
   const s = stateOf(i)
   if (s === "needs") return i.choices?.question ?? i.status?.msg ?? i.job?.result ?? i.job?.outcome
-  if (s === "waiting") return i.job?.waitingOn ? `waiting on cel(${i.job.waitingOn})` : "queued"
+  if (s === "waiting") return i.job?.waitingOn ? `waiting on ${waitTarget(i.job.waitingOn)}` : "queued"
   if (s === "working") return i.stuck ? `stuck: ${i.stuck.why}` : bgOf(i) ? [inBg(i), i.line].filter(Boolean).join(" · ") : (i.status?.msg ?? i.line)
   return i.job ? [i.job.outcome, i.job.end && ago(i.job.end)].filter(Boolean).join(" · ") : undefined
 }

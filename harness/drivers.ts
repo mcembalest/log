@@ -38,7 +38,7 @@ export const WORKER_MODELS = [
 export const WORKER_DEFAULT = "sonnet";
 export const WORKER_HARNESS = "Claude Code";
 
-export const workerModel = (home) => {
+export const workerModel = (home?: string): string => {
 	try {
 		const m = get("models", "default", null, home)?.model;
 		return WORKER_MODELS.some((w) => w.id === m) ? m : WORKER_DEFAULT;
@@ -46,13 +46,13 @@ export const workerModel = (home) => {
 		return WORKER_DEFAULT;
 	}
 };
-export const setWorkerModel = (home, id) => {
+export const setWorkerModel = (home: string | undefined, id: string): string => {
 	if (!WORKER_MODELS.some((w) => w.id === id)) throw new Error(`worker model must be one of ${WORKER_MODELS.map((w) => w.id).join(", ")}`);
 	set("models", "default", { model: id }, home);
 	return id;
 };
 
-const readJson = (p) => {
+const readJson = (p: string): Record<string, any> => {
 	try {
 		return JSON.parse(readFileSync(p, "utf8"));
 	} catch {
@@ -126,15 +126,34 @@ const account = (provider: string, plan: string | undefined, authPath: string) =
 	return { who: KEY_OWNERS[item] ?? "", email: item ? `Keychain ${item}` : "" };
 };
 
+interface ThreadDriverOption {
+	id: string;
+	model: string;
+	plan?: string;
+	quota: string;
+	label: string;
+	who: string;
+	email: string;
+	how: string;
+}
+
 // models: log.ts MODELS; current: the thread model's alias and the Neon plan; authPath: pi's auth.json.
-export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson }) => {
-	const threads = [];
-	const hasDirectGoogle = Object.values(models as Record<string, { provider: string }>).some((x) => x.provider === "google");
-	for (const [alias, m] of Object.entries(models as Record<string, { provider: string; modelId: string }>)) {
+export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson }: {
+	home?: string;
+	models: Record<string, { provider: string; modelId: string }>;
+	model: string;
+	neonPlan?: string;
+	plans: readonly string[];
+	authPath: string;
+	claudeJson?: string;
+}) => {
+	const threads: ThreadDriverOption[] = [];
+	const hasDirectGoogle = Object.values(models).some((x) => x.provider === "google");
+	for (const [alias, m] of Object.entries(models)) {
 		const name = (NAMES as Record<string, string>)[m.modelId] ?? m.modelId;
 		const harness = HARNESS[m.provider] ?? m.provider;
 		if (m.provider === "agy") {
-			const agyPlans = hasDirectGoogle ? (plans as string[]).filter((p) => p !== "key") : (plans as string[]);
+			const agyPlans = hasDirectGoogle ? plans.filter((p) => p !== "key") : plans;
 			for (const plan of agyPlans) threads.push({ id: `${alias}:${plan}`, model: alias, plan, quota: plan === "pro" ? "ai-pro" : "api-key", label: name, ...account("agy", plan, authPath), how: `${(NEON_PAYER as Record<string, string>)[plan] ?? plan} · ${harness}` });
 		} else if ((m.provider !== "openai" && m.provider !== "google") || signedIn(authPath, m.provider)) {
 			const quota = m.provider === "anthropic" ? "claude" : m.provider === "google" ? "api-key" : "";

@@ -147,7 +147,7 @@ const updateEnv = () => {
 	return { ...process.env, PATH: [...have, ...extra.filter((d) => !have.includes(d)), "/usr/bin", "/bin"].filter((d, i, a) => a.indexOf(d) === i).join(":") };
 };
 const DIFF_LINES = 200;
-const NOISE = new Set(["fetched-at.txt", "update.sh"]);
+const NOISE = new Set(["fetched-at.txt", "update.sh", "scripts"]);
 const readTree = (root, top) => {
 	const m = new Map();
 	for (const t of top) {
@@ -203,6 +203,7 @@ export const updateSoftware = async (ref, tool, { commit = true, at = Date.now()
 	try {
 		let stderr = "";
 		cpSync(join(dir, "update.sh"), join(tmp, "update.sh"));
+		if (existsSync(join(dir, "scripts"))) cpSync(join(dir, "scripts"), join(tmp, "scripts"), { recursive: true });
 		try {
 			stderr = await new Promise((resolve, reject) =>
 				execFile("sh", [join(tmp, "update.sh")], { encoding: "utf8", timeout: UPDATE_MS, maxBuffer: 256 << 20, env: updateEnv() }, (err, _out, errText) => (err ? reject(err) : resolve(errText ?? ""))));
@@ -237,7 +238,7 @@ export const updateSoftware = async (ref, tool, { commit = true, at = Date.now()
 			}
 			// Swap the fresh copy in (always: fetched-at.txt moves on even when nothing changed).
 			for (const f of readdirSync(tmp)) {
-				if (f === "update.sh") continue;
+				if (f === "update.sh" || f === "scripts") continue;
 				rmSync(join(dir, f), { recursive: true, force: true });
 				renameSync(join(tmp, f), join(dir, f));
 			}
@@ -272,7 +273,8 @@ export const softwareReport = (tool, r, at) => {
 
 // The Rex Beta app build (installed vs the Sparkle appcast) and the rex CLI/server (`rex version`). Never installs anything.
 // What was last seen rides in the listener's cursor as JSON {appBuild, cliCommit, cliBuilt, cliApi}, so only new things are reported.
-const REX_APP = "/Applications/Rex Beta.app/Contents/Info";
+const REX_APPS = ["/Applications/Rex.app/Contents/Info", "/Applications/Rex Beta.app/Contents/Info"];
+const rexAppPlist = () => REX_APPS.find((p) => existsSync(`${p}.plist`)) ?? REX_APPS[0];
 const xmlTag = (xml, name) => xml.match(new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`))?.[1].trim();
 const appcast = async (url) => {
 	const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
@@ -297,7 +299,8 @@ export const rexCheck = async (state) => {
 		}
 	};
 	await attempt("app", async () => {
-		const plist = async (key) => (await run("defaults", ["read", REX_APP, key], { timeout: 30_000 })).trim();
+		const app = rexAppPlist();
+		const plist = async (key: string) => (await run("defaults", ["read", app, key], { timeout: 30_000 })).trim();
 		const installed = Number(await plist("CFBundleVersion"));
 		const items = await appcast(await plist("SUFeedURL"));
 		const seen = Math.max(installed, state.appBuild ?? 0);

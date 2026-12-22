@@ -35,7 +35,7 @@ export const rexcelText = () => placed(
 	"stacked split a y digit (bottom 0, top 1), each further from the dot; a formula for an address one digit from " +
 	"an existing cel grows the sheet there. Read a cel with `rex capture -b ADDR --trim`.");
 
-export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL, ENGINE_JOB, ENGINE_LABEL }) => placed(
+export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL, ENGINE_JOB, ENGINE_LABEL }: { agent: any; harnesses: any; dbPath: string; PORT: number | string; LAUNCHD: boolean; SERVER_LABEL: string; ENGINE_JOB: boolean; ENGINE_LABEL: string }) => placed(
 	`Your harness: ~/Code/log/log.ts, a small server on Bun built on Pi Durable ` +
 	`(docs: ~/Code/log/node_modules/@earendil-works/pi-durable/README.md). ` +
 	`${harnesses.describe(agent.model).trimEnd()} ` +
@@ -61,7 +61,7 @@ export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LA
 	`Codemode is the suggested interface for tools, MCP servers and other models: compose the steps in one script and keep intermediate results out of context until a judgment needs you; a single call can still go direct. ` +
 	`Codemode replays the journaled tool results of a script whose text exactly matches an earlier one in this thread (seen 2026-11-15: a rerun read a stale file and reverted todos), so start every script with a unique comment (e.g. the time). Pass base on every todo write.`);
 
-export const memoryText = (dbPath) => placed(
+export const memoryText = (dbPath: string) => placed(
 	"Long-term memory is the `memory` table in log.sqlite (tools.memory: list, read, search, write with cites). " +
 	"List the topics (tools.memory {list}) before relying on older conversation. When the user states a durable preference, goal, deadline, " +
 	"interest, decision, or fact about themselves, write the right small topic and cite their entry id. " +

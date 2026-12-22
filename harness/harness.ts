@@ -16,29 +16,69 @@
 // CLI: agy.ts's Neon). The registry routes by provider id and gives pi-durable one extension for all of them.
 import { AssistantEntry, defineExtension, GenerationTask, hook, LiveDoc, ToolResultEntry } from "@earendil-works/pi-durable";
 
-export const DEFAULT_PI_AI_CAPABILITIES = Object.freeze({ loop: "pi-durable", ownsSession: false, caching: "explicit", measuresModelCalls: true, nativeTools: false });
+export interface HarnessCapabilities {
+	loop: "pi-durable" | "external";
+	ownsSession: boolean;
+	caching: "explicit" | "implicit" | "none";
+	measuresModelCalls: boolean;
+	nativeTools: boolean;
+}
+
+export interface HarnessAdapter {
+	id: string;
+	providerId?: string;
+	provider?: any;
+	modelId?: string;
+	api?: string;
+	models?: any[];
+	capabilities: HarnessCapabilities;
+	billing?: (info?: any) => any;
+	describe?: (model?: any) => string;
+	midTurn?: (cid: any) => boolean;
+	stop?: (cid: any) => void;
+	mcp?: (req: any) => Promise<any> | any;
+	drainOwnTools?: (cid: any) => any[];
+	beforeProviderRequest?: (req: any, runtime: any) => Promise<any> | any;
+	close?: () => void;
+}
+
+export const DEFAULT_PI_AI_CAPABILITIES: Readonly<HarnessCapabilities> = Object.freeze({ loop: "pi-durable", ownsSession: false, caching: "explicit", measuresModelCalls: true, nativeTools: false });
 
 export const ZERO = () => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } });
 
-const genericDescribe = (model) => `Model: ${model?.provider}/${model?.modelId}.`;
+const genericDescribe = (model?: { provider?: string; modelId?: string }) => `Model: ${model?.provider}/${model?.modelId}.`;
 
 // A direct-API pi-ai provider (anthropicProvider(), a faux one in tests): pi-durable runs its loop and its tools.
-export const piAiAdapter = ({ id = "pi-ai", provider, models = [], capabilities = DEFAULT_PI_AI_CAPABILITIES, billing, describe } = {}) => ({
+export const piAiAdapter = ({
+	id = "pi-ai",
+	provider,
+	models = [],
+	capabilities = DEFAULT_PI_AI_CAPABILITIES,
+	billing,
+	describe,
+}: {
+	id?: string;
+	provider?: any;
+	models?: any[];
+	capabilities?: Readonly<HarnessCapabilities>;
+	billing?: (info?: any) => any;
+	describe?: (model?: any) => string;
+} = {}): HarnessAdapter => ({
 	id,
 	providerId: provider?.id,
 	provider,
 	models,
 	capabilities,
 	billing: billing ?? (() => ({ kind: "metered" })),
-	describe: describe ?? ((model) => `Model: ${model?.provider}/${model?.modelId}, signed in through pi's ~/.pi/agent/auth.json.`),
+	describe: describe ?? ((model?: any) => `Model: ${model?.provider}/${model?.modelId}, signed in through pi's ~/.pi/agent/auth.json.`),
 	midTurn: () => false,
 });
 
 // The paired entries a harness's own tool call becomes in log.sqlite: a pi.assistant with the tool call (no usage: the
 // model call that asked for it is counted on the answer) and its pi.tool-result. `t`: { id, name, args, output, isError,
 // startedAt, endedAt, durationMs }; `message`: the answer they belong to (its api, provider and model are reused).
-export const commitOwnTools = (runtime, context, message, own) =>
-	runtime.commit(async (tx) => {
+export const commitOwnTools = (runtime: any, context: any, message: any, own: any[]) =>
+	runtime.commit(async (tx: any) => {
 		for (const t of own) {
 			const call = {
 				role: "assistant",
@@ -76,7 +116,7 @@ export const commitOwnTools = (runtime, context, message, own) =>
 //   a response cut by a restart are drained by the reopened run's answer) become durable entries. adaptersFor(null)
 //   names every adapter that spools, drained on any answer: a Stopped Neon turn records no answer of its own, and if
 //   The user then switches the thread to Opus, only an Opus answer comes next (seen 12-20: 38 Neon steps stranded).
-export const harnessHooks = (adaptersFor) =>
+export const harnessHooks = (adaptersFor: (providerId: string | null | undefined) => HarnessAdapter[]) =>
 	hook(GenerationTask, {
 		beforeProviderRequest: async (req, runtime, context) => {
 			const { model, payload } = req;
@@ -94,7 +134,7 @@ export const harnessHooks = (adaptersFor) =>
 			const others = adaptersFor(null).filter((a) => !mine.includes(a));
 			const own = [
 				...mine.flatMap((a) => a.drainOwnTools?.(runtime.conversationId) ?? []),
-				...others.flatMap((a) => (a.drainOwnTools?.(runtime.conversationId) ?? []).map((t) => ({ provider: a.providerId, model: a.modelId, api: a.api, ...t }))),
+				...others.flatMap((a) => (a.drainOwnTools?.(runtime.conversationId) ?? []).map((t: any) => ({ provider: a.providerId, model: a.modelId, api: a.api, ...t }))),
 			];
 			if (own.length) await commitOwnTools(runtime, context, message, own);
 		},
@@ -110,11 +150,11 @@ export const harnessHooks = (adaptersFor) =>
 	});
 
 export const createHarnessRegistry = () => {
-	const byId = new Map();
-	const byProvider = new Map();
+	const byId = new Map<string, HarnessAdapter>();
+	const byProvider = new Map<string, HarnessAdapter>();
 	const fallbackCaps = { id: "pi-ai", ...DEFAULT_PI_AI_CAPABILITIES };
 	const registry = {
-		register(adapter) {
+		register(adapter: HarnessAdapter) {
 			if (!adapter?.id) throw new Error("a harness adapter needs an id");
 			byId.set(adapter.id, adapter);
 			const pid = adapter.providerId ?? adapter.provider?.id;
@@ -122,35 +162,35 @@ export const createHarnessRegistry = () => {
 			return adapter;
 		},
 		all: () => [...byId.values()],
-		forId: (id) => byId.get(id),
-		forProvider: (providerId) => byProvider.get(providerId),
-		installModels(models) {
+		forId: (id: string) => byId.get(id),
+		forProvider: (providerId: string) => byProvider.get(providerId),
+		installModels(models: any) {
 			for (const a of byId.values()) if (a.provider) models.setProvider(a.provider);
 			return models;
 		},
 		// Historical providers in telemetry.sqlite (no adapter now) read as direct-API pi-ai calls.
-		capabilitiesOf: (providerId) => {
+		capabilitiesOf: (providerId: string) => {
 			const a = byProvider.get(providerId);
 			return a ? { id: a.id, ...DEFAULT_PI_AI_CAPABILITIES, ...a.capabilities } : fallbackCaps;
 		},
-		billingOf: (info = {}) => byProvider.get(info.provider)?.billing?.(info) ?? { kind: "metered" },
-		describe: (model) => {
-			const a = byProvider.get(model?.provider);
+		billingOf: (info: { provider?: string; [k: string]: any } = {}) => (info.provider ? byProvider.get(info.provider)?.billing?.(info) : undefined) ?? { kind: "metered" },
+		describe: (model?: { provider?: string; modelId?: string }) => {
+			const a = model?.provider ? byProvider.get(model.provider) : undefined;
 			return a?.describe ? a.describe(model) : genericDescribe(model);
 		},
-		midTurn: (cid) => [...byId.values()].some((a) => a.capabilities?.ownsSession && a.midTurn?.(cid)),
+		midTurn: (cid: any) => [...byId.values()].some((a) => a.capabilities?.ownsSession && a.midTurn?.(cid)),
 		// Stop pressed in a conversation (after its run was aborted): a harness turn waiting on one of Log's tools is not
 		// told by pi (the run never calls the provider again), so each adapter ends and cancels it here.
-		stop: (cid) => {
+		stop: (cid: any) => {
 			for (const a of byId.values()) a.stop?.(cid);
 		},
 		// POST /api/mcp from a harness's MCP shim: { harness?, thread, turn?, method, params }.
-		mcp: async (req = {}) => {
+		mcp: async (req: { harness?: string; thread?: any; turn?: string; method?: string; params?: any } = {}) => {
 			const all = [...byId.values()];
 			const named = req.harness ? (byId.get(req.harness) ?? byProvider.get(req.harness)) : undefined;
 			const a = (named?.mcp && named) ?? all.find((x) => x.mcp && x.midTurn?.(req.thread)) ?? all.find((x) => x.mcp);
 			if (!a) return { error: "no harness serves MCP" };
-			return a.mcp(req);
+			return a.mcp!(req);
 		},
 		extension: () =>
 			defineExtension({
@@ -158,7 +198,7 @@ export const createHarnessRegistry = () => {
 				hooks: [
 					harnessHooks((providerId) => {
 						if (providerId === null) return [...byProvider.values()].filter((a) => a.drainOwnTools);
-						const a = byProvider.get(providerId);
+						const a = providerId ? byProvider.get(providerId) : undefined;
 						return a ? [a] : [];
 					}),
 				],

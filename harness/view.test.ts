@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
-import { boundary, buildView, COLD_GAP_MS, coldLimit, currentTurnStart, KEEP, leanView } from "./view.ts";
+import { boundary, buildView, COLD_GAP_MS, coldLimit, currentTurnStart, KEEP, leanView, viewHook } from "./view.ts";
 
 const MIN = 60_000;
 const pad = (tokens: number) => "x".repeat(tokens * 4);
@@ -157,4 +157,64 @@ test("leanView refreshes live sections (standing, keys) on routine wakes", () =>
 	assert.equal(lean.length, 2);
 	assert.equal(lean[0].sections.standing, "<standing>\nnew\n</standing>");
 	assert.equal(lean[0].sections.keys, "<keys>\nnew\n</keys>");
+});
+
+test("thirdInput-wrapped [job · …] wakes run lean and do not reset the cold gap clock", () => {
+	const t0 = 1_700_000_000_000;
+	const jobMsg = "[Dec 21, 2026 at 8:15 AM · third person: from Rexcel jobs, not the user] [job · 08:15:12 · cel(.11) · l4-validator] done: DONE";
+	const tellMsg = '[Dec 21, 2026 at 8:20 AM · third person: from artifact 16103 "Usage", not the user] (report) hello';
+	const msgs: any[] = [
+		sys({ keys: "k1" }, t0),
+		usr(pad(50_000), t0 + 1 * MIN),
+		asst("stop", "ok1", t0 + 2 * MIN),
+		usr(pad(50_000), t0 + 5 * MIN),
+		asst("stop", "ok2", t0 + 6 * MIN),
+		usr(jobMsg, t0 + 46 * MIN),
+	];
+	const lean = leanView(msgs);
+	assert.ok(lean);
+	assert.equal(lean.length, 2);
+
+	// Regular third-person tells are NOT routine triggers on their own.
+	assert.equal(leanView([...msgs.slice(0, -1), usr(tellMsg, t0 + 46 * MIN)]), undefined);
+
+	// Job wake during idle does not reset full-view cold gap clock.
+	msgs.push(asst("stop", "·", t0 + 47 * MIN), usr("hi again", t0 + 76 * MIN));
+	assert.equal(coldLimit(msgs), 7);
+	assert.ok(boundary(msgs) > 0);
+});
+
+test("viewHook snapshots leanSections for the whole lean turn so mid-turn keys/standing writes keep the KV prefix intact", async () => {
+	const t0 = 1_700_000_000_000;
+	let keysVal = "<keys>\nk1\n</keys>";
+	let calls = 0;
+	const h = viewHook({
+		leanSections: () => {
+			calls++;
+			return { standing: "<standing>\ns1\n</standing>", keys: keysVal };
+		},
+	});
+	const api = { conversationId: "16670" } as any;
+	const msgs: any[] = [
+		sys({ standing: "<standing>\nold\n</standing>", keys: "<keys>\nold\n</keys>" }, t0),
+		usr("earlier", t0 + 1 * MIN),
+		asst("stop", "done", t0 + 2 * MIN),
+		usr("[event · daily round] check", t0 + 120 * MIN),
+	];
+	const r1 = (await (h.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 1);
+	assert.equal(r1.messages[0].sections.keys, "<keys>\nk1\n</keys>");
+
+	// Simulate tools.keys mutating SQLite mid-turn before the next LLM call of the same lean turn.
+	keysVal = "<keys>\nk2\n</keys>";
+	msgs.push(asst("toolUse", "", t0 + 121 * MIN, "c1"), tres("c1", "ok", t0 + 121 * MIN));
+	const r2 = (await (h.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 1);
+	assert.deepEqual(r2.messages.slice(0, r1.messages.length), r1.messages);
+
+	// The next lean turn gets a fresh snapshot with the updated keys.
+	msgs.push(asst("stop", "·", t0 + 122 * MIN), usr("[event · daily round] next day", t0 + 240 * MIN));
+	const r3 = (await (h.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 2);
+	assert.equal(r3.messages[0].sections.keys, "<keys>\nk2\n</keys>");
 });

@@ -45,7 +45,7 @@ export default function ExplorerLesson() {
 
   return (
     <Surface tab="explorer">
-      <ToggleGroup type="single" variant="outline" size="sm" value={when} onValueChange={(v) => v && setWhen(v as Lens)} className="self-start flex-wrap" data-explorer-when>
+      <ToggleGroup type="single" variant="outline" size="sm" value={when} onValueChange={(v) => v && setWhen(v as Lens)} className="max-w-full self-start overflow-x-auto [&_button]:px-2.5 sm:[&_button]:px-3" data-explorer-when>
         <ToggleGroupItem value="atlas">Atlas</ToggleGroupItem>
         <ToggleGroupItem value="now">Pulse</ToggleGroupItem>
         <ToggleGroupItem value="worldline">Worldline</ToggleGroupItem>

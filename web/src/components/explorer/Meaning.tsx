@@ -249,7 +249,7 @@ export function Meaning({ fixed }: { fixed?: string } = {}) {
       </svg>
       <div className="flex items-center gap-3">
         <Slider aria-label="When" min={view.first} max={view.last} step={600e3} value={[t]} onValueChange={([v]) => setCursor(v >= view.last ? undefined : v)} className="flex-1" />
-        <span className="w-36 shrink-0 text-right text-meta text-muted-foreground tabular-nums">
+        <span className="shrink-0 whitespace-nowrap text-right text-meta text-muted-foreground tabular-nums">
           {dateLabel(t - HOURS / 2)}, {timeLabel(t - HOURS / 2)}–{timeLabel(t + HOURS / 2)}
         </span>
       </div>

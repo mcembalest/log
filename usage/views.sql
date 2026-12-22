@@ -299,6 +299,24 @@ with ev as (
     coalesce(json_extract(record,'$.model[0].usage.cost.cacheWrite'), 0) + coalesce(json_extract(record,'$.model[0].usage.cost.input'), 0) cw,
     case when json_extract(record,'$.kind') = 'pi.assistant' then
       (select group_concat(json_extract(v.value,'$.text'), '') from json_each(json_extract(record,'$.model[0].content')) v where json_extract(v.value,'$.type') = 'text') end txt,
+    case when json_extract(record,'$.kind') = 'pi.assistant' then
+      exists (select 1 from json_each(json_extract(record,'$.model[0].content')) v
+        where json_extract(v.value,'$.type') = 'toolCall' and (
+          json_extract(v.value,'$.name') in ('edit','write')
+          or (json_extract(v.value,'$.name') = 'artifact' and json_extract(v.value,'$.arguments.action') in ('create','update','delete','tell','flag','room','move'))
+          or (json_extract(v.value,'$.name') = 'todo' and (json_extract(v.value,'$.arguments.set') is not null or json_extract(v.value,'$.arguments.drop') is not null or json_extract(v.value,'$.arguments.items') is not null))
+          or (json_extract(v.value,'$.name') = 'bash' and json_extract(v.value,'$.arguments.command') like '%git commit%')
+          or (json_extract(v.value,'$.name') = 'codemode' and (
+            json_extract(v.value,'$.arguments.code') like '%tools.edit(%'
+            or json_extract(v.value,'$.arguments.code') like '%tools.write(%'
+            or json_extract(v.value,'$.arguments.code') like '%git commit%'
+            or json_extract(v.value,'$.arguments.code') like '%"tell"%'
+            or json_extract(v.value,'$.arguments.code') like '%"update"%'
+            or json_extract(v.value,'$.arguments.code') like '%"create"%'
+            or json_extract(v.value,'$.arguments.code') like '%tools.memory(%write%'
+            or json_extract(v.value,'$.arguments.code') like '%tools.todo(%set%'
+          ))
+        )) else 0 end did_work,
     case json_extract(record,'$.kind') when 'log.user' then 'max'
       when 'log.event' then case when json_extract(record,'$.data.text') like '[event · daily round]%' then 'wake' else 'machine' end
       when 'log.third' then case when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (flow)%' then 'machine' else 'talk' end end cause
@@ -309,12 +327,13 @@ t as (select *, max(case when cause is not null then id end) over (partition by 
 calls as (select t.*, lag(at) over (partition by c order by id) prev,
     last_value(txt) over (partition by c, trig order by id rows between unbounded preceding and unbounded following) last_txt
   from t where kind = 'pi.assistant' and cost is not null),
-lastcall as (select c, trig, max(id) id from calls group by c, trig)
+lastcall as (select c, trig, max(id) id, max(did_work) worked from calls group by c, trig)
 select calls.id e, calls.c thread, datetime(calls.at/1000, 'unixepoch', 'localtime') at, round(calls.cost, 4) cost,
   coalesce(e2.cause, 'machine') cause,
   (select trim(txt) = '·' from calls x where x.id = (select id from lastcall l where l.c = calls.c and l.trig is calls.trig)) dot,
   round((calls.at - calls.prev) / 3.6e6, 2) gap_h, round(calls.cw, 4) cache_write,
-  case when calls.at - calls.prev > 3600000 then round(calls.cw, 4) else 0 end cold
+  case when calls.at - calls.prev > 3600000 then round(calls.cw, 4) else 0 end cold,
+  coalesce((select worked from lastcall l where l.c = calls.c and l.trig is calls.trig), 0) worked
 from calls left join ev e2 on e2.id = calls.trig
 where calls.at >= :from and calls.at < :to and (:thread is null or calls.c = :thread)
 order by calls.id;
@@ -421,11 +440,10 @@ select host, round(sum(cost), 2) usd, sum(ev = 'api_request') calls, round(sum(c
   round(sum(case when ev = 'tool_result' then secs end) / 3600, 2) tool_hours
 from (@laptop-calls) group by host order by usd desc;
 
--- cache-busts: log-thread calls in the window whose cached prefix broke while the cache was still warm (under an hour
--- since the thread's previous call): it read back less than 90% of what the previous call had cached (cacheRead +
--- uncached prompt tokens, covering both Anthropic's explicit cacheWrite and Google/OpenAI's implicit input), and rewrote
--- the rest. These are self-inflicted (the prompt's prefix changed), unlike cold reloads after an idle hour, which
--- turn-shape's cold counts. after_compaction: a compaction came between (an expected rewrite). ?thread= keeps one.
+-- cache-busts: every model call in the window that missed a warm cache (under an hour since the thread's previous call):
+-- prev context > 40k, uncached prompt > 20k, cacheRead < 60% of prev, and total prompt >= 50% of prev (matching
+-- usage/overview.ts classifyCalls, so lean wakes after full turns, 0-token aborts, and small implicit-cache chunk misses
+-- don't register as busts). after_compaction: a compaction came between (an expected rewrite). ?thread= keeps one.
 -- @name cache-busts
 with c as (select id, conversation_id thread, json_extract(record,'$.model[0].timestamp') at,
     coalesce(json_extract(record,'$.model[0].usage.cacheRead'), 0) rd,
@@ -438,7 +456,7 @@ p as (select *, lag(at) over w pat, lag(rd + wr) over w prev_cached, lag(id) ove
 select p.id e, p.thread, datetime(p.at/1000, 'unixepoch', 'localtime') at, round((p.at - p.pat) / 60000.0, 1) gap_min,
   p.prev_cached, p.rd cache_read, p.wr cache_write, round(p.cw, 4) usd,
   exists (select 1 from l.entries x where x.conversation_id = p.thread and x.id > p.pid and x.id < p.id and json_extract(x.record,'$.kind') = 'pi.compaction') after_compaction
-from p where p.at >= :from and p.at - p.pat < 3600000 and p.prev_cached > 20000 and p.rd < 0.9 * p.prev_cached
+from p where p.at >= :from and p.at - p.pat < 3600000 and p.prev_cached > 40000 and p.wr > 20000 and p.rd < 0.6 * p.prev_cached and (p.rd + p.wr) >= 0.5 * p.prev_cached
 order by p.cw desc;
 
 -- cache-bust-cost: per thread in the window, warm-cache busts (not after a compaction) and what rewriting cost, beside
@@ -558,3 +576,18 @@ from l.log_state where store = 'moments' order by key;
 -- @name laptop-days  @rows laptop-calls
 select substr(at, 1, 10) day, round(sum(cost), 2) usd, sum(ev = 'api_request') calls from (@laptop-calls)
 where ev = 'api_request' group by day order by day;
+
+-- artifact-parts: the parts behind an artifact's or room's cost (/api/cost/items?explain=1): its thread, jobs naming
+-- it, and (for a room) everything homed in it. Thread rows link straight to their thread.
+-- @name artifact-parts
+select kind, thread, job, title, todo, round(week, 4) week, round(usd, 4) lifetime, shared
+from item_parts order by usd desc;
+
+-- artifact-cost: an artifact's rolling 7-day and lifetime cost, matching /api/cost/items. Rows: artifact-parts.
+-- @name artifact-cost  @rows artifact-parts
+select round(sum(week), 2) week, round(sum(usd), 2) lifetime, count(*) parts from item_parts;
+
+-- room-cost: a room's rolling 7-day and lifetime cost (thread, jobs, homed members), matching /api/cost/items.
+-- Rows: artifact-parts.
+-- @name room-cost  @rows artifact-parts
+select round(sum(week), 2) week, round(sum(usd), 2) lifetime, count(*) parts from item_parts;

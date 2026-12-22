@@ -55,21 +55,21 @@ export { extractToolOutput, CUT_MARKS, DEFAULT_PROMPT_MAX, RESUME_MAX, buildProm
 // Log's MCP server as the CLI sees it (tool names mcp_<PLUGIN>_..., allow rules mcp(<PLUGIN>_<SERVER>/<tool>)).
 export const PLUGIN = "log";
 export const SERVER = "log";
-export const allowOf = (tool) => `mcp(${PLUGIN}_${SERVER}/${tool})`;
-export const ACP_CAPABILITIES = Object.freeze({ loop: "external", ownsSession: true, caching: "implicit", measuresModelCalls: false, nativeTools: true });
+export const allowOf = (tool: string) => `mcp(${PLUGIN}_${SERVER}/${tool})`;
+export const ACP_CAPABILITIES = Object.freeze({ loop: "external" as const, ownsSession: true, caching: "implicit" as const, measuresModelCalls: false, nativeTools: true });
 const SETTLE_MS = 40; // MCP calls arriving together end one response together
 const WATCH_MS = 30_000;
 const IDLE_MS = 10 * 60_000; // close an idle thread's ACP process after 10 min; next turn resumes via session/load
 const CANCEL_KILL_MS = 3_000; // if session/cancel doesn't settle a prompt promptly, recycle the process
 const TERMINAL = new Set(["completed", "failed", "cancelled", "error"]);
 
-const isObj = (x) => x && typeof x === "object" && !Array.isArray(x);
-const num = (...xs) => xs.find((x) => Number.isFinite(x)) ?? 0;
+const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
+const num = (...xs: unknown[]): number => (xs.find((x): x is number => Number.isFinite(x)) ?? 0);
 
 // ---- Usage normalization ----
 
 // ACP session/prompt result.usage (see the header). `cost(tokens)`, when given, prices it; else it costs $0.
-export const usageOfAcp = (u, contextUsed = 0, cost) => {
+export const usageOfAcp = (u: any, contextUsed = 0, cost?: (tokens: { input: number; output: number; cacheRead: number; cacheWrite: number }) => any) => {
 	if (!isObj(u)) return contextUsed > 0 ? { ...ZERO(), totalTokens: contextUsed } : undefined;
 	const input = num(u.inputTokens, u.input_tokens, u.input);
 	const cacheRead = num(u.cachedReadTokens, u.cache_read_tokens, u.cacheRead);
@@ -81,7 +81,7 @@ export const usageOfAcp = (u, contextUsed = 0, cost) => {
 };
 
 // Legacy stream-json usage parser (kept for recorded streams and tools reading old formats).
-export const usageOf = (u) => {
+export const usageOf = (u: any) => {
 	if (!isObj(u)) return undefined;
 	const separate = Number.isFinite(u.cache_read_tokens) || Number.isFinite(u.cachedReadTokens);
 	const cacheRead = num(u.cache_read_tokens, u.cachedReadTokens, u.cached_input_tokens, u.cache_read_input_tokens, u.cachedContentTokenCount, u.cached, u.cacheRead);
@@ -98,7 +98,7 @@ export const usageOf = (u) => {
 
 // Tools of Log's own MCP server are already recorded by pi-durable's ToolTask when the shim bridges them; everything
 // else is the CLI's own (native) tool.
-export const isHostMcpTool = (name, args) => {
+export const isHostMcpTool = (name: unknown, args?: any) => {
 	const n = String(name ?? "");
 	if (n.startsWith(`mcp_${PLUGIN}_`) || n.startsWith(`mcp_${PLUGIN}_${SERVER}_`)) return true;
 	if (n === "call_mcp_tool") {
@@ -112,7 +112,7 @@ export const isLogMcpTool = isHostMcpTool;
 
 // The turn's telemetry parent, made durable: a context extracted from the injected carrier starts spans on the turn's
 // exact trace even after the generation phase that passed it has settled (a settled span's own startSpan goes inert).
-export const captureTelemetry = (tel) => {
+export const captureTelemetry = (tel: any) => {
 	if (!tel) return undefined;
 	const carrier = tel.propagation?.inject?.(tel);
 	return carrier ? tel.propagation.extract(carrier) : tel;
@@ -121,7 +121,17 @@ export const captureTelemetry = (tel) => {
 // ---- Persistent ACP client per thread ----
 
 class AcpConn {
-	constructor({ bin, args, cwd, env, onPermission, onUpdate, onExit }) {
+	bin: string; name: string; cwd: string; env: NodeJS.ProcessEnv; stderr = ""; toolsKey = ""; runKey = ""; id = 0;
+	onPermission?: (params: any) => any; onUpdate?: (turn: Turn, update: any) => void; onExit?: (conn: AcpConn, info: any) => void;
+	pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void; method: string }>();
+	exited: any; sessionId?: string; config: Record<string, any> = {};
+	idleTimer?: ReturnType<typeof setTimeout>; activeTurn?: Turn; promptPromise?: Promise<any>;
+	proc: ReturnType<typeof spawn>;
+
+	constructor({ bin, args, cwd, env, onPermission, onUpdate, onExit }: {
+		bin: string; args: string[]; cwd: string; env: NodeJS.ProcessEnv;
+		onPermission?: (params: any) => any; onUpdate?: (turn: Turn, update: any) => void; onExit?: (conn: AcpConn, info: any) => void;
+	}) {
 		this.bin = bin;
 		this.name = basename(bin);
 		this.cwd = cwd;
@@ -129,31 +139,20 @@ class AcpConn {
 		this.onPermission = onPermission;
 		this.onUpdate = onUpdate;
 		this.onExit = onExit;
-		this.id = 0;
-		this.pending = new Map();
-		this.stderr = "";
-		this.exited = undefined;
-		this.sessionId = undefined;
-		this.config = {}; // configId -> value last set by session/set_config_option
-		this.toolsKey = "";
-		this.runKey = "";
-		this.idleTimer = undefined;
-		this.activeTurn = undefined;
-		this.promptPromise = undefined;
 		this.proc = spawn(bin, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
 		let rest = "";
-		this.proc.stdout.setEncoding("utf8");
-		this.proc.stdout.on("data", (d) => {
+		this.proc.stdout!.setEncoding("utf8");
+		this.proc.stdout!.on("data", (d: string) => {
 			rest += d;
-			let nl;
+			let nl: number;
 			while ((nl = rest.indexOf("\n")) >= 0) {
 				const line = rest.slice(0, nl).trim();
 				rest = rest.slice(nl + 1);
 				if (line) this.handleLine(line);
 			}
 		});
-		this.proc.stderr.setEncoding("utf8");
-		this.proc.stderr.on("data", (d) => (this.stderr = (this.stderr + d).slice(-4000)));
+		this.proc.stderr!.setEncoding("utf8");
+		this.proc.stderr!.on("data", (d: string) => (this.stderr = (this.stderr + d).slice(-4000)));
 		this.proc.on("error", (e) => {
 			this.stderr += `\n${e.message}`;
 			this.failAll({ code: -1, signal: null, spawnError: e.message });
@@ -163,16 +162,16 @@ class AcpConn {
 			this.failAll({ code, signal });
 		});
 	}
-	send(msg) {
-		if (this.exited || this.proc.stdin.destroyed) return false;
+	send(msg: unknown) {
+		if (this.exited || this.proc.stdin!.destroyed) return false;
 		try {
-			this.proc.stdin.write(`${JSON.stringify(msg)}\n`);
+			this.proc.stdin!.write(`${JSON.stringify(msg)}\n`);
 			return true;
 		} catch {
 			return false;
 		}
 	}
-	call(method, params) {
+	call(method: string, params?: unknown): Promise<any> {
 		if (this.exited) return Promise.reject(new Error(`${this.name} already exited (${this.exited.spawnError ?? this.exited.signal ?? this.exited.code})`));
 		const id = ++this.id;
 		return new Promise((resolve, reject) => {
@@ -183,11 +182,11 @@ class AcpConn {
 			}
 		});
 	}
-	notify(method, params) {
+	notify(method: string, params?: unknown) {
 		this.send({ jsonrpc: "2.0", method, params });
 	}
-	handleLine(line) {
-		let m;
+	handleLine(line: string) {
+		let m: any;
 		try {
 			m = JSON.parse(line);
 		} catch {
@@ -206,8 +205,8 @@ class AcpConn {
 			const opts = Array.isArray(m.params?.options) ? m.params.options : [];
 			const pick =
 				this.onPermission?.(m.params) ??
-				opts.find((o) => /allow/i.test(o.kind ?? "") && /once/i.test(o.kind ?? "")) ??
-				opts.find((o) => /allow/i.test(o.kind ?? "")) ??
+				opts.find((o: any) => /allow/i.test(o.kind ?? "") && /once/i.test(o.kind ?? "")) ??
+				opts.find((o: any) => /allow/i.test(o.kind ?? "")) ??
 				opts[0];
 			this.send({
 				jsonrpc: "2.0",
@@ -227,7 +226,7 @@ class AcpConn {
 			this.send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: `unsupported client method: ${m.method}` } });
 		}
 	}
-	failAll(info) {
+	failAll(info: any) {
 		if (this.exited) return;
 		this.exited = info;
 		clearTimeout(this.idleTimer);
@@ -241,7 +240,7 @@ class AcpConn {
 		clearTimeout(this.idleTimer);
 		if (!this.exited) {
 			try {
-				this.proc.stdin.end();
+				this.proc.stdin!.end();
 			} catch {}
 			try {
 				this.proc.kill("SIGTERM");
@@ -253,23 +252,21 @@ class AcpConn {
 // ---- Turns ----
 
 class Turn {
-	constructor(p) {
+	thread!: string; dir!: string; nonce!: string; tools!: any[]; run!: any;
+	oneshot?: boolean; given?: Record<string, string>; runEntry?: any; asked?: number[]; telemetry?: any;
+	modelId?: string; resume?: string; conn?: AcpConn; conversation?: string; remembered?: boolean;
+	startedAt = Date.now(); context = 0; // latest usage_update.used
+	buffer: any[] = []; // normalized chunks/events for the current response
+	calls: any[] = []; // MCP calls from the shim: { id, name, args, resolve }
+	waiting = new Map<string, (res: any) => void>(); // toolCall id -> MCP resolve awaiting pi-durable's ToolTask result
+	activeOwn = new Map<string, any>(); // ACP toolCallId -> { id, name, args, startedAt, spanRef?, finishSpan? }
+	listener?: () => void; done?: any; resultUsage?: any;
+	produced = false; texted = false; worked = false; cancelled = false;
+
+	constructor(p: Record<string, any>) {
 		Object.assign(this, p);
-		this.startedAt = Date.now();
-		this.buffer = []; // normalized chunks/events for the current response
-		this.calls = []; // MCP calls from the shim: { id, name, args, resolve }
-		this.waiting = new Map(); // toolCall id -> MCP resolve awaiting pi-durable's ToolTask result
-		this.activeOwn = new Map(); // ACP toolCallId -> { id, name, args, startedAt, spanRef?, finishSpan? }
-		this.listener = undefined;
-		this.done = undefined; // { ok, stopReason?, usage?, error?, exitInfo? }
-		this.produced = false;
-		this.texted = false;
-		this.worked = false;
-		this.context = 0; // latest usage_update.used
-		this.resultUsage = undefined;
-		this.cancelled = false;
 	}
-	push(ev) {
+	push(ev?: any) {
 		if (ev) this.buffer.push(ev);
 		this.listener?.();
 	}
@@ -283,26 +280,26 @@ class Turn {
 // opts: { home, bin?, mcpUrl?, mcpTokenFile?, node?, shim?, idleMs?, log?, isRunning?(thread), env?, onPermission?, promptMax? }.
 // The payload from onPayload carries `thread` and `run` (pi.live's run.first, harness.ts), which a Turn keeps.
 export const createAcpAdapter = (
-	preset,
-	{ home, bin, mcpUrl, mcpTokenFile, node, shim, idleMs = IDLE_MS, log = (s) => console.log(s), isRunning, env = process.env, onPermission, promptMax = DEFAULT_PROMPT_MAX } = {},
+	preset: any,
+	{ home, bin, mcpUrl, mcpTokenFile, node, shim, idleMs = IDLE_MS, log = (s: string) => console.log(s), isRunning, env = process.env, onPermission, promptMax = DEFAULT_PROMPT_MAX }: Record<string, any> = {},
 ) => {
 	const { id: harnessId, providerId, label = preset.id, api } = preset;
 	const capabilities = { ...ACP_CAPABILITIES, ...preset.capabilities };
-	const hostTools = preset.hostTools ?? [];
-	const self = providerId;
+	const hostTools: string[] = preset.hostTools ?? [];
+	const self: string = providerId;
 	const model = { ...preset.model, api, provider: providerId };
-	const turns = new Map();
-	const sessions = new Map(); // thread -> warm AcpConn
-	const threadTools = new Map(); // thread -> latest tool definitions for tools/list
+	const turns = new Map<string, Turn>();
+	const sessions = new Map<string, AcpConn>(); // thread -> warm AcpConn
+	const threadTools = new Map<string, any[]>(); // thread -> latest tool definitions for tools/list
 	const baseDir = join(home, preset.dirName ?? String(harnessId).replace(/[^\w.-]/g, "_"));
-	const threadDir = (thread) => join(baseDir, String(thread).replace(/[^\w.-]/g, "_"));
-	const marker = (thread) => join(threadDir(thread), "turn.json");
-	const givenFile = (thread) => join(threadDir(thread), "system.json");
-	const spoolFile = (thread) => join(threadDir(thread), "own.jsonl");
+	const threadDir = (thread: string | number) => join(baseDir, String(thread).replace(/[^\w.-]/g, "_"));
+	const marker = (thread: string | number) => join(threadDir(thread), "turn.json");
+	const givenFile = (thread: string | number) => join(threadDir(thread), "system.json");
+	const spoolFile = (thread: string | number) => join(threadDir(thread), "own.jsonl");
 	// cut.json: { [timestamp]: "stopped" | "restart" } of user messages whose turn was cut (R2), newest CUT_KEEP kept.
-	const cutFile = (thread) => join(threadDir(thread), "cut.json");
+	const cutFile = (thread: string | number) => join(threadDir(thread), "cut.json");
 	const CUT_KEEP = 200;
-	const readCut = (thread) => {
+	const readCut = (thread: string | number): Record<string, string> => {
 		try {
 			const c = JSON.parse(readFileSync(cutFile(thread), "utf8"));
 			return isObj(c) ? c : {};
@@ -310,7 +307,7 @@ export const createAcpAdapter = (
 			return {};
 		}
 	};
-	const markCut = (thread, asked, why) => {
+	const markCut = (thread: string | number, asked: number[] | undefined, why: string) => {
 		if (!asked?.length) return;
 		try {
 			const c = readCut(thread);
@@ -319,7 +316,7 @@ export const createAcpAdapter = (
 			writeFileSync(cutFile(thread), JSON.stringify(Object.fromEntries(kept)));
 		} catch {}
 	};
-	const known = (thread, conversation) => {
+	const known = (thread: string | number, conversation: string) => {
 		try {
 			const g = JSON.parse(readFileSync(givenFile(thread), "utf8"));
 			return g.conversation === conversation ? g : undefined;
@@ -327,11 +324,11 @@ export const createAcpAdapter = (
 			return undefined;
 		}
 	};
-	const givenTo = (thread, conversation) => {
+	const givenTo = (thread: string | number, conversation: string): Record<string, string> | undefined => {
 		const g = known(thread, conversation);
 		return g?.parts && typeof g.parts === "object" ? g.parts : undefined;
 	};
-	const clearMarker = (thread) => {
+	const clearMarker = (thread: string | number) => {
 		try {
 			rmSync(marker(thread), { force: true });
 		} catch {}
@@ -340,22 +337,22 @@ export const createAcpAdapter = (
 		const r = preset.resolveRun(home, env);
 		return { args: ["acp"], configOptions: {}, meta: {}, ...r, bin: bin ?? r.bin };
 	};
-	const runKey = (run) => JSON.stringify([run.bin, run.args]);
-	const priceUsage = (raw, contextUsed, run) => (preset.priceUsage ? preset.priceUsage(raw, contextUsed, run) : usageOfAcp(raw, contextUsed));
+	const runKey = (run: any) => JSON.stringify([run.bin, run.args]);
+	const priceUsage = (raw: any, contextUsed: number, run: any) => (preset.priceUsage ? preset.priceUsage(raw, contextUsed, run) : usageOfAcp(raw, contextUsed));
 
 	// The MCP server entry for session/new and session/load. Both env sets when the preset keeps legacy names.
-	const mcpEnv = (thread, base) => {
-		const e = { LOG_MCP_HARNESS: harnessId, LOG_MCP_HOME: baseDir, ...base, LOG_MCP_THREAD: String(thread), LOG_MCP_TURN: "" };
+	const mcpEnv = (thread: string | number, base: Record<string, any>) => {
+		const e: Record<string, any> = { LOG_MCP_HARNESS: harnessId, LOG_MCP_HOME: baseDir, ...base, LOG_MCP_THREAD: String(thread), LOG_MCP_TURN: "" };
 		if (preset.legacyEnv) {
 			for (const k of ["URL", "TOKEN_FILE", "HOME", "THREAD", "TURN"]) if (e[`LOG_MCP_${k}`] !== undefined) e[`LOG_AGY_${k}`] ??= e[`LOG_MCP_${k}`];
 		}
 		return e;
 	};
-	const mcpServersFor = (thread, tools) => {
+	const mcpServersFor = (thread: string | number, tools: string[]) => {
 		if (!tools.length) return [];
 		let command = node ?? process.execPath;
 		let args = [shim ?? preset.shim ?? join(import.meta.dirname, "mcp-shim.ts")];
-		let base = {};
+		let base: Record<string, any> = {};
 		if (mcpUrl && mcpTokenFile) base = { LOG_MCP_URL: mcpUrl, LOG_MCP_TOKEN_FILE: mcpTokenFile };
 		else if (preset.mcpConfigFile) {
 			try {
@@ -371,27 +368,27 @@ export const createAcpAdapter = (
 
 	// ---- Native tool spans ----
 
-	const openSpan = (turn, rec) => {
+	const openSpan = (turn: Turn, rec: any) => {
 		if (!turn.telemetry || rec.spanRef) return;
 		void turn.telemetry
 			.startSpan(
 				{ name: "log.harness.tool", attributes: { "harness.id": harnessId, "tool.name": rec.name, "tool.call_id": rec.id, "tool.source": "native" } },
-				(span) => {
+				(span: any) => {
 					rec.spanRef = span;
 					return new Promise((r) => (rec.finishSpan = r));
 				},
 			)
 			.catch(() => {});
 	};
-	const closeSpan = (rec, isError) => {
+	const closeSpan = (rec: any, isError: boolean) => {
 		if (!rec.spanRef || rec.spanClosed) return;
 		rec.spanClosed = true;
 		rec.spanRef.setAttributes({ outcome: isError ? "error" : "done", ...(rec.name ? { "tool.name": rec.name } : {}) });
 		if (isError) rec.spanRef.setStatus({ status: "error", error: { name: "tool_error", message: `${rec.name || "tool"} failed` } });
 		rec.finishSpan?.();
 	};
-	const newOwn = (turn, name, args) => {
-		const rec = { id: `${self}_${randomBytes(6).toString("hex")}`, name, args, startedAt: Date.now() };
+	const newOwn = (turn: Turn, name: string, args: any) => {
+		const rec: any = { id: `${self}_${randomBytes(6).toString("hex")}`, name, args, startedAt: Date.now() };
 		openSpan(turn, rec);
 		spool(turn, { k: "start", id: rec.id, name, args, startedAt: rec.startedAt });
 		return rec;
@@ -399,19 +396,19 @@ export const createAcpAdapter = (
 
 	// The native-tool spool: { k: "start", id, name, args, startedAt } when a call starts, { k: "end", id, name, args,
 	// output, isError, startedAt, endedAt, durationMs } when it ends. Durable at once; afterResponse drains it.
-	const spool = (turn, rec) => {
+	const spool = (turn: Turn, rec: any) => {
 		if (turn.oneshot) return;
 		try {
 			appendFileSync(spoolFile(turn.thread), `${JSON.stringify(rec)}\n`);
-		} catch (e) {
-			log(`log: ${label} (thread ${turn.thread}): native tool not spooled (${e.message})`);
+		} catch (e: unknown) {
+			log(`log: ${label} (thread ${turn.thread}): native tool not spooled (${e instanceof Error ? e.message : e})`);
 		}
 	};
-	const spoolEnd = (turn, rec, output, isError, endedAt = Date.now()) =>
+	const spoolEnd = (turn: Turn, rec: any, output: string, isError: boolean, endedAt = Date.now()) =>
 		spool(turn, { k: "end", id: rec.id, name: rec.name, args: rec.args, output, isError, startedAt: rec.startedAt, endedAt, durationMs: Math.max(0, endedAt - rec.startedAt) });
 
 	// A response ending in an error or abort: the calls still running are recorded as interrupted.
-	const stashOwnTools = (turn, { flushIncomplete = false } = {}) => {
+	const stashOwnTools = (turn: Turn, { flushIncomplete = false } = {}) => {
 		if (!flushIncomplete || !turn.activeOwn.size) return;
 		const now = Date.now();
 		for (const rec of turn.activeOwn.values()) {
@@ -423,15 +420,15 @@ export const createAcpAdapter = (
 
 	// The finished calls in the spool, in the order they ended. A started call with no end is still running when its
 	// thread's live turn has it; otherwise its turn was cut (a restart) and it is recorded as interrupted.
-	const drainOwnTools = (thread) => {
+	const drainOwnTools = (thread: string | number) => {
 		const file = spoolFile(thread);
-		let text;
+		let text: string;
 		try {
 			text = readFileSync(file, "utf8");
 		} catch {
 			return [];
 		}
-		const recs = text.split("\n").flatMap((l) => {
+		const recs: any[] = text.split("\n").flatMap((l) => {
 			try {
 				return l.trim() ? [JSON.parse(l)] : [];
 			} catch {
@@ -441,7 +438,7 @@ export const createAcpAdapter = (
 		const ended = new Set(recs.filter((r) => r.k === "end").map((r) => r.id));
 		const running = new Set([...(turns.get(String(thread))?.activeOwn.values() ?? [])].map((r) => r.id));
 		const out = recs.filter((r) => r.k === "end").map(({ k, ...t }) => t);
-		const keep = [];
+		const keep: any[] = [];
 		const now = Date.now();
 		for (const r of recs) {
 			if (r.k !== "start" || ended.has(r.id)) continue;
@@ -455,15 +452,15 @@ export const createAcpAdapter = (
 		return out;
 	};
 
-	const dropSession = (thread, conn) => {
+	const dropSession = (thread: string, conn?: AcpConn) => {
 		if (!conn) return;
 		clearTimeout(conn.idleTimer);
 		if (sessions.get(thread) === conn) sessions.delete(thread);
 		conn.kill();
 	};
 
-	const armIdle = (thread, conn) => {
-		clearTimeout(conn.idleTimer);
+	const armIdle = (thread: string, conn?: AcpConn) => {
+		clearTimeout(conn?.idleTimer);
 		if (idleMs <= 0 || !conn || conn.exited) return;
 		conn.idleTimer = setTimeout(() => {
 			if (conn.activeTurn || sessions.get(thread) !== conn) return;
@@ -475,7 +472,7 @@ export const createAcpAdapter = (
 		conn.idleTimer.unref?.();
 	};
 
-	const end = (turn, why, { killConn = false } = {}) => {
+	const end = (turn: Turn, why: string, { killConn = false } = {}) => {
 		if (turns.get(turn.thread) === turn) turns.delete(turn.thread);
 		if (!turn.oneshot) clearMarker(turn.thread);
 		for (const rec of turn.activeOwn.values()) closeSpan(rec, true);
@@ -501,7 +498,7 @@ export const createAcpAdapter = (
 	// Stop/steer of a turn: session/cancel, and the process is recycled only if that prompt is still unsettled after
 	// CANCEL_KILL_MS. By then the next turn (a steer starts one at once) may have its own prompt pending on this warm
 	// conn, and that one must not be killed.
-	const cancelTurn = (turn, why) => {
+	const cancelTurn = (turn: Turn, why: string) => {
 		turn.cancelled = true;
 		if (!turn.oneshot) markCut(turn.thread, turn.asked, "stopped");
 		const conn = turn.conn;
@@ -516,7 +513,7 @@ export const createAcpAdapter = (
 		end(turn, why);
 	};
 
-	const handleUpdate = (turn, u) => {
+	const handleUpdate = (turn: Turn, u: any) => {
 		if (!isObj(u)) return;
 		const kind = u.sessionUpdate;
 		if (kind === "agent_message_chunk") {
@@ -554,8 +551,8 @@ export const createAcpAdapter = (
 		}
 	};
 
-	const spawnConn = (thread, dir, run) => {
-		const childEnv = { ...env, LOG_MCP_THREAD: String(thread), LOG_MCP_HARNESS: harnessId };
+	const spawnConn = (thread: string, dir: string, run: any) => {
+		const childEnv: NodeJS.ProcessEnv = { ...env, LOG_MCP_THREAD: String(thread), LOG_MCP_HARNESS: harnessId };
 		delete childEnv.LOG_MCP_TURN;
 		if (preset.legacyEnv) {
 			childEnv.LOG_AGY_THREAD = String(thread);
@@ -580,7 +577,7 @@ export const createAcpAdapter = (
 	};
 
 	// The preset's session config (e.g. model, then thought_level): each option is set when it differs from the last.
-	const ensureConfig = async (conn, options) => {
+	const ensureConfig = async (conn: AcpConn, options?: Record<string, any>) => {
 		for (const [configId, value] of Object.entries(options ?? {})) {
 			if (value === undefined || conn.config[configId] === value) continue;
 			await conn.call("session/set_config_option", { sessionId: conn.sessionId, configId, value }).catch(() => {});
@@ -589,7 +586,7 @@ export const createAcpAdapter = (
 	};
 
 	// Start or reuse an ACP session for `turn`, then send `session/prompt`.
-	const runPrompt = async (turn, { prompt, resume, systemAppend, tools }) => {
+	const runPrompt = async (turn: Turn, { prompt, resume, systemAppend, tools }: { prompt: string; resume?: string; systemAppend?: string; tools: string[] }) => {
 		const run = turn.run;
 		turn.modelId = run.modelId ?? model.id;
 		turn.resume = resume;
@@ -598,7 +595,7 @@ export const createAcpAdapter = (
 		let conn = !turn.oneshot ? sessions.get(turn.thread) : undefined;
 		const canReuse = conn && !conn.exited && resume && conn.sessionId === resume && conn.toolsKey === toolsKey && conn.runKey === runKey(run);
 		try {
-			if (canReuse) {
+			if (canReuse && conn) {
 				clearTimeout(conn.idleTimer);
 				if (conn.promptPromise) {
 					const settled = await Promise.race([
@@ -644,7 +641,7 @@ export const createAcpAdapter = (
 			conn.activeTurn = turn;
 			const p = conn.call("session/prompt", { sessionId: conn.sessionId, prompt: [{ type: "text", text: prompt }] });
 			conn.promptPromise = p;
-			let res;
+			let res: any;
 			try {
 				res = await p;
 			} finally {
@@ -658,7 +655,7 @@ export const createAcpAdapter = (
 			else if (sr === "end_turn" || sr === "max_tokens" || sr === "stop") turn.done = { ok: true, stopReason: sr === "max_tokens" ? "length" : "stop" };
 			else turn.done = { ok: false, error: `${conn.name} ended with stopReason ${sr}` };
 			turn.push();
-		} catch (e) {
+		} catch (e: any) {
 			if (turn.cancelled || turn.done) return;
 			turn.done = { ok: false, error: e?.message ?? String(e), exitInfo: e?.exitInfo, stderr: conn?.stderr ?? "" };
 			turn.push();
@@ -666,12 +663,12 @@ export const createAcpAdapter = (
 	};
 
 	// Read the turn's updates into one assistant response until an MCP tool call, end_turn, error, or abort.
-	const respond = (turn, out, signal, retryFresh) => {
-		const message = { role: "assistant", content: [], api, provider: providerId, model: model.id, responseModel: turn.modelId, usage: ZERO(), stopReason: "stop", timestamp: Date.now() };
+	const respond = (turn: Turn, out: any, signal?: AbortSignal, retryFresh?: () => void) => {
+		const message: any = { role: "assistant", content: [], api, provider: providerId, model: model.id, responseModel: turn.modelId, usage: ZERO(), stopReason: "stop", timestamp: Date.now() };
 		if (turn.conversation && !turn.oneshot) message.responseId = turn.conversation;
 		let started = false;
 		let textIndex = -1;
-		let settle;
+		let settle: ReturnType<typeof setTimeout> | undefined;
 		const start = () => {
 			if (!started) out.push({ type: "start", partial: message }), (started = true);
 		};
@@ -684,11 +681,11 @@ export const createAcpAdapter = (
 				writeFileSync(givenFile(turn.thread), JSON.stringify(preset.saveKnown ? preset.saveKnown(base, turn.run) : base));
 			} catch {}
 		};
-		const takeUsage = (final) => {
+		const takeUsage = (final: boolean) => {
 			if (final && turn.resultUsage) message.usage = turn.resultUsage;
 			else if (turn.context > 0) message.usage = { ...ZERO(), totalTokens: turn.context };
 		};
-		const finish = (stopReason, errorMessage) => {
+		const finish = (stopReason: string, errorMessage?: string) => {
 			turn.listener = undefined;
 			signal?.removeEventListener("abort", onAbort);
 			clearTimeout(settle);
@@ -756,7 +753,7 @@ export const createAcpAdapter = (
 			blocks[thinkIndex].thinking += text;
 			out.push({ type: "thinking_delta", contentIndex: thinkIndex, delta: text, partial: message });
 		};
-		const say = (text) => {
+		const say = (text: string) => {
 			start();
 			endThink();
 			turn.produced = true;
@@ -818,26 +815,26 @@ export const createAcpAdapter = (
 		step();
 	};
 
-	const errorOut = (out, text) => {
-		const m = { role: "assistant", content: [], api, provider: providerId, model: model.id, usage: ZERO(), stopReason: "error", errorMessage: text, timestamp: Date.now() };
+	const errorOut = (out: any, text: string) => {
+		const m: any = { role: "assistant", content: [], api, provider: providerId, model: model.id, usage: ZERO(), stopReason: "error", errorMessage: text, timestamp: Date.now() };
 		out.push({ type: "error", reason: "error", error: m });
 		out.end(m);
 	};
 
-	const stream = (requestModel, context, options = {}) => {
+	const stream = (requestModel: any, context: any, options: any = {}) => {
 		const out = createAssistantMessageEventStream();
 		(async () => {
 			const payload = await options.onPayload?.({ provider: providerId, model: requestModel.id }, requestModel);
 			const thread = payload && typeof payload === "object" && payload.thread !== undefined ? String(payload.thread) : undefined;
 			const runEntry = payload && typeof payload === "object" ? payload.run : undefined;
-			const messages = context.messages;
+			const messages: any[] = context.messages;
 			const telemetry = captureTelemetry(options.telemetry);
 			let live = thread !== undefined ? turns.get(thread) : undefined;
 			// A turn left waiting on Log's tools by a run that was stopped (pi never calls the provider again for it) is
 			// never continued by a new run: that would fold the new message into the stopped prompt. Stop means stop.
 			if (live && runEntry !== undefined && live.runEntry !== undefined && runEntry !== live.runEntry) {
 				log(`log: ${label} (thread ${thread}): a new run found the turn of a stopped one; ending it`);
-				markCut(thread, live.asked, "stopped");
+				markCut(thread!, live.asked, "stopped");
 				end(live, "stopped", { killConn: true });
 				live = undefined;
 			}
@@ -847,13 +844,13 @@ export const createAcpAdapter = (
 				const lastAssistant = messages.findLastIndex((m) => m.role === "assistant");
 				const after = messages.slice(lastAssistant + 1);
 				const steer = after.filter((m) => m.role === "user").map((m) => contentText(m.content)).join("\n\n");
-				const results = after.filter((m) => m.role === "toolResult" && live.waiting.has(m.toolCallId));
+				const results = after.filter((m) => m.role === "toolResult" && live!.waiting.has(m.toolCallId));
 				results.forEach((r, i) => {
-					const answer = live.waiting.get(r.toolCallId);
-					live.waiting.delete(r.toolCallId);
-					const content = (r.content ?? []).map((b) => (b.type === "image" ? { type: "image", data: b.data, mimeType: b.mimeType } : { type: "text", text: b.text ?? "" }));
+					const answer = live!.waiting.get(r.toolCallId);
+					live!.waiting.delete(r.toolCallId);
+					const content = (r.content ?? []).map((b: any) => (b.type === "image" ? { type: "image", data: b.data, mimeType: b.mimeType } : { type: "text", text: b.text ?? "" }));
 					if (steer && i === results.length - 1) content.push({ type: "text", text: `\n\n[The user, while this ran:]\n${steer}` });
-					answer({ isError: !!r.isError, content });
+					answer?.({ isError: !!r.isError, content });
 				});
 				return respond(live, out, options.signal);
 			}
@@ -861,7 +858,7 @@ export const createAcpAdapter = (
 			const dir = thread !== undefined ? threadDir(thread) : join(baseDir, "oneshot");
 			mkdirSync(dir, { recursive: true });
 			if (thread !== undefined && existsSync(marker(thread))) {
-				let was = {};
+				let was: Record<string, any> = {};
 				try {
 					was = JSON.parse(readFileSync(marker(thread), "utf8"));
 				} catch {}
@@ -879,7 +876,7 @@ export const createAcpAdapter = (
 			if (thread !== undefined) threadTools.set(thread, toolDefs);
 			let point = thread === undefined ? undefined : resumePoint(messages, (conversation) => known(thread, conversation)?.startedAt, self);
 			// e.g. a conversation begun under another plan lives in another wrapper's home: start a new one.
-			if (point && preset.canResume && !preset.canResume(known(thread, point.conversation), run)) point = undefined;
+			if (point && preset.canResume && !preset.canResume(known(thread!, point.conversation), run)) point = undefined;
 			const given = systemDigests(sys.parts);
 			const metaSystem = !!preset.sessionNewMeta;
 			// What this turn asks: the user messages after the last answer. Marked as stopped if the turn is cut (R2).
@@ -901,7 +898,7 @@ export const createAcpAdapter = (
 				runPrompt(t2, { prompt: freshPrompt(), systemAppend: sys.text, tools });
 			};
 			if (point) {
-				const had = givenTo(thread, point.conversation);
+				const had = givenTo(thread!, point.conversation);
 				const system = had ? systemUpdate(sys.parts, had) : sys.text;
 				respond(turn, out, options.signal, fresh);
 				runPrompt(turn, { prompt: buildPrompt({ system, update: !!had, messages: point.after, resumed: true, self, max: promptMax, cut }), resume: point.conversation, tools });
@@ -909,7 +906,7 @@ export const createAcpAdapter = (
 				respond(turn, out, options.signal);
 				runPrompt(turn, { prompt: freshPrompt(), systemAppend: sys.text, tools });
 			}
-		})().catch((e) => errorOut(out, `${label}: ${e?.message ?? e}`));
+		})().catch((e: any) => errorOut(out, `${label}: ${e?.message ?? e}`));
 		return out;
 	};
 
@@ -922,7 +919,7 @@ export const createAcpAdapter = (
 	});
 
 	// An MCP request from the shim (POST /api/mcp): { harness?, thread, turn?, method, params }.
-	const mcp = async ({ thread, turn: nonce, method, params } = {}) => {
+	const mcp = async ({ thread, turn: nonce, method, params }: Record<string, any> = {}) => {
 		const key = String(thread);
 		const turn = turns.get(key);
 		if (method === "tools/list") {
@@ -972,12 +969,12 @@ export const createAcpAdapter = (
 		model,
 		models: [{ alias: preset.alias ?? label, provider: providerId, modelId: model.id }],
 		capabilities,
-		billing: (info) => preset.billing?.(info, home) ?? { kind: "metered" },
-		describe: (m) => preset.describe?.(m, home) ?? `Model: ${label} (${m?.modelId ?? model.id}), run through an ACP agent CLI.`,
-		midTurn: (thread) => turns.has(String(thread)),
+		billing: (info?: any) => preset.billing?.(info, home) ?? { kind: "metered" },
+		describe: (m?: any) => preset.describe?.(m, home) ?? `Model: ${label} (${m?.modelId ?? model.id}), run through an ACP agent CLI.`,
+		midTurn: (thread: string | number) => turns.has(String(thread)),
 		// Stop pressed (its run already aborted): a turn streaming now is ended by its signal; one waiting on Log's tools
 		// between responses is not, so it is ended and the CLI cancelled here.
-		stop: (thread) => {
+		stop: (thread: string | number) => {
 			const t = turns.get(String(thread));
 			if (!t || t.listener) return;
 			log(`log: ${label} (thread ${t.thread}): stopped while it waited on a tool; cancelling it`);
