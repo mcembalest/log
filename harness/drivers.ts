@@ -16,7 +16,14 @@ import { get, set } from "../server/state.ts";
 import { GOOGLE_KEY_ITEM, googleApiKey } from "./models.ts";
 
 // Full names by model id; an id not listed shows as itself.
-const NAMES = { "claude-opus-5-5": "Claude Opus 5.5", "gemini-4-neon": "Gemini 4 Neon", "gpt-6.2-sol": "GPT-6.2 Sol" };
+const NAMES = {
+	"claude-opus-5-6": "Claude Opus 5.6",
+	"claude-opus-5-5": "Claude Opus 5.5",
+	"claude-fable-5-2": "Claude Fable 5.2",
+	"claude-sonnet-5-6": "Claude Sonnet 5.6",
+	"gemini-4-neon": "Gemini 4 Neon",
+	"gpt-6.2-sol": "GPT-6.2 Sol",
+};
 // The harness a thread's model runs through (log.ts: pi-durable's direct providers; agy.ts for AI Pro Neon).
 const HARNESS: Record<string, string> = { anthropic: "pi", google: "pi", openai: "pi", agy: "agy" };
 // What pays for Neon, by agy.ts plan: "pro" is the user's AI Pro sign-in (cost.ts QUOTA.agy), "key" their Gemini key.
@@ -24,8 +31,8 @@ const NEON_PAYER = { pro: "AI Pro", key: "API key" };
 
 // Claude Code's models for a worker (workers/engine.lua passes the id as --model), and the one it falls back to.
 export const WORKER_MODELS = [
-	{ id: "sonnet", name: "Sonnet 5.5" },
-	{ id: "opus", name: "Opus 5.5" },
+	{ id: "sonnet", name: "Sonnet 5.6" },
+	{ id: "opus", name: "Opus 5.6" },
 	{ id: "haiku", name: "Haiku 5.5" },
 ];
 export const WORKER_DEFAULT = "sonnet";

@@ -1,11 +1,11 @@
 // iOS ignores maximum-scale for pinches, so the chat blocks them itself: WebKit's gesture events are cancelled unless
 // the pinch is inside a dialog or drawer (the reader, the sheet), which keep their zoom. A zoom left over from before
 // (or from tapping a small input in a card) snaps back to 1 when the app is shown again, by rewriting the viewport tag.
-const inDialog = (t: EventTarget | null) => t instanceof Element && !!t.closest('[role="dialog"], [data-vaul-drawer], .mobile-sheet')
+const inDialog = (t: EventTarget | null) => t instanceof Element && !!t.closest('[role="dialog"], [data-vaul-drawer], .mobile-sheet, [data-reading]')
 
 function reset() {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
-  if (!meta || (window.visualViewport?.scale ?? 1) <= 1.01 || document.querySelector('[role="dialog"]')) return
+  if (!meta || (window.visualViewport?.scale ?? 1) <= 1.01 || document.querySelector('[role="dialog"], [data-vaul-drawer], [data-reading]')) return
   const c = meta.content
   meta.content = c + ", minimum-scale=1"
   requestAnimationFrame(() => (meta.content = c))

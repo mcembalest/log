@@ -279,7 +279,7 @@ export function collapseSys1Calls<
   T extends {
     id: number
     name: string
-    status: "running" | "ok" | "error" | "cancelled"
+    status: "running" | "parked" | "ok" | "error" | "cancelled"
     durationMs?: number
     start?: number
     end?: number

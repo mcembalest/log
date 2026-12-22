@@ -248,7 +248,7 @@ beside() {
       | sort_by(side($X.f; .f)) | first) as $n |
     if $n then "\($n.a)\tthe idle cel \(SIDES[side($X.f; $n.f)] | of) cel(\($x))"
     else [$mine[] | $F[.] | select(. and .w == $X.w and adjacent($X.f; .f))] as $kept |
-      ["above", "right", "below", "left"] | map(split_at($x; $X.f; .) as $s | {side: ., $s,
+      (if (($X.f[2] - $X.f[0]) * 1.4) >= ($X.f[3] - $X.f[1]) then ["right", "left", "above", "below"] else ["above", "below", "right", "left"] end) | map(split_at($x; $X.f; .) as $s | {side: ., $s,
         broke: [$kept[] | select(adjacent($s[0][1]; .f) | not) | .a]}) |
       (map(select(.broke == [])) | first) // first |
       "\(.s[1][0])\ta new cel \(.side | of) cel(\($x)), split from it; cel(\($x)) is now cel(\(.s[0][0]))" +
@@ -789,8 +789,9 @@ set_locked() {
   # write below (dirs, models, the formula) is to that address, or none is made (exit 3) and the job undone.
   if [ -n "$blk" ] && ! held "$t" "$blk"; then return 3; fi
   dprev=$(rec_get dirs "$t") || return 1; mprev=$(rec_get models "$t") || return 1
-  # dirs: the folder a cel opens in (or its agent starts in), handed to the engine, which takes it once.
-  if [ -n "$cwd" ]; then rec_put dirs "$t" "$(jq -nc --arg c "$cwd" '$c')" || return 1; fi
+  # dirs: the folder a cel opens in (or its agent/shell runs in), handed to the engine, which takes it once.
+  if [ -n "$cwd" ]; then rec_put dirs "$t" "$(jq -nc --arg c "$cwd" '$c')" || return 1
+  else rec_del dirs "$t" || return 1; fi
   # models: the model this formula's agent runs on, for the engine; for a contained one the command that starts it
   # (workers/contained and the job's record); for an --uncontained one uncontained: true, which the formula bar shows
   # (bar.lua). A set with none of them drops the cel's entry.

@@ -264,7 +264,9 @@ export const createCodemodeInspector = (dbPath: string) => {
 								: r.outSt === "cancelled"
 									? "cancelled"
 									: "error"
-							: "running";
+							: r.st === "sleeping" || r.st === "waiting"
+								? "parked"
+								: "running";
 					times.set(String(r.key), {
 						taskId: r.taskId,
 						fullCallId: r.fullCallId ?? `${callId}/${r.key}`,

@@ -26,7 +26,8 @@ export type CodemodeCall = {
   id: number
   name: string
   args: string
-  status: "running" | "ok" | "error" | "cancelled"
+  subject?: Record<string, unknown>
+  status: "running" | "parked" | "ok" | "error" | "cancelled"
   durationMs?: number
   error?: string
   start?: number
@@ -173,8 +174,8 @@ const parseArgs = (args: string): Record<string, unknown> => {
   return {}
 }
 
-const targetOf = (args: string): string => {
-  const o = parseArgs(args)
+const targetOf = (args: string, subject?: Record<string, unknown>): string => {
+  const o = subject && Object.keys(subject).length > 0 ? subject : parseArgs(args)
   if (typeof o.path === "string") {
     const clean = o.path.replace(/^\/Users\/[^/]+\/(?:Code\/[^/]+\/)?/, "")
     const parts = clean.split("/").filter(Boolean)
@@ -190,8 +191,11 @@ const targetOf = (args: string): string => {
   if (typeof o.query === "string") return o.query
   if (typeof o.pattern === "string") return o.pattern
   if (typeof o.url === "string") return o.url.replace(/^https?:\/\//, "")
-  if (typeof o.action === "string") return [o.action, o.id ?? o.title ?? ""].filter(Boolean).join(" ")
-  if (typeof o.topic === "string") return o.topic
+  if (typeof o.topic === "string") return typeof o.action === "string" ? `${o.action} ${o.topic}` : o.topic
+  if (typeof o.action === "string") {
+    const extra = o.id ?? o.title ?? o.garment ?? (Array.isArray(o.ids) ? o.ids.join(",") : Array.isArray(o.names) ? o.names.join(",") : "")
+    return [o.action, extra].filter(Boolean).join(" ")
+  }
   return ""
 }
 
@@ -298,7 +302,7 @@ function groupsOf(calls: CodemodeCall[]): CodemodeCall[][] {
   let end = -Infinity
   const now = Date.now()
   for (const c of timed) {
-    const ce = c.end ?? (c.status === "running" ? now : c.start! + (c.durationMs ?? 0))
+    const ce = c.end ?? (c.status === "running" || c.status === "parked" ? now : c.start! + (c.durationMs ?? 0))
     if (c.start! < end) out.at(-1)!.push(c)
     else out.push([c])
     end = Math.max(end, ce)
@@ -411,7 +415,7 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
         wires.push({
           d: `M${mxj} ${top + ch}C${mxj} ${bottom + FAN * 0.6} ${cx} ${bottom + FAN * 0.4} ${cx} ${bottom + FAN}`,
           strokeW: wireWidth(c.outputBytes),
-          dashed: c.status === "running",
+          dashed: c.status === "running" || c.status === "parked",
         })
       })
       y = bottom + FAN
@@ -471,7 +475,7 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
           const ch = boxHeightOf(c, cw)
           boxes.push({ call: c, x: xs[j], y: ry + BUS, w: cw, h: ch })
           wires.push({ d: `M${mxs[j]} ${ry}v${BUS}`, strokeW: 1.25 })
-          wires.push({ d: `M${mxs[j]} ${ry + BUS + ch}v${yb - (ry + BUS + ch)}`, strokeW: wireWidth(c.outputBytes), dashed: c.status === "running" })
+          wires.push({ d: `M${mxs[j]} ${ry + BUS + ch}v${yb - (ry + BUS + ch)}`, strokeW: wireWidth(c.outputBytes), dashed: c.status === "running" || c.status === "parked" })
         })
         lastTop = ry
         lastBottom = yb
@@ -492,6 +496,8 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
 
 function CallPopover({ call, ms, eff, children }: { call: CodemodeCall; ms?: number; eff: EffectClass; children: React.ReactNode }) {
   const bad = call.status === "error"
+  const parked = call.status === "parked"
+  const subjectEntries = call.subject ? Object.entries(call.subject).filter(([, v]) => v != null && v !== "") : []
   return (
     <Popover>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
@@ -500,13 +506,23 @@ function CallPopover({ call, ms, eff, children }: { call: CodemodeCall; ms?: num
           <span className="font-mono font-semibold">{call.name}</span>
           <span className="rounded bg-muted px-1.5 py-px font-mono text-[10px] text-muted-foreground">{typeTag(call)}</span>
           <span className="font-mono text-[10px] text-muted-foreground/75">{eff}</span>
-          <span className={cn(bad ? "text-red-500" : call.status === "ok" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
-            {call.status}
+          <span className={cn(bad ? "text-red-500" : parked ? "text-amber-600 dark:text-amber-400" : call.status === "ok" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+            {parked ? "parked" : call.status}
           </span>
           <span className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground">
             {[fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : ""].filter(Boolean).join(" · ")}
           </span>
         </div>
+        {subjectEntries.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap gap-1 border-b border-border/50 pb-1.5">
+            {subjectEntries.map(([k, v]) => (
+              <span key={k} className="inline-flex max-w-full items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[10px]">
+                <span className="text-muted-foreground">{k}</span>
+                <span className="truncate text-foreground">{Array.isArray(v) ? v.join(",") : String(v)}</span>
+              </span>
+            ))}
+          </div>
+        )}
         <pre className="max-h-48 overflow-auto font-mono text-meta whitespace-pre-wrap break-all text-muted-foreground">{call.args}</pre>
         {call.error && <pre className="mt-1 max-h-32 overflow-auto font-mono text-meta whitespace-pre-wrap text-red-500">{call.error}</pre>}
       </PopoverContent>
@@ -517,17 +533,18 @@ function CallPopover({ call, ms, eff, children }: { call: CodemodeCall; ms?: num
 function MorphismBox({ call, x, y, w, h, axisSpan }: Placed & { axisSpan: number }) {
   const eff = inferEffect(call)
   const bad = call.status === "error"
+  const parked = call.status === "parked"
   const running = call.status === "running"
   const ms = call.durationMs ?? (call.start !== undefined && call.end !== undefined ? call.end - call.start : undefined)
-  const tgt = targetOf(call.args)
+  const tgt = targetOf(call.args, call.subject)
   const sig = typeTag(call)
   const tip = [call.name, sig, tgt, fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : "", call.status !== "ok" ? call.status : ""].filter(Boolean).join(" · ")
 
   // Globally consistent latency bar flush along the box's bottom edge: exact same ms-to-fraction ratio across all messages.
   const innerW = Math.max(8, w - 16)
-  const barFrac = ms !== undefined && axisSpan > 0 ? Math.min(1, Math.max(0, ms / axisSpan)) : running ? 0.5 : 0
+  const barFrac = ms !== undefined && axisSpan > 0 ? Math.min(1, Math.max(0, ms / axisSpan)) : running || parked ? 0.5 : 0
   const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
-  const meta = [running ? "running…" : fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : ""].filter(Boolean).join(" · ")
+  const meta = [parked ? "parked…" : running ? "running…" : fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : ""].filter(Boolean).join(" · ")
   const sigChars = sig.length
   const nameBudget = Math.max(5, Math.floor((w - 28 - sigChars * 5.6) / 6.6))
 
@@ -593,7 +610,7 @@ function MorphismBox({ call, x, y, w, h, axisSpan }: Placed & { axisSpan: number
           stroke="currentColor"
           strokeOpacity={bad ? 0.85 : eff === "write" ? 0.55 : eff === "model" ? 0.65 : 0.35}
           strokeWidth={eff === "write" || bad ? 1.5 : 1.15}
-          strokeDasharray={call.status === "cancelled" || running ? "4 3" : undefined}
+          strokeDasharray={call.status === "cancelled" || running || parked ? "4 3" : undefined}
         />
         {/* Left effect accent bar for mutations & model calls */}
         {(eff === "write" || eff === "model" || bad) && (
@@ -762,7 +779,7 @@ function Waterfall({
         const y = padTop + i * rowH
         const eff = inferEffect(c)
         const bad = c.status === "error"
-        const running = c.status === "running"
+        const running = c.status === "running" || c.status === "parked"
         const ms = c.durationMs ?? (c.start !== undefined && c.end !== undefined ? c.end - c.start : undefined)
         const fracStart = model.hasTime && c.start !== undefined ? Math.max(0, Math.min(1, (c.start - model.t0) / axisSpan)) : i / model.sorted.length
         const fracEnd =
@@ -773,7 +790,7 @@ function Waterfall({
             : (i + 1) / model.sorted.length
         const bx = gutterW + fracStart * trackW
         const bw = Math.max(3, Math.min(gutterW + trackW - bx, (fracEnd - fracStart) * trackW))
-        const tgt = targetOf(c.args)
+        const tgt = targetOf(c.args, c.subject)
         const labelBudget = Math.max(8, Math.floor((gutterW - 22) / 6.3))
         const label = tgt ? cut(`${c.name} ${tgt}`, labelBudget) : cut(c.name, labelBudget)
         const tip = [c.name, typeTag(c), tgt, fmtMs(ms), c.outputBytes ? fmtBytes(c.outputBytes) : "", c.status !== "ok" ? c.status : ""].filter(Boolean).join(" · ")

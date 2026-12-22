@@ -145,8 +145,10 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 		return [...pick("memory"), ...pick("max")];
 	};
 
-	// Precision-filter cosine candidates in one shared-prefill Decisions API call (~$0.00004, 0 output tokens).
-	// Falls back to the stricter cosine floor if the classifier is unavailable or slow.
+	// Precision-filter cosine candidates in one shared-prefill System One call (~$0.00004, 0 output tokens) using
+	// TypeSafe's Companion Noul pattern: an explicit `any_relevant` gate drops the entire <recall> block when none of
+	// the candidates actually help answer user_message (preventing forced/noisy recall on short follow-ups).
+	const COMPANION_MIN_P = 0.42;
 	const filterHits = async (text: string, pool: any[]) => {
 		const fallback = () => {
 			const pick = (kind: string) => pool.filter((x) => x.kind === kind && x.s >= (MIN_SCORE as any)[kind]).slice(0, (TOP as any)[kind]);
@@ -158,28 +160,39 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 			user_message: text.slice(0, 1200),
 			candidates: Object.fromEntries(pool.map((h, i) => [`c${i}`, { kind: h.kind, source: h.ref, excerpt: clip(h.text) }])),
 		};
-		const questions = Object.fromEntries(
-			pool.map((_, i) => [
-				`c${i}`,
-				{
-					type: "bool",
-					instructions: `Is candidate c${i} genuinely relevant background or a prior preference/fact that helps answer user_message?`,
-					criteria: {
-						true: "Directly relevant to the topic, entity, preference, or decision in user_message.",
-						false: "Unrelated topic, superficial word overlap, or unhelpful noise.",
-					},
+		const questions: Record<string, any> = {
+			any_relevant: {
+				type: "bool",
+				instructions: "Does AT LEAST ONE candidate in `candidates` provide concrete, non-obvious background, preference, or prior decision genuinely needed to answer `user_message` (rather than superficial keyword overlap)?",
+				criteria: {
+					true: "At least one candidate is directly useful background for answering user_message.",
+					false: "None of the candidates are genuinely needed; user_message is self-contained or candidates are off-topic.",
 				},
-			]),
-		);
+			},
+		};
+		for (let i = 0; i < pool.length; i++) {
+			questions[`c${i}`] = {
+				type: "bool",
+				instructions: `Is candidate c${i} genuinely relevant background or a prior preference/fact that helps answer user_message?`,
+				criteria: {
+					true: "Directly relevant to the topic, entity, preference, or decision in user_message.",
+					false: "Unrelated topic, superficial word overlap, or unhelpful noise.",
+				},
+			};
+		}
 		const res = await classify({ state, questions }, 1600);
 		const clsMs = Date.now() - t1;
 		if (!res?.answers) return fallback();
+		const anyP = res.answers.any_relevant?.probability;
+		if (typeof anyP === "number" && anyP < COMPANION_MIN_P) {
+			return { hits: [], filtered: true, companionBlocked: true, anyP, clsMs, cost: res.usage?.cost?.total ?? 0 };
+		}
 		const scored = pool
 			.map((h, i) => ({ ...h, p: res.answers[`c${i}`]?.probability ?? 0 }))
 			.filter((h) => h.p >= DECISION_MIN_P)
 			.sort((a, b) => b.p - a.p);
 		const pick = (kind: string) => scored.filter((x) => x.kind === kind).slice(0, (TOP as any)[kind]);
-		return { hits: [...pick("memory"), ...pick("max")], filtered: true, clsMs, cost: res.usage?.cost?.total ?? 0 };
+		return { hits: [...pick("memory"), ...pick("max")], filtered: true, anyP, clsMs, cost: res.usage?.cost?.total ?? 0 };
 	};
 
 	// The <recall> block for the user's message text in thread (empty when off, short, slow or nothing is near).

@@ -176,6 +176,16 @@ export const artifactNamespace = {
 
 export const artifactTool = defineTool({
 	name: "artifact",
+	subject: (args: any) => {
+		const out: Record<string, string> = { action: String(args?.action ?? "list") };
+		if (args?.id != null) out.id = String(args.id);
+		if (args?.title) out.title = String(args.title).slice(0, 80);
+		if (args?.path) out.path = String(args.path).slice(0, 120);
+		if (args?.room != null) out.room = String(args.room);
+		if (args?.put?.id) out.garment = String(args.put.id);
+		if (args?.take) out.garment = String(args.take);
+		return out;
+	},
 	description:
 		"Artifacts, rooms, thread mail, flags, and thread clothes. " +
 		"create {title, type, source, room?, panel?} or create {path, room?} (don't repeat source in chat); " +

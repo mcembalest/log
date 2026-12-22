@@ -375,6 +375,12 @@ export const todoNamespace = {
 
 export const todoTool = defineTool({
 	name: "todo",
+	subject: (args: any): Record<string, string | number | string[]> => {
+		if (Array.isArray(args?.set)) return { action: "set", ids: args.set.map((x: any) => String(x?.id ?? "")).filter(Boolean).slice(0, 8) };
+		if (Array.isArray(args?.drop)) return { action: "drop", ids: args.drop.map(String).slice(0, 8) };
+		if (Array.isArray(args?.items)) return { action: "replace", count: args.items.length };
+		return { action: args?.done ? "list-all" : "list" };
+	},
 	description:
 		"Read or patch the todo list shown at the top of Log (use for 3+ step work). Bare call lists open items + done count (done: true shows all). " +
 		"Prefer patches: set: [{id, ...fields}] (null removes a field; unknown id appends with text+status) and drop: [ids]; pass base revision to avoid races. " +

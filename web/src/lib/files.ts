@@ -47,8 +47,9 @@ export function fileTarget(s: string | undefined, { images = true } = {}): FileT
     const path = u.searchParams.get("path")
     return path ? { path } : undefined
   }
-  const media = /^\/media\/([^/]+)$/.exec(u.pathname)
-  if (media && (images || !IMAGE.test(media[1]))) return { path: `/media/${decodeURIComponent(media[1])}` }
+  const media = /^\/media\/([^/]+(?:\/[^/]+)*)$/.exec(u.pathname)
+  if (media && !media[1].split("/").includes("..") && (images || !IMAGE.test(media[1])))
+    return { path: `/media/${decodeURIComponent(media[1])}` }
   return undefined
 }
 
@@ -65,8 +66,7 @@ export const fileUrl = (path: string) => `/api/file?path=${encodeURIComponent(pa
 export const dirname = (path: string) => path.replace(/\/[^/]*$/, "") || "/"
 export function resolveFrom(file: string, rel: string): string {
   if (rel.startsWith("/") || rel.startsWith("~")) return rel
-  // /media/x is a name in the media folder; its neighbours are too.
-  const parts = (file.startsWith("/media/") ? "/media" : dirname(file)).split("/")
+  const parts = dirname(file).split("/")
   for (const seg of rel.split("/")) {
     if (seg === "" || seg === ".") continue
     if (seg === "..") {

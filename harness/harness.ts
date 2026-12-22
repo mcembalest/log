@@ -98,6 +98,15 @@ export const harnessHooks = (adaptersFor) =>
 			];
 			if (own.length) await commitOwnTools(runtime, context, message, own);
 		},
+		// pi-durable 1.11 observe-only run-end hook: logs unanswered failures (restart_limit, faulted, orphaned, model_error)
+		// and cut after-answer phases without extra polling or watch overhead.
+		onRunEnd: (end, api) => {
+			if (end.kind === "unanswered" && end.reason !== "aborted" && end.reason !== "reset") {
+				console.log(`log: run ${api.conversationId} (task ${end.taskId}) ended unanswered (${end.reason})${end.detail ? `: ${String(end.detail).slice(0, 200)}` : ""}`);
+			} else if (end.kind === "answered" && end.cut) {
+				console.log(`log: run ${api.conversationId} (task ${end.taskId}) answered, afterRun cut (${end.cut})`);
+			}
+		},
 	});
 
 export const createHarnessRegistry = () => {

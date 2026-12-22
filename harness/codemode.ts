@@ -17,6 +17,16 @@ export const bashCap = defineExtension({
 	wraps: [
 		wrapTool({ name: "bash" }, (tool) => ({
 			...tool,
+			subject: (args: any): Record<string, string> => {
+				const raw = typeof args?.command === "string" ? args.command : "";
+				const line =
+					raw
+						.split("\n")
+						.map((l: string) => l.trim())
+						.find((l: string) => l && !l.startsWith("#") && !/^export\s+PATH=/.test(l) && !/^cd\s+\S+$/.test(l)) ??
+					raw.trim();
+				return { command: line.slice(0, 160) };
+			},
 			execute: async (args, api, context) => {
 				const timeout = Math.min(args.timeout ?? BASH_CAP_S, BASH_CAP_S);
 				try {

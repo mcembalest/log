@@ -28,6 +28,7 @@
 import { execFile, spawn } from "node:child_process";
 import { appendFileSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { query as bbQuery, summary as bbSummary } from "../server/blackboard.ts";
 import { listRuns } from "../server/runs.ts";
 import { turnOf } from "./hooks.ts";
 import { ADDR, refsOf } from "./jobs.ts";
@@ -56,8 +57,17 @@ const call = async (method, params = {}) => {
 		return undefined;
 	}
 };
-// The visible screen (rex capture --trim).
-const capture = (block) => rex(["capture", "-s", SESSION, "-b", block, "--trim"]);
+const SNAPSHOT_LUA = new URL("./sheet-snapshot.lua", import.meta.url).pathname;
+const snapshot = async (mode: "full" | "needs") => {
+	const out = await rex(["do", "-s", SESSION, SNAPSHOT_LUA, "--args", JSON.stringify({ mode })], 8000);
+	if (!out) return undefined;
+	try {
+		const line = out.trim().split("\n").findLast((l) => l.startsWith("{"));
+		return line ? JSON.parse(line) : undefined;
+	} catch {
+		return undefined;
+	}
+};
 const term = (method, block, args = {}) => call(`com.superlogical.terminal.${method}`, { block_id: block, args });
 
 const BLOCK_ID = /^block:[0-9a-f-]{36}$/;
@@ -133,6 +143,14 @@ export const taskTitle = (path) => {
 // choices 1..n in order (description lines between them allowed), which one is highlighted, and the question above.
 const OPTION = /^([❯›>]\s*)?(\d)[.)]\s+(.+)$/;
 const BORDER = /^[\s│┃]+|[\s│┃]+$/g;
+const RULE_LINE = /^[\s─━═\-─]+$/;
+const tailLines = (text: unknown, max = 5): string[] => {
+	const raw = String(text ?? "")
+		.split("\n")
+		.map((l) => l.replace(BORDER, "").trimEnd())
+		.filter((l) => l.trim() && !RULE_LINE.test(l) && !/^❯\s*$/.test(l.trim()) && !/^\s*⏵⏵/.test(l));
+	return raw.slice(-max).map((l) => l.slice(0, 140));
+};
 const choicesOf = (text) => {
 	const lines = String(text ?? "").split("\n").slice(-50).map((l) => l.replace(BORDER, ""));
 	let best;
@@ -261,7 +279,7 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 	};
 
 	const rootStatus = (r) => {
-		const root = r?.records?.find((x) => !x.id);
+		const root = Array.isArray(r?.records) ? r.records.find((x) => !x.id) : undefined;
 		return root ? { state: root.state, ...(root.kind && { kind: root.kind }), app: root.app, msg: root.msg ?? root.title, at: root.updated_at } : undefined;
 	};
 	// When each cel's state last changed, as seen here (first sight: the record's own time).
@@ -307,110 +325,134 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 		return undefined;
 	};
 
-	// ---- Needs you: how many cels of the active window need the user, by stateOf, from statuses and job records alone (no
-	// screens), cheap enough for the menu bar to ask every few seconds ----
+	// ---- Needs you: single in-server Lua snapshot (1 RPC instead of 20+ spawns), cheap enough for the menu bar ----
 	let needsCache = { at: 0, value: undefined };
 	const needs = async () => {
 		if (needsCache.value && Date.now() - needsCache.at < 2000) return needsCache.value;
-		const view = await call("session.view");
-		const w = view?.windows?.find((x) => x.window_id === view.active_window_id) ?? view?.windows?.[0];
+		const snap = await snapshot("needs");
+		const view = snap?.view;
+		const wins = Array.isArray(view?.windows) ? view.windows : [];
+		const w = wins.find((x) => x.window_id === view.active_window_id) ?? wins[0];
 		if (!w) return needsCache.value;
 		const value = { needs: 0, blocked: 0, working: 0 };
-		await Promise.all(
-			celsOf(w).map(async ({ block }) => {
-				const rawSt = rootStatus(await call("com.superlogical.terminal.program_status", { block_id: block }));
-				const fg = rawSt?.state === "working" && rawSt?.app === "formula" ? (await call("com.superlogical.terminal.process", { block_id: block }))?.foreground : undefined;
-				const st = fg && String(fg.argv0 ?? "").startsWith("-") ? { ...rawSt, state: "idle" } : rawSt;
-				// The one screen read here: an agent Rex calls idle may still have background work.
-				const { job } = jobsOf(block);
-				const busy = agentIdle(st) ? busyOf(await capture(block), job) : undefined;
-				const state = stateOf(st, job, busy);
-				if (state === "needs") value.needs++;
-				else if (state === "working") value.working++;
-				if (st?.state === "blocked") value.blocked++;
-			}),
-		);
+		for (const { block } of celsOf(w)) {
+			const b = snap.blocks?.[block];
+			const rawSt = rootStatus(b?.status);
+			const fg = rawSt?.state === "working" && rawSt?.app === "formula" ? b?.proc?.foreground : undefined;
+			const st = fg && String(fg.argv0 ?? "").startsWith("-") ? { ...rawSt, state: "idle" } : rawSt;
+			const { job } = jobsOf(block);
+			const busy = agentIdle(st) ? busyOf(b?.text, job) : undefined;
+			const state = stateOf(st, job, busy);
+			if (state === "needs") value.needs++;
+			else if (state === "working") value.working++;
+			if (st?.state === "blocked") value.blocked++;
+		}
 		needsCache = { at: Date.now(), value };
 		return value;
 	};
 
-	// ---- The sheet ----
+	// ---- The sheet: single in-server Lua RPC (1 spawn instead of 40+), with live ports, block flavor & Rex fleet ----
 	let sheetCache = { at: 0, value: undefined, pending: undefined };
 	const readSheet = async () => {
-		const [view, list] = await Promise.all([call("session.view"), call("session.list_blocks")]);
+		const snap = await snapshot("full");
+		const view = snap?.view;
 		if (!view) return undefined;
-		const blocks = new Map(); // id -> { label, window }
-		for (const b of list?.blocks ?? []) blocks.set(b.block_id, { label: b.label ?? "", placement: b.placement, window: b.window_id });
-		const windows = (view.windows ?? []).map((w) => {
-			for (const b of w.blocks ?? []) if (!blocks.has(b.block_id)) blocks.set(b.block_id, { label: b.label ?? "", placement: "placed", window: w.window_id });
+		const list = snap?.list;
+		const blocks = new Map(); // id -> { label, placement, window, creator, flavor }
+		for (const b of Array.isArray(list?.blocks) ? list.blocks : []) {
+			blocks.set(b.block_id, { label: b.label ?? "", placement: b.placement, window: b.window_id, creator: b.creator_name, flavor: b.flavor });
+		}
+		const windows = (Array.isArray(view.windows) ? view.windows : []).map((w) => {
+			for (const b of Array.isArray(w.blocks) ? w.blocks : []) if (!blocks.has(b.block_id)) blocks.set(b.block_id, { label: b.label ?? "", placement: "placed", window: w.window_id });
 			return { id: w.window_id, label: w.label ?? "", active: w.window_id === view.active_window_id, cels: celsOf(w) };
 		});
 		const fx = formulas();
+		const todoMap = new Map(todos().map((t: any) => [t.id, t]));
 		const info = {};
-		await Promise.all(
-			[...blocks].map(async ([id, b]) => {
-				const [size, status, text, proc] = await Promise.all([
-					term("size", id),
-					call("com.superlogical.terminal.program_status", { block_id: id }),
-					term("format", id, { format: "text", unwrap: true, trim: true, max_bytes: MAX_VT }),
-					call("com.superlogical.terminal.process", { block_id: id }),
-				]);
-				const fg = proc?.foreground;
-				const rawSt = rootStatus(status);
-				// A shell formula whose foreground is back at an interactive login shell (-zsh) is idle, not working.
-				const bareLogin = !!fg && String(fg.argv0 ?? "").startsWith("-");
-				const st = rawSt?.state === "working" && rawSt?.app === "formula" && bareLogin ? { ...rawSt, state: "idle" } : rawSt;
-				const line = lastLine(text?.content);
-				const { job, earlier } = jobsOf(id, b.label);
-				const busy = agentIdle(st) ? busyOf(await capture(id), job) : undefined;
-				const formula = fx.get(b.label);
-				const title = formulaTitle(job, formula);
-				const repo = shortRepo(job, fg?.cwd);
-				const fromId = job?.from ? String(job.from) : undefined;
-				const fromTitle = fromId ? threadTitle(Number(fromId)) : undefined;
-				const choices = st?.state === "blocked" ? choicesOf(text?.content) : undefined;
-				const done = st?.state === "done" ? lastDone(text?.content) : undefined;
-				const stk = job ? stuck(id) : undefined;
-				const state = stateOf(st, job, busy);
-				const at = sinceOf(id, st);
-				info[id] = {
-					label: b.label,
-					placement: b.placement,
-					cols: size?.columns,
-					rows: size?.rows,
-					status: st,
-					since: at,
-					...(fg && { program: String(fg.argv0 ?? fg.name ?? "").replace(/^-/, "").split("/").pop(), cwd: fg.cwd }),
-					...(repo && { repo }),
-					...(line && { line }),
-					state,
-					...(busy?.background && { background: busy.background }),
-					...(job && {
-						worker: job.name,
-						job: {
-							...settled(run(job), state, at),
-							...(title && { title }),
-							...(job.set && { set: job.set }),
-							...(job.todo && { todo: job.todo }),
-							...(job.checks && { check: true }),
-							...(job.waitingOn && { waitingOn: job.waitingOn }),
-							...(job.model && { model: job.model }),
-							...(job.modelWanted && { modelWanted: job.modelWanted }),
-							...(job.contained && { contained: true }),
-							...(job.landed?.commit && { landed: String(job.landed.commit).slice(0, 7) }),
-							...(job.outcome === "DONE" && !job.landed && (job.contained || job.worktree) && job.kind !== "shell" && { canLand: true }),
-							...(fromId && { from: { id: fromId, ...(fromTitle && { title: fromTitle }) } }),
-						},
-					}),
-					...(formula && { formula, reads: refsOf(formula), ...(!job && title && { title }) }),
-					...(earlier.length && { runs: earlier.slice(0, 8).map((r) => settled(run(r), "idle")) }),
-					...(choices && { choices }),
-					...(done && { done }),
-					...(stk && { stuck: stk }),
-				};
-			}),
-		);
-		return { revision: view.revision, windows, blocks: info, todos: todoCosts(), at: Date.now() };
+		for (const [id, b] of blocks) {
+			const data = snap.blocks?.[id] ?? {};
+			const size = data.size;
+			const status = data.status;
+			const content: string | undefined = data.text;
+			const fg = data.proc?.foreground;
+			const ports: number[] = Array.isArray(data.ports) ? [...new Set<number>(data.ports.map((p: any) => Number(p?.port)).filter((n: number) => Number.isInteger(n) && n > 0))].sort((a, z) => a - z) : [];
+			const rawSt = rootStatus(status);
+			// A shell formula whose foreground is back at an interactive login shell (-zsh) is idle, not working.
+			const bareLogin = !!fg && String(fg.argv0 ?? "").startsWith("-");
+			const st = rawSt?.state === "working" && rawSt?.app === "formula" && bareLogin ? { ...rawSt, state: "idle" } : rawSt;
+			const line = lastLine(content);
+			const tail = tailLines(content, 5);
+			const { job, earlier } = jobsOf(id, b.label);
+			const goalTodo: any = job?.todo ? todoMap.get(job.todo) : undefined;
+			const busy = agentIdle(st) ? busyOf(content, job) : undefined;
+			const formula = fx.get(b.label);
+			const title = formulaTitle(job, formula);
+			const repo = shortRepo(job, fg?.cwd);
+			const fromId = job?.from ? String(job.from) : undefined;
+			const fromTitle = fromId ? threadTitle(Number(fromId)) : undefined;
+			const choices = st?.state === "blocked" ? choicesOf(content) : undefined;
+			const done = st?.state === "done" ? lastDone(content) : undefined;
+			const stk = job ? stuck(id) : undefined;
+			const state = stateOf(st, job, busy);
+			const at = sinceOf(id, st);
+			info[id] = {
+				label: b.label,
+				placement: b.placement,
+				...(b.flavor && { flavor: b.flavor }),
+				...(ports.length && { ports }),
+				cols: size?.columns,
+				rows: size?.rows,
+				status: st,
+				since: at,
+				...(fg && { program: String(fg.argv0 ?? fg.name ?? "").replace(/^-/, "").split("/").pop(), cwd: fg.cwd }),
+				...(repo && { repo }),
+				...(line && { line }),
+				...(tail.length && { tail }),
+				...(goalTodo && { goal: { id: goalTodo.id, text: String(goalTodo.text ?? "").slice(0, 120), priority: !!goalTodo.priority } }),
+				state,
+				...(busy?.background && { background: busy.background }),
+				...(job && {
+					worker: job.name,
+					job: {
+						...settled(run(job), state, at),
+						...(title && { title }),
+						...(job.set && { set: job.set }),
+						...(job.todo && { todo: job.todo }),
+						...(job.checks && { check: true }),
+						...(job.waitingOn && { waitingOn: job.waitingOn }),
+						...(job.model && { model: job.model }),
+						...(job.modelWanted && { modelWanted: job.modelWanted }),
+						...(job.contained && { contained: true }),
+						...(job.landed?.commit && { landed: String(job.landed.commit).slice(0, 7) }),
+						...(job.outcome === "DONE" && !job.landed && (job.contained || job.worktree) && job.kind !== "shell" && { canLand: true }),
+						...(fromId && { from: { id: fromId, ...(fromTitle && { title: fromTitle }) } }),
+					},
+				}),
+				...(formula && { formula, reads: refsOf(formula), ...(!job && title && { title }) }),
+				...(earlier.length && { runs: earlier.slice(0, 8).map((r) => settled(run(r), "idle")) }),
+				...(choices && { choices }),
+				...(done && { done }),
+				...(stk && { stuck: stk }),
+			};
+		}
+		const hosts = Array.isArray(snap.hosts) ? snap.hosts.map((h: any) => ({ id: h.id, label: h.label, endpoint: h.endpoints?.[0] ?? "" })) : [];
+		let structuredRuns: any[] = [];
+		let bus: any = undefined;
+		try {
+			structuredRuns = listRuns(home, { kind: "run", limit: 12 }).map((r: any) => ({
+				...r,
+				record: undefined,
+				name: r.record?.name ?? r.id,
+				repo: shortRepo(r.record),
+				progress: r.record?.progress,
+				from: r.thread ? { id: String(r.thread), title: threadTitle(Number(r.thread)) } : undefined,
+				canLand: r.status === "DONE" && !r.record?.landed && !!(r.record?.contained || r.record?.worktree) && r.record?.kind !== "shell",
+				landed: r.record?.landed?.commit ? String(r.record.landed.commit).slice(0, 7) : undefined,
+				model: r.record?.model,
+			}));
+			bus = bbSummary(home);
+		} catch {}
+		return { revision: view.revision, windows, blocks: info, hosts, todos: todoCosts(), structuredRuns, bus, at: Date.now() };
 	};
 	// Each todo's cost, for By todo's ! at $100+ (UI.md §Rules 7 v16: containers sum what they hold): usage.cost over every
 	// job record (current and earlier runs) whose todo is that todo or a part below it, parents followed up the todo list,
@@ -617,6 +659,18 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 
 	// Answers true when it handled the request.
 	const handle = async (req, res, url, { json }) => {
+		if (url.pathname === "/api/blackboard") {
+			const limit = Number(url.searchParams.get("limit") ?? 60);
+			const topic = url.searchParams.get("topic") ?? undefined;
+			const status = (url.searchParams.get("status") ?? undefined) as any;
+			const rows = bbQuery({ limit, topic, status }, home).map((r) => ({
+				...r,
+				fromTitle: r.fromThread ? threadTitle(r.fromThread) : undefined,
+				toTitle: r.toThread ? threadTitle(r.toThread) : undefined,
+			}));
+			json(req, res, { rows, summary: bbSummary(home), at: Date.now() });
+			return true;
+		}
 		if (url.pathname === "/api/runs") {
 			const limit = Number(url.searchParams.get("limit") ?? 50);
 			const kind = url.searchParams.get("kind") ?? undefined;

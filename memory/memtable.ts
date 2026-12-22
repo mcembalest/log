@@ -148,6 +148,14 @@ export const memoryTool = ({ db }) =>
 	defineTool({
 		name: "memory",
 		callers: ["tools"],
+		subject: (args: any): Record<string, string> => {
+			if (args?.write?.topic) return { action: "write", topic: String(args.write.topic) };
+			if (args?.read) return { action: "read", topic: String(args.read) };
+			if (args?.search) return { action: "search", query: String(args.search).slice(0, 80) };
+			if (args?.delete) return { action: "delete", topic: String(args.delete) };
+			if (args?.history) return { action: "history", topic: String(args.history) };
+			return { action: "list" };
+		},
 		description:
 			"Long-term memory: the `memory` table in log.sqlite, one row per version of a topic (like me/preferences), every version kept. " +
 			"One action per call: { list } the live topics; { read: topic } its text; { search: text } live topics holding it; " +

@@ -305,6 +305,8 @@ export const standingTool = ({ harness, home }) =>
 	defineTool({
 		name: "standing",
 		callers: ["tools"],
+		subject: (args: any) =>
+			args?.list ? { action: "list" } : { action: args?.standing === false ? "drop" : "record", ...(args?.topic ? { topic: String(args.topic).slice(0, 60) } : {}) },
 		description:
 			"This thread's standing-asks ledger (shown to you every turn as the standing section; rows of log.sqlite's standing table). " +
 			"Record one of the user's standing asks: " +

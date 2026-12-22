@@ -37,11 +37,48 @@ export type Job = Run & {
 // addresses that line reads (-b); runs the cel's earlier jobs, newest first; choices a blocked cel's menu; done its
 // DONE: line; stuck the events watchdog's word.
 export type State = "needs" | "working" | "waiting" | "idle"
+export type StructuredRun = {
+  id: string
+  name?: string
+  kind: string
+  thread?: number | null
+  todo?: string | null
+  place?: string | null
+  status: string
+  started?: number | null
+  ended?: number | null
+  cost?: number | null
+  result?: string | null
+  checks?: string[]
+  parent?: string | null
+  dependsOn?: string[]
+  repo?: string
+  model?: string
+  landed?: string
+  canLand?: boolean
+  from?: { id: string; title?: string }
+  progress?: { turns?: number; lastTool?: string; lastText?: string; cost?: number; tokens?: number }
+}
+
+export type BusSummary = {
+  total: number
+  open: number
+  plugged: number
+  pluggedLocal: number
+  pluggedCloud: number
+  woken: number
+  read: number
+  plugRatePct: number
+  gateCostUsd: number
+}
+
 export type CelInfo = {
   label: string
   title?: string
   repo?: string
   placement?: string
+  flavor?: string
+  ports?: number[]
   cols?: number
   rows?: number
   status?: Status
@@ -55,14 +92,23 @@ export type CelInfo = {
   reads?: string[]
   runs?: Run[]
   line?: string
+  tail?: string[]
+  goal?: { id: string; text: string; priority?: boolean }
   choices?: Choices
   done?: string
   stuck?: { why: string; at: number }
 }
+export type RexHost = { id: string; label: string; endpoint?: string }
+
 export type Sheet = {
   revision: number
   windows: { id: string; label: string; active: boolean; cels: { block: string; rect: [number, number, number, number]; layer: string }[] }[]
   blocks: Record<string, CelInfo>
+  hosts?: RexHost[]
+  todos?: Record<string, number>
+  structuredRuns?: StructuredRun[]
+  bus?: BusSummary
+  at?: number
 }
 type Frame = { cols: number; rows: number; vt: string }
 
@@ -329,7 +375,7 @@ function CelTerm({ feed, full, control, onData, onPaused, fit = "contain" }: { f
 
 // ---- Bits ----
 export const celName = (info?: CelInfo) => (info?.label ? (["macro", "log"].includes(info.label) ? info.label : `cel(${info.label})`) : "cel")
-const tilde = (p?: string) => p?.replace(/^\/Users\/[^/]+/, "~")
+export const tilde = (p?: string) => p?.replace(/^\/Users\/[^/]+/, "~")
 // What a cel is called: its job in a few words (a checker's says so), a shell formula's command, else its program and
 // where it runs.
 export const titleOf = (i: CelInfo) =>

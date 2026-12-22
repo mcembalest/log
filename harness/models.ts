@@ -6,24 +6,44 @@ import { DEFAULT_EFFORT, NEON, neonEffort } from "./agy.ts";
 const piDir = `${homedir()}/.pi/agent`;
 export const authPath = `${piDir}/auth.json`;
 export const GOOGLE_KEY_ITEM = "gemini-api-work";
+export const TYPESAFE_KEY_ITEM = "typesafe-api";
+export const CLOUDFLARE_KEY_ITEM = "cloudflare-api";
+export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || "1e3b5ee960fd520d0dc33dac07133878";
 
-let cachedGoogleKey: string | null | undefined;
-export const googleApiKey = (): string | undefined => {
-	if (cachedGoogleKey !== undefined) return cachedGoogleKey ?? undefined;
+const keychainCache = new Map<string, string | null>();
+const keychainSecret = (item: string): string | undefined => {
+	if (keychainCache.has(item)) return keychainCache.get(item) ?? undefined;
 	try {
-		const k = execFileSync("security", ["find-generic-password", "-s", GOOGLE_KEY_ITEM, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-		cachedGoogleKey = k || null;
+		const k = execFileSync("security", ["find-generic-password", "-s", item, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+		keychainCache.set(item, k || null);
 	} catch {
-		cachedGoogleKey = null;
+		keychainCache.set(item, null);
 	}
-	return cachedGoogleKey ?? undefined;
+	return keychainCache.get(item) ?? undefined;
 };
+export const googleApiKey = (): string | undefined => keychainSecret(GOOGLE_KEY_ITEM);
+export const typesafeApiKey = (): string | undefined => {
+	if (process.env.TYPESAFE_API_KEY?.trim()) return process.env.TYPESAFE_API_KEY.trim();
+	const direct = keychainSecret(TYPESAFE_KEY_ITEM);
+	if (direct) return direct;
+	const cacheKey = "typesafe:jev";
+	if (keychainCache.has(cacheKey)) return keychainCache.get(cacheKey) ?? undefined;
+	try {
+		const k = execFileSync("security", ["find-generic-password", "-s", "typesafe", "-a", "jev", "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+		keychainCache.set(cacheKey, k || null);
+	} catch {
+		keychainCache.set(cacheKey, null);
+	}
+	return keychainCache.get(cacheKey) ?? undefined;
+};
+export const cloudflareApiKey = (): string | undefined => process.env.CLOUDFLARE_API_KEY?.trim() || process.env.CLOUDFLARE_API_TOKEN?.trim() || keychainSecret(CLOUDFLARE_KEY_ITEM);
 
-// The models the view's toggle offers, by the alias it shows ("Opus", "NeonApi", "Neon", "GPT").
+// The models the view's toggle offers, by the alias it shows ("Opus", "Fable", "NeonApi", "Neon", "GPT").
 // NeonApi is Gemini 4 Neon direct via pi-ai on AP's paid Gemini API key (Keychain gemini-api-work);
 // Neon is Gemini 4 Neon via Antigravity CLI (agy-pro acp) on personal AI Pro subscription quota.
 export const MODELS = {
-	Opus: { provider: "anthropic", modelId: "claude-opus-5-5" },
+	Opus: { provider: "anthropic", modelId: "claude-opus-5-6" },
+	Fable: { provider: "anthropic", modelId: "claude-fable-5-2" },
 	NeonApi: { provider: "google", modelId: "gemini-4-neon" },
 	Neon: NEON,
 	// Through pi's "Sign in with ChatGPT" (scripts/login.ts openai); offered only once that sign-in is in auth.json.
@@ -52,12 +72,22 @@ export const credentials = {
 			const key = googleApiKey();
 			if (key) return { type: "api_key", key };
 		}
+		if (id === "typesafe") {
+			const key = typesafeApiKey();
+			if (key) return { type: "api_key", key };
+		}
+		if (id === "cloudflare-workers-ai") {
+			const key = cloudflareApiKey();
+			if (key) return { type: "api_key", key, env: { CLOUDFLARE_ACCOUNT_ID } };
+		}
 		return undefined;
 	},
 	list: async () => {
 		const auth = loadAuth();
 		const list = Object.entries(auth).map(([providerId, c]: [string, any]) => ({ providerId, type: c.type }));
 		if (!auth.google && googleApiKey()) list.push({ providerId: "google", type: "api_key" });
+		if (!auth.typesafe && typesafeApiKey()) list.push({ providerId: "typesafe", type: "api_key" });
+		if (!auth["cloudflare-workers-ai"] && cloudflareApiKey()) list.push({ providerId: "cloudflare-workers-ai", type: "api_key" });
 		return list;
 	},
 	modify: async (id: string, fn: (c: any) => any) => {
@@ -75,8 +105,10 @@ export const credentials = {
 // (Gemini API key in Keychain, with neonEffort reasoning default), and OpenAI through Sign in with ChatGPT.
 import { createProvider } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { cloudflareWorkersAIProvider } from "@earendil-works/pi-ai/providers/cloudflare-workers-ai";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { typesafeProvider } from "@earendil-works/pi-ai/providers/typesafe";
 import { GEMINI_4_HELIUM, GEMINI_DECISION_2, googleDecisionsApi } from "./google-decisions.ts";
 import { DEFAULT_PI_AI_CAPABILITIES, piAiAdapter } from "./harness.ts";
 // Gemini 3+ rejects a function call it did not sign (another model's, e.g. Opus's before a switch to Neon): "Function
@@ -116,8 +148,22 @@ export const piAdapters = (home?: string): any[] => {
 		},
 		classifiers: { "google-decisions": googleDecisionsApi },
 	});
+	const tsBase = typesafeProvider();
+	const tsModels = tsBase.getAllModels();
+	const jevLatest = tsModels.find((m: any) => m.id === "jev-latest");
+	const hasJev116 = tsModels.some((m: any) => m.id === "jev-1.16.0");
+	const typesafe = jevLatest && !hasJev116
+		? createProvider({
+				id: tsBase.id,
+				name: tsBase.name,
+				baseUrl: tsBase.baseUrl,
+				auth: tsBase.auth,
+				models: [...tsModels, { ...jevLatest, id: "jev-1.16.0", name: "Jev 1.16 (LTSafe)", cost: { input: 0.042, output: 0, cacheRead: 0.042, cacheWrite: 0 } }],
+				classifiers: { "typesafe-system-one": { classify: (model, context, options) => tsBase.classify(model, context, options) } },
+			})
+		: tsBase;
 	return [
-		piAiAdapter({ provider: anthropicProvider(), models: [{ alias: "Opus", ...MODELS.Opus }] } as any),
+		piAiAdapter({ provider: anthropicProvider(), models: [{ alias: "Opus", ...MODELS.Opus }, { alias: "Fable", ...MODELS.Fable }] } as any),
 		piAiAdapter({
 			id: "pi-ai-google",
 			provider: googleWithExtras,
@@ -127,5 +173,7 @@ export const piAdapters = (home?: string): any[] => {
 				`Model: Gemini 4 Neon (${m?.modelId ?? "gemini-4-neon"}), direct via pi-ai on AP's paid Gemini API key (Keychain ${GOOGLE_KEY_ITEM}, billed per token). `,
 		} as any),
 		piAiAdapter({ id: "pi-ai-openai", provider: openaiProvider(), models: [{ alias: "GPT", ...MODELS.GPT }], capabilities: { ...DEFAULT_PI_AI_CAPABILITIES, caching: "implicit" } } as any),
+		piAiAdapter({ id: "pi-ai-typesafe", provider: typesafe, models: [], capabilities: { ...DEFAULT_PI_AI_CAPABILITIES, caching: "none" } } as any),
+		piAiAdapter({ id: "pi-ai-cloudflare", provider: cloudflareWorkersAIProvider(), models: [], capabilities: { ...DEFAULT_PI_AI_CAPABILITIES, caching: "none" } } as any),
 	];
 };

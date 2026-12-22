@@ -1595,10 +1595,10 @@ local function message(t, id, cmd)
   pending[t] = true
 end
 
--- A shell formula reports its own program status (Rex's OSC 7501: working, then done or error by its exit status), so
--- the job watcher (events.ts) sees its runs as it sees an agent's. "clear" first wipes the typed line off the screen.
-local function reported(cmd)
-  return "clear; printf '\\e]7501;state=working:app=formula\\e\\\\'; " .. cmd ..
+-- Shell formula wrapped with OSC 7501 status (working -> done|error) for events.ts; cd first when --cwd gave one.
+local function reported(cmd, cwd)
+  local body = cwd and ("cd '" .. cwd:gsub("'", "'\\''") .. "' && { " .. cmd:gsub("[;%s]+$", "") .. "; }") or cmd
+  return "clear; printf '\\e]7501;state=working:app=formula\\e\\\\'; " .. body ..
     "; rexcel_s=$?; printf '\\e]7501;state=%s:app=formula\\e\\\\' \"$([ $rexcel_s = 0 ] && echo done || echo error)\""
 end
 
@@ -1736,16 +1736,14 @@ local function run(t)
   -- "waits" says so ("a shell"); its job never takes the agent's runs (events.ts counts only app=formula).
   local p = rex.block.call(TERM, "process", { block_id = id })
   if not (p and is_shell(p.foreground)) then
-    waiting(t, p and is_agent(p.foreground) and "a shell" or nil)
-    pending[t] = true
-    return
+    waiting(t, p and is_agent(p.foreground) and "a shell" or nil); pending[t] = true; return
   end
-  waiting(t, nil)
-  pending[t] = nil
-  sent[id] = os.time()
+  local want, known = want_of(t, cmd)
+  if not known then pending[t] = true; return end
+  waiting(t, nil); pending[t], sent[id] = nil, os.time()
   begin(id)
   ran[t] = { formula = cmd, at = began[id].at }
-  type_into(id, reported(cmd))
+  type_into(id, reported(cmd, want))
 end
 
 -- Whether `rexcel stop` interrupted cel id just now (its "stopped" record, taken once); and false when that record

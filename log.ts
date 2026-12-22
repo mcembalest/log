@@ -16,8 +16,10 @@ import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { createRegistry, defineExtension, defineTool, Harness, LiveDoc, section } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
+import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { COMPACT_AT, CONTEXT_LIMIT, compaction, recordUsageDaily, readSnapshots, stream, usageReport } from "./usage/cost.ts";
 import { compactionHook, compactionText, handoffTool, threadTodos } from "./harness/compaction.ts";
 import { viewHook } from "./harness/view.ts";
@@ -172,6 +174,7 @@ const keysDb = openKeys(dbPath);
 const listenerSources = { software: softwareSource(), daily: dailySource({ db: listenerStore.db }) };
 const listenerTool = defineTool({
 	...LISTENER_TOOL,
+	subject: (a: any) => ({ action: a?.action ?? "list", ...(a?.name ? { name: a.name } : {}), ...(a?.id != null ? { id: a.id } : {}) }),
 	execute: async (args, api) => ({ output: [{ type: "text", text: await listenerOp({ store: listenerStore, sources: listenerSources }, api.conversationId, args) }] }),
 });
 // A failed Session never recovers, so log doesn't keep serving it:
@@ -179,11 +182,7 @@ const listenerTool = defineTool({
 let harnessRef; // set once the Harness is open
 let healing = false;
 // heal() may run before `push` (below) is set up: a push from there is skipped then, not a crash.
-const tellPush = (line) => {
-	try {
-		push.notify(line, "log-heal");
-	} catch {}
-};
+const tellPush = (line) => { try { push.notify(line, "log-heal"); } catch {} };
 let held; // { cause, holdMs, at } while a braked run holds on its loop's cause (heal.ts holding())
 const heal = (reason, error) => {
 	if (healing) return;
@@ -244,9 +243,8 @@ try {
 recordQuota(models); // Anthropic rate-limit headers onto each request span (quota.ts); before cuttable, so compaction calls count
 const cut = cuttable(models); // lets a steer cut the answer streaming now (steer.ts)
 const registry = createRegistry();
-registry.install(CodingTools);
-for (const e of [replaySafe, bashCap]) registry.install(e);
-registry.install(createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }) }));
+const images = await createNodePiImages();
+for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }) })]) registry.install(e);
 registry.install(
 	defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],
@@ -1096,7 +1094,7 @@ const serve = async (req, res) => {
 	if (url.pathname.startsWith("/api/cost/")) if (await costView.handle(req, res, url, { json })) return;
 	if (jobsView(req, res, url)) return;
 	if (whyView(req, res, url)) return;
-	if (url.pathname.startsWith("/api/sheet") || url.pathname.startsWith("/api/cel/") || url.pathname === "/api/runs" || url.pathname.startsWith("/api/runs/")) if (await sheetView.handle(req, res, url, { json })) return;
+	if (url.pathname.startsWith("/api/sheet") || url.pathname.startsWith("/api/cel/") || url.pathname === "/api/runs" || url.pathname.startsWith("/api/runs/") || url.pathname === "/api/blackboard") if (await sheetView.handle(req, res, url, { json })) return;
 	// "Something's wrong" from a screen (the routing map is web/src/lib/dispatch.ts):
 	// {to, screen, item?, tab?, title?, text, url, at} lands in the owner thread `to` as a third-person message, and a
 	// one-line copy goes to the Log room, which watches for repeats and drift. Answers {to, name, copy?}.

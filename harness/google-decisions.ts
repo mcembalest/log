@@ -156,15 +156,27 @@ export const googleDecisionsApi: ProviderClassifier = {
 	},
 };
 
-// Convenience helper for Log internals (mail triage, recall filtering): runs gemini-decision-2 through pi-ai's Models
-// when Google credentials are configured, returning undefined cleanly if unavailable or failed.
+// Convenience helper for Log internals (mail triage, recall filtering): runs System One classification through pi-ai's
+// Models with automatic failover across Google Decisions (gemini-decision-2) -> Cloudflare Clef-2 -> TypeSafe Jev.
+const PREFERRED_CLASSIFIERS = [
+	{ provider: "google", id: GEMINI_DECISION_2.id },
+	{ provider: "cloudflare-workers-ai", id: "@cf/cloudflare/clef-2" },
+	{ provider: "cloudflare-workers-ai", id: "@cf/cloudflare/clef" },
+	{ provider: "typesafe", id: "jev-1.16.0" },
+];
 export const makeDecisionClassifier = (models: any) => async (context: ClassifierContext, timeoutMs = 1500): Promise<ClassifierResult | undefined> => {
 	try {
 		const avail = await models.getAvailableOfType("classifier");
-		const m = avail.find((x: any) => x.provider === "google" && x.id === GEMINI_DECISION_2.id) ?? avail[0];
-		if (!m) return undefined;
-		const res: ClassifierResult = await models.classify(m, context, { timeoutMs });
-		return res?.stopReason === "stop" ? res : undefined;
+		if (!avail?.length) return undefined;
+		const ordered = [
+			...PREFERRED_CLASSIFIERS.map((p) => avail.find((x: any) => x.provider === p.provider && x.id === p.id)).filter(Boolean),
+			...avail.filter((x: any) => !PREFERRED_CLASSIFIERS.some((p) => p.provider === x.provider && p.id === x.id)),
+		];
+		for (const m of ordered.slice(0, 2)) {
+			const res: ClassifierResult = await models.classify(m, context, { timeoutMs }).catch(() => undefined as any);
+			if (res?.stopReason === "stop") return res;
+		}
+		return undefined;
 	} catch {
 		return undefined;
 	}

@@ -115,6 +115,11 @@ export const keysTool = ({ db }) =>
 	defineTool({
 		name: "keys",
 		callers: ["tools"],
+		subject: (args: any) => ({
+			action: args?.set?.length ? "set" : args?.retire?.length ? "retire" : "list",
+			...(args?.set?.length ? { names: args.set.map((k: any) => k?.name).filter(Boolean).slice(0, 6) } : {}),
+			...(args?.retire?.length ? { retire: args.retire.slice(0, 6) } : {}),
+		}),
 		description:
 			"This thread's keys, kept across compactions (shown to you as the keys section). `set`: [{ name, kind, value, scope? }], " +
 			"kind promise (to whom, what will be delivered), wait (what it waits on, when to check next) or constraint (a lesson, rule, path or id the work keeps using; " +

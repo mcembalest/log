@@ -53,6 +53,14 @@ export const historyTool = ({ harness }: { harness: () => any }) =>
 		name: "history",
 		callers: ["tools"],
 		replay: "safe",
+		subject: (args: any): Record<string, string | number> =>
+			args?.id != null
+				? { action: "read", id: Number(args.id) }
+				: args?.query
+					? { action: "search", query: String(args.query).slice(0, 80) }
+					: args?.tail
+						? { action: "tail", tail: Number(args.tail) }
+						: { action: "list" },
 		description:
 			"Search or read this conversation's own full raw history, including everything a compaction or handoff replaced: " +
 			"The user's messages, answers, tool results, compactions and resets. Newest first for search; oldest first for reads. " +

@@ -382,12 +382,26 @@ const components: Components = {
       </code>
     )
   },
-  // An image log points at as localhost loads from wherever this page came from, as in live blocks. Tapping it opens
-  // it on its own (Safari's viewer on a phone, where it can be pinched to full size; the browser from the panel).
+  // An image log points at as localhost loads from wherever this page came from, as in live blocks. When it belongs to
+  // log (/media/…, /api/file?…), tapping opens the in-app FileViewer modal so the iPhone home-screen app always has a
+  // Back/Close button back to chat instead of navigating to a dead-end raw image/GIF page.
   img: ({ node, src, ...props }) => {
     const url = typeof src === "string" ? src.replace(LOCAL_SERVER, location.origin) : src
+    const target = typeof url === "string" ? fileTarget(url) : undefined
     return (
-      <a href={typeof url === "string" ? url : undefined} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="block w-fit">
+      <a
+        href={typeof url === "string" ? url : undefined}
+        target={target ? undefined : "_blank"}
+        rel={target ? undefined : "noopener noreferrer"}
+        onClick={(e) => {
+          e.stopPropagation()
+          if (target) {
+            e.preventDefault()
+            openFile(target)
+          }
+        }}
+        className="block w-fit"
+      >
         <img {...props} src={url} />
       </a>
     )

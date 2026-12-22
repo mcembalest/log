@@ -5,7 +5,7 @@
 // earlier runs and live screen under it): beside the view when wide, replacing it (with Back) when narrow.
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { GitMerge, Pencil, Play, Square, Trash2, X } from "lucide-react"
-import { Answer, Cel, Glyph, celName, postCel, postSheet, shownState, stateOf, stopped, titleOf, useFeeds, useSheet, useWide, windowOf, type CelInfo, type Sheet, type State } from "@/components/cel"
+import { Answer, Cel, Glyph, celName, postCel, postSheet, shownState, stateOf, stopped, titleOf, useFeeds, useSheet, useWide, windowOf, type CelInfo, type Sheet, type State, type StructuredRun } from "@/components/cel"
 import { CostPill } from "@/components/CostPill"
 import { CostAlert } from "@/components/CostAlert"
 import { HoldupLine, useTodosLive } from "@/components/HoldupLine"
@@ -367,6 +367,105 @@ function Panel({
   )
 }
 
+// ---- A decoupled 4-Layer structured run panel (workers/runner.ts) ----
+function RunPanel({ run, onClose }: { run: StructuredRun; onClose?: () => void }) {
+  const [trace, setTrace] = useState<string>("")
+  const [actBusy, setActBusy] = useState(false)
+  const [actMsg, setActMsg] = useState<string>()
+
+  useEffect(() => {
+    let alive = true
+    const load = async () => {
+      try {
+        const r = await fetch(`/api/runs/${run.id}/log`)
+        if (r.ok && alive) {
+          const j = await r.json()
+          setTrace(typeof j?.log === "string" ? j.log : "")
+        }
+      } catch {}
+    }
+    load()
+    if (run.status === "running") {
+      const id = setInterval(load, 2500)
+      return () => {
+        alive = false
+        clearInterval(id)
+      }
+    }
+    return () => {
+      alive = false
+    }
+  }, [run.id, run.status])
+
+  const doLand = async () => {
+    setActBusy(true)
+    setActMsg(undefined)
+    const r = await postSheet("land", { job: run.id })
+    setActBusy(false)
+    setActMsg(r.error ? r.error : r.out || "landed")
+  }
+
+  const running = run.status === "running"
+  const state: State = running ? "working" : run.status === "FAILED" ? "needs" : run.status === "waiting" ? "waiting" : "idle"
+  const c = run.cost ?? 0
+
+  return (
+    <div data-panel className="flex flex-col gap-3 p-4">
+      <div className="flex items-start gap-2">
+        <Glyph i={{ label: run.id, state }} className="mt-1" />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-meta text-muted-foreground">
+            <span>{run.id}</span>
+            <span className="rounded bg-violet-500/12 px-1 py-0.5 text-[10px] text-violet-700 dark:text-violet-300">stream-json</span>
+            {run.repo && <span>· {run.repo}</span>}
+          </div>
+          <div className="text-sm font-medium break-words">{run.name ?? run.id}</div>
+        </div>
+        {onClose && (
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close panel" className="shrink-0 rounded-full text-muted-foreground">
+            <X className="size-4" />
+          </Button>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-note">
+        <span>{[run.status, run.place ?? "container", run.model, run.ended ? ago(run.ended) : run.started ? ago(run.started) : undefined, c > 0 ? usd(c) : undefined].filter(Boolean).join(" · ")}</span>
+        <CostPill cost={c} />
+        {run.landed && <span className="font-mono text-xs text-emerald-700 dark:text-emerald-400">✓ {run.landed}</span>}
+      </div>
+
+      {run.canLand && (
+        <div className="flex items-center gap-1.5">
+          <Button variant="outline" size="sm" disabled={actBusy} onClick={() => void doLand()} className="h-7 gap-1 px-2 text-xs text-emerald-700 dark:text-emerald-400">
+            <GitMerge className="size-3" />
+            {actBusy ? "Landing…" : "Land"}
+          </Button>
+        </div>
+      )}
+      {actMsg && <div className="font-mono text-xs text-muted-foreground">{actMsg}</div>}
+
+      {run.result && (
+        <div className="rounded-md border border-border/70 bg-muted/30 px-2.5 py-2 font-mono text-xs leading-relaxed break-words text-foreground/90">
+          {run.result}
+        </div>
+      )}
+
+      {!!run.dependsOn?.length && (
+        <div className="font-mono text-xs text-muted-foreground">
+          Depends on: <span className="text-foreground">{run.dependsOn.join(", ")}</span>
+        </div>
+      )}
+
+      <div className="flex flex-col gap-1">
+        <div className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Live trace (~/.log/runs/{run.id}.log)</div>
+        <pre className="max-h-80 overflow-auto rounded-md border border-zinc-800/80 bg-zinc-950 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-200">
+          {trace || "(no trace lines yet)"}
+        </pre>
+      </div>
+    </div>
+  )
+}
+
 // ---- The window ----
 const VIEWS = { map: "Sheet", state: "By state", todo: "By todo" }
 type View = keyof typeof VIEWS
@@ -379,6 +478,7 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
   const [kept, setView] = useView<string>(VIEW, "map")
   const view: View = kept === "state" || kept === "todo" ? kept : "map"
   const [picked, setPicked] = useState<string>()
+  const [pickedRunId, setPickedRunId] = useState<string>()
   const [alone, setAlone] = useState<string>() // a cel opened alone, full size (⤢ in its screen)
   const [editTrigger, setEditTrigger] = useState(0)
   const { sent, answer } = useAnswers(sheet)
@@ -395,7 +495,15 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
   useEffect(() => setPicked(wanted), [wanted])
   const rows: Row[] = useMemo(() => (sheet ? windowOf(sheet).cels.filter((c) => sheet.blocks[c.block]).map((c) => [c.block, sheet.blocks[c.block]]) : []), [sheet])
   const sel = picked && sheet?.blocks[picked] ? picked : undefined
-  const pick = (b: string) => setPicked((p) => (p === b && wide ? undefined : b))
+  const selRun = pickedRunId ? sheet?.structuredRuns?.find((r) => r.id === pickedRunId) : undefined
+  const pick = (b: string) => {
+    setPickedRunId(undefined)
+    setPicked((p) => (p === b && wide ? undefined : b))
+  }
+  const pickRun = (id: string) => {
+    setPicked(undefined)
+    setPickedRunId((cur) => (cur === id && wide ? undefined : id))
+  }
   const p: Pick = { sel, pick, sent, answer, costs }
   const choose = (v: string) => setView(v)
   const needs = rows.filter(([, i]) => shownState(i) === "needs")
@@ -413,7 +521,7 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
       <Tabs value={view} onValueChange={choose}>
         <TabsList>{Object.entries(VIEWS).map(([v, name]) => <TabsTrigger key={v} value={v}>{name}</TabsTrigger>)}</TabsList>
         <TabsContent value="map" className="pt-2">
-          <SheetGrid sheet={sheet} sel={sel} pick={pick} costs={costs} sent={sent} answer={answer} editTrigger={editTrigger} />
+          <SheetGrid sheet={sheet} sel={sel} pick={pick} pickedRunId={pickedRunId} onPickRun={pickRun} sent={sent} answer={answer} editTrigger={editTrigger} />
         </TabsContent>
         <TabsContent value="state" className="flex flex-col gap-3 pt-2">
           {STATES.map(([s, title]) => <Group key={s} title={title} rows={rows.filter(([, i]) => shownState(i) === s)} {...p} />)}
@@ -426,10 +534,12 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
   ) : (
     <div className="grid h-40 place-items-center text-note text-muted-foreground">{error ? "Can't reach Rex." : "Loading the sheet…"}</div>
   )
-  const panel = sel && sheet && (
+  const panel = sel && sheet ? (
     <Panel key={sel} block={sel} sheet={sheet} onClose={wide ? () => setPicked(undefined) : undefined} onExpand={() => setAlone(sel)} onEditFormula={editFromPanel} {...p} />
-  )
-  const back = alone ? () => setAlone(undefined) : !wide && sel ? () => setPicked(undefined) : undefined
+  ) : selRun ? (
+    <RunPanel key={selRun.id} run={selRun} onClose={wide ? () => setPickedRunId(undefined) : undefined} />
+  ) : undefined
+  const back = alone ? () => setAlone(undefined) : !wide && (sel || selRun) ? () => { setPicked(undefined); setPickedRunId(undefined) } : undefined
 
   return (
     <Modal wide title="Workers" icon={<SystemIcon name="Workers" />} back={back} lesson="workers" onClose={onClose} data-modal="sheet" data-sheet>

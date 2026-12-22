@@ -340,6 +340,17 @@ export const sqlTool = ({
 }) =>
 	defineTool({
 		name: "sql",
+		subject: (args: any, outcome?: any) => {
+			const out: Record<string, string | number | string[]> = {};
+			if (args?.db) out.db = String(args.db).slice(0, 80);
+			if (args?.out) out.path = String(args.out).slice(0, 120);
+			if (args?.tables && typeof args.tables === "object") out.tables = Object.keys(args.tables).slice(0, 8);
+			const q = typeof args?.query === "string" ? args.query.replace(/\s+/g, " ").trim() : "";
+			if (q) out.query = q.slice(0, 120);
+			const rows = outcome?.structuredOutput?.rowCount;
+			if (typeof rows === "number") out.rows = rows;
+			return out;
+		},
 		description:
 			"Run SQL natively via DuckDB (reads Parquet, JSON/JSONL, CSV, read-only SQLite/DuckDB databases, and in-memory JS arrays via tables) and emit its real relational-algebra execution wiring plan with row counts, bytes scanned, and per-operator timings. Use db: 'log' for ~/.log/log.sqlite, attach: { alias: path } for multi-DB joins, tables: { name: jsArray } to SQL-join in-memory JS/classifier results, and out: '/path/out.parquet' to materialize large results directly to disk with zero LLM context cost.",
 		parameters: obj({

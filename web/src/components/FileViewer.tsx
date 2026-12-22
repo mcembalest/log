@@ -8,6 +8,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Markdown, { type Components } from "react-markdown"
 import type { PluggableList } from "unified"
 import { ChevronRight, Download, Ellipsis, File, FileText, Folder, Image as ImageIcon, ListTree, Lock, MessagesSquare, SquarePen } from "lucide-react"
+import { JumpTo, Pdf, Where } from "@/components/PdfViewer"
+import { ZoomControls, ZoomResetButton, useReaderZoom } from "@/components/ReaderZoom"
 import { toast } from "sonner"
 import { openArtifact, rootOf, useArtifacts } from "@/components/ArtifactCard"
 import { type Mention, mentionsOf } from "@/lib/mentions"
@@ -30,10 +32,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Item as RowItem } from "@/components/ui/item"
 
@@ -292,210 +292,6 @@ function Table({ text, sep }: { text: string; sep: string }) {
   )
 }
 
-// Where you are in a long document: a quiet pill at the bottom ("12 / 355", "37%"); tapping it offers a jump.
-function Where({ label, children }: { label: string; children: (close: () => void) => React.ReactNode }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="pointer-events-none sticky bottom-3 z-10 flex justify-center">
-      <Popover open={open} onOpenChange={setOpen}>
-        <PopoverTrigger asChild>
-          <Button variant="outline" size="sm" className="pointer-events-auto rounded-full bg-background/85 text-xs text-muted-foreground tabular-nums shadow-sm backdrop-blur">
-            {label}
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent side="top" className="w-60">
-          {children(() => setOpen(false))}
-        </PopoverContent>
-      </Popover>
-    </div>
-  )
-}
-
-function JumpTo({ label, max, value, go }: { label: string; max: number; value: number; go: (n: number) => void }) {
-  return (
-    <form
-      className="flex items-center gap-2"
-      onSubmit={(e) => {
-        e.preventDefault()
-        const n = Number(new FormData(e.currentTarget).get("n"))
-        if (n >= 0) go(Math.min(max, n))
-      }}
-    >
-      <span className="shrink-0 text-xs text-muted-foreground">{label}</span>
-      <Input name="n" type="number" inputMode="numeric" min={0} max={max} defaultValue={value} className="h-8 text-base md:text-sm" />
-      <Button type="submit" size="sm">
-        Go
-      </Button>
-    </form>
-  )
-}
-
-// A PDF, drawn by pdf.js, each page as it scrolls near. Not the browser's own viewer: iOS Safari shows only the
-// first page of a PDF in a frame, and the menu bar panel's web view may show none. Every page is laid out at the first
-// page's shape (a book's pages agree) and corrected when drawn, so a 355-page scan opens at once.
-// A big file is read by range only: pdf.js otherwise streams the whole file alongside, which over the phone's link
-// fills the Mac's upload queue and holds up the ranges the first page needs. A small one streams (it's there in about
-// a second). ?reader=1 has the server copy a scan's page dictionaries to the end (files.ts, pdftail.ts), so opening
-// doesn't read nearly the whole file to find them.
-const PDF_STREAM_MAX = 4 * 1024 * 1024
-function Pdf({ path, size, place, onPlace }: { path: string; size: number; place?: Pos; onPlace: OnPlace }) {
-  const box = useRef<HTMLDivElement>(null)
-  const mobile = useMobile()
-  const [doc, setDoc] = useState<import("pdfjs-dist").PDFDocumentProxy>()
-  const [ratio, setRatio] = useState(0.75)
-  const [failed, setFailed] = useState(false)
-  const [page, setPage] = useState(1)
-  const [fit, setFit] = useState<"width" | "page">(mobile ? "width" : "page")
-  const [viewH, setViewH] = useState(800)
-  useEffect(() => {
-    let live = true
-    let d: import("pdfjs-dist").PDFDocumentProxy | undefined
-    ;(async () => {
-      const pdfjs = await import("pdfjs-dist")
-      pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default
-      d = await pdfjs.getDocument({
-        url: `${fileUrl(path)}&reader=1`,
-        disableAutoFetch: true,
-        disableStream: size > PDF_STREAM_MAX,
-        wasmUrl: "/pdfjs/wasm/",
-        standardFontDataUrl: "/pdfjs/standard_fonts/",
-        cMapUrl: "/pdfjs/cmaps/",
-      }).promise
-      const v = (await d.getPage(1)).getViewport({ scale: 1 })
-      if (!live) return d.destroy()
-      setRatio(v.width / v.height)
-      setDoc(d)
-    })().catch(() => live && setFailed(true))
-    return () => {
-      live = false
-      d?.destroy()
-    }
-  }, [path])
-  const canvases = () => [...(box.current?.querySelectorAll("canvas") ?? [])]
-  const jump = (n: number, f = 0) => {
-    const cs = canvases()
-    const c = cs[Math.min(n, cs.length) - 1]
-    const sc = scrollerOf(box.current)
-    if (c && sc) sc.scrollTop = c.offsetTop + f * c.offsetHeight - 12
-  }
-  // Back to where it was left, once the pages are laid out.
-  const restored = useRef(false)
-  // Fit page sizes pages by the view's height: measure it first, or the pages move after the jump.
-  useLayoutEffect(() => {
-    const sc = scrollerOf(box.current)
-    if (!doc || !sc || restored.current) return
-    if (sc.clientHeight !== viewH) return setViewH(sc.clientHeight)
-    restored.current = true
-    if (place?.page) jump(place.page, place.f ?? 0)
-  }, [doc, viewH]) // eslint-disable-line react-hooks/exhaustive-deps
-  // Which page is in view, and the place to keep.
-  useEffect(() => {
-    const sc = scrollerOf(box.current)
-    if (!doc || !sc) return
-    setViewH(sc.clientHeight)
-    let frame = 0
-    const onScroll = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        const cs = canvases()
-        const y = sc.scrollTop + sc.clientHeight / 3
-        let lo = 0
-        let hi = cs.length - 1
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1
-          if (cs[mid].offsetTop + cs[mid].offsetHeight < y) lo = mid + 1
-          else hi = mid
-        }
-        const c = cs[lo]
-        const f = Math.max(0, Math.min(1, (sc.scrollTop + 12 - c.offsetTop) / c.offsetHeight))
-        setPage(lo + 1)
-        onPlace({ page: lo + 1, f: Math.round(f * 1000) / 1000 }, `p. ${lo + 1} of ${doc.numPages}`)
-      })
-    }
-    sc.addEventListener("scroll", onScroll, { passive: true })
-    const ro = new ResizeObserver(() => setViewH(sc.clientHeight))
-    ro.observe(sc)
-    return () => {
-      sc.removeEventListener("scroll", onScroll)
-      ro.disconnect()
-      cancelAnimationFrame(frame)
-    }
-  }, [doc, onPlace])
-  useEffect(() => {
-    if (!doc || !box.current) return
-    const drawn = new Map<number, { cancel: () => void }>()
-    const io = new IntersectionObserver(
-      (items) => {
-        for (const it of items) {
-          const canvas = it.target as HTMLCanvasElement
-          const n = Number(canvas.dataset.page)
-          if (it.isIntersecting && !drawn.has(n)) {
-            const task = { cancel: () => {} }
-            drawn.set(n, task)
-            doc.getPage(n).then((page) => {
-              const v1 = page.getViewport({ scale: 1 })
-              if (Math.abs(v1.width / v1.height - ratio) > 0.01) canvas.style.aspectRatio = `${v1.width} / ${v1.height}`
-              const scale = (canvas.clientWidth / v1.width) * Math.min(devicePixelRatio, 2)
-              const viewport = page.getViewport({ scale })
-              canvas.width = viewport.width
-              canvas.height = viewport.height
-              const r = page.render({ canvas, viewport })
-              task.cancel = () => r.cancel()
-              r.promise.catch((e) => e?.name !== "RenderingCancelledException" && console.warn("pdf page", n, e))
-            })
-          } else if (!it.isIntersecting && drawn.has(n)) {
-            // Far off screen: let the memory go (iOS kills a tab that holds too many big canvases).
-            drawn.get(n)?.cancel()
-            drawn.delete(n)
-            canvas.width = canvas.height = 0
-          }
-        }
-      },
-      { root: scrollerOf(box.current), rootMargin: "150% 0px" },
-    )
-    canvases().forEach((c) => io.observe(c))
-    return () => {
-      io.disconnect()
-      drawn.forEach((t) => t.cancel())
-    }
-  }, [doc, ratio, fit, viewH])
-  if (failed) return <Empty>Couldn't read this PDF.</Empty>
-  if (!doc) return <Loading />
-  const n = doc.numPages
-  // Fit page: each page as tall as the view; fit width: as wide as the column.
-  const width = fit === "page" ? `min(100%, ${Math.round((viewH - 24) * ratio)}px)` : "100%"
-  return (
-    <>
-      <div ref={box} className="flex flex-col items-center gap-3 bg-muted/50 p-3">
-        {Array.from({ length: n }, (_, i) => (
-          <canvas key={i} data-page={i + 1} className="bg-white shadow-sm" style={{ width, aspectRatio: ratio }} />
-        ))}
-      </div>
-      <Where label={`${page} / ${n}`}>
-        {(close) => (
-          <div className="flex flex-col gap-3">
-            <JumpTo
-              label="Page"
-              max={n}
-              value={page}
-              go={(p) => {
-                jump(Math.max(1, p))
-                close()
-              }}
-            />
-            {!mobile && (
-              <ToggleGroup type="single" variant="outline" size="sm" value={fit} onValueChange={(v) => v && setFit(v as "width" | "page")}>
-                <ToggleGroupItem value="page">Fit page</ToggleGroupItem>
-                <ToggleGroupItem value="width">Fit width</ToggleGroupItem>
-              </ToggleGroup>
-            )}
-          </div>
-        )}
-      </Where>
-    </>
-  )
-}
-
 // Plain text of any size (a 43 MB llms-full.txt included): read 256 KB at a time by range, cut at line ends, with
 // at most three pieces on the page; more come in as you near either end, and the far ones go. The place is a byte.
 const CHUNK = 256 * 1024
@@ -671,6 +467,7 @@ const Empty = ({ children }: { children: React.ReactNode }) => <div className="p
 function TextBody({ meta, line, md, go, place, onPlace }: { meta: Meta; line?: number; md: MarkdownSetup; go: (path: string) => void; place?: Pos; onPlace: OnPlace }) {
   const { text, done, more, loaded } = useText(meta.path, meta.size)
   const box = useRef<HTMLDivElement>(null)
+  const { zoom, zoomIn, zoomOut, resetZoom } = useReaderZoom(box, { min: 0.8, max: 2.5, doubleTapTo: 1.5 })
   const markdown = useMemo<Components>(
     () => ({
       ...md.components,
@@ -768,11 +565,44 @@ function TextBody({ meta, line, md, go, place, onPlace }: { meta: Meta; line?: n
     body = <Code text={pretty} name="x.json" line={line} />
   } else if (/\.html?$/i.test(meta.name) && readable(meta.path) && done) return <Html text={text} path={meta.path} />
   else body = <Code text={text} name={meta.name} line={line} />
+  const zoomed = Math.abs(zoom - 1) > 0.02
   return (
-    <div ref={box}>
+    <div ref={box} data-zoom={zoom} style={zoomed ? { zoom } : undefined}>
       {body}
       {tail}
+      {readable(meta.path) && (
+        <div className="pointer-events-none sticky bottom-3 z-10 flex items-center justify-center gap-1.5" style={zoomed ? { zoom: 1 / zoom } : undefined}>
+          <Where label={`${Math.round(zoom * 100)}%`} inline>
+            {() => <ZoomControls zoom={zoom} onOut={zoomOut} onIn={zoomIn} onReset={resetZoom} />}
+          </Where>
+          {zoomed && <ZoomResetButton onReset={resetZoom} />}
+        </div>
+      )}
     </div>
+  )
+}
+
+function ImageViewer({ path, name }: { path: string; name: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const { zoom, zoomIn, zoomOut, resetZoom } = useReaderZoom(box, { min: 1, max: 5, doubleTapTo: 2.5 })
+  const zoomed = zoom > 1.02
+  return (
+    <>
+      <div ref={box} data-zoom={zoom} className={cn("grid min-h-full min-w-fit p-4", zoomed ? "place-items-start" : "place-items-center")}>
+        <img
+          src={fileUrl(path)}
+          alt={name}
+          className="rounded-lg"
+          style={zoomed ? { width: `${Math.round(zoom * 100)}vw`, maxWidth: "none" } : { maxHeight: "100%", maxWidth: "100%" }}
+        />
+      </div>
+      <div className="pointer-events-none sticky bottom-3 z-10 flex items-center justify-center gap-1.5">
+        <Where label={`${Math.round(zoom * 100)}%`} inline>
+          {() => <ZoomControls zoom={zoom} onOut={zoomOut} onIn={zoomIn} onReset={resetZoom} />}
+        </Where>
+        {zoomed && <ZoomResetButton onReset={resetZoom} />}
+      </div>
+    </>
   )
 }
 
@@ -792,11 +622,7 @@ function Body({ loaded, line, md, go, raw, onPlace }: { loaded: Loaded; line?: n
       if (entries.filter((e) => isImage(e.name)).length >= Math.max(2, entries.length / 2)) return <Gallery path={meta.path} entries={entries} open={go} />
       return <FileList path={meta.path} entries={entries} open={go} />
     case "image":
-      return (
-        <div className="grid min-h-full place-items-center p-4">
-          <img src={fileUrl(meta.path)} alt={meta.name} className="max-h-full max-w-full rounded-lg" />
-        </div>
-      )
+      return <ImageViewer path={meta.path} name={meta.name} />
     case "pdf":
       return <Pdf path={meta.path} size={meta.size} place={place} onPlace={onPlace} />
     case "binary":
@@ -1080,7 +906,7 @@ export default function FileViewer({
       onClose={onClose}
       data-modal={library || (path === LIBRARY && !raw) ? "library" : "file"}
     >
-      <div ref={scroller} data-scroll data-reading className="relative min-h-0 flex-1 overflow-auto overscroll-contain">
+      <div ref={scroller} data-scroll data-reading style={{ touchAction: "pan-x pan-y pinch-zoom" }} className="relative min-h-0 flex-1 overflow-auto overscroll-contain">
         {loaded ? <Body loaded={current.at && "meta" in loaded ? { ...loaded, place: current.at } : loaded} line={current.line} md={md} go={go} raw={raw} onPlace={onPlace} /> : <Loading />}
       </div>
     </Frame>
