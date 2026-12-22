@@ -322,11 +322,15 @@ set_formula() {
 # keeps such a rewrite from being clobbered. A rename the engine makes after that carries the new line with the block.
 write_formula() {
   local t=$1 f=$2 blk=${3:-} tmp snap i
+  if [[ $f == *$'\n'* || $f == *$'\r'* ]]; then
+    echo "? formula for cel($t) contains newlines (macros is one line per cel)" >&2
+    return 2
+  fi
   tmp=$(mktemp "$M.XXXXXX") || return 1
   snap=$(mktemp "$M.XXXXXX") || { rm -f "$tmp"; return 1; }
   for i in 1 2 3 4 5; do
     { cat "$M" 2>/dev/null || true; } > "$snap"
-    { sed -E "/^[[:space:]]*${t//./\.}[[:space:]]*=/d" "$snap"; echo "$t = $(sed -E 's/^[[:space:]]+//' <<< "$f")"; } > "$tmp" || break
+    { sed -E "/^[[:space:]]*${t//./\.}[[:space:]]*=/d" "$snap"; printf '%s = %s\n' "$t" "$(printf '%s' "$f" | sed -E 's/^[[:space:]]+//')"; } > "$tmp" || break
     if [ -n "$blk" ]; then held "$t" "$blk" || { rm -f "$tmp" "$snap"; return 3; }; fi
     if { [ -e "$M" ] && cmp -s "$snap" "$M"; } || { [ ! -e "$M" ] && [ ! -s "$snap" ]; }; then
       mv "$tmp" "$M"; rm -f "$snap"; return 0
@@ -623,7 +627,15 @@ set_() {
   if [ "${1:-}" = --beside ]; then x=$(addr "${2:-}") && shift || { echo "$usage" >&2; return 2; }
   else t=$(addr "${1:-}") || { echo "$usage" >&2; return 2; }; fi
   [ $# -ge 2 ] || { echo "$usage" >&2; return 2; }
-  f=$(sed -E 's/^[[:space:]]+//' <<< "$2"); shift 2
+  f=$(printf '%s' "$2" | sed -E '1s/^[[:space:]]+//'); shift 2
+  if [[ $f == *$'\n'* || $f == *$'\r'* ]]; then
+    if [[ $f == \>* ]]; then
+      f=$(printf '%s' "$f" | tr '\r\n' '  ' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//')
+    else
+      echo "? shell formula contains newlines; put it in a script file or one-line command (macros is one line per cel)" >&2
+      return 2
+    fi
+  fi
   while [ $# -gt 0 ]; do
     case $1 in
       --cwd) cwd=$(cd "$2" && pwd) || return 1; shift 2 ;;

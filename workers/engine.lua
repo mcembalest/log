@@ -766,12 +766,11 @@ local function grow(t)
   local parent, direction, side = parent_of(t)
   if not parent then
     local now = descendants(t)
-    if #now > 0 then
-      io.stderr:write("engine: cel(" .. t .. ") was split into " .. table.concat(now, ", ") .. "; set one of those\n")
-    else
-      io.stderr:write("engine: cel(" .. t .. ") is more than one split from any cel\n")
-    end
-    return
+    if #now > 0 then return gone(t, t, "split into " .. table.concat(now, ", ")) end
+    local x, y = t:match("^([01]*)%.([01]*)$")
+    local live = function(p) return p and macros[p] and not (mine.gone and mine.gone[p] and mine.gone[p].formula == macros[p]) end
+    if live(x and #x > 0 and x:sub(2) .. "." .. y) or live(y and #y > 0 and x .. "." .. y:sub(1, -2)) then return end
+    return gone(t, t, "more than one split from any cel")
   end
   local cwd, read = take("dirs", t)
   if not read then return end -- its folder unknown: not grown in the wrong one; tried again in 5 s (tried)
@@ -1690,7 +1689,8 @@ gone = function(t, a, how, formula)
   if waits[t] then waits[t] = nil; save("waits", waits) end
   if gone_shown[t] == formula then return end
   gone_shown[t] = formula
-  local line = "FAILED: cel(" .. a .. ") is gone (" .. how .. "); set the reader again"
+  local line = a == t and ("FAILED: cel(" .. t .. ") cannot grow (" .. how .. "); set it again")
+    or ("FAILED: cel(" .. a .. ") is gone (" .. how .. "); set the reader again")
   io.stderr:write("engine: cel " .. t .. ": " .. line .. "\n")
   mine.gone[t] = { formula = formula, line = line, ref = a, at = os.time() * 1000 }
   save("gone")
