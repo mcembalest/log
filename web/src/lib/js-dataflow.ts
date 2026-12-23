@@ -7,6 +7,7 @@
 //   - monoidal copy spiders (out-degree >= 2: Δ ×k) and return collector bundles.
 import { collapseSys1Calls } from "@/components/Sys1Wiring"
 import type { CodemodeCall } from "@/components/CodemodeBox"
+import { extractBashCommand, parseBashSubcircuit } from "@/lib/bash-subcircuit"
 import { parseScript, type Expr, type Pattern, type Stmt } from "@/lib/js-ast"
 import {
   classifyPureExpr,
@@ -823,6 +824,49 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
       orderGroup: ++orderGroup,
     })
   })
+
+  // Expand structured `tools.bash` calls (for-loops, pipelines, && chains, python heredocs)
+  // into nested monoidal sub-circuit stages, re-wiring downstream consumers to the final stage.
+  const bashToExpand = finalNodes.filter((n) => n.kind === "tool" && normToolName(n.toolName || n.opLabel) === "bash")
+  for (const bn of bashToExpand) {
+    const cmd = extractBashCommand(bn.call?.args || "") || extractBashCommand(bn.source)
+    if (!cmd) continue
+    const stages = parseBashSubcircuit(cmd)
+    if (!stages || stages.length < 2) continue
+    let prevId = bn.id
+    for (let i = 0; i < stages.length; i++) {
+      const st = stages[i]
+      const sid = nextId("sh")
+      finalNodes.push({
+        id: sid,
+        kind: st.kind,
+        opClass: st.opClass,
+        sym: st.sym,
+        varName: i === stages.length - 1 ? bn.varName : undefined,
+        opLabel: st.opLabel,
+        detail: st.detail,
+        source: st.source,
+        line: bn.line,
+        orderGroup: bn.orderGroup,
+      })
+      finalEdges.push({
+        id: `e_${finalEdges.length + 1}`,
+        from: prevId,
+        to: sid,
+        kind: i === 0 ? "data" : (st.edgeKind ?? "data"),
+        label: i === 0 ? undefined : st.edgeLabel,
+      })
+      prevId = sid
+    }
+    // Re-wire downstream JS edges and returns that consumed `bn.id` to the final stage `prevId`
+    const firstStageId = finalNodes[finalNodes.length - stages.length].id
+    for (const e of finalEdges) {
+      if (e.from === bn.id && e.to !== firstStageId) e.from = prevId
+    }
+    for (const r of returns) {
+      if (r.from === bn.id) r.from = prevId
+    }
+  }
 
   // Compute outgoing data/return degree per node (for monoidal copy spiders Δ ×k)
   const outDegree: Record<string, number> = {}

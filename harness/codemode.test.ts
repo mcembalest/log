@@ -11,6 +11,8 @@ import {
 	CODEMODE_MODEL_CONCURRENCY_DEFAULT,
 	codemodeModelConcurrency,
 	READ_INLINE_BYTES,
+	SYS1_CAPABILITY_SPEC,
+	sys1Description,
 } from "./codemode.ts";
 
 test("capTail trims oversized output on line boundary and keeps tail", () => {
@@ -163,4 +165,13 @@ test("createCodemodeTool honors configurable maxConcurrentModelCalls in descript
 	};
 	assert.equal(await runSweep(16, 10), 10);
 	assert.equal(await runSweep(6, 10), 6);
+});
+
+test("sys1Description appends unified multi-vendor System One spec idempotently", () => {
+	const wrap = (sys1Description as any).wraps[0].wrap;
+	const base = { name: "codemode", description: "Run JS in sandbox." };
+	const once = wrap(base);
+	assert.ok(once.description.includes(SYS1_CAPABILITY_SPEC));
+	const twice = wrap(once);
+	assert.equal(twice.description, once.description);
 });

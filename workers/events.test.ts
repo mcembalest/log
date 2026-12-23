@@ -185,3 +185,60 @@ test("syncMacros: detached running job stays open when its formula leaves macros
 		rmSync(home, { recursive: true, force: true });
 	}
 });
+
+test("replace running shell job: old job's trailing done does not prematurely close new queued job", async () => {
+	const home = mkdtempSync(join(tmpdir(), "events-replace-shell-"));
+	try {
+		let screen = "old-run/summary.json\n";
+		const list = { blocks: [{ block_id: "block:b2", label: "10.00", placement: "placed" }] };
+		const w = startEvents({
+			home,
+			listen: false,
+			deliver: () => {},
+			log: () => {},
+			rex: undefined,
+			onError: undefined,
+			onOk: undefined,
+			claude: undefined,
+			exec: async (args: string[]) => {
+				if (args.includes("session.list_blocks")) return JSON.stringify(list);
+				if (args.includes("capture")) return screen;
+				return "";
+			},
+		});
+		const f1 = "python bench.py --tag v1";
+		const f2 = "python bench.py --tag v2";
+		w.store.write({ id: "20261223-002144-10.00", formula: f1, kind: "shell", addr: "10.00", block: "block:b2", set: 1000, outcome: "queued", runs: [], events: [] });
+		writeFileSync(join(home, "macros"), `10.00 = ${f1}\n`);
+		await w.tick();
+		await w.handle({ type: "session_event", payload: { event: { type: "block_event", payload: { block_id: "block:b2", name: "program_status_changed", payload: { record: { state: "working", app: "formula" } } } } } });
+		assert.equal(w.store.read("20261223-002144-10.00")?.outcome, "running");
+
+		// rexcel set --replace writes new queued job + macros while old process still runs
+		const j1 = w.store.read("20261223-002144-10.00");
+		w.store.write({ ...j1, replacedBy: { job: "20261223-002536-10.00", name: "cel-10.00", at: 2000 } });
+		w.store.write({ id: "20261223-002536-10.00", formula: f2, kind: "shell", addr: "10.00", block: "block:b2", set: 2000, outcome: "queued", runs: [], events: [] });
+		writeFileSync(join(home, "macros"), `10.00 = ${f2}\n`);
+		await w.tick();
+		assert.equal(w.store.read("20261223-002144-10.00")?.outcome, "replaced");
+		assert.equal(w.store.read("20261223-002536-10.00")?.outcome, "queued");
+
+		// Old process exits -> bare shell process_changed + old job's trailing app=formula done
+		await w.handle({ type: "session_event", payload: { event: { type: "block_event", payload: { block_id: "block:b2", name: "process_changed", payload: { foreground: { name: "zsh" } } } } } });
+		await w.handle({ type: "session_event", payload: { event: { type: "block_event", payload: { block_id: "block:b2", name: "program_status_changed", payload: { record: { state: "done", app: "formula" } } } } } });
+		assert.equal(w.store.read("20261223-002536-10.00")?.outcome, "queued");
+		assert.equal(w.store.read("20261223-002536-10.00")?.closed, undefined);
+
+		// Engine now starts the new shell job -> working -> done
+		screen = "new-run-v2/summary.json\n";
+		await w.handle({ type: "session_event", payload: { event: { type: "block_event", payload: { block_id: "block:b2", name: "program_status_changed", payload: { record: { state: "working", app: "formula" } } } } } });
+		assert.equal(w.store.read("20261223-002536-10.00")?.outcome, "running");
+		await w.handle({ type: "session_event", payload: { event: { type: "block_event", payload: { block_id: "block:b2", name: "program_status_changed", payload: { record: { state: "done", app: "formula" } } } } } });
+		const j2 = w.store.read("20261223-002536-10.00");
+		assert.equal(j2?.outcome, "DONE");
+		assert.equal(j2?.result, "new-run-v2/summary.json");
+		w.stop();
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});

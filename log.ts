@@ -79,7 +79,7 @@ import { migrate as migrateSideFiles } from "./scripts/one-record.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
 import { authPath, credentials, envModel, modelName, MODELS, piAdapters } from "./harness/models.ts";
-import { bashCap, CODEMODE_MAX_OUTPUT_TOKENS, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe } from "./harness/codemode.ts";
+import { bashCap, CODEMODE_MAX_OUTPUT_TOKENS, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe, sys1Description } from "./harness/codemode.ts";
 import { harnessText, latentText, memoryText, preambleText, rexcelText, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, recent, text, toMessage, TURNS } from "./server/messages.ts";
@@ -241,7 +241,7 @@ recordQuota(models); // Anthropic rate-limit headers onto each request span (quo
 const cut = cuttable(models); // lets a steer cut the answer streaming now (steer.ts)
 const registry = createRegistry();
 const images = await createNodePiImages(), llmQuery = createLlmQuery({ isTripped: (p) => failover?.isTripped(p) ?? false });
-for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }), maxOutputTokens: CODEMODE_MAX_OUTPUT_TOKENS, maxConcurrentModelCalls: codemodeModelConcurrency(), globals: [llmQuery.global] }), llmQuery.extension()]) registry.install(e);
+for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }), maxOutputTokens: CODEMODE_MAX_OUTPUT_TOKENS, maxConcurrentModelCalls: codemodeModelConcurrency(), globals: [llmQuery.global] }), sys1Description, llmQuery.extension()]) registry.install(e);
 registry.install(
 	defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],

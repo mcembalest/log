@@ -131,6 +131,26 @@ export const bashCap = defineExtension({
 	],
 });
 
+export const SYS1_CAPABILITY_SPEC = [
+	"System One (`models.classify`): zero-output-token, single-prefill typed evaluator (`state` + named `questions` -> calibrated `answers`). It does not generate free-form text or drive control flow; your script owns loops, branching, composition, and side effects while System One supplies calibrated judgments over unstructured text and images faster than an LLM.",
+	"- `state`: any structured JSON object (multi-record trees, pairs to compare) and/or `images` (multi-image supported; e.g. up to 32/req on Clef-2, 262k multimodal tokens on Gemini Decision 2). Point questions at nested fields via backticked dot/index paths (e.g. `items[0].body`).",
+	"- `questions`: independent typed primitives evaluated in parallel over one shared input prefill (asking many atomic questions on the same state adds almost no extra latency or input cost; answers do not condition one another): `bool`/`noul` (calibrated P(yes)), `choice` (explicit `{ label: meaning }` criteria with boundaries/examples -> `choice`, full `probabilities`, `confidence`; act on `probabilities[choice]`), `score` (ordinal scale -> level + full per-level probability distribution, exposing split/bimodal uncertainty). Backends outside the core schema may also expose spatial `box`/`boxes` (`jev-1.16.0`, `d1-2B`), `estimate` (median + [p10, p90]), or `read` (calibrated span extraction).",
+	"- Compose in code: combine probabilities into arithmetic composites, rank/filter/group across collections, feed into classical models, or branch/escalate uncertain items to `llm_query` / `models.complete`.",
+].join("\n");
+
+// Appends the unified multi-vendor System One specification to codemode's tool description without patching pi-durable.
+export const sys1Description = defineExtension({
+	name: "sys1-description",
+	wraps: [
+		wrapTool({ name: "codemode" } as any, (tool: any) => ({
+			...tool,
+			description: typeof tool.description === "string" && !tool.description.includes("System One (`models.classify`)")
+				? `${tool.description}\n\n${SYS1_CAPABILITY_SPEC}`
+				: tool.description,
+		})),
+	],
+});
+
 // Records the out-of-context output size of every nested codemode tool call (identified by toolCallId "<parent>/c<n>")
 // so the Context-Boundary Execution Strip shows exact out -> in byte compression even after pi-durable prunes temp docs.
 const METERED_TOOLS = ["read", "write", "edit", "bash", "history", "memory", "standing", "keys", "todo", "artifact", "sql", "llm_query", "pi.codemode.models.classify"];

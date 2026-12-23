@@ -702,6 +702,12 @@ export const startEvents = ({
 	};
 	const vetted = new Set();
 	const sawWorkSince = (block, job) => (workingAt.get(block) ?? -Infinity) >= (resultFrom(job) ?? Infinity);
+	const shellDoneForQueued = (block: any, job: any, last: any) => {
+		const cwds = engineRecords("cwds")[job.addr];
+		if (cwds && typeof cwds.at === "number" && typeof cwds.formula === "string") return cwds.formula === job.formula && cwds.at >= (job.set ?? 0);
+		if (last === "working" && !sawWorkSince(block, job)) return false;
+		return !store.all().some((j) => j.id !== job.id && j.block === block && j.kind === "shell" && j.replacedBy?.job === job.id && j.start);
+	};
 
 	// ---- Delivery ----
 	let pending = [];
@@ -1392,31 +1398,19 @@ export const startEvents = ({
 				l.msg = r.msg;
 				if (r.state !== "working" && r.state !== "blocked") l.armed = true;
 				if (r.state === "working" && prev !== "working" && job.bg && job.runs?.at(-1) && !job.runs.at(-1).end) {
-					// Back to work on its background work's news: the same run, not a new one.
-					delete job.bg;
-					delete l.waiting;
-					event(job, "working", "again (background work)");
-					save(job);
+					delete job.bg; delete l.waiting; event(job, "working", "again (background work)"); save(job);
 				} else if (r.state === "working" && l.armed && prev !== "working") {
-					// A run starts: the job's first sets its start.
 					agentCwds(job);
 					job.start ??= at;
 					if (job.outcome === "queued" || job.outcome === "stopped" || job.outcome === "waiting" || job.checks) job.outcome = "running";
-					delete job.waitingOn;
-					delete job.waitedFrom;
+					delete job.waitingOn; delete job.waitedFrom;
 					job.runs = [...(job.runs ?? []), { start: at }];
-					pinRun(job, at);
-					workingAt.set(block, now);
-					event(job, "working");
-					save(job);
+					pinRun(job, at); workingAt.set(block, now); event(job, "working"); save(job);
 				} else if (r.state === "blocked" && prev !== "blocked") await statusBlocked(block, job, l, r, now);
-				else if (r.state === "error" && prev !== "error" && job.kind === "agent") {
-					event(job, "error", r.msg);
-					save(job);
-				}
+				else if (r.state === "error" && prev !== "error" && job.kind === "agent") { event(job, "error", r.msg); save(job); }
 				if (r.state === "done" || r.state === "idle" || r.state === "error") {
 					if (prev === "working" && job.runs?.at(-1) && !job.runs.at(-1).end) await runEnded(block, job, r.state, r.msg, undefined, at);
-					else if (job.kind === "shell" && r.app === "formula" && (r.state === "done" || r.state === "error") && job.outcome === "queued") {
+					else if (job.kind === "shell" && r.app === "formula" && (r.state === "done" || r.state === "error") && job.outcome === "queued" && shellDoneForQueued(block, job, last)) {
 						job.start ??= at; job.runs = [...(job.runs ?? []), { start: at }];
 						await runEnded(block, job, r.state, r.msg, undefined, at);
 					} else await adoptEnded(block, job, r.state, r.msg);

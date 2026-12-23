@@ -1734,9 +1734,8 @@ local function run(t)
   end
   local want, known = want_of(t, cmd)
   if not known then pending[t] = true; return end
-  waiting(t, nil); pending[t], sent[id] = nil, os.time()
-  begin(id)
-  ran[t] = { formula = cmd, at = began[id].at }
+  waiting(t, nil); pending[t], sent[id] = nil, os.time(); begin(id)
+  ran[t] = { formula = cmd, at = began[id].at }; mine.cwds[t] = { formula = cmd, kind = "shell", at = (os.time() + 1) * 1000 }; save("cwds")
   type_into(id, reported(cmd, want))
 end
 
