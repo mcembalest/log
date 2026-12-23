@@ -1192,16 +1192,13 @@ export const startEvents = ({
 		} else {
 			const w = wakeupOf(tr?.path);
 			if (w) {
-				// Its turn ended on a ScheduleWakeup (Claude Code's /loop: an hourly check of a long run): it waits on itself,
-				// not on anyone; no note.
+				// ScheduleWakeup (/loop): waits on itself, no note.
 				job.outcome = "waiting";
 				event(job, "waiting", `its own wakeup in ${Math.round(w.delaySeconds / 60)} min${w.reason ? ` (${oneLine(w.reason, 80)})` : ""}`);
 				save(job);
 			} else {
-				// Ended its turn without a mark: a question, a dialog, or a stop. The screen says which; log decides.
 				job.outcome = "stopped";
 				save(job);
-				// The excerpt is the transcript's last text when there is one (the screen may not show it).
 				tell(job, "stopped", msg, { excerpt: tail(tr?.text ?? shown) });
 			}
 		}
