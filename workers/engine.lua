@@ -1567,17 +1567,10 @@ local function message(t, id, cmd)
       started[id], exiting[t] = now, nil
       keep(t, cmd, true)
       -- In the formula's folder when `rexcel set --cwd` gave one (the cel's shell may be anywhere), on its model.
-      local cwd = want
-      type_into(id, "clear; " .. (cwd and ("cd '" .. cwd:gsub("'", "'\\''") .. "' && ") or "") .. start .. " --model " .. (mwant or (function()
-        -- The contact card's Workers row (drivers.ts) sets the default: models["default"] = { model } in the same record
-        -- rexcel set writes per cel. Order: rex.args.model (explicit), the record, MODEL; unreadable or garbled -> MODEL.
-        -- Inline, not a top-level local: the main chunk is at Lua's 200-local limit.
-        if rex.args.model then return MODEL end
-        local now = read_stores({ "models" })
-        local e = now and now.models["default"]
-        if type(e) == "table" and type(e.model) == "string" and e.model:match("^[%w%.%-]+$") then return e.model end
-        return MODEL
-      end)()))
+      local cwd, def = want, (read_stores({ "models" }) or {}).models["default"]
+      local cfg = (type(def) == "table" and def.account == "personal") and 'CLAUDE_CONFIG_DIR="$HOME/.claude-personal" ' or ""
+      local mod = mwant or (not rex.args.model and type(def) == "table" and type(def.model) == "string" and def.model:match("^[%w%.%-]+$")) or MODEL
+      type_into(id, "clear; " .. (cwd and ("cd '" .. cwd:gsub("'", "'\\''") .. "' && ") or "") .. cfg .. start .. " --model " .. mod)
     end
   end
   -- Otherwise a program that is neither (the start line's own clear or cd, a sleep): not ready, nothing typed.

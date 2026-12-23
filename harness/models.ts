@@ -63,11 +63,24 @@ const parseModel = (s?: string): ModelRef | undefined => {
 };
 export const envModel = parseModel(process.env.REXCEL_MODEL);
 
+import { get as getState, set as setState } from "../server/state.ts";
+
+export const ANTHROPIC_PERSONAL_KEY = "anthropic-personal";
+export type AnthropicAccount = "ap" | "personal";
+export const anthropicAccount = (home?: string): AnthropicAccount =>
+	getState("anthropic", "account", null, home)?.account === "personal" ? "personal" : "ap";
+export const setAnthropicAccount = (home: string | undefined, account: AnthropicAccount): AnthropicAccount => {
+	setState("anthropic", "account", { account }, home);
+	return account;
+};
+const authSlot = (id: string) => (id === "anthropic" && anthropicAccount() === "personal" ? ANTHROPIC_PERSONAL_KEY : id);
+
 // Share pi's auth.json, so refreshed tokens reach pi too; AP's Gemini key stays in Keychain (never written to disk).
 const loadAuth = () => JSON.parse(readFileSync(authPath, "utf8"));
 export const credentials = {
 	read: async (id: string) => {
-		const saved = loadAuth()[id];
+		const auth = loadAuth();
+		const saved = auth[authSlot(id)];
 		if (saved) return saved;
 		if (id === "google") {
 			const key = googleApiKey();
@@ -97,10 +110,11 @@ export const credentials = {
 		return list;
 	},
 	modify: async (id: string, fn: (c: any) => any) => {
+		const slot = authSlot(id);
 		const auth = loadAuth();
-		const next = await fn(auth[id]);
-		if (next === undefined) delete auth[id];
-		else auth[id] = next;
+		const next = await fn(auth[slot]);
+		if (next === undefined) delete auth[slot];
+		else auth[slot] = next;
 		writeFileSync(authPath, JSON.stringify(auth, null, 2), { mode: 0o600 });
 		return next;
 	},

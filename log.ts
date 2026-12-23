@@ -68,7 +68,7 @@ import { ownersKeepTodos } from "./todos/owners.ts";
 import { THIRD, thirdInput } from "./artifacts/docs.ts";
 import { artifactExtension } from "./artifacts/tool.ts";
 import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile, rendersAsPage, tailnetOrigin, toEmbed, tokenFile, webOrigins } from "./server/origin.ts";
-import { drivers, setWorkerModel, signedIn, warmAccounts, WORKER_MODELS } from "./harness/drivers.ts";
+import { handleDriverRoutes, signedIn } from "./harness/drivers.ts";
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, setNeonPlan, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
@@ -934,17 +934,8 @@ const serve = async (req, res) => {
 		const r = await setModel(JSON.parse(await body(req))?.model);
 		return void (r.ok ? res.writeHead(204).end() : res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: r.error })));
 	}
-	// The contact card's two driver rows (drivers.ts): the options as finished phrases, and the Workers choice.
-	if (url.pathname === "/api/drivers" && req.method === "GET")
-		return warmAccounts(authPath).then(() => json(req, res, drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath })));
-	if (url.pathname === "/api/drivers" && req.method === "POST") {
-		const { workers } = JSON.parse(await body(req));
-		if (!WORKER_MODELS.some((w) => w.id === workers)) return void res.writeHead(400, { "content-type": "application/json" }).end('{"error":"unknown worker model"}');
-		setWorkerModel(home, workers);
-		console.log(`log: workers default model: ${workers}`);
-		res.writeHead(204).end();
-		return;
-	}
+	// The contact card's driver rows & Anthropic account switch (harness/drivers.ts).
+	if (await handleDriverRoutes(req, res, url, { home, models: MODELS, model: () => modelName(model), neonPlan: () => neonPlan(home), plans: PLANS, authPath, body, json })) return;
 	// The contact card's Neon plan switch (agy.ts): what pays for Neon, from each thread's next turn.
 	if (url.pathname === "/api/neon" && req.method === "POST") {
 		const { plan } = JSON.parse(await body(req));

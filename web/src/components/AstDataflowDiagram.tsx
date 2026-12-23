@@ -115,6 +115,18 @@ const OP_STYLES: Record<PureOpClass, ChipStyle> = {
     badgeFill: "fill-violet-500/20",
     badgeText: "fill-violet-700 dark:fill-violet-300",
   },
+  scatter: {
+    fill: "fill-emerald-500/[0.08] dark:fill-emerald-400/[0.11]",
+    stroke: "stroke-emerald-600/55 dark:stroke-emerald-400/60",
+    badgeFill: "fill-emerald-500/20",
+    badgeText: "fill-emerald-700 dark:fill-emerald-300",
+  },
+  gather: {
+    fill: "fill-teal-500/[0.08] dark:fill-teal-400/[0.11]",
+    stroke: "stroke-teal-600/55 dark:stroke-teal-400/60",
+    badgeFill: "fill-teal-500/20",
+    badgeText: "fill-teal-700 dark:fill-teal-300",
+  },
   bundle: {
     fill: "fill-emerald-500/[0.05] dark:fill-emerald-400/[0.08]",
     stroke: "stroke-emerald-600/45 dark:stroke-emerald-400/50",

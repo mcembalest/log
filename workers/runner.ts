@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
 import { listRuns, putJobRun, readRun } from "../server/runs.ts";
 import { cleanupJob } from "./jobs-lifecycle.ts";
@@ -306,7 +307,9 @@ const spawnRun = (store: ReturnType<typeof openRunStore>, job: RunRecord, home: 
 		} else {
 			const args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto"];
 			if (job.model) args.push("--model", job.model);
-			child = spawn("claude", args, { cwd: job.cwd, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+			const wSel = workerSelection(home);
+			const env = wSel.account === "personal" ? { ...process.env, CLAUDE_CONFIG_DIR: PERSONAL_CLAUDE_DIR } : process.env;
+			child = spawn("claude", args, { cwd: job.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
 		}
 		job.pid = child.pid;
 		store.write(job);

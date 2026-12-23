@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { Toaster } from "@/components/ui/sonner"
+import { toast } from "sonner"
 import { openAbout } from "@/lib/about"
 import { MainHelp } from "@/components/Dispatch"
 import { QuickJump } from "@/components/QuickJump"
@@ -150,7 +151,7 @@ function useLog() {
 // on when its formula doesn't say). The server sends each option as one finished phrase (model · harness · payer); a
 // Threads choice is the existing POST /api/model, plus POST /api/neon for a Neon row, and a Workers choice is POST
 // /api/drivers. Refetched when the model or the Neon plan changes, so it follows a switch made elsewhere.
-type DriverOption = { id: string; label: string; model?: string; plan?: string; quota?: string; who?: string; email?: string; how?: string }
+type DriverOption = { id: string; label: string; model?: string; plan?: string; account?: "ap" | "personal"; quota?: string; who?: string; email?: string; how?: string; ready?: boolean }
 type DriverRow = { label: string; current: string; options: DriverOption[]; unlisted?: string }
 type Drivers = { threads: DriverRow; workers: DriverRow }
 const post = (url: string, body: object) => fetch(url, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
@@ -234,15 +235,22 @@ function DriverRows({ model, neonPlan }: { model: string; neonPlan: string }) {
     load()
   }, [model, neonPlan])
   if (!drivers) return null
-  const thread = (id: string) => {
+  const checkOk = async (res: Response | undefined) => {
+    if (!res || res.ok) return true
+    const data = await res.json().catch(() => ({}))
+    toast.error(data?.error || `Switch failed (${res.status})`)
+    return false
+  }
+  const thread = async (id: string) => {
     const o = drivers.threads.options.find((x) => x.id === id)
     if (!o?.model) return
-    // Plan first, so the thread's next turn doesn't start on the old plan.
-    Promise.resolve(o.plan ? post("/api/neon", { plan: o.plan }) : undefined)
-      .then(() => post("/api/model", { model: o.model }))
-      .then(load)
+    if (o.plan && !(await checkOk(await post("/api/neon", { plan: o.plan })))) return
+    if (o.account && !(await checkOk(await post("/api/anthropic", { account: o.account })))) return
+    if (await checkOk(await post("/api/model", { model: o.model }))) load()
   }
-  const worker = (id: string) => post("/api/drivers", { workers: id }).then(load)
+  const worker = async (id: string) => {
+    if (await checkOk(await post("/api/drivers", { workers: id }))) load()
+  }
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <DriverSelect row={drivers.threads} plans={plans} onChoose={thread} />

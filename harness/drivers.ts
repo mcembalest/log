@@ -8,13 +8,16 @@
 //   Workers  log_state "models" key "default" {model}: the worker models record rexcel set writes per cel
 //            (address -> {formula, model}), plus this one non-address key that workers/engine.lua reads when a formula
 //            gives no --model (default_model). An address is never "default", so renames and rexcel set don't touch it.
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { get, set } from "../server/state.ts";
 
-import { GOOGLE_KEY_ITEM, googleApiKey } from "./models.ts";
+import { ANTHROPIC_PERSONAL_KEY, anthropicAccount, GOOGLE_KEY_ITEM, googleApiKey, setAnthropicAccount, type AnthropicAccount } from "./models.ts";
 import { LOCAL_PROVIDER_ID, readLocalConfig } from "./local.ts";
+
+export const PERSONAL_CLAUDE_DIR = join(homedir(), ".claude-personal");
+export const PERSONAL_CLAUDE_JSON = join(PERSONAL_CLAUDE_DIR, ".claude.json");
 
 // Full names by model id; an id not listed shows as itself.
 const NAMES = {
@@ -39,18 +42,23 @@ export const WORKER_MODELS = [
 export const WORKER_DEFAULT = "sonnet";
 export const WORKER_HARNESS = "Claude Code";
 
-export const workerModel = (home?: string): string => {
+export const workerSelection = (home?: string): { model: string; account: AnthropicAccount } => {
 	try {
-		const m = get("models", "default", null, home)?.model;
-		return WORKER_MODELS.some((w) => w.id === m) ? m : WORKER_DEFAULT;
+		const rec = get("models", "default", null, home);
+		const model = WORKER_MODELS.some((w) => w.id === rec?.model) ? rec.model : WORKER_DEFAULT;
+		const account: AnthropicAccount = rec?.account === "personal" ? "personal" : "ap";
+		return { model, account };
 	} catch {
-		return WORKER_DEFAULT;
+		return { model: WORKER_DEFAULT, account: "ap" };
 	}
 };
-export const setWorkerModel = (home: string | undefined, id: string): string => {
-	if (!WORKER_MODELS.some((w) => w.id === id)) throw new Error(`worker model must be one of ${WORKER_MODELS.map((w) => w.id).join(", ")}`);
-	set("models", "default", { model: id }, home);
-	return id;
+export const workerModel = (home?: string): string => workerSelection(home).model;
+export const setWorkerModel = (home: string | undefined, spec: string): string => {
+	const [rawModel, rawAcct] = spec.split(":");
+	if (!WORKER_MODELS.some((w) => w.id === rawModel)) throw new Error(`worker model must be one of ${WORKER_MODELS.map((w) => w.id).join(", ")}`);
+	const account: AnthropicAccount = rawAcct === "personal" ? "personal" : "ap";
+	set("models", "default", { model: rawModel, account }, home);
+	return account === "personal" ? `${rawModel}:personal` : rawModel;
 };
 
 const readJson = (p: string): Record<string, any> => {
@@ -107,13 +115,18 @@ const jwtEmail = (t?: string) => {
 	}
 };
 export const warmAccounts = async (authPath: string) => {
-	const a = readJson(authPath).anthropic;
-	if (a?.type !== "oauth") return;
-	try {
-		const r = await fetch("https://api.anthropic.com/api/oauth/profile", { headers: { authorization: `Bearer ${a.access}`, "anthropic-beta": "oauth-2025-04-20" } });
-		const email = (await r.json())?.account?.email;
-		if (email) fetched.set("anthropic", email);
-	} catch {}
+	const auth = readJson(authPath);
+	await Promise.all(
+		(["anthropic", ANTHROPIC_PERSONAL_KEY] as const).map(async (slot) => {
+			const a = auth[slot];
+			if (a?.type !== "oauth") return;
+			try {
+				const r = await fetch("https://api.anthropic.com/api/oauth/profile", { headers: { authorization: `Bearer ${a.access}`, "anthropic-beta": "oauth-2025-04-20" } });
+				const email = (await r.json())?.account?.email;
+				if (email) fetched.set(slot, email);
+			} catch {}
+		}),
+	);
 };
 const agyEmail = () => [...tail(join(homedir(), ".agy-personal/.gemini/antigravity-cli/cli.log")).matchAll(/authenticated successfully as (\S+)/g)].pop()?.[1];
 const keyItem = () => tail(join(homedir(), ".local/bin/agy-key"), 4000).match(/find-generic-password -s (\S+) -w/)?.[1] ?? "";
@@ -136,11 +149,13 @@ interface ThreadDriverOption {
 	id: string;
 	model: string;
 	plan?: string;
+	account?: AnthropicAccount;
 	quota: string;
 	label: string;
 	who: string;
 	email: string;
 	how: string;
+	ready?: boolean;
 }
 
 // models: log.ts MODELS; current: the thread model's alias and the Neon plan; authPath: pi's auth.json.
@@ -154,6 +169,10 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 	claudeJson?: string;
 }) => {
 	const threads: ThreadDriverOption[] = [];
+	const auth = readJson(authPath);
+	const hasPersonalAnthropic = !!auth[ANTHROPIC_PERSONAL_KEY];
+	const personalEmail = fetched.get(ANTHROPIC_PERSONAL_KEY) ?? "";
+	const activeAnthropic = anthropicAccount(home);
 	const hasDirectGoogle = Object.values(models).some((x) => x.provider === "google");
 	for (const [alias, m] of Object.entries(models)) {
 		const name = (NAMES as Record<string, string>)[m.modelId] ?? m.modelId;
@@ -161,20 +180,96 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 		if (m.provider === "agy") {
 			const agyPlans = hasDirectGoogle ? plans.filter((p) => p !== "key") : plans;
 			for (const plan of agyPlans) threads.push({ id: `${alias}:${plan}`, model: alias, plan, quota: plan === "pro" ? "ai-pro" : "api-key", label: name, ...account("agy", plan, authPath), how: `${(NEON_PAYER as Record<string, string>)[plan] ?? plan} · ${harness}` });
+		} else if (m.provider === "anthropic") {
+			threads.push({ id: `${alias}:ap`, model: alias, account: "ap", quota: "claude", label: name, ...account("anthropic", undefined, authPath), how: `${piPayer(authPath, "anthropic")} · ${harness}`, ready: !!auth.anthropic });
+			if (alias === "Opus" || hasPersonalAnthropic) {
+				threads.push({
+					id: `${alias}:personal`,
+					model: alias,
+					account: "personal",
+					quota: "claude-personal",
+					label: name,
+					who: "Personal",
+					email: personalEmail || "bun scripts/login.ts anthropic-personal",
+					how: hasPersonalAnthropic ? `Claude plan · ${harness}` : `Claude plan · ${harness} · sign in needed`,
+					ready: hasPersonalAnthropic,
+				});
+			}
 		} else if ((m.provider !== "openai" && m.provider !== "google") || signedIn(authPath, m.provider)) {
-			const quota = m.provider === "anthropic" ? "claude" : m.provider === "google" ? "api-key" : "";
+			const quota = m.provider === "google" ? "api-key" : "";
 			threads.push({ id: alias, model: alias, quota, label: name, ...account(m.provider, undefined, authPath), how: `${piPayer(authPath, m.provider)} · ${harness}` });
 		}
 	}
-	const cur = threads.find((o) => o.model === model && (!o.plan || o.plan === neonPlan));
+	const cur = threads.find((o) => o.model === model && (!o.plan || o.plan === neonPlan) && (!o.account || o.account === activeAnthropic));
 	const payer = claudeCodePayer(claudeJson);
 	const ccEmail = readJson(claudeJson ?? `${homedir()}/.claude.json`).oauthAccount?.emailAddress;
+	const pcc = readJson(PERSONAL_CLAUDE_JSON).oauthAccount;
+	const pccReady = !!pcc;
+	const pccEmail = pcc?.emailAddress ?? "";
+	const wSel = workerSelection(home);
+	const workerOptions = [
+		...WORKER_MODELS.map((w) => ({ id: w.id, label: w.name, who: who(ccEmail), email: ccEmail ?? "", how: payer, ready: true })),
+		...WORKER_MODELS.filter((w) => w.id === "opus" || w.id === "sonnet").map((w) => ({
+			id: `${w.id}:personal`,
+			label: w.name,
+			who: "Personal",
+			email: pccEmail || "CLAUDE_CONFIG_DIR=~/.claude-personal claude login",
+			how: pccReady ? "Claude plan" : "Claude plan · sign in needed",
+			ready: pccReady,
+		})),
+	];
 	return {
 		threads: { label: "Threads", current: cur?.id ?? "", options: threads, unlisted: cur ? "" : model },
 		workers: {
 			label: `Workers · ${WORKER_HARNESS}`,
-			current: workerModel(home),
-			options: WORKER_MODELS.map((w) => ({ id: w.id, label: w.name, who: who(ccEmail), email: ccEmail ?? "", how: payer })),
+			current: wSel.account === "personal" ? `${wSel.model}:personal` : wSel.model,
+			options: workerOptions,
 		},
 	};
+};
+
+// HTTP routes for Contact Card driver switching (/api/drivers GET/POST, /api/anthropic POST).
+export const handleDriverRoutes = async (
+	req: any,
+	res: any,
+	url: URL,
+	opts: { home: string; models: Record<string, { provider: string; modelId: string }>; model: () => string; neonPlan: () => string; plans: readonly string[]; authPath: string; body: (r: any) => Promise<string>; json: (rq: any, rs: any, v: unknown) => void },
+): Promise<boolean> => {
+	if (url.pathname === "/api/drivers" && req.method === "GET") {
+		await warmAccounts(opts.authPath);
+		opts.json(req, res, drivers({ home: opts.home, models: opts.models, model: opts.model(), neonPlan: opts.neonPlan(), plans: opts.plans, authPath: opts.authPath }));
+		return true;
+	}
+	if (url.pathname === "/api/drivers" && req.method === "POST") {
+		const { workers } = JSON.parse(await opts.body(req));
+		const [wm, wa] = String(workers ?? "").split(":");
+		if (!WORKER_MODELS.some((w) => w.id === wm) || (wa && wa !== "personal" && wa !== "ap")) {
+			res.writeHead(400, { "content-type": "application/json" }).end('{"error":"unknown worker model"}');
+			return true;
+		}
+		if (wa === "personal" && !existsSync(PERSONAL_CLAUDE_JSON)) {
+			res.writeHead(400, { "content-type": "application/json" }).end('{"error":"Personal Claude Code not signed in yet — run: CLAUDE_CONFIG_DIR=~/.claude-personal claude login"}');
+			return true;
+		}
+		setWorkerModel(opts.home, String(workers));
+		console.log(`log: workers default model: ${workers}`);
+		res.writeHead(204).end();
+		return true;
+	}
+	if (url.pathname === "/api/anthropic" && req.method === "POST") {
+		const { account: acct } = JSON.parse(await opts.body(req));
+		if (acct !== "ap" && acct !== "personal") {
+			res.writeHead(400, { "content-type": "application/json" }).end('{"error":"account must be ap or personal"}');
+			return true;
+		}
+		if (acct === "personal" && !signedIn(opts.authPath, ANTHROPIC_PERSONAL_KEY)) {
+			res.writeHead(400, { "content-type": "application/json" }).end('{"error":"Personal Claude not signed in yet — run: bun scripts/login.ts anthropic-personal"}');
+			return true;
+		}
+		setAnthropicAccount(opts.home, acct);
+		console.log(`log: Anthropic account: ${acct}`);
+		res.writeHead(204).end();
+		return true;
+	}
+	return false;
 };

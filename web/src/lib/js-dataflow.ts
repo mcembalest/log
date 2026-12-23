@@ -8,6 +8,7 @@
 import { collapseSys1Calls } from "@/components/Sys1Wiring"
 import type { CodemodeCall } from "@/components/CodemodeBox"
 import { extractBashCommand, parseBashSubcircuit } from "@/lib/bash-subcircuit"
+import { attachLoopProgress } from "@/lib/js-dataflow-runtime"
 import { parseScript, type Expr, type Pattern, type Stmt } from "@/lib/js-ast"
 import {
   classifyPureExpr,
@@ -37,6 +38,8 @@ export type PureOpClass =
   | "chow"
   | "branch"
   | "loop"
+  | "scatter"
+  | "gather"
   | "bundle"
   | "expr"
 
@@ -339,32 +342,55 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
               const toolCreated = created.filter((c) => c.kind === "tool").map((c) => c.id)
               if (toolCreated.length) lastEffectIds = toolCreated
             } else {
-              // Promise.all(arr.map(async (it) => ...))
+              // Promise.all(arr.map(async (it) => ...)): explicit Scatter (⊗) -> parallel Sys1/Sys2/tool kernel -> Gather (⊕)
               const arrVars = collectFreeVars(pa.target, env)
+              const arrLabel = cleanSnippet(code.slice(pa.target.start, pa.target.end), 20)
               const nestedTools = findNestedToolCalls(pa.arrow.body)
               const vName = d.pat.type === "Id" ? d.pat.name : undefined
               if (nestedTools.length > 0) {
-                // Chain nested tools inside map (e.g. tools.read -> models.classify) or single sys1 fanout
+                const scId = nextId("op")
+                nodes.push({
+                  id: scId,
+                  kind: "transform",
+                  opClass: "scatter",
+                  sym: "⊗",
+                  opLabel: "scatter",
+                  detail: `${arrLabel}.map`,
+                  source: code.slice(s.start, Math.min(s.end, s.start + 180)),
+                  line: s.line,
+                  orderGroup,
+                })
+                if (controlFrom) addEdge(controlFrom.id, scId, "control", controlFrom.label)
+                wireInputs(scId, arrVars)
+                orderGroup++
                 const created: DataflowNode[] = []
-                let prevId: string | undefined
+                let prevId: string = scId
                 for (let k = 0; k < nestedTools.length; k++) {
                   const nt = nestedTools[k]
-                  const isLast = k === nestedTools.length - 1
                   const ownVars = collectFreeVars(nt.callExpr, env)
-                  const inputs = k === 0 ? Array.from(new Set([...arrVars, ...ownVars])) : ownVars
-                  const node = createToolNode(
-                    nt,
-                    isLast ? vName : undefined,
-                    pg,
-                    inputs,
-                    k === 0 ? controlFrom : undefined,
-                  )
-                  if (prevId) addEdge(prevId, node.id, "data")
+                  const node = createToolNode(nt, undefined, pg, ownVars, undefined)
+                  addEdge(prevId, node.id, k === 0 ? "control" : "data", k === 0 ? "⊗" : undefined)
                   prevId = node.id
                   created.push(node)
                 }
-                if (d.pat.type !== "Id" && prevId) bindPatternToNode(d.pat, prevId)
-                if (created.length) lastEffectIds = [created[created.length - 1].id]
+                orderGroup++
+                const gaId = nextId("join")
+                nodes.push({
+                  id: gaId,
+                  kind: "join",
+                  opClass: "gather",
+                  sym: "⊕",
+                  varName: vName,
+                  opLabel: "gather",
+                  detail: `Promise.all(${arrLabel})`,
+                  source: code.slice(s.start, Math.min(s.end, s.start + 180)),
+                  line: s.line,
+                  orderGroup,
+                })
+                addEdge(prevId, gaId, "data", "collect")
+                if (vName) env.set(vName, gaId)
+                else bindPatternToNode(d.pat, gaId)
+                lastEffectIds = [gaId]
               } else {
                 const bodyVars = collectFreeVars(pa.arrow, env)
                 const allVars = Array.from(new Set([...arrVars, ...bodyVars]))
@@ -487,10 +513,10 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
       }
 
       if (s.type === "ForOf" || s.type === "For" || s.type === "While") {
-        // Collect upstream variables read inside loop header + body, and any outer variables mutated inside
+        // Collect upstream variables read inside loop header + body (recursing into nested loops & gates), and outer arrays/vars gathered into
         const loopVars = new Set<string>()
         const mutatedOuter = new Set<string>()
-        const headerExpr = s.type === "ForOf" ? s.right : s.type === "While" ? s.test : s.test
+        const headerExpr = s.type === "ForOf" ? s.right : s.test
         if (headerExpr) collectFreeVars(headerExpr, env).forEach((v) => loopVars.add(v))
 
         const scanBody = (ss: Stmt[]) => {
@@ -513,6 +539,12 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
               collectFreeVars(st.test, env).forEach((v) => loopVars.add(v))
               scanBody(st.cons)
               if (st.alt) scanBody(st.alt)
+            } else if (st.type === "ForOf" || st.type === "For" || st.type === "While") {
+              if (st.type === "ForOf") collectFreeVars(st.right, env).forEach((v) => loopVars.add(v))
+              else if (st.test) collectFreeVars(st.test, env).forEach((v) => loopVars.add(v))
+              scanBody(st.body)
+            } else if (st.type === "Try") {
+              scanBody(st.block)
             } else if (st.type === "Block") {
               scanBody(st.body)
             }
@@ -520,7 +552,7 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
         }
         scanBody(s.body)
         const nestedTools = findNestedToolCalls(s.body)
-        if (loopVars.size > 0 || nestedTools.length > 0) {
+        if (loopVars.size > 0 || nestedTools.length > 0 || mutatedOuter.size > 0) {
           const lid = nextId("loop")
           const targetVar = Array.from(mutatedOuter)[0]
           const hdr =
@@ -528,7 +560,9 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
               ? `for (${s.leftName} of ${cleanSnippet(code.slice(s.right.start, s.right.end), 18)})`
               : s.type === "While"
                 ? `while (${cleanSnippet(code.slice(s.test.start, s.test.end), 20)})`
-                : "for loop"
+                : s.test
+                  ? `for (${cleanSnippet(code.slice(s.test.start, s.test.end), 20)})`
+                  : "for loop"
           nodes.push({
             id: lid,
             kind: "loop",
@@ -543,15 +577,35 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
           })
           if (controlFrom) addEdge(controlFrom.id, lid, "control", controlFrom.label)
           wireInputs(lid, Array.from(loopVars))
-          for (const mv of mutatedOuter) env.set(mv, lid)
-          if (nestedTools.length > 0) {
+          // Recursively process loop body so nested loops, Promise.all scatter/gather, Chow gates, and Sys1/Sys2 harmony all appear!
+          orderGroup++
+          const beforeCount = nodes.length
+          processStmts(s.body, { id: lid, label: "↻" })
+          const bodyAdded = nodes.slice(beforeCount)
+          const lastBodyId = bodyAdded.length ? bodyAdded[bodyAdded.length - 1].id : lid
+          if (mutatedOuter.size > 0 && bodyAdded.length > 0) {
             orderGroup++
-            const created: DataflowNode[] = []
-            for (const nt of nestedTools) {
-              created.push(createToolNode(nt, undefined, undefined, [], { id: lid }))
+            for (const mv of mutatedOuter) {
+              const gid = nextId("join")
+              nodes.push({
+                id: gid,
+                kind: "join",
+                opClass: "gather",
+                sym: "⊕",
+                varName: mv,
+                opLabel: "gather",
+                detail: `${mv}.push(…)`,
+                source: code.slice(s.start, Math.min(s.end, s.start + 180)),
+                line: s.line,
+                orderGroup,
+              })
+              addEdge(lastBodyId, gid, "data", "collect")
+              env.set(mv, gid)
             }
-            if (created.length) lastEffectIds = [created[created.length - 1].id]
+          } else {
+            for (const mv of mutatedOuter) env.set(mv, lastBodyId)
           }
+          lastEffectIds = [lastBodyId]
         }
         continue
       }
@@ -826,45 +880,8 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
     }
   }
 
-  // Pass 4: Compute live iteration & progress metrics for every `loop` node from its body's runtime calls
-  for (const ln of nodes) {
-    if (ln.kind !== "loop") continue
-    const bodyIds = new Set(edges.filter((e) => e.from === ln.id).map((e) => e.to))
-    let total = 0, done = 0, running = 0, ok = 0, err = 0
-    let minS = Infinity, maxE = -Infinity
-    for (const bid of bodyIds) {
-      const bn = nodes.find((n) => n.id === bid)
-      if (!bn?.call) continue
-      if (bn.call.sys1Fanout) {
-        const f = bn.call.sys1Fanout
-        total += f.count
-        ok += f.okCount
-        err += f.errCount
-        running += f.runningCount
-        done += f.okCount + f.errCount
-        if (bn.call.start !== undefined && bn.call.start < minS) minS = bn.call.start
-        if (bn.call.end !== undefined && bn.call.end > maxE) maxE = bn.call.end
-      } else {
-        const members = batchMembers.get(bn.id) ?? [bn.call]
-        for (const m of members) {
-          total += 1
-          if (m.status === "running" || m.status === "parked") running += 1
-          else {
-            done += 1
-            if (m.status === "error") err += 1
-            else ok += 1
-          }
-          if (m.start !== undefined && m.start < minS) minS = m.start
-          if (m.end !== undefined && m.end > maxE) maxE = m.end
-        }
-      }
-    }
-    if (total > 0) {
-      const wallMs = Number.isFinite(minS) && Number.isFinite(maxE) && maxE > minS ? maxE - minS : undefined
-      const ratePerSec = wallMs && wallMs >= 100 && done >= 2 ? Math.round((done / (wallMs / 1000)) * 10) / 10 : undefined
-      ln.loopProgress = { done, running, total, ok, err, wallMs, ratePerSec }
-    }
-  }
+  // Pass 4: Compute live iteration & progress metrics for every `loop` node across its transitive body subgraph!
+  attachLoopProgress(nodes, edges, batchMembers)
 
   // Drop unmatched non-tool runtime helper calls like `models.getAvailableOfType` ONLY if they have no downstream consumers
   // (keep them if they wire into `cls` -> `models.classify`!)
