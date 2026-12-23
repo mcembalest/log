@@ -1,11 +1,10 @@
-// A codemode step: (1) Tufte summary + out-of-context vs. returned byte compression hairline,
-// (2) an enriched monoidal string diagram: when the JS codeblock carries pure transforms, copy spiders,
-// multi-input join/diff gates, or Chow/control gates, it renders the full unified JS AST + Tool/SQL/Sys1
-// ASIC dataflow circuit (progressive discovery: simple 1-call / bare-return scripts stay compact), with
-// 1-tap toggle to tools-only wiring or globally-scaled Waterfall timeline (all sharing one linear ms scale
-// across mounted messages, standing 227021 & 227133), and (3) the script folded behind a one-line toggle.
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { ChevronRight } from "lucide-react"
+// A codemode step: (1) unified Tufte header with out-of-context vs. returned byte compression hairline and
+// persistent [code] / [diagram] toggles (both on by default), (2) side-by-side layout on wide
+// containers (@container >= 640px: syntax-highlighted script on the left, enriched monoidal ASIC dataflow wiring
+// diagram on the right; stacked on narrow viewports), sharing one globally consistent linear ms scale across
+// mounted messages.
+import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { Check, ChevronRight, Copy } from "lucide-react"
 import { cn } from "cn"
 import { useFold } from "@/lib/fold"
 import { useView } from "@/lib/view"
@@ -87,6 +86,52 @@ export function Script({ id, code, defaultOpen = false }: { id: string; code: st
   )
 }
 
+function ScriptPane({ code, split }: { code: string; split: boolean }) {
+  const [html, setHtml] = useState<string>()
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    setHtml(undefined)
+    ;(hljsPromise ??= import("highlight.js/lib/common").then((m) => m.default)).then((hljs) => {
+      if (live) setHtml(hljs.highlight(code, { language: "javascript", ignoreIllegals: true }).value)
+    })
+    return () => {
+      live = false
+    }
+  }, [code])
+
+  const onCopy = () => {
+    void navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1200)
+    })
+  }
+
+  return (
+    <div className="min-w-0">
+      <div className="group/code relative overflow-hidden rounded-md border border-border/45 bg-black/[0.035] dark:bg-white/[0.04]">
+        <button
+          type="button"
+          onClick={onCopy}
+          aria-label="Copy script"
+          title="Copy script"
+          className="absolute top-1.5 right-1.5 z-10 inline-flex size-6 items-center justify-center rounded border border-border/50 bg-background/85 text-muted-foreground opacity-0 backdrop-blur-xs transition-opacity hover:text-foreground focus-visible:opacity-100 group-hover/code:opacity-100 max-sm:opacity-70"
+        >
+          {copied ? <Check className="size-3 text-emerald-600 dark:text-emerald-400" /> : <Copy className="size-3" />}
+        </button>
+        <div className={cn("overflow-auto", split ? "max-h-[380px] max-sm:max-h-56" : "max-h-[460px] max-sm:max-h-72")}>
+          {html !== undefined ? (
+            <pre className="hljs p-2.5 pr-8 font-mono text-[11px] leading-[1.55]" dangerouslySetInnerHTML={{ __html: html }} />
+          ) : (
+            <pre className="p-2.5 pr-8 font-mono text-[11px] leading-[1.55]">{code}</pre>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // Globally consistent linear time scale shared across all mounted codemode strips:
 // every latency bar in every message uses the same pixels-per-millisecond, snapped up to clean Tufte ticks.
 const FLOOR_MS = 1000
@@ -129,15 +174,25 @@ function CompressionStrip({
   axisSpan,
   calls,
   dataflow,
+  controls,
 }: {
   summary?: CodemodeSummary
   callCount: number
   axisSpan?: number
   calls?: CodemodeCall[]
   dataflow?: JsDataflowGraph
+  controls?: ReactNode
 }) {
-  if (!summary) return null
-  const { outBytes, inBytes, ratio, wallMs, reads, writes, models, errors, live } = summary
+  if (!summary && !controls) return null
+  const outBytes = summary?.outBytes ?? 0
+  const inBytes = summary?.inBytes ?? 0
+  const ratio = summary?.ratio
+  const wallMs = summary?.wallMs
+  const reads = summary?.reads
+  const writes = summary?.writes
+  const models = summary?.models
+  const errors = summary?.errors
+  const live = summary?.live
   const total = outBytes + inBytes
   const inFrac = total > 0 && inBytes > 0 ? Math.max(0.03, Math.min(0.95, inBytes / total)) : 0
   const sqlCalls = calls?.filter((c) => c.sqlPlan) ?? []
@@ -145,13 +200,15 @@ function CompressionStrip({
   const sys1Count = calls?.reduce((s, c) => s + (c.sys1Fanout ? c.sys1Fanout.count : c.sys1 ? 1 : 0), 0) ?? 0
   const sys2Count = calls?.filter((c) => c.sys2 || /llm_query|complete/i.test(c.name)).length ?? 0
   const eff = [reads && `${reads}r`, writes && `${writes}w`, models && `${models}m`].filter(Boolean).join(" ")
-  const bits = [`${callCount} ${callCount === 1 ? "call" : "calls"}`, wallMs !== undefined && fmtMs(wallMs), eff, errors && `${errors} err`].filter(Boolean)
+  const bits = summary
+    ? [`${callCount} ${callCount === 1 ? "call" : "calls"}`, wallMs !== undefined && fmtMs(wallMs), eff, errors && `${errors} err`].filter(Boolean)
+    : []
 
   return (
     <div className="flex flex-col gap-1 pb-0.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] tabular-nums">
         <span className="font-mono text-muted-foreground">
-          {bits.join(" · ")}
+          {bits.length ? bits.join(" · ") : <span className="animate-pulse">starting script…</span>}
           {dataflow?.rich && dataflow.pureNodeCount > 0 && (
             <span className="ml-1.5 text-foreground/75">· {dataflow.pureNodeCount} ops</span>
           )}
@@ -160,20 +217,25 @@ function CompressionStrip({
           {sys2Count > 0 && <span className="ml-1.5 text-emerald-700 dark:text-emerald-400">· Sys2 ×{sys2Count}</span>}
           {live && <span className="ml-1.5 text-emerald-600 dark:text-emerald-400">live</span>}
         </span>
-        <span className="font-mono text-muted-foreground">
-          {!live && (outBytes > 0 || inBytes > 0) ? (
-            outBytes > 0 ? (
-              <>
-                <span>{fmtBytes(outBytes)} out</span>
-                <span className="mx-1 opacity-50">→</span>
-                <span className="text-foreground">{fmtBytes(inBytes)} in</span>
-                {ratio !== undefined && ratio >= 1.2 && <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({ratio >= 10 ? Math.round(ratio) : ratio}×)</span>}
-              </>
-            ) : <span className="text-foreground">{fmtBytes(inBytes)} returned</span>
-          ) : axisSpan ? <span className="opacity-65">scale {fmtMs(axisSpan)}</span> : null}
+        <span className="flex flex-wrap items-center gap-2">
+          {summary && (
+            <span className="font-mono text-muted-foreground">
+              {!live && (outBytes > 0 || inBytes > 0) ? (
+                outBytes > 0 ? (
+                  <>
+                    <span>{fmtBytes(outBytes)} out</span>
+                    <span className="mx-1 opacity-50">→</span>
+                    <span className="text-foreground">{fmtBytes(inBytes)} in</span>
+                    {ratio !== undefined && ratio >= 1.2 && <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({ratio >= 10 ? Math.round(ratio) : ratio}×)</span>}
+                  </>
+                ) : <span className="text-foreground">{fmtBytes(inBytes)} returned</span>
+              ) : axisSpan ? <span className="opacity-65">scale {fmtMs(axisSpan)}</span> : null}
+            </span>
+          )}
+          {controls}
         </span>
       </div>
-      {!live && outBytes > 0 && (
+      {summary && !live && outBytes > 0 && (
         <div className="flex h-[3px] w-full overflow-hidden rounded-full bg-foreground/12" title={`${fmtBytes(outBytes)} processed out of context, ${fmtBytes(inBytes)} returned to model`}>
           <div className="h-full bg-foreground/30" style={{ width: `${(1 - inFrac) * 100}%` }} />
           <div className="h-full bg-emerald-500" style={{ width: `${inFrac * 100}%` }} />
@@ -570,11 +632,15 @@ export function Wiring({
   summary,
   code,
   scaleKey,
+  dataflow: externalDataflow,
+  showHeader = true,
 }: {
   calls: CodemodeCall[]
   summary?: CodemodeSummary
   code?: string
   scaleKey?: string
+  dataflow?: JsDataflowGraph
+  showHeader?: boolean
 }) {
   const autoKey = useId()
   const ref = useRef<HTMLDivElement>(null)
@@ -590,10 +656,11 @@ export function Wiring({
     return () => ro.disconnect()
   }, [])
 
-  const dataflow = useMemo(
-    () => (code && code.trim().length > 0 ? buildJsDataflow(code, calls) : undefined),
-    [code, calls],
+  const computedDataflow = useMemo(
+    () => (externalDataflow === undefined && code && code.trim().length > 0 ? buildJsDataflow(code, calls) : undefined),
+    [externalDataflow, code, calls],
   )
+  const dataflow = externalDataflow ?? computedDataflow
 
   const model = useMemo(() => {
     if (!calls.length) return undefined
@@ -617,7 +684,7 @@ export function Wiring({
   if (!calls.length) {
     return (
       <div ref={ref} className="flex w-full min-w-0 flex-col gap-1 text-foreground">
-        <CompressionStrip summary={summary} callCount={0} dataflow={dataflow} />
+        {showHeader && <CompressionStrip summary={summary} callCount={0} dataflow={dataflow} />}
         {hasRichAst && width > 0 ? (
           <AstDataflowDiagram graph={dataflow!} summary={summary} width={width} axisSpan={1} />
         ) : (
@@ -631,7 +698,9 @@ export function Wiring({
 
   return (
     <div ref={ref} className="flex w-full min-w-0 flex-col gap-1 text-foreground">
-      <CompressionStrip summary={summary} callCount={calls.length} axisSpan={model?.hasTime ? axisSpan : undefined} calls={calls} dataflow={dataflow} />
+      {showHeader && (
+        <CompressionStrip summary={summary} callCount={calls.length} axisSpan={model?.hasTime ? axisSpan : undefined} calls={calls} dataflow={dataflow} />
+      )}
       {width > 0 && model && (
         mode === "waterfall" ? (
           <Waterfall model={model} summary={summary} width={width} axisSpan={axisSpan} />
@@ -691,6 +760,8 @@ export function CodemodeStep({ id }: { id: string }) {
   const cached = toolCache.get(id)
   const [call, setCall] = useState<ToolPayload | null | undefined>(cached)
   const [near, setNear] = useState(!!cached)
+  const [showScript, setShowScript] = useView<boolean>("codemode.script", true)
+  const [showDiagram, setShowDiagram] = useView<boolean>("codemode.diagram", true)
   const host = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -733,17 +804,82 @@ export function CodemodeStep({ id }: { id: string }) {
     }
   }, [id, near, cached])
 
+  const code = call && typeof call.arguments.code === "string" ? call.arguments.code : ""
+  const calls = call?.calls
+  const dataflow = useMemo(
+    () => (code && code.trim().length > 0 && calls ? buildJsDataflow(code, calls) : undefined),
+    [code, calls],
+  )
+
   if (!near || call === undefined) return <div ref={host}><Skeleton className="h-12 rounded-lg bg-black/5 dark:bg-white/5" /></div>
   if (call === null) return null
-  const code = typeof call.arguments.code === "string" ? call.arguments.code : ""
+
+  const lineCount = code ? code.replace(/\n$/, "").split("\n").length : 0
+  const showCodePane = showScript && !!code
+  const both = showCodePane && showDiagram
+  const controls = (
+    <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-border/60 bg-background/60 p-px font-mono text-[10px]">
+      {code && (
+        <button
+          type="button"
+          aria-pressed={showScript}
+          onClick={() => setShowScript(!showScript)}
+          title={`${showScript ? "Hide" : "Show"} code script (${lineCount} ${lineCount === 1 ? "line" : "lines"})`}
+          data-use="Toggle codemode script"
+          className={cn(
+            "rounded-[3px] px-1.5 py-px transition-colors max-sm:min-h-6 max-sm:px-2",
+            showScript ? "bg-foreground/12 font-medium text-foreground" : "text-muted-foreground/65 hover:text-foreground",
+          )}
+        >
+          code
+        </button>
+      )}
+      <button
+        type="button"
+        aria-pressed={showDiagram}
+        onClick={() => setShowDiagram(!showDiagram)}
+        title={`${showDiagram ? "Hide" : "Show"} diagram`}
+        data-use="Toggle codemode diagram"
+        className={cn(
+          "rounded-[3px] px-1.5 py-px transition-colors max-sm:min-h-6 max-sm:px-2",
+          showDiagram ? "bg-foreground/12 font-medium text-foreground" : "text-muted-foreground/65 hover:text-foreground",
+        )}
+      >
+        diagram
+      </button>
+    </span>
+  )
+
   return (
     <div ref={host} className="flex flex-col gap-1.5 pt-1 pb-1.5">
-      {call.calls ? (
-        <Wiring calls={call.calls} summary={call.summary} code={code} scaleKey={id} />
-      ) : (
-        <div className="font-mono text-[11px] text-muted-foreground animate-pulse">starting script…</div>
+      <CompressionStrip
+        summary={call.summary}
+        callCount={calls?.length ?? 0}
+        calls={calls}
+        dataflow={dataflow}
+        controls={controls}
+      />
+      {(showCodePane || showDiagram) && (
+        <div className="@container w-full min-w-0">
+          <div
+            className={cn(
+              "flex min-w-0 flex-col gap-2",
+              both && "@[640px]:grid @[640px]:grid-cols-[minmax(0,44%)_minmax(0,56%)] @[640px]:items-stretch @[640px]:gap-3",
+            )}
+          >
+            {showCodePane && <ScriptPane code={code} split={both} />}
+            {showDiagram && (
+              <div className={cn("min-w-0", both && "@[640px]:border-l @[640px]:border-border/40 @[640px]:pl-3")}>
+                {calls ? (
+                  <Wiring calls={calls} summary={call.summary} code={code} scaleKey={id} dataflow={dataflow} showHeader={false} />
+                ) : (
+                  <div className="font-mono text-[11px] text-muted-foreground animate-pulse">starting script…</div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
       )}
-      {code && <Script id={`tool:${id}:code`} code={code} />}
     </div>
   )
 }
