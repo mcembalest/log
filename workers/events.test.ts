@@ -242,3 +242,36 @@ test("replace running shell job: old job's trailing done does not prematurely cl
 		rmSync(home, { recursive: true, force: true });
 	}
 });
+
+test("block_closed preserves a transferred job and defers uncertain closes", async () => {
+	const home = mkdtempSync(join(tmpdir(), "events-transfer-"));
+	let state = "moved";
+	const w = startEvents({
+		home, listen: false, deliver: () => {}, log: () => {},
+		rex: undefined, onError: undefined, onOk: undefined, claude: undefined,
+		exec: async (args: string[]) => {
+			if (args[0] === "ls") return JSON.stringify({ sessions: [{session_id:"s1"}, {session_id:"s2"}] });
+			if (args[0] !== "block") return "";
+			if (state === "unknown") return "";
+			return JSON.stringify({ blocks: args.includes("s2") && state === "moved" ? [{block_id:"block:b1"}] : [] });
+		},
+	});
+	try {
+		const id = "20261220-165801-.11", block = "block:b1", formula = "echo test";
+		writeFileSync(join(home, "macros"), ".11 = echo test\n");
+		w.store.write({ id, formula, kind:"shell", addr:".11", block, set:1000, outcome:"running", runs:[], events:[] });
+		const close = {type:"session_event", payload:{event:{type:"block_closed",payload:{block_id:block}}}};
+		await w.handle(close);
+		assert.equal(w.store.read(id)?.outcome, "running");
+		assert.equal(w.store.read(id)?.rexDeparture, "moved");
+		writeFileSync(join(home, "macros"), "");
+		await w.tick();
+		assert.equal(w.store.read(id)?.outcome, "running");
+		state = "unknown";
+		await w.handle(close);
+		assert.equal(w.store.read(id)?.outcome, "running");
+		state = "gone";
+		await w.tick();
+		assert.equal(w.store.read(id)?.closedBy, "closed");
+	} finally { w.stop(); rmSync(home, {recursive:true,force:true}); }
+});

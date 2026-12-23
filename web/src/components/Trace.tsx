@@ -210,6 +210,7 @@ const Action = memo(function Action({ tool }: { tool: Tool }) {
       <button
         type="button"
         disabled={!tool.id}
+        data-tool-pill={tool.name}
         onClick={() => setShown(true)}
         className="flex max-w-full min-w-0 items-center gap-2 rounded-md py-0.5 text-left text-xs transition-colors enabled:hover:text-foreground"
       >

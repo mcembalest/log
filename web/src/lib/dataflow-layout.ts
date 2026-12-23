@@ -494,16 +494,25 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     ? returns
     : placedNodes.filter((p) => (children.get(p.node.id)?.length ?? 0) === 0).map((p) => ({ from: p.node.id, key: p.node.varName }))
 
-  const seenRetWire = new Set<string>()
+  // Group return entries by source node so multiple keys extracted from one node (e.g. eda.a, eda.b, eda.c)
+  // share a single clean wire & combined label instead of stacking overlapping pill labels on top of each other.
+  const retByFrom = new Map<string, { firstIdx: number; keys: string[] }>()
   retPairs.forEach((ret, rIdx) => {
-    const fp = placedMap.get(ret.from)
-    if (!fp) return
-    const dedupKey = `${ret.from}:${ret.key ?? ""}`
-    if (seenRetWire.has(dedupKey)) return
-    seenRetWire.add(dedupKey)
+    if (!placedMap.has(ret.from)) return
+    const fp = placedMap.get(ret.from)!
+    const lbl = ret.key && ret.key !== fp.node.varName ? ret.key : ret.prop ? `.${ret.prop}` : ""
+    const rec = retByFrom.get(ret.from)
+    if (!rec) {
+      retByFrom.set(ret.from, { firstIdx: rIdx, keys: lbl ? [lbl] : [] })
+    } else if (lbl && !rec.keys.includes(lbl)) {
+      rec.keys.push(lbl)
+    }
+  })
 
-    const chain = returnChains[rIdx] ?? [ret.from]
-    const startX = fp.spiderY ? fp.x + fp.w / 2 : fp.x + fp.w / 2
+  for (const [fromId, rec] of retByFrom.entries()) {
+    const fp = placedMap.get(fromId)!
+    const chain = returnChains[rec.firstIdx] ?? [fromId]
+    const startX = fp.x + fp.w / 2
     const startY = fp.spiderY ?? fp.y + fp.h
     const pts: [number, number][] = [[startX, startY]]
     const srcLayerBot = layerY[fp.layer] + layerH[fp.layer]
@@ -521,26 +530,26 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     pts.push([cx, retY])
 
     const showRetLabel =
-      ret.key && ret.key !== fp.node.varName
-        ? ret.key
-        : ret.prop
-          ? `.${ret.prop}`
+      rec.keys.length === 1
+        ? rec.keys[0]
+        : rec.keys.length > 1
+          ? `${rec.keys[0]} +${rec.keys.length - 1}`
           : undefined
     const lastPrev = pts[pts.length - 2]
     wires.push({
-      id: `ret_${rIdx}_${ret.from}`,
-      from: ret.from,
+      id: `ret_${rec.firstIdx}_${fromId}`,
+      from: fromId,
       to: "RETURN",
       d: routePoints(pts),
       kind: "return",
-      strokeW: wireWidth(summary?.inBytes ? Math.round(summary.inBytes / Math.max(1, retPairs.length)) : undefined),
+      strokeW: wireWidth(summary?.inBytes ? Math.round(summary.inBytes / Math.max(1, retByFrom.size)) : undefined),
       label: showRetLabel,
-      lx: showRetLabel ? lastPrev[0] + (cx - lastPrev[0]) * 0.32 : undefined,
-      ly: showRetLabel ? lastPrev[1] + (retY - lastPrev[1]) * 0.48 : undefined,
+      lx: showRetLabel ? lastPrev[0] + (cx - lastPrev[0]) * 0.36 : undefined,
+      ly: showRetLabel ? lastPrev[1] + (retY - lastPrev[1]) * 0.52 : undefined,
       emerald: !summary?.live && !!summary?.inBytes,
       dashed: !!summary?.live,
     })
-  })
+  }
 
   const height = retY + TERM_Y
   return {

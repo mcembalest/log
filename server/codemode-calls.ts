@@ -4,6 +4,7 @@
 // bash sqlite3/duckdb queries).
 import { DatabaseSync } from "node:sqlite";
 import { parseSqlToPlan, sqlTool, type SqlPlan } from "../harness/sql.ts";
+import { liveSys2Streams, type LiveSys2Stream } from "../harness/llm-query.ts";
 import { tracepressTool } from "../harness/tracepress.ts";
 export { sqlTool, tracepressTool };
 
@@ -108,43 +109,60 @@ export type Sys2CallInfo = {
 	promptBytes: number;
 	promptPreview?: string;
 	outputBytes?: number;
+	outputPreview?: string;
 	inputTokens?: number;
 	outputTokens?: number;
 	costUsd?: number;
 	stopReason?: string;
 	reasoning?: string;
 	json?: boolean;
+	streaming?: boolean;
+	liveChars?: number;
+	liveThinkingChars?: number;
+	liveTail?: string;
+	liveThinkingTail?: string;
 };
 
 const isSys2Name = (name?: string) => !!name && (name === "llm_query" || name === "models.complete");
 
-const extractSys2Info = (fullArgs: string, outcomeJson?: any): Sys2CallInfo | undefined => {
+const extractSys2Info = (fullArgs: string, outcomeJson?: any, live?: LiveSys2Stream): Sys2CallInfo | undefined => {
 	try {
 		const a = JSON.parse(fullArgs);
 		const prompt = typeof a?.prompt === "string" ? a.prompt : "";
-		if (!prompt && !outcomeJson) return undefined;
+		if (!prompt && !outcomeJson && !live) return undefined;
 		const out = outcomeJson?.structuredOutput ?? outcomeJson;
 		const model =
-			typeof out?.model === "string"
+			live?.model ??
+			(typeof out?.model === "string"
 				? out.model
 				: typeof a?.model === "string"
 					? a.model
 					: typeof a?.model?.id === "string"
 						? `${a.model.provider ? `${a.model.provider}/` : ""}${a.model.id}`
-						: "chat";
+						: "chat");
 		const usage = out?.usage;
 		const costUsd = typeof usage?.costUsd === "number" ? usage.costUsd : typeof usage?.cost?.total === "number" ? usage.cost.total : undefined;
+		const outText = typeof out?.text === "string" ? out.text : undefined;
 		return {
 			model,
 			promptBytes: byteLen(prompt) + (typeof a?.system === "string" ? byteLen(a.system) : 0),
-			...(prompt ? { promptPreview: prompt.trim().replace(/\s+/g, " ").slice(0, 64) } : {}),
-			...(typeof out?.text === "string" ? { outputBytes: byteLen(out.text) } : {}),
+			...(prompt ? { promptPreview: prompt.trim().replace(/\s+/g, " ").slice(0, 140) } : {}),
+			...(outText ? { outputBytes: byteLen(outText), outputPreview: outText.trim().slice(0, 480) } : {}),
 			...(typeof usage?.input === "number" ? { inputTokens: usage.input } : {}),
 			...(typeof usage?.output === "number" ? { outputTokens: usage.output } : {}),
 			...(costUsd !== undefined ? { costUsd } : {}),
 			...(typeof out?.stopReason === "string" ? { stopReason: out.stopReason } : {}),
 			...(typeof a?.reasoning === "string" ? { reasoning: a.reasoning } : {}),
 			...(a?.json === true ? { json: true } : {}),
+			...(live
+				? {
+						streaming: true,
+						liveChars: live.chars,
+						liveThinkingChars: live.thinkingChars,
+						liveTail: live.tail,
+						liveThinkingTail: live.thinkingTail,
+					}
+				: {}),
 		};
 	} catch {
 		return undefined;
@@ -223,7 +241,7 @@ export const createSys2ResultStore = (dbPath: string) => {
 				model: r.model,
 				stopReason: r.stopReason,
 				usage: r.usage,
-				text: typeof r.text === "string" ? r.text.slice(0, 128) : undefined,
+				text: typeof r.text === "string" ? r.text.slice(0, 1200) : undefined,
 			};
 			ensure()
 				.prepare("INSERT OR REPLACE INTO codemode_sys2_results (call_id, result_json) VALUES (?, ?)")
@@ -418,7 +436,8 @@ export const createCodemodeInspector = (dbPath: string) => {
 					const sys1Out = (t?.fullCallId ? sys1ByCall.get(t.fullCallId) : undefined) ?? (t ? docsByTask.get(t.taskId) : undefined);
 					const sys1 = isClassifyName(t?.name ?? c.name) ? extractSys1Info(fullArgs, sys1Out) : undefined;
 					const sys2Out = (t?.fullCallId ? sys2ByCall.get(t.fullCallId) : undefined) ?? (t ? docsByTask.get(t.taskId) : undefined);
-					const sys2 = isSys2Name(t?.name ?? c.name) ? extractSys2Info(fullArgs, sys2Out) : undefined;
+					const sys2Live = t?.fullCallId ? liveSys2Streams.get(t.fullCallId) : t ? liveSys2Streams.get(`task:${t.taskId}`) : undefined;
+					const sys2 = isSys2Name(t?.name ?? c.name) ? extractSys2Info(fullArgs, sys2Out, sys2Live) : undefined;
 					return {
 						...c,
 						args: fullArgs.length > 1500 ? fullArgs.slice(0, 1500) : fullArgs,
@@ -442,7 +461,8 @@ export const createCodemodeInspector = (dbPath: string) => {
 					const sys1Out = (t.fullCallId ? sys1ByCall.get(t.fullCallId) : undefined) ?? docsByTask.get(t.taskId);
 					const sys1 = isClassifyName(name) ? extractSys1Info(args, sys1Out) : undefined;
 					const sys2Out = (t.fullCallId ? sys2ByCall.get(t.fullCallId) : undefined) ?? docsByTask.get(t.taskId);
-					const sys2 = isSys2Name(name) ? extractSys2Info(args, sys2Out) : undefined;
+					const sys2Live = t.fullCallId ? liveSys2Streams.get(t.fullCallId) : liveSys2Streams.get(`task:${t.taskId}`);
+					const sys2 = isSys2Name(name) ? extractSys2Info(args, sys2Out, sys2Live) : undefined;
 					calls.push({
 						id: ++nextId,
 						name,
@@ -470,7 +490,8 @@ export const createCodemodeInspector = (dbPath: string) => {
 						const sys1Out = (t.fullCallId ? sys1ByCall.get(t.fullCallId) : undefined) ?? docsByTask.get(t.taskId);
 						const sys1 = isClassifyName(name) ? extractSys1Info(args, sys1Out) : undefined;
 						const sys2Out = (t.fullCallId ? sys2ByCall.get(t.fullCallId) : undefined) ?? docsByTask.get(t.taskId);
-						const sys2 = isSys2Name(name) ? extractSys2Info(args, sys2Out) : undefined;
+						const sys2Live = t.fullCallId ? liveSys2Streams.get(t.fullCallId) : liveSys2Streams.get(`task:${t.taskId}`);
+						const sys2 = isSys2Name(name) ? extractSys2Info(args, sys2Out, sys2Live) : undefined;
 						return {
 							id: numId,
 							name,

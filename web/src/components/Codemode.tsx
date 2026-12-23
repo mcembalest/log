@@ -857,7 +857,7 @@ export function CodemodeStep({ id }: { id: string }) {
             if (!live) return
             if (c) toolCache.set(id, c)
             setCall(c)
-            if (c && !c.result) timer = setTimeout(load, 900)
+            if (c && !c.result) timer = setTimeout(load, 320)
           },
           () => live && setCall(null),
         )

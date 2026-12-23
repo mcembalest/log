@@ -12,7 +12,7 @@ import {
   Pin,
 } from "lucide-react";
 import { toast } from "sonner";
-import { viewerMarkdown } from "@/App";
+import { viewerMarkdown } from "@/components/Prose";
 import type { MarkdownSetup } from "@/components/FileViewer";
 import {
   Changes,

@@ -4,7 +4,12 @@
 // outside this brief's files) for whichever thread is streamed (ArtifactCard's follow), plus what a file needs: open at
 // its latest mention, and, when asked, a composer that starts with the file's path.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
-import { Composer, draftKey, InfoHost, type Message, NewMessagePill, readDraft, Replies, Sender, Transcript, useTranscript } from "@/App"
+import type { Message } from "@/App"
+import { Composer, draftKey, readDraft } from "@/components/Composer"
+import { InfoHost } from "@/components/InfoModal"
+import { NewMessagePill, Transcript, useTranscript } from "@/components/Transcript"
+import { Replies } from "@/components/Message"
+import { Sender } from "@/components/Prose"
 import { useArtifacts } from "@/components/ArtifactCard"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useMobile } from "@/lib/mobile"

@@ -132,7 +132,7 @@ stages = []
 stats = {}
 
 if cfg.get("script"):
-    ns = {"tp": tp, "dspy": dspy, "pd": pd, "Choice": Choice, "Noul": Noul, "json": json, "os": os, "cfg": cfg}
+    ns = {"tp": tp, "dspy": dspy, "pd": pd, "Choice": Choice, "Noul": Noul, "Annotated": Annotated, "Literal": Literal, "json": json, "os": os, "cfg": cfg}
     exec(compile(cfg["script"], "<tracepress-script>", "exec"), ns)
     raw_rows = ns.get("result", ns.get("rows", []))
     if hasattr(raw_rows, "collect"):

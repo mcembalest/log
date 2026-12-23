@@ -7,7 +7,7 @@
 import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
 import { Check, ChevronDown, ChevronRight, ChevronUp, LoaderCircle, Maximize2, MessageSquare, Minus, Shirt, X } from "lucide-react"
 import Markdown from "react-markdown"
-import { viewerMarkdown } from "@/App"
+import { viewerMarkdown } from "@/components/Prose"
 import { openArtifact, useArtifacts } from "@/components/ArtifactCard"
 import type { Todo } from "@/components/TodoModal"
 import { embedFetch } from "@/lib/embed"

@@ -564,8 +564,19 @@ export function Sys1FanoutBox({
         rx={1.25}
         className={bad ? "fill-red-500" : "fill-emerald-600/85 dark:fill-emerald-400/85"}
       />
-      {/* Header divider */}
+      {/* Header divider + live churn progress hairline */}
       <line x1={x + 8} y1={y + HEADER_H} x2={x + w - 8} y2={y + HEADER_H} stroke="currentColor" strokeOpacity={0.12} strokeWidth={1} />
+      {running && fan.count > 0 && (
+        <rect
+          x={x + 8}
+          y={y + HEADER_H - 1.5}
+          width={Math.max(10, ((w - 16) * Math.max(fan.okCount, 0.25)) / Math.max(1, fan.count))}
+          height={2.5}
+          rx={1.25}
+          className="fill-emerald-500 cm-stream-bar"
+          style={{ transition: "width 220ms ease" }}
+        />
+      )}
 
       {/* Clickable header opening the call Popover */}
       {onHeaderPopover(
@@ -592,7 +603,7 @@ export function Sys1FanoutBox({
         </g>,
       )}
 
-      {/* Top fan-out wires (⊗ ×N) and bottom fan-in wires; when rows wrap on narrow screens, connect stacked rows cleanly */}
+      {/* Top fan-out wires (⊗ ×N) and bottom fan-in wires; live animated pulses when churning */}
       <g fill="none" strokeLinecap="round">
         {(() => {
           const sw = Math.min(2.8, 1.1 + Math.log10(fan.count + 1) * 0.8)
@@ -600,26 +611,41 @@ export function Sys1FanoutBox({
           for (const p of placedHeads) {
             if (p.r === 0) {
               const tx = p.x + p.w / 2
+              const d = `M${cx} ${busTopY} C${cx} ${busTopY + FAN_H * 0.65} ${tx} ${p.y - FAN_H * 0.55} ${tx} ${p.y}`
               els.push(
-                <path
-                  key={`in-${p.head.id}`}
-                  d={`M${cx} ${busTopY} C${cx} ${busTopY + FAN_H * 0.65} ${tx} ${p.y - FAN_H * 0.55} ${tx} ${p.y}`}
-                  className="stroke-emerald-600/50 dark:stroke-emerald-400/50"
-                  strokeWidth={sw}
-                />,
+                <path key={`in-${p.head.id}`} d={d} className="stroke-emerald-600/40 dark:stroke-emerald-400/40" strokeWidth={sw} />,
               )
+              if (running || fan.count >= 4) {
+                els.push(
+                  <path
+                    key={`in-flow-${p.head.id}`}
+                    d={d}
+                    className={cn(
+                      "stroke-emerald-500 dark:stroke-emerald-300",
+                      running ? "cm-wire-flow-fast opacity-90" : "cm-wire-flow opacity-25",
+                    )}
+                    strokeWidth={Math.max(1.3, sw * 0.85)}
+                  />,
+                )
+              }
             }
             if (p.r === rows - 1) {
               const bx = p.x + p.w / 2
               const by = p.y + p.h
+              const d = `M${bx} ${by} C${bx} ${by + FAN_H * 0.65} ${cx} ${busBotY - FAN_H * 0.55} ${cx} ${busBotY}`
               els.push(
-                <path
-                  key={`out-${p.head.id}`}
-                  d={`M${bx} ${by} C${bx} ${by + FAN_H * 0.65} ${cx} ${busBotY - FAN_H * 0.55} ${cx} ${busBotY}`}
-                  className="stroke-emerald-600/55 dark:stroke-emerald-400/55"
-                  strokeWidth={sw}
-                />,
+                <path key={`out-${p.head.id}`} d={d} className="stroke-emerald-600/45 dark:stroke-emerald-400/45" strokeWidth={sw} />,
               )
+              if (running) {
+                els.push(
+                  <path
+                    key={`out-flow-${p.head.id}`}
+                    d={d}
+                    className="stroke-emerald-500 dark:stroke-emerald-300 cm-wire-flow-fast opacity-85"
+                    strokeWidth={Math.max(1.3, sw * 0.85)}
+                  />,
+                )
+              }
             }
           }
           if (rows > 1) {

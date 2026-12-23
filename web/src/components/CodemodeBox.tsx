@@ -12,12 +12,18 @@ export type Sys2CallInfo = {
   promptBytes: number
   promptPreview?: string
   outputBytes?: number
+  outputPreview?: string
   inputTokens?: number
   outputTokens?: number
   costUsd?: number
   stopReason?: string
   reasoning?: string
   json?: boolean
+  streaming?: boolean
+  liveChars?: number
+  liveThinkingChars?: number
+  liveTail?: string
+  liveThinkingTail?: string
 }
 
 export type CodemodeCall = {
@@ -229,7 +235,7 @@ export function MorphismBox({
   batchMs?: number
   dimmed?: boolean
   highlighted?: boolean
-  onHover?: (over: boolean) => void
+  onHover?: (over: boolean, el?: SVGGElement | null) => void
   onSelect?: (call: CodemodeCall) => void
 }) {
   const eff = inferEffect(call)
@@ -238,14 +244,25 @@ export function MorphismBox({
   const running = call.status === "running"
   const ms = batchMs ?? call.durationMs ?? (call.start !== undefined && call.end !== undefined ? call.end - call.start : undefined)
   const bytes = batchBytes ?? call.outputBytes
-  const tgt = call.sys2?.promptPreview || targetOf(call.args, call.subject)
+  const liveSnippet = call.sys2?.streaming
+    ? (call.sys2.liveTail || call.sys2.liveThinkingTail || "").trim().replace(/\s+/g, " ")
+    : ""
+  const tgt = liveSnippet
+    ? `…${liveSnippet.slice(-48)}`
+    : call.sys2?.promptPreview || targetOf(call.args, call.subject)
   const sig = batchCount && batchCount > 1 ? `⊗ ×${batchCount}` : typeTag(call)
   const tip = [call.name, sig, tgt, fmtMs(ms), bytes ? fmtBytes(bytes) : "", call.status !== "ok" ? call.status : ""].filter(Boolean).join(" · ")
 
   const innerW = Math.max(8, w - 16)
   const barFrac = ms !== undefined && axisSpan > 0 ? Math.min(1, Math.max(0, ms / axisSpan)) : running || parked ? 0.5 : 0
   const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
-  const meta = [parked ? "parked…" : running ? "running…" : fmtMs(ms), bytes ? fmtBytes(bytes) : ""].filter(Boolean).join(" · ")
+  const liveMeta = call.sys2?.streaming
+    ? [
+        "stream",
+        call.sys2.liveChars ? `${call.sys2.liveChars}c` : call.sys2.liveThinkingChars ? `think ${call.sys2.liveThinkingChars}c` : "…",
+      ].join(" · ")
+    : undefined
+  const meta = [liveMeta ?? (parked ? "parked…" : running ? "running…" : fmtMs(ms)), bytes ? fmtBytes(bytes) : ""].filter(Boolean).join(" · ")
   const sigChars = sig.length
   const nameBudget = Math.max(5, Math.floor((w - 28 - sigChars * 5.6) / 6.6))
 
@@ -275,7 +292,7 @@ export function MorphismBox({
     return (
       <g
         style={{ opacity: dimmed ? 0.3 : 1, transition: "opacity 140ms ease" }}
-        onMouseEnter={onHover ? () => onHover(true) : undefined}
+        onMouseEnter={onHover ? (e) => onHover(true, e.currentTarget) : undefined}
         onMouseLeave={onHover ? () => onHover(false) : undefined}
       >
         <SqlCompoundBox
@@ -300,7 +317,7 @@ export function MorphismBox({
     return (
       <g
         style={{ opacity: dimmed ? 0.3 : 1, transition: "opacity 140ms ease" }}
-        onMouseEnter={onHover ? () => onHover(true) : undefined}
+        onMouseEnter={onHover ? (e) => onHover(true, e.currentTarget) : undefined}
         onMouseLeave={onHover ? () => onHover(false) : undefined}
       >
         <Sys1FanoutBox
@@ -325,7 +342,7 @@ export function MorphismBox({
       tabIndex={0}
       aria-label={tip}
       style={{ opacity: dimmed ? 0.3 : 1, transition: "opacity 140ms ease" }}
-      onMouseEnter={onHover ? () => onHover(true) : undefined}
+      onMouseEnter={onHover ? (e) => onHover(true, e.currentTarget) : undefined}
       onMouseLeave={onHover ? () => onHover(false) : undefined}
       onClick={
         onSelect

@@ -746,16 +746,23 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
         bestIdx = idx
       }
     })
-    if (bestIdx >= 0 && (bestScore > 0 || collapsedRuntime.filter((rc, i) => !claimed.has(i) && normToolName(rc.name) === wantNorm).length === 1)) {
+    if (bestIdx >= 0 && bestScore > 0) {
       claimed.add(bestIdx)
       tn.call = collapsedRuntime[bestIdx]
     }
   }
 
-  // Pass 2: sequential fallback for any remaining AST tool nodes
+  // Without literal evidence, never guess between repeated sites. Unmatched
+  // runtime calls remain visible below, including their byte counts.
+  const sites = new Map<string, number>()
+  for (const tn of astToolNodes) {
+    const name = normToolName(tn.toolName || tn.opLabel)
+    sites.set(name, (sites.get(name) ?? 0) + 1)
+  }
   for (const tn of astToolNodes) {
     if (tn.call) continue
     const wantNorm = normToolName(tn.toolName || tn.opLabel)
+    if (sites.get(wantNorm) !== 1) continue
     const idx = collapsedRuntime.findIndex((rc, i) => !claimed.has(i) && normToolName(rc.name) === wantNorm)
     if (idx >= 0) {
       claimed.add(idx)
@@ -770,9 +777,7 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
     const hasLoopParent = edges.some((e) => e.to === tn.id && nodes.find((n) => n.id === e.from)?.kind === "loop")
     if (!tn.parallelGroup && !hasLoopParent) continue
     const wantNorm = normToolName(tn.toolName || tn.opLabel)
-    // Only batch if no OTHER unmatched AST node wants this tool
-    const otherWants = astToolNodes.some((o) => o !== tn && !o.call && normToolName(o.toolName || o.opLabel) === wantNorm)
-    if (otherWants) continue
+    if (sites.get(wantNorm) !== 1) continue
     const extras: number[] = []
     collapsedRuntime.forEach((rc, idx) => {
       if (!claimed.has(idx) && normToolName(rc.name) === wantNorm) extras.push(idx)

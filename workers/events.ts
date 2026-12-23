@@ -58,6 +58,7 @@
 // its transcript, corrects its outcome with a "fixed" event, and tells log. A reader whose -b cel is gone (engine.lua's
 // "gone" store) fails at once with the engine's line. A checker that runs again after a verdict gets a new record (its
 // own run, its own verdict on the builder's run it followed); the last one closes with its verdict.
+import { trackDepartures } from "./departures.ts";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { byKey, del, dropOlder, get as getRecord, set as setRecord } from "../server/state.ts";
@@ -506,7 +507,7 @@ export const startEvents = ({
 				claimed.add(job.addr);
 				continue;
 			}
-			if (job.block && detached.has(job.block)) continue;
+			if (job.block && (detached.has(job.block) || job.rexDeparture)) continue;
 			if (formulas.has(job.addr)) replaced.push(job);
 			else { finish(job, "removed"); removedNow.push(job); }
 		}
@@ -1287,6 +1288,8 @@ export const startEvents = ({
 		finish(job, "FAILED", why, at);
 	};
 
+	const departures = trackDepartures({ run, jobOn, save, event, settleMark, clock, finish, endRun, tell });
+
 	// ---- Rex events ----
 	const onEvent = async (e) => {
 		if (e.type !== "session_event") return;
@@ -1297,13 +1300,7 @@ export const startEvents = ({
 			const job = jobOn(p.block_id);
 			blocks.delete(p.block_id); clearThemeCache(p.block_id);
 			if (!job) return;
-			if (settleMark(job, clock(), "read as its cel closed", { final: true })) return void finish(job, job.checks ? "closed" : job.outcome);
-			if (job.kind === "agent" && !job.checks && job.outcome !== "queued") {
-				const errLine = endRun(job, "closed", "closed before a result");
-				tell(job, "closed", "before a result");
-				if (errLine) tell(job, "#ERR", errLine, { sep: " · " });
-			}
-			finish(job, job.outcome === "queued" ? "removed" : "closed");
+			await departures.observe(job);
 			return;
 		}
 		if (ev?.type !== "block_event") return;
@@ -1632,6 +1629,7 @@ export const startEvents = ({
 		if (health && !health.isUp()) return; // Rex away: every screen would read empty and look stuck
 		await refreshView();
 		await syncMacros();
+		await departures.retry(store.open(), blocks);
 		agentCwds();
 		agentWaits(true);
 		const now = clock();

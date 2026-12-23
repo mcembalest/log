@@ -3,10 +3,11 @@
 // wire-box collisions), 2-pass barycenter crossing minimization, copy spiders (Δ ×k), pure transform chips,
 // multi-input join/set-diff gates with distinct input port pins, Chow/branch gates (◇), loop scopes (↻),
 // hover-to-trace causal cone highlighting, and click-to-inspect source popovers.
-import { useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SqlScrollBody, sqlNeedsScroll } from "@/components/SqlWiring"
+import { CodemodeGwernCard, type GwernAnchor } from "@/components/CodemodeGwernCard"
 import {
   BOX_H,
   MorphismBox,
@@ -183,7 +184,8 @@ function PureChip({
   outputs: string[]
   dimmed: boolean
   highlighted: boolean
-  onHover: (over: boolean) => void
+  live?: boolean
+  onHover: (over: boolean, el?: SVGGElement | null) => void
   onSelect?: (node: DataflowNode) => void
 }) {
   const { node, x, y, w, h, inPorts } = placed
@@ -206,7 +208,7 @@ function PureChip({
       tabIndex={0}
       aria-label={tip}
       style={{ opacity: dimmed ? 0.28 : 1, transition: "opacity 140ms ease" }}
-      onMouseEnter={() => onHover(true)}
+      onMouseEnter={(e) => onHover(true, e.currentTarget)}
       onMouseLeave={() => onHover(false)}
       onClick={
         onSelect
@@ -235,7 +237,12 @@ function PureChip({
         width={w - 1.5}
         height={h - 1.5}
         rx={isGate ? 9 : isJoin ? 6 : 5}
-        className={cn(st.fill, highlighted ? "stroke-cyan-500 dark:stroke-cyan-400" : st.stroke, "transition-colors group-hover:fill-muted/80")}
+        className={cn(
+          st.fill,
+          highlighted ? "stroke-cyan-500 dark:stroke-cyan-400" : st.stroke,
+          node.kind === "loop" && (live || highlighted) && "cm-loop-flow",
+          "transition-colors group-hover:fill-muted/80",
+        )}
         strokeWidth={highlighted ? 1.85 : isJoin || isGate ? 1.3 : 1.0}
         strokeDasharray={node.kind === "loop" ? "4 2.5" : undefined}
       />
@@ -312,6 +319,91 @@ export function AstDataflowDiagram({
   }
   const [fitView, setFitView] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+
+  // Gwern-style ephemeral hover preview state (desktop inline diagram only; click hardens into full CodemodeModal)
+  const gwernEnabled = !spacious && !!onSelectNode
+  const [gwernAnchor, setGwernAnchor] = useState<GwernAnchor | null>(null)
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearGwernTimers = () => {
+    if (openTimerRef.current) {
+      clearTimeout(openTimerRef.current)
+      openTimerRef.current = null
+    }
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }
+
+  useEffect(() => () => clearGwernTimers(), [])
+
+  // Keep live streaming data inside an open Gwern card fresh whenever graph updates
+  const liveGwernAnchor = useMemo(() => {
+    if (!gwernAnchor) return null
+    const fresh = graph.nodes.find((n) => n.id === gwernAnchor.node.id)
+    return fresh ? { ...gwernAnchor, node: fresh } : null
+  }, [gwernAnchor, graph.nodes])
+
+  const handleNodeHover = (node: DataflowNode, over: boolean, el?: SVGGElement | null) => {
+    setHover(over ? node.id : null)
+    if (!gwernEnabled) return
+    if (over && el) {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current)
+        closeTimerRef.current = null
+      }
+      if (openTimerRef.current) clearTimeout(openTimerRef.current)
+      const rect = el.getBoundingClientRect()
+      const snap = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }
+      const delay = gwernAnchor ? 40 : 135
+      openTimerRef.current = setTimeout(() => {
+        setGwernAnchor({ node, rect: snap })
+      }, delay)
+    } else if (!over) {
+      if (openTimerRef.current) {
+        clearTimeout(openTimerRef.current)
+        openTimerRef.current = null
+      }
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = setTimeout(() => {
+        setGwernAnchor(null)
+      }, 190)
+    }
+  }
+
+  const handleCardEnter = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current)
+      closeTimerRef.current = null
+    }
+  }
+
+  const handleCardLeave = () => {
+    clearGwernTimers()
+    closeTimerRef.current = setTimeout(() => {
+      setGwernAnchor(null)
+      setHover(null)
+    }, 140)
+  }
+
+  const handleSelectAndHarden = (node: DataflowNode) => {
+    clearGwernTimers()
+    setGwernAnchor(null)
+    onSelectNode?.(node)
+  }
+
+  // Track which nodes are actively executing for live animated dataflow pulses
+  const runningIds = useMemo(() => {
+    const s = new Set<string>()
+    for (const n of graph.nodes) {
+      if (n.call?.status === "running" || (n.call?.sys1Fanout && n.call.sys1Fanout.runningCount > 0)) {
+        s.add(n.id)
+      }
+    }
+    return s
+  }, [graph.nodes])
 
   const layout = useMemo(
     () => (width > 0 ? layoutCircuit(graph, width, summary, spacious) : undefined),
@@ -424,7 +516,7 @@ export function AstDataflowDiagram({
           role="img"
           aria-label={`JS dataflow circuit: ${graph.nodes.length} nodes, ${graph.pureNodeCount} pure ops, ${graph.joinCount} joins`}
         >
-          {/* Routed signal traces */}
+          {/* Routed signal traces + live/causal animated dataflow pulses */}
           <g fill="none" strokeLinecap="round">
             {layout.wires.map((w) => {
               const hot =
@@ -432,25 +524,42 @@ export function AstDataflowDiagram({
                 ((w.from !== "SCRIPT" && activeSet.has(w.from) && (w.to === "RETURN" || activeSet.has(w.to))) ||
                   (w.from === "SCRIPT" && activeSet.has(w.to)))
               const dim = activeSet !== null && !hot
+              const activeFlow =
+                summary?.live === true &&
+                (runningIds.has(w.from) || runningIds.has(w.to) || (w.from === "SCRIPT" && runningIds.size > 0))
+              const fastFlow = activeFlow && (w.emerald || w.strokeW >= 2.1)
               return (
-                <path
-                  key={w.id}
-                  d={w.d}
-                  stroke="currentColor"
-                  className={cn(
-                    "transition-opacity duration-150",
-                    hot
-                      ? "text-cyan-600 dark:text-cyan-400"
-                      : w.emerald
-                        ? "text-emerald-500"
-                        : w.kind === "control"
-                          ? "text-amber-600 dark:text-amber-400"
-                          : undefined,
+                <g key={w.id}>
+                  <path
+                    d={w.d}
+                    stroke="currentColor"
+                    className={cn(
+                      "transition-opacity duration-150",
+                      hot
+                        ? "text-cyan-600 dark:text-cyan-400"
+                        : activeFlow || w.emerald
+                          ? "text-emerald-500"
+                          : w.kind === "control"
+                            ? "text-amber-600 dark:text-amber-400"
+                            : undefined,
+                    )}
+                    strokeOpacity={dim ? 0.12 : hot ? 0.85 : activeFlow ? 0.55 : w.kind === "effect" ? 0.24 : w.emerald ? 0.72 : 0.42}
+                    strokeWidth={hot ? Math.max(1.9, w.strokeW + 0.5) : w.strokeW}
+                    strokeDasharray={w.dashed ? "3 3" : undefined}
+                  />
+                  {(activeFlow || hot) && (
+                    <path
+                      d={w.d}
+                      stroke="currentColor"
+                      className={cn(
+                        hot ? "text-cyan-500 dark:text-cyan-300 cm-wire-flow" : "text-emerald-500 dark:text-emerald-300",
+                        !hot && (fastFlow ? "cm-wire-flow-fast" : "cm-wire-flow"),
+                      )}
+                      strokeOpacity={hot ? 0.95 : 0.9}
+                      strokeWidth={Math.max(1.6, w.strokeW + 0.35)}
+                    />
                   )}
-                  strokeOpacity={dim ? 0.12 : hot ? 0.92 : w.kind === "effect" ? 0.24 : w.emerald ? 0.72 : 0.42}
-                  strokeWidth={hot ? Math.max(1.9, w.strokeW + 0.5) : w.strokeW}
-                  strokeDasharray={w.dashed ? "3 3" : undefined}
-                />
+                </g>
               )
             })}
           </g>
@@ -586,8 +695,8 @@ export function AstDataflowDiagram({
                   batchMs={p.node.batchMs}
                   dimmed={dim}
                   highlighted={hot}
-                  onHover={(over) => setHover(over ? p.node.id : null)}
-                  onSelect={onSelectNode ? () => onSelectNode(p.node) : undefined}
+                  onHover={(over, el) => handleNodeHover(p.node, over, el)}
+                  onSelect={onSelectNode ? () => handleSelectAndHarden(p.node) : undefined}
                 />
               )
             }
@@ -599,8 +708,9 @@ export function AstDataflowDiagram({
                 outputs={ioMeta.outs.get(p.node.id) ?? []}
                 dimmed={dim}
                 highlighted={hot}
-                onHover={(over) => setHover(over ? p.node.id : null)}
-                onSelect={onSelectNode}
+                live={summary?.live}
+                onHover={(over, el) => handleNodeHover(p.node, over, el)}
+                onSelect={onSelectNode ? handleSelectAndHarden : undefined}
               />
             )
           })}
@@ -612,6 +722,18 @@ export function AstDataflowDiagram({
         ))}
         </div>
       </div>
+
+      {/* Ephemeral Gwern-style hover preview (click to harden into full CodemodeModal) */}
+      {liveGwernAnchor && (
+        <CodemodeGwernCard
+          anchor={liveGwernAnchor}
+          inputs={ioMeta.ins.get(liveGwernAnchor.node.id) ?? []}
+          outputs={ioMeta.outs.get(liveGwernAnchor.node.id) ?? []}
+          onCardEnter={handleCardEnter}
+          onCardLeave={handleCardLeave}
+          onHarden={handleSelectAndHarden}
+        />
+      )}
     </div>
   )
 }

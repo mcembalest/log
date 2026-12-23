@@ -21,6 +21,20 @@ export const LLM_QUERY_MAX_TOKENS_DEFAULT = 2048;
 export const LLM_QUERY_MAX_TOKENS_CAP = 16_384;
 export const LLM_QUERY_MAX_INPUT_CHARS = 200_000;
 
+export type LiveSys2Stream = {
+	callId: string;
+	model: string;
+	chars: number;
+	thinkingChars: number;
+	tail: string;
+	thinkingTail: string;
+	startedAt: number;
+	updatedAt: number;
+};
+
+/** In-memory live streaming telemetry for in-flight `llm_query` / `models.complete` sub-calls. */
+export const liveSys2Streams = new Map<string, LiveSys2Stream>();
+
 const REASONING_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh"]);
 const PREFERRED_FALLBACK_ORDER = ["Fable", "Opus", "NeonApi", "GPT", "Local"] as const;
 
@@ -436,15 +450,47 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 
 			await sem.acquire(context.abortSignal);
 			let msg: AssistantMessage;
+			const liveKey = api.callId || `task:${api.taskId}`;
+			const streamModelLabel = `${resolved.provider}/${resolved.id}`;
+			const streamOpts = {
+				maxTokens,
+				...(reasoning !== undefined ? { reasoning } : {}),
+				...(temperature !== undefined ? { temperature } : {}),
+				...(context.abortSignal !== undefined ? { signal: context.abortSignal } : {}),
+				telemetry: context.telemetry,
+			};
 			try {
-				msg = await api.models.completeSimple(resolved, modelContext, {
-					maxTokens,
-					...(reasoning !== undefined ? { reasoning } : {}),
-					...(temperature !== undefined ? { temperature } : {}),
-					...(context.abortSignal !== undefined ? { signal: context.abortSignal } : {}),
-					telemetry: context.telemetry,
-				});
+				if (typeof api.models.streamSimple === "function") {
+					const startedAt = Date.now();
+					const liveEntry: LiveSys2Stream = {
+						callId: liveKey,
+						model: streamModelLabel,
+						chars: 0,
+						thinkingChars: 0,
+						tail: "",
+						thinkingTail: "",
+						startedAt,
+						updatedAt: startedAt,
+					};
+					liveSys2Streams.set(liveKey, liveEntry);
+					const evStream = api.models.streamSimple(resolved, modelContext, streamOpts);
+					for await (const ev of evStream) {
+						if (ev.type === "text_delta" && ev.delta) {
+							liveEntry.chars += ev.delta.length;
+							liveEntry.tail = (liveEntry.tail + ev.delta).slice(-320);
+							liveEntry.updatedAt = Date.now();
+						} else if (ev.type === "thinking_delta" && ev.delta) {
+							liveEntry.thinkingChars += ev.delta.length;
+							liveEntry.thinkingTail = (liveEntry.thinkingTail + ev.delta).slice(-200);
+							liveEntry.updatedAt = Date.now();
+						}
+					}
+					msg = await evStream.result();
+				} else {
+					msg = await api.models.completeSimple(resolved, modelContext, streamOpts);
+				}
 			} finally {
+				liveSys2Streams.delete(liveKey);
 				sem.release();
 			}
 
