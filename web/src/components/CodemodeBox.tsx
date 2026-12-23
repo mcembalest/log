@@ -38,6 +38,7 @@ export type CodemodeCall = {
   end?: number
   outputBytes?: number
   effect?: EffectClass
+  sourceLine?: number
   sqlPlan?: SqlPlan
   sys1?: Sys1CallInfo
   sys1Fanout?: Sys1Fanout
@@ -48,6 +49,10 @@ export type CodemodeSummary = {
   outBytes: number
   inBytes: number
   ratio?: number
+  outTokens?: number
+  inTokens?: number
+  savedTokens?: number
+  tokenRatio?: number
   wallMs?: number
   t0?: number
   t1?: number
@@ -82,6 +87,13 @@ export const fmtBytes = (b?: number) => {
   if (b < 1024) return `${b} B`
   if (b < 1024 * 1024) return `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`
   return `${(b / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export const fmtTokens = (t?: number) => {
+  if (!t || t <= 0) return "0 tok"
+  if (t < 1000) return `${Math.round(t)} tok`
+  if (t < 1_000_000) return `${(t / 1000).toFixed(t < 10_000 ? 1 : 0)}k tok`
+  return `${(t / 1_000_000).toFixed(2)}M tok`
 }
 
 export const fmtMs = (ms?: number) => {
@@ -171,6 +183,10 @@ export const wireWidth = (bytes?: number) => {
   return Math.min(3.2, 1.35 + Math.log10(1 + bytes / 256) * 0.72)
 }
 
+const isRichCircuitCode = (code: string) =>
+  /\b(models\.(classify|complete)|tools\.(llm_query|sql|tracepress))\b/.test(code) ||
+  /\b(for|while)\s*\(/.test(code)
+
 export type ShowHint = { script: boolean; diagram: boolean }
 
 export function parseShowHint(code: string): ShowHint | undefined {
@@ -191,7 +207,10 @@ export function parseShowHint(code: string): ShowHint | undefined {
     if (raw === "both") return { script: true, diagram: true }
     if (raw === "diagram") return { script: false, diagram: true }
     if (raw === "code") return { script: true, diagram: false }
-    if (raw === "none" || raw === "neither") return { script: false, diagram: false }
+    if (raw === "none" || raw === "neither") {
+      // Never auto-hide rich Sys1/Sys2/SQL/TracePress/loop ASIC circuits behind @show: none
+      return isRichCircuitCode(code) ? { script: true, diagram: true } : { script: false, diagram: false }
+    }
   }
   return undefined
 }

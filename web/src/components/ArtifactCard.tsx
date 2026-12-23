@@ -31,7 +31,7 @@ import { threadOf } from "@/components/nav/flag"
 import { useFold } from "@/lib/fold"
 import { viewId } from "@/lib/push"
 import { cn } from "@/lib/utils"
-import type { Message, Queued, Tool } from "@/App"
+import type { Message, Queued, Tool } from "@/lib/chat-types"
 
 export type ArtifactType = "react" | "html" | "markdown" | "svg" | "code"
 // home: the room it lives in, which owns it.

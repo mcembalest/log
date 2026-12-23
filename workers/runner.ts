@@ -208,7 +208,12 @@ export const parseStreamLine = (line: string): StreamEvent | undefined => {
 	return undefined;
 };
 
-export const extractVerdict = (text: string, isError: boolean, exitCode: number): { outcome: string; result: string } => {
+export const extractVerdict = (
+	text: string,
+	isError: boolean,
+	exitCode: number,
+	opts: { allowEmpty?: boolean } = {},
+): { outcome: string; result: string } => {
 	const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
 	for (let i = lines.length - 1; i >= 0; i--) {
 		const m = lines[i].match(/^(DONE|VERIFIED|FAILED):(?:\s*(.*))?$/);
@@ -219,6 +224,9 @@ export const extractVerdict = (text: string, isError: boolean, exitCode: number)
 	}
 	if (isError || exitCode !== 0) {
 		return { outcome: "FAILED", result: oneLine(lines.at(-1) || `exited ${exitCode}`, 400) };
+	}
+	if (!lines.length && !opts.allowEmpty) {
+		return { outcome: "FAILED", result: "empty agent result" };
 	}
 	return { outcome: "DONE", result: oneLine(lines.at(-1) || "DONE", 400) };
 };
@@ -290,15 +298,15 @@ const spawnRun = (store: ReturnType<typeof openRunStore>, job: RunRecord, home: 
 
 		let child: ReturnType<typeof spawn>;
 		if (job.kind === "shell") {
-			child = spawn("sh", ["-c", job.cmd ?? ""], { cwd: job.cwd, stdio: ["ignore", "pipe", "pipe"] });
+			child = spawn("sh", ["-c", job.cmd ?? ""], { cwd: job.cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
 		} else if (job.contained) {
 			const args = [store.file(job.id), "--headless"];
 			if (job.model) args.push("--model", job.model);
-			child = spawn(CONTAINED_BIN, args, { cwd: job.cwd, stdio: ["pipe", "pipe", "pipe"] });
+			child = spawn(CONTAINED_BIN, args, { cwd: job.cwd, detached: true, stdio: ["pipe", "pipe", "pipe"] });
 		} else {
 			const args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto"];
 			if (job.model) args.push("--model", job.model);
-			child = spawn("claude", args, { cwd: job.cwd, stdio: ["pipe", "pipe", "pipe"] });
+			child = spawn("claude", args, { cwd: job.cwd, detached: true, stdio: ["pipe", "pipe", "pipe"] });
 		}
 		job.pid = child.pid;
 		store.write(job);
@@ -386,7 +394,7 @@ const spawnRun = (store: ReturnType<typeof openRunStore>, job: RunRecord, home: 
 			}
 			const text = job.kind === "shell" ? shellOut || stderrTail : finalResult?.text || lastAssistantText || stderrTail;
 			const isErr = job.kind === "shell" ? code !== 0 : Boolean(finalResult?.isError || code !== 0);
-			const verdict = extractVerdict(text, isErr, code);
+			const verdict = extractVerdict(text, isErr, code, { allowEmpty: job.kind === "shell" });
 			logLine(job.logFile, `END ${verdict.outcome}: ${verdict.result}`);
 			closeRun(store, job, verdict.outcome, verdict.result, home);
 			activePromises.delete(job.id);
@@ -514,10 +522,17 @@ export const stopRun = (id: string, home = logHome()): RunRecord => {
 	}
 	if (job.pid) {
 		try {
-			process.kill(job.pid, "SIGTERM");
-		} catch {}
+			process.kill(-job.pid, "SIGTERM");
+		} catch {
+			try {
+				process.kill(job.pid, "SIGTERM");
+			} catch {}
+		}
 	}
-	return closeRun(store, job, "stopped", "stopped by runner", home);
+	const closed = closeRun(store, job, "stopped", "stopped by runner", home);
+	activePromises.delete(job.id);
+	kickDependents(home);
+	return closed;
 };
 
 export const landRun = (id: string, home = logHome()) => {

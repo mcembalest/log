@@ -11,7 +11,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { ArtifactCards } from "@/components/ArtifactCard"
 import { useMobile } from "@/lib/mobile"
 import { setRaw } from "@/components/RawView"
-import type { Queued, Message } from "@/App"
+import type { Queued, Message } from "@/lib/chat-types"
 import { widthOf, measure, Bubble, TurnCost, MessageBubble, QueuedBubble } from "@/components/Message"
 import { Prose } from "@/components/Prose"
 import { TraceTurn, useThinking } from "@/components/Trace"

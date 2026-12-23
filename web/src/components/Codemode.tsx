@@ -19,6 +19,7 @@ import {
   cut,
   fmtBytes,
   fmtMs,
+  fmtTokens,
   inferEffect,
   parseShowHint,
   targetOf,
@@ -186,6 +187,9 @@ function CompressionStrip({
   const outBytes = summary?.outBytes ?? 0
   const inBytes = summary?.inBytes ?? 0
   const ratio = summary?.ratio
+  const outTokens = summary?.outTokens ?? 0
+  const inTokens = summary?.inTokens ?? 0
+  const tokenRatio = summary?.tokenRatio
   const wallMs = summary?.wallMs
   const reads = summary?.reads
   const writes = summary?.writes
@@ -218,15 +222,12 @@ function CompressionStrip({
         </span>
         <span className="flex flex-wrap items-center gap-2">
           {summary && (
-            <span className="font-mono text-muted-foreground">
-              {!live && (outBytes > 0 || inBytes > 0) ? (
-                outBytes > 0 ? (
-                  <>
-                    <span>{fmtBytes(outBytes)} out</span>
-                    <span className="mx-1 opacity-50">→</span>
-                    <span className="text-foreground">{fmtBytes(inBytes)} in</span>
-                    {ratio !== undefined && ratio >= 1.2 && <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({ratio >= 10 ? Math.round(ratio) : ratio}×)</span>}
-                  </>
+            <span className="font-mono text-muted-foreground" title={outBytes > 0 ? `${fmtBytes(outBytes)} out → ${fmtBytes(inBytes)} in${ratio ? ` (${ratio}× bytes)` : ""}` : undefined}>
+              {!live && (outTokens > 0 || outBytes > 0 || inBytes > 0) ? (
+                outTokens > 0 ? (
+                  <><span>{fmtTokens(outTokens)}</span><span className="mx-1 opacity-50">→</span><span className="text-foreground">{fmtTokens(inTokens)}</span>{tokenRatio !== undefined && tokenRatio >= 1.2 && <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({tokenRatio >= 10 ? Math.round(tokenRatio) : tokenRatio}×)</span>}</>
+                ) : outBytes > 0 ? (
+                  <><span>{fmtBytes(outBytes)} out</span><span className="mx-1 opacity-50">→</span><span className="text-foreground">{fmtBytes(inBytes)} in</span>{ratio !== undefined && ratio >= 1.2 && <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({ratio >= 10 ? Math.round(ratio) : ratio}×)</span>}</>
                 ) : <span className="text-foreground">{fmtBytes(inBytes)} returned</span>
               ) : axisSpan ? <span className="opacity-65">scale {fmtMs(axisSpan)}</span> : null}
             </span>

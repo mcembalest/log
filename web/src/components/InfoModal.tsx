@@ -14,7 +14,7 @@ const CodemodeModal = lazy(() => import("@/components/CodemodeModal").then((m) =
 import { Modal } from "@/components/Modal"
 import { useMobile } from "@/lib/mobile"
 import { Skeleton } from "@/components/ui/skeleton"
-import type { Tool, ToolCall, Message } from "@/App"
+import type { Tool, ToolCall, Message } from "@/lib/chat-types"
 import { Replies } from "@/components/Message"
 import type { Turn } from "@/components/Transcript"
 import { CopyButton } from "@/components/Prose"

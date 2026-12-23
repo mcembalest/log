@@ -193,8 +193,18 @@ function PureChip({
   const st = OP_STYLES[node.opClass] ?? OP_STYLES.expr
   const isGate = node.kind === "gate"
   const isJoin = node.kind === "join"
+  const isLoop = node.kind === "loop"
+  const lp = node.loopProgress
+  const loopActive = isLoop && (!!live || (lp?.running ?? 0) > 0)
   const title = node.varName || node.opLabel
-  const rightTag = node.varName ? node.opLabel : ""
+  const loopTag = lp
+    ? lp.running > 0
+      ? `${lp.done}/${lp.total}`
+      : lp.ratePerSec
+        ? `×${lp.total} · ${lp.ratePerSec}/s`
+        : `×${lp.total}`
+    : ""
+  const rightTag = loopTag || (node.varName ? node.opLabel : "")
   const badgeW = Math.max(17, node.sym.length * 6.0 + 7)
   const rightBudget = Math.max(6, Math.min(18, Math.floor((w - badgeW - title.length * 5.8 - 14) / 4.7)))
   const shortRight = rightTag ? cut(rightTag, rightBudget) : ""
@@ -269,16 +279,54 @@ function PureChip({
       <text x={x + 8.5 + badgeW} y={y + 14.5} fill="currentColor" fontSize={10.2} fontWeight={600} className="font-mono">
         {cut(title, titleBudget)}
       </text>
-      {/* Right op chain tag */}
+      {/* Right op chain tag (or live loop iteration progress) */}
       {shortRight && (
-        <text x={x + w - 6} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={8.2} className="font-mono">
+        <text
+          x={x + w - 6}
+          y={y + 14}
+          textAnchor="end"
+          fill="currentColor"
+          fillOpacity={loopTag ? 0.85 : 0.55}
+          fontSize={8.2}
+          fontWeight={loopTag ? 600 : 400}
+          className={cn("font-mono tabular-nums", loopActive && "fill-emerald-600 dark:fill-emerald-400")}
+        >
           {shortRight}
         </text>
       )}
       {/* Bottom detail line (regex pattern, set-diff expression, slice range, predicate) */}
-      <text x={x + 6} y={y + h - 6.5} fill="currentColor" fillOpacity={0.62} fontSize={8.8} className="font-mono">
+      <text x={x + 6} y={y + h - (lp ? 8.5 : 6.5)} fill="currentColor" fillOpacity={0.62} fontSize={8.8} className="font-mono">
         {cut(node.detail || "—", detBudget)}
       </text>
+      {/* Living loop progress bar + animated loopback feedback arc */}
+      {isLoop && lp && lp.total > 0 && (
+        <g>
+          <rect x={x + 5} y={y + h - 4.2} width={Math.max(8, w - 10)} height={2.5} rx={1.25} fill="currentColor" fillOpacity={0.1} />
+          <rect
+            x={x + 5}
+            y={y + h - 4.2}
+            width={Math.max(4, (w - 10) * Math.min(1, lp.done / Math.max(1, lp.total)))}
+            height={2.5}
+            rx={1.25}
+            className={cn(
+              lp.err > 0 ? "fill-amber-500" : "fill-emerald-500 dark:fill-emerald-400",
+              loopActive && "cm-stream-bar",
+            )}
+            style={{ transition: "width 220ms ease" }}
+          />
+        </g>
+      )}
+      {isLoop && (loopActive || highlighted || (lp && lp.total > 1)) && (
+        <path
+          d={`M${x + w - 1} ${y + h - 8} C${x + w + 10} ${y + h - 8} ${x + w + 10} ${y + 8} ${x + w - 1} ${y + 8}`}
+          fill="none"
+          strokeWidth={loopActive || highlighted ? 1.55 : 1.15}
+          strokeDasharray="3.5 3"
+          className={cn(
+            loopActive ? "stroke-emerald-500 dark:stroke-emerald-400 cm-loop-flow" : highlighted ? "stroke-cyan-500 cm-loop-flow" : "stroke-indigo-500/55 dark:stroke-indigo-400/55",
+          )}
+        />
+      )}
     </g>
   )
 

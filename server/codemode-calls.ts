@@ -33,6 +33,19 @@ export const byteLen = (v: unknown): number => {
 	}
 };
 
+// Calibrated BPE-like token estimator (word/number/code-punct chunks) for text payloads,
+// with a 3.6 B/tok fallback when only a stored byte size is available.
+export const estimateTokens = (text: string): number => {
+	if (!text) return 0;
+	const chunks = text.match(/[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[^\sA-Za-z0-9_]+/g);
+	if (!chunks) return Math.ceil(text.length / 4);
+	let n = 0;
+	for (const c of chunks) n += c.length <= 4 ? 1 : Math.ceil(c.length / 3.8);
+	return Math.max(1, n);
+};
+
+export const bytesToTokens = (bytes: number): number => (bytes > 0 ? Math.max(1, Math.round(bytes / 3.6)) : 0);
+
 // Extract compact System One (models.classify) metadata + calibrated answers from nested call args & document_revisions.
 type Sys1CallInfo = {
 	model: string;
@@ -509,8 +522,16 @@ export const createCodemodeInspector = (dbPath: string) => {
 					});
 			}
 
-			const inBytes = result ? byteLen((result.content ?? []).map((c: any) => (c.type === "text" ? c.text ?? "" : "")).join("")) : 0;
+			const inText = result ? (result.content ?? []).map((c: any) => (c.type === "text" ? c.text ?? "" : "")).join("") : "";
+			const inBytes = byteLen(inText);
 			const outBytes = (calls ?? []).reduce((s, c) => s + (c.outputBytes ?? 0), 0);
+			const inTokens = inText ? estimateTokens(inText) : 0;
+			const outTokens = (calls ?? []).reduce((s, c) => {
+				const exact = (c.sys2?.outputTokens ?? 0) + (c.sys2?.inputTokens ?? 0) + (c.sys1?.inputTokens ?? 0);
+				return s + Math.max(exact, bytesToTokens(c.outputBytes ?? 0));
+			}, 0);
+			const savedTokens = Math.max(0, outTokens - inTokens);
+			const tokenRatio = inTokens > 0 && outTokens > 0 ? Math.round((outTokens / inTokens) * 10) / 10 : undefined;
 			const starts = (calls ?? []).map((c) => c.start).filter((x): x is number => x != null);
 			const ends = (calls ?? []).map((c) => c.end).filter((x): x is number => x != null);
 			const t0 = scriptStart ?? (starts.length ? Math.min(...starts) : undefined);
@@ -522,6 +543,10 @@ export const createCodemodeInspector = (dbPath: string) => {
 						outBytes,
 						inBytes,
 						ratio: inBytes > 0 && outBytes > 0 ? Math.round((outBytes / inBytes) * 10) / 10 : undefined,
+						outTokens,
+						inTokens,
+						savedTokens,
+						tokenRatio,
 						wallMs,
 						t0,
 						t1,

@@ -40,6 +40,16 @@ export type PureOpClass =
   | "bundle"
   | "expr"
 
+export type LoopProgress = {
+  done: number
+  running: number
+  total: number
+  ok: number
+  err: number
+  wallMs?: number
+  ratePerSec?: number
+}
+
 export type DataflowNode = {
   id: string
   kind: DataflowNodeKind
@@ -63,6 +73,8 @@ export type DataflowNode = {
   batchCount?: number
   batchBytes?: number
   batchMs?: number
+  /** Live iteration/progress metrics for kind === "loop" nodes */
+  loopProgress?: LoopProgress
   /** Promise.all / parallel batch group id */
   parallelGroup?: number
   /** True for projections created directly inside `return { key: expr }` */
@@ -752,6 +764,17 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
     }
   }
 
+  // Pass 0: Explicit runtime sourceLine attribution (exact 1:1 when present)
+  for (const tn of astToolNodes) {
+    if (tn.call) continue
+    const wantNorm = normToolName(tn.toolName || tn.opLabel)
+    const idx = collapsedRuntime.findIndex((rc, i) => !claimed.has(i) && rc.sourceLine === tn.line && normToolName(rc.name) === wantNorm)
+    if (idx >= 0) {
+      claimed.add(idx)
+      tn.call = collapsedRuntime[idx]
+    }
+  }
+
   // Without literal evidence, never guess between repeated sites. Unmatched
   // runtime calls remain visible below, including their byte counts.
   const sites = new Map<string, number>()
@@ -772,6 +795,7 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
 
   // Pass 3: If a parallel map/loop AST tool node matched 1 call and there are adjacent unclaimed calls of the same tool,
   // absorb them as a batch (e.g. 14x tools.read inside pageIndices.map)!
+  const batchMembers = new Map<string, CodemodeCall[]>()
   for (const tn of astToolNodes) {
     if (!tn.call || tn.call.sys1Fanout) continue
     const hasLoopParent = edges.some((e) => e.to === tn.id && nodes.find((n) => n.id === e.from)?.kind === "loop")
@@ -786,16 +810,59 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
       let bytes = tn.call.outputBytes ?? 0
       let minS = tn.call.start ?? Infinity
       let maxE = tn.call.end ?? -Infinity
+      const group: CodemodeCall[] = [tn.call]
       for (const idx of extras) {
         claimed.add(idx)
         const rc = collapsedRuntime[idx]
+        group.push(rc)
         bytes += rc.outputBytes ?? 0
         if (rc.start !== undefined && rc.start < minS) minS = rc.start
         if (rc.end !== undefined && rc.end > maxE) maxE = rc.end
       }
+      batchMembers.set(tn.id, group)
       tn.batchCount = 1 + extras.length
       tn.batchBytes = bytes
       tn.batchMs = Number.isFinite(minS) && Number.isFinite(maxE) ? Math.max(0, maxE - minS) : tn.call.durationMs
+    }
+  }
+
+  // Pass 4: Compute live iteration & progress metrics for every `loop` node from its body's runtime calls
+  for (const ln of nodes) {
+    if (ln.kind !== "loop") continue
+    const bodyIds = new Set(edges.filter((e) => e.from === ln.id).map((e) => e.to))
+    let total = 0, done = 0, running = 0, ok = 0, err = 0
+    let minS = Infinity, maxE = -Infinity
+    for (const bid of bodyIds) {
+      const bn = nodes.find((n) => n.id === bid)
+      if (!bn?.call) continue
+      if (bn.call.sys1Fanout) {
+        const f = bn.call.sys1Fanout
+        total += f.count
+        ok += f.okCount
+        err += f.errCount
+        running += f.runningCount
+        done += f.okCount + f.errCount
+        if (bn.call.start !== undefined && bn.call.start < minS) minS = bn.call.start
+        if (bn.call.end !== undefined && bn.call.end > maxE) maxE = bn.call.end
+      } else {
+        const members = batchMembers.get(bn.id) ?? [bn.call]
+        for (const m of members) {
+          total += 1
+          if (m.status === "running" || m.status === "parked") running += 1
+          else {
+            done += 1
+            if (m.status === "error") err += 1
+            else ok += 1
+          }
+          if (m.start !== undefined && m.start < minS) minS = m.start
+          if (m.end !== undefined && m.end > maxE) maxE = m.end
+        }
+      }
+    }
+    if (total > 0) {
+      const wallMs = Number.isFinite(minS) && Number.isFinite(maxE) && maxE > minS ? maxE - minS : undefined
+      const ratePerSec = wallMs && wallMs >= 100 && done >= 2 ? Math.round((done / (wallMs / 1000)) * 10) / 10 : undefined
+      ln.loopProgress = { done, running, total, ok, err, wallMs, ratePerSec }
     }
   }
 

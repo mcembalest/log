@@ -25,7 +25,7 @@ import { locate } from "../ref/files.ts";
 import { artifactPdf, fileName as pdfName } from "./pdf.ts";
 import { heldDataDirs } from "../workers/jobs.ts";
 import { interrupt } from "../server/steer.ts";
-import { repeated } from "../server/nonce.ts";
+import { checkSubmitted, senderScope, submitOnce } from "../server/nonce.ts";
 import { Todos } from "../todos/todos.ts";
 import { LiveDoc } from "@earendil-works/pi-durable";
 import { stagedGitAsync } from "../workers/safegit.ts";
@@ -642,25 +642,34 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			const t = known(id) ? await thread(id).catch(() => undefined) : undefined;
 			if (!t) return res.writeHead(404).end(), true;
 			const sent = JSON.parse((await body(req)) || "{}");
-			// A retried send (lib/send.ts postOnce) carries the same nonce: answered, not submitted again.
-			if (repeated(sent.nonce)) return res.writeHead(204).end(), true;
 			const draft = await input(req, sent, t.messages, id);
 			if (!draft) return res.writeHead(204).end(), true;
-			await t.conv.submit(draft, ctx); // a steer (userInput): the user never waits behind a whole turn
+			const sub = await submitOnce(t.conv, draft, {
+				scope: "artifact-send",
+				sender: senderScope(req),
+				nonce: sent.nonce,
+				payload: { text: sent.text ?? "", replyTo: sent.replyTo ?? null, images: sent.images ?? [], via: sent.via ?? null },
+				ctx,
+			});
 			release(id);
-			res.writeHead(204).end();
+			res.writeHead(sub.status === "conflict" ? 409 : 204).end();
 			return true;
 		}
 		if (what === "steer" && req.method === "POST") {
 			// {id}: a queued follow-up joins the running work after its current tool round, which is cut short (as
 			// log's /api/steer does; a streaming answer isn't cut here, the steer waits for it).
 			const { id: item, nonce } = JSON.parse((await body(req)) || "{}");
-			if (repeated(nonce)) return res.writeHead(204).end(), true;
 			const t = known(id) ? await thread(id).catch(() => undefined) : undefined;
-			const queued = t?.value && (t.value.docs["pi.inbox"]?.items ?? []).find((i) => i.id === item && i.mode === "followUp");
-			if (!queued) return res.writeHead(404).end(), true;
+			if (!t) return res.writeHead(404).end(), true;
+			const idemp = { scope: "artifact-steer", sender: senderScope(req), nonce, payload: { item }, ctx };
+			const seen = await checkSubmitted(t.conv, idemp);
+			if (seen === "conflict") return release(id), res.writeHead(409).end(), true;
+			if (seen === "duplicate") return release(id), res.writeHead(204).end(), true;
+			const queued = t.value && (t.value.docs["pi.inbox"]?.items ?? []).find((i) => i.id === item && i.mode === "followUp");
+			if (!queued) return release(id), res.writeHead(404).end(), true;
 			if ((await harness.abortSubmission(item, ctx, id)) === "aborted") {
-				await t.conv.submit({ type: "input", content: queued.content, entry: queued.entry, whenBusy: "steer" }, ctx);
+				const sub = await submitOnce(t.conv, { type: "input", content: queued.content, entry: queued.entry, whenBusy: "steer" }, idemp);
+				if (sub.status === "conflict") return release(id), res.writeHead(409).end(), true;
 				await interrupt(harness, await harness.snapshot(LiveDoc, id, ctx).catch(() => undefined), () => false, ctx);
 			}
 			release(id);

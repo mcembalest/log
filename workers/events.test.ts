@@ -275,3 +275,35 @@ test("block_closed preserves a transferred job and defers uncertain closes", asy
 		assert.equal(w.store.read(id)?.closedBy, "closed");
 	} finally { w.stop(); rmSync(home, {recursive:true,force:true}); }
 });
+
+test("reconcile closes restored block sitting at bare root shell despite stale working status", async () => {
+	const home = mkdtempSync(join(tmpdir(), "events-restored-"));
+	let now = 100_000;
+	const w = startEvents({
+		home, listen: false, deliver: () => {}, log: () => {},
+		rex: undefined, onError: undefined, onOk: undefined, claude: undefined,
+		now: () => now,
+		exec: async (args: string[]) => {
+			if (args.includes("session.list_blocks")) return JSON.stringify({ blocks: [{ block_id: "block:r1", label: ".11", placement: "tiled" }] });
+			if (args.includes("com.superlogical.terminal.program_status")) {
+				// Stale persisted "working" formula status from before Rex restart
+				return JSON.stringify({ records: [{ app: "formula", state: "working" }] });
+			}
+			if (args.includes("com.superlogical.terminal.process")) {
+				// Bare login shell: foreground.pid === child.pid (no job command running)
+				return JSON.stringify({ child: { pid: 4200, name: "zsh" }, foreground: { pid: 4200, name: "-zsh", argv0: "-zsh" } });
+			}
+			return "";
+		},
+	});
+	try {
+		const id = "20261223-070000-.11", block = "block:r1", formula = "sleep 60";
+		writeFileSync(join(home, "macros"), ".11 = sleep 60\n");
+		w.store.write({ id, formula, kind: "shell", addr: ".11", block, set: 1000, start: 2000, outcome: "running", runs: [], events: [] });
+		await w.tick();
+		assert.equal(w.store.read(id)?.outcome, "running"); // first observation starts SHELL_MS timer
+		now += 15_000;
+		await w.tick();
+		assert.equal(w.store.read(id)?.outcome, "ended");
+	} finally { w.stop(); rmSync(home, { recursive: true, force: true }); }
+});

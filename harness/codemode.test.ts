@@ -10,6 +10,7 @@ import {
 	capTail,
 	CODEMODE_MODEL_CONCURRENCY_DEFAULT,
 	codemodeModelConcurrency,
+	replaySafe,
 	READ_INLINE_BYTES,
 	SYS1_CAPABILITY_SPEC,
 	sys1Description,
@@ -174,4 +175,9 @@ test("sys1Description appends unified multi-vendor System One spec idempotently"
 	assert.ok(once.description.includes(SYS1_CAPABILITY_SPEC));
 	const twice = wrap(once);
 	assert.equal(twice.description, once.description);
+});
+
+test("replaySafe marks only read (never write) as replay-safe so replayed writes cannot clobber edits", () => {
+	const wraps = (replaySafe as any).wraps ?? [];
+	assert.deepEqual(wraps.map((w: any) => w.tool), ["read"]);
 });

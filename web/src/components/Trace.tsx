@@ -13,7 +13,7 @@ import { ToolModal } from "@/components/InfoModal"
 import { ArtifactCards } from "@/components/ArtifactCard"
 import { MessageBubble, widthOf } from "@/components/Message"
 import { Prose } from "@/components/Prose"
-import type { Message, Part, Tool } from "@/App"
+import type { Message, Part, Tool } from "@/lib/chat-types"
 
 const KEY = "thinking"
 export const useThinking = () => useView(KEY, true)[0] !== false

@@ -12,7 +12,7 @@ import { displayName, formatSize, isImageUrl } from "@/lib/images"
 import { Progress } from "@/components/ui/progress"
 import { useMobile } from "@/lib/mobile"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import type { ReplyTo, Queued, Message } from "@/App"
+import type { ReplyTo, Queued, Message } from "@/lib/chat-types"
 import { hasLive, hasWide, Prose } from "@/components/Prose"
 
 // How wide a bubble may grow. Plain text keeps a readable measure: 78% of the column, and never past about 90

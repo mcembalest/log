@@ -733,7 +733,8 @@ export const startEvents = ({
 		timer ??= setTimeout(() => flush().catch((e) => log("events: flush failed", e)), BATCH_MS);
 	};
 
-	const screen = async (block) => (await run(["capture", "-s", session, "-b", block, "--trim"])) ?? "";
+	const screenCache = new Map<string, { at: number; text: string }>();
+	const screen = async (block: string) => { const now = clock(), hit = screenCache.get(block); if (hit && now - hit.at < 1500) return hit.text; const text = (await run(["capture", "-s", session, "-b", block, "--trim"])) ?? ""; screenCache.set(block, { at: now, text }); return text; };
 	const tail = (s, n = EXCERPT_LINES) =>
 		s
 			.split("\n")
@@ -1298,13 +1299,13 @@ export const startEvents = ({
 		if (ev?.type === "block_created") return void setTimeout(() => syncMacros().catch(() => {}), 1500); // its label comes a moment later
 		if (ev?.type === "block_closed") {
 			const job = jobOn(p.block_id);
-			blocks.delete(p.block_id); clearThemeCache(p.block_id);
+			blocks.delete(p.block_id); clearThemeCache(p.block_id); screenCache.delete(p.block_id);
 			if (!job) return;
 			await departures.observe(job);
 			return;
 		}
 		if (ev?.type !== "block_event") return;
-		const block = p.block_id;
+		const block = p.block_id; screenCache.delete(block);
 		if (p.name === "process_changed" && isShell(p.payload?.foreground)) { stateOf.delete(block); applyTheme(session, block, "idle", run); }
 		const last = stateOf.get(block);
 		if (p.name === "program_status_changed" && !p.payload?.id && p.payload?.record?.state && p.payload.record.app !== "agent-start") {
@@ -1513,19 +1514,16 @@ export const startEvents = ({
 		if (!FINAL.has(job.outcome) && job.outcome !== "stopped") job.stuck = now;
 		save(job);
 	};
-	// ---- Reconciling: every open record reaches a final state ----
-	// The cel as Rex has it now: { busy (working or blocked), shell (a bare shell in front) }, or undefined if Rex didn't say.
 	const celNow = async (block) => {
-		const st = await run(["api", "call", "-s", session, "com.superlogical.terminal.program_status", JSON.stringify({ block_id: block })]);
-		const pr = await run(["api", "call", "-s", session, "com.superlogical.terminal.process", JSON.stringify({ block_id: block })]);
+		const [st, pr] = await Promise.all([
+			run(["api", "call", "-s", session, "com.superlogical.terminal.program_status", JSON.stringify({ block_id: block })]),
+			run(["api", "call", "-s", session, "com.superlogical.terminal.process", JSON.stringify({ block_id: block })]),
+		]);
 		try {
-			const records = JSON.parse(st).records ?? [];
-			const shell = isShell(JSON.parse(pr).foreground);
-			// At a bare shell, an agent's "working" is what the agent before left behind (killed mid-turn): not busy.
-			return { busy: records.some((r) => (r.state === "working" || r.state === "blocked") && !(shell && r.app !== "formula")), shell };
-		} catch {
-			return undefined;
-		}
+			const records = JSON.parse(st).records ?? [], proc = JSON.parse(pr), fg = proc?.foreground, cp = proc?.child?.pid, shell = isShell(fg);
+			const bareShell = shell && (!cp || !fg?.pid || fg.pid === cp);
+			return { busy: bareShell ? false : records.some((r) => (r.state === "working" || r.state === "blocked") && !(shell && r.app !== "formula")), shell, bareShell };
+		} catch { return undefined; }
 	};
 	// An idle cel's open agent job: its transcript's result line closes it (or is a checker's verdict); a bare shell in
 	// front for SHELL_MS, with no result and nothing for the engine still to deliver, closes it "ended". Every RECONCILE_MS.
@@ -1847,10 +1845,9 @@ export const startEvents = ({
 	const interval = streaming ? setInterval(() => (queue = queue.then(tick).catch((e) => log("events: watchdog failed", e))), TICK_MS) : undefined;
 	interval?.unref?.();
 	const waitsTimer = streaming ? setInterval(() => (queue = queue.then(async () => {
-			// The macros file first: a formula just set or removed has its job (or none) before its wait or #CYCLE lands.
 			const fresh = macrosChanged();
 			if (fresh) await syncMacros();
-			agentWaits(fresh);
+			if (fresh || store.open().length) agentWaits(fresh);
 		}).catch((e) => log("events: waits failed", e))), WAITS_MS) : undefined;
 	waitsTimer?.unref?.();
 

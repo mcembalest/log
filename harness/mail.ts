@@ -2,16 +2,32 @@
 // otherwise waits in its mailbox (log_state "mail", key = conversation id) until it next wakes for another reason (the user,
 // a job note, its daily round, an urgent tell). Waking a thread to read a message it could read later was 58% of
 // log-thread spend (11-27..12-05). The sender marks a tell `now` when it can't wait (the user is waiting on the answer).
-// When a thread wakes, the first request of its run delivers the mailbox as one third-person message steered into
-// that run, so the mail lands in the transcript (log.sqlite) where it was read.
+// Delivery retains letters in SQLite until pi-durable confirms submission (with a sticky batchId -> requestId so
+// retries across crashes are idempotent), then removes the delivered batch and marks blackboard read in one transaction.
+import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { GenerationTask, hook } from "@earendil-works/pi-durable";
-import { bradleyGate, type GateResult, makeLocalD1Classifier, markRead, publish, updateGate } from "../server/blackboard.ts";
-import { del, entries, get, set } from "../server/state.ts";
+import { bradleyGate, type GateResult, makeLocalD1Classifier, publish, updateGate } from "../server/blackboard.ts";
+import { entries, get, set, stateDb } from "../server/state.ts";
 
 const STORE = "mail";
+const inFlight = new Map<string, Promise<void>>();
+
+const runTx = <T>(home: string | undefined, fn: (db: any) => T): T => {
+	const db = stateDb(home);
+	db.exec("BEGIN IMMEDIATE");
+	try {
+		const out = fn(db);
+		db.exec("COMMIT");
+		return out;
+	} catch (e) {
+		db.exec("ROLLBACK");
+		throw e;
+	}
+};
 
 export const mailbox = (cid: number | string, home?: string): any[] => get(STORE, String(cid), [], home);
+
 export const post = (cid: number | string, letter: any, home?: string) => {
 	let bbId = letter?.bbId;
 	if (!bbId) {
@@ -30,21 +46,105 @@ export const post = (cid: number | string, letter: any, home?: string) => {
 			bbId = row.id;
 		} catch {}
 	}
-	const entry = bbId ? { ...letter, bbId } : letter;
-	set(STORE, String(cid), [...mailbox(cid, home), entry], home);
+	const entry = { ...letter, id: letter?.id ?? randomUUID(), ...(bbId ? { bbId } : {}) };
+	runTx(home, (db) => {
+		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, String(cid)) as { value: string } | undefined;
+		const cur: any[] = row ? JSON.parse(row.value) : [];
+		db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
+			STORE,
+			String(cid),
+			JSON.stringify([...cur, entry]),
+			Date.now(),
+		);
+	});
 };
-const take = (cid: number | string, home?: string): any[] => {
-	const box = mailbox(cid, home);
-	if (box.length) {
-		del(STORE, String(cid), home);
-		const ids = box.map((l: any) => l?.bbId).filter((id: unknown): id is number => typeof id === "number");
+
+// Claims the next pending batch in SQLite without removing it: if a prior attempt already stamped a batchId (and
+// crashed before ack), reuses that exact batchId + slice so retries send the identical pi-durable requestId even if
+// new letters arrived meanwhile.
+const claimBatch = (cid: number | string, home?: string): { batchId: string; batch: any[] } | null =>
+	runTx(home, (db) => {
+		const key = String(cid);
+		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
+		const box: any[] = row ? JSON.parse(row.value) : [];
+		if (!box.length) return null;
+		const existing = box.find((l) => typeof l?.batchId === "string" && l.batchId)?.batchId as string | undefined;
+		if (existing) {
+			return { batchId: existing, batch: box.filter((l) => l?.batchId === existing) };
+		}
+		const batchId = randomUUID();
+		const stamped = box.map((l) => ({ ...l, id: l?.id ?? randomUUID(), batchId }));
+		db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
+			STORE,
+			key,
+			JSON.stringify(stamped),
+			Date.now(),
+		);
+		return { batchId, batch: stamped };
+	});
+
+// Atomically removes the confirmed batch from log_state and marks its blackboard rows read in one SQLite transaction,
+// leaving any concurrently-arrived letters (without this batchId) untouched.
+const ackBatch = (cid: number | string, batchId: string, batch: any[], home?: string, now = Date.now()) =>
+	runTx(home, (db) => {
+		const key = String(cid);
+		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
+		const box: any[] = row ? JSON.parse(row.value) : [];
+		const rest = box.filter((l) => l?.batchId !== batchId);
+		if (rest.length) {
+			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
+				STORE,
+				key,
+				JSON.stringify(rest),
+				now,
+			);
+		} else {
+			db.prepare("DELETE FROM log_state WHERE store = ? AND key = ?").run(STORE, key);
+		}
+		const ids = batch.map((l: any) => l?.bbId).filter((id: unknown): id is number => typeof id === "number");
 		if (ids.length) {
 			try {
-				markRead(ids, home);
+				db.prepare(`UPDATE blackboard SET status = 'read', read_at = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status != 'read'`).run(
+					now,
+					...ids,
+				);
 			} catch {}
 		}
+	});
+
+// Drains pending batches for `cid` sequentially with crash-safe retain-until-confirmed semantics and idempotent requestId.
+export const flushMailbox = async ({
+	cid,
+	home,
+	deliver,
+	format = letters,
+}: {
+	cid: number | string;
+	home?: string;
+	deliver: (cid: number | string, text: string, box: any[], requestId: string) => unknown;
+	format?: (box: any[]) => string;
+}): Promise<number> => {
+	const lockKey = `${home ?? ""}::${String(cid)}`;
+	const prev = inFlight.get(lockKey);
+	let delivered = 0;
+	const run = (async () => {
+		if (prev) await prev.catch(() => {});
+		while (true) {
+			const claimed = claimBatch(cid, home);
+			if (!claimed || !claimed.batch.length) break;
+			const requestId = `mail:${claimed.batchId}`;
+			await deliver(cid, format(claimed.batch), claimed.batch, requestId);
+			ackBatch(cid, claimed.batchId, claimed.batch, home);
+			delivered += claimed.batch.length;
+		}
+	})();
+	inFlight.set(lockKey, run);
+	try {
+		await run;
+		return delivered;
+	} finally {
+		if (inFlight.get(lockKey) === run) inFlight.delete(lockKey);
 	}
-	return box;
 };
 
 // Layer 3 Bradley operad plug gate (●) over queued mailbox letters:
@@ -153,12 +253,16 @@ export const sweepMail = async ({ deliver, home, classify = undefined, localClas
 				updateGate(bbIds, "woken", gate, home);
 			} catch {}
 		}
-		const got = take(cid, home);
-		if (!got.length) continue;
-		Promise.resolve(deliver(cid, `[mail · waited over ${Math.round(maxAge / 3_600_000)} h]\n${letters(got)}`, got)).catch((e) => {
-			console.error(`log: old mail for ${cid} not delivered; back in its mailbox:`, e?.message ?? e);
-			for (const l of got) post(cid, l, home);
-		});
+		try {
+			await flushMailbox({
+				cid,
+				home,
+				deliver,
+				format: (got) => `[mail · waited over ${Math.round(maxAge / 3_600_000)} h]\n${letters(got)}`,
+			});
+		} catch (e: any) {
+			console.error(`log: old mail for ${cid} not delivered; retained in mailbox:`, e?.message ?? e);
+		}
 	}
 };
 
@@ -168,25 +272,35 @@ export const letters = (box: any[]): string =>
 		? box[0].text
 		: `${box.length} messages from other threads, read now:\n\n${box.map((l: any, i: number) => `${i + 1}. ${l.text}`).join("\n\n")}`;
 
-// deliver(cid, text, box): submits the mail into the thread's running work (a steer). home: log's folder.
-export const mailHook = ({ deliver, home }: { deliver: (cid: number | string, text: string, box: any[]) => unknown; home?: string }) =>
+// deliver(cid, text, box, requestId): durably submits the mail into the thread's running work (a steer). home: log's folder.
+export const mailHook = ({ deliver, home }: { deliver: (cid: number | string, text: string, box: any[], requestId: string) => unknown; home?: string }) =>
 	hook(GenerationTask, {
 		beforeRequest: async (_request, api) => {
-			const cid = api.conversationId;
-			const box = take(cid, home);
-			if (box.length)
-				Promise.resolve(deliver(cid, letters(box), box)).catch((e) => {
-					console.error(`log: mail for ${cid} not delivered; back in its mailbox:`, e?.message ?? e);
-					for (const l of box) post(cid, l, home);
-				});
+			try {
+				await flushMailbox({ cid: api.conversationId, home, deliver });
+			} catch (e: any) {
+				console.error(`log: mail for ${api.conversationId} not delivered; retained in mailbox:`, e?.message ?? e);
+			}
 			return undefined;
 		},
 	});
 
 // Wiring for log.ts: the hook for the harness, and a 10-minute sweep for old mail once the harness is open.
 export const mailer = ({ conversation, kind, home, ctx, classify = undefined }: any) => {
-	const deliver = async (cid: number | string, text: string, box: any[]) =>
-		(await conversation(Number(cid)))?.submit({ type: "input", content: text, entry: { kind, data: { text, at: Date.now(), by: "mail", letters: box.map((l: any) => l.data ?? { by: l.by, at: l.at }) } }, whenBusy: "steer" }, ctx);
+	const deliver = async (cid: number | string, text: string, box: any[], requestId: string) => {
+		const conv = await conversation(Number(cid));
+		if (!conv) throw new Error(`conversation ${cid} not found`);
+		await conv.submit(
+			{
+				type: "input",
+				content: text,
+				entry: { kind, data: { text, at: Date.now(), by: "mail", letters: box.map((l: any) => l.data ?? { by: l.by, at: l.at }) } },
+				whenBusy: "steer",
+				requestId,
+			},
+			ctx,
+		);
+	};
 	const sweep = () => {
 		Promise.resolve(sweepMail({ deliver, home, classify })).catch((e) => console.log("log: mail sweep failed", e?.message ?? e));
 	};

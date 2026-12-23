@@ -9,7 +9,7 @@ import { displayName, isImage, isImageUrl, pickedFiles, upload } from "@/lib/ima
 import { toast } from "sonner"
 import { useMobile } from "@/lib/mobile"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import type { Message } from "@/App"
+import type { Message } from "@/lib/chat-types"
 import { FileChip } from "@/components/Message"
 
 // ---- The draft and reloads ----

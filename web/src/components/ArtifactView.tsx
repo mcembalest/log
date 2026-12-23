@@ -22,23 +22,16 @@ import Markdown from "react-markdown";
 import { toast } from "sonner";
 import {
   Composer,
-  currentStep,
   draftKey,
-  InfoHost,
-  type Message,
-  NewMessagePill,
-  Offline,
   readDraft,
-  Replies,
-  Sender,
-  StepLine,
-  Transcript,
-  useConnected,
-  useMobile,
-  useTranscript,
-  viewerMarkdown,
-  UpdatePill,
-} from "@/App";
+} from "@/components/Composer";
+import { InfoHost } from "@/components/InfoModal";
+import { Replies } from "@/components/Message";
+import { Sender, viewerMarkdown } from "@/components/Prose";
+import { NewMessagePill, Transcript, useTranscript } from "@/components/Transcript";
+import { currentStep, Offline, StepLine, UpdatePill, useConnected } from "@/components/ChatChrome";
+import { useMobile } from "@/lib/mobile";
+import type { Message } from "@/lib/chat-types";
 import {
   closeAll,
   earlierArtifact,

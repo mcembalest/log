@@ -828,20 +828,16 @@ local function is_agent(p)
 end
 
 local function type_into(id, text)
-  rex.block.call(TERM, "write", { block_id = id, data = "\21 " .. text .. "\r" })
+  local p = rex.block.call(TERM, "process", { block_id = id })
+  local fg, cp = p and p.foreground, p and p.child and p.child.pid
+  if not (fg and is_shell(fg) and (not cp or not fg.pid or cp == fg.pid)) then return false end
+  rex.block.call(TERM, "write", { block_id = id, data = "\21 " .. text .. "\r" }); return true
 end
-
--- A message is only ever typed into the agent, never a shell or another program: each write (and each delayed one)
--- checks the foreground first, so an agent that exited (a refused trust prompt, a crash) can't have its message run
--- as a command, and a `clear`, `cd` or `sleep` in front can't take it as input.
+-- Never type an agent message into a shell or another program: re-verify live foreground agent on every write.
 local function agent_write(id, data)
   local p = rex.block.call(TERM, "process", { block_id = id })
-  if not (p and is_agent(p.foreground)) then
-    io.stderr:write("engine: not typing into " .. (addr_of[id] or id) .. ": no agent in front\n")
-    return false
-  end
-  rex.block.call(TERM, "write", { block_id = id, data = data })
-  return true
+  if not (p and is_agent(p.foreground)) then return false end
+  rex.block.call(TERM, "write", { block_id = id, data = data }); return true
 end
 
 -- The agent's screen ----------------------------------------------------------
@@ -1735,8 +1731,8 @@ local function run(t)
   local want, known = want_of(t, cmd)
   if not known then pending[t] = true; return end
   waiting(t, nil); pending[t], sent[id] = nil, os.time(); begin(id)
+  if not type_into(id, reported(cmd, want)) then pending[t] = true; return end
   ran[t] = { formula = cmd, at = began[id].at }; mine.cwds[t] = { formula = cmd, kind = "shell", at = (os.time() + 1) * 1000 }; save("cwds")
-  type_into(id, reported(cmd, want))
 end
 
 -- Whether `rexcel stop` interrupted cel id just now (its "stopped" record, taken once); and false when that record

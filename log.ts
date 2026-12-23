@@ -34,7 +34,7 @@ import { handleExplorer, hear } from "./explorer/http.ts";
 import { keepFresh } from "./explorer/semantic.ts";
 import { openRecall, withRecall } from "./memory/recall.ts";
 import { readTopic, stringOf } from "./memory/memtable.ts";
-import { repeated } from "./server/nonce.ts";
+import { senderScope, submitOnce } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
 import { cuttable, interrupt } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
@@ -734,7 +734,7 @@ sharedList.ids = () => new Set(todos.map((t) => t.id));
 // at once (pending, todos.ts), so every open view sees the tap landed; the Todos thread's next todo write clears it
 // A card's words don't mark it: a live block can't take a gate off his list. note: what the
 // server adds (an approval it wrote). false when there is no Todos thread (the word goes to the main chat).
-const todoWord = async (id, said, draft, { mark = true, note } = {}) => {
+const todoWord = async (id, said, draft, { mark = true, note, idempotency }: any = {}) => {
 	signals.deliverGate(id, { choice: said, by: "max" }).catch(() => {});
 	if (mark && todos.some((t) => t.id === id))
 		await root
@@ -751,7 +751,9 @@ const todoWord = async (id, said, draft, { mark = true, note } = {}) => {
 	if (!conv) return false;
 	const about = `${note ? `\n\n${note}` : ""}${t ? `\n\n(The todo as it stands: ${JSON.stringify(t)})\n${owner ? OWNER_ROLE : TODOS_ROLE}` : `\n${owner ? OWNER_ROLE : TODOS_ROLE}`}`;
 	const content = typeof draft.content === "string" ? draft.content + about : [...draft.content, { type: "text", text: about }];
-	await conv.submit({ ...draft, content, whenBusy: "followUp" }, ctx);
+	const next = { ...draft, content, whenBusy: "followUp" };
+	if (idempotency && (await submitOnce(conv, next, { ...idempotency, ctx })).status === "conflict") return "conflict";
+	if (!idempotency) await conv.submit(next, ctx);
 	return true;
 };
 const plugins = createPluginRegistry()
@@ -907,24 +909,19 @@ const serve = async (req, res) => {
 		const images = await imagesFor(srcs, media);
 		const docs = await filesFor(srcs, media);
 		if (!input && !images.length && !docs.length) return res.writeHead(204).end();
-		if (!dryRun && repeated(nonce)) return res.writeHead(204).end();
+		const idemp = { scope: "send", sender: senderScope(req), nonce, payload: { text: input, replyTo: replyTo ?? null, images: srcs ?? [], via: via ?? null } };
 		const draft = await recalled(userInput(input, await sender(req), Date.now(), replyTarget(replyTo), images, docs, via), root.id);
 		if (dryRun) {
 			const content = typeof draft.content === "string" ? draft.content : draft.content.map((c) => (c.type === "image" ? { type: "image", mimeType: c.mimeType, bytes: c.data.length } : c));
 			return json(req, res, { content, entry: draft.entry });
 		}
-		// The user's word on a todo ([todo <id>] …, from a gate's buttons or the todo view) goes to the todo's owner thread, or
-		// to the Todos thread for one main owns (todoWord). The thread gets the todo as it stands and acts.
-		const tagged = /^\[todo ([^\]\s]+)\]/.exec(input);
-		const said = tagged && input.slice(tagged[0].length).trim();
-		// Timed: a slow tap is logged so the cause shows next time.
-		const t0 = Date.now();
-		if (tagged && (await todoWord(tagged[1], said, draft, { mark: !!said && !via }))) {
-			if (Date.now() - t0 > 400) console.log(`log: slow todo tap ${tagged[1]}: ${Date.now() - t0} ms`);
-			return res.writeHead(204).end();
+		const tagged = /^\[todo ([^\]\s]+)\]/.exec(input), said = tagged && input.slice(tagged[0].length).trim(), t0 = Date.now();
+		if (tagged) {
+			const routed = await todoWord(tagged[1], said, draft, { mark: !!said && !via, idempotency: idemp });
+			if (routed === "conflict") return void res.writeHead(409, { "content-type": "text/plain" }).end("nonce reused with different payload");
+			if (routed) return void (Date.now() - t0 > 400 && console.log(`log: slow todo tap ${tagged[1]}: ${Date.now() - t0} ms`), res.writeHead(204).end());
 		}
-		await root.submit(draft, ctx);
-		res.writeHead(204).end();
+		res.writeHead((await submitOnce(root, draft, { ...idemp, ctx })).status === "conflict" ? 409 : 204).end();
 		return;
 	}
 	// A harness's MCP shim (mcp-shim.ts) during its turn, routed by the registry: the local token only, never a page.
@@ -1092,14 +1089,15 @@ const serve = async (req, res) => {
 		const name = to === root.id ? "the main chat" : artifacts.title(to);
 		const conv = name && (to === root.id ? root : await harness.conversation(to, ctx).catch(() => undefined));
 		if (!said || typeof r.screen !== "string" || !conv) return res.writeHead(400, { "content-type": "text/plain" }).end(!said ? "no text" : `no thread ${r.to}`);
-		if (repeated(r.nonce)) return json(req, res, { to, name });
 		const at = Number(r.at) || Date.now();
 		const screen = r.screen === "an artifact" ? `artifact ${to} "${name}"` : r.title && r.title !== r.screen ? `${r.screen}, ${r.title}` : r.screen;
 		const on = `${screen}${r.item && r.screen !== "an artifact" ? ` (${r.item})` : ""}${r.tab ? `, tab ${r.tab}` : ""}`;
 		const where = `\n\n(Screen: ${r.url ?? "?"}. Answer the user there; pass it to the Log room ${LOG_ROOM} with artifact tell when it isn't yours or spans systems.)`;
-		await conv.submit({ ...thirdInput(`From the user, on ${on}: ${said}${to === root.id ? "" : where}`, "Something's wrong", at), whenBusy: "followUp" }, ctx);
+		const fbPayload = { to, text: said, screen: r.screen, title: r.title ?? null, item: r.item ?? null, tab: r.tab ?? null, url: r.url ?? null };
+		const sub = await submitOnce(conv, { ...thirdInput(`From the user, on ${on}: ${said}${to === root.id ? "" : where}`, "Something's wrong", at), whenBusy: "followUp" }, { scope: "feedback", sender: senderScope(req), nonce: r.nonce, payload: fbPayload, ctx });
+		if (sub.status === "conflict") return void res.writeHead(409, { "content-type": "text/plain" }).end("nonce reused with different payload");
 		const copy = to !== root.id && to !== LOG_ROOM && (await harness.conversation(LOG_ROOM, ctx).catch(() => undefined));
-		if (copy) await copy.submit({ ...thirdInput(`Copy: the user on ${on} → ${name} (${to}): ${said.replace(/\s+/g, " ").slice(0, 160)}`, "Something's wrong", at), whenBusy: "followUp" }, ctx);
+		if (copy) await submitOnce(copy, { ...thirdInput(`Copy: the user on ${on} → ${name} (${to}): ${said.replace(/\s+/g, " ").slice(0, 160)}`, "Something's wrong", at), whenBusy: "followUp" }, { scope: "feedback-copy", sender: senderScope(req), nonce: r.nonce, payload: fbPayload, ctx });
 		return json(req, res, { to, name, ...(copy && { copy: LOG_ROOM }) });
 	}
 	const allTodos = async () => (await harness.snapshot(Todos, root.id, ctx))?.items ?? [];

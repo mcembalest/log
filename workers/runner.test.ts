@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stateDb } from "../server/state.ts";
 import { listRuns, readRun } from "../server/runs.ts";
-import { depState, extractVerdict, openRunStore, parseStreamLine, startRun } from "./runner.ts";
+import { depState, extractVerdict, openRunStore, parseStreamLine, startRun, stopRun } from "./runner.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
 	assert.equal(parseStreamLine("plain stdout line"), undefined);
@@ -64,12 +64,15 @@ test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON
 	});
 });
 
-test("extractVerdict: prefers explicit markers and fails closed on errors", () => {
+test("extractVerdict: prefers explicit markers, fails closed on errors and empty agent results", () => {
 	assert.deepEqual(extractVerdict("work...\nDONE: abc1234 landed", false, 0), { outcome: "DONE", result: "DONE: abc1234 landed" });
 	assert.deepEqual(extractVerdict("FAILED: test broke", false, 0), { outcome: "FAILED", result: "FAILED: test broke" });
 	assert.deepEqual(extractVerdict("DONE: claimed ok", true, 1), { outcome: "FAILED", result: "DONE: claimed ok" });
 	assert.deepEqual(extractVerdict("just finished cleanly", false, 0), { outcome: "DONE", result: "just finished cleanly" });
 	assert.deepEqual(extractVerdict("", false, 2), { outcome: "FAILED", result: "exited 2" });
+	assert.deepEqual(extractVerdict("", false, 0), { outcome: "FAILED", result: "empty agent result" });
+	assert.deepEqual(extractVerdict("   \n\t ", false, 0), { outcome: "FAILED", result: "empty agent result" });
+	assert.deepEqual(extractVerdict("", false, 0, { allowEmpty: true }), { outcome: "DONE", result: "DONE" });
 });
 
 test("depState: ready, wait, and fail-closed on upstream failure", () => {
@@ -147,6 +150,30 @@ test("startRun shell DAG: runs dependents on DONE, fails closed on upstream FAIL
 		const allRows = listRuns(home, { kind: "run", limit: 10 });
 		assert.equal(allRows.length, 4);
 		assert.equal(openRunStore(home).open().length, 0);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("stopRun propagates failure immediately to waiting dependent jobs", async () => {
+	const home = mkdtempSync(join(tmpdir(), "runner-stop-"));
+	try {
+		stateDb(home);
+		const upstream = startRun({ home, cwd: home, name: "slow-up", cmd: "sleep 30" });
+		const downstream = startRun({
+			home,
+			cwd: home,
+			name: "wait-down",
+			cmd: "echo SHOULD_NOT_RUN",
+			dependsOn: [upstream.job.id],
+		});
+		assert.equal(downstream.job.outcome, "waiting");
+		const stopped = stopRun(upstream.job.id, home);
+		assert.equal(stopped.outcome, "stopped");
+		const down = await downstream.done;
+		assert.equal(down.outcome, "FAILED");
+		assert.match(down.result ?? "", /blocked by upstream .* \(stopped\)/);
+		await upstream.done;
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

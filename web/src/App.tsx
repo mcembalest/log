@@ -33,21 +33,10 @@ export { type Turn, toTurns, latentOn, QUIET, type Fold, foldLatent, foldLabel, 
 export { InfoHost } from "@/components/InfoModal"
 
 
-export type Tool = { id?: string; name: string; summary: string; artifact?: { action?: string; id?: number | string; text?: string; call: string } }
-export type ToolCall = {
-  id: string
-  name: string
-  arguments: Record<string, unknown>
-  result?: { isError: boolean; durationMs?: number; content: ({ type: "text"; text: string } | { type: "image"; src: string })[] }
-}
-// The message a reply answers, as the server recorded it: its id in the view, who said it, its first line.
-export type ReplyTo = { id: number; author: "log" | "me" | "event"; excerpt: string }
-// images: the /media URLs of what the user attached.
-export type Queued = { id: string | number; mode: "steer" | "followUp"; text: string; replyTo?: ReplyTo; event?: boolean; by?: string; images?: string[] }
-// from: the device the user sent it from (iPhone, MacBook…).
-export type Message = { id: number; role: "user" | "assistant" | "event" | "third"; text: string; at?: number; from?: string; by?: string; tools?: Tool[]; stopped?: boolean; error?: string; replyTo?: ReplyTo; images?: string[]; cost?: number; parts?: Part[] }
-// A reply in the order the model made it (server/messages.ts): thinking, text, and tool calls by index into tools.
-export type Part = { k: "think"; text: string } | { k: "text"; text: string } | { k: "tool"; i: number }
+export { type Tool, type ToolCall, type ReplyTo, type Queued, type Message, type Part } from "@/lib/chat-types"
+import type { Message, Queued } from "@/lib/chat-types"
+import { Offline, ownBuild, requestReload, setStreamUp, StepLine, UpdatePill, useConnected, currentStep, type Step } from "@/components/ChatChrome"
+export { Offline, StepLine, UpdatePill, useConnected, currentStep, type Step }
 type Event =
   | { type: "reset"; build?: string; messages: Message[]; more?: boolean; model?: string; models?: string[]; neonPlan?: string; busy?: boolean; text?: string; thinking?: string; todos?: Todo[]; queue?: Queued[] }
   | { type: "message"; message: Message }
@@ -58,80 +47,6 @@ type Event =
   | { type: "neon"; plan: string }
   | { type: "sheet" }
   | { type: "reload"; build?: string }
-
-const updated = new Set<() => void>()
-let updatePending = false
-const ownBuild = () => document.querySelector<HTMLScriptElement>('script[type=module][src*="/assets/index-"]')?.src
-// Readers' scroll positions (FileViewer and others marked data-scroll data-reading), kept for the next load.
-const READING = "log.reading"
-function reload() {
-  try {
-    const scrolls = [...document.querySelectorAll<HTMLElement>("[data-scroll][data-reading]")].map((e) => e.scrollTop)
-    if (scrolls.some((y) => y > 0)) sessionStorage.setItem(READING, JSON.stringify({ hash: location.hash, scrolls }))
-  } catch {}
-  location.reload()
-}
-;(function restoreReading() {
-  let saved: { hash: string; scrolls: number[] } | undefined
-  try {
-    saved = JSON.parse(sessionStorage.getItem(READING) ?? "null") ?? undefined
-    sessionStorage.removeItem(READING)
-  } catch {}
-  if (!saved || saved.hash !== location.hash) return
-  const until = Date.now() + 8000
-  const tick = () => {
-    const els = [...document.querySelectorAll<HTMLElement>("[data-scroll][data-reading]")]
-    const done = els.length >= saved.scrolls.length && saved.scrolls.every((y, i) => y === 0 || (els[i].scrollHeight - els[i].clientHeight >= y && ((els[i].scrollTop = y), true)))
-    if (!done && Date.now() < until) window.setTimeout(tick, 250)
-  }
-  window.setTimeout(tick, 250)
-})()
-// Never force-reload out from under a live view (especially on mobile during rapid UI builds or Safari cache edge
-// cases); show the non-disruptive UpdatePill instead so the user reloads when ready.
-function requestReload(targetBuild?: string) {
-  const own = ownBuild()
-  if (targetBuild && own && own.endsWith(targetBuild)) return
-  if (updatePending) return
-  updatePending = true
-  updated.forEach((fn) => fn())
-}
-function useUpdatePending() {
-  return useSyncExternalStore(
-    (on) => {
-      updated.add(on)
-      return () => void updated.delete(on)
-    },
-    () => updatePending,
-  )
-}
-// inline: in an artifact thread, above its composer; otherwise under the main chat's header.
-export function UpdatePill({ inline }: { inline?: boolean }) {
-  const pending = useUpdatePending()
-  if (!pending) return null
-  return (
-    <Button
-      variant="outline"
-      onClick={reload}
-      className={cn(inline ? "mx-auto mb-2 flex" : "absolute top-full left-1/2 mt-2 -translate-x-1/2", "h-auto animate-in rounded-full bg-background px-3 py-1 text-xs font-normal text-muted-foreground shadow-md fade-in hover:bg-background dark:border-border dark:bg-background dark:hover:bg-background")}
-    >
-      Updated · tap to reload
-    </Button>
-  )
-}
-
-// Whether the events stream is up, for views outside App's own tree (an artifact thread's status line).
-let streamUp = false
-const streamWatchers = new Set<() => void>()
-const setStreamUp = (up: boolean) => {
-  if (up === streamUp) return
-  streamUp = up
-  streamWatchers.forEach((w) => w())
-}
-export const useConnected = () =>
-  useSyncExternalStore(
-    (w) => (streamWatchers.add(w), () => void streamWatchers.delete(w)),
-    () => streamUp,
-  )
 
 function useLog() {
   const [messages, setMessages] = useState<Message[]>([])
@@ -504,28 +419,6 @@ function SystemButton({ name, todos }: { name: (typeof SYSTEMS)[number]["name"];
 // 1600px (max-w-400) so a very wide display doesn't stretch it absurdly. A phone keeps 16px.
 export const column = "mx-auto w-full max-w-400 px-4 sm:px-6 lg:px-10 xl:px-12"
 
-// Says so when log can't be reached (the Mac asleep, the tailnet off), after a moment so a reconnect doesn't flash it.
-export function Offline({ connected, inline }: { connected: boolean; inline?: boolean }) {
-  const [shown, setShown] = useState(false)
-  useEffect(() => {
-    if (connected) return setShown(false)
-    const t = setTimeout(() => setShown(true), 1500)
-    return () => clearTimeout(t)
-  }, [connected])
-  if (!shown) return null
-  return (
-    <div
-      role="status"
-      className={cn(
-        "animate-in rounded-full bg-muted px-3 py-1 text-note whitespace-nowrap text-muted-foreground shadow-sm fade-in slide-in-from-top-1",
-        inline ? "mx-auto mb-2 w-fit" : "absolute top-full left-1/2 mt-2 -translate-x-1/2",
-      )}
-    >
-      Can't reach log · reconnecting…
-    </div>
-  )
-}
-
 function Ring({ value }: { value: number }) {
   const c = 2 * Math.PI * 6
   return (
@@ -537,43 +430,6 @@ function Ring({ value }: { value: number }) {
         strokeDasharray={c} strokeDashoffset={c * (1 - value)}
       />
     </svg>
-  )
-}
-
-// What log is doing while busy: the newest assistant step's last tool call, and when that step began. Without a tool
-// (an answer streaming) there is no step, and the card says "thinking".
-export type Step = { name: string; summary: string; at?: number }
-export function currentStep(messages: Message[]): Step | undefined {
-  const last = [...messages].reverse().find((m) => m.role === "assistant")
-  const tool = last?.tools?.at(-1)
-  return tool && !last?.stopped ? { name: tool.name, summary: tool.summary, at: last?.at } : undefined
-}
-
-// A ticking "1m 40s" since `at`.
-function useElapsed(at?: number) {
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    if (at === undefined) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [at])
-  if (at === undefined) return ""
-  const s = Math.max(0, Math.round((now - at) / 1000))
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
-}
-
-// The server, from the contact card: what log is doing now and Stop for the run.
-export function StepLine({ busy, step, className }: { busy: boolean; step?: Step; className?: string }) {
-  const elapsed = useElapsed(busy ? step?.at : undefined)
-  if (!busy) return null
-  return (
-    <div className={cn("rounded-lg border px-3 py-2 text-note", className)} data-step-line>
-      <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">{step ? step.name : "thinking"}</span>
-        {elapsed && <span className="text-muted-foreground tabular-nums">{elapsed}</span>}
-      </div>
-      {step?.summary && <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{step.summary}</div>}
-    </div>
   )
 }
 

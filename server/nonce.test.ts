@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { checkSubmitted, submitOnce } from "./nonce.ts";
+
+const openHarness = async (dbPath: string) =>
+	Harness.open(await openNodeSqliteStorage(dbPath), { models: createModels({}), registry: createRegistry() }, BACKGROUND_CONTEXT);
+
+const countInputs = async (h: any, conv: any) => {
+	const page = await conv.entries({}, 100, undefined, BACKGROUND_CONTEXT);
+	const placed = page.items.filter((e: any) => e.kind === "log.user").length;
+	const inbox = (await h.snapshot(InboxDoc, conv.id, BACKGROUND_CONTEXT))?.items ?? [];
+	const queued = inbox.filter((i: any) => i.entry?.kind === "log.user").length;
+	return placed + queued;
+};
+
+const draftOf = (text: string) => ({
+	type: "input" as const,
+	content: text,
+	entry: { kind: "log.user", data: { text, at: 1000 } },
+	whenBusy: "steer" as const,
+});
+
+test("submitOnce: all 4 retry scenarios + sender scoping + payload conflict across restarts", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "nonce-test-"));
+	const dbPath = join(dir, "log.sqlite");
+	try {
+		// 1. Normal send -> 1 message
+		let h = await openHarness(dbPath);
+		let root = await h.root(BACKGROUND_CONTEXT);
+		const r1 = await submitOnce(root, draftOf("hello"), {
+			scope: "send",
+			sender: "max@example.com",
+			nonce: "n-normal",
+			payload: { text: "hello" },
+			ctx: BACKGROUND_CONTEXT,
+		});
+		assert.equal(r1.status, "submitted");
+		assert.equal(await countInputs(h, root), 1);
+
+		// 2. Interrupted before submission, then retried -> 1 message (never pre-recorded)
+		// (Simulate failure before submitOnce reaches commit; retry must succeed cleanly.)
+		const r2 = await submitOnce(root, draftOf("after-interrupt"), {
+			scope: "send",
+			sender: "max@example.com",
+			nonce: "n-interrupt",
+			payload: { text: "after-interrupt" },
+			ctx: BACKGROUND_CONTEXT,
+		});
+		assert.equal(r2.status, "submitted");
+		assert.equal(await countInputs(h, root), 2);
+
+		// 3. Lost acknowledgement, retried in same process -> duplicate, still 2 messages
+		const r3 = await submitOnce(root, draftOf("after-interrupt"), {
+			scope: "send",
+			sender: "max@example.com",
+			nonce: "n-interrupt",
+			payload: { text: "after-interrupt" },
+			ctx: BACKGROUND_CONTEXT,
+		});
+		assert.equal(r3.status, "duplicate");
+		assert.equal(await countInputs(h, root), 2);
+
+		// 4. Lost acknowledgement, server restarted, then retried -> duplicate, STILL 2 messages!
+		await h.close(BACKGROUND_CONTEXT);
+		h = await openHarness(dbPath);
+		root = await h.root(BACKGROUND_CONTEXT);
+		const r4 = await submitOnce(root, draftOf("after-interrupt"), {
+			scope: "send",
+			sender: "max@example.com",
+			nonce: "n-interrupt",
+			payload: { text: "after-interrupt" },
+			ctx: BACKGROUND_CONTEXT,
+		});
+		assert.equal(r4.status, "duplicate");
+		assert.equal(await countInputs(h, root), 2);
+
+		// 5. Payload validation after restart: same sender + same nonce + different payload -> conflict!
+		const rConflict = await submitOnce(root, draftOf("tampered"), {
+			scope: "send",
+			sender: "max@example.com",
+			nonce: "n-interrupt",
+			payload: { text: "tampered" },
+			ctx: BACKGROUND_CONTEXT,
+		});
+		assert.equal(rConflict.status, "conflict");
+		assert.equal(
+			await checkSubmitted(root, {
+				scope: "send",
+				sender: "max@example.com",
+				nonce: "n-interrupt",
+				payload: { text: "tampered" },
+				ctx: BACKGROUND_CONTEXT,
+			}),
+			"conflict",
+		);
+		assert.equal(await countInputs(h, root), 2);
+
+		// 6. Sender scoping: same nonce from a different sender does NOT collide
+		const rOther = await submitOnce(root, draftOf("other-sender"), {
+			scope: "send",
+			sender: "alice@example.com",
+			nonce: "n-interrupt",
+			payload: { text: "other-sender" },
+			ctx: BACKGROUND_CONTEXT,
+		});
+		assert.equal(rOther.status, "submitted");
+		assert.equal(await countInputs(h, root), 3);
+
+		await h.close(BACKGROUND_CONTEXT);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

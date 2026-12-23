@@ -8,10 +8,10 @@ export { createLlmQuery, LLM_QUERY_TOOL } from "./llm-query.ts";
 // Code mode: the model may write one JavaScript script that calls these same tools (await tools.bash({ command }), ...)
 // in a QuickJS sandbox, so a fan-out over many cels or files returns a few lines instead of every output. Scripts
 // survive a restart: each result a script got is journaled and replayed, and its unfinished calls follow their own
-// replay policy. read and write may rerun after a crash (reading again, or writing the same content again, is
-// harmless); bash and edit may not (a command could act twice, an edit apply twice), so an interrupted one is reported
-// to the script, or the model, as interrupted. todo is replay-safe already.
-export const replaySafe = defineExtension({ name: "replay", wraps: ["read", "write"].map((name) => wrapTool({ name } as any, (tool: any) => ({ ...tool, replay: "safe" }))) });
+// replay policy. Only `read` may rerun after a crash (reading again is side-effect-free); `write`, `edit`, and `bash`
+// may not (a replayed write would overwrite intervening edits, an edit apply twice, a command act twice), so an
+// interrupted one is reported to the script, or the model, as interrupted. todo is replay-safe already.
+export const replaySafe = defineExtension({ name: "replay", wraps: ["read"].map((name) => wrapTool({ name } as any, (tool: any) => ({ ...tool, replay: "safe" }))) });
 
 // Context-boundary membrane for direct top-level tool calls (nested calls inside codemode keep full 50KB out of
 // context so scripts can filter without extra round-trips).
