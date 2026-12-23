@@ -81,6 +81,7 @@ const NOT_DRAWN = {
 	"remark-latex.ts": "KaTeX math in markdown, shared by the viewer, the PDF and shared pages: a library, like htmlSchema.ts, not a mover",
 	"codemode-calls.ts": "the Codemode wiring diagrams' data (nested calls, byte meter, SQL plans, Sys1 results): the Codemode wiring is the picture",
 	"sql.ts": "the tools.sql engine (DuckDB/SQLite, relational-algebra plans): a tool inside codemode, drawn by the wiring diagrams",
+	"tracepress.ts": "the tools.tracepress engine (Ziems/tracepress map/reduce/fold with Jev System One & frontier LMs): a tool inside codemode for agent trace analysis",
 	"failover.ts": "holiday failover: provider circuit breaker + /api/providers, switches the turn to the next signed-in provider: inside the harness's box (a mover; the harness part should say it)",
 	"local.ts": "OpenAI-compatible local endpoint provider (Ollama/LM Studio/MLX/vLLM): one more provider in the harness's box, unconfigured by default",
 	"llm-query.ts": "tools.llm_query / models.complete, the fresh-context System Two sub-calls inside codemode: drawn by the Codemode wiring",

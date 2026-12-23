@@ -4,12 +4,13 @@
 // bash sqlite3/duckdb queries).
 import { DatabaseSync } from "node:sqlite";
 import { parseSqlToPlan, sqlTool, type SqlPlan } from "../harness/sql.ts";
-export { sqlTool };
+import { tracepressTool } from "../harness/tracepress.ts";
+export { sqlTool, tracepressTool };
 
 export type EffectClass = "read" | "write" | "model";
 
 const READ_TOOLS = new Set(["read", "grep", "find", "ls", "history", "sql"]);
-const MODEL_TOOLS = new Set(["classify", "generateImages", "models.classify", "models.generateImages", "llm_query", "models.complete"]);
+const MODEL_TOOLS = new Set(["classify", "generateImages", "models.classify", "models.generateImages", "llm_query", "models.complete", "tracepress"]);
 
 const classifyEffect = (name: string, args: string): EffectClass => {
 	const low = name.toLowerCase();

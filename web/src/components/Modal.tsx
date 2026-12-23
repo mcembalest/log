@@ -54,8 +54,11 @@ function Page({ wide, onClose, className, children, ...rest }: { wide?: boolean;
   const [root, setRoot] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => setRoot(document.getElementById("log-pages")), [])
   const ref = useRef<HTMLElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   useEffect(() => {
-    ref.current?.focus({ preventScroll: true })
+    if (!root || !ref.current) return
+    if (!ref.current.contains(document.activeElement)) ref.current.focus({ preventScroll: true })
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return
       const el = ref.current
@@ -63,11 +66,11 @@ function Page({ wide, onClose, className, children, ...rest }: { wide?: boolean;
       if (!el || el.parentElement?.lastElementChild !== el) return
       if (document.querySelector("[role=dialog]:not([data-page]), [role=alertdialog], [role=menu], [data-radix-popper-content-wrapper]")) return
       onEscape(e)
-      if (!e.defaultPrevented) onClose()
+      if (!e.defaultPrevented) onCloseRef.current()
     }
     window.addEventListener("keydown", key)
     return () => window.removeEventListener("keydown", key)
-  }, [onClose, root])
+  }, [root])
   if (!root) return null
   return createPortal(
     <section

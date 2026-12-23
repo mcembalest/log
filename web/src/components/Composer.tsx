@@ -125,6 +125,7 @@ export function Composer({
   useEffect(() => {
     if (mobile) return
     const focus = () => {
+      if (overlay()) return
       if (document.activeElement === document.body || document.activeElement === input.current) input.current?.focus()
     }
     window.addEventListener("focus", focus)

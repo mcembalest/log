@@ -176,6 +176,7 @@ function PureChip({
   dimmed,
   highlighted,
   onHover,
+  onSelect,
 }: {
   placed: PlacedNode
   inputs: string[]
@@ -183,6 +184,7 @@ function PureChip({
   dimmed: boolean
   highlighted: boolean
   onHover: (over: boolean) => void
+  onSelect?: (node: DataflowNode) => void
 }) {
   const { node, x, y, w, h, inPorts } = placed
   const st = OP_STYLES[node.opClass] ?? OP_STYLES.expr
@@ -191,70 +193,88 @@ function PureChip({
   const title = node.varName || node.opLabel
   const rightTag = node.varName ? node.opLabel : ""
   const badgeW = Math.max(17, node.sym.length * 6.0 + 7)
-  const rightBudget = Math.max(6, Math.min(14, Math.floor((w - badgeW - title.length * 5.8 - 14) / 4.7)))
+  const rightBudget = Math.max(6, Math.min(18, Math.floor((w - badgeW - title.length * 5.8 - 14) / 4.7)))
   const shortRight = rightTag ? cut(rightTag, rightBudget) : ""
   const rightW = shortRight ? shortRight.length * 4.7 + 6 : 0
   const titleBudget = Math.max(6, Math.floor((w - badgeW - rightW - 12) / 5.7))
   const detBudget = Math.max(8, Math.floor((w - 14) / 5.2))
   const tip = `${title} · ${node.opLabel}${node.detail ? ` · ${node.detail}` : ""} (L${node.line})`
 
-  return (
-    <PureNodePopover node={node} inputs={inputs} outputs={outputs}>
-      <g
-        role="button"
-        tabIndex={0}
-        aria-label={tip}
-        style={{ opacity: dimmed ? 0.28 : 1, transition: "opacity 140ms ease" }}
-        onMouseEnter={() => onHover(true)}
-        onMouseLeave={() => onHover(false)}
-        className="group cursor-pointer outline-none"
+  const chipEl = (
+    <g
+      role="button"
+      tabIndex={0}
+      aria-label={tip}
+      style={{ opacity: dimmed ? 0.28 : 1, transition: "opacity 140ms ease" }}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
+      onClick={
+        onSelect
+          ? (e) => {
+              e.stopPropagation()
+              onSelect(node)
+            }
+          : undefined
+      }
+      onKeyDown={
+        onSelect
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                onSelect(node)
+              }
+            }
+          : undefined
+      }
+      className="group cursor-pointer outline-none"
+    >
+      <title>{tip}</title>
+      <rect
+        x={x + 0.75}
+        y={y + 0.75}
+        width={w - 1.5}
+        height={h - 1.5}
+        rx={isGate ? 9 : isJoin ? 6 : 5}
+        className={cn(st.fill, highlighted ? "stroke-cyan-500 dark:stroke-cyan-400" : st.stroke, "transition-colors group-hover:fill-muted/80")}
+        strokeWidth={highlighted ? 1.85 : isJoin || isGate ? 1.3 : 1.0}
+        strokeDasharray={node.kind === "loop" ? "4 2.5" : undefined}
+      />
+      {/* Distinct top input port pins on multi-input join / diff / gate nodes */}
+      {(isJoin || isGate) &&
+        inPorts.length >= 2 &&
+        inPorts.map((pt, i) => (
+          <circle key={i} cx={pt.x} cy={y + 0.75} r={2.2} className="fill-background stroke-amber-600/80 dark:stroke-amber-400/80" strokeWidth={1.1} />
+        ))}
+      {/* Left algebraic symbol badge */}
+      <rect x={x + 4.5} y={y + 4.5} width={badgeW} height={14.5} rx={3.5} className={st.badgeFill} />
+      <text
+        x={x + 4.5 + badgeW / 2}
+        y={y + 14.5}
+        textAnchor="middle"
+        fontSize={node.sym.length > 2 ? 8.2 : 9.8}
+        fontWeight={700}
+        className={cn("font-mono", st.badgeText)}
       >
-        <title>{tip}</title>
-        <rect
-          x={x + 0.75}
-          y={y + 0.75}
-          width={w - 1.5}
-          height={h - 1.5}
-          rx={isGate ? 9 : isJoin ? 6 : 5}
-          className={cn(st.fill, st.stroke, "transition-colors group-hover:fill-muted/80")}
-          strokeWidth={highlighted ? 1.7 : isJoin || isGate ? 1.3 : 1.0}
-          strokeDasharray={node.kind === "loop" ? "4 2.5" : undefined}
-        />
-        {/* Distinct top input port pins on multi-input join / diff / gate nodes */}
-        {(isJoin || isGate) &&
-          inPorts.length >= 2 &&
-          inPorts.map((pt, i) => (
-            <circle key={i} cx={pt.x} cy={y + 0.75} r={2.2} className="fill-background stroke-amber-600/80 dark:stroke-amber-400/80" strokeWidth={1.1} />
-          ))}
-        {/* Left algebraic symbol badge */}
-        <rect x={x + 4.5} y={y + 4.5} width={badgeW} height={14.5} rx={3.5} className={st.badgeFill} />
-        <text
-          x={x + 4.5 + badgeW / 2}
-          y={y + 14.5}
-          textAnchor="middle"
-          fontSize={node.sym.length > 2 ? 8.2 : 9.8}
-          fontWeight={700}
-          className={cn("font-mono", st.badgeText)}
-        >
-          {node.sym}
+        {node.sym}
+      </text>
+      {/* Variable name */}
+      <text x={x + 8.5 + badgeW} y={y + 14.5} fill="currentColor" fontSize={10.2} fontWeight={600} className="font-mono">
+        {cut(title, titleBudget)}
+      </text>
+      {/* Right op chain tag */}
+      {shortRight && (
+        <text x={x + w - 6} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={8.2} className="font-mono">
+          {shortRight}
         </text>
-        {/* Variable name */}
-        <text x={x + 8.5 + badgeW} y={y + 14.5} fill="currentColor" fontSize={10.2} fontWeight={600} className="font-mono">
-          {cut(title, titleBudget)}
-        </text>
-        {/* Right op chain tag */}
-        {shortRight && (
-          <text x={x + w - 6} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={8.2} className="font-mono">
-            {shortRight}
-          </text>
-        )}
-        {/* Bottom detail line (regex pattern, set-diff expression, slice range, predicate) */}
-        <text x={x + 6} y={y + h - 6.5} fill="currentColor" fillOpacity={0.62} fontSize={8.8} className="font-mono">
-          {cut(node.detail || "—", detBudget)}
-        </text>
-      </g>
-    </PureNodePopover>
+      )}
+      {/* Bottom detail line (regex pattern, set-diff expression, slice range, predicate) */}
+      <text x={x + 6} y={y + h - 6.5} fill="currentColor" fillOpacity={0.62} fontSize={8.8} className="font-mono">
+        {cut(node.detail || "—", detBudget)}
+      </text>
+    </g>
   )
+
+  return onSelect ? chipEl : <PureNodePopover node={node} inputs={inputs} outputs={outputs}>{chipEl}</PureNodePopover>
 }
 
 // ============================================================================
@@ -266,19 +286,36 @@ export function AstDataflowDiagram({
   summary,
   width,
   axisSpan,
+  spacious = false,
+  zoom = 1,
+  externalHoveredId,
+  onHoverNode,
+  onSelectNode,
+  onSelectReturn,
 }: {
   graph: JsDataflowGraph
   summary?: CodemodeSummary
   width: number
   axisSpan: number
+  spacious?: boolean
+  zoom?: number
+  externalHoveredId?: string | null
+  onHoverNode?: (id: string | null) => void
+  onSelectNode?: (node: DataflowNode) => void
+  onSelectReturn?: () => void
 }) {
-  const [hoveredId, setHoveredId] = useState<string | null>(null)
+  const [localHoveredId, setLocalHoveredId] = useState<string | null>(null)
+  const hoveredId = externalHoveredId !== undefined ? externalHoveredId : localHoveredId
+  const setHover = (id: string | null) => {
+    setLocalHoveredId(id)
+    onHoverNode?.(id)
+  }
   const [fitView, setFitView] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
 
   const layout = useMemo(
-    () => (width > 0 ? layoutCircuit(graph, width, summary) : undefined),
-    [graph, width, summary],
+    () => (width > 0 ? layoutCircuit(graph, width, summary, spacious) : undefined),
+    [graph, width, summary, spacious],
   )
 
   // Center initial scroll position on narrow viewports so the core circuit starts in view
@@ -353,14 +390,16 @@ export function AstDataflowDiagram({
     (p) => p.node.call?.sqlPlan && p.h > BOX_H + 10 && sqlNeedsScroll(p.node.call.sqlPlan, p.w),
   )
 
-  const fitScale = layout.needsScroll && fitView && width > 0 ? Math.min(1, width / layout.wd) : 1
-  const dispW = fitScale < 1 ? Math.round(layout.wd * fitScale) : layout.wd
-  const dispH = fitScale < 1 ? Math.round(layout.height * fitScale) : layout.height
+  const baseScale = layout.needsScroll && fitView && width > 0 ? Math.min(1, width / layout.wd) : 1
+  const effScale = baseScale * zoom
+  const dispW = Math.round(layout.wd * effScale)
+  const dispH = Math.round(layout.height * effScale)
+  const needsPan = dispW > width + 2
   const topLabel = layout.topParallelMark ? `script · ${layout.topParallelMark}` : "script"
 
   return (
     <div className="relative w-full min-w-0">
-      {layout.needsScroll && (
+      {layout.needsScroll && zoom === 1 && (
         <div className="mb-0.5 flex items-center justify-end gap-1.5 font-mono text-[9px] text-muted-foreground/70">
           {!fitView && <span>↔ pan</span>}
           <button
@@ -374,7 +413,7 @@ export function AstDataflowDiagram({
       )}
       <div
         ref={scrollRef}
-        className={cn("w-full min-w-0", layout.needsScroll && !fitView ? "overflow-x-auto pb-1" : "flex justify-center")}
+        className={cn("w-full min-w-0", needsPan ? "overflow-x-auto pb-1" : "flex justify-center")}
       >
         <div className="relative" style={{ width: dispW, height: dispH }}>
         <svg
@@ -520,7 +559,13 @@ export function AstDataflowDiagram({
               bar / {fmtMs(axisSpan)}
             </text>
           )}
-          <Terminal x={layout.cx} y={layout.retY} label={retLabel} emerald={!summary?.live && !!summary?.inBytes} />
+          <Terminal
+            x={layout.cx}
+            y={layout.retY}
+            label={retLabel}
+            emerald={!summary?.live && !!summary?.inBytes}
+            onClick={onSelectReturn}
+          />
 
           {/* Nodes: Tool / SQL / Sys1 boxes + Pure JS / Join / Gate / Loop chips */}
           {layout.placedNodes.map((p) => {
@@ -540,7 +585,9 @@ export function AstDataflowDiagram({
                   batchBytes={p.node.batchBytes}
                   batchMs={p.node.batchMs}
                   dimmed={dim}
-                  onHover={(over) => setHoveredId(over ? p.node.id : null)}
+                  highlighted={hot}
+                  onHover={(over) => setHover(over ? p.node.id : null)}
+                  onSelect={onSelectNode ? () => onSelectNode(p.node) : undefined}
                 />
               )
             }
@@ -552,14 +599,15 @@ export function AstDataflowDiagram({
                 outputs={ioMeta.outs.get(p.node.id) ?? []}
                 dimmed={dim}
                 highlighted={hot}
-                onHover={(over) => setHoveredId(over ? p.node.id : null)}
+                onHover={(over) => setHover(over ? p.node.id : null)}
+                onSelect={onSelectNode}
               />
             )
           })}
         </svg>
 
         {/* Scroll overlays for wide nested SQL DAGs */}
-        {fitScale === 1 && scrollSql.map((p) => (
+        {effScale === 1 && scrollSql.map((p) => (
           <SqlScrollBody key={`scroll-${p.node.id}`} plan={p.node.call!.sqlPlan!} boxX={p.x} boxY={p.y} boxW={p.w} />
         ))}
         </div>

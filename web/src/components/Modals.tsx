@@ -2,7 +2,7 @@
 // Every entry stays mounted under the ones above it, so closing the top returns to the one below as it was left.
 // One exception: only the topmost artifact is drawn, since the view follows one artifact's thread at a time (a doc,
 // which shows its organ's owner thread, counts as one).
-import { lazy, Suspense, useEffect, useMemo } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo } from "react"
 import { CostModal } from "@/components/CostExplorer"
 import type { MarkdownSetup } from "@/components/FileViewer"
 import { MemoryModal } from "@/components/MemoryModal"
@@ -64,7 +64,7 @@ function FileModal({ path, line, md, onClose }: { path: string; line?: number; m
 }
 
 function One({ e, md, todos, send, jump }: Props & { e: Entry }) {
-  const close = () => closeEntry(e.key)
+  const close = useCallback(() => closeEntry(e.key), [e.key])
   const m = e.modal
   switch (m.kind) {
     case "sheet":

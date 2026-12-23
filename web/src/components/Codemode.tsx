@@ -3,8 +3,8 @@
 // containers (@container >= 640px: syntax-highlighted script on the left, enriched monoidal ASIC dataflow wiring
 // diagram on the right; stacked on narrow viewports), sharing one globally consistent linear ms scale across
 // mounted messages.
-import { type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
-import { Check, ChevronRight, Copy } from "lucide-react"
+import { lazy, Suspense, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { Check, ChevronRight, Copy, Maximize2 } from "lucide-react"
 import { cn } from "cn"
 import { useFold } from "@/lib/fold"
 import { useView } from "@/lib/view"
@@ -21,23 +21,21 @@ import {
   fmtMs,
   inferEffect,
   targetOf,
+  toolCache,
   typeTag,
   wireWidth,
   type CodemodeCall,
   type CodemodeSummary,
   type EffectClass,
+  type ToolPayload,
 } from "@/components/CodemodeBox"
 import { AstDataflowDiagram } from "@/components/AstDataflowDiagram"
-import { buildJsDataflow, type JsDataflowGraph } from "@/lib/js-dataflow"
+import type { CodemodeInspectTarget } from "@/components/CodemodeNodeInspector"
+import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "@/lib/js-dataflow"
+
+const CodemodeModal = lazy(() => import("@/components/CodemodeModal").then((m) => ({ default: m.CodemodeModal })))
 
 export type { CodemodeCall, CodemodeSummary, EffectClass }
-
-type ToolPayload = {
-  arguments: Record<string, unknown>
-  calls?: CodemodeCall[]
-  summary?: CodemodeSummary
-  result?: unknown
-}
 
 let hljsPromise: Promise<typeof import("highlight.js/lib/common").default> | undefined
 
@@ -443,7 +441,21 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
   return { wd, cx, boxes, wires, dots, marks, height: y + TERM }
 }
 
-function StringDiagram({ calls, summary, width, axisSpan }: { calls: CodemodeCall[]; summary?: CodemodeSummary; width: number; axisSpan: number }) {
+function StringDiagram({
+  calls,
+  summary,
+  width,
+  axisSpan,
+  onSelectCall,
+  onSelectReturn,
+}: {
+  calls: CodemodeCall[]
+  summary?: CodemodeSummary
+  width: number
+  axisSpan: number
+  onSelectCall?: (call: CodemodeCall) => void
+  onSelectReturn?: () => void
+}) {
   const gs = useMemo(() => groupsOf(calls), [calls])
   const l = useMemo(() => (width ? layoutDiagram(gs, width, summary?.live, summary?.inBytes) : undefined), [gs, width, summary?.live, summary?.inBytes])
   if (!l) return null
@@ -484,9 +496,9 @@ function StringDiagram({ calls, summary, width, axisSpan }: { calls: CodemodeCal
               bar / {fmtMs(axisSpan)}
             </text>
           )}
-          <Terminal x={l.cx} y={l.height - TERM} label={retLabel} emerald={!summary?.live && !!summary?.inBytes} />
+          <Terminal x={l.cx} y={l.height - TERM} label={retLabel} emerald={!summary?.live && !!summary?.inBytes} onClick={onSelectReturn} />
           {l.boxes.map((b) => (
-            <MorphismBox key={b.call.id} {...b} axisSpan={axisSpan} />
+            <MorphismBox key={b.call.id} {...b} axisSpan={axisSpan} onSelect={onSelectCall} />
           ))}
         </svg>
         {scrollSql.map((b) => (
@@ -503,11 +515,13 @@ function Waterfall({
   summary,
   width,
   axisSpan,
+  onSelectCall,
 }: {
   model: { sorted: CodemodeCall[]; hasTime: boolean; t0: number; t1: number; span: number }
   summary?: CodemodeSummary
   width: number
   axisSpan: number
+  onSelectCall?: (call: CodemodeCall) => void
 }) {
   const gutterW = Math.min(180, Math.max(116, Math.round(width * 0.44)))
   const metaW = 46
@@ -561,61 +575,85 @@ function Waterfall({
         const barY = y + 6
         const barH = 10
 
-        return (
-          <CallPopover key={c.id} call={c} ms={ms} eff={eff}>
-            <g role="button" tabIndex={0} aria-label={tip} className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}>
-              <title>{tip}</title>
-              <rect x={0} y={y} width={width} height={rowH} rx={3} className="fill-transparent transition-colors group-hover:fill-foreground/[0.04]" />
-              {bad ? (
-                <text x={5} y={y + 14.5} fontSize={9.5} fontWeight={700} fill="currentColor" textAnchor="middle">
-                  ✕
-                </text>
-              ) : eff === "write" ? (
-                <circle cx={5} cy={y + 11} r={2.6} fill="currentColor" fillOpacity={0.85} />
-              ) : eff === "model" ? (
-                <polygon points={`5,${y + 7.5} 8,${y + 11} 5,${y + 14.5} 2,${y + 11}`} className="fill-emerald-500" />
-              ) : (
-                <circle cx={5} cy={y + 11} r={2.4} fill="none" stroke="currentColor" strokeOpacity={0.5} strokeWidth={1.1} />
-              )}
-              <text
-                x={13}
-                y={y + 14.5}
-                fontSize={10.5}
-                fontWeight={eff === "write" ? 500 : 400}
-                fill="currentColor"
-                fillOpacity={bad ? 0.95 : eff === "write" ? 0.9 : 0.72}
-                className="font-mono"
-              >
-                {label}
+        const rowEl = (
+          <g
+            key={onSelectCall ? c.id : undefined}
+            role="button"
+            tabIndex={0}
+            aria-label={tip}
+            onClick={
+              onSelectCall
+                ? (e) => {
+                    e.stopPropagation()
+                    onSelectCall(c)
+                  }
+                : undefined
+            }
+            onKeyDown={
+              onSelectCall
+                ? (e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault()
+                      onSelectCall(c)
+                    }
+                  }
+                : undefined
+            }
+            className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}
+          >
+            <title>{tip}</title>
+            <rect x={0} y={y} width={width} height={rowH} rx={3} className="fill-transparent transition-colors group-hover:fill-foreground/[0.04]" />
+            {bad ? (
+              <text x={5} y={y + 14.5} fontSize={9.5} fontWeight={700} fill="currentColor" textAnchor="middle">
+                ✕
               </text>
-              {bad ? (
-                <rect x={bx} y={barY} width={bw} height={barH} rx={2} className="fill-red-500/85" />
-              ) : eff === "write" ? (
-                <rect x={bx} y={barY} width={bw} height={barH} rx={2} fill="currentColor" fillOpacity={running ? 0.45 : 0.78} />
-              ) : eff === "model" ? (
-                <g className="text-emerald-600 dark:text-emerald-400">
-                  <rect x={bx} y={barY} width={bw} height={barH} rx={2} fill="url(#cm-hatch)" stroke="currentColor" strokeWidth={1.2} />
-                </g>
-              ) : (
-                <rect
-                  x={bx}
-                  y={barY}
-                  width={bw}
-                  height={barH}
-                  rx={2}
-                  className="fill-background"
-                  stroke="currentColor"
-                  strokeOpacity={0.55}
-                  strokeWidth={1.2}
-                  strokeDasharray={running ? "3 2" : undefined}
-                />
-              )}
-              <text x={width - 2} y={y + 14.5} textAnchor="end" fontSize={9.5} fill="currentColor" fillOpacity={0.55} className="font-mono tabular-nums">
-                {running ? "…" : fmtMs(ms)}
-              </text>
-            </g>
-          </CallPopover>
+            ) : eff === "write" ? (
+              <circle cx={5} cy={y + 11} r={2.6} fill="currentColor" fillOpacity={0.85} />
+            ) : eff === "model" ? (
+              <polygon points={`5,${y + 7.5} 8,${y + 11} 5,${y + 14.5} 2,${y + 11}`} className="fill-emerald-500" />
+            ) : (
+              <circle cx={5} cy={y + 11} r={2.4} fill="none" stroke="currentColor" strokeOpacity={0.5} strokeWidth={1.1} />
+            )}
+            <text
+              x={13}
+              y={y + 14.5}
+              fontSize={10.5}
+              fontWeight={eff === "write" ? 500 : 400}
+              fill="currentColor"
+              fillOpacity={bad ? 0.95 : eff === "write" ? 0.9 : 0.72}
+              className="font-mono"
+            >
+              {label}
+            </text>
+            {bad ? (
+              <rect x={bx} y={barY} width={bw} height={barH} rx={2} className="fill-red-500/85" />
+            ) : eff === "write" ? (
+              <rect x={bx} y={barY} width={bw} height={barH} rx={2} fill="currentColor" fillOpacity={running ? 0.45 : 0.78} />
+            ) : eff === "model" ? (
+              <g className="text-emerald-600 dark:text-emerald-400">
+                <rect x={bx} y={barY} width={bw} height={barH} rx={2} fill="url(#cm-hatch)" stroke="currentColor" strokeWidth={1.2} />
+              </g>
+            ) : (
+              <rect
+                x={bx}
+                y={barY}
+                width={bw}
+                height={barH}
+                rx={2}
+                className="fill-background"
+                stroke="currentColor"
+                strokeOpacity={0.55}
+                strokeWidth={1.2}
+                strokeDasharray={running ? "3 2" : undefined}
+              />
+            )}
+            <text x={width - 2} y={y + 14.5} textAnchor="end" fontSize={9.5} fill="currentColor" fillOpacity={0.55} className="font-mono tabular-nums">
+              {running ? "…" : fmtMs(ms)}
+            </text>
+          </g>
         )
+
+        return onSelectCall ? rowEl : <CallPopover key={c.id} call={c} ms={ms} eff={eff}>{rowEl}</CallPopover>
       })}
       <text x={gutterW} y={totalH - 2} fontSize={9} fill="currentColor" fillOpacity={0.42} className="font-mono tabular-nums">
         0
@@ -634,6 +672,9 @@ export function Wiring({
   scaleKey,
   dataflow: externalDataflow,
   showHeader = true,
+  onSelectNode,
+  onSelectCall,
+  onSelectReturn,
 }: {
   calls: CodemodeCall[]
   summary?: CodemodeSummary
@@ -641,6 +682,9 @@ export function Wiring({
   scaleKey?: string
   dataflow?: JsDataflowGraph
   showHeader?: boolean
+  onSelectNode?: (node: DataflowNode) => void
+  onSelectCall?: (call: CodemodeCall) => void
+  onSelectReturn?: () => void
 }) {
   const autoKey = useId()
   const ref = useRef<HTMLDivElement>(null)
@@ -686,7 +730,14 @@ export function Wiring({
       <div ref={ref} className="flex w-full min-w-0 flex-col gap-1 text-foreground">
         {showHeader && <CompressionStrip summary={summary} callCount={0} dataflow={dataflow} />}
         {hasRichAst && width > 0 ? (
-          <AstDataflowDiagram graph={dataflow!} summary={summary} width={width} axisSpan={1} />
+          <AstDataflowDiagram
+            graph={dataflow!}
+            summary={summary}
+            width={width}
+            axisSpan={1}
+            onSelectNode={onSelectNode}
+            onSelectReturn={onSelectReturn}
+          />
         ) : (
           <div className="font-mono text-[11px] text-muted-foreground">pure compute · no tool calls</div>
         )}
@@ -703,11 +754,25 @@ export function Wiring({
       )}
       {width > 0 && model && (
         mode === "waterfall" ? (
-          <Waterfall model={model} summary={summary} width={width} axisSpan={axisSpan} />
+          <Waterfall model={model} summary={summary} width={width} axisSpan={axisSpan} onSelectCall={onSelectCall} />
         ) : showingCircuit ? (
-          <AstDataflowDiagram graph={dataflow!} summary={summary} width={width} axisSpan={axisSpan} />
+          <AstDataflowDiagram
+            graph={dataflow!}
+            summary={summary}
+            width={width}
+            axisSpan={axisSpan}
+            onSelectNode={onSelectNode}
+            onSelectReturn={onSelectReturn}
+          />
         ) : (
-          <StringDiagram calls={calls} summary={summary} width={width} axisSpan={axisSpan} />
+          <StringDiagram
+            calls={calls}
+            summary={summary}
+            width={width}
+            axisSpan={axisSpan}
+            onSelectCall={onSelectCall}
+            onSelectReturn={onSelectReturn}
+          />
         )
       )}
       <div className="flex items-center justify-between gap-2 pt-0.5 font-mono text-[9.5px] text-muted-foreground/75">
@@ -754,14 +819,13 @@ export function Wiring({
   )
 }
 
-const toolCache = new Map<string, ToolPayload>()
-
 export function CodemodeStep({ id }: { id: string }) {
   const cached = toolCache.get(id)
   const [call, setCall] = useState<ToolPayload | null | undefined>(cached)
   const [near, setNear] = useState(!!cached)
   const [showScript, setShowScript] = useView<boolean>("codemode.script", true)
   const [showDiagram, setShowDiagram] = useView<boolean>("codemode.diagram", true)
+  const [inspect, setInspect] = useState<CodemodeInspectTarget | null>(null)
   const host = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -847,6 +911,16 @@ export function CodemodeStep({ id }: { id: string }) {
       >
         diagram
       </button>
+      <button
+        type="button"
+        onClick={() => setInspect({ kind: "overview" })}
+        title="Open full codemode inspector"
+        aria-label="Open full codemode inspector"
+        data-use="Expand codemode modal"
+        className="inline-flex items-center justify-center rounded-[3px] px-1.5 py-px text-muted-foreground/80 transition-colors hover:bg-foreground/10 hover:text-foreground max-sm:min-h-6 max-sm:px-2"
+      >
+        <Maximize2 className="size-2.5" />
+      </button>
     </span>
   )
 
@@ -871,7 +945,17 @@ export function CodemodeStep({ id }: { id: string }) {
             {showDiagram && (
               <div className={cn("min-w-0", both && "@[640px]:border-l @[640px]:border-border/40 @[640px]:pl-3")}>
                 {calls ? (
-                  <Wiring calls={calls} summary={call.summary} code={code} scaleKey={id} dataflow={dataflow} showHeader={false} />
+                  <Wiring
+                    calls={calls}
+                    summary={call.summary}
+                    code={code}
+                    scaleKey={id}
+                    dataflow={dataflow}
+                    showHeader={false}
+                    onSelectNode={(node) => setInspect({ kind: "node", nodeId: node.id })}
+                    onSelectCall={(c) => setInspect({ kind: "call", callId: c.id })}
+                    onSelectReturn={() => setInspect({ kind: "return" })}
+                  />
                 ) : (
                   <div className="font-mono text-[11px] text-muted-foreground animate-pulse">starting script…</div>
                 )}
@@ -879,6 +963,11 @@ export function CodemodeStep({ id }: { id: string }) {
             )}
           </div>
         </div>
+      )}
+      {inspect && (
+        <Suspense fallback={null}>
+          <CodemodeModal id={id} initialCall={call} initialTarget={inspect} onClose={() => setInspect(null)} />
+        </Suspense>
       )}
     </div>
   )

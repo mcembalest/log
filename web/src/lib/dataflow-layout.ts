@@ -52,31 +52,32 @@ export type RoutedWire = {
   emerald?: boolean
 }
 
-function measureNode(n: DataflowNode, maxRoom: number): { w: number; h: number } {
+function measureNode(n: DataflowNode, maxRoom: number, spacious = false): { w: number; h: number } {
   if (n.kind === "tool" && n.call) {
     if (n.call.sqlPlan) {
-      const w = sqlPreferredWidth(n.call.sqlPlan, Math.min(maxRoom, 520))
+      const w = sqlPreferredWidth(n.call.sqlPlan, Math.min(maxRoom, spacious ? 680 : 520))
       return { w, h: sqlCompoundHeight(n.call.sqlPlan) }
     }
     if (n.call.sys1Fanout) {
-      const w = sys1PreferredWidth(n.call.sys1Fanout, Math.min(maxRoom, 580))
+      const w = sys1PreferredWidth(n.call.sys1Fanout, Math.min(maxRoom, spacious ? 720 : 580))
       return { w, h: sys1CompoundHeight(n.call.sys1Fanout, w) }
     }
-    return { w: 168, h: BOX_H }
+    return { w: spacious ? 240 : 168, h: BOX_H }
   }
   if (n.kind === "tool") {
-    return { w: 152, h: BOX_H }
+    return { w: spacious ? 216 : 152, h: BOX_H }
   }
-  const topLen = (n.varName?.length ?? 0) + Math.min(n.opLabel.length, 12) + 4
+  const topLen = (n.varName?.length ?? 0) + Math.min(n.opLabel.length, spacious ? 18 : 12) + 4
   const detLen = n.detail?.length ?? 0
   const est = Math.max(topLen * 5.7 + 24, detLen * 5.3 + 18)
-  if (n.kind === "join") return { w: Math.max(126, Math.min(164, est)), h: GATE_H }
-  if (n.kind === "gate") return { w: Math.max(128, Math.min(170, est)), h: GATE_H }
-  if (n.kind === "loop") return { w: Math.max(132, Math.min(176, est)), h: LOOP_H }
-  return { w: Math.max(114, Math.min(168, est)), h: PURE_H }
+  const cap = spacious ? 236 : 168
+  if (n.kind === "join") return { w: Math.max(spacious ? 160 : 126, Math.min(cap, est)), h: GATE_H }
+  if (n.kind === "gate") return { w: Math.max(spacious ? 164 : 128, Math.min(cap + 6, est)), h: GATE_H }
+  if (n.kind === "loop") return { w: Math.max(spacious ? 168 : 132, Math.min(cap + 12, est)), h: LOOP_H }
+  return { w: Math.max(spacious ? 148 : 114, Math.min(cap, est)), h: PURE_H }
 }
 
-export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summary?: CodemodeSummary) {
+export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summary?: CodemodeSummary, spacious = false) {
   const { nodes, edges, returns, outDegree } = graph
   const byId = new Map<string, DataflowNode>()
   const srcIdxMap = new Map<string, number>()
@@ -160,12 +161,12 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
 
   // 2. Build layer buckets + virtual dummy waypoints for edges spanning Δlayer > 1
   const layers: LayoutItem[][] = Array.from({ length: maxLayer + 1 }, () => [])
-  const maxRoom = Math.max(360, Math.min(containerW, MAX_W))
+  const maxRoom = Math.max(360, Math.min(containerW, spacious ? 1800 : MAX_W))
   const itemById = new Map<string, LayoutItem>()
 
   for (const n of nodes) {
     const L = layer.get(n.id) ?? 0
-    const { w, h } = measureNode(n, maxRoom)
+    const { w, h } = measureNode(n, maxRoom, spacious)
     const item: LayoutItem = { kind: "node", id: n.id, node: n, w, h, layer: L, srcIdx: srcIdxMap.get(n.id) ?? 0 }
     layers[L].push(item)
     itemById.set(n.id, item)
@@ -281,13 +282,15 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
   }
 
   // 4. Horizontal Coordinates: compute exact intrinsic width & align items to parent barycenters without overlap
-  const gapBetween = (a: LayoutItem, b: LayoutItem) => (a.kind === "wp" || b.kind === "wp" ? WP_GAP : NODE_GAP)
+  const nodeGap = spacious ? 16 : NODE_GAP
+  const layerGap = spacious ? 42 : LAYER_GAP
+  const gapBetween = (a: LayoutItem, b: LayoutItem) => (a.kind === "wp" || b.kind === "wp" ? WP_GAP : nodeGap)
   const rowWidth = (row: LayoutItem[]) =>
     row.reduce((s, it, i) => s + it.w + (i > 0 ? gapBetween(row[i - 1], it) : 0), 0)
 
   const maxRowW = Math.max(240, ...layers.map(rowWidth))
   const intrinsicW = Math.ceil(maxRowW + PAD_X * 2)
-  const wd = Math.max(Math.min(Math.max(containerW, 320), MAX_W), intrinsicW)
+  const wd = Math.max(Math.min(Math.max(containerW, 320), spacious ? 1800 : MAX_W), intrinsicW)
   const cx = Math.round(wd / 2)
 
   const itemX = new Map<string, number>()
@@ -345,7 +348,7 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     layerY.push(curY)
     const maxH = Math.max(PURE_H, ...layers[L].filter((it) => it.kind === "node").map((it) => it.h))
     layerH.push(maxH)
-    curY += maxH + (L < maxLayer ? LAYER_GAP : 0)
+    curY += maxH + (L < maxLayer ? layerGap : 0)
   }
 
   const placedNodes: PlacedNode[] = []
@@ -484,7 +487,9 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
   }
 
   // Return collector wires -> bottom `return` terminal
-  const retY = curY + BOT_FAN
+  const hasBottomSpider = placedNodes.some((p) => p.layer === maxLayer && p.spiderY !== undefined)
+  const botFan = hasBottomSpider ? BOT_FAN + 18 : BOT_FAN + 6
+  const retY = curY + botFan
   const retPairs: ReturnEntry[] = returns.length
     ? returns
     : placedNodes.filter((p) => (children.get(p.node.id)?.length ?? 0) === 0).map((p) => ({ from: p.node.id, key: p.node.varName }))
@@ -530,8 +535,8 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
       kind: "return",
       strokeW: wireWidth(summary?.inBytes ? Math.round(summary.inBytes / Math.max(1, retPairs.length)) : undefined),
       label: showRetLabel,
-      lx: showRetLabel ? lastPrev[0] + (cx - lastPrev[0]) * 0.25 : undefined,
-      ly: showRetLabel ? lastPrev[1] + (retY - lastPrev[1]) * 0.35 : undefined,
+      lx: showRetLabel ? lastPrev[0] + (cx - lastPrev[0]) * 0.32 : undefined,
+      ly: showRetLabel ? lastPrev[1] + (retY - lastPrev[1]) * 0.48 : undefined,
       emerald: !summary?.live && !!summary?.inBytes,
       dashed: !!summary?.live,
     })

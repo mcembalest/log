@@ -1,13 +1,16 @@
 // Info: what one message cost and did (its steps, model, trace), and the step modal for a single tool call. Moved out of App.tsx.
 import { stepGroupLine } from "@/lib/stepGroup"
-import { Fragment, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState } from "react"
 import { ChevronRight, Copy, Terminal } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 import { TraceTimeline } from "@/components/Telemetry"
 import { CodemodeStep } from "@/components/Codemode"
+import { toolCache, type ToolPayload } from "@/components/CodemodeBox"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
+
+const CodemodeModal = lazy(() => import("@/components/CodemodeModal").then((m) => ({ default: m.CodemodeModal })))
 import { Modal } from "@/components/Modal"
 import { useMobile } from "@/lib/mobile"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -217,14 +220,29 @@ function ZoomImage({ src }: { src: string }) {
   )
 }
 
-// One tool call in full: a wide modal, stacked on Info.
+// One tool call in full: a wide modal, stacked on Info. Codemode calls open the full interactive Codemode workspace.
 export function ToolModal({ id, onClose }: { id: string; onClose: () => void }) {
-  const [call, setCall] = useState<ToolCall | "missing">()
+  const [call, setCall] = useState<(ToolCall & Partial<ToolPayload>) | "missing" | undefined>(() => {
+    const cached = toolCache.get(id)
+    return cached && cached.name ? (cached as ToolCall & Partial<ToolPayload>) : undefined
+  })
   useEffect(() => {
+    if (call && call !== "missing" && call.name === "codemode") return
     fetch(`/api/tool/${encodeURIComponent(id)}`)
       .then((r) => (r.ok ? r.json() : "missing"))
-      .then(setCall, () => setCall("missing"))
-  }, [id])
+      .then((c) => {
+        if (c && c !== "missing" && c.name === "codemode") toolCache.set(id, c)
+        setCall(c)
+      }, () => setCall("missing"))
+  }, [id, call])
+
+  if (call && call !== "missing" && call.name === "codemode") {
+    return (
+      <Suspense fallback={null}>
+        <CodemodeModal id={id} initialCall={call as ToolPayload} onClose={onClose} />
+      </Suspense>
+    )
+  }
 
   const args = call && call !== "missing" ? call.arguments : {}
   const { command, ...rest } = args

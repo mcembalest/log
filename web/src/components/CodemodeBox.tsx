@@ -52,6 +52,23 @@ export type CodemodeSummary = {
   live?: boolean
 }
 
+export type CodemodeResultPayload = {
+  isError: boolean
+  durationMs?: number
+  content: ({ type: "text"; text: string } | { type: "image"; src: string })[]
+}
+
+export type ToolPayload = {
+  id?: string
+  name?: string
+  arguments: Record<string, unknown>
+  calls?: CodemodeCall[]
+  summary?: CodemodeSummary
+  result?: CodemodeResultPayload
+}
+
+export const toolCache = new Map<string, ToolPayload>()
+
 export const BOX_H = 50
 
 export const fmtBytes = (b?: number) => {
@@ -197,7 +214,9 @@ export function MorphismBox({
   batchBytes,
   batchMs,
   dimmed,
+  highlighted,
   onHover,
+  onSelect,
 }: {
   call: CodemodeCall
   x: number
@@ -209,7 +228,9 @@ export function MorphismBox({
   batchBytes?: number
   batchMs?: number
   dimmed?: boolean
+  highlighted?: boolean
   onHover?: (over: boolean) => void
+  onSelect?: (call: CodemodeCall) => void
 }) {
   const eff = inferEffect(call)
   const bad = call.status === "error"
@@ -227,6 +248,28 @@ export function MorphismBox({
   const meta = [parked ? "parked…" : running ? "running…" : fmtMs(ms), bytes ? fmtBytes(bytes) : ""].filter(Boolean).join(" · ")
   const sigChars = sig.length
   const nameBudget = Math.max(5, Math.floor((w - 28 - sigChars * 5.6) / 6.6))
+
+  const wrapHeader = (node: React.ReactNode) =>
+    onSelect ? (
+      <g
+        onClick={(e) => {
+          e.stopPropagation()
+          onSelect(call)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault()
+            onSelect(call)
+          }
+        }}
+      >
+        {node}
+      </g>
+    ) : (
+      <CallPopover call={call} ms={ms} eff={eff}>
+        {node}
+      </CallPopover>
+    )
 
   if (call.sqlPlan && h > BOX_H + 10) {
     return (
@@ -247,11 +290,7 @@ export function MorphismBox({
           bad={bad}
           running={running}
           scrollOverlay={sqlNeedsScroll(call.sqlPlan, w)}
-          onHeaderPopover={(node) => (
-            <CallPopover call={call} ms={ms} eff={eff}>
-              {node}
-            </CallPopover>
-          )}
+          onHeaderPopover={wrapHeader}
         />
       </g>
     )
@@ -274,95 +313,140 @@ export function MorphismBox({
           barFrac={barFrac}
           bad={bad}
           running={running}
-          onHeaderPopover={(node) => (
-            <CallPopover call={call} ms={ms} eff={eff}>
-              {node}
-            </CallPopover>
-          )}
+          onHeaderPopover={wrapHeader}
         />
       </g>
     )
   }
 
-  return (
-    <CallPopover call={call} ms={ms} eff={eff}>
-      <g
-        role="button"
-        tabIndex={0}
-        aria-label={tip}
-        style={{ opacity: dimmed ? 0.3 : 1, transition: "opacity 140ms ease" }}
-        onMouseEnter={onHover ? () => onHover(true) : undefined}
-        onMouseLeave={onHover ? () => onHover(false) : undefined}
-        className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}
-      >
-        <title>{tip}</title>
+  const boxEl = (
+    <g
+      role="button"
+      tabIndex={0}
+      aria-label={tip}
+      style={{ opacity: dimmed ? 0.3 : 1, transition: "opacity 140ms ease" }}
+      onMouseEnter={onHover ? () => onHover(true) : undefined}
+      onMouseLeave={onHover ? () => onHover(false) : undefined}
+      onClick={
+        onSelect
+          ? (e) => {
+              e.stopPropagation()
+              onSelect(call)
+            }
+          : undefined
+      }
+      onKeyDown={
+        onSelect
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                onSelect(call)
+              }
+            }
+          : undefined
+      }
+      className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}
+    >
+      <title>{tip}</title>
+      <rect
+        x={x + 0.75}
+        y={y + 0.75}
+        width={w - 1.5}
+        height={BOX_H - 1.5}
+        rx={7}
+        className={cn(
+          "transition-colors",
+          bad ? "fill-red-500/[0.08]" : eff === "model" ? "fill-emerald-500/[0.06]" : "fill-background group-hover:fill-muted/70",
+          highlighted && "stroke-cyan-500 dark:stroke-cyan-400",
+        )}
+        stroke={highlighted ? undefined : "currentColor"}
+        strokeOpacity={highlighted ? 0.95 : bad ? 0.85 : eff === "write" ? 0.55 : eff === "model" ? 0.65 : 0.35}
+        strokeWidth={highlighted ? 1.85 : eff === "write" || bad ? 1.5 : 1.15}
+        strokeDasharray={call.status === "cancelled" || running || parked ? "4 3" : undefined}
+      />
+      {(eff === "write" || eff === "model" || bad) && (
         <rect
-          x={x + 0.75}
-          y={y + 0.75}
-          width={w - 1.5}
-          height={BOX_H - 1.5}
-          rx={7}
-          className={cn(
-            "transition-colors",
-            bad ? "fill-red-500/[0.08]" : eff === "model" ? "fill-emerald-500/[0.06]" : "fill-background group-hover:fill-muted/70",
-          )}
-          stroke="currentColor"
-          strokeOpacity={bad ? 0.85 : eff === "write" ? 0.55 : eff === "model" ? 0.65 : 0.35}
-          strokeWidth={eff === "write" || bad ? 1.5 : 1.15}
-          strokeDasharray={call.status === "cancelled" || running || parked ? "4 3" : undefined}
+          x={x + 1.5}
+          y={y + 6}
+          width={2.5}
+          height={BOX_H - 12}
+          rx={1.25}
+          className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/65")}
         />
-        {(eff === "write" || eff === "model" || bad) && (
-          <rect
-            x={x + 1.5}
-            y={y + 6}
-            width={2.5}
-            height={BOX_H - 12}
-            rx={1.25}
-            className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/65")}
-          />
-        )}
-        {bad ? (
-          <text x={x + 11} y={y + 15} fontSize={9} fontWeight={700} fill="currentColor" textAnchor="middle">
-            ✕
-          </text>
-        ) : eff === "write" ? (
-          <circle cx={x + 11} cy={y + 11.5} r={2.3} fill="currentColor" fillOpacity={0.85} />
-        ) : eff === "model" ? (
-          <polygon points={`${x + 11},${y + 8.5} ${x + 14},${y + 11.5} ${x + 11},${y + 14.5} ${x + 8},${y + 11.5}`} className="fill-emerald-500" />
-        ) : (
-          <circle cx={x + 11} cy={y + 11.5} r={2.2} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.1} />
-        )}
-        <text x={x + 18} y={y + 14.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
-          {cut(call.name, nameBudget)}
+      )}
+      {bad ? (
+        <text x={x + 11} y={y + 15} fontSize={9} fontWeight={700} fill="currentColor" textAnchor="middle">
+          ✕
         </text>
-        <text x={x + w - 8} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={9} className="font-mono">
-          {sig}
-        </text>
-        <text x={x + 9} y={y + 27.5} fill="currentColor" fillOpacity={0.75} fontSize={9.8} className="font-mono">
-          {cut(tgt || "—", Math.max(6, Math.floor((w - 18) / 5.9)))}
-        </text>
-        <text x={x + 9} y={y + 39} fill="currentColor" fillOpacity={0.58} fontSize={9} className="font-mono tabular-nums">
-          {cut(meta, Math.max(6, Math.floor((w - 18) / 5.5)))}
-        </text>
-        <rect x={x + 8} y={y + BOX_H - 6.5} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />
-        {barW > 0 && (
-          <rect
-            x={x + 8}
-            y={y + BOX_H - 6.5}
-            width={barW}
-            height={2.8}
-            rx={1.4}
-            className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/75")}
-          />
-        )}
-      </g>
-    </CallPopover>
+      ) : eff === "write" ? (
+        <circle cx={x + 11} cy={y + 11.5} r={2.3} fill="currentColor" fillOpacity={0.85} />
+      ) : eff === "model" ? (
+        <polygon points={`${x + 11},${y + 8.5} ${x + 14},${y + 11.5} ${x + 11},${y + 14.5} ${x + 8},${y + 11.5}`} className="fill-emerald-500" />
+      ) : (
+        <circle cx={x + 11} cy={y + 11.5} r={2.2} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.1} />
+      )}
+      <text x={x + 18} y={y + 14.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
+        {cut(call.name, nameBudget)}
+      </text>
+      <text x={x + w - 8} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={9} className="font-mono">
+        {sig}
+      </text>
+      <text x={x + 9} y={y + 27.5} fill="currentColor" fillOpacity={0.75} fontSize={9.8} className="font-mono">
+        {cut(tgt || "—", Math.max(6, Math.floor((w - 18) / 5.9)))}
+      </text>
+      <text x={x + 9} y={y + 39} fill="currentColor" fillOpacity={0.58} fontSize={9} className="font-mono tabular-nums">
+        {cut(meta, Math.max(6, Math.floor((w - 18) / 5.5)))}
+      </text>
+      <rect x={x + 8} y={y + BOX_H - 6.5} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />
+      {barW > 0 && (
+        <rect
+          x={x + 8}
+          y={y + BOX_H - 6.5}
+          width={barW}
+          height={2.8}
+          rx={1.4}
+          className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/75")}
+        />
+      )}
+    </g>
   )
+
+  return onSelect ? boxEl : <CallPopover call={call} ms={ms} eff={eff}>{boxEl}</CallPopover>
 }
 
-export function Terminal({ x, y, label, top, emerald }: { x: number; y: number; label: string; top?: boolean; emerald?: boolean }) {
+export function Terminal({
+  x,
+  y,
+  label,
+  top,
+  emerald,
+  onClick,
+}: {
+  x: number
+  y: number
+  label: string
+  top?: boolean
+  emerald?: boolean
+  onClick?: () => void
+}) {
   return (
-    <g className={emerald ? "text-emerald-600 dark:text-emerald-400" : undefined}>
+    <g
+      role={onClick ? "button" : undefined}
+      tabIndex={onClick ? 0 : undefined}
+      onClick={onClick}
+      onKeyDown={
+        onClick
+          ? (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault()
+                onClick()
+              }
+            }
+          : undefined
+      }
+      className={cn(emerald && "text-emerald-600 dark:text-emerald-400", onClick && "group cursor-pointer outline-none")}
+    >
+      {onClick && <rect x={x - 90} y={top ? y - 20 : y - 6} width={180} height={26} rx={6} className="fill-transparent transition-colors group-hover:fill-emerald-500/10" />}
       <circle cx={x} cy={y} r={3.2} className="fill-background" stroke="currentColor" strokeOpacity={emerald ? 0.9 : 0.6} strokeWidth={1.5} />
       <text x={x} y={top ? y - 8 : y + 15} textAnchor="middle" fill="currentColor" fillOpacity={emerald ? 0.9 : 0.58} fontSize={9.5} fontWeight={500} className="font-mono tracking-wide">
         {label}
