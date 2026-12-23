@@ -85,9 +85,11 @@ const LlmQueryParams = obj(
 const LlmQueryOutput = obj(
 	{
 		text: str(),
+		thinking: opt(str()),
 		parsed: opt(unknown()),
 		model: str(),
 		stopReason: str(),
+		maxTokens: opt(num()),
 		errorMessage: opt(str()),
 		usage: opt(
 			obj({
@@ -499,6 +501,11 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 			budget.touchedAt = api.now();
 
 			const replyText = extractReplyText(msg);
+			const thinkingText = (msg.content ?? [])
+				.filter((b: any) => b?.type === "thinking" && typeof b?.thinking === "string")
+				.map((b: any) => b.thinking)
+				.join("\n")
+				.trim();
 			const modelLabel = `${resolved.provider}/${resolved.id}`;
 			const usageSummary = msg.usage
 				? {
@@ -523,9 +530,11 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 			const errorMessage = parseError ?? msg.errorMessage;
 			const structuredOutput = {
 				text: replyText,
+				...(thinkingText ? { thinking: thinkingText.slice(0, 2400) } : {}),
 				...(parsed !== undefined ? { parsed } : {}),
 				model: modelLabel,
 				stopReason: msg.stopReason,
+				maxTokens,
 				...(errorMessage !== undefined ? { errorMessage } : {}),
 				...(usageSummary !== undefined ? { usage: usageSummary } : {}),
 			};

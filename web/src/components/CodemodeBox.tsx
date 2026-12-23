@@ -13,8 +13,10 @@ export type Sys2CallInfo = {
   promptPreview?: string
   outputBytes?: number
   outputPreview?: string
+  thinkingPreview?: string
   inputTokens?: number
   outputTokens?: number
+  maxTokens?: number
   costUsd?: number
   stopReason?: string
   reasoning?: string

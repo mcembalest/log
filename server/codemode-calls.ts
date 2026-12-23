@@ -123,8 +123,10 @@ export type Sys2CallInfo = {
 	promptPreview?: string;
 	outputBytes?: number;
 	outputPreview?: string;
+	thinkingPreview?: string;
 	inputTokens?: number;
 	outputTokens?: number;
+	maxTokens?: number;
 	costUsd?: number;
 	stopReason?: string;
 	reasoning?: string;
@@ -156,13 +158,17 @@ const extractSys2Info = (fullArgs: string, outcomeJson?: any, live?: LiveSys2Str
 		const usage = out?.usage;
 		const costUsd = typeof usage?.costUsd === "number" ? usage.costUsd : typeof usage?.cost?.total === "number" ? usage.cost.total : undefined;
 		const outText = typeof out?.text === "string" ? out.text : undefined;
+		const thinkText = typeof out?.thinking === "string" ? out.thinking : undefined;
+		const maxTok = typeof out?.maxTokens === "number" ? out.maxTokens : typeof a?.maxTokens === "number" ? a.maxTokens : undefined;
 		return {
 			model,
 			promptBytes: byteLen(prompt) + (typeof a?.system === "string" ? byteLen(a.system) : 0),
 			...(prompt ? { promptPreview: prompt.trim().replace(/\s+/g, " ").slice(0, 140) } : {}),
 			...(outText ? { outputBytes: byteLen(outText), outputPreview: outText.trim().slice(0, 480) } : {}),
+			...(thinkText ? { thinkingPreview: thinkText.trim().slice(0, 360) } : {}),
 			...(typeof usage?.input === "number" ? { inputTokens: usage.input } : {}),
 			...(typeof usage?.output === "number" ? { outputTokens: usage.output } : {}),
+			...(maxTok !== undefined ? { maxTokens: maxTok } : {}),
 			...(costUsd !== undefined ? { costUsd } : {}),
 			...(typeof out?.stopReason === "string" ? { stopReason: out.stopReason } : {}),
 			...(typeof a?.reasoning === "string" ? { reasoning: a.reasoning } : {}),

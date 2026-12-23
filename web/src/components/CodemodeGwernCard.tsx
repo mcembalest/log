@@ -144,48 +144,89 @@ export function CodemodeGwernCard({
         </span>
       </div>
 
-      {/* Sys2 (llm_query / models.complete) live streaming + completed preview */}
-      {sys2 && (
-        <div className="mt-2 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
-            <span className="rounded bg-emerald-500/12 px-1.5 py-px font-medium text-emerald-700 dark:text-emerald-300">
-              {sys2.model}
-            </span>
-            {sys2.streaming ? (
-              <span className="tabular-nums text-foreground/85">
-                {sys2.liveThinkingChars ? `think ${sys2.liveThinkingChars.toLocaleString()}c · ` : ""}
-                {`${(sys2.liveChars ?? 0).toLocaleString()} chars`}
+      {/* Sys2 (llm_query / models.complete): response-first hero + thinking + stop-reason + tok/s + secondary prompt */}
+      {sys2 && (() => {
+        const tokSec = !sys2.streaming && sys2.outputTokens && ms && ms >= 50 ? Math.round((sys2.outputTokens / (ms / 1000))) : undefined
+        const truncated = sys2.stopReason === "length"
+        const inTok = sys2.inputTokens ?? 0
+        const outTok = sys2.outputTokens ?? 0
+        const totTok = inTok + outTok
+        const outFrac = totTok > 0 ? Math.max(0.06, Math.min(0.94, outTok / totTok)) : 0
+        const answerText = sys2.streaming ? cleanTail(sys2.liveTail, 380) : sys2.outputPreview
+        const thinkText = sys2.streaming ? cleanTail(sys2.liveThinkingTail, 260) : sys2.thinkingPreview
+        return (
+          <div className="mt-2 space-y-1.5">
+            {/* Telemetry row: model · tokens · tok/s · cost · stopReason */}
+            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
+              <span className="rounded bg-emerald-500/12 px-1.5 py-px font-medium text-emerald-700 dark:text-emerald-300">
+                {sys2.model}
               </span>
-            ) : (
-              <>
-                {(sys2.inputTokens || sys2.outputTokens) && (
-                  <span className="tabular-nums">
-                    {fmtTok(sys2.inputTokens)} → {fmtTok(sys2.outputTokens)}
-                  </span>
-                )}
-                {sys2.costUsd ? <span className="tabular-nums">{fmtUsd(sys2.costUsd)}</span> : null}
-              </>
+              {sys2.streaming ? (
+                <span className="tabular-nums text-foreground/85">
+                  {sys2.liveThinkingChars ? `think ${sys2.liveThinkingChars.toLocaleString()}c · ` : ""}
+                  {`${(sys2.liveChars ?? 0).toLocaleString()} chars`}
+                </span>
+              ) : (
+                <>
+                  {totTok > 0 && <span className="tabular-nums">{fmtTok(inTok)} → {fmtTok(outTok)}</span>}
+                  {tokSec ? <span className="tabular-nums text-foreground/75">{tokSec} tok/s</span> : null}
+                  {sys2.costUsd ? <span className="tabular-nums">{fmtUsd(sys2.costUsd)}</span> : null}
+                </>
+              )}
+              {sys2.json && <span className="rounded bg-muted px-1 py-px text-[9px]">JSON</span>}
+              {sys2.reasoning && <span className="rounded bg-muted px-1 py-px text-[9px]">{sys2.reasoning}</span>}
+              {truncated && (
+                <span className="rounded bg-amber-500/15 px-1.5 py-px text-[9.5px] font-medium text-amber-700 dark:text-amber-300">
+                  truncated{sys2.maxTokens ? ` · max ${sys2.maxTokens}` : " (length)"}
+                </span>
+              )}
+              {sys2.stopReason && !truncated && sys2.stopReason !== "stop" && (
+                <span className="rounded bg-red-500/15 px-1.5 py-px text-[9.5px] text-red-600 dark:text-red-400">{sys2.stopReason}</span>
+              )}
+            </div>
+            {/* Micro input/output token proportion bar */}
+            {!sys2.streaming && totTok > 0 && (
+              <div className="flex h-[3px] w-full overflow-hidden rounded-full bg-muted/80" title={`${inTok} input tok · ${outTok} output tok`}>
+                <div className="h-full bg-foreground/25" style={{ width: `${(1 - outFrac) * 100}%` }} />
+                <div className={cn("h-full", truncated ? "bg-amber-500" : "bg-emerald-500")} style={{ width: `${outFrac * 100}%` }} />
+              </div>
+            )}
+            {/* Hero: actual response (or explicit empty-output diagnostic when truncated by thinking) */}
+            {answerText ? (
+              <div className="rounded border border-border/60 bg-background/85 p-2">
+                <div className="mb-1 flex items-center justify-between font-mono text-[9px] uppercase tracking-wide text-emerald-700/80 dark:text-emerald-400/80">
+                  <span>{sys2.streaming ? "streaming output" : "response"}</span>
+                  {!sys2.streaming && sys2.outputBytes ? <span className="normal-case opacity-75">{fmtBytes(sys2.outputBytes)}</span> : null}
+                </div>
+                <pre className="max-h-36 overflow-auto font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words text-foreground/95">
+                  {answerText}
+                  {sys2.streaming && <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-emerald-500 align-middle" />}
+                </pre>
+              </div>
+            ) : !sys2.streaming && truncated ? (
+              <div className="rounded border border-amber-500/35 bg-amber-500/[0.06] px-2 py-1.5 font-mono text-[10px] leading-snug text-amber-800 dark:text-amber-300">
+                No visible text emitted — hit <code className="font-semibold">maxTokens{sys2.maxTokens ? ` (${sys2.maxTokens})` : ""}</code> during thinking.
+              </div>
+            ) : null}
+            {/* Thinking trace (live or persisted) */}
+            {thinkText && (
+              <div className="rounded border border-emerald-500/20 bg-emerald-500/[0.04] px-2 py-1.5">
+                <div className="mb-0.5 font-mono text-[9px] uppercase tracking-wide text-muted-foreground/75">thinking</div>
+                <pre className="max-h-20 overflow-auto font-mono text-[10px] italic leading-snug whitespace-pre-wrap break-words text-muted-foreground">
+                  {thinkText}
+                </pre>
+              </div>
+            )}
+            {/* Secondary compact prompt preview */}
+            {sys2.promptPreview && (
+              <div className="line-clamp-2 rounded bg-muted/40 px-2 py-1 font-mono text-[10px] leading-snug text-muted-foreground/85">
+                <span className="mr-1 uppercase text-[9px] opacity-60">prompt</span>
+                {sys2.promptPreview}
+              </div>
             )}
           </div>
-          {sys2.promptPreview && (
-            <div className="rounded bg-muted/45 px-2 py-1 font-mono text-[10.5px] leading-snug text-muted-foreground">
-              <span className="mr-1 uppercase text-[9px] opacity-65">prompt</span>
-              {sys2.promptPreview}
-            </div>
-          )}
-          {sys2.streaming && sys2.liveThinkingTail && !sys2.liveTail && (
-            <pre className="max-h-28 overflow-auto rounded border border-emerald-500/25 bg-emerald-500/[0.04] p-2 font-mono text-[10.5px] italic leading-relaxed whitespace-pre-wrap break-words text-muted-foreground">
-              {cleanTail(sys2.liveThinkingTail, 240)}
-            </pre>
-          )}
-          {(sys2.liveTail || sys2.outputPreview) && (
-            <pre className="max-h-36 overflow-auto rounded border border-border/55 bg-background/80 p-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap break-words text-foreground/90">
-              {sys2.streaming ? cleanTail(sys2.liveTail, 340) : sys2.outputPreview}
-              {sys2.streaming && <span className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-emerald-500 align-middle" />}
-            </pre>
-          )}
-        </div>
-      )}
+        )
+      })()}
 
       {/* Sys1 fan-out live churn & probability summary */}
       {fan && (
