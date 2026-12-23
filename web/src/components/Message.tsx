@@ -385,10 +385,10 @@ function Pictures({ srcs: all, mine, queued }: { srcs: string[]; mine?: boolean;
   )
 }
 
-const steerLog = (id: string) =>
+const steerLog = (id: string | number) =>
   void fetch("/api/steer", { method: "POST", body: JSON.stringify({ id }), headers: { "content-type": "application/json" } })
 // onSteer: another conversation's (an artifact's thread).
-export function QueuedBubble({ item, onSteer = steerLog }: { item: Queued; onSteer?: (id: string) => void }) {
+export function QueuedBubble({ item, onSteer = steerLog }: { item: Queued; onSteer?: (id: string | number) => void }) {
   const [asked, setAsked] = useState(false)
   const mobile = useMobile()
   const steering = item.mode === "steer" || asked

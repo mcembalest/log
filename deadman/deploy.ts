@@ -58,7 +58,9 @@ const dir = mkdtempSync(join(tmpdir(), "deadman-"));
 const out = join(dir, ".cloudflare/output/v1"), w = join(out, "workers/default");
 mkdirSync(join(w, "bundle"), { recursive: true });
 writeFileSync(join(out, "config.json"), JSON.stringify({ producer: { name: "log", version: "1" }, buildContext: { isPreview: false } }));
-writeFileSync(join(w, "bundle/worker.js"), new Bun.Transpiler({ loader: "ts" }).transformSync(readFileSync(join(import.meta.dirname, "worker.ts"), "utf8")));
+const BunTranspiler = (globalThis as { Bun?: { Transpiler: new (o: { loader: string }) => { transformSync(s: string): string } } }).Bun?.Transpiler;
+if (!BunTranspiler) throw new Error("deadman/deploy.ts must run under Bun");
+writeFileSync(join(w, "bundle/worker.js"), new BunTranspiler({ loader: "ts" }).transformSync(readFileSync(join(import.meta.dirname, "worker.ts"), "utf8")));
 const secret = { type: "secret" };
 writeFileSync(join(w, "worker.config.json"), JSON.stringify({
 	name: NAME,

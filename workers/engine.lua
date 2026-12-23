@@ -273,24 +273,23 @@ end
 
 -- Addresses ------------------------------------------------------------------
 
-local function walk(node, x, y, out)
+local function walk(node, x, y, out, terminals)
   if node.block_id then
-    out[node.block_id] = x .. "." .. y
+    if not terminals or terminals[node.block_id] then out[node.block_id] = x .. "." .. y end
   elseif node.split or node.direction then
     local s = node.split or node
     if s.direction == "horizontal" then
-      walk(s.before, "0" .. x, y, out); walk(s.after, "1" .. x, y, out)
+      walk(s.before, "0" .. x, y, out, terminals); walk(s.after, "1" .. x, y, out, terminals)
     else
-      walk(s.before, x, y .. "1", out); walk(s.after, x, y .. "0", out)
+      walk(s.before, x, y .. "1", out, terminals); walk(s.after, x, y .. "0", out, terminals)
     end
   end
 end
 
--- The sheet is the tiled layout minus the macro bar. Also returns each sheet's root and
--- the split that holds it beside the macro bar, if any.
+-- The sheet is the tiled layout minus the macro bar (skipping non-terminal blocks like Rex viewers/tunnels).
 local function scan()
-  local labels, cels, sheets = {}, {}, {}
-  for _, b in ipairs(rex.session.list_blocks{}.blocks) do labels[b.block_id] = b.label end
+  local labels, terminals, cels, sheets = {}, {}, {}, {}
+  for _, b in ipairs(rex.session.list_blocks{}.blocks) do labels[b.block_id], terminals[b.block_id] = b.label, (b.creator_name == nil or b.creator_name == "com.superlogical.terminal") end
   for _, w in ipairs(rex.session.view{}.windows) do
     for _, l in ipairs(w.layers) do
       local root, bar = l.kind == "tiled" and l.layout, nil
@@ -300,12 +299,12 @@ local function scan()
         elseif labels[s.after.block_id] == "macro" then root, bar = s.before, s end
       end
       if root and labels[root.block_id] ~= "macro" then
-        walk(root, "", "", cels)
+        walk(root, "", "", cels, terminals)
         sheets[#sheets + 1] = { root = root, bar = bar }
       end
     end
   end
-  return labels, cels, sheets
+  return labels, cels, sheets, terminals
 end
 
 -- Halving --------------------------------------------------------------------
@@ -668,7 +667,7 @@ local function with_macros_lock(fn)
 end
 
 local function relabel()
-  local labels, cels, sheets = scan()
+  local labels, cels, sheets, terminals = scan()
   -- The resizes raise session_view_changed again, which finds the same blocks and only
   -- remembers the macro bar's restored ratio.
   rebalance(cels, sheets)
@@ -692,7 +691,7 @@ local function relabel()
     if labels[id] ~= a then rex.session.set_block_label{ block_id = id, label = a } end
   end
   for id, l in pairs(labels) do
-    if not cels[id] and is_addr(l) then rex.session.set_block_label{ block_id = id, label = "" } end
+    if terminals[id] and not cels[id] and is_addr(l) then rex.session.set_block_label{ block_id = id, label = "" } end
   end
   addr_of, block_of = cels, {}
   for id, a in pairs(cels) do block_of[a] = id end
@@ -772,24 +771,24 @@ local function grow(t)
     if live(x and #x > 0 and x:sub(2) .. "." .. y) or live(y and #y > 0 and x .. "." .. y:sub(1, -2)) then return end
     return gone(t, t, "more than one split from any cel")
   end
-  local cwd, read = take("dirs", t)
-  if not read then return end -- its folder unknown: not grown in the wrong one; tried again in 5 s (tried)
-  if type(cwd) ~= "string" then cwd = nil end
+  local cwd, read = take("dirs", t); local host, hread = take("hosts", t)
+  if not read or not hread then return end
+  cwd = type(cwd) == "string" and cwd or nil; host = type(host) == "string" and host or nil
   if cwd then wants[t] = { formula = macros[t], dir = cwd } end
-  if not cwd then
-    local p = rex.block.call(TERM, "process", { block_id = parent })
-    cwd = p and p.foreground and p.foreground.cwd
+  if not cwd and not host then local p = rex.block.call(TERM, "process", { block_id = parent }); cwd = p and p.foreground and p.foreground.cwd end
+  local id, ok, r
+  if host then
+    ok, r = pcall(rex.session.new_block, { flavor = SHELL, options = cwd and { cwd = cwd } or nil, host = host })
+    id = ok and r and r.block_id
+    if not id then return gone(t, t, "host " .. host .. ": " .. tostring(r)) end
+    local okm, rm = pcall(rex.session.move_block, { block_id = id, anchor_block_id = parent, direction = direction, side = side })
+    if not okm or not rm then io.stderr:write("engine: couldn't place remote cel(" .. t .. "): " .. tostring(rm) .. "\n"); return end
+  else
+    ok, r = pcall(rex.session.new_split, { anchor_id = parent, direction = direction, side = side, layout = { block = { flavor = SHELL, options = { cwd = cwd } } } })
+    id = ok and r and r.block_ids and r.block_ids[1]
+    if not id then io.stderr:write("engine: couldn't split for cel(" .. t .. "): " .. tostring(r) .. "\n"); return end
   end
-  local ok, r = pcall(rex.session.new_split, { anchor_id = parent, direction = direction, side = side,
-    layout = { block = { flavor = SHELL, options = { cwd = cwd } } } })
-  local id = ok and r and r.block_ids and r.block_ids[1]
-  if not id then
-    io.stderr:write("engine: couldn't split for cel(" .. t .. "): " .. tostring(r) .. "\n")
-    return
-  end
-  grown[id] = { addr = t, at = os.time() }
-  save("grown")
-  relabel()
+  grown[id] = { addr = t, at = os.time() }; save("grown"); relabel()
 end
 
 -- Running --------------------------------------------------------------------
@@ -1247,39 +1246,35 @@ local function agent_start(t, cmd)
   return nil, "contained start not found (" .. why .. "); no agent started on the Mac"
 end
 
--- A process's command line (ps; Rex's process info has no argv), kept a minute per pid (an agent's argv doesn't change;
--- a minute keeps a reused pid from inheriting it), so a formula waiting on a busy agent doesn't run ps each pass.
+-- Process argv: try Rex program_resume_records first (zero ps spawns), fall back to ps, cached 60 s per pid.
 local argv_by_pid = {}
-local function argv_of(fg)
+local function argv_of(fg, id)
   local pid = fg and fg.pid
   if type(pid) ~= "number" then return nil end
   pid = math.floor(pid)
   local c = argv_by_pid[pid]
   if c and os.time() - c.at < 60 then return c.args end
-  local ok, out = pcall(rex.exec, { "ps", "-o", "args=", "-p", tostring(pid) })
-  local args = ok and type(out) == "table" and type(out.stdout) == "string" and out.stdout or nil
+  local args
+  if id then
+    local okr, rr = pcall(rex.block.call, TERM, "program_resume_records", { block_id = id })
+    for _, r in ipairs((okr and rr and rr.records) or {}) do
+      if r.owner and r.owner.pid == pid and type(r.command) == "table" and #r.command > 0 then args = table.concat(r.command, " "); break end
+    end
+  end
+  if not args or args == "" then
+    local ok, out = pcall(rex.exec, { "ps", "-o", "args=", "-p", tostring(pid) })
+    args = ok and type(out) == "table" and type(out.stdout) == "string" and out.stdout or nil
+  end
   if not args or args == "" then return nil end
-  argv_by_pid[pid] = { args = args, at = os.time() }
-  return args
+  argv_by_pid[pid] = { args = args, at = os.time() }; return args
 end
 
--- The model an agent process runs on: the --model in its argv, or "default" (Claude Code's own default, whatever
--- ~/.claude/settings.json says).
-local function running_model(fg)
-  local args = argv_of(fg)
-  if not args then return nil end
-  return (" " .. args):match("%s%-%-model[%s=]+([%w%.%-]+)") or "default"
+local function running_model(fg, id)
+  local args = argv_of(fg, id)
+  return args and ((" " .. args):match("%s%-%-model[%s=]+([%w%.%-]+)") or "default") or nil
 end
 
--- Whose agent (a job formula set into a cel where the user talks to their own Claude Code must not type into it). launched: block_id -> { pid, addr, job, at }, the agent the engine started in that cel, recorded the
--- first time it is seen in front after the engine typed its start (started, or an undelivered entry's fresh after a
--- restart); rexcel set reads it and refuses a cel whose program is neither its idle shell nor the engine's (--take
--- overrides). An agent is the engine's when its pid is that cel's launched pid, or (agents started before this record
--- existed) when it was started as only the engine starts one: the contained agent (argv0 claude-contained), or claude
--- with the worker --settings (promptSuggestionEnabled false inline, or the path of the settings file, agent-settings.json;
--- The user's own sessions never pass either). Any other agent is the user's:
--- the engine never types /exit into it, and never restarts it; a formula still set there (--take, or a hand-written
--- line) is typed into it as is.
+-- Engine-owned agent check (never /exit or restart the user's own Claude Code).
 local launched = mine.launched
 local MARK = '"promptSuggestionEnabled":false'
 local function owned(id, fg)
@@ -1287,10 +1282,9 @@ local function owned(id, fg)
   local l = launched[id]
   if type(l) == "table" and type(fg.pid) == "number" and l.pid == math.floor(fg.pid) then return true end
   if base(fg.argv0) == CONTAINED then return true end
-  local args = argv_of(fg)
+  local args = argv_of(fg, id)
   if args == nil then return false end
   if args:find(MARK, 1, true) then return true end
-  -- The settings file is a local of AGENT's block (the main chunk is at the 200-local limit): match its name instead.
   return (args .. " "):find("/agent-settings.json ", 1, true) ~= nil
 end
 local function own(id, t, cmd, fg)
@@ -1334,7 +1328,7 @@ local function record_cwd(t, cmd, fg, want, mwant)
   local e = { formula = cmd, cwd = cwd, at = (os.time() + 1) * 1000 }
   if want and not same_dir(cwd, want) then e.want, e.warn = want, "agent runs in " .. cwd .. ", not " .. want end
   if e.warn then io.stderr:write("engine: cel " .. t .. ": " .. e.warn .. "\n") end
-  e.model = running_model(fg)
+  e.model = running_model(fg, block_of[t])
   if mwant and e.model and e.model ~= mwant then
     e.modelWant = mwant
     e.modelWarn = "agent runs on " .. (e.model == "default" and "Claude Code's default model" or e.model) .. ", not " .. mwant
@@ -1531,7 +1525,7 @@ local function message(t, id, cmd)
     local away, other
     if not fresh and owned(id, fg) then
       if want and type(fg.cwd) == "string" and not same_dir(fg.cwd, want) then away = "in " .. fg.cwd .. ", not " .. want end
-      local on = mwant and running_model(fg)
+      local on = mwant and running_model(fg, id)
       if on and on ~= mwant then other = "on " .. (on == "default" and "Claude Code's default model" or on) .. ", not " .. mwant end
     end
     if away or other then

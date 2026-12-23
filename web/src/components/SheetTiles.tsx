@@ -20,6 +20,13 @@ export const dur = (ms: number, m = Math.floor(Math.max(0, ms) / 60_000)) =>
 export const ago = (at?: number) => (at ? `${dur(Date.now() - at)} ago` : "")
 export const elapsed = (at?: number) => (at ? dur(Date.now() - at) : "")
 
+export const fmtTok = (n?: number) => {
+  if (!n || n <= 0) return ""
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M tok`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 100_000 ? 0 : 1)}k tok`
+  return `${n} tok`
+}
+
 export const stripPrefix = (result?: string) =>
   String(result ?? "")
     .replace(/^(?:DONE|FAILED|VERIFIED):\s*/i, "")
@@ -334,12 +341,13 @@ export function CelTile2D({
           <Glyph i={i} />
           <span className="truncate font-mono text-[11px] font-semibold text-foreground sm:text-[11.5px]">{i.label}</span>
           {state === "working" && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-brand" />}
+          {i.layer === "floating" && <span className="rounded bg-sky-500/12 px-1 font-mono text-[9px] text-sky-700 dark:text-sky-400">float</span>}
           {isPre && <span className="hidden rounded bg-brand/12 px-1 font-mono text-[9px] text-brand-text sm:inline">← ref</span>}
           {isDep && <span className="hidden rounded bg-emerald-500/12 px-1 font-mono text-[9px] text-emerald-700 dark:text-emerald-400 sm:inline">dep →</span>}
           {i.ports && i.ports.length > 0 && (
             <span
               title={`Listening TCP ports: ${i.ports.map((p) => `:${p}`).join(", ")}`}
-              className="hidden rounded bg-emerald-500/10 px-1 font-mono text-[9px] text-emerald-700 dark:text-emerald-400 sm:inline"
+              className="shrink-0 rounded bg-emerald-500/10 px-1 font-mono text-[9px] text-emerald-700 dark:text-emerald-400"
             >
               :{i.ports[0]}
               {i.ports.length > 1 ? `+${i.ports.length - 1}` : ""}
@@ -459,23 +467,31 @@ export function CelTile2D({
 
       <div className="flex items-center justify-between gap-1.5 border-t border-border/40 bg-muted/15 px-2 py-1 font-mono text-[9.5px] text-muted-foreground sm:gap-2 sm:px-3 sm:py-1.5 sm:text-[10px]">
         <span className="truncate">{envLabel(i)}</span>
-        {i.reads && i.reads.length > 0 && (
-          <span className="flex shrink-0 items-center gap-1">
-            {i.reads.map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onJumpAddr(r)
-                }}
-                className="text-brand-text hover:underline"
-              >
-                ←{r}
-              </button>
-            ))}
-          </span>
-        )}
+        <span className="flex shrink-0 items-center gap-1.5">
+          {i.lastExit && i.lastExit.exitCode !== 0 && (
+            <span className="rounded bg-destructive/12 px-1 text-[9px] text-destructive" title={i.lastExit.error ?? `exit ${i.lastExit.exitCode}`}>
+              exit {i.lastExit.exitCode}
+            </span>
+          )}
+          {i.job?.tokens ? <span className="hidden tabular-nums text-muted-foreground/80 sm:inline">{fmtTok(i.job.tokens)}</span> : null}
+          {i.reads && i.reads.length > 0 && (
+            <span className="flex shrink-0 items-center gap-1">
+              {i.reads.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onJumpAddr(r)
+                  }}
+                  className="text-brand-text hover:underline"
+                >
+                  ←{r}
+                </button>
+              ))}
+            </span>
+          )}
+        </span>
       </div>
     </div>
   )

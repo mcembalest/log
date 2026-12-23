@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { get, set } from "../server/state.ts";
 
 import { GOOGLE_KEY_ITEM, googleApiKey } from "./models.ts";
+import { LOCAL_PROVIDER_ID, readLocalConfig } from "./local.ts";
 
 // Full names by model id; an id not listed shows as itself.
 const NAMES = {
@@ -25,7 +26,7 @@ const NAMES = {
 	"gpt-6.2-sol": "GPT-6.2 Sol",
 };
 // The harness a thread's model runs through (log.ts: pi-durable's direct providers; agy.ts for AI Pro Neon).
-const HARNESS: Record<string, string> = { anthropic: "pi", google: "pi", openai: "pi", agy: "agy" };
+const HARNESS: Record<string, string> = { anthropic: "pi", google: "pi", openai: "pi", agy: "agy", [LOCAL_PROVIDER_ID]: "local" };
 // What pays for Neon, by agy.ts plan: "pro" is the user's AI Pro sign-in (cost.ts QUOTA.agy), "key" their Gemini key.
 const NEON_PAYER = { pro: "AI Pro", key: "API key" };
 
@@ -68,7 +69,12 @@ export const piPayer = (authPath: string, provider: string) => {
 	return t === "oauth" ? plan : t === "api_key" ? "API key" : `${plan}?`;
 };
 // A pi provider with no sign-in in auth.json isn't offered: choosing it would stop every thread.
-export const signedIn = (authPath: string, provider: string) => (provider === "google" ? !!(readJson(authPath).google || googleApiKey()) : !!readJson(authPath)[provider]);
+export const signedIn = (authPath: string, provider: string, home?: string) =>
+	provider === "google"
+		? !!(readJson(authPath).google || googleApiKey())
+		: provider === LOCAL_PROVIDER_ID
+			? Boolean(readLocalConfig(home))
+			: !!readJson(authPath)[provider];
 // Claude Code's own: ~/.claude.json's oauthAccount (a signed-in plan, its billingType the subscription) else a key.
 export const claudeCodePayer = (claudeJson = `${homedir()}/.claude.json`) => {
 	const a = readJson(claudeJson).oauthAccount;

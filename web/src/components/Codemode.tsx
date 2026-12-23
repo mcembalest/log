@@ -1,57 +1,37 @@
 // A codemode step: (1) Tufte summary + out-of-context vs. returned byte compression hairline,
-// (2) an enriched monoidal string diagram (Wiring: ∘ sequential, ⊗ parallel, typed effect-encoded morphism boxes,
-// byte-weighted wires, and embedded globally-consistent latency bars) with a 1-tap toggle to a globally-scaled
-// Waterfall timeline (both sharing one linear ms scale across all mounted messages), and
-// (3) the script folded behind a one-line toggle.
+// (2) an enriched monoidal string diagram: when the JS codeblock carries pure transforms, copy spiders,
+// multi-input join/diff gates, or Chow/control gates, it renders the full unified JS AST + Tool/SQL/Sys1
+// ASIC dataflow circuit (progressive discovery: simple 1-call / bare-return scripts stay compact), with
+// 1-tap toggle to tools-only wiring or globally-scaled Waterfall timeline (all sharing one linear ms scale
+// across mounted messages, standing 227021 & 227133), and (3) the script folded behind a one-line toggle.
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ChevronRight } from "lucide-react"
 import { cn } from "cn"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { useFold } from "@/lib/fold"
 import { useView } from "@/lib/view"
 import { Skeleton } from "@/components/ui/skeleton"
-import { SqlCompoundBox, SqlScrollBody, sqlCompoundHeight, sqlNeedsScroll, sqlPreferredWidth, type SqlPlan } from "@/components/SqlWiring"
+import { SqlScrollBody, sqlCompoundHeight, sqlNeedsScroll, sqlPreferredWidth } from "@/components/SqlWiring"
+import { collapseSys1Calls, sys1CompoundHeight, sys1PreferredWidth } from "@/components/Sys1Wiring"
 import {
-  collapseSys1Calls,
-  Sys1FanoutBox,
-  sys1CompoundHeight,
-  sys1PreferredWidth,
-  type Sys1CallInfo,
-  type Sys1Fanout,
-} from "@/components/Sys1Wiring"
+  BOX_H,
+  CallPopover,
+  MorphismBox,
+  Terminal,
+  cut,
+  fmtBytes,
+  fmtMs,
+  inferEffect,
+  targetOf,
+  typeTag,
+  wireWidth,
+  type CodemodeCall,
+  type CodemodeSummary,
+  type EffectClass,
+} from "@/components/CodemodeBox"
+import { AstDataflowDiagram } from "@/components/AstDataflowDiagram"
+import { buildJsDataflow, type JsDataflowGraph } from "@/lib/js-dataflow"
 
-export type EffectClass = "read" | "write" | "model"
-
-export type CodemodeCall = {
-  id: number
-  name: string
-  args: string
-  subject?: Record<string, unknown>
-  status: "running" | "parked" | "ok" | "error" | "cancelled"
-  durationMs?: number
-  error?: string
-  start?: number
-  end?: number
-  outputBytes?: number
-  effect?: EffectClass
-  sqlPlan?: SqlPlan
-  sys1?: Sys1CallInfo
-  sys1Fanout?: Sys1Fanout
-}
-
-export type CodemodeSummary = {
-  outBytes: number
-  inBytes: number
-  ratio?: number
-  wallMs?: number
-  t0?: number
-  t1?: number
-  reads: number
-  writes: number
-  models: number
-  errors: number
-  live?: boolean
-}
+export type { CodemodeCall, CodemodeSummary, EffectClass }
 
 type ToolPayload = {
   arguments: Record<string, unknown>
@@ -107,25 +87,6 @@ export function Script({ id, code, defaultOpen = false }: { id: string; code: st
   )
 }
 
-const fmtBytes = (b?: number) => {
-  if (!b || b <= 0) return "0 B"
-  if (b < 1024) return `${b} B`
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`
-  return `${(b / (1024 * 1024)).toFixed(1)} MB`
-}
-
-const fmtMs = (ms?: number) => {
-  if (ms === undefined) return ""
-  if (ms < 1000) return `${Math.round(ms)} ms`
-  if (ms >= 60_000) {
-    const m = Math.floor(ms / 60_000)
-    const s = Math.round((ms % 60_000) / 1000)
-    return s ? `${m}m ${s}s` : `${m}m`
-  }
-  const s = ms / 1000
-  return Number.isInteger(s) ? `${s} s` : `${s.toFixed(ms < 10000 ? 2 : 1)} s`
-}
-
 // Globally consistent linear time scale shared across all mounted codemode strips:
 // every latency bar in every message uses the same pixels-per-millisecond, snapped up to clean Tufte ticks.
 const FLOOR_MS = 1000
@@ -161,101 +122,42 @@ function useGlobalSpan(key: string, localSpan?: number) {
   return useSyncExternalStore(subscribeScale, () => globalScaleMs)
 }
 
-const unesc = (s: string) => s.replace(/\\([nrt"\\])/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c))
-
-const parseArgs = (args: string): Record<string, unknown> => {
-  try {
-    const parsed = JSON.parse(args)
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>
-  } catch {
-    const m = /^\{"(command|path|pattern|url|query|action)":"((?:[^"\\]|\\.)*)/.exec(args)
-    if (m) return { [m[1]]: unesc(m[2]) }
-  }
-  return {}
-}
-
-const targetOf = (args: string, subject?: Record<string, unknown>): string => {
-  const o = subject && Object.keys(subject).length > 0 ? subject : parseArgs(args)
-  if (typeof o.path === "string") {
-    const clean = o.path.replace(/^\/Users\/[^/]+\/(?:Code\/[^/]+\/)?/, "")
-    const parts = clean.split("/").filter(Boolean)
-    return parts.length > 2 ? parts.slice(-2).join("/") : clean
-  }
-  if (typeof o.command === "string") {
-    const lines = o.command
-      .split("\n")
-      .map((l) => l.trim())
-      .filter((l) => l && !l.startsWith("#") && !/^export\s+PATH=/.test(l) && !/^cd\s+\S+$/.test(l) && !/^sleep\s+\d+$/.test(l))
-    return (lines[0] ?? o.command.trim()).replace(/^(?:(?:export PATH=\S+|cd \S+)\s*(?:&&|;)\s*)+/, "")
-  }
-  if (typeof o.query === "string") return o.query
-  if (typeof o.pattern === "string") return o.pattern
-  if (typeof o.url === "string") return o.url.replace(/^https?:\/\//, "")
-  if (typeof o.topic === "string") return typeof o.action === "string" ? `${o.action} ${o.topic}` : o.topic
-  if (typeof o.action === "string") {
-    const extra = o.id ?? o.title ?? o.garment ?? (Array.isArray(o.ids) ? o.ids.join(",") : Array.isArray(o.names) ? o.names.join(",") : "")
-    return [o.action, extra].filter(Boolean).join(" ")
-  }
-  return ""
-}
-
-const inferEffect = (c: CodemodeCall): EffectClass => {
-  if (c.effect) return c.effect
-  const low = c.name.toLowerCase()
-  if (low.includes("classify") || low.includes("generateimage")) return "model"
-  if (["read", "grep", "find", "ls", "history"].includes(low)) return "read"
-  return "write"
-}
-
-// Concise morphism type signature for a call box (read/write/model semantics at a glance).
-const typeTag = (c: CodemodeCall): string => {
-  const n = c.name.toLowerCase()
-  const o = parseArgs(c.args)
-  if (n === "read") return typeof o.path === "string" && /\.(png|jpe?g|gif|webp)$/i.test(o.path) ? "path→img" : "path→str"
-  if (n === "edit") return "Δ file"
-  if (n === "write") return "→ file"
-  if (n === "bash") return "sh→out"
-  if (n === "grep" || n === "find" || n === "ls") return "fs→list"
-  if (n === "sql") return "sql→rows"
-  if (n === "history") return "log→hits"
-  if (n === "todo") return o.set || o.items || o.drop ? "todo Δ" : "→ todos"
-  if (n === "artifact") return typeof o.action === "string" ? `art·${o.action}` : "art"
-  if (n === "memory") return o.write ? "mem Δ" : "mem→str"
-  if (n === "standing") return o.list ? "→ asks" : "ask Δ"
-  if (n === "keys") return o.set || o.drop ? "key Δ" : "→ keys"
-  if (n.includes("classify")) return "cls ◆"
-  if (n.includes("generateimage")) return "img ◆"
-  return inferEffect(c)
-}
-
-const wireWidth = (bytes?: number) => {
-  if (!bytes || bytes <= 0) return 1.35
-  return Math.min(3.2, 1.35 + Math.log10(1 + bytes / 256) * 0.72)
-}
-
-const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s)
-
 // Hairline context-compression strip: how much data stayed out of context vs. crossed into the model.
-function CompressionStrip({ summary, callCount, axisSpan }: { summary?: CodemodeSummary; callCount: number; axisSpan?: number }) {
+function CompressionStrip({
+  summary,
+  callCount,
+  axisSpan,
+  calls,
+  dataflow,
+}: {
+  summary?: CodemodeSummary
+  callCount: number
+  axisSpan?: number
+  calls?: CodemodeCall[]
+  dataflow?: JsDataflowGraph
+}) {
   if (!summary) return null
   const { outBytes, inBytes, ratio, wallMs, reads, writes, models, errors, live } = summary
   const total = outBytes + inBytes
   const inFrac = total > 0 && inBytes > 0 ? Math.max(0.03, Math.min(0.95, inBytes / total)) : 0
-  const bits: string[] = []
-  bits.push(`${callCount} ${callCount === 1 ? "call" : "calls"}`)
-  if (wallMs !== undefined) bits.push(fmtMs(wallMs))
-  const eff: string[] = []
-  if (reads) eff.push(`${reads}r`)
-  if (writes) eff.push(`${writes}w`)
-  if (models) eff.push(`${models}m`)
-  if (eff.length) bits.push(eff.join(" "))
-  if (errors) bits.push(`${errors} err`)
+  const sqlCalls = calls?.filter((c) => c.sqlPlan) ?? []
+  const sqlScan = sqlCalls.reduce((s, c) => s + (c.sqlPlan?.bytesScanned ?? 0), 0)
+  const sys1Count = calls?.reduce((s, c) => s + (c.sys1Fanout ? c.sys1Fanout.count : c.sys1 ? 1 : 0), 0) ?? 0
+  const sys2Count = calls?.filter((c) => c.sys2 || /llm_query|complete/i.test(c.name)).length ?? 0
+  const eff = [reads && `${reads}r`, writes && `${writes}w`, models && `${models}m`].filter(Boolean).join(" ")
+  const bits = [`${callCount} ${callCount === 1 ? "call" : "calls"}`, wallMs !== undefined && fmtMs(wallMs), eff, errors && `${errors} err`].filter(Boolean)
 
   return (
     <div className="flex flex-col gap-1 pb-0.5">
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-[11px] tabular-nums">
         <span className="font-mono text-muted-foreground">
           {bits.join(" · ")}
+          {dataflow?.rich && dataflow.pureNodeCount > 0 && (
+            <span className="ml-1.5 text-foreground/75">· {dataflow.pureNodeCount} ops</span>
+          )}
+          {sqlCalls.length > 0 && <span className="ml-1.5 text-cyan-700 dark:text-cyan-400">· {sqlCalls.length} SQL{sqlScan > 0 ? ` (${fmtBytes(sqlScan)})` : ""}</span>}
+          {sys1Count > 0 && <span className="ml-1.5 text-emerald-700 dark:text-emerald-400">· Sys1 ×{sys1Count}</span>}
+          {sys2Count > 0 && <span className="ml-1.5 text-emerald-700 dark:text-emerald-400">· Sys2 ×{sys2Count}</span>}
           {live && <span className="ml-1.5 text-emerald-600 dark:text-emerald-400">live</span>}
         </span>
         <span className="font-mono text-muted-foreground">
@@ -265,23 +167,14 @@ function CompressionStrip({ summary, callCount, axisSpan }: { summary?: Codemode
                 <span>{fmtBytes(outBytes)} out</span>
                 <span className="mx-1 opacity-50">→</span>
                 <span className="text-foreground">{fmtBytes(inBytes)} in</span>
-                {ratio !== undefined && ratio >= 1.2 && (
-                  <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({ratio >= 10 ? Math.round(ratio) : ratio}×)</span>
-                )}
+                {ratio !== undefined && ratio >= 1.2 && <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({ratio >= 10 ? Math.round(ratio) : ratio}×)</span>}
               </>
-            ) : (
-              <span className="text-foreground">{fmtBytes(inBytes)} returned</span>
-            )
-          ) : axisSpan ? (
-            <span className="opacity-65">scale {fmtMs(axisSpan)}</span>
-          ) : null}
+            ) : <span className="text-foreground">{fmtBytes(inBytes)} returned</span>
+          ) : axisSpan ? <span className="opacity-65">scale {fmtMs(axisSpan)}</span> : null}
         </span>
       </div>
       {!live && outBytes > 0 && (
-        <div
-          className="flex h-[3px] w-full overflow-hidden rounded-full bg-foreground/12"
-          title={`${fmtBytes(outBytes)} processed out of context, ${fmtBytes(inBytes)} returned to model`}
-        >
+        <div className="flex h-[3px] w-full overflow-hidden rounded-full bg-foreground/12" title={`${fmtBytes(outBytes)} processed out of context, ${fmtBytes(inBytes)} returned to model`}>
           <div className="h-full bg-foreground/30" style={{ width: `${(1 - inFrac) * 100}%` }} />
           <div className="h-full bg-emerald-500" style={{ width: `${inFrac * 100}%` }} />
         </div>
@@ -290,10 +183,7 @@ function CompressionStrip({ summary, callCount, axisSpan }: { summary?: Codemode
   )
 }
 
-// ---- Enriched Monoidal String Diagram (Wiring) ----
-// Calls grouped by temporal overlap (⊗ parallel) in sequential order (∘). Each morphism box encodes:
-// effect class (○ read, ● write, ◆ model, ✕ error), type signature, target, latency + output bytes,
-// and an embedded bottom latency bar on the global linear scale shared across messages.
+// ---- Tool-Only Monoidal String Diagram (compact default for 1-call / bare-return scripts) ----
 function groupsOf(calls: CodemodeCall[]): CodemodeCall[][] {
   const collapsed = collapseSys1Calls(calls)
   const timed = collapsed.filter((c) => c.start !== undefined).sort((a, b) => a.start! - b.start! || a.id - b.id)
@@ -310,7 +200,6 @@ function groupsOf(calls: CodemodeCall[]): CodemodeCall[][] {
   return out
 }
 
-const BOX_H = 50
 const GAP = 16
 const FAN = 16
 const BUS = 9
@@ -356,7 +245,6 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
       y += h
       return
     }
-    // Proportional width allocation: wide SQL / Sys1 compound DAGs get the room they need beside small calls
     const prefOf = (c: CodemodeCall, maxRoom: number) =>
       c.sqlPlan
         ? sqlPreferredWidth(c.sqlPlan, maxRoom)
@@ -421,7 +309,6 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
       y = bottom + FAN
     } else {
       const room = wd - 2 * RAIL
-      // Pack calls into wrapped rows respecting each call's minimum readable width (so SQL DAGs get full width!)
       const packedRows: { items: CodemodeCall[]; widths: number[]; rowBoxH: number }[] = []
       let curItems: CodemodeCall[] = []
       let curMinSum = 0
@@ -494,189 +381,6 @@ function layoutDiagram(gs: CodemodeCall[][], width: number, live?: boolean, inBy
   return { wd, cx, boxes, wires, dots, marks, height: y + TERM }
 }
 
-function CallPopover({ call, ms, eff, children }: { call: CodemodeCall; ms?: number; eff: EffectClass; children: React.ReactNode }) {
-  const bad = call.status === "error"
-  const parked = call.status === "parked"
-  const subjectEntries = call.subject ? Object.entries(call.subject).filter(([, v]) => v != null && v !== "") : []
-  return (
-    <Popover>
-      <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] text-xs" align="start">
-        <div className="flex items-center gap-1.5 pb-1">
-          <span className="font-mono font-semibold">{call.name}</span>
-          <span className="rounded bg-muted px-1.5 py-px font-mono text-[10px] text-muted-foreground">{typeTag(call)}</span>
-          <span className="font-mono text-[10px] text-muted-foreground/75">{eff}</span>
-          <span className={cn(bad ? "text-red-500" : parked ? "text-amber-600 dark:text-amber-400" : call.status === "ok" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
-            {parked ? "parked" : call.status}
-          </span>
-          <span className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground">
-            {[fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : ""].filter(Boolean).join(" · ")}
-          </span>
-        </div>
-        {subjectEntries.length > 0 && (
-          <div className="mb-1.5 flex flex-wrap gap-1 border-b border-border/50 pb-1.5">
-            {subjectEntries.map(([k, v]) => (
-              <span key={k} className="inline-flex max-w-full items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[10px]">
-                <span className="text-muted-foreground">{k}</span>
-                <span className="truncate text-foreground">{Array.isArray(v) ? v.join(",") : String(v)}</span>
-              </span>
-            ))}
-          </div>
-        )}
-        <pre className="max-h-48 overflow-auto font-mono text-meta whitespace-pre-wrap break-all text-muted-foreground">{call.args}</pre>
-        {call.error && <pre className="mt-1 max-h-32 overflow-auto font-mono text-meta whitespace-pre-wrap text-red-500">{call.error}</pre>}
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-function MorphismBox({ call, x, y, w, h, axisSpan }: Placed & { axisSpan: number }) {
-  const eff = inferEffect(call)
-  const bad = call.status === "error"
-  const parked = call.status === "parked"
-  const running = call.status === "running"
-  const ms = call.durationMs ?? (call.start !== undefined && call.end !== undefined ? call.end - call.start : undefined)
-  const tgt = targetOf(call.args, call.subject)
-  const sig = typeTag(call)
-  const tip = [call.name, sig, tgt, fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : "", call.status !== "ok" ? call.status : ""].filter(Boolean).join(" · ")
-
-  // Globally consistent latency bar flush along the box's bottom edge: exact same ms-to-fraction ratio across all messages.
-  const innerW = Math.max(8, w - 16)
-  const barFrac = ms !== undefined && axisSpan > 0 ? Math.min(1, Math.max(0, ms / axisSpan)) : running || parked ? 0.5 : 0
-  const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
-  const meta = [parked ? "parked…" : running ? "running…" : fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : ""].filter(Boolean).join(" · ")
-  const sigChars = sig.length
-  const nameBudget = Math.max(5, Math.floor((w - 28 - sigChars * 5.6) / 6.6))
-
-  if (call.sqlPlan && h > BOX_H + 10) {
-    return (
-      <SqlCompoundBox
-        plan={call.sqlPlan}
-        x={x}
-        y={y}
-        w={w}
-        h={h}
-        title={call.name}
-        meta={meta}
-        barFrac={barFrac}
-        bad={bad}
-        running={running}
-        scrollOverlay={sqlNeedsScroll(call.sqlPlan, w)}
-        onHeaderPopover={(node) => (
-          <CallPopover call={call} ms={ms} eff={eff}>
-            {node}
-          </CallPopover>
-        )}
-      />
-    )
-  }
-
-  if (call.sys1Fanout && h > BOX_H + 10) {
-    return (
-      <Sys1FanoutBox
-        fan={call.sys1Fanout}
-        x={x}
-        y={y}
-        w={w}
-        h={h}
-        wallMs={ms}
-        barFrac={barFrac}
-        bad={bad}
-        running={running}
-        onHeaderPopover={(node) => (
-          <CallPopover call={call} ms={ms} eff={eff}>
-            {node}
-          </CallPopover>
-        )}
-      />
-    )
-  }
-
-  return (
-    <CallPopover call={call} ms={ms} eff={eff}>
-      <g role="button" tabIndex={0} aria-label={tip} className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}>
-        <title>{tip}</title>
-        {/* Box frame: effect-coded */}
-        <rect
-          x={x + 0.75}
-          y={y + 0.75}
-          width={w - 1.5}
-          height={BOX_H - 1.5}
-          rx={7}
-          className={cn(
-            "transition-colors",
-            bad ? "fill-red-500/[0.08]" : eff === "model" ? "fill-emerald-500/[0.06]" : "fill-background group-hover:fill-muted/70",
-          )}
-          stroke="currentColor"
-          strokeOpacity={bad ? 0.85 : eff === "write" ? 0.55 : eff === "model" ? 0.65 : 0.35}
-          strokeWidth={eff === "write" || bad ? 1.5 : 1.15}
-          strokeDasharray={call.status === "cancelled" || running || parked ? "4 3" : undefined}
-        />
-        {/* Left effect accent bar for mutations & model calls */}
-        {(eff === "write" || eff === "model" || bad) && (
-          <rect
-            x={x + 1.5}
-            y={y + 6}
-            width={2.5}
-            height={BOX_H - 12}
-            rx={1.25}
-            className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/65")}
-          />
-        )}
-        {/* Row 1: glyph + tool name (left), type signature (right) */}
-        {bad ? (
-          <text x={x + 11} y={y + 15} fontSize={9} fontWeight={700} fill="currentColor" textAnchor="middle">
-            ✕
-          </text>
-        ) : eff === "write" ? (
-          <circle cx={x + 11} cy={y + 11.5} r={2.3} fill="currentColor" fillOpacity={0.85} />
-        ) : eff === "model" ? (
-          <polygon points={`${x + 11},${y + 8.5} ${x + 14},${y + 11.5} ${x + 11},${y + 14.5} ${x + 8},${y + 11.5}`} className="fill-emerald-500" />
-        ) : (
-          <circle cx={x + 11} cy={y + 11.5} r={2.2} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.1} />
-        )}
-        <text x={x + 18} y={y + 14.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
-          {cut(call.name, nameBudget)}
-        </text>
-        <text x={x + w - 8} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={9} className="font-mono">
-          {sig}
-        </text>
-        {/* Row 2: target */}
-        <text x={x + 9} y={y + 27.5} fill="currentColor" fillOpacity={0.75} fontSize={9.8} className="font-mono">
-          {cut(tgt || "—", Math.max(6, Math.floor((w - 18) / 5.9)))}
-        </text>
-        {/* Row 3: latency + bytes */}
-        <text x={x + 9} y={y + 39} fill="currentColor" fillOpacity={0.58} fontSize={9} className="font-mono tabular-nums">
-          {cut(meta, Math.max(6, Math.floor((w - 18) / 5.5)))}
-        </text>
-        {/* Bottom globally-scaled latency bar */}
-        <rect x={x + 8} y={y + BOX_H - 6.5} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />
-        {barW > 0 && (
-          <rect
-            x={x + 8}
-            y={y + BOX_H - 6.5}
-            width={barW}
-            height={2.8}
-            rx={1.4}
-            className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/75")}
-          />
-        )}
-      </g>
-    </CallPopover>
-  )
-}
-
-function Terminal({ x, y, label, top, emerald }: { x: number; y: number; label: string; top?: boolean; emerald?: boolean }) {
-  return (
-    <g className={emerald ? "text-emerald-600 dark:text-emerald-400" : undefined}>
-      <circle cx={x} cy={y} r={3.2} className="fill-background" stroke="currentColor" strokeOpacity={emerald ? 0.9 : 0.6} strokeWidth={1.5} />
-      <text x={x} y={top ? y - 8 : y + 15} textAnchor="middle" fill="currentColor" fillOpacity={emerald ? 0.9 : 0.58} fontSize={9.5} fontWeight={500} className="font-mono tracking-wide">
-        {label}
-      </text>
-    </g>
-  )
-}
-
 function StringDiagram({ calls, summary, width, axisSpan }: { calls: CodemodeCall[]; summary?: CodemodeSummary; width: number; axisSpan: number }) {
   const gs = useMemo(() => groupsOf(calls), [calls])
   const l = useMemo(() => (width ? layoutDiagram(gs, width, summary?.live, summary?.inBytes) : undefined), [gs, width, summary?.live, summary?.inBytes])
@@ -686,46 +390,46 @@ function StringDiagram({ calls, summary, width, axisSpan }: { calls: CodemodeCal
   return (
     <div className="flex w-full justify-center">
       <div className="relative" style={{ width: l.wd, height: l.height }}>
-      <svg width={l.wd} height={l.height} viewBox={`0 0 ${l.wd} ${l.height}`} className="block overflow-visible" role="img" aria-label={`Wiring diagram of ${calls.length} calls`}>
-        <g fill="none" strokeLinecap="round">
-          {l.wires.map((w, i) => (
-            <path
-              key={i}
-              d={w.d}
-              stroke="currentColor"
-              className={w.emerald ? "text-emerald-500" : undefined}
-              strokeOpacity={w.emerald ? 0.75 : 0.42}
-              strokeWidth={w.strokeW}
-              strokeDasharray={w.dashed ? "3 3" : undefined}
-            />
-          ))}
-        </g>
-        <g fill="currentColor" fillOpacity={0.55}>
-          {l.dots.map(([x, y], i) => (
-            <circle key={i} cx={x} cy={y} r={2.3} />
-          ))}
-        </g>
-        <g fill="currentColor" fillOpacity={0.55}>
-          {l.marks.map((m, i) => (
-            <text key={i} x={m.x} y={m.y} textAnchor={m.end ? "end" : "start"} fontSize={m.end ? 15 : 9.5} className="font-mono">
-              {m.text}
+        <svg width={l.wd} height={l.height} viewBox={`0 0 ${l.wd} ${l.height}`} className="block overflow-visible" role="img" aria-label={`Wiring diagram of ${calls.length} calls`}>
+          <g fill="none" strokeLinecap="round">
+            {l.wires.map((w, i) => (
+              <path
+                key={i}
+                d={w.d}
+                stroke="currentColor"
+                className={w.emerald ? "text-emerald-500" : undefined}
+                strokeOpacity={w.emerald ? 0.75 : 0.42}
+                strokeWidth={w.strokeW}
+                strokeDasharray={w.dashed ? "3 3" : undefined}
+              />
+            ))}
+          </g>
+          <g fill="currentColor" fillOpacity={0.55}>
+            {l.dots.map(([x, y], i) => (
+              <circle key={i} cx={x} cy={y} r={2.3} />
+            ))}
+          </g>
+          <g fill="currentColor" fillOpacity={0.55}>
+            {l.marks.map((m, i) => (
+              <text key={i} x={m.x} y={m.y} textAnchor={m.end ? "end" : "start"} fontSize={m.end ? 15 : 9.5} className="font-mono">
+                {m.text}
+              </text>
+            ))}
+          </g>
+          <Terminal x={l.cx} y={TERM} label="script" top />
+          {axisSpan > 1 && (
+            <text x={l.wd - 2} y={TERM - 8} textAnchor="end" fill="currentColor" fillOpacity={0.42} fontSize={8.5} className="font-mono tabular-nums">
+              bar / {fmtMs(axisSpan)}
             </text>
+          )}
+          <Terminal x={l.cx} y={l.height - TERM} label={retLabel} emerald={!summary?.live && !!summary?.inBytes} />
+          {l.boxes.map((b) => (
+            <MorphismBox key={b.call.id} {...b} axisSpan={axisSpan} />
           ))}
-        </g>
-        <Terminal x={l.cx} y={TERM} label="script" top />
-        {axisSpan > 1 && (
-          <text x={l.wd - 2} y={TERM - 8} textAnchor="end" fill="currentColor" fillOpacity={0.42} fontSize={8.5} className="font-mono tabular-nums">
-            bar / {fmtMs(axisSpan)}
-          </text>
-        )}
-        <Terminal x={l.cx} y={l.height - TERM} label={retLabel} emerald={!summary?.live && !!summary?.inBytes} />
-        {l.boxes.map((b) => (
-          <MorphismBox key={b.call.id} {...b} axisSpan={axisSpan} />
+        </svg>
+        {scrollSql.map((b) => (
+          <SqlScrollBody key={`scroll-${b.call.id}`} plan={b.call.sqlPlan!} boxX={b.x} boxY={b.y} boxW={b.w} />
         ))}
-      </svg>
-      {scrollSql.map((b) => (
-        <SqlScrollBody key={`scroll-${b.call.id}`} plan={b.call.sqlPlan!} boxX={b.x} boxY={b.y} boxW={b.w} />
-      ))}
       </div>
     </div>
   )
@@ -759,10 +463,8 @@ function Waterfall({
           <line x1="0" y1="0" x2="0" y2="5" stroke="currentColor" strokeOpacity="0.55" strokeWidth="1.4" />
         </pattern>
       </defs>
-      {/* Shared global scale boundaries (0 .. axisSpan) */}
       <line x1={gutterW} y1={padTop} x2={gutterW} y2={totalH - padBot} stroke="currentColor" strokeOpacity={0.14} strokeWidth={1} />
       <line x1={gutterW + trackW} y1={padTop} x2={gutterW + trackW} y2={totalH - padBot} stroke="currentColor" strokeOpacity={0.1} strokeWidth={1} />
-      {/* This script's own completion hairline within the global scale */}
       {model.hasTime && (
         <line
           x1={endX}
@@ -790,7 +492,7 @@ function Waterfall({
             : (i + 1) / model.sorted.length
         const bx = gutterW + fracStart * trackW
         const bw = Math.max(3, Math.min(gutterW + trackW - bx, (fracEnd - fracStart) * trackW))
-        const tgt = targetOf(c.args, c.subject)
+        const tgt = c.sys2?.promptPreview || targetOf(c.args, c.subject)
         const labelBudget = Math.max(8, Math.floor((gutterW - 22) / 6.3))
         const label = tgt ? cut(`${c.name} ${tgt}`, labelBudget) : cut(c.name, labelBudget)
         const tip = [c.name, typeTag(c), tgt, fmtMs(ms), c.outputBytes ? fmtBytes(c.outputBytes) : "", c.status !== "ok" ? c.status : ""].filter(Boolean).join(" · ")
@@ -863,11 +565,21 @@ function Waterfall({
   )
 }
 
-export function Wiring({ calls, summary, scaleKey }: { calls: CodemodeCall[]; summary?: CodemodeSummary; scaleKey?: string }) {
+export function Wiring({
+  calls,
+  summary,
+  code,
+  scaleKey,
+}: {
+  calls: CodemodeCall[]
+  summary?: CodemodeSummary
+  code?: string
+  scaleKey?: string
+}) {
   const autoKey = useId()
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
-  const [mode, setMode] = useView<"wiring" | "waterfall">("codemode.view", "wiring")
+  const [mode, setMode] = useView<"wiring" | "tools" | "waterfall">("codemode.view", "wiring")
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -877,6 +589,11 @@ export function Wiring({ calls, summary, scaleKey }: { calls: CodemodeCall[]; su
     setWidth(el.clientWidth)
     return () => ro.disconnect()
   }, [])
+
+  const dataflow = useMemo(
+    () => (code && code.trim().length > 0 ? buildJsDataflow(code, calls) : undefined),
+    [code, calls],
+  )
 
   const model = useMemo(() => {
     if (!calls.length) return undefined
@@ -894,36 +611,67 @@ export function Wiring({ calls, summary, scaleKey }: { calls: CodemodeCall[]; su
 
   const globalSpan = useGlobalSpan(scaleKey ?? autoKey, model?.hasTime ? model.span : undefined)
   const axisSpan = model?.hasTime ? Math.max(globalSpan, model.span) : 1
+  const hasRichAst = !!dataflow?.rich
 
+  // Pure compute script (0 tool calls): render AST circuit when rich, otherwise compact label
   if (!calls.length) {
     return (
-      <div className="flex flex-col gap-1">
-        <CompressionStrip summary={summary} callCount={0} />
-        <div className="font-mono text-[11px] text-muted-foreground">pure compute · no tool calls</div>
+      <div ref={ref} className="flex w-full min-w-0 flex-col gap-1 text-foreground">
+        <CompressionStrip summary={summary} callCount={0} dataflow={dataflow} />
+        {hasRichAst && width > 0 ? (
+          <AstDataflowDiagram graph={dataflow!} summary={summary} width={width} axisSpan={1} />
+        ) : (
+          <div className="font-mono text-[11px] text-muted-foreground">pure compute · no tool calls</div>
+        )}
       </div>
     )
   }
 
+  const showingCircuit = hasRichAst && mode !== "waterfall" && mode !== "tools"
+
   return (
     <div ref={ref} className="flex w-full min-w-0 flex-col gap-1 text-foreground">
-      <CompressionStrip summary={summary} callCount={calls.length} axisSpan={model?.hasTime ? axisSpan : undefined} />
+      <CompressionStrip summary={summary} callCount={calls.length} axisSpan={model?.hasTime ? axisSpan : undefined} calls={calls} dataflow={dataflow} />
       {width > 0 && model && (
         mode === "waterfall" ? (
           <Waterfall model={model} summary={summary} width={width} axisSpan={axisSpan} />
+        ) : showingCircuit ? (
+          <AstDataflowDiagram graph={dataflow!} summary={summary} width={width} axisSpan={axisSpan} />
         ) : (
           <StringDiagram calls={calls} summary={summary} width={width} axisSpan={axisSpan} />
         )
       )}
       <div className="flex items-center justify-between gap-2 pt-0.5 font-mono text-[9.5px] text-muted-foreground/75">
-        <span className="truncate">○ read · ● write · ◆ model</span>
+        <span className="truncate">
+          {showingCircuit ? "○ read · ● write · ◆ model · Δ copy · ∖/⋈ join" : "○ read · ● write · ◆ model"}
+        </span>
         <span className="inline-flex shrink-0 items-center gap-1 rounded border border-border/60 bg-background/60 p-px">
-          <button
-            type="button"
-            onClick={() => setMode("wiring")}
-            className={cn("rounded-[3px] px-1.5 py-px transition-colors", mode !== "waterfall" ? "bg-foreground/12 text-foreground" : "hover:text-foreground")}
-          >
-            wiring
-          </button>
+          {hasRichAst ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setMode("wiring")}
+                className={cn("rounded-[3px] px-1.5 py-px transition-colors", showingCircuit ? "bg-foreground/12 text-foreground" : "hover:text-foreground")}
+              >
+                circuit
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode("tools")}
+                className={cn("rounded-[3px] px-1.5 py-px transition-colors", mode === "tools" ? "bg-foreground/12 text-foreground" : "hover:text-foreground")}
+              >
+                tools
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setMode("wiring")}
+              className={cn("rounded-[3px] px-1.5 py-px transition-colors", mode !== "waterfall" ? "bg-foreground/12 text-foreground" : "hover:text-foreground")}
+            >
+              wiring
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setMode("waterfall")}
@@ -990,7 +738,11 @@ export function CodemodeStep({ id }: { id: string }) {
   const code = typeof call.arguments.code === "string" ? call.arguments.code : ""
   return (
     <div ref={host} className="flex flex-col gap-1.5 pt-1 pb-1.5">
-      {call.calls ? <Wiring calls={call.calls} summary={call.summary} scaleKey={id} /> : <div className="font-mono text-[11px] text-muted-foreground animate-pulse">starting script…</div>}
+      {call.calls ? (
+        <Wiring calls={call.calls} summary={call.summary} code={code} scaleKey={id} />
+      ) : (
+        <div className="font-mono text-[11px] text-muted-foreground animate-pulse">starting script…</div>
+      )}
       {code && <Script id={`tool:${id}:code`} code={code} />}
     </div>
   )

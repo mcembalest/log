@@ -23,8 +23,13 @@ const MIN_SCORE = { memory: 0.66, max: 0.72 }; // cosine floors when decision fi
 const POOL_SCORE = { memory: 0.58, max: 0.65 }; // wider cosine pool when gemini-decision-2 filters for precision
 const TOP = { memory: 3, max: 3 };
 const POOL_TOP = { memory: 6, max: 6 };
-const DECISION_MIN_P = 0.55; // minimum P(relevant) from gemini-decision-2 to include a candidate in <recall>
-const CHARS = 280; // per hit
+const DECISION_MIN_P = 0.65; // minimum P(relevant) from classifier to include a candidate in <recall>
+const COMPANION_MIN_P = 0.50; // Companion Noul gate: drop entire <recall> when P(any_relevant) < 0.50
+const TOPIC_SECOND_MIN = 0.88; // allow a 2nd paragraph from the same memory topic only on exceptional relevance
+const MAX_PAIR_COSINE = 0.90; // drop near-duplicate user messages whose embeddings are >= 0.90 cosine apart
+const CLASSIFY_COOLDOWN_MS = 15 * 60_000; // circuit breaker when classifier fails/halts (e.g. holiday key pause)
+const CLASSIFY_FAIL_LIMIT = 2;
+const CHARS = 260; // per hit
 
 const url = `http://127.0.0.1:${PORT}`;
 const healthy = () => fetch(`${url}/health`, { signal: AbortSignal.timeout(300) }).then((r) => r.ok, () => false);
@@ -66,6 +71,58 @@ export const paragraphs = (text) => {
 // Messages sent from the user's devices that aren't their words: relays from another agent ("[From Claude Code …", "Not the user
 // speaking") and old handoffs. Their shared boilerplate made them recall each other.
 const notMax = (t: string) => /^\[(From |Handoff)/.test(t.trim()) || /Not the user speaking/.test(t.slice(0, 300));
+
+// Skip auto-recall on short replies, todo gate button clicks ("[todo id] Do it"), and agent relays.
+export const shouldSkipRecall = (text: unknown): boolean => {
+	if (typeof text !== "string") return true;
+	const t = text.trim();
+	if (!t || t.split(/\s+/).length < 4) return true;
+	if (/^\[todo\s+\S+\]/.test(t)) return true;
+	if (notMax(t)) return true;
+	return false;
+};
+
+const dot = (a?: Float32Array | number[], b?: Float32Array | number[]) => {
+	if (!a || !b || a.length !== b.length) return 0;
+	let s = 0;
+	for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+	return s;
+};
+
+// Diversity + near-duplicate filter over ranked candidates (already sorted descending by primary score p ?? s):
+// - memory: at most 1 paragraph per topic (2nd allowed only when primary score >= TOPIC_SECOND_MIN)
+// - max: deduplicate exact normalized text and near-identical embeddings (cosine >= MAX_PAIR_COSINE)
+export const selectDiverse = <T extends { kind: string; ref: string; text: string; s?: number; p?: number; v?: Float32Array | number[] }>(
+	ranked: readonly T[],
+	{ caps = TOP, topicSecondMin = TOPIC_SECOND_MIN, maxPairCosine = MAX_PAIR_COSINE } = {},
+): T[] => {
+	const memPicked: T[] = [];
+	const topicCounts = new Map<string, number>();
+	const seenText = new Set<string>();
+	for (const x of ranked) {
+		if (x.kind !== "memory") continue;
+		if (memPicked.length >= caps.memory) break;
+		const norm = x.text.replace(/\s+/g, " ").trim().toLowerCase();
+		if (seenText.has(norm)) continue;
+		const cnt = topicCounts.get(x.ref) ?? 0;
+		const score = x.p ?? x.s ?? 0;
+		if (cnt >= 2 || (cnt >= 1 && score < topicSecondMin)) continue;
+		seenText.add(norm);
+		topicCounts.set(x.ref, cnt + 1);
+		memPicked.push(x);
+	}
+	const maxPicked: T[] = [];
+	for (const x of ranked) {
+		if (x.kind !== "max") continue;
+		if (maxPicked.length >= caps.max) break;
+		const norm = x.text.replace(/\s+/g, " ").trim().toLowerCase();
+		if (seenText.has(norm)) continue;
+		if (x.v && maxPicked.some((y) => y.v && dot(x.v, y.v) >= maxPairCosine)) continue;
+		seenText.add(norm);
+		maxPicked.push(x);
+	}
+	return [...memPicked, ...maxPicked];
+};
 
 export function openRecall({ dbPath, home, classify = undefined }: { dbPath: string; home: string; classify?: ((ctx: any, timeoutMs?: number) => Promise<any>) | undefined }) {
 	const store = new DatabaseSync(`${home}/recall.sqlite`);
@@ -148,13 +205,17 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 	// Precision-filter cosine candidates in one shared-prefill System One call (~$0.00004, 0 output tokens) using
 	// TypeSafe's Companion Noul pattern: an explicit `any_relevant` gate drops the entire <recall> block when none of
 	// the candidates actually help answer user_message (preventing forced/noisy recall on short follow-ups).
-	const COMPANION_MIN_P = 0.42;
+	// Circuit-breaks after consecutive classifier failures (e.g. during AP holiday pause) so local cosine fallback runs
+	// at 0ms extra latency instead of stalling 1.6s on every message.
+	let clsFails = 0;
+	let clsCooldownUntil = 0;
 	const filterHits = async (text: string, pool: any[]) => {
-		const fallback = () => {
-			const pick = (kind: string) => pool.filter((x) => x.kind === kind && x.s >= (MIN_SCORE as any)[kind]).slice(0, (TOP as any)[kind]);
-			return { hits: [...pick("memory"), ...pick("max")], filtered: false, clsMs: 0, cost: 0 };
+		const fallback = (clsSkipped?: string) => {
+			const passed = pool.filter((x) => x.s >= (MIN_SCORE as any)[x.kind]);
+			return { hits: selectDiverse(passed), filtered: false, clsMs: 0, cost: 0, ...(clsSkipped ? { clsSkipped } : {}) };
 		};
 		if (!classify || !pool.length) return fallback();
+		if (Date.now() < clsCooldownUntil) return fallback("cooldown");
 		const t1 = Date.now();
 		const state = {
 			user_message: text.slice(0, 1200),
@@ -180,9 +241,14 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 				},
 			};
 		}
-		const res = await classify({ state, questions }, 1600);
+		const res = await classify({ state, questions }, 1600).catch(() => undefined);
 		const clsMs = Date.now() - t1;
-		if (!res?.answers) return fallback();
+		if (!res?.answers) {
+			clsFails++;
+			if (clsFails >= CLASSIFY_FAIL_LIMIT) clsCooldownUntil = Date.now() + CLASSIFY_COOLDOWN_MS;
+			return fallback("failed");
+		}
+		clsFails = 0;
 		const anyP = res.answers.any_relevant?.probability;
 		if (typeof anyP === "number" && anyP < COMPANION_MIN_P) {
 			return { hits: [], filtered: true, companionBlocked: true, anyP, clsMs, cost: res.usage?.cost?.total ?? 0 };
@@ -191,8 +257,7 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 			.map((h, i) => ({ ...h, p: res.answers[`c${i}`]?.probability ?? 0 }))
 			.filter((h) => h.p >= DECISION_MIN_P)
 			.sort((a, b) => b.p - a.p);
-		const pick = (kind: string) => scored.filter((x) => x.kind === kind).slice(0, (TOP as any)[kind]);
-		return { hits: [...pick("memory"), ...pick("max")], filtered: true, anyP, clsMs, cost: res.usage?.cost?.total ?? 0 };
+		return { hits: selectDiverse(scored), filtered: true, anyP, clsMs, cost: res.usage?.cost?.total ?? 0 };
 	};
 
 	// The <recall> block for the user's message text in thread (empty when off, short, slow or nothing is near).
@@ -200,27 +265,27 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 		const t0 = Date.now();
 		thread = Number(thread);
 		const on = threads();
-		if (!(on === "all" || on.has(thread)) || typeof text !== "string" || text.trim().split(/\s+/).length < 4) return "";
+		if (!(on === "all" || on.has(thread)) || shouldSkipRecall(text)) return "";
 		let hits: any[] = [], error: any, meta: Record<string, any> = {};
 		try {
 			const res: any = await Promise.race([
 				(async () => {
 					if (!(await server())) return { hits: [] };
-					const pool = await search(text, thread, { pool: Boolean(classify) });
-					const f = await filterHits(text, pool);
-					return { hits: f.hits, pool: pool.length, filtered: f.filtered, clsMs: f.clsMs, cost: f.cost };
+					const pool = await search(text, thread, { pool: Boolean(classify) && Date.now() >= clsCooldownUntil });
+					const f: { hits: any[]; filtered: boolean; clsMs: number; cost: number; clsSkipped?: string } = await filterHits(text, pool);
+					return { hits: f.hits, pool: pool.length, filtered: f.filtered, clsMs: f.clsMs, ...(f.clsSkipped ? { clsSkipped: f.clsSkipped } : {}), cost: f.cost };
 				})(),
 				new Promise((ok) => setTimeout(() => ok(null), RECALL_MS)),
 			]);
 			if (res === null) { error = "timeout"; hits = []; }
-			else { hits = res.hits; meta = { pool: res.pool, filtered: res.filtered, clsMs: res.clsMs, ...(res.cost ? { cost: +res.cost.toFixed(6) } : {}) }; }
+			else { hits = res.hits; meta = { pool: res.pool, filtered: res.filtered, clsMs: res.clsMs, ...(res.clsSkipped ? { clsSkipped: res.clsSkipped } : {}), ...(res.cost ? { cost: +res.cost.toFixed(6) } : {}) }; }
 		} catch (e: any) { error = e.message; }
 		try { appendFileSync(`${home}/recall.jsonl`, JSON.stringify({ at: t0, thread, ms: Date.now() - t0, ...meta, ...(error && { error }), hits: hits.map((h) => ({ ref: h.ref, s: +h.s.toFixed(3), ...(h.p !== undefined ? { p: +h.p.toFixed(3) } : {}), text: h.text.slice(0, 80) })) }) + "\n"); } catch {}
 		if (!hits.length) return "";
 		const lines = hits.map((h) =>
 			h.kind === "memory" ? `- memory ${h.ref}: ${clip(h.text)}` : `- the user, ${h.ref} (${day(h.at)}, thread ${h.thread}): "${clip(h.text)}"`,
 		);
-		return `\n\n<recall>\nFrom Memory and the user's past messages, nearest in meaning to this message (found automatically, may be off; open the source before relying on it):\n${lines.join("\n")}\n</recall>`;
+		return `\n\n<recall>\nAuto-recall (verify source before relying):\n${lines.join("\n")}\n</recall>`;
 	};
 	// A first index in the background, so the first recall doesn't wait for it.
 	setTimeout(() => refresh().catch((e) => console.log("log: recall index", e.message)), 5000).unref?.();

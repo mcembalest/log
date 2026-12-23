@@ -80,7 +80,8 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 	if (p === "/api/explorer/node") {
 		const id = Number(url.searchParams.get("id"));
 		if (!Number.isInteger(id)) return bad(res, "id: a thread id");
-		return c.json(req, res, explorerNode({ dbPath: c.dbPath, id, todos: await c.openTodos(id).catch(() => []) })), true;
+		const openTodos = (await c.openTodos(id).catch(() => [])) as any[];
+		return c.json(req, res, explorerNode({ dbPath: c.dbPath, id, todos: openTodos as any })), true;
 	}
 	if (p === "/api/explorer/atlas") {
 		const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days") ?? 7) || 7));

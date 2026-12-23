@@ -18,7 +18,7 @@ export type Status = { state?: string; kind?: string; app?: string; msg?: string
 type Choices = { question?: string; options: { n: number; label: string; selected?: boolean }[] }
 // A job, as sheet.ts gives it: title (its brief's first line), todo, check (it reads a builder), the address it
 // waits on, outcome, start and end (ms), cost (USD) and its last result line.
-export type Run = { id?: string; name: string; outcome?: string; start?: number; end?: number; cost?: number; result?: string }
+export type Run = { id?: string; name: string; outcome?: string; start?: number; end?: number; wall?: number; cost?: number; tokens?: number; result?: string }
 export type Job = Run & {
   title?: string
   set?: number
@@ -72,13 +72,40 @@ export type BusSummary = {
   gateCostUsd: number
 }
 
+export type CelResume = {
+  program: string
+  rule?: string
+  trusted?: boolean
+  chosen?: boolean
+  source?: string
+  untrusted_reason?: string
+  cwd?: string
+}
+
+export type RexTunnel = {
+  id: string
+  label?: string
+  placement?: string
+  flavor: string
+  address?: string
+  target?: string
+  client_address?: string
+  client_target?: string
+  connections: number
+  ssh_agent?: boolean
+}
+
 export type CelInfo = {
   label: string
   title?: string
   repo?: string
   placement?: string
+  layer?: string
+  hostId?: string
   flavor?: string
   ports?: number[]
+  resume?: CelResume
+  lastExit?: { exitCode: number; error?: string }
   cols?: number
   rows?: number
   status?: Status
@@ -99,12 +126,15 @@ export type CelInfo = {
   stuck?: { why: string; at: number }
 }
 export type RexHost = { id: string; label: string; endpoint?: string }
+export type RexViewer = { id: string; label: string; flavor?: string; placement?: string; layer?: string }
 
 export type Sheet = {
   revision: number
   windows: { id: string; label: string; active: boolean; cels: { block: string; rect: [number, number, number, number]; layer: string }[] }[]
   blocks: Record<string, CelInfo>
   hosts?: RexHost[]
+  tunnels?: RexTunnel[]
+  viewers?: RexViewer[]
   todos?: Record<string, number>
   structuredRuns?: StructuredRun[]
   bus?: BusSummary
@@ -392,14 +422,29 @@ function CelTerm({ feed, full, control, onData, onPaused, fit = "contain" }: { f
 // ---- Bits ----
 export const celName = (info?: CelInfo) => (info?.label ? (["macro", "log"].includes(info.label) ? info.label : `cel(${info.label})`) : "cel")
 export const tilde = (p?: string) => p?.replace(/^\/Users\/[^/]+/, "~")
+// Strip leading cd / env assignments / interpreter paths (.venv/bin/python -u, bun, node) so shell cel titles lead with the actual script or command.
+const cleanShell = (s: string) =>
+  s
+    .replace(/^cd\s+\S+\s*&&\s*/, "")
+    .replace(/^(?:[A-Z_][A-Z0-9_]*=\S+\s+)+/, "")
+    .replace(/^(?:\S*\/)?(?:python3?|pypy3?|node|bun|tsx|bash|sh|zsh)(?:\s+-[a-zA-Z]+)*\s+(?:run\s+)?(?=\S)/, "")
+    .trim()
+
 // What a cel is called: its job in a few words (a checker's says so), a shell formula's command, else its program and
 // where it runs.
-export const titleOf = (i: CelInfo) =>
-  (i.job?.title && `${i.job.check ? "check: " : ""}${i.job.title}`) ||
-  i.title ||
-  (i.job && i.formula && !i.formula.startsWith(">") ? i.formula.replace(/^cd \S+ && /, "") : undefined) ||
-  (["macro", "log"].includes(i.label) ? i.label : undefined) ||
-  ([i.status?.app ?? i.program, tilde(i.cwd)].filter(Boolean).join(" · ") || celName(i))
+export const titleOf = (i: CelInfo) => {
+  const isShell = !!(i.formula && !i.formula.startsWith(">"))
+  if (i.job?.title) {
+    const t = isShell ? cleanShell(i.job.title) : i.job.title
+    return `${i.job.check ? "check: " : ""}${t}`
+  }
+  return (
+    i.title ||
+    (i.job && isShell ? cleanShell(i.formula!) : undefined) ||
+    (["macro", "log"].includes(i.label) ? i.label : undefined) ||
+    ([i.status?.app ?? i.program, tilde(i.cwd)].filter(Boolean).join(" · ") || celName(i))
+  )
+}
 
 // One plain mark per state; red only where the user is needed.
 export function Glyph({ i, className }: { i?: CelInfo; className?: string }) {
@@ -426,7 +471,7 @@ export const postCel = async (block: string, action: string, body: Record<string
   }
 }
 
-export const postSheet = async (action: "set" | "rm" | "land", body: Record<string, unknown>) => {
+export const postSheet = async (action: "set" | "rm" | "land" | "detach" | "float" | "attach" | "theme" | "open" | "close", body: Record<string, unknown>) => {
   try {
     const r = await fetch(`/api/sheet/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
     const j = await r.json().catch(() => ({}))

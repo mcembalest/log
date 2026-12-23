@@ -66,6 +66,11 @@ export type Sys1Fanout = {
   totalImages: number
   totalStateBytes: number
   avgMs?: number
+  p50Ms?: number
+  p95Ms?: number
+  routedAuto: number
+  routedSys2: number
+  overallConf?: number
   heads: Sys1HeadAgg[]
 }
 
@@ -74,6 +79,7 @@ const FAN_H = 18
 const HEAD_H = 54
 const ROW_GAP = 8
 const COL_GAP = 8
+const ROUTE_H = 20
 const FOOTER_H = 14
 const PAD_X = 12
 const MIN_HEAD_W = 148
@@ -257,6 +263,42 @@ export function aggregateSys1Fanout(
     }
   })
 
+  const sortedDurs = [...durs].sort((a, b) => a - b)
+  const pctAt = (p: number) => (sortedDurs.length ? sortedDurs[Math.min(sortedDurs.length - 1, Math.floor(p * (sortedDurs.length - 1)))] : undefined)
+  let routedAuto = 0
+  let routedSys2 = 0
+  let allConfSum = 0
+  let allConfN = 0
+  for (const it of items) {
+    if (!it.sys1.answers) continue
+    let anyAnswered = false
+    let anyUncertain = false
+    for (const qid of qIds) {
+      const qm = first.questions[qid]
+      const ans = it.sys1.answers[qid]
+      if (!ans) continue
+      anyAnswered = true
+      if (qm.type === "choice" && typeof ans.confidence === "number") {
+        allConfSum += ans.confidence
+        allConfN++
+        if (ans.confidence < 0.75) anyUncertain = true
+      } else if (qm.type === "bool" && typeof ans.probability === "number") {
+        const c = Math.max(ans.probability, 1 - ans.probability)
+        allConfSum += c
+        allConfN++
+        if (ans.probability > 0.25 && ans.probability < 0.75) anyUncertain = true
+      } else if (qm.type === "score" && typeof ans.confidence === "number") {
+        allConfSum += ans.confidence
+        allConfN++
+        if (ans.confidence < 0.7) anyUncertain = true
+      }
+    }
+    if (anyAnswered) {
+      if (anyUncertain) routedSys2++
+      else routedAuto++
+    }
+  }
+
   return {
     model: first.model,
     count: items.length,
@@ -269,6 +311,11 @@ export function aggregateSys1Fanout(
     totalImages,
     totalStateBytes,
     avgMs: durs.length ? durs.reduce((a, b) => a + b, 0) / durs.length : undefined,
+    p50Ms: pctAt(0.5),
+    p95Ms: pctAt(0.95),
+    routedAuto,
+    routedSys2,
+    overallConf: allConfN > 0 ? allConfSum / allConfN : undefined,
     heads,
   }
 }
@@ -346,7 +393,8 @@ function headGrid(nHeads: number, boxW: number) {
 
 export function sys1CompoundHeight(fan: Sys1Fanout, boxW = 480): number {
   const { rows } = headGrid(Math.max(1, fan.heads.length), boxW)
-  return HEADER_H + FAN_H + rows * HEAD_H + Math.max(0, rows - 1) * ROW_GAP + FAN_H + FOOTER_H + 8
+  const hasRoute = fan.routedAuto + fan.routedSys2 > 0
+  return HEADER_H + FAN_H + rows * HEAD_H + Math.max(0, rows - 1) * ROW_GAP + FAN_H + (hasRoute ? ROUTE_H : 0) + FOOTER_H + 8
 }
 
 function HeadPopover({ head, fan, children }: { head: Sys1HeadAgg; fan: Sys1Fanout; children: React.ReactNode }) {
@@ -467,10 +515,12 @@ export function Sys1FanoutBox({
   const sig = `${fan.totalImages > 0 ? "Img+" : ""}State[${fan.count}] → Δ(Y)[${fan.count * Math.max(1, nHeads)}]`
   const metaBits = [
     running ? `${fan.okCount}/${fan.count} running…` : fmtMs(wallMs),
-    fan.count > 1 && fan.avgMs !== undefined ? `${fmtMs(fan.avgMs)}/item` : "",
-    fan.totalInputTokens > 0 ? `${fmtTok(fan.totalInputTokens)} in · 0 out tok` : "0 out tok",
+    fan.count > 1 && fan.p50Ms !== undefined
+      ? `p50 ${fmtMs(fan.p50Ms)}${fan.p95Ms !== undefined && fan.p95Ms > fan.p50Ms * 1.15 ? ` · p95 ${fmtMs(fan.p95Ms)}` : ""}`
+      : "",
+    fan.totalInputTokens > 0 ? `${fmtTok(fan.totalInputTokens)} in · 0 out` : "0 out",
     fan.totalCostUsd > 0 ? fmtUsd(fan.totalCostUsd) : "",
-    fan.concurrency > 1 ? `${fan.concurrency}× parallel` : "",
+    fan.concurrency > 1 ? `${fan.concurrency}× par` : "",
     fan.totalImages > 0 ? `${fan.totalImages} imgs` : "",
   ].filter(Boolean)
 
@@ -486,8 +536,9 @@ export function Sys1FanoutBox({
     return { head, x: hx, y: hy, w: cellW, h: HEAD_H, r }
   })
 
+  const routedTotal = fan.routedAuto + fan.routedSys2
   const busTopY = y + HEADER_H + 3
-  const busBotY = h + y - 9
+  const busBotY = h + y - (routedTotal > 0 ? ROUTE_H + 9 : 9)
 
   return (
     <g className={cn(bad && "text-red-500", running && "animate-pulse")}>
@@ -674,14 +725,14 @@ export function Sys1FanoutBox({
                 <text x={hx + 23} y={hy + 14.5} fill="currentColor" fillOpacity={0.9} fontSize={9.2} fontWeight={600} className="font-mono">
                   {cut(head.id, Math.max(5, maxChars - 8))}
                 </text>
-                {/* Chow uncertainty badge (top right) */}
+                {/* Mean confidence & Chow uncertainty badge (top right) */}
                 {head.uncertainCount > 0 ? (
                   <text x={hx + hw - 6} y={hy + 14.2} textAnchor="end" fontSize={7.8} fontWeight={600} className="fill-amber-600 dark:fill-amber-400 font-mono tabular-nums">
-                    ⚠ {head.uncertainCount}
+                    {head.meanConf !== undefined && hw >= 170 ? `${Math.round(head.meanConf * 100)}% · ` : ""}⚠ {head.uncertainCount}
                   </text>
                 ) : head.meanConf !== undefined ? (
-                  <text x={hx + hw - 6} y={hy + 14.2} textAnchor="end" fill="currentColor" fillOpacity={0.45} fontSize={7.8} className="font-mono tabular-nums">
-                    {Math.round(head.meanConf * 100)}%
+                  <text x={hx + hw - 6} y={hy + 14.2} textAnchor="end" fill="currentColor" fillOpacity={0.52} fontSize={7.8} className="font-mono tabular-nums">
+                    μ {Math.round(head.meanConf * 100)}%
                   </text>
                 ) : null}
 
@@ -744,6 +795,42 @@ export function Sys1FanoutBox({
           </HeadPopover>
         )
       })}
+
+      {/* Inline Chow confidence & routing flow strip (Sys1 auto-resolved vs Sys2 escalation) */}
+      {routedTotal > 0 && (() => {
+        const ry = y + h - ROUTE_H - 9
+        const autoFrac = fan.routedAuto / routedTotal
+        const autoPct = Math.round(autoFrac * 100)
+        const escPct = 100 - autoPct
+        const rBarW = Math.max(20, innerW)
+        const autoW = autoFrac * rBarW
+        const confStr = fan.overallConf !== undefined ? ` · μconf ${Math.round(fan.overallConf * 100)}%` : ""
+        const routeText =
+          fan.routedSys2 > 0
+            ? `✓ ${fan.routedAuto} auto (${autoPct}%) · ⚠ ${fan.routedSys2} → Sys2 (${escPct}%)${confStr}`
+            : `✓ ${fan.routedAuto}/${routedTotal} auto-resolved (100%${confStr})`
+        return (
+          <g>
+            <rect x={x + 8} y={ry + 1} width={rBarW} height={3.5} rx={1.75} className="fill-foreground/10" />
+            {autoW > 0.5 && (
+              <rect x={x + 8} y={ry + 1} width={Math.max(2, autoW)} height={3.5} rx={1.75} className="fill-emerald-600/80 dark:fill-emerald-400/80" />
+            )}
+            {fan.routedSys2 > 0 && (
+              <rect
+                x={x + 8 + autoW + 0.8}
+                y={ry + 1}
+                width={Math.max(2, rBarW - autoW - 0.8)}
+                height={3.5}
+                rx={1.75}
+                className="fill-amber-500/85 dark:fill-amber-400/85"
+              />
+            )}
+            <text x={x + 8} y={ry + 14.5} fill="currentColor" fillOpacity={0.68} fontSize={8.1} className="font-mono tabular-nums">
+              {cut(routeText, Math.max(14, Math.floor(innerW / 5)))}
+            </text>
+          </g>
+        )
+      })()}
 
       {/* Outer globally-scaled latency bar flush along compound box bottom */}
       <rect x={x + 8} y={y + h - 6} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />

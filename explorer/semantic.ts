@@ -14,7 +14,7 @@ const ARGS = ["-hf", "nomic-ai/nomic-embed-text-v1.5-GGUF:Q8_0", "--embedding", 
 const IDLE = 10 * 60e3;
 const KINDS = "('log.user','log.third','pi.assistant')";
 
-let idleTimer;
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
 const healthy = () => fetch(`http://127.0.0.1:${PORT}/health`).then((r) => r.ok, () => false);
 async function server() {
 	clearTimeout(idleTimer);
@@ -25,25 +25,27 @@ async function server() {
 }
 const idle = () => { clearTimeout(idleTimer); idleTimer = setTimeout(() => execFile("pkill", ["-f", `llama-server.*--port ${PORT}`], () => {}), IDLE); idleTimer.unref(); };
 
-const cache = new Map(); // thread → { last, data }
+type ChartEntry = { last: number; data: any };
+type SemanticJob = { done: number; total: number; promise: Promise<any> };
+const cache = new Map<number, ChartEntry>(); // thread → { last, data }
 // The last chart drawn for each thread is also kept on disk beside the store, so a restart answers at once (marked
 // stale while the new turns are placed) instead of reading the thread from nothing.
-const chartFile = (storePath, thread) => join(dirname(storePath), "semantic-charts", `${thread}.json`);
-const kept = (storePath, thread) => {
+const chartFile = (storePath: string, thread: number) => join(dirname(storePath), "semantic-charts", `${thread}.json`);
+const kept = (storePath: string, thread: number): ChartEntry | undefined => {
 	try { return JSON.parse(readFileSync(chartFile(storePath, thread), "utf8")); } catch { return undefined; }
 };
-const keep = (storePath, thread, entry) => {
+const keep = (storePath: string, thread: number, entry: ChartEntry) => {
 	try { mkdirSync(dirname(chartFile(storePath, thread)), { recursive: true }); writeFileSync(chartFile(storePath, thread), JSON.stringify(entry)); } catch {}
 };
-const running = new Map(); // thread → { done, total, promise }
+const running = new Map<number, SemanticJob>(); // thread → { done, total, promise }
 
-function run({ dbPath, storePath, thread, compute }) {
+function run({ dbPath, storePath, thread, compute }: { dbPath: string; storePath: string; thread: number; compute: boolean }): SemanticJob {
 	const prev = running.get(thread);
 	if (prev) return prev;
-	const job = { done: 0, total: 0 };
+	const job = { done: 0, total: 0 } as SemanticJob;
 	job.promise = new Promise((ok, fail) => {
 		const w = new Worker(new URL("./semantic-work.ts", import.meta.url), { workerData: { dbPath, storePath, thread, port: PORT, compute } });
-		w.on("message", async (m) => {
+		w.on("message", async (m: any) => {
 			if (m.type === "server") { await server(); w.postMessage("ready"); }
 			else if (m.type === "progress") Object.assign(job, m);
 			else if (m.type === "result") { if (compute) { const entry = { last: m.data.last, data: m.data }; cache.set(thread, entry); keep(storePath, thread, entry); } ok(m.data); }
@@ -51,17 +53,17 @@ function run({ dbPath, storePath, thread, compute }) {
 		w.on("error", fail);
 		w.on("exit", () => { running.delete(thread); idle(); fail(new Error("semantic worker exited")); });
 	});
-	job.promise.catch((e) => console.log("log: semantic", thread, e.message));
+	job.promise.catch((e: Error) => console.log("log: semantic", thread, e.message));
 	running.set(thread, job);
 	return job;
 }
 
-const lastTurn = (dbPath, thread) => {
+const lastTurn = (dbPath: string, thread: number) => {
 	const db = new DatabaseSync(dbPath, { readOnly: true });
-	try { return Number(db.prepare(`select max(id) m from entries where conversation_id = ? and json_extract(record,'$.kind') in ${KINDS}`).get(thread)?.m ?? 0); } finally { db.close(); }
+	try { return Number((db.prepare(`select max(id) m from entries where conversation_id = ? and json_extract(record,'$.kind') in ${KINDS}`).get(thread) as { m?: number } | undefined)?.m ?? 0); } finally { db.close(); }
 };
 
-export async function semantic({ dbPath, storePath, thread }) {
+export async function semantic({ dbPath, storePath, thread }: { dbPath: string; storePath: string; thread: number }) {
 	let hit = cache.get(thread);
 	if (!hit) { hit = kept(storePath, thread); if (hit) cache.set(thread, hit); }
 	if (hit && !running.has(thread) && hit.last >= lastTurn(dbPath, thread)) return hit.data;
@@ -78,11 +80,11 @@ export async function semantic({ dbPath, storePath, thread }) {
 }
 
 // Keep the threads already seen up to date (embeddings only; the picture is computed when it is opened).
-export function keepFresh({ dbPath, storePath }) {
+export function keepFresh({ dbPath, storePath }: { dbPath: string; storePath: string }) {
 	setInterval(() => {
 		if (!existsSync(storePath)) return;
 		const db = new DatabaseSync(storePath, { readOnly: true });
-		const threads = db.prepare("select distinct thread from vec").all().map((r) => Number(r.thread));
+		const threads = (db.prepare("select distinct thread from vec").all() as { thread: number }[]).map((r) => Number(r.thread));
 		db.close();
 		(async () => { for (const thread of threads) await run({ dbPath, storePath, thread, compute: false }).promise.catch(() => {}); })();
 	}, 15 * 60e3).unref();

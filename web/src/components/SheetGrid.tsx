@@ -2,7 +2,7 @@
 // plus liquid view modes (⊞ 2D matrix, ≡ Excel ledger, ⬡ 4-Layer Message Bus, ◫ Rex Panes).
 // Agents keep driving `rexcel set` or `workers/runner.ts`; zero visual-layout overhead for agents.
 import { useEffect, useMemo, useRef, useState } from "react"
-import { Check, Grid2x2, LayoutGrid, Network, Plus, Play, Rows3, Star, Terminal, X } from "lucide-react"
+import { Check, FileText, Grid2x2, LayoutGrid, Network, Plus, Play, Rows3, Star, Terminal, X } from "lucide-react"
 import { useView } from "@/lib/view"
 import { CostAlert } from "./CostAlert"
 import { Glyph, postSheet, stateOf, tilde, titleOf, windowOf, type Sheet, type State } from "./cel"
@@ -21,7 +21,7 @@ import {
 } from "./SheetTiles"
 
 const STATE_RANK: Record<State, number> = { needs: 0, working: 1, waiting: 2, idle: 3 }
-const QUICK_CWDS = ["~/Code/log", "~/Code/aplang", "~/Code/codemode-theory", "~/Artifacts/Log", "~/Workers"]
+const QUICK_CWDS = ["~/Code/log", "~/Code", "~/Artifacts", "~/Workers"]
 const MODELS = ["sonnet", "opus", "haiku"] as const
 const COL_LETTERS = ["A", "B", "C", "D"] as const
 
@@ -60,10 +60,17 @@ export function SheetGrid({
   const [cwd, setCwd] = useState("~/Code/log")
   const [model, setModel] = useState<(typeof MODELS)[number]>("sonnet")
   const [contained, setContained] = useState(true)
+  const [detachNew, setDetachNew] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string>()
   const [copied, setCopied] = useState(false)
+  const [opening, setOpening] = useState(false)
+  const [openPath, setOpenPath] = useState("")
+  const [openTiled, setOpenTiled] = useState(false)
+  const [openBusy, setOpenBusy] = useState(false)
+  const [openErr, setOpenErr] = useState<string>()
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const openInputRef = useRef<HTMLInputElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const [gridCols, setGridCols] = useState(3)
   const macroBlock = w.cels.find((c) => blocks[c.block]?.label === "macro")?.block
@@ -98,6 +105,32 @@ export function SheetGrid({
 
   const goalCount = useMemo(() => allRows.filter((r) => !!(r.info.goal || r.info.job?.todo)).length, [allRows])
   const rows = useMemo(() => (goalOnly ? allRows.filter((r) => !!(r.info.goal || r.info.job?.todo)) : allRows), [allRows, goalOnly])
+  const detachedBlocks = useMemo(
+    () =>
+      Object.entries(blocks)
+        .filter(([, i]) => i.placement === "detached" && i.label !== "log" && i.label !== "macro")
+        .map(([block, info]) => ({ block, info })),
+    [blocks],
+  )
+  const tunnels = sheet.tunnels ?? []
+  const viewers = sheet.viewers ?? []
+
+  const submitOpen = async () => {
+    const paths = openPath
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (!paths.length || openBusy) return
+    setOpenBusy(true)
+    setOpenErr(undefined)
+    const r = await postSheet("open", { paths, tiled: openTiled })
+    setOpenBusy(false)
+    if (r?.error) setOpenErr(String(r.error))
+    else {
+      setOpenPath("")
+      setOpening(false)
+    }
+  }
 
   useEffect(() => {
     if (picked) setCursor(picked)
@@ -129,6 +162,7 @@ export function SheetGrid({
     setCwd("~/Code/log")
     setModel("sonnet")
     setContained(true)
+    setDetachNew(false)
     setErr(undefined)
     setEditing("new")
     requestAnimationFrame(() => {
@@ -177,6 +211,7 @@ export function SheetGrid({
     } else {
       body.uncontained = true
     }
+    if (detachNew) body.detach = true
     const r = await postSheet("set", body)
     setBusy(false)
     if (r.error) return setErr(r.error)
@@ -233,8 +268,11 @@ export function SheetGrid({
   }
 
   const counts = useMemo(() => {
-    const c = { needs: 0, working: 0, waiting: 0, idle: 0 }
-    for (const r of allRows) c[r.state]++
+    const c = { needs: 0, working: 0, waiting: 0, idle: 0, floating: 0 }
+    for (const r of allRows) {
+      c[r.state]++
+      if (r.info.layer === "floating") c.floating++
+    }
     return c
   }, [allRows])
 
@@ -276,8 +314,24 @@ export function SheetGrid({
             ))}
             <button
               type="button"
+              onClick={() => {
+                setEditing(null)
+                setOpenErr(undefined)
+                setOpening((v) => !v)
+                setTimeout(() => openInputRef.current?.focus(), 0)
+              }}
+              title="Open file, PDF, or image natively in Rex (session.open_items)"
+              className={`ml-1 inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                opening ? "bg-brand/15 text-brand-text" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              }`}
+            >
+              <FileText className="h-3 w-3" />
+              <span>Open</span>
+            </button>
+            <button
+              type="button"
               onClick={startNewCel}
-              className="ml-1 inline-flex shrink-0 items-center gap-1 rounded bg-brand/12 px-2 py-1 text-[11px] font-medium text-brand-text hover:bg-brand/20"
+              className="ml-0.5 inline-flex shrink-0 items-center gap-1 rounded bg-brand/12 px-2 py-1 text-[11px] font-medium text-brand-text hover:bg-brand/20"
             >
               <Plus className="h-3 w-3" />
               <span>New</span>
@@ -420,6 +474,26 @@ export function SheetGrid({
                   </div>
                 </>
               )}
+              <div className="flex items-center overflow-hidden rounded border border-border/70" title="Place in visible Rex grid or detach to background">
+                <button
+                  type="button"
+                  onClick={() => setDetachNew(false)}
+                  className={`px-2 py-0.5 font-mono text-[10.5px] ${
+                    !detachNew ? "bg-brand/15 font-medium text-brand-text" : "text-muted-foreground hover:bg-muted/50"
+                  }`}
+                >
+                  grid
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDetachNew(true)}
+                  className={`px-2 py-0.5 font-mono text-[10.5px] ${
+                    detachNew ? "bg-brand/15 font-medium text-brand-text" : "text-muted-foreground hover:bg-muted/50"
+                  }`}
+                >
+                  detach
+                </button>
+              </div>
               <div className="ml-auto flex items-center gap-1.5">
                 <button
                   type="button"
@@ -446,6 +520,63 @@ export function SheetGrid({
             {err && <p className="font-mono text-[11px] text-destructive">{err}</p>}
           </div>
         )}
+
+        {opening && (
+          <div className="space-y-1.5 border-t border-border/70 bg-background px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <input
+                ref={openInputRef}
+                value={openPath}
+                onChange={(e) => setOpenPath(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault()
+                    void submitOpen()
+                  } else if (e.key === "Escape") {
+                    e.preventDefault()
+                    setOpening(false)
+                  }
+                }}
+                placeholder="~/path/to/document.pdf  (comma-separate for gallery)"
+                className="min-w-[14rem] flex-1 rounded border border-border/80 bg-muted/20 px-2.5 py-1 font-mono text-xs text-foreground outline-none focus:border-brand"
+              />
+              <div className="flex items-center overflow-hidden rounded border border-border/70" title="Float over sheet or tile in grid">
+                <button
+                  type="button"
+                  onClick={() => setOpenTiled(false)}
+                  className={`px-2 py-1 font-mono text-[10.5px] ${!openTiled ? "bg-brand/15 font-medium text-brand-text" : "text-muted-foreground hover:bg-muted/50"}`}
+                >
+                  float
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOpenTiled(true)}
+                  className={`px-2 py-1 font-mono text-[10.5px] ${openTiled ? "bg-brand/15 font-medium text-brand-text" : "text-muted-foreground hover:bg-muted/50"}`}
+                >
+                  tile
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={openBusy || !openPath.trim()}
+                onClick={() => void submitOpen()}
+                className="inline-flex items-center gap-1 rounded bg-brand px-2.5 py-1 font-mono text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-40"
+              >
+                <FileText className="h-3 w-3" />
+                <span>{openBusy ? "Opening…" : "Open in Rex"}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setOpening(false)}
+                className="rounded p-1 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                title="Close"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {openErr && <p className="font-mono text-[11px] text-destructive">{openErr}</p>}
+          </div>
+        )}
       </div>
 
       {/* ---- Architecture Telemetry Ribbon (Message Bus -> Workers -> ★ Goals) ---- */}
@@ -459,18 +590,41 @@ export function SheetGrid({
             <span className="text-emerald-600 dark:text-emerald-400">●</span>
             <span>Bus: {bus && bus.total > 0 ? `${bus.plugged} plugged ($0) · ${bus.woken} woken` : "4-layer blackboard live"}</span>
           </button>
-          <span className="text-border">|</span>
+          <span className="hidden text-border sm:inline">|</span>
           <span>
             {allRows.length} cels
-            {structuredRuns.length > 0 ? ` + ${structuredRuns.length} structured run${structuredRuns.length === 1 ? "" : "s"}` : ""}
+            {structuredRuns.length > 0 ? ` + ${structuredRuns.length} run${structuredRuns.length === 1 ? "" : "s"}` : ""}
             {counts.working > 0 && <span className="text-brand-text"> · {counts.working} working</span>}
             {counts.needs > 0 && <span className="text-destructive"> · {counts.needs} needs you</span>}
+            {counts.floating > 0 && <span className="text-sky-700 dark:text-sky-400"> · {counts.floating} floating</span>}
           </span>
           {sheet.hosts && sheet.hosts.length > 0 && (
             <>
-              <span className="text-border">|</span>
+              <span className="hidden text-border sm:inline">|</span>
               <span title={sheet.hosts.map((h) => `${h.label}: ${h.endpoint ?? ""}`).join("\n")}>
                 Rex: mini · {sheet.hosts.map((h) => h.label).join(" · ")}
+              </span>
+            </>
+          )}
+          {viewers.length > 0 && (
+            <>
+              <span className="hidden text-border sm:inline">|</span>
+              <span className="text-sky-700 dark:text-sky-400">
+                {viewers.length} viewer{viewers.length === 1 ? "" : "s"}
+              </span>
+            </>
+          )}
+          {tunnels.length > 0 && (
+            <>
+              <span className="hidden text-border sm:inline">|</span>
+              <span
+                title={tunnels
+                  .map((t) => `${t.ssh_agent ? "ssh-agent" : t.flavor}: ${t.address ?? t.target ?? t.label ?? t.id} (${t.connections} conn)`)
+                  .join("\n")}
+                className="text-emerald-700 dark:text-emerald-400"
+              >
+                {tunnels.length} tunnel{tunnels.length === 1 ? "" : "s"}
+                {tunnels.some((t) => t.ssh_agent) ? " (ssh)" : ""}
               </span>
             </>
           )}
@@ -671,6 +825,80 @@ export function SheetGrid({
             <Plus className="h-3.5 w-3.5" />
             <span>Add cel — set a &gt; prompt or shell command…</span>
           </button>
+        </div>
+      )}
+
+      {/* ---- Native Rex file/PDF/image viewers (session.open_items) ---- */}
+      {viewers.length > 0 && mode !== "bus" && (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 bg-muted/10 px-3 py-2 font-mono text-[10.5px]">
+          <span className="text-muted-foreground">Open in Rex ({viewers.length}):</span>
+          {viewers.map((v) => (
+            <div
+              key={v.id}
+              className="inline-flex items-center overflow-hidden rounded border border-border/70 bg-background text-foreground/85"
+            >
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5">
+                <FileText className="h-3 w-3 text-sky-600 dark:text-sky-400" />
+                <span className="max-w-[16rem] truncate">{v.label}</span>
+                {v.layer === "floating" && <span className="text-[9.5px] text-sky-700 dark:text-sky-400">float</span>}
+              </span>
+              <button
+                type="button"
+                title={v.layer === "floating" ? "Tile in Rex grid" : "Float over Rex grid"}
+                onClick={() => void postSheet(v.layer === "floating" ? "attach" : "float", { block: v.id })}
+                className="border-l border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-brand/15 hover:text-brand-text"
+              >
+                {v.layer === "floating" ? "tile" : "float"}
+              </button>
+              <button
+                type="button"
+                title="Close viewer block in Rex"
+                onClick={() => void postSheet("close", { block: v.id })}
+                className="border-l border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* ---- Detached background cels (still running in Rex via session.detach_block) ---- */}
+      {detachedBlocks.length > 0 && mode !== "bus" && (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 bg-muted/10 px-3 py-2 font-mono text-[10.5px]">
+          <span className="text-muted-foreground">Detached ({detachedBlocks.length}):</span>
+          {detachedBlocks.map(({ block, info }) => {
+            const st = stateOf(info)
+            const t = timeLabel(info, st)
+            return (
+              <div
+                key={block}
+                className={`inline-flex items-center overflow-hidden rounded border transition-colors ${
+                  picked === block
+                    ? "border-brand bg-brand/10 text-brand-text"
+                    : "border-border/70 bg-background text-foreground/85 hover:bg-muted/40"
+                }`}
+              >
+                <button type="button" onClick={() => onPick(block)} className="inline-flex items-center gap-1.5 px-2 py-0.5">
+                  <Glyph i={info} />
+                  <span>{info.label && !info.label.startsWith("Block ") ? info.label : block.slice(6, 12)}</span>
+                  {(info.job?.name || titleOf(info)) && (
+                    <span className="max-w-[13rem] truncate text-muted-foreground">· {info.job?.name || titleOf(info)}</span>
+                  )}
+                  {t && <span className="tabular-nums text-muted-foreground/80">· {t}</span>}
+                  {!!info.ports?.length && <span className="text-emerald-700 dark:text-emerald-400">:{info.ports[0]}</span>}
+                </button>
+                <button
+                  type="button"
+                  title="Attach back to visible Rex grid"
+                  onClick={() => void postSheet("attach", { block })}
+                  className="border-l border-border/60 px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-brand/15 hover:text-brand-text"
+                >
+                  attach
+                </button>
+              </div>
+            )
+          })}
         </div>
       )}
 

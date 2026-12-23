@@ -6,11 +6,11 @@
 
 // Wrap models.streamSimple so the current generation can be cut. Pi's completeSimple (compaction summaries) also goes
 // through streamSimple, so it is pointed at the unwrapped one: a steer must never cut a summary. Returns cut().
-export const cuttable = (models) => {
-	const streams = new Set();
+export const cuttable = (models: any): (() => boolean) => {
+	const streams = new Set<AbortController>();
 	const streamSimple = models.streamSimple.bind(models);
-	models.completeSimple = (model, context, options) => streamSimple(model, context, options).result(); // summaries are never cut (a cut would truncate one)
-	models.streamSimple = (model, context, options) => {
+	models.completeSimple = (model: any, context: any, options?: any) => streamSimple(model, context, options).result(); // summaries are never cut (a cut would truncate one)
+	models.streamSimple = (model: any, context: any, options?: any) => {
 		const cut = new AbortController();
 		const signal = options?.signal ? AbortSignal.any([options.signal, cut.signal]) : cut.signal;
 		const events = streamSimple(model, context, { ...options, signal });
@@ -22,8 +22,8 @@ export const cuttable = (models) => {
 					const message = await events.result();
 					// Only a cut (not a Stop or a close, which abort the task's own signal) becomes an answer.
 					if (!cut.signal.aborted || options?.signal?.aborted || message.stopReason !== "aborted") return message;
-					const { errorMessage, ...rest } = message;
-					return { ...rest, stopReason: "stop", content: message.content.filter((c) => c.type === "text") };
+					const { errorMessage: _errorMessage, ...rest } = message;
+					return { ...rest, stopReason: "stop", content: message.content.filter((c: any) => c.type === "text") };
 				} finally {
 					streams.delete(cut);
 				}
@@ -38,10 +38,10 @@ export const cuttable = (models) => {
 
 // Interrupt the current step of the run in `live` (the pi.live doc): abort its running tool calls, or cut its
 // generation. Returns what it interrupted.
-export const interrupt = async (harness, live, cut, ctx) => {
-	const tools = (live?.tools ?? []).filter((slot) => slot.taskId !== undefined && slot.status !== "done");
+export const interrupt = async (harness: any, live: any, cut: () => boolean, ctx: any): Promise<"tools" | "generation" | undefined> => {
+	const tools = (live?.tools ?? []).filter((slot: any) => slot.taskId !== undefined && slot.status !== "done");
 	if (tools.length > 0) {
-		await Promise.all(tools.map((slot) => harness.abortTask(slot.taskId, ctx)));
+		await Promise.all(tools.map((slot: any) => harness.abortTask(slot.taskId, ctx)));
 		return "tools";
 	}
 	if (live?.run !== undefined && cut()) return "generation";

@@ -10,23 +10,23 @@ const HEAD = 600;
 const PAGE = 60;
 
 // Image bytes and other huge strings are not worth shipping to read an entry: the length stands in for them.
-const slim = (v) => {
+const slim = (v: unknown): unknown => {
 	if (typeof v === "string") return v.length > 20000 && /^[A-Za-z0-9+/=\n]+$/.test(v.slice(0, 200)) ? `[${v.length} chars of base64]` : v;
 	if (Array.isArray(v)) return v.map(slim);
 	if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, slim(x)]));
 	return v;
 };
 
-const oneLine = (s, n = 160) => {
+const oneLine = (s: unknown, n = 160) => {
 	const t = String(s ?? "").replace(/\s+/g, " ").trim();
 	return t.length > n ? `${t.slice(0, n)}…` : t;
 };
 
 // What the entry says, in one line: a message's text, a tool call's name and arguments, a result's text.
-const preview = (e) => {
+const preview = (e: any) => {
 	const m = e.model?.[0];
 	if (m) {
-		const parts = (Array.isArray(m.content) ? m.content : [{ type: "text", text: m.content }]).map((c) =>
+		const parts = (Array.isArray(m.content) ? m.content : [{ type: "text", text: m.content }]).map((c: any) =>
 			c.type === "toolCall" ? `${c.name}(${oneLine(JSON.stringify(c.arguments ?? {}), 100)})` : c.type === "thinking" ? `thinking: ${c.thinking}` : c.type === "image" ? "[image]" : (c.text ?? ""),
 		);
 		return oneLine(`${m.role}${m.toolName ? ` ${m.toolName}` : ""}${m.isError ? " ERROR" : ""}: ${parts.join(" ")}`);
@@ -35,14 +35,14 @@ const preview = (e) => {
 	return oneLine(JSON.stringify(e.data ?? {}));
 };
 
-const at = (e) => e.data?.at ?? e.model?.[0]?.timestamp ?? e.at;
+const at = (e: any) => e.data?.at ?? e.model?.[0]?.timestamp ?? e.at;
 
-const row = (e) => {
+const row = (e: any) => {
 	const json = JSON.stringify(slim(e));
 	return { id: e.id, at: at(e), kind: e.kind, preview: preview(e), size: json.length, head: json.slice(0, HEAD) };
 };
 
-export const rawView = async (conv, ctx, params) => {
+export const rawView = async (conv: any, ctx: any, params: URLSearchParams) => {
 	const entry = Number(params.get("entry"));
 	if (Number.isInteger(entry) && params.get("entry")) {
 		const e = (await conv.entries({ minEntryId: entry, maxEntryId: entry }, 1, undefined, ctx)).items[0];
@@ -51,10 +51,10 @@ export const rawView = async (conv, ctx, params) => {
 	const limit = Math.min(Math.max(Number(params.get("limit")) || PAGE, 1), 200);
 	if (params.get("after") !== null) {
 		const after = Number(params.get("after")) || 0;
-		const out = [];
-		let cursor;
+		const out: any[] = [];
+		let cursor: any;
 		do {
-			const page = await conv.entries({ minEntryId: after + 1, order: "ascending" }, 200, cursor, ctx);
+			const page: any = await conv.entries({ minEntryId: after + 1, order: "ascending" }, 200, cursor, ctx);
 			out.push(...page.items);
 			cursor = page.next;
 		} while (cursor !== undefined && out.length < 400);

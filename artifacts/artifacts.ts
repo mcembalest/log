@@ -19,6 +19,7 @@ import { COMPACT_AT, CONTEXT_LIMIT } from "../usage/cost.ts";
 import { readFileSync, realpathSync, statSync, watch } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
+import { homedir } from "node:os";
 import { basename, dirname, extname, join, normalize } from "node:path";
 import { locate } from "../ref/files.ts";
 import { artifactPdf, fileName as pdfName } from "./pdf.ts";
@@ -455,6 +456,14 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 			} catch (e) {
 				return res.writeHead(400, { "content-type": "text/plain" }).end(e.message), true;
 			}
+		}
+		if (p === "/api/artifacts/by-path" && req.method === "GET") {
+			const raw = String(url.searchParams.get("path") ?? "").trim();
+			if (!raw) return res.writeHead(400, { "content-type": "application/json" }).end('{"error":"missing path"}'), true;
+			const target = normalize(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw);
+			const item = index.find((i: any) => i.path && normalize(i.path) === target);
+			if (!item) return res.writeHead(404, { "content-type": "application/json" }).end('{"error":"no artifact for path"}'), true;
+			return json(req, res, { id: item.id, thread_id: item.id, title: item.title, type: item.type, version: item.version, path: item.path, home: item.home }), true;
 		}
 		if (p === "/api/artifacts/events") {
 			// A stream of artifact events alone (tests, tools); views get them on /api/events.

@@ -3,19 +3,25 @@
 // GET /api/view → { "<key>": value }; PUT /api/view { key, value } records one (value null deletes it).
 // Kept in log_state "view" (state.ts). A value is at most 2 KB as JSON; past 1000 keys the oldest written go.
 // The client is web/src/lib/view.ts (useView).
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { getDoc, setDoc } from "./state.ts";
 
 export const VALUE_MAX = 2048;
 export const KEYS_MAX = 1000;
 
-let views;
-const load = (home) => (views ??= getDoc("view", {}, home));
+let views: Record<string, unknown> | undefined;
+const load = (home?: string): Record<string, unknown> => (views ??= getDoc("view", {}, home) as Record<string, unknown>);
 
-export async function handleView(req, res, url, { json, body, home }) {
+export async function handleView(
+	req: IncomingMessage,
+	res: ServerResponse,
+	url: URL,
+	{ json, body, home }: { json: (req: IncomingMessage, res: ServerResponse, value: unknown) => void; body: (req: IncomingMessage) => Promise<string>; home?: string },
+): Promise<boolean> {
 	if (url.pathname !== "/api/view") return false;
-	load(home);
+	const state = load(home);
 	if (req.method === "PUT") {
-		let v;
+		let v: any;
 		try {
 			v = JSON.parse(await body(req));
 		} catch {
@@ -24,17 +30,17 @@ export async function handleView(req, res, url, { json, body, home }) {
 		const key = v?.key;
 		const value = v?.value ?? null;
 		if (typeof key !== "string" || !key || key.length > 200 || JSON.stringify(value).length > VALUE_MAX) return res.writeHead(400).end(), true;
-		delete views[key]; // re-inserted last, so key order is oldest-written first
-		if (value !== null) views[key] = value;
-		const keys = Object.keys(views);
-		for (const k of keys.slice(0, Math.max(0, keys.length - KEYS_MAX))) delete views[k];
+		delete state[key]; // re-inserted last, so key order is oldest-written first
+		if (value !== null) state[key] = value;
+		const keys = Object.keys(state);
+		for (const k of keys.slice(0, Math.max(0, keys.length - KEYS_MAX))) delete state[k];
 		try {
-			setDoc("view", views, home);
+			setDoc("view", state, home);
 		} catch {
 			return res.writeHead(500).end(), true;
 		}
 		return res.writeHead(204).end(), true;
 	}
 	if (req.method !== "GET") return res.writeHead(405).end(), true;
-	return json(req, res, views), true;
+	return json(req, res, state), true;
 }

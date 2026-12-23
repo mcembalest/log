@@ -81,6 +81,10 @@ export const credentials = {
 			const key = cloudflareApiKey();
 			if (key) return { type: "api_key", key, env: { CLOUDFLARE_ACCOUNT_ID } };
 		}
+		if (id === LOCAL_PROVIDER_ID) {
+			const cfg = readLocalConfig();
+			if (cfg) return { type: "api_key", key: cfg.apiKey ?? "local" };
+		}
 		return undefined;
 	},
 	list: async () => {
@@ -89,6 +93,7 @@ export const credentials = {
 		if (!auth.google && googleApiKey()) list.push({ providerId: "google", type: "api_key" });
 		if (!auth.typesafe && typesafeApiKey()) list.push({ providerId: "typesafe", type: "api_key" });
 		if (!auth["cloudflare-workers-ai"] && cloudflareApiKey()) list.push({ providerId: "cloudflare-workers-ai", type: "api_key" });
+		if (!auth[LOCAL_PROVIDER_ID] && readLocalConfig()) list.push({ providerId: LOCAL_PROVIDER_ID, type: "api_key" });
 		return list;
 	},
 	modify: async (id: string, fn: (c: any) => any) => {
@@ -112,6 +117,7 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { typesafeProvider } from "@earendil-works/pi-ai/providers/typesafe";
 import { GEMINI_4_HELIUM, GEMINI_DECISION_2, googleDecisionsApi } from "./google-decisions.ts";
 import { DEFAULT_PI_AI_CAPABILITIES, piAiAdapter } from "./harness.ts";
+import { createLocalAdapter, LOCAL_PROVIDER_ID, readLocalConfig } from "./local.ts";
 // Gemini 3+ rejects a function call it did not sign (another model's, e.g. Opus's before a switch to Neon): "Function
 // call is missing a thought_signature". pi-ai 1.9.1's generative-ai path drops foreign signatures and sends
 // none; Google documents a sentinel that skips the check (pi-ai's interactions path uses it). So another model's
@@ -176,5 +182,6 @@ export const piAdapters = (home?: string): any[] => {
 		piAiAdapter({ id: "pi-ai-openai", provider: openaiProvider(), models: [{ alias: "GPT", ...MODELS.GPT }], capabilities: { ...DEFAULT_PI_AI_CAPABILITIES, caching: "implicit" } } as any),
 		piAiAdapter({ id: "pi-ai-typesafe", provider: typesafe, models: [], capabilities: { ...DEFAULT_PI_AI_CAPABILITIES, caching: "none" } } as any),
 		piAiAdapter({ id: "pi-ai-cloudflare", provider: cloudflareWorkersAIProvider(), models: [], capabilities: { ...DEFAULT_PI_AI_CAPABILITIES, caching: "none" } } as any),
+		createLocalAdapter(home),
 	];
 };

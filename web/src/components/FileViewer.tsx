@@ -466,8 +466,7 @@ const Empty = ({ children }: { children: React.ReactNode }) => <div className="p
 
 function TextBody({ meta, line, md, go, place, onPlace }: { meta: Meta; line?: number; md: MarkdownSetup; go: (path: string) => void; place?: Pos; onPlace: OnPlace }) {
   const { text, done, more, loaded } = useText(meta.path, meta.size)
-  const box = useRef<HTMLDivElement>(null)
-  const { zoom, zoomIn, zoomOut, resetZoom } = useReaderZoom(box, { min: 0.8, max: 2.5, doubleTapTo: 1.5 })
+  const { ref: setBox, targetRef: box, zoom, zoomIn, zoomOut, resetZoom } = useReaderZoom({ min: 0.8, max: 2.5, doubleTapTo: 1.5 })
   const markdown = useMemo<Components>(
     () => ({
       ...md.components,
@@ -567,11 +566,11 @@ function TextBody({ meta, line, md, go, place, onPlace }: { meta: Meta; line?: n
   else body = <Code text={text} name={meta.name} line={line} />
   const zoomed = Math.abs(zoom - 1) > 0.02
   return (
-    <div ref={box} data-zoom={zoom} style={zoomed ? { zoom } : undefined}>
+    <div ref={setBox} data-zoom={zoom} style={zoomed ? { zoom } : undefined}>
       {body}
       {tail}
       {readable(meta.path) && (
-        <div className="pointer-events-none sticky bottom-3 z-10 flex items-center justify-center gap-1.5" style={zoomed ? { zoom: 1 / zoom } : undefined}>
+        <div className="pointer-events-none sticky bottom-3 left-0 z-10 flex items-center justify-center gap-1.5" style={zoomed ? { zoom: 1 / zoom } : undefined}>
           <Where label={`${Math.round(zoom * 100)}%`} inline>
             {() => <ZoomControls zoom={zoom} onOut={zoomOut} onIn={zoomIn} onReset={resetZoom} />}
           </Where>
@@ -583,12 +582,11 @@ function TextBody({ meta, line, md, go, place, onPlace }: { meta: Meta; line?: n
 }
 
 function ImageViewer({ path, name }: { path: string; name: string }) {
-  const box = useRef<HTMLDivElement>(null)
-  const { zoom, zoomIn, zoomOut, resetZoom } = useReaderZoom(box, { min: 1, max: 5, doubleTapTo: 2.5 })
+  const { ref: setBox, zoom, zoomIn, zoomOut, resetZoom } = useReaderZoom({ min: 1, max: 5, doubleTapTo: 2.5 })
   const zoomed = zoom > 1.02
   return (
     <>
-      <div ref={box} data-zoom={zoom} className={cn("grid min-h-full min-w-fit p-4", zoomed ? "place-items-start" : "place-items-center")}>
+      <div ref={setBox} data-zoom={zoom} className={cn("grid min-h-full min-w-fit p-4", zoomed ? "place-items-start" : "place-items-center")}>
         <img
           src={fileUrl(path)}
           alt={name}
@@ -596,7 +594,7 @@ function ImageViewer({ path, name }: { path: string; name: string }) {
           style={zoomed ? { width: `${Math.round(zoom * 100)}vw`, maxWidth: "none" } : { maxHeight: "100%", maxWidth: "100%" }}
         />
       </div>
-      <div className="pointer-events-none sticky bottom-3 z-10 flex items-center justify-center gap-1.5">
+      <div className="pointer-events-none sticky bottom-3 left-0 z-10 flex items-center justify-center gap-1.5">
         <Where label={`${Math.round(zoom * 100)}%`} inline>
           {() => <ZoomControls zoom={zoom} onOut={zoomOut} onIn={zoomIn} onReset={resetZoom} />}
         </Where>
@@ -622,9 +620,9 @@ function Body({ loaded, line, md, go, raw, onPlace }: { loaded: Loaded; line?: n
       if (entries.filter((e) => isImage(e.name)).length >= Math.max(2, entries.length / 2)) return <Gallery path={meta.path} entries={entries} open={go} />
       return <FileList path={meta.path} entries={entries} open={go} />
     case "image":
-      return <ImageViewer path={meta.path} name={meta.name} />
+      return <ImageViewer key={meta.path} path={meta.path} name={meta.name} />
     case "pdf":
-      return <Pdf path={meta.path} size={meta.size} place={place} onPlace={onPlace} />
+      return <Pdf key={meta.path} path={meta.path} size={meta.size} place={place} onPlace={onPlace} />
     case "binary":
       return (
         <Empty>
@@ -906,7 +904,7 @@ export default function FileViewer({
       onClose={onClose}
       data-modal={library || (path === LIBRARY && !raw) ? "library" : "file"}
     >
-      <div ref={scroller} data-scroll data-reading style={{ touchAction: "pan-x pan-y pinch-zoom" }} className="relative min-h-0 flex-1 overflow-auto overscroll-contain">
+      <div ref={scroller} data-scroll data-reading style={{ touchAction: "pan-x pan-y" }} className="relative min-h-0 min-w-0 w-full flex-1 overflow-auto overscroll-contain">
         {loaded ? <Body loaded={current.at && "meta" in loaded ? { ...loaded, place: current.at } : loaded} line={current.line} md={md} go={go} raw={raw} onPlace={onPlace} /> : <Loading />}
       </div>
     </Frame>

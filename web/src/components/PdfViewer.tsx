@@ -51,7 +51,6 @@ export function JumpTo({ label, max, value, go }: { label: string; max: number; 
 }
 
 export function Pdf({ path, size, place, onPlace }: { path: string; size: number; place?: Pos; onPlace: (pos: Pos, label: string) => void }) {
-  const box = useRef<HTMLDivElement>(null)
   const mobile = useMobile()
   const [doc, setDoc] = useState<import("pdfjs-dist").PDFDocumentProxy>()
   const [ratio, setRatio] = useState(0.75)
@@ -60,7 +59,7 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
   const [fit, setFit] = useState<"width" | "page">(mobile ? "width" : "page")
   const [viewH, setViewH] = useState(800)
   const [viewW, setViewW] = useState(800)
-  const { zoom, settledZoom, zoomIn, zoomOut, resetZoom } = useReaderZoom(box, { min: 0.75, max: 4, doubleTapTo: 2 })
+  const { ref: setBox, targetRef: box, zoom, settledZoom, zoomIn, zoomOut, resetZoom } = useReaderZoom({ min: 0.75, max: 4, doubleTapTo: 2 })
 
   useEffect(() => {
     let live = true
@@ -126,6 +125,7 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
           else hi = mid
         }
         const c = cs[lo]
+        if (!c) return
         const f = Math.max(0, Math.min(1, (sc.scrollTop + 12 - c.offsetTop) / c.offsetHeight))
         setPage(lo + 1)
         onPlace({ page: lo + 1, f: Math.round(f * 1000) / 1000 }, `p. ${lo + 1} of ${doc.numPages}`)
@@ -191,12 +191,12 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
   const zoomed = Math.abs(zoom - 1) > 0.02
   return (
     <>
-      <div ref={box} data-zoom={zoom} className={cn("flex min-w-fit flex-col gap-3 bg-muted/50 p-3", zoomed ? "items-start" : "items-center")}>
+      <div ref={setBox} data-zoom={zoom} className={cn("flex min-h-full min-w-fit flex-col gap-3 bg-muted/50 p-3", zoom > 1.02 ? "items-start" : "items-center")}>
         {Array.from({ length: n }, (_, i) => (
           <canvas key={i} data-page={i + 1} className="shrink-0 bg-white shadow-sm" style={{ width: `${pagePx}px`, aspectRatio: ratio }} />
         ))}
       </div>
-      <div className="pointer-events-none sticky bottom-3 z-10 flex items-center justify-center gap-1.5">
+      <div className="pointer-events-none sticky bottom-3 left-0 z-10 flex items-center justify-center gap-1.5">
         <Where label={zoomed ? `${page} / ${n} · ${Math.round(zoom * 100)}%` : `${page} / ${n}`} inline>
           {(close) => (
             <div className="flex flex-col gap-3">

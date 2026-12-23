@@ -64,7 +64,10 @@ export const HISTORY_LINE = "Earlier history is verbatim in log.sqlite; search i
 export const TODOS_HEADING = "Open todos owned by this thread:";
 
 // One line per open todo: "- [active] id: text · next: … · gate: …".
-const oneLine = (s: unknown) => String(s ?? "").replace(/\s+/g, " ").trim();
+const oneLine = (s: unknown, max = 240) => {
+	const t = String(s ?? "").replace(/\s+/g, " ").trim();
+	return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
 export const todoBrief = (t: any) =>
 	`- [${t.status ?? "pending"}] ${t.id}: ${oneLine(t.text)}${t.next ? ` · next: ${oneLine(t.next)}` : ""}${t.gate ? ` · gate: ${oneLine(t.gate)}` : ""}`;
 
@@ -100,6 +103,9 @@ export const compactionText = ({ todos = [], entries = [] }: { todos?: any[]; en
 export const VERBATIM_HEADING = "The user's messages since the last compaction (verbatim):";
 export const VERBATIM_MAX_TOKENS = 4_000;
 const USER = "log.user";
+// Non-the user relays stored under log.user (e.g. laptop Claude Code / old handoffs): keep them from crowding the user's own
+// words out of VERBATIM_MAX_TOKENS; they remain searchable in log.sqlite via tools.history.
+const isRelay = (t: string) => /^\[(From |Handoff)/.test(t.trim()) || /Not the user speaking/.test(t.slice(0, 300));
 
 // "Sat 2030-01-05 19:26 EST", local time, as log.ts stamps inputs.
 export const stamp = (at: number | string | Date) => {
@@ -116,13 +122,14 @@ export const stamp = (at: number | string | Date) => {
 
 // entries: the compaction's entries. Returns { text ("" when he said nothing), messages, kept, omitted, tokens }.
 export const verbatimBlock = (entries: readonly any[], max = VERBATIM_MAX_TOKENS) => {
-	const said = entries.filter((e: any) => e.kind === USER && typeof e.data?.text === "string" && e.data.text.trim());
+	const said = entries.filter((e: any) => e.kind === USER && typeof e.data?.text === "string" && e.data.text.trim() && !isRelay(e.data.text));
 	const shown = [];
 	let tokens = estimateTextTokens(VERBATIM_HEADING) + 40; // the heading and an omitted line
 	for (let i = said.length - 1; i >= 0; i--) {
 		// via "card": a live block's log.send after his click (log.ts userInput): the card's words, marked as such.
 		const { text, at, from, via } = said[i].data;
-		const one = `[${Number.isFinite(at) ? stamp(at) : "time unknown"}${from ? ` · ${from}` : ""}${via ? ` · via a ${via}, not typed` : ""}]\n${text}`;
+		const clean = String(text).replace(/\n*<recall>[\s\S]*?<\/recall>/g, "").trimEnd();
+		const one = `[${Number.isFinite(at) ? stamp(at) : "time unknown"}${from ? ` · ${from}` : ""}${via ? ` · via a ${via}, not typed` : ""}]\n${clean}`;
 		const t = estimateTextTokens(one) + 1;
 		if (tokens + t > max) break;
 		shown.unshift(one);

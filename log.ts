@@ -22,6 +22,8 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { COMPACT_AT, CONTEXT_LIMIT, compaction, recordUsageDaily, readSnapshots, stream, usageReport } from "./usage/cost.ts";
 import { compactionHook, compactionText, handoffTool, threadTodos } from "./harness/compaction.ts";
+import { createFailoverController, resolveModelChoice } from "./harness/failover.ts";
+import { createSignalBroker } from "./harness/signals.ts";
 import { viewHook } from "./harness/view.ts";
 import { mailer } from "./harness/mail.ts";
 import { incidentTool } from "./memory/incident.ts";
@@ -72,12 +74,12 @@ import { drivers, setWorkerModel, signedIn, warmAccounts, WORKER_MODELS } from "
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, setNeonPlan, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
-import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, createSys1ResultStore, sqlTool } from "./server/codemode-calls.ts";
+import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, createSys1ResultStore, createSys2ResultStore, sqlTool } from "./server/codemode-calls.ts";
 import { migrate as migrateSideFiles } from "./scripts/one-record.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
 import { authPath, credentials, envModel, modelName, MODELS, piAdapters } from "./harness/models.ts";
-import { bashCap, codemodeMeter, replaySafe } from "./harness/codemode.ts";
+import { bashCap, CODEMODE_MAX_OUTPUT_TOKENS, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe } from "./harness/codemode.ts";
 import { harnessText, latentText, memoryText, preambleText, rexcelText, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, recent, text, toMessage, TURNS } from "./server/messages.ts";
@@ -166,10 +168,8 @@ let settleMs; // how long this run holds before telling the user about the exits
 	}
 }
 process.on("exit", (code) => endRun(home, code === 0 ? "exit" : `exit ${code}`));
-// Listeners (listeners.ts, analysis/listeners/DESIGN.md): thread-defined outside streams, in log.sqlite's own tables
-// `listeners` and `listener_runs`; the `listener` tool (script-only, like standing) and one 60 s tick below.
+// Listeners (listeners.ts): thread-defined outside streams in log.sqlite; script-only tool + 60 s tick.
 const listenerStore = openListenerStore(dbPath, { busyTimeout: 0 });
-// Keys (keys.ts): the `keys` table, its script-only tool and the keys section, in every thread.
 const keysDb = openKeys(dbPath);
 const listenerSources = { software: softwareSource(), daily: dailySource({ db: listenerStore.db }) };
 const listenerTool = defineTool({
@@ -177,13 +177,10 @@ const listenerTool = defineTool({
 	subject: (a: any) => ({ action: a?.action ?? "list", ...(a?.name ? { name: a.name } : {}), ...(a?.id != null ? { id: a.id } : {}) }),
 	execute: async (args, api) => ({ output: [{ type: "text", text: await listenerOp({ store: listenerStore, sources: listenerSources }, api.conversationId, args) }] }),
 });
-// A failed Session never recovers, so log doesn't keep serving it:
-// heal() records why and exits, and launchd's KeepAlive (or `rexcel serve`'s loop) starts log on a fresh one.
-let harnessRef; // set once the Harness is open
+let harnessRef;
 let healing = false;
-// heal() may run before `push` (below) is set up: a push from there is skipped then, not a crash.
 const tellPush = (line) => { try { push.notify(line, "log-heal"); } catch {} };
-let held; // { cause, holdMs, at } while a braked run holds on its loop's cause (heal.ts holding())
+let held;
 const heal = (reason, error) => {
 	if (healing) return;
 	healing = true;
@@ -243,8 +240,8 @@ try {
 recordQuota(models); // Anthropic rate-limit headers onto each request span (quota.ts); before cuttable, so compaction calls count
 const cut = cuttable(models); // lets a steer cut the answer streaming now (steer.ts)
 const registry = createRegistry();
-const images = await createNodePiImages();
-for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }) })]) registry.install(e);
+const images = await createNodePiImages(), llmQuery = createLlmQuery({ isTripped: (p) => failover?.isTripped(p) ?? false });
+for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }), maxOutputTokens: CODEMODE_MAX_OUTPUT_TOKENS, maxConcurrentModelCalls: codemodeModelConcurrency(), globals: [llmQuery.global] }), llmQuery.extension()]) registry.install(e);
 registry.install(
 	defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],
@@ -260,8 +257,8 @@ registry.install(
 				},
 				midTurn: (cid) => harnesses.midTurn(cid),
 			}),
-			// Each call reads a view of the record (harness/view.ts): append-only while warm, stubbed across cold gaps.
-			viewHook({ leanSections: (cid) => ({ standing: `<standing>\n${standingSection(home, cid)}\n</standing>`, keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>` }) }),
+			// Each call reads a view of the record (harness/view.ts): append-only while warm, collapsed across cold gaps.
+			viewHook({ leanSections: async (cid) => { const p = await pinnedSection(); return { ...(p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : {}), standing: `<standing>\n${standingSection(home, cid)}\n</standing>`, keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>` }; } }),
 			mail.hook, // tells wait in a mailbox until the thread wakes, or 6 h (harness/mail.ts)
 		],
 		sections: [
@@ -284,10 +281,8 @@ registry.install(
 	}),
 );
 
-// Artifacts (artifacts.ts): the artifact tool, here and in each artifact's own thread.
-for (const e of [artifactExtension, codemodeMeter(createCodemodeMeterStore(dbPath), createSys1ResultStore(dbPath))]) registry.install(e);
-// The harnesses' one GenerationTask extension (harness.ts): which thread a request is for, for a harness that keeps
-// its own session (Neon), and that harness's own tool calls committed as entries after each response.
+const signals = createSignalBroker({ home, harness: () => harness, ctx });
+for (const e of [artifactExtension, signals.extension(), codemodeMeter(createCodemodeMeterStore(dbPath), createSys1ResultStore(dbPath), createSys2ResultStore(dbPath))]) registry.install(e);
 registry.install(harnesses.extension());
 
 // One environment per thread; its shell's REXCEL_THREAD=<conversation id> makes `rexcel set` route job notes back here.
@@ -334,15 +329,20 @@ const openTodos = async (cid) =>
 if (envModel) await root.configure({ model: envModel }, ctx);
 let model = (await root.agent(ctx)).model;
 
-// A switch made while log is busy applies from its next model call.
-const setModel = async (name) => {
-	if (!MODELS[name]) return;
-	if (["openai", "google"].includes((MODELS as any)[name].provider) && !signedIn(authPath, (MODELS as any)[name].provider)) return;
-	await root.configure({ model: MODELS[name] }, ctx);
+const applyModelRef = async (ref: any) => {
+	await root.configure({ model: ref }, ctx);
 	model = (await root.agent(ctx)).model;
-	await artifacts.setModel(MODELS[name]);
+	await artifacts.setModel(ref);
 	broadcast({ type: "model", model: modelName(model) });
 };
+const setModel = async (name: string) => { const r = resolveModelChoice(name, { authPath, home }); if (!r.ok) return r; await applyModelRef(r.ref); failover.resetProvider(r.ref.provider); return r; };
+const failover = createFailoverController({
+	home, authPath, currentModel: () => model, switchAll: applyModelRef,
+	switchThread: async (tid, ref) => { const c = await harness.conversation(tid, ctx).catch(() => undefined); if (!c) return false; await c.configure({ model: ref }, ctx); if (Number(tid) === Number(root.id)) model = (await root.agent(ctx)).model; return true; },
+	continueThread: async (tid) => { const c = await harness.conversation(tid, ctx).catch(() => undefined); if (c) await c.submit({ type: "continue" }, ctx); },
+	notify: async (text) => { tellPush(text); await root.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx).catch(() => {}); },
+});
+registry.install(failover.extension());
 
 // ---- Inputs ----
 
@@ -658,6 +658,7 @@ const events = startEvents({
 	// A job set from another thread (its record's from) is told there, in the third person; the Workers thread
 	// hears the rest (main's, the night's, its own), with its role appended, or the main chat if Workers is gone.
 	deliver: async (note, notes, at) => {
+		for (const n of notes ?? []) if (n.id) signals.deliverJob(n.id, { cel: n.cel, outcome: n.outcome ?? "reported", result: n.line, at }).catch(() => {});
 		const by = new Map();
 		for (const n of notes ?? []) if (n.from && Number(n.from) !== root.id && Number(n.from) !== WORKERS_THREAD && n.line) by.set(n.from, [...(by.get(n.from) ?? []), n]);
 		const workers = await harness.conversation(WORKERS_THREAD, ctx).catch(() => undefined);
@@ -737,6 +738,7 @@ sharedList.ids = () => new Set(todos.map((t) => t.id));
 // A card's words don't mark it: a live block can't take a gate off his list. note: what the
 // server adds (an approval it wrote). false when there is no Todos thread (the word goes to the main chat).
 const todoWord = async (id, said, draft, { mark = true, note } = {}) => {
+	signals.deliverGate(id, { choice: said, by: "max" }).catch(() => {});
 	if (mark && todos.some((t) => t.id === id))
 		await root
 			.commit(async (tx) => {
@@ -750,27 +752,15 @@ const todoWord = async (id, said, draft, { mark = true, note } = {}) => {
 	const owner = typeof t?.owner === "number" && t.owner !== TODOS_THREAD && t.owner !== root.id ? await harness.conversation(t.owner, ctx).catch(() => undefined) : undefined;
 	const conv = owner ?? (await harness.conversation(TODOS_THREAD, ctx).catch(() => undefined));
 	if (!conv) return false;
-	const role = owner ? OWNER_ROLE : TODOS_ROLE;
-	const about = `${note ? `\n\n${note}` : ""}${t ? `\n\n(The todo as it stands: ${JSON.stringify(t)})\n${role}` : `\n${role}`}`;
+	const about = `${note ? `\n\n${note}` : ""}${t ? `\n\n(The todo as it stands: ${JSON.stringify(t)})\n${owner ? OWNER_ROLE : TODOS_ROLE}` : `\n${owner ? OWNER_ROLE : TODOS_ROLE}`}`;
 	const content = typeof draft.content === "string" ? draft.content + about : [...draft.content, { type: "text", text: about }];
 	await conv.submit({ ...draft, content, whenBusy: "followUp" }, ctx);
 	return true;
 };
-// Personal organs (plugins/personal.ts: tweets, sharing + feedback, reading, scan, night), registered behind plugins.ts;
-// LOG_PLUGINS=none (or no plugins/personal.ts) leaves core log alone.
 const plugins = createPluginRegistry()
 	.registerAll(personalPlugins)
-	.start({
-		home,
-		dir,
-		port: PORT,
-		harness,
-		thirdInput,
-		ctx,
-		token: API_TOKEN,
-		submitUser: (text, from) => root.submit(userInput(text, from), ctx),
-		note: (text) => root.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx),
-	});
+	.start({ home, dir, port: PORT, harness, thirdInput, ctx, token: API_TOKEN, submitUser: (text, from) => root.submit(userInput(text, from), ctx), note: (text) => root.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx) });
+for (const ext of plugins.extensions()) registry.install(ext);
 
 // Listeners' one tick (listeners.ts): every 60 s, each due listener polls its source and notes its matches to its own
 // thread.
@@ -874,8 +864,9 @@ const serve = async (req, res) => {
 	// Health (heal.ts): the Session ok or failed, the last error, uptime, restarts today.
 	if (url.pathname === "/api/health") {
 		const h = health(home, { startedAt, failure: harness.failure });
+		const failed = plugins.failed();
 		res.writeHead(h.ok ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });
-		return res.end(JSON.stringify({ ...h, plugins: plugins.names() }));
+		return res.end(JSON.stringify({ ...h, plugins: plugins.names(), ...(failed.length ? { pluginsFailed: failed } : {}) }));
 	}
 	// A failed Session (log is about to restart, or holds): a send is answered now, not left hanging until the process
 	// ends. The client's one retry (lib/send.ts) takes a 503 as the gateway errors.
@@ -946,10 +937,8 @@ const serve = async (req, res) => {
 		return json(req, res, await harnesses.mcp(JSON.parse((await body(req)) || "{}")));
 	}
 	if (url.pathname === "/api/model" && req.method === "POST") {
-		const { model: name } = JSON.parse(await body(req));
-		await setModel(name);
-		res.writeHead(204).end();
-		return;
+		const r = await setModel(JSON.parse(await body(req))?.model);
+		return void (r.ok ? res.writeHead(204).end() : res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: r.error })));
 	}
 	// The contact card's two driver rows (drivers.ts): the options as finished phrases, and the Workers choice.
 	if (url.pathname === "/api/drivers" && req.method === "GET")
@@ -1122,6 +1111,7 @@ const serve = async (req, res) => {
 	if (await artifacts.handle(req, res, url, { json, body, send })) return;
 	if (await handleUpload(req, res, url, { media, json })) return;
 	if (await plugins.handle(req, res, url, { json, body, send })) return; // personal organs (plugins/personal.ts)
+	if (await signals.handle(req, res, url, { json, body }) || await failover.handle(req, res, url, { json, body })) return;
 	if (await push.handle(req, res, url, { json, body })) return;
 	if (await handleFiles(req, res, url, { media, send, pageOnEmbed: (q, r) => rendersAsPage(q) && (toEmbed(q, r), true) })) return;
 	if (await handleMemory(req, res, url, { json, dbPath, body })) return;

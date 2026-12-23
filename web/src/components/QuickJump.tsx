@@ -2,7 +2,7 @@
 // TCP ports, ~/Ref files, artifacts/rooms, and open todos. Inspired by pi-roam's unified switcher; zero extra deps.
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { BookOpen, CheckSquare, FileText, Folder, Layers, Search, Sparkles, Terminal, X } from "lucide-react"
+import { BookOpen, CheckSquare, Compass, FileText, Folder, Layers, Search, Terminal, X } from "lucide-react"
 import { LIBRARY, openModal, type Modal } from "@/lib/modals"
 import { Button } from "@/components/ui/button"
 import type { Todo } from "@/components/TodoModal"
@@ -189,7 +189,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                       : item.group === "Todos" ? CheckSquare
                       : item.group === "Artifacts" ? (item.hint?.startsWith("room") ? Folder : FileText)
                       : item.id === "sys:workers" ? Terminal
-                      : item.id === "sys:explorer" ? Sparkles
+                      : item.id === "sys:explorer" ? Compass
                       : Layers
                     return (
                       <button

@@ -15,8 +15,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { logHome } from "./places.ts";
 
-const dbs = new Map();
-export const stateDb = (home = logHome()) => {
+const dbs = new Map<string, DatabaseSync>();
+export const stateDb = (home = logHome()): any => {
 	let db = dbs.get(home);
 	if (!db) {
 		db = new DatabaseSync(`${home}/log.sqlite`, { timeout: 5000 });
@@ -28,13 +28,13 @@ export const stateDb = (home = logHome()) => {
 };
 
 // A record by key ("" is a store's one document).
-export const get = (store, key, fallback, home) => {
-	const r = stateDb(home).prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(store, key);
+export const get = (store: string, key: string, fallback?: any, home?: string): any => {
+	const r = stateDb(home).prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(store, key) as { value: string } | undefined;
 	return r ? JSON.parse(r.value) : fallback;
 };
-export const set = (store, key, value, home, at = Date.now()) =>
+export const set = (store: string, key: string, value: unknown, home?: string, at = Date.now()): void =>
 	void stateDb(home).prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(store, key, JSON.stringify(value), at);
-const tx = (db, fn) => {
+const tx = (db: DatabaseSync, fn: () => void): void => {
 	db.exec("BEGIN IMMEDIATE");
 	try {
 		fn();
@@ -44,14 +44,14 @@ const tx = (db, fn) => {
 		throw e;
 	}
 };
-export const getDoc = (store, fallback, home) => get(store, "", fallback, home);
-export const setDoc = (store, value, home, at) => set(store, "", value, home, at);
+export const getDoc = (store: string, fallback?: any, home?: string): any => get(store, "", fallback, home);
+export const setDoc = (store: string, value: unknown, home?: string, at?: number): void => set(store, "", value, home, at);
 const APPEND = `INSERT INTO log_state (store, key, value, at)
 	SELECT ?1, printf('%012d', coalesce(CAST(max(key) AS INTEGER), 0) + 1), ?2, ?3 FROM log_state WHERE store = ?1`;
-export const append = (store, value, home, at = Date.now()) =>
+export const append = (store: string, value: unknown, home?: string, at = Date.now()): void =>
 	void stateDb(home).prepare(APPEND).run(store, JSON.stringify(value), at);
 // Several lines in one transaction.
-export const appendAll = (store, values, home, at = Date.now()) => {
+export const appendAll = (store: string, values: readonly unknown[], home?: string, at = Date.now()): void => {
 	const db = stateDb(home);
 	const st = db.prepare(APPEND);
 	tx(db, () => {
@@ -59,7 +59,7 @@ export const appendAll = (store, values, home, at = Date.now()) => {
 	});
 };
 // Many records, [store, key, value] each, in one transaction.
-export const setMany = (rows, home, at = Date.now()) => {
+export const setMany = (rows: readonly [string, string, unknown][], home?: string, at = Date.now()): void => {
 	const db = stateDb(home);
 	const st = db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)");
 	tx(db, () => {
@@ -67,27 +67,28 @@ export const setMany = (rows, home, at = Date.now()) => {
 	});
 };
 // Every record of a store, [key, value] each, by key.
-export const entries = (store, home) =>
-	stateDb(home)
-		.prepare("SELECT key, value FROM log_state WHERE store = ? ORDER BY key")
-		.all(store)
-		.map((r) => [r.key, JSON.parse(r.value)]);
-export const del = (store, key, home) => void stateDb(home).prepare("DELETE FROM log_state WHERE store = ? AND key = ?").run(store, key);
+export const entries = (store: string, home?: string): [string, any][] =>
+	(stateDb(home).prepare("SELECT key, value FROM log_state WHERE store = ? ORDER BY key").all(store) as { key: string; value: string }[]).map((r) => [
+		r.key,
+		JSON.parse(r.value),
+	]);
+export const del = (store: string, key: string, home?: string): void =>
+	void stateDb(home).prepare("DELETE FROM log_state WHERE store = ? AND key = ?").run(store, key);
 // A store's records as one object, key -> value: the engine's stores (address or block -> entry; workers/engine.lua).
-export const byKey = (store, home) => Object.fromEntries(entries(store, home));
+export const byKey = (store: string, home?: string): Record<string, any> => Object.fromEntries(entries(store, home));
 // Records older than `ms` (by when written) leave the store.
-export const dropOlder = (store, ms, home) => void stateDb(home).prepare("DELETE FROM log_state WHERE store = ? AND at < ?").run(store, ms);
-export const clear = (store, home) => void stateDb(home).prepare("DELETE FROM log_state WHERE store = ?").run(store);
+export const dropOlder = (store: string, ms: number, home?: string): void =>
+	void stateDb(home).prepare("DELETE FROM log_state WHERE store = ? AND at < ?").run(store, ms);
+export const clear = (store: string, home?: string): void => void stateDb(home).prepare("DELETE FROM log_state WHERE store = ?").run(store);
 
 // A log's newest sequence number (its line count), 0 when empty.
-export const lastKey = (store, home) =>
-	Number(stateDb(home).prepare("SELECT max(key) AS k FROM log_state WHERE store = ?").get(store)?.k ?? 0);
+export const lastKey = (store: string, home?: string): number =>
+	Number((stateDb(home).prepare("SELECT max(key) AS k FROM log_state WHERE store = ?").get(store) as { k?: string | number | null } | undefined)?.k ?? 0);
 // A log's lines, oldest first; `after`: only those written after that ms.
-export const lines = (store, home, { after = -1 } = {}) =>
-	stateDb(home)
-		.prepare("SELECT value FROM log_state WHERE store = ? AND at > ? ORDER BY key")
-		.all(store, after)
-		.map((r) => JSON.parse(r.value));
+export const lines = (store: string, home?: string, { after = -1 }: { after?: number } = {}): any[] =>
+	(stateDb(home).prepare("SELECT value FROM log_state WHERE store = ? AND at > ? ORDER BY key").all(store, after) as { value: string }[]).map((r) =>
+		JSON.parse(r.value),
+	);
 
 // `bun state.ts get <store>` prints a document (a log: its lines); `bun state.ts set <store> '<json>'` replaces one,
 // for the stores people set by hand (night, pdf). LOG_HOME picks the home.

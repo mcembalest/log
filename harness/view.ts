@@ -4,45 +4,38 @@
 // - while a thread is warm (consecutive full-view turns within COLD_GAP_MS), the boundary NEVER moves — the view is
 //   strictly append-only so the KV cache holds at ~99% hit rate (on Neon's 20x cacheRead discount, moving the boundary
 //   while warm costs $0.40-$1.20 to save $0.002-$0.007/call);
-// - across a cold gap (> COLD_GAP_MS idle, when the cache has already expired), the boundary advances to KEEP tokens
-//   before the cold turn's start, stubbing earlier tool outputs to shrink the cold reload and then locking again for
-//   the entire new warm session;
-// - before the boundary, the user's and other threads' messages and the thread's own replies stay verbatim; thinking is
-//   dropped; a tool call keeps its name and short arguments (long strings are clipped); a tool result over STUB_MIN
-//   tokens becomes a one-line stub naming the call and the entry that holds it, which tools.history({ id, full: true })
-//   returns.
-// Each request rebuilds it deterministically from the persisted message timestamps alone (no in-memory state), so the
-// cached prefix survives turns, steers, letters and server restarts.
+// - across a cold gap (> COLD_GAP_MS idle, when the cache has already expired), the boundary advances so at most KEEP
+//   tokens before the cold turn's start stay verbatim, then locks again for the entire new warm session;
+// - before the boundary:
+//   - all pre-boundary system updates fold into ONE clean leading system message (out[0]), eliminating duplicate
+//     toolsAdded/harness/rexcel copies and refreshing live pinned/standing/keys (snapshotted per cold session so the
+//     warm prefix stays byte-identical);
+//   - the user's and other threads' messages stay verbatim (minus stale auto-injected <recall> blocks);
+//   - thinking is dropped; completed pre-boundary toolCall/toolResult chains collapse into a compact one-line trace
+//     naming the tool counts and entry IDs (`tools.history({ id, full: true })` returns any verbatim result), while
+//     the thread's own text replies stay verbatim and adjacent assistant spans merge for strict alternation.
+// Each request rebuilds it deterministically from the persisted message timestamps alone, so the cached prefix
+// survives turns, steers, letters and server restarts.
 // On for the threads in VIEW_THREADS (the pilot), or every thread with LOG_VIEW=all.
 import { GenerationTask, hook } from "@earendil-works/pi-durable";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 
-// Keep the leading system message immutable at out[0] so advancing the boundary never mutates token 0 (which busts the
-// entire KV cache). Any system updates between 0 and start collapse into one net delta placed right at the boundary.
-const foldSystemDelta = (sys: any[]) => {
-	if (sys.length <= 1) return undefined;
-	const base = sys[0];
-	const merged = getCurrentSystemMessage(sys);
-	if (!merged) return undefined;
-	const baseSec = base.sections ?? {};
-	const mergedSec = merged.sections ?? {};
-	const sections: Record<string, string | null> = {};
-	for (const [k, v] of Object.entries(mergedSec)) if (baseSec[k] !== v) sections[k] = v;
-	for (const k of Object.keys(baseSec)) if (!(k in mergedSec)) sections[k] = null;
-	const baseTools = new Map((base.toolsAdded ?? []).map((t: any) => [t.name, JSON.stringify(t)]));
-	const mergedTools = new Map((merged.toolsAdded ?? []).map((t: any) => [t.name, t]));
-	const toolsAdded = [...mergedTools.values()].filter((t: any) => baseTools.get(t.name) !== JSON.stringify(t));
-	const toolsRemoved = [...baseTools.keys()].filter((n) => !mergedTools.has(n)).map((name) => ({ name }));
-	const extra = sys.slice(1).map((m) => textOf(m.content).trim()).filter(Boolean).join("\n\n");
-	if (!Object.keys(sections).length && !toolsAdded.length && !toolsRemoved.length && !extra) return undefined;
-	return {
-		role: "system",
-		content: extra,
-		...(Object.keys(sections).length ? { sections } : {}),
-		...(toolsAdded.length ? { toolsAdded } : {}),
-		...(toolsRemoved.length ? { toolsRemoved } : {}),
-		timestamp: sys.at(-1).timestamp ?? merged.timestamp ?? 0,
-	};
+const applyLiveSections = (head: any, extraSections?: Record<string, string | null>) => {
+	if (!head) return undefined;
+	if (!extraSections || !Object.keys(extraSections).length) return head;
+	const sections: Record<string, string> = { ...(head.sections ?? {}) };
+	for (const [k, v] of Object.entries(extraSections)) {
+		if (v === null) delete sections[k];
+		else sections[k] = v;
+	}
+	return { ...head, sections };
+};
+
+const stripRecall = (content: any): any => {
+	const strip = (s: string) => s.replace(/\n*<recall>[\s\S]*?<\/recall>/g, "").trimEnd();
+	if (typeof content === "string") return strip(content);
+	if (!Array.isArray(content)) return content;
+	return content.map((p: any) => (p?.type === "text" && typeof p.text === "string" ? { ...p, text: strip(p.text) } : p));
 };
 
 export const VIEW_THREADS = new Set([16670, 25243]);
@@ -76,7 +69,7 @@ export const leanStart = (messages: readonly any[]) => {
 	}
 	return start;
 };
-export const leanView = (messages: readonly any[], extraSections?: Record<string, string>) => {
+export const leanView = (messages: readonly any[], extraSections?: Record<string, string | null>) => {
 	const start = leanStart(messages);
 	if (start < 0) return undefined;
 	const m = messages[start];
@@ -87,19 +80,17 @@ export const leanView = (messages: readonly any[], extraSections?: Record<string
 export const viewOn = (cid: number | string) => process.env.LOG_VIEW !== "off" && (process.env.LOG_VIEW !== "pilot" || VIEW_THREADS.has(Number(cid)));
 
 const tok = (s: unknown) => Math.round(String(s ?? "").length / 4);
-export const STUB_MIN = 200; // tokens: a result this small stays verbatim
-const ARG_MAX = 600; // characters: a longer string argument of an earlier call is clipped
-export const KEEP = 40_000; // tokens: at least this much before a cold gap stays whole
+export const STUB_MIN = 200; // tokens: fallback stub floor for any boundary-straddling toolResult
+const ARG_MAX = 600; // characters: fallback arg clip for any boundary-straddling toolCall
+export const KEEP = 12_000; // tokens: at most this much pre-cold-gap raw tool output stays verbatim; older turns collapse
 export const COLD_GAP_MS = 60 * 60_000; // 1 hour: only advance the stub boundary across a cold gap, never while warm
 
-// Every "Updated system prompt section" since the last compaction stays in the transcript; lean wakes drop the whole
-// transcript anyway, so folding them into one leading message saves ~70k of superseded updates with no prefix to break.
-// extraSections refreshes sections frozen between compactions (standing, keys) since lean wakes drop the transcript.
-const foldSystem = (messages: readonly any[], extraSections?: Record<string, string>) => {
+// Every "Updated system prompt section" since the last compaction stays in the transcript; folding them into one
+// leading system message removes duplicate toolsAdded/section snapshots with zero warm cache busts (cold-gap only).
+const foldSystem = (messages: readonly any[], extraSections?: Record<string, string | null>) => {
 	const head = getCurrentSystemMessage(messages.filter((m) => m.role === "system"));
 	if (!head) return [];
-	if (!extraSections || !Object.keys(extraSections).length) return [head];
-	return [{ ...head, sections: { ...(head.sections ?? {}), ...extraSections } }];
+	return [applyLiveSections(head, extraSections)];
 };
 
 // The start of the current in-flight turn: the first user message after the last finished assistant turn.
@@ -140,7 +131,9 @@ export const coldLimit = (messages: readonly any[], limit = currentTurnStart(mes
 };
 
 const sizeOf = (m: any) => tok(m.role === "toolResult" ? resultText(m.content) : typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""));
-// The first message sent whole: the last user message at or before KEEP tokens prior to the latest cold gap.
+// The first message sent whole: walk back from the latest cold gap `cut` keeping at most KEEP tokens of pre-cut raw
+// tool outputs verbatim; if even the single turn before `cut` exceeds KEEP, `start = cut` (its user message and final
+// assistant reply still stay verbatim, while its stale tool calls/results collapse). Never lands mid-tool-loop.
 // Frozen across all warm turns and tool loops; only advances when a new turn starts after > COLD_GAP_MS idle.
 export const boundary = (messages: readonly any[]) => {
 	const cut = coldLimit(messages);
@@ -148,10 +141,24 @@ export const boundary = (messages: readonly any[]) => {
 	const pos: number[] = [];
 	let total = 0;
 	for (let i = 0; i < cut; i++) pos.push(total), (total += sizeOf(messages[i]));
-	const q = total - KEEP;
-	if (q <= 0) return -1;
-	let start = -1;
-	for (let i = 0; i < cut && pos[i] <= q; i++) if (messages[i].role === "user") start = i;
+	if (total <= KEEP) return -1;
+	// Track open toolCall IDs so we never pick a mid-turn steer user message while a tool call is still unresolved.
+	const cleanUser = new Set<number>();
+	const openCalls = new Set<string>();
+	for (let i = 0; i < cut; i++) {
+		const m = messages[i];
+		if (m.role === "user" && openCalls.size === 0) cleanUser.add(i);
+		else if (m.role === "assistant") {
+			for (const p of m.content ?? []) if (p.type === "toolCall") openCalls.add(p.id);
+		} else if (m.role === "toolResult" && m.toolCallId) {
+			openCalls.delete(m.toolCallId);
+		}
+	}
+	let start = cut;
+	for (let i = cut - 1; i >= 0; i--) {
+		if (total - pos[i] > KEEP) break;
+		if (cleanUser.has(i)) start = i;
+	}
 	return start;
 };
 
@@ -169,33 +176,98 @@ const clipArgs = (v: any): any =>
 	: v;
 
 // messages: pi-ai messages as pi-durable built them; entryOf(toolCallId) -> the result's entry id, if known.
-export const buildView = (messages: readonly any[], entryOf: (id: string) => number | undefined = () => undefined): any[] => {
+// extraSections: optional live sections (pinned/standing/keys) applied to the folded leading system message at cold
+// boundaries so collapsed pre-boundary tool calls never cause standing/key/pin drift.
+export const buildView = (
+	messages: readonly any[],
+	entryOf: (id: string) => number | undefined = () => undefined,
+	extraSections?: Record<string, string | null>,
+): any[] => {
 	const start = boundary(messages);
 	if (start <= 0) return messages as any[];
-	const calls = new Map<string, string>(); // toolCallId -> "name: what"
-	// Keep messages[0] verbatim so advancing `start` never mutates token 0; fold superseded pre-boundary system updates
-	// into a single compact delta placed right before `start`.
-	const prefixSys = messages.slice(0, start).filter((m) => m.role === "system");
-	const out: any[] = prefixSys.length ? [prefixSys[0]] : [];
-	const delta = foldSystemDelta(prefixSys);
-	for (let i = 0; i < messages.length; i++) {
+	// Pair toolCalls and toolResults strictly before `start`; any rare boundary-straddling pair stays intact.
+	const preCalls = new Set<string>();
+	const preResults = new Set<string>();
+	for (let i = 0; i < start; i++) {
 		const m = messages[i];
-		if (i === start && delta) out.push(delta);
-		if (i < start && m.role === "system") continue;
-		if (i >= start || m.role === "user") { out.push(m); continue; }
 		if (m.role === "assistant") {
-			const content = [];
+			for (const p of m.content ?? []) if (p.type === "toolCall") preCalls.add(p.id);
+		} else if (m.role === "toolResult" && m.toolCallId) {
+			preResults.add(m.toolCallId);
+		}
+	}
+	const paired = new Set([...preCalls].filter((id) => preResults.has(id)));
+	const calls = new Map<string, string>(); // fallback labels for any unpaired toolCall
+
+	// Fold all pre-boundary system updates into one clean leading system message (start only moves across >1h cold gaps).
+	const out: any[] = foldSystem(messages.slice(0, start), extraSections);
+
+	let spanCounts = new Map<string, number>();
+	let spanIds: number[] = [];
+	let spanTexts: string[] = [];
+	let spanTemplate: any = null;
+	const flushSpan = () => {
+		if (!spanTemplate && !spanTexts.length && !spanCounts.size) return;
+		const parts: any[] = [];
+		if (spanCounts.size) {
+			const total = [...spanCounts.values()].reduce((a, b) => a + b, 0);
+			const byName = [...spanCounts.entries()]
+				.sort((a, b) => b[1] - a[1])
+				.map(([k, v]) => (v > 1 ? `${k}×${v}` : k))
+				.join(", ");
+			const range = spanIds.length
+				? spanIds.length <= 3
+					? spanIds.map((x) => `e${x}`).join(",")
+					: `e${Math.min(...spanIds)}..e${Math.max(...spanIds)}`
+				: "log.sqlite";
+			parts.push({ type: "text", text: `[earlier tools: ${total} (${byName}; ${range}), tools.history reads them]` });
+		}
+		for (const t of spanTexts) parts.push({ type: "text", text: t });
+		if (parts.length) out.push({ ...(spanTemplate ?? { role: "assistant" }), content: parts, stopReason: "stop" });
+		spanCounts = new Map();
+		spanIds = [];
+		spanTexts = [];
+		spanTemplate = null;
+	};
+
+	for (let i = 0; i < start; i++) {
+		const m = messages[i];
+		if (m.role === "system") continue;
+		if (m.role === "user") {
+			flushSpan();
+			out.push({ ...m, content: stripRecall(m.content) });
+			continue;
+		}
+		if (m.role === "assistant") {
+			const keptCalls: any[] = [];
 			for (const p of m.content ?? []) {
 				if (p.type === "thinking" || p.type === "redactedThinking") continue;
-				if (p.type === "toolCall") {
+				if (p.type === "toolCall" && paired.has(p.id)) {
+					spanCounts.set(p.name, (spanCounts.get(p.name) ?? 0) + 1);
+					const eid = entryOf(p.id);
+					if (eid) spanIds.push(eid);
+					spanTemplate ??= m;
+				} else if (p.type === "text") {
+					if (p.text?.trim()) {
+						spanTexts.push(p.text);
+						spanTemplate ??= m;
+					}
+				} else if (p.type === "toolCall") {
 					calls.set(p.id, `${p.name}: ${what(p.arguments)}`);
-					content.push({ ...p, arguments: clipArgs(p.arguments) });
-				} else content.push(p);
+					keptCalls.push({ ...p, arguments: clipArgs(p.arguments) });
+				} else {
+					keptCalls.push(p);
+				}
 			}
-			if (content.length) out.push({ ...m, content });
+			if (keptCalls.length) {
+				flushSpan();
+				out.push({ ...m, content: keptCalls });
+			}
 			continue;
 		}
 		if (m.role === "toolResult") {
+			if (paired.has(m.toolCallId)) continue;
+			flushSpan();
 			const text = resultText(m.content);
 			const t = tok(text);
 			if (t <= STUB_MIN) { out.push(m); continue; }
@@ -204,8 +276,11 @@ export const buildView = (messages: readonly any[], entryOf: (id: string) => num
 			out.push({ ...m, content: [{ type: "text", text: `[earlier result of ${calls.get(m.toolCallId) ?? m.toolName}, ~${t} tokens, left out of view; ${where}]` }] });
 			continue;
 		}
+		flushSpan();
 		out.push(m);
 	}
+	flushSpan();
+	for (let i = start; i < messages.length; i++) out.push(messages[i]);
 	return out;
 };
 
@@ -233,10 +308,11 @@ const entryIndex = async (api: any, context: any): Promise<Map<string, number>> 
 	return known!;
 };
 
-export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Record<string, string> } = {}) => {
-	// Snapshot live lean sections once per lean turn so mid-turn tools.keys / tools.standing writes don't mutate
-	// token 0 (systemInstruction) and bust the KV cache for the remaining calls of the same turn.
-	const leanSnap = new Map<number, { key: string; extra?: Record<string, string> }>();
+export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Promise<Record<string, string | null>> | Record<string, string | null> } = {}) => {
+	// Snapshot live sections once per lean turn and once per cold-gap full-view session so mid-turn tools.keys /
+	// tools.standing / tools.memory writes never mutate out[0] and bust the KV cache during a warm session.
+	const leanSnap = new Map<number, { key: string; extra?: Record<string, string | null> }>();
+	const fullSnap = new Map<number, { key: string; extra?: Record<string, string | null> }>();
 	return hook(GenerationTask, {
 		beforeRequest: async ({ messages }, api, context) => {
 			const cid = Number(api.conversationId);
@@ -247,7 +323,7 @@ export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Rec
 					const key = `${start}:${m.timestamp ?? ""}:${textOf(m.content).slice(0, 80)}`;
 					let snap = leanSnap.get(cid);
 					if (!snap || snap.key !== key) {
-						snap = { key, extra: leanSections?.(cid) };
+						snap = { key, extra: await leanSections?.(cid) };
 						leanSnap.set(cid, snap);
 					}
 					return { messages: leanView(messages, snap.extra)! };
@@ -256,8 +332,22 @@ export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Rec
 			leanSnap.delete(cid);
 			if (!viewOn(api.conversationId)) return undefined;
 			try {
+				const start = boundary(messages);
+				let extra: Record<string, string | null> | undefined;
+				if (start > 0 && leanSections) {
+					const m: any = messages[start];
+					const key = `${start}:${m?.timestamp ?? ""}`;
+					let snap = fullSnap.get(cid);
+					if (!snap || snap.key !== key) {
+						snap = { key, extra: await leanSections(cid) };
+						fullSnap.set(cid, snap);
+					}
+					extra = snap.extra;
+				} else {
+					fullSnap.delete(cid);
+				}
 				const index = await entryIndex(api, context);
-				return { messages: buildView(messages, (id) => index.get(id)) };
+				return { messages: buildView(messages, (id) => index.get(id), extra) };
 			} catch (e: unknown) {
 				console.error(`log: view for ${api.conversationId} failed; sent the plain context:`, e instanceof Error ? e.message : e);
 				return undefined;

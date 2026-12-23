@@ -43,7 +43,7 @@ export type ToolCall = {
 // The message a reply answers, as the server recorded it: its id in the view, who said it, its first line.
 export type ReplyTo = { id: number; author: "log" | "me" | "event"; excerpt: string }
 // images: the /media URLs of what the user attached.
-export type Queued = { id: string; mode: "steer" | "followUp"; text: string; replyTo?: ReplyTo; event?: boolean; by?: string; images?: string[] }
+export type Queued = { id: string | number; mode: "steer" | "followUp"; text: string; replyTo?: ReplyTo; event?: boolean; by?: string; images?: string[] }
 // from: the device the user sent it from (iPhone, MacBook…).
 export type Message = { id: number; role: "user" | "assistant" | "event" | "third"; text: string; at?: number; from?: string; by?: string; tools?: Tool[]; stopped?: boolean; error?: string; replyTo?: ReplyTo; images?: string[]; cost?: number; parts?: Part[] }
 // A reply in the order the model made it (server/messages.ts): thinking, text, and tool calls by index into tools.

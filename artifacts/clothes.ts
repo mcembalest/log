@@ -62,15 +62,15 @@ export const prune = (c: any, now = Date.now()) => {
 };
 
 // Who hears a change (artifacts.ts sends it down every view's stream as artifact:clothes).
-const hears = new Set();
-export const onClothes = (f) => (hears.add(f), () => hears.delete(f));
-export const told = (thread, clothes) => {
+const hears = new Set<(thread: number, clothes: any) => void>();
+export const onClothes = (f: (thread: number, clothes: any) => void) => (hears.add(f), () => hears.delete(f));
+export const told = (thread: number | string, clothes: any) => {
 	for (const f of hears) f(Number(thread), clothes);
 	return clothes;
 };
 
 // One garment from loose arguments: checked, trimmed, given an id.
-export function garment(g) {
+export function garment(g: any) {
 	if (!g || typeof g !== "object") throw new Error("a garment is an object");
 	const where = String(g.where ?? "top");
 	if (!WHERE.includes(where)) throw new Error(`where: one of ${WHERE.join(", ")}`);
@@ -109,10 +109,10 @@ export function garment(g) {
 	};
 }
 
-export function outfit(o) {
+export function outfit(o: any) {
 	if (!o || typeof o !== "object") throw new Error("clothes: an object { garments, theme?, css? }");
 	const garments = (Array.isArray(o.garments) ? o.garments : []).map(garment);
-	const ids = new Set();
+	const ids = new Set<string>();
 	for (const g of garments) {
 		if (ids.has(g.id)) throw new Error(`two garments have id ${g.id}`);
 		ids.add(g.id);
@@ -123,9 +123,9 @@ export function outfit(o) {
 
 // How the thread and its artifact share the window: split is the thread's share of the width (0.15-0.85), side the
 // thread's side (left | right), stack puts the thread above the artifact. The user's own drag of the divider wins.
-function layoutOf(l) {
+function layoutOf(l: any) {
 	if (!l || typeof l !== "object") return {};
-	const v = {};
+	const v: { split?: number; side?: "left" | "right"; stack?: boolean } = {};
 	if (typeof l.split === "number" && l.split >= 0.15 && l.split <= 0.85) v.split = l.split;
 	if (l.side === "left" || l.side === "right") v.side = l.side;
 	if (l.stack === true) v.stack = true;
@@ -134,17 +134,17 @@ function layoutOf(l) {
 
 // Write a thread's clothes in a commit (tx from api.commit or root.commit): the whole outfit, or a change to it.
 //   change: { clothes } replaces all; { put: garment } adds or replaces one by id; { take: id } removes one.
-export async function dress(tx, thread, change) {
+export async function dress(tx: any, thread: number | string, change: any) {
 	const doc = await tx.doc(Clothes, thread);
 	// A plain copy: the doc is the commit's overlay, unusable once the commit settles.
 	const now = prune(JSON.parse(JSON.stringify({ garments: doc.garments ?? [], ...(doc.theme && { theme: doc.theme }), ...(doc.css && { css: doc.css }), ...(doc.layout && { layout: doc.layout }) })));
-	let next;
+	let next: any;
 	if (change.clothes) next = outfit(change.clothes);
 	else if (change.put) {
 		const g = garment(change.put);
-		const at = now.garments.findIndex((x) => x.id === g.id);
-		next = { ...now, garments: at < 0 ? [...now.garments, g] : now.garments.map((x, i) => (i === at ? g : x)) };
-	} else if (change.take) next = { ...now, garments: now.garments.filter((x) => x.id !== String(change.take)) };
+		const at = now.garments.findIndex((x: any) => x.id === g.id);
+		next = { ...now, garments: at < 0 ? [...now.garments, g] : now.garments.map((x: any, i: number) => (i === at ? g : x)) };
+	} else if (change.take) next = { ...now, garments: now.garments.filter((x: any) => x.id !== String(change.take)) };
 	else if (change.layout !== undefined) next = { ...now, ...(layoutOf(change.layout).layout ? layoutOf(change.layout) : { layout: undefined }) };
 	else return now;
 	next = JSON.parse(JSON.stringify(next));
@@ -159,10 +159,10 @@ export async function dress(tx, thread, change) {
 }
 
 // A readable line for the tool's answer.
-export const describe = (c) =>
+export const describe = (c: any) =>
 	c.garments.length || c.theme || c.css || c.layout
 		? [
-				...c.garments.map((g) => `${g.id} (${g.where}${g.title ? `, "${g.title}"` : ""})`),
+				...c.garments.map((g: any) => `${g.id} (${g.where}${g.title ? `, "${g.title}"` : ""})`),
 				...(c.theme ? [`theme ${JSON.stringify(c.theme)}`] : []),
 				...(c.css ? [`css ${c.css.length} chars`] : []),
 				...(c.layout ? [`layout ${JSON.stringify(c.layout)}`] : []),

@@ -1,5 +1,9 @@
 import { defineExtension, wrapTool } from "@earendil-works/pi-durable";
+import { writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { byteLen } from "../server/codemode-calls.ts";
+export { createLlmQuery, LLM_QUERY_TOOL } from "./llm-query.ts";
 
 // Code mode: the model may write one JavaScript script that calls these same tools (await tools.bash({ command }), ...)
 // in a QuickJS sandbox, so a fan-out over many cels or files returns a few lines instead of every output. Scripts
@@ -8,6 +12,49 @@ import { byteLen } from "../server/codemode-calls.ts";
 // harmless); bash and edit may not (a command could act twice, an edit apply twice), so an interrupted one is reported
 // to the script, or the model, as interrupted. todo is replay-safe already.
 export const replaySafe = defineExtension({ name: "replay", wraps: ["read", "write"].map((name) => wrapTool({ name } as any, (tool: any) => ({ ...tool, replay: "safe" }))) });
+
+// Context-boundary membrane for direct top-level tool calls (nested calls inside codemode keep full 50KB out of
+// context so scripts can filter without extra round-trips).
+export const BASH_INLINE_BYTES = 16_000;
+export const BASH_INLINE_LINES = 400;
+export const READ_INLINE_BYTES = 16_000;
+export const READ_INLINE_LINES = 400;
+export const CODEMODE_MAX_OUTPUT_TOKENS = 4_000;
+export const CODEMODE_MODEL_CONCURRENCY_DEFAULT = 16;
+export const CODEMODE_MODEL_CONCURRENCY_MAX = 24;
+
+export const codemodeModelConcurrency = (raw = process.env.LOG_CODEMODE_MODEL_CONCURRENCY): number => {
+	const n = raw !== undefined && raw.trim() !== "" ? Number(raw) : CODEMODE_MODEL_CONCURRENCY_DEFAULT;
+	if (!Number.isFinite(n)) return CODEMODE_MODEL_CONCURRENCY_DEFAULT;
+	return Math.max(1, Math.min(CODEMODE_MODEL_CONCURRENCY_MAX, Math.floor(n)));
+};
+
+export const capTail = (text: string, maxBytes = BASH_INLINE_BYTES, maxLines = BASH_INLINE_LINES) => {
+	const lines = text.split("\n");
+	let out = lines.length > maxLines ? lines.slice(-maxLines).join("\n") : text;
+	if (Buffer.byteLength(out, "utf8") > maxBytes) {
+		const slice = out.slice(-maxBytes);
+		const nl = slice.indexOf("\n");
+		out = nl >= 0 && nl < slice.length - 1 ? slice.slice(nl + 1) : slice;
+	}
+	return { text: out, truncated: out.length < text.length, totalBytes: Buffer.byteLength(text, "utf8"), totalLines: lines.length };
+};
+
+export const capHead = (text: string, maxBytes = READ_INLINE_BYTES, maxLines = READ_INLINE_LINES) => {
+	const lines = text.split("\n");
+	const kept: string[] = [];
+	let bytes = 0;
+	for (let i = 0; i < lines.length && i < maxLines; i++) {
+		const b = Buffer.byteLength(lines[i], "utf8") + (i ? 1 : 0);
+		if (kept.length > 0 && bytes + b > maxBytes) break;
+		kept.push(lines[i]);
+		bytes += b;
+	}
+	const out = kept.join("\n");
+	return { text: out, truncated: kept.length < lines.length, shownLines: kept.length, totalLines: lines.length };
+};
+
+const isNested = (api: any) => typeof api?.callId === "string" && api.callId.includes("/");
 
 // A thread's bash stops at BASH_CAP_S whatever timeout it asks for: the user's message waits behind a running tool
 // And an unbounded grep held main for 2.4 h. Longer work goes to a job or the background.
@@ -30,7 +77,29 @@ export const bashCap = defineExtension({
 			execute: async (args: Record<string, any>, api: any, context: any) => {
 				const timeout = Math.min(args?.timeout ?? BASH_CAP_S, BASH_CAP_S);
 				try {
-					return await tool.execute({ ...args, timeout }, api, context);
+					const res = await tool.execute({ ...args, timeout }, api, context);
+					if (!isNested(api) && typeof res?.structuredOutput?.output === "string") {
+						const raw: string = res.structuredOutput.output;
+						const capped = capTail(raw);
+						if (capped.truncated) {
+							let spill = res.structuredOutput.fullOutputPath as string | undefined;
+							if (!spill) {
+								try {
+									spill = join(tmpdir(), `log-bash-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.log`);
+									writeFileSync(spill, raw, "utf8");
+								} catch {
+									spill = undefined;
+								}
+							}
+							const msg = `Inline bash output capped to ${BASH_INLINE_LINES} lines / ${Math.round(BASH_INLINE_BYTES / 1000)}KB (${capped.totalLines} lines, ${capped.totalBytes} bytes total).${spill ? ` Full output: ${spill} — inspect with codemode or read.` : " Use codemode to filter large output out of context."}`;
+							return {
+								...res,
+								output: [{ type: "text", text: capped.text }],
+								diagnostics: [...(res.diagnostics ?? []), { severity: "info", code: "inline_cap", message: msg }],
+							};
+						}
+					}
+					return res;
 				} catch (e: unknown) {
 					const msg = e instanceof Error ? e.message : String(e);
 					if (!/timed out/.test(msg)) throw e;
@@ -38,15 +107,37 @@ export const bashCap = defineExtension({
 				}
 			},
 		})),
+		wrapTool({ name: "read" } as any, (tool: any) => ({
+			...tool,
+			execute: async (args: Record<string, any>, api: any, context: any) => {
+				const res = await tool.execute(args, api, context);
+				if (!isNested(api) && args?.limit === undefined && Array.isArray(res?.output) && res.output.length === 1 && res.output[0]?.type === "text") {
+					const raw: string = res.output[0].text;
+					const capped = capHead(raw);
+					if (capped.truncated) {
+						const start = Math.max(1, Number(args?.offset ?? 1));
+						const end = start + capped.shownLines - 1;
+						const msg = `Inline read capped to ${capped.shownLines} lines / ${Math.round(READ_INLINE_BYTES / 1000)}KB (showing lines ${start}-${end}). Use offset=${end + 1} with limit, or tools.read inside codemode to filter out of context.`;
+						return {
+							...res,
+							output: [{ type: "text", text: capped.text }],
+							diagnostics: [...(res.diagnostics ?? []), { severity: "info", code: "inline_cap", message: msg }],
+						};
+					}
+				}
+				return res;
+			},
+		})),
 	],
 });
 
 // Records the out-of-context output size of every nested codemode tool call (identified by toolCallId "<parent>/c<n>")
 // so the Context-Boundary Execution Strip shows exact out -> in byte compression even after pi-durable prunes temp docs.
-const METERED_TOOLS = ["read", "write", "edit", "bash", "history", "memory", "standing", "keys", "todo", "artifact", "sql", "pi.codemode.models.classify"];
+const METERED_TOOLS = ["read", "write", "edit", "bash", "history", "memory", "standing", "keys", "todo", "artifact", "sql", "llm_query", "pi.codemode.models.classify"];
 export const codemodeMeter = (
 	record: (nestedCallId: string, outBytes: number) => void,
 	recordSys1?: (nestedCallId: string, result: unknown) => void,
+	recordSys2?: (nestedCallId: string, result: unknown) => void,
 ) =>
 	defineExtension({
 		name: "codemode-meter",
@@ -62,6 +153,9 @@ export const codemodeMeter = (
 						record(cid, sz);
 						if (name === "pi.codemode.models.classify" && recordSys1 && (res as any)?.structuredOutput) {
 							recordSys1(cid, (res as any).structuredOutput);
+						}
+						if (name === "llm_query" && recordSys2 && (res as any)?.structuredOutput) {
+							recordSys2(cid, (res as any).structuredOutput);
 						}
 					}
 					return res;

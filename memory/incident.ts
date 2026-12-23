@@ -7,8 +7,14 @@ import { defineTool } from "@earendil-works/pi-durable";
 
 export const INCIDENT = "log.incident";
 
+export type IncidentRecord = {
+	what: string;
+	entries: number[];
+	at: number;
+};
+
 // The entry's data, or throws: `what` must say something, `entries` must be a list of entry ids.
-export const incidentData = (args, at = Date.now()) => {
+export const incidentData = (args: { what?: unknown; entries?: unknown } | undefined, at = Date.now()): IncidentRecord => {
 	const what = typeof args?.what === "string" ? args.what.trim() : "";
 	if (!what) throw new Error("incident: say what happened in `what`");
 	if (!Array.isArray(args?.entries)) throw new Error("incident: give `entries`, the ids of the entries involved");
@@ -18,10 +24,14 @@ export const incidentData = (args, at = Date.now()) => {
 };
 
 // harness: () => Harness (log's, once open).
-export const incidentTool = ({ harness }) =>
+export const incidentTool = ({ harness }: { harness: () => any }) =>
 	defineTool({
 		name: "incident",
 		callers: ["tools"],
+		subject: (args: any) => ({
+			what: String(args?.what ?? "").slice(0, 80),
+			entries: Array.isArray(args?.entries) ? args.entries.slice(0, 8) : [],
+		}),
 		description:
 			"Record a compaction incident in this conversation: after a compaction you asked the user something already answered, redid " +
 			"finished work, or broke a standing ask. `what`: what happened, in a sentence; `entries`: the ids of the entries involved " +
@@ -35,11 +45,24 @@ export const incidentTool = ({ harness }) =>
 			required: ["what", "entries"],
 			additionalProperties: false,
 		},
-		execute: async (args, api, context) => {
+		structuredOutputSchema: {
+			type: "object",
+			properties: {
+				what: { type: "string" },
+				entries: { type: "array", items: { type: "integer" } },
+				at: { type: "number" },
+			},
+			required: ["what", "entries", "at"],
+			additionalProperties: false,
+		},
+		execute: async (args: any, api: any, context: any) => {
 			const data = incidentData(args);
 			const conv = await harness().conversation(api.conversationId, context);
 			if (!conv) throw new Error("incident: no such conversation");
 			await conv.submit({ type: "write", entry: { kind: INCIDENT, data } }, context);
-			return { output: [{ type: "text", text: `recorded: ${data.what} (entries ${data.entries.join(", ") || "none"})` }] };
+			return {
+				output: [{ type: "text" as const, text: `recorded: ${data.what} (entries ${data.entries.join(", ") || "none"})` }],
+				structuredOutput: data,
+			};
 		},
 	});

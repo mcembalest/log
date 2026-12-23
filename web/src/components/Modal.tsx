@@ -154,6 +154,8 @@ export function Modal({ title, sub, icon, back, actions, lesson, under, wide, fi
             className,
           )}
           {...rest}
+          // Override vaul's unlayered `[data-vaul-drawer]{touch-action:none}` so wide readers can pan and pinch-zoom.
+          style={wide ? { touchAction: "pan-x pan-y", ...rest.style } : rest.style}
         >
           {header}
           {body}

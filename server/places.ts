@@ -11,8 +11,17 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+export type PlaceDef = {
+	path: string;
+	aliases: string[];
+	root?: boolean;
+	backup?: string;
+};
+
+export type PlaceKey = "state" | "ref" | "shopping" | "artifacts" | "log" | "code" | "workers";
+
 // The design's places; an instance may move any of them with <log home>/places.json, e.g. {"ref": "Library"}.
-const DEFAULTS = {
+const DEFAULTS: Record<PlaceKey, PlaceDef> = {
 	state: { path: ".log", aliases: [".rexcel"], root: true },
 	ref: { path: "Ref", aliases: ["Reference"], root: true },
 	shopping: { path: "Artifacts/Shopping", aliases: ["Shopping"] },
@@ -23,30 +32,40 @@ const DEFAULTS = {
 };
 
 // Log's runtime folder: LOG_HOME, else the older REXCEL_HOME, else ~/.rexcel (step 5 of the move sets LOG_HOME=~/.log).
-export const logHome = (env = process.env) => env.LOG_HOME || env.REXCEL_HOME || join(env.HOME || homedir(), ".rexcel");
+export const logHome = (env: NodeJS.ProcessEnv = process.env): string => env.LOG_HOME || env.REXCEL_HOME || join(env.HOME || homedir(), ".rexcel");
 
-const moved = (() => {
+const moved: Record<string, unknown> = (() => {
 	try {
-		return JSON.parse(readFileSync(join(logHome(), "places.json"), "utf8"));
+		return JSON.parse(readFileSync(join(logHome(), "places.json"), "utf8")) as Record<string, unknown>;
 	} catch {
 		return {};
 	}
 })();
-export const PLACES = Object.fromEntries(Object.entries(DEFAULTS).map(([k, p]) => [k, typeof moved[k] === "string" ? { ...p, path: moved[k] } : p]));
-// A place as ~/…, and text (prompts, listener notes) with the design's default places rewritten to this instance's.
-export const tilde = (key) => `~/${PLACES[key].path}`;
-export const placed = (text) =>
-	["log", "artifacts", "ref", "workers"].reduce((t, k) => (DEFAULTS[k].path === PLACES[k].path ? t : t.replace(new RegExp(`~/${DEFAULTS[k].path}(?=[/\\s\`'".,;:)]|$)`, "g"), tilde(k))), text);
+export const PLACES: Record<PlaceKey, PlaceDef> = Object.fromEntries(
+	(Object.entries(DEFAULTS) as [PlaceKey, PlaceDef][]).map(([k, p]) => [k, typeof moved[k] === "string" ? { ...p, path: moved[k] as string } : p]),
+) as Record<PlaceKey, PlaceDef>;
 
-const abs = (p, home) => join(home, p);
-export const placePath = (key, home = homedir()) => abs(PLACES[key].path, home);
-export const roots = (home = homedir()) => Object.values(PLACES).filter((p) => p.root).map((p) => abs(p.path, home));
+// A place as ~/…, and text (prompts, listener notes) with the design's default places rewritten to this instance's.
+export const tilde = (key: PlaceKey | string): string => `~/${PLACES[key as PlaceKey].path}`;
+export const placed = (text: string): string =>
+	(["log", "artifacts", "ref", "workers"] as const).reduce(
+		(t, k) => (DEFAULTS[k].path === PLACES[k].path ? t : t.replace(new RegExp(`~/${DEFAULTS[k].path}(?=[/\\s\`'".,;:)]|$)`, "g"), tilde(k))),
+		text,
+	);
+
+const abs = (p: string, home: string): string => join(home, p);
+export const placePath = (key: PlaceKey | string, home = homedir()): string => abs(PLACES[key as PlaceKey].path, home);
+export const roots = (home = homedir()): string[] => Object.values(PLACES).filter((p) => p.root).map((p) => abs(p.path, home));
 // The git repos backup.ts bundles: the places marked backup, and every other repo directly under the code place, keyed
 // by its folder name's letters.
-export const repos = (home = homedir()) => {
-	const out = Object.fromEntries(Object.values(PLACES).filter((p) => p.backup).map((p) => [p.backup, abs(p.path, home)]));
+export const repos = (home = homedir()): Record<string, string> => {
+	const out: Record<string, string> = Object.fromEntries(
+		Object.values(PLACES)
+			.filter((p): p is PlaceDef & { backup: string } => Boolean(p.backup))
+			.map((p) => [p.backup, abs(p.path, home)]),
+	);
 	const code = abs(PLACES.code.path, home), named = new Set(Object.values(out));
-	let dirs = [];
+	let dirs: string[] = [];
 	try { dirs = readdirSync(code); } catch {}
 	for (const d of dirs) {
 		const p = join(code, d), key = d.toLowerCase().replace(/[^a-z]/g, "");
@@ -55,7 +74,7 @@ export const repos = (home = homedir()) => {
 	return out;
 };
 // An old path (absolute or ~/…) → where it is now, or undefined when it is no alias.
-export const resolveAlias = (path, home = homedir()) => {
+export const resolveAlias = (path: string, home = homedir()): string | undefined => {
 	const rel = path.startsWith("~/") ? path.slice(2) : path.startsWith(home + "/") ? path.slice(home.length + 1) : undefined;
 	if (!rel) return undefined;
 	for (const p of Object.values(PLACES))
@@ -67,13 +86,14 @@ export const resolveAlias = (path, home = homedir()) => {
 export const LABELS = {
 	server: ["local.log.log.server", "local.log.rexcel.log"],
 	engine: ["local.log.log.engine", "local.log.rexcel.engine"],
-};
-export const loadedLabel = (kind, uid = process.getuid()) =>
+} as const;
+export type LabelKind = keyof typeof LABELS;
+export const loadedLabel = (kind: LabelKind, uid = process.getuid?.() ?? 0): string | undefined =>
 	LABELS[kind].find((l) => spawnSync("launchctl", ["print", `gui/${uid}/${l}`], { stdio: "ignore" }).status === 0);
 
 // Where a cel opens when nothing says otherwise.
-export const celCwd = (home = homedir()) => join(home, "Workers");
+export const celCwd = (home = homedir()): string => join(home, "Workers");
 
 // Where `rexcel set --worktree` puts a job's git worktree (<root>/<repo>-<job id>): REXCEL_WORKTREES, else
 // ~/.rexcel/worktrees. The one place it is named.
-export const worktreeRoot = (env = process.env) => env.REXCEL_WORKTREES || join(env.HOME || homedir(), ".rexcel", "worktrees");
+export const worktreeRoot = (env: NodeJS.ProcessEnv = process.env): string => env.REXCEL_WORKTREES || join(env.HOME || homedir(), ".rexcel", "worktrees");

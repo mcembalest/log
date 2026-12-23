@@ -87,7 +87,7 @@ export const historyTool = ({ harness }: { harness: () => any }) =>
 			type: "object",
 			properties: { matches: { type: "array" }, scanned: { type: "number" }, more: { type: "boolean" }, entry: {}, entries: { type: "array" }, truncated: { type: "boolean" } },
 		},
-		execute: async (rawArgs: any, api, context) => {
+		execute: async (rawArgs: any, api, context): Promise<any> => {
 			const args: any = rawArgs ?? {};
 			const conv = await harness().conversation(api.conversationId, context);
 			if (!conv) throw new Error("history: no such conversation");

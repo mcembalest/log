@@ -106,7 +106,7 @@ export function OwnerThread({ owner, path, prefill, lastId, head }: { owner: num
   const onSend = useCallback((text: string, replyTo?: number, images?: string[]) => post("send", { text, replyTo, images }), [post])
   const onRetry = useCallback(() => void post("retry"), [post])
   const onStop = useCallback(() => void post("stop"), [post])
-  const onSteer = useCallback((item: string) => void post("steer", { id: item }), [post])
+  const onSteer = useCallback((item: string | number) => void post("steer", { id: item }), [post])
   const sendHere = useCallback((text: string, via: "card") => post("send", { text, via }), [post])
   const who = (rooms.find((r) => r.id === owner) ?? list.find((i) => i.id === owner))?.title ?? `thread ${owner}`
   return (

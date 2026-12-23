@@ -1,0 +1,132 @@
+diff --git a/dist/codemode/codemode.d.ts b/dist/codemode/codemode.d.ts
+index 0a23ca1133ca80c4c2d668377bccff5b1040a068..dcca8bf3c1f9787650a87c1c05f88081b5dd402d 100644
+--- a/dist/codemode/codemode.d.ts
++++ b/dist/codemode/codemode.d.ts
+@@ -162,6 +162,8 @@ export type CodemodeToolOptions = {
+     readonly inlineBudget?: number;
+     /** Give scripts `models.*`: the model catalog, classifiers, and image generation. Default true. */
+     readonly models?: boolean;
++    /** the user concurrent `models.classify()` / `models.generateImages()` calls per script (1..24, default 4). */
++    readonly maxConcurrentModelCalls?: number;
+     /**
+      * The token budget of a script's output when its options line sets no `max_output_tokens`; default
+      * `DEFAULT_MAX_OUTPUT_TOKENS`. Read when a script starts (a getter may change it between scripts); a rerun keeps the
+diff --git a/dist/codemode/codemode.js b/dist/codemode/codemode.js
+index ff6a232ee4bd637f84caa6d07dbf8d7f060149b5..8d5abe06134313c5fd09983fba8f838b4358614d 100644
+--- a/dist/codemode/codemode.js
++++ b/dist/codemode/codemode.js
+@@ -12,7 +12,7 @@ import { pendingNamespaces } from "../harness/namespaces.js";
+ import { NestedCallDoc, ToolTask } from "../harness/tool.js";
+ import { CodemodeDeadlineTask, DEADLINE_KEY, disarmDeadline } from "./deadline.js";
+ import { codemodeDescription, codemodeSection, DEFAULT_CODEMODE_INLINE_BUDGET, discoveryCatalog, sampleOf, } from "./describe.js";
+-import { CATALOG_GLOBALS, CODEMODE_INTERNAL_PREFIX, catalogCall, createModelTools, GENERATE_IMAGES_TOOL, MAX_CONCURRENT_MODEL_CALLS, MODEL_CALLS, } from "./models.js";
++import { CATALOG_GLOBALS, CODEMODE_INTERNAL_PREFIX, catalogCall, clampConcurrentModelCalls, createModelTools, GENERATE_IMAGES_TOOL, MODEL_CALLS, } from "./models.js";
+ import { NestedStatusWatch, parkedStatus } from "./nested-status.js";
+ import { DEFAULT_MAX_OUTPUT_TOKENS, formatResult } from "./output.js";
+ /**
+@@ -65,7 +65,7 @@ const OUTPUT_LIMITS = { maxBytes: 4 * 1024 * 1024, maxLines: 100_000 };
+ export function createCodemodeTool(options) {
+     return defineTool({
+         name: CODEMODE_TOOL_NAME,
+-        description: codemodeDescription(options.models !== false),
++        description: codemodeDescription(options.models !== false, options.maxConcurrentModelCalls),
+         parameters: codemodeSchema,
+         outputLimits: OUTPUT_LIMITS,
+         // Capable models write the script as raw text instead of a JSON-escaped string; pi-ai applies it only for them.
+@@ -1040,7 +1040,8 @@ class CodemodeCall {
+         }
+     }
+     async modelSlot() {
+-        if (this.modelCalls >= MAX_CONCURRENT_MODEL_CALLS) {
++        const limit = clampConcurrentModelCalls(this.options.maxConcurrentModelCalls);
++        if (this.modelCalls >= limit) {
+             await new Promise((resolve) => this.modelWaiters.push(resolve));
+         }
+         this.modelCalls++;
+diff --git a/dist/codemode/describe.d.ts b/dist/codemode/describe.d.ts
+index 1ca3634924fbce401415aa89bf3cac4cb4f5f1fb..af268690fe891da891cf1efddebcb53e7f943a29 100644
+--- a/dist/codemode/describe.d.ts
++++ b/dist/codemode/describe.d.ts
+@@ -15,7 +15,7 @@ import type { Agent, Extension, ToolNamespace, ToolRegistration } from "../harne
+  */
+ export declare const DEFAULT_CODEMODE_INLINE_BUDGET = 0;
+ /** The code mode tool's description: the script environment and its globals, the same for every conversation. */
+-export declare function codemodeDescription(models: boolean): string;
++export declare function codemodeDescription(models: boolean, maxConcurrent?: number): string;
+ /** What a script sees of a tool: its declaration. Tools without an output schema resolve to their text output. */
+ export declare function declarationOf(tool: ToolRegistration): {
+     name: string;
+diff --git a/dist/codemode/describe.js b/dist/codemode/describe.js
+index 3e9993b25442dd2f2bae542ccce8cde72eb6e264..0d6bff23161307239fd36ccc1c4a5fe908c7d145 100644
+--- a/dist/codemode/describe.js
++++ b/dist/codemode/describe.js
+@@ -1,7 +1,7 @@
+ import { renderToolSample } from "@earendil-works/pi-codemode/declarations";
+ import { CODEMODE_DESCRIPTION, offeredToolsLine, codemodeSection as renderCodemodeSection, } from "@earendil-works/pi-codemode/discovery";
+ import { declaredNamespaces } from "../harness/namespaces.js";
+-import { CODEMODE_INTERNAL_PREFIX, MODELS_DESCRIPTION } from "./models.js";
++import { CODEMODE_INTERNAL_PREFIX, modelsDescription } from "./models.js";
+ /**
+  * Default token budget of the tool declarations in the `codemode` section: none, so the section lists namespaces and
+  * tool names, and scripts look up APIs with `api()`.
+@@ -9,8 +9,8 @@ import { CODEMODE_INTERNAL_PREFIX, MODELS_DESCRIPTION } from "./models.js";
+ export const DEFAULT_CODEMODE_INLINE_BUDGET = 0;
+ const TEXT_OUTPUT_SCHEMA = { type: "string" };
+ /** The code mode tool's description: the script environment and its globals, the same for every conversation. */
+-export function codemodeDescription(models) {
+-    return models ? `${CODEMODE_DESCRIPTION}\n\n${MODELS_DESCRIPTION}` : CODEMODE_DESCRIPTION;
++export function codemodeDescription(models, maxConcurrent) {
++    return models ? `${CODEMODE_DESCRIPTION}\n\n${modelsDescription(maxConcurrent)}` : CODEMODE_DESCRIPTION;
+ }
+ /** What a script sees of a tool: its declaration. Tools without an output schema resolve to their text output. */
+ export function declarationOf(tool) {
+diff --git a/dist/codemode/models.d.ts b/dist/codemode/models.d.ts
+index 60c3bb68ccc0aff8d127d8a9b54e1ef6590f17a8..589f65adbd947f586c22b669c56c4412fabe1bed 100644
+--- a/dist/codemode/models.d.ts
++++ b/dist/codemode/models.d.ts
+@@ -21,6 +21,9 @@ export declare const MODEL_CALLS: Readonly<Record<string, string>>;
+ export declare const CATALOG_GLOBALS: readonly ["models.getModelsOfType", "models.getAvailableOfType", "models.getModelOfType"];
+ /** `models.classify()` and `models.generateImages()` calls one script may have in flight; the rest wait. */
+ export declare const MAX_CONCURRENT_MODEL_CALLS = 4;
++export declare const MAX_CONCURRENT_MODEL_CALLS_CAP = 24;
++export declare function clampConcurrentModelCalls(value?: number): number;
++export declare function modelsDescription(maxConcurrent?: number): string;
+ export declare const MODELS_DESCRIPTION: string;
+ /** The catalog functions: what a script's call of `name` with `args` (the argument list) resolves to. */
+ export declare function catalogCall(name: string, args: unknown, models: Models, context: Context): Promise<JsonValue | undefined>;
+diff --git a/dist/codemode/models.js b/dist/codemode/models.js
+index 65fca86484dda7e40d9992a9f8c2ec0b72c8489b..12762916501429f792118c476c715182dd4fc051 100644
+--- a/dist/codemode/models.js
++++ b/dist/codemode/models.js
+@@ -17,14 +17,24 @@ export const CATALOG_GLOBALS = [
+ ];
+ /** `models.classify()` and `models.generateImages()` calls one script may have in flight; the rest wait. */
+ export const MAX_CONCURRENT_MODEL_CALLS = 4;
++export const MAX_CONCURRENT_MODEL_CALLS_CAP = 24;
++export function clampConcurrentModelCalls(value) {
++    if (typeof value !== "number" || !Number.isFinite(value))
++        return MAX_CONCURRENT_MODEL_CALLS;
++    return Math.max(1, Math.min(MAX_CONCURRENT_MODEL_CALLS_CAP, Math.floor(value)));
++}
+ const MODEL_TYPES = new Set(["chat", "image", "classifier"]);
+-export const MODELS_DESCRIPTION = [
+-    "`models` (all functions return promises):",
+-    '- `models.getModelsOfType(type, provider?)`, `models.getAvailableOfType(type, provider?)` (configured auth only), `models.getModelOfType(type, provider, id)`: the catalog; `type` is "chat", "image", or "classifier".',
+-    '- `models.classify(model, { state: { ... }, images?: [{ type: "image", data, mimeType }], questions: { <id>: { type: "choice", instructions, criteria: { <label>: <meaning> } } | { type: "score", instructions, criteria: [<lowest level>, ..., <highest level>] } | { type: "bool", instructions, criteria: { true: <meaning>, false: <meaning> } } } })` resolves to `{ answers: { <id>: ... }, stopReason, errorMessage?, usage? }`.',
+-    '- `models.generateImages(model, { input: [{ type: "text", text: <prompt> }, ...optional { type: "image", data, mimeType }] })` resolves to `{ output: [image blocks], stopReason, errorMessage?, usage? }`; show each image with `image(block)`.',
+-    `At most ${MAX_CONCURRENT_MODEL_CALLS} classify/generateImages calls run at once; more wait.`,
+-].join("\n");
++export function modelsDescription(maxConcurrent = MAX_CONCURRENT_MODEL_CALLS) {
++    const limit = clampConcurrentModelCalls(maxConcurrent);
++    return [
++        "`models` (all functions return promises):",
++        '- `models.getModelsOfType(type, provider?)`, `models.getAvailableOfType(type, provider?)` (configured auth only), `models.getModelOfType(type, provider, id)`: the catalog; `type` is "chat", "image", or "classifier".',
++        '- `models.classify(model, { state: { ... }, images?: [{ type: "image", data, mimeType }], questions: { <id>: { type: "choice", instructions, criteria: { <label>: <meaning> } } | { type: "score", instructions, criteria: [<lowest level>, ..., <highest level>] } | { type: "bool", instructions, criteria: { true: <meaning>, false: <meaning> } } } })` resolves to `{ answers: { <id>: ... }, stopReason, errorMessage?, usage? }`.',
++        '- `models.generateImages(model, { input: [{ type: "text", text: <prompt> }, ...optional { type: "image", data, mimeType }] })` resolves to `{ output: [image blocks], stopReason, errorMessage?, usage? }`; show each image with `image(block)`.',
++        `At most ${limit} classify/generateImages calls run at once; more wait.`,
++    ].join("\n");
++}
++export const MODELS_DESCRIPTION = modelsDescription(MAX_CONCURRENT_MODEL_CALLS);
+ function isRecord(value) {
+     return typeof value === "object" && value !== null && !Array.isArray(value);
+ }

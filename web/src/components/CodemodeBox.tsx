@@ -1,0 +1,372 @@
+// Shared Codemode telemetry types, formatting helpers, and morphism box renderers
+// used by both the tool-only StringDiagram/Waterfall and the full JS AST Dataflow Circuit.
+import { cn } from "cn"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { SqlCompoundBox, sqlNeedsScroll, type SqlPlan } from "@/components/SqlWiring"
+import { Sys1FanoutBox, type Sys1CallInfo, type Sys1Fanout } from "@/components/Sys1Wiring"
+
+export type EffectClass = "read" | "write" | "model"
+
+export type Sys2CallInfo = {
+  model: string
+  promptBytes: number
+  promptPreview?: string
+  outputBytes?: number
+  inputTokens?: number
+  outputTokens?: number
+  costUsd?: number
+  stopReason?: string
+  reasoning?: string
+  json?: boolean
+}
+
+export type CodemodeCall = {
+  id: number
+  name: string
+  args: string
+  subject?: Record<string, unknown>
+  status: "running" | "parked" | "ok" | "error" | "cancelled"
+  durationMs?: number
+  error?: string
+  start?: number
+  end?: number
+  outputBytes?: number
+  effect?: EffectClass
+  sqlPlan?: SqlPlan
+  sys1?: Sys1CallInfo
+  sys1Fanout?: Sys1Fanout
+  sys2?: Sys2CallInfo
+}
+
+export type CodemodeSummary = {
+  outBytes: number
+  inBytes: number
+  ratio?: number
+  wallMs?: number
+  t0?: number
+  t1?: number
+  reads: number
+  writes: number
+  models: number
+  errors: number
+  live?: boolean
+}
+
+export const BOX_H = 50
+
+export const fmtBytes = (b?: number) => {
+  if (!b || b <= 0) return "0 B"
+  if (b < 1024) return `${b} B`
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(b < 10240 ? 1 : 0)} KB`
+  return `${(b / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export const fmtMs = (ms?: number) => {
+  if (ms === undefined) return ""
+  if (ms < 1000) return `${Math.round(ms)} ms`
+  if (ms >= 60_000) {
+    const m = Math.floor(ms / 60_000)
+    const s = Math.round((ms % 60_000) / 1000)
+    return s ? `${m}m ${s}s` : `${m}m`
+  }
+  const s = ms / 1000
+  return Number.isInteger(s) ? `${s} s` : `${s.toFixed(ms < 10000 ? 2 : 1)} s`
+}
+
+const unesc = (s: string) => s.replace(/\\([nrt"\\])/g, (_, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c))
+
+export const parseArgs = (args: string): Record<string, unknown> => {
+  try {
+    const parsed = JSON.parse(args)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+  } catch {
+    const m = /^\{"(command|path|pattern|url|query|action)":"((?:[^"\\]|\\.)*)/.exec(args)
+    if (m) return { [m[1]]: unesc(m[2]) }
+  }
+  return {}
+}
+
+export const targetOf = (args: string, subject?: Record<string, unknown>): string => {
+  const o = subject && Object.keys(subject).length > 0 ? subject : parseArgs(args)
+  if (typeof o.path === "string") {
+    const clean = o.path.replace(/^\/Users\/[^/]+\/(?:Code\/[^/]+\/)?/, "")
+    const parts = clean.split("/").filter(Boolean)
+    return parts.length > 2 ? parts.slice(-2).join("/") : clean
+  }
+  if (typeof o.command === "string") {
+    const lines = o.command
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("#") && !/^export\s+PATH=/.test(l) && !/^cd\s+\S+$/.test(l) && !/^sleep\s+\d+$/.test(l))
+    return (lines[0] ?? o.command.trim()).replace(/^(?:(?:export PATH=\S+|cd \S+)\s*(?:&&|;)\s*)+/, "")
+  }
+  if (typeof o.query === "string") return o.query
+  if (typeof o.prompt === "string") return o.prompt.replace(/\s+/g, " ").trim()
+  if (typeof o.pattern === "string") return o.pattern
+  if (typeof o.url === "string") return o.url.replace(/^https?:\/\//, "")
+  if (typeof o.topic === "string") return typeof o.action === "string" ? `${o.action} ${o.topic}` : o.topic
+  if (typeof o.action === "string") {
+    const extra = o.id ?? o.title ?? o.garment ?? (Array.isArray(o.ids) ? o.ids.join(",") : Array.isArray(o.names) ? o.names.join(",") : "")
+    return [o.action, extra].filter(Boolean).join(" ")
+  }
+  return ""
+}
+
+export const inferEffect = (c: CodemodeCall): EffectClass => {
+  if (c.effect) return c.effect
+  if (c.sys2) return "model"
+  const low = c.name.toLowerCase()
+  if (low.includes("classify") || low.includes("generateimage") || low.includes("llm_query") || low.includes("complete")) return "model"
+  if (["read", "grep", "find", "ls", "history", "sql"].includes(low)) return "read"
+  return "write"
+}
+
+export const typeTag = (c: CodemodeCall): string => {
+  if (c.sys2) return "sys2 ◆"
+  const n = c.name.toLowerCase()
+  const o = parseArgs(c.args)
+  if (n === "read") return typeof o.path === "string" && /\.(png|jpe?g|gif|webp)$/i.test(o.path) ? "path→img" : "path→str"
+  if (n === "edit") return "Δ file"
+  if (n === "write") return "→ file"
+  if (n === "bash") return "sh→out"
+  if (n === "grep" || n === "find" || n === "ls") return "fs→list"
+  if (n === "sql") return "sql→rows"
+  if (n === "history") return "log→hits"
+  if (n === "todo") return o.set || o.items || o.drop ? "todo Δ" : "→ todos"
+  if (n === "artifact") return typeof o.action === "string" ? `art·${o.action}` : "art"
+  if (n === "memory") return o.write ? "mem Δ" : "mem→str"
+  if (n === "standing") return o.list ? "→ asks" : "ask Δ"
+  if (n === "keys") return o.set || o.drop ? "key Δ" : "→ keys"
+  if (n.includes("classify")) return "cls ◆"
+  if (n.includes("llm_query") || n.includes("complete")) return "sys2 ◆"
+  if (n.includes("generateimage")) return "img ◆"
+  return inferEffect(c)
+}
+
+export const wireWidth = (bytes?: number) => {
+  if (!bytes || bytes <= 0) return 1.35
+  return Math.min(3.2, 1.35 + Math.log10(1 + bytes / 256) * 0.72)
+}
+
+export const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s)
+
+export function CallPopover({ call, ms, eff, children }: { call: CodemodeCall; ms?: number; eff: EffectClass; children: React.ReactNode }) {
+  const bad = call.status === "error"
+  const parked = call.status === "parked"
+  const subjectEntries = call.subject ? Object.entries(call.subject).filter(([, v]) => v != null && v !== "") : []
+  return (
+    <Popover>
+      <PopoverTrigger asChild>{children}</PopoverTrigger>
+      <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] text-xs" align="start">
+        <div className="flex items-center gap-1.5 pb-1">
+          <span className="font-mono font-semibold">{call.name}</span>
+          <span className="rounded bg-muted px-1.5 py-px font-mono text-[10px] text-muted-foreground">{typeTag(call)}</span>
+          <span className="font-mono text-[10px] text-muted-foreground/75">{eff}</span>
+          <span className={cn(bad ? "text-red-500" : parked ? "text-amber-600 dark:text-amber-400" : call.status === "ok" ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground")}>
+            {parked ? "parked" : call.status}
+          </span>
+          <span className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground">
+            {[fmtMs(ms), call.outputBytes ? fmtBytes(call.outputBytes) : ""].filter(Boolean).join(" · ")}
+          </span>
+        </div>
+        {subjectEntries.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap gap-1 border-b border-border/50 pb-1.5">
+            {subjectEntries.map(([k, v]) => (
+              <span key={k} className="inline-flex max-w-full items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 font-mono text-[10px]">
+                <span className="text-muted-foreground">{k}</span>
+                <span className="truncate text-foreground">{Array.isArray(v) ? v.join(",") : String(v)}</span>
+              </span>
+            ))}
+          </div>
+        )}
+        <pre className="max-h-48 overflow-auto font-mono text-meta whitespace-pre-wrap break-all text-muted-foreground">{call.args}</pre>
+        {call.error && <pre className="mt-1 max-h-32 overflow-auto font-mono text-meta whitespace-pre-wrap text-red-500">{call.error}</pre>}
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+export function MorphismBox({
+  call,
+  x,
+  y,
+  w,
+  h,
+  axisSpan,
+  batchCount,
+  batchBytes,
+  batchMs,
+  dimmed,
+  onHover,
+}: {
+  call: CodemodeCall
+  x: number
+  y: number
+  w: number
+  h: number
+  axisSpan: number
+  batchCount?: number
+  batchBytes?: number
+  batchMs?: number
+  dimmed?: boolean
+  onHover?: (over: boolean) => void
+}) {
+  const eff = inferEffect(call)
+  const bad = call.status === "error"
+  const parked = call.status === "parked"
+  const running = call.status === "running"
+  const ms = batchMs ?? call.durationMs ?? (call.start !== undefined && call.end !== undefined ? call.end - call.start : undefined)
+  const bytes = batchBytes ?? call.outputBytes
+  const tgt = call.sys2?.promptPreview || targetOf(call.args, call.subject)
+  const sig = batchCount && batchCount > 1 ? `⊗ ×${batchCount}` : typeTag(call)
+  const tip = [call.name, sig, tgt, fmtMs(ms), bytes ? fmtBytes(bytes) : "", call.status !== "ok" ? call.status : ""].filter(Boolean).join(" · ")
+
+  const innerW = Math.max(8, w - 16)
+  const barFrac = ms !== undefined && axisSpan > 0 ? Math.min(1, Math.max(0, ms / axisSpan)) : running || parked ? 0.5 : 0
+  const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
+  const meta = [parked ? "parked…" : running ? "running…" : fmtMs(ms), bytes ? fmtBytes(bytes) : ""].filter(Boolean).join(" · ")
+  const sigChars = sig.length
+  const nameBudget = Math.max(5, Math.floor((w - 28 - sigChars * 5.6) / 6.6))
+
+  if (call.sqlPlan && h > BOX_H + 10) {
+    return (
+      <g
+        style={{ opacity: dimmed ? 0.3 : 1, transition: "opacity 140ms ease" }}
+        onMouseEnter={onHover ? () => onHover(true) : undefined}
+        onMouseLeave={onHover ? () => onHover(false) : undefined}
+      >
+        <SqlCompoundBox
+          plan={call.sqlPlan}
+          x={x}
+          y={y}
+          w={w}
+          h={h}
+          title={call.name}
+          meta={meta}
+          barFrac={barFrac}
+          bad={bad}
+          running={running}
+          scrollOverlay={sqlNeedsScroll(call.sqlPlan, w)}
+          onHeaderPopover={(node) => (
+            <CallPopover call={call} ms={ms} eff={eff}>
+              {node}
+            </CallPopover>
+          )}
+        />
+      </g>
+    )
+  }
+
+  if (call.sys1Fanout && h > BOX_H + 10) {
+    return (
+      <g
+        style={{ opacity: dimmed ? 0.3 : 1, transition: "opacity 140ms ease" }}
+        onMouseEnter={onHover ? () => onHover(true) : undefined}
+        onMouseLeave={onHover ? () => onHover(false) : undefined}
+      >
+        <Sys1FanoutBox
+          fan={call.sys1Fanout}
+          x={x}
+          y={y}
+          w={w}
+          h={h}
+          wallMs={ms}
+          barFrac={barFrac}
+          bad={bad}
+          running={running}
+          onHeaderPopover={(node) => (
+            <CallPopover call={call} ms={ms} eff={eff}>
+              {node}
+            </CallPopover>
+          )}
+        />
+      </g>
+    )
+  }
+
+  return (
+    <CallPopover call={call} ms={ms} eff={eff}>
+      <g
+        role="button"
+        tabIndex={0}
+        aria-label={tip}
+        style={{ opacity: dimmed ? 0.3 : 1, transition: "opacity 140ms ease" }}
+        onMouseEnter={onHover ? () => onHover(true) : undefined}
+        onMouseLeave={onHover ? () => onHover(false) : undefined}
+        className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}
+      >
+        <title>{tip}</title>
+        <rect
+          x={x + 0.75}
+          y={y + 0.75}
+          width={w - 1.5}
+          height={BOX_H - 1.5}
+          rx={7}
+          className={cn(
+            "transition-colors",
+            bad ? "fill-red-500/[0.08]" : eff === "model" ? "fill-emerald-500/[0.06]" : "fill-background group-hover:fill-muted/70",
+          )}
+          stroke="currentColor"
+          strokeOpacity={bad ? 0.85 : eff === "write" ? 0.55 : eff === "model" ? 0.65 : 0.35}
+          strokeWidth={eff === "write" || bad ? 1.5 : 1.15}
+          strokeDasharray={call.status === "cancelled" || running || parked ? "4 3" : undefined}
+        />
+        {(eff === "write" || eff === "model" || bad) && (
+          <rect
+            x={x + 1.5}
+            y={y + 6}
+            width={2.5}
+            height={BOX_H - 12}
+            rx={1.25}
+            className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/65")}
+          />
+        )}
+        {bad ? (
+          <text x={x + 11} y={y + 15} fontSize={9} fontWeight={700} fill="currentColor" textAnchor="middle">
+            ✕
+          </text>
+        ) : eff === "write" ? (
+          <circle cx={x + 11} cy={y + 11.5} r={2.3} fill="currentColor" fillOpacity={0.85} />
+        ) : eff === "model" ? (
+          <polygon points={`${x + 11},${y + 8.5} ${x + 14},${y + 11.5} ${x + 11},${y + 14.5} ${x + 8},${y + 11.5}`} className="fill-emerald-500" />
+        ) : (
+          <circle cx={x + 11} cy={y + 11.5} r={2.2} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.1} />
+        )}
+        <text x={x + 18} y={y + 14.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
+          {cut(call.name, nameBudget)}
+        </text>
+        <text x={x + w - 8} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={9} className="font-mono">
+          {sig}
+        </text>
+        <text x={x + 9} y={y + 27.5} fill="currentColor" fillOpacity={0.75} fontSize={9.8} className="font-mono">
+          {cut(tgt || "—", Math.max(6, Math.floor((w - 18) / 5.9)))}
+        </text>
+        <text x={x + 9} y={y + 39} fill="currentColor" fillOpacity={0.58} fontSize={9} className="font-mono tabular-nums">
+          {cut(meta, Math.max(6, Math.floor((w - 18) / 5.5)))}
+        </text>
+        <rect x={x + 8} y={y + BOX_H - 6.5} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />
+        {barW > 0 && (
+          <rect
+            x={x + 8}
+            y={y + BOX_H - 6.5}
+            width={barW}
+            height={2.8}
+            rx={1.4}
+            className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/75")}
+          />
+        )}
+      </g>
+    </CallPopover>
+  )
+}
+
+export function Terminal({ x, y, label, top, emerald }: { x: number; y: number; label: string; top?: boolean; emerald?: boolean }) {
+  return (
+    <g className={emerald ? "text-emerald-600 dark:text-emerald-400" : undefined}>
+      <circle cx={x} cy={y} r={3.2} className="fill-background" stroke="currentColor" strokeOpacity={emerald ? 0.9 : 0.6} strokeWidth={1.5} />
+      <text x={x} y={top ? y - 8 : y + 15} textAnchor="middle" fill="currentColor" fillOpacity={emerald ? 0.9 : 0.58} fontSize={9.5} fontWeight={500} className="font-mono tracking-wide">
+        {label}
+      </text>
+    </g>
+  )
+}

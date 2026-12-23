@@ -338,14 +338,18 @@ export function useTranscript({ messages, live, queue, more = false, earlier }: 
     const y = bottom ? view.bottom - 2 : view.top + 2
     // The innermost element at the edge, then its ancestors, so a change inside a long message above the edge
     // still counts; if React replaces the innermost one, the next still in the page stands in.
+    // Skip ephemeral tail elements (Typing / Pending / queued): new steps insert above them, so anchoring to a
+    // tail element at the bottom would drag the viewport down on every new step.
     const els: globalThis.Element[] = []
     for (const x of [0.5, 0.25, 0.75]) {
-      for (let e = document.elementFromPoint(view.left + view.width * x, y); e && e !== box && box.contains(e); e = e.parentElement) els.push(e)
+      const hit = document.elementFromPoint(view.left + view.width * x, y)
+      if (hit?.closest("[data-ephemeral]")) continue
+      for (let e = hit; e && e !== box && box.contains(e); e = e.parentElement) els.push(e)
       if (els.length) break
     }
     if (!els.length) {
-      // The edge falls in a gap between messages: the nearest message across it.
-      const all = [...box.querySelectorAll("[data-msg],[data-log]")]
+      // The edge falls in a gap between messages (or on an ephemeral tail): the nearest committed element across it.
+      const all = [...box.querySelectorAll("[data-msg],[data-log],[data-trace]")].filter((e) => !e.closest("[data-ephemeral]"))
       const near = bottom ? all.filter((e) => e.getBoundingClientRect().top < y).at(-1) : all.find((e) => e.getBoundingClientRect().bottom > y)
       if (near) els.push(near)
     }
@@ -412,16 +416,32 @@ export function useTranscript({ messages, live, queue, more = false, earlier }: 
     return () => ro.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  // The user's own message: the newest of their, or a new one queued. The first messages to arrive are the first load.
-  const mine = messages.filter((m) => m.role === "user").at(-1)?.id
-  const queued = queue.map((q) => q.id).join(" ")
-  const last = useRef<{ mine?: number; queued: string }>(undefined)
+  // The user's own message: the newest of their, or a new one they queued (never event notes or third-person mail).
+  // The first messages to arrive are the first load. Queue ids come from pi.inbox as numbers, so normalize to string.
+  // A queued message already scrolled to bottom when sent; don't yank again when it drains into messages later.
+  const mineMsg = messages.filter((m) => m.role === "user").at(-1)
+  const mine = mineMsg?.id
+  const myQueue = queue.filter((q) => !q.event && !q.by)
+  const queued = myQueue.map((q) => String(q.id)).join(" ")
+  const last = useRef<{ mine?: number; queued: Set<string> }>(undefined)
+  const scrolledQueued = useRef<string[]>([])
   useLayoutEffect(() => {
     const before = last.current
     if (!messages.length && !queue.length) return
-    last.current = { mine, queued }
-    const added = before && queue.some((q) => !before.queued.split(" ").includes(q.id))
-    if (!before || (mine !== undefined && mine !== before.mine) || added) toBottom()
+    const nextQueued = new Set(myQueue.map((q) => String(q.id)))
+    last.current = { mine, queued: nextQueued }
+    const newlyQueued = before ? myQueue.filter((q) => !before.queued.has(String(q.id))) : []
+    for (const q of before ? newlyQueued : myQueue) scrolledQueued.current.push(q.text)
+    let mineNew = before !== undefined && mine !== undefined && mine !== before.mine
+    if (mineNew && mineMsg) {
+      const idx = scrolledQueued.current.indexOf(mineMsg.text)
+      if (idx >= 0) {
+        scrolledQueued.current.splice(idx, 1)
+        mineNew = false
+      }
+    }
+    if (!live.busy && myQueue.length === 0) scrolledQueued.current = []
+    if (!before || mineNew || newlyQueued.length > 0) toBottom()
     else settle()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages, live, queue, mine, queued])
@@ -500,7 +520,7 @@ export function Pending({ live, turns }: { live: { busy: boolean; text: string; 
   // With the trace on, the thought streaming now shows on its spine, and stays above the answer once that starts.
   if (trace && live.thinking?.trim())
     return (
-      <div data-log="live" className="flex flex-col gap-1">
+      <div data-log="live" data-ephemeral className="flex flex-col gap-1">
         <TraceTurn messages={[]} live={live.thinking} done={!!live.text} />
         {live.text && (
           <Bubble role="assistant" wide={widthOf(live.text, mobile)}>
@@ -510,19 +530,21 @@ export function Pending({ live, turns }: { live: { busy: boolean; text: string; 
       </div>
     )
   return live.text ? (
-    <div data-log="live">
+    <div data-log="live" data-ephemeral>
       <Bubble role="assistant" wide={widthOf(live.text, mobile)}>
         <Prose text={live.text} caret />
       </Bubble>
     </div>
   ) : (
-    <Typing turns={turns} />
+    <div data-ephemeral>
+      <Typing turns={turns} />
+    </div>
   )
 }
 
 // What a transcript shows inside its content: Show earlier, the last `shown` turns, the answer streaming in, and
 // what waits in the queue. retry/onSteer: the conversation's own.
-export function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<typeof useTranscript>; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; retry: () => void; onSteer?: (id: string) => void }) {
+export function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<typeof useTranscript>; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; retry: () => void; onSteer?: (id: string | number) => void }) {
   const mobile = useMobile()
   const { turns, shown } = t
   const pending = live.busy && <Pending live={live} turns={turns} />
@@ -572,13 +594,17 @@ export function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<t
       {(turns.at(-1)?.role !== "assistant" || folded) && pending}
       {queue.map((q) =>
         q.event ? (
-          <EventLine key={q.id} id={`queued:${q.id}`} text={q.text} queued />
+          <div key={q.id} data-ephemeral>
+            <EventLine id={`queued:${q.id}`} text={q.text} queued />
+          </div>
         ) : q.by ? (
-          <div key={q.id} className="opacity-60">
+          <div key={q.id} data-ephemeral className="opacity-60">
             <ThirdTurn message={{ id: -1, role: "third", text: q.text, by: q.by } as Message} />
           </div>
         ) : (
-          <QueuedBubble key={q.id} item={q} onSteer={onSteer} />
+          <div key={q.id} data-ephemeral>
+            <QueuedBubble item={q} onSteer={onSteer} />
+          </div>
         ),
       )}
     </>

@@ -2,7 +2,7 @@
 // Fast, read-mostly snapshot from GET /api/ui/studio (<5 ms) plus live client metrics, surface contact sheet,
 // thread wardrobe controls, runtime feature switches, and the solid-core token specimen.
 import { useCallback, useEffect, useState } from "react"
-import { ArrowUpRight, Compass, ExternalLink, Folder, Layers, RefreshCw, RotateCcw, Sparkles, X } from "lucide-react"
+import { ArrowUpRight, Compass, ExternalLink, Folder, Layers, RefreshCw, RotateCcw, X } from "lucide-react"
 import { openArtifact } from "@/components/ArtifactCard"
 import { Switch } from "@/components/ui/switch"
 import { closeAll, LIBRARY, openModal, type Modal } from "@/lib/modals"
@@ -334,7 +334,6 @@ export default function UiStudio() {
                   : "border-border/80 text-muted-foreground hover:border-foreground/30 hover:text-foreground",
               )}
             >
-              <Sparkles className="size-3" />
               {demoFloatOn ? "Dismiss test float" : "Test float"}
             </button>
           </div>

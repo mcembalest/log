@@ -8,16 +8,16 @@ import { promisify } from "node:util";
 const sh = promisify(execFile);
 export const CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
 
-export function startTailnet({ tell, cli = CLI, every = 300_000 }) {
+export function startTailnet({ tell, cli = CLI, every = 300_000 }: { tell: (text: string) => unknown | Promise<unknown>; cli?: string; every?: number }) {
 	let busy = false;
-	let last = null; // the state we last acted on or saw; a note is owed only when we leave Running/Stopped-and-quiet
-	const state = async () => {
+	let last: string | null = null; // the state we last acted on or saw; a note is owed only when we leave Running/Stopped-and-quiet
+	const state = async (): Promise<string> => {
 		try {
 			return JSON.parse((await sh(cli, ["status", "--json"], { timeout: 30_000, maxBuffer: 8e6 })).stdout).BackendState ?? "unknown";
-		} catch (e) {
+		} catch (e: unknown) {
 			// status --json exits non-zero with JSON on stdout in some states; read it if present
 			try {
-				return JSON.parse(e.stdout).BackendState ?? "unknown";
+				return JSON.parse(String((e as { stdout?: unknown })?.stdout ?? "")).BackendState ?? "unknown";
 			} catch {
 				return "unreadable";
 			}
@@ -30,18 +30,19 @@ export function startTailnet({ tell, cli = CLI, every = 300_000 }) {
 			const s = await state();
 			if (s !== "Stopped") return void (last = s);
 			if (last === "Stopped-failed") return; // already noted this outage
-			let note;
+			let note: string | undefined;
 			try {
 				await sh(cli, ["up"], { timeout: 60_000 });
-			} catch (e) {
-				note = `ran tailscale up, it failed: ${String(e.message).split("\n")[0].slice(0, 120)}`;
+			} catch (e: unknown) {
+				const msg = e instanceof Error ? e.message : String(e);
+				note = `ran tailscale up, it failed: ${msg.split("\n")[0].slice(0, 120)}`;
 			}
 			const after = await state();
 			if (!note) note = `ran tailscale up → ${after}`;
 			last = after === "Stopped" ? "Stopped-failed" : after;
 			await tell(`[event · tailnet was stopped; ${note}]`);
-		} catch (e) {
-			console.log("log: tailnet guard failed", e.message);
+		} catch (e: unknown) {
+			console.log("log: tailnet guard failed", e instanceof Error ? e.message : String(e));
 		} finally {
 			busy = false;
 		}

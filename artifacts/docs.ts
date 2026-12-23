@@ -13,7 +13,7 @@ export const Artifact = defineDoc({
 	fork: "current",
 	initial: () => ({ title: "", type: "html", source: "", version: 0, versions: [] }),
 	// A base every 20 changes bounds replay; each change is one version.
-	checkpointWhen: ({ deltasSinceBase }) => deltasSinceBase >= 20,
+	checkpointWhen: ({ deltasSinceBase }: any) => deltasSinceBase >= 20,
 });
 
 // Every artifact, newest last, for the list and the chat's cards (a card finds its artifact by the call that made it).
@@ -21,20 +21,20 @@ export const ArtifactIndex = defineDoc({
 	kind: "rexcel.artifacts",
 	version: 1,
 	scope: "session",
-	initial: () => ({ items: [] }),
-	checkpointWhen: ({ deltasSinceBase }) => deltasSinceBase >= 50,
+	initial: () => ({ items: [] as any[] }),
+	checkpointWhen: ({ deltasSinceBase }: any) => deltasSinceBase >= 50,
 });
 
 // Third person: a message dropped into a thread by someone other than the user (first person) and the thread itself
 // (second person), e.g. log in the main chat. Shown centered between the two.
 export const THIRD = "log.third";
-export const thirdInput = (text, by, at = Date.now()) => ({
+export const thirdInput = (text: string, by: string, at = Date.now()) => ({
 	type: "input",
 	content: `[${new Date(at).toLocaleString("en-US", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" })} · third person: from ${by}, not the user] ${text}`,
 	entry: { kind: THIRD, data: { text, at, by } },
 });
 
-export const instructions = (id, title, path) =>
+export const instructions = (id: number | string, title: string, path?: string) =>
 	`You are editing artifact ${id} ("${title}") in its own thread. The user sees the artifact beside this thread, live. ` +
 	(path ? `It is the file ${path}: every version is written to it, and edits made to the file outside become versions too. ` : "") +
 	`Make each requested change as a new version with the artifact tool (update, id ${id}): edits[] for targeted ` +

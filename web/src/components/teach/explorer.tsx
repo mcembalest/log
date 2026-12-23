@@ -10,14 +10,14 @@ import { ExplorerPicture } from "@/components/explorer/Explorer"
 import { Atlas } from "@/components/explorer/Atlas"
 import { Meaning } from "@/components/explorer/Meaning"
 import { Worldline } from "@/components/explorer/Worldline"
-import { ServicesDay, useServices } from "@/components/services/Day"
+import { ServicesDay, serviceUp, useServices } from "@/components/services/Day"
 import { useView } from "@/lib/view"
+import { cn } from "@/lib/utils"
 import { Surface } from "./kit"
 
 type Lens = "atlas" | "now" | "worldline" | "meaning" | "services"
 
-function Services() {
-  const d = useServices()
+function Services({ d }: { d?: ReturnType<typeof useServices> }) {
   return d ? <ServicesDay d={d} /> : <div className="h-64 animate-pulse rounded-md bg-muted/40" />
 }
 
@@ -26,6 +26,8 @@ export default function ExplorerLesson() {
   const [span, setSpan] = useView<"day" | "week">("explorer.worldline.span", saved === "day" ? "day" : "week")
   const [focusThread, setFocusThread] = useState<string>()
   const [, setMeaningThread] = useView<string>("explorer.meaning.thread", "1")
+  const svc = useServices()
+  const anyDown = svc?.services?.some((s) => !serviceUp(s)) ?? false
   const when: Lens =
     saved === "now" || saved === "worldline" || saved === "meaning" || saved === "services"
       ? saved
@@ -50,16 +52,23 @@ export default function ExplorerLesson() {
         <ToggleGroupItem value="now">Pulse</ToggleGroupItem>
         <ToggleGroupItem value="worldline">Worldline</ToggleGroupItem>
         <ToggleGroupItem value="meaning">Meaning</ToggleGroupItem>
-        <ToggleGroupItem value="services">Services</ToggleGroupItem>
+        <ToggleGroupItem value="services" className="gap-1.5">
+          {svc && <span className={cn("size-1.5 rounded-full", anyDown ? "bg-destructive" : "bg-emerald-500")} />}
+          Services
+        </ToggleGroupItem>
       </ToggleGroup>
       {when === "atlas" ? (
-        <Atlas onWorldline={(id) => jumpWorldline(String(id), "week")} onMeaning={(id) => jumpMeaning(String(id))} />
+        <Atlas
+          onWorldline={(id) => jumpWorldline(String(id), "week")}
+          onMeaning={(id) => jumpMeaning(String(id))}
+          onServices={() => setWhen("services")}
+        />
       ) : when === "now" ? (
         <ExplorerPicture onWorldline={(id) => jumpWorldline(id, "day")} />
       ) : when === "meaning" ? (
         <Meaning />
       ) : when === "services" ? (
-        <Services />
+        <Services d={svc} />
       ) : (
         <Worldline span={span} onSpan={setSpan} focus={focusThread} />
       )}

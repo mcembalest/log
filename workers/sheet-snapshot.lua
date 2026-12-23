@@ -51,24 +51,46 @@ end
 
 local okl, list = pcall(rex.call, "session.list_blocks", { session_id = sid })
 local okh, hosts = pcall(rex.call, "hosts.list", {})
-local seen, blocks = {}, {}
-local function inspect(id)
+local seen, blocks, tunnels = {}, {}, {}
+local function safe_resume(res)
+  if not res or type(res.records) ~= "table" or #res.records == 0 then return nil end
+  local pick = res.records[1]
+  for _, r in ipairs(res.records) do if r.chosen then pick = r; break end end
+  return {
+    program = pick.program,
+    rule = pick.rule,
+    trusted = pick.trusted or nil,
+    chosen = pick.chosen or nil,
+    source = pick.source,
+    untrusted_reason = pick.untrusted_reason,
+    cwd = pick.cwd,
+  }
+end
+local function inspect(id, creator)
   if seen[id] then return end
   seen[id] = true
+  if creator == "com.superlogical.tunnel" then
+    local okt, info = pcall(rex.block.call, "com.superlogical.tunnel", "info", { block_id = id })
+    if okt and info then tunnels[id] = info end
+    return
+  end
+  if creator and creator ~= TERM then return end
   local ok1, sz = pcall(rex.block.call, TERM, "size", { block_id = id })
   local ok2, st = pcall(rex.block.call, TERM, "program_status", { block_id = id })
   local ok3, pr = pcall(rex.block.call, TERM, "process", { block_id = id })
   local ok4, pt = pcall(rex.block.call, TERM, "ports", { block_id = id })
   local ok5, tx = pcall(rex.block.call, TERM, "format", { block_id = id, format = "text", unwrap = true, trim = true, max_bytes = MAX_TEXT })
+  local ok6, rs = pcall(rex.block.call, TERM, "program_resume_records", { block_id = id })
   blocks[id] = {
     size = ok1 and sz or nil,
     status = ok2 and st or nil,
     proc = ok3 and pr or nil,
     ports = (ok4 and pt and pt.ports) or nil,
+    resume = ok6 and safe_resume(rs) or nil,
     text = (ok5 and tx and tx.content) or nil,
   }
 end
-for _, b in ipairs((okl and list and list.blocks) or {}) do inspect(b.block_id) end
+for _, b in ipairs((okl and list and list.blocks) or {}) do inspect(b.block_id, b.creator_name) end
 for _, w in ipairs(view.windows or {}) do
   for _, b in ipairs(w.blocks or {}) do inspect(b.block_id) end
 end
@@ -76,5 +98,6 @@ print(rex.json.encode({
   view = view,
   list = okl and list or nil,
   hosts = (okh and hosts and hosts.hosts) or {},
+  tunnels = tunnels,
   blocks = blocks,
 }))

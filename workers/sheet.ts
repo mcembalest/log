@@ -26,12 +26,14 @@
 // Writes are accepted only for blocks placed in the session's windows, never the detached log block, and the macro bar
 // only when asked for by name ({allowMacro: true}). Each write is logged to $REXCEL_HOME/control.log (key names and text lengths, never the text).
 import { execFile, spawn } from "node:child_process";
-import { appendFileSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { query as bbQuery, summary as bbSummary } from "../server/blackboard.ts";
 import { listRuns } from "../server/runs.ts";
 import { turnOf } from "./hooks.ts";
 import { ADDR, refsOf } from "./jobs.ts";
+import { THEMES, type CelThemeState } from "./rex-theme.ts";
 
 const SESSION = process.env.REXCEL_SESSION || "rexcel";
 const POLL_MS = 500;
@@ -49,8 +51,8 @@ const rex = (args, timeout = 5000) =>
 	new Promise((resolve) =>
 		execFile("rex", args, { timeout, maxBuffer: 8 << 20 }, (err, out) => resolve(err ? undefined : out)),
 	);
-const call = async (method, params = {}) => {
-	const out = await rex(["api", "call", "-s", SESSION, method, JSON.stringify(params)]);
+const call = async (method, params = {}, timeout = 5000) => {
+	const out = await rex(["api", "call", "-s", SESSION, method, JSON.stringify(params)], timeout);
 	try {
 		return out && JSON.parse(out);
 	} catch {
@@ -233,15 +235,27 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 		if (s === "working" || busy) return "working";
 		return ["waiting", "queued"].includes(job?.outcome) ? "waiting" : "idle";
 	};
-	const run = (j) => ({
-		...(j.id && { id: j.id }),
-		name: j.name,
-		outcome: j.outcome,
-		start: j.start ?? j.runs?.at(-1)?.start,
-		...(j.end && { end: j.end }),
-		...(j.usage?.cost !== undefined && { cost: j.usage.cost }),
-		...(j.result && { result: j.result }),
-	});
+	const run = (j) => {
+		const u = j.usage;
+		const tok =
+			typeof u?.tokens === "number"
+				? u.tokens
+				: u
+					? (Number(u.in ?? u.input ?? 0) + Number(u.out ?? u.output ?? 0) + Number(u.cacheRead ?? 0) + Number(u.cacheWrite ?? 0)) || undefined
+					: undefined;
+		const wall = typeof j.wall === "number" ? j.wall : j.end && j.start ? j.end - j.start : undefined;
+		return {
+			...(j.id && { id: j.id }),
+			name: j.name,
+			outcome: j.outcome,
+			start: j.start ?? j.runs?.at(-1)?.start,
+			...(j.end && { end: j.end }),
+			...(wall !== undefined && { wall }),
+			...(u?.cost !== undefined && { cost: u.cost }),
+			...(tok !== undefined && tok > 0 && { tokens: tok }),
+			...(j.result && { result: j.result }),
+		};
+	};
 	// A stale record: one that still says "running" while nothing runs it, because its cel is truly idle (its current
 	// job: stateOf says idle, so not at a prompt with background shells or monitors, and no spinner) or a later job has
 	// taken the cel (an earlier run). Its run ended without events.ts closing the record. It shows
@@ -358,24 +372,46 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 		const view = snap?.view;
 		if (!view) return undefined;
 		const list = snap?.list;
-		const blocks = new Map(); // id -> { label, placement, window, creator, flavor }
+		const blocks = new Map(); // id -> { label, placement, window, creator, flavor, hostId }
 		for (const b of Array.isArray(list?.blocks) ? list.blocks : []) {
-			blocks.set(b.block_id, { label: b.label ?? "", placement: b.placement, window: b.window_id, creator: b.creator_name, flavor: b.flavor });
+			blocks.set(b.block_id, { label: b.label ?? "", placement: b.placement, window: b.window_id, creator: b.creator_name, flavor: b.flavor, hostId: b.host_id });
 		}
+		const layerByBlock = new Map<string, string>();
 		const windows = (Array.isArray(view.windows) ? view.windows : []).map((w) => {
 			for (const b of Array.isArray(w.blocks) ? w.blocks : []) if (!blocks.has(b.block_id)) blocks.set(b.block_id, { label: b.label ?? "", placement: "placed", window: w.window_id });
-			return { id: w.window_id, label: w.label ?? "", active: w.window_id === view.active_window_id, cels: celsOf(w) };
+			const cels = celsOf(w);
+			for (const c of cels) layerByBlock.set(c.block, c.layer);
+			return { id: w.window_id, label: w.label ?? "", active: w.window_id === view.active_window_id, cels };
 		});
 		const fx = formulas();
 		const todoMap = new Map(todos().map((t: any) => [t.id, t]));
 		const info = {};
+		const tunnels: any[] = [];
+		const viewers: any[] = [];
 		for (const [id, b] of blocks) {
+			if (b.creator === "com.superlogical.tunnel") {
+				const ti = snap.tunnels?.[id];
+				if (ti) tunnels.push({ id, label: b.label, placement: b.placement, ...ti });
+				continue;
+			}
+			if (b.creator === "com.superlogical.viewer") {
+				viewers.push({ id, label: b.label || "file", flavor: b.flavor, placement: b.placement, ...(layerByBlock.get(id) && { layer: layerByBlock.get(id) }) });
+				continue;
+			}
+			if (b.creator && b.creator !== "com.superlogical.terminal") continue;
 			const data = snap.blocks?.[id] ?? {};
 			const size = data.size;
 			const status = data.status;
 			const content: string | undefined = data.text;
 			const fg = data.proc?.foreground;
+			const le = data.proc?.last_exit;
+			const lastExit =
+				le && typeof le.exit_code === "number"
+					? { exitCode: le.exit_code, ...(typeof le.error === "string" && le.error ? { error: le.error } : {}) }
+					: undefined;
 			const ports: number[] = Array.isArray(data.ports) ? [...new Set<number>(data.ports.map((p: any) => Number(p?.port)).filter((n: number) => Number.isInteger(n) && n > 0))].sort((a, z) => a - z) : [];
+			const resume = data.resume && typeof data.resume === "object" ? data.resume : undefined;
+			const layer = layerByBlock.get(id);
 			const rawSt = rootStatus(status);
 			// A shell formula whose foreground is back at an interactive login shell (-zsh) is idle, not working.
 			const bareLogin = !!fg && String(fg.argv0 ?? "").startsWith("-");
@@ -398,8 +434,12 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 			info[id] = {
 				label: b.label,
 				placement: b.placement,
+				...(layer && { layer }),
+				...(b.hostId && { hostId: b.hostId }),
 				...(b.flavor && { flavor: b.flavor }),
 				...(ports.length && { ports }),
+				...(resume && { resume }),
+				...(lastExit && { lastExit }),
 				cols: size?.columns,
 				rows: size?.rows,
 				status: st,
@@ -452,7 +492,7 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 			}));
 			bus = bbSummary(home);
 		} catch {}
-		return { revision: view.revision, windows, blocks: info, hosts, todos: todoCosts(), structuredRuns, bus, at: Date.now() };
+		return { revision: view.revision, windows, blocks: info, hosts, ...(tunnels.length && { tunnels }), ...(viewers.length && { viewers }), todos: todoCosts(), structuredRuns, bus, at: Date.now() };
 	};
 	// Each todo's cost, for By todo's ! at $100+ (UI.md §Rules 7 v16: containers sum what they hold): usage.cost over every
 	// job record (current and earlier runs) whose todo is that todo or a part below it, parents followed up the todo list,
@@ -701,7 +741,7 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 			return true;
 		}
 		if (url.pathname === "/api/sheet/set" && req.method === "POST") {
-			const b = await readBody(req);
+			const b: any = await readBody(req);
 			const formula = typeof b.formula === "string" ? b.formula.trim() : "";
 			if (!formula) return json(req, res, { error: "formula is empty" }), true;
 			const addr = typeof b.addr === "string" && b.addr.trim() ? b.addr.trim() : "";
@@ -720,6 +760,7 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 			if (typeof b.model === "string" && /^(haiku|sonnet|opus)$/.test(b.model)) args.push("--model", b.model);
 			if (b.uncontained) args.push("--uncontained");
 			if (b.replace) args.push("--replace");
+			if (b.detach) args.push("--detach");
 			record(addr || "new", addr || "new", `set(${formula.length})`);
 			const r = await runRexcel(args, 60_000);
 			sheetCache.at = 0;
@@ -745,6 +786,127 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 			sheetCache.at = 0;
 			if (!r.ok) return json(req, res, { error: r.out || "rexcel land failed" }), true;
 			return json(req, res, { ok: true, out: r.out }), true;
+		}
+		if (url.pathname === "/api/sheet/detach" && req.method === "POST") {
+			const b: any = await readBody(req);
+			const block = typeof b.block === "string" ? b.block.trim() : "";
+			if (!BLOCK_ID.test(block)) return json(req, res, { error: "invalid block id" }), true;
+			record(block, block, "detach");
+			const r = await call("session.detach_block", { block_id: block });
+			sheetCache.at = 0;
+			if (!r) return json(req, res, { error: "Rex refused to detach block" }), true;
+			return json(req, res, { ok: true }), true;
+		}
+		if (url.pathname === "/api/sheet/float" && req.method === "POST") {
+			const b: any = await readBody(req);
+			const block = typeof b.block === "string" ? b.block.trim() : "";
+			if (!BLOCK_ID.test(block)) return json(req, res, { error: "invalid block id" }), true;
+			const bounds = Array.isArray(b.bounds) && b.bounds.length === 4 ? b.bounds.map(Number) : [0.15, 0.1, 0.7, 0.75];
+			record(block, block, "float");
+			const r = await call("session.float_block", { block_id: block, bounds });
+			sheetCache.at = 0;
+			if (!r) return json(req, res, { error: "Rex refused to float block" }), true;
+			return json(req, res, { ok: true }), true;
+		}
+		if (url.pathname === "/api/sheet/attach" && req.method === "POST") {
+			const b: any = await readBody(req);
+			const block = typeof b.block === "string" ? b.block.trim() : "";
+			if (!BLOCK_ID.test(block)) return json(req, res, { error: "invalid block id" }), true;
+			const s: any = await sheet();
+			const w = s?.windows?.find((x: any) => x.active) ?? s?.windows?.[0];
+			const beside = typeof b.beside === "string" && BLOCK_ID.test(b.beside) ? b.beside : undefined;
+			const anchor =
+				beside ??
+				w?.cels?.find((c: any) => c.block !== block && c.layer === "tiled" && s?.blocks?.[c.block]?.label !== "macro")?.block ??
+				w?.cels?.find((c: any) => c.block !== block)?.block;
+			if (!anchor) return json(req, res, { error: "no anchor cel to attach beside" }), true;
+			record(block, block, "attach");
+			const r = await call("session.move_block", { block_id: block, anchor_block_id: anchor, direction: "horizontal", side: "after" });
+			sheetCache.at = 0;
+			if (!r) return json(req, res, { error: "Rex refused to attach block" }), true;
+			return json(req, res, { ok: true }), true;
+		}
+		if (url.pathname === "/api/sheet/theme" && req.method === "POST") {
+			const b: any = await readBody(req);
+			const block = typeof b.block === "string" ? b.block.trim() : "";
+			const st = String(b.state ?? "idle") as CelThemeState;
+			if (!BLOCK_ID.test(block) || !(st in THEMES)) return json(req, res, { error: "invalid block or theme state" }), true;
+			const r = await term("set_theme", block, THEMES[st]);
+			if (!r) return json(req, res, { error: "Rex refused set_theme" }), true;
+			return json(req, res, { ok: true }), true;
+		}
+		if (url.pathname === "/api/sheet/open" && req.method === "POST") {
+			const b: any = await readBody(req);
+			const rawPaths: string[] = Array.isArray(b.paths)
+				? b.paths.map((p: any) => String(p ?? "").trim()).filter(Boolean)
+				: typeof b.path === "string" && b.path.trim()
+					? [b.path.trim()]
+					: [];
+			if (!rawPaths.length) return json(req, res, { error: "path is empty" }), true;
+			if (rawPaths.length > 4096) return json(req, res, { error: "too many items (max 4096)" }), true;
+			const items: { kind: "file" | "directory"; path: string; name: string; size?: number }[] = [];
+			for (const raw of rawPaths) {
+				const expanded = raw === "~" ? homedir() : raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw;
+				try {
+					const abs = realpathSync(expanded);
+					const st = statSync(abs);
+					items.push({
+						kind: st.isDirectory() ? "directory" : "file",
+						path: abs,
+						name: basename(abs),
+						...(st.isFile() ? { size: st.size } : {}),
+					});
+				} catch {
+					return json(req, res, { error: `not found: ${raw}` }), true;
+				}
+			}
+			const idx = Number.isInteger(b.index) && b.index >= 0 && b.index < items.length ? b.index : 0;
+			let opener: string | undefined;
+			if (typeof b.opener === "string" && b.opener.trim()) {
+				const ref = b.opener.trim();
+				if (BLOCK_ID.test(ref)) opener = ref;
+				else if (ADDR.test(ref)) {
+					const s: any = await sheet();
+					opener = Object.entries(s?.blocks ?? {}).find(([, info]: [string, any]) => info?.label === ref)?.[0];
+				}
+				if (!opener) return json(req, res, { error: `opener not found: ${ref}` }), true;
+			}
+			const direction = b.direction === "horizontal" || b.direction === "vertical" ? b.direction : undefined;
+			const withFlavor = typeof b.with === "string" && b.with.trim() ? b.with.trim() : undefined;
+			const params: Record<string, any> = {
+				items,
+				...(idx > 0 && { index: idx }),
+				...(opener && { opener }),
+				...(direction && { direction }),
+				...(withFlavor && { with: withFlavor }),
+			};
+			record("open", "open", `open(${items.length})`);
+			const r = await call("session.open_items", params, 15_000);
+			if (!r?.block_id) return json(req, res, { error: "Rex could not open items" }), true;
+			const firstName = items[idx]?.name ?? "file";
+			const label = typeof b.label === "string" && b.label.trim() ? b.label.trim() : items.length > 1 ? `${firstName} (+${items.length - 1})` : firstName;
+			await call("session.set_block_label", { block_id: r.block_id, label });
+			const shouldFloat = b.float === true || (b.float !== false && !b.tiled && !opener);
+			let floated = false;
+			if (shouldFloat) {
+				const bounds = Array.isArray(b.bounds) && b.bounds.length === 4 ? b.bounds.map(Number) : [0.12, 0.08, 0.76, 0.84];
+				floated = !!(await call("session.float_block", { block_id: r.block_id, bounds }));
+			}
+			await call("session.focus_block", { block_id: r.block_id });
+			sheetCache.at = 0;
+			return json(req, res, { ok: true, block_id: r.block_id, flavor: r.flavor, mime: r.mime, label, floated }), true;
+		}
+		if (url.pathname === "/api/sheet/close" && req.method === "POST") {
+			const b: any = await readBody(req);
+			const block = typeof b.block === "string" ? b.block.trim() : "";
+			if (!BLOCK_ID.test(block)) return json(req, res, { error: "invalid block id" }), true;
+			const s: any = await sheet();
+			if (!s?.viewers?.some((v: any) => v.id === block)) return json(req, res, { error: "block is not an open viewer" }), true;
+			record(block, block, "close");
+			const r = await call("block.close", { block_id: block });
+			sheetCache.at = 0;
+			if (!r) return json(req, res, { error: "Rex refused to close block" }), true;
+			return json(req, res, { ok: true }), true;
 		}
 		if (url.pathname === "/api/cel/stream") {
 			const blocks = [...new Set((url.searchParams.get("block") ?? "").split(","))].slice(0, 24);

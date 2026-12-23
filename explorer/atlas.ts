@@ -3,7 +3,7 @@
 // memory (a topic belongs to the threads whose entries its live version cites), the runs table (jobs and their cost),
 // the model calls (each thread's cost) and the mail (third-person messages: who told whom). For the Atlas view
 // (web/src/components/explorer/Atlas.tsx), the entry to the whole system.
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 const DAY = 86_400_000;
 
@@ -14,7 +14,7 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 	const since = Date.now() - days * DAY;
 	const db = new DatabaseSync(dbPath, { readOnly: true });
 	try {
-		const all = (sql: string, ...a: unknown[]) => db.prepare(sql).all(...a) as Record<string, unknown>[];
+		const all = (sql: string, ...a: SQLInputValue[]) => db.prepare(sql).all(...a) as Record<string, unknown>[];
 		const asks = new Map(all(`SELECT cid AS id, count(DISTINCT key) AS n FROM standing WHERE state = 'live' GROUP BY cid`).map((r) => [Number(r.id), Number(r.n)]));
 		const keys = new Map(all(`SELECT conversation_id AS id, count(DISTINCT name) AS n FROM keys WHERE retired = 0 GROUP BY conversation_id`).map((r) => [Number(r.id), Number(r.n)]));
 		const jobs = new Map(

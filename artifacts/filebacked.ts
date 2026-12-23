@@ -9,12 +9,12 @@ import { basename, dirname, extname, isAbsolute, join } from "node:path";
 // are refused. The server never commits to git.
 export const OUTSIDE = "edited outside";
 export const BINARY = /\.(pdf|png|jpe?g|gif|webp|heic|bmp|ico|tiff?|zip|gz|tgz|bz2|xz|7z|tar|dmg|mp[34]|m4a|wav|mov|mkv|avi|woff2?|ttf|otf|sqlite|db|epub|docx?|xlsx?|pptx?|key|pages|numbers|wasm|o|a|dylib|so|exe|bin|jar|class|pyc)$/i;
-const FILE_TYPE = { md: "markdown", markdown: "markdown", html: "html", htm: "html", svg: "svg", tsx: "react", jsx: "react" };
-const fileType = (path) => {
+const FILE_TYPE: Record<string, string> = { md: "markdown", markdown: "markdown", html: "html", htm: "html", svg: "svg", tsx: "react", jsx: "react" };
+const fileType = (path: string) => {
 	const ext = extname(path).slice(1).toLowerCase();
 	return FILE_TYPE[ext] ? { type: FILE_TYPE[ext] } : { type: "code", language: ext || "txt" };
 };
-export const writable = (path) => {
+export const writable = (path: string) => {
 	try {
 		accessSync(path, constants.W_OK);
 		accessSync(dirname(path), constants.W_OK);
@@ -23,7 +23,7 @@ export const writable = (path) => {
 		return false;
 	}
 };
-export const fileInfo = (raw) => {
+export const fileInfo = (raw: unknown) => {
 	let p = String(raw ?? "").trim().replace(/^~(?=\/|$)/, homedir());
 	if (!isAbsolute(p)) throw new Error(`${raw}: give an absolute path (or ~/...)`);
 	try {
@@ -39,20 +39,20 @@ export const fileInfo = (raw) => {
 	if (buf.includes(0)) throw new Error(`${p} looks binary; only text files open as artifacts`);
 	return { path: p, source: buf.toString("utf8"), readOnly: !writable(p), ...fileType(p) };
 };
-export const writeThrough = (path, source) => {
+export const writeThrough = (path: string, source: string) => {
 	const mode = statSync(path).mode & 0o7777;
 	const tmp = join(dirname(path), `.${basename(path)}.artifact-${process.pid}-${Date.now()}`);
 	try {
 		writeFileSync(tmp, source, { mode });
 		chmodSync(tmp, mode);
 		renameSync(tmp, path);
-	} catch (e) {
+	} catch (e: unknown) {
 		try {
 			unlinkSync(tmp);
 		} catch {}
-		throw new Error(`couldn't write ${path}: ${e.message}`);
+		throw new Error(`couldn't write ${path}: ${e instanceof Error ? e.message : String(e)}`);
 	}
 };
 // Set by startArtifacts: read a file's outside change in now (a conflict found it before the watcher did).
-export let ingestSoon = () => {};
-export const setIngestSoon = (f) => (ingestSoon = f);
+export let ingestSoon: () => void = () => {};
+export const setIngestSoon = (f: () => void) => (ingestSoon = f);

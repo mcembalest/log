@@ -1,0 +1,553 @@
+// Sugiyama layered DAG layout with virtual dummy waypoints & 2-pass barycenter crossing minimization.
+import { sqlCompoundHeight, sqlPreferredWidth } from "@/components/SqlWiring"
+import { sys1CompoundHeight, sys1PreferredWidth } from "@/components/Sys1Wiring"
+import { BOX_H, wireWidth, type CodemodeSummary } from "@/components/CodemodeBox"
+import type { DataflowEdge, DataflowNode, JsDataflowGraph, ReturnEntry } from "@/lib/js-dataflow"
+
+export const PURE_H = 34
+export const GATE_H = 38
+export const LOOP_H = 36
+const LAYER_GAP = 34
+const NODE_GAP = 10
+const WP_W = 14
+const WP_GAP = 8
+const PAD_X = 10
+export const TERM_Y = 20
+const TOP_FAN = 24
+const BOT_FAN = 26
+const MAX_W = 1280
+
+// ============================================================================
+// Sugiyama Layered Layout with Virtual Waypoints & Barycenter Crossing Min
+// ============================================================================
+
+type LayoutItem =
+  | { kind: "node"; id: string; node: DataflowNode; w: number; h: number; layer: number; srcIdx: number }
+  | { kind: "wp"; id: string; edgeKey: string; fromNodeId: string; toNodeId: string | "RETURN"; w: number; h: number; layer: number; srcIdx: number }
+
+export type PlacedNode = {
+  node: DataflowNode
+  x: number
+  y: number
+  w: number
+  h: number
+  layer: number
+  /** Spider anchor below the node if outDegree >= 2 */
+  spiderY?: number
+  /** Exact x coordinates of incoming data port ticks on top edge */
+  inPorts: { x: number; from: string }[]
+}
+
+export type RoutedWire = {
+  id: string
+  from: string
+  to: string
+  d: string
+  kind: "data" | "control" | "effect" | "return" | "entry"
+  strokeW: number
+  label?: string
+  lx?: number
+  ly?: number
+  dashed?: boolean
+  emerald?: boolean
+}
+
+function measureNode(n: DataflowNode, maxRoom: number): { w: number; h: number } {
+  if (n.kind === "tool" && n.call) {
+    if (n.call.sqlPlan) {
+      const w = sqlPreferredWidth(n.call.sqlPlan, Math.min(maxRoom, 520))
+      return { w, h: sqlCompoundHeight(n.call.sqlPlan) }
+    }
+    if (n.call.sys1Fanout) {
+      const w = sys1PreferredWidth(n.call.sys1Fanout, Math.min(maxRoom, 580))
+      return { w, h: sys1CompoundHeight(n.call.sys1Fanout, w) }
+    }
+    return { w: 168, h: BOX_H }
+  }
+  if (n.kind === "tool") {
+    return { w: 152, h: BOX_H }
+  }
+  const topLen = (n.varName?.length ?? 0) + Math.min(n.opLabel.length, 12) + 4
+  const detLen = n.detail?.length ?? 0
+  const est = Math.max(topLen * 5.7 + 24, detLen * 5.3 + 18)
+  if (n.kind === "join") return { w: Math.max(126, Math.min(164, est)), h: GATE_H }
+  if (n.kind === "gate") return { w: Math.max(128, Math.min(170, est)), h: GATE_H }
+  if (n.kind === "loop") return { w: Math.max(132, Math.min(176, est)), h: LOOP_H }
+  return { w: Math.max(114, Math.min(168, est)), h: PURE_H }
+}
+
+export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summary?: CodemodeSummary) {
+  const { nodes, edges, returns, outDegree } = graph
+  const byId = new Map<string, DataflowNode>()
+  const srcIdxMap = new Map<string, number>()
+  nodes.forEach((n, idx) => {
+    byId.set(n.id, n)
+    srcIdxMap.set(n.id, idx)
+  })
+
+  // Adjacency
+  const parents = new Map<string, string[]>()
+  const children = new Map<string, string[]>()
+  for (const n of nodes) {
+    parents.set(n.id, [])
+    children.set(n.id, [])
+  }
+  for (const e of edges) {
+    if (!byId.has(e.from) || !byId.has(e.to)) continue
+    parents.get(e.to)!.push(e.from)
+    children.get(e.from)!.push(e.to)
+  }
+
+  // 1. Longest-path topological layering (with cycle guard)
+  const layer = new Map<string, number>()
+  const visiting = new Set<string>()
+  const computeLayer = (id: string): number => {
+    if (layer.has(id)) return layer.get(id)!
+    if (visiting.has(id)) return 0
+    visiting.add(id)
+    const ps = parents.get(id) ?? []
+    let best = 0
+    for (const p of ps) best = Math.max(best, computeLayer(p) + 1)
+    visiting.delete(id)
+    layer.set(id, best)
+    return best
+  }
+  for (const n of nodes) computeLayer(n.id)
+
+  // Keep Promise.all siblings aligned on the same horizontal wave
+  const pgGroups = new Map<number, DataflowNode[]>()
+  for (const n of nodes) {
+    if (n.parallelGroup !== undefined) {
+      const list = pgGroups.get(n.parallelGroup) ?? []
+      list.push(n)
+      pgGroups.set(n.parallelGroup, list)
+    }
+  }
+  for (const grp of pgGroups.values()) {
+    if (grp.length < 2) continue
+    // Only align siblings that have no edges between themselves
+    const ids = new Set(grp.map((g) => g.id))
+    const hasInternal = edges.some((e) => ids.has(e.from) && ids.has(e.to))
+    if (!hasInternal) {
+      const maxL = Math.max(...grp.map((g) => layer.get(g.id) ?? 0))
+      for (const g of grp) layer.set(g.id, maxL)
+    }
+  }
+
+  // Re-propagate downstream after parallelGroup alignment
+  let changed = true
+  let guard = 0
+  while (changed && guard++ < 20) {
+    changed = false
+    for (const e of edges) {
+      const lf = layer.get(e.from) ?? 0
+      const lt = layer.get(e.to) ?? 0
+      if (lt <= lf) {
+        layer.set(e.to, lf + 1)
+        changed = true
+      }
+    }
+  }
+
+  const maxLayer = Math.max(0, ...Array.from(layer.values()))
+
+  // Sink-pull return-only projections to the final compute layer so upper layers stay clean & uncrowded
+  for (const n of nodes) {
+    if (n.isReturnProj && (children.get(n.id)?.length ?? 0) === 0 && maxLayer > (layer.get(n.id) ?? 0)) {
+      layer.set(n.id, maxLayer)
+    }
+  }
+
+  // 2. Build layer buckets + virtual dummy waypoints for edges spanning Δlayer > 1
+  const layers: LayoutItem[][] = Array.from({ length: maxLayer + 1 }, () => [])
+  const maxRoom = Math.max(360, Math.min(containerW, MAX_W))
+  const itemById = new Map<string, LayoutItem>()
+
+  for (const n of nodes) {
+    const L = layer.get(n.id) ?? 0
+    const { w, h } = measureNode(n, maxRoom)
+    const item: LayoutItem = { kind: "node", id: n.id, node: n, w, h, layer: L, srcIdx: srcIdxMap.get(n.id) ?? 0 }
+    layers[L].push(item)
+    itemById.set(n.id, item)
+  }
+
+  // Track chain of item ids for every edge & return entry (for smooth multi-segment routing)
+  const edgeChains = new Map<string, string[]>()
+  const upAdj = new Map<string, string[]>()
+  const downAdj = new Map<string, string[]>()
+  const linkAdj = (a: string, b: string) => {
+    ;(downAdj.get(a) ?? (downAdj.set(a, []), downAdj.get(a)!)).push(b)
+    ;(upAdj.get(b) ?? (upAdj.set(b, []), upAdj.get(b)!)).push(a)
+  }
+
+  // Only create waypoints for data/control edges (subtle effect spines don't need dedicated lanes if short)
+  for (const e of edges) {
+    if (!byId.has(e.from) || !byId.has(e.to)) continue
+    const lf = layer.get(e.from) ?? 0
+    const lt = layer.get(e.to) ?? 0
+    const chain = [e.from]
+    let prev = e.from
+    for (let L = lf + 1; L < lt; L++) {
+      const wpId = `wp_${e.id}_${L}`
+      const wp: LayoutItem = {
+        kind: "wp",
+        id: wpId,
+        edgeKey: e.id,
+        fromNodeId: e.from,
+        toNodeId: e.to,
+        w: WP_W,
+        h: 0,
+        layer: L,
+        srcIdx: srcIdxMap.get(e.from) ?? 0,
+      }
+      layers[L].push(wp)
+      itemById.set(wpId, wp)
+      linkAdj(prev, wpId)
+      chain.push(wpId)
+      prev = wpId
+    }
+    linkAdj(prev, e.to)
+    chain.push(e.to)
+    edgeChains.set(e.id, chain)
+  }
+
+  // Virtual waypoints for return entries originating above maxLayer (so return wires never slice behind lower boxes!)
+  const returnChains: string[][] = []
+  const seenRetFrom = new Set<string>()
+  returns.forEach((ret, rIdx) => {
+    if (!byId.has(ret.from)) {
+      returnChains.push([])
+      return
+    }
+    const lf = layer.get(ret.from) ?? 0
+    const chain = [ret.from]
+    let prev = ret.from
+    // Deduplicate identical source return channels
+    if (!seenRetFrom.has(ret.from)) {
+      seenRetFrom.add(ret.from)
+      for (let L = lf + 1; L <= maxLayer; L++) {
+        const wpId = `rwp_${rIdx}_${L}`
+        const wp: LayoutItem = {
+          kind: "wp",
+          id: wpId,
+          edgeKey: `ret_${rIdx}`,
+          fromNodeId: ret.from,
+          toNodeId: "RETURN",
+          w: WP_W,
+          h: 0,
+          layer: L,
+          srcIdx: srcIdxMap.get(ret.from) ?? 0,
+        }
+        layers[L].push(wp)
+        itemById.set(wpId, wp)
+        linkAdj(prev, wpId)
+        chain.push(wpId)
+        prev = wpId
+      }
+    }
+    returnChains.push(chain)
+  })
+
+  // 3. 2-Pass Barycenter Crossing Minimization (keeping Layer 0 faithful to source/Promise.all order)
+  const rankOf = new Map<string, number>()
+  const refreshRanks = (L: number) => {
+    layers[L].forEach((it, idx) => rankOf.set(it.id, idx))
+  }
+  for (let L = 0; L <= maxLayer; L++) refreshRanks(L)
+
+  const sortByBarycenter = (L: number, adj: Map<string, string[]>) => {
+    const score = new Map<string, number>()
+    layers[L].forEach((it, idx) => {
+      const nbrs = adj.get(it.id) ?? []
+      if (!nbrs.length) {
+        score.set(it.id, idx)
+      } else {
+        const sum = nbrs.reduce((s, nb) => s + (rankOf.get(nb) ?? idx), 0)
+        score.set(it.id, sum / nbrs.length)
+      }
+    })
+    layers[L].sort((a, b) => {
+      const sa = score.get(a.id) ?? 0
+      const sb = score.get(b.id) ?? 0
+      if (Math.abs(sa - sb) > 0.01) return sa - sb
+      return a.srcIdx - b.srcIdx
+    })
+    refreshRanks(L)
+  }
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let L = 1; L <= maxLayer; L++) sortByBarycenter(L, upAdj)
+    for (let L = maxLayer - 1; L >= 1; L--) sortByBarycenter(L, downAdj)
+  }
+
+  // 4. Horizontal Coordinates: compute exact intrinsic width & align items to parent barycenters without overlap
+  const gapBetween = (a: LayoutItem, b: LayoutItem) => (a.kind === "wp" || b.kind === "wp" ? WP_GAP : NODE_GAP)
+  const rowWidth = (row: LayoutItem[]) =>
+    row.reduce((s, it, i) => s + it.w + (i > 0 ? gapBetween(row[i - 1], it) : 0), 0)
+
+  const maxRowW = Math.max(240, ...layers.map(rowWidth))
+  const intrinsicW = Math.ceil(maxRowW + PAD_X * 2)
+  const wd = Math.max(Math.min(Math.max(containerW, 320), MAX_W), intrinsicW)
+  const cx = Math.round(wd / 2)
+
+  const itemX = new Map<string, number>()
+  const itemCx = (id: string) => {
+    const it = itemById.get(id)!
+    return (itemX.get(id) ?? cx) + it.w / 2
+  }
+
+  // Place each layer centered initially, then nudge toward parent barycenter while respecting strict non-overlap
+  for (let L = 0; L <= maxLayer; L++) {
+    const row = layers[L]
+    if (!row.length) continue
+    const rw = rowWidth(row)
+    let curX = cx - rw / 2
+    const xs = row.map((it, i) => {
+      if (i > 0) curX += gapBetween(row[i - 1], it)
+      const x = curX
+      curX += it.w
+      return x
+    })
+
+    if (L > 0) {
+      // Desired x centered under parents
+      const desired = row.map((it, i) => {
+        const ps = upAdj.get(it.id) ?? []
+        if (!ps.length) return xs[i]
+        const avgCx = ps.reduce((s, p) => s + itemCx(p), 0) / ps.length
+        return Math.max(PAD_X, Math.min(wd - PAD_X - it.w, avgCx - it.w / 2))
+      })
+      // Two-pass projection strictly inside [PAD_X, wd - PAD_X] with zero overlaps or edge clipping
+      const placedX = [...desired]
+      if (placedX[0] < PAD_X) placedX[0] = PAD_X
+      for (let i = 1; i < row.length; i++) {
+        const minX = placedX[i - 1] + row[i - 1].w + gapBetween(row[i - 1], row[i])
+        if (placedX[i] < minX) placedX[i] = minX
+      }
+      const lastIdx = row.length - 1
+      const maxLast = wd - PAD_X - row[lastIdx].w
+      if (placedX[lastIdx] > maxLast) placedX[lastIdx] = maxLast
+      for (let i = lastIdx - 1; i >= 0; i--) {
+        const maxX = placedX[i + 1] - row[i].w - gapBetween(row[i], row[i + 1])
+        if (placedX[i] > maxX) placedX[i] = maxX
+      }
+      row.forEach((it, i) => itemX.set(it.id, placedX[i]))
+    } else {
+      row.forEach((it, i) => itemX.set(it.id, xs[i]))
+    }
+  }
+
+  // 5. Vertical Coordinates per Layer
+  const layerY: number[] = []
+  const layerH: number[] = []
+  let curY = TERM_Y + TOP_FAN
+  for (let L = 0; L <= maxLayer; L++) {
+    layerY.push(curY)
+    const maxH = Math.max(PURE_H, ...layers[L].filter((it) => it.kind === "node").map((it) => it.h))
+    layerH.push(maxH)
+    curY += maxH + (L < maxLayer ? LAYER_GAP : 0)
+  }
+
+  const placedNodes: PlacedNode[] = []
+  const placedMap = new Map<string, PlacedNode>()
+  for (let L = 0; L <= maxLayer; L++) {
+    for (const it of layers[L]) {
+      if (it.kind !== "node") continue
+      const x = itemX.get(it.id) ?? PAD_X
+      // Top-align every node to layerY[L] so incoming wires travel strictly inside the box-free LAYER_GAP band above
+      const y = layerY[L]
+      const hasSpider = (outDegree[it.id] ?? 0) >= 2
+      const pn: PlacedNode = {
+        node: it.node,
+        x,
+        y,
+        w: it.w,
+        h: it.h,
+        layer: L,
+        spiderY: hasSpider ? y + it.h + 11 : undefined,
+        inPorts: [],
+      }
+      placedNodes.push(pn)
+      placedMap.set(it.id, pn)
+    }
+  }
+
+  // Compute exact incoming port x positions on multi-input targets (sorted left-to-right by source x!)
+  const inEdgesByTarget = new Map<string, DataflowEdge[]>()
+  for (const e of edges) {
+    if (!placedMap.has(e.from) || !placedMap.has(e.to)) continue
+    const list = inEdgesByTarget.get(e.to) ?? []
+    list.push(e)
+    inEdgesByTarget.set(e.to, list)
+  }
+  const edgeTargetX = new Map<string, number>()
+  for (const [tid, list] of inEdgesByTarget.entries()) {
+    const tp = placedMap.get(tid)!
+    // Sort incoming edges by source x so ports never cross right before entering the gate!
+    const sorted = [...list].sort((a, b) => {
+      const chainA = edgeChains.get(a.id)
+      const chainB = edgeChains.get(b.id)
+      const prevA = chainA && chainA.length >= 2 ? chainA[chainA.length - 2] : a.from
+      const prevB = chainB && chainB.length >= 2 ? chainB[chainB.length - 2] : b.from
+      return itemCx(prevA) - itemCx(prevB)
+    })
+    sorted.forEach((e, idx) => {
+      const frac = sorted.length === 1 ? 0.5 : (idx + 0.7) / (sorted.length + 0.4)
+      const px = tp.x + tp.w * frac
+      edgeTargetX.set(e.id, px)
+      if (e.kind !== "effect") tp.inPorts.push({ x: px, from: e.from })
+    })
+  }
+
+  // 6. Route Wires: Entry fan-out, Internal Data/Control/Effect splines, Return fan-in
+  const wires: RoutedWire[] = []
+
+  // Top entry wires from `script` terminal into root nodes (in-degree == 0)
+  const roots = placedNodes.filter((p) => (parents.get(p.node.id)?.length ?? 0) === 0 && p.layer === 0)
+  const rootGroups = new Set(roots.map((r) => r.node.parallelGroup).filter((g) => g !== undefined))
+  const topParallelMark = roots.length > 1 && rootGroups.size === 1 ? `⊗ ×${roots.length}` : roots.length > 1 ? `⊗ ×${roots.length}` : undefined
+
+  for (const r of roots) {
+    const rx = r.x + r.w / 2
+    const ry = r.y
+    const d =
+      Math.abs(rx - cx) < 1
+        ? `M${cx} ${TERM_Y}V${ry}`
+        : `M${cx} ${TERM_Y}C${cx} ${TERM_Y + TOP_FAN * 0.58} ${rx} ${ry - TOP_FAN * 0.58} ${rx} ${ry}`
+    wires.push({ id: `entry_${r.node.id}`, from: "SCRIPT", to: r.node.id, d, kind: "entry", strokeW: 1.25 })
+  }
+
+  // Helper to build a smooth multi-segment spline (straight vertical through waypoint channels!)
+  const routePoints = (pts: [number, number][]): string => {
+    if (pts.length < 2) return ""
+    let d = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i]
+      const [x2, y2] = pts[i + 1]
+      if (Math.abs(x1 - x2) < 0.6) {
+        d += `V${y2.toFixed(1)}`
+      } else {
+        const dy = Math.max(8, (y2 - y1) * 0.52)
+        d += `C${x1.toFixed(1)} ${(y1 + dy).toFixed(1)} ${x2.toFixed(1)} ${(y2 - dy).toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`
+      }
+    }
+    return d
+  }
+
+  // Internal edges
+  for (const e of edges) {
+    const fp = placedMap.get(e.from)
+    const tp = placedMap.get(e.to)
+    if (!fp || !tp) continue
+    const chain = edgeChains.get(e.id) ?? [e.from, e.to]
+    const startX = fp.x + fp.w / 2
+    const startY = fp.spiderY ?? fp.y + fp.h
+    const endX = edgeTargetX.get(e.id) ?? tp.x + tp.w / 2
+    const endY = tp.y
+
+    const pts: [number, number][] = [[startX, startY]]
+    // If this node sits in a taller layer (beside a SQL/Sys1 box), drop straight down through its own column
+    // to the bottom of the layer band so horizontal bends occur strictly inside the box-free LAYER_GAP.
+    const srcLayerBot = layerY[fp.layer] + layerH[fp.layer]
+    if (startY < srcLayerBot - 4) {
+      pts.push([startX, srcLayerBot])
+    }
+    for (let k = 1; k < chain.length - 1; k++) {
+      const wp = itemById.get(chain[k])!
+      const wpx = itemCx(wp.id)
+      pts.push([wpx, layerY[wp.layer] - 2])
+      pts.push([wpx, layerY[wp.layer] + layerH[wp.layer] + 2])
+    }
+    pts.push([endX, endY])
+
+    const bytes = fp.node.batchBytes ?? fp.node.call?.outputBytes
+    const sw = e.kind === "effect" ? 1.0 : e.kind === "control" ? 1.35 : wireWidth(bytes)
+    const isRunning = fp.node.call?.status === "running" || fp.node.call?.status === "parked"
+
+    // Only label control edges ("T" / "F") or non-obvious variable bindings (avoid cluttering every wire!)
+    const showLabel = e.kind === "control" && e.label ? e.label : undefined
+    const lx = showLabel ? (pts[0][0] + pts[1][0]) / 2 : undefined
+    const ly = showLabel ? (pts[0][1] + pts[1][1]) / 2 : undefined
+
+    wires.push({
+      id: e.id,
+      from: e.from,
+      to: e.to,
+      d: routePoints(pts),
+      kind: e.kind,
+      strokeW: sw,
+      label: showLabel,
+      lx,
+      ly,
+      dashed: e.kind === "effect" || e.kind === "control" || isRunning,
+    })
+  }
+
+  // Return collector wires -> bottom `return` terminal
+  const retY = curY + BOT_FAN
+  const retPairs: ReturnEntry[] = returns.length
+    ? returns
+    : placedNodes.filter((p) => (children.get(p.node.id)?.length ?? 0) === 0).map((p) => ({ from: p.node.id, key: p.node.varName }))
+
+  const seenRetWire = new Set<string>()
+  retPairs.forEach((ret, rIdx) => {
+    const fp = placedMap.get(ret.from)
+    if (!fp) return
+    const dedupKey = `${ret.from}:${ret.key ?? ""}`
+    if (seenRetWire.has(dedupKey)) return
+    seenRetWire.add(dedupKey)
+
+    const chain = returnChains[rIdx] ?? [ret.from]
+    const startX = fp.spiderY ? fp.x + fp.w / 2 : fp.x + fp.w / 2
+    const startY = fp.spiderY ?? fp.y + fp.h
+    const pts: [number, number][] = [[startX, startY]]
+    const srcLayerBot = layerY[fp.layer] + layerH[fp.layer]
+    if (startY < srcLayerBot - 4) {
+      pts.push([startX, srcLayerBot])
+    }
+    for (let k = 1; k < chain.length; k++) {
+      const wp = itemById.get(chain[k])
+      if (wp && wp.kind === "wp") {
+        const wpx = itemCx(wp.id)
+        pts.push([wpx, layerY[wp.layer] - 2])
+        pts.push([wpx, layerY[wp.layer] + layerH[wp.layer] + 2])
+      }
+    }
+    pts.push([cx, retY])
+
+    const showRetLabel =
+      ret.key && ret.key !== fp.node.varName
+        ? ret.key
+        : ret.prop
+          ? `.${ret.prop}`
+          : undefined
+    const lastPrev = pts[pts.length - 2]
+    wires.push({
+      id: `ret_${rIdx}_${ret.from}`,
+      from: ret.from,
+      to: "RETURN",
+      d: routePoints(pts),
+      kind: "return",
+      strokeW: wireWidth(summary?.inBytes ? Math.round(summary.inBytes / Math.max(1, retPairs.length)) : undefined),
+      label: showRetLabel,
+      lx: showRetLabel ? lastPrev[0] + (cx - lastPrev[0]) * 0.25 : undefined,
+      ly: showRetLabel ? lastPrev[1] + (retY - lastPrev[1]) * 0.35 : undefined,
+      emerald: !summary?.live && !!summary?.inBytes,
+      dashed: !!summary?.live,
+    })
+  })
+
+  const height = retY + TERM_Y
+  return {
+    wd,
+    cx,
+    height,
+    retY,
+    intrinsicW,
+    needsScroll: intrinsicW > containerW + 2,
+    placedNodes,
+    wires,
+    topParallelMark,
+  }
+}
+

@@ -73,10 +73,13 @@ test("cold gap (>1h) advances boundary once to shrink cold reload, then locks fo
 	assert.equal(cut, 7);
 	const b0 = boundary(msgs);
 	assert.ok(b0 > 0);
-	const v0 = buildView(msgs);
-	// Old big tool result before boundary is stubbed on the cold reload
-	const tr = v0.find((m) => m.role === "toolResult" && m.toolCallId === "c1");
-	assert.match(tr.content[0].text, /left out of view/);
+	const v0 = buildView(msgs, (id) => (id === "c1" ? 9001 : undefined));
+	// Old big tool call + result before boundary collapse into a compact 1-line trace citing the entry id
+	assert.equal(v0.some((m) => m.role === "toolResult" && m.toolCallId === "c1"), false);
+	const collapsed = v0.find((m) => m.role === "assistant" && (m.content ?? []).some((p: any) => p.type === "text" && /earlier tools: 1 \(bash; e9001\)/.test(p.text)));
+	assert.ok(collapsed);
+	// Verbatim assistant reply stays intact beside the tool trace
+	assert.ok(collapsed.content.some((p: any) => p.type === "text" && p.text === "ok1"));
 
 	// Subsequent warm turns (even adding 80k more tokens!) keep the exact same boundary and prefix
 	const t1 = t0 + 11 * MIN + COLD_GAP_MS + 60 * MIN;
@@ -89,7 +92,7 @@ test("cold gap (>1h) advances boundary once to shrink cold reload, then locks fo
 
 	assert.equal(coldLimit(msgs), cut);
 	assert.equal(boundary(msgs), b0);
-	const v1 = buildView(msgs);
+	const v1 = buildView(msgs, (id) => (id === "c1" ? 9001 : undefined));
 	assert.deepEqual(v1.slice(0, v0.length), v0);
 	assert.equal(currentTurnStart(msgs), msgs.length - 1);
 });
@@ -112,36 +115,69 @@ test("routine lean wake during idle does not reset the full-view cold gap clock"
 	assert.ok(boundary(msgs) > 0);
 });
 
-test("advancing boundary across system updates never mutates out[0] and preserves latest sections", () => {
+test("cold-gap boundary folds pre-boundary system updates into one clean leading system message and drops stale <recall>", () => {
 	const t0 = 1_700_000_000_000;
 	const toolA = { name: "a", description: "A", parameters: { type: "object" } };
 	const toolB = { name: "b", description: "B", parameters: { type: "object" } };
 	const msgs: any[] = [
-		sys({ keys: "k1", standing: "s1" }, t0, [toolA]),
-		usr(pad(50_000), t0 + 1 * MIN),
+		sys({ keys: "k1", standing: "s1", pinned: "old-pin", "pinned-changes": "old-diff" }, t0, [toolA]),
+		usr("hello\n\n<recall>\nAuto-recall: stale stuff\n</recall>", t0 + 1 * MIN),
 		asst("stop", "ok1", t0 + 2 * MIN),
 		sys({ keys: "k2" }, t0 + 3 * MIN),
-		usr(pad(50_000), t0 + 4 * MIN),
+		usr(pad(20_000), t0 + 4 * MIN),
 		asst("stop", "ok2", t0 + 5 * MIN),
 		sys({ keys: "k3" }, t0 + 6 * MIN, [toolB]),
-		usr(pad(50_000), t0 + 7 * MIN),
+		usr(pad(20_000), t0 + 7 * MIN),
 		asst("stop", "ok3", t0 + 8 * MIN),
-		usr(pad(50_000), t0 + 9 * MIN),
-		asst("stop", "ok4", t0 + 10 * MIN),
 		// Cold gap so boundary advances across the system updates
-		usr("turn now", t0 + 10 * MIN + COLD_GAP_MS + 10 * MIN),
+		usr("turn now\n\n<recall>\nfresh recall\n</recall>", t0 + 8 * MIN + COLD_GAP_MS + 10 * MIN),
 	];
-	const v = buildView(msgs);
-	assert.deepEqual(v[0], msgs[0]);
+	const v = buildView(msgs, () => undefined, { pinned: "<pinned>\ncore\n</pinned>", "pinned-changes": null, keys: "<keys>\nlive\n</keys>" });
 	const sysMsgs = v.filter((m) => m.role === "system");
-	assert.equal(sysMsgs.length, 2);
-	assert.deepEqual(sysMsgs[1].sections, { keys: "k3" });
-	assert.deepEqual(sysMsgs[1].toolsAdded, [toolB]);
+	assert.equal(sysMsgs.length, 1);
+	assert.equal(sysMsgs[0].sections.pinned, "<pinned>\ncore\n</pinned>");
+	assert.equal("pinned-changes" in sysMsgs[0].sections, false);
+	assert.equal(sysMsgs[0].sections.keys, "<keys>\nlive\n</keys>");
+	assert.equal(sysMsgs[0].sections.standing, "s1");
 	const effRaw = getCurrentSystemMessage(msgs.filter((m) => m.role === "system") as any);
-	const effView = getCurrentSystemMessage(sysMsgs as any);
-	assert.deepEqual(effView?.sections, effRaw?.sections);
-	assert.deepEqual(effView?.toolsAdded, effRaw?.toolsAdded);
-	assert.equal(KEEP, 40_000);
+	assert.deepEqual(sysMsgs[0].toolsAdded, effRaw?.toolsAdded);
+	// Pre-boundary user message keeps the user's text verbatim, minus stale <recall>
+	assert.equal(v[1].content, "hello");
+	// Post-boundary user message keeps its fresh <recall> intact
+	assert.match(v.at(-1).content, /fresh recall/);
+	assert.equal(KEEP, 12_000);
+});
+
+test("viewHook snapshots live sections for the whole cold-gap warm session so mid-session keys/standing writes never bust KV prefix", async () => {
+	const t0 = 1_700_000_000_000;
+	let keysVal = "<keys>\nk1\n</keys>";
+	let calls = 0;
+	const h = viewHook({
+		leanSections: () => {
+			calls++;
+			return { pinned: "<pinned>\ncore\n</pinned>", "pinned-changes": null, keys: keysVal };
+		},
+	});
+	const api = { conversationId: "16670", entries: async () => ({ items: [] }) } as any;
+	const msgs: any[] = [
+		sys({ keys: "old", pinned: "ancient" }, t0),
+		usr("turn 1", t0 + 1 * MIN),
+		asst("toolUse", "", t0 + 2 * MIN, "c1"),
+		tres("c1", pad(25_000), t0 + 3 * MIN),
+		asst("stop", "ok1", t0 + 4 * MIN),
+		usr("back after break", t0 + 4 * MIN + COLD_GAP_MS + 10 * MIN),
+	];
+	const r1 = (await (h.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 1);
+	assert.equal(r1.messages[0].sections.keys, "<keys>\nk1\n</keys>");
+
+	// Mid-session keys mutation must NOT change out[0] on warm follow-ups
+	keysVal = "<keys>\nk2\n</keys>";
+	msgs.push(asst("stop", "ok2", t0 + 4 * MIN + COLD_GAP_MS + 12 * MIN));
+	msgs.push(usr("warm follow-up", t0 + 4 * MIN + COLD_GAP_MS + 15 * MIN));
+	const r2 = (await (h.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 1);
+	assert.deepEqual(r2.messages.slice(0, r1.messages.length), r1.messages);
 });
 
 test("leanView refreshes live sections (standing, keys) on routine wakes", () => {

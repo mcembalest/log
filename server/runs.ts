@@ -10,8 +10,8 @@ import { existsSync } from "node:fs";
 import { stateDb } from "./state.ts";
 import { logHome } from "./places.ts";
 
-const ready = new Set();
-const db = (home) => {
+const ready = new Set<string>();
+const db = (home: string) => {
 	const d = stateDb(home);
 	if (!ready.has(home)) {
 		d.exec(`CREATE TABLE IF NOT EXISTS runs (
@@ -30,7 +30,7 @@ const UPSERT = `INSERT INTO runs (id, kind, thread, todo, place, status, started
 	ON CONFLICT(id) DO UPDATE SET kind = ?2, thread = ?3, todo = ?4, place = ?5, status = ?6, started = ?7, ended = ?8, cost = ?9,
 		result = ?10, checks = ?11, record = ?12, at = ?13, parent = coalesce(?14, parent), depends_on = coalesce(?15, depends_on)`;
 const CHILD = "UPDATE runs SET parent = coalesce(parent, ?1) WHERE id = ?2";
-const row = (j) => [
+const row = (j: any) => [
 	String(j.id),
 	j.runner === "structured" ? "run" : "job",
 	j.from == null ? null : String(j.from),
@@ -47,17 +47,17 @@ const row = (j) => [
 	j.parent ?? j.continues ?? null,
 	Array.isArray(j.dependsOn) && j.dependsOn.length ? JSON.stringify(j.dependsOn) : null,
 ];
-const link = (d, j) => j.replacedBy?.job && d.prepare(CHILD).run(String(j.id), String(j.replacedBy.job));
+const link = (d: ReturnType<typeof stateDb>, j: any) => j.replacedBy?.job && d.prepare(CHILD).run(String(j.id), String(j.replacedBy.job));
 
 // A job record's run row. Quiet where log.sqlite isn't (inside a container).
-export const putJobRun = (job, home = logHome()) => {
+export const putJobRun = (job: any, home = logHome()): boolean => {
 	if (!existsSync(`${home}/log.sqlite`)) return false;
 	const d = db(home);
 	d.prepare(UPSERT).run(...row(job));
 	link(d, job);
 	return true;
 };
-export const putJobRuns = (jobs, home = logHome()) => {
+export const putJobRuns = (jobs: readonly any[], home = logHome()): number => {
 	const d = db(home);
 	const st = d.prepare(UPSERT);
 	d.exec("BEGIN IMMEDIATE");
@@ -113,5 +113,5 @@ export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit
 	}
 	const sql = `SELECT * FROM runs ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY COALESCE(started, at) DESC LIMIT ?${params.length + 1}`;
 	params.push(Math.max(1, Math.min(500, limit)));
-	return db(home).prepare(sql).all(...params).map(parseRow);
+	return db(home).prepare(sql).all(...params).map(parseRow).filter((x: ReturnType<typeof parseRow>): x is NonNullable<ReturnType<typeof parseRow>> => x !== undefined);
 };

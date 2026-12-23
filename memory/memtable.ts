@@ -148,11 +148,12 @@ export const memoryTool = ({ db }) =>
 	defineTool({
 		name: "memory",
 		callers: ["tools"],
-		subject: (args: any): Record<string, string> => {
-			if (args?.write?.topic) return { action: "write", topic: String(args.write.topic) };
-			if (args?.read) return { action: "read", topic: String(args.read) };
+		subject: (args: any, outcome?: any): Record<string, string | number> => {
+			const ver = outcome?.structuredOutput?.version;
+			if (args?.write?.topic) return { action: "write", topic: String(args.write.topic), ...(typeof ver === "number" ? { version: ver } : {}) };
+			if (args?.read) return { action: "read", topic: String(args.read), ...(typeof ver === "number" ? { version: ver } : {}) };
 			if (args?.search) return { action: "search", query: String(args.search).slice(0, 80) };
-			if (args?.delete) return { action: "delete", topic: String(args.delete) };
+			if (args?.delete) return { action: "delete", topic: String(args.delete), ...(typeof ver === "number" ? { version: ver } : {}) };
 			if (args?.history) return { action: "history", topic: String(args.history) };
 			return { action: "list" };
 		},
@@ -179,53 +180,91 @@ export const memoryTool = ({ db }) =>
 			},
 			additionalProperties: false,
 		},
-		execute: async (args, api) => ({ output: [{ type: "text", text: runMemory(db, args, String(api.conversationId)) }] }),
+		structuredOutputSchema: {
+			type: "object",
+			properties: {
+				action: { type: "string", enum: ["list", "read", "search", "write", "delete", "history"] },
+				topic: { type: "string" },
+				version: { type: "integer" },
+				found: { type: "boolean" },
+				text: { type: "string" },
+				cites: { type: "array", items: { type: "integer" } },
+				by: { type: "string" },
+				at: { type: "number" },
+				topics: { type: "array", items: { type: "object" } },
+				hits: { type: "array", items: { type: "object" } },
+				versions: { type: "array", items: { type: "object" } },
+			},
+			required: ["action"],
+			additionalProperties: false,
+		},
+		execute: async (args: any, api: any) => {
+			const r = runMemoryStructured(db, args, String(api.conversationId));
+			return { output: [{ type: "text" as const, text: r.text }], structuredOutput: r.structured as any };
+		},
 	});
 
-// The tool's work, as text (exported for tests). by: the thread id.
-export const runMemory = (db, args = {}, by) => {
-	const need = (raw) => {
+export const runMemoryStructured = (db: any, args: any = {}, by?: any): { text: string; structured: Record<string, any> } => {
+	const need = (raw: any) => {
 		const t = topicOf(raw);
 		if (!t) throw new Error(`memory: ${JSON.stringify(raw)} is not a topic (like me/preferences)`);
 		return t;
 	};
 	if (args.write) {
 		const { topic, text, cites } = args.write;
-		const r = writeTopic(db, { topic, text, cites, by });
-		return `wrote ${r.topic} (version ${r.version})`;
+		const r = writeTopic(db, { topic, text, cites, by, base: undefined });
+		return { text: `wrote ${r.topic} (version ${r.version})`, structured: { action: "write", topic: r.topic, version: r.version } };
 	}
 	if (args.delete !== undefined) {
-		const r = deleteTopic(db, { topic: need(args.delete), cites: args.cites, by });
-		return `deleted ${r.topic} (version ${r.version}; its history is kept)`;
+		const r = deleteTopic(db, { topic: need(args.delete), cites: args.cites, by, at: undefined });
+		return { text: `deleted ${r.topic} (version ${r.version}; its history is kept)`, structured: { action: "delete", topic: r.topic, version: r.version } };
 	}
 	if (args.read !== undefined) {
-		const t = readTopic(db, need(args.read));
-		if (!t) return `no live topic ${need(args.read)} (try { list } or { search })`;
-		return `${t.topic} (version ${t.id}, ${when(t.at)} by ${t.by}${t.cites.length ? `, cites ${t.cites.map((c) => `e${c}`).join(" ")}` : ""}):\n${stringOf(t.text)}`;
+		const topic = need(args.read);
+		const t = readTopic(db, topic);
+		if (!t) return { text: `no live topic ${topic} (try { list } or { search })`, structured: { action: "read", topic, found: false } };
+		const body = stringOf(t.text);
+		return {
+			text: `${t.topic} (version ${t.id}, ${when(t.at)} by ${t.by}${t.cites.length ? `, cites ${t.cites.map((c: any) => `e${c}`).join(" ")}` : ""}):\n${body}`,
+			structured: { action: "read", topic: t.topic, found: true, version: t.id, text: body, cites: t.cites, by: String(t.by), at: t.at },
+		};
 	}
 	if (args.history !== undefined) {
 		const topic = need(args.history);
 		const vs = topicHistory(db, topic).reverse();
-		if (!vs.length) return `no topic ${topic}`;
+		if (!vs.length) return { text: `no topic ${topic}`, structured: { action: "history", topic, versions: [] } };
 		let budget = 20_000;
-		return vs
-			.map((v) => {
-				const head = `--- version ${v.id}, ${when(v.at)} by ${v.by}${v.commit ? ` (git ${v.commit.slice(0, 8)})` : ""}${v.cites.length ? `, cites ${v.cites.map((c) => `e${c}`).join(" ")}` : ""}${v.deleted ? ": deleted" : ""}`;
+		const text = vs
+			.map((v: any) => {
+				const head = `--- version ${v.id}, ${when(v.at)} by ${v.by}${v.commit ? ` (git ${v.commit.slice(0, 8)})` : ""}${v.cites.length ? `, cites ${v.cites.map((c: any) => `e${c}`).join(" ")}` : ""}${v.deleted ? ": deleted" : ""}`;
 				if (v.deleted) return head;
-				const text = stringOf(v.text);
-				if (budget < text.length) return `${head} (${text.length} characters, not shown)`;
-				budget -= text.length;
-				return `${head}\n${text}`;
+				const s = stringOf(v.text);
+				if (budget < s.length) return `${head} (${s.length} characters, not shown)`;
+				budget -= s.length;
+				return `${head}\n${s}`;
 			})
 			.join("\n");
+		return {
+			text,
+			structured: { action: "history", topic, versions: vs.map((v: any) => ({ version: v.id, at: v.at, by: String(v.by), deleted: !!v.deleted, cites: v.cites })) },
+		};
 	}
 	if (args.search !== undefined) {
 		const hits = searchTopics(db, args.search);
-		return hits.length ? hits.map((h) => `${h.topic}${h.lines.length ? `\n  ${h.lines.join("\n  ")}` : ""}`).join("\n") : `nothing holds ${JSON.stringify(args.search)}`;
+		return {
+			text: hits.length ? hits.map((h: any) => `${h.topic}${h.lines.length ? `\n  ${h.lines.join("\n  ")}` : ""}`).join("\n") : `nothing holds ${JSON.stringify(args.search)}`,
+			structured: { action: "search", hits: hits.map((h: any) => ({ topic: h.topic, lines: h.lines })) },
+		};
 	}
 	if (args.list) {
 		const ts = liveTopics(db);
-		return ts.length ? ts.map((t) => `${t.topic}  ~${tokens(stringOf(t.text))} tokens, ${when(t.at)} by ${t.by}`).join("\n") : "(no topics)";
+		return {
+			text: ts.length ? ts.map((t: any) => `${t.topic}  ~${tokens(stringOf(t.text))} tokens, ${when(t.at)} by ${t.by}`).join("\n") : "(no topics)",
+			structured: { action: "list", topics: ts.map((t: any) => ({ topic: t.topic, tokens: tokens(stringOf(t.text)), at: t.at, by: String(t.by) })) },
+		};
 	}
 	throw new Error("memory: one of list, read, search, write, delete, history");
 };
+
+// The tool's work, as text (exported for tests). by: the thread id.
+export const runMemory = (db: any, args: any = {}, by?: any) => runMemoryStructured(db, args, by).text;

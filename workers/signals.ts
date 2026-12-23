@@ -5,30 +5,30 @@ import { CONTAINER } from "./jobs-shared.ts";
 
 // The wakeup a Claude Code turn scheduled for itself (its ScheduleWakeup tool, after the turn's last prompt), read from
 // the transcript's tail: { delaySeconds, reason } | undefined.
-export const wakeupOf = (path) => {
+export const wakeupOf = (path?: string) => {
 	if (!path) return undefined;
-	let lines;
+	let lines: string[];
 	try {
 		lines = readFileSync(path, "utf8").slice(-200_000).split("\n");
 	} catch {
 		return undefined;
 	}
-	let w;
+	let w: { delaySeconds?: unknown; reason?: unknown } | undefined;
 	for (const line of lines) {
-		let e;
+		let e: any;
 		try {
 			e = JSON.parse(line);
 		} catch {
 			continue;
 		}
 		const c = e?.message?.content;
-		if (e?.type === "user" && (typeof c === "string" || (Array.isArray(c) && !c.some((x) => x?.type === "tool_result")))) w = undefined;
+		if (e?.type === "user" && (typeof c === "string" || (Array.isArray(c) && !c.some((x: any) => x?.type === "tool_result")))) w = undefined;
 		if (e?.type === "assistant" && Array.isArray(c)) for (const x of c) if (x?.type === "tool_use" && x.name === "ScheduleWakeup") w = x.input ?? {};
 	}
 	return w && { delaySeconds: Number(w.delaySeconds) || 0, reason: w.reason };
 };
 // Whether a job's container is computing: its processes other than the agent use more than BUSY_CPU % CPU together.
-export const containerBusy = (name) =>
+export const containerBusy = (name: string): Promise<boolean> =>
 	new Promise((resolve) =>
 		execFile(CONTAINER, ["exec", name, "ps", "-eo", "pcpu=,comm="], { timeout: 15_000 }, (err, out) => {
 			if (err) return resolve(false);

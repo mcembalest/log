@@ -4,7 +4,7 @@
 // By state, By todo. A tap on a cel opens its panel (job, todo, thread, state, time, cost, direct actions; formula,
 // earlier runs and live screen under it): beside the view when wide, replacing it (with Back) when narrow.
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { GitMerge, Pencil, Play, Square, Trash2, X } from "lucide-react"
+import { ExternalLink, EyeOff, GitMerge, PanelTop, Pencil, Play, Square, Trash2, X } from "lucide-react"
 import { Answer, Cel, Glyph, celName, postCel, postSheet, shownState, stateOf, stopped, titleOf, useFeeds, useSheet, useWide, windowOf, type CelInfo, type Sheet, type State, type StructuredRun } from "@/components/cel"
 import { CostPill } from "@/components/CostPill"
 import { CostAlert } from "@/components/CostAlert"
@@ -12,6 +12,7 @@ import { HoldupLine, useTodosLive } from "@/components/HoldupLine"
 import { formatHoldup, type Live } from "@/lib/holdup"
 import { Modal } from "@/components/Modal"
 import { SheetGrid } from "@/components/SheetGrid"
+import { fmtTok } from "@/components/SheetTiles"
 import { SystemIcon } from "@/components/systems"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
@@ -62,13 +63,20 @@ const num = (n: number) => WORDS[n] ?? String(n)
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const dur = (ms: number, m = Math.floor(ms / 60000)) => (m < 1 ? "<1m" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`)
 const ago = (at?: number) => (at ? `${dur(Date.now() - at)} ago` : "")
-// A working cel in a word or two: its todo, else its job's title up to the first comma, else the script its shell
-// formula runs (rune/serve.ts), else its bare address (no cel(…) inside the sentence's parentheses).
+// A working cel in a word or two: its todo, else for a shell formula its script name (bench/foo.py),
+// else its job's title up to the first comma (capped cleanly), else its bare address.
 const script = (f?: string) => {
-  const file = f && !f.startsWith(">") ? f.split(/\s+/).filter((w) => /[./]/.test(w) && !w.startsWith("-")).pop() : undefined
+  const file = f && !f.startsWith(">") ? f.split(/\s+/).filter((w) => /\.[a-z0-9]{1,5}$/i.test(w) && !w.startsWith("-")).shift() : undefined
   return file?.split("/").slice(-2).join("/")
 }
-const short = (i: CelInfo) => i.job?.todo ?? i.job?.title?.split(/[,:(]/)[0].trim() ?? script(i.formula) ?? i.label
+const short = (i: CelInfo) => {
+  if (i.job?.todo) return i.job.todo
+  const sc = script(i.formula)
+  if (sc) return sc
+  const t = i.job?.title?.split(/[,:(]/)[0].trim()
+  if (t) return t.length > 36 ? `${t.slice(0, 35)}…` : t
+  return i.label
+}
 
 const isCelAddr = (s: string) => /^[01]*\.[01]*$/.test(s)
 const waitTarget = (s: string) => (isCelAddr(s) ? `cel(${s})` : s)
@@ -253,6 +261,18 @@ function Panel({
     if (res.error) setActMsg({ text: res.error, err: true })
     else onClose?.()
   }
+  const doPlacement = async (action: "detach" | "float" | "attach") => {
+    setActBusy(action); setActMsg(undefined)
+    const res = await postSheet(action, { block })
+    setActBusy(undefined)
+    setActMsg(
+      res.error
+        ? { text: res.error, err: true }
+        : { text: action === "detach" ? "Detached to background" : action === "float" ? "Floated in Rex" : "Attached to grid" },
+    )
+  }
+  const isDetached = i.placement === "detached"
+  const isFloating = i.layer === "floating"
 
   return (
     <div data-panel className="flex flex-col gap-3 p-4">
@@ -270,15 +290,23 @@ function Panel({
       </div>
 
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-note">
-        <span>{[STATES.find(([s]) => s === stateOf(i))?.[1], stateOf(i) === "working" && inBg(i), time, cost].filter(Boolean).join(" · ")}</span>
+        <span>{[STATES.find(([s]) => s === stateOf(i))?.[1], stateOf(i) === "working" && inBg(i), time, cost, j?.tokens ? fmtTok(j.tokens) : ""].filter(Boolean).join(" · ")}</span>
         <CostPill cost={jc} />
         {j?.landed && <span className="font-mono text-xs text-emerald-700 dark:text-emerald-400">✓ {j.landed}</span>}
+        {i.lastExit && (
+          <span
+            className={cn("font-mono text-xs", i.lastExit.exitCode === 0 ? "text-muted-foreground" : "text-destructive")}
+            title={i.lastExit.error ?? `exit ${i.lastExit.exitCode}`}
+          >
+            exit {i.lastExit.exitCode}
+          </span>
+        )}
       </div>
 
       {/* Direct tactile actions */}
-      {isCelAddr && (
+      {(isCelAddr || isDetached) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {onEditFormula && (
+          {isCelAddr && onEditFormula && (
             <Button variant="outline" size="sm" onClick={onEditFormula} className="h-7 gap-1 px-2 text-xs">
               <Pencil className="size-3" />Formula
             </Button>
@@ -289,7 +317,7 @@ function Panel({
             </Button>
           ) : (
             <>
-              {i.formula && (
+              {isCelAddr && i.formula && (
                 <Button variant="outline" size="sm" disabled={!!actBusy} onClick={() => void doRerun()} className="h-7 gap-1 px-2 text-xs">
                   <Play className="size-3" />{actBusy === "rerun" ? "Starting…" : "Rerun"}
                 </Button>
@@ -299,17 +327,34 @@ function Panel({
                   <GitMerge className="size-3" />{actBusy === "land" ? "Landing…" : "Land"}
                 </Button>
               )}
-              <Button
-                variant={confirmRm ? "destructive" : "ghost"}
-                size="sm"
-                disabled={!!actBusy}
-                onClick={() => void doRm()}
-                onBlur={() => setConfirmRm(false)}
-                className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive"
-              >
-                <Trash2 className="size-3" />{actBusy === "rm" ? "Removing…" : confirmRm ? "Confirm remove" : "Remove"}
-              </Button>
             </>
+          )}
+          {!isDetached && !isFloating && (
+            <Button variant="outline" size="sm" disabled={!!actBusy} onClick={() => void doPlacement("float")} className="h-7 gap-1 px-2 text-xs" title="Float as Rex inspector layer">
+              <PanelTop className="size-3" />{actBusy === "float" ? "Floating…" : "Float"}
+            </Button>
+          )}
+          {!isDetached && (
+            <Button variant="outline" size="sm" disabled={!!actBusy} onClick={() => void doPlacement("detach")} className="h-7 gap-1 px-2 text-xs" title="Keep running in background (session.detach_block)">
+              <EyeOff className="size-3" />{actBusy === "detach" ? "Detaching…" : "Detach"}
+            </Button>
+          )}
+          {(isDetached || isFloating) && (
+            <Button variant="outline" size="sm" disabled={!!actBusy} onClick={() => void doPlacement("attach")} className="h-7 gap-1 px-2 text-xs" title="Place back in tiled grid (session.move_block)">
+              <ExternalLink className="size-3" />{actBusy === "attach" ? "Attaching…" : "Attach"}
+            </Button>
+          )}
+          {isCelAddr && liveState !== "working" && (
+            <Button
+              variant={confirmRm ? "destructive" : "ghost"}
+              size="sm"
+              disabled={!!actBusy}
+              onClick={() => void doRm()}
+              onBlur={() => setConfirmRm(false)}
+              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive"
+            >
+              <Trash2 className="size-3" />{actBusy === "rm" ? "Removing…" : confirmRm ? "Confirm remove" : "Remove"}
+            </Button>
           )}
         </div>
       )}
@@ -323,8 +368,38 @@ function Panel({
       {!j?.result && note && <div className="font-mono text-xs break-words text-muted-foreground">{note}</div>}
       {i.status?.state === "blocked" && <Answer info={i} sent={sent[block]} onSend={(w) => answer(block, w)} />}
 
-      {(j?.todo || j?.model || j?.from || i.reads?.length || readBy.length > 0) && (
+      {(j?.todo || j?.model || j?.from || i.reads?.length || readBy.length > 0 || i.ports?.length || i.resume || isFloating || isDetached) && (
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-note text-muted-foreground">
+          {(isFloating || isDetached) && <span className="font-mono text-xs text-sky-700 dark:text-sky-400">{isDetached ? "detached" : "floating"}</span>}
+          {!!i.ports?.length && (
+            <span className="flex flex-wrap items-center gap-1">
+              Ports{" "}
+              {i.ports.map((port) => (
+                <a
+                  key={port}
+                  href={`http://localhost:${port}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`Open localhost:${port} (or tunnel with: rex forward -L ${port}:localhost:${port})`}
+                  className="rounded bg-emerald-500/12 px-1 py-0.5 font-mono text-[11px] text-emerald-700 hover:underline dark:text-emerald-400"
+                >
+                  :{port}
+                </a>
+              ))}
+            </span>
+          )}
+          {i.resume && (
+            <span
+              className="font-mono text-xs"
+              title={i.resume.trusted ? `Trusted resume rule: ${i.resume.rule ?? i.resume.program}` : `Untrusted resume: ${i.resume.untrusted_reason ?? "no_rule"}`}
+            >
+              Resume{" "}
+              <span className={i.resume.trusted ? "text-emerald-700 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>
+                {i.resume.program}
+                {i.resume.trusted ? (i.resume.rule ? ` (${i.resume.rule})` : " ✓") : ` (${i.resume.untrusted_reason ?? "untrusted"})`}
+              </span>
+            </span>
+          )}
           {j?.model && <span data-model>Model <span className="text-foreground">{modelName(j.model)}</span>{j.modelWanted && j.modelWanted !== j.model && ` (asked ${j.modelWanted})`}</span>}
           {j?.from && (
             <span className="flex gap-1">

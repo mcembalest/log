@@ -305,8 +305,11 @@ export const standingTool = ({ harness, home }) =>
 	defineTool({
 		name: "standing",
 		callers: ["tools"],
-		subject: (args: any) =>
-			args?.list ? { action: "list" } : { action: args?.standing === false ? "drop" : "record", ...(args?.topic ? { topic: String(args.topic).slice(0, 60) } : {}) },
+		subject: (args: any, outcome?: any): Record<string, string | number> => {
+			if (args?.list) return { action: "list", ...(typeof outcome?.structuredOutput?.asks?.length === "number" ? { count: outcome.structuredOutput.asks.length } : {}) };
+			if (args?.move) return { action: "move", to: Number(args.to), count: args.move.length };
+			return { action: args?.standing === false ? "drop" : "record", ...(args?.topic ? { topic: String(args.topic).slice(0, 60) } : {}) };
+		},
 		description:
 			"This thread's standing-asks ledger (shown to you every turn as the standing section; rows of log.sqlite's standing table). " +
 			"Record one of the user's standing asks: " +
@@ -329,20 +332,45 @@ export const standingTool = ({ harness, home }) =>
 			},
 			additionalProperties: false,
 		},
-		execute: async (args, api, context) => {
+		structuredOutputSchema: {
+			type: "object",
+			properties: {
+				action: { type: "string", enum: ["list", "move", "record", "drop"] },
+				asks: { type: "array", items: { type: "object" } },
+				replaced: { type: "array", items: { type: "object" } },
+				added: { type: "array", items: { type: "string" } },
+				replacedKeys: { type: "array", items: { type: "string" } },
+				text: { type: "string" },
+			},
+			required: ["action"],
+			additionalProperties: false,
+		},
+		execute: async (args: any, api: any, context: any) => {
 			const cid = api.conversationId;
-			if (args.list) return { output: [{ type: "text", text: renderLedger(cid, readLedger(home, cid)) }] };
-			if (args.move) return { output: [{ type: "text", text: moveAsks(home, cid, args.move, args.to) }] };
+			if (args.list) {
+				const l = readLedger(home, cid);
+				return {
+					output: [{ type: "text" as const, text: renderLedger(cid, l) }],
+					structuredOutput: { action: "list", asks: l.asks, replaced: l.replaced } as any,
+				};
+			}
+			if (args.move) {
+				const text = moveAsks(home, cid, args.move, args.to);
+				return {
+					output: [{ type: "text" as const, text }],
+					structuredOutput: { action: "move", text } as any,
+				};
+			}
 			if (args.quote === undefined) throw new Error("standing: give quote (or list: true)");
 			const conv = await harness().conversation(cid, context);
 			if (!conv) throw new Error("standing: no such conversation");
 			const how = args.how ?? "said";
 			if (!HOWS.includes(how)) throw new Error(`standing: how must be said, confirmed or relayed, not ${JSON.stringify(String(how))}`);
 			const kinds = how === "relayed" ? ["log.third"] : [USER];
-			const mine = [];
-			let cursor;
+			const mine: any[] = [];
+			let cursor: any;
 			do {
-				const page = await conv.entries({ order: "descending" }, 500, cursor, context);
+				const page: any = await conv.entries({ order: "descending" }, 500, cursor, context);
 				mine.push(...maxMessages(page.items, kinds));
 				cursor = page.next;
 			} while (cursor && mine.length < RECENT);
@@ -351,10 +379,14 @@ export const standingTool = ({ harness, home }) =>
 			const m = args.id !== undefined ? mine.find((x) => x.id === args.id) : mine.find((x) => !x.via && verbatim(args.quote, x.text));
 			if (!m) throw new Error(`standing: ${args.id !== undefined ? `no message ${args.id} among the ${whose} in this thread` : `those words aren't in any of the ${whose} in this thread`}; quote exactly`);
 			const { list: _list, ...ask } = args;
-			const r = change(home, cid, (l) => applyAsks(l, [{ ...ask, how, id: m.id }], [m]));
+			const r = change(home, cid, (l: any) => applyAsks(l, [{ ...ask, how, id: m.id }], [m]));
 			if (r.rejected.length) throw new Error(`standing: ${r.rejected.join("; ")}`);
-			const lines = [...r.added.map((x) => `added ${x}`), ...r.replaced.map((x) => `replaced ${x}`)];
-			return { output: [{ type: "text", text: lines.join("\n") || "(already recorded)" }] };
+			const lines = [...r.added.map((x: any) => `added ${x}`), ...r.replaced.map((x: any) => `replaced ${x}`)];
+			const text = lines.join("\n") || "(already recorded)";
+			return {
+				output: [{ type: "text" as const, text }],
+				structuredOutput: { action: args.standing === false ? "drop" : "record", added: r.added, replacedKeys: r.replaced, text } as any,
+			};
 		},
 	});
 

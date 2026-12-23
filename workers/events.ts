@@ -63,6 +63,7 @@ import { readFileSync } from "node:fs";
 import { byKey, del, dropOlder, get as getRecord, set as setRecord } from "../server/state.ts";
 import { gitOut as sgitOut, jobRef } from "./safegit.ts";
 import { readHooks, turnOf } from "./hooks.ts";
+import { applyTheme, clearThemeCache } from "./rex-theme.ts";
 import { containerBusy, wakeupOf } from "./signals.ts";
 import { CONTAINER, containerName, describe, failStreak, FINAL, jobId, joinUsage, modelOf, openStore, parseMacros, partlyRun, refsOf, resultFrom, TODO_SET_MS, traceJob, transcriptResult } from "./jobs.ts";
 
@@ -203,25 +204,30 @@ export const startEvents = ({
 	const settings = () => ({ ...SUPERVISE, ...readJson(`${home}/supervise.json`, {}) });
 
 	// ---- The sheet: block id <-> cel address ----
-	const labels = new Map(); // block -> address
-	let blocks = new Set(); // blocks open now
+	const labels = new Map();
+	let blocks = new Set();
+	let detached = new Set();
 	const refreshView = async () => {
+		const open = new Set(), det = new Set();
+		const listed = await run(["api", "call", "-s", session, "session.list_blocks"]);
+		if (listed) try {
+			for (const b of JSON.parse(String(listed))?.blocks ?? []) {
+				if (typeof b?.block_id !== "string") continue;
+				open.add(b.block_id); if (typeof b.label === "string") labels.set(b.block_id, b.label);
+				if (b.placement === "detached") det.add(b.block_id);
+			}
+			blocks = open; detached = det; return open;
+		} catch {}
 		const out = await run(["api", "call", "-s", session, "session.view"]);
 		if (!out) return undefined;
-		const open = new Set();
-		const walk = (v) => {
+		const walk = (v: any) => {
 			if (Array.isArray(v)) return v.forEach(walk);
 			if (v && typeof v === "object") {
-				if (typeof v.block_id === "string") {
-					open.add(v.block_id);
-					if (typeof v.label === "string") labels.set(v.block_id, v.label);
-				}
+				if (typeof v.block_id === "string") { open.add(v.block_id); if (typeof v.label === "string") labels.set(v.block_id, v.label); }
 				Object.values(v).forEach(walk);
 			}
 		};
-		walk(JSON.parse(out));
-		blocks = open;
-		return open;
+		walk(JSON.parse(String(out))); blocks = open; detached = det; return open;
 	};
 	const blockAt = (addr) => {
 		for (const [b, l] of labels) if (l === addr && blocks.has(b)) return b;
@@ -500,11 +506,9 @@ export const startEvents = ({
 				claimed.add(job.addr);
 				continue;
 			}
+			if (job.block && detached.has(job.block)) continue;
 			if (formulas.has(job.addr)) replaced.push(job);
-			else {
-				finish(job, "removed");
-				removedNow.push(job);
-			}
+			else { finish(job, "removed"); removedNow.push(job); }
 		}
 		// A closed job (DONE:, exit, ...) still stands for its formula while the formula stays; track by live block too
 		// so a dead job at the new address cannot shadow a renamed closed job on the next tick.
@@ -680,32 +684,26 @@ export const startEvents = ({
 	const liveFor = (block, job, { last } = { last: stateOf.get(block) }) => {
 		let l = live.get(block);
 		if (l?.job === job.id) return l;
-		// A new job starts from the cel's last known root status, not from nothing: begun again empty, a job set
-		// seconds after another on the same block would read "no program status" and expire while it worked. A new job on a cel still working on the last one waits
-		// for it to stop before its own run can start. (A shell job's runs are its formula's own statuses: it starts from none.)
-		const was = l?.state ?? (job.kind === "agent" ? last : undefined);
+		// Shell jobs track their own app=formula statuses (never inherit stale working from a stopped prior job);
+		// agent jobs also ignore live state from a prior job already closed externally (e.g. rexcel stop).
+		const prevLive = l && !store.read(l.job)?.closed ? l.state : undefined;
+		const was = job.kind === "shell" ? undefined : (prevLive ?? last);
 		l = { job: job.id, armed: was !== "working" && was !== "blocked", spawned: job.set ?? clock(), state: was, stateAt: clock() };
 		live.set(block, l);
 		return l;
 	};
 
-	// ---- Sightings: when this watcher saw each cel start working ----
-	// A screen has no timestamps, so a mark read off it is a job's only if this watcher saw the cel start working (a
-	// status change to working, a run of the job's own starting, or a run already working at reconnect that Rex says
-	// began then) at or after the job's set time (jobs.ts resultFrom). Kept per block, across jobs: a cel working on the
-	// last job when the new one is set gives no sighting until it starts again. An exit forgets the cel's status. A job 2 s old took the previous run's DONE: off the screen.
-	const workingAt = new Map(); // block -> when it last started working
-	const stateOf = new Map(); // block -> its last root status
+	// Sightings: a screen mark is a job's only if this watcher saw the cel start working since resultFrom(job).
+	const workingAt = new Map();
+	const stateOf = new Map();
 	const sighted = (block, state, at = clock()) => {
 		if (state === "working" && stateOf.get(block) !== "working") workingAt.set(block, at);
 		stateOf.set(block, state);
 	};
-	const vetted = new Set(); // jobs adoptEnded let a screen mark through on the engine's delivery time
+	const vetted = new Set();
 	const sawWorkSince = (block, job) => (workingAt.get(block) ?? -Infinity) >= (resultFrom(job) ?? Infinity);
 
 	// ---- Delivery ----
-	// deliver(text, notes, at): text for the main chat; notes, each with its line and, for a job set with a setter, from
-	// (the log thread to tell as well).
 	let pending = [];
 	let timer;
 	const flush = async () => {
@@ -787,6 +785,7 @@ export const startEvents = ({
 		hooksOf(job); // drained before unContain's cleanup takes a contained job's scratch
 		save(job);
 		live.delete(job.block);
+		applyTheme(session, job.block, outcome, run);
 		scheduleJoin(job);
 		if (job.contained || job.worktree || job.agentPid) unContain(job);
 	};
@@ -1190,19 +1189,21 @@ export const startEvents = ({
 			save(job);
 			tell(job, outcome === "FAILED" ? "failed" : "done", told);
 			finish(job, outcome, mark, at);
-		} else if (wakeupOf(tr?.path)) {
-			// Its turn ended on a ScheduleWakeup (Claude Code's /loop: an hourly check of a long run): it waits on itself,
-			// not on anyone; no note.
-			const w = wakeupOf(tr?.path);
-			job.outcome = "waiting";
-			event(job, "waiting", `its own wakeup in ${Math.round(w.delaySeconds / 60)} min${w.reason ? ` (${oneLine(w.reason, 80)})` : ""}`);
-			save(job);
 		} else {
-			// Ended its turn without a mark: a question, a dialog, or a stop. The screen says which; log decides.
-			job.outcome = "stopped";
-			save(job);
-			// The excerpt is the transcript's last text when there is one (the screen may not show it).
-			tell(job, "stopped", msg, { excerpt: tail(tr?.text ?? shown) });
+			const w = wakeupOf(tr?.path);
+			if (w) {
+				// Its turn ended on a ScheduleWakeup (Claude Code's /loop: an hourly check of a long run): it waits on itself,
+				// not on anyone; no note.
+				job.outcome = "waiting";
+				event(job, "waiting", `its own wakeup in ${Math.round(w.delaySeconds / 60)} min${w.reason ? ` (${oneLine(w.reason, 80)})` : ""}`);
+				save(job);
+			} else {
+				// Ended its turn without a mark: a question, a dialog, or a stop. The screen says which; log decides.
+				job.outcome = "stopped";
+				save(job);
+				// The excerpt is the transcript's last text when there is one (the screen may not show it).
+				tell(job, "stopped", msg, { excerpt: tail(tr?.text ?? shown) });
+			}
 		}
 		if (errLine) tell(job, "#ERR", errLine, { sep: " · " });
 		if (standing && shells) stood(block, job, mark, shells);
@@ -1291,9 +1292,8 @@ export const startEvents = ({
 		if (ev?.type === "block_created") return void setTimeout(() => syncMacros().catch(() => {}), 1500); // its label comes a moment later
 		if (ev?.type === "block_closed") {
 			const job = jobOn(p.block_id);
-			blocks.delete(p.block_id);
+			blocks.delete(p.block_id); clearThemeCache(p.block_id);
 			if (!job) return;
-			// Its result line may be in its transcript though the screen never showed it.
 			if (settleMark(job, clock(), "read as its cel closed", { final: true })) return void finish(job, job.checks ? "closed" : job.outcome);
 			if (job.kind === "agent" && !job.checks && job.outcome !== "queued") {
 				const errLine = endRun(job, "closed", "closed before a result");
@@ -1305,12 +1305,11 @@ export const startEvents = ({
 		}
 		if (ev?.type !== "block_event") return;
 		const block = p.block_id;
-		// Back at a bare shell: the status the program before reported is gone with it (whether or not a job holds the cel),
-		// so a new agent's first "working" starts a run instead of reading as more of a stale one.
-		if (p.name === "process_changed" && isShell(p.payload?.foreground)) stateOf.delete(block);
-		const last = stateOf.get(block); // the cel's status before this event (a live state begun now starts from it)
-		if (p.name === "program_status_changed" && !p.payload?.id && p.payload?.record?.state && p.payload.record.app !== "agent-start")
-			sighted(block, p.payload.record.state);
+		if (p.name === "process_changed" && isShell(p.payload?.foreground)) { stateOf.delete(block); applyTheme(session, block, "idle", run); }
+		const last = stateOf.get(block);
+		if (p.name === "program_status_changed" && !p.payload?.id && p.payload?.record?.state && p.payload.record.app !== "agent-start") {
+			sighted(block, p.payload.record.state); applyTheme(session, block, p.payload.record.state, run);
+		}
 		// A new formula on this cel: its job takes the block before this status lands, so a run that starts on the new
 		// message isn't written to the job it replaced (which syncMacros closes "replaced", leaving the new job queued).
 		if (p.name === "program_status_changed" && macrosChanged()) await syncMacros();
@@ -1420,7 +1419,10 @@ export const startEvents = ({
 				}
 				if (r.state === "done" || r.state === "idle" || r.state === "error") {
 					if (prev === "working" && job.runs?.at(-1) && !job.runs.at(-1).end) await runEnded(block, job, r.state, r.msg, undefined, at);
-					else await adoptEnded(block, job, r.state, r.msg);
+					else if (job.kind === "shell" && r.app === "formula" && (r.state === "done" || r.state === "error") && job.outcome === "queued") {
+						job.start ??= at; job.runs = [...(job.runs ?? []), { start: at }];
+						await runEnded(block, job, r.state, r.msg, undefined, at);
+					} else await adoptEnded(block, job, r.state, r.msg);
 				}
 				return;
 			}

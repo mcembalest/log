@@ -22,5 +22,8 @@
   },
   "optionalDependencies": {
     "@typescript/typescript-linux-arm64": "7.0.2"
+  },
+  "patchedDependencies": {
+    "@earendil-works/pi-durable@1.11.0": "patches/@earendil-works%2Fpi-durable@1.11.0.patch"
   }
 }

@@ -77,7 +77,7 @@ Compaction is lossless by design: no model-written summary. When a conversation 
 
 ## Seams
 
-- **Harness.** Log is not wired to one agent harness (`harness.ts`). Durable history is separate from the agent loop, and each harness declares its capabilities, so core code has no provider checks. Direct `pi-ai` adapters serve Anthropic, Google (including the Decisions classifier), and OpenAI (`models.ts`); an ACP adapter (`acp.ts`) serves ACP command-line agents; and Log's tools reach every harness through one MCP bridge (`mcp-shim.ts`) plus a JavaScript `codemode` sandbox (`codemode.ts`).
+- **Harness.** Log is not wired to one agent harness (`harness.ts`). Durable history is separate from the agent loop, and each harness declares its capabilities, so core code has no provider checks. Direct `pi-ai` adapters serve Anthropic, Google (including the Decisions classifier), OpenAI, TypeSafe, and Cloudflare Workers AI behind automatic failover (`models.ts`, `failover.ts`); an ACP adapter (`acp.ts`) serves ACP command-line agents; and Log's tools reach every harness through one MCP bridge (`mcp-shim.ts`) plus a JavaScript `codemode` sandbox (`codemode.ts`, `sql.ts`, `llm-query.ts`) that composes DuckDB SQL, concurrent System One classification, fresh-context System Two sub-calls, loops, and conditional gates inside one step.
 - **Workers.** Formulas in, job records out (above).
 - **Plugins.** Integrations specific to a user (mail, scanning, publishing, backups, voice) sit behind `plugins.ts` and are not part of the core.
 - **Places.** Where things live on disk is one list (`places.ts`): the state folder, Ref, Artifacts, Code and the workers' scratch folder, each relative to the home folder.

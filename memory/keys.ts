@@ -115,11 +115,15 @@ export const keysTool = ({ db }) =>
 	defineTool({
 		name: "keys",
 		callers: ["tools"],
-		subject: (args: any) => ({
-			action: args?.set?.length ? "set" : args?.retire?.length ? "retire" : "list",
-			...(args?.set?.length ? { names: args.set.map((k: any) => k?.name).filter(Boolean).slice(0, 6) } : {}),
-			...(args?.retire?.length ? { retire: args.retire.slice(0, 6) } : {}),
-		}),
+		subject: (args: any, outcome?: any) => {
+			const count = outcome?.structuredOutput?.count;
+			return {
+				action: args?.set?.length ? "set" : args?.retire?.length ? "retire" : "list",
+				...(args?.set?.length ? { names: args.set.map((k: any) => k?.name).filter(Boolean).slice(0, 6) } : {}),
+				...(args?.retire?.length ? { retire: args.retire.slice(0, 6) } : {}),
+				...(typeof count === "number" ? { count } : {}),
+			};
+		},
 		description:
 			"This thread's keys, kept across compactions (shown to you as the keys section). `set`: [{ name, kind, value, scope? }], " +
 			"kind promise (to whom, what will be delivered), wait (what it waits on, when to check next) or constraint (a lesson, rule, path or id the work keeps using; " +
@@ -147,9 +151,36 @@ export const keysTool = ({ db }) =>
 			},
 			additionalProperties: false,
 		},
+		structuredOutputSchema: {
+			type: "object",
+			properties: {
+				count: { type: "integer" },
+				keys: {
+					type: "array",
+					items: {
+						type: "object",
+						properties: {
+							name: { type: "string" },
+							kind: { type: "string" },
+							value: { type: "string" },
+							scope: { type: "string" },
+							at: { type: "number" },
+						},
+						required: ["name", "kind", "value"],
+						additionalProperties: false,
+					},
+				},
+			},
+			required: ["count", "keys"],
+			additionalProperties: false,
+		},
 		execute: async (args, api) => {
 			const cid = api.conversationId;
 			const live = writeKeys(db, Number(cid), args);
-			return { output: [{ type: "text", text: live.length ? live.map(lineOf).join("\n") : "(no live keys)" }] };
+			const keys = live.map((k: any) => ({ name: k.name, kind: k.kind, value: k.value, ...(k.scope ? { scope: k.scope } : {}), ...(typeof k.at === "number" ? { at: k.at } : {}) }));
+			return {
+				output: [{ type: "text", text: live.length ? live.map(lineOf).join("\n") : "(no live keys)" }],
+				structuredOutput: { count: keys.length, keys },
+			};
 		},
 	});

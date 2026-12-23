@@ -1,97 +1,147 @@
 // Smooth pinch, double-tap, Ctrl/Cmd-wheel, and +/- zoom controls for Ref PDFs, images, and reading docs.
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Minus, Plus, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 
 const scrollerOf = (el: Element | null) => el?.closest<HTMLElement>("[data-scroll]") ?? undefined
 const clampZoom = (z: number, min = 0.75, max = 4) => Math.round(Math.max(min, Math.min(max, z)) * 100) / 100
+const isInteractive = (t: EventTarget | null) =>
+  t instanceof Element && !!t.closest('button, a, input, textarea, select, [role="button"], [data-radix-popper-content-wrapper]')
 
-export function useReaderZoom(
-  targetRef: React.RefObject<HTMLElement | null>,
-  { min = 0.75, max = 4, doubleTapTo = 2 }: { min?: number; max?: number; doubleTapTo?: number } = {},
-) {
+type Anchor = { relX: number; relY: number; rectLeft: number; rectTop: number }
+
+export function useReaderZoom({ min = 0.75, max = 4, doubleTapTo = 2 }: { min?: number; max?: number; doubleTapTo?: number } = {}) {
+  const [target, setTarget] = useState<HTMLElement | null>(null)
+  const targetRef = useRef<HTMLElement | null>(null)
+  const ref = useCallback((node: HTMLElement | null) => {
+    targetRef.current = node
+    setTarget(node)
+  }, [])
   const [zoom, setZoom] = useState(1)
   const [settledZoom, setSettledZoom] = useState(1)
   const zoomRef = useRef(1)
   zoomRef.current = zoom
   const settleTimer = useRef(0)
+  const anchorRef = useRef<Anchor | null>(null)
 
   const applyZoom = useCallback(
-    (nextRaw: number, focal?: { clientX: number; clientY: number }) => {
+    (nextRaw: number, focal?: { clientX: number; clientY: number }, lockedRel?: { relX: number; relY: number }) => {
       const prev = zoomRef.current
       const next = clampZoom(nextRaw, min, max)
       if (Math.abs(next - prev) < 0.005) return
       const sc = scrollerOf(targetRef.current)
-      let relX = 0.5
-      let relY = 0.5
-      let rectLeft = 0
-      let rectTop = 0
-      if (sc && focal) {
+      if (sc) {
         const rect = sc.getBoundingClientRect()
-        rectLeft = focal.clientX - rect.left
-        rectTop = focal.clientY - rect.top
-        relX = (sc.scrollLeft + rectLeft) / Math.max(1, sc.scrollWidth)
-        relY = (sc.scrollTop + rectTop) / Math.max(1, sc.scrollHeight)
-      } else if (sc) {
-        rectLeft = sc.clientWidth / 2
-        rectTop = sc.clientHeight / 2
-        relX = (sc.scrollLeft + rectLeft) / Math.max(1, sc.scrollWidth)
-        relY = (sc.scrollTop + rectTop) / Math.max(1, sc.scrollHeight)
+        const rectLeft = focal ? focal.clientX - rect.left : sc.clientWidth / 2
+        const rectTop = focal ? focal.clientY - rect.top : sc.clientHeight / 2
+        const relX = lockedRel ? lockedRel.relX : (sc.scrollLeft + rectLeft) / Math.max(1, sc.scrollWidth)
+        const relY = lockedRel ? lockedRel.relY : (sc.scrollTop + rectTop) / Math.max(1, sc.scrollHeight)
+        anchorRef.current = { relX, relY, rectLeft, rectTop }
       }
       zoomRef.current = next
       setZoom(next)
       clearTimeout(settleTimer.current)
       settleTimer.current = window.setTimeout(() => setSettledZoom(next), 160)
-      if (sc) {
-        requestAnimationFrame(() => {
-          sc.scrollLeft = Math.max(0, relX * sc.scrollWidth - rectLeft)
-          sc.scrollTop = Math.max(0, relY * sc.scrollHeight - rectTop)
-        })
-      }
     },
-    [min, max, targetRef],
+    [min, max],
   )
+
+  useLayoutEffect(() => {
+    const a = anchorRef.current
+    const sc = scrollerOf(targetRef.current)
+    if (!a || !sc) return
+    anchorRef.current = null
+    sc.scrollLeft = Math.max(0, a.relX * sc.scrollWidth - a.rectLeft)
+    sc.scrollTop = Math.max(0, a.relY * sc.scrollHeight - a.rectTop)
+  }, [zoom])
 
   useEffect(() => () => clearTimeout(settleTimer.current), [])
 
   useEffect(() => {
-    const el = targetRef.current
-    if (!el) return
+    if (!target) return
+    const listenEl = scrollerOf(target) ?? target
     let pinchStartDist = 0
     let pinchStartZoom = 1
+    let pinchRel: { relX: number; relY: number } | null = null
+    let tapDownAt = 0
+    let tapDownPos = { x: 0, y: 0 }
+    let tapMoved = false
+    let tapIgnored = false
     let lastTapAt = 0
     let lastTapPos = { x: 0, y: 0 }
 
     const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
     const mid = (t: TouchList) => ({ clientX: (t[0].clientX + t[1].clientX) / 2, clientY: (t[0].clientY + t[1].clientY) / 2 })
 
+    const startPinch = (touches: TouchList) => {
+      pinchStartDist = dist(touches)
+      pinchStartZoom = zoomRef.current
+      const sc = scrollerOf(target)
+      if (sc) {
+        const m = mid(touches)
+        const rect = sc.getBoundingClientRect()
+        pinchRel = {
+          relX: (sc.scrollLeft + (m.clientX - rect.left)) / Math.max(1, sc.scrollWidth),
+          relY: (sc.scrollTop + (m.clientY - rect.top)) / Math.max(1, sc.scrollHeight),
+        }
+      } else {
+        pinchRel = null
+      }
+    }
+
     const onTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 2) {
-        pinchStartDist = dist(e.touches)
-        pinchStartZoom = zoomRef.current
-        e.preventDefault()
+        tapMoved = true
+        lastTapAt = 0
+        startPinch(e.touches)
+        if (e.cancelable) e.preventDefault()
       } else if (e.touches.length === 1) {
-        const now = Date.now()
         const t = e.touches[0]
+        tapDownAt = Date.now()
+        tapDownPos = { x: t.clientX, y: t.clientY }
+        tapMoved = false
+        tapIgnored = isInteractive(e.target)
+      }
+    }
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        if (e.cancelable) e.preventDefault()
+        if (pinchStartDist <= 10) startPinch(e.touches)
+        if (pinchStartDist > 10) {
+          applyZoom(pinchStartZoom * (dist(e.touches) / pinchStartDist), mid(e.touches), pinchRel ?? undefined)
+        }
+      } else if (e.touches.length === 1 && !tapMoved) {
+        const t = e.touches[0]
+        if (Math.hypot(t.clientX - tapDownPos.x, t.clientY - tapDownPos.y) > 12) tapMoved = true
+      }
+    }
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDist = 0
+        pinchRel = null
+      }
+      if (e.touches.length === 0 && !tapMoved && !tapIgnored && Date.now() - tapDownAt < 250 && e.changedTouches.length === 1) {
+        const now = Date.now()
+        const t = e.changedTouches[0]
         if (now - lastTapAt < 300 && Math.hypot(t.clientX - lastTapPos.x, t.clientY - lastTapPos.y) < 36) {
           lastTapAt = 0
-          const target = zoomRef.current > 1.15 ? 1 : doubleTapTo
-          applyZoom(target, { clientX: t.clientX, clientY: t.clientY })
-          e.preventDefault()
+          const next = zoomRef.current > 1.15 ? 1 : doubleTapTo
+          applyZoom(next, { clientX: t.clientX, clientY: t.clientY })
+          if (e.cancelable) e.preventDefault()
         } else {
           lastTapAt = now
           lastTapPos = { x: t.clientX, y: t.clientY }
         }
       }
     }
-    const onTouchMove = (e: TouchEvent) => {
-      if (e.touches.length === 2 && pinchStartDist > 10) {
-        e.preventDefault()
-        applyZoom(pinchStartZoom * (dist(e.touches) / pinchStartDist), mid(e.touches))
-      }
+    const onTouchCancel = () => {
+      pinchStartDist = 0
+      pinchRel = null
+      tapMoved = true
     }
-    const onTouchEnd = (e: TouchEvent) => {
-      if (e.touches.length < 2) pinchStartDist = 0
+    // Keep WebKit's native viewport pinch from racing our custom crisp reader zoom on iOS.
+    const onGesture = (e: Event) => {
+      if (e.cancelable) e.preventDefault()
     }
     const onWheel = (e: WheelEvent) => {
       if (!e.ctrlKey && !e.metaKey) return
@@ -99,19 +149,27 @@ export function useReaderZoom(
       applyZoom(zoomRef.current * Math.exp(-e.deltaY * 0.008), { clientX: e.clientX, clientY: e.clientY })
     }
 
-    el.addEventListener("touchstart", onTouchStart, { passive: false })
-    el.addEventListener("touchmove", onTouchMove, { passive: false })
-    el.addEventListener("touchend", onTouchEnd, { passive: true })
-    el.addEventListener("wheel", onWheel, { passive: false })
+    listenEl.addEventListener("touchstart", onTouchStart, { passive: false })
+    listenEl.addEventListener("touchmove", onTouchMove, { passive: false })
+    listenEl.addEventListener("touchend", onTouchEnd, { passive: false })
+    listenEl.addEventListener("touchcancel", onTouchCancel, { passive: true })
+    listenEl.addEventListener("gesturestart", onGesture, { passive: false })
+    listenEl.addEventListener("gesturechange", onGesture, { passive: false })
+    listenEl.addEventListener("wheel", onWheel, { passive: false })
     return () => {
-      el.removeEventListener("touchstart", onTouchStart)
-      el.removeEventListener("touchmove", onTouchMove)
-      el.removeEventListener("touchend", onTouchEnd)
-      el.removeEventListener("wheel", onWheel)
+      listenEl.removeEventListener("touchstart", onTouchStart)
+      listenEl.removeEventListener("touchmove", onTouchMove)
+      listenEl.removeEventListener("touchend", onTouchEnd)
+      listenEl.removeEventListener("touchcancel", onTouchCancel)
+      listenEl.removeEventListener("gesturestart", onGesture)
+      listenEl.removeEventListener("gesturechange", onGesture)
+      listenEl.removeEventListener("wheel", onWheel)
     }
-  }, [applyZoom, doubleTapTo, targetRef])
+  }, [applyZoom, doubleTapTo, target])
 
   return {
+    ref,
+    targetRef,
     zoom,
     settledZoom,
     zoomIn: () => applyZoom(zoomRef.current * 1.25),

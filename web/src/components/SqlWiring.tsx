@@ -155,12 +155,16 @@ function measurePlan(root: SqlPlanNode) {
   let count = 0
   let maxDepth = 0
   let maxMs = 0.01
+  let totalMs = 0
   const reqW = new Map<SqlPlanNode, number>()
 
   const walk = (n: SqlPlanNode, depthFromRoot: number): number => {
     count++
     if (depthFromRoot > maxDepth) maxDepth = depthFromRoot
-    if (n.ms && n.ms > maxMs) maxMs = n.ms
+    if (n.ms && n.ms > 0) {
+      totalMs += n.ms
+      if (n.ms > maxMs) maxMs = n.ms
+    }
     if (!n.children.length) {
       reqW.set(n, MIN_LEAF_W)
       return MIN_LEAF_W
@@ -172,7 +176,22 @@ function measurePlan(root: SqlPlanNode) {
     return need
   }
   const minInnerW = walk(root, 0)
-  return { count, maxDepth, minInnerW, maxMs, reqW }
+  return { count, maxDepth, minInnerW, maxMs, totalMs, reqW }
+}
+
+// Selectivity / fanout ratio for filter or join operators relative to primary input rows.
+function selectivityOf(n: SqlPlanNode): string {
+  if (n.rows === undefined || !n.children.length) return ""
+  if (n.op !== "filter" && n.op !== "join") return ""
+  const inRows = Math.max(...n.children.map((c) => c.rows ?? 0))
+  if (inRows <= 0) return ""
+  const ratio = n.rows / inRows
+  if (ratio >= 0.995 && ratio <= 1.005) return ""
+  if (ratio < 0.001) return "<0.1%"
+  if (ratio < 0.01) return `${(ratio * 100).toFixed(2)}%`
+  if (ratio < 1) return `${Math.round(ratio * 100)}%`
+  if (ratio >= 1.5) return `×${ratio.toFixed(1)}`
+  return ""
 }
 
 export function sqlBodyHeight(plan: SqlPlan): number {
@@ -204,7 +223,7 @@ export function sqlNeedsScroll(plan: SqlPlan, boxW: number): boolean {
 // Pure planar tree layout: every child sits at layer = parentLayer - 1 (Δlayer = 1) inside a disjoint
 // horizontal sub-interval whose width is >= reqW(child). Guarantees zero box overlaps and zero wire-box crossings.
 function layoutPlan(plan: SqlPlan, originX: number, originY: number, containerW: number) {
-  const { maxDepth, maxMs, minInnerW, reqW } = measurePlan(plan.root)
+  const { maxDepth, maxMs, totalMs, minInnerW, reqW } = measurePlan(plan.root)
   const innerW = Math.max(minInnerW, containerW - PAD_X * 2)
   const startX = originX + PAD_X
   const startY = originY + PAD_TOP
@@ -267,10 +286,17 @@ function layoutPlan(plan: SqlPlan, originX: number, originY: number, containerW:
   }
 
   const rootPlaced = byNode.get(plan.root)
-  return { placed, edges, maxMs, rootPlaced, fullW: innerW + PAD_X * 2 }
+  return { placed, edges, maxMs, totalMs: totalMs || plan.totalMs || maxMs, rootPlaced, fullW: innerW + PAD_X * 2 }
 }
 
-function OpPopover({ node, plan, children }: { node: SqlPlanNode; plan: SqlPlan; children: React.ReactNode }) {
+function OpPopover({ node, plan, sharePct, sel, children }: { node: SqlPlanNode; plan: SqlPlan; sharePct?: number; sel?: string; children: React.ReactNode }) {
+  const [copied, setCopied] = useState(false)
+  const copySql = () => {
+    navigator.clipboard?.writeText(plan.query).then(() => {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1200)
+    }, () => {})
+  }
   return (
     <Popover>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
@@ -281,8 +307,12 @@ function OpPopover({ node, plan, children }: { node: SqlPlanNode; plan: SqlPlan;
           </span>
           <span className="font-mono font-semibold">{node.op}</span>
           <span className="rounded bg-muted px-1.5 py-px font-mono text-[10px] text-muted-foreground">{plan.engine}</span>
+          {sel && <span className="rounded bg-amber-500/15 px-1 py-px font-mono text-[10px] text-amber-700 dark:text-amber-300">{sel}</span>}
+          {sharePct !== undefined && sharePct >= 35 && (
+            <span className="rounded bg-amber-500/20 px-1 py-px font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300">{sharePct}%</span>
+          )}
           <span className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground">
-            {[node.rows !== undefined ? `${fmtRows(node.rows)} rows` : "", fmtBytes(node.bytes), fmtMs(node.ms)].filter(Boolean).join(" · ")}
+            {[node.rows !== undefined ? `${fmtRows(node.rows)}r` : "", fmtBytes(node.bytes), fmtMs(node.ms)].filter(Boolean).join(" · ")}
           </span>
         </div>
         <div className="font-mono text-[11px] text-foreground break-words pb-1">{node.label}</div>
@@ -291,9 +321,18 @@ function OpPopover({ node, plan, children }: { node: SqlPlanNode; plan: SqlPlan;
             {node.detail}
           </pre>
         )}
-        <pre className="mt-1.5 max-h-28 overflow-auto font-mono text-[10px] whitespace-pre-wrap break-all text-muted-foreground/80">
-          {plan.query}
-        </pre>
+        <div className="mt-1.5 flex items-start justify-between gap-2">
+          <pre className="max-h-28 flex-1 overflow-auto font-mono text-[10px] whitespace-pre-wrap break-all text-muted-foreground/80">
+            {plan.query}
+          </pre>
+          <button
+            type="button"
+            onClick={copySql}
+            className="shrink-0 rounded border border-border/70 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            {copied ? "copied" : "copy"}
+          </button>
+        </div>
       </PopoverContent>
     </Popover>
   )
@@ -379,16 +418,21 @@ function SqlPlanNodes({
         const st = OP_STYLES[p.node.op] ?? OP_STYLES.op
         const opFrac = p.node.ms !== undefined && layout.maxMs > 0 ? Math.min(1, p.node.ms / layout.maxMs) : 0
         const opBarW = opFrac > 0 ? Math.max(2.5, opFrac * Math.max(8, p.w - 10)) : 0
+        const sharePct = p.node.ms !== undefined && layout.totalMs >= 1 ? Math.round((p.node.ms / layout.totalMs) * 100) : undefined
+        const hot = sharePct !== undefined && sharePct >= 35
+        const sel = selectivityOf(p.node)
         const maxChars = Math.max(4, Math.floor((p.w - 28) / 5.3))
         const subBits = [
           p.node.rows !== undefined ? `${fmtRows(p.node.rows)}r` : "",
+          sel,
+          p.node.op === "scan" && p.node.bytes ? fmtBytes(p.node.bytes) : "",
           p.node.ms !== undefined ? fmtMs(p.node.ms) : "",
         ].filter(Boolean)
         return (
-          <OpPopover key={p.node.id} node={p.node} plan={plan}>
+          <OpPopover key={p.node.id} node={p.node} plan={plan} sharePct={sharePct} sel={sel}>
             <g role="button" tabIndex={0} className="group cursor-pointer outline-none">
-              <title>{`${p.node.sym} ${p.node.op}: ${p.node.label}${subBits.length ? " (" + subBits.join(" · ") + ")" : ""}`}</title>
-              <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={5.5} className={cn("transition-colors", st.fill, st.stroke)} strokeWidth={1.1} />
+              <title>{`${p.node.sym} ${p.node.op}: ${p.node.label}${subBits.length ? " (" + subBits.join(" · ") + ")" : ""}${hot ? ` · hotspot ${sharePct}%` : ""}`}</title>
+              <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={5.5} className={cn("transition-colors", st.fill, st.stroke)} strokeWidth={hot ? 1.35 : 1.1} />
               <g clipPath={`url(#${clipPrefix}-${p.node.id})`}>
                 <rect x={p.x + 3.5} y={p.y + 4.5} width={16} height={16} rx={3.5} className={st.badgeFill} />
                 <text x={p.x + 11.5} y={p.y + 15.8} textAnchor="middle" fontSize={10.5} fontWeight={700} className={cn("font-mono", st.badgeText)}>
@@ -398,12 +442,19 @@ function SqlPlanNodes({
                   {cut(p.node.label, maxChars)}
                 </text>
                 {subBits.length > 0 && (
-                  <text x={p.x + 23.5} y={p.y + 23.2} fill="currentColor" fillOpacity={0.52} fontSize={7.8} className="font-mono tabular-nums">
+                  <text x={p.x + 23.5} y={p.y + 23.2} fill="currentColor" fillOpacity={0.55} fontSize={7.8} className="font-mono tabular-nums">
                     {cut(subBits.join(" · "), maxChars)}
                   </text>
                 )}
                 {opBarW > 0 && (
-                  <rect x={p.x + 5} y={p.y + p.h - 3.5} width={opBarW} height={1.8} rx={0.9} className="fill-cyan-600/70 dark:fill-cyan-400/70" />
+                  <rect
+                    x={p.x + 5}
+                    y={p.y + p.h - 3.5}
+                    width={opBarW}
+                    height={hot ? 2.2 : 1.8}
+                    rx={0.9}
+                    className={hot ? "fill-amber-500/85 dark:fill-amber-400/85" : "fill-cyan-600/70 dark:fill-cyan-400/70"}
+                  />
                 )}
               </g>
             </g>
@@ -519,8 +570,9 @@ export function SqlCompoundBox({
       ? `SQL → Rows[${fmtRows(rootRows)}]`
       : "SQL → Rows"
   const scannedMeta = plan.bytesScanned ? `${fmtBytes(plan.bytesScanned)} scanned` : ""
+  const outName = plan.outPath ? `→ ${plan.outPath.split("/").pop()}` : ""
   const scrollHint = scrollOverlay ? "↔ swipe" : ""
-  const fullMeta = [meta, scannedMeta, scrollHint].filter(Boolean).join(" · ")
+  const fullMeta = [meta, scannedMeta, outName, scrollHint].filter(Boolean).join(" · ")
   const engineLabel = `${plan.engine}${plan.source === "profile" ? " · live plan" : ""}`
   const engineX = x + 20 + title.length * 6.8 + 6
   const sigW = sig.length * 5.6 + 14

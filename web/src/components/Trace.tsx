@@ -3,7 +3,7 @@
 // replies only, steps in Info. Thinking comes from the message's parts (server/messages.ts) and, while a reply
 // streams, from live.thinking; a codemode step opens inline to its script and the wiring of the calls it made.
 import { Fragment, memo, useEffect, useRef, useState } from "react"
-import { Brain, Braces, FilePen, FileText, LayoutPanelTop, ListTodo, Search, Sparkles, Terminal, Wrench } from "lucide-react"
+import { Brain, Braces, FilePen, FileText, LayoutPanelTop, ListTodo, Search, Terminal, Wrench } from "lucide-react"
 import { Toggle } from "@/components/ui/toggle"
 import { cn } from "@/lib/utils"
 import { useView } from "@/lib/view"
@@ -144,8 +144,7 @@ const Thought = memo(function Thought({ text, live }: { text: string; live?: boo
         onClick={() => setOpen(!open)}
         className="group flex w-full flex-col items-start gap-0.5 text-left"
       >
-        <span className="flex items-center gap-1.5 text-[10px] font-medium tracking-[0.14em] text-violet-500/90 uppercase dark:text-violet-300/90">
-          <Sparkles className={cn("size-3", live && "animate-pulse")} />
+        <span className={cn("flex items-center gap-1.5 text-[10px] font-medium tracking-[0.14em] text-violet-500/90 uppercase dark:text-violet-300/90", live && "animate-pulse")}>
           {redacted ? "thought · redacted" : live ? "thinking" : "thought"}
           {long && !live && <span className="tracking-normal normal-case opacity-0 transition-opacity group-hover:opacity-70">{open ? "less" : "more"}</span>}
         </span>

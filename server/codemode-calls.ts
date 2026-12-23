@@ -9,11 +9,11 @@ export { sqlTool };
 export type EffectClass = "read" | "write" | "model";
 
 const READ_TOOLS = new Set(["read", "grep", "find", "ls", "history", "sql"]);
-const MODEL_TOOLS = new Set(["classify", "generateImages", "models.classify", "models.generateImages"]);
+const MODEL_TOOLS = new Set(["classify", "generateImages", "models.classify", "models.generateImages", "llm_query", "models.complete"]);
 
 const classifyEffect = (name: string, args: string): EffectClass => {
 	const low = name.toLowerCase();
-	if (MODEL_TOOLS.has(name) || low.includes("classify") || low.includes("generateimage")) return "model";
+	if (MODEL_TOOLS.has(name) || low.includes("classify") || low.includes("generateimage") || low === "llm_query" || low === "models.complete") return "model";
 	if (READ_TOOLS.has(low)) return "read";
 	if (low === "memory" || low === "standing" || low === "keys" || low === "artifact" || low === "todo") {
 		if (/"(action|list|read|search)"\s*:\s*("?(list|read|search|true)"?)/i.test(args) || args.trim() === "{}") return "read";
@@ -102,6 +102,54 @@ const extractSys1Info = (fullArgs: string, outcomeJson?: any): Sys1CallInfo | un
 	}
 };
 
+export type Sys2CallInfo = {
+	model: string;
+	promptBytes: number;
+	promptPreview?: string;
+	outputBytes?: number;
+	inputTokens?: number;
+	outputTokens?: number;
+	costUsd?: number;
+	stopReason?: string;
+	reasoning?: string;
+	json?: boolean;
+};
+
+const isSys2Name = (name?: string) => !!name && (name === "llm_query" || name === "models.complete");
+
+const extractSys2Info = (fullArgs: string, outcomeJson?: any): Sys2CallInfo | undefined => {
+	try {
+		const a = JSON.parse(fullArgs);
+		const prompt = typeof a?.prompt === "string" ? a.prompt : "";
+		if (!prompt && !outcomeJson) return undefined;
+		const out = outcomeJson?.structuredOutput ?? outcomeJson;
+		const model =
+			typeof out?.model === "string"
+				? out.model
+				: typeof a?.model === "string"
+					? a.model
+					: typeof a?.model?.id === "string"
+						? `${a.model.provider ? `${a.model.provider}/` : ""}${a.model.id}`
+						: "chat";
+		const usage = out?.usage;
+		const costUsd = typeof usage?.costUsd === "number" ? usage.costUsd : typeof usage?.cost?.total === "number" ? usage.cost.total : undefined;
+		return {
+			model,
+			promptBytes: byteLen(prompt) + (typeof a?.system === "string" ? byteLen(a.system) : 0),
+			...(prompt ? { promptPreview: prompt.trim().replace(/\s+/g, " ").slice(0, 64) } : {}),
+			...(typeof out?.text === "string" ? { outputBytes: byteLen(out.text) } : {}),
+			...(typeof usage?.input === "number" ? { inputTokens: usage.input } : {}),
+			...(typeof usage?.output === "number" ? { outputTokens: usage.output } : {}),
+			...(costUsd !== undefined ? { costUsd } : {}),
+			...(typeof out?.stopReason === "string" ? { stopReason: out.stopReason } : {}),
+			...(typeof a?.reasoning === "string" ? { reasoning: a.reasoning } : {}),
+			...(a?.json === true ? { json: true } : {}),
+		};
+	} catch {
+		return undefined;
+	}
+};
+
 // Extract an inline SQL statement from a bash sqlite3/duckdb command for fallback relational-algebra wiring.
 const extractBashSql = (args: string): SqlPlan | undefined => {
 	try {
@@ -124,7 +172,7 @@ export const createCodemodeMeterStore = (dbPath: string) => {
 		if (wdb) return wdb;
 		wdb = new DatabaseSync(dbPath);
 		wdb.exec(
-			"PRAGMA busy_timeout = 3000; CREATE TABLE IF NOT EXISTS codemode_bytes (call_id TEXT PRIMARY KEY, out_bytes INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS codemode_sql_plans (call_id TEXT PRIMARY KEY, plan_json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS codemode_sys1_results (call_id TEXT PRIMARY KEY, result_json TEXT NOT NULL)",
+			"PRAGMA busy_timeout = 3000; CREATE TABLE IF NOT EXISTS codemode_bytes (call_id TEXT PRIMARY KEY, out_bytes INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS codemode_sql_plans (call_id TEXT PRIMARY KEY, plan_json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS codemode_sys1_results (call_id TEXT PRIMARY KEY, result_json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS codemode_sys2_results (call_id TEXT PRIMARY KEY, result_json TEXT NOT NULL)",
 		);
 		return wdb;
 	};
@@ -152,6 +200,33 @@ export const createSys1ResultStore = (dbPath: string) => {
 			ensure()
 				.prepare("INSERT OR REPLACE INTO codemode_sys1_results (call_id, result_json) VALUES (?, ?)")
 				.run(nestedCallId, JSON.stringify(result));
+		} catch {}
+	};
+};
+
+export const createSys2ResultStore = (dbPath: string) => {
+	let wdb: DatabaseSync | undefined;
+	const ensure = () => {
+		if (wdb) return wdb;
+		wdb = new DatabaseSync(dbPath);
+		wdb.exec(
+			"PRAGMA busy_timeout = 3000; CREATE TABLE IF NOT EXISTS codemode_sys2_results (call_id TEXT PRIMARY KEY, result_json TEXT NOT NULL)",
+		);
+		return wdb;
+	};
+	return (nestedCallId: string, result: unknown) => {
+		try {
+			if (!nestedCallId || !result) return;
+			const r = result as Record<string, any>;
+			const compact = {
+				model: r.model,
+				stopReason: r.stopReason,
+				usage: r.usage,
+				text: typeof r.text === "string" ? r.text.slice(0, 128) : undefined,
+			};
+			ensure()
+				.prepare("INSERT OR REPLACE INTO codemode_sys2_results (call_id, result_json) VALUES (?, ?)")
+				.run(nestedCallId, JSON.stringify(compact));
 		} catch {}
 	};
 };
@@ -201,6 +276,7 @@ export const createCodemodeInspector = (dbPath: string) => {
 			const sizesByCall = new Map<string, number>();
 			const plansByCall = new Map<string, SqlPlan>();
 			const sys1ByCall = new Map<string, any>();
+			const sys2ByCall = new Map<string, any>();
 			let scriptStart: number | undefined;
 			let scriptEnd: number | undefined;
 
@@ -229,6 +305,17 @@ export const createCodemodeInspector = (dbPath: string) => {
 				for (const sr of sRows) {
 					try {
 						sys1ByCall.set(sr.call_id, JSON.parse(sr.result_json));
+					} catch {}
+				}
+			} catch {}
+
+			try {
+				const s2Rows = d
+					.prepare("SELECT call_id, result_json FROM codemode_sys2_results WHERE call_id LIKE ?")
+					.all(`${callId}/%`) as { call_id: string; result_json: string }[];
+				for (const sr of s2Rows) {
+					try {
+						sys2ByCall.set(sr.call_id, JSON.parse(sr.result_json));
 					} catch {}
 				}
 			} catch {}
@@ -319,13 +406,18 @@ export const createCodemodeInspector = (dbPath: string) => {
 			let calls: any[] | undefined;
 
 			if (rawCalls) {
+				const seenKeys = new Set<string>();
 				calls = rawCalls.map((c) => {
-					const t = times.get(`c${c.id}`);
+					const key = `c${c.id}`;
+					seenKeys.add(key);
+					const t = times.get(key);
 					const fullArgs = t?.args ?? (typeof c.args === "string" ? c.args : JSON.stringify(c.args ?? {}));
 					const outBytes = (t?.fullCallId ? sizesByCall.get(t.fullCallId) : undefined) ?? (t ? sizesByTask.get(t.taskId) : undefined) ?? 0;
 					const sqlPlan = attachPlan(c.name, fullArgs, t?.fullCallId);
 					const sys1Out = (t?.fullCallId ? sys1ByCall.get(t.fullCallId) : undefined) ?? (t ? docsByTask.get(t.taskId) : undefined);
 					const sys1 = isClassifyName(t?.name ?? c.name) ? extractSys1Info(fullArgs, sys1Out) : undefined;
+					const sys2Out = (t?.fullCallId ? sys2ByCall.get(t.fullCallId) : undefined) ?? (t ? docsByTask.get(t.taskId) : undefined);
+					const sys2 = isSys2Name(t?.name ?? c.name) ? extractSys2Info(fullArgs, sys2Out) : undefined;
 					return {
 						...c,
 						args: fullArgs.length > 1500 ? fullArgs.slice(0, 1500) : fullArgs,
@@ -335,8 +427,36 @@ export const createCodemodeInspector = (dbPath: string) => {
 						effect: classifyEffect(c.name, fullArgs),
 						...(sqlPlan && { sqlPlan }),
 						...(sys1 && { sys1 }),
+						...(sys2 && { sys2 }),
 					};
 				});
+				// Include nested tasks started via CodemodeGlobal (e.g. models.complete -> executeTool("llm_query"))
+				let nextId = calls.reduce((m, c) => Math.max(m, Number(c.id) || 0), 0);
+				for (const [key, t] of [...times.entries()].sort((a, b) => a[1].taskId - b[1].taskId)) {
+					if (seenKeys.has(key)) continue;
+					const name = t.name ?? "tool";
+					const args = t.args ?? "{}";
+					const outBytes = (t.fullCallId ? sizesByCall.get(t.fullCallId) : undefined) ?? sizesByTask.get(t.taskId) ?? 0;
+					const sqlPlan = attachPlan(name, args, t.fullCallId);
+					const sys1Out = (t.fullCallId ? sys1ByCall.get(t.fullCallId) : undefined) ?? docsByTask.get(t.taskId);
+					const sys1 = isClassifyName(name) ? extractSys1Info(args, sys1Out) : undefined;
+					const sys2Out = (t.fullCallId ? sys2ByCall.get(t.fullCallId) : undefined) ?? docsByTask.get(t.taskId);
+					const sys2 = isSys2Name(name) ? extractSys2Info(args, sys2Out) : undefined;
+					calls.push({
+						id: ++nextId,
+						name,
+						args: args.length > 1500 ? args.slice(0, 1500) : args,
+						status: t.status ?? "ok",
+						...(t.start != null && { start: t.start }),
+						...(t.end != null && { end: t.end }),
+						...(t.start != null && t.end != null && { durationMs: t.end - t.start }),
+						outputBytes: outBytes,
+						effect: classifyEffect(name, args),
+						...(sqlPlan && { sqlPlan }),
+						...(sys1 && { sys1 }),
+						...(sys2 && { sys2 }),
+					});
+				}
 			} else if (times.size > 0) {
 				calls = [...times.entries()]
 					.sort((a, b) => a[1].taskId - b[1].taskId)
@@ -348,6 +468,8 @@ export const createCodemodeInspector = (dbPath: string) => {
 						const sqlPlan = attachPlan(name, args, t.fullCallId);
 						const sys1Out = (t.fullCallId ? sys1ByCall.get(t.fullCallId) : undefined) ?? docsByTask.get(t.taskId);
 						const sys1 = isClassifyName(name) ? extractSys1Info(args, sys1Out) : undefined;
+						const sys2Out = (t.fullCallId ? sys2ByCall.get(t.fullCallId) : undefined) ?? docsByTask.get(t.taskId);
+						const sys2 = isSys2Name(name) ? extractSys2Info(args, sys2Out) : undefined;
 						return {
 							id: numId,
 							name,
@@ -360,6 +482,7 @@ export const createCodemodeInspector = (dbPath: string) => {
 							effect: classifyEffect(name, args),
 							...(sqlPlan && { sqlPlan }),
 							...(sys1 && { sys1 }),
+							...(sys2 && { sys2 }),
 						};
 					});
 			}

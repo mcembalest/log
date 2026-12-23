@@ -6,6 +6,7 @@ import { ArrowUpRight, Search, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Num } from "@/components/Num"
+import { serviceOrder, serviceUp, useServices, type ServicesData } from "@/components/services/Day"
 import { openModal } from "@/lib/modals"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
@@ -103,7 +104,15 @@ function Spark({ v, lit, sharedMax }: { v: number[]; lit?: boolean; sharedMax?: 
   )
 }
 
-export function Atlas({ onWorldline, onMeaning }: { onWorldline?: (id: number) => void; onMeaning?: (id: number) => void } = {}) {
+export function Atlas({
+  onWorldline,
+  onMeaning,
+  onServices,
+}: {
+  onWorldline?: (id: number) => void
+  onMeaning?: (id: number) => void
+  onServices?: () => void
+} = {}) {
   const [days, setDays] = useView<string>("explorer.atlas.days", "7")
   const [quiet, setQuiet] = useView<boolean>("explorer.atlas.quiet", false)
   const [scale, setScale] = useView<"own" | "shared">("explorer.atlas.scale", "own")
@@ -113,6 +122,7 @@ export function Atlas({ onWorldline, onMeaning }: { onWorldline?: (id: number) =
   const [query, setQuery] = useState("")
   const [gatedOnly, setGatedOnly] = useState(false)
   const [topicFilter, setTopicFilter] = useState<string>()
+  const svc = useServices()
 
   useEffect(() => {
     let live = true
@@ -167,8 +177,20 @@ export function Atlas({ onWorldline, onMeaning }: { onWorldline?: (id: number) =
     const mailTotal = data.edges.reduce((s, e) => s + e.n, 0)
     const topEdges = [...data.edges].sort((a, b) => b.n - a.n).slice(0, 10)
     const bridges = (data.knowledge ?? []).filter((k) => k.threads.length >= 2).slice(0, 12)
-    return { totalUsd, active, gates, mailTotal, topEdges, bridges }
+    const ORGAN_NAMES = ["Log", "UI", "Workers", "Usage", "Memory", "Todos", "Artifacts", "Ref"]
+    const organs = ORGAN_NAMES.map((name) =>
+      data.threads.find((t) => !t.room && t.title.toLowerCase() === name.toLowerCase()) ??
+      data.threads.find((t) => t.title.toLowerCase() === name.toLowerCase()),
+    ).filter((t): t is Thread => !!t)
+    return { totalUsd, active, gates, mailTotal, topEdges, bridges, organs }
   }, [data])
+
+  const svcSummary = useMemo(() => {
+    if (!svc?.services?.length) return undefined
+    const total = svc.services.length
+    const up = svc.services.filter(serviceUp).length
+    return { up, total, down: total - up }
+  }, [svc])
 
   const picked = pick === undefined ? undefined : byId.get(pick)
   const quietN = data ? data.threads.filter((t) => !t.room && !moved(t)).length : 0
@@ -244,6 +266,22 @@ export function Atlas({ onWorldline, onMeaning }: { onWorldline?: (id: number) =
               <button type="button" onClick={() => openModal({ kind: "memory" })} className="underline decoration-dotted underline-offset-4 hover:text-foreground">
                 {data?.topics ?? 0} memory topics
               </button>
+              {svcSummary && (
+                <button
+                  type="button"
+                  onClick={() => (onServices ? onServices() : openModal({ kind: "teach", topic: "services" }))}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-sm px-1 py-0.5 transition-colors hover:bg-muted",
+                    svcSummary.down > 0 ? "font-medium text-destructive" : "text-foreground/85",
+                  )}
+                  title="Background daemons health — tap for 24h heartbeat"
+                >
+                  <span className={cn("size-1.5 rounded-full", svcSummary.down > 0 ? "bg-destructive" : "bg-emerald-500")} />
+                  <span>
+                    {svcSummary.up}/{svcSummary.total} services
+                  </span>
+                </button>
+              )}
             </>
           ) : (
             <span className="text-muted-foreground">Loading operations…</span>
@@ -341,7 +379,15 @@ export function Atlas({ onWorldline, onMeaning }: { onWorldline?: (id: number) =
               onMeaning={onMeaning}
             />
           ) : stats ? (
-            <Overview stats={stats} byId={byId} onPick={setPick} onTopic={(k) => setTopicFilter((cur) => (cur === k ? undefined : k))} activeTopic={topicFilter} />
+            <Overview
+              stats={stats}
+              svc={svc}
+              byId={byId}
+              onPick={setPick}
+              onTopic={(k) => setTopicFilter((cur) => (cur === k ? undefined : k))}
+              onServices={onServices}
+              activeTopic={topicFilter}
+            />
           ) : null}
         </aside>
       </div>
@@ -374,24 +420,87 @@ export function Atlas({ onWorldline, onMeaning }: { onWorldline?: (id: number) =
 
 function Overview({
   stats,
+  svc,
   byId,
   onPick,
   onTopic,
+  onServices,
   activeTopic,
 }: {
   stats: {
     gates: (Todo & { thread: Thread })[]
     topEdges: { from: number; to: number; n: number }[]
     bridges: Knowledge[]
+    organs: Thread[]
   }
+  svc?: ServicesData
   byId: Map<number, Thread>
   onPick: (id: number) => void
   onTopic: (topic: string) => void
+  onServices?: () => void
   activeTopic?: string
 }) {
   const maxEdge = Math.max(1, ...stats.topEdges.map((e) => e.n))
+  const daemons = useMemo(() => (svc?.services ? [...svc.services].sort((a, b) => serviceOrder(a.name) - serviceOrder(b.name)) : []), [svc])
   return (
     <div className="flex flex-col gap-5 text-note">
+      {stats.organs.length > 0 && (
+        <section className="flex flex-col gap-1.5" data-atlas-organs>
+          <h3 className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">Active organs</h3>
+          <div className="flex flex-wrap gap-1.5">
+            {stats.organs.map((o) => {
+              const hot = liveNow(o.lastAt)
+              return (
+                <button
+                  key={o.id}
+                  type="button"
+                  onClick={() => onPick(o.id)}
+                  className="inline-flex items-center gap-1.5 rounded-sm border border-border/70 px-2 py-0.5 text-note transition-colors hover:bg-muted"
+                >
+                  <span className={cn("size-1.5 rounded-full", hot ? "bg-emerald-500" : "bg-muted-foreground/35")} />
+                  <span className="font-medium text-foreground">{o.title}</span>
+                  {o.usd > 0 && <span className="text-[10.5px] text-muted-foreground tabular-nums">{usd(o.usd)}</span>}
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {daemons.length > 0 && (
+        <section className="flex flex-col gap-1.5" data-atlas-services>
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">Background services</h3>
+            {onServices && (
+              <button type="button" onClick={onServices} className="text-[11px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground">
+                24h heartbeat →
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 font-mono text-[10.5px]">
+            {daemons.map((s) => {
+              const up = serviceUp(s)
+              const hr = svc?.requestsLastHour?.[s.name] ?? 0
+              return (
+                <button
+                  key={s.name}
+                  type="button"
+                  onClick={() => (onServices ? onServices() : openModal({ kind: "teach", topic: "services" }))}
+                  className="flex items-center justify-between gap-1.5 rounded-sm border border-border/60 px-2 py-1 text-left transition-colors hover:bg-muted/50"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className={cn("size-1.5 shrink-0 rounded-full", !up ? "bg-destructive" : s.interval ? "bg-amber-500" : "bg-emerald-500")} />
+                    <span className={cn("truncate", !up ? "text-destructive line-through" : "text-foreground")}>{s.name}</span>
+                  </span>
+                  <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
+                    {s.ports[0] ? `:${s.ports[0]}` : hr > 0 ? `${hr}/h` : s.interval ? `${s.interval}s` : ""}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      )}
       {stats.gates.length > 0 && (
         <section className="flex flex-col gap-1.5">
           <h3 className="text-[11px] font-medium tracking-wider text-muted-foreground uppercase">Waiting on you</h3>

@@ -2,10 +2,10 @@ import { THIRD } from "../artifacts/docs.ts";
 import { artifactStep } from "../artifacts/tool.ts";
 import { EVENT, USER } from "./inputs.ts";
 
-export const text = (message) =>
+export const text = (message: any): string =>
 	typeof message?.content === "string"
 		? message.content
-		: (message?.content ?? []).flatMap((c) => (c.type === "text" ? [c.text] : [])).join("");
+		: (message?.content ?? []).flatMap((c: any) => (c.type === "text" ? [c.text] : [])).join("");
 
 // A stopped run ends in an aborted answer (keeping what had streamed) or, when stopped mid-tool, in aborted tool results;
 // either marks its turn stopped.
@@ -17,7 +17,7 @@ export const RESET = "pi.reset";
 // pi-durable wraps the text in its own prefix and <summary> tags; the line shows only the text.
 const SUMMARY = /^[\s\S]*?<summary>\n?|\n?<\/summary>[\s\S]*$/g;
 // A model call that failed (out of credits, overloaded, ...): the provider's own sentence, for the view's "Couldn't reply".
-const failure = (raw) => {
+const failure = (raw: unknown): string => {
 	const s = String(raw ?? "");
 	try {
 		const j = JSON.parse(s.slice(s.indexOf("{")));
@@ -26,7 +26,7 @@ const failure = (raw) => {
 		return s.split("\n")[0].slice(0, 200) || "the model call failed";
 	}
 };
-export const toMessage = (entry) => {
+export const toMessage = (entry: any) => {
 	const message = entry.model?.[0];
 	const i = entry.id;
 	if (entry.kind === COMPACTION)
@@ -41,18 +41,18 @@ export const toMessage = (entry) => {
 	if (message?.role === "toolResult" && ABORTED_TOOL.test(text(message))) return { id: i, role: "assistant", text: "", tools: [], stopped: true };
 	if (message?.role !== "assistant") return undefined;
 	const tools = (message.content ?? [])
-		.filter((c) => c.type === "toolCall")
-		.map((c) => {
+		.filter((c: any) => c.type === "toolCall")
+		.map((c: any) => {
 			const args = c.arguments ?? {};
 			if (c.name === "todo" && Array.isArray(args.items)) {
-				const done = args.items.filter((t) => t.status === "done").length;
-				const active = args.items.find((t) => t.status === "active");
+				const done = args.items.filter((t: any) => t.status === "done").length;
+				const active = args.items.find((t: any) => t.status === "active");
 				const summary = args.items.length ? `${done}/${args.items.length}${active ? ` · ${active.text}` : ""}` : "cleared";
 				return { id: c.id, name: c.name, summary };
 			}
 			if (c.name === "artifact") return artifactStep(c);
 			const what = String(args.command ?? args.CommandLine ?? args.path ?? args.Path ?? args.query ?? args.code ?? JSON.stringify(args));
-			return { id: c.id, name: c.name, summary: what.split("\n").find((l) => l.trim()) ?? "" };
+			return { id: c.id, name: c.name, summary: what.split("\n").find((l: string) => l.trim()) ?? "" };
 		});
 	// parts: the reply in the order the model made it (thinking, text, tool calls), for the view's trace; only when it
 	// thought, as without thinking text then tools is the order anyway. A tool part is an index into tools.
@@ -73,7 +73,7 @@ export const toMessage = (entry) => {
 // older ones with GET /api/messages?before=<id> when Show earlier is tapped. A turn starts at a user message, or at
 // the first assistant message after one, as the view's toTurns counts them.
 export const TURNS = 24;
-export const recent = (list, turns = TURNS) => {
+export const recent = <T extends { role: string }>(list: readonly T[], turns = TURNS) => {
 	const starts = list.flatMap((m, i) => (i === 0 || m.role !== "assistant" || list[i - 1].role !== "assistant" ? [i] : []));
 	const from = starts.length > turns ? starts[starts.length - turns] : 0;
 	return { messages: list.slice(from), more: from > 0 };

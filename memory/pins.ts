@@ -17,19 +17,20 @@ const db = (home = logHome()) => {
 };
 
 // The pinned paths, in order.
-export const pinPaths = (home) =>
-	db(home)
+export const pinPaths = (home?: string): string[] =>
+	(db(home)
 		.prepare("SELECT path FROM pins ORDER BY position, path")
-		.all()
+		.all() as { path: string }[])
 		.map((r) => r.path);
-export const pinRows = (home) => db(home).prepare("SELECT path, position, at, by FROM pins ORDER BY position, path").all();
+export const pinRows = (home?: string) =>
+	db(home).prepare("SELECT path, position, at, by FROM pins ORDER BY position, path").all() as { path: string; position: number; at: number; by: string }[];
 
 // Pins path at the end (a path already pinned keeps its place). Returns whether the rows changed.
-export const addPin = (path, by = "max", home, at = Date.now()) =>
+export const addPin = (path: string, by = "max", home?: string, at = Date.now()) =>
 	db(home)
 		.prepare("INSERT OR IGNORE INTO pins (path, position, at, by) SELECT ?1, coalesce(max(position), 0) + 1, ?2, ?3 FROM pins")
 		.run(path, at, by).changes > 0;
-export const removePin = (path, home) => db(home).prepare("DELETE FROM pins WHERE path = ?").run(path).changes > 0;
+export const removePin = (path: string, home?: string) => db(home).prepare("DELETE FROM pins WHERE path = ?").run(path).changes > 0;
 
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const [cmd, raw] = process.argv.slice(2);

@@ -114,3 +114,74 @@ test("syncMacros: re-typing an old formula on a block after a later removed job 
 		rmSync(home, { recursive: true, force: true });
 	}
 });
+
+test("stop->set: shell job after externally stopped shell job transitions queued -> running -> DONE", async () => {
+	const home = mkdtempSync(join(tmpdir(), "events-stop-shell-"));
+	try {
+		const list = { blocks: [{ block_id: "block:b1", label: ".01", placement: "placed" }] };
+		const w = startEvents({
+			home,
+			listen: false,
+			deliver: () => {},
+			log: () => {},
+			rex: undefined,
+			onError: undefined,
+			onOk: undefined,
+			claude: undefined,
+			exec: async (args: string[]) => {
+				if (args.includes("session.list_blocks")) return JSON.stringify(list);
+				if (args.includes("capture")) return "DONE: finished cleanly\ncel(.01) %\n";
+				return "";
+			},
+		});
+		const f1 = "python bench_v1.py";
+		const f2 = "python bench_v2.py";
+		w.store.write({ id: "20261222-105457-.01", formula: f1, kind: "shell", addr: ".01", block: "block:b1", set: 1000, outcome: "queued", runs: [], events: [] });
+		writeFileSync(join(home, "macros"), `.01 = ${f1}\n`);
+		await w.tick();
+		// First job starts working
+		await w.handle({ type: "session_event", payload: { event: { type: "block_event", payload: { block_id: "block:b1", name: "program_status_changed", payload: { record: { state: "working", app: "formula" } } } } } });
+		assert.equal(w.store.read("20261222-105457-.01")?.outcome, "running");
+		// Externally stopped by rexcel stop (closed on disk while live map still holds working!)
+		const j1 = w.store.read("20261222-105457-.01");
+		w.store.write({ ...j1, outcome: "stopped", closed: 2000, closedBy: "stopped", end: 2000 });
+		// New shell job set on same cel
+		w.store.write({ id: "20261222-110137-.01", formula: f2, kind: "shell", addr: ".01", block: "block:b1", set: 3000, outcome: "queued", runs: [], events: [] });
+		writeFileSync(join(home, "macros"), `.01 = ${f2}\n`);
+		await w.handle({ type: "session_event", payload: { event: { type: "block_event", payload: { block_id: "block:b1", name: "program_status_changed", payload: { record: { state: "working", app: "formula" } } } } } });
+		assert.equal(w.store.read("20261222-110137-.01")?.outcome, "running");
+		await w.handle({ type: "session_event", payload: { event: { type: "block_event", payload: { block_id: "block:b1", name: "program_status_changed", payload: { record: { state: "done", app: "formula" } } } } } });
+		const j2 = w.store.read("20261222-110137-.01");
+		assert.equal(j2?.outcome, "DONE");
+		assert.equal(j2?.result, "DONE: finished cleanly");
+		w.stop();
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("syncMacros: detached running job stays open when its formula leaves macros", async () => {
+	const home = mkdtempSync(join(tmpdir(), "events-detached-"));
+	try {
+		const list = { blocks: [{ block_id: "block:b9", label: ".01", placement: "detached" }] };
+		const w = startEvents({
+			home,
+			listen: false,
+			deliver: () => {},
+			log: () => {},
+			rex: undefined,
+			onError: undefined,
+			onOk: undefined,
+			claude: undefined,
+			exec: async (args: string[]) => (args.includes("session.list_blocks") ? JSON.stringify(list) : ""),
+		});
+		w.store.write({ id: "20261222-111500-.01", formula: "sleep 60", kind: "shell", addr: ".01", block: "block:b9", set: 1000, outcome: "running", runs: [{ start: 1000 }], events: [] });
+		writeFileSync(join(home, "macros"), "");
+		await w.tick();
+		assert.equal(w.store.open().length, 1);
+		assert.equal(w.store.read("20261222-111500-.01")?.closed, undefined);
+		w.stop();
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});

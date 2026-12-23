@@ -1,8 +1,8 @@
 // Read-only file viewing for the log view: GET /api/file?path=… (the bytes, or ?meta=1 for what the viewer needs to
 // show it) and GET /api/dir?path=… (a folder as a list). Only under a few roots, real paths only (no ../ or symlink
 // way out), and never a secret, wherever it sits. Also serves /media/<name>, the files log shows in the chat.
-import { constants, createReadStream } from "node:fs";
-import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { constants, createReadStream, type Stats } from "node:fs";
+import { lstat, open, readdir, readFile, realpath, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { cachedPdfTail } from "../artifacts/pdftail.ts";
@@ -10,21 +10,21 @@ import { roots as placeRoots } from "../server/places.ts";
 
 const home = homedir();
 const ROOTS = placeRoots(home); // places.ts: .log, Ref, Artifacts, Code
-let realRoots;
-const roots = async () =>
-	(realRoots ??= (await Promise.all(ROOTS.map((r) => realpath(r).catch(() => undefined)))).filter(Boolean));
+let realRoots: string[] | undefined;
+const roots = async (): Promise<string[]> =>
+	(realRoots ??= (await Promise.all(ROOTS.map((r) => realpath(r).catch(() => undefined)))).filter((r): r is string => Boolean(r)));
 
 // Secrets are refused anywhere, by name or by any folder on the way to them.
 const SECRET_NAME = /^(auth\.json|\.env.*|.*\.(pem|key|p12|pfx)|id_(rsa|ed25519|ecdsa|dsa)(\.pub)?|.*keychain.*|.*\.sqlite.*|\.netrc|\.npmrc|credentials(\.json)?|api-token)$/i;
 const SECRET_DIR = /^(\.wrangler|\.ssh|\.pi|\.gnupg|\.aws|.*keychain.*)$/i;
-export const secret = (path) => {
+export const secret = (path: string) => {
 	const parts = path.split(sep).filter(Boolean);
 	return SECRET_NAME.test(parts.at(-1) ?? "") || parts.slice(0, -1).some((p) => SECRET_DIR.test(p) || /^\.env/i.test(p));
 };
 
 const TEXT = "text/plain; charset=utf-8";
 // By extension: [content type, how the viewer shows it]. Anything else is sniffed: text unless it has NUL bytes.
-const KINDS = {
+const KINDS: Record<string, [string, string]> = {
 	".md": ["text/markdown; charset=utf-8", "markdown"],
 	".markdown": ["text/markdown; charset=utf-8", "markdown"],
 	".json": ["application/json; charset=utf-8", "json"],
@@ -60,7 +60,7 @@ const CODE = new Set(
 );
 
 // src: a path, or a FileHandle already open, read at position 0.
-const sniff = async (path, size, src = path) => {
+const sniff = async (path: string, size: number, src: string | FileHandle = path) => {
 	if (!size) return false;
 	const fh = typeof src === "string" ? await open(src, "r") : src;
 	try {
@@ -76,10 +76,10 @@ const sniff = async (path, size, src = path) => {
 // can't be swapped). Opened without following a symlink anywhere: every folder on the way lstat()ed a real folder, the
 // file O_NOFOLLOW and a regular file, then the folders and the file checked again (same dev/ino), so a swap while it
 // was opened is caught. The response is served from this handle, not by path. A FileHandle, or undefined.
-const openMedia = async (media, name) => {
+const openMedia = async (media: string, name: string): Promise<FileHandle | undefined> => {
 	const parts = name.split("/");
 	const ids = async () => {
-		const out = [];
+		const out: string[] = [];
 		for (let i = 1; i < parts.length; i++) {
 			const st = await lstat(join(media, ...parts.slice(0, i)));
 			if (!st.isDirectory()) return undefined;
@@ -101,7 +101,7 @@ const openMedia = async (media, name) => {
 	return undefined;
 };
 
-const describe = async (path, st, src) => {
+const describe = async (path: string, st: Stats, src?: string | FileHandle) => {
 	const ext = extname(path).toLowerCase();
 	const known = KINDS[ext];
 	if (known) return { type: known[0], kind: known[1] };
@@ -111,7 +111,7 @@ const describe = async (path, st, src) => {
 };
 
 // "~/x", an absolute path, or "/media/<name>" (the chat's media folder). Answers the real path, or why not.
-export const locate = async (raw, media) => {
+export const locate = async (raw: string | null, media: string): Promise<{ status: number; error: string; path?: string } | { real: string; path: string; root: string }> => {
 	if (!raw) return { status: 400, error: "no path" };
 	let path = raw.trim();
 	// ../ is refused outright, before anything resolves it away.
@@ -121,7 +121,7 @@ export const locate = async (raw, media) => {
 	if (!isAbsolute(path)) return { status: 400, error: "not an absolute path" };
 	path = resolve(path);
 	if (secret(path)) return { status: 403, error: "not viewable", path };
-	let real;
+	let real: string;
 	try {
 		real = await realpath(path);
 	} catch {
@@ -134,18 +134,18 @@ export const locate = async (raw, media) => {
 	return { real, path: shown, root: ROOTS.find((r) => shown === r || shown.startsWith(r + sep)) ?? under };
 };
 
-const tilde = (p) => (p === home ? "~" : p.startsWith(home + sep) ? "~" + p.slice(home.length) : p);
+const tilde = (p: string) => (p === home ? "~" : p.startsWith(home + sep) ? "~" + p.slice(home.length) : p);
 
-const sendJson = (res, status, value) => {
+const sendJson = (res: any, status: number, value: unknown) => {
 	const data = Buffer.from(JSON.stringify(value));
 	res.writeHead(status, { "content-type": "application/json", "content-length": data.length, "cache-control": "no-cache" }).end(data);
 };
 
 // "bytes=a-b", "bytes=a-", "bytes=-n" → [start, end] inclusive, or undefined when absent, or null when unsatisfiable.
-const range = (header, size) => {
+const range = (header: string | undefined, size: number): [number, number] | null | undefined => {
 	const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? "");
 	if (!m) return undefined;
-	let start, end;
+	let start: number, end: number;
 	if (m[1] === "") {
 		if (m[2] === "") return null;
 		start = Math.max(0, size - Number(m[2]));
@@ -162,8 +162,8 @@ const WHOLE = 2 * 1024 * 1024;
 
 // tail: bytes served after the file's own (a PDF's page dictionaries, for the reader; see pdftail.ts).
 // Returns true when it attached a read stream to `real` (which then owns closing an open FileHandle via `onClose`).
-const serve = async (req, res, send, real, st, type, cache, tail: Buffer | null = null, onClose?: () => void) => {
-	const headers = {
+const serve = async (req: any, res: any, send: any, real: string | FileHandle, st: Stats, type: string, cache: string, tail: Buffer | null = null, onClose?: () => void) => {
+	const headers: Record<string, string> = {
 		"content-type": type,
 		"accept-ranges": "bytes",
 		"last-modified": st.mtime.toUTCString(),
@@ -179,8 +179,8 @@ const serve = async (req, res, send, real, st, type, cache, tail: Buffer | null 
 	const size = st.size + (tail?.length ?? 0);
 	// Bytes start..end (inclusive) of the file followed by its tail.
 	// real: a path, or an open FileHandle (the /media route), read by position, closed when the stream ends.
-	const stream = (o) => {
-		const file = typeof real === "string" ? createReadStream(real, o) : createReadStream(null, { ...o, fd: real, autoClose: false });
+	const stream = (o: { start: number; end: number }) => {
+		const file = typeof real === "string" ? createReadStream(real, o) : createReadStream("", { ...o, fd: real, autoClose: false });
 		if (onClose) {
 			file.once("close", onClose);
 			file.once("error", onClose);
@@ -192,7 +192,7 @@ const serve = async (req, res, send, real, st, type, cache, tail: Buffer | null 
 		}
 		return file;
 	};
-	const body = (start, end) => {
+	const body = (start: number, end: number) => {
 		if (!tail || end < st.size) {
 			stream({ start, end }).pipe(res);
 			return true;
@@ -228,21 +228,21 @@ const serve = async (req, res, send, real, st, type, cache, tail: Buffer | null 
 // Answers true when it handled the request.
 // Types a browser renders as active content when opened on their own (html and xml are served as text/plain here).
 const ACTIVE_TYPES = new Set(["application/pdf", "image/svg+xml"]);
-export async function handleFiles(req, res, url, { media, send, pageOnEmbed }) {
+export async function handleFiles(req: any, res: any, url: URL, { media, send, pageOnEmbed }: { media: string; send: any; pageOnEmbed?: (req: any, res: any) => boolean }) {
 	const p = url.pathname;
 	if (p === "/api/file" || p === "/api/dir") {
 		const at = await locate(url.searchParams.get("path"), media);
-		if (at.error) return sendJson(res, at.status, { error: at.error, path: at.path && tilde(at.path) }), true;
+		if ("error" in at) return sendJson(res, at.status, { error: at.error, path: at.path && tilde(at.path) }), true;
 		const st = await stat(at.real);
 		const base = { path: tilde(at.path), name: basename(at.path) || at.path, root: tilde(at.root), size: st.size, mtime: st.mtimeMs };
 		if (st.isDirectory()) {
 			if (p === "/api/file" && !url.searchParams.has("meta")) return sendJson(res, 400, { error: "a folder", ...base }), true;
 			if (p === "/api/file") return sendJson(res, 200, { ...base, kind: "dir" }), true;
-			const entries = [];
+			const entries: { name: string; dir: boolean; size?: number; mtime: number; denied?: true }[] = [];
 			for (const d of await readdir(at.real, { withFileTypes: true })) {
 				if (d.name === ".DS_Store") continue;
 				const full = join(at.real, d.name);
-				let s;
+				let s: Stats;
 				try {
 					s = await stat(full);
 				} catch {
@@ -269,7 +269,7 @@ export async function handleFiles(req, res, url, { media, send, pageOnEmbed }) {
 	}
 	if (p.startsWith("/media/")) {
 		// Plain names only, optionally in subfolders (night/x.svg): no dot files, nothing that climbs out of the folder.
-		let name;
+		let name: string;
 		try {
 			name = decodeURIComponent(p.slice("/media/".length));
 		} catch {

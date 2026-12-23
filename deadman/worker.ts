@@ -5,8 +5,9 @@
 //   GET  /status   Authorization: Bearer TOKEN    { last, told }
 // Bindings (deadman/deploy.ts): KV STATE; secrets TOKEN, VAPID_D (P-256 private scalar), VAPID_PUB (raw public key),
 // SUBS (the push subscriptions, JSON).
+type KVStore = { get(key: string): Promise<string | null>; put(key: string, value: string): Promise<void> };
 type Sub = { endpoint: string; keys: { p256dh: string; auth: string }; origin?: string };
-type Env = { STATE: KVNamespace; TOKEN: string; VAPID_D: string; VAPID_PUB: string; SUBS: string };
+type Env = { STATE: KVStore; TOKEN: string; VAPID_D: string; VAPID_PUB: string; SUBS: string };
 const LATE = 15 * 60_000;
 
 const enc = new TextEncoder();
@@ -23,8 +24,8 @@ const vapid = async (env: Env, endpoint: string, sub: string) => {
 	return `vapid t=${unsigned}.${b64u(sig)}, k=${env.VAPID_PUB}`;
 };
 const hkdf = async (ikm: Uint8Array, salt: Uint8Array, info: Uint8Array, bytes: number) => {
-	const k = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveBits"]);
-	return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, k, bytes * 8));
+	const k = await crypto.subtle.importKey("raw", ikm as BufferSource, "HKDF", false, ["deriveBits"]);
+	return new Uint8Array(await crypto.subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: salt as BufferSource, info: info as BufferSource }, k, bytes * 8));
 };
 const encrypt = async (text: string, p256dh: string, auth: string) => {
 	const ua = unb64u(p256dh);

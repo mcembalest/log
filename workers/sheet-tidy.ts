@@ -10,8 +10,8 @@ export const HOLD_MS = 6 * 3600_000;
 const REXCEL = fileURLToPath(new URL("../rexcel", import.meta.url));
 
 // The addresses to remove: each formula's latest job (by set time) closed at least hold ago.
-export const stale = (macros, jobs, now = Date.now(), hold = HOLD_MS) => {
-	const latest = new Map();
+export const stale = (macros: string, jobs: { addr?: string; set?: number; closed?: number }[], now = Date.now(), hold = HOLD_MS) => {
+	const latest = new Map<string, { addr?: string; set?: number; closed?: number }>();
 	for (const j of jobs) if (j.addr && (j.set ?? 0) >= (latest.get(j.addr)?.set ?? -1)) latest.set(j.addr, j);
 	return [...parseMacros(macros).keys()].filter((a) => {
 		const j = latest.get(a);
@@ -19,7 +19,7 @@ export const stale = (macros, jobs, now = Date.now(), hold = HOLD_MS) => {
 	});
 };
 
-export const tidySheet = ({ home, jobs, log = console.log }) => {
+export const tidySheet = ({ home, jobs, log = console.log }: { home: string; jobs: () => { addr?: string; set?: number; closed?: number }[]; log?: (msg: string) => void }) => {
 	let macros = "";
 	try {
 		macros = readFileSync(`${home}/macros`, "utf8");

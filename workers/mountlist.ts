@@ -28,7 +28,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { logHome, worktreeRoot } from "../server/places.ts";
 
 // The physical path (every symlink resolved), or undefined when it doesn't exist.
-export const realOf = (p) => {
+export const realOf = (p: string) => {
 	try {
 		return realpathSync(p);
 	} catch {
@@ -36,18 +36,21 @@ export const realOf = (p) => {
 	}
 };
 // Claude Code's name for a working folder (workers/contained: tr -c 'a-zA-Z0-9' -).
-export const projectName = (p) => String(p).replace(/[^a-zA-Z0-9]/g, "-");
+export const projectName = (p: string) => String(p).replace(/[^a-zA-Z0-9]/g, "-");
 const DATA = ["Artifacts"];
 // log's node_modules: the only source of a worktree job's <worktree>/node_modules mount (workers/contained).
 export const nodeModules = (home = homedir()) => join(home, "Code", "log", "node_modules");
 
+type MountEntry = { path: string; rw: boolean; what: string };
+type MountCtx = { home?: string; logHome?: string; job?: any };
+
 // The entries of a kind: [{ path, rw, what }], each path as configured (its physical path is the entry).
 //   ctx.home: the Mac's home (default homedir()); ctx.logHome: the log home (a job's, the one
 //   whose jobs/ holds its record); ctx.job: the job's record (kind job).
-export const entries = (kind, ctx = {}) => {
+export const entries = (kind: string, ctx: MountCtx = {}): MountEntry[] => {
 	const home = ctx.home ?? homedir();
 	const lh = ctx.logHome ?? logHome();
-	const e = (path, rw, what) => ({ path, rw, what });
+	const e = (path: string, rw: boolean, what: string): MountEntry => ({ path, rw, what });
 	if (kind === "build") return [e(join(home, "Code", "log", "workers", "container"), false, "the image's build context")];
 	if (kind !== "job") throw new Error(`mountlist: no kind ${kind}`);
 	const j = ctx.job ?? {};
@@ -87,7 +90,7 @@ export const entries = (kind, ctx = {}) => {
 // origin (an old record set from log's former contained shell has one). The folder is <log home>/vetdb/<night>/<name>:
 // one per job, never the night's or vetdb itself.
 export const VETDB_BRIEF = /\/vetdb\/(\d{4}-\d{2}-\d{2})\/([A-Za-z0-9][A-Za-z0-9._-]*)\/brief\.md$/;
-export const vetdbOf = (j, lh = logHome()) => {
+export const vetdbOf = (j: any, lh = logHome()) => {
 	const m = VETDB_BRIEF.exec(String(j?.brief ?? ""));
 	if (!m || m[2] !== j.name || j.origin) return undefined;
 	return join(lh, "vetdb", m[1], m[2]);
@@ -95,9 +98,9 @@ export const vetdbOf = (j, lh = logHome()) => {
 
 // Check mounts against a kind's list: [{ mode: "rw" | "ro", src }]. Each source's physical path must be an entry's
 // (an rw mount only an rw entry's). [] when all pass, else one line per refusal.
-export const check = (kind, ctx, mounts) => {
+export const check = (kind: string, ctx: MountCtx, mounts: { mode: string; src: string }[]) => {
 	const list = entries(kind, ctx).map((x) => ({ ...x, real: realOf(x.path) })).filter((x) => x.real);
-	const bad = [];
+	const bad: string[] = [];
 	for (const m of mounts) {
 		const r = realOf(m.src);
 		if (!r) {
@@ -117,16 +120,16 @@ export const check = (kind, ctx, mounts) => {
 //   bun mountlist.ts node-modules   the fixed source of a worktree job's node_modules mount (~/Code/log/node_modules)
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
 	const [cmd, kind, ...rest] = process.argv.slice(2);
-	const ctx = {};
-	const pairs = [];
+	const ctx: MountCtx = {};
+	const pairs: string[] = [];
 	for (let i = 0; i < rest.length; i++) {
 		if (rest[i] === "--job") {
 			const f = rest[++i];
 			const { readFileSync } = await import("node:fs");
 			try {
 				ctx.job = JSON.parse(readFileSync(f, "utf8"));
-			} catch (err) {
-				console.error(`mountlist: ${f}: ${err.message}`);
+			} catch (err: unknown) {
+				console.error(`mountlist: ${f}: ${err instanceof Error ? err.message : String(err)}`);
 				process.exit(2);
 			}
 			ctx.logHome = realOf(join(dirname(f), ".."));
@@ -145,7 +148,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
 		console.error("usage: bun mountlist.ts check KIND [--job JOB.json] [--home LOGHOME] MODE SRC [MODE SRC]... | list KIND [...]");
 		process.exit(2);
 	}
-	const mounts = [];
+	const mounts: { mode: string; src: string }[] = [];
 	for (let i = 0; i < pairs.length; i += 2) mounts.push({ mode: pairs[i], src: pairs[i + 1] });
 	const bad = check(kind, ctx, mounts);
 	for (const b of bad) console.error(`mountlist: ${b}`);

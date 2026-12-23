@@ -269,7 +269,7 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
   )
   const onRetry = useCallback(() => void post("retry"), [post])
   const onStop = useCallback(() => void post("stop"), [post])
-  const onSteer = useCallback((item: string) => void post("steer", { id: item }), [post])
+  const onSteer = useCallback((item: string | number) => void post("steer", { id: item }), [post])
   // A live block (a Qcard) in this thread sends its answer here, not to the main chat.
   const sendHere = useCallback((text: string, via: "card") => post("send", { text, via }), [post])
   return (

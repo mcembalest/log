@@ -1,6 +1,9 @@
 #!/bin/bash
 # Rexcel: a spreadsheet of terminals, as a thin layer over Rex.
 #   rexcel          open the workbook (a Rex session named "rexcel"), the Log's worker substrate, and the Log
+#   rexcel open PATH... [--beside ADDR | --tiled | --float] [--direction horizontal|vertical] [--index N] [--with FLAVOR] [--label TEXT] [--json]
+#                    open files, PDFs, images, or directories natively in a Rex block (session.open_items); floats over
+#                    the sheet by default so cel addresses stay put, or tiles beside ADDR with --beside / --tiled
 #   rexcel macro    the macro bar: one row, the formula bar, and the macro> prompt while it has focus
 #   rexcel tidy [worktrees]  size the sheet: the macro bar one row, cel(.1) a worker cel's height (idempotent); then
 #                    remove the worktrees of jobs that ended unlanded over 7 days ago (merged branches go, others stay)
@@ -408,6 +411,142 @@ detach_cel() {
   echo "$b"
 }
 
+# float_cel ADDR [X Y W H]: moves a tiled cel into a floating inspector layer via session.float_block.
+float_cel() {
+  local t=$1 b x=${2:-0.15} y=${3:-0.1} w=${4:-0.7} h=${5:-0.75}
+  b=$(block_of "$t") && [ -n "$b" ] || { echo "? cel($t) is not in the layout" >&2; return 1; }
+  rex api call -s "$S" session.float_block "$(jq -nc --arg b "$b" --argjson x "$x" --argjson y "$y" --argjson w "$w" --argjson h "$h" '{block_id: $b, bounds: [$x, $y, $w, $h]}')" > /dev/null || { echo "? cel($t): Rex refused to float $b" >&2; return 1; }
+  echo "$b"
+}
+
+# attach_cel BLOCK_OR_LABEL [BESIDE]: places a detached or floating block into a tiled split via session.move_block.
+attach_cel() {
+  local ref=$1 beside=${2:-} b anchor
+  if [[ $ref == block:* ]]; then b=$ref; else b=$(block_of "$ref"); fi
+  [ -n "$b" ] || { echo "? block not found: $ref" >&2; return 1; }
+  if [ -n "$beside" ]; then
+    if [[ $beside == block:* ]]; then anchor=$beside; else anchor=$(block_of "$beside"); fi
+  else
+    anchor=$(rex block ls -s "$S" --json | jq -r --arg b "$b" '[(.blocks? // .)[] | select(.placement == "placed" and .block_id != $b and .label != "macro" and .label != "log")][0].block_id // empty')
+  fi
+  [ -n "$anchor" ] || { echo "? no placed anchor cel to attach beside" >&2; return 1; }
+  rex api call -s "$S" session.move_block "$(jq -nc --arg b "$b" --arg a "$anchor" '{block_id: $b, anchor_block_id: $a, direction: "horizontal", side: "after"}')" > /dev/null || { echo "? Rex refused to attach $b" >&2; return 1; }
+  echo "$b"
+}
+
+# theme_cel ADDR [working|blocked|failed|idle]: applies a live terminal status theme via set_theme.
+theme_cel() {
+  local ref=$1 st=${2:-idle} b args
+  if [[ $ref == block:* ]]; then b=$ref; else b=$(block_of "$ref"); fi
+  [ -n "$b" ] || { echo "? block not found: $ref" >&2; return 1; }
+  case "$st" in
+    working) args='{"background":"#111622","cursor":"#60a5fa","scheme":"dark"}' ;;
+    blocked) args='{"background":"#261417","cursor":"#f87171","scheme":"dark"}' ;;
+    failed)  args='{"background":"#211214","cursor":"#ef4444","scheme":"dark"}' ;;
+    idle|reset) args='{}' ;;
+    *) echo "? theme state must be working, blocked, failed, or idle" >&2; return 2 ;;
+  esac
+  term set_theme "$b" "$args" > /dev/null || { echo "? Rex refused set_theme on $b" >&2; return 1; }
+}
+
+# open_items PATH... [flags]: open files/PDFs/images/dirs natively in a Rex block via session.open_items.
+# Floats over the sheet by default so cel addresses don't churn; --beside ADDR or --tiled keeps it tiled.
+open_items() {
+  local beside="" direction="" flavor="" label="" index=0 tiled=0 force_float=0 as_json=0
+  local paths=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --beside|--opener) beside=${2:-}; shift 2 || { echo "usage: rexcel open PATH... [--beside ADDR] [--tiled|--float]" >&2; return 2; } ;;
+      --direction|-d)
+        case "${2:-}" in
+          h|horizontal) direction=horizontal ;;
+          v|vertical) direction=vertical ;;
+          *) echo "? --direction must be horizontal or vertical" >&2; return 2 ;;
+        esac
+        shift 2 ;;
+      --index) index=${2:-0}; shift 2 || return 2 ;;
+      --with) flavor=${2:-}; shift 2 || return 2 ;;
+      --label) label=${2:-}; shift 2 || return 2 ;;
+      --tiled) tiled=1; shift ;;
+      --float) force_float=1; shift ;;
+      --json) as_json=1; shift ;;
+      --) shift; while [ $# -gt 0 ]; do paths+=("$1"); shift; done ;;
+      -*) echo "? unknown flag: $1" >&2; return 2 ;;
+      *) paths+=("$1"); shift ;;
+    esac
+  done
+  [ ${#paths[@]} -gt 0 ] || { echo "usage: rexcel open PATH... [--beside ADDR | --tiled | --float] [--direction horizontal|vertical] [--index N] [--with FLAVOR] [--label TEXT] [--json]" >&2; return 2; }
+  [[ $index =~ ^[0-9]+$ ]] && [ "$index" -lt "${#paths[@]}" ] || { echo "? --index must be 0..$(( ${#paths[@]} - 1 ))" >&2; return 2; }
+
+  local opener=""
+  if [ -n "$beside" ]; then
+    if [[ $beside == block:* ]]; then opener=$beside; else opener=$(block_of "$beside"); fi
+    [ -n "$opener" ] || { echo "? opener not found: $beside" >&2; return 1; }
+  fi
+
+  local items_json="[]" p abs kind name size item
+  for p in "${paths[@]}"; do
+    p=${p/#\~/$HOME}
+    [ -e "$p" ] || { echo "? not found: $p" >&2; return 1; }
+    abs=$("$NODE" -e 'const fs=require("fs"); console.log(fs.realpathSync(process.argv[1]));' "$p") || return 1
+    name=$(basename "$abs")
+    if [ -d "$abs" ]; then
+      item=$(jq -nc --arg path "$abs" --arg name "$name" '{kind:"directory", path:$path, name:$name}')
+    else
+      size=$(stat -f%z "$abs" 2>/dev/null || echo "")
+      if [[ $size =~ ^[0-9]+$ ]]; then
+        item=$(jq -nc --arg path "$abs" --arg name "$name" --argjson size "$size" '{kind:"file", path:$path, name:$name, size:$size}')
+      else
+        item=$(jq -nc --arg path "$abs" --arg name "$name" '{kind:"file", path:$path, name:$name}')
+      fi
+    fi
+    items_json=$(jq -nc --argjson a "$items_json" --argjson b "$item" '$a + [$b]')
+  done
+
+  local payload
+  payload=$(jq -nc \
+    --argjson items "$items_json" \
+    --argjson index "$index" \
+    --arg opener "$opener" \
+    --arg direction "$direction" \
+    --arg flavor "$flavor" \
+    '{items:$items}
+     + (if $index > 0 then {index:$index} else {} end)
+     + (if $opener != "" then {opener:$opener} else {} end)
+     + (if $direction != "" then {direction:$direction} else {} end)
+     + (if $flavor != "" then {with:$flavor} else {} end)')
+
+  local out bid r_flavor r_mime
+  out=$(rex --timeout 15s api call -s "$S" session.open_items "$payload") || return 1
+  bid=$(jq -r '.block_id // empty' <<< "$out")
+  r_flavor=$(jq -r '.flavor // empty' <<< "$out")
+  r_mime=$(jq -r '.mime // empty' <<< "$out")
+  [ -n "$bid" ] || { echo "? Rex returned no block_id: $out" >&2; return 1; }
+
+  if [ -z "$label" ]; then
+    local first_name extra
+    first_name=$(jq -r --argjson i "$index" '.[$i].name' <<< "$items_json")
+    extra=$(( ${#paths[@]} - 1 ))
+    if [ "$extra" -gt 0 ]; then label="${first_name} (+${extra})"; else label="$first_name"; fi
+  fi
+  rex api call -s "$S" session.set_block_label "$(jq -nc --arg b "$bid" --arg l "$label" '{block_id:$b, label:$l}')" > /dev/null 2>&1 || true
+
+  local floated=false
+  if [ "$force_float" = 1 ] || { [ "$tiled" = 0 ] && [ -z "$opener" ]; }; then
+    if rex api call -s "$S" session.float_block "$(jq -nc --arg b "$bid" '{block_id:$b, bounds:[0.12, 0.08, 0.76, 0.84]}')" > /dev/null 2>&1; then
+      floated=true
+    fi
+  fi
+  rex api call -s "$S" session.focus_block "$(jq -nc --arg b "$bid" '{block_id:$b}')" > /dev/null 2>&1 || true
+
+  if [ "$as_json" = 1 ]; then
+    jq -nc --arg block_id "$bid" --arg flavor "$r_flavor" --arg mime "$r_mime" --arg label "$label" --argjson floated "$floated" \
+      '{block_id:$block_id, flavor:$flavor, mime:$mime, label:$label, floated:$floated}'
+  else
+    printf '%s\t%s\t%s\t%s\n' "$bid" "$r_flavor" "$r_mime" "$label"
+  fi
+}
+
 # remove_formula ADDR: rm's write, under with_macros_lock: the file without ADDR's line, written whole (a temporary file,
 # then a rename), never edited in place (sed -i), which a reader could catch half written and a writer clobber.
 remove_formula() {
@@ -618,8 +757,8 @@ worker() {
 # notes go to that thread as well as the main chat.
 # Prints the cel's block once it exists.
 set_() {
-  local t="" f cwd="" model="" name="" task="" todo="" b x="" r replace="" restart="" take="" wt="" ct="" unc="" allow="" q blk="" from=${REXCEL_THREAD:-}
-  local usage="usage: rexcel set ADDR|--beside X 'FORMULA' [--cwd DIR] [--model haiku|sonnet|opus] [--name NAME] [--task FILE] [--todo ID] [--from THREAD] [--block BLOCK_ID] [--replace] [--take] [--worktree] [--uncontained | --allow HOST...]
+  local t="" f cwd="" model="" name="" task="" todo="" host="" host_id="" detach="" b x="" r replace="" restart="" take="" wt="" ct="" unc="" allow="" q blk="" from=${REXCEL_THREAD:-}
+  local usage="usage: rexcel set ADDR|--beside X 'FORMULA' [--cwd DIR] [--host HOST] [--detach] [--model haiku|sonnet|opus] [--name NAME] [--task FILE] [--todo ID] [--from THREAD] [--block BLOCK_ID] [--replace] [--take] [--worktree] [--uncontained | --allow HOST...]
   A cel running a program no formula started (the user's own session) is refused unless --take; --replace doesn't override it.
   A message formula (> …) runs contained, in a worktree of the repo --cwd is in. --uncontained runs it on the Mac (the
   formula bar then shows [uncontained]): for jobs that use rex, rexcel, the log server, launchd, the Keychain, the user's Google,
@@ -638,7 +777,9 @@ set_() {
   fi
   while [ $# -gt 0 ]; do
     case $1 in
-      --cwd) cwd=$(cd "$2" && pwd) || return 1; shift 2 ;;
+      --cwd) cwd=$2; shift 2 ;;
+      -H|--host) host=${2:-}; shift 2 ;;
+      -d|--detach) detach=1; shift ;;
       --model) model=${2:-}; shift 2 ;;
       --name) name=$2; shift 2 ;;
       --task) task=$2; shift 2 ;;
@@ -656,6 +797,21 @@ set_() {
       *) echo "? $1" >&2; return 2 ;;
     esac
   done
+  if [ -n "$host" ]; then
+    local hj; hj=$(rex hosts --json 2>/dev/null) || { echo "? couldn't read rex hosts" >&2; return 1; }
+    if [[ $host == host:* ]]; then host_id=$host
+    else host_id=$(jq -r --arg h "$host" '[.hosts[]? | select(.host.label == $h or .host.id == $h)][0].host.id // empty' <<< "$hj"); fi
+    if [ -z "$host_id" ]; then
+      local avail; avail=$(jq -r '[.hosts[]?.host.label] | join(", ")' <<< "$hj")
+      echo "? unknown --host '$host' (configured hosts: ${avail:-none})" >&2; return 2
+    fi
+    if ! rex api describe session.new_block 2>/dev/null | grep -q '"host"'; then
+      echo "? --host $host ($host_id) requires Rex Server 1.0.2+ (current server does not expose host on session.new_block)" >&2
+      return 2
+    fi
+  elif [ -n "$cwd" ]; then
+    cwd=$(cd "$cwd" && pwd) || return 1
+  fi
   # --block BLOCK_ID: the cel must be that block now (addresses move: a closed cel's neighbour takes its address), else
   # nothing is set (exit 3), naming the block ADDR is.
   [ -z "$blk" ] || [ -z "$t" ] || is_block "$t" "$blk" || return 3
@@ -673,7 +829,7 @@ set_() {
   if [ -n "$unc" ]; then
     [[ $f == \>* ]] || { echo "? --uncontained is for a message formula (> …); a shell formula runs no agent" >&2; return 2; }
     [ -z "$ct" ] || { echo "? --uncontained with --contained or --allow: pick one" >&2; return 2; }
-  elif [[ $f == \>* ]]; then
+  elif [[ $f == \>* ]] && [ -z "$host_id" ]; then
     ct=1 wt=1
   fi
   local ctwhy="or add --uncontained if the job needs the Mac (rex, rexcel, the log server, launchd, the Keychain, the user's Google, Scan, the live web build)"
@@ -790,6 +946,14 @@ set_() {
   [ -z "$restart" ] || restart_mark "$f" || echo "! --restart: its resume rule was not written" >&2
   for _ in $(seq 20); do b=$(block_of "$t"); [ -n "$b" ] && break; sleep 0.5; done
   [ -n "$b" ] || { echo "? cel($t) didn't appear; is the engine running?" >&2; return 1; }
+  if [ -n "$detach" ]; then
+    # Wait briefly for the engine to deliver the formula into the block before detaching it from the visible grid.
+    for _ in $(seq 16); do
+      term program_status "$b" | jq -e '[.records[]?.state] | any(. == "working" or . == "blocked" or . == "done" or . == "error")' > /dev/null 2>&1 && break
+      sleep 0.25
+    done
+    detach_cel "$t" > /dev/null || { echo "? cel($t) started ($b) but detach failed" >&2; return 1; }
+  fi
   echo "$b"
 }
 
@@ -801,9 +965,11 @@ set_locked() {
   # write below (dirs, models, the formula) is to that address, or none is made (exit 3) and the job undone.
   if [ -n "$blk" ] && ! held "$t" "$blk"; then return 3; fi
   dprev=$(rec_get dirs "$t") || return 1; mprev=$(rec_get models "$t") || return 1
-  # dirs: the folder a cel opens in (or its agent/shell runs in), handed to the engine, which takes it once.
+  # dirs & hosts: where a cel opens (handed to the engine, which takes each once).
   if [ -n "$cwd" ]; then rec_put dirs "$t" "$(jq -nc --arg c "$cwd" '$c')" || return 1
   else rec_del dirs "$t" || return 1; fi
+  if [ -n "$host_id" ]; then rec_put hosts "$t" "$(jq -nc --arg h "$host_id" '$h')" || return 1
+  else rec_del hosts "$t" || return 1; fi
   # models: the model this formula's agent runs on, for the engine; for a contained one the command that starts it
   # (workers/contained and the job's record); for an --uncontained one uncontained: true, which the formula bar shows
   # (bar.lua). A set with none of them drops the cel's entry.
@@ -888,6 +1054,7 @@ gnode() { "$NODE" --no-warnings=ExperimentalWarning "$DIR/server/google.ts" "$@"
 
 case ${1:-open} in
   open)
+    if [ $# -ge 2 ]; then shift; open_items "$@"; exit $?; fi
     nolog=false; agent_loaded && nolog=true # launchd runs log: no log block
     # A scratch workbook (REXCEL_SESSION or REXCEL_HOME set) types its own home and session before each command.
     env=""; [ "$S" = rexcel ] && { [ "$H" = "$HOME/.rexcel" ] || [ "$H" = "$HOME/.log" ]; } || env="REXCEL_HOME=$H LOG_HOME=$H REXCEL_SESSION=$S"
@@ -934,9 +1101,14 @@ case ${1:-open} in
   set) shift; set_ "$@" ;;
   help|-h|--help) sed -n '2,/^set -u$/p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//' ;; # this file's header: commands, Which model
   cels) frames | jq -r 'keys[]' ;; # rexcel cels: the addresses of the cels in the layout, one a line (night.ts's beside fallback)
-  adjacent) shift; jq -nre --argjson f "$1" --argjson g "$2" "$GEO"' adjacent($f; $g)' ;; # rexcel adjacent F G: frames [x0,y0,x1,y1] share an edge
+  adjacent) shift; [ $# -ge 2 ] || { echo "usage: rexcel adjacent '[x0,y0,x1,y1]' '[x0,y0,x1,y1]'" >&2; exit 2; }; jq -nre --argjson f "$1" --argjson g "$2" "$GEO"' adjacent($f; $g)' ;; # rexcel adjacent F G: frames [x0,y0,x1,y1] share an edge
   rm) shift; t=$(addr "${1:-}") || { echo "usage: rexcel rm ADDR [--block BLOCK_ID]" >&2; exit 2; }; shift; rm_formula "$t" "$@" ;;
   detach) shift; t=$(addr "${1:-}") || { echo "usage: rexcel detach ADDR" >&2; exit 2; }; detach_cel "$t" ;;
+  float) shift; t=$(addr "${1:-}") || { echo "usage: rexcel float ADDR [X Y W H]" >&2; exit 2; }; shift; float_cel "$t" "$@" ;;
+  attach) shift; [ -n "${1:-}" ] || { echo "usage: rexcel attach BLOCK_OR_ADDR [BESIDE]" >&2; exit 2; }; attach_cel "$@" ;;
+  theme) shift; [ -n "${1:-}" ] || { echo "usage: rexcel theme ADDR [working|blocked|failed|idle]" >&2; exit 2; }; theme_cel "$@" ;;
+  local) shift; "$BUN" "$DIR/workers/local-compute.ts" "$@" ;;
+  server-channel) shift; "$BUN" "$DIR/scripts/rex-channel.ts" "$@" ;;
   stop) shift
     # stop JOBID: closes that record whatever its outcome (a cel renamed away from it, or none), then its cleanup; no keys.
     if [[ ${1:-} =~ ^[0-9]{8}-[0-9]{6}-[01]*\.[01]*\+*$ ]]; then
