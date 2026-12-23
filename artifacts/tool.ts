@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, normalize } from "node:path";
 import { Todos } from "../todos/todos.ts";
 import { configure, defineExtension, defineTool } from "@earendil-works/pi-durable";
 import { logHome } from "../server/places.ts";
-import { shareLine } from "../server/sharing.ts";
+import { shareLine } from "../server/optional.ts";
 import { describe, dress, told } from "./clothes.ts";
 import { Artifact, ArtifactIndex, instructions, thirdInput, TYPES } from "./docs.ts";
 import { applyEdits, askingMessage, deleteIn, flagNotes, flagUp, idOf, isRoom, listText, maxAsked, mustChange, nameOf, noTodo, roomActIn, roomArg, roomCreateIn, roomOf, syncRooms, thingOf, version, withTodoLines } from "./rooms.ts";

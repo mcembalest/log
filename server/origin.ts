@@ -21,7 +21,7 @@
 //   LOG_WEB_ORIGIN    more web-view origins (comma-separated), beside origins.json's "web" and the tailnet name
 //   LOG_TOKEN_FILE    the token file (default ~/.config/log/api-token, 0600)
 // origins.json sits in log's home: { "web": ["https://…"], "embed": "https://…:8443" }.
-import { MAX_LOGINS } from "./voice.ts";
+import { MAX_LOGINS } from "./optional.ts";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
