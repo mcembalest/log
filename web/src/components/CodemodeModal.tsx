@@ -34,7 +34,7 @@ function scriptTitleOf(code: string, calls?: CodemodeCall[], graph?: JsDataflowG
   const firstLine = code
     .split("\n")
     .map((l) => l.trim())
-    .find((l) => l && !l.startsWith("// @options:"))
+    .find((l) => l && !l.startsWith("// @options:") && !/^\/\/\s*@show\s*:/i.test(l))
   if (firstLine?.startsWith("//")) {
     const cleaned = firstLine
       .replace(/^\/\/\s*/, "")

@@ -20,6 +20,7 @@ import {
   fmtBytes,
   fmtMs,
   inferEffect,
+  parseShowHint,
   targetOf,
   toolCache,
   typeTag,
@@ -823,8 +824,10 @@ export function CodemodeStep({ id }: { id: string }) {
   const cached = toolCache.get(id)
   const [call, setCall] = useState<ToolPayload | null | undefined>(cached)
   const [near, setNear] = useState(!!cached)
-  const [showScript, setShowScript] = useView<boolean>("codemode.script", true)
-  const [showDiagram, setShowDiagram] = useView<boolean>("codemode.diagram", true)
+  const [globalScript, setGlobalScript] = useView<boolean>("codemode.script", true)
+  const [globalDiagram, setGlobalDiagram] = useView<boolean>("codemode.diagram", true)
+  const [localScript, setLocalScript] = useState<boolean | undefined>(undefined)
+  const [localDiagram, setLocalDiagram] = useState<boolean | undefined>(undefined)
   const [inspect, setInspect] = useState<CodemodeInspectTarget | null>(null)
   const host = useRef<HTMLDivElement>(null)
 
@@ -869,6 +872,19 @@ export function CodemodeStep({ id }: { id: string }) {
   }, [id, near, cached])
 
   const code = call && typeof call.arguments.code === "string" ? call.arguments.code : ""
+  const showHint = useMemo(() => parseShowHint(code), [code])
+  const showScript = localScript ?? showHint?.script ?? globalScript
+  const showDiagram = localDiagram ?? showHint?.diagram ?? globalDiagram
+  const toggleScript = () => {
+    const next = !showScript
+    if (showHint) setLocalScript(next)
+    else setGlobalScript(next)
+  }
+  const toggleDiagram = () => {
+    const next = !showDiagram
+    if (showHint) setLocalDiagram(next)
+    else setGlobalDiagram(next)
+  }
   const calls = call?.calls
   const dataflow = useMemo(
     () => (code && code.trim().length > 0 && calls ? buildJsDataflow(code, calls) : undefined),
@@ -887,7 +903,7 @@ export function CodemodeStep({ id }: { id: string }) {
         <button
           type="button"
           aria-pressed={showScript}
-          onClick={() => setShowScript(!showScript)}
+          onClick={toggleScript}
           title={`${showScript ? "Hide" : "Show"} code script (${lineCount} ${lineCount === 1 ? "line" : "lines"})`}
           data-use="Toggle codemode script"
           className={cn(
@@ -901,7 +917,7 @@ export function CodemodeStep({ id }: { id: string }) {
       <button
         type="button"
         aria-pressed={showDiagram}
-        onClick={() => setShowDiagram(!showDiagram)}
+        onClick={toggleDiagram}
         title={`${showDiagram ? "Hide" : "Show"} diagram`}
         data-use="Toggle codemode diagram"
         className={cn(

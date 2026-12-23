@@ -171,6 +171,31 @@ export const wireWidth = (bytes?: number) => {
   return Math.min(3.2, 1.35 + Math.log10(1 + bytes / 256) * 0.72)
 }
 
+export type ShowHint = { script: boolean; diagram: boolean }
+
+export function parseShowHint(code: string): ShowHint | undefined {
+  if (!code) return undefined
+  for (const line of code.split("\n", 4)) {
+    const trimmed = line.trim()
+    const m = /^\/\/\s*@show\s*:\s*(both|diagram|code|none|neither)\b/i.exec(trimmed)
+    let raw = m?.[1]?.toLowerCase()
+    if (!raw) {
+      const om = /^\/\/\s*@options\s*:\s*(\{.*\})$/i.exec(trimmed)
+      if (om) {
+        try {
+          const parsed = JSON.parse(om[1])
+          if (typeof parsed?.show === "string") raw = parsed.show.toLowerCase()
+        } catch {}
+      }
+    }
+    if (raw === "both") return { script: true, diagram: true }
+    if (raw === "diagram") return { script: false, diagram: true }
+    if (raw === "code") return { script: true, diagram: false }
+    if (raw === "none" || raw === "neither") return { script: false, diagram: false }
+  }
+  return undefined
+}
+
 export const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}…` : s)
 
 export function CallPopover({ call, ms, eff, children }: { call: CodemodeCall; ms?: number; eff: EffectClass; children: React.ReactNode }) {
