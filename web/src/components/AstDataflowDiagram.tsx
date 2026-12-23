@@ -176,6 +176,7 @@ function PureChip({
   outputs,
   dimmed,
   highlighted,
+  live,
   onHover,
   onSelect,
 }: {
