@@ -827,17 +827,25 @@ local function is_agent(p)
   return false
 end
 
+-- Top-level interactive shell only (direct child, or direct login shell under /usr/bin/login, never a subshell).
 local function type_into(id, text)
   local p = rex.block.call(TERM, "process", { block_id = id })
-  local fg, cp = p and p.foreground, p and p.child and p.child.pid
-  if not (fg and is_shell(fg) and (not cp or not fg.pid or cp == fg.pid)) then return false end
-  rex.block.call(TERM, "write", { block_id = id, data = "\21 " .. text .. "\r" }); return true
+  local fg, ch = p and p.foreground, p and p.child
+  if not (fg and is_shell(fg)) then return false end
+  if ch and ch.pid and fg.pid and ch.pid ~= fg.pid then
+    if base(ch.name) ~= "login" then return false end
+    for _, a in ipairs(p.ancestors or {}) do if is_shell(a) then return false end end
+  end
+  local ok = pcall(rex.block.call, TERM, "input", { block_id = id, parts = { { key = "ctrl+u" }, { paste = " " .. text }, { key = "enter" } } })
+  if not ok then rex.block.call(TERM, "write", { block_id = id, data = "\21 " .. text .. "\r" }) end
+  return true
 end
--- Never type an agent message into a shell or another program: re-verify live foreground agent on every write.
-local function agent_write(id, data)
+-- Never send input to a shell or another program: re-verify live foreground agent on every call.
+local function agent_input(id, parts)
   local p = rex.block.call(TERM, "process", { block_id = id })
   if not (p and is_agent(p.foreground)) then return false end
-  rex.block.call(TERM, "write", { block_id = id, data = data }); return true
+  local ok = pcall(rex.block.call, TERM, "input", { block_id = id, parts = parts })
+  return ok
 end
 
 -- The agent's screen ----------------------------------------------------------
@@ -846,12 +854,22 @@ end
 -- prompt (2.1.325: "❯ ESC[0mESC[2mwhen the benches pass, ..."), so the screen is read with its
 -- styles (format vt) and dim text doesn't count as typed.
 
-local TAIL = 16384 -- bytes from the end of the screen and scrollback: the box and status line are well inside it
+local TAIL = 16384 -- fallback cap if an older Rex server ignores area and returns scrollback too
 
 local function screen_tail(id)
-  local ok, r = pcall(rex.block.call, TERM, "format", { block_id = id, format = "vt", max_bytes = 1 })
+  local ok, r = pcall(rex.block.call, TERM, "format", {
+    block_id = id, format = "vt", area = { from = { tag = "active", x = 0, y = 0 } }, max_bytes = 983040,
+  })
   if not ok or type(r) ~= "table" then return nil end
-  if not r.id then return r.content end
+  if not r.id then
+    local c = r.content
+    if type(c) == "string" and #c > TAIL then
+      c = c:sub(-TAIL)
+      local nl = c:find("\n", 1, true)
+      return nl and c:sub(nl + 1) or c
+    end
+    return c
+  end
   local parts, off = {}, math.max(0, (tonumber(r.total) or 0) - TAIL)
   for _ = 1, 16 do
     local ok2, b = pcall(rex.block.call, TERM, "blob_read", { block_id = id, id = r.id, offset = off, max_bytes = 983040 })
@@ -1032,19 +1050,9 @@ local function agent_in_front(id)
   return p ~= nil and is_agent(p.foreground)
 end
 
--- Text, then Enter a moment later, so an agent doesn't take it as a paste and keep the Enter. The input box must be
--- empty first: leftover text gets a Ctrl-U and another look. With settle (the first message to an agent the engine
--- just started, or the one after a /clear), nothing is typed until box_ready says so.
--- A message must be submitted, and whole (the failures are under box_ready): Enter is
--- pressed only once the box holds all of the text; a box that holds part of it (or stays empty) gets Ctrl-U and the
--- text again, at most RETYPES times. After Enter, submitted is the box empty, the agent working, or no agent in front
--- (an /exit). A box that still holds the text a second later gets Enter again, at most ENTERS times, then about 2 s
--- more. Never an Enter into an emptied box: a normal agent gets exactly one. A screen with no box to read gets the
--- text and Enter as before, unverified.
--- k(true) once the message was submitted, k(false, why) if it can't be: no agent in front, a box that won't clear (why
--- "box"), a message the agent never took whole or never submitted (why "enter", also on stderr), or live() says the
--- formula changed meanwhile.
-local RETYPES, ENTERS = 2, 3
+-- Atomic paste + Enter via com.superlogical.terminal.input (clears non-empty box first; waits for box_ready when settle).
+-- After submit, verifies box emptied / working / exited; retries Enter (ENTERS) or atomic submit (RETYPES), else fails "enter".
+local RETYPES, ENTERS = 2, 2
 local function say(id, text, k, live, settle)
   local tries, retypes, enters = 0, 0, 0
   local where = addr_of[id] or id
@@ -1052,38 +1060,10 @@ local function say(id, text, k, live, settle)
     io.stderr:write("engine: " .. where .. ": " .. what .. "\n")
     k(false, "enter")
   end
-  local verify, submit
-  local function type_text()
+  local send_and_watch
+  send_and_watch = function()
     if live and not live() then return k(false) end
-    if not agent_write(id, "\21" .. text) then return k(false) end
-    local polls, last = 0, nil
-    verify = function() -- before Enter: the box should hold all of the text
-      polls = polls + 1
-      local st, got = box_state(id, text)
-      if st == "gone" then -- nothing to read (a stand-in): Enter, unverified, as before
-        agent_write(id, "\r")
-        return k(true)
-      end
-      if st == "whole" then return submit() end
-      -- Still changing (keys still being read, the start of it not yet in): judge nothing until the box holds still.
-      -- A middle slice of the text is "partial" for a moment (bench cel 4, a discard window); Ctrl-U now would clear
-      -- what is still arriving and queue the retype behind it.
-      if got ~= last and polls < 20 then
-        last = got
-        return rex.after(0.3, verify)
-      end
-      if st ~= "partial" and polls < 3 then last = got; return rex.after(0.3, verify) end
-      if retypes >= RETYPES then
-        return enter_failed("the agent's box didn't take the message whole (" .. (RETYPES + 1) .. " tries; it holds " .. #got .. " of " .. #squash(text) .. " characters)")
-      end
-      retypes = retypes + 1
-      io.stderr:write("engine: " .. where .. ": the agent's box holds " .. st .. " text; Ctrl-U and typing it again\n")
-      type_text()
-    end
-    rex.after(0.3, verify)
-  end
-  submit = function() -- Enter, then watch it go
-    if not agent_write(id, "\r") then return k(false) end
+    if not agent_input(id, { { key = "ctrl+u" }, { paste = text }, { key = "enter" } }) then return k(false) end
     local polls = 0
     local function watch()
       polls = polls + 1
@@ -1094,7 +1074,7 @@ local function say(id, text, k, live, settle)
         if polls >= 2 and enters < ENTERS then -- a second on: the Enter was swallowed
           enters, polls = enters + 1, 0
           io.stderr:write("engine: " .. where .. ": the agent kept the message in its box; Enter again (" .. enters .. ")\n")
-          if not agent_write(id, "\r") then return k(false) end
+          if not agent_input(id, { { key = "enter" } }) then return k(false) end
           return rex.after(0.5, watch)
         end
         if polls >= 4 then
@@ -1102,13 +1082,13 @@ local function say(id, text, k, live, settle)
         end
         return rex.after(0.5, watch)
       end
-      -- part of it left (or more): clear it and type it again
+      -- partial/mismatched text left in the box: retry atomic submit
       if retypes >= RETYPES then
-        return enter_failed("the agent's box held " .. st .. " text after Enter (" .. (RETYPES + 1) .. " tries)")
+        return enter_failed("the agent's box held " .. st .. " text after submit (" .. (RETYPES + 1) .. " tries)")
       end
       retypes = retypes + 1
-      io.stderr:write("engine: " .. where .. ": the agent's box holds " .. st .. " text after Enter; Ctrl-U and typing it again\n")
-      type_text()
+      io.stderr:write("engine: " .. where .. ": the agent's box holds " .. st .. " text after submit; re-submitting\n")
+      send_and_watch()
     end
     rex.after(0.5, watch)
   end
@@ -1121,10 +1101,10 @@ local function say(id, text, k, live, settle)
         io.stderr:write("engine: not typing into " .. where .. ": its input box won't clear\n")
         return k(false, "box")
       end
-      if not agent_write(id, "\21") then return k(false) end
+      if not agent_input(id, { { key = "ctrl+u" } }) then return k(false) end
       return rex.after(0.4, try)
     end
-    type_text()
+    send_and_watch()
   end
   if settle then box_ready(id, try) else try() end
 end
@@ -1411,7 +1391,7 @@ local function clear_unsent(t, id, cmd)
   local st = box_state(id, text)
   if st ~= "whole" and st ~= "prefix" then return end
   io.stderr:write("engine: cel " .. t .. ": its agent still held the old message unsent; Ctrl-U\n")
-  agent_write(id, "\21")
+  agent_input(id, { { key = "ctrl+u" } })
 end
 
 -- The watch on a message the engine typed and saw submitted: say()'s own checks end within about 2 s, and a startup
@@ -1435,11 +1415,11 @@ local function watch_sent(t, id, cmd, text)
   rex.after(WATCH, function()
     if over() then return end
     io.stderr:write("engine: " .. t .. ": its message still sat in the box " .. WATCH .. " s after it was sent; Enter again (watch)\n")
-    if not agent_write(id, "\r") then return end
+    if not agent_input(id, { { key = "enter" } }) then return end
     rex.after(WATCH, function()
       if over() then return end
       io.stderr:write("engine: " .. t .. ": the agent didn't submit the message (typed, not sent, " .. WATCH .. " s after the watch's Enter)\n")
-      agent_write(id, "\21")
+      agent_input(id, { { key = "ctrl+u" } })
       local p = rex.block.call(TERM, "process", { block_id = id })
       give_up(t, id, p and p.foreground, "the agent didn't take its message (typed, not sent: it sat in the box after Enter, and again " .. WATCH .. " s later)")
     end)

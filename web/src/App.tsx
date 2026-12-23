@@ -158,7 +158,15 @@ const post = (url: string, body: object) => fetch(url, { method: "POST", body: J
 
 // Each option's plan state (Usage's GET /api/usage/quota `plans`), by the option's quota key.
 type Plans = Record<string, string>
-const planKey = (o: { plan?: string; quota?: string }) => o.quota ?? (o.plan === "pro" ? "ai-pro" : o.plan === "key" ? "api-key" : "claude")
+const planKey = (o: DriverOption) =>
+  o.quota ??
+  (o.plan === "pro"
+    ? "ai-pro"
+    : o.plan === "key"
+      ? "api-key"
+      : o.account === "personal" || o.id.endsWith(":personal") || o.who === "Personal"
+        ? "claude-personal"
+        : "claude")
 
 // Each option: the model, whose account pays (an AP or Personal tag; the email on hover), then on its own line how it
 // pays and the plan's state, so at 390 it wraps instead of being cut.
@@ -176,7 +184,8 @@ function Whose({ o }: { o: DriverOption }) {
     </span>
   )
 }
-const detail = (o: DriverOption, plans?: Plans) => [o.how, plans?.[planKey(o)]].filter(Boolean).join(" · ")
+const detail = (o: DriverOption, plans?: Plans) =>
+  [o.how, o.ready === false ? undefined : plans?.[planKey(o)]].filter(Boolean).join(" · ")
 
 function DriverSelect({ row, plans, onChoose }: { row: DriverRow; plans?: Plans; onChoose: (id: string) => void }) {
   const mobile = useMobile()

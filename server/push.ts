@@ -9,30 +9,41 @@
 //
 // GET /api/push/key → { key } · POST /api/push/subscribe <PushSubscription JSON> · POST /api/push/unsubscribe
 // { endpoint } · POST /api/push/test → { sent, dropped, failed }
-import { createCipheriv, createECDH, createHash, createPrivateKey, hkdfSync, randomBytes, sign } from "node:crypto";
+import { createCipheriv, createECDH, createHash, createPrivateKey, hkdfSync, randomBytes, sign, type ECDH, type KeyObject } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { getDoc, setDoc } from "./state.ts";
 
-const b64u = (b) => Buffer.from(b).toString("base64url");
-const unb64u = (s) => Buffer.from(s, "base64url");
+export type VapidKeys = { d: string; publicKey: Buffer; privateKey: KeyObject };
+type PushSub = { endpoint: string; keys: { p256dh: string; auth: string }; origin?: string; at?: number };
+type GateItem = { id: string; text?: string; gate?: string; gateAt?: unknown; choices?: string[]; status?: string; parked?: boolean; pending?: boolean };
+type GatePush = { id: string; title: string; body: string; tag: string; url: string };
+type GateState = { seen: Set<string> };
+type PushRouteHelpers = {
+	json: (req: IncomingMessage, res: ServerResponse, data: unknown) => void;
+	body: (req: IncomingMessage) => Promise<string>;
+};
+
+const b64u = (b: string | Uint8Array | Buffer) => Buffer.from(b).toString("base64url");
+const unb64u = (s: string) => Buffer.from(s, "base64url");
 
 // ---- VAPID keys ----
 
 const SERVICE = "rexcel-vapid";
 const keychain = {
-	get: () => {
+	get: (): string | undefined => {
 		const r = spawnSync("security", ["find-generic-password", "-s", SERVICE, "-a", "log", "-w"], { encoding: "utf8" });
 		return r.status === 0 ? r.stdout.trim() : undefined;
 	},
 	// Through `security -i` on stdin, so the key is never in a process's arguments.
-	set: (secret) => {
+	set: (secret: string) => {
 		const r = spawnSync("security", ["-i"], { input: `add-generic-password -U -s ${SERVICE} -a log -l "rexcel log Web Push (VAPID)" -w ${secret}\n`, encoding: "utf8" });
 		if (r.status !== 0) throw new Error(`security: ${r.stderr.trim()}`);
 	},
 };
 
 // The P-256 private scalar d (base64url); the public key is derived from it.
-export const vapidKeys = (d) => {
+export const vapidKeys = (d?: string): VapidKeys => {
 	const ecdh = createECDH("prime256v1");
 	if (d) ecdh.setPrivateKey(unb64u(d));
 	else ecdh.generateKeys();
@@ -41,7 +52,7 @@ export const vapidKeys = (d) => {
 	return { d: jwk.d, publicKey: pub, privateKey: createPrivateKey({ key: jwk, format: "jwk" }) };
 };
 
-const loadKeys = () => {
+const loadKeys = (): VapidKeys => {
 	const d = keychain.get();
 	if (d) return vapidKeys(d);
 	const keys = vapidKeys();
@@ -51,8 +62,8 @@ const loadKeys = () => {
 
 // ---- RFC 8292: the VAPID Authorization header ----
 
-export const vapidAuth = (keys, endpoint, sub) => {
-	const enc = (o) => b64u(JSON.stringify(o));
+export const vapidAuth = (keys: VapidKeys, endpoint: string, sub: string) => {
+	const enc = (o: unknown) => b64u(JSON.stringify(o));
 	const claims = { aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub };
 	const unsigned = `${enc({ typ: "JWT", alg: "ES256" })}.${enc(claims)}`;
 	const sig = sign("sha256", Buffer.from(unsigned), { key: keys.privateKey, dsaEncoding: "ieee-p1363" });
@@ -62,7 +73,7 @@ export const vapidAuth = (keys, endpoint, sub) => {
 // ---- RFC 8291: aes128gcm payload encryption, one record ----
 
 // salt and server (an ECDH with its keys) are given only by a test.
-export const encrypt = (plaintext, p256dh, auth, { salt = randomBytes(16), server } = {}) => {
+export const encrypt = (plaintext: string, p256dh: string, auth: string, { salt = randomBytes(16), server }: { salt?: Buffer; server?: ECDH } = {}) => {
 	const uaPublic = unb64u(p256dh);
 	if (!server) (server = createECDH("prime256v1")).generateKeys();
 	const asPublic = server.getPublicKey();
@@ -82,29 +93,35 @@ export const encrypt = (plaintext, p256dh, auth, { salt = randomBytes(16), serve
 
 // ---- Which gates to push ----
 
-const keyOf = (t) => `${t.id}@${t.gateAt}@${t.gate}`; // the text too: two writes in one ms share a gateAt
-const ask = (t) => [t.gate, t.choices?.join(" / ")].filter(Boolean).join("\n");
-const notice = (id, title, body) => ({ id, title: title || "log", body, tag: `gate-${id}`, url: `/#todo/${encodeURIComponent(id)}` });
+const keyOf = (t: GateItem) => `${t.id}@${t.gateAt}@${t.gate}`; // the text too: two writes in one ms share a gateAt
+const ask = (t: GateItem) => [t.gate, t.choices?.join(" / ")].filter(Boolean).join("\n");
+const notice = (id: string, title: string | undefined, body: string): GatePush => ({
+	id,
+	title: title || "log",
+	body,
+	tag: `gate-${id}`,
+	url: `/#todo/${encodeURIComponent(id)}`,
+});
 
 // The pushes a new list makes, and the state to pass next time: seen is every gate's keyOf in the list (parked and
 // pending ones too, so neither pushes later unless its text changes). With
 // no state (log just started), nothing is pushed: what is open is only remembered.
-export const gatePushes = (items, state) => {
+export const gatePushes = (items: GateItem[], state: GateState | undefined): { pushes: GatePush[]; state: GateState } => {
 	const gates = items.filter((t) => t.gate && t.status !== "done");
 	const open = gates.filter((t) => !t.parked && !t.pending);
-	const next = { seen: new Set(gates.map(keyOf)) };
+	const next: GateState = { seen: new Set(gates.map(keyOf)) };
 	if (!state) return { pushes: [], state: next };
-	const pushes = [];
+	const pushes: GatePush[] = [];
 	for (const t of open) if (!state.seen.has(keyOf(t))) pushes.push(notice(t.id, t.text, ask(t)));
 	return { pushes, state: next };
 };
 
 // ---- The server side ----
 
-export function startPush({ home }) {
-	let subs;
+export function startPush({ home }: { home?: string }) {
+	let subs: PushSub[];
 	try {
-		subs = getDoc("push", [], home);
+		subs = getDoc("push", [], home) as PushSub[];
 	} catch {
 		subs = [];
 	}
@@ -112,16 +129,16 @@ export function startPush({ home }) {
 		try {
 			setDoc("push", subs, home);
 		} catch (e) {
-			console.log("push: saving subscriptions failed", e.message);
+			console.log("push: saving subscriptions failed", (e as Error).message);
 		}
 	};
-	let keys;
+	let keys: VapidKeys | undefined;
 	const key = () => (keys ??= loadKeys());
 
 	// Each subscription is sent with the origin it subscribed from as the JWT's contact (sub), which Apple requires to be
 	// an https: (or mailto:) URL. topic: a newer push with the same one replaces one still waiting at the push service.
-	const sendOne = async (s, payload, topic) => {
-		const sub = /^https:\/\//.test(s.origin ?? "") ? s.origin : "https://localhost";
+	const sendOne = async (s: PushSub, payload: unknown, topic: string) => {
+		const sub = s.origin && /^https:\/\//.test(s.origin) ? s.origin : "https://localhost";
 		const r = await fetch(s.endpoint, {
 			method: "POST",
 			headers: {
@@ -133,12 +150,12 @@ export function startPush({ home }) {
 				topic,
 			},
 			body: encrypt(JSON.stringify(payload), s.keys.p256dh, s.keys.auth),
-		}).catch((e) => ({ status: 0, statusText: e.message, text: async () => "" }));
+		}).catch((e) => ({ status: 0, statusText: (e as Error).message, text: async () => "" }));
 		return r;
 	};
-	const sendAll = async (payload, topic = "log") => {
-		const out = { sent: 0, dropped: 0, failed: [] };
-		const gone = new Set();
+	const sendAll = async (payload: unknown, topic = "log") => {
+		const out: { sent: number; dropped: number; failed: string[] } = { sent: 0, dropped: 0, failed: [] };
+		const gone = new Set<string>();
 		await Promise.all(
 			subs.map(async (s) => {
 				const r = await sendOne(s, payload, topic);
@@ -158,14 +175,14 @@ export function startPush({ home }) {
 	};
 
 	// Each list the Todos doc holds (the first one only remembered). A topic is at most 32 base64url characters.
-	let state;
-	const todos = (items) => {
+	let state: GateState | undefined;
+	const todos = (items: GateItem[]) => {
 		const r = gatePushes(items, state);
 		state = r.state;
 		for (const { id, ...p } of r.pushes) sendAll(p, createHash("sha256").update(id).digest("base64url").slice(0, 32));
 	};
 
-	const handle = async (req, res, url, { json, body }) => {
+	const handle = async (req: IncomingMessage, res: ServerResponse, url: URL, { json, body }: PushRouteHelpers) => {
 		const p = url.pathname;
 		if (!p.startsWith("/api/push/")) return false;
 		const post = req.method === "POST";
@@ -197,7 +214,8 @@ export function startPush({ home }) {
 	};
 
 	// One line to every subscribed device (heal.ts's restart notice); tag/topic: a newer one replaces one still waiting.
-	const notify = (body, tag = "log") => sendAll({ title: "log", body, tag, url: "/" }, tag).catch((e) => console.log("push: notify failed", e.message));
+	const notify = (body: string, tag = "log") =>
+		sendAll({ title: "log", body, tag, url: "/" }, tag).catch((e) => console.log("push: notify failed", (e as Error).message));
 
 	return { handle, todos, notify };
 }

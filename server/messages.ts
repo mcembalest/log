@@ -16,6 +16,8 @@ export const COMPACTION = "pi.compaction";
 export const RESET = "pi.reset";
 // pi-durable wraps the text in its own prefix and <summary> tags; the line shows only the text.
 const SUMMARY = /^[\s\S]*?<summary>\n?|\n?<\/summary>[\s\S]*$/g;
+// Codemode display/option directives on lines 1–2 aren't meaningful as the step's one-line summary.
+const CODEMODE_DIRECTIVE = /^\s*\/\/\s*@(show|options)\b/;
 // A model call that failed (out of credits, overloaded, ...): the provider's own sentence, for the view's "Couldn't reply".
 const failure = (raw: unknown): string => {
 	const s = String(raw ?? "");
@@ -52,7 +54,12 @@ export const toMessage = (entry: any) => {
 			}
 			if (c.name === "artifact") return artifactStep(c);
 			const what = String(args.command ?? args.CommandLine ?? args.path ?? args.Path ?? args.query ?? args.code ?? JSON.stringify(args));
-			return { id: c.id, name: c.name, summary: what.split("\n").find((l: string) => l.trim()) ?? "" };
+			const lines = what.split("\n");
+			const summary =
+				(c.name === "codemode" ? lines.find((l: string) => l.trim() && !CODEMODE_DIRECTIVE.test(l)) : undefined) ??
+				lines.find((l: string) => l.trim()) ??
+				"";
+			return { id: c.id, name: c.name, summary };
 		});
 	// parts: the reply in the order the model made it (thinking, text, tool calls), for the view's trace; only when it
 	// thought, as without thinking text then tools is the order anyway. A tool part is an index into tools.

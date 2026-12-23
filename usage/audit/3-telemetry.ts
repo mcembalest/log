@@ -108,9 +108,11 @@ const siblings = other.filter((s) => s.a.stop !== "aborted" && s.outcome !== "ab
 // A generation aborted after its response arrived (Steer, a restart, server-heal's brake) keeps the request's own stop
 // reason but writes no entry; its phase says "aborted".
 const aborted = (s) => s.a.stop === "aborted" || s.outcome === "aborted";
+// Codemode sub-calls (llm_query / models.complete / models.classify) run under pi.tool and bill to pi.usage.tools, writing no pi.assistant entry.
+const toolCall = (s: any) => s.task === "pi.tool";
 // A request that ended within 60 s before a restart lost its entry the same way (the entry and the spans around it were
 // not flushed: a request with no parent span, seconds before a restart).
-const lostToRestart = other.filter((s) => !aborted(s) && !siblings.includes(s) && nearRestart(s.e));
-const otherUnexplained = other.filter((s) => !aborted(s) && !siblings.includes(s) && !lostToRestart.includes(s));
-console.log(`costed spans with no entry, explained: ${pings.length} pings ${usd(sum(pings))}, ${comp.length} compaction calls ${usd(sum(comp))}, ${other.filter(aborted).length} aborted ${usd(sum(other.filter(aborted)))}, ${siblings.length} parallel compaction calls whose summary was dropped ${usd(sum(siblings))}, ${lostToRestart.length} ended < 60 s before a restart ${usd(sum(lostToRestart))}; unexplained ${otherUnexplained.length}`);
+const lostToRestart = other.filter((s) => !aborted(s) && !toolCall(s) && !siblings.includes(s) && nearRestart(s.e));
+const otherUnexplained = other.filter((s) => !aborted(s) && !toolCall(s) && !siblings.includes(s) && !lostToRestart.includes(s));
+console.log(`costed spans with no entry, explained: ${pings.length} pings ${usd(sum(pings))}, ${comp.length} compaction calls ${usd(sum(comp))}, ${other.filter(toolCall).length} codemode tool calls ${usd(sum(other.filter(toolCall)))}, ${other.filter(aborted).length} aborted ${usd(sum(other.filter(aborted)))}, ${siblings.length} parallel compaction calls whose summary was dropped ${usd(sum(siblings))}, ${lostToRestart.length} ended < 60 s before a restart ${usd(sum(lostToRestart))}; unexplained ${otherUnexplained.length}`);
 verdict("telemetry vs transcript", mismatch === 0 && quotaBad.length === 0 && missUnexplained.length === 0 && otherUnexplained.length === 0, `${match} identical, ${mismatch} differ; ${missingFromTelemetry.length} entries without a span (${usd(missingFromTelemetry.reduce((n, r) => n + (r.u.cost?.total ?? 0), 0))}, ${missUnexplained.length} unexplained); ${withCost.length} costed spans without an entry (${usd(sum(withCost))}, ${otherUnexplained.length} unexplained)`);

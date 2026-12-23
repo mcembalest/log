@@ -82,6 +82,8 @@ const NOT_DRAWN = {
 	"codemode-calls.ts": "the Codemode wiring diagrams' data (nested calls, byte meter, SQL plans, Sys1 results): the Codemode wiring is the picture",
 	"sql.ts": "the tools.sql engine (DuckDB/SQLite, relational-algebra plans): a tool inside codemode, drawn by the wiring diagrams",
 	"tracepress.ts": "the tools.tracepress engine (Ziems/tracepress map/reduce/fold with Jev System One & frontier LMs): a tool inside codemode for agent trace analysis",
+	"optional.ts": "dynamic loader for optional personal/private modules (omitted in the public log-server export): part of log.ts startup",
+	"departures.ts": "reconciles Rex block_closed events against live sessions before finalizing a transferred job: inside workers/events.ts",
 	"failover.ts": "holiday failover: provider circuit breaker + /api/providers, switches the turn to the next signed-in provider: inside the harness's box (a mover; the harness part should say it)",
 	"local.ts": "OpenAI-compatible local endpoint provider (Ollama/LM Studio/MLX/vLLM): one more provider in the harness's box, unconfigured by default",
 	"llm-query.ts": "tools.llm_query / models.complete, the fresh-context System Two sub-calls inside codemode: drawn by the Codemode wiring",
@@ -355,7 +357,7 @@ const follow = (f) => {
 		return;
 	}
 	modules.add(f);
-	for (const m of src.matchAll(/(?:from|import) "(\.\.?\/[\w/-]+\.m?[jt]s)"|join\(dir, "([\w/-]+\.m?[jt]s)"\)/g))
+	for (const m of src.matchAll(/(?:from|import) "(\.\.?\/[\w/-]+\.m?[jt]s)"|(?:join|load)\(dir, "\.?\/?([\w/-]+\.m?[jt]s)"\)/g))
 		follow(m[1] ? join(dirname(f), m[1]) : m[2]);
 };
 follow("log.ts");

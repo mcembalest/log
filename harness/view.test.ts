@@ -254,3 +254,42 @@ test("viewHook snapshots leanSections for the whole lean turn so mid-turn keys/s
 	assert.equal(calls, 2);
 	assert.equal(r3.messages[0].sections.keys, "<keys>\nk2\n</keys>");
 });
+
+test("leanView with includeCompleted matches just-finished lean wakes (for Context modal) without changing live leanStart", () => {
+	const t0 = 1_700_000_000_000;
+	const base: any[] = [
+		sys({ pinned: "old-pin", "pinned-changes": "diff", keys: "k0" }, t0),
+		usr(pad(40_000), t0 + 1 * MIN),
+		asst("stop", "older reply", t0 + 2 * MIN),
+		usr("[event · daily round] check", t0 + 120 * MIN),
+		asst("toolUse", "", t0 + 121 * MIN, "c1"),
+		tres("c1", "ok", t0 + 121 * MIN),
+		asst("stop", "·", t0 + 122 * MIN),
+	];
+	// Default (in-flight viewHook): idle completed turn is NOT an in-flight lean wake.
+	assert.equal(leanView(base), undefined);
+	// Completed lean wake (contextView): detects the finished lean wake and applies live extraSections.
+	const done = leanView(base, { pinned: "new-pin", "pinned-changes": null }, { includeCompleted: true });
+	assert.ok(done);
+	assert.equal(done.length, 5); // folded system + [event] + toolUse + toolResult + final stop
+	assert.equal(done[0].sections.pinned, "new-pin");
+	assert.equal("pinned-changes" in done[0].sections, false);
+
+	// Trailing system update after a finished lean wake still matches the completed lean wake.
+	const withTrailSys = [...base, sys({ keys: "k1" }, t0 + 123 * MIN)];
+	assert.ok(leanView(withTrailSys, undefined, { includeCompleted: true }));
+
+	// Mail steered into a finished lean wake stays lean.
+	const withMail = [
+		...base.slice(0, -1),
+		usr('[Dec 23, 2026 at 6:59 AM · third person: from artifact 16694 "Todos", not the user] (fyi) done', t0 + 122 * MIN),
+		asst("stop", "·", t0 + 123 * MIN),
+	];
+	assert.ok(leanView(withMail, undefined, { includeCompleted: true }));
+
+	// A finished turn where the user jumped in mid-turn or started it is NOT lean.
+	const maxJoined = [...base.slice(0, -1), usr("hey what happened", t0 + 122 * MIN), asst("stop", "here", t0 + 123 * MIN)];
+	assert.equal(leanView(maxJoined, undefined, { includeCompleted: true }), undefined);
+	const normalTurn = [...base, usr("hi", t0 + 130 * MIN), asst("stop", "hello", t0 + 131 * MIN)];
+	assert.equal(leanView(normalTurn, undefined, { includeCompleted: true }), undefined);
+});

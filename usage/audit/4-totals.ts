@@ -18,6 +18,8 @@ const extra = spans.filter((s) => !rids.has(s.a["response.id"]) && (s.a["cost.to
 // sees them: every comparison with the ledger leaves them out explicitly (ledgerSide); the API's windows include them.
 const pings = extra.filter((s) => s.warm !== undefined);
 const pingCost = (lo, hi) => pings.filter((s) => s.e >= lo && s.e < hi).reduce((n, s) => n + s.a["cost.total"], 0);
+const toolSpans = extra.filter((s: any) => s.task === "pi.tool");
+const toolSpanCost = (lo: any, hi: any) => toolSpans.filter((s: any) => s.e >= lo && s.e < hi).reduce((n: number, s: any) => n + s.a["cost.total"], 0);
 const ledgerRows = ledger();
 const sumLedger = (bucket) => ledgerRows.reduce((n, d) => n + Object.values(d[bucket] ?? {}).reduce((m, u) => m + (u.cost?.total ?? 0), 0), 0);
 const entryCost = (lo, hi) => entries.filter((r) => r.at >= lo && r.at < hi).reduce((n, r) => n + priced(r), 0);
@@ -65,7 +67,7 @@ const abortedList = abortedCalls(rids, spans);
 const abortedCost = (lo, hi) => abortedList.filter((c) => c.e >= lo && c.e < hi).reduce((n, c) => n + c.cost, 0);
 const aborted = abortedCost(-Infinity, Infinity);
 console.log(`  aborted after billing, no entry: API ${usd(apiAborted)}, telemetry ${usd(aborted)}; left out of the ledger comparisons`);
-cmp("API total - pings - aborted vs ledger", api.total - apiWarm - apiAborted, led, "see report");
+cmp("API total - pings - aborted vs ledger", api.total - apiWarm - apiAborted, led + tools, "see report");
 // The API's own ledger check (costhistory.ts): ledger - total, and the flag over $0.01.
 if (api.ledger) {
 	console.log(`  /api/cost/daily ledger: ${usd(api.ledger.total)}, gap ${usd(api.ledger.gap)}, placed ${usd(api.ledger.placed)}, flag ${api.ledger.flag}; threads off: ${JSON.stringify(api.ledger.threads)}`);
@@ -78,7 +80,7 @@ const last = snaps.at(-1);
 const snapTotal = (s) => Object.values(s.models).reduce((n, u) => n + (u.cost?.total ?? 0), 0);
 const sinceSnap = doneCost(last.at, Infinity);
 console.log(`  usage latest snapshot ${new Date(last.at).toISOString()}: ${usd(snapTotal(last))}; cost since then (independent) ${usd(sinceSnap)}`);
-cmp("snapshot + since - pings vs ledger", snapTotal(last) + sinceSnap - pingCost(last.at, Infinity), led, "calls straddling the snapshot, or calls in neither entries nor telemetry", last.at);
+cmp("snapshot + since - pings - tools vs ledger", snapTotal(last) + sinceSnap - pingCost(last.at, Infinity) - toolSpanCost(last.at, Infinity), led, "calls straddling the snapshot, or calls in neither entries nor telemetry", last.at);
 
 // Windows.
 for (const [name, lo] of [
@@ -93,11 +95,11 @@ for (const [name, lo] of [
 	// From snapshots: ledger now minus the last snapshot before lo, minus independent cost between that snapshot and lo.
 	const before = snaps.filter((s) => s.at <= lo).at(-1);
 	if (before) {
-		// Snapshots are pi's ledger, so pings and aborted calls (no entry) are on the independent side only: take both out.
-		const viaSnap = led - snapTotal(before) - (doneCost(before.at, lo) - pingCost(before.at, lo) - abortedCost(before.at, lo));
+		// Snapshots are pi's models ledger, so pings, aborted calls and pi.tool codemode spans are on the independent side only.
+		const viaSnap = led - snapTotal(before) - (doneCost(before.at, lo) - pingCost(before.at, lo) - abortedCost(before.at, lo) - toolSpanCost(before.at, lo));
 		const doneMine = doneCost(lo, now + 1);
 		console.log(`  via snapshots: ledger now - snapshot ${new Date(before.at).toISOString()} - cost from it to the window start = ${usd(viaSnap)}`);
-		cmp("snapshots vs independent - pings - aborted (calls by end time)", viaSnap, doneMine - pingCost(lo, now + 1) - abortedCost(lo, now + 1), "pre-telemetry compaction calls are invisible to the independent sum", before.at);
+		cmp("snapshots vs independent - pings - aborted - tools (calls by end time)", viaSnap, doneMine - pingCost(lo, now + 1) - abortedCost(lo, now + 1) - toolSpanCost(lo, now + 1), "pre-telemetry compaction calls are invisible to the independent sum", before.at);
 	}
 }
 verdict("totals", fails === 0, `${fails} gaps over $0.01`);

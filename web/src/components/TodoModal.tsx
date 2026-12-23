@@ -12,10 +12,11 @@
 // it gets it, and the Todos thread's next write clears it. A pending gate no longer waits on them (not amber, not
 // counted); its row shows a spinner in place of its mark and "✓ X · time · being handled", the same line the
 // modal shows. Left 30 min, it turns into `unhandled` ("not handled") and the gate waits on him again.
-import { lazy, Suspense, useEffect, useState } from "react"
+import { lazy, Suspense, useContext, useEffect, useState } from "react"
 import { Check, ChevronDown, ChevronRight, Info, LoaderCircle, SendHorizontal, Star, User } from "lucide-react"
 import Markdown from "react-markdown"
 import type { MarkdownSetup } from "@/components/FileViewer"
+import { Replies } from "@/components/Message"
 import { Fold } from "@/components/Fold"
 import { Modal } from "@/components/Modal"
 import { SystemIcon } from "@/components/systems"
@@ -80,7 +81,7 @@ export type Todo = {
   retry?: { why: string; n: number } // a gate that re-requests after a failed land or job (the server may add it; may be absent)
 }
 type Tap = { text: string; at: number }
-type Message = { id: number; role: "user" | "assistant"; at?: number; text: string }
+type Message = { id: number; role: "user" | "assistant"; at?: number; text: string; thread?: number }
 type Commit = { repo: string; hash: string; at: number; subject: string; files: string[]; copies?: number; landed?: boolean }
 type Job = { id: string; cel?: string; brief?: string; start?: number; end?: number; outcome?: string; result?: string; verdict?: { outcome?: string; result?: string } }
 type Detail = {
@@ -245,13 +246,13 @@ function Commits({ commits }: { commits: Commit[] }) {
   )
 }
 
-// Messages; tapping one closes every modal and jumps to it in the chat.
-function Messages({ messages, open }: { messages: Message[]; open: (id: number) => void }) {
+// Messages; tapping one jumps to it in its thread (main chat, current owner thread, or opens the thread it lives in).
+function Messages({ messages, open }: { messages: Message[]; open: (m: Message) => void }) {
   return (
     <div className="-mx-1.5 flex flex-col">
       {messages.map((m) => (
-        <Item asChild key={m.id} className="flex-nowrap items-start gap-2 rounded-lg border-0 px-1.5 py-1 text-note! transition-none hover:bg-muted">
-        <button onClick={() => open(m.id)} className="text-left">
+        <Item asChild key={`${m.thread ?? "main"}:${m.id}`} className="flex-nowrap items-start gap-2 rounded-lg border-0 px-1.5 py-1 text-note! transition-none hover:bg-muted">
+        <button onClick={() => open(m)} className="text-left">
           <span className={cn("w-7 shrink-0 font-medium", m.role === "user" ? "text-brand-text" : "text-muted-foreground")}>{m.role === "user" ? "me" : "log"}</span>
           <span className="line-clamp-2 min-w-0 flex-1">{m.text}</span>
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{clock(m.at)}</span>
@@ -331,7 +332,8 @@ function useOwnerName(owner: Todo["owner"]) {
 }
 
 // inThread: pinned above its owner's thread (TodoPin), whose composer is how the user talks about it, so no field of its own.
-function Body({ todo, todos, live, md, mobile, send, jump, close, inThread }: { todo: Todo; todos: Todo[]; live?: Live; md: MarkdownSetup; mobile: boolean; send: (text: string) => Promise<unknown>; jump: (id: number) => void; close: () => void; inThread?: boolean }) {
+function Body({ todo, todos, live, md, mobile, send, jump, close, inThread, onFold }: { todo: Todo; todos: Todo[]; live?: Live; md: MarkdownSetup; mobile: boolean; send: (text: string) => Promise<unknown>; jump: (id: number) => void; close: () => void; inThread?: boolean; onFold?: () => void }) {
+  const replies = useContext(Replies)
   const [detail, setDetail] = useState<Detail>()
   const [text, setText] = useState("")
   // Refetched when the todo changes (log's tool rewrote it), and every 15s while open for the time and cost.
@@ -386,9 +388,18 @@ function Body({ todo, todos, live, md, mobile, send, jump, close, inThread }: { 
   }
   const children = todos.filter((t) => t.parent === todo.id)
   const big = mobile ? "h-9" : undefined
-  const open = (id: number) => {
+  const open = (m: Message) => {
+    if (inThread && m.thread === todo.owner) {
+      onFold?.()
+      setTimeout(() => replies.jump(m.id), 150)
+      return
+    }
+    if (m.thread != null) {
+      openModal({ kind: "artifact", id: m.thread })
+      return
+    }
     close()
-    setTimeout(() => jump(id), 300)
+    setTimeout(() => jump(m.id), 300)
   }
   const owner = useOwnerName(todo.owner)
   const server = todo.pending ?? todo.unhandled
@@ -847,27 +858,25 @@ export function TodosModal({ todos, onClose }: { todos: Todo[]; onClose: () => v
     )
 }
 
-// One todo. Its sub-todos open on top of it; "Said about it" closes every modal and jumps to the message.
-export function TodoModal({ id, todos, md, send, jump, onClose }: { id: string; todos: Todo[]; md: MarkdownSetup; send: (text: string) => Promise<unknown>; jump: (id: number) => void; onClose: () => void }) {
-  const mobile = useMobile()
-  const todo = todos.find((t) => t.id === id)
-  const live = useTodosLive(id)
-  const [local, setLocal] = useState<boolean | undefined>() // optimistic star until SSE catches up
+// One-tap priority star (shared by TodoModal and TodoPin); optimistic until SSE catches up.
+function PriorityStar({ todo, mobile, compact }: { todo: Todo; mobile: boolean; compact?: boolean }) {
+  const [local, setLocal] = useState<boolean | undefined>()
   const [saving, setSaving] = useState(false)
   useEffect(() => {
     setLocal(undefined)
-  }, [id])
+  }, [todo.id])
   useEffect(() => {
-    if (local !== undefined && !!todo?.priority === local) setLocal(undefined)
-  }, [todo?.priority, local])
-  const starred = local ?? !!todo?.priority
+    if (local !== undefined && !!todo.priority === local) setLocal(undefined)
+  }, [todo.priority, local])
+  if (todo.status === "done") return null
+  const starred = local ?? !!todo.priority
   const toggle = async () => {
     if (saving) return
     const next = !starred
     setLocal(next)
     setSaving(true)
     try {
-      const res = await fetch(`/api/todos/${encodeURIComponent(id)}/priority`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ priority: next }) })
+      const res = await fetch(`/api/todos/${encodeURIComponent(todo.id)}/priority`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ priority: next }) })
       if (!res.ok) throw new Error(String(res.status))
     } catch {
       setLocal(undefined)
@@ -876,6 +885,27 @@ export function TodoModal({ id, todos, md, send, jump, onClose }: { id: string; 
       setSaving(false)
     }
   }
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      data-todo-priority={starred ? "on" : "off"}
+      aria-pressed={starred}
+      title={starred ? "Remove priority" : "Mark as priority"}
+      aria-label={starred ? "Remove priority" : "Mark as priority"}
+      onClick={toggle}
+      className={cn("shrink-0 rounded-full", compact ? "size-7" : mobile && "size-10", starred ? "text-amber-500 hover:text-amber-600 dark:text-amber-400" : "text-muted-foreground")}
+    >
+      <Star className={cn(compact ? "size-3.5" : mobile ? "size-5" : "size-4", starred && "fill-current")} />
+    </Button>
+  )
+}
+
+// One todo. Its sub-todos open on top of it; "Said about it" jumps to the message in its thread.
+export function TodoModal({ id, todos, md, send, jump, onClose }: { id: string; todos: Todo[]; md: MarkdownSetup; send: (text: string) => Promise<unknown>; jump: (id: number) => void; onClose: () => void }) {
+  const mobile = useMobile()
+  const todo = todos.find((t) => t.id === id)
+  const live = useTodosLive(id)
   if (!todo)
     return (
       <Modal compact title="Todo" lesson="todos" onClose={onClose} data-modal="todo">
@@ -893,22 +923,7 @@ export function TodoModal({ id, todos, md, send, jump, onClose }: { id: string; 
         </>
       }
       icon={<TodoMark t={todo} />}
-      actions={
-        todo.status !== "done" ? (
-          <Button
-            variant="ghost"
-            size="icon"
-            data-todo-priority={starred ? "on" : "off"}
-            aria-pressed={starred}
-            title={starred ? "Remove priority" : "Mark as priority"}
-            aria-label={starred ? "Remove priority" : "Mark as priority"}
-            onClick={toggle}
-            className={cn("shrink-0 rounded-full", mobile && "size-10", starred ? "text-amber-500 hover:text-amber-600 dark:text-amber-400" : "text-muted-foreground")}
-          >
-            <Star className={cn(mobile ? "size-5" : "size-4", starred && "fill-current")} />
-          </Button>
-        ) : undefined
-      }
+      actions={<PriorityStar todo={todo} mobile={mobile} />}
       lesson="todos"
       onClose={onClose}
       data-modal="todo"
@@ -930,16 +945,21 @@ export function TodoPin({ id, todos, md, send, jump }: { id: string; todos: Todo
   const shown = open ?? !!todo.gate
   return (
     <div className="mx-3 mb-2 shrink-0 overflow-hidden rounded-xl border bg-card" data-todo-pin={todo.id}>
-      <button className="flex w-full items-start gap-2 px-3 py-2 text-left" aria-expanded={shown} onClick={() => setOpen(!shown)}>
-        <span className="pt-0.5"><TodoMark t={todo} /></span>
-        <span className="min-w-0 flex-1 text-note font-medium">
-          {todo.text} <span className="font-mono text-xs font-normal text-muted-foreground">{todo.id}</span>
-        </span>
-        {shown ? <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
-      </button>
+      <div className="flex items-start gap-1 pr-1.5">
+        <button className="flex min-w-0 flex-1 items-start gap-2 px-3 py-2 text-left" aria-expanded={shown} onClick={() => setOpen(!shown)}>
+          <span className="pt-0.5"><TodoMark t={todo} /></span>
+          <span className="min-w-0 flex-1 text-note font-medium">
+            {todo.text} <span className="font-mono text-xs font-normal text-muted-foreground">{todo.id}</span>
+          </span>
+          {shown ? <ChevronDown className="mt-0.5 size-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
+        </button>
+        <div className="pt-1">
+          <PriorityStar todo={todo} mobile={mobile} compact />
+        </div>
+      </div>
       {shown && (
         <div className="max-h-[45dvh] overflow-y-auto overscroll-contain border-t px-3 pb-3 [&>*:first-child]:pt-3">
-          <Body todo={todo} todos={todos} live={live[todo.id]} md={md} mobile={mobile} send={send} jump={jump} close={closeAll} inThread />
+          <Body todo={todo} todos={todos} live={live[todo.id]} md={md} mobile={mobile} send={send} jump={jump} close={closeAll} inThread onFold={() => setOpen(false)} />
         </div>
       )}
     </div>

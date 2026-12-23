@@ -70,7 +70,10 @@ export type AnthropicAccount = "ap" | "personal";
 export const anthropicAccount = (home?: string): AnthropicAccount =>
 	getState("anthropic", "account", null, home)?.account === "personal" ? "personal" : "ap";
 export const setAnthropicAccount = (home: string | undefined, account: AnthropicAccount): AnthropicAccount => {
-	setState("anthropic", "account", { account }, home);
+	const prev = anthropicAccount(home);
+	const at = Date.now();
+	setState("anthropic", "account", { account, at }, home);
+	if (prev !== account) setState("anthropic", `switch:${at}`, { at, from: prev, to: account }, home);
 	return account;
 };
 const authSlot = (id: string) => (id === "anthropic" && anthropicAccount() === "personal" ? ANTHROPIC_PERSONAL_KEY : id);

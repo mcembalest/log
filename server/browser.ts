@@ -23,41 +23,54 @@ const API = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/browser-ru
 const WSS = `wss://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/browser-run/devtools/browser`;
 const SHOTS = join(homedir(), "Workers", "browser");
 
+type CdpMsg = { id?: number; method?: string; params?: Record<string, unknown>; result?: Record<string, unknown>; error?: { message: string } };
+type CdpConn = {
+	p: (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+	ws: WebSocket;
+	on: (f: (d: CdpMsg) => void) => number;
+	sessionOf: () => string;
+	close: () => void;
+};
+const BunWebSocket = WebSocket as unknown as new (url: string, opts?: { headers?: Record<string, string> }) => WebSocket;
+
 // One CDP connection to a session's browser, attached to its first page.
-const connect = async (url) => {
-	const ws = new WebSocket(url, { headers: H });
-	await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = () => no(new Error(`browser: can't reach ${url.replace(/\?.*/, "")}`)))));
+const connect = async (url: string): Promise<CdpConn> => {
+	const ws = new BunWebSocket(url, { headers: H });
+	await new Promise<void>((ok, no) => ((ws.onopen = () => ok()), (ws.onerror = () => no(new Error(`browser: can't reach ${url.replace(/\?.*/, "")}`)))));
 	let n = 0;
-	const waits = new Map(), events = [];
+	const waits = new Map<number, (d: CdpMsg) => void>(), events: Array<(d: CdpMsg) => void> = [];
 	ws.onmessage = (m) => {
-		const d = JSON.parse(String(m.data));
-		if (d.id && waits.has(d.id)) waits.get(d.id)(d), waits.delete(d.id);
+		const d = JSON.parse(String(m.data)) as CdpMsg;
+		if (d.id && waits.has(d.id)) waits.get(d.id)!(d), waits.delete(d.id);
 		else if (d.method) events.forEach((f) => f(d));
 	};
-	const send = (method, params = {}, sessionId) =>
+	const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string): Promise<Record<string, unknown>> =>
 		new Promise((ok, no) => {
 			const id = ++n;
-			waits.set(id, (d) => (d.error ? no(new Error(`${method}: ${d.error.message}`)) : ok(d.result)));
+			waits.set(id, (d) => (d.error ? no(new Error(`${method}: ${d.error.message}`)) : ok(d.result ?? {})));
 			ws.send(JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) }));
 		});
-	const { targetInfos } = await send("Target.getTargets");
+	const { targetInfos } = (await send("Target.getTargets")) as { targetInfos: Array<{ type: string; targetId: string }> };
 	let page = targetInfos.find((t) => t.type === "page");
-	if (!page) page = { targetId: (await send("Target.createTarget", { url: "about:blank" })).targetId };
-	const { sessionId } = await send("Target.attachToTarget", { targetId: page.targetId, flatten: true });
-	const p = (method, params) => send(method, params, sessionId);
+	if (!page) page = { type: "page", targetId: String((await send("Target.createTarget", { url: "about:blank" })).targetId) };
+	const { sessionId } = (await send("Target.attachToTarget", { targetId: page.targetId, flatten: true })) as { sessionId: string };
+	const p = (method: string, params?: Record<string, unknown>) => send(method, params, sessionId);
 	await p("Page.enable");
 	await p("Runtime.enable");
 	return { p, ws, on: (f) => events.push(f), sessionOf: () => sessionId, close: () => ws.close() };
 };
-const open = (id) => connect(`${WSS}/${id}`);
+const open = (id: string) => connect(`${WSS}/${id}`);
 
-const evaluate = async (c, js) => {
-	const r = await c.p("Runtime.evaluate", { expression: js, awaitPromise: true, returnByValue: true });
+const evaluate = async (c: CdpConn, js: string): Promise<unknown> => {
+	const r = (await c.p("Runtime.evaluate", { expression: js, awaitPromise: true, returnByValue: true })) as {
+		exceptionDetails?: { exception?: { description?: string }; text?: string };
+		result: { value: unknown };
+	};
 	if (r.exceptionDetails) throw new Error(`page: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
 	return r.result.value;
 };
 const settle = (ms = 1500) => new Promise((r) => setTimeout(r, ms));
-const go = async (c, url) => (await c.p("Page.navigate", { url }), await settle(3000));
+const go = async (c: CdpConn, url: string) => (await c.p("Page.navigate", { url }), await settle(3000));
 
 // What the model reads: visible text, cut, and the page's controls with selectors.
 const LOOK = `(() => {
@@ -72,20 +85,20 @@ const LOOK = `(() => {
 	return "title: " + document.title + "\\nurl: " + location.href + "\\n\\n" + document.body.innerText.replace(/\\n{3,}/g, "\\n\\n").slice(0, 4000) + "\\n\\ncontrols:\\n" + controls.join("\\n");
 })()`;
 
-const center = async (c, selector) => {
-	const r = await evaluate(c, `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const b = el.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+const center = async (c: CdpConn, selector: string): Promise<{ x: number; y: number }> => {
+	const r = (await evaluate(c, `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "center" }); const b = el.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`)) as { x: number; y: number } | null;
 	if (!r) throw new Error(`browser: nothing matches ${selector}`);
 	return r;
 };
 
-const liveView = async (c, expiresInMs = 3_600_000) => (await c.p("Cloudflare.getLiveView", { mode: "tab", expiresInMs })).devtoolsFrontendUrl;
+const liveView = async (c: CdpConn, expiresInMs = 3_600_000): Promise<string> => String((await c.p("Cloudflare.getLiveView", { mode: "tab", expiresInMs })).devtoolsFrontendUrl);
 
 const [cmd, id, ...rest] = process.argv.slice(2);
-const out = (s) => console.log(s);
+const out = (s: unknown) => console.log(s);
 try {
 	if (cmd === "start") {
 		const c = await connect(`${WSS}?keep_alive=1200000`);
-		const sessions = await (await fetch(`${API}/session`, { headers: H })).json();
+		const sessions = (await (await fetch(`${API}/session`, { headers: H })).json()) as Array<{ sessionId: string; startTime: number }>;
 		const mine = sessions.sort((a, b) => b.startTime - a.startTime)[0];
 		if (id) await go(c, id);
 		c.close();
@@ -100,7 +113,7 @@ try {
 		else if (cmd === "look") {
 			const text = await evaluate(c, LOOK);
 			mkdirSync(SHOTS, { recursive: true });
-			writeFileSync(join(SHOTS, `${id}.png`), Buffer.from((await c.p("Page.captureScreenshot", { format: "png" })).data, "base64"));
+			writeFileSync(join(SHOTS, `${id}.png`), Buffer.from(String((await c.p("Page.captureScreenshot", { format: "png" })).data), "base64"));
 			out(`${text}\n\nscreenshot: ${join(SHOTS, `${id}.png`)}`);
 		} else if (cmd === "click") {
 			const { x, y } = await center(c, rest[0]);
@@ -117,7 +130,11 @@ try {
 		else if (cmd === "handoff") {
 			const url = await liveView(c);
 			out(`live: ${url}`);
-			const done = new Promise((ok) => c.on((d) => d.method === "Cloudflare.handoffComplete" && ok(d.params)));
+			const done = new Promise<{ success?: boolean; reason?: string } | undefined>((ok) =>
+				c.on((d) => {
+					if (d.method === "Cloudflare.handoffComplete") ok(d.params as { success?: boolean; reason?: string } | undefined);
+				}),
+			);
 			await c.p("Cloudflare.handoff", { instructions: rest.join(" ") || "Over to you", timeout: 1_800_000 });
 			const r = await done;
 			out(r?.success ? "handoff: done" : `handoff: not done (${r?.reason ?? "timed out"})`);
@@ -126,6 +143,6 @@ try {
 	}
 	process.exit(0);
 } catch (e) {
-	console.error(e.message ?? e);
+	console.error((e as Error)?.message ?? e);
 	process.exit(1);
 }

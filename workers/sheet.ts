@@ -16,7 +16,7 @@
 //                                  (com.superlogical.terminal.format as escape sequences, polled while someone watches),
 //                                  {type:"status", ...} on program status changes, {type:"gone"} if the block closes.
 // POST /api/cel/:block/size        {cols, rows}: asks Rex to resize the terminal (applies at once for a detached block).
-// POST /api/cel/:block/write       {text, enter?}: types text (then presses Enter) via com.superlogical.terminal.write.
+// POST /api/cel/:block/write       {text, enter?}: atomic paste+Enter via terminal.input when enter=true, else raw terminal.write.
 // POST /api/cel/:block/key         {key}: one terminal key (esc, tab, shift_tab, up, down, left, right, ctrl_c, enter,
 //                                  backspace, y, n) as a block.event key press.
 //
@@ -956,11 +956,12 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 				const text = typeof b.text === "string" ? b.text : "";
 				if (!text && !b.enter) return res.writeHead(204).end(), true;
 				record(block, ok.label, `text(${[...text].length})${b.enter ? "⏎" : ""}`); // length only: a token typed here must not land on disk
-				if (text && !(await term("write", block, { data: text }))) return json(req, res, { error: "write failed" }), true;
-				// Enter as its own key press, a beat later, so a program reading a paste still sees it as Enter.
 				if (b.enter) {
-					if (text) await new Promise((r) => setTimeout(r, 60));
-					await press(block, "enter");
+					// Atomic paste + Enter in one terminal.input call (works with or without bracketed paste).
+					const parts = text ? [{ paste: text }, { key: "enter" }] : [{ key: "enter" }];
+					if (!(await term("input", block, { parts }))) return json(req, res, { error: "write failed" }), true;
+				} else if (text && !(await term("write", block, { data: text }))) {
+					return json(req, res, { error: "write failed" }), true;
 				}
 			} else {
 				if (!KEYS[b.key]) return json(req, res, { error: `unknown key ${b.key}` }), true;

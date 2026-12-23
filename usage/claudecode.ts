@@ -35,17 +35,21 @@ import { logHome } from "../server/places.ts";
 import { clear, entries, setMany } from "../server/state.ts";
 
 export const ROOT = join(homedir(), ".claude", "projects");
+export const PERSONAL_ROOT = join(homedir(), ".claude-personal", "projects");
 
 // Bytes and files read from session logs, so a test can count what a restart really reads.
 export const readStats = { bytes: 0, files: 0 };
 
-// $ per million tokens, Anthropic's published prices (https://platform.claude.com/docs/en/about-claude/pricing, as
-// copied into usage/audit/lib.ts): input, 5m cache write, 1h cache write, cache read, output.
+// $ per million tokens, Anthropic's published prices (https://platform.claude.com/docs/en/about-claude/pricing):
+// input, 5m cache write, 1h cache write, cache read, output.
 export const PRICES = {
+	"claude-opus-5-6": [4, 5, 8, 0.2, 20],
 	"claude-opus-5-5": [4, 5, 8, 0.2, 20],
+	"claude-opus-5": [5, 6.25, 10, 0.5, 25],
 	"claude-fable-5-1": [10, 12.5, 20, 0.25, 50],
 	"claude-fable-5-2": [8, 10, 16, 0.2, 40],
 	"claude-opus-4-8": [5, 6.25, 10, 0.5, 25],
+	"claude-sonnet-5-6": [2, 2.5, 4, 0.1, 10],
 	"claude-sonnet-5-5": [2, 2.5, 4, 0.1, 10],
 	// "Claude Haiku 5.5 (for prompts up to 100,000 tokens) | $0.10 / MTok | $0.125 / MTok | $0.20 / MTok | $0.01 / MTok | $0.50 / MTok"
 	"claude-haiku-5-5": [0.1, 0.125, 0.2, 0.01, 0.5],
@@ -203,36 +207,45 @@ const jsonlUnder = (dir) => {
 	return out;
 };
 
-// Session files changed since `since`: [{ path, sub: [subagent files] }].
+const rootsFor = (root) => {
+	if (Array.isArray(root)) return root;
+	if (root === ROOT) return [{ dir: ROOT, account: "ap" }, { dir: PERSONAL_ROOT, account: "personal" }];
+	return [{ dir: root, account: undefined }];
+};
+
+// Session files changed since `since`: [{ path, sub: [subagent files], account? }].
+// When scanning the real machine ROOT, also scans PERSONAL_ROOT (~/.claude-personal/projects).
 export const sessionsSince = (root = ROOT, since = 0) => {
 	const out = [];
-	let projects = [];
-	try {
-		projects = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory());
-	} catch {
-		return out;
-	}
-	for (const p of projects) {
-		const pdir = join(root, p.name);
-		let entries = [];
+	for (const { dir, account } of rootsFor(root)) {
+		let projects = [];
 		try {
-			entries = readdirSync(pdir);
+			projects = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory());
 		} catch {
 			continue;
 		}
-		for (const name of entries) {
-			if (!name.endsWith(".jsonl")) continue;
-			const path = join(pdir, name);
-			const subdir = join(pdir, name.slice(0, -6), "subagents");
-			const sub = jsonlUnder(subdir);
-			const changed = (f) => {
-				try {
-					return statSync(f).mtimeMs >= since;
-				} catch {
-					return false;
-				}
-			};
-			if (changed(path) || sub.some(changed)) out.push({ path, sub });
+		for (const p of projects) {
+			const pdir = join(dir, p.name);
+			let entries = [];
+			try {
+				entries = readdirSync(pdir);
+			} catch {
+				continue;
+			}
+			for (const name of entries) {
+				if (!name.endsWith(".jsonl")) continue;
+				const path = join(pdir, name);
+				const subdir = join(pdir, name.slice(0, -6), "subagents");
+				const sub = jsonlUnder(subdir);
+				const changed = (f) => {
+					try {
+						return statSync(f).mtimeMs >= since;
+					} catch {
+						return false;
+					}
+				};
+				if (changed(path) || sub.some(changed)) out.push({ path, sub, ...(account && { account }) });
+			}
 		}
 	}
 	return out;
@@ -325,6 +338,7 @@ const refresh = (ix, root) => {
 					brief: intern(briefAt(parent?.briefs ?? [], c.at)),
 					sub,
 					fast: !!x.speed && x.speed !== "standard",
+					...(f.account === "personal" && { account: "personal" }),
 					// Model time in ms: from the user line it answers (start) to its last line (end); undefined when the scan began
 					// after that line or the wait spans a pause of over 30 min (the user away, a resumed session).
 					...(c.start && c.end - c.start >= 0 && c.end - c.start < 1_800_000 && { wait: c.end - c.start }),
@@ -349,7 +363,8 @@ const refresh = (ix, root) => {
 const indexKey = (root, index) => {
 	// Only the real ROOT uses the default log home; a fixture or bench root keeps its index in memory unless asked.
 	const home = index ?? (root === ROOT ? logHome() : undefined);
-	return [home, home ?? `mem:${root}`];
+	const key = Array.isArray(root) ? `mem:${root.map((r) => r.dir).join(",")}` : `mem:${root}`;
+	return [home, home ?? key];
 };
 const indexFor = (root, index) => {
 	const [home, key] = indexKey(root, index);

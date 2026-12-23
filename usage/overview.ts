@@ -77,9 +77,58 @@ const findStartId = (db: DatabaseSync, targetMs: number): number => {
 	return Math.max(0, lo - 500);
 };
 
+const anthropicModelLabel = (model: string) => {
+	const m = model.replace(/^anthropic\//, "");
+	if (m === "claude-opus-5-6") return "Opus 5.6";
+	if (m === "claude-opus-5-5") return "Opus 5.5";
+	if (m === "claude-fable-5-2") return "Fable 5.2";
+	if (m === "claude-fable-5-1") return "Fable 5.1";
+	if (m === "claude-sonnet-5-6") return "Sonnet 5.6";
+	if (m === "claude-sonnet-5-5") return "Sonnet 5.5";
+	if (m === "claude-haiku-5-5") return "Haiku 5.5";
+	return m || "Opus 5.6";
+};
+
+const anthropicAccountLookup = (db: DatabaseSync): ((ts: number) => "ap" | "personal") => {
+	const switches: { at: number; from: "ap" | "personal"; to: "ap" | "personal" }[] = [];
+	let current: "ap" | "personal" = "ap";
+	try {
+		const rows = db.prepare("SELECT key, value FROM log_state WHERE store = 'anthropic'").all() as any[];
+		for (const r of rows) {
+			try {
+				const v = JSON.parse(r.value);
+				if (r.key === "account" && v?.account === "personal") current = "personal";
+				else if (String(r.key).startsWith("switch:") && typeof v?.at === "number")
+					switches.push({ at: v.at, from: v.from === "personal" ? "personal" : "ap", to: v.to === "personal" ? "personal" : "ap" });
+			} catch {}
+		}
+	} catch {}
+	switches.sort((a, b) => a.at - b.at);
+	if (!switches.length) return () => current;
+	return (ts: number) => {
+		let acct: "ap" | "personal" = switches[0].from;
+		for (const s of switches) {
+			if (s.at > ts) break;
+			acct = s.to;
+		}
+		return acct;
+	};
+};
+
 // Classify a model call from log.sqlite into its payer & billing bucket.
-const bucketOf = (provider: string, model: string, agyIsKey: boolean) => {
-	if (provider === "anthropic") return { id: "anthropic-threads", label: "Anthropic · Log threads", model: "Opus 5.5", who: "AP", billing: "Plan", harness: "pi", metered: false };
+const bucketOf = (provider: string, model: string, agyIsKey: boolean, anthropicAcct: "ap" | "personal" = "ap") => {
+	if (provider === "anthropic") {
+		const personal = anthropicAcct === "personal";
+		return {
+			id: personal ? "anthropic-threads-personal" : "anthropic-threads",
+			label: "Anthropic · Log threads",
+			model: anthropicModelLabel(model),
+			who: personal ? "Personal" : "AP",
+			billing: "Plan",
+			harness: "pi",
+			metered: false,
+		};
+	}
 	if (provider === "google") {
 		if (model.includes("decision")) return { id: "google-decision", label: "Gemini API · Decision 2", model: "gemini-decision-2", who: "AP", billing: "Metered", harness: "pi", metered: true };
 		if (model.includes("helium")) return { id: "google-helium", label: "Gemini API · Helium", model: "gemini-4-helium", who: "AP", billing: "Metered", harness: "pi", metered: true };
@@ -153,7 +202,7 @@ const queryCallsSince = (db: DatabaseSync, minId: number, from: number, to: numb
 };
 
 const queryCc = (db: DatabaseSync, from: number, to: number) => {
-	const out: { ts: number; cost: number; tokens: Tok }[] = [];
+	const out: { ts: number; cost: number; account: "ap" | "personal"; tokens: Tok }[] = [];
 	const rows = db
 		.prepare(
 			`SELECT value FROM log_state
@@ -168,6 +217,7 @@ const queryCc = (db: DatabaseSync, from: number, to: number) => {
 		out.push({
 			ts: Number(c.at),
 			cost: price(c.model, t) ?? 0,
+			account: c.account === "personal" ? "personal" : "ap",
 			tokens: { input: t.input ?? 0, cacheRead: t.cacheRead ?? 0, cacheWrite: t.cacheWrite ?? 0, output: t.output ?? 0 },
 		});
 	}
@@ -236,6 +286,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 		const db = new DatabaseSync(`${home}/log.sqlite`, { readOnly: true, timeout: 5000 });
 		try {
 			const titles = threadTitles(db);
+			const accountAt = anthropicAccountLookup(db);
 			const quota = getQuota(isToday ? from : undefined);
 
 			// Single fast indexed SQL pass covering both 7-day health window and selected day + yesterday.
@@ -285,7 +336,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				const hasTok = c.input + c.cacheRead + c.cacheWrite + c.output > 0;
 				if (c.provider === "agy" && !hasTok && c.costTotal === 0) continue;
 				const agyIsKey = c.provider === "agy" ? c.costTotal > 0 : false;
-				const meta = bucketOf(c.provider, c.model, agyIsKey);
+				const meta = bucketOf(c.provider, c.model, agyIsKey, c.provider === "anthropic" ? accountAt(c.ts) : "ap");
 				const p = touchPayer(meta);
 				p.turns++;
 				p.usd += c.costTotal;
@@ -320,8 +371,17 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 			}
 
 			if (dayCc.length) {
-				const p = touchPayer({ id: "anthropic-cc", label: "Anthropic · Claude Code", model: "Workers / CLI", who: "AP", billing: "Plan", harness: "cc", metered: false });
 				for (const c of dayCc) {
+					const personal = c.account === "personal";
+					const p = touchPayer({
+						id: personal ? "anthropic-cc-personal" : "anthropic-cc",
+						label: "Anthropic · Claude Code",
+						model: "Workers / CLI",
+						who: personal ? "Personal" : "AP",
+						billing: "Plan",
+						harness: "cc",
+						metered: false,
+					});
 					p.turns++;
 					p.usd += c.cost;
 					addTok(p.tokens, c.tokens);
@@ -348,7 +408,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				p.tokens.input += Math.round(decCostDay * 10_000_000);
 			}
 
-			const order = ["anthropic-threads", "anthropic-cc", "google-api", "google-helium", "google-decision", "agy-key", "agy-pro", "openai"];
+			const order = ["anthropic-threads", "anthropic-threads-personal", "anthropic-cc", "anthropic-cc-personal", "google-api", "google-helium", "google-decision", "agy-key", "agy-pro", "openai"];
 			const payers = [...payerMap.values()]
 				.sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99))
 				.map((p) => ({

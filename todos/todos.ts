@@ -155,7 +155,7 @@ type CollapsedCommit = CommitInfo & { copies: number; landed: boolean };
 export type TodoViewOptions = {
 	todos: () => TodoItem[];
 	messages: () => ViewMessage[];
-	threadMessages?: () => ViewMessage[] | Promise<ViewMessage[]>;
+	threadMessages?: (id?: number) => ViewMessage[] | Promise<ViewMessage[]>;
 	dbPath?: string;
 	jobs?: () => JobRecord[];
 	stuck?: (block?: string) => StuckRecord | undefined;
@@ -825,21 +825,23 @@ const declared = async (id: string, rs: string[]): Promise<CommitInfo[]> => {
 	return all.flat().filter((c) => c.todos.includes(id));
 };
 
-// opts: { stuck: (block) => stuck record (optional), todos: () => items, messages: () => view messages, threadMessages: () => (or a promise of) the Todos thread's view messages, dbPath, jobs: () => job records (jobs.ts) }
+// opts: { stuck: (block) => stuck record (optional), todos: () => items, messages: () => view messages, threadMessages: (id?) => (or a promise of) a thread's view messages (default: Todos thread), dbPath, jobs: () => job records (jobs.ts) }
 export const todoView = ({ todos, messages, threadMessages = () => [], dbPath: _dbPath, jobs = () => [], stuck, home: _home = HOME }: TodoViewOptions) => {
 	// Work tied to the todo, not to the hours it was active: the assistant turns that answer its own [todo <id>] messages
-	// (up to the next user, event or third message) and its jobs' usage.cost. No tied work: no cost (not $0.00).
-	const tied = (all: ViewMessage[], tag: RegExp, id: string) => {
+	// across main, Todos and its owner thread (up to the next user, event or third message) and its jobs' usage.cost. No tied work: no cost (not $0.00).
+	const tied = (streams: ViewMessage[][], tag: RegExp, id: string) => {
 		let turns = 0;
 		let cost = 0;
 		let has = false;
-		let answering = false;
-		for (const m of all) {
-			if (m.role === "assistant") {
-				if (!answering) continue;
-				turns++;
-				if (m.cost && m.cost > 0) (cost += m.cost), (has = true);
-			} else answering = m.role === "user" && tag.test(m.text ?? "");
+		for (const stream of streams) {
+			let answering = false;
+			for (const m of stream) {
+				if (m.role === "assistant") {
+					if (!answering) continue;
+					turns++;
+					if (m.cost && m.cost > 0) (cost += m.cost), (has = true);
+				} else answering = m.role === "user" && tag.test(m.text ?? "");
+			}
 		}
 		let steps = turns;
 		for (const j of jobs())
@@ -860,16 +862,27 @@ export const todoView = ({ todos, messages, threadMessages = () => [], dbPath: _
 		const spans = t.spans ?? [];
 		const w = worker(t.worker, id);
 		const tag = new RegExp(`^\\[todo ${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\]`, "i");
-		const brief = (m: ViewMessage) => ({ id: m.id, role: m.role, at: m.at, text: (m.text ?? "").slice(0, 280) });
+		const brief = (m: ViewMessage, thread?: number) => ({
+			id: m.id,
+			role: m.role,
+			at: m.at,
+			text: (m.text ?? "").slice(0, 280),
+			...(thread !== undefined ? { thread } : {}),
+		});
 		const all = messages();
+		const todosTid = ORGANS.todos;
+		const todosMs = await Promise.resolve(threadMessages()).catch(() => []);
+		const ownerTid = typeof t.owner === "number" && t.owner !== todosTid && t.owner !== MAIN ? t.owner : undefined;
+		const ownerMs = ownerTid !== undefined ? await Promise.resolve(threadMessages(ownerTid)).catch(() => []) : [];
 		// Declared: the user's [todo <id>] messages (a gate's answer among them) and the commits with its Todo: trailer.
-		//  they go to the Todos thread, so both sources are read: merged, the same text within 2 s once, oldest first.
-		const mine_ = (ms: ViewMessage[]) => ms.filter((m) => m.role === "user" && tag.test(m.text ?? ""));
-		const said = [...mine_(all), ...mine_(await Promise.resolve(threadMessages()).catch(() => []))]
+		// Main, the Todos thread and the todo's owner thread are all read: merged, the same text within 2 s once, oldest first.
+		const mine_ = (ms: ViewMessage[], thread?: number) =>
+			ms.filter((m) => m.role === "user" && tag.test(m.text ?? "")).map((m) => brief(m, thread));
+		const said = [...mine_(all), ...mine_(todosMs, todosTid), ...mine_(ownerMs, ownerTid)]
 			.sort((x, y) => (x.at ?? 0) - (y.at ?? 0))
 			.filter((m, i, a) => !a.slice(0, i).some((o) => o.text === m.text && Math.abs((o.at ?? 0) - (m.at ?? 0)) <= 2000))
-			.slice(-40)
-			.map(brief);
+			.slice(-40);
+		const streams = ownerMs === todosMs ? [all, todosMs] : [all, todosMs, ownerMs];
 		const rs = repos(); // read once per request
 		const raw = await declared(id, rs);
 		const mine = (await collapse(raw)).sort((x, y) => y.at - x.at);
@@ -888,7 +901,7 @@ export const todoView = ({ todos, messages, threadMessages = () => [], dbPath: _
 			messages: said,
 			jobs: jobList,
 			commits: mine.slice(0, 30),
-			around: { time: spans.reduce((n, [a, b]) => n + ((b ?? now) - a), 0), ...tied(all, tag, id) }, // cost and steps of its own work
+			around: { time: spans.reduce((n, [a, b]) => n + ((b ?? now) - a), 0), ...tied(streams, tag, id) }, // cost and steps of its own work
 			worker: w,
 			children: list.filter((x) => x.parent === id).map(({ id, text, status }) => ({ id, text, status })),
 		};

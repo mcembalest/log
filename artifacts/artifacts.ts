@@ -42,7 +42,12 @@ import { createIn, touch, updateIn } from "./tool.ts";
 
 // ---- The server side ----
 
-export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage, queueOf, input, onStop }) => {
+export const startArtifacts = async ({
+	harness, root, ctx, dir, home, toMessage, queueOf, input, onStop, leanSections,
+}: {
+	harness: any; root: any; ctx: any; dir: string; home: string; toMessage: any; queueOf: any; input: any; onStop: any;
+	leanSections?: (cid: number) => Promise<Record<string, string | null>> | Record<string, string | null>;
+}) => {
 	const renderer = makeRenderer(dir);
 	flagEnv.ctx = ctx;
 	flagEnv.home = home;
@@ -593,7 +598,7 @@ export const startArtifacts = async ({ harness, root, ctx, dir, home, toMessage,
 		if (what === "context") {
 			// What fills the thread's context, live (context.ts). Read-only.
 			const conv = known(id) && id !== root.id && (await harness.conversation(id, ctx).catch(() => undefined));
-			const out = conv && (await contextView(conv, ctx, { compactAt: COMPACT_AT, limit: CONTEXT_LIMIT }).catch((e) => (console.log(`log: context ${id}: ${e?.message ?? e}`), undefined)));
+			const out = conv && (await contextView(conv, ctx, { compactAt: COMPACT_AT, limit: CONTEXT_LIMIT, leanSections }).catch((e) => (console.log(`log: context ${id}: ${e?.message ?? e}`), undefined)));
 			return out ? json(req, res, out) : res.writeHead(404).end(), true;
 		}
 		if (what === "recent") {

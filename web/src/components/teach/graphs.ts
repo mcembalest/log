@@ -462,7 +462,7 @@ const message: Graph = {
     { id: "version", name: "a new version", sub: ["~/Artifacts"], size: SIZE.small, part: "artifacts/versions", p: 5 },
   ],
   edges: [
-    // ev: server/inputs.ts:userInput (every view posts the user's words to /api/send; a nonce drops a repeat: log.ts:repeated)
+    // ev: server/inputs.ts:userInput (every view posts the user's words to /api/send; a nonce drops a repeat: server/nonce.ts:submitOnce)
     { from: "max", to: "send", label: "sends", straight: true, part: "log/talks", trip: 1 },
     // ev: log.ts:recalled wraps the message with memory/recall.ts:openRecall's nearest topics and past messages
     { from: "send", to: "recall", label: "adds what was said before", straight: true, part: "memory/recall", trip: 2 },

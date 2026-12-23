@@ -4,6 +4,7 @@
 -- ports, and formatted text (for mode="full", or active window only for mode="needs").
 local TERM = "com.superlogical.terminal"
 local MAX_TEXT = 900000
+local ACTIVE_AREA = { from = { tag = "active", x = 0, y = 0 } }
 local sid = rex.session_id
 local mode = (rex.args and rex.args.mode) or "full"
 
@@ -38,7 +39,7 @@ if mode == "needs" then
         local ok2, pr = pcall(rex.block.call, TERM, "process", { block_id = id })
         local tx = nil
         if ok1 and is_idle_agent(st) then
-          local ok3, r = pcall(rex.block.call, TERM, "format", { block_id = id, format = "text", unwrap = true, trim = true, max_bytes = MAX_TEXT })
+          local ok3, r = pcall(rex.block.call, TERM, "format", { block_id = id, format = "text", unwrap = true, trim = true, area = ACTIVE_AREA, max_bytes = MAX_TEXT })
           if ok3 and r then tx = r.content end
         end
         blocks[id] = { status = ok1 and st or nil, proc = ok2 and pr or nil, text = tx }
@@ -79,7 +80,7 @@ local function inspect(id, creator)
   local ok2, st = pcall(rex.block.call, TERM, "program_status", { block_id = id })
   local ok3, pr = pcall(rex.block.call, TERM, "process", { block_id = id })
   local ok4, pt = pcall(rex.block.call, TERM, "ports", { block_id = id })
-  local ok5, tx = pcall(rex.block.call, TERM, "format", { block_id = id, format = "text", unwrap = true, trim = true, max_bytes = MAX_TEXT })
+  local ok5, tx = pcall(rex.block.call, TERM, "format", { block_id = id, format = "text", unwrap = true, trim = true, area = ACTIVE_AREA, max_bytes = MAX_TEXT })
   local ok6, rs = pcall(rex.block.call, TERM, "program_resume_records", { block_id = id })
   blocks[id] = {
     size = ok1 and sz or nil,

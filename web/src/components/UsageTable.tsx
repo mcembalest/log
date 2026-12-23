@@ -98,7 +98,7 @@ export function UsageTable({ payers, dayName }: { payers: PayerRow[]; dayName: s
       </div>
       <ul className="flex flex-col divide-y">
         {payers.map((p) => {
-          const qn = p.id === "anthropic-threads" ? "thread-cost" : p.id === "anthropic-cc" ? "cost-today" : undefined
+          const qn = p.id.startsWith("anthropic-threads") ? "thread-cost" : p.id.startsWith("anthropic-cc") ? "cost-today" : undefined
           const inTok = p.tokens.input + p.tokens.cacheWrite
           return (
             <li

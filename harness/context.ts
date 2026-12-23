@@ -78,12 +78,37 @@ const capItems = (items: any[]) => {
 
 const callWhat = (a: Record<string, any> = {}) => String(a.command ?? a.path ?? a.code ?? a.query ?? a.text ?? JSON.stringify(a)).split("\n").find((l) => l.trim() && !/^\s*\/\//.test(l)) ?? "";
 
-export const contextView = async (conv: any, ctx: any, { compactAt, limit }: { compactAt: number; limit: number }) => {
+const estimateMessages = (messages: readonly any[], toolsTokens: number) => {
+	const sections = new Map<string, unknown>();
+	let total = toolsTokens;
+	for (const m of messages) {
+		if (m.role === "system") {
+			for (const [k, v] of Object.entries(m.sections ?? {})) sections.set(k, v);
+			if (m.content) sections.set("system", m.content);
+		} else if (m.role === "user" || m.role === "toolResult") total += tok(textOf(m.content));
+		else if (m.role === "assistant") for (const p of m.content ?? []) total += tok(textOf([p]));
+	}
+	for (const v of sections.values()) if (v) total += tok(v);
+	return total;
+};
+
+export const contextView = async (
+	conv: any,
+	ctx: any,
+	{ compactAt, limit, leanSections }: {
+		compactAt: number;
+		limit: number;
+		leanSections?: (cid: number) => Promise<Record<string, string | null>> | Record<string, string | null>;
+	},
+) => {
 	const raw = await conv.context(ctx);
-	// What the call reads, as harness/view.ts's hook decides: a lean wake's system prompt and this run only, else the
-	// view in a thread that has it on, else the plain context.
-	const lean = leanOn(conv.id) && leanView(raw.messages);
-	const view = lean ? { ...raw, messages: lean } : viewOn(conv.id) ? { ...raw, messages: buildView(raw.messages) } : raw;
+	const extra = leanSections ? await Promise.resolve(leanSections(Number(conv.id))).catch(() => undefined) : undefined;
+	// What the last call read, as harness/view.ts's hook decides: a lean wake's system prompt and this run only
+	// (including when the thread is idle right after a lean wake finished), else the view in a thread that has it on,
+	// else the plain context.
+	const lean = leanOn(conv.id) && leanView(raw.messages, extra, { includeCompleted: true });
+	const fullMessages = viewOn(conv.id) ? buildView(raw.messages, undefined, extra) : raw.messages;
+	const view = lean ? { ...raw, messages: lean } : { ...raw, messages: fullMessages };
 	const callOf = new Map<string, string>(); // toolCallId -> "name: what", so a result is labelled by the call that made it
 	const sections = new Map<string, unknown>(); // name -> text, the newest value wins (only changes are re-sent)
 	const groups = new Map<string, any>(); // name -> {tokens, n, last}
@@ -113,6 +138,7 @@ export const contextView = async (conv: any, ctx: any, { compactAt, limit }: { c
 	const agent = await conv.agent(ctx).catch(() => undefined);
 	for (const t of agent?.tools ?? []) add("tools", JSON.stringify({ name: t.name, description: t.description, parameters: t.parameters }), "tools", t.name);
 	for (const g of groups.values()) if (g.key.startsWith("results: ")) (g.group = "results"), (g.label = g.key.slice(9));
+	const toolsTokens = groups.get("tools")?.tokens ?? 0;
 
 	// The model's own count: recent calls' input, oldest first.
 	const page = await conv.entries({ order: "descending" }, 600, undefined, ctx);
@@ -127,5 +153,6 @@ export const contextView = async (conv: any, ctx: any, { compactAt, limit }: { c
 	const parts = [...groups.values()]
 		.map(({ last, items, ...g }) => ({ ...g, tokens: Math.round(g.tokens * scale), ...(g.text ? {} : { sample: last }), items: capItems((items ?? []).map((x: any) => ({ ...x, tokens: Math.round(x.tokens * scale) }))) }))
 		.sort((a, b) => b.tokens - a.tokens);
-	return { now, estimated: estimate, compactAt, limit, model: agent?.model, parts, calls: calls.slice(-200), since: view.head?.id ?? null, lean: !!lean };
+	const fullEstimated = lean ? estimateMessages(fullMessages, toolsTokens) : undefined;
+	return { now, estimated: estimate, ...(fullEstimated !== undefined ? { fullEstimated } : {}), compactAt, limit, model: agent?.model, parts, calls: calls.slice(-200), since: view.head?.id ?? null, lean: !!lean };
 };

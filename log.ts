@@ -240,8 +240,8 @@ const cut = cuttable(models); // lets a steer cut the answer streaming now (stee
 const registry = createRegistry();
 const images = await createNodePiImages(), llmQuery = createLlmQuery({ isTripped: (p) => failover?.isTripped(p) ?? false });
 for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }), maxOutputTokens: CODEMODE_MAX_OUTPUT_TOKENS, maxConcurrentModelCalls: codemodeModelConcurrency(), globals: [llmQuery.global] }), sys1Description, llmQuery.extension()]) registry.install(e);
-registry.install(
-	defineExtension({
+const liveSections = async (cid: number) => { const p = await pinnedSection(); return { ...(p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : {}), standing: `<standing>\n${standingSection(home, cid)}\n</standing>`, keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>` }; };
+registry.install(defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],
 		tools: [todoTool, handoffTool(), historyTool({ harness: () => harness }), standingTool({ harness: () => harness, home }), keysTool({ db: keysDb }), memoryTool({ db: memDb }), incidentTool({ harness: () => harness }), listenerTool, sqlTool({ defaultDb: dbPath, recordPlan: createSqlPlanStore(dbPath) }), tracepressTool()],
 		// Every compaction, in every thread, is lossless and makes no model call: pi's verbatim tail plus a fixed text of
@@ -256,7 +256,7 @@ registry.install(
 				midTurn: (cid) => harnesses.midTurn(cid),
 			}),
 			// Each call reads a view of the record (harness/view.ts): append-only while warm, collapsed across cold gaps.
-			viewHook({ leanSections: async (cid) => { const p = await pinnedSection(); return { ...(p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : {}), standing: `<standing>\n${standingSection(home, cid)}\n</standing>`, keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>` }; } }),
+			viewHook({ leanSections: liveSections }),
 			mail.hook, // tells wait in a mailbox until the thread wakes, or 6 h (harness/mail.ts)
 		],
 		sections: [
@@ -564,7 +564,7 @@ let mentions; // GET /api/mentions (mentions.ts), made on first use
 // Artifacts' list, threads, frames and bundle (artifacts.ts); a thread's input is stamped like log's, its reply
 // resolved within the thread's own messages, and its queue shaped like log's.
 export const artifacts = await startArtifacts({
-	harness, root, ctx, dir, home, toMessage, queueOf,
+	harness, root, ctx, dir, home, toMessage, queueOf, leanSections: liveSections,
 	onStop: (id) => harnesses.stop(id),
 	input: async (req, { text: raw, images: srcs, replyTo, via }, thread = [], id) => {
 		const t = typeof raw === "string" ? raw.trim() : "";
@@ -720,7 +720,7 @@ const secretsView = secrets(home, {
 		await root.submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at } }, whenBusy: "followUp" }, ctx).catch((e) => console.log("log: secret note failed", e.message));
 	},
 });
-const todoDetail = todoView({ todos: () => todos, messages: () => messages, threadMessages: () => artifacts.threadMessages(TODOS_THREAD), dbPath, jobs: () => jobStore.all(), stuck: (b) => events?.stuck(b) });
+const todoDetail = todoView({ todos: () => todos, messages: () => messages, threadMessages: (id) => artifacts.threadMessages(id ?? TODOS_THREAD), dbPath, jobs: () => jobStore.all(), stuck: (b) => events?.stuck(b) });
 // The job records over time, for the Usage modal's Workers view: GET /api/jobs.
 const jobsView = handleJobs(jobStore);
 // The job behind a commit (its Job trailer): GET /api/why/<repo>/<commit>, what `rexcel why` prints, as JSON.
@@ -889,7 +889,7 @@ const serve = async (req, res) => {
 	}
 	// What fills the main chat's context, live (context.ts). Read-only.
 	if (url.pathname === "/api/context") {
-		const out = await contextView(root, ctx, { compactAt: COMPACT_AT, limit: CONTEXT_LIMIT }).catch((e) => (console.log(`log: context: ${e?.message ?? e}`), undefined));
+		const out = await contextView(root, ctx, { compactAt: COMPACT_AT, limit: CONTEXT_LIMIT, leanSections: liveSections }).catch((e) => (console.log(`log: context: ${e?.message ?? e}`), undefined));
 		return out ? json(req, res, out) : res.writeHead(404).end();
 	}
 	if (url.pathname === "/api/messages") {

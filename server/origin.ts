@@ -22,16 +22,21 @@
 //   LOG_TOKEN_FILE    the token file (default ~/.config/log/api-token, 0600)
 // origins.json sits in log's home: { "web": ["https://…"], "embed": "https://…:8443" }.
 import { MAX_LOGINS } from "./optional.ts";
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
 
+type OriginsFile = { web?: unknown; embed?: unknown };
+type ReqLike = { headers?: IncomingHttpHeaders; method?: string; url?: string } | IncomingHttpHeaders | null | undefined;
+type EmbedHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean> | boolean;
+
 export const mainPort = () => Number(process.env.REXCEL_PORT) || 4747;
 export const embedPort = () => Number(process.env.EMBED_PORT) || (mainPort() === 4747 ? 4748 : mainPort() + 1000);
 
 // An origin as the browser serializes it (scheme://host[:port], no path), or undefined.
-const asOrigin = (s) => {
+const asOrigin = (s: unknown): string | undefined => {
 	try {
 		const u = new URL(String(s).trim());
 		if (!/^https?:$/.test(u.protocol) || u.username || u.password || (u.pathname !== "/" && u.pathname !== "") || u.search || u.hash) return undefined;
@@ -40,15 +45,15 @@ const asOrigin = (s) => {
 		return undefined;
 	}
 };
-const many = (v) => (Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : []).map(asOrigin).filter(Boolean);
+const many = (v: unknown): string[] => (Array.isArray(v) ? v : typeof v === "string" ? v.split(",") : []).map(asOrigin).filter((x): x is string => Boolean(x));
 
 // Set once at startup by log.ts: origins.json and the tailnet's https origin (https://<DNSName>).
-const config = { file: {}, tailnet: undefined };
-export const configureOrigins = ({ file, tailnet } = {}) => {
-	if (file) config.file = file && typeof file === "object" ? file : {};
+const config: { file: OriginsFile; tailnet: string | undefined } = { file: {}, tailnet: undefined };
+export const configureOrigins = ({ file, tailnet }: { file?: unknown; tailnet?: unknown } = {}) => {
+	if (file) config.file = file && typeof file === "object" ? (file as OriginsFile) : {};
 	if (tailnet !== undefined) config.tailnet = asOrigin(tailnet);
 };
-export const readOriginsFile = (home) => {
+export const readOriginsFile = (home: string): OriginsFile => {
 	try {
 		return JSON.parse(readFileSync(join(home, "origins.json"), "utf8"));
 	} catch {
@@ -56,7 +61,7 @@ export const readOriginsFile = (home) => {
 	}
 };
 // The tailnet's https origin from `tailscale status --json` (Self.DNSName), or undefined.
-export const tailnetOrigin = (statusJson) => {
+export const tailnetOrigin = (statusJson: string): string | undefined => {
 	try {
 		const name = String(JSON.parse(statusJson)?.Self?.DNSName ?? "").replace(/\.$/, "");
 		return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(name) ? `https://${name.toLowerCase()}` : undefined;
@@ -66,11 +71,11 @@ export const tailnetOrigin = (statusJson) => {
 };
 
 // The embed origin for the tailnet (or wherever the view is not on localhost), or undefined when none is known.
-export const embedOrigin = () => asOrigin(process.env.EMBED_ORIGIN ?? "") ?? many(config.file.embed)[0] ?? (config.tailnet && `${config.tailnet}:8443`);
+export const embedOrigin = (): string | undefined => asOrigin(process.env.EMBED_ORIGIN ?? "") ?? many(config.file.embed)[0] ?? (config.tailnet ? `${config.tailnet}:8443` : undefined);
 // Every origin the embed content may be served from: never a web-view origin.
-export const embedOrigins = () => new Set([`http://localhost:${embedPort()}`, `http://127.0.0.1:${embedPort()}`, embedOrigin()].filter(Boolean));
+export const embedOrigins = (): Set<string> => new Set([`http://localhost:${embedPort()}`, `http://127.0.0.1:${embedPort()}`, embedOrigin()].filter((x): x is string => Boolean(x)));
 // log's own web-view origins. The embed origins are taken out, whatever the config says.
-export const webOrigins = () => {
+export const webOrigins = (): Set<string> => {
 	const p = mainPort();
 	const s = new Set([`http://localhost:${p}`, `http://127.0.0.1:${p}`, ...many(process.env.LOG_WEB_ORIGIN), ...many(config.file.web), ...(config.tailnet ? [config.tailnet] : [])]);
 	for (const e of embedOrigins()) s.delete(e);
@@ -78,8 +83,8 @@ export const webOrigins = () => {
 };
 
 // The request (or its headers) comes from the web view itself.
-export const sameOrigin = (req) => {
-	const h = req?.headers ?? req ?? {};
+export const sameOrigin = (req: ReqLike): boolean => {
+	const h: IncomingHttpHeaders = (req && "headers" in req && req.headers && typeof req.headers === "object" ? (req.headers as IncomingHttpHeaders) : (req as IncomingHttpHeaders)) ?? {};
 	const origin = h.origin;
 	if (typeof origin !== "string" || !webOrigins().has(origin)) return false;
 	const site = h["sec-fetch-site"];
@@ -98,19 +103,19 @@ const accountHome = () => {
 };
 export const tokenFile = () => process.env.LOG_TOKEN_FILE || join(accountHome(), ".config", "log", "api-token");
 // Reads the token, making it (32 random bytes, hex; the file 0600, its folder 0700) when there is none.
-export const ensureToken = (file) => {
+export const ensureToken = (file: string): string => {
 	mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
 	try {
 		writeFileSync(file, `${randomBytes(32).toString("hex")}\n`, { mode: 0o600, flag: "wx" });
 	} catch (e) {
-		if (e.code !== "EEXIST") throw e;
+		if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
 	}
 	chmodSync(file, 0o600);
 	const t = readFileSync(file, "utf8").trim();
 	if (t.length < 32) throw new Error(`${file}: too short to be log's token`);
 	return t;
 };
-export const tokenOk = (req, token) => {
+export const tokenOk = (req: { headers?: IncomingHttpHeaders } | null | undefined, token: string | undefined): boolean => {
 	const got = req?.headers?.[TOKEN_HEADER];
 	if (!token || typeof got !== "string") return false;
 	const a = Buffer.from(got),
@@ -118,17 +123,18 @@ export const tokenOk = (req, token) => {
 	return a.length === b.length && timingSafeEqual(a, b);
 };
 // A request to the main port that may change state: anything but GET and HEAD.
-export const readOnlyMethod = (m) => m === "GET" || m === "HEAD";
-export const writeAllowed = (req, token) => readOnlyMethod(req.method) || sameOrigin(req) || tokenOk(req, token);
+export const readOnlyMethod = (m: string | undefined): boolean => m === "GET" || m === "HEAD";
+export const writeAllowed = (req: { method?: string; headers?: IncomingHttpHeaders }, token: string | undefined): boolean =>
+	readOnlyMethod(req.method) || sameOrigin(req) || tokenOk(req, token);
 
 // ---- What only the embed origin serves ----
 // /media files a browser could render as active content, by extension (files.ts types by extension; anything else
 // it serves as text/plain or binary with nosniff, or as video/audio).
 export const EMBED_MEDIA = /\.(html?|xhtml|xht|svg|svgz|xml|xsl|xslt|pdf)$/i;
-export const embedOnly = (pathname) => {
+export const embedOnly = (pathname: string): boolean => {
 	if (pathname === "/api/artifacts/embed" || /^\/api\/artifacts\/[^/]+\/frame$/.test(pathname)) return true;
 	if (!pathname.startsWith("/media/")) return false;
-	let name;
+	let name: string;
 	try {
 		name = decodeURIComponent(pathname);
 	} catch {
@@ -143,11 +149,11 @@ export const embedOnly = (pathname) => {
 // and an <img> (image: an SVG there can't script) stay on the main port: a cross-origin redirect would strip their
 // Origin and the embed origin's CORS with it, and neither renders the bytes as a document. ?meta is JSON: main port.
 // files.ts checks the type it actually serves too (pageOnEmbed), so a name like x.txt linked to a PDF goes as well.
-export const embedFile = (url) => url.pathname === "/api/file" && !url.searchParams.has("meta") && EMBED_MEDIA.test(String(url.searchParams.get("path") ?? "").replace(/[\s.]+$/, ""));
-export const rendersAsPage = (req) => !["empty", "image"].includes(req.headers?.["sec-fetch-dest"]);
+export const embedFile = (url: URL): boolean => url.pathname === "/api/file" && !url.searchParams.has("meta") && EMBED_MEDIA.test(String(url.searchParams.get("path") ?? "").replace(/[\s.]+$/, ""));
+export const rendersAsPage = (req: { headers?: IncomingHttpHeaders }): boolean => !["empty", "image"].includes(String(req.headers?.["sec-fetch-dest"] ?? ""));
 // Where the web view behind this request finds the embed origin: on localhost, the same host at the embed port;
 // through Tailscale serve (or any other host), the configured embed origin; undefined when none is configured.
-export const embedBaseFor = (req) => {
+export const embedBaseFor = (req: { headers?: IncomingHttpHeaders }): string | undefined => {
 	const h = req.headers ?? {};
 	const m = /^(localhost|127\.0\.0\.1):(\d+)$/.exec(h.host ?? "");
 	if (m && Number(m[2]) === mainPort() && !h["x-forwarded-for"] && !h["tailscale-user-login"]) return `http://${m[1]}:${embedPort()}`;
@@ -167,20 +173,20 @@ export const embedCsp = () => {
 // The embed port's handler: GET/HEAD of embedOnly paths only, each answered through handle(req, res, url) (log.ts
 // routes them to artifacts.ts and files.ts) with the CSP and nosniff on every response, whatever it set itself
 // (a stricter CSP it set stays: both apply). The web view reads frames across origins: CORS for its origins only.
-export const embedServe = (handle) => async (req, res) => {
+export const embedServe = (handle: EmbedHandler) => async (req: IncomingMessage, res: ServerResponse) => {
 	const csp = embedCsp();
 	const writeHead = res.writeHead.bind(res);
-	res.writeHead = (code, ...rest) => {
-		let headers = rest.find((x) => x && typeof x === "object") ?? {};
-		const reason = rest.find((x) => typeof x === "string");
+	res.writeHead = ((code: number, ...rest: unknown[]) => {
+		let headers: Record<string, unknown> = (rest.find((x) => x && typeof x === "object") as Record<string, unknown> | undefined) ?? {};
+		const reason = rest.find((x): x is string => typeof x === "string");
 		headers = { ...headers };
 		const own = Object.keys(headers).find((k) => k.toLowerCase() === "content-security-policy");
 		const theirs = own ? [headers[own]].flat() : [];
 		if (own) delete headers[own];
 		headers["content-security-policy"] = [...theirs, csp];
 		headers["x-content-type-options"] = "nosniff";
-		return reason ? writeHead(code, reason, headers) : writeHead(code, headers);
-	};
+		return reason ? writeHead(code, reason, headers as never) : writeHead(code, headers as never);
+	}) as ServerResponse["writeHead"];
 	res.setHeader("content-security-policy", csp);
 	res.setHeader("x-content-type-options", "nosniff");
 	res.setHeader("cache-control", "no-cache");
@@ -191,9 +197,9 @@ export const embedServe = (handle) => async (req, res) => {
 	}
 	res.setHeader("vary", "origin");
 	if (!readOnlyMethod(req.method)) return res.writeHead(405, { allow: "GET, HEAD", "content-type": "text/plain" }).end("the embed origin takes GET and HEAD only");
-	let url;
+	let url: URL;
 	try {
-		url = new URL(req.url, "http://embed");
+		url = new URL(req.url ?? "", "http://embed");
 	} catch {
 		return res.writeHead(400).end();
 	}
@@ -203,7 +209,7 @@ export const embedServe = (handle) => async (req, res) => {
 };
 // The main port's answer for an embedOnly path: a 302 to the same path on the embed origin, or 403 when the view's
 // host has no embed origin configured.
-export const toEmbed = (req, res) => {
+export const toEmbed = (req: IncomingMessage, res: ServerResponse) => {
 	const base = embedBaseFor(req);
 	if (!base) return res.writeHead(403, { "content-type": "text/plain" }).end("served on the embed origin only, and none is configured for this host (EMBED_ORIGIN)");
 	return res.writeHead(302, { location: `${base}${req.url}`, "cache-control": "no-store" }).end();
@@ -211,7 +217,7 @@ export const toEmbed = (req, res) => {
 // The main port's first word on every request (log.ts serve, before any route): an embedOnly path goes to the embed
 // origin; a state-changing request that is neither the view's (sameOrigin) nor the token's is refused, its body unread;
 // /api/origins says where this view's embed origin is. True when it answered.
-export const frontDoor = (req, res, url, token) => {
+export const frontDoor = (req: IncomingMessage, res: ServerResponse, url: URL, token: string | undefined): boolean => {
 	if (embedOnly(url.pathname) || (embedFile(url) && rendersAsPage(req))) return toEmbed(req, res), true;
 	// OTLP from Claude Code on the user's laptops (usage/otel.ts): no page and no token, so the user's tailnet login instead.
 	const otlp = url.pathname.startsWith("/v1/") && MAX_LOGINS.has(String(req.headers["tailscale-user-login"] ?? "").toLowerCase());

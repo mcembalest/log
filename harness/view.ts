@@ -54,23 +54,32 @@ const NOTE = "(Routine wake: your transcript is out of view to save cost; your r
 // routine run keeps it lean (12-15: the daily round's own mailbox delivery flipped this thread's wake to the full 256k
 // view, $2.06); the user joining it, or a note steered into a run they started, gets the full view.
 const MAIL = /^(\d+ messages from other threads|\[[^\]]* · third person: )/;
-// Index of the routine trigger that started the current turn, or -1 if the turn is not a lean wake.
-export const leanStart = (messages: readonly any[]) => {
+// Index of the routine trigger that started the current (or, with includeCompleted, the latest finished) turn,
+// or -1 if that turn is not a lean wake.
+export const leanStart = (messages: readonly any[], { includeCompleted = false }: { includeCompleted?: boolean } = {}) => {
+	let i = messages.length - 1;
+	if (includeCompleted) {
+		while (i >= 0 && (messages[i].role === "system" || (messages[i].role === "assistant" && messages[i].stopReason !== "toolUse"))) i--;
+	}
 	let start = -1;
-	for (let i = messages.length - 1; i >= 0; i--) {
+	for (; i >= 0; i--) {
 		const m = messages[i];
 		if (m.role === "assistant" && m.stopReason !== "toolUse") break; // the previous run's last answer
 		if (m.role === "user") start = i;
 	}
 	if (start < 0 || !ROUTINE.test(textOf(messages[start].content).trimStart())) return -1;
-	for (let i = start + 1; i < messages.length; i++) {
-		const t = textOf(messages[i].content).trimStart();
-		if (messages[i].role === "user" && !ROUTINE.test(t) && !MAIL.test(t)) return -1;
+	for (let j = start + 1; j < messages.length; j++) {
+		const t = textOf(messages[j].content).trimStart();
+		if (messages[j].role === "user" && !ROUTINE.test(t) && !MAIL.test(t)) return -1;
 	}
 	return start;
 };
-export const leanView = (messages: readonly any[], extraSections?: Record<string, string | null>) => {
-	const start = leanStart(messages);
+export const leanView = (
+	messages: readonly any[],
+	extraSections?: Record<string, string | null>,
+	opts?: { includeCompleted?: boolean },
+) => {
+	const start = leanStart(messages, opts);
 	if (start < 0) return undefined;
 	const m = messages[start];
 	const content = typeof m.content === "string" ? NOTE + m.content : [{ type: "text", text: NOTE }, ...(m.content ?? [])];

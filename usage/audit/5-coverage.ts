@@ -65,20 +65,21 @@ const modelCallsIn = (f) => {
 };
 const docsSh = `${REAL_HOME}/Ref/software/rex/update.sh`;
 const shCalls = existsSync(docsSh) && /claude|anthropic/i.test(readFileSync(docsSh, "utf8"));
-console.log(`notes into log: ${JSON.stringify(kinds)}; model calls in code: night.mjs ${modelCallsIn("night.mjs")}, events.mjs ${modelCallsIn("workers/events.ts")}, rex docs update.sh ${shCalls}`);
+console.log(`notes into log: ${JSON.stringify(kinds)}; model calls in code: night.ts ${modelCallsIn("server/night.ts")}, events.ts ${modelCallsIn("workers/events.ts")}, rex docs update.sh ${shCalls}`);
 db.close();
 
 // --- Workers: Claude Code sessions ---
-const root = `${REAL_HOME}/.claude/projects`;
+const roots = [`${REAL_HOME}/.claude/projects`, `${REAL_HOME}/.claude-personal/projects`];
 const files = [];
 const walk = (d) => {
+	if (!existsSync(d)) return;
 	for (const e of readdirSync(d, { withFileTypes: true })) {
 		const p = join(d, e.name);
 		if (e.isDirectory()) walk(p);
 		else if (e.name.endsWith(".jsonl") && statSync(p).mtimeMs >= week) files.push(p);
 	}
 };
-walk(root);
+for (const root of roots) walk(root);
 const calls = new Map(); // message.id -> { at, model, u, cwd, sub, session }
 // A session's folder: the first cwd its main file records (a subagent file, at any depth under <session>/subagents/, belongs to <session>.jsonl).
 const firstCwd = new Map();
