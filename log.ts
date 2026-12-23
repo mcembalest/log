@@ -37,7 +37,7 @@ import { readTopic, stringOf } from "./memory/memtable.ts";
 import { repeated } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
 import { cuttable, interrupt } from "./server/steer.ts";
-import { alertNote } from "./server/backup.ts";
+import { loadOptionalModules } from "./server/optional.ts";
 import { startEvents } from "./workers/events.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./ref/files.ts";
@@ -59,7 +59,6 @@ import { closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGate
 import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
 import { createPluginRegistry } from "./server/plugins.ts";
-import { personalPlugins } from "./plugins/personal.ts";
 import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
 import { rawView } from "./artifacts/raw.ts";
 import { contextView } from "./harness/context.ts";
@@ -68,14 +67,12 @@ import { startArtifacts } from "./artifacts/artifacts.ts";
 import { ownersKeepTodos } from "./todos/owners.ts";
 import { THIRD, thirdInput } from "./artifacts/docs.ts";
 import { artifactExtension } from "./artifacts/tool.ts";
-import { shareLine } from "./server/sharing.ts";
 import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile, rendersAsPage, tailnetOrigin, toEmbed, tokenFile, webOrigins } from "./server/origin.ts";
 import { drivers, setWorkerModel, signedIn, warmAccounts, WORKER_MODELS } from "./harness/drivers.ts";
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, setNeonPlan, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
 import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, createSys1ResultStore, createSys2ResultStore, sqlTool, tracepressTool } from "./server/codemode-calls.ts";
-import { migrate as migrateSideFiles } from "./scripts/one-record.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
 import { authPath, credentials, envModel, modelName, MODELS, piAdapters } from "./harness/models.ts";
@@ -112,6 +109,7 @@ await new Promise((resolve) => {
 // ends with it.
 export const LAUNCHD = !!process.env.REXCEL_LAUNCHD;
 export const dir = import.meta.dirname;
+const { alertNote, personalPlugins, shareLine, migrateSideFiles } = await loadOptionalModules(dir);
 export const home = logHome();
 export const dbPath = `${home}/log.sqlite`;
 const memDb = memoryDb(home);
@@ -611,11 +609,10 @@ const lifetime = async () => (await harness.usage(ctx)).models;
 recordUsageDaily(home, lifetime);
 // Daily snapshots of log.sqlite (memory included) and this repo, kept locally and in R2 (backup.ts). It runs in a child so
 // the server never blocks: at startup, then hourly (a day already snapshotted and uploaded is skipped).
-const runBackup = () =>
+const runBackup = () => existsSync(join(dir, "server", "backup.ts")) &&
 	execFile(process.execPath, [join(dir, "server", "backup.ts")], { timeout: 1_800_000 }, (e, out, err) => {
 		if (out.trim()) console.log(out.trim());
 		if (e) console.log("log: backup failed", err.trim() || e.message);
-		// One note a day to the main chat on a failure or a stale restic day (backup.ts alertNote); a success sends nothing.
 		const note = alertNote(e, err);
 		if (note) root.submit({ ...thirdInput(note, "log backup"), whenBusy: "followUp" }, ctx).catch((x) => console.log("log: backup alert failed", x));
 	});
