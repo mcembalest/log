@@ -2,11 +2,12 @@
 # Log's command line: jobs, and the few things that need a shell.
 #
 #   rexcel run '> PROMPT' | 'COMMAND' [--cwd DIR] [--model haiku|sonnet|opus] [--name NAME] [--todo ID] [--from THREAD]
-#              [--heavy] [--key KEY] [--after JOB]... [--task FILE] [--allow HOST]... [--account ap|personal] [--uncontained] [--wait]
+#              [--heavy|--light] [--key KEY] [--after JOB]... [--task FILE] [--allow HOST]... [--account ap|personal] [--uncontained] [--wait]
 #                  one job: a program Rex starts, in a window of its `jobs` session (workers/runner.ts). A prompt runs
 #                  Claude in a container on its own worktree of the repo DIR is in; --uncontained runs it on the Mac.
 #                  --after waits for other jobs and fails if one of them did
-#                  --heavy shares one host slot across CPU-intensive shell jobs
+#                  --heavy shares one CPU slot and sets LOG_JOB_THREADS. Direct encodes and Blender renders opt in automatically.
+#                  --light bypasses detection for a cheap shell command.
 #                  --key KEY repeats a shell submission safely within the originating thread
 #   rexcel status JOB          outcome, owner and what the job is waiting for
 #   rexcel jobs [N]              the latest jobs
@@ -31,10 +32,16 @@ S=${REXCEL_SESSION:-rexcel}
 mkdir -p "$H"
 export REXCEL_HOME=$H LOG_HOME=$H
 RUNNER=$DIR/workers/runner.ts
-AGENT=local.log.rexcel.log # the launchd job that runs log (rexcel daemon), when loaded; local.log.log.server after the home-layout move
+profile() {
+  if [ -f "$DIR/installation/profile.json" ]; then
+    /usr/bin/plutil -extract "$1" raw -o - "$DIR/installation/profile.json" 2>/dev/null && return
+  fi
+  printf '%s' "$2"
+}
 agent_loaded() {
-  local l
-  for l in local.log.log.server local.log.rexcel.log; do
+  local l prefix
+  prefix=$(profile launchPrefix local.log.)
+  for l in "${prefix}log.server" "${prefix}rexcel.log"; do
     launchctl print "gui/$(id -u)/$l" > /dev/null 2>&1 && { AGENT=$l; return 0; }
   done
   return 1
@@ -161,11 +168,14 @@ open_items() {
 # back the old link, which install-guard saved in $H/gws-guard.prev.
 GWS=$HOME/.local/bin/gws
 GUARD=$DIR/workers/gws-guard
-GKEY=(-s rexcel-google-login -a ${LOG_GOOGLE_ACCOUNT})
+
 GSCOPES=https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/presentations,https://www.googleapis.com/auth/documents.readonly,https://www.googleapis.com/auth/spreadsheets.readonly,https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/calendar.readonly
 google() {
+  local account=${LOG_GOOGLE_ACCOUNT:-$(profile googleAccount "")}
+  local -a GKEY=(-s "$(profile googleItem rexcel-google-login)" -a "$account")
   case ${1:-status} in
     import) # rexcel google import ~/Downloads/client_secret_….json: into the Keychain, then delete the file
+      [ -n "$account" ] || { echo "Set LOG_GOOGLE_ACCOUNT first" >&2; return 2; }
       local f=${2:-} j
       [ -f "$f" ] || { echo "usage: rexcel google import CLIENT_SECRET.json" >&2; return 2; }
       j=$(jq -ce '(.installed // .web) | {client_id, client_secret, project_id}' "$f") || { echo "? not an OAuth client JSON" >&2; return 1; }

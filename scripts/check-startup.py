@@ -1,0 +1,80 @@
+"""Boot a fresh Log in isolation and exercise the app and media endpoints."""
+import http.client
+import json
+import pathlib
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+
+def port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def check():
+    repo = pathlib.Path(__file__).resolve().parents[1]
+    executable = shutil.which("bun")
+    assert executable
+    with tempfile.TemporaryDirectory() as folder:
+        home = pathlib.Path(folder)
+        state = home / ".log"
+        media = state / "media"
+        media.mkdir(parents=True)
+        main, embed = port(), port()
+        while main == embed:
+            embed = port()
+        env = dict(HOME=folder, TMPDIR=folder, LOG_HOME=str(state),
+                   LOG_TOKEN_FILE=str(home / "token"), PATH=str(pathlib.Path(executable).parent),
+                   REXCEL_PORT=str(main), EMBED_PORT=str(embed), REXCEL_SESSION="smoke-test")
+        process = subprocess.Popen([executable, "log.ts"], cwd=repo, env=env)
+
+        def get(path, headers=None):
+            conn = http.client.HTTPConnection("127.0.0.1", main, timeout=3)
+            try:
+                conn.request("GET", path, headers=headers or {})
+                response = conn.getresponse()
+                return response.status, response.headers, response.read()
+            finally:
+                conn.close()
+
+        try:
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline:
+                if process.poll() is not None:
+                    raise RuntimeError("server exited during startup")
+                try:
+                    status, _, data = get("/api/health")
+                    if status == 200 and json.loads(data)["ok"]:
+                        break
+                except OSError:
+                    pass
+                time.sleep(.15)
+            else:
+                raise RuntimeError("server failed to become ready")
+            for path in ["/", "/api/rooms", "/api/messages?before=9007199254740991"]:
+                assert get(path)[0] == 200, path
+            for ext in ["pdf", "mp4"]:
+                fixture = media / ("sample." + ext)
+                with fixture.open("wb") as stream:
+                    stream.seek(8 * 1024 * 1024)
+                    stream.write(b"tail")
+                status, headers, data = get("/api/file?path=/media/" + fixture.name,
+                                            {"Range": "bytes=-4", "Sec-Fetch-Dest": "empty"})
+                assert status == 206 and data == b"tail" and headers["Content-Length"] == "4", (status, ext)
+            print("Fresh installation, chat, rooms and media ranges passed")
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+if __name__ == "__main__":
+    check()

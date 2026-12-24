@@ -7,3 +7,5 @@ web/dist-runtime/
 /node_modules/
 share/.wrangler/
 share/out/
+
+/installation/

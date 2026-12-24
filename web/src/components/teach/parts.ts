@@ -191,7 +191,7 @@ export const PARTS: Part[] = [
     id: "log/process",
     name: "where it runs",
     sub: "one Bun process, the last good commit",
-    lines: ["One Bun process, launchd's local.log.log.server, serves the app, the harness and the timers from ~/.log/live, the active release.", "A watchdog checks it every minute and pushes the user; a dead-man on Cloudflare pushes them if the mini itself goes quiet."],
+    lines: ["One Bun process serves the app, the harness and the timers from ~/.log/live, the active release.", "A watchdog checks it every minute and pushes the user; a dead-man on Cloudflare pushes them if the mini itself goes quiet."],
     links: [
       { file: "server/release.ts", sym: "releaseIdentity", does: "the release reported by the running server" },
       { file: "log.ts", sym: "SERVER_LABEL", does: "the server's launchd job" },

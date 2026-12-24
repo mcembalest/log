@@ -586,7 +586,7 @@ final class App: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDele
     // ---- Restart, from outside the server ----
     // This is the restart that works when the server can't answer (dead, hung, crashed): it never talks to the server,
     // only to launchd. The contact card's Restart (/api/restart) is the other one, for a server that is up.
-    let agent = "local.log.rexcel.log" // the launchd job that runs `rexcel daemon`
+    let agent = Bundle.main.bundleIdentifier ?? "local.log.rexcel.log" // the launchd job that runs `rexcel daemon`
 
     func showMenu() {
         let menu = NSMenu()

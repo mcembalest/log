@@ -54,6 +54,8 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const HOME = homedir();
+const profileFile = join(ROOT, "installation/profile.json");
+const prefix: string = (existsSync(profileFile) && JSON.parse(readFileSync(profileFile,"utf8")).launchPrefix) || "local.log.";
 const TEACH = join(ROOT, "web/src/components/teach");
 const MAX = 15;
 const OFFLINE = process.argv.includes("--offline");
@@ -153,7 +155,7 @@ const NOT_DRAWN = {
 	"personal.ts": "The user's personal organs (tweets, sharing, reading, scan, night) registered via plugins.ts: each organ is drawn or listed on its own",
 };
 // launchd jobs no picture or part names on purpose.
-const JOBS_NOT_DRAWN = { "local.log.rexcel": "runs once at login: opens Rex, the workbook and the menu bar app", "local.log.log.watchdog": "outside Log on purpose: asks /api/health each minute and pushes to the user when Log is down" };
+const JOBS_NOT_DRAWN = { [prefix + "rexcel"]: "runs once at login: opens Rex, the workbook and the menu bar app", [prefix + "log.watchdog"]: "outside Log on purpose: asks /api/health each minute and pushes to the user when Log is down" };
 
 let failed = 0;
 let warned = 0;
@@ -264,7 +266,7 @@ const kinds = (() => {
 each(/(?<![\w./-])((?:log|pi)\.[a-z][\w-]*)\b(?!\.)/g, (m, f) => {
 	if (new RegExp(`\\.(${EXT})$`).test(m[1])) return;
 	names++;
-	if (existsSync(join(HOME, "Library/LaunchAgents", `local.log.${m[1]}.plist`))) return; // a launchd service (Services tab)
+	if (existsSync(join(HOME, "Library/LaunchAgents", `${prefix}${m[1]}.plist`))) return; // a launchd service (Services tab)
 	if (kinds && !kinds.has(m[1])) fail(`${f}: names entry or document kind ${m[1]}, not in log.sqlite (${[...kinds].join(" ")})`);
 });
 // API routes, against the server's code.
@@ -363,7 +365,7 @@ follow("log.ts");
 for (const m of [...modules].map((p) => basename(p))) if (!logTsx.includes(m) && NOT_DRAWN[m] === undefined) fail(`teach: log runs ${m}, but no picture or part names it (name it in a part, or add it to NOT_DRAWN with why)`);
 for (const m of Object.keys(NOT_DRAWN)) if (![...modules].some((p) => basename(p) === m)) warn(`NOT_DRAWN lists ${m}, which log.ts no longer runs`);
 const agents = join(HOME, "Library/LaunchAgents");
-const jobs = existsSync(agents) ? readdirSync(agents).filter((p) => p.startsWith("local.log.log")).map((p) => p.replace(/\.plist$/, "")) : [];
+const jobs = existsSync(agents) ? readdirSync(agents).filter((p) => p.startsWith(prefix + "log")).map((p) => p.replace(/\.plist$/, "")) : [];
 let loaded = "";
 try {
 	loaded = execFileSync("launchctl", ["list"], { encoding: "utf8" });

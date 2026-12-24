@@ -1,3 +1,4 @@
+import { installation } from "../server/installation.ts";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -5,10 +6,10 @@ import { DEFAULT_EFFORT, NEON, neonEffort } from "./agy.ts";
 
 const piDir = `${homedir()}/.pi/agent`;
 export const authPath = `${piDir}/auth.json`;
-export const GOOGLE_KEY_ITEM = "log-gemini-token-work";
+export const GOOGLE_KEY_ITEM = installation.geminiWork;
 export const TYPESAFE_KEY_ITEM = "typesafe-api";
-export const CLOUDFLARE_KEY_ITEM = "log-cloudflare-token";
-export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || "";
+export const CLOUDFLARE_KEY_ITEM = installation.cloudflareItem;
+export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || installation.cloudflareAccount;
 
 const keychainCache = new Map<string, string | null>();
 export const keychainSecret = (item: string): string | undefined => {

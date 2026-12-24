@@ -1,6 +1,7 @@
 // Report the live release, session status and event-loop delays on GET /api/health.
 import type { ServerResponse } from "node:http";
 import { health } from "./heal.ts";
+import { hostCapacity } from "../workers/capacity.ts";
 import { releaseIdentity } from "./release.ts";
 
 // Record event-loop stalls without collecting request bodies, filenames or user identifiers.
@@ -35,5 +36,5 @@ export function serveHealth(res: ServerResponse, {dir, home, build, startedAt, f
 	const h = health(home, { startedAt, failure });
 	const failed = plugins.failed();
 	res.writeHead(h.ok ? 200 : 503, headers);
-	return res.end(JSON.stringify({ ...h, release, stalls, plugins: plugins.names(), ...(failed.length ? { pluginsFailed: failed } : {}) }));
+	return res.end(JSON.stringify({ ...h, release, stalls, capacity: hostCapacity(), plugins: plugins.names(), ...(failed.length ? { pluginsFailed: failed } : {}) }));
 }

@@ -1,6 +1,7 @@
 // Native TracePress (Ziems/tracepress) tool for codemode: runs cached, lineage-tracked
 // map/reduce/fold pipelines over agent traces (JSON, in-memory JS rows, Claude Code, Codex,
 // Harbor, ATIF, OTLP) using TypeSafe Jev (System One Noul/Choice) and/or frontier LMs.
+import { installation } from "../server/installation.ts";
 import { execFile } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -74,7 +75,7 @@ async function keychainSecret(service: string): Promise<string | undefined> {
 async function buildEnv(): Promise<NodeJS.ProcessEnv> {
 	const env: NodeJS.ProcessEnv = { ...process.env, TRACEPRESS_TELEMETRY: "0" };
 	const [gem, ts] = await Promise.all([
-		env.GEMINI_API_KEY ? Promise.resolve(env.GEMINI_API_KEY) : keychainSecret("log-gemini-token-work"),
+		env.GEMINI_API_KEY ? Promise.resolve(env.GEMINI_API_KEY) : keychainSecret(installation.geminiWork),
 		env.TYPESAFE_API_KEY ? Promise.resolve(env.TYPESAFE_API_KEY) : keychainSecret("typesafe"),
 	]);
 	if (gem) env.GEMINI_API_KEY = gem;

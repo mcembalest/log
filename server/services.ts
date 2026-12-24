@@ -3,12 +3,13 @@
 // routes (tailscale serve); the edges between them, each with its evidence; the last deploys; and the requests this
 // server heard per caller per minute (hear(), kept in memory for a day). A sampler appends each change (a service up,
 // down, restarted, healthy or not) to ~/.log/services.jsonl, so the explorer can draw a service's history.
+import { installation } from "./installation.ts";
 import { execFile } from "node:child_process";
 import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-const PREFIX = "local.log."; // launchd labels of Log's agents
+const PREFIX = installation.launchPrefix; // launchd labels of Log's agents
 const run = promisify(execFile);
 const HOME = process.env.HOME ?? "";
 const AGENTS = join(HOME, "Library/LaunchAgents");

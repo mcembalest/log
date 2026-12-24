@@ -1,3 +1,4 @@
+import { installation } from "../server/installation.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -55,10 +56,10 @@ test("workers and nightly include Claude (AP/Personal) and Gemini Helium/Neon (A
 		assert.equal(opusAp?.who, "AP");
 
 		assert.equal(notReady({ "workers.account": "ap" }, authPath, (a) => a === "ap", () => true, dir), undefined);
-		assert.match(notReady({ "workers.account": "ap" }, authPath, () => false, () => true, dir) ?? "", /log-claude-token/);
+		assert.ok((notReady({ "workers.account": "ap" }, authPath, () => false, () => true, dir) ?? "").includes(installation.claudeWork));
 		assert.equal(notReady({ "workers.model": "helium", "workers.account": "ap" }, authPath, () => false, (a) => a === "ap", dir), undefined);
-		assert.match(notReady({ "workers.model": "neon", "workers.account": "personal" }, authPath, () => true, () => false, dir) ?? "", /log-gemini-token/);
-		assert.match(notReady({ "nightly.model": "helium", "nightly.account": "ap" }, authPath, () => true, () => false, dir) ?? "", /log-gemini-token-work/);
+		assert.ok((notReady({ "workers.model": "neon", "workers.account": "personal" }, authPath, () => true, () => false, dir) ?? "").includes(installation.geminiPersonal));
+		assert.ok((notReady({ "nightly.model": "helium", "nightly.account": "ap" }, authPath, () => true, () => false, dir) ?? "").includes(installation.geminiWork));
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

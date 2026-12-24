@@ -3,7 +3,7 @@
 // `bun scripts/typecheck.ts --update` writes the lower counts. Files with unstaged edits (another thread's work
 // in progress) only warn, so one thread's half-done edit doesn't block another's commit.
 import { spawnSync } from "node:child_process";
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,13 +24,19 @@ if (tsc.error || tsc.signal || loose.length || (tsc.status !== 0 && !Object.keys
 	console.error(`typecheck: tsc failed outright\n${tsc.error ?? (loose.slice(0, 12).join("\n") || tsc.signal || `exit ${tsc.status}`)}`);
 	process.exit(1);
 }
+const extraFile = join(root, "installation/type-debt.json");
+const extra: Record<string, number> = existsSync(extraFile) ? JSON.parse(readFileSync(extraFile, "utf8")) : {};
 const sorted = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
 if (process.argv[2] === "--update") {
-	writeFileSync(DEBT, JSON.stringify(sorted(now), null, "\t") + "\n");
+	const entries = Object.entries(now);
+	const save = (file: string, privateFile: boolean) => writeFileSync(file, JSON.stringify(sorted(Object.fromEntries(
+		entries.filter(([name]) => Object.hasOwn(extra, name) === privateFile))), null, "\t") + "\n");
+	save(DEBT, false);
+	if (existsSync(extraFile)) save(extraFile, true);
 	console.log(`type-debt: ${Object.values(now).reduce((a, b) => a + b, 0)} errors in ${Object.keys(now).length} files`);
 	process.exit(0);
 }
-const debt: Record<string, number> = JSON.parse(readFileSync(DEBT, "utf8"));
+const debt: Record<string, number> = { ...extra, ...JSON.parse(readFileSync(DEBT, "utf8")) };
 const dirty = new Set(spawnSync("git", ["diff", "--name-only"], { cwd: root, encoding: "utf8" }).stdout.split("\n").filter(Boolean));
 const fail: string[] = [];
 const warn: string[] = [];

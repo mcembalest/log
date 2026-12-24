@@ -4,6 +4,8 @@
 # log over Tailscale), zipped as DIR/log.zip.
 set -e
 cd "$(dirname "$0")"
+prefix=$(/usr/bin/plutil -extract launchPrefix raw -o - ../installation/profile.json 2>/dev/null) || prefix=local.log.
+case "$prefix" in *[!A-Za-z0-9.-]*|"") echo "Invalid launch prefix" >&2; exit 1;; esac
 APP=$HOME/Applications/log.app
 URL=""
 while [ $# -gt 0 ]; do
@@ -30,7 +32,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
 <dict>
   <key>CFBundleName</key><string>log</string>
   <key>CFBundleDisplayName</key><string>log</string>
-  <key>CFBundleIdentifier</key><string>local.log.rexcel.log</string>
+  <key>CFBundleIdentifier</key><string>${prefix}rexcel.log</string>
   <key>CFBundleExecutable</key><string>log</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>icon</string>

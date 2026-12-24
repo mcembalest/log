@@ -82,7 +82,7 @@
     <a href="#cfg-system">System</a>
     <a href="#cfg-places">Folders</a>
     <a href="#cfg-organs">Organ threads</a>
-    <div class="group">Codebase (96)</div>
+    <div class="group">Codebase (95)</div>
     <a href="#mod-server">Server &amp; Config</a>
     <a href="#mod-harness">Harness &amp; Models</a>
     <a href="#mod-workers">Workers &amp; Containment</a>
@@ -99,7 +99,7 @@
       <div><b>69</b>Declarative settings</div>
       <div><b>10</b>Thread &amp; worker models</div>
       <div><b>6</b>Toggleable plugins</div>
-      <div><b>96</b>Documented modules</div>
+      <div><b>95</b>Documented modules</div>
     </div>
 
     <h2 id="architecture">Architecture</h2>
@@ -671,7 +671,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
     <h2 id="module-reference">Module Reference (from docstrings)</h2>
     <p class="lead-sm">Extracted automatically from leading module docstrings and exported symbols across the repository.</p>
     <section class="sub" id="mod-server">
-  <h3>Server &amp; Config <span class="muted">(29 modules)</span></h3>
+  <h3>Server &amp; Config <span class="muted">(30 modules)</span></h3>
   <p class="lead-sm">Declarative config generations, global activity control, listeners, plugins, and HTTP routes.</p>
   <div class="mod-grid">
     <article class="mod">
@@ -710,7 +710,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>takeWriterLock</code> <code>fastExits</code> <code>causeOf</code> <code>sameCause</code> <code>startRun</code> <code>holding</code> <code>endRun</code> <code>markRun</code> <code>notice</code> <code>health</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/health.ts</code><span class="muted">40 LOC</span></div>
+      <div class="mod-head"><code>server/health.ts</code><span class="muted">41 LOC</span></div>
       <p>Report the live release, session status and event-loop delays on GET /api/health.</p>
       <div class="exports"><code>serveHealth</code></div>
     </article>
@@ -718,6 +718,11 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="mod-head"><code>server/home.ts</code><span class="muted">8 LOC</span></div>
       <p>Log's runtime folder: LOG_HOME, else the older REXCEL_HOME, else ~/.rexcel.<br>Kept in its own tiny file so state.ts and config.ts never cycle with places.ts.</p>
       <div class="exports"><code>logHome</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/installation.ts</code><span class="muted">47 LOC</span></div>
+      <p>Installation-specific names, never credentials. The file travels with a<br>release, so a rollback also restores the previous service and account mapping.</p>
+      <div class="exports"><code>readInstallation</code> <code>installation</code> <code>isRelay</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>server/integrations.ts</code><span class="muted">18 LOC</span></div>
@@ -750,7 +755,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>mainPort</code> <code>embedPort</code> <code>configureOrigins</code> <code>readOriginsFile</code> <code>tailnetOrigin</code> <code>embedOrigin</code> <code>embedOrigins</code> <code>webOrigins</code> <code>sameOrigin</code> <code>TOKEN_HEADER</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/places.ts</code><span class="muted">87 LOC</span></div>
+      <div class="mod-head"><code>server/places.ts</code><span class="muted">88 LOC</span></div>
       <p>Places: the one list of where things live on the mini. files.ts ROOTS and backup.ts REPOS<br>read it. Today it holds the CURRENT paths; an old path becomes<br>an alias here rather than a symlink on disk. Paths are relative to $HOME.<br>  key      one per place<br>  path     where it is now, relative to $HOME<br>  aliases  old paths (relative to $HOME) that still name it<br>  root     the file viewer may open files under it (files.ts)<br>  backup   the key of its bundle in backup.ts when it is a git repo it bundles (the key stays [a-z]+: prune groups by it)</p>
       <div class="exports"><code>PlaceDef</code> <code>PlaceKey</code> <code>PLACES</code> <code>tilde</code> <code>placed</code> <code>placePath</code> <code>roots</code> <code>repos</code> <code>LABELS</code> <code>LabelKind</code></div>
     </article>
@@ -785,7 +790,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>NAME</code> <code>keychainSet</code> <code>keychainDelete</code> <code>fromPage</code> <code>secrets</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/services.ts</code><span class="muted">228 LOC</span></div>
+      <div class="mod-head"><code>server/services.ts</code><span class="muted">229 LOC</span></div>
       <p>GET /api/services: Log's background services, live and read-only. Each launchd agent (local.log.*) with its<br>state, pid, launchd's run count, last exit, the ports its process tree listens on and its health; the tailnet<br>routes (tailscale serve); the edges between them, each with its evidence; the last deploys; and the requests this<br>server heard per caller per minute (hear(), kept in memory for a day). A sampler appends each change (a service up,<br>down, restarted, healthy or not) to $LOG_HOME/services.jsonl, so the explorer can draw a service's history.</p>
       <div class="exports"><code>EDGES</code> <code>hear</code> <code>services</code> <code>history</code> <code>sample</code></div>
     </article>
@@ -822,7 +827,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   </div>
 </section>
 <section class="sub" id="mod-harness">
-  <h3>Harness &amp; Models <span class="muted">(19 modules)</span></h3>
+  <h3>Harness &amp; Models <span class="muted">(18 modules)</span></h3>
   <p class="lead-sm">Provider adapters, failover, prefix-stable context views, and driver discovery.</p>
   <div class="mod-grid">
     <article class="mod">
@@ -841,17 +846,12 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>AGY</code> <code>PROMPT_MAX</code> <code>NEON_ID</code> <code>NEON</code> <code>EFFORTS</code> <code>DEFAULT_EFFORT</code> <code>NEON_TOOLS</code> <code>agyDir</code> <code>threadDir</code> <code>PLANS</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>harness/compaction.ts</code><span class="muted">146 LOC</span></div>
-      <p>How log's context compacts: losslessly, with no model call. pi chooses the cut and keeps a<br>verbatim recent tail (everything from `firstKept` on); the hook replaces the range before it with a short fixed text<br>that this code builds (compactionText): the thread's open todos, the user's own messages from the replaced range verbatim,<br>and one line pointing at log.sqlite, where every entry stays verbatim and tools.history (history.ts) searches it.<br>Pinned files, the standing-asks ledger (standing.ts) and the keys (keys.ts) already reach every request as system<br>sections, so the text does not copy them. When it compacts (the 45k-150k band) is cost.ts.</p>
-      <div class="exports"><code>HOLD_POLL_MS</code> <code>compactionHook</code> <code>HISTORY_LINE</code> <code>TODOS_HEADING</code> <code>todoBrief</code> <code>threadTodos</code> <code>compactionText</code> <code>VERBATIM_HEADING</code> <code>VERBATIM_MAX_TOKENS</code> <code>stamp</code></div>
-    </article>
-<article class="mod">
       <div class="mod-head"><code>harness/context.ts</code><span class="muted">159 LOC</span></div>
       <p>What fills a thread's context, for the Context modal: GET /api/context (the main chat) and<br>GET /api/artifacts/&lt;id&gt;/context (a thread). Read-only.<br>- now: the tokens the model read on its last call (input + cache), the exact number, and where compaction starts.<br>- parts: what makes up the context the next call will send (pi's ContextView, plus the tool definitions), each part<br>  sized by its characters / 4 and scaled so the parts add up to `now`. Rules are the system prompt's sections.<br>- calls: the context size of each recent model call, oldest first, so filling and compactions show as a line.</p>
       <div class="exports"><code>sectionItems</code> <code>contextView</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>harness/drivers.ts</code><span class="muted">289 LOC</span></div>
+      <div class="mod-head"><code>harness/drivers.ts</code><span class="muted">290 LOC</span></div>
       <p>The contact card's three model rows: what log's threads run on, what a job runs on when it doesn't say, and what the<br>nightly jobs run on. Each option is one model, whose account pays (AP or Personal, with the email), and how (plan or<br>key, through which harness), read here and sent to the UI as finished phrases with the settings it stands for (`set`,<br>server/config.ts), which choosing it changes together.</p>
       <div class="exports"><code>PERSONAL_CLAUDE_DIR</code> <code>PERSONAL_CLAUDE_JSON</code> <code>WORKER_MODELS</code> <code>WORKER_HARNESS</code> <code>isGeminiWorkerModel</code> <code>geminiWorkerModelId</code> <code>workerSelection</code> <code>piPayer</code> <code>signedIn</code> <code>claudeCodePayer</code></div>
     </article>
@@ -911,7 +911,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>SqlOpKind</code> <code>SqlPlanNode</code> <code>SqlPlan</code> <code>compressDuckProfile</code> <code>parseSqlToPlan</code> <code>sqlTool</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>harness/tracepress.ts</code><span class="muted">360 LOC</span></div>
+      <div class="mod-head"><code>harness/tracepress.ts</code><span class="muted">361 LOC</span></div>
       <p>Native TracePress (Ziems/tracepress) tool for codemode: runs cached, lineage-tracked<br>map/reduce/fold pipelines over agent traces (JSON, in-memory JS rows, Claude Code, Codex,<br>Harbor, ATIF, OTLP) using TypeSafe Jev (System One Noul/Choice) and/or frontier LMs.</p>
       <div class="exports"><code>TracepressField</code> <code>TracepressSource</code> <code>TracepressMapSpec</code> <code>TracepressReduceSpec</code> <code>TracepressArgs</code> <code>buildRunnerPython</code> <code>runTracepress</code> <code>tracepressTool</code></div>
     </article>
@@ -923,10 +923,15 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   </div>
 </section>
 <section class="sub" id="mod-workers">
-  <h3>Workers &amp; Containment <span class="muted">(14 modules)</span></h3>
+  <h3>Workers &amp; Containment <span class="muted">(15 modules)</span></h3>
   <p class="lead-sm">One program per job: structured runners, Apple containers, egress proxy, and safegit worktrees.</p>
   <div class="mod-grid">
     <article class="mod">
+      <div class="mod-head"><code>workers/capacity.ts</code><span class="muted">43 LOC</span></div>
+      <p>A budget is advisory. The shared CPU slot itself is enforced by claimWaiting.</p>
+      <div class="exports"><code>hostCapacity</code> <code>threadBudget</code> <code>computeCommand</code> <code>shellEnvironment</code></div>
+    </article>
+<article class="mod">
       <div class="mod-head"><code>workers/jobs-lifecycle.ts</code><span class="muted">614 LOC</span></div>
       <p>Containers, a job's residue, browsers it started, job-end cleanup, tidy, the Job trailer and /api/why (see the head of jobs-store.ts).</p>
       <div class="exports"><code>mayRun</code> <code>residueOf</code> <code>heldBy</code> <code>stillAgent</code> <code>jobBrowsers</code> <code>cleanupJob</code> <code>isCheckerRecord</code> <code>settledCheckerRemoved</code> <code>agentMayLive</code> <code>agentPidLives</code></div>
@@ -982,7 +987,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>CelThemeState</code> <code>THEMES</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">842 LOC</span></div>
+      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">846 LOC</span></div>
       <p>Workers. A job is one program that Rex starts, supervised by this file and written to one record. Nothing is typed into<br>a terminal and no screen is read: the prompt goes in on stdin, and the outcome is the program's structured result and<br>exit code.<br>  startRun   writes the record (&lt;home&gt;/jobs/ID.json, and its row in log.sqlite's runs), then asks Rex for a window<br>             in the `jobs` session running `runner.ts exec ID`.<br>  execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.<br>  sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.<br>A job settles DONE, VERIFIED, FAILED, stopped, or &quot;asking&quot;: its last line was ASK:, the record stays open, and<br>replyRun resumes the same conversation with the answer.</p>
       <div class="exports"><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>makeRunId</code> <code>StreamEvent</code> <code>parseStreamLine</code></div>
     </article>
@@ -999,7 +1004,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   </div>
 </section>
 <section class="sub" id="mod-artifacts">
-  <h3>Artifacts &amp; Rooms <span class="muted">(7 modules)</span></h3>
+  <h3>Artifacts &amp; Rooms <span class="muted">(6 modules)</span></h3>
   <p class="lead-sm">File-backed rooms, versioned artifacts, thread mail, and composable view layouts.</p>
   <div class="mod-grid">
     <article class="mod">
@@ -1016,11 +1021,6 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="mod-head"><code>artifacts/media.ts</code><span class="muted">204 LOC</span></div>
       <p>What the user attaches in the view. An image is shrunk and re-encoded by the view first (longest side 2048px, which also<br>drops its EXIF, location included) and POSTed to /api/upload; it lands in the media folder as &lt;timestamp&gt;-&lt;name&gt;,<br>served at /media/&lt;name&gt;, and the input the model gets carries it as image content after its text. Any other file<br>(a deck, a PDF, a zip, …) is kept as it is, under its own name, sanitized, and named to log by its path, for it to<br>read with its tools; it never goes to the model as content.</p>
       <div class="exports"><code>readNoFollow</code> <code>writeNew</code> <code>stripExif</code> <code>handleUpload</code> <code>imagesFor</code> <code>filesFor</code> <code>withFiles</code> <code>withImages</code></div>
-    </article>
-<article class="mod">
-      <div class="mod-head"><code>artifacts/notes.ts</code><span class="muted">142 LOC</span></div>
-      <p>---- the user's notes ----<br>In a markdown artifact, everything above the first line that is exactly `## Agent notes` (trimmed) is the user's notes (their words<br>on top, AI writing below). A `---` line is only a section break and means nothing here. droppedNotes(before, after, guard): what a new version took from the notes, or undefined when it<br>took nothing that flags (no heading before, only additions, edits below the heading, or changes back to the user's own text).<br>  - A line diff's hunk that deletes notes lines and inserts others pairs them in order (non-blank lines only): each<br>    pair is a change, before → after. The deleted lines left over are removals. An inserted line that was below the<br>    heading before moved up; it pairs with nothing.<br>  - A removed line whose text still occurs anywhere in the new version, notes or below the heading, isn't removed<br>    (extended, or moved), and a change whose old text still occurs isn't a change (extended in place).<br>  - Every line above the heading is guarded, whatever wrote it, except guard.moved (notesGuard): AI lines a version not<br>    written by the user moved up from below the heading, and that no user-written version has in its notes.<br>  - guard.max: the trimmed lines the user had in their notes. A change to one of them doesn't flag (a change back to their<br>    wording).<br>Returns { lines: [{ at (1-based in before), text }] (removals), changes: [{ at, before, after, alone }], diff (short<br>unified diff), block (the removed lines, blanks included, for a restore) }.</p>
-      <div class="exports"><code>notesOf</code> <code>notesGuard</code> <code>mediaSwap</code> <code>droppedNotes</code> <code>restoreNotes</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>artifacts/pdf.ts</code><span class="muted">107 LOC</span></div>
@@ -1040,7 +1040,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   </div>
 </section>
 <section class="sub" id="mod-memory">
-  <h3>Memory &amp; Standing <span class="muted">(8 modules)</span></h3>
+  <h3>Memory &amp; Standing <span class="muted">(7 modules)</span></h3>
   <p class="lead-sm">Versioned cited topics, verbatim SQLite history, standing rules, and compact keys.</p>
   <div class="mod-grid">
     <article class="mod">
@@ -1072,11 +1072,6 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="mod-head"><code>memory/pins.ts</code><span class="muted">77 LOC</span></div>
       <p>The pinned memory topics: rows of log.sqlite's `pins` table.<br>path is the topic plus &quot;.md&quot; (me/preferences.md for the topic me/preferences, memtable.ts), as when topics were<br>files. position orders them (the prompt takes them in order until the pin budget); `by` says who pinned;<br>`scope` is NULL for global pins (every thread) or &quot;room:&lt;id&gt;&quot; (that room and all descendants via homePath).<br>  pins(path PRIMARY KEY, position, at ms, by, scope)<br>  bun ~/Code/log/memory/pins.ts add &lt;topic&gt; [--room &lt;id&gt;] | rm &lt;topic&gt; | list     (LOG_HOME picks the home)</p>
       <div class="exports"><code>PinRow</code> <code>pinRows</code> <code>pinPaths</code> <code>pinPathsFor</code> <code>addPin</code> <code>removePin</code></div>
-    </article>
-<article class="mod">
-      <div class="mod-head"><code>memory/recall.ts</code><span class="muted">308 LOC</span></div>
-      <p>Recall (Memory reads otherwise barely happen): when the user<br>writes in a thread, the few memory paragraphs and past messages of their that are nearest in meaning ride along with<br>his message, as a small &lt;recall&gt; block with their sources (topic, entry id), so a thread meets what Memory holds<br>without having to think of reading it. It goes into the message itself, not the system prompt, so the prompt cache<br>holds. Local embeddings (nomic-embed-text v1.5 on llama.cpp, free), kept in &lt;home&gt;/recall.sqlite. A recall that<br>can't finish in RECALL_MS adds nothing. The config's memory.recall turns it off.<br>Every recall is measured in &lt;home&gt;/recall.jsonl (thread, entry, ms, hits) for the report.</p>
-      <div class="exports"><code>paragraphs</code> <code>shouldSkipRecall</code> <code>selectDiverse</code> <code>openRecall</code> <code>withRecall</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>memory/standing.ts</code><span class="muted">419 LOC</span></div>
@@ -1131,7 +1126,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>CAUSES</code> <code>jobSessions</code> <code>jobRuns</code> <code>sourceOf</code> <code>tempKey</code> <code>tempLabel</code> <code>readAll</code> <code>dailyCost</code> <code>itemThreads</code> <code>ACK_STEP</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>usage/feedback.ts</code><span class="muted">90 LOC</span></div>
+      <div class="mod-head"><code>usage/feedback.ts</code><span class="muted">91 LOC</span></div>
       <p>Notes left on a shared page (share/functions/api/feedback.ts) wait in a Workers KV namespace. Nothing polls them all day:<br>startFeedback returns { tick, wake, stop }; wake(ms = 24 h) reads them now through the Cloudflare API (token: Keychain<br>item log-cloudflare-token, read here and never logged) and again each `every` (5 min) until `ms` after the latest wake, then<br>stops by itself. log.ts wakes it after a share's sync, at startup when a sync was within 24 h, and tick()s it when a share<br>panel opens. A tick sends each artifact's new notes as ONE third-person message into its thread (tell), appends them to<br>log_state &quot;feedback&quot; (state.ts) and deletes them from KV. Each note is also pushed onto the share's stack (sharing.ts:<br>the share's `pending`) until a sync clears it; the stack is not re-told. Names: a share may carry names {email: &quot;Full Name&quot;}; else the address stands alone.<br>A note left through a key link has {from: &lt;label&gt;, via: &quot;key&quot;} and no email; line() shows the label.</p>
       <div class="exports"><code>line</code> <code>startFeedback</code></div>
     </article>

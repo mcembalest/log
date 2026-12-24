@@ -59,7 +59,7 @@ export default defineConfig({
   base: "./",
   publicDir: false,
   plugins: [subpath(), react(), tailwindcss()],
-  define: live.define,
+  define: { ...live.define, __FOCUS_ROOMS__: "[]" },
   resolve: {
     alias: [
       { find: "@", replacement: path.resolve(__dirname, "./src") },

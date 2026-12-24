@@ -2,6 +2,7 @@
 // nightly jobs run on. Each option is one model, whose account pays (AP or Personal, with the email), and how (plan or
 // key, through which harness), read here and sent to the UI as finished phrases with the settings it stands for (`set`,
 // server/config.ts), which choosing it changes together.
+import { installation } from "../server/installation.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -87,9 +88,9 @@ export const claudeCodePayer = (claudeJson = `${homedir()}/.claude.json`) => {
 //   Neon on AI Pro          agy-pro's own log ("authenticated successfully as …", ~/.agy-personal);
 //   Neon on a key           the Keychain item agy-key reads; a key has no email, so its owner is stated here;
 //   Claude Code (workers)   ~/.claude.json oauthAccount.emailAddress.
-const KEY_OWNERS: Record<string, string> = { "log-gemini-token-work": "AP", "log-gemini-token": "Personal" };
+const KEY_OWNERS: Record<string, string> = { [installation.geminiWork]: "AP", [installation.geminiPersonal]: "Personal" };
 const fetched = new Map<string, string>();
-const who = (email?: string) => (!email ? "" : /@example\.com$/i.test(email) ? "AP" : "Personal");
+const who = (email?: string) => (!email ? "" : email.toLowerCase().endsWith("@" + installation.workDomain.toLowerCase()) ? "AP" : "Personal");
 const tail = (p: string, n = 200_000) => {
 	try {
 		const t = readFileSync(p, "utf8");
@@ -218,7 +219,7 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 						quota: "api-key",
 						label: w.name,
 						who: isAp ? "AP" : "Personal",
-						email: isAp ? "Keychain log-gemini-token-work" : "Keychain log-gemini-token",
+						email: isAp ? `Keychain ${installation.geminiWork}` : `Keychain ${installation.geminiPersonal}`,
 						how: ready ? "API key · pi" : "API key · key needed",
 						ready,
 					};
@@ -231,8 +232,8 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 					label: w.name,
 					who: isAp ? "AP" : "Personal",
 					email: isAp
-						? ccIsAp ? (ccEmail ?? "") : "Keychain log-claude-token"
-						: pccEmail || "Keychain log-claude-token-personal",
+						? ccIsAp ? (ccEmail ?? "") : `Keychain ${installation.claudeWork}`
+						: pccEmail || `Keychain ${installation.claudePersonal}`,
 					how: ready ? "Claude plan · Claude Code" : "Claude plan · sign in needed",
 					ready,
 				};
@@ -272,13 +273,13 @@ export const notReady = (
 		const targetAcct: AnthropicAccount = (set[aKey] ?? conf(aKey, home)) === "personal" ? "personal" : "ap";
 		if (isGeminiWorkerModel(targetModel)) {
 			if (!hasGeminiKey(targetAcct)) {
-				const item = targetAcct === "personal" ? "log-gemini-token" : "log-gemini-token-work";
+				const item = targetAcct === "personal" ? installation.geminiPersonal : installation.geminiWork;
 				return `${targetAcct === "personal" ? "Personal" : "AP"} Gemini jobs need Keychain item ${item}`;
 			}
 			continue;
 		}
 		if (targetAcct === "ap" && !hasWorkerKey("ap"))
-			return "AP jobs aren't signed in yet (no Keychain item log-claude-token, from `claude setup-token`)";
+			return `AP jobs aren't signed in yet (no Keychain item ${installation.claudeWork}, from claude setup-token)`;
 		if (g === "workers" && targetAcct === "personal" && !existsSync(PERSONAL_CLAUDE_JSON))
 			return "Personal Claude Code isn't signed in yet: CLAUDE_CONFIG_DIR=~/.claude-personal claude login";
 		if (targetAcct === "personal" && !hasWorkerKey("personal"))

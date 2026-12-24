@@ -62,26 +62,29 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
 
   useEffect(() => {
     let live = true
-    let d: import("pdfjs-dist").PDFDocumentProxy | undefined
+    let loading: import("pdfjs-dist").PDFDocumentLoadingTask | undefined
     ;(async () => {
       const pdfjs = await import("pdfjs-dist")
       pdfjs.GlobalWorkerOptions.workerSrc = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default
-      d = await pdfjs.getDocument({
+      if (!live) return
+      loading = pdfjs.getDocument({
         url: `${fileUrl(path)}&reader=1`,
         disableAutoFetch: true,
         disableStream: true,
         wasmUrl: "/pdfjs/wasm/",
         standardFontDataUrl: "/pdfjs/standard_fonts/",
         cMapUrl: "/pdfjs/cmaps/",
-      }).promise
+      })
+      const d = await loading.promise
+      if (!live) return
       const v = (await d.getPage(1)).getViewport({ scale: 1 })
-      if (!live) return d.destroy()
+      if (!live) return
       setRatio(v.width / v.height)
       setDoc(d)
     })().catch(() => live && setFailed(true))
     return () => {
       live = false
-      d?.destroy()
+      void loading?.destroy().catch(() => {})
     }
   }, [path, size])
 
@@ -145,9 +148,11 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
 
   useEffect(() => {
     if (!doc || !box.current) return
+    let active = true
     const drawn = new Map<number, { cancel: () => void }>()
     const io = new IntersectionObserver(
       (items) => {
+        if (!active) return
         for (const it of items) {
           const canvas = it.target as HTMLCanvasElement
           const n = Number(canvas.dataset.page)
@@ -155,6 +160,7 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
             const task = { cancel: () => {} }
             drawn.set(n, task)
             doc.getPage(n).then((page) => {
+              if (!active || drawn.get(n) !== task) return
               const v1 = page.getViewport({ scale: 1 })
               if (Math.abs(v1.width / v1.height - ratio) > 0.01) canvas.style.aspectRatio = `${v1.width} / ${v1.height}`
               const maxDpr = settledZoom > 2 ? 1.5 : Math.min(devicePixelRatio, 2)
@@ -164,7 +170,12 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
               canvas.height = viewport.height
               const r = page.render({ canvas, viewport })
               task.cancel = () => r.cancel()
-              r.promise.catch((e) => e?.name !== "RenderingCancelledException" && console.warn("pdf page", n, e))
+              return r.promise
+            }).catch((e) => {
+              if (active && drawn.get(n) === task && e?.name !== "RenderingCancelledException") {
+                drawn.delete(n)
+                console.warn("pdf page", n, e)
+              }
             })
           } else if (!it.isIntersecting && drawn.has(n)) {
             drawn.get(n)?.cancel()
@@ -177,6 +188,7 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
     )
     canvases().forEach((c) => io.observe(c))
     return () => {
+      active = false
       io.disconnect()
       drawn.forEach((t) => t.cancel())
     }

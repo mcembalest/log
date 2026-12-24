@@ -23,3 +23,11 @@ Run `bash scripts/check-public.sh` in a clean checkout with Bun and Node 24 or n
 Update the directly imported Pi packages together and commit the lockfile. Log carries one Pi Durable patch for per-script model concurrency. Keep the behavior covered by `harness/codemode.test.ts`. On each upgrade try the unpatched release first. Retire the patch when the same concurrency and budget tests pass. Send reusable fixes upstream with a standalone reproduction.
 
 Edit the source behind the reference pages and regenerate them with `bun scripts/build-docs.ts`. The generated site should match the code under review.
+
+## Personal installations
+
+Shared files stay identical to a pinned public revision. Keep instance adapters in separate files. A private installation may add `installation/profile.json` for service and Keychain **names**, account identifiers and short prompt preferences. See `server/installation.ts` for the accepted fields. Keep actual credentials in the system credential store. Only the optional list of focus room names in `installation/ui.json` enters the client bundle.
+
+For long work, submit a shell job with a stable `--key` per attempt. Chain reusable steps with `--after`. Direct video encodes and Blender renders share a CPU slot automatically. Mark opaque compute scripts with `--heavy` and use `--light` for a cheap exception. Heavy jobs receive a suggested thread count in `LOG_JOB_THREADS`. Tools with independent thread controls need that value passed explicitly. Inspect the host estimate at `/api/health` under `capacity`.
+
+The public check script also uses Python 3 to start an empty installation on temporary loopback ports and verify chat, rooms and bounded media reads. Test macOS integration changes on a Mac before release.

@@ -13,7 +13,7 @@ const HEAD = { "x-log-secret": "1", "content-type": "application/json" }
 const when = (at: number) => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
 
 export function SecretsModal({ onClose }: { onClose: () => void }) {
-  const [name, setName] = useState("log-cloudflare-token")
+  const [name, setName] = useState("")
   const [value, setValue] = useState("")
   const [saving, setSaving] = useState(false)
   const [list, setList] = useState<Stored[] | undefined>()
@@ -57,7 +57,7 @@ export function SecretsModal({ onClose }: { onClose: () => void }) {
       >
         <label className="flex flex-col gap-1.5 text-sm">
           Name
-          <Input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={40} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" aria-invalid={!NAME.test(name)} aria-label="Secret name" className="font-mono" />
+          <Input value={name} onChange={(e) => setName(e.target.value.toLowerCase())} maxLength={40} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" placeholder="Keychain item name" aria-invalid={!!name && !NAME.test(name)} aria-label="Secret name" className="font-mono" />
         </label>
         <label className="flex flex-col gap-1.5 text-sm">
           Value

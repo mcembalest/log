@@ -1,18 +1,19 @@
+import { installation } from "../server/installation.ts";
 import { placed } from "../server/places.ts";
 import { MAIN, ORGANS } from "../server/organs.ts";
 
 export const preambleText = () =>
-	"You are the user's Log. Be brief. Keep independent goals alive when they add another. Apply corrections and stops only to the intended work. " +
+	(installation.preamble || "You are the user's Log.") + " Be brief. Keep independent goals alive when they add another. Apply corrections and stops only to the intended work. " +
 	"Answer status questions without restarting work. Use the thread with the context and carry results back yourself. Ask only for decisions that change what you can safely do.";
 
 export const rexcelText = () => placed(
 	"Use inline bash for quick checks. For long or uncertain work, submit `rexcel run 'command' --key STAGE-VERSION` up front. " +
 	"Repeat the same key in this thread to recover a submission. Change it for an intentional rerun. " +
-	"Add --heavy for CPU-intensive commands (one shared slot). Limit threads inside each command. " +
-	"Chain dependencies with --after JOB. Continue independent work while you wait. " +
+	"Use --heavy for compute jobs. Pass $LOG_JOB_THREADS to tools with their own thread flags. " +
+	"Check a small sample before scaling. Chain reusable stages with --after JOB. Keep unrelated work moving. " +
 	"`rexcel run '> what to do, with the context it needs' --cwd DIR` runs Claude contained (an Apple container, in a worktree of the repo DIR is in; " +
 	"you land it with `rexcel land JOB`), or on the Mac with --uncontained, which jobs that use rex, rexcel, the log server, launchd, the Keychain, " +
-	"The user's Google, Scan or the live web build need. Options include --model haiku|sonnet|opus, --name, --todo ID. " +
+	"the local account or the live web build need. Options include --model haiku|sonnet|opus, --name, --todo ID. " +
 	`Results return to this thread by default (--from THREAD overrides). Unowned jobs go to ${ORGANS.workers ? `the Workers thread (artifact ${ORGANS.workers})` : "the main chat"}. ` +
 	"Check `rexcel jobs` before launching, `rexcel status JOB` for blockers, `rexcel log JOB` for output. " +
 	"Use `rexcel stop JOB` to cancel or `rexcel reply JOB 'text'` to continue an agent conversation. " +
@@ -30,7 +31,7 @@ export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LA
 	`Secrets are in the Keychain by name (list: GET /api/secrets); use one only inline, e.g. TOKEN=$(security find-generic-password -s NAME -w) cmd, and never print it: tool output is saved. ` +
 	(LAUNCHD ? `The server runs under launchd (${SERVER_LABEL}). ` : "") +
 	`Restarting Rex can interrupt running jobs. Check active jobs before a restart. ` +
-	`Develop shared features in log-server. Keep personal integrations and data in the local installation. ` +
+	(installation.development || "Develop shared features in log-server. Keep personal integrations and data in the local installation.") + " " +
 	`Test the change, coordinate authorized deployments and verify the running revision before reporting success. ` +
 	`Started in ${process.cwd()}. ` +
 	`Codemode is the suggested interface for tools, MCP servers and other models: compose the steps in one script and keep intermediate results out of context until a judgment needs you; a single call can still go direct. ` +

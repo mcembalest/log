@@ -9,6 +9,8 @@
 //
 // A job settles DONE, VERIFIED, FAILED, stopped, or "asking": its last line was ASK:, the record stays open, and
 // replyRun resumes the same conversation with the answer.
+import { computeCommand, shellEnvironment } from "./capacity.ts";
+import { installation } from "../server/installation.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -30,10 +32,10 @@ const REX_SESSION = "jobs";
 const TICK_MS = 3_000;
 const START_MS = 60_000; // a queued job whose window never ran it is failed after this
 const RULES = "You are running unattended as a job: nobody sees questions as you go. End your last message with one line: DONE: and the result, FAILED: and why, or ASK: and the question if you need an answer before you can go on.";
-const AP_KEY_ITEM = "log-claude-token"; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
-export const PERSONAL_KEY_ITEM = "log-claude-token-personal"; // a contained job's own sign-in on the personal plan
-export const AP_GEMINI_KEY_ITEM = "log-gemini-token-work"; // AP Tier 3 Gemini API key (covered by credits)
-export const PERSONAL_GEMINI_KEY_ITEM = "log-gemini-token"; // Personal Gemini API key
+const AP_KEY_ITEM = installation.claudeWork; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
+export const PERSONAL_KEY_ITEM = installation.claudePersonal; // a contained job's own sign-in on the personal plan
+export const AP_GEMINI_KEY_ITEM = installation.geminiWork; // AP Tier 3 Gemini API key (covered by credits)
+export const PERSONAL_GEMINI_KEY_ITEM = installation.geminiPersonal; // Personal Gemini API key
 export { AP_KEY_ITEM };
 const PI_BIN = join(homedir(), ".local", "bin", "pi");
 const PI_MODELS_JSON = JSON.stringify({
@@ -465,9 +467,10 @@ export const kickDependents = (home = logHome()) => {
 const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
 	if (job.kind === "shell") {
 		const args = ["-c", job.cmd ?? ""];
+		const env = shellEnvironment(process.env, job);
 		return process.platform === "darwin"
-			? { bin: "/usr/bin/nice", args: ["-n", "5", "sh", ...args], env: process.env }
-			: { bin: "sh", args, env: process.env };
+			? { bin: "/usr/bin/nice", args: ["-n", "5", "sh", ...args], env }
+			: { bin: "sh", args, env };
 	}
 	const modelId = job.model ?? conf("workers.model", home);
 	const personal = job.account === "personal";
@@ -638,7 +641,7 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		...(opts.from && { from: String(opts.from) }),
 		...(opts.todo && { todo: opts.todo }),
 		...(opts.parent && { parent: opts.parent }),
-		...(opts.heavy && { heavy: true }),
+		...(kind === "shell" && (opts.heavy ?? computeCommand(text)) && { heavy: true }),
 		...(opts.requestKey && { requestKey: opts.requestKey }),
 		...(opts.dependsOn?.length && { dependsOn: [...new Set(opts.dependsOn)] }),
 		outcome: "queued",
@@ -808,7 +811,7 @@ if (import.meta.main) {
 		allowPositionals: true,
 		options: {
 			home: { type: "string" }, name: { type: "string" }, cwd: { type: "string" }, model: { type: "string" }, todo: { type: "string" }, from: { type: "string" },
-			heavy: { type: "boolean" }, key: { type: "string" }, task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
+			heavy: { type: "boolean" }, light: { type: "boolean" }, key: { type: "string" }, task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
 		},
 	});
 	const home = f.home ?? logHome();
@@ -818,7 +821,8 @@ if (import.meta.main) {
 		if (cmd === "exec") await execRun(a, home);
 		else if (cmd === "run") {
 			const agent = a.startsWith(">");
-			const job = startRun({ ...(agent ? { prompt: a.slice(1).replace(/^\s*\/clear \|/, "") } : { cmd: a }), name: f.name, cwd: f.cwd, model: f.model, todo: f.todo, from: f.from ?? process.env.REXCEL_THREAD, heavy: f.heavy, requestKey: f.key, dependsOn: f.after, allow: f.allow, uncontained: f.uncontained, account: f.account as "ap" | "personal" | undefined, brief: f.task, home });
+			if (f.light && (agent || f.heavy)) throw Error("--light requires a shell job without --heavy");
+			const job = startRun({ ...(agent ? { prompt: a.slice(1).replace(/^\s*\/clear \|/, "") } : { cmd: a }), name: f.name, cwd: f.cwd, model: f.model, todo: f.todo, from: f.from ?? process.env.REXCEL_THREAD, heavy: f.light ? false : f.heavy, requestKey: f.key, dependsOn: f.after, allow: f.allow, uncontained: f.uncontained, account: f.account as "ap" | "personal" | undefined, brief: f.task, home });
 			show(f.wait ? await waitRun(job.id, home) : job);
 		} else if (cmd === "reply") show(replyRun(a, b, home));
 		else if (cmd === "open") console.log(openRun(a, home));
@@ -833,7 +837,7 @@ if (import.meta.main) {
 			if (reason) console.log(reason);
 		}
 		else if (cmd === "list") for (const r of listRuns(home, { limit: Number(a) || 15 })) r.record && show(r.record);
-		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--after JOB]... [--heavy] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]");
+		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]");
 	} catch (e: any) {
 		console.error(`? ${e?.message ?? e}`);
 		process.exit(1);

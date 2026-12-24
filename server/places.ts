@@ -6,6 +6,7 @@
 //   aliases  old paths (relative to $HOME) that still name it
 //   root     the file viewer may open files under it (files.ts)
 //   backup   the key of its bundle in backup.ts when it is a git repo it bundles (the key stays [a-z]+: prune groups by it)
+import { installation } from "./installation.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -72,7 +73,7 @@ export const repos = (home = homedir()): Record<string, string> => {
 // The launchd jobs: the new label first, the label it had before the move (step 5) second. Callers ask which one is
 // loaded, so the same code runs before, during and after the move.
 export const LABELS = {
-	server: ["local.log.log.server", "local.log.rexcel.log"],
+	server: [installation.launchPrefix + "log.server", installation.launchPrefix + "rexcel.log"],
 } as const;
 export type LabelKind = keyof typeof LABELS;
 export const loadedLabel = (kind: LabelKind, uid = process.getuid?.() ?? 0): string | undefined =>

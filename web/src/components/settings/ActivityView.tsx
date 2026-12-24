@@ -8,6 +8,8 @@ import { Section } from "@/components/InfoModal"
 import { type ActivityNode, change, clock, type Config, every, watch, when } from "@/components/settings/config"
 import { cn } from "@/lib/utils"
 
+declare const __FOCUS_ROOMS__: string[]
+
 const toggleId = (list: number[], id: number, mute: boolean) =>
   mute ? [...new Set([...list, id])].sort((a, b) => a - b) : list.filter((x) => x !== id)
 
@@ -137,7 +139,8 @@ export function ActivityView({ c, go }: { c: Config; go: (page: string) => void 
 
   const allRooms = act.tree.filter((n) => n.kind === "room")
   const logRoom = allRooms.find((n) => n.title.toLowerCase().includes("log"))
-  const keepFocus = new Set(allRooms.filter((r) => r.runs7d > 0).map((r) => r.id))
+  const preferred = new Set(__FOCUS_ROOMS__.map(name => name.toLowerCase()))
+  const keepFocus = new Set(allRooms.filter(r => preferred.size ? preferred.has(r.title.toLowerCase()) : r.runs7d > 0).map(r => r.id))
   const applyLogOnly = () => {
     const mute = allRooms.filter((r) => !logRoom || r.id !== logRoom.id).map((r) => r.id)
     void change({ "activity.mutedRooms": mute })
@@ -162,7 +165,7 @@ export function ActivityView({ c, go }: { c: Config; go: (page: string) => void 
         </p>
         <div className="flex flex-wrap gap-1.5">
           <Button size="xs" variant="outline" disabled={!keepFocus.size} onClick={applyFocus}>
-            Active in the last week
+            {preferred.size ? "Focus rooms" : "Active in the last week"}
           </Button>
           <Button size="xs" variant="outline" disabled={!logRoom} onClick={applyLogOnly}>
             Log room only

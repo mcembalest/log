@@ -1,3 +1,4 @@
+import { installation } from "../server/installation.ts";
 // ---- the user's notes ----
 // In a markdown artifact, everything above the first line that is exactly `## Agent notes` (trimmed) is the user's notes (their words
 // on top, AI writing below). A `---` line is only a section break and means nothing here. droppedNotes(before, after, guard): what a new version took from the notes, or undefined when it
@@ -21,7 +22,7 @@ export const notesOf = (source) => {
 	return rule < 0 ? undefined : lines.slice(0, rule);
 };
 // A version the user wrote: the view's save, or (before writers were recorded) an HTTP save labelled by the view.
-const isUser = (v) => v.writer?.kind === "max" || (!v.writer && v.by === "http" && v.message === "edited by the user");
+const isUser = (v) => v.writer?.kind === "max" || (!v.writer && v.by === "http" && (v.message === "edited by the user" || (!!installation.legacyName && v.message === `edited by ${installation.legacyName}`)));
 const trimmed = (lines) => (lines ?? []).map((l) => l.trim()).filter(Boolean);
 const belowOf = (source) => {
 	const lines = String(source ?? "").split("\n");

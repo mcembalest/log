@@ -1,3 +1,4 @@
+import { installation, isRelay } from "../server/installation.ts";
 // Recall (Memory reads otherwise barely happen): when the user
 // writes in a thread, the few memory paragraphs and past messages of their that are nearest in meaning ride along with
 // his message, as a small <recall> block with their sources (topic, entry id), so a thread meets what Memory holds
@@ -73,7 +74,6 @@ export const paragraphs = (text) => {
 // speaking") and old handoffs. Their shared boilerplate made them recall each other.
 // Another agent writing at the user's request ("Codex here, ..."): its message still gets recall, but isn't indexed as their words.
 const relayedAgent = (t: string) => /^Codex (here|following up)\b/.test(t.trim());
-const notMax = (t: string) => /^\[(From |Handoff)/.test(t.trim()) || /Not the user speaking/.test(t.slice(0, 300));
 
 // Skip auto-recall on short replies, todo gate button clicks ("[todo id] Do it"), and agent relays.
 export const shouldSkipRecall = (text: unknown): boolean => {
@@ -81,7 +81,7 @@ export const shouldSkipRecall = (text: unknown): boolean => {
 	const t = text.trim();
 	if (!t || t.split(/\s+/).length < 4) return true;
 	if (/^\[todo\s+\S+\]/.test(t)) return true;
-	if (notMax(t)) return true;
+	if (isRelay(t)) return true;
 	return false;
 };
 
@@ -132,7 +132,7 @@ export function openRecall({ dbPath, home, classify = undefined, scopesOf = unde
 	store.exec(`CREATE TABLE IF NOT EXISTS vecs (key TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, thread INTEGER, at INTEGER, text TEXT NOT NULL, v BLOB NOT NULL)`);
 	const log = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
 	const mem = new Map(); // key → { kind, ref, thread, at, text, v } (all of it in RAM: a few MB)
-	store.exec("DELETE FROM vecs WHERE kind = 'max' AND (text LIKE '[From %' OR text LIKE '[Handoff%' OR text LIKE 'Codex here%' OR text LIKE 'Codex following up%' OR substr(text, 1, 300) LIKE '%Not the user speaking%')");
+	store.prepare("DELETE FROM vecs WHERE kind = 'max' AND (text LIKE '[From %' OR text LIKE '[Handoff%' OR text LIKE 'Codex here%' OR text LIKE 'Codex following up%' OR substr(text, 1, 300) LIKE '%Not the user speaking%' OR instr(substr(text, 1, 300), ?) > 0)").run(installation.legacyName ? `Not ${installation.legacyName} speaking` : "Not the user speaking");
 	for (const r of store.prepare("SELECT * FROM vecs").all()) mem.set(r.key, { ...r, v: new Float32Array(new Uint8Array(r.v).buffer) });
 	const put = store.prepare("INSERT OR REPLACE INTO vecs (key, kind, ref, thread, at, text, v) VALUES (?, ?, ?, ?, ?, ?, ?)");
 	const del = store.prepare("DELETE FROM vecs WHERE key = ?");
@@ -172,7 +172,7 @@ export function openRecall({ dbPath, home, classify = undefined, scopesOf = unde
 				WHERE id > ? AND json_extract(record,'$.kind') = 'log.user' ORDER BY id LIMIT 2000`)
 			.all(lastEntry);
 		const items = rows
-			.filter((r) => typeof r.t === "string" && r.t.trim().split(/\s+/).length >= 4 && !notMax(r.t) && !relayedAgent(r.t))
+			.filter((r) => typeof r.t === "string" && r.t.trim().split(/\s+/).length >= 4 && !isRelay(r.t) && !relayedAgent(r.t))
 			.map((r) => ({ key: `u:${r.id}`, kind: "max", ref: `e${r.id}`, thread: r.c, at: r.at, text: r.t.trim() }));
 		await add(items, "search_document: ");
 		if (rows.length) lastEntry = rows.at(-1).id;

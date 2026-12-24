@@ -1,3 +1,4 @@
+import { isRelay } from "../server/installation.ts";
 // How log's context compacts: losslessly, with no model call. pi chooses the cut and keeps a
 // verbatim recent tail (everything from `firstKept` on); the hook replaces the range before it with a short fixed text
 // that this code builds (compactionText): the thread's open todos, the user's own messages from the replaced range verbatim,
@@ -105,7 +106,6 @@ export const VERBATIM_MAX_TOKENS = 4_000;
 const USER = "log.user";
 // Non-the user relays stored under log.user (e.g. laptop Claude Code / old handoffs): keep them from crowding the user's own
 // words out of VERBATIM_MAX_TOKENS; they remain searchable in log.sqlite via tools.history.
-const isRelay = (t: string) => /^\[(From |Handoff)/.test(t.trim()) || /Not the user speaking/.test(t.slice(0, 300));
 
 // "Sat 2030-01-05 19:26 EST", local time, as log.ts stamps inputs.
 export const stamp = (at: number | string | Date) => {
