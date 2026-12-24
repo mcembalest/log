@@ -67,7 +67,7 @@ export const bashCap = defineExtension({
 	wraps: [
 		wrapTool({ name: "bash" } as any, (tool: any) => ({
 			...tool,
-			description: `${tool.description ?? ""} Inline commands block this thread for up to ${BASH_CAP_S}s. Submit long work via rexcel run 'command' --key STAGE-VERSION. Add --heavy for CPU-intensive jobs.`,
+			description: `${tool.description ?? ""} Inline commands block this thread for up to ${BASH_CAP_S}s; submit long work via rexcel.`,
 			subject: (args: any): Record<string, string> => {
 				const raw = typeof args?.command === "string" ? args.command : "";
 				const line =
