@@ -19,6 +19,7 @@ test("recognize direct and wrapped encodes without claiming probes, prompts or s
 		"bash -o pipefail -lc 'nice -n 5 ffmpeg -i a.mov b.mp4'",
 		"sh -c \"cd work && nohup HandBrakeCLI -i in.mkv -o out.mp4\"",
 		"ionice -c 3 taskset -c 0-3 x264 in.y4m -o out.264",
+		"set -euo pipefail\ncd /tmp\n/usr/local/bin/reel render track2.json",
 	]) {
 		assert.ok(computeCommand(command), `expected heavy: ${command}`);
 	}

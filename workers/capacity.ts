@@ -393,6 +393,7 @@ export function computeCommand(command: string, depth = 0): boolean {
 		if (["-h", "--help", "-version", "--version"].includes(args[0])) continue;
 		if (name === "ffmpeg" && args.includes("-i") && !args.some((x, i) => x === "copy" && ["-c", "-codec", "-c:v", "-vcodec"].includes(args[i - 1]))) return true;
 		if (name === "blender" && args.some((x) => ["-a", "--render-anim", "-f", "--render-frame"].includes(x))) return true;
+		if (name === "reel" && args[0] === "render") return true;
 		if (ENCODERS.has(name)) return true;
 	}
 	return false;
