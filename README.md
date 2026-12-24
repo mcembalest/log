@@ -107,7 +107,7 @@ Screenshots rendered from the bundled standalone demo (`web/demo`) with syntheti
 | [ref/](ref/) | Reference library file viewer ([files.ts](ref/files.ts)), reading position sync ([reading.ts](ref/reading.ts)), and mentions ([mentions.ts](ref/mentions.ts)) |
 | [usage/](usage/) | Named SQL views ([views.sql](usage/views.sql)), overview ([overview.ts](usage/overview.ts)), cost/compaction settings ([cost.ts](usage/cost.ts)), daily flow & reactions ([flow.ts](usage/flow.ts), [reactions.ts](usage/reactions.ts)), and UI telemetry ([use.ts](usage/use.ts)) |
 | [workers/](workers/) & [rexcel](rexcel) | Jobs ([runner.ts](workers/runner.ts)), landing and cleanup ([jobs.ts](workers/jobs.ts)), the live terminal view ([sheet.ts](workers/sheet.ts)), containers ([contained](workers/contained)), git guardrails ([safegit.ts](workers/safegit.ts)), and [DESIGN.md](workers/DESIGN.md) |
-| [server/](server/) | Instance config ([organs.ts](server/organs.ts), [places.ts](server/places.ts), [plugins.ts](server/plugins.ts)), key-value state ([state.ts](server/state.ts)), listeners ([listeners.ts](server/listeners.ts)), steering ([steer.ts](server/steer.ts)), health & watchdog ([heal.ts](server/heal.ts), [watchdog.ts](server/watchdog.ts)), Keychain secrets ([secrets.ts](server/secrets.ts)), and Web Push ([push.ts](server/push.ts)) |
+| [server/](server/) | The one config, with generations and rollback ([config.ts](server/config.ts), [config-api.ts](server/config-api.ts)), instance layout ([organs.ts](server/organs.ts), [places.ts](server/places.ts), [plugins.ts](server/plugins.ts)), key-value state ([state.ts](server/state.ts)), listeners ([listeners.ts](server/listeners.ts)), steering ([steer.ts](server/steer.ts)), health & watchdog ([heal.ts](server/heal.ts), [watchdog.ts](server/watchdog.ts)), Keychain secrets ([secrets.ts](server/secrets.ts)), and Web Push ([push.ts](server/push.ts)) |
 | [explorer/](explorer/) | Interactive system explorer and semantic work atlas ([api.ts](explorer/api.ts), [atlas.ts](explorer/atlas.ts), [semantic.ts](explorer/semantic.ts)) |
 | [web/](web/) | React 19 + Vite + Tailwind + shadcn/ui client ([App.tsx](web/src/App.tsx)), AST/SQL/bash/System One wiring ([Codemode.tsx](web/src/components/Codemode.tsx), [AstDataflowDiagram.tsx](web/src/components/AstDataflowDiagram.tsx), [js-dataflow.ts](web/src/lib/js-dataflow.ts), [bash-subcircuit.ts](web/src/lib/bash-subcircuit.ts), [SqlWiring.tsx](web/src/components/SqlWiring.tsx), [Sys1Wiring.tsx](web/src/components/Sys1Wiring.tsx)), QuickJump (`⌘K`), KaTeX, xterm cels, and standalone demo (`web/demo`) |
 | [specs/tla/](specs/tla/) | TLA+ concurrency & lifecycle models ([TodoLifecycle.tla](specs/tla/TodoLifecycle.tla), [LandLock.tla](specs/tla/LandLock.tla), [MailDelivery.tla](specs/tla/MailDelivery.tla)), runner ([run.sh](specs/tla/run.sh)), and SQLite trace checker ([todo-trace.ts](specs/tla/todo-trace.ts)) |
@@ -135,9 +135,7 @@ Open `http://localhost:4747`. Workers ([workers/](workers/) and [rexcel](rexcel)
 |---|---|---|
 | `LOG_HOME` | platform state dir | Holds `log.sqlite`, `organs.json`, and optional `places.json` |
 | `REXCEL_PORT` | `4747` | HTTP / SSE server port |
-| `REXCEL_MODEL` | configured default | Override default model (`Opus`, `NeonApi`, `Neon`, `GPT`, or `<provider>/<modelId>`) |
 | `LOG_TZ` | local timezone | Day boundary for usage and daily rounds |
-| `LOG_VIEW` / `LOG_LEAN` | `all` | Toggle per-call view projection and lean routine wakes (`all`, `pilot`, `off`) |
 
 ### Verification
 

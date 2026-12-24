@@ -2,6 +2,7 @@
 // snapshots. What a compaction keeps, and the hook that applies it, are compaction.ts. Kept apart from log.ts so it can
 // be tested against a throwaway harness.
 import { MODELS } from "../harness/models.ts";
+import { conf } from "../server/config.ts";
 import { append, lines } from "../server/state.ts";
 
 // Every model call re-reads the whole context. The user chose 400k (the fix-log-band gate; 120k before): fewer
@@ -9,7 +10,7 @@ import { append, lines } from "../server/state.ts";
 // a background compaction starts backgroundTokens below that (400k), so it usually finishes before anything waits; a
 // compaction keeps about keepRecentTokens (20k, pi's default) of the newest context verbatim (compaction.ts).
 const WINDOW = 1_000_000;
-const BAND = { reserveTokens: WINDOW - 430_000, backgroundTokens: 30_000, keepRecentTokens: 20_000 };
+const BAND = { reserveTokens: WINDOW - conf("threads.compactAt") - 30_000, backgroundTokens: 30_000, keepRecentTokens: 20_000 };
 // Where a background compaction starts.
 export const COMPACT_AT = WINDOW - BAND.reserveTokens - BAND.backgroundTokens;
 // Where generation stops to compact.

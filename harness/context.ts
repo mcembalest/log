@@ -106,8 +106,8 @@ export const contextView = async (
 	// What the last call read, as harness/view.ts's hook decides: a lean wake's system prompt and this run only
 	// (including when the thread is idle right after a lean wake finished), else the view in a thread that has it on,
 	// else the plain context.
-	const lean = leanOn(conv.id) && leanView(raw.messages, extra, { includeCompleted: true });
-	const fullMessages = viewOn(conv.id) ? buildView(raw.messages, undefined, extra) : raw.messages;
+	const lean = leanOn() && leanView(raw.messages, extra, { includeCompleted: true });
+	const fullMessages = viewOn() ? buildView(raw.messages, undefined, extra) : raw.messages;
 	const view = lean ? { ...raw, messages: lean } : { ...raw, messages: fullMessages };
 	const callOf = new Map<string, string>(); // toolCallId -> "name: what", so a result is labelled by the call that made it
 	const sections = new Map<string, unknown>(); // name -> text, the newest value wins (only changes are re-sent)

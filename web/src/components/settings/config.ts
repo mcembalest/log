@@ -1,0 +1,107 @@
+// The one config (server/config.ts) as the contact card sees it: GET /api/config, and every change through POST. The
+// server says when it changed elsewhere (App's stream: {type: "config"}), and every open view follows.
+import { useEffect, useSyncExternalStore } from "react"
+import { toast } from "sonner"
+
+type Common = { path: string; group: string; label: string; help: string; pick?: string; applies?: "restart"; waiting?: boolean; last?: { n: number; at: number; by: string } }
+export type Setting = Common &
+  (
+    | { type: "switch"; value: boolean; default: boolean }
+    | { type: "choice"; value: string; default: string; options: Record<string, string> }
+    | { type: "time"; value: string; default: string }
+    | { type: "number"; value: number; default: number; min: number; max: number; step?: number; unit?: string }
+    | { type: "text"; value: string; default: string }
+    | { type: "list"; value: string[]; default: string[]; options: Record<string, string>; ordered?: boolean }
+  )
+export type Change = { path: string; from: unknown; to: unknown }
+export type Generation = { n: number; at: number; by: string; why?: string; changes: Change[] }
+export type Watcher = { id: number; thread: number; title?: string; name: string; source: string; every: number; cap: number; on: boolean; capped: boolean; last: number | null }
+export type PickOption = { id: string; label: string; set: Record<string, unknown>; plan?: string; account?: "ap" | "personal"; quota?: string; who?: string; email?: string; how?: string; ready?: boolean }
+export type Pick = { label: string; current: string; options: PickOption[]; unlisted?: string; instead?: { label: string; model: string } }
+export type Config = {
+  groups: { id: string; label: string; help: string }[]
+  settings: Setting[]
+  generations: Generation[]
+  watchers: Watcher[]
+  picks: { threads: Pick; workers: Pick; nightly: Pick }
+}
+
+let config: Config | undefined
+const subs = new Set<() => void>()
+const put = (c: Config) => {
+  config = c
+  subs.forEach((f) => f())
+}
+const load = () =>
+  fetch("/api/config")
+    .then((r) => (r.ok ? r.json() : undefined))
+    .then((c) => c && put(c), () => {})
+// The stream said something changed: refetch, but only for a card that is open.
+export const configChanged = () => void (subs.size && load())
+
+const post = async (url: string, body: object): Promise<boolean> => {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined)
+  const d = await r?.json().catch(() => undefined)
+  if (r?.ok) put(d)
+  else toast.error(d?.error ?? "Not changed: Log didn't answer")
+  return !!r?.ok
+}
+const undo = (n: number) => void post("/api/config", { to: n })
+// A change, with its way back. A setting put to null goes back to its default.
+export const change = async (set: Record<string, unknown>) => {
+  const before = config?.generations[0]
+  if (!(await post("/api/config", { set })) || !before || config?.generations[0]?.n === before.n) return
+  toast(describe(config!.generations[0].changes, config!), { action: { label: "Undo", onClick: () => undo(before.n) } })
+}
+export const goBackTo = undo
+export const watch = (id: number, on: boolean) => void post("/api/watchers", { id, on })
+
+export function useConfig(): Config | undefined {
+  useEffect(() => void load(), [])
+  return useSyncExternalStore(
+    (f) => (subs.add(f), () => void subs.delete(f)),
+    () => config,
+  )
+}
+
+// ---- In words ----
+
+export const isDefault = (s: Setting) => JSON.stringify(s.value) === JSON.stringify(s.default)
+export const clock = (t: string) => {
+  const [h, m] = t.split(":").map(Number)
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+}
+export const show = (s: Setting, v: unknown = s.value): string => {
+  switch (s.type) {
+    case "switch":
+      return v ? "On" : "Off"
+    case "choice":
+      return s.options[String(v)] ?? String(v)
+    case "time":
+      return clock(String(v))
+    case "number":
+      return s.unit === "dollars" ? `$${Number(v).toLocaleString()}` : `${Number(v).toLocaleString()}${s.unit ? ` ${s.unit}` : ""}`
+    case "text":
+      return String(v) || "Not set"
+    case "list": {
+      const l = v as string[]
+      if (s.ordered) return l.map((x) => s.options[x] ?? x).join(", then ") || "None"
+      return l.length === Object.keys(s.options).length ? "All" : l.map((x) => s.options[x] ?? x).join(", ") || "None"
+    }
+  }
+}
+export const describe = (changes: Change[], c: Config): string =>
+  changes
+    .map((x) => {
+      const s = c.settings.find((y) => y.path === x.path)
+      const group = c.groups.find((g) => g.id === s?.group)?.label
+      return s ? `${group}: ${s.label.toLowerCase()} ${show(s, x.to)}` : x.path
+    })
+    .join("; ")
+const DAY = 86_400_000
+export const when = (at: number) => {
+  const d = new Date(at)
+  const time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+  return Date.now() - at < DAY && d.getDate() === new Date().getDate() ? time : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${time}`
+}
+export const every = (ms: number) => (ms >= DAY ? (ms === DAY ? "daily" : `every ${ms / DAY} days`) : ms >= 3_600_000 ? `every ${ms / 3_600_000} h` : `every ${Math.round(ms / 60_000)} min`)

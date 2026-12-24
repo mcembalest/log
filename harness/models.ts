@@ -11,7 +11,7 @@ export const CLOUDFLARE_KEY_ITEM = "cloudflare-api";
 export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || "1e3b5ee960fd520d0dc33dac07133878";
 
 const keychainCache = new Map<string, string | null>();
-const keychainSecret = (item: string): string | undefined => {
+export const keychainSecret = (item: string): string | undefined => {
 	if (keychainCache.has(item)) return keychainCache.get(item) ?? undefined;
 	try {
 		const k = execFileSync("security", ["find-generic-password", "-s", item, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -52,30 +52,12 @@ export const MODELS: Record<"Opus" | "Fable" | "NeonApi" | "Neon" | "GPT", Model
 };
 export const modelName = (m?: Partial<ModelRef> | null): string =>
 	(Object.keys(MODELS) as Array<keyof typeof MODELS>).find((k) => MODELS[k].provider === m?.provider && MODELS[k].modelId === m?.modelId) ?? m?.modelId ?? "";
-// REXCEL_MODEL, when set, overrides the conversation's stored model at startup; otherwise the stored one (the
-// toggle's last choice) stays, and Opus is only the first run's default.
-// It names a MODELS key (Opus, Neon), "<provider>/<modelId>", or a bare model id of Opus's provider.
-const parseModel = (s?: string): ModelRef | undefined => {
-	if (!s) return undefined;
-	if (Object.hasOwn(MODELS, s)) return MODELS[s as keyof typeof MODELS];
-	const i = s.indexOf("/");
-	return i > 0 ? { provider: s.slice(0, i), modelId: s.slice(i + 1) } : { provider: MODELS.Opus.provider, modelId: s };
-};
-export const envModel = parseModel(process.env.REXCEL_MODEL);
-
-import { get as getState, set as setState } from "../server/state.ts";
+import { conf } from "../server/config.ts";
 
 export const ANTHROPIC_PERSONAL_KEY = "anthropic-personal";
 export type AnthropicAccount = "ap" | "personal";
 export const anthropicAccount = (home?: string): AnthropicAccount =>
-	getState("anthropic", "account", null, home)?.account === "personal" ? "personal" : "ap";
-export const setAnthropicAccount = (home: string | undefined, account: AnthropicAccount): AnthropicAccount => {
-	const prev = anthropicAccount(home);
-	const at = Date.now();
-	setState("anthropic", "account", { account, at }, home);
-	if (prev !== account) setState("anthropic", `switch:${at}`, { at, from: prev, to: account }, home);
-	return account;
-};
+	conf("threads.account", home) === "personal" ? "personal" : "ap";
 const authSlot = (id: string) => (id === "anthropic" && anthropicAccount() === "personal" ? ANTHROPIC_PERSONAL_KEY : id);
 
 // Share pi's auth.json, so refreshed tokens reach pi too; AP's Gemini key stays in Keychain (never written to disk).

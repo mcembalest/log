@@ -4,7 +4,8 @@
 // Zero overhead when unconfigured: lazily loads openai-completions only on first stream call.
 import { createProvider } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
-import { get, set } from "../server/state.ts";
+import { conf } from "../server/config.ts";
+import { keychainSecret } from "./models.ts";
 import { DEFAULT_PI_AI_CAPABILITIES, piAiAdapter, type HarnessAdapter } from "./harness.ts";
 
 export type LocalEndpointConfig = {
@@ -18,64 +19,23 @@ export type LocalEndpointConfig = {
 };
 
 export const LOCAL_PROVIDER_ID = "local";
-const CONFIG_KEY = "local-llm";
 const DEFAULT_CONTEXT_WINDOW = 131_072;
 const DEFAULT_MAX_TOKENS = 16_384;
 
 const normalizeBaseUrl = (raw?: string): string => String(raw ?? "").trim().replace(/\/+$/, "");
 
 export const readLocalConfig = (home?: string): LocalEndpointConfig | undefined => {
-	const envUrl = normalizeBaseUrl(process.env.LOCAL_LLM_URL);
-	const envModel = String(process.env.LOCAL_LLM_MODEL ?? "").trim();
-	if (envUrl && envModel) {
-		const ctxWin = Number(process.env.LOCAL_LLM_CONTEXT);
-		return {
-			baseUrl: envUrl,
-			modelId: envModel,
-			name: process.env.LOCAL_LLM_NAME?.trim() || envModel,
-			apiKey: process.env.LOCAL_LLM_KEY?.trim() || "local",
-			contextWindow: Number.isFinite(ctxWin) && ctxWin >= 4096 ? ctxWin : DEFAULT_CONTEXT_WINDOW,
-			maxTokens: DEFAULT_MAX_TOKENS,
-			reasoning: process.env.LOCAL_LLM_REASONING === "1",
-		};
-	}
-	try {
-		const saved = get("config", CONFIG_KEY, null, home) as Partial<LocalEndpointConfig> | null;
-		const baseUrl = normalizeBaseUrl(saved?.baseUrl);
-		const modelId = String(saved?.modelId ?? "").trim();
-		if (!baseUrl || !modelId) return undefined;
-		return {
-			baseUrl,
-			modelId,
-			name: saved?.name?.trim() || modelId,
-			apiKey: saved?.apiKey?.trim() || "local",
-			contextWindow: typeof saved?.contextWindow === "number" && saved.contextWindow >= 4096 ? saved.contextWindow : DEFAULT_CONTEXT_WINDOW,
-			maxTokens: typeof saved?.maxTokens === "number" && saved.maxTokens >= 512 ? saved.maxTokens : DEFAULT_MAX_TOKENS,
-			reasoning: Boolean(saved?.reasoning),
-		};
-	} catch {
-		return undefined;
-	}
-};
-
-export const saveLocalConfig = (home: string | undefined, cfg: Partial<LocalEndpointConfig> | null): LocalEndpointConfig | undefined => {
-	const baseUrl = normalizeBaseUrl(cfg?.baseUrl);
-	const modelId = String(cfg?.modelId ?? "").trim();
-	if (!cfg || !baseUrl || !modelId) {
-		set("config", CONFIG_KEY, null, home);
-		return undefined;
-	}
-	const next: LocalEndpointConfig = {
+	const baseUrl = normalizeBaseUrl(conf("local.url", home)), modelId = conf("local.model", home), keyItem = conf("local.keyItem", home);
+	if (!baseUrl || !modelId) return undefined;
+	return {
 		baseUrl,
 		modelId,
-		name: cfg.name?.trim() || modelId,
-		...(cfg.apiKey?.trim() ? { apiKey: cfg.apiKey.trim() } : {}),
-		contextWindow: typeof cfg.contextWindow === "number" && cfg.contextWindow >= 4096 ? cfg.contextWindow : DEFAULT_CONTEXT_WINDOW,
-		maxTokens: typeof cfg.maxTokens === "number" && cfg.maxTokens >= 512 ? cfg.maxTokens : DEFAULT_MAX_TOKENS,
-		reasoning: Boolean(cfg.reasoning),
+		name: conf("local.name", home) || modelId,
+		apiKey: (keyItem && keychainSecret(keyItem)) || "local",
+		contextWindow: conf("local.context", home),
+		maxTokens: conf("local.maxTokens", home),
+		reasoning: conf("local.reasoning", home),
 	};
-	set("config", CONFIG_KEY, next, home);
-	return next;
 };
 
 export const localModelRef = (home?: string): { provider: string; modelId: string } | undefined => {

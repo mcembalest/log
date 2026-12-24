@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { change } from "../server/config.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -134,15 +135,7 @@ test("resolveModelChoice and HTTP switch reject unsigned-in/unknown models clear
 
 		// Configure local endpoint + inspect GET /api/providers
 		let jsonOut: any;
-		await ctrl.handle({ method: "POST" } as any, res as any, new URL("http://localhost/api/providers/local"), {
-			json: (_req, _res, v) => {
-				jsonOut = v;
-			},
-			body: async () => JSON.stringify({ baseUrl: "http://127.0.0.1:11434/v1", modelId: "qwen3:32b" }),
-		});
-		assert.equal(jsonOut.ok, true);
-		assert.equal(jsonOut.local.modelId, "qwen3:32b");
-
+		change({ set: { "local.url": "http://127.0.0.1:11434/v1", "local.model": "qwen3:32b" } }, "test", home);
 		await ctrl.handle({ method: "GET" } as any, res as any, new URL("http://localhost/api/providers"), {
 			json: (_req, _res, v) => {
 				jsonOut = v;

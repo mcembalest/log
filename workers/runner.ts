@@ -15,7 +15,8 @@ import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { PERSONAL_CLAUDE_DIR, WORKER_DEFAULT, workerSelection } from "../harness/drivers.ts";
+import { conf } from "../server/config.ts";
+import { PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
 import { claimRun, listRuns, readRun, unsettledRuns } from "../server/runs.ts";
 import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
@@ -28,7 +29,7 @@ const REX_SESSION = "jobs";
 const TICK_MS = 3_000;
 const START_MS = 60_000; // a queued job whose window never ran it is failed after this
 const RULES = "You are running unattended as a job: nobody sees questions as you go. End your last message with one line: DONE: and the result, FAILED: and why, or ASK: and the question if you need an answer before you can go on.";
-const PERSONAL_KEY_ITEM = "log-worker-claude-personal"; // a contained job's own sign-in on the personal plan
+export const PERSONAL_KEY_ITEM = "log-worker-claude-personal"; // a contained job's own sign-in on the personal plan
 const CONTAINED_BIN = join(dirname(fileURLToPath(import.meta.url)), "contained");
 const CONTAINER_BIN = process.env.CONTAINER || join(process.env.HOME || "", ".local/container/bin/container");
 
@@ -328,7 +329,7 @@ export const kickDependents = (home = logHome()) => {
 // What a job runs: its program, its environment, and what goes in on stdin.
 const commandOf = (store: Store, job: RunRecord): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
 	if (job.kind === "shell") return { bin: "sh", args: ["-c", job.cmd ?? ""], env: process.env };
-	const model = ["--model", job.model ?? WORKER_DEFAULT, "--append-system-prompt", RULES];
+	const model = ["--model", job.model ?? conf("workers.model"), "--append-system-prompt", RULES];
 	const resume = job.resume ? ["--resume", job.resume] : [];
 	const personal = job.account === "personal";
 	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: personal ? { ...process.env, LOG_WORKER_KEY: PERSONAL_KEY_ITEM } : process.env, input: job.prompt };
@@ -354,7 +355,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		appendFileSync(job.logFile, `[${new Date().toISOString().slice(11, 19)}] ${text}\n`);
 		console.log(text);
 	};
-	say(`${job.name} (${[job.kind === "shell" ? job.cmd : (job.model ?? WORKER_DEFAULT), job.contained && "contained", job.cwd].filter(Boolean).join(", ")})`);
+	say(`${job.name} (${[job.kind === "shell" ? job.cmd : (job.model ?? conf("workers.model")), job.contained && "contained", job.cwd].filter(Boolean).join(", ")})`);
 
 	return new Promise((done) => {
 		const { bin, args, env, input } = commandOf(store, job);
@@ -431,7 +432,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 	});
 };
 
-const hasKey = (item: string) => spawnSync("security", ["find-generic-password", "-s", item], { stdio: "ignore" }).status === 0;
+export const hasKey = (item: string) => spawnSync("security", ["find-generic-password", "-s", item], { stdio: "ignore" }).status === 0;
 
 export const startRun = (opts: StartRunOptions): RunRecord => {
 	const home = opts.home ?? logHome();

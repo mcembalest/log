@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ChatArea, Dress, PlainToggle, Region, useRootId, useWear } from "@/components/Clothes"
-import { AppWindowMac, ChevronRight, Maximize2, Minimize2, Square } from "lucide-react"
+import { AppWindowMac, ChevronRight, Maximize2, Minimize2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { Toaster } from "@/components/ui/sonner"
-import { toast } from "sonner"
 import { openAbout } from "@/lib/about"
 import { MainHelp } from "@/components/Dispatch"
 import { QuickJump } from "@/components/QuickJump"
 import { gatesOf, overdueOf, type Todo } from "@/components/TodoModal"
-import { Notifications } from "@/components/Notifications"
+import { CardBody } from "@/components/settings/CardBody"
+import { configChanged } from "@/components/settings/config"
 import { eventsUrl } from "@/lib/push"
 import { artifactEvent } from "@/components/ArtifactCard"
 import { ModalStack } from "@/components/Modals"
@@ -21,10 +20,10 @@ import { useMobile } from "@/lib/mobile"
 import { RawBar, RawLog, useRaw } from "@/components/RawView"
 import { type Modal, openModal, useModals } from "@/lib/modals"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { initialDraft, submit, stop, Composer } from "@/components/Composer"
+import { initialDraft, submit, Composer } from "@/components/Composer"
 import { Replies } from "@/components/Message"
 import { viewerMarkdown } from "@/components/Prose"
-import { InfoHost, Section } from "@/components/InfoModal"
+import { InfoHost } from "@/components/InfoModal"
 import { useTranscript, Transcript, NewMessagePill } from "@/components/Transcript"
 
 export { draftKey, readDraft, Composer } from "@/components/Composer"
@@ -39,22 +38,18 @@ import type { Message, Queued } from "@/lib/chat-types"
 import { Offline, ownBuild, requestReload, setStreamUp, StepLine, UpdatePill, useConnected, currentStep, type Step } from "@/components/ChatChrome"
 export { Offline, StepLine, UpdatePill, useConnected, currentStep, type Step }
 type Event =
-  | { type: "reset"; build?: string; messages: Message[]; more?: boolean; model?: string; models?: string[]; neonPlan?: string; busy?: boolean; text?: string; thinking?: string; todos?: Todo[]; queue?: Queued[] }
+  | { type: "reset"; build?: string; messages: Message[]; more?: boolean; busy?: boolean; text?: string; thinking?: string; todos?: Todo[]; queue?: Queued[] }
   | { type: "message"; message: Message }
   | { type: "live"; busy: boolean; text: string; thinking?: string }
   | { type: "todos"; todos: Todo[] }
   | { type: "queue"; queue: Queued[] }
-  | { type: "model"; model: string }
-  | { type: "neon"; plan: string }
+  | { type: "config" }
   | { type: "sheet" }
   | { type: "reload"; build?: string }
 
 function useLog() {
   const [messages, setMessages] = useState<Message[]>([])
   const [live, setLive] = useState<{ busy: boolean; text: string; thinking?: string }>({ busy: false, text: "" })
-  const [model, setModel] = useState("")
-  const [models, setModels] = useState<string[]>([])
-  const [neonPlan, setNeonPlan] = useState("")
   const [todos, setTodos] = useState<Todo[]>([])
   const [queue, setQueue] = useState<Queued[]>([])
   const [connected, setConnectedState] = useState(false)
@@ -101,9 +96,6 @@ function useLog() {
         if (event.build && own && !own.endsWith(event.build)) requestReload(event.build)
         setMessages(event.messages)
         setMore(event.more ?? false)
-        if (event.model) setModel(event.model)
-        if (event.models) setModels(event.models)
-        if (event.neonPlan) setNeonPlan(event.neonPlan)
         // A reset after the transcript shrinks carries only messages; keep the rest.
         if (event.busy !== undefined) setLive({ busy: event.busy, text: event.text ?? "", thinking: event.thinking })
         if (event.todos) setTodos(event.todos)
@@ -117,10 +109,8 @@ function useLog() {
         setTodos(event.todos)
       } else if (event.type === "queue") {
         setQueue(event.queue)
-      } else if (event.type === "model") {
-        setModel(event.model)
-      } else if (event.type === "neon") {
-        setNeonPlan(event.plan)
+      } else if (event.type === "config") {
+        configChanged()
       } else if (event.type === "sheet") {
         window.dispatchEvent(new Event("log:sheet"))
       }
@@ -144,128 +134,7 @@ function useLog() {
       source.close()
     }
   }, [])
-  return { messages, more, earlier, live, model, models, neonPlan, connected, todos, queue }
-}
-
-// The two driver rows of the card (drivers.ts): Threads (what log's threads run on) and Workers (what a job's agent runs
-// on when its formula doesn't say). The server sends each option as one finished phrase (model · harness · payer); a
-// Threads choice is the existing POST /api/model, plus POST /api/neon for a Neon row, and a Workers choice is POST
-// /api/drivers. Refetched when the model or the Neon plan changes, so it follows a switch made elsewhere.
-type DriverOption = { id: string; label: string; model?: string; plan?: string; account?: "ap" | "personal"; quota?: string; who?: string; email?: string; how?: string; ready?: boolean }
-type DriverRow = { label: string; current: string; options: DriverOption[]; unlisted?: string }
-type Drivers = { threads: DriverRow; workers: DriverRow }
-const post = (url: string, body: object) => fetch(url, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
-
-// Each option's plan state (Usage's GET /api/usage/quota `plans`), by the option's quota key.
-type Plans = Record<string, string>
-const planKey = (o: DriverOption) =>
-  o.quota ??
-  (o.plan === "pro"
-    ? "ai-pro"
-    : o.plan === "key"
-      ? "api-key"
-      : o.account === "personal" || o.id.endsWith(":personal") || o.who === "Personal"
-        ? "claude-personal"
-        : "claude")
-
-// Each option: the model, whose account pays (an AP or Personal tag; the email on hover), then on its own line how it
-// pays and the plan's state, so at 390 it wraps instead of being cut.
-function Whose({ o }: { o: DriverOption }) {
-  if (!o.who) return null
-  return (
-    <span
-      title={o.email}
-      className={cn(
-        "shrink-0 rounded-full border px-1.5 text-(length:--text-meta) leading-4 font-medium",
-        o.who === "AP" ? "border-sky-500/50 text-sky-600 dark:text-sky-400" : "border-amber-500/50 text-amber-700 dark:text-amber-400",
-      )}
-    >
-      {o.who}
-    </span>
-  )
-}
-const detail = (o: DriverOption, plans?: Plans) =>
-  [o.how, o.ready === false ? undefined : plans?.[planKey(o)]].filter(Boolean).join(" · ")
-
-function DriverSelect({ row, plans, onChoose }: { row: DriverRow; plans?: Plans; onChoose: (id: string) => void }) {
-  const mobile = useMobile()
-  const current = row.options.find((o) => o.id === row.current)
-  return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <span className="text-(length:--text-meta) text-muted-foreground">{row.label}</span>
-      <Select value={row.current} onValueChange={(v) => v !== row.current && onChoose(v)}>
-        <SelectTrigger aria-label={row.label} className={cn("w-full min-w-0", mobile && "min-h-10")}>
-          <SelectValue placeholder={row.unlisted || "Not set"}>
-            {current && (
-              <span className="flex min-w-0 items-center gap-2">
-                <span className="truncate">{current.label}</span>
-                <Whose o={current} />
-              </span>
-            )}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          {row.options.map((o) => (
-            <SelectItem key={o.id} value={o.id}>
-              <span className="flex min-w-0 flex-col">
-                <span className="flex items-center gap-2">
-                  {o.label}
-                  <Whose o={o} />
-                </span>
-                {detail(o, plans) && <span className="text-(length:--text-meta) text-muted-foreground">{detail(o, plans)}</span>}
-              </span>
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      {current && detail(current, plans) && (
-        <span className="text-(length:--text-meta) text-muted-foreground" title={current.email}>
-          {detail(current, plans)}
-        </span>
-      )}
-    </div>
-  )
-}
-
-function DriverRows({ model, neonPlan }: { model: string; neonPlan: string }) {
-  const [drivers, setDrivers] = useState<Drivers>()
-  const [plans, setPlans] = useState<Plans>()
-  const load = () => {
-    fetch("/api/drivers")
-      .then((r) => r.json())
-      .then(setDrivers)
-      .catch(() => {})
-    fetch("/api/usage/quota")
-      .then((r) => r.json())
-      .then((q) => setPlans(q.plans))
-      .catch(() => setPlans(undefined))
-  }
-  useEffect(() => {
-    load()
-  }, [model, neonPlan])
-  if (!drivers) return null
-  const checkOk = async (res: Response | undefined) => {
-    if (!res || res.ok) return true
-    const data = await res.json().catch(() => ({}))
-    toast.error(data?.error || `Switch failed (${res.status})`)
-    return false
-  }
-  const thread = async (id: string) => {
-    const o = drivers.threads.options.find((x) => x.id === id)
-    if (!o?.model) return
-    if (o.plan && !(await checkOk(await post("/api/neon", { plan: o.plan })))) return
-    if (o.account && !(await checkOk(await post("/api/anthropic", { account: o.account })))) return
-    if (await checkOk(await post("/api/model", { model: o.model }))) load()
-  }
-  const worker = async (id: string) => {
-    if (await checkOk(await post("/api/drivers", { workers: id }))) load()
-  }
-  return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <DriverSelect row={drivers.threads} plans={plans} onChoose={thread} />
-      <DriverSelect row={drivers.workers} plans={plans} onChoose={worker} />
-    </div>
-  )
+  return { messages, more, earlier, live, connected, todos, queue }
 }
 
 // Fills the screen with the log and back. In the menu bar app the panel belongs to the app, so ask it through its
@@ -450,103 +319,22 @@ function Ring({ value }: { value: number }) {
   )
 }
 
-function ServerRow({ busy, step }: { busy: boolean; step?: Step }) {
-  if (!busy) return null
-  return (
-    <div className="flex flex-col gap-2">
-      <StepLine busy={busy} step={step} />
-      <Button size="sm" variant="outline" onClick={() => stop()}>
-        <Square className="size-3.5" /> Stop run
-      </Button>
-    </div>
-  )
-}
-
-// Restart for the server itself, kept out of the way: a quiet "More…" at the bottom of the card, hidden by default.
-// Restart asks first while a run is going (it would cut off the running tool; the conversation and queue are kept),
-// then waits for the server to come back; the page reconnects on its own. When the server is down this can't reach
-// it: log.app's menu bar item (right-click → Restart log server) restarts it from outside. How log works moved from
-// here to the ? in the top bar (MainHelp).
-function CardMore({ connected, step }: { connected: boolean; step?: Step }) {
-  const [more, setMore] = useState(false)
-  const [state, setState] = useState<"idle" | "confirm" | "restarting">("idle")
-  // Back to idle once the server has gone and come back (or after 30s, whatever happened).
-  const wentDown = useRef(false)
-  useEffect(() => {
-    if (state !== "restarting") return
-    if (!connected) wentDown.current = true
-    else if (wentDown.current) setState("idle")
-    const t = setTimeout(() => setState("idle"), 30000)
-    return () => clearTimeout(t)
-  }, [state, connected])
-  const restart = async (force: boolean) => {
-    const r = await fetch("/api/restart", { method: "POST", body: JSON.stringify({ force }), headers: { "content-type": "application/json" } }).catch(() => undefined)
-    if (r?.status === 409) return setState("confirm")
-    wentDown.current = false
-    setState("restarting")
-  }
-  const link = "h-auto p-0 text-xs font-normal text-muted-foreground hover:text-foreground"
-  return (
-    <div className="flex flex-col items-start gap-2 min-[560px]:col-span-2">
-      {state === "confirm" ? (
-        <div className="flex w-full flex-col gap-2 rounded-lg border border-amber-500/40 px-3 py-2 text-note">
-          <div>log is working. Restarting cuts off the running {step?.name ?? "step"}; the conversation and queued messages are kept.</div>
-          <div className="flex gap-2">
-            <Button size="sm" variant="destructive" onClick={() => restart(true)}>Restart anyway</Button>
-            <Button size="sm" variant="outline" onClick={() => setState("idle")}>Cancel</Button>
-          </div>
-        </div>
-      ) : state === "restarting" ? (
-        <span className="text-xs text-muted-foreground">Restarting server…</span>
-      ) : more ? (
-        <div className="flex items-center gap-3">
-          <Button variant="link" className={link} disabled={!connected} onClick={() => restart(false)}>
-            Restart server
-          </Button>
-          <Button variant="link" className={link} onClick={() => openModal({ kind: "secrets" })}>
-            Give log a secret…
-          </Button>
-          <Button variant="link" className={link} onClick={() => setMore(false)}>
-            Less
-          </Button>
-        </div>
-      ) : (
-        <div className="flex items-center gap-3">
-          <Button variant="link" className={link} aria-expanded={false} onClick={() => setMore(true)}>
-            More…
-          </Button>
-        </div>
-      )}
-    </div>
-  )
+// Undo sits in a toast outside the card: tapping it leaves the card open.
+const keepForToast = (e: { target: EventTarget | null; detail?: { originalEvent?: globalThis.Event }; preventDefault: () => void }) => {
+  if (((e.detail?.originalEvent?.target ?? e.target) as globalThis.Element | null)?.closest?.("[data-sonner-toaster]")) e.preventDefault()
 }
 
 // Like the contact at the top of an iMessage thread: the mark, its name beneath, presence on the avatar. Tapping it
-// opens log's card, which is about log itself: what its threads and its workers run on (two compact selects), notifications and the server. The systems log drives,
+// opens log's card, a view of its one config (components/settings): the few settings the user changes, then every other. The systems log drives,
 // Usage and Memory among them, have their own icons in the top bar. A stock
 // Popover in the panel, a stock Drawer (drag down to close) on a phone. Compact (a short phone screen, e.g. on its
 // side), it is one small row: the avatar beside the name.
-function Contact({ connected, model, neonPlan, compact, busy, step }: { connected: boolean; model: string; neonPlan: string; compact?: boolean; busy: boolean; step?: Step }) {
+function Contact({ connected, compact, busy, step }: { connected: boolean; compact?: boolean; busy: boolean; step?: Step }) {
   const [open, setOpen] = useState(false)
   const mobile = useMobile()
   const short = useShort()
 
-  const body = (
-    // Short and wide (a phone on its side): two columns. Only with room for both, since large text zoom also makes the
-    // view short.
-    <div className={cn("flex flex-col gap-5", short && "min-[560px]:grid min-[560px]:grid-cols-[auto_1fr] min-[560px]:items-start min-[560px]:gap-x-8")}>
-      <Section label="Runs on">
-        <DriverRows model={model} neonPlan={neonPlan} />
-      </Section>
-      <Section label="Notifications">
-        <Notifications />
-      </Section>
-      <Section label="Server" detail={<span className="normal-case">{connected ? (busy ? "working" : "idle") : "down"}</span>}>
-        <ServerRow busy={busy} step={step} />
-      </Section>
-      <CardMore connected={connected} step={step} />
-    </div>
-  )
+  const body = <CardBody connected={connected} busy={busy} step={step} short={short} />
 
   const trigger = (
     <button
@@ -574,9 +362,9 @@ function Contact({ connected, model, neonPlan, compact, busy, step }: { connecte
     return (
       <Drawer open={open} onOpenChange={setOpen}>
         <DrawerTrigger asChild>{trigger}</DrawerTrigger>
-        <DrawerContent data-card aria-describedby={undefined} className="max-h-[85dvh] rounded-t-3xl dark:bg-card">
+        <DrawerContent data-card aria-describedby={undefined} onInteractOutside={keepForToast} className="group/card max-h-[85dvh] rounded-t-3xl dark:bg-card">
           <div className="overflow-y-auto overscroll-contain px-5 pt-3 pb-[max(env(safe-area-inset-bottom),1.25rem)]">
-            <div className={cn("mb-5 flex flex-col items-center gap-1", compact && "mb-3 flex-row justify-center gap-2.5")}>
+            <div className={cn("mb-5 flex flex-col items-center gap-1 group-has-data-settings-page/card:hidden", compact && "mb-3 flex-row justify-center gap-2.5")}>
               <img src="/log.svg" alt="" className={cn("size-16 rounded-full shadow-sm ring-1 ring-black/5 dark:ring-white/10", compact && "size-9")} />
               <DrawerTitle className="text-lg font-semibold tracking-tight lowercase">log</DrawerTitle>
             </div>
@@ -588,7 +376,7 @@ function Contact({ connected, model, neonPlan, compact, busy, step }: { connecte
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
-      <PopoverContent data-card aria-label="log" sideOffset={8} collisionPadding={8} className={cn("max-h-[70vh] w-72 lg:w-96 2xl:w-[28rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl p-4", short && "max-h-(--radix-popover-content-available-height) min-[560px]:w-xl")}>
+      <PopoverContent data-card aria-label="log" onInteractOutside={keepForToast} sideOffset={8} collisionPadding={8} className={cn("max-h-[70vh] w-72 lg:w-96 2xl:w-[28rem] max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl p-4", short && "max-h-(--radix-popover-content-available-height) min-[560px]:w-xl")}>
         {body}
       </PopoverContent>
     </Popover>
@@ -596,7 +384,7 @@ function Contact({ connected, model, neonPlan, compact, busy, step }: { connecte
 }
 
 export default function App() {
-  const { messages, more, earlier, live, model, neonPlan, connected, todos, queue } = useLog()
+  const { messages, more, earlier, live, connected, todos, queue } = useLog()
   const mobile = useMobile()
   useKeyboard(mobile)
   const short = useShort()
@@ -673,7 +461,7 @@ export default function App() {
               <SystemButton name="Memory" todos={todos} />
             </div>
           )}
-          <Contact connected={connected} model={model} neonPlan={neonPlan} compact={compact} busy={live.busy} step={live.busy ? currentStep(messages) : undefined} />
+          <Contact connected={connected} compact={compact} busy={live.busy} step={live.busy ? currentStep(messages) : undefined} />
           <Offline connected={connected} />
           <UpdatePill />
           <div className={cn("absolute top-[env(safe-area-inset-top)] right-2 bottom-0 flex items-center", inWindow && "bottom-auto h-10")}>

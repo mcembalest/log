@@ -3,8 +3,9 @@
 // his message, as a small <recall> block with their sources (topic, entry id), so a thread meets what Memory holds
 // without having to think of reading it. It goes into the message itself, not the system prompt, so the prompt cache
 // holds. Local embeddings (nomic-embed-text v1.5 on llama.cpp, free), kept in <home>/recall.sqlite. A recall that
-// can't finish in RECALL_MS adds nothing. Which threads get it: <home>/recall.json {"threads": [ids]} or "all".
+// can't finish in RECALL_MS adds nothing. The config's memory.recall turns it off.
 // Every recall is measured in <home>/recall.jsonl (thread, entry, ms, hits) for the report.
+import { conf } from "../server/config.ts";
 import { TZ } from "../server/organs.ts";
 import { DatabaseSync } from "node:sqlite";
 import { spawn } from "node:child_process";
@@ -70,6 +71,8 @@ export const paragraphs = (text) => {
 
 // Messages sent from the user's devices that aren't their words: relays from another agent ("[From Claude Code …", "Not the user
 // speaking") and old handoffs. Their shared boilerplate made them recall each other.
+// Another agent writing at the user's request ("Codex here, ..."): its message still gets recall, but isn't indexed as their words.
+const relayedAgent = (t: string) => /^Codex (here|following up)\b/.test(t.trim());
 const notMax = (t: string) => /^\[(From |Handoff)/.test(t.trim()) || /Not the user speaking/.test(t.slice(0, 300));
 
 // Skip auto-recall on short replies, todo gate button clicks ("[todo id] Do it"), and agent relays.
@@ -129,7 +132,7 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 	store.exec(`CREATE TABLE IF NOT EXISTS vecs (key TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, thread INTEGER, at INTEGER, text TEXT NOT NULL, v BLOB NOT NULL)`);
 	const log = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
 	const mem = new Map(); // key → { kind, ref, thread, at, text, v } (all of it in RAM: a few MB)
-	store.exec("DELETE FROM vecs WHERE kind = 'max' AND (text LIKE '[From %' OR text LIKE '[Handoff%' OR substr(text, 1, 300) LIKE '%Not the user speaking%')");
+	store.exec("DELETE FROM vecs WHERE kind = 'max' AND (text LIKE '[From %' OR text LIKE '[Handoff%' OR text LIKE 'Codex here%' OR text LIKE 'Codex following up%' OR substr(text, 1, 300) LIKE '%Not the user speaking%')");
 	for (const r of store.prepare("SELECT * FROM vecs").all()) mem.set(r.key, { ...r, v: new Float32Array(new Uint8Array(r.v).buffer) });
 	const put = store.prepare("INSERT OR REPLACE INTO vecs (key, kind, ref, thread, at, text, v) VALUES (?, ?, ?, ?, ?, ?, ?)");
 	const del = store.prepare("DELETE FROM vecs WHERE key = ?");
@@ -169,14 +172,14 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 				WHERE id > ? AND json_extract(record,'$.kind') = 'log.user' ORDER BY id LIMIT 2000`)
 			.all(lastEntry);
 		const items = rows
-			.filter((r) => typeof r.t === "string" && r.t.trim().split(/\s+/).length >= 4 && !notMax(r.t))
+			.filter((r) => typeof r.t === "string" && r.t.trim().split(/\s+/).length >= 4 && !notMax(r.t) && !relayedAgent(r.t))
 			.map((r) => ({ key: `u:${r.id}`, kind: "max", ref: `e${r.id}`, thread: r.c, at: r.at, text: r.t.trim() }));
 		await add(items, "search_document: ");
 		if (rows.length) lastEntry = rows.at(-1).id;
 	};
 
 	const threads = () => {
-		try { const j = JSON.parse(readFileSync(`${home}/recall.json`, "utf8")); return j.threads === "all" ? "all" : new Set((j.threads ?? []).map(Number)); } catch { return new Set(); }
+		return conf("memory.recall", home) ? "all" : new Set();
 	};
 	const lastCompaction = (thread) =>
 		log.prepare(`SELECT max(id) m FROM entries WHERE conversation_id = ? AND json_extract(record,'$.kind') IN ('pi.compaction', 'pi.reset')`).get(thread)?.m ?? 0;

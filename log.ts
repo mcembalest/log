@@ -38,7 +38,7 @@ import { senderScope, submitOnce } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
 import { cuttable, interrupt } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
-import { startSweep } from "./workers/runner.ts";
+import { hasKey, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./ref/files.ts";
 import { freshPrompt, handleMemory, pinnedSection, pinSections } from "./memory/memory.ts";
@@ -67,14 +67,16 @@ import { ownersKeepTodos } from "./todos/owners.ts";
 import { THIRD, thirdInput } from "./artifacts/docs.ts";
 import { artifactExtension } from "./artifacts/tool.ts";
 import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile, rendersAsPage, tailnetOrigin, toEmbed, tokenFile, webOrigins } from "./server/origin.ts";
-import { handleDriverRoutes, signedIn } from "./harness/drivers.ts";
-import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, setNeonPlan, writePlugin } from "./harness/agy.ts";
+import { drivers, notReady, signedIn, warmAccounts } from "./harness/drivers.ts";
+import { conf, importOld } from "./server/config.ts";
+import { configRoutes } from "./server/config-api.ts";
+import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
 import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, createSys1ResultStore, createSys2ResultStore, sqlTool, tracepressTool } from "./server/codemode-calls.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
-import { authPath, credentials, envModel, modelName, MODELS, piAdapters } from "./harness/models.ts";
+import { authPath, credentials, modelName, MODELS, piAdapters } from "./harness/models.ts";
 import { bashCap, CODEMODE_MAX_OUTPUT_TOKENS, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe, sys1Description } from "./harness/codemode.ts";
 import { harnessText, latentText, memoryText, preambleText, rexcelText, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, sender, USER, userInput } from "./server/inputs.ts";
@@ -308,7 +310,7 @@ watchWriters(storage, dbPath, (stored, ours) => {
 	tellPush(line);
 	heal("second writer", new Error(`log.sqlite next_id ${stored} > ours ${ours}`));
 }, 15_000);
-const root = await harness.root(ctx, { agent: { model: envModel || MODELS.Opus } });
+const root = await harness.root(ctx, { agent: { model: MODELS.Opus } });
 // A thread's open todos for its compaction text (compaction.ts threadTodos): those it owns on the user's one list, and its
 // own plan's.
 const openTodos = async (cid) =>
@@ -318,14 +320,14 @@ const openTodos = async (cid) =>
 		main: (await harness.snapshot(Todos, root.id, ctx))?.items ?? [],
 		own: Number(cid) === Number(root.id) ? [] : ((await harness.snapshot(Todos, cid, ctx).catch(() => undefined))?.items ?? []),
 	});
-if (envModel) await root.configure({ model: envModel }, ctx);
 let model = (await root.agent(ctx)).model;
+importOld(home, modelName(model));
 
 const applyModelRef = async (ref: any) => {
 	await root.configure({ model: ref }, ctx);
 	model = (await root.agent(ctx)).model;
 	await artifacts.setModel(ref);
-	broadcast({ type: "model", model: modelName(model) });
+	broadcast({ type: "config" }); // the contact card shows what threads run on
 };
 const setModel = async (name: string) => { const r = resolveModelChoice(name, { authPath, home }); if (!r.ok) return r; await applyModelRef(r.ref); failover.resetProvider(r.ref.provider); return r; };
 const failover = createFailoverController({
@@ -652,7 +654,7 @@ startSweep(async (job) => {
 	await markTodo(job);
 }, home);
 
-// Gate time-out (todos.ts sweepGates, GATES): every 10 minutes a gate older than parkDays (7) is parked
+// Gate time-out (todos.ts sweepGates): every 10 minutes a gate older than parkDays (7) is parked
 // silently (listed apart, out of the cap and the menu bar's count). The Sunday weekly review is the one asker.
 const sweep = () =>
 	root.commit(async (tx) => {
@@ -698,6 +700,19 @@ const secretsView = secrets(home, {
 		const note = `[event · secret stored] ${name} (value in Keychain, not here)`;
 		const at = Date.now();
 		await root.submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at } }, whenBusy: "followUp" }, ctx).catch((e) => console.log("log: secret note failed", e.message));
+	},
+});
+const configApi = configRoutes({
+	home, json, body, sender,
+	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath })),
+	watchers: listenerStore, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)),
+	refuse: (set) => {
+		const m = set["threads.model"] === undefined ? undefined : resolveModelChoice(String(set["threads.model"]), { authPath, home });
+		return m && !m.ok ? m.error : notReady(set, authPath, () => hasKey(PERSONAL_KEY_ITEM));
+	},
+	effects: async (paths) => {
+		if (paths.includes("threads.model")) await setModel(conf("threads.model", home));
+		broadcast({ type: "config" });
 	},
 });
 const todoDetail = todoView({ todos: () => todos, messages: () => messages, threadMessages: (id) => artifacts.threadMessages(id ?? TODOS_THREAD), dbPath, jobs: () => jobStore.all() });
@@ -856,7 +871,7 @@ const serve = async (req, res) => {
 	if (url.pathname === "/api/events") {
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 		// Not compressed: each event must reach the view the moment it's written.
-		res.write(`data: ${JSON.stringify({ type: "reset", ...recent(messages), model: modelName(model), models: Object.keys(MODELS), neonPlan: neonPlan(home), ...live, todos, queue, build })}\n\n`);
+		res.write(`data: ${JSON.stringify({ type: "reset", ...recent(messages), ...live, todos, queue, build })}\n\n`);
 		clients.add(res);
 		const leaveArtifacts = artifacts.attach(res, url); // artifact events ride this stream too (artifacts.ts)
 		req.on("close", () => (clients.delete(res), leaveArtifacts()));
@@ -910,22 +925,7 @@ const serve = async (req, res) => {
 		if (req.headers["x-log-token"] !== API_TOKEN) return void res.writeHead(403, { "content-type": "application/json" }).end('{"error":"the local token only"}');
 		return json(req, res, await harnesses.mcp(JSON.parse((await body(req)) || "{}")));
 	}
-	if (url.pathname === "/api/model" && req.method === "POST") {
-		const r = await setModel(JSON.parse(await body(req))?.model);
-		return void (r.ok ? res.writeHead(204).end() : res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: r.error })));
-	}
-	// The contact card's driver rows & Anthropic account switch (harness/drivers.ts).
-	if (await handleDriverRoutes(req, res, url, { home, models: MODELS, model: () => modelName(model), neonPlan: () => neonPlan(home), plans: PLANS, authPath, body, json })) return;
-	// The contact card's Neon plan switch (agy.ts): what pays for Neon, from each thread's next turn.
-	if (url.pathname === "/api/neon" && req.method === "POST") {
-		const { plan } = JSON.parse(await body(req));
-		if (!PLANS.includes(plan)) return void res.writeHead(400, { "content-type": "application/json" }).end('{"error":"plan must be pro or key"}');
-		setNeonPlan(home, plan);
-		console.log(`log: Neon plan: ${plan}`);
-		broadcast({ type: "neon", plan });
-		res.writeHead(204).end();
-		return;
-	}
+	if (await configApi(req, res, url)) return; // every setting (server/config.ts), the contact card's
 	if (url.pathname === "/api/steer" && req.method === "POST") {
 		const { id } = JSON.parse(await body(req));
 		await steer(id);

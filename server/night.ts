@@ -3,7 +3,7 @@
 // Tonight card, no hourly ticks and no morning note: a fixed
 // routine, no card. The jobs are listed in ROUTINE below or in the config's `jobs`; their reports go to each todo's
 // owner as usual. NIGHT.md keeps the rule for what may run unattended.
-// Config: log_state "night" ({ routine, enabled, beside, jobs }; `bun state.ts set night '<json>'`). State:
+// When, whether, which jobs, on what and whose account: the config's nightly.* (config.ts). State:
 // log_state "night-state": { last (the
 // night's date, named by the routine's own date), runs: [{ night, at, name, todo, kind, set|error, id, dir }] }. It
 // fires at most once a night; after downtime it runs once on the next start if the time passed unfired, never twice.
@@ -11,6 +11,7 @@
 import { execFile } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { constants as fsc, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { conf } from "./config.ts";
 import { getDoc, setDoc } from "./state.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -41,12 +42,11 @@ import { memoryDb, readTopic, stringOf } from "../memory/memtable.ts";
 // refuses the repo's top), has no worktree and doesn't land; the Mac commits its changes when it ends DONE. Their
 // "job <id>: <cwd> (data-repo job)" line parses with jobIdOf like a worktree job's.
 export const ROUTINE = [
-	{ name: "vet-code", brief: "night/briefs/vet-code.md", cwd: "~/Code/log", todo: "vet-nightly-code", model: "sonnet", db: true, note: "the code and explainers part" },
-	{ name: "vet-memos", brief: "night/briefs/vet-memos.md", cwd: "~/Artifacts/Log", todo: "vet-nightly-memos", model: "sonnet", note: "the memos part (a data-repo job on ~/Artifacts/Log)" },
-	{ name: "rex-experiment", brief: "night/briefs/rex-experiment.md", cwd: "~/Artifacts/Log", todo: "rex-experiment", model: "sonnet", note: "the Rex experiment (a data-repo job on ~/Artifacts/Log)" },
+	{ name: "vet-code", brief: "night/briefs/vet-code.md", cwd: "~/Code/log", todo: "vet-nightly-code", db: true, note: "the code and explainers part" },
+	{ name: "vet-memos", brief: "night/briefs/vet-memos.md", cwd: "~/Artifacts/Log", todo: "vet-nightly-memos", note: "the memos part (a data-repo job on ~/Artifacts/Log)" },
+	{ name: "rex-experiment", brief: "night/briefs/rex-experiment.md", cwd: "~/Artifacts/Log", todo: "rex-experiment", note: "the Rex experiment (a data-repo job on ~/Artifacts/Log)" },
 ];
 export const COPY_NAME = "night-log.sqlite";
-export const DEFAULTS = { routine: "23:30", enabled: true, jobs: ROUTINE };
 
 const pad = (n) => String(n).padStart(2, "0");
 const dateOf = (t) => {
@@ -62,18 +62,12 @@ const at = (date, min) => {
 	return new Date(y, m - 1, d, Math.floor(min / 60), min % 60).getTime();
 };
 
-export const readConfig = (home) => {
-	let c = {};
-	try {
-		c = getDoc("night", {}, home);
-	} catch {}
-	const out = { ...DEFAULTS };
-	if (hm(c.routine) !== undefined) out.routine = c.routine;
-	if (c.enabled === false) out.enabled = false;
-	if (typeof c.dbCopy === "string") out.dbCopy = c.dbCopy;
-	if (Array.isArray(c.jobs)) out.jobs = c.jobs.filter((j) => j && typeof j.name === "string");
-	return out;
-};
+// The night as the config has it: when, whether, which jobs, on what and whose account.
+export const readConfig = (home) => ({
+	routine: conf("nightly.time", home),
+	enabled: conf("nightly.on", home),
+	jobs: ROUTINE.filter((j) => conf("nightly.jobs", home).includes(j.name)).map((j) => ({ ...j, model: conf("nightly.model", home), account: conf("nightly.account", home) })),
+});
 
 // The night now belongs to: the date of the latest routine time that has come ("2030-01-02" from 23:30 that evening
 // until 23:30 the next).
@@ -88,7 +82,7 @@ const tilde = (p) => (p ?? "").replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
 export const nightRun = (job, dir) => {
 	const base = job.formula ?? `Read /vetdb/${BRIEF_NAME} and do it${job.note ? ` (${job.note})` : ""}.`;
 	const prompt = job.db ? `${base} The database part reads /vetdb/${COPY_NAME}, a read-only copy of log.sqlite the Mac made before your container started (a snapshot from the start of this night's routine): open it with { readOnly: true }. If it isn't there, skip the database part and say so. Raise a gate only for a finding you can't fix within NIGHT.md's auto rules, never just to run.` : base;
-	return { prompt, name: job.name, account: "ap" as const, /* as they always ran; containers have no personal sign-in yet */ model: job.model ?? "sonnet", ...(job.cwd && { cwd: tilde(job.cwd) }), ...(job.todo && { todo: job.todo }), ...(job.brief && { brief: join(dir ?? "", BRIEF_NAME) }) };
+	return { prompt, name: job.name, account: job.account, model: job.model, ...(job.cwd && { cwd: tilde(job.cwd) }), ...(job.todo && { todo: job.todo }), ...(job.brief && { brief: join(dir ?? "", BRIEF_NAME) }) };
 };
 // A consistent copy of the live log.sqlite (VACUUM INTO, read-only on the source) at `to`, a new name in a folder only
 // the Mac writes (fillNight's): VACUUM INTO refuses a file that is there.
@@ -310,11 +304,11 @@ export const startNight = ({
 		if (busy) return;
 		try {
 			const cfg = readConfig(home);
-			if (!cfg.enabled) return;
 			const t = now();
 			const D = nightOf(cfg, t);
 			const s = getDoc("night-state", {}, home);
 			if (s.last === D) return;
+			if (!cfg.enabled) return write({ ...s, last: D }); // a skipped night stays skipped when the routine is turned on again
 			busy = true;
 			const runs = (s.runs ?? []).slice(-60);
 			write({ last: D, runs }); // before setting: a crash mid-routine never fires the night twice

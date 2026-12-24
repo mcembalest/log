@@ -4,9 +4,10 @@
 // interrupted turn automatically, and notifies the user once instead of failing silently.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { defineExtension, GenerationTask, hook, type Extension } from "@earendil-works/pi-durable";
+import { conf } from "../server/config.ts";
 import { get, set } from "../server/state.ts";
 import { signedIn } from "./drivers.ts";
-import { LOCAL_PROVIDER_ID, localModelRef, readLocalConfig, saveLocalConfig } from "./local.ts";
+import { LOCAL_PROVIDER_ID, localModelRef, readLocalConfig } from "./local.ts";
 import { authPath as defaultAuthPath, modelName, MODELS, type ModelRef } from "./models.ts";
 
 export type ProviderHealthEntry = {
@@ -25,10 +26,7 @@ export type FailoverPolicy = {
 	cooldownMs: number;
 };
 
-export const DEFAULT_FALLBACK_CHAIN = ["NeonApi", "Opus", "Fable", "Neon", "GPT", "Local"];
-export const DEFAULT_COOLDOWN_MS = 30 * 60_000;
 const HEALTH_STORE = "provider_health";
-const POLICY_KEY = "provider_fallback";
 const RETRY_GUARD_MS = 60_000;
 
 const HALT_PATTERNS: readonly RegExp[] = [
@@ -121,25 +119,7 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 	const lastNotifyByProvider = new Map<string, number>();
 
 	const readPolicy = (): FailoverPolicy => {
-		const saved = get("config", POLICY_KEY, null, home) as Partial<FailoverPolicy> | null;
-		return {
-			chain: Array.isArray(saved?.chain) && saved.chain.length ? saved.chain.map(String) : [...DEFAULT_FALLBACK_CHAIN],
-			autoFailover: typeof saved?.autoFailover === "boolean" ? saved.autoFailover : true,
-			switchAll: typeof saved?.switchAll === "boolean" ? saved.switchAll : true,
-			cooldownMs: typeof saved?.cooldownMs === "number" && saved.cooldownMs >= 5_000 ? saved.cooldownMs : DEFAULT_COOLDOWN_MS,
-		};
-	};
-
-	const savePolicy = (patch: Partial<FailoverPolicy>): FailoverPolicy => {
-		const cur = readPolicy();
-		const next: FailoverPolicy = {
-			chain: Array.isArray(patch.chain) && patch.chain.length ? patch.chain.map(String) : cur.chain,
-			autoFailover: typeof patch.autoFailover === "boolean" ? patch.autoFailover : cur.autoFailover,
-			switchAll: typeof patch.switchAll === "boolean" ? patch.switchAll : cur.switchAll,
-			cooldownMs: typeof patch.cooldownMs === "number" && patch.cooldownMs >= 5_000 ? patch.cooldownMs : cur.cooldownMs,
-		};
-		set("config", POLICY_KEY, next, home, clock());
-		return next;
+		return { chain: conf("backup.chain", home), autoFailover: conf("backup.on", home), switchAll: conf("backup.all", home), cooldownMs: conf("backup.cooldown", home) * 60_000 };
 	};
 
 	const readHealthMap = (): Record<string, ProviderHealthEntry> => {
@@ -363,18 +343,6 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 			helpers.json(req, res, { ok: true, alias: resolved.alias, model: resolved.ref, scope });
 			return true;
 		}
-		if (req.method === "POST" && url.pathname === "/api/providers/fallback") {
-			let b: any;
-			try {
-				b = JSON.parse((await helpers.body(req)) || "{}");
-			} catch {
-				res.writeHead(400, { "content-type": "application/json" }).end('{"error":"invalid JSON"}');
-				return true;
-			}
-			const next = savePolicy(b);
-			helpers.json(req, res, { ok: true, fallback: next });
-			return true;
-		}
 		if (req.method === "POST" && url.pathname === "/api/providers/reset") {
 			let b: any = {};
 			try {
@@ -384,21 +352,6 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 			helpers.json(req, res, { ok: true, ...status() });
 			return true;
 		}
-		if (req.method === "POST" && url.pathname === "/api/providers/local") {
-			let b: any;
-			try {
-				b = JSON.parse((await helpers.body(req)) || "{}");
-			} catch {
-				res.writeHead(400, { "content-type": "application/json" }).end('{"error":"invalid JSON"}');
-				return true;
-			}
-			const saved = saveLocalConfig(home, b.baseUrl ? b : null);
-			helpers.json(req, res, {
-				ok: true,
-				local: saved ? { baseUrl: saved.baseUrl, modelId: saved.modelId, name: saved.name, contextWindow: saved.contextWindow, hasKey: Boolean(saved.apiKey) } : null,
-			});
-			return true;
-		}
 		return false;
 	};
 
@@ -406,7 +359,6 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 		extension,
 		status,
 		readPolicy,
-		savePolicy,
 		isTripped,
 		recordFailure,
 		recordSuccess,

@@ -403,13 +403,14 @@ from l.entries where json_extract(record,'$.kind') = 'log.user' and json_extract
 order by id desc;
 
 -- mail-age: every letter delivered in the window: thread, delivered at, who sent it, its kind, its age at delivery in hours,
--- the age the sweep allows it (harness/mail.ts sweepMail: 24 h for an fyi box, else 6 h, plus 15 min: the 10-min sweep and the wake that delivers it; 6.18 h seen 12-19), sent_ms.
+-- the age the sweep allows it (harness/mail.ts sweepMail: only a box with an ask always wakes at 6 h, plus 15 min for the
+-- 10-min sweep and the wake; an fyi or report may be held for the next natural wake, so null), sent_ms.
 -- ?thread= keeps one thread.
 -- @name mail-age
 select e.id e, e.conversation_id thread, datetime(json_extract(e.record,'$.data.at')/1000, 'unixepoch', 'localtime') delivered,
   json_extract(l.value,'$.by') sender, coalesce(json_extract(l.value,'$.kind'), json_extract(l.value,'$.data.kind')) kind,
   round((json_extract(e.record,'$.data.at') - json_extract(l.value,'$.at')) / 3.6e6, 2) age_h,
-  case when coalesce(json_extract(l.value,'$.kind'), json_extract(l.value,'$.data.kind')) = 'fyi' then 24.25 else 6.25 end allowed_h,
+  case when coalesce(json_extract(l.value,'$.kind'), json_extract(l.value,'$.data.kind')) = 'ask' then 6.25 end allowed_h,
   json_extract(l.value,'$.at') sent_ms
 from l.entries e, json_each(json_extract(e.record,'$.data.letters')) l
 where json_extract(e.record,'$.kind') = 'log.third' and json_extract(e.record,'$.data.by') = 'mail'

@@ -223,7 +223,7 @@ const todos: Graph = {
   edges: [
     // ev: todos/todos.ts:todoTool, todos/owners.ts:ownersKeepTodos; todo writes: log 40, main 28, UI 28, room 17, Todos 16, Workers 14, Usage 12
     { from: "owner", to: "doc", label: "adds · closes", both: true, part: "todos/tool", trip: 1 },
-    // ev: todos/todos.ts:GATES
+    // ev: todos/todos.ts:gateConfig
     { from: "doc", to: "view", label: "a gate", part: "todos/gate", trip: 2 },
     // ev: server/push.ts:gatePushes; use taps: open todos 253, "Todos: n waiting on you" 165
     { from: "view", to: "max", label: "pushed", part: "todos/gate", trip: 3 },

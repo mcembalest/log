@@ -42,6 +42,7 @@
 // over $100 go into it untold (how: "backlog"). With no `tell` given, an alert waits in it (how: "pending")
 // and goes out on the first check that has one.
 import { readdirSync, readFileSync, statSync } from "node:fs";
+import { conf } from "../server/config.ts";
 import { getDoc, setDoc } from "../server/state.ts";
 import { homedir } from "node:os";
 import { logHome } from "../server/places.ts";
@@ -51,7 +52,7 @@ import { claudeCodeCalls, price, readSession, ROOT as CLAUDE_ROOT, sessionsSince
 import { MAIN, ORGANS, ORGAN_THREADS } from "../server/organs.ts";
 import { ackReturnsAt, dailyCost, jobRuns, readAll, REARM_BELOW, sourceOf } from "./costhistory.ts";
 
-export const ALERT_USD = 100;
+export const alertUsd = () => conf("limits.alertUsd");
 // The organ threads (organs.ts: ids are instance data in <log home>/organs.json) get the todo tool and write the user's one
 // shared list, so an owner closes its own todos rather than relaying "please mark it done" to Todos. Every other room
 // and artifact thread has neither.
@@ -436,7 +437,7 @@ export const buildItems = ({ jobs: records, jobCost, threads, weekThreads = {}, 
 		return l;
 	};
 	// Every item at or over `limit`: { key, kind, id, title, usd, week?, top: [3 biggest parts] }.
-	const over = (limit = ALERT_USD) => {
+	const over = (limit = alertUsd()) => {
 		const list = [];
 		for (const [key, usd] of Object.entries(levels())) {
 			if (usd < limit) continue;
@@ -462,13 +463,13 @@ const partText = (p, week) => {
 	return p.part === "record" ? `its run ${v}` : p.kind === "temp" ? `${p.name} runs ${v}` : p.kind === "job" ? `job ${p.name ?? p.id} ${v}` : `thread ${p.id}${p.title ? ` "${short(p.title, 40)}"` : ""} ${v}`;
 };
 export const alertText = (o) =>
-	`${o.kind} ${o.id} ${short(o.title) || "(untitled)"} crossed $${ALERT_USD} (now ${usdText(o.usd)}${o.week ? " in 7 days" : ""}): ${o.top.map((p) => partText(p, o.week)).join(", ") || "no parts"}.`;
+	`${o.kind} ${o.id} ${short(o.title) || "(untitled)"} crossed $${alertUsd()} (now ${usdText(o.usd)}${o.week ? " in 7 days" : ""}): ${o.top.map((p) => partText(p, o.week)).join(", ") || "no parts"}.`;
 
 // Tells the Todos thread about items newly at $100; returns { told, backlog, pending, rearmed } (keys). levels ({key:
 // usd}, buildItems' levels()): an artifact or room in the store whose week is now below REARM_BELOW ($80, not $100: the week
 // slides) leaves it (rearmed), so its next crossing is told. One missing from levels (index unread, item gone) stays put.
 // acks ({key: {usd}}, log_state "cost-acks"): an item acknowledged is not told while its level is below ackReturnsAt(ack.usd).
-export const checkAlerts = async ({ over, levels = {}, home, tell, to = TODOS_THREAD, now = Date.now(), limit = ALERT_USD, acks = () => ({}) }) => {
+export const checkAlerts = async ({ over, levels = {}, home, tell, to = TODOS_THREAD, now = Date.now(), limit = alertUsd(), acks = () => ({}) }) => {
 	const first = getDoc("cost-alerts", undefined, home) === undefined;
 	const state = getDoc("cost-alerts", { items: {} }, home);
 	state.items ??= {};

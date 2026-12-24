@@ -3,9 +3,9 @@
 // protocol, sessions, prompts, MCP bridging of Log's tools, native tool recording and spans — is acp.ts; this file is
 // only Antigravity's preset:
 //
-// - Effort: log_state "neon" (state.ts) {"effort": "high"} (low, medium, high, xhigh), set via session/set_config_option
+// - Effort: the config's threads.neonEffort (low, medium, high, xhigh), set via session/set_config_option
 //   ("thought_level") before each prompt: no rebuild, no restart.
-// - Plan: the same file's "plan" says what pays for Neon (the contact card's switch, POST /api/neon): "pro" runs
+// - Plan: the config's threads.neonPlan says what pays for Neon: "pro" runs
 //   ~/.local/bin/agy-pro (the user's AI Pro sign-in, subscription quota, $0), "key" runs ~/.local/bin/agy-key (their paid
 //   Gemini key, billed per token at NEON_KEY_PRICES; the answer's responseModel ends in "@key"). Read at each turn.
 //   Each wrapper has its own agy home, so a conversation begun on one plan is not resumed on the other.
@@ -19,7 +19,7 @@ import { defineExtension } from "@earendil-works/pi-durable";
 import * as acp from "./acp.ts";
 import { harnessHooks } from "./harness.ts";
 import { appendQuota, readQuota } from "../usage/quota.ts";
-import { getDoc, setDoc } from "../server/state.ts";
+import { conf } from "../server/config.ts";
 
 export const AGY = "agy";
 // Bytes of UTF-8, not characters: agy cuts a single user message at 192,000 bytes, end first.
@@ -38,29 +38,10 @@ export const threadDir = (home: string, thread: string | number) => join(agyDir(
 
 export const PLANS = ["pro", "key"];
 export const DEFAULT_PLAN = "pro";
-const neonSettings = (home: string): Record<string, any> => {
-	try {
-		const o = getDoc("neon", {}, home);
-		return o && typeof o === "object" ? o : {};
-	} catch {
-		return {};
-	}
-};
-export const neonPlan = (home: string): string => {
-	const p = neonSettings(home).plan;
-	return PLANS.includes(p) ? p : DEFAULT_PLAN;
-};
-export const setNeonPlan = (home: string, plan: string): string => {
-	if (!PLANS.includes(plan)) throw new Error(`plan must be one of ${PLANS.join(", ")}`);
-	const from = neonPlan(home);
-	if (from !== plan) try { appendQuota(home, { at: Date.now(), provider: AGY, plan, kind: "plan", from, to: plan }); } catch {}
-	setDoc("neon", { ...neonSettings(home), plan }, home, Date.now());
-	return plan;
-};
-export const neonEffort = (home: string): string => {
-	const e = neonSettings(home).effort;
-	return EFFORTS.includes(e) ? e : DEFAULT_EFFORT;
-};
+export const neonPlan = (home: string): string => conf("threads.neonPlan", home);
+// The usage records mark when the plan changed (quota.ts); the change itself is the config's.
+export const planChanged = (home: string, from: string, to: string): void => appendQuota(home, { at: Date.now(), provider: AGY, plan: to, kind: "plan", from, to });
+export const neonEffort = (home: string): string => conf("threads.neonEffort", home);
 
 // The plan's wrapper (agy-pro or agy-key) on PATH (the test's stub), else in ~/.local/bin (launchd's PATH may lack it).
 // $LOG_AGY_BIN, when set, is used for both plans.

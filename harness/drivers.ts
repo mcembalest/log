@@ -1,17 +1,13 @@
-// The contact card's two driver rows: what log's threads run on, and what a job's
-// agent runs on when its formula doesn't say. Each option is one model, whose account pays (AP or Personal, with the
-// email), and how (plan or key, through which harness), read here and sent to the UI as finished phrases.
-//
-// A choice already lives in three places, and the card writes exactly those (no store of its own):
-//   Threads  log.ts MODELS (POST /api/model, the conversation's stored model) and log_state "neon" {plan} (agy.ts,
-//            POST /api/neon, only for a Neon row);
-//   Workers  log_state "models" key "default" {model, account}: what a job runs on when it doesn't say (runner.ts).
+// The contact card's three model rows: what log's threads run on, what a job runs on when it doesn't say, and what the
+// nightly jobs run on. Each option is one model, whose account pays (AP or Personal, with the email), and how (plan or
+// key, through which harness), read here and sent to the UI as finished phrases with the settings it stands for (`set`,
+// server/config.ts), which choosing it changes together.
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { get, set } from "../server/state.ts";
+import { conf, type Path } from "../server/config.ts";
 
-import { ANTHROPIC_PERSONAL_KEY, anthropicAccount, GOOGLE_KEY_ITEM, googleApiKey, setAnthropicAccount, type AnthropicAccount } from "./models.ts";
+import { ANTHROPIC_PERSONAL_KEY, anthropicAccount, GOOGLE_KEY_ITEM, googleApiKey, type AnthropicAccount } from "./models.ts";
 import { LOCAL_PROVIDER_ID, readLocalConfig } from "./local.ts";
 
 export const PERSONAL_CLAUDE_DIR = join(homedir(), ".claude-personal");
@@ -37,26 +33,12 @@ export const WORKER_MODELS = [
 	{ id: "opus", name: "Opus 5.6" },
 	{ id: "haiku", name: "Haiku 5.5" },
 ];
-export const WORKER_DEFAULT = "sonnet";
 export const WORKER_HARNESS = "Claude Code";
 
-export const workerSelection = (home?: string): { model: string; account: AnthropicAccount } => {
-	try {
-		const rec = get("models", "default", null, home);
-		const model = WORKER_MODELS.some((w) => w.id === rec?.model) ? rec.model : WORKER_DEFAULT;
-		const account: AnthropicAccount = rec?.account === "personal" ? "personal" : "ap";
-		return { model, account };
-	} catch {
-		return { model: WORKER_DEFAULT, account: "ap" };
-	}
-};
-export const setWorkerModel = (home: string | undefined, spec: string): string => {
-	const [rawModel, rawAcct] = spec.split(":");
-	if (!WORKER_MODELS.some((w) => w.id === rawModel)) throw new Error(`worker model must be one of ${WORKER_MODELS.map((w) => w.id).join(", ")}`);
-	const account: AnthropicAccount = rawAcct === "personal" ? "personal" : "ap";
-	set("models", "default", { model: rawModel, account }, home);
-	return account === "personal" ? `${rawModel}:personal` : rawModel;
-};
+export const workerSelection = (home?: string): { model: string; account: AnthropicAccount } => ({
+	model: conf("workers.model", home),
+	account: conf("workers.account", home) === "personal" ? "personal" : "ap",
+});
 
 const readJson = (p: string): Record<string, any> => {
 	try {
@@ -203,70 +185,41 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 	const pcc = readJson(PERSONAL_CLAUDE_JSON).oauthAccount;
 	const pccReady = !!pcc;
 	const pccEmail = pcc?.emailAddress ?? "";
-	const wSel = workerSelection(home);
-	const workerOptions = [
-		...WORKER_MODELS.map((w) => ({ id: w.id, label: w.name, who: who(ccEmail), email: ccEmail ?? "", how: payer, ready: true })),
-		...WORKER_MODELS.filter((w) => w.id === "opus" || w.id === "sonnet").map((w) => ({
-			id: `${w.id}:personal`,
-			label: w.name,
-			who: "Personal",
-			email: pccEmail || "CLAUDE_CONFIG_DIR=~/.claude-personal claude login",
-			how: pccReady ? "Claude plan" : "Claude plan · sign in needed",
-			ready: pccReady,
-		})),
-	];
+	const jobRow = (group: "workers" | "nightly", label: string) => ({
+		label,
+		current: `${conf(`${group}.model`, home)}:${conf(`${group}.account`, home)}`,
+		options: (["ap", "personal"] as const).flatMap((account) =>
+			WORKER_MODELS.map((w) => ({
+				id: `${w.id}:${account}`,
+				set: { [`${group}.model`]: w.id, [`${group}.account`]: account },
+				label: w.name,
+				who: account === "ap" ? who(ccEmail) || "AP" : "Personal",
+				email: account === "ap" ? (ccEmail ?? "") : pccEmail || "CLAUDE_CONFIG_DIR=~/.claude-personal claude login",
+				how: account === "ap" ? payer : pccReady ? "Claude plan" : "Claude plan · sign in needed",
+				ready: account === "ap" || pccReady,
+			})),
+		),
+	});
+	// Threads may be running on another model than the config's: a provider refused and they moved (failover.ts).
+	const wanted = models[conf("threads.model", home)];
 	return {
-		threads: { label: "Threads", current: cur?.id ?? "", options: threads, unlisted: cur ? "" : model },
-		workers: {
-			label: `Workers · ${WORKER_HARNESS}`,
-			current: wSel.account === "personal" ? `${wSel.model}:personal` : wSel.model,
-			options: workerOptions,
+		threads: {
+			label: "Threads",
+			current: cur?.id ?? "",
+			unlisted: cur ? "" : model,
+			...(wanted && model !== conf("threads.model", home) && { instead: { label: (NAMES as Record<string, string>)[wanted.modelId] ?? wanted.modelId, model: conf("threads.model", home) } }),
+			options: threads.map((o) => ({ ...o, set: { "threads.model": o.model, ...(o.account && { "threads.account": o.account }), ...(o.plan && { "threads.neonPlan": o.plan }) } })),
 		},
+		workers: jobRow("workers", `Workers · ${WORKER_HARNESS}`),
+		nightly: jobRow("nightly", "Nightly jobs"),
 	};
 };
 
-// HTTP routes for Contact Card driver switching (/api/drivers GET/POST, /api/anthropic POST).
-export const handleDriverRoutes = async (
-	req: any,
-	res: any,
-	url: URL,
-	opts: { home: string; models: Record<string, { provider: string; modelId: string }>; model: () => string; neonPlan: () => string; plans: readonly string[]; authPath: string; body: (r: any) => Promise<string>; json: (rq: any, rs: any, v: unknown) => void },
-): Promise<boolean> => {
-	if (url.pathname === "/api/drivers" && req.method === "GET") {
-		await warmAccounts(opts.authPath);
-		opts.json(req, res, drivers({ home: opts.home, models: opts.models, model: opts.model(), neonPlan: opts.neonPlan(), plans: opts.plans, authPath: opts.authPath }));
-		return true;
-	}
-	if (url.pathname === "/api/drivers" && req.method === "POST") {
-		const { workers } = JSON.parse(await opts.body(req));
-		const [wm, wa] = String(workers ?? "").split(":");
-		if (!WORKER_MODELS.some((w) => w.id === wm) || (wa && wa !== "personal" && wa !== "ap")) {
-			res.writeHead(400, { "content-type": "application/json" }).end('{"error":"unknown worker model"}');
-			return true;
-		}
-		if (wa === "personal" && !existsSync(PERSONAL_CLAUDE_JSON)) {
-			res.writeHead(400, { "content-type": "application/json" }).end('{"error":"Personal Claude Code not signed in yet — run: CLAUDE_CONFIG_DIR=~/.claude-personal claude login"}');
-			return true;
-		}
-		setWorkerModel(opts.home, String(workers));
-		console.log(`log: workers default model: ${workers}`);
-		res.writeHead(204).end();
-		return true;
-	}
-	if (url.pathname === "/api/anthropic" && req.method === "POST") {
-		const { account: acct } = JSON.parse(await opts.body(req));
-		if (acct !== "ap" && acct !== "personal") {
-			res.writeHead(400, { "content-type": "application/json" }).end('{"error":"account must be ap or personal"}');
-			return true;
-		}
-		if (acct === "personal" && !signedIn(opts.authPath, ANTHROPIC_PERSONAL_KEY)) {
-			res.writeHead(400, { "content-type": "application/json" }).end('{"error":"Personal Claude not signed in yet — run: bun scripts/login.ts anthropic-personal"}');
-			return true;
-		}
-		setAnthropicAccount(opts.home, acct);
-		console.log(`log: Anthropic account: ${acct}`);
-		res.writeHead(204).end();
-		return true;
-	}
-	return false;
+// Why these settings can't be used yet (an account that isn't signed in), or undefined when they can.
+export const notReady = (set: Partial<Record<Path, unknown>>, authPath: string, containerSignIn: () => boolean): string | undefined => {
+	const personal = (p: Path) => set[p] === "personal";
+	if (personal("threads.account") && !signedIn(authPath, ANTHROPIC_PERSONAL_KEY)) return "Personal Claude isn't signed in for threads yet: bun scripts/login.ts anthropic-personal";
+	if (personal("workers.account") && !existsSync(PERSONAL_CLAUDE_JSON)) return "Personal Claude Code isn't signed in yet: CLAUDE_CONFIG_DIR=~/.claude-personal claude login";
+	if ((personal("workers.account") || personal("nightly.account")) && !containerSignIn()) return "Jobs in containers aren't signed in to the personal plan yet: ask Log to start the sign-in";
+	return undefined;
 };

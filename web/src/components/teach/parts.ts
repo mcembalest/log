@@ -106,7 +106,7 @@ export const PARTS: Part[] = [
       { file: "harness/acp.ts", does: "the generic external harness" },
       { file: "harness/agy.ts", does: "Neon on AI Pro, a thin preset on it" },
       { file: "harness/models.ts", sym: "MODELS", does: "NeonApi: Neon direct via pi-ai (Keychain key)" },
-      { file: "harness/drivers.ts", sym: "drivers", does: "the contact card's Threads and Workers rows: model + harness + payer" },
+      { file: "harness/drivers.ts", sym: "drivers", does: "the contact card's Threads, Workers and Nightly rows: model + harness + payer" },
       { part: "usage/billing" },
     ],
   },
@@ -490,7 +490,7 @@ export const PARTS: Part[] = [
     links: [
       { file: "server/push.ts", sym: "gatePushes", does: "each new gate, pushed once" },
       { file: "app/log.swift", sym: "pollNeeds", does: "the menu bar's count" },
-      { file: "todos/todos.ts", sym: "GATES", does: "the cap of 8 and the 7 days" },
+      { file: "todos/todos.ts", sym: "gateConfig", does: "the cap and the days before a question is put away, from the config" },
       { part: "todos/cap" },
       { part: "usage/gate" },
     ],

@@ -55,7 +55,7 @@ class DemoEventSource extends EventTarget {
     if (u.pathname.endsWith("/api/events")) {
       // The list first, so the chat's artifact cards are there when the first load scrolls to the bottom.
       this.send({ type: "artifact:list", artifacts: F.artifacts, rooms: F.rooms, open })
-      this.send({ type: "reset", messages: state.messages, more: false, model: F.MODEL, models: F.MODELS, busy: state.busy, text: state.live, todos: F.todos, queue: [] })
+      this.send({ type: "reset", messages: state.messages, more: false, busy: state.busy, text: state.live, todos: F.todos, queue: [] })
       views.add(this.send)
       this.off = () => views.delete(this.send)
     } else if (u.pathname.endsWith("/api/cel/stream")) {
@@ -181,7 +181,7 @@ async function route(method: string, u: URL, body: Json | undefined): Promise<Re
 
   if (p === "/api/messages") return json({ messages: [], more: false })
   if (p === "/api/send" && method === "POST") return sendMain(body as { text?: string; replyTo?: number }), ok()
-  if (["/api/stop", "/api/retry", "/api/steer", "/api/model", "/api/restart", "/api/use", "/api/upload", "/api/dispatch", "/api/compact"].includes(p)) return method === "GET" ? none() : ok()
+  if (["/api/stop", "/api/retry", "/api/steer", "/api/restart", "/api/use", "/api/upload", "/api/dispatch", "/api/compact"].includes(p)) return method === "GET" ? none() : ok()
   if ((m = /^\/api\/tool\/(.+)$/.exec(p))) {
     const call = F.toolCalls[decodeURIComponent(m[1])]
     return call ? json(call) : none()

@@ -16,7 +16,8 @@
 //     the thread's own text replies stay verbatim, except that a ```live card's HTML becomes a one-line label, and adjacent assistant spans merge for strict alternation.
 // Each request rebuilds it deterministically from the persisted message timestamps alone, so the cached prefix
 // survives turns, steers, letters and server restarts.
-// On for the threads in VIEW_THREADS (the pilot), or every thread with LOG_VIEW=all.
+// The config's threads.trim turns it off.
+import { conf } from "../server/config.ts";
 import { GenerationTask, hook } from "@earendil-works/pi-durable";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 
@@ -38,14 +39,11 @@ const stripRecall = (content: any): any => {
 	return content.map((p: any) => (p?.type === "text" && typeof p.text === "string" ? { ...p, text: strip(p.text) } : p));
 };
 
-export const VIEW_THREADS = new Set([16670, 25243]);
 // Routine wakes without the transcript (MindRoom's history_limit 0 for scheduled runs; docs/threads.md): a turn started
 // by a daily round, a job/event note or swept mail reads the system prompt (rules, todos, standing asks, keys) and this turn only.
 // 61% of such turns ended in "·" (Usage wake-cost-by-cause, 1-8 Dec), each having reloaded ~115-174k tokens. A lean
-// turn that finds real work reads what it needs with tools.history. Pilot: LEAN_THREADS; LOG_LEAN=all|off.
-export const LEAN_THREADS = new Set([16670, 25243, 16685, 17437, 16694]);
-// On for every thread since the 12-12 verdict (Usage: pilot flat, control +$6/day, no quality loss); LOG_LEAN=pilot|off.
-export const leanOn = (cid: number | string) => process.env.LOG_LEAN !== "off" && (process.env.LOG_LEAN !== "pilot" || LEAN_THREADS.has(Number(cid)));
+// turn that finds real work reads what it needs with tools.history. The config's threads.lean turns it off.
+export const leanOn = (): boolean => conf("threads.lean");
 // Routine wakes: direct `[event · …]` / `[mail · …]` or thirdInput-wrapped `[job · …]` from Rexcel jobs (log.ts).
 const ROUTINE = /^(?:\[[^\]]* · third person: [^\]]*\]\s*)?\[(event|job|mail) · /;
 const textOf = (c: any): string => (typeof c === "string" ? c : (c ?? []).map((p: any) => (p.type === "text" ? p.text : "")).join(""));
@@ -86,7 +84,7 @@ export const leanView = (
 	const head = foldSystem(messages.slice(0, start), extraSections);
 	return [...head, { ...m, content }, ...messages.slice(start + 1)];
 };
-export const viewOn = (cid: number | string) => process.env.LOG_VIEW !== "off" && (process.env.LOG_VIEW !== "pilot" || VIEW_THREADS.has(Number(cid)));
+export const viewOn = (): boolean => conf("threads.trim");
 
 const tok = (s: unknown) => Math.round(String(s ?? "").length / 4);
 export const STUB_MIN = 200; // tokens: fallback stub floor for any boundary-straddling toolResult
@@ -332,7 +330,7 @@ export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Pro
 	return hook(GenerationTask, {
 		beforeRequest: async ({ messages }, api, context) => {
 			const cid = Number(api.conversationId);
-			if (leanOn(api.conversationId)) {
+			if (leanOn()) {
 				const start = leanStart(messages);
 				if (start >= 0) {
 					const m: any = messages[start];
@@ -346,7 +344,7 @@ export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Pro
 				}
 			}
 			leanSnap.delete(cid);
-			if (!viewOn(api.conversationId)) return undefined;
+			if (!viewOn()) return undefined;
 			try {
 				const start = boundary(messages);
 				let extra: Record<string, string | null> | undefined;

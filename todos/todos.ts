@@ -9,7 +9,7 @@
 // Safety (Sestoft, Little, van der Aalst; LOG.md, the Log design; it was analysis/substrate-reading.md §5 E, G, H). Also server-held and carried by id:
 // `error` ({ why, at, attempts }: its worker failed `fails` times, set by log.ts markTodo, cleared when log
 // sends it done or an attempt succeeds); a gate's `gateAt` (when it opened; carried while the gate text is unchanged),
-// and `parked`. Open gates are capped (GATES: { cap, parkDays }); parked gates
+// and `parked`. Open gates are capped (the config's limits.*); parked gates
 // aren't counted. A write over the cap is kept, and its result
 // says so. sweepGates silently parks a gate older than parkDays (7); the Sunday weekly review is the one
 // keep/someday/drop asker.
@@ -23,6 +23,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync, realpathSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
+import { conf } from "../server/config.ts";
 import { logHome } from "../server/places.ts";
 import { DatabaseSync } from "node:sqlite";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -410,8 +411,7 @@ export const expirePending = (items: TodoItem[], now = Date.now(), ms = PENDING_
 };
 
 export const HOME = logHome();
-export const GATES = { cap: 8, parkDays: 7 };
-export const gateConfig = (_home?: string): { cap: number; parkDays: number } => ({ ...GATES });
+export const gateConfig = (home?: string): { cap: number; parkDays: number } => ({ cap: conf("limits.gates", home), parkDays: conf("limits.parkDays", home) });
 // Open gates that wait on the user (the menu bar's), not parked ones, nor ones they have just answered (pending).
 export const openGates = (items: TodoItem[]): TodoItem[] => items.filter((t) => t.gate && t.status !== "done" && !t.parked && !t.pending);
 // The count the cap is about: open gates, one each.
@@ -436,7 +436,7 @@ export const errorAfter = (items: TodoItem[], jobs: JobRecord[], job: JobRecord,
 	return { why: `its jobs failed ${fails.length} times: ${job.result ?? ""}`, at: now, attempts: fails.map((j) => ({ at: j.end ?? now, cel: j.name ?? j.id, result: "fail", why: j.result ?? "" })) } as TodoError;
 };
 // Gates older than parkDays are parked, silently. A gate from before gateAt existed starts now.
-export const sweepGates = (items: TodoItem[], now = Date.now(), cfg = GATES): { items: TodoItem[]; changed: boolean } => {
+export const sweepGates = (items: TodoItem[], now = Date.now(), cfg = gateConfig()): { items: TodoItem[]; changed: boolean } => {
 	let changed = false;
 	const next = items.map((t) => {
 		if (!t.gate || t.status === "done") return t;
