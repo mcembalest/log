@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react"
 import { RefreshCw, Search, X } from "lucide-react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useAtlas, useMoves } from "@/components/explorer/types"
+import { useAtlas, useMoves, useShares } from "@/components/explorer/types"
 import { UniverseView } from "@/components/explorer/UniverseView"
 import { AlmanacView } from "@/components/explorer/AlmanacView"
 import { TapeView } from "@/components/explorer/TapeView"
@@ -37,6 +37,7 @@ export default function ExplorerLesson() {
 
   const { data: atlas, loading: atlasLoading, failed } = useAtlas(days, nonce)
   const { data: moves, loading: movesLoading } = useMoves(days, nonce)
+  const shares = useShares(nonce)
 
   // Press "/" to focus Spotlight filter anywhere in Explorer.
   useEffect(() => {
@@ -150,7 +151,7 @@ export default function ExplorerLesson() {
         ) : lens === "threads" ? (
           <>
             <Now />
-            <ThreadMap data={atlas} query={query} clearQuery={() => setQuery("")} onTape={jumpTape} />
+            <ThreadMap data={atlas} shares={shares} query={query} clearQuery={() => setQuery("")} onTape={jumpTape} />
             <details className="border-t pt-3" onToggle={e => setServicesOpen(e.currentTarget.open)}>
               <summary className="cursor-pointer text-sm">Your background services</summary>
               {servicesOpen && <LiveServices />}
