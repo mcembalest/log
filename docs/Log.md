@@ -1,6 +1,6 @@
 # Log
 
-Log is a personal agent system for one person, the user. The user talks to one agent, the main chat. Behind it, long-lived threads each own one part of the work, talk to each other over a message bus, and hand long or parallel work to workers running in terminals. Everything that happens is kept as durable history in one SQLite file, and every view is drawn from that history.
+Log is a multithread system for personal work. You can work in Main or go directly to the conversation that owns a project. Threads exchange messages and can start background jobs. Log keeps their histories in SQLite.
 
 This document is the design: the parts, how they talk, and the principles they answer to. It describes no particular instance. Which thread plays which part, where the files live and what the user is working on belong to each instance, in its own config and data.
 
@@ -14,22 +14,13 @@ Every part justifies itself against five principles.
 - **Adapt.** Each part changes with use: the interface and the routines follow what the user actually does.
 - **Record.** Nothing is lost. History is append-only, every version is kept, and every number can be traced to the records behind it.
 
-## The whole
+## How threads work together
 
-```
-                 the user
-                    │
-               main chat (log)
-                    │
-     ┌──────────┬───┴──────┬───────────┐
-    Ref      Memory      Todos     Artifacts      Usage and UI
-     └──────────┴───┬──────┴───────────┘          cut across all
-               message bus
-                    │
-                 Workers
-```
+![A room delegates two checks while a document is being edited. Both threads report back to Main.](../web/src/components/teach/thread-map.svg)
 
-The user is at the top, and the main chat is the outermost room. Four organs sit beneath it: **Ref** (what the work reads), **Memory** (durable facts that steer every thread), **Todos** (one list of what is being done and what waits on the user) and **Artifacts** (documents, each with its own thread). Each organ has a window in the view and an owner thread. **Usage** (cost and how the system is used) and **UI** (the view itself) cut across all of them. **Workers** sit below the bus and run jobs. A **Log** thread owns this design, and a **room** thread owns organization.
+This example shows time from left to right. A thread can answer directly, ask another thread, or send a job to Workers. The thread that requested a job receives the result.
+
+The main chat is the outermost room. Four organs sit beneath it: **Ref** (what the work reads), **Memory** (durable facts that steer every thread), **Todos** (one list of what is being done and what waits on the user) and **Artifacts** (documents, each with its own thread). Each organ has a window in the view and an owner thread. **Usage** (cost and how the system is used) and **UI** (the view itself) cut across all of them. **Workers** sit below the bus and run jobs. A **Log** thread owns this design, and a **room** thread owns organization.
 
 The roles are fixed by the design; the threads that play them are instance data. `organs.ts` reads `<log home>/organs.json`, a map from role (`log`, `workers`, `todos`, `artifacts`, `ref`, `usage`, `ui`, `memory`, `room`) to thread id. A role with no thread falls back to the main chat, so a fresh install runs with the main chat alone and grows organs as threads are made.
 

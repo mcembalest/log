@@ -10,12 +10,11 @@ Each room and artifact has its own conversation, so you can pick up a project wh
 
 ### Working on two things at once
 
-Personal work rarely stays single-threaded. While one task is underway, another comes up:
+You’re revising a draft when you decide to check its evidence. The artifact thread can keep editing while the room thread sends two checks to Workers. Each job reports to the thread that started it.
 
-1. **Goal A:** *"Give the docs a simpler skeleton."* — starts in a room thread or background worker.
-2. **Goal B (while A is running):** *"Also redirect my old homepage, and keep `/log-server/` intact."* — runs in a separate worker or thread so A keeps going, both respect the `/log-server/` constraint, and you can check on A, change only B, or stop B without losing A's deliverable.
+![Two threads work in parallel. The room checks sources and totals while an artifact thread edits the draft. Both return to Main.](web/src/components/teach/thread-map.svg)
 
-*(Today, independent goals run concurrently via separate room threads and background `rexcel` workers; automatic parallel intent orchestration inside a single chat turn is being evaluated and is not yet enabled by default.)*
+You can work directly in any thread. Main can do the work itself, too. To run projects concurrently today, use separate threads or background jobs.
 
 ### Quickstart
 

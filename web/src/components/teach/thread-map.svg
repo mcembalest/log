@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="460" viewBox="0 0 920 460" role="img" aria-labelledby="title desc">
+<title id="title">Two threads at work</title>
+<desc id="desc">From Main, you ask an artifact thread to revise a draft and a room thread to check its evidence. The room starts two parallel jobs. Their results return to the room. Both threads report back to Main.</desc>
+<style>
+text{font-family:system-ui,sans-serif;font-size:16px;fill:#263332}
+.label{font-weight:640}.small{font-size:14px;fill:#556461}.note{font-weight:550;text-anchor:middle}
+path,line{stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.main{stroke:#233733}.review{stroke:#087663}.draft{stroke:#4653aa}.job{stroke:#a45212}
+circle{stroke-width:2.5;fill:#fffefa}
+</style>
+<rect width="920" height="460" rx="14" fill="#fcfbf7"/>
+<path d="M187 29H882m-6 -4 6 4-6 4" style="stroke:#a7b0ab;stroke-width:1"/>
+<text x="26" y="34" class="small">Time</text>
+<path d="M165 52V428" style="stroke:#dcded7;stroke-width:1"/>
+<g class="label">
+<text x="26" y="86">Main chat</text>
+<text x="26" y="172">Room thread</text>
+<text x="26" y="292">Workers</text>
+<text x="26" y="407">Artifact thread</text>
+</g>
+<g class="small">
+<text x="26" y="107" class="small">You set the goals</text>
+<text x="26" y="193" class="small">Owns the review</text>
+<text x="26" y="313" class="small">Run two jobs</text>
+<text x="26" y="428" class="small">Owns the draft</text>
+</g>
+<path d="M187 81H887" class="main"/>
+<path d="M210 81C244 81 212 402 250 402H800C844 402 815 81 853 81" class="draft"/>
+<path d="M374 81C406 81 379 171 416 171H679C715 171 690 81 723 81" class="review"/>
+<path d="M460 171C487 171 460 250 500 250H605C648 250 621 171 655 171M460 171C486 171 456 326 500 326H605C649 326 622 171 655 171" class="job"/>
+<g fill="#a45212"><path d="M546 245l7 5-7 5M546 321l7 5-7 5" class="job"/></g>
+<path d="M539 396l8 6-8 6" class="draft"/>
+<path d="M488 165l8 6-8 6" class="review"/>
+<path d="M442 75l8 6-8 6M880 75l8 6-8 6" class="main"/>
+<g class="note">
+<text x="235" y="66">Revise the draft</text><text x="407" y="66">Check the evidence</text>
+<text x="700" y="66">Findings</text><text x="832" y="66">New draft</text>
+<text x="460" y="150">Split the work</text><text x="633" y="150">Verify results</text>
+<text x="552" y="235">Check sources</text><text x="552" y="310">Check totals</text>
+<text x="519" y="388">Edit and save a version</text></g>
+<g class="draft"><circle cx="210" cy="81" r="5"/><circle cx="853" cy="81" r="5"/></g>
+<g class="review"><circle cx="374" cy="81" r="5"/><circle cx="723" cy="81" r="5"/></g>
+<g class="job"><circle cx="460" cy="171" r="5"/><circle cx="655" cy="171" r="5"/></g>
+</svg>
