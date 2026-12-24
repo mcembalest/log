@@ -54,6 +54,16 @@ export type Sys1HeadAgg = {
   uncertainSamples: { preview: string; summary: string }[]
 }
 
+export type Sys1FanoutItem = {
+  id: number
+  status: "running" | "parked" | "ok" | "error" | "cancelled"
+  durationMs?: number
+  start?: number
+  end?: number
+  outputBytes?: number
+  sys1: Sys1CallInfo
+}
+
 export type Sys1Fanout = {
   model: string
   count: number
@@ -72,6 +82,7 @@ export type Sys1Fanout = {
   routedSys2: number
   overallConf?: number
   heads: Sys1HeadAgg[]
+  items?: Sys1FanoutItem[]
 }
 
 const HEADER_H = 34
@@ -355,6 +366,15 @@ export function collapseSys1Calls<
       j++
     }
     const fan = aggregateSys1Fanout(batch.map((c) => ({ status: c.status, start: c.start, end: c.end, durationMs: c.durationMs, sys1: c.sys1! })))
+    fan.items = batch.map((c) => ({
+      id: c.id,
+      status: c.status,
+      durationMs: c.durationMs ?? (c.start !== undefined && c.end !== undefined ? Math.max(0, c.end - c.start) : undefined),
+      start: c.start,
+      end: c.end,
+      outputBytes: c.outputBytes,
+      sys1: c.sys1!,
+    }))
     const starts = batch.map((c) => c.start).filter((x): x is number => x !== undefined)
     const ends = batch.map((c) => c.end).filter((x): x is number => x !== undefined)
     const start = starts.length ? Math.min(...starts) : first.start
@@ -542,6 +562,8 @@ export function Sys1FanoutBox({
 
   return (
     <g className={cn(bad && "text-red-500", running && "animate-pulse")}>
+      {/* Opaque card base so stacked depth plates behind this card occlude cleanly */}
+      <rect x={x + 0.75} y={y + 0.75} width={w - 1.5} height={h - 1.5} rx={9} className="fill-background" />
       {/* Compound outer System One ASIC morphism frame */}
       <rect
         x={x + 0.75}

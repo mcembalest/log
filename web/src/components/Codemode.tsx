@@ -12,24 +12,9 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { SqlScrollBody, sqlCompoundHeight, sqlNeedsScroll, sqlPreferredWidth } from "@/components/SqlWiring"
 import { collapseSys1Calls, sys1CompoundHeight, sys1PreferredWidth } from "@/components/Sys1Wiring"
 import {
-  BOX_H,
-  CallPopover,
-  MorphismBox,
-  Terminal,
-  cut,
-  fmtBytes,
-  fmtMs,
-  fmtTokens,
-  inferEffect,
-  parseShowHint,
-  targetOf,
-  toolCache,
-  typeTag,
-  wireWidth,
-  type CodemodeCall,
-  type CodemodeSummary,
-  type EffectClass,
-  type ToolPayload,
+  BOX_H, CallPopover, MorphismBox, Terminal, computeStepSpend, cut, fmtBytes, fmtMs, fmtTokens, fmtUsd,
+  inferEffect, parseShowHint, targetOf, toolCache, typeTag, wireWidth,
+  type CodemodeCall, type CodemodeSummary, type EffectClass, type ToolPayload,
 } from "@/components/CodemodeBox"
 import { AstDataflowDiagram } from "@/components/AstDataflowDiagram"
 import type { CodemodeInspectTarget } from "@/components/CodemodeNodeInspector"
@@ -186,10 +171,8 @@ function CompressionStrip({
   if (!summary && !controls) return null
   const outBytes = summary?.outBytes ?? 0
   const inBytes = summary?.inBytes ?? 0
-  const ratio = summary?.ratio
   const outTokens = summary?.outTokens ?? 0
   const inTokens = summary?.inTokens ?? 0
-  const tokenRatio = summary?.tokenRatio
   const wallMs = summary?.wallMs
   const reads = summary?.reads
   const writes = summary?.writes
@@ -198,6 +181,7 @@ function CompressionStrip({
   const live = summary?.live
   const total = outBytes + inBytes
   const inFrac = total > 0 && inBytes > 0 ? Math.max(0.03, Math.min(0.95, inBytes / total)) : 0
+  const spend = computeStepSpend(summary, calls)
   const sqlCalls = calls?.filter((c) => c.sqlPlan) ?? []
   const sqlScan = sqlCalls.reduce((s, c) => s + (c.sqlPlan?.bytesScanned ?? 0), 0)
   const sys1Count = calls?.reduce((s, c) => s + (c.sys1Fanout ? c.sys1Fanout.count : c.sys1 ? 1 : 0), 0) ?? 0
@@ -222,21 +206,31 @@ function CompressionStrip({
         </span>
         <span className="flex flex-wrap items-center gap-2">
           {summary && (
-            <span className="font-mono text-muted-foreground" title={outBytes > 0 ? `${fmtBytes(outBytes)} out → ${fmtBytes(inBytes)} in${ratio ? ` (${ratio}× bytes)` : ""}` : undefined}>
+            <span className="flex flex-wrap items-center gap-x-2 font-mono text-muted-foreground">
               {!live && (outTokens > 0 || outBytes > 0 || inBytes > 0) ? (
-                outTokens > 0 ? (
-                  <><span>{fmtTokens(outTokens)}</span><span className="mx-1 opacity-50">→</span><span className="text-foreground">{fmtTokens(inTokens)}</span>{tokenRatio !== undefined && tokenRatio >= 1.2 && <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({tokenRatio >= 10 ? Math.round(tokenRatio) : tokenRatio}×)</span>}</>
-                ) : outBytes > 0 ? (
-                  <><span>{fmtBytes(outBytes)} out</span><span className="mx-1 opacity-50">→</span><span className="text-foreground">{fmtBytes(inBytes)} in</span>{ratio !== undefined && ratio >= 1.2 && <span className="ml-1 font-medium text-emerald-600 dark:text-emerald-400">({ratio >= 10 ? Math.round(ratio) : ratio}×)</span>}</>
-                ) : <span className="text-foreground">{fmtBytes(inBytes)} returned</span>
+                <span title={outBytes > 0 ? `${fmtBytes(outBytes)} handled in code → ${fmtBytes(inBytes)} returned to root` : `${fmtBytes(inBytes)} returned to root`}>
+                  {outTokens > 0 ? (
+                    <><span>{fmtTokens(outTokens)} in code</span><span className="mx-1 opacity-50">→</span><span className="text-foreground">{fmtTokens(inTokens)} to root</span></>
+                  ) : outBytes > 0 ? (
+                    <><span>{fmtBytes(outBytes)} in code</span><span className="mx-1 opacity-50">→</span><span className="text-foreground">{fmtBytes(inBytes)} to root</span></>
+                  ) : <span className="text-foreground">{fmtBytes(inBytes)} to root</span>}
+                </span>
               ) : axisSpan ? <span className="opacity-65">scale {fmtMs(axisSpan)}</span> : null}
+              <span
+                className="text-[10.5px] opacity-85"
+                title={`Model spend: ${fmtUsd(spend.modelCostUsd)} (Sys1 + Sys2 calls inside script) · Machine spend: ${fmtUsd(spend.machineCostUsd)} (${spend.machineLabel})`}
+              >
+                <span className={spend.modelCostUsd > 0 ? "text-emerald-700 dark:text-emerald-400" : undefined}>model {fmtUsd(spend.modelCostUsd)}</span>
+                <span className="mx-1 opacity-45">·</span>
+                <span className={spend.machineCostUsd > 0 ? "text-amber-700 dark:text-amber-300" : undefined}>machine {fmtUsd(spend.machineCostUsd)}</span>
+              </span>
             </span>
           )}
           {controls}
         </span>
       </div>
       {summary && !live && outBytes > 0 && (
-        <div className="flex h-[3px] w-full overflow-hidden rounded-full bg-foreground/12" title={`${fmtBytes(outBytes)} processed out of context, ${fmtBytes(inBytes)} returned to model`}>
+        <div className="flex h-[3px] w-full overflow-hidden rounded-full bg-foreground/12" title={`${fmtBytes(outBytes)} handled in code · ${fmtBytes(inBytes)} returned to root`}>
           <div className="h-full bg-foreground/30" style={{ width: `${(1 - inFrac) * 100}%` }} />
           <div className="h-full bg-emerald-500" style={{ width: `${inFrac * 100}%` }} />
         </div>
@@ -684,7 +678,7 @@ export function Wiring({
   scaleKey?: string
   dataflow?: JsDataflowGraph
   showHeader?: boolean
-  onSelectNode?: (node: DataflowNode) => void
+  onSelectNode?: (node: DataflowNode, iterIndex?: number) => void
   onSelectCall?: (call: CodemodeCall) => void
   onSelectReturn?: () => void
 }) {
@@ -779,7 +773,9 @@ export function Wiring({
       )}
       <div className="flex items-center justify-between gap-2 pt-0.5 font-mono text-[9.5px] text-muted-foreground/75">
         <span className="truncate">
-          {showingCircuit ? "○ read · ● write · ◆ model · Δ copy · ∖/⋈ join" : "○ read · ● write · ◆ model"}
+          {showingCircuit
+            ? `○ read · ● write · ◆ model · Δ copy · ∖/⋈ join${dataflow?.nodes.some((n) => (n.stackDepth ?? 0) >= 2 || n.kind === "loop") ? " · ⊗×N parallel · ↻ k→k+1 tiers" : ""}`
+            : "○ read · ● write · ◆ model"}
         </span>
         <span className="inline-flex shrink-0 items-center gap-1 rounded border border-border/60 bg-background/60 p-px">
           {hasRichAst ? (
@@ -969,7 +965,7 @@ export function CodemodeStep({ id }: { id: string }) {
                     scaleKey={id}
                     dataflow={dataflow}
                     showHeader={false}
-                    onSelectNode={(node) => setInspect({ kind: "node", nodeId: node.id })}
+                    onSelectNode={(node, iterIndex) => setInspect({ kind: "node", nodeId: node.id, iterIndex })}
                     onSelectCall={(c) => setInspect({ kind: "call", callId: c.id })}
                     onSelectReturn={() => setInspect({ kind: "return" })}
                   />

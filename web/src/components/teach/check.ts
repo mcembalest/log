@@ -30,7 +30,7 @@
 //      unrelated code moves.
 //    The names in parts.ts are checked by 2 and 4 like the pictures'.
 // 7. Lifecycles come from the TLA+ specs (specs/tla, parts.ts SPECS): every act("Name"[, "spec"]) a picture draws is
-//    defined in that spec (default "job"), and a spec marked `all` has every action of its Next drawn or linked
+//    defined in that spec (named in act), and a spec marked `all` has every action of its Next drawn or linked
 //    ({ file: spec, sym: action }) from a part a picture reaches, so a lifecycle can't drift from the spec or lose an
 //    action (the side ones, Tap, Expire …, live in the part modals, not on the picture).
 // 8. Laid out by ELK, never by hand (UI.md Diagrams 4): layout.json is exactly what
@@ -72,6 +72,8 @@ const NOT_DRAWN = {
 	"organs.ts": "the instance's names (organs, owner threads, local day): configuration, not a mover",
 	"clothes.ts": "a thread's look (its garments): view state each thread writes for itself, not a mover",
 	"semantic.ts": "the Meaning view's data: drawn inside the explorer, not in How Log works",
+	"signals.ts": "tools.await_signal: a script waiting on a gate or a job: a tool inside codemode",
+	"jobs.ts": "rexcel land, revert, why and tidy over the job modules drawn in Workers",
 	"compaction.ts": "the compaction hook: inside pi-durable's box",
 	"incident.ts": "the incident tool: one entry in log.sqlite per compaction incident",
 	"acp-prompt.ts": "the prompt text of an ACP harness: part of acp.ts, named in the harness part",
@@ -83,7 +85,6 @@ const NOT_DRAWN = {
 	"sql.ts": "the tools.sql engine (DuckDB/SQLite, relational-algebra plans): a tool inside codemode, drawn by the wiring diagrams",
 	"tracepress.ts": "the tools.tracepress engine (Ziems/tracepress map/reduce/fold with Jev System One & frontier LMs): a tool inside codemode for agent trace analysis",
 	"optional.ts": "dynamic loader for optional personal/private modules (omitted in the public log-server export): part of log.ts startup",
-	"departures.ts": "reconciles Rex block_closed events against live sessions before finalizing a transferred job: inside workers/events.ts",
 	"failover.ts": "holiday failover: provider circuit breaker + /api/providers, switches the turn to the next signed-in provider: inside the harness's box (a mover; the harness part should say it)",
 	"local.ts": "OpenAI-compatible local endpoint provider (Ollama/LM Studio/MLX/vLLM): one more provider in the harness's box, unconfigured by default",
 	"llm-query.ts": "tools.llm_query / models.complete, the fresh-context System Two sub-calls inside codemode: drawn by the Codemode wiring",
@@ -140,9 +141,7 @@ const NOT_DRAWN = {
 	"state.ts": "the log_state table in log.sqlite (use, reading, push, shares …), the side files' one system of record: inside log.sqlite's box, in the words",
 	"one-record.ts": "the one-shot import of ~/.log's side files into log_state at startup: part of the process, in the words",
 	"quota.ts": "quota state per provider, recorded as telemetry span attributes: part of the harness's model calls, in the Usage words",
-	"signals.ts": "what an agent's own signals say (a wakeup it scheduled, a container still computing), read for events.ts: part of events.ts, in the Rex words",
 	"refs.ts": "the checks a tell carries (commit, entry, todo, path), verified when sent: part of the tell, in the words",
-	"hooks.ts": "Claude Code's own hooks on a job record (a turn's end, background tasks, a permission wait): part of events.ts, in the Rex words",
 	"http.ts": "the HTTP helpers (content types, compression, send, json, a request's body, the build id): part of the HTTP server, in the words",
 	"embed.ts": "the embed origin's server: part of the HTTP server, with origin.ts",
 	"messages.ts": "entries as the view's messages (and the recent-turns window): what /api/events carries, a read of log.sqlite",
@@ -233,7 +232,7 @@ const rexCmds = (() => {
 		warn("rex --help failed: rex commands not checked");
 	}
 })();
-const rexcelCmds = new Set(/usage: rexcel \[([^\]]+)\]/.exec(read(join(ROOT, "rexcel")))?.[1].split("|") ?? []);
+const rexcelCmds = new Set([...read(join(ROOT, "rexcel")).matchAll(/^  ([a-z|-]+)\)/gm)].flatMap((m) => m[1].split("|")));
 each(
 	/(?:^|[|;:·,(]\s*|\band )rex (?:-[a-z] \S+ )*([a-z][a-z-]*)\b/gm,
 	(m, f) => {
@@ -488,7 +487,7 @@ for (const [k, { file }] of Object.entries(SPECS)) {
 let tlaNames = 0;
 for (const f of LESSON_FILES)
 	for (const m of read(join(TEACH, f)).matchAll(/\b(act|inv)\("(\w+)"(?:, "(\w+)")?\)/g)) {
-		const [, kind, name, k = "job"] = m;
+		const [, kind, name, k = "todo"] = m;
 		tlaNames++;
 		const spec = tla[k];
 		if (!spec) {
@@ -502,7 +501,7 @@ for (const f of LESSON_FILES)
 // An action a picture doesn't draw may live in a part a picture reaches, linked to the spec by its symbol.
 for (const id of reached) for (const l of PART.get(id).links ?? []) for (const s of Object.values(tla)) if (l.file === s.file && l.sym && s.actions.has(l.sym)) s.linked = (s.linked ?? new Set()).add(l.sym);
 for (const [k, s] of Object.entries(tla))
-	if (SPECS[k].all) for (const a of s.actions) if (!s.drawn.has(a) && !s.linked?.has(a)) fail(`teach: ${s.file}'s Next has ${a}, which no picture draws (act("${a}"${k === "job" ? "" : `, "${k}"`})) and no part a picture reaches links ({ file: "${s.file}", sym: "${a}" })`);
+	if (SPECS[k].all) for (const a of s.actions) if (!s.drawn.has(a) && !s.linked?.has(a)) fail(`teach: ${s.file}'s Next has ${a}, which no picture draws (act("${a}"${k === "todo" ? "" : `, "${k}"`})) and no part a picture reaches links ({ file: "${s.file}", sym: "${a}" })`);
 console.log(`specs: ${Object.keys(tla).length} TLA+ specs, ${tlaNames} names drawn`);
 
 // ---- 8. Laid out by ELK, never by hand ----

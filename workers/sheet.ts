@@ -3,11 +3,10 @@
 //
 // GET  /api/sheet                  windows (leaf rects from Rex's split tree), every cel's label, size, program status
 //                                  (with kind, and since: when its state last changed), foreground program and cwd, last
-//                                  meaningful line of text; its job from the job records (events.ts): title (its brief's
-//                                  first line), todo, the addresses it reads (-b in the macros file), outcome, time, cost,
-//                                  and the cel's earlier runs; its one state (stateOf: needs, working, waiting, idle); a
+//                                  meaningful line of text; its job from the job records (runner.ts): title (its brief's
+//                                  first line), todo, outcome, time, cost, and the cel's earlier runs; its one state (stateOf: needs, working, waiting, idle); a
 //                                  blocked cel's question and numbered choices read off its screen, a done cel's DONE:
-//                                  line, and the events watchdog's "stuck"; detached blocks listed apart.
+//                                  line; the latest jobs (structuredRuns); detached blocks listed apart.
 // GET  /api/sheet/needs            {needs, blocked, working}: counts for the active window by the same stateOf, without
 //                                  reading screens (the menu bar's "● 1").
 // GET  /api/cel/:block/read        {html}: the cel's screen and scrollback as Rex's own HTML with wrapped lines joined
@@ -31,8 +30,7 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { query as bbQuery, summary as bbSummary } from "../server/blackboard.ts";
 import { listRuns } from "../server/runs.ts";
-import { turnOf } from "./hooks.ts";
-import { ADDR, refsOf } from "./jobs.ts";
+import { replyRun, startRun, stopRun, openRun } from "./runner.ts";
 import { THEMES, type CelThemeState } from "./rex-theme.ts";
 
 const SESSION = process.env.REXCEL_SESSION || "rexcel";
@@ -90,13 +88,13 @@ const shortRepo = (job: any, fgCwd?: string): string | undefined => {
 };
 
 // Human-readable title when no brief file exists: the job's name if meaningful, else the formula's opening phrase.
-const formulaTitle = (job: any, formula?: string): string | undefined => {
+const jobTitle = (job: any): string | undefined => {
 	if (job?.brief) {
 		const bt = taskTitle(job.brief);
 		if (bt) return bt;
 	}
 	const named = job?.name && !/^cel-[01.]*$/.test(String(job.name)) ? String(job.name) : undefined;
-	const f = String(formula ?? job?.formula ?? "").trim();
+	const f = String(job?.formula ?? "").trim();
 	if (!f) return named;
 	if (!f.startsWith(">")) {
 		const cmd = f.replace(/^cd\s+\S+\s*&&\s*/, "").replace(/\/Users\/[^/\s]+\/\.bun\/bin\//g, "").replace(/\/Users\/[^/\s]+/g, "~").trim();
@@ -193,14 +191,11 @@ const lastDone = (text) => {
 	return undefined;
 };
 
-// Busy though Rex says idle: an agent (a root status record whose app isn't a formula, as engine.lua's idle_with_bg)
-// at its prompt with background tasks (its job's last Stop hook, hooks.ts turnOf, as events.ts and the engine's bg_busy
-// read them), or with a turn's spinner under its input box ("esc to interrupt" in the status line, engine.lua's
+// Busy though Rex says idle: an agent
+// at its prompt with a turn's spinner under its input box ("esc to interrupt" in the status line).
 // shows_working). Rex's block status reads idle for both. Returns { background: "2 background tasks" } or
 // { spinning: true }, or undefined when the cel is truly idle. Only asked of a cel Rex calls neither working nor blocked.
 const busyOf = (shown, job) => {
-	const n = turnOf(job?.hooks)?.background;
-	if (n > 0) return { background: `${n} background task${n === 1 ? "" : "s"}` };
 	const lines = String(shown ?? "").split("\n").map((l) => l.trimEnd());
 	let box = -1;
 	for (let i = lines.length - 1; i > 0; i--) if (lines[i].startsWith("❯") && /^─/.test(lines[i - 1])) { box = i; break; }
@@ -212,8 +207,8 @@ const busyOf = (shown, job) => {
 const agentIdle = (st) => !!st && st.app !== "formula" && st.state !== "working" && st.state !== "blocked";
 
 // todos: the todo list (each { id, parent }), for summing a todo's parts into its cost; without it, a todo's own jobs only.
-export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], todos = () => [], threadTitle = (_id: number): string | undefined => undefined, log = console.log }: any) => {
-	// ---- Jobs: each cel's job and earlier runs, from the job records (events.ts keeps them, oldest first) ----
+export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitle = (_id: number): string | undefined => undefined, log = console.log }: any) => {
+	// ---- Jobs: each cel's job and earlier runs, from the job records (oldest first) ----
 	// A cel's records are those run on its block, and a queued one (no block yet) set at its address. Its job is the
 	// latest, unless that one was removed or replaced (then the cel has none); the rest are its earlier runs.
 	const jobsOf = (block, label) => {
@@ -266,30 +261,6 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 		if (r.outcome !== "running" || state !== "idle") return r;
 		const end = r.end ?? (since && (!r.start || since > r.start) ? since : undefined);
 		return { ...r, outcome: STALE, stale: true, ...(end && { end }) };
-	};
-
-	// ---- Formulas: address -> the cel's job, from the macros file ("command", or "> message" to its agent) ----
-	const macrosPath = `${home}/macros`;
-	let formulaCache = { key: -1, map: new Map() };
-	const mtime = (path) => {
-		try {
-			return statSync(path).mtimeMs;
-		} catch {
-			return 0;
-		}
-	};
-	const formulas = () => {
-		const key = mtime(macrosPath);
-		if (key === formulaCache.key) return formulaCache.map;
-		const map = new Map();
-		try {
-			for (const line of readFileSync(macrosPath, "utf8").split("\n")) {
-				const m = line.match(/^\s*([01]*\.[01]*)\s*=\s*(.*?)\s*$/);
-				if (m && m[2]) map.set(m[1], m[2]);
-			}
-		} catch {}
-		formulaCache = { key, map };
-		return map;
 	};
 
 	const rootStatus = (r) => {
@@ -383,7 +354,6 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 			for (const c of cels) layerByBlock.set(c.block, c.layer);
 			return { id: w.window_id, label: w.label ?? "", active: w.window_id === view.active_window_id, cels };
 		});
-		const fx = formulas();
 		const todoMap = new Map(todos().map((t: any) => [t.id, t]));
 		const info = {};
 		const tunnels: any[] = [];
@@ -421,14 +391,12 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 			const { job, earlier } = jobsOf(id, b.label);
 			const goalTodo: any = job?.todo ? todoMap.get(job.todo) : undefined;
 			const busy = agentIdle(st) ? busyOf(content, job) : undefined;
-			const formula = fx.get(b.label);
-			const title = formulaTitle(job, formula);
+			const title = jobTitle(job);
 			const repo = shortRepo(job, fg?.cwd);
 			const fromId = job?.from ? String(job.from) : undefined;
 			const fromTitle = fromId ? threadTitle(Number(fromId)) : undefined;
 			const choices = st?.state === "blocked" ? choicesOf(content) : undefined;
 			const done = st?.state === "done" ? lastDone(content) : undefined;
-			const stk = job ? stuck(id) : undefined;
 			const state = stateOf(st, job, busy);
 			const at = sinceOf(id, st);
 			info[id] = {
@@ -468,11 +436,9 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 						...(fromId && { from: { id: fromId, ...(fromTitle && { title: fromTitle }) } }),
 					},
 				}),
-				...(formula && { formula, reads: refsOf(formula), ...(!job && title && { title }) }),
 				...(earlier.length && { runs: earlier.slice(0, 8).map((r) => settled(run(r), "idle")) }),
 				...(choices && { choices }),
 				...(done && { done }),
-				...(stk && { stuck: stk }),
 			};
 		}
 		const hosts = Array.isArray(snap.hosts) ? snap.hosts.map((h: any) => ({ id: h.id, label: h.label, endpoint: h.endpoints?.[0] ?? "" })) : [];
@@ -489,6 +455,7 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 				canLand: r.status === "DONE" && !r.record?.landed && !!(r.record?.contained || r.record?.worktree) && r.record?.kind !== "shell",
 				landed: r.record?.landed?.commit ? String(r.record.landed.commit).slice(0, 7) : undefined,
 				model: r.record?.model,
+				contained: !!r.record?.contained,
 			}));
 			bus = bbSummary(home);
 		} catch {}
@@ -721,7 +688,7 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 		const runLog = url.pathname.match(/^\/api\/runs\/([^/]+)\/log$/);
 		if (runLog && RUN_ID.test(runLog[1])) {
 			try {
-				const text = readFileSync(join(home, "runs", `${runLog[1]}.log`), "utf8");
+				const text = readFileSync(join(home, "jobs", `${runLog[1]}.log`), "utf8");
 				json(req, res, { id: runLog[1], log: text.slice(-64_000) });
 			} catch {
 				res.writeHead(404).end();
@@ -740,42 +707,29 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 			json(req, res, n);
 			return true;
 		}
-		if (url.pathname === "/api/sheet/set" && req.method === "POST") {
+		// A job from the window: started, answered, stopped or opened in Rex (runner.ts).
+		const act = url.pathname.match(/^\/api\/runs\/(start|reply|stop|open)$/)?.[1];
+		if (act && req.method === "POST") {
 			const b: any = await readBody(req);
-			const formula = typeof b.formula === "string" ? b.formula.trim() : "";
-			if (!formula) return json(req, res, { error: "formula is empty" }), true;
-			const addr = typeof b.addr === "string" && b.addr.trim() ? b.addr.trim() : "";
-			if (addr && !ADDR.test(addr)) return json(req, res, { error: "invalid cel address" }), true;
-			let targetArgs: string[];
-			if (addr) {
-				targetArgs = [addr];
-			} else {
-				const s = await sheet();
-				const w = s?.windows?.find((x: any) => x.active) ?? s?.windows?.[0];
-				const anchor = w?.cels?.map((c: any) => s?.blocks?.[c.block]?.label).find((l: any) => typeof l === "string" && ADDR.test(l));
-				targetArgs = anchor ? ["--beside", anchor] : [".0"];
+			const id = String(b.id ?? "");
+			const text = String(b.text ?? "").trim();
+			try {
+				if (act === "start") {
+					const shell = !text.startsWith(">");
+					const job = startRun({ ...(shell ? { cmd: text } : { prompt: text.slice(1) }), cwd: b.cwd || homedir(), model: b.model, uncontained: !!b.uncontained, home });
+					json(req, res, { ok: true, id: job.id });
+				} else if (!RUN_ID.test(id)) json(req, res, { error: "no such job" });
+				else {
+					if (act === "reply") replyRun(id, text, home);
+					else if (act === "stop") stopRun(id, home);
+					else openRun(id, home);
+					json(req, res, { ok: true });
+				}
+			} catch (e: any) {
+				json(req, res, { error: String(e?.message ?? e) });
 			}
-			const args = ["set", ...targetArgs, formula, "--from", "1"];
-			if (typeof b.cwd === "string" && b.cwd.trim()) args.push("--cwd", b.cwd.trim());
-			if (typeof b.model === "string" && /^(haiku|sonnet|opus)$/.test(b.model)) args.push("--model", b.model);
-			if (b.uncontained) args.push("--uncontained");
-			if (b.replace) args.push("--replace");
-			if (b.detach) args.push("--detach");
-			record(addr || "new", addr || "new", `set(${formula.length})`);
-			const r = await runRexcel(args, 60_000);
 			sheetCache.at = 0;
-			if (!r.ok) return json(req, res, { error: r.out || "rexcel set failed" }), true;
-			return json(req, res, { ok: true, out: r.out }), true;
-		}
-		if (url.pathname === "/api/sheet/rm" && req.method === "POST") {
-			const b = await readBody(req);
-			const addr = typeof b.addr === "string" ? b.addr.trim() : "";
-			if (!ADDR.test(addr)) return json(req, res, { error: "invalid cel address" }), true;
-			record(addr, addr, "rm");
-			const r = await runRexcel(["rm", addr], 30_000);
-			sheetCache.at = 0;
-			if (!r.ok) return json(req, res, { error: r.out || "rexcel rm failed" }), true;
-			return json(req, res, { ok: true }), true;
+			return true;
 		}
 		if (url.pathname === "/api/sheet/land" && req.method === "POST") {
 			const b = await readBody(req);
@@ -865,7 +819,7 @@ export const startSheet = ({ home, stuck = () => undefined, jobs = () => [], tod
 			if (typeof b.opener === "string" && b.opener.trim()) {
 				const ref = b.opener.trim();
 				if (BLOCK_ID.test(ref)) opener = ref;
-				else if (ADDR.test(ref)) {
+				else {
 					const s: any = await sheet();
 					opener = Object.entries(s?.blocks ?? {}).find(([, info]: [string, any]) => info?.label === ref)?.[0];
 				}

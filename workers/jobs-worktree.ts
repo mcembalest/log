@@ -9,7 +9,7 @@ import { withJobTrailer } from "./container/trailer.mjs";
 import { checkoutWhy, dataCommit, dataRootOf, dataRoots, drop, fetchShas, fresh, fromClean, git as sgit, isGitName, jobGitDir, jobRef, landTargetWhy, mainBranch, poison, poisonWhy, readIn, refSha, rmJobDir, stagedGit, treeHashes, worktreeDirty } from "./safegit.ts";
 import { createHash } from "node:crypto";
 import { CONTAINER, acquireDirLock, dataChanged, dirtyWorktree, git, realOr, removeContainer, short, tilde, untrustWorktree, withLock } from "./jobs-shared.ts";
-import { OK, briefCommit, briefFor, isChecker, openStore } from "./jobs-store.ts";
+import { OK, briefCommit, briefFor, openStore } from "./jobs-store.ts";
 import { cleanupJob } from "./jobs-lifecycle.ts";
 
 // ---- Worktrees (rexcel set --worktree, rexcel land, rexcel tidy) ----
@@ -69,19 +69,19 @@ export const makeWorktree = (job, root = worktreeRoot(), { contained = false, ho
 // container could still be writing: an alternates entry or a symlinked objects/xx added after any check would copy
 // another repo's objects into the new job's git dir). A sibling still working, or one whose commits the repo hasn't got
 // yet (they get there when it lands), refuses the set ("wait for X") before anything is written.
-const JOB_BRANCH = /\bjob\/(\d{8}-\d{6}-[01]*\.[01_]*\+*)/g;
-const FROM_BRANCH = /\bfrom branch job\/(\d{8}-\d{6}-[01]*\.[01_]*\+*)/i;
+const JOB_BRANCH = /\bjob\/((?:run-\d{8}-\d{6}-[0-9a-f]+)|(?:\d{8}-\d{6}-[01]*\.[01_]*\+*))/g;
+const FROM_BRANCH = /\bfrom branch job\/((?:run-\d{8}-\d{6}-[0-9a-f]+)|(?:\d{8}-\d{6}-[01]*\.[01_]*\+*))/i;
 const SHA_HEX = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 // A formula without the note worktreeFormula appended to an earlier job's (a re-set copied from a record's
 // formula carries "[Contained: … branch job/<old id> …]", which would read as a sibling branch and refuse the set).
-export const ownFormula = (formula) => String(formula ?? "").replace(/^(>\s*)\/clear\s*\|\s*/, "$1").replace(/\s*\[(Contained|Worktree): you (run|work) in [\s\S]*\]\s*$/, "");
+export const ownFormula = (formula) => String(formula ?? "").replace(/^>?\s*(\/clear\s*\|\s*)?/, "").replace(/\s*\[(Contained|Worktree): you (run|work) in [\s\S]*\]\s*$/, "");
 // A named job branch's sha in the repo: refs/heads/<name> there, else (X landed: its branch went) X's tip as landed,
 // or the commit it landed as, if the repo has it. { sha } | { wait } (X open, or its commits not in the repo) | {} (no
 // job and no branch: noted, as before).
 const siblingSha = (repo, name, store) => {
 	const id = name.slice(4).replace(/\._$/, ".");
 	const sib = store?.read?.(id);
-	const who = sib && `job ${sib.id} in cel(${sib.addr})`;
+	const who = sib && `job ${sib.id} (${sib.name})`;
 	if (sib && !sib.closed) return { wait: `wait for ${name}: ${who} is still working (${sib.outcome})` };
 	const has = (s) => SHA_HEX.test(s ?? "") && refSha(repo, `${s}^{commit}`) === s;
 	const sha = refSha(repo, `refs/heads/${name}`) ?? [sib?.landed?.tip, sib?.landed?.commit].find(has);
@@ -144,55 +144,19 @@ const makeJobRepo = (job, { repo, root, worktree, branch, head, home, store, bri
 	if (!add.ok) return fail(`git worktree add failed: ${add.err}`);
 	return { repo, worktree, branch, base, gitDir, ...(fetched.length && { fetched }), ...(copied && { briefCopy: copied }) };
 };
-// Undo makeWorktree before the agent ever ran (rexcel set refused after it): { ok, err }. A contained job's worktree and
-// git dir go by rmSync; another's by `git worktree remove` and its branch with it, as before.
-export const unmakeWorktree = (job) => {
-	// A data-repo job: only its set-time hashes, a Mac-only file.
-	if (job?.data?.base) rmSync(job.data.base, { force: true });
-	if (!job?.worktree) return { ok: true };
-	if (job.gitDir) {
-		const a = rmJobDir(job.worktree);
-		const b = rmJobDir(job.gitDir);
-		return a.ok && b.ok ? { ok: true } : { ok: false, err: a.err ?? b.err };
-	}
-	// Never `git worktree remove` (it runs git status in the worktree): rmSync, then prune drops its .git/worktrees entry.
-	const rm = rmJobDir(job.worktree);
-	git(job.repo, ["worktree", "prune"]);
-	if (rm.ok && job.branch) git(job.repo, ["branch", "-q", "-D", job.branch]);
-	return rm.ok ? { ok: true } : { ok: false, err: rm.err };
-};
-// The formula a worktree job runs: its own, cleared first, with what the agent must know appended.
-export const worktreeFormula = (formula, job, rexcel) => {
-	const checker = isChecker(String(formula));
-	const msg = ownFormula(formula).replace(/^>\s*/, "").replace(/^\/clear\s*\|\s*/, "");
-	// A brief from ~/Workers/briefs is in the worktree too, committed on the branch (briefCopy).
-	const brief = job.brief
-		? job.briefCopy
-			? ` Your brief is ${tilde(job.brief)}, also in your worktree as ${job.briefCopy}, committed on your branch by rexcel set (keep it: the land carries it into git).`
-			: ` Your brief is ${tilde(job.brief)} (read it there; it may not be committed).`
-		: "";
-	const checkEnd = "commit your report, then end with exactly VERIFIED: <the tip you checked> or FAILED: <why>, never DONE:.";
-	// A contained job (see Containers) can't run rexcel: its setter lands it after DONE.
-	if (job.contained)
-		return (
-			`> /clear | ${msg} [Contained: you run in a container that sees only your worktree ${job.worktree} (branch ${job.branch}, ` +
-			`made from ${short(job.base)} of ${tilde(job.repo)})${job.gitDir ? `, its own git repo (a copy holding that commit, its main branch and the job/ branches your brief names; not ${tilde(job.repo)}'s .git)` : ", its .git"}, your brief and /scratch; no rex, rexcel, Keychain or ` +
-			`the rest of the home folder. Its network reaches only ${["api.anthropic.com", ...(job.contained.allow ?? [])].join(", ")} by HTTPS (a proxy refuses the rest; ` +
-			`don't try to get around it).${brief} Commit only on your branch (a Job: trailer is added for you).${job.gitDir ? "" : ` git may print ` +
-			`"Unable to create …packed-refs.lock: Read-only file system": expected, the commit is made.`} Don't land: ` +
-			(checker
-				? checkEnd
-				: `when your work is committed, end with DONE: and your last commit; whoever set you lands it with rexcel land ${job.id}.`) +
-			"]"
-		);
+// What a contained job's agent is told after its prompt: where it runs, what it can reach, how its work lands.
+export const worktreeFormula = (formula, job) => {
+	const brief = !job.brief
+		? ""
+		: job.briefCopy
+			? ` Your brief is ${tilde(job.brief)}, also in your worktree as ${job.briefCopy}, committed on your branch (keep it: the land carries it into git).`
+			: ` Your brief is ${tilde(job.brief)} (read it there; it may not be committed).`;
 	return (
-		`> /clear | ${msg} [Worktree: you work in ${job.worktree}, branch ${job.branch}, made from ${short(job.base)} of ${tilde(job.repo)}; ` +
-		`edit and commit only there, never in ${tilde(job.repo)}.${brief} ` +
-		(checker
-			? `Don't land. ${checkEnd[0].toUpperCase()}${checkEnd.slice(1)}`
-			: `If your brief says not to land, don't: end with DONE: and your last commit, and whoever set you lands it. Otherwise, when your work is committed, land it before DONE: run \`${rexcel} land ${job.id}\` (it rebases onto main and fast-forwards main, then removes the worktree). If it lands, put ` +
-				"the landed commit it prints in your DONE line; if it refuses, end with FAILED: and its reason.") +
-		"]"
+		`${ownFormula(formula)} [Contained: you run in a container that sees only your worktree ${job.worktree} (branch ${job.branch}, ` +
+		`made from ${short(job.base)} of ${tilde(job.repo)}), its own git repo (a copy holding that commit, its main branch and the job/ branches your prompt names; not ${tilde(job.repo)}'s .git), ` +
+		`your brief and /scratch; no rex, rexcel, Keychain or the rest of the home folder. ` +
+		`Its network reaches only ${["api.anthropic.com", ...(job.contained.allow ?? [])].join(", ")} by HTTPS (a proxy refuses the rest; don't try to get around it).` +
+		`${brief} Commit only on your branch (a Job: trailer is added for you). Don't land: when your work is committed, end with DONE: and your last commit; whoever set you lands it with rexcel land ${job.id}.]`
 	);
 };
 // Repo paths with uncommitted changes (staged, unstaged or untracked) in the main checkout (the Mac's own). An unreadable
@@ -601,10 +565,9 @@ export const revertData = (store, job, { force = false, at = Date.now(), home = 
 };
 // The formula a data-repo job runs: its own, cleared, with what the agent must know appended.
 export const dataFormula = (formula, job) => {
-	const msg = String(formula).replace(/^>\s*/, "").replace(/^\/clear\s*\|\s*/, "");
 	const brief = job.brief ? ` Your brief is ${tilde(job.brief)} (read-only).` : "";
 	return (
-		`> /clear | ${msg} [Contained, data-repo job: you run in a container that sees ${tilde(job.data.repo)} read-write, with no .git and no git: don't commit. ` +
+		`${ownFormula(formula)} [Contained, data-repo job: you run in a container that sees ${tilde(job.data.repo)} read-write, with no .git and no git: don't commit. ` +
 		`Work in ${tilde(job.data.cwd)} read-write (edit the files there in place); only what changes under it is committed. Also your brief and /scratch; no rex, rexcel, ` +
 		`Keychain or the rest of the home folder. Its network reaches only ${["api.anthropic.com", ...(job.contained?.allow ?? [])].join(", ")} by HTTPS (a proxy ` +
 		`refuses the rest; don't try to get around it).${brief} When your edits are done, end with DONE: and what you changed; the Mac then commits ` +

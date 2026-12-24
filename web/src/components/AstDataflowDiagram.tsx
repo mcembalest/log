@@ -8,6 +8,7 @@ import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SqlScrollBody, sqlNeedsScroll } from "@/components/SqlWiring"
 import { CodemodeGwernCard, type GwernAnchor } from "@/components/CodemodeGwernCard"
+import { CircuitDepthPlates, LoopDeckEnclosure } from "@/components/CircuitDepthStack"
 import {
   BOX_H,
   MorphismBox,
@@ -189,6 +190,7 @@ function PureChip({
   dimmed,
   highlighted,
   live,
+  enclosedInDeck,
   onHover,
   onSelect,
 }: {
@@ -198,16 +200,22 @@ function PureChip({
   dimmed: boolean
   highlighted: boolean
   live?: boolean
+  enclosedInDeck?: boolean
   onHover: (over: boolean, el?: SVGGElement | null) => void
-  onSelect?: (node: DataflowNode) => void
+  onSelect?: (node: DataflowNode, iterIndex?: number) => void
 }) {
-  const { node, x, y, w, h, inPorts } = placed
+  const { node, inPorts } = placed
+  const x = placed.x
+  const y = placed.y + placed.padT
+  const w = placed.w - placed.padR
+  const h = placed.h - placed.padT
   const st = OP_STYLES[node.opClass] ?? OP_STYLES.expr
   const isGate = node.kind === "gate"
   const isJoin = node.kind === "join"
   const isLoop = node.kind === "loop"
   const lp = node.loopProgress
   const loopActive = isLoop && (!!live || (lp?.running ?? 0) > 0)
+  const standaloneDepth = isLoop && !enclosedInDeck && placed.padT > 0 ? (node.stackDepth ?? 0) : 0
   const title = node.varName || node.opLabel
   const loopTag = lp
     ? lp.running > 0
@@ -254,6 +262,23 @@ function PureChip({
       className="group cursor-pointer outline-none"
     >
       <title>{tip}</title>
+      {standaloneDepth >= 2 && (
+        <CircuitDepthPlates
+          x={x}
+          y={y}
+          w={w}
+          h={h}
+          rx={5}
+          count={standaloneDepth}
+          variant="loop"
+          mode="sequential"
+          doneCount={lp?.done}
+          running={loopActive}
+          highlighted={highlighted}
+          onSelectIteration={onSelect ? (k) => onSelect(node, k) : undefined}
+        />
+      )}
+      {standaloneDepth >= 2 && <rect x={x + 0.75} y={y + 0.75} width={w - 1.5} height={h - 1.5} rx={5} className="fill-background" />}
       <rect
         x={x + 0.75}
         y={y + 0.75}
@@ -328,7 +353,7 @@ function PureChip({
           />
         </g>
       )}
-      {isLoop && (loopActive || highlighted || (lp && lp.total > 1)) && (
+      {isLoop && !enclosedInDeck && (loopActive || highlighted || (lp && lp.total > 1)) && (
         <path
           d={`M${x + w - 1} ${y + h - 8} C${x + w + 10} ${y + h - 8} ${x + w + 10} ${y + 8} ${x + w - 1} ${y + 8}`}
           fill="none"
@@ -369,7 +394,7 @@ export function AstDataflowDiagram({
   zoom?: number
   externalHoveredId?: string | null
   onHoverNode?: (id: string | null) => void
-  onSelectNode?: (node: DataflowNode) => void
+  onSelectNode?: (node: DataflowNode, iterIndex?: number) => void
   onSelectReturn?: () => void
 }) {
   const [localHoveredId, setLocalHoveredId] = useState<string | null>(null)
@@ -449,10 +474,10 @@ export function AstDataflowDiagram({
     }, 140)
   }
 
-  const handleSelectAndHarden = (node: DataflowNode) => {
+  const handleSelectAndHarden = (node: DataflowNode, iterIndex?: number) => {
     clearGwernTimers()
     setGwernAnchor(null)
-    onSelectNode?.(node)
+    onSelectNode?.(node, iterIndex)
   }
 
   // Track which nodes are actively executing for live animated dataflow pulses
@@ -540,8 +565,9 @@ export function AstDataflowDiagram({
     : ["return", retKeysPart, summary?.inBytes ? fmtBytes(summary.inBytes) : ""].filter(Boolean).join(" · ")
 
   const scrollSql = layout.placedNodes.filter(
-    (p) => p.node.call?.sqlPlan && p.h > BOX_H + 10 && sqlNeedsScroll(p.node.call.sqlPlan, p.w),
+    (p) => p.node.call?.sqlPlan && p.h - p.padT > BOX_H + 10 && sqlNeedsScroll(p.node.call.sqlPlan, p.w - p.padR),
   )
+  const enclosedLoopSet = new Set(layout.placedLoops.map((lp) => lp.loopNode.id))
 
   const baseScale = layout.needsScroll && fitView && width > 0 ? Math.min(1, width / layout.wd) : 1
   const effScale = baseScale * zoom
@@ -577,6 +603,34 @@ export function AstDataflowDiagram({
           role="img"
           aria-label={`JS dataflow circuit: ${graph.nodes.length} nodes, ${graph.pureNodeCount} pure ops, ${graph.joinCount} joins`}
         >
+          {/* 3D Stacked Loop Deck Enclosures (behind wires & nodes so depth layers frame the loop body) */}
+          {layout.placedLoops.map((deck) => {
+            const info = deck.loopNode.loopInfo!
+            const lp = deck.loopNode.loopProgress
+            const deckHot = activeSet !== null && deck.memberIds.some((id) => activeSet.has(id))
+            const deckDim = activeSet !== null && !deckHot
+            const deckRunning = !!summary?.live && (lp?.running ?? 0) > 0
+            return (
+              <LoopDeckEnclosure
+                key={`deck_${deck.loopNode.id}`}
+                x={deck.x}
+                y={deck.y}
+                w={deck.w}
+                h={deck.h}
+                iterations={info.iterations}
+                exact={info.exact}
+                done={lp?.done}
+                running={deckRunning}
+                isRefinement={info.isRefinement}
+                feedbackLabel={info.feedbackLabel}
+                dimmed={deckDim}
+                highlighted={deckHot}
+                slices={info.slices}
+                onSelectIteration={onSelectNode ? (k) => handleSelectAndHarden(deck.loopNode, k) : undefined}
+              />
+            )
+          })}
+
           {/* Routed signal traces + live/causal animated dataflow pulses */}
           <g fill="none" strokeLinecap="round">
             {layout.wires.map((w) => {
@@ -600,11 +654,13 @@ export function AstDataflowDiagram({
                         ? "text-cyan-600 dark:text-cyan-400"
                         : activeFlow || w.emerald
                           ? "text-emerald-500"
-                          : w.kind === "control"
-                            ? "text-amber-600 dark:text-amber-400"
-                            : undefined,
+                          : w.refinement
+                            ? "text-indigo-600 dark:text-indigo-400"
+                            : w.kind === "control"
+                              ? "text-amber-600 dark:text-amber-400"
+                              : undefined,
                     )}
-                    strokeOpacity={dim ? 0.12 : hot ? 0.85 : activeFlow ? 0.55 : w.kind === "effect" ? 0.24 : w.emerald ? 0.72 : 0.42}
+                    strokeOpacity={dim ? 0.12 : hot ? 0.85 : activeFlow ? 0.55 : w.refinement ? 0.78 : w.kind === "effect" ? 0.24 : w.emerald ? 0.72 : 0.42}
                     strokeWidth={hot ? Math.max(1.9, w.strokeW + 0.5) : w.strokeW}
                     strokeDasharray={w.dashed ? "3 3" : undefined}
                   />
@@ -629,7 +685,7 @@ export function AstDataflowDiagram({
           <g>
             {layout.placedNodes.map((p) => {
               const deg = graph.outDegree[p.node.id] ?? 0
-              const cxNode = p.x + p.w / 2
+              const cxNode = p.x + (p.w - p.padR) / 2
               const botY = p.y + p.h
               const dim = activeSet !== null && !activeSet.has(p.node.id)
               if (p.spiderY !== undefined && deg >= 2) {
@@ -693,8 +749,8 @@ export function AstDataflowDiagram({
                     y={w.ly - 5.5}
                     width={pw}
                     height={11}
-                    rx={3}
-                    className="fill-background/95 stroke-border/70"
+                    rx={w.refinement ? 5.5 : 3}
+                    className={cn("fill-background/95", w.refinement ? "stroke-indigo-500/65 dark:stroke-indigo-400/65" : "stroke-border/70")}
                     strokeWidth={0.75}
                   />
                   <text
@@ -702,10 +758,15 @@ export function AstDataflowDiagram({
                     y={w.ly + 2.8}
                     textAnchor="middle"
                     fill="currentColor"
-                    fillOpacity={0.78}
+                    fillOpacity={w.refinement ? 0.92 : 0.78}
                     fontSize={7.8}
-                    fontWeight={w.kind === "control" ? 700 : 500}
-                    className={cn("font-mono", w.kind === "control" && "fill-amber-700 dark:fill-amber-300")}
+                    fontWeight={w.kind === "control" || w.refinement ? 700 : 500}
+                    className={cn(
+                      "font-mono",
+                      w.refinement
+                        ? "fill-indigo-700 dark:fill-indigo-300"
+                        : w.kind === "control" && "fill-amber-700 dark:fill-amber-300",
+                    )}
                   >
                     {w.label}
                   </text>
@@ -747,17 +808,21 @@ export function AstDataflowDiagram({
                   key={p.node.id}
                   call={p.node.call}
                   x={p.x}
-                  y={p.y}
-                  w={p.w}
-                  h={p.h}
+                  y={p.y + p.padT}
+                  w={p.w - p.padR}
+                  h={p.h - p.padT}
                   axisSpan={axisSpan}
                   batchCount={p.node.batchCount}
                   batchBytes={p.node.batchBytes}
                   batchMs={p.node.batchMs}
+                  batchCalls={p.node.batchCalls}
+                  stackCount={p.node.stackDepth}
+                  stackMode={p.node.stackMode}
                   dimmed={dim}
                   highlighted={hot}
                   onHover={(over, el) => handleNodeHover(p.node, over, el)}
                   onSelect={onSelectNode ? () => handleSelectAndHarden(p.node) : undefined}
+                  onSelectIteration={onSelectNode ? (k) => handleSelectAndHarden(p.node, k) : undefined}
                 />
               )
             }
@@ -770,6 +835,7 @@ export function AstDataflowDiagram({
                 dimmed={dim}
                 highlighted={hot}
                 live={summary?.live}
+                enclosedInDeck={enclosedLoopSet.has(p.node.id)}
                 onHover={(over, el) => handleNodeHover(p.node, over, el)}
                 onSelect={onSelectNode ? handleSelectAndHarden : undefined}
               />
@@ -779,7 +845,7 @@ export function AstDataflowDiagram({
 
         {/* Scroll overlays for wide nested SQL DAGs */}
         {effScale === 1 && scrollSql.map((p) => (
-          <SqlScrollBody key={`scroll-${p.node.id}`} plan={p.node.call!.sqlPlan!} boxX={p.x} boxY={p.y} boxW={p.w} />
+          <SqlScrollBody key={`scroll-${p.node.id}`} plan={p.node.call!.sqlPlan!} boxX={p.x} boxY={p.y + p.padT} boxW={p.w - p.padR} />
         ))}
         </div>
       </div>

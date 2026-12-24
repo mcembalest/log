@@ -5,7 +5,8 @@
 import { useMobile } from "@/lib/mobile"
 import { clothesEvent, type Outfit } from "@/components/Clothes"
 import { createContext, useContext, useState, useSyncExternalStore } from "react"
-import { ChevronRight, Code2, Ellipsis, FileCode2, FileText, Folder, FolderInput, FolderPlus, Image, MessageSquareShare, PanelsTopLeft, Pencil, Trash2 } from "lucide-react"
+import { ChevronRight, Code2, Ellipsis, FileCode2, FileText, FolderInput, FolderPlus, Image, MessageSquareShare, PanelsTopLeft, Pencil, Trash2 } from "lucide-react"
+import { ARTIFACT_META, ArtifactIcon, FormatTag, IconBox, RoomIcon } from "@/components/FileIcon"
 import { toast } from "sonner"
 import {
   AlertDialog,
@@ -146,17 +147,24 @@ export const homePath = (rooms: RoomItem[], list: ArtifactItem[], id: number): R
 }
 // A row for a member, in the list and in a room: a folder for a room, the type's icon for an artifact.
 export function MemberRow({ m, rooms, list, compact }: { m: Member; rooms: RoomItem[]; list: ArtifactItem[]; compact?: boolean }) {
-  const Icon = m.kind === "room" ? Folder : typeIcon(m.item.type)
   const count = m.kind === "room" ? membersOf(list, rooms, m.item.id).length : 0
   const sub = m.kind === "room" ? `room · ${count} ${count === 1 ? "item" : "items"}` : `${m.item.type} · v${m.item.version}`
+  const tone = m.kind === "room" ? (m.item.title === "Archive" ? "slate" : "sky") : (ARTIFACT_META[m.item.type]?.tone ?? "slate")
   return (
     <span className="flex min-w-0 flex-1 items-center gap-3" data-member={m.item.id}>
-      <span className={`flex shrink-0 items-center justify-center rounded-lg text-muted-foreground ${compact ? "" : "size-9 bg-muted"}`}>
-        <Icon className={compact ? "size-4" : "size-4.5"} />
-      </span>
+      {compact ? (
+        <span className="flex shrink-0 items-center justify-center">
+          {m.kind === "room" ? <RoomIcon archive={m.item.title === "Archive"} /> : <ArtifactIcon type={m.item.type} />}
+        </span>
+      ) : (
+        <IconBox tone={tone} size="md" file={m.kind === "artifact" && !!m.item.path}>
+          {m.kind === "room" ? <RoomIcon archive={m.item.title === "Archive"} /> : <ArtifactIcon type={m.item.type} />}
+        </IconBox>
+      )}
       <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1 truncate text-sm font-medium">
+        <span className="flex items-center gap-1.5 truncate text-sm font-medium">
           <span className="truncate">{m.item.title}</span>
+          {!compact && m.kind === "artifact" && <FormatTag label={ARTIFACT_META[m.item.type]?.tag ?? m.item.type} tone={tone} />}
         </span>
         {!compact && (
           <span className="block truncate text-xs text-muted-foreground">
@@ -272,8 +280,9 @@ export function MemberTile({ m }: { m: Member }) {
 function Tile({ m }: { m: Member }) {
   const { list, rooms } = useArtifacts()
   const cost = costIn(m.item.id, useThreadCosts().week, list, rooms)
-  const Icon = m.kind === "room" ? Folder : typeIcon(m.item.type)
   const file = m.kind === "artifact" ? m.item.path : undefined
+  const tone = m.kind === "room" ? (m.item.title === "Archive" ? "slate" : "sky") : (ARTIFACT_META[m.item.type]?.tone ?? "slate")
+  const tag = m.kind === "artifact" ? ARTIFACT_META[m.item.type]?.tag : undefined
   const hint = [m.kind === "room" ? "room" : `${m.item.type} · v${m.item.version}`, file].filter(Boolean).join(" · ")
   return (
     <PreviewTrigger m={m}>
@@ -282,14 +291,19 @@ function Tile({ m }: { m: Member }) {
         aria-label={`${m.item.title} (${hint})`}
         data-artifact-item={m.item.id}
         data-member={m.item.id}
-        className={cn("flex min-w-0 flex-col items-center gap-1.5 rounded-xl px-1 pt-2 pb-1.5 text-center transition-colors hover:bg-muted active:bg-muted")}
+        className={cn(
+          "group/icon flex min-w-0 cursor-pointer flex-col items-center gap-1.5 rounded-xl px-1.5 pt-2.5 pb-2 text-center transition-all duration-100 hover:bg-muted/80 hover:ring-1 hover:ring-border/70 active:bg-muted",
+        )}
       >
-        <span className={cn("relative flex size-12 shrink-0 items-center justify-center text-muted-foreground", file ? "overflow-hidden rounded-md border bg-card" : "rounded-xl bg-muted")}>
-          <Icon className="size-5.5" />
-          {file && <span className="absolute -top-px -right-px size-3 rounded-bl-[3px] border-b border-l bg-muted" />}
-        </span>
-        <span className="line-clamp-2 w-full text-xs leading-snug break-words">{m.item.title}</span>
-        {/* A pill only where you go looking (the preview, the window); here only the ! alert (UI.md §Rules 7). */}
+        <IconBox tone={tone} size="lg" file={!!file} className="group-hover/icon:scale-[1.03] transition-transform duration-100">
+          {m.kind === "room" ? <RoomIcon archive={m.item.title === "Archive"} className="size-5.5" /> : <ArtifactIcon type={m.item.type} className="size-5.5" />}
+          {tag && (
+            <span className="pointer-events-none absolute right-0.5 bottom-0.5 rounded bg-background/85 px-1 py-[0.5px] font-mono text-[8px] font-semibold tracking-wider text-foreground/75 uppercase backdrop-blur-[1px]">
+              {tag}
+            </span>
+          )}
+        </IconBox>
+        <span className="line-clamp-2 w-full text-xs leading-snug break-words text-foreground/90 group-hover/icon:text-foreground">{m.item.title}</span>
         <CostAlert cost={cost} item={{ kind: m.kind, id: m.item.id }} />
       </button>
     </PreviewTrigger>
@@ -567,7 +581,7 @@ function MoveDialog({ m, onDone }: { m: Member | null; onDone: () => void }) {
                 style={{ paddingLeft: `${0.5 + depth * 1}rem` }}
                 className="text-left"
               >
-                <Folder className="size-4 shrink-0 text-muted-foreground" />
+                <RoomIcon archive={room.title === "Archive"} className="size-4" />
                 <span className="truncate">{room.home == null ? "Main chat" : room.title}</span>
                 {room.id === home && <span className="ml-auto shrink-0 text-xs text-muted-foreground">here now</span>}
               </button>
@@ -622,7 +636,7 @@ function RoomSection({ room, depth }: { room: RoomItem; depth: number }) {
             onClick={() => openArtifact(room.id)}
             data-room-title={room.id}
           >
-            <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+            <RoomIcon open={open} archive={room.title === "Archive"} className="size-4" />
             <span className="truncate font-medium">{room.title}</span>
             <span className="shrink-0 text-xs text-muted-foreground">{n}</span>
             <CostAlert cost={cost} item={{ kind: "room", id: room.id }} className="shrink-0" />

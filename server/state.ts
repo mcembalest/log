@@ -74,11 +74,8 @@ export const entries = (store: string, home?: string): [string, any][] =>
 	]);
 export const del = (store: string, key: string, home?: string): void =>
 	void stateDb(home).prepare("DELETE FROM log_state WHERE store = ? AND key = ?").run(store, key);
-// A store's records as one object, key -> value: the engine's stores (address or block -> entry; workers/engine.lua).
+// A store's records as one object, key -> value: for stores that are maps.
 export const byKey = (store: string, home?: string): Record<string, any> => Object.fromEntries(entries(store, home));
-// Records older than `ms` (by when written) leave the store.
-export const dropOlder = (store: string, ms: number, home?: string): void =>
-	void stateDb(home).prepare("DELETE FROM log_state WHERE store = ? AND at < ?").run(store, ms);
 export const clear = (store: string, home?: string): void => void stateDb(home).prepare("DELETE FROM log_state WHERE store = ?").run(store);
 
 // A log's newest sequence number (its line count), 0 when empty.

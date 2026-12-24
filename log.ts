@@ -1,5 +1,5 @@
 // The log: one durable Pi conversation in $REXCEL_HOME/log.sqlite, served to a web view at
-// http://localhost:4747. It also keeps the engine running. It uses pi's own login and
+// http://localhost:4747. It uses pi's own login and
 // default model, and can read and drive cels with bash.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, watch } from "node:fs";
@@ -38,14 +38,13 @@ import { senderScope, submitOnce } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
 import { cuttable, interrupt } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
-import { startEvents } from "./workers/events.ts";
+import { startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./ref/files.ts";
 import { freshPrompt, handleMemory, pinnedSection, pinSections } from "./memory/memory.ts";
 import { makeMentions } from "./ref/mentions.ts";
 import { filesFor, handleUpload, imagesFor } from "./artifacts/media.ts";
 import { startSheet } from "./workers/sheet.ts";
-import { tidySheet } from "./workers/sheet-tidy.ts";
 import { landRoutine, quietNight } from "./server/night.ts";
 import { watchRex } from "./server/rexhealth.ts";
 import { openTelemetry } from "./usage/telemetry.ts";
@@ -55,7 +54,7 @@ import { costHistory } from "./usage/costhistory.ts";
 import { claudeCodeCalls } from "./usage/claudecode.ts";
 import { costGates, ORGAN_THREADS, WORKERS_THREAD } from "./usage/cost-items.ts";
 import { MAIN, ORGANS } from "./server/organs.ts";
-import { closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, PENDING_MS, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoTool, todoView, withError, withPending, withPriority } from "./todos/todos.ts";
+import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, PENDING_MS, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoTool, todoView, withError, withPending, withPriority } from "./todos/todos.ts";
 import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
 import { createPluginRegistry } from "./server/plugins.ts";
@@ -87,13 +86,8 @@ import { startEmbed } from "./server/embed.ts";
 export const PORT = Number(process.env.REXCEL_PORT) || 4747;
 // The Rex session that holds the sheet (REXCEL_SESSION, default rexcel).
 const SHEET = process.env.REXCEL_SESSION || "rexcel";
-// The engine as its own launchd job: when it is loaded, log neither starts nor
-// kills an engine, so a log restart keeps waiting formulas. Without it, log runs the engine itself as before.
-// Its label is local.log.log.engine after the home-layout move, local.log.rexcel.engine before it (places.ts).
-export const ENGINE_LABEL = loadedLabel("engine");
-export const ENGINE_JOB = !!ENGINE_LABEL;
 export const SERVER_LABEL = loadedLabel("server") ?? LABELS.server.at(-1);
-// One log server, ever: whoever holds port 4747 is log. Take it before anything else starts (the engine, events,
+// One log server, ever: whoever holds port 4747 is log. Take it before anything else starts (jobs,
 // backups, the conversation), and exit 3 if it is taken, so a second copy (`rexcel serve` beside the launchd agent,
 // or the reverse) does nothing at all. The HTTP handler is attached below.
 const server = createServer();
@@ -262,7 +256,7 @@ registry.install(defineExtension({
 		sections: [
 			section("preamble", preambleText, { tag: false }),
 			section("rexcel", rexcelText, { tag: false }),
-			section("harness", ({ agent }) => harnessText({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL, ENGINE_JOB, ENGINE_LABEL })),
+			section("harness", ({ agent }) => harnessText({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL })),
 			section("memory", () => memoryText(dbPath)),
 			// Latent: notes, drop-ins and a reply of exactly `·` fold out of the user's view (web/src/App.tsx foldLatent).
 			section("latent", latentText, { tag: false }),
@@ -283,7 +277,7 @@ const signals = createSignalBroker({ home, harness: () => harness, ctx });
 for (const e of [artifactExtension, signals.extension(), codemodeMeter(createCodemodeMeterStore(dbPath), createSys1ResultStore(dbPath), createSys2ResultStore(dbPath))]) registry.install(e);
 registry.install(harnesses.extension());
 
-// One environment per thread; its shell's REXCEL_THREAD=<conversation id> makes `rexcel set` route job notes back here.
+// One environment per thread; its shell's REXCEL_THREAD=<conversation id> makes `rexcel run` route job notes back here.
 const envs = new Map();
 const envFor = ({ conversationId } = {}) => {
 	const key = String(conversationId ?? "");
@@ -626,50 +620,37 @@ const recalled = async (draft, thread) => (draft ? { ...draft, content: withReca
 
 startFlow({ dir, home, harness, ctx });
 
-// ---- Cel events ----
+// ---- Jobs ----
 
-// The job records (jobs.ts, $REXCEL_HOME/jobs/): one per formula run on a cel, kept by events.ts, the one watcher.
-// log hears a job's report (DONE:, FAILED:, VERIFIED:) or a decision (blocked, stopped, exited, lease expired, #ERR)
-// as one note per ~5s batch; everything else stays in the record. The note is an input, so it wakes log when idle and
-// waits as a follow-up when log is busy; the view shows it as a grey system line.
-// The Rex server, watched (rexhealth.ts): the engine and the events stream wait for it and reconnect through it.
+// The Rex server, watched (rexhealth.ts).
 const rex = watchRex({ onChange: () => broadcast({ type: "sheet" }) });
 
-// While log is busy the notes wait in events.ts (so a stuck note can still be dropped if the cel moves on). A worker
-// that keeps failing marks its todo #ERR (withError, todos.ts); a success clears it.
-const setError = (id, error) =>
-	root.commit(async (tx) => {
-		const doc = await tx.doc(Todos, root.id);
-		if ((doc.items ?? []).some((t) => t.id === id)) doc.items = withError(doc.items, id, error);
-	}, ctx);
 const jobStore = openStore(home);
-const events = startEvents({
-	home,
-	session: SHEET,
-	rex,
-	// Claude Code's sessions, for the token join (REXCEL_CLAUDE_PROJECTS, else the default).
-	claude: process.env.REXCEL_CLAUDE_PROJECTS,
-	busy: () => live.busy,
-	onError: (id, error) => setError(id, error),
-	onOk: (id, job) => (landRoutine(job, home), todos.some((t) => t.id === id && t.error) && setError(id, undefined)),
-	// A job set from another thread (its record's from) is told there, in the third person; the Workers thread
-	// hears the rest (main's, the night's, its own), with its role appended, or the main chat if Workers is gone.
-	deliver: async (note, notes, at) => {
-		for (const n of notes ?? []) if (n.id) signals.deliverJob(n.id, { cel: n.cel, outcome: n.outcome ?? "reported", result: n.line, at }).catch(() => {});
-		const by = new Map();
-		for (const n of notes ?? []) if (n.from && Number(n.from) !== root.id && Number(n.from) !== WORKERS_THREAD && n.line) by.set(n.from, [...(by.get(n.from) ?? []), n]);
-		const workers = await harness.conversation(WORKERS_THREAD, ctx).catch(() => undefined);
-		const text = workers ? `${note}\n${WORKERS_ROLE}` : note;
-		if (!notes?.length || notes.some((n) => !by.has(n.from) && !quietNight(n)))
-			await (workers ?? root).submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at } }, whenBusy: "followUp" }, ctx);
-		for (const [from, ns] of by) {
-			const conv = await harness.conversation(Number(from), ctx).catch(() => undefined);
-			const lines = ns.map((n) => n.line).join("\n");
-			if (conv) await conv.submit({ ...thirdInput(`${lines}\n(Rexcel jobs you set. Records: ${[...new Set(ns.map((n) => `jobs/${n.id}.json`))].join(", ")})`, "Rexcel jobs", at), whenBusy: "followUp" }, ctx);
-			else await (workers ?? root).submit({ type: "input", content: `${lines}\n(thread ${from} is gone)\n${WORKERS_ROLE}`, entry: { kind: EVENT, data: { text: lines, at } }, whenBusy: "followUp" }, ctx);
-		}
-	},
-});
+// A job (workers/runner.ts) writes its own record. How it ended is one note to the thread that ran it (its from); the
+// Workers thread hears the rest, or the main chat if either is gone. The view shows it as a grey system line.
+const tellJob = async (job) => {
+	const line = `[job · ${new Date(job.end).toTimeString().slice(0, 5)} · ${job.name}${job.todo ? ` · todo ${job.todo}` : ""}] ${job.outcome}: ${job.result}`;
+	signals.deliverJob(job.id, { cel: job.name, outcome: job.outcome, result: line, at: Date.now() }).catch(() => {});
+	if (!job.from && quietNight(job)) return;
+	const find = (id) => harness.conversation(Number(id), ctx).catch(() => undefined);
+	const own = job.from && (Number(job.from) === root.id ? root : await find(job.from));
+	const workers = !own && (await find(WORKERS_THREAD));
+	const text = `${line}\n(A job, not the user. Record: jobs/${job.id}.json)`;
+	await (own || workers || root).submit({ type: "input", content: workers ? `${text}\n${WORKERS_ROLE}` : text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx);
+};
+// A todo whose jobs keep failing is marked #ERR, and a success clears it (errorAfter, todos.ts).
+const markTodo = async (job) => {
+	const error = errorAfter(todos, jobStore.all(), job);
+	if (error !== undefined) await root.commit(async (tx) => {
+		const doc = await tx.doc(Todos, root.id);
+		doc.items = withError(doc.items ?? [], job.todo, error ?? undefined);
+	}, ctx);
+};
+startSweep(async (job) => {
+	await tellJob(job);
+	if (job.outcome === "DONE") landRoutine(job, home);
+	await markTodo(job);
+}, home);
 
 // Gate time-out (todos.ts sweepGates, GATES): every 10 minutes a gate older than parkDays (7) is parked
 // silently (listed apart, out of the cap and the menu bar's count). The Sunday weekly review is the one asker.
@@ -697,8 +678,7 @@ startTailnet({
 	tell: (note) => root.submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at: Date.now() } }, whenBusy: "followUp" }, ctx),
 });
 // The sheet viewer and remote control (sheet.ts): layout, live cel streams, typing into a cel.
-const sheetView = startSheet({ home, session: SHEET, stuck: (b) => events?.stuck(b), jobs: () => jobStore.all(), todos: () => todos, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)) });
-setInterval(() => tidySheet({ home, jobs: () => jobStore.all() }), 3600_000).unref();
+const sheetView = startSheet({ home, session: SHEET, jobs: () => jobStore.all(), todos: () => todos, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)) });
 const usageOverview = createOverview({ home, getQuota: (since?: number) => quotaReport({ home, prices: NEON_KEY_PRICES, since, claudeCode: since ? claudeCodeCalls({ since }) : undefined }) });
 // Lifetime cost per day and moments, for the Cost explorer (costhistory.ts): GET /api/cost/daily.
 // tell: cost-items.ts's $100 alert, a third-person note into a thread (the Todos thread), as `artifact tell` sends it.
@@ -720,7 +700,7 @@ const secretsView = secrets(home, {
 		await root.submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at } }, whenBusy: "followUp" }, ctx).catch((e) => console.log("log: secret note failed", e.message));
 	},
 });
-const todoDetail = todoView({ todos: () => todos, messages: () => messages, threadMessages: (id) => artifacts.threadMessages(id ?? TODOS_THREAD), dbPath, jobs: () => jobStore.all(), stuck: (b) => events?.stuck(b) });
+const todoDetail = todoView({ todos: () => todos, messages: () => messages, threadMessages: (id) => artifacts.threadMessages(id ?? TODOS_THREAD), dbPath, jobs: () => jobStore.all() });
 // The job records over time, for the Usage modal's Workers view: GET /api/jobs.
 const jobsView = handleJobs(jobStore);
 // The job behind a commit (its Job trailer): GET /api/why/<repo>/<commit>, what `rexcel why` prints, as JSON.
@@ -732,7 +712,7 @@ for (const id of ORGAN_THREADS) sharedList.threads.add(id); // the organ threads
 sharedList.ids = () => new Set(todos.map((t) => t.id));
 // The user's word on todo `id` (draft: its input), to the Todos thread with the todo as it stands. mark: it shows on the todo
 // at once (pending, todos.ts), so every open view sees the tap landed; the Todos thread's next todo write clears it
-// A card's words don't mark it: a live block can't take a gate off his list. note: what the
+//. A card's words don't mark it: a live block can't take a gate off his list. note: what the
 // server adds (an approval it wrote). false when there is no Todos thread (the word goes to the main chat).
 const todoWord = async (id, said, draft, { mark = true, note, idempotency }: any = {}) => {
 	signals.deliverGate(id, { choice: said, by: "max" }).catch(() => {});
@@ -1204,59 +1184,3 @@ for (const signal of ["SIGTERM", "SIGINT"])
 		endRun(home, signal);
 		Promise.race([Promise.all([plugins.stop().catch(() => {}), tel.telemetry.flush().catch(() => {})]), new Promise((r) => setTimeout(r, 2000))]).finally(() => process.exit(0));
 	});
-
-// ---- Engine ----
-
-// One engine per server: an engine left over from a killed server would run every macro twice.
-if (!ENGINE_JOB) spawnSync("pkill", ["-f", `${dir}/workers/engine.lua`]);
-// The engine ends when the Rex server goes away. It starts again once Rex answers, backing off while it keeps failing,
-// and says so once when it has held for a while again. A new Rex server ends the old engine at once.
-let engine;
-let engineDelay = 5000;
-let engineLost = false;
-const runEngine = async () => {
-	await rex.ready();
-	const started = Date.now();
-	engine = spawn("rex", ["do", "-s", SHEET, `${dir}/workers/engine.lua`, "--args", JSON.stringify({ macros: `${home}/macros` })], {
-		stdio: "inherit",
-	});
-	const held = setTimeout(() => {
-		engineDelay = 5000;
-		if (engineLost) console.log("engine: reconnected to Rex");
-		engineLost = false;
-	}, 15_000);
-	engine.on("exit", (code) => {
-		clearTimeout(held);
-		if (!engineLost) console.log(`engine exited (${code}); restarting when Rex answers`);
-		engineLost = true;
-		if (Date.now() - started < 15_000) engineDelay = Math.min(engineDelay * 2, 60_000);
-		setTimeout(runEngine, engineDelay);
-	});
-};
-if (!ENGINE_JOB) runEngine();
-
-// ---- After a Rex server restart ----
-
-// Rex restores its sessions, but every block comes back as a plain login shell: the macro bar
-// and worker cels are no longer running. open.lua retypes the macro bar (or, if session rexcel is gone,
-// builds the sheet again: macro bar over the cel grid), never the log block when log runs under launchd. Then log hears
-// one note, so it knows its workers are plain shells now.
-rex?.on("up", ({ restarted, from, version }) => {
-	if (!restarted) return;
-	engineDelay = 5000;
-	engine?.kill();
-	const args = JSON.stringify({ dir, cwd: celCwd(), nolog: LAUNCHD, select: false });
-	const reopen = (tries) =>
-		execFile("rex", ["do", `${dir}/workers/open.lua`, "--args", args], { timeout: 30_000 }, (e, _out, err) => {
-			if (e && tries > 1) return void setTimeout(() => reopen(tries - 1), 5000);
-			const what = e ? `open.lua failed (${(err || e.message).trim().split("\n").at(-1)})` : "macro bar retyped by open.lua";
-			console.log(`rex: after restart, ${what}`);
-			const note = `[event · Rex server restarted${from ? ` ${from} -> ${version}` : ""}] Every block came back as a plain shell; ${what}. Worker cels are plain shells now: restart any whose task isn't done. (Rexcel, not the user.)`;
-			const at = Date.now();
-			Promise.resolve(root.submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at } }, whenBusy: "followUp" }, ctx)).catch((x) =>
-				console.log("log: restart note failed", x),
-			);
-		});
-	// Give the restored shells a moment to start, so open.lua sees them idle.
-	setTimeout(() => reopen(3), 3000);
-});

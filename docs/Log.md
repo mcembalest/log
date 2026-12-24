@@ -61,7 +61,7 @@ The agents settle routine technical work, tool choices, read-only work, reversib
 
 **Artifacts.** Each artifact is a durable document whose every version stays readable (`artifacts.ts`). In a markdown artifact, the user's own notes sit above `## Agent notes` and are guarded: a version that drops them is flagged. Changes are full rewrites, since history keeps every version. A stale update to a file-backed artifact is refused.
 
-**Workers.** Work runs in a grid of terminals called cels (`workers/engine.lua`, on Rex). The seam is formulas in, job records out: `rexcel set ADDR '> what to do' --cwd DIR` gives a cel a job, and one watcher (`workers/events.ts`) opens and closes a record per job, with timing, outcome, tokens and cost. Jobs run contained, in a container on their own git worktree, and are landed by whoever set them. The specs `JobResidue`, `LandLock` and `RecordRace` cover the concurrent parts. The seam is meant to be swappable: any engine that takes a formula and returns a job record will do.
+**Workers.** A job is one program Rex starts, with one record (`workers/runner.ts`). `rexcel run '> what to do' --cwd DIR` writes the record and opens the program in a window; it gives Claude Code the prompt, reads its structured output and keeps timing, outcome, tokens and cost on the record. Nothing is typed into a terminal or read off a screen. A job can wait for others, ask a question and go on after the answer, or be opened in a terminal by the user. Jobs run in a container on their own git worktree, and are landed by whoever set them. The spec `LandLock` covers landing.
 
 **Usage.** Cost and use are views over `log.sqlite`, never separate tallies. Every number names a query (`usage/views.sql`, `GET /api/q/<name>`) whose rows are one tap away. Each model call's tokens and cost are on its history entry. `usage/flow.ts` draws the daily flow of messages between organs and trips notes only when something is off. `use.ts` counts what the user opens and taps, which backs proposals to change the view.
 
@@ -78,7 +78,7 @@ Compaction is lossless by design: no model-written summary. When a conversation 
 ## Seams
 
 - **Harness.** Log is not wired to one agent harness (`harness.ts`). Durable history is separate from the agent loop, and each harness declares its capabilities, so core code has no provider checks. Direct `pi-ai` adapters serve Anthropic, Google (including the Decisions classifier), OpenAI, TypeSafe, and Cloudflare Workers AI behind automatic failover (`models.ts`, `failover.ts`); an ACP adapter (`acp.ts`) serves ACP command-line agents; and Log's tools reach every harness through one MCP bridge (`mcp-shim.ts`) plus a JavaScript `codemode` sandbox (`codemode.ts`, `sql.ts`, `llm-query.ts`) that composes DuckDB SQL, concurrent System One classification, fresh-context System Two sub-calls, loops, and conditional gates inside one step.
-- **Workers.** Formulas in, job records out (above).
+- **Workers.** A prompt in, a job record out (above). Any runner that writes the record will do.
 - **Plugins.** Integrations specific to a user (mail, scanning, publishing, backups, voice) sit behind `plugins.ts` and are not part of the core.
 - **Places.** Where things live on disk is one list (`places.ts`): the state folder, Ref, Artifacts, Code and the workers' scratch folder, each relative to the home folder.
 
@@ -90,7 +90,7 @@ Secrets live in the system keychain by name and are used only inline, never prin
 
 - **Instance config.** `LOG_HOME` (the state folder, holding `log.sqlite`), `organs.json` in it, and `LOG_TZ` for day boundaries (default: the machine's zone).
 - **Server.** `bun log.ts` serves the API and the built view on port 4747. Build the view with `bun run build` in `web/`.
-- **Workers.** Workers need Rex and the `rexcel` engine. Without them, threads still run and do their own work.
+- **Workers.** Workers need Rex and Apple containers. Without them, threads still run and do their own work.
 
 ## Open questions
 

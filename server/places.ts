@@ -73,19 +73,11 @@ export const repos = (home = homedir()): Record<string, string> => {
 	}
 	return out;
 };
-// An old path (absolute or ~/…) → where it is now, or undefined when it is no alias.
-export const resolveAlias = (path: string, home = homedir()): string | undefined => {
-	const rel = path.startsWith("~/") ? path.slice(2) : path.startsWith(home + "/") ? path.slice(home.length + 1) : undefined;
-	if (!rel) return undefined;
-	for (const p of Object.values(PLACES))
-		for (const a of p.aliases) if (rel === a || rel.startsWith(a + "/")) return abs(p.path + rel.slice(a.length), home);
-};
 
 // The launchd jobs: the new label first, the label it had before the move (step 5) second. Callers ask which one is
 // loaded, so the same code runs before, during and after the move.
 export const LABELS = {
 	server: ["local.log.log.server", "local.log.rexcel.log"],
-	engine: ["local.log.log.engine", "local.log.rexcel.engine"],
 } as const;
 export type LabelKind = keyof typeof LABELS;
 export const loadedLabel = (kind: LabelKind, uid = process.getuid?.() ?? 0): string | undefined =>
@@ -94,6 +86,6 @@ export const loadedLabel = (kind: LabelKind, uid = process.getuid?.() ?? 0): str
 // Where a cel opens when nothing says otherwise.
 export const celCwd = (home = homedir()): string => join(home, "Workers");
 
-// Where `rexcel set --worktree` puts a job's git worktree (<root>/<repo>-<job id>): REXCEL_WORKTREES, else
+// Where a contained job's git worktree goes (<root>/<repo>-<job id>): REXCEL_WORKTREES, else
 // ~/.rexcel/worktrees. The one place it is named.
 export const worktreeRoot = (env: NodeJS.ProcessEnv = process.env): string => env.REXCEL_WORKTREES || join(env.HOME || homedir(), ".rexcel", "worktrees");

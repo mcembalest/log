@@ -124,8 +124,7 @@ const take = (s, line) => {
 };
 
 // The Rexcel brief a session was working on at `at`: the name in the last of its prompts, at or before `at`, that
-// names rexcel/briefs/BRIEF-<name>, rexcel/BRIEF-<name> or (where briefs live now)
-// Workers/briefs/BRIEF-<name>. Undefined when none has yet.
+// names one in Workers/briefs or the older rexcel/briefs. Undefined when none has yet.
 const BRIEF = /(?:rexcel\/(?:briefs\/)?|Workers\/briefs\/)BRIEF-([A-Za-z0-9_-]+)/;
 export const briefOf = (prompts, at) => {
 	let name;
@@ -380,9 +379,6 @@ export const rebuildIndex = ({ root = ROOT, index } = {}) => {
 	if (home) for (const s of ["cc-call", "cc-file", "cc-tool"]) clear(s, home);
 	return claudeCodeCalls({ root, index });
 };
-
-// Forgets the in-memory index only (a restart, for a test): the records stay.
-export const forgetIndex = ({ root = ROOT, index } = {}) => indexes.delete(indexKey(root, index)[1]);
 
 // Every call at or after `since`, once each (see the top of the file), from the index after it is brought up to date.
 // `index`: the log home that keeps the index (default: $LOG_HOME when root is the real ROOT, else none).

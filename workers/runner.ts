@@ -1,18 +1,34 @@
-// Structured worker runner: immutable run IDs, explicit dependsOn DAG, contained Claude Code via stream-json
-// (or direct shell), live progress/cost/outcome written directly to log.sqlite's runs table, zero Rex PTY coupling.
-import { spawn, spawnSync } from "node:child_process";
+// Workers. A job is one program that Rex starts, supervised by this file and written to one record. Nothing is typed into
+// a terminal and no screen is read: the prompt goes in on stdin, and the outcome is the program's structured result and
+// exit code.
+//
+//   startRun   writes the record (<home>/jobs/ID.json, and its row in log.sqlite's runs), then asks Rex for a window
+//              in the `jobs` session running `runner.ts exec ID`.
+//   execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.
+//   sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.
+//
+// A job settles DONE, VERIFIED, FAILED, stopped, or "asking": its last line was ASK:, the record stays open, and
+// replyRun resumes the same conversation with the answer.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
+import { parseArgs } from "node:util";
+import { PERSONAL_CLAUDE_DIR, WORKER_DEFAULT, workerSelection } from "../harness/drivers.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
-import { listRuns, putJobRun, readRun } from "../server/runs.ts";
-import { cleanupJob } from "./jobs-lifecycle.ts";
-import { containerOf } from "./jobs-shared.ts";
-import { FAIL, OK } from "./jobs-store.ts";
-import { dataCwd, landData, landJob, makeDataJob, makeWorktree } from "./jobs-worktree.ts";
+import { claimRun, listRuns, readRun, unsettledRuns } from "../server/runs.ts";
+import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
+import { containerOf, trustWorktree } from "./jobs-shared.ts";
+import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
+import { dataCwd, dataFormula, landData, makeDataJob, makeWorktree, worktreeFormula } from "./jobs-worktree.ts";
 
+const SELF = fileURLToPath(import.meta.url);
+const REX_SESSION = "jobs";
+const TICK_MS = 3_000;
+const START_MS = 60_000; // a queued job whose window never ran it is failed after this
+const RULES = "You are running unattended as a job: nobody sees questions as you go. End your last message with one line: DONE: and the result, FAILED: and why, or ASK: and the question if you need an answer before you can go on.";
+const PERSONAL_KEY_ITEM = "log-worker-claude-personal"; // a contained job's own sign-in on the personal plan
 const CONTAINED_BIN = join(dirname(fileURLToPath(import.meta.url)), "contained");
 const CONTAINER_BIN = process.env.CONTAINER || join(process.env.HOME || "", ".local/container/bin/container");
 
@@ -41,6 +57,10 @@ export interface RunRecord {
 	todo?: string;
 	parent?: string;
 	dependsOn?: string[];
+	account?: "ap" | "personal";
+	resume?: string; // the Claude session the next attempt continues
+	block?: string; // the Rex block it runs in
+	told?: number; // the settle (its end) its thread was told of
 	outcome: string;
 	set: number;
 	start?: number;
@@ -56,6 +76,7 @@ export interface RunRecord {
 	repo?: string;
 	worktree?: string;
 	branch?: string;
+	briefCopy?: string;
 	base?: string;
 	gitDir?: string;
 	contained?: { name: string; image: string; allow?: string[] };
@@ -79,8 +100,9 @@ export interface StartRunOptions {
 	allow?: string[];
 	uncontained?: boolean;
 	home?: string;
-	root?: string;
 	image?: string;
+	account?: "ap" | "personal"; // who pays; the contact card's choice when left out
+	brief?: string; // a file the job reads, mounted read-only when it runs contained
 }
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
@@ -90,36 +112,6 @@ export const makeRunId = (at = Date.now()): string => {
 	const d = new Date(at);
 	const stamp = `${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
 	return `run-${stamp}-${randomBytes(3).toString("hex")}`;
-};
-
-export const openRunStore = (home = logHome()) => {
-	const dir = join(home, "runs");
-	mkdirSync(dir, { recursive: true });
-	const file = (id: string) => join(dir, `${id}.json`);
-	const read = (id: string): RunRecord | undefined => {
-		try {
-			return JSON.parse(readFileSync(file(id), "utf8"));
-		} catch {
-			return undefined;
-		}
-	};
-	const all = (): RunRecord[] => {
-		let names: string[] = [];
-		try {
-			names = readdirSync(dir).filter((n) => n.endsWith(".json")).sort();
-		} catch {}
-		return names.map((n) => read(n.slice(0, -5))).filter((x): x is RunRecord => Boolean(x));
-	};
-	const write = (job: RunRecord): RunRecord => {
-		const tmp = `${file(job.id)}.${process.pid}.tmp`;
-		writeFileSync(tmp, `${JSON.stringify(job, null, 1)}\n`);
-		renameSync(tmp, file(job.id));
-		try {
-			putJobRun(job, home);
-		} catch {}
-		return job;
-	};
-	return { dir, file, read, all, write, open: () => all().filter((j) => !j.closed) };
 };
 
 export type StreamEvent =
@@ -217,11 +209,12 @@ export const extractVerdict = (
 ): { outcome: string; result: string } => {
 	const lines = String(text ?? "").split("\n").map((l) => l.trim()).filter(Boolean);
 	for (let i = lines.length - 1; i >= 0; i--) {
-		const m = lines[i].match(/^(DONE|VERIFIED|FAILED):(?:\s*(.*))?$/);
+		const m = lines[i].match(/^(DONE|VERIFIED|FAILED|ASK):(?:\s*(.*))?$/);
 		if (!m) continue;
 		const tag = m[1];
-		if (tag === "FAILED") return { outcome: "FAILED", result: oneLine(lines[i], 400) };
-		if (!isError && exitCode === 0) return { outcome: tag, result: oneLine(lines[i], 400) };
+		if (tag === "ASK") return { outcome: "asking", result: oneLine(m[2], 400) };
+		if (tag === "FAILED") return { outcome: "FAILED", result: oneLine(m[2] || "no reason given", 400) };
+		if (!isError && exitCode === 0) return { outcome: tag, result: oneLine(m[2] || tag, 400) };
 	}
 	if (isError || exitCode !== 0) {
 		return { outcome: "FAILED", result: oneLine(lines.at(-1) || `exited ${exitCode}`, 400) };
@@ -248,382 +241,338 @@ export const depState = (dependsOn: string[] | undefined, lookup: (id: string) =
 	return waitingOn ? { state: "wait", waitingOn } : { state: "ready" };
 };
 
-const activePromises = new Map<string, Promise<RunRecord>>();
-
-const logLine = (logFile: string, text: string) => {
-	try {
-		appendFileSync(logFile, `[${new Date().toISOString().slice(11, 19)}] ${text}\n`);
-	} catch {}
-};
+type Store = { dir: string; read: (id: string) => RunRecord | undefined; all: () => RunRecord[]; open: () => RunRecord[]; write: (job: RunRecord) => RunRecord };
+const openStore = (home = logHome()): Store => (openJobs as (home: string) => any)(home);
 
 const event = (job: RunRecord, kind: string, text?: string) => {
 	job.events.push({ at: Date.now(), kind, ...(text ? { text } : {}) });
 };
 
-const lookupOutcome = (store: ReturnType<typeof openRunStore>, home: string) => (id: string) => {
-	const local = store.read(id);
-	if (local) return local;
-	return readRun(id, home);
+const lookupOutcome = (store: Store, home: string) => (id: string) => store.read(id) ?? readRun(id, home);
+
+const alive = (pid?: number) => {
+	if (!pid) return false;
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
 };
 
-const closeRun = (store: ReturnType<typeof openRunStore>, job: RunRecord, outcome: string, result: string, home: string) => {
+// Ends the current attempt. Every outcome but "asking" closes the record, cleans up after it and lets its dependents go.
+const settle = (store: Store, job: RunRecord, outcome: string, result: string, home: string) => {
 	const now = Date.now();
-	job.outcome = outcome;
-	job.result = oneLine(result, 400);
-	job.end = now;
-	job.wall = job.start ? now - job.start : 0;
-	job.closed = now;
-	job.closedBy = outcome;
-	job.pid = undefined;
-	const lastRun = job.runs.at(-1);
-	if (lastRun && !lastRun.end) Object.assign(lastRun, { end: now, outcome, result: job.result });
-	event(job, "closed", `${outcome}: ${job.result}`);
+	Object.assign(job, { outcome, result: oneLine(result, 400), end: now, wall: job.start ? now - job.start : 0, pid: undefined });
+	const last = job.runs.at(-1);
+	if (last && !last.end) Object.assign(last, { end: now, outcome, result: job.result });
+	event(job, outcome === "asking" ? "asking" : "closed", `${outcome}: ${job.result}`);
+	if (outcome !== "asking") Object.assign(job, { closed: now, closedBy: outcome });
 	store.write(job);
-	if (job.contained) {
-		try {
-			cleanupJob(store, job, { at: now, home });
-		} catch {}
+	if (outcome === "asking") return job;
+	if (job.data && outcome === "DONE") (landData as any)(store, job, now, home); // its edits, committed by the Mac
+	if (job.contained) cleanupJob(store as any, job, { at: now, home });
+	kickDependents(home);
+	return job;
+};
+
+// The window a job runs in. LOG_RUN_LAUNCH=direct (the tests) runs the same program with no Rex.
+const openWindow = (label: string, cwd: string, cmd: string[]) => {
+	const rex = (args: string[]) => execFileSync("rex", args, { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+	const name = label.replace(/[^\w .-]+/g, " ").trim().slice(0, 40) || "job";
+	const inSession = () => rex(["window", "new", "-s", REX_SESSION, name, "--focus=false", "--cwd", cwd, "--", ...cmd]);
+	try {
+		return inSession();
+	} catch (e: any) {
+		if (!/not found/.test(String(e?.stderr ?? e))) throw e;
+		return rex(["new", REX_SESSION, "--window", name, "--cwd", cwd, "--", ...cmd]);
+	}
+};
+// A contained job's own copy of what it works on, made when it starts, so one that waited sees what landed meanwhile.
+const prepare = (store: Store, job: RunRecord, home: string) => {
+	const data: any = dataCwd(job.cwd);
+	const made: any = data && !data.why ? makeDataJob(job, { home }) : makeWorktree(job, worktreeRoot(), { contained: true, home, store } as any);
+	if (made.error) throw new Error(made.error);
+	if (made.data) job.data = made.data;
+	else Object.assign(job, { repo: made.repo, worktree: made.worktree, branch: made.branch, base: made.base, gitDir: made.gitDir, briefCopy: made.briefCopy, cwd: made.worktree });
+	// What the agent must know about where it runs.
+	job.prompt = job.data ? dataFormula(job.formula, job) : worktreeFormula(job.formula, job);
+};
+const launch = (store: Store, job: RunRecord, home: string) => {
+	job.outcome = "queued";
+	const cmd = [process.execPath, SELF, "exec", job.id, "--home", home];
+	try {
+		if (job.contained && !job.worktree && !job.data) prepare(store, job, home);
+		store.write(job);
+		if (process.env.LOG_RUN_LAUNCH === "direct") spawn(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore" }).unref();
+		else openWindow(job.name, job.cwd, cmd);
+	} catch (e: any) {
+		settle(store, job, "FAILED", `it didn't start: ${oneLine(e?.stderr || e?.message || e)}`, home);
 	}
 	return job;
 };
 
-const spawnRun = (store: ReturnType<typeof openRunStore>, job: RunRecord, home: string): Promise<RunRecord> => {
-	const p = new Promise<RunRecord>((resolveDone) => {
-		const start = Date.now();
-		job.outcome = "running";
-		job.start = start;
-		job.runs.push({ start });
-		event(job, "working");
-		store.write(job);
-		logLine(job.logFile, `START ${job.id} (${job.kind}${job.contained ? ", contained" : ""}) cwd=${job.cwd}`);
-
-		let child: ReturnType<typeof spawn>;
-		if (job.kind === "shell") {
-			child = spawn("sh", ["-c", job.cmd ?? ""], { cwd: job.cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
-		} else if (job.contained) {
-			const args = [store.file(job.id), "--headless"];
-			if (job.model) args.push("--model", job.model);
-			child = spawn(CONTAINED_BIN, args, { cwd: job.cwd, detached: true, stdio: ["pipe", "pipe", "pipe"] });
-		} else {
-			const args = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto"];
-			if (job.model) args.push("--model", job.model);
-			const wSel = workerSelection(home);
-			const env = wSel.account === "personal" ? { ...process.env, CLAUDE_CONFIG_DIR: PERSONAL_CLAUDE_DIR } : process.env;
-			child = spawn("claude", args, { cwd: job.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
-		}
-		job.pid = child.pid;
-		store.write(job);
-
-		if (job.kind === "agent" && child.stdin) {
-			child.stdin.write(`${job.prompt ?? ""}\n`);
-			child.stdin.end();
-		}
-
-		let buf = "";
-		let shellOut = "";
-		let stderrTail = "";
-		let finalResult: Extract<StreamEvent, { kind: "result" }> | undefined;
-		let lastAssistantText = "";
-
-		child.stdout?.setEncoding("utf8");
-		child.stdout?.on("data", (chunk: string) => {
-			if (job.kind === "shell") {
-				shellOut = (shellOut + chunk).slice(-32_000);
-				for (const l of chunk.split("\n")) if (l.trim()) logLine(job.logFile, l);
-				return;
-			}
-			buf += chunk;
-			let nl: number;
-			while ((nl = buf.indexOf("\n")) >= 0) {
-				const line = buf.slice(0, nl);
-				buf = buf.slice(nl + 1);
-				const ev = parseStreamLine(line);
-				if (!ev) {
-					if (line.trim()) logLine(job.logFile, line.trim());
-					continue;
-				}
-				if (ev.kind === "ignore") continue;
-				if (ev.kind === "tool_result") {
-					logLine(job.logFile, `  ${ev.isError ? "ERR" : "ok"}: ${ev.preview}`);
-					continue;
-				}
-				if (ev.kind === "init") {
-					job.progress.sessionId = ev.sessionId;
-					logLine(job.logFile, `init model=${ev.model ?? "?"} session=${ev.sessionId ?? "?"}`);
-					store.write(job);
-				} else if (ev.kind === "assistant") {
-					job.progress.turns += 1;
-					if (ev.tools.length) job.progress.lastTool = ev.tools.at(-1);
-					if (ev.text) {
-						lastAssistantText = ev.text;
-						job.progress.lastText = oneLine(ev.text, 200);
-					}
-					if (ev.tokens) job.progress.tokens = (job.progress.tokens ?? 0) + ev.tokens;
-					const summary = [ev.tools.length ? `tools=[${ev.tools.join(",")}]` : "", ev.text ? oneLine(ev.text, 160) : ""].filter(Boolean).join(" ");
-					if (summary) logLine(job.logFile, `turn ${job.progress.turns}: ${summary}`);
-					store.write(job);
-				} else if (ev.kind === "result") {
-					finalResult = ev;
-					if (ev.turns != null) job.progress.turns = ev.turns;
-					if (ev.cost != null) job.progress.cost = ev.cost;
-					if (ev.tokens != null) job.progress.tokens = ev.tokens;
-					if (ev.sessionId) job.progress.sessionId = ev.sessionId;
-					job.usage = {
-						calls: ev.turns,
-						tokens: ev.tokens,
-						cost: ev.cost,
-						input: ev.input,
-						output: ev.output,
-						cacheRead: ev.cacheRead,
-						cacheWrite: ev.cacheWrite,
-						confidence: "high",
-					};
-					logLine(job.logFile, `result subtype=${ev.subtype} cost=$${(ev.cost ?? 0).toFixed(4)} turns=${ev.turns ?? "?"}: ${oneLine(ev.text, 240)}`);
-				}
-			}
-		});
-
-		child.stderr?.setEncoding("utf8");
-		child.stderr?.on("data", (chunk: string) => {
-			stderrTail = (stderrTail + chunk).slice(-8_000);
-			for (const l of chunk.split("\n")) if (l.trim()) logLine(job.logFile, `stderr: ${l}`);
-		});
-
-		const finish = (code: number) => {
-			const fresh = store.read(job.id);
-			if (fresh?.closed) {
-				resolveDone(fresh);
-				return;
-			}
-			const text = job.kind === "shell" ? shellOut || stderrTail : finalResult?.text || lastAssistantText || stderrTail;
-			const isErr = job.kind === "shell" ? code !== 0 : Boolean(finalResult?.isError || code !== 0);
-			const verdict = extractVerdict(text, isErr, code, { allowEmpty: job.kind === "shell" });
-			logLine(job.logFile, `END ${verdict.outcome}: ${verdict.result}`);
-			closeRun(store, job, verdict.outcome, verdict.result, home);
-			activePromises.delete(job.id);
-			kickDependents(home);
-			resolveDone(job);
-		};
-
-		child.on("error", (err) => {
-			logLine(job.logFile, `spawn error: ${err.message}`);
-			closeRun(store, job, "FAILED", `spawn error: ${err.message}`, home);
-			activePromises.delete(job.id);
-			kickDependents(home);
-			resolveDone(job);
-		});
-		child.on("close", (code) => finish(code ?? 1));
-	});
-	activePromises.set(job.id, p);
-	return p;
-};
-
-export const kickDependents = (home = logHome()): Promise<RunRecord>[] => {
-	const store = openRunStore(home);
-	const lookup = lookupOutcome(store, home);
-	const started: Promise<RunRecord>[] = [];
-	for (const job of store.open()) {
-		if (job.outcome !== "waiting") continue;
-		const dep = depState(job.dependsOn, lookup);
-		if (dep.state === "failed") {
-			closeRun(store, job, "FAILED", `blocked by upstream ${dep.failedId} (${dep.outcome})`, home);
-		} else if (dep.state === "ready") {
-			started.push(spawnRun(store, job, home));
-		}
+// Starts every waiting job whose upstream jobs are done. The claim lets one process start it when several look at once.
+export const kickDependents = (home = logHome()) => {
+	const store = openStore(home);
+	for (const { id } of listRuns(home, { kind: "run", status: "waiting", limit: 500 })) {
+		const job = store.read(id);
+		if (!job || job.outcome !== "waiting") continue;
+		const dep = depState(job.dependsOn, lookupOutcome(store, home));
+		if (dep.state === "wait" || !claimRun(id, "waiting", "queued", home)) continue;
+		if (dep.state === "failed") settle(store, job, "FAILED", `blocked by upstream ${dep.failedId} (${dep.outcome})`, home);
+		else launch(store, job, home);
 	}
-	return started;
 };
 
-export const startRun = (opts: StartRunOptions): { job: RunRecord; done: Promise<RunRecord> } => {
-	const home = opts.home ?? logHome();
-	const store = openRunStore(home);
-	const kind: RunKind = opts.kind ?? (opts.cmd && !opts.prompt ? "shell" : "agent");
-	const cwd = resolve(opts.cwd ?? process.cwd());
-	if (kind === "agent" && !opts.prompt?.trim()) throw new Error("startRun(agent) requires prompt");
-	if (kind === "shell" && !opts.cmd?.trim()) throw new Error("startRun(shell) requires cmd");
+// What a job runs: its program, its environment, and what goes in on stdin.
+const commandOf = (store: Store, job: RunRecord): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
+	if (job.kind === "shell") return { bin: "sh", args: ["-c", job.cmd ?? ""], env: process.env };
+	const model = ["--model", job.model ?? WORKER_DEFAULT, "--append-system-prompt", RULES];
+	const resume = job.resume ? ["--resume", job.resume] : [];
+	const personal = job.account === "personal";
+	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: personal ? { ...process.env, LOG_WORKER_KEY: PERSONAL_KEY_ITEM } : process.env, input: job.prompt };
+	return {
+		bin: "claude",
+		args: ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", ...model, ...resume],
+		env: personal ? { ...process.env, CLAUDE_CONFIG_DIR: PERSONAL_CLAUDE_DIR } : process.env,
+		input: job.prompt,
+	};
+};
 
+export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
+	const store = openStore(home);
+	const job = store.read(id);
+	if (!job || job.outcome !== "queued") throw new Error(`${id} is ${job?.outcome ?? "not a job"}, not queued`);
+	const start = Date.now();
+	Object.assign(job, { outcome: "running", start, pid: process.pid, block: process.env.REX_BLOCK });
+	job.runs.push({ start });
+	event(job, "working");
+	store.write(job);
+
+	const say = (text: string) => {
+		appendFileSync(job.logFile, `[${new Date().toISOString().slice(11, 19)}] ${text}\n`);
+		console.log(text);
+	};
+	say(`${job.name} (${[job.kind === "shell" ? job.cmd : (job.model ?? WORKER_DEFAULT), job.contained && "contained", job.cwd].filter(Boolean).join(", ")})`);
+
+	return new Promise((done) => {
+		const { bin, args, env, input } = commandOf(store, job);
+		const child = spawn(bin, args, { cwd: job.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+		child.stdin.on("error", () => {});
+		child.stdin.end(input === undefined ? "" : `${input}\n`);
+
+		let ended = false;
+		const end = (outcome: string, result: string) => {
+			if (ended) return;
+			ended = true;
+			say(`${outcome}: ${result}`);
+			done(settle(store, job, outcome, result, home));
+		};
+		const stop = () => {
+			if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
+			try {
+				process.kill(-child.pid!, "SIGTERM");
+			} catch {}
+			end("stopped", "stopped before it finished");
+			process.exit(1);
+		};
+		for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(sig, stop); // SIGHUP: its window was closed
+
+		let result: Extract<StreamEvent, { kind: "result" }> | undefined;
+		let lastText = "";
+		let tail = "";
+		const onLine = (line: string) => {
+			const ev = job.kind === "agent" ? parseStreamLine(line) : undefined;
+			if (!ev) {
+				if (!line.trim()) return;
+				tail = `${tail}${line}\n`.slice(-32_000);
+				return say(line);
+			}
+			if (ev.kind === "init") job.progress.sessionId = ev.sessionId;
+			else if (ev.kind === "tool_result") return ev.isError ? say(`  error: ${ev.preview}`) : undefined;
+			else if (ev.kind === "assistant") {
+				job.progress.turns += 1;
+				job.progress.tokens = (job.progress.tokens ?? 0) + (ev.tokens ?? 0);
+				if (ev.tools.length) {
+					job.progress.lastTool = ev.tools.at(-1);
+					say(`· ${ev.tools.join(", ")}`);
+				}
+				if (ev.text) {
+					lastText = ev.text;
+					job.progress.lastText = oneLine(ev.text, 200);
+					say(ev.text);
+				}
+			} else if (ev.kind === "result") {
+				result = ev;
+				Object.assign(job.progress, { turns: ev.turns, cost: ev.cost, tokens: ev.tokens, sessionId: ev.sessionId ?? job.progress.sessionId });
+				const u = job.usage;
+				const plus = (k: "calls" | "tokens" | "cost" | "input" | "output" | "cacheRead" | "cacheWrite", v = 0) => (u?.[k] ?? 0) + v;
+				job.usage = { calls: plus("calls", ev.turns), tokens: plus("tokens", ev.tokens), cost: plus("cost", ev.cost), input: plus("input", ev.input), output: plus("output", ev.output), cacheRead: plus("cacheRead", ev.cacheRead), cacheWrite: plus("cacheWrite", ev.cacheWrite), confidence: "high" };
+			} else return;
+			store.write(job);
+		};
+		for (const stream of [child.stdout, child.stderr]) {
+			let buf = "";
+			stream.setEncoding("utf8");
+			stream.on("data", (chunk: string) => {
+				const lines = (buf + chunk).split("\n");
+				buf = lines.pop()!;
+				lines.forEach(onLine);
+			});
+			stream.on("end", () => buf && onLine(buf));
+		}
+		child.on("error", (e) => end("FAILED", `it didn't start: ${e.message}`));
+		child.on("close", (code) => {
+			const text = result?.text || lastText || tail;
+			const v = extractVerdict(text, result?.isError || code !== 0, code ?? 1, { allowEmpty: job.kind === "shell" });
+			end(v.outcome, v.result);
+		});
+	});
+};
+
+const hasKey = (item: string) => spawnSync("security", ["find-generic-password", "-s", item], { stdio: "ignore" }).status === 0;
+
+export const startRun = (opts: StartRunOptions): RunRecord => {
+	const home = opts.home ?? logHome();
+	const store = openStore(home);
+	const kind: RunKind = opts.kind ?? (opts.cmd && !opts.prompt ? "shell" : "agent");
+	const text = (kind === "agent" ? opts.prompt : opts.cmd)?.trim();
+	if (!text) throw new Error(`a ${kind} job needs ${kind === "agent" ? "a prompt" : "a command"}`);
+	const cwd = resolve(opts.cwd ?? process.cwd());
+	if (!existsSync(cwd)) throw new Error(`no folder ${cwd}`);
+	const worker = workerSelection(home);
 	const now = Date.now();
 	const id = makeRunId(now);
-	const logFile = join(store.dir, `${id}.log`);
 	const job: RunRecord = {
 		id,
 		runner: "structured",
 		kind,
-		name: opts.name?.trim() || id,
+		name: opts.name?.trim() || oneLine(text, 40),
 		cwd,
-		...(kind === "agent" ? { prompt: opts.prompt!.trim(), formula: `> ${opts.prompt!.trim()}` } : { cmd: opts.cmd!.trim(), formula: opts.cmd!.trim() }),
-		...(opts.model && { model: opts.model }),
+		...(kind === "agent" ? { prompt: text, formula: `> ${text}`, model: opts.model ?? worker.model, account: opts.account ?? worker.account } : { cmd: text, formula: text }),
+		...(opts.brief && { brief: resolve(opts.brief) }),
 		...(opts.from && { from: String(opts.from) }),
 		...(opts.todo && { todo: opts.todo }),
 		...(opts.parent && { parent: opts.parent }),
 		...(opts.dependsOn?.length && { dependsOn: [...new Set(opts.dependsOn)] }),
 		outcome: "queued",
 		set: now,
-		logFile,
+		logFile: join(store.dir, `${id}.log`),
 		progress: { turns: 0 },
 		runs: [],
 		events: [],
 	};
 
 	if (kind === "agent" && !opts.uncontained) {
-		const image = opts.image ?? "log-worker";
-		const name = containerOf(job);
-		const dc: any = dataCwd(cwd);
-		const isData = Boolean(dc && !dc.why);
-		if (isData) {
-			const dm = makeDataJob(job, { home });
-			if (dm.error) throw new Error(dm.error);
-			job.data = dm.data;
-			job.contained = { name, image, ...(opts.allow?.length && { allow: opts.allow }) };
-			event(job, "data", `data-repo run in ${cwd}`);
-		} else {
-			const wt: any = makeWorktree(job, opts.root ?? worktreeRoot(), { contained: true, home, store } as any);
-			if (wt.error) throw new Error(wt.error);
-			Object.assign(job, { repo: wt.repo, worktree: wt.worktree, branch: wt.branch, base: wt.base, gitDir: wt.gitDir, cwd: wt.worktree });
-			job.contained = { name, image, ...(opts.allow?.length && { allow: opts.allow }) };
-			event(job, "worktree", `${wt.worktree} on ${wt.branch} from ${String(wt.base).slice(0, 8)}`);
-		}
-		event(job, "contained", `container ${name} (${image})`);
+		if (job.account === "personal" && !hasKey(PERSONAL_KEY_ITEM))
+			throw new Error(`contained jobs aren't signed in to the personal plan yet (no Keychain item ${PERSONAL_KEY_ITEM}, from \`CLAUDE_CONFIG_DIR=~/.claude-personal claude setup-token\`); add --uncontained or --account ap`);
+		job.contained = { name: containerOf(job), image: opts.image ?? "log-worker", ...(opts.allow?.length && { allow: opts.allow }) };
+	} else if (kind === "agent") {
+		const repo = toplevel(cwd);
+		if (repo) installHook(repo, home); // a commit it makes names its job
 	}
 
-	const dep = depState(job.dependsOn, lookupOutcome(store, home));
-	if (dep.state === "failed") {
-		store.write(job);
-		closeRun(store, job, "FAILED", `blocked by upstream ${dep.failedId} (${dep.outcome})`, home);
-		return { job, done: Promise.resolve(job) };
-	}
-	if (dep.state === "wait") {
-		job.outcome = "waiting";
-		event(job, "waiting", `dependsOn: ${(job.dependsOn ?? []).join(", ")}`);
-		store.write(job);
-		const done = new Promise<RunRecord>((resolveWait) => {
-			const poll = setInterval(() => {
-				const cur = store.read(job.id);
-				if (cur?.closed) {
-					clearInterval(poll);
-					resolveWait(cur);
-				} else if (activePromises.has(job.id)) {
-					clearInterval(poll);
-					activePromises.get(job.id)!.then(resolveWait);
-				}
-			}, 50);
-		});
-		return { job, done };
-	}
-
+	if (!job.dependsOn) return launch(store, job, home);
+	job.outcome = "waiting";
 	store.write(job);
-	return { job, done: spawnRun(store, job, home) };
+	kickDependents(home); // its upstream jobs may have ended already
+	return store.read(id)!;
+};
+
+// An answer to a job that asked, or more work for one that ended: the same record and conversation, one more attempt.
+export const replyRun = (id: string, text: string, home = logHome()): RunRecord => {
+	const store = openStore(home);
+	const job = store.read(id);
+	if (!job?.progress?.sessionId) throw new Error(`${id} has no conversation to continue`);
+	if (job.worktree && !existsSync(job.worktree)) throw new Error(`${id}'s worktree is gone (landed or cleaned up): start a new job`);
+	if (!job.end) throw new Error(`${id} is ${job.outcome}`);
+	Object.assign(job, { prompt: text, resume: job.progress.sessionId, end: undefined, closed: undefined, closedBy: undefined, result: undefined });
+	event(job, "reply", oneLine(text));
+	return launch(store, job, home);
+};
+
+// The user takes over: the job's conversation in an ordinary Claude window. Its folder is trusted, since the job already ran there.
+export const openRun = (id: string, home = logHome()) => {
+	const job = openStore(home).read(id);
+	if (!job?.progress?.sessionId || job.contained) throw new Error(`${id} has no conversation to open`);
+	if (!job.end) throw new Error(`${id} is ${job.outcome}: rexcel stop it first`);
+	const personal = job.account === "personal";
+	trustWorktree(job.cwd, personal ? join(PERSONAL_CLAUDE_DIR, ".claude.json") : undefined);
+	return openWindow(`${job.name} (open)`, job.cwd, ["env", ...(personal ? [`CLAUDE_CONFIG_DIR=${PERSONAL_CLAUDE_DIR}`] : []), "claude", "--no-chrome", "--resume", job.progress.sessionId]);
+};
+
+export const waitRun = async (id: string, home = logHome()): Promise<RunRecord> => {
+	const store = openStore(home);
+	for (;;) {
+		const job = store.read(id);
+		if (!job) throw new Error(`no job ${id}`);
+		if (job.end) return job;
+		await new Promise((r) => setTimeout(r, 100));
+	}
 };
 
 export const stopRun = (id: string, home = logHome()): RunRecord => {
-	const store = openRunStore(home);
+	const store = openStore(home);
 	const job = store.read(id);
-	if (!job) throw new Error(`run not found: ${id}`);
+	if (!job) throw new Error(`no job ${id}`);
 	if (job.closed) return job;
-	if (job.contained?.name) {
-		spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
+	if (!alive(job.pid)) return settle(store, job, "stopped", "stopped before it finished", home);
+	process.kill(job.pid!, "SIGTERM"); // it settles its own record
+	return job;
+};
+
+// The server's tick. told is written only after `tell` succeeds, so a note missed by a crash or a restart is sent again.
+export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home = logHome()) => {
+	const store = openStore(home);
+	for (const id of unsettledRuns(home)) {
+		const job = store.read(id);
+		if (!job) continue;
+		if (!job.end && ((job.pid && !alive(job.pid)) || (job.outcome === "queued" && !job.pid && Date.now() - (job.events.at(-1)?.at ?? job.set) > START_MS)))
+			settle(store, job, "FAILED", job.pid ? "its process died without a result" : "its window never started it", home);
+		if (!job.end || job.told === job.end) continue;
+		await tell(job);
+		const fresh = store.read(id);
+		if (fresh?.end === job.end) store.write({ ...fresh, told: job.end });
 	}
-	if (job.pid) {
-		try {
-			process.kill(-job.pid, "SIGTERM");
-		} catch {
-			try {
-				process.kill(job.pid, "SIGTERM");
-			} catch {}
-		}
-	}
-	const closed = closeRun(store, job, "stopped", "stopped by runner", home);
-	activePromises.delete(job.id);
 	kickDependents(home);
-	return closed;
 };
-
-export const landRun = (id: string, home = logHome()) => {
-	const store = openRunStore(home);
-	const job = store.read(id);
-	if (!job) throw new Error(`run not found: ${id}`);
-	if (job.data) return landData(store, job, Date.now(), home);
-	return landJob(store, job, Date.now());
-};
-
-const parseFlags = (argv: string[]) => {
-	const flags: Record<string, string | string[] | boolean> = {};
-	const pos: string[] = [];
-	for (let i = 0; i < argv.length; i++) {
-		const a = argv[i];
-		if (!a.startsWith("--")) {
-			pos.push(a);
-			continue;
-		}
-		const k = a.slice(2);
-		if (k === "uncontained") {
-			flags[k] = true;
-			continue;
-		}
-		const v = argv[++i] ?? "";
-		if (k === "dep" || k === "allow") {
-			flags[k] = [...((flags[k] as string[]) ?? []), v];
-		} else {
-			flags[k] = v;
-		}
-	}
-	return { flags, pos };
+export const startSweep = (tell: (job: RunRecord) => Promise<unknown>, home = logHome()) => {
+	let busy = false;
+	return setInterval(async () => {
+		if (busy) return;
+		busy = true;
+		await sweepRuns(tell, home).catch((e) => console.log("log: jobs sweep failed", e?.message ?? e));
+		busy = false;
+	}, TICK_MS).unref();
 };
 
 if (import.meta.main) {
-	const [cmd, ...rest] = process.argv.slice(2);
-	const { flags, pos } = parseFlags(rest);
-	const home = typeof flags.home === "string" ? flags.home : logHome();
-	if (cmd === "start") {
-		const { job, done } = startRun({
-			name: typeof flags.name === "string" ? flags.name : undefined,
-			cwd: typeof flags.cwd === "string" ? flags.cwd : process.cwd(),
-			prompt: typeof flags.prompt === "string" ? flags.prompt : pos.join(" ") || undefined,
-			cmd: typeof flags.shell === "string" ? flags.shell : undefined,
-			model: typeof flags.model === "string" ? flags.model : undefined,
-			dependsOn: flags.dep as string[] | undefined,
-			parent: typeof flags.parent === "string" ? flags.parent : undefined,
-			todo: typeof flags.todo === "string" ? flags.todo : undefined,
-			from: typeof flags.from === "string" ? flags.from : undefined,
-			allow: flags.allow as string[] | undefined,
-			uncontained: Boolean(flags.uncontained),
-			home,
-		});
-		console.log(`started ${job.id} (${job.outcome}) log=${job.logFile}`);
-		const final = await done;
-		console.log(`${final.id}\t${final.outcome}\t$${(final.usage?.cost ?? 0).toFixed(4)}\t${final.result ?? ""}`);
-		process.exit(OK.has(final.outcome) ? 0 : 1);
-	} else if (cmd === "list") {
-		const rows = listRuns(home, { limit: Number(flags.limit ?? 25), kind: flags.all ? undefined : "run" });
-		for (const r of rows) {
-			const cost = typeof r.cost === "number" ? `$${r.cost.toFixed(4)}` : "-";
-			console.log(`${r.id}\t${r.status ?? "?"}\t${r.place ?? "-"}\t${cost}\t${r.result ?? ""}`);
-		}
-	} else if (cmd === "status") {
-		const id = pos[0];
-		const rec = openRunStore(home).read(id) ?? readRun(id, home)?.record;
-		if (!rec) {
-			console.error(`not found: ${id}`);
-			process.exit(1);
-		}
-		console.log(JSON.stringify(rec, null, 2));
-	} else if (cmd === "tail") {
-		const id = pos[0];
-		const p = join(home, "runs", `${id}.log`);
-		if (!existsSync(p)) {
-			console.error(`no log: ${p}`);
-			process.exit(1);
-		}
-		process.stdout.write(readFileSync(p, "utf8"));
-	} else if (cmd === "stop") {
-		const j = stopRun(pos[0], home);
-		console.log(`${j.id}\t${j.outcome}`);
-	} else if (cmd === "land") {
-		const res = landRun(pos[0], home);
-		console.log(JSON.stringify(res, null, 2));
-		if (res?.error) process.exit(1);
-	} else {
-		console.error("usage: runner.ts [start|list|status|tail|stop|land] ...");
-		process.exit(2);
+	const { values: f, positionals: pos } = parseArgs({
+		args: process.argv.slice(2),
+		allowPositionals: true,
+		options: {
+			home: { type: "string" }, name: { type: "string" }, cwd: { type: "string" }, model: { type: "string" }, todo: { type: "string" }, from: { type: "string" },
+			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
+		},
+	});
+	const home = f.home ?? logHome();
+	const [cmd, a = "", b = ""] = pos;
+	const show = (j: RunRecord) => console.log([j.id, j.outcome, j.name, j.usage?.cost ? `$${j.usage.cost.toFixed(2)}` : "", j.result ?? ""].filter(Boolean).join("  "));
+	try {
+		if (cmd === "exec") await execRun(a, home);
+		else if (cmd === "run") {
+			const agent = a.startsWith(">");
+			const job = startRun({ ...(agent ? { prompt: a.slice(1).replace(/^\s*\/clear \|/, "") } : { cmd: a }), name: f.name, cwd: f.cwd, model: f.model, todo: f.todo, from: f.from, dependsOn: f.after, allow: f.allow, uncontained: f.uncontained, account: f.account as "ap" | "personal" | undefined, brief: f.task, home });
+			show(f.wait ? await waitRun(job.id, home) : job);
+		} else if (cmd === "reply") show(replyRun(a, b, home));
+		else if (cmd === "open") console.log(openRun(a, home));
+		else if (cmd === "stop") show(stopRun(a, home));
+		else if (cmd === "log") process.stdout.write(readFileSync(join(home, "jobs", `${a}.log`), "utf8"));
+		else if (cmd === "list") for (const r of listRuns(home, { limit: Number(a) || 15 })) r.record && show(r.record);
+		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--after JOB]... [--allow HOST]... [--task FILE] [--account ap|personal] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel open|log|stop|land JOB; rexcel jobs [N]");
+	} catch (e: any) {
+		console.error(`? ${e?.message ?? e}`);
+		process.exit(1);
 	}
 }

@@ -33,8 +33,7 @@ export type Job = Run & {
   from?: { id: string; title?: string }
 }
 // From sheet.ts: state is the cel's one state (stateOf); since (ms) is when its program status last changed; program
-// and cwd are the foreground process; worker is its job's name; formula its line in the macros file and reads the
-// addresses that line reads (-b); runs the cel's earlier jobs, newest first; choices a blocked cel's menu; done its
+// and cwd are the foreground process; worker is its job's name; runs the cel's earlier jobs, newest first; choices a blocked cel's menu; done its
 // DONE: line; stuck the events watchdog's word.
 export type State = "needs" | "working" | "waiting" | "idle"
 export type StructuredRun = {
@@ -57,7 +56,8 @@ export type StructuredRun = {
   landed?: string
   canLand?: boolean
   from?: { id: string; title?: string }
-  progress?: { turns?: number; lastTool?: string; lastText?: string; cost?: number; tokens?: number }
+  contained?: boolean
+  progress?: { sessionId?: string; turns?: number; lastTool?: string; lastText?: string; cost?: number; tokens?: number }
 }
 
 export type BusSummary = {
@@ -115,8 +115,6 @@ export type CelInfo = {
   cwd?: string
   worker?: string
   job?: Job
-  formula?: string
-  reads?: string[]
   runs?: Run[]
   line?: string
   tail?: string[]
@@ -422,29 +420,11 @@ function CelTerm({ feed, full, control, onData, onPaused, fit = "contain" }: { f
 // ---- Bits ----
 export const celName = (info?: CelInfo) => (info?.label ? (["macro", "log"].includes(info.label) ? info.label : `cel(${info.label})`) : "cel")
 export const tilde = (p?: string) => p?.replace(/^\/Users\/[^/]+/, "~")
-// Strip leading cd / env assignments / interpreter paths (.venv/bin/python -u, bun, node) so shell cel titles lead with the actual script or command.
-const cleanShell = (s: string) =>
-  s
-    .replace(/^cd\s+\S+\s*&&\s*/, "")
-    .replace(/^(?:[A-Z_][A-Z0-9_]*=\S+\s+)+/, "")
-    .replace(/^(?:\S*\/)?(?:python3?|pypy3?|node|bun|tsx|bash|sh|zsh)(?:\s+-[a-zA-Z]+)*\s+(?:run\s+)?(?=\S)/, "")
-    .trim()
-
-// What a cel is called: its job in a few words (a checker's says so), a shell formula's command, else its program and
-// where it runs.
-export const titleOf = (i: CelInfo) => {
-  const isShell = !!(i.formula && !i.formula.startsWith(">"))
-  if (i.job?.title) {
-    const t = isShell ? cleanShell(i.job.title) : i.job.title
-    return `${i.job.check ? "check: " : ""}${t}`
-  }
-  return (
-    i.title ||
-    (i.job && isShell ? cleanShell(i.formula!) : undefined) ||
-    (["macro", "log"].includes(i.label) ? i.label : undefined) ||
-    ([i.status?.app ?? i.program, tilde(i.cwd)].filter(Boolean).join(" · ") || celName(i))
-  )
-}
+// What a cel is called: its job in a few words, else its program and where it runs.
+export const titleOf = (i: CelInfo) =>
+  i.job?.title ??
+  (["macro", "log"].includes(i.label) ? i.label : undefined) ??
+  ([i.status?.app ?? i.program, tilde(i.cwd)].filter(Boolean).join(" · ") || celName(i))
 
 // One plain mark per state; red only where the user is needed.
 export function Glyph({ i, className }: { i?: CelInfo; className?: string }) {
@@ -471,7 +451,18 @@ export const postCel = async (block: string, action: string, body: Record<string
   }
 }
 
-export const postSheet = async (action: "set" | "rm" | "land" | "detach" | "float" | "attach" | "theme" | "open" | "close", body: Record<string, unknown>) => {
+// A job's own actions (workers/runner.ts): start one, answer it, stop it, take it over in Rex.
+export const postRun = async (action: "start" | "reply" | "stop" | "open", body: Record<string, unknown>) => {
+  try {
+    const r = await fetch(`/api/runs/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    const j = await r.json().catch(() => ({ error: `error ${r.status}` }))
+    return { error: j.error ? String(j.error) : undefined, id: j.id as string | undefined }
+  } catch {
+    return { error: "not sent" }
+  }
+}
+
+export const postSheet = async (action: "land" | "detach" | "float" | "attach" | "theme" | "open" | "close", body: Record<string, unknown>) => {
   try {
     const r = await fetch(`/api/sheet/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
     const j = await r.json().catch(() => ({}))

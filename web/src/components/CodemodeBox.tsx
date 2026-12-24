@@ -4,6 +4,7 @@ import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { SqlCompoundBox, sqlNeedsScroll, type SqlPlan } from "@/components/SqlWiring"
 import { Sys1FanoutBox, type Sys1CallInfo, type Sys1Fanout } from "@/components/Sys1Wiring"
+import { CircuitDepthPlates, type DepthMode, type DepthPlateItem } from "@/components/CircuitDepthStack"
 
 export type EffectClass = "read" | "write" | "model"
 
@@ -63,6 +64,33 @@ export type CodemodeSummary = {
   models: number
   errors: number
   live?: boolean
+  modelCostUsd?: number
+  machineCostUsd?: number
+  machineLabel?: string
+}
+
+export const fmtUsd = (u?: number) => {
+  if (!u || u <= 0) return "$0"
+  if (u < 0.0005) return "<$0.001"
+  if (u < 0.01) return `$${u.toFixed(4)}`
+  if (u < 1) return `$${u.toFixed(3)}`
+  return `$${u.toFixed(2)}`
+}
+
+export function computeStepSpend(summary?: CodemodeSummary, calls?: CodemodeCall[]) {
+  let modelCostUsd = summary?.modelCostUsd
+  if (modelCostUsd === undefined) {
+    let sum = 0
+    for (const c of calls ?? []) {
+      if (c.sys1Fanout) sum += c.sys1Fanout.totalCostUsd ?? 0
+      else if (c.sys1?.costUsd) sum += c.sys1.costUsd
+      if (c.sys2?.costUsd) sum += c.sys2.costUsd
+    }
+    modelCostUsd = sum
+  }
+  const machineCostUsd = summary?.machineCostUsd ?? 0
+  const machineLabel = summary?.machineLabel ?? (machineCostUsd > 0 ? "remote VM" : "local")
+  return { modelCostUsd, machineCostUsd, machineLabel }
 }
 
 export type CodemodeResultPayload = {
@@ -265,10 +293,14 @@ export function MorphismBox({
   batchCount,
   batchBytes,
   batchMs,
+  batchCalls,
+  stackCount,
+  stackMode,
   dimmed,
   highlighted,
   onHover,
   onSelect,
+  onSelectIteration,
 }: {
   call: CodemodeCall
   x: number
@@ -279,10 +311,14 @@ export function MorphismBox({
   batchCount?: number
   batchBytes?: number
   batchMs?: number
+  batchCalls?: CodemodeCall[]
+  stackCount?: number
+  stackMode?: DepthMode
   dimmed?: boolean
   highlighted?: boolean
   onHover?: (over: boolean, el?: SVGGElement | null) => void
   onSelect?: (call: CodemodeCall) => void
+  onSelectIteration?: (k: number) => void
 }) {
   const eff = inferEffect(call)
   const bad = call.status === "error"
@@ -298,6 +334,26 @@ export function MorphismBox({
     : call.sys2?.promptPreview || targetOf(call.args, call.subject)
   const sig = batchCount && batchCount > 1 ? `⊗ ×${batchCount}` : typeTag(call)
   const tip = [call.name, sig, tgt, fmtMs(ms), bytes ? fmtBytes(bytes) : "", call.status !== "ok" ? call.status : ""].filter(Boolean).join(" · ")
+  const depthCount =
+    stackCount ??
+    (call.sys1Fanout && call.sys1Fanout.count >= 2
+      ? call.sys1Fanout.count
+      : batchCount && batchCount >= 2
+        ? batchCount
+        : 0)
+  const plateItems: DepthPlateItem[] | undefined = call.sys1Fanout?.items
+    ? call.sys1Fanout.items.map((it, idx) => ({
+        k: idx + 1,
+        status: it.status,
+        tip: `k=${idx + 1}/${call.sys1Fanout!.count} · ${it.sys1.statePreview ? cut(it.sys1.statePreview, 44) : call.sys1Fanout!.model}${it.durationMs !== undefined ? ` · ${fmtMs(it.durationMs)}` : ""}`,
+      }))
+    : batchCalls && batchCalls.length >= 2
+      ? batchCalls.map((c, idx) => ({
+          k: idx + 1,
+          status: c.status,
+          tip: `k=${idx + 1}/${batchCalls.length} · ${c.name} · ${cut(targetOf(c.args, c.subject) || "—", 42)}${c.durationMs !== undefined ? ` · ${fmtMs(c.durationMs)}` : ""}${c.outputBytes ? ` · ${fmtBytes(c.outputBytes)}` : ""}`,
+        }))
+      : undefined
 
   const innerW = Math.max(8, w - 16)
   const barFrac = ms !== undefined && axisSpan > 0 ? Math.min(1, Math.max(0, ms / axisSpan)) : running || parked ? 0.5 : 0
@@ -366,6 +422,23 @@ export function MorphismBox({
         onMouseEnter={onHover ? (e) => onHover(true, e.currentTarget) : undefined}
         onMouseLeave={onHover ? () => onHover(false) : undefined}
       >
+        {depthCount >= 2 && (
+          <CircuitDepthPlates
+            x={x}
+            y={y}
+            w={w}
+            h={h}
+            rx={9}
+            count={depthCount}
+            variant="sys1"
+            mode={stackMode ?? "parallel"}
+            doneCount={call.sys1Fanout.okCount + call.sys1Fanout.errCount}
+            running={running}
+            plateItems={plateItems}
+            highlighted={highlighted}
+            onSelectIteration={onSelectIteration}
+          />
+        )}
         <Sys1FanoutBox
           fan={call.sys1Fanout}
           x={x}
@@ -411,6 +484,23 @@ export function MorphismBox({
       className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}
     >
       <title>{tip}</title>
+      {depthCount >= 2 && (
+        <CircuitDepthPlates
+          x={x}
+          y={y}
+          w={w}
+          h={BOX_H}
+          rx={7}
+          count={depthCount}
+          variant={call.sys2 ? "sys2" : eff === "model" ? "sys1" : "box"}
+          mode={stackMode ?? "sequential"}
+          running={running}
+          plateItems={plateItems}
+          highlighted={highlighted}
+          onSelectIteration={onSelectIteration}
+        />
+      )}
+      {depthCount >= 2 && <rect x={x + 0.75} y={y + 0.75} width={w - 1.5} height={BOX_H - 1.5} rx={7} className="fill-background" />}
       <rect
         x={x + 0.75}
         y={y + 0.75}

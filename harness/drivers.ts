@@ -5,9 +5,7 @@
 // A choice already lives in three places, and the card writes exactly those (no store of its own):
 //   Threads  log.ts MODELS (POST /api/model, the conversation's stored model) and log_state "neon" {plan} (agy.ts,
 //            POST /api/neon, only for a Neon row);
-//   Workers  log_state "models" key "default" {model}: the worker models record rexcel set writes per cel
-//            (address -> {formula, model}), plus this one non-address key that workers/engine.lua reads when a formula
-//            gives no --model (default_model). An address is never "default", so renames and rexcel set don't touch it.
+//   Workers  log_state "models" key "default" {model, account}: what a job runs on when it doesn't say (runner.ts).
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +31,7 @@ const HARNESS: Record<string, string> = { anthropic: "pi", google: "pi", openai:
 // What pays for Neon, by agy.ts plan: "pro" is the user's AI Pro sign-in (cost.ts QUOTA.agy), "key" their Gemini key.
 const NEON_PAYER = { pro: "AI Pro", key: "API key" };
 
-// Claude Code's models for a worker (workers/engine.lua passes the id as --model), and the one it falls back to.
+// Claude Code's models for a worker (runner.ts passes the id as --model), and the one it falls back to.
 export const WORKER_MODELS = [
 	{ id: "sonnet", name: "Sonnet 5.6" },
 	{ id: "opus", name: "Opus 5.6" },
@@ -52,7 +50,6 @@ export const workerSelection = (home?: string): { model: string; account: Anthro
 		return { model: WORKER_DEFAULT, account: "ap" };
 	}
 };
-export const workerModel = (home?: string): string => workerSelection(home).model;
 export const setWorkerModel = (home: string | undefined, spec: string): string => {
 	const [rawModel, rawAcct] = spec.split(":");
 	if (!WORKER_MODELS.some((w) => w.id === rawModel)) throw new Error(`worker model must be one of ${WORKER_MODELS.map((w) => w.id).join(", ")}`);

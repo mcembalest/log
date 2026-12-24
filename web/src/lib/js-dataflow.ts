@@ -8,7 +8,7 @@
 import { collapseSys1Calls } from "@/components/Sys1Wiring"
 import type { CodemodeCall } from "@/components/CodemodeBox"
 import { extractBashCommand, parseBashSubcircuit } from "@/lib/bash-subcircuit"
-import { attachLoopProgress } from "@/lib/js-dataflow-runtime"
+import { attachLoopProgress, inferStaticLoopCount, type LoopDeckInfo } from "@/lib/js-dataflow-runtime"
 import { parseScript, type Expr, type Pattern, type Stmt } from "@/lib/js-ast"
 import {
   classifyPureExpr,
@@ -72,12 +72,19 @@ export type DataflowNode = {
   toolName?: string
   /** Matched runtime CodemodeCall(s) if kind === "tool" */
   call?: CodemodeCall
-  /** Count when a map/loop AST node absorbed multiple homogeneous runtime calls */
+  /** Count & individual calls when a map/loop AST node absorbed multiple homogeneous runtime calls */
   batchCount?: number
   batchBytes?: number
   batchMs?: number
-  /** Live iteration/progress metrics for kind === "loop" nodes */
+  batchCalls?: CodemodeCall[]
+  /** Visual 3D depth-stack iteration count K (when >= 2) & execution idiom */
+  stackDepth?: number
+  stackMode?: "parallel" | "sequential"
+  /** Statically inferred loop iteration count from AST literal bounds */
+  staticIterations?: number
+  /** Live iteration/progress & 3D loop deck metadata for kind === "loop" nodes */
   loopProgress?: LoopProgress
+  loopInfo?: LoopDeckInfo
   /** Promise.all / parallel batch group id */
   parallelGroup?: number
   /** True for projections created directly inside `return { key: expr }` */
@@ -95,6 +102,8 @@ export type DataflowEdge = {
   label?: string
   /** Optional port index on multi-input targets */
   portIndex?: number
+  /** True for Sys2 -> Sys1 refinement feedback edges */
+  refinement?: boolean
 }
 
 export type ReturnEntry = {
@@ -164,8 +173,9 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
   const env = new Map<string, string>()
   // helper function names defined in script
   const helperFns = new Set<string>()
-  // Track static/config objects so loops referencing them can still show cleanly
+  // Track static/config objects & literal array lengths so loops referencing them know K
   const staticConsts = new Set<string>()
+  const constArrayLens = new Map<string, number>()
 
   let seq = 0
   let pGroup = 0
@@ -476,6 +486,7 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
             bindPatternToNode(d.pat, id)
           } else if (d.pat.type === "Id") {
             staticConsts.add(d.pat.name)
+            if (init.type === "Arr" && init.elems.length > 0) constArrayLens.set(d.pat.name, init.elems.length)
           }
         }
         continue
@@ -573,10 +584,14 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
             detail: hdr,
             source: code.slice(s.start, Math.min(s.end, s.start + 220)),
             line: s.line,
+            staticIterations: inferStaticLoopCount(s, code, constArrayLens),
             orderGroup,
           })
           if (controlFrom) addEdge(controlFrom.id, lid, "control", controlFrom.label)
           wireInputs(lid, Array.from(loopVars))
+          if (loopVars.size === 0 && lastEffectIds.length > 0 && !controlFrom) {
+            for (const prev of lastEffectIds) addEdge(prev, lid, "effect")
+          }
           // Recursively process loop body so nested loops, Promise.all scatter/gather, Chow gates, and Sys1/Sys2 harmony all appear!
           orderGroup++
           const beforeCount = nodes.length
@@ -848,17 +863,20 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
   }
 
   // Pass 3: If a parallel map/loop AST tool node matched 1 call and there are adjacent unclaimed calls of the same tool,
-  // absorb them as a batch (e.g. 14x tools.read inside pageIndices.map)!
+  // absorb them as a batch (by exact sourceLine first, or single-site match inside loop/parallelGroup).
   const batchMembers = new Map<string, CodemodeCall[]>()
   for (const tn of astToolNodes) {
     if (!tn.call || tn.call.sys1Fanout) continue
     const hasLoopParent = edges.some((e) => e.to === tn.id && nodes.find((n) => n.id === e.from)?.kind === "loop")
     if (!tn.parallelGroup && !hasLoopParent) continue
     const wantNorm = normToolName(tn.toolName || tn.opLabel)
-    if (sites.get(wantNorm) !== 1) continue
+    const singleSite = sites.get(wantNorm) === 1
     const extras: number[] = []
     collapsedRuntime.forEach((rc, idx) => {
-      if (!claimed.has(idx) && normToolName(rc.name) === wantNorm) extras.push(idx)
+      if (claimed.has(idx) || normToolName(rc.name) !== wantNorm) return
+      if (rc.sourceLine === tn.line || (singleSite && (rc.sourceLine === undefined || rc.sourceLine === tn.line))) {
+        extras.push(idx)
+      }
     })
     if (extras.length > 0) {
       let bytes = tn.call.outputBytes ?? 0
@@ -922,39 +940,28 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
     if (!cmd) continue
     const stages = parseBashSubcircuit(cmd)
     if (!stages || stages.length < 2) continue
-    let prevId = bn.id
-    for (let i = 0; i < stages.length; i++) {
-      const st = stages[i]
-      const sid = nextId("sh")
+    const ids = stages.map(() => nextId("sh"))
+    const outId = ids[Math.max(0, stages.findIndex((st) => st.isOut))]
+    // Whatever consumed the call's result now reads the stage that carries it
+    for (const e of finalEdges) if (e.from === bn.id) e.from = outId
+    for (const r of returns) if (r.from === bn.id) r.from = outId
+    stages.forEach((st, i) => {
       finalNodes.push({
-        id: sid,
+        id: ids[i],
         kind: st.kind,
         opClass: st.opClass,
         sym: st.sym,
-        varName: i === stages.length - 1 ? bn.varName : undefined,
+        varName: ids[i] === outId ? bn.varName : st.varName,
         opLabel: st.opLabel,
         detail: st.detail,
         source: st.source,
         line: bn.line,
         orderGroup: bn.orderGroup,
       })
-      finalEdges.push({
-        id: `e_${finalEdges.length + 1}`,
-        from: prevId,
-        to: sid,
-        kind: i === 0 ? "data" : (st.edgeKind ?? "data"),
-        label: i === 0 ? undefined : st.edgeLabel,
-      })
-      prevId = sid
-    }
-    // Re-wire downstream JS edges and returns that consumed `bn.id` to the final stage `prevId`
-    const firstStageId = finalNodes[finalNodes.length - stages.length].id
-    for (const e of finalEdges) {
-      if (e.from === bn.id && e.to !== firstStageId) e.from = prevId
-    }
-    for (const r of returns) {
-      if (r.from === bn.id) r.from = prevId
-    }
+      for (const from of st.from.length ? st.from.map((f) => ids[f]) : [bn.id]) {
+        finalEdges.push({ id: `e_${finalEdges.length + 1}`, from, to: ids[i], kind: st.edgeKind ?? "data", label: st.edgeLabel })
+      }
+    })
   }
 
   // Compute outgoing data/return degree per node (for monoidal copy spiders Δ ×k)

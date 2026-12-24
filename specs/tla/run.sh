@@ -1,7 +1,7 @@
 #!/bin/bash
 # The Workers TLA+ models: when everystate is installed (/opt/homebrew/bin/everystate on the Mac, or $EVERYSTATE),
 # model-check every spec in specs/tla/: the fixed models must pass, the buggy ones must reproduce their counterexample.
-# Elsewhere it says so and exits 0. (JobConform's two configs are checked by hand, not here.)
+# Elsewhere it says so and exits 0.
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 
@@ -24,25 +24,12 @@ if [ -x "$ES" ]; then
   }
   # Fixed models must pass (exit 0)
   expect "LandLock fixed" 0 LandLock.tla LandLock_DataFixed.cfg
-  expect "RecordRace fixed" 0 RecordRace.tla RecordRace_Fixed.cfg
-  expect "EngineMacrosRename fixed" 0 EngineMacrosRename.tla EngineMacrosRename_Fixed.cfg
-  expect "JobResidue fixed" 0 JobResidue.tla JobResidue_AllFixed.cfg
-  expect "BuilderCheckerLease fixed" 0 BuilderCheckerLease.tla BuilderCheckerLease_Fixed.cfg
   expect "TodoLifecycle" 0 TodoLifecycle.tla TodoLifecycle.cfg
   expect "MailDelivery fixed" 0 MailDelivery.tla MailDelivery_Fixed.cfg
   # Buggy models must reproduce their counterexamples (12=invariant, 13=liveness)
   expect "LandLock bug (withDataLock ENOENT)" 12 LandLock.tla LandLock_DataNoStale.cfg
   expect "LandLock bug (withLock stale break)" 12 LandLock.tla LandLock_WorktreeStale.cfg
-  expect "RecordRace bug (joinNow wipes landed)" 12 RecordRace.tla RecordRace_Done.cfg
-  expect "RecordRace bug (cleanup pulls wt under land)" 12 RecordRace.tla RecordRace_Failed.cfg
-  expect "EngineMacrosRename bug (relabel swallows formula)" 12 EngineMacrosRename.tla EngineMacrosRename_Swallow.cfg
-  expect "EngineMacrosRename bug (models/macros split)" 12 EngineMacrosRename.tla EngineMacrosRename_Split.cfg
-  expect "JobResidue bug (standing checker removed leak)" 13 JobResidue.tla JobResidue_StandingNoRestart.cfg
-  expect "JobResidue bug (mbox checker leak)" 13 JobResidue.tla JobResidue_MboxNoRestart.cfg
-  expect "JobResidue bug (unContain lost on restart)" 13 JobResidue.tla JobResidue_BuilderRestart.cfg
-  expect "BuilderCheckerLease open bug (todoGuard TOCTOU)" 12 BuilderCheckerLease.tla BuilderCheckerLease_TodoGuard.cfg
   expect "TodoLifecycle without sweepGates (gate never leaves view)" 13 TodoLifecycle.tla TodoLifecycle_NoSweep.cfg
-  expect "BuilderCheckerLease open bug (queued never expires)" 13 BuilderCheckerLease.tla BuilderCheckerLease_Queued.cfg
   expect "MailDelivery bug (take before submit loses mail)" 12 MailDelivery.tla MailDelivery_Buggy.cfg
   # Trace check: every todo's recorded history in log.sqlite is a behaviour of TodoLifecycle (todo-trace.ts).
   BUN=${BUN:-$(command -v bun || echo "$HOME/.bun/bin/bun")}

@@ -1,17 +1,11 @@
-// A peek at an artifact or room without opening it, wherever one is drawn as a link (tiles, chat cards, "Told"
-// lines). With a mouse: a HoverCard after half a second's hover. With a finger: a long press (450 ms, given up if the
-// finger moves 8 px or the page scrolls) opens the same preview in a Drawer from the bottom, with Open. A plain click
-// or tap still opens the full view. Both show one Preview: the header, the artifact small and read-only (a room: its
-// first members), and the thread's last two said things. Fetched only when it opens; cached per id and version.
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import { Folder } from "lucide-react"
+// A peek at an artifact or room without opening it, wherever one is drawn as a link (columns, tiles, chat cards,
+// "Told" lines). Delegates hover/touch timing to PeekTrigger (warm hover switching, click/scroll dismiss).
+import { useEffect, useState } from "react"
 import Markdown from "react-markdown"
-import { Slot } from "radix-ui"
 import { viewerMarkdown } from "@/components/Prose"
-import { membersOf, openArtifact, typeIcon, useArtifacts, type Member } from "@/components/ArtifactCard"
-import { Button } from "@/components/ui/button"
-import { Drawer, DrawerContent, DrawerFooter, DrawerTitle } from "@/components/ui/drawer"
-import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
+import { membersOf, openArtifact, useArtifacts, type Member } from "@/components/ArtifactCard"
+import { ARTIFACT_META, ArtifactIcon, FormatTag, IconBox, RoomIcon } from "@/components/FileIcon"
+import { PeekTrigger } from "@/components/nav/Peek"
 import { CostPill } from "@/components/CostPill"
 import { costIn, useThreadCosts } from "@/lib/threadCost"
 import { cn } from "@/lib/utils"
@@ -31,8 +25,11 @@ const once = <T,>(key: string, get: () => Promise<T>): Promise<T> => {
 const getJson = (url: string) => fetch(url).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
 const sourceOf = (id: number, n: number) => once<{ source: string }>(`src:${id}:${n}`, () => getJson(`/api/artifacts/${id}?version=${n}`))
 const frameOf = (id: number, n: number) =>
-  once<string | null>(`frame:${id}:${n}`, () => embedFetch(`/api/artifacts/${id}/frame?version=${n}`).then((r) => (r.status === 204 ? null : r.ok ? r.text().then((t) => t.split("__ARTIFACT_ORIGIN__").join(location.origin)) : Promise.reject(new Error(String(r.status))))))
-// The thread moves without a new version, so its last words are kept a little while only.
+  once<string | null>(`frame:${id}:${n}`, () =>
+    embedFetch(`/api/artifacts/${id}/frame?version=${n}`).then((r) =>
+      r.status === 204 ? null : r.ok ? r.text().then((t) => t.split("__ARTIFACT_ORIGIN__").join(location.origin)) : Promise.reject(new Error(String(r.status))),
+    ),
+  )
 const recentOf = (id: number) => {
   const key = `recent:${id}:${Math.floor(Date.now() / 30_000)}`
   return once<Said[]>(key, () => getJson(`/api/artifacts/${id}/recent?n=2`))
@@ -66,22 +63,22 @@ export const ago = (t: number) => {
 // ---- The preview itself ----
 export function Preview({ m }: { m: Member }) {
   const { list, rooms } = useArtifacts()
-  const Icon = m.kind === "room" ? Folder : typeIcon(m.item.type)
   const count = m.kind === "room" ? membersOf(list, rooms, m.item.id).length : 0
   const sub = m.kind === "room" ? `room · ${count} ${count === 1 ? "item" : "items"}` : `${m.item.type} · v${m.item.version}`
   const home = rooms.find((r) => r.id === m.item.home)
   const where = home && (home.home == null ? "main chat" : home.title)
-  // This week's cost (the pill's only home besides the window, UI.md §Rules 7), exact on hover.
   const week = costIn(m.item.id, useThreadCosts().week, list, rooms)
+  const tone = m.kind === "room" ? (m.item.title === "Archive" ? "slate" : "sky") : (ARTIFACT_META[m.item.type]?.tone ?? "slate")
   return (
     <div className="flex flex-col gap-2.5" data-artifact-preview={m.item.id}>
       <div className="flex items-start gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-          <Icon className="size-4" />
-        </span>
+        <IconBox tone={tone} size="sm" file={m.kind === "artifact" && !!m.item.path}>
+          {m.kind === "room" ? <RoomIcon archive={m.item.title === "Archive"} /> : <ArtifactIcon type={m.item.type} />}
+        </IconBox>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className="truncate text-sm font-medium">{m.item.title}</span>
+            {m.kind === "artifact" && <FormatTag label={ARTIFACT_META[m.item.type]?.tag ?? m.item.type} tone={tone} />}
             <CostPill cost={week} className="shrink-0" />
           </div>
           <div className="truncate text-xs text-muted-foreground">
@@ -106,7 +103,6 @@ export function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }
   if (v === undefined) return <div className="p-3 text-xs text-muted-foreground">Loading…</div>
   if (v === "error" || v === null) return <div className="p-3 text-xs text-muted-foreground">No preview.</div>
   if (framed)
-    // The full view's frame, at four times the size and scaled to a quarter: a thumbnail of the real thing.
     return (
       <iframe
         title={m.item.title}
@@ -137,20 +133,34 @@ export function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }
   )
 }
 
-function RoomPeek({ id }: { id: number }) {
+export function RoomPeek({ id, onPick }: { id: number; onPick?: (m: Member) => void }) {
   const { list, rooms } = useArtifacts()
   const members = membersOf(list, rooms, id)
   if (!members.length) return <div className="p-3 text-xs text-muted-foreground">Empty room.</div>
   return (
     <div className="grid grid-cols-4 gap-1 p-2">
       {members.slice(0, 8).map((x) => {
-        const Icon = x.kind === "room" ? Folder : typeIcon(x.item.type)
-        return (
+        const tone = x.kind === "room" ? (x.item.title === "Archive" ? "slate" : "sky") : (ARTIFACT_META[x.item.type]?.tone ?? "slate")
+        const inner = (
+          <>
+            <IconBox tone={tone} size="sm" file={x.kind === "artifact" && !!x.item.path}>
+              {x.kind === "room" ? <RoomIcon archive={x.item.title === "Archive"} /> : <ArtifactIcon type={x.item.type} />}
+            </IconBox>
+            <span className="line-clamp-2 w-full text-[10px] leading-tight break-words text-foreground/85">{x.item.title}</span>
+          </>
+        )
+        return onPick ? (
+          <button
+            key={x.item.id}
+            type="button"
+            onClick={() => onPick(x)}
+            className="flex min-w-0 flex-col items-center gap-1 rounded-md px-0.5 py-1 text-center transition-colors hover:bg-muted"
+          >
+            {inner}
+          </button>
+        ) : (
           <div key={x.item.id} className="flex min-w-0 flex-col items-center gap-1 py-1 text-center">
-            <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-              <Icon className="size-4" />
-            </span>
-            <span className="line-clamp-2 w-full text-[10px] leading-tight break-words">{x.item.title}</span>
+            {inner}
           </div>
         )
       })}
@@ -173,97 +183,28 @@ export function Recent({ id }: { id: number }) {
   )
 }
 
-// ---- The triggers ----
-// Wraps one link (a button) to an artifact or room. The child keeps its own click; a long press that opened the
-// drawer eats the click that follows it.
-// A mouse (or trackpad) can hover; a finger cannot. The pointer picks the trigger, never the width.
-const HOVER = "(hover: hover)"
-const useHover = () =>
-  useSyncExternalStore(
-    (l) => {
-      const q = matchMedia(HOVER)
-      q.addEventListener("change", l)
-      return () => q.removeEventListener("change", l)
-    },
-    () => matchMedia(HOVER).matches,
-  )
-const PRESS_MS = 450
-const SLOP = 8
-export function PreviewTrigger({ m, children }: { m: Member | undefined; children: React.ReactElement }) {
-  const [drawer, setDrawer] = useState(false)
-  const hover = useHover()
-  const press = useRef<{ x: number; y: number; timer: number; fired: boolean }>(undefined)
-  const cancel = () => {
-    if (press.current) clearTimeout(press.current.timer)
-    if (press.current && !press.current.fired) press.current = undefined
-  }
-  useEffect(() => {
-    // A scroll (of the list or the page) gives the press up.
-    const onScroll = () => cancel()
-    window.addEventListener("scroll", onScroll, true)
-    return () => window.removeEventListener("scroll", onScroll, true)
-  }, [])
+export function PreviewTrigger({
+  m,
+  side = "right",
+  disabled,
+  children,
+}: {
+  m: Member | undefined
+  side?: "right" | "left" | "top" | "bottom"
+  disabled?: boolean
+  children: React.ReactElement
+}) {
   if (!m) return children
-  const touch = {
-    onPointerDown: (e: React.PointerEvent) => {
-      if (e.pointerType !== "touch") return
-      const p = { x: e.clientX, y: e.clientY, fired: false, timer: 0 }
-      p.timer = window.setTimeout(() => {
-        p.fired = true
-        setDrawer(true)
-      }, PRESS_MS)
-      press.current = p
-    },
-    onPointerMove: (e: React.PointerEvent) => {
-      const p = press.current
-      if (p && !p.fired && Math.hypot(e.clientX - p.x, e.clientY - p.y) > SLOP) cancel()
-    },
-    onPointerUp: cancel,
-    onPointerCancel: cancel,
-    onPointerLeave: cancel,
-    onContextMenu: (e: React.MouseEvent) => {
-      if (press.current) e.preventDefault()
-    },
-    onClickCapture: (e: React.MouseEvent) => {
-      if (!press.current?.fired) return
-      press.current = undefined
-      e.preventDefault()
-      e.stopPropagation()
-    },
-  }
-  if (hover)
-    return (
-      <HoverCard openDelay={500} closeDelay={100}>
-        <HoverCardTrigger asChild>{children}</HoverCardTrigger>
-        <HoverCardContent side="right" align="start" className="w-80 p-3" data-artifact-hover>
-          <Preview m={m} />
-        </HoverCardContent>
-      </HoverCard>
-    )
   return (
-    <>
-      <Slot.Root {...touch} className="select-none [-webkit-touch-callout:none]">
-        {children}
-      </Slot.Root>
-      <Drawer open={drawer} onOpenChange={(o) => (setDrawer(o), o || (press.current = undefined))}>
-        <DrawerContent data-artifact-drawer>
-          <DrawerTitle className="sr-only">{m.item.title}</DrawerTitle>
-          <div className="px-4 pt-2">
-            <Preview m={m} />
-          </div>
-          <DrawerFooter>
-            <Button
-              onClick={() => {
-                setDrawer(false)
-                openArtifact(m.item.id)
-              }}
-              data-artifact-drawer-open
-            >
-              Open
-            </Button>
-          </DrawerFooter>
-        </DrawerContent>
-      </Drawer>
-    </>
+    <PeekTrigger
+      title={m.item.title}
+      peek={() => <Preview m={m} />}
+      onOpen={() => openArtifact(m.item.id)}
+      side={side}
+      disabled={disabled}
+      dataAttr="data-artifact-hover"
+    >
+      {children}
+    </PeekTrigger>
   )
 }

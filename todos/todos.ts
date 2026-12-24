@@ -7,7 +7,7 @@
 // happened during its spans (time, other messages and commits) is only a guess, shown apart and faint.
 //
 // Safety (Sestoft, Little, van der Aalst; LOG.md, the Log design; it was analysis/substrate-reading.md §5 E, G, H). Also server-held and carried by id:
-// `error` ({ why, at, attempts }: its worker failed `fails` times, set by events.ts through withError, cleared when log
+// `error` ({ why, at, attempts }: its worker failed `fails` times, set by log.ts markTodo, cleared when log
 // sends it done or an attempt succeeds); a gate's `gateAt` (when it opened; carried while the gate text is unchanged),
 // and `parked`. Open gates are capped (GATES: { cap, parkDays }); parked gates
 // aren't counted. A write over the cap is kept, and its result
@@ -423,6 +423,18 @@ export const withError = (items: TodoItem[], id: string, error?: TodoError): Tod
 		const { error: _, ...rest } = t;
 		return error && t.status !== "done" ? { ...rest, error } : rest;
 	});
+// What a job's end does to its todo's #ERR: set at 3 failures in a day with no success since, null to clear it after a
+// success, undefined for no change.
+export const errorAfter = (items: TodoItem[], jobs: JobRecord[], job: JobRecord, now = Date.now()): TodoError | null | undefined => {
+	const t = items.find((x) => x.id === job.todo);
+	if (!t) return undefined;
+	if (job.outcome === "DONE") return t.error ? null : undefined;
+	if (job.outcome !== "FAILED") return undefined;
+	const mine = jobs.filter((j) => j.todo === t.id && (j.end ?? 0) > now - 86_400_000).sort((a, b) => (a.end ?? 0) - (b.end ?? 0));
+	const fails = mine.slice(mine.findLastIndex((j) => j.outcome === "DONE") + 1).filter((j) => j.outcome === "FAILED");
+	if (fails.length < 3) return undefined;
+	return { why: `its jobs failed ${fails.length} times: ${job.result ?? ""}`, at: now, attempts: fails.map((j) => ({ at: j.end ?? now, cel: j.name ?? j.id, result: "fail", why: j.result ?? "" })) } as TodoError;
+};
 // Gates older than parkDays are parked, silently. A gate from before gateAt existed starts now.
 export const sweepGates = (items: TodoItem[], now = Date.now(), cfg = GATES): { items: TodoItem[]; changed: boolean } => {
 	let changed = false;
@@ -749,7 +761,7 @@ const repos = (): string[] => {
 			return !seen.has(real) && !!seen.add(real);
 		});
 };
-// Hardened. On a data repo
+// Hardened (workers/safegit.ts HARD_FLAGS, hardEnv). On a data repo
 // (~/Artifacts: the log shell writes the tree) only through stagedGitAsync (its own .git over a Mac-only staging tree;
 // these calls read history only, so nothing is copied); any other folder a container writes gets no git (skipped, as a
 // failed git). The rest (~/Code/*) is read-only to every container.

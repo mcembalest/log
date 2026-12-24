@@ -18,7 +18,7 @@ BRIEF-contained-default the same night (`--contained` is still accepted and chan
   instead was the other choice, but a contained job's safety is a worktree its setter reads and lands: a mounted folder
   would take the agent's edits live, with nothing to review or undo, and `~/Workers` holds every job's briefs. A job
   that only writes there is set uncontained, by name, or given a repo.
-- **A `--cwd` in ~/Artifacts** (BRIEF-safegit-9): a **data-repo job**, with no worktree and no git dir (see
+- **A `--cwd` in ~/Artifacts**: a **data-repo job**, with no worktree and no git dir (see
   Data-repo jobs below). Its `--cwd` must be a subfolder (e.g. ~/Artifacts/Log): the repo's top, which holds its `.git`,
   is refused.
 - **Prerequisites missing** (the container CLI, `container system start`, the image, the Keychain item): refused with
@@ -33,7 +33,7 @@ Mac's home path, holding only these mounts:
 |---|---|
 | the job's worktree | rw |
 | the job's own git dir, `<home>/contained/<id>/git` (the worktree is a checkout of it) | rw |
-| the brief (a copy in a folder of its own: a single file can't be mounted); a brief from `~/Workers/briefs` is also in the worktree as `briefs/X`, committed on `job/<id>` by `rexcel set` (BRIEF-safegit-8) | ro |
+| the brief (a copy in a folder of its own: a single file can't be mounted); a brief from `~/Workers/briefs` is also in the worktree as `briefs/X`, committed on `job/<id>` by `rexcel set` | ro |
 | `~/.claude/projects/<worktree's folder>` (its transcript) | rw |
 | `/scratch` = `<home>/contained/<id>/scratch` | rw |
 
@@ -41,9 +41,9 @@ Mac's home path, holding only these mounts:
 
 No Mac git that writes a work tree (a checkout, merge, reset, read-tree -u, checkout-index) reaches a tree any of these
 rw mounts (or the log shell's) is in: the job's own worktree is checked out once, at set time, before its container
-exists, and after that no Mac git uses it or its git dir (BRIEF-safegit-3). `workers/mountlint-check.ts` runs this
+exists, and after that no Mac git uses it or its git dir. `workers/mountlint-check.ts` runs this
 script against a fake container CLI, takes every rw `-v` it passes, and checks each against every Mac git call site
-that writes a work tree (BRIEF-safegit-8, -9).
+that writes a work tree (-9).
 Its network reaches only the Anthropic API (see Network).
 
 ## Data-repo jobs
@@ -130,7 +130,7 @@ when `rexcel tidy` removes its worktree (7 days after it ended), as it stayed th
   is refreshed under it. It would also put the user's own session token in every container. A separate setup-token can be
   revoked on its own. `rexcel set` (a contained job) refuses without the item (it looks it up and never reads it) and prints
   these two lines.
-- **Network** (BRIEF-contain-network, 17 Nov 2026): a contained job reaches **only `api.anthropic.com:443`**, plus any
+- **Network** (17 Nov 2026): a contained job reaches **only `api.anthropic.com:443`**, plus any
   host its setter allowed (`rexcel set --allow HOST`). Nothing else, and nothing on the Mac.
   - **How:** an allow-list proxy and a firewall, both **inside the job's own container**. `entry.sh` (root, with
     `--cap-add CAP_NET_ADMIN`) loads an nftables output policy, then starts `egress.mjs` as the image's user `logproxy`
@@ -186,7 +186,7 @@ when `rexcel tidy` removes its worktree (7 days after it ended), as it stayed th
 
 ## Tests
 The isolation and egress findings above came from the contained bench, removed with the rest of the benches
-(BRIEF-bench-delete); a change to the mounts or the firewall is checked by hand in the job that makes it. The mount lint stays: `bun workers/mountlint-check.ts live` on the Mac (or
+; a change to the mounts or the firewall is checked by hand in the job that makes it. The mount lint stays: `bun workers/mountlint-check.ts live` on the Mac (or
 `fixture DIR` with `HOME=DIR/home`).
 
 - **Land check:** `rexcel land` runs main's `package.json` `land-check` (`tsc -p .` here) inside the job's container

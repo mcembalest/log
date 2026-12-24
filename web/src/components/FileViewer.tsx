@@ -7,7 +7,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import Markdown, { type Components } from "react-markdown"
 import type { PluggableList } from "unified"
-import { ChevronRight, Download, Ellipsis, File, FileText, Folder, Image as ImageIcon, ListTree, Lock, MessagesSquare, SquarePen } from "lucide-react"
+import { ChevronRight, Download, Ellipsis, ListTree, Lock, MessagesSquare, SquarePen } from "lucide-react"
+import { DiskFileIcon, diskSpec, FormatTag } from "@/components/FileIcon"
+import { FileEntryPeek } from "@/components/nav/FilePeek"
+import { ago, PeekTrigger } from "@/components/nav/Peek"
 import { JumpTo, Pdf, Where } from "@/components/PdfViewer"
 import { ZoomControls, ZoomResetButton, useReaderZoom } from "@/components/ReaderZoom"
 import { toast } from "sonner"
@@ -124,29 +127,48 @@ function Crumbs({ meta, go }: { meta: Meta; go: (path: string) => void }) {
   )
 }
 
-// A folder as a list.
+// A folder as a list with semantic file icons, metadata, and warm hover previews.
 function FileList({ path, entries, open }: { path: string; entries: Entry[]; open: (path: string) => void }) {
   if (!entries.length) return <div className="p-6 text-sm text-muted-foreground">Empty folder.</div>
   return (
-    <ul className="divide-y divide-border/60">
+    <ul className="divide-y divide-border/50">
       {entries.map((e) => {
-        const Icon = e.denied ? Lock : e.dir ? Folder : /\.(md|txt)$/i.test(e.name) ? FileText : isImage(e.name) ? ImageIcon : File
-        return (
-          <li key={e.name}>
-            <RowItem asChild className="flex-nowrap gap-3 rounded-none border-0 px-4 py-2.5 transition-none hover:bg-muted/60 disabled:opacity-50">
+        const fullPath = `${path === "/" ? "" : path}/${e.name}`
+        const spec = diskSpec(e.name, { dir: e.dir, denied: e.denied })
+        const row = (
+          <RowItem asChild className="group/row flex-nowrap gap-3 rounded-none border-0 px-4 py-2 transition-colors duration-100 hover:bg-muted/75 disabled:opacity-50">
             <button
               disabled={e.denied}
-              onClick={() => open(`${path === "/" ? "" : path}/${e.name}`)}
-              className="text-left"
+              onClick={() => open(fullPath)}
+              className="cursor-pointer text-left disabled:cursor-not-allowed"
             >
-              <Icon className={cn("size-4 shrink-0", e.dir ? "text-brand-text" : "text-muted-foreground")} />
-              <span className="min-w-0 flex-1 truncate">{e.name}</span>
-              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {e.denied ? "not viewable" : e.dir ? "" : formatSize(e.size ?? 0)}
+              <DiskFileIcon name={e.name} dir={e.dir} denied={e.denied} className="size-4.5" />
+              <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/95">{e.name}</span>
+              {spec.tag && !e.dir && <FormatTag label={spec.tag} tone={spec.tone} className="hidden shrink-0 sm:inline-flex" />}
+              <span className="hidden shrink-0 text-xs text-muted-foreground tabular-nums md:inline">
+                {e.mtime ? ago(e.mtime) : ""}
               </span>
-              {e.dir && <ChevronRight className="size-4 shrink-0 text-muted-foreground" />}
+              <span className="w-16 shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                {e.denied ? "denied" : e.dir ? "" : formatSize(e.size ?? 0)}
+              </span>
+              <ChevronRight
+                className={cn(
+                  "size-4 shrink-0 text-muted-foreground transition-all duration-100",
+                  e.dir ? "opacity-70 group-hover/row:translate-x-0.5 group-hover/row:opacity-100" : "opacity-0 group-hover/row:translate-x-0.5 group-hover/row:opacity-70",
+                )}
+              />
             </button>
-            </RowItem>
+          </RowItem>
+        )
+        return (
+          <li key={e.name}>
+            {e.denied ? (
+              row
+            ) : (
+              <PeekTrigger title={e.name} side="bottom" alignOffset={44} peek={() => <FileEntryPeek fullPath={fullPath} entry={e} />} onOpen={() => open(fullPath)}>
+                {row}
+              </PeekTrigger>
+            )}
           </li>
         )
       })}

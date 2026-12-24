@@ -57,20 +57,6 @@ export const putJobRun = (job: any, home = logHome()): boolean => {
 	link(d, job);
 	return true;
 };
-export const putJobRuns = (jobs: readonly any[], home = logHome()): number => {
-	const d = db(home);
-	const st = d.prepare(UPSERT);
-	d.exec("BEGIN IMMEDIATE");
-	try {
-		for (const j of jobs) st.run(...row(j));
-		for (const j of jobs) link(d, j);
-		d.exec("COMMIT");
-	} catch (e) {
-		d.exec("ROLLBACK");
-		throw e;
-	}
-	return jobs.length;
-};
 const parseRow = (r: any) => {
 	if (!r) return undefined;
 	let record: any;
@@ -115,3 +101,13 @@ export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit
 	params.push(Math.max(1, Math.min(500, limit)));
 	return db(home).prepare(sql).all(...params).map(parseRow).filter((x: ReturnType<typeof parseRow>): x is NonNullable<ReturnType<typeof parseRow>> => x !== undefined);
 };
+
+// One caller wins the change of a run's status, however many try at once.
+export const claimRun = (id: string, from: string, to: string, home = logHome()): boolean =>
+	db(home).prepare("UPDATE runs SET status = ?3 WHERE id = ?1 AND status = ?2").run(id, from, to).changes === 1;
+// The jobs the server's sweep looks at: not ended yet, or ended and its thread not told.
+export const unsettledRuns = (home = logHome()): string[] =>
+	db(home)
+		.prepare("SELECT id FROM runs WHERE kind = 'run' AND status <> 'waiting' AND json_extract(record, '$.end') IS NOT json_extract(record, '$.told') OR kind = 'run' AND status IN ('queued', 'running') ORDER BY started")
+		.all()
+		.map((r: any) => r.id);

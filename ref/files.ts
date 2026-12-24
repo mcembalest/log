@@ -59,7 +59,7 @@ const CODE = new Set(
 	".js .mjs .cjs .jsx .ts .tsx .mts .lua .py .rb .go .rs .c .h .cc .cpp .hpp .java .kt .swift .m .sh .bash .zsh .fish .css .scss .html .htm .xml .yaml .yml .toml .ini .conf .sql .graphql .diff .patch .tex .bib .r .jl .ex .exs .zig .vue .svelte .dockerfile .make .mk .nix .el .vim .astro .proto .cfg .plist .lock .gitignore .env.example".split(" "),
 );
 
-// src: a path, or a FileHandle already open, read at position 0.
+// src: a path, or a FileHandle already open (the /media route), read at position 0.
 const sniff = async (path: string, size: number, src: string | FileHandle = path) => {
 	if (!size) return false;
 	const fh = typeof src === "string" ? await open(src, "r") : src;

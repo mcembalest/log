@@ -1,13 +1,13 @@
-// The shell's preview: the same card an artifact shows (components/ArtifactPreview), for anything in a list. With a
-// mouse, a HoverCard after half a second; with a finger, a long press (450 ms, given up if the finger moves 8 px or the
-// page scrolls) opens it in a Drawer from the bottom with Open. A plain click or tap still opens the item.
-// Hand-rolled beside ArtifactPreview's PreviewTrigger, which takes only an artifact or room (a Member) and lives
-// outside this brief's files; the timings, sizes and card are the same. Folding the two into one is a follow-up.
+// Unified preview trigger & card across all filesystem and organ lists (Ref, Artifacts, FileViewer, Memory).
+// Mouse: snappy HoverCard with warm-switch timing (220ms cold, 55ms while gliding across sibling items), dismissed
+// immediately on click or scroll. Touch: 450ms long press opens the same preview in a bottom Drawer with Open.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { Slot } from "radix-ui"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerFooter, DrawerTitle } from "@/components/ui/drawer"
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card"
+import { iconToneBg, type IconTone } from "@/components/FileIcon"
+import { cn } from "@/lib/utils"
 
 const HOVER = "(hover: hover)"
 const useHover = () =>
@@ -19,12 +19,38 @@ const useHover = () =>
     },
     () => matchMedia(HOVER).matches,
   )
+
+const COLD_DELAY_MS = 220
+const WARM_DELAY_MS = 55
+const WARM_WINDOW_MS = 650
+const CLOSE_DELAY_MS = 85
 const PRESS_MS = 450
 const SLOP = 8
 
-export function PeekTrigger({ title, peek, onOpen, children }: { title: string; peek: () => ReactNode; onOpen: () => void; children: React.ReactElement }) {
+let lastPreviewActiveAt = 0
+
+export function PeekTrigger({
+  title,
+  peek,
+  onOpen,
+  side = "right",
+  alignOffset = 0,
+  disabled,
+  dataAttr = "data-nav-hover",
+  children,
+}: {
+  title: string
+  peek: () => ReactNode
+  onOpen: () => void
+  side?: "right" | "left" | "top" | "bottom"
+  alignOffset?: number
+  disabled?: boolean
+  dataAttr?: "data-nav-hover" | "data-artifact-hover"
+  children: React.ReactElement
+}) {
   const [drawer, setDrawer] = useState(false)
   const [card, setCard] = useState(false)
+  const [delay, setDelay] = useState(COLD_DELAY_MS)
   const hover = useHover()
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean }>(undefined)
   const cancel = () => {
@@ -32,22 +58,51 @@ export function PeekTrigger({ title, peek, onOpen, children }: { title: string; 
     if (press.current && !press.current.fired) press.current = undefined
   }
   useEffect(() => {
-    const onScroll = () => cancel()
+    const onScroll = () => {
+      cancel()
+      setCard(false)
+    }
     window.addEventListener("scroll", onScroll, true)
     return () => window.removeEventListener("scroll", onScroll, true)
   }, [])
-  if (hover)
+  if (disabled) return children
+  if (hover) {
+    const hoverProps = dataAttr === "data-artifact-hover" ? { "data-artifact-hover": "" } : { "data-nav-hover": "" }
     return (
-      // Controlled, so the click that opens the item also puts the card away (it would stay over the opened view).
-      <HoverCard openDelay={500} closeDelay={100} open={card} onOpenChange={setCard}>
-        <HoverCardTrigger asChild onClickCapture={() => setCard(false)}>
+      <HoverCard
+        openDelay={delay}
+        closeDelay={CLOSE_DELAY_MS}
+        open={card}
+        onOpenChange={(open) => {
+          setCard(open)
+          if (open) lastPreviewActiveAt = Date.now()
+          else lastPreviewActiveAt = Date.now()
+        }}
+      >
+        <HoverCardTrigger
+          asChild
+          onPointerEnter={() => {
+            const warm = Date.now() - lastPreviewActiveAt < WARM_WINDOW_MS
+            setDelay(warm ? WARM_DELAY_MS : COLD_DELAY_MS)
+          }}
+          onClickCapture={() => setCard(false)}
+        >
           {children}
         </HoverCardTrigger>
-        <HoverCardContent side="right" align="start" className="w-80 p-3" data-nav-hover>
+        <HoverCardContent
+          side={side}
+          align="start"
+          alignOffset={alignOffset}
+          sideOffset={8}
+          collisionPadding={16}
+          className="w-80 border-border/80 p-3 shadow-xl ring-1 ring-black/5 dark:ring-white/5"
+          {...hoverProps}
+        >
           {peek()}
         </HoverCardContent>
       </HoverCard>
     )
+  }
   const touch = {
     onPointerDown: (e: React.PointerEvent) => {
       if (e.pointerType !== "touch") return
@@ -101,13 +156,29 @@ export function PeekTrigger({ title, peek, onOpen, children }: { title: string; 
   )
 }
 
-// The card's layout, as ArtifactPreview's Preview: icon, title (and its pill where it has one), one meta line; the
-// item small in a 10rem box; then a line or two under it.
-export function PeekCard({ icon, title, pill, meta, box, foot, serif }: { icon: ReactNode; title: string; pill?: ReactNode; meta: string; box: ReactNode; foot?: ReactNode; serif?: boolean }) {
+export function PeekCard({
+  icon,
+  tone = "slate",
+  title,
+  pill,
+  meta,
+  box,
+  foot,
+  serif,
+}: {
+  icon: ReactNode
+  tone?: IconTone
+  title: string
+  pill?: ReactNode
+  meta: string
+  box: ReactNode
+  foot?: ReactNode
+  serif?: boolean
+}) {
   return (
     <div className="flex flex-col gap-2.5" data-nav-preview>
       <div className="flex items-start gap-2.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">{icon}</span>
+        <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-lg", iconToneBg(tone))}>{icon}</span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <span className={serif ? "line-clamp-2 font-serif text-sm font-medium leading-snug" : "truncate text-sm font-medium"}>{title}</span>

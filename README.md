@@ -28,7 +28,7 @@ flowchart LR
 | **Multi-Provider Harness & Failover** | Runs across Anthropic, Google, and OpenAI behind one capability registry with automatic provider failover, automatic image fitting, lazy on-demand tool namespace docs (`describeNamespace`), and parked Code Mode VMs across approval gates. | [harness/harness.ts](harness/harness.ts), [harness/models.ts](harness/models.ts), [harness/failover.ts](harness/failover.ts) |
 | **Semantic Recall & Typed Thread Mail** | Local embeddings retrieve candidate memory and past turns; a single shared-prefill System One gate drops irrelevant recall noise and triages inter-thread mail before waking idle threads. Messages carry `kind` (`ask`, `report`, `fyi`) and automatically verified `refs` (`commit:`, `entry:`, `todo:`, `path:`). | [memory/recall.ts](memory/recall.ts), [harness/mail.ts](harness/mail.ts), [harness/refs.ts](harness/refs.ts), [server/blackboard.ts](server/blackboard.ts) |
 | **Artifacts, Rooms & Per-Thread UI** | Versioned HTML, React, Markdown, SVG, and file-backed artifacts organized in nested rooms, each with its own dedicated agent thread and customizable layout/theme/panels. | [artifacts/artifacts.ts](artifacts/artifacts.ts), [artifacts/rooms.ts](artifacts/rooms.ts), [artifacts/clothes.ts](artifacts/clothes.ts) |
-| **Rex Terminal Grid, Usage & Formal Specs** | A 2D spreadsheet of live terminals (`rexcel`) driven by a single in-server Lua snapshot and zero-poll event stream, surfacing listening ports, native file/PDF viewers, and containerized git worktrees. Every Usage metric opens its underlying SQL query; 7 TLA+ specs plus a SQLite trace checker verify concurrency and lifecycle invariants. | [workers/sheet-snapshot.lua](workers/sheet-snapshot.lua), [workers/engine.lua](workers/engine.lua), [usage/views.sql](usage/views.sql), [specs/tla/](specs/tla/) |
+| **Jobs, Usage & Formal Specs** | Each job is one program with one record: Claude Code in a container on its own git worktree, structured output in, no terminal typing or screen reading. Every Usage metric opens its underlying SQL query; TLA+ specs plus a SQLite trace checker verify concurrency and lifecycle invariants. | [workers/runner.ts](workers/runner.ts), [usage/views.sql](usage/views.sql), [specs/tla/](specs/tla/) |
 
 ---
 
@@ -76,7 +76,7 @@ Screenshots rendered from the bundled standalone demo (`web/demo`) with syntheti
   <tr>
     <td>
       <strong>Workers terminal spreadsheet</strong><br/>
-      Addressable grid of live terminals (`cel(x.y)`), one job per cel, with inline approval cards.<br/><br/>
+      Jobs and live terminals side by side, with inline approval cards.<br/><br/>
       <img src="docs/shots/sheet.png" alt="Workers sheet" />
     </td>
     <td>
@@ -106,11 +106,11 @@ Screenshots rendered from the bundled standalone demo (`web/demo`) with syntheti
 | [todos/](todos/) | Shared todo list, ownership, gates, cost caps, and weekly review ([todos.ts](todos/todos.ts), [owners.ts](todos/owners.ts)) |
 | [ref/](ref/) | Reference library file viewer ([files.ts](ref/files.ts)), reading position sync ([reading.ts](ref/reading.ts)), and mentions ([mentions.ts](ref/mentions.ts)) |
 | [usage/](usage/) | Named SQL views ([views.sql](usage/views.sql)), overview ([overview.ts](usage/overview.ts)), cost/compaction settings ([cost.ts](usage/cost.ts)), daily flow & reactions ([flow.ts](usage/flow.ts), [reactions.ts](usage/reactions.ts)), and UI telemetry ([use.ts](usage/use.ts)) |
-| [workers/](workers/) & [rexcel](rexcel) | Terminal grid engine ([engine.lua](workers/engine.lua), [sheet-snapshot.lua](workers/sheet-snapshot.lua)), job lifecycle ([jobs.ts](workers/jobs.ts), [events.ts](workers/events.ts)), container runner ([contained](workers/contained)), git guardrails ([safegit.ts](workers/safegit.ts)), and [DESIGN.md](workers/DESIGN.md) |
+| [workers/](workers/) & [rexcel](rexcel) | Jobs ([runner.ts](workers/runner.ts)), landing and cleanup ([jobs.ts](workers/jobs.ts)), the live terminal view ([sheet.ts](workers/sheet.ts)), containers ([contained](workers/contained)), git guardrails ([safegit.ts](workers/safegit.ts)), and [DESIGN.md](workers/DESIGN.md) |
 | [server/](server/) | Instance config ([organs.ts](server/organs.ts), [places.ts](server/places.ts), [plugins.ts](server/plugins.ts)), key-value state ([state.ts](server/state.ts)), listeners ([listeners.ts](server/listeners.ts)), steering ([steer.ts](server/steer.ts)), health & watchdog ([heal.ts](server/heal.ts), [watchdog.ts](server/watchdog.ts)), Keychain secrets ([secrets.ts](server/secrets.ts)), and Web Push ([push.ts](server/push.ts)) |
 | [explorer/](explorer/) | Interactive system explorer and semantic work atlas ([api.ts](explorer/api.ts), [atlas.ts](explorer/atlas.ts), [semantic.ts](explorer/semantic.ts)) |
 | [web/](web/) | React 19 + Vite + Tailwind + shadcn/ui client ([App.tsx](web/src/App.tsx)), AST/SQL/bash/System One wiring ([Codemode.tsx](web/src/components/Codemode.tsx), [AstDataflowDiagram.tsx](web/src/components/AstDataflowDiagram.tsx), [js-dataflow.ts](web/src/lib/js-dataflow.ts), [bash-subcircuit.ts](web/src/lib/bash-subcircuit.ts), [SqlWiring.tsx](web/src/components/SqlWiring.tsx), [Sys1Wiring.tsx](web/src/components/Sys1Wiring.tsx)), QuickJump (`⌘K`), KaTeX, xterm cels, and standalone demo (`web/demo`) |
-| [specs/tla/](specs/tla/) | TLA+ concurrency & lifecycle models ([TodoLifecycle.tla](specs/tla/TodoLifecycle.tla), [JobConform.tla](specs/tla/JobConform.tla), [LandLock.tla](specs/tla/LandLock.tla), [RecordRace.tla](specs/tla/RecordRace.tla)), runner ([run.sh](specs/tla/run.sh)), and SQLite trace checker ([todo-trace.ts](specs/tla/todo-trace.ts)) |
+| [specs/tla/](specs/tla/) | TLA+ concurrency & lifecycle models ([TodoLifecycle.tla](specs/tla/TodoLifecycle.tla), [LandLock.tla](specs/tla/LandLock.tla), [MailDelivery.tla](specs/tla/MailDelivery.tla)), runner ([run.sh](specs/tla/run.sh)), and SQLite trace checker ([todo-trace.ts](specs/tla/todo-trace.ts)) |
 | [deadman/](deadman/) | Off-host Cloudflare Worker dead-man switch with Web Push alerts ([worker.ts](deadman/worker.ts)) |
 | [app/](app/) | Lightweight macOS menu bar wrapper ([log.swift](app/log.swift), [build](app/build)) |
 | [docs/Log.md](docs/Log.md) | Architecture design: principles, organs, protocols, seams, and open questions |

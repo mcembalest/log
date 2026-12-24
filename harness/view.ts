@@ -13,7 +13,7 @@
 //   - the user's and other threads' messages stay verbatim (minus stale auto-injected <recall> blocks);
 //   - thinking is dropped; completed pre-boundary toolCall/toolResult chains collapse into a compact one-line trace
 //     naming the tool counts and entry IDs (`tools.history({ id, full: true })` returns any verbatim result), while
-//     the thread's own text replies stay verbatim and adjacent assistant spans merge for strict alternation.
+//     the thread's own text replies stay verbatim, except that a ```live card's HTML becomes a one-line label, and adjacent assistant spans merge for strict alternation.
 // Each request rebuilds it deterministically from the persisted message timestamps alone, so the cached prefix
 // survives turns, steers, letters and server restarts.
 // On for the threads in VIEW_THREADS (the pilot), or every thread with LOG_VIEW=all.
@@ -184,6 +184,13 @@ const clipArgs = (v: any): any =>
 	: v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clipArgs(x)]))
 	: v;
 
+// A shown card is markup and script for the user's screen; its opening visible text is enough to find it again.
+const stubCards = (text: string): string =>
+	text.replace(/```live\n([\s\S]*?)\n```/g, (_, html: string) => {
+		const seen = html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, " ").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+		return `[live card the user was shown: "${seen.slice(0, 160)}"; its HTML is left out of view, tools.history finds it]`;
+	});
+
 // messages: pi-ai messages as pi-durable built them; entryOf(toolCallId) -> the result's entry id, if known.
 // extraSections: optional live sections (pinned/standing/keys) applied to the folded leading system message at cold
 // boundaries so collapsed pre-boundary tool calls never cause standing/key/pin drift.
@@ -258,7 +265,7 @@ export const buildView = (
 					spanTemplate ??= m;
 				} else if (p.type === "text") {
 					if (p.text?.trim()) {
-						spanTexts.push(p.text);
+						spanTexts.push(stubCards(p.text));
 						spanTemplate ??= m;
 					}
 				} else if (p.type === "toolCall") {

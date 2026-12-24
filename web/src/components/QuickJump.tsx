@@ -2,7 +2,9 @@
 // TCP ports, ~/Ref files, artifacts/rooms, and open todos. Inspired by pi-roam's unified switcher; zero extra deps.
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { BookOpen, CheckSquare, Compass, FileText, Folder, Layers, Search, Terminal, X } from "lucide-react"
+import { CheckSquare, Compass, Layers, Search, Terminal, X } from "lucide-react"
+import { ArtifactIcon, DiskFileIcon, RoomIcon } from "@/components/FileIcon"
+import type { ArtifactType } from "@/components/ArtifactCard"
 import { LIBRARY, openModal, type Modal } from "@/lib/modals"
 import { Button } from "@/components/ui/button"
 import type { Todo } from "@/components/TodoModal"
@@ -10,7 +12,7 @@ import { cn } from "@/lib/utils"
 
 type ArtifactSummary = { id: number; title?: string; type?: string; room?: number | null }
 type DirEntry = { name: string; dir?: boolean }
-type SheetCelLite = { label?: string; state?: string; formula?: string; title?: string; job?: { title?: string; todo?: string }; ports?: number[]; proc?: string }
+type SheetCelLite = { label?: string; state?: string; title?: string; job?: { title?: string; todo?: string }; ports?: number[]; proc?: string }
 
 type Entry = {
   id: string
@@ -77,7 +79,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
   const items = useMemo<Entry[]>(() => {
     const celEntries: Entry[] = cels.slice(0, 30).map(([addr, c]) => {
       const ports = c.ports?.length ? ` · :${c.ports.join(" :")}` : ""
-      const label = c.job?.title || c.title || c.formula || c.proc || "shell"
+      const label = c.job?.title || c.title || c.proc || "shell"
       return {
         id: `cel:${addr}`,
         group: "Cels",
@@ -183,14 +185,26 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                   <div className="px-3 py-6 text-center text-xs text-muted-foreground">No matches</div>
                 ) : (
                   items.map((item, i) => {
-                    const Icon =
-                      item.group === "Cels" ? Terminal
-                      : item.group === "Ref" ? BookOpen
-                      : item.group === "Todos" ? CheckSquare
-                      : item.group === "Artifacts" ? (item.hint?.startsWith("room") ? Folder : FileText)
-                      : item.id === "sys:workers" ? Terminal
-                      : item.id === "sys:explorer" ? Compass
-                      : Layers
+                    const icon =
+                      item.group === "Cels" ? (
+                        <Terminal className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      ) : item.group === "Ref" ? (
+                        <DiskFileIcon name={item.title} dir={item.hint === "folder"} />
+                      ) : item.group === "Todos" ? (
+                        <CheckSquare className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                      ) : item.group === "Artifacts" ? (
+                        item.hint?.startsWith("room") ? (
+                          <RoomIcon archive={item.title === "Archive"} />
+                        ) : (
+                          <ArtifactIcon type={(item.hint as ArtifactType) || "markdown"} />
+                        )
+                      ) : item.id === "sys:workers" ? (
+                        <Terminal className="size-4 shrink-0 text-muted-foreground" />
+                      ) : item.id === "sys:explorer" ? (
+                        <Compass className="size-4 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <Layers className="size-4 shrink-0 text-muted-foreground" />
+                      )
                     return (
                       <button
                         key={item.id}
@@ -198,11 +212,11 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                         onMouseEnter={() => setIdx(i)}
                         onClick={() => pick(item)}
                         className={cn(
-                          "flex min-h-10 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
+                          "flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors",
                           i === idx ? "bg-muted text-foreground" : "text-foreground/85 hover:bg-muted/60",
                         )}
                       >
-                        <Icon className="size-4 shrink-0 text-muted-foreground" />
+                        {icon}
                         <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
                         {item.hint && <span className="shrink-0 truncate text-[11px] text-muted-foreground max-w-44">{item.hint}</span>}
                       </button>

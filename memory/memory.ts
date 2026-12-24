@@ -30,7 +30,7 @@ const WORK = ([
 	{ path: "~/Code/log/analysis", label: "Analyses", dir: true },
 	// Briefs live in ~/Workers/briefs; the ones jobs committed (~/Code/log/briefs, the repo's record)
 	// and any at the repo top level still count.
-	{ path: "~/Workers/briefs", also: ["~/Code/log/briefs", "~/Code/log"], label: "Briefs", glob: /^BRIEF-.*\.md$/ },
+	{ path: "~/Workers/briefs", also: ["~/Code/log"], label: "Briefs", glob: /^BRIEF-.*\.md$/ },
 	{ path: "~/Code/log/NIGHT.md", label: "Overnight work" },
 	{ path: "~/Code/log/workers/DESIGN.md", label: "Rexcel design" },
 	{ path: "~/Ref/README.md", label: "Ref library map" },

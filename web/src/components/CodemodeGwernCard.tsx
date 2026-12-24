@@ -144,6 +144,42 @@ export function CodemodeGwernCard({
         </span>
       </div>
 
+      {/* Stacked depth preview strip: parallel laminated fan-out (⊗ ×N) vs sequential causal tiers (k = 1→K) */}
+      {((node.stackDepth ?? 0) >= 2 || (node.loopInfo && node.loopInfo.iterations >= 2)) && (() => {
+        const depthK = node.stackDepth ?? node.loopInfo?.iterations ?? 0
+        const isParallel = node.stackMode === "parallel"
+        const samples = node.batchCalls
+          ? node.batchCalls.slice(0, 4).map((c, idx) => ({ k: idx + 1, status: c.status, txt: targetOf(c.args, c.subject) || c.name }))
+          : node.loopInfo?.slices
+            ? node.loopInfo.slices.slice(0, 4).map((s) => ({ k: s.k, status: s.status, txt: s.calls.map((c) => c.name).join("→") }))
+            : []
+        return (
+          <div className={cn(
+            "mt-1.5 flex flex-col gap-1 rounded border px-2 py-1.5 font-mono text-[10px]",
+            isParallel ? "border-emerald-500/25 bg-emerald-500/[0.045]" : "border-indigo-500/25 bg-indigo-500/[0.045]",
+          )}>
+            <div className={cn("flex items-center justify-between gap-2", isParallel ? "text-emerald-700 dark:text-emerald-300" : "text-indigo-700 dark:text-indigo-300")}>
+              <span className="font-semibold">{isParallel ? `parallel fan-out ⊗ ×${depthK}` : `sequential tiers k = 1→${depthK}`}</span>
+              <span className="text-[9.5px] opacity-80">
+                {isParallel ? "simultaneous copies" : (node.loopInfo?.feedbackLabel ?? "causal k → k+1")}
+              </span>
+            </div>
+            {samples.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {samples.map((s) => (
+                  <span key={s.k} className="inline-flex max-w-[140px] items-center gap-1 rounded bg-background/80 px-1.5 py-px text-[9.5px] text-foreground/85">
+                    <span className={cn("size-1.5 shrink-0 rounded-full", s.status === "error" ? "bg-red-500" : s.status === "running" ? "bg-amber-500" : "bg-emerald-500")} />
+                    <span className="shrink-0 font-semibold">k={s.k}</span>
+                    <span className="truncate opacity-75">{s.txt}</span>
+                  </span>
+                ))}
+                {depthK > samples.length && <span className="px-1 text-[9.5px] text-muted-foreground">+{depthK - samples.length} more</span>}
+              </div>
+            )}
+          </div>
+        )
+      })()}
+
       {/* Sys2 (llm_query / models.complete): response-first hero + thinking + stop-reason + tok/s + secondary prompt */}
       {sys2 && (() => {
         const tokSec = !sys2.streaming && sys2.outputTokens && ms && ms >= 50 ? Math.round((sys2.outputTokens / (ms / 1000))) : undefined

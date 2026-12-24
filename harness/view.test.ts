@@ -293,3 +293,22 @@ test("leanView with includeCompleted matches just-finished lean wakes (for Conte
 	const normalTurn = [...base, usr("hi", t0 + 130 * MIN), asst("stop", "hello", t0 + 131 * MIN)];
 	assert.equal(leanView(normalTurn, undefined, { includeCompleted: true }), undefined);
 });
+
+test("a live card before the boundary becomes a one-line label; the prose around it and later cards stay whole", () => {
+	const t0 = 1_700_000_000_000;
+	const card = (title: string) => "Before\n\n```live\n<b>" + title + "</b><script>const a = 1;</script>\n```\n\nAfter";
+	const back = t0 + 5 * MIN + COLD_GAP_MS;
+	const v = buildView([
+		sys({ keys: "k1" }, t0),
+		usr("turn 1", t0 + MIN),
+		asst("stop", card("Old plan"), t0 + 2 * MIN),
+		usr(pad(KEEP + 1000), t0 + 3 * MIN),
+		asst("stop", "ok", t0 + 4 * MIN),
+		usr("back", back),
+		asst("stop", card("New plan"), back + MIN),
+		usr("next", back + 2 * MIN),
+	]);
+	const texts = v.filter((m) => m.role === "assistant").map((m) => m.content[0].text);
+	assert.match(texts[0], /^Before\n\n\[live card the user was shown: "Old plan"; .*\]\n\nAfter$/);
+	assert.equal(texts.at(-1), card("New plan"));
+});

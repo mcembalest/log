@@ -4,6 +4,7 @@
 //   bun workers/local-compute.ts serve [MODEL_OR_PATH] [--host mini|mbp] [--port 8080] [--ctx 32768]
 //   bun workers/local-compute.ts tunnel [--host mbp] [--local-port 8081] [--remote-port 8080]
 //   bun workers/local-compute.ts run "<prompt>" [--url URL] [--model NAME] [--name NAME] [--todo ID] [--from THREAD]
+import { startRun } from "./runner.ts";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -22,7 +23,6 @@ export type ComputeStatus = {
 
 const HOME = homedir();
 const LOG_HOME = process.env.REXCEL_HOME || process.env.LOG_HOME || join(HOME, ".log");
-const REXCEL = new URL("../rexcel", import.meta.url).pathname;
 const MODEL_DIRS = [join(LOG_HOME, "models"), join(HOME, "Models")];
 const DEFAULT_ENDPOINTS = [
 	{ label: "mbp-tunnel", url: "http://127.0.0.1:8081" },
@@ -242,15 +242,8 @@ async function main() {
 			process.exit(2);
 		}
 		const cmd = `llama-server -m '${modelPath.replace(/'/g, "'\\''")}' --host 127.0.0.1 --port ${port} -ngl 99 --ctx-size ${ctx} --flash-attn on --metrics`;
-		const cels = await execOut(REXCEL, ["cels"], 5000);
-		const anchor = cels.out.split("\n").find((l) => /^[01]*\.[01]*$/.test(l.trim()))?.trim();
-		const target = anchor ? ["--beside", anchor] : [".0"];
-		const r = await execOut(REXCEL, ["set", ...target, cmd, "--name", `llama-${port}`, "--detach"], 25_000);
-		if (!r.ok) {
-			console.error(`? local serve failed: ${r.out}`);
-			process.exit(1);
-		}
-		console.log(`Started detached llama-server (${basename(modelPath)}) on http://127.0.0.1:${port}/v1 (block ${r.out.split("\n").at(-1)})`);
+		const job = startRun({ cmd, name: `llama-${port}` });
+		console.log(`Started llama-server (${basename(modelPath)}) on http://127.0.0.1:${port}/v1 (job ${job.id})`);
 		return;
 	}
 	if (sub === "tunnel") {
@@ -258,15 +251,8 @@ async function main() {
 		const lport = parseFlag(rest, "--local-port") ?? "8081";
 		const rport = parseFlag(rest, "--remote-port") ?? "8080";
 		const cmd = `rex forward -S ${host} -L 127.0.0.1:${lport}:127.0.0.1:${rport}`;
-		const cels = await execOut(REXCEL, ["cels"], 5000);
-		const anchor = cels.out.split("\n").find((l) => /^[01]*\.[01]*$/.test(l.trim()))?.trim();
-		const target = anchor ? ["--beside", anchor] : [".0"];
-		const r = await execOut(REXCEL, ["set", ...target, cmd, "--name", `tunnel-${host}-${lport}`, "--detach"], 25_000);
-		if (!r.ok) {
-			console.error(`? tunnel failed: ${r.out}`);
-			process.exit(1);
-		}
-		console.log(`Started detached Rex tunnel ${host}:${rport} -> http://127.0.0.1:${lport}/v1 (block ${r.out.split("\n").at(-1)})`);
+		const job = startRun({ cmd, name: `tunnel-${host}-${lport}` });
+		console.log(`Started Rex tunnel ${host}:${rport} -> http://127.0.0.1:${lport}/v1 (job ${job.id})`);
 		return;
 	}
 	if (sub === "run") {

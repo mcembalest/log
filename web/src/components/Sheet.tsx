@@ -4,8 +4,8 @@
 // By state, By todo. A tap on a cel opens its panel (job, todo, thread, state, time, cost, direct actions; formula,
 // earlier runs and live screen under it): beside the view when wide, replacing it (with Back) when narrow.
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ExternalLink, EyeOff, GitMerge, PanelTop, Pencil, Play, Square, Trash2, X } from "lucide-react"
-import { Answer, Cel, Glyph, celName, postCel, postSheet, shownState, stateOf, stopped, titleOf, useFeeds, useSheet, useWide, windowOf, type CelInfo, type Sheet, type State, type StructuredRun } from "@/components/cel"
+import { ExternalLink, EyeOff, GitMerge, PanelTop, Square, X } from "lucide-react"
+import { Answer, Cel, Glyph, celName, postCel, postRun, postSheet, shownState, stateOf, stopped, titleOf, useFeeds, useSheet, useWide, windowOf, type CelInfo, type Sheet, type State, type StructuredRun } from "@/components/cel"
 import { CostPill } from "@/components/CostPill"
 import { CostAlert } from "@/components/CostAlert"
 import { HoldupLine, useTodosLive } from "@/components/HoldupLine"
@@ -32,7 +32,7 @@ type Stale = { stale?: boolean }
 const bgOf = (i: CelInfo) => (i as CelInfo & { background?: string }).background
 const inBg = (i: CelInfo) => (bgOf(i) ? `${bgOf(i)} in background` : undefined)
 // The server's state; from the program status alone while log still runs a sheet.ts older than this window.
-const hasWork = (i: CelInfo) => !!(i.formula || i.job)
+const hasWork = (i: CelInfo) => !!i.job
 // ---- Costs (UI.md §Rules 7 v16): pills only in the cel's panel; rows, tiles and todo headings show only the ! alert
 // ($100+, acknowledged from its popover in components/CostAlert until the next $100 step).
 const Alert = ({ cost, kind, id, className }: { cost?: number; kind: "job" | "todo"; id?: string; className?: string }) => (id ? <CostAlert cost={cost} item={{ kind, id }} className={className} /> : null)
@@ -63,16 +63,9 @@ const num = (n: number) => WORDS[n] ?? String(n)
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const dur = (ms: number, m = Math.floor(ms / 60000)) => (m < 1 ? "<1m" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.floor(m / 1440)}d`)
 const ago = (at?: number) => (at ? `${dur(Date.now() - at)} ago` : "")
-// A working cel in a word or two: its todo, else for a shell formula its script name (bench/foo.py),
-// else its job's title up to the first comma (capped cleanly), else its bare address.
-const script = (f?: string) => {
-  const file = f && !f.startsWith(">") ? f.split(/\s+/).filter((w) => /\.[a-z0-9]{1,5}$/i.test(w) && !w.startsWith("-")).shift() : undefined
-  return file?.split("/").slice(-2).join("/")
-}
+// A working cel in a word or two: its todo, else its job's title up to the first comma (capped cleanly), else its bare address.
 const short = (i: CelInfo) => {
   if (i.job?.todo) return i.job.todo
-  const sc = script(i.formula)
-  if (sc) return sc
   const t = i.job?.title?.split(/[,:(]/)[0].trim()
   if (t) return t.length > 36 ? `${t.slice(0, 35)}…` : t
   return i.label
@@ -177,7 +170,7 @@ function byTodo(rows: Row[]) {
 // A job's model as the panel says it: the engine's word as is, a transcript's id without its provider/ or claude- prefix.
 const modelName = (m: string) => m.replace(/^[^/]+\//, "").replace(/^claude-/, "")
 
-// ---- A cel's panel: its job, direct actions, full result, live screen, formula and earlier runs ----
+// ---- A cel's panel: its job, direct actions, full result, live screen and earlier jobs ----
 function More({ label, open, onOpenChange, children }: { label: string; open?: boolean; onOpenChange?: (o: boolean) => void; children: React.ReactNode }) {
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
@@ -192,10 +185,8 @@ function More({ label, open, onOpenChange, children }: { label: string; open?: b
 function Panel({
   block,
   sheet,
-  pick,
   onClose,
   onExpand,
-  onEditFormula,
   sent,
   answer,
   costs,
@@ -205,7 +196,6 @@ function Panel({
   pick: (b: string) => void
   onClose?: () => void
   onExpand: () => void
-  onEditFormula?: () => void
 } & Pick) {
   const i = sheet.blocks[block]
   const liveState = i ? shownState(i) : "idle"
@@ -213,7 +203,6 @@ function Panel({
   const [screen, setScreen] = useState(() => liveState === "working" || liveState === "needs")
   const [actBusy, setActBusy] = useState<string>()
   const [actMsg, setActMsg] = useState<{ text: string; err?: boolean }>()
-  const [confirmRm, setConfirmRm] = useState(false)
   const feed = useFeeds(screen ? [block] : [])
   if (!i) return <div className="p-4 text-note text-muted-foreground">This cel has closed.</div>
   const j = i.job
@@ -221,9 +210,6 @@ function Panel({
   const time = j?.start ? dur((j.end ?? Date.now()) - j.start) : j?.set ? `queued ${dur(Date.now() - j.set)}` : i.since ? dur(Date.now() - i.since) : ""
   const jc = costs.job(j)
   const cost = jc !== undefined ? `${usd(jc)}${running ? " so far" : ""}` : ""
-  const blockOf = (label: string) => Object.entries(sheet.blocks).find(([, x]) => x.label === label)?.[0]
-  const readBy = Object.entries(sheet.blocks).filter(([, x]) => x.reads?.includes(i.label)).map(([, x]) => x.label)
-  const celLink = (a: string) => <Button key={a} variant="link" size="sm" disabled={!blockOf(a)} onClick={() => pick(blockOf(a)!)} className="h-auto p-0 font-mono text-note">cel({a})</Button>
   const note = i.status?.state !== "blocked" && noteOf(i)
   const isCelAddr = /^[01]*\.[01]*$/.test(i.label)
 
@@ -233,33 +219,12 @@ function Panel({
     setActBusy(undefined)
     setActMsg(err ? { text: err, err: true } : { text: "Sent Ctrl-C" })
   }
-  const doRerun = async () => {
-    if (!i.formula) return
-    setActBusy("rerun"); setActMsg(undefined)
-    const res = await postSheet("set", {
-      addr: i.label,
-      formula: i.formula,
-      ...(j?.model ? { model: modelName(j.model) } : {}),
-      ...(j ? { uncontained: !j.contained } : {}),
-      replace: true,
-    })
-    setActBusy(undefined)
-    setActMsg(res.error ? { text: res.error, err: true } : { text: "Rerun queued" })
-  }
   const doLand = async () => {
     if (!j?.id) return
     setActBusy("land"); setActMsg(undefined)
     const res = await postSheet("land", { job: j.id })
     setActBusy(undefined)
     setActMsg(res.error ? { text: res.error, err: true } : { text: res.out || "Landed" })
-  }
-  const doRm = async () => {
-    if (!confirmRm) return setConfirmRm(true)
-    setActBusy("rm"); setConfirmRm(false); setActMsg(undefined)
-    const res = await postSheet("rm", { addr: i.label })
-    setActBusy(undefined)
-    if (res.error) setActMsg({ text: res.error, err: true })
-    else onClose?.()
   }
   const doPlacement = async (action: "detach" | "float" | "attach") => {
     setActBusy(action); setActMsg(undefined)
@@ -306,22 +271,12 @@ function Panel({
       {/* Direct tactile actions */}
       {(isCelAddr || isDetached) && (
         <div className="flex flex-wrap items-center gap-1.5">
-          {isCelAddr && onEditFormula && (
-            <Button variant="outline" size="sm" onClick={onEditFormula} className="h-7 gap-1 px-2 text-xs">
-              <Pencil className="size-3" />Formula
-            </Button>
-          )}
           {liveState === "working" ? (
             <Button variant="outline" size="sm" disabled={!!actBusy} onClick={() => void doStop()} className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive">
               <Square className="size-3" />{actBusy === "stop" ? "Stopping…" : "Stop"}
             </Button>
           ) : (
             <>
-              {isCelAddr && i.formula && (
-                <Button variant="outline" size="sm" disabled={!!actBusy} onClick={() => void doRerun()} className="h-7 gap-1 px-2 text-xs">
-                  <Play className="size-3" />{actBusy === "rerun" ? "Starting…" : "Rerun"}
-                </Button>
-              )}
               {j?.canLand && (
                 <Button variant="outline" size="sm" disabled={!!actBusy} onClick={() => void doLand()} className="h-7 gap-1 px-2 text-xs text-emerald-700 dark:text-emerald-400">
                   <GitMerge className="size-3" />{actBusy === "land" ? "Landing…" : "Land"}
@@ -344,18 +299,6 @@ function Panel({
               <ExternalLink className="size-3" />{actBusy === "attach" ? "Attaching…" : "Attach"}
             </Button>
           )}
-          {isCelAddr && liveState !== "working" && (
-            <Button
-              variant={confirmRm ? "destructive" : "ghost"}
-              size="sm"
-              disabled={!!actBusy}
-              onClick={() => void doRm()}
-              onBlur={() => setConfirmRm(false)}
-              className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-destructive"
-            >
-              <Trash2 className="size-3" />{actBusy === "rm" ? "Removing…" : confirmRm ? "Confirm remove" : "Remove"}
-            </Button>
-          )}
         </div>
       )}
       {actMsg && <div className={cn("font-mono text-xs", actMsg.err ? "text-destructive" : "text-muted-foreground")}>{actMsg.text}</div>}
@@ -368,7 +311,7 @@ function Panel({
       {!j?.result && note && <div className="font-mono text-xs break-words text-muted-foreground">{note}</div>}
       {i.status?.state === "blocked" && <Answer info={i} sent={sent[block]} onSend={(w) => answer(block, w)} />}
 
-      {(j?.todo || j?.model || j?.from || i.reads?.length || readBy.length > 0 || i.ports?.length || i.resume || isFloating || isDetached) && (
+      {(j?.todo || j?.model || j?.from || i.ports?.length || i.resume || isFloating || isDetached) && (
         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-note text-muted-foreground">
           {(isFloating || isDetached) && <span className="font-mono text-xs text-sky-700 dark:text-sky-400">{isDetached ? "detached" : "floating"}</span>}
           {!!i.ports?.length && (
@@ -414,17 +357,12 @@ function Panel({
             </span>
           )}
           {j?.todo && <span className="flex gap-1">Todo <Button variant="link" size="sm" onClick={() => openModal({ kind: "todo", id: j.todo! })} className="h-auto p-0 text-note">{j.todo}</Button></span>}
-          {!!i.reads?.length && <span className="flex gap-1">Reads {i.reads.map((a) => celLink(a))}</span>}
-          {readBy.length > 0 && <span className="flex gap-1">Read by {readBy.map((a) => celLink(a))}</span>}
         </div>
       )}
       <div className="flex flex-col gap-2">
         <More label="Screen" open={screen} onOpenChange={setScreen}>
           <div className="flex flex-col overflow-hidden rounded-xl border"><Cel block={block} info={i} feed={feed(block)} onExpand={onExpand} embedded /></div>
         </More>
-        {i.formula && (
-          <More label="Formula"><code className="block rounded-md bg-muted p-2 font-mono text-xs break-words whitespace-pre-wrap">{`${i.label} = ${i.formula}`}</code></More>
-        )}
         {!!i.runs?.length && (
           <More label={`Earlier runs (${i.runs.length})`}>
             <ul className="flex flex-col gap-2">
@@ -445,7 +383,7 @@ function Panel({
   )
 }
 
-// ---- A decoupled 4-Layer structured run panel (workers/runner.ts) ----
+// ---- A job (workers/runner.ts): how it is going, what it said, and what the user can do with it ----
 function RunPanel({ run, onClose }: { run: StructuredRun; onClose?: () => void }) {
   const [trace, setTrace] = useState<string>("")
   const [actBusy, setActBusy] = useState(false)
@@ -475,16 +413,24 @@ function RunPanel({ run, onClose }: { run: StructuredRun; onClose?: () => void }
     }
   }, [run.id, run.status])
 
-  const doLand = async () => {
+  const [reply, setReply] = useState("")
+  const act = async (go: () => Promise<{ error?: string }>, said: string) => {
     setActBusy(true)
     setActMsg(undefined)
-    const r = await postSheet("land", { job: run.id })
+    const r = await go()
     setActBusy(false)
-    setActMsg(r.error ? r.error : r.out || "landed")
+    setActMsg(r.error ?? said)
+    return !r.error
   }
+  const send = async () => {
+    if (reply.trim() && (await act(() => postRun("reply", { id: run.id, text: reply }), "sent"))) setReply("")
+  }
+  const contained = !!run.contained
+  const open = ["running", "queued", "waiting"].includes(run.status)
+  const canReply = !!run.ended && !!run.progress?.sessionId && !run.landed
 
   const running = run.status === "running"
-  const state: State = running ? "working" : run.status === "FAILED" ? "needs" : run.status === "waiting" ? "waiting" : "idle"
+  const state: State = running ? "working" : run.status === "FAILED" || run.status === "asking" ? "needs" : run.status === "waiting" ? "waiting" : "idle"
   const c = run.cost ?? 0
 
   return (
@@ -494,7 +440,6 @@ function RunPanel({ run, onClose }: { run: StructuredRun; onClose?: () => void }
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-meta text-muted-foreground">
             <span>{run.id}</span>
-            <span className="rounded bg-violet-500/12 px-1 py-0.5 text-[10px] text-violet-700 dark:text-violet-300">stream-json</span>
             {run.repo && <span>· {run.repo}</span>}
           </div>
           <div className="text-sm font-medium break-words">{run.name ?? run.id}</div>
@@ -507,25 +452,41 @@ function RunPanel({ run, onClose }: { run: StructuredRun; onClose?: () => void }
       </div>
 
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-note">
-        <span>{[run.status, run.place ?? "container", run.model, run.ended ? ago(run.ended) : run.started ? ago(run.started) : undefined, c > 0 ? usd(c) : undefined].filter(Boolean).join(" · ")}</span>
+        <span>{[run.status, contained ? "container" : "mac", run.model, run.ended ? ago(run.ended) : run.started ? ago(run.started) : undefined, c > 0 ? usd(c) : undefined].filter(Boolean).join(" · ")}</span>
         <CostPill cost={c} />
         {run.landed && <span className="font-mono text-xs text-emerald-700 dark:text-emerald-400">✓ {run.landed}</span>}
       </div>
 
-      {run.canLand && (
-        <div className="flex items-center gap-1.5">
-          <Button variant="outline" size="sm" disabled={actBusy} onClick={() => void doLand()} className="h-7 gap-1 px-2 text-xs text-emerald-700 dark:text-emerald-400">
-            <GitMerge className="size-3" />
-            {actBusy ? "Landing…" : "Land"}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {run.canLand && (
+          <Button variant="outline" size="sm" disabled={actBusy} onClick={() => void act(() => postSheet("land", { job: run.id }), "landed")} className="h-7 gap-1 px-2 text-xs text-emerald-700 dark:text-emerald-400">
+            <GitMerge className="size-3" />Land
           </Button>
-        </div>
-      )}
+        )}
+        {open && (
+          <Button variant="outline" size="sm" disabled={actBusy} onClick={() => void act(() => postRun("stop", { id: run.id }), "stopping")} className="h-7 gap-1 px-2 text-xs text-destructive hover:text-destructive">
+            <Square className="size-3" />Stop
+          </Button>
+        )}
+        {canReply && !contained && (
+          <Button variant="outline" size="sm" disabled={actBusy} onClick={() => void act(() => postRun("open", { id: run.id }), "opened in Rex")} className="h-7 gap-1 px-2 text-xs">
+            <ExternalLink className="size-3" />Open in Rex
+          </Button>
+        )}
+      </div>
       {actMsg && <div className="font-mono text-xs text-muted-foreground">{actMsg}</div>}
 
       {run.result && (
         <div className="rounded-md border border-border/70 bg-muted/30 px-2.5 py-2 font-mono text-xs leading-relaxed break-words text-foreground/90">
           {run.result}
         </div>
+      )}
+
+      {canReply && (
+        <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); void send() }}>
+          <input value={reply} onChange={(e) => setReply(e.target.value)} placeholder={run.status === "asking" ? "Answer it" : "Give it more to do"} className="min-w-0 flex-1 rounded-md border bg-background px-2 py-1 text-base outline-none focus:border-brand md:text-sm" />
+          <Button type="submit" size="sm" disabled={actBusy || !reply.trim()} className="h-8">Send</Button>
+        </form>
       )}
 
       {!!run.dependsOn?.length && (
@@ -535,9 +496,9 @@ function RunPanel({ run, onClose }: { run: StructuredRun; onClose?: () => void }
       )}
 
       <div className="flex flex-col gap-1">
-        <div className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Live trace (~/.log/runs/{run.id}.log)</div>
+        <div className="font-mono text-[10px] tracking-wider text-muted-foreground uppercase">What it printed</div>
         <pre className="max-h-80 overflow-auto rounded-md border border-zinc-800/80 bg-zinc-950 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-zinc-200">
-          {trace || "(no trace lines yet)"}
+          {trace || "(nothing yet)"}
         </pre>
       </div>
     </div>
@@ -558,7 +519,6 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
   const [picked, setPicked] = useState<string>()
   const [pickedRunId, setPickedRunId] = useState<string>()
   const [alone, setAlone] = useState<string>() // a cel opened alone, full size (⤢ in its screen)
-  const [editTrigger, setEditTrigger] = useState(0)
   const { sent, answer } = useAnswers(sheet)
   const costs = useCosts(sheet)
   const live = useTodosLive("sheet")
@@ -586,12 +546,6 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
   const choose = (v: string) => setView(v)
   const needs = rows.filter(([, i]) => shownState(i) === "needs")
   const missing = !!want && !!sheet && !wanted
-  const editFromPanel = () => {
-    setView("map")
-    if (!wide) setPicked(undefined)
-    setEditTrigger((n) => n + 1)
-  }
-
   const overview = sheet ? (
     <div className="flex flex-col gap-4 px-3 pt-3 pb-[max(env(safe-area-inset-bottom),12px)]">
       <p data-sentence className="max-w-2xl text-sm text-pretty">{missing ? `No ${want?.worker ?? `cel(${want?.label})`} in the sheet now. ` : ""}{sentence(rows)}</p>
@@ -599,7 +553,7 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
       <Tabs value={view} onValueChange={choose}>
         <TabsList>{Object.entries(VIEWS).map(([v, name]) => <TabsTrigger key={v} value={v}>{name}</TabsTrigger>)}</TabsList>
         <TabsContent value="map" className="pt-2">
-          <SheetGrid sheet={sheet} sel={sel} pick={pick} pickedRunId={pickedRunId} onPickRun={pickRun} sent={sent} answer={answer} editTrigger={editTrigger} />
+          <SheetGrid sheet={sheet} sel={sel} pick={pick} pickedRunId={pickedRunId} onPickRun={pickRun} sent={sent} answer={answer} />
         </TabsContent>
         <TabsContent value="state" className="flex flex-col gap-3 pt-2">
           {STATES.map(([s, title]) => <Group key={s} title={title} rows={rows.filter(([, i]) => shownState(i) === s)} {...p} />)}
@@ -613,7 +567,7 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
     <div className="grid h-40 place-items-center text-note text-muted-foreground">{error ? "Can't reach Rex." : "Loading the sheet…"}</div>
   )
   const panel = sel && sheet ? (
-    <Panel key={sel} block={sel} sheet={sheet} onClose={wide ? () => setPicked(undefined) : undefined} onExpand={() => setAlone(sel)} onEditFormula={editFromPanel} {...p} />
+    <Panel key={sel} block={sel} sheet={sheet} onClose={wide ? () => setPicked(undefined) : undefined} onExpand={() => setAlone(sel)} {...p} />
   ) : selRun ? (
     <RunPanel key={selRun.id} run={selRun} onClose={wide ? () => setPickedRunId(undefined) : undefined} />
   ) : undefined

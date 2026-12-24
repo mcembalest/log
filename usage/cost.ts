@@ -1,6 +1,7 @@
 // What log costs to run, and how to keep it down: when to compact (the band), prompt-cache retention, and daily usage
 // snapshots. What a compaction keeps, and the hook that applies it, are compaction.ts. Kept apart from log.ts so it can
 // be tested against a throwaway harness.
+import { MODELS } from "../harness/models.ts";
 import { append, lines } from "../server/state.ts";
 
 // Every model call re-reads the whole context. The user chose 400k (the fix-log-band gate; 120k before): fewer
@@ -13,15 +14,12 @@ const BAND = { reserveTokens: WINDOW - 430_000, backgroundTokens: 30_000, keepRe
 export const COMPACT_AT = WINDOW - BAND.reserveTokens - BAND.backgroundTokens;
 // Where generation stops to compact.
 export const CONTEXT_LIMIT = WINDOW - BAND.reserveTokens;
+// Every model threads can run on (MODELS), so a new version keeps the band: one left out gets pi-durable's default,
+// which on a 1M window compacts only near 950k.
 export const compaction = {
-	modelOverrides: {
-		"anthropic/claude-opus-5-5": BAND,
-		"anthropic/claude-fable-5-1": BAND,
-		"agy/gemini-4-neon": BAND,
-		"google/gemini-4-neon": BAND,
-		"google/gemini-4-carbon": BAND,
-		"google/gemini-4-helium": BAND,
-	},
+	modelOverrides: Object.fromEntries(
+		[...Object.values(MODELS).map((m) => `${m.provider}/${m.modelId}`), "google/gemini-4-carbon", "google/gemini-4-helium"].map((k) => [k, BAND]),
+	),
 };
 // Providers paid by a subscription's quota, not per token: their tokens are recorded like every
 // model's, with cost 0, and usage reports mark them with `quota`.

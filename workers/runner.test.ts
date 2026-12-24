@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stateDb } from "../server/state.ts";
-import { listRuns, readRun } from "../server/runs.ts";
-import { depState, extractVerdict, openRunStore, parseStreamLine, startRun, stopRun } from "./runner.ts";
+import { readRun } from "../server/runs.ts";
+import { openStore } from "./jobs-store.ts";
+import { depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
 	assert.equal(parseStreamLine("plain stdout line"), undefined);
@@ -65,8 +66,9 @@ test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON
 });
 
 test("extractVerdict: prefers explicit markers, fails closed on errors and empty agent results", () => {
-	assert.deepEqual(extractVerdict("work...\nDONE: abc1234 landed", false, 0), { outcome: "DONE", result: "DONE: abc1234 landed" });
-	assert.deepEqual(extractVerdict("FAILED: test broke", false, 0), { outcome: "FAILED", result: "FAILED: test broke" });
+	assert.deepEqual(extractVerdict("work...\nDONE: abc1234 landed", false, 0), { outcome: "DONE", result: "abc1234 landed" });
+	assert.deepEqual(extractVerdict("FAILED: test broke", false, 0), { outcome: "FAILED", result: "test broke" });
+	assert.deepEqual(extractVerdict("ASK: which one?", false, 0), { outcome: "asking", result: "which one?" });
 	assert.deepEqual(extractVerdict("DONE: claimed ok", true, 1), { outcome: "FAILED", result: "DONE: claimed ok" });
 	assert.deepEqual(extractVerdict("just finished cleanly", false, 0), { outcome: "DONE", result: "just finished cleanly" });
 	assert.deepEqual(extractVerdict("", false, 2), { outcome: "FAILED", result: "exited 2" });
@@ -89,92 +91,69 @@ test("depState: ready, wait, and fail-closed on upstream failure", () => {
 	assert.deepEqual(depState(["a", "b", "c"], lookup), { state: "failed", failedId: "c", outcome: "FAILED" });
 });
 
-test("startRun shell DAG: runs dependents on DONE, fails closed on upstream FAILED, writes log.sqlite runs", async () => {
-	const home = mkdtempSync(join(tmpdir(), "runner-dag-"));
-	try {
-		// Initialize log.sqlite via stateDb so putJobRun writes into it
+process.env.LOG_RUN_LAUNCH = "direct"; // each job is its own process here too, only without a Rex window
+const inHome = (name: string, body: (home: string) => Promise<void>) =>
+	test(name, async () => {
+		const home = mkdtempSync(join(tmpdir(), "runner-"));
 		stateDb(home);
+		try {
+			await body(home);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+const until = async (ok: () => boolean) => {
+	for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 50));
+	assert.ok(ok());
+};
 
-		const markerFile = join(home, "order.txt");
-		writeFileSync(markerFile, "");
-
-		const a = startRun({
-			home,
-			cwd: home,
-			name: "step-a",
-			cmd: `sleep 0.08 && echo A >> ${JSON.stringify(markerFile)} && echo "DONE: step A"`,
-			from: "16685",
-			todo: "test-dag",
-		});
-		const b = startRun({
-			home,
-			cwd: home,
-			name: "step-b",
-			cmd: `echo B >> ${JSON.stringify(markerFile)} && echo "DONE: step B"`,
-			dependsOn: [a.job.id],
-			parent: a.job.id,
-		});
-		assert.equal(b.job.outcome, "waiting");
-
-		const d = startRun({
-			home,
-			cwd: home,
-			name: "step-fail",
-			cmd: `sleep 0.05 && echo "FAILED: boom" && exit 1`,
-		});
-		const e = startRun({
-			home,
-			cwd: home,
-			name: "step-blocked",
-			cmd: `echo SHOULD_NOT_RUN >> ${JSON.stringify(markerFile)}`,
-			dependsOn: [d.job.id],
-		});
-		assert.equal(e.job.outcome, "waiting");
-
-		const [ra, rb, rd, re] = await Promise.all([a.done, b.done, d.done, e.done]);
-		assert.equal(ra.outcome, "DONE");
-		assert.equal(rb.outcome, "DONE");
-		assert.equal(rd.outcome, "FAILED");
-		assert.equal(re.outcome, "FAILED");
-		assert.match(re.result ?? "", /blocked by upstream/);
-
-		const order = readFileSync(markerFile, "utf8").trim().split("\n");
-		assert.deepEqual(order, ["A", "B"]);
-
-		const rowB = readRun(rb.id, home);
-		assert.equal(rowB?.kind, "run");
-		assert.equal(rowB?.status, "DONE");
-		assert.equal(rowB?.parent, ra.id);
-		assert.deepEqual(rowB?.dependsOn, [ra.id]);
-
-		const allRows = listRuns(home, { kind: "run", limit: 10 });
-		assert.equal(allRows.length, 4);
-		assert.equal(openRunStore(home).open().length, 0);
-	} finally {
-		rmSync(home, { recursive: true, force: true });
-	}
+inHome("dependents start when their upstream is done, and fail when it failed", async (home) => {
+	const order = join(home, "order.txt");
+	const sh = (name: string, cmd: string, dependsOn?: string[]) => startRun({ home, cwd: home, name, cmd, dependsOn });
+	const a = sh("a", `sleep 0.2; echo A >> ${order}; echo "DONE: step A"`);
+	const b = sh("b", `echo B >> ${order}`, [a.id]);
+	const bad = sh("bad", "exit 1");
+	const blocked = sh("blocked", `echo NEVER >> ${order}`, [bad.id]);
+	assert.equal(b.outcome, "waiting");
+	const [ra, rb, rbad, rblocked] = await Promise.all([a, b, bad, blocked].map((j) => waitRun(j.id, home)));
+	assert.deepEqual([ra.outcome, rb.outcome, rbad.outcome, rblocked.outcome], ["DONE", "DONE", "FAILED", "FAILED"]);
+	assert.match(rblocked.result ?? "", /blocked by upstream/);
+	assert.deepEqual(readFileSync(order, "utf8").trim().split("\n"), ["A", "B"]);
+	assert.deepEqual(readRun(rb.id, home)?.dependsOn, [a.id]);
 });
 
-test("stopRun propagates failure immediately to waiting dependent jobs", async () => {
-	const home = mkdtempSync(join(tmpdir(), "runner-stop-"));
-	try {
-		stateDb(home);
-		const upstream = startRun({ home, cwd: home, name: "slow-up", cmd: "sleep 30" });
-		const downstream = startRun({
-			home,
-			cwd: home,
-			name: "wait-down",
-			cmd: "echo SHOULD_NOT_RUN",
-			dependsOn: [upstream.job.id],
-		});
-		assert.equal(downstream.job.outcome, "waiting");
-		const stopped = stopRun(upstream.job.id, home);
-		assert.equal(stopped.outcome, "stopped");
-		const down = await downstream.done;
-		assert.equal(down.outcome, "FAILED");
-		assert.match(down.result ?? "", /blocked by upstream .* \(stopped\)/);
-		await upstream.done;
-	} finally {
-		rmSync(home, { recursive: true, force: true });
-	}
+inHome("a dependent of two jobs that end together starts once", async (home) => {
+	const ran = join(home, "ran.txt");
+	const ups = [1, 2, 3].map((n) => startRun({ home, cwd: home, name: `up${n}`, cmd: "sleep 0.3" }));
+	const down = startRun({ home, cwd: home, name: "down", cmd: `echo x >> ${ran}`, dependsOn: ups.map((u) => u.id) });
+	await waitRun(down.id, home);
+	await new Promise((r) => setTimeout(r, 300));
+	assert.equal(readFileSync(ran, "utf8"), "x\n");
+});
+
+inHome("stopping a job ends its program and fails what waits on it", async (home) => {
+	const up = startRun({ home, cwd: home, name: "up", cmd: `sleep 30; echo LATE > ${join(home, "late")}` });
+	const down = startRun({ home, cwd: home, name: "down", cmd: "true", dependsOn: [up.id] });
+	await until(() => readRun(up.id, home)?.status === "running");
+	stopRun(up.id, home);
+	assert.equal((await waitRun(up.id, home)).outcome, "stopped");
+	assert.match((await waitRun(down.id, home)).result ?? "", /\(stopped\)/);
+});
+
+inHome("the sweep tells each result once, tells it again if telling failed, and closes a job whose process died", async (home) => {
+	const store = openStore(home);
+	const a = startRun({ home, cwd: home, name: "a", cmd: "echo hi" });
+	await waitRun(a.id, home);
+	await sweepRuns(async () => Promise.reject(new Error("server restarting")), home).catch(() => {});
+	const told: string[] = [];
+	const tell = async (j: { name: string; outcome: string }) => told.push(`${j.name} ${j.outcome}`);
+	await sweepRuns(tell, home);
+	await sweepRuns(tell, home);
+	assert.deepEqual(told, ["a DONE"]);
+	const b = startRun({ home, cwd: home, name: "b", cmd: "sleep 30" });
+	await until(() => store.read(b.id)?.outcome === "running");
+	process.kill(store.read(b.id)!.pid!, "SIGKILL");
+	await new Promise((r) => setTimeout(r, 200));
+	await sweepRuns(tell, home);
+	assert.deepEqual(told, ["a DONE", "b FAILED"]);
 });

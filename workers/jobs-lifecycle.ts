@@ -274,7 +274,7 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 };
 // A checker's record (its worktree and git dir go at its verdict; it never lands): set with -b (checks), a checker's
 // formula, closed VERIFIED by its own mark (a builder upgraded by its checker's verdict closed DONE and carries that
-// verdict), or a CHECK-*.md brief.
+// verdict), or a CHECK-*.md brief (an mbox checker set without -b).
 export const isCheckerRecord = (rec) => !!rec.checks || isChecker(rec.formula ?? "") || (rec.closedBy === "VERIFIED" && !rec.verdict) || /^CHECK-/i.test(basename(rec.brief ?? ""));
 // A checker closed "removed" whose verdict settled (VERIFIED or FAILED) and whose last run ended: its agent's container
 // sits idle, so its removal is not held for it (3b). Every other "removed" close keeps agentMayLive's hold.

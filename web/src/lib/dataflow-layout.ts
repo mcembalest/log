@@ -2,6 +2,7 @@
 import { sqlCompoundHeight, sqlPreferredWidth } from "@/components/SqlWiring"
 import { sys1CompoundHeight, sys1PreferredWidth } from "@/components/Sys1Wiring"
 import { BOX_H, wireWidth, type CodemodeSummary } from "@/components/CodemodeBox"
+import { depthStackSpec, type DepthVariant } from "@/components/CircuitDepthStack"
 import type { DataflowEdge, DataflowNode, JsDataflowGraph, ReturnEntry } from "@/lib/js-dataflow"
 
 export const PURE_H = 34
@@ -22,7 +23,7 @@ const MAX_W = 1280
 // ============================================================================
 
 type LayoutItem =
-  | { kind: "node"; id: string; node: DataflowNode; w: number; h: number; layer: number; srcIdx: number }
+  | { kind: "node"; id: string; node: DataflowNode; w: number; h: number; padR: number; padT: number; layer: number; srcIdx: number }
   | { kind: "wp"; id: string; edgeKey: string; fromNodeId: string; toNodeId: string | "RETURN"; w: number; h: number; layer: number; srcIdx: number }
 
 export type PlacedNode = {
@@ -31,11 +32,23 @@ export type PlacedNode = {
   y: number
   w: number
   h: number
+  /** Extra right & top bounding-box margin reserved for 3D depth-stacked back plates */
+  padR: number
+  padT: number
   layer: number
   /** Spider anchor below the node if outDegree >= 2 */
   spiderY?: number
   /** Exact x coordinates of incoming data port ticks on top edge */
   inPorts: { x: number; from: string }[]
+}
+
+export type PlacedLoopDeck = {
+  loopNode: DataflowNode
+  x: number
+  y: number
+  w: number
+  h: number
+  memberIds: string[]
 }
 
 export type RoutedWire = {
@@ -50,31 +63,61 @@ export type RoutedWire = {
   ly?: number
   dashed?: boolean
   emerald?: boolean
+  refinement?: boolean
 }
 
-function measureNode(n: DataflowNode, maxRoom: number, spacious = false): { w: number; h: number } {
+export function nodeDepthVariant(n: DataflowNode): DepthVariant {
+  if (n.call?.sys1Fanout) return "sys1"
+  if (n.call?.sys2 || /\b(llm_query|complete)\b/i.test(n.toolName ?? "")) return "sys2"
+  if (n.kind === "loop") return "loop"
+  return "box"
+}
+
+function measureNode(
+  n: DataflowNode,
+  maxRoom: number,
+  spacious = false,
+  loopHasEnclosure = false,
+): { w: number; h: number; padR: number; padT: number } {
+  let w: number
+  let h: number
   if (n.kind === "tool" && n.call) {
     if (n.call.sqlPlan) {
-      const w = sqlPreferredWidth(n.call.sqlPlan, Math.min(maxRoom, spacious ? 680 : 520))
-      return { w, h: sqlCompoundHeight(n.call.sqlPlan) }
+      w = sqlPreferredWidth(n.call.sqlPlan, Math.min(maxRoom, spacious ? 680 : 520))
+      h = sqlCompoundHeight(n.call.sqlPlan)
+    } else if (n.call.sys1Fanout) {
+      w = sys1PreferredWidth(n.call.sys1Fanout, Math.min(maxRoom, spacious ? 720 : 580))
+      h = sys1CompoundHeight(n.call.sys1Fanout, w)
+    } else {
+      w = spacious ? 240 : 168
+      h = BOX_H
     }
-    if (n.call.sys1Fanout) {
-      const w = sys1PreferredWidth(n.call.sys1Fanout, Math.min(maxRoom, spacious ? 720 : 580))
-      return { w, h: sys1CompoundHeight(n.call.sys1Fanout, w) }
+  } else if (n.kind === "tool") {
+    w = spacious ? 216 : 152
+    h = BOX_H
+  } else {
+    const topLen = (n.varName?.length ?? 0) + Math.min(n.opLabel.length, spacious ? 18 : 12) + 4
+    const detLen = n.detail?.length ?? 0
+    const est = Math.max(topLen * 5.7 + 24, detLen * 5.3 + 18)
+    const cap = spacious ? 236 : 168
+    if (n.kind === "join") {
+      w = Math.max(spacious ? 160 : 126, Math.min(cap, est))
+      h = GATE_H
+    } else if (n.kind === "gate") {
+      w = Math.max(spacious ? 164 : 128, Math.min(cap + 6, est))
+      h = GATE_H
+    } else if (n.kind === "loop") {
+      w = Math.max(spacious ? 168 : 132, Math.min(cap + 12, est))
+      h = LOOP_H
+    } else {
+      w = Math.max(spacious ? 148 : 114, Math.min(cap, est))
+      h = PURE_H
     }
-    return { w: spacious ? 240 : 168, h: BOX_H }
   }
-  if (n.kind === "tool") {
-    return { w: spacious ? 216 : 152, h: BOX_H }
-  }
-  const topLen = (n.varName?.length ?? 0) + Math.min(n.opLabel.length, spacious ? 18 : 12) + 4
-  const detLen = n.detail?.length ?? 0
-  const est = Math.max(topLen * 5.7 + 24, detLen * 5.3 + 18)
-  const cap = spacious ? 236 : 168
-  if (n.kind === "join") return { w: Math.max(spacious ? 160 : 126, Math.min(cap, est)), h: GATE_H }
-  if (n.kind === "gate") return { w: Math.max(spacious ? 164 : 128, Math.min(cap + 6, est)), h: GATE_H }
-  if (n.kind === "loop") return { w: Math.max(spacious ? 168 : 132, Math.min(cap + 12, est)), h: LOOP_H }
-  return { w: Math.max(spacious ? 148 : 114, Math.min(cap, est)), h: PURE_H }
+
+  const stackCount = n.kind === "loop" && loopHasEnclosure ? 0 : (n.stackDepth ?? 0)
+  const spec = depthStackSpec(stackCount, nodeDepthVariant(n), n.stackMode ?? "sequential")
+  return { w: w + spec.padR, h: h + spec.padT, padR: spec.padR, padT: spec.padT }
 }
 
 export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summary?: CodemodeSummary, spacious = false) {
@@ -136,18 +179,40 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
   }
 
   // Re-propagate downstream after parallelGroup alignment
-  let changed = true
-  let guard = 0
-  while (changed && guard++ < 20) {
-    changed = false
-    for (const e of edges) {
-      const lf = layer.get(e.from) ?? 0
-      const lt = layer.get(e.to) ?? 0
-      if (lt <= lf) {
-        layer.set(e.to, lf + 1)
-        changed = true
+  const propagateDownstream = () => {
+    let changed = true
+    let guard = 0
+    while (changed && guard++ < 25) {
+      changed = false
+      for (const e of edges) {
+        const lf = layer.get(e.from) ?? 0
+        const lt = layer.get(e.to) ?? 0
+        if (lt <= lf) {
+          layer.set(e.to, lf + 1)
+          changed = true
+        }
       }
     }
+  }
+  propagateDownstream()
+
+  // Keep post-loop nodes (gather collectors, subsequent loops/stages) strictly below the loop body's
+  // deepest layer so every loop body forms a clean, non-overlapping 3D Stacked Loop Deck enclosure.
+  for (const n of nodes) {
+    if (n.kind !== "loop" || !n.loopInfo || n.loopInfo.bodyNodeIds.length === 0) continue
+    const members = new Set([n.id, ...n.loopInfo.bodyNodeIds])
+    const maxBodyL = Math.max(...Array.from(members).map((id) => layer.get(id) ?? 0))
+    let bumped = false
+    for (const e of edges) {
+      if (members.has(e.from) && !members.has(e.to)) {
+        const cur = layer.get(e.to) ?? 0
+        if (cur <= maxBodyL) {
+          layer.set(e.to, maxBodyL + 1)
+          bumped = true
+        }
+      }
+    }
+    if (bumped) propagateDownstream()
   }
 
   const maxLayer = Math.max(0, ...Array.from(layer.values()))
@@ -164,10 +229,18 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
   const maxRoom = Math.max(360, Math.min(containerW, spacious ? 1800 : MAX_W))
   const itemById = new Map<string, LayoutItem>()
 
+  // Track which loop nodes have a multi-node body eligible for a 3D stacked Loop Deck enclosure
+  const enclosedLoopIds = new Set<string>()
+  for (const n of nodes) {
+    if (n.kind === "loop" && n.loopInfo && n.loopInfo.bodyNodeIds.length > 0) {
+      enclosedLoopIds.add(n.id)
+    }
+  }
+
   for (const n of nodes) {
     const L = layer.get(n.id) ?? 0
-    const { w, h } = measureNode(n, maxRoom, spacious)
-    const item: LayoutItem = { kind: "node", id: n.id, node: n, w, h, layer: L, srcIdx: srcIdxMap.get(n.id) ?? 0 }
+    const { w, h, padR, padT } = measureNode(n, maxRoom, spacious, enclosedLoopIds.has(n.id))
+    const item: LayoutItem = { kind: "node", id: n.id, node: n, w, h, padR, padT, layer: L, srcIdx: srcIdxMap.get(n.id) ?? 0 }
     layers[L].push(item)
     itemById.set(n.id, item)
   }
@@ -289,9 +362,11 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     row.reduce((s, it, i) => s + it.w + (i > 0 ? gapBetween(row[i - 1], it) : 0), 0)
 
   const maxRowW = Math.max(240, ...layers.map(rowWidth))
-  const intrinsicW = Math.ceil(maxRowW + PAD_X * 2)
+  const loopRightExtra = enclosedLoopIds.size > 0 ? 74 : 0
+  const loopLeftExtra = enclosedLoopIds.size > 0 ? 14 : 0
+  const intrinsicW = Math.ceil(maxRowW + PAD_X * 2 + loopRightExtra + loopLeftExtra)
   const wd = Math.max(Math.min(Math.max(containerW, 320), spacious ? 1800 : MAX_W), intrinsicW)
-  const cx = Math.round(wd / 2)
+  const cx = Math.round((wd - loopRightExtra + loopLeftExtra) / 2)
 
   const itemX = new Map<string, number>()
   const itemCx = (id: string) => {
@@ -340,11 +415,17 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     }
   }
 
-  // 5. Vertical Coordinates per Layer
+  // 5. Vertical Coordinates per Layer (reserve top headroom above loop-deck headers for receding 3D depth plates)
+  const loopHeadLayers = new Set<number>()
+  for (const lid of enclosedLoopIds) {
+    const ll = layer.get(lid)
+    if (ll !== undefined) loopHeadLayers.add(ll)
+  }
   const layerY: number[] = []
   const layerH: number[] = []
   let curY = TERM_Y + TOP_FAN
   for (let L = 0; L <= maxLayer; L++) {
+    if (loopHeadLayers.has(L)) curY += L === 0 ? 34 : 30
     layerY.push(curY)
     const maxH = Math.max(PURE_H, ...layers[L].filter((it) => it.kind === "node").map((it) => it.h))
     layerH.push(maxH)
@@ -366,12 +447,47 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
         y,
         w: it.w,
         h: it.h,
+        padR: it.padR,
+        padT: it.padT,
         layer: L,
         spiderY: hasSpider ? y + it.h + 11 : undefined,
         inPorts: [],
       }
       placedNodes.push(pn)
       placedMap.set(it.id, pn)
+    }
+  }
+
+  // Compute clean 3D Stacked Loop Deck enclosures for loop nodes whose body subgraph has no interleaved foreign nodes
+  const placedLoops: PlacedLoopDeck[] = []
+  for (const lid of enclosedLoopIds) {
+    const ln = byId.get(lid)
+    const lpn = placedMap.get(lid)
+    if (!ln?.loopInfo || !lpn) continue
+    const memberIds = [lid, ...ln.loopInfo.bodyNodeIds.filter((id) => placedMap.has(id))]
+    if (memberIds.length < 2) continue
+    const memberSet = new Set(memberIds)
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const mid of memberIds) {
+      const mp = placedMap.get(mid)!
+      minX = Math.min(minX, mp.x)
+      minY = Math.min(minY, mp.y)
+      maxX = Math.max(maxX, mp.x + mp.w)
+      maxY = Math.max(maxY, mp.y + mp.h)
+    }
+    const ex = minX - 10
+    const ey = minY - 10
+    const ew = maxX - minX + 20
+    const eh = maxY - minY + 20
+    // Only emit unified tray if no unrelated node overlaps the enclosure rectangle
+    const collidesForeign = placedNodes.some(
+      (p) => !memberSet.has(p.node.id) && p.x < ex + ew && p.x + p.w > ex && p.y < ey + eh && p.y + p.h > ey,
+    )
+    if (!collidesForeign) {
+      placedLoops.push({ loopNode: ln, x: ex, y: ey, w: ew, h: eh, memberIds })
     }
   }
 
@@ -386,6 +502,7 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
   const edgeTargetX = new Map<string, number>()
   for (const [tid, list] of inEdgesByTarget.entries()) {
     const tp = placedMap.get(tid)!
+    const frontW = tp.w - tp.padR
     // Sort incoming edges by source x so ports never cross right before entering the gate!
     const sorted = [...list].sort((a, b) => {
       const chainA = edgeChains.get(a.id)
@@ -396,7 +513,7 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     })
     sorted.forEach((e, idx) => {
       const frac = sorted.length === 1 ? 0.5 : (idx + 0.7) / (sorted.length + 0.4)
-      const px = tp.x + tp.w * frac
+      const px = tp.x + frontW * frac
       edgeTargetX.set(e.id, px)
       if (e.kind !== "effect") tp.inPorts.push({ x: px, from: e.from })
     })
@@ -411,8 +528,8 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
   const topParallelMark = roots.length > 1 && rootGroups.size === 1 ? `⊗ ×${roots.length}` : roots.length > 1 ? `⊗ ×${roots.length}` : undefined
 
   for (const r of roots) {
-    const rx = r.x + r.w / 2
-    const ry = r.y
+    const rx = r.x + (r.w - r.padR) / 2
+    const ry = r.y + r.padT
     const d =
       Math.abs(rx - cx) < 1
         ? `M${cx} ${TERM_Y}V${ry}`
@@ -443,10 +560,10 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     const tp = placedMap.get(e.to)
     if (!fp || !tp) continue
     const chain = edgeChains.get(e.id) ?? [e.from, e.to]
-    const startX = fp.x + fp.w / 2
+    const startX = fp.x + (fp.w - fp.padR) / 2
     const startY = fp.spiderY ?? fp.y + fp.h
-    const endX = edgeTargetX.get(e.id) ?? tp.x + tp.w / 2
-    const endY = tp.y
+    const endX = edgeTargetX.get(e.id) ?? tp.x + (tp.w - tp.padR) / 2
+    const endY = tp.y + tp.padT
 
     const pts: [number, number][] = [[startX, startY]]
     // If this node sits in a taller layer (beside a SQL/Sys1 box), drop straight down through its own column
@@ -464,13 +581,13 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     pts.push([endX, endY])
 
     const bytes = fp.node.batchBytes ?? fp.node.call?.outputBytes
-    const sw = e.kind === "effect" ? 1.0 : e.kind === "control" ? 1.35 : wireWidth(bytes)
+    const sw = e.refinement ? 1.65 : e.kind === "effect" ? 1.0 : e.kind === "control" ? 1.35 : wireWidth(bytes)
     const isRunning = fp.node.call?.status === "running" || fp.node.call?.status === "parked"
 
-    // Only label control edges ("T" / "F") or non-obvious variable bindings (avoid cluttering every wire!)
-    const showLabel = e.kind === "control" && e.label ? e.label : undefined
-    const lx = showLabel ? (pts[0][0] + pts[1][0]) / 2 : undefined
-    const ly = showLabel ? (pts[0][1] + pts[1][1]) / 2 : undefined
+    // Only label control edges ("T" / "F") or Sys2->Sys1 refinement feedback wires (avoid cluttering every wire!)
+    const showLabel = e.refinement ? "Sys2 → Sys1" : e.kind === "control" && e.label ? e.label : undefined
+    const lx = showLabel ? (pts[0][0] + pts[pts.length - 1][0]) / 2 : undefined
+    const ly = showLabel ? (pts[0][1] + pts[pts.length - 1][1]) / 2 : undefined
 
     wires.push({
       id: e.id,
@@ -482,7 +599,8 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
       label: showLabel,
       lx,
       ly,
-      dashed: e.kind === "effect" || e.kind === "control" || isRunning,
+      dashed: e.refinement || e.kind === "effect" || e.kind === "control" || isRunning,
+      refinement: e.refinement,
     })
   }
 
@@ -512,7 +630,7 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
   for (const [fromId, rec] of retByFrom.entries()) {
     const fp = placedMap.get(fromId)!
     const chain = returnChains[rec.firstIdx] ?? [fromId]
-    const startX = fp.x + fp.w / 2
+    const startX = fp.x + (fp.w - fp.padR) / 2
     const startY = fp.spiderY ?? fp.y + fp.h
     const pts: [number, number][] = [[startX, startY]]
     const srcLayerBot = layerY[fp.layer] + layerH[fp.layer]
@@ -552,14 +670,17 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
   }
 
   const height = retY + TERM_Y
+  const loopMaxX = placedLoops.reduce((m, lp) => Math.max(m, Math.ceil(lp.x + lp.w + 88)), 0)
+  const finalWd = Math.max(wd, loopMaxX)
   return {
-    wd,
+    wd: finalWd,
     cx,
     height,
     retY,
-    intrinsicW,
-    needsScroll: intrinsicW > containerW + 2,
+    intrinsicW: Math.max(intrinsicW, loopMaxX),
+    needsScroll: Math.max(intrinsicW, loopMaxX) > containerW + 2,
     placedNodes,
+    placedLoops,
     wires,
     topParallelMark,
   }

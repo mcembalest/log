@@ -1,5 +1,5 @@
 // The night's fixed routine. At one local time (config `routine`, default 23:30) the server sets the routine's jobs
-// as ordinary jobs, the way any thread would (`rexcel set` with a brief and a todo); there is no AI planning step, no
+// as ordinary jobs, the way any thread would (startRun, with a brief and a todo); there is no AI planning step, no
 // Tonight card, no hourly ticks and no morning note: a fixed
 // routine, no card. The jobs are listed in ROUTINE below or in the config's `jobs`; their reports go to each todo's
 // owner as usual. NIGHT.md keeps the rule for what may run unattended.
@@ -15,6 +15,7 @@ import { getDoc, setDoc } from "./state.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { logHome, placePath } from "./places.ts";
+import { startRun } from "../workers/runner.ts";
 import { git as sgit, readIn } from "../workers/safegit.ts";
 import { memoryDb, readTopic, stringOf } from "../memory/memtable.ts";
 
@@ -45,16 +46,7 @@ export const ROUTINE = [
 	{ name: "rex-experiment", brief: "night/briefs/rex-experiment.md", cwd: "~/Artifacts/Log", todo: "rex-experiment", model: "sonnet", note: "the Rex experiment (a data-repo job on ~/Artifacts/Log)" },
 ];
 export const COPY_NAME = "night-log.sqlite";
-// beside: the cel the routine's jobs are set next to. "1.10" was gone from the layout, and every night failed
-// ("? cel(1.10) is not in the layout"); now ".00", and a beside cel not in the layout falls back (besideFallback).
-export const DEFAULTS = { routine: "23:30", enabled: true, beside: ".00", jobs: ROUTINE };
-// The cel a job goes beside when the configured one isn't in the layout: from `rexcel cels` (the layout's cels), the
-// default if it is there, else the first in address order other than cel(.1) and the one that failed. undefined: none.
-export const NOT_IN_LAYOUT = /is not in the layout/;
-export const besideFallback = (cels, wanted) => {
-	const ok = [...new Set(cels)].filter((a) => /^[01]*\.[01]*$/.test(a) && a !== ".1" && a !== wanted).sort();
-	return ok.includes(DEFAULTS.beside) ? DEFAULTS.beside : ok[0];
-};
+export const DEFAULTS = { routine: "23:30", enabled: true, jobs: ROUTINE };
 
 const pad = (n) => String(n).padStart(2, "0");
 const dateOf = (t) => {
@@ -78,7 +70,6 @@ export const readConfig = (home) => {
 	const out = { ...DEFAULTS };
 	if (hm(c.routine) !== undefined) out.routine = c.routine;
 	if (c.enabled === false) out.enabled = false;
-	if (typeof c.beside === "string") out.beside = c.beside;
 	if (typeof c.dbCopy === "string") out.dbCopy = c.dbCopy;
 	if (Array.isArray(c.jobs)) out.jobs = c.jobs.filter((j) => j && typeof j.name === "string");
 	return out;
@@ -92,15 +83,12 @@ export const nightOf = (cfg, now) => {
 };
 
 const tilde = (p) => (p ?? "").replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
-const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
 
-// The job as `rexcel set` arguments (the formula in the cel, the folder, the todo, the model). `dir`: the job's night
-// folder (fillNight), whose brief.md it reads at /vetdb and whose path is its --task.
-export const setArgs = (job, cfg, dir) => {
-	const base = job.formula ?? `> Read /vetdb/${BRIEF_NAME} and do it${job.note ? ` (${job.note})` : ""}.`;
-	const formula = job.db ? `${base} The database part reads /vetdb/${COPY_NAME}, a read-only copy of log.sqlite the Mac made before your container started (a snapshot from the start of this night's routine): open it with { readOnly: true }. If it isn't there, skip the database part and say so. Raise a gate only for a finding you can't fix within NIGHT.md's auto rules, never just to run.` : base;
-	const task = job.brief ? ["--task", join(dir ?? "<log home>/vetdb/<night>/<name>", BRIEF_NAME)] : [];
-	return ["set", "--beside", cfg.beside, formula, ...(job.cwd ? ["--cwd", tilde(job.cwd)] : []), ...task, ...(job.todo ? ["--todo", job.todo] : []), "--model", job.model ?? "sonnet", "--name", job.name];
+// The job as startRun takes it. `dir`: its night folder (fillNight), whose brief.md it reads at /vetdb.
+export const nightRun = (job, dir) => {
+	const base = job.formula ?? `Read /vetdb/${BRIEF_NAME} and do it${job.note ? ` (${job.note})` : ""}.`;
+	const prompt = job.db ? `${base} The database part reads /vetdb/${COPY_NAME}, a read-only copy of log.sqlite the Mac made before your container started (a snapshot from the start of this night's routine): open it with { readOnly: true }. If it isn't there, skip the database part and say so. Raise a gate only for a finding you can't fix within NIGHT.md's auto rules, never just to run.` : base;
+	return { prompt, name: job.name, account: "ap" as const, /* as they always ran; containers have no personal sign-in yet */ model: job.model ?? "sonnet", ...(job.cwd && { cwd: tilde(job.cwd) }), ...(job.todo && { todo: job.todo }), ...(job.brief && { brief: join(dir ?? "", BRIEF_NAME) }) };
 };
 // A consistent copy of the live log.sqlite (VACUUM INTO, read-only on the source) at `to`, a new name in a folder only
 // the Mac writes (fillNight's): VACUUM INTO refuses a file that is there.
@@ -113,9 +101,6 @@ export const snapshotDb = (from, to) => {
 	}
 	return to;
 };
-// The job id in `rexcel set`'s output ("job <id>: <worktree>", on stderr).
-export const jobIdOf = (out) => /(?:^|\n)job (\S+?): /.exec(String(out ?? ""))?.[1];
-
 // ---- The night's folder: <log home>/vetdb/<night>/<job name> (see the top) ----
 
 export const VETDB = "vetdb";
@@ -263,15 +248,6 @@ export const reapCopies = (home) =>
 	});
 // A routine's start: every folder of an earlier night, unless its job is still open (reapCopies takes it when it closes).
 export const sweepCopies = (home, tonight) => walkNight(home, (night, name) => night < tonight && !open(home, runOf(home, night, name)?.id));
-const listCels = (home) =>
-	new Promise((resolve, reject) =>
-		execFile("rexcel", ["cels"], { env: { ...process.env, REXCEL_HOME: home, LOG_HOME: home }, timeout: 60_000 }, (e, out, err) => (e ? reject(new Error((err || out || e.message).trim().split("\n").at(-1))) : resolve(out.split("\n").map((l) => l.trim()).filter(Boolean)))),
-	);
-const runSet = (args, home) =>
-	new Promise((resolve, reject) =>
-		execFile("rexcel", args, { env: { ...process.env, REXCEL_HOME: home, LOG_HOME: home }, timeout: 120_000 }, (e, out, err) => (e ? reject(new Error((err || out || e.message).trim().split("\n").at(-1))) : resolve(`${out}\n${err}`.trim()))),
-	);
-
 // ---- The morning's results ----
 
 const readJson = (file, fallback) => {
@@ -313,12 +289,10 @@ export const nightResults = (since = 0, home = logHome()) => {
 
 // ---- Running it ----
 
-// opts: { home, setJob: (args) => Promise, cels: () => Promise<[address]> (default `rexcel cels`), now: () => ms, repo (this
-// checkout: the templates and the commits), digest: (night, t) => { text, ui } (default digestOf), snapshot: (to) => … }
+// setJob, now, digest and snapshot are replaceable so a test can run a night without one.
 export const startNight = ({
 	home,
-	setJob = (args) => runSet(args, home),
-	cels = () => listCels(home),
+	setJob = (opts) => startRun({ ...opts, home }),
 	now = Date.now,
 	every = 20_000,
 	repo = join(import.meta.dirname, ".."),
@@ -346,7 +320,7 @@ export const startNight = ({
 			write({ last: D, runs }); // before setting: a crash mid-routine never fires the night twice
 			console.log(`log: night routine (${D}): ${cfg.jobs.map((j) => j.name).join(", ")}`);
 			say("sweep", sweepCopies(home, D)); // fallback: folders left from an earlier night go
-			let dg, fellBack;
+			let dg;
 			for (const job of cfg.jobs) {
 				const r = { night: D, at: now(), name: job.name, todo: job.todo, kind: job.kind ?? "agent" };
 				let dir;
@@ -363,27 +337,11 @@ export const startNight = ({
 							console.log("log: night snapshot failed:", r.dbError);
 						}
 					}
-					// The beside cel not in the layout: once a night, the routine's jobs go beside another (besideFallback),
-					// and each run record says so ({ beside, note }); the night isn't lost to a stale config.
-					try {
-						r.set = await setJob(setArgs(job, cfg, dir));
-					} catch (e) {
-						if (!NOT_IN_LAYOUT.test(String(e?.message ?? e))) throw e;
-						const wanted = cfg.beside;
-						const to = besideFallback(await cels(), wanted);
-						if (!to) throw new Error(`${String(e?.message ?? e)}; no other cel in the layout to set it beside`);
-						cfg.beside = to;
-						console.log(`log: night: cel(${wanted}) is not in the layout; the routine's jobs go beside cel(${to})`);
-						fellBack = { beside: to, note: `beside cel(${wanted}) is not in the layout; set beside cel(${to})` };
-						r.set = await setJob(setArgs(job, cfg, dir));
-					}
-					if (fellBack) Object.assign(r, fellBack);
-					const id = jobIdOf(r.set);
-					if (id) r.id = id;
+					r.id = setJob(nightRun(job, dir)).id;
 				} catch (e) {
 					r.error = String(e?.message ?? e).slice(0, 200);
 					console.log(`log: night ${job.name} not set:`, r.error);
-					if (dir && !r.set)
+					if (dir && !r.id)
 						try {
 							removeMade(dir);
 						} catch (e2) {
@@ -411,7 +369,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	const cfg = readConfig(home);
 	const D = nightOf(cfg, Date.now());
 	console.log(`routine at ${cfg.routine} (night ${D}):`);
-	for (const j of cfg.jobs) console.log(`- ${j.name}: rexcel ${setArgs(j, cfg, j.brief ? nightDir(home, D, j.name) : undefined).map(quote).join(" ")}`);
+	for (const j of cfg.jobs) console.log(`- ${j.name}:`, nightRun(j, j.brief ? nightDir(home, D, j.name) : undefined));
 	console.log(nightResults(0, home).join("\n"));
 }
 
@@ -430,4 +388,4 @@ export const landRoutine = (job, home = logHome(), jobs = ROUTINE) => {
 	return true;
 };
 // A night job's DONE note needs nobody (it lands itself; the morning list carries it): no Workers wake for it.
-export const quietNight = (note, jobs = ROUTINE) => note?.kind === "done" && jobs.some((r) => r.todo === note.todo);
+export const quietNight = (job, jobs = ROUTINE) => job?.outcome === "DONE" && jobs.some((r) => r.todo === job.todo);

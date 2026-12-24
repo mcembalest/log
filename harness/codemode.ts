@@ -103,7 +103,7 @@ export const bashCap = defineExtension({
 				} catch (e: unknown) {
 					const msg = e instanceof Error ? e.message : String(e);
 					if (!/timed out/.test(msg)) throw e;
-					throw new Error(`${msg}. A thread's bash stops at ${BASH_CAP_S} s so the user's messages aren't held behind it: run longer work as a job (rexcel set) or in the background (nohup … &, then check).`);
+					throw new Error(`${msg}. A thread's bash stops at ${BASH_CAP_S} s so the user's messages aren't held behind it: run longer work as a job (rexcel run) or in the background (nohup … &, then check).`);
 				}
 			},
 		})),

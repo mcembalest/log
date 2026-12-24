@@ -9,9 +9,11 @@ import { Modal } from "@/components/Modal"
 import { Skeleton } from "@/components/ui/skeleton"
 import { AstDataflowDiagram } from "@/components/AstDataflowDiagram"
 import {
+  computeStepSpend,
   cut,
   fmtBytes,
   fmtMs,
+  fmtUsd,
   inferEffect,
   targetOf,
   toolCache,
@@ -53,9 +55,14 @@ function summaryLineOf(summary?: CodemodeSummary, calls?: CodemodeCall[], graph?
   if (calls) bits.push(`${calls.length} ${calls.length === 1 ? "call" : "calls"}`)
   if (summary?.wallMs !== undefined) bits.push(fmtMs(summary.wallMs))
   if (graph?.pureNodeCount) bits.push(`${graph.pureNodeCount} ops`)
-  if (summary?.outBytes || summary?.inBytes) {
-    const ratio = summary.ratio && summary.ratio > 1 ? ` (${summary.ratio}×)` : ""
-    bits.push(`${fmtBytes(summary.outBytes)} out → ${fmtBytes(summary.inBytes)} in${ratio}`)
+  if (summary?.outBytes) {
+    bits.push(`${fmtBytes(summary.outBytes)} in code → ${fmtBytes(summary.inBytes)} to root`)
+  } else if (summary?.inBytes) {
+    bits.push(`${fmtBytes(summary.inBytes)} to root`)
+  }
+  if (summary) {
+    const spend = computeStepSpend(summary, calls)
+    bits.push(`model ${fmtUsd(spend.modelCostUsd)} · machine ${fmtUsd(spend.machineCostUsd)}`)
   }
   if (summary?.errors) bits.push(`${summary.errors} err`)
   return bits.join(" · ")
@@ -266,7 +273,7 @@ function DiagramCanvas({
   zoom: number
   hoveredNodeId: string | null
   onHoverNode: (id: string | null) => void
-  onSelectNode: (node: DataflowNode) => void
+  onSelectNode: (node: DataflowNode, iterIndex?: number) => void
   onSelectCall: (call: CodemodeCall) => void
   onSelectReturn: () => void
 }) {
@@ -401,7 +408,7 @@ export function CodemodeModal({
     })
   }
 
-  const handleSelectNode = (node: DataflowNode) => push({ kind: "node", nodeId: node.id })
+  const handleSelectNode = (node: DataflowNode, iterIndex?: number) => push({ kind: "node", nodeId: node.id, iterIndex })
   const handleSelectCall = (call: CodemodeCall) => {
     const matched = nodeByCallId.get(call.id)
     if (matched) push({ kind: "node", nodeId: matched.id })
@@ -525,7 +532,7 @@ export function CodemodeModal({
                   )}
                   {mobileTab === "result" && (
                     <div className="overflow-y-auto pb-8">
-                      <ReturnPayloadView result={result} summary={summary} graph={graph} onDrill={push} />
+                      <ReturnPayloadView result={result} summary={summary} calls={calls} graph={graph} onDrill={push} />
                     </div>
                   )}
                 </div>
@@ -549,7 +556,7 @@ export function CodemodeModal({
                   {layout === "result" && (
                     <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
                       <div className="mx-auto max-w-5xl">
-                        <ReturnPayloadView result={result} summary={summary} graph={graph} onDrill={push} />
+                        <ReturnPayloadView result={result} summary={summary} calls={calls} graph={graph} onDrill={push} />
                       </div>
                     </div>
                   )}
@@ -662,7 +669,7 @@ export function CodemodeModal({
 
                         {rightTab === "result" && (
                           <div className="min-h-0 flex-1 overflow-auto p-5">
-                            <ReturnPayloadView result={result} summary={summary} graph={graph} onDrill={push} />
+                            <ReturnPayloadView result={result} summary={summary} calls={calls} graph={graph} onDrill={push} />
                           </div>
                         )}
 
@@ -720,7 +727,7 @@ export function CodemodeModal({
               data-modal="codemode-return"
             >
               <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-5 pt-5 pb-12 max-sm:px-3.5">
-                <ReturnPayloadView result={result} summary={summary} graph={graph} onDrill={push} />
+                <ReturnPayloadView result={result} summary={summary} calls={calls} graph={graph} onDrill={push} />
                 {code && (
                   <CodemodeScriptView
                     code={code}
@@ -788,6 +795,7 @@ export function CodemodeModal({
                 code={code}
                 graph={graph}
                 summary={summary}
+                initialIter={layer.kind === "node" ? layer.iterIndex : undefined}
                 onDrill={push}
               />
             )}

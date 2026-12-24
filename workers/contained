@@ -1,11 +1,8 @@
 #!/bin/bash
-# contained: a job's Claude Code inside an Apple container (rexcel set, a message formula without --uncontained). The engine types it into the cel
-# in place of its agent, in the job's worktree:   workers/contained JOB.json [CLAUDE ARGS...]   (--model M, from the engine)
+# contained: a job's Claude Code inside an Apple container. workers/runner.ts runs it in the job's worktree:
+#   workers/contained JOB.json --headless [CLAUDE ARGS...]   one turn: the prompt on stdin, stream-json on stdout
 #   workers/contained JOB.json --exec CMD [ARGS...]   the same container with CMD in place of Claude and no credential
 #                    (the mount lint, isolation checks; -t only when stdin is a terminal)
-# The cel stays an ordinary Rex block: the container's TTY is the cel's, so the sheet shows Claude's TUI, Rex sees its
-# status and bell, and the engine types into it. This process is the container CLI under the name claude-contained
-# (exec -a), which engine.lua counts as the agent; its argv carries --model, as the plain agent's does.
 #
 # What the container sees (the Mac path of each, so the worktree's .git file and the brief's ~ path still resolve):
 #   the worktree, read-write;
@@ -46,18 +43,11 @@ job=${1:-}
 [ -f "$job" ] || { echo "usage: contained JOB.json [CLAUDE ARGS...]" >&2; exit 2; }
 H=$(cd "$(dirname "$job")/.." && pwd -P) # the home whose jobs/ holds the record
 shift
-# The one --settings object (as engine.lua AGENT's) also carries Claude Code hooks (
-# workers/hooks.ts): each event appends its stdin payload plus _ts (ms) as one line to /scratch/hook-events.jsonl
-# (<home>/contained/<id>/scratch on the Mac), which events.ts reads onto the job's record and decides on. Tiny and
-# silent: exit 0 always, 5 s timeout, stderr dropped, nothing on stdout; jq is in the image. Built with jq here; without it, no hooks.
-hookcmd='jq -c "._ts=(now*1000|floor)" >> /scratch/hook-events.jsonl 2>/dev/null; exit 0'
-settings=$(jq -cn --arg c "$hookcmd" '{preferredNotifChannel: "terminal_bell", promptSuggestionEnabled: false,
-  hooks: (["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "PermissionRequest", "Notification", "SessionEnd"]
-    | map({key: ., value: [{hooks: [{type: "command", command: $c, timeout: 5}]}]}) | from_entries)}' 2> /dev/null) ||
-  settings='{"preferredNotifChannel":"terminal_bell","promptSuggestionEnabled":false}'
-run=(claude --settings "$settings" "$@") it=-it argv0=claude-contained
-if [ "${1:-}" = --exec ]; then shift; run=("$@"); argv0=contained-exec; [ -t 0 ] || it=-i; fi
-if [ "${1:-}" = --headless ]; then shift; run=(claude -p --output-format stream-json --verbose --permission-mode auto --settings "$settings" "$@"); it=-i; argv0=claude-contained; fi
+settings='{"preferredNotifChannel":"terminal_bell","promptSuggestionEnabled":false}'
+run=() it=-i argv0=claude-contained
+if [ "${1:-}" = --exec ]; then shift; run=("$@"); argv0=contained-exec; [ ! -t 0 ] || it=-it; fi
+if [ "${1:-}" = --headless ]; then shift; run=(claude -p --output-format stream-json --verbose --permission-mode auto --settings "$settings" "$@"); fi
+[ "${#run[@]}" -gt 0 ] || { echo "contained: --headless or --exec" >&2; exit 2; }
 fail() { echo "contained: $*" >&2; exit 1; }
 id=$(jq -r '.id // empty' "$job"); wt=$(jq -r '.worktree // empty' "$job"); brief=$(jq -r '.brief // empty' "$job")
 data=$(jq -r '.data.cwd // empty' "$job")
@@ -176,10 +166,11 @@ if [ -n "$gd" ]; then
   fi
 fi
 "$C" network inspect "$name" > /dev/null 2>&1 || "$C" network create --label "log.job=$id" --label "log.home=$H" "$name" > /dev/null || fail "network create $name failed"
-[ "$argv0" = claude-contained ] && [ "$it" = -it ] && printf '\e]0;%s (contained)\a' "$name"
+gn=$(git config --global user.name) ge=$(git config --global user.email) # the container has no git config of its own
 exec -a "$argv0" "$C" run --rm "$it" --init --name "$name" --label "log.job=$id" --label "log.home=$H" --network "$name" \
   --cap-add CAP_NET_ADMIN -e "LOG_ALLOW=$allow" \
   -c "${LOG_WORKER_CPUS:-4}" -m "${LOG_WORKER_MEMORY:-4G}" -w "$wt" "${m[@]}" \
   -e CLAUDE_CODE_OAUTH_TOKEN -e CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 -e "HOME=$HOME" -e "LOG_UID=$(id -u)" -e "LOG_GID=$(id -g)" -e "LOG_JOB=$id" \
+  -e "GIT_AUTHOR_NAME=$gn" -e "GIT_AUTHOR_EMAIL=$ge" -e "GIT_COMMITTER_NAME=$gn" -e "GIT_COMMITTER_EMAIL=$ge" \
   -e "REX_BLOCK=${REX_BLOCK:-}" -e "REX_SESSION=${REX_SESSION:-}" -e "TERM=${TERM:-xterm-256color}" -e "COLORTERM=${COLORTERM:-}" \
   "$image" "${run[@]}"

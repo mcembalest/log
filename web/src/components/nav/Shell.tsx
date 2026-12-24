@@ -5,6 +5,7 @@ import { type ReactNode } from "react"
 import { ArrowUpDown, ChevronRight, Search } from "lucide-react"
 import { Modal } from "@/components/Modal"
 import { SystemIcon } from "@/components/systems"
+import { iconToneBg, type IconTone } from "@/components/FileIcon"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -64,8 +65,8 @@ export function NavShell({
   const me = ORGANS.find((o) => o.organ === organ)!
   const under = !back && (
     <div className="flex flex-col gap-1.5 px-1 pb-1">
-      <div className="flex max-w-2xl items-center gap-1">
-        <div className="relative min-w-0 flex-1">
+      <div className="flex max-w-4xl flex-wrap items-center gap-1.5">
+        <div className="relative min-w-44 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={placeholder} className="pl-8 text-base md:text-sm" data-nav-search />
         </div>
@@ -141,6 +142,8 @@ export function NavGroup({ id, title, count, right, open: byDefault = true, chil
 // wraps it.
 export function NavRow({
   icon,
+  tone = "slate",
+  tag,
   title,
   meta,
   alert,
@@ -153,6 +156,8 @@ export function NavRow({
   ...data
 }: {
   icon: ReactNode
+  tone?: IconTone
+  tag?: ReactNode
   title: ReactNode
   meta?: ReactNode
   alert?: ReactNode
@@ -163,34 +168,40 @@ export function NavRow({
   action?: ReactNode
   live?: boolean
 } & Record<`data-${string}`, unknown>) {
-  // live: the meta holds its own buttons (the Library's byline), so the row is a div with the title's button stretched over
-  // it (a button can't hold buttons), as the old Library row did; the meta's buttons sit on top.
+  const iconWrap = cn(
+    "flex size-9 shrink-0 items-center justify-center rounded-lg transition-colors duration-100 [&_svg]:size-4.5 group-hover/row:ring-1 group-hover/row:ring-border/80",
+    iconToneBg(tone),
+  )
   const row = live ? (
-    <Item asChild className={cn("relative w-auto min-w-0 flex-1 flex-nowrap gap-3 rounded-lg border-0 px-1.5 py-1.5 hover:bg-muted", faint && "opacity-60")}>
+    <Item asChild className={cn("group/row relative w-auto min-w-0 flex-1 flex-nowrap gap-3 rounded-lg border-0 px-2 py-1.5 transition-colors duration-100 hover:bg-muted/80", faint && "opacity-60")}>
     <div {...data}>
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4.5">{icon}</span>
+      <span className={iconWrap}>{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
-          <button onClick={onOpen} className={cn("truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring/50", serif && "font-serif")}>
+          <button onClick={onOpen} className={cn("cursor-pointer truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-2 focus-visible:after:ring-ring/50", serif && "font-serif")}>
             {title}
           </button>
+          {tag}
           {alert}
         </span>
         {meta && <span className="block truncate text-xs text-muted-foreground">{meta}</span>}
       </span>
+      <ChevronRight className="pointer-events-none size-4 shrink-0 text-muted-foreground/70 opacity-0 transition-all duration-100 group-hover/row:translate-x-0.5 group-hover/row:opacity-100" />
     </div>
     </Item>
   ) : (
-    <Item asChild className={cn("w-auto min-w-0 flex-1 flex-nowrap gap-3 rounded-lg border-0 px-1.5 py-1.5 hover:bg-muted active:bg-muted", faint && "opacity-60")}>
-    <button onClick={onOpen} className="text-left" {...data}>
-      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4.5">{icon}</span>
+    <Item asChild className={cn("group/row w-auto min-w-0 flex-1 flex-nowrap gap-3 rounded-lg border-0 px-2 py-1.5 transition-colors duration-100 hover:bg-muted/80 active:bg-muted", faint && "opacity-60")}>
+    <button onClick={onOpen} className="cursor-pointer text-left" {...data}>
+      <span className={iconWrap}>{icon}</span>
       <span className="min-w-0 flex-1">
         <span className="flex items-center gap-1.5">
           <span className={cn("truncate text-sm font-medium", serif && "font-serif")}>{title}</span>
+          {tag}
           {alert}
         </span>
         {meta && <span className="block truncate text-xs text-muted-foreground">{meta}</span>}
       </span>
+      <ChevronRight className="pointer-events-none size-4 shrink-0 text-muted-foreground/70 opacity-0 transition-all duration-100 group-hover/row:translate-x-0.5 group-hover/row:opacity-100" />
     </button>
     </Item>
   )

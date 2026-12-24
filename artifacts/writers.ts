@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { closeSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import { ROOT as CLAUDE_PROJECTS, readSession, sessionsSince } from "../usage/claudecode.ts";
 import { openStore } from "../workers/jobs.ts";
@@ -35,15 +35,6 @@ const tailLines = (file, needle) => {
 		return [];
 	} finally {
 		if (fd !== undefined) closeSync(fd);
-	}
-};
-// Same file: the same path, or (a symlinked dir) the same real path.
-const samePath = (p, path) => {
-	if (p === path) return true;
-	try {
-		return realpathSync(p) === realpathSync(path);
-	} catch {
-		return false;
 	}
 };
 const wroteIn = (file, path, from, to, cwd) =>

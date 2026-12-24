@@ -12,7 +12,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Check, ChevronLeft, ChevronRight, Copy, Ellipsis, ExternalLink, Folder, Maximize2, Minimize2, RefreshCw, Search, Share2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Copy, Ellipsis, ExternalLink, Maximize2, Minimize2, RefreshCw, Search, Share2, X } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { CheckOutput, useCheck } from "@/components/ArtifactCheck";
 import { FindBar, FindLayer, type FindMarks } from "@/components/FindBar";
@@ -20,11 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { createPortal } from "react-dom";
 import Markdown from "react-markdown";
 import { toast } from "sonner";
-import {
-  Composer,
-  draftKey,
-  readDraft,
-} from "@/components/Composer";
+import { Composer, draftKey, readDraft } from "@/components/Composer";
 import { InfoHost } from "@/components/InfoModal";
 import { Replies } from "@/components/Message";
 import { Sender, viewerMarkdown } from "@/components/Prose";
@@ -62,6 +58,7 @@ import { markRoom } from "@/lib/use";
 import { postOnce } from "@/lib/send";
 import { usd } from "@/lib/cost";
 import { CostPill } from "@/components/CostPill";
+import { RoomIcon } from "@/components/FileIcon";
 import { Num } from "@/components/Num";
 import { costIn, useThreadCosts } from "@/lib/threadCost";
 import { embedFetch } from "@/lib/embed";
@@ -197,7 +194,7 @@ function Breadcrumb({ id, title, room }: { id: number; title: string; room: bool
           </span>
         </Fragment>
       ))}
-      {room && <Folder className="size-3.5 shrink-0 text-muted-foreground" />}
+      {room && <RoomIcon open archive={title === "Archive"} className="size-3.5" />}
       <span className="shrink-0 pr-0.5 truncate max-w-[14rem]">{title}</span>
     </nav>
   );
@@ -210,7 +207,7 @@ function RoomPanel({ id }: { id: number }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-room-panel>
       <div className="flex items-center gap-1.5 border-b px-3 py-2 text-xs text-muted-foreground">
-        <Folder className="size-3.5" />
+        <RoomIcon open className="size-3.5" />
         {n} {n === 1 ? "item" : "items"}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">

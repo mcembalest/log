@@ -9,7 +9,7 @@ const DAY = 86_400_000;
 const STORES = { cels: "cels", memory: "memory rows", artifacts: "~/Artifacts", code: "~/Code", clock: "daily rounds", listener: "listeners", server: "server notices" };
 const TOOLS = [
 	[/git commit/, "code", "commit"],
-	[/rexcel set /, "cels", "job"],
+	[/rexcel (?:set|run) /, "cels", "job"],
 	[/tools\.memory\(\{\s*write|"write":\s*\{/, "memory", "remembers"],
 ];
 

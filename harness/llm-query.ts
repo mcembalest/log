@@ -5,7 +5,7 @@
 // spend budgets, and skips halted providers (failover-aware).
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import type { AssistantMessage, Context as ModelContext, ImageContent, Model, Api, Models, SimpleStreamOptions } from "@earendil-works/pi-ai";
+import type { AssistantMessage, Context as ModelContext, ImageContent, Model, Api, Models, SimpleStreamOptions, TextContent, Tool, ToolCall, Usage } from "@earendil-works/pi-ai";
 import { defineExtension, defineTool, wrapTool, type Extension, type JsonObject, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { CODEMODE_TOOL_NAME, type CodemodeGlobal } from "@earendil-works/pi-durable/codemode";
 import { arr, bool, lit, num, obj, opt, str, unknown } from "@earendil-works/pi-schema";
@@ -20,6 +20,8 @@ export const LLM_QUERY_MAX_USD_DEFAULT = 2.0;
 export const LLM_QUERY_MAX_TOKENS_DEFAULT = 2048;
 export const LLM_QUERY_MAX_TOKENS_CAP = 16_384;
 export const LLM_QUERY_MAX_INPUT_CHARS = 200_000;
+export const LLM_QUERY_RECURSIVE_TURNS_DEFAULT = 8;
+export const LLM_QUERY_RECURSIVE_TURNS_CAP = 24;
 
 export type LiveSys2Stream = {
 	callId: string;
@@ -78,6 +80,17 @@ const LlmQueryParams = obj(
 		temperature: opt(num({ description: "Sampling temperature (0..2)." })),
 		json: opt(bool({ description: "When true, strip optional code fences and parse JSON into `parsed`." })),
 		images: opt(arr(ImageBlockSchema, { description: "Optional image blocks ({ type: 'image', data, mimeType })." })),
+		recursive: opt(
+			bool({
+				description:
+					"When true, equip this child call with its own full `codemode` sandbox (tools, `models.classify`, `models.complete`, and further recursive `llm_query` calls to arbitrary depth, sharing the root script budget).",
+			}),
+		),
+		maxTurns: opt(
+			num({
+				description: `The user model turns inside a recursive child universe (default ${LLM_QUERY_RECURSIVE_TURNS_DEFAULT}, cap ${LLM_QUERY_RECURSIVE_TURNS_CAP}). Ignored unless recursive is true.`,
+			}),
+		),
 	},
 	{ open: true },
 );
@@ -90,6 +103,10 @@ const LlmQueryOutput = obj(
 		model: str(),
 		stopReason: str(),
 		maxTokens: opt(num()),
+		recursive: opt(bool()),
+		depth: opt(num()),
+		turns: opt(num()),
+		codemodeCalls: opt(num()),
 		errorMessage: opt(str()),
 		usage: opt(
 			obj({
@@ -334,7 +351,7 @@ export const normalizeModelsCompleteArgs = (rawArgs: unknown): JsonObject => {
 				}
 			}
 		}
-		for (const k of ["reasoning", "maxTokens", "temperature", "json"] as const) {
+		for (const k of ["reasoning", "maxTokens", "temperature", "json", "recursive", "maxTurns"] as const) {
 			if (mergedOpts[k] === undefined && objIn[k] !== undefined) mergedOpts[k] = objIn[k];
 		}
 	}
@@ -353,6 +370,8 @@ export const normalizeModelsCompleteArgs = (rawArgs: unknown): JsonObject => {
 	if (typeof mergedOpts.maxTokens === "number") out.maxTokens = mergedOpts.maxTokens;
 	if (typeof mergedOpts.temperature === "number") out.temperature = mergedOpts.temperature;
 	if (typeof mergedOpts.json === "boolean") out.json = mergedOpts.json;
+	if (typeof mergedOpts.recursive === "boolean") out.recursive = mergedOpts.recursive;
+	if (typeof mergedOpts.maxTurns === "number") out.maxTurns = mergedOpts.maxTurns;
 	return out;
 };
 
@@ -362,6 +381,84 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 	const maxUsd = options.maxUsd ?? (() => llmQueryMaxUsd());
 	const sem = createSemaphore(concurrency);
 	const budgets = new Map<string, ScriptBudget>();
+	let codemodeToolDescription =
+		"Run JavaScript in a sandbox (`await tools.<name>(args)`, `models.classify(...)`, `models.complete(...)`, `tools.llm_query({ ..., recursive: true })`). Return compact results.";
+
+	const addUsage = (acc: Usage | undefined, next: Usage | undefined): Usage | undefined => {
+		if (!next) return acc;
+		if (!acc) {
+			return {
+				input: next.input,
+				output: next.output,
+				cacheRead: next.cacheRead,
+				cacheWrite: next.cacheWrite,
+				totalTokens: next.totalTokens,
+				cost: {
+					input: next.cost.input,
+					output: next.cost.output,
+					cacheRead: next.cost.cacheRead,
+					cacheWrite: next.cost.cacheWrite,
+					total: next.cost.total,
+				},
+			};
+		}
+		return {
+			input: acc.input + next.input,
+			output: acc.output + next.output,
+			cacheRead: acc.cacheRead + next.cacheRead,
+			cacheWrite: acc.cacheWrite + next.cacheWrite,
+			totalTokens: acc.totalTokens + next.totalTokens,
+			cost: {
+				input: acc.cost.input + next.cost.input,
+				output: acc.cost.output + next.cost.output,
+				cacheRead: acc.cost.cacheRead + next.cost.cacheRead,
+				cacheWrite: acc.cost.cacheWrite + next.cost.cacheWrite,
+				total: acc.cost.total + next.cost.total,
+			},
+		};
+	};
+
+	const formatNestedContent = (nested: {
+		structuredOutput?: unknown;
+		output?: readonly unknown[];
+		diagnostics?: readonly { severity?: string; message?: string }[];
+		isError?: boolean;
+	}): (TextContent | ImageContent)[] => {
+		const out: (TextContent | ImageContent)[] = [];
+		const pushItem = (item: unknown) => {
+			if (typeof item === "string") {
+				if (item.length > 0) out.push({ type: "text", text: item });
+				return;
+			}
+			if (!item || typeof item !== "object") {
+				if (item !== undefined) out.push({ type: "text", text: JSON.stringify(item) });
+				return;
+			}
+			if (Array.isArray(item)) {
+				for (const sub of item) pushItem(sub);
+				return;
+			}
+			const b = item as Record<string, unknown>;
+			if (b.type === "text" && typeof b.text === "string") out.push({ type: "text", text: b.text });
+			else if (b.type === "image" && typeof b.data === "string" && typeof b.mimeType === "string") {
+				out.push({ type: "image", data: b.data, mimeType: b.mimeType });
+			} else {
+				out.push({ type: "text", text: JSON.stringify(b) });
+			}
+		};
+		if (nested.structuredOutput !== undefined) {
+			pushItem(nested.structuredOutput);
+		} else if (Array.isArray(nested.output)) {
+			pushItem(nested.output);
+		}
+		const diagText = (nested.diagnostics ?? [])
+			.filter((d) => d && typeof d.message === "string" && (nested.isError || d.severity === "error"))
+			.map((d) => d.message!)
+			.join("\n");
+		if (diagText) out.push({ type: "text", text: diagText });
+		if (out.length === 0) out.push({ type: "text", text: nested.isError ? "Tool execution failed." : "ok" });
+		return out;
+	};
 
 	const pruneBudgets = (now: number) => {
 		if (budgets.size <= 64) return;
@@ -441,6 +538,31 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 					? Math.max(0, Math.min(2, args.temperature))
 					: undefined;
 
+			const isRecursive = args.recursive === true;
+			const maxTurns = isRecursive
+				? typeof args.maxTurns === "number" && Number.isFinite(args.maxTurns)
+					? Math.max(1, Math.min(LLM_QUERY_RECURSIVE_TURNS_CAP, Math.floor(args.maxTurns)))
+					: LLM_QUERY_RECURSIVE_TURNS_DEFAULT
+				: 1;
+			const slashCount = (api.callId ?? "").split("/").length - 1;
+			const depth = Math.max(1, Math.ceil(slashCount / 2));
+
+			const recursiveTools: Tool[] | undefined = isRecursive
+				? [
+						{
+							name: CODEMODE_TOOL_NAME,
+							description: codemodeToolDescription,
+							parameters: {
+								type: "object",
+								properties: {
+									code: { type: "string", description: "Raw JavaScript source." },
+								},
+								required: ["code"],
+							},
+						},
+					]
+				: undefined;
+
 			const userContent =
 				Array.isArray(args.images) && args.images.length > 0
 					? [{ type: "text" as const, text: prompt }, ...args.images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType }))]
@@ -448,10 +570,9 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 			const modelContext: ModelContext = {
 				...(args.system ? { systemPrompt: args.system } : {}),
 				messages: [{ role: "user", content: userContent, timestamp: now }],
+				...(recursiveTools ? { tools: recursiveTools } : {}),
 			};
 
-			await sem.acquire(context.abortSignal);
-			let msg: AssistantMessage;
 			const liveKey = api.callId || `task:${api.taskId}`;
 			const streamModelLabel = `${resolved.provider}/${resolved.id}`;
 			const streamOpts = {
@@ -461,59 +582,134 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 				...(context.abortSignal !== undefined ? { signal: context.abortSignal } : {}),
 				telemetry: context.telemetry,
 			};
-			try {
-				if (typeof api.models.streamSimple === "function") {
-					const startedAt = Date.now();
-					const liveEntry: LiveSys2Stream = {
-						callId: liveKey,
-						model: streamModelLabel,
-						chars: 0,
-						thinkingChars: 0,
-						tail: "",
-						thinkingTail: "",
-						startedAt,
-						updatedAt: startedAt,
-					};
-					liveSys2Streams.set(liveKey, liveEntry);
-					const evStream = api.models.streamSimple(resolved, modelContext, streamOpts);
-					for await (const ev of evStream) {
-						if (ev.type === "text_delta" && ev.delta) {
-							liveEntry.chars += ev.delta.length;
-							liveEntry.tail = (liveEntry.tail + ev.delta).slice(-320);
-							liveEntry.updatedAt = Date.now();
-						} else if (ev.type === "thinking_delta" && ev.delta) {
-							liveEntry.thinkingChars += ev.delta.length;
-							liveEntry.thinkingTail = (liveEntry.thinkingTail + ev.delta).slice(-200);
-							liveEntry.updatedAt = Date.now();
+
+			const runOneModelTurn = async (): Promise<AssistantMessage> => {
+				// Release semaphore immediately after the LLM turn so child codemode/llm_query calls never deadlock at any depth.
+				await sem.acquire(context.abortSignal);
+				try {
+					if (typeof api.models.streamSimple === "function") {
+						const startedAt = Date.now();
+						const liveEntry: LiveSys2Stream = {
+							callId: liveKey,
+							model: streamModelLabel,
+							chars: 0,
+							thinkingChars: 0,
+							tail: "",
+							thinkingTail: "",
+							startedAt,
+							updatedAt: startedAt,
+						};
+						liveSys2Streams.set(liveKey, liveEntry);
+						const evStream = api.models.streamSimple(resolved, modelContext, streamOpts);
+						for await (const ev of evStream) {
+							if (ev.type === "text_delta" && ev.delta) {
+								liveEntry.chars += ev.delta.length;
+								liveEntry.tail = (liveEntry.tail + ev.delta).slice(-320);
+								liveEntry.updatedAt = Date.now();
+							} else if (ev.type === "thinking_delta" && ev.delta) {
+								liveEntry.thinkingChars += ev.delta.length;
+								liveEntry.thinkingTail = (liveEntry.thinkingTail + ev.delta).slice(-200);
+								liveEntry.updatedAt = Date.now();
+							}
 						}
+						return await evStream.result();
 					}
-					msg = await evStream.result();
-				} else {
-					msg = await api.models.completeSimple(resolved, modelContext, streamOpts);
+					return await api.models.completeSimple(resolved, modelContext, streamOpts);
+				} finally {
+					liveSys2Streams.delete(liveKey);
+					sem.release();
 				}
-			} finally {
-				liveSys2Streams.delete(liveKey);
-				sem.release();
+			};
+
+			let msg!: AssistantMessage;
+			let totalUsage: Usage | undefined;
+			let turns = 0;
+			let codemodeCalls = 0;
+			const thinkingParts: string[] = [];
+
+			for (let turn = 0; turn < maxTurns; turn++) {
+				if (turn > 0) {
+					if (budget.calls >= callLimit) {
+						throw new Error(`llm_query: script call budget exceeded (${budget.calls}/${callLimit} calls).`);
+					}
+					if (budget.usd >= usdLimit) {
+						throw new Error(`llm_query: script spend budget exceeded ($${budget.usd.toFixed(3)}/$${usdLimit.toFixed(2)}).`);
+					}
+					budget.calls++;
+				}
+				// On the final turn of a multi-turn recursive child, withdraw tools so the child synthesizes its final answer instead of returning empty toolUse text.
+				if (isRecursive && maxTurns > 1 && turn === maxTurns - 1) {
+					delete modelContext.tools;
+				}
+				turns++;
+				msg = await runOneModelTurn();
+				totalUsage = addUsage(totalUsage, msg.usage);
+				const turnCost = msg.usage?.cost?.total ?? 0;
+				budget.usd += turnCost;
+				budget.touchedAt = api.now();
+
+				for (const b of msg.content ?? []) {
+					if ((b as any)?.type === "thinking" && typeof (b as any)?.thinking === "string") {
+						thinkingParts.push((b as any).thinking);
+					}
+				}
+
+				if (!isRecursive || msg.stopReason !== "toolUse") break;
+				const toolCalls = (msg.content ?? []).filter((b): b is ToolCall => b?.type === "toolCall" && typeof b?.id === "string" && typeof b?.name === "string");
+				if (toolCalls.length === 0 || turn + 1 >= maxTurns) break;
+
+				modelContext.messages.push(msg);
+				const results = await Promise.all(
+					toolCalls.map(async (tc) => {
+						if (tc.name !== CODEMODE_TOOL_NAME) {
+							return {
+								role: "toolResult" as const,
+								toolCallId: tc.id,
+								toolName: tc.name,
+								content: [{ type: "text" as const, text: `Tool "${tc.name}" is unavailable directly; run it inside codemode.` }],
+								isError: true,
+								timestamp: api.now(),
+							};
+						}
+						codemodeCalls++;
+						const code = typeof tc.arguments?.code === "string" ? tc.arguments.code : "";
+						try {
+							const nested = await api.executeTool(CODEMODE_TOOL_NAME, { code }, context);
+							return {
+								role: "toolResult" as const,
+								toolCallId: tc.id,
+								toolName: tc.name,
+								content: formatNestedContent(nested),
+								isError: Boolean(nested.isError),
+								timestamp: api.now(),
+							};
+						} catch (err: unknown) {
+							const errMsg = err instanceof Error ? err.message : String(err);
+							return {
+								role: "toolResult" as const,
+								toolCallId: tc.id,
+								toolName: tc.name,
+								content: [{ type: "text" as const, text: errMsg }],
+								isError: true,
+								timestamp: api.now(),
+							};
+						}
+					}),
+				);
+				modelContext.messages.push(...results);
 			}
 
-			const costUsd = msg.usage?.cost?.total ?? 0;
-			budget.usd += costUsd;
-			budget.touchedAt = api.now();
-
+			const costUsd = totalUsage?.cost?.total ?? 0;
 			const replyText = extractReplyText(msg);
-			const thinkingText = (msg.content ?? [])
-				.filter((b: any) => b?.type === "thinking" && typeof b?.thinking === "string")
-				.map((b: any) => b.thinking)
-				.join("\n")
-				.trim();
+			const thinkingText = thinkingParts.join("\n").trim();
 			const modelLabel = `${resolved.provider}/${resolved.id}`;
-			const usageSummary = msg.usage
+			const usageSummary = totalUsage
 				? {
-						input: msg.usage.input,
-						output: msg.usage.output,
-						cacheRead: msg.usage.cacheRead,
-						cacheWrite: msg.usage.cacheWrite,
-						totalTokens: msg.usage.totalTokens,
+						input: totalUsage.input,
+						output: totalUsage.output,
+						cacheRead: totalUsage.cacheRead,
+						cacheWrite: totalUsage.cacheWrite,
+						totalTokens: totalUsage.totalTokens,
 						costUsd,
 					}
 				: undefined;
@@ -535,20 +731,24 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 				model: modelLabel,
 				stopReason: msg.stopReason,
 				maxTokens,
+				...(isRecursive ? { recursive: true, depth, turns, codemodeCalls } : {}),
 				...(errorMessage !== undefined ? { errorMessage } : {}),
 				...(usageSummary !== undefined ? { usage: usageSummary } : {}),
 			};
 
+			const recLabel = isRecursive ? ` d${depth}/${turns}t/${codemodeCalls}cm` : "";
 			return {
 				output: [
 					{
 						type: "text",
-						text: isError ? `llm_query ${modelLabel} ${msg.stopReason}: ${errorMessage ?? ""}`.trim() : `llm_query ${modelLabel} (${usageSummary?.totalTokens ?? 0} tok)`,
+						text: isError
+							? `llm_query ${modelLabel}${recLabel} ${msg.stopReason}: ${errorMessage ?? ""}`.trim()
+							: `llm_query ${modelLabel}${recLabel} (${usageSummary?.totalTokens ?? 0} tok)`,
 					},
 				],
 				structuredOutput,
 				...(isError ? { isError: true } : {}),
-				...(msg.usage !== undefined ? { usage: msg.usage } : {}),
+				...(totalUsage !== undefined ? { usage: totalUsage } : {}),
 			};
 		},
 	});
@@ -575,10 +775,15 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 			name: "dual-rlm",
 			tools: [tool],
 			wraps: [
-				wrapTool({ name: CODEMODE_TOOL_NAME } as any, (cmTool: any) => ({
-					...cmTool,
-					description: `${cmTool.description}\n- \`models.complete(model, promptOrContext, options?)\` / \`tools.llm_query({ prompt, system?, model?, reasoning?, maxTokens?, temperature?, json?, images? })\`: fresh-context System Two chat call (metered, budgeted; up to ${concurrency()} concurrent).`,
-				})),
+				wrapTool({ name: CODEMODE_TOOL_NAME } as any, (cmTool: any) => {
+					const desc = `${cmTool.description}\n- \`models.complete(model, promptOrContext, options?)\` / \`tools.llm_query({ prompt, system?, model?, reasoning?, maxTokens?, temperature?, json?, images?, recursive?, maxTurns? })\`: fresh-context System Two chat call (metered, budgeted; up to ${concurrency()} concurrent). Set \`recursive: true\` to give the child call its own full \`codemode\` sandbox (tools, \`models.classify\`, \`models.complete\`, and further recursive \`llm_query\` calls to arbitrary depth, sharing the root script budget).`;
+					codemodeToolDescription = desc;
+					return {
+						...cmTool,
+						callers: ["model", "tools"],
+						description: desc,
+					};
+				}),
 			],
 		});
 

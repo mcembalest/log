@@ -1,9 +1,7 @@
-// Lightweight shell & embedded-heredoc AST decomposer for Codemode wiring diagrams.
-// Expands opaque `tools.bash({ command })` calls into structured monoidal sub-circuit stages:
-//   - `for x in a b c; do body; done` -> loop scope (↻ ×N) wired to body pipeline
-//   - `cmd1 | cmd2 | cmd3`            -> typed pipe chain (grep/rg -> filter, awk/sed -> map, head/tail -> slice, sort/uniq -> sort, wc -> reduce)
-//   - `cmd1 && cmd2`                  -> sequential effect/command stages
-//   - `python3 - << 'EOF' ... EOF`    -> embedded Python loop/read/aggregate stages
+// Shell decomposer for Codemode wiring diagrams: turns one `tools.bash({ command })` script into stages.
+//   - statements (newline, `;`) each get a branch, in order, and their printed output meets at ⊕ stdout
+//   - silent statements (sleep, > /dev/null, X=...) sit on the trunk: what follows hangs below them
+//   - `a | b` and `a && b` chain; for / while / if nest; python (-c or heredoc) opens into its own loops
 import type { DataflowNodeKind, PureOpClass } from "@/lib/js-dataflow"
 
 export type SubStage = {
@@ -13,8 +11,14 @@ export type SubStage = {
   opLabel: string
   detail?: string
   source: string
+  /** Shell variable this stage fills (X=$(...)) */
+  varName?: string
   edgeKind?: "data" | "control" | "effect"
   edgeLabel?: string
+  /** Stages feeding this one, by index; [] = the bash call itself */
+  from: number[]
+  /** The stage whose output is the call's result */
+  isOut?: boolean
 }
 
 /** Extract the raw command string from a runtime `call.args` or JS AST `tools.bash({ command: ... })` slice. */
@@ -43,57 +47,111 @@ export function extractBashCommand(argsOrSource: string): string | null {
     .trim()
 }
 
-/** Quote-aware splitter for single-character (`|`, `;`) or two-character (`&&`) shell delimiters. */
-function splitShell(src: string, delim: "|" | "&&" | ";"): string[] {
-  const out: string[] = []
+const REDIRECT = /\s*(?:\d?>&\d|&?\d?>{1,2}\s*\/dev\/null)/g
+const ENV_PREFIX = /^(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'$]*)\s+)+(?=\S)/
+
+type Part = { text: string; op: string }
+
+/** Split at top level only: quotes, $(...), heredocs and for/while/if/case blocks stay whole. op is what came before the part. */
+function splitShell(src: string, mode: "stmt" | "pipe"): Part[] {
+  const out: Part[] = []
   let cur = ""
-  let quote: "'" | '"' | null = null
-  let parenDepth = 0
-  for (let i = 0; i < src.length; i++) {
+  let op = ""
+  let quote = ""
+  let parens = 0
+  let blocks = 0
+  let cmdPos = true
+  let tags: string[] = []
+  const cut = (next: string) => {
+    if (cur.trim()) out.push({ text: cur.trim(), op })
+    cur = ""
+    op = next
+    cmdPos = true
+  }
+  for (let i = 0; i < src.length; ) {
     const ch = src[i]
-    const next = src[i + 1]
-    if (quote) {
-      cur += ch
-      if (ch === "\\" && quote === '"' && i + 1 < src.length) {
-        cur += src[++i]
-      } else if (ch === quote) {
-        quote = null
-      }
+    if (ch === "\\" && quote !== "'") {
+      cur += src.slice(i, i + 2)
+      i += 2
       continue
     }
-    if (ch === "'" || ch === '"') {
+    if (quote) {
+      if (ch === quote) quote = ""
+      cur += ch
+      i++
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === "\x60") {
       quote = ch
       cur += ch
+      cmdPos = false
+      i++
       continue
     }
-    if (ch === "\\" && i + 1 < src.length) {
-      cur += ch + src[++i]
+    if (ch === "#" && (i === 0 || /\s/.test(src[i - 1]))) {
+      while (i < src.length && src[i] !== "\n") i++
       continue
     }
-    if (ch === "(") parenDepth++
-    else if (ch === ")" && parenDepth > 0) parenDepth--
-
-    if (parenDepth === 0) {
-      if (delim === "&&" && ch === "&" && next === "&") {
-        if (cur.trim()) out.push(cur.trim())
-        cur = ""
-        i++
-        continue
-      }
-      if (delim === "|" && ch === "|" && next !== "|" && src[i - 1] !== "|") {
-        if (cur.trim()) out.push(cur.trim())
-        cur = ""
-        continue
-      }
-      if (delim === ";" && ch === ";") {
-        if (cur.trim()) out.push(cur.trim())
-        cur = ""
-        continue
-      }
+    const here = ch === "<" && src[i - 1] !== "<" ? src.slice(i).match(/^<<-?\s*(['"]?)([A-Za-z_]\w*)\1/) : null
+    if (here) {
+      tags.push(here[2])
+      cur += here[0]
+      i += here[0].length
+      continue
     }
+    if (ch === "\n" && tags.length) {
+      cur += ch
+      i++
+      while (tags.length && i < src.length) {
+        const nl = src.indexOf("\n", i)
+        const line = src.slice(i, nl < 0 ? src.length : nl)
+        cur += line
+        i += line.length
+        if (line.trim() === tags[0]) tags.shift()
+        if (tags.length && i < src.length) {
+          cur += "\n"
+          i++
+        }
+      }
+      tags = []
+      continue
+    }
+    if (ch === "(") parens++
+    else if (ch === ")" && parens > 0) parens--
+    const word = /[a-z]/.test(ch) && !/[\w$./-]/.test(src[i - 1] ?? " ") ? src.slice(i).match(/^[a-z]+(?![\w./=-])/)?.[0] : undefined
+    if (word && cmdPos && !parens) {
+      if (/^(for|while|until|if|case)$/.test(word)) blocks++
+      else if (/^(done|fi|esac)$/.test(word)) blocks = Math.max(0, blocks - 1)
+      cur += word
+      i += word.length
+      cmdPos = /^(do|then|else|elif|while|until|if)$/.test(word)
+      continue
+    }
+    const two = src.slice(i, i + 2)
+    const top = !parens && !blocks
+    if (two === "&&" || two === "||") {
+      if (top && mode === "stmt") cut(two)
+      else {
+        cur += two
+        cmdPos = true
+      }
+      i += 2
+      continue
+    }
+    if (ch === "|" || ch === ";" || ch === "\n" || (ch === "&" && src[i - 1] !== ">" && src[i + 1] !== ">")) {
+      if (top && (ch === "|") === (mode === "pipe")) cut(ch)
+      else {
+        cur += ch
+        cmdPos = true
+      }
+      i++
+      continue
+    }
+    if (!/\s/.test(ch)) cmdPos = false
     cur += ch
+    i++
   }
-  if (cur.trim()) out.push(cur.trim())
+  cut("")
   return out
 }
 
@@ -102,8 +160,10 @@ const trunc = (s: string, max = 26) => {
   return clean.length > max ? clean.slice(0, max - 1) + "…" : clean
 }
 
-function classifyShellCmd(cmd: string): Omit<SubStage, "edgeKind" | "edgeLabel"> {
-  const c = cmd.trim()
+type Op = Omit<SubStage, "edgeKind" | "edgeLabel" | "from" | "isOut">
+
+function classifyShellCmd(cmd: string): Op {
+  const c = cmd.replace(REDIRECT, "").replace(ENV_PREFIX, "").trim() || cmd.trim()
   const tokens = c.split(/\s+/)
   const bin = (tokens[0] || "").replace(/^.*\//, "")
   const rest = tokens.slice(1).join(" ")
@@ -184,176 +244,205 @@ function classifyShellCmd(cmd: string): Omit<SubStage, "edgeKind" | "edgeLabel">
   }
 }
 
-/** Parse a `python3 - << 'EOF' ... EOF` embedded heredoc into concise AST sub-stages. */
-function parsePythonHeredoc(cmd: string): SubStage[] | null {
-  const m = cmd.match(/python3?[^\n]*<<\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?\s*\n([\s\S]*?)\n\1\b/)
-  if (!m) return null
-  const body = m[2]
-  const stages: SubStage[] = []
+const MAX_STAGES = 18
 
-  // Detect primary for-loops
-  const forRe = /^\s*for\s+([A-Za-z0-9_,\s]+?)\s+in\s+(.+?):/gm
-  const forMatches: Array<{ v: string; over: string; line: string }> = []
-  let fm: RegExpExecArray | null
-  while ((fm = forRe.exec(body)) !== null) {
-    forMatches.push({ v: fm[1].trim(), over: fm[2].trim(), line: fm[0].trim() })
-    if (forMatches.length >= 2) break
+/** Python source as ops in the order they appear: read, loop, filter, http, aggregate, print. */
+function pythonOps(body: string): Op[] {
+  const found: Array<{ at: number; op: Op }> = []
+  const lineAt = (at: number) => {
+    const s = body.lastIndexOf("\n", at) + 1
+    const e = body.indexOf("\n", at)
+    return body.slice(s, e < 0 ? body.length : e).trim()
   }
+  const add = (at: number, op: Omit<Op, "source">) => found.push({ at, op: { ...op, source: lineAt(at) } })
 
-  // Count list items if `for ... in [ ... ]:` spans multiple lines
-  let itemCount: number | null = null
-  const multiList = body.match(/for\s+[A-Za-z0-9_,\s]+?\s+in\s*\[\s*([\s\S]*?)\s*\]\s*:/)
-  if (multiList) {
-    const entries = multiList[1].split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))
-    if (entries.length >= 2) itemCount = entries.length
+  const read = body.match(/\bjson\.loads?\b|\bcsv\.\w*reader\b|\bopen\(|\.read_text\(/)
+  if (read) add(read.index!, { kind: "transform", opClass: "parse", sym: "{}", opLabel: read[0].replace(/[(]|^\./g, ""), detail: "python" })
+  const http = body.match(/\burllib\.request\.\w+\(|\brequests\.\w+\(|\burlopen\(/)
+  if (http) add(http.index!, { kind: "transform", opClass: "fn", sym: "◆", opLabel: "http", detail: "python" })
+
+  let loops = 0
+  for (const m of body.matchAll(/(^|;)([ \t]*)for\s+([\w,\s()*]+?)\s+in\s+/gm)) {
+    if (++loops > 3) break
+    const at = m.index! + m[1].length + m[2].length
+    // The iterable runs to the ":" outside any bracket or string
+    let i = m.index! + m[0].length
+    const start = i
+    let depth = 0
+    let q = ""
+    for (; i < body.length; i++) {
+      const c = body[i]
+      if (q) {
+        if (c === "\\") i++
+        else if (c === q) q = ""
+      } else if (c === "'" || c === '"') q = c
+      else if ("([{".includes(c)) depth++
+      else if (")]}".includes(c)) depth--
+      else if (c === ":" && depth === 0) break
+    }
+    add(at, { kind: "loop", opClass: "loop", sym: "↻", opLabel: "for " + trunc(m[3], 14), detail: "in " + trunc(body.slice(start, i), 22) })
+    const rest = body.slice(i)
+    const cond = rest.match(/^[ \t]*(?:if|elif)\s+([\s\S]+?):[ \t]*(?:\n|\S)/m)
+    const nextLoop = rest.search(/^[ \t]*for\s/m)
+    if (cond && (nextLoop < 0 || cond.index! < nextLoop)) {
+      add(i + cond.index! + cond[0].search(/\S/), { kind: "transform", opClass: "filter", sym: "∇", opLabel: "if", detail: trunc(cond[1], 22) })
+    }
   }
-
-  if (forMatches.length > 0) {
-    const first = forMatches[0]
-    const label = itemCount ? `py loop ×${itemCount}` : `py for ${trunc(first.v, 14)}`
-    stages.push({
-      kind: "loop",
-      opClass: "loop",
-      sym: "↻",
-      opLabel: label,
-      detail: itemCount ? `${first.v} (${itemCount} items)` : trunc(first.over, 24),
-      source: first.line,
-      edgeKind: "control",
-    })
+  const agg = [...body.matchAll(/\b(sum|sorted|Counter|defaultdict|groupby|mean|round)\(/g)]
+  if (agg.length) {
+    const names = [...new Set(agg.map((m) => m[1]))]
+    const only = names.length === 1 && names[0] === "round"
+    add(agg[0].index!, { kind: "transform", opClass: only ? "map" : "reduce", sym: only ? "↦" : "Σ", opLabel: names.slice(0, 3).join("·"), detail: trunc(lineAt(agg[0].index!), 24) })
   }
-
-  if (/\bjson\.load\b|\bopen\(/.test(body)) {
-    stages.push({
-      kind: "transform",
-      opClass: "parse",
-      sym: "{}",
-      opLabel: /\bjson\.load\b/.test(body) ? "json.load" : "read",
-      detail: "python3",
-      source: "json.load(open(...))",
-      edgeKind: "data",
-    })
+  const prints = [...body.matchAll(/\bprint\(/g)]
+  if (prints.length && loops) {
+    const at = prints[prints.length - 1].index!
+    add(at, { kind: "transform", opClass: "fn", sym: "◆", opLabel: "print", detail: trunc(lineAt(at).replace(/^.*?print\(/, "").replace(/\)$/, ""), 24) })
   }
-
-  if (/\b(sum|defaultdict|Counter|groupby|sorted|mean|statistics)\b/.test(body)) {
-    const ops: string[] = []
-    if (/\bsum\(/.test(body)) ops.push("sum")
-    if (/\bdefaultdict|Counter\b/.test(body)) ops.push("group")
-    if (/\bsorted\(/.test(body)) ops.push("sort")
-    stages.push({
-      kind: "transform",
-      opClass: "reduce",
-      sym: "Σ",
-      opLabel: ops.length ? ops.join("·") : "aggregate",
-      detail: "python3",
-      source: body.slice(0, 260),
-      edgeKind: "data",
-    })
-  }
-
-  if (/\burllib\.request|requests\./.test(body)) {
-    stages.push({
-      kind: "transform",
-      opClass: "fn",
-      sym: "◆",
-      opLabel: "http",
-      detail: "python3",
-      source: "urllib / http",
-      edgeKind: "data",
-    })
-  }
-
-  return stages.length >= 2 ? stages : null
+  const seen = new Set<string>()
+  return found
+    .sort((a, b) => a.at - b.at)
+    .map((f) => f.op)
+    .filter((o) => !seen.has(o.opLabel + o.source) && !!seen.add(o.opLabel + o.source))
 }
 
-/** Parse a shell `for VAR in ITEMS; do BODY; done` loop into loop scope + body pipeline stages. */
-function parseBashForLoop(cmd: string): SubStage[] | null {
-  const m = cmd.match(/^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+([^;]+);\s*do\s+([\s\S]+?);\s*done\s*$/)
-  if (!m) return null
-  const [, v, itemsRaw, body] = m
-  const items = itemsRaw.trim().split(/\s+/).filter(Boolean)
-  const stages: SubStage[] = [
-    {
-      kind: "loop",
-      opClass: "loop",
-      sym: "↻",
-      opLabel: `for ${v} ×${items.length}`,
-      detail: trunc(items.join(", "), 26),
-      source: `for ${v} in ${itemsRaw.trim()}`,
-      edgeKind: "control",
-      edgeLabel: `×${items.length}`,
-    },
-  ]
-
-  // Split body statements on `;`, skip pure header `echo` banners when substantive commands exist
-  const bodyStmts = splitShell(body, ";")
-  const substantive = bodyStmts.filter((st) => !/^echo\s+["'=]/.test(st.trim()))
-  const toExpand = substantive.length > 0 ? substantive : bodyStmts
-
-  for (const st of toExpand.slice(0, 2)) {
-    const pipeParts = splitShell(st, "|")
-    pipeParts.slice(0, 4).forEach((part, idx) => {
-      const cls = classifyShellCmd(part)
-      stages.push({
-        ...cls,
-        edgeKind: idx === 0 && stages.length === 1 ? "control" : "data",
-        edgeLabel: idx === 0 && stages.length === 1 ? `$${v}` : "|",
-      })
-    })
-  }
-  return stages.length >= 2 ? stages : null
+function pythonBody(cmd: string): string | null {
+  if (!/^(?:\S*\/)?(?:uv run\b.*?)?python[\d.]*\s/.test(cmd.replace(ENV_PREFIX, ""))) return null
+  const here = cmd.match(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n\s*\2\s*$/)
+  if (here) return here[3]
+  return cmd.match(/\s-c\s+(['"])([\s\S]*)\1/)?.[2] ?? null
 }
+
+/** Commands that only set the scene and print nothing worth a node */
+const SCENERY = /^(cd|export|set|true|:|unset|source|\.)(\s|$)/
+const ASSIGN = /^([A-Za-z_]\w*)=(?:"?\$\(([\s\S]*)\)"?|\S*|"[^"]*"|'[^']*')$/
+const SILENT = /^(sleep|mkdir|touch|rm|cp|mv|kill|wait)\b|(^|\s)(?:1|&)?>{1,2}\s*[^&\s]/
+/** Stateful/mutating/build-test-deploy commands form strict sequential barriers — never parallel fan-out branches. */
+const SEQUENTIAL_EFFECT =
+  /^(?:git\s+(?:add|commit|push|pull|fetch|checkout|switch|merge|rebase|reset|stash|tag|rm|mv|cherry-pick|revert)\b|bun\s+(?:test|run|install|add|remove|build|scripts\/)\b|(?:npm|pnpm|yarn|uv|pip|brew|cargo|make|tectonic|launchctl)\b|rexcel\s+(?:set|rm|stop|land|revert)\b|rex\s+(?:block|send|new|kill|cp|do)\b|(?:rm|mv|cp|mkdir|chmod|chown|ln|touch|kill|pkill|tee)\b|sed\s+-i\b)/
 
 /**
- * Decompose a bash command into structured sub-circuit stages when it contains real control/dataflow
- * (a `for` loop, a `|` pipeline, an `&&` chain, or an embedded `python3` heredoc with loops/aggregations).
- * Returns null for simple single commands so flat commands stay compact.
+ * Decompose a bash script into stages with explicit inputs (`from`).
+ * Returns null for a single plain command so flat calls stay compact.
  */
 export function parseBashSubcircuit(cmd: string): SubStage[] | null {
-  const trimmed = cmd.trim()
-  if (!trimmed) return null
+  if (!cmd.trim()) return null
+  const stages: SubStage[] = []
+  let dropped = 0
 
-  // 1. Embedded Python heredoc
-  const py = parsePythonHeredoc(trimmed)
-  if (py) return py
+  const push = (op: Op, from: number[], edgeKind: SubStage["edgeKind"], edgeLabel?: string): number[] => {
+    if (stages.length >= MAX_STAGES) {
+      dropped++
+      return from
+    }
+    stages.push({ ...op, from, edgeKind, edgeLabel })
+    return [stages.length - 1]
+  }
 
-  // 2. Shell `for ... in ...; do ...; done`
-  const loop = parseBashForLoop(trimmed)
-  if (loop) return loop
+  /** One command (possibly a compound one). Returns the stages that carry its output. */
+  const command = (src: string, from: number[], kind: SubStage["edgeKind"], label?: string): number[] => {
+    const loop = src.match(/^(for|while|until)\s+([\s\S]*?)(?:;|\n)\s*do\b([\s\S]*)\bdone\b[^\n]*$/)
+    if (loop) {
+      const it = loop[1] === "for" ? loop[2].match(/^(\w+)\s+in\s+([\s\S]*)$/) : null
+      const items = it && !/[$*?\x60{]/.test(it[2]) ? it[2].trim().split(/\s+/) : null
+      const head = push(
+        {
+          kind: "loop",
+          opClass: "loop",
+          sym: "↻",
+          opLabel: it ? "for " + it[1] + (items ? " ×" + items.length : "") : loop[1],
+          detail: trunc(items ? items.join(", ") : it ? "in " + it[2] : loop[2], 26),
+          source: src,
+        },
+        from,
+        kind,
+        label,
+      )
+      const r = block(loop[3], head, it ? "$" + it[1] : undefined)
+      return r.outs.length ? r.outs : r.trunk
+    }
+    const cond = src.match(/^if\s+([\s\S]*?)(?:;|\n)\s*then\b([\s\S]*)\bfi\b[^\n]*$/)
+    if (cond) {
+      const head = push({ kind: "gate", opClass: "branch", sym: "◇", opLabel: "if", detail: trunc(cond[1], 24), source: src }, from, kind, label)
+      const arms = /\b(if|elif)\b/.test(cond[2]) ? [cond[2]] : cond[2].split(/(?:^|[;\n])\s*else\b/)
+      const outs = arms.slice(0, 2).flatMap((arm, i) => {
+        const r = block(arm, head, i ? "F" : "T")
+        return r.outs.length ? r.outs : r.trunk
+      })
+      return [...new Set(outs)]
+    }
+    const group = src.match(/^[({]([\s\S]*)[)}]\s*(?:\d?>&?\s*\S+\s*)*$/)
+    if (group) {
+      const r = block(group[1], from, label)
+      return r.outs.length ? r.outs : r.trunk
+    }
+    const py = pythonBody(src)
+    const ops = py ? pythonOps(py) : []
+    if (ops.length) {
+      return ops.reduce((prev, op, i) => push(op, prev, i ? "data" : kind, i ? undefined : label), from)
+    }
+    return push({ ...classifyShellCmd(src), source: src }, from, kind, label)
+  }
 
-  // 3. `&&` chain (with optional pipes on last stage)
-  const andParts = splitShell(trimmed, "&&")
-  if (andParts.length >= 2) {
-    const stages: SubStage[] = []
-    for (const part of andParts.slice(0, 4)) {
-      const pipes = splitShell(part, "|")
-      if (pipes.length >= 2) {
-        pipes.slice(0, 3).forEach((p, idx) => {
-          stages.push({
-            ...classifyShellCmd(p),
-            edgeKind: idx === 0 ? "effect" : "data",
-            edgeLabel: idx === 0 ? "&&" : "|",
-          })
-        })
+  const pipeline = (src: string, from: number[], kind: SubStage["edgeKind"], label?: string): number[] =>
+    splitShell(src, "pipe").reduce((prev, p, i) => command(p.text, prev, i ? "data" : kind, i ? "|" : label), from)
+
+  /** A run of statements: silent & mutating/barrier commands extend the sequential trunk; independent read-only probes branch off it. */
+  const block = (src: string, from: number[], firstLabel?: string): { outs: number[]; trunk: number[] } => {
+    let trunk = from
+    let last = from
+    let outs: number[] = []
+    let label = firstLabel
+    let lastPrinted: number[] = []
+    for (const { text, op } of splitShell(src, "stmt")) {
+      if (SCENERY.test(text) || (op === "||" && /^(true|:|echo\b)/.test(text))) continue
+      const banner = text.match(/^echo\s+["']?[=\-# ]*(.*?)[=\-# ]*["']?$/)
+      if (banner) {
+        if (!label && !/^\$|^$/.test(banner[1])) label = trunc(banner[1], 16)
+        continue
+      }
+      const chained = (op === "&&" || op === "||") && last !== from
+      const assign = text.match(ASSIGN)
+      if (assign && !assign[2]) continue
+      const clean = text.replace(ENV_PREFIX, "").replace(/'[^']*'|"[^"]*"/g, "''")
+      const silent = !!assign || (SILENT.test(clean) && !/<</.test(text))
+      const barrier = !assign && SEQUENTIAL_EFFECT.test(clean)
+      const seq = chained || silent || barrier
+      const before = stages.length
+      const srcFrom = seq && last !== from ? last : trunk
+      const end = pipeline(assign ? assign[2] : text, srcFrom, seq ? "effect" : "control", chained ? op : label)
+      if (assign && end[0] >= before) stages[end[0]].varName = assign[1]
+      label = undefined
+      if (chained || barrier) outs = outs.filter((o) => !lastPrinted.includes(o))
+      last = end
+      if (silent || barrier) {
+        trunk = end
+        lastPrinted = barrier ? end : []
+        if (barrier) outs = [...new Set([...outs.filter((o) => !srcFrom.includes(o)), ...end])]
       } else {
-        stages.push({
-          ...classifyShellCmd(part),
-          edgeKind: "effect",
-          edgeLabel: stages.length > 0 ? "&&" : undefined,
-        })
+        outs = [...new Set([...outs.filter((o) => !srcFrom.includes(o)), ...end])]
+        lastPrinted = end
       }
     }
-    return stages.length >= 2 ? stages : null
+    return { outs, trunk }
   }
 
-  // 4. Pipe chain `cmd1 | cmd2 | ...`
-  const pipes = splitShell(trimmed, "|")
-  if (pipes.length >= 2) {
-    return pipes.slice(0, 5).map((p, idx) => ({
-      ...classifyShellCmd(p),
+  const { outs, trunk } = block(cmd, [])
+  if (stages.length < 2) return null
+  let result = outs.length ? outs : trunk
+  if (result.length > 1 || dropped) {
+    stages.push({
+      kind: "transform",
+      opClass: "gather",
+      sym: "⊕",
+      opLabel: "stdout",
+      detail: dropped ? "+" + dropped + " more steps" : result.length + " outputs, in order",
+      source: cmd,
+      from: result,
       edgeKind: "data",
-      edgeLabel: idx > 0 ? "|" : undefined,
-    }))
+    })
+    result = [stages.length - 1]
   }
-
-  return null
+  if (result.length) stages[result[0]].isOut = true
+  return stages
 }

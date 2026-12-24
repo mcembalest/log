@@ -29,7 +29,7 @@ const belowOf = (source) => {
 };
 // What guards the notes, from the versions before n: max, the trimmed lines the user wrote in their notes; moved, the lines a
 // version not written by the user moved up from below the heading (above it there, below it in the version before), less
-// max's. Only those are unguarded: text any writer added above the heading stays guarded.
+// max's. Only those are unguarded (23:30): text any writer added above the heading stays guarded.
 export const notesGuard = (versions, n = Infinity) => {
 	const vs = versions.filter((v) => v.n < n);
 	const max = new Set(vs.filter(isUser).flatMap((v) => trimmed(notesOf(v.source))));

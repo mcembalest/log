@@ -1,5 +1,5 @@
 // Is the Rex server there, and is it the same one? log outlives Rex restarts (it runs under launchd), so everything
-// that holds a Rex connection (the engine, the events stream) waits for Rex and reconnects through this.
+// that holds a Rex connection (the sheet stream) waits for Rex and reconnects through this.
 //
 // Event-driven via Rex's native push stream (`rex events --json --autostart=false`, 0 polls while up instead of
 // spawning `rex server status` every 3 s = 28,800 spawns/day). On connect, reads `rex server status --json` once to

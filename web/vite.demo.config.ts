@@ -10,7 +10,7 @@ import live from "./vite.config"
 const OUT = process.env.DEMO_OUT ?? path.resolve(__dirname, "dist-demo")
 
 // How Log works is the real machine's picture; in the demo, its identifying names are swapped for made-up ones
-// Applied to the view's sources (excerpts.txt included) as they're loaded, never to web/src.
+//. Applied to the view's sources (excerpts.txt included) as they're loaded, never to web/src.
 const SCRUB: [string | RegExp, string][] = [
   ["local.log.", "com.example."], // the launchd labels carry an account name
   [/\baplang\b/g, "talk"], // ~/Work's real repos and folders

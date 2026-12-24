@@ -42,13 +42,6 @@ const editClaudeConfig = (fn, file = claudeConfig()) => {
 	renameSync(tmp, file);
 	return { ok: true };
 };
-export const isTrusted = (path, file = claudeConfig()) => {
-	try {
-		return JSON.parse(readFileSync(file, "utf8")).projects?.[realOr(path)]?.hasTrustDialogAccepted === true;
-	} catch {
-		return false;
-	}
-};
 export const trustWorktree = (path, file = claudeConfig()) =>
 	editClaudeConfig((cfg) => {
 		const key = realOr(path);
@@ -237,16 +230,6 @@ export const acquireDirLock = (lock, { staleMs = 600_000, waitMs = 0, sleepMs = 
 		}
 		if (Date.now() >= until) return { ok: false, busy: true, reason: `another holds ${lock}` };
 		sleepSync(sleepMs);
-	}
-};
-// fn under the lock: its value, or { ok: false, reason } when it can't be had.
-export const withDirLock = (lock, opts, fn) => {
-	const l = acquireDirLock(lock, opts);
-	if (!l.ok) return { ok: false, reason: l.reason };
-	try {
-		return fn();
-	} finally {
-		l.release();
 	}
 };
 // A lock in the repo's .git (shared by its worktrees): one landing at a time per repo, and a job-end cleanup never

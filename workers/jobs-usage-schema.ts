@@ -21,6 +21,3 @@ export const readUsage = (raw: unknown): Usage | undefined => {
 	if (r._tag === "Success") return { ...(raw as object), ...r.value };
 	return { confidence: "none", why: `usage record malformed: ${String(r.cause).split("\n")[0]}` };
 };
-
-export const showUsage = (u: Usage | undefined): string =>
-	u === undefined ? "" : "tokens" in u ? `${u.tokens} tok $${u.cost} ${u.confidence}` : "unmeasured";

@@ -1,6 +1,6 @@
 // Memory as rows: log's long-term memory is the table `memory` in log.sqlite, append-only
-// like `keys` (keys.ts). There are no Memory files: the import (scripts/memory-rows.ts) carried every version of every
-// file from the old git repo in, and scripts/memory-rows-check.ts proved it byte for byte before the repo was removed.
+// like `keys` (keys.ts). There are no Memory files: the import carried every version of every
+// file from the old git repo in.
 //
 //   memory(id, topic, text, cites, at, by, commit, deleted)
 //     topic    the old path without .md ("me/preferences"), so a pin (pins.ts, "me/preferences.md") maps 1:1
@@ -54,15 +54,7 @@ export const topicOf = (raw) => {
 	if (t.split("/").some((s) => s.startsWith("."))) return null;
 	return t;
 };
-
-// A version's text as bytes, and as a string (a BLOB decoded as UTF-8, for display only).
-export const bytesOf = (text) => (typeof text === "string" ? Buffer.from(text, "utf8") : Buffer.from(text));
 export const stringOf = (text) => (typeof text === "string" ? text : Buffer.from(text).toString("utf8"));
-// What to store for bytes: the string when they are UTF-8 that round-trips exactly, else the bytes (a BLOB).
-export const storable = (buf) => {
-	const s = buf.toString("utf8");
-	return Buffer.from(s, "utf8").equals(buf) ? s : new Uint8Array(buf);
-};
 
 const row = (r) => r && { ...r, cites: JSON.parse(r.cites || "[]"), deleted: !!r.deleted };
 
@@ -265,6 +257,3 @@ export const runMemoryStructured = (db: any, args: any = {}, by?: any): { text: 
 	}
 	throw new Error("memory: one of list, read, search, write, delete, history");
 };
-
-// The tool's work, as text (exported for tests). by: the thread id.
-export const runMemory = (db: any, args: any = {}, by?: any) => runMemoryStructured(db, args, by).text;

@@ -225,3 +225,139 @@ test("Dual-RLM single-step inside QuickJS CodemodeSandbox: models.classify + mod
 	assert.match(textOut, /reply:anthropic\/claude-fable-5-2:Synthesize: yes/);
 	assert.deepEqual(executedTools, ["pi.codemode.models.classify", "llm_query"]);
 });
+
+test("arbitrary-depth recursive llm_query: depth 3 inside QuickJS with concurrency=1 (no deadlock, shared budget)", async () => {
+	const sandbox = new CodemodeSandbox({ memoryLimitBytes: 64 << 20 });
+	const catalog = [fakeModel("anthropic", "claude-fable-5-2")];
+	const observedToolsByPrompt: Record<string, string[]> = {};
+	const models = fakeModels(catalog, async (_model, ctx) => {
+		const first = String(ctx.messages[0].content);
+		observedToolsByPrompt[first] = (ctx.tools ?? []).map((t: any) => t.name);
+		// If this child already received a codemode toolResult, distill and return it
+		const toolRes = ctx.messages.find((m: any) => m.role === "toolResult");
+		if (toolRes) {
+			const body = toolRes.content.map((c: any) => c.text ?? "").join("\n");
+			return {
+				role: "assistant",
+				content: [{ type: "text", text: `distilled[${first}]:${body}` }],
+				stopReason: "stop",
+				usage: { input: 20, output: 10, cacheRead: 0, cacheWrite: 0, totalTokens: 30, cost: { input: 0.001, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.002 } },
+			};
+		}
+		if (first === "level-1") {
+			return {
+				role: "assistant",
+				content: [
+					{
+						type: "toolCall",
+						id: "tc_l1",
+						name: "codemode",
+						arguments: { code: `const r = await tools.llm_query({ prompt: "level-2", recursive: true }); return r.text;` },
+					},
+				],
+				stopReason: "toolUse",
+				usage: { input: 20, output: 15, cacheRead: 0, cacheWrite: 0, totalTokens: 35, cost: { input: 0.001, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.002 } },
+			};
+		}
+		if (first === "level-2") {
+			return {
+				role: "assistant",
+				content: [
+					{
+						type: "toolCall",
+						id: "tc_l2",
+						name: "codemode",
+						arguments: { code: `const r = await models.complete("level-3", { recursive: true }); return r.text;` },
+					},
+				],
+				stopReason: "toolUse",
+				usage: { input: 20, output: 15, cacheRead: 0, cacheWrite: 0, totalTokens: 35, cost: { input: 0.001, output: 0.001, cacheRead: 0, cacheWrite: 0, total: 0.002 } },
+			};
+		}
+		// level-3 leaf settles directly without needing another codemode turn
+		return {
+			role: "assistant",
+			content: [{ type: "text", text: "leaf-answer-42" }],
+			stopReason: "stop",
+			usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { input: 0.0005, output: 0.0005, cacheRead: 0, cacheWrite: 0, total: 0.001 } },
+		};
+	});
+
+	// concurrency=1 proves releasing semaphore before executing child codemode prevents deadlock at depth 3!
+	const llmQuery = createLlmQuery({ concurrency: () => 1, maxCalls: () => 16, maxUsd: () => 1.0 });
+	const cmTool = createCodemodeTool({ sandbox, maxConcurrentModelCalls: 16, globals: [llmQuery.global] });
+
+	const docs = new Map<string, any>();
+	const initDoc = (kind: string) =>
+		kind === "pi.codemode.journal" ? { entries: [] } : kind === "pi.codemode.store" ? { values: {} } : {};
+	const getDoc = (token: any, owner: any) => {
+		const kind = token?.kind ?? token?.definition?.kind ?? String(token);
+		const k = `${kind}:${owner}`;
+		if (!docs.has(k)) docs.set(k, typeof token?.definition?.initial === "function" ? token.definition.initial() : initDoc(kind));
+		return docs.get(k);
+	};
+
+	let nextTaskId = 100;
+	const makeApi = (callId: string, taskId: number): any => ({
+		taskId,
+		conversationId: 1,
+		callId,
+		now: () => Date.now(),
+		agent: async () => ({ callable: [llmQuery.tool, cmTool], extensions: [], model: { provider: "anthropic", modelId: "claude-fable-5-2" } }),
+		models,
+		commit: async (fn: any) => fn({ doc: async (token: any, owner: any) => getDoc(token, owner) }),
+		snapshot: async () => undefined,
+		watchDoc: async () => ({ value: { nestedTools: [] }, start: () => {}, stop: async () => {} }),
+		executeTool: async (name: string, args: any, context: any, opts?: any) => {
+			const childTaskId = ++nextTaskId;
+			const childCallId = `${callId}/c${childTaskId}`;
+			const childApi = makeApi(childCallId, childTaskId);
+			if (name === LLM_QUERY_TOOL) {
+				const out: any = await llmQuery.tool.execute(args, childApi, context);
+				const res = {
+					taskId: childTaskId,
+					structured: true as const,
+					structuredOutput: out.structuredOutput,
+					output: out.output,
+					isError: !!out.isError,
+					diagnostics: [],
+					usage: out.usage,
+					durationMs: 5,
+				};
+				return opts?.wait === false ? { taskId: childTaskId, result: async () => res } : res;
+			}
+			if (name === "codemode") {
+				const out: any = await cmTool.execute(args, childApi, context);
+				// Match real pi-durable NestedToolExecutionResult: tools without structuredOutputSchema put their text output in `structuredOutput`!
+				const textItems = (out.output ?? []).filter((b: any) => b?.type === "text" && typeof b.text === "string").map((b: any) => b.text);
+				const structuredOutput = textItems.length === 1 ? textItems[0] : out.output;
+				const res = {
+					taskId: childTaskId,
+					structuredOutput,
+					isError: !!out.isError,
+					diagnostics: out.diagnostics ?? [],
+					durationMs: 5,
+				};
+				return opts?.wait === false ? { taskId: childTaskId, result: async () => res } : res;
+			}
+			throw new Error(`unexpected tool ${name}`);
+		},
+	});
+
+	const rootOut: any = await cmTool.execute(
+		{ code: `return await tools.llm_query({ prompt: "level-1", recursive: true });` },
+		makeApi("cm_rec_root", 1),
+		{} as any,
+	);
+	assert.equal(rootOut.isError, false, JSON.stringify(rootOut));
+	const textOut = rootOut.output.map((b: any) => b.text).join("\n");
+	assert.match(textOut, /distilled\[level-1\].*distilled\[level-2\].*leaf-answer-42/);
+	assert.deepEqual(observedToolsByPrompt["level-1"], ["codemode"]);
+	assert.deepEqual(observedToolsByPrompt["level-2"], ["codemode"]);
+	assert.deepEqual(observedToolsByPrompt["level-3"], ["codemode"]);
+	// Extension wrap unlocks callers: ["model", "tools"]
+	const wrap = (llmQuery.extension() as any).wraps[0].wrap;
+	const wrappedCm = wrap({ name: "codemode", callers: ["model"], description: "base" });
+	assert.deepEqual(wrappedCm.callers, ["model", "tools"]);
+	assert.match(wrappedCm.description, /recursive: true/);
+});

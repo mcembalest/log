@@ -40,7 +40,7 @@ export const envLabel = (i: CelInfo) => {
     const place = j.contained ? "container" : "mac"
     const m = j.model?.replace(/^[^/]+\//, "").replace(/^claude-/, "")
     if (m) return `${place} · ${m}`
-    return i.formula && !i.formula.startsWith(">") ? `${place} · shell` : place
+    return place
   }
   return i.program ? `mac · ${i.program}` : "shell"
 }
@@ -55,7 +55,6 @@ export const timeLabel = (i: CelInfo, state: State) => {
   return t ? ago(t) : ""
 }
 
-export const isCelAddr = (s: string) => /^[01]*\.[01]*$/.test(s)
 
 export const isStaleCel = (i: CelInfo, state: State) => {
   const t = lastTouch(i)
@@ -64,41 +63,6 @@ export const isStaleCel = (i: CelInfo, state: State) => {
   if (state === "waiting") return age > 3_600_000
   if (state === "idle") return age > 24 * 3_600_000
   return false
-}
-
-export function FormulaTokens({ formula, onJump }: { formula: string; onJump?: (addr: string) => void }) {
-  const parts = formula.split(/(-b\s+[01]*\.[01]*)/g)
-  return (
-    <span className="font-mono">
-      {parts.map((p, idx) => {
-        const m = p.match(/^-b\s+([01]*\.[01]*)$/)
-        if (!m) {
-          if (idx === 0 && p.startsWith(">")) {
-            return (
-              <span key={idx}>
-                <span className="font-semibold text-brand-text">&gt;</span>
-                {p.slice(1)}
-              </span>
-            )
-          }
-          return <span key={idx}>{p}</span>
-        }
-        return (
-          <button
-            key={idx}
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              onJump?.(m[1])
-            }}
-            className="mx-0.5 inline-flex items-center rounded bg-brand/15 px-1 py-0 text-brand-text hover:bg-brand/25"
-          >
-            {p}
-          </button>
-        )
-      })}
-    </span>
-  )
 }
 
 export function OutcomeBadge({ outcome }: { outcome: string }) {
@@ -118,28 +82,14 @@ export function OutcomeBadge({ outcome }: { outcome: string }) {
 
 export function ValueCell({
   row,
-  showFx,
   sent,
   onAnswer,
-  onJumpAddr,
 }: {
   row: SheetRow
-  showFx: boolean
   sent?: string
   onAnswer: (what: string) => void
-  onJumpAddr: (addr: string) => void
 }) {
   const { info: i, state } = row
-
-  if (showFx) {
-    return i.formula ? (
-      <div className="line-clamp-2 font-mono text-[11px] leading-snug text-foreground/90">
-        <FormulaTokens formula={i.formula} onJump={onJumpAddr} />
-      </div>
-    ) : (
-      <span className="font-mono text-[11px] text-muted-foreground/60">— no formula —</span>
-    )
-  }
 
   if (i.status?.state === "blocked") {
     return (
@@ -160,27 +110,14 @@ export function ValueCell({
   }
 
   if (state === "waiting") {
-    const dep = i.job?.waitingOn ?? i.reads?.[0]
+    const dep = i.job?.waitingOn
     return (
       <div className="flex flex-wrap items-center gap-1.5 text-xs">
         <OutcomeBadge outcome={dep ? "waiting" : "queued"} />
         {dep ? (
-          isCelAddr(dep) ? (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onJumpAddr(dep)
-              }}
-              className="font-mono text-[11px] text-brand-text hover:underline"
-            >
-              ← cel({dep})
-            </button>
-          ) : (
             <span className="font-mono text-[11px] text-muted-foreground">← {dep}</span>
-          )
         ) : (
-          <span className="line-clamp-1 font-mono text-[11px] text-muted-foreground">{i.line || "waiting for cel"}</span>
+          <span className="line-clamp-1 font-mono text-[11px] text-muted-foreground">{i.line || "queued"}</span>
         )}
       </div>
     )
@@ -272,25 +209,17 @@ export function CelTile2D({
   coord,
   isCursor,
   isPicked,
-  isPre,
-  isDep,
   sent,
   onAnswer,
   onSelect,
-  onJumpAddr,
-  showFx,
 }: {
   row: SheetRow
   coord: string
   isCursor: boolean
   isPicked: boolean
-  isPre: boolean
-  isDep: boolean
   sent?: string
   onAnswer: (what: string) => void
   onSelect: () => void
-  onJumpAddr: (addr: string) => void
-  showFx: boolean
 }) {
   const { info: i, state, stale } = row
   const jc = i.job?.cost ?? 0
@@ -312,8 +241,6 @@ export function CelTile2D({
     ? "z-10 bg-brand/[0.04] ring-2 ring-inset ring-brand"
     : isPicked
       ? "bg-brand/[0.03] ring-1 ring-inset ring-brand/60"
-      : isPre || isDep
-        ? "bg-brand/[0.025] ring-1 ring-inset ring-brand/40"
         : state === "needs"
           ? "bg-destructive/[0.035] hover:bg-destructive/[0.06]"
           : "bg-background hover:bg-muted/20"
@@ -323,7 +250,6 @@ export function CelTile2D({
       role="button"
       tabIndex={-1}
       data-cel={i.label}
-      data-reads={i.reads?.join(" ") || undefined}
       onClick={onSelect}
       className={`group flex min-h-[148px] min-w-0 cursor-pointer flex-col justify-between overflow-hidden transition-colors sm:min-h-[176px] ${topAccent} ${tileStateCls} ${
         stale && !isCursor ? "opacity-75 hover:opacity-100" : ""
@@ -342,8 +268,6 @@ export function CelTile2D({
           <span className="truncate font-mono text-[11px] font-semibold text-foreground sm:text-[11.5px]">{i.label}</span>
           {state === "working" && <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-brand" />}
           {i.layer === "floating" && <span className="rounded bg-sky-500/12 px-1 font-mono text-[9px] text-sky-700 dark:text-sky-400">float</span>}
-          {isPre && <span className="hidden rounded bg-brand/12 px-1 font-mono text-[9px] text-brand-text sm:inline">← ref</span>}
-          {isDep && <span className="hidden rounded bg-emerald-500/12 px-1 font-mono text-[9px] text-emerald-700 dark:text-emerald-400 sm:inline">dep →</span>}
           {i.ports && i.ports.length > 0 && (
             <span
               title={`Listening TCP ports: ${i.ports.map((p) => `:${p}`).join(", ")}`}
@@ -391,17 +315,7 @@ export function CelTile2D({
       </div>
 
       <div className="mx-2 mb-2 min-w-0 flex-1 sm:mx-3 sm:mb-2.5">
-        {showFx ? (
-          <div className="h-full rounded-md border border-border/60 bg-muted/25 px-2 py-1.5 text-[10px] leading-snug text-foreground/90 sm:px-2.5 sm:py-2 sm:text-[11px]">
-            {i.formula ? (
-              <div className="line-clamp-3 break-words sm:line-clamp-4">
-                <FormulaTokens formula={i.formula} onJump={onJumpAddr} />
-              </div>
-            ) : (
-              <span className="font-mono text-muted-foreground/60">— no formula —</span>
-            )}
-          </div>
-        ) : i.status?.state === "blocked" ? (
+        {i.status?.state === "blocked" ? (
           <div className="space-y-1.5 rounded-md border border-destructive/30 bg-destructive/[0.06] p-1.5 sm:p-2" onClick={(e) => e.stopPropagation()}>
             <Answer info={i} sent={sent} onSend={onAnswer} />
           </div>
@@ -417,24 +331,11 @@ export function CelTile2D({
         ) : state === "waiting" ? (
           <div className="space-y-1 rounded-md border border-amber-500/25 bg-amber-500/[0.05] px-2 py-1.5 sm:space-y-1.5 sm:px-2.5 sm:py-2">
             <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
-              <OutcomeBadge outcome={i.job?.waitingOn || i.reads?.[0] ? "waiting" : "queued"} />
+              <OutcomeBadge outcome={i.job?.waitingOn ? "waiting" : "queued"} />
               {(() => {
-                const dep = i.job?.waitingOn ?? i.reads?.[0]
+                const dep = i.job?.waitingOn
                 if (!dep) return null
-                return isCelAddr(dep) ? (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onJumpAddr(dep)
-                    }}
-                    className="font-mono text-[10px] text-brand-text hover:underline sm:text-[10.5px]"
-                  >
-                    ← cel({dep})
-                  </button>
-                ) : (
-                  <span className="truncate font-mono text-[10px] text-muted-foreground sm:text-[10.5px]">← {dep}</span>
-                )
+                return <span className="truncate font-mono text-[10px] text-muted-foreground sm:text-[10.5px]">← {dep}</span>
               })()}
             </div>
             {tail.length > 0 && <div className="line-clamp-2 font-mono text-[9.5px] leading-snug text-muted-foreground sm:text-[10px]">{tail.slice(-2).join("\n")}</div>}
@@ -474,23 +375,6 @@ export function CelTile2D({
             </span>
           )}
           {i.job?.tokens ? <span className="hidden tabular-nums text-muted-foreground/80 sm:inline">{fmtTok(i.job.tokens)}</span> : null}
-          {i.reads && i.reads.length > 0 && (
-            <span className="flex shrink-0 items-center gap-1">
-              {i.reads.map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onJumpAddr(r)
-                  }}
-                  className="text-brand-text hover:underline"
-                >
-                  ←{r}
-                </button>
-              ))}
-            </span>
-          )}
         </span>
       </div>
     </div>
@@ -576,8 +460,8 @@ export function RunTile2D({
 
       <div className="flex items-center justify-between gap-1.5 border-t border-border/40 bg-muted/15 px-2 py-1 font-mono text-[9.5px] text-muted-foreground sm:gap-2 sm:px-3 sm:py-1.5 sm:text-[10px]">
         <span className="truncate">
-          {run.place ?? "container"}
-          {run.model ? ` · ${run.model}` : ""} · 4-layer
+          {run.contained ? "container" : "mac"}
+          {run.model ? ` · ${run.model}` : ""}
         </span>
         {run.dependsOn && run.dependsOn.length > 0 && <span className="truncate text-brand-text">← {run.dependsOn.length} dep</span>}
       </div>

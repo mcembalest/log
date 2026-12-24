@@ -72,11 +72,11 @@ export type Todo = {
   created?: number
   done?: number
   touched?: number // when it last changed (server-held)
-  // the "Still worth it?" gate the server opens at $100 (once) and at a cap
+  // The "Still worth it?" gate the server opens at $100 (once) and at a cap
   costAlertAt?: number // when the $100 gate opened (server-held; never twice)
   costGate?: boolean // this gate is the cost gate
   cap?: number // dollars: after "Cap at $N", gates again when the cost reaches it
-  owner?: number | "main" // briefs/BRIEF-coord.md: the thread that answers for it (a thread id, or the main chat)
+  owner?: number | "main" // The thread that answers for it (a thread id, or the main chat)
   waits?: string // the id of the todo this one waits on (todos.ts; may be absent)
   retry?: { why: string; n: number } // a gate that re-requests after a failed land or job (the server may add it; may be absent)
 }

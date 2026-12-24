@@ -56,8 +56,8 @@ export type Graph = {
   groups?: GGroup[]
 }
 
-// A TLA+ action, as drawn: check.ts finds each in its spec (parts.ts SPECS; "job" unless named).
-const act = (name: string, spec = "job") => (void spec, name)
+// A TLA+ action, as drawn: check.ts finds each in its spec (parts.ts SPECS; "todo" unless named).
+const act = (name: string, spec = "todo") => (void spec, name)
 
 // Type, in the 440-unit frame: 14 units is 11px at 390.
 export const SIZE = { max: 18, big: 16, name: 15, small: 14 }
@@ -302,73 +302,60 @@ const artifacts: Graph = {
 const workers: Graph = {
   id: "workers",
   label:
-    "A thread sets a job, a line in ~/.log/macros, which runs in a cel, contained by default; the cel commits to its branch job/<id>, which the thread lands on main. Beside it, log follows the cel, writes jobs/<id>.json and sends the thread a job note.",
-  // The fewest true lines, none round the outside: down the middle the ask becomes a commit on main; log beside the
-  // cel it follows, its record under it.
-  // The user isn't here: the job comes from a thread, and its results reach them through that thread. The Workers thread,
-  // which only tidies the sheet now that threads set their own jobs, is one tap away (workers/notes), not drawn.
+    "A thread runs a job: its record is written and a program starts in a Rex window. The program gives Claude the prompt, writes the record as it goes, and Claude commits to the branch job/<id>, which the thread lands on main. log reads the record and tells the thread how it ended.",
   nodes: [
     { id: "asker", name: "a thread", part: "workers/asker", p: 0 },
-    { id: "macros", name: "~/.log/macros", mono: true, size: SIZE.small, part: "workers/macros", p: 2 },
-    { id: "cel", name: "a cel", part: "workers/agent", p: 3 },
+    { id: "program", name: "runner.ts", mono: true, size: SIZE.small, part: "workers/program", p: 2 },
+    { id: "agent", name: "Claude", part: "workers/agent", p: 3 },
     { id: "log", name: "log", part: "workers/log", p: 1 },
-    { id: "jobs", name: "jobs/<id>.json", mono: true, size: SIZE.small, part: "workers/jobs", p: 3 },
+    { id: "jobs", name: "jobs/<id>.json", mono: true, size: SIZE.small, part: "workers/jobs", p: 2 },
     { id: "branch", name: "job/<id>", mono: true, size: SIZE.small, part: "workers/branch", p: 4 },
     { id: "main", name: "main", mono: true, size: SIZE.small, part: "workers/land", p: 5 },
   ],
   edges: [
-    // ev: rexcel:set_formula; log.ts#rexcel (the thread holding the context sets its own job)
-    { from: "asker", to: "macros", label: "sets", straight: true, part: "workers/set", trip: 2 },
-    // ev: workers/engine.lua:settled
-    { from: "macros", to: "cel", label: "runs", straight: true, part: "workers/runs", trip: 3 },
-    // ev: workers/events.ts:startEvents
-    { from: "log", to: "cel", label: "follows", part: "workers/log", trip: 4 },
-    // ev: workers/jobs-store.ts:openStore
-    { from: "log", to: "jobs", label: "writes", part: "workers/jobs", trip: 5 },
-    // ev: log.ts:deliver (a note goes to the thread that set the job)
-    { from: "log", to: "asker", label: "a job note", part: "workers/notes", trip: 5 },
-    // ev: rexcel:set_formula (the job works on its branch job/<id>)
-    { from: "cel", to: "branch", label: "commits", straight: true, part: "workers/agent", trip: 6 },
-    // ev: workers/jobs-worktree.ts:landJob; log.ts#rexcel (the thread that set the job lands it)
+    // ev: workers/runner.ts:startRun
+    { from: "asker", to: "program", label: "runs a job", straight: true, part: "workers/set", trip: 2 },
+    // ev: workers/runner.ts:execRun
+    { from: "program", to: "agent", label: "the prompt", straight: true, part: "workers/program", trip: 3 },
+    // ev: workers/runner.ts:execRun
+    { from: "program", to: "jobs", label: "writes", part: "workers/jobs", trip: 4 },
+    // ev: workers/runner.ts:sweepRuns
+    { from: "log", to: "jobs", label: "reads", part: "workers/log", trip: 5 },
+    // ev: log.ts:tellJob (a note goes to the thread that set the job)
+    { from: "log", to: "asker", label: "how it ended", part: "workers/notes", trip: 5 },
+    // ev: workers/jobs-worktree.ts:makeWorktree (the job works on its branch job/<id>)
+    { from: "agent", to: "branch", label: "commits", straight: true, part: "workers/branch", trip: 6 },
+    // ev: workers/jobs-worktree.ts:landJob
     { from: "branch", to: "main", label: "lands", straight: true, part: "workers/land", trip: 7 },
   ],
 }
 
-// specs/tla/JobConform.tla: an open record moves between queued, running, waiting and a result; Close closes it;
-// Clean or CleanSkipped clean it; Land lands a builder's worktree.
 const jobLife: Graph = {
   id: "job-life",
   label:
-    "From JobConform.tla. Down the one line: Start takes it from queued to running, RunEnd ends the run in a result (DONE, VERIFIED, FAILED or stopped), Land lands a builder's worktree. To one side: Wait sets a running job waiting, and WaitOver takes it back to queued or to a result; Close closes it from any open state, and Clean or CleanSkipped clean a closed one. It always holds CheckerCleaned and NoZombieContainer.",
-  // The main path on one straight line (queued, running, a result, landed); the side paths and the way back on the left.
+    "A job's record: queued, then running, then DONE, FAILED or stopped, and landed if it committed. A job that waits for others is waiting first. One that asks a question is asking until a reply runs it again.",
   elk: { "elk.layered.feedbackEdges": "true" },
-  groups: [{ id: "open", name: "open", style: "divider", part: "workers/lifecycle", p: 0 }],
   nodes: [
-    { id: "queued", name: "queued", mono: true, in: "open" },
-    { id: "running", name: "running", mono: true, in: "open" },
-    { id: "result", name: "a result", sub: ["DONE · VERIFIED", "FAILED · stopped"], mono: true, in: "open" },
-    { id: "waiting", name: "waiting", mono: true, in: "open" },
-    { id: "landed", name: "landed", mono: true, p: 1 },
-    { id: "closed", name: "closed", mono: true, p: 1 },
-    { id: "cleaned", name: "cleaned", mono: true, p: 2 },
+    { id: "waiting", name: "waiting", mono: true, part: "workers/wait" },
+    { id: "queued", name: "queued", mono: true, part: "workers/start" },
+    { id: "running", name: "running", mono: true, part: "workers/program" },
+    { id: "asking", name: "asking", mono: true, part: "workers/ask", p: 1 },
+    { id: "result", name: "a result", sub: ["DONE · FAILED", "stopped"], mono: true, part: "workers/end", p: 1 },
+    { id: "landed", name: "landed", mono: true, part: "workers/land", p: 2 },
   ],
   edges: [
-    // ev: specs/tla/JobConform.tla:Start
-    { from: "queued", to: "running", label: act("Start"), mono: true, straight: true, part: "workers/start", trip: 1 },
-    // ev: specs/tla/JobConform.tla:RunEnd
-    { from: "running", to: "result", label: act("RunEnd"), mono: true, straight: true, part: "workers/run-end", trip: 2 },
-    // ev: specs/tla/JobConform.tla:Land
-    { from: "result", to: "landed", label: act("Land"), mono: true, straight: true, part: "workers/land", trip: 3 },
-    // ev: specs/tla/JobConform.tla:Wait
-    { from: "running", to: "waiting", label: act("Wait"), mono: true, aside: true, part: "workers/wait" },
-    // ev: specs/tla/JobConform.tla:WaitOver
-    { from: "waiting", to: "result", label: act("WaitOver"), mono: true, aside: true, part: "workers/wait-over" },
-    // ev: specs/tla/JobConform.tla:WaitOver
-    { from: "waiting", to: "queued", label: act("WaitOver"), mono: true, loop: true, part: "workers/wait-over" },
-    // ev: specs/tla/JobConform.tla:Close
-    { from: "open", to: "closed", label: act("Close"), mono: true, part: "workers/close", trip: 4 },
-    // ev: specs/tla/JobConform.tla:Clean, specs/tla/JobConform.tla:CleanSkipped
-    { from: "closed", to: "cleaned", label: `${act("Clean")} ·\n${act("CleanSkipped")}`, mono: true, part: "workers/clean", trip: 5 },
+    // ev: workers/runner.ts:kickDependents
+    { from: "waiting", to: "queued", label: "the others are DONE", straight: true, part: "workers/wait", trip: 1 },
+    // ev: workers/runner.ts:execRun
+    { from: "queued", to: "running", label: "its window opens", straight: true, part: "workers/start", trip: 2 },
+    // ev: workers/runner.ts:settle
+    { from: "running", to: "result", label: "its last line", straight: true, part: "workers/end", trip: 3 },
+    // ev: workers/runner.ts:extractVerdict
+    { from: "running", to: "asking", label: "ASK:", mono: true, aside: true, part: "workers/ask" },
+    // ev: workers/runner.ts:replyRun
+    { from: "asking", to: "queued", label: "a reply", loop: true, part: "workers/ask" },
+    // ev: workers/jobs-worktree.ts:landJob
+    { from: "result", to: "landed", label: "rexcel land", mono: true, straight: true, part: "workers/land", trip: 4 },
   ],
 }
 
@@ -483,28 +470,28 @@ const message: Graph = {
 const job: Graph = {
   id: "job",
   label:
-    "A job: a thread writes a formula, rexcel set; the engine starts an agent in a cel, contained in a worktree; the job's record keeps its time, cost and result; its report comes back to the thread as a note, and the thread lands it.",
+    "A job: a thread writes a prompt with rexcel run; runner.ts runs Claude on it, contained in a worktree; the job's record keeps its time, cost and result; how it ended comes back to the thread as a note; the thread lands its branch.",
   nodes: [
-    { id: "thread", name: "a thread", size: SIZE.big, part: "workers/thread", p: 0 },
-    { id: "set", name: "rexcel set", mono: true, part: "workers/set", p: 1 },
-    { id: "engine", name: "engine.lua", mono: true, part: "workers/start", p: 2 },
-    { id: "cel", name: "a cel", sub: ["container · worktree"], part: "workers/agent", p: 3 },
+    { id: "thread", name: "a thread", size: SIZE.big, part: "workers/asker", p: 0 },
+    { id: "set", name: "rexcel run", mono: true, part: "workers/set", p: 1 },
+    { id: "program", name: "runner.ts", mono: true, part: "workers/program", p: 2 },
+    { id: "agent", name: "Claude", sub: ["container · worktree"], part: "workers/agent", p: 3 },
     { id: "record", name: "runs", sub: ["its record, kept"], mono: true, size: SIZE.small, part: "workers/jobs", p: 4 },
     { id: "note", name: "DONE: note", mono: true, size: SIZE.small, part: "workers/notes", p: 4 },
     { id: "land", name: "rexcel land", mono: true, part: "workers/land", p: 5 },
   ],
   edges: [
-    // ev: rexcel:set_
-    { from: "thread", to: "set", label: "writes a formula", straight: true, part: "workers/set", trip: 1 },
-    // ev: workers/engine.lua:run
-    { from: "set", to: "engine", label: "starts", straight: true, part: "workers/start", trip: 2 },
-    // ev: workers/engine.lua:mac_agent
-    { from: "engine", to: "cel", label: "an agent", straight: true, part: "workers/agent", trip: 3 },
-    // ev: workers/events.ts:startEvents keeps one record per job
-    { from: "cel", to: "record", label: "records", dotted: true, part: "workers/jobs", trip: 4 },
-    // ev: workers/events.ts:flush sends the report to the thread that set the job
-    { from: "cel", to: "note", label: "reports", part: "workers/notes", trip: 4 },
-    // ev: workers/jobs.ts:land
+    // ev: workers/runner.ts:startRun
+    { from: "thread", to: "set", label: "writes a prompt", straight: true, part: "workers/set", trip: 1 },
+    // ev: workers/runner.ts:launch
+    { from: "set", to: "program", label: "starts", straight: true, part: "workers/program", trip: 2 },
+    // ev: workers/runner.ts:execRun
+    { from: "program", to: "agent", label: "runs", straight: true, part: "workers/agent", trip: 3 },
+    // ev: workers/runner.ts:settle
+    { from: "agent", to: "record", label: "records", dotted: true, part: "workers/jobs", trip: 4 },
+    // ev: workers/runner.ts:sweepRuns
+    { from: "agent", to: "note", label: "reports", part: "workers/notes", trip: 4 },
+    // ev: workers/jobs-worktree.ts:landJob
     { from: "note", to: "land", label: "the thread lands it", part: "workers/land", trip: 5 },
   ],
 }
@@ -633,9 +620,8 @@ const servicesIn: Graph = {
 const servicesUp: Graph = {
   id: "services-up",
   elk: { "elk.spacing.nodeNode": "22", "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.layered.spacing.edgeEdgeBetweenLayers": "4" },
-  label: "Keeping the services up: launchd restarts each one when it exits; the watchdog asks log.server's health each minute and beats to a dead-man on Cloudflare, which tells the user after 15 silent minutes; the engine writes the job records log.server hears; rune-motion-export reads titles from it; log.server copies its state to R2 daily.",
+  label: "Keeping the services up: launchd restarts each one when it exits; the watchdog asks log.server's health each minute and beats to a dead-man on Cloudflare, which tells the user after 15 silent minutes; rune-motion-export reads titles from it; log.server copies its state to R2 daily.",
   nodes: [
-    { id: "log.engine", name: "log.engine", mono: true, size: SIZE.small, part: "services/engine", p: 0 },
     { id: "rune-motion-export", name: "rune-motion-export", mono: true, size: SIZE.small, part: "services/rune-motion-export", p: 0 },
     { id: "log.watchdog", name: "log.watchdog", mono: true, size: SIZE.small, part: "log/watchdog", p: 0 },
     { id: "log.server", name: "log.server", mono: true, size: SIZE.big, part: "log/process", p: 1 },
@@ -644,8 +630,6 @@ const servicesUp: Graph = {
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "log/max", p: 2 },
   ],
   edges: [
-    // ev: workers/engine.lua writes the job records the rexcel daemon hears
-    { from: "log.engine", to: "log.server", part: "services/engine", trip: 1 },
     // ev: server/watchdog.ts (GET /api/health each minute)
     { from: "log.watchdog", to: "log.server", label: "health", part: "log/watchdog", trip: 1 },
     // ev: server/watchdog.ts (POST beat to deadman/ each minute)

@@ -1,15 +1,12 @@
-// The Workers 2D Spreadsheet Canvas: Excel's formula bar + true 2D living terminal cel matrix,
-// plus liquid view modes (⊞ 2D matrix, ≡ Excel ledger, ⬡ 4-Layer Message Bus, ◫ Rex Panes).
-// Agents keep driving `rexcel set` or `workers/runner.ts`; zero visual-layout overhead for agents.
+// The Workers sheet: the user's terminals and the jobs as tiles or a table, and a bar that starts a job.
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Check, FileText, Grid2x2, LayoutGrid, Network, Plus, Play, Rows3, Star, Terminal, X } from "lucide-react"
 import { useView } from "@/lib/view"
 import { CostAlert } from "./CostAlert"
-import { Glyph, postSheet, stateOf, tilde, titleOf, windowOf, type Sheet, type State } from "./cel"
+import { Glyph, postRun, postSheet, stateOf, titleOf, windowOf, type Sheet, type State } from "./cel"
 import { BusPanel } from "./BusPanel"
 import {
   CelTile2D,
-  FormulaTokens,
   RunTile2D,
   SheetPanes,
   ValueCell,
@@ -35,7 +32,6 @@ export function SheetGrid({
   onPickRun,
   sent,
   answer,
-  editTrigger,
 }: {
   sheet: Sheet
   sel?: string
@@ -44,23 +40,20 @@ export function SheetGrid({
   onPickRun: (id: string) => void
   sent: Record<string, string>
   answer: (block: string, what: string) => void
-  editTrigger?: number
 }) {
   const w = windowOf(sheet)
   const blocks = sheet.blocks
   const structuredRuns = sheet.structuredRuns ?? []
   const bus = sheet.bus
 
-  const [showFx, setShowFx] = useView("sheet.showFx", false)
   const [mode, setMode] = useView<SurfaceMode>("sheet.surface", "grid2d")
   const [goalOnly, setGoalOnly] = useState(false)
   const [cursor, setCursor] = useState<string | undefined>(picked)
-  const [editing, setEditing] = useState<null | "cel" | "new">(null)
+  const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState("")
   const [cwd, setCwd] = useState("~/Code/log")
   const [model, setModel] = useState<(typeof MODELS)[number]>("sonnet")
   const [contained, setContained] = useState(true)
-  const [detachNew, setDetachNew] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string>()
   const [copied, setCopied] = useState(false)
@@ -144,27 +137,13 @@ export function SheetGrid({
 
   const activeRow = rows.find((r) => r.block === cursor) ?? rows[0]
 
-  const startEditCel = (r?: SheetRow) => {
-    const target = r ?? activeRow
-    if (!target) return startNewCel()
-    setDraft(target.info.formula ?? "")
-    setCwd(tilde(target.info.cwd) || "~/Code/log")
-    const m = target.info.job?.model?.replace(/^[^/]+\//, "").replace(/^claude-/, "")
-    setModel(m === "opus" || m === "haiku" ? m : "sonnet")
-    setContained(target.info.job?.contained ?? true)
-    setErr(undefined)
-    setEditing("cel")
-    requestAnimationFrame(() => inputRef.current?.focus())
-  }
-
-  const startNewCel = () => {
+  const startNew = () => {
     setDraft("> ")
     setCwd("~/Code/log")
     setModel("sonnet")
     setContained(true)
-    setDetachNew(false)
     setErr(undefined)
-    setEditing("new")
+    setEditing(true)
     requestAnimationFrame(() => {
       const el = inputRef.current
       if (el) {
@@ -174,48 +153,18 @@ export function SheetGrid({
     })
   }
 
-  useEffect(() => {
-    if (editTrigger && editTrigger > 0) startEditCel()
-  }, [editTrigger])
+  const isAgent = draft.trimStart().startsWith(">")
 
-  const byAddr = useMemo(() => new Map(rows.map((r) => [r.info.label, r.block])), [rows])
-  const jumpToAddr = (addr: string) => {
-    const b = byAddr.get(addr)
-    if (!b) return
-    setCursor(b)
-    if (picked) onPick(b)
-  }
-
-  const precedents = useMemo(() => new Set(activeRow?.info.reads ?? []), [activeRow])
-  const dependents = useMemo(() => {
-    const lbl = activeRow?.info.label
-    if (!lbl) return new Set<string>()
-    return new Set(rows.filter((r) => r.info.reads?.includes(lbl)).map((r) => r.info.label))
-  }, [rows, activeRow])
-
-  const isAgentFormula = draft.trimStart().startsWith(">")
-
-  const submitFormula = async () => {
-    const formula = draft.trim()
-    if (!formula) return setErr("Enter a formula (> prompt or shell command)")
+  const submit = async () => {
+    const text = draft.trim()
+    if (!text || text === ">") return setErr("Write a prompt after >, or a shell command")
     setBusy(true)
     setErr(undefined)
-    const body: Record<string, unknown> = { formula, cwd: cwd.trim() || undefined }
-    if (editing === "cel" && activeRow) {
-      body.addr = activeRow.info.label
-      if (activeRow.state === "working" || activeRow.state === "waiting") body.replace = true
-    }
-    if (isAgentFormula) {
-      body.model = model
-      if (!contained) body.uncontained = true
-    } else {
-      body.uncontained = true
-    }
-    if (detachNew) body.detach = true
-    const r = await postSheet("set", body)
+    const r = await postRun("start", { text, cwd: cwd.trim() || undefined, ...(isAgent && { model, uncontained: !contained }) })
     setBusy(false)
     if (r.error) return setErr(r.error)
-    setEditing(null)
+    setEditing(false)
+    if (r.id) onPickRun(r.id)
   }
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -245,18 +194,12 @@ export function SheetGrid({
       const prev = rows[Math.max(0, cur - 1)]
       setCursor(prev.block)
       if (picked) onPick(prev.block)
-    } else if (e.key === "Enter" || e.key === "F2" || e.key === "e") {
-      e.preventDefault()
-      startEditCel()
-    } else if (e.key === "`") {
-      e.preventDefault()
-      setShowFx(!showFx)
     } else if (e.key === "n") {
       e.preventDefault()
-      startNewCel()
+      startNew()
     } else if (e.key === "Escape" && editing) {
       e.preventDefault()
-      setEditing(null)
+      setEditing(false)
     }
   }
 
@@ -287,7 +230,7 @@ export function SheetGrid({
       onKeyDown={onKeyDown}
       className="@container flex flex-col overflow-hidden rounded-lg border border-border/80 bg-background outline-none focus-visible:ring-1 focus-visible:ring-brand/50"
     >
-      {/* ---- Pinned Excel Formula Bar ---- */}
+      {/* ---- The bar ---- */}
       <div className="border-b border-border/80 bg-muted/25">
         <div className="flex flex-col sm:flex-row sm:items-stretch">
           {/* Mode switcher + New: row 1 on mobile, right end of bar on desktop */}
@@ -315,7 +258,7 @@ export function SheetGrid({
             <button
               type="button"
               onClick={() => {
-                setEditing(null)
+                setEditing(false)
                 setOpenErr(undefined)
                 setOpening((v) => !v)
                 setTimeout(() => openInputRef.current?.focus(), 0)
@@ -330,7 +273,7 @@ export function SheetGrid({
             </button>
             <button
               type="button"
-              onClick={startNewCel}
+              onClick={startNew}
               className="ml-0.5 inline-flex shrink-0 items-center gap-1 rounded bg-brand/12 px-2 py-1 text-[11px] font-medium text-brand-text hover:bg-brand/20"
             >
               <Plus className="h-3 w-3" />
@@ -338,7 +281,7 @@ export function SheetGrid({
             </button>
           </div>
 
-          {/* Unified Excel formula bar ([cel] [fx] [formula]): row 2 on mobile, left flex-1 on desktop */}
+          {/* The picked cel, and the way to start a job */}
           <div className="order-2 flex min-w-0 flex-1 items-stretch border-t border-border/60 bg-background/30 sm:order-1 sm:border-t-0 sm:bg-transparent">
             <button
               type="button"
@@ -346,7 +289,7 @@ export function SheetGrid({
               title={activeRow ? `Copy #sheet/${activeRow.info.label}` : "No cel selected"}
               className="flex min-w-[68px] shrink-0 items-center justify-between gap-1.5 border-r border-border/70 px-2.5 py-1.5 font-mono text-xs hover:bg-muted/60 sm:min-w-[88px] sm:py-2"
             >
-              {editing === "new" ? (
+              {editing ? (
                 <span className="font-medium text-brand-text">+ new</span>
               ) : activeRow ? (
                 <>
@@ -361,36 +304,9 @@ export function SheetGrid({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowFx(!showFx)}
-              title="Show formulas (`)"
-              className={`flex w-8 shrink-0 items-center justify-center border-r border-border/70 font-serif text-sm italic transition-colors sm:w-9 ${
-                showFx ? "bg-brand/15 font-semibold text-brand-text" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-              }`}
-            >
-              fx
+            <button type="button" onClick={startNew} className="min-w-0 flex-1 truncate px-2.5 py-1.5 text-left text-xs text-muted-foreground/70 hover:bg-background/60 sm:px-3 sm:py-2">
+              {editing ? "New job" : "Start a job: > prompt, or a shell command"}
             </button>
-
-            {!editing ? (
-              <button
-                type="button"
-                onClick={() => startEditCel()}
-                className="flex min-w-0 flex-1 items-center truncate px-2.5 py-1.5 text-left text-xs hover:bg-background/60 sm:px-3 sm:py-2"
-              >
-                {activeRow?.info.formula ? (
-                  <span className="truncate font-mono text-[11px] text-foreground/90 sm:text-[11.5px]">
-                    <FormulaTokens formula={activeRow.info.formula} onJump={jumpToAddr} />
-                  </span>
-                ) : (
-                  <span className="truncate font-mono text-[11px] text-muted-foreground/60 sm:text-[11.5px]">Set a formula (&gt; prompt or command)…</span>
-                )}
-              </button>
-            ) : (
-              <div className="flex min-w-0 flex-1 items-center px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground sm:px-3 sm:py-2">
-                {editing === "new" ? "New cel (auto 2D split)" : `Editing cel(${activeRow?.info.label})`}
-              </div>
-            )}
           </div>
         </div>
 
@@ -403,10 +319,10 @@ export function SheetGrid({
               onKeyDown={(e) => {
                 if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
                   e.preventDefault()
-                  submitFormula()
+                  submit()
                 } else if (e.key === "Escape") {
                   e.preventDefault()
-                  setEditing(null)
+                  setEditing(false)
                 }
               }}
               rows={3}
@@ -436,7 +352,7 @@ export function SheetGrid({
                   </button>
                 ))}
               </div>
-              {isAgentFormula && (
+              {isAgent && (
                 <>
                   <div className="flex items-center overflow-hidden rounded border border-border/70">
                     {MODELS.map((m) => (
@@ -453,51 +369,25 @@ export function SheetGrid({
                     ))}
                   </div>
                   <div className="flex items-center overflow-hidden rounded border border-border/70">
-                    <button
-                      type="button"
-                      onClick={() => setContained(true)}
-                      className={`px-2 py-0.5 font-mono text-[10.5px] ${
-                        contained ? "bg-brand/15 font-medium text-brand-text" : "text-muted-foreground hover:bg-muted/50"
-                      }`}
-                    >
-                      container
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setContained(false)}
-                      className={`px-2 py-0.5 font-mono text-[10.5px] ${
-                        !contained ? "bg-brand/15 font-medium text-brand-text" : "text-muted-foreground hover:bg-muted/50"
-                      }`}
-                    >
-                      mac
-                    </button>
+                    {[true, false].map((c) => (
+                      <button
+                        key={String(c)}
+                        type="button"
+                        onClick={() => setContained(c)}
+                        className={`px-2 py-0.5 font-mono text-[10.5px] ${
+                          contained === c ? "bg-brand/15 font-medium text-brand-text" : "text-muted-foreground hover:bg-muted/50"
+                        }`}
+                      >
+                        {c ? "container" : "mac"}
+                      </button>
+                    ))}
                   </div>
                 </>
               )}
-              <div className="flex items-center overflow-hidden rounded border border-border/70" title="Place in visible Rex grid or detach to background">
-                <button
-                  type="button"
-                  onClick={() => setDetachNew(false)}
-                  className={`px-2 py-0.5 font-mono text-[10.5px] ${
-                    !detachNew ? "bg-brand/15 font-medium text-brand-text" : "text-muted-foreground hover:bg-muted/50"
-                  }`}
-                >
-                  grid
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDetachNew(true)}
-                  className={`px-2 py-0.5 font-mono text-[10.5px] ${
-                    detachNew ? "bg-brand/15 font-medium text-brand-text" : "text-muted-foreground hover:bg-muted/50"
-                  }`}
-                >
-                  detach
-                </button>
-              </div>
               <div className="ml-auto flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setEditing(null)}
+                  onClick={() => setEditing(false)}
                   className="inline-flex items-center gap-1 rounded px-2 py-1 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                 >
                   <X className="h-3 w-3" /> Cancel
@@ -505,15 +395,11 @@ export function SheetGrid({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={submitFormula}
+                  onClick={submit}
                   className="inline-flex items-center gap-1 rounded bg-brand px-2.5 py-1 font-medium text-brand-foreground hover:opacity-90 disabled:opacity-50"
                 >
                   <Play className="h-3 w-3" />
-                  {busy
-                    ? "Setting…"
-                    : editing === "cel" && (activeRow?.state === "working" || activeRow?.state === "waiting")
-                      ? "Replace & Run"
-                      : "Run"}
+                  {busy ? "Starting…" : "Run"}
                 </button>
               </div>
             </div>
@@ -666,12 +552,8 @@ export function SheetGrid({
                 coord={coordOf(idx)}
                 isCursor={cursor === row.block}
                 isPicked={picked === row.block}
-                isPre={precedents.has(row.info.label)}
-                isDep={dependents.has(row.info.label)}
                 sent={sent[row.block]}
                 onAnswer={(what) => answer(row.block, what)}
-                showFx={showFx}
-                onJumpAddr={jumpToAddr}
                 onSelect={() => {
                   setCursor(row.block)
                   onPick(row.block)
@@ -692,7 +574,7 @@ export function SheetGrid({
 
             <button
               type="button"
-              onClick={startNewCel}
+              onClick={startNew}
               style={remInRow > 1 ? { gridColumn: `span ${remInRow} / span ${remInRow}` } : undefined}
               className={`flex items-center justify-center gap-2 bg-background px-3 text-center text-xs text-muted-foreground/75 transition-colors hover:bg-muted/25 hover:text-foreground sm:px-4 ${
                 remInRow === gridCols ? "min-h-[56px] flex-row py-2.5 sm:min-h-[64px] sm:py-3" : "min-h-[148px] flex-col py-4 sm:min-h-[176px] sm:py-6"
@@ -711,7 +593,7 @@ export function SheetGrid({
           <div className="hidden grid-cols-[92px_minmax(150px,1.1fr)_minmax(210px,2.2fr)_78px] items-center bg-muted/30 font-mono text-[10px] font-medium tracking-wider text-muted-foreground uppercase @[640px]:grid @[880px]:grid-cols-[92px_minmax(150px,1.1fr)_minmax(220px,2.2fr)_78px_136px]">
             <div className="border-r border-border/60 px-2.5 py-1.5">Cel</div>
             <div className="border-r border-border/60 px-2.5 py-1.5">Task</div>
-            <div className="border-r border-border/60 px-2.5 py-1.5">{showFx ? "Formula (fx)" : "Value"}</div>
+            <div className="border-r border-border/60 px-2.5 py-1.5">Value</div>
             <div className="px-2.5 py-1.5 text-right @[880px]:border-r @[880px]:border-border/60">Time</div>
             <div className="hidden px-2.5 py-1.5 text-right @[880px]:block">Env</div>
           </div>
@@ -720,8 +602,6 @@ export function SheetGrid({
             const { block, info: i, state, stale } = row
             const isCursor = cursor === block
             const isPicked = picked === block
-            const isPre = precedents.has(i.label)
-            const isDep = dependents.has(i.label)
             const jc = i.job?.cost ?? 0
             const jid = i.job?.id
             const leftRail =
@@ -737,8 +617,6 @@ export function SheetGrid({
               ? "bg-brand/[0.06] ring-1 ring-inset ring-brand/60"
               : isPicked
                 ? "bg-brand/[0.04]"
-                : isPre || isDep
-                  ? "bg-brand/[0.03] ring-1 ring-inset ring-brand/35"
                   : state === "needs"
                     ? "bg-destructive/[0.04] hover:bg-destructive/[0.07]"
                     : "hover:bg-muted/25"
@@ -749,7 +627,6 @@ export function SheetGrid({
                 role="button"
                 tabIndex={-1}
                 data-cel={i.label}
-                data-reads={i.reads?.join(" ") || undefined}
                 onClick={() => {
                   setCursor(block)
                   onPick(block)
@@ -766,8 +643,6 @@ export function SheetGrid({
                       <Glyph i={i} />
                       <span>{i.label}</span>
                     </span>
-                    {isPre && <span className="text-[9.5px] font-normal text-brand-text">precedent</span>}
-                    {isDep && <span className="text-[9.5px] font-normal text-emerald-600 dark:text-emerald-400">dependent</span>}
                   </div>
                   <div className="flex min-w-0 flex-col justify-center border-r border-border/50 px-2.5 py-2">
                     <div className="truncate text-[12.5px] font-medium text-foreground">{titleOf(i)}</div>
@@ -779,7 +654,7 @@ export function SheetGrid({
                     </div>
                   </div>
                   <div className="flex min-w-0 flex-col justify-center border-r border-border/50 px-2.5 py-2">
-                    <ValueCell row={row} showFx={showFx} sent={sent[block]} onAnswer={(what) => answer(block, what)} onJumpAddr={jumpToAddr} />
+                    <ValueCell row={row} sent={sent[block]} onAnswer={(what) => answer(block, what)} />
                   </div>
                   <div className="flex items-center justify-end whitespace-nowrap px-2.5 py-2 font-mono text-[11px] tabular-nums @[880px]:border-r @[880px]:border-border/50">
                     <span className={stale && state === "waiting" ? "font-medium text-amber-600 dark:text-amber-400" : "text-muted-foreground"}>
@@ -804,7 +679,7 @@ export function SheetGrid({
                     <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground">{timeLabel(i, state)}</span>
                   </div>
                   <div className="pl-4">
-                    <ValueCell row={row} showFx={showFx} sent={sent[block]} onAnswer={(what) => answer(block, what)} onJumpAddr={jumpToAddr} />
+                    <ValueCell row={row} sent={sent[block]} onAnswer={(what) => answer(block, what)} />
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 pl-4 font-mono text-[10px] text-muted-foreground/85">
                     {i.repo && <span>{i.repo}</span>}
@@ -819,7 +694,7 @@ export function SheetGrid({
 
           <button
             type="button"
-            onClick={startNewCel}
+            onClick={startNew}
             className="flex w-full items-center gap-2 px-3 py-2 text-left font-mono text-[11px] text-muted-foreground/75 transition-colors hover:bg-muted/30 hover:text-foreground"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -912,7 +787,7 @@ export function SheetGrid({
           {counts.working > 0 && <span className="text-brand-text">· {counts.working} working</span>}
           {counts.waiting > 0 && <span className="text-amber-600 dark:text-amber-400">· {counts.waiting} waiting</span>}
           {counts.idle > 0 && <span>· {counts.idle} idle</span>}
-          <span className="hidden text-muted-foreground/60 lg:inline">· ←→↑↓ move · Enter edit · ` formulas</span>
+          <span className="hidden text-muted-foreground/60 lg:inline">· ←→↑↓ move · n new job</span>
         </div>
         {macroBlock && (
           <button

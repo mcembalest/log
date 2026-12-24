@@ -33,7 +33,7 @@ export const EDGES = [
 	{ from: "rune-motion-export", to: "rune-www", label: "events.json", evidence: "export.ts writes www/motion/events.json, which serve.ts serves" },
 	{ from: "log.watchdog", to: "log.server", label: "/api/health", evidence: "server/watchdog.ts (every 60 s)" },
 	{ from: "log.watchdog", to: "deadman", label: "beat", evidence: "server/watchdog.ts#beat (Cloudflare Worker, deadman/)" },
-	{ from: "log.engine", to: "log.server", label: "job records", evidence: "workers/engine.lua writes ~/.rexcel/jobs; the rexcel daemon hears them" },
+	{ from: "log.server", to: "Rex", label: "jobs", evidence: "workers/runner.ts#launch opens each job in a window of the Rex session jobs" },
 	{ from: "log.server", to: "R2", label: "daily backup", evidence: "server/backup.ts#resticDaily (log.ts runBackup)" },
 ];
 

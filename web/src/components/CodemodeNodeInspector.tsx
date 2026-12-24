@@ -5,17 +5,9 @@ import { useEffect, useMemo, useState } from "react"
 import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Copy, ExternalLink, FileCode2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { openModal } from "@/lib/modals"
-import {
-  fmtBytes,
-  fmtMs,
-  inferEffect,
-  parseArgs,
-  targetOf,
-  typeTag,
-  type CodemodeCall,
-  type CodemodeSummary,
-} from "@/components/CodemodeBox"
+import { computeStepSpend, fmtBytes, fmtMs, fmtUsd, inferEffect, parseArgs, targetOf, typeTag, type CodemodeCall, type CodemodeSummary } from "@/components/CodemodeBox"
 import { CodemodeScriptView, loadHljs } from "@/components/CodemodeScriptView"
+import { CodemodeIterDeck, extractIterDeckItems } from "@/components/CodemodeIterDeck"
 import type { SqlPlan, SqlPlanNode } from "@/components/SqlWiring"
 import type { Sys1CallInfo, Sys1Fanout } from "@/components/Sys1Wiring"
 import { parseBashSubcircuit } from "@/lib/bash-subcircuit"
@@ -29,7 +21,7 @@ export type CodemodeResult = {
 
 export type CodemodeInspectTarget =
   | { kind: "overview" }
-  | { kind: "node"; nodeId: string }
+  | { kind: "node"; nodeId: string; iterIndex?: number }
   | { kind: "call"; callId: number }
   | { kind: "return" }
 
@@ -42,22 +34,13 @@ function CodeHighlight({ code, language, label, maxHeight = "max-h-[420px]" }: {
     setHtml(undefined)
     loadHljs().then((hljs) => {
       if (!live) return
-      try {
-        setHtml(hljs.highlight(code, { language, ignoreIllegals: true }).value)
-      } catch {
-        setHtml(undefined)
-      }
+      try { setHtml(hljs.highlight(code, { language, ignoreIllegals: true }).value) } catch { setHtml(undefined) }
     })
-    return () => {
-      live = false
-    }
+    return () => { live = false }
   }, [code, language])
 
   const onCopy = () => {
-    void navigator.clipboard?.writeText(code).then(() => {
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1200)
-    })
+    void navigator.clipboard?.writeText(code).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1200) })
   }
 
   return (
@@ -559,11 +542,13 @@ function ZoomImage({ src }: { src: string }) {
 export function ReturnPayloadView({
   result,
   summary,
+  calls,
   graph,
   onDrill,
 }: {
   result?: CodemodeResult
   summary?: CodemodeSummary
+  calls?: CodemodeCall[]
   graph?: JsDataflowGraph
   onDrill?: (target: CodemodeInspectTarget) => void
 }) {
@@ -624,21 +609,22 @@ export function ReturnPayloadView({
 
   return (
     <div className="flex flex-col gap-5">
-      {summary && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.04] px-3.5 py-2.5 font-mono text-xs tabular-nums">
-          <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-            {summary.outBytes > 0 ? `${fmtBytes(summary.outBytes)} processed out of context` : "pure compute"}
-          </span>
-          <span className="text-muted-foreground">→</span>
-          <span className="font-semibold text-foreground">{fmtBytes(summary.inBytes)} returned to model</span>
-          {summary.ratio !== undefined && summary.ratio > 1 && (
-            <span className="rounded bg-emerald-500/15 px-1.5 py-px font-semibold text-emerald-700 dark:text-emerald-300">
-              {summary.ratio}× compression
+      {summary && (() => {
+        const spend = computeStepSpend(summary, calls)
+        return (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/[0.04] px-3.5 py-2.5 font-mono text-xs tabular-nums">
+            <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+              {summary.outBytes > 0 ? `${fmtBytes(summary.outBytes)} in code` : "pure compute"}
             </span>
-          )}
-          {summary.wallMs !== undefined && <span className="ml-auto text-muted-foreground">{fmtMs(summary.wallMs)}</span>}
-        </div>
-      )}
+            <span className="text-muted-foreground">→</span>
+            <span className="font-semibold text-foreground">{fmtBytes(summary.inBytes)} to root</span>
+            <span className="text-[11px] text-muted-foreground">
+              model {fmtUsd(spend.modelCostUsd)} · machine {fmtUsd(spend.machineCostUsd)} ({spend.machineLabel})
+            </span>
+            {summary.wallMs !== undefined && <span className="ml-auto text-muted-foreground">{fmtMs(summary.wallMs)}</span>}
+          </div>
+        )
+      })()}
 
       {graph && graph.returns.length > 0 && onDrill && (
         <InspectorSection label="Returned bindings" meta={`${graph.returns.length} ${graph.returns.length === 1 ? "wire" : "wires"}`}>
@@ -766,6 +752,7 @@ export function CodemodeNodeInspector({
   code,
   graph,
   summary,
+  initialIter,
   onDrill,
 }: {
   node?: DataflowNode
@@ -773,9 +760,18 @@ export function CodemodeNodeInspector({
   code: string
   graph?: JsDataflowGraph
   summary?: CodemodeSummary
+  initialIter?: number
   onDrill: (target: CodemodeInspectTarget) => void
 }) {
-  const effectiveCall = call ?? node?.call
+  const iterItems = useMemo(() => extractIterDeckItems(node), [node])
+  const [selectedK, setSelectedK] = useState<number | null>(() =>
+    initialIter && iterItems.some((it) => it.k === initialIter) ? initialIter : null,
+  )
+  useEffect(() => {
+    setSelectedK(initialIter && iterItems.some((it) => it.k === initialIter) ? initialIter : null)
+  }, [node?.id, initialIter, iterItems])
+  const activeIterCall = selectedK !== null ? iterItems.find((it) => it.k === selectedK)?.call : undefined
+  const effectiveCall = activeIterCall ?? call ?? node?.call
   const eff = effectiveCall ? inferEffect(effectiveCall) : undefined
   const ms =
     effectiveCall?.durationMs ??
@@ -880,6 +876,16 @@ export function CodemodeNodeInspector({
           </div>
         )}
       </div>
+
+      {/* 1b. Iteration Depth Inspector (k = 1..K) for stacked batches, Sys1 fan-outs, and loops */}
+      {iterItems.length >= 2 && (
+        <CodemodeIterDeck
+          items={iterItems}
+          selectedK={selectedK}
+          onSelectK={setSelectedK}
+          onSelectCall={(c) => onDrill({ kind: "call", callId: c.id })}
+        />
+      )}
 
       {/* 2. Causal Dataflow Neighborhood (click any upstream/downstream node to drill progressively) */}
       {(upstream.length > 0 || downstream.length > 0 || feedsReturn.length > 0) && (

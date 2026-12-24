@@ -6,8 +6,9 @@
 // The file last opened from here is remembered (view state "ref.open", lib/view.ts): #library with nothing over it
 // reopens that file, where lib/reading.ts puts it back at its place; FileViewer records it on every open and nothing clears it; back at this list a Continue row reopens it.
 import { useEffect, useRef, useState } from "react"
-import { BookMarked, Cpu, FileText, Globe, PenLine } from "lucide-react"
+import { PenLine } from "lucide-react"
 import { Byline, Chips, FilterMenu, library, placeOf, SORTS as LIBRARY_SORTS, useLibraryView, type Item } from "@/components/Library"
+import { FormatTag, RefIcon, refSpec } from "@/components/FileIcon"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { fileUrl, openFile } from "@/lib/files"
@@ -25,7 +26,6 @@ const SORT_LABELS: Record<string, string> = { ...LIBRARY_SORTS, added: "Recent",
 const ext = (p: string) => /\.([^./]+)$/.exec(p)?.[1].toLowerCase() ?? ""
 const stem = (p: string) => p.replace(/\.[^./]+$/, "")
 const paper = (i: Item) => tracked(i.path)
-const iconOf = (i: Item) => (i.section === "Docs" ? <BookMarked /> : i.section === "Hardware" ? <Cpu /> : /^html?$/.test(ext(i.path)) ? <Globe /> : <FileText />)
 const byline = (i: Item) => [i.authors, i.year].filter(Boolean).join(" · ") || i.note || ""
 
 export default function LibraryNav({ onClose }: { onClose: () => void }) {
@@ -44,13 +44,36 @@ export default function LibraryNav({ onClose }: { onClose: () => void }) {
   const { sections, continuing } = v
   const row = (i: Item, path?: boolean) => {
     const p = placeOf(i, read)
+    const prog = progress(p)
     const where = finished(p) ? "Finished" : p?.label
-    // The byline's names and year filter by that author or decade, as in the old Library.
+    const spec = refSpec(i)
     const by = (!!i.people?.length || !!i.year) && <Byline item={i} filter={v.filter} tap="relative z-[1] -my-1 py-1 hover:text-foreground hover:underline" />
     return (
       <NavRow
         key={i.path}
-        icon={iconOf(i)}
+        icon={<RefIcon section={i.section} path={i.path} annotated={i.annotated} />}
+        tone={spec.tone}
+        tag={
+          <span className="inline-flex shrink-0 items-center gap-1">
+            {spec.tag && <FormatTag label={spec.tag} tone={spec.tone} />}
+            {i.annotated && (
+              <span
+                title="Has pen-annotated copy"
+                className="inline-flex items-center gap-0.5 rounded bg-amber-500/14 px-1 py-px text-[9.5px] font-medium text-amber-700 dark:bg-amber-400/15 dark:text-amber-300"
+              >
+                <PenLine className="size-2.5" />
+                Notes
+              </span>
+            )}
+            {prog !== undefined && !finished(p) && prog > 0.01 && (
+              <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
+                <span className="h-1 w-8 overflow-hidden rounded-full bg-muted">
+                  <span className="block h-full rounded-full bg-brand" style={{ width: `${Math.round(prog * 100)}%` }} />
+                </span>
+              </span>
+            )}
+          </span>
+        }
         title={i.title}
         serif={paper(i)}
         live={!path && !!by}
@@ -95,8 +118,10 @@ export default function LibraryNav({ onClose }: { onClose: () => void }) {
         <div className="flex flex-col gap-1 p-2">
           {last && !q.trim() && (
             <NavRow
-              icon={<FileText />}
-              title={`Continue  ${last.title ?? last.path.split("/").pop()}`}
+              icon={<RefIcon path={last.path} />}
+              tone={refSpec({ path: last.path }).tone}
+              tag={<FormatTag label="Resume" tone="brand" />}
+              title={last.title ?? last.path.split("/").pop()}
               serif
               meta={pct(read[last.path])}
               onOpen={() => openModal({ kind: "file", path: last.path })}
@@ -172,9 +197,12 @@ function LibraryPeek({ item, place }: { item: Item; place?: Place }) {
     .replace(/[#*_`>]+/g, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim()
+  const spec = refSpec(item)
   return (
     <PeekCard
-      icon={<span className="[&_svg]:size-4">{iconOf(item)}</span>}
+      icon={<RefIcon section={item.section} path={item.path} annotated={item.annotated} />}
+      tone={spec.tone}
+      pill={spec.tag ? <FormatTag label={spec.tag} tone={spec.tone} /> : undefined}
       title={item.title}
       serif={paper(item)}
       meta={[byline(item), ago(item.t)].filter(Boolean).join(" · ")}

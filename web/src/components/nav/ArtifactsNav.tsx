@@ -2,9 +2,10 @@
 // toolbar (remembered in view state). A search lists hits as the shell's rows, each with where it lives; the preview
 // and the open (thread left, editor right) are the artifact's own.
 import { useMemo, useState } from "react"
-import { Columns3, Folder, LayoutGrid } from "lucide-react"
+import { Columns3, LayoutGrid } from "lucide-react"
 import { PreviewTrigger } from "@/components/ArtifactPreview"
-import { homePath, MemberOrder, openArtifact, rootOf, RoomTree, typeIcon, useArtifacts, type Member } from "@/components/ArtifactCard"
+import { homePath, MemberOrder, openArtifact, rootOf, RoomTree, useArtifacts, type Member } from "@/components/ArtifactCard"
+import { ARTIFACT_META, ArtifactIcon, FormatTag, RoomIcon } from "@/components/FileIcon"
 import { CostAlert } from "@/components/CostAlert"
 import { ArtifactsColumns } from "@/components/nav/ArtifactsColumns"
 import { matches, NavRow, NavShell, NoHits, useSort } from "@/components/nav/Shell"
@@ -110,13 +111,15 @@ function Hits({ q, order }: { q: string; order: ((a: Member, b: Member) => numbe
   return (
     <div className="flex flex-col" data-nav-hits>
       {hits.map((m) => {
-        const Icon = m.kind === "room" ? Folder : typeIcon(m.item.type)
         const file = m.kind === "artifact" ? m.item.path?.replace(/^\/Users\/[^/]+/, "~") : undefined
         const cost = costIn(m.item.id, week, list, rooms)
+        const tone = m.kind === "room" ? (m.item.title === "Archive" ? "slate" : "sky") : (ARTIFACT_META[m.item.type]?.tone ?? "slate")
         return (
           <NavRow
             key={`${m.kind}:${m.item.id}`}
-            icon={<Icon />}
+            icon={m.kind === "room" ? <RoomIcon archive={m.item.title === "Archive"} /> : <ArtifactIcon type={m.item.type} />}
+            tone={tone}
+            tag={m.kind === "artifact" ? <FormatTag label={ARTIFACT_META[m.item.type]?.tag ?? m.item.type} tone={tone} /> : undefined}
             title={m.item.title}
             meta={file ? `${where(m.item.id)} · ${file}` : where(m.item.id)}
             alert={<CostAlert cost={cost} item={{ kind: m.kind, id: m.item.id }} />}

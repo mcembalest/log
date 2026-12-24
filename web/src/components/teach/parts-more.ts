@@ -202,13 +202,6 @@ export const MORE: Part[] = [
     lines: ["Math's comma notebook served by marimo on :2718, at :8444/comma on the tailnet."],
   },
   {
-    id: "services/engine",
-    name: "log.engine",
-    sub: "the Rex engine",
-    lines: ["Rexcel's engine: it runs each formula in its cel and writes the job records log.server hears."],
-    links: [{ file: "workers/engine.lua", does: "the engine" }, { tab: "workers" }, { part: "services/launchd" }],
-  },
-  {
     id: "services/aplang",
     name: "aplang.playground",
     sub: ":4870",

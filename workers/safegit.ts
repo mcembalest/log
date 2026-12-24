@@ -279,7 +279,7 @@ export const inWritable = (p, home = homedir()) => {
 // git's own core.protectHFS check strips) opens as .git or .gitmodules.
 const IGNORABLE = /[​-‏‪-‮⁪-⁯﻿]/g;
 const gitName = (n) => n.normalize("NFC").replace(IGNORABLE, "").toLowerCase();
-// Whether the Mac's disk opens the name n as .git, .gitmodules or .gitattributes.
+// Whether the Mac's disk opens the name n as .git, .gitmodules or .gitattributes (never mounted, never committed).
 export const isGitName = (n) => [".git", ".gitmodules", ".gitattributes"].includes(gitName(String(n)));
 // What below root makes a git there read a config the container wrote: [relative path, why] pairs, or { why } when the
 // walk itself fails (an unreadable folder could hide one; more than limit entries is too many to check).
@@ -1031,7 +1031,7 @@ export const stagedGit = (repoIn, args, opts = {}) => {
 		if (sync.why) return refused(sync.why);
 		const prep = stageCopy(ctx, opts);
 		if (prep.why) return refused(prep.why);
-		// encoding "buffer": stdout a Buffer, stderr still text.
+		// encoding "buffer" (a blob's bytes for a revert): stdout a Buffer, stderr still text.
 		const r = ctx.run(args, { timeout: opts.timeout ?? 120_000, maxBuffer: opts.maxBuffer ?? 256 << 20, input: opts.input, ...(opts.encoding && { encoding: opts.encoding }) });
 		const err = Buffer.isBuffer(r.stderr) ? r.stderr.toString("utf8") : r.stderr;
 		const res = stageFinish(prep, { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: (err ?? "") || (r.error ? r.error.message : "") });
@@ -1241,30 +1241,6 @@ const stageFinish = (prep, res) => {
 	}
 	const why = [lw, wrong.length && `refused: the index does not hold the copied bytes of ${wrong.join(", ")}`].filter(Boolean).join("; ") + undo;
 	return { ...out, status: out.status || 1, why, stderr: `${out.stderr}${out.stderr ? "\n" : ""}${why}` };
-};
-
-// What stagedGit copies for a git form ({ args }: add, commit, status, diff or a history verb, PATHs after --), and each
-// PATH as :(literal)REL. repo: the physical repo.
-export const stagedForm = (repo, f) => {
-	const a = f.args;
-	const dd = a.indexOf("--", a[0] === "commit" ? 3 : 1); // after commit's -m MSG (a MSG may be "--")
-	const paths = dd < 0 ? [] : a.slice(dd + 1);
-	const rels = paths.map((p) => {
-		const abs = resolve(repo, p);
-		return abs === repo ? "." : abs.slice(repo.length + 1).split(sep).join("/");
-	});
-	const args = dd < 0 ? [...a] : [...a.slice(0, dd), "--", ...rels.map((r) => `:(literal)${r}`)];
-	switch (a[0]) {
-		case "add":
-			return { repo, args, copy: "named", paths: rels, verify: "index" };
-		case "commit":
-			return a[1] === "-am" ? { repo, args, copy: "tracked" } : dd < 0 ? { repo, args, copy: "none" } : { repo, args, copy: "named", paths: rels };
-		case "status":
-			return { repo, args, copy: "all" };
-		case "diff":
-			return { repo, args, copy: a.includes("--cached") ? "none" : "all" };
-	}
-	return { repo, args, copy: "none" };
 };
 
 // ---- Data-repo jobs: no Mac checkout, merge or reset ever writes a tree a container can write ----

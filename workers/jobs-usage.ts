@@ -1,85 +1,10 @@
 // A job's tokens and cost, and its result, from the Claude Code session it ran in (see the head of jobs-store.ts).
 import { readFileSync } from "node:fs";
-import { price, readSession, sessionsSince } from "../usage/claudecode.ts";
+import { readSession, sessionsSince } from "../usage/claudecode.ts";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 
 export { PRICES, price } from "../usage/claudecode.ts";
-
-// The words of a job's message that identify it among a session's prompts: its brief's file name, else its first 40
-// characters (after a "/clear |").
-const marker = (job) => {
-	if (job.brief) return basename(job.brief);
-	const msg = job.formula.replace(/^>\s*/, "").replace(/^\/clear\s*\|\s*/, "");
-	return msg.slice(0, 40);
-};
-
-// The usage of one job, joined from Claude Code's sessions. Only agent jobs that have started.
-export const joinUsage = (job, { root = join(homedir(), ".claude", "projects"), now = Date.now(), slack = 5_000 } = {}) => {
-	if (job.kind !== "agent" || !job.start) return undefined;
-	const from = job.start - slack;
-	const to = (job.end ?? now) + slack;
-	const mark = marker(job);
-	const cands = [];
-	for (const f of sessionsSince(root, from)) {
-		const s = readSession(f.path);
-		if (!s || s.last < from || s.first > to) continue;
-		const byBlock = !!job.block && s.blocks.has(job.block);
-		const byMessage = s.prompts.some((p) => p.at >= from - 60_000 && p.at <= to && p.text.includes(mark));
-		const byFolder = !!job.cwd && s.cwd === job.cwd;
-		if (!byBlock && !byMessage && !byFolder) continue;
-		cands.push({ f, s, byBlock, byMessage, byFolder });
-	}
-	// The strongest evidence present decides which sessions count; time and folder alone only when nothing else matched,
-	// and then only if exactly one session fits (several would be a guess).
-	const score = (c) => (c.byBlock ? 2 : 0) + (c.byMessage ? 1 : 0);
-	const best = Math.max(0, ...cands.map(score));
-	let chosen = cands.filter((c) => score(c) === best);
-	if (best === 0 && chosen.length !== 1) chosen = [];
-	if (!chosen.length) return { confidence: "none", why: "no Claude Code session matched the cel, the message or the folder", at: now };
-	const confidence = best === 3 ? "high" : best >= 1 ? "medium" : "low";
-	const why =
-		best === 3
-			? "the cel's block and the job's message in the session"
-			: best === 2
-				? "the cel's block (the message not among its prompts)"
-				: best === 1
-					? "the job's message in the session (not the cel's block)"
-					: "time and folder only";
-	const u = { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, tokens: 0, cost: 0, unpriced: 0, models: {}, sessions: [] };
-	const seen = new Set();
-	for (const c of chosen) {
-		u.sessions.push(basename(c.f.path, ".jsonl"));
-		for (const path of [c.f.path, ...c.f.sub]) {
-			const s = path === c.f.path ? c.s : readSession(path);
-			for (const [id, call] of s?.calls ?? []) {
-				if (seen.has(id) || call.at < job.start - slack || call.at > to) continue;
-				seen.add(id);
-				const x = call.u;
-				const one = {
-					input: x.input_tokens ?? 0,
-					output: x.output_tokens ?? 0,
-					cacheRead: x.cache_read_input_tokens ?? 0,
-					cacheWrite: x.cache_creation_input_tokens ?? 0,
-					cacheWrite1h: x.cache_creation?.ephemeral_1h_input_tokens ?? 0,
-				};
-				for (const k of Object.keys(one)) u[k] += one[k];
-				u.tokens += one.input + one.output + one.cacheRead + one.cacheWrite;
-				u.calls++;
-				u.models[call.model] = (u.models[call.model] ?? 0) + 1;
-				const p = price(call.model, one);
-				if (p === undefined) u.unpriced++;
-				else u.cost += p;
-			}
-		}
-	}
-	u.cost = Math.round(u.cost * 10_000) / 10_000;
-	return { ...u, confidence, why, at: now };
-};
-// The model a job mostly used, from its usage.
-export const modelOf = (usage) => Object.entries(usage?.models ?? {}).sort((a, b) => b[1] - a[1])[0]?.[0];
-// A job's model as lists show it: "haiku", or "opus (asked haiku)" when it ran on another than --model asked for.
-export const modelShown = (j) => (j.model ? (j.modelWanted && j.modelWanted !== j.model ? `${j.model} (asked ${j.modelWanted})` : j.model) : "");
 
 // ---- A job's result from its Claude Code transcript ----
 // Claude Code's last redraw can break (a frozen spinner, the final message never drawn, its DONE:
