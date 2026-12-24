@@ -16,9 +16,9 @@ Every part justifies itself against five principles.
 
 ## How threads work together
 
-![A room delegates two checks while a document is being edited. Both threads report back to Main.](../web/src/components/teach/thread-map.svg)
+![You can talk to Main, a room, or an artifact. Threads exchange messages and can run parallel jobs through Workers.](../web/src/components/teach/thread-map.svg)
 
-This example shows time from left to right. A thread can answer directly, ask another thread, or send a job to Workers. The thread that requested a job receives the result.
+Each thread keeps its history. Threads can work independently, exchange messages, or start parallel jobs. Results return to the thread that asked.
 
 The main chat is the outermost room. Four organs sit beneath it: **Ref** (what the work reads), **Memory** (durable facts that steer every thread), **Todos** (one list of what is being done and what waits on the user) and **Artifacts** (documents, each with its own thread). Each organ has a window in the view and an owner thread. **Usage** (cost and how the system is used) and **UI** (the view itself) cut across all of them. **Workers** sit below the bus and run jobs. A **Log** thread owns this design, and a **room** thread owns organization.
 

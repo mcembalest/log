@@ -1,44 +1,43 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="460" viewBox="0 0 920 460" role="img" aria-labelledby="title desc">
-<title id="title">Two threads at work</title>
-<desc id="desc">From Main, you ask an artifact thread to revise a draft and a room thread to check its evidence. The room starts two parallel jobs. Their results return to the room. Both threads report back to Main.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="360" viewBox="0 0 920 360" role="img" aria-labelledby="thread-title thread-desc">
+<title id="thread-title">How Log works</title>
+<desc id="thread-desc">You can speak directly to Main, a room, or an artifact. Each thread keeps its history, works independently and can exchange messages with other threads. Any thread can run parallel jobs and receive their results.</desc>
 <style>
-text{font-family:system-ui,sans-serif;font-size:16px;fill:#263332}
-.label{font-weight:640}.small{font-size:14px;fill:#556461}.note{font-weight:550;text-anchor:middle}
-path,line{stroke-width:2;fill:none;stroke-linejoin:round;stroke-linecap:round}
-.main{stroke:#233733}.review{stroke:#087663}.draft{stroke:#4653aa}.job{stroke:#a45212}
-circle{stroke-width:2.5;fill:#fffefa}
+text{font:17px system-ui,sans-serif;text-anchor:middle;fill:#223531}
+.head{font-size:21px;font-weight:630}
+.small{font-size:15px;fill:#526561}
+.mail{fill:#007566}
+path{fill:none;stroke:#3b5650;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.jobs path{stroke:#5254ab}
+.jobs text{fill:#434593}
 </style>
-<rect width="920" height="460" rx="14" fill="#fcfbf7"/>
-<path d="M187 29H882m-6 -4 6 4-6 4" style="stroke:#a7b0ab;stroke-width:1"/>
-<text x="26" y="34" class="small">Time</text>
-<path d="M165 52V428" style="stroke:#dcded7;stroke-width:1"/>
-<g class="label">
-<text x="26" y="86">Main chat</text>
-<text x="26" y="172">Room thread</text>
-<text x="26" y="292">Workers</text>
-<text x="26" y="407">Artifact thread</text>
+<rect width="920" height="360" rx="10" fill="#fcfbf7"/>
+<text class="head" x="460" y="35">You</text>
+<text class="small" x="460" y="59">Talk to any thread</text>
+<path d="M460 73V114 M460 73C460 96 152 67 152 114 M460 73C460 96 768 67 768 114"/>
+<g class="head">
+<text class="head" x="152" y="145">Main</text>
+<text class="head" x="460" y="145">Room</text>
+<text class="head" x="768" y="145">Artifact</text>
 </g>
-<g class="small">
-<text x="26" y="107" class="small">You set the goals</text>
-<text x="26" y="193" class="small">Owns the review</text>
-<text x="26" y="313" class="small">Run two jobs</text>
-<text x="26" y="428" class="small">Owns the draft</text>
+<g id="exchange">
+<text class="small mail" x="306" y="132">messages</text>
+<path style="stroke:#007566" d="M215 143H397 M222 138L215 143L222 148 M390 138L397 143L390 148"/>
 </g>
-<path d="M187 81H887" class="main"/>
-<path d="M210 81C244 81 212 402 250 402H800C844 402 815 81 853 81" class="draft"/>
-<path d="M374 81C406 81 379 171 416 171H679C715 171 690 81 723 81" class="review"/>
-<path d="M460 171C487 171 460 250 500 250H605C648 250 621 171 655 171M460 171C486 171 456 326 500 326H605C649 326 622 171 655 171" class="job"/>
-<g fill="#a45212"><path d="M546 245l7 5-7 5M546 321l7 5-7 5" class="job"/></g>
-<path d="M539 396l8 6-8 6" class="draft"/>
-<path d="M488 165l8 6-8 6" class="review"/>
-<path d="M442 75l8 6-8 6M880 75l8 6-8 6" class="main"/>
-<g class="note">
-<text x="235" y="66">Revise the draft</text><text x="407" y="66">Check the evidence</text>
-<text x="700" y="66">Findings</text><text x="832" y="66">New draft</text>
-<text x="460" y="150">Split the work</text><text x="633" y="150">Verify results</text>
-<text x="552" y="235">Check sources</text><text x="552" y="310">Check totals</text>
-<text x="519" y="388">Edit and save a version</text></g>
-<g class="draft"><circle cx="210" cy="81" r="5"/><circle cx="853" cy="81" r="5"/></g>
-<g class="review"><circle cx="374" cy="81" r="5"/><circle cx="723" cy="81" r="5"/></g>
-<g class="job"><circle cx="460" cy="171" r="5"/><circle cx="655" cy="171" r="5"/></g>
+<use href="#exchange" x="308"/>
+<text class="small" x="152" y="171">Your main conversation</text>
+<text class="small" x="460" y="171">A project’s conversation</text>
+<text class="small" x="768" y="171">A document’s conversation</text>
+<g class="jobs">
+<defs><g id="pair" class="jobs">
+<path id="loop" style="stroke:#5254ab" d="M-18 0C-18 23 -68 15 -68 53 M-73 46L-68 53L-63 46 M-48 53C-48 32 -5 40 -5 0 M-10 7L-5 0L0 7"/>
+<use href="#loop" transform="scale(-1 1)"/>
+<text x="0" y="80">Workers</text>
+</g>
+</defs>
+<use href="#pair" x="152" y="190"/>
+<use href="#pair" x="460" y="190"/>
+<use href="#pair" x="768" y="190"/>
+</g>
+<path style="stroke:#d6dcd6;stroke-width:1" d="M48 297H872"/>
+<text x="460" y="332">Any thread can work directly or run parallel jobs. Results return to the thread that asked.</text>
 </svg>

@@ -4,7 +4,7 @@
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
 //   - Models & Workers:   `harness/models.ts` (MODELS) and `harness/drivers.ts` (WORKER_MODELS)
 //   - Module Reference:   leading docstrings (`// ...`) and exported symbols across the core directories
-//   - Visual Gallery:     `docs/shots/*.png`
+//   - Thread diagram:     `web/src/components/teach/thread-map.svg`
 //
 // Usage:
 //   bun scripts/build-docs.ts           generate docs/index.html
@@ -111,15 +111,6 @@ const buildHtml = (): string => {
 	const subsystemDocs = SUBSYSTEMS.map((s) => ({ ...s, modules: collectModules(s.dir) }));
 	const totalModules = subsystemDocs.reduce((n, s) => n + s.modules.length, 0);
 
-	const shots: { file: string; title: string; caption: string }[] = [
-		{ file: "wiring.png", title: "Code Mode Circuit", caption: "One script scans tables in DuckDB, fans out parallel System One judgments, and updates an artifact while keeping raw rows out of root context." },
-		{ file: "context.png", title: "Prefix-Stable Context", caption: "Every turn sees the exact prompt budget, cache boundary, and tool definitions." },
-		{ file: "chat.png", title: "Rooms & Threads", caption: "Nested workspaces where every room and artifact is its own durable thread." },
-		{ file: "artifacts.png", title: "Versioned Artifacts", caption: "Live React, HTML, Markdown, SVG, and code artifacts backed by files on disk." },
-		{ file: "sheet.png", title: "Structured Workers", caption: "One program per job with live logs, replies, landing, and containment." },
-		{ file: "todos.png", title: "Owned Todos & Gates", caption: "Shared list with explicit decision gates and one-tap answers." },
-	].filter((s) => existsSync(join(ROOT, "docs", "shots", s.file)));
-
 	const settingsHtml = groupKeys
 		.map((gid) => {
 			const g = GROUPS[gid];
@@ -179,15 +170,6 @@ const buildHtml = (): string => {
 		)
 		.join("\n");
 
-	const galleryHtml = shots
-		.map(
-			(s) => `<figure>
-  <img src="shots/${esc(s.file)}" alt="${esc(s.title)}" loading="lazy" />
-  <figcaption><strong>${esc(s.title)}.</strong> ${esc(s.caption)}</figcaption>
-</figure>`,
-		)
-		.join("\n");
-
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -237,17 +219,13 @@ const buildHtml = (): string => {
   .mod p { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
   .exports { display: flex; flex-wrap: wrap; gap: 5px; }
   .exports code { font-size: 11.5px; }
-  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; }
-  figure { margin: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--panel); }
-  figure img { width: 100%; display: block; border-bottom: 1px solid var(--border); }
-  figcaption { padding: 10px 12px; font-size: 12.5px; color: var(--muted); }
-  figcaption strong { color: var(--fg); }
+  figure { margin: 1rem 0; overflow-x: auto; }
+  figure img { width: 100%; min-width: 640px; display: block; }
   .search { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 13px; margin-bottom: 14px; }
   @media (max-width: 820px) {
     .shell { grid-template-columns: 1fr; }
     nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
     main { padding: 24px 18px 60px; }
-    .gallery { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -261,7 +239,6 @@ const buildHtml = (): string => {
     <a href="#codemode">Code Mode Circuits</a>
     <a href="#activity">Global Activity &amp; Plugins</a>
     <a href="#models">Models &amp; Workers</a>
-    <a href="#gallery">Visual Tour</a>
     <div class="group">Config (${schemaEntries.length})</div>
     ${groupKeys.map((g) => `<a href="#cfg-${esc(g)}">${esc(GROUPS[g].label)}</a>`).join("\n    ")}
     <div class="group">Codebase (${totalModules})</div>
@@ -269,7 +246,7 @@ const buildHtml = (): string => {
   </nav>
   <main>
     <h1>log-server</h1>
-    <p class="lead">One SQLite file. One declarative <code>config.json</code>. One TypeScript server. Generated directly from the codebase via <code>bun scripts/build-docs.ts</code>.</p>
+    <p class="lead">Log is a multithread system for personal work.</p>
 
     <div class="stats">
       <div><b>${schemaEntries.length}</b>Declarative settings</div>
@@ -279,11 +256,12 @@ const buildHtml = (): string => {
     </div>
 
     <h2 id="architecture">Architecture</h2>
-    <p>Log is a single Bun/TypeScript server backed by one SQLite database (<code>log.sqlite</code>) and one declarative config file (<code>config.json</code>). Every conversation, room, versioned artifact, todo, memory topic, and scheduled listener lives in SQLite; every knob is a single typed line in <code>server/config.ts</code> with immutable Nix-style generations and one-click rollback.</p>
+    <p>Every room and artifact has its own conversation. Each thread keeps its history and can work while you talk to another.</p>
+    <figure><img alt="You can talk to Main, a room, or an artifact. Threads exchange messages and can run parallel jobs through Workers." src="data:image/svg+xml;base64,${readFileSync(join(ROOT, "web/src/components/teach/thread-map.svg")).toString("base64")}" /></figure>
+    <p>One Bun server stores history in SQLite. A typed configuration file controls models, plugins and budgets. Every change creates a version you can roll back.</p>
 <pre><code>bun server/config.ts export          # print non-default overrides
 bun server/config.ts apply my.json   # validate atomically + create new generation
-bun server/config.ts rollback 5      # jump back to generation 5
-bun scripts/build-docs.ts            # regenerate this site from code &amp; docstrings</code></pre>
+bun server/config.ts rollback 5      # jump back to generation 5</code></pre>
 
     <h2 id="codemode">Code Mode Circuits</h2>
     <p>Every thread has a QuickJS sandbox with DuckDB, parallel zero-output-token System One classifiers (<code>models.classify</code>), image generation, and recursive fresh-context System Two calls (<code>llm_query</code>). Raw tables stay in code; only the distilled answer enters root context.</p>
@@ -314,8 +292,6 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <tbody>${workerModelRows}</tbody>
     </table>
 
-    <h2 id="gallery">Visual Tour</h2>
-    <div class="gallery">${galleryHtml}</div>
 
     <h2 id="config-reference">Configuration Reference (<code>server/config.ts</code>)</h2>
     <p class="lead-sm">Every setting below is emitted directly from <code>SCHEMA</code> in <code>server/config.ts</code>. A unit test fails if any setting is unread.</p>
