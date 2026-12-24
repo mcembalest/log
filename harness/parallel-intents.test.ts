@@ -50,16 +50,16 @@ inHome("1. 'also B' while A is running: worker jobs run concurrently and preserv
 		home,
 		cwd: site,
 		name: "goal-A-docs-skeleton",
-		cmd: `echo "A:start" >> ${logFile}; sleep 0.5; printf "# Start\\n## How it works\\n## Reference\\n" > ${join(site, "docs-skeleton.md")}; echo "A:done" >> ${logFile}; echo "DONE: docs skeleton ready"`,
+		cmd: `echo "A:start" >> ${logFile}; i=0; until test -f b-started; do i=$((i+1)); test "$i" -le 200 || exit 1; sleep 0.05; done; printf "# Start\\n## How it works\\n## Reference\\n" > ${join(site, "docs-skeleton.md")}; echo "A:done" >> ${logFile}; echo "DONE: docs skeleton ready"`,
 	});
-	await until(() => store.read(a.id)?.outcome === "running");
+	await until(() => store.read(a.id)?.outcome === "running" && existsSync(logFile));
 
 	// Goal B arrives while A is running: redirect homepage while preserving /log-server/
 	const b = startRun({
 		home,
 		cwd: site,
 		name: "goal-B-homepage-redirect",
-		cmd: `echo "B:start" >> ${logFile}; sleep 0.15; printf "<meta http-equiv=refresh content='0;url=/new'>\\n" > ${join(site, "index.html")}; echo "B:done" >> ${logFile}; echo "DONE: homepage redirected"`,
+		cmd: `echo "B:start" >> ${logFile}; touch b-started; printf "<meta http-equiv=refresh content='0;url=/new'>\\n" > ${join(site, "index.html")}; echo "B:done" >> ${logFile}; echo "DONE: homepage redirected"`,
 	});
 
 	const [ra, rb] = await Promise.all([waitRun(a.id, home), waitRun(b.id, home)]);
@@ -67,7 +67,8 @@ inHome("1. 'also B' while A is running: worker jobs run concurrently and preserv
 	assert.equal(rb.outcome, "DONE");
 	// Overlap proves concurrency: B started before A finished
 	const evs = readFileSync(logFile, "utf8").trim().split("\n");
-	assert.ok(evs.indexOf("B:start") < evs.indexOf("A:done"), `expected concurrent overlap, got ${evs.join(",")}`);
+	assert.equal(evs[0], "A:start");
+	assert.ok(evs.includes("B:start") && evs.indexOf("B:start") < evs.indexOf("A:done"), `expected concurrent overlap, got ${evs.join(",")}`);
 	// Shared constraint preserved & both deliverables intact
 	assert.equal(readFileSync(join(site, "log-server", "index.html"), "utf8"), "<h1>log-server docs</h1>\n");
 	assert.match(readFileSync(join(site, "docs-skeleton.md"), "utf8"), /## Reference/);
