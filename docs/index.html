@@ -780,9 +780,9 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>RexWatcher</code> <code>watchRex</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/runs.ts</code><span class="muted">148 LOC</span></div>
+      <div class="mod-head"><code>server/runs.ts</code><span class="muted">254 LOC</span></div>
       <p>Runs: one row per piece of work in log.sqlite (docs/threads.md, &quot;one record type, a run&quot;). A worker job is a run<br>today; a thread's turn joins it with the rebuild. The job record file stays the writer's truth until every reader<br>moves here: jobs-store writes each record through to its row (record: the whole record as JSON).<br>  runs(id, kind, thread, todo, place, status, started, ended, cost, result, checks, record, at, parent)<br>  place: &quot;container&quot; | &quot;mac&quot;; checks: JSON list of the commits it landed or named; parent: the run it continued or<br>  replaced. Every attempt stays a row, failed and replaced too: the archive a self-improving loop samples from<br>  (Darwin Gödel Machine, arXiv 2505.22,954, main 12-07). Nothing prunes it.</p>
-      <div class="exports"><code>putJobRun</code> <code>readRun</code> <code>listRuns</code> <code>registerWaiting</code> <code>waitingRuns</code> <code>claimWaiting</code> <code>unsettledRuns</code></div>
+      <div class="exports"><code>putJobRun</code> <code>readRun</code> <code>listRuns</code> <code>registerWaiting</code> <code>waitingRuns</code> <code>claimWaiting</code> <code>markRunStale</code> <code>supersedeLane</code> <code>runStaleState</code> <code>claimPublish</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>server/secrets.ts</code><span class="muted">102 LOC</span></div>
@@ -927,9 +927,9 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   <p class="lead-sm">One program per job: structured runners, Apple containers, egress proxy, and safegit worktrees.</p>
   <div class="mod-grid">
     <article class="mod">
-      <div class="mod-head"><code>workers/capacity.ts</code><span class="muted">43 LOC</span></div>
-      <p>A budget is advisory. The shared CPU slot itself is enforced by claimWaiting.</p>
-      <div class="exports"><code>hostCapacity</code> <code>threadBudget</code> <code>computeCommand</code> <code>shellEnvironment</code></div>
+      <div class="mod-head"><code>workers/capacity.ts</code><span class="muted">413 LOC</span></div>
+      <p>A budget is advisory. The shared CPU slot itself is enforced by claimWaiting.<br>Admission pressure also accounts for free memory, disk space, and local provider quota state.</p>
+      <div class="exports"><code>QuotaPressureEntry</code> <code>HostCapacity</code> <code>CapacityOptions</code> <code>readQuotaPressure</code> <code>threadBudget</code> <code>hostCapacity</code> <code>providerOfJob</code> <code>admissionBlockers</code> <code>computeCommand</code> <code>shellEnvironment</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>workers/jobs-lifecycle.ts</code><span class="muted">614 LOC</span></div>
@@ -987,9 +987,9 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>CelThemeState</code> <code>THEMES</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">846 LOC</span></div>
+      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">1221 LOC</span></div>
       <p>Workers. A job is one program that Rex starts, supervised by this file and written to one record. Nothing is typed into<br>a terminal and no screen is read: the prompt goes in on stdin, and the outcome is the program's structured result and<br>exit code.<br>  startRun   writes the record (&lt;home&gt;/jobs/ID.json, and its row in log.sqlite's runs), then asks Rex for a window<br>             in the `jobs` session running `runner.ts exec ID`.<br>  execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.<br>  sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.<br>A job settles DONE, VERIFIED, FAILED, stopped, or &quot;asking&quot;: its last line was ASK:, the record stays open, and<br>replyRun resumes the same conversation with the answer.</p>
-      <div class="exports"><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>makeRunId</code> <code>StreamEvent</code> <code>parseStreamLine</code></div>
+      <div class="exports"><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>RunKind</code> <code>RunProgress</code> <code>CheckpointSpec</code> <code>PublishSpec</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>makeRunId</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>workers/safegit.ts</code><span class="muted">1842 LOC</span></div>

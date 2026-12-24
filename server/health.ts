@@ -36,5 +36,5 @@ export function serveHealth(res: ServerResponse, {dir, home, build, startedAt, f
 	const h = health(home, { startedAt, failure });
 	const failed = plugins.failed();
 	res.writeHead(h.ok ? 200 : 503, headers);
-	return res.end(JSON.stringify({ ...h, release, stalls, capacity: hostCapacity(), plugins: plugins.names(), ...(failed.length ? { pluginsFailed: failed } : {}) }));
+	return res.end(JSON.stringify({ ...h, release, stalls, capacity: hostCapacity(home), plugins: plugins.names(), ...(failed.length ? { pluginsFailed: failed } : {}) }));
 }

@@ -2,14 +2,18 @@
 # Log's command line: jobs, and the few things that need a shell.
 #
 #   rexcel run '> PROMPT' | 'COMMAND' [--cwd DIR] [--model haiku|sonnet|opus] [--name NAME] [--todo ID] [--from THREAD]
-#              [--heavy|--light] [--key KEY] [--after JOB]... [--task FILE] [--allow HOST]... [--account ap|personal] [--uncontained] [--wait]
+#              [--heavy|--light] [--key KEY] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...]
+#              [--publish-from SRC --publish-to DST] [--after JOB]... [--task FILE] [--allow HOST]... [--account ap|personal] [--uncontained] [--wait]
 #                  one job: a program Rex starts, in a window of its `jobs` session (workers/runner.ts). A prompt runs
 #                  Claude in a container on its own worktree of the repo DIR is in; --uncontained runs it on the Mac.
 #                  --after waits for other jobs and fails if one of them did
-#                  --heavy shares one CPU slot and sets LOG_JOB_THREADS. Direct encodes and Blender renders opt in automatically.
+#                  --heavy shares one CPU slot and sets LOG_JOB_THREADS. Direct and wrapped encodes/renders opt in automatically.
 #                  --light bypasses detection for a cheap shell command.
 #                  --key KEY repeats a shell submission safely within the originating thread
+#                  --lane LANE supersedes earlier unsettled runs in the same lane before they publish
+#                  --checkpoint PATH reuses validated outputs whose digest and inputs still match
 #   rexcel status JOB          outcome, owner and what the job is waiting for
+#   rexcel metrics             queue time, wasted work, checkpoint savings and recovery counts
 #   rexcel jobs [N]              the latest jobs
 #   rexcel reply JOB 'TEXT'      answer a job that asked, or give an ended one more to do, in the same conversation
 #   rexcel open JOB              take over a job's conversation in a Rex window
@@ -216,7 +220,7 @@ google() {
 gnode() { "$NODE" --no-warnings=ExperimentalWarning "$DIR/server/google.ts" "$@"; }
 
 case ${1:-app} in
-  run|reply|stop|status) exec "$BUN" "$RUNNER" "$@" ;;
+  run|reply|stop|status|metrics) exec "$BUN" "$RUNNER" "$@" ;;
   jobs) shift; exec "$BUN" "$RUNNER" list "$@" ;;
   set) shift; set_ "$@" ;;
   open|log) # a job by its id; else files, or the app

@@ -9,11 +9,11 @@
 //
 // A job settles DONE, VERIFIED, FAILED, stopped, or "asking": its last line was ASK:, the record stays open, and
 // replyRun resumes the same conversation with the answer.
-import { computeCommand, shellEnvironment } from "./capacity.ts";
+import { admissionBlockers, computeCommand, hostCapacity, shellEnvironment } from "./capacity.ts";
 import { installation } from "../server/installation.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +21,7 @@ import { parseArgs } from "node:util";
 import { conf } from "../server/config.ts";
 import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
-import { claimWaiting, listRuns, readRun, registerWaiting, unsettledRuns, waitingRuns } from "../server/runs.ts";
+import { claimPublish, claimWaiting, findValidatedCheckpoints, listRuns, markRunStale, readRun, registerWaiting, runStaleState, supersedeLane, unsettledRuns, waitingRuns } from "../server/runs.ts";
 import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
 import { containerOf, trustWorktree } from "./jobs-shared.ts";
 import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
@@ -77,6 +77,23 @@ export interface RunProgress {
 	cost?: number;
 }
 
+export interface CheckpointSpec {
+	path: string;
+	inputs?: string[];
+	sha256?: string;
+	size?: number;
+	inputsHash?: string;
+	valid?: boolean;
+	validatedAt?: number;
+}
+
+export interface PublishSpec {
+	from: string;
+	to: string;
+	publishedAt?: number;
+	blocked?: boolean;
+}
+
 export interface RunRecord {
 	id: string;
 	runner: "structured";
@@ -93,15 +110,27 @@ export interface RunRecord {
 	dependsOn?: string[];
 	heavy?: boolean;
 	requestKey?: string;
+	lane?: string;
+	supersedes?: string;
+	replacedBy?: { job: string; at: number };
+	stale?: { by?: string; at: number; reason: string };
+	checkpoint?: CheckpointSpec;
+	publish?: PublishSpec;
+	reusedFrom?: string;
+	savedMs?: number;
 	account?: "ap" | "personal";
 	resume?: string; // the Claude session the next attempt continues
 	block?: string; // the Rex block it runs in
 	told?: number; // the settle (its end) its thread was told of
+	deliveryAttempts?: number;
+	recovered?: boolean;
 	outcome: string;
 	set: number;
 	start?: number;
 	end?: number;
+	queueMs?: number;
 	wall?: number;
+	wastedMs?: number;
 	closed?: number;
 	closedBy?: string;
 	result?: string;
@@ -134,6 +163,10 @@ export interface StartRunOptions {
 	dependsOn?: string[];
 	heavy?: boolean;
 	requestKey?: string;
+	lane?: string;
+	supersedes?: string;
+	checkpoint?: { path: string; inputs?: string[] };
+	publish?: { from: string; to: string };
 	parent?: string;
 	todo?: string;
 	from?: string;
@@ -387,17 +420,102 @@ const reapChild = (job: RunRecord) => {
 	} catch {}
 };
 
+// Checkpoint hashing & atomic staging publish helpers.
+const hashFile = (filePath: string): { sha256: string; size: number } | undefined => {
+	try {
+		const st = statSync(filePath);
+		if (!st.isFile() || st.size === 0) return undefined;
+		const sha256 = createHash("sha256").update(readFileSync(filePath)).digest("hex");
+		return { sha256, size: st.size };
+	} catch {
+		return undefined;
+	}
+};
+
+const hashInputs = (inputs: string[] | undefined, cwd: string): string | null | undefined => {
+	if (!inputs?.length) return undefined;
+	const resolved = [...new Set(inputs.map((p) => resolve(cwd, p)))].sort();
+	const h = createHash("sha256");
+	for (const p of resolved) {
+		try {
+			const st = statSync(p);
+			if (!st.isFile()) return null;
+			h.update(`${p}\0${st.size}\0`);
+			h.update(readFileSync(p));
+			h.update("\0");
+		} catch {
+			return null;
+		}
+	}
+	return h.digest("hex");
+};
+
+const publishFile = (from: string, to: string, id: string) => {
+	mkdirSync(dirname(to), { recursive: true });
+	const tmp = `${to}.tmp-${id}`;
+	copyFileSync(from, tmp);
+	renameSync(tmp, to);
+};
+
+const findReusableCheckpoint = (job: RunRecord, home: string): { prior?: RunRecord; reason?: string } => {
+	if (!job.checkpoint?.path) return {};
+	const inputsHash = hashInputs(job.checkpoint.inputs, job.cwd);
+	if (inputsHash === null) return { reason: "missing checkpoint input" };
+	const candidates = findValidatedCheckpoints(job.checkpoint.path, inputsHash, home) as RunRecord[];
+	const current = hashFile(job.checkpoint.path);
+	for (const prior of candidates) {
+		const ck = prior.checkpoint;
+		if (!ck?.valid || !ck.sha256) continue;
+		if (inputsHash !== undefined && ck.inputsHash !== inputsHash) continue;
+		if (inputsHash === undefined && ck.inputsHash !== undefined) continue;
+		if (current && current.sha256 === ck.sha256 && current.size === ck.size) return { prior };
+	}
+	if (candidates.length || existsSync(job.checkpoint.path)) {
+		return { reason: current ? "checkpoint digest mismatch or unvalidated file" : "checkpoint missing or empty" };
+	}
+	return {};
+};
+
+const reuseCheckpoint = (store: Store, job: RunRecord, prior: RunRecord, home: string): RunRecord => {
+	const now = Date.now();
+	const ck = prior.checkpoint!;
+	job.reusedFrom = prior.id;
+	job.savedMs = prior.wall ?? 0;
+	job.queueMs = 0;
+	job.checkpoint = {
+		...job.checkpoint!,
+		sha256: ck.sha256,
+		size: ck.size,
+		...(ck.inputsHash ? { inputsHash: ck.inputsHash } : {}),
+		valid: true,
+		validatedAt: now,
+	};
+	if (job.publish) {
+		const src = existsSync(job.publish.from) ? job.publish.from : job.checkpoint.path;
+		if (existsSync(src)) {
+			publishFile(src, job.publish.to, job.id);
+			job.publish.publishedAt = now;
+			event(job, "published", job.publish.to);
+		}
+	}
+	event(job, "reused", `reused validated checkpoint from ${prior.id}`);
+	return settle(store, job, "DONE", `reused validated checkpoint from ${prior.id}`, home);
+};
+
 // Ends the current attempt. Every outcome but "asking" closes the record, cleans up after it and lets its dependents go.
 const settle = (store: Store, job: RunRecord, outcome: string, result: string, home: string) => {
 	const now = Date.now();
-	Object.assign(job, { outcome, result: oneLine(result, 400), end: now, wall: job.start ? now - job.start : 0, pid: undefined });
+	const wall = job.start ? Math.max(0, now - job.start) : 0;
+	const queueMs = job.queueMs ?? (job.start ? Math.max(0, job.start - job.set) : job.reusedFrom ? 0 : Math.max(0, now - job.set));
+	const wastedMs = outcome === "stopped" || outcome === "replaced" || outcome === "FAILED" ? wall : 0;
+	Object.assign(job, { outcome, result: oneLine(result, 400), end: now, wall, queueMs, wastedMs, pid: undefined });
 	const last = job.runs.at(-1);
 	if (last && !last.end) Object.assign(last, { end: now, outcome, result: job.result });
 	event(job, outcome === "asking" ? "asking" : "closed", `${outcome}: ${job.result}`);
 	if (outcome !== "asking") Object.assign(job, { closed: now, closedBy: outcome });
 	store.write(job);
 	if (outcome === "asking") return job;
-	if (job.data && outcome === "DONE") (landData as any)(store, job, now, home); // its edits, committed by the Mac
+	if (job.data && outcome === "DONE" && !runStaleState(job.id, home).stale) (landData as any)(store, job, now, home); // its edits, committed by the Mac
 	if (job.contained) cleanupJob(store as any, job, { at: now, home });
 	kickDependents(home);
 	return job;
@@ -444,22 +562,48 @@ export function waitingReason(job: RunRecord, home: string): string | undefined 
 	const dep = depState(job.dependsOn, lookupOutcome(openStore(home), home));
 	if (dep.state === "wait") return `Waiting for ${dep.waitingOn}`;
 	if (dep.state === "failed") return `Blocked by ${dep.failedId}`;
+	const blockers = admissionBlockers(job, hostCapacity(home));
+	if (blockers.length) return blockers[0];
 	return job.heavy ? "Waiting for CPU capacity" : "Waiting to launch";
 }
 
-// Starts every waiting job whose upstream jobs are done. The claim lets one process start it when several look at once.
+// Starts every waiting job whose upstream jobs are done and admission pressure allows it.
+// The claim lets one process start it when several look at once.
 export const kickDependents = (home = logHome()) => {
 	const store = openStore(home);
+	const cap = hostCapacity(home);
 	for (const id of waitingRuns(home)) {
 		const job = store.read(id);
 		if (!job || job.outcome !== "waiting") continue;
-		const dep = depState(job.dependsOn, lookupOutcome(store, home));
-		if (dep.state === "wait" || !claimWaiting(id, dep.state === "ready" && !!job.heavy, home)) continue;
-		if (dep.state === "failed") settle(store, job, "FAILED", `blocked by upstream ${dep.failedId} (${dep.outcome})`, home);
-		else {
-			event(job, "admitted");
-			launch(store, job, home);
+		const stale = runStaleState(id, home);
+		if (stale.stale) {
+			if (stale.by && stale.by !== "cancelled") job.replacedBy = { job: stale.by, at: Date.now() };
+			settle(store, job, stale.outcome ?? "replaced", stale.by && stale.by !== "cancelled" ? `superseded by ${stale.by}` : "stopped before it finished", home);
+			continue;
 		}
+		const dep = depState(job.dependsOn, lookupOutcome(store, home));
+		if (dep.state === "wait") continue;
+		if (dep.state === "failed") {
+			if (!claimWaiting(id, false, home)) continue;
+			settle(store, job, "FAILED", `blocked by upstream ${dep.failedId} (${dep.outcome})`, home);
+			continue;
+		}
+		if (job.checkpoint) {
+			const ck = findReusableCheckpoint(job, home);
+			if (ck.prior) {
+				if (!claimWaiting(id, false, home)) continue;
+				reuseCheckpoint(store, job, ck.prior, home);
+				continue;
+			}
+			if (ck.reason && !job.events.some((e) => e.kind === "checkpoint-invalid")) {
+				event(job, "checkpoint-invalid", ck.reason);
+				store.write(job);
+			}
+		}
+		if (admissionBlockers(job, cap).length) continue;
+		if (!claimWaiting(id, !!job.heavy, home)) continue;
+		event(job, "admitted");
+		launch(store, job, home);
 	}
 };
 
@@ -529,14 +673,29 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 					process.kill(-childPid, "SIGTERM");
 				} catch {}
 			}
-			end("stopped", "stopped before it finished");
+			const st = runStaleState(job.id, home);
+			if (job.publish) {
+				job.publish.blocked = true;
+				try {
+					if (job.publish.from !== job.publish.to) rmSync(job.publish.from, { force: true });
+				} catch {}
+			}
+			if (st.stale && st.outcome === "replaced") {
+				const reason = `superseded by ${st.by ?? "newer job"}`;
+				if (st.by && st.by !== "cancelled") job.replacedBy = { job: st.by, at: Date.now() };
+				job.stale = { ...(st.by && st.by !== "cancelled" ? { by: st.by } : {}), at: Date.now(), reason };
+				event(job, "stale-blocked", reason);
+				end("replaced", reason);
+			} else {
+				end("stopped", "stopped before it finished");
+			}
 			process.exit(1);
 		};
 		// Install signal handlers BEFORE publishing running + pid so an immediate stopRun can never kill us unsettled.
 		for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(sig, stop); // SIGHUP: its window was closed
 
 		const start = Date.now();
-		Object.assign(job, { outcome: "running", start, pid: process.pid, block: process.env.REX_BLOCK });
+		Object.assign(job, { outcome: "running", start, queueMs: Math.max(0, start - job.set), pid: process.pid, block: process.env.REX_BLOCK });
 		job.runs.push({ start });
 		event(job, "working");
 		store.write(job);
@@ -601,7 +760,50 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			child.on("close", (code) => {
 				const text = result?.text || lastText || tail;
 				const v = extractVerdict(text, result?.isError || code !== 0, code ?? 1, { allowEmpty: job.kind === "shell" });
-				end(v.outcome, v.result);
+				const finish = () => {
+					if (ended) return;
+					const gate = claimPublish(job.id, home);
+					if (!gate.ok) {
+						if (job.publish) {
+							job.publish.blocked = true;
+							try {
+								if (job.publish.from !== job.publish.to) rmSync(job.publish.from, { force: true });
+							} catch {}
+						}
+						const staleOutcome = gate.outcome ?? "stopped";
+						const reason = staleOutcome === "replaced" ? `superseded by ${gate.by ?? "newer job"} before publish` : "cancelled before publish";
+						if (gate.by && gate.by !== "cancelled") job.replacedBy = { job: gate.by, at: Date.now() };
+						job.stale = { ...(gate.by && gate.by !== "cancelled" ? { by: gate.by } : {}), at: Date.now(), reason };
+						event(job, "stale-blocked", reason);
+						return end(staleOutcome, reason);
+					}
+					if (v.outcome === "DONE" || v.outcome === "VERIFIED") {
+						if (job.publish) {
+							if (!existsSync(job.publish.from)) return end("FAILED", `missing staged publish output ${job.publish.from}`);
+							publishFile(job.publish.from, job.publish.to, job.id);
+							job.publish.publishedAt = Date.now();
+							event(job, "published", job.publish.to);
+						}
+						if (job.checkpoint) {
+							const hashed = hashFile(job.checkpoint.path);
+							const inputsHash = hashInputs(job.checkpoint.inputs, job.cwd);
+							if (!hashed) return end("FAILED", `checkpoint missing or empty: ${job.checkpoint.path}`);
+							if (inputsHash === null) return end("FAILED", "checkpoint input missing at validation");
+							Object.assign(job.checkpoint, {
+								sha256: hashed.sha256,
+								size: hashed.size,
+								...(inputsHash ? { inputsHash } : {}),
+								valid: true,
+								validatedAt: Date.now(),
+							});
+							event(job, "checkpoint-valid", `${hashed.size}B sha256:${hashed.sha256.slice(0, 12)}`);
+						}
+					}
+					end(v.outcome, v.result);
+				};
+				const pubDelayMs = Number(process.env.LOG_RUN_BEFORE_PUBLISH_SLEEP_MS) || 0;
+				if (pubDelayMs > 0) setTimeout(finish, pubDelayMs);
+				else finish();
 			});
 		};
 
@@ -643,6 +845,15 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		...(opts.parent && { parent: opts.parent }),
 		...(kind === "shell" && (opts.heavy ?? computeCommand(text)) && { heavy: true }),
 		...(opts.requestKey && { requestKey: opts.requestKey }),
+		...(opts.lane && { lane: opts.lane.trim() }),
+		...(opts.supersedes && { supersedes: opts.supersedes }),
+		...(opts.checkpoint && {
+			checkpoint: {
+				path: resolve(cwd, opts.checkpoint.path),
+				...(opts.checkpoint.inputs?.length && { inputs: opts.checkpoint.inputs.map((p) => resolve(cwd, p)) }),
+			},
+		}),
+		...(opts.publish && { publish: { from: resolve(cwd, opts.publish.from), to: resolve(cwd, opts.publish.to) } }),
 		...(opts.dependsOn?.length && { dependsOn: [...new Set(opts.dependsOn)] }),
 		outcome: "queued",
 		set: now,
@@ -675,16 +886,36 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		if (repo) installHook(repo, home); // a commit it makes names its job
 	}
 
-	if (!job.dependsOn && !job.heavy && !job.requestKey) return launch(store, job, home);
-	job.outcome = "waiting";
-	const registered = registerWaiting(job, store.write, home);
-	if (registered.id !== id) {
-		const spec = (r: RunRecord) => JSON.stringify([r.cmd, r.cwd, r.brief, r.todo, r.heavy, [...(r.dependsOn ?? [])].sort()]);
-		if (spec(registered) !== spec(job)) throw new Error(`Key ${job.requestKey} already names different work (${registered.id}). Use a new key for a new attempt.`);
-		return store.read(registered.id) ?? registered;
+	// Deduplicate keyed submissions first so replays never supersede or re-run existing work.
+	let registeredId = id;
+	const cap = hostCapacity(home);
+	const blockers = admissionBlockers(job, cap);
+	const needsQueue = Boolean(job.dependsOn || job.heavy || job.requestKey || job.checkpoint || blockers.length);
+	if (job.requestKey) {
+		job.outcome = "waiting";
+		const registered = registerWaiting(job, store.write, home);
+		if (registered.id !== id) {
+			const spec = (r: RunRecord) =>
+				JSON.stringify([r.cmd, r.cwd, r.brief, r.todo, r.heavy, r.lane, r.checkpoint?.path, r.publish?.to, [...(r.dependsOn ?? [])].sort()]);
+			if (spec(registered) !== spec(job)) throw new Error(`Key ${job.requestKey} already names different work (${registered.id}). Use a new key for a new attempt.`);
+			return store.read(registered.id) ?? registered;
+		}
+		registeredId = registered.id;
 	}
-	kickDependents(home); // its upstream jobs may have ended already
-	return store.read(id)!;
+
+	if (job.lane || job.supersedes) {
+		for (const prev of supersedeLane(job, home)) {
+			stopRun(prev.id, home, { outcome: "replaced", reason: `superseded by ${job.id}`, by: job.id });
+		}
+	}
+
+	if (!needsQueue) return launch(store, job, home);
+	if (!job.requestKey) {
+		job.outcome = "waiting";
+		registerWaiting(job, store.write, home);
+	}
+	kickDependents(home); // admits immediately if dependencies, checkpoints, CPU slot, and pressure allow
+	return store.read(registeredId)!;
 };
 
 // An answer to a job that asked, or more work for one that ended: the same record and conversation, one more attempt.
@@ -745,14 +976,32 @@ export const waitRun = async (id: string, home = logHome(), opts?: { timeoutMs?:
 	}
 };
 
-export const stopRun = (id: string, home = logHome()): RunRecord => {
+export const stopRun = (
+	id: string,
+	home = logHome(),
+	opts?: { outcome?: "stopped" | "replaced"; reason?: string; by?: string },
+): RunRecord => {
 	const store = openStore(home);
 	const job = store.read(id);
 	if (!job) throw new Error(`no job ${id}`);
 	if (job.closed) return job;
+	const outcome = opts?.outcome ?? "stopped";
+	const reason = opts?.reason ?? "stopped before it finished";
+	markRunStale(id, opts?.by ?? "cancelled", home);
 	if (!alive(job.pid)) {
 		reapChild(job);
-		return settle(store, job, "stopped", "stopped before it finished", home);
+		if (job.publish) {
+			job.publish.blocked = true;
+			try {
+				if (job.publish.from !== job.publish.to) rmSync(job.publish.from, { force: true });
+			} catch {}
+		}
+		if (outcome === "replaced") {
+			if (opts?.by) job.replacedBy = { job: opts.by, at: Date.now() };
+			job.stale = { ...(opts?.by ? { by: opts.by } : {}), at: Date.now(), reason };
+			event(job, "stale-blocked", reason);
+		}
+		return settle(store, job, outcome, reason, home);
 	}
 	try {
 		process.kill(job.pid!, "SIGTERM"); // it settles its own record
@@ -762,7 +1011,13 @@ export const stopRun = (id: string, home = logHome()): RunRecord => {
 		const fresh = store.read(id) ?? job;
 		if (fresh.closed) return fresh;
 		reapChild(fresh);
-		return settle(store, fresh, "stopped", "stopped before it finished", home);
+		if (fresh.publish) fresh.publish.blocked = true;
+		if (outcome === "replaced") {
+			if (opts?.by) fresh.replacedBy = { job: opts.by, at: Date.now() };
+			fresh.stale = { ...(opts?.by ? { by: opts.by } : {}), at: Date.now(), reason };
+			event(fresh, "stale-blocked", reason);
+		}
+		return settle(store, fresh, outcome, reason, home);
 	}
 };
 
@@ -776,18 +1031,34 @@ export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home
 		if (job.outcome === "waiting") {
 			// A claimant died between its SQLite reservation and writing the launch record.
 			const row = readRun(id, home);
-			if (row?.status === "queued" && Date.now() - row.at > START_MS) settle(store, job, "FAILED", "launch interrupted before the program started", home);
+			if (row?.status === "queued" && Date.now() - row.at > START_MS) {
+				job.recovered = true;
+				event(job, "recovered", "launch interrupted before the program started");
+				settle(store, job, "FAILED", "launch interrupted before the program started", home);
+			}
 		}
 		if (!job.end && ((job.pid && !alive(job.pid)) || (job.outcome === "queued" && !job.pid && Date.now() - (job.events.at(-1)?.at ?? job.set) > START_MS))) {
 			if (job.pid) reapChild(job);
-			settle(store, job, "FAILED", job.pid ? "its process died without a result" : "its window never started it", home);
+			job.recovered = true;
+			const why = job.pid ? "its process died without a result" : "its window never started it";
+			event(job, "recovered", why);
+			settle(store, job, "FAILED", why, home);
 		}
 		if (!job.end || job.told === job.end) continue;
 		try {
 			await tell(job);
 			const fresh = store.read(id);
-			if (fresh?.end === job.end) store.write({ ...fresh, told: job.end });
+			if (fresh?.end === job.end) {
+				const attempts = (fresh.deliveryAttempts ?? 0) + 1;
+				if (attempts > 1) {
+					fresh.recovered = true;
+					event(fresh, "retried-delivery", `delivered on attempt ${attempts}`);
+				}
+				store.write({ ...fresh, deliveryAttempts: attempts, told: job.end });
+			}
 		} catch (error) {
+			const fresh = store.read(id);
+			if (fresh?.end === job.end) store.write({ ...fresh, deliveryAttempts: (fresh.deliveryAttempts ?? 0) + 1 });
 			// Leave only this result unacknowledged. Other owners can still make progress.
 			firstError ??= error;
 		}
@@ -795,6 +1066,70 @@ export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home
 	kickDependents(home);
 	if (firstError) throw firstError;
 };
+
+export interface SchedulerMetrics {
+	counts: { total: number; done: number; reused: number; waiting: number; queued: number; running: number; stopped: number; replaced: number; failed: number };
+	queueMs: { total: number; max: number; avg: number; byId: Record<string, number> };
+	wastedMs: { total: number; stopped: number; replaced: number; failed: number; byId: Record<string, number> };
+	savedMs: number;
+	recovery: { recoveredRuns: number; reapedProcesses: number; staleBlockedPublishes: number; deliveryRetries: number };
+}
+
+export function schedulerMetrics(home = logHome(), now = Date.now()): SchedulerMetrics {
+	const runs = openStore(home).all().filter((r) => r.runner === "structured");
+	const counts = { total: runs.length, done: 0, reused: 0, waiting: 0, queued: 0, running: 0, stopped: 0, replaced: 0, failed: 0 };
+	const queueById: Record<string, number> = {};
+	const wastedById: Record<string, number> = {};
+	let queueTotal = 0;
+	let queueMax = 0;
+	let wastedStopped = 0;
+	let wastedReplaced = 0;
+	let wastedFailed = 0;
+	let savedMs = 0;
+	let recoveredRuns = 0;
+	let reapedProcesses = 0;
+	let staleBlockedPublishes = 0;
+	let deliveryRetries = 0;
+
+	for (const r of runs) {
+		if (r.outcome === "DONE" || r.outcome === "VERIFIED") counts.done++;
+		else if (r.outcome === "waiting") counts.waiting++;
+		else if (r.outcome === "queued") counts.queued++;
+		else if (r.outcome === "running") counts.running++;
+		else if (r.outcome === "stopped") counts.stopped++;
+		else if (r.outcome === "replaced") counts.replaced++;
+		else if (r.outcome === "FAILED") counts.failed++;
+		if (r.reusedFrom) counts.reused++;
+
+		const q = r.queueMs ?? (r.start ? Math.max(0, r.start - r.set) : r.end ? Math.max(0, r.end - r.set) : Math.max(0, now - r.set));
+		queueById[r.id] = q;
+		queueTotal += q;
+		if (q > queueMax) queueMax = q;
+
+		const w = r.wastedMs ?? (r.outcome === "stopped" || r.outcome === "replaced" || r.outcome === "FAILED" ? (r.wall ?? 0) : 0);
+		if (w > 0) wastedById[r.id] = w;
+		if (r.outcome === "stopped") wastedStopped += w;
+		else if (r.outcome === "replaced") wastedReplaced += w;
+		else if (r.outcome === "FAILED") wastedFailed += w;
+
+		savedMs += r.savedMs ?? 0;
+		if (r.recovered) recoveredRuns++;
+		for (const ev of r.events ?? []) {
+			if (ev.kind === "reaped") reapedProcesses++;
+			else if (ev.kind === "stale-blocked") staleBlockedPublishes++;
+		}
+		if ((r.deliveryAttempts ?? 0) > 1) deliveryRetries += (r.deliveryAttempts ?? 0) - 1;
+	}
+
+	const wastedTotal = wastedStopped + wastedReplaced + wastedFailed;
+	return {
+		counts,
+		queueMs: { total: queueTotal, max: queueMax, avg: runs.length ? Math.round(queueTotal / runs.length) : 0, byId: queueById },
+		wastedMs: { total: wastedTotal, stopped: wastedStopped, replaced: wastedReplaced, failed: wastedFailed, byId: wastedById },
+		savedMs,
+		recovery: { recoveredRuns, reapedProcesses, staleBlockedPublishes, deliveryRetries },
+	};
+}
 export const startSweep = (tell: (job: RunRecord) => Promise<unknown>, home = logHome()) => {
 	let busy = false;
 	return setInterval(async () => {
@@ -811,18 +1146,58 @@ if (import.meta.main) {
 		allowPositionals: true,
 		options: {
 			home: { type: "string" }, name: { type: "string" }, cwd: { type: "string" }, model: { type: "string" }, todo: { type: "string" }, from: { type: "string" },
-			heavy: { type: "boolean" }, light: { type: "boolean" }, key: { type: "string" }, task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
+			heavy: { type: "boolean" }, light: { type: "boolean" }, key: { type: "string" }, lane: { type: "string" }, supersedes: { type: "string" },
+			checkpoint: { type: "string" }, input: { type: "string", multiple: true }, "publish-from": { type: "string" }, "publish-to": { type: "string" },
+			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
 		},
 	});
 	const home = f.home ?? logHome();
 	const [cmd, a = "", b = ""] = pos;
-	const show = (j: RunRecord) => console.log([j.id, j.outcome, j.name, j.heavy && "CPU", j.from && `thread=${j.from}`, j.requestKey && `key=${j.requestKey}`, j.usage?.cost ? `$${j.usage.cost.toFixed(2)}` : "", j.result ?? ""].filter(Boolean).join("  "));
+	const show = (j: RunRecord) =>
+		console.log(
+			[
+				j.id,
+				j.outcome,
+				j.name,
+				j.heavy && "CPU",
+				j.lane && `lane=${j.lane}`,
+				j.from && `thread=${j.from}`,
+				j.requestKey && `key=${j.requestKey}`,
+				j.reusedFrom && `reused=${j.reusedFrom}`,
+				j.queueMs !== undefined && `queue=${j.queueMs}ms`,
+				j.wastedMs ? `wasted=${j.wastedMs}ms` : "",
+				j.usage?.cost ? `$${j.usage.cost.toFixed(2)}` : "",
+				j.result ?? "",
+			]
+				.filter(Boolean)
+				.join("  "),
+		);
 	try {
 		if (cmd === "exec") await execRun(a, home);
 		else if (cmd === "run") {
 			const agent = a.startsWith(">");
 			if (f.light && (agent || f.heavy)) throw Error("--light requires a shell job without --heavy");
-			const job = startRun({ ...(agent ? { prompt: a.slice(1).replace(/^\s*\/clear \|/, "") } : { cmd: a }), name: f.name, cwd: f.cwd, model: f.model, todo: f.todo, from: f.from ?? process.env.REXCEL_THREAD, heavy: f.light ? false : f.heavy, requestKey: f.key, dependsOn: f.after, allow: f.allow, uncontained: f.uncontained, account: f.account as "ap" | "personal" | undefined, brief: f.task, home });
+			if (Boolean(f["publish-from"]) !== Boolean(f["publish-to"])) throw Error("--publish-from and --publish-to must be paired");
+			const job = startRun({
+				...(agent ? { prompt: a.slice(1).replace(/^\s*\/clear \|/, "") } : { cmd: a }),
+				name: f.name,
+				cwd: f.cwd,
+				model: f.model,
+				todo: f.todo,
+				from: f.from ?? process.env.REXCEL_THREAD,
+				heavy: f.light ? false : f.heavy,
+				requestKey: f.key,
+				lane: f.lane,
+				supersedes: f.supersedes,
+				...(f.checkpoint && { checkpoint: { path: f.checkpoint, ...(f.input?.length && { inputs: f.input }) } }),
+				...(f["publish-from"] && f["publish-to"] && { publish: { from: f["publish-from"], to: f["publish-to"] } }),
+				dependsOn: f.after,
+				allow: f.allow,
+				uncontained: f.uncontained,
+				account: f.account as "ap" | "personal" | undefined,
+				brief: f.task,
+				home,
+			});
 			show(f.wait ? await waitRun(job.id, home) : job);
 		} else if (cmd === "reply") show(replyRun(a, b, home));
 		else if (cmd === "open") console.log(openRun(a, home));
@@ -835,9 +1210,9 @@ if (import.meta.main) {
 			show(job);
 			const reason = waitingReason(job, home);
 			if (reason) console.log(reason);
-		}
+		} else if (cmd === "metrics") console.log(JSON.stringify(schedulerMetrics(home), null, 2));
 		else if (cmd === "list") for (const r of listRuns(home, { limit: Number(a) || 15 })) r.record && show(r.record);
-		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]");
+		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...] [--publish-from SRC --publish-to DST] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]; rexcel metrics");
 	} catch (e: any) {
 		console.error(`? ${e?.message ?? e}`);
 		process.exit(1);

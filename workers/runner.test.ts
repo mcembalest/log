@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stateDb } from "../server/state.ts";
+import { append, stateDb } from "../server/state.ts";
 import { readRun } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
-import { waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { kickDependents, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
 	assert.equal(parseStreamLine("plain stdout line"), undefined);
@@ -325,4 +325,381 @@ inHome("one unreachable owner does not delay another owner's result", async home
 	await assert.rejects(sweepRuns(async j => { seen.push(j.id); if (j.id === a.id) throw Error("offline"); },home), /offline/);
 	await sweepRuns(async j => {seen.push(j.id)},home);
 	assert.deepEqual(seen,[a.id,b.id,a.id]);
+});
+
+inHome("wrapped heavy encodes share one CPU slot automatically and receive advisory LOG_JOB_THREADS", async (home) => {
+	const binDir = join(home, "bin");
+	mkdirSync(binDir, { recursive: true });
+	const fakeFfmpeg = join(binDir, "ffmpeg");
+	writeFileSync(
+		fakeFfmpeg,
+		`#!/bin/sh
+echo "start:$1:$LOG_JOB_THREADS" >> "${join(home, "enc.log")}"
+if [ "$1" = "first" ]; then
+  i=0; until test -f "${join(home, "release")}"; do i=$((i+1)); test "$i" -le 100 || exit 1; sleep 0.05; done
+fi
+echo "end:$1" >> "${join(home, "enc.log")}"
+`,
+	);
+	chmodSync(fakeFfmpeg, 0o755);
+
+	const prevPath = process.env.PATH;
+	process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+	try {
+		// Neither job sets heavy:true explicitly — both are wrapped commands auto-detected as heavy.
+		const e1 = startRun({ home, cwd: home, from: "1", cmd: `env FOO=1 nice -n 5 sh -c 'ffmpeg first -i in.mov out1.mp4'` });
+		assert.equal(e1.heavy, true);
+		await until(() => existsSync(join(home, "enc.log")));
+
+		const e2 = startRun({ home, cwd: home, from: "2", cmd: `cd "${home}" && nice -n 5 ffmpeg second -i in.mov out2.mp4` });
+		assert.equal(e2.heavy, true);
+		assert.equal(e2.outcome, "waiting");
+		assert.match(waitingReason(e2, home)!, /CPU/);
+
+		// Light shell job runs immediately even while the heavy slot is busy.
+		const light = startRun({ home, cwd: home, from: "3", cmd: `echo quick >> "${join(home, "enc.log")}"; touch "${join(home, "release")}"` });
+		const [r1, r2, rl] = await Promise.all([e1, e2, light].map((j) => waitRun(j.id, home, { timeoutMs: 8000 })));
+		assert.deepEqual([r1.outcome, r2.outcome, rl.outcome], ["DONE", "DONE", "DONE"]);
+		const lines = readFileSync(join(home, "enc.log"), "utf8").trim().split("\n");
+		assert.match(lines[0], /^start:first:\d+$/);
+		assert.equal(lines[1], "quick");
+		assert.equal(lines[2], "end:first");
+		assert.match(lines[3], /^start:second:\d+$/);
+		assert.equal(lines[4], "end:second");
+		assert.ok((r2.queueMs ?? 0) > 0, `expected second heavy job to accrue queueMs, got ${r2.queueMs}`);
+	} finally {
+		process.env.PATH = prevPath;
+	}
+});
+
+inHome("pressure from memory, disk and model quotas holds affected jobs until cleared without blocking unrelated work", async (home) => {
+	const binDir = join(home, "bin");
+	mkdirSync(binDir, { recursive: true });
+	const fakeClaude = join(binDir, "claude");
+	writeFileSync(
+		fakeClaude,
+		`#!/bin/sh
+echo '{"type":"system","subtype":"init","session_id":"syn-1","model":"claude-sonnet-5-6"}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"DONE: synthetic agent ok","num_turns":1,"total_cost_usd":0,"session_id":"syn-1"}'
+`,
+	);
+	chmodSync(fakeClaude, 0o755);
+
+	const prevPath = process.env.PATH;
+	const prevMem = process.env.LOG_MIN_FREE_MEM_MIB;
+	const prevDisk = process.env.LOG_MIN_FREE_DISK_MIB;
+	process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+	try {
+		// 1. Memory pressure holds heavy shell job, light shell job runs freely
+		process.env.LOG_MIN_FREE_MEM_MIB = "99999999";
+		const memJob = startRun({ home, cwd: home, from: "1", heavy: true, cmd: "echo mem-ok" });
+		assert.equal(memJob.outcome, "waiting");
+		assert.match(waitingReason(memJob, home)!, /memory/i);
+		const light1 = startRun({ home, cwd: home, from: "1", cmd: "echo light-1" });
+		assert.equal((await waitRun(light1.id, home, { timeoutMs: 4000 })).outcome, "DONE");
+		delete process.env.LOG_MIN_FREE_MEM_MIB;
+		kickDependents(home);
+		const rMem = await waitRun(memJob.id, home, { timeoutMs: 5000 });
+		assert.equal(rMem.outcome, "DONE");
+		assert.ok((rMem.queueMs ?? 0) > 0);
+
+		// 2. Disk pressure holds heavy/checkpointed job, light shell job runs freely
+		process.env.LOG_MIN_FREE_DISK_MIB = "999999999";
+		const diskJob = startRun({ home, cwd: home, from: "2", heavy: true, cmd: "echo disk-ok" });
+		assert.equal(diskJob.outcome, "waiting");
+		assert.match(waitingReason(diskJob, home)!, /disk/i);
+		const light2 = startRun({ home, cwd: home, from: "2", cmd: "echo light-2" });
+		assert.equal((await waitRun(light2.id, home, { timeoutMs: 4000 })).outcome, "DONE");
+		delete process.env.LOG_MIN_FREE_DISK_MIB;
+		kickDependents(home);
+		assert.equal((await waitRun(diskJob.id, home, { timeoutMs: 5000 })).outcome, "DONE");
+
+		// 3. Model quota pressure holds Claude agent job while shell jobs run freely, then releases on clear
+		const now = Date.now();
+		append("quota", { kind: "exhausted", provider: "anthropic", reason: "5h cap", resetsAt: now + 60_000, at: now }, home, now);
+		const agentJob = startRun({
+			home,
+			cwd: home,
+			from: "3",
+			kind: "agent",
+			prompt: "say ok",
+			model: "claude-sonnet-5-6",
+			account: "personal",
+			uncontained: true,
+		});
+		assert.equal(agentJob.outcome, "waiting");
+		assert.match(waitingReason(agentJob, home)!, /anthropic model quota/i);
+		const shellDuringQuota = startRun({ home, cwd: home, from: "3", cmd: "echo shell-free" });
+		assert.equal((await waitRun(shellDuringQuota.id, home, { timeoutMs: 4000 })).outcome, "DONE");
+
+		append("quota", { kind: "cleared", provider: "anthropic", at: now + 10 }, home, now + 10);
+		kickDependents(home);
+		const rAgent = await waitRun(agentJob.id, home, { timeoutMs: 5000 });
+		assert.equal(rAgent.outcome, "DONE");
+		assert.match(rAgent.result ?? "", /synthetic agent ok/);
+	} finally {
+		process.env.PATH = prevPath;
+		if (prevMem === undefined) delete process.env.LOG_MIN_FREE_MEM_MIB;
+		else process.env.LOG_MIN_FREE_MEM_MIB = prevMem;
+		if (prevDisk === undefined) delete process.env.LOG_MIN_FREE_DISK_MIB;
+		else process.env.LOG_MIN_FREE_DISK_MIB = prevDisk;
+	}
+});
+
+inHome("reuse validated checkpoints, bypass busy CPU slots, and invalidate on corruption or input drift", async (home) => {
+	const inputFile = join(home, "input.dat");
+	const ckFile = join(home, "stage1.bin");
+	const execCount = join(home, "exec-count.log");
+	writeFileSync(inputFile, "input-v1\n");
+
+	// Stage 1 produces and validates the checkpoint
+	const s1 = startRun({
+		home,
+		cwd: home,
+		from: "10",
+		heavy: true,
+		checkpoint: { path: ckFile, inputs: [inputFile] },
+		cmd: `sleep 0.15; echo run >> "${execCount}"; cat "${inputFile}" > "${ckFile}"; echo "DONE: built"`,
+	});
+	const r1 = await waitRun(s1.id, home, { timeoutMs: 5000 });
+	assert.equal(r1.outcome, "DONE");
+	assert.equal(r1.checkpoint?.valid, true);
+	assert.ok(r1.checkpoint?.sha256);
+	assert.ok(r1.checkpoint?.inputsHash);
+
+	// Hold the CPU slot with an unrelated heavy job; Stage 2 still reuses the validated checkpoint immediately without running!
+	const blocker = startRun({
+		home,
+		cwd: home,
+		from: "11",
+		heavy: true,
+		cmd: `touch "${join(home, "blocker-on")}"; sleep 30`,
+	});
+	await until(() => existsSync(join(home, "blocker-on")));
+
+	const s2 = startRun({
+		home,
+		cwd: home,
+		from: "10",
+		heavy: true,
+		checkpoint: { path: ckFile, inputs: [inputFile] },
+		cmd: `echo SHOULD_NOT_RUN >> "${execCount}"; exit 1`,
+	});
+	assert.equal(s2.outcome, "DONE");
+	assert.equal(s2.reusedFrom, r1.id);
+	assert.equal(s2.queueMs, 0);
+	assert.ok((s2.savedMs ?? 0) >= 100);
+	// Downstream --after job runs immediately off the reused checkpoint
+	const down = startRun({ home, cwd: home, from: "10", dependsOn: [s2.id], cmd: `echo down-ok` });
+	assert.equal((await waitRun(down.id, home, { timeoutMs: 4000 })).outcome, "DONE");
+	stopRun(blocker.id, home);
+	await waitRun(blocker.id, home, { timeoutMs: 4000 });
+	assert.deepEqual(readFileSync(execCount, "utf8").trim().split("\n"), ["run"]);
+
+	// Corrupt checkpoint on disk -> must detect invalid digest and re-run
+	writeFileSync(ckFile, "CORRUPTED\n");
+	const s3 = startRun({
+		home,
+		cwd: home,
+		from: "10",
+		checkpoint: { path: ckFile, inputs: [inputFile] },
+		cmd: `echo run-corrupt >> "${execCount}"; cat "${inputFile}" > "${ckFile}"; echo "DONE: rebuilt"`,
+	});
+	const r3 = await waitRun(s3.id, home, { timeoutMs: 5000 });
+	assert.equal(r3.outcome, "DONE");
+	assert.equal(r3.reusedFrom, undefined);
+	assert.ok(r3.events.some((e) => e.kind === "checkpoint-invalid"));
+
+	// Change input -> must detect input drift and re-run
+	writeFileSync(inputFile, "input-v2\n");
+	const s4 = startRun({
+		home,
+		cwd: home,
+		from: "10",
+		checkpoint: { path: ckFile, inputs: [inputFile] },
+		cmd: `echo run-drift >> "${execCount}"; cat "${inputFile}" > "${ckFile}"; echo "DONE: refreshed"`,
+	});
+	const r4 = await waitRun(s4.id, home, { timeoutMs: 5000 });
+	assert.equal(r4.outcome, "DONE");
+	assert.equal(r4.reusedFrom, undefined);
+	assert.equal(readFileSync(ckFile, "utf8"), "input-v2\n");
+	assert.deepEqual(readFileSync(execCount, "utf8").trim().split("\n"), ["run", "run-corrupt", "run-drift"]);
+});
+
+inHome("stop stale work deterministically before it publishes when superseded at the publish boundary", async (home) => {
+	const stage1 = join(home, "b1.stage");
+	const stage2 = join(home, "b2.stage");
+	const target = join(home, "published.txt");
+	const prevPubDelay = process.env.LOG_RUN_BEFORE_PUBLISH_SLEEP_MS;
+	process.env.LOG_RUN_BEFORE_PUBLISH_SLEEP_MS = "350";
+	try {
+		const b1 = startRun({
+			home,
+			cwd: home,
+			from: "thread-B",
+			lane: "goal-B",
+			publish: { from: stage1, to: target },
+			cmd: `printf "STALE_V1\\n" > "${stage1}"; echo "DONE: v1 staged"`,
+		});
+		// Wait until b1 has finished writing its staging file and is paused right before claimPublish
+		await until(() => existsSync(stage1));
+		// Supersede b1 with b2 in the same lane BEFORE b1 publishes
+		process.env.LOG_RUN_BEFORE_PUBLISH_SLEEP_MS = "0";
+		const b2 = startRun({
+			home,
+			cwd: home,
+			from: "thread-B",
+			lane: "goal-B",
+			publish: { from: stage2, to: target },
+			cmd: `printf "FRESH_V2\\n" > "${stage2}"; echo "DONE: v2 published"`,
+		});
+		const [rb1, rb2] = await Promise.all([waitRun(b1.id, home, { timeoutMs: 5000 }), waitRun(b2.id, home, { timeoutMs: 5000 })]);
+		assert.equal(rb1.outcome, "replaced");
+		assert.equal(rb1.publish?.blocked, true);
+		assert.equal(rb1.publish?.publishedAt, undefined);
+		assert.ok(rb1.events.some((e) => e.kind === "stale-blocked"));
+		assert.equal(existsSync(stage1), false);
+		assert.equal(rb2.outcome, "DONE");
+		assert.ok(rb2.publish?.publishedAt);
+		assert.equal(readFileSync(target, "utf8"), "FRESH_V2\n");
+	} finally {
+		if (prevPubDelay === undefined) delete process.env.LOG_RUN_BEFORE_PUBLISH_SLEEP_MS;
+		else process.env.LOG_RUN_BEFORE_PUBLISH_SLEEP_MS = prevPubDelay;
+	}
+});
+
+inHome("replay concurrent A and B, change only B, ask for A, cancel B, restart: A finishes once in its own thread with metrics", async (home) => {
+	const store = openStore(home);
+	const aIn = join(home, "a-input.txt");
+	const aStage = join(home, "a.stage");
+	const aOut = join(home, "a-final.txt");
+	const aRuns = join(home, "a-runs.log");
+	const b1Stage = join(home, "b1.stage");
+	const b2Stage = join(home, "b2.stage");
+	const bOut = join(home, "b-final.txt");
+	writeFileSync(aIn, "source-A\n");
+
+	// 1. Start concurrent A (thread-A) and B v1 (thread-B)
+	const a = startRun({
+		home,
+		cwd: home,
+		name: "goal-A",
+		from: "thread-A",
+		lane: "goal-A",
+		requestKey: "goal-A-v1",
+		publish: { from: aStage, to: aOut },
+		checkpoint: { path: aOut, inputs: [aIn] },
+		cmd: `echo start >> "${aRuns}"; i=0; until test -f "${join(home, "let-a-finish")}"; do i=$((i+1)); test "$i" -le 120 || exit 1; sleep 0.05; done; printf "A_DELIVERABLE\\n" > "${aStage}"; echo "DONE: A ready"`,
+	});
+	const b1 = startRun({
+		home,
+		cwd: home,
+		name: "goal-B-v1",
+		from: "thread-B",
+		lane: "goal-B",
+		publish: { from: b1Stage, to: bOut },
+		cmd: `touch "${join(home, "b1-running")}"; sleep 30; printf "B_V1\\n" > "${b1Stage}"`,
+	});
+	await until(() => store.read(a.id)?.outcome === "running" && existsSync(join(home, "b1-running")));
+
+	// 2. "Change only B": supersede B v1 with B v2 in thread-B's lane; A stays untouched
+	const b2 = startRun({
+		home,
+		cwd: home,
+		name: "goal-B-v2",
+		from: "thread-B",
+		lane: "goal-B",
+		publish: { from: b2Stage, to: bOut },
+		cmd: `touch "${join(home, "b2-running")}"; sleep 30; printf "B_V2\\n" > "${b2Stage}"`,
+	});
+	const rb1 = await waitRun(b1.id, home, { timeoutMs: 5000 });
+	assert.equal(rb1.outcome, "replaced");
+	assert.equal(rb1.replacedBy?.job, b2.id);
+	assert.equal(rb1.publish?.blocked, true);
+	await until(() => existsSync(join(home, "b2-running")));
+
+	// 3. "Ask for A": observational status read does not disturb A or B v2
+	const snapA = readRun(a.id, home);
+	assert.equal(snapA?.status, "running");
+	assert.equal(snapA?.thread, "thread-A");
+	assert.equal(waitingReason(store.read(a.id)!, home), undefined);
+
+	// 4. "Cancel B": stop only B v2; A finishes cleanly
+	stopRun(b2.id, home);
+	const rb2 = await waitRun(b2.id, home, { timeoutMs: 5000 });
+	assert.equal(rb2.outcome, "stopped");
+	assert.equal(rb2.publish?.blocked, true);
+	assert.equal(existsSync(bOut), false);
+
+	// Let A finish and publish once
+	writeFileSync(join(home, "let-a-finish"), "go\n");
+	const ra = await waitRun(a.id, home, { timeoutMs: 6000 });
+	assert.equal(ra.outcome, "DONE");
+	assert.equal(ra.from, "thread-A");
+	assert.equal(ra.checkpoint?.valid, true);
+	assert.equal(readFileSync(aOut, "utf8"), "A_DELIVERABLE\n");
+	assert.equal(existsSync(bOut), false);
+
+	// 5. "Restart": first sweep loses acknowledgement mid-restart; replaying A's key deduplicates; checkpoint follow-up reuses without re-running
+	await assert.rejects(
+		() =>
+			sweepRuns(async () => {
+				throw new Error("server restarting");
+			}, home),
+		/server restarting/,
+	);
+
+	// Replaying A's submission with the same key in thread-A returns A without re-executing
+	const aReplay = startRun({
+		home,
+		cwd: home,
+		name: "goal-A",
+		from: "thread-A",
+		lane: "goal-A",
+		requestKey: "goal-A-v1",
+		publish: { from: aStage, to: aOut },
+		checkpoint: { path: aOut, inputs: [aIn] },
+		cmd: `echo start >> "${aRuns}"; i=0; until test -f "${join(home, "let-a-finish")}"; do i=$((i+1)); test "$i" -le 120 || exit 1; sleep 0.05; done; printf "A_DELIVERABLE\\n" > "${aStage}"; echo "DONE: A ready"`,
+	});
+	assert.equal(aReplay.id, a.id);
+
+	// A follow-up request with a new key referencing A's validated checkpoint reuses it with 0 re-execution
+	const aReuse = startRun({
+		home,
+		cwd: home,
+		name: "goal-A-recheck",
+		from: "thread-A",
+		checkpoint: { path: aOut, inputs: [aIn] },
+		cmd: `echo SHOULD_NOT_RERUN >> "${aRuns}"; exit 1`,
+	});
+	assert.equal(aReuse.outcome, "DONE");
+	assert.equal(aReuse.reusedFrom, a.id);
+
+	// Restarted server runs sweep twice; A is delivered exactly once to thread-A, B only as replaced/stopped to thread-B
+	const deliveredByThread: Record<string, string[]> = {};
+	const tell = async (j: { from?: string; name: string; outcome: string }) => {
+		const t = j.from ?? "none";
+		(deliveredByThread[t] ??= []).push(`${j.name}:${j.outcome}`);
+	};
+	await sweepRuns(tell, home);
+	await sweepRuns(tell, home);
+
+	assert.deepEqual(readFileSync(aRuns, "utf8").trim().split("\n"), ["start"]);
+	assert.deepEqual(deliveredByThread["thread-A"], ["goal-A:DONE", "goal-A-recheck:DONE"]);
+	assert.deepEqual(deliveredByThread["thread-B"]?.sort(), ["goal-B-v1:replaced", "goal-B-v2:stopped"]);
+
+	// 6. Queue time, wasted work, checkpoint savings, and recovery metrics
+	const metrics = schedulerMetrics(home);
+	assert.equal(metrics.counts.done, 2);
+	assert.equal(metrics.counts.reused, 1);
+	assert.equal(metrics.counts.replaced, 1);
+	assert.equal(metrics.counts.stopped, 1);
+	assert.ok(metrics.queueMs.total >= 0);
+	assert.ok(metrics.wastedMs.total > 0);
+	assert.ok(metrics.wastedMs.replaced > 0);
+	assert.ok(metrics.wastedMs.stopped > 0);
+	assert.ok(metrics.savedMs > 0);
+	assert.ok(metrics.recovery.recoveredRuns >= 3);
+	assert.ok(metrics.recovery.staleBlockedPublishes >= 1);
+	assert.ok(metrics.recovery.deliveryRetries >= 3);
 });

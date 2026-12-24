@@ -19,6 +19,7 @@ const db = (home: string) => {
 			started INTEGER, ended INTEGER, cost REAL, result TEXT, checks TEXT, record TEXT NOT NULL, at INTEGER NOT NULL)`);
 		if (!d.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'parent'").get()) d.exec("ALTER TABLE runs ADD COLUMN parent TEXT");
 		if (!d.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'depends_on'").get()) d.exec("ALTER TABLE runs ADD COLUMN depends_on TEXT");
+		if (!d.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'stale_by'").get()) d.exec("ALTER TABLE runs ADD COLUMN stale_by TEXT");
 		ready.add(home);
 	}
 	return d;
@@ -133,10 +134,115 @@ export function waitingRuns(home: string): string[] {
 // Capacity and ownership change in the same SQLite statement. Queued includes
 // the gap between claiming the job and its runner actually starting.
 export function claimWaiting(id: string, heavy: boolean, home: string): boolean {
-	return db(home).prepare(`UPDATE runs SET status='queued', at=? WHERE id=? AND status='waiting'
+	return db(home).prepare(`UPDATE runs SET status='queued', at=? WHERE id=? AND status='waiting' AND stale_by IS NULL
 		AND (?=0 OR NOT EXISTS (
 			SELECT 1 FROM runs WHERE kind='run' AND status IN ('queued','running') AND json_extract(record,'$.heavy')=1
 		))`).run(Date.now(), id, Number(heavy)).changes === 1;
+}
+
+// Monotonically mark a run stale in SQLite (survives concurrent progress writes from an in-flight runner).
+export function markRunStale(id: string, by: string, home: string): boolean {
+	if (!existsSync(`${home}/log.sqlite`)) return false;
+	const d = db(home);
+	return d.prepare("UPDATE runs SET stale_by = coalesce(stale_by, ?1) WHERE id = ?2").run(by, id).changes === 1;
+}
+
+// Atomically supersede earlier unsettled runs in the same (thread, lane) or explicitly named by `supersedes`.
+export function supersedeLane(
+	next: { id: string; from?: string; lane?: string; supersedes?: string },
+	home: string,
+): Array<{ id: string; status: string }> {
+	if (!next.lane && !next.supersedes) return [];
+	const d = db(home);
+	d.exec("BEGIN IMMEDIATE");
+	try {
+		const hits = new Map<string, string>();
+		if (next.supersedes && next.supersedes !== next.id) {
+			const r = d
+				.prepare("SELECT id, status FROM runs WHERE id = ?1 AND kind = 'run' AND status IN ('waiting','queued','running','asking')")
+				.get(next.supersedes) as { id: string; status: string } | undefined;
+			if (r) hits.set(r.id, r.status);
+		}
+		if (next.lane) {
+			const rows = d
+				.prepare(
+					"SELECT id, status FROM runs WHERE kind = 'run' AND id <> ?1 AND thread IS ?2 AND json_extract(record, '$.lane') = ?3 AND status IN ('waiting','queued','running','asking')",
+				)
+				.all(next.id, next.from ?? null, next.lane) as Array<{ id: string; status: string }>;
+			for (const r of rows) hits.set(r.id, r.status);
+		}
+		const out: Array<{ id: string; status: string }> = [];
+		const now = Date.now();
+		for (const [id, status] of hits) {
+			d.prepare("UPDATE runs SET stale_by = coalesce(stale_by, ?1), at = ?2 WHERE id = ?3").run(next.id, now, id);
+			if (status === "waiting") {
+				d.prepare("UPDATE runs SET status = 'replaced', at = ?1 WHERE id = ?2 AND status = 'waiting'").run(now, id);
+			}
+			out.push({ id, status });
+		}
+		d.exec("COMMIT");
+		return out;
+	} catch (error) {
+		d.exec("ROLLBACK");
+		throw error;
+	}
+}
+
+export function runStaleState(id: string, home: string): { stale: boolean; by?: string; outcome?: "replaced" | "stopped" } {
+	if (!existsSync(`${home}/log.sqlite`)) return { stale: false };
+	const r = db(home).prepare("SELECT status, stale_by FROM runs WHERE id = ?1").get(id) as { status?: string; stale_by?: string | null } | undefined;
+	if (!r) return { stale: false };
+	if (r.stale_by) {
+		return { stale: true, by: r.stale_by, outcome: r.stale_by === "cancelled" ? "stopped" : "replaced" };
+	}
+	if (r.status === "stopped" || r.status === "replaced") {
+		return { stale: true, outcome: r.status };
+	}
+	return { stale: false };
+}
+
+// Atomic pre-publish check: blocks stale or cancelled work before it writes a final output or settles DONE.
+export function claimPublish(id: string, home: string): { ok: boolean; by?: string; outcome?: "replaced" | "stopped" } {
+	if (!existsSync(`${home}/log.sqlite`)) return { ok: true };
+	const d = db(home);
+	d.exec("BEGIN IMMEDIATE");
+	try {
+		const r = d.prepare("SELECT status, stale_by FROM runs WHERE id = ?1").get(id) as { status?: string; stale_by?: string | null } | undefined;
+		if (r?.stale_by) {
+			d.exec("COMMIT");
+			return { ok: false, by: r.stale_by, outcome: r.stale_by === "cancelled" ? "stopped" : "replaced" };
+		}
+		if (r?.status === "stopped" || r?.status === "replaced") {
+			d.exec("COMMIT");
+			return { ok: false, outcome: r.status };
+		}
+		d.exec("COMMIT");
+		return { ok: true };
+	} catch (error) {
+		d.exec("ROLLBACK");
+		throw error;
+	}
+}
+
+export function findValidatedCheckpoints(checkpointPath: string, inputsHash: string | undefined, home: string): any[] {
+	if (!existsSync(`${home}/log.sqlite`)) return [];
+	const rows = db(home)
+		.prepare(
+			`SELECT record FROM runs
+			 WHERE kind = 'run' AND status IN ('DONE', 'VERIFIED')
+			   AND json_extract(record, '$.checkpoint.path') = ?1
+			   AND json_extract(record, '$.checkpoint.valid') = 1
+			   AND (?2 IS NULL OR json_extract(record, '$.checkpoint.inputsHash') = ?2)
+			 ORDER BY COALESCE(ended, at) DESC LIMIT 5`,
+		)
+		.all(checkpointPath, inputsHash ?? null) as Array<{ record: string }>;
+	return rows.flatMap((r) => {
+		try {
+			return [JSON.parse(r.record)];
+		} catch {
+			return [];
+		}
+	});
 }
 
 // The jobs the server's sweep looks at: not ended yet, or ended and its thread not told.
