@@ -9,7 +9,7 @@ bun install --frozen-lockfile --ignore-scripts
 (cd web && bun install --frozen-lockfile --ignore-scripts)
 bun run check
 bun scripts/build-docs.ts --check
-node --test --test-concurrency=2 harness/*.test.ts memory/*.test.ts server/*.test.ts ref/*.test.ts usage/*.test.ts todos/*.test.ts explorer/*.test.ts
+node --test --test-concurrency=2 artifacts/*.test.ts harness/*.test.ts memory/*.test.ts server/*.test.ts ref/*.test.ts usage/*.test.ts todos/*.test.ts explorer/*.test.ts
 bun test workers/runner.test.ts workers/capacity.test.ts
 (cd web && bun run build)
 python3 scripts/check-startup.py

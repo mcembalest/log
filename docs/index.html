@@ -1023,9 +1023,9 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>Clothes</code> <code>WHERE</code> <code>VIEWS</code> <code>prune</code> <code>onClothes</code> <code>told</code> <code>garment</code> <code>outfit</code> <code>dress</code> <code>describe</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>artifacts/media.ts</code><span class="muted">204 LOC</span></div>
-      <p>What the user attaches in the view. An image is shrunk and re-encoded by the view first (longest side 2048px, which also<br>drops its EXIF, location included) and POSTed to /api/upload; it lands in the media folder as &lt;timestamp&gt;-&lt;name&gt;,<br>served at /media/&lt;name&gt;, and the input the model gets carries it as image content after its text. Any other file<br>(a deck, a PDF, a zip, …) is kept as it is, under its own name, sanitized, and named to log by its path, for it to<br>read with its tools; it never goes to the model as content.</p>
-      <div class="exports"><code>readNoFollow</code> <code>writeNew</code> <code>stripExif</code> <code>handleUpload</code> <code>imagesFor</code> <code>filesFor</code> <code>withFiles</code> <code>withImages</code></div>
+      <div class="mod-head"><code>artifacts/media.ts</code><span class="muted">275 LOC</span></div>
+      <p>What the user attaches in the view. An image is shrunk and re-encoded by the view first (longest side 2048px, which also<br>drops its EXIF, location included) and POSTed to /api/upload; it lands in the media folder as &lt;timestamp&gt;-&lt;name&gt;,<br>served at /media/&lt;name&gt;, and the input the model gets carries it as image content after its text. Any other file<br>(a deck, a PDF, a zip, …) is streamed directly to an O_EXCL file under its own sanitized name, and named to log by<br>its path, for it to read with its tools; it never goes to the model as content.</p>
+      <div class="exports"><code>MediaImageContent</code> <code>MediaImage</code> <code>MediaFile</code> <code>UploadDeps</code> <code>readNoFollow</code> <code>writeNew</code> <code>streamNew</code> <code>stripExif</code> <code>handleUpload</code> <code>imagesFor</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>artifacts/pdf.ts</code><span class="muted">107 LOC</span></div>

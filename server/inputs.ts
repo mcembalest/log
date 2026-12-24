@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import type { IncomingMessage } from "node:http";
-import { withFiles, withImages } from "../artifacts/media.ts";
+import { withFiles, withImages, type MediaFile, type MediaImage } from "../artifacts/media.ts";
 import { CLI as TAILSCALE } from "./tailnet.ts";
 
 // Each input is stamped with its local send time and sending device for the model ("[Fri 2030-01-04 11:36 EDT · iPhone]
@@ -33,8 +33,8 @@ export const userInput = (
 	from?: string,
 	at = Date.now(),
 	replyTo?: { id?: number; author: string; excerpt: string },
-	images: { src: string; [k: string]: any }[] = [],
-	docs: { src: string; [k: string]: any }[] = [],
+	images: MediaImage[] = [],
+	docs: MediaFile[] = [],
 	via?: string,
 ) => ({
 	type: "input" as const,
