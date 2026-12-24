@@ -765,9 +765,9 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>PluginFilter</code> <code>PluginHelpers</code> <code>PluginRouteHandler</code> <code>PluginSetupContext</code> <code>PluginSetupResult</code> <code>LogPlugin</code> <code>PluginStatus</code> <code>parsePluginFilter</code> <code>createPluginRegistry</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/push.ts</code><span class="muted">222 LOC</span></div>
+      <div class="mod-head"><code>server/push.ts</code><span class="muted">227 LOC</span></div>
       <p>Web Push for log's Home Screen app, with node:crypto only: a VAPID ES256 JWT (RFC 8292) and aes128gcm payload<br>encryption (RFC 8291). The VAPID private key is made once and kept in the macOS Keychain (service rexcel-vapid).<br>Subscriptions are in log_state &quot;push&quot; (state.ts).<br>When: a new gate, and nothing else. A gate is new when an open one appears or its<br>text changes (todos.ts's gateAt), and it is pushed once, whether or not a view of log is visible. Not for a parked<br>gate, one the user has already tapped (pending), or one rewritten with the same text. Each push: title = the todo's text, body = the gate and its choices, url =<br>/#todo/&lt;id&gt; (opens its modal), and a topic of its own so one gate's push never replaces another's. Replies aren't pushed.<br>GET /api/push/key → { key } · POST /api/push/subscribe &lt;PushSubscription JSON&gt; · POST /api/push/unsubscribe<br>{ endpoint } · POST /api/push/test → { sent, dropped, failed }</p>
-      <div class="exports"><code>VapidKeys</code> <code>vapidKeys</code> <code>vapidAuth</code> <code>encrypt</code> <code>gatePushes</code> <code>startPush</code></div>
+      <div class="exports"><code>VapidKeys</code> <code>loadVapidKeys</code> <code>vapidKeys</code> <code>vapidAuth</code> <code>encrypt</code> <code>gatePushes</code> <code>startPush</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>server/release.ts</code><span class="muted">268 LOC</span></div>
@@ -785,9 +785,9 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>putJobRun</code> <code>readRun</code> <code>listRuns</code> <code>registerWaiting</code> <code>waitingRuns</code> <code>claimWaiting</code> <code>markRunStale</code> <code>supersedeLane</code> <code>runStaleState</code> <code>claimPublish</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/secrets.ts</code><span class="muted">102 LOC</span></div>
+      <div class="mod-head"><code>server/secrets.ts</code><span class="muted">182 LOC</span></div>
       <p>Give log a secret without it entering the conversation. The view's &quot;Give log a secret…&quot;<br>form POSTs {name, value}; the value goes straight into the macOS Keychain (service=&lt;name&gt;, account=log) and nowhere<br>else: not log.sqlite, not a journal, not the usage events, not a log line, not argv (`security -i` takes the command on<br>stdin, the value as hex, so no quoting can go wrong and `ps` never shows it). log_state &quot;secrets&quot; (state.ts) keeps<br>the names and dates only. No endpoint returns a value. Read one with `security find-generic-password -s &lt;name&gt; -w`, which never raises an allow dialog (/usr/bin/security wrote it and is trusted)<br>(a value containing a newline comes back from -w as hex).</p>
-      <div class="exports"><code>NAME</code> <code>keychainSet</code> <code>keychainDelete</code> <code>fromPage</code> <code>secrets</code></div>
+      <div class="exports"><code>NAME</code> <code>SecretReadOpts</code> <code>secretEnvName</code> <code>readSecretSync</code> <code>readSecret</code> <code>hasSecretSync</code> <code>writeSecretSync</code> <code>keychainSet</code> <code>keychainDelete</code> <code>fromPage</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>server/services.ts</code><span class="muted">229 LOC</span></div>
@@ -911,7 +911,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>SqlOpKind</code> <code>SqlPlanNode</code> <code>SqlPlan</code> <code>compressDuckProfile</code> <code>parseSqlToPlan</code> <code>sqlTool</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>harness/tracepress.ts</code><span class="muted">361 LOC</span></div>
+      <div class="mod-head"><code>harness/tracepress.ts</code><span class="muted">352 LOC</span></div>
       <p>Native TracePress (Ziems/tracepress) tool for codemode: runs cached, lineage-tracked<br>map/reduce/fold pipelines over agent traces (JSON, in-memory JS rows, Claude Code, Codex,<br>Harbor, ATIF, OTLP) using TypeSafe Jev (System One Noul/Choice) and/or frontier LMs.</p>
       <div class="exports"><code>TracepressField</code> <code>TracepressSource</code> <code>TracepressMapSpec</code> <code>TracepressReduceSpec</code> <code>TracepressArgs</code> <code>buildRunnerPython</code> <code>runTracepress</code> <code>tracepressTool</code></div>
     </article>
@@ -987,7 +987,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>CelThemeState</code> <code>THEMES</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">903 LOC</span></div>
+      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">901 LOC</span></div>
       <p>Workers. A job is one program that Rex starts, supervised by this file and written to one record. Nothing is typed into<br>a terminal and no screen is read: the prompt goes in on stdin, and the outcome is the program's structured result and<br>exit code.<br>  startRun   writes the record (&lt;home&gt;/jobs/ID.json, and its row in log.sqlite's runs), then asks Rex for a window<br>             in the `jobs` session running `runner.ts exec ID`.<br>  execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.<br>  sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.<br>A job settles DONE, VERIFIED, FAILED, stopped, or &quot;asking&quot;: its last line was ASK:, the record stays open, and<br>replyRun resumes the same conversation with the answer.</p>
       <div class="exports"><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>makeRunId</code> <code>extractVerdict</code> <code>DepCheck</code></div>
     </article>
@@ -1131,7 +1131,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>CAUSES</code> <code>jobSessions</code> <code>jobRuns</code> <code>sourceOf</code> <code>tempKey</code> <code>tempLabel</code> <code>readAll</code> <code>dailyCost</code> <code>itemThreads</code> <code>ACK_STEP</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>usage/feedback.ts</code><span class="muted">91 LOC</span></div>
+      <div class="mod-head"><code>usage/feedback.ts</code><span class="muted">93 LOC</span></div>
       <p>Notes left on a shared page (share/functions/api/feedback.ts) wait in a Workers KV namespace. Nothing polls them all day:<br>startFeedback returns { tick, wake, stop }; wake(ms = 24 h) reads them now through the Cloudflare API (token: Keychain<br>item log-cloudflare-token, read here and never logged) and again each `every` (5 min) until `ms` after the latest wake, then<br>stops by itself. log.ts wakes it after a share's sync, at startup when a sync was within 24 h, and tick()s it when a share<br>panel opens. A tick sends each artifact's new notes as ONE third-person message into its thread (tell), appends them to<br>log_state &quot;feedback&quot; (state.ts) and deletes them from KV. Each note is also pushed onto the share's stack (sharing.ts:<br>the share's `pending`) until a sync clears it; the stack is not re-told. Names: a share may carry names {email: &quot;Full Name&quot;}; else the address stands alone.<br>A note left through a key link has {from: &lt;label&gt;, via: &quot;key&quot;} and no email; line() shows the label.</p>
       <div class="exports"><code>line</code> <code>startFeedback</code></div>
     </article>

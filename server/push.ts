@@ -10,8 +10,10 @@
 // GET /api/push/key → { key } · POST /api/push/subscribe <PushSubscription JSON> · POST /api/push/unsubscribe
 // { endpoint } · POST /api/push/test → { sent, dropped, failed }
 import { createCipheriv, createECDH, createHash, createPrivateKey, hkdfSync, randomBytes, sign, type ECDH, type KeyObject } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { dirname, join } from "node:path";
+import { readSecretSync, writeSecretSync } from "./secrets.ts";
 import { getDoc, setDoc } from "./state.ts";
 
 export type VapidKeys = { d: string; publicKey: Buffer; privateKey: KeyObject };
@@ -30,16 +32,27 @@ const unb64u = (s: string) => Buffer.from(s, "base64url");
 // ---- VAPID keys ----
 
 const SERVICE = "rexcel-vapid";
-const keychain = {
-	get: (): string | undefined => {
-		const r = spawnSync("security", ["find-generic-password", "-s", SERVICE, "-a", "log", "-w"], { encoding: "utf8" });
-		return r.status === 0 ? r.stdout.trim() : undefined;
-	},
-	// Through `security -i` on stdin, so the key is never in a process's arguments.
-	set: (secret: string) => {
-		const r = spawnSync("security", ["-i"], { input: `add-generic-password -U -s ${SERVICE} -a log -l "rexcel log Web Push (VAPID)" -w ${secret}\n`, encoding: "utf8" });
-		if (r.status !== 0) throw new Error(`security: ${r.stderr.trim()}`);
-	},
+
+// On macOS, VAPID private key d stays in Keychain (or LOG_SECRET_REXCEL_VAPID env override). On non-macOS hosts
+// (Linux/CI), fall back to a mode-0600 file inside LOG_HOME so Web Push endpoints never crash without /usr/bin/security.
+export const loadVapidKeys = ({ home, keyStore = process.platform === "darwin" ? "keychain" : "file" }: { home?: string; keyStore?: "keychain" | "file" } = {}): VapidKeys => {
+	const envOrKeychain = readSecretSync(SERVICE, { account: "log", platform: keyStore === "keychain" ? "darwin" : "linux" });
+	if (envOrKeychain) return vapidKeys(envOrKeychain);
+	const keyFile = home ? join(home, "vapid.key") : undefined;
+	if (keyStore === "file" && keyFile) {
+		try {
+			const saved = readFileSync(keyFile, "utf8").trim();
+			if (saved) return vapidKeys(saved);
+		} catch {}
+	}
+	const keys = vapidKeys();
+	if (keyStore === "keychain") {
+		writeSecretSync(SERVICE, keys.d, { account: "log", label: "rexcel log Web Push (VAPID)" });
+	} else if (keyFile) {
+		mkdirSync(dirname(keyFile), { recursive: true });
+		writeFileSync(keyFile, `${keys.d}\n`, { mode: 0o600 });
+	}
+	return keys;
 };
 
 // The P-256 private scalar d (base64url); the public key is derived from it.
@@ -50,14 +63,6 @@ export const vapidKeys = (d?: string): VapidKeys => {
 	const pub = ecdh.getPublicKey(); // 65 bytes, 0x04 || x || y
 	const jwk = { kty: "EC", crv: "P-256", x: b64u(pub.subarray(1, 33)), y: b64u(pub.subarray(33)), d: b64u(ecdh.getPrivateKey()) };
 	return { d: jwk.d, publicKey: pub, privateKey: createPrivateKey({ key: jwk, format: "jwk" }) };
-};
-
-const loadKeys = (): VapidKeys => {
-	const d = keychain.get();
-	if (d) return vapidKeys(d);
-	const keys = vapidKeys();
-	keychain.set(keys.d);
-	return keys;
 };
 
 // ---- RFC 8292: the VAPID Authorization header ----
@@ -118,7 +123,7 @@ export const gatePushes = (items: GateItem[], state: GateState | undefined): { p
 
 // ---- The server side ----
 
-export function startPush({ home }: { home?: string }) {
+export function startPush({ home, keyStore }: { home?: string; keyStore?: "keychain" | "file" }) {
 	let subs: PushSub[];
 	try {
 		subs = getDoc("push", [], home) as PushSub[];
@@ -133,7 +138,7 @@ export function startPush({ home }: { home?: string }) {
 		}
 	};
 	let keys: VapidKeys | undefined;
-	const key = () => (keys ??= loadKeys());
+	const key = () => (keys ??= loadVapidKeys({ home, keyStore }));
 
 	// Each subscription is sent with the origin it subscribed from as the JWT's contact (sub), which Apple requires to be
 	// an https: (or mailto:) URL. topic: a newer push with the same one replaces one still waiting at the push service.

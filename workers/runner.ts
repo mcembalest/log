@@ -21,6 +21,7 @@ import { parseArgs } from "node:util";
 import { conf } from "../server/config.ts";
 import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
+import { hasSecretSync, readSecretSync } from "../server/secrets.ts";
 import { claimPublish, claimWaiting, listRuns, markRunStale, readRun, registerWaiting, runStaleState, supersedeLane, unsettledRuns, waitingRuns } from "../server/runs.ts";
 import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
 import { containerOf, trustWorktree } from "./jobs-shared.ts";
@@ -562,11 +563,8 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 	});
 };
 
-export const hasKey = (item: string) => spawnSync("security", ["find-generic-password", "-s", item], { stdio: "ignore" }).status === 0;
-const readKey = (item: string): string | undefined => {
-	const r = spawnSync("security", ["find-generic-password", "-s", item, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-	return r.status === 0 ? r.stdout.trim() || undefined : undefined;
-};
+export const hasKey = (item: string) => hasSecretSync(item);
+const readKey = (item: string): string | undefined => readSecretSync(item);
 
 export const startRun = (opts: StartRunOptions): RunRecord => {
 	const home = opts.home ?? logHome();

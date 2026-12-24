@@ -1,5 +1,5 @@
 import { installation } from "../server/installation.ts";
-import { execFileSync } from "node:child_process";
+import { readSecretSync } from "../server/secrets.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { DEFAULT_EFFORT, NEON, neonEffort } from "./agy.ts";
@@ -12,31 +12,16 @@ export const CLOUDFLARE_KEY_ITEM = installation.cloudflareItem;
 export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || installation.cloudflareAccount;
 
 const keychainCache = new Map<string, string | null>();
-export const keychainSecret = (item: string): string | undefined => {
-	if (keychainCache.has(item)) return keychainCache.get(item) ?? undefined;
-	try {
-		const k = execFileSync("security", ["find-generic-password", "-s", item, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-		keychainCache.set(item, k || null);
-	} catch {
-		keychainCache.set(item, null);
-	}
-	return keychainCache.get(item) ?? undefined;
+export const keychainSecret = (item: string, account?: string): string | undefined => {
+	const cacheKey = account ? `${item}:${account}` : item;
+	if (keychainCache.has(cacheKey)) return keychainCache.get(cacheKey) ?? undefined;
+	const k = readSecretSync(item, account);
+	keychainCache.set(cacheKey, k ?? null);
+	return k;
 };
 export const googleApiKey = (): string | undefined => keychainSecret(GOOGLE_KEY_ITEM);
-export const typesafeApiKey = (): string | undefined => {
-	if (process.env.TYPESAFE_API_KEY?.trim()) return process.env.TYPESAFE_API_KEY.trim();
-	const direct = keychainSecret(TYPESAFE_KEY_ITEM);
-	if (direct) return direct;
-	const cacheKey = "typesafe:jev";
-	if (keychainCache.has(cacheKey)) return keychainCache.get(cacheKey) ?? undefined;
-	try {
-		const k = execFileSync("security", ["find-generic-password", "-s", "typesafe", "-a", "jev", "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-		keychainCache.set(cacheKey, k || null);
-	} catch {
-		keychainCache.set(cacheKey, null);
-	}
-	return keychainCache.get(cacheKey) ?? undefined;
-};
+export const typesafeApiKey = (): string | undefined =>
+	process.env.TYPESAFE_API_KEY?.trim() || keychainSecret(TYPESAFE_KEY_ITEM) || keychainSecret("typesafe", "jev");
 export const cloudflareApiKey = (): string | undefined => process.env.CLOUDFLARE_API_KEY?.trim() || process.env.CLOUDFLARE_API_TOKEN?.trim() || keychainSecret(CLOUDFLARE_KEY_ITEM);
 
 // The models the view's toggle offers, by the alias it shows ("Opus", "Fable", "NeonApi", "Neon", "GPT").

@@ -7,12 +7,10 @@
 // the share's `pending`) until a sync clears it; the stack is not re-told. Names: a share may carry names {email: "Full Name"}; else the address stands alone.
 // A note left through a key link has {from: <label>, via: "key"} and no email; line() shows the label.
 import { installation } from "../server/installation.ts";
-import { execFile } from "node:child_process";
+import { readSecret } from "../server/secrets.ts";
 import { appendAll, getDoc } from "../server/state.ts";
-import { promisify } from "node:util";
 
 const ACC = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || installation.cloudflareAccount;
-const sh = promisify(execFile);
 
 export const line = (n, names = {}) => {
 	// a key link's note carries the link's label, not an email
@@ -24,7 +22,11 @@ export const line = (n, names = {}) => {
 // stack: sharing()'s handle (push, shares, touch).
 export function startFeedback({ home, ns, tell, stack, every = 300_000, api: base = "https://api.cloudflare.com/client/v4", token, fetchImpl = fetch }) {
 	let busy = false;
-	const tok = async () => token ?? (await sh("security", ["find-generic-password", "-s", installation.cloudflareItem, "-w"])).stdout.trim();
+	const tok = async () => {
+		const v = token ?? (await readSecret(installation.cloudflareItem));
+		if (!v) throw new Error(`missing secret ${installation.cloudflareItem}`);
+		return v;
+	};
 	const api = async (method, path) => {
 		const r = await fetchImpl(`${base}/accounts/${ACC}/storage/kv/namespaces/${ns}${path}`, { method, headers: { Authorization: `Bearer ${await tok()}` } });
 		return r;

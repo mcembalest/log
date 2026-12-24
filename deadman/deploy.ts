@@ -9,19 +9,13 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { keychainSet } from "../server/secrets.ts";
+import { keychainSet, readSecretSync } from "../server/secrets.ts";
 import { change, conf } from "../server/config.ts";
 import { getDoc } from "../server/state.ts";
 import { vapidKeys } from "../server/push.ts";
 
 const NAME = "log-deadman";
-const keychain = (s: string, a?: string) => {
-	try {
-		return execFileSync("/usr/bin/security", ["find-generic-password", "-s", s, ...(a ? ["-a", a] : []), "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-	} catch {
-		return "";
-	}
-};
+const keychain = (s: string, a?: string) => readSecretSync(s, a) ?? "";
 const CF = keychain(installation.cloudflareItem);
 const api = async (path: string, init: RequestInit = {}) => {
 	const r = await fetch(`https://api.cloudflare.com/client/v4${path}`, { ...init, headers: { authorization: `Bearer ${CF}`, ...((init.headers as Record<string, string>) ?? {}) } });

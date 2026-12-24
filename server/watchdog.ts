@@ -4,10 +4,10 @@
 //   bun server/watchdog.ts          one check (what launchd runs)
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
 import { logHome } from "./places.ts";
 import { startPush } from "./push.ts";
 import { conf } from "./config.ts";
+import { readSecretSync } from "./secrets.ts";
 
 const home = logHome();
 const STATE = join(home, "watchdog.json");
@@ -23,7 +23,7 @@ const push = () => startPush({ home });
 // The beat to the dead-man Worker off the mini (deadman/), which pushes when the mini itself goes quiet.
 try {
 	const url = conf("wiring.deadman", home);
-	const token = execFileSync("/usr/bin/security", ["find-generic-password", "-s", "log-deadman-token", "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+	const token = readSecretSync("log-deadman-token");
 	if (url && token) await fetch(`${url}/beat`, { method: "POST", headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
 } catch {}
 if (ok) {

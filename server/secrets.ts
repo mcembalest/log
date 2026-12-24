@@ -4,20 +4,93 @@
 // stdin, the value as hex, so no quoting can go wrong and `ps` never shows it). log_state "secrets" (state.ts) keeps
 // the names and dates only. No endpoint returns a value. Read one with `security find-generic-password -s <name> -w`, which never raises an allow dialog (/usr/bin/security wrote it and is trusted)
 // (a value containing a newline comes back from -w as hex).
-import { spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { promisify } from "node:util";
 import { sameOrigin } from "./origin.ts";
 import { getDoc, setDoc } from "./state.ts";
 
 export const NAME = /^[a-z0-9-]{1,40}$/;
 const ACCOUNT = "log";
 const MAX_BODY = 16 * 1024;
+const SECURITY = "/usr/bin/security";
+const execFileAsync = promisify(execFile);
 
 type SecretEntry = { name: string; at: number };
+export type SecretReadOpts = {
+	account?: string;
+	platform?: NodeJS.Platform;
+	env?: NodeJS.ProcessEnv;
+	timeoutMs?: number;
+};
 
-const security = (script: string): Promise<void> =>
+const envToken = (s: string): string => s.replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase();
+
+export const secretEnvName = (service: string, account?: string): string =>
+	account ? `LOG_SECRET_${envToken(service)}_${envToken(account)}` : `LOG_SECRET_${envToken(service)}`;
+
+const fromEnv = (service: string, account?: string, env: NodeJS.ProcessEnv = process.env): string | undefined => {
+	if (account) {
+		const scoped = env[secretEnvName(service, account)]?.trim();
+		if (scoped) return scoped;
+	}
+	const direct = env[secretEnvName(service)]?.trim();
+	return direct || undefined;
+};
+
+const safeArg = (v: string, label: string): string => {
+	if (!v || /[\r\n\0]/.test(v)) throw new Error(`invalid ${label}`);
+	return v;
+};
+
+// Unified secret lookup: checks LOG_SECRET_<NAME> env overrides first (works on Linux/CI/containers), then macOS
+// Keychain when running on darwin. Non-darwin hosts never spawn /usr/bin/security.
+export const readSecretSync = (service: string, opts: string | SecretReadOpts = {}): string | undefined => {
+	const { account, platform = process.platform, env = process.env } = typeof opts === "string" ? { account: opts } : opts;
+	const hit = fromEnv(service, account, env);
+	if (hit) return hit;
+	if (platform !== "darwin") return undefined;
+	try {
+		const args = ["find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"];
+		return execFileSync(SECURITY, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+export const readSecret = async (service: string, opts: string | SecretReadOpts = {}): Promise<string | undefined> => {
+	const { account, platform = process.platform, env = process.env, timeoutMs = 2500 } = typeof opts === "string" ? { account: opts } : opts;
+	const hit = fromEnv(service, account, env);
+	if (hit) return hit;
+	if (platform !== "darwin") return undefined;
+	try {
+		const args = ["find-generic-password", "-s", service, ...(account ? ["-a", account] : []), "-w"];
+		const { stdout } = await execFileAsync(SECURITY, args, { timeout: timeoutMs });
+		return stdout.trim() || undefined;
+	} catch {
+		return undefined;
+	}
+};
+
+export const hasSecretSync = (service: string, opts: string | SecretReadOpts = {}): boolean => {
+	const { account, platform = process.platform, env = process.env } = typeof opts === "string" ? { account: opts } : opts;
+	if (fromEnv(service, account, env)) return true;
+	if (platform !== "darwin") return false;
+	const args = ["find-generic-password", "-s", service, ...(account ? ["-a", account] : [])];
+	return spawnSync(SECURITY, args, { stdio: "ignore" }).status === 0;
+};
+
+const addScript = (name: string, value: string, account = ACCOUNT, label?: string): string => {
+	safeArg(name, "secret name");
+	safeArg(account, "secret account");
+	const l = label ? ` -l ${JSON.stringify(safeArg(label, "secret label"))}` : "";
+	return `add-generic-password -U -s ${name} -a ${account}${l} -T ${SECURITY} -X ${Buffer.from(value, "utf8").toString("hex")}\n`;
+};
+
+const security = (script: string, platform: NodeJS.Platform = process.platform): Promise<void> =>
 	new Promise((resolve, reject) => {
-		const p = spawn("security", ["-i"], { stdio: ["pipe", "ignore", "pipe"] });
+		if (platform !== "darwin") return reject(new Error("macOS Keychain is unavailable on this platform"));
+		const p = spawn(SECURITY, ["-i"], { stdio: ["pipe", "ignore", "pipe"] });
 		let err = "";
 		p.stderr.on("data", (d: Buffer | string) => (err += d));
 		p.on("error", reject);
@@ -25,10 +98,17 @@ const security = (script: string): Promise<void> =>
 		p.stdin.end(script);
 	});
 
-export const keychainSet = (name: string, value: string): Promise<void> =>
-	security(`add-generic-password -U -s ${name} -a ${ACCOUNT} -T /usr/bin/security -X ${Buffer.from(value, "utf8").toString("hex")}\n`);
-export const keychainDelete = (name: string): Promise<void> =>
-	security(`delete-generic-password -s ${name} -a ${ACCOUNT}\n`);
+export const writeSecretSync = (name: string, value: string, opts: { account?: string; label?: string; platform?: NodeJS.Platform } = {}): void => {
+	const { account = ACCOUNT, label, platform = process.platform } = opts;
+	if (platform !== "darwin") throw new Error("macOS Keychain is unavailable on this platform");
+	const r = spawnSync(SECURITY, ["-i"], { input: addScript(name, value, account, label), encoding: "utf8" });
+	if (r.status !== 0 || /error|SecKeychain/i.test(r.stderr ?? "")) throw new Error(`security: ${(r.stderr ?? "").trim() || `exit ${r.status}`}`);
+};
+
+export const keychainSet = (name: string, value: string, opts: { account?: string; label?: string } = {}): Promise<void> =>
+	security(addScript(name, value, opts.account ?? ACCOUNT, opts.label));
+export const keychainDelete = (name: string, account = ACCOUNT): Promise<void> =>
+	security(`delete-generic-password -s ${safeArg(name, "secret name")} -a ${safeArg(account, "secret account")}\n`);
 
 // The request is from the page itself: a custom header (a cross-site form can't send one) and sameOrigin (origin.ts:
 // Origin exactly one of the web view's own origins; log.ts checks that for every state-changing request too).
