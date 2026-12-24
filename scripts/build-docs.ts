@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Pure-function docs site generator: `docs/index.html = f(codebase)`.
+// Generates `docs/index.html` directly from live code, config schema, and module docstrings.
 // Every reference section is derived directly from live code so the docs never drift:
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
 //   - Models & Workers:   `harness/models.ts` (MODELS) and `harness/drivers.ts` (WORKER_MODELS)
@@ -114,9 +114,9 @@ const buildHtml = (): string => {
 	const shots: { file: string; title: string; caption: string }[] = [
 		{ file: "wiring.png", title: "Code Mode Circuit", caption: "One script scans tables in DuckDB, fans out parallel System One judgments, and updates an artifact while keeping raw rows out of root context." },
 		{ file: "context.png", title: "Prefix-Stable Context", caption: "Every turn sees the exact prompt budget, cache boundary, and tool definitions." },
-		{ file: "rooms.png", title: "Rooms & Threads", caption: "Nested workspaces where every room and artifact is its own durable thread." },
+		{ file: "chat.png", title: "Rooms & Threads", caption: "Nested workspaces where every room and artifact is its own durable thread." },
 		{ file: "artifacts.png", title: "Versioned Artifacts", caption: "Live React, HTML, Markdown, SVG, and code artifacts backed by files on disk." },
-		{ file: "workers.png", title: "Structured Workers", caption: "One program per job with live logs, replies, landing, and containment." },
+		{ file: "sheet.png", title: "Structured Workers", caption: "One program per job with live logs, replies, landing, and containment." },
 		{ file: "todos.png", title: "Owned Todos & Gates", caption: "Shared list with explicit decision gates and one-tap answers." },
 	].filter((s) => existsSync(join(ROOT, "docs", "shots", s.file)));
 
@@ -210,8 +210,7 @@ const buildHtml = (): string => {
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", sans-serif; }
   .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
   nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-right: 1px solid var(--border); padding: 24px 18px; background: var(--panel); }
-  nav .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; margin-bottom: 4px; }
-  nav .sub-brand { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
+  nav .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; margin-bottom: 16px; }
   nav .group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 16px 0 6px; }
   nav a { display: block; color: var(--fg); text-decoration: none; font-size: 13px; padding: 3px 6px; border-radius: 5px; }
   nav a:hover { background: var(--code-bg); color: var(--accent); }
@@ -256,7 +255,6 @@ const buildHtml = (): string => {
 <div class="shell">
   <nav>
     <div class="brand">log-server</div>
-    <div class="sub-brand">docs = f(codebase)</div>
     <input class="search" id="filter" type="search" placeholder="Filter settings &amp; modules..." aria-label="Filter docs" />
     <div class="group">Overview</div>
     <a href="#architecture">Architecture</a>

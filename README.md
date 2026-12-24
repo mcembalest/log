@@ -54,7 +54,7 @@ bun server/config.ts rollback 5      # roll back to generation 5
 <table>
   <tr>
     <td><img src="docs/shots/context.png" alt="Prefix-stable context inspector" width="100%"></td>
-    <td><img src="docs/shots/rooms.png" alt="Rooms and threads" width="100%"></td>
+    <td><img src="docs/shots/chat.png" alt="Rooms and threads" width="100%"></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Prefix-stable context</b> — full prompt budget &amp; cache inspection</sub></td>
@@ -62,7 +62,7 @@ bun server/config.ts rollback 5      # roll back to generation 5
   </tr>
   <tr>
     <td><img src="docs/shots/artifacts.png" alt="Versioned live artifacts" width="100%"></td>
-    <td><img src="docs/shots/workers.png" alt="Structured background jobs" width="100%"></td>
+    <td><img src="docs/shots/sheet.png" alt="Structured background jobs" width="100%"></td>
   </tr>
   <tr>
     <td align="center"><sub><b>Live artifacts</b> — React, HTML, Markdown, SVG &amp; code backed on disk</sub></td>

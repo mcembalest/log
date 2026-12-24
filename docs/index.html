@@ -20,8 +20,7 @@
   body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", sans-serif; }
   .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
   nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-right: 1px solid var(--border); padding: 24px 18px; background: var(--panel); }
-  nav .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; margin-bottom: 4px; }
-  nav .sub-brand { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
+  nav .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; margin-bottom: 16px; }
   nav .group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 16px 0 6px; }
   nav a { display: block; color: var(--fg); text-decoration: none; font-size: 13px; padding: 3px 6px; border-radius: 5px; }
   nav a:hover { background: var(--code-bg); color: var(--accent); }
@@ -66,7 +65,6 @@
 <div class="shell">
   <nav>
     <div class="brand">log-server</div>
-    <div class="sub-brand">docs = f(codebase)</div>
     <input class="search" id="filter" type="search" placeholder="Filter settings &amp; modules..." aria-label="Filter docs" />
     <div class="group">Overview</div>
     <a href="#architecture">Architecture</a>
@@ -168,8 +166,16 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   <figcaption><strong>Prefix-Stable Context.</strong> Every turn sees the exact prompt budget, cache boundary, and tool definitions.</figcaption>
 </figure>
 <figure>
+  <img src="shots/chat.png" alt="Rooms &amp; Threads" loading="lazy" />
+  <figcaption><strong>Rooms &amp; Threads.</strong> Nested workspaces where every room and artifact is its own durable thread.</figcaption>
+</figure>
+<figure>
   <img src="shots/artifacts.png" alt="Versioned Artifacts" loading="lazy" />
   <figcaption><strong>Versioned Artifacts.</strong> Live React, HTML, Markdown, SVG, and code artifacts backed by files on disk.</figcaption>
+</figure>
+<figure>
+  <img src="shots/sheet.png" alt="Structured Workers" loading="lazy" />
+  <figcaption><strong>Structured Workers.</strong> One program per job with live logs, replies, landing, and containment.</figcaption>
 </figure>
 <figure>
   <img src="shots/todos.png" alt="Owned Todos &amp; Gates" loading="lazy" />
