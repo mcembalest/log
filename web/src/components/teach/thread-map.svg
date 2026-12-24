@@ -1,43 +1,85 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="920" height="360" viewBox="0 0 920 360" role="img" aria-labelledby="thread-title thread-desc">
-<title id="thread-title">How Log works</title>
-<desc id="thread-desc">You can speak directly to Main, a room, or an artifact. Each thread keeps its history, works independently and can exchange messages with other threads. Any thread can run parallel jobs and receive their results.</desc>
-<style>
-text{font:17px system-ui,sans-serif;text-anchor:middle;fill:#223531}
-.head{font-size:21px;font-weight:630}
-.small{font-size:15px;fill:#526561}
-.mail{fill:#007566}
-path{fill:none;stroke:#3b5650;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.jobs path{stroke:#5254ab}
-.jobs text{fill:#434593}
-</style>
-<rect width="920" height="360" rx="10" fill="#fcfbf7"/>
-<text class="head" x="460" y="35">You</text>
-<text class="small" x="460" y="59">Talk to any thread</text>
-<path d="M460 73V114 M460 73C460 96 152 67 152 114 M460 73C460 96 768 67 768 114"/>
-<g class="head">
-<text class="head" x="152" y="145">Main</text>
-<text class="head" x="460" y="145">Room</text>
-<text class="head" x="768" y="145">Artifact</text>
-</g>
-<g id="exchange">
-<text class="small mail" x="306" y="132">messages</text>
-<path style="stroke:#007566" d="M215 143H397 M222 138L215 143L222 148 M390 138L397 143L390 148"/>
-</g>
-<use href="#exchange" x="308"/>
-<text class="small" x="152" y="171">Your main conversation</text>
-<text class="small" x="460" y="171">A project’s conversation</text>
-<text class="small" x="768" y="171">A document’s conversation</text>
-<g class="jobs">
-<defs><g id="pair" class="jobs">
-<path id="loop" style="stroke:#5254ab" d="M-18 0C-18 23 -68 15 -68 53 M-73 46L-68 53L-63 46 M-48 53C-48 32 -5 40 -5 0 M-10 7L-5 0L0 7"/>
-<use href="#loop" transform="scale(-1 1)"/>
-<text x="0" y="80">Workers</text>
-</g>
-</defs>
-<use href="#pair" x="152" y="190"/>
-<use href="#pair" x="460" y="190"/>
-<use href="#pair" x="768" y="190"/>
-</g>
-<path style="stroke:#d6dcd6;stroke-width:1" d="M48 297H872"/>
-<text x="460" y="332">Any thread can work directly or run parallel jobs. Results return to the thread that asked.</text>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 920 460" width="920" height="460" role="img" aria-labelledby="title desc">
+  <title id="title">How Log organizes work</title>
+  <desc id="desc">Main is the outermost room. Rooms can contain rooms and artifacts. Each has its own persistent thread. Threads exchange messages and send jobs to workers, which return results to the requesting thread. Devices share one history on the server.</desc>
+  <style>
+    text{font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;fill:#415955}
+    .title{font-size:21px;font-weight:650;fill:#173e37}
+    .label{font-size:17px;font-weight:600;fill:#173e37}
+    .small{font-size:15px}
+    .violet{fill:#51478a}
+    .wire{fill:none;stroke:#238675;stroke-width:1.8}
+    .icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+  </style>
+  <defs>
+    <g id="thread" class="icon" color="#147766">
+      <path d="M5 2h12q4 0 4 4v7q0 4-4 4h-7l-6 5v-5q-3-.5-3-4V6q0-4 4-4Z" fill="#fff"/>
+      <path d="M6 7h10M6 12h6"/>
+    </g>
+    <g id="file" class="icon" color="#227569">
+      <path d="M3 1h10l6 6v14H3Z M13 1v6h6M7 11h8M7 15h6"/>
+    </g>
+    <g id="node"><circle r="5" stroke="#238675" stroke-width="2" fill="#fcfbf7"/></g>
+    <g id="job" class="icon" color="#6259a3">
+      <rect width="42" height="31" rx="6" fill="#fff"/><path d="m9 9 6 6-6 6m11 0h10"/>
+    </g>
+  </defs>
+  <rect width="920" height="460" rx="14" fill="#fcfbf7"/>
+  <!-- Multiple views into the same server -->
+  <g text-anchor="middle">
+    <text x="94" y="81" class="title">You</text>
+    <g class="icon" color="#284e48">
+      <rect x="42" y="102" width="85" height="55" rx="5" fill="#fff"/>
+      <path d="M42 157h85l7 7H34Z" fill="#e1eee9"/>
+      <rect x="114" y="123" width="33" height="52" rx="6" fill="#fff"/>
+      <path d="M127 170h7"/>
+    </g>
+    <use xlink:href="#thread" x="73" y="117"/>
+    <use xlink:href="#thread" transform="translate(122 138) scale(.75)"/>
+    <text x="102" y="206" class="label">Open any thread</text>
+  </g>
+  <path d="M158 142h36m-30-6-6 6 6 6m24-12 6 6-6 6" class="wire"/>
+  <!-- Containment shows each thread's home. -->
+  <rect x="205" y="20" width="690" height="239" rx="15" fill="#eef7f2" stroke="#498c7d" stroke-width="1.6"/>
+  <use xlink:href="#thread" x="228" y="37"/>
+  <text x="261" y="55" class="title">Main chat</text>
+  <text x="377" y="54">The outermost room</text>
+  <rect x="227" y="75" width="420" height="164" rx="11" fill="#d9eee5" stroke="#7cb2a3"/>
+  <use xlink:href="#thread" x="245" y="89"/>
+  <text x="278" y="106" class="label">Room</text>
+  <rect x="245" y="121" width="212" height="100" rx="9" fill="#c2e3d8" stroke="#7cb2a3"/>
+  <use xlink:href="#thread" x="260" y="131"/>
+  <text x="293" y="148" class="label">Nested room</text>
+  <g transform="translate(12 0)"><g id="artifact">
+    <rect x="259" y="162" width="160" height="46" rx="7" fill="#fff" stroke="#83aa9f"/>
+    <use xlink:href="#file" x="273" y="174"/>
+    <text x="304" y="191" class="label">Artifact</text>
+    <use xlink:href="#thread" x="384" y="173"/>
+  </g>
+  </g>
+  <use xlink:href="#artifact" x="209"/>
+  <g>
+    <use xlink:href="#thread" x="677" y="87"/><text x="710" y="104" class="label">Memory</text>
+    <use xlink:href="#thread" x="677" y="143"/><text x="710" y="160" class="label">Todos</text>
+    <use xlink:href="#thread" x="677" y="199"/><text x="710" y="216" class="label">References</text>
+  </g>
+  <!-- The bus crosses room boundaries. -->
+  <g class="wire">
+    <path d="M350 208V294M547 208V294M636 239V294M444 221V294M218 259V294M206 294H894"/>
+    <path d="M786 98H844V294M770 154H844M817 210H844" stroke-dasharray="3 5"/>
+  </g>
+  <use xlink:href="#node" x="218" y="294"/><use xlink:href="#node" x="350" y="294"/>
+  <use xlink:href="#node" x="547" y="294"/><use xlink:href="#node" x="636" y="294"/>
+  <use xlink:href="#node" x="844" y="294"/><use xlink:href="#node" x="444" y="294"/>
+  <text x="102" y="300" text-anchor="middle" class="label">Message bus</text>
+  <path d="M325 294v38m-6-7 6 7 6-7M767 332v-38m-6 7 6-7 6 7" class="icon" color="#6259a3"/>
+  <text x="337" y="320" class="violet">Jobs</text><text x="779" y="320" class="violet">Results</text>
+  <rect x="205" y="337" width="690" height="54" rx="10" fill="#f0edf9" stroke="#a49cc9"/>
+  <text x="102" y="371" text-anchor="middle" class="title violet">Workers</text>
+  <use xlink:href="#job" x="232" y="348"/><use xlink:href="#job" x="288" y="348"/><use xlink:href="#job" x="344" y="348"/>
+  <text x="414" y="370" class="violet">Run parallel jobs and return results to the asking thread.</text>
+  <path d="M25 412H895" stroke="#cedbd5"/>
+  <text x="102" y="441" text-anchor="middle" class="label">Durable history</text><text x="205" y="441">Intent</text>
+  <path d="M262 435h31m-6-5 6 5-6 5M359 435h31m-6-5 6 5-6 5" class="wire"/>
+  <text x="305" y="441">Action</text><text x="402" y="441">Effect</text>
+  <text text-anchor="end" x="895" y="441">Pi Durable · SQLite</text>
 </svg>

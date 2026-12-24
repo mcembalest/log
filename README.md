@@ -2,13 +2,13 @@
 
 Log is a multithread system for personal work.
 
-Every room and artifact has its own conversation. Start in Main or go straight to the thread that has the context. Pick up one conversation while work continues in another.
+Main is the outermost room. Inside it, rooms hold other rooms and artifacts. Each has its own thread you can open directly, even while work continues elsewhere.
 
-![You can talk to Main, a room, or an artifact. Threads exchange messages and can run parallel jobs through Workers.](web/src/components/teach/thread-map.svg)
+![Main is the outermost room. Rooms hold other rooms and artifacts. Each has its own thread. A message bus connects threads to each other and to workers that return results.](web/src/components/teach/thread-map.svg)
 
 ## How it works
 
-**Threads coordinate by message.** Each keeps its own history. A thread can ask another what it learned, or send independent jobs to Workers and collect the results.
+**Threads persist. Workers come and go.** A thread can message another across rooms or send parallel jobs to workers. Results return to the thread that asked, even if you’ve switched devices.
 
 **Code Mode lets a model write a program that calls models.** A single script can query DuckDB, run fast judgments in parallel, and pass only uncertain cases to a stronger model. Its findings guide the next program.
 

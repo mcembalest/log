@@ -42,9 +42,9 @@ export default function Lessons({ topic }: { topic: Topic }) {
   if (topic === "explorer") return <Lesson />
   const picture = <figure>
     <div className="overflow-x-auto rounded-lg border" tabIndex={0} aria-label="How threads work together">
-      <img src={mapUrl} className="w-full min-w-[640px]" alt="You can talk to Main, a room, or an artifact. Threads exchange messages and can run parallel jobs through Workers." />
+      <img src={mapUrl} className="w-full min-w-[640px]" alt="Main is the outermost room. Rooms hold other rooms and artifacts. Each has its own thread. A message bus connects threads to each other and to workers that return results." />
     </div>
-    <figcaption className="mt-2 text-sm text-muted-foreground">Each thread keeps its own history. You can pick up one conversation while work continues in another.</figcaption>
+    <figcaption className="mt-2 text-sm text-muted-foreground">Rooms organize the work. Threads can message across rooms and receive results from workers.</figcaption>
   </figure>
   return <>
     <div className="mb-5 space-y-3">

@@ -16,17 +16,15 @@ Every part justifies itself against five principles.
 
 ## How threads work together
 
-![You can talk to Main, a room, or an artifact. Threads exchange messages and can run parallel jobs through Workers.](../web/src/components/teach/thread-map.svg)
+![Main is the outermost room. Rooms hold other rooms and artifacts. Each has its own thread. A message bus connects threads to each other and to workers that return results.](../web/src/components/teach/thread-map.svg)
 
-Each thread keeps its history. Threads can work independently, exchange messages, or start parallel jobs. Results return to the thread that asked.
+The room tree tells you where work lives. The message bus lets threads coordinate across branches. A thread can send a job to a worker, receive the result and decide what to do next. The worker can exit while the thread keeps its history.
 
-The main chat is the outermost room. Four organs sit beneath it: **Ref** (what the work reads), **Memory** (durable facts that steer every thread), **Todos** (one list of what is being done and what waits on the user) and **Artifacts** (documents, each with its own thread). Each organ has a window in the view and an owner thread. **Usage** (cost and how the system is used) and **UI** (the view itself) cut across all of them. **Workers** sit below the bus and run jobs. A **Log** thread owns this design, and a **room** thread owns organization.
-
-The roles are fixed by the design; the threads that play them are instance data. `organs.ts` reads `<log home>/organs.json`, a map from role (`log`, `workers`, `todos`, `artifacts`, `ref`, `usage`, `ui`, `memory`, `room`) to thread id. A role with no thread falls back to the main chat, so a fresh install runs with the main chat alone and grows organs as threads are made.
+**Memory** carries durable guidance, **Todos** tracks goals and decisions, and **References** holds sources. Each role can have an owner thread. The server reads those assignments from the `organs.*` settings. Unassigned roles can fall back to Main, so a new installation can start with one room.
 
 ## Rooms and threads
 
-A thread is a durable conversation with an agent. A room is a thread that holds artifacts and other rooms. Every thing has one home room, and the main chat is the outermost. An artifact (a page, document, diagram or file) has its own thread for iterating on it, and a file-backed artifact takes edits made outside as new versions.
+A thread is a durable conversation with an agent. A room is a thread that holds artifacts and other rooms. Each artifact and each room below Main has exactly one home room. An artifact (a page, document, diagram or file) has its own thread for iterating on it, and a file-backed artifact takes edits made outside as new versions.
 
 A thread does its own work. The thread that holds the context edits, tests and commits its change as a small revertible commit, then restarts what the change needs. There are no written briefs, separate checkers or relay chains between threads. A worker is started only for long or parallel work, given the asking thread's own context.
 

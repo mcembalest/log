@@ -249,8 +249,8 @@ const buildHtml = (): string => {
     </div>
 
     <h2 id="architecture">Architecture</h2>
-    <p>Every room and artifact has its own conversation. Each thread keeps its history and can work while you talk to another.</p>
-    <figure><img alt="You can talk to Main, a room, or an artifact. Threads exchange messages and can run parallel jobs through Workers." src="data:image/svg+xml;base64,${readFileSync(join(ROOT, "web/src/components/teach/thread-map.svg")).toString("base64")}" /></figure>
+    <p>Main is the outermost room. Rooms can contain rooms and artifacts. Each has a thread that can exchange messages across the tree.</p>
+    <figure><img alt="Main is the outermost room. Rooms hold other rooms and artifacts. Each has its own thread. A message bus connects threads to each other and to workers that return results." src="data:image/svg+xml;base64,${readFileSync(join(ROOT, "web/src/components/teach/thread-map.svg")).toString("base64")}" /></figure>
     <p>One Bun server stores history in SQLite. A typed configuration file controls models, plugins and budgets. Every change creates a version you can roll back.</p>
 <pre><code>bun server/config.ts export          # print non-default overrides
 bun server/config.ts apply my.json   # validate atomically + create new generation
