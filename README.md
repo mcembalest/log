@@ -1,10 +1,10 @@
 # log-server
 
-**One SQLite file. One declarative `config.json`. One TypeScript server.**
+Log is a multithread system for personal work.
 
-A durable, multi-provider personal agent workspace built on [Bun](https://bun.sh), [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable), [chord](https://www.npmjs.com/package/@earendil-works/chord), and [React](https://react.dev).
+Each room and artifact has its own conversation, so you can pick up a project where you left off and threads can pass work to one another.
 
-**[Read the full Docs Site (`docs/index.html`)](docs/index.html)** — auto-generated directly from code & docstrings (`bun scripts/build-docs.ts`), covering all 69 settings, module docstrings, global activity control, plugins, and containment.
+**[Read the documentation](docs/index.html)** · **[Design](docs/Log.md)**
 
 ---
 
@@ -73,6 +73,8 @@ bun server/config.ts rollback 5      # roll back to generation 5
 ---
 
 ### Quickstart
+
+One SQLite file, one declarative `config.json`, and one TypeScript server built on [Bun](https://bun.sh), [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable), [chord](https://www.npmjs.com/package/@earendil-works/chord), and [React](https://react.dev).
 
 ```bash
 git clone https://github.com/your-org/log-server.git
