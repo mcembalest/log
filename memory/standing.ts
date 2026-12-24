@@ -41,30 +41,101 @@
 //
 //   bun standing.ts --show CID           print a ledger section as the model sees it
 //   bun standing.ts --ledger CID         print a thread's whole ledger, standing and replaced
-import { defineTool } from "@earendil-works/pi-durable";
+import type { DatabaseSync } from "node:sqlite";
+import type { Context as ChordContext } from "@earendil-works/chord/context";
+import { defineTool, type ConversationId, type Cursor, type JsonObject, type ToolExecutionResult } from "@earendil-works/pi-durable";
 import { logHome } from "../server/places.ts";
 import { stateDb } from "../server/state.ts";
 
 const USER = "log.user";
 export const SECTION_CAP = 6_000; // tokens of standing lines shown; older ones past it are named, not shown
-const tokens = (s) => Math.ceil(s.length / 4);
+const tokens = (s: string): number => Math.ceil(s.length / 4);
 
 // ---- The ledger ----
 
 // How a line got there: only the user's own words are standing.
-export const HOWS = ["said", "confirmed", "relayed"];
-export const emptyLedger = () => ({ asks: [], replaced: [] });
+export const HOWS = ["said", "confirmed", "relayed"] as const;
+export type StandingHow = (typeof HOWS)[number];
 
-export const ensureStanding = (db) =>
+export type StandingAsk = {
+	key: string;
+	date: string;
+	how?: string;
+	topic?: string;
+	quote: string;
+	by?: string;
+};
+
+export type StandingLedger = {
+	asks: StandingAsk[];
+	replaced: StandingAsk[];
+};
+
+export type StandingMessage = {
+	id: number;
+	at: number;
+	text: string;
+	via?: string;
+};
+
+export type StandingAskInput = {
+	id?: number;
+	quote?: string;
+	how?: string;
+	topic?: string;
+	replaces?: string | string[];
+	standing?: boolean;
+};
+
+type RawStandingRow = {
+	key: string;
+	at: string;
+	how: string;
+	topic: string | null;
+	quote: string;
+	state: string;
+	by: string | null;
+};
+
+type EntryLike = {
+	id: number | string;
+	kind: string;
+	data?: unknown;
+};
+
+type StandingToolArgs = {
+	quote?: string;
+	how?: string;
+	topic?: string;
+	replaces?: string[];
+	id?: number;
+	standing?: boolean;
+	list?: boolean;
+	move?: string[];
+	to?: number;
+};
+
+type StandingHarness = {
+	conversation?: (
+		cid: ConversationId,
+		context: ChordContext,
+	) => Promise<{
+		entries: (query: { order: "descending" }, limit: number, cursor: Cursor | undefined, context: ChordContext) => Promise<{ items: readonly EntryLike[]; next?: Cursor }>;
+	} | null | undefined>;
+};
+
+export const emptyLedger = (): StandingLedger => ({ asks: [], replaced: [] });
+
+export const ensureStanding = (db: DatabaseSync): void =>
 	db.exec(`CREATE TABLE IF NOT EXISTS standing (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, cid INTEGER NOT NULL, key TEXT, at TEXT, how TEXT, topic TEXT,
 		quote TEXT NOT NULL, replaces TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL, by TEXT, ts INTEGER NOT NULL,
 		history INTEGER NOT NULL DEFAULT 0);
 	CREATE INDEX IF NOT EXISTS standing_by_thread ON standing (cid, history, key, id);`);
 
-const ready = new Set();
+const ready = new Set<string>();
 // The standing table of <home>/log.sqlite (LOG_HOME picks the home).
-export const standingDb = (home = logHome()) => {
+export const standingDb = (home = logHome()): DatabaseSync => {
 	const db = stateDb(home);
 	if (!ready.has(home)) {
 		ensureStanding(db);
@@ -73,13 +144,20 @@ export const standingDb = (home = logHome()) => {
 	return db;
 };
 
-const lineOf = (a) =>
+const lineOf = (a: StandingAsk): string =>
 	`- [${a.key} · ${a.date} · ${a.how ?? "said"}${a.topic ? ` · ${a.topic}` : ""}] "${a.quote}"${a.by === "dropped" ? " → dropped by the user" : a.by ? ` → replaced by ${a.by}` : ""}`;
 
-const askOf = (r) => ({ key: r.key, date: r.at, how: r.how, ...(r.topic && { topic: r.topic }), quote: r.quote, ...(r.state === "replaced" && r.by && { by: r.by }) });
+const askOf = (r: RawStandingRow): StandingAsk => ({
+	key: r.key,
+	date: r.at,
+	how: r.how,
+	...(r.topic ? { topic: r.topic } : {}),
+	quote: r.quote,
+	...(r.state === "replaced" && r.by ? { by: r.by } : {}),
+});
 
 // Thread cid's ledger from its rows: { asks, replaced }, each as { key, date, how, topic?, quote, by? }.
-export const readLedger = (home, cid) => {
+export const readLedger = (home: string | undefined, cid: number | string): StandingLedger => {
 	const l = emptyLedger();
 	const rows = standingDb(home)
 		.prepare(
@@ -88,13 +166,13 @@ export const readLedger = (home, cid) => {
 			   AND s.id = (SELECT max(t.id) FROM standing t WHERE t.cid = s.cid AND t.history = 0 AND t.key = s.key)
 			 ORDER BY s.id`,
 		)
-		.all(Number(cid));
+		.all(Number(cid)) as unknown as RawStandingRow[];
 	for (const r of rows) (r.state === "replaced" ? l.replaced : l.asks).push(askOf(r));
 	return l;
 };
 
 // The ledger as people read it (what the files were): bun standing.ts --ledger CID.
-export const renderLedger = (cid, l) =>
+export const renderLedger = (cid: number | string, l: StandingLedger): string =>
 	[
 		`# Standing asks · conversation ${cid}`,
 		"",
@@ -113,25 +191,28 @@ export const renderLedger = (cid, l) =>
 
 // Appends the rows that take `before` to `after` (applyAsks changes a ledger in place): a live row for each new ask, a
 // replaced row for each ask newly replaced.
-const writeChanges = (db, cid, before, after, now) => {
+const writeChanges = (db: DatabaseSync, cid: number, before: StandingLedger, after: StandingLedger, now: number): void => {
 	const had = new Set(before.asks.map((a) => a.key));
 	const wasReplaced = new Set(before.replaced.map((a) => a.key));
 	const newlyReplaced = after.replaced.filter((a) => !wasReplaced.has(a.key));
 	const add = db.prepare("INSERT INTO standing (cid, key, at, how, topic, quote, replaces, state, by, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
 	const prior = db.prepare("SELECT replaces FROM standing WHERE cid = ? AND history = 0 AND key = ? ORDER BY id DESC LIMIT 1");
-	for (const a of newlyReplaced) add.run(cid, a.key, a.date, a.how ?? "said", a.topic ?? null, a.quote, prior.get(cid, a.key)?.replaces ?? "[]", "replaced", a.by, now);
+	for (const a of newlyReplaced) {
+		const prev = prior.get(cid, a.key) as { replaces?: string } | undefined;
+		add.run(cid, a.key, a.date, a.how ?? "said", a.topic ?? null, a.quote, prev?.replaces ?? "[]", "replaced", a.by ?? null, now);
+	}
 	for (const a of after.asks.filter((x) => !had.has(x.key)))
 		add.run(cid, a.key, a.date, a.how ?? "said", a.topic ?? null, a.quote, JSON.stringify(newlyReplaced.filter((r) => r.by === a.key).map((r) => r.key)), "live", null, now);
 };
 
 // One change at a time per ledger: read, apply fn (synchronous, on the ledger in place), append the rows, in one
 // transaction. Returns what fn returns.
-export const change = (home, cid, fn, now = Date.now()) => {
+export const change = <T>(home: string | undefined, cid: number | string, fn: (l: StandingLedger) => T, now = Date.now()): T => {
 	const db = standingDb(home);
 	db.exec("BEGIN IMMEDIATE");
 	try {
 		const before = readLedger(home, cid);
-		const l = { asks: before.asks.map((a) => ({ ...a })), replaced: before.replaced.map((a) => ({ ...a })) };
+		const l: StandingLedger = { asks: before.asks.map((a) => ({ ...a })), replaced: before.replaced.map((a) => ({ ...a })) };
 		const r = fn(l);
 		writeChanges(db, Number(cid), before, l, now);
 		db.exec("COMMIT");
@@ -144,11 +225,11 @@ export const change = (home, cid, fn, now = Date.now()) => {
 
 // ---- His words ----
 
-const collapse = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
-const plain = (s) => s.replace(/[“”„″]/g, '"').replace(/[‘’‚′]/g, "'");
+const collapse = (s: unknown): string => String(s ?? "").replace(/\s+/g, " ").trim();
+const plain = (s: string): string => s.replace(/[“”„″]/g, '"').replace(/[‘’‚′]/g, "'");
 // The quote as it occurs in the message (whitespace collapsed), or undefined when it doesn't. Curly and straight quote
 // marks match each other and case is ignored, but what's kept is the message's own text.
-export const verbatim = (quote, text) => {
+export const verbatim = (quote: unknown, text: unknown): string | undefined => {
 	const w = collapse(text);
 	let q = plain(collapse(quote)).replace(/(…|\.\.\.)$/, "").trim();
 	if (q.length > 1 && (q[0] === '"' || q[0] === "'") && q.at(-1) === q[0] && !plain(w).includes(q)) q = q.slice(1, -1).trim(); // quoted by the model
@@ -162,19 +243,23 @@ export const verbatim = (quote, text) => {
 };
 
 const DAY = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" });
-const dateOf = (at) => (Number.isFinite(at) ? DAY.format(new Date(at)) : "date unknown");
+const dateOf = (at: number): string => (Number.isFinite(at) ? DAY.format(new Date(at)) : "date unknown");
 
 // The user's own messages among hook or storage entries: [{ id, at, text, via? }], oldest first. kinds: log.third too for a
 // relayed instruction. via "card": a live block's log.send after their click (log.ts userInput; briefs/
 // The words are the block's, which a thread wrote, so they are shown marked and never quoted
 // as his (applyAsks).
-export const maxMessages = (entries, kinds = [USER]) =>
+export const maxMessages = (entries: readonly EntryLike[] | undefined, kinds: readonly string[] = [USER]): StandingMessage[] =>
 	(entries ?? [])
-		.filter((e) => kinds.includes(e.kind) && typeof e.data?.text === "string" && e.data.text.trim())
-		.map((e) => ({ id: Number(e.id), at: e.data.at, text: e.data.text, ...(e.data.via && { via: String(e.data.via) }) }))
+		.flatMap((e): StandingMessage[] => {
+			if (!kinds.includes(e.kind) || !e.data || typeof e.data !== "object") return [];
+			const data = e.data as { text?: unknown; at?: unknown; via?: unknown };
+			if (typeof data.text !== "string" || !data.text.trim()) return [];
+			return [{ id: Number(e.id), at: typeof data.at === "number" ? data.at : NaN, text: data.text, ...(data.via ? { via: String(data.via) } : {}) }];
+		})
 		.sort((a, b) => a.id - b.id);
 
-const nextKey = (l, id) => {
+const nextKey = (l: StandingLedger, id: number): string => {
 	const used = new Set([...l.asks, ...l.replaced].map((a) => a.key));
 	if (!used.has(String(id))) return String(id);
 	for (let n = 2; ; n++) if (!used.has(`${id}.${n}`)) return `${id}.${n}`;
@@ -190,7 +275,8 @@ type Ask = { key: string; how?: string; quote: string };
 export const distinct = <A extends Ask>(asks: A[]): A[] => {
 	const best = new Map<string, A>();
 	for (const a of asks) {
-		const k = same(a.quote), b = best.get(k);
+		const k = same(a.quote);
+		const b = best.get(k);
 		if (!b || (RANK[a.how ?? "said"] ?? 2) <= (RANK[b.how ?? "said"] ?? 2)) best.set(k, a);
 	}
 	return asks.filter((a) => best.get(same(a.quote)) === a);
@@ -200,9 +286,13 @@ export const distinct = <A extends Ask>(asks: A[]): A[] => {
 // place; how is said (default), confirmed or relayed, anything else is refused. A quote already standing is not added again.
 // standing: false records only what the message replaces (the user dropped a standing ask without setting a new one; the
 // replaced line names their message). Returns { added: [line], replaced: [line], rejected: [why] }.
-export const applyAsks = (l, asks, messages) => {
-	const byId = new Map(messages.map((m) => [m.id, m]));
-	const out = { added: [], replaced: [], rejected: [] };
+export const applyAsks = (
+	l: StandingLedger,
+	asks: StandingAskInput[] | undefined,
+	messages: StandingMessage[],
+): { added: string[]; replaced: string[]; rejected: string[] } => {
+	const byId = new Map<number, StandingMessage>(messages.map((m) => [m.id, m]));
+	const out: { added: string[]; replaced: string[]; rejected: string[] } = { added: [], replaced: [], rejected: [] };
 	for (const a of asks ?? []) {
 		const m = byId.get(Number(a?.id));
 		if (!m) {
@@ -219,12 +309,12 @@ export const applyAsks = (l, asks, messages) => {
 			continue;
 		}
 		const how = a.how ?? "said";
-		if (!HOWS.includes(how)) {
+		if (!(HOWS as readonly string[]).includes(how)) {
 			out.rejected.push(`${m.id}: how must be said, confirmed or relayed, not ${JSON.stringify(String(how))}`);
 			continue;
 		}
 		if (a.standing !== false && l.asks.some((x) => same(x.quote) === same(quote))) continue;
-const key = a.standing === false ? String(m.id) : nextKey(l, m.id);
+		const key = a.standing === false ? String(m.id) : nextKey(l, m.id);
 		for (const r of [a.replaces ?? []].flat().map(String)) {
 			const i = l.asks.findIndex((x) => x.key === r);
 			if (i < 0 || r === key) continue;
@@ -235,7 +325,7 @@ const key = a.standing === false ? String(m.id) : nextKey(l, m.id);
 		}
 		if (a.standing === false) continue;
 		const topic = collapse(a.topic).replace(/[·\]"]/g, "").slice(0, 60);
-		const ask = { key, date: dateOf(m.at), how, ...(topic && { topic }), quote };
+		const ask: StandingAsk = { key, date: dateOf(m.at), how, ...(topic ? { topic } : {}), quote };
 		l.asks.push(ask);
 		out.added.push(lineOf(ask));
 	}
@@ -262,11 +352,11 @@ export const HOW =
 	"its answer with how: \"relayed\" (the quote from the relayed message).";
 
 // The "standing" section for conversation cid: never undefined, so it is present from the first request.
-export const standingSection = (home, cid) => {
+export const standingSection = (home: string | undefined, cid: number | string): string => {
 	const l = readLedger(home, cid);
 	l.asks = distinct(l.asks);
 	if (!l.asks.length && !l.replaced.length) return `The user's standing asks for this thread: none recorded yet.\n\n${HOW}`;
-	const lines = [];
+	const lines: string[] = [];
 	let used = 0;
 	for (let i = l.asks.length - 1; i >= 0; i--) {
 		const s = lineOf(l.asks[i]);
@@ -282,11 +372,11 @@ export const standingSection = (home, cid) => {
 			HOW,
 		lines.length ? lines.join("\n") : "(none in force)",
 	];
-if (left) parts.push(`(${left} older standing ask${left === 1 ? "" : "s"} past the section's budget are in the ledger: \`await tools.standing({ list: true })\`.)`);
+	if (left) parts.push(`(${left} older standing ask${left === 1 ? "" : "s"} past the section's budget are in the ledger: \`await tools.standing({ list: true })\`.)`);
 	return parts.join("\n\n");
 };
 
-const untag = (s: string | undefined, key: string) =>
+const untag = (s: string | undefined, key: string): string | undefined =>
 	s?.startsWith(`<${key}>\n`) && s.endsWith(`\n</${key}>`) ? s.slice(key.length + 3, -(key.length + 4)) : s;
 
 // For pi-durable's "standing" section: keep the section frozen between compactions (like "keys" and "pinned"),
@@ -301,14 +391,16 @@ export const standingForPrompt = ({ home, cid, shown = {}, fresh = false }: { ho
 const RECENT = 300; // of the user's messages searched for a quote
 
 // harness: () => Harness. Script-only (callers: ["tools"]), like history. home: whose log.sqlite holds the rows.
-export const standingTool = ({ harness, home }) =>
+export const standingTool = ({ harness, home }: { harness: () => StandingHarness; home?: string }) =>
 	defineTool({
 		name: "standing",
 		callers: ["tools"],
-		subject: (args: any, outcome?: any): Record<string, string | number> => {
-			if (args?.list) return { action: "list", ...(typeof outcome?.structuredOutput?.asks?.length === "number" ? { count: outcome.structuredOutput.asks.length } : {}) };
-			if (args?.move) return { action: "move", to: Number(args.to), count: args.move.length };
-			return { action: args?.standing === false ? "drop" : "record", ...(args?.topic ? { topic: String(args.topic).slice(0, 60) } : {}) };
+		subject: (rawArgs: unknown, outcome?: { structuredOutput?: unknown }): Record<string, string | number> => {
+			const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as StandingToolArgs;
+			const out = outcome?.structuredOutput as { asks?: unknown[] } | undefined;
+			if (args.list) return { action: "list", ...(Array.isArray(out?.asks) ? { count: out.asks.length } : {}) };
+			if (args.move) return { action: "move", to: Number(args.to), count: args.move.length };
+			return { action: args.standing === false ? "drop" : "record", ...(args.topic ? { topic: String(args.topic).slice(0, 60) } : {}) };
 		},
 		description:
 			"This thread's standing-asks ledger (shown to you every turn as the standing section; rows of log.sqlite's standing table). " +
@@ -345,32 +437,33 @@ export const standingTool = ({ harness, home }) =>
 			required: ["action"],
 			additionalProperties: false,
 		},
-		execute: async (args: any, api: any, context: any) => {
-			const cid = api.conversationId;
+		execute: async (rawArgs, api, context): Promise<ToolExecutionResult> => {
+			const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as StandingToolArgs;
+			const cid = Number(api.conversationId);
 			if (args.list) {
 				const l = readLedger(home, cid);
 				return {
 					output: [{ type: "text" as const, text: renderLedger(cid, l) }],
-					structuredOutput: { action: "list", asks: l.asks, replaced: l.replaced } as any,
+					structuredOutput: { action: "list", asks: l.asks as unknown as JsonObject[], replaced: l.replaced as unknown as JsonObject[] },
 				};
 			}
 			if (args.move) {
-				const text = moveAsks(home, cid, args.move, args.to);
+				const text = moveAsks(home, cid, args.move, Number(args.to));
 				return {
 					output: [{ type: "text" as const, text }],
-					structuredOutput: { action: "move", text } as any,
+					structuredOutput: { action: "move", text },
 				};
 			}
 			if (args.quote === undefined) throw new Error("standing: give quote (or list: true)");
-			const conv = await harness().conversation(cid, context);
+			const conv = await harness().conversation?.(api.conversationId, context);
 			if (!conv) throw new Error("standing: no such conversation");
 			const how = args.how ?? "said";
-			if (!HOWS.includes(how)) throw new Error(`standing: how must be said, confirmed or relayed, not ${JSON.stringify(String(how))}`);
+			if (!(HOWS as readonly string[]).includes(how)) throw new Error(`standing: how must be said, confirmed or relayed, not ${JSON.stringify(String(how))}`);
 			const kinds = how === "relayed" ? ["log.third"] : [USER];
-			const mine: any[] = [];
-			let cursor: any;
+			const mine: StandingMessage[] = [];
+			let cursor: Cursor | undefined;
 			do {
-				const page: any = await conv.entries({ order: "descending" }, 500, cursor, context);
+				const page = await conv.entries({ order: "descending" }, 500, cursor, context);
 				mine.push(...maxMessages(page.items, kinds));
 				cursor = page.next;
 			} while (cursor && mine.length < RECENT);
@@ -379,20 +472,20 @@ export const standingTool = ({ harness, home }) =>
 			const m = args.id !== undefined ? mine.find((x) => x.id === args.id) : mine.find((x) => !x.via && verbatim(args.quote, x.text));
 			if (!m) throw new Error(`standing: ${args.id !== undefined ? `no message ${args.id} among the ${whose} in this thread` : `those words aren't in any of the ${whose} in this thread`}; quote exactly`);
 			const { list: _list, ...ask } = args;
-			const r = change(home, cid, (l: any) => applyAsks(l, [{ ...ask, how, id: m.id }], [m]));
+			const r = change(home, cid, (l) => applyAsks(l, [{ ...ask, how, id: m.id }], [m]));
 			if (r.rejected.length) throw new Error(`standing: ${r.rejected.join("; ")}`);
-			const lines = [...r.added.map((x: any) => `added ${x}`), ...r.replaced.map((x: any) => `replaced ${x}`)];
+			const lines = [...r.added.map((x) => `added ${x}`), ...r.replaced.map((x) => `replaced ${x}`)];
 			const text = lines.join("\n") || "(already recorded)";
 			return {
 				output: [{ type: "text" as const, text }],
-				structuredOutput: { action: args.standing === false ? "drop" : "record", added: r.added, replacedKeys: r.replaced, text } as any,
+				structuredOutput: { action: args.standing === false ? "drop" : "record", added: r.added, replacedKeys: r.replaced, text },
 			};
 		},
 	});
 
 // Hands asks to the thread that owns them: each is appended live to `to`'s ledger as it was, and replaced here by
 // "moved to <to>" (rows are append-only, so the move is in both histories).
-export const moveAsks = (home, cid, keys, to) => {
+export const moveAsks = (home: string | undefined, cid: number, keys: Array<string | number>, to: number): string => {
 	if (!Number.isInteger(to) || to === cid) throw new Error("standing: move needs to: another thread's conversation id");
 	const moved = change(home, cid, (l) =>
 		keys.map(String).flatMap((k) => {

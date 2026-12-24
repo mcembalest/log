@@ -12,49 +12,78 @@ import { appendAll, getDoc } from "../server/state.ts";
 
 const ACC = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || installation.cloudflareAccount;
 
-export const line = (n, names = {}) => {
+export type FeedbackLineInput = {
+	version?: number | string;
+	note?: string;
+	via?: string;
+	from?: string;
+	email?: string;
+	block?: { text?: string };
+	[k: string]: unknown;
+};
+
+export type FeedbackNote = Omit<FeedbackLineInput, "version"> & {
+	key: string;
+	artifact: string;
+	at: number;
+	version?: number;
+};
+
+export const line = (n: FeedbackLineInput, names: Record<string, string> = {}): string => {
 	// a key link's note carries the link's label, not an email
-	const who = n.via === "key" ? `${n.from} (key link)` : names[n.email] ? `${names[n.email]} <${n.email}>` : n.email;
+	const who = n.via === "key" ? `${n.from} (key link)` : n.email && names[n.email] ? `${names[n.email]} <${n.email}>` : (n.email ?? "?");
 	const q = (n.block?.text ?? "").replace(/\s+/g, " ");
 	return `[feedback · ${who} · on ${n.version} · "${q.length > 120 ? `${q.slice(0, 120)}…` : q}"] ${n.note}`;
 };
 
+type FeedbackOpts = {
+	home?: string;
+	ns: string;
+	tell: (artifact: number, text: string) => unknown | Promise<unknown>;
+	stack?: { push: (artifact: string, list: FeedbackNote[]) => unknown };
+	every?: number;
+	api?: string;
+	token?: string;
+	fetchImpl?: typeof fetch;
+};
+
 // stack: sharing()'s handle (push, shares, touch).
-export function startFeedback({ home, ns, tell, stack, every = 300_000, api: base = "https://api.cloudflare.com/client/v4", token, fetchImpl = fetch }) {
+export function startFeedback({ home, ns, tell, stack, every = 300_000, api: base = "https://api.cloudflare.com/client/v4", token, fetchImpl = fetch }: FeedbackOpts) {
 	let busy = false;
-	const tok = async () => {
+	const tok = async (): Promise<string> => {
 		const v = token ?? (await readSecret(installation.cloudflareItem));
 		if (!v) throw new Error(`missing secret ${installation.cloudflareItem}`);
 		return v;
 	};
-	const api = async (method, path) => {
+	const api = async (method: string, path: string): Promise<Response> => {
 		const r = await fetchImpl(`${base}/accounts/${ACC}/storage/kv/namespaces/${ns}${path}`, { method, headers: { Authorization: `Bearer ${await tok()}` } });
 		return r;
 	};
-	const names = async () => {
+	const names = async (): Promise<Record<string, string>> => {
 		try {
-			return Object.assign({}, ...Object.values(getDoc("shares", {}, home)).map((s) => s.names ?? {}));
+			const shares = getDoc("shares", {}, home) as Record<string, { names?: Record<string, string> }>;
+			return Object.assign({}, ...Object.values(shares).map((s) => s.names ?? {})) as Record<string, string>;
 		} catch {
 			return {};
 		}
 	};
-	async function tick() {
+	async function tick(): Promise<number> {
 		if (busy) return 0;
 		busy = true;
 		try {
-			const l = await (await api("GET", "/keys?prefix=note:&limit=100")).json();
+			const l = (await (await api("GET", "/keys?prefix=note:&limit=100")).json()) as { success?: boolean; errors?: unknown; result?: Array<{ name: string }> };
 			if (!l.success) throw new Error(`kv list: ${JSON.stringify(l.errors)}`);
-			const notes = [];
-			for (const k of l.result) {
+			const notes: FeedbackNote[] = [];
+			for (const k of l.result ?? []) {
 				const r = await api("GET", `/values/${encodeURIComponent(k.name)}`);
 				if (!r.ok) continue;
 				try {
-					notes.push({ key: k.name, ...(await r.json()) });
+					notes.push({ key: k.name, ...((await r.json()) as Omit<FeedbackNote, "key">) });
 				} catch {
 					await api("DELETE", `/values/${encodeURIComponent(k.name)}`);
 				}
 			}
-			const by = new Map();
+			const by = new Map<string, FeedbackNote[]>();
 			for (const n of notes) by.set(n.artifact, [...(by.get(n.artifact) ?? []), n]);
 			const nm = await names();
 			let sent = 0;
@@ -62,9 +91,13 @@ export function startFeedback({ home, ns, tell, stack, every = 300_000, api: bas
 				if (!/^\d+$/.test(art)) continue;
 				list.sort((a, b) => a.at - b.at);
 				const depth = await stack?.push(art, list); // before the tell: a retry after a failed tell finds them already stacked
-				const text = list.map((n, i) => (line(n, nm) + (typeof depth === "number" ? ` (stack: ${depth - list.length + i + 1})` : ""))).join("\n");
+				const text = list.map((n, i) => line(n, nm) + (typeof depth === "number" ? ` (stack: ${depth - list.length + i + 1})` : "")).join("\n");
 				await tell(Number(art), text);
-				appendAll("feedback", list.map(({ key, ...n }) => ({ ...n, delivered: Date.now() })), home);
+				appendAll(
+					"feedback",
+					list.map(({ key: _key, ...n }) => ({ ...n, delivered: Date.now() })),
+					home,
+				);
 				for (const n of list) await api("DELETE", `/values/${encodeURIComponent(n.key)}`);
 				sent += list.length;
 			}
@@ -73,15 +106,17 @@ export function startFeedback({ home, ns, tell, stack, every = 300_000, api: bas
 			busy = false;
 		}
 	}
-	let timer = null;
+	let timer: ReturnType<typeof setInterval> | null = null;
 	let until = 0;
-	const poll = () => tick().catch((e) => console.log("feedback:", e.message));
-	const stop = () => {
-		clearInterval(timer);
+	const poll = (): void => {
+		void tick().catch((e: unknown) => console.log("feedback:", e instanceof Error ? e.message : String(e)));
+	};
+	const stop = (): void => {
+		if (timer !== null) clearInterval(timer);
 		timer = null;
 	};
 	// Check now, then each `every` until `ms` after the latest wake.
-	function wake(ms = 86_400_000) {
+	function wake(ms = 86_400_000): void {
 		until = Date.now() + ms;
 		poll();
 		if (timer) return;

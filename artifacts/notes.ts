@@ -15,26 +15,48 @@ import { installation } from "../server/installation.ts";
 // Returns { lines: [{ at (1-based in before), text }] (removals), changes: [{ at, before, after, alone }], diff (short
 // unified diff), block (the removed lines, blanks included, for a restore) }.
 const AGENT_HEADING = "## Agent notes";
-const isBoundary = (l) => l.trim() === AGENT_HEADING;
-export const notesOf = (source) => {
+const isBoundary = (l: string): boolean => l.trim() === AGENT_HEADING;
+
+export type NoteVersion = {
+	n: number;
+	source?: string;
+	writer?: { kind?: string };
+	by?: string;
+	message?: string;
+};
+
+export type NoteChange = { at: number; before: string; after: string; alone: boolean };
+export type DroppedNotes = {
+	lines: Array<{ at: number; text: string }>;
+	changes: NoteChange[];
+	diff: string;
+	block: string[];
+};
+
+export const notesOf = (source: unknown): string[] | undefined => {
 	const lines = String(source ?? "").split("\n");
 	const rule = lines.findIndex(isBoundary);
 	return rule < 0 ? undefined : lines.slice(0, rule);
 };
+
 // A version the user wrote: the view's save, or (before writers were recorded) an HTTP save labelled by the view.
-const isUser = (v) => v.writer?.kind === "max" || (!v.writer && v.by === "http" && (v.message === "edited by the user" || (!!installation.legacyName && v.message === `edited by ${installation.legacyName}`)));
-const trimmed = (lines) => (lines ?? []).map((l) => l.trim()).filter(Boolean);
-const belowOf = (source) => {
+const isUser = (v: NoteVersion): boolean =>
+	v.writer?.kind === "max" ||
+	(!v.writer && v.by === "http" && (v.message === "edited by the user" || (Boolean(installation.legacyName) && v.message === `edited by ${installation.legacyName}`)));
+
+const trimmed = (lines: string[] | undefined): string[] => (lines ?? []).map((l) => l.trim()).filter(Boolean);
+const belowOf = (source: unknown): string[] => {
 	const lines = String(source ?? "").split("\n");
 	return lines.slice(lines.findIndex(isBoundary) + 1 || lines.length);
 };
+
 // What guards the notes, from the versions before n: max, the trimmed lines the user wrote in their notes; moved, the lines a
 // version not written by the user moved up from below the heading (above it there, below it in the version before), less
 // max's. Only those are unguarded (23:30): text any writer added above the heading stays guarded.
-export const notesGuard = (versions, n = Infinity) => {
+export const notesGuard = (versions: NoteVersion[], n = Infinity): { max: Set<string>; moved: Set<string> } => {
 	const vs = versions.filter((v) => v.n < n);
-	const max = new Set(vs.filter(isUser).flatMap((v) => trimmed(notesOf(v.source))));
-	const moved = new Set();
+	const max = new Set<string>(vs.filter(isUser).flatMap((v) => trimmed(notesOf(v.source))));
+	const moved = new Set<string>();
 	vs.forEach((v, k) => {
 		const p = vs[k - 1];
 		if (!p || isUser(v)) return;
@@ -43,17 +65,22 @@ export const notesGuard = (versions, n = Infinity) => {
 	});
 	return { max, moved };
 };
+
 // Two lines that differ only in /media/ paths (a diagram redrawn to aaf-flow-2.svg, -3, ...).
 const MEDIA = /\/media\/[^\s)"'\]>]+/g;
-export const mediaSwap = (x, y) => x !== y && x.search(MEDIA) >= 0 && x.replace(MEDIA, "\0") === y.replace(MEDIA, "\0");
+export const mediaSwap = (x: string, y: string): boolean => x !== y && x.search(MEDIA) >= 0 && x.replace(MEDIA, "\0") === y.replace(MEDIA, "\0");
 
-export const droppedNotes = (before, after, { max = new Set(), moved = new Set() } = {}) => {
+export const droppedNotes = (
+	before: unknown,
+	after: unknown,
+	{ max = new Set<string>(), moved = new Set<string>() }: { max?: Set<string>; moved?: Set<string> } = {},
+): DroppedNotes | undefined => {
 	const a = notesOf(before);
 	if (!a?.some((l) => l.trim())) return undefined;
 	const b = notesOf(after) ?? String(after ?? "").split("\n"); // the heading itself gone: all of it is (old) notes ground
 	const bText = String(after ?? ""); // the whole new version: a line moved below the heading is still there
-	const his = (l) => max.has(l.trim());
-	const guarded = (l) => !moved.has(l.trim());
+	const his = (l: string): boolean => max.has(l.trim());
+	const guarded = (l: string): boolean => !moved.has(l.trim());
 	const wasBelow = new Set(trimmed(belowOf(before))); // an inserted line from here moved up: no change's new text
 	// LCS over the non-blank lines (a blank line matched far away would split a hunk; notes are short, and capped so a
 	// huge one can't stall a commit).
@@ -62,8 +89,8 @@ export const droppedNotes = (before, after, { max = new Set(), moved = new Set()
 	const [A, B] = [ai.map((i) => a[i]), bi.map((j) => b[j])];
 	const L = Array.from({ length: A.length + 1 }, () => new Uint16Array(B.length + 1));
 	for (let x = A.length - 1; x >= 0; x--) for (let y = B.length - 1; y >= 0; y--) L[x][y] = A[x] === B[y] ? L[x + 1][y + 1] + 1 : Math.max(L[x + 1][y], L[x][y + 1]);
-	const edits = []; // hunks: { del: [[index in a, index in b where it would sit]], ins: [index in b] }
-	for (let x = 0, y = 0, h; x < A.length || y < B.length; ) {
+	const edits: Array<{ del: Array<[number, number]>; ins: number[] }> = []; // hunks: { del: [[index in a, index in b where it would sit]], ins: [index in b] }
+	for (let x = 0, y = 0, h: { del: Array<[number, number]>; ins: number[] } | undefined; x < A.length || y < B.length; ) {
 		if (x < A.length && y < B.length && A[x] === B[y]) {
 			x++, y++, (h = undefined);
 			continue;
@@ -72,20 +99,20 @@ export const droppedNotes = (before, after, { max = new Set(), moved = new Set()
 		if (y < B.length && (x >= A.length || L[x][y + 1] >= L[x + 1][y])) h.ins.push(bi[y++]);
 		else h.del.push([ai[x++], bi[y] ?? b.length]);
 	}
-	const gone = [];
-	const changes = [];
+	const gone: Array<[number, number]> = [];
+	const changes: Array<NoteChange & { to: number }> = [];
 	for (const h of edits) {
 		const ins = h.ins.filter((j) => !wasBelow.has(b[j].trim()));
 		// alone: the hunk is one line for one line, so a restore can put it back in place.
 		const alone = h.del.length === 1 && ins.length === 1;
 		h.del.forEach(([i, j], k) => {
-			if (k >= ins.length) return gone.push([i, j]);
-			const after = b[ins[k]];
-			if (mediaSwap(a[i], after)) return; // only a /media file path changed (a redrawn image): not a change of words
-			if (guarded(a[i]) && !bText.includes(a[i].trim()) && !his(after)) changes.push({ at: i + 1, to: ins[k] + 1, before: a[i], after, alone });
+			if (k >= ins.length) return void gone.push([i, j]);
+			const afterLine = b[ins[k]];
+			if (mediaSwap(a[i], afterLine)) return; // only a /media file path changed (a redrawn image): not a change of words
+			if (guarded(a[i]) && !bText.includes(a[i].trim()) && !his(afterLine)) changes.push({ at: i + 1, to: ins[k] + 1, before: a[i], after: afterLine, alone });
 		});
 	}
-	const kept = (l) => !l.trim() || !guarded(l) || bText.includes(l.trim()); // not a removal of the user's notes
+	const kept = (l: string): boolean => !l.trim() || !guarded(l) || bText.includes(l.trim()); // not a removal of the user's notes
 	const lines = gone.filter(([i]) => !kept(a[i])).map(([i]) => ({ at: i + 1, text: a[i] }));
 	if (!lines.length && !changes.length) return undefined;
 	// Blank lines between two removed lines go with them (the diff matched them to blanks elsewhere), so a run of
@@ -101,7 +128,7 @@ export const droppedNotes = (before, after, { max = new Set(), moved = new Set()
 	}
 	gone.sort((x, y) => x[0] - y[0]);
 	// Hunks of consecutive removed lines.
-	const hunks = [];
+	const hunks: Array<{ i: number; j: number; n: number }> = [];
 	for (const [i, j] of gone) {
 		const h = hunks.at(-1);
 		if (h && h.i + h.n === i) h.n++;
@@ -115,16 +142,17 @@ export const droppedNotes = (before, after, { max = new Set(), moved = new Set()
 	const out = ["--- notes before", "+++ notes after", ...parts.flatMap((p) => p.text)];
 	const diff = out.length > 42 ? [...out.slice(0, 40), `… ${out.length - 40} more lines`].join("\n") : out.join("\n");
 	const block = shown.flatMap((h) => a.slice(h.i, h.i + h.n));
-	while (block.length && !block.at(-1).trim()) block.pop();
+	while (block.length && !block[block.length - 1].trim()) block.pop();
 	while (block.length && !block[0].trim()) block.shift();
 	return { lines, changes: changes.map(({ to: _, ...c }) => c), diff, block };
 };
+
 // The newest source with the user's notes put back: a changed line that was changed alone (one line for one line) and is
 // still in the newest notes goes back to its old text in place; removed lines, and other changed lines' old text (the
 // new lines stay, as nothing is deleted on a guess), go on top, skipping lines already in the notes, with a blank
 // line between them and what follows (keeps the heading on its own). When the newest has no
 // `## Agent notes` left, one goes back under them, so the notes stay guarded.
-export const restoreNotes = (newest, block, changes = []) => {
+export const restoreNotes = (newest: unknown, block: string[], changes: NoteChange[] = []): string => {
 	const all = String(newest).split("\n");
 	const rule = all.findIndex(isBoundary);
 	const put = [...block];
@@ -133,10 +161,10 @@ export const restoreNotes = (newest, block, changes = []) => {
 		if (k >= 0) all[k] = c.before;
 		else put.push(...(put.length ? [""] : []), c.before);
 	}
-	newest = all.join("\n");
-	const notes = notesOf(newest);
+	const updated = all.join("\n");
+	const notes = notesOf(updated);
 	const have = (notes ?? []).join("\n");
 	put.splice(0, put.length, ...put.filter((l) => !l.trim() || !have.includes(l.trim())));
-	if (!put.some((l) => l.trim())) return newest;
-	return `${put.join("\n")}\n\n${notes ? "" : `${AGENT_HEADING}\n\n`}${newest.replace(/^\n+/, "")}`;
+	if (!put.some((l) => l.trim())) return updated;
+	return `${put.join("\n")}\n\n${notes ? "" : `${AGENT_HEADING}\n\n`}${updated.replace(/^\n+/, "")}`;
 };

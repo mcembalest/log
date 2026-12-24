@@ -7,22 +7,28 @@
 // <date> is ISO (YYYY-MM-DD, or with a time: 2030-01-02T20:50) and is the record's key. LOG_HOME picks the home.
 import { entries, get, set, stateDb } from "../server/state.ts";
 
+type Moment = { date: string; title: string; kind?: string; note?: string };
 const KINDS = ["life", "build", "tool", "shock"];
 const args = process.argv.slice(2);
-const opt = (k) => {
+const opt = (k: string): string | undefined => {
 	const i = args.indexOf(k);
 	return i >= 0 ? args.splice(i, 2)[1] : undefined;
 };
-const kind = opt("--kind"), note = opt("--note");
+const kind = opt("--kind");
+const note = opt("--note");
 const [cmd, date, title] = args;
-const die = (m) => (console.error(`moments: ${m}`), process.exit(2));
+const die = (m: string): never => {
+	console.error(`moments: ${m}`);
+	process.exit(2);
+};
 
-if (cmd === "list") for (const [, m] of entries("moments")) console.log(`${m.date}  ${m.kind ?? "-"}  ${m.title}`);
-else if ((cmd === "add" || cmd === "set") && date && title) {
+if (cmd === "list") {
+	for (const [, m] of entries("moments") as Array<[string, Moment]>) console.log(`${m.date}  ${m.kind ?? "-"}  ${m.title}`);
+} else if ((cmd === "add" || cmd === "set") && date && title) {
 	if (!/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(date)) die(`date must be YYYY-MM-DD or YYYY-MM-DDTHH:MM, got ${date}`);
 	if (kind && !KINDS.includes(kind)) die(`kind must be one of ${KINDS.join("|")}`);
 	if (cmd === "add" && get("moments", date, undefined) !== undefined) die(`${date} is already a moment; use set to replace it`);
-	set("moments", date, { date, title, ...(kind && { kind }), ...(note && { note }) });
+	set("moments", date, { date, title, ...(kind ? { kind } : {}), ...(note ? { note } : {}) });
 	console.log(`moments: ${cmd} ${date} ${title}`);
 } else if (cmd === "rm" && date) {
 	const r = stateDb().prepare("DELETE FROM log_state WHERE store = 'moments' AND key = ?").run(date);

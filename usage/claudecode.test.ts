@@ -7,8 +7,9 @@ import { claudeCodeCalls, price, readSession } from "./claudecode.ts";
 
 // A tool call between two model calls must not stop the reader.
 test("readSession: every call, past a tool_use", () => {
-	const at = (s) => `2026-12-11T19:30:${s}.000Z`;
-	const call = (id, s, content) => JSON.stringify({ type: "assistant", timestamp: at(s), message: { id, model: "claude-sonnet-5-5", usage: { input_tokens: 1, output_tokens: 2 }, content } });
+	const at = (s: number) => `2026-12-11T19:30:${s}.000Z`;
+	const call = (id: string, s: number, content: unknown[]) =>
+		JSON.stringify({ type: "assistant", timestamp: at(s), message: { id, model: "claude-sonnet-5-5", usage: { input_tokens: 1, output_tokens: 2 }, content } });
 	const lines = [
 		JSON.stringify({ type: "user", timestamp: at(10), message: { content: "go" } }),
 		call("m1", 11, [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }]),
@@ -17,7 +18,7 @@ test("readSession: every call, past a tool_use", () => {
 	];
 	const path = join(mkdtempSync(join(tmpdir(), "cc-")), "s.jsonl");
 	writeFileSync(path, lines.join("\n") + "\n");
-	assert.deepEqual([...readSession(path).calls.keys()], ["m1", "m2"]);
+	assert.deepEqual([...(readSession(path)?.calls.keys() ?? [])], ["m1", "m2"]);
 });
 
 test("price: Opus 5.6 and Sonnet 5.6 with 1h/5m cache writes", () => {
@@ -47,10 +48,10 @@ test("claudeCodeCalls: scans AP and personal roots and tags personal calls", () 
 		root: [
 			{ dir: join(base, "ap"), account: "ap" },
 			{ dir: join(base, "personal"), account: "personal" },
-		] as any,
-	});
+		] as unknown as string,
+	}) as Array<{ id: string; account?: string; cost?: number }>;
 	assert.equal(calls.length, 2);
-	const byId = Object.fromEntries(calls.map((c: any) => [c.id, c]));
+	const byId = Object.fromEntries(calls.map((c) => [c.id, c]));
 	assert.equal(byId["ap-1"].account, undefined);
 	assert.equal(byId["per-1"].account, "personal");
 	assert.ok(Math.abs((byId["per-1"].cost ?? 0) - 0.024) < 1e-9);

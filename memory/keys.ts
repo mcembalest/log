@@ -12,42 +12,58 @@
 import { DatabaseSync } from "node:sqlite";
 import { defineTool } from "@earendil-works/pi-durable";
 
-export const KINDS = ["promise", "wait", "constraint"];
+export const KINDS = ["promise", "wait", "constraint"] as const;
+export type KeyKind = (typeof KINDS)[number];
+export type KeyRow = {
+	name: string;
+	kind: string;
+	value: string;
+	scope?: string;
+	at: number;
+	entry_id: number;
+	version: number;
+};
+export type KeyInput = { name: string; kind: string; value: string; scope?: string };
+export type WriteKeysArgs = { set?: KeyInput[]; retire?: string[] };
+
 export const MAX_VALUE = 800;
 export const SECTION_CAP = 1_800; // tokens of keys shown; older ones past it are counted, not shown (was 4,000; threads pile up unretired keys)
-const tokens = (s) => Math.ceil(s.length / 4);
+const tokens = (s: string): number => Math.ceil(s.length / 4);
 
-export const openKeys = (dbPath) => {
+export const openKeys = (dbPath: string): DatabaseSync => {
 	const db = new DatabaseSync(dbPath, { timeout: 5000 });
 	ensureKeys(db);
 	return db;
 };
 
-export const ensureKeys = (db) =>
+export const ensureKeys = (db: DatabaseSync): void =>
 	db.exec(`CREATE TABLE IF NOT EXISTS keys (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
 		value TEXT NOT NULL, scope TEXT, at INTEGER NOT NULL, entry_id INTEGER NOT NULL, retired INTEGER NOT NULL DEFAULT 0);
 	CREATE INDEX IF NOT EXISTS keys_by_thread ON keys (conversation_id, name, id);`);
 
+type RawKeyRow = { name: string; kind: string; value: string; scope: string | null; at: number; entry_id: number; version: number };
+
 // The live keys (newest version of each name, not retired) as of entry `entryId` (inclusive), oldest write first.
-export const keysAt = (db, cid, entryId = Number.MAX_SAFE_INTEGER) =>
-	db
+export const keysAt = (db: DatabaseSync, cid: number, entryId = Number.MAX_SAFE_INTEGER): KeyRow[] =>
+	(db
 		.prepare(
 			`SELECT k.name, k.kind, k.value, k.scope, k.at, k.entry_id, k.id AS version FROM keys k
 			 WHERE k.conversation_id = ? AND k.entry_id <= ? AND k.retired = 0
 			   AND k.id = (SELECT max(j.id) FROM keys j WHERE j.conversation_id = k.conversation_id AND j.name = k.name AND j.entry_id <= ?)
 			 ORDER BY k.id`,
 		)
-		.all(cid, entryId, entryId)
-		.map(({ scope, ...r }) => ({ ...r, ...(scope && { scope }) }));
+		.all(cid, entryId, entryId) as unknown as RawKeyRow[])
+		.map(({ scope, ...r }) => ({ ...r, ...(scope ? { scope } : {}) }));
 
-const newestEntry = (db, cid) => db.prepare("SELECT coalesce(max(id), 0) AS n FROM entries WHERE conversation_id = ?").get(cid).n;
+const newestEntry = (db: DatabaseSync, cid: number): number =>
+	Number((db.prepare("SELECT coalesce(max(id), 0) AS n FROM entries WHERE conversation_id = ?").get(cid) as { n?: number } | undefined)?.n ?? 0);
 
 // Write sets and retires for cid, all or none. Throws on a bad kind, a value over MAX_VALUE, or a name a live key of
 // another kind uses. Returns the thread's live keys.
-export const writeKeys = (db, cid, { set = [], retire = [] } = {}, now = Date.now()) => {
-	const before = new Map(keysAt(db, cid).map((k) => [k.name, k]));
-	const live = new Map(before);
+export const writeKeys = (db: DatabaseSync, cid: number, { set = [], retire = [] }: WriteKeysArgs = {}, now = Date.now()): KeyRow[] => {
+	const before = new Map<string, KeyRow>(keysAt(db, cid).map((k) => [k.name, k]));
+	const live = new Map<string, Pick<KeyInput, "name" | "kind" | "value" | "scope">>(before);
 	const retiring = [...new Set(retire)];
 	for (const name of retiring) {
 		if (!before.has(name)) throw new Error(`keys: no live key named ${JSON.stringify(name)} to retire`);
@@ -55,7 +71,7 @@ export const writeKeys = (db, cid, { set = [], retire = [] } = {}, now = Date.no
 	}
 	for (const s of set) {
 		if (!s || typeof s.name !== "string" || !s.name.trim()) throw new Error("keys: each key needs a name");
-		if (!KINDS.includes(s.kind)) throw new Error(`keys: kind must be ${KINDS.join(", ")}, not ${JSON.stringify(String(s.kind))}`);
+		if (!(KINDS as readonly string[]).includes(s.kind)) throw new Error(`keys: kind must be ${KINDS.join(", ")}, not ${JSON.stringify(String(s.kind))}`);
 		if (typeof s.value !== "string" || !s.value) throw new Error(`keys: ${s.name} needs a value`);
 		if (s.value.length > MAX_VALUE) throw new Error(`keys: ${s.name}'s value is ${s.value.length} characters; the limit is ${MAX_VALUE}. Say it shorter`);
 		const old = live.get(s.name);
@@ -67,7 +83,7 @@ export const writeKeys = (db, cid, { set = [], retire = [] } = {}, now = Date.no
 	db.exec("BEGIN");
 	try {
 		for (const name of retiring) {
-			const k = before.get(name);
+			const k = before.get(name)!;
 			add.run(cid, name, k.kind, k.value, k.scope ?? null, now, entry, 1);
 		}
 		for (const s of set) add.run(cid, s.name, s.kind, s.value, s.scope ?? null, now, entry, 0);
@@ -79,7 +95,8 @@ export const writeKeys = (db, cid, { set = [], retire = [] } = {}, now = Date.no
 	return keysAt(db, cid);
 };
 
-const lineOf = (k) => `- [${k.kind}${k.scope ? ` · ${k.scope}` : ""}] ${k.name}: ${k.value}`;
+const lineOf = (k: Pick<KeyRow, "kind" | "scope" | "name" | "value">): string =>
+	`- [${k.kind}${k.scope ? ` · ${k.scope}` : ""}] ${k.name}: ${k.value}`;
 
 const INSTRUCTION =
 	"When you promise something, start waiting on something, or learn a rule, path or id the work will need again, record it at once with tools.keys. " +
@@ -89,14 +106,17 @@ const INSTRUCTION =
 
 // The "keys" section for cid, in every thread: the live keys as of the newest pi.compaction entry (or of the start),
 // newest first up to the cap. With { live: true }, returns all live keys now (used by lean wakes, which drop the transcript).
-export const keysSection = (db, cid, { live = false } = {}) => {
+export const keysSection = (db: DatabaseSync, cid: number, { live = false }: { live?: boolean } = {}): string => {
 	const keys = live
 		? keysAt(db, cid)
 		: (() => {
-				const c = db.prepare(`SELECT max(id) AS id FROM entries WHERE conversation_id = ? AND head IS NOT NULL AND json_extract(record,'$.kind') IN ('pi.compaction', 'pi.reset')`).get(cid)?.id;
+				const row = db
+					.prepare(`SELECT max(id) AS id FROM entries WHERE conversation_id = ? AND head IS NOT NULL AND json_extract(record,'$.kind') IN ('pi.compaction', 'pi.reset')`)
+					.get(cid) as { id?: number | null } | undefined;
+				const c = typeof row?.id === "number" ? row.id : 0;
 				return c ? keysAt(db, cid, c - 1) : [];
 			})();
-	const lines = [];
+	const lines: string[] = [];
 	let used = 0;
 	for (let i = keys.length - 1; i >= 0; i--) {
 		const s = lineOf(keys[i]);
@@ -111,17 +131,19 @@ export const keysSection = (db, cid, { live = false } = {}) => {
 };
 
 // Script-only (callers: ["tools"]), like standing, in every thread.
-export const keysTool = ({ db }) =>
+export const keysTool = ({ db }: { db: DatabaseSync }) =>
 	defineTool({
 		name: "keys",
 		callers: ["tools"],
-		subject: (args: any, outcome?: any) => {
-			const count = outcome?.structuredOutput?.count;
+		subject: (rawArgs: unknown, outcome?: { structuredOutput?: unknown }) => {
+			const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as WriteKeysArgs;
+			const out = outcome?.structuredOutput as { count?: unknown } | undefined;
+			const count = typeof out?.count === "number" ? out.count : undefined;
 			return {
-				action: args?.set?.length ? "set" : args?.retire?.length ? "retire" : "list",
-				...(args?.set?.length ? { names: args.set.map((k: any) => k?.name).filter(Boolean).slice(0, 6) } : {}),
-				...(args?.retire?.length ? { retire: args.retire.slice(0, 6) } : {}),
-				...(typeof count === "number" ? { count } : {}),
+				action: args.set?.length ? "set" : args.retire?.length ? "retire" : "list",
+				...(args.set?.length ? { names: args.set.map((k) => k?.name).filter(Boolean).slice(0, 6) } : {}),
+				...(args.retire?.length ? { retire: args.retire.slice(0, 6) } : {}),
+				...(count !== undefined ? { count } : {}),
 			};
 		},
 		description:
@@ -139,7 +161,7 @@ export const keysTool = ({ db }) =>
 						type: "object",
 						properties: {
 							name: { type: "string" },
-							kind: { type: "string", enum: KINDS },
+							kind: { type: "string", enum: [...KINDS] },
 							value: { type: "string", description: `At most ${MAX_VALUE} characters` },
 							scope: { type: "string" },
 						},
@@ -174,10 +196,17 @@ export const keysTool = ({ db }) =>
 			required: ["count", "keys"],
 			additionalProperties: false,
 		},
-		execute: async (args, api) => {
+		execute: async (rawArgs, api) => {
+			const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as WriteKeysArgs;
 			const cid = api.conversationId;
 			const live = writeKeys(db, Number(cid), args);
-			const keys = live.map((k: any) => ({ name: k.name, kind: k.kind, value: k.value, ...(k.scope ? { scope: k.scope } : {}), ...(typeof k.at === "number" ? { at: k.at } : {}) }));
+			const keys = live.map((k) => ({
+				name: k.name,
+				kind: k.kind,
+				value: k.value,
+				...(k.scope ? { scope: k.scope } : {}),
+				...(typeof k.at === "number" ? { at: k.at } : {}),
+			}));
 			return {
 				output: [{ type: "text", text: live.length ? live.map(lineOf).join("\n") : "(no live keys)" }],
 				structuredOutput: { count: keys.length, keys },

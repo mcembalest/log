@@ -6,26 +6,33 @@
 // A laptop sends with, in ~/.claude/settings.json "env": CLAUDE_CODE_ENABLE_TELEMETRY=1, OTEL_LOGS_EXPORTER=otlp,
 // OTEL_METRICS_EXPORTER=none, OTEL_EXPORTER_OTLP_PROTOCOL=http/json,
 // OTEL_EXPORTER_OTLP_ENDPOINT=, OTEL_RESOURCE_ATTRIBUTES=host.name=<laptop name>.
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { appendAll } from "../server/state.ts";
 
 const BODY_MAX = 4 * 1024 * 1024;
 const KEEP = new Set(["claude_code.api_request", "claude_code.tool_result", "claude_code.api_error"]);
 
-const val = (v) => v == null ? undefined : v.stringValue ?? (v.intValue != null ? Number(v.intValue) : v.doubleValue ?? v.boolValue);
-const attrs = (list) => Object.fromEntries((list ?? []).map((a) => [a.key, val(a.value)]));
-const num = (x) => (x == null || x === "" || Number.isNaN(Number(x)) ? undefined : Number(x));
+type OtlpValue = { stringValue?: string; intValue?: string | number; doubleValue?: number; boolValue?: boolean };
+type OtlpAttr = { key: string; value?: OtlpValue };
+type OtlpLogRecord = { attributes?: OtlpAttr[]; timeUnixNano?: string | number };
+type OtlpBody = { resourceLogs?: Array<{ resource?: { attributes?: OtlpAttr[] }; scopeLogs?: Array<{ logRecords?: OtlpLogRecord[] }> }> };
+
+const val = (v?: OtlpValue): string | number | boolean | undefined =>
+	v == null ? undefined : (v.stringValue ?? (v.intValue != null ? Number(v.intValue) : (v.doubleValue ?? v.boolValue)));
+const attrs = (list?: OtlpAttr[]): Record<string, string | number | boolean | undefined> => Object.fromEntries((list ?? []).map((a) => [a.key, val(a.value)]));
+const num = (x: unknown): number | undefined => (x == null || x === "" || Number.isNaN(Number(x)) ? undefined : Number(x));
 
 // The kept lines of one OTLP logs body (exported for tests).
-export const linesOf = (body) => {
-	const out = [];
+export const linesOf = (body?: OtlpBody) => {
+	const out: Array<Record<string, unknown>> = [];
 	for (const rl of body?.resourceLogs ?? []) {
 		const r = attrs(rl.resource?.attributes);
 		for (const sl of rl.scopeLogs ?? [])
 			for (const lr of sl.logRecords ?? []) {
 				const a = attrs(lr.attributes);
 				const ev = a["event.name"] ? `claude_code.${String(a["event.name"]).replace(/^claude_code\./, "")}` : undefined;
-				if (!KEEP.has(ev)) continue;
-				const at = num(a["event.timestamp"] ? Date.parse(a["event.timestamp"]) : undefined) ?? Math.round(Number(lr.timeUnixNano ?? 0) / 1e6);
+				if (!ev || !KEEP.has(ev)) continue;
+				const at = num(a["event.timestamp"] ? Date.parse(String(a["event.timestamp"])) : undefined) ?? Math.round(Number(lr.timeUnixNano ?? 0) / 1e6);
 				out.push({
 					at,
 					host: r["host.name"] ?? r["host.id"] ?? "?",
@@ -44,20 +51,21 @@ export const linesOf = (body) => {
 	return out;
 };
 
-export const handleOtel = async (req, res, url, { home }) => {
+export const handleOtel = async (req: IncomingMessage, res: ServerResponse, url: URL, { home }: { home?: string }): Promise<boolean> => {
 	if (!url.pathname.startsWith("/v1/") || req.method !== "POST" || !["/v1/logs", "/v1/metrics", "/v1/traces"].includes(url.pathname)) return false;
-	const chunks = [];
+	const chunks: Buffer[] = [];
 	let n = 0;
 	for await (const c of req) {
-		n += c.length;
+		const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+		n += buf.length;
 		if (n > BODY_MAX) return res.writeHead(413).end(), true;
-		chunks.push(c);
+		chunks.push(buf);
 	}
 	if (url.pathname !== "/v1/logs") return res.writeHead(200, { "content-type": "application/json" }).end("{}"), true;
 	if (!String(req.headers["content-type"] ?? "").includes("json")) return res.writeHead(415, { "content-type": "application/json" }).end('{"error":"send OTLP as http/json"}'), true;
-	let body;
+	let body: OtlpBody;
 	try {
-		body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+		body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as OtlpBody;
 	} catch {
 		return res.writeHead(400).end(), true;
 	}

@@ -14,6 +14,7 @@
 // Pins: rows of `pins` (a topic plus ".md", position). pinnedSection() is log.ts's "pinned" prompt section: read when
 // the section is rendered (before every model request), so a pin is in mind next turn.
 import { readdir, stat } from "node:fs/promises";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -23,20 +24,24 @@ import { hasRows, liveTopics, memoryDb, readTopic, recent, stringOf, topicOf, wr
 
 const home = homedir();
 export const PIN_CAP = 12_000;
-const tokens = (s) => Math.ceil(s.length / 4);
+const tokens = (s: string): number => Math.ceil(s.length / 4);
 const mem = () => memoryDb();
 
-const WORK = ([
-	{ path: "~/Code/log/analysis", label: "Analyses", dir: true },
-	// Briefs live in ~/Workers/briefs; the ones jobs committed (~/Code/log/briefs, the repo's record)
-	// and any at the repo top level still count.
-	{ path: "~/Workers/briefs", also: ["~/Code/log"], label: "Briefs", glob: /^BRIEF-.*\.md$/ },
-	{ path: "~/Code/log/NIGHT.md", label: "Overnight work" },
-	{ path: "~/Code/log/workers/DESIGN.md", label: "Rexcel design" },
-	{ path: "~/Ref/README.md", label: "Ref library map" },
-]).map((w) => ({ ...w, path: placed(w.path), also: w.also?.map(placed) }));
+type WorkItem = { path: string; label: string; dir?: boolean; also?: string[]; glob?: RegExp };
+const WORK: WorkItem[] = (
+	[
+		{ path: "~/Code/log/analysis", label: "Analyses", dir: true },
+		// Briefs live in ~/Workers/briefs; the ones jobs committed (~/Code/log/briefs, the repo's record)
+		// and any at the repo top level still count.
+		{ path: "~/Workers/briefs", also: ["~/Code/log"], label: "Briefs", glob: /^BRIEF-.*\.md$/ },
+		{ path: "~/Code/log/NIGHT.md", label: "Overnight work" },
+		{ path: "~/Code/log/workers/DESIGN.md", label: "Rexcel design" },
+		{ path: "~/Ref/README.md", label: "Ref library map" },
+	] as WorkItem[]
+).map((w) => ({ ...w, path: placed(w.path), also: w.also?.map(placed) }));
+
 // A topic's group is its first path segment (me/, goals/, projects/, interests/); top-level topics are "rest".
-const groupOf = (t) =>
+const groupOf = (t: string): string =>
 	t.startsWith("me/")
 		? "me"
 		: t.startsWith("goals/")
@@ -52,20 +57,25 @@ const groupOf = (t) =>
 // ---- Pins ----
 
 // The pinned paths ("<topic>.md"), in order, each once. When `scopes` is given, includes matching room-scoped pins.
-export const readPins = async (scopes?: readonly string[]) =>
+export const readPins = async (scopes?: readonly string[]): Promise<string[]> =>
 	(scopes ? pinPathsFor(scopes) : pinPaths()).filter((p) => topicOf(p) !== null);
+
+export type PinnedFile = { path: string; topic: string; text: string; tokens: number };
+export type SkippedPin = { path: string; topic: string; tokens?: number; reason: string };
+export type PinnedResult = { files: PinnedFile[]; skipped: SkippedPin[]; used: number; cap: number };
 
 // The pinned topics in pin order until the next would cross the cap; that one and the rest are skipped. Each keeps its
 // pin's path ("me/x.md"): the section names it so, as it always has. null before the import has written any row.
-export const pinned = async (scopes?: readonly string[]) => {
+export const pinned = async (scopes?: readonly string[]): Promise<PinnedResult | null> => {
 	const db = mem();
 	if (!hasRows(db)) return null;
-	const files = [];
-	const skipped = [];
+	const files: PinnedFile[] = [];
+	const skipped: SkippedPin[] = [];
 	let used = 0;
 	let over = false;
 	for (const path of await readPins(scopes)) {
 		const topic = topicOf(path);
+		if (!topic) continue;
 		const row = readTopic(db, topic);
 		if (!row) {
 			skipped.push({ path, topic, reason: "missing" });
@@ -86,7 +96,7 @@ export const pinned = async (scopes?: readonly string[]) => {
 
 // log.ts's "pinned" section; undefined (no section) when nothing is pinned; null before the import (pinSections then
 // keeps what the thread was shown).
-export const pinnedSection = async (scopes?: readonly string[]) => {
+export const pinnedSection = async (scopes?: readonly string[]): Promise<string | null | undefined> => {
 	const p = await pinned(scopes);
 	if (p === null) return null;
 	const { files, skipped } = p;
@@ -116,12 +126,14 @@ const CHANGES = "pinned-changes";
 const CONTEXT = 2;
 
 // "### path" lines that pinnedSection() writes: after a blank line, naming a file path (not a markdown heading).
-const headerOf = (lines, i) =>
+const headerOf = (lines: string[], i: number): string | undefined =>
 	i === 0 || lines[i - 1] === "" ? (/^### ([\w./-]+\.md)$/.exec(lines[i])?.[1] ?? (lines[i].startsWith("Also pinned, not loaded") ? "(not loaded)" : undefined)) : undefined;
+
+type DiffOp = [" " | "-" | "+", string, number, string[], number];
 
 // The changes from a to b as unified-diff hunks, grouped by the pinned file each falls in. Lines are matched by LCS
 // after trimming the common head and tail; a middle too large for that counts as all removed and all added.
-export const pinDiff = (a, b) => {
+export const pinDiff = (a: string, b: string): string => {
 	const A = a.split("\n");
 	const B = b.split("\n");
 	let p = 0;
@@ -131,7 +143,7 @@ export const pinDiff = (a, b) => {
 	const n = A.length - p - s;
 	const m = B.length - p - s;
 	// ops: [kind, line, index in A or B (for header detection)]
-	const ops = [];
+	const ops: DiffOp[] = [];
 	for (let i = 0; i < p; i++) ops.push([" ", A[i], i, B, i]);
 	if (n * m > 4_000_000) {
 		for (let i = 0; i < n; i++) ops.push(["-", A[p + i], p + i, A, p + i]);
@@ -155,8 +167,8 @@ export const pinDiff = (a, b) => {
 	const fileAt = ops.map(([, , , lines, at]) => (file = headerOf(lines, at) ?? file));
 	const changed = ops.map((o, k) => (o[0] !== " " ? k : -1)).filter((k) => k >= 0);
 	if (!changed.length) return "";
-	const out = [];
-	let last;
+	const out: string[] = [];
+	let last: string | undefined;
 	for (let c = 0; c < changed.length; ) {
 		let end = c;
 		while (end + 1 < changed.length && changed[end + 1] - changed[end] <= 2 * CONTEXT + 1) end++;
@@ -171,12 +183,21 @@ export const pinDiff = (a, b) => {
 	return out.join("\n");
 };
 
-const untag = (s, key) => (s?.startsWith(`<${key}>\n`) && s.endsWith(`\n</${key}>`) ? s.slice(key.length + 3, -(key.length + 4)) : s);
+const untag = (s: string | undefined, key: string): string | undefined =>
+	s?.startsWith(`<${key}>\n`) && s.endsWith(`\n</${key}>`) ? s.slice(key.length + 3, -(key.length + 4)) : s;
 
 // What "pinned" and "pinned-changes" render, given `shown` (the sections in effect in this conversation, as
 // pi-durable's PromptInput gives them), `current` (pinnedSection() now) and `fresh` (the prompt is about to be written
 // whole: the first request after a compaction). undefined omits a section.
-export const pinSections = ({ shown = {}, current, fresh = false }) => {
+export const pinSections = ({
+	shown = {},
+	current,
+	fresh = false,
+}: {
+	shown?: Record<string, string | undefined>;
+	current: string | null | undefined;
+	fresh?: boolean;
+}): { pinned: string | undefined; changes: string | undefined } => {
 	const has = Object.hasOwn(shown, CHANGES);
 	const empty = has || fresh ? "" : undefined;
 	const frozen = untag(shown.pinned, "pinned");
@@ -197,19 +218,18 @@ export const pinSections = ({ shown = {}, current, fresh = false }) => {
 
 // The first request after a compaction (or a reset): the conversation's newest head marker has no pi.system entry after
 // it yet, so pi-durable is about to write the whole prompt. Read from log.sqlite, read-only.
-let headsDb;
-export const freshPrompt = (dbPath, conversationId) => {
+let headsDb: DatabaseSync | undefined;
+export const freshPrompt = (dbPath: string, conversationId: number | string): boolean => {
 	headsDb ??= new DatabaseSync(dbPath, { readOnly: true });
-	const head = headsDb.prepare(`SELECT max(id) AS h FROM entries WHERE conversation_id = ? AND head IS NOT NULL`).get(conversationId)?.h;
+	const head = (headsDb.prepare(`SELECT max(id) AS h FROM entries WHERE conversation_id = ? AND head IS NOT NULL`).get(conversationId) as { h?: number | null } | undefined)?.h;
 	if (head === null || head === undefined) return false;
 	return !headsDb.prepare(`SELECT 1 AS x FROM entries WHERE conversation_id = ? AND id > ? AND json_extract(record, '$.kind') = 'pi.system' LIMIT 1`).get(conversationId, head);
 };
 
-
 // ---- Reading ----
 
 // The live topics, as parts of the window.
-const topics = (pins) => {
+const topics = (pins: Array<string | null>) => {
 	const db = mem();
 	return liveTopics(db).map((t) => {
 		const text = stringOf(t.text);
@@ -217,77 +237,88 @@ const topics = (pins) => {
 	});
 };
 
-const who = (by) => (by === "max" ? "User" : by === "import" ? "the import" : /^\d+$/.test(by) ? `thread ${by}` : by);
+const who = (by: string): string => (by === "max" ? "User" : by === "import" ? "the import" : /^\d+$/.test(by) ? `thread ${by}` : by);
 // The newest rows, in the shape the window's Recent changes reads.
 const commits = () => recent(mem(), 5).map((r) => ({ at: r.at, subject: `${r.topic} ${r.deleted ? "deleted" : "written"} by ${who(r.by)}`, files: [`memory:${r.topic}`] }));
 
-let db;
-const open = (dbPath) => (db ??= new DatabaseSync(dbPath, { readOnly: true }));
+let db: DatabaseSync | undefined;
+const open = (dbPath: string): DatabaseSync => (db ??= new DatabaseSync(dbPath, { readOnly: true }));
 // The root conversation (harness.root()): the first one nothing owns. Artifact threads are unowned too, but later.
-const rootId = (dbPath) => open(dbPath).prepare(`SELECT min(id) AS c FROM conversations WHERE owner_conversation_id IS NULL AND owner_task_id IS NULL`).get()?.c ?? 1;
+const rootId = (dbPath: string): number =>
+	Number((open(dbPath).prepare(`SELECT min(id) AS c FROM conversations WHERE owner_conversation_id IS NULL AND owner_task_id IS NULL`).get() as { c?: number | null } | undefined)?.c ?? 1);
 
 // The latest compaction text of the root conversation (inside pi's <summary> wrapper), timed by the compaction task's end.
-const summary = (dbPath) => {
+const summary = (dbPath: string): { at: number | null; markdown: string } | null => {
 	const row = open(dbPath)
 		.prepare(
 			`SELECT e.record AS record, json_extract(t.record, '$.endedAt') AS at FROM entries e
 			 LEFT JOIN tasks t ON t.id = json_extract(e.record, '$.byTaskId')
 			 WHERE e.conversation_id = ? AND json_extract(e.record, '$.kind') = 'pi.compaction' ORDER BY e.id DESC LIMIT 1`,
 		)
-		.get(rootId(dbPath));
+		.get(rootId(dbPath)) as { record: string; at: number | null } | undefined;
 	if (!row) return null;
-	const text = (JSON.parse(row.record).model ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).map((c) => c.text ?? "").join("\n");
+	const parsed = JSON.parse(row.record) as { model?: Array<{ content?: Array<{ text?: string }> }> };
+	const text = (parsed.model ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).map((c) => c.text ?? "").join("\n");
 	const markdown = (/<summary>([\s\S]*?)<\/summary>/.exec(text)?.[1] ?? text).trim();
 	return markdown ? { at: row.at ?? null, markdown } : null;
 };
+
 // The prompt as last sent to the root conversation: its pi.system entries replayed (a section set in place, null
 // deletes), less the pinned sections (pinned and its changes), which have their own rows.
-const prompt = (dbPath) => {
-	const shown = new Map();
-	const rows = open(dbPath).prepare(`SELECT record FROM entries WHERE conversation_id = ? AND json_extract(record, '$.kind') = 'pi.system' ORDER BY id`).all(rootId(dbPath));
-	for (const { record } of rows)
-		for (const m of JSON.parse(record).model ?? [])
+const prompt = (dbPath: string): { tokens: number; sections: string[] } => {
+	const shown = new Map<string, string>();
+	const rows = open(dbPath).prepare(`SELECT record FROM entries WHERE conversation_id = ? AND json_extract(record, '$.kind') = 'pi.system' ORDER BY id`).all(rootId(dbPath)) as Array<{
+		record: string;
+	}>;
+	for (const { record } of rows) {
+		const parsed = JSON.parse(record) as { model?: Array<{ sections?: Record<string, string | null> }> };
+		for (const m of parsed.model ?? [])
 			for (const [k, v] of Object.entries(m.sections ?? {})) {
 				if (v === null) shown.delete(k);
 				else shown.set(k, v);
 			}
+	}
 	shown.delete("pinned");
 	shown.delete(CHANGES);
 	return { tokens: tokens([...shown.values()].join("\n")), sections: [...shown.keys()] };
 };
 
-const history = (dbPath) => open(dbPath).prepare(`SELECT count(*) AS n, sum(json_extract(record, '$.kind') = 'log.user') AS max FROM entries`).get();
+const history = (dbPath: string): { n: number; max: number | null } | undefined =>
+	open(dbPath).prepare(`SELECT count(*) AS n, sum(json_extract(record, '$.kind') = 'log.user') AS max FROM entries`).get() as { n: number; max: number | null } | undefined;
 
 const work = async () =>
 	Promise.all(
 		WORK.map(async (w) => {
 			const full = join(home, w.path.slice(2));
 			if (w.glob) {
+				const re = w.glob;
 				const dirs = [full, ...(w.also ?? []).map((a) => join(home, a.slice(2)))];
-				const names = [...new Set((await Promise.all(dirs.map((d) => readdir(d).catch(() => [])))).flat().filter((n) => w.glob.test(n)))];
+				const names = [...new Set((await Promise.all(dirs.map((d) => readdir(d).catch(() => [] as string[])))).flat().filter((n) => re.test(n)))];
 				return { id: `work:${w.label}`, label: w.label, how: "on demand", path: w.path, group: "work", count: names.length, desc: "BRIEF-*.md" };
 			}
 			const st = await stat(full).catch(() => null);
-			const count = w.dir && st ? (await readdir(full).catch(() => [])).filter((n) => !n.startsWith(".")).length : undefined;
+			const count = w.dir && st ? (await readdir(full).catch(() => [] as string[])).filter((n) => !n.startsWith(".")).length : undefined;
 			return { id: `work:${w.label}`, label: w.label, how: "on demand", path: w.path, group: "work", ...(count !== undefined && { count }), mtime: st?.mtimeMs ?? null };
 		}),
 	);
 
-
-const build = async (dbPath) => {
-	const safe = (p, fallback) =>
+const build = async (dbPath: string) => {
+	const safe = <T>(p: () => T | Promise<T>, fallback: T): Promise<T> =>
 		Promise.resolve()
 			.then(p)
-			.catch((e) => (console.log(`log: memory: ${e.message}`), fallback));
-	const pins = await safe(async () => (await readPins()).map(topicOf), []);
+			.catch((e: unknown) => {
+				console.log(`log: memory: ${e instanceof Error ? e.message : String(e)}`);
+				return fallback;
+			});
+	const pins = await safe(async () => (await readPins()).map(topicOf), [] as Array<string | null>);
 	const [pin, f, c, s, p, h, w] = await Promise.all([
-		safe(async () => (await pinned()) ?? { files: [], skipped: [], used: 0, cap: PIN_CAP }, { files: [], skipped: [], used: 0, cap: PIN_CAP }),
-		safe(() => topics(pins), []),
-		safe(commits, []),
+		safe(async () => (await pinned()) ?? { files: [], skipped: [], used: 0, cap: PIN_CAP }, { files: [] as PinnedFile[], skipped: [] as SkippedPin[], used: 0, cap: PIN_CAP }),
+		safe(() => topics(pins), [] as ReturnType<typeof topics>),
+		safe(commits, [] as ReturnType<typeof commits>),
 		safe(() => summary(dbPath), null),
 		safe(() => prompt(dbPath), null),
-		safe(() => history(dbPath), null),
-		safe(work, []),
+		safe(() => history(dbPath) ?? null, null),
+		safe(work, [] as Awaited<ReturnType<typeof work>>),
 	]);
 	const inMind = [
 		{ id: "prompt", label: "The prompt", how: "always", tokens: p?.tokens ?? 0, path: "~/Code/log/log.ts", sections: p?.sections ?? [] },
@@ -300,30 +331,45 @@ const build = async (dbPath) => {
 		...(h ? [{ id: "history", label: "The full history", how: "on demand", path: `~/${relative(homedir(), logHome())}/log.sqlite`, group: "history", count: h.n, maxCount: h.max ?? 0 }] : []),
 		...w,
 	];
-	return { inMind, onDisk, commits: c, pinBudget: { used: pin.used, cap: pin.cap, skipped: pin.skipped.map(({ topic, ...s }) => ({ ...s, path: topic })) } };
+	return { inMind, onDisk, commits: c, pinBudget: { used: pin.used, cap: pin.cap, skipped: pin.skipped.map(({ topic, ...rest }) => ({ ...rest, path: topic })) } };
 };
+
+type MemorySnapshot = Awaited<ReturnType<typeof build>>;
 
 // ---- Writing ----
 
-const pin = (topic, on, scope: string | null = null) => (on ? addPin(`${topic}.md`, "max", undefined, Date.now(), scope) : removePin(`${topic}.md`));
+const pin = (topic: string, on: boolean, scope: string | null = null) => (on ? addPin(`${topic}.md`, "max", undefined, Date.now(), scope) : removePin(`${topic}.md`));
 
-const readBody = (req) =>
+const readBody = (req: IncomingMessage): Promise<string> =>
 	new Promise((resolve) => {
 		let s = "";
-		req.on("data", (d) => (s += d));
+		req.on("data", (d: Buffer | string) => (s += d));
 		req.on("end", () => resolve(s));
 	});
-const text = (res, status, s) => (res.writeHead(status, { "content-type": "text/plain" }).end(s), true);
+const text = (res: ServerResponse, status: number, s: string): true => (res.writeHead(status, { "content-type": "text/plain" }).end(s), true);
 
 // Stale while revalidate: the modal opens on the last build at once (a cold build takes up to 6 s); a write clears it.
-let cache, building, gen = 0;
-const rebuild = (dbPath) => {
+let cache: { at: number; value: MemorySnapshot } | undefined;
+let building: Promise<{ at?: number; value: MemorySnapshot }> | undefined;
+let gen = 0;
+const rebuild = (dbPath: string): Promise<{ at?: number; value: MemorySnapshot }> => {
 	const g = gen;
 	return (building ??= build(dbPath)
-		.then((value) => (g === gen && (cache = { at: Date.now(), value }), cache ?? { value }))
-		.finally(() => g === gen && (building = undefined)));
+		.then((value) => {
+			if (g === gen) cache = { at: Date.now(), value };
+			return cache ?? { value };
+		})
+		.finally(() => {
+			if (g === gen) building = undefined;
+		}));
 };
-export async function handleMemory(req, res, url, { json, dbPath, body = readBody }) {
+
+export async function handleMemory(
+	req: IncomingMessage,
+	res: ServerResponse,
+	url: URL,
+	{ json, dbPath, body = readBody }: { json: (req: IncomingMessage, res: ServerResponse, data: unknown) => void; dbPath: string; body?: (req: IncomingMessage) => Promise<string> },
+): Promise<boolean> {
 	const p = url.pathname;
 	if (p === "/api/memory") {
 		const stale = cache;
@@ -332,7 +378,7 @@ export async function handleMemory(req, res, url, { json, dbPath, body = readBod
 		return true;
 	}
 	if (p === "/api/memory/summary") {
-		let s = null;
+		let s: { at: number | null; markdown: string } | null = null;
 		try {
 			s = summary(dbPath);
 		} catch {}
@@ -350,9 +396,9 @@ export async function handleMemory(req, res, url, { json, dbPath, body = readBod
 		return true;
 	}
 	if ((p === "/api/memory/pin" || p === "/api/memory/topic") && req.method === "POST") {
-		let b;
+		let b: Record<string, unknown>;
 		try {
-			b = JSON.parse(await body(req));
+			b = JSON.parse(await body(req)) as Record<string, unknown>;
 		} catch {
 			return text(res, 400, "JSON, please.");
 		}
@@ -369,16 +415,18 @@ export async function handleMemory(req, res, url, { json, dbPath, body = readBod
 				return true;
 			}
 			if (typeof b.text !== "string") return text(res, 400, "text: a string");
-			const r = writeTopic(mem(), { topic, text: b.text, by: "max", base: b.base ?? null });
+			const base = typeof b.base === "number" ? b.base : null;
+			const r = writeTopic(mem(), { topic, text: b.text, by: "max", base });
 			(cache = undefined), (building = undefined), gen++;
 			if (r.conflict) {
 				res.writeHead(409, { "content-type": "application/json" }).end(JSON.stringify({ error: "changed since you opened it", version: r.version }));
 				return true;
 			}
 			json(req, res, { topic, version: r.version });
-		} catch (e) {
-			console.log(`log: memory: ${e.message}`);
-			text(res, 500, e.message);
+		} catch (e: unknown) {
+			const msg = e instanceof Error ? e.message : String(e);
+			console.log(`log: memory: ${msg}`);
+			text(res, 500, msg);
 		}
 		return true;
 	}

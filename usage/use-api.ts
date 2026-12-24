@@ -10,6 +10,7 @@
 //
 // An event is { t, ev, target?, where?, id?, ms?, seen? } and nothing more: no text. The whole batch is refused (400,
 // nothing written) if any event has another key, a wrong type or a value over its cap, or the body is over 64 KB.
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { appendAll, lastKey } from "../server/state.ts";
 export { handleOtel } from "./otel.ts"; // served beside it in log.ts
 
@@ -19,33 +20,48 @@ const EVENTS_MAX = 200;
 const ROWS_MAX = 300_000; // past this, events are dropped (the reader only needs weeks)
 const DAY = 86_400_000;
 const EVS = new Set(["open", "close", "tap", "notif", "visible", "hidden", "seen"]);
-const str = (max) => (v) => typeof v === "string" && v.length <= max;
-const FIELDS = {
-	t: (v) => Number.isInteger(v),
-	ev: (v) => EVS.has(v),
+const str = (max: number) => (v: unknown): boolean => typeof v === "string" && v.length <= max;
+const FIELDS: Record<string, (v: unknown) => boolean> = {
+	t: (v) => typeof v === "number" && Number.isInteger(v),
+	ev: (v) => typeof v === "string" && EVS.has(v),
 	target: str(200),
 	where: str(40),
 	id: str(200),
-	ms: (v) => Number.isInteger(v) && v >= 0 && v < 7 * DAY,
+	ms: (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 7 * DAY,
 	seen: (v) => Array.isArray(v) && v.length <= 60 && v.every(str(40)),
 };
 
+export type UseEventLine = {
+	t: number;
+	dev: string;
+	ev: string;
+	target?: string;
+	where?: string;
+	id?: string;
+	ms?: number;
+	seen?: string[];
+};
+
 // The events as records to append, or undefined if any is malformed.
-export const linesOf = (raw, device, now = Date.now()) => {
-	let v;
+export const linesOf = (raw: string, device: string, now = Date.now()): UseEventLine[] | undefined => {
+	let v: unknown;
 	try {
 		v = JSON.parse(raw);
 	} catch {
 		return undefined;
 	}
-	const events = v?.events;
-	if (!Array.isArray(events) || !events.length || events.length > EVENTS_MAX || Object.keys(v).length !== 1) return undefined;
-	const lines = [];
+	if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+	const rec = v as Record<string, unknown>;
+	const events = rec.events;
+	if (!Array.isArray(events) || !events.length || events.length > EVENTS_MAX || Object.keys(rec).length !== 1) return undefined;
+	const lines: UseEventLine[] = [];
 	for (const e of events) {
-		if (!e || typeof e !== "object" || Array.isArray(e) || !FIELDS.t(e.t) || !FIELDS.ev(e.ev)) return undefined;
-		if (Math.abs(e.t - now) > DAY) return undefined;
-		for (const [k, x] of Object.entries(e)) if (!FIELDS[k]?.(x)) return undefined;
-		const line = { t: e.t, dev: device, ...e };
+		if (!e || typeof e !== "object" || Array.isArray(e)) return undefined;
+		const obj = e as Record<string, unknown>;
+		if (!FIELDS.t(obj.t) || !FIELDS.ev(obj.ev)) return undefined;
+		if (Math.abs((obj.t as number) - now) > DAY) return undefined;
+		for (const [k, x] of Object.entries(obj)) if (!FIELDS[k]?.(x)) return undefined;
+		const line = { t: obj.t as number, dev: device, ...obj } as UseEventLine;
 		if (JSON.stringify(line).length > LINE_MAX) return undefined;
 		lines.push(line);
 	}
@@ -53,13 +69,20 @@ export const linesOf = (raw, device, now = Date.now()) => {
 };
 
 // A body up to max bytes, else undefined (the rest is not read).
-const capped = (req, max) =>
+const capped = (req: IncomingMessage, max: number): Promise<string | undefined> =>
 	new Promise((resolve) => {
-		let s = "", n = 0, over = false;
-		req.on("data", (d) => {
+		let s = "";
+		let n = 0;
+		let over = false;
+		req.on("data", (d: Buffer | string) => {
 			if (over) return;
 			n += d.length;
-			if (n > max) return (over = true), resolve(undefined), req.resume();
+			if (n > max) {
+				over = true;
+				resolve(undefined);
+				req.resume();
+				return;
+			}
 			s += d;
 		});
 		req.on("end", () => !over && resolve(s));
@@ -68,10 +91,12 @@ const capped = (req, max) =>
 
 const LOCAL = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // Whether a request comes from the live view: its Origin, else its Referer, is log itself or the tailnet name.
-export const fromView = (headers, port) => {
-	let u;
+export const fromView = (headers: IncomingHttpHeaders, port: number): boolean => {
+	const ref = headers.origin ?? headers.referer;
+	if (!ref) return false;
+	let u: URL;
 	try {
-		u = new URL(headers.origin ?? headers.referer);
+		u = new URL(ref);
 	} catch {
 		return false;
 	}
@@ -80,7 +105,12 @@ export const fromView = (headers, port) => {
 };
 
 // log.ts: if (await handleUse(req, res, url, { home, sender })) return;
-export async function handleUse(req, res, url, { home, sender, port = Number(process.env.REXCEL_PORT) || 4747 }) {
+export async function handleUse(
+	req: IncomingMessage,
+	res: ServerResponse,
+	url: URL,
+	{ home, sender, port = Number(process.env.REXCEL_PORT) || 4747 }: { home?: string; sender: (req: IncomingMessage) => Promise<string> | string; port?: number },
+): Promise<boolean> {
 	if (url.pathname !== "/api/use") return false;
 	if (req.method !== "POST") return res.writeHead(405).end(), true;
 	if (!fromView(req.headers, port)) return req.resume(), res.writeHead(403).end(), true;
@@ -89,8 +119,8 @@ export async function handleUse(req, res, url, { home, sender, port = Number(pro
 	if (!lines) return res.writeHead(raw === undefined ? 413 : 400).end(), true;
 	try {
 		if (lastKey("use", home) < ROWS_MAX) appendAll("use", lines, home);
-	} catch (e) {
-		console.log("log: use append failed", e.message);
+	} catch (e: unknown) {
+		console.log("log: use append failed", e instanceof Error ? e.message : String(e));
 	}
 	return res.writeHead(204).end(), true;
 }
