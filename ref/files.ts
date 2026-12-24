@@ -143,7 +143,9 @@ const sendJson = (res: any, status: number, value: unknown) => {
 };
 
 // "bytes=a-b", "bytes=a-", "bytes=-n" → [start, end] inclusive, or undefined when absent, or null when unsatisfiable.
-const range = (header: string | undefined, size: number): [number, number] | null | undefined => {
+// When openMax is set, open-ended "bytes=a-" ranges cap at openMax bytes so mobile/tailnet video seeks don't pump tens
+// of megabytes before abort and browsers can cache each completed 206 chunk.
+const range = (header: string | undefined, size: number, openMax?: number): [number, number] | null | undefined => {
 	const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? "");
 	if (!m) return undefined;
 	let start: number, end: number;
@@ -153,13 +155,17 @@ const range = (header: string | undefined, size: number): [number, number] | nul
 		end = size - 1;
 	} else {
 		start = Number(m[1]);
-		end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
+		if (m[2] === "") end = openMax ? Math.min(size - 1, start + openMax - 1) : size - 1;
+		else end = Math.min(Number(m[2]), size - 1);
 	}
 	return start > end || start >= size ? null : [start, end];
 };
 
 // Files up to this size go out whole (and compressed); bigger ones by range, and the viewer pages through text.
 const WHOLE = 2 * 1024 * 1024;
+// Open-ended video Range responses cap at 2 MiB (~7 s of 2.2 Mbps video): caps wasted tailnet bytes on pause/seek and
+// lets browsers commit completed 206 chunks to HTTP cache instead of discarding aborted streams.
+export const MAX_OPEN_VIDEO_RANGE = 2 * 1024 * 1024;
 
 // Strong ETag from size + mtime (+ optional virtual tail length so ?reader=1 never collides with raw bytes).
 const etagOf = (st: Stats, tail: Buffer | null) =>
@@ -256,7 +262,9 @@ export const serveFile = async (
 	// If-Range: honor Range only when the validator matches; otherwise fall through to a full 200.
 	const ifRange = typeof reqHeaders["if-range"] === "string" ? reqHeaders["if-range"].trim() : "";
 	const rangeAllowed = !ifRange || ifRange === etag || ifRange === lastModified;
-	const r = rangeAllowed ? range(reqHeaders.range, size) : undefined;
+	const isDownload = Boolean(res.getHeader?.("content-disposition") || extraHeaders?.["content-disposition"]);
+	const openMax = /^video\//.test(type) && !isDownload ? MAX_OPEN_VIDEO_RANGE : undefined;
+	const r = rangeAllowed ? range(reqHeaders.range, size, openMax) : undefined;
 	if (r === null) return res.writeHead(416, { "content-range": `bytes */${size}` }).end(), false;
 	if (r) {
 		const [start, end] = r;
@@ -318,7 +326,12 @@ export async function handleFiles(req: any, res: any, url: URL, { media, send, p
 		const tail = kind === "pdf" && url.searchParams.has("reader") ? await cachedPdfTail(at.real, st) : null;
 		// ?download=1: saved, not shown (the reader's Download button; iOS offers Save to Files).
 		if (url.searchParams.has("download")) res.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(basename(at.path))}`);
-		await serveFile(req, res, send, at.real, st, type, "no-cache", tail);
+		// Versioned viewer URLs (?v=<mtime>-<size>) that match disk stat are immutable for this file version, so repeated
+		// opens and range fetches hit browser cache instead of re-downloading over the tailnet; stale or unversioned URLs
+		// stay no-cache.
+		const fileVer = `${Math.floor(st.mtimeMs)}-${st.size}`;
+		const cache = url.searchParams.get("v") === fileVer ? "private, max-age=86400, immutable" : "no-cache";
+		await serveFile(req, res, send, at.real, st, type, cache, tail);
 		return true;
 	}
 	if (p.startsWith("/media/")) {

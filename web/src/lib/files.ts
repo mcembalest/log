@@ -59,8 +59,10 @@ export function openFile(target: FileTarget | string) {
   openModal({ kind: "file", path: t.path, line: t.line })
 }
 
-// The URL the bytes of a viewer path come from.
-export const fileUrl = (path: string) => `/api/file?path=${encodeURIComponent(path)}`
+// The URL the bytes of a viewer path come from. Passing v (<mtime>-<size> from ?meta=1) enables immutable caching
+// for that exact file version on /api/file without ever serving stale bytes after edits.
+export const fileVersion = (meta: { mtime: number; size: number }) => `${Math.floor(meta.mtime)}-${meta.size}`
+export const fileUrl = (path: string, v?: string) => `/api/file?path=${encodeURIComponent(path)}${v ? `&v=${encodeURIComponent(v)}` : ""}`
 
 // The folder a path is in, and a path relative to a file resolved against it ("./a.md", "../b/c.md", "d.png").
 export const dirname = (path: string) => path.replace(/\/[^/]*$/, "") || "/"
