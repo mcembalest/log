@@ -26,7 +26,7 @@ const BODIES: Record<Tab, () => React.ReactNode> = {
 }
 
 const orientation: Record<Exclude<Tab, "explorer">, string> = {
-  log: "Log is a multithread system for personal work. Main is the outermost room. Every room and artifact has a conversation you can return to directly.",
+  log: "Log is a multithread system for personal work. Start at Main and browse like a filesystem. Every folder and file has a conversation you can return to.",
   ref: "Ref keeps the sources behind a project. A thread checking a claim can go back to the original page.",
   memory: "History keeps what happened. Memory helps each thread bring relevant facts and instructions into its next turn.",
   todos: "A todo records who owns the work. When a decision needs you, your answer returns to that owner.",
@@ -42,7 +42,7 @@ export default function Lessons({ topic }: { topic: Topic }) {
   if (topic === "explorer") return <Lesson />
   const picture = <figure>
     <div className="overflow-x-auto rounded-lg border" tabIndex={0} aria-label="How threads work together">
-      <img src={mapUrl} className="w-full min-w-[640px]" alt="Main is the outermost room. Rooms hold other rooms and artifacts. Each has its own thread. A message bus connects threads to each other and to workers that return results." />
+      <img src={mapUrl} className="w-full" alt="Main is the root of a file tree. Conversations cross branches, and worker results return to the same thread on any device." />
     </div>
     <figcaption className="mt-2 text-sm text-muted-foreground">Rooms organize the work. Threads can message across rooms and receive results from workers.</figcaption>
   </figure>

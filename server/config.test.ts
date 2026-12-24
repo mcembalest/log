@@ -123,7 +123,7 @@ test("every setting is read by something, and nothing else decides one", () => {
 			(group === "organs" && code.includes("`organs.${r}`"));
 		assert.ok(direct || template, `nothing reads ${p}`);
 	}
-	assert.deepEqual(grep("-E", "\\b(get|set|getDoc|setDoc)\\(\"(config|night|neon|models)\"", "--", "*.ts", ":!server/config.ts", ":!*.test.ts"), []);
+	assert.deepEqual(grep("-E", "(^|[^[:alnum:]_])(get|set|getDoc|setDoc)\\(\"(config|night|neon|models)\"", "--", "*.ts", ":!server/config.ts", ":!*.test.ts"), []);
 	assert.deepEqual(grep("-E", "readFileSync\\([^)]*(organs|places)\\.json", "--", "*.ts", ":!server/config.ts", ":!*.test.ts"), []);
 });
 

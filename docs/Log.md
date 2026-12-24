@@ -16,7 +16,7 @@ Every part justifies itself against five principles.
 
 ## How threads work together
 
-![Main is the outermost room. Rooms hold other rooms and artifacts. Each has its own thread. A message bus connects threads to each other and to workers that return results.](../web/src/components/teach/thread-map.svg)
+![Main is the root of a file tree. Conversations cross branches, and worker results return to the same thread on any device.](../web/src/components/teach/thread-map.svg)
 
 The room tree tells you where work lives. The message bus lets threads coordinate across branches. A thread can send a job to a worker, receive the result and decide what to do next. The worker can exit while the thread keeps its history.
 

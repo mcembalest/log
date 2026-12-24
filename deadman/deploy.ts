@@ -1,6 +1,6 @@
 // bun deadman/deploy.ts [--test]: deploys the off-mini dead-man check (worker.ts) with cf: a KV
 // namespace for its state, the Worker with Log's VAPID key and the current push subscriptions as secrets, a cron every
-// 5 minutes, and its workers.dev address, saved in log_state config deadman for server/watchdog.ts. Rerun it when a
+// 5 minutes, and its workers.dev address, saved in wiring.deadman for server/watchdog.ts. Rerun it when a
 // device subscribes, so the Worker pushes to it too. --test asks the Worker to push one line now.
 // The beat token lives in the Keychain (log-deadman-token), never printed. API token: Keychain log-cloudflare-token.
 import { installation } from "../server/installation.ts";
@@ -10,7 +10,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { keychainSet } from "../server/secrets.ts";
-import { get, getDoc, set } from "../server/state.ts";
+import { change, conf } from "../server/config.ts";
+import { getDoc } from "../server/state.ts";
 import { vapidKeys } from "../server/push.ts";
 
 const NAME = "log-deadman";
@@ -40,7 +41,7 @@ let token = keychain("log-deadman-token");
 if (!token) (token = randomBytes(24).toString("base64url")), await keychainSet("log-deadman-token", token);
 
 if (process.argv.includes("--test")) {
-	const { url } = get("config", "deadman", {});
+	const url = conf("wiring.deadman");
 	console.log(await (await fetch(`${url}/test`, { method: "POST", headers: { authorization: `Bearer ${token}` } })).text());
 	process.exit(0);
 }
@@ -80,5 +81,5 @@ try {
 }
 const sub = (await api(`/accounts/${account}/workers/subdomain`)).subdomain;
 const url = `https://${NAME}.${sub}.workers.dev`;
-set("config", "deadman", { url });
+change({ set: { "wiring.deadman": url } }, "deadman/deploy");
 console.log(`deadman ok: ${url} (${subs.length} devices; cron every 5 min; beat token in Keychain log-deadman-token)`);

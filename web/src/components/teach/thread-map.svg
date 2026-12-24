@@ -1,85 +1,157 @@
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 920 460" width="920" height="460" role="img" aria-labelledby="title desc">
-  <title id="title">How Log organizes work</title>
-  <desc id="desc">Main is the outermost room. Rooms can contain rooms and artifacts. Each has its own persistent thread. Threads exchange messages and send jobs to workers, which return results to the requesting thread. Devices share one history on the server.</desc>
-  <style>
-    text{font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;fill:#415955}
-    .title{font-size:21px;font-weight:650;fill:#173e37}
-    .label{font-size:17px;font-weight:600;fill:#173e37}
-    .small{font-size:15px}
-    .violet{fill:#51478a}
-    .wire{fill:none;stroke:#238675;stroke-width:1.8}
-    .icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
-  </style>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 480" width="760" height="480" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title id="title">Open a conversation at any level.</title>
+  <desc id="desc">A file tree with a conversation on every row: Main, the folders inside it, and the files. Observations.md opens into its own conversation, one thread that continues from laptop to phone while short-lived workers branch off and return results to it. An arrow links the Observations.md conversation to the Launch.md conversation in another branch.</desc>
+
   <defs>
-    <g id="thread" class="icon" color="#147766">
-      <path d="M5 2h12q4 0 4 4v7q0 4-4 4h-7l-6 5v-5q-3-.5-3-4V6q0-4 4-4Z" fill="#fff"/>
-      <path d="M6 7h10M6 12h6"/>
-    </g>
-    <g id="file" class="icon" color="#227569">
-      <path d="M3 1h10l6 6v14H3Z M13 1v6h6M7 11h8M7 15h6"/>
-    </g>
-    <g id="node"><circle r="5" stroke="#238675" stroke-width="2" fill="#fcfbf7"/></g>
-    <g id="job" class="icon" color="#6259a3">
-      <rect width="42" height="31" rx="6" fill="#fff"/><path d="m9 9 6 6-6 6m11 0h10"/>
-    </g>
+    <path id="folder" d="M1 -6.5 a2.5 2.5 0 0 1 2.5 -2.5 H9 l3 3 H20.5 a2.5 2.5 0 0 1 2.5 2.5 V7 a2.5 2.5 0 0 1 -2.5 2.5 H3.5 A2.5 2.5 0 0 1 1 7 Z"/>
+    <path id="file" d="M4 -11 H14 L20 -5 V11 H4 Z M14 -11 V-5 H20"/>
+    <path id="bubble" d="M4 -12 H24 a4 4 0 0 1 4 4 V4 a4 4 0 0 1 -4 4 H13 L7 13.5 V8 H4 a4 4 0 0 1 -4 -4 V-8 a4 4 0 0 1 4 -4 Z"/>
+    <path id="lines" d="M7.5 -4.5 H20.5 M7.5 0.5 H16"/>
+    <path id="mini" d="M3 0 H15 a3 3 0 0 1 3 3 V8 a3 3 0 0 1 -3 3 H8 L4 15 V11 H3 a3 3 0 0 1 -3 -3 V3 a3 3 0 0 1 3 -3 Z"/>
+    <path id="prompt" d="M10 12 L15.5 17.5 L10 23 M19 24 H26"/>
+    <linearGradient id="halo" gradientUnits="userSpaceOnUse" x1="0" y1="280.5" x2="0" y2="283.5">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#ffffff"/>
+      <stop offset="52%" stop-color="#faf9f6"/>
+      <stop offset="100%" stop-color="#faf9f6"/>
+    </linearGradient>
   </defs>
-  <rect width="920" height="460" rx="14" fill="#fcfbf7"/>
-  <!-- Multiple views into the same server -->
-  <g text-anchor="middle">
-    <text x="94" y="81" class="title">You</text>
-    <g class="icon" color="#284e48">
-      <rect x="42" y="102" width="85" height="55" rx="5" fill="#fff"/>
-      <path d="M42 157h85l7 7H34Z" fill="#e1eee9"/>
-      <rect x="114" y="123" width="33" height="52" rx="6" fill="#fff"/>
-      <path d="M127 170h7"/>
-    </g>
-    <use xlink:href="#thread" x="73" y="117"/>
-    <use xlink:href="#thread" transform="translate(122 138) scale(.75)"/>
-    <text x="102" y="206" class="label">Open any thread</text>
+
+  <!-- Paper -->
+  <rect x="0.5" y="0.5" width="759" height="479" rx="14" fill="#faf9f6" stroke="#dcd8cd"/>
+
+  <!-- Headline -->
+  <text x="35" y="68" font-size="38" font-weight="700" letter-spacing="-0.8" fill="#1f2937">Open a conversation at any level.</text>
+
+  <!-- The file row opens into its own conversation -->
+  <path d="M454 104 H710 a14 14 0 0 1 14 14 V434 a14 14 0 0 1 -14 14 H454 a14 14 0 0 1 -14 -14 V292 a10 10 0 0 0 -10 -10 H122 a10 10 0 0 1 -10 -10 V252 a10 10 0 0 1 10 -10 H430 a10 10 0 0 0 10 -10 V118 a14 14 0 0 1 14 -14 Z" fill="#ffffff" stroke="#0f766e" stroke-width="2"/>
+
+  <!-- Indentation guides -->
+  <g fill="none" stroke="#c4beaf" stroke-width="1.5">
+    <path d="M48 132 V358 H60 M48 166 H60"/>
+    <path d="M76 180 V310 H90 M76 214 H88"/>
+    <path d="M104 228 V262 H111"/>
+    <path d="M76 372 V406 H90"/>
   </g>
-  <path d="M158 142h36m-30-6-6 6 6 6m24-12 6 6-6 6" class="wire"/>
-  <!-- Containment shows each thread's home. -->
-  <rect x="205" y="20" width="690" height="239" rx="15" fill="#eef7f2" stroke="#498c7d" stroke-width="1.6"/>
-  <use xlink:href="#thread" x="228" y="37"/>
-  <text x="261" y="55" class="title">Main chat</text>
-  <text x="377" y="54">The outermost room</text>
-  <rect x="227" y="75" width="420" height="164" rx="11" fill="#d9eee5" stroke="#7cb2a3"/>
-  <use xlink:href="#thread" x="245" y="89"/>
-  <text x="278" y="106" class="label">Room</text>
-  <rect x="245" y="121" width="212" height="100" rx="9" fill="#c2e3d8" stroke="#7cb2a3"/>
-  <use xlink:href="#thread" x="260" y="131"/>
-  <text x="293" y="148" class="label">Nested room</text>
-  <g transform="translate(12 0)"><g id="artifact">
-    <rect x="259" y="162" width="160" height="46" rx="7" fill="#fff" stroke="#83aa9f"/>
-    <use xlink:href="#file" x="273" y="174"/>
-    <text x="304" y="191" class="label">Artifact</text>
-    <use xlink:href="#thread" x="384" y="173"/>
+
+  <!-- Row leaders, drawn right to left so the dots share columns -->
+  <g fill="none" stroke="#c4beaf" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.1 7.9">
+    <path d="M324 118 H138"/>
+    <path d="M324 166 H206"/>
+    <path d="M324 214 H238"/>
+    <path d="M324 310 H262"/>
+    <path d="M324 358 H190"/>
+    <path d="M324 406 H252"/>
   </g>
+
+  <!-- Folders -->
+  <g fill="#e9e3d2" stroke="#6b6552" stroke-width="1.75" stroke-linejoin="round">
+    <use href="#folder" x="36" y="118"/>
+    <use href="#folder" x="64" y="166"/>
+    <use href="#folder" x="92" y="214"/>
+    <use href="#folder" x="64" y="358"/>
   </g>
-  <use xlink:href="#artifact" x="209"/>
-  <g>
-    <use xlink:href="#thread" x="677" y="87"/><text x="710" y="104" class="label">Memory</text>
-    <use xlink:href="#thread" x="677" y="143"/><text x="710" y="160" class="label">Todos</text>
-    <use xlink:href="#thread" x="677" y="199"/><text x="710" y="216" class="label">References</text>
+
+  <!-- Files -->
+  <g fill="#ffffff" stroke="#6b6552" stroke-width="1.75" stroke-linejoin="round">
+    <use href="#file" x="120" y="262"/>
+    <use href="#file" x="92" y="310"/>
+    <use href="#file" x="92" y="406"/>
   </g>
-  <!-- The bus crosses room boundaries. -->
-  <g class="wire">
-    <path d="M350 208V294M547 208V294M636 239V294M444 221V294M218 259V294M206 294H894"/>
-    <path d="M786 98H844V294M770 154H844M817 210H844" stroke-dasharray="3 5"/>
+
+  <!-- Names -->
+  <g font-size="21" font-weight="500" fill="#1f2937">
+    <text x="70" y="125.5" font-weight="700">Main</text>
+    <text x="98" y="173.5">Research</text>
+    <text x="126" y="221.5">Fieldwork</text>
+    <text x="154" y="269.5" font-weight="600">Observations.md</text>
+    <text x="126" y="317.5">Sources.pdf</text>
+    <text x="98" y="365.5">Product</text>
+    <text x="126" y="413.5">Launch.md</text>
   </g>
-  <use xlink:href="#node" x="218" y="294"/><use xlink:href="#node" x="350" y="294"/>
-  <use xlink:href="#node" x="547" y="294"/><use xlink:href="#node" x="636" y="294"/>
-  <use xlink:href="#node" x="844" y="294"/><use xlink:href="#node" x="444" y="294"/>
-  <text x="102" y="300" text-anchor="middle" class="label">Message bus</text>
-  <path d="M325 294v38m-6-7 6 7 6-7M767 332v-38m-6 7 6-7 6 7" class="icon" color="#6259a3"/>
-  <text x="337" y="320" class="violet">Jobs</text><text x="779" y="320" class="violet">Results</text>
-  <rect x="205" y="337" width="690" height="54" rx="10" fill="#f0edf9" stroke="#a49cc9"/>
-  <text x="102" y="371" text-anchor="middle" class="title violet">Workers</text>
-  <use xlink:href="#job" x="232" y="348"/><use xlink:href="#job" x="288" y="348"/><use xlink:href="#job" x="344" y="348"/>
-  <text x="414" y="370" class="violet">Run parallel jobs and return results to the asking thread.</text>
-  <path d="M25 412H895" stroke="#cedbd5"/>
-  <text x="102" y="441" text-anchor="middle" class="label">Durable history</text><text x="205" y="441">Intent</text>
-  <path d="M262 435h31m-6-5 6 5-6 5M359 435h31m-6-5 6 5-6 5" class="wire"/>
-  <text x="305" y="441">Action</text><text x="402" y="441">Effect</text>
-  <text text-anchor="end" x="895" y="441">Pi Durable · SQLite</text>
+
+  <!-- A conversation on every row -->
+  <g fill="#ffffff" stroke="#0f766e" stroke-width="2" stroke-linejoin="round">
+    <use href="#bubble" x="338" y="118"/>
+    <use href="#bubble" x="338" y="166"/>
+    <use href="#bubble" x="338" y="214"/>
+    <use href="#bubble" x="338" y="310"/>
+    <use href="#bubble" x="338" y="358"/>
+    <use href="#bubble" x="338" y="406"/>
+  </g>
+  <g fill="none" stroke="#0f766e" stroke-width="2" stroke-linecap="round">
+    <use href="#lines" x="338" y="118"/>
+    <use href="#lines" x="338" y="166"/>
+    <use href="#lines" x="338" y="214"/>
+    <use href="#lines" x="338" y="310"/>
+    <use href="#lines" x="338" y="358"/>
+    <use href="#lines" x="338" y="406"/>
+  </g>
+
+  <!-- The open conversation -->
+  <use href="#bubble" x="338" y="262" fill="#0f766e" stroke="#0f766e" stroke-width="2" stroke-linejoin="round"/>
+  <use href="#lines" x="338" y="262" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Cross-branch link, bubble to bubble (bridge halo keeps the panel border clean) -->
+  <path d="M377 260 C432 260 432 404 377 404" fill="none" stroke="url(#halo)" stroke-width="9" stroke-linecap="round"/>
+  <g fill="none" stroke="#b4532a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M377 260 C432 260 432 404 377 404"/>
+    <path d="M385 396 L375 404 L385 412"/>
+  </g>
+  <circle cx="377" cy="260" r="4.5" fill="#b4532a"/>
+  <text x="418" y="447" text-anchor="end" font-size="18" font-weight="500" fill="#9a4420">Conversations can cross branches</text>
+
+  <!-- Panel title -->
+  <text x="464" y="139" font-size="21" font-weight="700" fill="#1f2937">One thread, any device</text>
+
+  <!-- Workers go out: dashed, temporary -->
+  <g fill="none" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4">
+    <path d="M492 230 H526 a10 10 0 0 1 10 10 V253"/>
+    <path d="M492 230 H572 a10 10 0 0 1 10 10 V253"/>
+  </g>
+
+  <!-- Results come back: solid, lasting -->
+  <g fill="none" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M582 292 V310 a10 10 0 0 1 -10 10 H496"/>
+    <path d="M536 292 V320"/>
+    <path d="M504 312 L495 320 L504 328"/>
+  </g>
+
+  <!-- Worker chips -->
+  <g fill="#f4f3ef" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4">
+    <rect x="518" y="254" width="36" height="36" rx="8"/>
+    <rect x="564" y="254" width="36" height="36" rx="8"/>
+  </g>
+  <g fill="none" stroke="#4b5563" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+    <use href="#prompt" x="518" y="254"/>
+    <use href="#prompt" x="564" y="254"/>
+  </g>
+  <g font-size="17.5" font-weight="500" fill="#3f4b56">
+    <text x="612" y="268">Short-lived</text>
+    <text x="612" y="289">workers</text>
+  </g>
+  <text x="518" y="345" font-size="17.5" font-weight="600" fill="#0f766e">Results return</text>
+
+  <!-- The unbroken thread -->
+  <path d="M484 194 V374" fill="none" stroke="#0f766e" stroke-width="4"/>
+  <circle cx="484" cy="230" r="5.5" fill="#ffffff" stroke="#0f766e" stroke-width="2.5"/>
+  <circle cx="484" cy="320" r="7" fill="#0f766e"/>
+
+  <!-- Laptop -->
+  <g fill="#ffffff" stroke="#1f2937" stroke-width="2.25" stroke-linecap="round">
+    <rect x="467" y="166" width="34" height="24" rx="3"/>
+    <path d="M464 194 H504"/>
+  </g>
+  <use href="#mini" x="475" y="171" fill="#0f766e"/>
+  <text x="518" y="178" font-size="20" font-weight="600" fill="#1f2937">Laptop</text>
+  <text x="518" y="200" font-size="17.5" font-weight="500" fill="#3f4b56">Start the work</text>
+
+  <!-- Phone -->
+  <g fill="#ffffff" stroke="#1f2937" stroke-width="2.25" stroke-linecap="round">
+    <rect x="470" y="374" width="28" height="46" rx="5.5"/>
+    <path d="M480 413 H488"/>
+  </g>
+  <use href="#mini" x="475" y="387" fill="#0f766e"/>
+  <text x="518" y="393" font-size="20" font-weight="600" fill="#1f2937">Phone</text>
+  <text x="518" y="415" font-size="17.5" font-weight="500" fill="#3f4b56">Results waiting</text>
 </svg>

@@ -2,9 +2,9 @@
 
 Log is a multithread system for personal work.
 
-Main is the outermost room. Inside it, rooms hold other rooms and artifacts. Each has its own thread you can open directly, even while work continues elsewhere.
+Browse your work like a filesystem rooted at Main. Open a conversation at any folder or file, even while work continues elsewhere.
 
-![Main is the outermost room. Rooms hold other rooms and artifacts. Each has its own thread. A message bus connects threads to each other and to workers that return results.](web/src/components/teach/thread-map.svg)
+![Main is the root of a file tree. Conversations cross branches, and worker results return to the same thread on any device.](web/src/components/teach/thread-map.svg)
 
 ## How it works
 
