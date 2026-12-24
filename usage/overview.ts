@@ -224,6 +224,39 @@ const queryCc = (db: DatabaseSync, from: number, to: number) => {
 	return out;
 };
 
+type ScriptCall = { ts: number; thread: number; provider: string; model: string; cost: number; tokens: Tok };
+// Models a thread's script called itself (llm_query in codemode): they write no entry, only a request span under a
+// pi.tool phase (the `queries` view).
+const queryScriptCalls = (home: string, from: number, to: number): ScriptCall[] => {
+	const path = `${home}/telemetry.sqlite`;
+	if (!existsSync(path)) return [];
+	const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 });
+	try {
+		const rows = db
+			.prepare(
+				`SELECT r.started_us / 1000.0 ts, r.attributes a,
+					(SELECT json_extract(s.attributes, '$."conversation.id"') FROM telemetry_spans s WHERE s.trace_id = r.trace_id AND s.name = 'pi.durable.submit' LIMIT 1) thread
+				FROM telemetry_spans r JOIN telemetry_spans p ON p.id = r.parent_id
+				WHERE r.name = 'pi.ai.request' AND r.started_us >= ? AND r.started_us < ?
+					AND json_extract(p.attributes, '$."task.name"') = 'pi.tool' AND json_extract(r.attributes, '$."cost.total"') > 0`,
+			)
+			.all(from * 1000, to * 1000) as any[];
+		return rows.map((r) => {
+			const a = JSON.parse(r.a);
+			return {
+				ts: Number(r.ts),
+				thread: Number(r.thread) || 0,
+				provider: String(a.provider ?? ""),
+				model: String(a.model ?? ""),
+				cost: Number(a["cost.total"]),
+				tokens: { input: a["usage.input"] ?? 0, output: a["usage.output"] ?? 0, cacheRead: a["usage.cache_read"] ?? 0, cacheWrite: a["usage.cache_write"] ?? 0 },
+			};
+		});
+	} finally {
+		db.close();
+	}
+};
+
 const queryLaptops = (db: DatabaseSync, from: number, to: number) => {
 	const rows = db
 		.prepare(
@@ -303,6 +336,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 			const dayCc = allCc.filter((c) => c.ts >= from && c.ts < to);
 			const prevCc = allCc.filter((c) => c.ts >= prevFrom && c.ts < from);
 			const laptops = queryLaptops(db, from, to);
+			const allScripts = queryScriptCalls(home, prevFrom, to);
 
 			// Payer breakdown for selected day
 			const payerMap = new Map<string, { id: string; label: string; model: string; who: string; billing: string; harness: string; metered: boolean; turns: number; tokens: Tok; usd: number }>();
@@ -370,6 +404,23 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				if (c.cwKind === "bust") t.busts++;
 			}
 
+			for (const c of allScripts) {
+				if (c.ts < from) continue;
+				const p = touchPayer(bucketOf(c.provider, c.model, false, c.provider === "anthropic" ? accountAt(c.ts) : "ap"));
+				p.turns++;
+				p.usd += c.cost;
+				addTok(p.tokens, c.tokens);
+				addTok(allTok, c.tokens);
+				const hb = hourly[Math.max(0, Math.min(23, Math.floor((c.ts - from) / HOUR_MS)))];
+				hb.calls++;
+				hb.tokens += c.tokens.input + c.tokens.cacheRead + c.tokens.cacheWrite + c.tokens.output;
+				hb.io += c.cost;
+				if (c.provider === "google") hb.geminiApi += c.cost;
+				else hb.anthropic += c.cost;
+				const t = threadDay.get(c.thread);
+				if (t) t.usd += c.cost;
+			}
+
 			if (dayCc.length) {
 				for (const c of dayCc) {
 					const personal = c.account === "personal";
@@ -420,7 +471,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 			const meteredUsd = payers.filter((p) => p.metered).reduce((s, p) => s + p.usd, 0);
 			const planEquivUsd = payers.filter((p) => !p.metered).reduce((s, p) => s + p.usd, 0);
 			const totalUsd = meteredUsd + planEquivUsd;
-			const yesterdayTotalUsd = prevCalls.reduce((s, c) => s + c.costTotal, 0) + prevCc.reduce((s, c) => s + c.cost, 0);
+			const yesterdayTotalUsd = prevCalls.reduce((s, c) => s + c.costTotal, 0) + prevCc.reduce((s, c) => s + c.cost, 0) + allScripts.reduce((s, c) => s + (c.ts < from ? c.cost : 0), 0);
 
 			// 7-day Health rollup
 			const anatomy = { cacheWriteColdUsd: 0, cacheWriteBustUsd: 0, cacheWriteTurnUsd: 0, cacheReadUsd: 0, outputUsd: 0, inputUsd: 0, bustCount: 0, coldCount: 0 };

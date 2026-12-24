@@ -89,8 +89,10 @@ export const viewOn = (): boolean => conf("threads.trim");
 const tok = (s: unknown) => Math.round(String(s ?? "").length / 4);
 export const STUB_MIN = 200; // tokens: fallback stub floor for any boundary-straddling toolResult
 const ARG_MAX = 600; // characters: fallback arg clip for any boundary-straddling toolCall
-export const KEEP = 12_000; // tokens: at most this much pre-cold-gap raw tool output stays verbatim; older turns collapse
-export const COLD_GAP_MS = 60 * 60_000; // 1 hour: only advance the stub boundary across a cold gap, never while warm
+export const KEEP = 12_000; // default tokens kept verbatim before a cold gap
+export const COLD_GAP_MS = 60 * 60_000; // default cold gap (1 hour)
+const keepTokens = () => conf("threads.trimKeep");
+const coldGapMs = () => conf("threads.coldGapMin") * 60_000;
 
 // Every "Updated system prompt section" since the last compaction stays in the transcript; folding them into one
 // leading system message removes duplicate toolsAdded/section snapshots with zero warm cache busts (cold-gap only).
@@ -115,6 +117,7 @@ export const currentTurnStart = (messages: readonly any[]) => {
 // or -1 if no cold gap has occurred since the last compaction. Routine lean wakes do not touch the full-view cache,
 // so they do not reset lastAsstTs; mid-turn steers (after stopReason === "toolUse") never advance the cut.
 export const coldLimit = (messages: readonly any[], limit = currentTurnStart(messages)) => {
+	const gapMs = coldGapMs();
 	let lastAsstTs: number | undefined;
 	let lastAsstStop: string | undefined;
 	let inRoutine = false;
@@ -125,7 +128,7 @@ export const coldLimit = (messages: readonly any[], limit = currentTurnStart(mes
 		if (m.role === "user") {
 			if (lastAsstStop !== "toolUse") {
 				inRoutine = ROUTINE.test(textOf(m.content).trimStart());
-				if (!inRoutine && lastAsstTs !== undefined && typeof m.timestamp === "number" && m.timestamp - lastAsstTs > COLD_GAP_MS) {
+				if (!inRoutine && lastAsstTs !== undefined && typeof m.timestamp === "number" && m.timestamp - lastAsstTs > gapMs) {
 					cut = i;
 				}
 			}
@@ -138,17 +141,18 @@ export const coldLimit = (messages: readonly any[], limit = currentTurnStart(mes
 };
 
 const sizeOf = (m: any) => tok(m.role === "toolResult" ? resultText(m.content) : typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""));
-// The first message sent whole: walk back from the latest cold gap `cut` keeping at most KEEP tokens of pre-cut raw
-// tool outputs verbatim; if even the single turn before `cut` exceeds KEEP, `start = cut` (its user message and final
+// The first message sent whole: walk back from the latest cold gap `cut` keeping at most threads.trimKeep tokens of pre-cut raw
+// tool outputs verbatim; if even the single turn before `cut` exceeds it, `start = cut` (its user message and final
 // assistant reply still stay verbatim, while its stale tool calls/results collapse). Never lands mid-tool-loop.
-// Frozen across all warm turns and tool loops; only advances when a new turn starts after > COLD_GAP_MS idle.
+// Frozen across all warm turns and tool loops; only advances when a new turn starts after > threads.coldGapMin idle.
 export const boundary = (messages: readonly any[]) => {
+	const keep = keepTokens();
 	const cut = coldLimit(messages);
 	if (cut <= 0) return -1;
 	const pos: number[] = [];
 	let total = 0;
 	for (let i = 0; i < cut; i++) pos.push(total), (total += sizeOf(messages[i]));
-	if (total <= KEEP) return -1;
+	if (total <= keep) return -1;
 	// Track open toolCall IDs so we never pick a mid-turn steer user message while a tool call is still unresolved.
 	const cleanUser = new Set<number>();
 	const openCalls = new Set<string>();
@@ -163,7 +167,7 @@ export const boundary = (messages: readonly any[]) => {
 	}
 	let start = cut;
 	for (let i = cut - 1; i >= 0; i--) {
-		if (total - pos[i] > KEEP) break;
+		if (total - pos[i] > keep) break;
 		if (cleanUser.has(i)) start = i;
 	}
 	return start;

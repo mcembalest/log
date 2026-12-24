@@ -411,10 +411,11 @@ const components: Components = {
 // The user's own messages: same markdown, but a ```live block they type shows as code rather than running.
 const mineComponents: Components = { p: tweetParagraph, table: components.table, a: components.a, img: components.img, code: components.code }
 
+const gfmPlugin: PluggableList[number] = [remarkGfm, { singleTilde: false }]
 const mathPlugins: PluggableList = [[remarkMath, { singleDollarTextMath: false }], remarkLatex]
 const katexRehype: PluggableList = [[rehypeKatex, { throwOnError: false, strict: "ignore" }]]
-const assistantPlugins: PluggableList = [remarkGfm, ...mathPlugins]
-const minePlugins: PluggableList = [remarkGfm, ...mathPlugins, remarkBreaks]
+const assistantPlugins: PluggableList = [gfmPlugin, ...mathPlugins]
+const minePlugins: PluggableList = [gfmPlugin, ...mathPlugins, remarkBreaks]
 // Artifact markdown may carry HTML (sanitized, htmlSchema.ts); chat messages never do. KaTeX runs after sanitize.
 const viewerRehype: PluggableList = [rehypeRaw, [rehypeSanitize, htmlSchema], ...katexRehype, rehypeFragmentLinks, rehypeToc]
 

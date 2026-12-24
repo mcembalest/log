@@ -1,97 +1,98 @@
 # log-server
 
-A durable, multi-provider personal agent workspace backed by one SQLite file. Every chat message, tool trace, memory topic, persistent user preference, todo, artifact version, and usage record lives in one append-only database—served through a main chat, rooms, per-artifact threads, a live terminal grid, and an interactive React UI.
+**One SQLite file. One declarative config. One TypeScript server.**
 
-Built in TypeScript on [Bun](https://bun.sh), [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable), [chord](https://www.npmjs.com/package/@earendil-works/chord), React + Vite + [shadcn/ui](https://ui.shadcn.com), and optional [Rex](https://www.superlogical.com/rex/docs/what-is-rex) terminal workers. Full design notes: **[docs/Log.md](docs/Log.md)**.
+A durable, multi-provider personal agent workspace built on [Bun](https://bun.sh), [pi-durable](https://www.npmjs.com/package/@earendil-works/pi-durable), [chord](https://www.npmjs.com/package/@earendil-works/chord), and React + [shadcn/ui](https://ui.shadcn.com). Every conversation, tool trace, memory version, preference, todo, artifact, and cost record lives in one append-only database—served through a main chat, nested rooms, per-artifact threads, a contact card that controls every setting, and optional contained workers. Full design: **[docs/Log.md](docs/Log.md)**.
 
----
-
-## Architecture
-
-```mermaid
-flowchart LR
-  UI["Web UI · Mobile · macOS Menu Bar<br/>(React 19 · Vite · xterm · KaTeX)"] <-->|HTTP / SSE| SRV["log.ts<br/>Durable Agent Server"]
-  SRV <--> DB[("log.sqlite<br/>Append-Only Threads · Memory ·<br/>Preferences · Todos · Artifacts")]
-  SRV <--> LLM["Multi-Provider Frontier LLMs<br/>Anthropic · Google · OpenAI<br/>(Prefix-Stable View · Auto-Failover)"]
-  SRV <--> CM["Sandboxed Code Mode (QuickJS)<br/>DuckDB SQL · System One · System Two<br/>Live JS / SQL / Bash AST Wiring"]
-  SRV <--> MAIL["Typed Mail Bus & Blackboard<br/>Verified Refs · System One Triage"]
-  MAIL <--> ORG["Specialized Threads & Rooms<br/>Memory · Todos · Artifacts · Ref · Usage · UI"]
-  SRV <--> REX["Rex Terminal Spreadsheet<br/>Contained Workers · Live Viewers"]
-```
-
-## Core Capabilities
-
-| Subsystem | What it does | Entry points |
-|---|---|---|
-| **Durable SQLite & Lossless Context** | One append-only `log.sqlite` holds every thread. Prefix-stable per-call views preserve KV-cache hits while warm, collapse old tool outputs across idle boundaries into on-demand `tools.history` pointers, and compact without lossy model summaries (keeping pinned rules, exact user preferences, live keys, open todos, and verbatim user turns). Manual `handoff` starts a clean context on demand. | [harness/view.ts](harness/view.ts), [harness/compaction.ts](harness/compaction.ts), [harness/handoff.ts](harness/handoff.ts), [memory/history.ts](memory/history.ts) |
-| **Hybrid Code Mode & Live AST Wiring** | Scripts execute in a QuickJS sandbox with native DuckDB SQL (`tools.sql`), cached TracePress trace analysis (`tools.tracepress` with `Noul`/`Choice` System One map + frontier reduce), `16×`-concurrent System One classifiers (`models.classify` across TypeSafe `jev`, Google `gemini-decision-2`, Cloudflare `@cf/cloudflare/clef-2`, and local Liquid `d1`), metered fresh-context System Two calls (`tools.llm_query`), loops, recursion, and conditional gates. Every block renders inline as a full-width JS AST dataflow diagram with nested relational-algebra SQL operator DAGs (`R`, `σ`, `π`, `γ`, `∪`, `⋈`, `τ`), decomposed shell loops/pipelines, and System One probability bars. | [harness/codemode.ts](harness/codemode.ts), [harness/sql.ts](harness/sql.ts), [harness/tracepress.ts](harness/tracepress.ts), [harness/llm-query.ts](harness/llm-query.ts), [web/src/lib/js-dataflow.ts](web/src/lib/js-dataflow.ts), [web/src/lib/bash-subcircuit.ts](web/src/lib/bash-subcircuit.ts) |
-| **Multi-Provider Harness & Failover** | Runs across Anthropic, Google, and OpenAI behind one capability registry with automatic provider failover, automatic image fitting, lazy on-demand tool namespace docs (`describeNamespace`), and parked Code Mode VMs across approval gates. | [harness/harness.ts](harness/harness.ts), [harness/models.ts](harness/models.ts), [harness/failover.ts](harness/failover.ts) |
-| **Semantic Recall & Typed Thread Mail** | Local embeddings retrieve candidate memory and past turns; a single shared-prefill System One gate drops irrelevant recall noise and triages inter-thread mail before waking idle threads. Messages carry `kind` (`ask`, `report`, `fyi`) and automatically verified `refs` (`commit:`, `entry:`, `todo:`, `path:`). | [memory/recall.ts](memory/recall.ts), [harness/mail.ts](harness/mail.ts), [harness/refs.ts](harness/refs.ts), [server/blackboard.ts](server/blackboard.ts) |
-| **Artifacts, Rooms & Per-Thread UI** | Versioned HTML, React, Markdown, SVG, and file-backed artifacts organized in nested rooms, each with its own dedicated agent thread and customizable layout/theme/panels. | [artifacts/artifacts.ts](artifacts/artifacts.ts), [artifacts/rooms.ts](artifacts/rooms.ts), [artifacts/clothes.ts](artifacts/clothes.ts) |
-| **Jobs, Usage & Formal Specs** | Each job is one program with one record: Claude Code in a container on its own git worktree, structured output in, no terminal typing or screen reading. Every Usage metric opens its underlying SQL query; TLA+ specs plus a SQLite trace checker verify concurrency and lifecycle invariants. | [workers/runner.ts](workers/runner.ts), [usage/views.sql](usage/views.sql), [specs/tla/](specs/tla/) |
+![Code Mode circuit: DuckDB relational algebra plan, parallel System One probability bars, and artifact update rendered live from one script](docs/shots/wiring.png)
+*One Code Mode action: DuckDB joins two Parquet tables (`4.2 MB → 128 B`), fans out 12 parallel System One judgments, and updates an artifact—rendered inline from the live AST, SQL operator plan, and model probabilities.*
 
 ---
 
-## Interface
+## Simple underneath
 
-Screenshots rendered from the bundled standalone demo (`web/demo`) with synthetic data. Desktop uses a persistent left rail beside the active view; mobile adapts to a compact bottom bar.
+- **One append-only database (`log.sqlite`):** every thread, tool call, memory revision, persistent preference, todo, artifact version, and usage row lives in one SQLite file. Nothing is silently overwritten; conversations outlive every window and restart.
+- **One declarative config (`config.json`):** Log is a function of a single typed schema ([server/config.ts](server/config.ts)). Every setting—models, accounts, failover order, codemode budgets, plugins, folders, ports, and organ roles—is one line in the schema, mirrored to `$LOG_HOME/config.json` and tracked as immutable generations with one-click rollback.
+- **One server, any provider:** runs across Anthropic, Google Gemini, OpenAI, and local OpenAI-compatible endpoints behind one capability registry ([harness/harness.ts](harness/harness.ts)) with automatic circuit-breaker failover ([harness/failover.ts](harness/failover.ts)).
+- **One program per job:** long or parallel work runs via `rexcel run` ([workers/runner.ts](workers/runner.ts))—each job is one program with one structured record, running Claude Code in an isolated container on its own git worktree and landed explicitly. No terminal scraping, no middleware relays.
+
+---
+
+## What makes it different
+
+### Code Mode circuits
+Instead of pushing megabytes of raw tool output through a model's context window turn by turn, an agent writes one JavaScript script inside a QuickJS sandbox ([harness/codemode.ts](harness/codemode.ts)) that composes:
+
+- **DuckDB SQL** (`tools.sql`) with live relational-algebra plans (`R`, `σ`, `π`, `γ`, `⋈`, `τ`).
+- **System One classifiers** (`models.classify`)—single-prefill, zero-output-token typed evaluators (`bool`, `choice`, `score`) faster than an LLM, returning calibrated probability distributions in parallel across TypeSafe, Google, Cloudflare, and local backends.
+- **Fresh-context System Two sub-calls** (`tools.llm_query` / `models.complete`)—metered, spend-capped, and optionally recursive to arbitrary depth, keeping bulk reasoning out of the parent context.
+- **Standard code**—loops, branches, joins, and ordinary tool calls.
+
+Every script automatically parses into an inline dataflow circuit ([web/src/lib/js-dataflow.ts](web/src/lib/js-dataflow.ts)) with nested SQL DAGs, decomposed shell pipelines, byte-compression ratios, and System One probability bars.
+
+### Lossless, cache-preserving context
+Warm turns stay strictly append-only so prompt caches stay hot ([harness/view.ts](harness/view.ts)). Across idle gaps, older tool outputs collapse into compact one-line pointers searchable via `tools.history`. Compaction never asks a model to summarize—it keeps pinned memory, exact user preferences, live keys, open todos, and verbatim user messages ([harness/compaction.ts](harness/compaction.ts)).
 
 <table>
   <tr>
     <td width="50%">
-      <strong>Main thread &amp; live reasoning</strong><br/>
-      Interleaved thinking toggle, tool traces, KaTeX math, Context inspector, and Raw log.<br/><br/>
-      <img src="docs/shots/chat.png" alt="Main thread" />
+      <strong>Context sawtooth &amp; cache composition</strong><br/>
+      Live prompt breakdown, compaction ceiling, and per-call history.<br/><br/>
+      <img src="docs/shots/context.png" alt="Context sawtooth history" />
     </td>
     <td width="50%">
-      <strong>Code Mode AST wiring diagram</strong><br/>
-      Side-by-side script + live dataflow circuit, byte-compression strip, SQL DAGs, and System One bars.<br/><br/>
-      <img src="docs/shots/wiring.png" alt="Codemode wiring diagram" />
+      <strong>Interactive token treemap</strong><br/>
+      Every tile opens the exact slice of context sent to the model.<br/><br/>
+      <img src="docs/shots/context-map.png" alt="Context token treemap" />
+    </td>
+  </tr>
+</table>
+
+### Rooms, artifacts &amp; per-thread UI
+Versioned HTML, React, Markdown, SVG, and file-backed artifacts live inside nested rooms ([artifacts/](artifacts/)). Every artifact owns a durable thread and can customize its own panels, layout, and theme ([artifacts/clothes.ts](artifacts/clothes.ts)).
+
+<table>
+  <tr>
+    <td width="50%">
+      <strong>Rooms &amp; artifacts</strong><br/>
+      Column and grid views with inline previews and active thread badges.<br/><br/>
+      <img src="docs/shots/artifacts.png" alt="Rooms and artifacts browser" />
+    </td>
+    <td width="50%">
+      <strong>Artifact beside its thread</strong><br/>
+      Live preview paired directly with its owning conversation.<br/><br/>
+      <img src="docs/shots/artifact.png" alt="Artifact and thread view" />
     </td>
   </tr>
   <tr>
-    <td>
-      <strong>Context sawtooth history</strong><br/>
-      Per-call prompt composition, cache hit ratio, and compaction boundaries.<br/><br/>
-      <img src="docs/shots/context.png" alt="Context bars" />
-    </td>
-    <td>
-      <strong>Interactive token-share treemap</strong><br/>
-      Every tile inspects the exact slice of context sent to the model.<br/><br/>
-      <img src="docs/shots/context-map.png" alt="Context token map" />
-    </td>
-  </tr>
-  <tr>
-    <td>
-      <strong>Rooms &amp; artifacts browser</strong><br/>
-      Finder-style Columns and Grid views with inline previews and live thread badges.<br/><br/>
-      <img src="docs/shots/artifacts.png" alt="Artifacts browser" />
-    </td>
-    <td>
-      <strong>Artifact + dedicated thread</strong><br/>
-      Versioned live preview paired side-by-side with its owning conversation.<br/><br/>
-      <img src="docs/shots/artifact.png" alt="Artifact and thread" />
-    </td>
-  </tr>
-  <tr>
-    <td>
-      <strong>Workers terminal spreadsheet</strong><br/>
-      Jobs and live terminals side by side, with inline approval cards.<br/><br/>
-      <img src="docs/shots/sheet.png" alt="Workers sheet" />
-    </td>
     <td>
       <strong>Shared todos &amp; decision gates</strong><br/>
-      Grouped by owner with one-click approval cards and expandable detail.<br/><br/>
-      <img src="docs/shots/todos.png" alt="Todos" />
+      One shared list across threads, with one-tap approval cards.<br/><br/>
+      <img src="docs/shots/todos.png" alt="Todos and decision gates" />
+    </td>
+    <td>
+      <strong>Workers &amp; live terminals</strong><br/>
+      Contained jobs and live Rex terminals side by side.<br/><br/>
+      <img src="docs/shots/sheet.png" alt="Workers terminal view" />
     </td>
   </tr>
 </table>
 
 <details>
-<summary><strong>Mobile view (390 px)</strong></summary>
+<summary><strong>Main chat &amp; mobile view (390 px)</strong></summary>
 <br/>
-<img src="docs/shots/phone.png" width="320" alt="Mobile interface" />
+<table>
+  <tr>
+    <td width="65%"><img src="docs/shots/chat.png" alt="Main chat view" /></td>
+    <td width="35%"><img src="docs/shots/phone.png" alt="Mobile view" /></td>
+  </tr>
+</table>
 </details>
+
+### Typed thread mail, verifiable usage &amp; TLA+ specs
+- **Typed mail ([harness/mail.ts](harness/mail.ts), [harness/refs.ts](harness/refs.ts)):** threads exchange `ask`, `report`, and `fyi` messages carrying refs (`commit:`, `entry:`, `todo:`, `path:`) verified automatically on send, triaged by System One before waking idle threads.
+- **Provenance on every number ([usage/views.sql](usage/views.sql)):** every cost and token figure in Usage opens the exact SQL query and underlying rows.
+- **Formal models ([specs/tla/](specs/tla/)):** TLA+ specifications (`TodoLifecycle`, `LandLock`, `MailDelivery`) paired with a SQLite trace checker.
 
 ---
 
@@ -99,27 +100,22 @@ Screenshots rendered from the bundled standalone demo (`web/demo`) with syntheti
 
 | Path | Responsibility |
 |---|---|
-| [log.ts](log.ts) | HTTP/SSE server, API routes, main chat, and harness wiring |
-| [harness/](harness/) | Per-call views ([view.ts](harness/view.ts)), lossless compaction ([compaction.ts](harness/compaction.ts)), manual handoff ([handoff.ts](harness/handoff.ts)), mail & verified refs ([mail.ts](harness/mail.ts), [refs.ts](harness/refs.ts)), multi-provider adapters & failover ([models.ts](harness/models.ts), [failover.ts](harness/failover.ts)), System One classifiers ([google-decisions.ts](harness/google-decisions.ts)), sandboxed `codemode` ([codemode.ts](harness/codemode.ts)), System Two sub-calls ([llm-query.ts](harness/llm-query.ts)), DuckDB SQL ([sql.ts](harness/sql.ts)), and TracePress trace analysis ([tracepress.ts](harness/tracepress.ts)) |
-| [memory/](memory/) | Append-only memory topics ([memtable.ts](memory/memtable.ts)), pinned core ([pins.ts](memory/pins.ts)), persistent preferences ([standing.ts](memory/standing.ts)), thread keys ([keys.ts](memory/keys.ts)), semantic recall ([recall.ts](memory/recall.ts)), verbatim history search ([history.ts](memory/history.ts)), and incident logging ([incident.ts](memory/incident.ts)) |
-| [artifacts/](artifacts/) | Versioned artifacts & file-backed sync ([artifacts.ts](artifacts/artifacts.ts), [filebacked.ts](artifacts/filebacked.ts)), rooms ([rooms.ts](artifacts/rooms.ts)), tool surface ([tool.ts](artifacts/tool.ts)), per-thread UI/themes ([clothes.ts](artifacts/clothes.ts)), and rendering ([render.ts](artifacts/render.ts), [pdf.ts](artifacts/pdf.ts)) |
-| [todos/](todos/) | Shared todo list, ownership, gates, cost caps, and weekly review ([todos.ts](todos/todos.ts), [owners.ts](todos/owners.ts)) |
-| [ref/](ref/) | Reference library file viewer ([files.ts](ref/files.ts)), reading position sync ([reading.ts](ref/reading.ts)), and mentions ([mentions.ts](ref/mentions.ts)) |
-| [usage/](usage/) | Named SQL views ([views.sql](usage/views.sql)), overview ([overview.ts](usage/overview.ts)), cost/compaction settings ([cost.ts](usage/cost.ts)), daily flow & reactions ([flow.ts](usage/flow.ts), [reactions.ts](usage/reactions.ts)), and UI telemetry ([use.ts](usage/use.ts)) |
-| [workers/](workers/) & [rexcel](rexcel) | Jobs ([runner.ts](workers/runner.ts)), landing and cleanup ([jobs.ts](workers/jobs.ts)), the live terminal view ([sheet.ts](workers/sheet.ts)), containers ([contained](workers/contained)), git guardrails ([safegit.ts](workers/safegit.ts)), and [DESIGN.md](workers/DESIGN.md) |
-| [server/](server/) | The one config, with generations and rollback ([config.ts](server/config.ts), [config-api.ts](server/config-api.ts)), instance layout ([organs.ts](server/organs.ts), [places.ts](server/places.ts), [plugins.ts](server/plugins.ts)), key-value state ([state.ts](server/state.ts)), listeners ([listeners.ts](server/listeners.ts)), steering ([steer.ts](server/steer.ts)), health & watchdog ([heal.ts](server/heal.ts), [watchdog.ts](server/watchdog.ts)), Keychain secrets ([secrets.ts](server/secrets.ts)), and Web Push ([push.ts](server/push.ts)) |
-| [explorer/](explorer/) | Interactive system explorer and semantic work atlas ([api.ts](explorer/api.ts), [atlas.ts](explorer/atlas.ts), [semantic.ts](explorer/semantic.ts)) |
-| [web/](web/) | React 19 + Vite + Tailwind + shadcn/ui client ([App.tsx](web/src/App.tsx)), AST/SQL/bash/System One wiring ([Codemode.tsx](web/src/components/Codemode.tsx), [AstDataflowDiagram.tsx](web/src/components/AstDataflowDiagram.tsx), [js-dataflow.ts](web/src/lib/js-dataflow.ts), [bash-subcircuit.ts](web/src/lib/bash-subcircuit.ts), [SqlWiring.tsx](web/src/components/SqlWiring.tsx), [Sys1Wiring.tsx](web/src/components/Sys1Wiring.tsx)), QuickJump (`⌘K`), KaTeX, xterm cels, and standalone demo (`web/demo`) |
-| [specs/tla/](specs/tla/) | TLA+ concurrency & lifecycle models ([TodoLifecycle.tla](specs/tla/TodoLifecycle.tla), [LandLock.tla](specs/tla/LandLock.tla), [MailDelivery.tla](specs/tla/MailDelivery.tla)), runner ([run.sh](specs/tla/run.sh)), and SQLite trace checker ([todo-trace.ts](specs/tla/todo-trace.ts)) |
-| [deadman/](deadman/) | Off-host Cloudflare Worker dead-man switch with Web Push alerts ([worker.ts](deadman/worker.ts)) |
-| [app/](app/) | Lightweight macOS menu bar wrapper ([log.swift](app/log.swift), [build](app/build)) |
-| [docs/Log.md](docs/Log.md) | Architecture design: principles, organs, protocols, seams, and open questions |
+| [log.ts](log.ts) | HTTP/SSE server, routes, main thread, and harness wiring |
+| [server/](server/) | Declarative config &amp; generations ([config.ts](server/config.ts), [config-api.ts](server/config-api.ts)), state, plugins, places, organs, listeners, health, secrets, push |
+| [harness/](harness/) | Prefix-stable views, lossless compaction, handoff, multi-provider adapters &amp; failover, QuickJS `codemode`, DuckDB SQL, System One, recursive `llm_query`, TracePress, mail &amp; refs |
+| [memory/](memory/) | Versioned memory topics, pinned core, standing preferences, thread keys, semantic recall, verbatim history search |
+| [artifacts/](artifacts/) | Versioned &amp; file-backed artifacts, nested rooms, per-thread UI (`clothes.ts`), PDF &amp; frame rendering |
+| [todos/](todos/) | Shared todo list, ownership, decision gates, cost caps, weekly review |
+| [workers/](workers/) &amp; [rexcel](rexcel) | Contained &amp; local jobs ([runner.ts](workers/runner.ts)), landing, git guardrails, live terminal view, [DESIGN.md](workers/DESIGN.md) |
+| [usage/](usage/) &amp; [explorer/](explorer/) | Named SQL views, overview, flow, reactions, system explorer &amp; semantic atlas |
+| [web/](web/) &amp; [app/](app/) | React 19 + Vite + shadcn/ui client, AST/SQL/bash/Sys1 circuit renderer, standalone demo (`web/demo`), macOS menu bar wrapper |
+| [specs/tla/](specs/tla/) &amp; [deadman/](deadman/) | TLA+ concurrency specs, SQLite trace checker, off-host Cloudflare dead-man Worker |
 
 ---
 
 ## Quickstart
 
-Requires [Bun](https://bun.sh) (plus Node for Vite's production bundle) and at least one provider key in `~/.pi/agent/auth.json` (Anthropic, Google Gemini, or OpenAI).
+Requires [Bun](https://bun.sh) (plus Node for Vite's production build) and at least one provider sign-in or API key in `~/.pi/agent/auth.json` (Anthropic, Google Gemini, or OpenAI).
 
 ```bash
 bun install --frozen-lockfile
@@ -127,20 +123,28 @@ bun install --frozen-lockfile
 bun log.ts
 ```
 
-Open `http://localhost:4747`. Workers ([workers/](workers/) and [rexcel](rexcel)) require [Rex](https://www.superlogical.com/rex/docs/what-is-rex) and macOS containers; without them, the chat, rooms, artifacts, memory, todos, usage, and web UI run standalone.
+Open `http://localhost:4747`. Click the avatar at the top to open the contact card and control every setting, or manage the declarative config directly:
 
-### Environment Variables
+```bash
+bun server/config.ts export                 # print active overrides as JSON
+bun server/config.ts apply my-config.json   # validate & switch atomically
+bun server/config.ts rollback 2             # roll back to an earlier generation
+```
+
+Workers ([workers/](workers/) and [rexcel](rexcel)) require [Rex](https://www.superlogical.com/rex/docs/what-is-rex) and macOS containers; without them, chat, rooms, artifacts, memory, todos, usage, and the web UI run standalone.
+
+### Environment
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `LOG_HOME` | platform state dir | Holds `log.sqlite`, `organs.json`, and optional `places.json` |
-| `REXCEL_PORT` | `4747` | HTTP / SSE server port |
-| `LOG_TZ` | local timezone | Day boundary for usage and daily rounds |
+| `LOG_HOME` | platform state dir | Holds `log.sqlite` and `config.json` |
+| `LOG_CONFIG` | `$LOG_HOME/config.json` | Point Log at any declarative config file |
+| `REXCEL_PORT` | `4747` (or `system.port`) | Override HTTP / SSE server port |
 
 ### Verification
 
 ```bash
-bun test harness/ memory/ server/ workers/   # Unit & integration test suites
+bun test harness/ memory/ server/ workers/   # Unit & integration tests
 (cd web && bun run build)                    # Strict frontend typecheck + bundle
 (cd specs/tla && ./run.sh)                   # TLA+ model checks + SQLite trace check
 ```
@@ -149,4 +153,4 @@ bun test harness/ memory/ server/ workers/   # Unit & integration test suites
 
 ## Export Note
 
-Exported from a live personal instance through an allow-list and automated sanitizer that strips private integrations, history, credentials, and instance paths. Personal plugins (email, backups, publishing, voice) sit behind [server/plugins.ts](server/plugins.ts) and are omitted here.
+Exported from a live personal instance through an allow-list and automated sanitizer that strips private integrations, history, credentials, and instance paths. Personal plugins live behind [server/plugins.ts](server/plugins.ts) and are omitted here.

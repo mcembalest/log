@@ -17,6 +17,8 @@ for (const block of src.split(/\n(?=-- @name )/).slice(1)) {
 const expand = (sql) => sql.replace(/@([\w-]+)/g, (_, n) => expand(views[n].sql));
 
 // params: thread, todo, job (ids), from/to (ms; override the day). Views read them as :thread, :todo, :job, :from, :to.
+// A job's id in the name of its worktree: run-YYYYMMDD-HHMMSS-hex, or an older job's YYYYMMDD-HHMMSS-ADDR.
+const JOB = /(run-\d{8}-\d{6}-[0-9a-f]+|\d{8}-\d{6}-[.\d]+)/;
 // jobCost: {jobId: usd} from cost-items.ts (GET /api/cost/items .jobs), the pills' price: a record's cost less the calls
 // another job's run owns when one Claude Code session served several jobs. Without it a job costs its record's usage.cost.
 export const run = (name, { day, rows = false, home = process.env.LOG_HOME ?? `${homedir()}/.log`, jobsHome = `${homedir()}/.rexcel`, params = {}, jobCost = {}, ledger = {}, itemParts = [] } = {}) => {
@@ -31,7 +33,9 @@ export const run = (name, { day, rows = false, home = process.env.LOG_HOME ?? `$
 		const ins = db.prepare("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)"), dir = `${jobsHome}/jobs`;
 		// A continue job (no brief, no todo, same cel and Claude Code session as the job before it) takes that job's todo,
 		// as cost-items.ts's inherit gives the pills.
+		const runOf = new Map(); // session -> the job that ran in it (jobs with no worktree of their own to name them)
 		for (const j of inherit(readJobs(dir))) {
+			if (j.id.startsWith("run-")) for (const s of j.usage?.sessions ?? []) runOf.set(s, j.id);
 			ins.run(j.id, +j.set || null, +j.end || null, +j.from || null, j.todo ?? null, j.name ?? j.brief ?? null, j.model ?? null, String(j.outcome ?? "?").split(/[ :]/)[0], jobCost[j.id] ?? j.usage?.cost ?? 0, +j.start || null, JSON.stringify(j.usage?.sessions ?? []));
 		}
 		// Claude Code calls (log_state "cc-call": workers, the user's own sessions, checkers), priced by claudecode.ts's table into
@@ -44,7 +48,7 @@ export const run = (name, { day, rows = false, home = process.env.LOG_HOME ?? `$
 		const cc = db.prepare("INSERT INTO cc VALUES (?,?,?,?,?,?,?,?)");
 		for (const { key, value } of db.prepare("SELECT key, value FROM l.log_state WHERE store = 'cc-call' AND json_extract(value, '$.at') >= ? AND json_extract(value, '$.at') < ?").all(/^(days|lifetime)/.test(name) || /@(days|lifetime)/.test(views[name]?.sql ?? "") ? 0 : from - 30 * 86_400_000, to + 86_400_000)) {
 			const c = JSON.parse(value);
-			cc.run(key, c.at, c.model ?? null, c.cwd ?? null, c.session ?? null, c.cwd?.match(/(\d{8}-\d{6}-[.\d]+)/)?.[1] ?? null, price(c.model, c.tokens ?? {}) ?? 0, c.wait ?? null);
+			cc.run(key, c.at, c.model ?? null, c.cwd ?? null, c.session ?? null, runOf.get(c.session) ?? c.cwd?.match(JOB)?.[1] ?? null, price(c.model, c.tokens ?? {}) ?? 0, c.wait ?? null);
 		}
 		// ledger: costhistory's lifetime per thread (GET /api/cost/daily .threads, every call telemetry and pi-durable's ledger
 		// know of) and its warm-up pings per thread (.warm.threads), into scratch `ledger` (thread, usd, warm): what lifetime
@@ -72,12 +76,14 @@ export const run = (name, { day, rows = false, home = process.env.LOG_HOME ?? `$
 		// `cctool` (id, at, ended, name, what, job, cwd, sub, error), only when the view's SQL reads them.
 		if (/t\.telemetry_spans|\bcctool\b/.test(expand(v.sql))) {
 			db.exec(`ATTACH 'file:${home}/telemetry.sqlite?mode=ro' AS t`);
+		}
+		if (/\bcctool\b/.test(expand(v.sql))) {
 			db.exec("CREATE TABLE cctool (id TEXT, at INTEGER, ended INTEGER, name TEXT, what TEXT, job TEXT, cwd TEXT, sub INTEGER, error INTEGER)");
 			const ct = db.prepare("INSERT INTO cctool VALUES (?,?,?,?,?,?,?,?,?)");
 			const q = db.prepare("SELECT u.key k, u.value uv, r.value rv FROM l.log_state u LEFT JOIN l.log_state r ON r.store = 'cc-tool' AND r.key = 'r:' || substr(u.key, 3) WHERE u.store = 'cc-tool' AND u.key LIKE 'u:%' AND json_extract(u.value, '$.at') >= ? AND json_extract(u.value, '$.at') < ?");
 			for (const { k, uv, rv } of q.all(from, to)) {
 				const u = JSON.parse(uv), r = rv ? JSON.parse(rv) : null;
-				ct.run(k.slice(2), u.at, r?.at ?? null, u.name ?? null, u.what ?? null, u.cwd?.match(/(\d{8}-\d{6}-[.\d]+)/)?.[1] ?? null, u.cwd ?? null, u.sub ? 1 : 0, r?.error ? 1 : 0);
+				ct.run(k.slice(2), u.at, r?.at ?? null, u.name ?? null, u.what ?? null, u.cwd?.match(JOB)?.[1] ?? null, u.cwd ?? null, u.sub ? 1 : 0, r?.error ? 1 : 0);
 			}
 		}
 		if (/\bitem_parts\b/.test(expand(v.sql))) {

@@ -138,7 +138,7 @@ interface ThreadDriverOption {
 }
 
 // models: log.ts MODELS; current: the thread model's alias and the Neon plan; authPath: pi's auth.json.
-export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson }: {
+export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson, workerReady }: {
 	home?: string;
 	models: Record<string, { provider: string; modelId: string }>;
 	model: string;
@@ -146,6 +146,7 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 	plans: readonly string[];
 	authPath: string;
 	claudeJson?: string;
+	workerReady?: { ap: boolean; personal: boolean };
 }) => {
 	const threads: ThreadDriverOption[] = [];
 	const auth = readJson(authPath);
@@ -160,7 +161,8 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 			const agyPlans = hasDirectGoogle ? plans.filter((p) => p !== "key") : plans;
 			for (const plan of agyPlans) threads.push({ id: `${alias}:${plan}`, model: alias, plan, quota: plan === "pro" ? "ai-pro" : "api-key", label: name, ...account("agy", plan, authPath), how: `${(NEON_PAYER as Record<string, string>)[plan] ?? plan} · ${harness}` });
 		} else if (m.provider === "anthropic") {
-			threads.push({ id: `${alias}:ap`, model: alias, account: "ap", quota: "claude", label: name, ...account("anthropic", undefined, authPath), how: `${piPayer(authPath, "anthropic")} · ${harness}`, ready: !!auth.anthropic });
+			const apInfo = account("anthropic", undefined, authPath);
+			threads.push({ id: `${alias}:ap`, model: alias, account: "ap", quota: "claude", label: name, who: apInfo.who || "AP", email: apInfo.email, how: `${piPayer(authPath, "anthropic")} · ${harness}`, ready: !!auth.anthropic });
 			if (alias === "Opus" || hasPersonalAnthropic) {
 				threads.push({
 					id: `${alias}:personal`,
@@ -180,25 +182,31 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 		}
 	}
 	const cur = threads.find((o) => o.model === model && (!o.plan || o.plan === neonPlan) && (!o.account || o.account === activeAnthropic));
-	const payer = claudeCodePayer(claudeJson);
 	const ccEmail = readJson(claudeJson ?? `${homedir()}/.claude.json`).oauthAccount?.emailAddress;
+	const ccIsAp = who(ccEmail) === "AP";
 	const pcc = readJson(PERSONAL_CLAUDE_JSON).oauthAccount;
-	const pccReady = !!pcc;
 	const pccEmail = pcc?.emailAddress ?? "";
+	const apReady = workerReady ? workerReady.ap : true;
+	const personalReady = workerReady ? workerReady.personal : !!pcc;
 	const jobRow = (group: "workers" | "nightly", label: string) => ({
 		label,
 		current: `${conf(`${group}.model`, home)}:${conf(`${group}.account`, home)}`,
-		options: (["ap", "personal"] as const).flatMap((account) =>
-			WORKER_MODELS.map((w) => ({
-				id: `${w.id}:${account}`,
-				set: { [`${group}.model`]: w.id, [`${group}.account`]: account },
+		options: (["ap", "personal"] as const).flatMap((acct) => {
+			const isAp = acct === "ap";
+			const ready = isAp ? apReady : personalReady;
+			return WORKER_MODELS.map((w) => ({
+				id: `${w.id}:${acct}`,
+				set: { [`${group}.model`]: w.id, [`${group}.account`]: acct },
+				quota: isAp ? "claude" : "claude-personal",
 				label: w.name,
-				who: account === "ap" ? who(ccEmail) || "AP" : "Personal",
-				email: account === "ap" ? (ccEmail ?? "") : pccEmail || "CLAUDE_CONFIG_DIR=~/.claude-personal claude login",
-				how: account === "ap" ? payer : pccReady ? "Claude plan" : "Claude plan · sign in needed",
-				ready: account === "ap" || pccReady,
-			})),
-		),
+				who: isAp ? "AP" : "Personal",
+				email: isAp
+					? ccIsAp ? (ccEmail ?? "") : "Keychain log-worker-claude"
+					: pccEmail || "Keychain log-worker-claude-personal",
+				how: ready ? "Claude plan" : "Claude plan · sign in needed",
+				ready,
+			}));
+		}),
 	});
 	// Threads may be running on another model than the config's: a provider refused and they moved (failover.ts).
 	const wanted = models[conf("threads.model", home)];
@@ -216,10 +224,11 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 };
 
 // Why these settings can't be used yet (an account that isn't signed in), or undefined when they can.
-export const notReady = (set: Partial<Record<Path, unknown>>, authPath: string, containerSignIn: () => boolean): string | undefined => {
-	const personal = (p: Path) => set[p] === "personal";
-	if (personal("threads.account") && !signedIn(authPath, ANTHROPIC_PERSONAL_KEY)) return "Personal Claude isn't signed in for threads yet: bun scripts/login.ts anthropic-personal";
-	if (personal("workers.account") && !existsSync(PERSONAL_CLAUDE_JSON)) return "Personal Claude Code isn't signed in yet: CLAUDE_CONFIG_DIR=~/.claude-personal claude login";
-	if ((personal("workers.account") || personal("nightly.account")) && !containerSignIn()) return "Jobs in containers aren't signed in to the personal plan yet: ask Log to start the sign-in";
+export const notReady = (set: Partial<Record<Path, unknown>>, authPath: string, hasWorkerKey: (account: AnthropicAccount) => boolean): string | undefined => {
+	const is = (p: Path, v: AnthropicAccount) => set[p] === v;
+	if (is("threads.account", "personal") && !signedIn(authPath, ANTHROPIC_PERSONAL_KEY)) return "Personal Claude isn't signed in for threads yet: bun scripts/login.ts anthropic-personal";
+	if ((is("workers.account", "ap") || is("nightly.account", "ap")) && !hasWorkerKey("ap")) return "AP jobs aren't signed in yet (no Keychain item log-worker-claude, from `claude setup-token`)";
+	if (is("workers.account", "personal") && !existsSync(PERSONAL_CLAUDE_JSON)) return "Personal Claude Code isn't signed in yet: CLAUDE_CONFIG_DIR=~/.claude-personal claude login";
+	if ((is("workers.account", "personal") || is("nightly.account", "personal")) && !hasWorkerKey("personal")) return "Jobs in containers aren't signed in to the personal plan yet: ask Log to start the sign-in";
 	return undefined;
 };

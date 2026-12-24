@@ -27,13 +27,14 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, join } from "node:path";
+import { conf } from "./config.ts";
 
 type OriginsFile = { web?: unknown; embed?: unknown };
 type ReqLike = { headers?: IncomingHttpHeaders; method?: string; url?: string } | IncomingHttpHeaders | null | undefined;
 type EmbedHandler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean> | boolean;
 
-export const mainPort = () => Number(process.env.REXCEL_PORT) || 4747;
-export const embedPort = () => Number(process.env.EMBED_PORT) || (mainPort() === 4747 ? 4748 : mainPort() + 1000);
+export const mainPort = () => Number(process.env.REXCEL_PORT) || conf("system.port");
+export const embedPort = () => Number(process.env.EMBED_PORT) || (mainPort() === conf("system.port") ? conf("system.embedPort") : mainPort() + 1000);
 
 // An origin as the browser serializes it (scheme://host[:port], no path), or undefined.
 const asOrigin = (s: unknown): string | undefined => {

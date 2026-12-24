@@ -5,6 +5,7 @@
 // LOG_PLUGINS: unset, "", "all" or "*" enable every registered plugin; "none", "0" or "off" none; "a,b" only those named.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Extension } from "@earendil-works/pi-durable";
+import { conf, PLUGIN_OPTIONS } from "./config.ts";
 
 export type PluginFilter = {
 	all: boolean;
@@ -69,11 +70,17 @@ type StartedPlugin = {
 
 const errorMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export const parsePluginFilter = (env = process.env.LOG_PLUGINS): PluginFilter => {
-	const v = String(env ?? "").trim().toLowerCase();
-	if (v === "" || v === "all" || v === "*") return { all: true, names: new Set() };
-	if (v === "none" || v === "0" || v === "off") return { all: false, names: new Set() };
-	return { all: false, names: new Set(v.split(",").map((s) => s.trim()).filter(Boolean)) };
+export const parsePluginFilter = (env?: string, home?: string): PluginFilter => {
+	const raw = env !== undefined ? env : process.env.LOG_PLUGINS;
+	if (raw !== undefined) {
+		const v = String(raw).trim().toLowerCase();
+		if (v === "" || v === "all" || v === "*") return { all: true, names: new Set() };
+		if (v === "none" || v === "0" || v === "off") return { all: false, names: new Set() };
+		return { all: false, names: new Set(v.split(",").map((s) => s.trim()).filter(Boolean)) };
+	}
+	const list = conf("system.plugins", home);
+	if (list.length === Object.keys(PLUGIN_OPTIONS).length) return { all: true, names: new Set() };
+	return { all: false, names: new Set(list.map((s) => s.toLowerCase())) };
 };
 
 export const createPluginRegistry = <Ctx extends Record<string, unknown> = PluginSetupContext>({

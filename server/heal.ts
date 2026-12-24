@@ -48,19 +48,48 @@ const PLANNED = new Set(["SIGTERM", "SIGINT", "restart"]);
 
 // ---- One writer ----
 
-let held; // the lock's connection; kept referenced for the life of the process
-export function takeWriterLock(dbPath, info = {}) {
+type WriterOwner = { pid?: number; port?: number; at?: number; by?: string; [k: string]: unknown };
+type HealRepaired = { id: number; kind: string; seq?: number; dropped: number; error?: string };
+type HealBrake = { repaired?: HealRepaired[]; [k: string]: unknown };
+type HealHolding = { at: number; cause: string; untilMs: number };
+type HealRun = {
+	pid: number;
+	start: number;
+	end?: number;
+	reason?: string;
+	error?: string;
+	told?: boolean;
+	loopCause?: string;
+	brake?: HealBrake;
+	holding?: HealHolding;
+	[k: string]: unknown;
+};
+type HealState = { runs: HealRun[]; noticed?: number; toldFlags?: boolean; heldCause?: string };
+type QuarantineDoc = { id: number; kind: string; skipped: number[]; error: string; served: boolean; at: number; told?: number };
+type QuarantineState = { docs: Record<string, QuarantineDoc> };
+type RevisionRow = { seq: number; kind?: string; version: number; content: string };
+type ReplayResult =
+	| { boundary: number; skipped: number[]; value?: undefined; error?: undefined }
+	| { boundary?: undefined; value: unknown; skipped: number[]; error?: string };
+type ErrorLike = { name?: unknown; message?: unknown; code?: unknown; cause?: unknown; quarantined?: number };
+type QuarantinedStorageError = StorageRequestError & { quarantined?: number };
+
+const errMessage = (e: unknown): string => (e instanceof Error ? e.message : String((e as ErrorLike | null)?.message ?? e));
+const errName = (e: unknown): string => (e instanceof Error ? e.name : String((e as ErrorLike | null)?.name ?? "Error"));
+
+let held: DatabaseSync | undefined; // the lock's connection; kept referenced for the life of the process
+export function takeWriterLock(dbPath: string, info: Record<string, unknown> = {}): { ok: true } | { ok: false; owner?: WriterOwner; error: string } {
 	const lockPath = `${dbPath}.writer`, ownerPath = `${dbPath}.writer.json`;
 	const db = new DatabaseSync(lockPath, { timeout: 0 });
 	try {
 		db.exec("BEGIN EXCLUSIVE");
-	} catch (e) {
+	} catch (e: unknown) {
 		db.close();
-		let owner;
+		let owner: WriterOwner | undefined;
 		try {
-			owner = JSON.parse(readFileSync(ownerPath, "utf8"));
+			owner = JSON.parse(readFileSync(ownerPath, "utf8")) as WriterOwner;
 		} catch {}
-		return { ok: false, owner, error: e.message };
+		return { ok: false, owner, error: errMessage(e) };
 	}
 	held = db;
 	try {
@@ -72,27 +101,27 @@ export function takeWriterLock(dbPath, info = {}) {
 // ---- The run ledger ----
 
 // log_state "heal" (state.ts).
-const readState = (home) => {
+const readState = (home: string): HealState => {
 	try {
-		return { runs: [], ...getDoc("heal", {}, home) };
+		return { runs: [], ...(getDoc("heal", {}, home) as Partial<HealState>) };
 	} catch {
 		return { runs: [] };
 	}
 };
-const writeState = (home, s) => {
+const writeState = (home: string, s: HealState): void => {
 	try {
 		s.runs = s.runs.slice(-KEEP_RUNS);
 		setDoc("heal", s, home);
-	} catch (e) {
-		console.log("heal: can't write the run ledger", e.message);
+	} catch (e: unknown) {
+		console.log("heal: can't write the run ledger", errMessage(e));
 	}
 };
-const unplanned = (r) => r.end === undefined || !PLANNED.has(r.reason);
-const fast = (r) => r.end !== undefined && r.end - r.start < FAST_MS;
-const dayOf = (t) => new Date(t).toDateString();
+const unplanned = (r: HealRun): boolean => r.end === undefined || !PLANNED.has(r.reason ?? "");
+const fast = (r: HealRun): boolean => r.end !== undefined && r.end - r.start < FAST_MS;
+const dayOf = (t: number): string => new Date(t).toDateString();
 
 // Fast unplanned exits in a row, newest first, among finished runs.
-export const fastExits = (runs) => {
+export const fastExits = (runs: HealRun[]): number => {
 	let n = 0;
 	for (const r of [...runs].reverse()) {
 		if (!(unplanned(r) && fast(r))) break;
@@ -102,10 +131,11 @@ export const fastExits = (runs) => {
 };
 // What a failure is, without what changes from one run to the next (IDs, sequence numbers, pids, line numbers): the
 // first line of the error. "session failed: PathError: unresolvable path: [\"tools\",0]" is one cause every time.
-export const causeOf = (error) => (error ? String(error).split("\n")[0].replace(/\d+/g, "#").slice(0, 200) : undefined);
+export const causeOf = (error: unknown): string | undefined => (error ? String(error).split("\n")[0].replace(/\d+/g, "#").slice(0, 200) : undefined);
 // Unplanned exits in a row, newest first, that failed the same way, each run shorter than SAME_MS: { n, cause }.
-export const sameCause = (runs) => {
-	let n = 0, cause;
+export const sameCause = (runs: HealRun[]): { n: number; cause?: string } => {
+	let n = 0;
+	let cause: string | undefined;
 	for (const r of [...runs].reverse()) {
 		const c = causeOf(r.error);
 		if (r.end === undefined || !unplanned(r) || !c || r.end - r.start >= SAME_MS || (cause !== undefined && c !== cause)) break;
@@ -118,12 +148,12 @@ export const sameCause = (runs) => {
 // A new run: the runs before it (a run with no end crashed without the exit hook, e.g. kill -9: unplanned, not fast).
 // settleMs: how long this run should hold before notice() speaks; past the last unplanned run's length, so a loop of
 // runs that each live a minute isn't a push a minute.
-export function startRun(home, now = Date.now(), settle = 15_000) {
+export function startRun(home: string, now = Date.now(), settle = 15_000) {
 	const s = readState(home);
 	const fastN = fastExits(s.runs);
 	const same = sameCause(s.runs);
 	const brake = fastN >= BRAKE_AT || same.n >= BRAKE_AT;
-	const run = { pid: process.pid, start: now };
+	const run: HealRun = { pid: process.pid, start: now };
 	if (brake && same.n >= BRAKE_AT) run.loopCause = same.cause;
 	const last = s.runs.at(-1);
 	const lived = last?.end !== undefined && unplanned(last) ? last.end - last.start : 0;
@@ -142,11 +172,11 @@ export function startRun(home, now = Date.now(), settle = 15_000) {
 
 // Whether this run, braked for a loop with this cause, should hold instead of exiting on it: it would only come back
 // to the same failure. Records it on the run; first: true the first time this cause is held (tell the user then only).
-export function holding(home, error) {
+export function holding(home: string, error: unknown): { first: boolean; holdMs: number; cause: string } | undefined {
 	const s = readState(home);
 	const me = s.runs.findLast((r) => r.pid === process.pid && r.end === undefined);
 	const cause = causeOf(error);
-	if (!me?.loopCause || me.loopCause !== cause) return undefined;
+	if (!me?.loopCause || !cause || me.loopCause !== cause) return undefined;
 	const first = s.heldCause !== cause;
 	me.holding = { at: Date.now(), cause, untilMs: HOLD_MS };
 	s.heldCause = cause;
@@ -156,7 +186,7 @@ export function holding(home, error) {
 
 // Record this run's end once (the first reason wins: a heal's, then the exit hook's). Synchronous, for process "exit".
 let ended = false;
-export function endRun(home, reason, error) {
+export function endRun(home: string, reason: string, error?: unknown): void {
 	if (ended) return;
 	ended = true;
 	const s = readState(home);
@@ -169,7 +199,7 @@ export function endRun(home, reason, error) {
 }
 
 // Note on this run (the brake's findings, when it became ready).
-export function markRun(home, fields) {
+export function markRun(home: string, fields: Record<string, unknown>): void {
 	const s = readState(home);
 	const run = s.runs.findLast((r) => r.pid === process.pid && r.end === undefined);
 	if (!run) return;
@@ -181,7 +211,7 @@ export function markRun(home, fields) {
 // Marks them told. "back in Ns": from the last of those exits to this run's ready.
 // Each exit is told once (r.told), whenever the run after it held. Evening it kept `noticed` = its own
 // start and told only runs that started after that, which excluded the exit it was there to tell about.
-export function notice(home, readyAt) {
+export function notice(home: string, readyAt: number): string | undefined {
 	const s = readState(home);
 	const me = s.runs.findLast((r) => r.pid === process.pid);
 	if (!s.toldFlags) {
@@ -194,7 +224,7 @@ export function notice(home, readyAt) {
 	if (me && !me.holding) delete s.heldCause; // this run held up: a later loop of the same cause is news again
 	writeState(home, s);
 	if (!missed.length) return undefined;
-	const last = missed.at(-1);
+	const last = missed.at(-1)!;
 	const back = Math.max(0, Math.round((readyAt - (last.end ?? last.start)) / 1000));
 	const storage = missed.some((r) => r.reason === "heal");
 	const why = storage ? "a storage error" : "a crash";
@@ -206,7 +236,7 @@ export function notice(home, readyAt) {
 }
 
 // GET /api/health's body. failure: the Session's failure now, if any.
-export function health(home, { startedAt, failure, pid = process.pid }) {
+export function health(home: string, { startedAt, failure, pid = process.pid }: { startedAt: number; failure?: { error?: unknown } | null; pid?: number }) {
 	const s = readState(home);
 	const today = dayOf(Date.now());
 	const starts = s.runs.filter((r) => dayOf(r.start) === today).length;
@@ -217,7 +247,7 @@ export function health(home, { startedAt, failure, pid = process.pid }) {
 		ok: !failure,
 		session: failure ? "failed" : "ok",
 		lastError: failure
-			? { at: Date.now(), reason: "session failed", message: String(cause?.message ?? cause).slice(0, 500) }
+			? { at: Date.now(), reason: "session failed", message: String((cause as ErrorLike | undefined)?.message ?? cause).slice(0, 500) }
 			: lastBad
 				? { at: lastBad.end, reason: lastBad.reason ?? "crashed", message: lastBad.error ?? null }
 				: null,
@@ -235,45 +265,51 @@ export function health(home, { startedAt, failure, pid = process.pid }) {
 // Replays a document: base, then each delta. A delta that doesn't apply (or a later one that needs it) is skipped and
 // its seq returned; apply() changes the value in place, so after a failure it starts over without that delta.
 // boundary: a revision that isn't a delta of the base's version (no replay past it).
-export function replay(base, rows) {
-	const skipped = new Set();
+export function replay(base: RevisionRow, rows: RevisionRow[]): ReplayResult {
+	const skipped = new Set<number>();
+	let firstError: string | undefined;
 	for (;;) {
-		let value = JSON.parse(base.content), failed, error;
+		let value: unknown = JSON.parse(base.content);
+		let failed: number | undefined;
+		let error: string | undefined;
 		for (const r of rows) {
 			if (r.kind !== "delta" || r.version !== base.version) return { boundary: r.seq, skipped: [...skipped] };
 			if (skipped.has(r.seq)) continue;
 			try {
 				value = apply(value, JSON.parse(r.content));
-			} catch (e) {
+			} catch (e: unknown) {
 				failed = r.seq;
-				error = `${e.name}: ${e.message}`;
+				error = `${errName(e)}: ${errMessage(e)}`;
 				break;
 			}
 		}
-		if (failed === undefined) return { value, skipped: [...skipped], error: skipped.error };
+		if (failed === undefined) return { value, skipped: [...skipped], error: firstError };
 		skipped.add(failed);
-		skipped.error ??= error;
+		firstError ??= error;
 	}
 }
 
-const qPath = (home) => join(home, "quarantine.json");
-const readQ = (home) => {
+const qPath = (home: string): string => join(home, "quarantine.json");
+const readQ = (home: string): QuarantineState => {
 	try {
-		return JSON.parse(readFileSync(qPath(home), "utf8"));
+		return JSON.parse(readFileSync(qPath(home), "utf8")) as QuarantineState;
 	} catch {
 		return { docs: {} };
 	}
 };
-const writeQ = (home, q) => {
+const writeQ = (home: string, q: QuarantineState): void => {
 	try {
 		writeFileSync(`${qPath(home)}.tmp`, JSON.stringify(q, null, 1) + "\n");
 		renameSync(`${qPath(home)}.tmp`, qPath(home));
-	} catch (e) {
-		console.log("heal: can't write quarantine.json", e.message);
+	} catch (e: unknown) {
+		console.log("heal: can't write quarantine.json", errMessage(e));
 	}
 };
 // SQLite's own failures (busy, I/O, a closed database) are the storage's, and still fail the Session.
-const storageFault = (e) => (typeof e?.code === "string" && e.code.startsWith("ERR_SQLITE")) || /\bSQLITE_|database is (locked|closed)/i.test(e?.message ?? "");
+const storageFault = (e: unknown): boolean => {
+	const err = e as ErrorLike | null | undefined;
+	return (typeof err?.code === "string" && err.code.startsWith("ERR_SQLITE")) || /\bSQLITE_|database is (locked|closed)/i.test(String(err?.message ?? ""));
+};
 
 // Wraps pi-durable's SqliteStorage.materializeDocument (the one place a document is replayed) so that a document
 // that won't replay is quarantined instead of failing the Session (pi-durable fails it on any Storage error):
@@ -281,10 +317,20 @@ const storageFault = (e) => (typeof e?.code === "string" && e.code.startsWith("E
 //   so it replays the same way every time, until the next base makes the skipped ones moot.
 // - anything else: that read fails with a StorageRequestError, which pi-durable fails only the call for.
 // Each new quarantine is logged and kept in $LOG_HOME/quarantine.json; quarantineNews() hands it out once to tell the user.
-export function quarantineDocs(storage, home) {
+type StorageExecutor = {
+	get(sql: string, ...params: unknown[]): Promise<Record<string, unknown> | undefined>;
+	all(sql: string, ...params: unknown[]): Promise<Record<string, unknown>[]>;
+};
+type StorageLike = {
+	schema: { tables: { documents: string; documentRevisions: string } };
+	materializeDocument: (executor: StorageExecutor, id: number, at: unknown) => Promise<unknown>;
+	nextId: number;
+};
+
+export function quarantineDocs(storage: StorageLike, home: string): void {
 	const t = storage.schema.tables;
 	const orig = storage.materializeDocument.bind(storage);
-	const note = (id, kind, skipped, error, served) => {
+	const note = (id: number, kind: string, skipped: number[], error: string, served: boolean): void => {
 		const q = readQ(home);
 		const key = `${id}:${skipped.join(",")}`;
 		if (q.docs[key]) return;
@@ -292,46 +338,49 @@ export function quarantineDocs(storage, home) {
 		writeQ(home, q);
 		console.log(`log: quarantine: document ${id} (${kind}) won't replay (${error}); ${served ? `served without delta${skipped.length === 1 ? "" : "s"} ${skipped.join(", ")}` : "its reads fail; the session stays up"}`);
 	};
-	storage.materializeDocument = async (executor, id, at) => {
+	storage.materializeDocument = async (executor: StorageExecutor, id: number, at: unknown) => {
 		try {
 			return await orig(executor, id, at);
-		} catch (e) {
+		} catch (e: unknown) {
 			if (storageFault(e) || e instanceof StorageRequestError) throw e;
-			const error = `${e.name}: ${e.message}`.slice(0, 300);
-			let kind;
+			const error = `${errName(e)}: ${errMessage(e)}`.slice(0, 300);
+			let kind: string | undefined;
 			try {
-				const row = await executor.get(`SELECT record, kind FROM ${t.documents} WHERE id = ?`, id);
-				kind = JSON.parse(row.kind);
-				if (kind === "pi.live" && at === "current") {
-					const base = await executor.get(`SELECT seq, kind, version, content FROM ${t.documentRevisions} WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1`, id);
-					const rows = base ? await executor.all(`SELECT seq, kind, version, content FROM ${t.documentRevisions} WHERE document_id = ? AND seq > ? ORDER BY seq`, id, base.seq) : [];
-					const r = base && replay(base, rows);
-					if (r && r.boundary === undefined && r.skipped.length) {
-						note(id, kind, r.skipped, r.error ?? error, true);
-						return { record: JSON.parse(row.record), version: base.version, value: r.value, deltasSinceBase: rows.length };
+				const row = (await executor.get(`SELECT record, kind FROM ${t.documents} WHERE id = ?`, id)) as { record: string; kind: string } | undefined;
+				if (row) {
+					kind = JSON.parse(row.kind) as string;
+					if (kind === "pi.live" && at === "current") {
+						const base = (await executor.get(`SELECT seq, kind, version, content FROM ${t.documentRevisions} WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1`, id)) as RevisionRow | undefined;
+						const rows = base ? ((await executor.all(`SELECT seq, kind, version, content FROM ${t.documentRevisions} WHERE document_id = ? AND seq > ? ORDER BY seq`, id, base.seq)) as unknown as RevisionRow[]) : [];
+						const r = base && replay(base, rows);
+						if (r && r.boundary === undefined && r.skipped.length) {
+							note(id, kind, r.skipped, r.error ?? error, true);
+							return { record: JSON.parse(row.record), version: base.version, value: r.value, deltasSinceBase: rows.length };
+						}
 					}
 				}
-			} catch (e2) {
+			} catch (e2: unknown) {
 				if (storageFault(e2)) throw e2;
 			}
 			note(id, kind ?? "?", [], error, false);
-			const q = new StorageRequestError(`document ${id} is quarantined: it won't load (${error})`);
+			const q = new StorageRequestError(`document ${id} is quarantined: it won't load (${error})`) as QuarantinedStorageError;
 			q.quarantined = id;
 			throw q;
 		}
 	};
 }
 // Whether e is (or wraps) a quarantined document's rejection: the read that hit it fails, nothing else does.
-export function quarantinedId(e) {
-	for (let x = e, i = 0; x && i < 5; x = x.cause, i++) {
-		if (x.quarantined !== undefined) return x.quarantined;
-		const m = /document (\d+) is quarantined/.exec(String(x.message ?? ""));
+export function quarantinedId(e: unknown): number | undefined {
+	for (let x: unknown = e, i = 0; x && i < 5; x = (x as ErrorLike).cause, i++) {
+		const err = x as ErrorLike;
+		if (err.quarantined !== undefined) return err.quarantined;
+		const m = /document (\d+) is quarantined/.exec(String(err.message ?? ""));
 		if (m) return Number(m[1]);
 	}
 	return undefined;
 }
 // Quarantines not told yet, marked told: [{ id, kind, skipped, error, served }].
-export function quarantineNews(home) {
+export function quarantineNews(home: string): QuarantineDoc[] {
 	const q = readQ(home);
 	const news = Object.values(q.docs).filter((d) => !d.told);
 	if (!news.length) return [];
@@ -345,11 +394,11 @@ export function quarantineNews(home) {
 // pi-durable reads durable_metadata.next_id at open and mints IDs from memory (storage.nextId); every commit writes
 // max(stored, its own) back. So next_id stored above ours, twice 2 s apart (one of our commits sets the row a moment
 // before it sets nextId), means another process minted IDs on this file. onIntruder(stored, ours) once.
-export function watchWriters(storage, dbPath, onIntruder, everyMs = 15_000) {
+export function watchWriters(storage: Pick<StorageLike, "nextId">, dbPath: string, onIntruder: (stored: number, ours: number) => void, everyMs = 15_000): () => void {
 	const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
-	const stored = () => Number(db.prepare("SELECT next_id FROM durable_metadata WHERE singleton = 1").get()?.next_id ?? 0);
+	const stored = (): number => Number((db.prepare("SELECT next_id FROM durable_metadata WHERE singleton = 1").get() as { next_id?: number } | undefined)?.next_id ?? 0);
 	let done = false;
-	const look = () => {
+	const look = (): void => {
 		if (done) return;
 		try {
 			if (stored() <= storage.nextId) return;
@@ -373,24 +422,25 @@ export function watchWriters(storage, dbPath, onIntruder, everyMs = 15_000) {
 // Replays every live document (its newest base and the deltas after it) as pi-durable's storage does. repair: a pi.live
 // document (a conversation's run state, rebuilt as its tasks go on) that fails loses the failing delta and every later
 // one, its revisions copied to repairDir first; any other failure is only reported.
-export function docsCheck(dbPath, { repair = false, repairDir } = {}) {
+export function docsCheck(dbPath: string, { repair = false, repairDir }: { repair?: boolean; repairDir?: string } = {}) {
 	const t0 = Date.now();
 	const db = new DatabaseSync(dbPath, { readOnly: !repair, timeout: 10_000 });
-	const bad = [], repaired = [];
+	const bad: Array<{ id: number; kind: string; seq?: number; error?: string; skipped?: number[] }> = [];
+	const repaired: HealRepaired[] = [];
 	let checked = 0;
 	try {
-		const docs = db.prepare(`SELECT id, kind FROM documents WHERE retired_at IS NULL`).all();
+		const docs = db.prepare(`SELECT id, kind FROM documents WHERE retired_at IS NULL`).all() as Array<{ id: number; kind: string }>;
 		const baseOf = db.prepare(`SELECT seq, version, content FROM document_revisions WHERE document_id = ? AND kind = 'base' ORDER BY seq DESC LIMIT 1`);
 		const tailOf = db.prepare(`SELECT seq, kind, version, content FROM document_revisions WHERE document_id = ? AND seq > ? ORDER BY seq`);
 		for (const d of docs) {
 			checked++;
-			const kind = JSON.parse(d.kind);
-			const base = baseOf.get(d.id);
+			const kind = JSON.parse(d.kind) as string;
+			const base = baseOf.get(d.id) as RevisionRow | undefined;
 			if (!base) {
 				bad.push({ id: d.id, kind, error: "no base" });
 				continue;
 			}
-			const r = replay(base, tailOf.all(d.id, base.seq));
+			const r = replay(base, tailOf.all(d.id, base.seq) as unknown as RevisionRow[]);
 			if (r.boundary === undefined && !r.skipped.length) continue;
 			const at = r.boundary ?? r.skipped[0];
 			const error = r.boundary !== undefined ? "crosses a stored version boundary without a base" : r.error;

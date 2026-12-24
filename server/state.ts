@@ -13,7 +13,7 @@
 //
 // The files these stores lived in are imported once by scripts/one-record.ts and renamed <name>.migrated.
 import { DatabaseSync } from "node:sqlite";
-import { logHome } from "./places.ts";
+import { logHome } from "./home.ts";
 
 const dbs = new Map<string, DatabaseSync>();
 export const stateDb = (home = logHome()): any => {

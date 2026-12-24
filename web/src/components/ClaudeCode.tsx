@@ -4,6 +4,7 @@
 // session's prompts named) and Other sessions (by the folder each started in). Part of the overall cost (lib/cost overall). And the line that
 // checks log's lifetime against pi-durable's own ledger (costhistory.ts, ledger).
 import { useState } from "react"
+import { Num } from "@/components/Num"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import { usd, cents } from "@/lib/cost"
@@ -66,7 +67,7 @@ function Group({ name, rows, total }: { name: string; rows: Row[]; total: number
 }
 
 // Claude Code's share of a window: a sentence, then its cost by source. Shown inside "What it was spent on".
-export function ClaudeCodeSection({ cc }: { cc?: ClaudeCode }) {
+export function ClaudeCodeSection({ cc, day }: { cc?: ClaudeCode; day?: string }) {
   if (!cc) return null
   // A server from before sources: every folder is an "other" session.
   const rows: Row[] = Object.entries(cc.sources ?? Object.fromEntries(Object.entries(cc.cwds).map(([k, v]) => [`cwd:${k}`, v]))).sort((a, b) => b[1].cost - a[1].cost)
@@ -76,7 +77,16 @@ export function ClaudeCodeSection({ cc }: { cc?: ClaudeCode }) {
     <section className="flex flex-col gap-3" data-claude-code>
       <div className="text-meta tracking-wide text-muted-foreground uppercase">Claude Code, by source</div>
       <p className="text-xs text-pretty text-muted-foreground">
-        <span className="font-medium text-foreground tabular-nums">{cents(cc.total)}</span> over <span className="tabular-nums">{cc.calls.toLocaleString()}</span> calls.
+        <span className="font-medium text-foreground tabular-nums">
+          {day ? (
+            <Num q="cc" day={day}>
+              {cents(cc.total)}
+            </Num>
+          ) : (
+            cents(cc.total)
+          )}
+        </span>{" "}
+        over <span className="tabular-nums">{cc.calls.toLocaleString()}</span> calls.
         Every session counts, yours and the workers'. A worker is filed under its job, or the brief its session was given, wherever its agent was started.
         {cc.unpriced > 0 && <> {cc.unpriced} calls on a model with no published price are counted but not priced.</>}
         {cc.fast > 0 && <> {cc.fast} fast-mode calls are priced at the standard rate.</>}

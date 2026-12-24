@@ -19,6 +19,8 @@ export type Watcher = { id: number; thread: number; title?: string; name: string
 export type PickOption = { id: string; label: string; set: Record<string, unknown>; plan?: string; account?: "ap" | "personal"; quota?: string; who?: string; email?: string; how?: string; ready?: boolean }
 export type Pick = { label: string; current: string; options: PickOption[]; unlisted?: string; instead?: { label: string; model: string } }
 export type Config = {
+  file?: string
+  declarative?: Record<string, unknown>
   groups: { id: string; label: string; help: string }[]
   settings: Setting[]
   generations: Generation[]
@@ -52,6 +54,15 @@ export const change = async (set: Record<string, unknown>) => {
   const before = config?.generations[0]
   if (!(await post("/api/config", { set })) || !before || config?.generations[0]?.n === before.n) return
   toast(describe(config!.generations[0].changes, config!), { action: { label: "Undo", onClick: () => undo(before.n) } })
+}
+// Replace the entire declarative config atomically (omitted keys reset to defaults), with Undo.
+export const replaceConfig = async (replace: Record<string, unknown>, why?: string): Promise<boolean> => {
+  const before = config?.generations[0]
+  if (!(await post("/api/config", { replace, ...(why && { why }) }))) return false
+  if (before && config?.generations[0]?.n !== before.n) {
+    toast(describe(config!.generations[0].changes, config!) || "Config updated", { action: { label: "Undo", onClick: () => undo(before.n) } })
+  }
+  return true
 }
 export const goBackTo = undo
 export const watch = (id: number, on: boolean) => void post("/api/watchers", { id, on })

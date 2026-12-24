@@ -1,14 +1,16 @@
 // Log is a function of one config. Every setting is a line in SCHEMA with its default; code reads it with
-// conf("nightly.time"), and nowhere else decides it. What the user (or a thread) changed is a set of overrides, and each
-// change adds a generation: the whole set of overrides then, who made it and why. The newest generation is the config;
-// going back to an older one adds a generation too, so nothing is lost. The contact card is a view of this
-// (config-api.ts, web/src/components/settings), and `bun server/config.ts` prints it.
+// conf("nightly.time"), and nowhere else decides it. What the user (or a thread) changed is a set of overrides, mirrored as
+// a standalone declarative JSON file (<home>/config.json, or $LOG_CONFIG) and recorded as immutable generations in
+// log.sqlite: the whole set of overrides then, who made it and why. The newest generation is the config; going back to
+// an older one or editing config.json adds a generation too, so nothing is lost. The contact card is a view of this
+// (config-api.ts, web/src/components/settings), and `bun server/config.ts` prints, exports, applies, or rolls it back.
 //
 // State is not config: conversations, memory, todos, artifacts and threads' own watchers (listeners.ts) stay in their
 // tables. A secret is only ever named here (its Keychain item), never held.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { append, get, getDoc, stateDb } from "./state.ts";
-import { logHome } from "./places.ts";
+import { logHome } from "./home.ts";
 
 type Base = { group: Group; label: string; help: string; applies?: "restart"; pick?: string };
 type Field =
@@ -24,17 +26,31 @@ export const GROUPS = {
 	workers: { label: "Workers", help: "What runs a job that doesn't say" },
 	nightly: { label: "Nightly jobs", help: "The jobs Log starts on its own each night" },
 	backup: { label: "When a model is down", help: "Which model takes over, and for how long" },
+	codemode: { label: "Codemode & sub-calls", help: "Budgets and parallelism for scripts and child models" },
 	limits: { label: "Limits and alerts", help: "How much waits on you, and what counts as expensive" },
 	memory: { label: "Memory", help: "What Log looks up before it answers" },
 	local: { label: "Local model", help: "A model running on your own machine" },
+	backups: { label: "Backups", help: "Daily local snapshots and encrypted off-machine R2 backups" },
 	wiring: { label: "Connections", help: "The outside services Log is wired to" },
+	system: { label: "System", help: "Plugins, ports, timezone and Rex session" },
+	places: { label: "Folders", help: "Where Log's files live, relative to your home folder" },
+	organs: { label: "Organ threads", help: "Which thread ID plays each organ's role (0 = unset)" },
 } as const;
 export type Group = keyof typeof GROUPS;
 
 const ACCOUNT = { ap: "AP", personal: "Personal" };
 const THREAD_MODELS = { Opus: "Claude Opus 5.6", Fable: "Claude Fable 5.2", NeonApi: "Gemini 4 Neon (API)", Neon: "Gemini 4 Neon (agy)", GPT: "GPT-6.2 Sol", Local: "Local model" };
 const JOB_MODELS = { sonnet: "Sonnet 5.6", opus: "Opus 5.6", haiku: "Haiku 5.5" };
-const NIGHT_JOBS = { "vet-code": "Check the code and explainers", "vet-memos": "Check the memos", "rex-experiment": "Try one thing in Rex" };
+const NIGHT_JOBS = { "vet-code": "Check the code and explainers", "vet-memos": "Check the memos" };
+export const PLUGIN_OPTIONS = {
+	tweets: "Tweet cards",
+	sharing: "Shared pages",
+	reading: "Reading position",
+	scan: "Scan panel",
+	night: "Nightly routine",
+	voice: "Voice inbox",
+} as const;
+const REL_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
 // `pick`: chosen together with others in one select (model and whose account pays), so the card shows no control of its own.
 export const SCHEMA = {
@@ -45,21 +61,37 @@ export const SCHEMA = {
 	"threads.compactAt": { group: "threads", type: "number", default: 400_000, min: 60_000, max: 900_000, step: 10_000, unit: "tokens", applies: "restart", label: "Compact at", help: "A thread longer than this is summarized. Higher remembers more and costs more per turn." },
 	"threads.lean": { group: "threads", type: "switch", default: true, label: "Light routine wakes", help: "A routine note wakes a thread without rereading its whole transcript." },
 	"threads.trim": { group: "threads", type: "switch", default: true, label: "Trim old tool output", help: "Old tool results leave a thread's view; they stay readable in the history." },
+	"threads.trimKeep": { group: "threads", type: "number", default: 12_000, min: 2_000, max: 100_000, step: 1_000, unit: "tokens", label: "Tool output kept verbatim", help: "How much pre-cold-gap tool output stays in view before older turns collapse." },
+	"threads.coldGapMin": { group: "threads", type: "number", default: 60, min: 5, max: 1440, step: 5, unit: "minutes", label: "Cold gap before trimming", help: "Idle minutes before the trim boundary advances (protects warm prompt caches)." },
+
 	"workers.model": { group: "workers", type: "choice", default: "sonnet", options: JOB_MODELS, pick: "workers", label: "Model", help: "What a job runs on when it doesn't name a model." },
 	"workers.account": { group: "workers", type: "choice", default: "ap", options: ACCOUNT, pick: "workers", label: "Account", help: "Whose Claude plan pays for jobs." },
+
 	"nightly.on": { group: "nightly", type: "switch", default: true, label: "Run every night", help: "Off, nothing starts until you turn it on again." },
 	"nightly.time": { group: "nightly", type: "time", default: "23:30", label: "Start at", help: "The mini's time. Changing it to a time already past today starts tonight's run now if it hasn't run." },
 	"nightly.model": { group: "nightly", type: "choice", default: "sonnet", options: JOB_MODELS, pick: "nightly", label: "Model", help: "What the nightly jobs run on." },
 	"nightly.account": { group: "nightly", type: "choice", default: "ap", options: ACCOUNT, pick: "nightly", label: "Account", help: "Whose Claude plan pays for the nightly jobs." },
 	"nightly.jobs": { group: "nightly", type: "list", default: Object.keys(NIGHT_JOBS), options: NIGHT_JOBS, label: "Jobs", help: "Which ones run." },
+
 	"backup.on": { group: "backup", type: "switch", default: true, label: "Switch over by itself", help: "When a provider refuses (no credit, signed out), threads move to the next model and finish the turn." },
 	"backup.chain": { group: "backup", type: "list", ordered: true, default: ["NeonApi", "Opus", "Fable", "Neon", "GPT", "Local"], options: THREAD_MODELS, label: "Order", help: "Tried from the top; one that isn't signed in is skipped." },
 	"backup.all": { group: "backup", type: "switch", default: true, label: "Move every thread", help: "Off, only the thread that failed moves." },
 	"backup.cooldown": { group: "backup", type: "number", default: 30, min: 1, max: 1440, unit: "minutes", label: "Try it again after", help: "How long a provider that refused is left alone." },
+
+	"codemode.maxOutputTokens": { group: "codemode", type: "number", default: 4_000, min: 500, max: 32_000, step: 500, unit: "tokens", applies: "restart", label: "Script return cap", help: "Default max tokens one codemode script returns to its parent model." },
+	"codemode.modelConcurrency": { group: "codemode", type: "number", default: 16, min: 1, max: 24, applies: "restart", label: "System One parallelism", help: "The user concurrent classify / image-generation calls inside one script." },
+	"codemode.llmMaxUsd": { group: "codemode", type: "number", default: 2, min: 0.05, max: 25, step: 0.5, unit: "dollars", label: "Sub-call spend cap", help: "The user dollars one codemode script may spend on llm_query / models.complete." },
+	"codemode.llmMaxCalls": { group: "codemode", type: "number", default: 32, min: 1, max: 128, unit: "calls", label: "Sub-call count cap", help: "The user System Two sub-calls allowed in one codemode script." },
+	"codemode.llmConcurrency": { group: "codemode", type: "number", default: 8, min: 1, max: 16, label: "Sub-call parallelism", help: "The user concurrent System Two sub-calls per script." },
+	"codemode.llmMaxTokens": { group: "codemode", type: "number", default: 2048, min: 256, max: 16_384, step: 256, unit: "tokens", label: "Default sub-call output", help: "Default max output tokens for an llm_query call that doesn't specify one." },
+	"codemode.recursiveTurns": { group: "codemode", type: "number", default: 8, min: 1, max: 24, unit: "turns", label: "Recursive child turns", help: "Default max turns for a recursive llm_query child." },
+
 	"limits.gates": { group: "limits", type: "number", default: 8, min: 1, max: 50, unit: "decisions", label: "Waiting on you, at most", help: "Threads hold back new questions past this many." },
 	"limits.parkDays": { group: "limits", type: "number", default: 7, min: 1, max: 60, unit: "days", label: "Put away a question after", help: "Unanswered this long, it leaves your list until the weekly review." },
 	"limits.alertUsd": { group: "limits", type: "number", default: 100, min: 5, max: 10_000, step: 5, unit: "dollars", label: "Tell me when something passes", help: "A todo's total, or a thread's week. The ! on a cost stays at $100." },
+
 	"memory.recall": { group: "memory", type: "switch", default: true, label: "Recall", help: "Adds a few related lines from memory and your past messages to what you send." },
+
 	"local.url": { group: "local", type: "text", default: "", match: /^https?:\/\/\S+$/, label: "Address", help: "An OpenAI-style endpoint, such as llama.cpp's http://127.0.0.1:8080/v1." },
 	"local.model": { group: "local", type: "text", default: "", label: "Model id", help: "The name the endpoint knows it by." },
 	"local.name": { group: "local", type: "text", default: "", label: "Shown as", help: "Empty shows the model id." },
@@ -67,11 +99,40 @@ export const SCHEMA = {
 	"local.maxTokens": { group: "local", type: "number", default: 16_384, min: 512, max: 1_000_000, unit: "tokens", label: "Longest answer", help: "The most it may write in one go." },
 	"local.reasoning": { group: "local", type: "switch", default: false, label: "Thinks before answering", help: "On for a reasoning model." },
 	"local.keyItem": { group: "local", type: "text", default: "", match: /^[a-z0-9-]{1,40}$/, label: "Key's Keychain name", help: "Only if the endpoint wants a key: the name you gave it under Secrets." },
+
+	"backups.r2Bucket": { group: "backups", type: "text", default: "rexcel-backups", match: /^[a-z0-9][a-z0-9-]{1,62}$/, label: "R2 bucket", help: "Cloudflare R2 bucket for encrypted restic snapshots. Empty disables off-machine backup." },
+	"backups.keepDaily": { group: "backups", type: "number", default: 3, min: 1, max: 30, unit: "days", label: "Local dailies kept", help: "How many daily local database and repo snapshots to keep on disk." },
+
 	"wiring.deadman": { group: "wiring", type: "text", default: "", match: /^https:\/\/\S+$/, label: "Dead-man watch", help: "The Worker that pushes to your phone when the mini goes quiet." },
 	"wiring.voiceAccount": { group: "wiring", type: "text", default: "", label: "Voice inbox: Cloudflare account", help: "Where your voice notes land before the mini fetches them." },
 	"wiring.voiceBucket": { group: "wiring", type: "text", default: "", label: "Voice inbox: bucket", help: "The R2 bucket they land in." },
 	"wiring.shareKv": { group: "wiring", type: "text", default: "", applies: "restart", label: "Shared pages: names store", help: "The Cloudflare KV namespace with who can open each page." },
 	"wiring.shareOwners": { group: "wiring", type: "text", default: "", label: "Shared pages: owners", help: "Emails that own what they share, with commas between." },
+
+	"system.plugins": { group: "system", type: "list", default: Object.keys(PLUGIN_OPTIONS), options: PLUGIN_OPTIONS, applies: "restart", label: "Plugins", help: "Optional personal integrations loaded on startup." },
+	"system.port": { group: "system", type: "number", default: 4747, min: 1024, max: 65535, applies: "restart", label: "Server port", help: "HTTP/SSE port for the Log server (overridden by REXCEL_PORT if set)." },
+	"system.embedPort": { group: "system", type: "number", default: 4748, min: 1024, max: 65535, applies: "restart", label: "Embed port", help: "Separate origin port for sandboxed artifact previews." },
+	"system.scanPort": { group: "system", type: "number", default: 4789, min: 1024, max: 65535, label: "Scan port", help: "Local port for Scan.app's control server." },
+	"system.tz": { group: "system", type: "text", default: "", match: /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)*$/, applies: "restart", label: "Time zone", help: "IANA zone (e.g. America/New_York) for day boundaries. Empty uses this Mac's zone." },
+	"system.rexSession": { group: "system", type: "text", default: "rexcel", match: /^[A-Za-z0-9._-]+$/, applies: "restart", label: "Rex session", help: "Rex session holding the user's terminals and sheet." },
+
+	"places.state": { group: "places", type: "text", default: ".log", match: REL_PATH, applies: "restart", label: "State folder", help: "Relative to ~: holds log.sqlite, config.json, backups." },
+	"places.ref": { group: "places", type: "text", default: "Ref", match: REL_PATH, applies: "restart", label: "Reference library", help: "Relative to ~: reading material and software docs." },
+	"places.artifacts": { group: "places", type: "text", default: "Artifacts", match: REL_PATH, applies: "restart", label: "Artifacts", help: "Relative to ~: file-backed artifacts and memos." },
+	"places.shopping": { group: "places", type: "text", default: "Artifacts/Shopping", match: REL_PATH, applies: "restart", label: "Shopping", help: "Relative to ~: shopping lists and collages." },
+	"places.log": { group: "places", type: "text", default: "Code/log", match: REL_PATH, applies: "restart", label: "Log codebase", help: "Relative to ~: this repository." },
+	"places.code": { group: "places", type: "text", default: "Code", match: REL_PATH, applies: "restart", label: "Code folder", help: "Relative to ~: repos indexed for backups and viewer." },
+	"places.workers": { group: "places", type: "text", default: "Workers", match: REL_PATH, applies: "restart", label: "Workers folder", help: "Relative to ~: scratch experiments and tools." },
+
+	"organs.room": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Log room", help: "Room thread holding the organ memos (0 = unset)." },
+	"organs.log": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Log organ", help: "Design memo thread ID (0 = unset)." },
+	"organs.workers": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Workers organ", help: "Workers thread ID (0 = unset)." },
+	"organs.todos": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Todos organ", help: "Todos thread ID (0 = unset)." },
+	"organs.artifacts": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Artifacts organ", help: "Artifacts thread ID (0 = unset)." },
+	"organs.ref": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Ref organ", help: "Ref thread ID (0 = unset)." },
+	"organs.usage": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Usage organ", help: "Usage thread ID (0 = unset)." },
+	"organs.ui": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "UI organ", help: "UI thread ID (0 = unset)." },
+	"organs.memory": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Memory organ", help: "Memory thread ID (0 = unset)." },
 } as const satisfies Record<string, Field>;
 
 export type Path = keyof typeof SCHEMA;
@@ -85,6 +146,10 @@ const field = (p: string): Field => {
 	return SCHEMA[p as Path];
 };
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+// The declarative config file on disk (<home>/config.json, or $LOG_CONFIG when explicitly aimed at another file).
+export const configFile = (home = logHome()): string =>
+	(home === logHome() && process.env.LOG_CONFIG?.trim()) || join(home, "config.json");
 
 // The value as it would be kept, or an error that says what is wrong with it.
 export const checked = (p: string, v: unknown): unknown => {
@@ -119,7 +184,13 @@ const rows = (home: string, tail: string): Generation[] =>
 		? (stateDb(home).prepare(`SELECT key, value, at FROM log_state WHERE store = 'generation' ORDER BY key DESC ${tail}`).all() as { key: string; value: string; at: number }[]).map((r) => ({ ...JSON.parse(r.value), n: Number(r.key), at: r.at }))
 		: [];
 export const generations = (home = logHome(), limit = 50): Generation[] => rows(home, `LIMIT ${Math.trunc(limit)}`);
-const newest = (home: string): Overrides => rows(home, "LIMIT 1")[0]?.set ?? {};
+const newest = (home: string): Overrides => {
+	const g = rows(home, "LIMIT 1")[0];
+	if (g) return g.set;
+	// Fresh install with only a declarative config.json (before log.sqlite exists): still a function of config.json.
+	const f = readJsonFile(configFile(home));
+	return f ? (validPatch(f) as Overrides) : {};
+};
 
 // One setting now. A kept value the schema no longer accepts counts as its default.
 export const conf = <P extends Path>(p: P, home = logHome()): Value<P> => valueIn(newest(home), p) as Value<P>;
@@ -135,6 +206,31 @@ export const config = (home = logHome()): Record<Path, unknown> => {
 	const set = newest(home);
 	return Object.fromEntries((Object.keys(SCHEMA) as Path[]).map((p) => [p, valueIn(set, p)])) as Record<Path, unknown>;
 };
+// The minimal declarative config object (only keys that differ from defaults, sorted by schema order), or all keys with full: true.
+export const exportConfig = (home = logHome(), { full = false } = {}): Record<string, unknown> => {
+	const set = newest(home);
+	const out: Record<string, unknown> = {};
+	for (const p of Object.keys(SCHEMA) as Path[]) {
+		const v = valueIn(set, p);
+		if (full || !same(v, SCHEMA[p].default)) out[p] = v;
+	}
+	return out;
+};
+
+// Atomic mirror of the active overrides to <home>/config.json.
+const lastWrittenMtime = new Map<string, number>();
+const writeConfigFile = (home: string, set: Overrides): void => {
+	const path = configFile(home);
+	if (!existsSync(dirname(path))) return;
+	const sorted: Record<string, unknown> = {};
+	for (const p of Object.keys(SCHEMA) as Path[]) if (Object.hasOwn(set, p)) sorted[p] = set[p];
+	const tmp = `${path}.${process.pid}.tmp`;
+	writeFileSync(tmp, `${JSON.stringify(sorted, null, 2)}\n`, { mode: 0o644 });
+	renameSync(tmp, path);
+	try {
+		lastWrittenMtime.set(path, statSync(path).mtimeMs);
+	} catch {}
+};
 
 export type Change = { path: Path; from: unknown; to: unknown };
 const between = (a: Overrides, b: Overrides): Change[] =>
@@ -144,15 +240,24 @@ const between = (a: Overrides, b: Overrides): Change[] =>
 	});
 export const changesOf = (g: Generation, before?: Generation): Change[] => between(before?.set ?? {}, g.set);
 
-// What `patch` (null puts a setting back to its default) or going back to generation `to` would change, and the
-// overrides after it. Changes nothing.
-export const plan = (ask: { set?: Record<string, unknown>; to?: number }, home = logHome()): { next: Overrides; changes: Change[] } => {
+// What `set` (patch; null resets to default), `replace` (full declarative config; omitted keys reset to defaults), or
+// `to` (rollback to generation n) would change, and the overrides after it. Changes nothing.
+export type Ask = { set?: Record<string, unknown>; replace?: Record<string, unknown>; to?: number };
+export const plan = (ask: Ask, home = logHome()): { next: Overrides; changes: Change[] } => {
 	const now = newest(home);
 	let next: Overrides;
 	if (ask.to !== undefined) {
 		const g = rows(home, "").find((x) => x.n === ask.to);
 		if (!g) throw new Error(`no generation ${ask.to}`);
 		next = g.set;
+	} else if (ask.replace !== undefined) {
+		if (!ask.replace || typeof ask.replace !== "object" || Array.isArray(ask.replace)) throw new Error("config file must be a JSON object");
+		next = {};
+		for (const [p, v] of Object.entries(ask.replace)) {
+			if (p.startsWith("$")) continue; // ignore $schema / $comment if present
+			const f = field(p), kept = v === null ? f.default : checked(p, v);
+			if (!same(kept, f.default)) next[p as Path] = kept;
+		}
 	} else {
 		next = { ...now };
 		for (const [p, v] of Object.entries(ask.set ?? {})) {
@@ -163,51 +268,153 @@ export const plan = (ask: { set?: Record<string, unknown>; to?: number }, home =
 	}
 	return { next, changes: between(now, next) };
 };
-// Makes the change: one new generation, or none when nothing would differ.
-export const change = (ask: { set?: Record<string, unknown>; to?: number }, by: string, home = logHome(), why?: string): Change[] => {
+// Makes the change: one new generation + atomic mirror to config.json, or none when nothing would differ.
+export const change = (ask: Ask, by: string, home = logHome(), why?: string): Change[] => {
 	const { next, changes } = plan(ask, home);
-	if (changes.length) append("generation", { by, ...(why && { why }), set: next }, home);
+	if (changes.length) {
+		append("generation", { by, ...(why && { why }), set: next }, home);
+		writeConfigFile(home, next);
+	}
 	return changes;
+};
+
+// Reconcile <home>/config.json with log.sqlite:
+// - If config.json exists and was edited on disk since our last write, validate & apply it as a new generation.
+// - If config.json does not exist yet, materialize the current generation to disk.
+export const syncFile = (home = logHome()): { changes: Change[]; error?: string } => {
+	if (!existsSync(`${home}/log.sqlite`)) return { changes: [] };
+	const path = configFile(home);
+	if (!existsSync(path)) {
+		writeConfigFile(home, newest(home));
+		return { changes: [] };
+	}
+	let mtime = 0;
+	try {
+		mtime = statSync(path).mtimeMs;
+	} catch {
+		return { changes: [] };
+	}
+	if (lastWrittenMtime.get(path) === mtime) return { changes: [] };
+	try {
+		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		const changes = change({ replace: raw }, "config.json", home, "loaded from config.json");
+		lastWrittenMtime.set(path, statSync(path).mtimeMs);
+		return { changes };
+	} catch (e) {
+		lastWrittenMtime.set(path, mtime);
+		return { changes: [], error: `${path}: ${e instanceof Error ? e.message : String(e)}` };
+	}
+};
+
+// Idempotent per-home startup hook so modules imported before log.ts finishes booting (places, organs, origin) see
+// migrated legacy files and any hand-edited config.json on the very first boot.
+const bootstrapped = new Set<string>();
+export const bootstrapConfig = (home = logHome()): void => {
+	if (bootstrapped.has(home)) return;
+	bootstrapped.add(home);
+	if (!existsSync(`${home}/log.sqlite`)) return;
+	importTopology(home);
+	const synced = syncFile(home);
+	if (synced.error) console.log(`log: config sync skipped: ${synced.error}`);
+};
+
+const readJsonFile = (p: string): Record<string, unknown> | undefined => {
+	try {
+		if (!existsSync(p)) return undefined;
+		const v = JSON.parse(readFileSync(p, "utf8"));
+		return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+	} catch {
+		return undefined;
+	}
+};
+const validPatch = (raw: Record<string, unknown>): Record<string, unknown> =>
+	Object.fromEntries(
+		Object.entries(raw).filter(([p, v]) => {
+			try {
+				return v !== undefined && checked(p, v) !== undefined;
+			} catch {
+				return false;
+			}
+		}),
+	);
+
+// Import legacy side files (organs.json, places.json) once into the active config if their settings are still default.
+export const importTopology = (home = logHome()): Change[] => {
+	if (!existsSync(`${home}/log.sqlite`)) return [];
+	const cur = newest(home);
+	const raw: Record<string, unknown> = {};
+	const organs = readJsonFile(join(home, "organs.json"));
+	const hasAnyOrgan = Object.keys(cur).some((k) => k.startsWith("organs."));
+	if (organs && !hasAnyOrgan) {
+		for (const [k, v] of Object.entries(organs)) if (Object.hasOwn(SCHEMA, `organs.${k}`)) raw[`organs.${k}`] = v;
+	}
+	const places = readJsonFile(join(home, "places.json"));
+	const hasAnyPlace = Object.keys(cur).some((k) => k.startsWith("places."));
+	if (places && !hasAnyPlace) {
+		for (const [k, v] of Object.entries(places)) if (Object.hasOwn(SCHEMA, `places.${k}`)) raw[`places.${k}`] = v;
+	}
+	const set = validPatch(raw);
+	return Object.keys(set).length ? change({ set }, "Log", home, "imported organs.json / places.json") : [];
 };
 
 // Generation 1: what Log was running on before the config, from the records each setting used to have.
 export const importOld = (home: string, model: string): void => {
-	if (generations(home, 1).length) return;
-	const old = (store: string, key: string) => get(store, key, undefined, home);
-	const night = getDoc("night", {}, home), neon = getDoc("neon", {}, home), voice = old("config", "voice-drop"), over = old("config", "provider_fallback");
-	const was: Record<string, unknown> = {
-		"threads.model": model,
-		"threads.account": old("anthropic", "account")?.account,
-		"threads.neonPlan": neon.plan,
-		"threads.neonEffort": neon.effort,
-		"workers.model": old("models", "default")?.model,
-		"workers.account": old("models", "default")?.account,
-		"nightly.time": night.routine,
-		"nightly.on": night.enabled,
-		"backup.on": over?.autoFailover,
-		"backup.chain": over?.chain,
-		"backup.all": over?.switchAll,
-		"wiring.deadman": old("config", "deadman")?.url,
-		"wiring.voiceAccount": voice?.account,
-		"wiring.voiceBucket": voice?.bucket,
-		"wiring.shareKv": old("config", "share-kv-namespace"),
-		"wiring.shareOwners": old("config", "share-owners"),
-	};
-	const set = Object.fromEntries(Object.entries(was).filter(([p, v]) => {
-		try {
-			return v !== undefined && checked(p, v) !== undefined;
-		} catch {
-			return false;
-		}
-	}));
-	change({ set }, "Log", home, "what Log was already running on");
+	if (!generations(home, 1).length) {
+		const old = (store: string, key: string) => get(store, key, undefined, home);
+		const night = getDoc("night", {}, home), neon = getDoc("neon", {}, home), voice = old("config", "voice-drop"), over = old("config", "provider_fallback");
+		const was: Record<string, unknown> = {
+			"threads.model": model,
+			"threads.account": old("anthropic", "account")?.account,
+			"threads.neonPlan": neon.plan,
+			"threads.neonEffort": neon.effort,
+			"workers.model": old("models", "default")?.model,
+			"workers.account": old("models", "default")?.account,
+			"nightly.time": night.routine,
+			"nightly.on": night.enabled,
+			"backup.on": over?.autoFailover,
+			"backup.chain": over?.chain,
+			"backup.all": over?.switchAll,
+			"wiring.deadman": old("config", "deadman")?.url,
+			"wiring.voiceAccount": voice?.account,
+			"wiring.voiceBucket": voice?.bucket,
+			"wiring.shareKv": old("config", "share-kv-namespace"),
+			"wiring.shareOwners": old("config", "share-owners"),
+		};
+		change({ set: validPatch(was) }, "Log", home, "what Log was already running on");
+	}
+	importTopology(home);
+	const synced = syncFile(home);
+	if (synced.error) console.log(`log: config sync skipped: ${synced.error}`);
 };
 
 if (import.meta.main) {
-	const set = newest(logHome());
-	for (const [p, v] of Object.entries(config())) console.log(`${Object.hasOwn(set, p) ? "*" : " "} ${p} = ${JSON.stringify(v)}`);
-	console.log("\n* changed from its default. Change one with POST /api/config {\"set\": {path: value}}, go back with {\"to\": n}.");
-	const gens = generations(logHome(), 11);
-	for (const [i, g] of gens.slice(0, 10).entries())
-		console.log(`${g.n}  ${new Date(g.at).toLocaleString()}  ${g.by}${g.why ? `: ${g.why}` : ""}  ${changesOf(g, gens[i + 1]).map((c) => `${c.path} ${JSON.stringify(c.to)}`).join(", ")}`);
+	const [cmd, arg] = process.argv.slice(2);
+	const home = logHome();
+	if (cmd === "export") {
+		console.log(JSON.stringify(exportConfig(home, { full: arg === "--all" }), null, 2));
+	} else if (cmd === "apply") {
+		if (!arg) {
+			console.error("usage: bun server/config.ts apply <file.json>");
+			process.exit(2);
+		}
+		const raw = JSON.parse(readFileSync(arg, "utf8")) as Record<string, unknown>;
+		const changes = change({ replace: raw }, "cli", home, `applied ${arg}`);
+		console.log(changes.length ? `applied ${changes.length} change(s):\n${changes.map((c) => `  ${c.path}: ${JSON.stringify(c.from)} -> ${JSON.stringify(c.to)}`).join("\n")}` : "no changes");
+	} else if (cmd === "rollback") {
+		const n = Number(arg);
+		if (!Number.isInteger(n) || n < 1) {
+			console.error("usage: bun server/config.ts rollback <generation>");
+			process.exit(2);
+		}
+		const changes = change({ to: n }, "cli", home, `rolled back to generation ${n}`);
+		console.log(changes.length ? `rolled back to #${n} (${changes.length} change(s))` : "already at that state");
+	} else {
+		const set = newest(home);
+		for (const [p, v] of Object.entries(config(home))) console.log(`${Object.hasOwn(set, p) ? "*" : " "} ${p} = ${JSON.stringify(v)}`);
+		console.log(`\n* changed from its default. File: ${configFile(home)}`);
+		console.log("Commands: export [--all] | apply <file.json> | rollback <n>");
+		const gens = generations(home, 11);
+		for (const [i, g] of gens.slice(0, 10).entries())
+			console.log(`${g.n}  ${new Date(g.at).toLocaleString()}  ${g.by}${g.why ? `: ${g.why}` : ""}  ${changesOf(g, gens[i + 1]).map((c) => `${c.path} ${JSON.stringify(c.to)}`).join(", ")}`);
+	}
 }

@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { byteLen } from "../server/codemode-calls.ts";
+import { conf } from "../server/config.ts";
 export { createLlmQuery, LLM_QUERY_TOOL } from "./llm-query.ts";
 
 // Code mode: the model may write one JavaScript script that calls these same tools (await tools.bash({ command }), ...)
@@ -24,10 +25,12 @@ export const CODEMODE_MODEL_CONCURRENCY_DEFAULT = 16;
 export const CODEMODE_MODEL_CONCURRENCY_MAX = 24;
 
 export const codemodeModelConcurrency = (raw = process.env.LOG_CODEMODE_MODEL_CONCURRENCY): number => {
-	const n = raw !== undefined && raw.trim() !== "" ? Number(raw) : CODEMODE_MODEL_CONCURRENCY_DEFAULT;
-	if (!Number.isFinite(n)) return CODEMODE_MODEL_CONCURRENCY_DEFAULT;
+	const base = conf("codemode.modelConcurrency");
+	const n = raw !== undefined && raw.trim() !== "" ? Number(raw) : base;
+	if (!Number.isFinite(n)) return base;
 	return Math.max(1, Math.min(CODEMODE_MODEL_CONCURRENCY_MAX, Math.floor(n)));
 };
+export const codemodeMaxOutputTokens = (): number => conf("codemode.maxOutputTokens");
 
 export const capTail = (text: string, maxBytes = BASH_INLINE_BYTES, maxLines = BASH_INLINE_LINES) => {
 	const lines = text.split("\n");

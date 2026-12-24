@@ -28,7 +28,7 @@
 //   sub, fast, tokens: { input, output, cacheRead, cacheWrite, cacheWrite1h }, cost (undefined when unpriced) }].
 // - rebuildIndex({ root, index }): drop the index and parse the files that remain.
 // - stamp(root): changes whenever any session file does (for caches).
-import { closeSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { logHome } from "../server/places.ts";
@@ -294,10 +294,36 @@ const flush = (ix, rows) => {
 	}
 };
 
+// Sessions of jobs the personal plan paid for: a contained job writes its transcript under ~/.claude whoever pays, so
+// only its record ($LOG_HOME/jobs/run-*.json) says. A record is read again until it names its session.
+const jobPayers = new Map<string, { session?: string; account?: string; done: boolean }>();
+const personalJobSessions = (home: string) => {
+	const out = new Set<string>();
+	try {
+		for (const f of readdirSync(join(home, "jobs"))) {
+			if (!f.startsWith("run-") || !f.endsWith(".json")) continue;
+			const path = join(home, "jobs", f);
+			let r = jobPayers.get(path);
+			if (!r) {
+				try {
+					const j = JSON.parse(readFileSync(path, "utf8"));
+					r = { session: j.progress?.sessionId, account: j.account, done: Boolean(j.end) };
+				} catch {
+					continue;
+				}
+				if (r.session || r.done) jobPayers.set(path, r);
+			}
+			if (r.session && r.account === "personal") out.add(r.session);
+		}
+	} catch {}
+	return out;
+};
+
 // Brings the index up to date with the files: each new or grown file is read from its offset. Parents before their
 // subagents, whose calls take their parent's folder and briefs.
 const refresh = (ix, root) => {
 	const rows = [];
+	let personal: Set<string> | undefined; // read only when a file has something new
 	for (const f of sessionsSince(root, 0)) {
 		const session = intern(basename(f.path, ".jsonl"));
 		for (const path of [f.path, ...f.sub]) {
@@ -310,6 +336,7 @@ const refresh = (ix, root) => {
 			}
 			let rec = ix.files.get(path);
 			if (rec && rec.size === st.size && rec.mtime === st.mtimeMs) continue;
+			personal ??= ix.home ? personalJobSessions(ix.home) : new Set();
 			if (!rec || st.size < rec.offset) rec = { p: intern(path), size: 0, mtime: 0, offset: 0, session, sub, cwd: undefined, briefs: [] };
 			const s = { path, blocks: new Set(), prompts: [], calls: new Map(), tools: [], cwd: rec.cwd, lastUser: rec.lastUser, first: Infinity, last: 0 };
 			scan(path, rec, st.size, (line) => take(s, line));
@@ -337,7 +364,7 @@ const refresh = (ix, root) => {
 					brief: intern(briefAt(parent?.briefs ?? [], c.at)),
 					sub,
 					fast: !!x.speed && x.speed !== "standard",
-					...(f.account === "personal" && { account: "personal" }),
+					...((f.account === "personal" || personal.has(session)) && { account: "personal" }),
 					// Model time in ms: from the user line it answers (start) to its last line (end); undefined when the scan began
 					// after that line or the wait spans a pause of over 30 min (the user away, a resumed session).
 					...(c.start && c.end - c.start >= 0 && c.end - c.start < 1_800_000 && { wait: c.end - c.start }),

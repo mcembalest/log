@@ -24,7 +24,7 @@
 // first (the oldest call still on disk) }. A folder is where its session started.
 // Each call also has a source (sourceOf), since a cel's agent keeps the folder it was first started in whatever job it
 // is given: `sources` beside `cwds` (per bucket { key: cost }, overall { key: { cost, calls } }), keyed
-// - job:<name>: a Rexcel job whose record ($REXCEL_HOME/jobs/*.json, usage.sessions) lists the call's session; when one
+// - job:<name>: a Rexcel job whose record ($REXCEL_HOME/jobs/*.json, jobSessions) names the call's session; when one
 //   session served several jobs, the one whose run started last at or before the call;
 // - brief:<name>: else, the brief the session's own prompts last named by then (rexcel/briefs/BRIEF-<name>, or ~/Workers/briefs/BRIEF-<name>);
 // - temp:<word>: else, a folder under the OS temp folder (T/<word>-…/…, e.g. the ReOrdering benchmark's
@@ -42,7 +42,8 @@
 //   pi.usage, so they are never taken for compaction calls, and the ledger check leaves them out (ledger.warm says how
 //   much). Per bucket `warm` counts them; `calls` stays the transcript's calls.
 // Each bucket splits its cost by cause: io (output + input), cacheRead, turn, idle, compaction (the three writes) and
-// compactionCall (telemetry's compaction calls and the snapshots' "other"), and by thread.
+// compactionCall (telemetry's compaction calls and the snapshots' "other"), query (a model a script called: llm_query and
+// models.complete in codemode, whose request span sits under a pi.tool phase), and by thread.
 //
 // Moments: log_state "moments" ($LOG_MOMENTS, a file, in tests), a list of { date (ISO, optionally with a time), title, kind: life|build|tool|shock,
 // note?, link? }, curated by log; served as is. Shocks: days whose cost is more than SHOCK x the median of the 14 days
@@ -67,7 +68,7 @@ const SHOCK = 2.5;
 const WINDOW_DAYS = 14;
 const MIN_SHOCK = 1;
 const PARTS = ["input", "output", "cacheRead", "cacheWrite"];
-export const CAUSES = ["io", "cacheRead", "turn", "idle", "compaction", "compactionCall", "warm", "aborted"];
+export const CAUSES = ["io", "cacheRead", "turn", "idle", "compaction", "compactionCall", "query", "warm", "aborted"];
 // A compaction call's request ends a moment before its pi.compaction entry is written.
 const COMPACTION_MATCH_MS = 5_000;
 // Parallel compaction calls start together (three within 32 ms); only one writes an entry.
@@ -116,6 +117,10 @@ const emptyBucket = (date) => ({
 	claudeCode: { total: 0, calls: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, cwds: {}, sources: {} },
 });
 
+// The Claude Code sessions a job ran in: its record's usage.sessions, else (a job workers/runner.ts ran) the one its
+// progress names, which replies continue.
+export const jobSessions = (j: any): string[] => j?.usage?.sessions ?? (j?.progress?.sessionId ? [j.progress.sessionId] : []);
+
 // Rexcel job records by Claude Code session: Map(session -> [{ start, name }] by start), one entry per run start.
 export const jobRuns = (jobsDir) => {
 	const out = new Map();
@@ -127,7 +132,7 @@ export const jobRuns = (jobsDir) => {
 	}
 	for (const f of files) {
 		const j = readJson(`${jobsDir}/${f}`, undefined);
-		const sessions = j?.usage?.sessions;
+		const sessions = jobSessions(j);
 		if (!Array.isArray(sessions) || !sessions.length) continue;
 		const name = String(j.name ?? f.slice(0, -5)).replace(/^BRIEF-/, "");
 		const starts = (j.runs ?? []).map((r) => r?.start).filter(Number.isFinite);
@@ -224,6 +229,7 @@ const readCompactionCalls = (telemetryPath, calls, compactions) => {
 		const rows = db.prepare(`SELECT started_us / 1000.0 AS s, ended_us / 1000.0 AS e, attributes AS a, parent_id AS p, trace_id AS t FROM telemetry_spans WHERE name = 'pi.ai.request' ORDER BY started_us`).all();
 		// Parent phases' outcomes, and the thread each trace names (conversation.id on pi.durable.submit, or log.thread).
 		const phases = new Map(db.prepare(`SELECT id, json_extract(attributes, '$.outcome') AS o FROM telemetry_spans WHERE name = 'pi.durable.phase' AND attributes LIKE '%aborted%'`).all().map((r) => [r.id, r.o]));
+		const tools = new Set(db.prepare(`SELECT id FROM telemetry_spans WHERE name = 'pi.durable.phase' AND json_extract(attributes, '$."task.name"') = 'pi.tool'`).all().map((r) => r.id));
 		const traceThread = new Map();
 		for (const r of db.prepare(`SELECT trace_id AS t, attributes AS a FROM telemetry_spans WHERE name = 'pi.durable.submit' OR attributes LIKE '%log.thread%'`).all()) {
 			try {
@@ -260,6 +266,11 @@ const readCompactionCalls = (telemetryPath, calls, compactions) => {
 				continue;
 			}
 			if (rids.has(a["response.id"])) continue;
+			// A script's own model call writes no entry; pi.usage has it in its tools bucket (an aborted one, not).
+			if (tools.has(r.p) && a.stop !== "aborted" && phases.get(r.p) !== "aborted") {
+				list.push({ at: r.s, thread: traceThread.get(r.t), model: shortModel(a.model ?? "unknown"), cost: { total }, tokens, cause: "query" });
+				continue;
+			}
 			// Billed, then aborted before pi wrote its entry: not a compaction, and pi.usage never sees it.
 			if (a.stop === "aborted" || phases.get(r.p) === "aborted") {
 				list.push({ at: r.s, thread: traceThread.get(r.t), model: shortModel(a.model ?? "unknown"), cost: { total }, tokens, cause: "aborted" });
@@ -468,7 +479,7 @@ export const dailyCost = ({ dbPath, telemetryPath, momentsPath, moments: momentR
 		const d = get(bucket(c.at));
 		const t = callTotal(c);
 		for (const p of PARTS) d.tokens[p] += c.tokens[p] ?? 0;
-		if (c.cause === "compactionCall" || c.cause === "warm" || c.cause === "aborted") {
+		if (c.cause === "compactionCall" || c.cause === "query" || c.cause === "warm" || c.cause === "aborted") {
 			d.cost.other += t;
 			d.causes[c.cause] += t;
 			if (c.cause === "warm") d.warm++;

@@ -23,7 +23,6 @@ import {
   useMemory,
 } from "@/components/MemoryModal"
 import {
-  CONTEXT_GROUPS,
   ContextBreakdown,
   ContextSummaryStrip,
   ContextTreemap,
@@ -346,13 +345,10 @@ function OverviewBody({
 
   // Live system rule sections from /api/context (standing, keys, harness, rexcel, etc.)
   const liveRules = useMemo(() => (ctx ? ctx.parts.filter((p) => p.group === "rules" && p.tokens > 0) : []), [ctx])
-  const liveNonRules = useMemo(() => {
-    if (!ctx) return []
-    return CONTEXT_GROUPS.filter((g) => g.id !== "rules").map((g) => ({
-      ...g,
-      tokens: ctx.parts.filter((p) => p.group === g.id).reduce((s, p) => s + p.tokens, 0),
-    }))
-  }, [ctx])
+  const liveUnpinnedRules = useMemo(
+    () => liveRules.filter((r) => r.label !== "pinned" && r.label !== "pinned-changes").reduce((s, r) => s + r.tokens, 0),
+    [liveRules],
+  )
 
   return (
     <div className="flex flex-col gap-3">
@@ -376,7 +372,9 @@ function OverviewBody({
           <div className="grid gap-3 @4xl/nav:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
             {/* Left: Pinned memory topics, prompt, compaction */}
             <div className="flex flex-col">
-              {data.inMind.map((p) => row(p, { pinned: p.pinned }))}
+              {data.inMind.map((p) =>
+                row(p.id === "prompt" && liveUnpinnedRules > 0 ? { ...p, tokens: liveUnpinnedRules } : p, { pinned: p.pinned }),
+              )}
               {pinnedNotLoaded.map((p) => row({ ...p, how: "on demand" }, { note: "pinned, not loaded: over pin budget", pinned: true }))}
               {missing.map((s) => (
                 <NavRow
@@ -391,7 +389,7 @@ function OverviewBody({
               ))}
             </div>
 
-            {/* Right: Live context breakdown chips (standing, keys, rules, conversation) */}
+            {/* Right: Live context breakdown chips (standing, keys, rules) */}
             {ctx && (
               <div className="flex flex-col justify-between gap-2.5 rounded-lg border border-border/60 bg-background/80 p-3">
                 <div className="flex flex-col gap-2">
@@ -421,28 +419,15 @@ function OverviewBody({
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-1.5 border-t pt-2.5">
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                    <span>Active window</span>
-                    <button type="button" onClick={onOpenSummary} className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground hover:underline">
-                      <ScrollText className="size-3" />
-                      Correct context…
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-                    {liveNonRules.map((g) => (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() => onJumpTab("breakdown")}
-                        className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground hover:text-foreground"
-                      >
-                        <span className={cn("size-2 rounded-xs", g.color)} />
-                        <span>{g.name}</span>
-                        <span className="font-mono font-medium text-foreground tabular-nums">{fmtTok(g.tokens)}</span>
-                      </button>
-                    ))}
-                  </div>
+                <div className="flex items-center justify-between gap-2 border-t pt-2.5 text-[11px] text-muted-foreground">
+                  <button type="button" onClick={() => onJumpTab("breakdown")} className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground hover:underline">
+                    Full breakdown
+                    <ArrowUpRight className="size-3" />
+                  </button>
+                  <button type="button" onClick={onOpenSummary} className="inline-flex cursor-pointer items-center gap-1 hover:text-foreground hover:underline">
+                    <ScrollText className="size-3" />
+                    Correct context…
+                  </button>
                 </div>
               </div>
             )}

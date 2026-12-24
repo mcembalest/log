@@ -10,15 +10,75 @@
 // The morning list of landed commits (Todos) carries one line per job from nightResults(since).
 import { execFile } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { constants as fsc, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants as fsc, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, type Stats, unlinkSync, writeFileSync } from "node:fs";
 import { conf } from "./config.ts";
 import { getDoc, setDoc } from "./state.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { logHome, placePath } from "./places.ts";
-import { startRun } from "../workers/runner.ts";
+import { type StartRunOptions, startRun } from "../workers/runner.ts";
 import { git as sgit, readIn } from "../workers/safegit.ts";
 import { memoryDb, readTopic, stringOf } from "../memory/memtable.ts";
+
+export interface RoutineJob {
+	name: string;
+	brief?: string;
+	cwd?: string;
+	todo?: string;
+	db?: boolean;
+	note?: string;
+	formula?: string;
+	kind?: string;
+	model?: string;
+	account?: "ap" | "personal";
+}
+export interface NightConfig {
+	routine: string;
+	enabled: boolean;
+	jobs: RoutineJob[];
+}
+export interface NightRunRecord {
+	night: string;
+	at: number;
+	name: string;
+	todo?: string;
+	kind: string;
+	dir?: string;
+	dbError?: string;
+	id?: string;
+	error?: string;
+}
+interface NightState {
+	last?: string;
+	runs?: NightRunRecord[];
+}
+interface JobFileRecord {
+	id?: string;
+	closed?: unknown;
+	outcome?: string;
+	result?: unknown;
+	usage?: { cost?: number };
+	landed?: unknown;
+	todo?: string;
+	repo?: string;
+	cwd?: string;
+}
+export interface DigestResult {
+	text: string;
+	ui?: Buffer;
+}
+export interface StartNightOptions {
+	home: string;
+	setJob?: (opts: StartRunOptions) => { id: string };
+	now?: () => number;
+	every?: number;
+	repo?: string;
+	digest?: (night: string, t: number) => DigestResult;
+	snapshot?: (to: string) => unknown | Promise<unknown>;
+}
+
+const errText = (e: unknown): string => (e instanceof Error ? e.message : String((e as { message?: unknown } | null)?.message ?? e));
+const errCode = (e: unknown): string | undefined => (typeof (e as { code?: unknown } | null)?.code === "string" ? (e as { code: string }).code : undefined);
 
 // The routine. A job with `brief` is set as `> Read /vetdb/brief.md and do it.` (or `formula`) in a cel beside
 // `beside`. `todo` is the job's todo, whose owner hears its report.
@@ -38,55 +98,54 @@ import { memoryDb, readTopic, stringOf } from "../memory/memtable.ts";
 // container starts: no waiting. The server removes a folder once its job's record closes (reapCopies, every check), and
 // the next routine's start removes any left from an earlier night (sweepCopies); each by lstat, only the names the Mac
 // writes, never through a link, one try per folder so one bad entry can't stop the routine.
-// vet-memos and rex-experiment are data-repo jobs : each --cwd must be a subfolder of ~/Artifacts (jobs.ts dataCwd
-// refuses the repo's top), has no worktree and doesn't land; the Mac commits its changes when it ends DONE. Their
+// vet-memos is a data-repo job: its --cwd must be a subfolder of ~/Artifacts (jobs.ts dataCwd
+// refuses the repo's top), has no worktree and doesn't land; the Mac commits its changes when it ends DONE. Its
 // "job <id>: <cwd> (data-repo job)" line parses with jobIdOf like a worktree job's.
-export const ROUTINE = [
+export const ROUTINE: RoutineJob[] = [
 	{ name: "vet-code", brief: "night/briefs/vet-code.md", cwd: "~/Code/log", todo: "vet-nightly-code", db: true, note: "the code and explainers part" },
 	{ name: "vet-memos", brief: "night/briefs/vet-memos.md", cwd: "~/Artifacts/Log", todo: "vet-nightly-memos", note: "the memos part (a data-repo job on ~/Artifacts/Log)" },
-	{ name: "rex-experiment", brief: "night/briefs/rex-experiment.md", cwd: "~/Artifacts/Log", todo: "rex-experiment", note: "the Rex experiment (a data-repo job on ~/Artifacts/Log)" },
 ];
 export const COPY_NAME = "night-log.sqlite";
 
-const pad = (n) => String(n).padStart(2, "0");
-const dateOf = (t) => {
+const pad = (n: number): string => String(n).padStart(2, "0");
+const dateOf = (t: number): string => {
 	const d = new Date(t);
 	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
-const hm = (s) => {
+const hm = (s: unknown): number | undefined => {
 	const m = /^(\d{1,2}):(\d{2})$/.exec(String(s ?? ""));
 	return m ? Number(m[1]) * 60 + Number(m[2]) : undefined;
 };
-const at = (date, min) => {
+const at = (date: string, min: number): number => {
 	const [y, m, d] = date.split("-").map(Number);
 	return new Date(y, m - 1, d, Math.floor(min / 60), min % 60).getTime();
 };
 
 // The night as the config has it: when, whether, which jobs, on what and whose account.
-export const readConfig = (home) => ({
+export const readConfig = (home?: string): NightConfig => ({
 	routine: conf("nightly.time", home),
 	enabled: conf("nightly.on", home),
-	jobs: ROUTINE.filter((j) => conf("nightly.jobs", home).includes(j.name)).map((j) => ({ ...j, model: conf("nightly.model", home), account: conf("nightly.account", home) })),
+	jobs: ROUTINE.filter((j) => conf("nightly.jobs", home).includes(j.name)).map((j) => ({ ...j, model: conf("nightly.model", home), account: conf("nightly.account", home) as "ap" | "personal" })),
 });
 
 // The night now belongs to: the date of the latest routine time that has come ("2030-01-02" from 23:30 that evening
 // until 23:30 the next).
-export const nightOf = (cfg, now) => {
+export const nightOf = (cfg: Pick<NightConfig, "routine">, now: number): string => {
 	const today = dateOf(now);
-	return now >= at(today, hm(cfg.routine)) ? today : dateOf(at(today, 12 * 60) - 86_400_000);
+	return now >= at(today, hm(cfg.routine) ?? 0) ? today : dateOf(at(today, 12 * 60) - 86_400_000);
 };
 
-const tilde = (p) => (p ?? "").replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
+const tilde = (p?: string): string => (p ?? "").replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
 
 // The job as startRun takes it. `dir`: its night folder (fillNight), whose brief.md it reads at /vetdb.
-export const nightRun = (job, dir) => {
+export const nightRun = (job: RoutineJob, dir?: string): StartRunOptions => {
 	const base = job.formula ?? `Read /vetdb/${BRIEF_NAME} and do it${job.note ? ` (${job.note})` : ""}.`;
 	const prompt = job.db ? `${base} The database part reads /vetdb/${COPY_NAME}, a read-only copy of log.sqlite the Mac made before your container started (a snapshot from the start of this night's routine): open it with { readOnly: true }. If it isn't there, skip the database part and say so. Raise a gate only for a finding you can't fix within NIGHT.md's auto rules, never just to run.` : base;
 	return { prompt, name: job.name, account: job.account, model: job.model, ...(job.cwd && { cwd: tilde(job.cwd) }), ...(job.todo && { todo: job.todo }), ...(job.brief && { brief: join(dir ?? "", BRIEF_NAME) }) };
 };
 // A consistent copy of the live log.sqlite (VACUUM INTO, read-only on the source) at `to`, a new name in a folder only
 // the Mac writes (fillNight's): VACUUM INTO refuses a file that is there.
-export const snapshotDb = (from, to) => {
+export const snapshotDb = (from: string, to: string): string => {
 	const db = new DatabaseSync(from, { readOnly: true });
 	try {
 		db.exec(`VACUUM INTO '${to.replace(/'/g, "''")}'`);
@@ -105,30 +164,30 @@ const MADE = new Set([BRIEF_NAME, UI_NAME, COPY_NAME]);
 const NIGHT_RE = /^\d{4}-\d{2}-\d{2}$/;
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 export const TEMPLATE_RE = /^night\/briefs\/[A-Za-z0-9][\w.-]*\.md$/;
-export const nightDir = (home, night, name) => join(home, VETDB, night, name);
-const lst = (p) => {
+export const nightDir = (home: string, night: string, name: string): string => join(home, VETDB, night, name);
+const lst = (p: string): Stats | undefined => {
 	try {
 		return lstatSync(p);
-	} catch (e) {
-		if (e.code === "ENOENT") return undefined;
+	} catch (e: unknown) {
+		if (errCode(e) === "ENOENT") return undefined;
 		throw e;
 	}
 };
-const realDir = (s) => s && s.isDirectory() && !s.isSymbolicLink();
+const realDir = (s: Stats | undefined): boolean => !!s && s.isDirectory() && !s.isSymbolicLink();
 // A folder of the Mac's: made here if missing (its parent must be one already), and a real folder, never a link.
-const macDir = (p) => {
+const macDir = (p: string): void => {
 	if (!lst(p)) mkdirSync(p, { mode: 0o755 });
 	if (!realDir(lst(p))) throw new Error(`${p}: not a folder (a link or a file): not used`);
 };
 // A file the Mac writes: a new name, never through a link.
-const writeNew = (p, data) => writeFileSync(p, data, { flag: fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW, mode: 0o644 });
+const writeNew = (p: string, data: string | Buffer): void => writeFileSync(p, data, { flag: (fsc.O_WRONLY | fsc.O_CREAT | fsc.O_EXCL | fsc.O_NOFOLLOW) as unknown as string, mode: 0o644 });
 // Remove a job's night folder: by lstat, only regular files named in MADE, then the folder. Anything else (a link, a
 // folder, another name) is left and named; the folder stays then. A link is never followed, the folder itself included.
-export const removeMade = (dir) => {
+export const removeMade = (dir: string): void => {
 	const st = lst(dir);
 	if (!st) return;
 	if (!realDir(st)) throw new Error(`${dir}: ${st.isSymbolicLink() ? "a symlink" : "not a folder"}, not made by the Mac: left`);
-	const left = [];
+	const left: string[] = [];
 	for (const n of readdirSync(dir)) {
 		const p = join(dir, n);
 		const s = lst(p);
@@ -139,10 +198,10 @@ export const removeMade = (dir) => {
 	rmdirSync(dir);
 };
 // The brief template of a routine job: only night/briefs/<x>.md of this repo (readIn: a regular file, no link).
-export const templateOf = (job, repo) => {
+export const templateOf = (job: Pick<RoutineJob, "brief">, repo: string): string => {
 	if (!TEMPLATE_RE.test(String(job.brief ?? ""))) throw new Error(`its brief ${job.brief} is not a template in night/briefs/ (the routine reads no other)`);
-	const r = readIn(repo, job.brief, { max: 1 << 20 });
-	if (!r.buf) throw new Error(`${job.brief}: ${r.why ?? "not there"}`);
+	const r = readIn(repo, job.brief!, { max: 1 << 20 });
+	if (!("buf" in r) || !r.buf) throw new Error(`${job.brief}: ${("why" in r && r.why) || "not there"}`);
 	return r.buf.toString("utf8");
 };
 // Tonight's digest for the briefs: the subjects of ~/Code/log's commits since `since` (safegit's git, in the Mac's own
@@ -151,19 +210,19 @@ export const templateOf = (job, repo) => {
 // log shell's to write: it is read by safegit readIn (every folder on the way a real one, the file opened O_NOFOLLOW,
 // checked again after), so no link there makes the Mac copy another file into the job's folder. { text, ui } (ui
 // undefined when unreadable).
-export const digestOf = ({ repo, night, since, home = homedir(), mem = logHome() }) => {
+export const digestOf = ({ repo, night, since, home = homedir(), mem = logHome() }: { repo: string; night: string; since: number; home?: string; mem?: string }): DigestResult => {
 	const out = [`### Commits to ~/Code/log since ${new Date(since).toISOString().slice(0, 16)}Z`];
 	const g = sgit(repo, ["log", `--since=${new Date(since).toISOString()}`, "--format=%h %s", "HEAD"], { timeout: 30_000 });
 	out.push(...(g.ok ? (g.out ? g.out.split("\n").map((l) => `- ${l}`) : ["- none"]) : [`- (git log failed: ${g.err.split("\n")[0]})`]));
 	out.push("", `### Decisions dated ${night} (the memory topic decisions-history)`);
-	let d;
+	let d: { text?: unknown; why?: string } | undefined;
 	try {
-		d = readTopic(memoryDb(mem), "decisions-history");
-	} catch (e) {
-		d = { why: e.message };
+		d = readTopic(memoryDb(mem), "decisions-history") as { text?: unknown; why?: string } | undefined;
+	} catch (e: unknown) {
+		d = { why: errText(e) };
 	}
 	if (d?.text !== undefined) {
-		const got = [];
+		const got: string[] = [];
 		let on = false;
 		for (const l of stringOf(d.text).split("\n")) {
 			if (/^- /.test(l)) on = l.startsWith(`- ${night}`);
@@ -173,12 +232,19 @@ export const digestOf = ({ repo, night, since, home = homedir(), mem = logHome()
 		out.push(...(got.length ? got : ["- none"]));
 	} else out.push(`- (not read: ${d?.why ?? "not there"})`);
 	const u = readIn(placePath("artifacts", home), "Log/UI.md", { max: 8 << 20 });
-	out.push("", `### The UI memo`, u.buf ? `~/Artifacts/Log/UI.md as it was at the routine's start: /vetdb/${UI_NAME} (${u.buf.length} bytes).` : `~/Artifacts/Log/UI.md was not copied (${u.why ?? "not there"}).`);
-	return { text: out.join("\n"), ui: u.buf };
+	const uiBuf = "buf" in u ? u.buf : undefined;
+	const uiWhy = "why" in u ? u.why : undefined;
+	out.push("", `### The UI memo`, uiBuf ? `~/Artifacts/Log/UI.md as it was at the routine's start: /vetdb/${UI_NAME} (${uiBuf.length} bytes).` : `~/Artifacts/Log/UI.md was not copied (${uiWhy ?? "not there"}).`);
+	return { text: out.join("\n"), ui: uiBuf };
 };
 // Make and fill a job's night folder before it is set (see the top). Resolves to { dir, dbError? }; throws when its
 // brief can't be written (the job is then not set).
-export const fillNight = async (home, night, job, { repo, digest, snapshot }) => {
+export const fillNight = async (
+	home: string,
+	night: string,
+	job: RoutineJob,
+	{ repo, digest, snapshot }: { repo: string; digest: DigestResult; snapshot: (to: string) => unknown | Promise<unknown> },
+): Promise<{ dir: string; dbError?: string }> => {
 	if (!NIGHT_RE.test(night) || !NAME_RE.test(String(job.name))) throw new Error(`no night folder for ${night}/${job.name}`);
 	const brief = templateOf(job, repo);
 	macDir(join(home, VETDB));
@@ -188,28 +254,28 @@ export const fillNight = async (home, night, job, { repo, digest, snapshot }) =>
 	mkdirSync(dir, { mode: 0o755 });
 	writeNew(join(dir, BRIEF_NAME), brief.replaceAll("{{night}}", night).replaceAll("{{digest}}", digest.text));
 	if (digest.ui) writeNew(join(dir, UI_NAME), digest.ui);
-	const r = { dir };
+	const r: { dir: string; dbError?: string } = { dir };
 	if (job.db)
 		try {
 			await snapshot(join(dir, COPY_NAME));
-		} catch (e) {
-			r.dbError = String(e?.message ?? e).slice(0, 200); // the job still runs; its formula skips the database part
+		} catch (e: unknown) {
+			r.dbError = errText(e).slice(0, 200); // the job still runs; its formula skips the database part
 		}
 	return r;
 };
 // Walk <home>/vetdb/<night>/<name>, removing each folder `drop(night, name)` says, each in its own try. Returns the
 // problems, one line each (never throws).
-const walkNight = (home, drop) => {
-	const bad = [];
+const walkNight = (home: string, drop: (night: string, name: string) => boolean): string[] => {
+	const bad: string[] = [];
 	const root = join(home, VETDB);
-	let nights = [];
+	let nights: string[] = [];
 	try {
 		const s = lst(root);
 		if (!s) return bad;
 		if (!realDir(s)) return [`${root}: not a folder: left`];
 		nights = readdirSync(root);
-	} catch (e) {
-		return [`${root}: ${e.code ?? e.message}`];
+	} catch (e: unknown) {
+		return [`${root}: ${errCode(e) ?? errText(e)}`];
 	}
 	for (const night of nights) {
 		const nd = join(root, night);
@@ -218,63 +284,51 @@ const walkNight = (home, drop) => {
 			for (const name of readdirSync(nd))
 				try {
 					if (drop(night, name)) removeMade(join(nd, name));
-				} catch (e) {
-					bad.push(String(e?.message ?? e));
+				} catch (e: unknown) {
+					bad.push(errText(e));
 				}
 			if (!readdirSync(nd).length) rmdirSync(nd);
-		} catch (e) {
-			bad.push(String(e?.message ?? e));
+		} catch (e: unknown) {
+			bad.push(errText(e));
 		}
 	}
 	return bad;
 };
-const runOf = (home, night, name) => (getDoc("night-state", {}, home).runs ?? []).findLast((r) => r.night === night && r.name === name && r.dir);
-const open = (home, id) => {
-	const rec = id && /^[\w.+-]+$/.test(id) ? readJson(`${home}/jobs/${id}.json`, undefined) : undefined;
+const runOf = (home: string, night: string, name: string): NightRunRecord | undefined => ((getDoc("night-state", {}, home) as NightState).runs ?? []).findLast((r) => r.night === night && r.name === name && r.dir);
+const open = (home: string, id?: string): boolean => {
+	const rec = id && /^[\w.+-]+$/.test(id) ? readJson<JobFileRecord | undefined>(`${home}/jobs/${id}.json`, undefined) : undefined;
 	return !!rec && !rec.closed;
 };
 // The server's delete: a folder whose job's record is closed or gone, or whose job was not set. One with no run yet (the
 // routine is filling it), or whose set printed no job id, stays (the next routine's sweep takes it).
-export const reapCopies = (home) =>
+export const reapCopies = (home: string): string[] =>
 	walkNight(home, (night, name) => {
 		const r = runOf(home, night, name);
 		return !!r && (r.error ? true : r.id ? !open(home, r.id) : false);
 	});
 // A routine's start: every folder of an earlier night, unless its job is still open (reapCopies takes it when it closes).
-export const sweepCopies = (home, tonight) => walkNight(home, (night, name) => night < tonight && !open(home, runOf(home, night, name)?.id));
+export const sweepCopies = (home: string, tonight: string): string[] => walkNight(home, (night, name) => night < tonight && !open(home, runOf(home, night, name)?.id));
 // ---- The morning's results ----
 
-const readJson = (file, fallback) => {
+const readJson = <T>(file: string, fallback: T): T => {
 	try {
-		return JSON.parse(readFileSync(file, "utf8"));
+		return JSON.parse(readFileSync(file, "utf8")) as T;
 	} catch {
 		return fallback;
 	}
 };
-const money = (n) => `$${(n ?? 0).toFixed(2)}`;
+const money = (n?: number): string => `$${(n ?? 0).toFixed(2)}`;
 
 // One computed line per routine job run since `since` (ms): its result line and cost. For the morning list Todos
 // delivers (card 3): `nightResults(since)` → ["vet-code: DONE, 3 fixes ($1.20)", …].
-// An agent job's outcome, result and cost come from its record in $REXCEL_HOME/jobs (the newest one on its todo set
-// since it was run).
-export const nightResults = (since = 0, home = logHome()) => {
-	const runs = getDoc("night-state", {}, home).runs ?? [];
-	let jobs;
-	const records = () => {
-		if (jobs) return jobs;
-		jobs = [];
-		try {
-			for (const f of readdirSync(`${home}/jobs`)) if (f.endsWith(".json")) jobs.push(readJson(`${home}/jobs/${f}`, undefined));
-		} catch {}
-		return (jobs = jobs.filter(Boolean));
-	};
+// An agent job's outcome, result and cost come from its own record in $REXCEL_HOME/jobs.
+export const nightResults = (since = 0, home = logHome()): string[] => {
+	const runs = (getDoc("night-state", {}, home) as NightState).runs ?? [];
 	return runs
 		.filter((r) => r.at >= since)
 		.map((r) => {
 			if (r.error) return `${r.name}: not set (${r.error})`;
-			const j = records()
-				.filter((x) => x.todo === r.todo && (x.set ?? 0) >= r.at - 60_000)
-				.sort((a, b) => (b.set ?? 0) - (a.set ?? 0))[0];
+			const j = r.id ? readJson<JobFileRecord | undefined>(`${home}/jobs/${r.id}.json`, undefined) : undefined;
 			if (!j) return `${r.name}: no record`;
 			const result = String(j.result ?? "").split("\n")[0].slice(0, 160);
 			return `${r.name}: ${j.outcome}${result ? `, ${result}` : ""} (${money(j.usage?.cost)})`;
@@ -292,21 +346,21 @@ export const startNight = ({
 	repo = join(import.meta.dirname, ".."),
 	digest = (night, t) => digestOf({ repo, night, since: t - 86_400_000 }),
 	snapshot = (to) => snapshotDb(`${home}/log.sqlite`, to),
-}) => {
-	const write = (s) => setDoc("night-state", s, home);
-	const said = new Set(); // a problem the reap finds every check is said once
-	const say = (what, bad) => {
+}: StartNightOptions) => {
+	const write = (s: NightState): void => setDoc("night-state", s, home);
+	const said = new Set<string>(); // a problem the reap finds every check is said once
+	const say = (what: string, bad: string[]): void => {
 		for (const b of bad) if (!said.has(b)) said.add(b), console.log(`log: night ${what}:`, b);
 	};
 	let busy = false;
-	const check = async () => {
+	const check = async (): Promise<void> => {
 		say("reap", reapCopies(home)); // a closed job's night folder goes (the server's own delete, see the top)
 		if (busy) return;
 		try {
 			const cfg = readConfig(home);
 			const t = now();
 			const D = nightOf(cfg, t);
-			const s = getDoc("night-state", {}, home);
+			const s = getDoc("night-state", {}, home) as NightState;
 			if (s.last === D) return;
 			if (!cfg.enabled) return write({ ...s, last: D }); // a skipped night stays skipped when the routine is turned on again
 			busy = true;
@@ -314,10 +368,10 @@ export const startNight = ({
 			write({ last: D, runs }); // before setting: a crash mid-routine never fires the night twice
 			console.log(`log: night routine (${D}): ${cfg.jobs.map((j) => j.name).join(", ")}`);
 			say("sweep", sweepCopies(home, D)); // fallback: folders left from an earlier night go
-			let dg;
+			let dg: DigestResult | undefined;
 			for (const job of cfg.jobs) {
-				const r = { night: D, at: now(), name: job.name, todo: job.todo, kind: job.kind ?? "agent" };
-				let dir;
+				const r: NightRunRecord = { night: D, at: now(), name: job.name, todo: job.todo, kind: job.kind ?? "agent" };
+				let dir: string | undefined;
 				try {
 					if (job.db && !job.brief) throw new Error("db: true needs a brief template (the copy goes in its night folder)");
 					if (job.brief) {
@@ -332,20 +386,20 @@ export const startNight = ({
 						}
 					}
 					r.id = setJob(nightRun(job, dir)).id;
-				} catch (e) {
-					r.error = String(e?.message ?? e).slice(0, 200);
+				} catch (e: unknown) {
+					r.error = errText(e).slice(0, 200);
 					console.log(`log: night ${job.name} not set:`, r.error);
 					if (dir && !r.id)
 						try {
 							removeMade(dir);
-						} catch (e2) {
-							console.log("log: night:", e2.message);
+						} catch (e2: unknown) {
+							console.log("log: night:", errText(e2));
 						}
 				}
 				runs.push(r);
 				write({ last: D, runs: runs.slice(-60) });
 			}
-		} catch (e) {
+		} catch (e: unknown) {
 			console.log("log: night check failed", e);
 		} finally {
 			busy = false;
@@ -369,17 +423,18 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 
 // The night's jobs land themselves once DONE (Workers landed them by hand each morning): `rexcel land`, then the web
 // build when the job was on ~/Code/log. events.ts calls it a minute after the DONE, once the record has closed.
-export const landRoutine = (job, home = logHome(), jobs = ROUTINE) => {
+export const landRoutine = (job: JobFileRecord | undefined, home = logHome(), jobs: RoutineJob[] = ROUTINE): boolean => {
 	if (!job?.id || job.landed || !jobs.some((r) => r.todo === job.todo)) return false;
+	const id = job.id;
 	const env = { ...process.env, REXCEL_HOME: home, LOG_HOME: home, PATH: `${homedir()}/.bun/bin:${process.env.PATH}` };
 	setTimeout(() => {
-		execFile("rexcel", ["land", job.id], { env, timeout: 300_000 }, (e, out, err) => {
-			console.log(`night: land ${job.id}: ${String(e ? err || out || e.message : out).trim().split("\n")[0]}`);
+		execFile("rexcel", ["land", id], { env, timeout: 300_000 }, (e, out, err) => {
+			console.log(`night: land ${id}: ${String(e ? err || out || e.message : out).trim().split("\n")[0]}`);
 			if (!e && /Code\/log$/.test(String(job.repo ?? job.cwd ?? "")))
-				execFile("bun", ["run", "build"], { cwd: join(homedir(), "Code/log/web"), env, timeout: 300_000 }, (b) => b && console.log(`night: web build after ${job.id} failed`, b.message));
+				execFile("bun", ["run", "build"], { cwd: join(homedir(), "Code/log/web"), env, timeout: 300_000 }, (b) => b && console.log(`night: web build after ${id} failed`, b.message));
 		});
 	}, 60_000).unref();
 	return true;
 };
 // A night job's DONE note needs nobody (it lands itself; the morning list carries it): no Workers wake for it.
-export const quietNight = (job, jobs = ROUTINE) => job?.outcome === "DONE" && jobs.some((r) => r.todo === job.todo);
+export const quietNight = (job: JobFileRecord | undefined, jobs: RoutineJob[] = ROUTINE): boolean => job?.outcome === "DONE" && jobs.some((r) => r.todo === job.todo);

@@ -11,6 +11,7 @@ import { CODEMODE_TOOL_NAME, type CodemodeGlobal } from "@earendil-works/pi-dura
 import { arr, bool, lit, num, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import { localModelRef, LOCAL_PROVIDER_ID } from "./local.ts";
 import { MODELS } from "./models.ts";
+import { conf } from "../server/config.ts";
 
 export const LLM_QUERY_TOOL = "llm_query";
 export const LLM_QUERY_CONCURRENCY_DEFAULT = 8;
@@ -51,13 +52,13 @@ const envFloat = (raw: string | undefined, fallback: number, min: number, max: n
 };
 
 export const llmQueryConcurrency = (raw = process.env.LOG_LLM_QUERY_CONCURRENCY): number =>
-	envInt(raw, LLM_QUERY_CONCURRENCY_DEFAULT, 1, LLM_QUERY_CONCURRENCY_MAX);
+	envInt(raw, conf("codemode.llmConcurrency"), 1, LLM_QUERY_CONCURRENCY_MAX);
 
 export const llmQueryMaxCalls = (raw = process.env.LOG_LLM_QUERY_MAX_CALLS): number =>
-	envInt(raw, LLM_QUERY_MAX_CALLS_DEFAULT, 1, 128);
+	envInt(raw, conf("codemode.llmMaxCalls"), 1, 128);
 
 export const llmQueryMaxUsd = (raw = process.env.LOG_LLM_QUERY_MAX_USD): number =>
-	envFloat(raw, LLM_QUERY_MAX_USD_DEFAULT, 0.05, 25);
+	envFloat(raw, conf("codemode.llmMaxUsd"), 0.05, 25);
 
 const ImageBlockSchema = obj({
 	type: lit("image"),
@@ -528,7 +529,7 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 			const maxTokens =
 				typeof args.maxTokens === "number" && Number.isFinite(args.maxTokens)
 					? Math.max(1, Math.min(LLM_QUERY_MAX_TOKENS_CAP, Math.floor(args.maxTokens)))
-					: LLM_QUERY_MAX_TOKENS_DEFAULT;
+					: conf("codemode.llmMaxTokens");
 			const reasoning =
 				typeof args.reasoning === "string" && REASONING_LEVELS.has(args.reasoning)
 					? (args.reasoning as SimpleStreamOptions["reasoning"])
@@ -542,7 +543,7 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 			const maxTurns = isRecursive
 				? typeof args.maxTurns === "number" && Number.isFinite(args.maxTurns)
 					? Math.max(1, Math.min(LLM_QUERY_RECURSIVE_TURNS_CAP, Math.floor(args.maxTurns)))
-					: LLM_QUERY_RECURSIVE_TURNS_DEFAULT
+					: conf("codemode.recursiveTurns")
 				: 1;
 			const slashCount = (api.callId ?? "").split("/").length - 1;
 			const depth = Math.max(1, Math.ceil(slashCount / 2));

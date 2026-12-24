@@ -7,9 +7,13 @@
 //   root     the file viewer may open files under it (files.ts)
 //   backup   the key of its bundle in backup.ts when it is a git repo it bundles (the key stays [a-z]+: prune groups by it)
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { bootstrapConfig, conf } from "./config.ts";
+import { logHome } from "./home.ts";
+
+export { logHome };
 
 export type PlaceDef = {
 	path: string;
@@ -20,7 +24,7 @@ export type PlaceDef = {
 
 export type PlaceKey = "state" | "ref" | "shopping" | "artifacts" | "log" | "code" | "workers";
 
-// The design's places; an instance may move any of them with <log home>/places.json, e.g. {"ref": "Library"}.
+// The design's places; an instance configures any of them via server/config.ts (places.*).
 const DEFAULTS: Record<PlaceKey, PlaceDef> = {
 	state: { path: ".log", aliases: [".rexcel"], root: true },
 	ref: { path: "Ref", aliases: ["Reference"], root: true },
@@ -31,18 +35,9 @@ const DEFAULTS: Record<PlaceKey, PlaceDef> = {
 	workers: { path: "Workers", aliases: [] },
 };
 
-// Log's runtime folder: LOG_HOME, else the older REXCEL_HOME, else ~/.rexcel (step 5 of the move sets LOG_HOME=~/.log).
-export const logHome = (env: NodeJS.ProcessEnv = process.env): string => env.LOG_HOME || env.REXCEL_HOME || join(env.HOME || homedir(), ".rexcel");
-
-const moved: Record<string, unknown> = (() => {
-	try {
-		return JSON.parse(readFileSync(join(logHome(), "places.json"), "utf8")) as Record<string, unknown>;
-	} catch {
-		return {};
-	}
-})();
+bootstrapConfig();
 export const PLACES: Record<PlaceKey, PlaceDef> = Object.fromEntries(
-	(Object.entries(DEFAULTS) as [PlaceKey, PlaceDef][]).map(([k, p]) => [k, typeof moved[k] === "string" ? { ...p, path: moved[k] as string } : p]),
+	(Object.entries(DEFAULTS) as [PlaceKey, PlaceDef][]).map(([k, p]) => [k, { ...p, path: conf(`places.${k}` as const) || p.path }]),
 ) as Record<PlaceKey, PlaceDef>;
 
 // A place as ~/…, and text (prompts, listener notes) with the design's default places rewritten to this instance's.

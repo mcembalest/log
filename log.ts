@@ -38,7 +38,7 @@ import { senderScope, submitOnce } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
 import { cuttable, interrupt } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
-import { hasKey, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
+import { AP_KEY_ITEM, hasKey, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./ref/files.ts";
 import { freshPrompt, handleMemory, pinnedSection, pinSections } from "./memory/memory.ts";
@@ -77,7 +77,7 @@ import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, 
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
 import { authPath, credentials, modelName, MODELS, piAdapters } from "./harness/models.ts";
-import { bashCap, CODEMODE_MAX_OUTPUT_TOKENS, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe, sys1Description } from "./harness/codemode.ts";
+import { bashCap, codemodeMaxOutputTokens, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe, sys1Description } from "./harness/codemode.ts";
 import { harnessText, latentText, memoryText, preambleText, rexcelText, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, recent, text, toMessage, TURNS } from "./server/messages.ts";
@@ -85,9 +85,9 @@ import { startFlow } from "./usage/daily-flow.ts";
 import { body, buildId, compress, COMPRESSIBLE, json, readBuilt, send, TYPES } from "./server/http.ts";
 import { startEmbed } from "./server/embed.ts";
 
-export const PORT = Number(process.env.REXCEL_PORT) || 4747;
-// The Rex session that holds the sheet (REXCEL_SESSION, default rexcel).
-const SHEET = process.env.REXCEL_SESSION || "rexcel";
+export const PORT = Number(process.env.REXCEL_PORT) || conf("system.port");
+// The Rex session that holds the sheet (REXCEL_SESSION, else config system.rexSession).
+const SHEET = process.env.REXCEL_SESSION || conf("system.rexSession");
 export const SERVER_LABEL = loadedLabel("server") ?? LABELS.server.at(-1);
 // One log server, ever: whoever holds port 4747 is log. Take it before anything else starts (jobs,
 // backups, the conversation), and exit 3 if it is taken, so a second copy (`rexcel serve` beside the launchd agent,
@@ -235,7 +235,7 @@ recordQuota(models); // Anthropic rate-limit headers onto each request span (quo
 const cut = cuttable(models); // lets a steer cut the answer streaming now (steer.ts)
 const registry = createRegistry();
 const images = await createNodePiImages(), llmQuery = createLlmQuery({ isTripped: (p) => failover?.isTripped(p) ?? false });
-for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }), maxOutputTokens: CODEMODE_MAX_OUTPUT_TOKENS, maxConcurrentModelCalls: codemodeModelConcurrency(), globals: [llmQuery.global] }), sys1Description, llmQuery.extension()]) registry.install(e);
+for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }), maxOutputTokens: codemodeMaxOutputTokens(), maxConcurrentModelCalls: codemodeModelConcurrency(), globals: [llmQuery.global] }), sys1Description, llmQuery.extension()]) registry.install(e);
 const liveSections = async (cid: number) => { const p = await pinnedSection(); return { ...(p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : {}), standing: `<standing>\n${standingSection(home, cid)}\n</standing>`, keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>` }; };
 registry.install(defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],
@@ -704,11 +704,11 @@ const secretsView = secrets(home, {
 });
 const configApi = configRoutes({
 	home, json, body, sender,
-	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath })),
+	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath, workerReady: { ap: hasKey(AP_KEY_ITEM), personal: hasKey(PERSONAL_KEY_ITEM) } })),
 	watchers: listenerStore, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)),
 	refuse: (set) => {
 		const m = set["threads.model"] === undefined ? undefined : resolveModelChoice(String(set["threads.model"]), { authPath, home });
-		return m && !m.ok ? m.error : notReady(set, authPath, () => hasKey(PERSONAL_KEY_ITEM));
+		return m && !m.ok ? m.error : notReady(set, authPath, (a) => hasKey(a === "personal" ? PERSONAL_KEY_ITEM : AP_KEY_ITEM));
 	},
 	effects: async (paths) => {
 		if (paths.includes("threads.model")) await setModel(conf("threads.model", home));
@@ -948,7 +948,7 @@ const serve = async (req, res) => {
 	if (url.pathname.startsWith("/api/q/")) {
 		const name = decodeURIComponent(url.pathname.slice("/api/q/".length)), day = url.searchParams.get("day");
 		if (!/^[\w-]+$/.test(name) || (day && !/^\d{4}-\d\d-\d\d$/.test(day))) return json(req, res, { error: "bad name or day" });
-		const pass = [["thread", /^\d+$/], ["from", /^(\d+|\d{4}-\d\d-\d\d)$/], ["to", /^(\d+|\d{4}-\d\d-\d\d)$/], ["todo", /^[\w.-]{1,80}$/], ["job", /^\d{8}-\d{6}-[.\d]+$/]].flatMap(([k, re]) => (re.test(url.searchParams.get(k) ?? "") ? [`--${k}`, url.searchParams.get(k)] : []));
+		const pass = [["thread", /^\d+$/], ["from", /^(\d+|\d{4}-\d\d-\d\d)$/], ["to", /^(\d+|\d{4}-\d\d-\d\d)$/], ["todo", /^[\w.-]{1,80}$/], ["job", /^(run-\d{8}-\d{6}-[0-9a-f]+|\d{8}-\d{6}-[.\d]+)$/]].flatMap(([k, re]) => (re.test(url.searchParams.get(k) ?? "") ? [`--${k}`, url.searchParams.get(k)] : []));
 		const args = [join(dir, "usage/view.ts"), name, "--api", ...(day ? ["--day", day] : []), ...pass, ...(url.searchParams.get("rows") ? ["--rows"] : [])];
 		return json(req, res, await qCached(args, { day, to: url.searchParams.get("to"), home }));
 	}

@@ -50,7 +50,7 @@ import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { claudeCodeCalls, price, readSession, ROOT as CLAUDE_ROOT, sessionsSince, stamp as claudeStamp } from "./claudecode.ts";
 import { MAIN, ORGANS, ORGAN_THREADS } from "../server/organs.ts";
-import { ackReturnsAt, dailyCost, jobRuns, readAll, REARM_BELOW, sourceOf } from "./costhistory.ts";
+import { ackReturnsAt, dailyCost, jobRuns, jobSessions, readAll, REARM_BELOW, sourceOf } from "./costhistory.ts";
 
 export const alertUsd = () => conf("limits.alertUsd");
 // The organ threads (organs.ts: ids are instance data in <log home>/organs.json) get the todo tool and write the user's one
@@ -84,7 +84,9 @@ export const readJobs = (jobsDir) => {
 	} catch {
 		return [];
 	}
-	return files.map((f) => readJson(`${jobsDir}/${f}`, undefined)).filter((j) => j && typeof j === "object" && j.id);
+	return files.map((f) => readJson(`${jobsDir}/${f}`, undefined)).filter((j) => j && typeof j === "object" && j.id)
+		// A runner job's start moves with each reply, so it is counted from its first attempt.
+		.map((j) => (j.usage?.sessions || !jobSessions(j).length ? j : { ...j, start: j.runs?.[0]?.start ?? j.start, usage: { ...j.usage, sessions: jobSessions(j) } }));
 };
 
 // Replays a pi-durable delta (["s", path, value] set, ["a", path, text] append, ["t", path, n] truncate,
@@ -222,8 +224,10 @@ export const jobCosts = (jobs, { jobsDir, claudeRoot = CLAUDE_ROOT, sessionFiles
 	}
 	const cost = {};
 	for (const j of jobs) {
-		if (j.usage?.cost === undefined && j.outcome !== "running") continue;
-		cost[j.id] = round(Math.max(0, (j.usage?.cost ?? 0) - (removed[j.id]?.usd ?? 0)));
+		// A job stopped or killed mid-run leaves no cost in its record: its calls are the cost.
+		const own = j.usage?.cost ?? (calls.get(j.id)?.size ? [...calls.get(j.id).values()].reduce((t, c) => t + c.usd, 0) : undefined);
+		if (own === undefined && j.outcome !== "running") continue;
+		cost[j.id] = round(Math.max(0, (own ?? 0) - (removed[j.id]?.usd ?? 0)));
 	}
 	for (const r of Object.values(removed)) {
 		r.usd = round(r.usd);

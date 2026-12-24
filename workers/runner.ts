@@ -29,7 +29,9 @@ const REX_SESSION = "jobs";
 const TICK_MS = 3_000;
 const START_MS = 60_000; // a queued job whose window never ran it is failed after this
 const RULES = "You are running unattended as a job: nobody sees questions as you go. End your last message with one line: DONE: and the result, FAILED: and why, or ASK: and the question if you need an answer before you can go on.";
+const AP_KEY_ITEM = "log-worker-claude"; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
 export const PERSONAL_KEY_ITEM = "log-worker-claude-personal"; // a contained job's own sign-in on the personal plan
+export { AP_KEY_ITEM };
 const CONTAINED_BIN = join(dirname(fileURLToPath(import.meta.url)), "contained");
 const CONTAINER_BIN = process.env.CONTAINER || join(process.env.HOME || "", ".local/container/bin/container");
 
@@ -71,6 +73,7 @@ export interface RunRecord {
 	closedBy?: string;
 	result?: string;
 	pid?: number;
+	child?: number; // the program's own process group, which outlives a runner that was killed outright
 	logFile: string;
 	progress: RunProgress;
 	usage?: { tokens?: number; cost?: number; calls?: number; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; confidence?: string };
@@ -261,6 +264,19 @@ const alive = (pid?: number) => {
 	}
 };
 
+// A runner killed outright can't stop its program, which would go on working (and spending) with nobody listening. The
+// group is ended only if it is still the one this attempt started: a pid can be reused.
+const reapChild = (job: RunRecord) => {
+	if (!job.child || !job.start) return;
+	const r = spawnSync("ps", ["-o", "pgid=,lstart=", "-p", String(job.child)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+	const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(r.stdout ?? "");
+	if (!m || Number(m[1]) !== job.child || Math.abs(Date.parse(m[2]) - job.start) > 5_000) return;
+	try {
+		process.kill(-job.child, "SIGTERM");
+		event(job, "reaped", `its program (${job.child}) was still running`);
+	} catch {}
+};
+
 // Ends the current attempt. Every outcome but "asking" closes the record, cleans up after it and lets its dependents go.
 const settle = (store: Store, job: RunRecord, outcome: string, result: string, home: string) => {
 	const now = Date.now();
@@ -332,11 +348,12 @@ const commandOf = (store: Store, job: RunRecord): { bin: string; args: string[];
 	const model = ["--model", job.model ?? conf("workers.model"), "--append-system-prompt", RULES];
 	const resume = job.resume ? ["--resume", job.resume] : [];
 	const personal = job.account === "personal";
-	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: personal ? { ...process.env, LOG_WORKER_KEY: PERSONAL_KEY_ITEM } : process.env, input: job.prompt };
+	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: { ...process.env, LOG_WORKER_KEY: personal ? PERSONAL_KEY_ITEM : AP_KEY_ITEM }, input: job.prompt };
+	const apToken = personal ? undefined : readKey(AP_KEY_ITEM);
 	return {
 		bin: "claude",
 		args: ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", ...model, ...resume],
-		env: personal ? { ...process.env, CLAUDE_CONFIG_DIR: PERSONAL_CLAUDE_DIR } : process.env,
+		env: personal ? { ...process.env, CLAUDE_CONFIG_DIR: PERSONAL_CLAUDE_DIR } : apToken ? { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: apToken } : process.env,
 		input: job.prompt,
 	};
 };
@@ -360,6 +377,8 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 	return new Promise((done) => {
 		const { bin, args, env, input } = commandOf(store, job);
 		const child = spawn(bin, args, { cwd: job.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+		job.child = child.pid;
+		store.write(job);
 		child.stdin.on("error", () => {});
 		child.stdin.end(input === undefined ? "" : `${input}\n`);
 
@@ -409,7 +428,9 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 				Object.assign(job.progress, { turns: ev.turns, cost: ev.cost, tokens: ev.tokens, sessionId: ev.sessionId ?? job.progress.sessionId });
 				const u = job.usage;
 				const plus = (k: "calls" | "tokens" | "cost" | "input" | "output" | "cacheRead" | "cacheWrite", v = 0) => (u?.[k] ?? 0) + v;
-				job.usage = { calls: plus("calls", ev.turns), tokens: plus("tokens", ev.tokens), cost: plus("cost", ev.cost), input: plus("input", ev.input), output: plus("output", ev.output), cacheRead: plus("cacheRead", ev.cacheRead), cacheWrite: plus("cacheWrite", ev.cacheWrite), confidence: "high" };
+				// Claude's total_cost_usd covers the whole conversation, so a reply's replaces the sum; its token counts are the attempt's own.
+				const cost = job.resume && ev.sessionId === job.resume ? (ev.cost ?? u?.cost ?? 0) : plus("cost", ev.cost);
+				job.usage = { calls: plus("calls", ev.turns), tokens: plus("tokens", ev.tokens), cost, input: plus("input", ev.input), output: plus("output", ev.output), cacheRead: plus("cacheRead", ev.cacheRead), cacheWrite: plus("cacheWrite", ev.cacheWrite), confidence: "high" };
 			} else return;
 			store.write(job);
 		};
@@ -433,6 +454,10 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 };
 
 export const hasKey = (item: string) => spawnSync("security", ["find-generic-password", "-s", item], { stdio: "ignore" }).status === 0;
+const readKey = (item: string): string | undefined => {
+	const r = spawnSync("security", ["find-generic-password", "-s", item, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+	return r.status === 0 ? r.stdout.trim() || undefined : undefined;
+};
 
 export const startRun = (opts: StartRunOptions): RunRecord => {
 	const home = opts.home ?? logHome();
@@ -468,8 +493,12 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 	if (kind === "agent" && !opts.uncontained) {
 		if (job.account === "personal" && !hasKey(PERSONAL_KEY_ITEM))
 			throw new Error(`contained jobs aren't signed in to the personal plan yet (no Keychain item ${PERSONAL_KEY_ITEM}, from \`CLAUDE_CONFIG_DIR=~/.claude-personal claude setup-token\`); add --uncontained or --account ap`);
+		if (job.account === "ap" && !hasKey(AP_KEY_ITEM))
+			throw new Error(`contained jobs aren't signed in to the AP plan yet (no Keychain item ${AP_KEY_ITEM}, from \`claude setup-token\`); add --uncontained or --account personal`);
 		job.contained = { name: containerOf(job), image: opts.image ?? "log-worker", ...(opts.allow?.length && { allow: opts.allow }) };
 	} else if (kind === "agent") {
+		if (job.account === "ap" && !hasKey(AP_KEY_ITEM))
+			throw new Error(`uncontained AP jobs need Keychain item ${AP_KEY_ITEM} (from \`claude setup-token\`) so they don't bill your interactive ~/.claude sign-in`);
 		const repo = toplevel(cwd);
 		if (repo) installHook(repo, home); // a commit it makes names its job
 	}
@@ -518,7 +547,10 @@ export const stopRun = (id: string, home = logHome()): RunRecord => {
 	const job = store.read(id);
 	if (!job) throw new Error(`no job ${id}`);
 	if (job.closed) return job;
-	if (!alive(job.pid)) return settle(store, job, "stopped", "stopped before it finished", home);
+	if (!alive(job.pid)) {
+		reapChild(job);
+		return settle(store, job, "stopped", "stopped before it finished", home);
+	}
 	process.kill(job.pid!, "SIGTERM"); // it settles its own record
 	return job;
 };
@@ -529,8 +561,10 @@ export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home
 	for (const id of unsettledRuns(home)) {
 		const job = store.read(id);
 		if (!job) continue;
-		if (!job.end && ((job.pid && !alive(job.pid)) || (job.outcome === "queued" && !job.pid && Date.now() - (job.events.at(-1)?.at ?? job.set) > START_MS)))
+		if (!job.end && ((job.pid && !alive(job.pid)) || (job.outcome === "queued" && !job.pid && Date.now() - (job.events.at(-1)?.at ?? job.set) > START_MS))) {
+			if (job.pid) reapChild(job);
 			settle(store, job, "FAILED", job.pid ? "its process died without a result" : "its window never started it", home);
+		}
 		if (!job.end || job.told === job.end) continue;
 		await tell(job);
 		const fresh = store.read(id);

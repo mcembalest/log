@@ -42,11 +42,24 @@ select round(sum(cost), 2) usd, count(*) jobs from jobs where at >= :from and at
 -- @name cc
 select id, datetime(at/1000, 'unixepoch', 'localtime') at, model, job, cwd, round(cost, 4) cost from cc where at >= :from and at < :to order by at;
 
+-- queries: models a thread's script called itself (llm_query, models.complete in codemode) in the window: each request's
+-- span sits under a pi.tool phase and writes no entry, so telemetry is its record.
+-- @name queries
+select datetime(r.started_us/1000000, 'unixepoch', 'localtime') at,
+  (select json_extract(s.attributes, '$."conversation.id"') from t.telemetry_spans s where s.trace_id = r.trace_id and s.name = 'pi.durable.submit' limit 1) thread,
+  json_extract(r.attributes, '$.model') model, json_extract(p.attributes, '$."tool.name"') tool,
+  json_extract(r.attributes, '$."usage.input"') + json_extract(r.attributes, '$."usage.cache_read"') + json_extract(r.attributes, '$."usage.cache_write"') read,
+  json_extract(r.attributes, '$."usage.output"') wrote, json_extract(r.attributes, '$."cost.total"') cost
+from t.telemetry_spans r join t.telemetry_spans p on p.id = r.parent_id
+where r.name = 'pi.ai.request' and r.started_us >= :from * 1000 and r.started_us < :to * 1000
+  and json_extract(p.attributes, '$."task.name"') = 'pi.tool' and json_extract(r.attributes, '$."cost.total"') > 0
+order by cost desc;
+
 -- unrecorded: per thread and whole day in the window, what costhistory counts (the charts) beyond the entries' calls:
 -- compaction calls only pi-durable's ledger holds, cache-warming pings only telemetry holds, aborted calls. One row each,
 -- dated at the day's start; can be negative where the entries hold more than telemetry saw.
 -- @name unrecorded
-with tu as (select thread, date(at) day, sum(cost) c from (@turns) group by 1, 2),
+with tu as (select thread, date(at) day, sum(cost) c from (select thread, at, cost from (@turns) union all select thread, at, cost from (@queries)) group by 1, 2),
 ld as (select date(start/1000, 'unixepoch', 'localtime') day, start, thread, usd from ledger_day where start >= :from and start + 86400000 <= :to),
 k as (select day, thread from ld union select day, thread from tu where day in (select day from ld))
 select k.thread, k.day || ' 00:00:00' at, round(coalesce(ld.usd, 0) - coalesce(tu.c, 0), 4) cost
@@ -54,11 +67,12 @@ from k left join ld on ld.day = k.day and ld.thread is k.thread left join tu on 
 where abs(coalesce(ld.usd, 0) - coalesce(tu.c, 0)) > 0.00005;
 
 -- cost-items: everything that cost money in the window, one row each, costliest first: log's threads' model calls (kind
--- turn, e = entry id), Claude Code calls (kind cc, with job when a worker made it), both counted when the call happened,
+-- turn, e = entry id), models their scripts called (kind query), Claude Code calls (kind cc, with job when a worker made it), both counted when the call happened,
 -- and per thread and whole day what only telemetry or pi-durable's ledger holds (kind unrecorded), so a day adds up to the
 -- charts (costhistory) to the cent.
 -- @name cost-items
 select 'turn' kind, e, null job, thread, at, cost, cause why from (@turns)
+union all select 'query', null, null, thread, at, cost, tool || ': ' || model from (@queries)
 union all select 'cc', null, job, null, at, cost, coalesce(job, cwd) from (@cc)
 union all select 'unrecorded', null, null, thread, at, cost, 'ledger or telemetry only' from (@unrecorded) order by cost desc;
 

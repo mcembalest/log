@@ -156,4 +156,6 @@ inHome("the sweep tells each result once, tells it again if telling failed, and 
 	await new Promise((r) => setTimeout(r, 200));
 	await sweepRuns(tell, home);
 	assert.deepEqual(told, ["a DONE", "b FAILED"]);
+	const { child } = store.read(b.id)!;
+	await until(() => { try { return !process.kill(child!, 0); } catch { return true; } }); // its program went with it
 });

@@ -8,10 +8,12 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
+import { Textarea } from "@/components/ui/textarea"
+import { toast } from "sonner"
 import type { Step } from "@/components/ChatChrome"
 import { Section } from "@/components/InfoModal"
 import { Notifications } from "@/components/Notifications"
-import { type Config, describe, every, goBackTo, isDefault, type Setting, show, useConfig, watch, type Watcher, when } from "@/components/settings/config"
+import { type Config, describe, every, goBackTo, isDefault, replaceConfig, type Setting, show, useConfig, watch, type Watcher, when } from "@/components/settings/config"
 import { Field } from "@/components/settings/Field"
 import { ModelPick, usePlans } from "@/components/settings/ModelPick"
 import { Restart, ServerRow } from "@/components/settings/ServerPart"
@@ -191,6 +193,56 @@ function Services() {
   )
 }
 
+function ConfigFile({ c }: { c: Config }) {
+  const current = JSON.stringify(c.declarative ?? {}, null, 2)
+  const [draft, setDraft] = useState(current)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => setDraft(current), [current])
+  const dirty = draft.trim() !== current.trim()
+  const apply = async () => {
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(draft)
+    } catch {
+      toast.error("Invalid JSON")
+      return
+    }
+    setBusy(true)
+    try {
+      await replaceConfig(parsed, "edited in contact card")
+    } finally {
+      setBusy(false)
+    }
+  }
+  const copy = () => navigator.clipboard.writeText(current).then(() => toast("Copied config.json"))
+  return (
+    <div className="flex flex-col gap-3">
+      {c.file && <p className="truncate font-mono text-xs text-muted-foreground">{c.file}</p>}
+      <Textarea
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        spellCheck={false}
+        rows={12}
+        aria-label="Declarative config JSON"
+        className="font-mono text-xs leading-relaxed"
+      />
+      <div className="flex items-center gap-2">
+        <Button size="sm" disabled={!dirty || busy} onClick={apply}>
+          Apply
+        </Button>
+        {dirty && (
+          <Button size="sm" variant="ghost" onClick={() => setDraft(current)}>
+            Reset
+          </Button>
+        )}
+        <Button size="sm" variant="outline" className="ml-auto" onClick={copy}>
+          Copy JSON
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function All({ c, go }: { c: Config; go: (page: string) => void }) {
   const [find, setFind] = useState("")
   const words = find.toLowerCase().split(/\s+/).filter(Boolean)
@@ -213,6 +265,7 @@ function All({ c, go }: { c: Config; go: (page: string) => void }) {
           <Row label="This screen" value="Thinking, notifications" onClick={() => go("screen")} />
           <Row label="Secrets" value="Keys Log may use, by name" onClick={() => openModal({ kind: "secrets" })} />
           <Row label="Background services" value="What keeps running on the mini" onClick={() => go("services")} />
+          <Row label="Config file" value={c.file ? c.file.replace(/^\/Users\/[^/]+/, "~") : "config.json"} onClick={() => go("file")} />
         </div>
       )}
     </div>
@@ -225,6 +278,7 @@ const PAGES: Record<string, { label: string; help?: string }> = {
   watchers: { label: "What threads watch", help: "Each belongs to its thread; off, that thread isn't woken for it." },
   screen: { label: "This screen" },
   services: { label: "Background services" },
+  file: { label: "Config file", help: "Declarative overrides (omitted keys use defaults). Applying creates one new generation." },
 }
 
 export function CardBody({ connected, busy, step, short }: Props) {
@@ -247,6 +301,8 @@ export function CardBody({ connected, busy, step, short }: Props) {
           <Screen />
         ) : page === "services" ? (
           <Services />
+        ) : page === "file" ? (
+          <ConfigFile c={c} />
         ) : (
           <Group c={c} id={page} />
         )}

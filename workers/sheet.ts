@@ -29,11 +29,12 @@ import { appendFileSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { query as bbQuery, summary as bbSummary } from "../server/blackboard.ts";
+import { conf } from "../server/config.ts";
 import { listRuns } from "../server/runs.ts";
 import { replyRun, startRun, stopRun, openRun } from "./runner.ts";
 import { THEMES, type CelThemeState } from "./rex-theme.ts";
 
-const SESSION = process.env.REXCEL_SESSION || "rexcel";
+const SESSION = process.env.REXCEL_SESSION || conf("system.rexSession");
 const POLL_MS = 500;
 // A cel whose screen is moving (a frame changed in the last MOVING_MS) is read every FAST_MS instead, as fast as one
 // `rex api call` per frame allows (~40 ms each; w.busy skips a tick that would overlap): a tui canvas at ~15 fps. Rex's

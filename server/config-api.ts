@@ -1,12 +1,13 @@
 // The config over HTTP, for the contact card (web/src/components/settings) and anyone with the local token:
-//   GET  /api/config   groups, every setting (its value, default, and who last changed it), and the newest generations
-//   POST /api/config   {set: {path: value}} (null: back to the default) or {to: n}: one new generation, applied at once
-//   POST /api/watchers {id, on}  pauses or resumes one thread's watcher (listeners.ts), which is that thread's, not config
+//   GET  /api/config       groups, every setting (its value, default, and who last changed it), newest generations, and config.json mirror
+//   GET  /api/config/file  standalone declarative JSON config (?all=1 includes defaults)
+//   POST /api/config       {set: {path: value}} (null: back to default), {replace: {...}} (declarative file apply), or {to: n} (rollback)
+//   POST /api/watchers     {id, on}  pauses or resumes one thread's watcher (listeners.ts), which is that thread's, not config
 // Most settings are read where they are used, so a change needs nothing more; `effects` are the few that must also act.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { planChanged } from "../harness/agy.ts";
 import { set as setState } from "./state.ts";
-import { change, changesOf, conf, config, GROUPS, generations, type Path, plan, SCHEMA } from "./config.ts";
+import { type Ask, change, changesOf, config, configFile, exportConfig, GROUPS, generations, type Path, plan, SCHEMA, syncFile } from "./config.ts";
 
 type Watcher = { id: number; thread: number; name: string; source: string; every: number; cap: number; paused: number; last_run: number | null };
 type Options = {
@@ -24,9 +25,13 @@ const started = Date.now();
 const SHOWN = 30;
 
 export const configView = ({ home, watchers, threadTitle }: Pick<Options, "home" | "watchers" | "threadTitle">) => {
+	const synced = syncFile(home);
+	if (synced.error) console.log(`log: config sync skipped: ${synced.error}`);
 	const gens = generations(home, 1000), values = config(home);
 	const log = gens.map((g, i) => ({ n: g.n, at: g.at, by: g.by, why: g.why, changes: changesOf(g, gens[i + 1]) }));
 	return {
+		file: configFile(home),
+		declarative: exportConfig(home),
 		groups: Object.entries(GROUPS).map(([id, g]) => ({ id, ...g })),
 		settings: (Object.keys(SCHEMA) as Path[]).map((path) => {
 			const { match: _, ...f } = SCHEMA[path] as (typeof SCHEMA)[Path] & { match?: RegExp };
@@ -40,11 +45,15 @@ export const configView = ({ home, watchers, threadTitle }: Pick<Options, "home"
 
 export const configRoutes = (o: Options) => async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
 	const no = (why: string) => (res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: why })), true);
+	if (url.pathname === "/api/config/file" && req.method === "GET") {
+		syncFile(o.home);
+		return o.json(req, res, exportConfig(o.home, { full: url.searchParams.get("all") === "1" })), true;
+	}
 	if (url.pathname === "/api/config" && req.method === "GET") return o.json(req, res, { ...configView(o), picks: await o.picks() }), true;
 	if (url.pathname === "/api/config" && req.method === "POST") {
 		try {
-			const { set, to, why } = JSON.parse(await o.body(req));
-			const ask = to !== undefined ? { to: Number(to) } : { set: set ?? {} };
+			const { set, replace, to, why } = JSON.parse(await o.body(req));
+			const ask: Ask = to !== undefined ? { to: Number(to) } : replace !== undefined ? { replace } : { set: set ?? {} };
 			// Only what would change is vetted: a setting already on an account that signed out stays as it is.
 			const refused = o.refuse(Object.fromEntries(plan(ask, o.home).changes.map((c) => [c.path, c.to])));
 			if (refused) return no(refused);

@@ -61,6 +61,7 @@ export const CAUSES = [
   { key: "idle", name: "Write: after idle", short: "idle rewrite", bg: "bg-viz-c4", fill: "fill-viz-c4" },
   { key: "compaction", name: "Write: after compaction", short: "post-compaction", bg: "bg-viz-c5", fill: "fill-viz-c5" },
   { key: "compactionCall", name: "Compaction call", short: "compaction", bg: "bg-viz-c6", fill: "fill-viz-c6" },
+  { key: "query", name: "Model calls in scripts", short: "scripts", bg: "bg-viz-c7", fill: "fill-viz-c7" },
   { key: "warm", name: "Keep-warm ping", short: "warm", bg: "bg-viz-c7", fill: "fill-viz-c7" },
 ] as const
 export type Cause = (typeof CAUSES)[number]["key"]
@@ -72,6 +73,7 @@ const CAUSE_NOTE: Record<Cause, string> = {
   idle: "re-caching a whole thread after the 1h cache expired",
   compaction: "re-caching a thread's new compacted prefix",
   compactionCall: "a compaction's own model call (none since the lossless switch)",
+  query: "models a thread's script called itself (llm_query in codemode)",
   warm: "retired: keep-warm pings that re-read an idle thread's cache, on old days only",
 }
 
@@ -334,7 +336,7 @@ function StackedHourChart({
   )
 }
 
-function DayThreads({ threads }: { threads: ThreadRow[] }) {
+function DayThreads({ threads, dayKey }: { threads: ThreadRow[]; dayKey: string }) {
   if (!threads.length) return null
   const top = threads.slice(0, 8)
   const maxUsd = Math.max(...top.map((t) => t.usd), 0.01)
@@ -366,7 +368,11 @@ function DayThreads({ threads }: { threads: ThreadRow[] }) {
             <span className="hidden h-1.5 overflow-hidden rounded-full bg-muted sm:block">
               <span className="block h-full rounded-full bg-viz-model" style={{ width: `${(t.usd / maxUsd) * 100}%` }} />
             </span>
-            <span className="text-right font-medium">{cents(t.usd)}</span>
+            <span className="text-right font-medium">
+              <Num q="thread-cost-window" day={dayKey} args={{ thread: t.id }}>
+                {cents(t.usd)}
+              </Num>
+            </span>
             <span className="col-span-2 text-meta text-muted-foreground sm:hidden">
               {t.calls} call{t.calls === 1 ? "" : "s"} · {tokens(t.avgContext)} ctx · {Math.round(t.cacheHitRate * 100)}% hit
               {t.busts > 0 ? ` · ${t.busts} bust${t.busts === 1 ? "" : "s"}` : ""}
@@ -516,7 +522,7 @@ export function CostToday() {
                   start: activeHour.start,
                   total: hourTotal(activeHour),
                   calls: activeHour.calls,
-                  causes: { io: activeHour.io, cacheRead: activeHour.cacheRead, turn: activeHour.cacheWrite, idle: 0, compaction: 0, compactionCall: 0, warm: 0 },
+                  causes: { io: activeHour.io, cacheRead: activeHour.cacheRead, turn: activeHour.cacheWrite, idle: 0, compaction: 0, compactionCall: 0, query: 0, warm: 0 },
                   threads: {},
                   tokens: { input: activeHour.tokens, output: 0, cacheRead: 0, cacheWrite: 0 },
                 }}
@@ -527,7 +533,7 @@ export function CostToday() {
           </div>
 
           <div className="border-t pt-5">
-            <DayThreads threads={overview.threads} />
+            <DayThreads threads={overview.threads} dayKey={dayKey} />
           </div>
 
           <Collapsible open={breakdownOpen} onOpenChange={setBreakdownOpen} className="flex flex-col gap-4 border-t pt-2" data-spent-on>
@@ -538,7 +544,7 @@ export function CostToday() {
               </Button>
             </CollapsibleTrigger>
             <CollapsibleContent className="flex flex-col gap-6">
-              {!detailData ? <Skeleton className="h-40 rounded-xl bg-muted/60" /> : <DayBreakdown data={detailData} hour={detailHour} />}
+              {!detailData ? <Skeleton className="h-40 rounded-xl bg-muted/60" /> : <DayBreakdown data={detailData} hour={detailHour} dayKey={dayKey} />}
             </CollapsibleContent>
           </Collapsible>
         </>
@@ -693,7 +699,7 @@ function MinuteChart({ hour, minutes, metric }: { hour: Bucket; minutes: Window 
 
 // ---- What it was spent on ----
 
-function DayBreakdown({ data, hour }: { data: Window; hour?: Bucket }) {
+function DayBreakdown({ data, hour, dayKey }: { data: Window; hour?: Bucket; dayKey: string }) {
   const calls = data.days.reduce((n, d) => n + d.calls, 0)
   const cc = data.claudeCode
   const threads = Object.entries(data.threads)
@@ -701,7 +707,7 @@ function DayBreakdown({ data, hour }: { data: Window; hour?: Bucket }) {
     .sort((a, b) => b[1] - a[1])
   const causes = CAUSES.filter((c) => data.causes[c.key] > 0)
   const cacheWrites = data.causes.turn + data.causes.idle + data.causes.compaction
-  const perCall = calls ? data.total - data.causes.compactionCall - (data.causes.warm ?? 0) : 0
+  const perCall = calls ? data.total - data.causes.compactionCall - (data.causes.query ?? 0) - (data.causes.warm ?? 0) : 0
   const hourCalls = hour ? (data.calls ?? []).filter((c) => c.at >= hour.start && c.at < hour.start + HOUR) : []
   return (
     <>
@@ -739,7 +745,7 @@ function DayBreakdown({ data, hour }: { data: Window; hour?: Bucket }) {
         <LedgerLine ledger={data.ledger} total={data.lifetime} />
       </section>
 
-      <ClaudeCodeSection cc={cc} />
+      <ClaudeCodeSection cc={cc} day={dayKey} />
 
       {hour && hourCalls.length > 0 && (
         <section className="flex flex-col gap-2">
