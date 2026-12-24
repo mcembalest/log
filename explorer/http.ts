@@ -1,11 +1,9 @@
 // The explorer's routes: GET /api/explorer (the week's movements), /api/explorer/node (one thread's sheet),
-// /api/explorer/semantic (one thread's path through meaning), /api/explorer/atlas (everything, by thread) and
-// /api/services (the background services, server/services.ts).
+// /api/explorer/atlas (everything, by thread) and /api/services (the background services, server/services.ts).
 // /api/explorer and /api/explorer/atlas use an in-memory stale-while-revalidate cache so repeat opens answer in <2 ms
 // while refreshing asynchronously behind the scenes (?fresh=1 bypasses).
 import { explorer, explorerNode } from "./api.ts";
 import { atlas } from "./atlas.ts";
-import { semantic } from "./semantic.ts";
 import { services } from "../server/services.ts";
 import { uiStudio } from "../server/ui-studio.ts";
 export { hear } from "../server/services.ts";
@@ -71,11 +69,6 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 		);
 		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
 		return c.json(req, res, value), true;
-	}
-	if (p === "/api/explorer/semantic") {
-		const thread = Number(url.searchParams.get("thread") ?? 1);
-		if (!Number.isInteger(thread)) return bad(res, "thread: a thread id");
-		return c.json(req, res, await semantic({ dbPath: c.dbPath, storePath: `${c.home}/semantic.sqlite`, thread })), true;
 	}
 	if (p === "/api/explorer/node") {
 		const id = Number(url.searchParams.get("id"));

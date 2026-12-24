@@ -64,6 +64,7 @@ const ORIGIN = process.env.LOG_ORIGIN ?? "http://localhost:4747"; // read-only G
 const NOT_DRAWN = {
 	"atlas.ts": "the explorer's data (everything by thread): it feeds the explorer tab, which is the picture",
 	"http.ts": "the explorer's routes: plumbing, not a mover",
+	"home.ts": "resolves Log's home directory (~/.log or $LOG_HOME): plumbing, not a mover",
 	"mail.ts": "tells as mail: held in log_state until the thread wakes; drawn with the tell line in the Log part's words",
 	"jobs-usage-schema.ts": "the job usage record's schema (Effect pilot): a type, not a mover",
 	"htmlSchema.ts": "the markdown schema the viewer, the PDF and shared pages share: a library, not a mover",
@@ -71,7 +72,6 @@ const NOT_DRAWN = {
 	"cost.ts": "the compaction band and cache settings: inside pi-durable's box",
 	"organs.ts": "the instance's names (organs, owner threads, local day): configuration, not a mover",
 	"clothes.ts": "a thread's look (its garments): view state each thread writes for itself, not a mover",
-	"semantic.ts": "the Meaning view's data: drawn inside the explorer, not in How Log works",
 	"signals.ts": "tools.await_signal: a script waiting on a gate or a job: a tool inside codemode",
 	"jobs.ts": "rexcel land, revert, why and tidy over the job modules drawn in Workers",
 	"compaction.ts": "the compaction hook: inside pi-durable's box",

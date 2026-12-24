@@ -740,6 +740,7 @@ export const startListeners = ({
 	store,
 	sources,
 	deliver,
+	shouldSkip,
 	now = Date.now,
 	every = TICK_MS,
 	log = (s: string) => console.log(s),
@@ -748,6 +749,7 @@ export const startListeners = ({
 	store: ListenerStore;
 	sources: Record<string, ListenerSource>;
 	deliver: (thread: number, text: string) => Promise<unknown>;
+	shouldSkip?: (l: Listener) => boolean;
 	now?: () => number;
 	every?: number;
 	log?: (s: string) => void;
@@ -805,7 +807,7 @@ export const startListeners = ({
 			const t = now();
 			await retryBusy(() => store.prune(t));
 			for (const l of await retryBusy(() => store.all(log))) {
-				if (l.paused || (l.last_run != null && t - l.last_run < l.every)) continue;
+				if (l.paused || shouldSkip?.(l) || (l.last_run != null && t - l.last_run < l.every)) continue;
 				await retryBusy(() => store.setLastRun(l.id, t)).then(() => pollOne(l)).then(
 					() => failing.delete(l.id),
 					async (e: unknown) => {

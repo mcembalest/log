@@ -415,9 +415,7 @@ export function LoopDeckEnclosure({
     running && done !== undefined && exact
       ? `k=${done}/${iterations}`
       : exact && iterations >= 2
-        ? iterations > MAX_SEQUENTIAL_PLATES
-          ? `k=1→${iterations} · ×${iterations}`
-          : `k=1→${iterations}`
+        ? `k=1→${iterations}`
         : "k=1→K"
 
   const badgeW = Math.max(40, depthBadge.length * 4.8 + 10)

@@ -19,6 +19,12 @@ export type SubStage = {
   from: number[]
   /** The stage whose output is the call's result */
   isOut?: boolean
+  /** Exact static iteration count for shell / python loops when statically known */
+  staticIterations?: number
+  /** Per-iteration binding labels (e.g. "$id=15", "$id=23", …) for hover/drill-in */
+  iterLabels?: string[]
+  /** Stage indices belonging directly to this loop's body */
+  loopBodyIdxs?: number[]
 }
 
 /** Extract the raw command string from a runtime `call.args` or JS AST `tools.bash({ command: ... })` slice. */
@@ -246,6 +252,92 @@ function classifyShellCmd(cmd: string): Op {
 
 const MAX_STAGES = 18
 
+/** Infer exact static iteration count & labels for a shell `for var in <rhs>` header. */
+function parseShellForItems(varName: string, rhsRaw: string): { count: number; labels: string[]; preview: string } | null {
+  const rhs = rhsRaw.trim()
+  if (!rhs) return null
+  // Numeric brace expansion: {1..9} or {0..10..2}
+  const braceRange = rhs.match(/^\{(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?\}$/)
+  if (braceRange) {
+    const start = Number(braceRange[1])
+    const end = Number(braceRange[2])
+    const stepRaw = braceRange[3] !== undefined ? Number(braceRange[3]) : start <= end ? 1 : -1
+    const step = stepRaw === 0 ? 1 : start <= end ? Math.abs(stepRaw) : -Math.abs(stepRaw)
+    const count = Math.floor((end - start) / step) + 1
+    if (count >= 1 && count <= 10000) {
+      const sample: string[] = []
+      for (let i = 0; i < Math.min(count, 40); i++) sample.push(`$${varName}=${start + i * step}`)
+      return { count, labels: sample, preview: `${start}..${end}` }
+    }
+  }
+  // Brace comma list: {a,b,c}
+  const braceList = rhs.match(/^\{([^${}*?\x60\s]+)\}$/)
+  if (braceList && braceList[1].includes(",")) {
+    const items = braceList[1].split(",").filter(Boolean)
+    if (items.length >= 1) {
+      return { count: items.length, labels: items.slice(0, 40).map((x) => `$${varName}=${x}`), preview: items.join(", ") }
+    }
+  }
+  // $(seq N) | $(seq A B) | $(seq A STEP B)
+  const seqMatch = rhs.match(/^\$\(\s*seq\s+(-?\d+)(?:\s+(-?\d+))?(?:\s+(-?\d+))?\s*\)$/)
+  if (seqMatch) {
+    const a = Number(seqMatch[1])
+    const b = seqMatch[2] !== undefined ? Number(seqMatch[2]) : undefined
+    const c = seqMatch[3] !== undefined ? Number(seqMatch[3]) : undefined
+    const start = b === undefined ? 1 : a
+    const step = c === undefined ? 1 : b!
+    const end = c === undefined ? (b === undefined ? a : b) : c
+    if (step !== 0) {
+      const count = Math.floor((end - start) / step) + 1
+      if (count >= 1 && count <= 10000) {
+        const sample: string[] = []
+        for (let i = 0; i < Math.min(count, 40); i++) sample.push(`$${varName}=${start + i * step}`)
+        return { count, labels: sample, preview: `seq ${start}..${end}` }
+      }
+    }
+  }
+  // Plain whitespace-separated literal list (no variable/glob/subshell expansion)
+  if (!/[$*?\x60{]/.test(rhs)) {
+    const items = rhs.split(/\s+/).filter(Boolean).map((x) => x.replace(/^(['"])(.*)\1$/, "$2"))
+    if (items.length >= 1) {
+      return { count: items.length, labels: items.slice(0, 40).map((x) => `$${varName}=${x}`), preview: items.join(", ") }
+    }
+  }
+  return null
+}
+
+/** Infer exact static iteration count & labels for a Python `for var in <iter>:` header. */
+function parsePythonIterCount(varName: string, iterRaw: string): { count: number; labels?: string[] } | null {
+  const s = iterRaw.trim()
+  const rangeM = s.match(/^range\(\s*(-?\d+)(?:\s*,\s*(-?\d+))?(?:\s*,\s*(-?\d+))?\s*\)$/)
+  if (rangeM) {
+    const a = Number(rangeM[1])
+    const b = rangeM[2] !== undefined ? Number(rangeM[2]) : undefined
+    const c = rangeM[3] !== undefined ? Number(rangeM[3]) : undefined
+    const start = b === undefined ? 0 : a
+    const end = b === undefined ? a : b
+    const step = c ?? 1
+    if (step !== 0) {
+      const count = Math.max(0, Math.ceil((end - start) / step))
+      if (count >= 1 && count <= 10000) {
+        const labels: string[] = []
+        for (let i = 0; i < Math.min(count, 40); i++) labels.push(`${varName}=${start + i * step}`)
+        return { count, labels }
+      }
+    }
+  }
+  if ((s.startsWith("[") && s.endsWith("]")) || (s.startsWith("(") && s.endsWith(")"))) {
+    const inner = s.slice(1, -1).trim()
+    if (inner && !/[[\](){}]/.test(inner)) {
+      const items = inner.split(",").map((x) => x.trim().replace(/^(['"])(.*)\1$/, "$2")).filter(Boolean)
+      if (items.length >= 1) {
+        return { count: items.length, labels: items.slice(0, 40).map((x) => `${varName}=${x}`) }
+      }
+    }
+  }
+  return null
+}
+
 /** Python source as ops in the order they appear: read, loop, filter, http, aggregate, print. */
 function pythonOps(body: string): Op[] {
   const found: Array<{ at: number; op: Op }> = []
@@ -280,7 +372,17 @@ function pythonOps(body: string): Op[] {
       else if (")]}".includes(c)) depth--
       else if (c === ":" && depth === 0) break
     }
-    add(at, { kind: "loop", opClass: "loop", sym: "↻", opLabel: "for " + trunc(m[3], 14), detail: "in " + trunc(body.slice(start, i), 22) })
+    const iterExpr = body.slice(start, i)
+    const pyIter = parsePythonIterCount(m[3].trim(), iterExpr)
+    add(at, {
+      kind: "loop",
+      opClass: "loop",
+      sym: "↻",
+      opLabel: "for " + trunc(m[3], 14) + (pyIter ? " ×" + pyIter.count : ""),
+      detail: "in " + trunc(iterExpr, 22),
+      staticIterations: pyIter?.count,
+      iterLabels: pyIter?.labels,
+    })
     const rest = body.slice(i)
     const cond = rest.match(/^[ \t]*(?:if|elif)\s+([\s\S]+?):[ \t]*(?:\n|\S)/m)
     const nextLoop = rest.search(/^[ \t]*for\s/m)
@@ -344,21 +446,29 @@ export function parseBashSubcircuit(cmd: string): SubStage[] | null {
     const loop = src.match(/^(for|while|until)\s+([\s\S]*?)(?:;|\n)\s*do\b([\s\S]*)\bdone\b[^\n]*$/)
     if (loop) {
       const it = loop[1] === "for" ? loop[2].match(/^(\w+)\s+in\s+([\s\S]*)$/) : null
-      const items = it && !/[$*?\x60{]/.test(it[2]) ? it[2].trim().split(/\s+/) : null
+      const parsed = it ? parseShellForItems(it[1], it[2]) : null
       const head = push(
         {
           kind: "loop",
           opClass: "loop",
           sym: "↻",
-          opLabel: it ? "for " + it[1] + (items ? " ×" + items.length : "") : loop[1],
-          detail: trunc(items ? items.join(", ") : it ? "in " + it[2] : loop[2], 26),
+          opLabel: it ? "for " + it[1] + (parsed ? " ×" + parsed.count : "") : loop[1],
+          detail: trunc(parsed ? parsed.preview : it ? "in " + it[2] : loop[2], 26),
           source: src,
+          staticIterations: parsed?.count,
+          iterLabels: parsed?.labels,
         },
         from,
         kind,
         label,
       )
+      const bodyStart = stages.length
       const r = block(loop[3], head, it ? "$" + it[1] : undefined)
+      if (head.length === 1 && stages.length > bodyStart) {
+        const bodyIdxs: number[] = []
+        for (let idx = bodyStart; idx < stages.length; idx++) bodyIdxs.push(idx)
+        stages[head[0]].loopBodyIdxs = bodyIdxs
+      }
       return r.outs.length ? r.outs : r.trunk
     }
     const cond = src.match(/^if\s+([\s\S]*?)(?:;|\n)\s*then\b([\s\S]*)\bfi\b[^\n]*$/)

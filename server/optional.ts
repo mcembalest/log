@@ -8,6 +8,8 @@ const load = async <T = Record<string, any>>(dir: string, rel: string): Promise<
 	return existsSync(full) ? ((await import(full)) as T) : null;
 };
 
+let shareLineImpl: (id: number, home: string) => string = () => "";
+
 // Loads optional private/personal modules when present (omitted in the public log-server export).
 export const loadOptionalModules = async (dir = rootDir) => {
 	const [backup, personal, sharing, migrate, voice] = await Promise.all([
@@ -17,6 +19,7 @@ export const loadOptionalModules = async (dir = rootDir) => {
 		load(dir, "./scripts/one-record.ts"),
 		load(dir, "./server/voice.ts"),
 	]);
+	if (sharing?.shareLine) shareLineImpl = sharing.shareLine as (id: number, home: string) => string;
 	return {
 		alertNote: (backup?.alertNote ?? (() => null)) as (e: unknown, err: string) => string | null,
 		BACKUP_DIR: (backup?.BACKUP_DIR ?? join(logHome(), "backups")) as string,
@@ -27,7 +30,9 @@ export const loadOptionalModules = async (dir = rootDir) => {
 	};
 };
 
-const defaults = await loadOptionalModules(rootDir);
-export const BACKUP_DIR = defaults.BACKUP_DIR;
-export const MAX_LOGINS = defaults.MAX_LOGINS;
-export const shareLine = defaults.shareLine;
+// Static defaults only await leaf modules (backup, voice); loading sharing/personal here deadlocks any caller of
+// server/sharing.ts (sharing -> secrets -> origin -> optional -> sharing).
+const [backupMod, voiceMod] = await Promise.all([load(rootDir, "./server/backup.ts"), load(rootDir, "./server/voice.ts")]);
+export const BACKUP_DIR = (backupMod?.BACKUP_DIR ?? join(logHome(), "backups")) as string;
+export const MAX_LOGINS = (voiceMod?.MAX_LOGINS ?? new Set<string>()) as ReadonlySet<string>;
+export const shareLine = (id: number, home: string): string => shareLineImpl(id, home);

@@ -63,6 +63,67 @@ test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON
 		durationMs: 4200,
 		sessionId: "s-1",
 	});
+
+	// pi --mode json NDJSON events (Gemini Helium/Neon workers)
+	assert.deepEqual(parseStreamLine(JSON.stringify({ type: "session", version: 3, id: "pi-sess-1" })), { kind: "init", sessionId: "pi-sess-1" });
+	assert.deepEqual(parseStreamLine(JSON.stringify({ type: "turn_start" })), { kind: "ignore" });
+	assert.deepEqual(parseStreamLine(JSON.stringify({ type: "message_end", message: { role: "user", content: [] } })), { kind: "ignore" });
+	assert.deepEqual(
+		parseStreamLine(JSON.stringify({ type: "tool_execution_end", toolName: "bash", isError: false, result: "hello" })),
+		{ kind: "tool_result", isError: false, preview: "hello" },
+	);
+	assert.deepEqual(
+		parseStreamLine(
+			JSON.stringify({
+				type: "message_end",
+				message: {
+					role: "assistant",
+					content: [{ type: "toolCall", name: "bash" }, { type: "text", text: "Running check" }],
+					usage: { input: 1000, output: 50, cacheRead: 200, cacheWrite: 0, totalTokens: 1250 },
+				},
+			}),
+		),
+		{ kind: "assistant", tools: ["bash"], text: "Running check", tokens: 1250 },
+	);
+	assert.deepEqual(
+		parseStreamLine(
+			JSON.stringify({
+				type: "agent_end",
+				messages: [
+					{ role: "user", content: [{ type: "text", text: "hi" }] },
+					{
+						role: "assistant",
+						content: [{ type: "toolCall", name: "bash" }],
+						stopReason: "toolUse",
+						durationMs: 1200,
+						usage: { input: 1000, output: 40, cacheRead: 0, cacheWrite: 0, totalTokens: 1040, cost: { total: 0.001 } },
+					},
+					{
+						role: "assistant",
+						content: [{ type: "text", text: "DONE: verified" }],
+						stopReason: "stop",
+						durationMs: 800,
+						usage: { input: 1200, output: 20, cacheRead: 500, cacheWrite: 0, totalTokens: 1720, cost: { total: 0.002 } },
+					},
+				],
+			}),
+		),
+		{
+			kind: "result",
+			subtype: "success",
+			isError: false,
+			text: "DONE: verified",
+			cost: 0.003,
+			tokens: 2760,
+			input: 2200,
+			output: 60,
+			cacheRead: 500,
+			cacheWrite: 0,
+			turns: 2,
+			durationMs: 2000,
+			cumulativeCost: false,
+		},
+	);
 });
 
 test("extractVerdict: prefers explicit markers, fails closed on errors and empty agent results", () => {

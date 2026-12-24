@@ -151,7 +151,7 @@ export function CodemodeGwernCard({
         const samples = node.batchCalls
           ? node.batchCalls.slice(0, 4).map((c, idx) => ({ k: idx + 1, status: c.status, txt: targetOf(c.args, c.subject) || c.name }))
           : node.loopInfo?.slices
-            ? node.loopInfo.slices.slice(0, 4).map((s) => ({ k: s.k, status: s.status, txt: s.calls.map((c) => c.name).join("→") }))
+            ? node.loopInfo.slices.slice(0, 4).map((s) => ({ k: s.k, status: s.status, txt: s.label || s.calls.map((c) => c.name).join("→") }))
             : []
         return (
           <div className={cn(

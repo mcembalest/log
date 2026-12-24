@@ -22,7 +22,7 @@
 // A data-repo job's --cwd is only its working folder (-w), never a mount: a symlink there resolves inside the container,
 // where only its mounts exist.
 // Node only; no secret read, no outbound call.
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { logHome, worktreeRoot } from "../server/places.ts";
@@ -40,6 +40,16 @@ export const projectName = (p: string) => String(p).replace(/[^a-zA-Z0-9]/g, "-"
 const DATA = ["Artifacts"];
 // log's node_modules: the only source of a worktree job's <worktree>/node_modules mount (workers/contained).
 export const nodeModules = (home = homedir()) => join(home, "Code", "log", "node_modules");
+// Managed pi CLI release (read-only mount at /opt/pi for contained Gemini jobs; parents ~/.pi/agent/install/releases are Mac-only).
+export const piRelease = (home = homedir()): string | undefined => {
+	try {
+		const ver = readFileSync(join(home, ".pi", "agent", "install", "current-version"), "utf8").trim();
+		if (!/^[0-9A-Za-z._+-]+$/.test(ver)) return undefined;
+		return join(home, ".pi", "agent", "install", "releases", ver);
+	} catch {
+		return undefined;
+	}
+};
 
 type MountEntry = { path: string; rw: boolean; what: string };
 type MountCtx = { home?: string; logHome?: string; job?: any };
@@ -58,6 +68,8 @@ export const entries = (kind: string, ctx: MountCtx = {}): MountEntry[] => {
 	if (!/^[0-9A-Za-z][0-9A-Za-z.+_-]*$/.test(id)) return [];
 	const own = join(lh, "contained", id);
 	const out = [e(join(own, "scratch"), true, "its /scratch"), e(join(own, "brief"), false, "its brief copy")];
+	const pi = piRelease(home);
+	if (pi) out.push(e(pi, false, "pi CLI release (/opt/pi)"));
 	// A night routine job's folder (night.ts fillNight), read-only at /vetdb: <log home>/vetdb/
 	// <night>/<its name>, made and filled by the Mac before the set. No container writes vetdb or any parent of it.
 	const v = vetdbOf(j, lh);
@@ -138,6 +150,15 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
 	}
 	if (cmd === "node-modules") {
 		console.log(nodeModules());
+		process.exit(0);
+	}
+	if (cmd === "pi-release") {
+		const p = piRelease();
+		if (!p) {
+			console.error("mountlist: no managed pi release (~/.pi/agent/install/current-version)");
+			process.exit(1);
+		}
+		console.log(p);
 		process.exit(0);
 	}
 	if (cmd === "list" && kind) {

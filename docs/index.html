@@ -1,0 +1,1225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>log-server — Documentation</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #11131a; --muted: #5c6370; --border: #e5e7eb;
+    --panel: #f8f9fb; --code-bg: #f3f4f6; --accent: #0f766e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c0e12; --fg: #e7eaf0; --muted: #9aa3b2; --border: #20253a;
+      --panel: #12161e; --code-bg: #171c26; --accent: #2dd4bf;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", sans-serif; }
+  .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
+  nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-right: 1px solid var(--border); padding: 24px 18px; background: var(--panel); }
+  nav .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; margin-bottom: 4px; }
+  nav .sub-brand { font-size: 12px; color: var(--muted); margin-bottom: 18px; }
+  nav .group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 16px 0 6px; }
+  nav a { display: block; color: var(--fg); text-decoration: none; font-size: 13px; padding: 3px 6px; border-radius: 5px; }
+  nav a:hover { background: var(--code-bg); color: var(--accent); }
+  main { max-width: 960px; padding: 36px 44px 80px; }
+  h1 { font-size: 30px; letter-spacing: -0.03em; margin: 0 0 8px; }
+  h2 { font-size: 21px; letter-spacing: -0.02em; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+  h3 { font-size: 16px; margin: 26px 0 6px; }
+  p { margin: 0 0 12px; }
+  .lead { font-size: 16px; color: var(--muted); margin-bottom: 20px; }
+  .lead-sm { font-size: 13.5px; color: var(--muted); margin-bottom: 10px; }
+  .muted { color: var(--muted); font-size: 12.5px; font-weight: 400; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.87em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0 22px; font-size: 13.5px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .tag { display: inline-block; margin-left: 6px; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); color: var(--muted); }
+  .stats { display: flex; flex-wrap: wrap; gap: 24px; padding: 12px 0 16px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); margin: 18px 0 28px; font-size: 13px; }
+  .stats b { font-size: 18px; display: block; letter-spacing: -0.02em; }
+  .mod-grid { display: flex; flex-direction: column; gap: 10px; }
+  .mod { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--panel); }
+  .mod-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  .mod p { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
+  .exports { display: flex; flex-wrap: wrap; gap: 5px; }
+  .exports code { font-size: 11.5px; }
+  .gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; }
+  figure { margin: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--panel); }
+  figure img { width: 100%; display: block; border-bottom: 1px solid var(--border); }
+  figcaption { padding: 10px 12px; font-size: 12.5px; color: var(--muted); }
+  figcaption strong { color: var(--fg); }
+  .search { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 13px; margin-bottom: 14px; }
+  @media (max-width: 820px) {
+    .shell { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
+    main { padding: 24px 18px 60px; }
+    .gallery { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav>
+    <div class="brand">log-server</div>
+    <div class="sub-brand">docs = f(codebase)</div>
+    <input class="search" id="filter" type="search" placeholder="Filter settings &amp; modules..." aria-label="Filter docs" />
+    <div class="group">Overview</div>
+    <a href="#architecture">Architecture</a>
+    <a href="#codemode">Code Mode Circuits</a>
+    <a href="#activity">Global Activity &amp; Plugins</a>
+    <a href="#models">Models &amp; Workers</a>
+    <a href="#gallery">Visual Tour</a>
+    <div class="group">Config (69)</div>
+    <a href="#cfg-activity">Global activity</a>
+    <a href="#cfg-threads">Threads</a>
+    <a href="#cfg-workers">Workers</a>
+    <a href="#cfg-nightly">Nightly jobs</a>
+    <a href="#cfg-backup">When a model is down</a>
+    <a href="#cfg-codemode">Codemode &amp; sub-calls</a>
+    <a href="#cfg-limits">Limits and alerts</a>
+    <a href="#cfg-memory">Memory</a>
+    <a href="#cfg-local">Local model</a>
+    <a href="#cfg-backups">Backups</a>
+    <a href="#cfg-wiring">Connections</a>
+    <a href="#cfg-system">System</a>
+    <a href="#cfg-places">Folders</a>
+    <a href="#cfg-organs">Organ threads</a>
+    <div class="group">Codebase (95)</div>
+    <a href="#mod-server">Server &amp; Config</a>
+    <a href="#mod-harness">Harness &amp; Models</a>
+    <a href="#mod-workers">Workers &amp; Containment</a>
+    <a href="#mod-artifacts">Artifacts &amp; Rooms</a>
+    <a href="#mod-memory">Memory &amp; Standing</a>
+    <a href="#mod-todos">Todos &amp; Gates</a>
+    <a href="#mod-usage">Usage &amp; Telemetry</a>
+  </nav>
+  <main>
+    <h1>log-server</h1>
+    <p class="lead">One SQLite file. One declarative <code>config.json</code>. One TypeScript server. Generated directly from the codebase via <code>bun scripts/build-docs.ts</code>.</p>
+
+    <div class="stats">
+      <div><b>69</b>Declarative settings</div>
+      <div><b>10</b>Thread &amp; worker models</div>
+      <div><b>6</b>Toggleable plugins</div>
+      <div><b>95</b>Documented modules</div>
+    </div>
+
+    <h2 id="architecture">Architecture</h2>
+    <p>Log is a single Bun/TypeScript server backed by one SQLite database (<code>log.sqlite</code>) and one declarative config file (<code>config.json</code>). Every conversation, room, versioned artifact, todo, memory topic, and scheduled listener lives in SQLite; every knob is a single typed line in <code>server/config.ts</code> with immutable Nix-style generations and one-click rollback.</p>
+<pre><code>bun server/config.ts export          # print non-default overrides
+bun server/config.ts apply my.json   # validate atomically + create new generation
+bun server/config.ts rollback 5      # jump back to generation 5
+bun scripts/build-docs.ts            # regenerate this site from code &amp; docstrings</code></pre>
+
+    <h2 id="codemode">Code Mode Circuits</h2>
+    <p>Every thread has a QuickJS sandbox with DuckDB, parallel zero-output-token System One classifiers (<code>models.classify</code>), image generation, and recursive fresh-context System Two calls (<code>llm_query</code>). Raw tables stay in code; only the distilled answer enters root context.</p>
+<pre><code>const rows = await tools.sql({ query: "SELECT id, subject, body FROM items WHERE status = 'open'" });
+const judged = await Promise.all(rows.map((r) =&gt;
+  models.classify(sys1, { state: r, questions: { urgent: { type: "bool", instructions: "Needs human action today?" } } })
+));
+const uncertain = rows.filter((_, i) =&gt; judged[i].answers.urgent.probability &gt; 0.2 &amp;&amp; judged[i].answers.urgent.probability &lt; 0.8);
+return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt; tools.llm_query({ prompt: r.body }))) };</code></pre>
+
+    <h2 id="activity">Global Activity &amp; Plugins</h2>
+    <p>Scheduled wakes (daily rounds, reminders, software update watchers) are governed declaratively by <code>activity.mutedRooms</code> and <code>activity.mutedThreads</code> in <code>config.json</code>. Muting a room cascades automatically to every descendant subroom and artifact without blocking manual messages or explicit wakes. Optional modules load through <code>system.plugins</code>:</p>
+    <table>
+      <thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead>
+      <tbody><tr><td><code>tweets</code></td><td>Tweet cards</td></tr>
+<tr><td><code>sharing</code></td><td>Shared pages</td></tr>
+<tr><td><code>reading</code></td><td>Reading position</td></tr>
+<tr><td><code>scan</code></td><td>Scan panel</td></tr>
+<tr><td><code>night</code></td><td>Nightly routine</td></tr>
+<tr><td><code>voice</code></td><td>Voice inbox</td></tr></tbody>
+    </table>
+
+    <h2 id="models">Models &amp; Workers</h2>
+    <p>Threads run on Anthropic, Google Gemini, OpenAI, or local OpenAI-compatible servers with automatic failover. Workers run one program per job (contained in an Apple Linux ARM64 container with a fail-closed nftables egress proxy, or uncontained on the host) using either Claude Code or <code>pi</code>:</p>
+    <h3>Thread models</h3>
+    <table>
+      <thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead>
+      <tbody><tr><td><code>Opus</code></td><td><code>anthropic</code></td><td><code>claude-opus-5-6</code></td></tr>
+<tr><td><code>Fable</code></td><td><code>anthropic</code></td><td><code>claude-fable-5-2</code></td></tr>
+<tr><td><code>NeonApi</code></td><td><code>google</code></td><td><code>gemini-4-neon</code></td></tr>
+<tr><td><code>Neon</code></td><td><code>agy</code></td><td><code>gemini-4-neon</code></td></tr>
+<tr><td><code>GPT</code></td><td><code>openai</code></td><td><code>gpt-6.2-sol</code></td></tr></tbody>
+    </table>
+    <h3>Worker &amp; nightly models</h3>
+    <table>
+      <thead><tr><th>ID</th><th>Display name</th><th>Harness</th><th>Accounts</th></tr></thead>
+      <tbody><tr><td><code>sonnet</code></td><td>Sonnet 5.6</td><td><code>Claude Code</code></td><td>Work &amp; Personal</td></tr>
+<tr><td><code>opus</code></td><td>Opus 5.6</td><td><code>Claude Code</code></td><td>Work &amp; Personal</td></tr>
+<tr><td><code>haiku</code></td><td>Haiku 5.5</td><td><code>Claude Code</code></td><td>Work &amp; Personal</td></tr>
+<tr><td><code>helium</code></td><td>Gemini 4 Helium</td><td><code>pi (Gemini API key)</code></td><td>Work &amp; Personal</td></tr>
+<tr><td><code>neon</code></td><td>Gemini 4 Neon</td><td><code>pi (Gemini API key)</code></td><td>Work &amp; Personal</td></tr></tbody>
+    </table>
+
+    <h2 id="gallery">Visual Tour</h2>
+    <div class="gallery"><figure>
+  <img src="shots/wiring.png" alt="Code Mode Circuit" loading="lazy" />
+  <figcaption><strong>Code Mode Circuit.</strong> One script scans tables in DuckDB, fans out parallel System One judgments, and updates an artifact while keeping raw rows out of root context.</figcaption>
+</figure>
+<figure>
+  <img src="shots/context.png" alt="Prefix-Stable Context" loading="lazy" />
+  <figcaption><strong>Prefix-Stable Context.</strong> Every turn sees the exact prompt budget, cache boundary, and tool definitions.</figcaption>
+</figure>
+<figure>
+  <img src="shots/artifacts.png" alt="Versioned Artifacts" loading="lazy" />
+  <figcaption><strong>Versioned Artifacts.</strong> Live React, HTML, Markdown, SVG, and code artifacts backed by files on disk.</figcaption>
+</figure>
+<figure>
+  <img src="shots/todos.png" alt="Owned Todos &amp; Gates" loading="lazy" />
+  <figcaption><strong>Owned Todos &amp; Gates.</strong> Shared list with explicit decision gates and one-tap answers.</figcaption>
+</figure></div>
+
+    <h2 id="config-reference">Configuration Reference (<code>server/config.ts</code>)</h2>
+    <p class="lead-sm">Every setting below is emitted directly from <code>SCHEMA</code> in <code>server/config.ts</code>. A unit test fails if any setting is unread.</p>
+    <section class="sub" id="cfg-activity">
+  <h3>Global activity <span class="muted">(2)</span></h3>
+  <p class="lead-sm">Which rooms, threads, plugins and nightly jobs run on their own</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>activity.mutedRooms</code></td>
+  <td><code>ids</code></td>
+  <td><code>[]</code></td>
+  <td>Rooms whose scheduled wakes (daily rounds, reminders, software checks) are paused — cascades to every subroom and artifact inside. Manual messages still wake them.</td>
+</tr>
+<tr>
+  <td><code>activity.mutedThreads</code></td>
+  <td><code>ids</code></td>
+  <td><code>[]</code></td>
+  <td>Individual threads whose scheduled wakes are paused.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-threads">
+  <h3>Threads <span class="muted">(9)</span></h3>
+  <p class="lead-sm">What answers you, here and in every thread</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>threads.model</code></td>
+  <td><code>choice</code></td>
+  <td><code>&quot;Opus&quot;</code></td>
+  <td>Every thread runs on it from its next turn.<div class="muted">Options: <code>Opus | Fable | NeonApi | Neon | GPT | Local</code></div></td>
+</tr>
+<tr>
+  <td><code>threads.account</code></td>
+  <td><code>choice</code></td>
+  <td><code>&quot;ap&quot;</code></td>
+  <td>Whose Claude plan pays for threads.<div class="muted">Options: <code>ap | personal</code></div></td>
+</tr>
+<tr>
+  <td><code>threads.neonPlan</code></td>
+  <td><code>choice</code></td>
+  <td><code>&quot;pro&quot;</code></td>
+  <td>What pays when Neon runs through agy.<div class="muted">Options: <code>pro | key</code></div></td>
+</tr>
+<tr>
+  <td><code>threads.neonEffort</code></td>
+  <td><code>choice</code></td>
+  <td><code>&quot;high&quot;</code></td>
+  <td>How hard Gemini 4 Neon thinks before it answers.<div class="muted">Options: <code>low | medium | high | xhigh</code></div></td>
+</tr>
+<tr>
+  <td><code>threads.compactAt</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>400,000</code></td>
+  <td>A thread longer than this is summarized. Higher remembers more and costs more per turn.</td>
+</tr>
+<tr>
+  <td><code>threads.lean</code></td>
+  <td><code>switch</code></td>
+  <td><code>true</code></td>
+  <td>A routine note wakes a thread without rereading its whole transcript.</td>
+</tr>
+<tr>
+  <td><code>threads.trim</code></td>
+  <td><code>switch</code></td>
+  <td><code>true</code></td>
+  <td>Old tool results leave a thread's view; they stay readable in the history.</td>
+</tr>
+<tr>
+  <td><code>threads.trimKeep</code></td>
+  <td><code>number</code></td>
+  <td><code>12,000</code></td>
+  <td>How much pre-cold-gap tool output stays in view before older turns collapse.</td>
+</tr>
+<tr>
+  <td><code>threads.coldGapMin</code></td>
+  <td><code>number</code></td>
+  <td><code>60</code></td>
+  <td>Idle minutes before the trim boundary advances (protects warm prompt caches).</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-workers">
+  <h3>Workers <span class="muted">(2)</span></h3>
+  <p class="lead-sm">What runs a job that doesn't say</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>workers.model</code></td>
+  <td><code>choice</code></td>
+  <td><code>&quot;sonnet&quot;</code></td>
+  <td>What a job runs on when it doesn't name a model.<div class="muted">Options: <code>sonnet | opus | haiku | helium | neon</code></div></td>
+</tr>
+<tr>
+  <td><code>workers.account</code></td>
+  <td><code>choice</code></td>
+  <td><code>&quot;ap&quot;</code></td>
+  <td>Whose account pays for jobs (AP or Personal).<div class="muted">Options: <code>ap | personal</code></div></td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-nightly">
+  <h3>Nightly jobs <span class="muted">(5)</span></h3>
+  <p class="lead-sm">The jobs Log starts on its own each night</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>nightly.on</code></td>
+  <td><code>switch</code></td>
+  <td><code>true</code></td>
+  <td>Off, nothing starts until you turn it on again.</td>
+</tr>
+<tr>
+  <td><code>nightly.time</code></td>
+  <td><code>time</code></td>
+  <td><code>&quot;23:30&quot;</code></td>
+  <td>The mini's time. Changing it to a time already past today starts tonight's run now if it hasn't run.</td>
+</tr>
+<tr>
+  <td><code>nightly.model</code></td>
+  <td><code>choice</code></td>
+  <td><code>&quot;sonnet&quot;</code></td>
+  <td>What the nightly jobs run on.<div class="muted">Options: <code>sonnet | opus | haiku | helium | neon</code></div></td>
+</tr>
+<tr>
+  <td><code>nightly.account</code></td>
+  <td><code>choice</code></td>
+  <td><code>&quot;ap&quot;</code></td>
+  <td>Whose account pays for the nightly jobs (AP or Personal).<div class="muted">Options: <code>ap | personal</code></div></td>
+</tr>
+<tr>
+  <td><code>nightly.jobs</code></td>
+  <td><code>list</code></td>
+  <td><code>[vet-code, vet-memos]</code></td>
+  <td>Which ones run.<div class="muted">Options: <code>vet-code | vet-memos</code></div></td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-backup">
+  <h3>When a model is down <span class="muted">(4)</span></h3>
+  <p class="lead-sm">Which model takes over, and for how long</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>backup.on</code></td>
+  <td><code>switch</code></td>
+  <td><code>true</code></td>
+  <td>When a provider refuses (no credit, signed out), threads move to the next model and finish the turn.</td>
+</tr>
+<tr>
+  <td><code>backup.chain</code></td>
+  <td><code>list</code></td>
+  <td><code>[NeonApi, Opus, Fable, Neon, GPT, Local]</code></td>
+  <td>Tried from the top; one that isn't signed in is skipped.<div class="muted">Options: <code>Opus | Fable | NeonApi | Neon | GPT | Local</code></div></td>
+</tr>
+<tr>
+  <td><code>backup.all</code></td>
+  <td><code>switch</code></td>
+  <td><code>true</code></td>
+  <td>Off, only the thread that failed moves.</td>
+</tr>
+<tr>
+  <td><code>backup.cooldown</code></td>
+  <td><code>number</code></td>
+  <td><code>30</code></td>
+  <td>How long a provider that refused is left alone.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-codemode">
+  <h3>Codemode &amp; sub-calls <span class="muted">(7)</span></h3>
+  <p class="lead-sm">Budgets and parallelism for scripts and child models</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>codemode.maxOutputTokens</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>4,000</code></td>
+  <td>Default max tokens one codemode script returns to its parent model.</td>
+</tr>
+<tr>
+  <td><code>codemode.modelConcurrency</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>16</code></td>
+  <td>The user concurrent classify / image-generation calls inside one script.</td>
+</tr>
+<tr>
+  <td><code>codemode.llmMaxUsd</code></td>
+  <td><code>number</code></td>
+  <td><code>2</code></td>
+  <td>The user dollars one codemode script may spend on llm_query / models.complete.</td>
+</tr>
+<tr>
+  <td><code>codemode.llmMaxCalls</code></td>
+  <td><code>number</code></td>
+  <td><code>32</code></td>
+  <td>The user System Two sub-calls allowed in one codemode script.</td>
+</tr>
+<tr>
+  <td><code>codemode.llmConcurrency</code></td>
+  <td><code>number</code></td>
+  <td><code>8</code></td>
+  <td>The user concurrent System Two sub-calls per script.</td>
+</tr>
+<tr>
+  <td><code>codemode.llmMaxTokens</code></td>
+  <td><code>number</code></td>
+  <td><code>2,048</code></td>
+  <td>Default max output tokens for an llm_query call that doesn't specify one.</td>
+</tr>
+<tr>
+  <td><code>codemode.recursiveTurns</code></td>
+  <td><code>number</code></td>
+  <td><code>8</code></td>
+  <td>Default max turns for a recursive llm_query child.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-limits">
+  <h3>Limits and alerts <span class="muted">(3)</span></h3>
+  <p class="lead-sm">How much waits on you, and what counts as expensive</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>limits.gates</code></td>
+  <td><code>number</code></td>
+  <td><code>8</code></td>
+  <td>Threads hold back new questions past this many.</td>
+</tr>
+<tr>
+  <td><code>limits.parkDays</code></td>
+  <td><code>number</code></td>
+  <td><code>7</code></td>
+  <td>Unanswered this long, it leaves your list until the weekly review.</td>
+</tr>
+<tr>
+  <td><code>limits.alertUsd</code></td>
+  <td><code>number</code></td>
+  <td><code>100</code></td>
+  <td>A todo's total, or a thread's week. The ! on a cost stays at $100.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-memory">
+  <h3>Memory <span class="muted">(1)</span></h3>
+  <p class="lead-sm">What Log looks up before it answers</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>memory.recall</code></td>
+  <td><code>switch</code></td>
+  <td><code>true</code></td>
+  <td>Adds a few related lines from memory and your past messages to what you send.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-local">
+  <h3>Local model <span class="muted">(7)</span></h3>
+  <p class="lead-sm">A model running on your own machine</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>local.url</code></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>An OpenAI-style endpoint, such as llama.cpp's http://127.0.0.1:8080/v1.</td>
+</tr>
+<tr>
+  <td><code>local.model</code></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>The name the endpoint knows it by.</td>
+</tr>
+<tr>
+  <td><code>local.name</code></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>Empty shows the model id.</td>
+</tr>
+<tr>
+  <td><code>local.context</code></td>
+  <td><code>number</code></td>
+  <td><code>131,072</code></td>
+  <td>How much it can hold at once.</td>
+</tr>
+<tr>
+  <td><code>local.maxTokens</code></td>
+  <td><code>number</code></td>
+  <td><code>16,384</code></td>
+  <td>The most it may write in one go.</td>
+</tr>
+<tr>
+  <td><code>local.reasoning</code></td>
+  <td><code>switch</code></td>
+  <td><code>false</code></td>
+  <td>On for a reasoning model.</td>
+</tr>
+<tr>
+  <td><code>local.keyItem</code></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>Only if the endpoint wants a key: the name you gave it under Secrets.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-backups">
+  <h3>Backups <span class="muted">(2)</span></h3>
+  <p class="lead-sm">Daily local snapshots and encrypted off-machine R2 backups</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>backups.r2Bucket</code></td>
+  <td><code>text</code></td>
+  <td><code>&quot;rexcel-backups&quot;</code></td>
+  <td>Cloudflare R2 bucket for encrypted restic snapshots. Empty disables off-machine backup.</td>
+</tr>
+<tr>
+  <td><code>backups.keepDaily</code></td>
+  <td><code>number</code></td>
+  <td><code>3</code></td>
+  <td>How many daily local database and repo snapshots to keep on disk.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-wiring">
+  <h3>Connections <span class="muted">(5)</span></h3>
+  <p class="lead-sm">The outside services Log is wired to</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>wiring.deadman</code></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>The Worker that pushes to your phone when the mini goes quiet.</td>
+</tr>
+<tr>
+  <td><code>wiring.voiceAccount</code></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>Where your voice notes land before the mini fetches them.</td>
+</tr>
+<tr>
+  <td><code>wiring.voiceBucket</code></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>The R2 bucket they land in.</td>
+</tr>
+<tr>
+  <td><code>wiring.shareKv</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>The Cloudflare KV namespace with who can open each page.</td>
+</tr>
+<tr>
+  <td><code>wiring.shareOwners</code></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>Emails that own what they share, with commas between.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-system">
+  <h3>System <span class="muted">(6)</span></h3>
+  <p class="lead-sm">Plugins, ports, timezone and Rex session</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>system.plugins</code><span class="tag">restart</span></td>
+  <td><code>list</code></td>
+  <td><code>[tweets, sharing, reading, scan, night, voice]</code></td>
+  <td>Optional personal integrations loaded on startup.<div class="muted">Options: <code>tweets | sharing | reading | scan | night | voice</code></div></td>
+</tr>
+<tr>
+  <td><code>system.port</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>4,747</code></td>
+  <td>HTTP/SSE port for the Log server (overridden by REXCEL_PORT if set).</td>
+</tr>
+<tr>
+  <td><code>system.embedPort</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>4,748</code></td>
+  <td>Separate origin port for sandboxed artifact previews.</td>
+</tr>
+<tr>
+  <td><code>system.scanPort</code></td>
+  <td><code>number</code></td>
+  <td><code>4,789</code></td>
+  <td>Local port for Scan.app's control server.</td>
+</tr>
+<tr>
+  <td><code>system.tz</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;&quot;</code></td>
+  <td>IANA zone (e.g. America/New_York) for day boundaries. Empty uses this Mac's zone.</td>
+</tr>
+<tr>
+  <td><code>system.rexSession</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;rexcel&quot;</code></td>
+  <td>Rex session holding the user's terminals and sheet.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-places">
+  <h3>Folders <span class="muted">(7)</span></h3>
+  <p class="lead-sm">Where Log's files live, relative to your home folder</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>places.state</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;.log&quot;</code></td>
+  <td>Relative to ~: holds log.sqlite, config.json, backups.</td>
+</tr>
+<tr>
+  <td><code>places.ref</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;Ref&quot;</code></td>
+  <td>Relative to ~: reading material and software docs.</td>
+</tr>
+<tr>
+  <td><code>places.artifacts</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;Artifacts&quot;</code></td>
+  <td>Relative to ~: file-backed artifacts and memos.</td>
+</tr>
+<tr>
+  <td><code>places.shopping</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;Artifacts/Shopping&quot;</code></td>
+  <td>Relative to ~: shopping lists and collages.</td>
+</tr>
+<tr>
+  <td><code>places.log</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;Code/log&quot;</code></td>
+  <td>Relative to ~: this repository.</td>
+</tr>
+<tr>
+  <td><code>places.code</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;Code&quot;</code></td>
+  <td>Relative to ~: repos indexed for backups and viewer.</td>
+</tr>
+<tr>
+  <td><code>places.workers</code><span class="tag">restart</span></td>
+  <td><code>text</code></td>
+  <td><code>&quot;Workers&quot;</code></td>
+  <td>Relative to ~: scratch experiments and tools.</td>
+</tr></tbody>
+  </table>
+</section>
+<section class="sub" id="cfg-organs">
+  <h3>Organ threads <span class="muted">(9)</span></h3>
+  <p class="lead-sm">Which thread ID plays each organ's role (0 = unset)</p>
+  <table>
+    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody><tr>
+  <td><code>organs.room</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>0</code></td>
+  <td>Room thread holding the organ memos (0 = unset).</td>
+</tr>
+<tr>
+  <td><code>organs.log</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>0</code></td>
+  <td>Design memo thread ID (0 = unset).</td>
+</tr>
+<tr>
+  <td><code>organs.workers</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>0</code></td>
+  <td>Workers thread ID (0 = unset).</td>
+</tr>
+<tr>
+  <td><code>organs.todos</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>0</code></td>
+  <td>Todos thread ID (0 = unset).</td>
+</tr>
+<tr>
+  <td><code>organs.artifacts</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>0</code></td>
+  <td>Artifacts thread ID (0 = unset).</td>
+</tr>
+<tr>
+  <td><code>organs.ref</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>0</code></td>
+  <td>Ref thread ID (0 = unset).</td>
+</tr>
+<tr>
+  <td><code>organs.usage</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>0</code></td>
+  <td>Usage thread ID (0 = unset).</td>
+</tr>
+<tr>
+  <td><code>organs.ui</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>0</code></td>
+  <td>UI thread ID (0 = unset).</td>
+</tr>
+<tr>
+  <td><code>organs.memory</code><span class="tag">restart</span></td>
+  <td><code>number</code></td>
+  <td><code>0</code></td>
+  <td>Memory thread ID (0 = unset).</td>
+</tr></tbody>
+  </table>
+</section>
+
+    <h2 id="module-reference">Module Reference (from docstrings)</h2>
+    <p class="lead-sm">Extracted automatically from leading module docstrings and exported symbols across the repository.</p>
+    <section class="sub" id="mod-server">
+  <h3>Server &amp; Config <span class="muted">(27 modules)</span></h3>
+  <p class="lead-sm">Declarative config generations, global activity control, listeners, plugins, and HTTP routes.</p>
+  <div class="mod-grid">
+    <article class="mod">
+      <div class="mod-head"><code>server/activity.ts</code><span class="muted">247 LOC</span></div>
+      <p>Global activity control: declarative room/thread muting (`activity.mutedRooms`, `activity.mutedThreads` in<br>server/config.ts) plus the unified hierarchical snapshot of every scheduled watcher, plugin and nightly job.<br>Muting a room cascades to every descendant subroom and artifact's scheduled listeners without touching individual<br>listener rows or blocking manual messages / explicit wakes.</p>
+      <div class="exports"><code>RoomRef</code> <code>ArtifactRef</code> <code>WorkspaceTree</code> <code>WatcherRef</code> <code>ActivityWatcher</code> <code>ActivityNode</code> <code>ActivitySnapshot</code> <code>ancestorsOf</code> <code>MuteState</code> <code>isThreadMuted</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/blackboard.ts</code><span class="muted">346 LOC</span></div>
+      <p>Layer 1 shared SQLite blackboard + Layer 3 3-tier Bradley operad plug gate (●).<br>Replaces prose-mail wakes for routine fyi/report traffic: threads publish typed facts to `blackboard` in<br>log.sqlite (queried via SQL in &lt;1 ms at $0), while a 3-tier System One cascade (local $0 d1-2B -&gt; cloud<br>gemini-decision-2) plugs passive updates and wakes Layer 4 threads only on real ask/conflict/decision gates.</p>
+      <div class="exports"><code>MailKind</code> <code>GateTier</code> <code>GateAction</code> <code>BlackboardEntry</code> <code>BlackboardRow</code> <code>GatePolicy</code> <code>DEFAULT_POLICY</code> <code>ClassifierScore</code> <code>GateResult</code> <code>publish</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/browser.ts</code><span class="muted">149 LOC</span></div>
+      <p>A real browser for threads, on Cloudflare Browser Run, handed to the user only when a step needs them (sign-in, identity,<br>payment). Runs on Bun (its WebSocket takes headers). One command per call; the session lives between calls.<br>  bun server/browser.ts start [url]            a new session (20 min idle); prints its id<br>  bun server/browser.ts go ID url              open url in the session's tab<br>  bun server/browser.ts look ID                the page as text: title, url, visible text, and every field and button<br>                                                with a selector to use; also a screenshot at $LOG_HOME/Workers/browser/ID.png<br>  bun server/browser.ts click ID selector      click it<br>  bun server/browser.ts type ID selector text  focus it and type, as keystrokes<br>  bun server/browser.ts eval ID js             run js in the page; prints the result<br>  bun server/browser.ts live ID                a Live View link for the tab (1 h) the user can open on their phone<br>  bun server/browser.ts handoff ID &quot;what to do&quot;  Live View link + Cloudflare's handoff; waits until the user marks it Done<br>                                                or Failed in the Live View (max 30 min), then prints the outcome<br>  bun server/browser.ts close ID</p>
+      
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/codemode-calls.ts</code><span class="muted">573 LOC</span></div>
+      <p>Enriched codemode call telemetry for Log's inline wiring diagrams (web/src/components/Codemode.tsx).<br>Reads nested pi.tool tasks (full untruncated args + live start/end), persistent out-of-context byte counts<br>(codemode_bytes), and real relational-algebra SQL plans (codemode_sql_plans from tools.sql, with AST fallback for<br>bash sqlite3/duckdb queries).</p>
+      <div class="exports"><code>EffectClass</code> <code>byteLen</code> <code>estimateTokens</code> <code>bytesToTokens</code> <code>Sys2CallInfo</code> <code>createCodemodeMeterStore</code> <code>createSys1ResultStore</code> <code>createSys2ResultStore</code> <code>createSqlPlanStore</code> <code>createCodemodeInspector</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/config-api.ts</code><span class="muted">91 LOC</span></div>
+      <p>The config over HTTP, for the contact card (web/src/components/settings) and anyone with the local token:<br>  GET  /api/config       groups, every setting (its value, default, and who last changed it), newest generations, activity tree, and config.json mirror<br>  GET  /api/config/file  standalone declarative JSON config (?all=1 includes defaults)<br>  GET  /api/activity     hierarchical room/thread activity tree, 7d wakes, plugins and nightly routine<br>  POST /api/config       {set: {path: value}} (null: back to default), {replace: {...}} (declarative file apply), or {to: n} (rollback)<br>  POST /api/watchers     {id, on}  pauses or resumes one thread's watcher (listeners.ts), which is that thread's, not config<br>Most settings are read where they are used, so a change needs nothing more; `effects` are the few that must also act.</p>
+      <div class="exports"><code>configView</code> <code>configRoutes</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/config.ts</code><span class="muted">430 LOC</span></div>
+      <p>Log is a function of one config. Every setting is a line in SCHEMA with its default; code reads it with<br>conf(&quot;nightly.time&quot;), and nowhere else decides it. What the user (or a thread) changed is a set of overrides, mirrored as<br>a standalone declarative JSON file (&lt;home&gt;/config.json, or $LOG_CONFIG) and recorded as immutable generations in<br>log.sqlite: the whole set of overrides then, who made it and why. The newest generation is the config; going back to<br>an older one or editing config.json adds a generation too, so nothing is lost. The contact card is a view of this<br>(config-api.ts, web/src/components/settings), and `bun server/config.ts` prints, exports, applies, or rolls it back.<br>State is not config: conversations, memory, todos, artifacts and threads' own watchers (listeners.ts) stay in their<br>tables. A secret is only ever named here (its Keychain item), never held.</p>
+      <div class="exports"><code>GROUPS</code> <code>Group</code> <code>PLUGIN_OPTIONS</code> <code>SCHEMA</code> <code>Path</code> <code>Value</code> <code>Overrides</code> <code>Generation</code> <code>configFile</code> <code>checked</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/heal.ts</code><span class="muted">492 LOC</span></div>
+      <p>Log must never sit half-dead. Four parts, used by log.ts:<br>- One writer. pi-durable's SqliteStorage reads durable_metadata.next_id once at open and mints IDs from memory after<br>  that, so a second process writing the same log.sqlite hands out IDs the first one also hands out: the first commit<br>  that reuses one is refused (&quot;ID N already belongs to entry&quot;), which fails that process's Session for good; and a<br>  document both write gets one's base and the other's delta (`PathError: unresolvable path: [&quot;tools&quot;,0]`), as when a<br>  test copy of log boots with the live LOG_HOME.<br>  takeWriterLock() holds an exclusive SQLite lock on log.sqlite.writer for the life of the process: the kernel<br>  drops it when the process ends however it ends (kill -9 included), and a second process refuses to start.<br>- Self-heal. A failed Session never recovers (pi-durable: &quot;close and reopen it&quot;), so log does not keep serving it:<br>  it records why and exits, and launchd (KeepAlive) or `rexcel serve` starts it again on a fresh Session.<br>- A crash-loop brake. Each run is a row in log_state &quot;heal&quot; (state.ts); after 3 fast unplanned exits in a row the next start<br>  first checks every live document replays (docsCheck), sets aside the bad tail of a pi.live one (copied to<br>  $LOG_HOME/repair first) and records what it found.<br>- What to tell the user (notice()) and GET /api/health (health()).<br>One bad delta in a thread's pi.live document (a debug copy on old code can write one) must not kill log for hours,<br>failing every Session at its first warm tick, restart after restart:<br>- Quarantine (quarantineDocs()). A document that won't replay no longer fails the Session. A pi.live one is served<br>  without the deltas that don't apply (it is run state, rebuilt as tasks go on); any other fails that one read only,<br>  as pi-durable's StorageRequestError does. Logged, kept in $LOG_HOME/quarantine.json, told once.<br>- The brake also stops a loop whose cause is the same every time, however long each run lived (a run can<br>  outlive FAST_MS); and a braked run that hits the same cause again holds (holding()) instead of exiting, so log<br>  restarts every HOLD_MS, not every minute, and says so once.<br>- notice() marks the runs it told about. It kept `noticed` at its own run's start, and the exit it should have told<br>  about started before that: in a loop it would never say anything.<br>- The second-writer watch (watchWriters()): a process on code from before the writer lock can still open the file;<br>  the live log sees durable_metadata.next_id pass its own and restarts on a fresh Session, saying so.<br>CLI: bun heal.ts check [HOME] [--repair]   replays every live document; --repair takes the writer lock first, so<br>     it refuses while log runs.        bun heal.ts runs [HOME]   the run ledger.</p>
+      <div class="exports"><code>takeWriterLock</code> <code>fastExits</code> <code>causeOf</code> <code>sameCause</code> <code>startRun</code> <code>holding</code> <code>endRun</code> <code>markRun</code> <code>notice</code> <code>health</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/home.ts</code><span class="muted">8 LOC</span></div>
+      <p>Log's runtime folder: LOG_HOME, else the older REXCEL_HOME, else ~/.rexcel.<br>Kept in its own tiny file so state.ts and config.ts never cycle with places.ts.</p>
+      <div class="exports"><code>logHome</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/listeners.ts</code><span class="muted">957 LOC</span></div>
+      <p>Listeners (analysis/listeners/DESIGN.md): a thread defines a stream of outside events<br>to watch, and what each new event does. Built so far: source software, action note. Every fresh event is delivered (no filter; the `filter` column stays in the table, '{}' on insert, for old rows).<br>- Rows in log.sqlite: `listeners` {id, thread, name, source, params, filter, action, every, cap, cursor, paused,<br>  created, last_run} and `listener_runs` {listener, event_id, at, matched, cost}, unique on (listener, event_id): every event a<br>  listener has looked at, so nothing is looked at (or delivered) twice. matched: 1 delivered, 0 skipped (the source<br>  had no event for the id), -1 matched but the delivery failed (not retried: at most once). Rows older than 30 days<br>  are pruned. paused: 0 runs, 1 paused by its thread, 2 paused by its cap.<br>- One scheduler tick every 60 s (startListeners) walks the rows that are due (`every`, ≥ 1 min; when each last ran is<br>  the row's `last_run` (ms, written when a run starts; null = never ran, due), so a restart doesn't make every listener<br>  due at the first tick). No per-listener timers.<br>- Action `note`: a latent `[event · listener NAME]` note to the owning thread (log.ts's deliver), with the message id, date, sender, subject and the verbatim plain-text body. Its dedupe row (and, on a<br>  batch's last event, the cursor) is committed in one transaction just before the note is queued.<br>- Cap: N matches per local day; the next match pauses the listener (paused 2), is not delivered and not recorded (so a<br>  resume delivers it), and the thread is told once.<br>- daily (dailySource): params {at: &quot;HH:MM&quot; local, label}; due once per local day at or after `at` (the cursor holds the last round's<br>  day, newest entry id and time, so a restart doesn't refire). Every day one latent `[event · daily round]` note: a wake against the<br>  thread's goals (its standing asks, the todos it owns, its memo), with what arrived since its previous round when anything did<br>  Rows come from scripts/organ-daily-seed.ts (organs and every thread with goals); a thread may also add its own wakes.<br>- software (softwareSource, updateSoftware): params {tool}; each poll (default every 1d) runs $LOG_HOME/Ref/software/&lt;tool&gt;/update.sh<br>  in a temp copy, diffs it against the folder, swaps it in, and for a change writes /media/software-&lt;tool&gt;-DATE-HHMM.md (files,<br>  diffstat, the diff cut at 200 lines) and returns one event; no change, no event; a failed script swaps nothing, is reduced to<br>  an exit code, and three in a row tell the thread once. The note carries files, diffstat and the report path, and asks the thread<br>  to decide (nothing / todo / tell) and to check for cruft a new upstream feature could replace.<br>The tool (log.ts wraps listenerOp in defineTool as LISTENER_TOOL, a script-only tool like standing):<br>add / list / remove / pause / resume / test, on the calling thread's own listeners only, at most 10 per thread.</p>
+      <div class="exports"><code>ListenerParams</code> <code>ListenerRow</code> <code>Listener</code> <code>ListenerStats</code> <code>ListenerEvent</code> <code>ListenerRef</code> <code>ListenerSource</code> <code>ListenerStore</code> <code>TICK_MS</code> <code>MAX_PER_THREAD</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/night.ts</code><span class="muted">441 LOC</span></div>
+      <p>The night's fixed routine. At one local time (config `routine`, default 23:30) the server sets the routine's jobs<br>as ordinary jobs, the way any thread would (startRun, with a brief and a todo); there is no AI planning step, no<br>Tonight card, no hourly ticks and no morning note: a fixed<br>routine, no card. The jobs are listed in ROUTINE below or in the config's `jobs`; their reports go to each todo's<br>owner as usual. NIGHT.md keeps the rule for what may run unattended.<br>When, whether, which jobs, on what and whose account: the config's nightly.* (config.ts). State:<br>log_state &quot;night-state&quot;: { last (the<br>night's date, named by the routine's own date), runs: [{ night, at, name, todo, kind, set|error, id, dir }] }. It<br>fires at most once a night; after downtime it runs once on the next start if the time passed unfired, never twice.<br>The morning list of landed commits (Todos) carries one line per job from nightResults(since).</p>
+      <div class="exports"><code>RoutineJob</code> <code>NightConfig</code> <code>NightRunRecord</code> <code>DigestResult</code> <code>StartNightOptions</code> <code>ROUTINE</code> <code>COPY_NAME</code> <code>readConfig</code> <code>nightOf</code> <code>nightRun</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/nonce.ts</code><span class="muted">101 LOC</span></div>
+      <p>Persistent send-once idempotency via pi-durable's native `requestId` (committed atomically with submission).<br>Scope + sender identity prevents cross-endpoint / cross-sender collisions, and a conversation-scoped RequestIndex<br>document written in the same commit validates payload equality on retries (409 on reuse with a different payload).</p>
+      <div class="exports"><code>RequestIndex</code> <code>validNonce</code> <code>senderScope</code> <code>scopedRequestId</code> <code>payloadHash</code> <code>IdempotencyOpts</code> <code>SubmitOnceResult</code> <code>checkSubmitted</code> <code>submitOnce</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/organs.ts</code><span class="muted">40 LOC</span></div>
+      <p>Which thread plays each organ's part in this instance, from the config (organs.* in server/config.ts). A role<br>with 0 / unset is undefined, and what would go to it goes to the main chat (MAIN) or nowhere, as each caller says.<br>  log        the design memo's thread       workers   job notes and the sheet      todos   the shared list, gate answers<br>  artifacts  artifacts and rooms            ref       the library                  usage   cost and flow<br>  ui         the view, diagrams, explorer   memory    memory topics                room    the organs' room (organization)<br>TZ: the instance's time zone, for day boundaries and stamps: LOG_TZ, else config system.tz, else the machine's.</p>
+      <div class="exports"><code>MAIN</code> <code>ROLES</code> <code>ORGANS</code> <code>ORGAN_THREADS</code> <code>ORGAN_NAMES</code> <code>TZ</code> <code>localDay</code> <code>dayStartMs</code> <code>instanceScript</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/origin.ts</code><span class="muted">236 LOC</span></div>
+      <p>Origins: content others wrote never runs with the web view's authority.<br>log answers on two ports. The main one (REXCEL_PORT, 4747) is the web view's origin: its pages, its API, and every<br>state-changing request. The embed one (EMBED_PORT, 4748 beside the live log; PORT+1000 beside<br>another port, so two never collide) is another origin for what log shows but did not write: /api/artifacts/embed, an artifact's<br>/api/artifacts/&lt;id&gt;/frame, and every /media file a browser could render as active content (EMBED_MEDIA). It serves<br>those by GET or HEAD only, each response with the CSP below as an HTTP header (a sandbox without allow-same-origin,<br>so even a page opened on its own there runs in an opaque origin) and nosniff. The main port answers those paths<br>with a 302 to the embed origin and serves them no more.<br>Every state-changing request to the main port (any method but GET and HEAD) passes sameOrigin, or carries the local<br>token (tokenOk), or is refused (log.ts serve; analysis/origin-sweep.md lists the routes). sameOrigin passes only<br>when Origin is exactly one of the web view's own origins (webOrigins) and Sec-Fetch-Site, when sent, is same-origin:<br>a missing Origin, &quot;null&quot; (a sandboxed frame), the embed origin and anything else are refused.<br>Config, Mac-side (the container sees ~/.log read-only, never ~/.config):<br>  EMBED_PORT        the embed port (default above)<br>  EMBED_ORIGIN      the embed origin the web view uses when it is not on localhost: the tailnet's, e.g.<br>                    https://mini.&lt;tailnet&gt;.ts.net:8443 (tailscale serve --bg --https=8443 http://127.0.0.1:4748).<br>                    Else origins.json's &quot;embed&quot;, else the tailnet name (from `tailscale status`) at :8443.<br>  LOG_WEB_ORIGIN    more web-view origins (comma-separated), beside origins.json's &quot;web&quot; and the tailnet name<br>  LOG_TOKEN_FILE    the token file (default ~/.config/log/api-token, 0600)<br>origins.json sits in log's home: { &quot;web&quot;: [&quot;https://…&quot;], &quot;embed&quot;: &quot;https://…:8443&quot; }.</p>
+      <div class="exports"><code>mainPort</code> <code>embedPort</code> <code>configureOrigins</code> <code>readOriginsFile</code> <code>tailnetOrigin</code> <code>embedOrigin</code> <code>embedOrigins</code> <code>webOrigins</code> <code>sameOrigin</code> <code>TOKEN_HEADER</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/places.ts</code><span class="muted">87 LOC</span></div>
+      <p>Places: the one list of where things live on the mini (PLAN rev 4.1 §4 rule 6). files.ts ROOTS and backup.ts REPOS<br>read it. Today it holds the CURRENT paths; an old path becomes<br>an alias here rather than a symlink on disk. Paths are relative to $HOME.<br>  key      one per place<br>  path     where it is now, relative to $HOME<br>  aliases  old paths (relative to $HOME) that still name it<br>  root     the file viewer may open files under it (files.ts)<br>  backup   the key of its bundle in backup.ts when it is a git repo it bundles (the key stays [a-z]+: prune groups by it)</p>
+      <div class="exports"><code>PlaceDef</code> <code>PlaceKey</code> <code>PLACES</code> <code>tilde</code> <code>placed</code> <code>placePath</code> <code>roots</code> <code>repos</code> <code>LABELS</code> <code>LabelKind</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/plugins.ts</code><span class="muted">159 LOC</span></div>
+      <p>Plugin seam for log.ts: personal organs (plugins/personal.ts) register here; core stays plugin-free.<br>Each plugin is fault-isolated on startup and request handling unless `required: true`; failed plugins are surfaced<br>via `status()` / `failed()` (and `/api/health`) rather than taking down the server. Plugins may also contribute<br>Pi Durable `Extension`s (tools, hooks, namespaces, prompt sections) via `extensions`.<br>LOG_PLUGINS: unset, &quot;&quot;, &quot;all&quot; or &quot;*&quot; enable every registered plugin; &quot;none&quot;, &quot;0&quot; or &quot;off&quot; none; &quot;a,b&quot; only those named.</p>
+      <div class="exports"><code>PluginFilter</code> <code>PluginHelpers</code> <code>PluginRouteHandler</code> <code>PluginSetupContext</code> <code>PluginSetupResult</code> <code>LogPlugin</code> <code>PluginStatus</code> <code>parsePluginFilter</code> <code>createPluginRegistry</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/push.ts</code><span class="muted">222 LOC</span></div>
+      <p>Web Push for log's Home Screen app, with node:crypto only: a VAPID ES256 JWT (RFC 8292) and aes128gcm payload<br>encryption (RFC 8291). The VAPID private key is made once and kept in the macOS Keychain (service rexcel-vapid).<br>Subscriptions are in log_state &quot;push&quot; (state.ts).<br>When: a new gate, and nothing else. A gate is new when an open one appears or its<br>text changes (todos.ts's gateAt), and it is pushed once, whether or not a view of log is visible. Not for a parked<br>gate, one the user has already tapped (pending), or one rewritten with the same text. Each push: title = the todo's text, body = the gate and its choices, url =<br>/#todo/&lt;id&gt; (opens its modal), and a topic of its own so one gate's push never replaces another's. Replies aren't pushed.<br>GET /api/push/key → { key } · POST /api/push/subscribe &lt;PushSubscription JSON&gt; · POST /api/push/unsubscribe<br>{ endpoint } · POST /api/push/test → { sent, dropped, failed }</p>
+      <div class="exports"><code>VapidKeys</code> <code>vapidKeys</code> <code>vapidAuth</code> <code>encrypt</code> <code>gatePushes</code> <code>startPush</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/reactive.ts</code><span class="muted">119 LOC</span></div>
+      <p>Reactive JSON state built on @earendil-works/chord/watch (Watch&lt;T&gt;) + @earendil-works/chord/delta (diffRevisions).<br>Replaces hand-rolled polling and race-prone SSE fan-out: each subscriber gets a serialized Chord WatchHandle whose<br>intermediate updates fold automatically via minimal delta ops while slow clients drain.</p>
+      <div class="exports"><code>ReactiveState</code> <code>createReactiveState</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/rexhealth.ts</code><span class="muted">115 LOC</span></div>
+      <p>Is the Rex server there, and is it the same one? log outlives Rex restarts (it runs under launchd), so everything<br>that holds a Rex connection (the sheet stream) waits for Rex and reconnects through this.<br>Event-driven via Rex's native push stream (`rex events --json --autostart=false`, 0 polls while up instead of<br>spawning `rex server status` every 3 s = 28,800 spawns/day). On connect, reads `rex server status --json` once to<br>capture { instance_id, rex_version } and holds one silent `rex events` stream; when the stream closes (Rex stopped<br>or restarted), emits &quot;down&quot; immediately and retries with backoff until Rex answers again.</p>
+      <div class="exports"><code>RexWatcher</code> <code>watchRex</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/runs.ts</code><span class="muted">114 LOC</span></div>
+      <p>Runs: one row per piece of work in log.sqlite (docs/threads.md, &quot;one record type, a run&quot;). A worker job is a run<br>today; a thread's turn joins it with the rebuild. The job record file stays the writer's truth until every reader<br>moves here: jobs-store writes each record through to its row (record: the whole record as JSON).<br>  runs(id, kind, thread, todo, place, status, started, ended, cost, result, checks, record, at, parent)<br>  place: &quot;container&quot; | &quot;mac&quot;; checks: JSON list of the commits it landed or named; parent: the run it continued or<br>  replaced. Every attempt stays a row, failed and replaced too: the archive a self-improving loop samples from<br>  (Darwin Gödel Machine, arXiv 2505.22,954, main 12-07). Nothing prunes it.</p>
+      <div class="exports"><code>putJobRun</code> <code>readRun</code> <code>listRuns</code> <code>claimRun</code> <code>unsettledRuns</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/secrets.ts</code><span class="muted">102 LOC</span></div>
+      <p>Give log a secret without it entering the conversation. The view's &quot;Give log a secret…&quot;<br>form POSTs {name, value}; the value goes straight into the macOS Keychain (service=&lt;name&gt;, account=log) and nowhere<br>else: not log.sqlite, not a journal, not the usage events, not a log line, not argv (`security -i` takes the command on<br>stdin, the value as hex, so no quoting can go wrong and `ps` never shows it). log_state &quot;secrets&quot; (state.ts) keeps<br>the names and dates only. No endpoint returns a value. Read one with `security find-generic-password -s &lt;name&gt; -w`, which never raises an allow dialog (/usr/bin/security wrote it and is trusted)<br>(a value containing a newline comes back from -w as hex).</p>
+      <div class="exports"><code>NAME</code> <code>keychainSet</code> <code>keychainDelete</code> <code>fromPage</code> <code>secrets</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/services.ts</code><span class="muted">228 LOC</span></div>
+      <p>GET /api/services: Log's background services, live and read-only. Each launchd agent (local.log.*) with its<br>state, pid, launchd's run count, last exit, the ports its process tree listens on and its health; the tailnet<br>routes (tailscale serve); the edges between them, each with its evidence; the last deploys; and the requests this<br>server heard per caller per minute (hear(), kept in memory for a day). A sampler appends each change (a service up,<br>down, restarted, healthy or not) to $LOG_HOME/services.jsonl, so the explorer can draw a service's history.</p>
+      <div class="exports"><code>EDGES</code> <code>hear</code> <code>services</code> <code>history</code> <code>sample</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/state.ts</code><span class="muted">100 LOC</span></div>
+      <p>The state log keeps outside its conversations, in log.sqlite's<br>table `log_state`, not in side files under ~/.log. Like `keys` (keys.ts) and `listeners` (listeners.ts) it is a<br>plain table beside pi-durable's own, not a pi-durable document: these stores belong to the server, not to one<br>conversation, several are read and written synchronously before the Session opens (heal.ts) or from other processes<br>(workers/gws-guard, usage/*.mjs), and none needs a commit with entries.<br>  log_state(store, key, value, at)   value is JSON; at is ms when written<br>Three shapes:<br>  a document  one row, key &quot;&quot;: getDoc(store) / setDoc(store, value) replace it whole (heal, night, shares, …)<br>  records     one row per key: get(store, key) / set(store, key, value) (standing: one per thread)<br>  a log       one row per line, key a 12-digit sequence: append(store, value) / lines(store) (use, usage, feedback, …)<br>The files these stores lived in are imported once by scripts/one-record.ts and renamed &lt;name&gt;.migrated.</p>
+      <div class="exports"><code>stateDb</code> <code>get</code> <code>set</code> <code>getDoc</code> <code>setDoc</code> <code>append</code> <code>appendAll</code> <code>setMany</code> <code>entries</code> <code>del</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/steer.ts</code><span class="muted">50 LOC</span></div>
+      <p>Steering at once. Pi Durable places a steer only after the current tool round, and aborting the run's generation<br>task ends the run, so log interrupts just the step in progress instead:<br>- a running tool call is aborted as its own task; the model sees an aborted result and the round ends at once;<br>- a streaming answer is cut: the stream ends early and is handed back as a finished answer of what had streamed<br>  (text only), so the run's final boundary places the steer and the next run starts with it.</p>
+      <div class="exports"><code>cuttable</code> <code>interrupt</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/tailnet.ts</code><span class="muted">55 LOC</span></div>
+      <p>The tailnet guard: after a reboot Tailscale can stay &quot;Stopped&quot; and the phone can't reach log. Every 5 min this reads<br>the backend state (`status --json` .BackendState); on &quot;Stopped&quot; it runs `up` once (no flags: settings untouched),<br>re-reads the state and tells the main chat with ONE note per outage. If `up` fails the note says so, then quiet until<br>the state changes. Nothing when Running. Never runs `down`. cli: REXCEL_TAILSCALE_CLI points at a fake in tests.</p>
+      <div class="exports"><code>CLI</code> <code>startTailnet</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/ui-studio.ts</code><span class="muted">126 LOC</span></div>
+      <p>GET /api/ui/studio: live snapshot for the UI Organ Studio — every dressed thread's clothes &amp; palette,<br>the newest visual sweep contact sheet, live deploy hash, and UI's open todos. Read-only, &lt;5 ms.</p>
+      <div class="exports"><code>uiStudio</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/view.ts</code><span class="muted">47 LOC</span></div>
+      <p>Every view's remembered state: which file Ref had open, Library's sort, each organ's<br>sort, folds, … shared by the phone and the Mac the way /api/reading shares places in a file.<br>GET /api/view → { &quot;&lt;key&gt;&quot;: value }; PUT /api/view { key, value } records one (value null deletes it).<br>Kept in log_state &quot;view&quot; (state.ts). A value is at most 2 KB as JSON; past 1000 keys the oldest written go.<br>The client is web/src/lib/view.ts (useView).</p>
+      <div class="exports"><code>VALUE_MAX</code> <code>KEYS_MAX</code> <code>handleView</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>server/watchdog.ts</code><span class="muted">41 LOC</span></div>
+      <p>Log can't report its own death, so this runs beside it as its own launchd job (local.log.log.watchdog, every<br>minute): it beats to the dead-man Worker off the mini (deadman/), asks /api/health, and after two misses pushes the user through the<br>same Web Push subscriptions the server keeps, then once more when Log answers again.<br>  bun server/watchdog.ts          one check (what launchd runs)</p>
+      
+    </article>
+  </div>
+</section>
+<section class="sub" id="mod-harness">
+  <h3>Harness &amp; Models <span class="muted">(19 modules)</span></h3>
+  <p class="lead-sm">Provider adapters, failover, prefix-stable context views, and driver discovery.</p>
+  <div class="mod-grid">
+    <article class="mod">
+      <div class="mod-head"><code>harness/acp-prompt.ts</code><span class="muted">172 LOC</span></div>
+      <p>The pure text work of an ACP harness (acp.ts): the prompt an agent gets (system text, messages rendered and cut to<br>fit, the resume point), a tool schema made strict, and a native tool's output.</p>
+      <div class="exports"><code>DEFAULT_PROMPT_MAX</code> <code>RESUME_MAX</code> <code>contentText</code> <code>systemOf</code> <code>bytes</code> <code>CUT_MARKS</code> <code>renderMessage</code> <code>systemDigests</code> <code>systemUpdate</code> <code>buildPrompt</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/acp.ts</code><span class="muted">992 LOC</span></div>
+      <p>A harness over ACP (Agent Client Protocol: JSON-RPC 2.0 on stdio) for any agent CLI that speaks it — an<br>agent CLI behind a Neon-style preset (see the presets beside this file), Claude Code's or Codex's ACP adapters, a test stub. Each CLI is a small preset<br>(createAcpAdapter(preset, opts)); everything here is the protocol and Log's side of it (briefs/BRIEF-harness-adapter.md,<br>first written for Neon in briefs/BRIEF-neon-threads.md).<br>The hook: the harness is a pi-ai provider installed in log's Models like the Anthropic one. pi-durable's generation<br>task calls it for each model request exactly as it calls Anthropic, so the turn is a durable step: the answer is an<br>ordinary pi.assistant entry (text, usage) and the view draws it the same way. pi-ai passes a provider only the<br>conversation's session UUID, so the registry's beforeProviderRequest hook (harness.ts) tells it which thread it is<br>serving (payload.thread); its afterResponse hook commits the CLI's own tool calls (run_command, read_file, ...) into<br>log.sqlite as pi.assistant (toolCall) + pi.tool-result entries, so every action is durable.<br>One session per active thread: spawn `&lt;bin&gt; &lt;args&gt;` lazily in the thread's own folder &lt;log home&gt;/&lt;dirName&gt;/&lt;thread&gt;/,<br>keep it warm between turns (IDLE_MS), and resume across restarts or idle closes with `session/load`. The ACP session<br>id is the answer's responseId, so it survives restarts, follows forks, and is gone after a reset or a compaction that<br>replaced it (then the next turn starts a fresh `session/new` from the compaction text and kept messages).<br>System instructions and prompt bounds:<br>- On `session/new`, the folded system instructions go where the preset puts them (sessionNewMeta, e.g. a<br>  `_meta` field); a CLI without such a slot gets them as a &lt;system&gt; block in the prompt.<br>- On a resumed turn, only changed system sections (&lt;thread folder&gt;/system.json holds per-part digests) are sent as<br>  `&lt;system-update&gt;`, usually none. Prompts stay within promptMax (opts; DEFAULT_PROMPT_MAX bytes of UTF-8, newest kept).<br>- After Log compacts the thread, or once a session's last model call exceeded RESUME_MAX, the next turn starts a new<br>  session from the compaction text (compaction.ts: todos, the user's verbatim messages, the history line) and kept<br>  messages rather than resuming the oversized one.<br>Tools:<br>- Log's tools (preset.hostTools offered by the thread) are passed per session in `session/new` / `session/load` as<br>  `mcpServers` (mcp-shim.ts against POST /api/mcp on log). A tools/call ends the current model response with a<br>  toolCall, so pi-durable runs it as an ordinary ToolTask (same hooks, shell and logging as Opus).<br>- The CLI's own tools run inside it. ACP streams each call's rawInput and rawOutput on `session/update`: each becomes<br>  a live `log.harness.tool` span on the turn's trace (exact start and end, so the timeline shows tool time as tool<br>  time, not model time) and paired entries in log.sqlite. Each call's start and end go to a spool in the thread's<br>  folder (own.jsonl) as they happen, drained by the thread's next answer on any model, those cut off as interrupted.<br>Cancellation and restarts: Stop/Steer (AbortSignal) sends `session/cancel` (the process is killed only if cancel<br>hangs). A server restart mid-turn leaves turn.json in the thread's folder; the reopened run ends cleanly with a<br>visible error without resending the turn, and the next message resumes the session via `session/load`. A cut turn's<br>answer is left out of the context, so its message comes back with the next one: it is sent marked as stopped<br>(CUT_MARKS, cut.json), never as a live request.<br>Usage: `session/prompt`'s result.usage is the turn's (inputTokens excludes cachedReadTokens; outputTokens includes<br>thoughtTokens), priced by preset.priceUsage. `usage_update.used`, the last model call's context occupancy, is stored<br>as totalTokens so pi-durable's compaction check measures the real context size.</p>
+      <div class="exports"><code>PLUGIN</code> <code>SERVER</code> <code>allowOf</code> <code>ACP_CAPABILITIES</code> <code>usageOfAcp</code> <code>usageOf</code> <code>isHostMcpTool</code> <code>isLogMcpTool</code> <code>captureTelemetry</code> <code>createAcpAdapter</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/agy.ts</code><span class="muted">237 LOC</span></div>
+      <p>Neon threads: a thread whose model is Neon runs each turn through the Antigravity CLI<br>over ACP (`agy-pro acp` / `agy-key acp`), while pi-durable keeps the thread's history. Everything generic — the ACP<br>protocol, sessions, prompts, MCP bridging of Log's tools, native tool recording and spans — is acp.ts; this file is<br>only Antigravity's preset:<br>- Effort: the config's threads.neonEffort (low, medium, high, xhigh), set via session/set_config_option<br>  (&quot;thought_level&quot;) before each prompt: no rebuild, no restart.<br>- Plan: the config's threads.neonPlan says what pays for Neon: &quot;pro&quot; runs<br>  ~/.local/bin/agy-pro (the user's AI Pro sign-in, subscription quota, $0), &quot;key&quot; runs ~/.local/bin/agy-key (their paid<br>  Gemini key, billed per token at NEON_KEY_PRICES; the answer's responseModel ends in &quot;@key&quot;). Read at each turn.<br>  Each wrapper has its own agy home, so a conversation begun on one plan is not resumed on the other.<br>- System instructions go into session/new's `_meta.antigravity.systemPrompt.append` (250 KB measured whole, outside<br>  agy's 192,000-byte user message cut and its conversation history).<br>- Usage is recorded as &quot;agy/gemini-4-neon&quot;; `usage_update.used` is the context size pi-durable compacts on.</p>
+      <div class="exports"><code>AGY</code> <code>PROMPT_MAX</code> <code>NEON_ID</code> <code>NEON</code> <code>EFFORTS</code> <code>DEFAULT_EFFORT</code> <code>NEON_TOOLS</code> <code>agyDir</code> <code>threadDir</code> <code>PLANS</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/compaction.ts</code><span class="muted">146 LOC</span></div>
+      <p>How log's context compacts: losslessly, with no model call. pi chooses the cut and keeps a<br>verbatim recent tail (everything from `firstKept` on); the hook replaces the range before it with a short fixed text<br>that this code builds (compactionText): the thread's open todos, the user's own messages from the replaced range verbatim,<br>and one line pointing at log.sqlite, where every entry stays verbatim and tools.history (history.ts) searches it.<br>Pinned files, the standing-asks ledger (standing.ts) and the keys (keys.ts) already reach every request as system<br>sections, so the text does not copy them. When it compacts (the 45k-150k band) is cost.ts.</p>
+      <div class="exports"><code>HOLD_POLL_MS</code> <code>compactionHook</code> <code>HISTORY_LINE</code> <code>TODOS_HEADING</code> <code>todoBrief</code> <code>threadTodos</code> <code>compactionText</code> <code>VERBATIM_HEADING</code> <code>VERBATIM_MAX_TOKENS</code> <code>stamp</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/context.ts</code><span class="muted">159 LOC</span></div>
+      <p>What fills a thread's context, for the Context modal: GET /api/context (the main chat) and<br>GET /api/artifacts/&lt;id&gt;/context (a thread). Read-only.<br>- now: the tokens the model read on its last call (input + cache), the exact number, and where compaction starts.<br>- parts: what makes up the context the next call will send (pi's ContextView, plus the tool definitions), each part<br>  sized by its characters / 4 and scaled so the parts add up to `now`. Rules are the system prompt's sections.<br>- calls: the context size of each recent model call, oldest first, so filling and compactions show as a line.</p>
+      <div class="exports"><code>sectionItems</code> <code>contextView</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/drivers.ts</code><span class="muted">289 LOC</span></div>
+      <p>The contact card's three model rows: what log's threads run on, what a job runs on when it doesn't say, and what the<br>nightly jobs run on. Each option is one model, whose account pays (AP or Personal, with the email), and how (plan or<br>key, through which harness), read here and sent to the UI as finished phrases with the settings it stands for (`set`,<br>server/config.ts), which choosing it changes together.</p>
+      <div class="exports"><code>PERSONAL_CLAUDE_DIR</code> <code>PERSONAL_CLAUDE_JSON</code> <code>WORKER_MODELS</code> <code>WORKER_HARNESS</code> <code>isGeminiWorkerModel</code> <code>geminiWorkerModelId</code> <code>workerSelection</code> <code>piPayer</code> <code>signedIn</code> <code>claudeCodePayer</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/failover.ts</code><span class="muted">371 LOC</span></div>
+      <p>Multi-provider health, holiday failover, and zero-friction switching (Pi Durable 1.11 GenerationTask onRunEnd).<br>When a provider hits a fatal auth/quota/billing halt (e.g. AP's Gemini key halting date – date), this trips<br>a persistent circuit breaker, switches to the first healthy signed-in fallback (e.g. Opus), continues the<br>interrupted turn automatically, and notifies the user once instead of failing silently.</p>
+      <div class="exports"><code>ProviderHealthEntry</code> <code>FailoverPolicy</code> <code>isProviderHaltError</code> <code>ResolvedModel</code> <code>resolveModelChoice</code> <code>FailoverSwitchEvent</code> <code>FailoverControllerOptions</code> <code>createFailoverController</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/google-decisions.ts</code><span class="muted">185 LOC</span></div>
+      <p>Google Decisions API classifier for pi-ai (`POST /v1beta/decisions`, model `gemini-decision-2`).<br>Single prefill forward pass, zero output tokens, up to 1,000 independent questions over up to 262k multimodal tokens.<br>Pricing: $0.10 / 1M input tokens, $0 output tokens. Implements pi-ai's ProviderClassifier contract.</p>
+      <div class="exports"><code>GEMINI_DECISION_2</code> <code>GEMINI_4_HELIUM</code> <code>googleDecisionsApi</code> <code>makeDecisionClassifier</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/handoff.ts</code><span class="muted">43 LOC</span></div>
+      <p>Model-only context handoff (pi-durable 1.10 ResetEntry / control.handoff, modeled on Pi Roam plugins/context/handoff.ts).<br>Direct and model-only (`callers: [&quot;model&quot;]`): scripts never call it, and the model calls it only when the user asks to<br>hand off or pivot to a fresh context. At the end of the tool round, pi-durable writes a `pi.reset` entry (`head: &quot;self&quot;`)<br>with `text` as the first user message of the fresh context while keeping every earlier entry verbatim in log.sqlite.</p>
+      <div class="exports"><code>HANDOFF_MAX_CHARS</code> <code>validateHandoffText</code> <code>handoffTool</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/harness.ts</code><span class="muted">212 LOC</span></div>
+      <p>Log's harness seam: what runs a thread's model turns, declared once, so the rest of<br>log (log.ts, telemetry.ts, compaction.ts, the view) asks capabilities instead of comparing provider strings.<br>A HarnessAdapter grafts one way of running turns onto pi-durable:<br>  { id, providerId, provider (a pi-ai provider for Models), models?, capabilities, billing(info), describe(model),<br>    midTurn(thread), stop?(thread), mcp?(req), drainOwnTools?(thread), beforeProviderRequest?(req, runtime), close?() }<br>HarnessCapabilities:<br>  {<br>    loop: &quot;pi-durable&quot; | &quot;external&quot;,   // who runs the tool loop: pi-durable's tasks, or the harness itself<br>    ownsSession: boolean,               // the harness keeps its own session per thread (needs the thread id)<br>    caching: &quot;explicit&quot; | &quot;implicit&quot; | &quot;none&quot;, // explicit: Log's cache_control prefixes are read back<br>    measuresModelCalls: boolean,        // each pi.ai.request span is one real model call<br>    nativeTools: boolean,               // the harness runs tools of its own (recorded as log.harness.tool spans)<br>  }<br>Two kinds today: piAiAdapter (a direct-API pi-ai provider: Anthropic) and acp.ts's createAcpAdapter (an ACP agent<br>CLI: agy.ts's Neon). The registry routes by provider id and gives pi-durable one extension for all of them.</p>
+      <div class="exports"><code>HarnessCapabilities</code> <code>HarnessAdapter</code> <code>DEFAULT_PI_AI_CAPABILITIES</code> <code>ZERO</code> <code>piAiAdapter</code> <code>commitOwnTools</code> <code>harnessHooks</code> <code>createHarnessRegistry</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/llm-query.ts</code><span class="muted">793 LOC</span></div>
+      <p>Fresh-context System Two sub-calls inside Log's codemode sandbox (`tools.llm_query` and `models.complete`).<br>Gives scripts single-step Dual-RLM: bulk System One sweeps (`models.classify`, 16 concurrent) paired with<br>fresh-context System Two synthesis/extraction (`llm_query` / `models.complete`) that stays out of the outer<br>thread's context window, meters tokens + USD into Pi Durable's `pi.usage`, enforces concurrency + per-script<br>spend budgets, and skips halted providers (failover-aware).</p>
+      <div class="exports"><code>LLM_QUERY_TOOL</code> <code>LLM_QUERY_CONCURRENCY_DEFAULT</code> <code>LLM_QUERY_CONCURRENCY_MAX</code> <code>LLM_QUERY_MAX_CALLS_DEFAULT</code> <code>LLM_QUERY_MAX_USD_DEFAULT</code> <code>LLM_QUERY_MAX_TOKENS_DEFAULT</code> <code>LLM_QUERY_MAX_TOKENS_CAP</code> <code>LLM_QUERY_MAX_INPUT_CHARS</code> <code>LLM_QUERY_RECURSIVE_TURNS_DEFAULT</code> <code>LLM_QUERY_RECURSIVE_TURNS_CAP</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/local.ts</code><span class="muted">97 LOC</span></div>
+      <p>Local / OpenAI-compatible endpoint adapter (pi-roam compatible-requests pattern on pi-ai's lazy openAICompletionsApi).<br>Supports Ollama (http://127.0.0.1:11,434/v1), LM Studio (http://127.0.0.1:1234/v1), MLX, vLLM, or any OpenAI-compatible<br>server via env (LOCAL_LLM_URL, LOCAL_LLM_MODEL, LOCAL_LLM_KEY, LOCAL_LLM_CONTEXT) or log_state &quot;config&quot; &quot;local-llm&quot;.<br>Zero overhead when unconfigured: lazily loads openai-completions only on first stream call.</p>
+      <div class="exports"><code>LocalEndpointConfig</code> <code>LOCAL_PROVIDER_ID</code> <code>readLocalConfig</code> <code>localModelRef</code> <code>createLocalAdapter</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/mail.ts</code><span class="muted">309 LOC</span></div>
+      <p>Messages between threads as mail (docs/threads.md): a tell joins the receiver's current work when it is busy, and<br>otherwise waits in its mailbox (log_state &quot;mail&quot;, key = conversation id) until it next wakes for another reason (the user,<br>a job note, its daily round, an urgent tell). Waking a thread to read a message it could read later was 58% of<br>log-thread spend (11-27..12-05). The sender marks a tell `now` when it can't wait (the user is waiting on the answer).<br>Delivery retains letters in SQLite until pi-durable confirms submission (with a sticky batchId -&gt; requestId so<br>retries across crashes are idempotent), then removes the delivered batch and marks blackboard read in one transaction.</p>
+      <div class="exports"><code>mailbox</code> <code>post</code> <code>flushMailbox</code> <code>sweepMail</code> <code>letters</code> <code>mailHook</code> <code>mailer</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/mcp-shim.ts</code><span class="muted">71 LOC</span></div>
+      <p>The MCP server an ACP harness (acp.ts) starts for a turn: a stdio shim that runs nothing itself. tools/list and<br>tools/call go to log (POST $LOG_MCP_URL with the local token from $LOG_MCP_TOKEN_FILE), which turns each call into an<br>ordinary tool call of the thread's pi-durable run, so it runs exactly as Opus's would. The harness is $LOG_MCP_HARNESS<br>(its adapter id, for log's router); the thread is $LOG_MCP_THREAD or the name of the thread's folder the CLI runs in<br>(&lt;harness home&gt;/&lt;thread&gt;, $LOG_MCP_HOME); $LOG_MCP_TURN, when passed on, ties the call to its own turn. Each LOG_MCP_*<br>falls back to its LOG_AGY_* name, as Neon's plugin and older configs set them.<br>Protocol: MCP over stdio, one JSON-RPC message per line.</p>
+      
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/refs.ts</code><span class="muted">57 LOC</span></div>
+      <p>A message between threads carries checks, not claims (docs/threads.md): each ref names something the receiver could<br>look at itself, and it is checked when sent, so the receiver reads &quot;✓ commit 249751f in ~/Code/log&quot; instead of taking<br>the sender's word. Kinds: commit:&lt;hash&gt;[@&lt;repo dir&gt;], entry:&lt;log.sqlite id&gt;, todo:&lt;id&gt;, path:&lt;file&gt;.</p>
+      <div class="exports"><code>CheckedRef</code> <code>checkRefs</code> <code>refsLine</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/signals.ts</code><span class="muted">281 LOC</span></div>
+      <p>Durable signal &amp; approval parking (Pi Durable 1.11 defineSignal + ToolPark).<br>A codemode script or tool can call `await_signal({ kind, id, timeoutMs })` to durably park its task (releasing<br>the QuickJS sandbox and surviving server restarts) until a todo gate decision, a worker job settlement, or a<br>custom signal arrives via `deliverGate` / `deliverJob` / `deliverCustom` or POST /api/signal.</p>
+      <div class="exports"><code>SignalKind</code> <code>GateDecisionPayload</code> <code>JobSettledPayload</code> <code>CustomSignalPayload</code> <code>SignalWaiter</code> <code>GateDecision</code> <code>JobSettled</code> <code>CustomSignal</code> <code>SignalHarness</code> <code>SignalBrokerOptions</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/sql.ts</code><span class="muted">505 LOC</span></div>
+      <p>Native SQL tool for code mode (DuckDB + read-only SQLite/Parquet/JSON/CSV) that captures the real<br>physical relational-algebra operator DAG via DuckDB JSON profiling so Codemode.tsx renders nested<br>SQL wiring diagrams (scans -&gt; filter sigma -&gt; join bowtie -&gt; group gamma -&gt; sort/limit tau) with<br>exact row counts, byte widths, and per-operator timings.</p>
+      <div class="exports"><code>SqlOpKind</code> <code>SqlPlanNode</code> <code>SqlPlan</code> <code>compressDuckProfile</code> <code>parseSqlToPlan</code> <code>sqlTool</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/tracepress.ts</code><span class="muted">360 LOC</span></div>
+      <p>Native TracePress (Ziems/tracepress) tool for codemode: runs cached, lineage-tracked<br>map/reduce/fold pipelines over agent traces (JSON, in-memory JS rows, Claude Code, Codex,<br>Harbor, ATIF, OTLP) using TypeSafe Jev (System One Noul/Choice) and/or frontier LMs.</p>
+      <div class="exports"><code>TracepressField</code> <code>TracepressSource</code> <code>TracepressMapSpec</code> <code>TracepressReduceSpec</code> <code>TracepressArgs</code> <code>buildRunnerPython</code> <code>runTracepress</code> <code>tracepressTool</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>harness/view.ts</code><span class="muted">376 LOC</span></div>
+      <p>What a thread's model reads on each call is a view of its record, not the record as it grew (docs/threads.md).<br>pi-durable's beforeRequest hook replaces one request's messages and leaves the transcript as it is, so the record<br>stays verbatim (log.sqlite) and only the view changes:<br>- while a thread is warm (consecutive full-view turns within COLD_GAP_MS), the boundary NEVER moves — the view is<br>  strictly append-only so the KV cache holds at ~99% hit rate (on Neon's 20x cacheRead discount, moving the boundary<br>  while warm costs $0.40-$1.20 to save $0.002-$0.007/call);<br>- across a cold gap (&gt; COLD_GAP_MS idle, when the cache has already expired), the boundary advances so at most KEEP<br>  tokens before the cold turn's start stay verbatim, then locks again for the entire new warm session;<br>- before the boundary:<br>  - all pre-boundary system updates fold into ONE clean leading system message (out[0]), eliminating duplicate<br>    toolsAdded/harness/rexcel copies and refreshing live pinned/standing/keys (snapshotted per cold session so the<br>    warm prefix stays byte-identical);<br>  - The user's and other threads' messages stay verbatim (minus stale auto-injected &lt;recall&gt; blocks);<br>  - thinking is dropped; completed pre-boundary toolCall/toolResult chains collapse into a compact one-line trace<br>    naming the tool counts and entry IDs (`tools.history({ id, full: true })` returns any verbatim result), while<br>    the thread's own text replies stay verbatim, except that a ```live card's HTML becomes a one-line label, and adjacent assistant spans merge for strict alternation.<br>Each request rebuilds it deterministically from the persisted message timestamps alone, so the cached prefix<br>survives turns, steers, letters and server restarts.<br>The config's threads.trim turns it off.</p>
+      <div class="exports"><code>leanOn</code> <code>leanStart</code> <code>leanView</code> <code>viewOn</code> <code>STUB_MIN</code> <code>KEEP</code> <code>COLD_GAP_MS</code> <code>currentTurnStart</code> <code>coldLimit</code> <code>boundary</code></div>
+    </article>
+  </div>
+</section>
+<section class="sub" id="mod-workers">
+  <h3>Workers &amp; Containment <span class="muted">(14 modules)</span></h3>
+  <p class="lead-sm">One program per job: structured runners, Apple containers, egress proxy, and safegit worktrees.</p>
+  <div class="mod-grid">
+    <article class="mod">
+      <div class="mod-head"><code>workers/jobs-lifecycle.ts</code><span class="muted">614 LOC</span></div>
+      <p>Containers, a job's residue, browsers it started, job-end cleanup, tidy, the Job trailer and /api/why (see the head of jobs-store.ts).</p>
+      <div class="exports"><code>mayRun</code> <code>residueOf</code> <code>heldBy</code> <code>stillAgent</code> <code>jobBrowsers</code> <code>cleanupJob</code> <code>isCheckerRecord</code> <code>settledCheckerRemoved</code> <code>agentMayLive</code> <code>agentPidLives</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/jobs-shared.ts</code><span class="muted">248 LOC</span></div>
+      <p>Small helpers the other workers/jobs-*.mjs modules share: paths, git, the container CLI, Claude Code's trust file, a job's<br>changed files. No module of jobs-*.mjs sits below this one (see jobs.ts for the layers).</p>
+      <div class="exports"><code>tilde</code> <code>DAY</code> <code>git</code> <code>short</code> <code>claudeConfig</code> <code>realOr</code> <code>trustWorktree</code> <code>untrustWorktree</code> <code>dirtyWorktree</code> <code>dataChanged</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/jobs-store.ts</code><span class="muted">237 LOC</span></div>
+      <p>Job records, one file each: &lt;home&gt;/jobs/&lt;id&gt;.json, replaced whole (write, then rename), with a row in log.sqlite's<br>runs. runner.ts writes a job's record as it runs; its fields are RunRecord there. Land, cleanup and tidy add landed<br>{ commit, onto, count, at, tip }, cleaned { at, gone, stayed } and tidied. Records from before YYYY-MM (ids ending<br>in a cel's address) also carry addr, runs of a cel, and a checker's verdict.</p>
+      <div class="exports"><code>refsOf</code> <code>briefIn</code> <code>todoOf</code> <code>briefsDir</code> <code>BRIEF_MAX</code> <code>readRegular</code> <code>readBrief</code> <code>briefFor</code> <code>briefCommit</code> <code>describe</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/jobs-usage-schema.ts</code><span class="muted">24 LOC</span></div>
+      <p>A job record's usage, checked where it is read (Effect Schema). Measured: the tokens and cost joined from the job's<br>Claude Code session. Unmeasured: no session matched, so there are no figures, only why. A record that fits neither<br>is read as unmeasured, with the reason, instead of passing on fields that aren't there (&quot;undefined tok $undefined&quot;).</p>
+      <div class="exports"><code>Measured</code> <code>Unmeasured</code> <code>Usage</code> <code>readUsage</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/jobs-usage.ts</code><span class="muted">147 LOC</span></div>
+      <p>A job's tokens and cost, and its result, from the Claude Code session it ran in (see the head of jobs-store.ts).</p>
+      <div class="exports"><code>markOf</code> <code>SET_SLACK</code> <code>resultFrom</code> <code>transcriptResult</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/jobs-worktree.ts</code><span class="muted">577 LOC</span></div>
+      <p>Worktrees (rexcel set --worktree, rexcel land), Claude Code's trust of them, and data-repo jobs (see the head of jobs-store.ts).</p>
+      <div class="exports"><code>branchOf</code> <code>makeWorktree</code> <code>ownFormula</code> <code>worktreeFormula</code> <code>landCheck</code> <code>landJob</code> <code>dataJobFile</code> <code>dataCwd</code> <code>makeDataJob</code> <code>dataMounts</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/jobs.ts</code><span class="muted">136 LOC</span></div>
+      <p>Job records: the one thing Rexcel leaves behind for log. log writes formulas (`rexcel set` / `rexcel rm`); Rexcel<br>runs them and keeps one record per job; log reads the records. Nothing else crosses.<br>This file is the barrel and the command line (the rexcel script's `bun jobs.ts SUBCOMMAND`); the code is in<br>sibling modules, each importing only those above it:<br>  jobs-shared.ts     paths, git, the container CLI, Claude Code's trust file, a data-repo job's changed files<br>  jobs-store.ts      the records (their fields are described at its head): macros, briefs, store, guards, /api/jobs<br>  jobs-usage.ts      tokens, cost and a job's result, from its Claude Code transcript<br>  jobs-lifecycle.ts  containers, residue, job-end cleanup, tidy, the Job trailer, /api/why<br>  jobs-worktree.ts   worktrees, landing, data-repo jobs<br>Every import of jobs.ts (log.ts, events.ts, sheet.ts, the bench) keeps working: each symbol is re-exported here.</p>
+      
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/local-compute.ts</code><span class="muted">285 LOC</span></div>
+      <p>Local &amp; mbp (96 GB M3 the user) zero-token compute ergonomics over llama.cpp (no Ollama) + Rex native tunnels.<br>CLI:<br>  bun workers/local-compute.ts status<br>  bun workers/local-compute.ts serve [MODEL_OR_PATH] [--host mini|mbp] [--port 8080] [--ctx 32,768]<br>  bun workers/local-compute.ts tunnel [--host mbp] [--local-port 8081] [--remote-port 8080]<br>  bun workers/local-compute.ts run &quot;&lt;prompt&gt;&quot; [--url URL] [--model NAME] [--name NAME] [--todo ID] [--from THREAD]</p>
+      <div class="exports"><code>LocalModel</code> <code>EndpointStatus</code> <code>ComputeStatus</code> <code>listLocalModels</code> <code>probeEndpoint</code> <code>probeLocalCompute</code> <code>resolveModelPath</code> <code>makeRunId</code> <code>runLocalCompletion</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/mountlint-check.ts</code><span class="muted">402 LOC</span></div>
+      <p>The safegit mount lint: no Mac<br>git checkout, merge, reset, read-tree -u or checkout-index<br>(nor any other git that writes a work tree) targets a tree a container can write. Both sides are read from the code:<br>  - what containers write: the rw mounts of every container kind, from the code that builds them, not restated here:<br>    a contained job and a checker (workers/contained JOB.json --exec); and (-9) a data-repo job<br>    (the same script on a record whose --cwd is in ~/Artifacts: jobs.ts data-mounts), each run against a fake<br>    container CLI that records `container run`'s argv;<br>  - what the Mac's git writes as a work tree: every call site in the Mac's code (CODE below) of a git verb that writes<br>    one (JS_WRITERS, SH_WRITERS), each of which must be one of the classes in SITES, or the lint fails it as unclassified. A class<br>    says what tree it writes, and the lint checks every rw mount against it:<br>      land        landJob's fast-forward (fromClean merge --ff-only) into a job's repo: the code refuses any repo<br>                  safegit.ts landTargetWhy refuses (before the merge, and before makeWorktree makes a worktree of it);<br>                  so every git work tree a container mounts rw, or holds an rw mount, must be one landTargetWhy refuses<br>      new         a worktree the Mac makes (git worktree add) at a path that doesn't exist yet: a job's, under the<br>                  worktree root, before its container exists; a Mac temp folder's (web-build): no rw mount<br>                  may be the worktree root or the temp root, or above either<br>      clean       a checkout or rebase in a clean repo fresh() made in the Mac's temp folder: no rw mount at or above it<br>      stage       stagedGit's reset of paths in its own index (work tree: the Mac-only staging tree; a data repo's<br>                  index goes back by syncOut's copy, never a checkout): stageGuard<br>      not-git     a line that names a verb without running git (workers/safegit.ts reads verbs)<br>-9 dropped -8's exemption of the data repos (mode &quot;git&quot;): ~/Artifacts pass because no class writes them<br>(landTargetWhy refuses them; the data-repo jobs commit through stagedGit and never check out), not by name.<br>-10 (the parent walk): every mount source of every kind, rw and ro (a job's, a checker's, a data-repo job's, and the<br>worker image's build context, from workers/container/build.sh run against the same fake CLI), is walked up to /: no<br>folder on its way may be inside or equal to any container's rw mount (one that could swap it for a symlink between<br>the check and the run), and every source must be in workers/mountlist.ts's fixed list (mountlist check, the one<br>workers/contained and build.sh run before theirs). A worktree job's and a checker's node_modules (~/Code/log/node_modules,<br>read-only) are walked too: the fixture home has one, so the walk covers it.<br>Usage:<br>  node workers/mountlint-check.ts fixture DIR [--extra-rw PATH]... [--extra-ro PATH]... [--job-in DIR] [--code FILE]...<br>                                      build a fixture home in DIR (HOME must be DIR/home: ~/Code/log and<br>                                      ~/Artifacts real repos, ~/Work/log a link to ~/Code/log, $LOG_HOME/Workers/briefs), run<br>                                      every kind there and lint; --extra-rw / --extra-ro add a planted mount to what<br>                                      the contained job ran with (after the run: workers/contained itself would refuse<br>                                      it, not in the list); --job-in DIR makes DIR the job's worktree root (REXCEL_WORKTREES, so<br>                                      the list takes it); --code FILE adds a file to the Mac code scanned<br>  node workers/mountlint-check.ts live   the live home: the roots every<br>                                      contained job's mounts sit in (worktrees, &lt;log home&gt;/contained, ~/.claude/projects,<br>                                      and each data repo, where data-repo jobs' --cwd are)<br>Prints one line per violation (and, with -v, every rw path checked and every call site); exit 1 if any.</p>
+      <div class="exports"><code>callSites</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/mountlist.ts</code><span class="muted">178 LOC</span></div>
+      <p>The fixed list of mount sources. Every mount source of every container kind comes from here:<br>  job     a contained worktree job and a checker (workers/contained): its worktree under the worktree root and its own<br>          git dir, built by the Mac; a data-repo job (the same script; its record has data): the data repo's root,<br>          whole (~/Artifacts), with its .git covered by an empty folder; and each one's scratch, brief copy<br>          and transcript folder; a worktree job's (and a checker's) node_modules: ~/Code/log/node_modules, read-only;<br>          a night routine job's folder, &lt;log home&gt;/vetdb/&lt;night&gt;/&lt;name&gt;, read-only (vetdbOf)<br>  build   the worker image's build (workers/container/build.sh): its context, ~/Code/log/workers/container<br>The image's run is the job kind (workers/contained).<br>The class it closes: a mount source whose parent a container can<br>write. The Mac hands `container run` a path, and the runtime opens it later, following any symlink on the way. If a<br>folder on that path is writable from some container, that container can swap it for a symlink in between, and the<br>next container then mounts any Mac folder (say $LOG_HOME/Artifacts/Log rw -&gt; ~/Library/LaunchAgents). So:<br>  - every source is one of these entries, at a fixed place under a folder no container writes (the Mac's home, its<br>    log home, the worktree root, &lt;log home&gt;/contained/&lt;id&gt;, ~/.claude/projects, ~/Code/log), and is checked before<br>    `container run` (check below: realpath of the source equals the entry, refused otherwise);<br>  - workers/mountlint-check.ts walks every source's parents up to / and fails if any is inside or equal to an rw mount of<br>    any container kind (read from the code that builds the mounts), or if a source isn't here.<br>So the check is not what keeps a swap out: no container can write any folder on a source's way. The check refuses a<br>record or table that names anything else (a worktree outside the root, a --cwd turned into a repo path, a new line<br>in a kind's table).<br>A data-repo job's --cwd is only its working folder (-w), never a mount: a symlink there resolves inside the container,<br>where only its mounts exist.<br>Node only; no secret read, no outbound call.</p>
+      <div class="exports"><code>realOf</code> <code>projectName</code> <code>nodeModules</code> <code>piRelease</code> <code>entries</code> <code>VETDB_BRIEF</code> <code>vetdbOf</code> <code>check</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/rex-theme.ts</code><span class="muted">13 LOC</span></div>
+      <p>Live Rex terminal theming by cel state via com.superlogical.terminal.set_theme.<br>Applies subtle background + cursor tints on working/blocked/failed, and resets to<br>Rex's built-in colors ({}) when idle/done. Caches last-applied state per block so<br>set_theme is only sent on transitions. Set REXCEL_THEME=0 to disable.</p>
+      <div class="exports"><code>CelThemeState</code> <code>THEMES</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">762 LOC</span></div>
+      <p>Workers. A job is one program that Rex starts, supervised by this file and written to one record. Nothing is typed into<br>a terminal and no screen is read: the prompt goes in on stdin, and the outcome is the program's structured result and<br>exit code.<br>  startRun   writes the record (&lt;home&gt;/jobs/ID.json, and its row in log.sqlite's runs), then asks Rex for a window<br>             in the `jobs` session running `runner.ts exec ID`.<br>  execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.<br>  sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.<br>A job settles DONE, VERIFIED, FAILED, stopped, or &quot;asking&quot;: its last line was ASK:, the record stays open, and<br>replyRun resumes the same conversation with the answer.</p>
+      <div class="exports"><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>makeRunId</code> <code>StreamEvent</code> <code>parseStreamLine</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/safegit.ts</code><span class="muted">1842 LOC</span></div>
+      <p>Git as the Mac's land uses it (ported from round 8 of land-without-tap, 24927c9):<br>never trusting git state a contained job could have written. Every git call in the land path (`rexcel land` is<br>workers/jobs.ts land: landJob) goes through git() here.<br>The structural end of the class: a contained job never mounts any part of a repo's .git, read-write<br>or read-only. It gets a git dir of its own (jobGitDir: &lt;home&gt;/contained/&lt;id&gt;/git), a bare repo the Mac makes at set<br>time, before any container exists, by fetching the repo's HEAD sha into an empty repo (fresh(): the pack protocol, so<br>no hardlink, alternate or shared object), with job/&lt;id&gt;, the repo's checked-out branch and any sibling job/ branch the<br>brief names, its commits fetched from the repo only, never from the sibling's git dir (a sibling<br>still working, or whose commits the repo hasn't got, refuses the set) (workers/jobs.ts makeJobRepo); its worktree<br>is a `git worktree add` of that git dir, at the usual path.<br>The container mounts that git dir and the worktree read-write, and nothing of any repo (workers/contained). So<br>everything in the job's git dir and worktree is the container's word, and the Mac's git never runs in either, never<br>writes into either, and never reads either except three ways (the section at the end): a ref file by fs (jobRef: no<br>symlink on its path), the job's objects by the pack protocol through a shim repo the Mac makes (fetchFromJob: the job's<br>config, hooks, refs, logs, info/, shallow, replace refs, packed-refs and commit-graph are never read; every object is<br>hashed on arrival), and rmSync when the job lands or is tidied (unlinks a symlink, never follows it). A repo's own<br>.git is written only by the Mac's own git, reading the Mac's own repos: main's checkout, and the clean repos below.<br>A gate and a land read history only in a fresh repo (fresh() below), an empty repo the Mac makes in its own temp<br>folder (no container mounts it), into which `git fetch` brings only the shas the Mac read itself (main's tip from the<br>repo; the job's tip from its git dir; the running server's sha). The fetch is the pack protocol, even for a local<br>path: the source's upload-pack sends objects and this side's index-pack hashes every one (transfer.fsckObjects on<br>too), so an object whose bytes were forged arrives under its real hash and the wanted sha is then missing: the fetch<br>fails, nothing is trusted. No replace ref, graft, alternate, commit-graph, multi-pack-index, config or hook of the<br>source's comes with it. landJob rebases there, fetches the result into the repo, and fast-forwards main with<br>GIT_OBJECT_DIRECTORY set to the clean repo's objects (fromClean()): every file it writes comes from an object hashed<br>on arrival in a folder no container sees.<br>Defence in depth, kept from BRIEF-safegit: every call runs with the replace refs, grafts and the system config off,<br>and the object-store indexes (commit-graph, multi-pack-index, bitmaps) unread, no hook, no fsmonitor, no submodule<br>recursion, no transport but a local file path; and a land or a deploy is refused outright while the repo has any<br>replace ref, grafts file, alternates entry or shallow file (poison(), naming it). With no container mounting a repo's<br>.git, poison() should never fire: if it does, someone other than a contained job planted it.<br>Symlinks: a job branch can commit a symlink to anywhere. Nothing here writes, deletes or checks out through one: git's<br>checkout (the clean repo's rebase, main's fast-forward) writes a link as a link and never writes below a path that is<br>a link (its leading-path check); the clean repo, the job's worktree and its git dir are removed with rmSync, which<br>unlinks a link and never descends it, after the job's container is gone.<br>The audit (YYYY-MM, workers/contained's mounts after BRIEF-safegit-2): every path a contained job can write, and<br>why no Mac-side git reads it unfetched.<br>  path the container writes            how it could fool the Mac                     why no Mac-side git reads it<br>  &lt;job git dir&gt;/config, config.worktree core.fsmonitor, gpg.program with            the Mac never runs git in the job's<br>    worktrees/&lt;name&gt;/config.worktree    log.showSignature, include.path, aliases,     git dir or worktree: landJob rebases in<br>                                        filters: run on the Mac's next git there     a clean repo; dirty checks are<br>                                                                                      worktreeDirty: files hashed in Node,<br>                                                                                      no git (-3); the trace of its commits<br>                                                                                      (jobs.ts reposOf) skips the worktree;<br>                                                                                      the shim's upload-pack reads the shim's<br>                                                                                      config, not the job's<br>  &lt;job git dir&gt;/hooks/                  run on a Mac commit, merge, checkout there    likewise; and core.hooksPath=/dev/null<br>  &lt;job git dir&gt;/refs/heads/job/&lt;id&gt;     the tip the gate checks and the land lands    read by fs only (jobRef): no symlink on<br>    (and packed-refs)                   (a symlink: read a Mac file as a ref)         its path, a regular file, O_NOFOLLOW, a<br>                                                                                      full sha; the gate pins the tip<br>                                                                                      (REXCEL_LAND_TIP); a moved one fails<br>  &lt;job git dir&gt;/refs/replace/*, info/   rewrite a blob, hide a commit (as in the      never read: the shim has none of its<br>    grafts, shallow                     shared .git before)                          own and reads only the job's objects/;<br>                                                                                      GIT_NO_REPLACE_OBJECTS, GIT_GRAFT_FILE<br>  &lt;job git dir&gt;/objects/info/           a forged parent list / sha map                core.commitGraph, multiPackIndex,<br>    commit-graph, *.midx, *.bitmap                                                    pack.useBitmaps off (SAFE_FLAGS, in the<br>                                                                                      shim's upload-pack too); and index-pack<br>                                                                                      hashes every object<br>  &lt;job git dir&gt;/objects/info/           the shim's upload-pack would read objects     jobPoison refuses it, naming it, before<br>    alternates, http-alternates         from a folder the container chose             any fetch (reads only, and hashed, if<br>                                                                                      planted mid-fetch; landJob stops the<br>                                                                                      container first)<br>  &lt;job git dir&gt;/objects/xx/, pack/      a symlinked folder: the fetch reads (BRIEF-   jobPoison refuses a symlink there,<br>    (loose objects, packs, .idx)        safegit's hole: wrote) outside; a forged      naming it; objects are only ever read<br>                                        object or index                               from it, into a clean repo, hashed<br>                                                                                      (fetches write the clean repo and the<br>                                                                                      repo's own .git, never the job's)<br>  &lt;job git dir&gt;/logs/ (reflogs)         a symlinked reflog: a Mac update-ref there     the Mac never runs update-ref, commit<br>                                        appends a line to any file (BRIEF-safegit's   or fetch in the job's git dir; nothing<br>                                        first hole)                                   reads logs/<br>  &lt;job git dir&gt;/worktrees/&lt;name&gt;/,      gitdir, commondir, HEAD, index: a git run     never run there (above); the land,<br>    the worktree's .git file            there follows them to a repo the container    tidy and set's undo remove the worktree<br>                                        made                                          by rmSync, never `git worktree remove`<br>  the worktree's files (and symlinks    a symlink out: a write through it             landed by checkout (link as link); read<br>    committed or left in it)                                                          by worktreeDirty (hashes a link's<br>                                                                                      target string, never follows it);<br>                                                                                      removed by rmSync<br>  the job git dir itself replaced?      (a mount point: the container can't swap      contained checks the record's gitDir<br>                                        it; the record is the Mac's)                  is &lt;home&gt;/contained/&lt;id&gt;/git, no link<br>  /scratch, the transcript folder       no git state                                  no git reads them<br>  the repo's .git (any path)            -                                            not mounted, not even read-only: the<br>                                                                                      container has no path to it<br>Older contained jobs (set before BRIEF-safegit-2: no gitDir, their branch in the repo's .git) are landed and gated as<br>before (a clean repo, poison()); workers/contained refuses to start one again. Uncontained jobs are unchanged.<br>The Mac never runs git with a container-written folder as its work tree, cwd, GIT_DIR, index or<br>object folder: a contained job's worktree and anything under it, and its own git dir (except fetchFromJob's<br>pack-protocol fetch by sha into a Mac-made repo). Its checker found the last such call: worktreeDirty ran<br>`git diff-files` with GIT_WORK_TREE the worktree, and for a gitlink in the tip (update-index --cacheinfo<br>160,000,&lt;sha&gt;,sub) diff-files runs `git status` inside wt/sub, a repo the container made, whose own config (a clean<br>filter, say) the -c flags don't reach. Now:<br>  - worktreeDirty hashes the worktree's files in Node (lstat, no link followed, .git skipped, a gitlink's folder never<br>    entered; untracked files dirty except under node_modules, dist… and .DS_Store) against `ls-tree -r` of the tip<br>    in a clean repo;<br>  - git() refuses a cwd, GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY or GIT_COMMON_DIR under<br>    worktreeRoot() or &lt;home&gt;/contained/ (sealed()), except makeJobRepo at set time (unsealed: no container yet) and<br>    the commit hook (jobs.ts trailer: it runs only inside a git already running there, an uncontained job's);<br>  - defence in depth on every git the Mac runs: SAFE_FLAGS/SAFE_ENV here (HARD_FLAGS/hardEnv for callers outside):<br>    core.fsmonitor=false, core.hooksPath=/dev/null, diff.external=, core.pager=cat, submodule.recurse=false,<br>    core.attributesFile=/dev/null, GIT_ATTR_NOSYSTEM, GIT_CONFIG_NOSYSTEM. Here, also no global config at all<br>    (GIT_CONFIG_GLOBAL=/dev/null; identity passed back as -c user.name/email), and every filter.&lt;n&gt; and diff.&lt;n&gt;<br>    driver the repo's own config names is blanked (scrub()). --no-ext-diff, --no-textconv and<br>    --ignore-submodules=all go on the commands that look at a work tree or print a diff (HARD_FLAGS uses<br>    diff.ignoreSubmodules=all instead).<br>Every Mac-side git call (YYYY-MM): where it runs, its work tree, and what makes it safe.<br>  caller                                  cwd / GIT_DIR                     work tree                 notes<br>  safegit git(), gitOut()                 as below                          -                         refuses sealed()<br>  safegit fresh, fetchShas, fetchPack     a temp clean repo (the job's git  none (bare), or the temp  init + fetch by sha; makeJobRepo's<br>                                          dir at set time: unsealed)        repo's own                seeding is the only unsealed use<br>  safegit fetchFromJob                    a temp shim; its upload-pack's    none                      the one read of a job's git dir:<br>                                          GIT_OBJECT_DIRECTORY is the job's                           objects only, pack protocol, hashed;<br>                                          objects/                                                    its own job's (land, gates, tidy,<br>                                                                                                      dirty), never at set time<br>  safegit worktreeDirty, dirtyAgainst     a temp clean repo (ls-tree,       none: Node reads the      the hardened flags<br>                                          rev-parse)                        worktree<br>  safegit commonDir, refSha, mainBranch,  the repo (main checkout, Mac's)   its own                   refs and .git reads<br>    poison<br>  safegit fromClean                       the repo; objects the clean's     main's checkout           landJob's merge --ff-only<br>  safegit IDENTITY, scrub                 none (~/.gitconfig); the call's   -                         config reads<br>  jobs.ts uncommitted, partlyRun         Node for a job's worktree;        that folder (refused      at close (events.ts), rexcel jobs<br>    (events.ts close, jobs.ts ls)       status in any other cwd           when sealed)<br>  jobs.ts makeWorktree                   job.cwd (toplevel; refused when   -; `worktree add` from    rexcel set<br>                                          sealed), the repo                 the repo (uncontained)<br>  jobs.ts makeJobRepo                    the job's git dir (unsealed)      `worktree add` makes it   at set time, before any container<br>  jobs.ts unmakeWorktree                 the repo (prune, branch -D)       none: rmSync              rexcel set's undo<br>  jobs.ts withLock, dirtyPaths           the repo                          main's checkout           status --ignore-submodules=all<br>  jobs.ts landJob                        the repo; a temp clean repo       main's; the clean repo's  rexcel land; the job's worktree only<br>                                          (checkout, rebase, diff)                                    by worktreeDirty, removed by rmSync<br>  jobs.ts tidyWorktrees, tidyOwn         the repo; a temp clean repo       none: rmSync, prune       rexcel tidy (never worktree remove)<br>  jobs.ts toplevel, reposOf, commitsOf,  job.repo, job.cwd, the brief's    -                         refused when sealed (the worktree<br>    installHook, why                      folder, why's repo                                          and git dir are never asked)<br>  jobs.ts trailer (the commit hook)      the committing repo (unsealed)    -                         an uncontained job's commit only<br>  jobs.ts toplevel (CLI)                 rexcel set --contained's --cwd    -                         refused when sealed<br>  events.ts tipOf                        j.repo via gitOut (a contained    -                         a checker's pinned tip<br>                                          job's tip: jobRef, no git)<br>  rexcel                                  only set --contained's check      -                         land, tidy, jobs, why and unmake are<br>                                          (jobs.ts toplevel)                                         jobs.ts<br>  workers/contained                       none                              -                         mounts only<br>  workers/web-build.sh                    log's checkout; a Mac temp        the temp worktree of a    hardened sgit()<br>                                          worktree of main's sha            landed sha<br>  memory.ts, artifacts.ts (commits)     the staging tree                  the same                  -5: stagedGitAsync<br>  artifacts.ts commitWriter, inRepo      a data repo's file: stagedGit;    -                         refused when sealed, in another<br>                                          else the file's folder                                      writable root (inWritable) or by<br>                                                                                                      repoGuard; HARD_FLAGS<br>  todos.ts, backup.ts                   a data repo: stagedGit(Async)     -                         HARD_FLAGS; another writable root:<br>                                          (history only); else ~/Code/*,                              no git (todos); the rest read-only<br>                                          ~/Work/*                                                    to every container<br>  jobs.ts landJob                        the repo                          main's checkout           checkoutWhy (-4): no .git in a part<br>                                                                                                      of it a container writes (none, -8);<br>                                                                                                      landTargetWhy (-9): never a data repo<br>                                                                                                      or a tree a container writes<br>  jobs.ts landData, revertData (-9)      the staging tree (dataCommit:     the Mac-only staging      a data-repo job's one commit; the tree<br>                                          stagedGit); none for the hashes   tree                      only hashed in Node (treeHashes) and<br>                                                                                                      copied by readIn; a revert's writes<br>                                                                                                      are the job's container's, not the Mac's<br>  replan/migrate.sh                       the user's repos (one-off, by hand)    their own                 hardened git()</p>
+      <div class="exports"><code>SAFE_ENV</code> <code>safeEnv</code> <code>SAFE_FLAGS</code> <code>HARD_FLAGS</code> <code>hardEnv</code> <code>dataRoots</code> <code>writableRoots</code> <code>dataRootOf</code> <code>inWritable</code> <code>isGitName</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>workers/sheet.ts</code><span class="muted">935 LOC</span></div>
+      <p>The sheet, seen and driven from log's view: the rexcel session's cels drawn from Rex's layout, each cel's terminal<br>streamed live, and (when the user takes control of one) typing into it.<br>GET  /api/sheet                  windows (leaf rects from Rex's split tree), every cel's label, size, program status<br>                                 (with kind, and since: when its state last changed), foreground program and cwd, last<br>                                 meaningful line of text; its job from the job records (runner.ts): title (its brief's<br>                                 first line), todo, outcome, time, cost, and the cel's earlier runs; its one state (stateOf: needs, working, waiting, idle); a<br>                                 blocked cel's question and numbered choices read off its screen, a done cel's DONE:<br>                                 line; the latest jobs (structuredRuns); detached blocks listed apart.<br>GET  /api/sheet/needs            {needs, blocked, working}: counts for the active window by the same stateOf, without<br>                                 reading screens (the menu bar's &quot;● 1&quot;).<br>GET  /api/cel/:block/read        {html}: the cel's screen and scrollback as Rex's own HTML with wrapped lines joined<br>                                 (format html + unwrap), so a phone can re-wrap it at its own width without resizing it.<br>GET  /api/cel/stream?block=ID,ID  SSE, one stream for any number of cels, each message tagged with its block: {type:&quot;frame&quot;, cols, rows, vt} whenever the cel's screen+scrollback changes<br>                                 (com.superlogical.terminal.format as escape sequences, polled while someone watches),<br>                                 {type:&quot;status&quot;, ...} on program status changes, {type:&quot;gone&quot;} if the block closes.<br>POST /api/cel/:block/size        {cols, rows}: asks Rex to resize the terminal (applies at once for a detached block).<br>POST /api/cel/:block/write       {text, enter?}: atomic paste+Enter via terminal.input when enter=true, else raw terminal.write.<br>POST /api/cel/:block/key         {key}: one terminal key (esc, tab, shift_tab, up, down, left, right, ctrl_c, enter,<br>                                 backspace, y, n) as a block.event key press.<br>Rex's data.connect stream would be the native way to follow a cel, but its WebSocket HELLO framing isn't documented<br>and its ticket needs a connection attached to the session, so this polls format instead (about 20 ms a call).<br>The view never resizes or re-themes a cel: the Rex app owns sizes, and the view renders at the reported size.<br>Writes are accepted only for blocks placed in the session's windows, never the detached log block, and the macro bar<br>only when asked for by name ({allowMacro: true}). Each write is logged to $REXCEL_HOME/control.log (key names and text lengths, never the text).</p>
+      <div class="exports"><code>taskTitle</code> <code>startSheet</code></div>
+    </article>
+  </div>
+</section>
+<section class="sub" id="mod-artifacts">
+  <h3>Artifacts &amp; Rooms <span class="muted">(7 modules)</span></h3>
+  <p class="lead-sm">File-backed rooms, versioned artifacts, thread mail, and composable view layouts.</p>
+  <div class="mod-grid">
+    <article class="mod">
+      <div class="mod-head"><code>artifacts/artifacts.ts</code><span class="muted">724 LOC</span></div>
+      <p>Artifacts: pages, diagrams, documents and code log makes, each with its own thread, the Claude desktop pattern in<br>log's view. An artifact is a durable document (rexcel.artifact, rewindable) on its own conversation, which is its<br>thread: same model, tools and sections as log, plus an instruction scoped to the artifact. Every change is a new<br>version, and every version stays readable. The main chat only shows a card.<br>Versions keep their source in the document (versions[n-1].source) rather than being read back with snapshotAsOf():<br>snapshotAsOf() is keyed by entry, and versions don't line up with entries (two edits in one tool round share an<br>entry; an edit made from the main chat lands in a thread that writes no entry at all).<br>The model's `artifact` tool (create, update, read) works in log's root conversation and in every thread. The view<br>talks to /api/artifacts (list, get, versions, send, stop, frame, and one event stream for the list and the open<br>artifact's thread), and artifacts render in a sandboxed frame from our own bundle at /artifact-runtime/ (built from<br>web/ by vite.artifact.config.ts): React, ReactDOM, lucide-react, @xyflow/react, elkjs and shadcn/ui (ui.ts), no CDN. React/TSX<br>sources are compiled here with esbuild, and their Tailwind classes compiled with web/'s Tailwind, per version.</p>
+      <div class="exports"><code>startArtifacts</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>artifacts/clothes.ts</code><span class="muted">171 LOC</span></div>
+      <p>Clothes: threads are decoupled from the UIs they wear, and any thread can look different. How a thread looks is a document in its own<br>conversation, log.clothes, committed like its entries (pi-durable: &quot;Everything a UI needs is committed state&quot;).<br>The view is a tailor: it renders whatever the document says, and today's look when it says nothing.<br>  { garments: [Garment], theme?: Theme, css?: string }<br>  Garment: { id, where, title?, height?, folded?, bare?, ...one of what }<br>    where: room (a room's own panel, above its grid; top in a thread that isn't a room) | top (above the chat) | bottom (above the composer) | side (a column beside the chat; above it on a phone)<br>           | behind (a layer under the chat's messages) | instead (in place of the chat; the user can flip back)<br>           | full (over the whole view until the user closes it)<br>           | float (floating, minimizable corner popup over the thread; optional summary + expiresAt for ephemeral panels)<br>    what:  artifact (id, live at its newest version) | cel (address, its terminal live) | view (meaning)<br>           | url | html | svg | markdown (inline source) | live (structured flicker-free status/progress card)<br>  Theme: { accent?, background?, foreground?, font?: sans | serif | mono, radius? } (CSS values)<br>  css: any CSS, scoped to this thread's view.<br>A thread dresses itself with one call (the artifact tool's wear), or another thread's view when the user asks.</p>
+      <div class="exports"><code>Clothes</code> <code>WHERE</code> <code>VIEWS</code> <code>prune</code> <code>onClothes</code> <code>told</code> <code>garment</code> <code>outfit</code> <code>dress</code> <code>describe</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>artifacts/media.ts</code><span class="muted">204 LOC</span></div>
+      <p>What the user attaches in the view. An image is shrunk and re-encoded by the view first (longest side 2048px, which also<br>drops its EXIF, location included) and POSTed to /api/upload; it lands in the media folder as &lt;timestamp&gt;-&lt;name&gt;,<br>served at /media/&lt;name&gt;, and the input the model gets carries it as image content after its text. Any other file<br>(a deck, a PDF, a zip, …) is kept as it is, under its own name, sanitized, and named to log by its path, for it to<br>read with its tools; it never goes to the model as content.</p>
+      <div class="exports"><code>readNoFollow</code> <code>writeNew</code> <code>stripExif</code> <code>handleUpload</code> <code>imagesFor</code> <code>filesFor</code> <code>withFiles</code> <code>withImages</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>artifacts/notes.ts</code><span class="muted">142 LOC</span></div>
+      <p>---- the user's notes ----<br>In a markdown artifact, everything above the first line that is exactly `## Agent notes` (trimmed) is the user's notes (their words<br>on top, AI writing below). A `---` line is only a section break and means nothing here. droppedNotes(before, after, guard): what a new version took from the notes, or undefined when it<br>took nothing that flags (no heading before, only additions, edits below the heading, or changes back to the user's own text).<br>  - A line diff's hunk that deletes notes lines and inserts others pairs them in order (non-blank lines only): each<br>    pair is a change, before → after. The deleted lines left over are removals. An inserted line that was below the<br>    heading before moved up; it pairs with nothing.<br>  - A removed line whose text still occurs anywhere in the new version, notes or below the heading, isn't removed<br>    (extended, or moved), and a change whose old text still occurs isn't a change (extended in place).<br>  - Every line above the heading is guarded, whatever wrote it, except guard.moved (notesGuard): AI lines a version not<br>    written by the user moved up from below the heading, and that no user-written version has in its notes.<br>  - guard.max: the trimmed lines the user had in their notes. A change to one of them doesn't flag (a change back to their<br>    wording).<br>Returns { lines: [{ at (1-based in before), text }] (removals), changes: [{ at, before, after, alone }], diff (short<br>unified diff), block (the removed lines, blanks included, for a restore) }.</p>
+      <div class="exports"><code>notesOf</code> <code>notesGuard</code> <code>mediaSwap</code> <code>droppedNotes</code> <code>restoreNotes</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>artifacts/pdf.ts</code><span class="muted">107 LOC</span></div>
+      <p>An artifact's Download PDF (GET /api/artifacts/&lt;id&gt;/pdf): its newest markdown version, printed on demand by<br>headless Chrome, so no copy has to be kept in sync. ?short=1 stops at the<br>`## Agent notes` line: the user's own part only, the version for colleagues. Cached per version and variant in &lt;home&gt;/pdf/.<br>The markdown renders as the artifact view renders it (web/scripts/md2html.ts: react-markdown + remark-gfm); /media/<br>images load from log, relative ones from the artifact file's folder. Letter, 0.55in/0.7in margins, images ≤ 5.1in.<br>Headings, a paragraph before an image, and an image right under a heading (a legend) keep with what follows, so a<br>section never starts at the foot of a page.</p>
+      <div class="exports"><code>printable</code> <code>fileName</code> <code>artifactPdf</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>artifacts/pdftail.ts</code><span class="muted">154 LOC</span></div>
+      <p>A PDF's page dictionaries, copied to its end, for the reader. pdf.js opens a document by fetching every page<br>dictionary the top of the page tree lists. A scan with a flat page tree keeps each one beside its page's image, so<br>over a slow link the first page waits for nearly the whole file. Appended as an incremental update (the same<br>objects, a new xref section pointing at the copies, /Prev to the old one), they sit together in a few KB at the end.<br>Only plain old-style PDFs: one xref table chain, no encryption, page objects not in object streams. Anything else<br>gets null and is served as it is.</p>
+      <div class="exports"><code>pdfTail</code> <code>cachedPdfTail</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>artifacts/raw.ts</code><span class="muted">67 LOC</span></div>
+      <p>The raw durable view's server side: every entry of one conversation, as it is in log.sqlite's<br>entries table, for GET /api/raw (the main chat) and GET /api/artifacts/&lt;id&gt;/raw (a thread). Read-only.<br>  ?before=&lt;id&gt;&amp;limit=N   the N entries before id (newest first), or the newest N<br>  ?after=&lt;id&gt;            entries newer than id (oldest first), for the live end<br>  ?entry=&lt;id&gt;            one entry in full, pretty-printed<br>A list row is {id, at, kind, preview, size, head}: head is the first HEAD characters of the entry's JSON, and size<br>its full length, so the view truncates what is large and fetches the rest when it is opened.</p>
+      <div class="exports"><code>rawView</code></div>
+    </article>
+  </div>
+</section>
+<section class="sub" id="mod-memory">
+  <h3>Memory &amp; Standing <span class="muted">(8 modules)</span></h3>
+  <p class="lead-sm">Versioned cited topics, verbatim SQLite history, standing rules, and compact keys.</p>
+  <div class="mod-grid">
+    <article class="mod">
+      <div class="mod-head"><code>memory/history.ts</code><span class="muted">209 LOC</span></div>
+      <p>history: a script-only search of the calling conversation's own raw past. Compaction<br>replaces what the model sees with a short fixed text (compaction.ts), but never changes the conversation's entries, so every message, answer<br>and tool result is still there. `callers: [&quot;tools&quot;]`: the model is never offered it (no tool definition in any<br>request); codemode scripts call `await tools.history({ query, kind?, from?, to?, limit? })` and find it with<br>searchTools(). Read-only, and only the calling conversation's own (fork-aware) entries, never another's.</p>
+      <div class="exports"><code>entryText</code> <code>historyTool</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>memory/incident.ts</code><span class="muted">69 LOC</span></div>
+      <p>incident: a script-only tool that records a compaction incident as an entry of the calling conversation.<br>Incidents are log.sqlite entries, never markdown or JSON files (a file is no system of record): one entry of kind log.incident,<br>data { what, entries, at }, where `entries` are the ids of the entries involved. A later view reads them.<br>`callers: [&quot;tools&quot;]`: codemode scripts call `await tools.incident({ what, entries })`; the model is never offered it.<br>The entry goes in as a write submission: placed at once when the thread is idle, else at its next boundary.</p>
+      <div class="exports"><code>INCIDENT</code> <code>IncidentRecord</code> <code>incidentData</code> <code>incidentTool</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>memory/keys.ts</code><span class="muted">187 LOC</span></div>
+      <p>Keys (every thread): promise, wait and constraint keys<br>written as they happen. A compaction (compaction.ts) keeps a verbatim tail and a fixed text, not a model's account of<br>the rest; the keys are what the thread carries across it besides its todos, standing asks and verbatim history.<br>The table `keys` in log.sqlite is append-only: every version of a key is a row, a newer version under the same name<br>supersedes the older, and retiring writes a version with retired = 1. keysAt(db, cid, entryId) replays it as of an entry.<br>The thread writes with `await tools.keys({ set: [{ name, kind, value, scope? }], retire: [name] })` (script-only, like<br>standing) and reads the live keys back. The &quot;keys&quot; section shows the keys as of the newest pi.compaction entry (as of<br>the start if none), so it changes only at a compaction and the prompt cache holds between them; a key written since<br>sits in the transcript as the tool's result.</p>
+      <div class="exports"><code>KINDS</code> <code>MAX_VALUE</code> <code>SECTION_CAP</code> <code>openKeys</code> <code>ensureKeys</code> <code>keysAt</code> <code>writeKeys</code> <code>keysSection</code> <code>keysTool</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>memory/memory.ts</code><span class="muted">385 LOC</span></div>
+      <p>What can steer log, as one whole with one boundary: the parts in mind (inside the context<br>window, steering every reply) and the parts known (steering only when log reads them). Each part says how it<br>crosses: &quot;always&quot; (the prompt, pinned topics), &quot;compaction&quot; (the compaction text carries it), &quot;on demand&quot; (log reads it).<br>Long-term memory is rows of log.sqlite's `memory` table (memtable.ts), not files.<br>- GET  /api/memory          { inMind, onDisk, commits, pinBudget }, cached 10 s (dropped on every write). `commits`<br>                            keeps its name: the newest memory rows, as { at, subject, files: [&quot;memory:&lt;topic&gt;&quot;] }.<br>- GET  /api/memory/summary  the latest compaction text in full, for the modal's compaction row (the path keeps its old name).<br>- GET  /api/memory/topic?topic=me/x[&amp;raw=1]  a live topic: { topic, text, version, at, by, cites } (raw: the text alone).<br>- POST /api/memory/topic    { topic, text, base }: the user's edit in the Memory window, a new row with by &quot;max&quot;; base is<br>                            the version they read (null for a new topic): 409 if the topic moved on since.<br>- POST /api/memory/pin      { path, pinned }: adds or removes a row of log.sqlite's `pins` table (pins.ts); path is<br>                            a topic (&quot;me/x&quot;, &quot;memory:me/x&quot; or &quot;me/x.md&quot;), stored as &quot;&lt;topic&gt;.md&quot;.<br>Pins: rows of `pins` (a topic plus &quot;.md&quot;, position). pinnedSection() is log.ts's &quot;pinned&quot; prompt section: read when<br>the section is rendered (before every model request), so a pin is in mind next turn.</p>
+      <div class="exports"><code>PIN_CAP</code> <code>readPins</code> <code>pinned</code> <code>pinnedSection</code> <code>DELTA_CAP</code> <code>pinDiff</code> <code>pinSections</code> <code>freshPrompt</code> <code>handleMemory</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>memory/memtable.ts</code><span class="muted">260 LOC</span></div>
+      <p>Memory as rows: log's long-term memory is the table `memory` in log.sqlite, append-only<br>like `keys` (keys.ts). There are no Memory files: the import carried every version of every<br>file from the old git repo in.<br>  memory(id, topic, text, cites, at, by, commit, deleted)<br>    topic    the old path without .md (&quot;me/preferences&quot;), so a pin (pins.ts, &quot;me/preferences.md&quot;) maps 1:1<br>    text     the version's text (a BLOB only for an imported version whose bytes aren't UTF-8)<br>    cites    JSON array of log.sqlite entry ids the version rests on ([] for imported history)<br>    at       ms; an imported version's git author date<br>    by       a thread id, &quot;max&quot; (his edits in the Memory window) or &quot;import&quot;<br>    commit   the git sha an imported version came from; null otherwise<br>    deleted  1: the topic was deleted at this version<br>The live text of a topic is its newest version, unless that one is deleted. Every version is kept.<br>Threads read and write it with `await tools.memory({...})` (script-only, like keys and standing): { list },<br>{ read: topic }, { search: text }, { write: { topic, text, cites } }, { delete: topic, cites? }, { history: topic }.<br>A write needs cites (entry ids) unless by is &quot;max&quot;.</p>
+      <div class="exports"><code>MAX_TEXT</code> <code>ensureMemory</code> <code>memoryDb</code> <code>openMemory</code> <code>topicOf</code> <code>stringOf</code> <code>newest</code> <code>readTopic</code> <code>liveTopics</code> <code>topicHistory</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>memory/pins.ts</code><span class="muted">48 LOC</span></div>
+      <p>The pinned memory topics: rows of log.sqlite's `pins` table.<br>path is the topic plus &quot;.md&quot; (me/preferences.md for the topic me/preferences, memtable.ts), as when topics were<br>files. position orders them (the prompt takes them in order until the pin budget); `by` says who pinned.<br>  pins(path PRIMARY KEY, position, at ms, by)<br>  bun ~/Code/log/memory/pins.ts add|rm &lt;topic&gt; | list     (LOG_HOME picks the home; a topic like me/preferences)</p>
+      <div class="exports"><code>pinPaths</code> <code>pinRows</code> <code>addPin</code> <code>removePin</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>memory/recall.ts</code><span class="muted">305 LOC</span></div>
+      <p>Recall (Memory reads otherwise barely happen): when the user<br>writes in a thread, the few memory paragraphs and past messages of their that are nearest in meaning ride along with<br>their message, as a small &lt;recall&gt; block with their sources (topic, entry id), so a thread meets what Memory holds<br>without having to think of reading it. It goes into the message itself, not the system prompt, so the prompt cache<br>holds. Local embeddings (nomic-embed-text v1.5 on llama.cpp, free), kept in &lt;home&gt;/recall.sqlite. A recall that<br>can't finish in RECALL_MS adds nothing. The config's memory.recall turns it off.<br>Every recall is measured in &lt;home&gt;/recall.jsonl (thread, entry, ms, hits) for the report.</p>
+      <div class="exports"><code>paragraphs</code> <code>shouldSkipRecall</code> <code>selectDiverse</code> <code>openRecall</code> <code>withRecall</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>memory/standing.ts</code><span class="muted">419 LOC</span></div>
+      <p>Standing asks: a per-thread ledger of the user's standing<br>instructions for the thread's work, in their own words, that no compaction touches. Model-written summaries of summaries<br>(log's compaction until BRIEF-lossless-switch.md) eroded old constraints: the AAF thread (46,880) compacted 17 times in two days and twice lost their diagram goals.<br>The ledger is rows of log.sqlite's table `standing`, append-only like `keys`<br>(keys.ts): one row per version of a ledger line. There are no ledger files: scripts/standing-rows.ts imported every<br>line of the old views (~/.log's standing folder, *.migrated snapshots too) and scripts/standing-rows-check.ts proved<br>them before the folder was removed.<br>  standing(id, cid, key, at, how, topic, quote, replaces, state, by, ts, history)<br>    cid       the thread (conversation id)<br>    key       the id of the user's entry that set it (12,345; a second ask from the same message is 12,345.2)<br>    at        that message's local date (&quot;YYYY-MM&quot;), as the ledger line shows it<br>    how       one of HOWS: said (the user said it outright), confirmed (the user confirmed it when asked), relayed (confirmed<br>              by the thread it came from)<br>    topic     a few words added here (not their), or null<br>    quote     their words, checked against the message: they must occur in it (whitespace collapsed to single spaces,<br>              curly quotes matched to straight ones), or they are not recorded<br>    replaces  JSON array of the keys this ask replaced when it was recorded<br>    state     live, or replaced (by: the key that replaced it, or &quot;dropped&quot; when the user dropped it)<br>    ts        ms when the row was written (an imported row: its file's mtime)<br>    history   1: a line of an old snapshot (a *.migrated file), kept as it was and never part of the ledger; its<br>              other lines (headers, notes) are rows of state &quot;text&quot; with the line in quote<br>A key's newest row (history 0) is its state: the standing asks are the keys whose newest row is live, the replaced<br>ones those whose newest row is replaced, each in the order of that row. Replacing an ask appends its replaced row.<br>The ledger holds only the user's own words. Nothing is guessed at compaction: inferred lines go mostly unconfirmed.<br>Ask, don't guess: when it is unclear whether something the user says is standing or one-off, the<br>thread asks them at once with a one-tap Qcard (&quot;Keep this for every version&quot; / &quot;Just this once&quot;), or asks the thread a<br>relayed instruction came from, and records the answer.<br>The thread records one itself when the user states it or confirms it: `await tools.standing({ quote, how, topic?,<br>replaces? })` in codemode (a script-only tool, like history: no tool definition in any request), checked against their<br>recent messages in that thread (a relayed one against the third-person messages); `{ list: true }` reads it whole.<br>Shown to the thread's model on every request as the &quot;standing&quot; section (standingSection), stated to outrank the<br>older context, after the pinned sections. It is always present, also empty, so it never appears later as a new section (a<br>new section goes last, behind a thread's instructions, and re-sends every section). pi-durable re-sends only a<br>section that changed, so a change re-sends this section alone.<br>  bun standing.ts --show CID           print a ledger section as the model sees it<br>  bun standing.ts --ledger CID         print a thread's whole ledger, standing and replaced</p>
+      <div class="exports"><code>SECTION_CAP</code> <code>HOWS</code> <code>emptyLedger</code> <code>ensureStanding</code> <code>standingDb</code> <code>readLedger</code> <code>renderLedger</code> <code>change</code> <code>verbatim</code> <code>maxMessages</code></div>
+    </article>
+  </div>
+</section>
+<section class="sub" id="mod-todos">
+  <h3>Todos &amp; Gates <span class="muted">(2 modules)</span></h3>
+  <p class="lead-sm">Shared owned todo list with explicit approval gates and cost caps.</p>
+  <div class="mod-grid">
+    <article class="mod">
+      <div class="mod-head"><code>todos/owners.ts</code><span class="muted">28 LOC</span></div>
+      <p>Todos owned outside the organ threads: such a thread gets the todo tool back (rooms.ts NO_TODO took it) and, through<br>sharedList.ownedBy, edits only its own items on the user's list, with no relay through the Todos thread.</p>
+      <div class="exports"><code>ownersKeepTodos</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>todos/todos.ts</code><span class="muted">942 LOC</span></div>
+      <p>log's todo list: the Todos doc, the todo tool, GET /api/todos/&lt;id&gt; for a todo's modal in the view, and GET /api/todos<br>for every open item's live line (liveLines). Whose move (who), due, someday, reviewed and a review gate's review ids;<br>touched (when it last changed) is server-held like created.<br>The model sends the list; the server keeps each item's times itself, carried over by id: `created`, `done`, and<br>`spans` ([startMs, endMs|null] for each stretch it was active), and a `detail` (markdown, carried; dropped with its gate when the gate goes, kept without a gate). A todo's work is declared: its `outcome` (one sentence,<br>carried by id like spans), commits with a `Todo: &lt;id&gt;` trailer in any repo, and the user's [todo &lt;id&gt;] messages. What<br>happened during its spans (time, other messages and commits) is only a guess, shown apart and faint.<br>Safety (Sestoft, Little, van der Aalst; LOG.md, the Log design; at date it was analysis/substrate-reading.md §5 E, G, H). Also server-held and carried by id:<br>`error` ({ why, at, attempts }: its worker failed `fails` times, set by log.ts markTodo, cleared when log<br>sends it done or an attempt succeeds); a gate's `gateAt` (when it opened; carried while the gate text is unchanged),<br>and `parked`. Open gates are capped (the config's limits.*); parked gates<br>aren't counted. A write over the cap is kept, and its result<br>says so. sweepGates silently parks a gate older than parkDays (7); the Sunday weekly review is the one<br>keep/someday/drop asker.<br>The user's tap, shown at once: `pending` ({ text, at }) is their [todo &lt;id&gt;] word, written by<br>/api/send (withPending) the moment they tap, before the Todos thread acts. A todo write keeps it while the item's gate,<br>status, next and text are unchanged, and drops it once any of them changes. Left PENDING_MS (30 min) with no change,<br>it turns into `unhandled` (same shape, expirePending), so a stuck thread shows; that lasts until the item changes or he<br>taps again. A gate with pending no longer waits on the user: out of openGates, gateCount and /api/needs.</p>
+      <div class="exports"><code>TodoStatus</code> <code>TodoWho</code> <code>TodoOwner</code> <code>TodoSpan</code> <code>TodoRetry</code> <code>TodoPending</code> <code>TodoError</code> <code>TodoItem</code> <code>TodoInput</code> <code>TodoPatch</code></div>
+    </article>
+  </div>
+</section>
+<section class="sub" id="mod-usage">
+  <h3>Usage &amp; Telemetry <span class="muted">(18 modules)</span></h3>
+  <p class="lead-sm">Per-turn spans, token accounting, plan quotas, and cost history.</p>
+  <div class="mod-grid">
+    <article class="mod">
+      <div class="mod-head"><code>usage/changes.ts</code><span class="muted">34 LOC</span></div>
+      <p>Thread-made changes: each commit without a Job: trailer, priced by its thread's turns since the previous commit or the user's ask. bun usage/changes.ts FROM TO</p>
+      
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/claudecode.ts</code><span class="muted">451 LOC</span></div>
+      <p>What Claude Code costs on this machine, read from its own session logs: ~/.claude/projects/&lt;project&gt;/&lt;session&gt;.jsonl<br>and &lt;session&gt;/subagents/**/*.jsonl. Every Claude Code session counts, the user's own and the workers', so this is the spend<br>of the machine, not of one job. Read-only.<br>- Each API message is counted once, by message.id. Claude Code writes a message once per content block with the<br>  same usage, and a resumed or forked session copies earlier messages into its new file, so the line with the<br>  largest output count is kept.<br>- Priced from PRICES, Anthropic's published table, the same rates log's own calls are checked against<br>  (usage/audit/lib.ts). Cache writes are split by usage.cache_creation into 1h and 5m writes. A model with no row<br>  stays unpriced (counted, not guessed). Fast mode (usage.speed &quot;fast&quot;) is priced higher and not modelled; such<br>  calls are counted in `fast`.<br>- Claude Code deletes session logs after cleanupPeriodDays (30 by default). claudeCodeCalls therefore keeps its own<br>  index in log.sqlite (state.ts; only for the real ROOT, or when `index`, a log home, is passed): log_state &quot;cc-call&quot;,<br>  one record per call by id (what claudeCodeCalls returns, owned strings), and &quot;cc-file&quot;, one per session file by<br>  path (read offset, size, mtime, cwd, the briefs its prompts named; a call's `wait` is its model time in ms), and &quot;cc-tool&quot;, each tool call's two halves<br>  (&quot;u:&lt;id&gt;&quot; { at, name, what, session, cwd, sub } when asked, &quot;r:&lt;id&gt;&quot; { at, error } when answered; usage/views.sql<br>  pairs them into tool waits; backfilled from date). A restart reads only the bytes past each offset,<br>  calls whose file is gone stay, a file that shrank is read again from 0, and `bun claudecode.ts --rebuild` rebuilds<br>  it from the files that remain.<br>Exports, for costhistory.ts (the Usage modal's Claude Code series) and jobs.ts (one job's tokens):<br>- PRICES, price(model, tokens): the table and one call's dollars.<br>- readSession(path): one session file, read incrementally (only the bytes appended since the last read): its Rex<br>  blocks (REX_BLOCK in its hooks), cwd, user prompts and calls by message.id.<br>- sessionsSince(root, since): session files changed since `since`, each with its subagent files.<br>- claudeCodeCalls({ root, since, index }): every call at or after `since`, deduplicated: [{ id, at, model, cwd (the folder<br>  its session started in), session, brief (briefOf: the Rexcel brief its session's prompts last named by then),<br>  sub, fast, tokens: { input, output, cacheRead, cacheWrite, cacheWrite1h }, cost (undefined when unpriced) }].<br>- rebuildIndex({ root, index }): drop the index and parse the files that remain.<br>- stamp(root): changes whenever any session file does (for caches).</p>
+      <div class="exports"><code>ROOT</code> <code>PERSONAL_ROOT</code> <code>readStats</code> <code>PRICES</code> <code>LONG_PROMPT</code> <code>LONG_PRICES</code> <code>price</code> <code>briefOf</code> <code>readSession</code> <code>sessionsSince</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/compaction.ts</code><span class="muted">198 LOC</span></div>
+      <p>What each compaction cost and bought, per thread. For every pi.compaction since `from`:<br>  before   context of the thread's last call before it (input + cache read + cache write, tokens)<br>  after    context of the first call after it; summary = the summary's own size (chars / 3.6)<br>  write    the summary call(s): telemetry pi.ai.request spans of task pi.compaction ending within 5 s before the entry<br>  rebuild  what the calls after it paid above reading the same tokens from cache, until one reads &gt;= 90% of the context<br>           the call before it left (the re-read the compaction forces; usually one call, sometimes two)<br>  gapBefore  minutes from the later of the thread's last call (pi.assistant) and its last keep-warm ping (a log.warm<br>           span, log.purpose &quot;warm&quot;, log.thread; pings are not entries) to the compaction itself. &gt; 60: the summary was<br>           written on an expired cache (real waste: &quot;landed on an expired cache&quot;).<br>  gapAfter   minutes from the compaction to the first call after it. A compaction with gapBefore &lt;= 60 and gapAfter &gt; 60<br>           is &quot;compacted before going cold&quot;: it ran on a warm cache and the thread then went idle, whatever its reason<br>           (log's manual compaction, pi's threshold or overflow). Its rebuild is avoided, not a miss.<br>  saved    (before - after) x read price x the calls made before the thread's next compaction: what the smaller<br>           context saved on reads. net = saved - write - rebuild. A rough counterfactual: without the compaction the<br>           context would have kept growing, so saved is a floor.<br>  lookups  the thread's tool calls that read its own history (log.sqlite) in the 24 h after vs the 24 h before.<br>  kept     the user's messages (40+ chars) since the thread's previous compaction and before its first kept entry (the ones<br>           the summary replaces) that leave any 6-word run verbatim in the summary: how much of their own wording survives<br>           into context (the rest stays in log.sqlite, off context). Messages at or after the first kept entry stay<br>           verbatim in the kept tail, so they are counted apart as tailKept, not as misses.<br>  reasks   the user's messages in the 24 h after that say they already said it (&quot;told you&quot;, &quot;already&quot;, &quot;again&quot;, &quot;forgot&quot;,<br>           &quot;wrong&quot;, &quot;remember&quot;, &quot;propagate&quot;), against the 24 h before: a rough loss signal, read the rows by hand.<br>  tail     tokens of the user's messages since the previous compaction (chars / 3.6, all lengths): what the verbatim tail<br>           adds to the summary; once it ships, kept should be 100%.<br>  history  calls of the script-only `history` tool per day (nested tool entries named history).<br>  growth   tokens the context grows per call between compactions; span* = sqrt(2 x cost x growth / read price), the<br>           span (cap - context after) that minimises reads + compaction cost per call.<br>bun usage/compaction.ts [days=14] [--rows]</p>
+      
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/cost-items.ts</code><span class="muted">737 LOC</span></div>
+      <p>One cost per item, for the cost pills (web/src/components/CostPill.tsx; web/UI.md §Rules 7): every job, todo, artifact<br>and room, in dollars at API list price, the same price as /api/cost/daily (costhistory.ts). Read-only, apart from<br>log_state &quot;cost-alerts&quot; (state.ts).<br>What each item holds (its parts; a container's parts are the union of what it holds, so nothing is counted twice):<br>- job: its record's usage.cost ($REXCEL_HOME/jobs/&lt;id&gt;.json; a running job, what it has used so far, else 0). When one<br>  Claude Code session served several jobs whose windows overlap (each record counts the session's calls between its<br>  start and its end, 5 s either side, as workers/jobs.ts's joinUsage does), a call is kept only by the job whose run<br>  it falls in (costhistory.ts's jobRuns: the run that started last at or before it) and taken off the others'.<br>- todo: the jobs whose record has that todo, plus its parts (todos whose parent is it, all the way down).<br>A job with no brief and no todo (a resume or continue formula, which names no brief) takes the brief and the todo of<br>the job before it in the same cel (same addr; the latest one by start, else set), but only when it continues that<br>job's Claude Code session (their usage.sessions share an id), so a fresh job (/clear: a new session) stays<br>unattributed. The earlier job's own may be inherited in turn, so a continue of a continue reaches the brief. Only the<br>attribution moves: the cost is the job's own, counted once. explain=1 marks it (inherited: &quot;&lt;job id&gt;&quot;).<br>- artifact: its thread's log calls (conversation id = artifact id; /api/cost/daily's lifetime threads, so compaction<br>  calls and pings too), plus the jobs whose brief names it: &quot;artifact 16,103&quot;, the bare id (ids of 100 and up), or its<br>  file's path (absolute or ~/…) when it is file-backed. A job whose brief names several artifacts is given in full to<br>  each, and they are listed in `shared` (a pill shows what that work cost the thing; splitting would make every<br>  artifact's pill depend on how many others one brief happened to mention, and the room above them still counts the<br>  job once).<br>- room: its own thread (and the jobs that name it, as for an artifact), plus everything homed in it, recursively;<br>  references don't count. The main chat is the outermost room, and its thread counts once; it is artifacts[&quot;1&quot;] too.<br>  One-off runs count on a room too (TEMP_ROOMS: temp:reorder and temp:probe, a benchmark's runs, on<br>  its room), as a `temp:&lt;word&gt;` part: the Claude Code calls costhistory.ts's sourceOf keys temp:&lt;word&gt;.<br>Artifacts and rooms go on, so they carry two figures (UI.md §Rules 7): lifetime, and week, the rolling 7 days before<br>`at` (a log call by its time, a job by its start). Their thread part is web/src/lib/threadCost.ts's daily figure, so an<br>artifact minus its jobs equals what that file showed from /api/cost/daily.<br>GET /api/cost/items → { at, jobs: {id: usd}, todos: {id: usd}, artifacts: {id: {week, lifetime, shared?}},<br>rooms: {id: {week, lifetime}}, removed: { jobId: usd } }. Items with no cost are left out, except jobs (a running job<br>with no usage yet is 0).<br>GET /api/cost/items?explain=1&amp;id=&lt;id&gt;[&amp;kind=job|todo|artifact|room] → the parts that make up that item's total.<br>Rebuilt only when a job record, log.sqlite or telemetry.sqlite changed (looked at no more than every 30 s, and once a<br>minute in the background for the alert), never on /api/events.<br>Alert at $100 (costMark's &quot;!&quot;): when an item first reaches $100 (jobs and todos lifetime, artifacts and rooms their<br>week), the Todos thread (16,694) is told once, in the third person (`tell`, the artifact tool's path): &quot;&lt;kind&gt; &lt;id&gt;<br>&lt;title&gt; crossed $100 (now $X): &lt;its top 3 parts&gt;.&quot; Items told are kept in log_state &quot;cost-alerts&quot;, so a restart<br>doesn't tell again. An artifact or room whose week falls back below $100 leaves the store, so it is told again only<br>when it crosses again. The main chat never alerts (it has no pill; its cost is all of Log, Usage's to watch). On first start (no store), items already<br>over $100 go into it untold (how: &quot;backlog&quot;). With no `tell` given, an alert waits in it (how: &quot;pending&quot;)<br>and goes out on the first check that has one.</p>
+      <div class="exports"><code>alertUsd</code> <code>TODOS_THREAD</code> <code>WORKERS_THREAD</code> <code>TEMP_ROOMS</code> <code>readJobs</code> <code>readLog</code> <code>jobCosts</code> <code>tempCosts</code> <code>namedIn</code> <code>inherit</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/cost.ts</code><span class="muted">91 LOC</span></div>
+      <p>What log costs to run, and how to keep it down: when to compact (the band), prompt-cache retention, and daily usage<br>snapshots. What a compaction keeps, and the hook that applies it, are compaction.ts. Kept apart from log.ts so it can<br>be tested against a throwaway harness.</p>
+      <div class="exports"><code>COMPACT_AT</code> <code>CONTEXT_LIMIT</code> <code>compaction</code> <code>QUOTA</code> <code>stream</code> <code>snapshot</code> <code>readSnapshots</code> <code>appendSnapshot</code> <code>usageReport</code> <code>recordUsageDaily</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/costhistory.ts</code><span class="muted">868 LOC</span></div>
+      <p>log's cost, per minute, hour or day, and why each dollar was spent, for the Cost explorer<br>(web/src/components/CostExplorer.tsx) and the contact card's Usage. Read-only.<br>Source: every pi.assistant entry in log.sqlite carries its model call's usage (tokens and cost), a timestamp and its<br>thread (conversation_id), back to log's first message, so the series covers log's whole life. Compaction summaries<br>are model calls too but leave no usage in the transcript:<br>- Since telemetry began (YYYY-MM), telemetry.sqlite has every request (pi.ai.request spans); one whose response.id<br>  matches no pi.assistant entry is a compaction call, counted at its own time, on the thread whose pi.compaction<br>  entry it wrote (ended within a few seconds of it). A call that started within 1 s of such a call and wrote no<br>  entry of its own (a parallel compaction whose summary was dropped) goes on that call's thread.<br>- Before that, the lifetime snapshots (cost.ts, log_state &quot;usage&quot;) count them: the gap between two snapshots and the calls in<br>  between is put on that interval's compaction entries (split evenly), or on the later snapshot's bucket when there<br>  were none, as &quot;other&quot;.<br>- The reference is pi-durable's own ledger: each conversation's pi.usage document, written in the same commit as each<br>  response, compaction calls included (models and tools buckets). `ledger` reports it against the series: ledger -<br>  total (gap), and the threads whose own gap is over $0.01. A gap after telemetry began (a compaction call that<br>  finished as log restarted, so its span was never flushed) is placed on that thread's compaction entries that no<br>  span matched (placed), as compactionCall cost, never more than the whole gap; what can't be placed stays in gap,<br>  and flag says |gap| &gt; $0.01.<br>Claude Code (claudecode.ts): every Claude Code session on this machine (~/.claude/projects), the user's own and the<br>workers', priced with the same published table. A series of its own, `claudeCode`, never part of log's total: per<br>bucket { total, calls, cwds }, and overall { total, calls, models, cwds: { folder: { cost, calls } }, unpriced, fast,<br>first (the oldest call still on disk) }. A folder is where its session started.<br>Each call also has a source (sourceOf), since a cel's agent keeps the folder it was first started in whatever job it<br>is given: `sources` beside `cwds` (per bucket { key: cost }, overall { key: { cost, calls } }), keyed<br>- job:&lt;name&gt;: a Rexcel job whose record ($REXCEL_HOME/jobs/*.json, jobSessions) names the call's session; when one<br>  session served several jobs, the one whose run started last at or before the call;<br>- brief:&lt;name&gt;: else, the brief the session's own prompts last named by then (rexcel/briefs/BRIEF-&lt;name&gt;, or $LOG_HOME/Workers/briefs/BRIEF-&lt;name&gt;);<br>- temp:&lt;word&gt;: else, a folder under the OS temp folder (T/&lt;word&gt;-…/…, e.g. the ReOrdering benchmark's<br>  reorder-haiku-plos-…-1/work/chunks): &lt;word&gt;, the folder name's first word only, so one-off runs add up as one<br>  source. The full folder name stays as the run's label: sources[key].labels { folder: { cost, calls } };<br>- cwd:&lt;folder&gt;: else, the folder, as in cwds.<br>Why each call's cache write happened (its cause), per thread, calls in id order:<br>- turn: cacheRead &gt;= 50% of the context (input + cacheRead + cacheWrite), or the thread's first call: new content;<br>- compaction: otherwise, and a pi.compaction came since the thread's previous call: the rewritten summary prefix;<br>- idle: otherwise (nearly always &gt; 1h since the previous call: the 1h prompt cache expired).<br>A turn after a gap that the keep-warm pinger (removed) kept warm reads the cache, so it is a turn by the first rule, not idle.<br>- warm: a cache-warming ping (the keep-warm pinger, since removed): a pi.ai.request span whose parent is a log.warm span, on that span's<br>  log.thread. Its whole cost is the cause (the span has no per-part costs). Pings write no transcript entry and no<br>  pi.usage, so they are never taken for compaction calls, and the ledger check leaves them out (ledger.warm says how<br>  much). Per bucket `warm` counts them; `calls` stays the transcript's calls.<br>Each bucket splits its cost by cause: io (output + input), cacheRead, turn, idle, compaction (the three writes) and<br>compactionCall (telemetry's compaction calls and the snapshots' &quot;other&quot;), query (a model a script called: llm_query and<br>models.complete in codemode, whose request span sits under a pi.tool phase), and by thread.<br>Moments: log_state &quot;moments&quot; ($LOG_MOMENTS, a file, in tests), a list of { date (ISO, optionally with a time), title, kind: life|build|tool|shock,<br>note?, link? }, curated by log; served as is. Shocks: days whose cost is more than SHOCK x the median of the 14 days<br>before (days with any cost), and at least $1, flagged for the view as unlabelled ticks the moments can explain.<br>GET /api/cost/daily[?by=hour] → lifetime: { by, days, total, models, causes, threads, titles, first, last, moments,<br>shocks, reconciled, ledger, claudeCode, warm }.<br>GET /api/cost/daily?by=minute|hour|day&amp;from=&lt;ms&gt;&amp;to=&lt;ms&gt;&amp;calls=1 → a window (from defaults to local midnight today,<br>to to now; any of from, to, calls=1 or by=minute asks for one): the same, with window: { from, to }, lifetime (the<br>lifetime total) and, with calls=1, calls: [{ at, thread, title, model, tokens, cost, cause }], compaction calls<br>included. Cached until log.sqlite, telemetry.sqlite, the moments or a Claude Code session changes<br>(checked at most every 30s). A window's ledger, reconciled and lifetime are the lifetime ones.</p>
+      <div class="exports"><code>CAUSES</code> <code>jobSessions</code> <code>jobRuns</code> <code>sourceOf</code> <code>tempKey</code> <code>tempLabel</code> <code>readAll</code> <code>dailyCost</code> <code>itemThreads</code> <code>ACK_STEP</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/feedback.ts</code><span class="muted">90 LOC</span></div>
+      <p>Notes left on a shared page (share/functions/api/feedback.ts) wait in a Workers KV namespace. Nothing polls them all day:<br>startFeedback returns { tick, wake, stop }; wake(ms = 24 h) reads them now through the Cloudflare API (token: Keychain<br>item cloudflare-api, read here and never logged) and again each `every` (5 min) until `ms` after the latest wake, then<br>stops by itself. log.ts wakes it after a share's sync, at startup when a sync was within 24 h, and tick()s it when a share<br>panel opens. A tick sends each artifact's new notes as ONE third-person message into its thread (tell), appends them to<br>log_state &quot;feedback&quot; (state.ts) and deletes them from KV. Each note is also pushed onto the share's stack (sharing.ts:<br>the share's `pending`) until a sync clears it; the stack is not re-told. Names: a share may carry names {email: &quot;Full Name&quot;}; else the address stands alone.<br>A note left through a key link has {from: &lt;label&gt;, via: &quot;key&quot;} and no email; line() shows the label.</p>
+      <div class="exports"><code>line</code> <code>startFeedback</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/flow.ts</code><span class="muted">354 LOC</span></div>
+      <p>Log's daily flow, as code: messages between its organs, model cost, jobs; the diagram; and the<br>triggers that wake the Usage thread (artifact 16,103) only when something trips. No model calls. Reads log.sqlite and<br>$LOG_HOME/jobs read-only; writes only through state.ts (log_state store &quot;flow&quot;, key = the day) and the PNG.<br>Usage: bun usage/flow.ts [--days N, default 30] [--json] [--svg [file]] [--png [file]]<br>                           [--triggers [--dry]]   print the tripped notes (--dry: write nothing)<br>                           [--daily]              the 06:00 run: store the 30 days, redraw the PNG, print {notes} as JSON<br>log.ts runs --daily once a day (which also runs usage/reactions.ts) and posts each note to thread 16,103 (by: &quot;Usage (flow)&quot;), as backup.ts is run.</p>
+      <div class="exports"><code>read</code> <code>summarize</code> <code>triggers</code> <code>drawSvg</code> <code>drawPng</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/moments.ts</code><span class="muted">32 LOC</span></div>
+      <p>The Lifetime chart's moments are records (log_state store &quot;moments&quot;, one per date; costhistory.ts reads them), so the<br>Usage thread edits them here, not in a file. Usage:<br>  node usage/moments.ts add &lt;date&gt; &lt;title&gt; [--kind life|build|tool|shock] [--note &lt;text&gt;]   (refuses a date that is there)<br>  node usage/moments.ts set &lt;date&gt; &lt;title&gt; [--kind ...] [--note ...]                        (add or replace)<br>  node usage/moments.ts rm &lt;date&gt;<br>  node usage/moments.ts list<br>&lt;date&gt; is ISO (YYYY-MM-DD, or with a time: YYYY-MM-02T20:50) and is the record's key. LOG_HOME picks the home.</p>
+      
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/otel.ts</code><span class="muted">69 LOC</span></div>
+      <p>Claude Code on the user's laptops reports its own calls here, through its built-in OpenTelemetry export (logs, OTLP<br>http/json): POST /v1/logs. Each claude_code.api_request and claude_code.tool_result event becomes one line in<br>log_state &quot;cc-otel&quot; (state.ts): { at, host, user, session, ev, model, cost, tokens, ms, tool, ok }. Never prompt or<br>tool text: those attributes are dropped even if a laptop is set to send them. /v1/metrics and /v1/traces answer 200<br>and keep nothing (set OTEL_METRICS_EXPORTER=none). Views: laptop-calls, laptop-cost (usage/views.sql).<br>A laptop sends with, in ~/.claude/settings.json &quot;env&quot;: CLAUDE_CODE_ENABLE_TELEMETRY=1, OTEL_LOGS_EXPORTER=otlp,<br>OTEL_METRICS_EXPORTER=none, OTEL_EXPORTER_OTLP_PROTOCOL=http/json,<br>OTEL_EXPORTER_OTLP_ENDPOINT=, OTEL_RESOURCE_ATTRIBUTES=host.name=&lt;laptop name&gt;.</p>
+      <div class="exports"><code>linesOf</code> <code>handleOtel</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/overview.ts</code><span class="muted">624 LOC</span></div>
+      <p>Fast, unified Usage overview &amp; 7-day Health rollup (GET /api/usage/overview?day=YYYY-MM-DD).<br>Binary-searches entries(id) for the window start so a single read-only SQLite pass finishes in ~80 ms (cached 15 s),<br>surfacing AP/Personal payer attribution, stacked hourly composition, cache anatomy, Decisions API ROI, thread context<br>health, and Reactions history.</p>
+      <div class="exports"><code>createOverview</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/quota.ts</code><span class="muted">155 LOC</span></div>
+      <p>Quota state per provider, recorded as data only (the usage view comes later).<br>- Anthropic: pi-ai's `onResponse` stream option gives each HTTP response's headers; the `anthropic-ratelimit-*` ones<br>  (unified-* too, on subscription auth) become `quota.*` attributes on the request's telemetry span.<br>- Gemini AI Pro (agy): an `Individual quota reached` / 429 answer, and each pro/key plan switch, is a row of<br>  log_state &quot;quota&quot; (one record per line). agy.ts parses the text; this file appends and reports.<br>- quotaReport() is GET /api/usage/quota: the latest state, the last exhaustion, and turns/tokens since the reset.</p>
+      <div class="exports"><code>quotaAttrs</code> <code>recordQuota</code> <code>appendQuota</code> <code>readQuota</code> <code>isKeyTurn</code> <code>unifiedWindows</code> <code>planStates</code> <code>quotaReport</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/reactions.ts</code><span class="muted">154 LOC</span></div>
+      <p>Reactions: each rule reads a Usage view over the last 7 days, and a thread past the rule's line gets the rule's<br>reaction as mail from &quot;Usage (reactions)&quot; (its owner acts; no engine). Each firing is a log_state &quot;reaction&quot; record<br>{rule, thread, at, value, line, reaction}; 7 days on, the same measure is taken again as `after`, so we learn which<br>reactions work (view: reactions). A rule fires for a thread at most once a week.<br>  node usage/reactions.ts [--dry]   print what would fire (and the afters due); --dry writes and sends nothing<br>flow.ts --daily runs it once a day, after the flow triggers.</p>
+      <div class="exports"><code>react</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/sysbreaks.ts</code><span class="muted">99 LOC</span></div>
+      <p>What system-prompt changes cost: for each pi.system entry (a section or the tool list changed in one thread), the<br>calls after it in that thread until one reads its cache again, and what they paid above reading the same tokens.<br>Grouped by the changed sections and by ISO week. Also: fx's two headline metrics per day, the cache-read share of<br>later input (calls after a thread's first) and prefix breaks (calls whose cache read fell below 90% of the previous<br>call's cached prefix, within the 1h cache life and without a compaction in between).<br>bun usage/sysbreaks.ts [days=14]</p>
+      
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/telemetry.ts</code><span class="muted">339 LOC</span></div>
+      <p>log's telemetry: pi's own spans and metrics (pi-durable phases, pi-ai model calls, harness tool spans), stored by chord's<br>SQLite recorder in $REXCEL_HOME/telemetry.sqlite. Attributes are IDs and numbers only, never prompt or answer text.<br>What a span means depends on the harness that made it, asked through the seam (harness.ts: capabilitiesOf, billingOf).<br>- traceFor(entryIds, at): the trace of one answer, as bars for the view's timeline (GET /api/trace).<br>- rollup(now): cost, cache hit rate and time to first chunk, today / 7 / 30 days, per model, and per day.</p>
+      <div class="exports"><code>RETENTION_MS</code> <code>openTelemetry</code> <code>historicalNative</code> <code>bars</code> <code>rollup</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/use-api.ts</code><span class="muted">97 LOC</span></div>
+      <p>How the user uses the view, for the Usage system<br>beside cost and telemetry. POST /api/use { events: [...] } (web/src/lib/use.ts) appends one line per event to<br>log_state &quot;use&quot; (state.ts), stamped with the sending device the way /api/send tells them apart. Nothing else reads or<br>sends it: usage/use.ts summarizes it for the Usage thread, and it leaves the mini only inside the encrypted<br>R2 backup (backup.ts, inside log.sqlite).<br>Only the live view records. A POST whose Origin (else Referer) is not log's own port on localhost (4747) or Tailscale<br>serve's https://&lt;host&gt;.ts.net is refused (403, nothing written), so a Vite preview (:4878, proxying /api here) or a<br>script with no Origin never lands in the record (use.ts also skips automated browsers).<br>An event is { t, ev, target?, where?, id?, ms?, seen? } and nothing more: no text. The whole batch is refused (400,<br>nothing written) if any event has another key, a wrong type or a value over its cap, or the body is over 64 KB.</p>
+      <div class="exports"><code>linesOf</code> <code>fromView</code> <code>handleUse</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/use.ts</code><span class="muted">86 LOC</span></div>
+      <p>How the user used the view, the last N days: the Usage thread runs this in its daily routine, from the<br>events web/src/lib/use.ts records and use.ts appends to log_state &quot;use&quot; .<br>What was opened and for how long, which controls were tapped, and which were on screen but never tapped, with the<br>counts that back a proposal (&quot;Pause/Drop/Split: 0 taps in 7 days, on screen in 14 todo opens&quot;).<br>Usage: bun usage/use.ts [days, default 7] [--now ms]   (LOG_HOME picks the home)</p>
+      
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/view.ts</code><span class="muted">130 LOC</span></div>
+      <p>Run a named view from usage/views.sql over log.sqlite, read-only (numbers as views, records one query away).<br>bun usage/view.ts &lt;name&gt; [--rows] [--day YYYY-MM-DD, default today] [--thread N] [--todo ID] [--from ms] [--to ms] [--json]</p>
+      <div class="exports"><code>views</code> <code>run</code></div>
+    </article>
+  </div>
+</section>
+  </main>
+</div>
+<script>
+const input = document.getElementById("filter");
+input.addEventListener("input", () => {
+  const q = input.value.trim().toLowerCase();
+  for (const el of document.querySelectorAll("tbody tr, article.mod")) {
+    el.style.display = !q || el.textContent.toLowerCase().includes(q) ? "" : "none";
+  }
+});
+</script>
+</body>
+</html>

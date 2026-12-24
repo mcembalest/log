@@ -7,8 +7,7 @@
 //   - monoidal copy spiders (out-degree >= 2: Δ ×k) and return collector bundles.
 import { collapseSys1Calls } from "@/components/Sys1Wiring"
 import type { CodemodeCall } from "@/components/CodemodeBox"
-import { extractBashCommand, parseBashSubcircuit } from "@/lib/bash-subcircuit"
-import { attachLoopProgress, inferStaticLoopCount, type LoopDeckInfo } from "@/lib/js-dataflow-runtime"
+import { attachLoopProgress, expandBashSubcircuits, inferStaticLoopCount, type LoopDeckInfo } from "@/lib/js-dataflow-runtime"
 import { parseScript, type Expr, type Pattern, type Stmt } from "@/lib/js-ast"
 import {
   classifyPureExpr,
@@ -82,6 +81,10 @@ export type DataflowNode = {
   stackMode?: "parallel" | "sequential"
   /** Statically inferred loop iteration count from AST literal bounds */
   staticIterations?: number
+  /** Per-iteration binding labels (e.g. "$id=15", "$id=23", …) for hover/drill-in */
+  iterLabels?: string[]
+  /** Explicit body node IDs when parsed directly from a structured sub-circuit (e.g. bash loop) */
+  explicitLoopBodyIds?: string[]
   /** Live iteration/progress & 3D loop deck metadata for kind === "loop" nodes */
   loopProgress?: LoopProgress
   loopInfo?: LoopDeckInfo
@@ -898,9 +901,6 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
     }
   }
 
-  // Pass 4: Compute live iteration & progress metrics for every `loop` node across its transitive body subgraph!
-  attachLoopProgress(nodes, edges, batchMembers)
-
   // Drop unmatched non-tool runtime helper calls like `models.getAvailableOfType` ONLY if they have no downstream consumers
   // (keep them if they wire into `cls` -> `models.classify`!)
   const unusedHelpers = new Set<string>()
@@ -932,37 +932,11 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
     })
   })
 
-  // Expand structured `tools.bash` calls (for-loops, pipelines, && chains, python heredocs)
-  // into nested monoidal sub-circuit stages, re-wiring downstream consumers to the final stage.
-  const bashToExpand = finalNodes.filter((n) => n.kind === "tool" && normToolName(n.toolName || n.opLabel) === "bash")
-  for (const bn of bashToExpand) {
-    const cmd = extractBashCommand(bn.call?.args || "") || extractBashCommand(bn.source)
-    if (!cmd) continue
-    const stages = parseBashSubcircuit(cmd)
-    if (!stages || stages.length < 2) continue
-    const ids = stages.map(() => nextId("sh"))
-    const outId = ids[Math.max(0, stages.findIndex((st) => st.isOut))]
-    // Whatever consumed the call's result now reads the stage that carries it
-    for (const e of finalEdges) if (e.from === bn.id) e.from = outId
-    for (const r of returns) if (r.from === bn.id) r.from = outId
-    stages.forEach((st, i) => {
-      finalNodes.push({
-        id: ids[i],
-        kind: st.kind,
-        opClass: st.opClass,
-        sym: st.sym,
-        varName: ids[i] === outId ? bn.varName : st.varName,
-        opLabel: st.opLabel,
-        detail: st.detail,
-        source: st.source,
-        line: bn.line,
-        orderGroup: bn.orderGroup,
-      })
-      for (const from of st.from.length ? st.from.map((f) => ids[f]) : [bn.id]) {
-        finalEdges.push({ id: `e_${finalEdges.length + 1}`, from, to: ids[i], kind: st.edgeKind ?? "data", label: st.edgeLabel })
-      }
-    })
-  }
+  // Expand structured `tools.bash` calls (for-loops, pipelines, && chains, python heredocs) into nested stages
+  expandBashSubcircuits(finalNodes, finalEdges, returns, normToolName, nextId)
+
+  // Pass 4: Compute live iteration, depth-stack & progress metrics across ALL loops (JS + bash/python sub-circuits)
+  attachLoopProgress(finalNodes, finalEdges, batchMembers)
 
   // Compute outgoing data/return degree per node (for monoidal copy spiders Δ ×k)
   const outDegree: Record<string, number> = {}

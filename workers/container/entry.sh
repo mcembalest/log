@@ -63,7 +63,7 @@ drop=(--clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs)
 elog=/run/egress.log
 [ -d /scratch ] && elog=/scratch/egress.log
 : > "$elog" && chmod 666 "$elog"
-env -u CLAUDE_CODE_OAUTH_TOKEN LOG_EGRESS_LOG=$elog setpriv --reuid="$puid" --regid="$puid" "${drop[@]}" -- node /opt/log-worker/egress.mjs < /dev/null > /dev/null 2>&1 &
+env -u CLAUDE_CODE_OAUTH_TOKEN -u GEMINI_API_KEY LOG_EGRESS_LOG=$elog setpriv --reuid="$puid" --regid="$puid" "${drop[@]}" -- node /opt/log-worker/egress.mjs < /dev/null > /dev/null 2>&1 &
 for _ in $(seq 50); do (: < /dev/tcp/127.0.0.1/3128) 2> /dev/null && break; sleep 0.1; done
 (: < /dev/tcp/127.0.0.1/3128) 2> /dev/null || { echo "entry: the egress proxy didn't start" >&2; exit 1; }
 p=http://127.0.0.1:3128

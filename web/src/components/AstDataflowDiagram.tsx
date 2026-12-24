@@ -191,6 +191,7 @@ function PureChip({
   highlighted,
   live,
   enclosedInDeck,
+  suppressTitle,
   onHover,
   onSelect,
 }: {
@@ -201,6 +202,7 @@ function PureChip({
   highlighted: boolean
   live?: boolean
   enclosedInDeck?: boolean
+  suppressTitle?: boolean
   onHover: (over: boolean, el?: SVGGElement | null) => void
   onSelect?: (node: DataflowNode, iterIndex?: number) => void
 }) {
@@ -261,7 +263,7 @@ function PureChip({
       }
       className="group cursor-pointer outline-none"
     >
-      <title>{tip}</title>
+      {!suppressTitle && <title>{tip}</title>}
       {standaloneDepth >= 2 && (
         <CircuitDepthPlates
           x={x}
@@ -820,6 +822,7 @@ export function AstDataflowDiagram({
                   stackMode={p.node.stackMode}
                   dimmed={dim}
                   highlighted={hot}
+                  suppressTitle={gwernEnabled}
                   onHover={(over, el) => handleNodeHover(p.node, over, el)}
                   onSelect={onSelectNode ? () => handleSelectAndHarden(p.node) : undefined}
                   onSelectIteration={onSelectNode ? (k) => handleSelectAndHarden(p.node, k) : undefined}
@@ -836,6 +839,7 @@ export function AstDataflowDiagram({
                 highlighted={hot}
                 live={summary?.live}
                 enclosedInDeck={enclosedLoopSet.has(p.node.id)}
+                suppressTitle={gwernEnabled}
                 onHover={(over, el) => handleNodeHover(p.node, over, el)}
                 onSelect={onSelectNode ? handleSelectAndHarden : undefined}
               />

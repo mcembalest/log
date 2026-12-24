@@ -12,10 +12,36 @@ export type Setting = Common &
     | { type: "number"; value: number; default: number; min: number; max: number; step?: number; unit?: string }
     | { type: "text"; value: string; default: string }
     | { type: "list"; value: string[]; default: string[]; options: Record<string, string>; ordered?: boolean }
+    | { type: "ids"; value: number[]; default: number[] }
   )
 export type Change = { path: string; from: unknown; to: unknown }
 export type Generation = { n: number; at: number; by: string; why?: string; changes: Change[] }
 export type Watcher = { id: number; thread: number; title?: string; name: string; source: string; every: number; cap: number; on: boolean; capped: boolean; last: number | null }
+export type ActivityWatcher = { id: number; thread: number; name: string; source: string; every: number; cap: number; on: boolean; effective: boolean; capped: boolean; last: number | null; runs7d: number }
+export type ActivityNode = {
+  id: number
+  title: string
+  kind: "main" | "room" | "artifact"
+  parent: number | null
+  mutedSelf: boolean
+  mutedBy: number | null
+  mutedByTitle: string | null
+  watchers: ActivityWatcher[]
+  activeWatchers: number
+  totalWatchers: number
+  runs7d: number
+  children: ActivityNode[]
+}
+export type ActivitySnapshot = {
+  mutedRooms: number[]
+  mutedThreads: number[]
+  activeWatchers: number
+  totalWatchers: number
+  runs7d: number
+  plugins: { id: string; label: string; on: boolean }[]
+  nightly: { on: boolean; time: string; model: string; account: string; jobs: string[] }
+  tree: ActivityNode[]
+}
 export type PickOption = { id: string; label: string; set: Record<string, unknown>; plan?: string; account?: "ap" | "personal"; quota?: string; who?: string; email?: string; how?: string; ready?: boolean }
 export type Pick = { label: string; current: string; options: PickOption[]; unlisted?: string; instead?: { label: string; model: string } }
 export type Config = {
@@ -25,6 +51,7 @@ export type Config = {
   settings: Setting[]
   generations: Generation[]
   watchers: Watcher[]
+  activity?: ActivitySnapshot
   picks: { threads: Pick; workers: Pick; nightly: Pick }
 }
 
@@ -98,6 +125,10 @@ export const show = (s: Setting, v: unknown = s.value): string => {
       const l = v as string[]
       if (s.ordered) return l.map((x) => s.options[x] ?? x).join(", then ") || "None"
       return l.length === Object.keys(s.options).length ? "All" : l.map((x) => s.options[x] ?? x).join(", ") || "None"
+    }
+    case "ids": {
+      const l = (v as number[]) ?? []
+      return l.length ? `${l.length} muted` : "None"
     }
   }
 }

@@ -298,6 +298,7 @@ export function MorphismBox({
   stackMode,
   dimmed,
   highlighted,
+  suppressTitle,
   onHover,
   onSelect,
   onSelectIteration,
@@ -316,6 +317,7 @@ export function MorphismBox({
   stackMode?: DepthMode
   dimmed?: boolean
   highlighted?: boolean
+  suppressTitle?: boolean
   onHover?: (over: boolean, el?: SVGGElement | null) => void
   onSelect?: (call: CodemodeCall) => void
   onSelectIteration?: (k: number) => void
@@ -483,7 +485,7 @@ export function MorphismBox({
       }
       className={cn("group cursor-pointer outline-none", bad && "text-red-500", running && "animate-pulse")}
     >
-      <title>{tip}</title>
+      {!suppressTitle && <title>{tip}</title>}
       {depthCount >= 2 && (
         <CircuitDepthPlates
           x={x}

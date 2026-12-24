@@ -1,12 +1,14 @@
 // The config over HTTP, for the contact card (web/src/components/settings) and anyone with the local token:
-//   GET  /api/config       groups, every setting (its value, default, and who last changed it), newest generations, and config.json mirror
+//   GET  /api/config       groups, every setting (its value, default, and who last changed it), newest generations, activity tree, and config.json mirror
 //   GET  /api/config/file  standalone declarative JSON config (?all=1 includes defaults)
+//   GET  /api/activity     hierarchical room/thread activity tree, 7d wakes, plugins and nightly routine
 //   POST /api/config       {set: {path: value}} (null: back to default), {replace: {...}} (declarative file apply), or {to: n} (rollback)
 //   POST /api/watchers     {id, on}  pauses or resumes one thread's watcher (listeners.ts), which is that thread's, not config
 // Most settings are read where they are used, so a change needs nothing more; `effects` are the few that must also act.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { planChanged } from "../harness/agy.ts";
 import { set as setState } from "./state.ts";
+import { buildActivitySnapshot, type WorkspaceTree } from "./activity.ts";
 import { type Ask, change, changesOf, config, configFile, exportConfig, GROUPS, generations, type Path, plan, SCHEMA, syncFile } from "./config.ts";
 
 type Watcher = { id: number; thread: number; name: string; source: string; every: number; cap: number; paused: number; last_run: number | null };
@@ -20,15 +22,17 @@ type Options = {
 	picks: () => Promise<unknown>; // the models threads, workers and the night can run on (harness/drivers.ts)
 	watchers: { all: () => Watcher[]; setPaused: (id: number, p: number) => unknown };
 	threadTitle: (id: number) => string | undefined;
+	tree?: () => WorkspaceTree;
 };
 const started = Date.now();
 const SHOWN = 30;
 
-export const configView = ({ home, watchers, threadTitle }: Pick<Options, "home" | "watchers" | "threadTitle">) => {
+export const configView = ({ home, watchers, threadTitle, tree }: Pick<Options, "home" | "watchers" | "threadTitle" | "tree">) => {
 	const synced = syncFile(home);
 	if (synced.error) console.log(`log: config sync skipped: ${synced.error}`);
 	const gens = generations(home, 1000), values = config(home);
 	const log = gens.map((g, i) => ({ n: g.n, at: g.at, by: g.by, why: g.why, changes: changesOf(g, gens[i + 1]) }));
+	const allWatchers = watchers.all();
 	return {
 		file: configFile(home),
 		declarative: exportConfig(home),
@@ -39,7 +43,8 @@ export const configView = ({ home, watchers, threadTitle }: Pick<Options, "home"
 			return { path, ...f, value: values[path], ...(last && { last: { n: last.n, at: last.at, by: last.by } }), ...("applies" in f && last && last.n > 1 && last.at > started && { waiting: true }) };
 		}),
 		generations: log.slice(0, SHOWN),
-		watchers: watchers.all().map((w) => ({ id: w.id, thread: w.thread, title: threadTitle(w.thread), name: w.name, source: w.source, every: w.every, cap: w.cap, on: !w.paused, capped: w.paused === 2, last: w.last_run })),
+		watchers: allWatchers.map((w) => ({ id: w.id, thread: w.thread, title: threadTitle(w.thread), name: w.name, source: w.source, every: w.every, cap: w.cap, on: !w.paused, capped: w.paused === 2, last: w.last_run })),
+		...(tree && { activity: buildActivitySnapshot({ home, tree: tree(), watchers: allWatchers }) }),
 	};
 };
 
@@ -48,6 +53,10 @@ export const configRoutes = (o: Options) => async (req: IncomingMessage, res: Se
 	if (url.pathname === "/api/config/file" && req.method === "GET") {
 		syncFile(o.home);
 		return o.json(req, res, exportConfig(o.home, { full: url.searchParams.get("all") === "1" })), true;
+	}
+	if (url.pathname === "/api/activity" && req.method === "GET") {
+		const tree = o.tree?.() ?? { root: 1, rooms: [], artifacts: [] };
+		return o.json(req, res, buildActivitySnapshot({ home: o.home, tree, watchers: o.watchers.all() })), true;
 	}
 	if (url.pathname === "/api/config" && req.method === "GET") return o.json(req, res, { ...configView(o), picks: await o.picks() }), true;
 	if (url.pathname === "/api/config" && req.method === "POST") {

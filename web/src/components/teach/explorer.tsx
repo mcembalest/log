@@ -1,77 +1,174 @@
-// How Log works, the Explorer tab: one connected universe across five orthogonal lenses.
-// Atlas: all of the user's work, spend, mail and accumulated knowledge by room and thread (components/explorer/Atlas).
-// Pulse: the live system bus, replayable across the week with live moves in flight (components/explorer/Explorer).
-// Worldline: every lane extended in time (24h or 7d), expandable down to model and tool calls (components/explorer/Worldline).
-// Meaning: one thread's path through meaning, zooming into semantic regions (components/explorer/Meaning).
-// Services: background daemons' last 24h heartbeat (components/services/Day).
-import { useState } from "react"
+// Log Explorer: three fresh, live-wired lenses over the whole system — zero embeddings viz, zero stale cruft.
+// - Universe: continuous semantic-zoom spatial floorplan of rooms & threads with on-demand routing arcs.
+// - Almanac: living editorial broadsheet of operations, spend, day book, circadian rhythm, moves & knowledge.
+// - Tape: polyphonic chronophotographic score with scrubbable playhead, Solo/Mute, routing arcs & Bertin matrix.
+import { useEffect, useRef, useState } from "react"
+import { RefreshCw, Search, X } from "lucide-react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { ExplorerPicture } from "@/components/explorer/Explorer"
-import { Atlas } from "@/components/explorer/Atlas"
-import { Meaning } from "@/components/explorer/Meaning"
-import { Worldline } from "@/components/explorer/Worldline"
-import { ServicesDay, serviceUp, useServices } from "@/components/services/Day"
+import { Skeleton } from "@/components/ui/skeleton"
+import { useAtlas, useMoves } from "@/components/explorer/types"
+import { UniverseView } from "@/components/explorer/UniverseView"
+import { AlmanacView } from "@/components/explorer/AlmanacView"
+import { TapeView } from "@/components/explorer/TapeView"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 import { Surface } from "./kit"
 
-type Lens = "atlas" | "now" | "worldline" | "meaning" | "services"
-
-function Services({ d }: { d?: ReturnType<typeof useServices> }) {
-  return d ? <ServicesDay d={d} /> : <div className="h-64 animate-pulse rounded-md bg-muted/40" />
-}
+type Lens = "universe" | "almanac" | "tape"
+type Span = "1" | "7" | "30"
 
 export default function ExplorerLesson() {
-  const [saved, setWhen] = useView<string>("explorer.when", "atlas")
-  const [span, setSpan] = useView<"day" | "week">("explorer.worldline.span", saved === "day" ? "day" : "week")
-  const [focusThread, setFocusThread] = useState<string>()
-  const [, setMeaningThread] = useView<string>("explorer.meaning.thread", "1")
-  const svc = useServices()
-  const anyDown = svc?.services?.some((s) => !serviceUp(s)) ?? false
-  const when: Lens =
-    saved === "now" || saved === "worldline" || saved === "meaning" || saved === "services"
-      ? saved
-      : saved === "day" || saved === "week"
-        ? "worldline"
-        : "atlas"
+  const [savedLens, setLens] = useView<string>("explorer.lens", "universe")
+  const [savedSpan, setSpan] = useView<string>("explorer.days", "7")
+  const [query, setQuery] = useState("")
+  const [topicFilter, setTopicFilter] = useState<string>()
+  const [focusThread, setFocusThread] = useState<number>()
+  const [nonce, setNonce] = useState(0)
+  const searchRef = useRef<HTMLInputElement>(null)
 
-  const jumpWorldline = (threadId?: string, nextSpan?: "day" | "week") => {
-    if (nextSpan) setSpan(nextSpan)
-    if (threadId) setFocusThread(threadId)
-    setWhen("worldline")
+  const lens: Lens = savedLens === "almanac" || savedLens === "tape" ? savedLens : "universe"
+  const span: Span = savedSpan === "1" || savedSpan === "30" ? savedSpan : "7"
+  const days = Number(span)
+
+  const { data: atlas, loading: atlasLoading, failed } = useAtlas(days, nonce)
+  const { data: moves, loading: movesLoading } = useMoves(days, nonce)
+
+  // Press "/" to focus Spotlight filter anywhere in Explorer.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === "INPUT" || tag === "TEXTAREA" || (e.target as HTMLElement | null)?.isContentEditable) return
+      e.preventDefault()
+      searchRef.current?.focus()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [])
+
+  const jumpTape = (threadId: number) => {
+    setFocusThread(threadId)
+    setLens("tape")
   }
-  const jumpMeaning = (threadId: string) => {
-    setMeaningThread(threadId)
-    setWhen("meaning")
-  }
+
+  const refreshing = atlasLoading || movesLoading
 
   return (
     <Surface tab="explorer">
-      <ToggleGroup type="single" variant="outline" size="sm" spacing={0} value={when} onValueChange={(v) => v && setWhen(v as Lens)} className="max-w-full self-start overflow-x-auto [&_button]:px-2.5 sm:[&_button]:px-3" data-explorer-when>
-        <ToggleGroupItem value="atlas">Atlas</ToggleGroupItem>
-        <ToggleGroupItem value="now">Pulse</ToggleGroupItem>
-        <ToggleGroupItem value="worldline">Worldline</ToggleGroupItem>
-        <ToggleGroupItem value="meaning">Meaning</ToggleGroupItem>
-        <ToggleGroupItem value="services" className="gap-1.5">
-          {svc && <span className={cn("size-1.5 rounded-full", anyDown ? "bg-destructive" : "bg-emerald-500")} />}
-          Services
-        </ToggleGroupItem>
-      </ToggleGroup>
-      {when === "atlas" ? (
-        <Atlas
-          onWorldline={(id) => jumpWorldline(String(id), "week")}
-          onMeaning={(id) => jumpMeaning(String(id))}
-          onServices={() => setWhen("services")}
-        />
-      ) : when === "now" ? (
-        <ExplorerPicture onWorldline={(id) => jumpWorldline(id, "day")} />
-      ) : when === "meaning" ? (
-        <Meaning />
-      ) : when === "services" ? (
-        <Services d={svc} />
-      ) : (
-        <Worldline span={span} onSpan={setSpan} focus={focusThread} />
-      )}
+      <div className="flex flex-col gap-3" data-explorer>
+        {/* Top unified control strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={lens}
+              onValueChange={(v) => v && setLens(v as Lens)}
+              className="[&_button]:h-8 [&_button]:px-3 [&_button]:text-xs"
+              data-explorer-lens
+            >
+              <ToggleGroupItem value="universe">Universe</ToggleGroupItem>
+              <ToggleGroupItem value="almanac">Almanac</ToggleGroupItem>
+              <ToggleGroupItem value="tape">Tape</ToggleGroupItem>
+            </ToggleGroup>
+
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={span}
+              onValueChange={(v) => v && setSpan(v as Span)}
+              className="[&_button]:h-8 [&_button]:px-2.5 [&_button]:font-mono [&_button]:text-xs"
+              data-explorer-span
+            >
+              <ToggleGroupItem value="1">24h</ToggleGroupItem>
+              <ToggleGroupItem value="7">7d</ToggleGroupItem>
+              <ToggleGroupItem value="30">30d</ToggleGroupItem>
+            </ToggleGroup>
+          </div>
+
+          <div className="flex flex-1 items-center justify-end gap-1.5 sm:flex-initial">
+            <div className="relative flex-1 sm:w-56 sm:flex-initial">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <input
+                ref={searchRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation()
+                    if (query) setQuery("")
+                    else searchRef.current?.blur()
+                  }
+                }}
+                placeholder="Filter threads, todos, memory (/)"
+                className="h-8 w-full rounded-md border bg-background pr-7 pl-8 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-foreground/40"
+              />
+              {query && (
+                <button
+                  type="button"
+                  aria-label="Clear filter"
+                  onClick={() => setQuery("")}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setNonce((n) => n + 1)}
+              title="Refresh live data"
+              aria-label="Refresh live data"
+              className="flex size-8 shrink-0 items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        {failed ? (
+          <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
+            Couldn't load Explorer data.
+          </div>
+        ) : !atlas ? (
+          <div className="flex flex-col gap-3">
+            <Skeleton className="h-14 w-full rounded-lg bg-muted/40" />
+            <Skeleton className="h-[460px] w-full rounded-lg bg-muted/40" />
+          </div>
+        ) : lens === "universe" ? (
+          <UniverseView
+            data={atlas}
+            moves={moves}
+            query={query}
+            topicFilter={topicFilter}
+            onTopicFilter={setTopicFilter}
+            onJumpTape={jumpTape}
+          />
+        ) : lens === "almanac" ? (
+          <AlmanacView
+            data={atlas}
+            moves={moves}
+            query={query}
+            topicFilter={topicFilter}
+            onTopicFilter={setTopicFilter}
+            onJumpTape={jumpTape}
+          />
+        ) : (
+          <TapeView
+            data={atlas}
+            moves={moves}
+            query={query}
+            focusThread={focusThread}
+            onClearFocus={() => setFocusThread(undefined)}
+          />
+        )}
+      </div>
     </Surface>
   )
 }

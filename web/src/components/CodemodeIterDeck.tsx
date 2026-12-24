@@ -46,9 +46,9 @@ export function extractIterDeckItems(node?: DataflowNode): IterDeckItem[] {
     return slices.map((sl) => ({
       k: sl.k,
       status: sl.status,
-      label: sl.calls.map((c) => c.name).join(" → "),
+      label: sl.label || sl.calls.map((c) => c.name).join(" → ") || `iteration ${sl.k}`,
       ms: sl.durationMs,
-      bytes: sl.bytes,
+      bytes: sl.bytes || undefined,
       slice: sl,
     }))
   }
@@ -183,8 +183,8 @@ export function CodemodeIterDeck({
         })}
       </div>
 
-      {/* When inspecting a single loop iteration slice (multiple calls in iteration k) */}
-      {selected?.slice && (
+      {/* When inspecting a single loop iteration slice (multiple calls in iteration k, or static shell/python binding) */}
+      {selected?.slice && selected.slice.calls.length > 0 && (
         <div className="mt-1 flex flex-col gap-1.5 border-t border-border/50 pt-2.5">
           <div className="flex items-center justify-between font-mono text-[10.5px] text-muted-foreground">
             <span>Iteration k={selected.k} calls ({selected.slice.calls.length})</span>
@@ -210,6 +210,15 @@ export function CodemodeIterDeck({
               </button>
             ))}
           </div>
+        </div>
+      )}
+      {selected?.slice && selected.slice.calls.length === 0 && selected.slice.label && (
+        <div className="mt-1 flex items-center justify-between gap-2 border-t border-border/50 pt-2 font-mono text-[11px] text-muted-foreground">
+          <span>
+            Iteration <span className="font-semibold text-foreground">k={selected.k}</span> binding:{" "}
+            <code className="rounded bg-muted px-1.5 py-px text-foreground">{selected.slice.label}</code>
+          </span>
+          <span className="text-[10px]">executed inside shell loop</span>
         </div>
       )}
 

@@ -31,14 +31,13 @@ import { standingForPrompt, standingSection, standingTool } from "./memory/stand
 import { keysSection, keysTool, openKeys } from "./memory/keys.ts";
 import { memoryDb, memoryTool } from "./memory/memtable.ts";
 import { handleExplorer, hear } from "./explorer/http.ts";
-import { keepFresh } from "./explorer/semantic.ts";
 import { openRecall, withRecall } from "./memory/recall.ts";
 import { readTopic, stringOf } from "./memory/memtable.ts";
 import { senderScope, submitOnce } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
 import { cuttable, interrupt } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
-import { AP_KEY_ITEM, hasKey, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
+import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./ref/files.ts";
 import { freshPrompt, handleMemory, pinnedSection, pinSections } from "./memory/memory.ts";
@@ -68,6 +67,7 @@ import { THIRD, thirdInput } from "./artifacts/docs.ts";
 import { artifactExtension } from "./artifacts/tool.ts";
 import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile, rendersAsPage, tailnetOrigin, toEmbed, tokenFile, webOrigins } from "./server/origin.ts";
 import { drivers, notReady, signedIn, warmAccounts } from "./harness/drivers.ts";
+import { isThreadMuted } from "./server/activity.ts";
 import { conf, importOld } from "./server/config.ts";
 import { configRoutes } from "./server/config-api.ts";
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, writePlugin } from "./harness/agy.ts";
@@ -614,7 +614,6 @@ const runBackup = () => existsSync(join(dir, "server", "backup.ts")) &&
 	});
 runBackup();
 setInterval(runBackup, 3_600_000).unref();
-keepFresh({ dbPath, storePath: `${home}/semantic.sqlite` });
 // Recall (recall.ts): memory and the user's past words near a new message of their ride along with it, in the threads listed in
 // <home>/recall.json.
 const recaller = openRecall({ dbPath, home, classify: decide });
@@ -702,18 +701,16 @@ const secretsView = secrets(home, {
 		await root.submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at } }, whenBusy: "followUp" }, ctx).catch((e) => console.log("log: secret note failed", e.message));
 	},
 });
+const workspaceTree = () => ({ root: root.id, rooms: artifacts.rooms(), artifacts: artifacts.list() });
 const configApi = configRoutes({
 	home, json, body, sender,
-	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath, workerReady: { ap: hasKey(AP_KEY_ITEM), personal: hasKey(PERSONAL_KEY_ITEM) } })),
-	watchers: listenerStore, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)),
+	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath, workerReady: { ap: hasKey(AP_KEY_ITEM), personal: hasKey(PERSONAL_KEY_ITEM) }, geminiReady: { ap: hasKey(AP_GEMINI_KEY_ITEM), personal: hasKey(PERSONAL_GEMINI_KEY_ITEM) } })),
+	watchers: listenerStore, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)), tree: workspaceTree,
 	refuse: (set) => {
 		const m = set["threads.model"] === undefined ? undefined : resolveModelChoice(String(set["threads.model"]), { authPath, home });
-		return m && !m.ok ? m.error : notReady(set, authPath, (a) => hasKey(a === "personal" ? PERSONAL_KEY_ITEM : AP_KEY_ITEM));
+		return m && !m.ok ? m.error : notReady(set, authPath, (a) => hasKey(a === "personal" ? PERSONAL_KEY_ITEM : AP_KEY_ITEM), (a) => hasKey(a === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM), home);
 	},
-	effects: async (paths) => {
-		if (paths.includes("threads.model")) await setModel(conf("threads.model", home));
-		broadcast({ type: "config" });
-	},
+	effects: async (paths) => { if (paths.includes("threads.model")) await setModel(conf("threads.model", home)); broadcast({ type: "config" }); },
 });
 const todoDetail = todoView({ todos: () => todos, messages: () => messages, threadMessages: (id) => artifacts.threadMessages(id ?? TODOS_THREAD), dbPath, jobs: () => jobStore.all() });
 // The job records over time, for the Usage modal's Workers view: GET /api/jobs.
@@ -761,6 +758,7 @@ for (const ext of plugins.extensions()) registry.install(ext);
 startListeners({
 	store: listenerStore,
 	sources: listenerSources,
+	shouldSkip: (l) => isThreadMuted(l.thread, workspaceTree(), home).muted,
 	deliver: async (thread, text) => {
 		const conv = await harness.conversation(thread, ctx).catch(() => undefined);
 		if (!conv) throw new Error(`thread ${thread} is gone`);

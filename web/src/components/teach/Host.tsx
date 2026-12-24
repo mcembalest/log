@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { openTeach } from "@/lib/modals"
 import { LESSONS, tabOf, type Topic } from "@/lib/teach"
+import { cn } from "@/lib/utils"
 
 const Lessons = lazy(() => import("./lessons"))
 
@@ -54,7 +55,7 @@ export function Lesson({ topic, onClose }: { topic: Topic; onClose: () => void }
     <Modal wide title="How Log works" icon={<img src="/log.svg" alt="" className="size-6 rounded-full ring-1 ring-black/5 dark:ring-white/10" />} onClose={onClose} data-modal="teach">
       {/* --panel: the modal's own background (Modal.tsx: bg-background, and bg-card in a dark Drawer), for the
           diagrams' label halos (kit Label). */}
-      <div className="px-4 pt-3 pb-8 [--panel:var(--background)] sm:px-8 sm:pt-4 dark:in-data-[vaul-drawer-direction]:[--panel:var(--card)]">
+      <div className={cn("pt-3 pb-8 [--panel:var(--background)] sm:pt-4 dark:in-data-[vaul-drawer-direction]:[--panel:var(--card)]", tab === "explorer" ? "px-3 sm:px-6" : "px-4 sm:px-8")}>
         <Tabs value={tab} onValueChange={(t) => openTeach(t as Topic)} className="mb-3 gap-2">
           <TabRow tab={tab} />
         </Tabs>

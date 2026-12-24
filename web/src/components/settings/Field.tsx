@@ -88,12 +88,42 @@ function List({ s }: { s: Extract<Setting, { type: "list" }> }) {
   )
 }
 
+function IdList({ s, id }: { s: Extract<Setting, { type: "ids" }>; id: string }) {
+  const text = s.value.join(", ")
+  const [draft, setDraft] = useState(text)
+  useEffect(() => setDraft(text), [text])
+  const commit = () => {
+    if (draft.trim() === text) return
+    const nums = draft.split(/[\s,]+/).filter(Boolean).map(Number)
+    if (nums.some((n) => !Number.isInteger(n) || n <= 0)) return setDraft(text)
+    save(s, [...new Set(nums)].sort((a, b) => a - b))
+  }
+  return (
+    <Input
+      id={id}
+      value={draft}
+      placeholder="None"
+      spellCheck={false}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur()
+        if (e.key === "Escape") {
+          e.stopPropagation()
+          setDraft(text)
+        }
+      }}
+      className="w-full font-mono text-xs"
+    />
+  )
+}
+
 export function Field({ s }: { s: Setting }) {
   const [open, setOpen] = useState(false)
   const id = useId()
   const mobile = useMobile()
   const changed = !isDefault(s)
-  const under = s.type === "list" || s.type === "text" // too wide to sit beside its name
+  const under = s.type === "list" || s.type === "text" || s.type === "ids" // too wide to sit beside its name
   const control =
     s.type === "switch" ? (
       <Switch id={id} aria-label={s.label} checked={s.value} onCheckedChange={(v) => save(s, v)} />
@@ -112,6 +142,8 @@ export function Field({ s }: { s: Setting }) {
       </Select>
     ) : s.type === "list" ? (
       <List s={s} />
+    ) : s.type === "ids" ? (
+      <IdList s={s} id={id} />
     ) : (
       <Typed s={s} id={id} />
     )

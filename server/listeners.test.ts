@@ -49,6 +49,7 @@ describe("dailySource", () => {
 		const r1 = await src.poll(l.params, cur0, l);
 		assert.deepEqual(r1.ids, ["daily-50-2026-12-18"]);
 		const ev = await src.event(r1.ids[0]);
+		assert.ok(ev);
 		const note = src.note(l, ev);
 		assert.match(note, /^\[event · reminder e3-results\] E3 ladder runs should be done/);
 		assert.match(note, /Listener #50, daily at 10:30/);
@@ -103,7 +104,9 @@ describe("dailySource", () => {
 		t = localMs(2026, 12, 18, 7, 40);
 		const r = await src.poll(round.params, cur0, round);
 		assert.deepEqual(r.ids, ["daily-23-2026-12-18"]);
-		const note = src.note(round, await src.event(r.ids[0]));
+		const ev = await src.event(r.ids[0]);
+		assert.ok(ev);
+		const note = src.note(round, ev);
 		assert.match(note, /^\[event · daily round\] ∂team:/);
 	});
 });

@@ -11,12 +11,13 @@
 // replyRun resumes the same conversation with the answer.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { conf } from "../server/config.ts";
-import { PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
+import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
 import { claimRun, listRuns, readRun, unsettledRuns } from "../server/runs.ts";
 import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
@@ -31,7 +32,35 @@ const START_MS = 60_000; // a queued job whose window never ran it is failed aft
 const RULES = "You are running unattended as a job: nobody sees questions as you go. End your last message with one line: DONE: and the result, FAILED: and why, or ASK: and the question if you need an answer before you can go on.";
 const AP_KEY_ITEM = "log-worker-claude"; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
 export const PERSONAL_KEY_ITEM = "log-worker-claude-personal"; // a contained job's own sign-in on the personal plan
+export const AP_GEMINI_KEY_ITEM = "gemini-api-work"; // AP Tier 3 Gemini API key (covered by credits)
+export const PERSONAL_GEMINI_KEY_ITEM = "gemini-api"; // Personal Gemini API key
 export { AP_KEY_ITEM };
+const PI_BIN = join(homedir(), ".local", "bin", "pi");
+const PI_MODELS_JSON = JSON.stringify({
+	providers: {
+		google: {
+			models: [
+				{
+					id: "gemini-4-helium",
+					name: "Gemini 4 Helium",
+					api: "google-generative-ai",
+					reasoning: true,
+					input: ["text", "image"],
+					cost: { input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0 },
+					contextWindow: 1_048_576,
+					maxTokens: 65_536,
+				},
+			],
+		},
+	},
+}, null, 2);
+const ensurePiAgentDir = (home: string): string => {
+	const dir = join(home, "pi-worker");
+	mkdirSync(dir, { recursive: true });
+	const p = join(dir, "models.json");
+	if (!existsSync(p) || readFileSync(p, "utf8") !== PI_MODELS_JSON) writeFileSync(p, PI_MODELS_JSON);
+	return dir;
+};
 const CONTAINED_BIN = join(dirname(fileURLToPath(import.meta.url)), "contained");
 const CONTAINER_BIN = process.env.CONTAINER || join(process.env.HOME || "", ".local/container/bin/container");
 
@@ -137,6 +166,7 @@ export type StreamEvent =
 			turns?: number;
 			durationMs?: number;
 			sessionId?: string;
+			cumulativeCost?: boolean;
 	  };
 
 const sumUsage = (u: any) => {
@@ -200,6 +230,79 @@ export const parseStreamLine = (line: string): StreamEvent | undefined => {
 			turns: typeof msg.num_turns === "number" ? msg.num_turns : undefined,
 			durationMs: typeof msg.duration_ms === "number" ? msg.duration_ms : undefined,
 			sessionId: typeof msg.session_id === "string" ? msg.session_id : undefined,
+		};
+	}
+	// pi --mode json NDJSON events (used by Gemini Helium/Neon workers).
+	if (msg.type === "session" && typeof msg.id === "string") {
+		return { kind: "init", sessionId: msg.id };
+	}
+	if (
+		msg.type === "agent_start" ||
+		msg.type === "agent_settled" ||
+		msg.type === "turn_start" ||
+		msg.type === "turn_end" ||
+		msg.type === "message_start" ||
+		msg.type === "message_update" ||
+		msg.type === "tool_execution_start" ||
+		msg.type === "tool_execution_update"
+	) {
+		return { kind: "ignore" };
+	}
+	if (msg.type === "tool_execution_end") {
+		const txt = typeof msg.result === "string" ? msg.result : JSON.stringify(msg.result ?? msg.toolName ?? "");
+		return { kind: "tool_result", isError: Boolean(msg.isError), preview: oneLine(txt, 140) };
+	}
+	if (msg.type === "message_end") {
+		const m = msg.message;
+		if (m?.role !== "assistant") return { kind: "ignore" };
+		const content = Array.isArray(m.content) ? m.content : [];
+		const tools: string[] = [];
+		const texts: string[] = [];
+		for (const block of content) {
+			if ((block?.type === "toolCall" || block?.type === "tool_use") && block.name) tools.push(String(block.name));
+			else if (block?.type === "text" && block.text) texts.push(String(block.text));
+		}
+		const u = m.usage;
+		const tokens = u ? Number(u.totalTokens ?? Number(u.input ?? 0) + Number(u.output ?? 0) + Number(u.cacheRead ?? 0) + Number(u.cacheWrite ?? 0)) : undefined;
+		return { kind: "assistant", tools, text: texts.join("\n").trim() || undefined, tokens };
+	}
+	if (msg.type === "agent_end" && Array.isArray(msg.messages)) {
+		let input = 0, output = 0, cacheRead = 0, cacheWrite = 0, tokens = 0, cost = 0, turns = 0, durationMs = 0;
+		let last: any;
+		for (const m of msg.messages) {
+			if (m?.role !== "assistant") continue;
+			last = m;
+			turns += 1;
+			const u = m.usage;
+			if (u && typeof u === "object") {
+				const i = Number(u.input ?? 0), o = Number(u.output ?? 0), cr = Number(u.cacheRead ?? 0), cw = Number(u.cacheWrite ?? 0);
+				input += i;
+				output += o;
+				cacheRead += cr;
+				cacheWrite += cw;
+				tokens += Number(u.totalTokens ?? i + o + cr + cw);
+				cost += Number(u.cost?.total ?? 0);
+			}
+			if (typeof m.durationMs === "number") durationMs += m.durationMs;
+		}
+		const content = Array.isArray(last?.content) ? last.content : [];
+		const text = content.filter((b: any) => b?.type === "text" && b.text).map((b: any) => String(b.text)).join("\n").trim() || String(last?.errorMessage ?? "");
+		const stop = String(last?.stopReason ?? "stop");
+		const isError = stop === "error" || stop === "aborted" || Boolean(last?.errorMessage);
+		return {
+			kind: "result",
+			subtype: isError ? (stop || "error") : "success",
+			isError,
+			text,
+			cost,
+			tokens,
+			input,
+			output,
+			cacheRead,
+			cacheWrite,
+			turns,
+			durationMs: durationMs || undefined,
+			cumulativeCost: false,
 		};
 	}
 	return undefined;
@@ -343,11 +446,30 @@ export const kickDependents = (home = logHome()) => {
 };
 
 // What a job runs: its program, its environment, and what goes in on stdin.
-const commandOf = (store: Store, job: RunRecord): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
+const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
 	if (job.kind === "shell") return { bin: "sh", args: ["-c", job.cmd ?? ""], env: process.env };
-	const model = ["--model", job.model ?? conf("workers.model"), "--append-system-prompt", RULES];
-	const resume = job.resume ? ["--resume", job.resume] : [];
+	const modelId = job.model ?? conf("workers.model", home);
 	const personal = job.account === "personal";
+	if (isGeminiWorkerModel(modelId)) {
+		const gModel = geminiWorkerModelId(modelId);
+		const keyItem = personal ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
+		const piArgs = ["--provider", "google", "--model", gModel, "--mode", "json", "--append-system-prompt", RULES, "-p", ...(job.resume ? ["--session", job.resume] : [])];
+		if (job.contained) {
+			return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--pi", ...piArgs], env: { ...process.env, LOG_WORKER_KEY: keyItem }, input: job.prompt };
+		}
+		const agentDir = ensurePiAgentDir(home);
+		const sessDir = join(home, "jobs", "pi-sessions", job.id);
+		mkdirSync(sessDir, { recursive: true });
+		const gKey = readKey(keyItem);
+		return {
+			bin: PI_BIN,
+			args: ["--agent-dir", agentDir, "--session-dir", sessDir, ...piArgs],
+			env: gKey ? { ...process.env, GEMINI_API_KEY: gKey } : process.env,
+			input: job.prompt,
+		};
+	}
+	const model = ["--model", modelId, "--append-system-prompt", RULES];
+	const resume = job.resume ? ["--resume", job.resume] : [];
 	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: { ...process.env, LOG_WORKER_KEY: personal ? PERSONAL_KEY_ITEM : AP_KEY_ITEM }, input: job.prompt };
 	const apToken = personal ? undefined : readKey(AP_KEY_ITEM);
 	return {
@@ -375,7 +497,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 	say(`${job.name} (${[job.kind === "shell" ? job.cmd : (job.model ?? conf("workers.model")), job.contained && "contained", job.cwd].filter(Boolean).join(", ")})`);
 
 	return new Promise((done) => {
-		const { bin, args, env, input } = commandOf(store, job);
+		const { bin, args, env, input } = commandOf(store, job, home);
 		const child = spawn(bin, args, { cwd: job.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
 		job.child = child.pid;
 		store.write(job);
@@ -428,8 +550,8 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 				Object.assign(job.progress, { turns: ev.turns, cost: ev.cost, tokens: ev.tokens, sessionId: ev.sessionId ?? job.progress.sessionId });
 				const u = job.usage;
 				const plus = (k: "calls" | "tokens" | "cost" | "input" | "output" | "cacheRead" | "cacheWrite", v = 0) => (u?.[k] ?? 0) + v;
-				// Claude's total_cost_usd covers the whole conversation, so a reply's replaces the sum; its token counts are the attempt's own.
-				const cost = job.resume && ev.sessionId === job.resume ? (ev.cost ?? u?.cost ?? 0) : plus("cost", ev.cost);
+				// Claude's total_cost_usd covers the whole conversation, so a reply's replaces the sum; pi's agent_end is per-attempt.
+				const cost = ev.cumulativeCost !== false && job.resume && ev.sessionId === job.resume ? (ev.cost ?? u?.cost ?? 0) : plus("cost", ev.cost);
 				job.usage = { calls: plus("calls", ev.turns), tokens: plus("tokens", ev.tokens), cost, input: plus("input", ev.input), output: plus("output", ev.output), cacheRead: plus("cacheRead", ev.cacheRead), cacheWrite: plus("cacheWrite", ev.cacheWrite), confidence: "high" };
 			} else return;
 			store.write(job);
@@ -490,15 +612,25 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		events: [],
 	};
 
+	const gemini = kind === "agent" && isGeminiWorkerModel(job.model);
 	if (kind === "agent" && !opts.uncontained) {
-		if (job.account === "personal" && !hasKey(PERSONAL_KEY_ITEM))
-			throw new Error(`contained jobs aren't signed in to the personal plan yet (no Keychain item ${PERSONAL_KEY_ITEM}, from \`CLAUDE_CONFIG_DIR=~/.claude-personal claude setup-token\`); add --uncontained or --account ap`);
-		if (job.account === "ap" && !hasKey(AP_KEY_ITEM))
-			throw new Error(`contained jobs aren't signed in to the AP plan yet (no Keychain item ${AP_KEY_ITEM}, from \`claude setup-token\`); add --uncontained or --account personal`);
+		if (gemini) {
+			const item = job.account === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
+			if (!hasKey(item)) throw new Error(`contained Gemini jobs need Keychain item ${item}`);
+		} else {
+			if (job.account === "personal" && !hasKey(PERSONAL_KEY_ITEM))
+				throw new Error(`contained jobs aren't signed in to the personal plan yet (no Keychain item ${PERSONAL_KEY_ITEM}, from \`CLAUDE_CONFIG_DIR=~/.claude-personal claude setup-token\`); add --uncontained or --account ap`);
+			if (job.account === "ap" && !hasKey(AP_KEY_ITEM))
+				throw new Error(`contained jobs aren't signed in to the AP plan yet (no Keychain item ${AP_KEY_ITEM}, from \`claude setup-token\`); add --uncontained or --account personal`);
+		}
 		job.contained = { name: containerOf(job), image: opts.image ?? "log-worker", ...(opts.allow?.length && { allow: opts.allow }) };
 	} else if (kind === "agent") {
-		if (job.account === "ap" && !hasKey(AP_KEY_ITEM))
+		if (gemini) {
+			const item = job.account === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
+			if (!hasKey(item)) throw new Error(`Gemini jobs need Keychain item ${item}`);
+		} else if (job.account === "ap" && !hasKey(AP_KEY_ITEM)) {
 			throw new Error(`uncontained AP jobs need Keychain item ${AP_KEY_ITEM} (from \`claude setup-token\`) so they don't bill your interactive ~/.claude sign-in`);
+		}
 		const repo = toplevel(cwd);
 		if (repo) installHook(repo, home); // a commit it makes names its job
 	}
@@ -522,12 +654,28 @@ export const replyRun = (id: string, text: string, home = logHome()): RunRecord 
 	return launch(store, job, home);
 };
 
-// The user takes over: the job's conversation in an ordinary Claude window. Its folder is trusted, since the job already ran there.
+// The user takes over: the job's conversation in an ordinary Claude or pi window. Its folder is trusted, since the job already ran there.
 export const openRun = (id: string, home = logHome()) => {
 	const job = openStore(home).read(id);
 	if (!job?.progress?.sessionId || job.contained) throw new Error(`${id} has no conversation to open`);
 	if (!job.end) throw new Error(`${id} is ${job.outcome}: rexcel stop it first`);
 	const personal = job.account === "personal";
+	if (isGeminiWorkerModel(job.model)) {
+		const agentDir = ensurePiAgentDir(home);
+		const sessDir = join(home, "jobs", "pi-sessions", job.id);
+		const item = personal ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
+		return openWindow(`${job.name} (open)`, job.cwd, [
+			"sh",
+			"-c",
+			'GEMINI_API_KEY="$(security find-generic-password -s "$1" -w)" exec "$2" --agent-dir "$3" --session-dir "$4" --session "$5"',
+			"_",
+			item,
+			PI_BIN,
+			agentDir,
+			sessDir,
+			job.progress.sessionId,
+		]);
+	}
 	trustWorktree(job.cwd, personal ? join(PERSONAL_CLAUDE_DIR, ".claude.json") : undefined);
 	return openWindow(`${job.name} (open)`, job.cwd, ["env", ...(personal ? [`CLAUDE_CONFIG_DIR=${PERSONAL_CLAUDE_DIR}`] : []), "claude", "--no-chrome", "--resume", job.progress.sessionId]);
 };

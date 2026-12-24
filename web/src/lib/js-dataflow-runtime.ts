@@ -1,6 +1,7 @@
 import type { CodemodeCall } from "@/components/CodemodeBox"
+import { extractBashCommand, parseBashSubcircuit } from "@/lib/bash-subcircuit"
 import type { Stmt } from "@/lib/js-ast"
-import type { DataflowEdge, DataflowNode } from "@/lib/js-dataflow"
+import type { DataflowEdge, DataflowNode, ReturnEntry } from "@/lib/js-dataflow"
 
 export type LoopIterationSlice = {
   k: number
@@ -111,15 +112,28 @@ export function attachLoopProgress(
   for (const ln of nodes) {
     if (ln.kind !== "loop") continue
     const visited = new Set<string>()
-    const queue = (outAdj.get(ln.id) ?? []).filter((e) => e.kind !== "effect").map((e) => e.to)
-    while (queue.length) {
-      const cur = queue.pop()!
-      if (visited.has(cur) || cur === ln.id) continue
-      const n = byId.get(cur)
-      if (!n || (n.opClass === "gather" && n.detail?.includes(".push(")) || n.isReturnProj || n.kind === "loop") continue
-      visited.add(cur)
-      for (const nxt of outAdj.get(cur) ?? []) {
-        if (nxt.kind !== "effect" && !visited.has(nxt.to)) queue.push(nxt.to)
+    if (ln.explicitLoopBodyIds && ln.explicitLoopBodyIds.length > 0) {
+      for (const bid of ln.explicitLoopBodyIds) {
+        if (bid !== ln.id && byId.has(bid)) visited.add(bid)
+      }
+    } else {
+      const queue = (outAdj.get(ln.id) ?? []).filter((e) => e.kind !== "effect").map((e) => e.to)
+      while (queue.length) {
+        const cur = queue.pop()!
+        if (visited.has(cur) || cur === ln.id) continue
+        const n = byId.get(cur)
+        if (
+          !n ||
+          (n.opClass === "gather" && (n.detail?.includes(".push(") || n.opLabel === "stdout")) ||
+          n.isReturnProj ||
+          n.kind === "loop"
+        ) {
+          continue
+        }
+        visited.add(cur)
+        for (const nxt of outAdj.get(cur) ?? []) {
+          if (nxt.kind !== "effect" && !visited.has(nxt.to)) queue.push(nxt.to)
+        }
       }
     }
 
@@ -232,6 +246,24 @@ export function attachLoopProgress(
           status: hasRun ? "running" : hasErr ? "error" : "ok",
         })
       }
+    } else if (iterations >= 2 && ln.iterLabels && ln.iterLabels.length >= 2) {
+      // Synthesize static iteration slices (e.g. bash `for id in 15 23 ...`) inheriting status from parent bash call
+      const parentBash = (inAdj.get(ln.id) ?? []).map((pid) => byId.get(pid)).find((p) => p?.call)?.call
+      const st: LoopIterationSlice["status"] =
+        parentBash?.status === "error"
+          ? "error"
+          : parentBash?.status === "running" || parentBash?.status === "parked"
+            ? "running"
+            : "ok"
+      for (let idx = 0; idx < ln.iterLabels.length; idx++) {
+        slices.push({
+          k: idx + 1,
+          calls: [],
+          bytes: 0,
+          status: st,
+          label: ln.iterLabels[idx],
+        })
+      }
     }
 
     const refRegex = /\b(refine|iter|pass|round|converge|cut|angle|rotat|step|epoch)\b/i
@@ -270,5 +302,46 @@ export function attachLoopProgress(
         e.refinement = true
       }
     }
+  }
+}
+
+/** Expand structured `tools.bash` calls (for-loops, pipelines, && chains, python heredocs) into nested stages. */
+export function expandBashSubcircuits(
+  finalNodes: DataflowNode[],
+  finalEdges: DataflowEdge[],
+  returns: ReturnEntry[],
+  normToolName: (name: string) => string,
+  nextId: (prefix: string) => string,
+) {
+  const bashToExpand = finalNodes.filter((n) => n.kind === "tool" && normToolName(n.toolName || n.opLabel) === "bash")
+  for (const bn of bashToExpand) {
+    const cmd = extractBashCommand(bn.call?.args || "") || extractBashCommand(bn.source)
+    if (!cmd) continue
+    const stages = parseBashSubcircuit(cmd)
+    if (!stages || stages.length < 2) continue
+    const ids = stages.map(() => nextId("sh"))
+    const outId = ids[Math.max(0, stages.findIndex((st) => st.isOut))]
+    for (const e of finalEdges) if (e.from === bn.id) e.from = outId
+    for (const r of returns) if (r.from === bn.id) r.from = outId
+    stages.forEach((st, i) => {
+      finalNodes.push({
+        id: ids[i],
+        kind: st.kind,
+        opClass: st.opClass,
+        sym: st.sym,
+        varName: ids[i] === outId ? bn.varName : st.varName,
+        opLabel: st.opLabel,
+        detail: st.detail,
+        source: st.source,
+        line: bn.line,
+        staticIterations: st.staticIterations,
+        iterLabels: st.iterLabels,
+        explicitLoopBodyIds: st.loopBodyIdxs?.map((bi) => ids[bi]).filter(Boolean),
+        orderGroup: bn.orderGroup,
+      })
+      for (const from of st.from.length ? st.from.map((f) => ids[f]) : [bn.id]) {
+        finalEdges.push({ id: `e_${finalEdges.length + 1}`, from, to: ids[i], kind: st.edgeKind ?? "data", label: st.edgeLabel })
+      }
+    })
   }
 }

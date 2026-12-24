@@ -355,14 +355,40 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
   }
 
   // 4. Horizontal Coordinates: compute exact intrinsic width & align items to parent barycenters without overlap
+  // Reserve right flank & top clearance for 3D Stacked Loop Deck enclosures so receding plates + k->k+1 wires
+  // never collide with adjacent sibling branches on the same or spanned layers.
+  const memberToLoop = new Map<string, string>()
+  const loopDeckMetrics = new Map<string, { rightClear: number; topClear: number; memberSet: Set<string> }>()
+  for (const lid of enclosedLoopIds) {
+    const ln = byId.get(lid)
+    if (!ln?.loopInfo) continue
+    const effectiveK = ln.loopInfo.iterations >= 2 ? ln.loopInfo.iterations : 3
+    const spec = depthStackSpec(effectiveK, "loop", "sequential")
+    const totalDx = (spec.layers - 1) * spec.dx + spec.extraGap
+    const totalDy = (spec.layers - 1) * spec.dy + spec.extraGap
+    const fbPillW = Math.max(42, ln.loopInfo.feedbackLabel.length * 4.8 + 10)
+    const rightClear = Math.ceil(10 + totalDx + 16 + fbPillW / 2 + 12)
+    const topClear = Math.ceil(10 + totalDy + 20)
+    const memberSet = new Set([lid, ...ln.loopInfo.bodyNodeIds])
+    for (const mid of memberSet) memberToLoop.set(mid, lid)
+    loopDeckMetrics.set(lid, { rightClear, topClear, memberSet })
+  }
+
   const nodeGap = spacious ? 16 : NODE_GAP
   const layerGap = spacious ? 42 : LAYER_GAP
-  const gapBetween = (a: LayoutItem, b: LayoutItem) => (a.kind === "wp" || b.kind === "wp" ? WP_GAP : nodeGap)
+  const gapBetween = (a: LayoutItem, b: LayoutItem) => {
+    const base = a.kind === "wp" || b.kind === "wp" ? WP_GAP : nodeGap
+    const la = a.kind === "node" ? memberToLoop.get(a.id) : undefined
+    const lb = b.kind === "node" ? memberToLoop.get(b.id) : undefined
+    if (la && la !== lb) return Math.max(base, loopDeckMetrics.get(la)?.rightClear ?? 84)
+    if (lb && lb !== la) return Math.max(base, 18)
+    return base
+  }
   const rowWidth = (row: LayoutItem[]) =>
     row.reduce((s, it, i) => s + it.w + (i > 0 ? gapBetween(row[i - 1], it) : 0), 0)
 
   const maxRowW = Math.max(240, ...layers.map(rowWidth))
-  const loopRightExtra = enclosedLoopIds.size > 0 ? 74 : 0
+  const loopRightExtra = enclosedLoopIds.size > 0 ? 86 : 0
   const loopLeftExtra = enclosedLoopIds.size > 0 ? 14 : 0
   const intrinsicW = Math.ceil(maxRowW + PAD_X * 2 + loopRightExtra + loopLeftExtra)
   const wd = Math.max(Math.min(Math.max(containerW, 320), spacious ? 1800 : MAX_W), intrinsicW)
@@ -415,17 +441,64 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     }
   }
 
+  // Multi-layer loop-deck clearance pass: ensure any sibling node/waypoint to the right of a loop deck on ANY
+  // layer spanned by the loop stays clear of the loop enclosure's widest member + receding 3D right flank.
+  let extraRightEdge = 0
+  for (const [, meta] of loopDeckMetrics.entries()) {
+    let minL = Infinity
+    let maxL = -Infinity
+    let maxMemberRight = -Infinity
+    let minMemberLeft = Infinity
+    for (const mid of meta.memberSet) {
+      const it = itemById.get(mid)
+      if (!it) continue
+      minL = Math.min(minL, it.layer)
+      maxL = Math.max(maxL, it.layer)
+      const ix = itemX.get(mid) ?? PAD_X
+      minMemberLeft = Math.min(minMemberLeft, ix)
+      maxMemberRight = Math.max(maxMemberRight, ix + it.w)
+    }
+    if (!Number.isFinite(minL) || !Number.isFinite(maxMemberRight)) continue
+    const clearX = maxMemberRight + meta.rightClear
+    for (let L = minL; L <= maxL; L++) {
+      const row = layers[L]
+      let sawLoopOrRight = false
+      for (let i = 0; i < row.length; i++) {
+        const it = row[i]
+        const inThisLoop = it.kind === "node" && meta.memberSet.has(it.id)
+        if (inThisLoop) {
+          sawLoopOrRight = true
+          continue
+        }
+        const curX = itemX.get(it.id) ?? PAD_X
+        if (sawLoopOrRight || curX >= minMemberLeft) {
+          const prev = i > 0 ? row[i - 1] : undefined
+          const minAfterPrev = prev ? (itemX.get(prev.id) ?? PAD_X) + prev.w + gapBetween(prev, it) : PAD_X
+          const needX = Math.max(curX, sawLoopOrRight ? clearX : curX, minAfterPrev)
+          if (needX > curX) {
+            itemX.set(it.id, needX)
+            extraRightEdge = Math.max(extraRightEdge, needX + it.w + PAD_X)
+          }
+        }
+      }
+    }
+  }
+
   // 5. Vertical Coordinates per Layer (reserve top headroom above loop-deck headers for receding 3D depth plates)
-  const loopHeadLayers = new Set<number>()
+  const loopHeadExtraByLayer = new Map<number, number>()
   for (const lid of enclosedLoopIds) {
     const ll = layer.get(lid)
-    if (ll !== undefined) loopHeadLayers.add(ll)
+    const meta = loopDeckMetrics.get(lid)
+    if (ll !== undefined && meta) {
+      const need = ll === 0 ? Math.max(38, meta.topClear) : Math.max(34, meta.topClear - 8)
+      loopHeadExtraByLayer.set(ll, Math.max(loopHeadExtraByLayer.get(ll) ?? 0, need))
+    }
   }
   const layerY: number[] = []
   const layerH: number[] = []
   let curY = TERM_Y + TOP_FAN
   for (let L = 0; L <= maxLayer; L++) {
-    if (loopHeadLayers.has(L)) curY += L === 0 ? 34 : 30
+    curY += loopHeadExtraByLayer.get(L) ?? 0
     layerY.push(curY)
     const maxH = Math.max(PURE_H, ...layers[L].filter((it) => it.kind === "node").map((it) => it.h))
     layerH.push(maxH)
@@ -584,10 +657,12 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     const sw = e.refinement ? 1.65 : e.kind === "effect" ? 1.0 : e.kind === "control" ? 1.35 : wireWidth(bytes)
     const isRunning = fp.node.call?.status === "running" || fp.node.call?.status === "parked"
 
-    // Only label control edges ("T" / "F") or Sys2->Sys1 refinement feedback wires (avoid cluttering every wire!)
+    // Only label control edges ("T" / "F" / shell banners) or Sys2->Sys1 refinement feedback wires (avoid cluttering every wire!)
     const showLabel = e.refinement ? "Sys2 → Sys1" : e.kind === "control" && e.label ? e.label : undefined
-    const lx = showLabel ? (pts[0][0] + pts[pts.length - 1][0]) / 2 : undefined
-    const ly = showLabel ? (pts[0][1] + pts[pts.length - 1][1]) / 2 : undefined
+    // Place fan-out control labels slightly closer to their target (t=0.68) so sibling fan-out wires have spread apart
+    const tLbl = e.kind === "control" && Math.abs(pts[0][0] - pts[pts.length - 1][0]) > 24 ? 0.68 : 0.5
+    const lx = showLabel ? pts[0][0] + (pts[pts.length - 1][0] - pts[0][0]) * tLbl : undefined
+    const ly = showLabel ? pts[0][1] + (pts[pts.length - 1][1] - pts[0][1]) * tLbl : undefined
 
     wires.push({
       id: e.id,
@@ -669,16 +744,34 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     })
   }
 
+  // De-overlap any wire label pills that land on the same horizontal band (e.g. sibling fan-out banners)
+  const labeledWires = wires
+    .filter((w) => w.label && w.lx !== undefined && w.ly !== undefined)
+    .sort((a, b) => a.lx! - b.lx!)
+  for (let i = 1; i < labeledWires.length; i++) {
+    const prev = labeledWires[i - 1]
+    const cur = labeledWires[i]
+    if (Math.abs(cur.ly! - prev.ly!) < 13) {
+      const prevW = Math.max(12, prev.label!.length * 5.0 + 6)
+      const curW = Math.max(12, cur.label!.length * 5.0 + 6)
+      const minDist = (prevW + curW) / 2 + 6
+      if (cur.lx! - prev.lx! < minDist) {
+        cur.ly = prev.ly! + 13.5
+      }
+    }
+  }
+
   const height = retY + TERM_Y
-  const loopMaxX = placedLoops.reduce((m, lp) => Math.max(m, Math.ceil(lp.x + lp.w + 88)), 0)
-  const finalWd = Math.max(wd, loopMaxX)
+  const loopMaxX = placedLoops.reduce((m, lp) => Math.max(m, Math.ceil(lp.x + lp.w + 92)), 0)
+  const finalWd = Math.max(wd, loopMaxX, Math.ceil(extraRightEdge))
+  const finalIntrinsic = Math.max(intrinsicW, loopMaxX, Math.ceil(extraRightEdge))
   return {
     wd: finalWd,
     cx,
     height,
     retY,
-    intrinsicW: Math.max(intrinsicW, loopMaxX),
-    needsScroll: Math.max(intrinsicW, loopMaxX) > containerW + 2,
+    intrinsicW: finalIntrinsic,
+    needsScroll: finalIntrinsic > containerW + 2,
     placedNodes,
     placedLoops,
     wires,

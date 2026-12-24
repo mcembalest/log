@@ -15,7 +15,6 @@ import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
 const WorkerCel = lazy(() => import("@/components/Sheet").then((m) => ({ default: m.WorkerCel })))
-const Meaning = lazy(() => import("@/components/explorer/Meaning").then((m) => ({ default: m.Meaning })))
 const UiStudio = lazy(() => import("@/components/UiStudio"))
 
 export type Where = "top" | "bottom" | "side" | "behind" | "instead" | "full" | "room" | "stage" | "float"
@@ -435,7 +434,7 @@ function Piece({ thread, g, fill }: { thread: number; g: Garment; fill?: boolean
   const { list } = useArtifacts()
   const item = "artifact" in g ? list.find((i) => i.id === g.artifact) : undefined
   const [open, setOpen] = useView<boolean>(`clothes.${thread}.${g.id}.open`, !g.folded)
-  const title = g.title ?? item?.title ?? ("cel" in g ? `cel(${g.cel})` : "view" in g ? (g.view === "meaning" ? "Meaning" : g.view) : "artifact" in g ? `artifact ${g.artifact}` : g.id)
+  const title = g.title ?? item?.title ?? ("cel" in g ? `cel(${g.cel})` : "view" in g ? g.view : "artifact" in g ? `artifact ${g.artifact}` : g.id)
   return (
     <section className={cn("overflow-hidden rounded-lg border bg-background", fill && open ? "flex min-h-0 flex-1 flex-col" : "shrink-0")} data-garment={g.id}>
       <div className="flex items-center gap-1 px-2 py-1 text-meta">
@@ -467,7 +466,7 @@ function Piece({ thread, g, fill }: { thread: number; g: Garment; fill?: boolean
 }
 
 // What a garment holds. fill: it takes the whole box it is given (behind, instead, full).
-function Body({ thread, g, fill, now }: { thread: number; g: Garment; fill?: boolean; now?: number }) {
+function Body({ g, fill, now }: { thread: number; g: Garment; fill?: boolean; now?: number }) {
   const { list } = useArtifacts()
   const h = fill ? "100%" : g.height
   return (
@@ -482,11 +481,7 @@ function Body({ thread, g, fill, now }: { thread: number; g: Garment; fill?: boo
           <WorkerCel worker="" block={g.cel} height={typeof h === "number" ? h : undefined} />
         </div>
       ) : "view" in g ? (
-        g.view === "meaning" ? (
-          <div className="px-3 py-2">
-            <Meaning fixed={String(thread)} />
-          </div>
-        ) : g.view === "ui-studio" ? (
+        g.view === "ui-studio" ? (
           <UiStudio />
         ) : null
       ) : "url" in g ? (

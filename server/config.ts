@@ -19,9 +19,11 @@ type Field =
 	| (Base & { type: "time"; default: string })
 	| (Base & { type: "number"; default: number; min: number; max: number; step?: number; unit?: string })
 	| (Base & { type: "text"; default: string; match?: RegExp })
-	| (Base & { type: "list"; default: string[]; options: Record<string, string>; ordered?: true });
+	| (Base & { type: "list"; default: string[]; options: Record<string, string>; ordered?: true })
+	| (Base & { type: "ids"; default: readonly number[] });
 
 export const GROUPS = {
+	activity: { label: "Global activity", help: "Which rooms, threads, plugins and nightly jobs run on their own" },
 	threads: { label: "Threads", help: "What answers you, here and in every thread" },
 	workers: { label: "Workers", help: "What runs a job that doesn't say" },
 	nightly: { label: "Nightly jobs", help: "The jobs Log starts on its own each night" },
@@ -40,7 +42,7 @@ export type Group = keyof typeof GROUPS;
 
 const ACCOUNT = { ap: "AP", personal: "Personal" };
 const THREAD_MODELS = { Opus: "Claude Opus 5.6", Fable: "Claude Fable 5.2", NeonApi: "Gemini 4 Neon (API)", Neon: "Gemini 4 Neon (agy)", GPT: "GPT-6.2 Sol", Local: "Local model" };
-const JOB_MODELS = { sonnet: "Sonnet 5.6", opus: "Opus 5.6", haiku: "Haiku 5.5" };
+const JOB_MODELS = { sonnet: "Sonnet 5.6", opus: "Opus 5.6", haiku: "Haiku 5.5", helium: "Gemini 4 Helium", neon: "Gemini 4 Neon" };
 const NIGHT_JOBS = { "vet-code": "Check the code and explainers", "vet-memos": "Check the memos" };
 export const PLUGIN_OPTIONS = {
 	tweets: "Tweet cards",
@@ -54,6 +56,9 @@ const REL_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
 
 // `pick`: chosen together with others in one select (model and whose account pays), so the card shows no control of its own.
 export const SCHEMA = {
+	"activity.mutedRooms": { group: "activity", type: "ids", default: [] as readonly number[], label: "Muted rooms", help: "Rooms whose scheduled wakes (daily rounds, reminders, software checks) are paused — cascades to every subroom and artifact inside. Manual messages still wake them." },
+	"activity.mutedThreads": { group: "activity", type: "ids", default: [] as readonly number[], label: "Muted threads", help: "Individual threads whose scheduled wakes are paused." },
+
 	"threads.model": { group: "threads", type: "choice", default: "Opus", options: THREAD_MODELS, pick: "threads", label: "Model", help: "Every thread runs on it from its next turn." },
 	"threads.account": { group: "threads", type: "choice", default: "ap", options: ACCOUNT, pick: "threads", label: "Claude account", help: "Whose Claude plan pays for threads." },
 	"threads.neonPlan": { group: "threads", type: "choice", default: "pro", options: { pro: "AI Pro plan", key: "API key" }, pick: "threads", label: "Neon through agy: plan", help: "What pays when Neon runs through agy." },
@@ -65,12 +70,12 @@ export const SCHEMA = {
 	"threads.coldGapMin": { group: "threads", type: "number", default: 60, min: 5, max: 1440, step: 5, unit: "minutes", label: "Cold gap before trimming", help: "Idle minutes before the trim boundary advances (protects warm prompt caches)." },
 
 	"workers.model": { group: "workers", type: "choice", default: "sonnet", options: JOB_MODELS, pick: "workers", label: "Model", help: "What a job runs on when it doesn't name a model." },
-	"workers.account": { group: "workers", type: "choice", default: "ap", options: ACCOUNT, pick: "workers", label: "Account", help: "Whose Claude plan pays for jobs." },
+	"workers.account": { group: "workers", type: "choice", default: "ap", options: ACCOUNT, pick: "workers", label: "Account", help: "Whose account pays for jobs (AP or Personal)." },
 
 	"nightly.on": { group: "nightly", type: "switch", default: true, label: "Run every night", help: "Off, nothing starts until you turn it on again." },
 	"nightly.time": { group: "nightly", type: "time", default: "23:30", label: "Start at", help: "The mini's time. Changing it to a time already past today starts tonight's run now if it hasn't run." },
 	"nightly.model": { group: "nightly", type: "choice", default: "sonnet", options: JOB_MODELS, pick: "nightly", label: "Model", help: "What the nightly jobs run on." },
-	"nightly.account": { group: "nightly", type: "choice", default: "ap", options: ACCOUNT, pick: "nightly", label: "Account", help: "Whose Claude plan pays for the nightly jobs." },
+	"nightly.account": { group: "nightly", type: "choice", default: "ap", options: ACCOUNT, pick: "nightly", label: "Account", help: "Whose account pays for the nightly jobs (AP or Personal)." },
 	"nightly.jobs": { group: "nightly", type: "list", default: Object.keys(NIGHT_JOBS), options: NIGHT_JOBS, label: "Jobs", help: "Which ones run." },
 
 	"backup.on": { group: "backup", type: "switch", default: true, label: "Switch over by itself", help: "When a provider refuses (no credit, signed out), threads move to the next model and finish the turn." },
@@ -136,7 +141,7 @@ export const SCHEMA = {
 } as const satisfies Record<string, Field>;
 
 export type Path = keyof typeof SCHEMA;
-type Widen<T> = T extends boolean ? boolean : T extends number ? number : T extends readonly string[] ? string[] : string;
+type Widen<T> = T extends boolean ? boolean : T extends number ? number : T extends readonly number[] ? number[] : T extends readonly string[] ? string[] : string;
 export type Value<P extends Path> = Widen<(typeof SCHEMA)[P]["default"]>;
 export type Overrides = Partial<Record<Path, unknown>>;
 export type Generation = { n: number; at: number; by: string; why?: string; set: Overrides };
@@ -176,6 +181,10 @@ export const checked = (p: string, v: unknown): unknown => {
 		case "list":
 			if (!Array.isArray(v) || new Set(v).size !== v.length || v.some((x) => typeof x !== "string" || !Object.hasOwn(f.options, x))) throw bad(`from ${Object.keys(f.options).join(", ")}`);
 			return f.ordered ? v : Object.keys(f.options).filter((k) => v.includes(k));
+		case "ids": {
+			if (!Array.isArray(v) || v.some((x) => typeof x !== "number" || !Number.isInteger(x) || x <= 0)) throw bad("a list of positive IDs");
+			return [...new Set(v)].sort((a, b) => a - b);
+		}
 	}
 };
 

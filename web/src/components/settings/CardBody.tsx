@@ -14,6 +14,7 @@ import type { Step } from "@/components/ChatChrome"
 import { Section } from "@/components/InfoModal"
 import { Notifications } from "@/components/Notifications"
 import { type Config, describe, every, goBackTo, isDefault, replaceConfig, type Setting, show, useConfig, watch, type Watcher, when } from "@/components/settings/config"
+import { ActivityView } from "@/components/settings/ActivityView"
 import { Field } from "@/components/settings/Field"
 import { ModelPick, usePlans } from "@/components/settings/ModelPick"
 import { Restart, ServerRow } from "@/components/settings/ServerPart"
@@ -261,7 +262,7 @@ function All({ c, go }: { c: Config; go: (page: string) => void }) {
           {c.groups.map((g) => (
             <Row key={g.id} label={g.label} value={summary(c, g.id)} onClick={() => go(g.id)} />
           ))}
-          <Row label="What threads watch" value={`${on} on, ${c.watchers.length - on} paused`} onClick={() => go("watchers")} />
+          <Row label="Global activity" value={c.activity ? `${c.activity.activeWatchers}/${c.activity.totalWatchers} active · ${c.activity.mutedRooms.length} muted` : `${on} on, ${c.watchers.length - on} paused`} onClick={() => go("activity")} />
           <Row label="This screen" value="Thinking, notifications" onClick={() => go("screen")} />
           <Row label="Secrets" value="Keys Log may use, by name" onClick={() => openModal({ kind: "secrets" })} />
           <Row label="Background services" value="What keeps running on the mini" onClick={() => go("services")} />
@@ -274,6 +275,7 @@ function All({ c, go }: { c: Config; go: (page: string) => void }) {
 
 const PAGES: Record<string, { label: string; help?: string }> = {
   all: { label: "All settings" },
+  activity: { label: "Global activity", help: "Room and thread schedules, plugins, and nightly routine — all versioned in config.json." },
   history: { label: "Changes", help: "Each one kept. Going back adds a new one, so nothing is lost." },
   watchers: { label: "What threads watch", help: "Each belongs to its thread; off, that thread isn't woken for it." },
   screen: { label: "This screen" },
@@ -287,12 +289,14 @@ export function CardBody({ connected, busy, step, short }: Props) {
   const [trail, setTrail] = useState<string[]>([])
   const page = trail.at(-1)
   if (page && c) {
-    const g = c.groups.find((x) => x.id === page) ?? PAGES[page]
+    const g = PAGES[page] ?? c.groups.find((x) => x.id === page)
     return (
       <div className="flex min-w-0 flex-col gap-3" data-settings-page={page}>
         <Head title={g.label} help={g.help} back={() => setTrail((t) => t.slice(0, -1))} />
         {page === "all" ? (
           <All c={c} go={(p) => setTrail((t) => [...t, p])} />
+        ) : page === "activity" ? (
+          <ActivityView c={c} go={(p) => setTrail((t) => [...t, p])} />
         ) : page === "history" ? (
           <History c={c} />
         ) : page === "watchers" ? (
@@ -332,6 +336,15 @@ export function CardBody({ connected, busy, step, short }: Props) {
       </Section>
       {c && (
         <div className="-mx-2 flex flex-col">
+          <Row
+            label="Global activity"
+            value={
+              c.activity
+                ? `${c.activity.activeWatchers} active · ${c.activity.mutedRooms.length} rooms muted · ${c.activity.plugins.filter((p) => p.on).length}/${c.activity.plugins.length} plugins`
+                : `${c.watchers.filter((w) => w.on).length} watchers on`
+            }
+            onClick={() => setTrail(["activity"])}
+          />
           <Row label="All settings" value={changed ? `${plural(changed, "setting")} changed from the default` : "All at their defaults"} onClick={() => setTrail(["all"])} />
           <Row label="Changes" value={last && `${when(last.at)}, ${last.by}`} onClick={() => setTrail(["history"])} />
         </div>

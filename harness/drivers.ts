@@ -27,13 +27,26 @@ const HARNESS: Record<string, string> = { anthropic: "pi", google: "pi", openai:
 // What pays for Neon, by agy.ts plan: "pro" is the user's AI Pro sign-in (cost.ts QUOTA.agy), "key" their Gemini key.
 const NEON_PAYER = { pro: "AI Pro", key: "API key" };
 
-// Claude Code's models for a worker (runner.ts passes the id as --model), and the one it falls back to.
+// Worker models: Claude runs through Claude Code; Gemini runs through pi on a Gemini API key.
 export const WORKER_MODELS = [
-	{ id: "sonnet", name: "Sonnet 5.6" },
-	{ id: "opus", name: "Opus 5.6" },
-	{ id: "haiku", name: "Haiku 5.5" },
+	{ id: "sonnet", name: "Sonnet 5.6", provider: "claude" as const },
+	{ id: "opus", name: "Opus 5.6", provider: "claude" as const },
+	{ id: "haiku", name: "Haiku 5.5", provider: "claude" as const },
+	{ id: "helium", name: "Gemini 4 Helium", provider: "gemini" as const },
+	{ id: "neon", name: "Gemini 4 Neon", provider: "gemini" as const },
 ];
 export const WORKER_HARNESS = "Claude Code";
+
+export const isGeminiWorkerModel = (model?: string): boolean => {
+	const m = String(model ?? "").toLowerCase();
+	return m === "helium" || m === "neon" || m.startsWith("gemini-");
+};
+export const geminiWorkerModelId = (model?: string): string => {
+	const m = String(model ?? "").toLowerCase();
+	if (m === "helium") return "gemini-4-helium";
+	if (m === "neon") return "gemini-4-neon";
+	return String(model ?? "gemini-4-helium");
+};
 
 export const workerSelection = (home?: string): { model: string; account: AnthropicAccount } => ({
 	model: conf("workers.model", home),
@@ -138,7 +151,7 @@ interface ThreadDriverOption {
 }
 
 // models: log.ts MODELS; current: the thread model's alias and the Neon plan; authPath: pi's auth.json.
-export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson, workerReady }: {
+export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson, workerReady, geminiReady }: {
 	home?: string;
 	models: Record<string, { provider: string; modelId: string }>;
 	model: string;
@@ -147,6 +160,7 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 	authPath: string;
 	claudeJson?: string;
 	workerReady?: { ap: boolean; personal: boolean };
+	geminiReady?: { ap: boolean; personal: boolean };
 }) => {
 	const threads: ThreadDriverOption[] = [];
 	const auth = readJson(authPath);
@@ -188,24 +202,41 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 	const pccEmail = pcc?.emailAddress ?? "";
 	const apReady = workerReady ? workerReady.ap : true;
 	const personalReady = workerReady ? workerReady.personal : !!pcc;
+	const geminiApReady = geminiReady ? geminiReady.ap : true;
+	const geminiPersonalReady = geminiReady ? geminiReady.personal : true;
 	const jobRow = (group: "workers" | "nightly", label: string) => ({
 		label,
 		current: `${conf(`${group}.model`, home)}:${conf(`${group}.account`, home)}`,
 		options: (["ap", "personal"] as const).flatMap((acct) => {
 			const isAp = acct === "ap";
-			const ready = isAp ? apReady : personalReady;
-			return WORKER_MODELS.map((w) => ({
-				id: `${w.id}:${acct}`,
-				set: { [`${group}.model`]: w.id, [`${group}.account`]: acct },
-				quota: isAp ? "claude" : "claude-personal",
-				label: w.name,
-				who: isAp ? "AP" : "Personal",
-				email: isAp
-					? ccIsAp ? (ccEmail ?? "") : "Keychain log-worker-claude"
-					: pccEmail || "Keychain log-worker-claude-personal",
-				how: ready ? "Claude plan" : "Claude plan · sign in needed",
-				ready,
-			}));
+			return WORKER_MODELS.map((w) => {
+				if (w.provider === "gemini") {
+					const ready = isAp ? geminiApReady : geminiPersonalReady;
+					return {
+						id: `${w.id}:${acct}`,
+						set: { [`${group}.model`]: w.id, [`${group}.account`]: acct },
+						quota: "api-key",
+						label: w.name,
+						who: isAp ? "AP" : "Personal",
+						email: isAp ? "Keychain gemini-api-work" : "Keychain gemini-api",
+						how: ready ? "API key · pi" : "API key · key needed",
+						ready,
+					};
+				}
+				const ready = isAp ? apReady : personalReady;
+				return {
+					id: `${w.id}:${acct}`,
+					set: { [`${group}.model`]: w.id, [`${group}.account`]: acct },
+					quota: isAp ? "claude" : "claude-personal",
+					label: w.name,
+					who: isAp ? "AP" : "Personal",
+					email: isAp
+						? ccIsAp ? (ccEmail ?? "") : "Keychain log-worker-claude"
+						: pccEmail || "Keychain log-worker-claude-personal",
+					how: ready ? "Claude plan · Claude Code" : "Claude plan · sign in needed",
+					ready,
+				};
+			});
 		}),
 	});
 	// Threads may be running on another model than the config's: a provider refused and they moved (failover.ts).
@@ -218,17 +249,40 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 			...(wanted && model !== conf("threads.model", home) && { instead: { label: (NAMES as Record<string, string>)[wanted.modelId] ?? wanted.modelId, model: conf("threads.model", home) } }),
 			options: threads.map((o) => ({ ...o, set: { "threads.model": o.model, ...(o.account && { "threads.account": o.account }), ...(o.plan && { "threads.neonPlan": o.plan }) } })),
 		},
-		workers: jobRow("workers", `Workers · ${WORKER_HARNESS}`),
+		workers: jobRow("workers", "Workers"),
 		nightly: jobRow("nightly", "Nightly jobs"),
 	};
 };
 
 // Why these settings can't be used yet (an account that isn't signed in), or undefined when they can.
-export const notReady = (set: Partial<Record<Path, unknown>>, authPath: string, hasWorkerKey: (account: AnthropicAccount) => boolean): string | undefined => {
-	const is = (p: Path, v: AnthropicAccount) => set[p] === v;
-	if (is("threads.account", "personal") && !signedIn(authPath, ANTHROPIC_PERSONAL_KEY)) return "Personal Claude isn't signed in for threads yet: bun scripts/login.ts anthropic-personal";
-	if ((is("workers.account", "ap") || is("nightly.account", "ap")) && !hasWorkerKey("ap")) return "AP jobs aren't signed in yet (no Keychain item log-worker-claude, from `claude setup-token`)";
-	if (is("workers.account", "personal") && !existsSync(PERSONAL_CLAUDE_JSON)) return "Personal Claude Code isn't signed in yet: CLAUDE_CONFIG_DIR=~/.claude-personal claude login";
-	if ((is("workers.account", "personal") || is("nightly.account", "personal")) && !hasWorkerKey("personal")) return "Jobs in containers aren't signed in to the personal plan yet: ask Log to start the sign-in";
+export const notReady = (
+	set: Partial<Record<Path, unknown>>,
+	authPath: string,
+	hasWorkerKey: (account: AnthropicAccount) => boolean,
+	hasGeminiKey: (account: AnthropicAccount) => boolean = () => true,
+	home?: string,
+): string | undefined => {
+	if (set["threads.account"] === "personal" && !signedIn(authPath, ANTHROPIC_PERSONAL_KEY))
+		return "Personal Claude isn't signed in for threads yet: bun scripts/login.ts anthropic-personal";
+	for (const g of ["workers", "nightly"] as const) {
+		const mKey = `${g}.model` as const;
+		const aKey = `${g}.account` as const;
+		if (set[mKey] === undefined && set[aKey] === undefined) continue;
+		const targetModel = String(set[mKey] ?? conf(mKey, home));
+		const targetAcct: AnthropicAccount = (set[aKey] ?? conf(aKey, home)) === "personal" ? "personal" : "ap";
+		if (isGeminiWorkerModel(targetModel)) {
+			if (!hasGeminiKey(targetAcct)) {
+				const item = targetAcct === "personal" ? "gemini-api" : "gemini-api-work";
+				return `${targetAcct === "personal" ? "Personal" : "AP"} Gemini jobs need Keychain item ${item}`;
+			}
+			continue;
+		}
+		if (targetAcct === "ap" && !hasWorkerKey("ap"))
+			return "AP jobs aren't signed in yet (no Keychain item log-worker-claude, from `claude setup-token`)";
+		if (g === "workers" && targetAcct === "personal" && !existsSync(PERSONAL_CLAUDE_JSON))
+			return "Personal Claude Code isn't signed in yet: CLAUDE_CONFIG_DIR=~/.claude-personal claude login";
+		if (targetAcct === "personal" && !hasWorkerKey("personal"))
+			return "Jobs in containers aren't signed in to the personal plan yet: ask Log to start the sign-in";
+	}
 	return undefined;
 };
