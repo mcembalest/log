@@ -42,7 +42,7 @@ import { Item as RowItem } from "@/components/ui/item"
 
 export type MarkdownSetup = { components: Components; plugins: PluggableList; rehype?: PluggableList; mathRehype?: PluggableList; remarkRehype?: Record<string, unknown>; className: string }
 
-type Kind = "markdown" | "code" | "text" | "json" | "csv" | "tsv" | "image" | "pdf" | "binary" | "dir"
+type Kind = "markdown" | "code" | "text" | "json" | "csv" | "tsv" | "image" | "video" | "pdf" | "binary" | "dir"
 type Meta = { path: string; name: string; root: string; size: number; mtime: number; kind: Kind; type?: string }
 type Entry = { name: string; dir: boolean; size?: number; mtime: number; denied?: boolean }
 type Loaded = { meta: Meta; entries?: Entry[]; place?: Pos } | { error: string; status: number; path: string }
@@ -643,12 +643,24 @@ function Body({ loaded, line, md, go, raw, onPlace }: { loaded: Loaded; line?: n
       return <FileList path={meta.path} entries={entries} open={go} />
     case "image":
       return <ImageViewer key={meta.path} path={meta.path} name={meta.name} />
+    case "video":
+      return (
+        <div className="flex min-h-full items-center justify-center bg-black/90 p-3">
+          <video key={meta.path} src={fileUrl(meta.path)} controls playsInline preload="metadata" className="max-h-[82vh] max-w-full rounded-md bg-black" />
+        </div>
+      )
     case "pdf":
       return <Pdf key={meta.path} path={meta.path} size={meta.size} place={place} onPlace={onPlace} />
     case "binary":
       return (
         <Empty>
-          Not viewable here: {meta.type ?? "binary"}, {formatSize(meta.size)}.
+          <div className="flex flex-col items-center gap-3">
+            <div>Not viewable here: {meta.type ?? "binary"}, {formatSize(meta.size)}.</div>
+            <Button variant="outline" size="sm" onClick={() => download(meta.path)} data-download>
+              <Download className="mr-1.5 size-3.5" />
+              Download
+            </Button>
+          </div>
         </Empty>
       )
     case "text":
@@ -703,7 +715,6 @@ async function asArtifact(path: string) {
 
 // Download: the share sheet on phones, a download elsewhere; never navigates log away (lib/download).
 function DownloadButton({ path, className }: { path: string; className: string }) {
-  useEffect(() => prepare(path), [path])
   return (
     <Button variant="ghost" size="icon" title="Download" aria-label="Download" data-download className={className} onClick={() => download(path)}>
       <Download />
@@ -711,20 +722,19 @@ function DownloadButton({ path, className }: { path: string; className: string }
   )
 }
 
-// A Library item is read alone; this opens it beside a thread that mentions it (nav/Doc), only when one does.
+// A Library item is read alone; this opens it beside a thread that mentions it (nav/Doc), loaded on demand when opened.
 function Threads({ path, className }: { path: string; className: string }) {
   const root = rootOf(useArtifacts().rooms)
-  const [ms, setMs] = useState<Mention[]>([])
-  useEffect(() => {
-    let live = true
-    mentionsOf(path).then((m) => live && setMs(m.filter((x) => x.thread !== root)))
-    return () => {
-      live = false
-    }
-  }, [path, root])
-  if (!ms.length) return null
+  const [ms, setMs] = useState<Mention[] | null>()
+  const loadMentions = () => {
+    setMs(undefined)
+    mentionsOf(path).then(
+      (m) => setMs(m.filter((x) => x.thread !== root)),
+      () => setMs(null),
+    )
+  }
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={(o) => o && loadMentions()}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" title="Threads that mention this" aria-label="Threads that mention this" data-threads className={className}>
           <MessagesSquare />
@@ -732,12 +742,20 @@ function Threads({ path, className }: { path: string; className: string }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64">
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Open beside a thread that mentions it</DropdownMenuLabel>
-        {ms.map((m) => (
-          <DropdownMenuItem key={m.thread} onSelect={() => replaceTop({ kind: "file", path, owner: m.thread })}>
-            <span className="truncate">{m.title}</span>
-            <span className="ml-auto pl-2 text-xs text-muted-foreground tabular-nums">{m.count}</span>
-          </DropdownMenuItem>
-        ))}
+        {ms === null ? (
+          <DropdownMenuItem onSelect={(e) => { e.preventDefault(); loadMentions() }}>Couldn’t load threads. Retry</DropdownMenuItem>
+        ) : ms === undefined ? (
+          <div className="px-2 py-1.5 text-xs text-muted-foreground">Loading…</div>
+        ) : ms.length ? (
+          ms.map((m) => (
+            <DropdownMenuItem key={m.thread} onSelect={() => replaceTop({ kind: "file", path, owner: m.thread })}>
+              <span className="truncate">{m.title}</span>
+              <span className="ml-auto pl-2 text-xs text-muted-foreground tabular-nums">{m.count}</span>
+            </DropdownMenuItem>
+          ))
+        ) : (
+          <div className="px-2 py-1.5 text-xs text-muted-foreground">No threads mention this.</div>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )
@@ -848,7 +866,7 @@ export default function FileViewer({
 
   const actions = (
     <>
-      {threads && reading && /^~\/Ref\//.test(shownPath) && <Threads path={shownPath} className={icon} />}
+      {threads && reading && /^~\/Ref\//.test(shownPath) && <Threads key={shownPath} path={shownPath} className={icon} />}
       {reading && meta.kind === "pdf" && (
         <DownloadButton path={shownPath} className={icon} />
       )}

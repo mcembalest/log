@@ -1,6 +1,6 @@
 // Notes left on a shared page (share/functions/api/feedback.ts) wait in a Workers KV namespace. Nothing polls them all day:
 // startFeedback returns { tick, wake, stop }; wake(ms = 24 h) reads them now through the Cloudflare API (token: Keychain
-// item cloudflare-api, read here and never logged) and again each `every` (5 min) until `ms` after the latest wake, then
+// item log-cloudflare-token, read here and never logged) and again each `every` (5 min) until `ms` after the latest wake, then
 // stops by itself. log.ts wakes it after a share's sync, at startup when a sync was within 24 h, and tick()s it when a share
 // panel opens. A tick sends each artifact's new notes as ONE third-person message into its thread (tell), appends them to
 // log_state "feedback" (state.ts) and deletes them from KV. Each note is also pushed onto the share's stack (sharing.ts:
@@ -10,7 +10,7 @@ import { execFile } from "node:child_process";
 import { appendAll, getDoc } from "../server/state.ts";
 import { promisify } from "node:util";
 
-const ACC = "1e3b5ee960fd520d0dc33dac07133878";
+const ACC = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || "";
 const sh = promisify(execFile);
 
 export const line = (n, names = {}) => {
@@ -23,7 +23,7 @@ export const line = (n, names = {}) => {
 // stack: sharing()'s handle (push, shares, touch).
 export function startFeedback({ home, ns, tell, stack, every = 300_000, api: base = "https://api.cloudflare.com/client/v4", token, fetchImpl = fetch }) {
 	let busy = false;
-	const tok = async () => token ?? (await sh("security", ["find-generic-password", "-s", "cloudflare-api", "-w"])).stdout.trim();
+	const tok = async () => token ?? (await sh("security", ["find-generic-password", "-s", "log-cloudflare-token", "-w"])).stdout.trim();
 	const api = async (method, path) => {
 		const r = await fetchImpl(`${base}/accounts/${ACC}/storage/kv/namespaces/${ns}${path}`, { method, headers: { Authorization: `Bearer ${await tok()}` } });
 		return r;

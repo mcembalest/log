@@ -31,7 +31,7 @@ import { basename, join } from "node:path";
 import { query as bbQuery, summary as bbSummary } from "../server/blackboard.ts";
 import { conf } from "../server/config.ts";
 import { listRuns } from "../server/runs.ts";
-import { replyRun, startRun, stopRun, openRun } from "./runner.ts";
+import { waitingReason, replyRun, startRun, stopRun, openRun } from "./runner.ts";
 import { THEMES, type CelThemeState } from "./rex-theme.ts";
 
 const SESSION = process.env.REXCEL_SESSION || conf("system.rexSession");
@@ -449,6 +449,9 @@ export const startSheet = ({ home, jobs = () => [], todos = () => [], threadTitl
 			structuredRuns = listRuns(home, { kind: "run", limit: 12 }).map((r: any) => ({
 				...r,
 				record: undefined,
+				shell: r.record?.kind === "shell",
+				heavy: !!r.record?.heavy,
+				waitReason: r.status === "waiting" && r.record ? waitingReason(r.record, home) : undefined,
 				name: r.record?.name ?? r.id,
 				repo: shortRepo(r.record),
 				progress: r.record?.progress,

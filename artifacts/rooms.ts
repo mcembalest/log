@@ -27,10 +27,14 @@ const itemOf = (ix, id) => ix.items.find((i) => i.id === id);
 export const thingOf = (ix, id) => roomOf(ix, id) ?? itemOf(ix, id);
 export const isRoom = (ix, id) => !!roomOf(ix, id);
 // The rooms from the main chat down to id (id itself last), following homes.
-const homePath = (ix, id) => {
+export const homePath = (ix, id) => {
 	const out = [];
 	for (let t = thingOf(ix, id); t && out.length < 64; t = t.home == null ? undefined : roomOf(ix, t.home)) out.unshift(t);
 	return out;
+};
+export const roomScopes = async (harness: any, ctx: any, cid: number): Promise<string[]> => {
+	const ix = await harness?.snapshot(ArtifactIndex, ctx).catch(() => undefined);
+	return ix ? homePath(ix, cid).map((t: { id: number }) => `room:${t.id}`) : [];
 };
 // Where a conversation acts from: a room in itself, an artifact's thread in its home, anything else in the main chat.
 const roomFor = (ix, conv) => (isRoom(ix, conv) ? conv : (itemOf(ix, conv)?.home ?? ix.root));

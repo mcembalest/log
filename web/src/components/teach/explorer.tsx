@@ -1,7 +1,6 @@
-// Log Explorer: three fresh, live-wired lenses over the whole system — zero embeddings viz, zero stale cruft.
-// - Universe: continuous semantic-zoom spatial floorplan of rooms & threads with on-demand routing arcs.
-// - Almanac: living editorial broadsheet of operations, spend, day book, circadian rhythm, moves & knowledge.
-// - Tape: polyphonic chronophotographic score with scrubbable playhead, Solo/Mute, routing arcs & Bertin matrix.
+import { ThreadMap } from "@/components/explorer/ThreadMap"
+import { Now } from "@/components/explorer/Now"
+import { ServicesDay, useServices } from "@/components/services/Day"
 import { useEffect, useRef, useState } from "react"
 import { RefreshCw, Search, X } from "lucide-react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -14,19 +13,25 @@ import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 import { Surface } from "./kit"
 
-type Lens = "universe" | "almanac" | "tape"
+function LiveServices() {
+  const data = useServices()
+  return data ? <ServicesDay d={data} /> : <p className="text-xs text-muted-foreground">Waiting for service activity…</p>
+}
+
+type Lens = "threads" | "universe" | "almanac" | "tape"
 type Span = "1" | "7" | "30"
 
 export default function ExplorerLesson() {
-  const [savedLens, setLens] = useView<string>("explorer.lens", "universe")
+  const [savedLens, setLens] = useView<string>("explorer.lens", "threads")
   const [savedSpan, setSpan] = useView<string>("explorer.days", "7")
   const [query, setQuery] = useState("")
   const [topicFilter, setTopicFilter] = useState<string>()
   const [focusThread, setFocusThread] = useState<number>()
+  const [servicesOpen, setServicesOpen] = useState(false)
   const [nonce, setNonce] = useState(0)
   const searchRef = useRef<HTMLInputElement>(null)
 
-  const lens: Lens = savedLens === "almanac" || savedLens === "tape" ? savedLens : "universe"
+  const lens: Lens = savedLens === "almanac" || savedLens === "tape" || savedLens === "universe" ? savedLens : "threads"
   const span: Span = savedSpan === "1" || savedSpan === "30" ? savedSpan : "7"
   const days = Number(span)
 
@@ -69,6 +74,7 @@ export default function ExplorerLesson() {
               className="[&_button]:h-8 [&_button]:px-3 [&_button]:text-xs"
               data-explorer-lens
             >
+              <ToggleGroupItem value="threads">Threads</ToggleGroupItem>
               <ToggleGroupItem value="universe">Universe</ToggleGroupItem>
               <ToggleGroupItem value="almanac">Almanac</ToggleGroupItem>
               <ToggleGroupItem value="tape">Tape</ToggleGroupItem>
@@ -105,7 +111,7 @@ export default function ExplorerLesson() {
                     else searchRef.current?.blur()
                   }
                 }}
-                placeholder="Filter threads, todos, memory (/)"
+                placeholder={lens === "threads" ? "Find a thread, job, todo or topic (/)" : "Filter threads, todos, memory (/)"}
                 className="h-8 w-full rounded-md border bg-background pr-7 pl-8 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-foreground/40"
               />
               {query && (
@@ -141,6 +147,15 @@ export default function ExplorerLesson() {
             <Skeleton className="h-14 w-full rounded-lg bg-muted/40" />
             <Skeleton className="h-[460px] w-full rounded-lg bg-muted/40" />
           </div>
+        ) : lens === "threads" ? (
+          <>
+            <Now />
+            <ThreadMap data={atlas} query={query} clearQuery={() => setQuery("")} onTape={jumpTape} />
+            <details className="border-t pt-3" onToggle={e => setServicesOpen(e.currentTarget.open)}>
+              <summary className="cursor-pointer text-sm">Your background services</summary>
+              {servicesOpen && <LiveServices />}
+            </details>
+          </>
         ) : lens === "universe" ? (
           <UniverseView
             data={atlas}

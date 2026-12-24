@@ -137,13 +137,13 @@ export function ActivityView({ c, go }: { c: Config; go: (page: string) => void 
 
   const allRooms = act.tree.filter((n) => n.kind === "room")
   const logRoom = allRooms.find((n) => n.title.toLowerCase().includes("log"))
-  const keepFocus = new Set(["log room", "writing", "music videos", "research"])
+  const keepFocus = new Set(allRooms.filter((r) => r.runs7d > 0).map((r) => r.id))
   const applyLogOnly = () => {
     const mute = allRooms.filter((r) => !logRoom || r.id !== logRoom.id).map((r) => r.id)
     void change({ "activity.mutedRooms": mute })
   }
   const applyFocus = () => {
-    const mute = allRooms.filter((r) => !keepFocus.has(r.title.toLowerCase())).map((r) => r.id)
+    const mute = allRooms.filter((r) => !keepFocus.has(r.id)).map((r) => r.id)
     void change({ "activity.mutedRooms": mute })
   }
   const unmuteAll = () => void change({ "activity.mutedRooms": [], "activity.mutedThreads": [] })
@@ -161,10 +161,10 @@ export function ActivityView({ c, go }: { c: Config; go: (page: string) => void 
           {act.activeWatchers} of {act.totalWatchers} scheduled watchers active · {act.runs7d} fires in 7d. Muting a room pauses scheduled wakes inside it while keeping manual messages working.
         </p>
         <div className="flex flex-wrap gap-1.5">
-          <Button size="xs" variant="outline" onClick={applyFocus}>
-            Focus (Log + Research + Writing)
+          <Button size="xs" variant="outline" disabled={!keepFocus.size} onClick={applyFocus}>
+            Active in the last week
           </Button>
-          <Button size="xs" variant="outline" onClick={applyLogOnly}>
+          <Button size="xs" variant="outline" disabled={!logRoom} onClick={applyLogOnly}>
             Log room only
           </Button>
           {(act.mutedRooms.length > 0 || act.mutedThreads.length > 0) && (

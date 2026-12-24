@@ -87,7 +87,7 @@ export const claudeCodePayer = (claudeJson = `${homedir()}/.claude.json`) => {
 //   Neon on AI Pro          agy-pro's own log ("authenticated successfully as …", ~/.agy-personal);
 //   Neon on a key           the Keychain item agy-key reads; a key has no email, so its owner is stated here;
 //   Claude Code (workers)   ~/.claude.json oauthAccount.emailAddress.
-const KEY_OWNERS: Record<string, string> = { "gemini-api-work": "AP", "gemini-api": "Personal" };
+const KEY_OWNERS: Record<string, string> = { "log-gemini-token-work": "AP", "log-gemini-token": "Personal" };
 const fetched = new Map<string, string>();
 const who = (email?: string) => (!email ? "" : /@example\.com$/i.test(email) ? "AP" : "Personal");
 const tail = (p: string, n = 200_000) => {
@@ -218,7 +218,7 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 						quota: "api-key",
 						label: w.name,
 						who: isAp ? "AP" : "Personal",
-						email: isAp ? "Keychain gemini-api-work" : "Keychain gemini-api",
+						email: isAp ? "Keychain log-gemini-token-work" : "Keychain log-gemini-token",
 						how: ready ? "API key · pi" : "API key · key needed",
 						ready,
 					};
@@ -231,8 +231,8 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 					label: w.name,
 					who: isAp ? "AP" : "Personal",
 					email: isAp
-						? ccIsAp ? (ccEmail ?? "") : "Keychain log-worker-claude"
-						: pccEmail || "Keychain log-worker-claude-personal",
+						? ccIsAp ? (ccEmail ?? "") : "Keychain log-claude-token"
+						: pccEmail || "Keychain log-claude-token-personal",
 					how: ready ? "Claude plan · Claude Code" : "Claude plan · sign in needed",
 					ready,
 				};
@@ -272,13 +272,13 @@ export const notReady = (
 		const targetAcct: AnthropicAccount = (set[aKey] ?? conf(aKey, home)) === "personal" ? "personal" : "ap";
 		if (isGeminiWorkerModel(targetModel)) {
 			if (!hasGeminiKey(targetAcct)) {
-				const item = targetAcct === "personal" ? "gemini-api" : "gemini-api-work";
+				const item = targetAcct === "personal" ? "log-gemini-token" : "log-gemini-token-work";
 				return `${targetAcct === "personal" ? "Personal" : "AP"} Gemini jobs need Keychain item ${item}`;
 			}
 			continue;
 		}
 		if (targetAcct === "ap" && !hasWorkerKey("ap"))
-			return "AP jobs aren't signed in yet (no Keychain item log-worker-claude, from `claude setup-token`)";
+			return "AP jobs aren't signed in yet (no Keychain item log-claude-token, from `claude setup-token`)";
 		if (g === "workers" && targetAcct === "personal" && !existsSync(PERSONAL_CLAUDE_JSON))
 			return "Personal Claude Code isn't signed in yet: CLAUDE_CONFIG_DIR=~/.claude-personal claude login";
 		if (targetAcct === "personal" && !hasWorkerKey("personal"))

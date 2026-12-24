@@ -1,0 +1,13 @@
+#!/bin/bash
+# Run from a clean copy. Keep test state separate from any installed Log.
+set -eu
+cd "$(dirname "$0")/.."
+state=$(mktemp -d)
+trap 'rm -rf "$state"' EXIT
+export LOG_HOME="$state"
+bun install --frozen-lockfile --ignore-scripts
+bun run check
+bun scripts/build-docs.ts --check
+node --test --test-concurrency=2 harness/*.test.ts memory/*.test.ts server/*.test.ts ref/*.test.ts usage/*.test.ts todos/*.test.ts explorer/*.test.ts
+bun test workers/runner.test.ts
+(cd web && bun install --frozen-lockfile --ignore-scripts && bun run build)

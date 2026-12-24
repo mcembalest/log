@@ -1,15 +1,37 @@
 // The config over HTTP, for the contact card (web/src/components/settings) and anyone with the local token:
-//   GET  /api/config       groups, every setting (its value, default, and who last changed it), newest generations, activity tree, and config.json mirror
-//   GET  /api/config/file  standalone declarative JSON config (?all=1 includes defaults)
+//   GET  /api/config       observational view: groups, settings, newest generations, desired vs applied sync state, activity tree
+//   GET  /api/config/file  observational active declarative JSON config (?all=1 includes defaults) — never mutates state
+//   POST /api/config/file  explicitly reconcile <home>/config.json through the unified validation and effects path
 //   GET  /api/activity     hierarchical room/thread activity tree, 7d wakes, plugins and nightly routine
-//   POST /api/config       {set: {path: value}} (null: back to default), {replace: {...}} (declarative file apply), or {to: n} (rollback)
+//   POST /api/config       {set: {path: value}} (null: back to default), {replace: {...}}, {to: n} (rollback), or {reconcile: true}
 //   POST /api/watchers     {id, on}  pauses or resumes one thread's watcher (listeners.ts), which is that thread's, not config
-// Most settings are read where they are used, so a change needs nothing more; `effects` are the few that must also act.
+// Reads stay strictly observational. Every mutation — UI edit, declarative replace, file import, startup and rollback —
+// runs through one validation (`refuse`) and effects path and tracks desired vs applied generations.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { planChanged } from "../harness/agy.ts";
 import { set as setState } from "./state.ts";
 import { buildActivitySnapshot, type WorkspaceTree } from "./activity.ts";
-import { type Ask, change, changesOf, config, configFile, exportConfig, GROUPS, generations, type Path, plan, SCHEMA, syncFile } from "./config.ts";
+import {
+	applyConfig,
+	type ApplyOutcome,
+	type Ask,
+	type Change,
+	changesBetween,
+	changesOf,
+	conf,
+	config,
+	configFile,
+	exportConfig,
+	type FileStatus,
+	GROUPS,
+	generations,
+	inspectFile,
+	latestGeneration,
+	type Path,
+	reconcileFile,
+	type Refuser,
+	SCHEMA,
+} from "./config.ts";
 
 type Watcher = { id: number; thread: number; name: string; source: string; every: number; cap: number; paused: number; last_run: number | null };
 type Options = {
@@ -17,74 +39,292 @@ type Options = {
 	json: (req: IncomingMessage, res: ServerResponse, value: unknown) => void;
 	body: (req: IncomingMessage) => Promise<string>;
 	sender: (req: IncomingMessage) => Promise<string | undefined>;
-	refuse: (set: Partial<Record<Path, unknown>>) => string | undefined; // why these can't be used yet
+	refuse: Refuser; // why these can't be used yet
 	effects: (paths: string[]) => Promise<void>; // the settings that changed, and the ones asked for
 	picks: () => Promise<unknown>; // the models threads, workers and the night can run on (harness/drivers.ts)
 	watchers: { all: () => Watcher[]; setPaused: (id: number, p: number) => unknown };
 	threadTitle: (id: number) => string | undefined;
 	tree?: () => WorkspaceTree;
+	currentModel?: () => string | undefined;
 };
-const started = Date.now();
-const SHOWN = 30;
+export type SyncStatus = {
+	desired: number;
+	applied: number;
+	inSync: boolean;
+	appliedAt?: number;
+	error?: string;
+	pendingRestart: Path[];
+	file: FileStatus;
+};
+export type ConfigHandler = ((req: IncomingMessage, res: ServerResponse, url: URL) => Promise<boolean>) & {
+	apply: (ask: Ask, meta: { by: string; why?: string }) => Promise<ApplyOutcome>;
+	reconcileFile: (meta?: { by?: string; why?: string; materializeIfMissing?: boolean }) => Promise<ApplyOutcome & { file: FileStatus }>;
+	reconcileStartup: () => Promise<ApplyOutcome & { file: FileStatus }>;
+	syncStatus: () => SyncStatus;
+};
 
-export const configView = ({ home, watchers, threadTitle, tree }: Pick<Options, "home" | "watchers" | "threadTitle" | "tree">) => {
-	const synced = syncFile(home);
-	if (synced.error) console.log(`log: config sync skipped: ${synced.error}`);
+const SHOWN = 30;
+const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+const defaultSyncStatus = (home: string, refuse?: Refuser): SyncStatus => {
+	const desired = latestGeneration(home);
+	const file = inspectFile(home, refuse);
+	const inSync = file.status === "in-sync" || (desired === 0 && file.status === "missing");
+	return { desired, applied: desired, inSync, pendingRestart: [], file };
+};
+
+export const configView = ({
+	home,
+	watchers,
+	threadTitle,
+	tree,
+	refuse,
+	sync,
+}: Partial<Pick<Options, "watchers" | "threadTitle" | "tree" | "refuse">> & { home: string; sync?: SyncStatus }) => {
 	const gens = generations(home, 1000), values = config(home);
 	const log = gens.map((g, i) => ({ n: g.n, at: g.at, by: g.by, why: g.why, changes: changesOf(g, gens[i + 1]) }));
-	const allWatchers = watchers.all();
+	const allWatchers = watchers?.all() ?? [];
+	const currentSync = sync ?? defaultSyncStatus(home, refuse);
+	const waiting = new Set(currentSync.pendingRestart);
 	return {
 		file: configFile(home),
 		declarative: exportConfig(home),
+		sync: currentSync,
 		groups: Object.entries(GROUPS).map(([id, g]) => ({ id, ...g })),
 		settings: (Object.keys(SCHEMA) as Path[]).map((path) => {
 			const { match: _, ...f } = SCHEMA[path] as (typeof SCHEMA)[Path] & { match?: RegExp };
 			const last = log.find((g) => g.changes.some((c) => c.path === path));
-			return { path, ...f, value: values[path], ...(last && { last: { n: last.n, at: last.at, by: last.by } }), ...("applies" in f && last && last.n > 1 && last.at > started && { waiting: true }) };
+			return {
+				path,
+				...f,
+				value: values[path],
+				...(last && { last: { n: last.n, at: last.at, by: last.by } }),
+				...(waiting.has(path) && { waiting: true }),
+			};
 		}),
 		generations: log.slice(0, SHOWN),
-		watchers: allWatchers.map((w) => ({ id: w.id, thread: w.thread, title: threadTitle(w.thread), name: w.name, source: w.source, every: w.every, cap: w.cap, on: !w.paused, capped: w.paused === 2, last: w.last_run })),
+		watchers: allWatchers.map((w) => ({ id: w.id, thread: w.thread, title: threadTitle?.(w.thread), name: w.name, source: w.source, every: w.every, cap: w.cap, on: !w.paused, capped: w.paused === 2, last: w.last_run })),
 		...(tree && { activity: buildActivitySnapshot({ home, tree: tree(), watchers: allWatchers }) }),
 	};
 };
 
-export const configRoutes = (o: Options) => async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
-	const no = (why: string) => (res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: why })), true);
-	if (url.pathname === "/api/config/file" && req.method === "GET") {
-		syncFile(o.home);
-		return o.json(req, res, exportConfig(o.home, { full: url.searchParams.get("all") === "1" })), true;
-	}
-	if (url.pathname === "/api/activity" && req.method === "GET") {
-		const tree = o.tree?.() ?? { root: 1, rooms: [], artifacts: [] };
-		return o.json(req, res, buildActivitySnapshot({ home: o.home, tree, watchers: o.watchers.all() })), true;
-	}
-	if (url.pathname === "/api/config" && req.method === "GET") return o.json(req, res, { ...configView(o), picks: await o.picks() }), true;
-	if (url.pathname === "/api/config" && req.method === "POST") {
-		try {
-			const { set, replace, to, why } = JSON.parse(await o.body(req));
-			const ask: Ask = to !== undefined ? { to: Number(to) } : replace !== undefined ? { replace } : { set: set ?? {} };
-			// Only what would change is vetted: a setting already on an account that signed out stays as it is.
-			const refused = o.refuse(Object.fromEntries(plan(ask, o.home).changes.map((c) => [c.path, c.to])));
-			if (refused) return no(refused);
-			const changes = change(ask, (await o.sender(req)) ?? "a script", o.home, typeof why === "string" ? why.slice(0, 200) : undefined);
-			for (const c of changes) console.log(`log: config ${c.path}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`);
-			for (const c of changes) {
-				// The cost views tell whose plan paid by these two records of when it switched.
-				if (c.path === "threads.account") setState("anthropic", `switch:${Date.now()}`, { at: Date.now(), from: c.from, to: c.to }, o.home);
-				if (c.path === "threads.neonPlan") planChanged(o.home, String(c.from), String(c.to));
-			}
-			await o.effects([...changes.map((c) => c.path), ...Object.keys(ask.set ?? {})]);
-		} catch (e) {
-			return no(e instanceof Error ? e.message : String(e));
+export const configRoutes = (o: Options): ConfigHandler => {
+	const bootValues = config(o.home);
+	const initialGen = latestGeneration(o.home);
+	const tracker: { appliedGeneration: number; appliedAt?: number; applyError?: string } = {
+		appliedGeneration: initialGen,
+		...(initialGen > 0 && { appliedAt: Date.now() }),
+	};
+
+	const syncStatus = (): SyncStatus => {
+		const desired = latestGeneration(o.home);
+		const values = config(o.home);
+		const pendingRestart = (Object.keys(SCHEMA) as Path[]).filter(
+			(p) => "applies" in SCHEMA[p] && SCHEMA[p].applies === "restart" && !same(values[p], bootValues[p]),
+		);
+		const file = inspectFile(o.home, o.refuse);
+		const applied = tracker.appliedGeneration;
+		const inSync =
+			applied === desired &&
+			!tracker.applyError &&
+			pendingRestart.length === 0 &&
+			(file.status === "in-sync" || (desired === 0 && file.status === "missing"));
+		return {
+			desired,
+			applied,
+			inSync,
+			...(tracker.appliedAt !== undefined && { appliedAt: tracker.appliedAt }),
+			...(tracker.applyError && { error: tracker.applyError }),
+			pendingRestart,
+			file,
+		};
+	};
+
+	const runEffects = async (paths: Path[], changes: Change[]): Promise<void> => {
+		for (const c of changes) console.log(`log: config ${c.path}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`);
+		for (const c of changes) {
+			// The cost views tell whose plan paid by these two records of when it switched.
+			if (c.path === "threads.account") setState("anthropic", `switch:${Date.now()}`, { at: Date.now(), from: c.from, to: c.to }, o.home);
+			if (c.path === "threads.neonPlan") planChanged(o.home, String(c.from), String(c.to));
 		}
-		return o.json(req, res, { ...configView(o), picks: await o.picks() }), true;
-	}
-	if (url.pathname === "/api/watchers" && req.method === "POST") {
-		const { id, on } = JSON.parse(await o.body(req));
-		if (!o.watchers.all().some((w) => w.id === id) || typeof on !== "boolean") return no("no such watcher");
-		o.watchers.setPaused(id, on ? 0 : 1);
-		console.log(`log: watcher ${id} ${on ? "resumed" : "paused"} from the contact card`);
-		return o.json(req, res, { ...configView(o), picks: await o.picks() }), true;
-	}
-	return false;
+		await o.effects(paths);
+	};
+
+	const apply = async (ask: Ask, { by, why }: { by: string; why?: string }): Promise<ApplyOutcome> => {
+		const res = await applyConfig(ask, { home: o.home, by, why, refuse: o.refuse, effects: runEffects });
+		if (res.ok) {
+			tracker.appliedGeneration = res.generation;
+			tracker.appliedAt = Date.now();
+			tracker.applyError = undefined;
+		} else if (res.stage === "effects") {
+			tracker.applyError = res.error;
+		}
+		return res;
+	};
+
+	const catchUpApplied = async (desired: number, file: FileStatus): Promise<(ApplyOutcome & { file: FileStatus }) | undefined> => {
+		if (tracker.appliedGeneration >= desired) return undefined;
+		const pending = changesBetween(o.home, tracker.appliedGeneration, desired);
+		const refused = pending.length ? o.refuse(Object.fromEntries(pending.map((c) => [c.path, c.to]))) : undefined;
+		if (refused) {
+			tracker.applyError = refused;
+			return { ok: false, stage: "refuse", error: refused, changes: pending, generation: desired, file };
+		}
+		const paths = pending.map((c) => c.path);
+		try {
+			await runEffects(paths, pending);
+			tracker.appliedGeneration = desired;
+			tracker.appliedAt = Date.now();
+			tracker.applyError = undefined;
+			return { ok: true, changes: pending, generation: desired, paths, file };
+		} catch (e) {
+			const error = e instanceof Error ? e.message : String(e);
+			tracker.applyError = error;
+			return { ok: false, stage: "effects", error, changes: pending, generation: desired, file };
+		}
+	};
+
+	const reconcileFromFile = async ({
+		by = "config.json",
+		why = "loaded from config.json",
+		materializeIfMissing = false,
+	}: { by?: string; why?: string; materializeIfMissing?: boolean } = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
+		const res = await reconcileFile({
+			home: o.home,
+			by,
+			why,
+			refuse: o.refuse,
+			effects: runEffects,
+			materializeIfMissing,
+		});
+		if (res.ok) {
+			if (res.changes.length) {
+				tracker.appliedGeneration = res.generation;
+				tracker.appliedAt = Date.now();
+				tracker.applyError = undefined;
+				return res;
+			}
+			const caughtUp = await catchUpApplied(res.generation, res.file);
+			if (caughtUp) return caughtUp;
+			tracker.appliedGeneration = res.generation;
+			if (res.generation > 0 && tracker.appliedAt === undefined) tracker.appliedAt = Date.now();
+			tracker.applyError = undefined;
+		} else if (res.stage === "effects") {
+			tracker.applyError = res.error;
+		}
+		return res;
+	};
+
+	const reconcileStartup = async (): Promise<ApplyOutcome & { file: FileStatus }> => {
+		const fileRes = await reconcileFromFile({ by: "config.json", why: "loaded from config.json", materializeIfMissing: true });
+		// Even if config.json had no changes (or was refused), ensure the running model aligns with the active generation.
+		if (o.currentModel) {
+			const live = o.currentModel();
+			const desiredModel = conf("threads.model", o.home);
+			if (live && live !== desiredModel) {
+				const refused = o.refuse({ "threads.model": desiredModel });
+				const generation = latestGeneration(o.home);
+				if (refused) {
+					tracker.appliedGeneration = 0;
+					tracker.applyError = refused;
+					if (fileRes.ok) {
+						return {
+							ok: false,
+							stage: "refuse",
+							error: refused,
+							changes: [{ path: "threads.model", from: live, to: desiredModel }],
+							generation,
+							file: inspectFile(o.home, o.refuse),
+						};
+					}
+				} else {
+					try {
+						await runEffects(["threads.model"], []);
+						tracker.appliedGeneration = generation;
+						tracker.appliedAt = Date.now();
+						tracker.applyError = undefined;
+					} catch (e) {
+						const error = e instanceof Error ? e.message : String(e);
+						tracker.appliedGeneration = 0;
+						tracker.applyError = error;
+						if (fileRes.ok) {
+							return { ok: false, stage: "effects", error, changes: [], generation, file: inspectFile(o.home, o.refuse) };
+						}
+					}
+				}
+			}
+		}
+		return fileRes;
+	};
+
+	const view = () => configView({ ...o, sync: syncStatus() });
+
+	const handler = (async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
+		const fail = (why: string, status = 400, extra?: Record<string, unknown>) => (
+			res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error: why, ...extra })),
+			true
+		);
+		if (url.pathname === "/api/config/file" && req.method === "GET") {
+			return o.json(req, res, exportConfig(o.home, { full: url.searchParams.get("all") === "1" })), true;
+		}
+		if (url.pathname === "/api/config/file" && req.method === "POST") {
+			let why: string | undefined;
+			try {
+				const rawBody = (await o.body?.(req))?.trim();
+				if (rawBody) {
+					const parsed = JSON.parse(rawBody);
+					if (typeof parsed?.why === "string") why = parsed.why.slice(0, 200);
+				}
+			} catch (e) {
+				return fail(e instanceof Error ? e.message : String(e));
+			}
+			const by = (await o.sender?.(req)) ?? "config.json";
+			const outcome = await reconcileFromFile({ by, why: why ?? "reconciled from config.json" });
+			if (!outcome.ok) return fail(outcome.error, outcome.stage === "effects" ? 500 : 400, { stage: outcome.stage, sync: syncStatus() });
+			return o.json(req, res, { ...view(), picks: await o.picks?.() }), true;
+		}
+		if (url.pathname === "/api/activity" && req.method === "GET") {
+			const tree = o.tree?.() ?? { root: 1, rooms: [], artifacts: [] };
+			return o.json(req, res, buildActivitySnapshot({ home: o.home, tree, watchers: o.watchers?.all() ?? [] })), true;
+		}
+		if (url.pathname === "/api/config" && req.method === "GET") {
+			return o.json(req, res, { ...view(), picks: await o.picks?.() }), true;
+		}
+		if (url.pathname === "/api/config" && req.method === "POST") {
+			let payload: Record<string, unknown>;
+			try {
+				payload = JSON.parse(await o.body(req)) as Record<string, unknown>;
+			} catch (e) {
+				return fail(e instanceof Error ? e.message : String(e));
+			}
+			const by = (await o.sender?.(req)) ?? "a script";
+			const why = typeof payload.why === "string" ? payload.why.slice(0, 200) : undefined;
+			const outcome = payload.reconcile === true
+				? await reconcileFromFile({ by, why: why ?? "reconciled from config.json" })
+				: await apply(
+					payload.to !== undefined
+						? { to: Number(payload.to) }
+						: payload.replace !== undefined
+							? { replace: payload.replace as Record<string, unknown> }
+							: { set: (payload.set as Record<string, unknown> | undefined) ?? {} },
+					{ by, why },
+				);
+			if (!outcome.ok) return fail(outcome.error, outcome.stage === "effects" ? 500 : 400, { stage: outcome.stage, sync: syncStatus() });
+			return o.json(req, res, { ...view(), picks: await o.picks?.() }), true;
+		}
+		if (url.pathname === "/api/watchers" && req.method === "POST") {
+			const { id, on } = JSON.parse(await o.body(req));
+			if (!(o.watchers?.all() ?? []).some((w) => w.id === id) || typeof on !== "boolean") return fail("no such watcher");
+			o.watchers.setPaused(id, on ? 0 : 1);
+			console.log(`log: watcher ${id} ${on ? "resumed" : "paused"} from the contact card`);
+			return o.json(req, res, { ...view(), picks: await o.picks?.() }), true;
+		}
+		return false;
+	}) as ConfigHandler;
+
+	handler.apply = apply;
+	handler.reconcileFile = reconcileFromFile;
+	handler.reconcileStartup = reconcileStartup;
+	handler.syncStatus = syncStatus;
+	return handler;
 };

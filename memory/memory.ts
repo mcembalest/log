@@ -17,7 +17,7 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { addPin, pinPaths, removePin } from "./pins.ts";
+import { addPin, pinPaths, pinPathsFor, removePin } from "./pins.ts";
 import { logHome, placed } from "../server/places.ts";
 import { hasRows, liveTopics, memoryDb, readTopic, recent, stringOf, topicOf, writeTopic } from "./memtable.ts";
 
@@ -51,19 +51,20 @@ const groupOf = (t) =>
 
 // ---- Pins ----
 
-// The pinned paths ("<topic>.md"), in order, each once.
-export const readPins = async () => pinPaths().filter((p) => topicOf(p) !== null);
+// The pinned paths ("<topic>.md"), in order, each once. When `scopes` is given, includes matching room-scoped pins.
+export const readPins = async (scopes?: readonly string[]) =>
+	(scopes ? pinPathsFor(scopes) : pinPaths()).filter((p) => topicOf(p) !== null);
 
 // The pinned topics in pin order until the next would cross the cap; that one and the rest are skipped. Each keeps its
 // pin's path ("me/x.md"): the section names it so, as it always has. null before the import has written any row.
-export const pinned = async () => {
+export const pinned = async (scopes?: readonly string[]) => {
 	const db = mem();
 	if (!hasRows(db)) return null;
 	const files = [];
 	const skipped = [];
 	let used = 0;
 	let over = false;
-	for (const path of await readPins()) {
+	for (const path of await readPins(scopes)) {
 		const topic = topicOf(path);
 		const row = readTopic(db, topic);
 		if (!row) {
@@ -85,8 +86,8 @@ export const pinned = async () => {
 
 // log.ts's "pinned" section; undefined (no section) when nothing is pinned; null before the import (pinSections then
 // keeps what the thread was shown).
-export const pinnedSection = async () => {
-	const p = await pinned();
+export const pinnedSection = async (scopes?: readonly string[]) => {
+	const p = await pinned(scopes);
 	if (p === null) return null;
 	const { files, skipped } = p;
 	if (!files.length && !skipped.length) return undefined;
@@ -304,7 +305,7 @@ const build = async (dbPath) => {
 
 // ---- Writing ----
 
-const pin = (topic, on) => (on ? addPin(`${topic}.md`, "max") : removePin(`${topic}.md`));
+const pin = (topic, on, scope: string | null = null) => (on ? addPin(`${topic}.md`, "max", undefined, Date.now(), scope) : removePin(`${topic}.md`));
 
 const readBody = (req) =>
 	new Promise((resolve) => {
@@ -361,7 +362,8 @@ export async function handleMemory(req, res, url, { json, dbPath, body = readBod
 			if (p === "/api/memory/pin") {
 				if (typeof b.pinned !== "boolean") return text(res, 400, "pinned: true or false");
 				if (b.pinned && !readTopic(mem(), topic)) return text(res, 404, `No topic ${topic}.`);
-				const changed = pin(topic, b.pinned);
+				const scope = typeof b.scope === "string" && /^room:\d+$/.test(b.scope) ? b.scope : null;
+				const changed = pin(topic, b.pinned, scope);
 				(cache = undefined), (building = undefined), gen++;
 				json(req, res, { path: topic, pinned: b.pinned, changed });
 				return true;

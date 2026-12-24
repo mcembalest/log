@@ -54,13 +54,14 @@
 // GET /api/cost/daily?by=minute|hour|day&from=<ms>&to=<ms>&calls=1 → a window (from defaults to local midnight today,
 // to to now; any of from, to, calls=1 or by=minute asks for one): the same, with window: { from, to }, lifetime (the
 // lifetime total) and, with calls=1, calls: [{ at, thread, title, model, tokens, cost, cause }], compaction calls
-// included. Cached until log.sqlite, telemetry.sqlite, the moments or a Claude Code session changes
+// included. Cached for one shared snapshot
 // (checked at most every 30s). A window's ledger, reconciled and lifetime are the lifetime ones.
-import { existsSync, readdirSync, realpathSync, readFileSync, statSync } from "node:fs";
-import { entries, getDoc, setDoc, stateDb } from "../server/state.ts";
+import { existsSync, readdirSync, realpathSync, readFileSync } from "node:fs";
+import { entries, getDoc, setDoc } from "../server/state.ts";
 import { homedir, tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
-import { claudeCodeCalls, ROOT as CLAUDE_ROOT, stamp as claudeStamp } from "./claudecode.ts";
+import { claudeCodeCalls, ROOT as CLAUDE_ROOT } from "./claudecode.ts";
+import { createCostReader } from "./read-cost.ts";
 import { costItems } from "./cost-items.ts";
 import { logHome } from "../server/places.ts";
 
@@ -649,7 +650,7 @@ const localMidnight = (t) => {
 	return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 };
 
-// The route, cached: recomputed only when one of the files changed, and looked at no more than every 30s.
+// The route, cached: refreshed at most once every 30s.
 // claude: where Claude Code keeps its sessions (default ~/.claude/projects).
 // tell(id, text): a third-person message into a thread, for cost-items.ts's $100 alert (GET /api/cost/items).
 // costItems' threads() and weekThreads(from), both from one read(): costItems asks threads() first, which reads, then
@@ -754,90 +755,57 @@ export const costAcks = ({ home, items = () => undefined, tick = 60_000, now = D
 export const momentsPath = (env = process.env) => env.LOG_MOMENTS;
 export const momentRows = (home, env = process.env) =>
 	env.LOG_MOMENTS ? undefined : entries("moments", home).map(([, m]) => m);
-// What the moments are now, for the cache key: a record change moves one of these (a set rewrites its row's `at`).
-const momentsStamp = (home, env = process.env) => {
-	if (env.LOG_MOMENTS)
-		try {
-			const s = statSync(env.LOG_MOMENTS);
-			return `${s.mtimeMs}:${s.size}`;
-		} catch {
-			return "-";
-		}
-	const r = stateDb(home).prepare("SELECT count(*) AS n, coalesce(max(at), 0) AS at, coalesce(sum(length(value)), 0) AS len FROM log_state WHERE store = 'moments'").get();
-	return `${r.n}:${r.at}:${r.len}`;
-};
-
 export const costHistory = ({ home, claude = CLAUDE_ROOT, tell }) => {
 	const paths = {
 		dbPath: `${home}/log.sqlite`, telemetryPath: `${home}/telemetry.sqlite`, jobsDir: `${home}/jobs`, claudeRoot: claude,
-		// Getters, so each call (the change-watch stamp and dailyCost) reads the moments as they are now.
+		// Getters, so each call (dailyCost) reads the moments as they are now.
 		get momentsPath() { return momentsPath(); },
 		get moments() { return momentRows(home); },
 	};
-	const stamp = () =>
-		[paths.dbPath, `${paths.dbPath}-wal`, paths.telemetryPath, `${paths.telemetryPath}-wal`]
-			.map((f) => {
-				try {
-					const s = statSync(f);
-					return `${s.mtimeMs}:${s.size}`;
-				} catch {
-					return "-";
-				}
-			})
-			.concat(momentsStamp(home), claudeStamp(claude), jobsStamp())
-			.join("|");
-	// The job records give Claude Code calls their source: a record changes as its job runs.
-	const jobsStamp = () => {
-		try {
-			return readdirSync(paths.jobsDir)
-				.map((f) => {
-					try {
-						const s = statSync(`${paths.jobsDir}/${f}`);
-						return `${f}:${s.mtimeMs}:${s.size}`;
-					} catch {
-						return f;
-					}
-				})
-				.join(",");
-		} catch {
-			return "-";
-		}
-	};
-	// Claude Code's whole history on disk is read once (about 1.5 s for 750 MB; 3 GB), once ever: the index in log.sqlite (claudecode.ts) keeps the parsed calls, so a restart
-	// reads only what the sessions appended since, and calls whose log Claude Code deleted stay counted:
-	// read it soon after startup rather than on the first request.
-	setTimeout(() => {
-		try {
-			claudeCodeCalls({ root: claude });
-		} catch {}
-	}, 5_000).unref();
 	const caches = new Map();
-	// The files, read once per change and shared by every view of them.
-	let shared;
-	const data = (s) => (shared?.stamp === s ? shared.value : (shared = { stamp: s, value: readAll(paths) }).value);
+	// One reader for concurrent HTTP requests, cost gates and alert rearming.
+	const read = createCostReader({ dbPath: paths.dbPath, telemetryPath: paths.telemetryPath, jobsDir: paths.jobsDir, claudeRoot: claude });
+	let snapshot: Awaited<ReturnType<typeof read>> | undefined;
+	let checked = 0;
+	const prepare = async () => {
+		if (snapshot && Date.now() - checked < 30_000) return;
+		const next = await read();
+		if (snapshot !== next) caches.clear();
+		snapshot = next;
+		checked = Date.now();
+	};
+	const current = () => {
+		if (!snapshot) throw new Error("Cost history is not ready");
+		return snapshot;
+	};
 	// { by, from?, to?, calls? }: a window when any of from, to or calls is given, or by is minute.
 	const get = ({ by = "day", from, to, calls = false } = {}) => {
 		const t = Date.now();
 		const windowed = from !== undefined || to !== undefined || calls || by === "minute";
 		const id = JSON.stringify([by, windowed, from ?? null, to ?? null, calls]);
 		const c = caches.get(id);
-		if (c && t - c.checked < 30_000) return c.value;
-		const s = stamp();
-		if (c && c.stamp === s && keyOf(by)(c.value.at) === keyOf(by)(t)) return ((c.checked = t), c.value);
+		if (c && keyOf(by)(c.at) === keyOf(by)(t)) return c;
 		const value = windowed
-			? { ...dailyCost({ ...paths, data: data(s), now: t, by, from: from ?? localMidnight(t), to: to ?? t + 1, withCalls: calls }), lifetime: get().total, lifetimeClaudeCode: get().claudeCode.total }
-			: dailyCost({ ...paths, data: data(s), now: t, by });
-		caches.set(id, { stamp: s, checked: t, value });
+			? { ...dailyCost({ ...paths, data: current().history, now: t, by, from: from ?? localMidnight(t), to: to ?? t + 1, withCalls: calls }), lifetime: get().total, lifetimeClaudeCode: get().claudeCode.total }
+			: dailyCost({ ...paths, data: current().history, now: t, by });
+		caches.set(id, value);
 		return value;
 	};
-	const items = costItems({ home, claude, tell, acks: () => acks.read(), ...itemThreads(() => data(stamp())) });
-	const acks = costAcks({ home, items: () => items.get() });
+	const items = costItems({ home, claude, tell, jobSnapshot: current, acks: () => acks.read(), ...itemThreads(() => current().history) });
+	const acks = costAcks({ home, tick: 0, items: () => items.get() });
 	const num = (v) => (v === null || v === "" || !Number.isFinite(Number(v)) ? undefined : Number(v));
 	return {
-		get,
+		get: async (options = {}) => { await prepare(); return get(options); },
+		refresh: async () => {
+			await prepare();
+			const result = items.get();
+			acks.prune();
+			return result;
+		},
 		items,
 		acks,
 		handle: async (req, res, url, { json }) => {
+			if (req.method === "GET" && ["/api/cost/items", "/api/cost/daily", "/api/cost/acks"].includes(url.pathname)) await prepare();
 			if (url.pathname === "/api/cost/items") return items.handle(req, res, url, { json });
 			if (url.pathname === "/api/cost/ack" || url.pathname === "/api/cost/acks") return acks.handle(req, res, url, { json });
 			if (url.pathname !== "/api/cost/daily" || req.method !== "GET") return false;
@@ -860,7 +828,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	const day = process.argv[4];
 	const from = day ? new Date(`${day}T00:00`).getTime() : undefined;
 	const to = day ? new Date(new Date(from).setDate(new Date(from).getDate() + 1)).getTime() : undefined;
-	const r = costHistory({ home }).get({ by, from, to });
+	const r = await costHistory({ home }).get({ by, from, to });
 	const f = (x) => x.toFixed(2);
 	const rows = r.days.map((d) => `${d.date} ${f(d.total)} calls ${d.calls} | ${CAUSES.map((k) => `${k} ${f(d.causes[k])}`).join(" ")}`);
 	console.log(JSON.stringify({ ...r, days: rows, moments: r.moments.length }, null, 1));

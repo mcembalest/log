@@ -1,0 +1,15 @@
+{
+	// Strict type checking for every server .ts file; bun run check holds each file to its count in scripts/type-debt.json.
+	"compilerOptions": {
+		"strict": true,
+		"target": "es2024",
+		"module": "preserve",
+		"moduleResolution": "bundler",
+		"allowImportingTsExtensions": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"types": ["node"]
+	},
+	"include": ["**/*.ts"],
+	"exclude": ["web", "node_modules", "**/node_modules"]
+}

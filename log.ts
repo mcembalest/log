@@ -3,11 +3,10 @@
 // default model, and can read and drive cels with bash.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, realpathSync, watch } from "node:fs";
-import { readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { qCached } from "./usage/qcache.ts";
 import { celCwd, LABELS, loadedLabel, logHome } from "./server/places.ts";
-import { docsCheck, endRun, health, holding, markRun, notice, quarantinedId, quarantineDocs, quarantineNews, startRun, takeWriterLock, watchWriters } from "./server/heal.ts";
+import { docsCheck, endRun, holding, markRun, notice, quarantinedId, quarantineDocs, quarantineNews, startRun, takeWriterLock, watchWriters } from "./server/heal.ts";
 import { DatabaseSync } from "node:sqlite";
 import { extname, join, normalize } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
@@ -29,10 +28,10 @@ import { mailer } from "./harness/mail.ts";
 import { incidentTool } from "./memory/incident.ts";
 import { standingForPrompt, standingSection, standingTool } from "./memory/standing.ts";
 import { keysSection, keysTool, openKeys } from "./memory/keys.ts";
-import { memoryDb, memoryTool } from "./memory/memtable.ts";
+import { memoryDb, memoryTool, readTopic, stringOf } from "./memory/memtable.ts";
 import { handleExplorer, hear } from "./explorer/http.ts";
 import { openRecall, withRecall } from "./memory/recall.ts";
-import { readTopic, stringOf } from "./memory/memtable.ts";
+import { dispatchFeedback } from "./server/dispatch.ts";
 import { senderScope, submitOnce } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
 import { cuttable, interrupt } from "./server/steer.ts";
@@ -65,6 +64,7 @@ import { startArtifacts } from "./artifacts/artifacts.ts";
 import { ownersKeepTodos } from "./todos/owners.ts";
 import { THIRD, thirdInput } from "./artifacts/docs.ts";
 import { artifactExtension } from "./artifacts/tool.ts";
+import { roomScopes } from "./artifacts/rooms.ts";
 import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile, rendersAsPage, tailnetOrigin, toEmbed, tokenFile, webOrigins } from "./server/origin.ts";
 import { drivers, notReady, signedIn, warmAccounts } from "./harness/drivers.ts";
 import { isThreadMuted } from "./server/activity.ts";
@@ -82,16 +82,16 @@ import { harnessText, latentText, memoryText, preambleText, rexcelText, OWNER_RO
 import { EVENT, excerpt, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, recent, text, toMessage, TURNS } from "./server/messages.ts";
 import { startFlow } from "./usage/daily-flow.ts";
-import { body, buildId, compress, COMPRESSIBLE, json, readBuilt, send, TYPES } from "./server/http.ts";
+import { body, buildId, json, readBuilt, send, TYPES } from "./server/http.ts";
+import { serveHealth } from "./server/health.ts";
 import { startEmbed } from "./server/embed.ts";
 
 export const PORT = Number(process.env.REXCEL_PORT) || conf("system.port");
 // The Rex session that holds the sheet (REXCEL_SESSION, else config system.rexSession).
 const SHEET = process.env.REXCEL_SESSION || conf("system.rexSession");
 export const SERVER_LABEL = loadedLabel("server") ?? LABELS.server.at(-1);
-// One log server, ever: whoever holds port 4747 is log. Take it before anything else starts (jobs,
-// backups, the conversation), and exit 3 if it is taken, so a second copy (`rexcel serve` beside the launchd agent,
-// or the reverse) does nothing at all. The HTTP handler is attached below.
+// One log server, ever: take PORT before anything starts and exit 3 if taken, so a second copy does nothing.
+// The HTTP handler is attached below.
 const server = createServer();
 await new Promise((resolve) => {
 	server.once("error", (e) => {
@@ -104,7 +104,7 @@ await new Promise((resolve) => {
 // Under launchd (rexcel daemon) log outlives Rex server restarts; under `rexcel serve` it runs in a Rex block and
 // ends with it.
 export const LAUNCHD = !!process.env.REXCEL_LAUNCHD;
-export const dir = import.meta.dirname;
+export const dir = realpathSync(import.meta.dirname);
 const { alertNote, personalPlugins, shareLine, migrateSideFiles } = await loadOptionalModules(dir);
 export const home = logHome();
 export const dbPath = `${home}/log.sqlite`;
@@ -236,7 +236,7 @@ const cut = cuttable(models); // lets a steer cut the answer streaming now (stee
 const registry = createRegistry();
 const images = await createNodePiImages(), llmQuery = createLlmQuery({ isTripped: (p) => failover?.isTripped(p) ?? false });
 for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }), maxOutputTokens: codemodeMaxOutputTokens(), maxConcurrentModelCalls: codemodeModelConcurrency(), globals: [llmQuery.global] }), sys1Description, llmQuery.extension()]) registry.install(e);
-const liveSections = async (cid: number) => { const p = await pinnedSection(); return { ...(p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : {}), standing: `<standing>\n${standingSection(home, cid)}\n</standing>`, keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>` }; };
+const scopes = (cid: number) => roomScopes(harness, ctx, cid), liveSections = async (cid: number) => { const p = await pinnedSection(await scopes(cid)); return { ...(p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : {}), standing: `<standing>\n${standingSection(home, cid)}\n</standing>`, keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>` }; };
 registry.install(defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],
 		tools: [todoTool, handoffTool(), historyTool({ harness: () => harness }), standingTool({ harness: () => harness, home }), keysTool({ db: keysDb }), memoryTool({ db: memDb }), incidentTool({ harness: () => harness }), listenerTool, sqlTool({ defaultDb: dbPath, recordPlan: createSqlPlanStore(dbPath) }), tracepressTool()],
@@ -262,9 +262,9 @@ registry.install(defineExtension({
 			section("memory", () => memoryText(dbPath)),
 			// Latent: notes, drop-ins and a reply of exactly `·` fold out of the user's view (web/src/App.tsx foldLatent).
 			section("latent", latentText, { tag: false }),
-			// Pinned memory topics in full as of the last compaction, then what changed since as a short diff (pinSections).
-			section("pinned", async (input) => pinSections({ shown: input.shown, current: await pinnedSection(), fresh: freshPrompt(dbPath, input.conversationId) }).pinned),
-			section("pinned-changes", async (input) => pinSections({ shown: input.shown, current: await pinnedSection(), fresh: freshPrompt(dbPath, input.conversationId) }).changes, { tag: false }),
+			// Pinned memory topics (global + room-scoped ancestors) in full as of the last compaction, then short diff (pinSections).
+			section("pinned", async (input) => pinSections({ shown: input.shown, current: await pinnedSection(await scopes(input.conversationId)), fresh: freshPrompt(dbPath, input.conversationId) }).pinned),
+			section("pinned-changes", async (input) => pinSections({ shown: input.shown, current: await pinnedSection(await scopes(input.conversationId)), fresh: freshPrompt(dbPath, input.conversationId) }).changes, { tag: false }),
 			// Standing asks (standing.ts): frozen between compactions so mid-epoch writes don't bust Gemini's KV cache.
 			section("standing", (input) => standingForPrompt({ home, cid: input.conversationId, shown: input.shown, fresh: freshPrompt(dbPath, input.conversationId) })),
 			// The keys (keys.ts), in every thread; as of the newest compaction, so the cache holds between them.
@@ -284,7 +284,11 @@ const envs = new Map();
 const envFor = ({ conversationId } = {}) => {
 	const key = String(conversationId ?? "");
 	if (!envs.has(key))
-		envs.set(key, new NodeExecutionEnv({ cwd: process.cwd(), ...(key && { shellEnv: { REXCEL_THREAD: key } }) }));
+		envs.set(key, new NodeExecutionEnv({
+			cwd: process.cwd(),
+			...(process.platform === "darwin" && { shellPath: `${dir}/harness/background-shell.sh` }),
+			...(key && { shellEnv: { REXCEL_THREAD: key } }),
+		}));
 	return envs.get(key);
 };
 const storage = await openNodeSqliteStorage(dbPath);
@@ -616,7 +620,7 @@ runBackup();
 setInterval(runBackup, 3_600_000).unref();
 // Recall (recall.ts): memory and the user's past words near a new message of their ride along with it, in the threads listed in
 // <home>/recall.json.
-const recaller = openRecall({ dbPath, home, classify: decide });
+const recaller = openRecall({ dbPath, home, classify: decide, scopesOf: scopes });
 const recalled = async (draft, thread) => (draft ? { ...draft, content: withRecall(draft.content, await recaller.recall(draft.entry.data.text, thread)) } : draft);
 
 startFlow({ dir, home, harness, ctx });
@@ -641,7 +645,7 @@ const tellJob = async (job) => {
 };
 // A todo whose jobs keep failing is marked #ERR, and a success clears it (errorAfter, todos.ts).
 const markTodo = async (job) => {
-	const error = errorAfter(todos, jobStore.all(), job);
+	const error = errorAfter(todos, job.todo && job.outcome === "FAILED" ? jobStore.all() : [], job);
 	if (error !== undefined) await root.commit(async (tx) => {
 		const doc = await tx.doc(Todos, root.id);
 		doc.items = withError(doc.items ?? [], job.todo, error ?? undefined);
@@ -703,15 +707,15 @@ const secretsView = secrets(home, {
 });
 const workspaceTree = () => ({ root: root.id, rooms: artifacts.rooms(), artifacts: artifacts.list() });
 const configApi = configRoutes({
-	home, json, body, sender,
+	home, json, body, sender, watchers: listenerStore, tree: workspaceTree, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)), currentModel: () => modelName(model),
 	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath, workerReady: { ap: hasKey(AP_KEY_ITEM), personal: hasKey(PERSONAL_KEY_ITEM) }, geminiReady: { ap: hasKey(AP_GEMINI_KEY_ITEM), personal: hasKey(PERSONAL_GEMINI_KEY_ITEM) } })),
-	watchers: listenerStore, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)), tree: workspaceTree,
 	refuse: (set) => {
 		const m = set["threads.model"] === undefined ? undefined : resolveModelChoice(String(set["threads.model"]), { authPath, home });
 		return m && !m.ok ? m.error : notReady(set, authPath, (a) => hasKey(a === "personal" ? PERSONAL_KEY_ITEM : AP_KEY_ITEM), (a) => hasKey(a === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM), home);
 	},
-	effects: async (paths) => { if (paths.includes("threads.model")) await setModel(conf("threads.model", home)); broadcast({ type: "config" }); },
+	effects: async (paths) => { const r = paths.includes("threads.model") ? await setModel(conf("threads.model", home)) : { ok: true as const }; if (!r.ok) throw new Error(r.error); broadcast({ type: "config" }); },
 });
+await configApi.reconcileStartup().then((r) => !r.ok && console.log(`log: startup config reconciliation skipped (${r.stage}): ${r.error}`));
 const todoDetail = todoView({ todos: () => todos, messages: () => messages, threadMessages: (id) => artifacts.threadMessages(id ?? TODOS_THREAD), dbPath, jobs: () => jobStore.all() });
 // The job records over time, for the Usage modal's Workers view: GET /api/jobs.
 const jobsView = handleJobs(jobStore);
@@ -771,7 +775,7 @@ startListeners({
 // revision bumped and the item marked changed, so a writer from an older copy is refused rather than dropping it) and
 // pushed like any gate (push.todos). The Todos thread is told once, so it knows how to handle the answer.
 const costGate = async () => {
-	const costs = costView.items.get().todos ?? {};
+	const costs = (await costView.refresh()).todos ?? {};
 	const explain = (id) => costView.items.explain(id, "todo");
 	if (!costGates(todos, costs, Date.now()).opened.length) return;
 	let opened = [];
@@ -821,29 +825,12 @@ watch(dist, { recursive: true }, () => {
 		const next = buildId(dist);
 		if (!next || !existsSync(join(dist, "assets", next))) return;
 		files = new Map();
-		warm();
 		if (next !== build) broadcast({ type: "reload", build: (build = next) });
 	}, 1200);
 });
 
-// Responses go out brotli- or gzip-compressed when the client takes it (the bundle is ~470 KB as is, ~120 KB as
-// brotli). Built files are read and compressed once, at the highest level, and kept until the next build.
+// Cache only requested assets and encodings. Never compress the entire build at startup.
 let files = new Map();
-// Compress the build ahead of the first view (brotli at its best takes about a second on the bundle).
-const warm = async () => {
-	const fresh = files;
-	try {
-		for (const name of await readdir(dist, { recursive: true })) {
-			const file = join(dist, name);
-			if (!COMPRESSIBLE.test(TYPES[extname(file)] ?? "")) continue;
-			const entry = fresh.get(file) ?? { data: await readBuilt(file) };
-			if (entry.data.length > 1024) for (const enc of ["br", "gzip"]) entry[enc] ??= compress(entry.data, enc, true);
-			fresh.set(file, entry);
-			await new Promise((r) => setImmediate(r)); // let requests through between files
-		}
-	} catch {} // a build in progress; the next reload warms again
-};
-setTimeout(warm, 1000);
 
 const serve = async (req, res) => {
 	const url = new URL(req.url, "http://localhost");
@@ -853,13 +840,7 @@ const serve = async (req, res) => {
 	// A plugin route that checks its own caller (voice.ts: the user's tailnet login) comes before the page-origin check.
 	if (plugins.ownsAuth(url.pathname) && (await plugins.handle(req, res, url, { json, body, send }))) return;
 	if (frontDoor(req, res, url, API_TOKEN)) return;
-	// Health (heal.ts): the Session ok or failed, the last error, uptime, restarts today.
-	if (url.pathname === "/api/health") {
-		const h = health(home, { startedAt, failure: harness.failure });
-		const failed = plugins.failed();
-		res.writeHead(h.ok ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });
-		return res.end(JSON.stringify({ ...h, plugins: plugins.names(), ...(failed.length ? { pluginsFailed: failed } : {}) }));
-	}
+	if (url.pathname === "/api/health") return serveHealth(res, { dir, home, build, startedAt, failure: harness.failure, plugins });
 	// A failed Session (log is about to restart, or holds): a send is answered now, not left hanging until the process
 	// ends. The client's one retry (lib/send.ts) takes a 503 as the gateway errors.
 	if (harness.failure && req.method === "POST" && /^\/api\/(send|dispatch|retry|steer|stop)$/.test(url.pathname)) {
@@ -1047,27 +1028,14 @@ const serve = async (req, res) => {
 	if (jobsView(req, res, url)) return;
 	if (whyView(req, res, url)) return;
 	if (url.pathname.startsWith("/api/sheet") || url.pathname.startsWith("/api/cel/") || url.pathname === "/api/runs" || url.pathname.startsWith("/api/runs/") || url.pathname === "/api/blackboard") if (await sheetView.handle(req, res, url, { json })) return;
-	// "Something's wrong" from a screen (the routing map is web/src/lib/dispatch.ts):
-	// {to, screen, item?, tab?, title?, text, url, at} lands in the owner thread `to` as a third-person message, and a
-	// one-line copy goes to the Log room, which watches for repeats and drift. Answers {to, name, copy?}.
 	if (url.pathname === "/api/dispatch" && req.method === "POST") {
-		const LOG_ROOM = ORGANS.room ?? MAIN;
-		const r = JSON.parse((await body(req)) || "{}");
-		const said = typeof r.text === "string" ? r.text.trim() : "";
-		const to = Number(r.to);
-		const name = to === root.id ? "the main chat" : artifacts.title(to);
-		const conv = name && (to === root.id ? root : await harness.conversation(to, ctx).catch(() => undefined));
-		if (!said || typeof r.screen !== "string" || !conv) return res.writeHead(400, { "content-type": "text/plain" }).end(!said ? "no text" : `no thread ${r.to}`);
-		const at = Number(r.at) || Date.now();
-		const screen = r.screen === "an artifact" ? `artifact ${to} "${name}"` : r.title && r.title !== r.screen ? `${r.screen}, ${r.title}` : r.screen;
-		const on = `${screen}${r.item && r.screen !== "an artifact" ? ` (${r.item})` : ""}${r.tab ? `, tab ${r.tab}` : ""}`;
-		const where = `\n\n(Screen: ${r.url ?? "?"}. Answer the user there; pass it to the Log room ${LOG_ROOM} with artifact tell when it isn't yours or spans systems.)`;
-		const fbPayload = { to, text: said, screen: r.screen, title: r.title ?? null, item: r.item ?? null, tab: r.tab ?? null, url: r.url ?? null };
-		const sub = await submitOnce(conv, { ...thirdInput(`From the user, on ${on}: ${said}${to === root.id ? "" : where}`, "Something's wrong", at), whenBusy: "followUp" }, { scope: "feedback", sender: senderScope(req), nonce: r.nonce, payload: fbPayload, ctx });
-		if (sub.status === "conflict") return void res.writeHead(409, { "content-type": "text/plain" }).end("nonce reused with different payload");
-		const copy = to !== root.id && to !== LOG_ROOM && (await harness.conversation(LOG_ROOM, ctx).catch(() => undefined));
-		if (copy) await submitOnce(copy, { ...thirdInput(`Copy: the user on ${on} → ${name} (${to}): ${said.replace(/\s+/g, " ").slice(0, 160)}`, "Something's wrong", at), whenBusy: "followUp" }, { scope: "feedback-copy", sender: senderScope(req), nonce: r.nonce, payload: fbPayload, ctx });
-		return json(req, res, { to, name, ...(copy && { copy: LOG_ROOM }) });
+		const result = await dispatchFeedback(JSON.parse((await body(req)) || "{}"), {
+			root, room: ORGANS.room ?? MAIN, ctx, sender: senderScope(req),
+			title: (id) => artifacts.title(id),
+			find: (id) => harness.conversation(id as typeof root.id, ctx).catch(() => undefined),
+		});
+		if (result.status !== 200) return void res.writeHead(result.status, { "content-type": "text/plain" }).end(result.error);
+		return json(req, res, result.value);
 	}
 	const allTodos = async () => (await harness.snapshot(Todos, root.id, ctx))?.items ?? [];
 	const decisions = () => stringOf(readTopic(memDb, "decisions")?.text ?? "");

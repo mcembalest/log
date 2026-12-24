@@ -74,7 +74,7 @@ async function keychainSecret(service: string): Promise<string | undefined> {
 async function buildEnv(): Promise<NodeJS.ProcessEnv> {
 	const env: NodeJS.ProcessEnv = { ...process.env, TRACEPRESS_TELEMETRY: "0" };
 	const [gem, ts] = await Promise.all([
-		env.GEMINI_API_KEY ? Promise.resolve(env.GEMINI_API_KEY) : keychainSecret("gemini-api-work"),
+		env.GEMINI_API_KEY ? Promise.resolve(env.GEMINI_API_KEY) : keychainSecret("log-gemini-token-work"),
 		env.TYPESAFE_API_KEY ? Promise.resolve(env.TYPESAFE_API_KEY) : keychainSecret("typesafe"),
 	]);
 	if (gem) env.GEMINI_API_KEY = gem;

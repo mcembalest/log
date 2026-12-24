@@ -6,6 +6,7 @@ import { lstat, open, readdir, readFile, realpath, stat, type FileHandle } from 
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { cachedPdfTail } from "../artifacts/pdftail.ts";
+import { COMPRESSIBLE } from "../server/http.ts";
 import { roots as placeRoots } from "../server/places.ts";
 
 const home = homedir();
@@ -42,10 +43,10 @@ const KINDS: Record<string, [string, string]> = {
 	".avif": ["image/avif", "image"],
 	".svg": ["image/svg+xml", "image"],
 	".ico": ["image/x-icon", "image"],
-	".mp4": ["video/mp4", "binary"],
-	".m4v": ["video/x-m4v", "binary"],
-	".mov": ["video/quicktime", "binary"],
-	".webm": ["video/webm", "binary"],
+	".mp4": ["video/mp4", "video"],
+	".m4v": ["video/x-m4v", "video"],
+	".mov": ["video/quicktime", "video"],
+	".webm": ["video/webm", "video"],
 	".mp3": ["audio/mpeg", "binary"],
 	".m4a": ["audio/mp4", "binary"],
 	".wav": ["audio/wav", "binary"],
@@ -160,15 +161,40 @@ const range = (header: string | undefined, size: number): [number, number] | nul
 // Files up to this size go out whole (and compressed); bigger ones by range, and the viewer pages through text.
 const WHOLE = 2 * 1024 * 1024;
 
+// Strong ETag from size + mtime (+ optional virtual tail length so ?reader=1 never collides with raw bytes).
+const etagOf = (st: Stats, tail: Buffer | null) =>
+	`"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}${tail ? `-${tail.length.toString(16)}` : ""}"`;
+
+const etagMatches = (header: string, etag: string): boolean => {
+	const trimmed = header.trim();
+	if (trimmed === "*") return true;
+	return trimmed.split(",").some((part) => part.trim().replace(/^W\//, "") === etag);
+};
+
 // tail: bytes served after the file's own (a PDF's page dictionaries, for the reader; see pdftail.ts).
 // Returns true when it attached a read stream to `real` (which then owns closing an open FileHandle via `onClose`).
-const serve = async (req: any, res: any, send: any, real: string | FileHandle, st: Stats, type: string, cache: string, tail: Buffer | null = null, onClose?: () => void) => {
+export const serveFile = async (
+	req: any,
+	res: any,
+	send: any,
+	real: string | FileHandle,
+	st: Stats,
+	type: string,
+	cache: string,
+	tail: Buffer | null = null,
+	onClose?: () => void,
+	extraHeaders?: Record<string, string>,
+) => {
+	const etag = etagOf(st, tail);
+	const lastModified = st.mtime.toUTCString();
 	const headers: Record<string, string> = {
 		"content-type": type,
 		"accept-ranges": "bytes",
-		"last-modified": st.mtime.toUTCString(),
+		etag,
+		"last-modified": lastModified,
 		"cache-control": cache,
 		"x-content-type-options": "nosniff",
+		...extraHeaders,
 	};
 	// Nothing served here runs: an SVG opened on its own can't script this origin. (A PDF keeps the browser's own
 	// viewer, which a sandbox would block. Video and audio opened on their own become the browser's media document,
@@ -177,6 +203,26 @@ const serve = async (req: any, res: any, send: any, real: string | FileHandle, s
 	if (/^(video|audio)\//.test(type)) headers["content-security-policy"] = "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'";
 	else if (type !== "application/pdf") headers["content-security-policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
 	const size = st.size + (tail?.length ?? 0);
+	const head = req.method === "HEAD";
+	const reqHeaders = req.headers ?? {};
+
+	// Conditional GET/HEAD (without Range): answer 304 without reading or streaming any bytes.
+	if (!reqHeaders.range) {
+		const inm = typeof reqHeaders["if-none-match"] === "string" ? reqHeaders["if-none-match"] : "";
+		if (inm) {
+			if (etagMatches(inm, etag)) {
+				res.writeHead(304, { etag, "last-modified": lastModified, "cache-control": cache }).end();
+				return false;
+			}
+		} else if (typeof reqHeaders["if-modified-since"] === "string") {
+			const ims = Date.parse(reqHeaders["if-modified-since"]);
+			if (Number.isFinite(ims) && Math.floor(st.mtimeMs / 1000) * 1000 <= ims) {
+				res.writeHead(304, { etag, "last-modified": lastModified, "cache-control": cache }).end();
+				return false;
+			}
+		}
+	}
+
 	// Bytes start..end (inclusive) of the file followed by its tail.
 	// real: a path, or an open FileHandle (the /media route), read by position, closed when the stream ends.
 	const stream = (o: { start: number; end: number }) => {
@@ -207,15 +253,23 @@ const serve = async (req: any, res: any, send: any, real: string | FileHandle, s
 		file.on("end", () => res.end(piece));
 		return true;
 	};
-	const r = range(req.headers.range, size);
+	// If-Range: honor Range only when the validator matches; otherwise fall through to a full 200.
+	const ifRange = typeof reqHeaders["if-range"] === "string" ? reqHeaders["if-range"].trim() : "";
+	const rangeAllowed = !ifRange || ifRange === etag || ifRange === lastModified;
+	const r = rangeAllowed ? range(reqHeaders.range, size) : undefined;
 	if (r === null) return res.writeHead(416, { "content-range": `bytes */${size}` }).end(), false;
 	if (r) {
 		const [start, end] = r;
 		res.writeHead(206, { ...headers, "content-range": `bytes ${start}-${end}/${size}`, "content-length": end - start + 1 });
+		if (head) return res.end(), false;
 		return body(start, end);
 	}
+	if (head || size === 0) {
+		res.writeHead(200, { ...headers, "content-length": size }).end();
+		return false;
+	}
 	const whole = async () => (typeof real === "string" ? readFile(real) : real.readFile());
-	if (size <= WHOLE) {
+	if (size <= WHOLE && COMPRESSIBLE.test(type)) {
 		const data = await whole();
 		onClose?.();
 		send(req, res, headers, tail ? Buffer.concat([data, tail]) : data);
@@ -264,7 +318,7 @@ export async function handleFiles(req: any, res: any, url: URL, { media, send, p
 		const tail = kind === "pdf" && url.searchParams.has("reader") ? await cachedPdfTail(at.real, st) : null;
 		// ?download=1: saved, not shown (the reader's Download button; iOS offers Save to Files).
 		if (url.searchParams.has("download")) res.setHeader("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(basename(at.path))}`);
-		await serve(req, res, send, at.real, st, type, "no-cache", tail);
+		await serveFile(req, res, send, at.real, st, type, "no-cache", tail);
 		return true;
 	}
 	if (p.startsWith("/media/")) {
@@ -290,7 +344,7 @@ export async function handleFiles(req: any, res: any, url: URL, { media, send, p
 			const { type, kind } = await describe(join(media, name), st, fh);
 			if (res.destroyed || res.writableEnded) return true;
 			// An image keeps its name, so a week is safe; a note may be rewritten.
-			streamed = await serve(req, res, send, fh, st, type, kind === "image" ? "public, max-age=604800" : "no-cache", undefined, close);
+			streamed = await serveFile(req, res, send, fh, st, type, kind === "image" ? "public, max-age=604800" : "no-cache", undefined, close);
 		} finally {
 			if (!streamed) close();
 		}

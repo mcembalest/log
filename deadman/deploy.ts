@@ -2,7 +2,7 @@
 // namespace for its state, the Worker with Log's VAPID key and the current push subscriptions as secrets, a cron every
 // 5 minutes, and its workers.dev address, saved in log_state config deadman for server/watchdog.ts. Rerun it when a
 // device subscribes, so the Worker pushes to it too. --test asks the Worker to push one line now.
-// The beat token lives in the Keychain (log-deadman-token), never printed. API token: Keychain cloudflare-api.
+// The beat token lives in the Keychain (log-deadman-token), never printed. API token: Keychain log-cloudflare-token.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -20,7 +20,7 @@ const keychain = (s: string, a?: string) => {
 		return "";
 	}
 };
-const CF = keychain("cloudflare-api");
+const CF = keychain("log-cloudflare-token");
 const api = async (path: string, init: RequestInit = {}) => {
 	const r = await fetch(`https://api.cloudflare.com/client/v4${path}`, { ...init, headers: { authorization: `Bearer ${CF}`, ...((init.headers as Record<string, string>) ?? {}) } });
 	const j = (await r.json().catch(() => ({}))) as { success?: boolean; result?: any; errors?: unknown };

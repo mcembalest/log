@@ -112,14 +112,14 @@ when `rexcel tidy` removes its worktree (7 days after it ended), as it stayed th
   with `LOG_JOB`. `Job:` then `Todo:` end each commit.
 - **Landing:** rexcel isn't in the container, so a builder ends with `DONE: <commit>` (a checker, one that reads a cel with `-b` or asks for VERIFIED:, ends with `VERIFIED: <tip>` or `FAILED: <why>`) and **whoever set it runs
   `rexcel land <id>`** (the formula says so). `rexcel land` itself is unchanged; it also removes the container first.
-- **Credential:** `CLAUDE_CODE_OAUTH_TOKEN`. The wrapper reads it inline from the Keychain item **`log-worker-claude`**
+- **Credential:** `CLAUDE_CODE_OAUTH_TOKEN`. The wrapper reads it inline from the Keychain item **`log-claude-token`**
   and passes it by name (`-e NAME`, inherited, so it never appears in an argv). It is never written to the Mac's disk or
   printed, and it is the only secret in the container's environment. entry.sh also writes it to the container's own
   `~/.claude/.credentials.json` (VM disk, mode 600, gone with the container) so a nested `claude -p` logs in: Claude
   Code drops the variable from its tools' environment, and the agent could already read it from its parent's. The token is a long-lived one that **The user** creates once:
   ```
   claude setup-token
-  security add-generic-password -U -s log-worker-claude -a "$USER" -w     # paste the token at its prompt
+  security add-generic-password -U -s log-claude-token -a "$USER" -w     # paste the token at its prompt
   ```
   Why not the Mac's own Claude Code login: that one is the user's live session, and its access token expires in hours and
   is refreshed under it. It would also put the user's own session token in every container. A separate setup-token can be

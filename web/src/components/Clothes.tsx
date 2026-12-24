@@ -40,15 +40,24 @@ export type Outfit = {
 
 // ---- The store: per thread, fetched once, then kept by artifact:clothes events ----
 const byThread = new Map<number, Outfit>()
+const inflight = new Map<number, Promise<void>>()
 const subs = new Set<() => void>()
 export function clothesEvent(ev: { thread: number; clothes: Outfit }) {
   byThread.set(ev.thread, ev.clothes)
   subs.forEach((f) => f())
 }
-const load = (thread: number) =>
-  fetch(`/api/clothes?thread=${thread}`)
-    .then((r) => (r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : { garments: [] }))
-    .then((c: Outfit) => clothesEvent({ thread, clothes: c }), () => {})
+const load = (thread: number) => {
+  if (byThread.has(thread)) return Promise.resolve()
+  let p = inflight.get(thread)
+  if (!p) {
+    p = fetch(`/api/clothes?thread=${thread}`)
+      .then((r) => (r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : { garments: [] }))
+      .then((c: Outfit) => clothesEvent({ thread, clothes: c }), () => {})
+      .finally(() => inflight.delete(thread))
+    inflight.set(thread, p)
+  }
+  return p
+}
 const takeOff = (thread: number, id: string) =>
   fetch("/api/clothes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ thread, take: id }) }).catch(() => {})
 
@@ -530,19 +539,25 @@ function MarkdownBody({ source, height }: { source: string; height?: number }) {
 // Inline html: the thread's own type and ink by default (not the browser's serif), and, without a height, as tall
 // as its content (it posts its height; sandboxed, so only the height crosses). Links open in a new tab.
 function HtmlFrame({ title, html, height }: { title: string; html: string; height?: number | string }) {
+  const [box, setBox] = useState<HTMLDivElement | null>(null)
   const [ref, setRef] = useState<HTMLIFrameElement | null>(null)
   const [auto, setAuto] = useState(0)
   const base = useMemo(() => {
-    const cs = ref ? getComputedStyle(ref) : undefined
-    return `<!doctype html><meta charset=utf-8><base target=_blank><style>html,body{margin:0;background:transparent}body{padding:8px 12px;font-family:${cs?.fontFamily ?? "system-ui, sans-serif"};color:${cs?.color ?? "inherit"};font-size:14px;line-height:1.45}</style><script>new ResizeObserver(()=>parent.postMessage({logFrame:document.documentElement.scrollHeight},"*")).observe(document.documentElement)</script>`
-  }, [ref])
+    if (!box) return null
+    const cs = getComputedStyle(box)
+    return `<!doctype html><meta charset=utf-8><base target=_blank><style>html,body{margin:0;background:transparent}body{padding:8px 12px;font-family:${cs.fontFamily || "system-ui, sans-serif"};color:${cs.color || "inherit"};font-size:14px;line-height:1.45}</style><script>new ResizeObserver(()=>parent.postMessage({logFrame:document.documentElement.scrollHeight},"*")).observe(document.documentElement)</script>`
+  }, [box])
   useEffect(() => {
     if (!ref || height !== undefined) return
     const on = (e: MessageEvent) => e.source === ref.contentWindow && typeof e.data?.logFrame === "number" && setAuto(Math.min(e.data.logFrame, 900))
     window.addEventListener("message", on)
     return () => window.removeEventListener("message", on)
   }, [ref, height])
-  return <iframe ref={setRef} title={title} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcDoc={base + html} className="block w-full border-0 bg-transparent" style={{ height: height ?? (auto || 48) }} />
+  return (
+    <div ref={setBox} className="w-full">
+      {base && <iframe ref={setRef} title={title} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcDoc={base + html} className="block w-full border-0 bg-transparent" style={{ height: height ?? (auto || 48) }} />}
+    </div>
+  )
 }
 
 // A theme's paper and ink, the missing one chosen for contrast; undefined when it sets neither (or a colour the

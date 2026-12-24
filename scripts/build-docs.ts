@@ -14,9 +14,6 @@ import { join, relative, resolve } from "node:path";
 import { GROUPS, PLUGIN_OPTIONS, SCHEMA } from "../server/config.ts";
 import { WORKER_MODELS } from "../harness/drivers.ts";
 import { MODELS } from "../harness/models.ts";
-import { unquoteCode, unrefComments, userify } from "./export-unquote.ts";
-import { ORGAN_NAMES } from "../server/organs.ts";
-
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "docs", "index.html");
 
@@ -43,12 +40,9 @@ const EXCLUDE_FILES = new Set([
 const esc = (s: string): string =>
 	s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-// Keep generated docs strictly decoupled from any personal instance (matches scripts/log-server-export.ts).
+// Render from the checked-in sources without loading any instance-specific names.
 const sanitizeDoc = (raw: string): string => {
-	let t = unquoteCode(raw).text;
-	t = unrefComments(t, ORGAN_NAMES).text;
-	t = userify(t).text;
-	t = t
+	return raw
 		.replace(/~\/(Ref|Artifacts|Workers)\//g, "$$LOG_HOME/$1/")
 		.replace(/~\/\.log\//g, "$$LOG_HOME/")
 		.replace(/\.log\//g, "state/")
@@ -58,7 +52,6 @@ const sanitizeDoc = (raw: string): string => {
 		.replace(/\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}\b/g, "date")
 		.replace(/\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g, "date")
 		.replace(/\bMax\b/g, "the user");
-	return t;
 };
 
 interface ModuleDoc {

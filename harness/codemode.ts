@@ -60,13 +60,14 @@ export const capHead = (text: string, maxBytes = READ_INLINE_BYTES, maxLines = R
 const isNested = (api: any) => typeof api?.callId === "string" && api.callId.includes("/");
 
 // A thread's bash stops at BASH_CAP_S whatever timeout it asks for: the user's message waits behind a running tool
-// And an unbounded grep held main for 2.4 h. Longer work goes to a job or the background.
+// And an unbounded grep held main for 2.4 h. Longer work goes to a durable job.
 export const BASH_CAP_S = 300;
 export const bashCap = defineExtension({
 	name: "bash-cap",
 	wraps: [
 		wrapTool({ name: "bash" } as any, (tool: any) => ({
 			...tool,
+			description: `${tool.description ?? ""} Inline commands block this thread for up to ${BASH_CAP_S}s. Submit long work via rexcel run 'command' --key STAGE-VERSION. Add --heavy for CPU-intensive jobs.`,
 			subject: (args: any): Record<string, string> => {
 				const raw = typeof args?.command === "string" ? args.command : "";
 				const line =
@@ -106,7 +107,7 @@ export const bashCap = defineExtension({
 				} catch (e: unknown) {
 					const msg = e instanceof Error ? e.message : String(e);
 					if (!/timed out/.test(msg)) throw e;
-					throw new Error(`${msg}. A thread's bash stops at ${BASH_CAP_S} s so the user's messages aren't held behind it: run longer work as a job (rexcel run) or in the background (nohup … &, then check).`);
+					throw new Error(`${msg}. Check partial results and active jobs before retrying. Submit remaining work with rexcel run 'command' --key STAGE-VERSION. Add --heavy for CPU-intensive jobs.`);
 				}
 			},
 		})),

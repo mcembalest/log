@@ -27,7 +27,7 @@
 # `container run`, and no folder on any source's way is one a container writes (the mount lint, workers/mountlint-check.ts), so none
 # can be swapped for a symlink between the check and the run.
 # HOME is the Mac's home path, holding only those mounts: ~/.log, ~/Library/Keychains, ~/Code/... aren't there.
-# The credential: CLAUDE_CODE_OAUTH_TOKEN, read inline from the Keychain item log-worker-claude (a `claude setup-token`
+# The credential: CLAUDE_CODE_OAUTH_TOKEN, read inline from the Keychain item log-claude-token (a `claude setup-token`
 # token the user made; see workers/container/README.md), passed by name (-e NAME, inherited, so never in an argv), never
 # written to disk or printed. The only secret in the container's environment.
 # Network: its own (log-<id>), and inside it a firewall and an egress proxy (container/entry.sh, container/egress.mjs):
@@ -38,7 +38,7 @@
 # both Code Mode caveats accepted, so no consent dialog shows.
 set -u
 C=${CONTAINER:-$HOME/.local/container/bin/container}
-KEY=${LOG_WORKER_KEY:-log-worker-claude}
+KEY=${LOG_WORKER_KEY:-log-claude-token}
 job=${1:-}
 [ -f "$job" ] || { echo "usage: contained JOB.json [CLAUDE ARGS...]" >&2; exit 2; }
 H=$(cd "$(dirname "$job")/.." && pwd -P) # the home whose jobs/ holds the record
@@ -126,7 +126,7 @@ if [ "$argv0" = claude-contained ]; then
   export CLAUDE_CODE_OAUTH_TOKEN=$tok
   cred_env=(-e CLAUDE_CODE_OAUTH_TOKEN -e CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1)
 elif [ "$argv0" = pi-contained ]; then
-  gkey=${LOG_WORKER_KEY:-gemini-api-work}
+  gkey=${LOG_WORKER_KEY:-log-gemini-token-work}
   tok=$(/usr/bin/security find-generic-password -s "$gkey" -w 2> /dev/null)
   if [ -z "$tok" ]; then
     echo "contained: no Gemini credential: the Keychain has no item $gkey" >&2

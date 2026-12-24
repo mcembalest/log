@@ -5,10 +5,10 @@ import { DEFAULT_EFFORT, NEON, neonEffort } from "./agy.ts";
 
 const piDir = `${homedir()}/.pi/agent`;
 export const authPath = `${piDir}/auth.json`;
-export const GOOGLE_KEY_ITEM = "gemini-api-work";
+export const GOOGLE_KEY_ITEM = "log-gemini-token-work";
 export const TYPESAFE_KEY_ITEM = "typesafe-api";
-export const CLOUDFLARE_KEY_ITEM = "cloudflare-api";
-export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || "1e3b5ee960fd520d0dc33dac07133878";
+export const CLOUDFLARE_KEY_ITEM = "log-cloudflare-token";
+export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || "";
 
 const keychainCache = new Map<string, string | null>();
 export const keychainSecret = (item: string): string | undefined => {
@@ -39,7 +39,7 @@ export const typesafeApiKey = (): string | undefined => {
 export const cloudflareApiKey = (): string | undefined => process.env.CLOUDFLARE_API_KEY?.trim() || process.env.CLOUDFLARE_API_TOKEN?.trim() || keychainSecret(CLOUDFLARE_KEY_ITEM);
 
 // The models the view's toggle offers, by the alias it shows ("Opus", "Fable", "NeonApi", "Neon", "GPT").
-// NeonApi is Gemini 4 Neon direct via pi-ai on AP's paid Gemini API key (Keychain gemini-api-work);
+// NeonApi is Gemini 4 Neon direct via pi-ai on AP's paid Gemini API key (Keychain log-gemini-token-work);
 // Neon is Gemini 4 Neon via Antigravity CLI (agy-pro acp) on personal AI Pro subscription quota.
 export type ModelRef = { provider: string; modelId: string };
 export const MODELS: Record<"Opus" | "Fable" | "NeonApi" | "Neon" | "GPT", ModelRef> = {

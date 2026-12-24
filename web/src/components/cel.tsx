@@ -37,6 +37,9 @@ export type Job = Run & {
 // DONE: line; stuck the events watchdog's word.
 export type State = "needs" | "working" | "waiting" | "idle"
 export type StructuredRun = {
+  shell?: boolean
+  heavy?: boolean
+  waitReason?: string
   id: string
   name?: string
   kind: string

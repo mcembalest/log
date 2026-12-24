@@ -1,34 +1,57 @@
-// GET /api/mentions?path=<path>: which threads mention a file, for the nav shell (Library addendum), so a
-// Library item opens beside the thread that talks about it most. Read-only, straight from log.sqlite: a thread mentions
-// an item when one of its entries' records contains the item's file name without its extension (so x.pdf and its text
-// twin x.txt both count). Answers [{thread, title, count, lastId}], most mentions first; titles from artifacts.ts.
-// One scan of entries per path, kept a minute.
+// GET /api/mentions?path=... matches a file and its text twin by basename.
+// Keep the linear SQLite scan off the HTTP event loop, with one reader at a time.
+import { execFile } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
-export function makeMentions({ dbPath, title }: { dbPath: string; title: (id: number) => string | undefined }) {
-	let db: DatabaseSync | undefined;
-	const cache = new Map<string, { at: number; rows: { thread: number; title: string | undefined; count: number; lastId: number }[] }>();
-	const mentions = (path: string) => {
-		const name = String(path).split("/").pop()!.replace(/\.[^.]+$/, "");
-		if (name.length < 4) return [];
+type Hit = { thread: number; count: number; lastId: number };
+const run = promisify(execFile);
+
+if (import.meta.main) {
+	const db = new DatabaseSync(process.argv[2], { readOnly: true });
+	try {
+		const rows = db.prepare("SELECT conversation_id AS thread, count(*) AS count, max(id) AS lastId FROM entries WHERE instr(record, ?) > 0 GROUP BY conversation_id ORDER BY count DESC").all(process.argv[3]);
+		process.stdout.write(JSON.stringify(rows));
+	} finally {
+		db.close();
+	}
+}
+
+async function scan(dbPath: string, name: string): Promise<Hit[]> {
+	const { stdout } = await run(process.execPath, [fileURLToPath(import.meta.url), dbPath, name], { timeout: 20_000, maxBuffer: 4 << 20 });
+	return JSON.parse(stdout);
+}
+
+export function makeMentions({ dbPath, title }: { dbPath: string; title: (id: number) => string | undefined }, search = scan) {
+	const cache = new Map<string, { at: number; rows: Hit[] }>();
+	const pending = new Map<string, Promise<Hit[]>>();
+	let tail = Promise.resolve();
+	function lookup(name: string) {
 		const hit = cache.get(name);
 		if (hit && Date.now() - hit.at < 60_000) return hit.rows;
-		db ??= new DatabaseSync(dbPath, { readOnly: true });
-		const rows = (db
-			.prepare("SELECT conversation_id AS thread, count(*) AS count, max(id) AS lastId FROM entries WHERE instr(record, ?) > 0 GROUP BY conversation_id ORDER BY count DESC")
-			.all(name) as { thread: number; count: number; lastId: number }[])
-			.map((r) => ({ thread: Number(r.thread), title: title(Number(r.thread)), count: Number(r.count), lastId: Number(r.lastId) }))
-			// Only threads the user can open (an artifact, a room, the main chat), not a task's inner conversations.
-			.filter((r) => r.title);
-		cache.set(name, { at: Date.now(), rows });
-		const firstKey = cache.size > 200 ? cache.keys().next().value : undefined;
-		if (firstKey !== undefined) cache.delete(firstKey);
-		return rows;
-	};
-	return async (req: any, res: any, url: URL, { json }: { json: (req: any, res: any, v: unknown) => void }) => {
+		const prior = pending.get(name);
+		if (prior) return prior;
+		if (pending.size >= 4) return;
+		const result = tail.then(() => search(dbPath, name));
+		pending.set(name, result);
+		tail = result.then((rows) => {
+			cache.set(name, { at: Date.now(), rows });
+			if (cache.size > 200) cache.delete(cache.keys().next().value!);
+		}, () => {}).finally(() => pending.delete(name));
+		return result;
+	}
+	return async (req: IncomingMessage, res: ServerResponse, url: URL, { json }: { json: (req: IncomingMessage, res: ServerResponse, v: unknown) => void }) => {
 		if (url.pathname !== "/api/mentions" || req.method !== "GET") return false;
 		const path = url.searchParams.get("path");
-		if (!path) return res.writeHead(400).end("path"), true;
-		return json(req, res, mentions(path)), true;
+		if (!path || path.includes("\0")) return res.writeHead(400).end("path"), true;
+		const name = path.split("/").pop()!.replace(/\.[^.]+$/, "");
+		const rows = name.length < 4 ? [] : await Promise.resolve(lookup(name)).catch(() => undefined);
+		if (res.destroyed) return true;
+		if (!rows) return res.writeHead(503, { "retry-after": "2" }).end(), true;
+		// Resolve current titles on every read. Inner task conversations have no public title.
+		json(req, res, rows.map((r) => ({ ...r, thread: Number(r.thread), title: title(Number(r.thread)) })).filter((r) => r.title));
+		return true;
 	};
 }

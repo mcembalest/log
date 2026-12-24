@@ -1,5 +1,6 @@
 // How Log works' tab bodies, one lazy chunk: each tab's pictures and words (lib/teach has their labels).
 import { type Tab, type Topic } from "@/lib/teach"
+import mapUrl from "./thread-map.svg"
 import ExplorerLesson from "./explorer"
 import LogLesson from "./log"
 import RefLesson from "./ref"
@@ -24,7 +25,32 @@ const BODIES: Record<Tab, () => React.ReactNode> = {
   ui: UiLesson,
 }
 
+const orientation: Record<Exclude<Tab, "explorer">, string> = {
+  log: "Log is a multithread system for personal work. Main is the outermost room. Every room and artifact has a conversation you can return to directly.",
+  ref: "Ref keeps the sources behind a project. A thread checking a claim can go back to the original page.",
+  memory: "History keeps what happened. Memory helps each thread bring relevant facts and instructions into its next turn.",
+  todos: "A todo records who owns the work. When a decision needs you, your answer returns to that owner.",
+  artifacts: "A room holds related work. An artifact keeps the versions of a document and its own conversation.",
+  workers: "A thread can send independent jobs to Workers in parallel. The thread receives the results and decides what to use.",
+  services: "Background services keep Log running between conversations.",
+  usage: "Usage connects recorded model calls and job costs to the threads doing the work.",
+  ui: "The interface lets you follow several conversations and return to the work each one produced.",
+}
+
 export default function Lessons({ topic }: { topic: Topic }) {
   const Lesson = BODIES[topic]
-  return <Lesson />
+  if (topic === "explorer") return <Lesson />
+  const picture = <figure>
+    <div className="overflow-x-auto rounded-lg border" tabIndex={0} aria-label="How threads work together">
+      <img src={mapUrl} className="w-full min-w-[640px]" alt="You can talk to Main, a room, or an artifact. Threads exchange messages and can run parallel jobs through Workers." />
+    </div>
+    <figcaption className="mt-2 text-sm text-muted-foreground">Each thread keeps its own history. You can pick up one conversation while work continues in another.</figcaption>
+  </figure>
+  return <>
+    <div className="mb-5 space-y-3">
+      <p className="text-sm">{orientation[topic]}</p>
+      {topic === "log" ? picture : <details><summary className="cursor-pointer text-sm text-muted-foreground">How threads work together</summary>{picture}</details>}
+    </div>
+    <Lesson />
+  </>
 }

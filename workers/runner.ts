@@ -19,7 +19,7 @@ import { parseArgs } from "node:util";
 import { conf } from "../server/config.ts";
 import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
-import { claimRun, listRuns, readRun, unsettledRuns } from "../server/runs.ts";
+import { claimWaiting, listRuns, readRun, registerWaiting, unsettledRuns, waitingRuns } from "../server/runs.ts";
 import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
 import { containerOf, trustWorktree } from "./jobs-shared.ts";
 import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
@@ -30,10 +30,10 @@ const REX_SESSION = "jobs";
 const TICK_MS = 3_000;
 const START_MS = 60_000; // a queued job whose window never ran it is failed after this
 const RULES = "You are running unattended as a job: nobody sees questions as you go. End your last message with one line: DONE: and the result, FAILED: and why, or ASK: and the question if you need an answer before you can go on.";
-const AP_KEY_ITEM = "log-worker-claude"; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
-export const PERSONAL_KEY_ITEM = "log-worker-claude-personal"; // a contained job's own sign-in on the personal plan
-export const AP_GEMINI_KEY_ITEM = "gemini-api-work"; // AP Tier 3 Gemini API key (covered by credits)
-export const PERSONAL_GEMINI_KEY_ITEM = "gemini-api"; // Personal Gemini API key
+const AP_KEY_ITEM = "log-claude-token"; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
+export const PERSONAL_KEY_ITEM = "log-claude-token-personal"; // a contained job's own sign-in on the personal plan
+export const AP_GEMINI_KEY_ITEM = "log-gemini-token-work"; // AP Tier 3 Gemini API key (covered by credits)
+export const PERSONAL_GEMINI_KEY_ITEM = "log-gemini-token"; // Personal Gemini API key
 export { AP_KEY_ITEM };
 const PI_BIN = join(homedir(), ".local", "bin", "pi");
 const PI_MODELS_JSON = JSON.stringify({
@@ -89,6 +89,8 @@ export interface RunRecord {
 	todo?: string;
 	parent?: string;
 	dependsOn?: string[];
+	heavy?: boolean;
+	requestKey?: string;
 	account?: "ap" | "personal";
 	resume?: string; // the Claude session the next attempt continues
 	block?: string; // the Rex block it runs in
@@ -109,6 +111,7 @@ export interface RunRecord {
 	repo?: string;
 	worktree?: string;
 	branch?: string;
+	brief?: string;
 	briefCopy?: string;
 	base?: string;
 	gitDir?: string;
@@ -127,6 +130,8 @@ export interface StartRunOptions {
 	cmd?: string;
 	model?: string;
 	dependsOn?: string[];
+	heavy?: boolean;
+	requestKey?: string;
 	parent?: string;
 	todo?: string;
 	from?: string;
@@ -432,22 +437,38 @@ const launch = (store: Store, job: RunRecord, home: string) => {
 	return job;
 };
 
+export function waitingReason(job: RunRecord, home: string): string | undefined {
+	if (job.outcome !== "waiting") return;
+	const dep = depState(job.dependsOn, lookupOutcome(openStore(home), home));
+	if (dep.state === "wait") return `Waiting for ${dep.waitingOn}`;
+	if (dep.state === "failed") return `Blocked by ${dep.failedId}`;
+	return job.heavy ? "Waiting for CPU capacity" : "Waiting to launch";
+}
+
 // Starts every waiting job whose upstream jobs are done. The claim lets one process start it when several look at once.
 export const kickDependents = (home = logHome()) => {
 	const store = openStore(home);
-	for (const { id } of listRuns(home, { kind: "run", status: "waiting", limit: 500 })) {
+	for (const id of waitingRuns(home)) {
 		const job = store.read(id);
 		if (!job || job.outcome !== "waiting") continue;
 		const dep = depState(job.dependsOn, lookupOutcome(store, home));
-		if (dep.state === "wait" || !claimRun(id, "waiting", "queued", home)) continue;
+		if (dep.state === "wait" || !claimWaiting(id, dep.state === "ready" && !!job.heavy, home)) continue;
 		if (dep.state === "failed") settle(store, job, "FAILED", `blocked by upstream ${dep.failedId} (${dep.outcome})`, home);
-		else launch(store, job, home);
+		else {
+			event(job, "admitted");
+			launch(store, job, home);
+		}
 	}
 };
 
 // What a job runs: its program, its environment, and what goes in on stdin.
 const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
-	if (job.kind === "shell") return { bin: "sh", args: ["-c", job.cmd ?? ""], env: process.env };
+	if (job.kind === "shell") {
+		const args = ["-c", job.cmd ?? ""];
+		return process.platform === "darwin"
+			? { bin: "/usr/bin/nice", args: ["-n", "5", "sh", ...args], env: process.env }
+			: { bin: "sh", args, env: process.env };
+	}
 	const modelId = job.model ?? conf("workers.model", home);
 	const personal = job.account === "personal";
 	if (isGeminiWorkerModel(modelId)) {
@@ -484,27 +505,14 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 	const store = openStore(home);
 	const job = store.read(id);
 	if (!job || job.outcome !== "queued") throw new Error(`${id} is ${job?.outcome ?? "not a job"}, not queued`);
-	const start = Date.now();
-	Object.assign(job, { outcome: "running", start, pid: process.pid, block: process.env.REX_BLOCK });
-	job.runs.push({ start });
-	event(job, "working");
-	store.write(job);
-
 	const say = (text: string) => {
 		appendFileSync(job.logFile, `[${new Date().toISOString().slice(11, 19)}] ${text}\n`);
 		console.log(text);
 	};
-	say(`${job.name} (${[job.kind === "shell" ? job.cmd : (job.model ?? conf("workers.model")), job.contained && "contained", job.cwd].filter(Boolean).join(", ")})`);
 
 	return new Promise((done) => {
-		const { bin, args, env, input } = commandOf(store, job, home);
-		const child = spawn(bin, args, { cwd: job.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
-		job.child = child.pid;
-		store.write(job);
-		child.stdin.on("error", () => {});
-		child.stdin.end(input === undefined ? "" : `${input}\n`);
-
 		let ended = false;
+		let childPid: number | undefined;
 		const end = (outcome: string, result: string) => {
 			if (ended) return;
 			ended = true;
@@ -513,65 +521,90 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		};
 		const stop = () => {
 			if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
-			try {
-				process.kill(-child.pid!, "SIGTERM");
-			} catch {}
+			if (childPid) {
+				try {
+					process.kill(-childPid, "SIGTERM");
+				} catch {}
+			}
 			end("stopped", "stopped before it finished");
 			process.exit(1);
 		};
+		// Install signal handlers BEFORE publishing running + pid so an immediate stopRun can never kill us unsettled.
 		for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(sig, stop); // SIGHUP: its window was closed
 
-		let result: Extract<StreamEvent, { kind: "result" }> | undefined;
-		let lastText = "";
-		let tail = "";
-		const onLine = (line: string) => {
-			const ev = job.kind === "agent" ? parseStreamLine(line) : undefined;
-			if (!ev) {
-				if (!line.trim()) return;
-				tail = `${tail}${line}\n`.slice(-32_000);
-				return say(line);
-			}
-			if (ev.kind === "init") job.progress.sessionId = ev.sessionId;
-			else if (ev.kind === "tool_result") return ev.isError ? say(`  error: ${ev.preview}`) : undefined;
-			else if (ev.kind === "assistant") {
-				job.progress.turns += 1;
-				job.progress.tokens = (job.progress.tokens ?? 0) + (ev.tokens ?? 0);
-				if (ev.tools.length) {
-					job.progress.lastTool = ev.tools.at(-1);
-					say(`· ${ev.tools.join(", ")}`);
-				}
-				if (ev.text) {
-					lastText = ev.text;
-					job.progress.lastText = oneLine(ev.text, 200);
-					say(ev.text);
-				}
-			} else if (ev.kind === "result") {
-				result = ev;
-				Object.assign(job.progress, { turns: ev.turns, cost: ev.cost, tokens: ev.tokens, sessionId: ev.sessionId ?? job.progress.sessionId });
-				const u = job.usage;
-				const plus = (k: "calls" | "tokens" | "cost" | "input" | "output" | "cacheRead" | "cacheWrite", v = 0) => (u?.[k] ?? 0) + v;
-				// Claude's total_cost_usd covers the whole conversation, so a reply's replaces the sum; pi's agent_end is per-attempt.
-				const cost = ev.cumulativeCost !== false && job.resume && ev.sessionId === job.resume ? (ev.cost ?? u?.cost ?? 0) : plus("cost", ev.cost);
-				job.usage = { calls: plus("calls", ev.turns), tokens: plus("tokens", ev.tokens), cost, input: plus("input", ev.input), output: plus("output", ev.output), cacheRead: plus("cacheRead", ev.cacheRead), cacheWrite: plus("cacheWrite", ev.cacheWrite), confidence: "high" };
-			} else return;
+		const start = Date.now();
+		Object.assign(job, { outcome: "running", start, pid: process.pid, block: process.env.REX_BLOCK });
+		job.runs.push({ start });
+		event(job, "working");
+		store.write(job);
+		say(`${job.name} (${[job.kind === "shell" ? job.cmd : (job.model ?? conf("workers.model")), job.contained && "contained", job.cwd].filter(Boolean).join(", ")})`);
+
+		const launch = () => {
+			if (ended) return;
+			const { bin, args, env, input } = commandOf(store, job, home);
+			const child = spawn(bin, args, { cwd: job.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+			childPid = child.pid;
+			job.child = child.pid;
 			store.write(job);
-		};
-		for (const stream of [child.stdout, child.stderr]) {
-			let buf = "";
-			stream.setEncoding("utf8");
-			stream.on("data", (chunk: string) => {
-				const lines = (buf + chunk).split("\n");
-				buf = lines.pop()!;
-				lines.forEach(onLine);
+			child.stdin.on("error", () => {});
+			child.stdin.end(input === undefined ? "" : `${input}\n`);
+
+			let result: Extract<StreamEvent, { kind: "result" }> | undefined;
+			let lastText = "";
+			let tail = "";
+			const onLine = (line: string) => {
+				const ev = job.kind === "agent" ? parseStreamLine(line) : undefined;
+				if (!ev) {
+					if (!line.trim()) return;
+					tail = `${tail}${line}\n`.slice(-32_000);
+					return say(line);
+				}
+				if (ev.kind === "init") job.progress.sessionId = ev.sessionId;
+				else if (ev.kind === "tool_result") return ev.isError ? say(`  error: ${ev.preview}`) : undefined;
+				else if (ev.kind === "assistant") {
+					job.progress.turns += 1;
+					job.progress.tokens = (job.progress.tokens ?? 0) + (ev.tokens ?? 0);
+					if (ev.tools.length) {
+						job.progress.lastTool = ev.tools.at(-1);
+						say(`· ${ev.tools.join(", ")}`);
+					}
+					if (ev.text) {
+						lastText = ev.text;
+						job.progress.lastText = oneLine(ev.text, 200);
+						say(ev.text);
+					}
+				} else if (ev.kind === "result") {
+					result = ev;
+					Object.assign(job.progress, { turns: ev.turns, cost: ev.cost, tokens: ev.tokens, sessionId: ev.sessionId ?? job.progress.sessionId });
+					const u = job.usage;
+					const plus = (k: "calls" | "tokens" | "cost" | "input" | "output" | "cacheRead" | "cacheWrite", v = 0) => (u?.[k] ?? 0) + v;
+					// Claude's total_cost_usd covers the whole conversation, so a reply's replaces the sum; pi's agent_end is per-attempt.
+					const cost = ev.cumulativeCost !== false && job.resume && ev.sessionId === job.resume ? (ev.cost ?? u?.cost ?? 0) : plus("cost", ev.cost);
+					job.usage = { calls: plus("calls", ev.turns), tokens: plus("tokens", ev.tokens), cost, input: plus("input", ev.input), output: plus("output", ev.output), cacheRead: plus("cacheRead", ev.cacheRead), cacheWrite: plus("cacheWrite", ev.cacheWrite), confidence: "high" };
+				} else return;
+				store.write(job);
+			};
+			for (const stream of [child.stdout, child.stderr]) {
+				let buf = "";
+				stream.setEncoding("utf8");
+				stream.on("data", (chunk: string) => {
+					const lines = (buf + chunk).split("\n");
+					buf = lines.pop()!;
+					lines.forEach(onLine);
+				});
+				stream.on("end", () => buf && onLine(buf));
+			}
+			child.on("error", (e) => end("FAILED", `it didn't start: ${e.message}`));
+			child.on("close", (code) => {
+				const text = result?.text || lastText || tail;
+				const v = extractVerdict(text, result?.isError || code !== 0, code ?? 1, { allowEmpty: job.kind === "shell" });
+				end(v.outcome, v.result);
 			});
-			stream.on("end", () => buf && onLine(buf));
-		}
-		child.on("error", (e) => end("FAILED", `it didn't start: ${e.message}`));
-		child.on("close", (code) => {
-			const text = result?.text || lastText || tail;
-			const v = extractVerdict(text, result?.isError || code !== 0, code ?? 1, { allowEmpty: job.kind === "shell" });
-			end(v.outcome, v.result);
-		});
+		};
+
+		const delayMs = Number(process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS) || 0;
+		if (delayMs > 0) setTimeout(launch, delayMs);
+		else launch();
 	});
 };
 
@@ -585,6 +618,8 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 	const home = opts.home ?? logHome();
 	const store = openStore(home);
 	const kind: RunKind = opts.kind ?? (opts.cmd && !opts.prompt ? "shell" : "agent");
+	if ((opts.heavy || opts.requestKey !== undefined) && kind !== "shell") throw new Error("--heavy and --key apply to shell jobs");
+	if (opts.requestKey !== undefined && !/^[a-zA-Z0-9_.:-]{1,128}$/.test(opts.requestKey)) throw new Error("Use a short --key with letters, digits, dots, hyphens, underscores or colons");
 	const text = (kind === "agent" ? opts.prompt : opts.cmd)?.trim();
 	if (!text) throw new Error(`a ${kind} job needs ${kind === "agent" ? "a prompt" : "a command"}`);
 	const cwd = resolve(opts.cwd ?? process.cwd());
@@ -603,6 +638,8 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		...(opts.from && { from: String(opts.from) }),
 		...(opts.todo && { todo: opts.todo }),
 		...(opts.parent && { parent: opts.parent }),
+		...(opts.heavy && { heavy: true }),
+		...(opts.requestKey && { requestKey: opts.requestKey }),
 		...(opts.dependsOn?.length && { dependsOn: [...new Set(opts.dependsOn)] }),
 		outcome: "queued",
 		set: now,
@@ -635,9 +672,14 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		if (repo) installHook(repo, home); // a commit it makes names its job
 	}
 
-	if (!job.dependsOn) return launch(store, job, home);
+	if (!job.dependsOn && !job.heavy && !job.requestKey) return launch(store, job, home);
 	job.outcome = "waiting";
-	store.write(job);
+	const registered = registerWaiting(job, store.write, home);
+	if (registered.id !== id) {
+		const spec = (r: RunRecord) => JSON.stringify([r.cmd, r.cwd, r.brief, r.todo, r.heavy, [...(r.dependsOn ?? [])].sort()]);
+		if (spec(registered) !== spec(job)) throw new Error(`Key ${job.requestKey} already names different work (${registered.id}). Use a new key for a new attempt.`);
+		return store.read(registered.id) ?? registered;
+	}
 	kickDependents(home); // its upstream jobs may have ended already
 	return store.read(id)!;
 };
@@ -680,12 +722,22 @@ export const openRun = (id: string, home = logHome()) => {
 	return openWindow(`${job.name} (open)`, job.cwd, ["env", ...(personal ? [`CLAUDE_CONFIG_DIR=${PERSONAL_CLAUDE_DIR}`] : []), "claude", "--no-chrome", "--resume", job.progress.sessionId]);
 };
 
-export const waitRun = async (id: string, home = logHome()): Promise<RunRecord> => {
+export const waitRun = async (id: string, home = logHome(), opts?: { timeoutMs?: number }): Promise<RunRecord> => {
 	const store = openStore(home);
+	const deadline = opts?.timeoutMs ? Date.now() + opts.timeoutMs : undefined;
 	for (;;) {
 		const job = store.read(id);
 		if (!job) throw new Error(`no job ${id}`);
 		if (job.end) return job;
+		if (job.pid && !alive(job.pid)) {
+			await new Promise((r) => setTimeout(r, 150));
+			const fresh = store.read(id);
+			if (fresh?.end) return fresh;
+			throw new Error(`waitRun: ${id} runner pid ${job.pid} died without settling`);
+		}
+		if (deadline !== undefined && Date.now() >= deadline) {
+			throw new Error(`waitRun timed out after ${opts!.timeoutMs} ms (${id} is ${job.outcome})`);
+		}
 		await new Promise((r) => setTimeout(r, 100));
 	}
 };
@@ -699,26 +751,46 @@ export const stopRun = (id: string, home = logHome()): RunRecord => {
 		reapChild(job);
 		return settle(store, job, "stopped", "stopped before it finished", home);
 	}
-	process.kill(job.pid!, "SIGTERM"); // it settles its own record
-	return job;
+	try {
+		process.kill(job.pid!, "SIGTERM"); // it settles its own record
+		return job;
+	} catch (e: unknown) {
+		if ((e as NodeJS.ErrnoException)?.code !== "ESRCH") throw e;
+		const fresh = store.read(id) ?? job;
+		if (fresh.closed) return fresh;
+		reapChild(fresh);
+		return settle(store, fresh, "stopped", "stopped before it finished", home);
+	}
 };
 
 // The server's tick. told is written only after `tell` succeeds, so a note missed by a crash or a restart is sent again.
 export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home = logHome()) => {
 	const store = openStore(home);
+	let firstError: unknown;
 	for (const id of unsettledRuns(home)) {
 		const job = store.read(id);
 		if (!job) continue;
+		if (job.outcome === "waiting") {
+			// A claimant died between its SQLite reservation and writing the launch record.
+			const row = readRun(id, home);
+			if (row?.status === "queued" && Date.now() - row.at > START_MS) settle(store, job, "FAILED", "launch interrupted before the program started", home);
+		}
 		if (!job.end && ((job.pid && !alive(job.pid)) || (job.outcome === "queued" && !job.pid && Date.now() - (job.events.at(-1)?.at ?? job.set) > START_MS))) {
 			if (job.pid) reapChild(job);
 			settle(store, job, "FAILED", job.pid ? "its process died without a result" : "its window never started it", home);
 		}
 		if (!job.end || job.told === job.end) continue;
-		await tell(job);
-		const fresh = store.read(id);
-		if (fresh?.end === job.end) store.write({ ...fresh, told: job.end });
+		try {
+			await tell(job);
+			const fresh = store.read(id);
+			if (fresh?.end === job.end) store.write({ ...fresh, told: job.end });
+		} catch (error) {
+			// Leave only this result unacknowledged. Other owners can still make progress.
+			firstError ??= error;
+		}
 	}
 	kickDependents(home);
+	if (firstError) throw firstError;
 };
 export const startSweep = (tell: (job: RunRecord) => Promise<unknown>, home = logHome()) => {
 	let busy = false;
@@ -736,24 +808,32 @@ if (import.meta.main) {
 		allowPositionals: true,
 		options: {
 			home: { type: "string" }, name: { type: "string" }, cwd: { type: "string" }, model: { type: "string" }, todo: { type: "string" }, from: { type: "string" },
-			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
+			heavy: { type: "boolean" }, key: { type: "string" }, task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
 		},
 	});
 	const home = f.home ?? logHome();
 	const [cmd, a = "", b = ""] = pos;
-	const show = (j: RunRecord) => console.log([j.id, j.outcome, j.name, j.usage?.cost ? `$${j.usage.cost.toFixed(2)}` : "", j.result ?? ""].filter(Boolean).join("  "));
+	const show = (j: RunRecord) => console.log([j.id, j.outcome, j.name, j.heavy && "CPU", j.from && `thread=${j.from}`, j.requestKey && `key=${j.requestKey}`, j.usage?.cost ? `$${j.usage.cost.toFixed(2)}` : "", j.result ?? ""].filter(Boolean).join("  "));
 	try {
 		if (cmd === "exec") await execRun(a, home);
 		else if (cmd === "run") {
 			const agent = a.startsWith(">");
-			const job = startRun({ ...(agent ? { prompt: a.slice(1).replace(/^\s*\/clear \|/, "") } : { cmd: a }), name: f.name, cwd: f.cwd, model: f.model, todo: f.todo, from: f.from, dependsOn: f.after, allow: f.allow, uncontained: f.uncontained, account: f.account as "ap" | "personal" | undefined, brief: f.task, home });
+			const job = startRun({ ...(agent ? { prompt: a.slice(1).replace(/^\s*\/clear \|/, "") } : { cmd: a }), name: f.name, cwd: f.cwd, model: f.model, todo: f.todo, from: f.from ?? process.env.REXCEL_THREAD, heavy: f.heavy, requestKey: f.key, dependsOn: f.after, allow: f.allow, uncontained: f.uncontained, account: f.account as "ap" | "personal" | undefined, brief: f.task, home });
 			show(f.wait ? await waitRun(job.id, home) : job);
 		} else if (cmd === "reply") show(replyRun(a, b, home));
 		else if (cmd === "open") console.log(openRun(a, home));
 		else if (cmd === "stop") show(stopRun(a, home));
 		else if (cmd === "log") process.stdout.write(readFileSync(join(home, "jobs", `${a}.log`), "utf8"));
+		else if (cmd === "status") {
+			const row = readRun(a, home);
+			if (!row?.record) throw new Error(`no job ${a}`);
+			const job: RunRecord = row.record;
+			show(job);
+			const reason = waitingReason(job, home);
+			if (reason) console.log(reason);
+		}
 		else if (cmd === "list") for (const r of listRuns(home, { limit: Number(a) || 15 })) r.record && show(r.record);
-		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--after JOB]... [--allow HOST]... [--task FILE] [--account ap|personal] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel open|log|stop|land JOB; rexcel jobs [N]");
+		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--after JOB]... [--heavy] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]");
 	} catch (e: any) {
 		console.error(`? ${e?.message ?? e}`);
 		process.exit(1);

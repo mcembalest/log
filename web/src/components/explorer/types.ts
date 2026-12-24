@@ -15,7 +15,7 @@ export type AtlasThread = {
   todos: AtlasTodo[]
   asks: number
   keys: number
-  jobs: { n: number; usd: number }
+  jobs: { n: number; usd: number; recent?: { name: string; status: string }[] }
   usd: number
   turns: number
   tools?: number

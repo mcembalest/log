@@ -2,7 +2,7 @@
 // #teach/<tab>/<part>. A picture names a part by its id (part="todos/gate"); a part's links name more parts, so depth
 // has no limit. A tab's surface is its pictures only: no caption and no hint (graphs.ts).
 //
-// web/src/components/teach/check.ts imports this file (Node strips the types), so it is data only: no imports but
+// web/src/components/teach/check.ts imports this file (Node strips types), so it is data only: no imports but
 // types, no JSX. It fails on a part id with no entry, an entry no picture reaches,
 // a dead link, or a code link whose file doesn't exist or doesn't contain its symbol.
 //
@@ -39,7 +39,7 @@ export const PARTS: Part[] = [
     id: "log/max",
     name: "User",
     sub: "the one person Log serves",
-    lines: ["He talks to the main chat, reads every entry as it happens, and answers gates; every organ exists so he doesn't have to hold it in his head."],
+    lines: ["You can talk to Main or open a room or artifact directly. Each thread keeps its own history."],
     links: [{ part: "log/talks" }, { part: "todos/gate" }, { tab: "ui" }],
   },
   {
@@ -58,7 +58,7 @@ export const PARTS: Part[] = [
     id: "log/main",
     name: "the main chat",
     sub: "log, the agent",
-    lines: ["The one conversation the user talks to, and the root of the room tree. pi-durable makes it durable: every step is committed to log.sqlite before it shows.", "Its model turns run on a harness; its tools reach every organ."],
+    lines: ["The main conversation is the root of the room tree. pi-durable makes it durable: every step is committed to log.sqlite before it shows.", "Its model turns run on a harness; its tools reach every organ."],
     links: [
       { file: "log.ts", sym: "root", does: "the root conversation, the same one every start" },
       { part: "log/durable" },
@@ -142,6 +142,7 @@ export const PARTS: Part[] = [
     sub: "a thread's watches on outside things",
     lines: ["A thread can watch a source, such as a software release or a daily clock; one 60-second tick polls the due ones and notes each match to that thread.",],
     links: [
+      { file: "server/activity.ts", sym: "isThreadMuted", does: "scheduled activity and inherited room mutes" },
       { file: "server/listeners.ts", sym: "startListeners", does: "the tick and its delivery" },
     ],
   },
@@ -171,7 +172,7 @@ export const PARTS: Part[] = [
   },
   {
     id: "log/files",
-    name: "his own files",
+    name: "your files",
     sub: "~/Artifacts, ~/Ref",
     lines: ["What people write as documents stays in ordinary files, readable without Log running: memos in ~/Artifacts, reading in ~/Ref.", "Durable facts and state that code writes live in log.sqlite."],
     links: [{ part: "memory/table" }, { part: "artifacts/files" }, { part: "ref/files" }, { file: "server/state.ts", sym: "stateDb", does: "where code-written state goes" }],
@@ -190,8 +191,9 @@ export const PARTS: Part[] = [
     id: "log/process",
     name: "where it runs",
     sub: "one Bun process, the last good commit",
-    lines: ["One Bun process, launchd's local.log.log.server, serves the app, the harness and the timers from ~/.log/live, a worktree pinned at the commit deploy.ts put live.", "A watchdog checks it every minute and pushes the user; a dead-man on Cloudflare pushes them if the mini itself goes quiet."],
+    lines: ["One Bun process, launchd's local.log.log.server, serves the app, the harness and the timers from ~/.log/live, the active release.", "A watchdog checks it every minute and pushes the user; a dead-man on Cloudflare pushes them if the mini itself goes quiet."],
     links: [
+      { file: "server/release.ts", sym: "releaseIdentity", does: "the release reported by the running server" },
       { file: "log.ts", sym: "SERVER_LABEL", does: "the server's launchd job" },
       { part: "services/launchd" },
       { part: "log/plugins" },
@@ -268,7 +270,7 @@ export const PARTS: Part[] = [
     id: "ref/max",
     name: "User",
     sub: "reads",
-    lines: ["He reads in the Ref window on the Mac or the phone; the reader keeps his place in each thing, so either opens where he left off."],
+    lines: ["Read on your Mac or phone. Ref remembers your place across devices."],
     links: [{ part: "ref/place" }, { part: "ref/view" }],
   },
   {
@@ -289,7 +291,7 @@ export const PARTS: Part[] = [
   },
   {
     id: "ref/place",
-    name: "his place",
+    name: "your place",
     lines: ["Where the user is in each thing, written by the reader through /api/reading into one log_state record, shared by the phone and the Mac."],
     links: [{ file: "ref/reading.ts", sym: "handleReading", does: "GET and PUT /api/reading" }, { part: "ref/reading" }],
   },
@@ -327,7 +329,7 @@ export const PARTS: Part[] = [
   {
     id: "ref/reading",
     name: "reading",
-    sub: "log_state, his place",
+    sub: "log_state, your place",
     lines: ["One log_state document: the user's place in each thing they read."],
     links: [{ file: "ref/reading.ts", sym: "handleReading", does: "reads and writes it" }],
   },
@@ -364,7 +366,7 @@ export const PARTS: Part[] = [
     id: "memory/max",
     name: "User",
     sub: "pins, edits, corrects",
-    lines: ["He pins a topic into mind, edits one, or sends a correction to log; nothing he writes here is guessed at."],
+    lines: ["You can pin, edit or correct a memory topic."],
     links: [{ part: "memory/pins-arrow" }, { part: "memory/edits" }],
   },
   {
@@ -514,7 +516,7 @@ export const PARTS: Part[] = [
     id: "todos/max",
     name: "User",
     sub: "taps a choice",
-    lines: ["His tap marks the todo at once, so every open view shows it landed, and goes to the todo's owner with the todo as it stands."],
+    lines: ["Your tap updates the todo in every open view and sends it back to its owner."],
     links: [{ part: "todos/tap" }],
   },
   {
@@ -532,7 +534,7 @@ export const PARTS: Part[] = [
     id: "todos/threads",
     name: "its writers",
     sub: "each owner writes its own",
-    lines: ["Every owner thread, the main chat among them, adds and closes its own items on the user's one list.", "The Todos thread is no middleman: it answers for main's todos and the list's hygiene. A question waiting on the user goes on a todo as a gate, never only as a card in a chat."],
+    lines: ["Every owner thread, the main chat among them, adds and closes its own items on the user's one list.", "Todos maintains the shared list. Questions that need your answer stay attached to a todo until you respond."],
     links: [{ file: "todos/todos.ts", sym: "sharedList", does: "the shared list" }, { file: "todos/owners.ts", sym: "ownersKeepTodos", does: "owners edit their own" }, { file: "todos/todos.ts", sym: "staleIds", does: "the refusal" }],
   },
   {
@@ -681,8 +683,9 @@ export const PARTS: Part[] = [
   {
     id: "artifacts/tell",
     name: "tell · flag",
-    lines: ["artifact tell mails a third-person message to any thread, read at its next wake or at once with now; a box of only fyi letters waits 24 h, else 6 h.", "artifact flag climbs one room at a time to the main chat as a gated todo; the user's calls (a package, spending, a deletion, anything public) go straight there; one naming a todo, to its owner."],
+    lines: ["artifact tell mails a third-person message to any thread, read at its next wake or at once with now; a box of only fyi letters waits 24 h, else 6 h.", "A flag goes to the enclosing room. Decisions requiring you can go straight to Main. A flag about a specific todo goes to its owner."],
     links: [{ part: "artifacts/others" }, 
+      { file: "server/dispatch.ts", sym: "dispatchFeedback", does: "screen feedback to its owner and a copy to the Log room" },
       { file: "artifacts/docs.ts", sym: "thirdInput", does: "a third-person message" },
       { file: "artifacts/rooms.ts", sym: "flagUp", does: "a flag, up one room" },
       { file: "artifacts/rooms.ts", sym: "guardFlag", does: "retries a flag whose run failed" },
@@ -707,7 +710,7 @@ export const PARTS: Part[] = [
     id: "artifacts/max",
     name: "User",
     sub: "saves, talks to its thread",
-    lines: ["His own save in the editor is a version marked as his; a message to the thread asks it to change the work."],
+    lines: ["Save an edit to record a version in your name, or ask the thread to make the change."],
     links: [{ file: "artifacts/rooms.ts", sym: "httpWriter", does: "a save from the app is the user's" }],
   },
   {
@@ -906,7 +909,7 @@ export const PARTS: Part[] = [
     id: "ui/max",
     name: "User",
     sub: "opens, taps; gates a change",
-    lines: ["What he opens and taps is counted, never what he types; a change that replaces or removes a view he uses waits for his yes, with before and after shots."],
+    lines: ["What you open and tap is counted, never what you type; a change that replaces or removes a view you use waits for your approval, with before and after shots."],
     links: [{ part: "ui/use" }, { memo: "~/Artifacts/Log/UI.md" }],
   },
   {
@@ -919,7 +922,7 @@ export const PARTS: Part[] = [
   {
     id: "ui/use",
     name: "use",
-    sub: "log_state: what he opens, taps",
+    sub: "log_state: what you open, taps",
     lines: ["The evidence for cutting: a view or control nobody opens is a candidate to remove."],
     links: [{ part: "usage/use" }, { file: "web/src/lib/use.ts", does: "what the app sends" }, { file: "usage/use-api.ts", sym: "handleUse", does: "where it is kept" }],
   },

@@ -418,7 +418,7 @@ export function RunTile2D({
           <Glyph i={{ label: run.id, state }} />
           <span className="truncate font-mono text-[11px] font-semibold text-foreground sm:text-[11.5px]">{run.name ?? run.id.slice(-10)}</span>
           <span className="hidden shrink-0 rounded bg-violet-500/12 px-1 py-0.5 font-mono text-[9px] font-medium text-violet-700 dark:text-violet-300 sm:inline">
-            stream-json
+            {run.heavy ? "CPU" : run.shell ? "shell" : "agent"}
           </span>
         </div>
         <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted-foreground sm:text-[10.5px]">{t ? ago(t) : ""}</span>
@@ -437,7 +437,7 @@ export function RunTile2D({
         {running ? (
           <div className="rounded-md border border-zinc-800/80 bg-zinc-950/95 px-2 py-1.5 font-mono text-[9.5px] leading-[1.4] text-zinc-200 sm:px-2.5 sm:py-2 sm:text-[10.5px] sm:leading-[1.45]">
             <div className="text-brand-text">
-              turn {run.progress?.turns ?? 0}
+              {run.shell ? "Running command" : `turn ${run.progress?.turns ?? 0}`}
               {run.progress?.lastTool ? ` · ${run.progress.lastTool}` : ""}
             </div>
             {run.progress?.lastText && <div className="mt-0.5 line-clamp-2 text-zinc-300">{run.progress.lastText}</div>}
@@ -446,7 +446,7 @@ export function RunTile2D({
           <div className="space-y-1 sm:space-y-1.5">
             <div className="flex flex-col items-start gap-1 sm:flex-row sm:gap-1.5">
               <OutcomeBadge outcome={run.status} />
-              <span className="line-clamp-2 break-words text-[11px] leading-snug text-foreground/90 sm:text-[11.5px]">{cleanResult || "—"}</span>
+              <span className="line-clamp-2 break-words text-[11px] leading-snug text-foreground/90 sm:text-[11.5px]">{run.waitReason || cleanResult || (run.status === "queued" ? "Starting" : "—")}</span>
             </div>
             {run.landed && <div className="truncate font-mono text-[9.5px] text-emerald-700 dark:text-emerald-400 sm:text-[10px]">✓ {run.landed}</div>}
             {run.canLand && (

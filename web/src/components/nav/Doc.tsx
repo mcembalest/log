@@ -53,14 +53,17 @@ export default function Doc({ owner, path, md, jump, onClose }: { owner: number;
 function LibraryThread({ owner, path, jump }: { owner: number; path: string; jump: (id: number) => void }) {
   const { rooms } = useArtifacts()
   const root = rootOf(rooms)
-  const [ms, setMs] = useState<Mention[]>()
+  const [ms, setMs] = useState<Mention[] | null>()
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
-    mentionsOf(path).then((m) => live && setMs(m))
+    setMs(undefined)
+    mentionsOf(path).then((m) => live && setMs(m), () => live && setMs(null))
     return () => {
       live = false
     }
-  }, [path])
+  }, [path, attempt])
+  if (ms === null) return <Button variant="ghost" className="m-auto" onClick={() => setAttempt((n) => n + 1)}>Couldn’t load threads. Retry</Button>
   if (!ms) return <div className="m-auto text-sm text-muted-foreground">Loading…</div>
   const here = ms.find((m) => m.thread === owner)
   const pick = (m: Mention) => {

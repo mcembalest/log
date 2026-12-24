@@ -14,7 +14,7 @@ Every room and artifact has its own conversation. Start in Main or go straight t
 
 **One TypeScript server, one SQLite database.** Inspect what a model saw, trace a job’s cost, restore an artifact, or roll back a configuration change.
 
-[System design](docs/Log.md) · [Settings and modules](https://mcembalest.github.io/log-server/)
+[System design](docs/Log.md) · [Contributing](docs/CONTRIBUTING.md) · [Settings and modules](https://mcembalest.github.io/log-server/)
 
 ## Quickstart
 

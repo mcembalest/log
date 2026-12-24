@@ -1,17 +1,18 @@
+import { backupSettings, voiceSettings, sharingSettings, scanControlPort } from "./integrations.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { change, changesOf, checked, conf, config, configFile, exportConfig, generations, importOld, importTopology, plan, SCHEMA, syncFile } from "./config.ts";
+import { change, changesOf, checked, conf, config, configFile, exportConfig, generations, importOld, importTopology, inspectFile, plan, reconcileFile, SCHEMA } from "./config.ts";
 import { set, setDoc } from "./state.ts";
 
-const withHome = (fn: (home: string) => void) => {
+const withHome = async (fn: (home: string) => void | Promise<void>) => {
 	const home = mkdtempSync(join(tmpdir(), "log-config-"));
 	writeFileSync(join(home, "log.sqlite"), "");
 	try {
-		fn(home);
+		await fn(home);
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
@@ -41,8 +42,8 @@ test("a change is one generation; going back is another; the same value is none"
 		assert.equal(conf("nightly.time", home), "23:30");
 	}));
 
-test("declarative replace resets omitted keys to defaults, and external config.json edits sync into generations", () =>
-	withHome((home) => {
+test("declarative replace resets omitted keys to defaults, and external config.json edits reconcile explicitly into generations", () =>
+	withHome(async (home) => {
 		change({ set: { "nightly.time": "22:00", "codemode.llmMaxUsd": 5 } }, "User", home);
 		// replace drops nightly.time back to default and sets limits.gates
 		change({ replace: { "codemode.llmMaxUsd": 4, "limits.gates": 12 } }, "User", home);
@@ -51,23 +52,23 @@ test("declarative replace resets omitted keys to defaults, and external config.j
 		assert.equal(conf("limits.gates", home), 12);
 		assert.deepEqual(exportConfig(home), { "codemode.llmMaxUsd": 4, "limits.gates": 12 });
 
-		// Hand-edit config.json on disk (bump mtime so syncFile detects change even within same ms)
+		// Hand-edit config.json on disk: inspectFile is observational until reconcileFile applies it
 		const p = configFile(home);
 		writeFileSync(p, JSON.stringify({ "codemode.llmMaxUsd": 6, "backups.keepDaily": 7 }, null, 2));
-		const later = new Date(Date.now() + 2000);
-		utimesSync(p, later, later);
-		const res = syncFile(home);
-		assert.equal(res.error, undefined);
+		assert.equal(inspectFile(home).status, "pending");
+		assert.equal(conf("codemode.llmMaxUsd", home), 4);
+		const res = await reconcileFile({ home });
+		assert.equal(res.ok, true);
 		assert.equal(conf("codemode.llmMaxUsd", home), 6);
 		assert.equal(conf("backups.keepDaily", home), 7);
 		assert.equal(conf("limits.gates", home), 8); // omitted -> reset to default
+		assert.equal(inspectFile(home).status, "in-sync");
 
 		// Malformed config.json fails closed without clobbering active generation
 		writeFileSync(p, "{not json");
-		const later2 = new Date(Date.now() + 4000);
-		utimesSync(p, later2, later2);
-		const bad = syncFile(home);
-		assert.ok(bad.error);
+		assert.equal(inspectFile(home).status, "invalid");
+		const bad = await reconcileFile({ home });
+		assert.equal(bad.ok, false);
 		assert.equal(conf("codemode.llmMaxUsd", home), 6);
 	}));
 
@@ -125,3 +126,12 @@ test("every setting is read by something, and nothing else decides one", () => {
 	assert.deepEqual(grep("-E", "\\b(get|set|getDoc|setDoc)\\(\"(config|night|neon|models)\"", "--", "*.ts", ":!server/config.ts", ":!*.test.ts"), []);
 	assert.deepEqual(grep("-E", "readFileSync\\([^)]*(organs|places)\\.json", "--", "*.ts", ":!server/config.ts", ":!*.test.ts"), []);
 });
+
+test("optional integrations read the selected installation without loading private adapters", () =>
+	withHome(home => {
+		change({ set: { "backups.keepDaily": 6, "backups.r2Bucket": "fixture-bucket", "wiring.voiceBucket": "voice", "wiring.shareKv": "fixture", "system.scanPort": 5555 } }, "test", home);
+		assert.deepEqual(backupSettings(home), { keepDaily: 6, bucket: "fixture-bucket" });
+		assert.deepEqual(voiceSettings(home), { account: "", bucket: "voice" });
+		assert.deepEqual(sharingSettings(home), { namespace: "fixture", owners: "" });
+		assert.equal(scanControlPort(home), 5555);
+	}));

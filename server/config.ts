@@ -188,14 +188,15 @@ export const checked = (p: string, v: unknown): unknown => {
 	}
 };
 
+const hasDb = (home: string): boolean => existsSync(`${home}/log.sqlite`);
 const rows = (home: string, tail: string): Generation[] =>
-	existsSync(`${home}/log.sqlite`)
+	hasDb(home)
 		? (stateDb(home).prepare(`SELECT key, value, at FROM log_state WHERE store = 'generation' ORDER BY key DESC ${tail}`).all() as { key: string; value: string; at: number }[]).map((r) => ({ ...JSON.parse(r.value), n: Number(r.key), at: r.at }))
 		: [];
 export const generations = (home = logHome(), limit = 50): Generation[] => rows(home, `LIMIT ${Math.trunc(limit)}`);
+export const latestGeneration = (home = logHome()): number => rows(home, "LIMIT 1")[0]?.n ?? 0;
 const newest = (home: string): Overrides => {
-	const g = rows(home, "LIMIT 1")[0];
-	if (g) return g.set;
+	if (hasDb(home)) return rows(home, "LIMIT 1")[0]?.set ?? {};
 	// Fresh install with only a declarative config.json (before log.sqlite exists): still a function of config.json.
 	const f = readJsonFile(configFile(home));
 	return f ? (validPatch(f) as Overrides) : {};
@@ -227,7 +228,6 @@ export const exportConfig = (home = logHome(), { full = false } = {}): Record<st
 };
 
 // Atomic mirror of the active overrides to <home>/config.json.
-const lastWrittenMtime = new Map<string, number>();
 const writeConfigFile = (home: string, set: Overrides): void => {
 	const path = configFile(home);
 	if (!existsSync(dirname(path))) return;
@@ -236,9 +236,6 @@ const writeConfigFile = (home: string, set: Overrides): void => {
 	const tmp = `${path}.${process.pid}.tmp`;
 	writeFileSync(tmp, `${JSON.stringify(sorted, null, 2)}\n`, { mode: 0o644 });
 	renameSync(tmp, path);
-	try {
-		lastWrittenMtime.set(path, statSync(path).mtimeMs);
-	} catch {}
 };
 
 export type Change = { path: Path; from: unknown; to: unknown };
@@ -248,6 +245,12 @@ const between = (a: Overrides, b: Overrides): Change[] =>
 		return same(from, to) ? [] : [{ path, from, to }];
 	});
 export const changesOf = (g: Generation, before?: Generation): Change[] => between(before?.set ?? {}, g.set);
+export const changesBetween = (home: string, fromGen: number, toGen: number): Change[] => {
+	const all = rows(home, "");
+	const fromSet = fromGen > 0 ? (all.find((g) => g.n === fromGen)?.set ?? {}) : {};
+	const toSet = toGen > 0 ? (all.find((g) => g.n === toGen)?.set ?? {}) : {};
+	return between(fromSet, toSet);
+};
 
 // What `set` (patch; null resets to default), `replace` (full declarative config; omitted keys reset to defaults), or
 // `to` (rollback to generation n) would change, and the overrides after it. Changes nothing.
@@ -278,53 +281,143 @@ export const plan = (ask: Ask, home = logHome()): { next: Overrides; changes: Ch
 	return { next, changes: between(now, next) };
 };
 // Makes the change: one new generation + atomic mirror to config.json, or none when nothing would differ.
-export const change = (ask: Ask, by: string, home = logHome(), why?: string): Change[] => {
+export const change = (ask: Ask, by: string, home = logHome(), why?: string, { mirror = true } = {}): Change[] => {
 	const { next, changes } = plan(ask, home);
 	if (changes.length) {
 		append("generation", { by, ...(why && { why }), set: next }, home);
-		writeConfigFile(home, next);
+		if (mirror) writeConfigFile(home, next);
 	}
 	return changes;
 };
 
-// Reconcile <home>/config.json with log.sqlite:
-// - If config.json exists and was edited on disk since our last write, validate & apply it as a new generation.
-// - If config.json does not exist yet, materialize the current generation to disk.
-export const syncFile = (home = logHome()): { changes: Change[]; error?: string } => {
-	if (!existsSync(`${home}/log.sqlite`)) return { changes: [] };
-	const path = configFile(home);
-	if (!existsSync(path)) {
-		writeConfigFile(home, newest(home));
-		return { changes: [] };
+export type Refuser = (set: Partial<Record<Path, unknown>>) => string | undefined;
+export type ApplyOptions = {
+	home?: string;
+	by: string;
+	why?: string;
+	refuse?: Refuser;
+	effects?: (paths: Path[], changes: Change[]) => void | Promise<void>;
+};
+export type ApplyOutcome =
+	| { ok: true; changes: Change[]; generation: number; paths: Path[] }
+	| { ok: false; stage: "plan" | "refuse" | "effects"; error: string; changes: Change[]; generation: number };
+
+// One validation + commit + effects path for UI edits, declarative replace, file imports, startup and rollback.
+export const applyConfig = async (ask: Ask, { home = logHome(), by, why, refuse, effects }: ApplyOptions): Promise<ApplyOutcome> => {
+	const beforeGen = latestGeneration(home);
+	let planned: { next: Overrides; changes: Change[] };
+	try {
+		planned = plan(ask, home);
+	} catch (e) {
+		return { ok: false, stage: "plan", error: e instanceof Error ? e.message : String(e), changes: [], generation: beforeGen };
 	}
+	const { next, changes } = planned;
+	if (refuse && changes.length) {
+		const refused = refuse(Object.fromEntries(changes.map((c) => [c.path, c.to])));
+		if (refused) return { ok: false, stage: "refuse", error: refused, changes, generation: beforeGen };
+	}
+	if (changes.length) {
+		append("generation", { by, ...(why && { why }), set: next }, home);
+		writeConfigFile(home, next);
+	}
+	const generation = latestGeneration(home);
+	const askedPaths = (Object.keys(ask.set ?? {}) as Path[]).filter((p) => Object.hasOwn(SCHEMA, p));
+	const paths = [...new Set([...changes.map((c) => c.path), ...askedPaths])];
+	if (effects && paths.length) {
+		try {
+			await effects(paths, changes);
+		} catch (e) {
+			return { ok: false, stage: "effects", error: e instanceof Error ? e.message : String(e), changes, generation };
+		}
+	}
+	return { ok: true, changes, generation, paths };
+};
+
+export type FileStatus =
+	| { path: string; status: "missing" }
+	| { path: string; status: "in-sync"; mtime: number }
+	| { path: string; status: "pending"; mtime: number; changes: Change[] }
+	| { path: string; status: "refused"; mtime: number; changes: Change[]; error: string }
+	| { path: string; status: "invalid"; mtime: number; error: string };
+
+// Strictly read-only inspection of <home>/config.json against the active generation. Never mutates state or disk.
+export const inspectFile = (home = logHome(), refuse?: Refuser): FileStatus => {
+	const path = configFile(home);
+	if (!existsSync(path)) return { path, status: "missing" };
 	let mtime = 0;
 	try {
 		mtime = statSync(path).mtimeMs;
-	} catch {
-		return { changes: [] };
-	}
-	if (lastWrittenMtime.get(path) === mtime) return { changes: [] };
-	try {
-		const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
-		const changes = change({ replace: raw }, "config.json", home, "loaded from config.json");
-		lastWrittenMtime.set(path, statSync(path).mtimeMs);
-		return { changes };
 	} catch (e) {
-		lastWrittenMtime.set(path, mtime);
-		return { changes: [], error: `${path}: ${e instanceof Error ? e.message : String(e)}` };
+		return { path, status: "invalid", mtime: 0, error: e instanceof Error ? e.message : String(e) };
 	}
+	let raw: Record<string, unknown>;
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8"));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("config file must be a JSON object");
+		raw = parsed as Record<string, unknown>;
+	} catch (e) {
+		return { path, status: "invalid", mtime, error: e instanceof Error ? e.message : String(e) };
+	}
+	let changes: Change[];
+	try {
+		changes = plan({ replace: raw }, home).changes;
+	} catch (e) {
+		return { path, status: "invalid", mtime, error: e instanceof Error ? e.message : String(e) };
+	}
+	if (!changes.length) return { path, status: "in-sync", mtime };
+	const refused = refuse?.(Object.fromEntries(changes.map((c) => [c.path, c.to])));
+	if (refused) return { path, status: "refused", mtime, changes, error: refused };
+	return { path, status: "pending", mtime, changes };
 };
 
-// Idempotent per-home startup hook so modules imported before log.ts finishes booting (places, organs, origin) see
-// migrated legacy files and any hand-edited config.json on the very first boot.
+export type ReconcileFileOptions = {
+	home?: string;
+	by?: string;
+	why?: string;
+	refuse?: Refuser;
+	effects?: (paths: Path[], changes: Change[]) => void | Promise<void>;
+	materializeIfMissing?: boolean;
+};
+
+// Explicit reconciliation of <home>/config.json through the same validation and effects path as HTTP edits.
+export const reconcileFile = async ({
+	home = logHome(),
+	by = "config.json",
+	why = "loaded from config.json",
+	refuse,
+	effects,
+	materializeIfMissing = false,
+}: ReconcileFileOptions = {}): Promise<ApplyOutcome & { file: FileStatus }> => {
+	const generation = latestGeneration(home);
+	if (!hasDb(home)) return { ok: true, changes: [], generation: 0, paths: [], file: inspectFile(home, refuse) };
+	const path = configFile(home);
+	if (!existsSync(path)) {
+		if (materializeIfMissing) {
+			writeConfigFile(home, newest(home));
+			return { ok: true, changes: [], generation, paths: [], file: inspectFile(home, refuse) };
+		}
+		return { ok: false, stage: "plan", error: `${path}: file not found`, changes: [], generation, file: { path, status: "missing" } };
+	}
+	let raw: Record<string, unknown>;
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8"));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("config file must be a JSON object");
+		raw = parsed as Record<string, unknown>;
+	} catch (e) {
+		return { ok: false, stage: "plan", error: `${path}: ${e instanceof Error ? e.message : String(e)}`, changes: [], generation, file: inspectFile(home, refuse) };
+	}
+	const res = await applyConfig({ replace: raw }, { home, by, why, refuse, effects });
+	return { ...res, file: inspectFile(home, refuse) };
+};
+
+// Idempotent per-home import-time hook for legacy organs.json / places.json only.
+// External config.json reconciliation runs explicitly at startup through the unified validation + effects path.
 const bootstrapped = new Set<string>();
 export const bootstrapConfig = (home = logHome()): void => {
 	if (bootstrapped.has(home)) return;
 	bootstrapped.add(home);
-	if (!existsSync(`${home}/log.sqlite`)) return;
+	if (!hasDb(home)) return;
 	importTopology(home);
-	const synced = syncFile(home);
-	if (synced.error) console.log(`log: config sync skipped: ${synced.error}`);
 };
 
 const readJsonFile = (p: string): Record<string, unknown> | undefined => {
@@ -348,8 +441,8 @@ const validPatch = (raw: Record<string, unknown>): Record<string, unknown> =>
 	);
 
 // Import legacy side files (organs.json, places.json) once into the active config if their settings are still default.
-export const importTopology = (home = logHome()): Change[] => {
-	if (!existsSync(`${home}/log.sqlite`)) return [];
+export const importTopology = (home = logHome(), { mirror = !existsSync(configFile(home)) } = {}): Change[] => {
+	if (!hasDb(home)) return [];
 	const cur = newest(home);
 	const raw: Record<string, unknown> = {};
 	const organs = readJsonFile(join(home, "organs.json"));
@@ -363,11 +456,13 @@ export const importTopology = (home = logHome()): Change[] => {
 		for (const [k, v] of Object.entries(places)) if (Object.hasOwn(SCHEMA, `places.${k}`)) raw[`places.${k}`] = v;
 	}
 	const set = validPatch(raw);
-	return Object.keys(set).length ? change({ set }, "Log", home, "imported organs.json / places.json") : [];
+	return Object.keys(set).length ? change({ set }, "Log", home, "imported organs.json / places.json", { mirror }) : [];
 };
 
 // Generation 1: what Log was running on before the config, from the records each setting used to have.
+// Preserves any pre-existing config.json on disk so explicit startup reconciliation validates and applies it.
 export const importOld = (home: string, model: string): void => {
+	const hadFile = existsSync(configFile(home));
 	if (!generations(home, 1).length) {
 		const old = (store: string, key: string) => get(store, key, undefined, home);
 		const night = getDoc("night", {}, home), neon = getDoc("neon", {}, home), voice = old("config", "voice-drop"), over = old("config", "provider_fallback");
@@ -389,11 +484,10 @@ export const importOld = (home: string, model: string): void => {
 			"wiring.shareKv": old("config", "share-kv-namespace"),
 			"wiring.shareOwners": old("config", "share-owners"),
 		};
-		change({ set: validPatch(was) }, "Log", home, "what Log was already running on");
+		change({ set: validPatch(was) }, "Log", home, "what Log was already running on", { mirror: !hadFile });
 	}
-	importTopology(home);
-	const synced = syncFile(home);
-	if (synced.error) console.log(`log: config sync skipped: ${synced.error}`);
+	importTopology(home, { mirror: !hadFile });
+	if (!existsSync(configFile(home))) writeConfigFile(home, newest(home));
 };
 
 if (import.meta.main) {

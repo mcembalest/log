@@ -17,11 +17,11 @@ import { liveThinking, recent, TURNS } from "../server/messages.ts";
 import { contextView } from "../harness/context.ts";
 import { COMPACT_AT, CONTEXT_LIMIT } from "../usage/cost.ts";
 import { readFileSync, realpathSync, statSync, watch } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, normalize } from "node:path";
-import { locate } from "../ref/files.ts";
+import { locate, serveFile } from "../ref/files.ts";
 import { artifactPdf, fileName as pdfName } from "./pdf.ts";
 import { heldDataDirs } from "../workers/jobs.ts";
 import { interrupt } from "../server/steer.ts";
@@ -546,9 +546,9 @@ export const startArtifacts = async ({
 			if (!v) return res.writeHead(404).end(), true;
 			return json(req, res, { ...meta(id, doc), n, source: v.source, message: v.message, at: v.at }), true;
 		}
-		if (what === "pdf" && req.method === "GET") {
+		if (what === "pdf" && (req.method === "GET" || req.method === "HEAD")) {
 			// The newest markdown version as a PDF, printed on demand (pdf.ts); ?short=1 stops at the `## Agent notes` line,
-			// ?download=1 makes it an attachment.
+			// ?download=1 makes it an attachment. Served through ref/files.ts serveFile for HEAD, 206 ranges, ETag/304 & streaming.
 			const doc = await docOf(id);
 			if (!doc) return res.writeHead(404).end(), true;
 			if (doc.type !== "markdown") return res.writeHead(415, { "content-type": "text/plain" }).end("only markdown artifacts print to PDF"), true;
@@ -557,7 +557,9 @@ export const startArtifacts = async ({
 				const file = await artifactPdf({ home, dir, port: Number(process.env.REXCEL_PORT) || 4747, id, doc, short });
 				const name = pdfName(doc.title, short);
 				const how = url.searchParams.get("download") === "1" ? "attachment" : "inline";
-				send(req, res, { "content-type": "application/pdf", "cache-control": "no-cache", "content-disposition": `${how}; filename="${name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}` }, await readFile(file));
+				await serveFile(req, res, send, file, await stat(file), "application/pdf", "no-cache", null, undefined, {
+					"content-disposition": `${how}; filename="${name.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(name)}`,
+				});
 			} catch (e) {
 				res.writeHead(500, { "content-type": "text/plain" }).end(`Couldn't print the PDF: ${e.message}`);
 			}

@@ -194,7 +194,7 @@ export const embedServe = (handle: EmbedHandler) => async (req: IncomingMessage,
 	const origin = req.headers.origin;
 	if (typeof origin === "string" && webOrigins().has(origin)) {
 		res.setHeader("access-control-allow-origin", origin);
-		res.setHeader("access-control-expose-headers", "content-length, content-type");
+		res.setHeader("access-control-expose-headers", "content-length, content-type, accept-ranges, content-range, etag, last-modified");
 	}
 	res.setHeader("vary", "origin");
 	if (!readOnlyMethod(req.method)) return res.writeHead(405, { allow: "GET, HEAD", "content-type": "text/plain" }).end("the embed origin takes GET and HEAD only");

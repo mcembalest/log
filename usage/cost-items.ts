@@ -48,7 +48,7 @@ import { homedir } from "node:os";
 import { logHome } from "../server/places.ts";
 import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { claudeCodeCalls, price, readSession, ROOT as CLAUDE_ROOT, sessionsSince, stamp as claudeStamp } from "./claudecode.ts";
+import { claudeCodeCalls, price, readSession, ROOT as CLAUDE_ROOT, sessionsSince } from "./claudecode.ts";
 import { MAIN, ORGANS, ORGAN_THREADS } from "../server/organs.ts";
 import { ackReturnsAt, dailyCost, jobRuns, jobSessions, readAll, REARM_BELOW, sourceOf } from "./costhistory.ts";
 
@@ -107,7 +107,7 @@ const applyDelta = (doc, ops) => {
 
 // The artifact index (artifacts.ts's ArtifactIndex: items, rooms, root) and every todo list (todos.ts), from log.sqlite.
 export const readLog = (dbPath) => {
-	const out = { items: [], rooms: [], root: 1, todos: [] };
+	const out: { items: { id: number; path?: string }[]; rooms: { id: number; path?: string }[]; root: number; todos: { id: string; text: string; parent?: string }[] } = { items: [], rooms: [], root: 1, todos: [] };
 	let db;
 	try {
 		db = new DatabaseSync(dbPath, { readOnly: true });
@@ -308,7 +308,7 @@ export const WEEK = 7 * 864e5;
 // Everything the route serves, from plain data (the test feeds fixtures): jobs (records), jobCost (jobCosts' result),
 // threads ({ thread: usd }, /api/cost/daily's lifetime), weekThreads (the same over [now - 7 days, now)), log (readLog's),
 // briefText(path) -> text.
-export const buildItems = ({ jobs: records, jobCost, threads, weekThreads = {}, temps = {}, log, briefText, now = Date.now() }) => {
+export const buildItems = ({ jobs: records, jobCost, threads, weekThreads = {}, temps = {}, log, briefText, briefRefs = undefined as Map<string, number[]> | undefined, now = Date.now() }) => {
 	const { cost: jc, removed } = jobCost;
 	const jobs = inherit(records);
 	const jobById = new Map(jobs.map((j) => [j.id, j]));
@@ -324,12 +324,7 @@ export const buildItems = ({ jobs: records, jobCost, threads, weekThreads = {}, 
 	const named = new Map(); // job id -> [thing ids]
 	for (const j of jobs) {
 		if (!j.brief || jc[j.id] === undefined) continue;
-		const text = briefText(j.brief);
-		if (!text) continue;
-		const ids = namedIn(
-			text,
-			things.filter((t) => t.id !== log.root),
-		);
+		const ids = briefRefs ? briefRefs.get(j.brief) ?? [] : namedIn(briefText(j.brief) || "", things.filter((t) => t.id !== log.root));
 		if (ids.length) named.set(j.id, ids);
 	}
 	const own = new Map(things.map((t) => [t.id, new Set([`thread:${t.id}`])]));
@@ -522,65 +517,58 @@ export const checkAlerts = async ({ over, levels = {}, home, tell, to = TODOS_TH
 // home: $REXCEL_HOME. threads(): /api/cost/daily's lifetime { thread: usd } (costHistory's get().threads); weekThreads(from):
 // the same from `from` on (/api/cost/daily?from=, as threadCost.ts asks for the week). tell(id, text):
 // a third-person message into a thread, as `artifact tell` sends it; without it, alerts wait in log_state "cost-alerts".
-export const costItems = ({ home, threads, weekThreads = () => ({}), claude = CLAUDE_ROOT, tell, acks, tick = 60_000 }) => {
-	const jobsDir = `${home}/jobs`;
-	const dbPath = `${home}/log.sqlite`;
-	const telemetryPath = `${home}/telemetry.sqlite`;
-	const stat = (f) => {
-		try {
-			const s = statSync(f);
-			return `${s.mtimeMs}:${s.size}`;
-		} catch {
-			return "-";
+export function createBriefReader() {
+	let previous = "";
+	const cache = new Map<string, { stamp: string; ids: number[] }>();
+	return (jobs: ReturnType<typeof readJobs>, log: ReturnType<typeof readLog>) => {
+		const things = [...log.items, ...log.rooms].filter(t => t.id !== log.root);
+		const key = JSON.stringify(things.map(t => [t.id, t.path]));
+		if (key !== previous) cache.clear();
+		previous = key;
+		const refs = new Map<string, number[]>();
+		for (const job of inherit(jobs)) {
+			const path = job.brief;
+			if (!path || refs.has(path)) continue;
+			try {
+				const st = statSync(path);
+				const stamp = `${st.ino}:${st.mtimeMs}:${st.size}`;
+				const hit = cache.get(path);
+				const ids = hit?.stamp === stamp ? hit.ids : namedIn(readFileSync(path, "utf8"), things);
+				cache.set(path, { stamp, ids });
+				refs.set(path, ids);
+			} catch { cache.delete(path); }
 		}
+		for (const path of cache.keys()) if (!refs.has(path)) cache.delete(path);
+		return refs;
 	};
-	const stamp = () => {
-		let jobs = "-";
-		try {
-			jobs = readdirSync(jobsDir)
-				.map((f) => `${f}:${stat(`${jobsDir}/${f}`)}`)
-				.join(",");
-		} catch {}
-		return [dbPath, `${dbPath}-wal`, telemetryPath, `${telemetryPath}-wal`].map(stat).concat(jobs, claudeStamp(claude)).join("|");
-	};
-	const briefs = new Map(); // path -> { s, text }
-	const briefText = (path) => {
-		const s = stat(path);
-		const hit = briefs.get(path);
-		if (hit?.s === s) return hit.text;
-		let text = "";
-		try {
-			text = readFileSync(path, "utf8");
-		} catch {}
-		briefs.set(path, { s, text });
-		return text;
-	};
-	let cur; // { stamp, checked, built }
-	const build = () => {
-		const s = stamp();
-		const jobs = readJobs(jobsDir);
+}
+
+export const costItems = ({ home, jobSnapshot, threads, weekThreads, claude = CLAUDE_ROOT, tell, acks }: {
+	home: string;
+	jobSnapshot: () => import("./read-cost.ts").Snapshot;
+	threads: () => object;
+	weekThreads: (from: number) => object;
+	claude?: string;
+	tell: (id: number, text: string) => Promise<void>;
+	acks: () => object;
+}) => {
+	const jobsDir = `${home}/jobs`;
+	let cur: { snapshot: unknown; built: ReturnType<typeof buildItems> } | undefined;
+	const get = () => {
+		const snapshot = jobSnapshot();
+		if (cur && cur.snapshot === snapshot) return cur.built;
 		const now = Date.now();
 		const built = buildItems({
-			jobs,
-			jobCost: jobCosts(jobs, { jobsDir, claudeRoot: claude }),
+			jobs: snapshot.jobs, jobCost: snapshot.jobCost, log: snapshot.log,
+			briefRefs: snapshot.briefRefs, briefText: undefined,
 			threads: threads() ?? {},
 			weekThreads: weekThreads(now - WEEK) ?? {},
 			temps: tempCosts({ claudeRoot: claude, jobsDir, now }),
-			log: readLog(dbPath),
-			briefText,
 			now,
 		});
-		cur = { stamp: s, checked: Date.now(), built };
+		cur = { snapshot, built };
+		alerts(built);
 		return built;
-	};
-	const get = (force = false) => {
-		const t = Date.now();
-		if (cur && !force && t - cur.checked < 30_000) return cur.built;
-		// The week slides even when nothing changed: rebuild at least hourly.
-		if (cur && cur.stamp === stamp() && t - cur.built.value.at < 3_600_000) return ((cur.checked = t), cur.built);
-		const fresh = build();
-		alerts(fresh);
-		return fresh;
 	};
 	let alerting;
 	const alerts = (built) => {
@@ -593,16 +581,6 @@ export const costItems = ({ home, threads, weekThreads = () => ({}), claude = CL
 			.catch((e) => console.error("cost-items: alerts:", e?.message ?? e))
 			.finally(() => (alerting = undefined));
 	};
-	if (tick) {
-		const timer = setInterval(() => {
-			try {
-				get(true);
-			} catch (e) {
-				console.error("cost-items:", e?.message ?? e);
-			}
-		}, tick);
-		timer.unref?.();
-	}
 	return {
 		get: () => get().value,
 		explain: (id, kind) => get().explain(id, kind),

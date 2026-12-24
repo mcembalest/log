@@ -13,7 +13,7 @@ const HEAD = { "x-log-secret": "1", "content-type": "application/json" }
 const when = (at: number) => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
 
 export function SecretsModal({ onClose }: { onClose: () => void }) {
-  const [name, setName] = useState("cloudflare-api")
+  const [name, setName] = useState("log-cloudflare-token")
   const [value, setValue] = useState("")
   const [saving, setSaving] = useState(false)
   const [list, setList] = useState<Stored[] | undefined>()

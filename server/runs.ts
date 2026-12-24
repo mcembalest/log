@@ -102,9 +102,43 @@ export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit
 	return db(home).prepare(sql).all(...params).map(parseRow).filter((x: ReturnType<typeof parseRow>): x is NonNullable<ReturnType<typeof parseRow>> => x !== undefined);
 };
 
-// One caller wins the change of a run's status, however many try at once.
-export const claimRun = (id: string, from: string, to: string, home = logHome()): boolean =>
-	db(home).prepare("UPDATE runs SET status = ?3 WHERE id = ?1 AND status = ?2").run(id, from, to).changes === 1;
+// Serialize a keyed submission across independent Rex processes. The key belongs
+// to the requesting thread and survives a lost response or a completed job.
+export function registerWaiting<T extends { id: string; from?: string; requestKey?: string }>(
+	job: T, save: (job: T) => unknown, home: string,
+): T {
+	const d = db(home);
+	d.exec("BEGIN IMMEDIATE");
+	try {
+		const hit = job.requestKey && d.prepare(
+			"SELECT record FROM runs WHERE kind = 'run' AND thread IS ? AND json_extract(record, '$.requestKey') = ? LIMIT 1",
+		).get(job.from ?? null, job.requestKey);
+		if (!hit) {
+			save(job);
+			if (!d.prepare("SELECT 1 FROM runs WHERE id = ?").get(job.id)) throw new Error("Job registration failed");
+		}
+		d.exec("COMMIT");
+		return hit ? JSON.parse(hit.record) : job;
+	} catch (error) {
+		d.exec("ROLLBACK");
+		throw error;
+	}
+}
+
+// The oldest ready jobs are considered first. An unmet dependency holds no CPU slot.
+export function waitingRuns(home: string): string[] {
+	return db(home).prepare("SELECT id FROM runs WHERE kind='run' AND status='waiting' ORDER BY started, rowid").all().map((r: {id:string}) => r.id);
+}
+
+// Capacity and ownership change in the same SQLite statement. Queued includes
+// the gap between claiming the job and its runner actually starting.
+export function claimWaiting(id: string, heavy: boolean, home: string): boolean {
+	return db(home).prepare(`UPDATE runs SET status='queued', at=? WHERE id=? AND status='waiting'
+		AND (?=0 OR NOT EXISTS (
+			SELECT 1 FROM runs WHERE kind='run' AND status IN ('queued','running') AND json_extract(record,'$.heavy')=1
+		))`).run(Date.now(), id, Number(heavy)).changes === 1;
+}
+
 // The jobs the server's sweep looks at: not ended yet, or ended and its thread not told.
 export const unsettledRuns = (home = logHome()): string[] =>
 	db(home)

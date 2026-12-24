@@ -43,12 +43,23 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 
 		const asks = new Map(all(`SELECT cid AS id, count(DISTINCT key) AS n FROM standing WHERE state = 'live' GROUP BY cid`).map((r) => [Number(r.id), Number(r.n)]));
 		const keys = new Map(all(`SELECT conversation_id AS id, count(DISTINCT name) AS n FROM keys WHERE retired = 0 GROUP BY conversation_id`).map((r) => [Number(r.id), Number(r.n)]));
-		const jobs = new Map(
-			all(`SELECT thread AS id, count(*) AS n, round(coalesce(sum(cost), 0), 2) AS usd FROM runs WHERE kind = 'job' AND started >= ? AND thread IS NOT NULL GROUP BY thread`, since).map((r) => [
-				Number(r.id),
-				{ n: Number(r.n), usd: Number(r.usd) },
-			]),
-		);
+		// Legacy jobs and structured runs are disjoint rows (server/runs.ts).
+		// Keep names and outcomes local to this view. Never send prompts or result bodies.
+		type JobGroup = { n: number; usd: number; recent: { name: string; status: string }[] };
+		const jobs = new Map<number, JobGroup>();
+		for (const row of all(
+			`SELECT thread, cost, status, json_extract(record, '$.name') AS name
+			 FROM runs WHERE kind IN ('job', 'run') AND started >= ? AND thread IS NOT NULL
+			 ORDER BY started DESC, id DESC`, since,
+		)) {
+			const id = Number(row.thread);
+			const group: JobGroup = jobs.get(id) ?? { n: 0, usd: 0, recent: [] };
+			group.n++;
+			group.usd += Number(row.cost ?? 0);
+			if (group.recent.length < 5) group.recent.push({ name: String(row.name || "Job"), status: String(row.status ?? "unknown") });
+			jobs.set(id, group);
+		}
+		for (const group of jobs.values()) group.usd = Number(group.usd.toFixed(2));
 
 		// Single pass over assistant entries in the window: cost, turns, sparklines, codemode share, circadian hours, daily book.
 		const bins = days <= 1 ? 24 : days <= 7 ? days * 4 : Math.min(days, 30);
@@ -178,7 +189,7 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 				todos: mine.map((x) => ({ id: x.id, text: x.text, ...(x.gate && { gate: true }) })),
 				asks: asks.get(t.id) ?? 0,
 				keys: keys.get(t.id) ?? 0,
-				jobs: jobs.get(t.id) ?? { n: 0, usd: 0 },
+				jobs: jobs.get(t.id) ?? { n: 0, usd: 0, recent: [] },
 				usd: Number((cost.get(t.id) ?? 0).toFixed(2)),
 				turns: turns.get(t.id) ?? 0,
 				tools: toolsMap.get(t.id) ?? 0,

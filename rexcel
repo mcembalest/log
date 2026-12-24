@@ -2,10 +2,13 @@
 # Log's command line: jobs, and the few things that need a shell.
 #
 #   rexcel run '> PROMPT' | 'COMMAND' [--cwd DIR] [--model haiku|sonnet|opus] [--name NAME] [--todo ID] [--from THREAD]
-#              [--after JOB]... [--task FILE] [--allow HOST]... [--account ap|personal] [--uncontained] [--wait]
+#              [--heavy] [--key KEY] [--after JOB]... [--task FILE] [--allow HOST]... [--account ap|personal] [--uncontained] [--wait]
 #                  one job: a program Rex starts, in a window of its `jobs` session (workers/runner.ts). A prompt runs
 #                  Claude in a container on its own worktree of the repo DIR is in; --uncontained runs it on the Mac.
 #                  --after waits for other jobs and fails if one of them did
+#                  --heavy shares one host slot across CPU-intensive shell jobs
+#                  --key KEY repeats a shell submission safely within the originating thread
+#   rexcel status JOB          outcome, owner and what the job is waiting for
 #   rexcel jobs [N]              the latest jobs
 #   rexcel reply JOB 'TEXT'      answer a job that asked, or give an ended one more to do, in the same conversation
 #   rexcel open JOB              take over a job's conversation in a Rex window
@@ -149,7 +152,7 @@ open_items() {
 
 # ---- Google (read-only except Slides, read-write, writes guarded) ----
 # gws (~/.local/bin) does the API calls; google.ts formats them. The OAuth client (Desktop app, Internal) lives in
-# the Keychain as rexcel-google-oauth; gws keeps the refresh token in ~/.config/gws/credentials.enc, its AES key in
+# the Keychain as rexcel-google-login; gws keeps the refresh token in ~/.config/gws/credentials.enc, its AES key in
 # the Keychain. Neither is ever written in plain text here: login deletes the client_secret.json gws drops.
 # AP Google, so writes are guarded: `rexcel google install-guard` points ~/.local/bin/gws
 # at workers/gws-guard, which runs reads (get, list, export, search, schema, auth status/export) and refuses every other
@@ -158,7 +161,7 @@ open_items() {
 # back the old link, which install-guard saved in $H/gws-guard.prev.
 GWS=$HOME/.local/bin/gws
 GUARD=$DIR/workers/gws-guard
-GKEY=(-s rexcel-google-oauth -a ${LOG_GOOGLE_ACCOUNT})
+GKEY=(-s rexcel-google-login -a ${LOG_GOOGLE_ACCOUNT})
 GSCOPES=https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/presentations,https://www.googleapis.com/auth/documents.readonly,https://www.googleapis.com/auth/spreadsheets.readonly,https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/calendar.readonly
 google() {
   case ${1:-status} in
@@ -203,7 +206,7 @@ google() {
 gnode() { "$NODE" --no-warnings=ExperimentalWarning "$DIR/server/google.ts" "$@"; }
 
 case ${1:-app} in
-  run|reply|stop) exec "$BUN" "$RUNNER" "$@" ;;
+  run|reply|stop|status) exec "$BUN" "$RUNNER" "$@" ;;
   jobs) shift; exec "$BUN" "$RUNNER" list "$@" ;;
   set) shift; set_ "$@" ;;
   open|log) # a job by its id; else files, or the app
@@ -227,14 +230,14 @@ case ${1:-app} in
     caffeinate -is -w $$ &
     if [ "$(cat "$H/runtime" 2>/dev/null)" != node ] && [ -x "$BUN" ]; then
       t0=$(date +%s)
-      L=$DIR; [ -f "$H/live/log.ts" ] && L=$H/live # the last deployed commit (scripts/deploy.ts), else this checkout
+      L=$DIR; [ -f "$H/live/log.ts" ] && L=$(cd "$H/live" && pwd -P) # pinned to the active immutable release (scripts/deploy.ts), else this checkout
       "$BUN" "$L/log.ts" & pid=$!
       trap 'kill $pid 2>/dev/null; wait $pid; exit 0' TERM INT
       wait $pid; code=$?
       [ $(( $(date +%s) - t0 )) -lt 60 ] && echo node > "$H/runtime" && echo "rexcel: log on bun exited ($code) within a minute; next start is on node" >&2
       exit $code
     fi
-    L=$DIR; [ -f "$H/live/log.ts" ] && L=$H/live
+    L=$DIR; [ -f "$H/live/log.ts" ] && L=$(cd "$H/live" && pwd -P)
     exec "$NODE" --no-warnings=ExperimentalWarning "$L/log.ts" ;;
   google) shift; google "$@" ;;
   slides|decks|gfile|mail|cal) gnode "$@" ;;

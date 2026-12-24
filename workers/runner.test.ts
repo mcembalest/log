@@ -1,12 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stateDb } from "../server/state.ts";
 import { readRun } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
-import { depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
 	assert.equal(parseStreamLine("plain stdout line"), undefined);
@@ -219,4 +219,110 @@ inHome("the sweep tells each result once, tells it again if telling failed, and 
 	assert.deepEqual(told, ["a DONE", "b FAILED"]);
 	const { child } = store.read(b.id)!;
 	await until(() => { try { return !process.kill(child!, 0); } catch { return true; } }); // its program went with it
+});
+
+inHome("deterministic cancellation at running/pre-spawn boundary settles stopped without spawning child, and waitRun bounds hangs", async (home) => {
+	const store = openStore(home);
+	const marker = join(home, "should-not-run");
+	const prevDelay = process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS;
+	process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS = "400";
+	try {
+		const b = startRun({ home, cwd: home, name: "early-stop", cmd: `echo RAN > ${marker}; sleep 10` });
+		await until(() => store.read(b.id)?.outcome === "running");
+		// Deterministically inside the window after running+pid is persisted and before child is spawned.
+		assert.equal(store.read(b.id)?.child, undefined);
+		stopRun(b.id, home);
+		const settled = await waitRun(b.id, home, { timeoutMs: 3000 });
+		assert.equal(settled.outcome, "stopped");
+		assert.equal(settled.child, undefined);
+		assert.ok(settled.end);
+		await new Promise((r) => setTimeout(r, 150));
+		assert.equal(existsSync(marker), false);
+	} finally {
+		if (prevDelay === undefined) delete process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS;
+		else process.env.LOG_RUN_BEFORE_SPAWN_SLEEP_MS = prevDelay;
+	}
+
+	// waitRun honors timeoutMs on an active job and fails closed if a runner dies without settling (e.g. SIGKILL).
+	const c = startRun({ home, cwd: home, name: "bounded-wait", cmd: "sleep 30" });
+	await until(() => store.read(c.id)?.outcome === "running");
+	await assert.rejects(() => waitRun(c.id, home, { timeoutMs: 200 }), /waitRun timed out/);
+	process.kill(store.read(c.id)!.pid!, "SIGKILL");
+	await assert.rejects(() => waitRun(c.id, home, { timeoutMs: 3000 }), /died without settling/);
+	await sweepRuns(async () => {}, home); // reaps child + settles FAILED
+});
+
+inHome("sweepRuns retries after acknowledgement loss and stops once told is persisted", async (home) => {
+	const store = openStore(home);
+	const j = startRun({ home, cwd: home, name: "ack-loss", cmd: `sleep 30` });
+	await until(() => store.read(j.id)?.outcome === "running");
+	stopRun(j.id, home);
+	const settled = await waitRun(j.id, home, { timeoutMs: 3000 });
+	assert.equal(settled.outcome, "stopped");
+
+	// First attempt delivers to receiver but loses the acknowledgement (throws before sweepRuns persists told).
+	const attempts: string[] = [];
+	await assert.rejects(
+		() =>
+			sweepRuns(async (rec) => {
+				attempts.push(`attempt1:${rec.id}:${rec.outcome}`);
+				throw new Error("ack lost after delivery");
+			}, home),
+		/ack lost/,
+	);
+	assert.equal(store.read(j.id)?.told, undefined);
+
+	// Retry delivers and persists told === end; third sweep is a no-op.
+	await sweepRuns(async (rec) => {
+		attempts.push(`attempt2:${rec.id}:${rec.outcome}`);
+	}, home);
+	assert.equal(store.read(j.id)?.told, settled.end);
+	await sweepRuns(async (rec) => {
+		attempts.push(`attempt3:${rec.id}:${rec.outcome}`);
+	}, home);
+	assert.deepEqual(attempts, [`attempt1:${j.id}:stopped`, `attempt2:${j.id}:stopped`]);
+});
+
+inHome("a busy CPU slot leaves quick work free, skips blocked work and releases on failure", async home => {
+	const run = (cmd: string, from: string, heavy = true, dependsOn?: string[]) => startRun({ home, cwd: home, cmd, from, heavy, dependsOn });
+	const first = run("echo start >> order; for i in 1 2 3 4 5 6 7 8 9 10; do test -f release && break; sleep .3; done; echo end >> order; exit 1", "1");
+	await until(() => existsSync(join(home, "order")));
+	const blocked = run("echo blocked >> order", "2", true, ["unavailable"]);
+	const second = run("echo next >> order", "3");
+	assert.equal(second.outcome, "waiting");
+	assert.match(waitingReason(second, home)!, /CPU/);
+	assert.match(waitingReason(blocked, home)!, /unavailable/);
+	stopRun(blocked.id, home);
+	const quick = run("echo quick >> order; touch release", "4", false);
+	const results = await Promise.all([first, second, quick].map(j => waitRun(j.id, home, {timeoutMs: 6000})));
+	assert.deepEqual(results.map(j => j.outcome), ["FAILED", "DONE", "DONE"]);
+	assert.equal(readFileSync(join(home, "order"), "utf8"), "start\nquick\nend\nnext\n");
+});
+
+inHome("concurrent CLI submissions inherit the thread and reuse a single attempt even after completion", async home => {
+	const { execFile } = await import("node:child_process");
+	const { promisify } = await import("node:util");
+	const cmd = "echo once >> count";
+	const submit = async () => (await promisify(execFile)(process.execPath, [join(import.meta.dirname, "runner.ts"), "run", cmd, "--cwd", home, "--home", home, "--key", "build-v1", "--heavy"], {env: {...process.env, REXCEL_THREAD: "42"}})).stdout.trim().split(/\s/)[0];
+	const [a,b] = await Promise.all([submit(), submit()]);
+	assert.equal(a,b);
+	assert.equal((await waitRun(a, home, {timeoutMs: 5000})).from, "42");
+	assert.equal(await submit(), a);
+	assert.equal(readFileSync(join(home, "count"), "utf8"), "once\n");
+	const opts = {home, cwd:home, cmd, heavy:true, requestKey:"build-v1"};
+	assert.throws(() => startRun({...opts, from:"42", cmd:"echo changed"}), /different work/);
+	const other = startRun({...opts, from:"43"});
+	assert.notEqual(other.id,a);
+	await waitRun(other.id, home, {timeoutMs: 5000});
+});
+
+inHome("one unreachable owner does not delay another owner's result", async home => {
+	const a = startRun({home, cwd:home, cmd:"echo a"});
+	await waitRun(a.id,home);
+	const b = startRun({home, cwd:home, cmd:"echo b"});
+	await waitRun(b.id,home);
+	const seen: string[] = [];
+	await assert.rejects(sweepRuns(async j => { seen.push(j.id); if (j.id === a.id) throw Error("offline"); },home), /offline/);
+	await sweepRuns(async j => {seen.push(j.id)},home);
+	assert.deepEqual(seen,[a.id,b.id,a.id]);
 });

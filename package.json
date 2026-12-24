@@ -2,7 +2,7 @@
   "name": "log",
   "private": true,
   "type": "module",
-  "description": "Log's server code. The pi packages used to resolve from a stray install in ~/Work (PLAN rev 4.1, step 3).",
+  "description": "A multithread system for personal work.",
   "scripts": {
     "check": "bun scripts/typecheck.ts",
     "check:all": "tsc -p .",
@@ -11,7 +11,9 @@
   "dependencies": {
     "@earendil-works/chord": "1.11.0",
     "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-codemode": "1.11.0",
     "@earendil-works/pi-durable": "1.11.0",
+    "@earendil-works/pi-schema": "1.11.0",
     "@mozilla/readability": "0.6.0",
     "effect": "4.2.0",
     "turndown": "7.2.5",

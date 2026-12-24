@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { pinPaths } from "./pins.ts";
+import { pinPaths, pinPathsFor } from "./pins.ts";
 
 const PORT = 8092;
 const LLAMA = "/opt/homebrew/bin/llama-server";
@@ -26,7 +26,7 @@ const TOP = { memory: 3, max: 3 };
 const POOL_TOP = { memory: 6, max: 6 };
 const DECISION_MIN_P = 0.65; // minimum P(relevant) from classifier to include a candidate in <recall>
 const COMPANION_MIN_P = 0.50; // Companion Noul gate: drop entire <recall> when P(any_relevant) < 0.50
-const TOPIC_SECOND_MIN = 0.88; // allow a 2nd paragraph from the same memory topic only on exceptional relevance
+const TOPIC_SECOND_MIN = 0.75; // allow a 2nd paragraph from the same memory topic on strong relevance (eval 12-24: 17/18 -> 18/18, 0 FP)
 const MAX_PAIR_COSINE = 0.90; // drop near-duplicate user messages whose embeddings are >= 0.90 cosine apart
 const CLASSIFY_COOLDOWN_MS = 15 * 60_000; // circuit breaker when classifier fails/halts (e.g. holiday key pause)
 const CLASSIFY_FAIL_LIMIT = 2;
@@ -127,7 +127,7 @@ export const selectDiverse = <T extends { kind: string; ref: string; text: strin
 	return [...memPicked, ...maxPicked];
 };
 
-export function openRecall({ dbPath, home, classify = undefined }: { dbPath: string; home: string; classify?: ((ctx: any, timeoutMs?: number) => Promise<any>) | undefined }) {
+export function openRecall({ dbPath, home, classify = undefined, scopesOf = undefined }: { dbPath: string; home: string; classify?: ((ctx: any, timeoutMs?: number) => Promise<any>) | undefined; scopesOf?: ((cid: number) => Promise<string[]>) | undefined }) {
 	const store = new DatabaseSync(`${home}/recall.sqlite`);
 	store.exec(`CREATE TABLE IF NOT EXISTS vecs (key TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, thread INTEGER, at INTEGER, text TEXT NOT NULL, v BLOB NOT NULL)`);
 	const log = new DatabaseSync(dbPath, { readOnly: true, timeout: 5000 });
@@ -190,10 +190,13 @@ export function openRecall({ dbPath, home, classify = undefined }: { dbPath: str
 		await refresh();
 		const [q] = await embed(["search_query: " + text.slice(0, 2000)]);
 		const since = lastCompaction(thread); // what this thread still holds verbatim is not recalled
+		const threadScopes = scopesOf ? await scopesOf(Number(thread)).catch(() => []) : [];
+		const threadPinned = new Set(pinPathsFor(threadScopes, home).map((p) => p.replace(/\.md$/, "")));
 		const floors: any = pool ? POOL_SCORE : MIN_SCORE;
 		const caps: any = pool ? POOL_TOP : TOP;
 		const scored: any[] = [];
 		for (const x of mem.values()) {
+			if (x.kind === "memory" && threadPinned.has(x.ref)) continue;
 			if (x.kind === "max" && x.thread === thread && Number(x.ref.slice(1)) > since) continue;
 			if (x.kind === "max" && x.text.trim() === text.trim()) continue;
 			let s = 0;

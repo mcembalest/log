@@ -15,8 +15,8 @@ export const MORE: Part[] = [
     id: "log/deploy",
     name: "deploy.ts",
     sub: "the commit goes live, or rolls back",
-    lines: ["It builds log.ts's imports and runs the check, then restarts the server from ~/.log/live pinned at that commit; no health within 45 s and it rolls back to the last good one.", "Uncommitted edits never go live."],
-    links: [{ file: "scripts/deploy.ts", sym: "finish", does: "health or roll back" }, { commit: "6e6df10", subject: "deploys with rollback" }],
+    lines: ["The deployment script stages a release, restarts the server and checks the running version. If verification fails, it attempts to restore the previous release.", "Uncommitted edits never go live."],
+    links: [{ file: "scripts/deploy.ts", sym: "finishPromotion", does: "health or roll back" }, { commit: "6e6df10", subject: "deploys with rollback" }],
   },
   {
     id: "log/watchdog",
@@ -121,7 +121,7 @@ export const MORE: Part[] = [
     id: "usage/max",
     name: "User",
     sub: "opens and taps",
-    lines: ["What he opens and taps, and for how long, never what he types; previews and scripts are left out."],
+    lines: ["What you open and tap, and for how long, never what you type; previews and scripts are left out."],
     links: [{ file: "usage/use-api.ts", sym: "handleUse", does: "POST /api/use" }],
   },
   {

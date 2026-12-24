@@ -12,7 +12,6 @@ import type { Pos } from "@/lib/reading"
 import { cn } from "@/lib/utils"
 
 const scrollerOf = (el: Element | null) => el?.closest<HTMLElement>("[data-scroll]") ?? undefined
-const PDF_STREAM_MAX = 4 * 1024 * 1024
 
 export function Where({ label, inline, children }: { label: string; inline?: boolean; children: (close: () => void) => React.ReactNode }) {
   const [open, setOpen] = useState(false)
@@ -70,7 +69,7 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
       d = await pdfjs.getDocument({
         url: `${fileUrl(path)}&reader=1`,
         disableAutoFetch: true,
-        disableStream: size > PDF_STREAM_MAX,
+        disableStream: true,
         wasmUrl: "/pdfjs/wasm/",
         standardFontDataUrl: "/pdfjs/standard_fonts/",
         cMapUrl: "/pdfjs/cmaps/",
@@ -174,7 +173,7 @@ export function Pdf({ path, size, place, onPlace }: { path: string; size: number
           }
         }
       },
-      { root: scrollerOf(box.current), rootMargin: "150% 0px" },
+      { root: scrollerOf(box.current), rootMargin: "20% 0px" },
     )
     canvases().forEach((c) => io.observe(c))
     return () => {
