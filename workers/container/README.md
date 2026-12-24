@@ -64,8 +64,7 @@ these jobs don't land:
   git, and end DONE. `workers/contained` asks `jobs.ts data-mounts` for the mounts just before it starts the container:
   the `--cwd` must still be the folder the set hashed (each folder from the repo's top down the same dev/ino, none a
   symlink), else nothing starts.
-- **Commit:** when the job ends DONE (or VERIFIED), events.ts runs `rexcel land JOB` once its container is gone, which
-  for a data-repo job (`landData`) only commits: it hashes the `--cwd` again (twice, the same both times), and makes one
+- **Commit:** when the job ends DONE, runner.ts calls `landData`, which only commits: it hashes the `--cwd` again (twice, the same both times), and makes one
   commit of every regular file added, changed or deleted, with `Job:` and `Todo:` trailers, through stagedGit (each file
   copied O_NOFOLLOW into the Mac-only staging tree, and only if its bytes are the ones hashed). A symlink, a `.git` name
   or a fifo it left is never committed and is named in the record (`landed.left`). Nothing is checked out; the Mac writes
@@ -105,13 +104,9 @@ when `rexcel tidy` removes its worktree (7 days after it ended), as it stayed th
 - **Permission mode: auto.** The container is the boundary. Egress is now limited to the Anthropic API (see Network),
   but that one host still carries the agent's own traffic, so auto mode's classifier stays as a second layer. Bypass
   mode would be the next step to consider; it isn't taken here.
-- **Rex integration:** the wrapper `workers/contained` execs the container CLI under the name `claude-contained`.
-  engine.lua counts that argv0 as the agent, and `ps` still shows `--model`. The container's TTY is the cel's, so Rex
-  sees Claude's own status (`app claude-code`, idle/working/blocked) and bell, and the engine types into it as usual.
-  This was checked in a scratch session: a contained formula was started, recognised and given its message. Rex's
-  SessionStart hook can't run inside (no rex, no socket), so the image's own SessionStart hook prints `REX_BLOCK=…`.
-  That puts the block in the transcript, where `transcriptResult` matches it, so DONE:/FAILED: settle the record as for
-  any agent job.
+- **How it runs:** `workers/contained JOB.json --headless` gives Claude Code the prompt on stdin and gets stream-json on
+  stdout, which runner.ts reads. The transcript folder is mounted, so a reply resumes the same conversation in a new
+  container. Commits carry the Mac's git name and email.
 - **Job trailer:** the repo's prepare-commit-msg hook runs the Mac's node, which isn't reachable from inside. The image
   sets `core.hooksPath` to its own hook, which runs `trailer.mjs` (the same file jobs.ts imports, `withJobTrailer`)
   with `LOG_JOB`. `Job:` then `Todo:` end each commit.
@@ -172,13 +167,11 @@ when `rexcel tidy` removes its worktree (7 days after it ended), as it stayed th
   - **What remains:** the allowed hosts themselves. The agent can still send what it sees to `api.anthropic.com`,
     e.g. under another account's key, since the proxy doesn't look inside TLS. Auto mode is the layer for that.
 - **Lifecycle:** containers run `--rm` with the name `log-<id>` and labels `log.job=<id>` and `log.home=<home>`.
-  - When the job's record closes (DONE:, FAILED:, removed by `rexcel rm`, replaced, closed), events.ts (`unContain`)
-    removes the container and network 10 s later. The cel keeps the screen it showed. `rexcel land` removes them too.
+  - When the job's record closes, runner.ts (`cleanupJob`) removes its container, network and scratch.
   - `rexcel tidy` (jobs.ts `tidyContainers`) removes every container and network of its home whose job is closed or
     gone, and closed jobs' scratch folders. Containers of open jobs, and of other homes, stay.
-  - Closing a cel's terminal kills the container CLI but **not the container** (seen with a stand-in). The record
-    closes "closed", so the two steps above still remove it.
-  - After a reboot: `workers/contained` (and `rexcel set`, for a contained job) run `container system start
+  - Closing the job's window stops the job, and its container with it.
+  - After a reboot: `workers/contained` runs `container system start
     --disable-kernel-install` when `container system status` says it is down. That is on demand, at the moment a
     contained agent starts, so no periodic guard is needed.
 - **What stays native:** jobs that need rex, rexcel, launchd, the Keychain, Scan or the user's Google can't see them in the
