@@ -49,7 +49,8 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 		};
 		const firstId = findFirstId(db, since);
 
-		const asks = new Map(all(`SELECT cid AS id, count(DISTINCT key) AS n FROM standing WHERE state = 'live' GROUP BY cid`).map((r) => [Number(r.id), Number(r.n)]));
+		const asks = new Map(all(`SELECT cid AS id, count(*) AS n FROM standing WHERE state = 'live'
+			AND id IN (SELECT max(id) FROM standing WHERE history = 0 GROUP BY cid, key) GROUP BY cid`).map((r) => [Number(r.id), Number(r.n)]));
 		const keyCols = new Set(all(`PRAGMA table_info(keys)`).map((r) => String(r.name)));
 		const hasKeyKind = keyCols.has("kind");
 		const keys = new Map<number, number>();

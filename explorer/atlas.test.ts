@@ -13,12 +13,13 @@ test("Explorer attributes both Worker formats to the requesting thread in the se
 	try {
 		db.exec(`
 			CREATE TABLE entries(id, conversation_id, record);
-			CREATE TABLE standing(cid, key, state);
+			CREATE TABLE standing(cid, key, state, history, id INTEGER PRIMARY KEY);
 			CREATE TABLE keys(conversation_id, name, retired);
 			CREATE TABLE pins(path);
 			CREATE TABLE memory(id, topic, text, at, cites, deleted);
 			CREATE TABLE runs(thread TEXT, kind, cost, started, id INTEGER PRIMARY KEY, status DEFAULT 'DONE', record DEFAULT '{"name":"check"}');
 		`);
+		db.exec("INSERT INTO standing VALUES (2,'old','live',0,1),(2,'old','replaced',0,2),(2,'past','live',1,3),(2,'now','live',0,4)");
 		const put = db.prepare("INSERT INTO runs(thread,kind,cost,started) VALUES (?,?,?,?)");
 		put.run("2", "job", 1, Date.now());
 		put.run("2", "run", 2, Date.now());
@@ -26,6 +27,7 @@ test("Explorer attributes both Worker formats to the requesting thread in the se
 		put.run("2", "turn", 8, Date.now());
 		put.run(null, "run", 16, Date.now());
 		const { threads } = atlas({ dbPath, rooms: [{ id: 2 }], items: [], todos: [] });
+		assert.equal(threads[1].asks, 1);
 		assert.deepEqual(threads.map(t => ({ n: t.jobs.n, usd: t.jobs.usd })), [{ n: 0, usd: 0 }, { n: 2, usd: 3 }]);
 		assert.equal(JSON.stringify(threads[1].jobs).includes('"name":"check"'), true);
 	} finally {
@@ -41,7 +43,7 @@ test("Explorer keeps live wait keys, ignores retired keys, and preserves gate te
 	try {
 		db.exec(`
 			CREATE TABLE entries(id, conversation_id, record);
-			CREATE TABLE standing(cid, key, state);
+			CREATE TABLE standing(cid, key, state, history, id INTEGER PRIMARY KEY);
 			CREATE TABLE keys(conversation_id, name, kind, retired);
 			CREATE TABLE pins(path);
 			CREATE TABLE memory(id, topic, text, at, cites, deleted);
