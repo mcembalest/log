@@ -59,20 +59,50 @@ export const post = (cid: number | string, letter: any, home?: string) => {
 	});
 };
 
+// Called inside the claim transaction. One row per participating owner, no body text.
+// Leases recover after process death. Native request IDs fence a late submit.
+type Wake = {
+	at: number; lease: number; failures: number; next: number; starts: number[];
+	batchId?: string; receipt?: { requestId: string; admittedAt: number };
+};
+const WAKES = "mail-wake";
+const minute = 60_000;
+const wakeOf = (key: string, home?: string): Wake | undefined => get(WAKES, key, undefined, home);
+const reserve = (key: string, batchId: string, now: number, home?: string) => {
+	const prior = wakeOf(key, home);
+	if (prior && (prior.lease > now || prior.next > now)) return false;
+	const starts = (prior?.starts ?? []).filter(at => now - at < 15 * minute);
+	if (starts.length >= 3) return false; // circuit breaker also covers fresh-ID reply loops
+	const rows = entries(WAKES, home).map(([, row]) => row as Wake);
+	if (rows.filter(r => r.lease > now).length >= 4 || rows.filter(r => now - r.at < minute).length >= 4) return false;
+	set(WAKES, key, { at: now, lease: now + 5 * minute, failures: prior?.batchId === batchId ? prior.failures : 0,
+		next: now + minute, starts: [...starts, now], batchId, receipt: prior?.receipt }, home);
+	return true;
+};
+
+const failedWake = (key: string, at: number, home?: string) => runTx(home, () => {
+	const row = wakeOf(key, home);
+	if (!row || row.at !== at || !row.batchId) return;
+	const failures = Math.min(6, row.failures + 1);
+	set(WAKES, key, { ...row, lease: 0, failures, next: at + minute * 2 ** (failures - 1) }, home);
+});
+
 // Claims the next pending batch in SQLite without removing it: if a prior attempt already stamped a batchId (and
 // crashed before ack), reuses that exact batchId + slice so retries send the identical pi-durable requestId even if
 // new letters arrived meanwhile.
-const claimBatch = (cid: number | string, home?: string): { batchId: string; batch: any[] } | null =>
+const claimBatch = (cid: number | string, home?: string, askAt?: number): { batchId: string; batch: any[] } | null =>
 	runTx(home, (db) => {
 		const key = String(cid);
 		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
 		const box: any[] = row ? JSON.parse(row.value) : [];
-		if (!box.length) return null;
+		if (!box.length || (askAt !== undefined && askAt - oldestAsk(box) < 30_000)) return null;
 		const existing = box.find((l) => typeof l?.batchId === "string" && l.batchId)?.batchId as string | undefined;
+		if (askAt !== undefined && existing && !box.some(l => l.batchId === existing && l.data?.kind === "ask")) return null;
+		const batchId = existing ?? randomUUID();
+		if (askAt !== undefined && !reserve(key, batchId, askAt, home)) return null;
 		if (existing) {
 			return { batchId: existing, batch: box.filter((l) => l?.batchId === existing) };
 		}
-		const batchId = randomUUID();
 		const stamped = box.map((l) => ({ ...l, id: l?.id ?? randomUUID(), batchId }));
 		db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
 			STORE,
@@ -90,6 +120,13 @@ const ackBatch = (cid: number | string, batchId: string, batch: any[], home?: st
 		const key = String(cid);
 		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
 		const box: any[] = row ? JSON.parse(row.value) : [];
+		const wake = wakeOf(key, home);
+		if (wake?.batchId === batchId) {
+			const requestId = `mail:${batchId}`;
+			set("mail-admission", requestId, { owner: key, admittedAt: now, letters: batch.map(l => l.id) }, home);
+			set(WAKES, key, { ...wake, batchId: undefined, lease: 0, failures: 0,
+				receipt: { requestId, admittedAt: now } }, home);
+		}
 		const rest = box.filter((l) => l?.batchId !== batchId);
 		if (rest.length) {
 			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
@@ -118,24 +155,33 @@ export const flushMailbox = async ({
 	home,
 	deliver,
 	format = letters,
+	askAt,
 }: {
 	cid: number | string;
 	home?: string;
 	deliver: (cid: number | string, text: string, box: any[], requestId: string) => unknown;
 	format?: (box: any[]) => string;
+	askAt?: number;
 }): Promise<number> => {
 	const lockKey = `${home ?? ""}::${String(cid)}`;
 	const prev = inFlight.get(lockKey);
+	if (prev && askAt !== undefined) return 0;
 	let delivered = 0;
 	const run = (async () => {
 		if (prev) await prev.catch(() => {});
 		while (true) {
-			const claimed = claimBatch(cid, home);
+			const claimed = claimBatch(cid, home, askAt);
 			if (!claimed || !claimed.batch.length) break;
 			const requestId = `mail:${claimed.batchId}`;
-			await deliver(cid, format(claimed.batch), claimed.batch, requestId);
+			try {
+				await deliver(cid, format(claimed.batch), claimed.batch, requestId);
+			} catch (error) {
+				if (askAt !== undefined) failedWake(String(cid), askAt, home);
+				throw error;
+			}
 			ackBatch(cid, claimed.batchId, claimed.batch, home);
 			delivered += claimed.batch.length;
+			if (askAt !== undefined) break; // arrivals during submit wait for the hook or next sweep
 		}
 	})();
 	inFlight.set(lockKey, run);
@@ -224,9 +270,9 @@ const triageMailbox = async (
 
 // Bounded delivery for actionable mail (maxAge = 6 h); Bradley-plugged fyi/reports stay in the Layer 1 blackboard
 // and ride the thread's next natural wake (user message, ask, job note, daily round) with zero Layer 4 cold wake.
-export const sweepMail = async ({ deliver, home, classify = undefined, localClassify = undefined, maxAge = 6 * 3_600_000, now = Date.now() }: any) => {
+export const sweepMail = async ({ deliver, home, exclude = new Set<string>(), classify = undefined, localClassify = undefined, maxAge = 6 * 3_600_000, now = Date.now() }: any) => {
 	for (const [cid, box] of entries(STORE, home)) {
-		if (!Array.isArray(box) || !box.length) continue;
+		if (exclude.has(cid) || !Array.isArray(box) || !box.length) continue;
 		const oldest = Math.min(...box.map((l) => l.at ?? now));
 		const waitMs = now - oldest;
 		if (waitMs < maxAge) continue;
@@ -285,8 +331,12 @@ export const mailHook = ({ deliver, home }: { deliver: (cid: number | string, te
 		},
 	});
 
-// Wiring for log.ts: the hook for the harness, and a 10-minute sweep for old mail once the harness is open.
-export const mailer = ({ conversation, kind, home, ctx, classify = undefined }: any) => {
+const oldestAsk = (box: any[]): number =>
+	box.reduce((at, l) => l?.data?.kind === "ask" && Number.isFinite(l.at) ? Math.min(at, l.at) : at, Infinity);
+
+// One existing timer. Rotate attempted owners behind untouched ones, including on failed submits.
+
+export const mailer = ({ conversation, kind, home, ctx, classify = undefined, askMode = "off", askOwners = "" }: any) => {
 	const deliver = async (cid: number | string, text: string, box: any[], requestId: string) => {
 		const conv = await conversation(Number(cid));
 		if (!conv) throw new Error(`conversation ${cid} not found`);
@@ -301,8 +351,36 @@ export const mailer = ({ conversation, kind, home, ctx, classify = undefined }: 
 			ctx,
 		);
 	};
-	const sweep = () => {
-		Promise.resolve(sweepMail({ deliver, home, classify })).catch((e) => console.log("log: mail sweep failed", e?.message ?? e));
+	const owners = new Set<string>(String(askOwners).split(",").filter(Boolean));
+	const enabled = owners.size > 0 && (askMode === "canary" || askMode === "shadow");
+	let legacyAt = Date.now() + 10 * minute;
+	let active = 0;
+	const sweep = async (now = Date.now()) => {
+		if (!enabled) return sweepMail({ deliver, home, classify, now });
+		const tasks: Promise<unknown>[] = [];
+		if (now >= legacyAt) {
+			legacyAt = now + 10 * minute;
+			tasks.push(sweepMail({ deliver, home, classify, now, exclude: askMode === "canary" ? owners : undefined }));
+		}
+		const due = [...owners].map(cid => {
+			const first = oldestAsk(mailbox(cid, home));
+			return { cid, first, priority: Math.max(wakeOf(cid, home)?.at ?? 0, first) };
+		}).filter(item => now - item.first >= 30_000).sort((a, b) => a.priority - b.priority);
+		if (askMode === "shadow") {
+			if (due.length) console.log("log: eligible queued ask owners", due.length);
+		} else for (const { cid } of due) {
+			if (active >= 4) break;
+			if (inFlight.has(`${home ?? ""}::${cid}`)) continue;
+			active++;
+			const task = flushMailbox({ cid, home, deliver, askAt: now })
+				.catch((e) => console.error(`log: mail for ${cid} retained:`, e?.message ?? e))
+				.finally(() => { active--; });
+			tasks.push(task);
+			// A denied reservation returns immediately. Avoid starving later eligible owners.
+			if (wakeOf(cid, home)?.at !== now) await task;
+		}
+		await Promise.all(tasks);
 	};
-	return { hook: mailHook({ home, deliver }), start: () => setInterval(sweep, 600_000).unref() };
+	const tick = () => sweep().catch((e) => console.log("log: mail sweep failed", e?.message ?? e));
+	return { hook: mailHook({ home, deliver }), sweep, start: () => setInterval(tick, enabled ? minute : 10 * minute).unref() };
 };

@@ -150,3 +150,156 @@ test("inter-thread mail: retains across pre-submit failure, deduplicates post-co
 		rmSync(home, { recursive: true, force: true });
 	}
 });
+
+test("artifact tell → idle mailbox → one durable admission for a burst; quiet traffic stays queued", async () => {
+	const home = mkdtempSync(join(tmpdir(), "ask-test-"));
+	const old = process.env.LOG_HOME;
+	process.env.LOG_HOME = home;
+	const h = await openHarness(join(home, "log.sqlite"));
+	try {
+		const { artifactTool } = await import("../artifacts/tool.ts");
+		const root = await h.root(BACKGROUND_CONTEXT);
+		const cid = root.id;
+		const api = { conversationId: 999, conversation: async () => root, snapshot: async () => ({ root: 999, items: [], rooms: [] }) };
+		const tell = (kind: string) => (artifactTool as any).execute({ action: "tell", id: cid, text: "check", kind }, api, BACKGROUND_CONTEXT);
+		const opts = { home, conversation: async () => root, kind: "log.third", ctx: BACKGROUND_CONTEXT };
+		const m = mailer({ ...opts, askMode: "canary", askOwners: String(cid) });
+		await tell("report");
+		await tell("fyi");
+		await m.sweep(Date.now() + 7 * 3600000);
+		assert.equal(mailbox(cid, home).length, 2);
+		await tell("ask");
+		await tell("ask");
+		const at = mailbox(cid, home)[2].at;
+		await mailer(opts).sweep(at + 300000);
+		await m.sweep(at + 29999);
+		assert.equal(mailbox(cid, home).length, 4);
+		await m.sweep(at + 30000);
+		assert.equal(mailbox(cid, home).length, 0);
+		assert.equal((await mailEntries(h, root)).length, 1);
+		assert.equal(queryBlackboard({ toThread: cid, status: "open" }, home).length, 0);
+	} finally {
+		if (old === undefined) delete process.env.LOG_HOME;
+		else process.env.LOG_HOME = old;
+		await h.close(BACKGROUND_CONTEXT);
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("bounded sweep rotates owners, skips in-flight, retries sticky IDs and leaves late reports passive", async () => {
+	const home = mkdtempSync(join(tmpdir(), "ask-limit-"));
+	try {
+		for (let i = 1; i <= 6; i++) post(i, { text: "ask", at: 1, data: { kind: "ask" } }, home);
+		const calls = new Map<number, string>();
+		let fail = true;
+		const m = mailer({ home, askMode: "canary", askOwners: "1,2,3,4,5,6", conversation: (cid: number) => ({
+			submit: async ({ requestId }: any) => {
+				if (calls.has(cid)) assert.equal(requestId, calls.get(cid));
+				calls.set(cid, requestId);
+				if (fail) throw new Error("test failure");
+				post(cid, { text: "late", at: 2, data: { kind: "report" } }, home);
+			},
+		}) });
+		await Promise.all([m.sweep(60000), m.sweep(60000)]);
+		assert.equal(calls.size, 4);
+		fail = false;
+		await m.sweep(120000);
+		assert.equal(calls.size, 6);
+		await m.sweep(180000);
+		await m.sweep(240000);
+		for (const cid of calls.keys()) assert.deepEqual(mailbox(cid, home).map(l => l.text), ["late"]);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("a slow submit holds its slot across ticks without blocking other owners", async () => {
+	const home = mkdtempSync(join(tmpdir(), "ask-slow-"));
+	let release!: () => void;
+	const slow = new Promise<void>((resolve) => { release = resolve; });
+	const seen: number[] = [];
+	try {
+		const m = mailer({ home, askMode: "canary", askOwners: "1,2,3,4,5,6", conversation: (cid: number) => ({
+			submit: () => { seen.push(cid); if (cid === 1) return slow; },
+		}) });
+		const ask = (cid: number) => post(cid, { text: "ask", at: cid, data: { kind: "ask" } }, home);
+		ask(1);
+		const pending = m.sweep(60000);
+		for (let i = 2; i <= 5; i++) ask(i);
+		await m.sweep(120000);
+		release();
+		await pending;
+		assert.deepEqual(seen, [1, 2, 3, 4]);
+		await m.sweep(180000);
+		assert.deepEqual(seen, [1, 2, 3, 4, 5]);
+	} finally {
+		release();
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("owner selection, shadow and rollback preserve legacy delivery for other owners", async () => {
+	const home = mkdtempSync(join(tmpdir(), "ask-policy-"));
+	const { conf, change } = await import("../server/config.ts");
+	try {
+		const seen: number[] = [];
+		assert.equal(conf("threads.askMode", home), "off");
+		for (const value of ["0", "1, 2", "-1", "1,", "1e2"]) {
+			assert.throws(() => change({ set: { "threads.askOwners": value } }, "test", home));
+		}
+		change({ set: { "threads.askOwners": "1", "threads.askMode": "shadow" } }, "test", home);
+		const open = () => mailer({ home, askMode: conf("threads.askMode", home), askOwners: conf("threads.askOwners", home),
+			conversation: (id: number) => ({ submit: () => seen.push(id) }) });
+		const at = Date.now();
+		for (const cid of [1, 2]) post(cid, { text: "q", at, data: { kind: "ask" } }, home);
+		await open().sweep(at + 60000);
+		assert.equal(seen.length, 0);
+		assert.equal(mailbox(1, home)[0].batchId, undefined);
+		change({ set: { "threads.askMode": "canary" } }, "test", home);
+		const canary = open();
+		await canary.sweep(at + 60000);
+		assert.deepEqual(seen, [1]);
+		post(1, { text: "quiet", at, data: { kind: "report" } }, home);
+		await canary.sweep(at + 7 * 3600000);
+		assert.deepEqual(seen, [1, 2]);
+		assert.equal(mailbox(1, home).length, 1);
+		change({ set: { "threads.askMode": "off" } }, "test", home);
+		post(1, { text: "ask", at, data: { kind: "ask" } }, home);
+		await open().sweep(at + 60000);
+		assert.equal(mailbox(1, home).length, 2);
+	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("retry backoff, admission receipt and fresh-ID loop brake survive mailer recreation", async () => {
+	const home = mkdtempSync(join(tmpdir(), "ask-restart-"));
+	const { get } = await import("../server/state.ts");
+	try {
+		const ids: string[] = [];
+		const ask = () => post(1, { at: 1, text: "ask", data: { kind: "ask" } }, home);
+		const tick = (minutes: number) => mailer({ home, askMode: "canary", askOwners: "1",
+			conversation: () => ({ submit: ({ requestId }: any) => {
+				ids.push(requestId);
+				if (ids.length < 3) throw new Error("transient");
+			} }) }).sweep(minutes * 60000);
+		ask();
+		await tick(1);
+		await tick(2);
+		await tick(3);
+		assert.equal(ids.length, 2);
+		assert.equal(get("mail-wake", "1", null, home).receipt, undefined);
+		await tick(4);
+		assert.equal(ids.length, 3);
+		assert.equal(new Set(ids).size, 1);
+		assert.equal(get("mail-wake", "1", null, home).receipt.requestId, ids[0]);
+		ask();
+		await tick(5);
+		assert.equal(mailbox(1, home).length, 1);
+		await tick(16);
+		assert.equal(mailbox(1, home).length, 0);
+		assert.notEqual(ids[3], ids[0]);
+		const receipt = get("mail-admission", ids[0], null, home);
+		assert.equal(receipt.owner, "1");
+		assert.equal(receipt.letters.length, 1);
+		assert.equal(receipt.resolved, undefined);
+	} finally { rmSync(home, { recursive: true, force: true }); }
+});

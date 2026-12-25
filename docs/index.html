@@ -534,7 +534,7 @@ blockquote.lead {
  <h2 id="explore"><a href="#explore">Explore the docs</a></h2>
  <div class="links">
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
- <a href="#config-reference">Configuration <span>69 settings</span></a>
+ <a href="#config-reference">Configuration <span>71 settings</span></a>
  <a href="#module-reference">Module reference <span>99 modules</span></a>
  </div>
  <footer>
@@ -636,7 +636,7 @@ return { s1: s1.answers.keep.choice, s2: s2.text, model: s2.model };</code></pre
 <section id="config-reference" data-file="server/config.ts">
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code> · 69 settings</p>
+ <p class="lead"><code>config.json</code> · 71 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -692,6 +692,18 @@ bun server/config.ts apply my.json</code></pre></div>
    <p>A thread longer than this is summarized. Higher remembers more and costs more per turn.</p>
    <div class="meta">Type <code>number</code> Default <code>400000</code> · Restart required</div>
 
+   </article>
+<article>
+   <h2 id="threads.askOwners"><a href="#threads.askOwners">threads.askOwners</a></h2>
+   <p>Comma-separated thread IDs for queued asks. Empty keeps legacy mail.</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code> · Restart required</div>
+
+   </article>
+<article>
+   <h2 id="threads.askMode"><a href="#threads.askMode">threads.askMode</a></h2>
+   <p>Observe counts eligible owners. Canary sweeps selected owners every minute for typed asks only.</p>
+   <div class="meta">Type <code>choice</code> Default <code>&quot;off&quot;</code> · Restart required</div>
+   <div class="meta">Options <code>off</code> <code>shadow</code> <code>canary</code></div>
    </article>
 <article>
    <h2 id="threads.lean"><a href="#threads.lean">threads.lean</a></h2>
