@@ -99,6 +99,8 @@ export function parse(hash: string): Modal | undefined {
     }
     case "about":
       return { kind: "teach", topic: "log" }
+    case "explorer":
+      return arg ? undefined : { kind: "teach", topic: "explorer" }
     case "teach": {
       const part = arg && /^([a-z]+)\/[a-z0-9-]+$/.exec(arg)
       // An old part link (#teach/rex/land) opens the same slug under the tab it moved to.

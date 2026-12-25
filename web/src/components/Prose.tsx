@@ -28,7 +28,7 @@ import { htmlRemarkRehype, htmlSchema, rehypeFragmentLinks, rehypeToc } from "@/
 import { mountTimeline } from "@/lib/timeline"
 import { mountToc } from "@/lib/toc"
 import "@/lib/toc.css"
-import { liveHeight, mayExpand, maySend, touchCounts } from "@/lib/liveSend"
+import { liveHeight, mayExpand, mayOpen, maySend, safeLiveHref, touchCounts } from "@/lib/liveSend"
 
 // Where a live block's log.send goes: the main chat, unless the block is inside an artifact's thread (ArtifactView
 // provides that thread's sender), so a Qcard answered there stays there. via "card": always, from a live block; the
@@ -64,7 +64,7 @@ function closedLive(text: string): { text: string; building: boolean } {
   return open?.live ? { text: text.slice(0, open.start), building: true } : { text, building: false }
 }
 
-// Injected first in every block: base styles the block's own override, `log.send/expand/resize`, and auto-sizing.
+// Injected first in every block: base styles the block's own override, `log.send/open/expand/resize`, link forwarding, and auto-sizing.
 const BRIDGE = `<style>:where(html){color-scheme:light dark;background:transparent;font:15px/1.35 -apple-system,system-ui,sans-serif}html{overscroll-behavior:auto}:where(body){margin:0}</style>
 <script>
 (() => {
@@ -72,8 +72,19 @@ const BRIDGE = `<style>:where(html){color-scheme:light dark;background:transpare
   const touch = (e) => e.isTrusted && parent.postMessage({ type: "log:touch" }, "*");
   addEventListener("pointerdown", touch, true);
   addEventListener("keydown", touch, true);
+  addEventListener("click", (e) => {
+    if (!e.isTrusted || e.defaultPrevented || e.button !== 0) return;
+    const a = e.target && e.target.closest && e.target.closest("a[href]");
+    if (!a) return;
+    const href = a.getAttribute("href");
+    if (!href) return;
+    if (href.startsWith("#") && href.length > 1 && document.getElementById(href.slice(1))) return;
+    e.preventDefault();
+    parent.postMessage({ type: "log:open", href, act: act() }, "*");
+  }, false);
   window.log = {
     send: (text) => parent.postMessage({ type: "log:send", text: String(text), act: act() }, "*"),
+    open: (href) => parent.postMessage({ type: "log:open", href: String(href), act: act() }, "*"),
     expand: (on = true) => parent.postMessage({ type: "log:expand", on: !!on, act: act() }, "*"),
     resize: (height) => parent.postMessage({ type: "log:resize", height }, "*"),
   };
@@ -138,6 +149,23 @@ function LiveBlock({ html }: { html: string }) {
           touchedAt.current = undefined // one click, one send
           send(m.text, "card")
         } else console.warn("log: a live block's send with no click of the user's in it was not sent")
+      } else if (m?.type === "log:open" && typeof m.href === "string") {
+        if (mayOpen({ act: m.act, ...activation(), touchedAt: touchedAt.current, now: Date.now() })) {
+          touchedAt.current = undefined // one click, one open
+          const target = fileTarget(m.href)
+          const own = ownModal(m.href)
+          if (target) {
+            setExpanded(false)
+            openFile(target)
+          } else if (own) {
+            setExpanded(false)
+            openModal(own)
+          } else {
+            const safe = safeLiveHref(m.href, location.href)
+            if (safe) window.open(safe, "_blank", "noopener,noreferrer")
+            else console.warn("log: a live block's open used an unsupported URL scheme")
+          }
+        } else console.warn("log: a live block's open with no click of the user's in it was not opened")
       } else if (m?.type === "log:resize" && Number.isFinite(m.height)) {
         if (!m.auto) {
           sizedByBlock.current = true

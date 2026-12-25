@@ -39,6 +39,32 @@ export function maySend({ act, parentActive, focused, touchedAt, now }: LiveSend
 // Putting it back (on: false) and Esc always work; the view's own Expand button needs nothing from the block.
 export const mayExpand = (facts: LiveSendFacts): boolean => maySend(facts)
 
+// A block's log.open (clicking an <a href> or calling log.open(href)): same user-activation gate as log.send
+// so a block can never navigate or open popups on load or without a real click inside that frame.
+export const mayOpen = (facts: LiveSendFacts): boolean => maySend(facts)
+
+const LOCAL_HOST = /^(?:localhost|127\.0\.0\.1):4747$/
+
+// Validates and normalizes an href from a sandboxed live block. Allows only http(s) URLs (and relative/hash URLs
+// resolved against baseHref), rejecting javascript:, data:, file:, blob:, vbscript:, etc. Rewrites localhost:4747
+// to the page's current origin so links work on phones over Tailscale too.
+export function safeLiveHref(raw: unknown, baseHref: string): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  if (!trimmed || /[\u0000-\u001f\u007f]/.test(trimmed)) return undefined
+  try {
+    const base = new URL(baseHref)
+    const u = new URL(trimmed, base)
+    if (u.protocol !== "http:" && u.protocol !== "https:") return undefined
+    if (LOCAL_HOST.test(u.host) && (base.protocol === "http:" || base.protocol === "https:")) {
+      return `${base.origin}${u.pathname}${u.search}${u.hash}`
+    }
+    return u.href
+  } catch {
+    return undefined
+  }
+}
+
 // How tall a block may draw in its slot: what it asks for (log:resize, or its measured content), never more than
 // LIVE_CAP of the view, and the overflow scrolls inside the frame. The CSS height LiveBlock gives the iframe, and the
 // pixel height it comes to for a view of a given height (the bench's check).
