@@ -62,6 +62,7 @@ export interface ReleaseManifest {
 	createdAt: number;
 	sha: string;
 	upstreamSha?: string;
+	instanceSha?: string;
 	shortSha: string;
 	deps: DepsManifest;
 	client: ClientManifest;
@@ -73,6 +74,7 @@ export interface ReleaseHealthIdentity {
 	id: string | null;
 	sha: string | null;
 	upstreamSha?: string;
+	instanceSha?: string;
 	clientBuild: string | null;
 	runtimeSha256: string | null;
 	depsHash: string | null;
@@ -257,6 +259,7 @@ export const releaseIdentity = (dir: string, home: string, build?: string): Rele
 		id: manifest?.releaseId ?? null,
 		sha: manifest?.sha ?? null,
 		...(manifest?.upstreamSha && { upstreamSha: manifest.upstreamSha }),
+		...(manifest?.instanceSha && { instanceSha: manifest.instanceSha }),
 		clientBuild: build ?? manifest?.client?.buildId ?? null,
 		runtimeSha256: manifest?.client?.runtimeSha256 ?? null,
 		depsHash: manifest?.deps?.rootDepsHash ?? null,

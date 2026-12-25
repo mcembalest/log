@@ -26,7 +26,12 @@ Edit the source behind the reference pages and regenerate them with `bun scripts
 
 ## Personal installations
 
-Shared files stay identical to a pinned public revision. Keep instance adapters in separate files. A private installation may add `installation/profile.json` for service and Keychain **names**, account identifiers and short prompt preferences. See `server/installation.ts` for the accepted fields. Keep actual credentials in the system credential store. Only the optional list of focus room names in `installation/ui.json` enters the client bundle.
+Keep `log-server` unmodified. Put personal configuration, plugins, and operational scripts in an external private instance folder (`LOG_INSTANCE`, default `$LOG_HOME/instance` = `~/.log-server/instance`; see [`docs/instances.md`](instances.md)):
+
+- `profile.json`: service and Keychain **names**, account identifiers, and short prompt preferences (`server/installation.ts`). Keep actual credentials in the system credential store.
+- `ui.json`: optional `{ "focusRooms": [...] }` served at runtime by `/api/config`, `/api/activity`, and `/api/explorer/atlas` so `web/dist` stays generic.
+- `plugins/personal.ts`: optional `createInstance(core)` entry registering personal plugins without editing `log-server`.
+- `bun scripts/deploy.ts` snapshots `log-server` and `$LOG_INSTANCE` together into immutable `<LOG_HOME>/releases/<id>` directories so rollbacks (`deploy.ts rollback` / `sh scripts/recover.sh`) restore both atomically.
 
 For long work, submit a shell job with a stable `--key` per attempt. Chain reusable steps with `--after`. Direct video encodes and Blender renders share a CPU slot automatically. Mark opaque compute scripts with `--heavy` and use `--light` for a cheap exception. Heavy jobs receive a suggested thread count in `LOG_JOB_THREADS`. Tools with independent thread controls need that value passed explicitly. Inspect the host estimate at `/api/health` under `capacity`.
 

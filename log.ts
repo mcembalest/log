@@ -609,7 +609,7 @@ const lifetime = async () => (await harness.usage(ctx)).models;
 recordUsageDaily(home, lifetime);
 // Daily snapshots of log.sqlite (memory included) and this repo, kept locally and in R2 (backup.ts). It runs in a child so
 // the server never blocks: at startup, then hourly (a day already snapshotted and uploaded is skipped).
-const runBackup = () => backupScript && existsSync(backupScript) &&
+const runBackup = () => !process.env.LOG_CANARY && backupScript && existsSync(backupScript) &&
 	execFile(process.execPath, [backupScript], { timeout: 1_800_000, env: { ...process.env, LOG_CORE_DIR: dir, LOG_HOME: home, LOG_INSTANCE: instanceDir } }, (e, out, err) => {
 		if (out.trim()) console.log(out.trim());
 		if (e) console.log("log: backup failed", err.trim() || e.message);
