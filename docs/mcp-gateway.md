@@ -1,6 +1,6 @@
-# Read-only MCP OAuth gateway
+# Scoped MCP OAuth gateway
 
-This optional Node process listens on IPv4 loopback. Log does not start it. It accepts OAuth access tokens, maps each verified client and subject pair to a separate existing local grant and sends a fresh POST to the [scoped listener](scoped-mcp.md). The public OAuth token stays at the gateway. The local credential stays on the host. The default example is deliberately unusable until provisioned.
+This optional Node process listens on IPv4 loopback. Log does not start it. It accepts OAuth access tokens, maps each verified client and subject pair to a separate existing local grant and sends a fresh POST to the [scoped listener](scoped-mcp.md). The public OAuth token stays at the gateway. The local credential stays on the host. The default example is deliberately unusable until provisioned. Read-only (`log.read`) is the default; write follow-ups (`log.write`) and webhook subscriptions (`log.events.webhook`) are opt-in per client binding and require matching OAuth token scopes plus backend host flags and grants.
 
 ## Run the isolated canary
 
@@ -29,7 +29,9 @@ Copy [the template](mcp-gateway.example.json) outside every repository into a pr
 node scripts/mcp-gateway.ts "$HOME/.config/log/mcp-gateway.json"
 ```
 
-The template uses gateway port 4750 and backend 4749. The only backend destination is http://127.0.0.1:4749/mcp with that configuration. Never point a tunnel at the UI, ACP or local bearer listener. Do not permit proxy access logs to record headers, bodies or tool results. The gateway disallows browser Origin headers, redirects and other paths. It bounds requests to 32 KiB, responses to 1 MiB and calls to 10 seconds. Rate limits are 240 requests per minute overall and 60 per app with a one-minute burst. Only six read tools, discovery, initialization, ping and read-only event listing and polling are permitted. [ChatGPT event-triggered tasks](https://developers.openai.com/plugins/build/mcp-events) require webhook delivery, which is intentionally excluded here.
+The template uses gateway port 4750 and backend 4749. The only backend destination is http://127.0.0.1:4749/mcp with that configuration. Never point a tunnel at the UI, ACP or local bearer listener. Do not permit proxy access logs to record headers, bodies or tool results. The gateway disallows browser Origin headers, redirects and other paths. It bounds requests to 32 KiB, responses to 1 MiB and calls to 10 seconds. Rate limits are 240 requests per minute overall and 60 per app with a one-minute burst.
+
+By default each client binding has `scopes: ["log.read"]`, allowing only six read tools, discovery, initialization, ping and read-only event listing and polling; backend grants with `send` or `webhooks` are rejected on read-only bindings. Operators may opt a specific client binding into `log.write` (`message_submit`, `message_status`) and/or `log.events.webhook` (`events/subscribe`, `events/unsubscribe`). Every privileged call requires both the gateway binding's opt-in scope and the verified JWT's `scope` claim (missing scope returns HTTP 403 with `WWW-Authenticate: Bearer ..., error="insufficient_scope"`), in addition to the backend host env flags (`LOG_MCP_FOLLOW_UP=1`, `LOG_MCP_EVENTS=1`, `LOG_MCP_WEBHOOKS=1`) and backend per-app grants. Protected resource metadata advertises only the scopes configured across the gateway's bindings.
 
 ## First-call acceptance
 

@@ -242,13 +242,15 @@ test("log.third flows end-to-end across events, entry_read, history_search, mult
 	assert.equal(receiptA.submissionId, subShared.submissionId);
 	assert.equal(receiptA.entry, subShared.entry);
 
-	// Events poll on shared returns human user + alpha log.third (skipping empty-text toolCall assistant).
+	// Events poll on shared suppresses alpha's own log.third (anti-self-trigger) while beta receives human + alpha log.third (skipping empty-text toolCall assistant).
 	const pollA = await rpc(keyA, "events/poll", { _meta: eventsMeta, name: "message.created", arguments: { thread: shared.id }, cursor: sharedCursorA });
 	const pollB = await rpc(keyB, "events/poll", { _meta: eventsMeta, name: "message.created", arguments: { thread: shared.id }, cursor: sharedCursorB });
-	assert.equal(pollA.events.length, 2);
-	assert.deepEqual(pollB.events.map((e: any) => e.data.entityId), pollA.events.map((e: any) => e.data.entityId));
-	assert.ok(!pollA.events.some((e: any) => e.data.entityId === hiddenAssistantId));
-	const thirdEventId = pollA.events.at(-1).data.entityId;
+	assert.equal(pollA.events.length, 1);
+	assert.equal(pollB.events.length, 2);
+	assert.equal(pollB.events[0].data.entityId, pollA.events[0].data.entityId);
+	assert.ok(!pollA.events.some((e: any) => e.data.entityId === subShared.entry));
+	assert.ok(!pollB.events.some((e: any) => e.data.entityId === hiddenAssistantId));
+	const thirdEventId = pollB.events.at(-1).data.entityId;
 	assert.equal(thirdEventId, subShared.entry);
 
 	// Follow event -> entry_read & history_search for BOTH alpha and beta with explicit third-person provenance.

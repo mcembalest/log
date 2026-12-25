@@ -12,11 +12,19 @@ const https = z.string().max(2048).refine(value => {
 	} catch { return false; }
 });
 const port = z.int().min(1024).max(65535).refine(n => n !== 4747 && n !== 4748);
+export const scope = "log.read";
+export const writeScope = "log.write";
+export const webhookScope = "log.events.webhook";
+export const SCOPES = [scope, writeScope, webhookScope] as const;
+export type GatewayScope = (typeof SCOPES)[number];
+
 const binding = z.strictObject({
 	app: z.string().regex(/^[a-z0-9_-]{1,64}$/),
 	clientId: z.string().min(1).max(1024),
 	subject: z.string().min(1).max(512),
 	localToken: z.string().regex(/^[a-zA-Z0-9_-]{32,128}$/),
+	scopes: z.array(z.enum(SCOPES)).min(1).max(SCOPES.length).default([scope])
+		.refine(s => s.includes(scope) && new Set(s).size === s.length),
 });
 export const gatewayConfig = z.strictObject({
 	resource: https.refine(value => new URL(value).pathname === "/mcp"),
@@ -30,7 +38,6 @@ export const gatewayConfig = z.strictObject({
 	(["clientId", "app", "localToken"] as const).every(k => new Set(c.clients.map(v => v[k])).size === c.clients.length));
 export type GatewayConfig = z.infer<typeof gatewayConfig>;
 export type Binding = z.infer<typeof binding>;
-export const scope = "log.read";
 
 export function loadGatewayConfig(path: string) {
 	const fd = openSync(path, constants.O_NOFOLLOW | constants.O_RDONLY | constants.O_NONBLOCK);
@@ -42,8 +49,9 @@ export function loadGatewayConfig(path: string) {
 	} finally { closeSync(fd); }
 }
 
-// Bind only operator-provisioned, read-only grants. A bearer is never selected
-// by a tool argument, forwarding header, display name or unverified JWT claim.
+// Bind only operator-provisioned grants whose backend permissions never exceed
+// what this gateway binding explicitly opts into. A bearer is never selected by
+// a tool argument, forwarding header, display name or unverified JWT claim.
 export function grantSnapshot(config: GatewayConfig, client: Binding): string | undefined {
 	try {
 		const rows: unknown = JSON.parse(readFileSync(config.grantsFile, "utf8"));
@@ -52,8 +60,10 @@ export function grantSnapshot(config: GatewayConfig, client: Binding): string | 
 		const found = rows.filter(row => row.app === client.app || row.sha256 === digest);
 		if (found.length !== 1) return;
 		const g = found[0];
-		if (g.app !== client.app || g.sha256 !== digest || !Array.isArray(g.threads) || !g.threads.length ||
-			g.send?.length || g.webhooks || g.archived) return;
+		const allowWrite = client.scopes.includes(writeScope);
+		const allowWebhook = client.scopes.includes(webhookScope);
+		if (g.app !== client.app || g.sha256 !== digest || !Array.isArray(g.threads) || !g.threads.length || g.archived ||
+			(!allowWrite && g.send?.length) || (!allowWebhook && g.webhooks)) return;
 		return JSON.stringify(g);
 	} catch { return; }
 }
@@ -73,8 +83,10 @@ export function verifier(config: GatewayConfig, keys = createRemoteJWKSet(new UR
 				payload.cnf !== undefined) return;
 			const client = config.clients.find(c => c.clientId === payload.client_id && c.subject === payload.sub);
 			if (!client) return;
-			const permitted = typeof payload.scope === "string" && payload.scope.split(" ").includes(scope);
-			return { client, permitted, expires: payload.exp * 1000 };
+			const tokenScopes = new Set(typeof payload.scope === "string" ? payload.scope.split(" ").filter(Boolean) : []);
+			const scopes = new Set<GatewayScope>(client.scopes.filter(s => tokenScopes.has(s)));
+			const permitted = scopes.has(scope);
+			return { client, permitted, scopes, expires: payload.exp * 1000 };
 		} catch { return; }
 	};
 }

@@ -1,7 +1,9 @@
 import { createServer, request, type IncomingMessage } from "node:http";
-import { gatewayConfig, grantSnapshot, scope, verifier, type GatewayConfig } from "./mcp-resource-auth.ts";
+import { gatewayConfig, grantSnapshot, scope, SCOPES, verifier, webhookScope, writeScope, type GatewayConfig, type GatewayScope } from "./mcp-resource-auth.ts";
 
 const reads = new Set(["thread_tree", "atlas", "history_search", "entry_read", "artifact_versions", "job_status"]);
+const writes = new Set(["message_submit", "message_status"]);
+const webhookMethods = new Set(["events/subscribe", "events/unsubscribe"]);
 const methods = new Set(["initialize", "notifications/initialized", "server/discover", "ping", "tools/list", "tools/call", "events/list", "events/poll"]);
 const metadataPath = "/.well-known/oauth-protected-resource";
 const limit = 32768;
@@ -53,17 +55,19 @@ export function gateway(raw: GatewayConfig, keys?: Parameters<typeof verifier>[1
 	const authenticate = verifier(config, keys);
 	const all = quota(240);
 	const apps = new Map(config.clients.map(c => [c.app, quota(60)]));
+	const advertisedScopes = new Set(config.clients.flatMap(c => c.scopes));
 	const metadata = JSON.stringify({
 		resource: config.resource, authorization_servers: [config.issuer],
-		bearer_methods_supported: ["header"], scopes_supported: [scope],
+		bearer_methods_supported: ["header"], scopes_supported: SCOPES.filter(s => advertisedScopes.has(s)),
 	});
-	const challenge = 'Bearer resource_metadata="' + resource.origin + metadataPath + '/mcp", scope="' + scope + '"';
+	const challengeOf = (required: GatewayScope) =>
+		'Bearer resource_metadata="' + resource.origin + metadataPath + '/mcp", scope="' + required + '"';
 	const server = createServer({ maxHeaderSize: 16384, headersTimeout: 5000, requestTimeout: 10000, connectionsCheckingInterval: 1000 }, async (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		res.setHeader("X-Content-Type-Options", "nosniff");
-		const fail = (code: number, error?: string) => {
+		const fail = (code: number, error?: string, required: GatewayScope = scope) => {
 			if (code === 401 || (code === 403 && error))
-				res.setHeader("WWW-Authenticate", challenge + (error ? ', error="' + error + '"' : ""));
+				res.setHeader("WWW-Authenticate", challengeOf(required) + (error ? ', error="' + error + '"' : ""));
 			if (code === 429) res.setHeader("Retry-After", "1");
 			res.writeHead(code, { Connection: "close" }).end();
 		};
@@ -83,7 +87,7 @@ export function gateway(raw: GatewayConfig, keys?: Parameters<typeof verifier>[1
 			const identity = await authenticate(req.headers.authorization);
 			if (!identity) return fail(401, req.headers.authorization ? "invalid_token" : undefined);
 			if (!identity.permitted) return fail(403, "insufficient_scope");
-			const { client, expires } = identity;
+			const { client, scopes, expires } = identity;
 			if (!apps.get(client.app)?.()) return fail(429);
 			if (req.headers["content-encoding"] || req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json")
 				return fail(415);
@@ -91,8 +95,19 @@ export function gateway(raw: GatewayConfig, keys?: Parameters<typeof verifier>[1
 			if (!body) return fail(413);
 			let rpc;
 			try { rpc = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)); } catch { return fail(400); }
-			if (rpc?.jsonrpc !== "2.0" || !methods.has(rpc.method) ||
-				(rpc.method === "tools/call" && !reads.has(rpc.params?.name))) return fail(403);
+			if (rpc?.jsonrpc !== "2.0" || typeof rpc.method !== "string") return fail(403);
+			if (rpc.method === "tools/call") {
+				const name = rpc.params?.name;
+				if (writes.has(name)) {
+					if (!scopes.has(writeScope)) return fail(403, "insufficient_scope", writeScope);
+				} else if (!reads.has(name)) {
+					return fail(403);
+				}
+			} else if (webhookMethods.has(rpc.method)) {
+				if (!scopes.has(webhookScope)) return fail(403, "insufficient_scope", webhookScope);
+			} else if (!methods.has(rpc.method)) {
+				return fail(403);
+			}
 			const snapshot = grantSnapshot(config, client);
 			if (!snapshot || Date.now() >= expires) return fail(401, "invalid_token");
 			const abort = new AbortController();

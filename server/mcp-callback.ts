@@ -14,6 +14,17 @@ export const callbackUrl = z.string().max(2048).refine(raw => {
 			!/(^|\.)(localhost|local|internal)$/.test(u.hostname);
 	} catch { return false; }
 });
+export const callbackUrlPrefix = callbackUrl.refine(raw => {
+	const u = new URL(raw);
+	return !u.search && !raw.includes("?") && u.pathname.length > 1 && u.pathname.endsWith("/");
+});
+export function matchesCallbackPrefix(url: string, prefix: string): boolean {
+	try {
+		const u = new URL(url);
+		const p = new URL(prefix);
+		return u.origin === p.origin && u.pathname.startsWith(p.pathname);
+	} catch { return false; }
+}
 export const signingSecret = z.string().max(94).regex(/^whsec_[A-Za-z0-9+/]+={0,2}$/).refine(s => {
 	const key = Buffer.from(s.slice(6), "base64");
 	return key.length >= 24 && key.length <= 64 && key.toString("base64") === s.slice(6);

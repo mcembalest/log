@@ -1,12 +1,28 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
-import { callbackUrl, challenge, signed, signingSecret, transport } from "./mcp-callback.ts";
+import { callbackUrl, callbackUrlPrefix, challenge, matchesCallbackPrefix, signed, signingSecret, transport } from "./mcp-callback.ts";
 
-test("webhook targets are canonical HTTPS and keys are bounded", () => {
+test("webhook targets and callback prefixes are canonical HTTPS and keys are bounded", () => {
 	for (const url of ["http://receiver.example/", "https://127.1/", "https://user@receiver.example/", "https://[::1]/",
 		"https://x.local/", "https://localhost/", "https://receiver.example/#x", "https://receiver.example:443/"])
 		assert.equal(callbackUrl.safeParse(url).success, false);
+	for (const prefix of [
+		"https://receiver.example/",
+		"https://receiver.example/cb",
+		"https://receiver.example/cb/?x=1",
+		"https://receiver.example/cb/#frag",
+		"http://receiver.example/cb/",
+		"https://127.0.0.1/cb/",
+		"https://localhost/cb/",
+		"https://receiver.example/cb/../other/",
+	]) assert.equal(callbackUrlPrefix.safeParse(prefix).success, false, prefix);
+	const goodPrefix = "https://receiver.example/mcp/callbacks/";
+	assert.equal(callbackUrlPrefix.safeParse(goodPrefix).success, true);
+	assert.equal(matchesCallbackPrefix("https://receiver.example/mcp/callbacks/run-1", goodPrefix), true);
+	assert.equal(matchesCallbackPrefix("https://receiver.example/mcp/callbacks/a/b?k=1", goodPrefix), true);
+	assert.equal(matchesCallbackPrefix("https://receiver.example/mcp/callbacks-evil/run-1", goodPrefix), false);
+	assert.equal(matchesCallbackPrefix("https://other.example/mcp/callbacks/run-1", goodPrefix), false);
 	for (const n of [23,24,32,64,65]) assert.equal(signingSecret.safeParse("whsec_" + randomBytes(n).toString("base64")).success, n >= 24 && n <= 64);
 });
 

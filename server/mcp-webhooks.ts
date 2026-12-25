@@ -3,14 +3,18 @@ import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { EventsError, type WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { z } from "zod";
-import { callbackUrl, challenge, signingSecret, signed, type Destination } from "./mcp-callback.ts";
+import { callbackUrl, callbackUrlPrefix, challenge, matchesCallbackPrefix, signingSecret, signed, type Destination } from "./mcp-callback.ts";
 import { replay } from "./mcp-events.ts";
 
 export const webhookGrant = z.strictObject({
 	profile: z.enum(["standard", "openai"]),
-	urls: z.array(callbackUrl).min(1).max(8),
+	urls: z.array(callbackUrl).max(8).default([]),
+	urlPrefixes: z.array(callbackUrlPrefix).max(4).default([]),
 	threads: z.array(z.int().positive()).min(1).max(50),
-});
+}).refine(w => w.urls.length > 0 || w.urlPrefixes.length > 0, "At least one callback URL or URL prefix is required");
+export function callbackUrlAllowed(grant: { urls?: readonly string[]; urlPrefixes?: readonly string[] }, url: string): boolean {
+	return (grant.urls?.includes(url) ?? false) || (grant.urlPrefixes?.some(prefix => matchesCallbackPrefix(url, prefix)) ?? false);
+}
 export type Owner = { app: string; sha256: string; profile: "standard" | "openai" };
 const target = z.object({
 	name: z.enum(["message.created", "artifact.version_created"]),
@@ -114,28 +118,31 @@ export function webhooks(path: string, source: DatabaseSync, allow: Allow, send:
 	}
 
 	function prepare(s: RecordState) {
-		const page = replay(source, s.name, s.thread, s.cursor, 1);
-		if (page.truncated && !s.truncated) {
-			s.truncated = true;
-			if (s.profile === "standard") {
-				const cursor = replay(source, s.name, s.thread, null, 1).cursor;
-				s.pending = { id: "msg_gap_" + randomUUID(), body: JSON.stringify({ type: "gap", cursor }), next: cursor };
-				return;
+		for (let scanned = 0; scanned < 100; scanned++) {
+			const page = replay(source, s.name, s.thread, s.cursor, 1);
+			if (page.truncated && !s.truncated) {
+				s.truncated = true;
+				if (s.profile === "standard") {
+					const cursor = replay(source, s.name, s.thread, null, 1).cursor;
+					s.pending = { id: "msg_gap_" + randomUUID(), body: JSON.stringify({ type: "gap", cursor }), next: cursor };
+					return;
+				}
 			}
-		}
-		const e = page.events[0];
-		if (!e) return;
-		// Do not wake the app on its own attributed follow-ups.
-		const by = s.name === "message.created" && source.prepare(
-			"SELECT json_extract(record,'$.data.by') AS sender FROM entries WHERE id=? AND conversation_id=? AND json_extract(record,'$.kind')='log.third'"
-		).get(e.data.entityId, s.thread)?.sender;
-		if ((typeof by === "string" && by.startsWith("MCP app " + s.app + " / ")) ||
-			(s.minTime !== undefined && e.timestamp && Date.parse(e.timestamp) < s.minTime)) {
-			s.cursor = e.eventId;
+			const e = page.events[0];
+			if (!e) return;
+			// Do not wake the app on its own attributed follow-ups.
+			const by = s.name === "message.created" && source.prepare(
+				"SELECT json_extract(record,'$.data.by') AS sender FROM entries WHERE id=? AND conversation_id=? AND json_extract(record,'$.kind')='log.third'"
+			).get(e.data.entityId, s.thread)?.sender;
+			if ((typeof by === "string" && by.startsWith("MCP app " + s.app + " / ")) ||
+				(s.minTime !== undefined && e.timestamp && Date.parse(e.timestamp) < s.minTime)) {
+				s.cursor = e.eventId;
+				continue;
+			}
+			const body = JSON.stringify({ ...e, name: s.name, timestamp: e.timestamp ?? new Date(now()).toISOString(), cursor: s.cursor });
+			s.pending = { id: s.profile === "openai" ? e.eventId : "msg_" + randomUUID(), body, next: e.eventId };
 			return;
 		}
-		const body = JSON.stringify({ ...e, name: s.name, timestamp: e.timestamp ?? new Date(now()).toISOString(), cursor: s.cursor });
-		s.pending = { id: s.profile === "openai" ? e.eventId : "msg_" + randomUUID(), body, next: e.eventId };
 	}
 
 	async function tick() {

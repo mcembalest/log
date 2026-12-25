@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { createRemoteJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { gatewayConfig, verifier } from "./mcp-resource-auth.ts";
+import { gatewayConfig, grantSnapshot, verifier } from "./mcp-resource-auth.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 
 test("remote JWKS verifier binds an access token to one issuer, audience, subject and client", async t => {
 	const config = gatewayConfig.parse({
@@ -36,4 +39,63 @@ test("remote JWKS verifier binds an access token to one issuer, audience, subjec
 	assert.equal(await verify(await sign({}, "JWT")), undefined);
 	assert.equal(await verify(await sign({}, "at+jwt", (await generateKeyPair("ES256")).privateKey)), undefined);
 	assert.equal(gatewayConfig.safeParse({ ...config, clients: [...config.clients, ...config.clients] }).success, false);
+});
+
+test("optional scopes require both binding opt-in and token grant, and cap backend grant permissions", async t => {
+	const dir = mkdtempSync(tmpdir() + "/mcp-auth-");
+	const grantsFile = dir + "/grants.json";
+	t.after(() => rmSync(dir, { recursive: true }));
+	const tokenA = "a".repeat(40);
+	const tokenB = "b".repeat(40);
+	const config = gatewayConfig.parse({
+		resource: "https://gateway.example/mcp", issuer: "https://issuer.example/", jwksUri: "https://issuer.example/keys",
+		listenPort: 5552, backendPort: 5553, grantsFile,
+		clients: [
+			{ app: "readonly", clientId: "ro", subject: "owner", localToken: tokenA },
+			{ app: "bidir", clientId: "bi", subject: "owner", localToken: tokenB, scopes: ["log.read", "log.write", "log.events.webhook"] },
+		],
+	});
+	// Binding scopes must always include log.read and contain no duplicates.
+	assert.equal(gatewayConfig.safeParse({ ...config, clients: [{ ...config.clients[0], scopes: ["log.write"] }] }).success, false);
+	assert.equal(gatewayConfig.safeParse({ ...config, clients: [{ ...config.clients[0], scopes: ["log.read", "log.read"] }] }).success, false);
+
+	const shaA = createHash("sha256").update(tokenA).digest("hex");
+	const shaB = createHash("sha256").update(tokenB).digest("hex");
+	writeFileSync(grantsFile, JSON.stringify([
+		{ app: "readonly", sha256: shaA, threads: [2], send: [2] },
+		{ app: "bidir", sha256: shaB, threads: [2], send: [2], webhooks: { profile: "standard", urlPrefixes: ["https://hooks.example.com/cb/"], threads: [2] } },
+	]));
+	assert.equal(grantSnapshot(config, config.clients[0]), undefined);
+	assert.ok(grantSnapshot(config, config.clients[1]));
+
+	// Read-only binding rejects backend webhook grant even if send is empty.
+	writeFileSync(grantsFile, JSON.stringify([
+		{ app: "readonly", sha256: shaA, threads: [2], webhooks: { profile: "standard", urls: ["https://hooks.example.com/x"], threads: [2] } },
+	]));
+	assert.equal(grantSnapshot(config, config.clients[0]), undefined);
+
+	// Token scopes intersect with binding scopes.
+	const { publicKey, privateKey } = await generateKeyPair("ES256");
+	const jwk = await exportJWK(publicKey);
+	const issuer = createServer((_, res) => res.end(JSON.stringify({ keys: [jwk] })));
+	issuer.listen(0, "127.0.0.1");
+	await once(issuer, "listening");
+	t.after(() => { issuer.close(); });
+	const verify = verifier(config, createRemoteJWKSet(new URL("http://127.0.0.1:" + (issuer.address() as { port: number }).port + "/keys")));
+	const now = Math.floor(Date.now() / 1000);
+	const mint = (clientId: string, scopeStr: string) => new SignJWT({
+		iss: config.issuer, aud: config.resource, sub: "owner", client_id: clientId, scope: scopeStr, iat: now, exp: now + 300,
+	}).setProtectedHeader({ alg: "ES256", typ: "at+jwt" }).sign(privateKey).then(t => "Bearer " + t);
+
+	const roWithAll = await verify(await mint("ro", "log.read log.write log.events.webhook"));
+	assert.equal(roWithAll?.permitted, true);
+	assert.deepEqual([...(roWithAll?.scopes ?? [])], ["log.read"]);
+
+	const biReadOnly = await verify(await mint("bi", "log.read"));
+	assert.equal(biReadOnly?.permitted, true);
+	assert.deepEqual([...(biReadOnly?.scopes ?? [])], ["log.read"]);
+
+	const biFull = await verify(await mint("bi", "log.read log.write log.events.webhook"));
+	assert.equal(biFull?.permitted, true);
+	assert.deepEqual([...(biFull?.scopes ?? [])], ["log.read", "log.write", "log.events.webhook"]);
 });

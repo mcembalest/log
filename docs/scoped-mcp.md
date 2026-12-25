@@ -10,27 +10,28 @@ Use thread_tree to find granted IDs, atlas for local counts, job_status for rece
 
 Leave LOG_MCP_FOLLOW_UP unset for read-only use. A host operator may explicitly enable normal model turns (which can incur costs) with LOG_MCP_FOLLOW_UP=1 and an additional send array of conversation IDs on the app grant. Both threads and send must include the target, which must be currently listed. App IDs must be unique and stable across token rotations. Never reuse an app ID for another principal.
 
-message_submit takes thread, nonce (1–64 letters, digits, hyphens or underscores), kind (send, request or reply), text and, only for replies, replyTo (entry ID). Retry lost acknowledgements with identical arguments. message_status takes thread and nonce. The returned submissionId is native to Log. The delivery field reflects Pi Durable input state. Review and work completion remain unknown. Messages are third-person follow-ups and subject to normal host policy. No additional permissions are conferred.
+message_submit takes thread, nonce (1–64 letters, digits, hyphens or underscores), kind (send, request or reply), text and, only for replies, replyTo (entry ID). Retry lost acknowledgements with identical arguments. message_status takes thread and nonce. The returned submissionId is native to Log. The delivery field reflects Pi Durable input state. Review and work completion remain unknown. Messages are third-person follow-ups and subject to normal host policy. No additional permissions are conferred. To prevent cross-app ping-pong loops, consecutive MCP-app replyTo chains are bounded to 6 hops (reset by any human or assistant entry) and new submissions are capped at 10 per app per thread per minute (idempotent nonce retries remain unaffected).
 
 ## Local event polling
 
-LOG_MCP_EVENTS=1 enables SDK Events polling for modern clients declaring the io.modelcontextprotocol/events extension. Use events/list and events/poll with a granted, listed thread. message.created covers visible user, third-person (log.third) and textual assistant entries matching entry_read and history_search. artifact.version_created reports version changes. Payloads contain IDs, commit sequence and version only, with stored ISO timestamps for maxAgeMs filtering when available. A message uses its entry ID and version zero. An artifact uses its document ID.
+LOG_MCP_EVENTS=1 enables SDK Events polling for modern clients declaring the io.modelcontextprotocol/events extension. Use events/list and events/poll with a granted, listed thread. message.created covers visible user, third-person (log.third) and textual assistant entries matching entry_read and history_search, excluding the polling app's own attributed log.third entries so scheduled pollers never self-trigger. artifact.version_created reports version changes. Payloads contain IDs, commit sequence and version only, with stored ISO timestamps for maxAgeMs filtering when available. A message uses its entry ID and version zero. An artifact uses its document ID.
 
 Omit the cursor to start now. Persist the returned cursor per thread and event name. Deduplicate by eventId, drain hasMore and refresh from the read tools on truncated. Polling alone uses stored commits and makes no outgoing network calls.
 
 ## Optional webhook delivery
 
-Off by default. Requires the local MCP listener, LOG_MCP_EVENTS=1 and LOG_MCP_WEBHOOKS=1. Under Bun also set LOG_MCP_WEBHOOK_NODE to an absolute path to a trusted Node executable. The official SDK sender relies on Node's DNS pinning. Bun invokes it with a clean environment and supplies the signed request via stdin. No callback is permitted unless its exact canonical HTTPS URL and thread are in the authenticated app's webhooks grant. Use only operators and destinations trusted to receive the scoped event metadata. Never commit these files.
+Off by default. Requires the local MCP listener, LOG_MCP_EVENTS=1 and LOG_MCP_WEBHOOKS=1. Under Bun also set LOG_MCP_WEBHOOK_NODE to an absolute path to a trusted Node executable. The official SDK sender relies on Node's DNS pinning. Bun invokes it with a clean environment and supplies the signed request via stdin. No callback is permitted unless its canonical HTTPS URL matches either an exact entry in `urls` (max 8) or an opt-in canonical HTTPS path prefix in `urlPrefixes` (max 4, non-root path ending in `/`, no query/fragment/port/IP/local host) and the thread is in the authenticated app's webhooks grant. Use only operators and destinations trusted to receive the scoped event metadata. Never commit these files.
 
 Example additional grant field for a synthetic receiver
 
     "webhooks": {
       "profile": "standard",
       "urls": ["https://receiver.example/cb"],
+      "urlPrefixes": ["https://receiver.example/mcp/callbacks/"],
       "threads": [2]
     }
 
-The thread must also be in threads and currently listed. Only default HTTPS port, DNS hostnames and exact URL matches are accepted. Each verification and event POST uses the SDK's restricted sender with no trusted-origin exemptions, no redirects, public-address checks and a pinned connection. A short-lived signed challenge verifies the callback. Remove a URL, thread or app grant to stop delivery. Rotating the bearer credential invalidates existing subscriptions. Early cleanup uses events/unsubscribe with the original name, arguments and delivery.url.
+The thread must also be in threads and currently listed. Only default HTTPS port, public DNS hostnames, exact URL matches or strict trailing-slash path prefixes are accepted. Each verification and event POST uses the SDK's restricted sender with no trusted-origin exemptions, no redirects, public-address checks and a pinned connection. A short-lived signed challenge verifies the callback. Remove a URL, URL prefix, thread or app grant to stop delivery. Rotating the bearer credential invalidates existing subscriptions. Early cleanup uses events/unsubscribe with the original name, arguments and delivery.url.
 
 The standard profile adds webhook to modern Events alongside poll. A separate openai grant profile implements the [ChatGPT webhook draft](https://developers.openai.com/plugins/build/mcp-events) for both initialize and server/discover. It declares top-level events, advertises webhook alone, uses eventId as webhook-id and omits gap and termination POSTs. Profile selection is local to the grant. This does not connect ChatGPT or enable inbound network access.
 

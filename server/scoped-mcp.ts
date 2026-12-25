@@ -7,7 +7,7 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { z } from "zod";
 import type { LogPlugin, PluginSetupContext } from "./plugins.ts";
 import { transport } from "./mcp-callback.ts";
-import { webhookGrant, webhooks } from "./mcp-webhooks.ts";
+import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { polling } from "./mcp-events.ts";
@@ -164,7 +164,7 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 	const hooks = process.env.LOG_MCP_EVENTS === "1" && process.env.LOG_MCP_WEBHOOKS === "1"
 		? webhooks(c.home + "/mcp-webhooks.sqlite", db, (owner, id, url) => {
 			const g = grants().find(g => g.app === owner.app && g.sha256 === owner.sha256);
-			return !!g?.webhooks && g.webhooks.profile === owner.profile && g.webhooks.urls.includes(url) &&
+			return !!g?.webhooks && g.webhooks.profile === owner.profile && callbackUrlAllowed(g.webhooks, url) &&
 				g.webhooks.threads.includes(id) && index(tree, g, db, false).has(id);
 		}, sender ?? transport()) : undefined;
 	let eventsExt: ReturnType<typeof polling> | undefined;
