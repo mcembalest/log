@@ -535,7 +535,7 @@ blockquote.lead {
  <div class="links">
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
  <a href="#config-reference">Configuration <span>72 settings</span></a>
- <a href="#module-reference">Module reference <span>102 modules</span></a>
+ <a href="#module-reference">Module reference <span>103 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#quickstart">Quickstart →</a></footer></section>
@@ -1135,8 +1135,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts">
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">102 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>31 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>19 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>16 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>19 modules · <code>usage/</code></span></a></div>
+ <p class="lead">103 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>31 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>19 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>19 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server">
@@ -1688,7 +1688,7 @@ The config's threads.trim turns it off.</p>
  <a class="next" href="#mod-workers">Workers &amp; Containment →</a></footer></section>
 <section id="mod-workers" data-file="workers">
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Workers &amp; Containment</h1>
- <p class="lead">16 modules · <code>workers/</code></p><article>
+ <p class="lead">17 modules · <code>workers/</code></p><article>
   <h2 id="workers/capacity.ts"><a href="#workers/capacity.ts">workers/capacity.ts</a></h2>
   <p>A budget is advisory. The shared CPU slot itself is enforced by claimWaiting.
 Admission pressure also accounts for free memory, disk space, and local provider quota state.</p>
@@ -1823,6 +1823,12 @@ where only its mounts exist.
 Node only; no secret read, no outbound call.</p>
   <details><summary>Exports (8)</summary><code>realOf</code> <code>projectName</code> <code>nodeModules</code> <code>piRelease</code> <code>entries</code> <code>VETDB_BRIEF</code> <code>vetdbOf</code> <code>check</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/workers/mountlist.ts">View source ↗</a></article>
+<article>
+  <h2 id="workers/process-tree.ts"><a href="#workers/process-tree.ts">workers/process-tree.ts</a></h2>
+  <p>Worker process-group lifecycle cleanup and read-only detection of long-running PPID-1 orphan processes
+under the configured workers directory. Never kills processes during observation or health checks.</p>
+  <details><summary>Exports (19)</summary><code>DEFAULT_REAP_GRACE_MS</code> <code>DEFAULT_ORPHAN_MIN_AGE_MS</code> <code>ReapOptions</code> <code>ReapResult</code> <code>GroupMember</code> <code>OsProcess</code> <code>WorkerOrphan</code> <code>OrphanReport</code> <code>DetectOrphansOptions</code> <code>pgidAlive</code> <code>reapProcessGroup</code> <code>reapProcessGroupSync</code> <code>listProcessGroup</code> <code>verifyOwnedProcessGroup</code> <code>parseEtimeMs</code> <code>parsePsOutput</code> <code>parseLaunchctlList</code> <code>parseLsofCwd</code> <code>detectWorkerOrphans</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/workers/process-tree.ts">View source ↗</a></article>
 <article>
   <h2 id="workers/rex-theme.ts"><a href="#workers/rex-theme.ts">workers/rex-theme.ts</a></h2>
   <p>Live Rex terminal theming by cel state via com.superlogical.terminal.set_theme.

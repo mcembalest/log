@@ -7,6 +7,7 @@ import { append, stateDb } from "../server/state.ts";
 import { readRun } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
 import { formatOsc7501, kickDependents, launchCommand, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { detectWorkerOrphans, pgidAlive } from "./process-tree.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
 	assert.equal(parseStreamLine("plain stdout line"), undefined);
@@ -763,4 +764,169 @@ test("formatOsc7501 encodes valid Program Status Protocol sequences and strips c
 
 	assert.equal(formatOsc7501({ state: "clear" }), "\x1b]7501;state=clear\x1b\\");
 });
+
+const pidAlive = (pid: number): boolean => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+
+inHome("uncontained worker reaps its entire child process group on stop and on normal exit", async (home) => {
+	const prevGrace = process.env.LOG_REAP_GRACE_MS;
+	process.env.LOG_REAP_GRACE_MS = "150";
+	try {
+		// 1. Stop with multi-level subtree where a child traps SIGTERM -> SIGKILL escalation reaps whole PGID.
+		const parentPidFile = join(home, "stop-parent.pid");
+		const childPidFile = join(home, "stop-child.pid");
+		const grandPidFile = join(home, "stop-grand.pid");
+		const stopJob = startRun({
+			home,
+			cwd: home,
+			name: "subtree-stop",
+			cmd: `echo $$ > "${parentPidFile}"; sh -c 'trap "" TERM; echo $$ > "${childPidFile}"; sleep 60 & echo $! > "${grandPidFile}"; wait'`,
+		});
+		await until(() => existsSync(parentPidFile) && existsSync(childPidFile) && existsSync(grandPidFile));
+		const stopPids = [parentPidFile, childPidFile, grandPidFile].map((f) => Number(readFileSync(f, "utf8").trim()));
+		assert.ok(stopPids.every((p) => p > 1 && pidAlive(p)), `expected subtree alive: ${stopPids.join(",")}`);
+
+		stopRun(stopJob.id, home);
+		const stopped = await waitRun(stopJob.id, home, { timeoutMs: 5_000 });
+		assert.equal(stopped.outcome, "stopped");
+		assert.equal(stopped.pgid, stopped.child);
+		assert.ok(stopped.events.some((e) => e.kind === "reaped"));
+		assert.equal(pgidAlive(stopped.pgid), false);
+		for (const p of stopPids) assert.equal(pidAlive(p), false, `pid ${p} should be reaped on stop`);
+
+		// 2. Normal exit that spawns a detached-stdio background grandchild -> reaped before DONE settles.
+		const bgRedirectPidFile = join(home, "exit-redirect.pid");
+		const exitRedirect = startRun({
+			home,
+			cwd: home,
+			name: "subtree-exit-redirect",
+			cmd: `sleep 60 </dev/null >/dev/null 2>&1 & echo $! > "${bgRedirectPidFile}"; echo "DONE: parent done"`,
+		});
+		const rRedirect = await waitRun(exitRedirect.id, home, { timeoutMs: 5_000 });
+		assert.equal(rRedirect.outcome, "DONE");
+		assert.ok(rRedirect.events.some((e) => e.kind === "reaped"));
+		const bgRedirectPid = Number(readFileSync(bgRedirectPidFile, "utf8").trim());
+		assert.ok(bgRedirectPid > 1);
+		assert.equal(pidAlive(bgRedirectPid), false, `redirected background child ${bgRedirectPid} should not survive exit`);
+		assert.equal(pgidAlive(rRedirect.pgid), false);
+
+		// 3. Normal exit whose background child inherits stdout/stderr -> reaped promptly without hanging 60s.
+		const bgInheritPidFile = join(home, "exit-inherit.pid");
+		const exitInherit = startRun({
+			home,
+			cwd: home,
+			name: "subtree-exit-inherit",
+			cmd: `sleep 60 & echo $! > "${bgInheritPidFile}"; echo "DONE: fast parent"`,
+		});
+		const rInherit = await waitRun(exitInherit.id, home, { timeoutMs: 5_000 });
+		assert.equal(rInherit.outcome, "DONE");
+		const bgInheritPid = Number(readFileSync(bgInheritPidFile, "utf8").trim());
+		assert.ok(bgInheritPid > 1);
+		assert.equal(pidAlive(bgInheritPid), false, `inherited-stdio background child ${bgInheritPid} should be reaped`);
+		assert.equal(pgidAlive(rInherit.pgid), false);
+	} finally {
+		if (prevGrace === undefined) delete process.env.LOG_REAP_GRACE_MS;
+		else process.env.LOG_REAP_GRACE_MS = prevGrace;
+	}
+});
+
+inHome("stopping a worker and scanning for orphans isolates unrelated jobs and processes without killing", async (home) => {
+	const { spawn } = await import("node:child_process");
+	const workersRoot = mkdtempSync(join(tmpdir(), "workers-root-"));
+	const outsideDir = mkdtempSync(join(tmpdir(), "outside-root-"));
+	const activeDir = join(workersRoot, "proj-active");
+	const stoppedDir = join(workersRoot, "proj-stopped");
+	const orphanDir = join(workersRoot, "proj-orphan");
+	for (const d of [activeDir, stoppedDir, orphanDir]) mkdirSync(d, { recursive: true });
+
+	const cleanupPids: number[] = [];
+	try {
+		// 1. Unrelated active rexcel job running under workersRoot/proj-active
+		const activePidFile = join(activeDir, "active.pid");
+		const activeJob = startRun({
+			home,
+			cwd: activeDir,
+			name: "unrelated-active",
+			cmd: `echo $$ > "${activePidFile}"; sleep 30`,
+		});
+		await until(() => existsSync(activePidFile));
+		const activeChildPid = Number(readFileSync(activePidFile, "utf8").trim());
+
+		// 2. Unrelated external process running outside workersRoot
+		const outsideProc = spawn("sleep", ["30"], { cwd: outsideDir, detached: true, stdio: "ignore" });
+		outsideProc.unref();
+		assert.ok(outsideProc.pid);
+		cleanupPids.push(outsideProc.pid);
+
+		// 3. Target job under workersRoot/proj-stopped that spawns a child and gets stopped
+		const targetChildFile = join(stoppedDir, "target-child.pid");
+		const targetJob = startRun({
+			home,
+			cwd: stoppedDir,
+			name: "target-stop",
+			cmd: `sleep 60 & echo $! > "${targetChildFile}"; wait`,
+		});
+		await until(() => existsSync(targetChildFile));
+		const targetChildPid = Number(readFileSync(targetChildFile, "utf8").trim());
+
+		stopRun(targetJob.id, home);
+		const stoppedTarget = await waitRun(targetJob.id, home, { timeoutMs: 5_000 });
+		assert.equal(stoppedTarget.outcome, "stopped");
+		assert.equal(pidAlive(targetChildPid), false);
+
+		// Unrelated active job and unrelated external process remain completely untouched.
+		assert.equal(pidAlive(activeChildPid), true);
+		assert.equal(pidAlive(outsideProc.pid), true);
+
+		// Read-only orphan scan flags neither the active rexcel job nor the unrelated outside process.
+		const cleanScan = detectWorkerOrphans(home, { workersRoot, minAgeMs: 0, skipCache: true });
+		assert.equal(cleanScan.count, 0, `expected no false positives, got ${JSON.stringify(cleanScan)}`);
+
+		// 4. Spawn a genuine PPID-1 orphan under workersRoot/proj-orphan via double-fork wrapper.
+		const orphanPidFile = join(orphanDir, "orphan.pid");
+		const launcher = spawn("sh", ["-c", `sleep 60 </dev/null >/dev/null 2>&1 & echo $! > "${orphanPidFile}"`], {
+			cwd: orphanDir,
+			stdio: "ignore",
+		});
+		await new Promise<void>((r) => launcher.on("exit", () => r()));
+		await until(() => existsSync(orphanPidFile));
+		const orphanPid = Number(readFileSync(orphanPidFile, "utf8").trim());
+		cleanupPids.push(orphanPid);
+		await until(() => pidAlive(orphanPid));
+
+		// Check if the host reparented it to PPID 1 (true on macOS and standard Linux; skip live PPID-1 check only if a subreaper adopted it).
+		const { execFileSync } = await import("node:child_process");
+		const ppid = Number(execFileSync("ps", ["-o", "ppid=", "-p", String(orphanPid)], { encoding: "utf8" }).trim());
+		if (ppid === 1) {
+			const scan = detectWorkerOrphans(home, { workersRoot, minAgeMs: 0, skipCache: true });
+			assert.equal(scan.count, 1, `expected only the synthetic orphan, got ${JSON.stringify(scan)}`);
+			assert.equal(scan.orphans[0].pid, orphanPid);
+			assert.equal(scan.orphans[0].ppid, 1);
+			assert.equal(scan.orphans[0].subdir, "proj-orphan");
+			assert.equal(scan.orphans[0].command, "sleep");
+			// Strictly read-only: orphan AND unrelated processes are still alive after detection.
+			assert.equal(pidAlive(orphanPid), true);
+			assert.equal(pidAlive(activeChildPid), true);
+			assert.equal(pidAlive(outsideProc.pid), true);
+		}
+
+		// Cleanly stop the unrelated active job at test end.
+		stopRun(activeJob.id, home);
+		await waitRun(activeJob.id, home, { timeoutMs: 5_000 });
+	} finally {
+		for (const p of cleanupPids) {
+			try { process.kill(-p, "SIGKILL"); } catch {}
+			try { process.kill(p, "SIGKILL"); } catch {}
+		}
+		rmSync(workersRoot, { recursive: true, force: true });
+		rmSync(outsideDir, { recursive: true, force: true });
+	}
+});
+
 

@@ -27,6 +27,7 @@ import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
 import { containerOf, trustWorktree } from "./jobs-shared.ts";
 import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
 import { dataCwd, dataFormula, landData, makeDataJob, makeWorktree, worktreeFormula } from "./jobs-worktree.ts";
+import { pgidAlive, reapProcessGroup, reapProcessGroupSync, verifyOwnedProcessGroup } from "./process-tree.ts";
 import { computeSchedulerMetrics, discardStaged, findReusableCheckpoint, oneLine, parseStreamLine, publishFile, validateCheckpoint, type CheckpointSpec, type PublishSpec, type SchedulerMetrics, type StreamEvent } from "./scheduler.ts";
 import { ownerCongestionSignal } from "../usage/congestion.ts";
 export { parseStreamLine };
@@ -123,7 +124,8 @@ export interface RunRecord {
 	closedBy?: string;
 	result?: string;
 	pid?: number;
-	child?: number; // the program's own process group, which outlives a runner that was killed outright
+	child?: number; // the program's own process group leader, which outlives a runner that was killed outright
+	pgid?: number; // explicit process group ID (= child for detached uncontained workers)
 	logFile: string;
 	progress: RunProgress;
 	usage?: { tokens?: number; cost?: number; calls?: number; input?: number; output?: number; cacheRead?: number; cacheWrite?: number; confidence?: string };
@@ -233,17 +235,22 @@ const alive = (pid?: number) => {
 	}
 };
 
-// A runner killed outright can't stop its program, which would go on working (and spending) with nobody listening. The
-// group is ended only if it is still the one this attempt started: a pid can be reused.
-const reapChild = (job: RunRecord) => {
-	if (!job.child || !job.start) return;
-	const r = spawnSync("ps", ["-o", "pgid=,lstart=", "-p", String(job.child)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
-	const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(r.stdout ?? "");
-	if (!m || Number(m[1]) !== job.child || Math.abs(Date.parse(m[2]) - job.start) > 5_000) return;
-	try {
-		process.kill(-job.child, "SIGTERM");
-		event(job, "reaped", `its program (${job.child}) was still running`);
-	} catch {}
+// A runner killed outright can't stop its program, which would go on working (and spending) with nobody listening.
+// Reap the whole process group only if it still belongs to this attempt (guards against PID reuse).
+const reapChild = async (job: RunRecord) => {
+	const pgid = job.pgid ?? job.child;
+	if (!pgid || !job.start || job.contained) return;
+	if (!verifyOwnedProcessGroup(pgid, job.start, { endedAt: job.end })) return;
+	const r = await reapProcessGroup(pgid);
+	if (r.signalled) event(job, "reaped", `its program (${pgid}) was still running${r.escalated ? " (SIGKILL)" : ""}`);
+};
+
+const reapChildSync = (job: RunRecord) => {
+	const pgid = job.pgid ?? job.child;
+	if (!pgid || !job.start || job.contained) return;
+	if (!verifyOwnedProcessGroup(pgid, job.start, { endedAt: job.end })) return;
+	const r = reapProcessGroupSync(pgid);
+	if (r.signalled) event(job, "reaped", `its program (${pgid}) was still running${r.escalated ? " (SIGKILL)" : ""}`);
 };
 
 const reuseCheckpoint = (store: Store, job: RunRecord, prior: RunRecord, home: string): RunRecord => {
@@ -489,10 +496,16 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 
 	return new Promise((done) => {
 		let ended = false;
+		let stopping = false;
+		let childClosed = false;
 		let childPid: number | undefined;
+		let exitReapTimer: ReturnType<typeof setTimeout> | undefined;
+		const signals = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
 		const end = (outcome: string, result: string) => {
 			if (ended) return;
 			ended = true;
+			if (exitReapTimer) clearTimeout(exitReapTimer);
+			for (const sig of signals) process.off(sig, stop);
 			say(`${outcome}: ${result}`);
 			if (outcome === "DONE" || outcome === "VERIFIED") emitRexStatus({ state: "done", title: job.name, msg: result });
 			else if (outcome === "FAILED") emitRexStatus({ state: "error", title: job.name, msg: result });
@@ -500,28 +513,33 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			else emitRexStatus({ state: "clear" });
 			done(settle(store, job, outcome, result, home));
 		};
+		const reapGroup = async (pgid: number, why: string) => {
+			const r = await reapProcessGroup(pgid);
+			if (r.signalled) event(job, "reaped", `${why}: process group ${pgid}${r.escalated ? " (SIGKILL)" : ""}`);
+		};
 		const stop = () => {
-			if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
-			if (childPid) {
-				try {
-					process.kill(-childPid, "SIGTERM");
-				} catch {}
-			}
-			const st = runStaleState(job.id, home);
-			discardStaged(job.publish);
-			if (st.stale && st.outcome === "replaced") {
-				const reason = `superseded by ${st.by ?? "newer job"}`;
-				if (st.by && st.by !== "cancelled") job.replacedBy = { job: st.by, at: Date.now() };
-				job.stale = { ...(st.by && st.by !== "cancelled" ? { by: st.by } : {}), at: Date.now(), reason };
-				event(job, "stale-blocked", reason);
-				end("replaced", reason);
-			} else {
-				end("stopped", "stopped before it finished");
-			}
-			process.exit(1);
+			if (stopping || ended) return;
+			stopping = true;
+			if (exitReapTimer) clearTimeout(exitReapTimer);
+			void (async () => {
+				if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
+				if (childPid) await reapGroup(childPid, "stopped");
+				const st = runStaleState(job.id, home);
+				discardStaged(job.publish);
+				if (st.stale && st.outcome === "replaced") {
+					const reason = `superseded by ${st.by ?? "newer job"}`;
+					if (st.by && st.by !== "cancelled") job.replacedBy = { job: st.by, at: Date.now() };
+					job.stale = { ...(st.by && st.by !== "cancelled" ? { by: st.by } : {}), at: Date.now(), reason };
+					event(job, "stale-blocked", reason);
+					end("replaced", reason);
+				} else {
+					end("stopped", "stopped before it finished");
+				}
+				process.exit(1);
+			})();
 		};
 		// Install signal handlers BEFORE publishing running + pid so an immediate stopRun can never kill us unsettled.
-		for (const sig of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.once(sig, stop); // SIGHUP: its window was closed
+		for (const sig of signals) process.on(sig, stop); // SIGHUP: its window was closed
 
 		const start = Date.now();
 		Object.assign(job, { outcome: "running", start, queueMs: Math.max(0, start - job.set), pid: process.pid, block: process.env.REX_BLOCK });
@@ -533,11 +551,12 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		emitRexStatus({ state: "working", title: job.name, msg: summary });
 
 		const launch = () => {
-			if (ended) return;
+			if (ended || stopping) return;
 			const { bin, args, env, input } = commandOf(store, job, home);
 			const child = spawn(bin, args, { cwd: job.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
 			childPid = child.pid;
 			job.child = child.pid;
+			job.pgid = child.pid;
 			store.write(job);
 			child.stdin.on("error", () => {});
 			child.stdin.end(input === undefined ? "" : `${input}\n`);
@@ -592,36 +611,57 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 				});
 				stream.on("end", () => buf && onLine(buf));
 			}
-			child.on("error", (e) => end("FAILED", `it didn't start: ${e.message}`));
+			child.on("error", (e) => {
+				if (!stopping) end("FAILED", `it didn't start: ${e.message}`);
+			});
+			child.on("exit", () => {
+				if (job.contained || !childPid || childClosed || ended || stopping) return;
+				// If a backgrounded descendant holds stdout/stderr open after the leader exited, reap the process group
+				// after a brief drain window so buffered output flushes without hanging or stranding PPID-1 orphans.
+				exitReapTimer = setTimeout(() => {
+					if (childClosed || ended || stopping || !childPid) return;
+					if (pgidAlive(childPid)) void reapGroup(childPid, "leader exited with surviving children");
+				}, 100);
+				exitReapTimer.unref();
+			});
 			child.on("close", (code) => {
+				childClosed = true;
+				if (exitReapTimer) clearTimeout(exitReapTimer);
+				if (ended || stopping) return;
 				const text = result?.text || lastText || tail;
 				const v = extractVerdict(text, result?.isError || code !== 0, code ?? 1, { allowEmpty: job.kind === "shell" });
 				const finish = () => {
-					if (ended) return;
-					const gate = claimPublish(job.id, home);
-					if (!gate.ok) {
-						discardStaged(job.publish);
-						const staleOutcome = gate.outcome ?? "stopped";
-						const reason = staleOutcome === "replaced" ? `superseded by ${gate.by ?? "newer job"} before publish` : "cancelled before publish";
-						if (gate.by && gate.by !== "cancelled") job.replacedBy = { job: gate.by, at: Date.now() };
-						job.stale = { ...(gate.by && gate.by !== "cancelled" ? { by: gate.by } : {}), at: Date.now(), reason };
-						event(job, "stale-blocked", reason);
-						return end(staleOutcome, reason);
-					}
-					if (v.outcome === "DONE" || v.outcome === "VERIFIED") {
-						if (job.publish) {
-							if (!existsSync(job.publish.from)) return end("FAILED", `missing staged publish output ${job.publish.from}`);
-							publishFile(job.publish.from, job.publish.to, job.id);
-							job.publish.publishedAt = Date.now();
-							event(job, "published", job.publish.to);
+					void (async () => {
+						if (ended || stopping) return;
+						if (!job.contained && childPid && pgidAlive(childPid)) {
+							await reapGroup(childPid, "exited with surviving children");
 						}
-						if (job.checkpoint) {
-							const ck = validateCheckpoint(job.checkpoint, job.cwd);
-							if (!ck.ok) return end("FAILED", ck.error);
-							event(job, "checkpoint-valid", ck.summary);
+						if (ended || stopping) return;
+						const gate = claimPublish(job.id, home);
+						if (!gate.ok) {
+							discardStaged(job.publish);
+							const staleOutcome = gate.outcome ?? "stopped";
+							const reason = staleOutcome === "replaced" ? `superseded by ${gate.by ?? "newer job"} before publish` : "cancelled before publish";
+							if (gate.by && gate.by !== "cancelled") job.replacedBy = { job: gate.by, at: Date.now() };
+							job.stale = { ...(gate.by && gate.by !== "cancelled" ? { by: gate.by } : {}), at: Date.now(), reason };
+							event(job, "stale-blocked", reason);
+							return end(staleOutcome, reason);
 						}
-					}
-					end(v.outcome, v.result);
+						if (v.outcome === "DONE" || v.outcome === "VERIFIED") {
+							if (job.publish) {
+								if (!existsSync(job.publish.from)) return end("FAILED", `missing staged publish output ${job.publish.from}`);
+								publishFile(job.publish.from, job.publish.to, job.id);
+								job.publish.publishedAt = Date.now();
+								event(job, "published", job.publish.to);
+							}
+							if (job.checkpoint) {
+								const ck = validateCheckpoint(job.checkpoint, job.cwd);
+								if (!ck.ok) return end("FAILED", ck.error);
+								event(job, "checkpoint-valid", ck.summary);
+							}
+						}
+						end(v.outcome, v.result);
+					})();
 				};
 				const pubDelayMs = Number(process.env.LOG_RUN_BEFORE_PUBLISH_SLEEP_MS) || 0;
 				if (pubDelayMs > 0) setTimeout(finish, pubDelayMs);
@@ -808,7 +848,7 @@ export const stopRun = (
 	const reason = opts?.reason ?? "stopped before it finished";
 	markRunStale(id, opts?.by ?? "cancelled", home);
 	if (!alive(job.pid)) {
-		reapChild(job);
+		reapChildSync(job);
 		discardStaged(job.publish);
 		if (outcome === "replaced") {
 			if (opts?.by) job.replacedBy = { job: opts.by, at: Date.now() };
@@ -824,7 +864,7 @@ export const stopRun = (
 		if ((e as NodeJS.ErrnoException)?.code !== "ESRCH") throw e;
 		const fresh = store.read(id) ?? job;
 		if (fresh.closed) return fresh;
-		reapChild(fresh);
+		reapChildSync(fresh);
 		if (fresh.publish) fresh.publish.blocked = true;
 		if (outcome === "replaced") {
 			if (opts?.by) fresh.replacedBy = { job: opts.by, at: Date.now() };
@@ -852,7 +892,7 @@ export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home
 			}
 		}
 		if (!job.end && ((job.pid && !alive(job.pid)) || (job.outcome === "queued" && !job.pid && Date.now() - (job.events.at(-1)?.at ?? job.set) > START_MS))) {
-			if (job.pid) reapChild(job);
+			if (job.pid) await reapChild(job);
 			job.recovered = true;
 			const why = job.pid ? "its process died without a result" : "its window never started it";
 			event(job, "recovered", why);
