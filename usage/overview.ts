@@ -4,9 +4,11 @@
 // health, and Reactions history.
 import { existsSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import type { WorkspaceTree } from "../server/activity.ts";
 import { dayStartMs, localDay } from "../server/organs.ts";
 import { price } from "./claudecode.ts";
 import { readPiWorkerJobs } from "./pi-jobs.ts";
+import { buildShadowRoutingSnapshot, classifyPayerFunding, summarizeFunding } from "./shadow-routing.ts";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -304,7 +306,7 @@ const classifyCalls = (calls: CallRow[]) => {
 	});
 };
 
-export function createOverview({ home, getQuota }: { home: string; getQuota: (since?: number) => any }) {
+export function createOverview({ home, getQuota, getTree }: { home: string; getQuota: (since?: number) => any; getTree?: () => WorkspaceTree }) {
 	const cache = new Map<string, { at: number; value: any }>();
 
 	const compute = (dayStr: string) => {
@@ -343,11 +345,28 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 			const allScripts = queryScriptCalls(home, prevFrom, to);
 
 			// Payer breakdown for selected day
-			const payerMap = new Map<string, { id: string; label: string; model: string; who: string; billing: string; harness: string; metered: boolean; turns: number; tokens: Tok; usd: number }>();
+			const payerMap = new Map<
+				string,
+				{
+					id: string;
+					label: string;
+					model: string;
+					who: string;
+					billing: string;
+					harness: string;
+					metered: boolean;
+					turns: number;
+					tokens: Tok;
+					usd: number;
+					cacheReadUsd: number;
+					cacheWriteUsd: number;
+					cacheWriteUnknown: boolean;
+				}
+			>();
 			const touchPayer = (meta: any) => {
 				const cur = payerMap.get(meta.id);
 				if (cur) return cur;
-				const next = { ...meta, turns: 0, tokens: emptyTok(), usd: 0 };
+				const next = { ...meta, turns: 0, tokens: emptyTok(), usd: 0, cacheReadUsd: 0, cacheWriteUsd: 0, cacheWriteUnknown: false };
 				payerMap.set(meta.id, next);
 				return next;
 			};
@@ -378,6 +397,9 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				const p = touchPayer(meta);
 				p.turns++;
 				p.usd += c.costTotal;
+				p.cacheReadUsd += c.costCR;
+				if (c.provider === "anthropic" || c.costCW > 0) p.cacheWriteUsd += c.costCW;
+				else if (c.provider === "google" || c.provider === "agy") p.cacheWriteUnknown = true;
 				addTok(p.tokens, c);
 				addTok(allTok, c);
 
@@ -413,6 +435,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				const p = touchPayer(bucketOf(c.provider, c.model, false, c.provider === "anthropic" ? accountAt(c.ts) : "ap"));
 				p.turns++;
 				p.usd += c.cost;
+				p.cacheWriteUnknown = true;
 				addTok(p.tokens, c.tokens);
 				addTok(allTok, c.tokens);
 				const hb = hourly[Math.max(0, Math.min(23, Math.floor((c.ts - from) / HOUR_MS)))];
@@ -439,6 +462,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 					});
 					p.turns++;
 					p.usd += c.cost;
+					p.cacheWriteUnknown = true;
 					addTok(p.tokens, c.tokens);
 					addTok(allTok, c.tokens);
 					const h = Math.max(0, Math.min(23, Math.floor((c.ts - from) / HOUR_MS)));
@@ -478,6 +502,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				);
 				p.turns += j.calls;
 				p.usd += j.cost;
+				p.cacheWriteUnknown = true;
 				addTok(p.tokens, j.tokens);
 				addTok(allTok, j.tokens);
 				const h = Math.max(0, Math.min(23, Math.floor((j.at - from) / HOUR_MS)));
@@ -501,17 +526,36 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				const p = touchPayer({ id: "google-decision", label: "Gemini API · Decision 2", model: "gemini-decision-2", who: "AP", billing: "Metered", harness: "pi", metered: true });
 				p.turns += decCallsDay;
 				p.usd += decCostDay;
+				p.cacheWriteUnknown = true;
 				p.tokens.input += Math.round(decCostDay * 10_000_000);
 			}
 
+			const anthropicOverage = Boolean(quota?.anthropic?.overageInUse);
+			const anthropicVerified = Boolean(quota?.anthropic?.windows?.["5h"] || quota?.anthropic?.windows?.["7d"]);
 			const order = ["anthropic-threads", "anthropic-threads-personal", "anthropic-cc", "anthropic-cc-personal", "google-api", "google-api-personal", "google-helium", "google-helium-personal", "google-decision", "agy-key", "agy-pro", "openai"];
 			const payers = [...payerMap.values()]
 				.sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99))
-				.map((p) => ({
-					...p,
-					usd: round4(p.usd),
-					cacheHitRate: round4(hitRate(p.tokens)),
-				}));
+				.map((p) => {
+					const isAnthropic = p.id.startsWith("anthropic-");
+					const funding = classifyPayerFunding({
+						id: p.id,
+						usd: p.usd,
+						overageActive: isAnthropic && anthropicOverage,
+						entitlementVerified: isAnthropic && anthropicVerified,
+					});
+					const { cacheWriteUnknown, ...rest } = p;
+					return {
+						...rest,
+						usd: round4(p.usd),
+						cacheHitRate: round4(hitRate(p.tokens)),
+						cacheReadUsd: round4(p.cacheReadUsd),
+						cacheWriteUsd: cacheWriteUnknown ? ("unknown" as const) : round4(p.cacheWriteUsd),
+						...funding,
+					};
+				});
+
+			const fundingSummary = summarizeFunding(payers);
+			const shadow = buildShadowRoutingSnapshot({ home, tree: getTree?.(), quota, observedPayers: payers, now });
 
 			const meteredUsd = payers.filter((p) => p.metered).reduce((s, p) => s + p.usd, 0);
 			const planEquivUsd = payers.filter((p) => !p.metered).reduce((s, p) => s + p.usd, 0);
@@ -618,12 +662,14 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 					calls: dayCalls.length + dayCc.length + dayPiJobs.reduce((s, j) => s + j.calls, 0) + decCallsDay,
 					tokens: allTok,
 					laptops,
+					funding: fundingSummary,
 				},
 				quota: {
 					anthropic: quota?.anthropic ?? null,
 					agy: quota?.agy ?? null,
 				},
 				payers,
+				shadow,
 				hourly: hourly.map((h) => ({
 					...h,
 					anthropic: round4(h.anthropic),

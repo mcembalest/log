@@ -506,6 +506,7 @@ blockquote.lead {
 <a href="#cfg-workers">Workers</a>
 <a href="#cfg-nightly">Nightly jobs</a>
 <a href="#cfg-backup">When a model is down</a>
+<a href="#cfg-routing">Account routing (shadow)</a>
 <a href="#cfg-codemode">Codemode &amp; sub-calls</a>
 <a href="#cfg-limits">Limits and alerts</a>
 <a href="#cfg-memory">Memory</a>
@@ -534,8 +535,8 @@ blockquote.lead {
  <h2 id="explore"><a href="#explore">Explore the docs</a></h2>
  <div class="links">
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
- <a href="#config-reference">Configuration <span>72 settings</span></a>
- <a href="#module-reference">Module reference <span>103 modules</span></a>
+ <a href="#config-reference">Configuration <span>78 settings</span></a>
+ <a href="#module-reference">Module reference <span>104 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#quickstart">Quickstart →</a></footer></section>
@@ -636,13 +637,13 @@ return { s1: s1.answers.keep.choice, s2: s2.text, model: s2.model };</code></pre
 <section id="config-reference" data-file="server/config.ts">
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code> · 72 settings</p>
+ <p class="lead"><code>config.json</code> · 78 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
  <h2 id="settings"><a href="#settings">Settings by group</a></h2>
- <div class="links"><a href="#cfg-activity">Global activity<span>Which rooms, threads, plugins and nightly jobs run on their own</span></a><a href="#cfg-threads">Threads<span>What answers you, here and in every thread</span></a><a href="#cfg-workers">Workers<span>What runs a job that doesn't say</span></a><a href="#cfg-nightly">Nightly jobs<span>The jobs Log starts on its own each night</span></a><a href="#cfg-backup">When a model is down<span>Which model takes over, and for how long</span></a><a href="#cfg-codemode">Codemode &amp; sub-calls<span>Budgets and parallelism for scripts and child models</span></a><a href="#cfg-limits">Limits and alerts<span>How much waits on you, and what counts as expensive</span></a><a href="#cfg-memory">Memory<span>What Log looks up before it answers</span></a><a href="#cfg-local">Local model<span>A model running on your own machine</span></a><a href="#cfg-backups">Backups<span>Daily local snapshots and encrypted off-machine R2 backups</span></a><a href="#cfg-wiring">Connections<span>The outside services Log is wired to</span></a><a href="#cfg-system">System<span>Plugins, ports, timezone and Rex session</span></a><a href="#cfg-places">Folders<span>Where Log's files live, relative to your home folder</span></a><a href="#cfg-organs">Organ threads<span>Which thread ID plays each organ's role (0 = unset)</span></a></div>
+ <div class="links"><a href="#cfg-activity">Global activity<span>Which rooms, threads, plugins and nightly jobs run on their own</span></a><a href="#cfg-threads">Threads<span>What answers you, here and in every thread</span></a><a href="#cfg-workers">Workers<span>What runs a job that doesn't say</span></a><a href="#cfg-nightly">Nightly jobs<span>The jobs Log starts on its own each night</span></a><a href="#cfg-backup">When a model is down<span>Which model takes over, and for how long</span></a><a href="#cfg-routing">Account routing (shadow)<span>Shadow-only domain assignment for Usage and dry-run routing plans; never switches live models or runs probes</span></a><a href="#cfg-codemode">Codemode &amp; sub-calls<span>Budgets and parallelism for scripts and child models</span></a><a href="#cfg-limits">Limits and alerts<span>How much waits on you, and what counts as expensive</span></a><a href="#cfg-memory">Memory<span>What Log looks up before it answers</span></a><a href="#cfg-local">Local model<span>A model running on your own machine</span></a><a href="#cfg-backups">Backups<span>Daily local snapshots and encrypted off-machine R2 backups</span></a><a href="#cfg-wiring">Connections<span>The outside services Log is wired to</span></a><a href="#cfg-system">System<span>Plugins, ports, timezone and Rex session</span></a><a href="#cfg-places">Folders<span>Where Log's files live, relative to your home folder</span></a><a href="#cfg-organs">Organ threads<span>Which thread ID plays each organ's role (0 = unset)</span></a></div>
  <footer><a href="#models">← Models and workers</a>
  <a class="next" href="#cfg-activity">Global activity →</a></footer></section>
 <section id="cfg-activity" data-file="server/config.ts">
@@ -814,6 +815,46 @@ bun server/config.ts apply my.json</code></pre></div>
 
    </article>
  <footer><a href="#cfg-nightly">← Nightly jobs</a>
+ <a class="next" href="#cfg-routing">Account routing (shadow) →</a></footer></section>
+<section id="cfg-routing" data-file="server/config.ts">
+ <div class="eyebrow">Configuration</div><h1 tabindex="-1">Account routing (shadow)</h1>
+ <p class="lead">Shadow-only domain assignment for Usage and dry-run routing plans; never switches live models or runs probes</p><article>
+   <h2 id="routing.mode"><a href="#routing.mode">routing.mode</a></h2>
+   <p>Evaluates domain and billing plans passively in Usage without switching live models or sending probes.</p>
+   <div class="meta">Type <code>choice</code> Default <code>&quot;shadow&quot;</code></div>
+   <div class="meta">Options <code>off</code> <code>shadow</code></div>
+   </article>
+<article>
+   <h2 id="routing.defaultDomain"><a href="#routing.defaultDomain">routing.defaultDomain</a></h2>
+   <p>Fallback domain for threads with no room or thread override.</p>
+   <div class="meta">Type <code>choice</code> Default <code>&quot;personal&quot;</code></div>
+   <div class="meta">Options <code>work</code> <code>personal</code></div>
+   </article>
+<article>
+   <h2 id="routing.workRooms"><a href="#routing.workRooms">routing.workRooms</a></h2>
+   <p>Rooms assigned to the work domain (cascades to subrooms and artifacts inside).</p>
+   <div class="meta">Type <code>ids</code> Default <code>[]</code></div>
+
+   </article>
+<article>
+   <h2 id="routing.personalRooms"><a href="#routing.personalRooms">routing.personalRooms</a></h2>
+   <p>Rooms assigned to the personal domain (cascades to subrooms and artifacts inside).</p>
+   <div class="meta">Type <code>ids</code> Default <code>[]</code></div>
+
+   </article>
+<article>
+   <h2 id="routing.workThreads"><a href="#routing.workThreads">routing.workThreads</a></h2>
+   <p>Individual thread overrides for the work domain (overrides room assignment).</p>
+   <div class="meta">Type <code>ids</code> Default <code>[]</code></div>
+
+   </article>
+<article>
+   <h2 id="routing.personalThreads"><a href="#routing.personalThreads">routing.personalThreads</a></h2>
+   <p>Individual thread overrides for the personal domain (overrides room assignment).</p>
+   <div class="meta">Type <code>ids</code> Default <code>[]</code></div>
+
+   </article>
+ <footer><a href="#cfg-backup">← When a model is down</a>
  <a class="next" href="#cfg-codemode">Codemode &amp; sub-calls →</a></footer></section>
 <section id="cfg-codemode" data-file="server/config.ts">
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Codemode &amp; sub-calls</h1>
@@ -859,7 +900,7 @@ bun server/config.ts apply my.json</code></pre></div>
    <div class="meta">Type <code>number</code> Default <code>8</code></div>
 
    </article>
- <footer><a href="#cfg-backup">← When a model is down</a>
+ <footer><a href="#cfg-routing">← Account routing (shadow)</a>
  <a class="next" href="#cfg-limits">Limits and alerts →</a></footer></section>
 <section id="cfg-limits" data-file="server/config.ts">
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Limits and alerts</h1>
@@ -1135,8 +1176,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts">
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">103 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>31 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>19 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>19 modules · <code>usage/</code></span></a></div>
+ <p class="lead">104 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>31 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>19 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>20 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server">
@@ -2266,7 +2307,7 @@ messages, and jobs for a todo modal).</p>
  <a class="next" href="#mod-usage">Usage &amp; Telemetry →</a></footer></section>
 <section id="mod-usage" data-file="usage">
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Usage &amp; Telemetry</h1>
- <p class="lead">19 modules · <code>usage/</code></p><article>
+ <p class="lead">20 modules · <code>usage/</code></p><article>
   <h2 id="usage/claudecode.ts"><a href="#usage/claudecode.ts">usage/claudecode.ts</a></h2>
   <p>What Claude Code costs on this machine, read from its own session logs: ~/.claude/projects/&lt;project&gt;/&lt;session&gt;.jsonl
 and &lt;session&gt;/subagents/**/*.jsonl. Every Claude Code session counts, the user's own and the workers', so this is the spend
@@ -2520,6 +2561,15 @@ flow.ts --daily runs it once a day, after the flow triggers.</p>
 accounting, alerts, acknowledgements and all database writes with the owner.</p>
   <details><summary>Exports (2)</summary><code>Snapshot</code> <code>createCostReader</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/read-cost.ts">View source ↗</a></article>
+<article>
+  <h2 id="usage/shadow-routing.ts"><a href="#usage/shadow-routing.ts">usage/shadow-routing.ts</a></h2>
+  <p>Shadow-only account routing projection and four-way Usage billing clarity.
+Strictly passive and read-only: distinguishes plan-included allowance ($0 cash overage), credit-funded API valuation
+(token-priced equivalent against a credit pool), actual net cash / billed overage, and unknown/unverified balances,
+and projects Log = f(config) room+thread domain overrides onto harness/account-routing.ts without ever switching
+live models, mutating failover, or issuing paid probes.</p>
+  <details><summary>Exports (20)</summary><code>FundingCategory</code> <code>DomainId</code> <code>BalanceState</code> <code>PayerFundingInput</code> <code>PayerFundingClassification</code> <code>FundingSummary</code> <code>ShadowDomainConfig</code> <code>DomainResolution</code> <code>ShadowRouteSummary</code> <code>ShadowFailoverSummary</code> <code>ShadowGateSummary</code> <code>ShadowRoutingSnapshot</code> <code>ObservedPayerRow</code> <code>fundingCategoryForBillingClass</code> <code>classifyPayerFunding</code> <code>summarizeFunding</code> <code>readShadowDomainConfig</code> <code>resolveThreadDomain</code> <code>ShadowSnapshotOptions</code> <code>buildShadowRoutingSnapshot</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/shadow-routing.ts">View source ↗</a></article>
 <article>
   <h2 id="usage/telemetry.ts"><a href="#usage/telemetry.ts">usage/telemetry.ts</a></h2>
   <p>log's telemetry: pi's own spans and metrics (pi-durable phases, pi-ai model calls, harness tool spans), stored by chord's
