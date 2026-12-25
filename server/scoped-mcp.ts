@@ -31,7 +31,7 @@ function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 		if (!allowed.has(item.id)) return;
 		const parent = item.home ?? root;
 		result.set(item.id, { id: item.id, title: (item.title ?? "").slice(0, 160), kind,
-			...(item.id !== root && allowed.has(parent) && { parent }) });
+			...(kind !== "archived" && item.id !== root && allowed.has(parent) && { parent }) });
 	}
 	add({ id: root, title: "Main" }, "room");
 	for (const room of rooms) add(room, "room");
@@ -75,8 +75,10 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		activity: db.prepare("SELECT count(*) AS entries, max(id) AS latest FROM entries WHERE conversation_id=?").get(a.thread),
 		standing: db.prepare("SELECT count(*) AS asks FROM standing WHERE state='live' AND id IN (SELECT max(id) FROM standing WHERE cid=? AND history=0 GROUP BY key)").get(a.thread),
 	}));
-	read("job_status", "Recent worker jobs and runs owned by this thread.", thread.extend({ limit: page, ...archive }), async a => ({
-		thread: a.thread, jobs: db.prepare("SELECT id, kind, status, started FROM runs WHERE thread=? AND kind IN ('job','run') ORDER BY started DESC,id DESC LIMIT ?").all(String(a.thread), a.limit),
+	read("job_status", "Recent durable tasks and worker jobs owned by this thread.", thread.extend({ limit: page, ...archive }), async a => ({
+		thread: a.thread,
+		tasks: db.prepare("SELECT id, status FROM tasks WHERE conversation_id=? ORDER BY id DESC LIMIT ?").all(a.thread, a.limit),
+		jobs: db.prepare("SELECT id, kind, status, started FROM runs WHERE thread=? AND kind IN ('job','run') ORDER BY started DESC,id DESC LIMIT ?").all(String(a.thread), a.limit),
 	}));
 	read("artifact_versions", "Artifact version numbers and dates.", thread.extend({ limit: page }), async (a, items) => {
 		if (items.get(a.thread)?.kind !== "artifact") throw Error();

@@ -10,9 +10,19 @@ import { listener } from "./scoped-mcp.ts";
 test("loopback MCP authenticates, scopes and rechecks after asynchronous reads", async t => {
 	const home = mkdtempSync(tmpdir() + "/log-mcp-");
 	const db = new DatabaseSync(":memory:");
+	db.exec(`
+		CREATE TABLE entries(id,conversation_id);
+		INSERT INTO entries VALUES(4,2),(5,3),(6,7);
+		CREATE TABLE standing(id,cid,key,state,history);
+		INSERT INTO standing VALUES(1,2,'a','live',0),(2,2,'a','replaced',0);
+		CREATE TABLE tasks(id,status,conversation_id);
+		INSERT INTO tasks VALUES(1,'waiting',2),(2,'hidden',3);
+		CREATE TABLE runs(id,kind,status,started,thread TEXT);
+		INSERT INTO runs VALUES(1,'job','done',5,'2'),(2,'job','hidden',6,'3');
+	`);
 	const key = randomBytes(32).toString("hex");
 	const file = home + "/mcp-grants.json";
-	writeFileSync(file, JSON.stringify([{ app: "test", sha256: createHash("sha256").update(key).digest("hex"), threads: [2] }]));
+	writeFileSync(file, JSON.stringify([{ app: "test", sha256: createHash("sha256").update(key).digest("hex"), threads: [2, 7, 8], archived: true }]));
 	let revoke = false;
 	const entries = async () => {
 		if (revoke) writeFileSync(file, "[]");
@@ -20,8 +30,8 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 			{ type: "text", text: "visible" }, { type: "toolCall", arguments: "hidden" },
 		] }] }] };
 	};
-	const http = listener({ home, harness: { conversation: () => ({ entries }) } } as any,
-		() => ({ root: 1, rooms: [{ id: 2 }, { id: 3, title: "hidden" }], artifacts: [] }), db);
+	const http = listener({ home, harness: { conversation: () => ({ entries }), snapshot: () => ({ versions: [{ n: 1, at: 10, source: "hidden" }] }) } } as any,
+		() => ({ root: 1, rooms: [{ id: 2 }, { id: 3, title: "hidden" }], artifacts: [{ id: 8 }] }), db);
 	t.after(() => { http.close(); db.close(); rmSync(home, { recursive: true }); });
 	http.listen(0, "127.0.0.1");
 	await once(http, "listening");
@@ -41,7 +51,14 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 	assert.deepEqual((await rpc("server/discover", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } })).supportedVersions, ["2026-07-28"]);
 	assert.equal((await rpc("tools/list", {})).tools.length, 6);
 	const call = (name: string, args: object) => rpc("tools/call", { name, arguments: args });
-	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [{ id: 2, title: "", kind: "room" }]);
+	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [{ id: 2, title: "", kind: "room" }, { id: 8, title: "", kind: "artifact" }]);
+	assert.equal((await call("thread_tree", { archived: true })).structuredContent.threads.at(-1).id, 7);
+	assert.equal((await call("atlas", { thread: 2 })).structuredContent.standing.asks, 0);
+	const state = (await call("job_status", { thread: 2 })).structuredContent;
+	assert.equal(state.tasks[0].status, "waiting");
+	assert.equal(state.jobs[0].status, "done");
+	assert.equal((await call("artifact_versions", { thread: 8 })).structuredContent.versions[0].n, 1);
+	assert.equal((await call("history_search", { thread: 2, query: "vis" })).structuredContent.matches[0].id, 4);
 	assert.equal((await call("entry_read", { thread: 3, id: 4 })).isError, true);
 	assert.equal((await call("entry_read", { thread: 2, id: 4 })).structuredContent.text, "visible");
 	revoke = true;
