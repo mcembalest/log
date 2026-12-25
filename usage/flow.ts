@@ -54,12 +54,13 @@ const findStartId = (db: DatabaseSync, targetMs: number): number => {
 	}
 	return Math.max(2701, lo - 500);
 };
-const triggerOf = (k: string, meta: string | null) =>
+const triggerOf = (k: string, meta: string | null, mailFrom?: string | null) =>
 	k === "log.user" ? { cls: "max", src: "User" }
 	: k === "log.event" ? { cls: "machine", src: "clocks", wake: /^\[event · daily round\]/.test(meta ?? "") }
+	: meta === "mail" ? ((s) => ({ cls: "talk", src: s === "clocks" ? "other" : s }))(fromBy(mailFrom ?? null))
 	: ((s) => ({ cls: ["jobs", "clocks", "other"].includes(s) ? "machine" : "talk", src: s }))(fromBy(meta));
 
-type FlowRow = { id: number; c: number; k: string; t: number | null; meta: string | null; cost: number | null; stop: string | null; content: string | null };
+type FlowRow = { id: number; c: number; k: string; t: number | null; meta: string | null; mailFrom: string | null; byTask: number | null; cost: number | null; stop: string | null; content: string | null };
 
 // Everything in [from, to), as plain lists the summaries below cut by window.
 export const read = (home, from, to) => {
@@ -72,16 +73,20 @@ export const read = (home, from, to) => {
 	const startId = findStartId(db, from - 3 * DAY);
 	const prior = db.prepare(
 		`SELECT json_extract(record, '$.kind') k,
-		        CASE json_extract(record, '$.kind') WHEN 'log.third' THEN json_extract(record, '$.data.by') WHEN 'log.event' THEN json_extract(record, '$.data.text') END meta
+		        CASE json_extract(record, '$.kind') WHEN 'log.third' THEN json_extract(record, '$.data.by') WHEN 'log.event' THEN json_extract(record, '$.data.text') END meta,
+		        CASE json_extract(record, '$.kind') WHEN 'log.third' THEN json_extract(record, '$.data.letters[0].by') END mailFrom
 		 FROM entries
 		 WHERE conversation_id = ? AND id < ? AND id > 2700
 		   AND json_extract(record, '$.kind') IN ('log.user', 'log.third', 'log.event')
+		   AND NOT (json_extract(record, '$.kind') = 'log.third' AND json_extract(record, '$.data.by') = 'mail' AND json_extract(record, '$.byTaskId') IS NOT NULL)
 		 ORDER BY id DESC LIMIT 1`,
 	);
 	const stmt = db.prepare(
 		`SELECT id, conversation_id c, json_extract(record, '$.kind') k,
 		        CASE json_extract(record, '$.kind') WHEN 'pi.assistant' THEN json_extract(record, '$.model[0].timestamp') ELSE json_extract(record, '$.data.at') END t,
 		        CASE json_extract(record, '$.kind') WHEN 'log.third' THEN json_extract(record, '$.data.by') WHEN 'log.event' THEN json_extract(record, '$.data.text') END meta,
+		        CASE json_extract(record, '$.kind') WHEN 'log.third' THEN json_extract(record, '$.data.letters[0].by') END mailFrom,
+		        json_extract(record, '$.byTaskId') byTask,
 		        CASE json_extract(record, '$.kind') WHEN 'pi.assistant' THEN json_extract(record, '$.model[0].usage.cost.total') END cost,
 		        CASE json_extract(record, '$.kind') WHEN 'pi.assistant' THEN json_extract(record, '$.model[0].stopReason') END stop,
 		        CASE WHEN json_extract(record, '$.kind') = 'pi.assistant' AND json_extract(record, '$.model[0].stopReason') IN ('stop', 'end_turn', 'endTurn')
@@ -91,20 +96,21 @@ export const read = (home, from, to) => {
 		 ORDER BY id`,
 	);
 	for (const row of stmt.iterate(startId) as Iterable<FlowRow>) {
-		const { id, c, k, t, meta } = row;
+		const { id, c, k, t, meta, mailFrom, byTask } = row;
 		if (k === "log.user" || k === "log.third" || k === "log.event") {
-			last[c] = triggerOf(k, meta);
+			const isMidTurnMail = k === "log.third" && meta === "mail" && byTask != null;
+			if (!isMidTurnMail) last[c] = triggerOf(k, meta, mailFrom);
 			if (!(t != null && t >= from && t < to)) continue;
 			if (k === "log.user") msgs.push({ t, c, kind: "user", src: "User" });
-			else if (k === "log.third") msgs.push({ t, c, kind: "third", src: fromBy(meta) });
+			else if (k === "log.third") msgs.push({ t, c, kind: "third", src: fromBy(meta === "mail" ? mailFrom : meta) });
 			else msgs.push({ t, c, kind: "event", src: /^\[(job|event) · \d\d:\d\d(:\d\d)? · cel|cel\(/.test(meta ?? "") ? "jobs" : "clocks" });
 		} else if (k === "pi.assistant") {
 			if (!(t != null && t >= from && t < to)) continue;
 			const cost = row.cost ?? 0;
 			if (cur[c] === undefined) {
 				if (!(c in last)) {
-					const p = prior.get(c, id) as { k: string; meta: string | null } | undefined;
-					last[c] = p ? triggerOf(p.k, p.meta) : null;
+					const p = prior.get(c, id) as { k: string; meta: string | null; mailFrom: string | null } | undefined;
+					last[c] = p ? triggerOf(p.k, p.meta, p.mailFrom) : null;
 				}
 				cur[c] = last[c] ?? { cls: "machine", src: "clocks" };
 			}

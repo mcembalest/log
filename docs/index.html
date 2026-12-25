@@ -82,7 +82,7 @@
     <a href="#cfg-system">System</a>
     <a href="#cfg-places">Folders</a>
     <a href="#cfg-organs">Organ threads</a>
-    <div class="group">Codebase (97)</div>
+    <div class="group">Codebase (98)</div>
     <a href="#mod-server">Server &amp; Config</a>
     <a href="#mod-harness">Harness &amp; Models</a>
     <a href="#mod-workers">Workers &amp; Containment</a>
@@ -99,7 +99,7 @@
       <div><b>69</b>Declarative settings</div>
       <div><b>10</b>Thread &amp; worker models</div>
       <div><b>6</b>Toggleable plugins</div>
-      <div><b>97</b>Documented modules</div>
+      <div><b>98</b>Documented modules</div>
     </div>
 
     <h2 id="architecture">Architecture</h2>
@@ -735,7 +735,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>ListenerParams</code> <code>ListenerRow</code> <code>Listener</code> <code>ListenerStats</code> <code>ListenerEvent</code> <code>ListenerRef</code> <code>ListenerSource</code> <code>ListenerStore</code> <code>TICK_MS</code> <code>MAX_PER_THREAD</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/night.ts</code><span class="muted">447 LOC</span></div>
+      <div class="mod-head"><code>server/night.ts</code><span class="muted">463 LOC</span></div>
       <p>The night's fixed routine. At one local time (config `routine`, default 23:30) the server sets the routine's jobs<br>as ordinary jobs, the way any thread would (startRun, with a brief and a todo); there is no AI planning step, no<br>Tonight card, no hourly ticks and no morning note: a fixed<br>routine, no card. The jobs are listed in ROUTINE below or in the config's `jobs`; their reports go to each todo's<br>owner as usual. NIGHT.md keeps the rule for what may run unattended.<br>When, whether, which jobs, on what and whose account: the config's nightly.* (config.ts). State:<br>log_state &quot;night-state&quot;: { last (the<br>night's date, named by the routine's own date), runs: [{ night, at, name, todo, kind, set|error, id, dir }] }. It<br>fires at most once a night; after downtime it runs once on the next start if the time passed unfired, never twice.<br>The morning list of landed commits (Todos) carries one line per job from nightResults(since).</p>
       <div class="exports"><code>RoutineJob</code> <code>NightConfig</code> <code>NightRunRecord</code> <code>DigestResult</code> <code>StartNightOptions</code> <code>ROUTINE</code> <code>COPY_NAME</code> <code>readConfig</code> <code>nightOf</code> <code>nightRun</code></div>
     </article>
@@ -987,7 +987,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>CelThemeState</code> <code>THEMES</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">917 LOC</span></div>
+      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">972 LOC</span></div>
       <p>Workers. A job is one program that Rex starts, supervised by this file and written to one record. Nothing is typed into<br>a terminal and no screen is read: the prompt goes in on stdin, and the outcome is the program's structured result and<br>exit code.<br>  startRun   writes the record (&lt;home&gt;/jobs/ID.json, and its row in log.sqlite's runs), then asks Rex for a window<br>             in the `jobs` session running `runner.ts exec ID`.<br>  execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.<br>  sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.<br>A job settles DONE, VERIFIED, FAILED, stopped, or &quot;asking&quot;: its last line was ASK:, the record stays open, and<br>replyRun resumes the same conversation with the answer.</p>
       <div class="exports"><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>makeRunId</code> <code>extractVerdict</code> <code>DepCheck</code></div>
     </article>
@@ -1107,7 +1107,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   </div>
 </section>
 <section class="sub" id="mod-usage">
-  <h3>Usage &amp; Telemetry <span class="muted">(17 modules)</span></h3>
+  <h3>Usage &amp; Telemetry <span class="muted">(18 modules)</span></h3>
   <p class="lead-sm">Per-turn spans, token accounting, plan quotas, and cost history.</p>
   <div class="mod-grid">
     <article class="mod">
@@ -1131,7 +1131,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>UsageCost</code> <code>ModelUsage</code> <code>UsageModels</code> <code>UsageSnapshot</code> <code>COMPACT_AT</code> <code>CONTEXT_LIMIT</code> <code>compaction</code> <code>QUOTA</code> <code>stream</code> <code>snapshot</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>usage/costhistory.ts</code><span class="muted">836 LOC</span></div>
+      <div class="mod-head"><code>usage/costhistory.ts</code><span class="muted">868 LOC</span></div>
       <p>log's cost, per minute, hour or day, and why each dollar was spent, for the Cost explorer<br>(web/src/components/CostExplorer.tsx) and the contact card's Usage. Read-only.<br>Source: every pi.assistant entry in log.sqlite carries its model call's usage (tokens and cost), a timestamp and its<br>thread (conversation_id), back to log's first message, so the series covers log's whole life. Compaction summaries<br>are model calls too but leave no usage in the transcript:<br>- Since telemetry began, telemetry.sqlite has every request (pi.ai.request spans); one whose response.id<br>  matches no pi.assistant entry is a compaction call, counted at its own time, on the thread whose pi.compaction<br>  entry it wrote (ended within a few seconds of it). A call that started within 1 s of such a call and wrote no<br>  entry of its own (a parallel compaction whose summary was dropped) goes on that call's thread.<br>- Before that, the lifetime snapshots (cost.ts, log_state &quot;usage&quot;) count them: the gap between two snapshots and the calls in<br>  between is put on that interval's compaction entries (split evenly), or on the later snapshot's bucket when there<br>  were none, as &quot;other&quot;.<br>- The reference is pi-durable's own ledger: each conversation's pi.usage document, written in the same commit as each<br>  response, compaction calls included (models and tools buckets). `ledger` reports it against the series: ledger -<br>  total (gap), and the threads whose own gap is over $0.01. A gap after telemetry began (a compaction call that<br>  finished as log restarted, so its span was never flushed) is placed on that thread's compaction entries that no<br>  span matched (placed), as compactionCall cost, never more than the whole gap; what can't be placed stays in gap,<br>  and flag says |gap| &gt; $0.01.<br>Claude Code (claudecode.ts): every Claude Code session on this machine (~/.claude/projects), the user's own and the<br>workers', priced with the same published table. A series of its own, `claudeCode`, never part of log's total: per<br>bucket { total, calls, cwds }, and overall { total, calls, models, cwds: { folder: { cost, calls } }, unpriced, fast,<br>first (the oldest call still on disk) }. A folder is where its session started.<br>Each call also has a source (sourceOf), since a cel's agent keeps the folder it was first started in whatever job it<br>is given: `sources` beside `cwds` (per bucket { key: cost }, overall { key: { cost, calls } }), keyed<br>- job:&lt;name&gt;: a Rexcel job whose record ($REXCEL_HOME/jobs/*.json, jobSessions) names the call's session; when one<br>  session served several jobs, the one whose run started last at or before the call;<br>- brief:&lt;name&gt;: else, the brief the session's own prompts last named by then (rexcel/briefs/BRIEF-&lt;name&gt;, or $LOG_HOME/Workers/briefs/BRIEF-&lt;name&gt;);<br>- temp:&lt;word&gt;: else, a folder under the OS temp folder (T/&lt;word&gt;-…/…, e.g. the ReOrdering benchmark's<br>  reorder-haiku-plos-…-1/work/chunks): &lt;word&gt;, the folder name's first word only, so one-off runs add up as one<br>  source. The full folder name stays as the run's label: sources[key].labels { folder: { cost, calls } };<br>- cwd:&lt;folder&gt;: else, the folder, as in cwds.<br>Why each call's cache write happened (its cause), per thread, calls in id order:<br>- turn: cacheRead &gt;= 50% of the context (input + cacheRead + cacheWrite), or the thread's first call: new content;<br>- compaction: otherwise, and a pi.compaction came since the thread's previous call: the rewritten summary prefix;<br>- idle: otherwise (nearly always &gt; 1h since the previous call: the 1h prompt cache expired).<br>A turn after a gap that the keep-warm pinger (removed) kept warm reads the cache, so it is a turn by the first rule, not idle.<br>- warm: a cache-warming ping (the keep-warm pinger, since removed): a pi.ai.request span whose parent is a log.warm span, on that span's<br>  log.thread. Its whole cost is the cause (the span has no per-part costs). Pings write no transcript entry and no<br>  pi.usage, so they are never taken for compaction calls, and the ledger check leaves them out (ledger.warm says how<br>  much). Per bucket `warm` counts them; `calls` stays the transcript's calls.<br>Each bucket splits its cost by cause: io (output + input), cacheRead, turn, idle, compaction (the three writes) and<br>compactionCall (telemetry's compaction calls and the snapshots' &quot;other&quot;), query (a model a script called: llm_query and<br>models.complete in codemode, whose request span sits under a pi.tool phase), and by thread.<br>Moments: log_state &quot;moments&quot; ($LOG_MOMENTS, a file, in tests), a list of { date (ISO, optionally with a time), title, kind: life|build|tool|shock,<br>note?, link? }, curated by log; served as is. Shocks: days whose cost is more than SHOCK x the median of the 14 days<br>before (days with any cost), and at least $1, flagged for the view as unlabelled ticks the moments can explain.<br>GET /api/cost/daily[?by=hour] → lifetime: { by, days, total, models, causes, threads, titles, first, last, moments,<br>shocks, reconciled, ledger, claudeCode, warm }.<br>GET /api/cost/daily?by=minute|hour|day&amp;from=&lt;ms&gt;&amp;to=&lt;ms&gt;&amp;calls=1 → a window (from defaults to local midnight today,<br>to to now; any of from, to, calls=1 or by=minute asks for one): the same, with window: { from, to }, lifetime (the<br>lifetime total) and, with calls=1, calls: [{ at, thread, title, model, tokens, cost, cause }], compaction calls<br>included. Cached for one shared snapshot<br>(checked at most every 30s). A window's ledger, reconciled and lifetime are the lifetime ones.</p>
       <div class="exports"><code>CAUSES</code> <code>jobSessions</code> <code>jobRuns</code> <code>sourceOf</code> <code>tempKey</code> <code>tempLabel</code> <code>readAll</code> <code>dailyCost</code> <code>itemThreads</code> <code>ACK_STEP</code></div>
     </article>
@@ -1141,7 +1141,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>FeedbackLineInput</code> <code>FeedbackNote</code> <code>line</code> <code>startFeedback</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>usage/flow.ts</code><span class="muted">354 LOC</span></div>
+      <div class="mod-head"><code>usage/flow.ts</code><span class="muted">360 LOC</span></div>
       <p>Log's daily flow, as code: messages between its organs, model cost, jobs; the diagram; and the<br>triggers that wake the Usage thread (the Usage thread) only when something trips. No model calls. Reads log.sqlite and<br>$LOG_HOME/jobs read-only; writes only through state.ts (log_state store &quot;flow&quot;, key = the day) and the PNG.<br>Usage: bun usage/flow.ts [--days N, default 30] [--json] [--svg [file]] [--png [file]]<br>                           [--triggers [--dry]]   print the tripped notes (--dry: write nothing)<br>                           [--daily]              the 06:00 run: store the 30 days, redraw the PNG, print {notes} as JSON<br>log.ts runs --daily once a day (which also runs usage/reactions.ts) and posts each note to the Usage thread (by: &quot;Usage (flow)&quot;), as backup.ts is run.</p>
       <div class="exports"><code>read</code> <code>summarize</code> <code>triggers</code> <code>drawSvg</code> <code>drawPng</code></div>
     </article>
@@ -1156,9 +1156,14 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>linesOf</code> <code>handleOtel</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>usage/overview.ts</code><span class="muted">624 LOC</span></div>
+      <div class="mod-head"><code>usage/overview.ts</code><span class="muted">673 LOC</span></div>
       <p>Fast, unified Usage overview &amp; 7-day Health rollup (GET /api/usage/overview?day=YYYY-MM-DD).<br>Binary-searches entries(id) for the window start so a single read-only SQLite pass finishes in ~80 ms (cached 15 s),<br>surfacing AP/Personal payer attribution, stacked hourly composition, cache anatomy, Decisions API ROI, thread context<br>health, and Reactions history.</p>
       <div class="exports"><code>createOverview</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/pi-jobs.ts</code><span class="muted">67 LOC</span></div>
+      <p>Non-Claude-Code worker jobs (Gemini Helium/Neon via pi) write no Claude Code transcript under ~/.claude/projects,<br>so cc-call never sees them. Read their recorded job usage directly so costhistory, overview and SQL views stay whole.</p>
+      <div class="exports"><code>PiWorkerJob</code> <code>isPiWorkerJob</code> <code>piWorkerJobAt</code> <code>readPiWorkerJobs</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>usage/quota.ts</code><span class="muted">155 LOC</span></div>
@@ -1191,7 +1196,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       
     </article>
 <article class="mod">
-      <div class="mod-head"><code>usage/view.ts</code><span class="muted">131 LOC</span></div>
+      <div class="mod-head"><code>usage/view.ts</code><span class="muted">132 LOC</span></div>
       <p>Run a named view from usage/views.sql over log.sqlite, read-only (numbers as views, records one query away).<br>bun usage/view.ts &lt;name&gt; [--rows] [--day YYYY-MM-DD, default today] [--thread N] [--todo ID] [--from ms] [--to ms] [--json]</p>
       <div class="exports"><code>views</code> <code>run</code></div>
     </article>

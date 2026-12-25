@@ -63,12 +63,13 @@ import { DatabaseSync } from "node:sqlite";
 import { claudeCodeCalls, ROOT as CLAUDE_ROOT } from "./claudecode.ts";
 import { createCostReader } from "./read-cost.ts";
 import { costItems } from "./cost-items.ts";
+import { readPiWorkerJobs } from "./pi-jobs.ts";
 import { logHome } from "../server/places.ts";
 
 const SHOCK = 2.5;
 const WINDOW_DAYS = 14;
 const MIN_SHOCK = 1;
-const PARTS = ["input", "output", "cacheRead", "cacheWrite"];
+const PARTS = ["input", "output", "cacheRead", "cacheWrite"] as const;
 export const CAUSES = ["io", "cacheRead", "turn", "idle", "compaction", "compactionCall", "query", "warm", "aborted"];
 // A compaction call's request ends a moment before its pi.compaction entry is written.
 const COMPACTION_MATCH_MS = 5_000;
@@ -512,7 +513,16 @@ export const dailyCost = ({ dbPath, telemetryPath, momentsPath, moments: momentR
 
 	// Claude Code, its own series (claudecode.ts).
 	const cc = (claude ?? claudeCodeCalls({ root: claudeRoot, since: Number.isFinite(lo) ? lo : 0 })).filter((c) => inWindow(c.at));
-	const ccAll = { total: 0, calls: 0, models: {}, cwds: {}, sources: {}, unpriced: 0, fast: 0, first: cc[0]?.at ?? null };
+	const ccAll: {
+		total: number;
+		calls: number;
+		models: Record<string, number>;
+		cwds: Record<string, { cost: number; calls: number }>;
+		sources: Record<string, { cost: number; calls: number; labels?: Record<string, { cost: number; calls: number }> }>;
+		unpriced: number;
+		fast: number;
+		first: number | null;
+	} = { total: 0, calls: 0, models: {}, cwds: {}, sources: {}, unpriced: 0, fast: 0, first: cc[0]?.at ?? null };
 	const runs = jobsDir ? jobRuns(jobsDir) : new Map();
 	// Folders under the home the sessions belong to (…/.claude/projects's), as ~.
 	const home = claudeRoot.endsWith("/.claude/projects") ? claudeRoot.slice(0, -"/.claude/projects".length) : (process.env.HOME ?? "");
@@ -545,6 +555,28 @@ export const dailyCost = ({ dbPath, telemetryPath, momentsPath, moments: momentR
 			l.cost += c.cost;
 			l.calls++;
 		}
+	}
+	// Non-Claude-Code worker jobs (Gemini Helium/Neon via pi), folded into the worker series so daily totals match views.
+	const piJobs = jobsDir && claude === undefined ? readPiWorkerJobs(jobsDir, { from: lo, to: hi }) : [];
+	for (const j of piJobs) {
+		const cwd = home && j.cwd.startsWith(home) ? `~${j.cwd.slice(home.length)}` : j.cwd || "(worker)";
+		const src = `job:${j.name}`;
+		const d = get(bucket(j.at));
+		d.claudeCode.total += j.cost;
+		d.claudeCode.calls += j.calls;
+		for (const p of PARTS) d.claudeCode.tokens[p] += j.tokens[p] ?? 0;
+		d.claudeCode.cwds[cwd] = (d.claudeCode.cwds[cwd] ?? 0) + j.cost;
+		d.claudeCode.sources[src] = (d.claudeCode.sources[src] ?? 0) + j.cost;
+		ccAll.calls += j.calls;
+		ccAll.total += j.cost;
+		ccAll.models[j.model] = (ccAll.models[j.model] ?? 0) + j.cost;
+		if (ccAll.first == null || j.at < ccAll.first) ccAll.first = j.at;
+		const w = (ccAll.cwds[cwd] ??= { cost: 0, calls: 0 });
+		w.cost += j.cost;
+		w.calls += j.calls;
+		const v = (ccAll.sources[src] ??= { cost: 0, calls: 0 });
+		v.cost += j.cost;
+		v.calls += j.calls;
 	}
 
 	// Every bucket from the first (or the window's start) to now (or the window's end), so gaps read as zero.

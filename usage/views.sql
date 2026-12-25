@@ -13,7 +13,10 @@ with ev as (
     json_extract(record,'$.model[0].usage.cost.total') cost,
     case json_extract(record,'$.kind') when 'log.user' then 'max'
       when 'log.event' then case when json_extract(record,'$.data.text') like '[event · daily round]%' then 'wake' else 'machine' end
-      when 'log.third' then case when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (flow)%' then 'machine' else 'talk' end end cause
+      when 'log.third' then case
+        when json_extract(record,'$.data.by') = 'mail' and json_extract(record,'$.byTaskId') is not null then null
+        when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (flow)%' then 'machine'
+        else 'talk' end end cause
   from l.entries where json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700),
 t as (select *, max(case when cause is not null then id end) over (partition by c order by id) trig from ev)
 select t.id e, t.c thread, datetime(t.at/1000, 'unixepoch', 'localtime') at, round(t.cost, 4) cost,
@@ -42,6 +45,13 @@ select round(sum(cost), 2) usd, count(*) jobs from jobs where at >= :from and at
 -- @name cc
 select id, datetime(at/1000, 'unixepoch', 'localtime') at, model, job, cwd, round(cost, 4) cost from cc where at >= :from and at < :to order by at;
 
+-- pi-jobs: non-Claude-Code worker jobs (Gemini Helium/Neon via pi) in the window, which write no Claude Code transcript
+-- and so are absent from cc.
+-- @name pi-jobs
+select id job, datetime(coalesce(ended, started, at)/1000, 'unixepoch', 'localtime') at,
+  coalesce(ended, started, at) at_ms, thread, model, account, brief, round(cost, 4) cost
+from jobs where harness = 'pi' and cost > 0 and coalesce(ended, started, at) >= :from and coalesce(ended, started, at) < :to order by at_ms;
+
 -- queries: models a thread's script called itself (llm_query, models.complete in codemode) in the window: each request's
 -- span sits under a pi.tool phase and writes no entry, so telemetry is its record.
 -- @name queries
@@ -67,30 +77,32 @@ from k left join ld on ld.day = k.day and ld.thread is k.thread left join tu on 
 where abs(coalesce(ld.usd, 0) - coalesce(tu.c, 0)) > 0.00005;
 
 -- cost-items: everything that cost money in the window, one row each, costliest first: log's threads' model calls (kind
--- turn, e = entry id), models their scripts called (kind query), Claude Code calls (kind cc, with job when a worker made it), both counted when the call happened,
+-- turn, e = entry id), models their scripts called (kind query), Claude Code calls (kind cc, with job when a worker made it),
+-- non-Claude worker jobs (kind worker, e.g. Gemini Helium/Neon via pi), both counted when the call/job landed,
 -- and per thread and whole day what only telemetry or pi-durable's ledger holds (kind unrecorded), so a day adds up to the
 -- charts (costhistory) to the cent.
 -- @name cost-items
 select 'turn' kind, e, null job, thread, at, cost, cause why from (@turns)
 union all select 'query', null, null, thread, at, cost, tool || ': ' || model from (@queries)
 union all select 'cc', null, job, null, at, cost, coalesce(job, cwd) from (@cc)
+union all select 'worker', null, job, thread, at, cost, coalesce(brief, model, job) from (@pi-jobs)
 union all select 'unrecorded', null, null, thread, at, cost, 'ledger or telemetry only' from (@unrecorded) order by cost desc;
 
--- cost-today: the day's total cost, log's threads plus Claude Code, by when each call happened. Rows: cost-items.
+-- cost-today: the day's total cost, log's threads plus workers/Claude Code, by when each call happened. Rows: cost-items.
 -- @name cost-today  @rows cost-items
-select round(sum(cost), 2) usd, round(sum(case when kind != 'cc' then cost end), 2) threads,
-  round(sum(case when kind = 'cc' then cost end), 2) claude_code, count(*) items from (@cost-items);
+select round(sum(cost), 2) usd, round(sum(case when kind not in ('cc', 'worker') then cost end), 2) threads,
+  round(sum(case when kind in ('cc', 'worker') then cost end), 2) claude_code, count(*) items from (@cost-items);
 
--- cost-by-hour: the day's cost per New York hour, threads and Claude Code, for the hour bars. Rows: cost-items.
+-- cost-by-hour: the day's cost per New York hour, threads and workers/Claude Code, for the hour bars. Rows: cost-items.
 -- @name cost-by-hour  @rows cost-items
 select cast(substr(at, 12, 2) as integer) hour, round(sum(case when kind = 'turn' then cost end), 2) threads,
-  round(sum(case when kind = 'cc' then cost end), 2) claude_code, round(sum(cost), 2) usd from (@cost-items) where kind != 'unrecorded' group by hour order by hour;
+  round(sum(case when kind in ('cc', 'worker') then cost end), 2) claude_code, round(sum(cost), 2) usd from (@cost-items) where kind != 'unrecorded' group by hour order by hour;
 
--- cost-by-minute: the day's cost per New York minute (only minutes that cost), threads and Claude Code, for the per-minute
+-- cost-by-minute: the day's cost per New York minute (only minutes that cost), threads and workers/Claude Code, for the per-minute
 -- drill under an hour bar: the client takes one hour's minutes. Rows: cost-items.
 -- @name cost-by-minute  @rows cost-items
 select cast(substr(at, 12, 2) as integer) hour, cast(substr(at, 15, 2) as integer) minute,
-  round(sum(case when kind = 'turn' then cost end), 4) threads, round(sum(case when kind = 'cc' then cost end), 4) claude_code,
+  round(sum(case when kind = 'turn' then cost end), 4) threads, round(sum(case when kind in ('cc', 'worker') then cost end), 4) claude_code,
   round(sum(cost), 4) usd from (@cost-items) where kind != 'unrecorded' group by hour, minute order by hour, minute;
 
 -- max-messages: the user's own messages in the window, each with its thread, time, device and first words (usage, not cost:
@@ -149,14 +161,15 @@ select outcome, count(*) n, round(sum(cost), 2) usd from (@jobs) group by outcom
 select date(at/1000, 'unixepoch', 'localtime') day, round(sum(case when k = 't' then cost end), 2) threads,
   round(sum(case when k = 'c' then cost end), 2) claude_code, round(sum(cost), 2) usd from (
   select 't' k, start at, usd cost from ledger_day where start >= :from - 29 * 86400000 and start < :to
-  union all select 'c', at, cost from cc where at >= :from - 29 * 86400000 and at < :to)
+  union all select 'c', at, cost from cc where at >= :from - 29 * 86400000 and at < :to
+  union all select 'c', coalesce(ended, started, at) at, cost from jobs where harness = 'pi' and cost > 0 and coalesce(ended, started, at) >= :from - 29 * 86400000 and coalesce(ended, started, at) < :to)
 group by day order by day;
 
 -- cost-span: cost over :from–:to (a week bar, "Last 7 days": from = a day, to = the day after the last), threads and
--- Claude Code. Rows: cost-items over the span.
+-- workers/Claude Code. Rows: cost-items over the span.
 -- @name cost-span  @rows cost-items
-select round(sum(cost), 2) usd, round(sum(case when kind != 'cc' then cost end), 2) threads,
-  round(sum(case when kind = 'cc' then cost end), 2) claude_code, count(*) items from (@cost-items);
+select round(sum(cost), 2) usd, round(sum(case when kind not in ('cc', 'worker') then cost end), 2) threads,
+  round(sum(case when kind in ('cc', 'worker') then cost end), 2) claude_code, count(*) items from (@cost-items);
 
 -- thread-turns: one thread's model calls in the window (:thread, :from–:to), with cost and cause. Rows are entries (e).
 -- @name thread-turns
@@ -174,6 +187,7 @@ select id e, datetime(json_extract(record,'$.data.at')/1000, 'unixepoch', 'local
   case json_extract(record,'$.kind') when 'log.user' then 'User' when 'log.third' then coalesce(json_extract(record,'$.data.by'), 'tell') else 'event' end src,
   substr(json_extract(record,'$.data.text'), 1, 80) text
 from l.entries where conversation_id = :thread and json_extract(record,'$.kind') in ('log.user', 'log.third', 'log.event')
+  and not (json_extract(record,'$.kind') = 'log.third' and json_extract(record,'$.data.by') = 'mail' and json_extract(record,'$.byTaskId') is not null)
   and json_extract(record,'$.data.at') >= :from and json_extract(record,'$.data.at') < :to order by id;
 
 -- thread-message-count: how many messages woke one thread in the window (the node sheet's "N messages in this week").
@@ -199,7 +213,8 @@ select date(at/1000, 'unixepoch', 'localtime') day, round(sum(case when k = 't' 
   round(sum(case when k = 'c' then cost end), 2) claude_code, round(sum(cost), 2) usd from (
   select 't' k, json_extract(record,'$.model[0].timestamp') at, json_extract(record,'$.model[0].usage.cost.total') cost from l.entries
   where json_extract(record,'$.kind') = 'pi.assistant'
-  union all select 'c', at, cost from cc)
+  union all select 'c', at, cost from cc
+  union all select 'c', coalesce(ended, started, at) at, cost from jobs where harness = 'pi' and cost > 0)
 group by day order by day;
 
 -- lifetime-parts: everything Lifetime adds up: each day's recorded cost (days: entries and Claude Code calls), then per
@@ -333,7 +348,10 @@ with ev as (
         )) else 0 end did_work,
     case json_extract(record,'$.kind') when 'log.user' then 'max'
       when 'log.event' then case when json_extract(record,'$.data.text') like '[event · daily round]%' then 'wake' else 'machine' end
-      when 'log.third' then case when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (flow)%' then 'machine' else 'talk' end end cause
+      when 'log.third' then case
+        when json_extract(record,'$.data.by') = 'mail' and json_extract(record,'$.byTaskId') is not null then null
+        when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (flow)%' then 'machine'
+        else 'talk' end end cause
   from l.entries where json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) >= :from - 7 * 86400000
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) < :to),

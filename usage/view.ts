@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
 import { price } from "./claudecode.ts";
 import { readJobs, inherit } from "./cost-items.ts";
+import { isPiWorkerJob } from "./pi-jobs.ts";
 import { dayStartMs, localDay } from "../server/organs.ts";
 import { logHome } from "../server/home.ts";
 
@@ -22,7 +23,7 @@ const expand = (sql) => sql.replace(/@([\w-]+)/g, (_, n) => expand(views[n].sql)
 const JOB = /(run-\d{8}-\d{6}-[0-9a-f]+|\d{8}-\d{6}-[.\d]+)/;
 // jobCost: {jobId: usd} from cost-items.ts (GET /api/cost/items .jobs), the pills' price: a record's cost less the calls
 // another job's run owns when one Claude Code session served several jobs. Without it a job costs its record's usage.cost.
-export const run = (name, { day, rows = false, home = logHome(), jobsHome = logHome(), params = {}, jobCost = {}, ledger = {}, itemParts = [] } = {}) => {
+export const run = (name: string, { day = undefined as string | undefined, rows = false, home = logHome(), jobsHome = logHome(), params = {} as Record<string, string | number | undefined>, jobCost = {} as Record<string, number>, ledger = {} as any, itemParts = [] as any[] } = {}) => {
 	const v = views[rows ? views[name].rows ?? name : name];
 	if (!v) throw new Error(`no view ${name}; have ${Object.keys(views).join(", ")}`);
 	day ??= localDay(); // today, in the instance's zone
@@ -30,14 +31,14 @@ export const run = (name, { day, rows = false, home = logHome(), jobsHome = logH
 	// into a scratch in-memory table `jobs`, so one query can add up threads and jobs and list both.
 	const db = new DatabaseSync(":memory:");
 	try {
-		db.exec(`ATTACH 'file:${home}/log.sqlite?mode=ro' AS l; CREATE TABLE jobs (id TEXT, at INTEGER, ended INTEGER, thread INTEGER, todo TEXT, brief TEXT, model TEXT, outcome TEXT, cost REAL, started INTEGER, sessions TEXT)`);
-		const ins = db.prepare("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?)"), dir = `${jobsHome}/jobs`;
+		db.exec(`ATTACH 'file:${home}/log.sqlite?mode=ro' AS l; CREATE TABLE jobs (id TEXT, at INTEGER, ended INTEGER, thread INTEGER, todo TEXT, brief TEXT, model TEXT, outcome TEXT, cost REAL, started INTEGER, sessions TEXT, account TEXT, harness TEXT)`);
+		const ins = db.prepare("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"), dir = `${jobsHome}/jobs`;
 		// A continue job (no brief, no todo, same cel and Claude Code session as the job before it) takes that job's todo,
 		// as cost-items.ts's inherit gives the pills.
 		const runOf = new Map(); // session -> the job that ran in it (jobs with no worktree of their own to name them)
 		for (const j of inherit(readJobs(dir))) {
 			if (j.id.startsWith("run-")) for (const s of j.usage?.sessions ?? []) runOf.set(s, j.id);
-			ins.run(j.id, +j.set || null, +j.end || null, +j.from || null, j.todo ?? null, j.name ?? j.brief ?? null, j.model ?? null, String(j.outcome ?? "?").split(/[ :]/)[0], jobCost[j.id] ?? j.usage?.cost ?? 0, +j.start || null, JSON.stringify(j.usage?.sessions ?? []));
+			ins.run(j.id, +j.set || null, +j.end || null, +j.from || null, j.todo ?? null, j.name ?? j.brief ?? null, j.model ?? null, String(j.outcome ?? "?").split(/[ :]/)[0], jobCost[j.id] ?? j.usage?.cost ?? 0, +j.start || null, JSON.stringify(j.usage?.sessions ?? []), j.account ?? null, isPiWorkerJob(j) ? "pi" : "cc");
 		}
 		// Claude Code calls (log_state "cc-call": workers, the user's own sessions, checkers), priced by claudecode.ts's table into
 		// a scratch `cc` table: the per-call record of worker spend, by when each call happened. A worker call's job is its

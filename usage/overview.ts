@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dayStartMs, localDay } from "../server/organs.ts";
 import { price } from "./claudecode.ts";
+import { readPiWorkerJobs } from "./pi-jobs.ts";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -335,6 +336,9 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 			const allCc = queryCc(db, prevFrom, to);
 			const dayCc = allCc.filter((c) => c.ts >= from && c.ts < to);
 			const prevCc = allCc.filter((c) => c.ts >= prevFrom && c.ts < from);
+			const allPiJobs = readPiWorkerJobs(`${home}/jobs`, { from: prevFrom, to });
+			const dayPiJobs = allPiJobs.filter((j) => j.at >= from && j.at < to);
+			const prevPiJobs = allPiJobs.filter((j) => j.at >= prevFrom && j.at < from);
 			const laptops = queryLaptops(db, from, to);
 			const allScripts = queryScriptCalls(home, prevFrom, to);
 
@@ -448,6 +452,47 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				}
 			}
 
+			for (const j of dayPiJobs) {
+				const personal = j.account === "personal";
+				const isHelium = j.model.includes("helium");
+				const p = touchPayer(
+					isHelium
+						? {
+								id: personal ? "google-helium-personal" : "google-helium",
+								label: "Gemini API · Helium",
+								model: "gemini-4-helium",
+								who: personal ? "Personal" : "AP",
+								billing: "Metered",
+								harness: "pi",
+								metered: true,
+							}
+						: {
+								id: personal ? "google-api-personal" : "google-api",
+								label: "Gemini API · Neon",
+								model: j.model || "gemini-4-neon",
+								who: personal ? "Personal" : "AP",
+								billing: "Metered",
+								harness: "pi",
+								metered: true,
+							},
+				);
+				p.turns += j.calls;
+				p.usd += j.cost;
+				addTok(p.tokens, j.tokens);
+				addTok(allTok, j.tokens);
+				const h = Math.max(0, Math.min(23, Math.floor((j.at - from) / HOUR_MS)));
+				const hb = hourly[h];
+				hb.calls += j.calls;
+				hb.geminiApi += j.cost;
+				hb.tokens += j.tokens.input + j.tokens.cacheRead + j.tokens.cacheWrite + j.tokens.output;
+				const crWeight = j.tokens.cacheRead * (isHelium ? 0.05 : 0.15);
+				const ioWeight = j.tokens.input * (isHelium ? 0.5 : 3) + j.tokens.output * (isHelium ? 3 : 15);
+				const totalWeight = crWeight + ioWeight;
+				const crShare = totalWeight > 0 ? crWeight / totalWeight : 0;
+				hb.cacheRead += j.cost * crShare;
+				hb.io += j.cost * (1 - crShare);
+			}
+
 			const dayRecall = readJsonl(`${home}/recall.jsonl`, from).filter((r) => r.at < to && r.filtered);
 			const dayTriage = readJsonl(`${home}/mail-triage.jsonl`, from).filter((r) => r.at < to);
 			const decCallsDay = dayRecall.length + dayTriage.length;
@@ -459,7 +504,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 				p.tokens.input += Math.round(decCostDay * 10_000_000);
 			}
 
-			const order = ["anthropic-threads", "anthropic-threads-personal", "anthropic-cc", "anthropic-cc-personal", "google-api", "google-helium", "google-decision", "agy-key", "agy-pro", "openai"];
+			const order = ["anthropic-threads", "anthropic-threads-personal", "anthropic-cc", "anthropic-cc-personal", "google-api", "google-api-personal", "google-helium", "google-helium-personal", "google-decision", "agy-key", "agy-pro", "openai"];
 			const payers = [...payerMap.values()]
 				.sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99))
 				.map((p) => ({
@@ -471,7 +516,11 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 			const meteredUsd = payers.filter((p) => p.metered).reduce((s, p) => s + p.usd, 0);
 			const planEquivUsd = payers.filter((p) => !p.metered).reduce((s, p) => s + p.usd, 0);
 			const totalUsd = meteredUsd + planEquivUsd;
-			const yesterdayTotalUsd = prevCalls.reduce((s, c) => s + c.costTotal, 0) + prevCc.reduce((s, c) => s + c.cost, 0) + allScripts.reduce((s, c) => s + (c.ts < from ? c.cost : 0), 0);
+			const yesterdayTotalUsd =
+				prevCalls.reduce((s, c) => s + c.costTotal, 0) +
+				prevCc.reduce((s, c) => s + c.cost, 0) +
+				prevPiJobs.reduce((s, j) => s + j.cost, 0) +
+				allScripts.reduce((s, c) => s + (c.ts < from ? c.cost : 0), 0);
 
 			// 7-day Health rollup
 			const anatomy = { cacheWriteColdUsd: 0, cacheWriteBustUsd: 0, cacheWriteTurnUsd: 0, cacheReadUsd: 0, outputUsd: 0, inputUsd: 0, bustCount: 0, coldCount: 0 };
@@ -566,7 +615,7 @@ export function createOverview({ home, getQuota }: { home: string; getQuota: (si
 					meteredUsd: round2(meteredUsd),
 					yesterdayTotalUsd: round2(yesterdayTotalUsd),
 					cacheHitRate: round4(hitRate(allTok)),
-					calls: dayCalls.length + dayCc.length + decCallsDay,
+					calls: dayCalls.length + dayCc.length + dayPiJobs.reduce((s, j) => s + j.calls, 0) + decCallsDay,
 					tokens: allTok,
 					laptops,
 				},
