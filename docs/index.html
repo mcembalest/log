@@ -535,7 +535,7 @@ blockquote.lead {
  <div class="links">
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
  <a href="#config-reference">Configuration <span>72 settings</span></a>
- <a href="#module-reference">Module reference <span>99 modules</span></a>
+ <a href="#module-reference">Module reference <span>100 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#quickstart">Quickstart →</a></footer></section>
@@ -1135,8 +1135,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts">
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">99 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>30 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>18 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>16 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>6 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>19 modules · <code>usage/</code></span></a></div>
+ <p class="lead">100 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>30 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>19 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>16 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>6 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>19 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server">
@@ -1460,7 +1460,18 @@ same Web Push subscriptions the server keeps, then once more when Log answers ag
  <a class="next" href="#mod-harness">Harness &amp; Models →</a></footer></section>
 <section id="mod-harness" data-file="harness">
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Harness &amp; Models</h1>
- <p class="lead">18 modules · <code>harness/</code></p><article>
+ <p class="lead">19 modules · <code>harness/</code></p><article>
+  <h2 id="harness/account-routing.ts"><a href="#harness/account-routing.ts">harness/account-routing.ts</a></h2>
+  <p>Account-aware routing: a declarative registry over six orthogonal axes (account, payer, model, harness, compute
+host, data domain), a deterministic validator, a no-spend dry-run planner, an entitlement-aware failover-chain
+guard, and a passive shadow-telemetry contract with the evidence gate for promoting a policy to enforcement.
+Everything here is pure: no reads of auth.json, Keychain, config or the clock, no network, no writes, no probes.
+Live state (provider health, host capacity, quota pressure, verified entitlements, verified credit balances) comes
+in as optional snapshots; whatever is missing is reported as &quot;unknown&quot;, never assumed healthy or entitled.
+Auth slots are referenced by name and never hold secrets. See docs/account-routing.md.</p>
+  <details><summary>Exports (69)</summary><code>OrgBoundary</code> <code>AccountKind</code> <code>BillingClass</code> <code>HarnessKind</code> <code>Capability</code> <code>Locality</code> <code>Sensitivity</code> <code>ModelAccess</code> <code>RouteRole</code> <code>EntitlementStatus</code> <code>Entitlement</code> <code>BILLING_CLASSES</code> <code>LOCALITIES</code> <code>ENTITLEMENT_STATUSES</code> <code>MODEL_ACCESS</code> <code>DEFAULT_BILLING_PREFERENCE</code> <code>DEFAULT_LOCALITY_PREFERENCE</code> <code>AccountEntry</code> <code>PayerEntry</code> <code>ModelEntry</code> <code>HostEntry</code> <code>RouteEntry</code> <code>DomainPolicy</code> <code>RoutingRegistry</code> <code>accountKind</code> <code>RegistryErrorCode</code> <code>RegistryError</code> <code>RegistryValidation</code> <code>validateRoutingRegistry</code> <code>RouteRequest</code> <code>CreditBalance</code> <code>CreditBalanceObservation</code> <code>RuntimeState</code> <code>KnownState</code> <code>RejectionCode</code> <code>Rejection</code> <code>RouteCandidate</code> <code>BlockReason</code> <code>SelectedRoute</code> <code>FundingUsage</code> <code>Funding</code> <code>RoutePlan</code> <code>effectiveEntitlement</code> <code>creditBalanceOf</code> <code>planRoute</code> <code>HopCode</code> <code>FailoverHopDomain</code> <code>FailoverHop</code> <code>FailoverChainGuard</code> <code>FailoverChainRequest</code> <code>guardFailoverChain</code> <code>TokenUsage</code> <code>TokenPrices</code> <code>MeteredValuation</code> <code>ObservedExecution</code> <code>ShadowResult</code> <code>ShadowTelemetryRecord</code> <code>ShadowBuildError</code> <code>ShadowBuildResult</code> <code>meteredValuation</code> <code>buildShadowTelemetryRecord</code> <code>ShadowGateCriteria</code> <code>ShadowGateCheckId</code> <code>ShadowGateResult</code> <code>evaluateShadowEvidenceGate</code> <code>quotaPressureFromPlanStates</code> <code>providerAccountsForSelection</code> <code>buildDefaultRegistrySnapshot</code> <code>registryFromExistingSlots</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/account-routing.ts">View source ↗</a></article>
+<article>
   <h2 id="harness/acp-prompt.ts"><a href="#harness/acp-prompt.ts">harness/acp-prompt.ts</a></h2>
   <p>The pure text work of an ACP harness (acp.ts): the prompt an agent gets (system text, messages rendered and cut to
 fit, the resume point), a tool schema made strict, and a native tool's output.</p>
