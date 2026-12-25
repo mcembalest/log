@@ -30,7 +30,7 @@ export type BlackboardRow = {
 	text: string;
 	payload: unknown;
 	refs: string[];
-	status: "open" | "plugged" | "woken" | "read";
+	status: "open" | "plugged" | "woken" | "submitted" | "read";
 	gateTier: GateTier | null;
 	gateP: number | null;
 	gateCost: number;
@@ -184,6 +184,15 @@ export const query = (
 		.map(toRow);
 };
 
+export const markSubmitted = (ids: number[], home = logHome()): number => {
+	if (!ids.length) return 0;
+	const sql = `UPDATE blackboard SET status = 'submitted' WHERE id IN (${ids.map(() => "?").join(",")}) AND status NOT IN ('submitted', 'read')`;
+	const info: any = db(home)
+		.prepare(sql)
+		.run(...ids);
+	return Number(info?.changes ?? 0);
+};
+
 export const markRead = (ids: number[], home = logHome(), now = Date.now()): number => {
 	if (!ids.length) return 0;
 	const sql = `UPDATE blackboard SET status = 'read', read_at = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status != 'read'`;
@@ -209,6 +218,7 @@ export type BlackboardSummary = {
 	pluggedLocal: number;
 	pluggedCloud: number;
 	woken: number;
+	submitted: number;
 	read: number;
 	plugRatePct: number;
 	gateCostUsd: number;
@@ -220,10 +230,11 @@ export const summary = (home = logHome()): BlackboardSummary => {
 			`SELECT
 				count(*) AS total,
 				sum(CASE WHEN status = 'open' THEN 1 ELSE 0 END) AS open_n,
-				sum(CASE WHEN status = 'plugged' OR (status = 'read' AND gate_tier IN ('typed_fyi','local_d1','cloud_sys1') AND gate_p < 0.5) THEN 1 ELSE 0 END) AS plugged_n,
-				sum(CASE WHEN gate_tier IN ('typed_fyi','local_d1') AND (status = 'plugged' OR (status = 'read' AND gate_p < 0.5)) THEN 1 ELSE 0 END) AS plugged_local,
-				sum(CASE WHEN gate_tier = 'cloud_sys1' AND (status = 'plugged' OR (status = 'read' AND gate_p < 0.5)) THEN 1 ELSE 0 END) AS plugged_cloud,
+				sum(CASE WHEN status = 'plugged' OR (status IN ('submitted', 'read') AND gate_tier IN ('typed_fyi','local_d1','cloud_sys1') AND gate_p < 0.5) THEN 1 ELSE 0 END) AS plugged_n,
+				sum(CASE WHEN gate_tier IN ('typed_fyi','local_d1') AND (status = 'plugged' OR (status IN ('submitted', 'read') AND gate_p < 0.5)) THEN 1 ELSE 0 END) AS plugged_local,
+				sum(CASE WHEN gate_tier = 'cloud_sys1' AND (status = 'plugged' OR (status IN ('submitted', 'read') AND gate_p < 0.5)) THEN 1 ELSE 0 END) AS plugged_cloud,
 				sum(CASE WHEN status = 'woken' THEN 1 ELSE 0 END) AS woken_n,
+				sum(CASE WHEN status = 'submitted' THEN 1 ELSE 0 END) AS submitted_n,
 				sum(CASE WHEN status = 'read' THEN 1 ELSE 0 END) AS read_n,
 				coalesce(sum(gate_cost), 0) AS gate_cost
 			FROM blackboard`,
@@ -240,6 +251,7 @@ export const summary = (home = logHome()): BlackboardSummary => {
 		pluggedLocal: Number(r?.plugged_local ?? 0),
 		pluggedCloud: Number(r?.plugged_cloud ?? 0),
 		woken,
+		submitted: Number(r?.submitted_n ?? 0),
 		read: Number(r?.read_n ?? 0),
 		plugRatePct: decided > 0 ? Math.round((1000 * plugged) / decided) / 10 : 0,
 		gateCostUsd: Number(Number(r?.gate_cost ?? 0).toFixed(6)),

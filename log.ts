@@ -239,7 +239,7 @@ const models = createModels({ credentials });
 const decide = makeDecisionClassifier(models);
 // Harnesses (harness.ts): direct pi-ai (models.ts piAdapters) and Neon via agy ACP (agy.ts).
 export const harnesses = createHarnessRegistry();
-const mail = mailer({ conversation: (cid) => harness.conversation(cid, ctx), kind: THIRD, home, ctx, classify: decide });
+const mail = mailer({ askOwners: conf("threads.askOwners", home), askMode: conf("threads.askMode", home), conversation: (cid) => harness.conversation(cid, ctx), kind: THIRD, home, ctx, classify: decide });
 for (const a of piAdapters(home)) harnesses.register(a);
 let neonRunning = async () => true;
 harnesses.register(
@@ -278,7 +278,7 @@ registry.install(defineExtension({
 			}),
 			// Each call reads a view of the record (harness/view.ts): append-only while warm, collapsed across cold gaps.
 			viewHook({ leanSections: liveSections }),
-			mail.hook, // tells wait in a mailbox until the thread wakes, or 6 h (harness/mail.ts)
+			mail.hook, // tells wait in a mailbox until a natural wake or policy sweep (harness/mail.ts)
 		],
 		sections: [
 			section("preamble", preambleText, { tag: false }),

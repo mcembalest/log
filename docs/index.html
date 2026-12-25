@@ -534,7 +534,7 @@ blockquote.lead {
  <h2 id="explore"><a href="#explore">Explore the docs</a></h2>
  <div class="links">
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
- <a href="#config-reference">Configuration <span>70 settings</span></a>
+ <a href="#config-reference">Configuration <span>72 settings</span></a>
  <a href="#module-reference">Module reference <span>99 modules</span></a>
  </div>
  <footer>
@@ -636,7 +636,7 @@ return { s1: s1.answers.keep.choice, s2: s2.text, model: s2.model };</code></pre
 <section id="config-reference" data-file="server/config.ts">
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code> · 70 settings</p>
+ <p class="lead"><code>config.json</code> · 72 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -698,6 +698,18 @@ bun server/config.ts apply my.json</code></pre></div>
    <p>A thread longer than this is summarized. Higher remembers more and costs more per turn.</p>
    <div class="meta">Type <code>number</code> Default <code>400000</code> · Restart required</div>
 
+   </article>
+<article>
+   <h2 id="threads.askOwners"><a href="#threads.askOwners">threads.askOwners</a></h2>
+   <p>Comma-separated thread IDs for queued asks. Empty keeps legacy mail.</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code> · Restart required</div>
+
+   </article>
+<article>
+   <h2 id="threads.askMode"><a href="#threads.askMode">threads.askMode</a></h2>
+   <p>Observe counts eligible owners. Canary sweeps selected owners every minute for typed asks only.</p>
+   <div class="meta">Type <code>choice</code> Default <code>&quot;off&quot;</code> · Restart required</div>
+   <div class="meta">Options <code>off</code> <code>shadow</code> <code>canary</code></div>
    </article>
 <article>
    <h2 id="threads.lean"><a href="#threads.lean">threads.lean</a></h2>
@@ -1143,7 +1155,7 @@ listener rows or blocking manual messages / explicit wakes.</p>
 Replaces prose-mail wakes for routine fyi/report traffic: threads publish typed facts to <code>blackboard</code> in
 log.sqlite (queried via SQL in &lt;1 ms at $0), while a 3-tier System One cascade (local $0 d1-2B -&gt; cloud
 gemini-decision-2) plugs passive updates and wakes Layer 4 threads only on real ask/conflict/decision gates.</p>
-  <details><summary>Exports (18)</summary><code>MailKind</code> <code>GateTier</code> <code>GateAction</code> <code>BlackboardEntry</code> <code>BlackboardRow</code> <code>GatePolicy</code> <code>DEFAULT_POLICY</code> <code>ClassifierScore</code> <code>GateResult</code> <code>publish</code> <code>query</code> <code>markRead</code> <code>updateGate</code> <code>BlackboardSummary</code> <code>summary</code> <code>makeLocalD1Classifier</code> <code>bradleyGate</code> <code>routeMessage</code></details>
+  <details><summary>Exports (19)</summary><code>MailKind</code> <code>GateTier</code> <code>GateAction</code> <code>BlackboardEntry</code> <code>BlackboardRow</code> <code>GatePolicy</code> <code>DEFAULT_POLICY</code> <code>ClassifierScore</code> <code>GateResult</code> <code>publish</code> <code>query</code> <code>markSubmitted</code> <code>markRead</code> <code>updateGate</code> <code>BlackboardSummary</code> <code>summary</code> <code>makeLocalD1Classifier</code> <code>bradleyGate</code> <code>routeMessage</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/blackboard.ts">View source ↗</a></article>
 <article>
   <h2 id="server/codemode-calls.ts"><a href="#server/codemode-calls.ts">server/codemode-calls.ts</a></h2>
@@ -1589,7 +1601,7 @@ otherwise waits in its mailbox (log_state &quot;mail&quot;, key = conversation i
 a job note, its daily round, an urgent tell). Waking a thread to read a message it could read later was 58% of
 log-thread spend (11-27..12-05). The sender marks a tell <code>now</code> when it can't wait (the user is waiting on the answer).
 Delivery retains letters in SQLite until pi-durable confirms submission (with a sticky batchId -&gt; requestId so
-retries across crashes are idempotent), then removes the delivered batch and marks blackboard read in one transaction.</p>
+retries across crashes are idempotent), then removes the delivered batch and marks blackboard submission (legacy: read) in one transaction.</p>
   <details><summary>Exports (7)</summary><code>mailbox</code> <code>post</code> <code>flushMailbox</code> <code>sweepMail</code> <code>letters</code> <code>mailHook</code> <code>mailer</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/mail.ts">View source ↗</a></article>
 <article>
