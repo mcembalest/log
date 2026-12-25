@@ -35,6 +35,7 @@ export type ActivityNode = {
 export type ActivitySnapshot = {
   mutedRooms: number[]
   mutedThreads: number[]
+  focusRooms?: string[]
   activeWatchers: number
   totalWatchers: number
   runs7d: number
@@ -47,6 +48,7 @@ export type Pick = { label: string; current: string; options: PickOption[]; unli
 export type Config = {
   file?: string
   declarative?: Record<string, unknown>
+  ui?: { focusRooms: string[] }
   groups: { id: string; label: string; help: string }[]
   settings: Setting[]
   generations: Generation[]

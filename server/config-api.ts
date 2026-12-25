@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { planChanged } from "../harness/agy.ts";
 import { set as setState } from "./state.ts";
 import { buildActivitySnapshot, type WorkspaceTree } from "./activity.ts";
+import { uiPrefs } from "./installation.ts";
 import {
 	applyConfig,
 	type ApplyOutcome,
@@ -90,6 +91,7 @@ export const configView = ({
 		file: configFile(home),
 		declarative: exportConfig(home),
 		sync: currentSync,
+		ui: { focusRooms: [...uiPrefs.focusRooms] },
 		groups: Object.entries(GROUPS).map(([id, g]) => ({ id, ...g })),
 		settings: (Object.keys(SCHEMA) as Path[]).map((path) => {
 			const { match: _, ...f } = SCHEMA[path] as (typeof SCHEMA)[Path] & { match?: RegExp };

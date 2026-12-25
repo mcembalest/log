@@ -29,7 +29,12 @@
 #   rexcel log | serve | daemon                                                       the app; the server
 set -u
 DIR=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
-H=${LOG_HOME:-${REXCEL_HOME:-$HOME/.rexcel}} # as places.ts logHome
+H=${LOG_HOME:-${REXCEL_HOME:-$HOME/.log-server}} # as server/home.ts logHome
+if [ -f "$DIR/release.json" ] && [ -d "$DIR/instance" ]; then
+  INST="$DIR/instance"
+else
+  INST=${LOG_INSTANCE:-$H/instance}
+fi
 NODE=$HOME/.local/share/pi-node/current/bin/node
 BUN=$HOME/.bun/bin/bun
 S=${REXCEL_SESSION:-rexcel}
@@ -37,9 +42,12 @@ mkdir -p "$H"
 export REXCEL_HOME=$H LOG_HOME=$H
 RUNNER=$DIR/workers/runner.ts
 profile() {
-  if [ -f "$DIR/installation/profile.json" ]; then
-    /usr/bin/plutil -extract "$1" raw -o - "$DIR/installation/profile.json" 2>/dev/null && return
-  fi
+  local f
+  for f in "$INST/profile.json" "$DIR/installation/profile.json"; do
+    if [ -f "$f" ]; then
+      /usr/bin/plutil -extract "$1" raw -o - "$f" 2>/dev/null && return
+    fi
+  done
   printf '%s' "$2"
 }
 agent_loaded() {
@@ -171,7 +179,8 @@ open_items() {
 # log_state "google-writes" ($LOG_HOME/log.sqlite) first. Never pass --log-write for a change the user did not ask for. uninstall-guard puts
 # back the old link, which install-guard saved in $H/gws-guard.prev.
 GWS=$HOME/.local/bin/gws
-GUARD=$DIR/workers/gws-guard
+GUARD=$INST/plugins/gws-guard
+[ -x "$GUARD" ] || GUARD=$DIR/workers/gws-guard
 
 GSCOPES=https://www.googleapis.com/auth/drive.readonly,https://www.googleapis.com/auth/presentations,https://www.googleapis.com/auth/documents.readonly,https://www.googleapis.com/auth/spreadsheets.readonly,https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/calendar.readonly
 google() {
@@ -217,7 +226,11 @@ google() {
     *) echo "usage: rexcel google [status|import FILE.json|login|install-guard|uninstall-guard]" >&2; return 2 ;;
   esac
 }
-gnode() { "$NODE" --no-warnings=ExperimentalWarning "$DIR/server/google.ts" "$@"; }
+gnode() {
+  local g=$INST/plugins/google.ts
+  [ -f "$g" ] || g=$DIR/server/google.ts
+  LOG_CORE_DIR=$DIR LOG_INSTANCE=$INST "$NODE" --no-warnings=ExperimentalWarning "$g" "$@"
+}
 
 case ${1:-app} in
   run|reply|stop|status|metrics) exec "$BUN" "$RUNNER" "$@" ;;

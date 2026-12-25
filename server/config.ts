@@ -121,11 +121,11 @@ export const SCHEMA = {
 	"system.tz": { group: "system", type: "text", default: "", match: /^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)*$/, applies: "restart", label: "Time zone", help: "IANA zone (e.g. America/New_York) for day boundaries. Empty uses this Mac's zone." },
 	"system.rexSession": { group: "system", type: "text", default: "rexcel", match: /^[A-Za-z0-9._-]+$/, applies: "restart", label: "Rex session", help: "Rex session holding the user's terminals and sheet." },
 
-	"places.state": { group: "places", type: "text", default: ".log", match: REL_PATH, applies: "restart", label: "State folder", help: "Relative to ~: holds log.sqlite, config.json, backups." },
+	"places.state": { group: "places", type: "text", default: ".log-server", match: REL_PATH, applies: "restart", label: "State folder", help: "Relative to ~: holds log.sqlite, config.json, backups." },
 	"places.ref": { group: "places", type: "text", default: "Ref", match: REL_PATH, applies: "restart", label: "Reference library", help: "Relative to ~: reading material and software docs." },
 	"places.artifacts": { group: "places", type: "text", default: "Artifacts", match: REL_PATH, applies: "restart", label: "Artifacts", help: "Relative to ~: file-backed artifacts and memos." },
 	"places.shopping": { group: "places", type: "text", default: "Artifacts/Shopping", match: REL_PATH, applies: "restart", label: "Shopping", help: "Relative to ~: shopping lists and collages." },
-	"places.log": { group: "places", type: "text", default: "Code/log", match: REL_PATH, applies: "restart", label: "Log codebase", help: "Relative to ~: this repository." },
+	"places.log": { group: "places", type: "text", default: "Code/log-server", match: REL_PATH, applies: "restart", label: "Log codebase", help: "Relative to ~: this repository." },
 	"places.code": { group: "places", type: "text", default: "Code", match: REL_PATH, applies: "restart", label: "Code folder", help: "Relative to ~: repos indexed for backups and viewer." },
 	"places.workers": { group: "places", type: "text", default: "Workers", match: REL_PATH, applies: "restart", label: "Workers folder", help: "Relative to ~: scratch experiments and tools." },
 

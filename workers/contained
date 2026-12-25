@@ -40,7 +40,16 @@ set -u
 C=${CONTAINER:-$HOME/.local/container/bin/container}
 workerKey() {
   if [ -n "${LOG_WORKER_KEY:-}" ]; then printf '%s' "$LOG_WORKER_KEY"; return; fi
-  /usr/bin/plutil -extract "$1" raw -o - "$(dirname "$0")/../installation/profile.json" 2>/dev/null || printf '%s' "$2"
+  local d h inst f
+  d=$(cd "$(dirname "$0")/.." && pwd)
+  h=${LOG_HOME:-${REXCEL_HOME:-$HOME/.log-server}}
+  inst=${LOG_INSTANCE:-$h/instance}
+  for f in "$d/instance/profile.json" "$inst/profile.json" "$d/installation/profile.json"; do
+    if [ -f "$f" ]; then
+      /usr/bin/plutil -extract "$1" raw -o - "$f" 2>/dev/null && return
+    fi
+  done
+  printf '%s' "$2"
 }
 KEY=$(workerKey claudeWork log-claude-token)
 job=${1:-}

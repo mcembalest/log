@@ -105,7 +105,7 @@ await new Promise((resolve) => {
 // ends with it.
 export const LAUNCHD = !!process.env.REXCEL_LAUNCHD;
 export const dir = realpathSync(import.meta.dirname);
-const { alertNote, personalPlugins, shareLine, migrateSideFiles } = await loadOptionalModules(dir);
+const { alertNote, backupScript, instanceDir, personalPlugins, shareLine, migrateSideFiles } = await loadOptionalModules(dir);
 export const home = logHome();
 export const dbPath = `${home}/log.sqlite`;
 const memDb = memoryDb(home);
@@ -609,8 +609,8 @@ const lifetime = async () => (await harness.usage(ctx)).models;
 recordUsageDaily(home, lifetime);
 // Daily snapshots of log.sqlite (memory included) and this repo, kept locally and in R2 (backup.ts). It runs in a child so
 // the server never blocks: at startup, then hourly (a day already snapshotted and uploaded is skipped).
-const runBackup = () => existsSync(join(dir, "server", "backup.ts")) &&
-	execFile(process.execPath, [join(dir, "server", "backup.ts")], { timeout: 1_800_000 }, (e, out, err) => {
+const runBackup = () => backupScript && existsSync(backupScript) &&
+	execFile(process.execPath, [backupScript], { timeout: 1_800_000, env: { ...process.env, LOG_CORE_DIR: dir, LOG_HOME: home, LOG_INSTANCE: instanceDir } }, (e, out, err) => {
 		if (out.trim()) console.log(out.trim());
 		if (e) console.log("log: backup failed", err.trim() || e.message);
 		const note = alertNote(e, err);

@@ -17,9 +17,15 @@ const db = (home: string) => {
 		d.exec(`CREATE TABLE IF NOT EXISTS runs (
 			id TEXT PRIMARY KEY, kind TEXT NOT NULL, thread TEXT, todo TEXT, place TEXT, status TEXT,
 			started INTEGER, ended INTEGER, cost REAL, result TEXT, checks TEXT, record TEXT NOT NULL, at INTEGER NOT NULL)`);
-		if (!d.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'parent'").get()) d.exec("ALTER TABLE runs ADD COLUMN parent TEXT");
-		if (!d.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'depends_on'").get()) d.exec("ALTER TABLE runs ADD COLUMN depends_on TEXT");
-		if (!d.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = 'stale_by'").get()) d.exec("ALTER TABLE runs ADD COLUMN stale_by TEXT");
+		for (const col of ["parent", "depends_on", "stale_by"]) {
+			if (!d.prepare("SELECT 1 FROM pragma_table_info('runs') WHERE name = ?").get(col)) {
+				try {
+					d.exec(`ALTER TABLE runs ADD COLUMN ${col} TEXT`);
+				} catch (e: unknown) {
+					if (!/duplicate column name/i.test(e instanceof Error ? e.message : String(e))) throw e;
+				}
+			}
+		}
 		ready.add(home);
 	}
 	return d;

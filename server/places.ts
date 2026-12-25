@@ -27,11 +27,11 @@ export type PlaceKey = "state" | "ref" | "shopping" | "artifacts" | "log" | "cod
 
 // The design's places; an instance configures any of them via server/config.ts (places.*).
 const DEFAULTS: Record<PlaceKey, PlaceDef> = {
-	state: { path: ".log", aliases: [".rexcel"], root: true },
+	state: { path: ".log-server", aliases: [".log", ".rexcel"], root: true },
 	ref: { path: "Ref", aliases: ["Reference"], root: true },
 	shopping: { path: "Artifacts/Shopping", aliases: ["Shopping"] },
 	artifacts: { path: "Artifacts", aliases: [], root: true, backup: "artifacts" },
-	log: { path: "Code/log", aliases: [], backup: "rexcel" },
+	log: { path: "Code/log-server", aliases: ["Code/log"], backup: "rexcel" },
 	code: { path: "Code", aliases: [], root: true },
 	workers: { path: "Workers", aliases: [] },
 };
@@ -83,5 +83,5 @@ export const loadedLabel = (kind: LabelKind, uid = process.getuid?.() ?? 0): str
 export const celCwd = (home = homedir()): string => join(home, "Workers");
 
 // Where a contained job's git worktree goes (<root>/<repo>-<job id>): REXCEL_WORKTREES, else
-// ~/.rexcel/worktrees. The one place it is named.
-export const worktreeRoot = (env: NodeJS.ProcessEnv = process.env): string => env.REXCEL_WORKTREES || join(env.HOME || homedir(), ".rexcel", "worktrees");
+// <logHome>/worktrees (~/.log-server/worktrees on fresh installs). The one place it is named.
+export const worktreeRoot = (env: NodeJS.ProcessEnv = process.env): string => env.REXCEL_WORKTREES || join(logHome(env), "worktrees");

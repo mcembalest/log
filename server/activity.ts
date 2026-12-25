@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { conf, PLUGIN_OPTIONS } from "./config.ts";
 import { logHome } from "./home.ts";
+import { uiPrefs } from "./installation.ts";
 
 export interface RoomRef {
 	id: number;
@@ -64,6 +65,7 @@ export interface ActivityNode {
 export interface ActivitySnapshot {
 	mutedRooms: number[];
 	mutedThreads: number[];
+	focusRooms: string[];
 	activeWatchers: number;
 	totalWatchers: number;
 	runs7d: number;
@@ -230,6 +232,7 @@ export const buildActivitySnapshot = ({
 	return {
 		mutedRooms,
 		mutedThreads,
+		focusRooms: [...uiPrefs.focusRooms],
 		activeWatchers: roots.reduce((s, r) => s + r.activeWatchers, 0),
 		totalWatchers: roots.reduce((s, r) => s + r.totalWatchers, 0),
 		runs7d: roots.reduce((s, r) => s + r.runs7d, 0),

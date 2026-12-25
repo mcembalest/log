@@ -154,7 +154,7 @@ export function ThreadMap({
   }
 
   // Open loops ledger: distinct threads with waiting decisions, reader notes, open todos, or live wait keys.
-  const preferred = new Set((typeof __FOCUS_ROOMS__ !== "undefined" ? __FOCUS_ROOMS__ : []).map((name) => name.toLowerCase()))
+  const preferred = new Set((data.focusRooms ?? (typeof __FOCUS_ROOMS__ !== "undefined" ? __FOCUS_ROOMS__ : [])).map((name) => name.toLowerCase()))
   const openLoops = data.threads
     .filter((t) => {
       if (q && !matches.includes(t)) return false

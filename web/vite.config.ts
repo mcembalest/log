@@ -1,4 +1,4 @@
-import { cpSync, readFileSync, existsSync } from "fs"
+import { cpSync, readFileSync } from "fs"
 import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
@@ -59,14 +59,10 @@ const aboutStats = () => {
   }
 }
 
-// Only this explicitly public-facing preference can enter the browser build.
-const prefs = path.resolve(__dirname, "../installation/ui.json")
-const focus: unknown = existsSync(prefs) ? JSON.parse(readFileSync(prefs, "utf8")).focusRooms : []
-if (!Array.isArray(focus) || focus.some(v => typeof v !== "string")) throw Error("Invalid focusRooms")
-
+// Frontend bundles stay 100% generic; focusRooms are served at runtime from the active instance's ui.json.
 export default defineConfig({
   plugins: [react(), tailwindcss(), pdfjsAssets()],
-  define: { __FOCUS_ROOMS__: JSON.stringify(focus), __ABOUT_STATS__: JSON.stringify(aboutStats()) },
+  define: { __FOCUS_ROOMS__: "[]", __ABOUT_STATS__: JSON.stringify(aboutStats()) },
   resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
   server: { proxy: { "/api": "http://localhost:4747", "/media": "http://localhost:4747" } },
   // log keeps images it shows in chat in dist/media; a build replaces only its own files (the build script clears

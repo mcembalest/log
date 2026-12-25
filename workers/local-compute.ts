@@ -21,8 +21,10 @@ export type ComputeStatus = {
 	mbpRex: { reachable: boolean; version?: string; error?: string };
 };
 
+import { logHome } from "../server/home.ts";
+
 const HOME = homedir();
-const LOG_HOME = process.env.REXCEL_HOME || process.env.LOG_HOME || join(HOME, ".log");
+const LOG_HOME = logHome();
 const MODEL_DIRS = [join(LOG_HOME, "models"), join(HOME, "Models")];
 const DEFAULT_ENDPOINTS = [
 	{ label: "mbp-tunnel", url: "http://127.0.0.1:8081" },

@@ -52,6 +52,7 @@ export type AtlasData = {
   knowledge: KnowledgeItem[]
   hourly?: HourRow[]
   daily?: DayRow[]
+  focusRooms?: string[]
 }
 
 export type MoveNode = { id: string | number; name: string; kind: "mind" | "thing"; home?: number; top?: number; room?: boolean; order?: number }

@@ -21,13 +21,14 @@ def check():
     assert executable
     with tempfile.TemporaryDirectory() as folder:
         home = pathlib.Path(folder)
-        state = home / ".log"
+        state = home / ".log-server"
         media = state / "media"
         media.mkdir(parents=True)
         main, embed = port(), port()
         while main == embed:
             embed = port()
-        env = dict(HOME=folder, TMPDIR=folder, LOG_HOME=str(state),
+        # Omit LOG_HOME intentionally to verify fresh installs default to ~/.log-server (never ~/.log or ~/.rexcel).
+        env = dict(HOME=folder, TMPDIR=folder,
                    LOG_TOKEN_FILE=str(home / "token"), PATH=str(pathlib.Path(executable).parent),
                    REXCEL_PORT=str(main), EMBED_PORT=str(embed), REXCEL_SESSION="smoke-test")
         process = subprocess.Popen([executable, "log.ts"], cwd=repo, env=env)
@@ -57,6 +58,9 @@ def check():
                 raise RuntimeError("server failed to become ready")
             for path in ["/", "/api/rooms", "/api/messages?before=9007199254740991"]:
                 assert get(path)[0] == 200, path
+            assert (state / "log.sqlite").exists(), "expected default state in ~/.log-server/log.sqlite"
+            assert not (home / ".log").exists(), "fresh install must not create ~/.log"
+            assert not (home / ".rexcel").exists(), "fresh install must not create ~/.rexcel"
             for ext in ["pdf", "mp4"]:
                 fixture = media / ("sample." + ext)
                 with fixture.open("wb") as stream:

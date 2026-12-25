@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { userInfo } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 
-export const HOME = process.env.REXCEL_HOME ?? `${process.env.HOME}/.rexcel`;
+export const HOME = process.env.LOG_HOME ?? process.env.REXCEL_HOME ?? `${process.env.HOME}/.log-server`;
 // Where ~/.claude/projects lives. An agy shell sets HOME to ~/.agy-personal or ~/.agy-key, which has no .claude, so fall
 // back to the account's real home (as places.ts does); an explicit HOME that has one, or a fixture's REXCEL_HOME with
 // its own HOME, is respected.

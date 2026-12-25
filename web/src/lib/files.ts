@@ -4,7 +4,7 @@ import { openModal } from "@/lib/modals"
 // while the viewer itself (components/FileViewer) loads only when something is opened.
 
 // A path log may write: ~/… or /Users/<me>/…, under one of the roots the server lets the view read.
-const ROOTED = /^(?:~|\/Users\/[^/\s]+|\/home\/[^/\s]+)\/(?:\.rexcel|Ref(?:erence)?|Work)(?:\/[^\s`'"<>]*)?$/
+const ROOTED = /^(?:~|\/Users\/[^/\s]+|\/home\/[^/\s]+)\/(?:\.log-server|\.log|\.rexcel|Ref(?:erence)?|Work)(?:\/[^\s`'"<>]*)?$/
 // "file.ts:12" or "file.ts:12:3" — the viewer jumps to the line.
 const LINE = /:(\d+)(?::\d+)?$/
 

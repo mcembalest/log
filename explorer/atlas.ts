@@ -2,6 +2,7 @@
 // from what Log already keeps (no copy): rooms & artifacts, todos, standing & keys, memory (plus pins & size),
 // jobs, model calls (turns, cost, sparklines, codemode share, circadian hours, daily ledger) and mail.
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { uiPrefs } from "../server/installation.ts";
 
 const DAY = 86_400_000;
 
@@ -245,7 +246,7 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 			.sort((a, b) => a.day.localeCompare(b.day))
 			.map((d) => ({ ...d, usd: Number(d.usd.toFixed(2)) }));
 
-		return { since, now, days, threads, edges, topics: topics.length, knowledge, hourly, daily };
+		return { since, now, days, threads, edges, topics: topics.length, knowledge, hourly, daily, focusRooms: [...uiPrefs.focusRooms] };
 	} finally {
 		db.close();
 	}

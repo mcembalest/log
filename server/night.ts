@@ -15,7 +15,8 @@ import { conf } from "./config.ts";
 import { getDoc, setDoc } from "./state.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { logHome, placePath } from "./places.ts";
+import { logHome, placePath, tilde as placeTilde } from "./places.ts";
+import { resolveInstanceDir } from "./installation.ts";
 import { type StartRunOptions, startRun } from "../workers/runner.ts";
 import { git as sgit, readIn } from "../workers/safegit.ts";
 import { memoryDb, readTopic, stringOf } from "../memory/memtable.ts";
@@ -102,7 +103,7 @@ const errCode = (e: unknown): string | undefined => (typeof (e as { code?: unkno
 // refuses the repo's top), has no worktree and doesn't land; the Mac commits its changes when it ends DONE. Its
 // "job <id>: <cwd> (data-repo job)" line parses with jobIdOf like a worktree job's.
 export const ROUTINE: RoutineJob[] = [
-	{ name: "vet-code", brief: "night/briefs/vet-code.md", cwd: "~/Code/log", todo: "vet-nightly-code", db: true, note: "the code and explainers part" },
+	{ name: "vet-code", brief: "night/briefs/vet-code.md", cwd: placeTilde("log"), todo: "vet-nightly-code", db: true, note: "the code and explainers part" },
 	{ name: "vet-memos", brief: "night/briefs/vet-memos.md", cwd: "~/Artifacts/Log", todo: "vet-nightly-memos", note: "the memos part (a data-repo job on ~/Artifacts/Log)" },
 ];
 export const COPY_NAME = "night-log.sqlite";
@@ -197,12 +198,17 @@ export const removeMade = (dir: string): void => {
 	if (left.length) throw new Error(`${dir}: left ${left.join(", ")} (not made by the Mac)`);
 	rmdirSync(dir);
 };
-// The brief template of a routine job: only night/briefs/<x>.md of this repo (readIn: a regular file, no link).
+// The brief template of a routine job: only night/briefs/<x>.md from the private instance (ops/night/briefs or night/briefs)
+// or this repo (readIn: a regular file, no link).
 export const templateOf = (job: Pick<RoutineJob, "brief">, repo: string): string => {
 	if (!TEMPLATE_RE.test(String(job.brief ?? ""))) throw new Error(`its brief ${job.brief} is not a template in night/briefs/ (the routine reads no other)`);
+	const inst = resolveInstanceDir(repo);
+	for (const [base, rel] of [[inst, `ops/${job.brief}`], [inst, job.brief!], [repo, job.brief!]] as const) {
+		const r = readIn(base, rel, { max: 1 << 20 });
+		if ("buf" in r && r.buf) return r.buf.toString("utf8");
+	}
 	const r = readIn(repo, job.brief!, { max: 1 << 20 });
-	if (!("buf" in r) || !r.buf) throw new Error(`${job.brief}: ${("why" in r && r.why) || "not there"}`);
-	return r.buf.toString("utf8");
+	throw new Error(`${job.brief}: ${("why" in r && r.why) || "not there"}`);
 };
 // Tonight's digest for the briefs: the subjects of ~/Code/log's commits since `since` (safegit's git, in the Mac's own
 // checkout `repo`), the entries of the memory topic decisions-history dated `night` (each "- <date> …" line and the

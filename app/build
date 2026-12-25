@@ -4,7 +4,15 @@
 # log over Tailscale), zipped as DIR/log.zip.
 set -e
 cd "$(dirname "$0")"
-prefix=$(/usr/bin/plutil -extract launchPrefix raw -o - ../installation/profile.json 2>/dev/null) || prefix=local.log.
+H=${LOG_HOME:-${REXCEL_HOME:-$HOME/.log-server}}
+INST=${LOG_INSTANCE:-$H/instance}
+prefix=""
+for f in "$INST/profile.json" ../installation/profile.json; do
+  if [ -f "$f" ]; then
+    prefix=$(/usr/bin/plutil -extract launchPrefix raw -o - "$f" 2>/dev/null) && break
+  fi
+done
+[ -n "$prefix" ] || prefix=local.log.
 case "$prefix" in *[!A-Za-z0-9.-]*|"") echo "Invalid launch prefix" >&2; exit 1;; esac
 APP=$HOME/Applications/log.app
 URL=""

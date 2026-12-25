@@ -139,7 +139,7 @@ export function ActivityView({ c, go }: { c: Config; go: (page: string) => void 
 
   const allRooms = act.tree.filter((n) => n.kind === "room")
   const logRoom = allRooms.find((n) => n.title.toLowerCase().includes("log"))
-  const preferred = new Set(__FOCUS_ROOMS__.map(name => name.toLowerCase()))
+  const preferred = new Set((act.focusRooms ?? c.ui?.focusRooms ?? __FOCUS_ROOMS__).map(name => name.toLowerCase()))
   const keepFocus = new Set(allRooms.filter(r => preferred.size ? preferred.has(r.title.toLowerCase()) : r.runs7d > 0).map(r => r.id))
   const applyLogOnly = () => {
     const mute = allRooms.filter((r) => !logRoom || r.id !== logRoom.id).map((r) => r.id)

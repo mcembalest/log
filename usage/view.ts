@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { price } from "./claudecode.ts";
 import { readJobs, inherit } from "./cost-items.ts";
 import { dayStartMs, localDay } from "../server/organs.ts";
+import { logHome } from "../server/home.ts";
 
 const src = readFileSync(new URL("./views.sql", import.meta.url), "utf8");
 export const views = {};
@@ -21,7 +22,7 @@ const expand = (sql) => sql.replace(/@([\w-]+)/g, (_, n) => expand(views[n].sql)
 const JOB = /(run-\d{8}-\d{6}-[0-9a-f]+|\d{8}-\d{6}-[.\d]+)/;
 // jobCost: {jobId: usd} from cost-items.ts (GET /api/cost/items .jobs), the pills' price: a record's cost less the calls
 // another job's run owns when one Claude Code session served several jobs. Without it a job costs its record's usage.cost.
-export const run = (name, { day, rows = false, home = process.env.LOG_HOME ?? `${homedir()}/.log`, jobsHome = `${homedir()}/.rexcel`, params = {}, jobCost = {}, ledger = {}, itemParts = [] } = {}) => {
+export const run = (name, { day, rows = false, home = logHome(), jobsHome = logHome(), params = {}, jobCost = {}, ledger = {}, itemParts = [] } = {}) => {
 	const v = views[rows ? views[name].rows ?? name : name];
 	if (!v) throw new Error(`no view ${name}; have ${Object.keys(views).join(", ")}`);
 	day ??= localDay(); // today, in the instance's zone

@@ -565,7 +565,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
     <tbody><tr>
   <td><code>places.state</code><span class="tag">restart</span></td>
   <td><code>text</code></td>
-  <td><code>&quot;.log&quot;</code></td>
+  <td><code>&quot;.log-server&quot;</code></td>
   <td>Relative to ~: holds log.sqlite, config.json, backups.</td>
 </tr>
 <tr>
@@ -589,7 +589,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
 <tr>
   <td><code>places.log</code><span class="tag">restart</span></td>
   <td><code>text</code></td>
-  <td><code>&quot;Code/log&quot;</code></td>
+  <td><code>&quot;Code/log-server&quot;</code></td>
   <td>Relative to ~: this repository.</td>
 </tr>
 <tr>
@@ -675,7 +675,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   <p class="lead-sm">Declarative config generations, global activity control, listeners, plugins, and HTTP routes.</p>
   <div class="mod-grid">
     <article class="mod">
-      <div class="mod-head"><code>server/activity.ts</code><span class="muted">247 LOC</span></div>
+      <div class="mod-head"><code>server/activity.ts</code><span class="muted">250 LOC</span></div>
       <p>Global activity control: declarative room/thread muting (`activity.mutedRooms`, `activity.mutedThreads` in<br>server/config.ts) plus the unified hierarchical snapshot of every scheduled watcher, plugin and nightly job.<br>Muting a room cascades to every descendant subroom and artifact's scheduled listeners without touching individual<br>listener rows or blocking manual messages / explicit wakes.</p>
       <div class="exports"><code>RoomRef</code> <code>ArtifactRef</code> <code>WorkspaceTree</code> <code>WatcherRef</code> <code>ActivityWatcher</code> <code>ActivityNode</code> <code>ActivitySnapshot</code> <code>ancestorsOf</code> <code>MuteState</code> <code>isThreadMuted</code></div>
     </article>
@@ -690,7 +690,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>EffectClass</code> <code>byteLen</code> <code>estimateTokens</code> <code>bytesToTokens</code> <code>Sys2CallInfo</code> <code>createCodemodeMeterStore</code> <code>createSys1ResultStore</code> <code>createSys2ResultStore</code> <code>createSqlPlanStore</code> <code>createCodemodeInspector</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/config-api.ts</code><span class="muted">331 LOC</span></div>
+      <div class="mod-head"><code>server/config-api.ts</code><span class="muted">333 LOC</span></div>
       <p>The config over HTTP, for the contact card (web/src/components/settings) and anyone with the local token:<br>  GET  /api/config       observational view: groups, settings, newest generations, desired vs applied sync state, activity tree<br>  GET  /api/config/file  observational active declarative JSON config (?all=1 includes defaults) — never mutates state<br>  POST /api/config/file  explicitly reconcile &lt;home&gt;/config.json through the unified validation and effects path<br>  GET  /api/activity     hierarchical room/thread activity tree, 7d wakes, plugins and nightly routine<br>  POST /api/config       {set: {path: value}} (null: back to default), {replace: {...}}, {to: n} (rollback), or {reconcile: true}<br>  POST /api/watchers     {id, on}  pauses or resumes one thread's watcher (listeners.ts), which is that thread's, not config<br>Reads stay strictly observational. Every mutation — UI edit, declarative replace, file import, startup and rollback —<br>runs through one validation (`refuse`) and effects path and tracks desired vs applied generations.</p>
       <div class="exports"><code>SyncStatus</code> <code>ConfigHandler</code> <code>configView</code> <code>configRoutes</code></div>
     </article>
@@ -715,14 +715,14 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>serveHealth</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/home.ts</code><span class="muted">8 LOC</span></div>
-      <p>Log's runtime folder: LOG_HOME, else the older REXCEL_HOME, else ~/.rexcel.<br>Kept in its own tiny file so state.ts and config.ts never cycle with places.ts.</p>
-      <div class="exports"><code>logHome</code></div>
+      <div class="mod-head"><code>server/home.ts</code><span class="muted">15 LOC</span></div>
+      <p>Log's runtime folder: LOG_HOME, else the older REXCEL_HOME, else ~/.log-server.<br>Kept in its own tiny file so state.ts and config.ts never cycle with places.ts.</p>
+      <div class="exports"><code>DEFAULT_HOME_DIR</code> <code>logHome</code> <code>logInstance</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/installation.ts</code><span class="muted">47 LOC</span></div>
-      <p>Installation-specific names, never credentials. The file travels with a<br>release, so a rollback also restores the previous service and account mapping.</p>
-      <div class="exports"><code>readInstallation</code> <code>installation</code> <code>isRelay</code></div>
+      <div class="mod-head"><code>server/installation.ts</code><span class="muted">88 LOC</span></div>
+      <p>Installation-specific names, never credentials. Resolved from:<br>  1. &lt;release&gt;/instance when running from an immutable release snapshot (so rollback restores it atomically),<br>  2. LOG_INSTANCE (explicit private instance dir),<br>  3. &lt;LOG_HOME&gt;/instance (default: ~/.log-server/instance),<br>  4. legacy &lt;repo&gt;/installation/ if present.</p>
+      <div class="exports"><code>UiPrefs</code> <code>resolveInstanceDir</code> <code>readInstallation</code> <code>readUiPrefs</code> <code>instanceDir</code> <code>installation</code> <code>uiPrefs</code> <code>isRelay</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>server/integrations.ts</code><span class="muted">18 LOC</span></div>
@@ -735,7 +735,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>ListenerParams</code> <code>ListenerRow</code> <code>Listener</code> <code>ListenerStats</code> <code>ListenerEvent</code> <code>ListenerRef</code> <code>ListenerSource</code> <code>ListenerStore</code> <code>TICK_MS</code> <code>MAX_PER_THREAD</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/night.ts</code><span class="muted">441 LOC</span></div>
+      <div class="mod-head"><code>server/night.ts</code><span class="muted">447 LOC</span></div>
       <p>The night's fixed routine. At one local time (config `routine`, default 23:30) the server sets the routine's jobs<br>as ordinary jobs, the way any thread would (startRun, with a brief and a todo); there is no AI planning step, no<br>Tonight card, no hourly ticks and no morning note: a fixed<br>routine, no card. The jobs are listed in ROUTINE below or in the config's `jobs`; their reports go to each todo's<br>owner as usual. NIGHT.md keeps the rule for what may run unattended.<br>When, whether, which jobs, on what and whose account: the config's nightly.* (config.ts). State:<br>log_state &quot;night-state&quot;: { last (the<br>night's date, named by the routine's own date), runs: [{ night, at, name, todo, kind, set|error, id, dir }] }. It<br>fires at most once a night; after downtime it runs once on the next start if the time passed unfired, never twice.<br>The morning list of landed commits (Todos) carries one line per job from nightResults(since).</p>
       <div class="exports"><code>RoutineJob</code> <code>NightConfig</code> <code>NightRunRecord</code> <code>DigestResult</code> <code>StartNightOptions</code> <code>ROUTINE</code> <code>COPY_NAME</code> <code>readConfig</code> <code>nightOf</code> <code>nightRun</code></div>
     </article>
@@ -780,7 +780,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>RexWatcher</code> <code>watchRex</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/runs.ts</code><span class="muted">254 LOC</span></div>
+      <div class="mod-head"><code>server/runs.ts</code><span class="muted">260 LOC</span></div>
       <p>Runs: one row per piece of work in log.sqlite (docs/threads.md, &quot;one record type, a run&quot;). A worker job is a run<br>today; a thread's turn joins it with the rebuild. The job record file stays the writer's truth until every reader<br>moves here: jobs-store writes each record through to its row (record: the whole record as JSON).<br>  runs(id, kind, thread, todo, place, status, started, ended, cost, result, checks, record, at, parent)<br>  place: &quot;container&quot; | &quot;mac&quot;; checks: JSON list of the commits it landed or named; parent: the run it continued or<br>  replaced. Every attempt stays a row, failed and replaced too: the archive a self-improving loop samples from<br>  (Darwin Gödel Machine, arXiv 2505.22,954, main 12-07). Nothing prunes it.</p>
       <div class="exports"><code>putJobRun</code> <code>readRun</code> <code>listRuns</code> <code>registerWaiting</code> <code>waitingRuns</code> <code>claimWaiting</code> <code>markRunStale</code> <code>supersedeLane</code> <code>runStaleState</code> <code>claimPublish</code></div>
     </article>
@@ -967,7 +967,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       
     </article>
 <article class="mod">
-      <div class="mod-head"><code>workers/local-compute.ts</code><span class="muted">285 LOC</span></div>
+      <div class="mod-head"><code>workers/local-compute.ts</code><span class="muted">287 LOC</span></div>
       <p>Local &amp; mbp (96 GB M3 the user) zero-token compute ergonomics over llama.cpp (no Ollama) + Rex native tunnels.<br>CLI:<br>  bun workers/local-compute.ts status<br>  bun workers/local-compute.ts serve [MODEL_OR_PATH] [--host mini|mbp] [--port 8080] [--ctx 32,768]<br>  bun workers/local-compute.ts tunnel [--host mbp] [--local-port 8081] [--remote-port 8080]<br>  bun workers/local-compute.ts run &quot;&lt;prompt&gt;&quot; [--url URL] [--model NAME] [--name NAME] [--todo ID] [--from THREAD]</p>
       <div class="exports"><code>LocalModel</code> <code>EndpointStatus</code> <code>ComputeStatus</code> <code>listLocalModels</code> <code>probeEndpoint</code> <code>probeLocalCompute</code> <code>resolveModelPath</code> <code>makeRunId</code> <code>runLocalCompletion</code></div>
     </article>
@@ -1186,7 +1186,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       
     </article>
 <article class="mod">
-      <div class="mod-head"><code>usage/view.ts</code><span class="muted">130 LOC</span></div>
+      <div class="mod-head"><code>usage/view.ts</code><span class="muted">131 LOC</span></div>
       <p>Run a named view from usage/views.sql over log.sqlite, read-only (numbers as views, records one query away).<br>bun usage/view.ts &lt;name&gt; [--rows] [--day YYYY-MM-DD, default today] [--thread N] [--todo ID] [--from ms] [--to ms] [--json]</p>
       <div class="exports"><code>views</code> <code>run</code></div>
     </article>
