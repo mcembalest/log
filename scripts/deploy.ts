@@ -487,7 +487,6 @@ export const stageCandidate = (
 	const finalDir = join(p.releases, releaseId);
 	try {
 		extractCommit(p.repo, sha, stage);
-		const instanceSha = snapshotInstance(stage, p, opts?.instanceDir);
 		const patches = collectPatches(stage);
 		const rootDepsHash = computeDepsHash(stage, patches);
 		const rootNm = ensureIsolatedDeps(stage, p.deps, `root-${rootDepsHash}`, true);
@@ -513,6 +512,7 @@ export const stageCandidate = (
 
 		const client = verifyAndBuildClient(stage);
 		checkServerCandidate(stage);
+		const instanceSha = snapshotInstance(stage, p, opts?.instanceDir);
 
 		const schema = checkDbSchema(p.home);
 		if (!schema.ok) throw new Error(`schema compatibility failed: ${schema.error}`);
