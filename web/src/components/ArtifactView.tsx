@@ -37,6 +37,7 @@ import {
   isRoom,
   membersOf,
   openArtifact,
+  type PendingMail,
   RoomTree,
   typeIcon,
   useArtifactCatalog,
@@ -220,10 +221,48 @@ function RoomPanel({ id }: { id: number }) {
   );
 }
 
+function PendingMailStrip({ mail }: { mail: PendingMail[] }) {
+  const [open, setOpen] = useState(false)
+  if (!mail.length) return null
+  const plugged = mail.some((m) => m.plugged)
+  return (
+    <div className="mt-2 rounded-md border border-border/70 bg-muted/35 text-xs" data-pending-mail>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-muted-foreground hover:text-foreground"
+      >
+        <span className="truncate font-mono text-[11px]">
+          {mail.length} queued {mail.length === 1 ? "mail" : "mails"} · unread · {plugged ? "plugged until next wake" : "waits for next wake"}
+        </span>
+        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
+      </button>
+      {open && (
+        <div className="divide-y divide-border/50 border-t border-border/50">
+          {mail.map((m, idx) => (
+            <div key={m.id || idx} className="space-y-1 px-2.5 py-2">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                <span className="font-medium text-foreground/85">{m.by}</span>
+                {m.kind && <span className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">{m.kind}</span>}
+                {m.at > 0 && (
+                  <span className="font-mono text-[10px]">
+                    {new Date(m.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
+                  </span>
+                )}
+              </div>
+              <p className="whitespace-pre-wrap break-words text-foreground/85">{m.text}</p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode }) {
   const thread = useArtifactThread()
   const mobile = useMobile()
-  const { messages, more, live, queue } = thread
+  const { messages, more, live, queue, pendingMail } = thread
   const onEarlier = useCallback((all?: boolean) => earlierArtifact(id, all), [id])
   const t = useTranscript({ messages, live, queue, more, earlier: onEarlier })
   const rawOn = useRaw()
@@ -280,7 +319,7 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
             className={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]", rawOn && "hidden")}
           >
             <div ref={t.content} className="flex flex-col gap-2 px-3 py-4">
-              {!t.turns.length && !live.busy && !queue.length && (
+              {!t.turns.length && !live.busy && !queue.length && !pendingMail.length && (
                 <div className="py-8 text-center text-sm text-muted-foreground">
                   {room
                     ? "Talk to this room; its thread knows what it holds."
@@ -288,6 +327,7 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
                 </div>
               )}
               <Transcript t={t} live={live} queue={queue} retry={onRetry} onSteer={onSteer} />
+              <PendingMailStrip mail={pendingMail} />
             </div>
           </div>
           </ChatArea>

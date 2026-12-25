@@ -12,6 +12,37 @@ import { entries, get, set, stateDb } from "../server/state.ts";
 
 const STORE = "mail";
 const inFlight = new Map<string, Promise<void>>();
+type MailListener = (cid: number) => void;
+const mailListeners = new Set<MailListener>();
+
+export const onMailChange = (fn: MailListener) => {
+	mailListeners.add(fn);
+	return () => {
+		mailListeners.delete(fn);
+	};
+};
+
+const notifyMail = (cid: number | string) => {
+	const id = Number(cid);
+	if (!Number.isInteger(id)) return;
+	for (const fn of mailListeners) {
+		try {
+			fn(id);
+		} catch {}
+	}
+};
+
+export type PendingMailItem = {
+	id: string;
+	bbId: number | null;
+	by: string;
+	from: number | null;
+	kind: string | null;
+	at: number;
+	text: string;
+	refs: { ref: string; ok: boolean; why: string }[];
+	plugged: boolean;
+};
 
 const runTx = <T>(home: string | undefined, fn: (db: any) => T): T => {
 	const db = stateDb(home);
@@ -27,6 +58,23 @@ const runTx = <T>(home: string | undefined, fn: (db: any) => T): T => {
 };
 
 export const mailbox = (cid: number | string, home?: string): any[] => get(STORE, String(cid), [], home);
+
+export const pendingMail = (cid: number | string, home?: string): PendingMailItem[] => {
+	const box = mailbox(cid, home);
+	if (!Array.isArray(box) || !box.length) return [];
+	const pluggedAll = box.some((l: any) => typeof l?.plugged === "number" && l.plugged > 0);
+	return box.map((l: any) => ({
+		id: String(l?.id ?? ""),
+		bbId: typeof l?.bbId === "number" ? l.bbId : null,
+		by: String(l?.by ?? l?.data?.by ?? "someone"),
+		from: Number.isInteger(Number(l?.data?.from)) && Number(l?.data?.from) > 0 ? Number(l.data.from) : null,
+		kind: typeof l?.data?.kind === "string" ? l.data.kind : null,
+		at: Number(l?.at ?? l?.data?.at ?? 0),
+		text: String(l?.data?.text ?? l?.text ?? ""),
+		refs: Array.isArray(l?.data?.refs) ? l.data.refs : [],
+		plugged: pluggedAll || Boolean(l?.plugged),
+	}));
+};
 
 export const post = (cid: number | string, letter: any, home?: string) => {
 	let bbId = letter?.bbId;
@@ -57,6 +105,7 @@ export const post = (cid: number | string, letter: any, home?: string) => {
 			Date.now(),
 		);
 	});
+	notifyMail(cid);
 };
 
 // Called inside the claim transaction. One row per participating owner, no body text.
@@ -163,12 +212,12 @@ const claimBatch = (cid: number | string, home?: string, askAt?: number): { batc
 
 // Atomically removes the confirmed batch from log_state and updates its blackboard rows in one SQLite transaction,
 // leaving any concurrently-arrived letters (without this batchId) untouched.
-const ackBatch = (cid: number | string, batchId: string, batch: any[], home?: string, now = Date.now()) =>
-	runTx(home, (db) => {
+const ackBatch = (cid: number | string, batchId: string, batch: any[], home?: string, now = Date.now()) => {
+	const changed = runTx(home, (db) => {
 		const key = String(cid);
 		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
 		const box: any[] = row ? JSON.parse(row.value) : [];
-		if (!box.some(l => l?.batchId === batchId)) return; // late duplicate ack
+		if (!box.some(l => l?.batchId === batchId)) return false; // late duplicate ack
 		const wake = wakeOf(key, home);
 		if (wake?.batchId === batchId) {
 			const requestId = `mail:${batchId}`;
@@ -197,7 +246,10 @@ const ackBatch = (cid: number | string, batchId: string, batch: any[], home?: st
 				);
 			} catch {}
 		}
+		return true;
 	});
+	if (changed) notifyMail(cid);
+};
 
 // Drains pending batches for `cid` sequentially with crash-safe retain-until-confirmed semantics and idempotent requestId.
 export const flushMailbox = async ({
@@ -341,6 +393,7 @@ export const sweepMail = async ({ deliver, home, exclude = new Set<string>(), cl
 			if (latest.length === box.length) {
 				latest[latest.length - 1] = { ...latest[latest.length - 1], plugged: latest.length };
 				set(STORE, cid, latest, home);
+				notifyMail(cid);
 			}
 			continue;
 		}

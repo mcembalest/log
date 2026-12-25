@@ -535,7 +535,7 @@ blockquote.lead {
  <div class="links">
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
  <a href="#config-reference">Configuration <span>72 settings</span></a>
- <a href="#module-reference">Module reference <span>101 modules</span></a>
+ <a href="#module-reference">Module reference <span>102 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#quickstart">Quickstart →</a></footer></section>
@@ -1135,8 +1135,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts">
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">101 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>31 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>19 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>16 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>6 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>19 modules · <code>usage/</code></span></a></div>
+ <p class="lead">102 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>31 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>19 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>16 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>19 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server">
@@ -1618,7 +1618,7 @@ a job note, its daily round, an urgent tell). Waking a thread to read a message 
 log-thread spend (11-27..12-05). The sender marks a tell <code>now</code> when it can't wait (the user is waiting on the answer).
 Delivery retains letters in SQLite until pi-durable confirms submission (with a sticky batchId -&gt; requestId so
 retries across crashes are idempotent), then removes the delivered batch and marks blackboard submission (legacy: read) in one transaction.</p>
-  <details><summary>Exports (7)</summary><code>mailbox</code> <code>post</code> <code>flushMailbox</code> <code>sweepMail</code> <code>letters</code> <code>mailHook</code> <code>mailer</code></details>
+  <details><summary>Exports (10)</summary><code>onMailChange</code> <code>PendingMailItem</code> <code>mailbox</code> <code>pendingMail</code> <code>post</code> <code>flushMailbox</code> <code>sweepMail</code> <code>letters</code> <code>mailHook</code> <code>mailer</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/mail.ts">View source ↗</a></article>
 <article>
   <h2 id="harness/mcp-shim.ts"><a href="#harness/mcp-shim.ts">harness/mcp-shim.ts</a></h2>
@@ -1634,9 +1634,9 @@ Protocol: MCP over stdio, one JSON-RPC message per line.</p>
 <article>
   <h2 id="harness/refs.ts"><a href="#harness/refs.ts">harness/refs.ts</a></h2>
   <p>A message between threads carries checks, not claims (docs/threads.md): each ref names something the receiver could
-look at itself, and it is checked when sent, so the receiver reads &quot;✓ commit 249751f in ~/Code/log&quot; instead of taking
-the sender's word. Kinds: commit:&lt;hash&gt;[@&lt;repo dir&gt;], entry:&lt;log.sqlite id&gt;, todo:&lt;id&gt;, path:&lt;file&gt;.</p>
-  <details><summary>Exports (3)</summary><code>CheckedRef</code> <code>checkRefs</code> <code>refsLine</code></details>
+look at itself, and it is checked when sent, so the receiver reads &quot;✓ commit 249751f in ~/Code/log-server&quot; instead of
+taking the sender's word. Kinds: commit:&lt;hash&gt;[@&lt;repo dir&gt;], entry:&lt;log.sqlite id&gt;, todo:&lt;id&gt;, path:&lt;file&gt;, artifact:&lt;id&gt;.</p>
+  <details><summary>Exports (4)</summary><code>CheckedRef</code> <code>ArtifactIndexRef</code> <code>checkRefs</code> <code>refsLine</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/refs.ts">View source ↗</a></article>
 <article>
   <h2 id="harness/signals.ts"><a href="#harness/signals.ts">harness/signals.ts</a></h2>
@@ -2030,7 +2030,7 @@ only when asked for by name ({allowMacro: true}). Each write is logged to $REXCE
  <a class="next" href="#mod-artifacts">Artifacts &amp; Rooms →</a></footer></section>
 <section id="mod-artifacts" data-file="artifacts">
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Artifacts &amp; Rooms</h1>
- <p class="lead">6 modules · <code>artifacts/</code></p><article>
+ <p class="lead">7 modules · <code>artifacts/</code></p><article>
   <h2 id="artifacts/artifacts.ts"><a href="#artifacts/artifacts.ts">artifacts/artifacts.ts</a></h2>
   <p>Artifacts: pages, diagrams, documents and code log makes, each with its own thread, the Claude desktop pattern in
 log's view. An artifact is a durable document (rexcel.artifact, rewindable) on its own conversation, which is its
@@ -2060,6 +2060,13 @@ The view is a tailor: it renders whatever the document says, and today's look wh
   css: any CSS, scoped to this thread's view.</p><p>A thread dresses itself with one call (the artifact tool's wear), or another thread's view when the user asks.</p>
   <details><summary>Exports (10)</summary><code>Clothes</code> <code>WHERE</code> <code>VIEWS</code> <code>prune</code> <code>onClothes</code> <code>told</code> <code>garment</code> <code>outfit</code> <code>dress</code> <code>describe</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/artifacts/clothes.ts">View source ↗</a></article>
+<article>
+  <h2 id="artifacts/handoff.ts"><a href="#artifacts/handoff.ts">artifacts/handoff.ts</a></h2>
+  <p>Canonical SQLite handoff-state resolver (Artifacts ↔ UI shared evidence contract).
+Computes delivery strictly from SQLite records (log_state 'mail', blackboard, submissions, entries, and verifiable
+downstream writes) — never from sender prose and never from blackboard.status alone.</p>
+  <details><summary>Exports (5)</summary><code>DeliveryState</code> <code>HandoffOwner</code> <code>HandoffRow</code> <code>resolveOwner</code> <code>resolveThreadHandoffs</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/artifacts/handoff.ts">View source ↗</a></article>
 <article>
   <h2 id="artifacts/media.ts"><a href="#artifacts/media.ts">artifacts/media.ts</a></h2>
   <p>What the user attaches in the view. An image is shrunk and re-encoded by the view first (longest side 2048px, which also

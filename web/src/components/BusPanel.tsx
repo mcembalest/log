@@ -21,7 +21,7 @@ type BlackboardRow = {
   kind: string
   text: string
   refs: string[]
-  status: "open" | "plugged" | "woken" | "read"
+  status: "open" | "plugged" | "woken" | "submitted" | "read"
   gateTier: string | null
   gateP: number | null
   gateCost: number
@@ -29,7 +29,7 @@ type BlackboardRow = {
   readAt: number | null
 }
 
-const STATUS_FILTERS = ["all", "plugged", "woken", "open", "read"] as const
+const STATUS_FILTERS = ["all", "plugged", "woken", "open", "submitted", "read"] as const
 type StatusFilter = (typeof STATUS_FILTERS)[number]
 
 function StatusChip({ status, tier, p }: { status: BlackboardRow["status"]; tier: string | null; p: number | null }) {
@@ -38,9 +38,11 @@ function StatusChip({ status, tier, p }: { status: BlackboardRow["status"]; tier
       ? "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400"
       : status === "woken"
         ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
-        : status === "open"
-          ? "bg-brand/12 text-brand-text"
-          : "bg-muted text-muted-foreground"
+        : status === "submitted"
+          ? "bg-sky-500/15 text-sky-700 dark:text-sky-400"
+          : status === "open"
+            ? "bg-brand/12 text-brand-text"
+            : "bg-muted text-muted-foreground"
   const label = status === "plugged" ? "● plugged" : status
   return (
     <span className="inline-flex items-center gap-1.5">
