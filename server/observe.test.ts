@@ -141,3 +141,51 @@ test("native Code Mode routes tools.observe through the registered access bounda
 		f.cleanup();
 	}
 });
+
+test("observe exposes bounded read-only worker orphan detection without creating files or leaking secrets", () => {
+	const empty = mkdtempSync(join(tmpdir(), "observe-orphans-empty-"));
+	try {
+		const res = observe({ orphans: true }, {
+			home: empty,
+			orphans: { workersRoot: join(empty, "no-workers"), skipCache: true },
+		});
+		assert.deepEqual(res.orphans, { count: 0, minAgeMs: 600_000, orphans: [] });
+		assert.deepEqual(res.partial, ["database"]);
+		assert.deepEqual(readdirSync(empty), []);
+	} finally {
+		rmSync(empty, { recursive: true, force: true });
+	}
+
+	const f = fixture();
+	try {
+		const workersRoot = "/tmp/observe-workers";
+		const processes = Array.from({ length: 6 }, (_, i) => ({
+			pid: 9000 + i,
+			ppid: 1,
+			pgid: 9000 + i,
+			uid: 501,
+			ageMs: (i + 1) * 700_000,
+			command: `/usr/bin/python3 ${workersRoot}/proj-${i}/run.py --secret=${secret}`,
+			cwd: `${workersRoot}/proj-${i}`,
+		}));
+		const out = observe({ orphans: true }, {
+			...f,
+			orphans: { workersRoot, minAgeMs: 600_000, uid: 501, processes, launchdPids: new Set(), skipCache: true },
+		});
+		assert.equal(out.orphans.count, 6);
+		assert.equal(out.orphans.orphans.length, 4);
+		assert.ok(out.partial.includes("orphans"));
+		assert.ok(Buffer.byteLength(JSON.stringify(out)) <= 1800);
+		assert.doesNotMatch(JSON.stringify(out), new RegExp(secret));
+
+		const allOut = observe({}, {
+			...f,
+			orphans: { workersRoot, minAgeMs: 600_000, uid: 501, processes, launchdPids: new Set(), skipCache: true },
+		});
+		assert.equal(allOut.orphans.count, 6);
+		assert.ok(Buffer.byteLength(JSON.stringify(allOut)) <= 1800);
+		assert.doesNotMatch(JSON.stringify(allOut), new RegExp(secret));
+	} finally {
+		f.cleanup();
+	}
+});

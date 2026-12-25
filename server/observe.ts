@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { readCongestion } from "../usage/congestion.ts";
+import { detectWorkerOrphans, type DetectOrphansOptions } from "../workers/process-tree.ts";
 import { logHome, placePath, worktreeRoot } from "./places.ts";
 import { visibleMessage } from "./mcp-mail.ts";
 
@@ -12,7 +13,7 @@ const jobId = z.string().regex(/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}$/);
 const args = z.strictObject({
 	threads: z.union([z.boolean(), z.array(z.number().int().positive()).max(4)]).optional(),
 	workers: z.union([z.boolean(), z.array(jobId).max(4)]).optional(),
-	release: z.boolean().optional(), congestion: z.boolean().optional(),
+	release: z.boolean().optional(), congestion: z.boolean().optional(), orphans: z.boolean().optional(),
 });
 const sha = (v: unknown) => typeof v === "string" && /^[a-f0-9]{7,64}$/i.test(v) ? v : null;
 const number = (v: unknown) => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null;
@@ -124,7 +125,15 @@ function release(home: string, repo: string, db: DatabaseSync | undefined, now: 
 		instance: sha(live?.instanceSha), restartCandidates: { submissions, running, verified: false } };
 }
 
-export function observe(input: unknown, { home = logHome(), repo = process.env.LOG_REPO ?? placePath("log"), now = Date.now() } = {}) {
+export function observe(
+	input: unknown,
+	{
+		home = logHome(),
+		repo = process.env.LOG_REPO ?? placePath("log"),
+		now = Date.now(),
+		orphans: orphanOpts,
+	}: { home?: string; repo?: string; now?: number; orphans?: DetectOrphansOptions } = {},
+) {
 	const q = args.parse(input);
 	const all = !Object.keys(q).length;
 	const notes = new Set<string>();
@@ -161,6 +170,11 @@ export function observe(input: unknown, { home = logHome(), repo = process.env.L
 			return { blockedOwners: s.blockedOwners, running: s.running, queued: s.queued, awaitingDelivery: s.awaitingDelivery,
 				askingOpen: s.askingOpen, handoffAsks: s.handoffAsks, oldestHandoffAskMs: s.oldestHandoffAskMs, review: s.review };
 		});
+		if (all || q.orphans) read("orphans", () => {
+			const r = detectWorkerOrphans(home, { maxItems: 4, ...orphanOpts });
+			if (r.unavailable || r.truncated) note("orphans");
+			return { count: r.count, minAgeMs: r.minAgeMs, orphans: r.orphans, ...(r.unavailable ? { unavailable: r.unavailable } : {}) };
+		});
 	} finally { db?.close(); }
 	out.partial = [...notes];
 	for (const key of ["workers", "threads"]) {
@@ -168,6 +182,10 @@ export function observe(input: unknown, { home = logHome(), repo = process.env.L
 			out[key].pop();
 			if (!out.partial.includes(key)) out.partial.push(key);
 		}
+	}
+	while (out.orphans?.orphans?.length && Buffer.byteLength(JSON.stringify(out)) > 1780) {
+		out.orphans.orphans.pop();
+		if (!out.partial.includes("orphans")) out.partial.push("orphans");
 	}
 	return out;
 }

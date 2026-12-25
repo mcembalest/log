@@ -2,6 +2,7 @@
 import type { ServerResponse } from "node:http";
 import { health } from "./heal.ts";
 import { hostCapacity } from "../workers/capacity.ts";
+import { detectWorkerOrphans, type DetectOrphansOptions } from "../workers/process-tree.ts";
 import { releaseIdentity } from "./release.ts";
 
 // Record event-loop stalls without collecting request bodies, filenames or user identifiers.
@@ -24,9 +25,10 @@ type HealthInput = Parameters<typeof health>[1] & {
 	home: string;
 	build?: string;
 	plugins: { failed(): unknown[]; names(): string[] };
+	orphans?: DetectOrphansOptions;
 };
 
-export function serveHealth(res: ServerResponse, {dir, home, build, startedAt, failure, plugins}: HealthInput) {
+export function serveHealth(res: ServerResponse, {dir, home, build, startedAt, failure, plugins, orphans}: HealthInput) {
 	const release = releaseIdentity(dir, home, build);
 	const headers = { "content-type": "application/json", "cache-control": "no-store" };
 	if (release.metadataUnavailable) {
@@ -36,5 +38,5 @@ export function serveHealth(res: ServerResponse, {dir, home, build, startedAt, f
 	const h = health(home, { startedAt, failure });
 	const failed = plugins.failed();
 	res.writeHead(h.ok ? 200 : 503, headers);
-	return res.end(JSON.stringify({ ...h, release, stalls, capacity: hostCapacity(home), plugins: plugins.names(), ...(failed.length ? { pluginsFailed: failed } : {}) }));
+	return res.end(JSON.stringify({ ...h, release, stalls, capacity: hostCapacity(home), orphans: detectWorkerOrphans(home, orphans), plugins: plugins.names(), ...(failed.length ? { pluginsFailed: failed } : {}) }));
 }
