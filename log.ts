@@ -40,7 +40,7 @@ import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERS
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./ref/files.ts";
 import { freshPrompt, handleMemory, pinnedSection, pinSections } from "./memory/memory.ts";
-import { makeMentions } from "./ref/mentions.ts";
+import { makeRefTrace } from "./ref/provenance.ts";
 import { filesFor, handleUpload, imagesFor } from "./artifacts/media.ts";
 import { startSheet } from "./workers/sheet.ts";
 import { landRoutine, quietNight } from "./server/night.ts";
@@ -63,7 +63,7 @@ import { contextView } from "./harness/context.ts";
 import { CLI as TAILSCALE, startTailnet } from "./server/tailnet.ts";
 import { startArtifacts } from "./artifacts/artifacts.ts";
 import { ownersKeepTodos } from "./todos/owners.ts";
-import { THIRD, thirdInput } from "./artifacts/docs.ts";
+import { Artifact, THIRD, thirdInput } from "./artifacts/docs.ts";
 import { artifactExtension } from "./artifacts/tool.ts";
 import { roomScopes } from "./artifacts/rooms.ts";
 import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile, rendersAsPage, tailnetOrigin, toEmbed, tokenFile, webOrigins } from "./server/origin.ts";
@@ -584,7 +584,7 @@ todoWatch.start(async (call) => {
 });
 harness.resume();
 
-let mentions; // GET /api/mentions (mentions.ts), made on first use
+let refTrace; // GET /api/mentions and GET /api/ref/provenance, made on first use
 
 // Artifacts' list, threads, frames and bundle (artifacts.ts); a thread's input is stamped like log's, its reply
 // resolved within the thread's own messages, and its queue shaped like log's.
@@ -1098,7 +1098,7 @@ const serve = async (req, res) => {
 	if (await push.handle(req, res, url, { json, body })) return;
 	if (await handleFiles(req, res, url, { media, send, pageOnEmbed: (q, r) => rendersAsPage(q) && (toEmbed(q, r), true) })) return;
 	if (await handleMemory(req, res, url, { json, dbPath, body })) return;
-	if (await (mentions ??= makeMentions({ dbPath, title: artifacts.title }))(req, res, url, { json })) return; // which threads mention a file (mentions.ts)
+	if (await (refTrace ??= makeRefTrace({ dbPath, home, title: artifacts.title, artifacts: artifacts.list, readSnapshot: async (id) => (await harness.snapshot(Artifact, id as typeof root.id, ctx).catch(() => undefined))?.source, allTodos }))(req, res, url, { json })) return; // mentions & Ref provenance (mentions.ts, provenance.ts)
 	if (await handleView(req, res, url, { json, body, home })) return; // every view's remembered state, to log_state "view" (view.ts)
 	if ((await handleUse(req, res, url, { home, sender })) || (await handleOtel(req, res, url, { home }))) return; // how the user uses the view (log_state "use"); the laptops' Claude Code, OTLP logs (log_state "cc-otel")
 	const file = normalize(join(dist, url.pathname === "/" || plugins.isSpaPath(url.pathname) ? "index.html" : url.pathname));

@@ -6,7 +6,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-type Hit = { thread: number; count: number; lastId: number };
+export type MentionHit = { thread: number; count: number; lastId: number };
+export type MentionRow = MentionHit & { title: string };
 const run = promisify(execFile);
 
 if (import.meta.main) {
@@ -19,14 +20,14 @@ if (import.meta.main) {
 	}
 }
 
-async function scan(dbPath: string, name: string): Promise<Hit[]> {
+async function scan(dbPath: string, name: string): Promise<MentionHit[]> {
 	const { stdout } = await run(process.execPath, [fileURLToPath(import.meta.url), dbPath, name], { timeout: 20_000, maxBuffer: 4 << 20 });
 	return JSON.parse(stdout);
 }
 
-export function makeMentions({ dbPath, title }: { dbPath: string; title: (id: number) => string | undefined }, search = scan) {
-	const cache = new Map<string, { at: number; rows: Hit[] }>();
-	const pending = new Map<string, Promise<Hit[]>>();
+export function createMentionLookup({ dbPath, title }: { dbPath: string; title: (id: number) => string | undefined }, search = scan) {
+	const cache = new Map<string, { at: number; rows: MentionHit[] }>();
+	const pending = new Map<string, Promise<MentionHit[]>>();
 	let tail = Promise.resolve();
 	function lookup(name: string) {
 		const hit = cache.get(name);
@@ -42,16 +43,28 @@ export function makeMentions({ dbPath, title }: { dbPath: string; title: (id: nu
 		}, () => {}).finally(() => pending.delete(name));
 		return result;
 	}
-	return async (req: IncomingMessage, res: ServerResponse, url: URL, { json }: { json: (req: IncomingMessage, res: ServerResponse, v: unknown) => void }) => {
+	return async (path: string): Promise<MentionRow[] | undefined> => {
+		const name = path.split("/").pop()!.replace(/\.[^.]+$/, "");
+		const rows = name.length < 4 ? [] : await Promise.resolve(lookup(name)).catch(() => undefined);
+		if (!rows) return undefined;
+		// Resolve current titles on every read. Inner task conversations have no public title.
+		return rows
+			.map((r) => ({ ...r, thread: Number(r.thread), title: title(Number(r.thread)) }))
+			.filter((r): r is MentionRow => Boolean(r.title));
+	};
+}
+
+export function makeMentions(opts: { dbPath: string; title: (id: number) => string | undefined }, search = scan) {
+	const find = createMentionLookup(opts, search);
+	const handle = async (req: IncomingMessage, res: ServerResponse, url: URL, { json }: { json: (req: IncomingMessage, res: ServerResponse, v: unknown) => void }) => {
 		if (url.pathname !== "/api/mentions" || req.method !== "GET") return false;
 		const path = url.searchParams.get("path");
 		if (!path || path.includes("\0")) return res.writeHead(400).end("path"), true;
-		const name = path.split("/").pop()!.replace(/\.[^.]+$/, "");
-		const rows = name.length < 4 ? [] : await Promise.resolve(lookup(name)).catch(() => undefined);
+		const rows = await find(path);
 		if (res.destroyed) return true;
 		if (!rows) return res.writeHead(503, { "retry-after": "2" }).end(), true;
-		// Resolve current titles on every read. Inner task conversations have no public title.
-		json(req, res, rows.map((r) => ({ ...r, thread: Number(r.thread), title: title(Number(r.thread)) })).filter((r) => r.title));
+		json(req, res, rows);
 		return true;
 	};
+	return Object.assign(handle, { find });
 }

@@ -108,6 +108,7 @@ export function library(): Promise<Item[]> {
           authors: shortAuthors(n?.authors ?? parsed.authors),
           people: people(n?.authors ?? parsed.authors),
           year: parsed.year,
+          note: n?.note,
           others,
           annotated,
           t,
