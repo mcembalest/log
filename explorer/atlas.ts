@@ -42,7 +42,26 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 		const firstId = findFirstId(db, since);
 
 		const asks = new Map(all(`SELECT cid AS id, count(DISTINCT key) AS n FROM standing WHERE state = 'live' GROUP BY cid`).map((r) => [Number(r.id), Number(r.n)]));
-		const keys = new Map(all(`SELECT conversation_id AS id, count(DISTINCT name) AS n FROM keys WHERE retired = 0 GROUP BY conversation_id`).map((r) => [Number(r.id), Number(r.n)]));
+		const keyCols = new Set(all(`PRAGMA table_info(keys)`).map((r) => String(r.name)));
+		const hasKeyKind = keyCols.has("kind");
+		const keys = new Map<number, number>();
+		const waits = new Map<number, string[]>();
+		for (const r of all(
+			hasKeyKind
+				? `SELECT conversation_id AS id, name, kind FROM keys
+				   WHERE rowid IN (SELECT max(rowid) FROM keys GROUP BY conversation_id, name) AND retired = 0
+				   ORDER BY rowid DESC`
+				: `SELECT conversation_id AS id, name FROM keys
+				   WHERE rowid IN (SELECT max(rowid) FROM keys GROUP BY conversation_id, name) AND retired = 0`,
+		)) {
+			const id = Number(r.id);
+			keys.set(id, (keys.get(id) ?? 0) + 1);
+			if (hasKeyKind && String(r.kind) === "wait") {
+				const list = waits.get(id) ?? [];
+				if (list.length < 8) list.push(String(r.name));
+				waits.set(id, list);
+			}
+		}
 		// Legacy jobs and structured runs are disjoint rows (server/runs.ts).
 		// Keep names and outcomes local to this view. Never send prompts or result bodies.
 		type JobGroup = { n: number; usd: number; recent: { name: string; status: string }[] };
@@ -186,9 +205,15 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 			return {
 				...t,
 				room: isRoom.has(t.id) || t.id === root,
-				todos: mine.map((x) => ({ id: x.id, text: x.text, ...(x.gate && { gate: true }) })),
+				todos: mine.map((x) => ({
+					id: x.id,
+					text: x.text,
+					...(x.status && { status: x.status }),
+					...(x.gate && { gate: x.gate }),
+				})),
 				asks: asks.get(t.id) ?? 0,
 				keys: keys.get(t.id) ?? 0,
+				waits: waits.get(t.id) ?? [],
 				jobs: jobs.get(t.id) ?? { n: 0, usd: 0, recent: [] },
 				usd: Number((cost.get(t.id) ?? 0).toFixed(2)),
 				turns: turns.get(t.id) ?? 0,

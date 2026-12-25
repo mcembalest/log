@@ -2,7 +2,9 @@
 import { useEffect, useState } from "react"
 import { openModal } from "@/lib/modals"
 
-export type AtlasTodo = { id: string; text: string; gate?: boolean }
+export type AtlasTodo = { id: string; text: string; status?: string; gate?: boolean | string }
+
+export type ShareInfo = { id: number; title?: string; url?: string; live?: number; newest?: number; open?: number; notes?: number }
 
 export type AtlasThread = {
   id: number
@@ -15,6 +17,7 @@ export type AtlasThread = {
   todos: AtlasTodo[]
   asks: number
   keys: number
+  waits?: string[]
   jobs: { n: number; usd: number; recent?: { name: string; status: string }[] }
   usd: number
   turns: number
@@ -58,6 +61,30 @@ export type MovesData = { since: number; now: number; nodes: MoveNode[]; moves: 
 const DAY = 86_400_000
 const atlasCache = new Map<number, AtlasData>()
 const movesCache = new Map<number, MovesData>()
+let sharesCache: Map<number, ShareInfo> | undefined
+
+export function useShares(nonce = 0) {
+  const [shares, setShares] = useState<Map<number, ShareInfo>>(() => sharesCache ?? new Map())
+  useEffect(() => {
+    let alive = true
+    fetch("/api/shares")
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list: ShareInfo[]) => {
+        if (!alive || !Array.isArray(list)) return
+        const map = new Map<number, ShareInfo>()
+        for (const s of list) if (typeof s?.id === "number") map.set(s.id, s)
+        sharesCache = map
+        setShares(map)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [nonce])
+  return shares
+}
+
+export const shortPath = (p?: string) => (p ? p.replace(/^\/(?:Users|home)\/[^/]+\//, "~/") : "")
 
 export function useAtlas(days: number, nonce = 0) {
   const [data, setData] = useState<AtlasData | undefined>(() => atlasCache.get(days))
@@ -175,8 +202,10 @@ export function matchesQuery(t: AtlasThread, q: string, roomTitle?: string): boo
   if (!q) return true
   const s = q.toLowerCase()
   if (t.title.toLowerCase().includes(s)) return true
+  if (t.path && t.path.toLowerCase().includes(s)) return true
   if (roomTitle && roomTitle.toLowerCase().includes(s)) return true
   if (t.todos.some((td) => td.text.toLowerCase().includes(s) || td.id.toLowerCase().includes(s))) return true
+  if (t.waits?.some((w) => w.toLowerCase().includes(s))) return true
   if (t.knows.some((k) => k.toLowerCase().includes(s))) return true
   return false
 }

@@ -33,3 +33,42 @@ test("Explorer attributes both Worker formats to the requesting thread in the se
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("Explorer keeps live wait keys, ignores retired keys, and preserves gate text and file paths", () => {
+	const dir = mkdtempSync(join(tmpdir(), "log-atlas-waits-"));
+	const dbPath = join(dir, "fixture.sqlite");
+	const db = new DatabaseSync(dbPath);
+	try {
+		db.exec(`
+			CREATE TABLE entries(id, conversation_id, record);
+			CREATE TABLE standing(cid, key, state);
+			CREATE TABLE keys(conversation_id, name, kind, retired);
+			CREATE TABLE pins(path);
+			CREATE TABLE memory(id, topic, text, at, cites, deleted);
+			CREATE TABLE runs(thread TEXT, kind, cost, started, id INTEGER PRIMARY KEY, status DEFAULT 'DONE', record DEFAULT '{}');
+		`);
+		const putKey = db.prepare("INSERT INTO keys(conversation_id, name, kind, retired) VALUES (?,?,?,?)");
+		putKey.run(2, "old-wait", "wait", 0);
+		putKey.run(2, "old-wait", "wait", 1);
+		putKey.run(2, "active-wait", "wait", 0);
+		putKey.run(2, "rule-note", "constraint", 0);
+		const { threads } = atlas({
+			dbPath,
+			rooms: [{ id: 2, title: "Writing", home: 1 }],
+			items: [{ id: 3, title: "Draft.md", home: 2, type: "markdown", path: "/Users/example/Artifacts/Writing/Draft.md" }],
+			todos: [
+				{ id: "review-draft", text: "Review draft", status: "pending", owner: 3, gate: "Waiting for reader check" },
+				{ id: "done-item", text: "Finished", status: "done", owner: 3 },
+			],
+		});
+		const room = threads.find((t) => t.id === 2)!;
+		const doc = threads.find((t) => t.id === 3)!;
+		assert.equal(room.keys, 2);
+		assert.deepEqual(room.waits, ["active-wait"]);
+		assert.equal(doc.path, "/Users/example/Artifacts/Writing/Draft.md");
+		assert.deepEqual(doc.todos, [{ id: "review-draft", text: "Review draft", status: "pending", gate: "Waiting for reader check" }]);
+	} finally {
+		db.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
