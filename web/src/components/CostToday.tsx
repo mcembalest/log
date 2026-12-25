@@ -461,7 +461,12 @@ export function CostToday() {
                     )}
                     {s!.funding.planIncludedUsd > 0 && (
                       <span>
-                        ≈{cents(s!.funding.planIncludedUsd)} plan {s!.funding.overageActive ? "(overage active)" : "($0 cash)"}
+                        ≈{cents(s!.funding.planIncludedUsd)} plan{" "}
+                        {s!.funding.overageActive
+                          ? "(overage active)"
+                          : s!.funding.netCashUsd === 0 && (s!.funding.unverifiedZeroCashCount ?? 0) === 0
+                            ? "($0 cash verified)"
+                            : "(cash unverified)"}
                       </span>
                     )}
                     {s!.funding.unknownValuationUsd > 0 && <span>{cents(s!.funding.unknownValuationUsd)} unverified</span>}

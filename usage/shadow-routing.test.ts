@@ -8,102 +8,382 @@ import type { WorkspaceTree } from "../server/activity.ts";
 import { change, checked } from "../server/config.ts";
 import { createOverview } from "./overview.ts";
 import {
+	buildSdkApiProvenance,
 	buildShadowRoutingSnapshot,
 	classifyPayerFunding,
+	evaluateAuthFreshness,
+	evaluateLaunchReservation,
+	LAUNCH_RESERVATION_NOTE,
+	PROVIDER_BILLING_LAG_MS,
 	readShadowDomainConfig,
 	resolveThreadDomain,
+	sanitizeClaudeAuthStatus,
 	summarizeFunding,
 	type ObservedPayerRow,
 } from "./shadow-routing.ts";
 
 const emptyTok = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+const NOW = 1_800_000_000_000;
 
-test("four-way funding classification separates plan-included, credit-funded valuation, actual net cash, and unknown balances", () => {
-	// (a) Plan-included allowance: $0 cash overage when overage is inactive
-	const planRow = classifyPayerFunding({ id: "anthropic-threads", usd: 42.5, overageActive: false, entitlementVerified: true });
-	assert.equal(planRow.fundingCategory, "plan_included");
-	assert.equal(planRow.billingClass, "native_subscription");
-	assert.equal(planRow.entitlementStatus, "verified");
-	assert.equal(planRow.planAllowanceEquivUsd, 42.5);
-	assert.equal(planRow.creditFundedValuationUsd, 0);
-	assert.equal(planRow.netCashUsd, 0);
-	assert.deepEqual(planRow.creditBalance, { status: "not_applicable" });
+test("scoped Rex worker auth provenance sanitizes claude auth status and tracks freshness", () => {
+	const prov = sanitizeClaudeAuthStatus(
+		{
+			authMethod: "oauth",
+			apiProvider: "anthropic",
+			subscriptionType: "team",
+			planTier: "max_20x",
+			email: "sensitive@example.invalid",
+			accessToken: "secret-token-should-never-survive",
+			apiKey: "sk-ant-fake-secret",
+			interactiveAppSignedIn: true,
+		},
+		{ serviceUser: "svc-worker", hostId: "mini-01", launchEnv: "rex_worker" },
+		NOW - 60_000,
+		15 * 60_000,
+	);
+	assert.equal(prov.kind, "claude_code_auth_status");
+	assert.deepEqual(prov.scope, { serviceUser: "svc-worker", hostId: "mini-01", launchEnv: "rex_worker" });
+	assert.deepEqual(prov.claudeAuth, {
+		authMethod: "oauth",
+		apiProvider: "anthropic",
+		subscriptionType: "team",
+		planTier: "max_20x",
+	});
+	const serialized = JSON.stringify(prov);
+	assert.equal(serialized.includes("sensitive@example.invalid"), false);
+	assert.equal(serialized.includes("secret-token"), false);
+	assert.equal(serialized.includes("sk-ant-"), false);
+	assert.equal(serialized.includes("interactiveAppSignedIn"), false);
 
-	// (a') Plan with active overage: never guesses exact cash split from rate-limit headers
-	const planOverage = classifyPayerFunding({ id: "anthropic-threads", usd: 19.25, overageActive: true, entitlementVerified: true });
-	assert.equal(planOverage.fundingCategory, "net_cash");
-	assert.equal(planOverage.overageActive, true);
-	assert.equal(planOverage.netCashUsd, "unknown");
-	assert.deepEqual(planOverage.creditBalance, { status: "unknown" });
+	assert.equal(evaluateAuthFreshness(prov, NOW), "fresh");
+	assert.equal(evaluateAuthFreshness(prov, NOW + 20 * 60_000), "stale");
+	assert.equal(evaluateAuthFreshness({ ...prov, checkedAt: null }, NOW), "unknown");
+	assert.equal(evaluateAuthFreshness(null, NOW), "unknown");
+});
 
-	// (b) Credit-funded API valuation with unverified balance: valuation != net cash, balance stays unknown
-	const creditUnknown = classifyPayerFunding({
+test("strict zero-cost conservatism: fresh plan-included with paidContinuation=off verifies $0, while on/unknown/stale cannot", () => {
+	const freshClaude = sanitizeClaudeAuthStatus(
+		{ authMethod: "oauth", apiProvider: "anthropic", subscriptionType: "pro", planTier: "standard" },
+		{ serviceUser: "worker-a", hostId: "host-a", launchEnv: "rex_worker" },
+		NOW - 5 * 60_000,
+		30 * 60_000,
+	);
+	const staleClaude = sanitizeClaudeAuthStatus(
+		{ authMethod: "oauth", apiProvider: "anthropic", subscriptionType: "pro", planTier: "standard" },
+		{ serviceUser: "worker-a", hostId: "host-a", launchEnv: "rex_worker" },
+		NOW - 45 * 60_000,
+		30 * 60_000,
+	);
+
+	// 1) Fresh plan-included with paidContinuation: "off" verified -> $0 expected cash
+	const verifiedZero = classifyPayerFunding({
+		id: "anthropic-threads",
+		usd: 42.5,
+		overageActive: false,
+		paidContinuation: "off",
+		entitlementVerified: true,
+		authProvenance: freshClaude,
+		now: NOW,
+	});
+	assert.equal(verifiedZero.fundingCategory, "plan_included");
+	assert.equal(verifiedZero.netCashUsd, 0);
+	assert.equal(verifiedZero.zeroCashGuaranteed, true);
+	assert.equal(verifiedZero.holdReason, null);
+	assert.equal(verifiedZero.authFreshness, "fresh");
+	assert.deepEqual(verifiedZero.creditBalance, { status: "not_applicable" });
+
+	// 2) paidContinuation: "on" -> cannot promise $0 (cash unknown / hold)
+	const contOn = classifyPayerFunding({
+		id: "anthropic-threads",
+		usd: 22.0,
+		overageActive: false,
+		paidContinuation: "on",
+		entitlementVerified: true,
+		authProvenance: freshClaude,
+		now: NOW,
+	});
+	assert.equal(contOn.fundingCategory, "net_cash");
+	assert.equal(contOn.netCashUsd, "unknown");
+	assert.equal(contOn.zeroCashGuaranteed, false);
+	assert.equal(contOn.holdReason, "paid_continuation_on");
+
+	// 3) paidContinuation: "unknown" -> cannot promise $0
+	const contUnknown = classifyPayerFunding({
+		id: "anthropic-threads",
+		usd: 22.0,
+		overageActive: false,
+		paidContinuation: "unknown",
+		entitlementVerified: true,
+		authProvenance: freshClaude,
+		now: NOW,
+	});
+	assert.equal(contUnknown.fundingCategory, "plan_included");
+	assert.equal(contUnknown.netCashUsd, "unknown");
+	assert.equal(contUnknown.zeroCashGuaranteed, false);
+	assert.equal(contUnknown.holdReason, "paid_continuation_unknown");
+
+	// 4) Stale auth even with paidContinuation: "off" -> cannot promise $0
+	const staleAuth = classifyPayerFunding({
+		id: "anthropic-threads",
+		usd: 22.0,
+		overageActive: false,
+		paidContinuation: "off",
+		entitlementVerified: true,
+		authProvenance: staleClaude,
+		now: NOW,
+	});
+	assert.equal(staleAuth.fundingCategory, "plan_included");
+	assert.equal(staleAuth.authFreshness, "stale");
+	assert.equal(staleAuth.netCashUsd, "unknown");
+	assert.equal(staleAuth.zeroCashGuaranteed, false);
+	assert.equal(staleAuth.holdReason, "auth_stale");
+});
+
+test("API credits with unverified auto-reload, Tier 3, or Enterprise Helium seat cannot promise $0", () => {
+	const freshSdk = buildSdkApiProvenance(
+		{ provider: "google", projectPath: "projects/org-billing-demo", gatewayPath: "gateway/default", billingMode: "prepaid", tierLabel: "tier_3" },
+		{ serviceUser: "svc-worker", hostId: "mini-01", launchEnv: "rex_worker" },
+		NOW - 60_000,
+		30 * 60_000,
+	);
+
+	// Tier 3 != credit balance (unverified balance stays unknown)
+	const tier3NoBalance = classifyPayerFunding({
 		id: "google-api",
 		usd: 18.75,
-		creditBalance: { remainingUsd: 999, verified: false, observedAt: 1000 },
+		tierLabel: "tier_3",
+		billingMode: "prepaid",
+		autoReload: "off",
+		entitlementVerified: true,
+		authProvenance: freshSdk,
+		creditBalance: { remainingUsd: 999, verified: false, observedAt: NOW - 1000 },
+		now: NOW,
 	});
-	assert.equal(creditUnknown.fundingCategory, "credit_funded");
-	assert.equal(creditUnknown.creditFundedValuationUsd, 18.75);
-	assert.equal(creditUnknown.netCashUsd, "unknown");
-	assert.deepEqual(creditUnknown.creditBalance, { status: "unknown" });
+	assert.equal(tier3NoBalance.fundingCategory, "credit_funded");
+	assert.equal(tier3NoBalance.creditFundedValuationUsd, 18.75);
+	assert.deepEqual(tier3NoBalance.creditBalance, { status: "unknown" });
+	assert.equal(tier3NoBalance.netCashUsd, "unknown");
+	assert.equal(tier3NoBalance.zeroCashGuaranteed, false);
+	assert.equal(tier3NoBalance.holdReason, "credit_balance_unknown");
 
-	// (b') Credit-funded API with verified positive credit balance: $0 net cash, balance verified
-	const creditVerified = classifyPayerFunding({
+	// Unverified auto-reload with verified positive credit balance -> still cannot promise $0
+	const autoReloadUnknown = classifyPayerFunding({
+		id: "google-api",
+		usd: 10.0,
+		billingMode: "prepaid",
+		autoReload: "unknown",
+		entitlementVerified: true,
+		authProvenance: freshSdk,
+		creditBalance: { remainingUsd: 250, verified: true, observedAt: NOW - 1000 },
+		now: NOW,
+	});
+	assert.equal(autoReloadUnknown.netCashUsd, "unknown");
+	assert.equal(autoReloadUnknown.zeroCashGuaranteed, false);
+	assert.equal(autoReloadUnknown.holdReason, "auto_reload_unverified");
+
+	// auto-reload "on" -> cannot promise $0
+	const autoReloadOn = classifyPayerFunding({
+		id: "google-api",
+		usd: 10.0,
+		billingMode: "prepaid",
+		autoReload: "on",
+		entitlementVerified: true,
+		authProvenance: freshSdk,
+		creditBalance: { remainingUsd: 250, verified: true, observedAt: NOW - 1000 },
+		now: NOW,
+	});
+	assert.equal(autoReloadOn.netCashUsd, "unknown");
+	assert.equal(autoReloadOn.zeroCashGuaranteed, false);
+	assert.equal(autoReloadOn.holdReason, "auto_reload_on");
+
+	// Enterprise Helium seat != API entitlement -> unknown / hold
+	const enterpriseSeat = classifyPayerFunding({
 		id: "google-helium",
-		usd: 3.1,
-		creditBalance: { remainingUsd: 250, verified: true, observedAt: 2000 },
+		usd: 3.5,
+		enterpriseSeatOnly: true,
+		billingMode: "prepaid",
+		autoReload: "off",
+		entitlementVerified: true,
+		authProvenance: freshSdk,
+		creditBalance: { remainingUsd: 250, verified: true, observedAt: NOW - 1000 },
+		now: NOW,
 	});
-	assert.equal(creditVerified.fundingCategory, "credit_funded");
-	assert.equal(creditVerified.creditFundedValuationUsd, 3.1);
-	assert.equal(creditVerified.netCashUsd, 0);
-	assert.deepEqual(creditVerified.creditBalance, { status: "verified", remainingUsd: 250, observedAt: 2000 });
+	assert.equal(enterpriseSeat.fundingCategory, "unknown");
+	assert.equal(enterpriseSeat.entitlementStatus, "unknown");
+	assert.equal(enterpriseSeat.netCashUsd, "unknown");
+	assert.equal(enterpriseSeat.zeroCashGuaranteed, false);
+	assert.equal(enterpriseSeat.holdReason, "enterprise_seat_not_api_entitlement");
 
-	// (c) Actual net cash / billed overage
-	const billedCash = classifyPayerFunding({ id: "direct-overage", billingClass: "paid_overage", usd: 6.4, entitlementVerified: true });
-	assert.equal(billedCash.fundingCategory, "net_cash");
-	assert.equal(billedCash.netCashUsd, 6.4);
-	assert.equal(billedCash.creditFundedValuationUsd, 0);
-	assert.equal(billedCash.planAllowanceEquivUsd, 0);
+	// Prepaid + autoReload: "off" + verified positive balance + fresh SDK provenance + verified entitlement -> $0
+	const verifiedPrepaid = classifyPayerFunding({
+		id: "google-api",
+		usd: 10.0,
+		billingMode: "prepaid",
+		autoReload: "off",
+		entitlementVerified: true,
+		authProvenance: freshSdk,
+		creditBalance: { remainingUsd: 250, verified: true, observedAt: NOW - 1000 },
+		now: NOW,
+	});
+	assert.equal(verifiedPrepaid.fundingCategory, "credit_funded");
+	assert.equal(verifiedPrepaid.netCashUsd, 0);
+	assert.equal(verifiedPrepaid.zeroCashGuaranteed, true);
+	assert.equal(verifiedPrepaid.holdReason, null);
+	assert.deepEqual(verifiedPrepaid.creditBalance, { status: "verified", remainingUsd: 250, observedAt: NOW - 1000 });
+});
 
-	// (d) Unknown / unverified bundle or unassigned provider
-	for (const id of ["agy-pro", "openai", "other-mystery"]) {
-		const unk = classifyPayerFunding({ id, usd: 4.2 });
-		assert.equal(unk.fundingCategory, "unknown", id);
-		assert.equal(unk.entitlementStatus, "unknown", id);
-		assert.equal(unk.netCashUsd, "unknown", id);
-		assert.deepEqual(unk.creditBalance, { status: "unknown" }, id);
+test("personal work with only work/AP candidate holds and never crosses org boundary", () => {
+	const home = mkdtempSync(join(tmpdir(), "shadow-personal-hold-"));
+	try {
+		const freshClaude = sanitizeClaudeAuthStatus(
+			{ authMethod: "oauth", apiProvider: "anthropic", subscriptionType: "pro", planTier: "standard" },
+			{ serviceUser: "worker-a", hostId: "host-a", launchEnv: "rex_worker" },
+			NOW - 60_000,
+		);
+		const snap = buildShadowRoutingSnapshot({
+			home,
+			now: NOW,
+			// NeonApi has only a work-api route; in personal domain only an AP/work candidate exists -> must hold
+			configOverride: {
+				threadsModel: "NeonApi",
+				threadsAccount: "personal",
+				workersModel: "sonnet",
+				workersAccount: "ap",
+			},
+			entitlements: {
+				"work-api": { status: "verified", apiAccess: true },
+				"work-worker-sub": { status: "verified", apiAccess: false },
+			},
+			payerPolicies: {
+				"work-worker-sub": { paidContinuation: "off", authProvenance: freshClaude },
+			},
+		});
+
+		const personalThread = snap.plans.find((p) => p.domainId === "personal" && p.surface === "threads");
+		assert.equal(personalThread?.ok, false);
+		assert.equal(personalThread?.decision, "hold");
+		assert.equal(personalThread?.effectivePayer, null);
+		assert.equal(personalThread?.zeroCashGuaranteed, false);
+		assert.equal(personalThread?.holdReason, "no_personal_candidate_work_only");
+
+		// Worker configured for AP/work account only: personal worker plan also holds (never bills AP/work)
+		const personalWorker = snap.plans.find((p) => p.domainId === "personal" && p.surface === "workers");
+		assert.equal(personalWorker?.ok, false);
+		assert.equal(personalWorker?.decision, "hold");
+		assert.equal(personalWorker?.effectivePayer, null);
+		assert.equal(personalWorker?.zeroCashGuaranteed, false);
+
+		// Work worker with fresh verified claude auth + paidContinuation=off verifies zero cash in shadow
+		const workWorker = snap.plans.find((p) => p.domainId === "work" && p.surface === "workers");
+		assert.equal(workWorker?.ok, true);
+		assert.equal(workWorker?.decision, "allow_zero_cash");
+		assert.equal(workWorker?.zeroCashGuaranteed, true);
+		assert.equal(workWorker?.authFreshness, "fresh");
+		assert.equal(workWorker?.authProvenance?.scope.serviceUser, "worker-a");
+	} finally {
+		rmSync(home, { recursive: true, force: true });
 	}
 });
 
-test("summarizeFunding preserves exact $0 cash for plan-only days and separates known cash from unknown totals", () => {
-	const planOnly: ObservedPayerRow[] = [
+test("shadow launch reservation models ~10m billing lag and concurrency cap without live enforcement", () => {
+	assert.equal(PROVIDER_BILLING_LAG_MS, 600_000);
+	assert.match(LAUNCH_RESERVATION_NOTE, /10 minutes/i);
+
+	// Unknown budget -> shadow hold
+	const unknownBudget = evaluateLaunchReservation({
+		maxConcurrentLaunches: 4,
+		inFlightLaunches: 1,
+		reservedUsd: 2,
+		estimatedLaunchWorstCaseUsd: 1,
+		verifiedRemainingBudgetUsd: "unknown",
+	});
+	assert.equal(unknownBudget.mode, "shadow");
+	assert.equal(unknownBudget.enforced, false);
+	assert.equal(unknownBudget.shadowDecision, "would_hold");
+	assert.deepEqual(unknownBudget.holdReasons, ["budget_unknown"]);
+	assert.equal(unknownBudget.remainingAfterReservationUsd, "unknown");
+
+	// Within naive provider balance ($10), but ~10m unsettled lag ($6) + in-flight reserve ($3) + new launch ($2) = $11 > $10 -> hold
+	const lagOvershoot = evaluateLaunchReservation({
+		maxConcurrentLaunches: 4,
+		inFlightLaunches: 2,
+		reservedUsd: 3,
+		unsettledLagExposureUsd: 6,
+		estimatedLaunchWorstCaseUsd: 2,
+		verifiedRemainingBudgetUsd: 10,
+	});
+	assert.equal(lagOvershoot.shadowDecision, "would_hold");
+	assert.equal(lagOvershoot.projectedExposureUsd, 11);
+	assert.equal(lagOvershoot.remainingAfterReservationUsd, -1);
+	assert.deepEqual(lagOvershoot.holdReasons, ["lag_adjusted_headroom_insufficient"]);
+
+	// Concurrency cap reached -> hold even with ample budget
+	const fullSlots = evaluateLaunchReservation({
+		maxConcurrentLaunches: 2,
+		inFlightLaunches: 2,
+		reservedUsd: 1,
+		estimatedLaunchWorstCaseUsd: 1,
+		verifiedRemainingBudgetUsd: 100,
+	});
+	assert.equal(fullSlots.availableConcurrencySlots, 0);
+	assert.equal(fullSlots.shadowDecision, "would_hold");
+	assert.deepEqual(fullSlots.holdReasons, ["concurrency_cap_reached"]);
+
+	// Ample slots + verified lag-adjusted headroom -> would_admit (still shadow-only, unenforced)
+	const ok = evaluateLaunchReservation({
+		maxConcurrentLaunches: 4,
+		inFlightLaunches: 1,
+		reservedUsd: 2,
+		unsettledLagExposureUsd: 3,
+		estimatedLaunchWorstCaseUsd: 1.5,
+		verifiedRemainingBudgetUsd: 20,
+	});
+	assert.equal(ok.mode, "shadow");
+	assert.equal(ok.enforced, false);
+	assert.equal(ok.shadowDecision, "would_admit");
+	assert.equal(ok.projectedExposureUsd, 6.5);
+	assert.equal(ok.remainingAfterReservationUsd, 13.5);
+	assert.deepEqual(ok.holdReasons, []);
+});
+
+test("summarizeFunding keeps verified $0 cash distinct from unverified and billed cash", () => {
+	const freshClaude = sanitizeClaudeAuthStatus(
+		{ authMethod: "oauth", apiProvider: "anthropic", subscriptionType: "pro", planTier: "standard" },
+		{ serviceUser: "svc", hostId: "mini", launchEnv: "rex_worker" },
+		NOW - 60_000,
+	);
+	const verifiedPlan: ObservedPayerRow[] = [
 		{
 			id: "anthropic-threads",
 			usd: 30,
 			turns: 12,
 			tokens: emptyTok,
-			...classifyPayerFunding({ id: "anthropic-threads", usd: 30 }),
+			...classifyPayerFunding({
+				id: "anthropic-threads",
+				usd: 30,
+				paidContinuation: "off",
+				entitlementVerified: true,
+				authProvenance: freshClaude,
+				now: NOW,
+			}),
 			cacheReadUsd: 10,
 			cacheWriteUsd: 4.5,
 		},
 	];
-	const s1 = summarizeFunding(planOnly);
+	const s1 = summarizeFunding(verifiedPlan);
 	assert.equal(s1.planIncludedUsd, 30);
-	assert.equal(s1.creditFundedValuationUsd, 0);
 	assert.equal(s1.netCashUsd, 0);
-	assert.equal(s1.knownNetCashUsd, 0);
-	assert.equal(s1.unknownBalanceCount, 0);
-	assert.equal(s1.cacheCost.cacheReadUsd, 10);
+	assert.equal(s1.unverifiedZeroCashCount, 0);
 	assert.equal(s1.cacheCost.cacheWriteUsd, 4.5);
 
 	const mixed: ObservedPayerRow[] = [
-		...planOnly,
+		...verifiedPlan,
 		{
 			id: "google-api",
 			usd: 14.2,
 			turns: 9,
 			tokens: emptyTok,
-			...classifyPayerFunding({ id: "google-api", usd: 14.2 }),
+			...classifyPayerFunding({ id: "google-api", usd: 14.2, now: NOW }),
 			cacheReadUsd: 2.1,
 			cacheWriteUsd: "unknown",
 		},
@@ -112,35 +392,22 @@ test("summarizeFunding preserves exact $0 cash for plan-only days and separates 
 			usd: 5.5,
 			turns: 2,
 			tokens: emptyTok,
-			...classifyPayerFunding({ id: "direct-overage", billingClass: "paid_overage", usd: 5.5 }),
+			...classifyPayerFunding({ id: "direct-overage", billingClass: "paid_overage", usd: 5.5, now: NOW }),
 			cacheReadUsd: 0,
 			cacheWriteUsd: 0,
-		},
-		{
-			id: "openai",
-			usd: 1.75,
-			turns: 1,
-			tokens: emptyTok,
-			...classifyPayerFunding({ id: "openai", usd: 1.75 }),
-			cacheReadUsd: 0,
-			cacheWriteUsd: "unknown",
 		},
 	];
 	const s2 = summarizeFunding(mixed);
 	assert.equal(s2.planIncludedUsd, 30);
 	assert.equal(s2.creditFundedValuationUsd, 14.2);
-	assert.equal(s2.unknownValuationUsd, 1.75);
 	assert.equal(s2.netCashUsd, "unknown");
 	assert.equal(s2.knownNetCashUsd, 5.5);
-	assert.equal(s2.unknownBalanceCount, 2);
-	assert.equal(s2.cacheCost.cacheReadUsd, 12.1);
+	assert.equal(s2.unverifiedZeroCashCount, 2);
 	assert.equal(s2.cacheCost.cacheWriteUsd, "unknown");
 	assert.equal(s2.cacheCost.knownCacheWriteUsd, 4.5);
-	assert.equal(s2.cacheCost.unknownCacheWriteRows, 2);
 });
 
 test("Log = f(config) routing schema stays strictly shadow-only and resolves room+thread overrides deterministically", () => {
-	// Strictly shadow-only: active mode is refused by config validation
 	assert.equal(checked("routing.mode", "shadow"), "shadow");
 	assert.equal(checked("routing.mode", "off"), "off");
 	assert.throws(() => checked("routing.mode", "active"));
@@ -179,94 +446,25 @@ test("Log = f(config) routing schema stays strictly shadow-only and resolves roo
 			"synthetic room/thread overrides",
 		);
 		const cfg = readShadowDomainConfig(home);
-		assert.equal(cfg.mode, "shadow");
-		assert.equal(cfg.defaultDomain, "personal");
+		assert.deepEqual(resolveThreadDomain(300, cfg, tree), { threadId: 300, domainId: "personal", source: "default", matchedRoomId: null, conflict: false });
+		assert.deepEqual(resolveThreadDomain(100, cfg, tree), { threadId: 100, domainId: "work", source: "room_override", matchedRoomId: 100, conflict: false });
+		assert.deepEqual(resolveThreadDomain(111, cfg, tree), { threadId: 111, domainId: "personal", source: "room_override", matchedRoomId: 110, conflict: false });
+		assert.deepEqual(resolveThreadDomain(112, cfg, tree), { threadId: 112, domainId: "work", source: "thread_override", matchedRoomId: null, conflict: false });
+		assert.deepEqual(resolveThreadDomain(101, cfg, tree), { threadId: 101, domainId: "personal", source: "thread_override", matchedRoomId: null, conflict: false });
+		assert.deepEqual(resolveThreadDomain(201, cfg, tree), { threadId: 201, domainId: "personal", source: "room_override", matchedRoomId: 200, conflict: true });
 
-		// Root doc falls back to default
-		assert.deepEqual(resolveThreadDomain(300, cfg, tree), {
-			threadId: 300,
-			domainId: "personal",
-			source: "default",
-			matchedRoomId: null,
-			conflict: false,
-		});
-		// Room cascade: 100 -> work
-		assert.deepEqual(resolveThreadDomain(100, cfg, tree), {
-			threadId: 100,
-			domainId: "work",
-			source: "room_override",
-			matchedRoomId: 100,
-			conflict: false,
-		});
-		// Nearest ancestor room wins: 111 is inside personal subroom 110 inside work room 100
-		assert.deepEqual(resolveThreadDomain(111, cfg, tree), {
-			threadId: 111,
-			domainId: "personal",
-			source: "room_override",
-			matchedRoomId: 110,
-			conflict: false,
-		});
-		// Thread override beats room override (both directions)
-		assert.deepEqual(resolveThreadDomain(112, cfg, tree), {
-			threadId: 112,
-			domainId: "work",
-			source: "thread_override",
-			matchedRoomId: null,
-			conflict: false,
-		});
-		assert.deepEqual(resolveThreadDomain(101, cfg, tree), {
-			threadId: 101,
-			domainId: "personal",
-			source: "thread_override",
-			matchedRoomId: null,
-			conflict: false,
-		});
-		// Conflict falls back conservatively to personal (never silently widens into work)
-		assert.deepEqual(resolveThreadDomain(201, cfg, tree), {
-			threadId: 201,
-			domainId: "personal",
-			source: "room_override",
-			matchedRoomId: 200,
-			conflict: true,
-		});
-
-		// Snapshot enforces shadow-only invariants and resolves threadId against tree
-		const snap = buildShadowRoutingSnapshot({
-			home,
-			tree,
-			threadId: 112,
-			now: 1_800_000_000_000,
-			configOverride: { threadsModel: "NeonApi", threadsAccount: "personal", workersModel: "helium", workersAccount: "ap" },
-		});
-		assert.equal(snap.schema, "log.usage.routing-shadow/1");
+		const snap = buildShadowRoutingSnapshot({ home, tree, threadId: 112, now: NOW });
 		assert.equal(snap.liveSwitchingEnabled, false);
 		assert.equal(snap.liveProbesEnabled, false);
 		assert.equal(snap.autoFallbackMutated, false);
 		assert.equal(snap.resolvedThread?.domainId, "work");
-		assert.equal(snap.resolvedThread?.source, "thread_override");
-
-		// threads.account=personal is Anthropic-only; NeonApi in work stays on work-api (credit_funded, unknown balance)
-		const workThread = snap.plans.find((p) => p.domainId === "work" && p.surface === "threads");
-		assert.equal(workThread?.ok, true);
-		assert.equal(workThread?.effectivePayer, "work-api");
-		assert.equal(workThread?.fundingCategory, "credit_funded");
-		assert.deepEqual(workThread?.creditBalance, { status: "unknown" });
-
-		// NeonApi has no personal route -> blocked cleanly in personal domain
-		const personalThread = snap.plans.find((p) => p.domainId === "personal" && p.surface === "threads");
-		assert.equal(personalThread?.ok, false);
-
-		// Evidence gate stays shadow with no verified observations
-		for (const g of snap.evidenceGate) {
-			assert.equal(g.promote, false);
-			assert.equal(g.recommendedMode, "shadow");
-		}
+		assert.equal(snap.launchReservation.enforced, false);
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
 });
 
-test("createOverview exposes four-way funding clarity and shadow routing snapshot on synthetic SQLite data", () => {
+test("createOverview refuses to promise $0 cash when paidContinuation and scoped auth provenance are unverified", () => {
 	const home = mkdtempSync(join(tmpdir(), "usage-shadow-overview-"));
 	try {
 		mkdirSync(join(home, "jobs"));
@@ -284,7 +482,6 @@ test("createOverview exposes four-way funding clarity and shadow routing snapsho
 		const day = "2027-03-15";
 		const at = Date.parse("2027-03-15T16:00:00Z");
 		const ins = db.prepare("INSERT INTO entries VALUES (?, ?, ?)");
-		// Synthetic Anthropic plan call (measured cacheWrite cost)
 		ins.run(
 			1001,
 			1,
@@ -308,7 +505,6 @@ test("createOverview exposes four-way funding clarity and shadow routing snapsho
 				],
 			}),
 		);
-		// Synthetic Google API credit-funded call (implicit caching -> cacheWriteUsd unknown)
 		ins.run(
 			1002,
 			1,
@@ -341,31 +537,28 @@ test("createOverview exposes four-way funding clarity and shadow routing snapsho
 
 		const anth = ov.payers.find((p: any) => p.id === "anthropic-threads");
 		const goog = ov.payers.find((p: any) => p.id === "google-api");
+		// Without verified paidContinuation=off and fresh scoped auth provenance, Anthropic plan row CANNOT promise $0 cash
 		assert.equal(anth?.fundingCategory, "plan_included");
-		assert.equal(anth?.netCashUsd, 0);
-		assert.equal(anth?.entitlementStatus, "verified");
+		assert.equal(anth?.paidContinuation, "unknown");
+		assert.equal(anth?.authFreshness, "unknown");
+		assert.equal(anth?.netCashUsd, "unknown");
+		assert.equal(anth?.zeroCashGuaranteed, false);
+		assert.equal(anth?.holdReason, "paid_continuation_unknown");
 		assert.equal(anth?.cacheWriteUsd, 0.15);
 
 		assert.equal(goog?.fundingCategory, "credit_funded");
 		assert.equal(goog?.creditFundedValuationUsd, 0.082);
 		assert.equal(goog?.netCashUsd, "unknown");
+		assert.equal(goog?.zeroCashGuaranteed, false);
 		assert.deepEqual(goog?.creditBalance, { status: "unknown" });
 		assert.equal(goog?.cacheWriteUsd, "unknown");
 
 		assert.equal(ov.summary.funding.planIncludedUsd, 0.2);
 		assert.equal(ov.summary.funding.creditFundedValuationUsd, 0.08);
 		assert.equal(ov.summary.funding.netCashUsd, "unknown");
-		assert.equal(ov.summary.funding.knownNetCashUsd, 0);
-		assert.equal(ov.summary.funding.unknownBalanceCount, 1);
-		assert.equal(ov.summary.funding.cacheCost.cacheWriteUsd, "unknown");
-		assert.equal(ov.summary.funding.cacheCost.knownCacheWriteUsd, 0.15);
-
-		assert.equal(ov.shadow.schema, "log.usage.routing-shadow/1");
-		assert.equal(ov.shadow.liveSwitchingEnabled, false);
-		assert.equal(ov.shadow.liveProbesEnabled, false);
-		assert.equal(ov.shadow.autoFallbackMutated, false);
-		assert.equal(ov.shadow.recordsCount, 2);
-		assert.equal(ov.shadow.evidenceGate.every((g: any) => g.recommendedMode === "shadow"), true);
+		assert.equal(ov.summary.funding.unverifiedZeroCashCount, 2);
+		assert.equal(ov.shadow.launchReservation.enforced, false);
+		assert.equal(ov.shadow.launchReservation.providerBillingLagMs, PROVIDER_BILLING_LAG_MS);
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}

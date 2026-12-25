@@ -76,30 +76,46 @@ const FUNDING_META: Record<FundingCategory, { label: string; cls: string }> = {
 const formatBalance = (bal?: BalanceState): string => {
   if (!bal) return "balance unknown"
   if (bal.status === "verified") return `balance ${usd(bal.remainingUsd)} verified`
-  if (bal.status === "not_applicable") return "$0 cash overage"
+  if (bal.status === "not_applicable") return "$0 cash verified"
   return "balance unknown"
 }
 
+const formatReason = (reason?: string | null): string => (reason ? reason.replace(/_/g, " ") : "unverified")
+
 const fundingDetail = (p: PayerRow, cat: FundingCategory): string => {
+  const fresh = p.authFreshness ? `auth ${p.authFreshness}` : "auth unknown"
   if (cat === "plan_included") {
-    const ent = p.entitlementStatus ? `entitlement ${p.entitlementStatus}` : "plan allowance"
-    return `${ent} · $0 cash`
+    if (p.zeroCashGuaranteed) return `verified $0 cash · paid continuation off · ${fresh}`
+    return `cash unknown (${formatReason(p.holdReason)}) · paid continuation ${p.paidContinuation ?? "unknown"} · ${fresh}`
   }
   if (cat === "credit_funded") {
     const bal = formatBalance(p.creditBalance)
-    const cash = p.netCashUsd === 0 ? "net cash $0" : "net cash unknown"
+    const cash = p.zeroCashGuaranteed && p.netCashUsd === 0 ? "net cash $0 verified" : `net cash unknown (${formatReason(p.holdReason)})`
+    const reload = `auto-reload ${p.autoReload ?? "unknown"}`
     const cw = p.cacheWriteUsd === "unknown" ? " · cache write unknown" : ""
-    return `${bal} · ${cash}${cw}`
+    return `${bal} · ${reload} · ${cash}${cw}`
   }
   if (cat === "net_cash") {
-    if (p.netCashUsd === "unknown") return "overage active · billed cash unknown"
+    if (p.netCashUsd === "unknown") return `${formatReason(p.holdReason)} · billed cash unknown`
     return `billed cash ${usd(p.netCashUsd ?? p.usd)}`
   }
-  return "billing unverified · balance unknown"
+  return `${formatReason(p.holdReason)} · balance unknown · ${fresh}`
 }
 
-function WhoBadge({ who, category, overageActive }: { who: string; category: FundingCategory; overageActive?: boolean }) {
+function WhoBadge({ who, category, overageActive, zeroCashGuaranteed }: { who: string; category: FundingCategory; overageActive?: boolean; zeroCashGuaranteed?: boolean }) {
   const meta = FUNDING_META[category]
+  const label =
+    category === "plan_included"
+      ? zeroCashGuaranteed
+        ? "Plan · $0 cash"
+        : "Plan · hold"
+      : category === "net_cash" && overageActive
+        ? "Overage"
+        : meta.label
+  const cls =
+    category === "plan_included" && !zeroCashGuaranteed
+      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+      : meta.cls
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       <span
@@ -110,8 +126,8 @@ function WhoBadge({ who, category, overageActive }: { who: string; category: Fun
       >
         {who}
       </span>
-      <span className={cn("rounded px-1.5 py-px text-[10px] font-medium tracking-wide uppercase", meta.cls)} data-funding-category={category}>
-        {category === "net_cash" && overageActive ? "Overage" : meta.label}
+      <span className={cn("rounded px-1.5 py-px text-[10px] font-medium tracking-wide uppercase", cls)} data-funding-category={category}>
+        {label}
       </span>
     </span>
   )
@@ -166,13 +182,19 @@ function ShadowRoutingStrip({ shadow }: { shadow: ShadowRoutingSnapshot }) {
                   <th className="py-1 pr-3 font-medium">Model</th>
                   <th className="py-1 pr-3 font-medium">Shadow Payer</th>
                   <th className="py-1 pr-3 font-medium">Funding</th>
-                  <th className="py-1 pr-3 font-medium">Entitlement</th>
-                  <th className="py-1 font-medium">Balance / Status</th>
+                  <th className="py-1 pr-3 font-medium">Auth / Freshness</th>
+                  <th className="py-1 font-medium">Decision / Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y">
                 {shadow.plans.map((pl) => {
                   const meta = FUNDING_META[pl.fundingCategory]
+                  const label = pl.fundingCategory === "plan_included" && !pl.zeroCashGuaranteed ? "Plan · hold" : meta.label
+                  const cls =
+                    pl.fundingCategory === "plan_included" && !pl.zeroCashGuaranteed
+                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      : meta.cls
+                  const scope = pl.authProvenance ? `${pl.authProvenance.scope.serviceUser}@${pl.authProvenance.scope.hostId}` : "unscoped"
                   return (
                     <tr key={`${pl.domainId}:${pl.surface}`}>
                       <td className="py-1.5 pr-3 font-medium text-foreground">
@@ -181,11 +203,15 @@ function ShadowRoutingStrip({ shadow }: { shadow: ShadowRoutingSnapshot }) {
                       <td className="py-1.5 pr-3 text-muted-foreground">{pl.requestedModel}</td>
                       <td className="py-1.5 pr-3 text-foreground">{pl.effectivePayer ?? pl.requestedPayer ?? "—"}</td>
                       <td className="py-1.5 pr-3">
-                        <span className={cn("rounded px-1.5 py-px text-[10px] font-medium uppercase", meta.cls)}>{meta.label}</span>
+                        <span className={cn("rounded px-1.5 py-px text-[10px] font-medium uppercase", cls)}>{label}</span>
                       </td>
-                      <td className="py-1.5 pr-3 text-muted-foreground">{pl.entitlementStatus}</td>
+                      <td className="py-1.5 pr-3 text-muted-foreground">
+                        {pl.authFreshness ?? "unknown"} · {scope}
+                      </td>
                       <td className="py-1.5 text-muted-foreground">
-                        {pl.ok ? formatBalance(pl.creditBalance) : `blocked: ${pl.blockReason ?? "no_route"}`}
+                        {pl.decision === "allow_zero_cash"
+                          ? `zero cash verified (${formatBalance(pl.creditBalance)})`
+                          : `hold: ${formatReason(pl.holdReason ?? pl.blockReason)}`}
                       </td>
                     </tr>
                   )
@@ -193,6 +219,20 @@ function ShadowRoutingStrip({ shadow }: { shadow: ShadowRoutingSnapshot }) {
               </tbody>
             </table>
           </div>
+          {shadow.launchReservation && (
+            <div className="flex flex-col gap-0.5 border-t pt-2 text-muted-foreground" data-shadow-reservation>
+              <span>
+                <span className="font-medium text-foreground">Launch reservation (shadow, unenforced):</span>{" "}
+                {shadow.launchReservation.shadowDecision.replace(/_/g, " ")} · slots{" "}
+                {shadow.launchReservation.availableConcurrencySlots}/{shadow.launchReservation.maxConcurrentLaunches} · lag{" "}
+                {Math.round(shadow.launchReservation.providerBillingLagMs / 60_000)}m
+                {shadow.launchReservation.holdReasons.length > 0
+                  ? ` · ${shadow.launchReservation.holdReasons.map((r) => r.replace(/_/g, " ")).join(", ")}`
+                  : ""}
+              </span>
+              <span>{shadow.launchReservation.rationale}</span>
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
             <span className="font-medium text-foreground">Backup chain ({shadow.failoverGuard.switchAll ? "all domains" : shadow.config.defaultDomain}):</span>
             {shadow.failoverGuard.hops.map((h) => (
@@ -253,7 +293,7 @@ export function UsageTable({ payers, dayName, shadow }: { payers: PayerRow[]; da
                     </span>
                   </div>
                   <div className="hidden sm:block">
-                    <WhoBadge who={p.who} category={cat} overageActive={p.overageActive} />
+                    <WhoBadge who={p.who} category={cat} overageActive={p.overageActive} zeroCashGuaranteed={p.zeroCashGuaranteed} />
                   </div>
                   <span className="hidden text-right text-muted-foreground sm:inline">{p.turns.toLocaleString()}</span>
                   <div className="hidden items-center justify-end gap-1.5 sm:flex">
@@ -279,7 +319,7 @@ export function UsageTable({ payers, dayName, shadow }: { payers: PayerRow[]; da
                     )}
                   </span>
                   <div className="col-span-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-meta text-muted-foreground sm:hidden">
-                    <WhoBadge who={p.who} category={cat} overageActive={p.overageActive} />
+                    <WhoBadge who={p.who} category={cat} overageActive={p.overageActive} zeroCashGuaranteed={p.zeroCashGuaranteed} />
                     <span>
                       {p.turns.toLocaleString()} {p.turns === 1 ? "turn" : "turns"}
                     </span>

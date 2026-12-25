@@ -1,8 +1,9 @@
-// Shadow-only account routing projection and four-way Usage billing clarity.
-// Strictly passive and read-only: distinguishes plan-included allowance ($0 cash overage), credit-funded API valuation
-// (token-priced equivalent against a credit pool), actual net cash / billed overage, and unknown/unverified balances,
-// and projects Log = f(config) room+thread domain overrides onto harness/account-routing.ts without ever switching
-// live models, mutating failover, or issuing paid probes.
+// Shadow-only account routing projection, scoped Rex worker auth provenance, strict zero-cost conservatism,
+// and shadow launch-reservation accounting for Usage.
+// Strictly passive and read-only: distinguishes plan-included allowance vs owner-enabled paid continuation,
+// credit-funded API valuation vs prepaid/postpaid/auto-reload and unverified balances (Tier 3 != credit balance,
+// Enterprise Helium seat != API entitlement), actual net cash, and unknown/stale provenance without ever switching
+// live models, mutating failover, changing provider settings, or issuing paid probes.
 import {
 	buildDefaultRegistrySnapshot,
 	buildShadowTelemetryRecord,
@@ -34,6 +35,50 @@ import { logHome } from "../server/home.ts";
 export type FundingCategory = "plan_included" | "credit_funded" | "net_cash" | "unknown";
 export type DomainId = "work" | "personal";
 export type BalanceState = CreditBalance | { status: "not_applicable" };
+export type TriStateFlag = "off" | "on" | "unknown";
+export type BillingMode = "prepaid" | "postpaid" | "unknown";
+export type AuthFreshness = "fresh" | "stale" | "unknown";
+export type AuthProvenanceKind = "claude_code_auth_status" | "sdk_api_project_gateway" | "unverified";
+export type ShadowDecision = "allow_zero_cash" | "allow_shadow_metered" | "hold";
+
+/** Typical provider spend/quota metering delay (~10 min) that makes Log-side launch reservation necessary. */
+export const PROVIDER_BILLING_LAG_MS = 10 * 60_000;
+export const DEFAULT_AUTH_STALE_AFTER_MS = 30 * 60_000;
+export const LAUNCH_RESERVATION_NOTE =
+	"Provider spend/quota caps lag ~10 minutes behind execution, so concurrent launches can overshoot allowance or credits before provider metering catches up. Zero-overage guarantees require a Log-side launch reservation and concurrency cap (modeled in shadow only; never enforces live throttling).";
+
+export interface AuthScope {
+	serviceUser: string;
+	hostId: string;
+	launchEnv: "rex_worker" | "contained_worker" | "launchd_service" | "local_daemon";
+}
+
+/** Sanitized read-only metadata from `claude auth status` only (zero keys, tokens, emails, or app sign-in state). */
+export interface ClaudeAuthStatusMeta {
+	authMethod: string;
+	apiProvider: string;
+	subscriptionType: string;
+	planTier: string;
+}
+
+/** Authorized SDK/API project or gateway path provenance (never secrets/keys). */
+export interface SdkApiPathMeta {
+	provider: string;
+	projectPath: string;
+	gatewayPath?: string;
+	billingMode: BillingMode;
+	tierLabel?: string;
+	enterpriseSeatOnly?: boolean;
+}
+
+export interface WorkerAuthProvenance {
+	scope: AuthScope;
+	kind: AuthProvenanceKind;
+	claudeAuth?: ClaudeAuthStatusMeta;
+	sdkApi?: SdkApiPathMeta;
+	checkedAt: number | null;
+	staleAfterMs: number;
+}
 
 export interface PayerFundingInput {
 	id: string;
@@ -41,8 +86,15 @@ export interface PayerFundingInput {
 	billingClass?: BillingClass | "unknown";
 	usd: number;
 	overageActive?: boolean;
+	paidContinuation?: TriStateFlag;
+	autoReload?: TriStateFlag;
+	billingMode?: BillingMode;
+	tierLabel?: string;
+	enterpriseSeatOnly?: boolean;
 	entitlementVerified?: boolean;
 	creditBalance?: CreditBalanceObservation;
+	authProvenance?: WorkerAuthProvenance;
+	now?: number;
 	cacheReadUsd?: number;
 	cacheWriteUsd?: number | "unknown";
 }
@@ -54,7 +106,14 @@ export interface PayerFundingClassification {
 	planAllowanceEquivUsd: number;
 	creditFundedValuationUsd: number;
 	netCashUsd: number | "unknown";
+	zeroCashGuaranteed: boolean;
+	holdReason: string | null;
+	paidContinuation: TriStateFlag;
+	autoReload: TriStateFlag;
+	billingMode: BillingMode;
 	creditBalance: BalanceState;
+	authFreshness: AuthFreshness;
+	authProvenance: WorkerAuthProvenance | null;
 	overageActive: boolean;
 }
 
@@ -65,6 +124,7 @@ export interface FundingSummary {
 	knownNetCashUsd: number;
 	unknownValuationUsd: number;
 	unknownBalanceCount: number;
+	unverifiedZeroCashCount: number;
 	overageActive: boolean;
 	cacheCost: {
 		cacheReadUsd: number;
@@ -97,13 +157,21 @@ export interface ShadowRouteSummary {
 	surface: "threads" | "workers" | "nightly";
 	requestedModel: string;
 	ok: boolean;
+	decision: ShadowDecision;
+	zeroCashGuaranteed: boolean;
+	holdReason: string | null;
 	routeId: string | null;
 	requestedPayer: string | null;
 	effectivePayer: string | null;
 	billingClass: BillingClass | null;
 	fundingCategory: FundingCategory;
 	entitlementStatus: EntitlementStatus;
+	paidContinuation: TriStateFlag;
+	autoReload: TriStateFlag;
+	billingMode: BillingMode;
 	creditBalance: BalanceState;
+	authFreshness: AuthFreshness;
+	authProvenance: WorkerAuthProvenance | null;
 	fallbackUsed: boolean;
 	paidFallbackUsed: boolean;
 	blockReason: RoutePlan["blockReason"];
@@ -133,6 +201,38 @@ export interface ShadowGateSummary {
 	unmetChecks: string[];
 }
 
+export interface ShadowLaunchReservationInput {
+	maxConcurrentLaunches: number;
+	inFlightLaunches: number;
+	reservedUsd: number;
+	estimatedLaunchWorstCaseUsd: number;
+	verifiedRemainingBudgetUsd: number | "unknown";
+	providerBillingLagMs?: number;
+	unsettledLagExposureUsd?: number;
+}
+
+export type LaunchReservationHoldReason =
+	| "concurrency_cap_reached"
+	| "budget_unknown"
+	| "lag_adjusted_headroom_insufficient";
+
+export interface ShadowLaunchReservation {
+	mode: "shadow";
+	enforced: false;
+	providerBillingLagMs: number;
+	maxConcurrentLaunches: number;
+	inFlightLaunches: number;
+	availableConcurrencySlots: number;
+	reservedUsd: number;
+	unsettledLagExposureUsd: number;
+	estimatedLaunchWorstCaseUsd: number;
+	projectedExposureUsd: number;
+	remainingAfterReservationUsd: number | "unknown";
+	shadowDecision: "would_admit" | "would_hold";
+	holdReasons: LaunchReservationHoldReason[];
+	rationale: string;
+}
+
 export interface ShadowRoutingSnapshot {
 	schema: "log.usage.routing-shadow/1";
 	mode: "off" | "shadow";
@@ -154,6 +254,7 @@ export interface ShadowRoutingSnapshot {
 	plans: ShadowRouteSummary[];
 	failoverGuard: ShadowFailoverSummary;
 	evidenceGate: ShadowGateSummary[];
+	launchReservation: ShadowLaunchReservation;
 	recordsCount: number;
 }
 
@@ -166,7 +267,14 @@ export interface ObservedPayerRow {
 	billingClass: BillingClass | "unknown";
 	entitlementStatus: EntitlementStatus;
 	netCashUsd: number | "unknown";
+	zeroCashGuaranteed: boolean;
+	holdReason: string | null;
+	paidContinuation: TriStateFlag;
+	autoReload: TriStateFlag;
+	billingMode: BillingMode;
 	creditBalance: BalanceState;
+	authFreshness: AuthFreshness;
+	authProvenance: WorkerAuthProvenance | null;
 	overageActive: boolean;
 	cacheReadUsd: number;
 	cacheWriteUsd: number | "unknown";
@@ -174,6 +282,70 @@ export interface ObservedPayerRow {
 
 const round2 = (x: number) => Math.round(x * 100) / 100;
 const round4 = (x: number) => Math.round(x * 10_000) / 10_000;
+
+const cleanText = (v: unknown, fallback = "unknown"): string =>
+	typeof v === "string" && v.trim() ? v.trim().slice(0, 64) : fallback;
+
+/**
+ * Allowlist sanitizer for read-only `claude auth status` JSON output: retains only non-secret provenance
+ * metadata (`authMethod`, `apiProvider`, `subscriptionType`, `planTier`) scoped to service-user/host/launch-env.
+ * Strips tokens, keys, emails, org IDs, and interactive app sign-in fields.
+ */
+export const sanitizeClaudeAuthStatus = (
+	raw: Record<string, unknown>,
+	scope: AuthScope,
+	checkedAt: number | null,
+	staleAfterMs = DEFAULT_AUTH_STALE_AFTER_MS,
+): WorkerAuthProvenance => ({
+	scope: {
+		serviceUser: cleanText(scope.serviceUser),
+		hostId: cleanText(scope.hostId),
+		launchEnv: scope.launchEnv,
+	},
+	kind: "claude_code_auth_status",
+	claudeAuth: {
+		authMethod: cleanText(raw.authMethod),
+		apiProvider: cleanText(raw.apiProvider),
+		subscriptionType: cleanText(raw.subscriptionType),
+		planTier: cleanText(raw.planTier),
+	},
+	checkedAt: typeof checkedAt === "number" && Number.isFinite(checkedAt) ? checkedAt : null,
+	staleAfterMs: Number.isFinite(staleAfterMs) && staleAfterMs > 0 ? staleAfterMs : DEFAULT_AUTH_STALE_AFTER_MS,
+});
+
+/** Records scoped SDK/API project or gateway path provenance without any secret material. */
+export const buildSdkApiProvenance = (
+	meta: SdkApiPathMeta,
+	scope: AuthScope,
+	checkedAt: number | null,
+	staleAfterMs = DEFAULT_AUTH_STALE_AFTER_MS,
+): WorkerAuthProvenance => ({
+	scope: {
+		serviceUser: cleanText(scope.serviceUser),
+		hostId: cleanText(scope.hostId),
+		launchEnv: scope.launchEnv,
+	},
+	kind: "sdk_api_project_gateway",
+	sdkApi: {
+		provider: cleanText(meta.provider),
+		projectPath: cleanText(meta.projectPath),
+		...(meta.gatewayPath ? { gatewayPath: cleanText(meta.gatewayPath) } : {}),
+		billingMode: meta.billingMode,
+		...(meta.tierLabel ? { tierLabel: cleanText(meta.tierLabel) } : {}),
+		...(meta.enterpriseSeatOnly !== undefined ? { enterpriseSeatOnly: Boolean(meta.enterpriseSeatOnly) } : {}),
+	},
+	checkedAt: typeof checkedAt === "number" && Number.isFinite(checkedAt) ? checkedAt : null,
+	staleAfterMs: Number.isFinite(staleAfterMs) && staleAfterMs > 0 ? staleAfterMs : DEFAULT_AUTH_STALE_AFTER_MS,
+});
+
+/** Evaluates auth provenance freshness against `now`. Missing/invalid timestamps are always `"unknown"`. */
+export const evaluateAuthFreshness = (prov: WorkerAuthProvenance | null | undefined, now = Date.now()): AuthFreshness => {
+	if (!prov || prov.kind === "unverified" || prov.checkedAt === null || !Number.isFinite(prov.checkedAt)) return "unknown";
+	if (!Number.isFinite(prov.staleAfterMs) || prov.staleAfterMs <= 0) return "unknown";
+	const age = now - prov.checkedAt;
+	if (age < 0 || age > prov.staleAfterMs) return "stale";
+	return "fresh";
+};
 
 const verifiedBalance = (obs?: CreditBalanceObservation): CreditBalance =>
 	obs && obs.verified && Number.isFinite(obs.remainingUsd)
@@ -183,7 +355,7 @@ const verifiedBalance = (obs?: CreditBalanceObservation): CreditBalance =>
 export const fundingCategoryForBillingClass = (
 	billingClass: BillingClass | "unknown" | null,
 	entitlementStatus: EntitlementStatus,
-	overageActive = false,
+	overageOrPaidContinuation = false,
 ): FundingCategory => {
 	if (!billingClass || billingClass === "unknown") return "unknown";
 	if (billingClass === "paid_overage") return "net_cash";
@@ -192,7 +364,7 @@ export const fundingCategoryForBillingClass = (
 	if (billingClass === "bundled_subscription") return entitlementStatus === "unknown" ? "unknown" : "plan_included";
 	if (billingClass === "native_subscription") {
 		if (entitlementStatus === "unknown") return "unknown";
-		return overageActive ? "net_cash" : "plan_included";
+		return overageOrPaidContinuation ? "net_cash" : "plan_included";
 	}
 	return "unknown";
 };
@@ -217,13 +389,47 @@ const inferBillingClass = (id: string, provider?: string): { billingClass: Billi
 };
 
 /**
- * Classifies one Usage payer bucket into the four-way funding taxonomy without guessing unverified balances or
- * conflating token-priced list valuations with out-of-pocket cash spend.
+ * Classifies one Usage payer bucket into the four-way funding taxonomy under strict zero-cost conservatism:
+ * - Unverified cases NEVER promise `$0` cash.
+ * - Plan-included rows only assert `$0` expected cash when entitlement is verified, scoped auth provenance is fresh,
+ *   `paidContinuation === "off"`, and no provider overage is active.
+ * - Gemini Enterprise Helium seat access is NOT API entitlement, and Gemini Tier 3 is NOT a credit balance.
+ * - Credit-funded API rows only assert `$0` cash when prepaid, `autoReload === "off"`, fresh scoped SDK/API
+ *   provenance, verified entitlement, and verified positive credit balance all hold.
  */
 export const classifyPayerFunding = (input: PayerFundingInput): PayerFundingClassification => {
 	const usd = Number.isFinite(input.usd) ? round4(Math.max(0, input.usd)) : 0;
+	const now = input.now ?? Date.now();
+	const prov = input.authProvenance ?? null;
+	const authFreshness = evaluateAuthFreshness(prov, now);
 	const inferred = inferBillingClass(input.id, input.provider);
 	const billingClass = input.billingClass ?? inferred.billingClass;
+	const enterpriseSeatOnly = Boolean(input.enterpriseSeatOnly ?? prov?.sdkApi?.enterpriseSeatOnly);
+	const paidContinuation: TriStateFlag = input.paidContinuation ?? "unknown";
+	const autoReload: TriStateFlag = input.autoReload ?? "unknown";
+	const billingMode: BillingMode = input.billingMode ?? prov?.sdkApi?.billingMode ?? "unknown";
+
+	// Explicit invariant: Gemini Enterprise Helium seat access != API entitlement.
+	if (enterpriseSeatOnly) {
+		return {
+			fundingCategory: "unknown",
+			billingClass,
+			entitlementStatus: "unknown",
+			planAllowanceEquivUsd: 0,
+			creditFundedValuationUsd: 0,
+			netCashUsd: "unknown",
+			zeroCashGuaranteed: false,
+			holdReason: "enterprise_seat_not_api_entitlement",
+			paidContinuation,
+			autoReload,
+			billingMode,
+			creditBalance: { status: "unknown" },
+			authFreshness,
+			authProvenance: prov,
+			overageActive: false,
+		};
+	}
+
 	const entitlementStatus: EntitlementStatus =
 		billingClass === "bundled_subscription" || billingClass === "unknown"
 			? "unknown"
@@ -231,32 +437,86 @@ export const classifyPayerFunding = (input: PayerFundingInput): PayerFundingClas
 				? "verified"
 				: inferred.defaultEntitlement;
 	const overageActive = Boolean(input.overageActive && billingClass === "native_subscription");
-	const fundingCategory = fundingCategoryForBillingClass(billingClass, entitlementStatus, overageActive);
+	const paidContinuationOn = billingClass === "native_subscription" && paidContinuation === "on";
+	const fundingCategory = fundingCategoryForBillingClass(billingClass, entitlementStatus, overageActive || paidContinuationOn);
+
+	if (billingClass === "free_local") {
+		return {
+			fundingCategory: "plan_included",
+			billingClass,
+			entitlementStatus: "verified",
+			planAllowanceEquivUsd: usd,
+			creditFundedValuationUsd: 0,
+			netCashUsd: 0,
+			zeroCashGuaranteed: true,
+			holdReason: null,
+			paidContinuation: "off",
+			autoReload: "off",
+			billingMode: "prepaid",
+			creditBalance: { status: "not_applicable" },
+			authFreshness,
+			authProvenance: prov,
+			overageActive: false,
+		};
+	}
 
 	if (fundingCategory === "plan_included") {
+		let holdReason: string | null = null;
+		if (paidContinuation !== "off") holdReason = "paid_continuation_unknown";
+		else if (authFreshness === "stale") holdReason = "auth_stale";
+		else if (authFreshness === "unknown") holdReason = "auth_unverified";
+		else if (entitlementStatus !== "verified") holdReason = "entitlement_unverified";
+
+		const zeroCashGuaranteed = holdReason === null;
 		return {
 			fundingCategory,
 			billingClass,
 			entitlementStatus,
 			planAllowanceEquivUsd: usd,
 			creditFundedValuationUsd: 0,
-			netCashUsd: 0,
-			creditBalance: { status: "not_applicable" },
+			netCashUsd: zeroCashGuaranteed ? 0 : "unknown",
+			zeroCashGuaranteed,
+			holdReason,
+			paidContinuation,
+			autoReload,
+			billingMode,
+			creditBalance: zeroCashGuaranteed ? { status: "not_applicable" } : { status: "unknown" },
+			authFreshness,
+			authProvenance: prov,
 			overageActive: false,
 		};
 	}
 
 	if (fundingCategory === "credit_funded") {
+		// Explicit invariant: tierLabel (e.g. Gemini Tier 3) NEVER counts as a verified credit balance.
 		const creditBalance = verifiedBalance(input.creditBalance);
-		const coveredByVerifiedPool = creditBalance.status === "verified" && creditBalance.remainingUsd > 0;
+		let holdReason: string | null = null;
+		if (creditBalance.status !== "verified") holdReason = "credit_balance_unknown";
+		else if (creditBalance.remainingUsd <= 0) holdReason = "credit_balance_exhausted";
+		else if (billingMode === "postpaid") holdReason = "postpaid_billing";
+		else if (billingMode !== "prepaid") holdReason = "billing_mode_unknown";
+		else if (autoReload === "on") holdReason = "auto_reload_on";
+		else if (autoReload !== "off") holdReason = "auto_reload_unverified";
+		else if (authFreshness === "stale") holdReason = "auth_stale";
+		else if (authFreshness === "unknown") holdReason = "auth_unverified";
+		else if (entitlementStatus !== "verified") holdReason = "entitlement_unverified";
+
+		const zeroCashGuaranteed = holdReason === null;
 		return {
 			fundingCategory,
 			billingClass,
 			entitlementStatus,
 			planAllowanceEquivUsd: 0,
 			creditFundedValuationUsd: usd,
-			netCashUsd: coveredByVerifiedPool ? 0 : "unknown",
+			netCashUsd: zeroCashGuaranteed ? 0 : "unknown",
+			zeroCashGuaranteed,
+			holdReason,
+			paidContinuation,
+			autoReload,
+			billingMode,
 			creditBalance,
+			authFreshness,
+			authProvenance: prov,
 			overageActive: false,
 		};
 	}
@@ -270,12 +530,18 @@ export const classifyPayerFunding = (input: PayerFundingInput): PayerFundingClas
 				planAllowanceEquivUsd: 0,
 				creditFundedValuationUsd: 0,
 				netCashUsd: usd,
+				zeroCashGuaranteed: false,
+				holdReason: "paid_overage",
+				paidContinuation,
+				autoReload,
+				billingMode,
 				creditBalance: input.creditBalance ? verifiedBalance(input.creditBalance) : { status: "not_applicable" },
+				authFreshness,
+				authProvenance: prov,
 				overageActive: true,
 			};
 		}
-		// Subscription overage reported active by provider headers, but exact split between prior included calls
-		// and billed overage calls is not itemized by rate-limit headers: keep net cash unknown rather than guessing.
+		// Subscription with active overage or owner-enabled paid continuation: cannot promise $0 or guess exact split.
 		return {
 			fundingCategory,
 			billingClass,
@@ -283,8 +549,15 @@ export const classifyPayerFunding = (input: PayerFundingInput): PayerFundingClas
 			planAllowanceEquivUsd: usd,
 			creditFundedValuationUsd: 0,
 			netCashUsd: "unknown",
+			zeroCashGuaranteed: false,
+			holdReason: overageActive ? "overage_active" : "paid_continuation_on",
+			paidContinuation,
+			autoReload,
+			billingMode,
 			creditBalance: { status: "unknown" },
-			overageActive: true,
+			authFreshness,
+			authProvenance: prov,
+			overageActive,
 		};
 	}
 
@@ -295,7 +568,14 @@ export const classifyPayerFunding = (input: PayerFundingInput): PayerFundingClas
 		planAllowanceEquivUsd: 0,
 		creditFundedValuationUsd: 0,
 		netCashUsd: "unknown",
+		zeroCashGuaranteed: false,
+		holdReason: "billing_unverified",
+		paidContinuation,
+		autoReload,
+		billingMode,
 		creditBalance: { status: "unknown" },
+		authFreshness,
+		authProvenance: prov,
 		overageActive: false,
 	};
 };
@@ -310,6 +590,7 @@ export const summarizeFunding = (rows: readonly ObservedPayerRow[]): FundingSumm
 	let knownNetCashUsd = 0;
 	let unknownValuationUsd = 0;
 	let unknownBalanceCount = 0;
+	let unverifiedZeroCashCount = 0;
 	let anyUnknownCash = false;
 	let overageActive = false;
 	let cacheReadUsd = 0;
@@ -327,6 +608,7 @@ export const summarizeFunding = (rows: readonly ObservedPayerRow[]): FundingSumm
 		else knownNetCashUsd += r.netCashUsd;
 
 		if (r.creditBalance.status === "unknown" || r.fundingCategory === "unknown") unknownBalanceCount++;
+		if (!r.zeroCashGuaranteed) unverifiedZeroCashCount++;
 
 		cacheReadUsd += r.cacheReadUsd;
 		if (r.cacheWriteUsd === "unknown") unknownCacheWriteRows++;
@@ -340,6 +622,7 @@ export const summarizeFunding = (rows: readonly ObservedPayerRow[]): FundingSumm
 		knownNetCashUsd: round2(knownNetCashUsd),
 		unknownValuationUsd: round2(unknownValuationUsd),
 		unknownBalanceCount,
+		unverifiedZeroCashCount,
 		overageActive,
 		cacheCost: {
 			cacheReadUsd: round2(cacheReadUsd),
@@ -347,6 +630,54 @@ export const summarizeFunding = (rows: readonly ObservedPayerRow[]): FundingSumm
 			knownCacheWriteUsd: round2(knownCacheWriteUsd),
 			unknownCacheWriteRows,
 		},
+	};
+};
+
+/**
+ * Shadow-only model of Log-side launch reservation and concurrency capping.
+ * Provider spend/quota caps lag ~10 minutes behind execution, so concurrent launches can overshoot remaining
+ * allowance or prepaid credits unless Log reserves worst-case exposure locally before spawn.
+ * Strictly observational (`mode: "shadow"`, `enforced: false`): never blocks or throttles live launches.
+ */
+export const evaluateLaunchReservation = (input: ShadowLaunchReservationInput): ShadowLaunchReservation => {
+	const maxConcurrentLaunches = Math.max(0, Math.trunc(input.maxConcurrentLaunches));
+	const inFlightLaunches = Math.max(0, Math.trunc(input.inFlightLaunches));
+	const availableConcurrencySlots = Math.max(0, maxConcurrentLaunches - inFlightLaunches);
+	const reservedUsd = round4(Math.max(0, input.reservedUsd));
+	const unsettledLagExposureUsd = round4(Math.max(0, input.unsettledLagExposureUsd ?? 0));
+	const estimatedLaunchWorstCaseUsd = round4(Math.max(0, input.estimatedLaunchWorstCaseUsd));
+	const providerBillingLagMs =
+		typeof input.providerBillingLagMs === "number" && Number.isFinite(input.providerBillingLagMs) && input.providerBillingLagMs > 0
+			? input.providerBillingLagMs
+			: PROVIDER_BILLING_LAG_MS;
+	const projectedExposureUsd = round4(reservedUsd + unsettledLagExposureUsd + estimatedLaunchWorstCaseUsd);
+	const holdReasons: LaunchReservationHoldReason[] = [];
+
+	if (availableConcurrencySlots <= 0) holdReasons.push("concurrency_cap_reached");
+
+	let remainingAfterReservationUsd: number | "unknown" = "unknown";
+	if (input.verifiedRemainingBudgetUsd === "unknown" || !Number.isFinite(input.verifiedRemainingBudgetUsd)) {
+		holdReasons.push("budget_unknown");
+	} else {
+		remainingAfterReservationUsd = round4(input.verifiedRemainingBudgetUsd - projectedExposureUsd);
+		if (remainingAfterReservationUsd < 0) holdReasons.push("lag_adjusted_headroom_insufficient");
+	}
+
+	return {
+		mode: "shadow",
+		enforced: false,
+		providerBillingLagMs,
+		maxConcurrentLaunches,
+		inFlightLaunches,
+		availableConcurrencySlots,
+		reservedUsd,
+		unsettledLagExposureUsd,
+		estimatedLaunchWorstCaseUsd,
+		projectedExposureUsd,
+		remainingAfterReservationUsd,
+		shadowDecision: holdReasons.length === 0 ? "would_admit" : "would_hold",
+		holdReasons,
+		rationale: LAUNCH_RESERVATION_NOTE,
 	};
 };
 
@@ -398,34 +729,106 @@ export const resolveThreadDomain = (
 	return { threadId, domainId: cfg.defaultDomain, source: "default", matchedRoomId: null, conflict: false };
 };
 
+export interface PayerPolicyState {
+	paidContinuation?: TriStateFlag;
+	autoReload?: TriStateFlag;
+	billingMode?: BillingMode;
+	tierLabel?: string;
+	enterpriseSeatOnly?: boolean;
+	authProvenance?: WorkerAuthProvenance;
+}
+
 const summarizePlan = (
 	domainId: DomainId,
 	surface: "threads" | "workers" | "nightly",
 	requestedModel: string,
 	plan: RoutePlan,
 	overageActive: boolean,
+	payerPolicies: Record<string, PayerPolicyState> | undefined,
+	now: number,
 ): ShadowRouteSummary => {
+	const payerId = plan.effectivePayer ?? plan.requestedPayer;
+	const policy = payerId ? payerPolicies?.[payerId] : undefined;
+	const prov = policy?.authProvenance ?? null;
+	const authFreshness = evaluateAuthFreshness(prov, now);
 	const billingClass = plan.funding?.billingClass ?? null;
 	const entitlementStatus: EntitlementStatus = plan.funding?.entitlement.status ?? "unknown";
-	const creditBalance: BalanceState =
-		billingClass === "api_credits"
-			? (plan.funding?.creditBalance ?? { status: "unknown" })
-			: billingClass === "native_subscription" || billingClass === "free_local" || billingClass === "free_tier"
-				? (overageActive ? { status: "unknown" } : { status: "not_applicable" })
-				: { status: "unknown" };
+	const creditObs =
+		plan.funding?.creditBalance.status === "verified"
+			? { remainingUsd: plan.funding.creditBalance.remainingUsd, verified: true, observedAt: plan.funding.creditBalance.observedAt }
+			: undefined;
+
+	if (!plan.ok || !plan.route) {
+		const onlyCrossBoundary =
+			domainId === "personal" &&
+			plan.candidates.some((c) => c.modelId === requestedModel && c.accountId === "work" && c.rejections.some((r) => r.code === "cross_boundary" || r.code === "account_not_allowed" || r.code === "payer_domain_restricted"));
+		return {
+			domainId,
+			role: plan.role,
+			surface,
+			requestedModel,
+			ok: false,
+			decision: "hold",
+			zeroCashGuaranteed: false,
+			holdReason: onlyCrossBoundary ? "no_personal_candidate_work_only" : (plan.blockReason ?? "no_viable_candidate"),
+			routeId: null,
+			requestedPayer: plan.requestedPayer,
+			effectivePayer: null,
+			billingClass,
+			fundingCategory: "unknown",
+			entitlementStatus,
+			paidContinuation: policy?.paidContinuation ?? "unknown",
+			autoReload: policy?.autoReload ?? "unknown",
+			billingMode: policy?.billingMode ?? prov?.sdkApi?.billingMode ?? "unknown",
+			creditBalance: { status: "unknown" },
+			authFreshness,
+			authProvenance: prov,
+			fallbackUsed: plan.fallbackUsed,
+			paidFallbackUsed: plan.paidFallbackUsed,
+			blockReason: plan.blockReason,
+			blockCodes: plan.blockCodes,
+		};
+	}
+
+	const funding = classifyPayerFunding({
+		id: payerId ?? plan.route.routeId,
+		billingClass: billingClass ?? "unknown",
+		usd: 0,
+		overageActive: overageActive && billingClass === "native_subscription",
+		paidContinuation: policy?.paidContinuation,
+		autoReload: policy?.autoReload,
+		billingMode: policy?.billingMode,
+		tierLabel: policy?.tierLabel,
+		enterpriseSeatOnly: policy?.enterpriseSeatOnly,
+		entitlementVerified: entitlementStatus === "verified",
+		creditBalance: creditObs,
+		authProvenance: prov ?? undefined,
+		now,
+	});
+
+	const decision: ShadowDecision = funding.zeroCashGuaranteed ? "allow_zero_cash" : "hold";
+
 	return {
 		domainId,
 		role: plan.role,
 		surface,
 		requestedModel,
 		ok: plan.ok,
-		routeId: plan.route?.routeId ?? null,
+		decision,
+		zeroCashGuaranteed: funding.zeroCashGuaranteed,
+		holdReason: funding.holdReason,
+		routeId: plan.route.routeId,
 		requestedPayer: plan.requestedPayer,
 		effectivePayer: plan.effectivePayer,
 		billingClass,
-		fundingCategory: fundingCategoryForBillingClass(billingClass, entitlementStatus, overageActive && billingClass === "native_subscription"),
-		entitlementStatus,
-		creditBalance,
+		fundingCategory: funding.fundingCategory,
+		entitlementStatus: funding.entitlementStatus,
+		paidContinuation: funding.paidContinuation,
+		autoReload: funding.autoReload,
+		billingMode: funding.billingMode,
+		creditBalance: funding.creditBalance,
+		authFreshness: funding.authFreshness,
+		authProvenance: funding.authProvenance,
 		fallbackUsed: plan.fallbackUsed,
 		paidFallbackUsed: plan.paidFallbackUsed,
 		blockReason: plan.blockReason,
@@ -464,6 +867,8 @@ export interface ShadowSnapshotOptions {
 	health?: Record<string, ProviderHealthEntry>;
 	entitlements?: Record<string, Partial<Entitlement>>;
 	creditBalances?: Record<string, CreditBalanceObservation>;
+	payerPolicies?: Record<string, PayerPolicyState>;
+	launchReservationInput?: ShadowLaunchReservationInput;
 	observedPayers?: readonly ObservedPayerRow[];
 	registry?: RoutingRegistry;
 	now?: number;
@@ -483,7 +888,7 @@ const domainAndRoleOfRow = (id: string): { domainId: DomainId; role: RouteRole; 
 
 /**
  * Pure/read-only shadow snapshot of account routing under current Log = f(config) settings.
- * Never switches live models, mutates failover state, or sends paid probes.
+ * Never switches live models, mutates failover state, changes provider settings, or sends paid probes.
  */
 export const buildShadowRoutingSnapshot = (opts: ShadowSnapshotOptions = {}): ShadowRoutingSnapshot => {
 	const home = opts.home ?? logHome();
@@ -536,7 +941,7 @@ export const buildShadowRoutingSnapshot = (opts: ShadowSnapshotOptions = {}): Sh
 			{ domainId, role: "thread", requestedModel: cfg.threadsModel, providerAccounts: threadAccounts },
 			runtime,
 		);
-		plans.push(summarizePlan(domainId, "threads", cfg.threadsModel, threadPlan, overageActive));
+		plans.push(summarizePlan(domainId, "threads", cfg.threadsModel, threadPlan, overageActive, opts.payerPolicies, now));
 
 		const workerModelId = `worker:${cfg.workersModel}`;
 		const workerPlan = planRoute(
@@ -544,7 +949,7 @@ export const buildShadowRoutingSnapshot = (opts: ShadowSnapshotOptions = {}): Sh
 			{ domainId, role: "worker", requestedModel: workerModelId, providerAccounts: workerAccounts },
 			runtime,
 		);
-		plans.push(summarizePlan(domainId, "workers", workerModelId, workerPlan, overageActive));
+		plans.push(summarizePlan(domainId, "workers", workerModelId, workerPlan, overageActive, opts.payerPolicies, now));
 
 		const nightlyModelId = `worker:${cfg.nightlyModel}`;
 		const nightlyPlan = planRoute(
@@ -552,7 +957,7 @@ export const buildShadowRoutingSnapshot = (opts: ShadowSnapshotOptions = {}): Sh
 			{ domainId, role: "worker", requestedModel: nightlyModelId, providerAccounts: nightlyAccounts },
 			runtime,
 		);
-		plans.push(summarizePlan(domainId, "nightly", nightlyModelId, nightlyPlan, overageActive));
+		plans.push(summarizePlan(domainId, "nightly", nightlyModelId, nightlyPlan, overageActive, opts.payerPolicies, now));
 	}
 
 	const failoverGuard = summarizeFailover(
@@ -604,6 +1009,18 @@ export const buildShadowRoutingSnapshot = (opts: ShadowSnapshotOptions = {}): Sh
 		summarizeGate(domainId, evaluateShadowEvidenceGate(records, { domainId })),
 	);
 
+	const launchReservation = evaluateLaunchReservation(
+		opts.launchReservationInput ?? {
+			maxConcurrentLaunches: 4,
+			inFlightLaunches: 0,
+			reservedUsd: 0,
+			estimatedLaunchWorstCaseUsd: 0,
+			verifiedRemainingBudgetUsd: "unknown",
+			providerBillingLagMs: PROVIDER_BILLING_LAG_MS,
+			unsettledLagExposureUsd: 0,
+		},
+	);
+
 	return {
 		schema: "log.usage.routing-shadow/1",
 		mode: cfg.mode,
@@ -616,6 +1033,7 @@ export const buildShadowRoutingSnapshot = (opts: ShadowSnapshotOptions = {}): Sh
 		plans,
 		failoverGuard,
 		evidenceGate,
+		launchReservation,
 		recordsCount: records.length,
 	};
 };

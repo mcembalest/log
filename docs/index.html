@@ -2563,12 +2563,13 @@ accounting, alerts, acknowledgements and all database writes with the owner.</p>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/read-cost.ts">View source ↗</a></article>
 <article>
   <h2 id="usage/shadow-routing.ts"><a href="#usage/shadow-routing.ts">usage/shadow-routing.ts</a></h2>
-  <p>Shadow-only account routing projection and four-way Usage billing clarity.
-Strictly passive and read-only: distinguishes plan-included allowance ($0 cash overage), credit-funded API valuation
-(token-priced equivalent against a credit pool), actual net cash / billed overage, and unknown/unverified balances,
-and projects Log = f(config) room+thread domain overrides onto harness/account-routing.ts without ever switching
-live models, mutating failover, or issuing paid probes.</p>
-  <details><summary>Exports (20)</summary><code>FundingCategory</code> <code>DomainId</code> <code>BalanceState</code> <code>PayerFundingInput</code> <code>PayerFundingClassification</code> <code>FundingSummary</code> <code>ShadowDomainConfig</code> <code>DomainResolution</code> <code>ShadowRouteSummary</code> <code>ShadowFailoverSummary</code> <code>ShadowGateSummary</code> <code>ShadowRoutingSnapshot</code> <code>ObservedPayerRow</code> <code>fundingCategoryForBillingClass</code> <code>classifyPayerFunding</code> <code>summarizeFunding</code> <code>readShadowDomainConfig</code> <code>resolveThreadDomain</code> <code>ShadowSnapshotOptions</code> <code>buildShadowRoutingSnapshot</code></details>
+  <p>Shadow-only account routing projection, scoped Rex worker auth provenance, strict zero-cost conservatism,
+and shadow launch-reservation accounting for Usage.
+Strictly passive and read-only: distinguishes plan-included allowance vs owner-enabled paid continuation,
+credit-funded API valuation vs prepaid/postpaid/auto-reload and unverified balances (Tier 3 != credit balance,
+Enterprise Helium seat != API entitlement), actual net cash, and unknown/stale provenance without ever switching
+live models, mutating failover, changing provider settings, or issuing paid probes.</p>
+  <details><summary>Exports (40)</summary><code>FundingCategory</code> <code>DomainId</code> <code>BalanceState</code> <code>TriStateFlag</code> <code>BillingMode</code> <code>AuthFreshness</code> <code>AuthProvenanceKind</code> <code>ShadowDecision</code> <code>PROVIDER_BILLING_LAG_MS</code> <code>DEFAULT_AUTH_STALE_AFTER_MS</code> <code>LAUNCH_RESERVATION_NOTE</code> <code>AuthScope</code> <code>ClaudeAuthStatusMeta</code> <code>SdkApiPathMeta</code> <code>WorkerAuthProvenance</code> <code>PayerFundingInput</code> <code>PayerFundingClassification</code> <code>FundingSummary</code> <code>ShadowDomainConfig</code> <code>DomainResolution</code> <code>ShadowRouteSummary</code> <code>ShadowFailoverSummary</code> <code>ShadowGateSummary</code> <code>ShadowLaunchReservationInput</code> <code>LaunchReservationHoldReason</code> <code>ShadowLaunchReservation</code> <code>ShadowRoutingSnapshot</code> <code>ObservedPayerRow</code> <code>sanitizeClaudeAuthStatus</code> <code>buildSdkApiProvenance</code> <code>evaluateAuthFreshness</code> <code>fundingCategoryForBillingClass</code> <code>classifyPayerFunding</code> <code>summarizeFunding</code> <code>evaluateLaunchReservation</code> <code>readShadowDomainConfig</code> <code>resolveThreadDomain</code> <code>PayerPolicyState</code> <code>ShadowSnapshotOptions</code> <code>buildShadowRoutingSnapshot</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/shadow-routing.ts">View source ↗</a></article>
 <article>
   <h2 id="usage/telemetry.ts"><a href="#usage/telemetry.ts">usage/telemetry.ts</a></h2>

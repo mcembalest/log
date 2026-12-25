@@ -542,6 +542,7 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 						usd: p.usd,
 						overageActive: isAnthropic && anthropicOverage,
 						entitlementVerified: isAnthropic && anthropicVerified,
+						now,
 					});
 					const { cacheWriteUnknown, ...rest } = p;
 					return {

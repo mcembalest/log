@@ -5,7 +5,23 @@ export type Tok = { input: number; cacheRead: number; cacheWrite: number; output
 
 export type FundingCategory = "plan_included" | "credit_funded" | "net_cash" | "unknown"
 export type EntitlementStatus = "declared" | "verified" | "unknown"
+export type TriStateFlag = "off" | "on" | "unknown"
+export type BillingMode = "prepaid" | "postpaid" | "unknown"
+export type AuthFreshness = "fresh" | "stale" | "unknown"
 export type BalanceState = { status: "verified"; remainingUsd: number; observedAt: number } | { status: "unknown" } | { status: "not_applicable" }
+
+export type WorkerAuthProvenance = {
+  scope: {
+    serviceUser: string
+    hostId: string
+    launchEnv: "rex_worker" | "contained_worker" | "launchd_service" | "local_daemon"
+  }
+  kind: "claude_code_auth_status" | "sdk_api_project_gateway" | "unverified"
+  claudeAuth?: { authMethod: string; apiProvider: string; subscriptionType: string; planTier: string }
+  sdkApi?: { provider: string; projectPath: string; gatewayPath?: string; billingMode: BillingMode; tierLabel?: string; enterpriseSeatOnly?: boolean }
+  checkedAt: number | null
+  staleAfterMs: number
+}
 
 export type FundingSummary = {
   planIncludedUsd: number
@@ -14,6 +30,7 @@ export type FundingSummary = {
   knownNetCashUsd: number
   unknownValuationUsd: number
   unknownBalanceCount: number
+  unverifiedZeroCashCount?: number
   overageActive: boolean
   cacheCost: {
     cacheReadUsd: number
@@ -29,17 +46,42 @@ export type ShadowRouteSummary = {
   surface: "threads" | "workers" | "nightly"
   requestedModel: string
   ok: boolean
+  decision?: "allow_zero_cash" | "allow_shadow_metered" | "hold"
+  zeroCashGuaranteed?: boolean
+  holdReason?: string | null
   routeId: string | null
   requestedPayer: string | null
   effectivePayer: string | null
   billingClass: string | null
   fundingCategory: FundingCategory
   entitlementStatus: EntitlementStatus
+  paidContinuation?: TriStateFlag
+  autoReload?: TriStateFlag
+  billingMode?: BillingMode
   creditBalance: BalanceState
+  authFreshness?: AuthFreshness
+  authProvenance?: WorkerAuthProvenance | null
   fallbackUsed: boolean
   paidFallbackUsed: boolean
   blockReason: string | null
   blockCodes: string[]
+}
+
+export type ShadowLaunchReservation = {
+  mode: "shadow"
+  enforced: false
+  providerBillingLagMs: number
+  maxConcurrentLaunches: number
+  inFlightLaunches: number
+  availableConcurrencySlots: number
+  reservedUsd: number
+  unsettledLagExposureUsd: number
+  estimatedLaunchWorstCaseUsd: number
+  projectedExposureUsd: number
+  remainingAfterReservationUsd: number | "unknown"
+  shadowDecision: "would_admit" | "would_hold"
+  holdReasons: string[]
+  rationale: string
 }
 
 export type ShadowRoutingSnapshot = {
@@ -88,6 +130,7 @@ export type ShadowRoutingSnapshot = {
     records: number
     unmetChecks: string[]
   }[]
+  launchReservation?: ShadowLaunchReservation
   recordsCount: number
 }
 
@@ -111,7 +154,14 @@ export type PayerRow = {
   planAllowanceEquivUsd?: number
   creditFundedValuationUsd?: number
   netCashUsd?: number | "unknown"
+  zeroCashGuaranteed?: boolean
+  holdReason?: string | null
+  paidContinuation?: TriStateFlag
+  autoReload?: TriStateFlag
+  billingMode?: BillingMode
   creditBalance?: BalanceState
+  authFreshness?: AuthFreshness
+  authProvenance?: WorkerAuthProvenance | null
   overageActive?: boolean
 }
 
