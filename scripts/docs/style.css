@@ -472,3 +472,12 @@ tr:target {
 h2:target a {
 	color: var(--accent);
 }
+blockquote {
+	margin: 1.3em 0;
+	padding-left: 1em;
+	border-left: 2px solid var(--accent);
+}
+blockquote.lead {
+	border: 0;
+	padding: 0;
+}

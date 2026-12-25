@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // Generates `docs/index.html` directly from live code, config schema, and module docstrings.
-// Guide prose comes from README.md, docs/Log.md and source comments. Keep excerpts verbatim.
+// Guide prose is limited to verbatim excerpts in README.md and docs/Log.md.
+// Keep the private history outside the repo. Headings, navigation and reference data are separate.
 // Every reference section is derived directly from live code so the docs never drift:
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
 //   - Models & Workers:   `harness/models.ts` (MODELS) and `harness/drivers.ts` (WORKER_MODELS)
@@ -170,38 +171,52 @@ const buildHtml = (): string => {
 		const match = md.split(/^## /m).find((part) => part.startsWith(name + "\n"));
 		return required(match?.slice(name.length), name);
 	}
-	const prose = (text: string) => inline(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-	const paragraphs = (text: string) =>
-		text
-			.split(/\n\n+/)
-			.map((p) => `<p>${prose(p)}</p>`)
+	// Only explicitly quoted lines can become narrative text. Never import the
+	// rest of a Markdown section as a fallback when a passage is missing.
+	function excerpts(md: string, name: string) {
+		const lines = section(md, name)
+			.split("\n")
+			.filter((line) => line.startsWith("> "))
+			.map((line) => line.slice(2));
+		if (!lines.length) throw new Error("Missing author excerpt: " + name);
+		return lines;
+	}
+	const quote = (text: string, lead = false) =>
+		`<blockquote${lead ? ' class="lead"' : ""}>${esc(required(text, "author excerpt"))}</blockquote>`;
+	const passage = (name: string) =>
+		excerpts(design, name)
+			.map((text) => quote(text))
 			.join("\n");
-	const lead = (text: string) => `<p class="lead">${prose(text)}</p>`;
-	const comment = (path: string) => required(extractModule(join(ROOT, path))?.doc, path).replace(/\n(?!\n)/g, " ");
-	const [intro, ...overview] = readme
+	const [intro, opening, diagram] = readme
 		.split(/^## /m)[0]
 		.replace(/^# Log\s+/, "")
 		.trim()
 		.split(/\n\n+/);
-	const diagram = overview.pop();
 	const alt = required(
 		diagram?.match(/^!\[(.+)\]\(web\/src\/components\/teach\/thread-map\.svg\)$/)?.[1],
 		"README thread map",
 	);
 	const map = `<figure><img alt="${esc(alt)}" src="${svg("web/src/components/teach/thread-map.svg")}"></figure>`;
-	const how = section(readme, "How it works").split("\n\n[")[0];
+	const threads = required(opening?.match(/^> (.+)$/)?.[1], "README opening quote");
+	const [rooms, codeIntro] = excerpts(readme, "How it works");
 	const quick = section(readme, "Quickstart");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
 	const linked = (line: string) => esc(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
 	const runtime = section(design, "Running your own")
 		.split("\n")
-		.map((line) => `<li>${prose(line.replace(/^- /, ""))}</li>`)
+		.slice(2)
+		.filter((row) => row.startsWith("|"))
+		.map((row) => {
+			const [, name, value] = row.split("|");
+			const links = inline(value.trim()).replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, path) => {
+				const url = new URL(path, repo + "/blob/main/docs/");
+				if (url.origin !== "https://github.com" && url.origin !== "http://localhost:4747")
+					throw new Error("Unexpected runtime link");
+				return `<a href="${url.href}">${label}</a>`;
+			});
+			return `<tr><th>${esc(name.trim())}</th><td>${links}</td></tr>`;
+		})
 		.join("");
-	const together = section(design, "How threads work together").replace(/^!\[.*\]\(.*\)\s*/, "");
-	const codeIntro = required(
-		how.split("\n\n").find((p) => p.includes("Code Mode")),
-		"README Code Mode",
-	);
 	const exampleFile = "harness/llm-query.test.ts";
 	const example = required(
 		[...read(exampleFile).matchAll(/const script = `([^`]+)`;/g)].find(
@@ -215,11 +230,12 @@ const buildHtml = (): string => {
 		"introduction",
 		"Introduction",
 		`
- ${lead(required(intro, "README introduction"))}
- ${paragraphs(required(overview.join("\n\n"), "README overview"))}
+ <p class="lead">${esc(required(intro, "README introduction"))}</p>
+ ${quote(threads)}
  ${map}
  ${heading("workspace", "How it works")}
- ${paragraphs(how)}
+ ${quote(rooms)}
+ ${quote(codeIntro)}
  ${heading("explore", "Explore the docs")}
  <div class="links">
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
@@ -239,7 +255,7 @@ const buildHtml = (): string => {
  ${heading("open", "Open Log")}
  <p>${linked(quick.split("\n").at(-1)!)}</p>
  ${heading("runtime", "Running your own")}
- <ul>${runtime}</ul>${source("docs/Log.md")}`,
+ <table><tbody>${runtime}</tbody></table>${source("docs/Log.md")}`,
 		"README.md",
 	);
 	page(
@@ -247,14 +263,19 @@ const buildHtml = (): string => {
 		"architecture",
 		"Architecture",
 		`
- ${lead(required(design.split("\n\n")[1], "Log overview"))}
+ ${quote(required(design.match(/^> (.+)$/m)?.[1], "design opening"), true)}
  ${map}
- ${heading("thread-map", "How threads work together")}
- ${paragraphs(together)}
  ${heading("rooms", "Rooms and threads")}
- ${paragraphs(section(design, "Rooms and threads"))}
+ ${passage("Rooms and threads")}
+ ${heading("thread-map", "How threads work together")}
+ ${passage("How threads work together")}
  ${heading("history", "History and context")}
- ${paragraphs(section(design, "History and context"))}`,
+ ${passage("History and context")}
+ ${heading("principles", "Principles")}
+ ${passage("Principles")}
+ ${heading("decisions", "Who decides")}
+ ${passage("Who decides")}
+ <p><a href="#mod-todos">Todos &amp; Gates</a> · <a href="#mod-memory">Memory &amp; Standing</a></p>`,
 		"docs/Log.md",
 	);
 	page(
@@ -262,7 +283,8 @@ const buildHtml = (): string => {
 		"codemode",
 		"Code Mode",
 		`
- ${lead(codeIntro)}
+ ${quote(codeIntro, true)}
+ ${passage("Code Mode")}
  ${heading("classify", "models.classify & models.complete")}
  ${block("JavaScript · llm-query.test.ts", example)}
  ${source(exampleFile)}
@@ -274,9 +296,9 @@ const buildHtml = (): string => {
 		"activity",
 		"Activity and plugins",
 		`
- ${lead(GROUPS.activity.help)}
+ ${quote(excerpts(design, "Activity and plugins")[0], true)}
  ${heading("mute", "Global activity")}
- ${paragraphs(comment("server/activity.ts"))}
+ ${esc(GROUPS.activity.help)}
  <p><a href="#activity.mutedRooms">activity.mutedRooms</a> · <a href="#activity.mutedThreads">activity.mutedThreads</a></p>
  ${heading("plugins", "Plugins")}
  <p><a href="#system.plugins"><code>system.plugins</code></a> · ${esc(SCHEMA["system.plugins"].help)}</p>
@@ -288,34 +310,26 @@ const buildHtml = (): string => {
 		"models",
 		"Models and workers",
 		`
- ${lead(
-		required(
-			how.split("\n\n").find((p) => p.includes("Workers")),
-			"README workers",
-		),
- )}
+ ${quote(excerpts(design, "Models and workers")[0], true)}
  ${heading("thread-models", "Thread models")}
  <p><a href="#threads.model">${esc(GROUPS.threads.help)}</a> · <a href="#cfg-backup">${esc(GROUPS.backup.label)}</a></p>
  <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
  ${heading("worker-models", "Worker and nightly models")}
+ ${quote(excerpts(design, "Models and workers")[1])}
  <p><a href="#cfg-workers">${esc(GROUPS.workers.label)}</a> · <a href="#cfg-nightly">${esc(GROUPS.nightly.label)}</a></p>
  <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>
  ${source("harness/drivers.ts")}`,
 		"harness/models.ts",
 	);
-	const configDoc = comment("server/config.ts").split("\n")[0];
-	const split = configDoc.indexOf(". ") + 1;
-	if (!split) throw new Error("Missing config introduction");
 	page(
 		config,
 		"config-reference",
 		"Configuration reference",
 		`
- ${lead(configDoc.slice(0, split))}
+ <p class="lead"><code>config.json</code> · ${entries.length} settings</p>
  ${heading("manage", "Manage versions")}
- ${paragraphs(configDoc.slice(split).trim())}
  ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
- ${block("Terminal", "bun server/config.ts rollback 5")}
+ <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
  ${heading("settings", "Settings by group")}
  <div class="links">${groups.map((g) => `<a href="#cfg-${g}">${esc(GROUPS[g].label)}<span>${esc(sanitizeDoc(GROUPS[g].help))}</span></a>`).join("")}</div>`,
 		"server/config.ts",

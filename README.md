@@ -2,19 +2,17 @@
 
 Log is a multithread system for personal work.
 
-Browse your work like a filesystem rooted at Main. Open a conversation at any folder or file, even while work continues elsewhere.
+> Threads are an important abstraction where I as the owner mentally factor my work into threads, rooms, etc. The threads must be able to communicate and must be focused and oriented on their own goals.
 
-![Main sits at the root of nested rooms and artifacts, each carrying its own conversation. Messages cross branches, and temporary workers branch from a conversation and return their results to it.](web/src/components/teach/thread-map.svg)
+![Main, rooms, artifacts, conversations, messages, workers](web/src/components/teach/thread-map.svg)
 
 ## How it works
 
-**Threads persist. Workers come and go.** A thread can message another across rooms or send parallel jobs to workers. Results return to the thread that asked, even if you’ve switched devices.
+> It seems that what we really want is rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread
 
-**Code Mode lets a model write a program that calls models.** A single script can query DuckDB, run fast judgments in parallel, and pass only uncertain cases to a stronger model. Its findings guide the next program.
+> codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.
 
-**One TypeScript server, one SQLite database.** Inspect what a model saw, trace a job’s cost, restore an artifact, or roll back a configuration change.
-
-[System design](docs/Log.md) · [Contributing](docs/CONTRIBUTING.md) · [Settings and modules](https://mcembalest.github.io/log/)
+[Documentation](https://mcembalest.github.io/log/) · [System design](docs/Log.md) · [Contributing](docs/CONTRIBUTING.md)
 
 ## Quickstart
 

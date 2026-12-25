@@ -50,7 +50,7 @@ for (const page of pages) {
 		}
 		index.push({ id: h.id, title: h.textContent, group: title, text });
 	}
-	for (const row of page.querySelectorAll("tbody tr")) {
+	for (const row of page.querySelectorAll("table[data-group] tbody tr")) {
 		const name = row.cells[0].textContent;
 		row.id = row.closest("table").dataset.group + "-" + name.replace(/[^a-z0-9-]/gi, "-");
 		index.push({ id: row.id, title: name, group: title, text: [...row.cells].map((c) => c.textContent).join(" ") });
