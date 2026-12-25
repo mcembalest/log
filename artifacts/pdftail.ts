@@ -211,7 +211,7 @@ function buildXRefStream(
 	prevStart: number,
 ): Buffer {
 	const xrefObjNum = origSize;
-	const all: [number, number, number][] = [...offsets, [xrefObjNum, xrefAt, 0]].sort((a, b) => a[0] - b[0]);
+	const all: [number, number, number][] = [...offsets, [xrefObjNum, xrefAt, 0] as [number, number, number]].sort((a, b) => a[0] - b[0]);
 	const index: number[] = [];
 	const rows = Buffer.alloc(all.length * 7); // /W [1 4 2]
 	let rOff = 0;

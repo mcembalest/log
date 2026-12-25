@@ -196,11 +196,12 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 		const open = todos.filter((t) => t.status !== "done");
 		const ownerOf = (t: Todo) => (typeof t.owner === "number" ? t.owner : Number(t.owner) || root);
 		const isRoom = new Set(rooms.map((r) => r.id));
-		const threads = [
-			{ id: root, title: "the main chat", home: null as number | null, room: true },
+		const seeds: Array<{ id: number; title: string; home: number | null; room: boolean; type?: string; path?: string; updatedAt?: number }> = [
+			{ id: root, title: "the main chat", home: null, room: true },
 			...rooms.filter((r) => r.id !== root).map((r) => ({ id: r.id, title: r.title ?? `#${r.id}`, home: r.home ?? root, room: true })),
 			...items.map((a) => ({ id: a.id, title: a.title ?? `#${a.id}`, home: a.home ?? root, room: false, type: a.type, path: a.path, updatedAt: a.updatedAt })),
-		].map((t) => {
+		];
+		const threads = seeds.map((t) => {
 			const mine = open.filter((x) => ownerOf(x) === t.id);
 			return {
 				...t,
