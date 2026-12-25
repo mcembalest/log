@@ -73,7 +73,10 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 		if (!modern) await rpc("events/unsubscribe", { name, arguments: sub.arguments, delivery: { mode: "webhook", url } });
 	}
 	db.exec(`INSERT INTO entries VALUES(1,1,1,'{"kind":"log.user","data":{"text":"hidden"}}')`);
-	for (let i = 0; i < 30 && !posts.length; i++) await wait(100);
+	// A busy runner can complete an empty sweep before the fixture insert.
+	// Allow the full 5s idle interval plus scheduler and CI contention.
+	const deadline = performance.now() + 12000;
+	while (!posts.length && performance.now() < deadline) await wait(100);
 	assert.equal(posts.length, 1);
 	assert.doesNotMatch(posts[0], /hidden/);
 	assert.equal(JSON.parse(posts[0]).data.entityId, 1);
