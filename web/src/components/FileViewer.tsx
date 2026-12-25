@@ -18,7 +18,7 @@ import { openArtifact, rootOf, useArtifacts } from "@/components/ArtifactCard"
 import { type Mention, mentionsOf } from "@/lib/mentions"
 import { download, prepare } from "@/lib/download"
 import { cn } from "@/lib/utils"
-import { type FileTarget, fileUrl, resolveFrom } from "@/lib/files"
+import { type FileTarget, fileUrl, fileVersion, resolveFrom } from "@/lib/files"
 import { type Pos, finished, markDone, places, readable, remember, tracked } from "@/lib/reading"
 import Library, { findItem, type Item } from "@/components/Library"
 import { Button } from "@/components/ui/button"
@@ -73,20 +73,30 @@ const scrollerOf = (el: Element | null) => el?.closest<HTMLElement>("[data-scrol
 
 // Code, JSON, CSV and markdown are read whole up to a page; past that, the start and a "Load more".
 const PAGE = 512 * 1024
-function useText(path: string, size: number) {
+function useText(path: string, size: number, version?: string) {
   const [text, setText] = useState<string>()
   const [loaded, setLoaded] = useState(0)
+  const abortRef = useRef<AbortController | null>(null)
   const more = useCallback(
     async (from: number) => {
+      abortRef.current?.abort()
+      const ac = new AbortController()
+      abortRef.current = ac
       const end = Math.min(from + PAGE, size) - 1
-      const r = await fetch(fileUrl(path), size > PAGE ? { headers: { range: `bytes=${from}-${end}` } } : undefined)
-      const buf = await r.arrayBuffer()
-      // A page boundary can split a UTF-8 character; the decoder streams across pages.
-      const chunk = decoder.current.decode(buf, { stream: end + 1 < size })
-      setText((t) => (from ? (t ?? "") : "") + chunk)
-      setLoaded(from + buf.byteLength)
+      const init: RequestInit = size > PAGE ? { headers: { range: `bytes=${from}-${end}` }, signal: ac.signal } : { signal: ac.signal }
+      try {
+        const r = await fetch(fileUrl(path, version), init)
+        const buf = await r.arrayBuffer()
+        if (ac.signal.aborted) return
+        // A page boundary can split a UTF-8 character; the decoder streams across pages.
+        const chunk = decoder.current.decode(buf, { stream: end + 1 < size })
+        setText((t) => (from ? (t ?? "") : "") + chunk)
+        setLoaded(from + buf.byteLength)
+      } catch (e) {
+        if ((e as Error)?.name !== "AbortError") throw e
+      }
     },
-    [path, size],
+    [path, size, version],
   )
   const decoder = useRef(new TextDecoder())
   // A new path starts blank; the same path with a new size (rewritten while open) keeps its text until the new arrives.
@@ -96,6 +106,7 @@ function useText(path: string, size: number) {
     if (shown.current !== path) setText(undefined)
     shown.current = path
     more(0)
+    return () => abortRef.current?.abort()
   }, [more, path])
   return { text, done: loaded >= size, more: () => more(loaded), loaded }
 }
@@ -318,9 +329,9 @@ function Table({ text, sep }: { text: string; sep: string }) {
 // at most three pieces on the page; more come in as you near either end, and the far ones go. The place is a byte.
 const CHUNK = 256 * 1024
 const SLACK = 16 * 1024
-async function readChunk(path: string, size: number, i: number) {
+async function readChunk(path: string, size: number, i: number, version?: string, signal?: AbortSignal) {
   const from = i * CHUNK
-  const r = await fetch(fileUrl(path), { headers: { range: `bytes=${from}-${Math.min(size, from + CHUNK + SLACK) - 1}` } })
+  const r = await fetch(fileUrl(path, version), { headers: { range: `bytes=${from}-${Math.min(size, from + CHUNK + SLACK) - 1}` }, signal })
   const buf = new Uint8Array(await r.arrayBuffer())
   // The first line end at or after `at` (a newline is never inside a UTF-8 character), or failing that a character start.
   const cut = (at: number) => {
@@ -336,36 +347,59 @@ async function readChunk(path: string, size: number, i: number) {
 
 function LongText({ meta, place, onPlace }: { meta: Meta; place?: Pos; onPlace: OnPlace }) {
   const { path, size } = meta
+  const version = fileVersion(meta)
   const n = Math.max(1, Math.ceil(size / CHUNK))
   const blocks = useRef<HTMLDivElement>(null)
   const [win, setWin] = useState<{ first: number; texts: string[] }>()
   const now = useRef(win)
   now.current = win
   const busy = useRef(false)
+  const abortRef = useRef<AbortController | null>(null)
   const after = useRef<{ to?: { i: number; f: number }; by?: number; byFirst?: boolean }>({})
   const [pct, setPct] = useState(0)
   const open = useCallback(
     async (byte: number) => {
+      abortRef.current?.abort()
+      const ac = new AbortController()
+      abortRef.current = ac
       const i = Math.min(n - 1, Math.floor(byte / CHUNK))
       busy.current = true
-      const text = await readChunk(path, size, i).finally(() => (busy.current = false))
-      // A share of this chunk's own length, as check() measures it (the last chunk, or a short file, is under CHUNK).
-      after.current = { to: { i, f: (byte - i * CHUNK) / Math.min(CHUNK, size - i * CHUNK) } }
-      setWin({ first: i, texts: [text] })
+      try {
+        const text = await readChunk(path, size, i, version, ac.signal)
+        if (ac.signal.aborted) return
+        // A share of this chunk's own length, as check() measures it (the last chunk, or a short file, is under CHUNK).
+        after.current = { to: { i, f: (byte - i * CHUNK) / Math.min(CHUNK, size - i * CHUNK) } }
+        setWin({ first: i, texts: [text] })
+      } catch (e) {
+        if ((e as Error)?.name !== "AbortError") throw e
+      } finally {
+        if (abortRef.current === ac) busy.current = false
+      }
     },
-    [path, size, n],
+    [path, size, version, n],
   )
   useEffect(() => {
     open(place?.byte ?? 0)
+    return () => abortRef.current?.abort()
   }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
   const grow = async (dir: 1 | -1) => {
     const w = now.current
     if (!w || busy.current) return
     const i = dir > 0 ? w.first + w.texts.length : w.first - 1
     if (i < 0 || i >= n) return
+    const ac = new AbortController()
+    abortRef.current = ac
     busy.current = true
-    const text = await readChunk(path, size, i).finally(() => (busy.current = false))
-    if (now.current !== w) return
+    let text: string
+    try {
+      text = await readChunk(path, size, i, version, ac.signal)
+    } catch (e) {
+      if ((e as Error)?.name !== "AbortError") throw e
+      return
+    } finally {
+      if (abortRef.current === ac) busy.current = false
+    }
+    if (ac.signal.aborted || now.current !== w) return
     if (dir > 0) {
       const drop = w.texts.length >= 3
       after.current = { by: drop ? -(blocks.current?.children[0] as HTMLElement).offsetHeight : 0 }
@@ -416,7 +450,10 @@ function LongText({ meta, place, onPlace }: { meta: Meta; place?: Pos; onPlace: 
       frame = requestAnimationFrame(() => checkRef.current())
     }
     sc.addEventListener("scroll", onScroll, { passive: true })
-    return () => sc.removeEventListener("scroll", onScroll)
+    return () => {
+      sc.removeEventListener("scroll", onScroll)
+      cancelAnimationFrame(frame)
+    }
   }, [win !== undefined]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!size) return <Empty>Empty file.</Empty>
   const serif = prose(path)
@@ -487,7 +524,7 @@ const Loading = () => <Skeleton className="m-4 h-24 rounded-lg bg-black/5 dark:b
 const Empty = ({ children }: { children: React.ReactNode }) => <div className="p-6 text-sm text-muted-foreground">{children}</div>
 
 function TextBody({ meta, line, md, go, place, onPlace }: { meta: Meta; line?: number; md: MarkdownSetup; go: (path: string) => void; place?: Pos; onPlace: OnPlace }) {
-  const { text, done, more, loaded } = useText(meta.path, meta.size)
+  const { text, done, more, loaded } = useText(meta.path, meta.size, fileVersion(meta))
   const { ref: setBox, targetRef: box, zoom, zoomIn, zoomOut, resetZoom } = useReaderZoom({ min: 0.8, max: 2.5, doubleTapTo: 1.5 })
   const markdown = useMemo<Components>(
     () => ({
@@ -603,14 +640,14 @@ function TextBody({ meta, line, md, go, place, onPlace }: { meta: Meta; line?: n
   )
 }
 
-function ImageViewer({ path, name }: { path: string; name: string }) {
+function ImageViewer({ path, name, version }: { path: string; name: string; version: string }) {
   const { ref: setBox, zoom, zoomIn, zoomOut, resetZoom } = useReaderZoom({ min: 1, max: 5, doubleTapTo: 2.5 })
   const zoomed = zoom > 1.02
   return (
     <>
       <div ref={setBox} data-zoom={zoom} className={cn("grid min-h-full min-w-fit p-4", zoomed ? "place-items-start" : "place-items-center")}>
         <img
-          src={fileUrl(path)}
+          src={fileUrl(path, version)}
           alt={name}
           className="rounded-lg"
           style={zoomed ? { width: `${Math.round(zoom * 100)}vw`, maxWidth: "none" } : { maxHeight: "100%", maxWidth: "100%" }}
@@ -623,6 +660,24 @@ function ImageViewer({ path, name }: { path: string; name: string }) {
         {zoomed && <ZoomResetButton onReset={resetZoom} />}
       </div>
     </>
+  )
+}
+
+function VideoPlayer({ path, version }: { path: string; version: string }) {
+  const ref = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    const v = ref.current
+    return () => {
+      if (!v) return
+      v.pause()
+      v.removeAttribute("src")
+      v.load()
+    }
+  }, [path, version])
+  return (
+    <div className="flex min-h-full items-center justify-center bg-black/90 p-3">
+      <video ref={ref} src={fileUrl(path, version)} controls playsInline preload="metadata" className="max-h-[82vh] max-w-full rounded-md bg-black" />
+    </div>
   )
 }
 
@@ -642,15 +697,11 @@ function Body({ loaded, line, md, go, raw, onPlace }: { loaded: Loaded; line?: n
       if (entries.filter((e) => isImage(e.name)).length >= Math.max(2, entries.length / 2)) return <Gallery path={meta.path} entries={entries} open={go} />
       return <FileList path={meta.path} entries={entries} open={go} />
     case "image":
-      return <ImageViewer key={meta.path} path={meta.path} name={meta.name} />
+      return <ImageViewer key={meta.path} path={meta.path} name={meta.name} version={fileVersion(meta)} />
     case "video":
-      return (
-        <div className="flex min-h-full items-center justify-center bg-black/90 p-3">
-          <video key={meta.path} src={fileUrl(meta.path)} controls playsInline preload="metadata" className="max-h-[82vh] max-w-full rounded-md bg-black" />
-        </div>
-      )
+      return <VideoPlayer key={meta.path} path={meta.path} version={fileVersion(meta)} />
     case "pdf":
-      return <Pdf key={meta.path} path={meta.path} size={meta.size} place={place} onPlace={onPlace} />
+      return <Pdf key={meta.path} path={meta.path} size={meta.size} mtime={meta.mtime} place={place} onPlace={onPlace} />
     case "binary":
       return (
         <Empty>

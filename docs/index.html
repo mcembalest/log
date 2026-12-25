@@ -1033,8 +1033,8 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>printable</code> <code>fileName</code> <code>artifactPdf</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>artifacts/pdftail.ts</code><span class="muted">155 LOC</span></div>
-      <p>A PDF's page dictionaries, copied to its end, for the reader. pdf.js opens a document by fetching every page<br>dictionary the top of the page tree lists. A scan with a flat page tree keeps each one beside its page's image, so<br>over a slow link the first page waits for nearly the whole file. Appended as an incremental update (the same<br>objects, a new xref section pointing at the copies, /Prev to the old one), they sit together in a few KB at the end.<br>Only plain old-style PDFs: one xref table chain, no encryption, page objects not in object streams. Anything else<br>gets null and is served as it is.</p>
+      <div class="mod-head"><code>artifacts/pdftail.ts</code><span class="muted">359 LOC</span></div>
+      <p>A PDF's page dictionaries, copied to its end, for the reader. pdf.js opens a document by fetching page dictionaries<br>from the page tree; when they sit interleaved beside page images across a large file, first paint and random seeks<br>stall behind dozens of sequential range round trips. Appended as an incremental update (the same objects, a new xref<br>table or PDF 1.5 XRef stream pointing at the copies, /Prev to the old one), they sit together in a few KB at the end.<br>Supports plain ASCII xref tables and PDF 1.5+ XRef streams (uncompressed or FlateDecode, optional PNG predictor), and<br>both flat and nested /Pages trees. Encrypted PDFs, hybrid /XRefStm, or page/tree dicts inside object streams return<br>null and are served as-is.</p>
       <div class="exports"><code>pdfTail</code> <code>cachedPdfTail</code></div>
     </article>
 <article class="mod">
