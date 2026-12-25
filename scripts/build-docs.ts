@@ -18,13 +18,48 @@ const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "docs", "index.html");
 
 const SUBSYSTEMS: { id: string; title: string; dir: string; blurb: string }[] = [
-	{ id: "server", title: "Server & Config", dir: "server", blurb: "Declarative config generations, global activity control, listeners, plugins, and HTTP routes." },
-	{ id: "harness", title: "Harness & Models", dir: "harness", blurb: "Provider adapters, failover, prefix-stable context views, and driver discovery." },
-	{ id: "workers", title: "Workers & Containment", dir: "workers", blurb: "One program per job: structured runners, Apple containers, egress proxy, and safegit worktrees." },
-	{ id: "artifacts", title: "Artifacts & Rooms", dir: "artifacts", blurb: "File-backed rooms, versioned artifacts, thread mail, and composable view layouts." },
-	{ id: "memory", title: "Memory & Standing", dir: "memory", blurb: "Versioned cited topics, verbatim SQLite history, standing rules, and compact keys." },
-	{ id: "todos", title: "Todos & Gates", dir: "todos", blurb: "Shared owned todo list with explicit approval gates and cost caps." },
-	{ id: "usage", title: "Usage & Telemetry", dir: "usage", blurb: "Per-turn spans, token accounting, plan quotas, and cost history." },
+	{
+		id: "server",
+		title: "Server & Config",
+		dir: "server",
+		blurb: "Declarative config generations, global activity control, listeners, plugins, and HTTP routes.",
+	},
+	{
+		id: "harness",
+		title: "Harness & Models",
+		dir: "harness",
+		blurb: "Provider adapters, failover, prefix-stable context views, and driver discovery.",
+	},
+	{
+		id: "workers",
+		title: "Workers & Containment",
+		dir: "workers",
+		blurb: "One program per job: structured runners, Apple containers, egress proxy, and safegit worktrees.",
+	},
+	{
+		id: "artifacts",
+		title: "Artifacts & Rooms",
+		dir: "artifacts",
+		blurb: "File-backed rooms, versioned artifacts, thread mail, and composable view layouts.",
+	},
+	{
+		id: "memory",
+		title: "Memory & Standing",
+		dir: "memory",
+		blurb: "Versioned cited topics, verbatim SQLite history, standing rules, and compact keys.",
+	},
+	{
+		id: "todos",
+		title: "Todos & Gates",
+		dir: "todos",
+		blurb: "Shared owned todo list with explicit approval gates and cost caps.",
+	},
+	{
+		id: "usage",
+		title: "Usage & Telemetry",
+		dir: "usage",
+		blurb: "Per-turn spans, token accounting, plan quotas, and cost history.",
+	},
 ];
 
 const EXCLUDE_FILES = new Set([
@@ -76,8 +111,10 @@ const extractModule = (absPath: string): ModuleDoc | undefined => {
 	}
 	const doc = sanitizeDoc(docLines.join("\n").trim());
 	if (!doc) return undefined;
-	const exports = [...src.matchAll(/^export\s+(?:async\s+)?(?:const|function|class|type|interface)\s+([A-Za-z0-9_]+)/gm)].map((m) => m[1]);
-	return { path: rel, lines: lines.length, doc, exports: [...new Set(exports)].slice(0, 10) };
+	const exports = [
+		...src.matchAll(/^export\s+(?:async\s+)?(?:const|function|class|type|interface)\s+([A-Za-z0-9_]+)/gm),
+	].map((m) => m[1]);
+	return { path: rel, lines: lines.length, doc, exports: [...new Set(exports)] };
 };
 
 const collectModules = (dir: string): ModuleDoc[] => {
@@ -90,226 +127,263 @@ const collectModules = (dir: string): ModuleDoc[] => {
 		.filter((x): x is ModuleDoc => Boolean(x));
 };
 
-const fmtDefault = (f: (typeof SCHEMA)[keyof typeof SCHEMA]): string => {
-	const v = f.default;
-	if (typeof v === "boolean") return v ? "true" : "false";
-	if (typeof v === "number") return v.toLocaleString("en-US");
-	if (Array.isArray(v)) return v.length ? `[${v.join(", ")}]` : "[]";
-	return v === "" ? '""' : `"${v}"`;
-};
-
+const repo = "https://github.com/mcembalest/log";
+const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
+const svg = (file: string) => "data:image/svg+xml;base64," + readFileSync(join(ROOT, file)).toString("base64");
+const logo = svg("web/public/log.svg");
+const inline = (text: string) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
+const block = (label: string, code: string) =>
+	`<div class="snippet"><div>${label}<button type="button" data-copy>Copy</button></div><pre><code>${esc(code.trim())}</code></pre></div>`;
+const heading = (id: string, label: string) => `<h2 id="${id}"><a href="#${id}">${esc(label)}</a></h2>`;
+const source = (path: string) => `<a class="source" href="${repo}/blob/main/${esc(path)}">View source ↗</a>`;
 const buildHtml = (): string => {
-	const schemaEntries = Object.entries(SCHEMA);
-	const groupKeys = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
-	const subsystemDocs = SUBSYSTEMS.map((s) => ({ ...s, modules: collectModules(s.dir) }));
-	const totalModules = subsystemDocs.reduce((n, s) => n + s.modules.length, 0);
-
-	const settingsHtml = groupKeys
-		.map((gid) => {
-			const g = GROUPS[gid];
-			const rows = schemaEntries
-				.filter(([, f]) => f.group === gid)
-				.map(([path, f]) => {
-					const restart = "applies" in f && f.applies === "restart" ? '<span class="tag">restart</span>' : "";
-					const opts = "options" in f ? `<div class="muted">Options: <code>${esc(Object.keys(f.options).join(" | "))}</code></div>` : "";
-					return `<tr>
-  <td><code>${esc(path)}</code>${restart}</td>
-  <td><code>${esc(f.type)}</code></td>
-  <td><code>${esc(fmtDefault(f))}</code></td>
-  <td>${esc(sanitizeDoc(f.help))}${opts}</td>
-</tr>`;
-				})
-				.join("\n");
-			return `<section class="sub" id="cfg-${esc(gid)}">
-  <h3>${esc(g.label)} <span class="muted">(${schemaEntries.filter(([, f]) => f.group === gid).length})</span></h3>
-  <p class="lead-sm">${esc(sanitizeDoc(g.help))}</p>
-  <table>
-    <thead><tr><th>Path</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table>
-</section>`;
-		})
-		.join("\n");
-
+	const groups = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
+	const entries = Object.entries(SCHEMA);
+	const systems = SUBSYSTEMS.map((s) => ({ ...s, modules: collectModules(s.dir) }));
+	const quickstart = read("README.md").match(/## Quickstart[^]*?`{3}sh\n([^]*?)`{3}/)?.[1];
+	if (!quickstart) throw new Error("Missing README quickstart commands");
+	const pages: { group: string; id: string; title: string; body: string; file: string }[] = [];
+	function page(group: string, id: string, title: string, body: string, file = "scripts/build-docs.ts") {
+		pages.push({ group, id, title, body, file });
+	}
 	const threadModelRows = Object.entries(MODELS)
-		.map(([alias, m]) => `<tr><td><code>${esc(alias)}</code></td><td><code>${esc(m.provider)}</code></td><td><code>${esc(m.modelId)}</code></td></tr>`)
+		.map(
+			([alias, m]) =>
+				`<tr><td><code>${esc(alias)}</code></td><td><code>${esc(m.provider)}</code></td><td><code>${esc(m.modelId)}</code></td></tr>`,
+		)
 		.join("\n");
 
 	const workerModelRows = WORKER_MODELS.map(
-		(w) => `<tr><td><code>${esc(w.id)}</code></td><td>${esc(w.name)}</td><td><code>${esc(w.provider === "gemini" ? "pi (Gemini API key)" : "Claude Code")}</code></td><td>Work &amp; Personal</td></tr>`,
+		(w) =>
+			`<tr><td><code>${esc(w.id)}</code></td><td>${esc(w.name)}</td><td><code>${esc(w.provider === "gemini" ? "pi (Gemini API key)" : "Claude Code")}</code></td><td>Work &amp; Personal</td></tr>`,
 	).join("\n");
 
 	const pluginRows = Object.entries(PLUGIN_OPTIONS)
 		.map(([id, label]) => `<tr><td><code>${esc(id)}</code></td><td>${esc(label)}</td></tr>`)
 		.join("\n");
 
-	const modulesHtml = subsystemDocs
+	const start = "Getting started",
+		guides = "Guides",
+		config = "Configuration",
+		modules = "Modules";
+	page(
+		start,
+		"introduction",
+		"Introduction",
+		`
+ <p class="lead">Log gives every folder and file its own conversation with an AI agent. Work on several projects at once and pick up each thread where you left off.</p>
+ ${read("scripts/docs/example.html")}
+ ${heading("workspace", "How it works")}
+ <p>Start in <strong>Main</strong>, the root of your workspace. Create a <strong>room</strong> for a project and keep its files, called <strong>artifacts</strong>, together there. Each conversation keeps its own history.</p>
+ <p>For example, ask the Research room to compare sources while you edit a draft. A <strong>worker</strong> can run the comparison in the background and report back to Research.</p>
+ ${heading("explore", "Explore the docs")}
+ <div class="links">
+ <a href="#quickstart">Quickstart <span>Run Log locally</span></a>
+ <a href="#architecture">Architecture <span>Follow a message across rooms</span></a>
+ <a href="#config-reference">Configuration <span>Browse ${entries.length} settings</span></a>
+ <a href="#module-reference">Module reference <span>Explore ${systems.reduce((n, s) => n + s.modules.length, 0)} source files</span></a>
+ </div>`,
+		"README.md",
+	);
+	page(
+		start,
+		"quickstart",
+		"Quickstart",
+		`
+ <p class="lead">Build the web app and start a local Log server.</p>
+ ${heading("install", "Install and run")}
+ <p>Install <a href="https://bun.sh/">Bun</a> and Git, then run these commands in a terminal.</p>
+ ${block("Terminal", quickstart)}
+ ${heading("open", "Open your workspace")}
+ <p>Leave the server running and open <a href="http://localhost:4747">localhost:4747</a>. Start in Main. Check the <a href="#cfg-threads">thread model</a> and configure access to its provider before sending a message.</p>
+ <p>Try asking Main to outline a project. Open a room for one part of the project and continue there. Return to Main to see your original conversation.</p>
+ ${heading("runtime", "Runtime requirements")}
+ <p>Log stores history in SQLite under <code>LOG_HOME</code>. Set <code>LOG_TZ</code> to override the machine’s time zone. Background workers require Rex and Apple containers for the default setup. You can use threads without workers.</p>`,
+		"README.md",
+	);
+	page(
+		guides,
+		"architecture",
+		"Architecture",
+		`
+ <p class="lead">A room tree organizes work. Threads exchange messages across branches and delegate jobs to temporary workers.</p>
+ ${heading("thread-map", "Rooms and conversations")}
+ <figure><img alt="Conversations run horizontally from rooms and artifacts. Messages cross branches and workers return to the thread that started them." src="${svg("web/src/components/teach/thread-map.svg")}"></figure>
+ <p>Each room or artifact below Main has one parent room. You can edit a file outside Log and its file-backed artifact will record a new version.</p>
+ ${heading("history", "History and context")}
+ <p>One Bun server records messages, tool calls and events in SQLite. The model sees a selected view of that history. Older tool outputs can become pointers the thread can retrieve later.</p>
+ <p>See the <a href="${repo}/blob/main/docs/Log.md">system design</a> for the message bus, memory and job lifecycle.</p>`,
+		"docs/Log.md",
+	);
+	page(
+		guides,
+		"codemode",
+		"Code Mode",
+		`
+ <p class="lead">A thread can run a JavaScript program inside QuickJS to query data and call other models.</p>
+ ${heading("classify", "Triage open items")}
+ <p>Use DuckDB to select rows, then classify them in parallel. Send only ambiguous results to <code>llm_query</code> for a second opinion. This example assumes an <code>items</code> table and a classifier named <code>sys1</code>.</p>
+ ${block(
+		"JavaScript",
+		`const rows = await tools.sql({
+  query: "SELECT id, subject, body FROM items WHERE status = 'open'"
+});
+const judged = await Promise.all(rows.map(r =>
+  models.classify(sys1, {
+    state: r,
+    questions: {
+      urgent: { type: "bool", instructions: "Needs human action today?" }
+    }
+  })
+));
+const uncertain = rows.filter((_, i) => {
+  const p = judged[i].answers.urgent.probability;
+  return p > 0.2 && p < 0.8;
+});
+return {
+  total: rows.length,
+  escalated: await Promise.all(uncertain.map(r =>
+    tools.llm_query({ prompt: r.body })
+  ))
+};`,
+ )}
+ <p>Only the returned summary enters the thread’s context. Adjust <a href="#cfg-codemode">budgets and parallelism</a> for these calls.</p>`,
+	);
+	page(
+		guides,
+		"activity",
+		"Activity and plugins",
+		`
+ <p class="lead">Control when Log runs scheduled tasks and which integrations it loads.</p>
+ ${heading("mute", "Pause scheduled work")}
+ <p>Use <a href="#activity.mutedRooms"><code>activity.mutedRooms</code></a> to pause a room and all its descendants. Use <a href="#activity.mutedThreads"><code>activity.mutedThreads</code></a> for individual threads. Manual messages and explicit wakes still work.</p>
+ ${heading("plugins", "Available plugins")}
+ <p>Enable optional modules with <a href="#system.plugins"><code>system.plugins</code></a>.</p>
+ <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>`,
+		"server/config.ts",
+	);
+	page(
+		guides,
+		"models",
+		"Models and workers",
+		`
+ <p class="lead">Choose a model for ongoing conversations and a runner for each background job.</p>
+ ${heading("thread-models", "Thread models")}
+ <p>Set the <a href="#threads.model">default model</a> by alias and choose <a href="#cfg-backup">fallback behavior</a> for outages.</p>
+ <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
+ ${heading("worker-models", "Worker and nightly models")}
+ <p>Each worker runs one program. See <a href="#cfg-workers">worker settings</a> for execution options and <a href="${repo}/blob/main/harness/drivers.ts">drivers</a> for implementation details.</p>
+ <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>`,
+		"harness/models.ts",
+	);
+	page(
+		config,
+		"config-reference",
+		"Configuration reference",
+		`
+ <p class="lead">Log reads settings from <code>config.json</code>. Each successful apply creates a version you can roll back to.</p>
+ ${heading("manage", "Manage versions")}
+ <p>Export your overrides to a file. Edit the file, then validate and apply it.</p>
+ ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
+ <p>To restore a previous version, use its generation number. This example restores generation 5.</p>
+ ${block("Terminal", "bun server/config.ts rollback 5")}
+ ${heading("settings", "Settings by group")}
+ <div class="links">${groups.map((g) => `<a href="#cfg-${g}">${esc(GROUPS[g].label)}<span>${esc(sanitizeDoc(GROUPS[g].help))}</span></a>`).join("")}</div>`,
+		"server/config.ts",
+	);
+	for (const g of groups) {
+		page(
+			config,
+			"cfg-" + g,
+			GROUPS[g].label,
+			`<p class="lead">${esc(sanitizeDoc(GROUPS[g].help))}</p>` +
+				entries
+					.filter(([, f]) => f.group === g)
+					.map(
+						([key, f]) => `<article>
+   ${heading(key, key)}
+   <p>${inline(sanitizeDoc(f.help))}</p>
+   <div class="meta">Type <code>${esc(f.type)}</code> Default <code>${esc(JSON.stringify(f.default))}</code>${"applies" in f && f.applies === "restart" ? " · Restart required" : ""}</div>
+   ${
+			"options" in f
+				? `<div class="meta">Options ${Object.keys(f.options)
+						.map((o) => `<code>${esc(o)}</code>`)
+						.join(" ")}</div>`
+				: ""
+		}
+   </article>`,
+					)
+					.join("\n"),
+			"server/config.ts",
+		);
+	}
+	page(
+		modules,
+		"module-reference",
+		"Module reference",
+		`<p class="lead">Browse source files by subsystem. Search by filename or exported symbol to jump to its definition.</p>
+ <div class="links">${systems.map((s) => `<a href="#mod-${s.id}">${esc(s.title)}<span>${esc(s.blurb)}</span></a>`).join("")}</div>`,
+	);
+	for (const s of systems) {
+		page(
+			modules,
+			"mod-" + s.id,
+			s.title,
+			`<p class="lead">${esc(s.blurb)}</p>` +
+				s.modules
+					.map(
+						(m) => `<article>
+  ${heading(m.path, m.path)}
+  <p>${inline(m.doc).replace(/\n\n+/g, "</p><p>")}</p>
+  ${m.exports.length ? `<details><summary>Exports (${m.exports.length})</summary>${m.exports.map((e) => `<code>${esc(e)}</code>`).join(" ")}</details>` : ""}
+  ${source(m.path)}</article>`,
+					)
+					.join("\n"),
+			s.dir,
+		);
+	}
+	const nav = pages
 		.map(
-			(s) => `<section class="sub" id="mod-${esc(s.id)}">
-  <h3>${esc(s.title)} <span class="muted">(${s.modules.length} modules)</span></h3>
-  <p class="lead-sm">${esc(s.blurb)}</p>
-  <div class="mod-grid">
-    ${s.modules
-		.map(
-			(m) => `<article class="mod">
-      <div class="mod-head"><code>${esc(m.path)}</code><span class="muted">${m.lines} LOC</span></div>
-      <p>${esc(m.doc).replace(/\n+/g, "<br>")}</p>
-      ${m.exports.length ? `<div class="exports">${m.exports.map((e) => `<code>${esc(e)}</code>`).join(" ")}</div>` : ""}
-    </article>`,
-		)
-		.join("\n")}
-  </div>
-</section>`,
+			(p, i) =>
+				`${pages[i - 1]?.group !== p.group ? `<strong>${p.group}</strong>` : ""}<a href="#${p.id}">${esc(p.title)}</a>`,
 		)
 		.join("\n");
-
+	const bodies = pages
+		.map(
+			(p, i) => `<section id="${p.id}" data-file="${p.file}">
+ <div class="eyebrow">${p.group}</div><h1 tabindex="-1">${esc(p.title)}</h1>
+ ${p.body}
+ <footer>${i ? `<a href="#${pages[i - 1].id}">← ${esc(pages[i - 1].title)}</a>` : ""}
+ ${pages[i + 1] ? `<a class="next" href="#${pages[i + 1].id}">${esc(pages[i + 1].title)} →</a>` : ""}</footer></section>`,
+		)
+		.join("\n");
 	return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Log — Documentation</title>
-<style>
-  :root {
-    --bg: #ffffff; --fg: #11131a; --muted: #5c6370; --border: #e5e7eb;
-    --panel: #f8f9fb; --code-bg: #f3f4f6; --accent: #0f766e;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0c0e12; --fg: #e7eaf0; --muted: #9aa3b2; --border: #20253a;
-      --panel: #12161e; --code-bg: #171c26; --accent: #2dd4bf;
-    }
-  }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", sans-serif; }
-  .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); min-height: 100vh; }
-  nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; border-right: 1px solid var(--border); padding: 24px 18px; background: var(--panel); }
-  nav .brand { font-weight: 700; font-size: 16px; letter-spacing: -0.02em; margin-bottom: 16px; }
-  nav .group { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 16px 0 6px; }
-  nav a { display: block; color: var(--fg); text-decoration: none; font-size: 13px; padding: 3px 6px; border-radius: 5px; }
-  nav a:hover { background: var(--code-bg); color: var(--accent); }
-  main { max-width: 960px; padding: 36px 44px 80px; }
-  h1 { font-size: 30px; letter-spacing: -0.03em; margin: 0 0 8px; }
-  h2 { font-size: 21px; letter-spacing: -0.02em; margin: 44px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
-  h3 { font-size: 16px; margin: 26px 0 6px; }
-  p { margin: 0 0 12px; }
-  .lead { font-size: 16px; color: var(--muted); margin-bottom: 20px; }
-  .lead-sm { font-size: 13.5px; color: var(--muted); margin-bottom: 10px; }
-  .muted { color: var(--muted); font-size: 12.5px; font-weight: 400; }
-  code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.87em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
-  pre { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
-  pre code { background: none; padding: 0; }
-  table { width: 100%; border-collapse: collapse; margin: 10px 0 22px; font-size: 13.5px; }
-  th, td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-  th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-  .tag { display: inline-block; margin-left: 6px; font-size: 10.5px; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border); color: var(--muted); }
-  .stats { display: flex; flex-wrap: wrap; gap: 24px; padding: 12px 0 16px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); margin: 18px 0 28px; font-size: 13px; }
-  .stats b { font-size: 18px; display: block; letter-spacing: -0.02em; }
-  .mod-grid { display: flex; flex-direction: column; gap: 10px; }
-  .mod { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--panel); }
-  .mod-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
-  .mod p { font-size: 13px; color: var(--muted); margin: 0 0 8px; }
-  .exports { display: flex; flex-wrap: wrap; gap: 5px; }
-  .exports code { font-size: 11.5px; }
-  figure { margin: 1rem 0; overflow-x: auto; }
-  figure img { width: 100%; min-width: 640px; display: block; }
-  .search { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--fg); font-size: 13px; margin-bottom: 14px; }
-  @media (max-width: 820px) {
-    .shell { grid-template-columns: 1fr; }
-    nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
-    main { padding: 24px 18px 60px; }
-  }
-</style>
-</head>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log — Documentation</title><link rel="icon" href="${logo}">
+<style>${read("scripts/docs/style.css")}</style></head>
 <body>
-<div class="shell">
-  <nav>
-    <div class="brand">Log</div>
-    <input class="search" id="filter" type="search" placeholder="Filter settings &amp; modules..." aria-label="Filter docs" />
-    <div class="group">Overview</div>
-    <a href="#architecture">Architecture</a>
-    <a href="#codemode">Code Mode Circuits</a>
-    <a href="#activity">Global Activity &amp; Plugins</a>
-    <a href="#models">Models &amp; Workers</a>
-    <div class="group">Config (${schemaEntries.length})</div>
-    ${groupKeys.map((g) => `<a href="#cfg-${esc(g)}">${esc(GROUPS[g].label)}</a>`).join("\n    ")}
-    <div class="group">Codebase (${totalModules})</div>
-    ${subsystemDocs.map((s) => `<a href="#mod-${esc(s.id)}">${esc(s.title)}</a>`).join("\n    ")}
-  </nav>
-  <main>
-    <h1>Log</h1>
-    <p class="lead">Log is a multithread system for personal work.</p>
-
-    <div class="stats">
-      <div><b>${schemaEntries.length}</b>Declarative settings</div>
-      <div><b>${Object.keys(MODELS).length + WORKER_MODELS.length}</b>Thread &amp; worker models</div>
-      <div><b>${Object.keys(PLUGIN_OPTIONS).length}</b>Toggleable plugins</div>
-      <div><b>${totalModules}</b>Documented modules</div>
-    </div>
-
-    <h2 id="architecture">Architecture</h2>
-    <p>Start at Main. Every folder and file has a conversation, and threads can talk across the tree.</p>
-    <figure><img alt="Main sits at the root of nested rooms and artifacts, each carrying its own conversation. Messages cross branches, and temporary workers branch from a conversation and return their results to it." src="data:image/svg+xml;base64,${readFileSync(join(ROOT, "web/src/components/teach/thread-map.svg")).toString("base64")}" /></figure>
-    <p>One Bun server stores history in SQLite. A typed configuration file controls models, plugins and budgets. Every change creates a version you can roll back.</p>
-<pre><code>bun server/config.ts export          # print non-default overrides
-bun server/config.ts apply my.json   # validate atomically + create new generation
-bun server/config.ts rollback 5      # jump back to generation 5</code></pre>
-
-    <h2 id="codemode">Code Mode Circuits</h2>
-    <p>Every thread has a QuickJS sandbox with DuckDB, parallel zero-output-token System One classifiers (<code>models.classify</code>), image generation, and recursive fresh-context System Two calls (<code>llm_query</code>). Raw tables stay in code; only the distilled answer enters root context.</p>
-<pre><code>const rows = await tools.sql({ query: "SELECT id, subject, body FROM items WHERE status = 'open'" });
-const judged = await Promise.all(rows.map((r) =&gt;
-  models.classify(sys1, { state: r, questions: { urgent: { type: "bool", instructions: "Needs human action today?" } } })
-));
-const uncertain = rows.filter((_, i) =&gt; judged[i].answers.urgent.probability &gt; 0.2 &amp;&amp; judged[i].answers.urgent.probability &lt; 0.8);
-return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt; tools.llm_query({ prompt: r.body }))) };</code></pre>
-
-    <h2 id="activity">Global Activity &amp; Plugins</h2>
-    <p>Scheduled wakes (daily rounds, reminders, software update watchers) are governed declaratively by <code>activity.mutedRooms</code> and <code>activity.mutedThreads</code> in <code>config.json</code>. Muting a room cascades automatically to every descendant subroom and artifact without blocking manual messages or explicit wakes. Optional modules load through <code>system.plugins</code>:</p>
-    <table>
-      <thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead>
-      <tbody>${pluginRows}</tbody>
-    </table>
-
-    <h2 id="models">Models &amp; Workers</h2>
-    <p>Threads run on Anthropic, Google Gemini, OpenAI, or local OpenAI-compatible servers with automatic failover. Workers run one program per job (contained in an Apple Linux ARM64 container with a fail-closed nftables egress proxy, or uncontained on the host) using either Claude Code or <code>pi</code>:</p>
-    <h3>Thread models</h3>
-    <table>
-      <thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead>
-      <tbody>${threadModelRows}</tbody>
-    </table>
-    <h3>Worker &amp; nightly models</h3>
-    <table>
-      <thead><tr><th>ID</th><th>Display name</th><th>Harness</th><th>Accounts</th></tr></thead>
-      <tbody>${workerModelRows}</tbody>
-    </table>
-
-
-    <h2 id="config-reference">Configuration Reference (<code>server/config.ts</code>)</h2>
-    <p class="lead-sm">Every setting below is emitted directly from <code>SCHEMA</code> in <code>server/config.ts</code>. A unit test fails if any setting is unread.</p>
-    ${settingsHtml}
-
-    <h2 id="module-reference">Module Reference (from docstrings)</h2>
-    <p class="lead-sm">Extracted automatically from leading module docstrings and exported symbols across the repository.</p>
-    ${modulesHtml}
-  </main>
-</div>
-<script>
-const input = document.getElementById("filter");
-input.addEventListener("input", () => {
-  const q = input.value.trim().toLowerCase();
-  for (const el of document.querySelectorAll("tbody tr, article.mod")) {
-    el.style.display = !q || el.textContent.toLowerCase().includes(q) ? "" : "none";
-  }
-});
-</script>
-</body>
-</html>
+<header><div class="wrap">
+<button id="menu" aria-label="Toggle navigation" aria-expanded="false">☰</button>
+<a class="brand" href="#introduction"><img src="${logo}" width="34" height="34" alt="">Log <span>Docs</span></a>
+<button id="search"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>Search docs<kbd>⌘ K</kbd></button>
+<a href="${repo}">GitHub ↗</a>
+<button id="theme" aria-label="Switch color theme">◐</button>
+</div></header>
+<div class="wrap layout"><nav aria-label="Docs">${nav}</nav><main>${bodies}</main><aside></aside></div>
+<dialog aria-label="Search documentation"><input autofocus type="search" aria-label="Search docs" placeholder="Search guides, settings, models, exports…"><div id="results"></div></dialog>
+<script>${read("scripts/docs/client.js")}</script></body></html>
 `;
 };
 
-const html = buildHtml();
+const html = buildHtml().replace(/[ \t]+$/gm, "");
+// Keep deep links valid as the schema, modules and guide content change.
+const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+const targets = new Set(ids);
+if (targets.size !== ids.length) throw new Error("Duplicate docs anchor");
+for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
+	if (!targets.has(id)) throw new Error("Missing docs anchor: " + id);
+}
 if (process.argv.includes("--check")) {
 	const cur = existsSync(OUT) ? readFileSync(OUT, "utf8") : "";
 	if (cur !== html) {
