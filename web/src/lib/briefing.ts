@@ -88,7 +88,7 @@ export const lastSeen = (t: Todo) => Math.max(t.touched ?? 0, t.created ?? 0, t.
 type LiveHint = { live?: boolean; at?: number }
 
 // The list's groups. Exported for TodoModal, header and menu bar, and directly testable under Node.
-export function groupTodos(todos: Todo[], now = Date.now(), _live: Record<string, LiveHint> = {}) {
+export function groupTodos(todos: Todo[], now = Date.now(), live: Record<string, LiveHint> = {}) {
   const ids = new Map(todos.map((t) => [t.id, t]))
   // A part folds under its parent while the parent is open; the user's parts are also listed under Your move.
   const top = (t: Todo) => !(t.parent && ids.get(t.parent) && open(ids.get(t.parent)!))
@@ -98,7 +98,8 @@ export function groupTodos(todos: Todo[], now = Date.now(), _live: Record<string
   const handling = todos.filter((t) => open(t) && t.pending)
   const parked = parkedOf(todos)
   const rest = todos.filter((t) => open(t) && top(t) && !mine.includes(t) && !t.pending && !(t.gate && t.parked))
-  const someday = rest.filter((t) => t.someday && !t.priority && t.status !== "active")
+  // Someday folds idle parked items even if status stayed "active"; an actively running worker still surfaces in Log's move.
+  const someday = rest.filter((t) => t.someday && !t.priority && !live[t.id]?.live)
   const later = rest.filter((t) => !someday.includes(t))
   // Done: a done part of a done parent counts in its parent's row; a done part of an open parent hides.
   const done = todos.filter((t) => t.status === "done" && top(t) && !(t.parent && ids.get(t.parent)?.status === "done")).sort((a, b) => (b.done ?? 0) - (a.done ?? 0))

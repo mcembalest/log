@@ -510,7 +510,7 @@ export const PARTS: Part[] = [
     name: "a todo",
     sub: "its owner's thread, the todo on top",
     lines: ["A thread's todo opens as that thread, the todo pinned above the chat; only the main chat's keep a window of their own.", "What was done comes first, under the outcome: the jobs that worked it and every commit in any repo whose Todo: trailer names it."],
-    links: [{ file: "todos/todos.ts", sym: "todoView", does: "GET /api/todos/<id>" }, { file: "todos/todos.ts", sym: "declared", does: "the commits that name it" }],
+    links: [{ file: "todos/view.ts", sym: "todoView", does: "GET /api/todos/<id>" }, { file: "todos/view.ts", sym: "declared", does: "the commits that name it" }],
   },
   {
     id: "todos/max",
@@ -587,7 +587,7 @@ export const PARTS: Part[] = [
     name: "commits",
     sub: "in any repo",
     lines: ["A thread or a worker ends each commit for a todo with a Todo: trailer; every repo under ~/Code is searched for them, and a commit may name several todos."],
-    links: [{ file: "todos/todos.ts", sym: "declared", does: "the search" }, { part: "todos/workers" }],
+    links: [{ file: "todos/view.ts", sym: "declared", does: "the search" }, { part: "todos/workers" }],
   },
   {
     id: "todos/jobs",

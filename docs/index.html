@@ -82,7 +82,7 @@
     <a href="#cfg-system">System</a>
     <a href="#cfg-places">Folders</a>
     <a href="#cfg-organs">Organ threads</a>
-    <div class="group">Codebase (96)</div>
+    <div class="group">Codebase (97)</div>
     <a href="#mod-server">Server &amp; Config</a>
     <a href="#mod-harness">Harness &amp; Models</a>
     <a href="#mod-workers">Workers &amp; Containment</a>
@@ -99,7 +99,7 @@
       <div><b>69</b>Declarative settings</div>
       <div><b>10</b>Thread &amp; worker models</div>
       <div><b>6</b>Toggleable plugins</div>
-      <div><b>96</b>Documented modules</div>
+      <div><b>97</b>Documented modules</div>
     </div>
 
     <h2 id="architecture">Architecture</h2>
@@ -1086,7 +1086,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   </div>
 </section>
 <section class="sub" id="mod-todos">
-  <h3>Todos &amp; Gates <span class="muted">(2 modules)</span></h3>
+  <h3>Todos &amp; Gates <span class="muted">(3 modules)</span></h3>
   <p class="lead-sm">Shared owned todo list with explicit approval gates and cost caps.</p>
   <div class="mod-grid">
     <article class="mod">
@@ -1095,9 +1095,14 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>ownersKeepTodos</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>todos/todos.ts</code><span class="muted">942 LOC</span></div>
+      <div class="mod-head"><code>todos/todos.ts</code><span class="muted">717 LOC</span></div>
       <p>log's todo list: the Todos doc, the todo tool, GET /api/todos/&lt;id&gt; for a todo's modal in the view, and GET /api/todos<br>for every open item's live line (liveLines). Whose move (who), due, someday, reviewed and a review gate's review ids;<br>touched (when it last changed) is server-held like created.<br>The model sends the list; the server keeps each item's times itself, carried over by id: `created`, `done`, and<br>`spans` ([startMs, endMs|null] for each stretch it was active), and a `detail` (markdown, carried; dropped with its gate when the gate goes, kept without a gate). A todo's work is declared: its `outcome` (one sentence,<br>carried by id like spans), commits with a `Todo: &lt;id&gt;` trailer in any repo, and the user's [todo &lt;id&gt;] messages. What<br>happened during its spans (time, other messages and commits) is only a guess, shown apart and faint.<br>Safety (Sestoft, Little, van der Aalst; LOG.md, the Log design; it was analysis/substrate-reading.md §5 E, G, H). Also server-held and carried by id:<br>`error` ({ why, at, attempts }: its worker failed `fails` times, set by log.ts markTodo, cleared when log<br>sends it done or an attempt succeeds); a gate's `gateAt` (when it opened; carried while the gate text is unchanged),<br>and `parked`. Open gates are capped (the config's limits.*); parked gates<br>aren't counted. A write over the cap is kept, and its result<br>says so. sweepGates silently parks a gate older than parkDays (7); the Sunday weekly review is the one<br>keep/someday/drop asker.<br>The user's tap, shown at once: `pending` ({ text, at }) is their [todo &lt;id&gt;] word, written by<br>/api/send (withPending) the moment they tap, before the Todos thread acts. A todo write keeps it while the item's gate,<br>status, next and text are unchanged, and drops it once any of them changes. Left PENDING_MS (30 min) with no change,<br>it turns into `unhandled` (same shape, expirePending), so a stuck thread shows; that lasts until the item changes or he<br>taps again. A gate with pending no longer waits on the user: out of openGates, gateCount and /api/needs.</p>
       <div class="exports"><code>TodoStatus</code> <code>TodoWho</code> <code>TodoOwner</code> <code>TodoSpan</code> <code>TodoRetry</code> <code>TodoPending</code> <code>TodoError</code> <code>TodoItem</code> <code>TodoInput</code> <code>TodoPatch</code></div>
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>todos/view.ts</code><span class="muted">234 LOC</span></div>
+      <p>Todo detail and HTTP routes: GET /api/todos (live holdup lines) and GET /api/todos/&lt;id&gt; (declared work, commits,<br>messages, and jobs for a todo modal).</p>
+      <div class="exports"><code>ViewMessage</code> <code>TodoViewOptions</code> <code>todoView</code></div>
     </article>
   </div>
 </section>
