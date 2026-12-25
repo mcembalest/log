@@ -2,7 +2,7 @@ import { createServer, request, type IncomingMessage } from "node:http";
 import { gatewayConfig, grantSnapshot, scope, verifier, type GatewayConfig } from "./mcp-resource-auth.ts";
 
 const reads = new Set(["thread_tree", "atlas", "history_search", "entry_read", "artifact_versions", "job_status"]);
-const methods = new Set(["initialize", "notifications/initialized", "server/discover", "ping", "tools/list", "tools/call"]);
+const methods = new Set(["initialize", "notifications/initialized", "server/discover", "ping", "tools/list", "tools/call", "events/list", "events/poll"]);
 const metadataPath = "/.well-known/oauth-protected-resource";
 const limit = 32768;
 
@@ -62,7 +62,7 @@ export function gateway(raw: GatewayConfig, keys?: Parameters<typeof verifier>[1
 		res.setHeader("Cache-Control", "no-store");
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		const fail = (code: number, error?: string) => {
-			if (code === 401 || code === 403 && error)
+			if (code === 401 || (code === 403 && error))
 				res.setHeader("WWW-Authenticate", challenge + (error ? ', error="' + error + '"' : ""));
 			if (code === 429) res.setHeader("Retry-After", "1");
 			res.writeHead(code, { Connection: "close" }).end();

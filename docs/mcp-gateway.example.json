@@ -1,0 +1,16 @@
+{
+  "resource": "https://mcp.example.com/mcp",
+  "issuer": "https://issuer.example.com/",
+  "jwksUri": "https://issuer.example.com/.well-known/jwks.json",
+  "listenPort": 4750,
+  "backendPort": 4749,
+  "grantsFile": "/absolute/private/log-home/mcp-grants.json",
+  "clients": [
+    {
+      "app": "example-read-probe",
+      "clientId": "replace-with-registered-client-id",
+      "subject": "replace-with-issuer-user-id",
+      "localToken": "<supply privately on the Log host>"
+    }
+  ]
+}

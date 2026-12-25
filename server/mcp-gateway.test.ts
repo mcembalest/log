@@ -33,7 +33,15 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 		sha256: createHash("sha256").update(localToken).digest("hex") }));
 	const save = (rows: unknown) => writeFileSync(grantsFile, JSON.stringify(rows));
 	save(grants);
-	const backend = listener({ home } as any, () => ({ root: 1, rooms: [{ id: 2, title: "alpha" }, { id: 3, title: "beta" }], artifacts: [] }), db);
+	const old = process.env.LOG_MCP_EVENTS;
+	process.env.LOG_MCP_EVENTS = "1";
+	t.after(() => { if (old === undefined) delete process.env.LOG_MCP_EVENTS; else process.env.LOG_MCP_EVENTS = old; });
+	db.exec("CREATE TABLE entries(id,conversation_id,commit_seq,record)");
+	const harness = { conversation: () => ({ entries() {
+		save([grants[1]]);
+		return { items: [{ kind: "log.user", id: 4, data: { text: "withdrawn" } }] };
+	} }) };
+	const backend = listener({ home, harness } as any, () => ({ root: 1, rooms: [{ id: 2, title: "alpha" }, { id: 3, title: "beta" }], artifacts: [] }), db);
 	servers.push(backend);
 	const backendPort = await bind(backend);
 	const { publicKey, privateKey } = await generateKeyPair("ES256");
@@ -103,10 +111,20 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 	const _meta = { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} };
 	assert.ok((await result(alpha, rpc("server/discover", { _meta }), { "MCP-Protocol-Version": version, "Mcp-Method": "server/discover" })).capabilities.tools);
 	assert.equal((await result(alpha, rpc("tools/list"))).tools.length, 6);
+	const eventMeta = { ..._meta, "io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } } };
+	const poll = (thread: number) => result(alpha, rpc("events/poll", { _meta: eventMeta, name: "message.created", arguments: { thread } }),
+		{ "MCP-Protocol-Version": version, "Mcp-Method": "events/poll", "Mcp-Name": "message.created" });
+	assert.deepEqual((await poll(2)).events, []);
+	assert.equal((await poll(3)), undefined);
+	assert.equal((await result(alpha, rpc("tools/call", { ...tree.params, _meta }),
+		{ "MCP-Protocol-Version": version, "Mcp-Method": "tools/call", "Mcp-Name": "thread_tree" })).structuredContent.threads[0].id, 2);
 	const one = await result(alpha, tree, { "x-forwarded-for": "beta", "x-log-app": "beta" });
 	assert.deepEqual(one.structuredContent.threads, [{ id: 2, title: "alpha", kind: "room" }]);
 	assert.equal((await result(beta, tree)).structuredContent.threads[0].id, 3);
 	assert.ok((await result(alpha, rpc("tools/call", { name: "atlas", arguments: { thread: 3 } }))).isError);
+	const withdrawn = await call(alpha, "/mcp", rpc("tools/call", { name: "entry_read", arguments: { thread: 2, id: 4 } }));
+	assert.equal(withdrawn.status, 401);
+	assert.doesNotMatch(withdrawn.raw, /withdrawn/);
 	save([{ ...grants[0], send: [2] }, grants[1]]);
 	assert.equal((await call(alpha, "/mcp", tree)).status, 401);
 	save([grants[1]]);
