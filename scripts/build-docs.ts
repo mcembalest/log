@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // Generates `docs/index.html` directly from live code, config schema, and module docstrings.
+// Guide prose comes from README.md, docs/Log.md and source comments. Keep excerpts verbatim.
 // Every reference section is derived directly from live code so the docs never drift:
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
 //   - Models & Workers:   `harness/models.ts` (MODELS) and `harness/drivers.ts` (WORKER_MODELS)
@@ -17,48 +18,41 @@ import { MODELS } from "../harness/models.ts";
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "docs", "index.html");
 
-const SUBSYSTEMS: { id: string; title: string; dir: string; blurb: string }[] = [
+const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 	{
 		id: "server",
 		title: "Server & Config",
 		dir: "server",
-		blurb: "Declarative config generations, global activity control, listeners, plugins, and HTTP routes.",
 	},
 	{
 		id: "harness",
 		title: "Harness & Models",
 		dir: "harness",
-		blurb: "Provider adapters, failover, prefix-stable context views, and driver discovery.",
 	},
 	{
 		id: "workers",
 		title: "Workers & Containment",
 		dir: "workers",
-		blurb: "One program per job: structured runners, Apple containers, egress proxy, and safegit worktrees.",
 	},
 	{
 		id: "artifacts",
 		title: "Artifacts & Rooms",
 		dir: "artifacts",
-		blurb: "File-backed rooms, versioned artifacts, thread mail, and composable view layouts.",
 	},
 	{
 		id: "memory",
 		title: "Memory & Standing",
 		dir: "memory",
-		blurb: "Versioned cited topics, verbatim SQLite history, standing rules, and compact keys.",
 	},
 	{
 		id: "todos",
 		title: "Todos & Gates",
 		dir: "todos",
-		blurb: "Shared owned todo list with explicit approval gates and cost caps.",
 	},
 	{
 		id: "usage",
 		title: "Usage & Telemetry",
 		dir: "usage",
-		blurb: "Per-turn spans, token accounting, plan quotas, and cost history.",
 	},
 ];
 
@@ -140,8 +134,6 @@ const buildHtml = (): string => {
 	const groups = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
 	const entries = Object.entries(SCHEMA);
 	const systems = SUBSYSTEMS.map((s) => ({ ...s, modules: collectModules(s.dir) }));
-	const quickstart = read("README.md").match(/## Quickstart[^]*?`{3}sh\n([^]*?)`{3}/)?.[1];
-	if (!quickstart) throw new Error("Missing README quickstart commands");
 	const pages: { group: string; id: string; title: string; body: string; file: string }[] = [];
 	function page(group: string, id: string, title: string, body: string, file = "scripts/build-docs.ts") {
 		pages.push({ group, id, title, body, file });
@@ -166,22 +158,73 @@ const buildHtml = (): string => {
 		guides = "Guides",
 		config = "Configuration",
 		modules = "Modules";
+	const readme = read("README.md");
+	const design = read("docs/Log.md");
+	// Keep prose in the original documents. Missing excerpts should fail the build,
+	// never silently fall back to a separately written description.
+	function required(value: string | undefined, name: string) {
+		if (!value?.trim()) throw new Error("Missing docs source: " + name);
+		return value.trim();
+	}
+	function section(md: string, name: string) {
+		const match = md.split(/^## /m).find((part) => part.startsWith(name + "\n"));
+		return required(match?.slice(name.length), name);
+	}
+	const prose = (text: string) => inline(text).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+	const paragraphs = (text: string) =>
+		text
+			.split(/\n\n+/)
+			.map((p) => `<p>${prose(p)}</p>`)
+			.join("\n");
+	const lead = (text: string) => `<p class="lead">${prose(text)}</p>`;
+	const comment = (path: string) => required(extractModule(join(ROOT, path))?.doc, path).replace(/\n(?!\n)/g, " ");
+	const [intro, ...overview] = readme
+		.split(/^## /m)[0]
+		.replace(/^# Log\s+/, "")
+		.trim()
+		.split(/\n\n+/);
+	const diagram = overview.pop();
+	const alt = required(
+		diagram?.match(/^!\[(.+)\]\(web\/src\/components\/teach\/thread-map\.svg\)$/)?.[1],
+		"README thread map",
+	);
+	const map = `<figure><img alt="${esc(alt)}" src="${svg("web/src/components/teach/thread-map.svg")}"></figure>`;
+	const how = section(readme, "How it works").split("\n\n[")[0];
+	const quick = section(readme, "Quickstart");
+	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
+	const linked = (line: string) => esc(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
+	const runtime = section(design, "Running your own")
+		.split("\n")
+		.map((line) => `<li>${prose(line.replace(/^- /, ""))}</li>`)
+		.join("");
+	const together = section(design, "How threads work together").replace(/^!\[.*\]\(.*\)\s*/, "");
+	const codeIntro = required(
+		how.split("\n\n").find((p) => p.includes("Code Mode")),
+		"README Code Mode",
+	);
+	const exampleFile = "harness/llm-query.test.ts";
+	const example = required(
+		[...read(exampleFile).matchAll(/const script = `([^`]+)`;/g)].find(
+			(m) => m[1].includes("models.classify(") && m[1].includes("models.complete("),
+		)?.[1],
+		"Code Mode test",
+	).replace(/^\t\t/gm, "");
+	const count = systems.reduce((sum, s) => sum + s.modules.length, 0);
 	page(
 		start,
 		"introduction",
 		"Introduction",
 		`
- <p class="lead">Log gives every folder and file its own conversation with an AI agent. Work on several projects at once and pick up each thread where you left off.</p>
- ${read("scripts/docs/example.html")}
+ ${lead(required(intro, "README introduction"))}
+ ${paragraphs(required(overview.join("\n\n"), "README overview"))}
+ ${map}
  ${heading("workspace", "How it works")}
- <p>Start in <strong>Main</strong>, the root of your workspace. Create a <strong>room</strong> for a project and keep its files, called <strong>artifacts</strong>, together there. Each conversation keeps its own history.</p>
- <p>For example, ask the Research room to compare sources while you edit a draft. A <strong>worker</strong> can run the comparison in the background and report back to Research.</p>
+ ${paragraphs(how)}
  ${heading("explore", "Explore the docs")}
  <div class="links">
- <a href="#quickstart">Quickstart <span>Run Log locally</span></a>
- <a href="#architecture">Architecture <span>Follow a message across rooms</span></a>
- <a href="#config-reference">Configuration <span>Browse ${entries.length} settings</span></a>
- <a href="#module-reference">Module reference <span>Explore ${systems.reduce((n, s) => n + s.modules.length, 0)} source files</span></a>
+ <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
+ <a href="#config-reference">Configuration <span>${entries.length} settings</span></a>
+ <a href="#module-reference">Module reference <span>${count} modules</span></a>
  </div>`,
 		"README.md",
 	);
@@ -190,15 +233,13 @@ const buildHtml = (): string => {
 		"quickstart",
 		"Quickstart",
 		`
- <p class="lead">Build the web app and start a local Log server.</p>
+ <p class="lead">${linked(quick.split("\n")[0])}</p>
  ${heading("install", "Install and run")}
- <p>Install <a href="https://bun.sh/">Bun</a> and Git, then run these commands in a terminal.</p>
- ${block("Terminal", quickstart)}
- ${heading("open", "Open your workspace")}
- <p>Leave the server running and open <a href="http://localhost:4747">localhost:4747</a>. Start in Main. Check the <a href="#cfg-threads">thread model</a> and configure access to its provider before sending a message.</p>
- <p>Try asking Main to outline a project. Open a room for one part of the project and continue there. Return to Main to see your original conversation.</p>
- ${heading("runtime", "Runtime requirements")}
- <p>Log stores history in SQLite under <code>LOG_HOME</code>. Set <code>LOG_TZ</code> to override the machine’s time zone. Background workers require Rex and Apple containers for the default setup. You can use threads without workers.</p>`,
+ ${block("Terminal", setup)}
+ ${heading("open", "Open Log")}
+ <p>${linked(quick.split("\n").at(-1)!)}</p>
+ ${heading("runtime", "Running your own")}
+ <ul>${runtime}</ul>${source("docs/Log.md")}`,
 		"README.md",
 	);
 	page(
@@ -206,13 +247,14 @@ const buildHtml = (): string => {
 		"architecture",
 		"Architecture",
 		`
- <p class="lead">A room tree organizes work. Threads exchange messages across branches and delegate jobs to temporary workers.</p>
- ${heading("thread-map", "Rooms and conversations")}
- <figure><img alt="Conversations run horizontally from rooms and artifacts. Messages cross branches and workers return to the thread that started them." src="${svg("web/src/components/teach/thread-map.svg")}"></figure>
- <p>Each room or artifact below Main has one parent room. You can edit a file outside Log and its file-backed artifact will record a new version.</p>
+ ${lead(required(design.split("\n\n")[1], "Log overview"))}
+ ${map}
+ ${heading("thread-map", "How threads work together")}
+ ${paragraphs(together)}
+ ${heading("rooms", "Rooms and threads")}
+ ${paragraphs(section(design, "Rooms and threads"))}
  ${heading("history", "History and context")}
- <p>One Bun server records messages, tool calls and events in SQLite. The model sees a selected view of that history. Older tool outputs can become pointers the thread can retrieve later.</p>
- <p>See the <a href="${repo}/blob/main/docs/Log.md">system design</a> for the message bus, memory and job lifecycle.</p>`,
+ ${paragraphs(section(design, "History and context"))}`,
 		"docs/Log.md",
 	);
 	page(
@@ -220,72 +262,59 @@ const buildHtml = (): string => {
 		"codemode",
 		"Code Mode",
 		`
- <p class="lead">A thread can run a JavaScript program inside QuickJS to query data and call other models.</p>
- ${heading("classify", "Triage open items")}
- <p>Use DuckDB to select rows, then classify them in parallel. Send only ambiguous results to <code>llm_query</code> for a second opinion. This example assumes an <code>items</code> table and a classifier named <code>sys1</code>.</p>
- ${block(
-		"JavaScript",
-		`const rows = await tools.sql({
-  query: "SELECT id, subject, body FROM items WHERE status = 'open'"
-});
-const judged = await Promise.all(rows.map(r =>
-  models.classify(sys1, {
-    state: r,
-    questions: {
-      urgent: { type: "bool", instructions: "Needs human action today?" }
-    }
-  })
-));
-const uncertain = rows.filter((_, i) => {
-  const p = judged[i].answers.urgent.probability;
-  return p > 0.2 && p < 0.8;
-});
-return {
-  total: rows.length,
-  escalated: await Promise.all(uncertain.map(r =>
-    tools.llm_query({ prompt: r.body })
-  ))
-};`,
- )}
- <p>Only the returned summary enters the thread’s context. Adjust <a href="#cfg-codemode">budgets and parallelism</a> for these calls.</p>`,
+ ${lead(codeIntro)}
+ ${heading("classify", "models.classify & models.complete")}
+ ${block("JavaScript · llm-query.test.ts", example)}
+ ${source(exampleFile)}
+ <p><a href="#cfg-codemode">${esc(GROUPS.codemode.label)}</a></p>`,
+		"README.md",
 	);
 	page(
 		guides,
 		"activity",
 		"Activity and plugins",
 		`
- <p class="lead">Control when Log runs scheduled tasks and which integrations it loads.</p>
- ${heading("mute", "Pause scheduled work")}
- <p>Use <a href="#activity.mutedRooms"><code>activity.mutedRooms</code></a> to pause a room and all its descendants. Use <a href="#activity.mutedThreads"><code>activity.mutedThreads</code></a> for individual threads. Manual messages and explicit wakes still work.</p>
- ${heading("plugins", "Available plugins")}
- <p>Enable optional modules with <a href="#system.plugins"><code>system.plugins</code></a>.</p>
+ ${lead(GROUPS.activity.help)}
+ ${heading("mute", "Global activity")}
+ ${paragraphs(comment("server/activity.ts"))}
+ <p><a href="#activity.mutedRooms">activity.mutedRooms</a> · <a href="#activity.mutedThreads">activity.mutedThreads</a></p>
+ ${heading("plugins", "Plugins")}
+ <p><a href="#system.plugins"><code>system.plugins</code></a> · ${esc(SCHEMA["system.plugins"].help)}</p>
  <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>`,
-		"server/config.ts",
+		"server/activity.ts",
 	);
 	page(
 		guides,
 		"models",
 		"Models and workers",
 		`
- <p class="lead">Choose a model for ongoing conversations and a runner for each background job.</p>
+ ${lead(
+		required(
+			how.split("\n\n").find((p) => p.includes("Workers")),
+			"README workers",
+		),
+ )}
  ${heading("thread-models", "Thread models")}
- <p>Set the <a href="#threads.model">default model</a> by alias and choose <a href="#cfg-backup">fallback behavior</a> for outages.</p>
+ <p><a href="#threads.model">${esc(GROUPS.threads.help)}</a> · <a href="#cfg-backup">${esc(GROUPS.backup.label)}</a></p>
  <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
  ${heading("worker-models", "Worker and nightly models")}
- <p>Each worker runs one program. See <a href="#cfg-workers">worker settings</a> for execution options and <a href="${repo}/blob/main/harness/drivers.ts">drivers</a> for implementation details.</p>
- <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>`,
+ <p><a href="#cfg-workers">${esc(GROUPS.workers.label)}</a> · <a href="#cfg-nightly">${esc(GROUPS.nightly.label)}</a></p>
+ <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>
+ ${source("harness/drivers.ts")}`,
 		"harness/models.ts",
 	);
+	const configDoc = comment("server/config.ts").split("\n")[0];
+	const split = configDoc.indexOf(". ") + 1;
+	if (!split) throw new Error("Missing config introduction");
 	page(
 		config,
 		"config-reference",
 		"Configuration reference",
 		`
- <p class="lead">Log reads settings from <code>config.json</code>. Each successful apply creates a version you can roll back to.</p>
+ ${lead(configDoc.slice(0, split))}
  ${heading("manage", "Manage versions")}
- <p>Export your overrides to a file. Edit the file, then validate and apply it.</p>
+ ${paragraphs(configDoc.slice(split).trim())}
  ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
- <p>To restore a previous version, use its generation number. This example restores generation 5.</p>
  ${block("Terminal", "bun server/config.ts rollback 5")}
  ${heading("settings", "Settings by group")}
  <div class="links">${groups.map((g) => `<a href="#cfg-${g}">${esc(GROUPS[g].label)}<span>${esc(sanitizeDoc(GROUPS[g].help))}</span></a>`).join("")}</div>`,
@@ -321,15 +350,15 @@ return {
 		modules,
 		"module-reference",
 		"Module reference",
-		`<p class="lead">Browse source files by subsystem. Search by filename or exported symbol to jump to its definition.</p>
- <div class="links">${systems.map((s) => `<a href="#mod-${s.id}">${esc(s.title)}<span>${esc(s.blurb)}</span></a>`).join("")}</div>`,
+		`<p class="lead">${count} modules · ${systems.length} subsystems</p>
+ <div class="links">${systems.map((s) => `<a href="#mod-${s.id}">${esc(s.title)}<span>${s.modules.length} modules · <code>${esc(s.dir)}/</code></span></a>`).join("")}</div>`,
 	);
 	for (const s of systems) {
 		page(
 			modules,
 			"mod-" + s.id,
 			s.title,
-			`<p class="lead">${esc(s.blurb)}</p>` +
+			`<p class="lead">${s.modules.length} modules · <code>${esc(s.dir)}/</code></p>` +
 				s.modules
 					.map(
 						(m) => `<article>

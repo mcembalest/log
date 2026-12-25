@@ -249,17 +249,7 @@ figure {
 figure img {
 	display: block;
 	width: 100%;
-	min-width: 580px;
-}
-.example {
-	padding: 12px;
-	background:
-		radial-gradient(var(--line) 0.85px, transparent 1px) center/14px 14px,
-		var(--panel);
-}
-.example svg {
-	display: block;
-	width: 100%;
+	height: auto;
 }
 .links {
 	display: grid;
@@ -461,9 +451,6 @@ dialog input {
 	}
 	.links {
 		grid-template-columns: 1fr;
-	}
-	.example {
-		padding: 3px;
 	}
 	td,
 	th {
