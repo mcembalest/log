@@ -28,6 +28,7 @@ import { containerOf, trustWorktree } from "./jobs-shared.ts";
 import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
 import { dataCwd, dataFormula, landData, makeDataJob, makeWorktree, worktreeFormula } from "./jobs-worktree.ts";
 import { computeSchedulerMetrics, discardStaged, findReusableCheckpoint, oneLine, parseStreamLine, publishFile, validateCheckpoint, type CheckpointSpec, type PublishSpec, type SchedulerMetrics, type StreamEvent } from "./scheduler.ts";
+import { ownerCongestionSignal } from "../usage/congestion.ts";
 export { parseStreamLine };
 export type { CheckpointSpec, PublishSpec, SchedulerMetrics, StreamEvent };
 
@@ -929,13 +930,20 @@ if (import.meta.main) {
 			const agent = a.startsWith(">");
 			if (f.light && (agent || f.heavy)) throw Error("--light requires a shell job without --heavy");
 			if (Boolean(f["publish-from"]) !== Boolean(f["publish-to"])) throw Error("--publish-from and --publish-to must be paired");
+			const owner = f.from ?? process.env.REXCEL_THREAD;
+			let preSignal: string | null = null;
+			if (owner) {
+				try {
+					preSignal = ownerCongestionSignal(owner, { home }).signal;
+				} catch {}
+			}
 			const job = startRun({
 				...(agent ? { prompt: a.slice(1).replace(/^\s*\/clear \|/, "") } : { cmd: a }),
 				name: f.name,
 				cwd: f.cwd,
 				model: f.model,
 				todo: f.todo,
-				from: f.from ?? process.env.REXCEL_THREAD,
+				from: owner,
 				heavy: f.light ? false : f.heavy,
 				requestKey: f.key,
 				lane: f.lane,
@@ -950,6 +958,7 @@ if (import.meta.main) {
 				home,
 			});
 			show(f.wait ? await waitRun(job.id, home) : job);
+			if (preSignal) console.error(preSignal);
 		} else if (cmd === "reply") show(replyRun(a, b, home));
 		else if (cmd === "open") console.log(openRun(a, home));
 		else if (cmd === "stop") show(stopRun(a, home));
@@ -962,7 +971,16 @@ if (import.meta.main) {
 			const reason = waitingReason(job, home);
 			if (reason) console.log(reason);
 		} else if (cmd === "metrics") console.log(JSON.stringify(schedulerMetrics(home), null, 2));
-		else if (cmd === "list") for (const r of listRuns(home, { limit: Number(a) || 15 })) r.record && show(r.record);
+		else if (cmd === "list") {
+			for (const r of listRuns(home, { limit: Number(a) || 15 })) r.record && show(r.record);
+			const owner = f.from ?? process.env.REXCEL_THREAD;
+			if (owner) {
+				try {
+					const sig = ownerCongestionSignal(owner, { home }).signal;
+					if (sig) console.error(sig);
+				} catch {}
+			}
+		}
 		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...] [--publish-from SRC --publish-to DST] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]; rexcel metrics");
 	} catch (e: any) {
 		console.error(`? ${e?.message ?? e}`);

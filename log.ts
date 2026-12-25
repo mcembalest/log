@@ -73,6 +73,7 @@ import { configRoutes } from "./server/config-api.ts";
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
+import { ownerCongestionSignal, readCongestion } from "./usage/congestion.ts";
 import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, createSys1ResultStore, createSys2ResultStore, sqlTool, tracepressTool } from "./server/codemode-calls.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
@@ -165,7 +166,30 @@ process.on("exit", (code) => endRun(home, code === 0 ? "exit" : `exit ${code}`))
 // Listeners (listeners.ts): thread-defined outside streams in log.sqlite; script-only tool + 60 s tick.
 const listenerStore = openListenerStore(dbPath, { busyTimeout: 0 });
 const keysDb = openKeys(dbPath);
-const listenerSources = { software: softwareSource(), daily: dailySource({ db: listenerStore.db }) };
+const congestionContext = () => {
+	const titles = new Map<number, string>([[root?.id ?? MAIN, "Main"]]);
+	try {
+		for (const r of artifacts.rooms()) if (typeof r?.id === "number" && r.title) titles.set(r.id, r.title);
+		for (const a of artifacts.list()) if (typeof a?.id === "number" && a.title) titles.set(a.id, a.title);
+	} catch {}
+	const todoOwners = new Map<string, number | string>();
+	try {
+		for (const t of todos ?? []) {
+			if (t?.id && t.owner != null && t.owner !== "") todoOwners.set(t.id, t.owner);
+		}
+	} catch {}
+	return { titles, todoOwners, root: root?.id ?? MAIN };
+};
+const listenerSources = {
+	software: softwareSource(),
+	daily: dailySource({
+		db: listenerStore.db,
+		congestionFor: (thread) => {
+			const c = congestionContext();
+			return ownerCongestionSignal(thread, { home, dbPath, root: c.root, titles: c.titles, todoOwners: c.todoOwners }).signal;
+		},
+	}),
+};
 const listenerTool = defineTool({
 	...LISTENER_TOOL,
 	subject: (a: any) => ({ action: a?.action ?? "list", ...(a?.name ? { name: a.name } : {}), ...(a?.id != null ? { id: a.id } : {}) }),
@@ -685,6 +709,22 @@ startTailnet({
 // The sheet viewer and remote control (sheet.ts): layout, live cel streams, typing into a cel.
 const sheetView = startSheet({ home, session: SHEET, jobs: () => jobStore.all(), todos: () => todos, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)) });
 const usageOverview = createOverview({ home, getQuota: (since?: number) => quotaReport({ home, prices: NEON_KEY_PRICES, since, claudeCode: since ? claudeCodeCalls({ since }) : undefined }) });
+let congestionCache: { key: string; at: number; value: ReturnType<typeof readCongestion> } | null = null;
+const usageCongestion = (owner: string | null, fresh: boolean) => {
+	const key = owner ?? "*";
+	if (!fresh && congestionCache && congestionCache.key === key && Date.now() - congestionCache.at < 5_000) return congestionCache.value;
+	const c = congestionContext();
+	const value = readCongestion({
+		home,
+		dbPath,
+		root: c.root,
+		titles: c.titles,
+		todoOwners: c.todoOwners,
+		...(owner !== null && { owner }),
+	});
+	congestionCache = { key, at: Date.now(), value };
+	return value;
+};
 // Lifetime cost per day and moments, for the Cost explorer (costhistory.ts): GET /api/cost/daily.
 // tell: cost-items.ts's $100 alert, a third-person note into a thread (the Todos thread), as `artifact tell` sends it.
 const costView = costHistory({
@@ -920,6 +960,14 @@ const serve = async (req, res) => {
 		return json(req, res, { taskId, ...(c.already && { already: true }) });
 	}
 	if (url.pathname === "/api/usage/overview") return json(req, res, usageOverview(url.searchParams.get("day") ?? undefined));
+	if (url.pathname === "/api/usage/congestion") {
+		try {
+			return json(req, res, usageCongestion(url.searchParams.get("owner"), url.searchParams.get("fresh") === "1"));
+		} catch {
+			res.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({ error: "congestion unavailable" }));
+			return;
+		}
+	}
 	if (url.pathname === "/api/usage/quota") {
 		const since = Number(url.searchParams.get("since")) || undefined;
 		return json(req, res, quotaReport({ home, prices: NEON_KEY_PRICES, since, ...(since && { claudeCode: claudeCodeCalls({ since }) }) }));

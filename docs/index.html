@@ -82,7 +82,7 @@
     <a href="#cfg-system">System</a>
     <a href="#cfg-places">Folders</a>
     <a href="#cfg-organs">Organ threads</a>
-    <div class="group">Codebase (98)</div>
+    <div class="group">Codebase (99)</div>
     <a href="#mod-server">Server &amp; Config</a>
     <a href="#mod-harness">Harness &amp; Models</a>
     <a href="#mod-workers">Workers &amp; Containment</a>
@@ -99,7 +99,7 @@
       <div><b>69</b>Declarative settings</div>
       <div><b>10</b>Thread &amp; worker models</div>
       <div><b>6</b>Toggleable plugins</div>
-      <div><b>98</b>Documented modules</div>
+      <div><b>99</b>Documented modules</div>
     </div>
 
     <h2 id="architecture">Architecture</h2>
@@ -730,7 +730,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>backupSettings</code> <code>voiceSettings</code> <code>sharingSettings</code> <code>scanControlPort</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/listeners.ts</code><span class="muted">957 LOC</span></div>
+      <div class="mod-head"><code>server/listeners.ts</code><span class="muted">972 LOC</span></div>
       <p>Listeners (analysis/listeners/DESIGN.md): a thread defines a stream of outside events<br>to watch, and what each new event does. Built so far: source software, action note. Every fresh event is delivered (no filter; the `filter` column stays in the table, '{}' on insert, for old rows).<br>- Rows in log.sqlite: `listeners` {id, thread, name, source, params, filter, action, every, cap, cursor, paused,<br>  created, last_run} and `listener_runs` {listener, event_id, at, matched, cost}, unique on (listener, event_id): every event a<br>  listener has looked at, so nothing is looked at (or delivered) twice. matched: 1 delivered, 0 skipped (the source<br>  had no event for the id), -1 matched but the delivery failed (not retried: at most once). Rows older than 30 days<br>  are pruned. paused: 0 runs, 1 paused by its thread, 2 paused by its cap.<br>- One scheduler tick every 60 s (startListeners) walks the rows that are due (`every`, ≥ 1 min; when each last ran is<br>  the row's `last_run` (ms, written when a run starts; null = never ran, due), so a restart doesn't make every listener<br>  due at the first tick). No per-listener timers.<br>- Action `note`: a latent `[event · listener NAME]` note to the owning thread (log.ts's deliver), with the message id, date, sender, subject and the verbatim plain-text body. Its dedupe row (and, on a<br>  batch's last event, the cursor) is committed in one transaction just before the note is queued.<br>- Cap: N matches per local day; the next match pauses the listener (paused 2), is not delivered and not recorded (so a<br>  resume delivers it), and the thread is told once.<br>- daily (dailySource): params {at: &quot;HH:MM&quot; local, label}; due once per local day at or after `at` (the cursor holds the last round's<br>  day, newest entry id and time, so a restart doesn't refire). Every day one latent `[event · daily round]` note: a wake against the<br>  thread's goals (its standing asks, the todos it owns, its memo), with what arrived since its previous round when anything did<br>  Rows come from scripts/organ-daily-seed.ts (organs and every thread with goals); a thread may also add its own wakes.<br>- software (softwareSource, updateSoftware): params {tool}; each poll (default every 1d) runs $LOG_HOME/Ref/software/&lt;tool&gt;/update.sh<br>  in a temp copy, diffs it against the folder, swaps it in, and for a change writes /media/software-&lt;tool&gt;-DATE-HHMM.md (files,<br>  diffstat, the diff cut at 200 lines) and returns one event; no change, no event; a failed script swaps nothing, is reduced to<br>  an exit code, and three in a row tell the thread once. The note carries files, diffstat and the report path, and asks the thread<br>  to decide (nothing / todo / tell) and to check for cruft a new upstream feature could replace.<br>The tool (log.ts wraps listenerOp in defineTool as LISTENER_TOOL, a script-only tool like standing):<br>add / list / remove / pause / resume / test, on the calling thread's own listeners only, at most 10 per thread.</p>
       <div class="exports"><code>ListenerParams</code> <code>ListenerRow</code> <code>Listener</code> <code>ListenerStats</code> <code>ListenerEvent</code> <code>ListenerRef</code> <code>ListenerSource</code> <code>ListenerStore</code> <code>TICK_MS</code> <code>MAX_PER_THREAD</code></div>
     </article>
@@ -780,7 +780,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>RexWatcher</code> <code>watchRex</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>server/runs.ts</code><span class="muted">260 LOC</span></div>
+      <div class="mod-head"><code>server/runs.ts</code><span class="muted">268 LOC</span></div>
       <p>Runs: one row per piece of work in log.sqlite (docs/threads.md, &quot;one record type, a run&quot;). A worker job is a run<br>today; a thread's turn joins it with the rebuild. The job record file stays the writer's truth until every reader<br>moves here: jobs-store writes each record through to its row (record: the whole record as JSON).<br>  runs(id, kind, thread, todo, place, status, started, ended, cost, result, checks, record, at, parent)<br>  place: &quot;container&quot; | &quot;mac&quot;; checks: JSON list of the commits it landed or named; parent: the run it continued or<br>  replaced. Every attempt stays a row, failed and replaced too: the archive a self-improving loop samples from<br>  (Darwin Gödel Machine, arXiv 2505.22,954, main 12-07). Nothing prunes it.</p>
       <div class="exports"><code>putJobRun</code> <code>readRun</code> <code>listRuns</code> <code>registerWaiting</code> <code>waitingRuns</code> <code>claimWaiting</code> <code>markRunStale</code> <code>supersedeLane</code> <code>runStaleState</code> <code>claimPublish</code></div>
     </article>
@@ -987,7 +987,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="exports"><code>CelThemeState</code> <code>THEMES</code></div>
     </article>
 <article class="mod">
-      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">972 LOC</span></div>
+      <div class="mod-head"><code>workers/runner.ts</code><span class="muted">990 LOC</span></div>
       <p>Workers. A job is one program that Rex starts, supervised by this file and written to one record. Nothing is typed into<br>a terminal and no screen is read: the prompt goes in on stdin, and the outcome is the program's structured result and<br>exit code.<br>  startRun   writes the record (&lt;home&gt;/jobs/ID.json, and its row in log.sqlite's runs), then asks Rex for a window<br>             in the `jobs` session running `runner.ts exec ID`.<br>  execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.<br>  sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.<br>A job settles DONE, VERIFIED, FAILED, stopped, or &quot;asking&quot;: its last line was ASK:, the record stays open, and<br>replyRun resumes the same conversation with the answer.</p>
       <div class="exports"><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>makeRunId</code> <code>extractVerdict</code> <code>DepCheck</code></div>
     </article>
@@ -1107,7 +1107,7 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
   </div>
 </section>
 <section class="sub" id="mod-usage">
-  <h3>Usage &amp; Telemetry <span class="muted">(18 modules)</span></h3>
+  <h3>Usage &amp; Telemetry <span class="muted">(19 modules)</span></h3>
   <p class="lead-sm">Per-turn spans, token accounting, plan quotas, and cost history.</p>
   <div class="mod-grid">
     <article class="mod">
@@ -1119,6 +1119,11 @@ return { total: rows.length, escalated: await Promise.all(uncertain.map((r) =&gt
       <div class="mod-head"><code>usage/compaction.ts</code><span class="muted">198 LOC</span></div>
       <p>What each compaction cost and bought, per thread. For every pi.compaction since `from`:<br>  before   context of the thread's last call before it (input + cache read + cache write, tokens)<br>  after    context of the first call after it; summary = the summary's own size (chars / 3.6)<br>  write    the summary call(s): telemetry pi.ai.request spans of task pi.compaction ending within 5 s before the entry<br>  rebuild  what the calls after it paid above reading the same tokens from cache, until one reads &gt;= 90% of the context<br>           the call before it left (the re-read the compaction forces; usually one call, sometimes two)<br>  gapBefore  minutes from the later of the thread's last call (pi.assistant) and its last keep-warm ping (a log.warm<br>           span, log.purpose &quot;warm&quot;, log.thread; pings are not entries) to the compaction itself. &gt; 60: the summary was<br>           written on an expired cache (real waste: &quot;landed on an expired cache&quot;).<br>  gapAfter   minutes from the compaction to the first call after it. A compaction with gapBefore &lt;= 60 and gapAfter &gt; 60<br>           is &quot;compacted before going cold&quot;: it ran on a warm cache and the thread then went idle, whatever its reason<br>           (log's manual compaction, pi's threshold or overflow). Its rebuild is avoided, not a miss.<br>  saved    (before - after) x read price x the calls made before the thread's next compaction: what the smaller<br>           context saved on reads. net = saved - write - rebuild. A rough counterfactual: without the compaction the<br>           context would have kept growing, so saved is a floor.<br>  lookups  the thread's tool calls that read its own history (log.sqlite) in the 24 h after vs the 24 h before.<br>  kept     the user's messages (40+ chars) since the thread's previous compaction and before its first kept entry (the ones<br>           the summary replaces) that leave any 6-word run verbatim in the summary: how much of their own wording survives<br>           into context (the rest stays in log.sqlite, off context). Messages at or after the first kept entry stay<br>           verbatim in the kept tail, so they are counted apart as tailKept, not as misses.<br>  reasks   the user's messages in the 24 h after that say they already said it (&quot;told you&quot;, &quot;already&quot;, &quot;again&quot;, &quot;forgot&quot;,<br>           &quot;wrong&quot;, &quot;remember&quot;, &quot;propagate&quot;), against the 24 h before: a rough loss signal, read the rows by hand.<br>  tail     tokens of the user's messages since the previous compaction (chars / 3.6, all lengths): what the verbatim tail<br>           adds to the summary; once it ships, kept should be 100%.<br>  history  calls of the script-only `history` tool per day (nested tool entries named history).<br>  growth   tokens the context grows per call between compactions; span* = sqrt(2 x cost x growth / read price), the<br>           span (cap - context after) that minimises reads + compaction cost per call.<br>bun usage/compaction.ts [days=14] [--rows]</p>
       
+    </article>
+<article class="mod">
+      <div class="mod-head"><code>usage/congestion.ts</code><span class="muted">361 LOC</span></div>
+      <p>Compact congestion read model over active/undelivered runs (server/runs.ts ACTIVE_RUN_WHERE)<br>and queued inter-thread asks (log_state 'mail'), shared by Usage, Explorer, and owner-local signals.</p>
+      <div class="exports"><code>OwnerState</code> <code>OutcomeClass</code> <code>QueueItem</code> <code>StageBucket</code> <code>CongestionBlocker</code> <code>OwnerCongestion</code> <code>CongestionOptions</code> <code>formatAge</code> <code>readCongestion</code> <code>ownerCongestionSignal</code></div>
     </article>
 <article class="mod">
       <div class="mod-head"><code>usage/cost-items.ts</code><span class="muted">715 LOC</span></div>

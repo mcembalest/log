@@ -577,7 +577,17 @@ interface DailyCursor {
 	eid?: number;
 	at?: number;
 }
-export const dailySource = ({ db, now = Date.now, mailboxOf = mailbox }: { db: DatabaseSync; now?: () => number; mailboxOf?: (thread: number) => unknown[] }): ListenerSource => {
+export const dailySource = ({
+	db,
+	now = Date.now,
+	mailboxOf = mailbox,
+	congestionFor,
+}: {
+	db: DatabaseSync;
+	now?: () => number;
+	mailboxOf?: (thread: number) => unknown[];
+	congestionFor?: (thread: number) => string | null;
+}): ListenerSource => {
 	const events = new Map<string, DailyEvent>();
 	const maxEid = (thread: number): number => Number((db.prepare("SELECT coalesce(max(id), 0) AS m FROM entries WHERE conversation_id = ?").get(thread) as { m: number } | undefined)?.m ?? 0);
 	// Entries after eid that the thread didn't write itself: what others put in its conversation (log.third notes and
@@ -686,9 +696,14 @@ export const dailySource = ({ db, now = Date.now, mailboxOf = mailbox }: { db: D
 		body: async () => "",
 		note: (l, ev) => {
 			const de = ev as DailyEvent;
+			let queueNote = "";
+			try {
+				const sig = congestionFor?.(l.thread);
+				if (sig) queueNote = `\n${sig}`;
+			} catch {}
 			if (!isDailyRound(l)) {
 				const ctx = de.counts ? ` (${de.counts})` : "";
-				return `${REMINDER_PREFIX}${l.name}] ${l.params.label ?? `scheduled wake at ${l.params.at}`}${ctx}. (Listener #${l.id}, daily at ${l.params.at}; remove with \`listener {op: "remove", id: ${l.id}}\` when done.)`;
+				return `${REMINDER_PREFIX}${l.name}] ${l.params.label ?? `scheduled wake at ${l.params.at}`}${ctx}. (Listener #${l.id}, daily at ${l.params.at}; remove with \`listener {op: "remove", id: ${l.id}}\` when done.)${queueNote}`;
 			}
 			const since = dayOf(de.since) === dayOf(Date.parse(de.date)) ? hhmm(de.since) : `${dayOf(de.since).slice(5)} ${hhmm(de.since)}`;
 			const open = de.open?.length ? ` Your open todos, stalest first: ${de.open.map((o) => `${o.id} (${o.days}d)`).join(", ")}.` : "";
@@ -698,7 +713,7 @@ export const dailySource = ({ db, now = Date.now, mailboxOf = mailbox }: { db: D
 				"Nothing new is not a reason to rest: measure where you stand against your goals (your standing asks, the todos you own, your memo), " +
 				"pick the one highest-leverage thing for you, the user and the whole system, and do it now; talk directly with whoever holds what you need. " +
 				"Settle routine work, flag only the user's calls; end with · only if you looked and truly found nothing worth doing. " +
-				"You may set your own wake-ups (listener add, source daily) as your goals need."
+				`You may set your own wake-ups (listener add, source daily) as your goals need.${queueNote}`
 			);
 		},
 		latest: async () => [],

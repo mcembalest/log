@@ -17,6 +17,7 @@ import { ClaudeCodeSection, LedgerLine, type ClaudeCode, type Ledger } from "@/c
 import { usd, tokens, fmtHour, useWidth, niceTicks, axisUsd, axisTokens, overall, overallTokens, cents, barPath, type Metric } from "@/lib/cost"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { QuotaStrip, UsageTable } from "@/components/UsageTable"
+import { CongestionQueues } from "@/components/CongestionQueues"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Num } from "@/components/Num"
 import { fetchQ } from "@/components/Records"
@@ -498,6 +499,7 @@ export function CostToday() {
       ) : (
         <>
           <UsageTable payers={overview.payers} dayName={dayKey} />
+          {isToday && <CongestionQueues surface="usage" />}
 
           <div className="flex flex-col gap-3 border-t pt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">

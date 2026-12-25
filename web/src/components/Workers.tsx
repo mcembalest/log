@@ -11,6 +11,7 @@ import { Num } from "@/components/Num"
 import { cn } from "@/lib/utils"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Checkbox } from "@/components/ui/checkbox"
+import { CongestionQueues } from "@/components/CongestionQueues"
 
 type Usage = { calls: number; tokens: number; cost: number; unpriced: number; confidence: "high" | "medium" | "low" | "none"; why: string; sessions?: string[] }
 export type Job = {
@@ -154,6 +155,8 @@ export function Workers() {
           Shell formulas
         </label>
       </div>
+
+      <CongestionQueues surface="workers" compact />
 
       {!shown.length ? (
         <div className="text-muted-foreground">No workers yet. A record is written for each formula a cel runs.</div>

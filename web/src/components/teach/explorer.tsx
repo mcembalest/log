@@ -1,5 +1,6 @@
 import { ThreadMap } from "@/components/explorer/ThreadMap"
 import { Now } from "@/components/explorer/Now"
+import { CongestionQueues } from "@/components/CongestionQueues"
 import { ServicesDay, useServices } from "@/components/services/Day"
 import { useEffect, useRef, useState } from "react"
 import { RefreshCw, Search, X } from "lucide-react"
@@ -151,6 +152,7 @@ export default function ExplorerLesson() {
         ) : lens === "threads" ? (
           <>
             <Now />
+            <CongestionQueues surface="explorer" compact nonce={nonce} />
             <ThreadMap data={atlas} shares={shares} query={query} clearQuery={() => setQuery("")} onTape={jumpTape} />
             <details className="border-t pt-3" onToggle={e => setServicesOpen(e.currentTarget.open)}>
               <summary className="cursor-pointer text-sm">Your background services</summary>

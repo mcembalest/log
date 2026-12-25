@@ -251,6 +251,14 @@ export function findValidatedCheckpoints(checkpointPath: string, inputsHash: str
 	});
 }
 
+// Shared lifecycle predicate for runs still in flight or awaiting delivery/reply:
+// waiting/queued/running, open asking jobs, or finished runs not yet told to their owner (excluding replaced).
+export const ACTIVE_RUN_WHERE = `kind = 'run' AND coalesce(status, '') <> 'replaced' AND (
+	status IN ('waiting', 'queued', 'running')
+	OR (status = 'asking' AND json_extract(record, '$.closed') IS NULL)
+	OR (json_extract(record, '$.end') IS NOT NULL AND json_extract(record, '$.end') IS NOT json_extract(record, '$.told'))
+)`;
+
 // The jobs the server's sweep looks at: not ended yet, or ended and its thread not told.
 export const unsettledRuns = (home = logHome()): string[] =>
 	db(home)
