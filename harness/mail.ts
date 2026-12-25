@@ -3,11 +3,11 @@
 // a job note, its daily round, an urgent tell). Waking a thread to read a message it could read later was 58% of
 // log-thread spend (11-27..12-05). The sender marks a tell `now` when it can't wait (the user is waiting on the answer).
 // Delivery retains letters in SQLite until pi-durable confirms submission (with a sticky batchId -> requestId so
-// retries across crashes are idempotent), then removes the delivered batch and marks blackboard read in one transaction.
+// retries across crashes are idempotent), then removes the delivered batch and marks blackboard submission (legacy: read) in one transaction.
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { GenerationTask, hook } from "@earendil-works/pi-durable";
-import { bradleyGate, type GateResult, makeLocalD1Classifier, publish, updateGate } from "../server/blackboard.ts";
+import { bradleyGate, type GateResult, makeLocalD1Classifier, markSubmitted, publish, updateGate } from "../server/blackboard.ts";
 import { entries, get, set, stateDb } from "../server/state.ts";
 
 const STORE = "mail";
@@ -113,17 +113,17 @@ const claimBatch = (cid: number | string, home?: string, askAt?: number): { batc
 		return { batchId, batch: stamped };
 	});
 
-// Atomically removes the confirmed batch from log_state and marks its blackboard rows read in one SQLite transaction,
+// Atomically removes the confirmed batch from log_state and updates its blackboard rows in one SQLite transaction,
 // leaving any concurrently-arrived letters (without this batchId) untouched.
 const ackBatch = (cid: number | string, batchId: string, batch: any[], home?: string, now = Date.now()) =>
 	runTx(home, (db) => {
 		const key = String(cid);
 		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
 		const box: any[] = row ? JSON.parse(row.value) : [];
+		if (!box.some(l => l?.batchId === batchId)) return; // late duplicate ack
 		const wake = wakeOf(key, home);
 		if (wake?.batchId === batchId) {
 			const requestId = `mail:${batchId}`;
-			set("mail-admission", requestId, { owner: key, admittedAt: now, letters: batch.map(l => l.id) }, home);
 			set(WAKES, key, { ...wake, batchId: undefined, lease: 0, failures: 0,
 				receipt: { requestId, admittedAt: now } }, home);
 		}
@@ -139,7 +139,9 @@ const ackBatch = (cid: number | string, batchId: string, batch: any[], home?: st
 			db.prepare("DELETE FROM log_state WHERE store = ? AND key = ?").run(STORE, key);
 		}
 		const ids = batch.map((l: any) => l?.bbId).filter((id: unknown): id is number => typeof id === "number");
-		if (ids.length) {
+		if (ids.length && wake?.batchId === batchId) {
+			markSubmitted(ids, home);
+		} else if (ids.length) {
 			try {
 				db.prepare(`UPDATE blackboard SET status = 'read', read_at = ? WHERE id IN (${ids.map(() => "?").join(",")}) AND status != 'read'`).run(
 					now,
@@ -344,7 +346,20 @@ export const mailer = ({ conversation, kind, home, ctx, classify = undefined, as
 			{
 				type: "input",
 				content: text,
-				entry: { kind, data: { text, at: Date.now(), by: "mail", letters: box.map((l: any) => l.data ?? { by: l.by, at: l.at }) } },
+				entry: {
+					kind,
+					data: {
+						text,
+						at: Date.now(),
+						by: "mail",
+						requestId,
+						letters: box.map((l: any) => ({
+							...(l.data ?? { by: l.by, at: l.at }),
+							...(l?.id ? { mailId: l.id } : {}),
+							...(typeof l?.bbId === "number" ? { bbId: l.bbId } : {}),
+						})),
+					},
+				},
 				whenBusy: "steer",
 				requestId,
 			},

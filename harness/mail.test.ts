@@ -174,7 +174,17 @@ test("artifact tell → idle mailbox → one durable admission for a burst; quie
 		await mailer(opts).sweep(at + 300000);
 		await m.sweep(at + 29999);
 		assert.equal(mailbox(cid, home).length, 4);
+		const queued = mailbox(cid, home);
 		await m.sweep(at + 30000);
+		const page = await root.entries({}, 50, undefined, BACKGROUND_CONTEXT);
+		const inbox = (await h.snapshot(InboxDoc, cid, BACKGROUND_CONTEXT))?.items ?? [];
+		const entry = [...page.items, ...inbox.map(i => i.entry)].find(e => e?.kind === "log.third");
+		const data = entry?.data as any;
+		assert.match(data.requestId, /^mail:/);
+		assert.deepEqual(data.letters.map((l: any) => [l.mailId, l.bbId]), queued.map(l => [l.id, l.bbId]));
+		const submitted = queryBlackboard({ toThread: cid, status: "submitted" }, home);
+		assert.equal(submitted.length, 4);
+		assert.ok(submitted.every(row => row.readAt === null));
 		assert.equal(mailbox(cid, home).length, 0);
 		assert.equal((await mailEntries(h, root)).length, 1);
 		assert.equal(queryBlackboard({ toThread: cid, status: "open" }, home).length, 0);
@@ -297,9 +307,6 @@ test("retry backoff, admission receipt and fresh-ID loop brake survive mailer re
 		await tick(16);
 		assert.equal(mailbox(1, home).length, 0);
 		assert.notEqual(ids[3], ids[0]);
-		const receipt = get("mail-admission", ids[0], null, home);
-		assert.equal(receipt.owner, "1");
-		assert.equal(receipt.letters.length, 1);
-		assert.equal(receipt.resolved, undefined);
+		assert.equal(get("mail-wake", "1", null, home).receipt.requestId, ids[3]);
 	} finally { rmSync(home, { recursive: true, force: true }); }
 });
