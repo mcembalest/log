@@ -1,5 +1,7 @@
 """Boot a fresh Log in isolation and exercise the app and media endpoints."""
 import http.client
+import hashlib
+import secrets
 import json
 import pathlib
 import shutil
@@ -31,6 +33,13 @@ def check():
         env = dict(HOME=folder, TMPDIR=folder,
                    LOG_TOKEN_FILE=str(home / "token"), PATH=str(pathlib.Path(executable).parent),
                    REXCEL_PORT=str(main), EMBED_PORT=str(embed), REXCEL_SESSION="smoke-test")
+        mcp = port()
+        while mcp in (main, embed):
+            mcp = port()
+        token = secrets.token_hex(32)
+        env["LOG_MCP_PORT"] = str(mcp)
+        (state / "mcp-grants.json").write_text(json.dumps([dict(
+            app="smoke", threads=[1], sha256=hashlib.sha256(token.encode()).hexdigest())]))
         process = subprocess.Popen([executable, "log.ts"], cwd=repo, env=env)
 
         def get(path, headers=None):
@@ -56,6 +65,20 @@ def check():
                 time.sleep(.15)
             else:
                 raise RuntimeError("server failed to become ready")
+            conn = http.client.HTTPConnection("127.0.0.1", mcp, timeout=3)
+            try:
+                conn.request("POST", "/mcp", json.dumps(dict(jsonrpc="2.0", id=1, method="tools/call",
+                    params=dict(name="thread_tree", arguments={}))), {
+                    "Authorization": "Bearer " + token, "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream"})
+                response = conn.getresponse()
+                result = response.read()
+                assert response.status == 200, response.status
+                payload = next((line[6:] for line in result.splitlines() if line.startswith(b"data: ")), result)
+                threads = json.loads(payload)["result"]["structuredContent"]["threads"]
+                assert [thread["id"] for thread in threads] == [1]
+            finally:
+                conn.close()
             for path in ["/", "/api/rooms", "/api/messages?before=9007199254740991"]:
                 assert get(path)[0] == 200, path
             assert (state / "log.sqlite").exists(), "expected default state in ~/.log-server/log.sqlite"
