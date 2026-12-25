@@ -1,8 +1,53 @@
 import { z } from "zod";
 import { thirdInput } from "../artifacts/docs.ts";
+import { entryText } from "../memory/history.ts";
 import { scopedRequestId, submitOnce } from "./nonce.ts";
 import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, EntryId } from "@earendil-works/pi-durable";
+
+export type VisibleRole = "user" | "assistant" | "third_person";
+export type VisibleMessage = {
+	id: number;
+	at?: string;
+	role: VisibleRole;
+	source: "log.user" | "pi.user" | "pi.assistant" | "log.third";
+	thirdPerson?: true;
+	by?: string;
+	via?: string;
+	text: string;
+};
+
+export function visibleMessage(e: any): VisibleMessage | undefined {
+	if (!e || !["log.user", "pi.user", "pi.assistant", "log.third"].includes(e.kind)) return undefined;
+	const source = e.kind as VisibleMessage["source"];
+	const role: VisibleRole = source === "pi.assistant" ? "assistant" : source === "log.third" ? "third_person" : "user";
+	const modelRole = source === "pi.assistant" ? "assistant" : "user";
+	const model = (e.model ?? [])
+		.filter((m: any) => m?.role === modelRole)
+		.map((m: any) => ({
+			...m,
+			content: typeof m.content === "string"
+				? m.content
+				: (m.content ?? []).filter((x: any) => x?.type === "text"),
+		}));
+	let row = entryText({ ...e, model });
+	if (!row && source === "log.third" && typeof e.data?.text === "string" && e.data.text) {
+		const at = Number.isFinite(e.data?.at) ? new Date(e.data.at).toISOString() : undefined;
+		row = { id: e.id, ...(at !== undefined && { at }), kind: source, text: e.data.text };
+	}
+	if (!row) return undefined;
+	const by = source === "log.third" && typeof e.data?.by === "string" && e.data.by ? e.data.by : undefined;
+	return {
+		id: row.id,
+		...(row.at !== undefined && { at: row.at }),
+		role,
+		source,
+		...(source === "log.third" && { thirdPerson: true as const }),
+		...(by !== undefined && { by }),
+		...(row.via !== undefined && { via: row.via }),
+		text: row.text,
+	};
+}
 
 export const receipt = z.strictObject({ thread: z.int().positive(), nonce: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
 export const message = receipt.extend({
@@ -22,7 +67,7 @@ export async function mailbox(conv: Conversation, ctx: Context, app: string,
 		const a = message.parse(input);
 		if (a.replyTo) {
 			const page = await conv.entries({ minEntryId: a.replyTo as EntryId, maxEntryId: a.replyTo as EntryId }, 1, undefined, ctx);
-			if (!page.items.some(e => e.id === a.replyTo && ["log.user","pi.user","pi.assistant","log.third"].includes(e.kind))) throw Error();
+			if (!page.items.some(e => e.id === a.replyTo && visibleMessage(e) !== undefined)) throw Error();
 		}
 		authorize();
 		const by = "MCP app " + app + " / " + a.kind + (a.replyTo ? " to entry " + a.replyTo : "");
