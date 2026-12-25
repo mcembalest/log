@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { append, stateDb } from "../server/state.ts";
 import { readRun } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
-import { kickDependents, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { kickDependents, launchCommand, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
 	assert.equal(parseStreamLine("plain stdout line"), undefined);
@@ -702,4 +702,41 @@ inHome("replay concurrent A and B, change only B, ask for A, cancel B, restart: 
 	assert.ok(metrics.recovery.recoveredRuns >= 3);
 	assert.ok(metrics.recovery.staleBlockedPublishes >= 1);
 	assert.ok(metrics.recovery.deliveryRetries >= 3);
+});
+
+test("launchCommand and shell runs propagate LOG_HOME and REXCEL_HOME into worker windows", async () => {
+	const home = mkdtempSync(join(tmpdir(), "log-runner-home-"));
+	const cmd = launchCommand("run-test-1", home, { LOG_INSTANCE: "/tmp/custom-instance" });
+	assert.equal(cmd[0], "env");
+	assert.ok(cmd.includes(`LOG_HOME=${home}`));
+	assert.ok(cmd.includes(`REXCEL_HOME=${home}`));
+	assert.ok(cmd.includes("LOG_INSTANCE=/tmp/custom-instance"));
+	assert.deepEqual(cmd.slice(-4), ["exec", "run-test-1", "--home", home]);
+
+	const prevLaunch = process.env.LOG_RUN_LAUNCH;
+	const prevHome = process.env.LOG_HOME;
+	const prevRexcel = process.env.REXCEL_HOME;
+	process.env.LOG_RUN_LAUNCH = "direct";
+	delete process.env.LOG_HOME;
+	delete process.env.REXCEL_HOME;
+	try {
+		const out = join(home, "env.txt");
+		const job = startRun({
+			home,
+			cwd: home,
+			name: "check-log-home",
+			cmd: `printf "%s\\n%s\\n" "$LOG_HOME" "$REXCEL_HOME" > "${out}"`,
+		});
+		const done = await waitRun(job.id, home, { timeoutMs: 10_000 });
+		assert.equal(done.outcome, "DONE");
+		assert.deepEqual(readFileSync(out, "utf8").trim().split("\n"), [home, home]);
+	} finally {
+		if (prevLaunch === undefined) delete process.env.LOG_RUN_LAUNCH;
+		else process.env.LOG_RUN_LAUNCH = prevLaunch;
+		if (prevHome === undefined) delete process.env.LOG_HOME;
+		else process.env.LOG_HOME = prevHome;
+		if (prevRexcel === undefined) delete process.env.REXCEL_HOME;
+		else process.env.REXCEL_HOME = prevRexcel;
+		rmSync(home, { recursive: true, force: true });
+	}
 });

@@ -312,14 +312,29 @@ const prepare = (store: Store, job: RunRecord, home: string) => {
 	// What the agent must know about where it runs.
 	job.prompt = job.data ? dataFormula(job.formula, job) : worktreeFormula(job.formula, job);
 };
+export const launchCommand = (jobId: string, home: string, env: NodeJS.ProcessEnv = process.env): string[] => [
+	"env",
+	`LOG_HOME=${home}`,
+	`REXCEL_HOME=${home}`,
+	...(env.LOG_INSTANCE ? [`LOG_INSTANCE=${env.LOG_INSTANCE}`] : []),
+	process.execPath,
+	SELF,
+	"exec",
+	jobId,
+	"--home",
+	home,
+];
 const launch = (store: Store, job: RunRecord, home: string) => {
 	job.outcome = "queued";
 	const cmd = [process.execPath, SELF, "exec", job.id, "--home", home];
 	try {
 		if (job.contained && !job.worktree && !job.data) prepare(store, job, home);
 		store.write(job);
-		if (process.env.LOG_RUN_LAUNCH === "direct") spawn(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore" }).unref();
-		else openWindow(job.name, job.cwd, cmd);
+		if (process.env.LOG_RUN_LAUNCH === "direct") {
+			spawn(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore", env: { ...process.env, LOG_HOME: home, REXCEL_HOME: home } }).unref();
+		} else {
+			openWindow(job.name, job.cwd, launchCommand(job.id, home));
+		}
 	} catch (e: any) {
 		settle(store, job, "FAILED", `it didn't start: ${oneLine(e?.stderr || e?.message || e)}`, home);
 	}
@@ -378,9 +393,10 @@ export const kickDependents = (home = logHome()) => {
 
 // What a job runs: its program, its environment, and what goes in on stdin.
 const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
+	const baseEnv: NodeJS.ProcessEnv = { ...process.env, LOG_HOME: home, REXCEL_HOME: home };
 	if (job.kind === "shell") {
 		const args = ["-c", job.cmd ?? ""];
-		const env = shellEnvironment(process.env, job);
+		const env = shellEnvironment(baseEnv, job);
 		return process.platform === "darwin"
 			? { bin: "/usr/bin/nice", args: ["-n", "5", "sh", ...args], env }
 			: { bin: "sh", args, env };
@@ -392,7 +408,7 @@ const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; a
 		const keyItem = personal ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
 		const piArgs = ["--provider", "google", "--model", gModel, "--mode", "json", "--append-system-prompt", RULES, "-p", ...(job.resume ? ["--session", job.resume] : [])];
 		if (job.contained) {
-			return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--pi", ...piArgs], env: { ...process.env, LOG_WORKER_KEY: keyItem }, input: job.prompt };
+			return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--pi", ...piArgs], env: { ...baseEnv, LOG_WORKER_KEY: keyItem }, input: job.prompt };
 		}
 		const agentDir = ensurePiAgentDir(home);
 		const sessDir = join(home, "jobs", "pi-sessions", job.id);
@@ -401,18 +417,18 @@ const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; a
 		return {
 			bin: PI_BIN,
 			args: ["--agent-dir", agentDir, "--session-dir", sessDir, ...piArgs],
-			env: gKey ? { ...process.env, GEMINI_API_KEY: gKey } : process.env,
+			env: gKey ? { ...baseEnv, GEMINI_API_KEY: gKey } : baseEnv,
 			input: job.prompt,
 		};
 	}
 	const model = ["--model", modelId, "--append-system-prompt", RULES];
 	const resume = job.resume ? ["--resume", job.resume] : [];
-	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: { ...process.env, LOG_WORKER_KEY: personal ? PERSONAL_KEY_ITEM : AP_KEY_ITEM }, input: job.prompt };
+	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: { ...baseEnv, LOG_WORKER_KEY: personal ? PERSONAL_KEY_ITEM : AP_KEY_ITEM }, input: job.prompt };
 	const apToken = personal ? undefined : readKey(AP_KEY_ITEM);
 	return {
 		bin: "claude",
 		args: ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", ...model, ...resume],
-		env: personal ? { ...process.env, CLAUDE_CONFIG_DIR: PERSONAL_CLAUDE_DIR } : apToken ? { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: apToken } : process.env,
+		env: personal ? { ...baseEnv, CLAUDE_CONFIG_DIR: PERSONAL_CLAUDE_DIR } : apToken ? { ...baseEnv, CLAUDE_CODE_OAUTH_TOKEN: apToken } : baseEnv,
 		input: job.prompt,
 	};
 };
