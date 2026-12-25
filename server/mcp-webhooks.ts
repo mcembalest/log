@@ -1,5 +1,3 @@
-// A lease and at most one unacknowledged POST per subscription. The source of
-// events remains Pi Durable. A refresh or removal invalidates any outstanding lease.
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -35,6 +33,8 @@ const hash = (...parts: unknown[]) => createHash("sha256").update(JSON.stringify
 const retry = [1000, 5000, 30000, 120000, 600000];
 const ttl = 86_400_000;
 
+// A lease and at most one unacknowledged POST per subscription. The source of
+// events remains Pi Durable. A refresh or removal invalidates any outstanding lease.
 export function webhooks(path: string, source: DatabaseSync, allow: Allow, send: WebhookSender, now = Date.now) {
 	const fd = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
 	try {
@@ -47,7 +47,7 @@ export function webhooks(path: string, source: DatabaseSync, allow: Allow, send:
 		CREATE TABLE IF NOT EXISTS subscriptions(id TEXT PRIMARY KEY, state TEXT NOT NULL, expires INTEGER, due INTEGER, lease TEXT);
 		CREATE INDEX IF NOT EXISTS by_due ON subscriptions(due);`);
 	const shutdown = new AbortController();
-	const checking = new Map<string, Promise<void>>();
+	const checking = new Set<string>();
 	const verified = new Map<string, number>();
 	const inFlight = new Map<string, AbortController>();
 	const remove = (id: string) => {
@@ -89,8 +89,8 @@ export function webhooks(path: string, source: DatabaseSync, allow: Allow, send:
 		if ((verified.get(cacheKey) ?? 0) <= now()) {
 			if (checking.has(cacheKey) || checking.size >= 16) throw new EventsError("resourceExhausted", "Verification busy");
 			const verification = challenge({ id, url, secret }, send, shutdown.signal);
-			checking.set(id, verification);
-			checking.set(cacheKey, verification);
+			checking.add(id);
+			checking.add(cacheKey);
 			try { await verification; } finally { checking.delete(id); checking.delete(cacheKey); }
 			if (!permitted(owner, thread, url)) throw denied();
 			for (const [key, expiry] of verified) if (expiry <= now()) verified.delete(key);

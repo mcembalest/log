@@ -84,3 +84,42 @@ for (const profile of ["standard", "openai"] as const) test(profile + " retains 
 	await hooks.tick();
 	assert.equal(posts.length, 2);
 });
+
+test("a leased delivery survives concurrent ticks, key rotation, a gap and terminal HTTP responses", async t => {
+	const dir = mkdtempSync(tmpdir() + "/hooks-");
+	const db = new DatabaseSync(":memory:");
+	db.exec("CREATE TABLE entries(id,conversation_id,commit_seq,record)");
+	let time = 100000;
+	const owner: Owner = { app: "test", profile: "standard", sha256: "test" };
+	const args = { name: "message.created", arguments: { thread: 1 }, delivery: { mode: "webhook",
+		url: "https://receiver.example/test", secret: "whsec_" + randomBytes(32).toString("base64") } };
+	const posts: WebhookSendRequest[] = [];
+	let resume!: () => void;
+	const pause = new Promise<void>(resolve => { resume = resolve; });
+	const hooks = webhooks(dir + "/private.sqlite", db, () => true, async req => {
+		if (JSON.parse(req.body).type === "verification") return { status: 200, body: req.body };
+		posts.push(req);
+		if (posts.length === 1) await pause;
+		return { status: posts.length === 1 ? 410 : posts.length === 2 ? 413 : 200, body: "" };
+	}, () => time);
+	t.after(() => { hooks.close(); db.close(); rmSync(dir, { recursive: true }); });
+	await hooks.control(owner, args);
+	args.delivery.secret = "whsec_" + randomBytes(32).toString("base64");
+	await hooks.control(owner, args);
+	db.exec(`INSERT INTO entries VALUES(1,1,1,'{"kind":"log.user"}'), (2,1,1,'{"kind":"log.user"}')`);
+	const pending = hooks.tick();
+	await hooks.tick();
+	assert.equal(posts.length, 1);
+	resume();
+	await pending;
+	assert.equal(posts[0].headers["webhook-signature"].split(" ").length, 2);
+	time += 61000;
+	await hooks.tick();
+	assert.equal(posts[1].headers["webhook-signature"].split(" ").length, 1);
+	assert.equal(JSON.parse(posts[1].body).data.entityId, 2);
+	db.exec("DELETE FROM entries WHERE id=2");
+	await hooks.tick();
+	assert.equal(JSON.parse(posts[2].body).type, "gap");
+	await hooks.tick();
+	assert.equal(posts.length, 3);
+});
