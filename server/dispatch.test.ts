@@ -72,3 +72,47 @@ test("retry fills a missing coordinator copy without resubmitting the owner mess
 		} finally { await h.close(ctx); }
 	} finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("passive dispatch repairs a missing pointer without relaying or replaying feedback", async () => {
+	const home = mkdtempSync(join(tmpdir(), "passive-"));
+	const ctx = BACKGROUND_CONTEXT;
+	const { entries, del } = await import("./state.ts");
+	const { change, conf } = await import("./config.ts");
+	try {
+		assert.equal(conf("threads.feedbackIndex", home), "copy");
+		assert.throws(() => change({ set: { "threads.feedbackIndex": "invalid" } }, "test", home));
+		change({ set: { "threads.feedbackIndex": "passive" } }, "test", home);
+		const h = await Harness.open(await openNodeSqliteStorage(join(home, "log.sqlite")),
+			{ models: createModels({}), registry: createRegistry() }, ctx);
+		try {
+			const root = await h.root(ctx);
+			const record = await root.commit(tx => tx.createConversation({ ownership: { kind: "ownerless" } }), ctx);
+			const owner = await h.conversation(record.id, ctx); assert.ok(owner);
+			const send = (text = "private body", sender = "a") => dispatchFeedback(
+				{ to: owner.id, text, screen: "Usage", nonce: "repair", at: 1 },
+				{ home, indexMode: conf("threads.feedbackIndex", home) === "passive" ? "passive" : "copy", root, room: root.id, ctx, sender,
+					title: () => "Usage", find: async id => { assert.equal(id, owner.id); return owner; } });
+			const pointers = () => entries("feedback-index", home);
+			assert.deepEqual(await send(), { status: 200, value: { to: owner.id, name: "Usage", indexed: root.id } });
+			const original = pointers();
+			assert.deepEqual(original.map(([, v]) => v), [{ room: root.id, to: owner.id, at: 1 }]);
+			del("feedback-index", original[0][0], home);
+			assert.equal((await send("different")).status, 409);
+			assert.equal(pointers().length, 0);
+			await send();
+			await send();
+			assert.deepEqual(pointers(), original);
+			await send(undefined, "b");
+			assert.equal(pointers().length, 2);
+			for (const conv of [owner, root]) {
+				const page = await conv.entries({}, 50, undefined, ctx);
+				const inbox = (await h.snapshot(InboxDoc, conv.id, ctx))?.items ?? [];
+				const texts = [...page.items, ...inbox.map(i => i.entry)].filter(e => e?.kind === "log.third");
+				assert.equal(texts.length, conv === owner ? 2 : 0);
+				assert.doesNotMatch(JSON.stringify(texts), /pass it to the Log room/);
+			}
+			change({ set: { "threads.feedbackIndex": "copy" } }, "test", home);
+			assert.equal(conf("threads.feedbackIndex", home), "copy");
+		} finally { await h.close(ctx); }
+	} finally { rmSync(home, { recursive: true, force: true }); }
+});
