@@ -529,8 +529,19 @@ export const stateOf = (i: CelInfo, s = i.status?.state): State => i.state ?? (s
 // Only a blocked cel needs the user. A stopped or errored job is Workers' to restart, so it is shown as idle, not as an alarm.
 export const stopped = (i: CelInfo) => stateOf(i) === "needs" && i.status?.state !== "blocked"
 export const shownState = (i: CelInfo): State => (stopped(i) ? "idle" : stateOf(i))
-// The active window's cels as Workers shows them: what How Log works counts must match the Workers sentence.
-export const shownStates = (sheet: Sheet) => windowOf(sheet).cels.flatMap((c) => (sheet.blocks[c.block] ? [shownState(sheet.blocks[c.block])] : []))
+export const runShownState = (run: StructuredRun): State =>
+  run.status === "running"
+    ? "working"
+    : run.status === "asking"
+      ? "needs"
+      : run.status === "waiting" || run.status === "queued"
+        ? "waiting"
+        : "idle"
+// The active window's cels and live structured runs as Workers shows them: what How Log works counts must match the Workers sentence.
+export const shownStates = (sheet: Sheet) => [
+  ...windowOf(sheet).cels.flatMap((c) => (sheet.blocks[c.block] ? [shownState(sheet.blocks[c.block])] : [])),
+  ...(sheet.structuredRuns ?? []).map(runShownState),
+]
 
 // The active window's cels, and its shape from any cel's size (cells are about 1:2), so splits keep their proportions.
 export function windowOf(sheet: Sheet) {

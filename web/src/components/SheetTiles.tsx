@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { Star } from "lucide-react"
 import { CostAlert } from "./CostAlert"
-import { Answer, Glyph, stateOf, titleOf, type CelInfo, type State, type StructuredRun } from "./cel"
+import { Answer, Glyph, runShownState, stateOf, titleOf, type CelInfo, type State, type StructuredRun } from "./cel"
 import { fit, mapHeight, type Rect } from "./mapFit"
 
 export type SheetRow = {
@@ -393,8 +393,7 @@ export function RunTile2D({
   onPick: () => void
 }) {
   const running = run.status === "running"
-  const waiting = run.status === "waiting" || run.status === "queued"
-  const state: State = running ? "working" : waiting ? "waiting" : run.status === "FAILED" ? "needs" : "idle"
+  const state: State = run.status === "FAILED" ? "needs" : runShownState(run)
   const cleanResult = stripPrefix(run.result ?? undefined)
   const t = run.ended ?? run.started ?? 0
   const topAccent = running

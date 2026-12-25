@@ -5,7 +5,7 @@
 // earlier runs and live screen under it): beside the view when wide, replacing it (with Back) when narrow.
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { ExternalLink, EyeOff, GitMerge, PanelTop, Square, X } from "lucide-react"
-import { Answer, Cel, Glyph, celName, postCel, postRun, postSheet, shownState, stateOf, stopped, titleOf, useFeeds, useSheet, useWide, windowOf, type CelInfo, type Sheet, type State, type StructuredRun } from "@/components/cel"
+import { Answer, Cel, Glyph, celName, postCel, postRun, postSheet, runShownState, shownState, stateOf, stopped, titleOf, useFeeds, useSheet, useWide, windowOf, type CelInfo, type Sheet, type State, type StructuredRun } from "@/components/cel"
 import { CostPill } from "@/components/CostPill"
 import { CostAlert } from "@/components/CostAlert"
 import { HoldupLine, useTodosLive } from "@/components/HoldupLine"
@@ -70,20 +70,35 @@ const short = (i: CelInfo) => {
   if (t) return t.length > 36 ? `${t.slice(0, 35)}…` : t
   return i.label
 }
+const runShort = (r: StructuredRun) => {
+  if (r.todo) return r.todo
+  const t = r.name?.split(/[,:(]/)[0].trim()
+  if (t) return t.length > 36 ? `${t.slice(0, 35)}…` : t
+  return r.id.slice(-10)
+}
 
 const isCelAddr = (s: string) => /^[01]*\.[01]*$/.test(s)
 const waitTarget = (s: string) => (isCelAddr(s) ? `cel(${s})` : s)
 
-// The status sentence, from the cels' states alone: "Nothing needs you. Two working (mark-final, e1-noise); one check
-// waits on cel(00.00); four idle." Idle counts only cels with work of their own.
-function sentence(rows: Row[]) {
+// The status sentence, from the cels' and structured runs' states: "Nothing needs you. Two working (mark-final, e1-noise); one check
+// waits on cel(00.00); four idle." Idle counts only cels with work of their own (finished runs are history, not idle cels).
+function sentence(rows: Row[], runs: StructuredRun[] = []) {
   const [needs, working, waiting, idle] = STATES.map(([s]) => rows.filter(([, i]) => shownState(i) === s && (s !== "idle" || hasWork(i))).map(([, i]) => i))
-  const first = needs.length ? `${needs.map(celName).join(", ")} need${needs.length === 1 ? "s" : ""} you.` : "Nothing needs you."
+  const askingRuns = runs.filter((r) => runShownState(r) === "needs")
+  const workingRuns = runs.filter((r) => runShownState(r) === "working")
+  const waitingRuns = runs.filter((r) => runShownState(r) === "waiting")
+  const needsNames = [...needs.map(celName), ...askingRuns.map(runShort)]
+  const first = needsNames.length ? `${needsNames.join(", ")} need${needsNames.length === 1 ? "s" : ""} you.` : "Nothing needs you."
   const parts: string[] = []
-  if (working.length) parts.push(`${num(working.length)} working (${working.map(short).join(", ")})`)
-  for (const addr of new Set(waiting.map((i) => i.job?.waitingOn ?? ""))) {
-    const cs = waiting.filter((i) => (i.job?.waitingOn ?? "") === addr)
-    const what = cs.every((i) => i.job?.check) ? "check" : "job"
+  const workingNames = [...working.map(short), ...workingRuns.map(runShort)]
+  if (workingNames.length) parts.push(`${num(workingNames.length)} working (${workingNames.join(", ")})`)
+  const waitingItems = [
+    ...waiting.map((i) => ({ addr: i.job?.waitingOn ?? "", check: !!i.job?.check })),
+    ...waitingRuns.map((r) => ({ addr: r.dependsOn?.[0] ?? "", check: false })),
+  ]
+  for (const addr of new Set(waitingItems.map((w) => w.addr))) {
+    const cs = waitingItems.filter((w) => w.addr === addr)
+    const what = cs.every((w) => w.check) ? "check" : "job"
     const n = `${num(cs.length)} ${what}${cs.length === 1 ? "" : "s"}`
     parts.push(addr ? `${n} wait${cs.length === 1 ? "s" : ""} on ${waitTarget(addr)}` : `${n} queued`)
   }
@@ -429,8 +444,7 @@ function RunPanel({ run, onClose }: { run: StructuredRun; onClose?: () => void }
   const open = ["running", "queued", "waiting"].includes(run.status)
   const canReply = !!run.ended && !!run.progress?.sessionId && !run.landed
 
-  const running = run.status === "running"
-  const state: State = running ? "working" : run.status === "FAILED" || run.status === "asking" ? "needs" : run.status === "waiting" ? "waiting" : "idle"
+  const state: State = run.status === "FAILED" ? "needs" : runShownState(run)
   const c = run.cost ?? 0
 
   return (
@@ -548,7 +562,7 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
   const missing = !!want && !!sheet && !wanted
   const overview = sheet ? (
     <div className="flex flex-col gap-4 px-3 pt-3 pb-[max(env(safe-area-inset-bottom),12px)]">
-      <p data-sentence className="max-w-2xl text-sm text-pretty">{missing ? `No ${want?.worker ?? `cel(${want?.label})`} in the sheet now. ` : ""}{sentence(rows)}</p>
+      <p data-sentence className="max-w-2xl text-sm text-pretty">{missing ? `No ${want?.worker ?? `cel(${want?.label})`} in the sheet now. ` : ""}{sentence(rows, sheet.structuredRuns)}</p>
       {view === "todo" && <Group title="Needs you" rows={needs} {...p} />}
       <Tabs value={view} onValueChange={choose}>
         <TabsList>{Object.entries(VIEWS).map(([v, name]) => <TabsTrigger key={v} value={v}>{name}</TabsTrigger>)}</TabsList>
