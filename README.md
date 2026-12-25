@@ -4,7 +4,7 @@ Log is a multithread system for personal work.
 
 Browse your work like a filesystem rooted at Main. Open a conversation at any folder or file, even while work continues elsewhere.
 
-![Main is the root of a file tree. Conversations cross branches, and worker results return to the same thread on any device.](web/src/components/teach/thread-map.svg)
+![Main sits at the root of nested rooms and artifacts, each carrying its own conversation. Messages cross branches, and temporary workers branch from a conversation and return their results to it.](web/src/components/teach/thread-map.svg)
 
 ## How it works
 

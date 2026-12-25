@@ -250,7 +250,7 @@ const buildHtml = (): string => {
 
     <h2 id="architecture">Architecture</h2>
     <p>Start at Main. Every folder and file has a conversation, and threads can talk across the tree.</p>
-    <figure><img alt="Main is the root of a file tree. Conversations cross branches, and worker results return to the same thread on any device." src="data:image/svg+xml;base64,${readFileSync(join(ROOT, "web/src/components/teach/thread-map.svg")).toString("base64")}" /></figure>
+    <figure><img alt="Main sits at the root of nested rooms and artifacts, each carrying its own conversation. Messages cross branches, and temporary workers branch from a conversation and return their results to it." src="data:image/svg+xml;base64,${readFileSync(join(ROOT, "web/src/components/teach/thread-map.svg")).toString("base64")}" /></figure>
     <p>One Bun server stores history in SQLite. A typed configuration file controls models, plugins and budgets. Every change creates a version you can roll back.</p>
 <pre><code>bun server/config.ts export          # print non-default overrides
 bun server/config.ts apply my.json   # validate atomically + create new generation

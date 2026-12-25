@@ -1,157 +1,79 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 480" width="760" height="480" role="img" aria-labelledby="title desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <title id="title">Open a conversation at any level.</title>
-  <desc id="desc">A file tree with a conversation on every row: Main, the folders inside it, and the files. Observations.md opens into its own conversation, one thread that continues from laptop to phone while short-lived workers branch off and return results to it. An arrow links the Observations.md conversation to the Launch.md conversation in another branch.</desc>
-
-  <defs>
-    <path id="folder" d="M1 -6.5 a2.5 2.5 0 0 1 2.5 -2.5 H9 l3 3 H20.5 a2.5 2.5 0 0 1 2.5 2.5 V7 a2.5 2.5 0 0 1 -2.5 2.5 H3.5 A2.5 2.5 0 0 1 1 7 Z"/>
-    <path id="file" d="M4 -11 H14 L20 -5 V11 H4 Z M14 -11 V-5 H20"/>
-    <path id="bubble" d="M4 -12 H24 a4 4 0 0 1 4 4 V4 a4 4 0 0 1 -4 4 H13 L7 13.5 V8 H4 a4 4 0 0 1 -4 -4 V-8 a4 4 0 0 1 4 -4 Z"/>
-    <path id="lines" d="M7.5 -4.5 H20.5 M7.5 0.5 H16"/>
-    <path id="mini" d="M3 0 H15 a3 3 0 0 1 3 3 V8 a3 3 0 0 1 -3 3 H8 L4 15 V11 H3 a3 3 0 0 1 -3 -3 V3 a3 3 0 0 1 3 -3 Z"/>
-    <path id="prompt" d="M10 12 L15.5 17.5 L10 23 M19 24 H26"/>
-    <linearGradient id="halo" gradientUnits="userSpaceOnUse" x1="0" y1="280.5" x2="0" y2="283.5">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="48%" stop-color="#ffffff"/>
-      <stop offset="52%" stop-color="#faf9f6"/>
-      <stop offset="100%" stop-color="#faf9f6"/>
-    </linearGradient>
-  </defs>
-
-  <!-- Paper -->
-  <rect x="0.5" y="0.5" width="759" height="479" rx="14" fill="#faf9f6" stroke="#dcd8cd"/>
-
-  <!-- Headline -->
-  <text x="35" y="68" font-size="38" font-weight="700" letter-spacing="-0.8" fill="#1f2937">Open a conversation at any level.</text>
-
-  <!-- The file row opens into its own conversation -->
-  <path d="M454 104 H710 a14 14 0 0 1 14 14 V434 a14 14 0 0 1 -14 14 H454 a14 14 0 0 1 -14 -14 V292 a10 10 0 0 0 -10 -10 H122 a10 10 0 0 1 -10 -10 V252 a10 10 0 0 1 10 -10 H430 a10 10 0 0 0 10 -10 V118 a14 14 0 0 1 14 -14 Z" fill="#ffffff" stroke="#0f766e" stroke-width="2"/>
-
-  <!-- Indentation guides -->
-  <g fill="none" stroke="#c4beaf" stroke-width="1.5">
-    <path d="M48 132 V358 H60 M48 166 H60"/>
-    <path d="M76 180 V310 H90 M76 214 H88"/>
-    <path d="M104 228 V262 H111"/>
-    <path d="M76 372 V406 H90"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 636" width="840" height="636" role="img" aria-labelledby="t d">
+  <title id="t">Main, rooms, artifacts, conversations, messages, workers</title>
+  <desc id="d">Main sits at the root and branches into nested rooms, drawn as open squares, and artifacts, drawn as solid sheets. Every node carries its own conversation, a line running to the right. Messages cross from a conversation in one branch to a conversation in another. Three temporary workers leave a conversation, run beside it, and return their results to the commissioning thread.</desc>
+  <rect width="840" height="636" fill="#ffffff"/>
+  <!-- Conversations: one line per node, turns alternating above and below -->
+  <g stroke="#cdd2d5" stroke-width="1.5" fill="none">
+    <path d="M44 372H808"/>
+    <path d="M208 44H808"/>
+    <path d="M126 88H808"/>
+    <path d="M208 280H808"/>
+    <path d="M290 326H808"/>
+    <path d="M126 418H808"/>
+    <path d="M208 464H808"/>
+    <path d="M126 510H808"/>
+    <path d="M208 556H808"/>
   </g>
-
-  <!-- Row leaders, drawn right to left so the dots share columns -->
-  <g fill="none" stroke="#c4beaf" stroke-width="2" stroke-linecap="round" stroke-dasharray="0.1 7.9">
-    <path d="M324 118 H138"/>
-    <path d="M324 166 H206"/>
-    <path d="M324 214 H238"/>
-    <path d="M324 310 H262"/>
-    <path d="M324 358 H190"/>
-    <path d="M324 406 H252"/>
+  <g fill="none" stroke-width="4.5"><path stroke="#9aa1a6" d="M106 366h13M207 366h17M277 366h17M385 366h10M440 366h13M536 366h10M584 366h17M674 366h17M758 366h10M234 38h13M295 38h13M364 38h17M453 38h13M507 38h10M560 38h17M662 38h17M736 38h13M789 38h10M188 82h10M267 82h17M350 82h10M426 82h13M508 82h10M575 82h10M624 82h10M707 82h13M789 82h10M270 274h10M332 274h10M480 274h10M529 274h10M614 274h17M744 274h13M316 320h10M391 320h17M451 320h13M571 320h13M637 320h10M752 320h17M152 412h17M212 412h17M284 412h17M416 412h13M471 412h17M591 412h10M676 412h10M764 412h13M234 458h17M305 458h10M444 458h17M552 458h10M620 458h10M685 458h10M188 504h10M271 504h17M351 504h13M416 504h17M487 504h10M608 504h10M669 504h10M721 504h10M234 550h10M332 550h13M423 550h13M479 550h17M660 550h17M728 550h10M794 550h10"/><path stroke="#cbd0d3" d="M127 378h54M229 378h32M302 378h32M400 378h24M461 378h32M551 378h24M606 378h54M696 378h32M776 378h24M255 50h24M313 50h42M386 50h54M471 50h24M522 50h24M583 50h54M684 50h42M755 50h24M203 94h54M292 94h32M368 94h32M444 94h54M524 94h42M591 94h24M640 94h42M726 94h54M288 286h32M400 286h54M496 286h24M547 286h42M637 286h42M765 286h32M332 332h24M413 332h24M534 332h24M592 332h32M653 332h42M174 424h24M235 424h24M376 424h24M434 424h24M545 424h32M609 424h54M692 424h24M256 470h24M376 470h42M469 470h54M570 470h24M636 470h24M204 516h42M293 516h32M370 516h32M439 516h32M560 516h32M623 516h32M687 516h24M250 562h54M353 562h42M442 562h24M592 562h42M682 562h32M743 562h42"/></g>
+  <!-- Hierarchy -->
+  <g fill="none" stroke="#24303a" stroke-width="2.25">
+    <path d="M135.5 88C176.1 88 160.4 44 201 44"/>
+    <path d="M59 372C94.7 372 80.8 88 116.5 88"/>
+    <path d="M217.5 280C258.1 280 242.4 234 283 234"/>
+    <path d="M135.5 88C174.6 88 159.4 280 198.5 280"/>
+    <path d="M217.5 280C258.1 280 242.4 326 283 326"/>
+    <path d="M59 372C96.2 372 81.8 418 119 418"/>
+    <path d="M135.5 510C176.1 510 160.4 464 201 464"/>
+    <path d="M59 372C94.7 372 80.8 510 116.5 510"/>
+    <path d="M135.5 510C176.1 510 160.4 556 201 556"/>
   </g>
-
-  <!-- Folders -->
-  <g fill="#e9e3d2" stroke="#6b6552" stroke-width="1.75" stroke-linejoin="round">
-    <use href="#folder" x="36" y="118"/>
-    <use href="#folder" x="64" y="166"/>
-    <use href="#folder" x="92" y="214"/>
-    <use href="#folder" x="64" y="358"/>
+  <!-- The requesting conversation, its workers, and their results -->
+  <path d="M290 234H808" stroke="#0d6e66" stroke-width="3" fill="none"/>
+  <path d="M314 228h13M544 228h13M738 228h17" stroke="#0d6e66" stroke-width="4.5"/><path d="M332 240h34M478 240h58M562 240h26M760 240h40" stroke="#86b7b1" stroke-width="4.5"/>
+  <path d="M438 234C476.4 234 461.6 198 500 198H541" fill="none" stroke="#0d6e66" stroke-width="2" stroke-dasharray="2.5 4.5"/>
+  <path d="M541 198H556C586 198 568 234 598 234" fill="none" stroke="#0d6e66" stroke-width="2.25"/>
+  <circle cx="541" cy="198" r="5.5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
+  <circle cx="598" cy="234" r="5" fill="#0d6e66"/>
+  <path d="M438 234C469.0 234 457.0 166 488 166H553" fill="none" stroke="#0d6e66" stroke-width="2" stroke-dasharray="2.5 4.5"/>
+  <path d="M553 166H592C622 166 604 234 634 234" fill="none" stroke="#0d6e66" stroke-width="2.25"/>
+  <circle cx="553" cy="166" r="5.5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
+  <circle cx="634" cy="234" r="5" fill="#0d6e66"/>
+  <path d="M438 234C461.6 234 452.4 134 476 134H565" fill="none" stroke="#0d6e66" stroke-width="2" stroke-dasharray="2.5 4.5"/>
+  <path d="M565 134H628C658 134 640 234 670 234" fill="none" stroke="#0d6e66" stroke-width="2.25"/>
+  <circle cx="565" cy="134" r="5.5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
+  <circle cx="670" cy="234" r="5" fill="#0d6e66"/>
+  <circle cx="438" cy="234" r="5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
+  <!-- Messages across branches -->
+  <path d="M330 464C380.8 464 361.2 234 412 234" fill="none" stroke="#fff" stroke-width="11" pathLength="100" stroke-dasharray="0 14 72 100"/>
+  <path d="M330 464C380.8 464 361.2 234 412 234" fill="none" stroke="#c04a22" stroke-width="3"/>
+  <circle cx="330" cy="464" r="5" fill="#c04a22"/><path d="M420 234l-14 -7.5v15z" fill="#c04a22"/>
+  <path d="M488 326C541.3 326 520.7 556 574 556" fill="none" stroke="#fff" stroke-width="11" pathLength="100" stroke-dasharray="0 14 72 100"/>
+  <path d="M488 326C541.3 326 520.7 556 574 556" fill="none" stroke="#c04a22" stroke-width="3"/>
+  <circle cx="488" cy="326" r="5" fill="#c04a22"/><path d="M582 556l-14 -7.5v15z" fill="#c04a22"/>
+  <path d="M700 234C750.8 234 731.2 510 782 510" fill="none" stroke="#fff" stroke-width="11" pathLength="100" stroke-dasharray="0 14 72 100"/>
+  <path d="M700 234C750.8 234 731.2 510 782 510" fill="none" stroke="#c04a22" stroke-width="3"/>
+  <circle cx="700" cy="234" r="5" fill="#c04a22"/><path d="M790 510l-14 -7.5v15z" fill="#c04a22"/>
+  <!-- Nodes: root Main, open squares are rooms, solid sheets are artifacts -->
+  <rect x="29" y="357" width="30" height="30" fill="#fff" stroke="#24303a" stroke-width="3"/>
+  <rect x="38" y="366" width="12" height="12" fill="#24303a"/>
+  <path d="M201 34h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+  <rect x="116.5" y="78.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
+  <path d="M283 224h9l6 6v14h-15z" fill="#0d6e66" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+  <rect x="198.5" y="270.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
+  <path d="M283 316h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+  <path d="M119 408h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+  <path d="M201 454h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+  <rect x="116.5" y="500.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
+  <path d="M201 546h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+  <!-- Minimal labels -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="500">
+    <text x="44" y="344" text-anchor="middle" font-size="20" font-weight="600" fill="#24303a">Main</text>
+    <text x="690" y="146" fill="#0d6e66">workers</text>
+    <rect x="28" y="596.5" width="15" height="15" fill="#fff" stroke="#24303a" stroke-width="2.25"/>
+    <text x="51" y="612" fill="#24303a">rooms</text>
+    <path d="M153 596h8l5 5v11h-13z" fill="#24303a"/>
+    <text x="174" y="612" fill="#24303a">artifacts</text>
+    <text x="308" y="612" fill="#6b747b">conversations</text>
+    <text x="541" y="612" fill="#c04a22">messages</text>
   </g>
-
-  <!-- Files -->
-  <g fill="#ffffff" stroke="#6b6552" stroke-width="1.75" stroke-linejoin="round">
-    <use href="#file" x="120" y="262"/>
-    <use href="#file" x="92" y="310"/>
-    <use href="#file" x="92" y="406"/>
-  </g>
-
-  <!-- Names -->
-  <g font-size="21" font-weight="500" fill="#1f2937">
-    <text x="70" y="125.5" font-weight="700">Main</text>
-    <text x="98" y="173.5">Research</text>
-    <text x="126" y="221.5">Fieldwork</text>
-    <text x="154" y="269.5" font-weight="600">Observations.md</text>
-    <text x="126" y="317.5">Sources.pdf</text>
-    <text x="98" y="365.5">Product</text>
-    <text x="126" y="413.5">Launch.md</text>
-  </g>
-
-  <!-- A conversation on every row -->
-  <g fill="#ffffff" stroke="#0f766e" stroke-width="2" stroke-linejoin="round">
-    <use href="#bubble" x="338" y="118"/>
-    <use href="#bubble" x="338" y="166"/>
-    <use href="#bubble" x="338" y="214"/>
-    <use href="#bubble" x="338" y="310"/>
-    <use href="#bubble" x="338" y="358"/>
-    <use href="#bubble" x="338" y="406"/>
-  </g>
-  <g fill="none" stroke="#0f766e" stroke-width="2" stroke-linecap="round">
-    <use href="#lines" x="338" y="118"/>
-    <use href="#lines" x="338" y="166"/>
-    <use href="#lines" x="338" y="214"/>
-    <use href="#lines" x="338" y="310"/>
-    <use href="#lines" x="338" y="358"/>
-    <use href="#lines" x="338" y="406"/>
-  </g>
-
-  <!-- The open conversation -->
-  <use href="#bubble" x="338" y="262" fill="#0f766e" stroke="#0f766e" stroke-width="2" stroke-linejoin="round"/>
-  <use href="#lines" x="338" y="262" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round"/>
-
-  <!-- Cross-branch link, bubble to bubble (bridge halo keeps the panel border clean) -->
-  <path d="M377 260 C432 260 432 404 377 404" fill="none" stroke="url(#halo)" stroke-width="9" stroke-linecap="round"/>
-  <g fill="none" stroke="#b4532a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M377 260 C432 260 432 404 377 404"/>
-    <path d="M385 396 L375 404 L385 412"/>
-  </g>
-  <circle cx="377" cy="260" r="4.5" fill="#b4532a"/>
-  <text x="418" y="447" text-anchor="end" font-size="18" font-weight="500" fill="#9a4420">Conversations can cross branches</text>
-
-  <!-- Panel title -->
-  <text x="464" y="139" font-size="21" font-weight="700" fill="#1f2937">One thread, any device</text>
-
-  <!-- Workers go out: dashed, temporary -->
-  <g fill="none" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4">
-    <path d="M492 230 H526 a10 10 0 0 1 10 10 V253"/>
-    <path d="M492 230 H572 a10 10 0 0 1 10 10 V253"/>
-  </g>
-
-  <!-- Results come back: solid, lasting -->
-  <g fill="none" stroke="#0f766e" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M582 292 V310 a10 10 0 0 1 -10 10 H496"/>
-    <path d="M536 292 V320"/>
-    <path d="M504 312 L495 320 L504 328"/>
-  </g>
-
-  <!-- Worker chips -->
-  <g fill="#f4f3ef" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4">
-    <rect x="518" y="254" width="36" height="36" rx="8"/>
-    <rect x="564" y="254" width="36" height="36" rx="8"/>
-  </g>
-  <g fill="none" stroke="#4b5563" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
-    <use href="#prompt" x="518" y="254"/>
-    <use href="#prompt" x="564" y="254"/>
-  </g>
-  <g font-size="17.5" font-weight="500" fill="#3f4b56">
-    <text x="612" y="268">Short-lived</text>
-    <text x="612" y="289">workers</text>
-  </g>
-  <text x="518" y="345" font-size="17.5" font-weight="600" fill="#0f766e">Results return</text>
-
-  <!-- The unbroken thread -->
-  <path d="M484 194 V374" fill="none" stroke="#0f766e" stroke-width="4"/>
-  <circle cx="484" cy="230" r="5.5" fill="#ffffff" stroke="#0f766e" stroke-width="2.5"/>
-  <circle cx="484" cy="320" r="7" fill="#0f766e"/>
-
-  <!-- Laptop -->
-  <g fill="#ffffff" stroke="#1f2937" stroke-width="2.25" stroke-linecap="round">
-    <rect x="467" y="166" width="34" height="24" rx="3"/>
-    <path d="M464 194 H504"/>
-  </g>
-  <use href="#mini" x="475" y="171" fill="#0f766e"/>
-  <text x="518" y="178" font-size="20" font-weight="600" fill="#1f2937">Laptop</text>
-  <text x="518" y="200" font-size="17.5" font-weight="500" fill="#3f4b56">Start the work</text>
-
-  <!-- Phone -->
-  <g fill="#ffffff" stroke="#1f2937" stroke-width="2.25" stroke-linecap="round">
-    <rect x="470" y="374" width="28" height="46" rx="5.5"/>
-    <path d="M480 413 H488"/>
-  </g>
-  <use href="#mini" x="475" y="387" fill="#0f766e"/>
-  <text x="518" y="393" font-size="20" font-weight="600" fill="#1f2937">Phone</text>
-  <text x="518" y="415" font-size="17.5" font-weight="500" fill="#3f4b56">Results waiting</text>
 </svg>

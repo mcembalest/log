@@ -62,8 +62,9 @@ function runCheck() {
   if (!fs.existsSync(HERO_SVG)) errs.push("Missing hero SVG: web/src/components/teach/thread-map.svg");
   else {
     const hero = fs.readFileSync(HERO_SVG, "utf8");
-    if (!hero.includes("Open a conversation at any level.") || !hero.includes("Observations.md")) {
-      errs.push("Hero SVG does not appear to be the filesystem conversation diagram");
+    const required = ["<svg", "Main", "rooms", "artifacts", "conversations", "messages", "workers"];
+    if (required.some((token) => !hero.includes(token)) || hero.includes("Observations.md")) {
+      errs.push("Hero SVG does not appear to be the abstract thread-map diagram");
     }
   }
   if (!fs.existsSync(MANIFEST)) {

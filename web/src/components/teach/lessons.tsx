@@ -41,10 +41,10 @@ export default function Lessons({ topic }: { topic: Topic }) {
   const Lesson = BODIES[topic]
   if (topic === "explorer") return <Lesson />
   const picture = <figure>
-    <div className="overflow-x-auto rounded-lg border bg-[#faf9f6]/5 p-1" tabIndex={0} aria-label="How threads work together">
-      <img src={mapUrl} className="mx-auto w-full max-w-[760px]" alt="Main is the root of a file tree. Conversations cross branches, and worker results return to the same thread on any device." />
+    <div className="overflow-x-auto rounded-lg border bg-white p-1" tabIndex={0} aria-label="How threads work together">
+      <img src={mapUrl} className="mx-auto w-full max-w-[760px]" alt="Main sits at the root of nested rooms and artifacts, each carrying its own conversation. Messages cross branches, and temporary workers branch from a conversation and return their results to it." />
     </div>
-    <figcaption className="mt-2 text-sm text-muted-foreground">Browse your work like a filesystem rooted at Main. Open a conversation at any folder or file, message across branches, and receive worker results on any device.</figcaption>
+    <figcaption className="mt-2 text-sm text-muted-foreground">Start at Main and organize work into rooms and artifacts. Every node carries its own conversation, messages cross branches, and temporary workers return results to the thread that asked.</figcaption>
   </figure>
   return <>
     <div className="mb-5 space-y-3">
