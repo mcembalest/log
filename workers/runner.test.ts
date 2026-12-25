@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { append, stateDb } from "../server/state.ts";
 import { readRun } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
-import { kickDependents, launchCommand, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { formatOsc7501, kickDependents, launchCommand, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
 	assert.equal(parseStreamLine("plain stdout line"), undefined);
@@ -740,3 +740,27 @@ test("launchCommand and shell runs propagate LOG_HOME and REXCEL_HOME into worke
 		rmSync(home, { recursive: true, force: true });
 	}
 });
+
+test("formatOsc7501 encodes valid Program Status Protocol sequences and strips control characters", () => {
+	const seq = formatOsc7501({
+		state: "working",
+		progress: 42.6,
+		title: "vet-code\n\tjob",
+		msg: "turn 3\u0007 · bash\r\nchecking files",
+	});
+	assert.ok(seq.startsWith("\x1b]7501;"));
+	assert.ok(seq.endsWith("\x1b\\"));
+	const body = seq.slice("\x1b]7501;".length, -2);
+	const pairs = Object.fromEntries(body.split(":").map((p) => p.split("=")));
+	assert.equal(pairs.state, "working");
+	assert.equal(pairs.progress, "43");
+	assert.equal(pairs.app, "rexcel");
+	assert.equal(Buffer.from(pairs.title, "base64").toString("utf8"), "vet-code job");
+	assert.equal(Buffer.from(pairs.msg, "base64").toString("utf8"), "turn 3 · bash checking files");
+
+	const blocked = formatOsc7501({ state: "blocked", kind: "question", title: "deploy", msg: "Proceed?" });
+	assert.match(blocked, /state=blocked:kind=question:app=rexcel:/);
+
+	assert.equal(formatOsc7501({ state: "clear" }), "\x1b]7501;state=clear\x1b\\");
+});
+

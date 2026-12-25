@@ -10,11 +10,11 @@
 // The morning list of landed commits (Todos) carries one line per job from nightResults(since).
 import { execFile } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { constants as fsc, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, type Stats, unlinkSync, writeFileSync } from "node:fs";
+import { constants as fsc, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmdirSync, type Stats, unlinkSync, writeFileSync } from "node:fs";
 import { conf } from "./config.ts";
 import { getDoc, setDoc } from "./state.ts";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { logHome, placePath, tilde as placeTilde } from "./places.ts";
 import { resolveInstanceDir } from "./installation.ts";
 import { type StartRunOptions, startRun } from "../workers/runner.ts";
@@ -210,15 +210,19 @@ export const templateOf = (job: Pick<RoutineJob, "brief">, repo: string): string
 	const r = readIn(repo, job.brief!, { max: 1 << 20 });
 	throw new Error(`${job.brief}: ${("why" in r && r.why) || "not there"}`);
 };
-// Tonight's digest for the briefs: the subjects of ~/Code/log's commits since `since` (safegit's git, in the Mac's own
+// Resolve the git checkout for nightly commit digests: an isolated release snapshot (~/.log/releases/<id>) has no .git,
+// so fall back to the configured log repo (placePath("log")) when `repo` itself is not a git worktree.
+export const gitRepoOf = (repo: string, home = homedir()): string => (existsSync(join(repo, ".git")) ? repo : placePath("log", home));
+
+// Tonight's digest for the briefs: the subjects of the log repo's commits since `since` (safegit's git, in the Mac's own
 // checkout `repo`), the entries of the memory topic decisions-history dated `night` (each "- <date> …" line and the
 // indented lines under it; memtable.ts, a row of log.sqlite), and the bytes of ~/Artifacts/Log/UI.md. ~/Artifacts is the
 // log shell's to write: it is read by safegit readIn (every folder on the way a real one, the file opened O_NOFOLLOW,
 // checked again after), so no link there makes the Mac copy another file into the job's folder. { text, ui } (ui
 // undefined when unreadable).
 export const digestOf = ({ repo, night, since, home = homedir(), mem = logHome() }: { repo: string; night: string; since: number; home?: string; mem?: string }): DigestResult => {
-	const out = [`### Commits to ~/Code/log since ${new Date(since).toISOString().slice(0, 16)}Z`];
-	const g = sgit(repo, ["log", `--since=${new Date(since).toISOString()}`, "--format=%h %s", "HEAD"], { timeout: 30_000 });
+	const out = [`### Commits to ${placeTilde("log")} since ${new Date(since).toISOString().slice(0, 16)}Z`];
+	const g = sgit(gitRepoOf(repo, home), ["log", `--since=${new Date(since).toISOString()}`, "--format=%h %s", "HEAD"], { timeout: 30_000 });
 	out.push(...(g.ok ? (g.out ? g.out.split("\n").map((l) => `- ${l}`) : ["- none"]) : [`- (git log failed: ${g.err.split("\n")[0]})`]));
 	out.push("", `### Decisions dated ${night} (the memory topic decisions-history)`);
 	let d: { text?: unknown; why?: string } | undefined;
@@ -350,7 +354,7 @@ export const startNight = ({
 	now = Date.now,
 	every = 20_000,
 	repo = join(import.meta.dirname, ".."),
-	digest = (night, t) => digestOf({ repo, night, since: t - 86_400_000 }),
+	digest = (night, t) => digestOf({ repo: gitRepoOf(repo), night, since: t - 86_400_000, mem: home }),
 	snapshot = (to) => snapshotDb(`${home}/log.sqlite`, to),
 }: StartNightOptions) => {
 	const write = (s: NightState): void => setDoc("night-state", s, home);
@@ -427,8 +431,19 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	console.log(nightResults(0, home).join("\n"));
 }
 
+// Resolve the web build directory for a landed night job, or undefined when the job wasn't on the log repo.
+export const webBuildDirFor = (job: Pick<JobFileRecord, "repo" | "cwd"> | undefined, home = homedir()): string | undefined => {
+	const raw = String(job?.repo ?? job?.cwd ?? "").trim();
+	if (!raw) return undefined;
+	const target = resolve(raw.startsWith("~/") ? join(home, raw.slice(2)) : raw);
+	const logRepo = resolve(placePath("log", home));
+	if (target !== logRepo) return undefined;
+	const webDir = join(logRepo, "web");
+	return existsSync(join(webDir, "package.json")) ? webDir : undefined;
+};
+
 // The night's jobs land themselves once DONE (Workers landed them by hand each morning): `rexcel land`, then the web
-// build when the job was on ~/Code/log. events.ts calls it a minute after the DONE, once the record has closed.
+// build when the job was on the log repo. log.ts calls it a minute after the DONE, once the record has closed.
 export const landRoutine = (job: JobFileRecord | undefined, home = logHome(), jobs: RoutineJob[] = ROUTINE): boolean => {
 	if (!job?.id || job.landed || !jobs.some((r) => r.todo === job.todo)) return false;
 	const id = job.id;
@@ -436,8 +451,9 @@ export const landRoutine = (job: JobFileRecord | undefined, home = logHome(), jo
 	setTimeout(() => {
 		execFile("rexcel", ["land", id], { env, timeout: 300_000 }, (e, out, err) => {
 			console.log(`night: land ${id}: ${String(e ? err || out || e.message : out).trim().split("\n")[0]}`);
-			if (!e && /Code\/log$/.test(String(job.repo ?? job.cwd ?? "")))
-				execFile("bun", ["run", "build"], { cwd: join(homedir(), "Code/log/web"), env, timeout: 300_000 }, (b) => b && console.log(`night: web build after ${id} failed`, b.message));
+			const webDir = !e ? webBuildDirFor(job) : undefined;
+			if (webDir)
+				execFile("bun", ["run", "build"], { cwd: webDir, env, timeout: 300_000 }, (b) => b && console.log(`night: web build after ${id} failed`, b.message));
 		});
 	}, 60_000).unref();
 	return true;

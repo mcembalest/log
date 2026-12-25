@@ -433,6 +433,50 @@ const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; a
 	};
 };
 
+// Rex Program Status Protocol (OSC 7501): report structured job status to the hosting Rex terminal window so tabs,
+// the session picker, and `com.superlogical.terminal.program_status` reflect live worker state without screen-scraping.
+export type Osc7501State = "idle" | "working" | "done" | "blocked" | "error" | "clear";
+export interface Osc7501Options {
+	state: Osc7501State;
+	app?: string;
+	title?: string;
+	msg?: string;
+	kind?: "permission" | "question" | "auth";
+	progress?: number;
+	id?: string;
+}
+const cleanOscText = (s: string, maxBytes: number): string => {
+	// Strip ASCII & C1 control characters (OSC 7501 forbids U+0000–U+001F, U+007F–U+009F) and bound UTF-8 byte length.
+	let out = s.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim();
+	while (Buffer.byteLength(out, "utf8") > maxBytes) out = out.slice(0, -1);
+	return out;
+};
+export const formatOsc7501 = (opts: Osc7501Options): string => {
+	const pairs = [`state=${opts.state}`];
+	if (opts.id && /^[A-Za-z0-9_.+-]{1,32}(\/[A-Za-z0-9_.+-]{1,32}){0,7}$/.test(opts.id) && opts.id.length <= 128) pairs.push(`id=${opts.id}`);
+	if (opts.state === "blocked" && opts.kind) pairs.push(`kind=${opts.kind}`);
+	if ((opts.state === "working" || opts.state === "blocked") && typeof opts.progress === "number" && Number.isFinite(opts.progress)) {
+		pairs.push(`progress=${Math.max(0, Math.min(100, Math.round(opts.progress)))}`);
+	}
+	const app = opts.app ?? "rexcel";
+	if (opts.state !== "clear" && /^[A-Za-z0-9_.+-]{1,32}$/.test(app)) pairs.push(`app=${app}`);
+	if (opts.state !== "clear" && opts.title) {
+		const t = cleanOscText(opts.title, 180);
+		if (t) pairs.push(`title=${Buffer.from(t, "utf8").toString("base64")}`);
+	}
+	if (opts.state !== "clear" && opts.msg) {
+		const m = cleanOscText(opts.msg, 400);
+		if (m) pairs.push(`msg=${Buffer.from(m, "utf8").toString("base64")}`);
+	}
+	return `\x1b]7501;${pairs.join(":")}\x1b\\`;
+};
+const emitRexStatus = (opts: Osc7501Options) => {
+	if (!process.stdout.isTTY && !process.env.REX_BLOCK) return;
+	try {
+		process.stdout.write(formatOsc7501(opts));
+	} catch {}
+};
+
 export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 	const store = openStore(home);
 	const job = store.read(id);
@@ -449,6 +493,10 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			if (ended) return;
 			ended = true;
 			say(`${outcome}: ${result}`);
+			if (outcome === "DONE" || outcome === "VERIFIED") emitRexStatus({ state: "done", title: job.name, msg: result });
+			else if (outcome === "FAILED") emitRexStatus({ state: "error", title: job.name, msg: result });
+			else if (outcome === "asking") emitRexStatus({ state: "done", title: job.name, msg: `ASK: ${result}` });
+			else emitRexStatus({ state: "clear" });
 			done(settle(store, job, outcome, result, home));
 		};
 		const stop = () => {
@@ -479,7 +527,9 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		job.runs.push({ start });
 		event(job, "working");
 		store.write(job);
-		say(`${job.name} (${[job.kind === "shell" ? job.cmd : (job.model ?? conf("workers.model")), job.contained && "contained", job.cwd].filter(Boolean).join(", ")})`);
+		const summary = [job.kind === "shell" ? job.cmd : (job.model ?? conf("workers.model")), job.contained && "contained", job.cwd].filter(Boolean).join(", ");
+		say(`${job.name} (${summary})`);
+		emitRexStatus({ state: "working", title: job.name, msg: summary });
 
 		const launch = () => {
 			if (ended) return;
@@ -515,6 +565,11 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 						job.progress.lastText = oneLine(ev.text, 200);
 						say(ev.text);
 					}
+					emitRexStatus({
+						state: "working",
+						title: job.name,
+						msg: [`turn ${job.progress.turns}`, job.progress.lastTool, job.progress.lastText].filter(Boolean).join(" · "),
+					});
 				} else if (ev.kind === "result") {
 					result = ev;
 					Object.assign(job.progress, { turns: ev.turns, cost: ev.cost, tokens: ev.tokens, sessionId: ev.sessionId ?? job.progress.sessionId });
