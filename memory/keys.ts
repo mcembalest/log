@@ -99,10 +99,8 @@ const lineOf = (k: Pick<KeyRow, "kind" | "scope" | "name" | "value">): string =>
 	`- [${k.kind}${k.scope ? ` · ${k.scope}` : ""}] ${k.name}: ${k.value}`;
 
 const INSTRUCTION =
-	"When you promise something, start waiting on something, or learn a rule, path or id the work will need again, record it at once with tools.keys. " +
-	"Record a constraint key the moment you find a non-obvious binary or file path, CLI flag or argument order, container or worktree quirk, or list of file:line refs to sweep; keep one wait key per active job or front, not one mega-key. " +
-	"Retire a key only after its commit lands or the work is verified done (or proven wrong).\n" +
-	"These keys, your todos and your standing asks are what stays in view when your context is compacted; the rest stays verbatim in log.sqlite (tools.history).";
+	"Record promises, one wait key per active job or front, and non-obvious constraints (paths, CLI flags/order, container/worktree quirks, file:line refs) at once with `tools.keys`, using narrow `scope` so steering one track never overwrites another. " +
+	"Retire a key only after its commit lands or the work is verified done (or proven wrong). These keys, your todos and your standing asks stay in view across compaction (`api(\"keys\")` shows full args).";
 
 // The "keys" section for cid, in every thread: the live keys as of the newest pi.compaction entry (or of the start),
 // newest first up to the cap. With { live: true }, returns all live keys now (used by lean wakes, which drop the transcript).

@@ -336,20 +336,10 @@ export const applyAsks = (
 
 // The section's instructions (scripts/standing-rows-check.ts renders the old files with them too).
 export const HOW =
-	"The ledger is this thread's rows of the standing table in log.sqlite (`await tools.standing({ list: true })` reads it whole); " +
-	"no compaction touches it, and it holds only what the user said or confirmed. " +
-	"You keep it current, and you ask rather than guess (the user: \"Threads should be quite obsessive about clarifying with me " +
-	"or others what are persistent instructions versus what is just ephemeral context\"):\n" +
-	"- the user states a standing instruction for this work outright (a design goal or constraint, something ruled out, naming, " +
-	"formatting, always/never, \"I want\", \"the goal is\") or changes one: record it at once in codemode, " +
-	"`await tools.standing({ quote: \"<his exact words, copied from his message>\", how: \"said\", topic: \"<2-5 words>\", replaces: [\"<key>\"] })` " +
-	"(replaces: keys it changes; omit when none). A plainly one-off request (make a PDF, check the inbox) needs nothing.\n" +
-	"- Unclear whether it is standing or just this once (an edit that could be a rule for every version, a preference said " +
-	"in passing): do the work, and ask him in the same reply with a one-tap Qcard: a ```live block of HTML quoting his " +
-	"words, with two buttons whose onclick calls log.send(\"Keep this for every version\") and log.send(\"Just this once\"). On keep, record it with how: " +
-	"\"confirmed\" (quote his original message, with id: its entry id). Never guess silently, either way.\n" +
-	"- Relayed from another thread (a third-person message): if it's unclear, ask that thread (artifact tell); record " +
-	"its answer with how: \"relayed\" (the quote from the relayed message).";
+	"Untouched by compaction; holds only the user's own words. Keep it current and ask rather than guess:\n" +
+	"- Outright standing ask or change: record verbatim via `tools.standing` at its narrowest scope (`replaces` only the specific ask it corrects, never unrelated goals); one-offs need nothing.\n" +
+	"- Unclear whether standing or one-off: do the work and ask in the same reply with a one-tap ```live HTML Qcard calling `log.send(\"Keep this for every version\")` / `log.send(\"Just this once\")`; on keep, record with `how: \"confirmed\"` and the original entry `id`. Never guess silently.\n" +
+	"- Unclear relayed ask: ask the sender (`artifact tell`), then record with `how: \"relayed\"`. (`tools.standing({ list: true })` reads the whole ledger; `api(\"standing\")` shows full args.)";
 
 // The "standing" section for conversation cid: never undefined, so it is present from the first request.
 export const standingSection = (home: string | undefined, cid: number | string): string => {
@@ -407,7 +397,7 @@ export const standingTool = ({ harness, home }: { harness: () => StandingHarness
 			"Record one of the user's standing asks: " +
 			"`quote` must be their exact words from one of their messages in this thread (the newest containing it, or `id`; with how " +
 			"\"relayed\", from a third-person message), `how` \"said\" (he said it outright) or \"confirmed\" (he confirmed it when asked) or " +
-			"\"relayed\"; `replaces`: keys of asks it changes; `standing: false` records only that his message drops the `replaces` asks. " +
+			"\"relayed\"; `replaces`: only the specific keys of asks it changes (never unrelated goals); `standing: false` records only that his message drops the `replaces` asks. " +
 			"Returns the ledger lines changed. `list: true` returns the whole ledger instead, standing and replaced.",
 		parameters: {
 			type: "object",

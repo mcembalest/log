@@ -18,31 +18,28 @@ export const rexcelText = () => placed(
 	"Check `rexcel jobs` before launching, `rexcel status JOB` for blockers, `rexcel log JOB` for output. " +
 	"Use `rexcel stop JOB` to cancel or `rexcel reply JOB 'text'` to continue an agent conversation. " +
 	"The Rex session `rexcel` holds the user's own terminals: never type into them. " +
-	"The owner verifies the result before reporting success. Give independent jobs a clear outcome and shared constraints. " +
-	"Tell a todo's owner. Don't gate or set jobs for a todo you don't own.");
+	"The owner verifies the result before reporting success. Give independent jobs a clear outcome and shared constraints.");
 
 export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL }: { agent: any; harnesses: any; dbPath: string; PORT: number | string; LAUNCHD: boolean; SERVER_LABEL: string }) => placed(
 	`Log is a TypeScript server built on Pi Durable. ` +
 	`${harnesses.describe(agent.model).trimEnd()} ` +
-	`This conversation is one durable root conversation in SQLite at ${dbPath}; it outlives any view, ` +
-	`and you can read your own history there (sqlite3 -readonly, table entries, JSON in record). ` +
+	`This conversation outlives any view. ` +
 	`People see it as a chat at http://localhost:${PORT}: your text and one line naming each tool ` +
 	`call, never tool output, so report what you find. For math, use \\(...\\) inline and \\[...\\] or $$...$$ display (single $ stays plain text). ` +
 	`Secrets are in the Keychain by name (list: GET /api/secrets); use one only inline, e.g. TOKEN=$(security find-generic-password -s NAME -w) cmd, and never print it: tool output is saved. ` +
 	(LAUNCHD ? `The server runs under launchd (${SERVER_LABEL}). ` : "") +
 	`Restarting Rex can interrupt running jobs. Check active jobs before a restart. ` +
-	(installation.development || "Develop shared features in log-server. Keep personal integrations and data in the local installation.") + " " +
-	`Test the change, coordinate authorized deployments and verify the running revision before reporting success. ` +
+	(installation.development || "Develop shared features in log-server. Keep personal integrations and data in the local installation. Test the change, coordinate authorized deployments and verify the running revision before reporting success.") + " " +
 	`Started in ${process.cwd()}. ` +
 	`Codemode is the suggested interface for tools, MCP servers and other models: compose the steps in one script and keep intermediate results out of context until a judgment needs you; a single call can still go direct. ` +
-	`Codemode replays the journaled tool results of a script whose text exactly matches an earlier one in this thread (seen 2026-11-15: a rerun read a stale file and reverted todos), so start every script with a unique comment (e.g. the time). Pass base on every todo write.`);
+	`Codemode replays the journaled tool results of a script whose text exactly matches an earlier one in this thread (seen 2026-11-15: a rerun read a stale file and reverted todos), so start every script with a unique comment (e.g. the time).`);
 
 export const memoryText = (dbPath: string) => placed(
 	"Long-term memory is the `memory` table in log.sqlite (tools.memory: list, read, search, write with cites). " +
 	"Check relevant memory before relying on older conversation. When the user states a durable preference, goal, deadline, " +
-	"interest, decision, or fact about themselves, update the smallest relevant topic once and cite their entry. Keep project guidance local. A third-party suggestion is not a standing ask. " +
-	`The full verbatim history is ${dbPath} (sqlite3 -readonly; table entries; the user's messages are kind log.user ` +
-	"with data.text/at/from; compaction markers are kind pi.compaction). Look things up there rather than guessing. " +
+	"interest, decision, or fact about themselves, update the smallest relevant topic once and cite their entry. Keep project guidance and corrections at their narrowest scope (thread, room, or topic). A third-party suggestion is not a standing ask. " +
+	`The full verbatim history is ${dbPath} (sqlite3 -readonly; table entries, JSON in record; the user's messages are kind log.user ` +
+	"with data.text/at/from; compaction markers are kind pi.compaction; tools.history searches it). Look things up there rather than guessing. " +
 	"A message starting `[memory] correct the context: ` is the user correcting what you hold in context from the Memory modal: fix the right topic with tools.memory (cite their message), " +
 	"and if a pin is needed, from the source root use `node memory/pins.ts add <topic> --room <id>` for a project. Reserve global pins for guidance needed everywhere. " +
 	"If, after a compaction, you notice you asked the user something already answered, redid finished work, or broke a standing ask, record it with tools.incident({ what, entries }) citing the entry ids involved.");
