@@ -259,6 +259,79 @@ export const ACTIVE_RUN_WHERE = `kind = 'run' AND coalesce(status, '') <> 'repla
 	OR (json_extract(record, '$.end') IS NOT NULL AND json_extract(record, '$.end') IS NOT json_extract(record, '$.told'))
 )`;
 
+export interface QueuedRunSteer {
+	text: string;
+	at: number;
+}
+
+const STEER_STORE = "run_steer";
+
+// Atomically append a mid-flight steer message for a running/queued worker (survives concurrent store.write(job)).
+export function queueRunSteer(id: string, text: string, home = logHome()): { count: number; at: number } {
+	const d = db(home);
+	const at = Date.now();
+	d.exec("BEGIN IMMEDIATE");
+	try {
+		const row = d
+			.prepare("SELECT value FROM log_state WHERE store = ?1 AND key = ?2")
+			.get(STEER_STORE, id) as { value?: string } | undefined;
+		let items: QueuedRunSteer[] = [];
+		if (row?.value) {
+			try {
+				const parsed = JSON.parse(row.value);
+				if (Array.isArray(parsed)) items = parsed;
+			} catch {}
+		}
+		items.push({ text, at });
+		d.prepare(
+			"INSERT INTO log_state (store, key, value, at) VALUES (?1, ?2, ?3, ?4) ON CONFLICT(store, key) DO UPDATE SET value = excluded.value, at = excluded.at",
+		).run(STEER_STORE, id, JSON.stringify(items), at);
+		d.exec("COMMIT");
+		return { count: items.length, at };
+	} catch (error) {
+		d.exec("ROLLBACK");
+		throw error;
+	}
+}
+
+export function peekRunSteers(id: string, home = logHome()): QueuedRunSteer[] {
+	if (!existsSync(`${home}/log.sqlite`)) return [];
+	const row = db(home)
+		.prepare("SELECT value FROM log_state WHERE store = ?1 AND key = ?2")
+		.get(STEER_STORE, id) as { value?: string } | undefined;
+	if (!row?.value) return [];
+	try {
+		const parsed = JSON.parse(row.value);
+		return Array.isArray(parsed) ? parsed : [];
+	} catch {
+		return [];
+	}
+}
+
+export function takeRunSteers(id: string, home = logHome()): QueuedRunSteer[] {
+	if (!existsSync(`${home}/log.sqlite`)) return [];
+	const d = db(home);
+	d.exec("BEGIN IMMEDIATE");
+	try {
+		const row = d
+			.prepare("SELECT value FROM log_state WHERE store = ?1 AND key = ?2")
+			.get(STEER_STORE, id) as { value?: string } | undefined;
+		let items: QueuedRunSteer[] = [];
+		if (row?.value) {
+			try {
+				const parsed = JSON.parse(row.value);
+				if (Array.isArray(parsed)) items = parsed;
+			} catch {}
+			d.prepare("DELETE FROM log_state WHERE store = ?1 AND key = ?2").run(STEER_STORE, id);
+		}
+		d.exec("COMMIT");
+		return items;
+	} catch (error) {
+		d.exec("ROLLBACK");
+		throw error;
+	}
+}
+
 // The jobs the server's sweep looks at: not ended yet, or ended and its thread not told.
 export const unsettledRuns = (home = logHome()): string[] =>
 	db(home)
