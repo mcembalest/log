@@ -130,7 +130,7 @@ const maxAge = (xs: Array<number | null>): number | null => {
 	return nums.length ? Math.max(...nums) : null;
 };
 
-const resolveTitles = (db: DatabaseSync, ids: Set<number>, root: number, provided?: ReadonlyMap<number, string>) => {
+export const resolveTitles = (db: DatabaseSync, ids: Set<number>, root: number, provided?: ReadonlyMap<number, string>) => {
 	const out = new Map<number, string>([[root, "Main"], ...(provided ?? [])]);
 	const missing = [...ids].filter((id) => !out.has(id));
 	if (!missing.length || !hasTable(db, "documents") || !hasTable(db, "document_revisions")) return out;

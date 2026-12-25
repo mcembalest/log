@@ -56,6 +56,7 @@ import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCou
 import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
 import { createPluginRegistry } from "./server/plugins.ts";
+import { scopedMcp } from "./server/scoped-mcp.ts";
 import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
 import { rawView } from "./artifacts/raw.ts";
 import { contextView } from "./harness/context.ts";
@@ -793,6 +794,7 @@ const todoWord = async (id, said, draft, { mark = true, note, idempotency }: any
 	return true;
 };
 const plugins = createPluginRegistry()
+	.registerAll(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree)] : [])
 	.registerAll(personalPlugins)
 	.start({ home, dir, port: PORT, harness, thirdInput, ctx, token: API_TOKEN, submitUser: (text, from) => root.submit(userInput(text, from), ctx), note: (text) => root.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx) });
 for (const ext of plugins.extensions()) registry.install(ext);
