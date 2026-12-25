@@ -122,3 +122,265 @@ test("explicit write grants admit one native follow-up and expose only its recei
 	assert.equal((await call("message_submit", args)).structuredContent.acceptance, "duplicate");
 	assert.equal((await call("message_status", receipt)).structuredContent.submissionId, first.submissionId);
 });
+
+test("log.third flows end-to-end across events, entry_read, history_search, multi-app grants, revocation and native receipts", async t => {
+	const home = mkdtempSync(tmpdir() + "/log-mcp-e2e-");
+	const ctx = BACKGROUND_CONTEXT;
+	const harness = await Harness.open(await openNodeSqliteStorage(home + "/log.sqlite"),
+		{ models: createModels({}), registry: createRegistry() }, ctx);
+	const root = await harness.root(ctx);
+	const shared = await harness.createConversation({ ownership: { kind: "ownerless" } }, ctx);
+	const db = new DatabaseSync(home + "/log.sqlite", { readOnly: true });
+	const http = listener({ home, harness, ctx } as any,
+		() => ({ root: root.id, rooms: [{ id: shared.id, title: "Shared" }], artifacts: [] }), db);
+	const oldFollow = process.env.LOG_MCP_FOLLOW_UP;
+	const oldEvents = process.env.LOG_MCP_EVENTS;
+	delete process.env.LOG_MCP_FOLLOW_UP;
+	delete process.env.LOG_MCP_EVENTS;
+	t.after(async () => {
+		if (oldFollow === undefined) delete process.env.LOG_MCP_FOLLOW_UP;
+		else process.env.LOG_MCP_FOLLOW_UP = oldFollow;
+		if (oldEvents === undefined) delete process.env.LOG_MCP_EVENTS;
+		else process.env.LOG_MCP_EVENTS = oldEvents;
+		http.close(); db.close(); await harness.close(ctx); rmSync(home, { recursive: true });
+	});
+	const keyA = randomBytes(32).toString("hex");
+	const keyB = randomBytes(32).toString("hex");
+	const hash = (k: string) => createHash("sha256").update(k).digest("hex");
+	const grantsFile = home + "/mcp-grants.json";
+	const writeGrants = (grants: object[]) => writeFileSync(grantsFile, JSON.stringify(grants));
+	writeGrants([
+		{ app: "alpha", sha256: hash(keyA), threads: [root.id, shared.id], send: [root.id, shared.id] },
+		{ app: "beta", sha256: hash(keyB), threads: [shared.id], send: [] },
+	]);
+	http.listen(0, "127.0.0.1");
+	await once(http, "listening");
+	const base = "http://127.0.0.1:" + (http.address() as { port: number }).port;
+	const url = base + "/mcp";
+	const eventsMeta = {
+		"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+		"io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } },
+	};
+	const rpc = async (key: string, method: string, params: object, expectError = false) => {
+		const isEvents = method.startsWith("events/");
+		const res = await fetch(url, {
+			method: "POST",
+			headers: {
+				...(isEvents ? { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method,
+					...(method === "events/poll" ? { "Mcp-Name": (params as { name?: string }).name ?? "message.created" } : {}) } : {}),
+				authorization: "Bearer " + key,
+				accept: "application/json, text/event-stream",
+				"content-type": "application/json",
+			},
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+		});
+		const raw = await res.text();
+		const data = JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw);
+		if (expectError) {
+			assert.ok(data.error, raw);
+			return data.error;
+		}
+		assert.ok(data.result, raw);
+		return data.result;
+	};
+	const call = (key: string, name: string, args: object) => rpc(key, "tools/call", { name, arguments: args });
+
+	// Opt-in defaults: follow-up tools and events are disabled until explicitly enabled.
+	assert.equal((await rpc(keyA, "tools/list", {})).tools.length, 6);
+	await rpc(keyA, "events/list", { _meta: eventsMeta }, true);
+
+	process.env.LOG_MCP_FOLLOW_UP = "1";
+	process.env.LOG_MCP_EVENTS = "1";
+
+	// App alpha gets write tools; read-only app beta still gets only the 6 read tools.
+	assert.equal((await rpc(keyA, "tools/list", {})).tools.length, 8);
+	assert.equal((await rpc(keyB, "tools/list", {})).tools.length, 6);
+
+	// Seed cursors and commit a real user message + a hidden tool-call-only assistant entry in shared.
+	const sharedCursorA = (await rpc(keyA, "events/poll", { _meta: eventsMeta, name: "message.created", arguments: { thread: shared.id } })).cursor;
+	const sharedCursorB = (await rpc(keyB, "events/poll", { _meta: eventsMeta, name: "message.created", arguments: { thread: shared.id } })).cursor;
+	await rpc(keyB, "events/poll", { _meta: eventsMeta, name: "message.created", arguments: { thread: root.id } }, true);
+
+	let hiddenAssistantId = 0;
+	await shared.commit(async tx => {
+		const u = await tx.appendEntry(shared.id, {
+			kind: "log.user",
+			data: { text: "human hello", at: Date.now() },
+			model: [{ role: "user", content: "human hello", timestamp: Date.now() }],
+		});
+		assert.ok(u.id);
+		const a = await tx.appendEntry(shared.id, {
+			kind: "pi.assistant",
+			model: [{
+				role: "assistant",
+				content: [{ type: "text", text: "" }, { type: "toolCall", id: "c1", name: "bash", arguments: {} }],
+				api: "anthropic-messages",
+				provider: "anthropic",
+				model: "test",
+				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				stopReason: "toolUse",
+				timestamp: Date.now(),
+			}],
+		});
+		hiddenAssistantId = a.id;
+	}, ctx);
+
+	// Alpha submits attributed follow-ups to both shared and root.
+	const subShared = (await call(keyA, "message_submit", { thread: shared.id, nonce: "n-shared", kind: "send", text: "alpha note on shared" })).structuredContent;
+	assert.equal(subShared.acceptance, "submitted");
+	assert.equal(subShared.delivery, "placed");
+	assert.ok(subShared.entry);
+	assert.equal(subShared.review, "unknown");
+	assert.equal(subShared.completion, "unknown");
+
+	const subRoot = (await call(keyA, "message_submit", { thread: root.id, nonce: "n-root", kind: "send", text: "alpha secret on root" })).structuredContent;
+	assert.equal(subRoot.acceptance, "submitted");
+	assert.ok(subRoot.entry);
+
+	// Native receipt check by alpha.
+	const receiptA = (await call(keyA, "message_status", { thread: shared.id, nonce: "n-shared" })).structuredContent;
+	assert.equal(receiptA.submissionId, subShared.submissionId);
+	assert.equal(receiptA.entry, subShared.entry);
+
+	// Events poll on shared returns human user + alpha log.third (skipping empty-text toolCall assistant).
+	const pollA = await rpc(keyA, "events/poll", { _meta: eventsMeta, name: "message.created", arguments: { thread: shared.id }, cursor: sharedCursorA });
+	const pollB = await rpc(keyB, "events/poll", { _meta: eventsMeta, name: "message.created", arguments: { thread: shared.id }, cursor: sharedCursorB });
+	assert.equal(pollA.events.length, 2);
+	assert.deepEqual(pollB.events.map((e: any) => e.data.entityId), pollA.events.map((e: any) => e.data.entityId));
+	assert.ok(!pollA.events.some((e: any) => e.data.entityId === hiddenAssistantId));
+	const thirdEventId = pollA.events.at(-1).data.entityId;
+	assert.equal(thirdEventId, subShared.entry);
+
+	// Follow event -> entry_read & history_search for BOTH alpha and beta with explicit third-person provenance.
+	for (const key of [keyA, keyB]) {
+		const readThird = (await call(key, "entry_read", { thread: shared.id, id: thirdEventId })).structuredContent;
+		assert.equal(readThird.role, "third_person");
+		assert.equal(readThird.source, "log.third");
+		assert.equal(readThird.thirdPerson, true);
+		assert.equal(readThird.by, "MCP app alpha / send");
+		assert.match(readThird.text, /alpha note on shared/);
+
+		// Hidden empty-text assistant entry is not readable.
+		assert.equal((await call(key, "entry_read", { thread: shared.id, id: hiddenAssistantId })).isError, true);
+
+		// history_search distinguishes role=third_person from role=user.
+		const thirdHits = (await call(key, "history_search", { thread: shared.id, query: "alpha note", role: "third_person" })).structuredContent.matches;
+		assert.equal(thirdHits.length, 1);
+		assert.equal(thirdHits[0].id, thirdEventId);
+		assert.equal(thirdHits[0].role, "third_person");
+		assert.equal(thirdHits[0].thirdPerson, true);
+		assert.equal(thirdHits[0].by, "MCP app alpha / send");
+
+		const userHits = (await call(key, "history_search", { thread: shared.id, query: "alpha note", role: "user" })).structuredContent.matches;
+		assert.equal(userHits.length, 0);
+		const humanHits = (await call(key, "history_search", { thread: shared.id, query: "human hello", role: "user" })).structuredContent.matches;
+		assert.equal(humanHits.length, 1);
+		assert.equal(humanHits[0].role, "user");
+		assert.equal(humanHits[0].thirdPerson, undefined);
+	}
+
+	// Beta cannot read or search root's log.third entry.
+	assert.equal((await call(keyB, "entry_read", { thread: root.id, id: subRoot.entry })).isError, true);
+	assert.equal((await call(keyB, "history_search", { thread: root.id, query: "alpha secret" })).isError, true);
+
+	// replyTo accepts visible log.third and rejects hidden toolCall-only assistant entry.
+	const replyOk = (await call(keyA, "message_submit", { thread: shared.id, nonce: "n-reply-ok", kind: "reply", replyTo: thirdEventId, text: "follow up" })).structuredContent;
+	assert.equal(replyOk.acceptance, "submitted");
+	assert.equal((await call(keyA, "message_submit", { thread: shared.id, nonce: "n-reply-bad", kind: "reply", replyTo: hiddenAssistantId, text: "nope" })).isError, true);
+
+	// Grant beta send on shared: beta still cannot see alpha's native receipt for the same nonce.
+	writeGrants([
+		{ app: "alpha", sha256: hash(keyA), threads: [root.id, shared.id], send: [root.id, shared.id] },
+		{ app: "beta", sha256: hash(keyB), threads: [shared.id], send: [shared.id] },
+	]);
+	assert.equal((await call(keyB, "message_status", { thread: shared.id, nonce: "n-shared" })).isError, true);
+
+	// Revoke beta completely and revoke alpha's send on shared while preserving alpha's read grant.
+	writeGrants([
+		{ app: "alpha", sha256: hash(keyA), threads: [root.id, shared.id], send: [root.id] },
+	]);
+	const revokedRes = await fetch(url, {
+		method: "POST",
+		headers: { authorization: "Bearer " + keyB, accept: "application/json, text/event-stream", "content-type": "application/json" },
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "entry_read", arguments: { thread: shared.id, id: thirdEventId } } }),
+	});
+	assert.equal(revokedRes.status, 401);
+	assert.match(revokedRes.headers.get("www-authenticate") ?? "", /^Bearer\b/);
+	assert.equal((await call(keyA, "entry_read", { thread: shared.id, id: thirdEventId })).structuredContent.id, thirdEventId);
+	assert.equal((await call(keyA, "message_submit", { thread: shared.id, nonce: "n-after-revoke", kind: "send", text: "blocked" })).isError, true);
+	assert.equal((await call(keyA, "message_status", { thread: shared.id, nonce: "n-shared" })).isError, true);
+});
+
+test("HTTP status conformance, maxAgeMs filtering, and history_search before=1", async t => {
+	const home = mkdtempSync(tmpdir() + "/log-mcp-conf-");
+	const db = new DatabaseSync(":memory:");
+	const now = Date.now();
+	const old = now - 600_000;
+	db.exec(`
+		CREATE TABLE entries(id,conversation_id,commit_seq,record);
+		INSERT INTO entries VALUES
+			(1,2,1,'{"kind":"log.third","data":{"text":"stale","at":${old},"by":"mail"}}'),
+			(2,2,2,'{"kind":"log.third","data":{"text":"fresh","at":${now},"by":"mail"}}');
+	`);
+	const key = randomBytes(32).toString("hex");
+	writeFileSync(home + "/mcp-grants.json", JSON.stringify([{
+		app: "conf", sha256: createHash("sha256").update(key).digest("hex"), threads: [2],
+	}]));
+	const http = listener({ home, harness: { conversation: () => ({ entries: async () => ({ items: [] }) }) } } as any,
+		() => ({ root: 1, rooms: [{ id: 2 }], artifacts: [] }), db);
+	const oldEvents = process.env.LOG_MCP_EVENTS;
+	process.env.LOG_MCP_EVENTS = "1";
+	t.after(() => {
+		if (oldEvents === undefined) delete process.env.LOG_MCP_EVENTS;
+		else process.env.LOG_MCP_EVENTS = oldEvents;
+		http.close(); db.close(); rmSync(home, { recursive: true });
+	});
+	http.listen(0, "127.0.0.1");
+	await once(http, "listening");
+	const base = "http://127.0.0.1:" + (http.address() as { port: number }).port;
+
+	const getRes = await fetch(base + "/mcp", { method: "GET" });
+	assert.equal(getRes.status, 405);
+	assert.equal(getRes.headers.get("allow"), "POST");
+	const delRes = await fetch(base + "/mcp", { method: "DELETE" });
+	assert.equal(delRes.status, 405);
+	assert.equal(delRes.headers.get("allow"), "POST");
+	assert.equal((await fetch(base + "/other", { method: "POST" })).status, 404);
+	assert.equal((await fetch(base + "/mcp", { method: "POST", headers: { origin: "http://evil.example" } })).status, 403);
+	const unauth = await fetch(base + "/mcp", { method: "POST" });
+	assert.equal(unauth.status, 401);
+	assert.match(unauth.headers.get("www-authenticate") ?? "", /^Bearer\b/);
+
+	const _meta = {
+		"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+		"io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } },
+	};
+	const pollRes = await fetch(base + "/mcp", {
+		method: "POST",
+		headers: {
+			"MCP-Protocol-Version": "2026-07-28",
+			"Mcp-Method": "events/poll",
+			"Mcp-Name": "message.created",
+			authorization: "Bearer " + key,
+			accept: "application/json, text/event-stream",
+			"content-type": "application/json",
+		},
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "events/poll",
+			params: { _meta, name: "message.created", arguments: { thread: 2 }, cursor: "message.created/2/0/0", maxAgeMs: 60_000 } }),
+	});
+	const pollRaw = await pollRes.text();
+	const poll = JSON.parse(pollRaw.match(/^data: (.*)$/m)?.[1] ?? pollRaw).result;
+	assert.equal(poll.truncated, true);
+	assert.deepEqual(poll.events.map((e: any) => e.data.entityId), [2]);
+	assert.equal(poll.events[0].timestamp, new Date(now).toISOString());
+
+	const searchRes = await fetch(base + "/mcp", {
+		method: "POST",
+		headers: { authorization: "Bearer " + key, accept: "application/json, text/event-stream", "content-type": "application/json" },
+		body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call",
+			params: { name: "history_search", arguments: { thread: 2, query: "x", before: 1 } } }),
+	});
+	const searchRaw = await searchRes.text();
+	const search = JSON.parse(searchRaw.match(/^data: (.*)$/m)?.[1] ?? searchRaw).result;
+	assert.deepEqual(search.structuredContent.matches, []);
+});

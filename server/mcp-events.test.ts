@@ -33,6 +33,40 @@ test("events skip private records and replay across restart with ties, gaps and 
 		assert.throws(() => read("message.created/3/1/1"));
 		const versions = replay(db, "artifact.version_created", 2, "artifact.version_created/2/0/0", 10);
 		assert.deepEqual(versions.events.map(e => e.data.version), [1,2]);
+		assert.throws(() => read("message.created/2/0/1"));
+	} finally {
+		db.close();
+		rmSync(dir, { recursive: true });
+	}
+});
+
+test("events align with visible messages: include log.third, skip empty-text turns, and emit stored timestamps", () => {
+	const dir = mkdtempSync(tmpdir() + "/log-events-vis-");
+	const db = new DatabaseSync(dir + "/test.sqlite");
+	try {
+		const t1 = Date.UTC(2026, 11, 25, 12, 0, 0);
+		const t2 = Date.UTC(2026, 11, 25, 12, 1, 0);
+		const t3 = Date.UTC(2026, 11, 25, 12, 2, 0);
+		db.exec(`CREATE TABLE entries(id,conversation_id,commit_seq,record);
+			CREATE TABLE documents(id,owner_id,scope_kind,kind);
+			CREATE TABLE document_revisions(document_id,seq,kind,content,version);
+			INSERT INTO entries VALUES
+				(1,2,1,'{"kind":"log.user","data":{"text":"","at":${t1}}}'),
+				(2,2,2,'{"kind":"pi.assistant","model":[{"role":"assistant","content":[{"type":"text","text":""},{"type":"toolCall","name":"bash"}],"timestamp":${t1}}]}'),
+				(3,2,3,'{"kind":"log.third","data":{"text":"note","at":${t2},"by":"MCP app alpha / send"}}'),
+				(4,2,4,'{"kind":"pi.assistant","model":[{"role":"assistant","content":[{"type":"text","text":"answer"}],"timestamp":${t3}}]}');
+			INSERT INTO documents VALUES(9,2,'conversation','rexcel.artifact');
+			INSERT INTO document_revisions VALUES
+				(9,5,'base','{"version":1,"versions":[{"n":1,"at":${t1}}]}',1),
+				(9,6,'delta','[["s",["version"],2],["p",["versions"],1,0,[{"n":2,"at":${t2}}]]]',1);`);
+		const msgs = replay(db, "message.created", 2, "message.created/2/0/0", 10);
+		assert.deepEqual(msgs.events.map(e => e.data.entityId), [3, 4]);
+		assert.equal(msgs.events[0].timestamp, new Date(t2).toISOString());
+		assert.equal(msgs.events[1].timestamp, new Date(t3).toISOString());
+		const arts = replay(db, "artifact.version_created", 2, "artifact.version_created/2/0/0", 10);
+		assert.deepEqual(arts.events.map(e => e.data.version), [1, 2]);
+		assert.equal(arts.events[0].timestamp, new Date(t1).toISOString());
+		assert.equal(arts.events[1].timestamp, new Date(t2).toISOString());
 	} finally {
 		db.close();
 		rmSync(dir, { recursive: true });
