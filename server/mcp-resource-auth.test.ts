@@ -193,3 +193,80 @@ test("RFC 7662 opaque token introspection enforces active, issuer, audience, sub
 	assert.equal(await verify("Bearer short"), undefined);
 	assert.equal(lastCall, undefined);
 });
+
+test("opt-in tsidp v0.0.23 introspection profile validates [client_id, resource] aud, OIDC-only scopes, and local-only Log permissions", async () => {
+	const config = gatewayConfig.parse({
+		resource: "https://mcp-edge.example.ts.net/mcp",
+		issuer: "https://idp.example.ts.net",
+		introspection: {
+			endpoint: "https://idp.example.ts.net/introspect",
+			clientId: "tsidp-client-1",
+			clientSecret: "s".repeat(32),
+			profile: "tsidp",
+		},
+		listenPort: 5556,
+		backendPort: 5557,
+		grantsFile: "/example/grants.json",
+		clients: [
+			{ app: "ro-app", clientId: "tsidp-client-ro", subject: "1234567890", localToken: "r".repeat(40) },
+			{ app: "rw-app", clientId: "tsidp-client-rw", subject: "1234567890", localToken: "w".repeat(40), scopes: ["log.read", "log.write"] },
+		],
+	});
+
+	const iat = Math.floor(Date.now() / 1000);
+	const opaque = "tsidp_v0023_opaque_token_" + "t".repeat(24);
+	let nextBody: unknown = {};
+	const verify = verifier(config, undefined, async () =>
+		new Response(JSON.stringify(nextBody), { status: 200, headers: { "content-type": "application/json" } }));
+
+	// Exact tsidp v0.0.23 wire payload: aud=[client_id, resource], exp=iat+300, nbf=iat-300, scope="openid".
+	const baseRo = {
+		active: true,
+		iss: config.issuer,
+		sub: "1234567890",
+		client_id: "tsidp-client-ro",
+		exp: iat + 300,
+		iat,
+		nbf: iat - 300,
+		token_type: "Bearer",
+		jti: "jti-001",
+		aud: ["tsidp-client-ro", config.resource],
+		scope: "openid",
+	};
+	nextBody = baseRo;
+	const okRo = await verify("Bearer " + opaque);
+	assert.equal(okRo?.client.app, "ro-app");
+	assert.equal(okRo?.permitted, true);
+	// Local binding defaults to log.read only (never grants log.write / log.events.webhook).
+	assert.deepEqual([...(okRo?.scopes ?? [])], ["log.read"]);
+
+	// Standard OIDC scopes alongside openid are accepted; local rw binding gets its opted-in scopes.
+	nextBody = { ...baseRo, client_id: "tsidp-client-rw", aud: ["tsidp-client-rw", config.resource], scope: "openid profile email offline_access" };
+	const okRw = await verify("Bearer " + opaque);
+	assert.equal(okRw?.client.app, "rw-app");
+	assert.deepEqual([...(okRw?.scopes ?? [])], ["log.read", "log.write"]);
+
+	// Rejects missing resource in aud, foreign extra audience, non-array/empty aud, missing openid, non-OIDC scope, wrong client/sub/iss, expired, future nbf, cnf, inactive.
+	for (const bad of [
+		{ ...baseRo, aud: ["tsidp-client-ro"] },
+		{ ...baseRo, aud: ["tsidp-client-ro", config.resource, "https://foreign.example/mcp"] },
+		{ ...baseRo, aud: config.resource },
+		{ ...baseRo, aud: [] },
+		{ ...baseRo, aud: [123, config.resource] },
+		{ ...baseRo, scope: "profile email" },
+		{ ...baseRo, scope: "" },
+		{ ...baseRo, scope: "openid log.read" },
+		{ ...baseRo, scope: "openid admin" },
+		{ ...baseRo, client_id: "tsidp-client-rw" }, // aud still has tsidp-client-ro -> foreign to client_id!
+		{ ...baseRo, sub: "9999999999" },
+		{ ...baseRo, iss: "https://other.example.ts.net" },
+		{ ...baseRo, exp: iat - 1 },
+		{ ...baseRo, exp: iat + 4000 },
+		{ ...baseRo, nbf: iat + 120 },
+		{ ...baseRo, cnf: { jkt: "x" } },
+		{ ...baseRo, active: false },
+	]) {
+		nextBody = bad;
+		assert.equal(await verify("Bearer " + opaque), undefined, JSON.stringify(bad));
+	}
+});

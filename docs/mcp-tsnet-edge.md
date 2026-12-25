@@ -35,7 +35,10 @@ Every request is checked at the edge before reading the body or dialing loopback
 Primary authentication stays in `server/mcp-gateway.ts` + `server/mcp-resource-auth.ts` (`log.read` default, opt-in `log.write` / `log.events.webhook`, header-vs-JSON-RPC checks, and SSRF-hardened callbacks):
 
 - **Default (`jwksUri`):** verifies short-lived `at+jwt` access tokens against the approved IdP's HTTPS JWKS.
-- **Optional RFC 7662 introspection (`introspection`):** if an approved opaque-token IdP (such as `tsidp`) is chosen later, configure `introspection: { endpoint, clientId, clientSecret }` in the private gateway config. Introspection enforces the same `active === true`, `iss`, single-string `aud === resource`, `sub` + `client_id` binding, `<= 1h` lifetime, `cnf === undefined`, and `scope` intersection invariants.
+- **Optional RFC 7662 introspection (`introspection`):** if an approved opaque-token IdP is chosen later, configure `introspection: { endpoint, clientId, clientSecret, profile?: "strict" | "tsidp" }` in the private gateway config:
+  - `profile: "strict"` (default): enforces `active === true`, `iss`, single-string `aud === resource`, `sub` + `client_id` binding, `<= 1h` lifetime, `cnf === undefined`, and `scope` intersection with `client.scopes`.
+  - `profile: "tsidp"` (opt-in for `tailscale/tsidp v0.0.23`): adapts to `tsidp`'s exact wire format (`aud: [client_id, ...resources]` string array and OIDC-only scopes `openid|email|profile|offline_access`). Requires `config.resource` in `aud` with every audience strictly in `{client_id, config.resource}`, requires `openid` + standard OIDC scopes only, advertises `scopes_supported: ["openid"]` in protected-resource metadata, and derives effective Log scopes (`log.read` default; opt-in `log.write`/`log.events.webhook`) strictly from operator-provisioned local `client.scopes` + `grantsFile`.
+  - **`tsidp v0.0.23` operator prerequisites:** pre-register `client_id`/`client_secret` (DCR `/register` returns `401` over Funnel), grant the canonical MCP resource URL via tailnet ACL `tailscale.com/cap/tsidp`, and run user consent on a tailnet device (`/authorize` returns `401` over Funnel while `/token` and `/introspect` serve the client/RS).
 
 ## Explicit off-by-default synthetic-only canary mode
 

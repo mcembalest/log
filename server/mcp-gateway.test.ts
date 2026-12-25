@@ -502,3 +502,90 @@ test("OAuth gateway supports optional RFC 7662 opaque introspection without weak
 	assert.equal(writeRes.status, 403);
 	assert.match(writeRes.challenge!, /scope="log\.write", error="insufficient_scope"/);
 });
+
+test("OAuth gateway tsidp v0.0.23 profile advertises openid metadata, validates [client_id, resource] aud, and enforces local-only scopes", async t => {
+	const home = mkdtempSync(tmpdir() + "/mcp-tsidp-");
+	const grantsFile = home + "/mcp-grants.json";
+	const db = new DatabaseSync(":memory:");
+	const servers: Server[] = [];
+	t.after(() => {
+		for (const s of servers) s.close();
+		db.close();
+		rmSync(home, { recursive: true, force: true });
+	});
+	const localToken = randomBytes(32).toString("hex");
+	writeFileSync(grantsFile, JSON.stringify([{
+		app: "tsidp-ro",
+		threads: [2],
+		sha256: createHash("sha256").update(localToken).digest("hex"),
+	}]), { mode: 0o600 });
+	const backend = listener({ home } as any, () => ({ root: 1, rooms: [{ id: 2, title: "synth-tsidp" }], artifacts: [] }), db);
+	servers.push(backend);
+	const backendPort = await bind(backend);
+
+	const host = "mcp-tsidp.example.ts.net";
+	const resource = "https://" + host + "/mcp";
+	const issuer = "https://idp.example.ts.net";
+	const iat = Math.floor(Date.now() / 1000);
+	const goodToken = "tsidp_good_opaque_token_" + "7".repeat(24);
+	const missingResToken = "tsidp_no_res_opaque_token_" + "8".repeat(24);
+	const foreignAudToken = "tsidp_foreign_aud_token_" + "9".repeat(24);
+
+	const mockFetch = async (_input: string, init: RequestInit) => {
+		const tok = new URLSearchParams(String(init.body ?? "")).get("token");
+		const common = {
+			active: true, iss: issuer, sub: "1234567890", client_id: "client-tsidp",
+			exp: iat + 300, iat, nbf: iat - 300, token_type: "Bearer", jti: "jti-gw", scope: "openid",
+		};
+		const body = tok === goodToken ? { ...common, aud: ["client-tsidp", resource] }
+			: tok === missingResToken ? { ...common, aud: ["client-tsidp"] }
+			: tok === foreignAudToken ? { ...common, aud: ["client-tsidp", resource, "https://other.example/mcp"] }
+			: { active: false };
+		return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+	};
+	const proxy = gateway({
+		resource, issuer,
+		introspection: { endpoint: "https://idp.example.ts.net/introspect", clientId: "rs", clientSecret: "s".repeat(24), profile: "tsidp" },
+		listenPort: 5519, backendPort, grantsFile,
+		clients: [{ app: "tsidp-ro", clientId: "client-tsidp", subject: "1234567890", localToken, scopes: ["log.read"] }],
+	}, undefined, mockFetch);
+	servers.push(proxy);
+	const port = await bind(proxy);
+
+	const call = (token: string, path: string, body?: object) => new Promise<{ status: number; raw: string; challenge?: string }>((resolve, reject) => {
+		const req = request({
+			hostname: "127.0.0.1", port, path, method: body ? "POST" : "GET",
+			headers: { host, ...(body && { "content-type": "application/json" }), ...(token && { authorization: "Bearer " + token }) },
+		}, res => {
+			let raw = "";
+			res.setEncoding("utf8").on("data", p => { raw += p; }).on("end", () =>
+				resolve({ status: res.statusCode!, raw, challenge: res.headers["www-authenticate"] }));
+		});
+		req.on("error", reject);
+		req.end(body ? JSON.stringify(body) : undefined);
+	});
+
+	// Protected resource metadata advertises ["openid"] under tsidp profile.
+	const meta = JSON.parse((await call("", "/.well-known/oauth-protected-resource/mcp")).raw);
+	assert.deepEqual(meta, { resource, authorization_servers: [issuer], bearer_methods_supported: ["header"], scopes_supported: ["openid"] });
+
+	const tree = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "thread_tree", arguments: {} } };
+	const unauth = await call("", "/mcp", tree);
+	assert.equal(unauth.status, 401);
+	assert.match(unauth.challenge!, /scope="openid"/);
+
+	// Missing resource or extra foreign audience in aud -> 401.
+	assert.equal((await call(missingResToken, "/mcp", tree)).status, 401);
+	assert.equal((await call(foreignAudToken, "/mcp", tree)).status, 401);
+
+	// Valid tsidp token reads synthetic thread; write & webhook still fail with 403 insufficient_scope.
+	const okRes = await call(goodToken, "/mcp", tree);
+	assert.equal(okRes.status, 200);
+	assert.match(okRes.raw, /synth-tsidp/);
+	const writeRes = await call(goodToken, "/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "message_submit", arguments: {} } });
+	assert.equal(writeRes.status, 403);
+	assert.match(writeRes.challenge!, /scope="log\.write", error="insufficient_scope"/);
+	const hookRes = await call(goodToken, "/mcp", { jsonrpc: "2.0", id: 3, method: "events/subscribe", params: {} });
+	assert.equal(hookRes.status, 403);
+	assert.match(hookRes.challenge!, /scope="log\.events\.webhook", error="insufficient_scope"/);
+});

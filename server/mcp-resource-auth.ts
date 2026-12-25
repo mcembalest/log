@@ -30,6 +30,7 @@ const introspectionConfig = z.strictObject({
 	endpoint: https,
 	clientId: z.string().min(1).max(256),
 	clientSecret: z.string().min(16).max(512),
+	profile: z.enum(["strict", "tsidp"]).default("strict"),
 });
 export const gatewayConfig = z.strictObject({
 	resource: https.refine(value => new URL(value).pathname === "/mcp"),
@@ -43,6 +44,7 @@ export const gatewayConfig = z.strictObject({
 }).refine(c => Boolean(c.jwksUri || c.introspection) && c.listenPort !== c.backendPort &&
 	(["clientId", "app", "localToken"] as const).every(k => new Set(c.clients.map(v => v[k])).size === c.clients.length));
 export type GatewayConfig = z.infer<typeof gatewayConfig>;
+export type GatewayConfigInput = z.input<typeof gatewayConfig>;
 export type Binding = z.infer<typeof binding>;
 export type IntrospectFetch = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -77,12 +79,14 @@ export function grantSnapshot(config: GatewayConfig, client: Binding): string | 
 	} catch { return; }
 }
 
+const OIDC_STANDARD_SCOPES = new Set(["openid", "email", "profile", "offline_access"]);
+
 function bindVerifiedClaims(config: GatewayConfig, claims: {
 	sub?: unknown; client_id?: unknown; aud?: unknown; iss?: unknown;
 	exp?: unknown; iat?: unknown; nbf?: unknown; scope?: unknown; cnf?: unknown;
-}) {
+}, profile: "strict" | "tsidp" = "strict") {
 	const now = Math.floor(Date.now() / 1000);
-	if (claims.iss !== config.issuer || claims.aud !== config.resource || claims.cnf !== undefined) return;
+	if (claims.iss !== config.issuer || claims.cnf !== undefined) return;
 	if (typeof claims.exp !== "number" || !Number.isInteger(claims.exp) || claims.exp <= now || claims.exp - now > 3600) return;
 	if (claims.iat !== undefined) {
 		if (typeof claims.iat !== "number" || !Number.isInteger(claims.iat) || claims.iat > now + 60 || claims.exp - claims.iat > 3600) return;
@@ -91,6 +95,23 @@ function bindVerifiedClaims(config: GatewayConfig, claims: {
 	if (typeof claims.sub !== "string" || typeof claims.client_id !== "string") return;
 	const client = config.clients.find(c => c.clientId === claims.client_id && c.subject === claims.sub);
 	if (!client) return;
+
+	if (profile === "tsidp") {
+		// tsidp v0.0.23 emits aud: [client_id, ...resources] and OIDC-only scopes.
+		// Require config.resource in aud, reject any foreign audience outside {client_id, resource},
+		// require openid + standard OIDC scopes only, and derive Log scopes strictly from local binding.
+		if (!Array.isArray(claims.aud) || claims.aud.length === 0) return;
+		const allowedAud = new Set([claims.client_id, config.resource]);
+		if (!claims.aud.every((a): a is string => typeof a === "string" && allowedAud.has(a))) return;
+		if (!claims.aud.includes(config.resource)) return;
+		if (typeof claims.scope !== "string") return;
+		const tokenScopes = claims.scope.split(" ").filter(Boolean);
+		if (!tokenScopes.includes("openid") || !tokenScopes.every(s => OIDC_STANDARD_SCOPES.has(s))) return;
+		const scopes = new Set<GatewayScope>(client.scopes);
+		return { client, permitted: scopes.has(scope), scopes, expires: claims.exp * 1000 };
+	}
+
+	if (claims.aud !== config.resource) return;
 	const tokenScopes = new Set(typeof claims.scope === "string" ? claims.scope.split(" ").filter(Boolean) : []);
 	const scopes = new Set<GatewayScope>(client.scopes.filter(s => tokenScopes.has(s)));
 	const permitted = scopes.has(scope);
@@ -123,7 +144,7 @@ async function introspectOpaque(config: GatewayConfig, token: string, fetchFn: I
 		if (text.length > 16384) return;
 		const data = JSON.parse(text) as Record<string, unknown>;
 		if (data?.active !== true) return;
-		return bindVerifiedClaims(config, data);
+		return bindVerifiedClaims(config, data, cfg.profile);
 	} catch { return; }
 }
 
