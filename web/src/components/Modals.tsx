@@ -58,9 +58,9 @@ function Layer({ stack, i, artifact, ...props }: Props & { stack: Entry[]; i: nu
 }
 
 // A stable target: a new object each render would look like a new link to the viewer.
-function FileModal({ path, line, md, onClose }: { path: string; line?: number; md: MarkdownSetup; onClose: () => void }) {
+function FileModal({ path, line, md, jump, onClose }: { path: string; line?: number; md: MarkdownSetup; jump: (id: number) => void; onClose: () => void }) {
   const target = useMemo(() => ({ path, line }), [path, line])
-  return <FileViewer target={target} md={md} onClose={onClose} />
+  return <FileViewer target={target} md={md} jump={jump} onClose={onClose} />
 }
 
 function One({ e, md, todos, send, jump }: Props & { e: Entry }) {
@@ -72,7 +72,7 @@ function One({ e, md, todos, send, jump }: Props & { e: Entry }) {
     case "file":
       if (m.owner) return <Doc owner={m.owner} path={m.path} md={md} jump={jump} onClose={close} />
       if (navOn && m.path === LIBRARY && !m.line) return <LibraryNav onClose={close} />
-      return <FileModal path={m.path} line={m.line} md={md} onClose={close} />
+      return <FileModal path={m.path} line={m.line} md={md} jump={jump} onClose={close} />
     case "artifacts":
       return <ArtifactsNav onClose={close} />
     case "artifact":

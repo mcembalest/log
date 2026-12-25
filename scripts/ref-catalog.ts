@@ -21,7 +21,7 @@ const hash = (s: string): string => createHash("sha256").update(s).digest("hex")
 const HEADER = `# Ref
 
 Canonical local library: docs, reading and research topics. \`.txt\` beside each PDF is extracted text for grep.
-Generated from log.sqlite (store ref-catalog) by ~/Code/log/scripts/ref-catalog.ts; edit with it, not by hand.
+Generated from log.sqlite (store ref-catalog) by scripts/ref-catalog.ts; edit with it, not by hand.
 
 `;
 // Entries grouped by section (sections in order of their first entry), then by order, then key: a section's entries

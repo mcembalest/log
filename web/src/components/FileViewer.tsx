@@ -7,15 +7,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import Markdown, { type Components } from "react-markdown"
 import type { PluggableList } from "unified"
-import { ChevronRight, Download, Ellipsis, ListTree, Lock, MessagesSquare, SquarePen } from "lucide-react"
+import { ChevronRight, Download, Ellipsis, ListTree, Lock, SquarePen } from "lucide-react"
 import { DiskFileIcon, diskSpec, FormatTag } from "@/components/FileIcon"
 import { FileEntryPeek } from "@/components/nav/FilePeek"
 import { ago, PeekTrigger } from "@/components/nav/Peek"
 import { JumpTo, Pdf, Where } from "@/components/PdfViewer"
 import { ZoomControls, ZoomResetButton, useReaderZoom } from "@/components/ReaderZoom"
+import { RefProvenance } from "@/components/RefProvenance"
 import { toast } from "sonner"
-import { openArtifact, rootOf, useArtifactCatalog } from "@/components/ArtifactCard"
-import { type Mention, mentionsOf } from "@/lib/mentions"
+import { openArtifact } from "@/components/ArtifactCard"
 import { download, prepare } from "@/lib/download"
 import { cn } from "@/lib/utils"
 import { type FileTarget, fileUrl, fileVersion, resolveFrom } from "@/lib/files"
@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button"
 import { Modal, type ModalProps } from "@/components/Modal"
 import { SystemIcon } from "@/components/systems"
 import { useMobile } from "@/lib/mobile"
-import { LIBRARY, replaceTop } from "@/lib/modals"
+import { LIBRARY } from "@/lib/modals"
 import { setView } from "@/lib/view"
 import {
   DropdownMenu,
@@ -773,50 +773,12 @@ function DownloadButton({ path, className }: { path: string; className: string }
   )
 }
 
-// A Library item is read alone; this opens it beside a thread that mentions it (nav/Doc), loaded on demand when opened.
-function Threads({ path, className }: { path: string; className: string }) {
-  const root = rootOf(useArtifactCatalog().rooms)
-  const [ms, setMs] = useState<Mention[] | null>()
-  const loadMentions = () => {
-    setMs(undefined)
-    mentionsOf(path).then(
-      (m) => setMs(m.filter((x) => x.thread !== root)),
-      () => setMs(null),
-    )
-  }
-  return (
-    <DropdownMenu onOpenChange={(o) => o && loadMentions()}>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" title="Threads that mention this" aria-label="Threads that mention this" data-threads className={className}>
-          <MessagesSquare />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64">
-        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Open beside a thread that mentions it</DropdownMenuLabel>
-        {ms === null ? (
-          <DropdownMenuItem onSelect={(e) => { e.preventDefault(); loadMentions() }}>Couldn’t load threads. Retry</DropdownMenuItem>
-        ) : ms === undefined ? (
-          <div className="px-2 py-1.5 text-xs text-muted-foreground">Loading…</div>
-        ) : ms.length ? (
-          ms.map((m) => (
-            <DropdownMenuItem key={m.thread} onSelect={() => replaceTop({ kind: "file", path, owner: m.thread })}>
-              <span className="truncate">{m.title}</span>
-              <span className="ml-auto pl-2 text-xs text-muted-foreground tabular-nums">{m.count}</span>
-            </DropdownMenuItem>
-          ))
-        ) : (
-          <div className="px-2 py-1.5 text-xs text-muted-foreground">No threads mention this.</div>
-        )}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
 // Frame: what to draw the viewer in, the Modal by default; the nav shell's #doc puts it beside a thread (components/nav/Doc).
 export default function FileViewer({
   target,
   md,
   onClose,
+  jump,
   Frame = Modal,
   asArtifact: offerArtifact = true,
   threads = true,
@@ -824,6 +786,7 @@ export default function FileViewer({
   target: FileTarget
   md: MarkdownSetup
   onClose: () => void
+  jump?: (id: number) => void
   Frame?: React.ComponentType<ModalProps>
   asArtifact?: boolean // false: no "Open as artifact"
   threads?: boolean // false: already beside a thread (nav/Doc), so no Threads button
@@ -917,7 +880,7 @@ export default function FileViewer({
 
   const actions = (
     <>
-      {threads && reading && /^~\/Ref\//.test(shownPath) && <Threads key={shownPath} path={shownPath} className={icon} />}
+      {threads && reading && /^~\/Ref\//.test(shownPath) && <RefProvenance key={shownPath} path={shownPath} className={icon} jump={jump} />}
       {reading && meta.kind === "pdf" && (
         <DownloadButton path={shownPath} className={icon} />
       )}

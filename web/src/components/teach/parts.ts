@@ -232,11 +232,12 @@ export const PARTS: Part[] = [
   },
   {
     id: "ref/mentions",
-    name: "Threads that mention this",
-    lines: ["The threads whose words name this file, found in their entries; one tap opens the item beside that thread."],
+    name: "Source, citations & threads",
+    lines: ["Follow a Ref source to its versioned fingerprint, catalog note, citing artifacts, decisions/memory, threads and todos; one tap opens the item beside a thread or jumps to what it influenced."],
     links: [
       { file: "ref/mentions.ts", sym: "makeMentions", does: "which threads mention a file" },
-      { file: "web/src/components/FileViewer.tsx", sym: "mentionsOf", does: "the button" },
+      { file: "ref/provenance.ts", sym: "makeProvenance", does: "versioned source, catalog, artifacts, memory and todos" },
+      { file: "web/src/components/RefProvenance.tsx", sym: "RefProvenance", does: "the provenance popover" },
     ],
   },
   {
