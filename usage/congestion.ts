@@ -65,6 +65,8 @@ export interface OwnerCongestion {
 }
 
 export interface CongestionOptions {
+	// For compact interactive snapshots only. Full dashboards and alerts remain exhaustive.
+	onPartial?: () => void;
 	home?: string;
 	dbPath?: string;
 	now?: number;
@@ -186,7 +188,8 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 	};
 	if (!existsSync(dbPath)) return empty;
 
-	const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 2000 });
+	const bounded = opts.onPartial;
+	const db = new DatabaseSync(dbPath, { readOnly: true, timeout: bounded ? 10 : 2000 });
 	try {
 		type Acc = { ownerKey: string; ownerId: number | null; unowned: boolean; queued: QueueItem[]; running: QueueItem[]; awaitingDelivery: QueueItem[]; askingOpen: QueueItem[]; handoffAsks: QueueItem[] };
 		const byOwner = new Map<string, Acc>();
@@ -194,8 +197,14 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 			byOwner.get(ownerKey) ?? byOwner.set(ownerKey, { ownerKey, ownerId, unowned, queued: [], running: [], awaitingDelivery: [], askingOpen: [], handoffAsks: [] }).get(ownerKey)!;
 		let missingBackingJobs = 0;
 
-		// 1. Uncapped metadata-only query over active/undelivered runs (never selects prompt/cmd/result).
+		// 1. By default an uncapped metadata-only query over active/undelivered runs (never selects prompt/cmd/result).
+		if (bounded) db.exec("BEGIN");
 		if (hasTable(db, "runs")) {
+			// Bound before filtering: the active predicate itself parses JSON across the archive.
+			const source = bounded ? "(SELECT id, thread, todo, status, started, at, record, kind FROM runs ORDER BY rowid DESC LIMIT 512)" : "runs";
+			const valid = "CASE WHEN octet_length(record) <= 32768 THEN json_valid(record) ELSE 0 END";
+			if (bounded && (db.prepare("SELECT 1 FROM runs LIMIT 1 OFFSET 512").get() ||
+				db.prepare(`SELECT 1 FROM ${source} WHERE NOT (${valid}) LIMIT 1`).get())) bounded();
 			const rows = db
 				.prepare(
 					`SELECT id, thread, todo, status, started, at,
@@ -207,7 +216,7 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 						coalesce(json_extract(record, '$.deliveryAttempts'), 0) AS delivery_attempts,
 						coalesce(json_array_length(record, '$.runs'), 1) AS runs_count,
 						json_extract(record, '$.dependsOn') AS depends_on
-					 FROM runs WHERE ${ACTIVE_RUN_WHERE} ORDER BY coalesce(started, at) ASC`,
+					 FROM ${source} WHERE ${bounded ? `CASE WHEN ${valid} THEN (${ACTIVE_RUN_WHERE}) ELSE 0 END` : ACTIVE_RUN_WHERE} ORDER BY coalesce(started, at) ASC`,
 				)
 				.all() as Array<Record<string, unknown>>;
 
@@ -226,7 +235,8 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 			}
 			const depStatus = new Map<string, string>();
 			if (depIds.size) {
-				const list = [...depIds];
+				if (bounded && depIds.size > 512) bounded();
+				const list = bounded ? [...depIds].slice(0, 512) : [...depIds];
 				for (const d of db.prepare(`SELECT id, status FROM runs WHERE id IN (${list.map(() => "?").join(",")})`).all(...(list as SQLInputValue[])) as Array<{ id: string; status: string | null }>) {
 					if (d.status) depStatus.set(d.id, d.status);
 				}
@@ -265,15 +275,17 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 
 		// 2. Authoritative pending inter-thread asks (log_state 'mail', real data.kind === 'ask'; no body text).
 		if (hasTable(db, "log_state")) {
-			const mrows = (
-				ownerFilter && ownerFilter !== "unowned"
+			const mrows = (bounded
+				? db.prepare("SELECT key, CASE WHEN octet_length(value) <= 65536 THEN value END AS value FROM log_state WHERE store = 'mail' LIMIT 65").all()
+				: ownerFilter && ownerFilter !== "unowned"
 					? db.prepare("SELECT key, value FROM log_state WHERE store = 'mail' AND key = ?1").all(ownerFilter)
 					: db.prepare("SELECT key, value FROM log_state WHERE store = 'mail'").all()
 			) as Array<{ key: string; value: string }>;
+			if (bounded && mrows.length > 64) { bounded(); mrows.length = 64; }
 			for (const row of mrows) {
 				let box: unknown;
-				try { box = JSON.parse(row.value); } catch { continue; }
-				if (!Array.isArray(box)) continue;
+				try { box = JSON.parse(row.value); } catch { bounded?.(); continue; }
+				if (!Array.isArray(box)) { bounded?.(); continue; }
 				const owner = parseOwner(row.key, undefined, undefined, root);
 				if (ownerFilter && owner.ownerKey !== ownerFilter) continue;
 				for (let i = 0; i < box.length; i++) {
@@ -288,7 +300,7 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 			}
 		}
 
-		const titles = resolveTitles(db, new Set([...byOwner.values()].map((a) => a.ownerId).filter((x): x is number => x != null)), root, opts.titles);
+		const titles = bounded ? new Map<number, string>() : resolveTitles(db, new Set([...byOwner.values()].map((a) => a.ownerId).filter((x): x is number => x != null)), root, opts.titles);
 		const owners: OwnerCongestion[] = [];
 		for (const a of byOwner.values()) {
 			const queued = bucketOf(a.queued);

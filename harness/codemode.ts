@@ -1,4 +1,5 @@
-import { defineExtension, wrapTool } from "@earendil-works/pi-durable";
+import { observe } from "../server/observe.ts";
+import { defineTool, defineExtension, wrapTool } from "@earendil-works/pi-durable";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,25 @@ export { createLlmQuery, LLM_QUERY_TOOL } from "./llm-query.ts";
 // replay policy. Only `read` may rerun after a crash (reading again is side-effect-free); `write`, `edit`, and `bash`
 // may not (a replayed write would overwrite intervening edits, an edit apply twice, a command act twice), so an
 // interrupted one is reported to the script, or the model, as interrupted. todo is replay-safe already.
-export const replaySafe = defineExtension({ name: "replay", wraps: ["read"].map((name) => wrapTool({ name } as any, (tool: any) => ({ ...tool, replay: "safe" }))) });
+export const observeTool = defineTool({
+	name: "observe", callers: ["tools"], replay: "safe",
+	description: "Local metadata. Omit all for snapshot, or select threads/workers (true or up to four IDs), release, congestion. Check partial.",
+	parameters: { type: "object", additionalProperties: false, properties: {
+		threads: { anyOf: [{ type: "boolean" }, { type: "array", maxItems: 4, items: { type: "integer" } }] },
+		workers: { anyOf: [{ type: "boolean" }, { type: "array", maxItems: 4, items: { type: "string" } }] },
+		release: { type: "boolean" }, congestion: { type: "boolean" },
+	} },
+	structuredOutputSchema: { type: "object", additionalProperties: true },
+	execute: async (args, api, context) => {
+		// Never widen a restricted tool set to include cross-thread or filesystem metadata.
+		const enabled = new Set((await api.agent(context)).callable.map(t => t.name));
+		if (!enabled.has("sql") || !enabled.has("bash")) throw new Error("observe requires local SQL and bash access");
+		const structuredOutput = observe(args);
+		return { structuredOutput, output: [{ type: "text", text: JSON.stringify(structuredOutput) }] };
+	},
+});
+
+export const replaySafe = defineExtension({ name: "replay", tools: [observeTool], wraps: ["read"].map((name) => wrapTool({ name } as any, (tool: any) => ({ ...tool, replay: "safe" }))) });
 
 // Context-boundary membrane for direct top-level tool calls (nested calls inside codemode keep full 50KB out of
 // context so scripts can filter without extra round-trips).
