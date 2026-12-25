@@ -1,12 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createServer, request, type Server } from "node:http";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { createRemoteJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import type { WebhookSendRequest } from "@modelcontextprotocol/server/ext/events";
 import { listener } from "./scoped-mcp.ts";
 import { gateway } from "./mcp-gateway.ts";
 import { loadGatewayConfig } from "./mcp-resource-auth.ts";
@@ -133,4 +138,303 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 	for (let i = 0; i < 62; i++) await call(alpha, "/mcp", tree);
 	assert.equal((await call(alpha, "/mcp", tree)).status, 429);
 	assert.equal((await call(beta, "/mcp", tree)).status, 200);
+});
+
+test("opt-in bidirectional OAuth gateway e2e: dynamic webhook prefix, pull/push exchange, anti-self-trigger, reply loop bound, and read-only enforcement", async t => {
+	const home = mkdtempSync(tmpdir() + "/mcp-bidir-");
+	const dbPath = home + "/log.sqlite";
+	const grantsFile = home + "/mcp-grants.json";
+	const servers: Server[] = [];
+	const oldEnv = {
+		events: process.env.LOG_MCP_EVENTS,
+		webhooks: process.env.LOG_MCP_WEBHOOKS,
+		followUp: process.env.LOG_MCP_FOLLOW_UP,
+	};
+	process.env.LOG_MCP_EVENTS = "1";
+	process.env.LOG_MCP_WEBHOOKS = "1";
+	process.env.LOG_MCP_FOLLOW_UP = "1";
+
+	const ctx = BACKGROUND_CONTEXT;
+	const harness = await Harness.open(await openNodeSqliteStorage(dbPath),
+		{ models: createModels({}), registry: createRegistry() }, ctx);
+	const root = await harness.root(ctx);
+	const synth = await harness.createConversation({ ownership: { kind: "ownerless" } }, ctx);
+	const roDb = new DatabaseSync(dbPath, { readOnly: true });
+
+	t.after(async () => {
+		for (const s of servers) s.close();
+		roDb.close();
+		await harness.close(ctx);
+		rmSync(home, { recursive: true, force: true });
+		if (oldEnv.events === undefined) delete process.env.LOG_MCP_EVENTS; else process.env.LOG_MCP_EVENTS = oldEnv.events;
+		if (oldEnv.webhooks === undefined) delete process.env.LOG_MCP_WEBHOOKS; else process.env.LOG_MCP_WEBHOOKS = oldEnv.webhooks;
+		if (oldEnv.followUp === undefined) delete process.env.LOG_MCP_FOLLOW_UP; else process.env.LOG_MCP_FOLLOW_UP = oldEnv.followUp;
+	});
+
+	const clients = [
+		{ app: "loggpt-synth", clientId: "client-loggpt", subject: "owner-synth", localToken: randomBytes(32).toString("hex"),
+			scopes: ["log.read", "log.write", "log.events.webhook"] as const },
+		{ app: "duet-synth", clientId: "client-duet", subject: "owner-synth", localToken: randomBytes(32).toString("hex"),
+			scopes: ["log.read", "log.write"] as const },
+		{ app: "readonly-synth", clientId: "client-ro", subject: "owner-synth", localToken: randomBytes(32).toString("hex") },
+	];
+	const sha = (tok: string) => createHash("sha256").update(tok).digest("hex");
+	const callbackPrefix = "https://callbacks.example.com/mcp/";
+	const dynamicCallback = callbackPrefix + "run-42";
+	const webhookSecretBytes = randomBytes(32);
+	const webhookSecret = "whsec_" + webhookSecretBytes.toString("base64");
+	writeFileSync(grantsFile, JSON.stringify([
+		{
+			app: "loggpt-synth",
+			sha256: sha(clients[0].localToken),
+			threads: [synth.id],
+			send: [synth.id],
+			webhooks: { profile: "standard", urlPrefixes: [callbackPrefix], threads: [synth.id] },
+		},
+		{
+			app: "duet-synth",
+			sha256: sha(clients[1].localToken),
+			threads: [synth.id],
+			send: [synth.id],
+		},
+		{
+			app: "readonly-synth",
+			sha256: sha(clients[2].localToken),
+			threads: [synth.id],
+		},
+	]), { mode: 0o600 });
+
+	let challenges = 0;
+	const deliveries: WebhookSendRequest[] = [];
+	const deliveryWaiters: Array<(req: WebhookSendRequest) => void> = [];
+	const waitDelivery = (timeoutMs = 10000) => new Promise<WebhookSendRequest>((resolve, reject) => {
+		const timer = setTimeout(() => reject(new Error("Timed out waiting for webhook delivery")), timeoutMs);
+		deliveryWaiters.push(req => { clearTimeout(timer); resolve(req); });
+	});
+	const backend = listener(
+		{ home, harness, ctx } as any,
+		() => ({ root: root.id, rooms: [{ id: synth.id, title: "synth-bidir" }], artifacts: [] }),
+		roDb,
+		async (req) => {
+			assert.equal(req.trusted, false);
+			const parsed = JSON.parse(req.body);
+			if (parsed.type === "verification") {
+				challenges++;
+				return { status: 200, body: req.body };
+			}
+			deliveries.push(req);
+			deliveryWaiters.shift()?.(req);
+			return { status: 200, body: "" };
+		},
+	);
+	servers.push(backend);
+	const backendPort = await bind(backend);
+
+	const { publicKey, privateKey } = await generateKeyPair("ES256");
+	const jwk = await exportJWK(publicKey);
+	const issuer = createServer((_, res) => res.end(JSON.stringify({ keys: [jwk] })));
+	servers.push(issuer);
+	const keyPort = await bind(issuer);
+
+	const host = "bidir.example";
+	const resource = "https://" + host + "/mcp";
+	const configPath = home + "/gateway.json";
+	writeFileSync(configPath, JSON.stringify({
+		resource, issuer: "https://issuer.example/", jwksUri: "https://issuer.example/keys",
+		listenPort: 5512, backendPort, grantsFile, clients,
+	}), { mode: 0o600 });
+	const config = loadGatewayConfig(configPath);
+	const proxy = gateway(config, createRemoteJWKSet(new URL("http://127.0.0.1:" + keyPort + "/keys")));
+	servers.push(proxy);
+	const port = await bind(proxy);
+
+	const issue = (idx: number, scope: string) => new SignJWT({
+		client_id: clients[idx].clientId, scope, sub: clients[idx].subject,
+	}).setIssuer(config.issuer).setAudience(resource).setIssuedAt().setExpirationTime("5m")
+		.setProtectedHeader({ alg: "ES256", typ: "at+jwt" }).sign(privateKey);
+	const [tokLoggpt, tokLoggptRo, tokDuet, tokReadOnly] = await Promise.all([
+		issue(0, "log.read log.write log.events.webhook"),
+		issue(0, "log.read"),
+		issue(1, "log.read log.write"),
+		issue(2, "log.read"),
+	]);
+
+	const call = (token = "", path = "/mcp", body?: unknown, headers: Record<string, string> = {}) =>
+		new Promise<{ status: number; raw: string; challenge?: string }>((resolve, reject) => {
+			const req = request({
+				hostname: "127.0.0.1", port, path, method: body === undefined ? "GET" : "POST",
+				headers: { host, "content-type": "application/json", ...(token && { authorization: "Bearer " + token }), ...headers },
+			}, res => {
+				let raw = "";
+				res.setEncoding("utf8").on("data", part => { raw += part; }).on("end", () =>
+					resolve({ status: res.statusCode!, raw, challenge: res.headers["www-authenticate"] }));
+			});
+			req.on("error", reject);
+			req.end(typeof body === "string" ? body : JSON.stringify(body));
+		});
+	const rpc = (method: string, params = {}) => ({ jsonrpc: "2.0", id: 1, method, params });
+	const ok = async (token: string, body: object, headers: Record<string, string> = {}) => {
+		const r = await call(token, "/mcp", body, headers);
+		assert.equal(r.status, 200, r.raw);
+		return JSON.parse(r.raw.match(/^data: (.*)$/m)?.[1] ?? r.raw).result;
+	};
+	const version = "2026-07-28";
+	const eventsMeta = {
+		"io.modelcontextprotocol/protocolVersion": version,
+		"io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } },
+	};
+	const modernHeaders = (method: string, name?: string) => ({
+		"MCP-Protocol-Version": version,
+		"Mcp-Method": method,
+		...(name ? { "Mcp-Name": name } : {}),
+	});
+
+	// 1. Metadata advertises only configured opt-in scopes.
+	const meta = JSON.parse((await call("", "/.well-known/oauth-protected-resource/mcp")).raw);
+	assert.deepEqual(meta.scopes_supported, ["log.read", "log.write", "log.events.webhook"]);
+
+	// 2. Read-only principal & read-only token are strictly enforced with 403 insufficient_scope,
+	// and mismatched Mcp-Method / Mcp-Name headers are rejected with 403.
+	assert.equal((await call(tokLoggpt, "/mcp", rpc("tools/call", { name: "thread_tree", arguments: {} }),
+		{ "MCP-Protocol-Version": version, "Mcp-Method": "events/list" })).status, 403);
+	assert.equal((await call(tokLoggpt, "/mcp", rpc("tools/call", { name: "thread_tree", arguments: {} }),
+		{ "MCP-Protocol-Version": version, "Mcp-Method": "tools/call", "Mcp-Name": "message_submit" })).status, 403);
+	assert.deepEqual((await ok(tokReadOnly, rpc("tools/call", { name: "thread_tree", arguments: {} }))).structuredContent.threads,
+		[{ id: synth.id, title: "synth-bidir", kind: "room" }]);
+	for (const [tok, body, expectedScope] of [
+		[tokReadOnly, rpc("tools/call", { name: "message_submit", arguments: { thread: synth.id, nonce: "ro1", kind: "send", text: "blocked" } }), "log.write"],
+		[tokReadOnly, rpc("tools/call", { name: "message_status", arguments: { thread: synth.id, nonce: "ro1" } }), "log.write"],
+		[tokReadOnly, rpc("events/subscribe", { _meta: eventsMeta, name: "message.created", arguments: { thread: synth.id }, delivery: { mode: "webhook", url: dynamicCallback, secret: webhookSecret } }), "log.events.webhook"],
+		[tokDuet, rpc("events/subscribe", { _meta: eventsMeta, name: "message.created", arguments: { thread: synth.id }, delivery: { mode: "webhook", url: dynamicCallback, secret: webhookSecret } }), "log.events.webhook"],
+		[tokLoggptRo, rpc("tools/call", { name: "message_submit", arguments: { thread: synth.id, nonce: "ro2", kind: "send", text: "blocked" } }), "log.write"],
+		[tokLoggptRo, rpc("events/subscribe", { _meta: eventsMeta, name: "message.created", arguments: { thread: synth.id }, delivery: { mode: "webhook", url: dynamicCallback, secret: webhookSecret } }), "log.events.webhook"],
+	] as const) {
+		const res = await call(tok, "/mcp", body);
+		assert.equal(res.status, 403);
+		assert.match(res.challenge!, new RegExp(`scope="${expectedScope}", error="insufficient_scope"`));
+	}
+
+	// 3. loggpt-synth subscribes to a dynamic callback URL under urlPrefixes (signed challenge verified); outside prefix is rejected.
+	const badSub = await ok(tokLoggpt, rpc("events/subscribe", {
+		_meta: eventsMeta, name: "message.created", arguments: { thread: synth.id },
+		delivery: { mode: "webhook", url: "https://callbacks.example.com/other/run-42", secret: webhookSecret },
+	}), modernHeaders("events/subscribe", "message.created"));
+	assert.equal(badSub, undefined);
+	assert.equal(challenges, 0);
+
+	const sub = await ok(tokLoggpt, rpc("events/subscribe", {
+		_meta: eventsMeta, name: "message.created", arguments: { thread: synth.id },
+		delivery: { mode: "webhook", url: dynamicCallback, secret: webhookSecret },
+	}), modernHeaders("events/subscribe", "message.created"));
+	assert.ok(sub?.id);
+	assert.equal(challenges, 1);
+
+	// Establish duet-synth's initial poll cursor before messages arrive.
+	const initPoll = await ok(tokDuet, rpc("events/poll", {
+		_meta: eventsMeta, name: "message.created", arguments: { thread: synth.id },
+	}), modernHeaders("events/poll", "message.created"));
+	assert.deepEqual(initPoll.events, []);
+	let duetCursor: string = initPoll.cursor;
+
+	// 4. loggpt-synth submits attributed message -> message_status confirms native entry -> ZERO self-trigger webhook.
+	const m1 = (await ok(tokLoggpt, rpc("tools/call", {
+		name: "message_submit",
+		arguments: { thread: synth.id, nonce: "lg-1", kind: "send", text: "Hello Duet from LogGPT synth" },
+	}))).structuredContent;
+	assert.equal(m1.acceptance, "submitted");
+	assert.ok(m1.entry);
+	const m1Status = (await ok(tokLoggpt, rpc("tools/call", {
+		name: "message_status",
+		arguments: { thread: synth.id, nonce: "lg-1" },
+	}))).structuredContent;
+	assert.equal(m1Status.submissionId, m1.submissionId);
+	assert.equal(m1Status.entry, m1.entry);
+	await new Promise(r => setTimeout(r, 650));
+	assert.equal(deliveries.length, 0, "loggpt-synth must not receive a webhook for its own message");
+
+	// 5. duet-synth polls, reads loggpt-synth's third_person message, replies via replyTo, and sees ZERO self-trigger on next poll.
+	const duetPoll1 = await ok(tokDuet, rpc("events/poll", {
+		_meta: eventsMeta, name: "message.created", arguments: { thread: synth.id }, cursor: duetCursor,
+	}), modernHeaders("events/poll", "message.created"));
+	assert.equal(duetPoll1.events.length, 1);
+	assert.equal(duetPoll1.events[0].data.entityId, m1.entry);
+	duetCursor = duetPoll1.cursor;
+
+	const duetRead = (await ok(tokDuet, rpc("tools/call", {
+		name: "entry_read", arguments: { thread: synth.id, id: m1.entry },
+	}))).structuredContent;
+	assert.equal(duetRead.role, "third_person");
+	assert.equal(duetRead.source, "log.third");
+	assert.equal(duetRead.thirdPerson, true);
+	assert.equal(duetRead.by, "MCP app loggpt-synth / send");
+	assert.match(duetRead.text, /Hello Duet from LogGPT synth/);
+
+	const nextWebhook = waitDelivery();
+	const m2 = (await ok(tokDuet, rpc("tools/call", {
+		name: "message_submit",
+		arguments: { thread: synth.id, nonce: "duet-1", kind: "reply", replyTo: m1.entry, text: "Acknowledged by Duet synth" },
+	}))).structuredContent;
+	assert.equal(m2.acceptance, "submitted");
+	assert.ok(m2.entry);
+
+	const duetPollSelf = await ok(tokDuet, rpc("events/poll", {
+		_meta: eventsMeta, name: "message.created", arguments: { thread: synth.id }, cursor: duetCursor,
+	}), modernHeaders("events/poll", "message.created"));
+	assert.deepEqual(duetPollSelf.events, [], "duet-synth must not trigger on its own reply via events/poll");
+
+	// 6. loggpt-synth receives signed webhook push for duet-synth's reply -> verifies HMAC -> reads entry -> replies back -> ZERO self-trigger.
+	const pushed = await nextWebhook;
+	assert.equal(pushed.url, dynamicCallback);
+	const expectedSig = "v1," + createHmac("sha256", webhookSecretBytes)
+		.update(`${pushed.headers["webhook-id"]}.${pushed.headers["webhook-timestamp"]}.${pushed.body}`)
+		.digest("base64");
+	assert.equal(pushed.headers["webhook-signature"], expectedSig);
+	const pushedBody = JSON.parse(pushed.body);
+	assert.equal(pushedBody.data.entityId, m2.entry);
+
+	const loggptRead = (await ok(tokLoggpt, rpc("tools/call", {
+		name: "entry_read", arguments: { thread: synth.id, id: m2.entry },
+	}))).structuredContent;
+	assert.equal(loggptRead.role, "third_person");
+	assert.equal(loggptRead.by, `MCP app duet-synth / reply to entry ${m1.entry}`);
+	assert.match(loggptRead.text, /Acknowledged by Duet synth/);
+
+	const m3 = (await ok(tokLoggpt, rpc("tools/call", {
+		name: "message_submit",
+		arguments: { thread: synth.id, nonce: "lg-ack", kind: "reply", replyTo: m2.entry, text: "Round-trip confirmed" },
+	}))).structuredContent;
+	assert.equal(m3.acceptance, "submitted");
+	const countBeforeWait = deliveries.length;
+	await new Promise(r => setTimeout(r, 650));
+	assert.equal(deliveries.length, countBeforeWait, "loggpt-synth ack must not self-trigger a webhook");
+
+	// 7. Cross-app reply-chain depth limit stops runaway ping-pong deterministically.
+	let prev = m3.entry as number;
+	for (let step = 4; step <= 6; step++) {
+		const tok = step % 2 === 0 ? tokDuet : tokLoggpt;
+		const res = (await ok(tok, rpc("tools/call", {
+			name: "message_submit",
+			arguments: { thread: synth.id, nonce: `loop-${step}`, kind: "reply", replyTo: prev, text: `hop ${step}` },
+		}))).structuredContent;
+		assert.equal(res.acceptance, "submitted");
+		prev = res.entry;
+	}
+	const blockedHop = await ok(tokLoggpt, rpc("tools/call", {
+		name: "message_submit",
+		arguments: { thread: synth.id, nonce: "loop-7", kind: "reply", replyTo: prev, text: "must stop" },
+	}));
+	assert.equal(blockedHop.isError, true);
+	// Even without replyTo (kind="send"), consecutive MCP-app turns are halted until a human or assistant turn intervenes.
+	const blockedSend = await ok(tokDuet, rpc("tools/call", {
+		name: "message_submit",
+		arguments: { thread: synth.id, nonce: "loop-send-7", kind: "send", text: "must also stop" },
+	}));
+	assert.equal(blockedSend.isError, true);
+
+	// 8. readonly-synth can still read the exchanged messages cleanly.
+	const roRead = (await ok(tokReadOnly, rpc("tools/call", {
+		name: "entry_read", arguments: { thread: synth.id, id: m3.entry },
+	}))).structuredContent;
+	assert.equal(roRead.role, "third_person");
+	assert.equal(roRead.by, `MCP app loggpt-synth / reply to entry ${m2.entry}`);
 });

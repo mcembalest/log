@@ -45,13 +45,18 @@ function isoTimestamp(raw: number | string | null | undefined): string | undefin
 	return undefined;
 }
 
-export function replay(db: DatabaseSync, name: Name, thread: number, cursor: string | null, limit: number) {
+export function replay(db: DatabaseSync, name: Name, thread: number, cursor: string | null, limit: number, opts?: { excludeApp?: string }) {
 	const prefix = name + "/" + thread + "/";
 	const marker = (row: Row) => prefix + row.seq + "/" + row.entity;
-	const query = "WITH changes AS (" + sources[name] + ") SELECT * FROM changes WHERE version " +
+	const selfPrefix = name === "message.created" && opts?.excludeApp ? "MCP app " + opts.excludeApp + " / " : undefined;
+	const sourceSql = selfPrefix
+		? sources[name] + " AND NOT (json_extract(record,'$.kind')='log.third' AND substr(coalesce(json_extract(record,'$.data.by'),''),1,length(?))=?)"
+		: sources[name];
+	const baseArgs: (number | string)[] = selfPrefix ? [thread, selfPrefix, selfPrefix] : [thread];
+	const query = "WITH changes AS (" + sourceSql + ") SELECT * FROM changes WHERE version " +
 		(name === "message.created" ? "=0" : ">0");
 	if (cursor === null) {
-		const end = db.prepare(query + " ORDER BY seq DESC, entity DESC LIMIT 1").get(thread) as Row | undefined;
+		const end = db.prepare(query + " ORDER BY seq DESC, entity DESC LIMIT 1").get(...baseArgs) as Row | undefined;
 		return { events: [], cursor: end ? marker(end) : prefix + "0/0" };
 	}
 	const [seq, entity] = cursor.slice(prefix.length).split("/").map(Number);
@@ -60,7 +65,7 @@ export function replay(db: DatabaseSync, name: Name, thread: number, cursor: str
 		throw new EventsError("invalidParams", "Invalid cursor");
 	const bound = Math.max(1, Math.min(100, Math.floor(limit)));
 	const rows = db.prepare(query + " AND (seq,entity)>=(?,?) ORDER BY seq,entity LIMIT ?")
-		.all(thread, seq, entity, bound + 2) as Row[];
+		.all(...baseArgs, seq, entity, bound + 2) as Row[];
 	const found = rows.length > 0 && marker(rows[0]) === cursor;
 	if (found) rows.shift();
 	const events = rows.slice(0, bound).map(row => {
@@ -99,7 +104,7 @@ export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => 
 			check(ctx, { thread }, cursor) {
 				const allowed = accessBySignal.get(ctx.signal);
 				if (!allowed?.(thread)) throw new EventsError("forbidden", "Unavailable");
-				const page = replay(db, name, thread, cursor, ctx.maxEvents ?? 100);
+				const page = replay(db, name, thread, cursor, ctx.maxEvents ?? 100, { excludeApp: ctx.principal ?? undefined });
 				if (!allowed(thread)) throw new EventsError("forbidden", "Unavailable");
 				return page;
 			},
