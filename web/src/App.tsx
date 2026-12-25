@@ -428,6 +428,7 @@ export default function App() {
   }, [])
 
 
+  const closeInfo = useCallback(() => setInfo(undefined), [])
   const wear = useWear(useRootId(), todos)
   return (
     <>
@@ -528,7 +529,7 @@ export default function App() {
         </div>
         </div>
       </Dress>
-      <InfoHost target={info} turns={turns} onClose={() => setInfo(undefined)} />
+      <InfoHost target={info} turns={turns} onClose={closeInfo} />
     </Replies.Provider>
     {/* Outside Replies: an artifact's thread has its own Reply and Info. */}
     <ModalStack md={viewerMarkdown} todos={todos} send={submit} jump={t.jump} />

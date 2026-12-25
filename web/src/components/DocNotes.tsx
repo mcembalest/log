@@ -9,6 +9,34 @@ import { toast } from "sonner";
 
 export type DocNote = { id: string; block: { index: number; text: string }; text: string; at: number; who: string; resolved: { at: number; by: string } | null };
 
+// Shared in-flight + short-TTL lookup for GET /api/share/:id so SyncLive, ShareButton, and useDocNotes
+// share one request per artifact open and skip /notes when an artifact has no share.
+const shareCache = new Map<number, { at: number; value: unknown }>();
+const shareInflight = new Map<number, Promise<unknown>>();
+export function shareOf<T = unknown>(id: number, fresh = false): Promise<T | null> {
+  if (!fresh) {
+    const hit = shareCache.get(id);
+    if (hit && Date.now() - hit.at < 10_000) return Promise.resolve(hit.value as T | null);
+    const pending = shareInflight.get(id);
+    if (pending) return pending as Promise<T | null>;
+  }
+  const p = fetch(`/api/share/${id}`)
+    .then((r) => (r.ok ? r.json() : null))
+    .catch(() => null)
+    .then((v) => {
+      shareCache.set(id, { at: Date.now(), value: v });
+      return v;
+    })
+    .finally(() => {
+      if (shareInflight.get(id) === p) shareInflight.delete(id);
+    });
+  shareInflight.set(id, p);
+  return p as Promise<T | null>;
+}
+export function setShareCache(id: number, value: unknown) {
+  shareCache.set(id, { at: Date.now(), value });
+}
+
 const SEL = "p,h1,h2,h3,h4,li,tr,img,pre,blockquote";
 const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 const textOf = (b: Element) => norm(b.tagName === "IMG" ? ((b as HTMLImageElement).alt || b.getAttribute("src") || "image") : (b.textContent ?? ""));
@@ -35,10 +63,13 @@ const when = (at: number) => new Date(at).toLocaleString([], { month: "short", d
 export function useDocNotes(id: number, on: boolean) {
   const [notes, setNotes] = useState<DocNote[] | null>(null);
   const load = useCallback(() => {
-    fetch(`/api/share/${id}/notes`)
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null)
-      .then((n: DocNote[] | null) => setNotes(Array.isArray(n) ? n : null));
+    shareOf(id).then((s) => {
+      if (!s) return void setNotes(null);
+      fetch(`/api/share/${id}/notes`)
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null)
+        .then((n: DocNote[] | null) => setNotes(Array.isArray(n) ? n : null));
+    });
   }, [id]);
   useEffect(() => {
     if (!on) return void setNotes(null);

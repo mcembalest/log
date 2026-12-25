@@ -5,6 +5,7 @@
 import { ChatArea, Dress, PlainToggle, Region, RoomWear, StageBody, StagePane, useStage, useWear } from "@/components/Clothes"
 import {
   Fragment,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -38,7 +39,9 @@ import {
   openArtifact,
   RoomTree,
   typeIcon,
-  useArtifacts,
+  useArtifactCatalog,
+  useArtifactMeta,
+  useArtifactThread,
 } from "@/components/ArtifactCard";
 import { Code } from "@/components/FileViewer";
 import { dirname, fileUrl, resolveFrom } from "@/lib/files";
@@ -62,7 +65,7 @@ import { RoomIcon } from "@/components/FileIcon";
 import { Num } from "@/components/Num";
 import { costIn, useThreadCosts } from "@/lib/threadCost";
 import { embedFetch } from "@/lib/embed";
-import { DocNotes, useDocNotes } from "@/components/DocNotes";
+import { DocNotes, setShareCache, shareOf, useDocNotes } from "@/components/DocNotes";
 
 const EXT: Record<string, string> = { react: "tsx", html: "html", svg: "svg", markdown: "md" };
 const fileName = (a: ArtifactMeta) => a.path?.split("/").pop() ?? `artifact.${a.type === "code" ? (a.language ?? "txt") : EXT[a.type]}`;
@@ -71,11 +74,11 @@ const fileName = (a: ArtifactMeta) => a.path?.split("/").pop() ?? `artifact.${a.
 // artifact's or the room's lesson. Esc in the composer leaves the composer; the full-screen preview takes Esc first.
 // pin: something held above the thread's chat (a todo opened in its owner's thread); the thread side opens first.
 export default function ArtifactView({ id, onClose, pin }: { id: number; onClose: () => void; pin?: ReactNode }) {
-  const { thread, list, rooms } = useArtifacts();
+  const { list, rooms } = useArtifactCatalog();
+  const { artifact } = useArtifactMeta();
   const item = list.find((i) => i.id === id);
   const room = isRoom(rooms, id) ? rooms.find((r) => r.id === id) : undefined;
   if (room) markRoom(id); // usage events record it as room/<id> (lib/use.ts)
-  const artifact = thread.artifact;
   const title = artifact?.title ?? item?.title ?? room?.title ?? "Artifact";
   // Its exact cost, this week and lifetime (one figure when they agree): its thread, plus everything homed in it for a room.
   // The pill before the dollars marks the week, as its preview does (UI.md §Rules 7).
@@ -123,17 +126,17 @@ export default function ArtifactView({ id, onClose, pin }: { id: number; onClose
 }
 
 function ArtifactBody({ id, pin }: { id: number; pin?: ReactNode }) {
-  const { thread, rooms } = useArtifacts();
+  const { rooms } = useArtifactCatalog();
+  const { artifact, missing } = useArtifactMeta();
   const mobile = useMobile();
   const room = isRoom(rooms, id);
   const stage = useStage(id);
-  const artifact = thread.artifact;
   const [kept, setKept] = useView<"thread" | "artifact" | "stage" | undefined>(`artifact.${id}.tab`, undefined);
   const [pinTab, setPinTab] = useState<"thread" | "artifact" | "stage">("thread");
   const rawTab = pin ? pinTab : kept;
   const tab = rawTab ? (!stage && rawTab === "stage" ? "artifact" : rawTab) : stage ? "stage" : "artifact";
   const setTab = pin ? setPinTab : setKept;
-  if (thread.missing) return <div className="flex min-h-0 flex-1 flex-col"><div className="m-auto text-sm text-muted-foreground">No such artifact.</div></div>;
+  if (missing) return <div className="flex min-h-0 flex-1 flex-col"><div className="m-auto text-sm text-muted-foreground">No such artifact.</div></div>;
   const threadPane = <Thread key={id} id={id} room={!!room} pin={pin} />;
   const docPanel = room ? <RoomWear thread={id}><RoomPanel id={id} /></RoomWear> : artifact ? <Panel artifact={artifact} /> : <div className="m-auto text-sm text-muted-foreground">Loading…</div>;
   if (mobile)
@@ -161,7 +164,7 @@ function ArtifactBody({ id, pin }: { id: number; pin?: ReactNode }) {
 
 // The home path, then the open thing: each room a step you can click back to; the main chat closes the modal.
 function Breadcrumb({ id, title, room }: { id: number; title: string; room: boolean }) {
-  const { rooms, list } = useArtifacts();
+  const { rooms, list } = useArtifactCatalog();
   const path = homePath(rooms, list, id);
   return (
     <nav className="flex min-w-0 items-center gap-1" aria-label="Where it lives" data-breadcrumb>
@@ -202,7 +205,7 @@ function Breadcrumb({ id, title, room }: { id: number; title: string; room: bool
 
 // A room's contents, exactly as in the Artifacts list (RoomTree): tiles, foldable sub-rooms, the ⋯ menu everywhere.
 function RoomPanel({ id }: { id: number }) {
-  const { rooms, list } = useArtifacts();
+  const { rooms, list } = useArtifactCatalog();
   const n = membersOf(list, rooms, id).length;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-room-panel>
@@ -218,7 +221,7 @@ function RoomPanel({ id }: { id: number }) {
 }
 
 function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode }) {
-  const { thread } = useArtifacts()
+  const thread = useArtifactThread()
   const mobile = useMobile()
   const { messages, more, live, queue } = thread
   const onEarlier = useCallback((all?: boolean) => earlierArtifact(id, all), [id])
@@ -363,13 +366,10 @@ function SyncLive({ id, version }: { id: number; version: number }) {
   // Refetch when a new version lands or the Share modal changes the share, so a share made in an open view shows here.
   useEffect(() => {
     let live = true;
-    const load = () =>
-      fetch(`/api/share/${id}`)
-        .then((r) => (r.ok ? r.json() : undefined))
-        .then((s) => live && setShare(s))
-        .catch(() => {});
+    const load = (fresh = false) =>
+      shareOf<Share>(id, fresh).then((s) => live && setShare(s ?? undefined));
     load();
-    const on = (e: Event) => (e as CustomEvent).detail === id && load();
+    const on = (e: Event) => (e as CustomEvent).detail === id && load(true);
     window.addEventListener("log:share", on);
     return () => {
       live = false;
@@ -689,7 +689,7 @@ function KeyLinks({ id, rec, onSaved }: { id: number; rec: ShareRec; onSaved: (r
             e.preventDefault();
             make();
           }}
-          placeholder="Label, e.g. Mukund"
+          placeholder="Label, e.g. Reviewer"
           aria-label="New link label"
           maxLength={60}
           disabled={busy || !rec.live}
@@ -761,19 +761,16 @@ function ShareButton({ artifact }: { artifact: ArtifactMeta }) {
   // Loaded at mount (for the dot) and again when the modal opens; the record may be null (no share) or have live: null.
   useEffect(() => {
     let live = true;
-    fetch(`/api/share/${artifact.id}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null)
-      .then((s: ShareRec | null) => {
-        if (!live) return;
-        setRec(s);
-        if (open) {
-          setEmails(s?.emails ?? []);
-          setText("");
-          setEditing(false);
-          setName(s?.project ?? slugOf(artifact.title));
-        }
-      });
+    shareOf<ShareRec>(artifact.id, open).then((s) => {
+      if (!live) return;
+      setRec(s);
+      if (open) {
+        setEmails(s?.emails ?? []);
+        setText("");
+        setEditing(false);
+        setName(s?.project ?? slugOf(artifact.title));
+      }
+    });
     return () => void (live = false);
   }, [open, artifact.id]);
   // The typed address counts as added when saved without pressing Enter.
@@ -807,6 +804,7 @@ function ShareButton({ artifact }: { artifact: ArtifactMeta }) {
         description: r ? ((await r.json().catch(() => ({}))).error ?? r.statusText) : "Can't reach log.",
       });
     const next: ShareRec = await r.json();
+    setShareCache(artifact.id, next);
     setRec(next);
     setEmails(next.emails);
     toast.success(rec ? "Saved" : "Shared");
@@ -972,7 +970,7 @@ function MoreMenu({ artifact, source }: { artifact: ArtifactMeta; source?: strin
   );
 }
 
-function Panel({ artifact }: { artifact: ArtifactMeta }) {
+const Panel = memo(function Panel({ artifact }: { artifact: ArtifactMeta }) {
   const mobile = useMobile();
   const [mode, setMode] = useState<"preview" | "code">("preview");
   // The newest version, unless the user went back to an older one; a new version brings them to it.
@@ -982,6 +980,7 @@ function Panel({ artifact }: { artifact: ArtifactMeta }) {
   const [version, setVersion] = useState<Version>();
   const [frame, setFrame] = useState<string | null>();
   const [error, setError] = useState<string>();
+  const inView = artifact.type === "markdown" || artifact.type === "code";
   useEffect(() => {
     let live = true;
     setError(undefined);
@@ -989,14 +988,18 @@ function Panel({ artifact }: { artifact: ArtifactMeta }) {
       (v) => live && setVersion(v),
       (e) => live && setError(`Couldn't load v${n}: ${e.message}`),
     );
-    frameOf(artifact.id, n).then(
-      (f) => live && setFrame(f),
-      () => live && setFrame(null),
-    );
+    if (inView) {
+      setFrame(null);
+    } else {
+      frameOf(artifact.id, n).then(
+        (f) => live && setFrame(f),
+        () => live && setFrame(null),
+      );
+    }
     return () => {
       live = false;
     };
-  }, [artifact.id, n]);
+  }, [artifact.id, n, inView]);
   const [full, setFull] = useState(false);
   useEffect(() => {
     if (!full) return;
@@ -1011,7 +1014,6 @@ function Panel({ artifact }: { artifact: ArtifactMeta }) {
   const meta = artifact.versions.find((v) => v.n === n);
   const Icon = typeIcon(artifact.type);
   const current = version?.n === n ? version : undefined;
-  const inView = artifact.type === "markdown" || artifact.type === "code";
   // Readers' notes on the share, under the blocks they were left on (components/DocNotes.tsx).
   const [docEl, setDocEl] = useState<HTMLDivElement | null>(null);
   const docNotes = useDocNotes(artifact.id, artifact.type === "markdown");
@@ -1299,7 +1301,7 @@ function Panel({ artifact }: { artifact: ArtifactMeta }) {
       {checkable && checked && <CheckOutput result={checked} onLine={goto} />}
     </div>
   );
-}
+});
 
 // An image in a file-backed markdown artifact. A relative src resolves from the file's folder. A site-root src
 // ("/meetings/x.png", as Astro, Vite and Next serve public/) tries public/ in each folder above the file, nearest first.

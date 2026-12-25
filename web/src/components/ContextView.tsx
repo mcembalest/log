@@ -2,12 +2,12 @@
 // live context URL, starting on the Token Map lens with full access to Memory topics and Breakdown.
 import { useMemo, useState } from "react"
 import { Gauge } from "lucide-react"
-import { useArtifacts } from "@/components/ArtifactCard"
+import { useArtifactCatalog } from "@/components/ArtifactCard"
 import { MemoryNav } from "@/components/nav/MemoryNav"
 
 export function ContextButton({ url }: { url: string }) {
   const [open, setOpen] = useState(false)
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const threadTitle = useMemo(() => {
     const m = /^\/api\/artifacts\/(\d+)\/context$/.exec(url)
     if (!m) return undefined

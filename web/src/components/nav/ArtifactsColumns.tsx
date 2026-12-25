@@ -11,7 +11,7 @@ import {
   MoreMenu,
   openArtifact,
   rootOf,
-  useArtifacts,
+  useArtifactCatalog,
   type Act,
   type ArtifactItem,
   type Member,
@@ -60,7 +60,7 @@ export function ArtifactsColumns({
   order: ((a: Member, b: Member) => number) | null
   archiveLast: boolean
 }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const week = useThreadCosts().week
   const mobile = useMobile()
   const root = rootOf(rooms)
@@ -610,7 +610,7 @@ function ArtifactInspector({
   onJumpRoom: (roomId: number) => void
   ask: (a: Act) => void
 }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const week = costIn(item.id, useThreadCosts().week, list, rooms)
   const meta = ARTIFACT_META[item.type] ?? ARTIFACT_META.markdown
   const roomChain = homePath(rooms, list, item.id).filter((r) => r.home != null)
@@ -726,7 +726,7 @@ function RoomInspector({
   onSelectMember: (id: number) => void
   ask: (a: Act) => void
 }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const members = membersOf(list, rooms, room.id)
   const subRooms = members.filter((x) => x.kind === "room").length
   const artifacts = members.length - subRooms

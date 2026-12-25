@@ -11,7 +11,7 @@
 // this frame instead of its own modal.
 import { useEffect, useMemo, useState } from "react"
 import { Check, ChevronDown } from "lucide-react"
-import { useArtifacts, rootOf } from "@/components/ArtifactCard"
+import { useArtifactCatalog, rootOf } from "@/components/ArtifactCard"
 import FileViewer, { type MarkdownSetup } from "@/components/FileViewer"
 import { TopicView, topicOf } from "@/components/MemoryTopic"
 import { Modal, type ModalProps } from "@/components/Modal"
@@ -51,7 +51,7 @@ export default function Doc({ owner, path, md, jump, onClose }: { owner: number;
 }
 
 function LibraryThread({ owner, path, jump }: { owner: number; path: string; jump: (id: number) => void }) {
-  const { rooms } = useArtifacts()
+  const { rooms } = useArtifactCatalog()
   const root = rootOf(rooms)
   const [ms, setMs] = useState<Mention[] | null>()
   const [attempt, setAttempt] = useState(0)

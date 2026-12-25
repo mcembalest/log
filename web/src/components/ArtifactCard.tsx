@@ -44,20 +44,51 @@ export type ArtifactMeta = { id: number; title: string; type: ArtifactType; lang
 // queue: what was sent while the thread was busy, waiting to be placed.
 export type ThreadState = { messages: Message[]; more?: boolean; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; artifact?: ArtifactMeta; missing?: boolean }
 
-type State = { list: ArtifactItem[]; rooms: RoomItem[]; open?: number; thread: ThreadState }
+type CatalogState = { list: ArtifactItem[]; rooms: RoomItem[]; open?: number }
+type MetaState = { artifact?: ArtifactMeta; missing?: boolean }
+type State = CatalogState & { thread: ThreadState }
 const empty = (): ThreadState => ({ messages: [], live: { busy: false, text: "" }, queue: [] })
-let state: State = { list: [], rooms: [], thread: empty() }
-const listeners = new Set<() => void>()
-const set = (next: Partial<State>) => {
-  state = { ...state, ...next }
-  listeners.forEach((l) => l())
+let catalog: CatalogState = { list: [], rooms: [] }
+let meta: MetaState = {}
+let thread: ThreadState = empty()
+let state: State = { ...catalog, thread }
+const allListeners = new Set<() => void>()
+const catalogListeners = new Set<() => void>()
+const metaListeners = new Set<() => void>()
+const threadListeners = new Set<() => void>()
+const syncCombined = () => {
+  state = { ...catalog, thread }
 }
-const setThread = (fn: (t: ThreadState) => ThreadState) => set({ thread: fn(state.thread) })
-const subscribe = (l: () => void) => {
-  listeners.add(l)
-  return () => listeners.delete(l)
+const notify = (set: Set<() => void>) => set.forEach((l) => l())
+const setCatalog = (next: Partial<CatalogState>) => {
+  catalog = { ...catalog, ...next }
+  syncCombined()
+  notify(catalogListeners)
+  notify(allListeners)
 }
-export const useArtifacts = () => useSyncExternalStore(subscribe, () => state)
+const setThread = (fn: (t: ThreadState) => ThreadState) => {
+  const prev = thread
+  thread = fn(prev)
+  const metaChanged = prev.artifact !== thread.artifact || prev.missing !== thread.missing
+  if (metaChanged) meta = { artifact: thread.artifact, missing: thread.missing }
+  syncCombined()
+  notify(threadListeners)
+  if (metaChanged) notify(metaListeners)
+  notify(allListeners)
+}
+const sub = (set: Set<() => void>) => (l: () => void) => {
+  set.add(l)
+  return () => set.delete(l)
+}
+const subAll = sub(allListeners)
+const subCatalog = sub(catalogListeners)
+const subMeta = sub(metaListeners)
+const subThread = sub(threadListeners)
+export const useArtifacts = () => useSyncExternalStore(subAll, () => state)
+export const useArtifactCatalog = () => useSyncExternalStore(subCatalog, () => catalog)
+export const useRootRoomId = () => useSyncExternalStore(subCatalog, () => catalog.rooms.find((r) => r.home == null)?.id)
+export const useArtifactMeta = () => useSyncExternalStore(subMeta, () => meta)
+export const useArtifactThread = () => useSyncExternalStore(subThread, () => thread)
 
 // Artifact events come on log's own events stream (App's useLog hands them here), one stream per tab. The server
 // keys what this view has open by its view id; each list event says what it thinks is open, and a stream that
@@ -76,7 +107,7 @@ const tell = () =>
 export function artifactEvent(ev: ArtifactEvent) {
   if (ev.type === "artifact:clothes") return clothesEvent(ev)
   if (ev.type === "artifact:list") {
-    set({ list: ev.artifacts, rooms: ev.rooms ?? [] })
+    setCatalog({ list: ev.artifacts, rooms: ev.rooms ?? [] })
     if ((ev.open ?? undefined) !== state.open) tell()
     return
   }
@@ -96,7 +127,14 @@ const follow = () => {
   const top = [...modals()].reverse().find((e) => threadOf(e.modal) !== undefined)?.modal
   const open = top && threadOf(top)
   if (open === state.open) return
-  set({ open, thread: empty() })
+  catalog = { ...catalog, open }
+  thread = empty()
+  meta = {}
+  syncCombined()
+  notify(catalogListeners)
+  notify(metaListeners)
+  notify(threadListeners)
+  notify(allListeners)
   tell()
 }
 onModals(follow)
@@ -195,7 +233,7 @@ const CHANGES = new Set(["create", "update", "room"])
 // later: the tools of the turn's later messages. An artifact changed again later in the turn gets its one card there,
 // showing the newest version (not one card per update).
 export function ArtifactCards({ tools, later }: { tools?: Tool[]; later?: Tool[] }) {
-  const { list, rooms, open } = useArtifacts()
+  const { list, rooms, open } = useArtifactCatalog()
   const seen = new Set<number>()
   for (const t of later ?? []) {
     const a = t.artifact
@@ -278,7 +316,7 @@ export function MemberTile({ m }: { m: Member }) {
 }
 
 function Tile({ m }: { m: Member }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const cost = costIn(m.item.id, useThreadCosts().week, list, rooms)
   const file = m.kind === "artifact" ? m.item.path : undefined
   const tone = m.kind === "room" ? (m.item.title === "Archive" ? "slate" : "sky") : (ARTIFACT_META[m.item.type]?.tone ?? "slate")
@@ -383,7 +421,7 @@ export function MoreMenu({ m, ask, className }: { m: Member; ask: (a: Act) => vo
 }
 
 function DeleteDialog({ m, onDone }: { m: Member | null; onDone: () => void }) {
-  const { rooms } = useArtifacts()
+  const { rooms } = useArtifactCatalog()
   const [busy, setBusy] = useState(false)
   const homeRoom = m && rooms.find((r) => r.id === m.item.home)
   const home = !homeRoom || homeRoom.home == null ? "the main chat" : homeRoom.title
@@ -525,7 +563,7 @@ function NewRoomDialog({ m, onDone }: { m: Member | null; onDone: () => void }) 
 // The room tree to move into, the main chat at the top. Off: where it lives now, and for a room itself and every room
 // inside it. Hand-rolled rows: shadcn has no tree, and a Select can't show the nesting.
 function MoveDialog({ m, onDone }: { m: Member | null; onDone: () => void }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const [to, setTo] = useState<number>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -607,7 +645,7 @@ function MoveDialog({ m, onDone }: { m: Member | null; onDone: () => void }) {
 // sections inside. Every room starts folded. Folded or open is kept by the room's id (lib/fold), so it holds through
 // list updates, the modal closing and reloads.
 function RoomSection({ room, depth }: { room: RoomItem; depth: number }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const ask = useContext(Ask)
   // On a desktop the top rooms stand open, their tiles in view, with nothing to fold; a phone keeps its folds.
   const spread = depth === 0 && !useMobile()
@@ -672,7 +710,7 @@ export function MemberDialogs({ pending, onDone }: { pending: Act | null; onDone
 // artifacts as tiles, then a foldable section per room homed in it, the Archive last; every tile and
 // room title has the ⋯ menu (Rename, Delete). `label` heads the tiles when given (the list's "Main chat").
 export function RoomTree({ room, label, empty }: { room: number | undefined; label?: string; empty: string }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const here = useOrdered(membersOf(list, rooms, room))
   const tiles = here.filter((m) => m.kind !== "room")
   const subs = here.filter((m) => m.kind === "room").map((m) => m.item as RoomItem)

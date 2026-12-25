@@ -8,7 +8,7 @@ import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState
 import { Check, ChevronDown, ChevronRight, ChevronUp, LoaderCircle, Maximize2, MessageSquare, Minus, Shirt, X } from "lucide-react"
 import Markdown from "react-markdown"
 import { viewerMarkdown } from "@/components/Prose"
-import { openArtifact, useArtifacts } from "@/components/ArtifactCard"
+import { openArtifact, useArtifactCatalog, useRootRoomId } from "@/components/ArtifactCard"
 import type { Todo } from "@/components/TodoModal"
 import { embedFetch } from "@/lib/embed"
 import { useView } from "@/lib/view"
@@ -63,8 +63,7 @@ const takeOff = (thread: number, id: string) =>
 
 // The main chat's thread is the outermost room.
 export function useRootId() {
-  const { rooms } = useArtifacts()
-  return rooms.find((r) => r.home == null)?.id
+  return useRootRoomId()
 }
 
 type Wear = { thread?: number; outfit?: Outfit; plain: boolean; setPlain: (v: boolean) => void; todos?: Todo[]; dressed: boolean }
@@ -77,7 +76,7 @@ export function useWear(thread: number | undefined, todos?: Todo[]): Wear {
   )
   const [plain, setPlain] = useView<boolean>(`clothes.${thread ?? 0}.plain`, false)
   const dressed = !!outfit && (outfit.garments.length > 0 || !!outfit.theme || !!outfit.css)
-  return { thread, outfit, plain, setPlain, todos, dressed }
+  return useMemo(() => ({ thread, outfit, plain, setPlain, todos, dressed }), [thread, outfit, plain, setPlain, todos, dressed])
 }
 const worn = (w: Wear, where: Where) => (w.plain || !w.outfit ? [] : w.outfit.garments.filter((g) => g.where === where))
 
@@ -440,7 +439,7 @@ const fullScreen = (from: HTMLElement, url: string) => {
 
 // A garment with chrome: a title line that folds, Open (artifacts), full screen (pages), and ×.
 function Piece({ thread, g, fill }: { thread: number; g: Garment; fill?: boolean }) {
-  const { list } = useArtifacts()
+  const { list } = useArtifactCatalog()
   const item = "artifact" in g ? list.find((i) => i.id === g.artifact) : undefined
   const [open, setOpen] = useView<boolean>(`clothes.${thread}.${g.id}.open`, !g.folded)
   const title = g.title ?? item?.title ?? ("cel" in g ? `cel(${g.cel})` : "view" in g ? g.view : "artifact" in g ? `artifact ${g.artifact}` : g.id)
@@ -476,7 +475,7 @@ function Piece({ thread, g, fill }: { thread: number; g: Garment; fill?: boolean
 
 // What a garment holds. fill: it takes the whole box it is given (behind, instead, full).
 function Body({ g, fill, now }: { thread: number; g: Garment; fill?: boolean; now?: number }) {
-  const { list } = useArtifacts()
+  const { list } = useArtifactCatalog()
   const h = fill ? "100%" : g.height
   return (
     <Suspense fallback={<div className="px-3 py-2 text-meta text-muted-foreground">Loading…</div>}>

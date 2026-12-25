@@ -14,7 +14,7 @@ import { ago, PeekTrigger } from "@/components/nav/Peek"
 import { JumpTo, Pdf, Where } from "@/components/PdfViewer"
 import { ZoomControls, ZoomResetButton, useReaderZoom } from "@/components/ReaderZoom"
 import { toast } from "sonner"
-import { openArtifact, rootOf, useArtifacts } from "@/components/ArtifactCard"
+import { openArtifact, rootOf, useArtifactCatalog } from "@/components/ArtifactCard"
 import { type Mention, mentionsOf } from "@/lib/mentions"
 import { download, prepare } from "@/lib/download"
 import { cn } from "@/lib/utils"
@@ -775,7 +775,7 @@ function DownloadButton({ path, className }: { path: string; className: string }
 
 // A Library item is read alone; this opens it beside a thread that mentions it (nav/Doc), loaded on demand when opened.
 function Threads({ path, className }: { path: string; className: string }) {
-  const root = rootOf(useArtifacts().rooms)
+  const root = rootOf(useArtifactCatalog().rooms)
   const [ms, setMs] = useState<Mention[] | null>()
   const loadMentions = () => {
     setMs(undefined)

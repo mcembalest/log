@@ -583,50 +583,36 @@ const note: Graph = {
 }
 
 
-// The background services, in two pictures (one would be too wide for a phone): how the user reaches them over the tailnet
-// and who passes their reads on, then what keeps them up and copies them off the mini. Each is a launchd agent
-// (KeepAlive; the watchdog every 60 s); live state is in services.tsx, from /api/services.
+// The background services, in two pictures (one would be too wide for a phone): how clients reach the server and its
+// isolated embed origin, then how the watchdog monitors health and alerts after missed heartbeats.
 const servicesIn: Graph = {
   id: "services-in",
   elk: { "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.spacing.nodeNode": "18", "elk.layered.spacing.edgeEdgeBetweenLayers": "4" },
-  label: "Reaching the services: the user opens the mini over tailscale serve, which passes / to log.server, :8445 to rune-www and :8444 to comma-marimo; rune-www passes the Rune panels' reads to log.server and the λ desk, and serves the events rune-motion-export writes.",
+  label: "Reaching the server: clients connect locally or over a private proxy to log.server (:4747) for the app and API, while embedded artifact frames load from the isolated embed origin (:4748).",
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "log/max", p: 0 },
-    { id: "rune-motion-export", name: "rune-motion-export", mono: true, size: SIZE.small, part: "services/rune-motion-export", p: 1 },
-    { id: "tailnet", name: "tailscale serve", mono: true, part: "services/tailnet", p: 1 },
-    { id: "rune-www", name: "rune-www", sub: [":2720"], mono: true, part: "services/rune-www", p: 2 },
-    { id: "comma-marimo", name: "comma-marimo", sub: [":2718"], mono: true, part: "services/comma-marimo", p: 2 },
-    { id: "lambda-desk-api", name: "lambda-desk-api", sub: [":2721"], mono: true, part: "services/lambda-desk-api", p: 3 },
-    { id: "log.server", name: "log.server", sub: [":4747"], mono: true, part: "log/process", p: 3 },
+    { id: "tailnet", name: "private proxy", mono: true, part: "services/tailnet", p: 1 },
+    { id: "log.server", name: "log.server", sub: [":4747"], mono: true, part: "log/process", p: 2 },
+    { id: "embed", name: "embed origin", sub: [":4748"], mono: true, part: "services/embed", p: 2 },
   ],
   edges: [
-    // ev: tailscale serve status (the user's phone and Macs reach the mini only over the tailnet)
+    // ev: server/origin.ts#webOrigins (clients reach the server locally or via an optional private proxy)
     { from: "max", to: "tailnet", label: "opens", straight: true, part: "services/tailnet", trip: 1 },
-    // ev: tailscale serve status: :8445 → 127.0.0.1:2720
-    { from: "tailnet", to: "rune-www", label: ":8445", mono: true, part: "services/tailnet", trip: 2 },
-    // ev: tailscale serve status: :8444 → 127.0.0.1:2718
-    { from: "tailnet", to: "comma-marimo", part: "services/tailnet", trip: 2 },
-    // ev: tailscale serve status: / → 127.0.0.1:4747, :8443 → :4748
+    // ev: server/origin.ts#webOrigins (/ -> 127.0.0.1:4747)
     { from: "tailnet", to: "log.server", label: "/", mono: true, straight: true, part: "services/tailnet", trip: 2 },
-    // ev: ~/Workers/rune/serve.ts#fetch (/context/api → :4747, GET only)
-    { from: "rune-www", to: "log.server", label: "/context/api", mono: true, part: "services/rune-www", trip: 3 },
-    // ev: ~/Workers/rune/serve.ts#fetch (/lambda/api → :2721)
-    { from: "rune-www", to: "lambda-desk-api", label: "/lambda/api", mono: true, part: "services/rune-www", trip: 3 },
-    // ev: ~/Workers/rune/motion/export.ts (writes www/motion's events file, which serve.ts serves)
-    { from: "rune-motion-export", to: "rune-www", label: "events", part: "services/rune-motion-export", trip: 1 },
+    // ev: server/origin.ts#embedServe (isolated embed origin on :4748 for untrusted artifact frames and media)
+    { from: "tailnet", to: "embed", label: "frames", mono: true, part: "services/embed", trip: 2 },
   ],
 }
 
 const servicesUp: Graph = {
   id: "services-up",
   elk: { "elk.spacing.nodeNode": "22", "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.layered.spacing.edgeEdgeBetweenLayers": "4" },
-  label: "Keeping the services up: launchd restarts each one when it exits; the watchdog asks log.server's health each minute and beats to a dead-man on Cloudflare, which tells the user after 15 silent minutes; rune-motion-export reads titles from it; log.server copies its state to R2 daily.",
+  label: "Keeping the server up: a service manager restarts log.server if it exits; the watchdog checks /api/health every minute and sends heartbeats to an optional dead-man worker that alerts the user after 15 silent minutes.",
   nodes: [
-    { id: "rune-motion-export", name: "rune-motion-export", mono: true, size: SIZE.small, part: "services/rune-motion-export", p: 0 },
     { id: "log.watchdog", name: "log.watchdog", mono: true, size: SIZE.small, part: "log/watchdog", p: 0 },
     { id: "log.server", name: "log.server", mono: true, size: SIZE.big, part: "log/process", p: 1 },
-    { id: "deadman", name: "dead-man", sub: ["Cloudflare"], size: SIZE.small, part: "log/watchdog", p: 1 },
-    { id: "r2", name: "R2", sub: ["Cloudflare"], size: SIZE.small, part: "services/r2", p: 2 },
+    { id: "deadman", name: "dead-man", sub: ["optional"], size: SIZE.small, part: "log/watchdog", p: 1 },
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "log/max", p: 2 },
   ],
   edges: [
@@ -634,10 +620,6 @@ const servicesUp: Graph = {
     { from: "log.watchdog", to: "log.server", label: "health", part: "log/watchdog", trip: 1 },
     // ev: server/watchdog.ts (POST beat to deadman/ each minute)
     { from: "log.watchdog", to: "deadman", label: "beats", part: "log/watchdog", trip: 1 },
-    // ev: ~/Workers/rune/motion/export.ts (GET /api/artifacts, /api/rooms for titles)
-    { from: "rune-motion-export", to: "log.server", label: "titles", part: "services/rune-motion-export", trip: 1 },
-    // ev: server/backup.ts#resticDaily (log.ts runBackup)
-    { from: "log.server", to: "r2", label: "daily", part: "services/r2", trip: 2 },
     // ev: deadman/worker.ts:LATE
     { from: "deadman", to: "max", label: "15 min silent", dotted: true, part: "log/watchdog", trip: 2 },
   ],

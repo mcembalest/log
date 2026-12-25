@@ -74,7 +74,7 @@ const shortRoute = (r: { from: string; to: string }) => {
 
 const DAY = 86400_000
 const BINS = 96 // 15 minutes each
-const ORDER = ["log.server", "log.engine", "log.watchdog", "rune-www", "rune-motion-export", "lambda-desk-api", "comma-marimo", "aplang.playground"]
+const ORDER = ["log.server", "log.engine", "log.watchdog"]
 const CALLERS: Record<string, string> = { tailnet: "The user, over the tailnet", "this mac's browser": "this Mac's browser", "a local script": "local scripts" }
 const time = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
 

@@ -1,4 +1,4 @@
-// The demo build: the real view, with a scripted log behind it (demo/), as a static folder for mondaymeet.ing
+// The demo build: the real view, with a scripted fixture behind it (demo/), as a static folder.
 // `bun run build:demo` writes it to DEMO_OUT (default: web/dist-demo). The live build (vite.config.ts, web/dist) never sees demo/: the shim exists only here.
 import { copyFileSync } from "fs"
 import path from "path"
@@ -9,21 +9,11 @@ import live from "./vite.config"
 
 const OUT = process.env.DEMO_OUT ?? path.resolve(__dirname, "dist-demo")
 
-// How Log works is the real machine's picture; in the demo, its identifying names are swapped for made-up ones
-//. Applied to the view's sources (excerpts.txt included) as they're loaded, never to web/src.
+// Replace local launchd prefixes in the static demo bundle without touching web/src.
 const SCRUB: [string | RegExp, string][] = [
-  ["local.log.", "com.example."], // the launchd labels carry an account name
-  [/\baplang\b/g, "talk"], // ~/Work's real repos and folders
-  [/\bstoop\b/g, "drafts"],
-  ["wealth-of-knowledge", "sketches"],
+  ["local.log.", "com.example."],
 ]
-// The room tree (threads.tsx, parts.ts): the real rooms' names, and their part ids with them.
-const ROOMS: [string | RegExp, string][] = [
-  ['"AP"', '"Projects"'],
-  ["rooms AP,", "rooms Projects,"],
-  ["threads/room-ap", "threads/room-projects"],
-  ['"Scaling"', '"Reading"'],
-]
+const ROOMS: [string | RegExp, string][] = []
 // A part modal's code and memo links open the repo's files, which the demo doesn't have ("Not found"): left out.
 // Its other links (parts, tabs, commits) stay. If PartModal.tsx changes these lines, the build says so.
 const NO_FILES: [string, string][] = [

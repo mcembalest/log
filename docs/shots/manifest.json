@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "heroSha256": "8954f66a34d1812cb8bac299ca75e013cd1b639e43803e9985750c9bd378eb55",
+  "shots": {
+    "chat.png": {
+      "width": 1280,
+      "height": 800,
+      "bytes": 100593,
+      "sha256": "d76458229fc07c368ee4f7eb2202cb52bd60efa45be3827133ed79fa2856f107"
+    },
+    "phone.png": {
+      "width": 780,
+      "height": 1688,
+      "bytes": 170348,
+      "sha256": "dbbd5244163e0f80429005d879a75dcd237a218765cb4a8860d7089be8c6e5b0"
+    },
+    "artifacts.png": {
+      "width": 1280,
+      "height": 800,
+      "bytes": 93742,
+      "sha256": "6f2e244f50008ca1ccc755126850c7884e57ab029508b597d6105097caee4a0b"
+    },
+    "artifact.png": {
+      "width": 1280,
+      "height": 800,
+      "bytes": 121443,
+      "sha256": "051fcea0e30384e8372a1b6c192af82ca530c156ca80e8a3fa6822303e4b997c"
+    },
+    "context.png": {
+      "width": 1280,
+      "height": 800,
+      "bytes": 108485,
+      "sha256": "2d8e0f6e808ca69e9e46f0c7940d7b44f2f5e779c73e6cdc2b3b4556df35c87a"
+    },
+    "context-map.png": {
+      "width": 1280,
+      "height": 820,
+      "bytes": 82282,
+      "sha256": "3ba44b9d0e14d8cd6f48c9e4d6fadaba673e3aea4844af3a6bf282d50b95c4a3"
+    },
+    "todos.png": {
+      "width": 1280,
+      "height": 800,
+      "bytes": 51243,
+      "sha256": "24ba6c2f3ca26f06d3f76a7e62b07eaaf0811cba59004a32bd53bab7967caafe"
+    },
+    "sheet.png": {
+      "width": 1280,
+      "height": 800,
+      "bytes": 94464,
+      "sha256": "579e0df421638655d71c467c3d66ce4878766b12be6445123cebb186386d901d"
+    },
+    "teach.png": {
+      "width": 1400,
+      "height": 940,
+      "bytes": 130373,
+      "sha256": "02400d62c5cdd61f67ffb5acfeec66939742efc8bf9b38c2bfce2ad0903198fd"
+    },
+    "wiring.png": {
+      "width": 1280,
+      "height": 860,
+      "bytes": 197367,
+      "sha256": "9410aa8f28cc910604fd6d8aa960f1ed2cfd0b89eb752b70963bc338d47331d2"
+    }
+  }
+}
