@@ -6,6 +6,10 @@ import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { z } from "zod";
 import type { LogPlugin, PluginSetupContext } from "./plugins.ts";
+import { transport } from "./mcp-callback.ts";
+import { webhookGrant, webhooks } from "./mcp-webhooks.ts";
+import { registerWebhookControls } from "./mcp-webhook-controls.ts";
+import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { polling } from "./mcp-events.ts";
 import { mailbox, message, receipt, visibleMessage } from "./mcp-mail.ts";
 import { Artifact } from "../artifacts/docs.ts";
@@ -20,6 +24,7 @@ const grant = z.strictObject({
 	threads: z.array(id).max(200),
 	send: z.array(id).max(200).default([]),
 	archived: z.boolean().default(false),
+	webhooks: webhookGrant.optional(),
 });
 type Grant = z.infer<typeof grant>;
 const thread = z.strictObject({ thread: id });
@@ -150,7 +155,18 @@ function digestMatch(hex: string, expected: Buffer) {
 	return buf.length === expected.length && timingSafeEqual(buf, expected);
 }
 
-export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync) {
+export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, sender?: WebhookSender) {
+	const grants = () => {
+		const all = z.array(grant).parse(JSON.parse(readFileSync(c.home + "/mcp-grants.json", "utf8")));
+		if (new Set(all.map(g => g.app)).size !== all.length || new Set(all.map(g => g.sha256)).size !== all.length) throw Error();
+		return all;
+	};
+	const hooks = process.env.LOG_MCP_EVENTS === "1" && process.env.LOG_MCP_WEBHOOKS === "1"
+		? webhooks(c.home + "/mcp-webhooks.sqlite", db, (owner, id, url) => {
+			const g = grants().find(g => g.app === owner.app && g.sha256 === owner.sha256);
+			return !!g?.webhooks && g.webhooks.profile === owner.profile && g.webhooks.urls.includes(url) &&
+				g.webhooks.threads.includes(id) && index(tree, g, db, false).has(id);
+		}, sender ?? transport()) : undefined;
 	let eventsExt: ReturnType<typeof polling> | undefined;
 	const getEvents = () => eventsExt ??= polling(db, ({ authInfo, envelope }) => {
 		const auth = authInfo?.extra?.auth as (() => Grant) | undefined;
@@ -171,10 +187,15 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync) {
 			},
 		};
 	});
-	const mcpHandler = createMcpHandler(({ authInfo }) => {
+	const mcpHandler = createMcpHandler(({ authInfo, era }) => {
 		const auth = authInfo?.extra?.auth as (() => Grant) | undefined;
 		if (!auth) throw Error("Unauthorized");
-		return api(c, tree, db, auth, process.env.LOG_MCP_EVENTS === "1" ? getEvents() : undefined);
+		const g = auth();
+		const profile = hooks && g.webhooks?.profile;
+		const server = api(c, tree, db, auth, process.env.LOG_MCP_EVENTS === "1" && profile !== "openai" ? getEvents() : undefined);
+		if (hooks && profile && (era === "modern" || profile === "openai"))
+			registerWebhookControls(server, { app: g.app, sha256: g.sha256, profile }, hooks);
+		return server;
 	}, { legacy: "stateless", maxRequestBodySize: 32768 });
 	const nodeHandler = toNodeHandler(mcpHandler, { maxRequestBodySize: 32768 });
 	const http = createServer(async (req, res) => {
@@ -190,9 +211,7 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync) {
 			if (!token) throw Error();
 			const digest = createHash("sha256").update(token).digest();
 			auth = () => {
-				const grants = z.array(grant).parse(JSON.parse(readFileSync(c.home + "/mcp-grants.json", "utf8")));
-				if (new Set(grants.map(g => g.app)).size !== grants.length) throw Error();
-				const found = grants.filter(g => digestMatch(g.sha256, digest));
+				const found = grants().filter(g => digestMatch(g.sha256, digest));
 				if (found.length !== 1) throw Error();
 				return found[0];
 			};
@@ -213,6 +232,22 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync) {
 			res.end();
 		}
 	});
+	if (hooks) {
+		let timer: ReturnType<typeof setInterval> | undefined;
+		let active = false;
+		http.once("listening", () => {
+			timer = setInterval(async () => {
+				if (active) return;
+				active = true;
+				try { await hooks.tick(); } catch { console.warn("mcp webhook delivery unavailable"); }
+				finally { active = false; }
+			}, 500);
+			timer.unref();
+		});
+		const stop = () => { clearInterval(timer); hooks.close(); };
+		http.once("close", stop);
+		http.once("error", stop);
+	}
 	http.once("close", () => { void mcpHandler.close(); });
 	return http;
 }

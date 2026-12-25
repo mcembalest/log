@@ -1,0 +1,76 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { once } from "node:events";
+import { setTimeout as wait } from "node:timers/promises";
+import { listener } from "./scoped-mcp.ts";
+
+test("authenticated HTTP webhook controls and listener-owned delivery across both profiles", async t => {
+	const home = mkdtempSync(tmpdir() + "/log-hooks-");
+	const db = new DatabaseSync(":memory:");
+	db.exec("CREATE TABLE entries(id,conversation_id,commit_seq,record)");
+	const env = { ...process.env };
+	process.env.LOG_MCP_EVENTS = process.env.LOG_MCP_WEBHOOKS = "1";
+	const url = "https://receiver.example/cb";
+	const keys = ["standard", "openai", "read"].map(app => ({ app, key: randomBytes(32).toString("hex") }));
+	writeFileSync(home + "/mcp-grants.json", JSON.stringify(keys.map(({ app, key }) => ({
+		app, sha256: createHash("sha256").update(key).digest("hex"), threads: [1,2],
+		...(app !== "read" && { webhooks: { profile: app, urls: [url], threads: [1] } }),
+	}))));
+	const posts: string[] = [];
+	const http = listener({ home } as any, () => ({ root: 1, rooms: [{ id: 2 }], artifacts: [] }), db, async req => {
+		if (JSON.parse(req.body).type !== "verification") posts.push(req.body);
+		return { status: 200, body: req.body };
+	});
+	t.after(async () => {
+		await new Promise<void>(resolve => http.close(() => resolve()));
+		db.close();
+		for (const key of ["LOG_MCP_EVENTS", "LOG_MCP_WEBHOOKS"]) {
+			if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
+		}
+		rmSync(home, { recursive: true });
+	});
+	http.listen(0, "127.0.0.1");
+	await once(http, "listening");
+	const endpoint = "http://127.0.0.1:" + (http.address() as { port: number }).port + "/mcp";
+	const name = "message.created";
+	const secret = "whsec_" + randomBytes(32).toString("base64");
+	const sub = { name, arguments: { thread: 1 }, delivery: { mode: "webhook", url, secret } };
+	for (const [i, modern] of [[0,true], [1,true], [1,false], [2,true]] as const) {
+		const rpc = async (method: string, params: object, denied = false) => {
+			const version = "2026-07-28";
+			const _meta = { "io.modelcontextprotocol/protocolVersion": version,
+				"io.modelcontextprotocol/clientCapabilities": i === 0 ? { extensions: { "io.modelcontextprotocol/events": {} } } : {} };
+			const r = await fetch(endpoint, { method: "POST", headers: {
+				authorization: "Bearer " + keys[i].key, accept: "application/json, text/event-stream", "content-type": "application/json",
+				...(modern && { "MCP-Protocol-Version": version, "Mcp-Method": method, ...("name" in params && { "Mcp-Name": name }) }),
+			}, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, ...(modern && { _meta }) } }) });
+			const raw = await r.text();
+			assert.ok(!raw.includes(secret));
+			const data = JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw);
+			if (denied) assert.ok(data.error, raw); else assert.ok(data.result, raw);
+			return data.result;
+		};
+		const info = modern ? await rpc("server/discover", {}) : await rpc("initialize", {
+			protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" },
+		});
+		assert.equal(!!info.capabilities.events, i === 1);
+		assert.equal(!!info.capabilities.extensions?.["io.modelcontextprotocol/events"], i !== 1);
+		const list = await rpc("events/list", {});
+		assert.deepEqual(list.events[0].delivery, i === 1 ? ["webhook"] : i === 0 ? ["poll","webhook"] : ["poll"]);
+		await rpc("events/subscribe", { ...sub, arguments: { thread: 2 } }, true);
+		if (i === 2) { await rpc("events/subscribe", sub, true); continue; }
+		const result = await rpc("events/subscribe", sub);
+		assert.ok(result.id && result.cursor && result.refreshBefore);
+		assert.equal((await rpc("events/subscribe", sub)).id, result.id);
+		if (!modern) await rpc("events/unsubscribe", { name, arguments: sub.arguments, delivery: { mode: "webhook", url } });
+	}
+	db.exec(`INSERT INTO entries VALUES(1,1,1,'{"kind":"log.user","data":{"text":"hidden"}}')`);
+	for (let i = 0; i < 30 && !posts.length; i++) await wait(100);
+	assert.equal(posts.length, 1);
+	assert.doesNotMatch(posts[0], /hidden/);
+	assert.equal(JSON.parse(posts[0]).data.entityId, 1);
+});

@@ -29,7 +29,7 @@ const sources = {
 		FROM documents d JOIN document_revisions r ON r.document_id=d.id
 		WHERE d.scope_kind='conversation' AND d.owner_id=? AND d.kind IN ('rexcel.artifact','"rexcel.artifact"')`,
 };
-const descriptions: Record<Name, string> = {
+export const descriptions: Record<Name, string> = {
 	"message.created": "Visible user, third-person, and textual assistant messages committed to a granted thread.",
 	"artifact.version_created": "Version revisions committed to a granted artifact thread.",
 };
