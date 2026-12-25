@@ -14,7 +14,7 @@ import { installation } from "../server/installation.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -22,7 +22,7 @@ import { conf } from "../server/config.ts";
 import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
 import { hasSecretSync, readSecretSync } from "../server/secrets.ts";
-import { claimPublish, claimWaiting, listRuns, markRunStale, readRun, registerWaiting, runStaleState, supersedeLane, unsettledRuns, waitingRuns } from "../server/runs.ts";
+import { claimPublish, claimWaiting, listRuns, markRunStale, peekRunSteers, queueRunSteer, readRun, registerWaiting, runStaleState, supersedeLane, takeRunSteers, unsettledRuns, waitingRuns } from "../server/runs.ts";
 import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
 import { containerOf, trustWorktree } from "./jobs-shared.ts";
 import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
@@ -108,6 +108,7 @@ export interface RunRecord {
 	reusedFrom?: string;
 	savedMs?: number;
 	account?: "ap" | "personal";
+	host?: string; // pinned host identity; reply/open/exec fail closed on mismatch
 	resume?: string; // the Claude session the next attempt continues
 	block?: string; // the Rex block it runs in
 	told?: number; // the settle (its end) its thread was told of
@@ -165,8 +166,21 @@ export interface StartRunOptions {
 	home?: string;
 	image?: string;
 	account?: "ap" | "personal"; // who pays; the contact card's choice when left out
+	host?: string; // optional explicit host pin; defaults to currentHostId()
 	brief?: string; // a file the job reads, mounted read-only when it runs contained
 }
+
+export const currentHostId = (env: NodeJS.ProcessEnv = process.env): string =>
+	(env.LOG_HOST_ID?.trim() || hostname()).toLowerCase();
+
+export const assertPinnedHost = (job: Pick<RunRecord, "id" | "host">, host = currentHostId()): void => {
+	if (!job.host) return;
+	const pinned = job.host.trim().toLowerCase();
+	const current = host.trim().toLowerCase();
+	if (pinned && pinned !== current) {
+		throw new Error(`${job.id} is pinned to host ${pinned} (current host: ${current})`);
+	}
+};
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
@@ -489,6 +503,8 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 	const store = openStore(home);
 	const job = store.read(id);
 	if (!job || job.outcome !== "queued") throw new Error(`${id} is ${job?.outcome ?? "not a job"}, not queued`);
+	assertPinnedHost(job);
+	if (!job.host) job.host = currentHostId();
 	const say = (text: string) => {
 		appendFileSync(job.logFile, `[${new Date().toISOString().slice(11, 19)}] ${text}\n`);
 		console.log(text);
@@ -497,6 +513,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 	return new Promise((done) => {
 		let ended = false;
 		let stopping = false;
+		let steering = false;
 		let childClosed = false;
 		let childPid: number | undefined;
 		let exitReapTimer: ReturnType<typeof setTimeout> | undefined;
@@ -506,6 +523,7 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			ended = true;
 			if (exitReapTimer) clearTimeout(exitReapTimer);
 			for (const sig of signals) process.off(sig, stop);
+			process.off("SIGUSR1", onSteer);
 			say(`${outcome}: ${result}`);
 			if (outcome === "DONE" || outcome === "VERIFIED") emitRexStatus({ state: "done", title: job.name, msg: result });
 			else if (outcome === "FAILED") emitRexStatus({ state: "error", title: job.name, msg: result });
@@ -517,10 +535,46 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			const r = await reapProcessGroup(pgid);
 			if (r.signalled) event(job, "reaped", `${why}: process group ${pgid}${r.escalated ? " (SIGKILL)" : ""}`);
 		};
+		const resumeSteered = (steerText: string) => {
+			const now = Date.now();
+			const last = job.runs.at(-1);
+			if (last && !last.end) Object.assign(last, { end: now, outcome: "steered", result: oneLine(steerText, 200) });
+			job.prompt = steerText;
+			job.resume = job.progress.sessionId;
+			job.runs.push({ start: now });
+			event(job, "steered", oneLine(steerText));
+			say(`steered: ${oneLine(steerText)}`);
+			store.write(job);
+			emitRexStatus({ state: "working", title: job.name, msg: `steered: ${oneLine(steerText, 80)}` });
+			childClosed = false;
+			launch();
+		};
+		const onSteer = () => {
+			if (ended || stopping || steering || job.kind !== "agent") return;
+			if (!job.progress.sessionId) return; // wait until init gives us the sessionId, then apply immediately
+			if (!peekRunSteers(job.id, home).length) return;
+			steering = true;
+			if (exitReapTimer) clearTimeout(exitReapTimer);
+			void (async () => {
+				try {
+					if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
+					if (childPid) await reapGroup(childPid, "steered");
+					if (ended || stopping) return;
+					const steers = takeRunSteers(job.id, home);
+					if (!steers.length) return;
+					const steerText = steers.map((s) => s.text).join("\n\n");
+					steering = false;
+					resumeSteered(steerText);
+				} finally {
+					steering = false;
+				}
+			})();
+		};
 		const stop = () => {
 			if (stopping || ended) return;
 			stopping = true;
 			if (exitReapTimer) clearTimeout(exitReapTimer);
+			takeRunSteers(job.id, home);
 			void (async () => {
 				if (job.contained) spawnSync(CONTAINER_BIN, ["rm", "-f", job.contained.name], { stdio: "ignore", timeout: 10_000 });
 				if (childPid) await reapGroup(childPid, "stopped");
@@ -538,8 +592,19 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 				process.exit(1);
 			})();
 		};
-		// Install signal handlers BEFORE publishing running + pid so an immediate stopRun can never kill us unsettled.
+		// Install signal handlers BEFORE publishing running + pid so an immediate stopRun or steer can never be missed.
 		for (const sig of signals) process.on(sig, stop); // SIGHUP: its window was closed
+		process.on("SIGUSR1", onSteer);
+
+		// Fold any steers queued while waiting/queued into the initial prompt before spawning.
+		if (job.kind === "agent") {
+			const preSteers = takeRunSteers(job.id, home);
+			if (preSteers.length) {
+				const steerText = preSteers.map((s) => s.text).join("\n\n");
+				job.prompt = job.prompt ? `${job.prompt}\n\n[Steer]\n${steerText}` : steerText;
+				event(job, "steered", oneLine(steerText));
+			}
+		}
 
 		const start = Date.now();
 		Object.assign(job, { outcome: "running", start, queueMs: Math.max(0, start - job.set), pid: process.pid, block: process.env.REX_BLOCK });
@@ -571,7 +636,12 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 					tail = `${tail}${line}\n`.slice(-32_000);
 					return say(line);
 				}
-				if (ev.kind === "init") job.progress.sessionId = ev.sessionId;
+				if (ev.kind === "init") {
+					job.progress.sessionId = ev.sessionId;
+					store.write(job);
+					if (peekRunSteers(job.id, home).length) onSteer();
+					return;
+				}
 				else if (ev.kind === "tool_result") return ev.isError ? say(`  error: ${ev.preview}`) : undefined;
 				else if (ev.kind === "assistant") {
 					job.progress.turns += 1;
@@ -612,14 +682,14 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 				stream.on("end", () => buf && onLine(buf));
 			}
 			child.on("error", (e) => {
-				if (!stopping) end("FAILED", `it didn't start: ${e.message}`);
+				if (!stopping && !steering) end("FAILED", `it didn't start: ${e.message}`);
 			});
 			child.on("exit", () => {
-				if (job.contained || !childPid || childClosed || ended || stopping) return;
+				if (job.contained || !childPid || childClosed || ended || stopping || steering) return;
 				// If a backgrounded descendant holds stdout/stderr open after the leader exited, reap the process group
 				// after a brief drain window so buffered output flushes without hanging or stranding PPID-1 orphans.
 				exitReapTimer = setTimeout(() => {
-					if (childClosed || ended || stopping || !childPid) return;
+					if (childClosed || ended || stopping || steering || !childPid) return;
 					if (pgidAlive(childPid)) void reapGroup(childPid, "leader exited with surviving children");
 				}, 100);
 				exitReapTimer.unref();
@@ -627,16 +697,23 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			child.on("close", (code) => {
 				childClosed = true;
 				if (exitReapTimer) clearTimeout(exitReapTimer);
-				if (ended || stopping) return;
+				if (ended || stopping || steering) return;
 				const text = result?.text || lastText || tail;
 				const v = extractVerdict(text, result?.isError || code !== 0, code ?? 1, { allowEmpty: job.kind === "shell" });
 				const finish = () => {
 					void (async () => {
-						if (ended || stopping) return;
+						if (ended || stopping || steering) return;
 						if (!job.contained && childPid && pgidAlive(childPid)) {
 							await reapGroup(childPid, "exited with surviving children");
 						}
-						if (ended || stopping) return;
+						if (ended || stopping || steering) return;
+						if (job.kind === "agent" && job.progress.sessionId && !runStaleState(job.id, home).stale) {
+							const lateSteers = takeRunSteers(job.id, home);
+							if (lateSteers.length) {
+								resumeSteered(lateSteers.map((s) => s.text).join("\n\n"));
+								return;
+							}
+						}
 						const gate = claimPublish(job.id, home);
 						if (!gate.ok) {
 							discardStaged(job.publish);
@@ -688,6 +765,9 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 	if (!text) throw new Error(`a ${kind} job needs ${kind === "agent" ? "a prompt" : "a command"}`);
 	const cwd = resolve(opts.cwd ?? process.cwd());
 	if (!existsSync(cwd)) throw new Error(`no folder ${cwd}`);
+	const currentHost = currentHostId();
+	const pinnedHost = opts.host?.trim().toLowerCase() || currentHost;
+	if (pinnedHost !== currentHost) throw new Error(`requested host ${pinnedHost}, but current host is ${currentHost}`);
 	const worker = workerSelection(home);
 	const now = Date.now();
 	const id = makeRunId(now);
@@ -697,6 +777,7 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		kind,
 		name: opts.name?.trim() || oneLine(text, 40),
 		cwd,
+		host: pinnedHost,
 		...(kind === "agent" ? { prompt: text, formula: `> ${text}`, model: opts.model ?? worker.model, account: opts.account ?? worker.account } : { cmd: text, formula: text }),
 		...(opts.brief && { brief: resolve(opts.brief) }),
 		...(opts.from && { from: String(opts.from) }),
@@ -777,22 +858,54 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 	return store.read(registeredId)!;
 };
 
-// An answer to a job that asked, or more work for one that ended: the same record and conversation, one more attempt.
-export const replyRun = (id: string, text: string, home = logHome()): RunRecord => {
+// An answer to a job that asked, more work for one that ended, or a mid-flight steer for an active agent job:
+// the same record and conversation, verified against its pinned host.
+export const replyRun = (id: string, text: string, home = logHome(), opts?: { host?: string }): RunRecord => {
+	const cleanText = text.trim();
+	if (!cleanText) throw new Error("reply needs non-empty text");
 	const store = openStore(home);
 	const job = store.read(id);
-	if (!job?.progress?.sessionId) throw new Error(`${id} has no conversation to continue`);
+	if (!job) throw new Error(`no job ${id}`);
+	assertPinnedHost(job, opts?.host);
+	if (job.kind !== "agent") throw new Error(`${id} has no conversation to continue`);
 	if (job.worktree && !existsSync(job.worktree)) throw new Error(`${id}'s worktree is gone (landed or cleaned up): start a new job`);
-	if (!job.end) throw new Error(`${id} is ${job.outcome}`);
-	Object.assign(job, { prompt: text, resume: job.progress.sessionId, end: undefined, closed: undefined, closedBy: undefined, result: undefined });
-	event(job, "reply", oneLine(text));
-	return launch(store, job, home);
+
+	const launchResume = (target: RunRecord, promptText: string): RunRecord => {
+		if (!target.progress?.sessionId) throw new Error(`${id} has no conversation to continue`);
+		Object.assign(target, { prompt: promptText, resume: target.progress.sessionId, end: undefined, closed: undefined, closedBy: undefined, result: undefined });
+		event(target, "reply", oneLine(promptText));
+		return launch(store, target, home);
+	};
+
+	if (job.end !== undefined) return launchResume(job, cleanText);
+
+	if (job.outcome === "waiting" || (job.outcome === "queued" && !job.pid)) {
+		queueRunSteer(id, cleanText, home);
+		return store.read(id) ?? job;
+	}
+	if (!job.pid || !alive(job.pid)) throw new Error(`${id} runner is not alive; wait for sweep or stop it`);
+
+	queueRunSteer(id, cleanText, home);
+	try {
+		process.kill(job.pid, "SIGUSR1");
+		return store.read(id) ?? job;
+	} catch (e: unknown) {
+		if ((e as NodeJS.ErrnoException)?.code !== "ESRCH") throw e;
+		const fresh = store.read(id);
+		if (fresh?.end !== undefined && fresh.progress?.sessionId) {
+			const pending = takeRunSteers(id, home);
+			const combined = pending.length ? pending.map((s) => s.text).join("\n\n") : cleanText;
+			return launchResume(fresh, combined);
+		}
+		throw new Error(`${id} runner exited before steer could be delivered`);
+	}
 };
 
 // The user takes over: the job's conversation in an ordinary Claude or pi window. Its folder is trusted, since the job already ran there.
-export const openRun = (id: string, home = logHome()) => {
+export const openRun = (id: string, home = logHome(), opts?: { host?: string }) => {
 	const job = openStore(home).read(id);
 	if (!job?.progress?.sessionId || job.contained) throw new Error(`${id} has no conversation to open`);
+	assertPinnedHost(job, opts?.host);
 	if (!job.end) throw new Error(`${id} is ${job.outcome}: rexcel stop it first`);
 	const personal = job.account === "personal";
 	if (isGeminiWorkerModel(job.model)) {
@@ -940,7 +1053,7 @@ if (import.meta.main) {
 			home: { type: "string" }, name: { type: "string" }, cwd: { type: "string" }, model: { type: "string" }, todo: { type: "string" }, from: { type: "string" },
 			heavy: { type: "boolean" }, light: { type: "boolean" }, key: { type: "string" }, lane: { type: "string" }, supersedes: { type: "string" },
 			checkpoint: { type: "string" }, input: { type: "string", multiple: true }, "publish-from": { type: "string" }, "publish-to": { type: "string" },
-			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
+			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, host: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
 		},
 	});
 	const home = f.home ?? logHome();
@@ -994,6 +1107,7 @@ if (import.meta.main) {
 				allow: f.allow,
 				uncontained: f.uncontained,
 				account: f.account as "ap" | "personal" | undefined,
+				host: f.host,
 				brief: f.task,
 				home,
 			});

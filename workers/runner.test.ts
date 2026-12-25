@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { append, stateDb } from "../server/state.ts";
 import { readRun } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
-import { formatOsc7501, kickDependents, launchCommand, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { assertPinnedHost, currentHostId, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 import { detectWorkerOrphans, pgidAlive } from "./process-tree.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
@@ -926,6 +926,160 @@ inHome("stopping a worker and scanning for orphans isolates unrelated jobs and p
 		}
 		rmSync(workersRoot, { recursive: true, force: true });
 		rmSync(outsideDir, { recursive: true, force: true });
+	}
+});
+
+inHome("mid-flight replyRun steers a running agent job in place via --resume without failing dependents or touching sibling jobs", async (home) => {
+	const binDir = join(home, "bin");
+	mkdirSync(binDir, { recursive: true });
+	const fakeClaude = join(binDir, "claude");
+	const attempt1Marker = join(home, "attempt1-started");
+	const attempt1ChildPid = join(home, "attempt1-child.pid");
+	const resumedPromptFile = join(home, "resumed-prompt.txt");
+	const resumedSessionFile = join(home, "resumed-session.txt");
+
+	writeFileSync(
+		fakeClaude,
+		`#!/bin/sh
+resume=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--resume" ]; then resume="$2"; shift 2; else shift; fi
+done
+prompt="$(cat)"
+if [ -z "$resume" ]; then
+  echo '{"type":"system","subtype":"init","session_id":"sess-steer-1","model":"claude-sonnet-5-6"}'
+  sleep 60 </dev/null >/dev/null 2>&1 &
+  echo $! > "${attempt1ChildPid}"
+  touch "${attempt1Marker}"
+  sleep 30
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"DONE: unsteered","num_turns":1,"total_cost_usd":0,"session_id":"sess-steer-1"}'
+else
+  printf "%s" "$resume" > "${resumedSessionFile}"
+  printf "%s" "$prompt" > "${resumedPromptFile}"
+  echo '{"type":"system","subtype":"init","session_id":"sess-steer-1","model":"claude-sonnet-5-6"}'
+  echo '{"type":"result","subtype":"success","is_error":false,"result":"DONE: applied mid-flight steer","num_turns":2,"total_cost_usd":0,"session_id":"sess-steer-1"}'
+fi
+`,
+	);
+	chmodSync(fakeClaude, 0o755);
+
+	const prevPath = process.env.PATH;
+	process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+	try {
+		const store = openStore(home);
+		const target = startRun({
+			home,
+			cwd: home,
+			name: "steerable-agent",
+			kind: "agent",
+			prompt: "initial plan v1",
+			model: "claude-sonnet-5-6",
+			account: "personal",
+			uncontained: true,
+		});
+		const dep = startRun({
+			home,
+			cwd: home,
+			name: "after-steer",
+			cmd: `echo "DONE: downstream ok"`,
+			dependsOn: [target.id],
+		});
+		const sibling = startRun({
+			home,
+			cwd: home,
+			name: "unrelated-sibling",
+			cmd: `sleep 0.4; echo "DONE: sibling ok"`,
+		});
+
+		await until(() => existsSync(attempt1Marker) && store.read(target.id)?.progress?.sessionId === "sess-steer-1");
+		const oldBgPid = Number(readFileSync(attempt1ChildPid, "utf8").trim());
+		assert.equal(pidAlive(oldBgPid), true);
+
+		// Steer target mid-flight while it is still running.
+		replyRun(target.id, "switch to plan v2", home);
+
+		const [rTarget, rDep, rSibling] = await Promise.all([
+			waitRun(target.id, home, { timeoutMs: 8_000 }),
+			waitRun(dep.id, home, { timeoutMs: 8_000 }),
+			waitRun(sibling.id, home, { timeoutMs: 8_000 }),
+		]);
+
+		assert.equal(rTarget.outcome, "DONE");
+		assert.match(rTarget.result ?? "", /applied mid-flight steer/);
+		assert.equal(readFileSync(resumedSessionFile, "utf8"), "sess-steer-1");
+		assert.equal(readFileSync(resumedPromptFile, "utf8").trim(), "switch to plan v2");
+		assert.ok(rTarget.events.some((e) => e.kind === "steered"));
+		assert.equal(rTarget.runs.some((r) => r.outcome === "steered"), true);
+		assert.equal(pidAlive(oldBgPid), false, "interrupted attempt child subtree must be reaped on steer");
+		assert.equal(rDep.outcome, "DONE");
+		assert.equal(rSibling.outcome, "DONE");
+	} finally {
+		process.env.PATH = prevPath;
+	}
+});
+
+inHome("pinned host check records host on start and fails closed on host mismatch for start, reply, and open", async (home) => {
+	const binDir = join(home, "bin");
+	mkdirSync(binDir, { recursive: true });
+	const fakeClaude = join(binDir, "claude");
+	const promptLog = join(home, "queued-steer-prompt.txt");
+	writeFileSync(
+		fakeClaude,
+		`#!/bin/sh
+cat > "${promptLog}"
+echo '{"type":"system","subtype":"init","session_id":"sess-host-1","model":"claude-sonnet-5-6"}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"DONE: host ok","num_turns":1,"total_cost_usd":0,"session_id":"sess-host-1"}'
+`,
+	);
+	chmodSync(fakeClaude, 0o755);
+
+	const prevPath = process.env.PATH;
+	const prevHost = process.env.LOG_HOST_ID;
+	process.env.PATH = `${binDir}:${prevPath ?? ""}`;
+	process.env.LOG_HOST_ID = "host-alpha";
+	try {
+		assert.equal(currentHostId(), "host-alpha");
+
+		// Explicit host mismatch at startRun fails closed immediately.
+		assert.throws(
+			() => startRun({ home, cwd: home, cmd: "echo no", host: "host-beta" }),
+			/requested host host-beta, but current host is host-alpha/,
+		);
+
+		// Pre-start steer while waiting on upstream folds into initial prompt when admitted.
+		const gate = startRun({ home, cwd: home, cmd: "sleep 0.25" });
+		const queuedAgent = startRun({
+			home,
+			cwd: home,
+			kind: "agent",
+			prompt: "base task",
+			model: "claude-sonnet-5-6",
+			account: "personal",
+			uncontained: true,
+			dependsOn: [gate.id],
+		});
+		assert.equal(queuedAgent.host, "host-alpha");
+		assert.equal(queuedAgent.outcome, "waiting");
+
+		// Mismatched host cannot steer or open a pinned job.
+		assert.throws(() => replyRun(queuedAgent.id, "wrong host steer", home, { host: "host-beta" }), /pinned to host host-alpha/);
+
+		// Matching host queues pre-start steer cleanly.
+		replyRun(queuedAgent.id, "include check B", home, { host: "host-alpha" });
+		const done = await waitRun(queuedAgent.id, home, { timeoutMs: 8_000 });
+		assert.equal(done.outcome, "DONE");
+		const sawPrompt = readFileSync(promptLog, "utf8");
+		assert.match(sawPrompt, /base task/);
+		assert.match(sawPrompt, /include check B/);
+
+		// After completion, pinned host mismatch still fails closed for replyRun, openRun, and assertPinnedHost.
+		assert.throws(() => assertPinnedHost(done, "host-beta"), /pinned to host host-alpha/);
+		assert.throws(() => replyRun(done.id, "follow up", home, { host: "host-beta" }), /pinned to host host-alpha/);
+		assert.throws(() => openRun(done.id, home, { host: "host-beta" }), /pinned to host host-alpha/);
+	} finally {
+		process.env.PATH = prevPath;
+		if (prevHost === undefined) delete process.env.LOG_HOST_ID;
+		else process.env.LOG_HOST_ID = prevHost;
 	}
 });
 
