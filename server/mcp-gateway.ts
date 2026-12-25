@@ -96,6 +96,8 @@ export function gateway(raw: GatewayConfig, keys?: Parameters<typeof verifier>[1
 			let rpc;
 			try { rpc = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)); } catch { return fail(400); }
 			if (rpc?.jsonrpc !== "2.0" || typeof rpc.method !== "string") return fail(403);
+			if (req.headers["mcp-method"] !== undefined && req.headers["mcp-method"] !== rpc.method) return fail(403);
+			if (req.headers["mcp-name"] !== undefined && req.headers["mcp-name"] !== rpc.params?.name) return fail(403);
 			if (rpc.method === "tools/call") {
 				const name = rpc.params?.name;
 				if (writes.has(name)) {

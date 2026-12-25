@@ -293,7 +293,12 @@ test("opt-in bidirectional OAuth gateway e2e: dynamic webhook prefix, pull/push 
 	const meta = JSON.parse((await call("", "/.well-known/oauth-protected-resource/mcp")).raw);
 	assert.deepEqual(meta.scopes_supported, ["log.read", "log.write", "log.events.webhook"]);
 
-	// 2. Read-only principal & read-only token are strictly enforced with 403 insufficient_scope.
+	// 2. Read-only principal & read-only token are strictly enforced with 403 insufficient_scope,
+	// and mismatched Mcp-Method / Mcp-Name headers are rejected with 403.
+	assert.equal((await call(tokLoggpt, "/mcp", rpc("tools/call", { name: "thread_tree", arguments: {} }),
+		{ "MCP-Protocol-Version": version, "Mcp-Method": "events/list" })).status, 403);
+	assert.equal((await call(tokLoggpt, "/mcp", rpc("tools/call", { name: "thread_tree", arguments: {} }),
+		{ "MCP-Protocol-Version": version, "Mcp-Method": "tools/call", "Mcp-Name": "message_submit" })).status, 403);
 	assert.deepEqual((await ok(tokReadOnly, rpc("tools/call", { name: "thread_tree", arguments: {} }))).structuredContent.threads,
 		[{ id: synth.id, title: "synth-bidir", kind: "room" }]);
 	for (const [tok, body, expectedScope] of [
@@ -419,6 +424,12 @@ test("opt-in bidirectional OAuth gateway e2e: dynamic webhook prefix, pull/push 
 		arguments: { thread: synth.id, nonce: "loop-7", kind: "reply", replyTo: prev, text: "must stop" },
 	}));
 	assert.equal(blockedHop.isError, true);
+	// Even without replyTo (kind="send"), consecutive MCP-app turns are halted until a human or assistant turn intervenes.
+	const blockedSend = await ok(tokDuet, rpc("tools/call", {
+		name: "message_submit",
+		arguments: { thread: synth.id, nonce: "loop-send-7", kind: "send", text: "must also stop" },
+	}));
+	assert.equal(blockedSend.isError, true);
 
 	// 8. readonly-synth can still read the exchanged messages cleanly.
 	const roRead = (await ok(tokReadOnly, rpc("tools/call", {

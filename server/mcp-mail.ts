@@ -57,6 +57,7 @@ export const message = receipt.extend({
 }).refine(a => (a.kind === "reply") === (a.replyTo !== undefined));
 
 const MAX_REPLY_DEPTH = 6;
+const MAX_CONSECUTIVE_MCP = 6;
 const MAX_APP_PER_MINUTE = 10;
 const MCP_BY = /^MCP app ([a-z0-9_-]{1,64}) \/ (?:send|request|reply(?: to entry (\d+))?)$/;
 
@@ -94,7 +95,15 @@ export async function mailbox(conv: Conversation, ctx: Context, app: string,
 		const prior = await checkSubmitted(conv, { scope, sender: app, nonce: a.nonce, payload: a, ctx });
 		if (prior === "new") {
 			if (a.replyTo && await replyChainDepth(conv, a.replyTo, ctx) >= MAX_REPLY_DEPTH) throw Error("Reply loop limit reached");
-			const recent = await conv.entries({ order: "descending" }, 16, undefined, ctx);
+			const recent = await conv.entries({ order: "descending" }, 32, undefined, ctx);
+			let consecutiveMcp = 0;
+			for (const entry of recent.items) {
+				const vis = visibleMessage(entry);
+				if (!vis) continue;
+				if (vis.source === "log.third" && MCP_BY.test(vis.by ?? "")) consecutiveMcp++;
+				else break;
+			}
+			if (consecutiveMcp >= MAX_CONSECUTIVE_MCP) throw Error("MCP loop limit reached");
 			const now = Date.now();
 			const prefix = "MCP app " + app + " / ";
 			const count = recent.items.filter(e => e.kind === "log.third" &&

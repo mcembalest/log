@@ -63,7 +63,9 @@ export function grantSnapshot(config: GatewayConfig, client: Binding): string | 
 		const allowWrite = client.scopes.includes(writeScope);
 		const allowWebhook = client.scopes.includes(webhookScope);
 		if (g.app !== client.app || g.sha256 !== digest || !Array.isArray(g.threads) || !g.threads.length || g.archived ||
-			(!allowWrite && g.send?.length) || (!allowWebhook && g.webhooks)) return;
+			(g.send !== undefined && (!Array.isArray(g.send) || (!allowWrite && g.send.length) ||
+				g.send.some((id: unknown) => !g.threads.includes(id)))) ||
+			(!allowWebhook && g.webhooks)) return;
 		return JSON.stringify(g);
 	} catch { return; }
 }

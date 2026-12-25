@@ -71,8 +71,10 @@ test("optional scopes require both binding opt-in and token grant, and cap backe
 	// Read-only binding rejects backend webhook grant even if send is empty.
 	writeFileSync(grantsFile, JSON.stringify([
 		{ app: "readonly", sha256: shaA, threads: [2], webhooks: { profile: "standard", urls: ["https://hooks.example.com/x"], threads: [2] } },
+		{ app: "bidir", sha256: shaB, threads: [2], send: [3] },
 	]));
 	assert.equal(grantSnapshot(config, config.clients[0]), undefined);
+	assert.equal(grantSnapshot(config, config.clients[1]), undefined);
 
 	// Token scopes intersect with binding scopes.
 	const { publicKey, privateKey } = await generateKeyPair("ES256");
