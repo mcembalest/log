@@ -280,33 +280,118 @@ test("owner selection, shadow and rollback preserve legacy delivery for other ow
 	} finally { rmSync(home, { recursive: true, force: true }); }
 });
 
-test("retry backoff, admission receipt and fresh-ID loop brake survive mailer recreation", async () => {
+test("retry backoff, admission receipt, per-origin loop brake and destination ceiling survive mailer recreation", async () => {
 	const home = mkdtempSync(join(tmpdir(), "ask-restart-"));
 	const { get } = await import("../server/state.ts");
 	try {
 		const ids: string[] = [];
-		const ask = () => post(1, { at: 1, text: "ask", data: { kind: "ask" } }, home);
+		const ask = (by = "loop-sender", at = 1) => post(1, { at, by, text: `ask from ${by}`, data: { kind: "ask", by } }, home);
+		let failCount = 3; // 3 transient failures -> must still succeed on 4th attempt via exponential backoff (1m, 2m, 4m)
 		const tick = (minutes: number) => mailer({ home, askMode: "canary", askOwners: "1",
 			conversation: () => ({ submit: ({ requestId }: any) => {
 				ids.push(requestId);
-				if (ids.length < 3) throw new Error("transient");
+				if (failCount > 0) { failCount--; throw new Error("transient"); }
 			} }) }).sweep(minutes * 60000);
-		ask();
-		await tick(1);
-		await tick(2);
-		await tick(3);
+		ask("loop-sender", 1);
+		await tick(1); // fail 1 -> next=2m
+		await tick(2); // fail 2 -> next=4m
+		await tick(3); // skipped (next=4m)
 		assert.equal(ids.length, 2);
 		assert.equal(get("mail-wake", "1", null, home).receipt, undefined);
-		await tick(4);
+		await tick(4); // fail 3 -> next=8m
 		assert.equal(ids.length, 3);
+		await tick(7); // skipped (next=8m)
+		await tick(8); // succeeds on 4th attempt with identical sticky requestId!
+		assert.equal(ids.length, 4);
 		assert.equal(new Set(ids).size, 1);
 		assert.equal(get("mail-wake", "1", null, home).receipt.requestId, ids[0]);
-		ask();
-		await tick(5);
-		assert.equal(mailbox(1, home).length, 1);
-		await tick(16);
+
+		// Two more fresh asks from loop-sender reach per-origin limit (3 in 15m).
+		ask("loop-sender", 8 * 60000);
+		await tick(9);
+		ask("loop-sender", 9 * 60000);
+		await tick(10);
 		assert.equal(mailbox(1, home).length, 0);
-		assert.notEqual(ids[3], ids[0]);
-		assert.equal(get("mail-wake", "1", null, home).receipt.requestId, ids[3]);
+
+		// 4th fresh ask from loop-sender is blocked by per-origin brake, while an unrelated sender still wakes immediately.
+		ask("loop-sender", 10 * 60000);
+		await tick(11);
+		assert.equal(mailbox(1, home).length, 1);
+		ask("other-sender", 10 * 60000);
+		await tick(12);
+		assert.equal(mailbox(1, home).length, 0);
+
+		// Destination ceiling (6 fresh batches / 15m) bounds multi-sender storms.
+		ask("sender-c", 12 * 60000);
+		await tick(13);
+		ask("sender-d", 13 * 60000);
+		await tick(14);
+		assert.equal(mailbox(1, home).length, 0);
+		ask("sender-e", 14 * 60000);
+		await tick(15);
+		assert.equal(mailbox(1, home).length, 1); // blocked at destination ceiling 6
+		await tick(17); // 17m - 1m >= 15m: oldest start ages out -> unblocks cleanly
+		assert.equal(mailbox(1, home).length, 0);
+	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("passive-only previously claimed batch does not delay a newly arriving ask and preserves sticky IDs", async () => {
+	const home = mkdtempSync(join(tmpdir(), "ask-passive-sticky-"));
+	try {
+		// 1. A natural wake stamps a passive-only fyi batch B1 and fails before ack.
+		post(1, { at: 1, by: "room 2", text: "old fyi", data: { kind: "fyi", by: "room 2" } }, home);
+		let passiveBatchId = "";
+		await assert.rejects(() => flushMailbox({
+			cid: 1,
+			home,
+			deliver: (_cid, _text, _box, requestId) => {
+				passiveBatchId = requestId;
+				throw new Error("interrupted before ack");
+			},
+		}));
+		assert.match(passiveBatchId, /^mail:/);
+		const stampedPassive = mailbox(1, home);
+		assert.equal(stampedPassive.length, 1);
+		assert.equal(`mail:${stampedPassive[0].batchId}`, passiveBatchId);
+
+		// 2. Passive-only mailbox alone must still not wake under canary.
+		const delivered: { requestId: string; texts: string[] }[] = [];
+		let failAsk = true;
+		const m = mailer({ home, askMode: "canary", askOwners: "1", conversation: () => ({
+			submit: ({ requestId, entry }: any) => {
+				delivered.push({ requestId, texts: entry.data.letters.map((l: any) => l.text ?? l.kind) });
+				if (failAsk) { failAsk = false; throw new Error("transient ask failure"); }
+			},
+		}) });
+		await m.sweep(60000);
+		assert.equal(delivered.length, 0);
+
+		// 3. A new unstamped ask arrives behind B1 -> claims fresh B2 at 30s, retries stickily on failure,
+		//    and leaves B1 intact with its original sticky batchId!
+		post(1, { at: 60000, by: "main", text: "urgent ask", data: { kind: "ask", by: "main" } }, home);
+		await m.sweep(120000); // claims B2, throws transient error
+		assert.equal(delivered.length, 1);
+		assert.notEqual(delivered[0].requestId, passiveBatchId);
+		const afterFail = mailbox(1, home);
+		assert.equal(afterFail.length, 2);
+		assert.equal(`mail:${afterFail[0].batchId}`, passiveBatchId);
+		assert.equal(`mail:${afterFail[1].batchId}`, delivered[0].requestId);
+
+		await m.sweep(180000); // retries B2 with exact same sticky requestId and succeeds
+		assert.equal(delivered.length, 2);
+		assert.equal(delivered[1].requestId, delivered[0].requestId);
+		const remaining = mailbox(1, home);
+		assert.equal(remaining.length, 1);
+		assert.equal(`mail:${remaining[0].batchId}`, passiveBatchId);
+
+		// 4. Subsequent natural wake (beforeRequest) drains B1 with its original sticky requestId.
+		const naturalIds: string[] = [];
+		await flushMailbox({
+			cid: 1,
+			home,
+			deliver: (_cid, _text, _box, requestId) => { naturalIds.push(requestId); },
+		});
+		assert.deepEqual(naturalIds, [passiveBatchId]);
+		assert.equal(mailbox(1, home).length, 0);
 	} finally { rmSync(home, { recursive: true, force: true }); }
 });

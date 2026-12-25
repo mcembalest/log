@@ -63,20 +63,43 @@ export const post = (cid: number | string, letter: any, home?: string) => {
 // Leases recover after process death. Native request IDs fence a late submit.
 type Wake = {
 	at: number; lease: number; failures: number; next: number; starts: number[];
+	originStarts?: Record<string, number[]>;
 	batchId?: string; receipt?: { requestId: string; admittedAt: number };
 };
 const WAKES = "mail-wake";
 const minute = 60_000;
+const LOOP_WINDOW = 15 * minute;
+const ORIGIN_LOOP_LIMIT = 3;
+const DEST_LOOP_LIMIT = 6;
 const wakeOf = (key: string, home?: string): Wake | undefined => get(WAKES, key, undefined, home);
-const reserve = (key: string, batchId: string, now: number, home?: string) => {
+const askOrigins = (batch: any[]): string[] => [
+	...new Set(batch.filter(l => l?.data?.kind === "ask").map(l => String(l?.data?.by ?? l?.by ?? "unknown"))),
+];
+const reserve = (key: string, batchId: string, now: number, batch: any[], home?: string) => {
 	const prior = wakeOf(key, home);
 	if (prior && (prior.lease > now || prior.next > now)) return false;
-	const starts = (prior?.starts ?? []).filter(at => now - at < 15 * minute);
-	if (starts.length >= 3) return false; // circuit breaker also covers fresh-ID reply loops
+	const isRetry = prior?.batchId === batchId;
+	const starts = (prior?.starts ?? []).filter(at => now - at < LOOP_WINDOW);
+	const originStarts: Record<string, number[]> = {};
+	for (const [origin, list] of Object.entries(prior?.originStarts ?? {})) {
+		const fresh = list.filter(at => now - at < LOOP_WINDOW);
+		if (fresh.length) originStarts[origin] = fresh;
+	}
+	const origins = askOrigins(batch);
+	if (!isRetry) {
+		if (starts.length >= DEST_LOOP_LIMIT) return false; // destination ceiling bounds multi-sender/indirect storms
+		if (origins.length && !origins.some(o => (originStarts[o]?.length ?? 0) < ORIGIN_LOOP_LIMIT)) return false;
+	}
 	const rows = entries(WAKES, home).map(([, row]) => row as Wake);
 	if (rows.filter(r => r.lease > now).length >= 4 || rows.filter(r => now - r.at < minute).length >= 4) return false;
-	set(WAKES, key, { at: now, lease: now + 5 * minute, failures: prior?.batchId === batchId ? prior.failures : 0,
-		next: now + minute, starts: [...starts, now], batchId, receipt: prior?.receipt }, home);
+	const nextStarts = isRetry ? starts : [...starts, now];
+	if (!isRetry) {
+		for (const o of origins) originStarts[o] = [...(originStarts[o] ?? []), now];
+	}
+	set(WAKES, key, {
+		at: now, lease: now + 5 * minute, failures: isRetry ? prior.failures : 0,
+		next: now + minute, starts: nextStarts, originStarts, batchId, receipt: prior?.receipt,
+	}, home);
 	return true;
 };
 
@@ -89,20 +112,45 @@ const failedWake = (key: string, at: number, home?: string) => runTx(home, () =>
 
 // Claims the next pending batch in SQLite without removing it: if a prior attempt already stamped a batchId (and
 // crashed before ack), reuses that exact batchId + slice so retries send the identical pi-durable requestId even if
-// new letters arrived meanwhile.
+// new letters arrived meanwhile. In canary ask mode, a previously stamped passive-only batch never delays newly
+// arriving unstamped asks: unstamped letters claim a fresh batchId while the passive batch keeps its sticky ID.
 const claimBatch = (cid: number | string, home?: string, askAt?: number): { batchId: string; batch: any[] } | null =>
 	runTx(home, (db) => {
 		const key = String(cid);
 		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
 		const box: any[] = row ? JSON.parse(row.value) : [];
-		if (!box.length || (askAt !== undefined && askAt - oldestAsk(box) < 30_000)) return null;
+		if (!box.length) return null;
+		if (askAt !== undefined) {
+			const existingAsk = box.find((l) => typeof l?.batchId === "string" && l.batchId && l.data?.kind === "ask")?.batchId as string | undefined;
+			if (existingAsk) {
+				const slice = box.filter((l) => l?.batchId === existingAsk);
+				if (askAt - oldestAsk(slice) < 30_000 || !reserve(key, existingAsk, askAt, slice, home)) return null;
+				return { batchId: existingAsk, batch: slice };
+			}
+			const unstamped = box.filter((l) => !(typeof l?.batchId === "string" && l.batchId));
+			if (!unstamped.length || askAt - oldestAsk(unstamped) < 30_000) return null;
+			const batchId = randomUUID();
+			if (!reserve(key, batchId, askAt, unstamped, home)) return null;
+			const stamped: any[] = [];
+			const nextBox = box.map((l) => {
+				if (typeof l?.batchId === "string" && l.batchId) return l;
+				const s = { ...l, id: l?.id ?? randomUUID(), batchId };
+				stamped.push(s);
+				return s;
+			});
+			db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
+				STORE,
+				key,
+				JSON.stringify(nextBox),
+				Date.now(),
+			);
+			return { batchId, batch: stamped };
+		}
 		const existing = box.find((l) => typeof l?.batchId === "string" && l.batchId)?.batchId as string | undefined;
-		if (askAt !== undefined && existing && !box.some(l => l.batchId === existing && l.data?.kind === "ask")) return null;
-		const batchId = existing ?? randomUUID();
-		if (askAt !== undefined && !reserve(key, batchId, askAt, home)) return null;
 		if (existing) {
 			return { batchId: existing, batch: box.filter((l) => l?.batchId === existing) };
 		}
+		const batchId = randomUUID();
 		const stamped = box.map((l) => ({ ...l, id: l?.id ?? randomUUID(), batchId }));
 		db.prepare("INSERT OR REPLACE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)").run(
 			STORE,
