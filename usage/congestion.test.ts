@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -14,13 +14,18 @@ import { ownerCongestionSignal, readCongestion } from "./congestion.ts";
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-// Real production SQLite schema fixture created by server/state.ts + server/runs.ts + harness/mail.ts.
+// Real production SQLite schema + jobs/<id>.json store fixture matching workers/runner.ts.
 function makeProdHome() {
 	const home = mkdtempSync(join(tmpdir(), "log-congestion-prod-"));
-	// Initialize real log.sqlite via stateDb (creates log_state) and putJobRun (creates runs with real columns).
+	mkdirSync(join(home, "jobs"), { recursive: true });
 	stateDb(home);
+	const putBackedRun = (rec: Record<string, unknown>) => {
+		writeFileSync(join(home, "jobs", `${String(rec.id)}.json`), JSON.stringify(rec));
+		putJobRun(rec, home);
+	};
 	return {
 		home,
+		putBackedRun,
 		cleanup: () => rmSync(home, { recursive: true, force: true }),
 	};
 }
@@ -30,22 +35,19 @@ describe("usage/congestion read model (production schema)", () => {
 		const fx = makeProdHome();
 		const now = 1_800_000_000_000;
 		try {
-			// 1 old undelivered job (2 hours old).
-			putJobRun(
-				{
-					id: "run-old-undelivered",
-					runner: "structured",
-					name: "ancient-blocker",
-					from: "101",
-					outcome: "DONE",
-					set: now - 3 * HOUR,
-					start: now - 3 * HOUR,
-					end: now - 2 * HOUR,
-					result: "SECRET_RESULT_BODY_DO_NOT_LEAK",
-					prompt: "SECRET_PROMPT_BODY_DO_NOT_LEAK",
-				},
-				fx.home,
-			);
+			// 1 old undelivered job (2 hours old) with a real backing jobs/<id>.json record.
+			fx.putBackedRun({
+				id: "run-old-undelivered",
+				runner: "structured",
+				name: "ancient-blocker",
+				from: "101",
+				outcome: "DONE",
+				set: now - 3 * HOUR,
+				start: now - 3 * HOUR,
+				end: now - 2 * HOUR,
+				result: "SECRET_RESULT_BODY_DO_NOT_LEAK",
+				prompt: "SECRET_PROMPT_BODY_DO_NOT_LEAK",
+			});
 
 			// 501 newer completed & delivered runs.
 			for (let i = 0; i < 501; i++) {
@@ -68,9 +70,20 @@ describe("usage/congestion read model (production schema)", () => {
 				);
 			}
 
-			const snap = readCongestion({ home: fx.home, now });
+			const probed: string[] = [];
+			const snap = readCongestion({
+				home: fx.home,
+				now,
+				hasJobFile: (id) => {
+					probed.push(id);
+					return id === "run-old-undelivered";
+				},
+			});
+			// File probe is scoped strictly to candidate undelivered entries (never the 501 delivered rows).
+			assert.deepEqual(probed, ["run-old-undelivered"]);
 			assert.equal(snap.summary.blockedOwners, 1);
 			assert.equal(snap.summary.awaitingDelivery, 1);
+			assert.equal(snap.summary.missingBackingJobs, 0);
 			assert.equal(snap.summary.oldestAwaitingDeliveryMs, 2 * HOUR);
 			assert.equal(snap.owners[0]?.oldestBlocker?.id, "run-old-undelivered");
 
@@ -93,16 +106,16 @@ describe("usage/congestion read model (production schema)", () => {
 		]);
 		try {
 			// Alpha: busy and draining (1 running 2m, 1 fresh waiting 3m, 1 fresh undelivered 30s).
-			putJobRun({ id: "run-a-run", runner: "structured", name: "encode-1", from: "101", outcome: "running", set: now - 3 * MIN, start: now - 2 * MIN }, fx.home);
-			putJobRun({ id: "run-a-q", runner: "structured", name: "encode-2", from: "101", outcome: "waiting", set: now - 3 * MIN }, fx.home);
-			putJobRun({ id: "run-a-d", runner: "structured", name: "encode-0", from: "101", outcome: "DONE", set: now - 4 * MIN, end: now - 30_000 }, fx.home);
+			fx.putBackedRun({ id: "run-a-run", runner: "structured", name: "encode-1", from: "101", outcome: "running", set: now - 3 * MIN, start: now - 2 * MIN });
+			fx.putBackedRun({ id: "run-a-q", runner: "structured", name: "encode-2", from: "101", outcome: "waiting", set: now - 3 * MIN });
+			fx.putBackedRun({ id: "run-a-d", runner: "structured", name: "encode-0", from: "101", outcome: "DONE", set: now - 4 * MIN, end: now - 30_000 });
 
 			// Beta: stalled delivery (12m, 3 attempts) + failed awaiting delivery (18m).
-			putJobRun({ id: "run-b-ok", runner: "structured", name: "build", from: "202", outcome: "DONE", set: now - 20 * MIN, end: now - 12 * MIN, deliveryAttempts: 3 }, fx.home);
-			putJobRun({ id: "run-b-fail", runner: "structured", name: "tests", from: "202", outcome: "FAILED", set: now - 25 * MIN, end: now - 18 * MIN, deliveryAttempts: 2 }, fx.home);
+			fx.putBackedRun({ id: "run-b-ok", runner: "structured", name: "build", from: "202", outcome: "DONE", set: now - 20 * MIN, end: now - 12 * MIN, deliveryAttempts: 3 });
+			fx.putBackedRun({ id: "run-b-fail", runner: "structured", name: "tests", from: "202", outcome: "FAILED", set: now - 25 * MIN, end: now - 18 * MIN, deliveryAttempts: 2 });
 
 			// Gamma: delivered DONE job (quiet; never inferred as approved).
-			putJobRun({ id: "run-g-1", runner: "structured", name: "lint", from: "303", outcome: "VERIFIED", set: now - 20 * MIN, end: now - 10 * MIN, told: now - 10 * MIN, closed: now - 10 * MIN }, fx.home);
+			fx.putBackedRun({ id: "run-g-1", runner: "structured", name: "lint", from: "303", outcome: "VERIFIED", set: now - 20 * MIN, end: now - 10 * MIN, told: now - 10 * MIN, closed: now - 10 * MIN });
 
 			const snap = readCongestion({ home: fx.home, now, titles });
 			assert.equal(snap.summary.blockedOwners, 1);
@@ -171,8 +184,8 @@ describe("usage/congestion read model (production schema)", () => {
 		const fx = makeProdHome();
 		const now = 1_800_000_000_000;
 		try {
-			// Unowned job awaiting delivery.
-			putJobRun({ id: "run-unowned", runner: "structured", name: "orphan", outcome: "DONE", set: now - 10 * MIN, end: now - 2 * MIN }, fx.home);
+			// Unowned job awaiting delivery (backed by jobs/<id>.json).
+			fx.putBackedRun({ id: "run-unowned", runner: "structured", name: "orphan", outcome: "DONE", set: now - 10 * MIN, end: now - 2 * MIN });
 
 			// Owner 707: FYIs and passive reports via real mail.post MUST NOT appear as handoff asks.
 			post(707, { at: now - 2 * HOUR, by: "thread 1", text: "SECRET_FYI_BODY", data: { kind: "fyi", by: "thread 1" } }, fx.home);
@@ -215,8 +228,8 @@ describe("usage/congestion read model (production schema)", () => {
 			[902, "DrainingOwner"],
 		]);
 		try {
-			putJobRun({ id: "run-blk-1", runner: "structured", name: "audit", from: "901", outcome: "FAILED", set: now - 20 * MIN, end: now - 12 * MIN }, fx.home);
-			putJobRun({ id: "run-drn-1", runner: "structured", name: "build", from: "902", outcome: "running", set: now - 2 * MIN, start: now - 1 * MIN }, fx.home);
+			fx.putBackedRun({ id: "run-blk-1", runner: "structured", name: "audit", from: "901", outcome: "FAILED", set: now - 20 * MIN, end: now - 12 * MIN });
+			fx.putBackedRun({ id: "run-drn-1", runner: "structured", name: "build", from: "902", outcome: "running", set: now - 2 * MIN, start: now - 1 * MIN });
 
 			// Existing daily wake attaches signal ONLY to blocked owner.
 			const db = new DatabaseSync(join(fx.home, "log.sqlite"), { readOnly: true });
@@ -260,6 +273,35 @@ describe("usage/congestion read model (production schema)", () => {
 			assert.deepEqual(ownerCongestionSignal("2", { dbPath: badDb }), { owner: null, signal: null });
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps undelivered rows with absent backing job JSON out of active delivery/blockers/signals while counting them for reconciliation", () => {
+		const fx = makeProdHome();
+		const now = 1_800_000_000_000;
+		try {
+			// Two phantom rows in SQLite `runs` with NO backing jobs/<id>.json (as sweepRuns skips).
+			putJobRun({ id: "run-phantom-owned", runner: "structured", name: "old-smoke", from: "501", outcome: "DONE", set: now - 48 * HOUR, end: now - 48 * HOUR }, fx.home);
+			putJobRun({ id: "run-phantom-unowned", runner: "structured", name: "old-unowned", outcome: "DONE", set: now - 24 * HOUR, end: now - 24 * HOUR }, fx.home);
+
+			// One valid aged undelivered job WITH its backing jobs/<id>.json MUST remain visible as blocked.
+			fx.putBackedRun({ id: "run-real-aged", runner: "structured", name: "real-aged", from: "502", outcome: "DONE", set: now - 6 * HOUR, end: now - 6 * HOUR });
+
+			const snap = readCongestion({ home: fx.home, now });
+			assert.equal(snap.summary.missingBackingJobs, 2);
+			assert.equal(snap.summary.awaitingDelivery, 1);
+			assert.equal(snap.summary.blockedOwners, 1);
+			assert.equal(snap.summary.unownedActive, 0);
+			assert.equal(snap.owners.length, 1);
+			assert.equal(snap.owners[0]?.ownerId, 502);
+			assert.equal(snap.owners[0]?.oldestBlocker?.id, "run-real-aged");
+
+			// Phantom owner gets NO congestion signal; real aged owner still gets its blocker signal.
+			assert.equal(ownerCongestionSignal(501, { home: fx.home, now }).signal, null);
+			assert.equal(ownerCongestionSignal("unowned", { home: fx.home, now }).signal, null);
+			assert.match(ownerCongestionSignal(502, { home: fx.home, now }).signal ?? "", /run-real-aged/);
+		} finally {
+			fx.cleanup();
 		}
 	});
 });

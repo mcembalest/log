@@ -1,7 +1,7 @@
 // Compact congestion read model over active/undelivered runs (server/runs.ts ACTIVE_RUN_WHERE)
 // and queued inter-thread asks (log_state 'mail'), shared by Usage, Explorer, and owner-local signals.
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { logHome } from "../server/places.ts";
 import { ACTIVE_RUN_WHERE } from "../server/runs.ts";
@@ -75,6 +75,7 @@ export interface CongestionOptions {
 	queueStallMs?: number;
 	deliveryStallMs?: number;
 	askStallMs?: number;
+	hasJobFile?: (id: string) => boolean;
 }
 
 const OK = new Set(["DONE", "VERIFIED"]);
@@ -167,6 +168,8 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 	const root = opts.root ?? 1;
 	const home = opts.home ?? logHome();
 	const dbPath = opts.dbPath ?? join(home, "log.sqlite");
+	const jobsDir = join(opts.home ?? (opts.dbPath ? dirname(opts.dbPath) : home), "jobs");
+	const hasJobFile = opts.hasJobFile ?? ((id: string) => !/[\\/]|\.\./.test(id) && existsSync(join(jobsDir, `${id}.json`)));
 	const th = { queueStallMs: opts.queueStallMs ?? 10 * 60_000, deliveryStallMs: opts.deliveryStallMs ?? 5 * 60_000, askStallMs: opts.askStallMs ?? 5 * 60_000 };
 	const ownerFilter = normFilter(opts.owner, root);
 	const empty = {
@@ -176,7 +179,8 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 			owners: 0, blockedOwners: 0, activeOwners: 0, unownedActive: 0,
 			queued: 0, oldestQueuedMs: null as number | null, running: 0, oldestRunningMs: null as number | null,
 			awaitingDelivery: 0, oldestAwaitingDeliveryMs: null as number | null, failedAwaiting: 0,
-			askingOpen: 0, handoffAsks: 0, oldestHandoffAskMs: null as number | null, review: "unknown" as const,
+			askingOpen: 0, handoffAsks: 0, oldestHandoffAskMs: null as number | null,
+			missingBackingJobs: 0, review: "unknown" as const,
 		},
 		owners: [] as OwnerCongestion[],
 	};
@@ -188,6 +192,7 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 		const byOwner = new Map<string, Acc>();
 		const accOf = (ownerKey: string, ownerId: number | null, unowned: boolean) =>
 			byOwner.get(ownerKey) ?? byOwner.set(ownerKey, { ownerKey, ownerId, unowned, queued: [], running: [], awaitingDelivery: [], askingOpen: [], handoffAsks: [] }).get(ownerKey)!;
+		let missingBackingJobs = 0;
 
 		// 1. Uncapped metadata-only query over active/undelivered runs (never selects prompt/cmd/result).
 		if (hasTable(db, "runs")) {
@@ -239,17 +244,21 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 				const setAt = typeof r.rec_set === "number" ? r.rec_set : Number(r.started ?? r.at ?? now);
 				const startAt = typeof r.rec_start === "number" ? r.rec_start : setAt;
 				const base = { id, name: String(r.name || id), outcome, outcomeClass: outcomeClassOf(outcome), attempts: Math.max(1, Number(r.runs_count ?? 1)), deliveryAttempts: Number(r.delivery_attempts ?? 0), heavy: Boolean(r.heavy), todo, recordPath: `jobs/${id}.json` };
-				const acc = accOf(owner.ownerKey, owner.ownerId, owner.unowned);
 				if (end == null && QUEUED.has(outcome)) {
 					const badDep = (depsByRow.get(id) ?? []).find((d) => FAIL.has(depStatus.get(d) ?? ""));
-					acc.queued.push({ ...base, stage: "queued", since: setAt, ageMs: Math.max(0, now - setAt), ...(badDep && { blockedReason: `upstream ${badDep} ${depStatus.get(badDep)}` }) });
+					accOf(owner.ownerKey, owner.ownerId, owner.unowned).queued.push({ ...base, stage: "queued", since: setAt, ageMs: Math.max(0, now - setAt), ...(badDep && { blockedReason: `upstream ${badDep} ${depStatus.get(badDep)}` }) });
 				} else if (end == null && outcome === "running") {
-					acc.running.push({ ...base, stage: "running", since: startAt, ageMs: Math.max(0, now - startAt) });
+					accOf(owner.ownerKey, owner.ownerId, owner.unowned).running.push({ ...base, stage: "running", since: startAt, ageMs: Math.max(0, now - startAt) });
 				} else if (end != null && told !== end) {
-					acc.awaitingDelivery.push({ ...base, stage: "awaiting_delivery", since: end, ageMs: Math.max(0, now - end) });
+					// Match workers/runner.ts sweepRuns: an undelivered row without its backing jobs/<id>.json cannot be delivered.
+					if (!hasJobFile(id)) {
+						missingBackingJobs++;
+						continue;
+					}
+					accOf(owner.ownerKey, owner.ownerId, owner.unowned).awaitingDelivery.push({ ...base, stage: "awaiting_delivery", since: end, ageMs: Math.max(0, now - end) });
 				} else if (outcome === "asking" && closed == null) {
 					const since = told ?? end ?? setAt;
-					acc.askingOpen.push({ ...base, stage: "asking", since, ageMs: Math.max(0, now - since) });
+					accOf(owner.ownerKey, owner.ownerId, owner.unowned).askingOpen.push({ ...base, stage: "asking", since, ageMs: Math.max(0, now - since) });
 				}
 			}
 		}
@@ -339,6 +348,7 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 				askingOpen: owners.reduce((n, o) => n + o.askingOpen.count + o.awaitingDelivery.byOutcome.asking, 0),
 				handoffAsks: owners.reduce((n, o) => n + o.handoffAsks.count, 0),
 				oldestHandoffAskMs: maxAge(owners.map((o) => o.handoffAsks.oldestWaitMs)),
+				missingBackingJobs,
 				review: "unknown" as const,
 			},
 			owners,
