@@ -7,9 +7,10 @@ const today = () => new Date().toLocaleDateString("en-CA")
 const q = (name: string, args = "") => json(`/api/q/${name}${args}`)
 const json = (u: string) => fetch(u).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined)
 
-// What's happening now, from the views Log already serves: decisions waiting on the user, cels working or stuck on them,
+// What's happening now, from the views Log already serves: decisions waiting on the user, workers running or stuck on them,
 // today's spend, reader notes open on their shares, and Ref's works still to fetch. The last answer is kept (on this
-// device), so the line never shows a zero it hasn't read; until the first ever answer, each clause waits as a dash.
+// device), so the line never shows a zero it hasn't read; each source paints as soon as it answers instead of waiting
+// behind the slowest endpoint.
 type NowData = { mine?: number; working?: number; needs?: number; usd?: number; notes?: number; behind?: number; ref?: number; fetch?: number }
 const KEPT = "teach.now"
 const kept = (): NowData => {
@@ -24,27 +25,45 @@ function useNow() {
   const [now, setNow] = useState<NowData & { fresh?: boolean }>(kept)
   useEffect(() => {
     let live = true
-    const load = async () => {
-      const [counts, sheet, cost, shares, ref] = await Promise.all([q("todo-counts"), json("/api/sheet"), q("cost-today", `?day=${today()}`), json("/api/shares"), json("/api/ref/check")])
+    const patch = (delta: Partial<NowData>) => {
       if (!live) return
-      const states = sheet?.windows ? shownStates(sheet as Sheet) : undefined
-      const list = Array.isArray(shares) ? (shares as { open?: number; live?: number; newest?: number }[]) : undefined
       setNow((was) => {
-        // a view that didn't answer keeps its last value
-        const next: NowData = {
-          mine: counts?.value?.find((r: { grp: string }) => r.grp === "mine")?.n ?? (counts ? 0 : was.mine),
-          working: states ? states.filter((s) => s === "working").length : was.working,
-          needs: states ? states.filter((s) => s === "needs").length : was.needs,
-          usd: cost?.value?.[0]?.usd ?? was.usd,
-          notes: list ? list.reduce((a, s) => a + (s.open ?? 0), 0) : was.notes,
-          behind: list ? list.filter((s) => (s.live ?? 0) < (s.newest ?? 0)).length : was.behind,
-          ref: ref?.entries ?? was.ref,
-          fetch: ref?.noFile ?? was.fetch,
-        }
+        const { fresh: _f, ...prev } = was
+        const next: NowData = { ...prev, ...delta }
         try {
           localStorage.setItem(KEPT, JSON.stringify(next))
         } catch {}
         return { ...next, fresh: true }
+      })
+    }
+    const load = () => {
+      q("todo-counts").then((counts) => {
+        if (!counts) return
+        patch({ mine: counts.value?.find((r: { grp: string }) => r.grp === "mine")?.n ?? 0 })
+      })
+      json("/api/sheet").then((sheet) => {
+        if (!sheet?.windows) return
+        const states = shownStates(sheet as Sheet)
+        patch({
+          working: states.filter((s) => s === "working").length,
+          needs: states.filter((s) => s === "needs").length,
+        })
+      })
+      q("cost-today", `?day=${today()}`).then((cost) => {
+        const usd = cost?.value?.[0]?.usd
+        if (typeof usd === "number") patch({ usd })
+      })
+      json("/api/shares").then((shares) => {
+        if (!Array.isArray(shares)) return
+        const list = shares as { open?: number; live?: number; newest?: number }[]
+        patch({
+          notes: list.reduce((a, s) => a + (s.open ?? 0), 0),
+          behind: list.filter((s) => (s.live ?? 0) < (s.newest ?? 0)).length,
+        })
+      })
+      json("/api/ref/check").then((ref) => {
+        if (typeof ref?.entries !== "number") return
+        patch({ ref: ref.entries, fetch: ref.noFile })
       })
     }
     load()
@@ -82,7 +101,7 @@ export function Now() {
       </Item>
       <Item>
         <button type="button" className={link} onClick={() => openModal({ kind: "sheet" })}>
-          {has(n.working) ? `${plural(n.working!, "cel")} working${n.needs ? `, ${n.needs} stuck on you` : ""}` : "– cels working"}
+          {has(n.working) ? `${plural(n.working!, "worker")} active${n.needs ? `, ${n.needs} stuck on you` : ""}` : "– workers active"}
         </button>
       </Item>
       {has(n.notes) && (

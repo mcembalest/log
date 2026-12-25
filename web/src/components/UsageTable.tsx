@@ -141,7 +141,7 @@ export function UsageTable({ payers, dayName }: { payers: PayerRow[]; dayName: s
               </span>
               <div className="col-span-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-meta text-muted-foreground sm:hidden">
                 <WhoBadge who={p.who} metered={p.metered} />
-                <span>{p.turns} turns</span>
+                <span>{p.turns.toLocaleString()} {p.turns === 1 ? "turn" : "turns"}</span>
                 {p.tokens.cacheRead > 0 && <span>{pct(p.cacheHitRate)} hit</span>}
                 <span>
                   {tokens(inTok)} in / {tokens(p.tokens.cacheRead)} cache / {tokens(p.tokens.output)} out

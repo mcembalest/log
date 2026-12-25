@@ -220,7 +220,7 @@ export function ThreadMap({
                 </span>
               )}
               {t.todos.some((todo) => todo.gate) && <span className="text-amber-700 dark:text-amber-300">decision</span>}
-              {(share?.open ?? 0) > 0 && <span className="text-sky-700 dark:text-sky-300">{share!.open} notes</span>}
+              {(share?.open ?? 0) > 0 && <span className="text-sky-700 dark:text-sky-300">{share!.open} {share!.open === 1 ? "note" : "notes"}</span>}
               {roll.usd > 0 && <span className="text-muted-foreground">{fmtUsd(roll.usd)}</span>}
               {t.jobs.n > 0 && (
                 <span className="text-muted-foreground">
@@ -267,21 +267,27 @@ export function ThreadMap({
                 const crumb = lineage.slice(0, -1).map((p) => p.title).join(" › ")
                 const file = shortPath(t.path)
                 return (
-                  <div key={t.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => choose(t)}
-                      className="min-w-0 flex-1 text-left hover:underline"
-                    >
-                      <span className="font-medium text-foreground">{t.title}</span>
-                      {crumb && <span className="ml-1.5 text-muted-foreground">{crumb}</span>}
-                      {file && <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">{file}</span>}
-                    </button>
-                    <span className="min-w-0 text-muted-foreground">{waiting.slice(0, 2).join(" · ")}</span>
-                    <span className="shrink-0 tabular-nums text-muted-foreground">{roll.usd > 0 ? fmtUsd(roll.usd) : "$0"}</span>
-                    <button type="button" onClick={() => openThread(t.id)} className="shrink-0 font-medium text-teal-700 underline underline-offset-4 dark:text-teal-300">
-                      Resume
-                    </button>
+                  <div key={t.id} className="py-2 text-xs">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => choose(t)}
+                        className="min-w-0 flex-1 text-left break-words hover:underline"
+                      >
+                        <span className="font-medium text-foreground">{t.title}</span>
+                        {crumb && <span className="ml-1.5 text-muted-foreground">{crumb}</span>}
+                        {file && <span className="ml-1.5 inline-block max-w-full font-mono text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{file}</span>}
+                      </button>
+                      <span className="flex shrink-0 items-baseline gap-2.5">
+                        <span className="tabular-nums text-muted-foreground">{roll.usd > 0 ? fmtUsd(roll.usd) : "$0"}</span>
+                        <button type="button" onClick={() => openThread(t.id)} className="font-medium text-teal-700 underline underline-offset-4 dark:text-teal-300">
+                          Resume
+                        </button>
+                      </span>
+                    </div>
+                    {waiting.length > 0 && (
+                      <div className="mt-0.5 break-words text-muted-foreground">{waiting.slice(0, 2).join(" · ")}</div>
+                    )}
                   </div>
                 )
               })}
