@@ -505,11 +505,22 @@ export function useTranscript({ messages, live, queue, more = false, earlier }: 
     if (el) flash(el)
     else if (!openRun.current?.(id)) showAll.current?.(id)
   }, [])
-  const onScroll = () => {
+  const onScroll = useCallback(() => {
     record()
     check()
-  }
-  return { main, content, onScroll, pill, toNewest, turns, shown, hasEarlier: turns.length > shown || more, showEarlier, jump }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const hasEarlier = turns.length > shown || more
+  const showEarlierRef = useRef(showEarlier)
+  showEarlierRef.current = showEarlier
+  const stableShowEarlier = useCallback(() => showEarlierRef.current(), [])
+  const toNewestRef = useRef(toNewest)
+  toNewestRef.current = toNewest
+  const stableToNewest = useCallback(() => toNewestRef.current(), [])
+  return useMemo(
+    () => ({ main, content, onScroll, pill, toNewest: stableToNewest, turns, shown, hasEarlier, showEarlier: stableShowEarlier, jump }),
+    [onScroll, pill, stableToNewest, turns, shown, hasEarlier, stableShowEarlier, jump],
+  )
 }
 
 // The answer still streaming in, shown inside the current turn, above its steps.
@@ -544,7 +555,7 @@ export function Pending({ live, turns }: { live: { busy: boolean; text: string; 
 
 // What a transcript shows inside its content: Show earlier, the last `shown` turns, the answer streaming in, and
 // what waits in the queue. retry/onSteer: the conversation's own.
-export function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<typeof useTranscript>; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; retry: () => void; onSteer?: (id: string | number) => void }) {
+export const Transcript = memo(function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<typeof useTranscript>; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; retry: () => void; onSteer?: (id: string | number) => void }) {
   const mobile = useMobile()
   const { turns, shown } = t
   const pending = live.busy && <Pending live={live} turns={turns} />
@@ -609,7 +620,7 @@ export function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<t
       )}
     </>
   )
-}
+})
 
 // The "↓ New message" pill, above the composer: the transcript's newest answer starts below the view.
 export function NewMessagePill({ t }: { t: ReturnType<typeof useTranscript> }) {

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import Markdown from "react-markdown"
 import { viewerMarkdown } from "@/components/Prose"
-import { membersOf, openArtifact, useArtifacts, type Member } from "@/components/ArtifactCard"
+import { membersOf, openArtifact, useArtifactCatalog, type Member } from "@/components/ArtifactCard"
 import { ARTIFACT_META, ArtifactIcon, FormatTag, IconBox, RoomIcon } from "@/components/FileIcon"
 import { PeekTrigger } from "@/components/nav/Peek"
 import { CostPill } from "@/components/CostPill"
@@ -62,7 +62,7 @@ export const ago = (t: number) => {
 
 // ---- The preview itself ----
 export function Preview({ m }: { m: Member }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const count = m.kind === "room" ? membersOf(list, rooms, m.item.id).length : 0
   const sub = m.kind === "room" ? `room · ${count} ${count === 1 ? "item" : "items"}` : `${m.item.type} · v${m.item.version}`
   const home = rooms.find((r) => r.id === m.item.home)
@@ -134,7 +134,7 @@ export function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }
 }
 
 export function RoomPeek({ id, onPick }: { id: number; onPick?: (m: Member) => void }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const members = membersOf(list, rooms, id)
   if (!members.length) return <div className="p-3 text-xs text-muted-foreground">Empty room.</div>
   return (

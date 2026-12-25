@@ -4,13 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { CheckSquare, Compass, Layers, Search, Terminal, X } from "lucide-react"
 import { ArtifactIcon, DiskFileIcon, RoomIcon } from "@/components/FileIcon"
-import type { ArtifactType } from "@/components/ArtifactCard"
+import { useArtifactCatalog, type ArtifactType } from "@/components/ArtifactCard"
 import { LIBRARY, openModal, type Modal } from "@/lib/modals"
 import { Button } from "@/components/ui/button"
 import type { Todo } from "@/components/TodoModal"
 import { cn } from "@/lib/utils"
 
-type ArtifactSummary = { id: number; title?: string; type?: string; room?: number | null }
 type DirEntry = { name: string; dir?: boolean }
 type SheetCelLite = { label?: string; state?: string; title?: string; job?: { title?: string; todo?: string }; ports?: number[]; proc?: string }
 
@@ -34,10 +33,10 @@ const SYSTEM_ENTRIES: Entry[] = [
 ]
 
 export function QuickJump({ todos }: { todos: Todo[] }) {
+  const { list: artifacts, rooms } = useArtifactCatalog()
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState("")
   const [idx, setIdx] = useState(0)
-  const [artifacts, setArtifacts] = useState<ArtifactSummary[]>([])
   const [cels, setCels] = useState<[string, SheetCelLite][]>([])
   const [refFiles, setRefFiles] = useState<DirEntry[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
@@ -60,10 +59,6 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
     setQ("")
     setIdx(0)
     setTimeout(() => inputRef.current?.focus(), 10)
-    fetch("/api/artifacts")
-      .then((r) => (r.ok ? r.json() : []))
-      .then((list) => Array.isArray(list) && setArtifacts(list))
-      .catch(() => {})
     fetch("/api/sheet")
       .then((r) => (r.ok ? r.json() : undefined))
       .then((s) => {
@@ -105,6 +100,16 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
         hint: t.gate ? `gate · ${t.id}` : `${t.status} · ${t.id}`,
         modal: { kind: "todo", id: t.id },
       }))
+    const roomEntries: Entry[] = rooms
+      .filter((r) => r.home != null)
+      .slice(0, 60)
+      .map((r) => ({
+        id: `room:${r.id}`,
+        group: "Artifacts",
+        title: r.title || `Folder ${r.id}`,
+        hint: `folder · #${r.id}`,
+        modal: { kind: "artifact", id: r.id },
+      }))
     const artEntries: Entry[] = artifacts.slice(0, 120).map((a) => ({
       id: `art:${a.id}`,
       group: "Artifacts",
@@ -112,9 +117,9 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
       hint: `${a.type || "doc"} · #${a.id}`,
       modal: { kind: "artifact", id: a.id },
     }))
-    const all = [...SYSTEM_ENTRIES, ...celEntries, ...refEntries, ...todoEntries, ...artEntries]
+    const all = [...SYSTEM_ENTRIES, ...celEntries, ...refEntries, ...todoEntries, ...roomEntries, ...artEntries]
     const needle = q.trim().toLowerCase()
-    if (!needle) return [...SYSTEM_ENTRIES, ...celEntries.slice(0, 4), ...refEntries.slice(0, 4), ...todoEntries.slice(0, 5), ...artEntries.slice(0, 6)]
+    if (!needle) return [...SYSTEM_ENTRIES, ...celEntries.slice(0, 4), ...refEntries.slice(0, 4), ...todoEntries.slice(0, 5), ...roomEntries.slice(0, 3), ...artEntries.slice(0, 6)]
     const terms = needle.split(/\s+/)
     return all
       .filter((e) => {

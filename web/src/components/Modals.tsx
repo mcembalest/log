@@ -2,7 +2,7 @@
 // Every entry stays mounted under the ones above it, so closing the top returns to the one below as it was left.
 // One exception: only the topmost artifact is drawn, since the view follows one artifact's thread at a time (a doc,
 // which shows its organ's owner thread, counts as one).
-import { lazy, Suspense, useCallback, useEffect, useMemo } from "react"
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo } from "react"
 import { CostModal } from "@/components/CostExplorer"
 import type { MarkdownSetup } from "@/components/FileViewer"
 import { MemoryModal } from "@/components/MemoryModal"
@@ -31,7 +31,7 @@ const isThread = (e: Entry) => threadOf(e.modal) !== undefined
 
 type Props = { md: MarkdownSetup; todos: Todo[]; send: (text: string) => Promise<unknown>; jump: (id: number) => void }
 
-export function ModalStack(props: Props) {
+export const ModalStack = memo(function ModalStack(props: Props) {
   const stack = useModals()
   // a todo opens in its owner's thread under the preview: keep the owners threadOf reads current
   useEffect(() => {
@@ -42,7 +42,7 @@ export function ModalStack(props: Props) {
   }, [props.todos])
   const artifact = [...stack].reverse().find((e) => isThread(e))?.key
   return <Layer stack={stack} i={0} artifact={artifact} {...props} />
-}
+})
 
 // Each entry inside the boundary of the one below it, so a modal mounts only after every modal under it (some are
 // lazy chunks): after a reload the stack comes back in order, the top one on top, and the top one takes Esc.

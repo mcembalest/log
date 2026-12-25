@@ -11,7 +11,6 @@ import { openFile } from "@/lib/files"
 import { displayName, formatSize, isImageUrl } from "@/lib/images"
 import { Progress } from "@/components/ui/progress"
 import { useMobile } from "@/lib/mobile"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import type { ReplyTo, Queued, Message } from "@/lib/chat-types"
 import { hasLive, hasWide, Prose } from "@/components/Prose"
 
@@ -237,24 +236,14 @@ export function MessageBubble({ message, wide, title, children }: { message: Mes
   // On a desktop, faint Reply and Info buttons beside the bubble, shown on hover or focus.
   const hover = "rounded-full text-muted-foreground/60 opacity-0 focus-visible:opacity-100 group-hover/msg:opacity-100"
   const replyButton = (
-    <Tooltip key="reply">
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-xs" onClick={() => reply(message)} aria-label="Reply" className={hover}>
-          <Reply className="size-3.5" />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>Reply</TooltipContent>
-    </Tooltip>
+    <Button key="reply" variant="ghost" size="icon-xs" onClick={() => reply(message)} title="Reply" aria-label="Reply" className={hover}>
+      <Reply className="size-3.5" />
+    </Button>
   )
   const infoButton = (
-    <Tooltip key="info">
-      <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-xs" onClick={() => info(message.id)} aria-label="Info" className={hover}>
-          <Info className="size-3.5" />
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent>Info</TooltipContent>
-    </Tooltip>
+    <Button key="info" variant="ghost" size="icon-xs" onClick={() => info(message.id)} title="Info" aria-label="Info" className={hover}>
+      <Info className="size-3.5" />
+    </Button>
   )
   const arrow = !mobile && (
     <div className={cn("flex shrink-0 items-center self-center", mine && "flex-row-reverse")}>

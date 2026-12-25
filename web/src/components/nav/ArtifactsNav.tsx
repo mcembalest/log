@@ -4,7 +4,7 @@
 import { useMemo, useState } from "react"
 import { Columns3, LayoutGrid } from "lucide-react"
 import { PreviewTrigger } from "@/components/ArtifactPreview"
-import { homePath, MemberOrder, openArtifact, rootOf, RoomTree, useArtifacts, type Member } from "@/components/ArtifactCard"
+import { homePath, MemberOrder, openArtifact, rootOf, RoomTree, useArtifactCatalog, type Member } from "@/components/ArtifactCard"
 import { ARTIFACT_META, ArtifactIcon, FormatTag, RoomIcon } from "@/components/FileIcon"
 import { CostAlert } from "@/components/CostAlert"
 import { ArtifactsColumns } from "@/components/nav/ArtifactsColumns"
@@ -18,7 +18,7 @@ type ViewMode = "columns" | "grid"
 adopt("nav.view.artifacts", "nav.view.artifacts", (s) => s)
 
 export function ArtifactsNav({ onClose }: { onClose: () => void }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const [q, setQ] = useState("")
   const [sort, setSort] = useSort<keyof typeof SORTS>("artifacts", SORTS, "recent")
   const [rawView, setView] = useView<string>("nav.view.artifacts", "columns")
@@ -99,7 +99,7 @@ export function ArtifactsNav({ onClose }: { onClose: () => void }) {
 }
 
 function Hits({ q, order }: { q: string; order: ((a: Member, b: Member) => number) | null }) {
-  const { list, rooms } = useArtifacts()
+  const { list, rooms } = useArtifactCatalog()
   const week = useThreadCosts().week
   // Where it lives, as its rooms (Log › Workers); the main chat when it lives there.
   const where = (id: number) => homePath(rooms, list, id).filter((x) => x.home != null).map((x) => x.title).join(" › ") || "Main chat"
