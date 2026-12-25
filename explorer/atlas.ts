@@ -39,7 +39,14 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 	const since = now - days * DAY;
 	const db = new DatabaseSync(dbPath, { readOnly: true });
 	try {
-		const all = (sql: string, ...a: SQLInputValue[]) => db.prepare(sql).all(...a) as Record<string, unknown>[];
+		const all = (sql: string, ...a: SQLInputValue[]) => {
+			try {
+				return db.prepare(sql).all(...a) as Record<string, unknown>[];
+			} catch (e: unknown) {
+				if (/no such table/i.test(e instanceof Error ? e.message : String(e))) return [];
+				throw e;
+			}
+		};
 		const firstId = findFirstId(db, since);
 
 		const asks = new Map(all(`SELECT cid AS id, count(DISTINCT key) AS n FROM standing WHERE state = 'live' GROUP BY cid`).map((r) => [Number(r.id), Number(r.n)]));
