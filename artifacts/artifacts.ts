@@ -39,6 +39,7 @@ import { inRepo, outsideWriter, RECHECK } from "./writers.ts";
 import { droppedNotes, notesGuard, restoreNotes } from "./notes.ts";
 import { fileInfo, ingestSoon, OUTSIDE, setIngestSoon } from "./filebacked.ts";
 import { createIn, touch, updateIn } from "./tool.ts";
+import { onMailChange, pendingMail } from "../harness/mail.ts";
 
 // ---- The server side ----
 
@@ -190,7 +191,7 @@ export const startArtifacts = async ({
 	// Artifact events ride each view's own stream (log's /api/events, attach() below), one stream per tab: browsers
 	// allow 6 connections per host, so a second stream per tab starved the third tab. Every event is "artifact:...":
 	// the list always (with what this stream has open), and the open artifact's thread and versions.
-	const clients = new Set(); // { res, view, open }
+	const clients = new Set<{ res: any; view?: string; open?: number }>(); // { res, view, open }
 	const write = (res, event) => res.write(`data: ${JSON.stringify(event)}\n\n`);
 	const listEvent = (open) => ({ type: "artifact:list", artifacts: index, rooms, open: open ?? null });
 	const indexWatch = await harness.watchDoc(ArtifactIndex, ctx);
@@ -206,6 +207,10 @@ export const startArtifacts = async ({
 		for (const c of clients) write(c.res, listEvent(c.open));
 	});
 	onClothes((thread, clothes) => { for (const c of clients) write(c.res, { type: "artifact:clothes", thread, clothes }); });
+	onMailChange((cid) => {
+		const mail = pendingMail(cid, home);
+		for (const c of clients) if (c.open === cid) write(c.res, { type: "artifact:mail", id: cid, pendingMail: mail });
+	});
 	// Tonight's panels (log_state "panels", panels.mjs before clothes) become garments at the top, once.
 	for (const [thread, list] of stateEntries("panels")) {
 		if (!Array.isArray(list) || !list.length) {
@@ -353,7 +358,7 @@ export const startArtifacts = async ({
 		if (!t) return write(c.res, { type: "artifact:missing", id: open });
 		clearTimeout(t.idle);
 		const slice = recent(t.messages);
-		write(c.res, { type: "artifact:reset", id: open, messages: slice.messages, more: slice.more || t.moreEntries, ...t.live, queue: t.queue });
+		write(c.res, { type: "artifact:reset", id: open, messages: slice.messages, more: slice.more || t.moreEntries, ...t.live, queue: t.queue, pendingMail: pendingMail(open, home) });
 		if (t.doc) write(c.res, { type: "artifact:meta", id: open, artifact: meta(open, t.doc) });
 	};
 	// A stream joins (?view=<id>, and ?open=<artifact id> to start with one open); returns its leaving.
@@ -642,7 +647,7 @@ export const startArtifacts = async ({
 			const end = before > 0 ? t.messages.findIndex((m: any) => m.id >= before) : t.messages.length;
 			const older = t.messages.slice(0, end < 0 ? t.messages.length : end);
 			const slice = recent(older, want);
-			return json(req, res, { messages: slice.messages, more: slice.more || t.moreEntries }), true;
+			return json(req, res, { messages: slice.messages, more: slice.more || t.moreEntries, pendingMail: pendingMail(id, home) }), true;
 		}
 		if (what === "send" && req.method === "POST") {
 			// {text, images?, replyTo?, via?}: replyTo is a message id in this thread; via "card" from a live block (log.ts userInput).

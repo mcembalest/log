@@ -8,7 +8,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { query as queryBlackboard } from "../server/blackboard.ts";
-import { flushMailbox, mailbox, mailer, post } from "./mail.ts";
+import { flushMailbox, mailbox, mailer, onMailChange, pendingMail, post } from "./mail.ts";
 
 const openHarness = async (dbPath: string) =>
 	Harness.open(await openNodeSqliteStorage(dbPath), { models: createModels({}), registry: createRegistry() }, BACKGROUND_CONTEXT);
@@ -394,4 +394,46 @@ test("passive-only previously claimed batch does not delay a newly arriving ask 
 		assert.deepEqual(naturalIds, [passiveBatchId]);
 		assert.equal(mailbox(1, home).length, 0);
 	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("pendingMail and onMailChange track queued letters, sender metadata, and ack notifications", async () => {
+	const home = mkdtempSync(join(tmpdir(), "mail-pending-"));
+	try {
+		const changes: number[] = [];
+		const off = onMailChange((id) => changes.push(id));
+		post(
+			42,
+			{
+				by: 'artifact 16703 "Artifacts"',
+				at: 1000,
+				text: "(fyi) queued update",
+				data: {
+					from: 16703,
+					kind: "fyi",
+					text: "(fyi) queued update",
+					refs: [{ ref: "artifact:16703", ok: true, why: "exists" }],
+				},
+			},
+			home,
+		);
+		const queued = pendingMail(42, home);
+		assert.equal(queued.length, 1);
+		assert.equal(queued[0].from, 16703);
+		assert.equal(queued[0].kind, "fyi");
+		assert.equal(queued[0].by, 'artifact 16703 "Artifacts"');
+		assert.equal(queued[0].plugged, false);
+		assert.equal(queued[0].refs.length, 1);
+		assert.equal(typeof queued[0].bbId, "number");
+		assert.deepEqual(changes, [42]);
+
+		await flushMailbox({ cid: 42, home, deliver: async () => {} });
+		assert.equal(pendingMail(42, home).length, 0);
+		assert.deepEqual(changes, [42, 42]);
+		off();
+
+		post(42, { by: "main", at: 2000, text: "after unsubscribe", data: { kind: "fyi" } }, home);
+		assert.deepEqual(changes, [42, 42]);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
 });

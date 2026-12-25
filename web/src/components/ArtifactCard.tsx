@@ -41,13 +41,33 @@ export type ArtifactItem = Placed & { id: number; title: string; type: ArtifactT
 export type RoomItem = Placed & { id: number; title: string; call?: string; updatedAt: number }
 export type ArtifactVersion = { n: number; at: number; message?: string; by?: number | string; who?: string }
 export type ArtifactMeta = { id: number; title: string; type: ArtifactType; language?: string; version: number; versions: ArtifactVersion[]; path?: string; readOnly?: boolean }
+export type PendingMail = {
+  id: string
+  bbId: number | null
+  by: string
+  from: number | null
+  kind: string | null
+  at: number
+  text: string
+  refs: { ref: string; ok: boolean; why: string }[]
+  plugged: boolean
+}
 // queue: what was sent while the thread was busy, waiting to be placed.
-export type ThreadState = { messages: Message[]; more?: boolean; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; artifact?: ArtifactMeta; missing?: boolean }
+// pendingMail: deferred inter-thread mail sitting in log_state('mail') until the thread's next wake.
+export type ThreadState = {
+  messages: Message[]
+  more?: boolean
+  live: { busy: boolean; text: string; thinking?: string }
+  queue: Queued[]
+  pendingMail: PendingMail[]
+  artifact?: ArtifactMeta
+  missing?: boolean
+}
 
 type CatalogState = { list: ArtifactItem[]; rooms: RoomItem[]; open?: number }
 type MetaState = { artifact?: ArtifactMeta; missing?: boolean }
 type State = CatalogState & { thread: ThreadState }
-const empty = (): ThreadState => ({ messages: [], live: { busy: false, text: "" }, queue: [] })
+const empty = (): ThreadState => ({ messages: [], live: { busy: false, text: "" }, queue: [], pendingMail: [] })
 let catalog: CatalogState = { list: [], rooms: [] }
 let meta: MetaState = {}
 let thread: ThreadState = empty()
@@ -95,8 +115,9 @@ export const useArtifactThread = () => useSyncExternalStore(subThread, () => thr
 // reconnected (and forgot) is told again.
 type ArtifactEvent =
   | { type: "artifact:list"; artifacts: ArtifactItem[]; rooms?: RoomItem[]; open: number | null }
-  | { type: "artifact:reset"; id: number; messages: Message[]; more?: boolean; busy: boolean; text?: string; thinking?: string; queue?: Queued[] }
+  | { type: "artifact:reset"; id: number; messages: Message[]; more?: boolean; busy: boolean; text?: string; thinking?: string; queue?: Queued[]; pendingMail?: PendingMail[] }
   | { type: "artifact:queue"; id: number; queue: Queued[] }
+  | { type: "artifact:mail"; id: number; pendingMail: PendingMail[] }
   | { type: "artifact:message"; id: number; message: Message }
   | { type: "artifact:live"; id: number; busy: boolean; text: string; thinking?: string }
   | { type: "artifact:meta"; id: number; artifact: ArtifactMeta }
@@ -112,8 +133,10 @@ export function artifactEvent(ev: ArtifactEvent) {
     return
   }
   if (ev.id !== state.open) return
-  if (ev.type === "artifact:reset") setThread((t) => ({ ...t, messages: ev.messages, more: ev.more, live: { busy: ev.busy, text: ev.text ?? "", thinking: ev.thinking }, queue: ev.queue ?? [], missing: false }))
+  if (ev.type === "artifact:reset")
+    setThread((t) => ({ ...t, messages: ev.messages, more: ev.more, live: { busy: ev.busy, text: ev.text ?? "", thinking: ev.thinking }, queue: ev.queue ?? [], pendingMail: ev.pendingMail ?? [], missing: false }))
   else if (ev.type === "artifact:queue") setThread((t) => ({ ...t, queue: ev.queue }))
+  else if (ev.type === "artifact:mail") setThread((t) => ({ ...t, pendingMail: ev.pendingMail }))
   else if (ev.type === "artifact:message")
     setThread((t) => ({ ...t, messages: [...t.messages, ev.message], live: ev.message.role === "assistant" ? { ...t.live, text: "", thinking: "" } : t.live }))
   else if (ev.type === "artifact:live") setThread((t) => ({ ...t, live: { busy: ev.busy, text: ev.text, thinking: ev.thinking } }))

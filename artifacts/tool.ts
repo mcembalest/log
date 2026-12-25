@@ -216,7 +216,7 @@ export const artifactTool = defineTool({
 			text: { type: "string", description: "tell: the message for the thread; flag: what the user must decide, and why" },
 			now: { type: "boolean", description: "tell: true to wake the thread now instead of mailing it; only when the answer can't wait" },
 			kind: { type: "string", enum: ["ask", "report", "fyi"], description: "tell: what the message is: ask (wants an answer or an action), report (says what was done), fyi (context, no reply)" },
-			refs: { type: "array", items: { type: "string" }, description: "tell: what the receiver can check instead of taking your word: commit:<hash>[@<repo>], entry:<id>, todo:<id>, path:<file>; each is checked on send and shown ✓/✗" },
+			refs: { type: "array", items: { type: "string" }, description: "tell: what the receiver can check instead of taking your word: commit:<hash>[@<repo>], entry:<id>, todo:<id>, path:<file>, artifact:<id>; each is checked on send and shown ✓/✗" },
 			panel: { type: "boolean", description: "create: also wear it at the top of your thread's view" },
 			clothes: { type: "object", description: "wear: the whole outfit {garments: [garment], theme?, css?, layout?}" },
 			layout: { type: "object", description: "wear: only the layout {split?, side?, stack?}; {} clears it" },
@@ -288,9 +288,11 @@ export const artifactTool = defineTool({
 			const v = args.version ? doc.versions.find((x) => x.n === Number(args.version)) : undefined;
 			if (args.version && !v) throw new Error(`artifact ${id} has versions 1-${doc.version}`);
 			const source = v ? v.source : doc.source;
+			const listed = (ix.items ?? []).some((i) => i.id === id);
 			const file = doc.path ? ` · file ${doc.path}${doc.readOnly ? " (read-only)" : ""}` : "";
 			const share = shareLine(id, logHome());
-			return { output: [{ type: "text", text: `${doc.title} (${doc.type}) v${v ? v.n : doc.version} of ${doc.version}${file}${share ? ` · ${share}` : ""}\n\n${source}` }] };
+			const deleted = listed ? "" : " · deleted from list";
+			return { output: [{ type: "text", text: `${doc.title} (${doc.type}) v${v ? v.n : doc.version} of ${doc.version}${deleted}${file}${share ? ` · ${share}` : ""}\n\n${source}` }] };
 		}
 		if (args.action === "update") {
 			const a = await api.commit(async (tx) => updateIn(tx, id, { ...args, message: await askingMessage(tx, as), by: as, writer: { kind: "thread", id: as }, as, asked: await maxAsked(tx, as) }), context);
@@ -310,10 +312,10 @@ export const artifactTool = defineTool({
 			const items = (await api.snapshot(Todos, ix.root, context))?.items ?? [];
 			// Typed between threads: a kind, and refs checked here.
 			const kind = ["ask", "report", "fyi"].includes(args.kind) ? args.kind : undefined;
-			const checked = checkRefs(args.refs, { todoIds: new Set(items.map((t) => t.id)), db: `${logHome()}/log.sqlite` });
+			const checked = checkRefs(args.refs, { todoIds: new Set(items.map((t) => t.id)), db: `${logHome()}/log.sqlite`, artifactIndex: ix });
 			const head = kind ? `(${kind}) ` : "";
 			const draft = thirdInput(withTodoLines(ix, head + said + refsLine(checked), said, items), as === ix.root || !thingOf(ix, as) ? "log (main chat)" : nameOf(ix, as));
-			Object.assign(draft.entry.data, { to: Number(id), ...(kind && { kind }), ...(checked.length && { refs: checked }), how: args.now === true ? "now" : "mail" });
+			Object.assign(draft.entry.data, { from: as, to: Number(id), ...(kind && { kind }), ...(checked.length && { refs: checked }), how: args.now === true ? "now" : "mail" });
 			if (args.now === true) {
 				await conv.submit({ ...draft, whenBusy: "followUp" }, context);
 				return { output: [{ type: "text", text: `Told ${id}'s thread now, in the third person.` }] };
