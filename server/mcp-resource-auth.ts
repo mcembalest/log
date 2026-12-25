@@ -26,18 +26,25 @@ const binding = z.strictObject({
 	scopes: z.array(z.enum(SCOPES)).min(1).max(SCOPES.length).default([scope])
 		.refine(s => s.includes(scope) && new Set(s).size === s.length),
 });
+const introspectionConfig = z.strictObject({
+	endpoint: https,
+	clientId: z.string().min(1).max(256),
+	clientSecret: z.string().min(16).max(512),
+});
 export const gatewayConfig = z.strictObject({
 	resource: https.refine(value => new URL(value).pathname === "/mcp"),
 	issuer: https,
-	jwksUri: https,
+	jwksUri: https.optional(),
+	introspection: introspectionConfig.optional(),
 	listenPort: port,
 	backendPort: port,
 	grantsFile: z.string().refine(isAbsolute),
 	clients: z.array(binding).min(1).max(3),
-}).refine(c => c.listenPort !== c.backendPort &&
+}).refine(c => Boolean(c.jwksUri || c.introspection) && c.listenPort !== c.backendPort &&
 	(["clientId", "app", "localToken"] as const).every(k => new Set(c.clients.map(v => v[k])).size === c.clients.length));
 export type GatewayConfig = z.infer<typeof gatewayConfig>;
 export type Binding = z.infer<typeof binding>;
+export type IntrospectFetch = (input: string, init: RequestInit) => Promise<Response>;
 
 export function loadGatewayConfig(path: string) {
 	const fd = openSync(path, constants.O_NOFOLLOW | constants.O_RDONLY | constants.O_NONBLOCK);
@@ -70,25 +77,80 @@ export function grantSnapshot(config: GatewayConfig, client: Binding): string | 
 	} catch { return; }
 }
 
-export function verifier(config: GatewayConfig, keys = createRemoteJWKSet(new URL(config.jwksUri), {
-	timeoutDuration: 4000, cooldownDuration: 30000, cacheMaxAge: 300000,
-})) {
+function bindVerifiedClaims(config: GatewayConfig, claims: {
+	sub?: unknown; client_id?: unknown; aud?: unknown; iss?: unknown;
+	exp?: unknown; iat?: unknown; nbf?: unknown; scope?: unknown; cnf?: unknown;
+}) {
+	const now = Math.floor(Date.now() / 1000);
+	if (claims.iss !== config.issuer || claims.aud !== config.resource || claims.cnf !== undefined) return;
+	if (typeof claims.exp !== "number" || !Number.isInteger(claims.exp) || claims.exp <= now || claims.exp - now > 3600) return;
+	if (claims.iat !== undefined) {
+		if (typeof claims.iat !== "number" || !Number.isInteger(claims.iat) || claims.iat > now + 60 || claims.exp - claims.iat > 3600) return;
+	}
+	if (claims.nbf !== undefined && (typeof claims.nbf !== "number" || !Number.isInteger(claims.nbf) || claims.nbf > now)) return;
+	if (typeof claims.sub !== "string" || typeof claims.client_id !== "string") return;
+	const client = config.clients.find(c => c.clientId === claims.client_id && c.subject === claims.sub);
+	if (!client) return;
+	const tokenScopes = new Set(typeof claims.scope === "string" ? claims.scope.split(" ").filter(Boolean) : []);
+	const scopes = new Set<GatewayScope>(client.scopes.filter(s => tokenScopes.has(s)));
+	const permitted = scopes.has(scope);
+	return { client, permitted, scopes, expires: claims.exp * 1000 };
+}
+
+// Optional RFC 7662 opaque token introspection hook (e.g. if tsidp or another approved
+// opaque-token IdP is chosen). Enforces the same issuer/audience/subject/client/TTL
+// and scope intersection invariants as JWKS verification.
+async function introspectOpaque(config: GatewayConfig, token: string, fetchFn: IntrospectFetch) {
+	const cfg = config.introspection;
+	if (!cfg) return;
+	try {
+		const basic = Buffer.from(`${cfg.clientId}:${cfg.clientSecret}`).toString("base64");
+		const res = await fetchFn(cfg.endpoint, {
+			method: "POST",
+			redirect: "error",
+			signal: AbortSignal.timeout(4000),
+			headers: {
+				authorization: `Basic ${basic}`,
+				accept: "application/json",
+				"content-type": "application/x-www-form-urlencoded",
+			},
+			body: new URLSearchParams({ token, token_type_hint: "access_token" }).toString(),
+		});
+		if (!res.ok) return;
+		const contentType = res.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+		if (contentType !== "application/json") return;
+		const text = await res.text();
+		if (text.length > 16384) return;
+		const data = JSON.parse(text) as Record<string, unknown>;
+		if (data?.active !== true) return;
+		return bindVerifiedClaims(config, data);
+	} catch { return; }
+}
+
+export function verifier(
+	config: GatewayConfig,
+	keys = config.jwksUri ? createRemoteJWKSet(new URL(config.jwksUri), {
+		timeoutDuration: 4000, cooldownDuration: 30000, cacheMaxAge: 300000,
+	}) : undefined,
+	introspectFetch: IntrospectFetch = fetch,
+) {
 	return async (authorization?: string) => {
-		const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i.exec(authorization ?? "")?.[1];
-		if (!token || token.length > 8192) return;
-		try {
-			const { payload } = await jwtVerify(token, keys, {
-				algorithms: ["RS256", "ES256"], typ: "at+jwt", issuer: config.issuer, audience: config.resource,
-				requiredClaims: ["exp", "iat", "sub", "client_id"], maxTokenAge: 3600,
-			});
-			if (payload.aud !== config.resource || !payload.exp || !payload.iat || payload.exp - payload.iat > 3600 ||
-				payload.cnf !== undefined) return;
-			const client = config.clients.find(c => c.clientId === payload.client_id && c.subject === payload.sub);
-			if (!client) return;
-			const tokenScopes = new Set(typeof payload.scope === "string" ? payload.scope.split(" ").filter(Boolean) : []);
-			const scopes = new Set<GatewayScope>(client.scopes.filter(s => tokenScopes.has(s)));
-			const permitted = scopes.has(scope);
-			return { client, permitted, scopes, expires: payload.exp * 1000 };
-		} catch { return; }
+		const jwtToken = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i.exec(authorization ?? "")?.[1];
+		if (jwtToken && keys) {
+			if (jwtToken.length > 8192) return;
+			try {
+				const { payload } = await jwtVerify(jwtToken, keys, {
+					algorithms: ["RS256", "ES256"], typ: "at+jwt", issuer: config.issuer, audience: config.resource,
+					requiredClaims: ["exp", "iat", "sub", "client_id"], maxTokenAge: 3600,
+				});
+				if (!payload.iat) return;
+				return bindVerifiedClaims(config, payload);
+			} catch { return; }
+		}
+		const opaqueToken = /^Bearer ([A-Za-z0-9._~+/=-]{20,2048})$/i.exec(authorization ?? "")?.[1];
+		if (opaqueToken && config.introspection) {
+			return introspectOpaque(config, opaqueToken, introspectFetch);
+		}
+		return;
 	};
 }

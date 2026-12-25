@@ -438,3 +438,67 @@ test("opt-in bidirectional OAuth gateway e2e: dynamic webhook prefix, pull/push 
 	assert.equal(roRead.role, "third_person");
 	assert.equal(roRead.by, `MCP app loggpt-synth / reply to entry ${m2.entry}`);
 });
+
+test("OAuth gateway supports optional RFC 7662 opaque introspection without weakening scope enforcement", async t => {
+	const home = mkdtempSync(tmpdir() + "/mcp-introspect-");
+	const grantsFile = home + "/mcp-grants.json";
+	const db = new DatabaseSync(":memory:");
+	const servers: Server[] = [];
+	t.after(() => {
+		for (const s of servers) s.close();
+		db.close();
+		rmSync(home, { recursive: true, force: true });
+	});
+	const localToken = randomBytes(32).toString("hex");
+	writeFileSync(grantsFile, JSON.stringify([{
+		app: "opaque-ro",
+		threads: [2],
+		sha256: createHash("sha256").update(localToken).digest("hex"),
+	}]), { mode: 0o600 });
+	const backend = listener({ home } as any, () => ({ root: 1, rooms: [{ id: 2, title: "synth-opaque" }], artifacts: [] }), db);
+	servers.push(backend);
+	const backendPort = await bind(backend);
+
+	const host = "opaque.example";
+	const resource = "https://" + host + "/mcp";
+	const issuer = "https://idp.example/";
+	const now = Math.floor(Date.now() / 1000);
+	const activeToken = "tsidp_opaque_access_token_" + "9".repeat(24);
+	const mockFetch = async (_input: string, init: RequestInit) => {
+		const params = new URLSearchParams(String(init.body ?? ""));
+		const active = params.get("token") === activeToken;
+		return new Response(JSON.stringify(active ? {
+			active: true, iss: issuer, aud: resource, sub: "owner-opaque",
+			client_id: "client-opaque", scope: "log.read", iat: now, exp: now + 300,
+		} : { active: false }), { status: 200, headers: { "content-type": "application/json" } });
+	};
+	const proxy = gateway({
+		resource, issuer,
+		introspection: { endpoint: "https://idp.example/introspect", clientId: "rs", clientSecret: "s".repeat(24) },
+		listenPort: 5518, backendPort, grantsFile,
+		clients: [{ app: "opaque-ro", clientId: "client-opaque", subject: "owner-opaque", localToken, scopes: ["log.read"] }],
+	}, undefined, mockFetch);
+	servers.push(proxy);
+	const port = await bind(proxy);
+
+	const post = (token: string, body: object) => new Promise<{ status: number; raw: string; challenge?: string }>((resolve, reject) => {
+		const req = request({
+			hostname: "127.0.0.1", port, path: "/mcp", method: "POST",
+			headers: { host, "content-type": "application/json", ...(token && { authorization: "Bearer " + token }) },
+		}, res => {
+			let raw = "";
+			res.setEncoding("utf8").on("data", p => { raw += p; }).on("end", () =>
+				resolve({ status: res.statusCode!, raw, challenge: res.headers["www-authenticate"] }));
+		});
+		req.on("error", reject);
+		req.end(JSON.stringify(body));
+	});
+	const tree = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "thread_tree", arguments: {} } };
+	assert.equal((await post("inactive_opaque_token_0000000000", tree)).status, 401);
+	const okRes = await post(activeToken, tree);
+	assert.equal(okRes.status, 200);
+	assert.match(okRes.raw, /synth-opaque/);
+	const writeRes = await post(activeToken, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "message_submit", arguments: {} } });
+	assert.equal(writeRes.status, 403);
+	assert.match(writeRes.challenge!, /scope="log\.write", error="insufficient_scope"/);
+});

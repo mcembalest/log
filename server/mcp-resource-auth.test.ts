@@ -101,3 +101,95 @@ test("optional scopes require both binding opt-in and token grant, and cap backe
 	assert.equal(biFull?.permitted, true);
 	assert.deepEqual([...(biFull?.scopes ?? [])], ["log.read", "log.write", "log.events.webhook"]);
 });
+
+test("RFC 7662 opaque token introspection enforces active, issuer, audience, subject, client, TTL and scope bounds", async () => {
+	const config = gatewayConfig.parse({
+		resource: "https://gateway.example/mcp",
+		issuer: "https://idp.example/",
+		introspection: {
+			endpoint: "https://idp.example/oauth/introspect",
+			clientId: "rs-log-gateway",
+			clientSecret: "s".repeat(32),
+		},
+		listenPort: 5554,
+		backendPort: 5555,
+		grantsFile: "/example/grants.json",
+		clients: [{ app: "alpha", clientId: "client-a", subject: "owner-a", localToken: "x".repeat(40), scopes: ["log.read", "log.write"] }],
+	});
+	// Rejects config with neither jwksUri nor introspection, and rejects non-HTTPS introspection endpoint.
+	assert.equal(gatewayConfig.safeParse({ ...config, introspection: undefined }).success, false);
+	assert.equal(gatewayConfig.safeParse({ ...config, introspection: { ...config.introspection!, endpoint: "http://127.0.0.1/introspect" } }).success, false);
+
+	const now = Math.floor(Date.now() / 1000);
+	const opaque = "opaque_access_token_" + "k".repeat(24);
+	let nextBody: unknown = {};
+	let nextStatus = 200;
+	let nextContentType = "application/json";
+	let lastCall: { input: string; auth: string | null; body: string; redirect?: RequestRedirect } | undefined;
+
+	const mockFetch = async (input: string, init: RequestInit) => {
+		const h = new Headers(init.headers);
+		lastCall = { input, auth: h.get("authorization"), body: String(init.body ?? ""), redirect: init.redirect };
+		return new Response(typeof nextBody === "string" ? nextBody : JSON.stringify(nextBody), {
+			status: nextStatus,
+			headers: { "content-type": nextContentType },
+		});
+	};
+	const verify = verifier(config, undefined, mockFetch);
+
+	const baseActive = {
+		active: true,
+		iss: config.issuer,
+		aud: config.resource,
+		sub: "owner-a",
+		client_id: "client-a",
+		scope: "log.read log.write log.events.webhook",
+		iat: now,
+		exp: now + 300,
+	};
+	nextBody = baseActive;
+	const ok = await verify("Bearer " + opaque);
+	assert.equal(ok?.client.app, "alpha");
+	assert.equal(ok?.permitted, true);
+	// Intersected with binding scopes (log.events.webhook dropped because binding only opted into read+write).
+	assert.deepEqual([...(ok?.scopes ?? [])], ["log.read", "log.write"]);
+	assert.equal(lastCall?.input, "https://idp.example/oauth/introspect");
+	assert.equal(lastCall?.redirect, "error");
+	assert.equal(lastCall?.auth, "Basic " + Buffer.from(`rs-log-gateway:${"s".repeat(32)}`).toString("base64"));
+	assert.match(lastCall?.body ?? "", /token_type_hint=access_token/);
+
+	// Missing log.read yields permitted: false (so gateway emits 403 insufficient_scope).
+	nextBody = { ...baseActive, scope: "log.write" };
+	assert.equal((await verify("Bearer " + opaque))?.permitted, false);
+
+	// Inactive, wrong issuer/audience/subject/client, expired, >1h TTL, future nbf, cnf, non-200, wrong content-type, oversize all fail closed.
+	for (const bad of [
+		{ ...baseActive, active: false },
+		{ ...baseActive, active: "true" },
+		{ ...baseActive, iss: "https://other.example/" },
+		{ ...baseActive, aud: "https://other.example/mcp" },
+		{ ...baseActive, aud: [config.resource, "other"] },
+		{ ...baseActive, sub: "other" },
+		{ ...baseActive, client_id: "other" },
+		{ ...baseActive, exp: now - 1 },
+		{ ...baseActive, exp: now + 4000 },
+		{ ...baseActive, nbf: now + 120 },
+		{ ...baseActive, cnf: { jkt: "x" } },
+	]) {
+		nextBody = bad;
+		assert.equal(await verify("Bearer " + opaque), undefined);
+	}
+	nextBody = baseActive;
+	nextStatus = 500;
+	assert.equal(await verify("Bearer " + opaque), undefined);
+	nextStatus = 200;
+	nextContentType = "text/plain";
+	assert.equal(await verify("Bearer " + opaque), undefined);
+	nextContentType = "application/json";
+	nextBody = "x".repeat(17000);
+	assert.equal(await verify("Bearer " + opaque), undefined);
+	// Too-short opaque token rejected before hitting introspection.
+	lastCall = undefined;
+	assert.equal(await verify("Bearer short"), undefined);
+	assert.equal(lastCall, undefined);
+});

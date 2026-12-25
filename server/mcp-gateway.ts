@@ -1,5 +1,5 @@
 import { createServer, request, type IncomingMessage } from "node:http";
-import { gatewayConfig, grantSnapshot, scope, SCOPES, verifier, webhookScope, writeScope, type GatewayConfig, type GatewayScope } from "./mcp-resource-auth.ts";
+import { gatewayConfig, grantSnapshot, scope, SCOPES, verifier, webhookScope, writeScope, type GatewayConfig, type GatewayScope, type IntrospectFetch } from "./mcp-resource-auth.ts";
 
 const reads = new Set(["thread_tree", "atlas", "history_search", "entry_read", "artifact_versions", "job_status"]);
 const writes = new Set(["message_submit", "message_status"]);
@@ -49,10 +49,10 @@ function quota(max: number) {
 	};
 }
 
-export function gateway(raw: GatewayConfig, keys?: Parameters<typeof verifier>[1]) {
+export function gateway(raw: GatewayConfig, keys?: Parameters<typeof verifier>[1], introspectFetch?: IntrospectFetch) {
 	const config = gatewayConfig.parse(raw);
 	const resource = new URL(config.resource);
-	const authenticate = verifier(config, keys);
+	const authenticate = verifier(config, keys, introspectFetch);
 	const all = quota(240);
 	const apps = new Map(config.clients.map(c => [c.app, quota(60)]));
 	const advertisedScopes = new Set(config.clients.flatMap(c => c.scopes));
