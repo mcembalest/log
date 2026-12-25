@@ -1,4 +1,4 @@
-import type { McpServer, ServerCapabilities } from "@modelcontextprotocol/server";
+import { ProtocolError, type McpServer, type ServerCapabilities } from "@modelcontextprotocol/server";
 import { EventsError } from "@modelcontextprotocol/server/ext/events";
 import { z } from "zod";
 import { descriptions } from "./mcp-events.ts";
@@ -16,7 +16,11 @@ export function registerWebhookControls(mcp: McpServer, owner: Owner, hooks: Ret
 	async function control(params: unknown, remove: boolean) {
 		try { return await hooks.control(owner, params, remove); }
 		catch (e) {
-			if (e instanceof EventsError) throw e;
+			if (e instanceof EventsError) {
+				if (owner.profile === "openai" && e.kind === "callbackEndpointError")
+					throw new ProtocolError(-32015, "Verification failed", e.data);
+				throw e;
+			}
 			throw new EventsError("forbidden", "Unavailable");
 		}
 	}
