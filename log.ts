@@ -74,6 +74,7 @@ import { configRoutes } from "./server/config-api.ts";
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
+import { buildShadowRoutingSnapshot } from "./usage/shadow-routing.ts";
 import { ownerCongestionSignal, readCongestion } from "./usage/congestion.ts";
 import { createCodemodeInspector, createCodemodeMeterStore, createSqlPlanStore, createSys1ResultStore, createSys2ResultStore, sqlTool, tracepressTool } from "./server/codemode-calls.ts";
 import { createHarnessRegistry } from "./harness/harness.ts";
@@ -709,7 +710,7 @@ startTailnet({
 });
 // The sheet viewer and remote control (sheet.ts): layout, live cel streams, typing into a cel.
 const sheetView = startSheet({ home, session: SHEET, jobs: () => jobStore.all(), todos: () => todos, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)) });
-const usageOverview = createOverview({ home, getQuota: (since?: number) => quotaReport({ home, prices: NEON_KEY_PRICES, since, claudeCode: since ? claudeCodeCalls({ since }) : undefined }) });
+const usageOverview = createOverview({ home, getTree: () => workspaceTree(), getQuota: (since?: number) => quotaReport({ home, prices: NEON_KEY_PRICES, since, claudeCode: since ? claudeCodeCalls({ since }) : undefined }) });
 let congestionCache: { key: string; at: number; value: ReturnType<typeof readCongestion> } | null = null;
 const usageCongestion = (owner: string | null, fresh: boolean) => {
 	const key = owner ?? "*";
@@ -962,6 +963,11 @@ const serve = async (req, res) => {
 		return json(req, res, { taskId, ...(c.already && { already: true }) });
 	}
 	if (url.pathname === "/api/usage/overview") return json(req, res, usageOverview(url.searchParams.get("day") ?? undefined));
+	if (url.pathname === "/api/usage/routing-shadow") {
+		const rawThread = url.searchParams.get("thread");
+		const threadId = rawThread && /^\d+$/.test(rawThread) ? Number(rawThread) : undefined;
+		return json(req, res, buildShadowRoutingSnapshot({ home, tree: workspaceTree(), ...(threadId !== undefined && { threadId }), quota: quotaReport({ home, prices: NEON_KEY_PRICES, since: undefined, claudeCode: undefined }) }));
+	}
 	if (url.pathname === "/api/usage/congestion") {
 		try {
 			return json(req, res, usageCongestion(url.searchParams.get("owner"), url.searchParams.get("fresh") === "1"));

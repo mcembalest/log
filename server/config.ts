@@ -28,6 +28,7 @@ export const GROUPS = {
 	workers: { label: "Workers", help: "What runs a job that doesn't say" },
 	nightly: { label: "Nightly jobs", help: "The jobs Log starts on its own each night" },
 	backup: { label: "When a model is down", help: "Which model takes over, and for how long" },
+	routing: { label: "Account routing (shadow)", help: "Shadow-only domain assignment for Usage and dry-run routing plans; never switches live models or runs probes" },
 	codemode: { label: "Codemode & sub-calls", help: "Budgets and parallelism for scripts and child models" },
 	limits: { label: "Limits and alerts", help: "How much waits on you, and what counts as expensive" },
 	memory: { label: "Memory", help: "What Log looks up before it answers" },
@@ -85,6 +86,13 @@ export const SCHEMA = {
 	"backup.chain": { group: "backup", type: "list", ordered: true, default: ["NeonApi", "Opus", "Fable", "Neon", "GPT", "Local"], options: THREAD_MODELS, label: "Order", help: "Tried from the top; one that isn't signed in is skipped." },
 	"backup.all": { group: "backup", type: "switch", default: true, label: "Move every thread", help: "Off, only the thread that failed moves." },
 	"backup.cooldown": { group: "backup", type: "number", default: 30, min: 1, max: 1440, unit: "minutes", label: "Try it again after", help: "How long a provider that refused is left alone." },
+
+	"routing.mode": { group: "routing", type: "choice", default: "shadow", options: { off: "Off", shadow: "Shadow only" }, label: "Shadow planner", help: "Evaluates domain and billing plans passively in Usage without switching live models or sending probes." },
+	"routing.defaultDomain": { group: "routing", type: "choice", default: "personal", options: { work: "Work", personal: "Personal" }, label: "Default domain", help: "Fallback domain for threads with no room or thread override." },
+	"routing.workRooms": { group: "routing", type: "ids", default: [] as readonly number[], label: "Work rooms", help: "Rooms assigned to the work domain (cascades to subrooms and artifacts inside)." },
+	"routing.personalRooms": { group: "routing", type: "ids", default: [] as readonly number[], label: "Personal rooms", help: "Rooms assigned to the personal domain (cascades to subrooms and artifacts inside)." },
+	"routing.workThreads": { group: "routing", type: "ids", default: [] as readonly number[], label: "Work threads", help: "Individual thread overrides for the work domain (overrides room assignment)." },
+	"routing.personalThreads": { group: "routing", type: "ids", default: [] as readonly number[], label: "Personal threads", help: "Individual thread overrides for the personal domain (overrides room assignment)." },
 
 	"codemode.maxOutputTokens": { group: "codemode", type: "number", default: 4_000, min: 500, max: 32_000, step: 500, unit: "tokens", applies: "restart", label: "Script return cap", help: "Default max tokens one codemode script returns to its parent model." },
 	"codemode.modelConcurrency": { group: "codemode", type: "number", default: 16, min: 1, max: 24, applies: "restart", label: "System One parallelism", help: "The user concurrent classify / image-generation calls inside one script." },

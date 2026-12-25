@@ -1,10 +1,13 @@
-// Modernized Provider & Payer ledger + Tufte hairline Quota meters for the Usage organ.
-// Powered by GET /api/usage/overview (usage/overview.ts) so every row clearly distinguishes AP vs Personal and
-// Plan-equivalent vs Metered API spend, with cache-hit micro-bars and SQL provenance (<Num>) on Anthropic rows.
+// Provider & Payer ledger, Tufte hairline Quota meters, and strictly shadow-only routing preview for Usage.
+// Powered by GET /api/usage/overview (usage/overview.ts + usage/shadow-routing.ts) so every row separates
+// plan-included allowance ($0 cash overage), credit-funded API valuation, actual net cash / billed overage,
+// and unknown/unverified balances without ever mutating live routing or issuing paid probes.
+import { useState } from "react"
+import { ChevronDown } from "lucide-react"
 import { Num } from "@/components/Num"
 import { tokens, usd } from "@/lib/cost"
 import { cn } from "@/lib/utils"
-import type { Overview, PayerRow } from "@/lib/usageOverview"
+import type { BalanceState, FundingCategory, Overview, PayerRow, ShadowRoutingSnapshot } from "@/lib/usageOverview"
 
 const clock = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false })
 const stamp = (t: number) => {
@@ -61,96 +64,277 @@ export function QuotaStrip({ overview }: { overview: Overview }) {
   )
 }
 
-function WhoBadge({ who, metered }: { who: string; metered: boolean }) {
+const categoryOf = (p: PayerRow): FundingCategory => p.fundingCategory ?? (p.metered ? "credit_funded" : "plan_included")
+
+const FUNDING_META: Record<FundingCategory, { label: string; cls: string }> = {
+  plan_included: { label: "Plan · $0 cash", cls: "bg-muted text-muted-foreground" },
+  credit_funded: { label: "Credits · val.", cls: "bg-viz-tool/15 text-viz-tool" },
+  net_cash: { label: "Cash overage", cls: "bg-rose-500/15 text-rose-600 dark:text-rose-400" },
+  unknown: { label: "Unverified", cls: "bg-amber-500/15 text-amber-600 dark:text-amber-400" },
+}
+
+const formatBalance = (bal?: BalanceState): string => {
+  if (!bal) return "balance unknown"
+  if (bal.status === "verified") return `balance ${usd(bal.remainingUsd)} verified`
+  if (bal.status === "not_applicable") return "$0 cash verified"
+  return "balance unknown"
+}
+
+const formatReason = (reason?: string | null): string => (reason ? reason.replace(/_/g, " ") : "unverified")
+
+const fundingDetail = (p: PayerRow, cat: FundingCategory): string => {
+  const fresh = p.authFreshness ? `auth ${p.authFreshness}` : "auth unknown"
+  if (cat === "plan_included") {
+    if (p.zeroCashGuaranteed) return `verified $0 cash · paid continuation off · ${fresh}`
+    return `cash unknown (${formatReason(p.holdReason)}) · paid continuation ${p.paidContinuation ?? "unknown"} · ${fresh}`
+  }
+  if (cat === "credit_funded") {
+    const bal = formatBalance(p.creditBalance)
+    const cash = p.zeroCashGuaranteed && p.netCashUsd === 0 ? "net cash $0 verified" : `net cash unknown (${formatReason(p.holdReason)})`
+    const reload = `auto-reload ${p.autoReload ?? "unknown"}`
+    const cw = p.cacheWriteUsd === "unknown" ? " · cache write unknown" : ""
+    return `${bal} · ${reload} · ${cash}${cw}`
+  }
+  if (cat === "net_cash") {
+    if (p.netCashUsd === "unknown") return `${formatReason(p.holdReason)} · billed cash unknown`
+    return `billed cash ${usd(p.netCashUsd ?? p.usd)}`
+  }
+  return `${formatReason(p.holdReason)} · balance unknown · ${fresh}`
+}
+
+function WhoBadge({ who, category, overageActive, zeroCashGuaranteed }: { who: string; category: FundingCategory; overageActive?: boolean; zeroCashGuaranteed?: boolean }) {
+  const meta = FUNDING_META[category]
+  const label =
+    category === "plan_included"
+      ? zeroCashGuaranteed
+        ? "Plan · $0 cash"
+        : "Plan · hold"
+      : category === "net_cash" && overageActive
+        ? "Overage"
+        : meta.label
+  const cls =
+    category === "plan_included" && !zeroCashGuaranteed
+      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+      : meta.cls
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="inline-flex flex-wrap items-center gap-1">
       <span
         className={cn(
           "rounded px-1.5 py-px text-[10px] font-medium tracking-wide uppercase",
-          who === "AP" ? "bg-viz-model/15 text-viz-model" : "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+          who === "Personal" ? "bg-amber-500/15 text-amber-600 dark:text-amber-400" : "bg-viz-model/15 text-viz-model",
         )}
       >
         {who}
       </span>
-      <span
-        className={cn(
-          "rounded px-1.5 py-px text-[10px] font-medium tracking-wide uppercase",
-          metered ? "bg-viz-tool/15 text-viz-tool" : "bg-muted text-muted-foreground",
-        )}
-      >
-        {metered ? "Metered" : "Plan"}
+      <span className={cn("rounded px-1.5 py-px text-[10px] font-medium tracking-wide uppercase", cls)} data-funding-category={category}>
+        {label}
       </span>
     </span>
   )
 }
 
-export function UsageTable({ payers, dayName }: { payers: PayerRow[]; dayName: string }) {
-  if (!payers.length) return null
+function ShadowRoutingStrip({ shadow }: { shadow: ShadowRoutingSnapshot }) {
+  const [open, setOpen] = useState(false)
+  const overrides =
+    shadow.config.workRooms.length +
+    shadow.config.personalRooms.length +
+    shadow.config.workThreads.length +
+    shadow.config.personalThreads.length
+  const gateSummary = shadow.evidenceGate.map((g) => `${g.domainId}: ${g.recommendedMode}`).join(" · ")
+
+  return (
+    <div className="mt-3 border-t pt-2.5 text-xs tabular-nums" data-shadow-routing>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 text-left text-muted-foreground hover:text-foreground"
+      >
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span className="rounded bg-muted px-1.5 py-px text-[10px] font-medium tracking-wide text-foreground uppercase">
+            Shadow only · no live switch
+          </span>
+          <span>
+            mode <span className="text-foreground">{shadow.mode}</span> · default{" "}
+            <span className="text-foreground">{shadow.config.defaultDomain}</span>
+            {overrides > 0 ? ` · ${overrides} override${overrides === 1 ? "" : "s"}` : " · 0 overrides"}
+          </span>
+          <span className="hidden sm:inline">
+            · backup chain {shadow.failoverGuard.allowedHops}/{shadow.failoverGuard.totalHops} allowed
+          </span>
+        </span>
+        <ChevronDown className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")} />
+      </button>
+
+      {open && (
+        <div className="mt-2.5 flex flex-col gap-2.5 rounded-lg border bg-muted/20 p-3 text-meta">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+            <span>
+              Passive dry-run over <code className="text-foreground">Log = f(config)</code> · zero live switching · zero paid probes
+            </span>
+            <span>gate: {gateSummary}</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b text-[10px] tracking-wide text-muted-foreground uppercase">
+                  <th className="py-1 pr-3 font-medium">Domain · Surface</th>
+                  <th className="py-1 pr-3 font-medium">Model</th>
+                  <th className="py-1 pr-3 font-medium">Shadow Payer</th>
+                  <th className="py-1 pr-3 font-medium">Funding</th>
+                  <th className="py-1 pr-3 font-medium">Auth / Freshness</th>
+                  <th className="py-1 font-medium">Decision / Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {shadow.plans.map((pl) => {
+                  const meta = FUNDING_META[pl.fundingCategory]
+                  const label = pl.fundingCategory === "plan_included" && !pl.zeroCashGuaranteed ? "Plan · hold" : meta.label
+                  const cls =
+                    pl.fundingCategory === "plan_included" && !pl.zeroCashGuaranteed
+                      ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
+                      : meta.cls
+                  const scope = pl.authProvenance ? `${pl.authProvenance.scope.serviceUser}@${pl.authProvenance.scope.hostId}` : "unscoped"
+                  return (
+                    <tr key={`${pl.domainId}:${pl.surface}`}>
+                      <td className="py-1.5 pr-3 font-medium text-foreground">
+                        {pl.domainId} · {pl.surface}
+                      </td>
+                      <td className="py-1.5 pr-3 text-muted-foreground">{pl.requestedModel}</td>
+                      <td className="py-1.5 pr-3 text-foreground">{pl.effectivePayer ?? pl.requestedPayer ?? "—"}</td>
+                      <td className="py-1.5 pr-3">
+                        <span className={cn("rounded px-1.5 py-px text-[10px] font-medium uppercase", cls)}>{label}</span>
+                      </td>
+                      <td className="py-1.5 pr-3 text-muted-foreground">
+                        {pl.authFreshness ?? "unknown"} · {scope}
+                      </td>
+                      <td className="py-1.5 text-muted-foreground">
+                        {pl.decision === "allow_zero_cash"
+                          ? `zero cash verified (${formatBalance(pl.creditBalance)})`
+                          : `hold: ${formatReason(pl.holdReason ?? pl.blockReason)}`}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          {shadow.launchReservation && (
+            <div className="flex flex-col gap-0.5 border-t pt-2 text-muted-foreground" data-shadow-reservation>
+              <span>
+                <span className="font-medium text-foreground">Launch reservation (shadow, unenforced):</span>{" "}
+                {shadow.launchReservation.shadowDecision.replace(/_/g, " ")} · slots{" "}
+                {shadow.launchReservation.availableConcurrencySlots}/{shadow.launchReservation.maxConcurrentLaunches} · lag{" "}
+                {Math.round(shadow.launchReservation.providerBillingLagMs / 60_000)}m
+                {shadow.launchReservation.holdReasons.length > 0
+                  ? ` · ${shadow.launchReservation.holdReasons.map((r) => r.replace(/_/g, " ")).join(", ")}`
+                  : ""}
+              </span>
+              <span>{shadow.launchReservation.rationale}</span>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+            <span className="font-medium text-foreground">Backup chain ({shadow.failoverGuard.switchAll ? "all domains" : shadow.config.defaultDomain}):</span>
+            {shadow.failoverGuard.hops.map((h) => (
+              <span
+                key={`${h.index}:${h.modelId}`}
+                className={cn(
+                  "rounded px-1.5 py-px text-[10px]",
+                  h.allowed ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-muted text-muted-foreground",
+                )}
+                title={h.codes.length ? h.codes.join(", ") : "allowed"}
+              >
+                {h.modelId}
+                {!h.allowed && h.codes[0] ? ` (${h.codes[0].replace(/_/g, " ")})` : ""}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function UsageTable({ payers, dayName, shadow }: { payers: PayerRow[]; dayName: string; shadow?: ShadowRoutingSnapshot }) {
+  if (!payers.length && !shadow) return null
   return (
     <section className="flex flex-col text-xs tabular-nums" data-usage-table aria-label="Usage by provider and payer">
-      <div className="hidden grid-cols-[minmax(0,1.65fr)_7.25rem_3.5rem_5.25rem_minmax(0,1.45fr)_5.5rem] gap-x-3 border-b pb-1.5 text-meta tracking-wide text-muted-foreground uppercase sm:grid">
-        <span>Provider</span>
-        <span>Account</span>
-        <span className="text-right">Turns</span>
-        <span className="text-right">Cache hit</span>
-        <span className="text-right">Tokens in / cache / out</span>
-        <span className="text-right">Dollars</span>
-      </div>
-      <ul className="flex flex-col divide-y">
-        {payers.map((p) => {
-          const qn =
-            p.id.startsWith("anthropic-threads") || p.id === "google-api"
-              ? "thread-cost"
-              : p.id.startsWith("anthropic-cc")
-                ? "cc"
-                : undefined
-          const inTok = p.tokens.input + p.tokens.cacheWrite
-          return (
-            <li
-              key={p.id}
-              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2.5 sm:grid-cols-[minmax(0,1.65fr)_7.25rem_3.5rem_5.25rem_minmax(0,1.45fr)_5.5rem]"
-            >
-              <div className="flex min-w-0 flex-col">
-                <span className="truncate font-medium text-foreground">{p.label}</span>
-                <span className="text-meta text-muted-foreground">
-                  {p.model} · {p.harness}
-                </span>
-              </div>
-              <div className="hidden sm:block">
-                <WhoBadge who={p.who} metered={p.metered} />
-              </div>
-              <span className="hidden text-right text-muted-foreground sm:inline">{p.turns.toLocaleString()}</span>
-              <div className="hidden items-center justify-end gap-1.5 sm:flex">
-                <span className="h-1 w-9 overflow-hidden rounded-full bg-muted">
-                  <span className="block h-full rounded-full bg-viz-other" style={{ width: `${Math.round(p.cacheHitRate * 100)}%` }} />
-                </span>
-                <span className="w-8 text-right text-muted-foreground">{p.tokens.cacheRead > 0 ? pct(p.cacheHitRate) : "—"}</span>
-              </div>
-              <span className="hidden text-right text-muted-foreground sm:inline">
-                {tokens(inTok)} / {tokens(p.tokens.cacheRead)} / {tokens(p.tokens.output)}
-              </span>
-              <span className={cn("text-right font-medium", p.metered ? "text-foreground" : "text-muted-foreground")}>
-                {!p.metered && p.usd > 0 ? <span className="mr-0.5 font-normal">≈</span> : null}
-                {qn ? (
-                  <Num q={qn} day={dayName}>
-                    {usd(p.usd)}
-                  </Num>
-                ) : (
-                  usd(p.usd)
-                )}
-              </span>
-              <div className="col-span-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-meta text-muted-foreground sm:hidden">
-                <WhoBadge who={p.who} metered={p.metered} />
-                <span>{p.turns.toLocaleString()} {p.turns === 1 ? "turn" : "turns"}</span>
-                {p.tokens.cacheRead > 0 && <span>{pct(p.cacheHitRate)} hit</span>}
-                <span>
-                  {tokens(inTok)} in / {tokens(p.tokens.cacheRead)} cache / {tokens(p.tokens.output)} out
-                </span>
-              </div>
-            </li>
-          )
-        })}
-      </ul>
+      {payers.length > 0 && (
+        <>
+          <div className="hidden grid-cols-[minmax(0,1.65fr)_9.5rem_3.5rem_5.25rem_minmax(0,1.35fr)_6rem] gap-x-3 border-b pb-1.5 text-meta tracking-wide text-muted-foreground uppercase sm:grid">
+            <span>Provider</span>
+            <span>Funding</span>
+            <span className="text-right">Turns</span>
+            <span className="text-right">Cache hit</span>
+            <span className="text-right">Tokens in / cache / out</span>
+            <span className="text-right">Valuation</span>
+          </div>
+          <ul className="flex flex-col divide-y">
+            {payers.map((p) => {
+              const cat = categoryOf(p)
+              const qn =
+                p.id.startsWith("anthropic-threads") || p.id === "google-api"
+                  ? "thread-cost"
+                  : p.id.startsWith("anthropic-cc")
+                    ? "cc"
+                    : undefined
+              const inTok = p.tokens.input + p.tokens.cacheWrite
+              const detail = fundingDetail(p, cat)
+              const isValuationOnly = cat === "plan_included" || cat === "credit_funded"
+              return (
+                <li
+                  key={p.id}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2.5 sm:grid-cols-[minmax(0,1.65fr)_9.5rem_3.5rem_5.25rem_minmax(0,1.35fr)_6rem]"
+                >
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate font-medium text-foreground">{p.label}</span>
+                    <span className="truncate text-meta text-muted-foreground">
+                      {p.model} · {p.harness} · {detail}
+                    </span>
+                  </div>
+                  <div className="hidden sm:block">
+                    <WhoBadge who={p.who} category={cat} overageActive={p.overageActive} zeroCashGuaranteed={p.zeroCashGuaranteed} />
+                  </div>
+                  <span className="hidden text-right text-muted-foreground sm:inline">{p.turns.toLocaleString()}</span>
+                  <div className="hidden items-center justify-end gap-1.5 sm:flex">
+                    <span className="h-1 w-9 overflow-hidden rounded-full bg-muted">
+                      <span className="block h-full rounded-full bg-viz-other" style={{ width: `${Math.round(p.cacheHitRate * 100)}%` }} />
+                    </span>
+                    <span className="w-8 text-right text-muted-foreground">{p.tokens.cacheRead > 0 ? pct(p.cacheHitRate) : "—"}</span>
+                  </div>
+                  <span className="hidden text-right text-muted-foreground sm:inline">
+                    {tokens(inTok)} / {tokens(p.tokens.cacheRead)} / {tokens(p.tokens.output)}
+                  </span>
+                  <span
+                    className={cn("text-right font-medium", cat === "net_cash" || cat === "credit_funded" ? "text-foreground" : "text-muted-foreground")}
+                    title={detail}
+                  >
+                    {isValuationOnly && p.usd > 0 ? <span className="mr-0.5 font-normal">≈</span> : null}
+                    {qn ? (
+                      <Num q={qn} day={dayName}>
+                        {usd(p.usd)}
+                      </Num>
+                    ) : (
+                      usd(p.usd)
+                    )}
+                  </span>
+                  <div className="col-span-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-meta text-muted-foreground sm:hidden">
+                    <WhoBadge who={p.who} category={cat} overageActive={p.overageActive} zeroCashGuaranteed={p.zeroCashGuaranteed} />
+                    <span>
+                      {p.turns.toLocaleString()} {p.turns === 1 ? "turn" : "turns"}
+                    </span>
+                    {p.tokens.cacheRead > 0 && <span>{pct(p.cacheHitRate)} hit</span>}
+                    <span>
+                      {tokens(inTok)} in / {tokens(p.tokens.cacheRead)} cache / {tokens(p.tokens.output)} out
+                    </span>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+      {shadow && <ShadowRoutingStrip shadow={shadow} />}
     </section>
   )
 }

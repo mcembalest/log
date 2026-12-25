@@ -452,15 +452,44 @@ export function CostToday() {
                     {cents(s!.totalUsd)}
                   </Num>
                 </span>
-                <span className="text-xs text-muted-foreground tabular-nums">
-                  {s!.meteredUsd > 0 && (
-                    <>
-                      <span className="font-medium text-foreground">{cents(s!.meteredUsd)}</span> metered API
-                      {s!.planEquivUsd > 0 ? " · " : ""}
-                    </>
-                  )}
-                  {s!.planEquivUsd > 0 && <>≈{cents(s!.planEquivUsd)} plan equiv</>}
-                </span>
+                {s!.funding ? (
+                  <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums" data-funding-summary>
+                    {s!.funding.creditFundedValuationUsd > 0 && (
+                      <span>
+                        <span className="font-medium text-foreground">≈{cents(s!.funding.creditFundedValuationUsd)}</span> credit-funded val.
+                      </span>
+                    )}
+                    {s!.funding.planIncludedUsd > 0 && (
+                      <span>
+                        ≈{cents(s!.funding.planIncludedUsd)} plan{" "}
+                        {s!.funding.overageActive
+                          ? "(overage active)"
+                          : s!.funding.netCashUsd === 0 && (s!.funding.unverifiedZeroCashCount ?? 0) === 0
+                            ? "($0 cash verified)"
+                            : "(cash unverified)"}
+                      </span>
+                    )}
+                    {s!.funding.unknownValuationUsd > 0 && <span>{cents(s!.funding.unknownValuationUsd)} unverified</span>}
+                    <span>
+                      · net cash{" "}
+                      <span className={cn("font-medium", s!.funding.netCashUsd === "unknown" ? "text-amber-600 dark:text-amber-400" : "text-foreground")}>
+                        {s!.funding.netCashUsd === "unknown" ? "unknown" : cents(s!.funding.netCashUsd)}
+                      </span>
+                      {s!.funding.netCashUsd === "unknown" && s!.funding.knownNetCashUsd > 0 ? ` (${cents(s!.funding.knownNetCashUsd)} known)` : ""}
+                      {s!.funding.unknownBalanceCount > 0 ? " · balance unknown" : ""}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {s!.meteredUsd > 0 && (
+                      <>
+                        <span className="font-medium text-foreground">{cents(s!.meteredUsd)}</span> metered API
+                        {s!.planEquivUsd > 0 ? " · " : ""}
+                      </>
+                    )}
+                    {s!.planEquivUsd > 0 && <>≈{cents(s!.planEquivUsd)} plan equiv</>}
+                  </span>
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
                 <span>
@@ -498,7 +527,7 @@ export function CostToday() {
         <Skeleton className="h-72 rounded-xl bg-muted/60" />
       ) : (
         <>
-          <UsageTable payers={overview.payers} dayName={dayKey} />
+          <UsageTable payers={overview.payers} dayName={dayKey} shadow={overview.shadow} />
           {isToday && <CongestionQueues surface="usage" />}
 
           <div className="flex flex-col gap-3 border-t pt-5">

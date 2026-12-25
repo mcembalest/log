@@ -3,6 +3,137 @@ import { useEffect, useState } from "react"
 
 export type Tok = { input: number; cacheRead: number; cacheWrite: number; output: number }
 
+export type FundingCategory = "plan_included" | "credit_funded" | "net_cash" | "unknown"
+export type EntitlementStatus = "declared" | "verified" | "unknown"
+export type TriStateFlag = "off" | "on" | "unknown"
+export type BillingMode = "prepaid" | "postpaid" | "unknown"
+export type AuthFreshness = "fresh" | "stale" | "unknown"
+export type BalanceState = { status: "verified"; remainingUsd: number; observedAt: number } | { status: "unknown" } | { status: "not_applicable" }
+
+export type WorkerAuthProvenance = {
+  scope: {
+    serviceUser: string
+    hostId: string
+    launchEnv: "rex_worker" | "contained_worker" | "launchd_service" | "local_daemon"
+  }
+  kind: "claude_code_auth_status" | "sdk_api_project_gateway" | "unverified"
+  claudeAuth?: { authMethod: string; apiProvider: string; subscriptionType: string; planTier: string }
+  sdkApi?: { provider: string; projectPath: string; gatewayPath?: string; billingMode: BillingMode; tierLabel?: string; enterpriseSeatOnly?: boolean }
+  checkedAt: number | null
+  staleAfterMs: number
+}
+
+export type FundingSummary = {
+  planIncludedUsd: number
+  creditFundedValuationUsd: number
+  netCashUsd: number | "unknown"
+  knownNetCashUsd: number
+  unknownValuationUsd: number
+  unknownBalanceCount: number
+  unverifiedZeroCashCount?: number
+  overageActive: boolean
+  cacheCost: {
+    cacheReadUsd: number
+    cacheWriteUsd: number | "unknown"
+    knownCacheWriteUsd: number
+    unknownCacheWriteRows: number
+  }
+}
+
+export type ShadowRouteSummary = {
+  domainId: "work" | "personal"
+  role: "thread" | "worker"
+  surface: "threads" | "workers" | "nightly"
+  requestedModel: string
+  ok: boolean
+  decision?: "allow_zero_cash" | "allow_shadow_metered" | "hold"
+  zeroCashGuaranteed?: boolean
+  holdReason?: string | null
+  routeId: string | null
+  requestedPayer: string | null
+  effectivePayer: string | null
+  billingClass: string | null
+  fundingCategory: FundingCategory
+  entitlementStatus: EntitlementStatus
+  paidContinuation?: TriStateFlag
+  autoReload?: TriStateFlag
+  billingMode?: BillingMode
+  creditBalance: BalanceState
+  authFreshness?: AuthFreshness
+  authProvenance?: WorkerAuthProvenance | null
+  fallbackUsed: boolean
+  paidFallbackUsed: boolean
+  blockReason: string | null
+  blockCodes: string[]
+}
+
+export type ShadowLaunchReservation = {
+  mode: "shadow"
+  enforced: false
+  providerBillingLagMs: number
+  maxConcurrentLaunches: number
+  inFlightLaunches: number
+  availableConcurrencySlots: number
+  reservedUsd: number
+  unsettledLagExposureUsd: number
+  estimatedLaunchWorstCaseUsd: number
+  projectedExposureUsd: number
+  remainingAfterReservationUsd: number | "unknown"
+  shadowDecision: "would_admit" | "would_hold"
+  holdReasons: string[]
+  rationale: string
+}
+
+export type ShadowRoutingSnapshot = {
+  schema: "log.usage.routing-shadow/1"
+  mode: "off" | "shadow"
+  liveSwitchingEnabled: false
+  liveProbesEnabled: false
+  autoFallbackMutated: false
+  at: number
+  config: {
+    mode: "off" | "shadow"
+    defaultDomain: "work" | "personal"
+    workRooms: number[]
+    personalRooms: number[]
+    workThreads: number[]
+    personalThreads: number[]
+    threadsModel: string
+    threadsAccount: string
+    workersModel: string
+    workersAccount: string
+    nightlyModel: string
+    nightlyAccount: string
+    backupAll: boolean
+    backupChain: string[]
+  }
+  resolvedThread: {
+    threadId: number
+    domainId: "work" | "personal"
+    source: "thread_override" | "room_override" | "default"
+    matchedRoomId: number | null
+    conflict: boolean
+  } | null
+  plans: ShadowRouteSummary[]
+  failoverGuard: {
+    switchAll: boolean
+    chain: string[]
+    allowedHops: number
+    totalHops: number
+    selectedModel: string | null
+    hops: { index: number; modelId: string; role: "primary" | "fallback"; allowed: boolean; codes: string[] }[]
+  }
+  evidenceGate: {
+    domainId: "work" | "personal"
+    promote: boolean
+    recommendedMode: "shadow" | "active"
+    records: number
+    unmetChecks: string[]
+  }[]
+  launchReservation?: ShadowLaunchReservation
+  recordsCount: number
+}
+
 export type PayerRow = {
   id: string
   label: string
@@ -15,6 +146,23 @@ export type PayerRow = {
   tokens: Tok
   usd: number
   cacheHitRate: number
+  cacheReadUsd?: number
+  cacheWriteUsd?: number | "unknown"
+  fundingCategory?: FundingCategory
+  billingClass?: string
+  entitlementStatus?: EntitlementStatus
+  planAllowanceEquivUsd?: number
+  creditFundedValuationUsd?: number
+  netCashUsd?: number | "unknown"
+  zeroCashGuaranteed?: boolean
+  holdReason?: string | null
+  paidContinuation?: TriStateFlag
+  autoReload?: TriStateFlag
+  billingMode?: BillingMode
+  creditBalance?: BalanceState
+  authFreshness?: AuthFreshness
+  authProvenance?: WorkerAuthProvenance | null
+  overageActive?: boolean
 }
 
 export type HourRow = {
@@ -69,6 +217,7 @@ export type Overview = {
     calls: number
     tokens: Tok
     laptops: { usd: number; ap: number; mbp: number; other: number; calls: number }
+    funding?: FundingSummary
   }
   quota: {
     anthropic?: {
@@ -81,6 +230,7 @@ export type Overview = {
     } | null
   }
   payers: PayerRow[]
+  shadow?: ShadowRoutingSnapshot
   hourly: HourRow[]
   threads: ThreadRow[]
   health: {
