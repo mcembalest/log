@@ -1,62 +1,94 @@
-# Account-aware routing (increment 1)
+# Account-aware routing
 
 `harness/account-routing.ts` is a pure, declarative layer that answers one question without spending anything:
 *for this data domain and request, which model, on whose account, paid by what, on which host — and why not the
-others?* It reads no config, auth store, Keychain, clock or network, and writes nothing. Nothing calls it yet; the
-seams below are where later increments can hook it in.
+others?* It reads no config, auth store, Keychain, clock or network, writes nothing, and never sends a probe. Nothing
+calls it yet; the seams below are where later increments can hook it in.
 
 ## The six axes
 
 | Axis | Registry entry | Key fields |
 | --- | --- | --- |
-| Account / principal | `AccountEntry` | `accountId`, `principal`, `orgBoundary` (`work` / `personal` / `local` / …), optional `anthropicAccount` (`ap` / `personal`) |
-| Entitlement / payer | `PayerEntry` | `payerId`, `accountId`, `billingKind` (`subscription` / `included_credits` / `metered_api` / `free_local`), `provider`, `authSlot`, `allowedDomains?`, `quotaKey?`, `healthKey?` |
-| Model | `ModelEntry` | `modelId`, `modelRef: ModelRef`, `capabilities` (`chat`, `codemode`, `vision`, `sys1`, `worker`, …), `alias?` / `workerId?` |
+| Account / principal | `AccountEntry` | `accountId`, `principal`, `orgBoundary` (`work` / `personal` / `local` / …), `kind?` (`org` / `individual` / `host`; defaults from the boundary), `anthropicAccount?` |
+| Entitlement / payer | `PayerEntry` | `payerId`, `accountId`, `billingClass`, `provider`, `authSlot`, `entitlement { status, apiAccess }`, `harnesses?`, `allowedDomains?`, `quotaKey?`, `healthKey?` |
+| Model | `ModelEntry` | `modelId`, `modelRef: ModelRef`, `access` (`api` / `native_plan` / `bundle_app` / `local`), `capabilities`, `alias?` / `workerId?` |
 | Harness | `ModelEntry.harness` | `pi` / `claude-code` / `codex` / `agy` / `local` / … |
-| Compute host | `HostEntry` | `hostId`, `locality` (`local` / `contained` / `remote_rex` / `cloud`), `capabilities?` (e.g. `contained`), `maxConcurrency?`, `minFreeMemMiB?` / `minFreeDiskMiB?`, `allowedBoundaries?` |
-| Data domain / goal | `DomainPolicy` | `domainId`, `orgBoundary`, `sensitivity`, `allowedAccounts`, `allowedPayers` (ordered; first is the default payer), `allowPaidFallback`, `requiredCapabilities?`, `crossBoundaryAuthorized?`, `preferredRoutes?`, `billingPreference?`, `localityPreference?`, `requireKnownCapacity?`, `requireKnownQuota?` |
+| Compute host | `HostEntry` | `hostId`, `locality` (`local` / `contained` / `remote_rex` / `cloud`), `capabilities?`, `maxConcurrency?`, `minFreeMemMiB?` / `minFreeDiskMiB?`, `allowedBoundaries?` |
+| Data domain / goal | `DomainPolicy` | `domainId`, `orgBoundary`, `sensitivity`, `allowedAccounts`, `allowedPayers`, `defaultPayers?` (per provider), `allowPaidFallback`, `requiredCapabilities?`, `crossBoundaryAuthorized?`, `preferredRoutes?`, `billingPreference?`, `localityPreference?`, `requireKnownCapacity?`, `requireKnownQuota?`, `requireVerifiedEntitlement?` |
 
-A `RouteEntry` binds one model to one payer on a list of allowed hosts; the planner chooses among
-route × host candidates.
+A `RouteEntry` binds one model to one payer on a list of allowed hosts. The planner chooses among route × host
+candidates. The registry is `version: 2`.
 
-`authSlot` is the **name** of an existing credential slot (a pi `auth.json` provider id such as `anthropic`,
-`anthropic-personal`, `google`, `local`; or a worker account like `claude-code:ap`). Secrets never enter the
-registry, and the validator rejects slot values that look like raw keys or tokens.
+`authSlot` is the **name** of an existing credential slot, never the secret itself. Examples: a pi `auth.json`
+provider id such as `anthropic`, `anthropic-personal`, `google` or `local`; a worker account such as
+`claude-code:ap` or `gemini-worker:personal`; or an agy plan such as `agy:pro`. The validator rejects any slot
+value that looks like a raw key or token.
 
-## Policy invariants
+## Billing classes and entitlement
+
+| `billingClass` | Meaning | Usage label |
+| --- | --- | --- |
+| `free_tier` | Opportunistic free allowance; no spend, no guarantee | `free_tier` |
+| `bundled_subscription` | A consumer bundle. **Never implies API or frontier-model access.** | `bundled_plan` |
+| `native_subscription` | The provider's own plan, used through a harness that plan supports | `native_plan` |
+| `api_credits` | Prepaid or included API credits; the balance is unknown unless verified | `api_credits` |
+| `paid_overage` | Out-of-pocket metered spend | `paid_overage` |
+| `free_local` | A model on owned hardware | `local` |
+
+Model `access` says what the payer must cover:
+
+- `api` covers frontier models reached through a provider API: NeonApi direct, and Neon even through the agy CLI.
+- `native_plan` covers Claude or GPT through pi on a plan sign-in, and Claude Code workers.
+- `bundle_app` covers a bundle's own app features.
+- `local` covers local models and needs nothing from the payer.
+
+Entitlement has a provenance, `entitlement.status`: `declared` (self-reported in the registry), `verified`
+(observed, passed in as `runtime.entitlements`) or `unknown`. Nothing infers it.
+
+Rules, applied per candidate:
+
+1. A `bundled_subscription` payer serves only `bundle_app` (and `local`) models; anything else is rejected with
+   `bundled_no_api_entitlement`. The validator rejects a bundle that claims `apiAccess: true` (`bundled_api_claim`), and
+   `effectiveEntitlement` forces `apiAccess: false` for bundles even when runtime observations say otherwise. An old
+   comment saying a pro bundle includes a frontier API model is not evidence.
+2. `api` models need `apiAccess: true` (otherwise `no_api_entitlement`).
+3. `unknown` entitlement never routes (`entitlement_unknown`).
+4. `declared` entitlement may fund the **primary** payer only. Any other payer (a fallback) needs `verified`
+   (otherwise `entitlement_unverified`). `requireVerifiedEntitlement` demands `verified` even for the primary.
+5. `paid_overage` needs either the request to name that payer or `domain.allowPaidFallback`. It is never chosen
+   silently, not even as the primary. `allowPaidFallbackOverride` can only tighten this.
+6. A verified `api_credits` balance at or below zero rejects with `credit_balance_exhausted`.
+
+## Per-provider accounts and payer roles
+
+- `providerAccountsForSelection("thread", account)` returns `{ anthropic: account }` only. `threads.account=personal`
+  moves the Anthropic slot and **never** makes the personal account pay for another provider's key, so NeonApi stays on
+  the payer the registry binds for Google. `providerAccountsForSelection("worker", account)` selects both the
+  Claude Code and Gemini worker accounts. The result goes into `RouteRequest.providerAccounts`; candidates of a
+  listed provider on a different account are rejected with `provider_account_mismatch`.
+- `PayerEntry.harnesses` keeps thread credentials (pi slots) apart from worker credentials (Claude Code sign-ins):
+  `payer_harness_mismatch`.
+- `role` (`thread` / `worker`; inferred from `worker` in `requiredCapabilities`) decides whether the plan reports
+  `funding.effectiveThreadPayer` or `funding.effectiveWorkerPayer`.
+- Payers of `org` accounts must list `allowedDomains` (`org_payer_without_approved_domains`) and may serve only those
+  domains (`payer_domain_restricted`).
+
+## Policy invariants (validator)
 
 `validateRoutingRegistry(registry)` returns `{ ok, errors: { code, path, message }[] }`, sorted by path, then code.
 It is pure and deterministic. Codes:
 
-- Structure: `invalid_version`, `missing_id`, `duplicate_id`, `dangling_reference` (a route, payer or domain
-  pointing at an unknown account, payer, model, host, domain or route), `empty_route_hosts`, `invalid_billing_kind`,
-  `invalid_locality`, `invalid_concurrency`, `provider_mismatch` (a model's provider differs from its payer's).
-- Credentials: `missing_auth_slot`, `secret_like_auth_slot`.
-- Boundaries: `cross_boundary_leak` (a domain allows an account, or a payer's account, outside its `orgBoundary`
-  and `crossBoundaryAuthorized`, or a payer whose account isn't in `allowedAccounts`), `payer_domain_mismatch`
-  (a payer restricted by `allowedDomains`), `host_boundary_leak` (a preferred route places data on a host whose
-  `allowedBoundaries` exclude it).
-- Billing: `paid_fallback_without_metered_payer` (consent with nothing to consent to),
-  `metered_only_without_paid_consent` (more than one payer, all metered, so every fallback would be paid, yet paid
-  fallback is off).
+- Structure: `invalid_version`, `missing_id`, `duplicate_id`, `dangling_reference`, `empty_route_hosts`,
+  `invalid_billing_class`, `invalid_entitlement`, `invalid_model_access`, `invalid_locality`, `invalid_concurrency`,
+  `provider_mismatch`, `payer_harness_mismatch`.
+- Credentials: `missing_auth_slot`, `secret_like_auth_slot`, `bundled_api_claim`.
+- Boundaries: `cross_boundary_leak`, `payer_domain_mismatch`, `org_payer_without_approved_domains`,
+  `host_boundary_leak`, `default_payer_mismatch` (a per-provider default must be an allowed payer of that provider).
+- Billing: `paid_fallback_without_paid_payer`, `paid_only_without_paid_consent`.
 
-The planner enforces the same rules per candidate, so a registry that skips validation still can't route across a
-boundary:
-
-1. **No cross-boundary routing.** A candidate whose account's boundary isn't the domain's own (or explicitly listed in
-   `crossBoundaryAuthorized`) is rejected with `cross_boundary`. If a request names a payer the domain doesn't
-   authorize, the whole plan blocks with `requested_payer_not_authorized`; it is never quietly re-routed.
-2. **No paid fallback without consent.** A `metered_api` payer is allowed when it *is* the requested payer.
-   As a fallback it needs `domain.allowPaidFallback === true`. `allowPaidFallbackOverride` can only tighten this:
-   `false` forbids paid fallback, and `true` never grants what the domain doesn't.
-3. **Unknown means unknown.** A missing `HostCapacity` snapshot gives `capacityState: "unknown"`; a missing quota map
-   (neither `runtime.quotas` nor the host snapshot's `pressure.quotas`) gives `quotaState: "unknown"`. Unknown
-   candidates stay allowed but rank below known ones, unless `requireKnownCapacity` / `requireKnownQuota` (on the
-   runtime or the domain) turns them into `capacity_unknown` / `quota_unknown` rejections. A tripped provider with no
-   `runtime.now` to expire its cooldown stays tripped.
-4. **No placement on saturated hosts.** Memory and disk pressure (`HostCapacity.pressure` flags, or host overrides of
-   the thresholds), quota pressure (with the `google` → `agy` alias that `admissionBlockers` uses), and
-   `inFlight >= maxConcurrency` each reject the candidate.
+The planner re-checks boundaries per candidate (`cross_boundary`, `account_not_allowed`, `payer_not_allowed`,
+`payer_domain_restricted`, `host_boundary`). If a request names a payer the domain doesn't authorize, the whole plan
+blocks with `requested_payer_not_authorized`; it is never quietly re-routed.
 
 ## Dry-run contract
 
@@ -64,72 +96,133 @@ boundary:
 planRoute(registry, request: RouteRequest, runtime?: RuntimeState): RoutePlan
 ```
 
-- `RouteRequest`: `domainId`, `requiredCapabilities?`, `requestedPayer?`, `requestedModel?`, `requestedHost?`,
-  `allowPaidFallbackOverride?`.
+- `RouteRequest`: `domainId`, `role?`, `requiredCapabilities?`, `requestedPayer?`, `requestedModel?`,
+  `requestedHost?`, `providerAccounts?`, `allowPaidFallbackOverride?`, `fallbackHop?`.
+  - An explicit `requestedPayer` is strict: every other payer is rejected with `requested_payer_mismatch`.
 - `RuntimeState` (every field optional): `now`, `health` (failover.ts `ProviderHealthEntry` map), `failover.cooldownMs`,
-  `hosts` (`HostCapacity` by hostId), `inFlight` (by hostId), `quotas` (`QuotaPressureEntry` map),
+  `hosts` (`HostCapacity` by hostId), `inFlight`, `quotas` (`QuotaPressureEntry` map), `entitlements`
+  (verified observations by payerId), `creditBalances` (observations by payerId; unverified ones count as unknown),
   `requireKnownCapacity`, `requireKnownQuota`.
-- `RoutePlan`:
-  - `ok`, `dryRun: true`, `domainId`
-  - `route`: the selected route, model, harness, payer, account, billing kind, host and locality, or `null`
-  - `blockReason`: `invalid_registry` | `unknown_domain` | `unknown_requested_payer` |
-    `requested_payer_not_authorized` | `unknown_requested_model` | `unknown_requested_host` | `no_routes` |
-    `no_viable_candidate`, or `null`. With `no_viable_candidate`, `blockCodes` lists the sorted, unique rejection codes.
-  - `requestedPayer` + `requestedPayerSource` (`request` or `domain_default`, the first entry of `allowedPayers`),
-    `effectivePayer`, `fallbackUsed` (effective ≠ requested), `paidFallbackUsed` (a fallback onto a metered payer),
+- Unknown means unknown. A missing snapshot gives `capacityState` / `quotaState` / `healthState: "unknown"`, and an
+  unverified balance gives `creditBalance: { status: "unknown" }`. Unknown candidates rank below known ones; strict
+  modes reject them (`capacity_unknown`, `quota_unknown`). A tripped provider with no `now` to expire its cooldown
+  stays tripped.
+- How the requested payer is found. First the planner picks the **primary**: the best candidate under static policy
+  alone, ignoring live state. Its payer becomes `requestedPayer` (`requestedPayerSource: "policy_primary"`), unless the
+  request named a payer (`"request"`) or is a failover hop (`"fallback_hop"`, no primary). Default payers are
+  resolved per provider and harness (`defaultPayers`, else the first allowed payer of that provider usable through
+  the model's harness). So a normal worker request resolves to the worker payer and is not reported as a fallback.
+- `RoutePlan` fields:
+  - `ok`, `dryRun: true`, `domainId`, `role`, `route` (or `null`), `blockReason`, `blockCodes`
+  - `requestedPayer`, `requestedPayerSource`, `effectivePayer`, `fallbackUsed`, `paidFallbackUsed`,
     `paidFallbackAllowed`
-  - `capacityState`, `quotaState`, `healthState` (`known` / `unknown`) of the selected candidate. When the plan is
-    blocked, each is `known` only if it was known for every candidate.
-  - `candidates`: every route × host, in order of domain route preference, then route id, then host order. Each one
-    carries its `rejections: { code, reason }[]` (all of them, not just the first), `viable`, `selected`, `rank`, and
-    its own known/unknown states.
-  - `registryErrors`: the validator's output.
+  - `funding`: `{ role, usage, billingClass, authSlot, entitlement, creditBalance, effectiveThreadPayer,
+    effectiveWorkerPayer }`
+  - `capacityState`, `quotaState`, `healthState`
+  - `candidates`: every route × host, each with its `rejections: { code, reason }[]`, `primary`, `viable`,
+    `selected`, `rank`, `billingClass` and `entitlementStatus`
+  - `registryErrors`
+- Ranking order: default payer for its provider → `preferredRoutes` → `billingPreference` (default native →
+  bundled → free_tier → api_credits → free_local → paid_overage) → known capacity → known quota →
+  `localityPreference` (local → contained → remote_rex → cloud) → free concurrency → route id → host id.
 
-Viable candidates are ranked by: requested payer first, then `billingPreference` (default
-subscription → included_credits → free_local → metered_api), then `preferredRoutes`, then known capacity before
-unknown, known quota before unknown, then `localityPreference` (default local → contained → remote_rex → cloud),
-then most free concurrency, then route id and host id. Every key is total, so the same inputs always give the same plan.
+## Failover chain guard
+
+`guardFailoverChain(registry, { chain, domainIds, switchAll, role?, requiredCapabilities?, providerAccounts? }, runtime)`
+audits an ordered backup chain, for example `NeonApi → Opus → Fable → Neon → GPT → Local`. `chain[0]` is the
+primary; every later hop is planned with `fallbackHop: true`, so it needs a verified entitlement. With
+`switchAll` (`backup.all=true`) a hop must be allowed in **every** affected domain.
+
+Each hop reports `allowed` and `codes`, plus, for each domain, `effectivePayer`, `billingClass`, `entitlementStatus`
+and `codes`. The hop-level codes are:
+
+- `cross_domain_jump`: every route of the model is outside the domain.
+- `unverified_entitlement_jump`
+- `bundled_entitlement_jump`
+- `no_route`
+- `unknown_requested_model`
+
+With the default snapshot and no verified entitlements, only `Local` passes with `switchAll` across both domains.
+Verified `work-sub` and `personal-sub` unlock `Opus`, with each domain on its own payer.
+
+## Shadow telemetry and evidence gate
+
+There are no live paid probes and no silent cross-domain fallback. Shadow evidence only comes from passively
+observing executions that the existing path ran anyway.
+
+`buildShadowTelemetryRecord(registry, plan, observed?)` returns `{ ok: true, record }` or `{ ok: false, error }`.
+`ObservedExecution.source` must be `"passive_observation"`. The builder refuses:
+
+- `live_probe_forbidden`
+- `execution_despite_block` (something ran for a blocked plan)
+- `observed_payer_mismatch` / `observed_host_mismatch` (the execution silently fell back somewhere else)
+- `cross_domain_route`
+
+A `ShadowTelemetryRecord` (`schema: "log.routing.shadow/1"`, `mode: "shadow"`, `liveProbe: false`, `crossDomain: false`
+as literal types) carries:
+
+- `requested` (payer and its source), `selected`, `blockReason`
+- `credentialRef: { authSlot }`, never a secret
+- `billingClass`, `usage`, `effectiveThreadPayer`, `effectiveWorkerPayer`, `fallbackUsed`, `paidFallbackUsed`
+- three separate money facts:
+  - **(a) `entitlement`**: `declared` / `verified` / `unknown`
+  - **(b) `meteredValuation`**: `{ kind: "token_priced_valuation", usd, basis: "list_price_per_mtok", isInvoice: false,
+    isCashOutOfPocket: false }` = measured tokens × list price. It is *not* an invoice and *not* cash spent after
+    credits or plans. Without both tokens and prices it is `"unknown"`.
+  - **(c) `creditBalance`**: `{ status: "verified", remainingUsd, observedAt }` only from a verified observation,
+    otherwise `{ status: "unknown" }`. It is never derived from the valuation.
+- `tokens`, `hostId`, `latencyMs`, and `result` (`verified_ok` / `verified_error` / `unverified` / `not_observed`)
+
+`evaluateShadowEvidenceGate(records, { domainId, routeId?, minRecords = 20, maxErrorRate = 0.05,
+requireVerifiedEntitlement = true, maxPaidFallbacks = 0, requireKnownBalanceFor = [api_credits, paid_overage] })`
+returns `{ promote, recommendedMode: "shadow" | "active", checks, counts }`. The checks are `enough_records`,
+`passive_only`, `no_cross_domain`, `verified_results`, `error_rate`, `verified_entitlement`, `no_paid_fallback` and
+`credit_balance_known`. The gate only recommends; nothing is switched to enforcement here.
 
 ## Existing slots
 
 `buildDefaultRegistrySnapshot()` (alias `registryFromExistingSlots()`) builds the registry from code constants only:
 
-- Every `MODELS` alias becomes a `ModelEntry` with the same `ModelRef`, plus `Local` (`LOCAL_PROVIDER_ID`).
-- Every `WORKER_MODELS` id becomes `worker:<id>`. Claude workers run through `WORKER_HARNESS` (`claude-code`);
-  Gemini workers run through `pi` with `geminiWorkerModelId`. Each gets one route per account, on the contained,
-  local and remote-rex hosts.
-- `AnthropicAccount` `ap` maps to account `work`, and `personal` maps to `personal`. The payers are
-  `work-sub` (`anthropic`), `personal-sub` (`ANTHROPIC_PERSONAL_KEY`), `work-api` (`google`, metered),
-  `personal-agy-sub` (agy pro plan), `<acct>-worker-sub` / `<acct>-worker-api`, and `local` (free_local).
-- GPT's sign-in has no declared owner (drivers.ts reads it at runtime), so it sits under an `unassigned` account that
-  no domain authorizes.
-- The `work` and `personal` domains authorize their own account plus `local`, with `allowPaidFallback: false`.
+- Every `MODELS` alias becomes a model, plus `Local`. `WORKER_MODELS` become `worker:<id>`; Claude workers run
+  through `WORKER_HARNESS` (`claude-code`) and Gemini workers through `pi`.
+- `AnthropicAccount` `ap` maps to `work` (org) and `personal` maps to `personal`.
+- The payers are:
+  - `work-sub` / `personal-sub`: native plan, pi slots `anthropic` / `ANTHROPIC_PERSONAL_KEY`, declared
+  - `work-api`: Google key, `api_credits`, declared, approved for `work` only
+  - `personal-bundle`: agy pro, `bundled_subscription`, entitlement unknown, no API access, so Neon is never paid
+    by it
+  - `<acct>-worker-sub` / `<acct>-worker-api`: Claude Code / Gemini worker accounts
+  - `local`: `free_local`
+  - GPT's sign-in has no declared owner, so it sits under `unassigned`, which no domain authorizes.
+- The `preferredRoutes` keep today's Neon/Opus defaults instead of an alphabetical tie-break:
+  - work: `NeonApi:work`, `Opus:work`, `Fable:work`, then workers, then `Local:local`
+  - personal: `Neon:personal`, `Opus:personal`, `Fable:personal`, …
+  - In the personal domain, Neon is rejected (bundle), so Opus is chosen.
+- Paid fallback is off in both domains.
 
 `quotaPressureFromPlanStates(plans)` turns `usage/quota.ts` `planStates()` output into a `QuotaPressureEntry` map:
-`claude` → `anthropic` and `ai-pro` → `agy`, and only for values starting with `capped`.
+`claude` → `anthropic` and `ai-pro` → `agy`, only for values starting with `capped`.
 
 ## Integration seams (non-invasive, for sequential review)
 
-None of these are wired yet. Each one is a read-only call site; no existing behavior changes until a later increment opts in.
+None of these are wired yet. Each one is a read-only call site.
 
-- **`harness/drivers.ts`**: `drivers()` already computes the who/how/ready rows. A later increment can annotate each
-  option with `planRoute(...).candidates` for the matching route (`<alias>:<account>`, `worker:<id>:<account>`), and
-  `notReady()` can consult `requested_payer_not_authorized` before changing `threads.*` / `workers.*` / `nightly.*`.
-  `WORKER_MODELS`, `workerSelection()` and `isGeminiWorkerModel()` stay the source of truth.
-- **`harness/failover.ts`**: `pickFallback()` walks `backup.chain`. A boundary- and billing-aware variant can pass
-  `readHealthMap()` as `runtime.health` and `readPolicy().cooldownMs` as `runtime.failover`, then take
-  `plan.route.modelRef` only when `plan.ok && !plan.paidFallbackUsed` (or when the domain consents). The circuit
-  breaker and health store don't change.
-- **`workers/capacity.ts`**: `hostCapacity(home)` gives `runtime.hosts.local`; `readQuotaPressure(home)` gives
-  `runtime.quotas`. `admissionBlockers()` stays the admission gate for the queue. The planner only picks placement
-  and never claims a slot (`claimWaiting` still enforces the shared CPU slot).
-- **`usage/quota.ts`**: `quotaPressureFromPlanStates(quotaReport(...).plans)` fills in quota knowledge when no
-  telemetry pressure exists.
-- **`server/config.ts`**: the current `threads.model` / `threads.account`, `workers.model` / `workers.account` and
-  `backup.chain` map onto a `RouteRequest` (`requestedModel` + `requestedPayer`). A future `routing.*` config path
-  could hold domain policies; until then the default snapshot is code-only and no config schema changes.
+- **`harness/drivers.ts`**: annotate `drivers()` options with `planRoute(...).candidates`, matching routes by
+  `<alias>:<account>` and `worker:<id>:<account>`. Have `notReady()` consult `requested_payer_not_authorized`, and
+  pass `providerAccountsForSelection("thread", anthropicAccount())` so `threads.account` stays Anthropic-only.
+- **`harness/failover.ts`**: before `pickFallback()` switches, run `guardFailoverChain` over `backup.chain` with
+  `switchAll: backup.all`, `runtime.health = readHealthMap()` and `runtime.failover = readPolicy()`. Take only an
+  `allowed` hop. The circuit breaker and health store don't change.
+- **`workers/capacity.ts`**: `hostCapacity(home)` gives `runtime.hosts.local` and `readQuotaPressure(home)` gives
+  `runtime.quotas`. `admissionBlockers()` and `claimWaiting` stay the admission gate.
+- **`usage/quota.ts`**: `quotaPressureFromPlanStates(quotaReport(...).plans)` feeds quota pressure. The telemetry token
+  sums and `NEON_KEY_PRICES` feed `ObservedExecution.tokens` / `prices`, which become a valuation only, never a
+  balance.
+- **`server/config.ts`**: `threads.*`, `workers.*` and `backup.chain` / `backup.all` map onto `RouteRequest` and
+  `FailoverChainRequest`. Future `routing.*` paths could hold domain policies and the shadow/active mode chosen by the
+  evidence gate.
 
 ## Not in this increment
 
-No live wiring, no new scheduler, no new credential store, and no persistence of plans. Remote-rex and cloud capacity
-snapshots must come from their own `hostCapacity` reports; until they do, those hosts plan as `capacityState: "unknown"`.
+No live wiring, no new scheduler, no new credential store, no persistence of plans or shadow records, no
+entitlement or balance verification (both arrive only as runtime observations).

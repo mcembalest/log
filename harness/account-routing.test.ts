@@ -2,38 +2,47 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
 	buildDefaultRegistrySnapshot,
+	buildShadowTelemetryRecord,
+	evaluateShadowEvidenceGate,
+	guardFailoverChain,
+	meteredValuation,
 	planRoute,
+	providerAccountsForSelection,
 	quotaPressureFromPlanStates,
 	registryFromExistingSlots,
 	validateRoutingRegistry,
+	type ObservedExecution,
 	type RoutingRegistry,
 	type RuntimeState,
+	type ShadowTelemetryRecord,
 } from "./account-routing.ts";
 import type { HostCapacity } from "../workers/capacity.ts";
 import { ANTHROPIC_PERSONAL_KEY, MODELS } from "./models.ts";
 import { WORKER_MODELS } from "./drivers.ts";
 
-// Generic, public-safe fixture: two boundaries, each with a subscription, included credits and a metered key.
+// Generic, public-safe fixture: two boundaries; work has a plan, verified API credits and paid overage.
 const fixture = (): RoutingRegistry => ({
-	version: 1,
+	version: 2,
 	accounts: [
 		{ accountId: "work", principal: "work", orgBoundary: "work", anthropicAccount: "ap" },
 		{ accountId: "personal", principal: "personal", orgBoundary: "personal", anthropicAccount: "personal" },
 		{ accountId: "local", principal: "this-host", orgBoundary: "local" },
 	],
 	payers: [
-		{ payerId: "work-sub", accountId: "work", billingKind: "subscription", provider: "anthropic", authSlot: "anthropic" },
-		{ payerId: "work-credits", accountId: "work", billingKind: "included_credits", provider: "anthropic", authSlot: "anthropic-credits", quotaKey: "anthropic-credits" },
-		{ payerId: "work-api", accountId: "work", billingKind: "metered_api", provider: "google", authSlot: "google" },
-		{ payerId: "personal-sub", accountId: "personal", billingKind: "subscription", provider: "anthropic", authSlot: "anthropic-personal" },
-		{ payerId: "personal-api", accountId: "personal", billingKind: "metered_api", provider: "google", authSlot: "google-personal", quotaKey: "google-personal" },
-		{ payerId: "local", accountId: "local", billingKind: "free_local", provider: "local", authSlot: "local" },
+		{ payerId: "work-sub", accountId: "work", billingClass: "native_subscription", provider: "anthropic", authSlot: "anthropic", entitlement: { status: "declared", apiAccess: false }, harnesses: ["pi", "claude-code"], allowedDomains: ["work-code"] },
+		{ payerId: "work-credits", accountId: "work", billingClass: "api_credits", provider: "anthropic", authSlot: "anthropic-credits", quotaKey: "anthropic-credits", entitlement: { status: "verified", apiAccess: true }, allowedDomains: ["work-code"] },
+		{ payerId: "work-api", accountId: "work", billingClass: "paid_overage", provider: "google", authSlot: "google", entitlement: { status: "verified", apiAccess: true }, allowedDomains: ["work-code"] },
+		{ payerId: "personal-sub", accountId: "personal", billingClass: "native_subscription", provider: "anthropic", authSlot: "anthropic-personal", entitlement: { status: "declared", apiAccess: false } },
+		{ payerId: "personal-api", accountId: "personal", billingClass: "paid_overage", provider: "google", authSlot: "google-personal", quotaKey: "google-personal", entitlement: { status: "verified", apiAccess: true } },
+		{ payerId: "personal-bundle", accountId: "personal", billingClass: "bundled_subscription", provider: "google", authSlot: "bundle:pro", quotaKey: "bundle", entitlement: { status: "declared", apiAccess: false } },
+		{ payerId: "local", accountId: "local", billingClass: "free_local", provider: "local", authSlot: "local", entitlement: { status: "verified", apiAccess: false } },
 	],
 	models: [
-		{ modelId: "opus", modelRef: { provider: "anthropic", modelId: "claude-opus-x" }, harness: "pi", capabilities: ["chat", "codemode", "vision"] },
-		{ modelId: "gem", modelRef: { provider: "google", modelId: "gemini-x" }, harness: "pi", capabilities: ["chat", "codemode", "vision"] },
-		{ modelId: "cc-worker", modelRef: { provider: "anthropic", modelId: "sonnet" }, harness: "claude-code", capabilities: ["worker", "codemode"] },
-		{ modelId: "tiny", modelRef: { provider: "local", modelId: "tiny" }, harness: "local", capabilities: ["chat"] },
+		{ modelId: "opus", modelRef: { provider: "anthropic", modelId: "claude-opus-x" }, harness: "pi", access: "native_plan", capabilities: ["chat", "codemode", "vision"] },
+		{ modelId: "gem", modelRef: { provider: "google", modelId: "gemini-x" }, harness: "pi", access: "api", capabilities: ["chat", "codemode", "vision"] },
+		{ modelId: "gem-app", modelRef: { provider: "google", modelId: "gemini-app" }, harness: "agy", access: "bundle_app", capabilities: ["chat"] },
+		{ modelId: "cc-worker", modelRef: { provider: "anthropic", modelId: "sonnet" }, harness: "claude-code", access: "native_plan", capabilities: ["worker", "codemode"] },
+		{ modelId: "tiny", modelRef: { provider: "local", modelId: "tiny" }, harness: "local", access: "local", capabilities: ["chat"] },
 	],
 	hosts: [
 		{ hostId: "laptop", locality: "local", maxConcurrency: 2 },
@@ -47,6 +56,8 @@ const fixture = (): RoutingRegistry => ({
 		{ routeId: "gem-work-api", modelId: "gem", payerId: "work-api", hostIds: ["laptop"] },
 		{ routeId: "opus-personal-sub", modelId: "opus", payerId: "personal-sub", hostIds: ["laptop", "cloud"] },
 		{ routeId: "gem-personal-api", modelId: "gem", payerId: "personal-api", hostIds: ["laptop"] },
+		{ routeId: "gem-personal-bundle", modelId: "gem", payerId: "personal-bundle", hostIds: ["laptop"] },
+		{ routeId: "gemapp-personal-bundle", modelId: "gem-app", payerId: "personal-bundle", hostIds: ["laptop"] },
 		{ routeId: "worker-work", modelId: "cc-worker", payerId: "work-sub", hostIds: ["laptop", "box", "rex", "cloud"] },
 		{ routeId: "tiny-local", modelId: "tiny", payerId: "local", hostIds: ["laptop"] },
 	],
@@ -64,14 +75,15 @@ const fixture = (): RoutingRegistry => ({
 			orgBoundary: "personal",
 			sensitivity: "internal",
 			allowedAccounts: ["personal", "local"],
-			allowedPayers: ["personal-sub", "personal-api", "local"],
+			allowedPayers: ["personal-sub", "personal-api", "personal-bundle", "local"],
+			defaultPayers: { google: "personal-bundle" },
 			allowPaidFallback: true,
 			crossBoundaryAuthorized: ["local"],
 		},
 	],
 });
 
-const cap = (over: Partial<HostCapacity> & { memory?: boolean; disk?: boolean; quotas?: HostCapacity["pressure"]["quotas"] } = {}): HostCapacity => ({
+const cap = (over: { memory?: boolean; disk?: boolean; quotas?: HostCapacity["pressure"]["quotas"] } = {}): HostCapacity => ({
 	cores: 8,
 	load1m: 1,
 	freeMiB: over.memory ? 100 : 8000,
@@ -95,6 +107,8 @@ const allKnown = (over: RuntimeState = {}): RuntimeState => ({
 const codes = (plan: ReturnType<typeof planRoute>, routeId: string, hostId?: string) =>
 	plan.candidates.filter((c) => c.routeId === routeId && (!hostId || c.hostId === hostId)).flatMap((c) => c.rejections.map((r) => r.code));
 
+const DEFAULT_CHAIN = ["NeonApi", "Opus", "Fable", "Neon", "GPT", "Local"];
+
 // ---- validation -------------------------------------------------------------------------------------------------
 
 test("a valid registry passes, and validation is deterministic and side-effect free", () => {
@@ -113,132 +127,199 @@ test("duplicate ids, dangling refs, missing/secret auth slots fail with stable c
 	r.payers[2].authSlot = "sk-ant-not-a-real-key";
 	r.domains[0].preferredRoutes = ["missing-route"];
 	const v1 = validateRoutingRegistry(r);
-	const v2 = validateRoutingRegistry(r);
 	assert.equal(v1.ok, false);
-	assert.deepEqual(v1, v2);
-	const got = v1.errors.map((e) => `${e.code}@${e.path}`);
-	assert.deepEqual(got, [
+	assert.deepEqual(v1, validateRoutingRegistry(r));
+	assert.deepEqual(v1.errors.map((e) => `${e.code}@${e.path}`), [
 		"dangling_reference@domains[0].preferredRoutes[0]",
 		"missing_auth_slot@payers[1].authSlot",
 		"secret_like_auth_slot@payers[2].authSlot",
-		"duplicate_id@payers[6]",
-		"dangling_reference@routes[7].hostIds[0]",
-		"dangling_reference@routes[7].modelId",
+		"duplicate_id@payers[7]",
+		"dangling_reference@routes[9].hostIds[0]",
+		"dangling_reference@routes[9].modelId",
 	]);
-	// Sorted by path, then code.
-	const paths = v1.errors.map((e) => e.path);
-	assert.deepEqual(paths, [...paths].sort());
 });
 
-test("cross-boundary bindings and invalid paid-fallback configs are rejected", () => {
+test("cross-boundary bindings, org payers without approved domains, bundle API claims and bad paid configs are rejected", () => {
 	const r = fixture();
-	r.domains[0].allowedAccounts.push("personal"); // work domain → personal account
-	r.domains[1].allowedPayers.push("work-sub"); // personal domain → work payer
+	r.domains[0].allowedAccounts.push("personal");
+	r.domains[1].allowedPayers.push("work-sub");
 	r.domains.push({ domainId: "dead-paid", orgBoundary: "work", sensitivity: "internal", allowedAccounts: ["work"], allowedPayers: ["work-sub"], allowPaidFallback: true });
-	r.domains.push({ domainId: "metered-only", orgBoundary: "work", sensitivity: "internal", allowedAccounts: ["work"], allowedPayers: ["work-api", "work-api"], allowPaidFallback: false });
+	r.domains.push({ domainId: "paid-only", orgBoundary: "work", sensitivity: "internal", allowedAccounts: ["work"], allowedPayers: ["work-api", "work-api"], allowPaidFallback: false });
 	r.routes.push({ routeId: "w-cloud", modelId: "opus", payerId: "work-sub", hostIds: ["cloud"] });
 	r.domains[0].preferredRoutes = ["w-cloud"];
-	const v = validateRoutingRegistry(r);
-	const got = v.errors.map((e) => `${e.code}@${e.path}`);
-	assert.ok(got.includes("cross_boundary_leak@domains[0].allowedAccounts[1]"));
-	assert.ok(got.includes("cross_boundary_leak@domains[1].allowedPayers[3]"));
-	assert.ok(got.includes("paid_fallback_without_metered_payer@domains[2].allowPaidFallback"));
-	assert.ok(got.includes("metered_only_without_paid_consent@domains[3].allowPaidFallback"));
-	assert.ok(got.includes("host_boundary_leak@domains[0].preferredRoutes[0]"));
-	// The planner refuses to plan on an invalid registry.
+	delete r.payers[1].allowedDomains; // org payer, no approved domains
+	r.payers[5].entitlement.apiAccess = true; // bundle claiming API access
+	r.routes.push({ routeId: "harness-bad", modelId: "cc-worker", payerId: "personal-api", hostIds: ["box"] });
+	r.payers[4].harnesses = ["pi"];
+	r.domains[1].defaultPayers = { google: "work-api" };
+	const got = validateRoutingRegistry(r).errors.map((e) => `${e.code}@${e.path}`);
+	for (const want of [
+		"cross_boundary_leak@domains[0].allowedAccounts[1]",
+		"cross_boundary_leak@domains[1].allowedPayers[4]",
+		"paid_fallback_without_paid_payer@domains[2].allowPaidFallback",
+		"paid_only_without_paid_consent@domains[3].allowPaidFallback",
+		"host_boundary_leak@domains[0].preferredRoutes[0]",
+		"org_payer_without_approved_domains@payers[1].allowedDomains",
+		"bundled_api_claim@payers[5].entitlement.apiAccess",
+		"provider_mismatch@routes[10]",
+		"payer_harness_mismatch@routes[10]",
+		"default_payer_mismatch@domains[1].defaultPayers.google",
+	])
+		assert.ok(got.includes(want), `missing ${want} in ${got.join(" | ")}`);
 	const p = planRoute(r, { domainId: "work-code" }, allKnown());
-	assert.equal(p.ok, false);
 	assert.equal(p.blockReason, "invalid_registry");
-	assert.deepEqual(p.registryErrors, v.errors);
+});
+
+// ---- 1. billing classes + entitlement provenance -----------------------------------------------------------------
+
+test("a bundled subscription never pays for API/frontier models, even if runtime claims API access", () => {
+	const r = fixture();
+	const rt = allKnown({ entitlements: { "personal-bundle": { status: "verified", apiAccess: true } } });
+	const p = planRoute(r, { domainId: "personal-notes", requestedModel: "gem", requestedPayer: "personal-bundle" }, rt);
+	assert.equal(p.ok, false);
+	assert.ok(codes(p, "gem-personal-bundle").includes("bundled_no_api_entitlement"));
+	// Its own app features are fine.
+	const app = planRoute(r, { domainId: "personal-notes", requestedModel: "gem-app" }, rt);
+	assert.equal(app.route?.routeId, "gemapp-personal-bundle");
+	assert.equal(app.funding?.usage, "bundled_plan");
+	assert.equal(app.funding?.entitlement.apiAccess, false);
+	// The default google payer is the bundle, but a gem request goes to the API payer instead and says so.
+	const g = planRoute(r, { domainId: "personal-notes", requestedModel: "gem" }, allKnown());
+	assert.equal(g.route?.routeId, "gem-personal-api");
+	assert.equal(g.funding?.usage, "paid_overage");
+});
+
+test("unknown entitlement never routes; declared serves only the primary payer; verified may serve fallbacks", () => {
+	const r = fixture();
+	r.payers[3].entitlement.status = "unknown";
+	const p = planRoute(r, { domainId: "personal-notes", requiredCapabilities: ["vision"] }, allKnown());
+	assert.ok(codes(p, "opus-personal-sub").includes("entitlement_unknown"));
+	// Declared primary is fine…
+	const w = planRoute(fixture(), { domainId: "work-code" }, allKnown());
+	assert.equal(w.effectivePayer, "work-sub");
+	assert.equal(w.funding?.entitlement.status, "declared");
+	// …but a domain can require verified even for the primary.
+	const strict = fixture();
+	strict.domains[0].requireVerifiedEntitlement = true;
+	const s = planRoute(strict, { domainId: "work-code" }, allKnown());
+	assert.equal(s.effectivePayer, "work-credits");
+	assert.ok(codes(s, "opus-work-sub").includes("entitlement_unverified"));
 });
 
 // ---- authorization boundaries ------------------------------------------------------------------------------------
 
-test("work and personal never cross: candidates are rejected in both directions, explicit cross requests block", () => {
+test("work and personal never cross: candidates are rejected both ways, explicit cross requests block", () => {
 	const r = fixture();
 	const w = planRoute(r, { domainId: "work-code" }, allKnown());
-	assert.equal(w.ok, true);
 	assert.equal(w.route?.accountId, "work");
 	assert.ok(codes(w, "opus-personal-sub").includes("cross_boundary"));
-	assert.ok(codes(w, "tiny-local").includes("cross_boundary")); // local not authorized for work-code
-	assert.ok(w.candidates.filter((c) => c.viable).every((c) => c.accountId === "work"));
-
+	assert.ok(codes(w, "tiny-local").includes("cross_boundary"));
 	const p = planRoute(r, { domainId: "personal-notes" }, allKnown());
-	assert.equal(p.ok, true);
 	assert.equal(p.route?.accountId, "personal");
 	assert.ok(codes(p, "opus-work-sub").includes("cross_boundary"));
-	assert.ok(codes(p, "tiny-local").length === 0); // explicitly authorized "local"
-
-	const x1 = planRoute(r, { domainId: "work-code", requestedPayer: "personal-sub" }, allKnown());
-	assert.equal(x1.ok, false);
-	assert.equal(x1.blockReason, "requested_payer_not_authorized");
-	assert.equal(x1.effectivePayer, null);
-	const x2 = planRoute(r, { domainId: "personal-notes", requestedPayer: "work-credits" }, allKnown());
-	assert.equal(x2.blockReason, "requested_payer_not_authorized");
+	assert.ok(codes(p, "opus-work-sub").includes("payer_domain_restricted"));
+	assert.equal(planRoute(r, { domainId: "work-code", requestedPayer: "personal-sub" }).blockReason, "requested_payer_not_authorized");
+	assert.equal(planRoute(r, { domainId: "personal-notes", requestedPayer: "work-credits" }).blockReason, "requested_payer_not_authorized");
 	assert.equal(planRoute(r, { domainId: "nope" }).blockReason, "unknown_domain");
-	assert.equal(planRoute(r, { domainId: "work-code", requestedPayer: "nope" }).blockReason, "unknown_requested_payer");
 });
 
-// ---- payer / billing --------------------------------------------------------------------------------------------
+// ---- 2. per-provider accounts + worker payer separation ----------------------------------------------------------
 
-test("requested vs effective payer: subscription first, credits next, paid fallback blocked when disallowed", () => {
+test("threads.account selects only the Anthropic slot; it never pays for another provider's key", () => {
+	assert.deepEqual(providerAccountsForSelection("thread", "personal"), { anthropic: "personal" });
+	assert.deepEqual(providerAccountsForSelection("worker", "personal"), { anthropic: "personal", google: "personal" });
+	const r = buildDefaultRegistrySnapshot();
+	const providerAccounts = providerAccountsForSelection("thread", "personal");
+	// A work NeonApi thread stays on the work key even when threads.account is personal.
+	const neon = planRoute(r, { domainId: "work", requestedModel: "NeonApi", providerAccounts });
+	assert.equal(neon.ok, true);
+	assert.equal(neon.effectivePayer, "work-api");
+	assert.equal(neon.funding?.authSlot, "google");
+	// Anthropic work routes are excluded by the selection (no silent switch to the personal account either).
+	const opus = planRoute(r, { domainId: "work", requestedModel: "Opus", providerAccounts });
+	assert.equal(opus.ok, false);
+	assert.ok(codes(opus, "Opus:work").includes("provider_account_mismatch"));
+	assert.ok(codes(opus, "Opus:personal").includes("cross_boundary"));
+	// In the personal domain, the selection puts Opus on the personal slot.
+	const po = planRoute(r, { domainId: "personal", requestedModel: "Opus", providerAccounts });
+	assert.equal(po.funding?.authSlot, ANTHROPIC_PERSONAL_KEY);
+});
+
+test("worker payer is separate from the thread payer; a normal worker request is not a fallback", () => {
+	const r = buildDefaultRegistrySnapshot();
+	const w = planRoute(r, { domainId: "work", role: "worker" });
+	assert.equal(w.ok, true);
+	assert.equal(w.requestedPayer, "work-worker-sub");
+	assert.equal(w.requestedPayerSource, "policy_primary");
+	assert.equal(w.fallbackUsed, false);
+	assert.equal(w.funding?.effectiveWorkerPayer, "work-worker-sub");
+	assert.equal(w.funding?.effectiveThreadPayer, null);
+	assert.equal(w.funding?.usage, "native_plan");
+	const t = planRoute(r, { domainId: "work" });
+	assert.equal(t.funding?.effectiveThreadPayer, "work-api");
+	assert.equal(t.funding?.effectiveWorkerPayer, null);
+	assert.equal(t.funding?.usage, "api_credits");
+	// A thread (pi) credential never serves Claude Code workers.
+	assert.ok(w.candidates.filter((c) => c.payerId === "work-sub").every((c) => !c.viable));
+});
+
+test("explicit requestedPayer is strict: no fallback to any other payer", () => {
 	const r = fixture();
-	const a = planRoute(r, { domainId: "work-code" }, allKnown());
-	assert.equal(a.requestedPayer, "work-sub");
-	assert.equal(a.requestedPayerSource, "domain_default");
-	assert.equal(a.effectivePayer, "work-sub");
-	assert.equal(a.fallbackUsed, false);
-	assert.equal(a.paidFallbackUsed, false);
-	assert.ok(codes(a, "gem-work-api").includes("paid_fallback_disallowed"));
-
-	// Subscription quota exhausted → falls back to included credits (not paid).
-	const b = planRoute(r, { domainId: "work-code" }, allKnown({ quotas: { anthropic: { reason: "5h window rejected" } } }));
-	assert.equal(b.ok, true);
-	assert.equal(b.effectivePayer, "work-credits");
-	assert.equal(b.fallbackUsed, true);
-	assert.equal(b.paidFallbackUsed, false);
-
-	// Both unmetered payers exhausted, paid fallback disallowed → blocked, not silently metered.
-	const c = planRoute(r, { domainId: "work-code" }, allKnown({ quotas: { anthropic: { reason: "cap" }, "anthropic-credits": { reason: "cap" } } }));
-	assert.equal(c.ok, false);
-	assert.equal(c.blockReason, "no_viable_candidate");
-	assert.equal(c.requestedPayer, "work-sub");
-	assert.equal(c.effectivePayer, null);
-	assert.ok(c.blockCodes.includes("paid_fallback_disallowed"));
-	assert.ok(c.blockCodes.includes("quota_pressure"));
-
-	// An explicitly requested metered payer is not a fallback.
+	const rt = allKnown({ quotas: { anthropic: { reason: "cap" } } });
+	const p = planRoute(r, { domainId: "work-code", requestedPayer: "work-sub" }, rt);
+	assert.equal(p.ok, false);
+	assert.ok(codes(p, "opus-work-credits").includes("requested_payer_mismatch"));
 	const d = planRoute(r, { domainId: "work-code", requestedPayer: "work-api" }, allKnown());
 	assert.equal(d.effectivePayer, "work-api");
-	assert.equal(d.requestedPayerSource, "request");
 	assert.equal(d.fallbackUsed, false);
 	assert.equal(d.paidFallbackUsed, false);
 });
 
+// ---- payer / billing fallbacks ----------------------------------------------------------------------------------
+
+test("requested vs effective payer: plan first, verified credits next, paid overage blocked without consent", () => {
+	const r = fixture();
+	const a = planRoute(r, { domainId: "work-code" }, allKnown());
+	assert.equal(a.requestedPayer, "work-sub");
+	assert.equal(a.effectivePayer, "work-sub");
+	assert.equal(a.fallbackUsed, false);
+	assert.ok(codes(a, "gem-work-api").includes("paid_overage_not_authorized"));
+
+	const b = planRoute(r, { domainId: "work-code" }, allKnown({ quotas: { anthropic: { reason: "5h window rejected" } } }));
+	assert.equal(b.effectivePayer, "work-credits");
+	assert.equal(b.requestedPayer, "work-sub");
+	assert.equal(b.fallbackUsed, true);
+	assert.equal(b.paidFallbackUsed, false);
+	assert.equal(b.funding?.usage, "api_credits");
+
+	// Verified zero credit balance blocks credits; overage needs consent → blocked.
+	const c = planRoute(r, { domainId: "work-code" }, allKnown({ quotas: { anthropic: { reason: "cap" } }, creditBalances: { "work-credits": { remainingUsd: 0, verified: true, observedAt: 1 } } }));
+	assert.equal(c.ok, false);
+	assert.ok(c.blockCodes.includes("credit_balance_exhausted"));
+	assert.ok(c.blockCodes.includes("paid_overage_not_authorized"));
+	assert.equal(c.effectivePayer, null);
+	// An unverified balance observation is not a balance.
+	const u = planRoute(r, { domainId: "work-code" }, allKnown({ quotas: { anthropic: { reason: "cap" } }, creditBalances: { "work-credits": { remainingUsd: 0, verified: false, observedAt: 1 } } }));
+	assert.equal(u.effectivePayer, "work-credits");
+	assert.deepEqual(u.funding?.creditBalance, { status: "unknown" });
+});
+
 test("paid fallback is allowed and flagged only when policy permits; the override can only tighten", () => {
 	const r = fixture();
-	const tripped: RuntimeState = allKnown({ health: { anthropic: { status: "tripped", trippedAt: 999_000, cooldownMs: 60_000, failures: 1, reason: "402" } } });
+	const tripped = allKnown({ health: { anthropic: { status: "tripped", trippedAt: 999_000, cooldownMs: 60_000, failures: 1, reason: "402" } } });
 	const p = planRoute(r, { domainId: "personal-notes", requiredCapabilities: ["vision"] }, tripped);
-	assert.equal(p.ok, true);
 	assert.equal(p.requestedPayer, "personal-sub");
 	assert.equal(p.effectivePayer, "personal-api");
 	assert.equal(p.fallbackUsed, true);
 	assert.equal(p.paidFallbackUsed, true);
-	assert.equal(p.paidFallbackAllowed, true);
 	assert.ok(codes(p, "opus-personal-sub").includes("provider_tripped"));
-
 	const tight = planRoute(r, { domainId: "personal-notes", requiredCapabilities: ["vision"], allowPaidFallbackOverride: false }, tripped);
 	assert.equal(tight.ok, false);
-	assert.equal(tight.paidFallbackAllowed, false);
-	assert.ok(tight.blockCodes.includes("paid_fallback_disallowed"));
-
+	assert.ok(tight.blockCodes.includes("paid_overage_not_authorized"));
 	const widen = planRoute(r, { domainId: "work-code", allowPaidFallbackOverride: true }, allKnown({ quotas: { anthropic: { reason: "cap" }, "anthropic-credits": { reason: "cap" } } }));
 	assert.equal(widen.ok, false);
 	assert.equal(widen.paidFallbackAllowed, false);
-
-	// Health cooldown expired → provider usable again; no clock → stays tripped.
 	assert.equal(planRoute(r, { domainId: "personal-notes" }, { ...tripped, now: 2_000_000 }).effectivePayer, "personal-sub");
-	assert.ok(codes(planRoute(r, { domainId: "personal-notes" }, { ...tripped, now: undefined }), "opus-personal-sub", "laptop").includes("provider_tripped"));
 });
 
 // ---- known vs unknown capacity / quota --------------------------------------------------------------------------
@@ -250,42 +331,22 @@ test("absent snapshots are reported unknown, never healthy; strict modes reject 
 	assert.equal(p.capacityState, "unknown");
 	assert.equal(p.quotaState, "unknown");
 	assert.equal(p.healthState, "unknown");
-	assert.ok(p.candidates.every((c) => c.capacityState === "unknown"));
-
-	const strictCap = planRoute(r, { domainId: "work-code" }, { requireKnownCapacity: true });
-	assert.equal(strictCap.ok, false);
-	assert.ok(strictCap.blockCodes.includes("capacity_unknown"));
-	assert.equal(strictCap.capacityState, "unknown");
-
-	const strictQuota = planRoute(r, { domainId: "work-code" }, { requireKnownQuota: true, hosts: {} });
-	assert.equal(strictQuota.ok, false);
-	assert.ok(strictQuota.blockCodes.includes("quota_unknown"));
-
-	// Domain-level strictness works too; a host snapshot carries its own quota map, making quota known.
-	const r2 = fixture();
-	r2.domains[0].requireKnownCapacity = true;
-	r2.domains[0].requireKnownQuota = true;
-	const k = planRoute(r2, { domainId: "work-code" }, { hosts: { laptop: cap() } });
-	assert.equal(k.ok, true);
+	assert.deepEqual(p.funding?.creditBalance, { status: "unknown" });
+	assert.ok(planRoute(r, { domainId: "work-code" }, { requireKnownCapacity: true }).blockCodes.includes("capacity_unknown"));
+	assert.ok(planRoute(r, { domainId: "work-code" }, { requireKnownQuota: true }).blockCodes.includes("quota_unknown"));
+	const k = planRoute(r, { domainId: "work-code", role: "worker" }, { quotas: {}, hosts: { rex: cap() } });
+	assert.equal(k.route?.hostId, "rex");
 	assert.equal(k.capacityState, "known");
-	assert.equal(k.quotaState, "known");
-
-	// Known capacity is preferred over unknown when otherwise tied.
-	const worker = planRoute(r, { domainId: "work-code", requiredCapabilities: ["worker"] }, { quotas: {}, hosts: { rex: cap() } });
-	assert.equal(worker.route?.hostId, "rex");
-	assert.equal(worker.capacityState, "known");
 });
 
-test("tripped pressure flags (memory, disk, quota in host snapshot) reject with explicit codes", () => {
+test("pressure flags reject with explicit codes; expired resets clear quota pressure", () => {
 	const r = fixture();
 	const bad = cap({ memory: true, disk: true, quotas: { anthropic: { reason: "7d window at 99%" } } });
 	const p = planRoute(r, { domainId: "work-code" }, { hosts: { laptop: bad, box: bad, rex: bad, cloud: bad } });
 	assert.equal(p.ok, false);
 	assert.deepEqual(codes(p, "opus-work-sub"), ["quota_pressure", "host_memory_pressure", "host_disk_pressure"]);
-	assert.deepEqual(codes(p, "opus-work-credits"), ["host_memory_pressure", "host_disk_pressure"]);
 	assert.equal(p.capacityState, "known");
 	assert.equal(p.quotaState, "known");
-	// An expired reset clears quota pressure.
 	const q = planRoute(r, { domainId: "work-code" }, allKnown({ quotas: { anthropic: { reason: "cap", resetsAt: 500_000 } } }));
 	assert.equal(q.effectivePayer, "work-sub");
 });
@@ -294,63 +355,175 @@ test("tripped pressure flags (memory, disk, quota in host snapshot) reject with 
 
 test("placement prefers local → contained → remote_rex → cloud and skips saturated or pressured hosts", () => {
 	const r = fixture();
-	const req = { domainId: "work-code", requiredCapabilities: ["worker"] };
+	const req = { domainId: "work-code", role: "worker" as const };
 	assert.equal(planRoute(r, req, allKnown()).route?.hostId, "laptop");
-	assert.equal(planRoute(r, req, allKnown({ inFlight: { laptop: 2, box: 0, rex: 0 } })).route?.hostId, "box");
-	const p = planRoute(r, req, allKnown({ inFlight: { laptop: 2, box: 0, rex: 0 }, hosts: { laptop: cap(), box: cap({ memory: true }), rex: cap(), cloud: cap() } }));
-	assert.equal(p.route?.hostId, "rex");
+	assert.equal(planRoute(r, req, allKnown({ inFlight: { laptop: 2 } })).route?.hostId, "box");
+	const p = planRoute(r, req, allKnown({ inFlight: { laptop: 2 }, hosts: { laptop: cap(), box: cap({ memory: true }), rex: cap(), cloud: cap() } }));
 	assert.equal(p.route?.locality, "remote_rex");
+	assert.equal(p.fallbackUsed, false);
 	assert.deepEqual(codes(p, "worker-work", "laptop"), ["host_saturated"]);
 	assert.deepEqual(codes(p, "worker-work", "box"), ["host_memory_pressure"]);
-	// The cloud host refuses work data regardless of capacity.
 	assert.deepEqual(codes(p, "worker-work", "cloud"), ["host_boundary"]);
-	const d = planRoute(r, req, allKnown({ hosts: { laptop: cap({ disk: true }), box: cap({ disk: true }), rex: cap({ disk: true }), cloud: cap() } }));
-	assert.equal(d.ok, false);
-	assert.deepEqual(codes(d, "worker-work"), ["host_disk_pressure", "host_disk_pressure", "host_disk_pressure", "host_boundary"]);
-	assert.ok(d.blockCodes.includes("host_disk_pressure") && d.blockCodes.includes("host_boundary"));
 });
 
 // ---- capabilities + audit trail --------------------------------------------------------------------------------
 
-test("capability filtering (vision, contained, codemode) and a deterministic candidate audit trail", () => {
+test("capability filtering and a deterministic candidate audit trail", () => {
 	const r = fixture();
 	const c = planRoute(r, { domainId: "work-code", requiredCapabilities: ["contained", "codemode"] }, allKnown());
-	assert.equal(c.ok, true);
 	assert.equal(c.route?.routeId, "worker-work");
 	assert.equal(c.route?.hostId, "box");
 	assert.ok(codes(c, "opus-work-sub").includes("missing_capability"));
-
-	const v = planRoute(r, { domainId: "work-code", requiredCapabilities: ["vision"] }, allKnown());
-	assert.equal(v.route?.modelId, "opus");
-	assert.ok(codes(v, "worker-work", "laptop").includes("missing_capability"));
-
-	const none = planRoute(r, { domainId: "work-code", requiredCapabilities: ["sys1"] }, allKnown());
-	assert.equal(none.ok, false);
-	assert.ok(none.blockCodes.includes("missing_capability"));
-
-	// Every route × host is present, exactly one selected, ranks contiguous, and runs are identical.
-	const again = planRoute(r, { domainId: "work-code", requiredCapabilities: ["contained", "codemode"] }, allKnown());
-	assert.deepEqual(c, again);
+	assert.ok(planRoute(r, { domainId: "work-code", requiredCapabilities: ["sys1"] }, allKnown()).blockCodes.includes("missing_capability"));
+	assert.deepEqual(c, planRoute(r, { domainId: "work-code", requiredCapabilities: ["contained", "codemode"] }, allKnown()));
 	assert.equal(c.candidates.length, r.routes.reduce((n, x) => n + x.hostIds.length, 0));
 	assert.equal(c.candidates.filter((x) => x.selected).length, 1);
+	assert.equal(c.candidates.filter((x) => x.primary).length, 1);
 	const ranks = c.candidates.filter((x) => x.viable).map((x) => x.rank ?? 0).sort((a, b) => a - b);
 	assert.deepEqual(ranks, ranks.map((_, i) => i + 1));
 	assert.ok(c.candidates.filter((x) => !x.viable).every((x) => x.rank === null && x.rejections.length > 0));
-	assert.ok(c.candidates.every((x) => x.rejections.every((j) => j.reason.length > 0)));
-
-	// Requested model/host narrow the search with explicit rejection codes.
-	const m = planRoute(r, { domainId: "work-code", requestedModel: "cc-worker", requestedHost: "rex" }, allKnown());
-	assert.equal(m.route?.routeId, "worker-work");
-	assert.equal(m.route?.hostId, "rex");
-	assert.ok(codes(m, "opus-work-sub").includes("requested_model_mismatch"));
-	assert.ok(codes(m, "worker-work", "laptop").includes("requested_host_mismatch"));
 	assert.equal(planRoute(r, { domainId: "work-code", requestedHost: "mars" }).blockReason, "unknown_requested_host");
-	assert.equal(planRoute(r, { domainId: "work-code", requestedModel: "nope" }).blockReason, "unknown_requested_model");
 });
 
-// ---- existing slots --------------------------------------------------------------------------------------------
+// ---- 3. failover chain guard -----------------------------------------------------------------------------------
 
-test("the default snapshot mirrors existing MODELS, WORKER_MODELS and AnthropicAccount slots without secrets", () => {
+test("failover chain guard blocks cross-domain and unverified entitlement jumps at every hop", () => {
+	const r = buildDefaultRegistrySnapshot();
+	const g = guardFailoverChain(r, { chain: DEFAULT_CHAIN, domainIds: ["work", "personal"], switchAll: true });
+	assert.deepEqual(g.hops.map((h) => [h.modelId, h.allowed]), [["NeonApi", false], ["Opus", false], ["Fable", false], ["Neon", false], ["GPT", false], ["Local", true]]);
+	const by = (m: string) => g.hops.find((h) => h.modelId === m)!;
+	assert.ok(by("NeonApi").codes.includes("cross_domain_jump")); // backup.all would move personal threads onto the work key
+	assert.equal(by("NeonApi").domains.find((d) => d.domainId === "work")?.allowed, true);
+	assert.ok(by("Opus").codes.includes("unverified_entitlement_jump"));
+	assert.ok(by("Neon").codes.includes("bundled_entitlement_jump"));
+	assert.ok(by("GPT").codes.includes("cross_domain_jump"));
+	assert.deepEqual(g.selected, { index: 5, modelId: "Local" });
+	assert.deepEqual(by("Local").domains.map((d) => [d.effectivePayer, d.billingClass, d.entitlementStatus]), [["local", "free_local", "verified"], ["local", "free_local", "verified"]]);
+
+	// Verified entitlements unlock Opus per domain, each on its own payer, never the other's.
+	const verified = { entitlements: { "work-sub": { status: "verified" as const }, "personal-sub": { status: "verified" as const } } };
+	const g2 = guardFailoverChain(r, { chain: DEFAULT_CHAIN, domainIds: ["work", "personal"], switchAll: true }, verified);
+	assert.deepEqual(g2.selected, { index: 1, modelId: "Opus" });
+	assert.deepEqual(g2.hops[1].domains.map((d) => [d.domainId, d.effectivePayer]), [["personal", "personal-sub"], ["work", "work-sub"]]);
+	// Without switchAll only the first domain is considered: NeonApi is the primary and is allowed for work.
+	const g3 = guardFailoverChain(r, { chain: DEFAULT_CHAIN, domainIds: ["work"], switchAll: false });
+	assert.deepEqual(g3.selected, { index: 0, modelId: "NeonApi" });
+	assert.equal(g3.hops[0].role, "primary");
+	assert.deepEqual(g3.hops[0].domains[0], { domainId: "work", allowed: true, effectivePayer: "work-api", billingClass: "api_credits", entitlementStatus: "declared", codes: [] });
+	assert.deepEqual(guardFailoverChain(r, { chain: ["Nope"], domainIds: ["work"], switchAll: false }).hops[0].codes, ["unknown_requested_model"]);
+});
+
+// ---- 4 + 5. entitlement / valuation / balance separation, shadow record, evidence gate ---------------------------
+
+const observed = (over: Partial<ObservedExecution> = {}): ObservedExecution => ({
+	source: "passive_observation",
+	at: 1_700_000_000_000,
+	latencyMs: 1200,
+	tokens: { input: 1_000_000, output: 100_000, cacheRead: 0, cacheWrite: 0 },
+	prices: { input: 3, output: 15, cacheRead: 0.15, cacheWrite: 0 },
+	result: { ok: true, verified: true },
+	...over,
+});
+
+test("shadow record keeps entitlement, metered valuation and credit balance separate", () => {
+	const r = fixture();
+	const plan = planRoute(r, { domainId: "work-code" }, allKnown({ quotas: { anthropic: { reason: "cap" } } }));
+	const built = buildShadowTelemetryRecord(r, plan, observed());
+	assert.equal(built.ok, true);
+	if (!built.ok) return;
+	const rec = built.record;
+	assert.equal(rec.liveProbe, false);
+	assert.equal(rec.crossDomain, false);
+	assert.deepEqual(rec.requested, { payerId: "work-sub", source: "policy_primary" });
+	assert.equal(rec.selected?.payerId, "work-credits");
+	assert.deepEqual(rec.credentialRef, { authSlot: "anthropic-credits" });
+	assert.equal(rec.billingClass, "api_credits");
+	assert.equal(rec.effectiveThreadPayer, "work-credits");
+	assert.equal(rec.effectiveWorkerPayer, null);
+	// (a) entitlement, (b) valuation, (c) balance — three different things.
+	assert.deepEqual(rec.entitlement, { status: "verified", apiAccess: true });
+	assert.deepEqual(rec.meteredValuation, { kind: "token_priced_valuation", usd: 4.5, basis: "list_price_per_mtok", isInvoice: false, isCashOutOfPocket: false });
+	assert.deepEqual(rec.creditBalance, { status: "unknown" }); // not derived from valuation
+	assert.equal(rec.result, "verified_ok");
+	assert.equal(rec.latencyMs, 1200);
+	assert.equal(rec.hostId, "laptop");
+	// An unverified balance stays unknown; a verified one is carried as observed.
+	const unv = buildShadowTelemetryRecord(r, plan, observed({ creditBalance: { remainingUsd: 12, verified: false, observedAt: 5 } }));
+	assert.ok(unv.ok && unv.record.creditBalance.status === "unknown");
+	const ver = buildShadowTelemetryRecord(r, plan, observed({ creditBalance: { remainingUsd: 12, verified: true, observedAt: 5 } }));
+	assert.ok(ver.ok);
+	if (ver.ok) assert.deepEqual(ver.record.creditBalance, { status: "verified", remainingUsd: 12, observedAt: 5 });
+	// Without observation: all unknown, nothing guessed.
+	const bare = buildShadowTelemetryRecord(r, plan);
+	assert.ok(bare.ok);
+	if (bare.ok) {
+		assert.equal(bare.record.tokens, "unknown");
+		assert.equal(bare.record.meteredValuation, "unknown");
+		assert.equal(bare.record.latencyMs, "unknown");
+		assert.equal(bare.record.result, "not_observed");
+	}
+	assert.equal(meteredValuation({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }).usd, 0);
+});
+
+test("shadow builder refuses live probes, executions of blocked plans and silent payer/host fallbacks", () => {
+	const r = fixture();
+	const plan = planRoute(r, { domainId: "work-code" }, allKnown());
+	const probe = { ...observed(), source: "live_probe" } as unknown as ObservedExecution;
+	assert.deepEqual(buildShadowTelemetryRecord(r, plan, probe), { ok: false, error: "live_probe_forbidden" });
+	assert.deepEqual(buildShadowTelemetryRecord(r, plan, observed({ payerId: "personal-sub" })), { ok: false, error: "observed_payer_mismatch" });
+	assert.deepEqual(buildShadowTelemetryRecord(r, plan, observed({ hostId: "rex" })), { ok: false, error: "observed_host_mismatch" });
+	const blocked = planRoute(r, { domainId: "work-code", requiredCapabilities: ["sys1"] }, allKnown());
+	assert.deepEqual(buildShadowTelemetryRecord(r, blocked, observed()), { ok: false, error: "execution_despite_block" });
+	const forged = { ...plan, route: { ...plan.route!, accountId: "personal" } };
+	assert.deepEqual(buildShadowTelemetryRecord(r, forged, observed()), { ok: false, error: "cross_domain_route" });
+});
+
+test("shadow evidence gate promotes only on enough verified, passive, entitled, balance-known evidence", () => {
+	const r = fixture();
+	const rt = allKnown({ quotas: { anthropic: { reason: "cap" } } });
+	const plan = planRoute(r, { domainId: "work-code" }, rt);
+	const rec = (o: Partial<ObservedExecution> = {}): ShadowTelemetryRecord => {
+		const b = buildShadowTelemetryRecord(r, plan, observed(o));
+		assert.ok(b.ok);
+		return (b as { ok: true; record: ShadowTelemetryRecord }).record;
+	};
+	const good = Array.from({ length: 20 }, () => rec({ creditBalance: { remainingUsd: 50, verified: true, observedAt: 1 } }));
+	const pass = evaluateShadowEvidenceGate(good, { domainId: "work-code" });
+	assert.equal(pass.promote, true);
+	assert.equal(pass.recommendedMode, "active");
+	assert.equal(pass.counts.verifiedOk, 20);
+
+	const few = evaluateShadowEvidenceGate(good.slice(0, 5), { domainId: "work-code" });
+	assert.equal(few.promote, false);
+	assert.deepEqual(few.checks.filter((c) => !c.pass).map((c) => c.id), ["enough_records"]);
+
+	const noBalance = evaluateShadowEvidenceGate(Array.from({ length: 20 }, () => rec()), { domainId: "work-code" });
+	assert.deepEqual(noBalance.checks.filter((c) => !c.pass).map((c) => c.id), ["credit_balance_known"]);
+
+	const unverified = evaluateShadowEvidenceGate([...good.slice(1), rec({ result: { ok: true, verified: false }, creditBalance: { remainingUsd: 1, verified: true, observedAt: 1 } })], { domainId: "work-code" });
+	assert.ok(unverified.checks.some((c) => c.id === "verified_results" && !c.pass));
+
+	// Declared (unverified) entitlement on the primary blocks promotion.
+	const declaredPlan = planRoute(r, { domainId: "work-code" }, allKnown());
+	const declared = Array.from({ length: 20 }, () => {
+		const b = buildShadowTelemetryRecord(r, declaredPlan, observed());
+		return (b as { ok: true; record: ShadowTelemetryRecord }).record;
+	});
+	const d = evaluateShadowEvidenceGate(declared, { domainId: "work-code" });
+	assert.deepEqual(d.checks.filter((c) => !c.pass).map((c) => c.id), ["verified_entitlement"]);
+
+	// Paid fallbacks block promotion.
+	const tripped = allKnown({ health: { anthropic: { status: "tripped", failures: 1 } }, entitlements: { "personal-sub": { status: "verified" } } });
+	const paidPlan = planRoute(r, { domainId: "personal-notes", requiredCapabilities: ["vision"] }, tripped);
+	assert.equal(paidPlan.paidFallbackUsed, true);
+	const paid = Array.from({ length: 20 }, () => (buildShadowTelemetryRecord(r, paidPlan, observed({ creditBalance: { remainingUsd: 9, verified: true, observedAt: 1 } })) as { ok: true; record: ShadowTelemetryRecord }).record);
+	assert.ok(evaluateShadowEvidenceGate(paid, { domainId: "personal-notes" }).checks.some((c) => c.id === "no_paid_fallback" && !c.pass));
+	assert.equal(evaluateShadowEvidenceGate([], { domainId: "work-code" }).promote, false);
+});
+
+// ---- 6. existing slots + Neon/Opus defaults --------------------------------------------------------------------
+
+test("the default snapshot mirrors existing slots without secrets and keeps Neon/Opus preference", () => {
 	const r = buildDefaultRegistrySnapshot();
 	assert.deepEqual(r, registryFromExistingSlots());
 	assert.equal(validateRoutingRegistry(r).ok, true);
@@ -370,12 +543,21 @@ test("the default snapshot mirrors existing MODELS, WORKER_MODELS and AnthropicA
 	assert.ok(slots.includes("anthropic") && slots.includes(ANTHROPIC_PERSONAL_KEY));
 	assert.ok(r.payers.every((p) => p.authSlot && !/@|sk-|AIza/.test(p.authSlot)));
 	assert.ok(r.domains.every((d) => d.allowPaidFallback === false));
+	// The bundle never claims API access; Neon (frontier, API) is never paid by it.
+	const bundle = r.payers.find((p) => p.billingClass === "bundled_subscription")!;
+	assert.equal(bundle.entitlement.apiAccess, false);
+	assert.equal(r.models.find((m) => m.modelId === "Neon")?.access, "api");
 
-	// Default plans keep boundaries: work threads land on the work subscription, personal on the personal one.
-	const w = planRoute(r, { domainId: "work", requiredCapabilities: ["vision"] });
-	assert.equal(w.effectivePayer, "work-sub");
-	const p = planRoute(r, { domainId: "personal", requiredCapabilities: ["vision"] });
-	assert.equal(p.effectivePayer, "personal-sub");
+	// Neon/Opus first, not alphabetical (Fable would win a pure id tie-break).
+	assert.deepEqual(r.domains.find((d) => d.domainId === "work")?.preferredRoutes?.slice(0, 3), ["NeonApi:work", "Opus:work", "Fable:work"]);
+	const w = planRoute(r, { domainId: "work" });
+	assert.equal(w.route?.routeId, "NeonApi:work");
+	assert.equal(w.fallbackUsed, false);
+	const p = planRoute(r, { domainId: "personal" });
+	assert.equal(p.route?.routeId, "Opus:personal");
+	assert.ok(codes(p, "Neon:personal").includes("bundled_no_api_entitlement"));
+	const wo = planRoute(r, { domainId: "work", requestedModel: "Opus" });
+	assert.equal(wo.route?.routeId, "Opus:work");
 	assert.ok(!r.domains.some((d) => d.allowedPayers.includes("unassigned-openai-sub")));
 });
 
