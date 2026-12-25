@@ -1,0 +1,8 @@
+{
+  "hostname": "mcp-edge.example.ts.net",
+  "stateDir": "/absolute/private/tsnet-mcp-state",
+  "mode": "oauth-rs",
+  "upstreamPort": 4750,
+  "upstreamHost": "mcp-edge.example.ts.net",
+  "forwardMcpProtocolHeaders": false
+}

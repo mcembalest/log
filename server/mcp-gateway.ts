@@ -1,5 +1,5 @@
 import { createServer, request, type IncomingMessage } from "node:http";
-import { gatewayConfig, grantSnapshot, scope, SCOPES, verifier, webhookScope, writeScope, type GatewayConfig, type GatewayScope } from "./mcp-resource-auth.ts";
+import { gatewayConfig, grantSnapshot, scope, SCOPES, verifier, webhookScope, writeScope, type GatewayConfigInput, type GatewayScope, type IntrospectFetch } from "./mcp-resource-auth.ts";
 
 const reads = new Set(["thread_tree", "atlas", "history_search", "entry_read", "artifact_versions", "job_status"]);
 const writes = new Set(["message_submit", "message_status"]);
@@ -49,23 +49,26 @@ function quota(max: number) {
 	};
 }
 
-export function gateway(raw: GatewayConfig, keys?: Parameters<typeof verifier>[1]) {
+export function gateway(raw: GatewayConfigInput, keys?: Parameters<typeof verifier>[1], introspectFetch?: IntrospectFetch) {
 	const config = gatewayConfig.parse(raw);
 	const resource = new URL(config.resource);
-	const authenticate = verifier(config, keys);
+	const authenticate = verifier(config, keys, introspectFetch);
 	const all = quota(240);
 	const apps = new Map(config.clients.map(c => [c.app, quota(60)]));
+	const isTsidp = config.introspection?.profile === "tsidp";
 	const advertisedScopes = new Set(config.clients.flatMap(c => c.scopes));
 	const metadata = JSON.stringify({
 		resource: config.resource, authorization_servers: [config.issuer],
-		bearer_methods_supported: ["header"], scopes_supported: SCOPES.filter(s => advertisedScopes.has(s)),
+		bearer_methods_supported: ["header"],
+		scopes_supported: isTsidp ? ["openid"] : SCOPES.filter(s => advertisedScopes.has(s)),
 	});
-	const challengeOf = (required: GatewayScope) =>
+	const defaultChallengeScope = isTsidp ? "openid" : scope;
+	const challengeOf = (required: string) =>
 		'Bearer resource_metadata="' + resource.origin + metadataPath + '/mcp", scope="' + required + '"';
 	const server = createServer({ maxHeaderSize: 16384, headersTimeout: 5000, requestTimeout: 10000, connectionsCheckingInterval: 1000 }, async (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		res.setHeader("X-Content-Type-Options", "nosniff");
-		const fail = (code: number, error?: string, required: GatewayScope = scope) => {
+		const fail = (code: number, error?: string, required: string = defaultChallengeScope) => {
 			if (code === 401 || (code === 403 && error))
 				res.setHeader("WWW-Authenticate", challengeOf(required) + (error ? ', error="' + error + '"' : ""));
 			if (code === 429) res.setHeader("Retry-After", "1");
