@@ -1,11 +1,11 @@
 # Private Instances & Isolated Releases
 
-`log-server` is the single shared codebase for Log. Personal configuration, plugins, and credentials stay completely outside the repository.
+This repository (`mcembalest/log`) is the single shared codebase for Log. Personal configuration, plugins, and credentials stay completely outside the repository.
 
 ## State and instance directories
 
 - **State folder (`LOG_HOME`):** defaults to `~/.log-server` (avoiding generic `~/.log` collisions on shared or fresh machines). Holds `log.sqlite`, `config.json`, `jobs/`, `media/`, `worktrees/`, `deps/`, and immutable `releases/`. Existing installations can point `LOG_HOME` at any directory explicitly.
-- **Private instance folder (`LOG_INSTANCE`):** defaults to `$LOG_HOME/instance` (`~/.log-server/instance` on fresh installs). Optional — `log-server` boots cleanly without one.
+- **Private instance folder (`LOG_INSTANCE`):** defaults to `$LOG_HOME/instance` (`~/.log-server/instance` on fresh installs). Optional — Log boots cleanly without one.
 
 ```text
 ~/.log-server/
@@ -14,7 +14,7 @@
   releases/<releaseId>/     # immutable core + web/dist + snapshotted instance/
   live -> releases/<id>
   live-prev -> releases/<prev>
-  instance/                 # optional private git repo (never committed to log-server)
+  instance/                 # optional private git repo (never committed to Log)
     profile.json            # service prefix, Keychain item names, short prompt prefs
     ui.json                 # { "focusRooms": [...] } served at runtime (never baked into web/dist)
     plugins/
@@ -26,13 +26,13 @@
 
 ## External plugin seam (`createInstance`)
 
-When `<instance>/plugins/personal.ts` (or `<instance>/index.ts`) exports `createInstance(core)`, `server/optional.ts` passes the running release's own core modules (`places`, `integrations`, `state`, `secrets`, `safegit`, `night`, `reading`, `feedback`) into it. External plugins need no relative paths back into `log-server`, avoid split-singleton imports across releases, and remain fault-isolated through `server/plugins.ts`.
+When `<instance>/plugins/personal.ts` (or `<instance>/index.ts`) exports `createInstance(core)`, `server/optional.ts` passes the running release's own core modules (`places`, `integrations`, `state`, `secrets`, `safegit`, `night`, `reading`, `feedback`) into it. External plugins need no relative paths back into the core repo, avoid split-singleton imports across releases, and remain fault-isolated through `server/plugins.ts`.
 
 ## Releases and rollback
 
 `bun scripts/deploy.ts` builds each release into an isolated `<LOG_HOME>/releases/<releaseId>` directory:
 
-1. Archives the committed `log-server` revision and snapshots `$LOG_INSTANCE` into `<release>/instance/` (recording both `sha` and `instanceSha` in `release.json`).
+1. Archives the committed Log revision and snapshots `$LOG_INSTANCE` into `<release>/instance/` (recording both `sha` and `instanceSha` in `release.json`).
 2. Reuses content-addressed dependency caches under `<LOG_HOME>/deps/<hash>` and builds isolated `web/dist` + `web/dist-runtime` assets.
 3. Validates database schema compatibility and active settings generation.
 4. Boots an isolated canary on ephemeral ports and verifies `/api/health` (`sha`, `instanceSha`, assets, observational `/api/config/file`, and any affected-behavior check).

@@ -125,7 +125,7 @@ export const SCHEMA = {
 	"places.ref": { group: "places", type: "text", default: "Ref", match: REL_PATH, applies: "restart", label: "Reference library", help: "Relative to ~: reading material and software docs." },
 	"places.artifacts": { group: "places", type: "text", default: "Artifacts", match: REL_PATH, applies: "restart", label: "Artifacts", help: "Relative to ~: file-backed artifacts and memos." },
 	"places.shopping": { group: "places", type: "text", default: "Artifacts/Shopping", match: REL_PATH, applies: "restart", label: "Shopping", help: "Relative to ~: shopping lists and collages." },
-	"places.log": { group: "places", type: "text", default: "Code/log-server", match: REL_PATH, applies: "restart", label: "Log codebase", help: "Relative to ~: this repository." },
+	"places.log": { group: "places", type: "text", default: "Code/log", match: REL_PATH, applies: "restart", label: "Log codebase", help: "Relative to ~: this repository." },
 	"places.code": { group: "places", type: "text", default: "Code", match: REL_PATH, applies: "restart", label: "Code folder", help: "Relative to ~: repos indexed for backups and viewer." },
 	"places.workers": { group: "places", type: "text", default: "Workers", match: REL_PATH, applies: "restart", label: "Workers folder", help: "Relative to ~: scratch experiments and tools." },
 

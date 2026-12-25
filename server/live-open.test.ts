@@ -14,7 +14,7 @@ test("mayOpen enforces the same user-activation gate as maySend", () => {
 
 test("safeLiveHref allows safe http(s)/relative URLs, rewrites localhost:4747, and blocks unsafe schemes", () => {
 	const base = "https://mini.example.ts.net/";
-	assert.equal(safeLiveHref("https://mcembalest.github.io/log-server/", base), "https://mcembalest.github.io/log-server/");
+	assert.equal(safeLiveHref("https://mcembalest.github.io/log/", base), "https://mcembalest.github.io/log/");
 	assert.equal(safeLiveHref("/api/health", base), "https://mini.example.ts.net/api/health");
 	assert.equal(safeLiveHref("#explorer", base), "https://mini.example.ts.net/#explorer");
 	assert.equal(safeLiveHref("http://localhost:4747/api/health?a=1", base), "https://mini.example.ts.net/api/health?a=1");

@@ -267,7 +267,7 @@ test("liveLines computes holdup states and precedence accurately", () => {
 		{ id: "t-quiet", text: "Quiet pending", status: "pending", touched: now - 10_000 },
 	];
 	const jobs: JobRecord[] = [
-		{ id: "j-run", todo: "t-run", name: "w-run", addr: "1.2", outcome: "running", model: "claude-opus-4-6", start: now - 60_000, at: now - 1000 },
+		{ id: "j-run", todo: "t-run", name: "w-run", addr: "1.2", outcome: "running", model: "claude-opus-4-6", start: now - 60_000, events: [{ at: now - 1000 }] },
 	];
 	const live = liveLines(items, jobs, now);
 	assert.equal(live["t-fail"]?.state, "failed");

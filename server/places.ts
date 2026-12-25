@@ -31,7 +31,7 @@ const DEFAULTS: Record<PlaceKey, PlaceDef> = {
 	ref: { path: "Ref", aliases: ["Reference"], root: true },
 	shopping: { path: "Artifacts/Shopping", aliases: ["Shopping"] },
 	artifacts: { path: "Artifacts", aliases: [], root: true, backup: "artifacts" },
-	log: { path: "Code/log-server", aliases: ["Code/log"], backup: "rexcel" },
+	log: { path: "Code/log", aliases: ["Code/log-server"], backup: "rexcel" },
 	code: { path: "Code", aliases: [], root: true },
 	workers: { path: "Workers", aliases: [] },
 };

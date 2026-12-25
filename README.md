@@ -1,4 +1,4 @@
-# log-server
+# Log
 
 Log is a multithread system for personal work.
 
@@ -14,15 +14,15 @@ Browse your work like a filesystem rooted at Main. Open a conversation at any fo
 
 **One TypeScript server, one SQLite database.** Inspect what a model saw, trace a job’s cost, restore an artifact, or roll back a configuration change.
 
-[System design](docs/Log.md) · [Contributing](docs/CONTRIBUTING.md) · [Settings and modules](https://mcembalest.github.io/log-server/)
+[System design](docs/Log.md) · [Contributing](docs/CONTRIBUTING.md) · [Settings and modules](https://mcembalest.github.io/log/)
 
 ## Quickstart
 
 Requires [Bun](https://bun.sh).
 
 ```sh
-git clone https://github.com/mcembalest/log-server.git
-cd log-server
+git clone https://github.com/mcembalest/log.git
+cd log
 bun install
 (cd web && bun install && bun run build)
 bun log.ts

@@ -168,7 +168,7 @@ const buildHtml = (): string => {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>log-server — Documentation</title>
+<title>Log — Documentation</title>
 <style>
   :root {
     --bg: #ffffff; --fg: #11131a; --muted: #5c6370; --border: #e5e7eb;
@@ -225,7 +225,7 @@ const buildHtml = (): string => {
 <body>
 <div class="shell">
   <nav>
-    <div class="brand">log-server</div>
+    <div class="brand">Log</div>
     <input class="search" id="filter" type="search" placeholder="Filter settings &amp; modules..." aria-label="Filter docs" />
     <div class="group">Overview</div>
     <a href="#architecture">Architecture</a>
@@ -238,7 +238,7 @@ const buildHtml = (): string => {
     ${subsystemDocs.map((s) => `<a href="#mod-${esc(s.id)}">${esc(s.title)}</a>`).join("\n    ")}
   </nav>
   <main>
-    <h1>log-server</h1>
+    <h1>Log</h1>
     <p class="lead">Log is a multithread system for personal work.</p>
 
     <div class="stats">
