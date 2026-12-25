@@ -18,10 +18,11 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 	const keys = ["standard", "openai", "read"].map(app => ({ app, key: randomBytes(32).toString("hex") }));
 	writeFileSync(home + "/mcp-grants.json", JSON.stringify(keys.map(({ app, key }) => ({
 		app, sha256: createHash("sha256").update(key).digest("hex"), threads: [1,2],
-		...(app !== "read" && { webhooks: { profile: app, urls: [url], threads: [1] } }),
+		...(app !== "read" && { webhooks: { profile: app, urls: [url, url + "/failed"], threads: [1] } }),
 	}))));
 	const posts: string[] = [];
 	const http = listener({ home } as any, () => ({ root: 1, rooms: [{ id: 2 }], artifacts: [] }), db, async req => {
+		if (req.url.endsWith("/failed")) return { status: 200, body: '{"challenge":"incorrect"}' };
 		if (JSON.parse(req.body).type !== "verification") posts.push(req.body);
 		return { status: 200, body: req.body };
 	});
@@ -52,7 +53,7 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 			assert.ok(!raw.includes(secret));
 			const data = JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw);
 			if (denied) assert.ok(data.error, raw); else assert.ok(data.result, raw);
-			return data.result;
+			return denied ? data.error : data.result;
 		};
 		const info = modern ? await rpc("server/discover", {}) : await rpc("initialize", {
 			protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" },
@@ -63,6 +64,9 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 		assert.deepEqual(list.events[0].delivery, i === 1 ? ["webhook"] : i === 0 ? ["poll","webhook"] : ["poll"]);
 		await rpc("events/subscribe", { ...sub, arguments: { thread: 2 } }, true);
 		if (i === 2) { await rpc("events/subscribe", sub, true); continue; }
+		const failure = await rpc("events/subscribe", { ...sub, delivery: { ...sub.delivery, url: url + "/failed" } }, true);
+		assert.equal(failure.code, i === 1 ? -32015 : -32027);
+		assert.equal(failure.data.reason, "challenge_failed");
 		const result = await rpc("events/subscribe", sub);
 		assert.ok(result.id && result.cursor && result.refreshBefore);
 		assert.equal((await rpc("events/subscribe", sub)).id, result.id);
