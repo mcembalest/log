@@ -47,6 +47,7 @@ export const payloadHash = (payload: unknown): string => sha(stableJson(payload)
 
 export type IdempotencyOpts = {
 	scope: string;
+	authorize?: () => void;
 	sender?: string;
 	nonce?: unknown;
 	payload: unknown;
@@ -76,6 +77,7 @@ export const checkSubmitted = async (conv: Conversation, opts: IdempotencyOpts):
 export const submitOnce = async (conv: Conversation, draft: any, opts: IdempotencyOpts): Promise<SubmitOnceResult> => {
 	const key = validNonce(opts.nonce);
 	if (!key) {
+		opts.authorize?.();
 		await conv.submit(draft, opts.ctx);
 		return { status: "submitted" };
 	}
@@ -89,6 +91,7 @@ export const submitOnce = async (conv: Conversation, draft: any, opts: Idempoten
 			return prev !== undefined && prev !== hash ? { status: "conflict" } : { status: "duplicate" };
 		}
 		if (prev !== undefined && prev !== hash) return { status: "conflict" };
+		opts.authorize?.();
 		await conv.admit(tx, { ...draft, requestId });
 		doc.hashes[requestId] = hash;
 		const keys = Object.keys(doc.hashes);

@@ -6,6 +6,7 @@ import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { z } from "zod";
 import type { LogPlugin, PluginSetupContext } from "./plugins.ts";
+import { mailbox, message, receipt } from "./mcp-mail.ts";
 import { Artifact } from "../artifacts/docs.ts";
 import { resolveTitles } from "../usage/congestion.ts";
 import { entryText } from "../memory/history.ts";
@@ -17,6 +18,7 @@ const grant = z.strictObject({
 	app: z.string().regex(/^[a-z0-9_-]{1,64}$/),
 	sha256: z.string().regex(/^[a-f0-9]{64}$/),
 	threads: z.array(id).max(200),
+	send: z.array(id).max(200).default([]),
 	archived: z.boolean().default(false),
 });
 type Grant = z.infer<typeof grant>;
@@ -116,6 +118,32 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			}
 			return { thread: a.thread, matches, before: matches.length === a.limit ? matches.at(-1)?.id : before };
 		});
+	// Only advertise writes when both the host and the authenticated app opt in.
+	const principal = auth();
+	if (process.env.LOG_MCP_FOLLOW_UP === "1" && principal.send.some(id => principal.threads.includes(id))) {
+		const dispatch = async (input: z.output<typeof message> | z.output<typeof receipt>) => {
+			try {
+				const authorize = () => {
+					const g = auth();
+					if (g.app !== principal.app || !g.send.includes(input.thread) ||
+						!index(tree, g, db, false).has(input.thread)) throw Error();
+				};
+				authorize();
+				const conv = await c.harness.conversation(input.thread, c.ctx);
+				const result = await mailbox(conv, c.ctx, principal.app, input, authorize);
+				authorize();
+				console.info("mcp", principal.app, "mail", input.thread, result.acceptance);
+				return { isError: result.acceptance === "conflict", structuredContent: result,
+					content: [{ type: "text" as const, text: JSON.stringify(result) }] };
+			} catch {
+				return { isError: true, content: [{ type: "text" as const, text: "Unavailable" }] };
+			}
+		};
+		server.registerTool("message_submit", { description: "Send an attributed follow-up. May trigger a model turn. Retry with the same nonce and payload.",
+			inputSchema: message, annotations: { readOnlyHint: false, idempotentHint: true } }, dispatch);
+		server.registerTool("message_status", { description: "Check native delivery by your app's nonce. An answer does not certify review or task completion.",
+			inputSchema: receipt, annotations: { readOnlyHint: true } }, dispatch);
+	}
 	return server;
 }
 
@@ -130,6 +158,7 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync) {
 			const digest = createHash("sha256").update(token).digest("hex");
 			const auth = () => {
 				const grants = z.array(grant).parse(JSON.parse(readFileSync(c.home + "/mcp-grants.json", "utf8")));
+				if (new Set(grants.map(g => g.app)).size !== grants.length) throw Error();
 				const found = grants.filter(g => g.sha256 === digest);
 				if (found.length !== 1) throw Error();
 				return found[0];

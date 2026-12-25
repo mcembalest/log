@@ -118,3 +118,33 @@ test("submitOnce: all 4 retry scenarios + sender scoping + payload conflict acro
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+import { mailbox } from "./mcp-mail.ts";
+
+test("MCP follow-ups retain native IDs across restart and isolate principals", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "mcp-mail-"));
+	const path = join(dir, "log.sqlite");
+	const ctx = BACKGROUND_CONTEXT;
+	let h = await openHarness(path);
+	try {
+		let root = await h.root(ctx);
+		const a = { thread: root.id, nonce: "one", text: "test", kind: "request" as const };
+		const ok = () => {};
+		await assert.rejects(mailbox(root, ctx, "a", { ...a, nonce: "" }, ok));
+		await assert.rejects(mailbox(root, ctx, "a", a, () => { throw Error(); }));
+		const first = await mailbox(root, ctx, "a", a, ok);
+		assert.equal(first.acceptance, "submitted");
+		assert.ok(first.submissionId);
+		await h.close(ctx);
+		h = await openHarness(path);
+		root = await h.root(ctx);
+		const retry = await mailbox(root, ctx, "a", a, ok);
+		assert.equal(retry.submissionId, first.submissionId);
+		assert.equal(retry.acceptance, "duplicate");
+		assert.equal((await mailbox(root, ctx, "a", { ...a, text: "changed" }, ok)).acceptance, "conflict");
+		assert.notEqual((await mailbox(root, ctx, "b", a, ok)).submissionId, first.submissionId);
+	} finally {
+		await h.close(ctx);
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { listener } from "./scoped-mcp.ts";
 
 test("loopback MCP authenticates, scopes and rechecks after asynchronous reads", async t => {
@@ -63,4 +67,40 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 	assert.equal((await call("entry_read", { thread: 2, id: 4 })).structuredContent.text, "visible");
 	revoke = true;
 	assert.equal((await call("entry_read", { thread: 2, id: 4 })).isError, true);
+});
+
+test("explicit write grants admit one native follow-up and expose only its receipt", async t => {
+	const home = mkdtempSync(tmpdir() + "/log-mail-");
+	const ctx = BACKGROUND_CONTEXT;
+	const harness = await Harness.open(await openNodeSqliteStorage(home + "/log.sqlite"),
+		{ models: createModels({}), registry: createRegistry() }, ctx);
+	const root = await harness.root(ctx);
+	const db = new DatabaseSync(home + "/log.sqlite", { readOnly: true });
+	const http = listener({ home, harness, ctx } as any, () => ({ root: root.id, rooms: [{ id: 9 }], artifacts: [] }), db);
+	const old = process.env.LOG_MCP_FOLLOW_UP;
+	process.env.LOG_MCP_FOLLOW_UP = "1";
+	t.after(async () => {
+		if (old === undefined) delete process.env.LOG_MCP_FOLLOW_UP;
+		else process.env.LOG_MCP_FOLLOW_UP = old;
+		http.close(); db.close(); await harness.close(ctx); rmSync(home, { recursive: true });
+	});
+	const key = randomBytes(32).toString("hex");
+	writeFileSync(home + "/mcp-grants.json", JSON.stringify([{ app: "test", sha256: createHash("sha256").update(key).digest("hex"),
+		threads: [root.id, 9], send: [root.id] }]));
+	http.listen(0, "127.0.0.1");
+	await once(http, "listening");
+	const call = async (name: string, args: object) => {
+		const r = await fetch("http://127.0.0.1:" + (http.address() as { port: number }).port + "/mcp", {
+			method: "POST", headers: { authorization: "Bearer " + key, accept: "application/json, text/event-stream", "content-type": "application/json" },
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+		const raw = await r.text();
+		return JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw).result;
+	};
+	const receipt = { thread: root.id, nonce: "http-1" };
+	const args = { ...receipt, kind: "send", text: "hello" };
+	assert.equal((await call("message_submit", { ...args, thread: 9 })).isError, true);
+	const first = (await call("message_submit", args)).structuredContent;
+	assert.equal(first.acceptance, "submitted");
+	assert.equal((await call("message_submit", args)).structuredContent.acceptance, "duplicate");
+	assert.equal((await call("message_status", receipt)).structuredContent.submissionId, first.submissionId);
 });
