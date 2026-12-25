@@ -102,7 +102,7 @@ TMP_LINK="$HOME_DIR/.live.recover.$$"
 rm -f "$TMP_LINK"
 ln -s "$TARGET" "$TMP_LINK"
 if [ -L "$LIVE" ] || [ -e "$LIVE" ]; then
-  mv -h -f "$TMP_LINK" "$LIVE" || { rm -f "$TMP_LINK"; die "atomic symlink swap failed"; }
+  mv -h -f "$TMP_LINK" "$LIVE" 2>/dev/null || mv -T -f "$TMP_LINK" "$LIVE" || { rm -f "$TMP_LINK"; die "atomic symlink swap failed"; }
 else
   mv "$TMP_LINK" "$LIVE" || { rm -f "$TMP_LINK"; die "symlink placement failed"; }
 fi

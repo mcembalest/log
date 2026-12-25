@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, test } from "node:test";
@@ -129,7 +130,7 @@ interface Fixture {
 const activeFixtures: Fixture[] = [];
 
 const makeFixture = async (): Promise<Fixture> => {
-	const root = mkdtempSync("/private/tmp/log-deploy-test.");
+	const root = realpathSync(mkdtempSync(join(tmpdir(), "log-deploy-test.")));
 	const repo = join(root, "repo");
 	const home = join(root, "home");
 	mkdirSync(repo, { recursive: true });
