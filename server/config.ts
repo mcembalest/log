@@ -59,6 +59,7 @@ export const SCHEMA = {
 	"activity.mutedRooms": { group: "activity", type: "ids", default: [] as readonly number[], label: "Muted rooms", help: "Rooms whose scheduled wakes (daily rounds, reminders, software checks) are paused — cascades to every subroom and artifact inside. Manual messages still wake them." },
 	"activity.mutedThreads": { group: "activity", type: "ids", default: [] as readonly number[], label: "Muted threads", help: "Individual threads whose scheduled wakes are paused." },
 
+	"threads.feedbackIndex": { group: "threads", type: "choice", default: "copy", options: { copy: "Send copy", passive: "Passive pointer" }, label: "Feedback index", help: "Passive mode records an owner pointer without waking the coordinating room." },
 	"threads.model": { group: "threads", type: "choice", default: "Opus", options: THREAD_MODELS, pick: "threads", label: "Model", help: "Every thread runs on it from its next turn." },
 	"threads.account": { group: "threads", type: "choice", default: "ap", options: ACCOUNT, pick: "threads", label: "Claude account", help: "Whose Claude plan pays for threads." },
 	"threads.neonPlan": { group: "threads", type: "choice", default: "pro", options: { pro: "AI Pro plan", key: "API key" }, pick: "threads", label: "Neon through agy: plan", help: "What pays when Neon runs through agy." },

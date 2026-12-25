@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac, randomBytes } from "node:crypto";
+import { callbackUrl, challenge, signed, signingSecret, transport } from "./mcp-callback.ts";
+
+test("webhook targets are canonical HTTPS and keys are bounded", () => {
+	for (const url of ["http://receiver.example/", "https://127.1/", "https://user@receiver.example/", "https://[::1]/",
+		"https://x.local/", "https://localhost/", "https://receiver.example/#x", "https://receiver.example:443/"])
+		assert.equal(callbackUrl.safeParse(url).success, false);
+	for (const n of [23,24,32,64,65]) assert.equal(signingSecret.safeParse("whsec_" + randomBytes(n).toString("base64")).success, n >= 24 && n <= 64);
+});
+
+test("Standard Webhooks signs exact bytes and requires a successful challenge echo", async () => {
+	const key = randomBytes(32);
+	const to = { id: "sub_test", url: "https://receiver.example/cb", secret: "whsec_" + key.toString("base64") };
+	const body = '{"x":"☃"}';
+	const h = signed(to, "msg_1", body, 12000).headers;
+	assert.equal(h["webhook-signature"], "v1," + createHmac("sha256", key).update("msg_1.12." + body).digest("base64"));
+	const signal = AbortSignal.timeout(5000);
+	await challenge(to, async req => ({ status: 200, body: req.body }), signal);
+	for (const status of [302, 403, 200]) await assert.rejects(challenge(to, async req => ({
+		status, body: status === 200 ? "{}" : req.body,
+	}), signal), /Verification failed/);
+	// The SDK rejects literal special-purpose addresses before opening a socket.
+	const send = transport();
+	for (const ip of ["127.0.0.1", "169.254.169.254", "[::1]", "10.0.0.1"]) {
+		assert.deepEqual(await send({ ...signed({ ...to, url: "https://" + ip + "/" }, "msg_1", body, 12000), signal }),
+			{ error: "connection_refused" });
+	}
+});

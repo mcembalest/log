@@ -1081,6 +1081,7 @@ const serve = async (req, res) => {
 	if (url.pathname === "/api/dispatch" && req.method === "POST") {
 		const result = await dispatchFeedback(JSON.parse((await body(req)) || "{}"), {
 			root, room: ORGANS.room ?? MAIN, ctx, sender: senderScope(req),
+			home, indexMode: conf("threads.feedbackIndex", home) === "passive" ? "passive" : "copy",
 			title: (id) => artifacts.title(id),
 			find: (id) => harness.conversation(id as typeof root.id, ctx).catch(() => undefined),
 		});
