@@ -6,6 +6,7 @@ import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { z } from "zod";
 import type { LogPlugin, PluginSetupContext } from "./plugins.ts";
+import { polling } from "./mcp-events.ts";
 import { mailbox, message, receipt } from "./mcp-mail.ts";
 import { Artifact } from "../artifacts/docs.ts";
 import { resolveTitles } from "../usage/congestion.ts";
@@ -49,7 +50,14 @@ function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 }
 
 function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Grant) {
-	const server = new McpServer({ name: "log", version: "1.0.0" });
+	const principal = auth();
+	const extensions: ReturnType<typeof polling>[] = process.env.LOG_MCP_EVENTS === "1" ? [polling(db, principal.app, id => {
+		const g = auth();
+		const capabilities = server.server.getClientCapabilities();
+		return !!capabilities?.extensions?.["io.modelcontextprotocol/events"] &&
+			g.app === principal.app && index(tree, g, db, false).has(id);
+	})] : [];
+	const server = new McpServer({ name: "log", version: "1.0.0" }, { extensions });
 	function read<S extends z.ZodObject>(name: string, description: string, inputSchema: S,
 		run: (a: z.output<S>, items: ReturnType<typeof index>) => Promise<Record<string, unknown>>) {
 		server.registerTool(name, { description, inputSchema: inputSchema as z.ZodObject, annotations: { readOnlyHint: true } }, async (args) => {
@@ -119,7 +127,6 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			return { thread: a.thread, matches, before: matches.length === a.limit ? matches.at(-1)?.id : before };
 		});
 	// Only advertise writes when both the host and the authenticated app opt in.
-	const principal = auth();
 	if (process.env.LOG_MCP_FOLLOW_UP === "1" && principal.send.some(id => principal.threads.includes(id))) {
 		const dispatch = async (input: z.output<typeof message> | z.output<typeof receipt>) => {
 			try {

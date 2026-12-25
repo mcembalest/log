@@ -15,8 +15,8 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 	const home = mkdtempSync(tmpdir() + "/log-mcp-");
 	const db = new DatabaseSync(":memory:");
 	db.exec(`
-		CREATE TABLE entries(id,conversation_id);
-		INSERT INTO entries VALUES(4,2),(5,3),(6,7);
+		CREATE TABLE entries(id,conversation_id,commit_seq,record);
+		INSERT INTO entries VALUES(4,2,1,'{"kind":"log.user"}'),(5,3,1,'{"kind":"log.user"}'),(6,7,2,'{}');
 		CREATE TABLE standing(id,cid,key,state,history);
 		INSERT INTO standing VALUES(1,2,'a','live',0),(2,2,'a','replaced',0);
 		CREATE TABLE tasks(id,status,conversation_id);
@@ -41,18 +41,36 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 	await once(http, "listening");
 	const url = "http://127.0.0.1:" + (http.address() as { port: number }).port + "/mcp";
 	assert.equal((await fetch(url, { method: "POST" })).status, 401);
-	const rpc = async (method: string, params: object) => {
-		const res = await fetch(url, { method: "POST", headers: { ...(method === "server/discover" ? { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method } : {}), authorization: "Bearer " + key,
+	const oldEvents = process.env.LOG_MCP_EVENTS;
+	process.env.LOG_MCP_EVENTS = "1";
+	t.after(() => {
+		if (oldEvents === undefined) delete process.env.LOG_MCP_EVENTS;
+		else process.env.LOG_MCP_EVENTS = oldEvents;
+	});
+	const rpc = async (method: string, params: object, denied = false) => {
+		const res = await fetch(url, { method: "POST", headers: { ...(method === "server/discover" || method.startsWith("events/") ? { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method, ...(method === "events/poll" ? { "Mcp-Name": "message.created" } : {}) } : {}), authorization: "Bearer " + key,
 			accept: "application/json, text/event-stream", "content-type": "application/json" },
 			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
 		const raw = await res.text();
 		assert.doesNotMatch(raw, /hidden/);
 		const data = JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw);
+		if (denied) {
+			assert.ok(data.error, raw);
+			return;
+		}
 		assert.ok(data.result, raw);
 		return data.result;
 	};
 	assert.ok((await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } })).serverInfo);
 	assert.deepEqual((await rpc("server/discover", { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } })).supportedVersions, ["2026-07-28"]);
+	const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+		"io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } } };
+	assert.equal((await rpc("events/list", { _meta })).events.length, 2);
+	const poll = await rpc("events/poll", { _meta, name: "message.created", arguments: { thread: 2 }, cursor: "message.created/2/0/0" });
+	assert.equal(poll.events[0].data.entityId, 4);
+	await rpc("events/poll", { _meta, name: "message.created", arguments: { thread: 3 } }, true);
+	await rpc("events/poll", { _meta: { ..._meta, "io.modelcontextprotocol/clientCapabilities": {} },
+		name: "message.created", arguments: { thread: 2 } }, true);
 	assert.equal((await rpc("tools/list", {})).tools.length, 6);
 	const call = (name: string, args: object) => rpc("tools/call", { name, arguments: args });
 	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [{ id: 2, title: "", kind: "room" }, { id: 8, title: "", kind: "artifact" }]);
