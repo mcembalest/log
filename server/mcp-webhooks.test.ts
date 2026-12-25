@@ -1,0 +1,86 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import type { WebhookSendRequest } from "@modelcontextprotocol/server/ext/events";
+import { webhooks, type Owner } from "./mcp-webhooks.ts";
+
+for (const profile of ["standard", "openai"] as const) test(profile + " retains the first unacknowledged event and enforces live scope", async t => {
+	const dir = mkdtempSync(tmpdir() + "/hooks-");
+	const file = dir + "/hooks.sqlite";
+	const db = new DatabaseSync(":memory:");
+	db.exec("CREATE TABLE entries(id,conversation_id,commit_seq,record)");
+	const append = (id: number, by?: string) => db.prepare("INSERT INTO entries VALUES(?,2,?,?)")
+		.run(id, id, JSON.stringify({ kind: by ? "log.third" : "log.user", data: { at: 500 - id, text: "private", by } }));
+	let now = 1700000000000, granted = true, status = 500, challenges = 0;
+	const owner: Owner = { app: "probe", sha256: "test", profile };
+	const posts: WebhookSendRequest[] = [];
+	const url = "https://receiver.example/hook";
+	const args = { name: "message.created", arguments: { thread: 2 },
+		delivery: { url, mode: "webhook", secret: "whsec_" + randomBytes(32).toString("base64") } };
+	const open = () => webhooks(file, db, (o, thread, dest) => granted && o.app === owner.app && thread === 2 && dest === url,
+		async req => {
+			assert.equal(req.trusted, false);
+			if (JSON.parse(req.body).type === "verification") {
+				challenges++;
+				return { status: 200, body: req.body };
+			}
+			posts.push(req);
+			return { status, body: "" };
+		}, () => now);
+	let hooks = open();
+	t.after(() => { hooks.close(); db.close(); rmSync(dir, { recursive: true }); });
+	assert.equal(statSync(file).mode & 0o777, 0o600);
+	await assert.rejects(hooks.control(owner, { ...args, arguments: { thread: 3 } }));
+	await assert.rejects(hooks.control(owner, { ...args, delivery: { ...args.delivery, url: url + "/other" } }));
+	assert.equal(challenges, 0);
+	append(1);
+	const sub = await hooks.control(owner, args);
+	assert.equal(sub.id, (await hooks.control(owner, args)).id);
+	assert.equal(challenges, 1);
+	append(2);
+	await hooks.tick();
+	assert.equal(posts.length, 1);
+	const first = posts[0];
+	const body = JSON.parse(first.body);
+	assert.equal(body.cursor, sub.cursor);
+	assert.equal(body.data.entityId, 2);
+	assert.equal(body.eventId === first.headers["webhook-id"], profile === "openai");
+	assert.equal(first.headers["x-mcp-subscription-id"], sub.id);
+	assert.doesNotMatch(first.body, /private|probe|whsec/);
+	hooks.close();
+	hooks = open();
+	await hooks.tick();
+	assert.equal(posts.length, 1);
+	now += 1000;
+	status = 200;
+	await hooks.tick();
+	assert.equal(posts[1].body, first.body);
+	assert.equal(posts[1].headers["webhook-id"], first.headers["webhook-id"]);
+	assert.notEqual(posts[1].headers["webhook-signature"], first.headers["webhook-signature"]);
+	assert.equal((await hooks.control(owner, { ...args, cursor: sub.cursor })).cursor, body.eventId);
+	append(3, "MCP app probe / send");
+	await hooks.tick();
+	assert.equal(posts.length, 2);
+	now += 5000;
+	append(4);
+	granted = false;
+	await hooks.tick();
+	granted = true;
+	await hooks.tick();
+	assert.equal(posts.length, 2);
+	await hooks.control(owner, { ...args, ttlMs: 1200 });
+	append(5);
+	now += 1201;
+	await hooks.tick();
+	assert.equal(posts.length, 2);
+	await hooks.control(owner, args);
+	append(6);
+	await assert.rejects(hooks.control({ ...owner, app: "other" }, args, true));
+	await hooks.control(owner, args, true);
+	await hooks.control(owner, args, true);
+	await hooks.tick();
+	assert.equal(posts.length, 2);
+});
