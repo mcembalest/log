@@ -92,7 +92,7 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 	if (p === "/api/explorer/sheaf") {
 		const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days") ?? 7) || 7));
 		const { value, state, ms } = await swr(`sheaf:${days}`, 15_000, fresh, async () =>
-			sheaf({ dbPath: c.dbPath, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), days, root: c.root }),
+			sheaf({ dbPath: c.dbPath, home: c.home, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), days, root: c.root }),
 		);
 		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
 		return c.json(req, res, value), true;

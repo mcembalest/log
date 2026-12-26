@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -87,6 +87,129 @@ test("sheaf classifies node states, worker spurs, and multi-valued Omega truth e
 		assert.equal(res.counts.truths.read, 1);
 		assert.equal(res.counts.truths.submitted, 1);
 		assert.equal(res.counts.truths.queued, 1);
+	} finally {
+		db.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("sheaf exposes real boundary clients from public grant metadata + MCP provenance without leaking secrets or imaginary threads", () => {
+	const { dir, dbPath, db } = makeDb();
+	try {
+		const now = Date.now();
+		const rooms = [{ id: 10, title: "Workspace", home: 1 }];
+		const items = [
+			{ id: 11, title: "Notes", type: "markdown", home: 10 },
+			{ id: 12, title: "Archive", type: "markdown", home: 10 },
+		];
+
+		writeFileSync(
+			join(dir, "mcp-grants.json"),
+			JSON.stringify({
+				grants: [
+					{
+						id: "client-rw",
+						threads: [1, 11, 99999],
+						send: [11, 99999],
+						tokenHash: "SUPER_SECRET_HASH_DO_NOT_LEAK",
+						secret: "TOP_SECRET_TOKEN",
+					},
+					{
+						id: "client-ro",
+						threads: [12],
+						send: [],
+						tokenHash: "ANOTHER_SECRET_HASH",
+					},
+					{
+						// Prior activity on thread 11, now narrowed to read-only on thread 1 (send still lists 11, must intersect with read!)
+						id: "client-narrowed",
+						threads: [1],
+						send: [1, 11],
+					},
+				],
+			}),
+		);
+
+		const insEntry = db.prepare(`INSERT INTO entries (id, conversation_id, commit_seq, record) VALUES (?, ?, ?, ?)`);
+		insEntry.run(1, 1, 1, JSON.stringify({ kind: "log.user", data: { at: now - 120_000, text: "Hello from web" } }));
+		insEntry.run(
+			2,
+			11,
+			2,
+			JSON.stringify({ kind: "log.third", data: { at: now - 60_000, by: "MCP app client-rw / send", kind: "ask", text: "Sync notes" } }),
+		);
+		// (a) Revoked client: observed in log.sqlite, absent from current mcp-grants.json
+		insEntry.run(
+			3,
+			11,
+			3,
+			JSON.stringify({ kind: "log.third", data: { at: now - 30_000, by: "MCP app client-revoked / reply to entry 2", kind: "fyi", text: "Older note" } }),
+		);
+		// (b) Prior activity in a no-longer-granted thread (11) for client-narrowed
+		insEntry.run(
+			4,
+			11,
+			4,
+			JSON.stringify({ kind: "log.third", data: { at: now - 45_000, by: "MCP app client-narrowed / send", kind: "ask", text: "Before narrowing" } }),
+		);
+
+		const res = sheaf({ dbPath, home: dir, rooms, items, todos: [], days: 7, root: 1 });
+		const rawJson = JSON.stringify(res);
+		assert.ok(!rawJson.includes("SUPER_SECRET_HASH_DO_NOT_LEAK"), "must never leak token hashes");
+		assert.ok(!rawJson.includes("TOP_SECRET_TOKEN"), "must never leak secrets");
+		assert.ok(!rawJson.includes("ANOTHER_SECRET_HASH"), "must never leak secondary hashes");
+
+		const byClient = new Map(res.clients.map((c) => [c.id, c]));
+		assert.equal(res.counts.clients, 5);
+
+		const web = byClient.get("log-web");
+		assert.equal(web?.kind, "web");
+		assert.equal(web?.status, "connected");
+		assert.equal(web?.eventCount, 1);
+		assert.deepEqual(web?.threads, [1]);
+		assert.deepEqual(web?.historicalThreads, []);
+
+		const rw = byClient.get("client-rw");
+		assert.equal(rw?.kind, "mcp");
+		assert.equal(rw?.status, "connected");
+		assert.equal(rw?.readOnly, false);
+		assert.deepEqual(rw?.threads, [1, 11]); // 99999 filtered out
+		assert.deepEqual(rw?.send, [11]);
+		assert.deepEqual(rw?.historicalThreads, []);
+		assert.equal(rw?.eventCount, 1);
+		assert.equal(rw?.evidence[0]?.thread, 11);
+
+		const ro = byClient.get("client-ro");
+		assert.equal(ro?.kind, "mcp");
+		assert.equal(ro?.status, "scoped");
+		assert.equal(ro?.readOnly, true);
+		assert.deepEqual(ro?.threads, [12]);
+		assert.deepEqual(ro?.send, []);
+		assert.deepEqual(ro?.historicalThreads, []);
+		assert.equal(ro?.eventCount, 0);
+		// Does not fabricate activity on untouched muted thread 12
+		assert.equal(res.nodes.find((n) => n.id === 12)?.state, "muted");
+
+		// (a) Revoked client: strictly historical, NEVER implies current authorization or read+send
+		const revoked = byClient.get("client-revoked");
+		assert.equal(revoked?.kind, "mcp");
+		assert.equal(revoked?.status, "historical");
+		assert.equal(revoked?.readOnly, true);
+		assert.deepEqual(revoked?.threads, []);
+		assert.deepEqual(revoked?.send, []);
+		assert.deepEqual(revoked?.historicalThreads, [11]);
+		assert.equal(revoked?.eventCount, 1);
+
+		// (b) Narrowed client: `threads` = current read grant only, `send` intersected with `threads`, prior thread 11 isolated to `historicalThreads`
+		const narrowed = byClient.get("client-narrowed");
+		assert.equal(narrowed?.kind, "mcp");
+		assert.equal(narrowed?.status, "scoped"); // no activity on currently granted thread 1
+		assert.equal(narrowed?.readOnly, false);
+		assert.deepEqual(narrowed?.threads, [1]);
+		assert.deepEqual(narrowed?.send, [1]);
+		assert.deepEqual(narrowed?.historicalThreads, [11]);
+		assert.equal(narrowed?.eventCount, 1);
+		assert.equal(narrowed?.evidence[0]?.thread, 11);
 	} finally {
 		db.close();
 		rmSync(dir, { recursive: true, force: true });

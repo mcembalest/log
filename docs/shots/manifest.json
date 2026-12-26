@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "heroSha256": "13f8c79f252b6f95e85fae08a9ce9240db91f7f4a4e50190249255dc29c69566",
+  "heroSha256": "8cb8ceb94b8bc5194da35ba9b2f593e532d1191e6cc82a5c7c8edcd9a8962fe7",
   "shots": {
     "chat.png": {
       "width": 1280,
@@ -17,8 +17,8 @@
     "artifacts.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 92302,
-      "sha256": "1588c2936238a6e9530fadc7d40954c4351755bd6b8a1e5498e98b9ae943774e"
+      "bytes": 138885,
+      "sha256": "61b1cf1f8bb74c4233051f411ac723f6ae740eea55039dbf87b6d6a89970b8d2"
     },
     "artifact.png": {
       "width": 1280,
@@ -29,8 +29,8 @@
     "context.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 106955,
-      "sha256": "74dadc6925db714347fb51cce419dcf52a757895de79fc502edf443b7ba57055"
+      "bytes": 106961,
+      "sha256": "461d684ebb1d857a51c6d629b45e343c6598f4bee735d348377409ded54f2ae0"
     },
     "context-map.png": {
       "width": 1280,
@@ -53,14 +53,14 @@
     "teach.png": {
       "width": 1400,
       "height": 940,
-      "bytes": 100643,
-      "sha256": "6b191cab6f4a29e1b80714e63a782f4dc34ec6a4c3efd6900e355be6e567f414"
+      "bytes": 121932,
+      "sha256": "74f9a274fc83dc0d115cdf97f221408f1b15bb67555509ce3acca0ed59c84c90"
     },
     "wiring.png": {
       "width": 1280,
       "height": 860,
-      "bytes": 195475,
-      "sha256": "7ddf8f9ae18805218f9621e0b5c1214d32554a6d72bfd3422ccda930f5274896"
+      "bytes": 195746,
+      "sha256": "885b138df7c8e659dab7df0b032faddfe36f5f4d93e31be36792e8a976adce16"
     }
   }
 }

@@ -1,79 +1,121 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 636" width="840" height="636" role="img" aria-labelledby="t d">
-  <title id="t">Main, rooms, artifacts, conversations, messages, workers</title>
-  <desc id="d">Main sits at the root and branches into nested rooms, drawn as open squares, and artifacts, drawn as solid sheets. Every node carries its own conversation, a line running to the right. Messages cross from a conversation in one branch to a conversation in another. Three temporary workers leave a conversation, run beside it, and return their results to the commissioning thread.</desc>
-  <rect width="840" height="636" fill="#ffffff"/>
-  <!-- Conversations: one line per node, turns alternating above and below -->
-  <g stroke="#cdd2d5" stroke-width="1.5" fill="none">
-    <path d="M44 372H808"/>
-    <path d="M208 44H808"/>
-    <path d="M126 88H808"/>
-    <path d="M208 280H808"/>
-    <path d="M290 326H808"/>
-    <path d="M126 418H808"/>
-    <path d="M208 464H808"/>
-    <path d="M126 510H808"/>
-    <path d="M208 556H808"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 680" width="1100" height="680" role="img" aria-labelledby="t d">
+  <title id="t">Multi-client entrypoints into Main, rooms, artifacts, conversations, messages, workers</title>
+  <desc id="d">Multi device x multi account reality enters through a multi-client boundary (Log web / PWA, GPT / LogGPT, Claude / Duet, Muse) into Log's multithread system. Solid lines show connected local web and scoped MCP clients; dashed lines show staged or unconnected clients. Inside Log, Main sits at the root and branches into nested rooms, drawn as open squares, and artifacts, drawn as solid sheets. Every node carries its own conversation, a line running to the right. Messages cross from a conversation in one branch to a conversation in another. Three temporary workers leave a conversation on the execution rail and return their results to the commissioning thread.</desc>
+  <rect width="1100" height="680" fill="#ffffff"/>
+  <!-- Progression strip -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14">
+    <text x="24" y="26" fill="#6b747b" font-weight="500">Multi device x multi account reality</text>
+    <path d="M266 21h20m-5 -4l5 4-5 4" fill="none" stroke="#9aa1a6" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="296" y="26" fill="#24303a" font-weight="600">multi-client</text>
+    <path d="M380 21h20m-5 -4l5 4-5 4" fill="none" stroke="#9aa1a6" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="410" y="26" fill="#24303a" font-weight="600">Multi thread system</text>
   </g>
-  <g fill="none" stroke-width="4.5"><path stroke="#9aa1a6" d="M106 366h13M207 366h17M277 366h17M385 366h10M440 366h13M536 366h10M584 366h17M674 366h17M758 366h10M234 38h13M295 38h13M364 38h17M453 38h13M507 38h10M560 38h17M662 38h17M736 38h13M789 38h10M188 82h10M267 82h17M350 82h10M426 82h13M508 82h10M575 82h10M624 82h10M707 82h13M789 82h10M270 274h10M332 274h10M480 274h10M529 274h10M614 274h17M744 274h13M316 320h10M391 320h17M451 320h13M571 320h13M637 320h10M752 320h17M152 412h17M212 412h17M284 412h17M416 412h13M471 412h17M591 412h10M676 412h10M764 412h13M234 458h17M305 458h10M444 458h17M552 458h10M620 458h10M685 458h10M188 504h10M271 504h17M351 504h13M416 504h17M487 504h10M608 504h10M669 504h10M721 504h10M234 550h10M332 550h13M423 550h13M479 550h17M660 550h17M728 550h10M794 550h10"/><path stroke="#cbd0d3" d="M127 378h54M229 378h32M302 378h32M400 378h24M461 378h32M551 378h24M606 378h54M696 378h32M776 378h24M255 50h24M313 50h42M386 50h54M471 50h24M522 50h24M583 50h54M684 50h42M755 50h24M203 94h54M292 94h32M368 94h32M444 94h54M524 94h42M591 94h24M640 94h42M726 94h54M288 286h32M400 286h54M496 286h24M547 286h42M637 286h42M765 286h32M332 332h24M413 332h24M534 332h24M592 332h32M653 332h42M174 424h24M235 424h24M376 424h24M434 424h24M545 424h32M609 424h54M692 424h24M256 470h24M376 470h42M469 470h54M570 470h24M636 470h24M204 516h42M293 516h32M370 516h32M439 516h32M560 516h32M623 516h32M687 516h24M250 562h54M353 562h42M442 562h24M592 562h42M682 562h32M743 562h42"/></g>
-  <!-- Hierarchy -->
-  <g fill="none" stroke="#24303a" stroke-width="2.25">
-    <path d="M135.5 88C176.1 88 160.4 44 201 44"/>
-    <path d="M59 372C94.7 372 80.8 88 116.5 88"/>
-    <path d="M217.5 280C258.1 280 242.4 234 283 234"/>
-    <path d="M135.5 88C174.6 88 159.4 280 198.5 280"/>
-    <path d="M217.5 280C258.1 280 242.4 326 283 326"/>
-    <path d="M59 372C96.2 372 81.8 418 119 418"/>
-    <path d="M135.5 510C176.1 510 160.4 464 201 464"/>
-    <path d="M59 372C94.7 372 80.8 510 116.5 510"/>
-    <path d="M135.5 510C176.1 510 160.4 556 201 556"/>
+  <!-- System boundary between external clients and multithread space -->
+  <line x1="244" y1="48" x2="244" y2="616" stroke="#cdd2d5" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <!-- Outer left entrypoint / client rail -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="500">
+    <!-- GPT / LogGPT (connected local scoped MCP -> Main + scoped branch) -->
+    <path d="M206 254C266 254 260 128 368 128" fill="none" stroke="#2b5c8f" stroke-width="2.25"/>
+    <path d="M375 128l-11 -5.5v11z" fill="#2b5c8f"/>
+    <path d="M206 254C244 254 242 398 282 398" fill="none" stroke="#2b5c8f" stroke-width="1.85" stroke-opacity="0.72"/>
+    <path d="M288 398l-9 -4.5v9z" fill="#2b5c8f" fill-opacity="0.72"/>
+    <circle cx="200" cy="254" r="5.5" fill="#2b5c8f"/>
+    <text x="184" y="260" text-anchor="end" fill="#24303a">GPT / LogGPT</text>
+    <!-- Log web / PWA (connected local web -> Main) -->
+    <path d="M206 412H282" fill="none" stroke="#24303a" stroke-width="2.5"/>
+    <path d="M288 412l-11 -5.5v11z" fill="#24303a"/>
+    <rect x="194.5" y="406.5" width="11" height="11" rx="2" fill="#24303a"/>
+    <text x="184" y="418" text-anchor="end" fill="#24303a" font-weight="600">Log web / PWA</text>
+    <!-- Claude / Duet (staged / read-only or proposed) -->
+    <path d="M206 492C260 492 268 550 368 550" fill="none" stroke="#6b747b" stroke-width="2" stroke-dasharray="5 5"/>
+    <path d="M364 545.5l9 4.5-9 4.5" fill="none" stroke="#6b747b" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="200" cy="492" r="5" fill="#ffffff" stroke="#6b747b" stroke-width="2"/>
+    <text x="184" y="498" text-anchor="end" fill="#6b747b">Claude / Duet</text>
+    <!-- Muse (proposed / unconnected) -->
+    <path d="M206 562H240" fill="none" stroke="#6b747b" stroke-width="2" stroke-dasharray="4.5 4.5"/>
+    <circle cx="200" cy="562" r="5" fill="#ffffff" stroke="#6b747b" stroke-width="2"/>
+    <text x="184" y="568" text-anchor="end" fill="#6b747b">Muse</text>
+    <!-- Line legend (solid vs dashed) -->
+    <line x1="24" y1="646" x2="46" y2="646" stroke="#24303a" stroke-width="2.25"/>
+    <text x="54" y="652" font-size="16" fill="#24303a">connected</text>
+    <line x1="146" y1="646" x2="168" y2="646" stroke="#6b747b" stroke-width="2" stroke-dasharray="4.5 4"/>
+    <text x="176" y="652" font-size="16" fill="#6b747b">staged</text>
   </g>
-  <!-- The requesting conversation, its workers, and their results -->
-  <path d="M290 234H808" stroke="#0d6e66" stroke-width="3" fill="none"/>
-  <path d="M314 228h13M544 228h13M738 228h17" stroke="#0d6e66" stroke-width="4.5"/><path d="M332 240h34M478 240h58M562 240h26M760 240h40" stroke="#86b7b1" stroke-width="4.5"/>
-  <path d="M438 234C476.4 234 461.6 198 500 198H541" fill="none" stroke="#0d6e66" stroke-width="2" stroke-dasharray="2.5 4.5"/>
-  <path d="M541 198H556C586 198 568 234 598 234" fill="none" stroke="#0d6e66" stroke-width="2.25"/>
-  <circle cx="541" cy="198" r="5.5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
-  <circle cx="598" cy="234" r="5" fill="#0d6e66"/>
-  <path d="M438 234C469.0 234 457.0 166 488 166H553" fill="none" stroke="#0d6e66" stroke-width="2" stroke-dasharray="2.5 4.5"/>
-  <path d="M553 166H592C622 166 604 234 634 234" fill="none" stroke="#0d6e66" stroke-width="2.25"/>
-  <circle cx="553" cy="166" r="5.5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
-  <circle cx="634" cy="234" r="5" fill="#0d6e66"/>
-  <path d="M438 234C461.6 234 452.4 134 476 134H565" fill="none" stroke="#0d6e66" stroke-width="2" stroke-dasharray="2.5 4.5"/>
-  <path d="M565 134H628C658 134 640 234 670 234" fill="none" stroke="#0d6e66" stroke-width="2.25"/>
-  <circle cx="565" cy="134" r="5.5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
-  <circle cx="670" cy="234" r="5" fill="#0d6e66"/>
-  <circle cx="438" cy="234" r="5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
-  <!-- Messages across branches -->
-  <path d="M330 464C380.8 464 361.2 234 412 234" fill="none" stroke="#fff" stroke-width="11" pathLength="100" stroke-dasharray="0 14 72 100"/>
-  <path d="M330 464C380.8 464 361.2 234 412 234" fill="none" stroke="#c04a22" stroke-width="3"/>
-  <circle cx="330" cy="464" r="5" fill="#c04a22"/><path d="M420 234l-14 -7.5v15z" fill="#c04a22"/>
-  <path d="M488 326C541.3 326 520.7 556 574 556" fill="none" stroke="#fff" stroke-width="11" pathLength="100" stroke-dasharray="0 14 72 100"/>
-  <path d="M488 326C541.3 326 520.7 556 574 556" fill="none" stroke="#c04a22" stroke-width="3"/>
-  <circle cx="488" cy="326" r="5" fill="#c04a22"/><path d="M582 556l-14 -7.5v15z" fill="#c04a22"/>
-  <path d="M700 234C750.8 234 731.2 510 782 510" fill="none" stroke="#fff" stroke-width="11" pathLength="100" stroke-dasharray="0 14 72 100"/>
-  <path d="M700 234C750.8 234 731.2 510 782 510" fill="none" stroke="#c04a22" stroke-width="3"/>
-  <circle cx="700" cy="234" r="5" fill="#c04a22"/><path d="M790 510l-14 -7.5v15z" fill="#c04a22"/>
-  <!-- Nodes: root Main, open squares are rooms, solid sheets are artifacts -->
-  <rect x="29" y="357" width="30" height="30" fill="#fff" stroke="#24303a" stroke-width="3"/>
-  <rect x="38" y="366" width="12" height="12" fill="#24303a"/>
-  <path d="M201 34h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
-  <rect x="116.5" y="78.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
-  <path d="M283 224h9l6 6v14h-15z" fill="#0d6e66" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
-  <rect x="198.5" y="270.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
-  <path d="M283 316h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
-  <path d="M119 408h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
-  <path d="M201 454h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
-  <rect x="116.5" y="500.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
-  <path d="M201 546h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
-  <!-- Minimal labels -->
-  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="500">
-    <text x="44" y="344" text-anchor="middle" font-size="20" font-weight="600" fill="#24303a">Main</text>
-    <text x="690" y="146" fill="#0d6e66">workers</text>
-    <rect x="28" y="596.5" width="15" height="15" fill="#fff" stroke="#24303a" stroke-width="2.25"/>
-    <text x="51" y="612" fill="#24303a">rooms</text>
-    <path d="M153 596h8l5 5v11h-13z" fill="#24303a"/>
-    <text x="174" y="612" fill="#24303a">artifacts</text>
-    <text x="308" y="612" fill="#6b747b">conversations</text>
-    <text x="541" y="612" fill="#c04a22">messages</text>
+  <!-- Existing multithread system grammar preserved intact -->
+  <g transform="translate(260, 40)">
+    <!-- Conversations: one line per node, turns alternating above and below -->
+    <g stroke="#cdd2d5" stroke-width="1.5" fill="none">
+      <path d="M44 372H808"/>
+      <path d="M208 44H808"/>
+      <path d="M126 88H808"/>
+      <path d="M208 280H808"/>
+      <path d="M290 326H808"/>
+      <path d="M126 418H808"/>
+      <path d="M208 464H808"/>
+      <path d="M126 510H808"/>
+      <path d="M208 556H808"/>
+    </g>
+    <g fill="none" stroke-width="4.5"><path stroke="#9aa1a6" d="M106 366h13M207 366h17M277 366h17M385 366h10M440 366h13M536 366h10M584 366h17M674 366h17M758 366h10M234 38h13M295 38h13M364 38h17M453 38h13M507 38h10M560 38h17M662 38h17M736 38h13M789 38h10M188 82h10M267 82h17M350 82h10M426 82h13M508 82h10M575 82h10M624 82h10M707 82h13M789 82h10M270 274h10M332 274h10M480 274h10M529 274h10M614 274h17M744 274h13M316 320h10M391 320h17M451 320h13M571 320h13M637 320h10M752 320h17M152 412h17M212 412h17M284 412h17M416 412h13M471 412h17M591 412h10M676 412h10M764 412h13M234 458h17M305 458h10M444 458h17M552 458h10M620 458h10M685 458h10M188 504h10M271 504h17M351 504h13M416 504h17M487 504h10M608 504h10M669 504h10M721 504h10M234 550h10M332 550h13M423 550h13M479 550h17M660 550h17M728 550h10M794 550h10"/><path stroke="#cbd0d3" d="M127 378h54M229 378h32M302 378h32M400 378h24M461 378h32M551 378h24M606 378h54M696 378h32M776 378h24M255 50h24M313 50h42M386 50h54M471 50h24M522 50h24M583 50h54M684 50h42M755 50h24M203 94h54M292 94h32M368 94h32M444 94h54M524 94h42M591 94h24M640 94h42M726 94h54M288 286h32M400 286h54M496 286h24M547 286h42M637 286h42M765 286h32M332 332h24M413 332h24M534 332h24M592 332h32M653 332h42M174 424h24M235 424h24M376 424h24M434 424h24M545 424h32M609 424h54M692 424h24M256 470h24M376 470h42M469 470h54M570 470h24M636 470h24M204 516h42M293 516h32M370 516h32M439 516h32M560 516h32M623 516h32M687 516h24M250 562h54M353 562h42M442 562h24M592 562h42M682 562h32M743 562h42"/></g>
+    <!-- Hierarchy -->
+    <g fill="none" stroke="#24303a" stroke-width="2.25">
+      <path d="M135.5 88C176.1 88 160.4 44 201 44"/>
+      <path d="M59 372C94.7 372 80.8 88 116.5 88"/>
+      <path d="M217.5 280C258.1 280 242.4 234 283 234"/>
+      <path d="M135.5 88C174.6 88 159.4 280 198.5 280"/>
+      <path d="M217.5 280C258.1 280 242.4 326 283 326"/>
+      <path d="M59 372C96.2 372 81.8 418 119 418"/>
+      <path d="M135.5 510C176.1 510 160.4 464 201 464"/>
+      <path d="M59 372C94.7 372 80.8 510 116.5 510"/>
+      <path d="M135.5 510C176.1 510 160.4 556 201 556"/>
+    </g>
+    <!-- The requesting conversation, its workers, and their results -->
+    <path d="M290 234H808" stroke="#0d6e66" stroke-width="3" fill="none"/>
+    <path d="M314 228h13M544 228h13M738 228h17" stroke="#0d6e66" stroke-width="4.5"/><path d="M332 240h34M478 240h58M562 240h26M760 240h40" stroke="#86b7b1" stroke-width="4.5"/>
+    <path d="M438 234C476.4 234 461.6 198 500 198H541" fill="none" stroke="#0d6e66" stroke-width="2" stroke-dasharray="2.5 4.5"/>
+    <path d="M541 198H556C586 198 568 234 598 234" fill="none" stroke="#0d6e66" stroke-width="2.25"/>
+    <circle cx="541" cy="198" r="5.5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
+    <circle cx="598" cy="234" r="5" fill="#0d6e66"/>
+    <path d="M438 234C469.0 234 457.0 166 488 166H553" fill="none" stroke="#0d6e66" stroke-width="2" stroke-dasharray="2.5 4.5"/>
+    <path d="M553 166H592C622 166 604 234 634 234" fill="none" stroke="#0d6e66" stroke-width="2.25"/>
+    <circle cx="553" cy="166" r="5.5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
+    <circle cx="634" cy="234" r="5" fill="#0d6e66"/>
+    <path d="M438 234C461.6 234 452.4 134 476 134H565" fill="none" stroke="#0d6e66" stroke-width="2" stroke-dasharray="2.5 4.5"/>
+    <path d="M565 134H628C658 134 640 234 670 234" fill="none" stroke="#0d6e66" stroke-width="2.25"/>
+    <circle cx="565" cy="134" r="5.5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
+    <circle cx="670" cy="234" r="5" fill="#0d6e66"/>
+    <circle cx="438" cy="234" r="5" fill="#fff" stroke="#0d6e66" stroke-width="2.25"/>
+    <!-- Messages across branches -->
+    <path d="M330 464C380.8 464 361.2 234 412 234" fill="none" stroke="#fff" stroke-width="11" pathLength="100" stroke-dasharray="0 14 72 100"/>
+    <path d="M330 464C380.8 464 361.2 234 412 234" fill="none" stroke="#c04a22" stroke-width="3"/>
+    <circle cx="330" cy="464" r="5" fill="#c04a22"/><path d="M420 234l-14 -7.5v15z" fill="#c04a22"/>
+    <path d="M488 326C541.3 326 520.7 556 574 556" fill="none" stroke="#fff" stroke-width="11" pathLength="100" stroke-dasharray="0 14 72 100"/>
+    <path d="M488 326C541.3 326 520.7 556 574 556" fill="none" stroke="#c04a22" stroke-width="3"/>
+    <circle cx="488" cy="326" r="5" fill="#c04a22"/><path d="M582 556l-14 -7.5v15z" fill="#c04a22"/>
+    <path d="M700 234C750.8 234 731.2 510 782 510" fill="none" stroke="#fff" stroke-width="11" pathLength="100" stroke-dasharray="0 14 72 100"/>
+    <path d="M700 234C750.8 234 731.2 510 782 510" fill="none" stroke="#c04a22" stroke-width="3"/>
+    <circle cx="700" cy="234" r="5" fill="#c04a22"/><path d="M790 510l-14 -7.5v15z" fill="#c04a22"/>
+    <!-- Nodes: root Main, open squares are rooms, solid sheets are artifacts -->
+    <rect x="29" y="357" width="30" height="30" fill="#fff" stroke="#24303a" stroke-width="3"/>
+    <rect x="38" y="366" width="12" height="12" fill="#24303a"/>
+    <path d="M201 34h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+    <rect x="116.5" y="78.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
+    <path d="M283 224h9l6 6v14h-15z" fill="#0d6e66" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+    <rect x="198.5" y="270.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
+    <path d="M283 316h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+    <path d="M119 408h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+    <path d="M201 454h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+    <rect x="116.5" y="500.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
+    <path d="M201 546h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+    <!-- Minimal labels -->
+    <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="500">
+      <text x="44" y="344" text-anchor="middle" font-size="20" font-weight="600" fill="#24303a">Main</text>
+      <text x="690" y="146" fill="#0d6e66">workers</text>
+      <rect x="28" y="596.5" width="15" height="15" fill="#fff" stroke="#24303a" stroke-width="2.25"/>
+      <text x="51" y="612" fill="#24303a">rooms</text>
+      <path d="M153 596h8l5 5v11h-13z" fill="#24303a"/>
+      <text x="174" y="612" fill="#24303a">artifacts</text>
+      <text x="308" y="612" fill="#6b747b">conversations</text>
+      <text x="541" y="612" fill="#c04a22">messages</text>
+    </g>
   </g>
 </svg>

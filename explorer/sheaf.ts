@@ -3,6 +3,7 @@
 // temporary worker spurs (runs leaving a thread and returning), and cross-branch overlap curves with multi-valued
 // Omega truth states (incorporated | read | submitted | queued | unknown) computed strictly from SQLite records.
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { readMcpClients } from "../server/mesh-stream.ts";
 
 const DAY = 86_400_000;
 const MAX_TURNS_PER_NODE = 64;
@@ -63,6 +64,33 @@ export interface SheafNode {
 	waits: number;
 }
 
+export type SheafClientKind = "web" | "mcp";
+export type SheafClientStatus = "connected" | "scoped" | "historical";
+
+export interface SheafClientEvidence {
+	thread: number;
+	count: number;
+	lastAt: number;
+	preview?: string;
+}
+
+export interface SheafClient {
+	id: string;
+	label: string;
+	kind: SheafClientKind;
+	status: SheafClientStatus;
+	readOnly: boolean;
+	/** Currently authorized read grant thread IDs (strictly current grant; never unioned with historical provenance). */
+	threads: number[];
+	/** Currently authorized send grant thread IDs, intersected with current read grant `threads`. */
+	send: number[];
+	/** Threads with prior observed MCP activity in window that are NOT in current `threads` (revoked/narrowed). */
+	historicalThreads: number[];
+	evidence: SheafClientEvidence[];
+	lastAt: number | null;
+	eventCount: number;
+}
+
 export interface SheafData {
 	since: number;
 	now: number;
@@ -71,10 +99,12 @@ export interface SheafData {
 	nodes: SheafNode[];
 	workers: SheafWorker[];
 	edges: SheafEdge[];
+	clients: SheafClient[];
 	counts: {
 		states: Record<SheafState, number>;
 		truths: Record<OmegaTruth, number>;
 		activeWorkers: number;
+		clients: number;
 	};
 }
 
@@ -135,6 +165,11 @@ const senderFromBy = (by: string | null | undefined, root: number): number | nul
 	if (m) return Number(m[1]);
 	if (s.startsWith("log (main chat)")) return root;
 	return null;
+};
+
+const mcpClientFromBy = (by: string | null | undefined): string | null => {
+	const m = /^MCP app\s+([^\s/]+)/i.exec(String(by ?? ""));
+	return m ? m[1] : null;
 };
 
 const cleanPreview = (raw: unknown): string => {
@@ -203,6 +238,7 @@ const compressTurns = (list: SheafTurn[], since: number, now: number): SheafTurn
 
 export const sheaf = ({
 	dbPath,
+	home,
 	rooms,
 	items,
 	todos,
@@ -210,6 +246,7 @@ export const sheaf = ({
 	root = 1,
 }: {
 	dbPath: string;
+	home?: string;
 	rooms: Item[];
 	items: Item[];
 	todos: Todo[];
@@ -330,6 +367,10 @@ export const sheaf = ({
 		const lastAtMap = new Map<number, number>();
 		const deliveredByThread = new Map<number, DeliveredInfo[]>();
 		const assistantSeqByThread = new Map<number, number[]>();
+		// Real local web & delegated MCP boundary provenance (only observed records in window)
+		let webUserTurns = 0;
+		let lastWebAt: number | null = null;
+		const mcpEvidence = new Map<string, Map<number, { count: number; lastAt: number; preview?: string }>>();
 		// Verifiable downstream writes per thread: { entryId, at, label }
 		const writesByThread = new Map<number, Array<{ entryId: number; at: number; label: string }>>();
 		const pushWrite = (cid: number, entryId: number, at: number, label: string) => {
@@ -404,7 +445,29 @@ export const sheaf = ({
 				list.push({ at: ts, side: "in", w });
 				if (ts > (lastAtMap.get(cid) ?? 0)) lastAtMap.set(cid, ts);
 
+				if (kind === "log.user") {
+					webUserTurns++;
+					if (lastWebAt === null || ts > lastWebAt) lastWebAt = ts;
+				}
+
 				if (kind === "log.third") {
+					const byStr = r.data_by ? String(r.data_by) : null;
+					const mcpId = mcpClientFromBy(byStr);
+					if (mcpId) {
+						let perThread = mcpEvidence.get(mcpId);
+						if (!perThread) mcpEvidence.set(mcpId, (perThread = new Map()));
+						const prev = perThread.get(cid);
+						const preview = cleanPreview(r.data_text);
+						if (!prev) {
+							perThread.set(cid, { count: 1, lastAt: ts, ...(preview ? { preview } : {}) });
+						} else {
+							prev.count++;
+							if (ts >= prev.lastAt) {
+								prev.lastAt = ts;
+								if (preview) prev.preview = preview;
+							}
+						}
+					}
 					const letters = safeJson<Array<Record<string, unknown>>>(r.letters ? String(r.letters) : null, []);
 					const bbIds: number[] = [];
 					const mailIds: string[] = [];
@@ -421,7 +484,7 @@ export const sheaf = ({
 						id,
 						commitSeq,
 						at: ts,
-						from: senderFromBy(r.data_by ? String(r.data_by) : null, root),
+						from: senderFromBy(byStr, root),
 						kind: String(r.data_kind ?? "tell"),
 						requestId: r.req_id ? String(r.req_id) : null,
 						bbIds,
@@ -617,6 +680,84 @@ export const sheaf = ({
 			incidentThreads.add(e.to);
 		}
 
+		// 7b. Real boundary clients: built-in Log web / PWA + public grant metadata (never tokens/hashes) + observed MCP provenance.
+		// Strictly separate CURRENT authorization (`threads`, `send`) from historical-only provenance (`historicalThreads`).
+		const clients: SheafClient[] = [
+			{
+				id: "log-web",
+				label: "Log web / PWA",
+				kind: "web",
+				status: "connected",
+				readOnly: false,
+				threads: [root],
+				send: [root],
+				historicalThreads: [],
+				evidence: webUserTurns > 0 && lastWebAt !== null ? [{ thread: root, count: webUserTurns, lastAt: lastWebAt }] : [],
+				lastAt: lastWebAt,
+				eventCount: webUserTurns,
+			},
+		];
+		const seenClientIds = new Set<string>(["log-web"]);
+		const grants = home ? readMcpClients(home) : [];
+		for (const g of grants) {
+			if (seenClientIds.has(g.id)) continue;
+			seenClientIds.add(g.id);
+			const evMap = mcpEvidence.get(g.id);
+			const evidence: SheafClientEvidence[] = evMap
+				? [...evMap.entries()]
+						.filter(([tid]) => known.has(tid))
+						.map(([thread, v]) => ({ thread, count: v.count, lastAt: v.lastAt, ...(v.preview ? { preview: v.preview } : {}) }))
+						.sort((a, b) => b.lastAt - a.lastAt)
+				: [];
+			const grantedThreads = [...new Set(g.threads.filter((tid) => known.has(tid)))];
+			const readSet = new Set(grantedThreads);
+			const grantedSend = [...new Set(g.send.filter((tid) => readSet.has(tid)))];
+			const historicalThreads = evidence.map((e) => e.thread).filter((tid) => !readSet.has(tid));
+			const currentEvidenceCount = evidence.filter((e) => readSet.has(e.thread)).reduce((sum, e) => sum + e.count, 0);
+			const eventCount = evidence.reduce((sum, e) => sum + e.count, 0);
+			const lastAt = evidence.length ? Math.max(...evidence.map((e) => e.lastAt)) : null;
+			for (const e of evidence) incidentThreads.add(e.thread);
+			clients.push({
+				id: g.id,
+				label: g.id,
+				kind: "mcp",
+				status: grantedThreads.length === 0 ? "historical" : currentEvidenceCount > 0 ? "connected" : "scoped",
+				readOnly: grantedSend.length === 0,
+				threads: grantedThreads,
+				send: grantedSend,
+				historicalThreads,
+				evidence,
+				lastAt,
+				eventCount,
+			});
+		}
+		for (const [mcpId, evMap] of mcpEvidence) {
+			if (seenClientIds.has(mcpId)) continue;
+			seenClientIds.add(mcpId);
+			const evidence: SheafClientEvidence[] = [...evMap.entries()]
+				.filter(([tid]) => known.has(tid))
+				.map(([thread, v]) => ({ thread, count: v.count, lastAt: v.lastAt, ...(v.preview ? { preview: v.preview } : {}) }))
+				.sort((a, b) => b.lastAt - a.lastAt);
+			if (!evidence.length) continue;
+			const historicalThreads = evidence.map((e) => e.thread);
+			const eventCount = evidence.reduce((sum, e) => sum + e.count, 0);
+			const lastAt = Math.max(...evidence.map((e) => e.lastAt));
+			for (const e of evidence) incidentThreads.add(e.thread);
+			clients.push({
+				id: mcpId,
+				label: mcpId,
+				kind: "mcp",
+				status: "historical",
+				readOnly: true,
+				threads: [],
+				send: [],
+				historicalThreads,
+				evidence,
+				lastAt,
+				eventCount,
+			});
+		}
+
 		// 8. Todos per owner thread (open + gated/overdue)
 		const openTodos = todos.filter((t) => t.status !== "done");
 		const ownerOf = (t: Todo) => (typeof t.owner === "number" ? t.owner : Number(t.owner) || root);
@@ -695,10 +836,12 @@ export const sheaf = ({
 			nodes,
 			workers,
 			edges: trimmedEdges,
+			clients,
 			counts: {
 				states: stateCounts,
 				truths: truthCounts,
 				activeWorkers: workers.filter((w) => w.ended === null && (w.status === "running" || w.status === "queued" || w.status === "active")).length,
+				clients: clients.length,
 			},
 		};
 	} finally {

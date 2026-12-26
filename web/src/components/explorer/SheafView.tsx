@@ -15,6 +15,7 @@ import {
   TRUTH_META,
   useSheaf,
   type OmegaTruth,
+  type SheafClient,
   type SheafEdge,
   type SheafState,
   type SheafWorker,
@@ -24,7 +25,12 @@ import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
 type Span = "1" | "7" | "30"
-type HoverTarget = { kind: "node"; id: number } | { kind: "edge"; edge: SheafEdge } | { kind: "worker"; worker: SheafWorker } | null
+type HoverTarget =
+  | { kind: "node"; id: number }
+  | { kind: "edge"; edge: SheafEdge }
+  | { kind: "worker"; worker: SheafWorker }
+  | { kind: "client"; id: string }
+  | null
 
 export function SheafView() {
   const [savedSpan, setSpan] = useView<string>("sheaf.days", "1")
@@ -64,6 +70,7 @@ export function SheafView() {
   }
 
   const byId = useMemo(() => new Map((data?.nodes ?? []).map((n) => [n.id, n])), [data])
+  const clientById = useMemo(() => new Map<string, SheafClient>((data?.clients ?? []).map((c) => [c.id, c])), [data])
 
   const layout = useMemo(
     () => (data ? buildSheafLayout({ data, byId, query, stateFilter, truthFilter, showAll, collapsed, days }) : null),
@@ -79,6 +86,13 @@ export function SheafView() {
         : null
   const focusEdgeId = activeTarget?.kind === "edge" ? activeTarget.edge.id : null
   const focusWorkerId = activeTarget?.kind === "worker" ? activeTarget.worker.id : null
+  const focusClientId = activeTarget?.kind === "client" ? activeTarget.id : null
+  const focusedClientTargets = useMemo(() => {
+    if (!focusClientId || !layout) return null
+    const pc = layout.placedClients.find((c) => c.client.id === focusClientId)
+    if (!pc) return null
+    return new Set(pc.edges.map((e) => e.targetRow.node.id))
+  }, [focusClientId, layout])
 
   const openWorker = (w: SheafWorker) => {
     openModal({ kind: "sheet", cel: w.cel ? { label: w.cel } : { worker: w.name } })
@@ -86,7 +100,7 @@ export function SheafView() {
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col [--sheaf-inc:#c04a22] [--sheaf-read:#475569] [--sheaf-sub:#0284c7] [--sheaf-que:#d97706] [--sheaf-unk:#94a3b8] [--sheaf-teal:#0d6e66] [--sheaf-ink:#24303a] [--sheaf-axis:#cbd5e1] dark:[--sheaf-inc:#ea7043] dark:[--sheaf-read:#94a3b8] dark:[--sheaf-sub:#38bdf8] dark:[--sheaf-que:#f59e0b] dark:[--sheaf-unk:#64748b] dark:[--sheaf-teal:#2dd4bf] dark:[--sheaf-ink:#e2e8f0] dark:[--sheaf-axis:#334155]"
+      className="flex min-h-0 flex-1 flex-col [--sheaf-inc:#c04a22] [--sheaf-read:#475569] [--sheaf-sub:#0284c7] [--sheaf-que:#d97706] [--sheaf-unk:#94a3b8] [--sheaf-teal:#0d6e66] [--sheaf-client:#2b5c8f] [--sheaf-ink:#24303a] [--sheaf-axis:#cbd5e1] dark:[--sheaf-inc:#ea7043] dark:[--sheaf-read:#94a3b8] dark:[--sheaf-sub:#38bdf8] dark:[--sheaf-que:#f59e0b] dark:[--sheaf-unk:#64748b] dark:[--sheaf-teal:#2dd4bf] dark:[--sheaf-client:#60a5fa] dark:[--sheaf-ink:#e2e8f0] dark:[--sheaf-axis:#334155]"
       data-sheaf
     >
       {/* Top control bar */}
@@ -277,17 +291,138 @@ export function SheafView() {
                     </text>
                   </g>
                 ))}
+                {layout.hasClients && (
+                  <>
+                    <text x={12} y={16} className="fill-muted-foreground font-mono text-[10px] tracking-wider uppercase">
+                      clients
+                    </text>
+                    <line
+                      x1={layout.BOUNDARY_X}
+                      y1={24}
+                      x2={layout.BOUNDARY_X}
+                      y2={layout.totalH - 12}
+                      stroke="var(--sheaf-axis)"
+                      strokeWidth={1.25}
+                      strokeDasharray="3 4"
+                    />
+                  </>
+                )}
                 <text x={layout.NODE_X0 - 8} y={16} className="fill-muted-foreground font-mono text-[10px] tracking-wider uppercase">
                   base space X
                 </text>
               </g>
 
+              {/* Layer 0b: Boundary clients (Log web / PWA + real scoped MCP grants & provenance) */}
+              {layout.hasClients && (
+                <g data-sheaf-clients>
+                  {layout.placedClients.map((pc) => {
+                    const c = pc.client
+                    const isWeb = c.kind === "web"
+                    const isHistorical = c.status === "historical"
+                    const isConnected = c.status === "connected"
+                    const isClientFocused = focusClientId === c.id
+                    const touchesFocusedNode = focusNodeId != null && pc.edges.some((e) => e.targetRow.node.id === focusNodeId)
+                    const anyFocus = focusClientId != null || focusNodeId != null || focusEdgeId != null || focusWorkerId != null
+                    const opacity = anyFocus ? (isClientFocused || touchesFocusedNode ? 1 : 0.18) : isHistorical ? 0.62 : 0.96
+                    const baseStroke = isWeb ? "var(--sheaf-ink)" : isHistorical ? "var(--sheaf-unk)" : "var(--sheaf-client)"
+
+                    return (
+                      <g
+                        key={`client-${c.id}`}
+                        data-sheaf-client={c.id}
+                        opacity={opacity}
+                        className="cursor-pointer transition-opacity duration-150"
+                        onMouseEnter={() => setHovered({ kind: "client", id: c.id })}
+                        onMouseLeave={() => setHovered((h) => (h?.kind === "client" && h.id === c.id ? null : h))}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setPinned((p) => (p?.kind === "client" && p.id === c.id ? null : { kind: "client", id: c.id }))
+                        }}
+                      >
+                        <rect x={4} y={pc.y - 12} width={layout.CLIENT_X + 6} height={24} fill="transparent" />
+                        {pc.edges.map((ce) => {
+                          const targetX = layout.NODE_X0 + Math.min(ce.targetRow.depth, 5) * layout.STEP_X - (ce.targetRow.node.id === data?.root ? 12 : 9)
+                          const x1 = layout.CLIENT_X + 6
+                          const y1 = pc.y
+                          const x2 = targetX
+                          const y2 = ce.targetRow.y
+                          const cx1 = layout.BOUNDARY_X + 2
+                          const cx2 = Math.max(layout.BOUNDARY_X + 6, x2 - 22)
+                          const d = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`
+                          // Solid active packet edge requires local web or observed activity on a currently granted thread.
+                          // Current grant without observed packets uses dashed client stroke (scoped); historical-only uses dotted neutral.
+                          const isEdgeHist = ce.edgeKind === "historical"
+                          const isEdgeSolid = ce.edgeKind === "web" || ce.edgeKind === "active"
+                          const edgeStroke = isEdgeHist ? "var(--sheaf-unk)" : baseStroke
+                          const edgeDash = isEdgeSolid ? undefined : isEdgeHist ? "2 3.5" : "5 3.5"
+                          const edgeHighlight = isClientFocused || focusNodeId === ce.targetRow.node.id
+                          return (
+                            <g key={`ce-${c.id}-${ce.targetRow.node.id}`}>
+                              <path
+                                d={d}
+                                fill="none"
+                                stroke={edgeStroke}
+                                strokeWidth={edgeHighlight ? 2.2 : isEdgeSolid ? 1.7 : isEdgeHist ? 1.25 : 1.45}
+                                strokeDasharray={edgeDash}
+                                strokeOpacity={isEdgeSolid ? (edgeHighlight ? 1 : 0.84) : isEdgeHist ? 0.6 : 0.78}
+                              />
+                              {isEdgeSolid ? (
+                                <path d={`M ${x2 + 2} ${y2} L ${x2 - 5} ${y2 - 3.2} V ${y2 + 3.2} Z`} fill={edgeStroke} fillOpacity={edgeHighlight ? 1 : 0.88} />
+                              ) : isEdgeHist ? (
+                                <circle cx={x2 - 1} cy={y2} r={2.4} fill="var(--background)" stroke={edgeStroke} strokeWidth={1.35} />
+                              ) : (
+                                <path d={`M ${x2 - 4.5} ${y2 - 3} L ${x2 + 1} ${y2} L ${x2 - 4.5} ${y2 + 3}`} fill="none" stroke={edgeStroke} strokeWidth={1.45} />
+                              )}
+                            </g>
+                          )
+                        })}
+
+                        {isWeb ? (
+                          <rect
+                            x={layout.CLIENT_X - 4.5}
+                            y={pc.y - 4.5}
+                            width={9}
+                            height={9}
+                            rx={2}
+                            fill={baseStroke}
+                          />
+                        ) : (
+                          <circle
+                            cx={layout.CLIENT_X}
+                            cy={pc.y}
+                            r={4.5}
+                            fill={isConnected ? baseStroke : "var(--background)"}
+                            stroke={baseStroke}
+                            strokeWidth={1.85}
+                            strokeDasharray={isHistorical ? "2 2" : undefined}
+                          />
+                        )}
+
+                        <text
+                          x={layout.CLIENT_X - 10}
+                          y={pc.y + 3.5}
+                          textAnchor="end"
+                          className={cn(
+                            "text-[11px]",
+                            isWeb ? "font-semibold" : "font-medium",
+                            isClientFocused ? "fill-foreground underline" : isHistorical ? "fill-muted-foreground italic" : "fill-foreground/90",
+                          )}
+                        >
+                          {trunc(c.label, 14)}
+                        </text>
+                      </g>
+                    )
+                  })}
+                </g>
+              )}
+
               {/* Layer 1: Conversation stalk axes & turn ticks */}
               <g>
                 {layout.rows.map((r) => {
                   const n = r.node
-                  const isFocused = focusNodeId === n.id
+                  const isFocused = focusNodeId === n.id || Boolean(focusedClientTargets?.has(n.id))
                   const isDimmed =
+                    (focusClientId != null && !focusedClientTargets?.has(n.id)) ||
                     (focusNodeId != null &&
                       !isFocused &&
                       !layout.visEdges.some(
@@ -304,7 +439,14 @@ export function SheafView() {
                   return (
                     <g key={`stalk-${n.id}`} opacity={opacity} className="transition-opacity duration-150">
                       {isFocused && (
-                        <rect x={4} y={r.y - 16} width={layout.SVG_W - 8} height={32} rx={6} className="fill-muted/45" />
+                        <rect
+                          x={layout.hasClients ? layout.BOUNDARY_X + 4 : 4}
+                          y={r.y - 16}
+                          width={layout.SVG_W - (layout.hasClients ? layout.BOUNDARY_X + 8 : 8)}
+                          height={32}
+                          rx={6}
+                          className="fill-muted/45"
+                        />
                       )}
                       <line
                         x1={layout.TRACK_X0}
@@ -368,7 +510,7 @@ export function SheafView() {
                     const xShoulderL = Math.min(xMid - 4, xStart + 14)
                     const xShoulderR = Math.max(xMid + 4, xEnd - 14)
                     const isFocused = focusWorkerId === w.id || focusNodeId === r.node.id
-                    const isDimmed = (focusNodeId != null || focusEdgeId != null || focusWorkerId != null) && !isFocused
+                    const isDimmed = (focusNodeId != null || focusEdgeId != null || focusWorkerId != null || focusClientId != null) && !isFocused
                     const color = failedW ? "#dc2626" : "var(--sheaf-teal)"
                     return (
                       <g
@@ -426,7 +568,7 @@ export function SheafView() {
 
                   const incident = focusNodeId != null && (fromRow.node.id === focusNodeId || toRow.node.id === focusNodeId)
                   const exact = focusEdgeId === edge.id
-                  const anyFocus = focusNodeId != null || focusEdgeId != null || focusWorkerId != null
+                  const anyFocus = focusNodeId != null || focusEdgeId != null || focusWorkerId != null || focusClientId != null
                   const isOlder = idx < layout.visEdges.length - 36
                   const baseOpacity =
                     edge.truth === "queued" || edge.truth === "submitted"
@@ -480,7 +622,8 @@ export function SheafView() {
                   const n = r.node
                   const nx = layout.NODE_X0 + Math.min(r.depth, 5) * layout.STEP_X
                   const isRoot = n.id === data?.root
-                  const isFocused = focusNodeId === n.id
+                  const isFocused = focusNodeId === n.id || Boolean(focusedClientTargets?.has(n.id))
+                  const isClientDimmed = focusClientId != null && !focusedClientTargets?.has(n.id)
                   const isRunning = n.state === "running"
                   const isGated = n.state === "gated"
                   const isBlocked = n.state === "blocked"
@@ -492,7 +635,7 @@ export function SheafView() {
                   return (
                     <g
                       key={`node-${n.id}`}
-                      opacity={isMuted && !isFocused ? 0.52 : 1}
+                      opacity={isClientDimmed ? 0.25 : isMuted && !isFocused ? 0.52 : 1}
                       onMouseEnter={() => setHovered({ kind: "node", id: n.id })}
                       onMouseLeave={() => setHovered((h) => (h?.kind === "node" && h.id === n.id ? null : h))}
                     >
@@ -578,7 +721,79 @@ export function SheafView() {
 
       {/* Concise local detail bar (Tufte footer HUD) */}
       <div className="shrink-0 border-t bg-muted/25 px-3 py-2 text-xs sm:px-5" data-sheaf-detail>
-        {activeTarget?.kind === "node" ? (() => {
+        {activeTarget?.kind === "client" ? (() => {
+          const c = clientById.get(activeTarget.id)
+          if (!c) return null
+          const pc = layout?.placedClients.find((x) => x.client.id === c.id)
+          const latestEv = c.evidence[0]
+          const historicalIds = c.historicalThreads ?? []
+          const scopeBadge =
+            c.kind === "web"
+              ? "local web"
+              : c.status === "historical"
+                ? "historical · no active grant"
+                : c.readOnly
+                  ? "MCP read-only"
+                  : "MCP read + send"
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="font-medium text-foreground">{c.label}</span>
+                <span
+                  className={cn(
+                    "rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
+                    c.status === "historical"
+                      ? "bg-muted text-muted-foreground"
+                      : "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+                  )}
+                >
+                  {scopeBadge}
+                </span>
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {c.threads.length > 0 ? `${c.threads.length} granted` : "0 granted"}
+                  {historicalIds.length > 0 ? ` · ${historicalIds.length} historical` : ""}
+                  {c.eventCount > 0 ? ` · ${c.eventCount} ${c.kind === "web" ? "turns" : "MCP msgs"}` : " · no msgs in window"}
+                  {c.lastAt ? ` · ${fmtRel(c.lastAt, data?.now)}` : ""}
+                  {pc && pc.hiddenTargets > 0 ? ` · +${pc.hiddenTargets} muted` : ""}
+                </span>
+                {latestEv?.preview && <span className="max-w-sm truncate text-muted-foreground">{latestEv.preview}</span>}
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {c.threads.slice(0, 4).map((tid) => {
+                  const tn = byId.get(tid)
+                  const canSend = c.kind === "web" || c.send.includes(tid)
+                  return (
+                    <button
+                      key={`cur-${tid}`}
+                      type="button"
+                      onClick={() => openThread(tid)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                    >
+                      <span>{tn?.title ?? `#${tid}`}</span>
+                      {c.kind === "mcp" && <span className="font-mono text-[9.5px] text-muted-foreground">{canSend ? "rw" : "r"}</span>}
+                      <ArrowUpRight className="size-3" />
+                    </button>
+                  )
+                })}
+                {historicalIds.slice(0, 3).map((tid) => {
+                  const tn = byId.get(tid)
+                  return (
+                    <button
+                      key={`hist-${tid}`}
+                      type="button"
+                      onClick={() => openThread(tid)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed bg-background/60 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <span>{tn?.title ?? `#${tid}`}</span>
+                      <span className="font-mono text-[9.5px]">past</span>
+                      <ArrowUpRight className="size-3" />
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )
+        })() : activeTarget?.kind === "node" ? (() => {
           const n = byId.get(activeTarget.id)
           if (!n) return null
           const inc = data?.edges.filter((e) => e.from === n.id || e.to === n.id).length ?? 0
@@ -665,11 +880,11 @@ export function SheafView() {
         })() : (
           <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
             <span>
-              <span className="font-medium text-foreground">Sheaf</span> — click any room, artifact, or worker to open it; hover or click a curve to inspect its Ω truth state.
+              <span className="font-medium text-foreground">Sheaf</span> — click any client, room, artifact, or worker to inspect or open it; hover or click a curve for its Ω truth state.
             </span>
             {data && (
               <span className="font-mono text-[11px] tabular-nums">
-                {layout?.rows.length ?? 0}/{data.nodes.length} nodes · {data.workers.length} workers · {data.edges.length} cross-branch edges
+                {data.clients?.length ? `${data.clients.length} clients · ` : ""}{layout?.rows.length ?? 0}/{data.nodes.length} nodes · {data.workers.length} workers · {data.edges.length} cross-branch edges
               </span>
             )}
           </div>
