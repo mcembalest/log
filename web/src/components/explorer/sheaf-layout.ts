@@ -48,7 +48,8 @@ export type SheafNode = {
   waits: number
 }
 export type SheafClientKind = "web" | "mcp"
-export type SheafClientStatus = "connected" | "scoped" | "provenance"
+export type SheafClientStatus = "connected" | "scoped" | "historical"
+export type SheafClientEdgeKind = "web" | "active" | "scoped" | "historical"
 export type SheafClientEvidence = {
   thread: number
   count: number
@@ -63,6 +64,7 @@ export type SheafClient = {
   readOnly: boolean
   threads: number[]
   send: number[]
+  historicalThreads?: number[]
   evidence: SheafClientEvidence[]
   lastAt: number | null
   eventCount: number
@@ -96,6 +98,7 @@ export type FlatRow = {
 export type PlacedClientEdge = {
   targetRow: FlatRow
   targetId: number
+  edgeKind: SheafClientEdgeKind
   canSend: boolean
   evidence?: SheafClientEvidence
 }
@@ -257,6 +260,7 @@ export function buildSheafLayout(opts: {
     for (const c of data.clients) {
       if (c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)) {
         for (const tid of c.threads) clientMatchThreadIds.add(tid)
+        for (const tid of c.historicalThreads ?? []) clientMatchThreadIds.add(tid)
       }
     }
   }
@@ -354,11 +358,11 @@ export function buildSheafLayout(opts: {
     curY += BASE_ROW_H
   }
 
-  // Place boundary clients on the outer left rail when present, drawing edges ONLY to granted/evidenced visible rows.
+  // Place boundary clients on the outer left rail when present, strictly separating current grants from historical provenance.
   const rawClients = (data.clients ?? []).filter((c) => {
     if (!q) return true
     if (c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)) return true
-    return c.threads.some((tid) => {
+    return [...c.threads, ...(c.historicalThreads ?? [])].some((tid) => {
       const anc = visibleAncestor.get(tid)
       return anc != null && rowById.has(anc)
     })
@@ -374,29 +378,48 @@ export function buildSheafLayout(opts: {
   const TRACK_X1 = SVG_W - 24
 
   const rootRow = rowById.get(data.root)
-  const statusRank: Record<SheafClientStatus, number> = { connected: 0, provenance: 1, scoped: 2 }
+  const statusRank: Record<SheafClientStatus, number> = { connected: 0, scoped: 1, historical: 2 }
+  const edgeKindRank: Record<SheafClientEdgeKind, number> = { web: 3, active: 2, scoped: 1, historical: 0 }
   const preClients = rawClients.map((client) => {
     const evByThread = new Map(client.evidence.map((e) => [e.thread, e]))
-    const sendSet = new Set(client.send)
+    const readSet = new Set(client.threads)
+    const sendSet = new Set(client.send.filter((tid) => readSet.has(tid)))
+    const historicalIds = client.historicalThreads ?? client.evidence.map((e) => e.thread).filter((tid) => !readSet.has(tid))
     const edgeByRow = new Map<number, PlacedClientEdge>()
     let hiddenTargets = 0
-    for (const tid of client.threads) {
+
+    const addTarget = (tid: number, isCurrentGrant: boolean) => {
       const anc = visibleAncestor.get(tid)
       const row = anc != null ? rowById.get(anc) : undefined
       if (!row) {
-        hiddenTargets++
-        continue
+        if (isCurrentGrant) hiddenTargets++
+        return
       }
       const ev = evByThread.get(tid)
-      const canSend = client.kind === "web" || sendSet.has(tid)
+      const canSend = isCurrentGrant && (client.kind === "web" || sendSet.has(tid))
+      const edgeKind: SheafClientEdgeKind =
+        client.kind === "web"
+          ? "web"
+          : !isCurrentGrant
+            ? "historical"
+            : ev
+              ? "active"
+              : "scoped"
       const prev = edgeByRow.get(row.node.id)
       if (!prev) {
-        edgeByRow.set(row.node.id, { targetRow: row, targetId: tid, canSend, ...(ev ? { evidence: ev } : {}) })
+        edgeByRow.set(row.node.id, { targetRow: row, targetId: tid, edgeKind, canSend, ...(ev ? { evidence: ev } : {}) })
       } else {
+        if (edgeKindRank[edgeKind] > edgeKindRank[prev.edgeKind]) prev.edgeKind = edgeKind
         if (canSend) prev.canSend = true
         if (ev && (!prev.evidence || ev.lastAt > prev.evidence.lastAt)) prev.evidence = ev
       }
     }
+
+    for (const tid of client.threads) addTarget(tid, true)
+    for (const tid of historicalIds) {
+      if (!readSet.has(tid)) addTarget(tid, false)
+    }
+
     const edges = [...edgeByRow.values()].sort((a, b) => a.targetRow.y - b.targetRow.y)
     const idealY = edges.length
       ? edges.reduce((s, e) => s + e.targetRow.y, 0) / edges.length

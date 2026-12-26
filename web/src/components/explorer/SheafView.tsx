@@ -318,12 +318,13 @@ export function SheafView() {
                   {layout.placedClients.map((pc) => {
                     const c = pc.client
                     const isWeb = c.kind === "web"
-                    const isActive = c.status === "connected" || c.status === "provenance"
+                    const isHistorical = c.status === "historical"
+                    const isConnected = c.status === "connected"
                     const isClientFocused = focusClientId === c.id
                     const touchesFocusedNode = focusNodeId != null && pc.edges.some((e) => e.targetRow.node.id === focusNodeId)
                     const anyFocus = focusClientId != null || focusNodeId != null || focusEdgeId != null || focusWorkerId != null
-                    const opacity = anyFocus ? (isClientFocused || touchesFocusedNode ? 1 : 0.18) : isActive ? 0.96 : 0.72
-                    const baseStroke = isWeb ? "var(--sheaf-ink)" : isActive ? "var(--sheaf-client)" : "var(--sheaf-read)"
+                    const opacity = anyFocus ? (isClientFocused || touchesFocusedNode ? 1 : 0.18) : isHistorical ? 0.62 : 0.96
+                    const baseStroke = isWeb ? "var(--sheaf-ink)" : isHistorical ? "var(--sheaf-unk)" : "var(--sheaf-client)"
 
                     return (
                       <g
@@ -348,22 +349,29 @@ export function SheafView() {
                           const cx1 = layout.BOUNDARY_X + 2
                           const cx2 = Math.max(layout.BOUNDARY_X + 6, x2 - 22)
                           const d = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`
-                          const solid = isWeb || ce.canSend || Boolean(ce.evidence)
+                          // Solid active packet edge requires local web or observed activity on a currently granted thread.
+                          // Current grant without observed packets uses dashed client stroke (scoped); historical-only uses dotted neutral.
+                          const isEdgeHist = ce.edgeKind === "historical"
+                          const isEdgeSolid = ce.edgeKind === "web" || ce.edgeKind === "active"
+                          const edgeStroke = isEdgeHist ? "var(--sheaf-unk)" : baseStroke
+                          const edgeDash = isEdgeSolid ? undefined : isEdgeHist ? "2 3.5" : "5 3.5"
                           const edgeHighlight = isClientFocused || focusNodeId === ce.targetRow.node.id
                           return (
                             <g key={`ce-${c.id}-${ce.targetRow.node.id}`}>
                               <path
                                 d={d}
                                 fill="none"
-                                stroke={baseStroke}
-                                strokeWidth={edgeHighlight ? 2.2 : solid ? 1.65 : 1.3}
-                                strokeDasharray={solid ? undefined : "4 4"}
-                                strokeOpacity={solid ? (edgeHighlight ? 1 : 0.78) : 0.65}
+                                stroke={edgeStroke}
+                                strokeWidth={edgeHighlight ? 2.2 : isEdgeSolid ? 1.7 : isEdgeHist ? 1.25 : 1.45}
+                                strokeDasharray={edgeDash}
+                                strokeOpacity={isEdgeSolid ? (edgeHighlight ? 1 : 0.84) : isEdgeHist ? 0.6 : 0.78}
                               />
-                              {solid ? (
-                                <path d={`M ${x2 + 2} ${y2} L ${x2 - 5} ${y2 - 3.2} V ${y2 + 3.2} Z`} fill={baseStroke} fillOpacity={edgeHighlight ? 1 : 0.85} />
+                              {isEdgeSolid ? (
+                                <path d={`M ${x2 + 2} ${y2} L ${x2 - 5} ${y2 - 3.2} V ${y2 + 3.2} Z`} fill={edgeStroke} fillOpacity={edgeHighlight ? 1 : 0.88} />
+                              ) : isEdgeHist ? (
+                                <circle cx={x2 - 1} cy={y2} r={2.4} fill="var(--background)" stroke={edgeStroke} strokeWidth={1.35} />
                               ) : (
-                                <path d={`M ${x2 - 4.5} ${y2 - 3} L ${x2 + 1} ${y2} L ${x2 - 4.5} ${y2 + 3}`} fill="none" stroke={baseStroke} strokeWidth={1.4} />
+                                <path d={`M ${x2 - 4.5} ${y2 - 3} L ${x2 + 1} ${y2} L ${x2 - 4.5} ${y2 + 3}`} fill="none" stroke={edgeStroke} strokeWidth={1.45} />
                               )}
                             </g>
                           )
@@ -383,9 +391,10 @@ export function SheafView() {
                             cx={layout.CLIENT_X}
                             cy={pc.y}
                             r={4.5}
-                            fill={isActive ? baseStroke : "var(--background)"}
+                            fill={isConnected ? baseStroke : "var(--background)"}
                             stroke={baseStroke}
-                            strokeWidth={1.8}
+                            strokeWidth={1.85}
+                            strokeDasharray={isHistorical ? "2 2" : undefined}
                           />
                         )}
 
@@ -396,7 +405,7 @@ export function SheafView() {
                           className={cn(
                             "text-[11px]",
                             isWeb ? "font-semibold" : "font-medium",
-                            isClientFocused ? "fill-foreground underline" : isActive ? "fill-foreground/90" : "fill-muted-foreground",
+                            isClientFocused ? "fill-foreground underline" : isHistorical ? "fill-muted-foreground italic" : "fill-foreground/90",
                           )}
                         >
                           {trunc(c.label, 14)}
@@ -717,11 +726,12 @@ export function SheafView() {
           if (!c) return null
           const pc = layout?.placedClients.find((x) => x.client.id === c.id)
           const latestEv = c.evidence[0]
+          const historicalIds = c.historicalThreads ?? []
           const scopeBadge =
             c.kind === "web"
               ? "local web"
-              : c.status === "provenance"
-                ? "MCP provenance"
+              : c.status === "historical"
+                ? "historical · no active grant"
                 : c.readOnly
                   ? "MCP read-only"
                   : "MCP read + send"
@@ -732,15 +742,16 @@ export function SheafView() {
                 <span
                   className={cn(
                     "rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
-                    c.status === "connected" || c.status === "provenance"
-                      ? "bg-sky-500/12 text-sky-700 dark:text-sky-300"
-                      : "bg-muted text-muted-foreground",
+                    c.status === "historical"
+                      ? "bg-muted text-muted-foreground"
+                      : "bg-sky-500/12 text-sky-700 dark:text-sky-300",
                   )}
                 >
                   {scopeBadge}
                 </span>
                 <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {c.threads.length} {c.threads.length === 1 ? "thread" : "threads"}
+                  {c.threads.length > 0 ? `${c.threads.length} granted` : "0 granted"}
+                  {historicalIds.length > 0 ? ` · ${historicalIds.length} historical` : ""}
                   {c.eventCount > 0 ? ` · ${c.eventCount} ${c.kind === "web" ? "turns" : "MCP msgs"}` : " · no msgs in window"}
                   {c.lastAt ? ` · ${fmtRel(c.lastAt, data?.now)}` : ""}
                   {pc && pc.hiddenTargets > 0 ? ` · +${pc.hiddenTargets} muted` : ""}
@@ -753,13 +764,28 @@ export function SheafView() {
                   const canSend = c.kind === "web" || c.send.includes(tid)
                   return (
                     <button
-                      key={tid}
+                      key={`cur-${tid}`}
                       type="button"
                       onClick={() => openThread(tid)}
                       className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
                     >
                       <span>{tn?.title ?? `#${tid}`}</span>
                       {c.kind === "mcp" && <span className="font-mono text-[9.5px] text-muted-foreground">{canSend ? "rw" : "r"}</span>}
+                      <ArrowUpRight className="size-3" />
+                    </button>
+                  )
+                })}
+                {historicalIds.slice(0, 3).map((tid) => {
+                  const tn = byId.get(tid)
+                  return (
+                    <button
+                      key={`hist-${tid}`}
+                      type="button"
+                      onClick={() => openThread(tid)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed bg-background/60 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <span>{tn?.title ?? `#${tid}`}</span>
+                      <span className="font-mono text-[9.5px]">past</span>
                       <ArrowUpRight className="size-3" />
                     </button>
                   )

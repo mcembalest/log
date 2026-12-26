@@ -65,7 +65,7 @@ export interface SheafNode {
 }
 
 export type SheafClientKind = "web" | "mcp";
-export type SheafClientStatus = "connected" | "scoped" | "provenance";
+export type SheafClientStatus = "connected" | "scoped" | "historical";
 
 export interface SheafClientEvidence {
 	thread: number;
@@ -80,8 +80,12 @@ export interface SheafClient {
 	kind: SheafClientKind;
 	status: SheafClientStatus;
 	readOnly: boolean;
+	/** Currently authorized read grant thread IDs (strictly current grant; never unioned with historical provenance). */
 	threads: number[];
+	/** Currently authorized send grant thread IDs, intersected with current read grant `threads`. */
 	send: number[];
+	/** Threads with prior observed MCP activity in window that are NOT in current `threads` (revoked/narrowed). */
+	historicalThreads: number[];
 	evidence: SheafClientEvidence[];
 	lastAt: number | null;
 	eventCount: number;
@@ -676,7 +680,8 @@ export const sheaf = ({
 			incidentThreads.add(e.to);
 		}
 
-		// 7b. Real boundary clients: built-in Log web / PWA + public grant metadata (never tokens/hashes) + observed MCP provenance
+		// 7b. Real boundary clients: built-in Log web / PWA + public grant metadata (never tokens/hashes) + observed MCP provenance.
+		// Strictly separate CURRENT authorization (`threads`, `send`) from historical-only provenance (`historicalThreads`).
 		const clients: SheafClient[] = [
 			{
 				id: "log-web",
@@ -686,6 +691,7 @@ export const sheaf = ({
 				readOnly: false,
 				threads: [root],
 				send: [root],
+				historicalThreads: [],
 				evidence: webUserTurns > 0 && lastWebAt !== null ? [{ thread: root, count: webUserTurns, lastAt: lastWebAt }] : [],
 				lastAt: lastWebAt,
 				eventCount: webUserTurns,
@@ -703,8 +709,11 @@ export const sheaf = ({
 						.map(([thread, v]) => ({ thread, count: v.count, lastAt: v.lastAt, ...(v.preview ? { preview: v.preview } : {}) }))
 						.sort((a, b) => b.lastAt - a.lastAt)
 				: [];
-			const grantedThreads = [...new Set([...g.threads, ...g.send, ...evidence.map((e) => e.thread)].filter((tid) => known.has(tid)))];
-			const grantedSend = [...new Set(g.send.filter((tid) => known.has(tid)))];
+			const grantedThreads = [...new Set(g.threads.filter((tid) => known.has(tid)))];
+			const readSet = new Set(grantedThreads);
+			const grantedSend = [...new Set(g.send.filter((tid) => readSet.has(tid)))];
+			const historicalThreads = evidence.map((e) => e.thread).filter((tid) => !readSet.has(tid));
+			const currentEvidenceCount = evidence.filter((e) => readSet.has(e.thread)).reduce((sum, e) => sum + e.count, 0);
 			const eventCount = evidence.reduce((sum, e) => sum + e.count, 0);
 			const lastAt = evidence.length ? Math.max(...evidence.map((e) => e.lastAt)) : null;
 			for (const e of evidence) incidentThreads.add(e.thread);
@@ -712,10 +721,11 @@ export const sheaf = ({
 				id: g.id,
 				label: g.id,
 				kind: "mcp",
-				status: eventCount > 0 ? "connected" : "scoped",
-				readOnly: g.readOnly && grantedSend.length === 0,
+				status: grantedThreads.length === 0 ? "historical" : currentEvidenceCount > 0 ? "connected" : "scoped",
+				readOnly: grantedSend.length === 0,
 				threads: grantedThreads,
 				send: grantedSend,
+				historicalThreads,
 				evidence,
 				lastAt,
 				eventCount,
@@ -729,7 +739,7 @@ export const sheaf = ({
 				.map(([thread, v]) => ({ thread, count: v.count, lastAt: v.lastAt, ...(v.preview ? { preview: v.preview } : {}) }))
 				.sort((a, b) => b.lastAt - a.lastAt);
 			if (!evidence.length) continue;
-			const threads = evidence.map((e) => e.thread);
+			const historicalThreads = evidence.map((e) => e.thread);
 			const eventCount = evidence.reduce((sum, e) => sum + e.count, 0);
 			const lastAt = Math.max(...evidence.map((e) => e.lastAt));
 			for (const e of evidence) incidentThreads.add(e.thread);
@@ -737,10 +747,11 @@ export const sheaf = ({
 				id: mcpId,
 				label: mcpId,
 				kind: "mcp",
-				status: "provenance",
-				readOnly: false,
-				threads,
-				send: threads,
+				status: "historical",
+				readOnly: true,
+				threads: [],
+				send: [],
+				historicalThreads,
 				evidence,
 				lastAt,
 				eventCount,

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "heroSha256": "dff59affaa6253d2862447f17120c9b0373ffdf5843ad59e878a5d5dfd8b74de",
+  "heroSha256": "8cb8ceb94b8bc5194da35ba9b2f593e532d1191e6cc82a5c7c8edcd9a8962fe7",
   "shots": {
     "chat.png": {
       "width": 1280,
@@ -23,8 +23,8 @@
     "artifact.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 119526,
-      "sha256": "2ba8d22e7d620a9466f2db6bcf6cf4ab4a94ac1de4aa75a4d76e43dabcdb530b"
+      "bytes": 119527,
+      "sha256": "280a78a4211e601459cac0942799b5f50f54d06a6a19db7bba784a0bd63a11c1"
     },
     "context.png": {
       "width": 1280,
@@ -41,8 +41,8 @@
     "todos.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 49094,
-      "sha256": "15b915c00484212bfc160a475abf14398fd950a3e781f214d81d082bd1493362"
+      "bytes": 49089,
+      "sha256": "40d620e14a79ed68034673c6f16c7a0dd9624db1259247101cb7de0c225140c6"
     },
     "sheet.png": {
       "width": 1280,
@@ -53,14 +53,14 @@
     "teach.png": {
       "width": 1400,
       "height": 940,
-      "bytes": 121936,
-      "sha256": "27c476b031d871668c3b25ae88b691fabce10e876a9cbb188e7a79a8ce457ecb"
+      "bytes": 121932,
+      "sha256": "74f9a274fc83dc0d115cdf97f221408f1b15bb67555509ce3acca0ed59c84c90"
     },
     "wiring.png": {
       "width": 1280,
       "height": 860,
-      "bytes": 195764,
-      "sha256": "1ab11906f24d98843359fae93a9e83619b44af9ab33dab9c9e7cd6d18fe27626"
+      "bytes": 195746,
+      "sha256": "885b138df7c8e659dab7df0b032faddfe36f5f4d93e31be36792e8a976adce16"
     }
   }
 }
