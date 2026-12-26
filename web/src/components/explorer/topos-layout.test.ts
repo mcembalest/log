@@ -116,11 +116,11 @@ describe("topos-layout structure", () => {
   test("active scope keeps ≤ ACTIVE_MAX busy rooms ranked by score; all shows every room", () => {
     const d = synthetic(14, 10)
     const s = buildStructure(d)
-    const act = visibleRooms(d, s, "active")
+    const act = visibleRooms(s, "active")
     expect(act.ids.length).toBe(ACTIVE_MAX)
     expect(act.hidden).toBe(14 - ACTIVE_MAX)
     expect(act.ids).not.toContain(100 + 13 * 10) // muted room never beats busy ones
-    const all = visibleRooms(d, s, "all")
+    const all = visibleRooms(s, "all")
     expect(all.ids.length).toBe(14)
     expect(all.hidden).toBe(0)
   })

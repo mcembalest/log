@@ -404,7 +404,7 @@ export const buildStructure = (data: SheafData): Structure => {
 }
 
 /** Visible top-level room ids (Main excluded): ranked active rooms (≤ ACTIVE_MAX) or every top-level room. */
-export const visibleRooms = (data: SheafData, s: Structure, scope: ToposScope): { ids: number[]; hidden: number } => {
+export const visibleRooms = (s: Structure, scope: ToposScope): { ids: number[]; hidden: number } => {
   const tops = (s.children.get(s.root) ?? []).filter((n) => n.room)
   const ranked = [...tops].sort(
     (a, b) => (s.score.get(b.id) ?? 0) - (s.score.get(a.id) ?? 0) || (b.lastAt ?? 0) - (a.lastAt ?? 0) || a.id - b.id,
@@ -582,7 +582,7 @@ const labelCandidates = (k: Curve, offset: number) => {
 export const morphismLabel = (kind: string, count: number) => (count > 1 ? `${kind} ×${count}` : kind)
 
 export const layoutGlobal = (data: SheafData, s: Structure, scope: ToposScope, box: Box): GlobalLayout => {
-  const { ids, hidden } = visibleRooms(data, s, scope)
+  const { ids, hidden } = visibleRooms(s, scope)
   const rootNode = s.byId.get(s.root)
   const roomInputs = ids.map((id) => {
     const n = s.byId.get(id)!
@@ -673,7 +673,7 @@ export const layoutGlobal = (data: SheafData, s: Structure, scope: ToposScope, b
     ...morphisms.map((m) => ({ id: m.id, curve: m.curve })),
   ])
 
-  // Labels: regions first (required), then morphisms.
+  // Labels: regions first (required), then morphisms (highest-traffic first, never inside any region ellipse).
   const regionBoxes: Box[] = []
   const regionReqs = [main, ...regions].map((r) => {
     const size = r.isMain ? LABEL_SIZE + 1 : LABEL_SIZE
@@ -690,10 +690,17 @@ export const layoutGlobal = (data: SheafData, s: Structure, scope: ToposScope, b
   })
   const regionLabels = placeLabels(regionReqs, box)
   for (const l of regionLabels) regionBoxes.push(labelBox(l))
+  const regionEllipses: Box[] = [main, ...regions].map((r) => ({
+    x: r.cx - r.rx + 2,
+    y: r.cy - r.ry + 2,
+    w: Math.max(0, r.rx * 2 - 4),
+    h: Math.max(0, r.ry * 2 - 4),
+  }))
+  const morphByPriority = [...morphisms].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
   const morphLabels = placeLabels(
-    morphisms.map((m) => ({ id: m.id, text: m.label, size: 10.5, candidates: labelCandidates(m.curve, 7) })),
+    morphByPriority.map((m) => ({ id: m.id, text: m.label, size: box.w < 460 ? 9.5 : 10.5, candidates: labelCandidates(m.curve, 7) })),
     box,
-    regionBoxes,
+    [...regionBoxes, ...regionEllipses],
   )
   for (const l of morphLabels) {
     const m = morphisms.find((x) => x.id === l.id)
@@ -895,10 +902,9 @@ export const layoutChart = (data: SheafData, s: Structure, u: number, box: Box, 
       return { id: `ca:${bu.from}>${bu.to}`, from: bu.from, to: bu.to, count: bu.count, settled: bu.settled, kind, curve, labelAt: bezierAt(curve, 0.5) }
     })
 
-  const crossings = findCrossings([
-    ...ports.flatMap((p) => p.arrows.map((a) => ({ id: a.id, curve: a.curve }))),
-    ...arrows.map((a) => ({ id: a.id, curve: a.curve })),
-  ])
+  // Internal commutative arrows bridge each other with crisp halos; boundary port rays stay whisper-light
+  // in the background (highlighting on hover) so they never shred the internal diagram.
+  const crossings = findCrossings(arrows.map((a) => ({ id: a.id, curve: a.curve })))
 
   // Labels: points (right of the dot, else left / below / above), then ports, then internal arrow labels.
   const maxChars = clamp(Math.floor((cellW - 14) / (10 * 0.56)), 6, 26)
@@ -998,12 +1004,13 @@ export const layoutTopos = ({
   const U = regionById.get(sel)!
   let curve: Curve
   if (stacked) {
-    // Bow out toward the nearer side edge so φ skirts the hub instead of running through Main.
+    // Exit horizontally toward the nearer outer margin so φ sweeps cleanly around the ring into the chart top.
     const gb = global.box
     const left = U.cx <= gb.x + gb.w / 2
-    const p1 = { x: chartBox.x + chartBox.w * (left ? 0.3 : 0.7), y: chartBox.y - 4 }
-    const c = { x: left ? gb.x + 4 : gb.x + gb.w - 4, y: (U.cy + U.ry + p1.y) / 2 + 20 }
-    const p0 = ellipseExit(U.cx, U.cy, U.rx, U.ry, c, 3)
+    const edgeX = left ? 2 : w - 2
+    const p1 = { x: chartBox.x + chartBox.w * (left ? 0.25 : 0.75), y: chartBox.y - 4 }
+    const c = { x: edgeX, y: Math.max(U.cy + U.ry * 0.6, gb.y + gb.h - 24) }
+    const p0 = ellipseExit(U.cx, U.cy, U.rx, U.ry, { x: edgeX, y: U.cy + U.ry * 0.35 }, 3)
     curve = { p0, c, p1 }
   } else {
     const p1 = { x: chartBox.x - 6, y: chartBox.y + chartBox.h * 0.5 }
@@ -1011,8 +1018,9 @@ export const layoutTopos = ({
     const c = { x: (p0.x + p1.x) / 2, y: Math.min(p0.y, p1.y) - 40 }
     curve = { p0, c, p1 }
   }
-  const m = bezierAt(curve, 0.5)
-  const t = bezierTangent(curve, 0.5)
+  const labelT = stacked ? 0.78 : 0.5
+  const m = bezierAt(curve, labelT)
+  const t = bezierTangent(curve, labelT)
   const n = { x: t.y, y: -t.x }
   const flip = n.y > 0 ? -1 : 1
   const phiCrossings = findCrossings([
@@ -1034,7 +1042,7 @@ export const layoutTopos = ({
 /** Default selection: the highest-scoring visible room, else Main. */
 export const defaultSelection = (data: SheafData, scope: ToposScope): number => {
   const s = buildStructure(data)
-  const { ids } = visibleRooms(data, s, scope)
+  const { ids } = visibleRooms(s, scope)
   return ids[0] ?? data.root
 }
 

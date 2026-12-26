@@ -63,9 +63,9 @@ function Halos({ crossings, id }: { crossings: Crossing[]; id: string }) {
 }
 
 /** Hairline arrow with an open TeX vee head; dashed body when pending. */
-function Arrow({ curve, pending, dim, width = STROKE, head = 6.5 }: { curve: Curve; pending?: boolean; dim?: boolean; width?: number; head?: number }) {
+function Arrow({ curve, pending, dim, opacity, width = STROKE, head = 6.5 }: { curve: Curve; pending?: boolean; dim?: boolean; opacity?: number; width?: number; head?: number }) {
   return (
-    <g opacity={dim ? 0.22 : 1} style={{ transition: "opacity 120ms" }}>
+    <g opacity={opacity ?? (dim ? 0.22 : 1)} style={{ transition: "opacity 120ms" }}>
       <path d={curvePath(curve)} fill="none" stroke={INK} strokeWidth={width} strokeDasharray={pending ? DASH : undefined} strokeLinecap="round" />
       <path d={veeHead(curve, head)} fill="none" stroke={INK} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
     </g>
@@ -100,6 +100,8 @@ export function ToposDiagram() {
   const [grid, setGrid] = useView<boolean>("topos.grid", true)
   const [picked, setPicked] = useState<number | null>(null)
   const [hover, setHover] = useState<number | null>(null)
+  const [hoverPort, setHoverPort] = useState<number | null>(null)
+  const [hoverPoint, setHoverPoint] = useState<number | null>(null)
   const [nonce, setNonce] = useState(0)
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -377,17 +379,21 @@ export function ToposDiagram() {
                   ))}
                 </g>
 
-                {/* Boundary contacts: ports on the frame facing outside regions; click to chart that region */}
+                {/* Boundary contacts: ports on the frame facing outside regions; click to chart that region, hover to highlight rays */}
                 {L.chart.ports.map((p) => {
                   const l = clabel.get(p.id)
+                  const portActive = hoverPort === p.region
                   return (
                     <g key={p.id} data-topos-port={p.region}>
-                      {p.arrows.map((a) => (
-                        <g key={a.id}>
-                          <Halos crossings={L.chart!.crossings} id={a.id} />
-                          <Arrow curve={a.curve} pending={!a.settled} head={6} />
-                        </g>
-                      ))}
+                      {p.arrows.map((a) => {
+                        const active = portActive || hoverPoint === a.inner
+                        const op = active ? 0.92 : hoverPort != null || hoverPoint != null ? 0.06 : 0.16
+                        return (
+                          <g key={a.id} pointerEvents="none">
+                            <Arrow curve={a.curve} pending={!a.settled} opacity={op} width={active ? STROKE : 0.85} head={active ? 6 : 4.5} />
+                          </g>
+                        )
+                      })}
                       <g
                         role="button"
                         tabIndex={0}
@@ -395,11 +401,13 @@ export function ToposDiagram() {
                         className="group cursor-pointer outline-none"
                         onClick={() => setPicked(p.region)}
                         onKeyDown={activate(() => setPicked(p.region))}
+                        onMouseEnter={() => setHoverPort(p.region)}
+                        onMouseLeave={() => setHoverPort(null)}
                       >
                         <title>{`${p.title}: ${p.arrows.reduce((s, a) => s + a.count, 0)} morphism${p.arrows.length === 1 ? "" : "s"}${p.overlaps ? `, ${p.overlaps} shared overlap${p.overlaps === 1 ? "" : "s"}` : ""}`}</title>
                         <circle cx={p.x} cy={p.y} r={10} fill="transparent" className="group-hover:fill-foreground/5 group-focus-visible:stroke-ring" />
-                        <circle cx={p.x} cy={p.y} r={3.2} fill={PAPER} stroke={INK} strokeWidth={STROKE} strokeDasharray={p.arrows.length ? undefined : "1.2 1.4"} />
-                        {l && <Label l={l} muted size={9.5} />}
+                        <circle cx={p.x} cy={p.y} r={portActive ? 4 : 3.2} fill={PAPER} stroke={INK} strokeWidth={portActive ? 1.5 : STROKE} strokeDasharray={p.arrows.length ? undefined : "1.2 1.4"} />
+                        {l && <Label l={l} muted={!portActive} size={9.5} />}
                       </g>
                     </g>
                   )
@@ -408,12 +416,17 @@ export function ToposDiagram() {
                 {/* Internal commutative arrows among U's parts */}
                 {L.chart.arrows.map((a) => {
                   const l = clabel.get(a.id)
+                  const dim = hoverPort != null || (hoverPoint != null && a.from !== hoverPoint && a.to !== hoverPoint)
                   return (
                     <g key={a.id}>
                       <title>{`${titleOf.get(a.from) ?? a.from} → ${titleOf.get(a.to) ?? a.to}: ${a.count} ${a.settled ? "(settled)" : "(pending)"}`}</title>
-                      <Halos crossings={L.chart!.crossings} id={a.id} />
-                      <Arrow curve={a.curve} pending={!a.settled} head={6} />
-                      {l && <Label l={l} serif size={10} />}
+                      {!dim && <Halos crossings={L.chart!.crossings} id={a.id} />}
+                      <Arrow curve={a.curve} pending={!a.settled} dim={dim} head={6} />
+                      {l && (
+                        <g opacity={dim ? 0.22 : 1} style={{ transition: "opacity 120ms" }}>
+                          <Label l={l} serif size={10} />
+                        </g>
+                      )}
                     </g>
                   )
                 })}
@@ -432,6 +445,8 @@ export function ToposDiagram() {
                       className="group cursor-pointer outline-none"
                       onClick={open}
                       onKeyDown={activate(open)}
+                      onMouseEnter={() => setHoverPoint(p.id)}
+                      onMouseLeave={() => setHoverPoint(null)}
                     >
                       <title>{`Open ${p.title}${p.id === root ? " (main chat)" : ` (#artifact/${p.id})`} · ${p.state}`}</title>
                       <circle cx={p.x} cy={p.y} r={11} fill="transparent" className="group-hover:fill-foreground/5 group-focus-visible:stroke-ring" />
