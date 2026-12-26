@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { append, stateDb } from "../server/state.ts";
-import { admissionBlockers, computeCommand, hostCapacity, readQuotaPressure, shellEnvironment, threadBudget } from "./capacity.ts";
+import { admissionBlockers, computeCommand, hostCapacity, readQuotaPressure, shellEnvironment, threadBudget, workerPath } from "./capacity.ts";
 
 test("recognize direct and wrapped encodes without claiming probes, prompts or stream copies", () => {
 	for (const command of [
@@ -118,4 +118,34 @@ test("readQuotaPressure reads local log_state and telemetry spans and clears aft
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
+});
+
+test("workerPath appends existing user tool directories without overriding caller PATH", () => {
+	const existing = new Set([
+		"/Users/tester/.bun/bin",
+		"/Users/tester/.local/bin",
+		"/Users/tester/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS",
+		"/opt/homebrew/bin",
+	]);
+	const out = workerPath("/custom/bin:/usr/bin:/opt/homebrew/bin", {
+		home: "/Users/tester",
+		platform: "darwin",
+		dirExists: (p) => existing.has(p),
+	});
+	assert.deepEqual(out.split(":"), [
+		"/custom/bin",
+		"/usr/bin",
+		"/opt/homebrew/bin",
+		"/Users/tester/.bun/bin",
+		"/Users/tester/.local/bin",
+		"/Users/tester/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS",
+	]);
+
+	// Linux skips darwin-only dirs and nonexistent paths.
+	const linuxOut = workerPath("/usr/bin", {
+		home: "/home/tester",
+		platform: "linux",
+		dirExists: (p) => p === "/home/tester/.bun/bin",
+	});
+	assert.equal(linuxOut, "/usr/bin:/home/tester/.bun/bin");
 });

@@ -2,7 +2,7 @@
 // Admission pressure also accounts for free memory, disk space, and local provider quota state.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statfsSync } from "node:fs";
-import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
+import { availableParallelism, freemem, homedir, loadavg, totalmem } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isGeminiWorkerModel } from "../harness/drivers.ts";
@@ -399,8 +399,38 @@ export function computeCommand(command: string, depth = 0): boolean {
 	return false;
 }
 
+export function workerPath(
+	currentPath = process.env.PATH,
+	opts: { home?: string; platform?: NodeJS.Platform; dirExists?: (p: string) => boolean } = {},
+): string {
+	const home = opts.home ?? process.env.HOME ?? homedir();
+	const platform = opts.platform ?? process.platform;
+	const dirExists = opts.dirExists ?? existsSync;
+	const parts = (currentPath ?? "").split(":").filter(Boolean);
+	const seen = new Set(parts);
+	const candidates = [
+		join(home, ".bun", "bin"),
+		join(home, ".local", "bin"),
+		...(platform === "darwin"
+			? [
+					join(home, "Library", "Application Support", "com.superlogical.rex", "RexServer", "Versions", "Current", "Rex Server.app", "Contents", "MacOS"),
+					"/opt/homebrew/bin",
+				]
+			: []),
+		"/usr/local/bin",
+	];
+	for (const dir of candidates) {
+		if (!seen.has(dir) && dirExists(dir)) {
+			parts.push(dir);
+			seen.add(dir);
+		}
+	}
+	return parts.join(":");
+}
+
 export function shellEnvironment(base: NodeJS.ProcessEnv, job: { from?: string; heavy?: boolean }, budget?: number) {
 	const env = { ...base };
+	if (env.PATH !== undefined) env.PATH = workerPath(env.PATH, { home: env.HOME });
 	// A queued job can be started by a different thread or by the server tick.
 	if (job.from) env.REXCEL_THREAD = job.from;
 	else delete env.REXCEL_THREAD;

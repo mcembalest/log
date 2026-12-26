@@ -1083,4 +1083,28 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"DONE: host
 	}
 });
 
+inHome("shell jobs resolve ~/.bun/bin tools even when launched with a stripped PATH", async (home) => {
+	const fakeHome = join(home, "fake-home");
+	const bunBin = join(fakeHome, ".bun", "bin");
+	mkdirSync(bunBin, { recursive: true });
+	const fakeTool = join(bunBin, "fake-worker-bun");
+	writeFileSync(fakeTool, "#!/bin/sh\necho 'DONE: found-fake-bun'\n");
+	chmodSync(fakeTool, 0o755);
+
+	const prevPath = process.env.PATH;
+	const prevHome = process.env.HOME;
+	process.env.PATH = "/usr/bin:/bin";
+	process.env.HOME = fakeHome;
+	try {
+		const job = startRun({ home, cwd: home, cmd: "fake-worker-bun" });
+		const done = await waitRun(job.id, home, { timeoutMs: 8_000 });
+		assert.equal(done.outcome, "DONE");
+		assert.equal(done.result, "found-fake-bun");
+	} finally {
+		process.env.PATH = prevPath;
+		if (prevHome === undefined) delete process.env.HOME;
+		else process.env.HOME = prevHome;
+	}
+});
+
 

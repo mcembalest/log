@@ -9,7 +9,7 @@
 //
 // A job settles DONE, VERIFIED, FAILED, stopped, or "asking": its last line was ASK:, the record stays open, and
 // replyRun resumes the same conversation with the answer.
-import { admissionBlockers, computeCommand, hostCapacity, shellEnvironment } from "./capacity.ts";
+import { admissionBlockers, computeCommand, hostCapacity, shellEnvironment, workerPath } from "./capacity.ts";
 import { installation } from "../server/installation.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -315,7 +315,8 @@ const settle = (store: Store, job: RunRecord, outcome: string, result: string, h
 
 // The window a job runs in. LOG_RUN_LAUNCH=direct (the tests) runs the same program with no Rex.
 const openWindow = (label: string, cwd: string, cmd: string[]) => {
-	const rex = (args: string[]) => execFileSync("rex", args, { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+	const rexEnv = { ...process.env, PATH: workerPath(process.env.PATH) };
+	const rex = (args: string[]) => execFileSync("rex", args, { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"], env: rexEnv }).trim();
 	const name = label.replace(/[^\w .-]+/g, " ").trim().slice(0, 40) || "job";
 	const inSession = () => rex(["window", "new", "-s", REX_SESSION, name, "--focus=false", "--cwd", cwd, "--", ...cmd]);
 	try {
@@ -416,7 +417,7 @@ export const kickDependents = (home = logHome()) => {
 
 // What a job runs: its program, its environment, and what goes in on stdin.
 const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
-	const baseEnv: NodeJS.ProcessEnv = { ...process.env, LOG_HOME: home, REXCEL_HOME: home };
+	const baseEnv: NodeJS.ProcessEnv = { ...process.env, PATH: workerPath(process.env.PATH), LOG_HOME: home, REXCEL_HOME: home };
 	if (job.kind === "shell") {
 		const args = ["-c", job.cmd ?? ""];
 		const env = shellEnvironment(baseEnv, job);
