@@ -16,8 +16,6 @@
 
 ## How threads work together
 
-> …drop a message into the artifact thread…
-
 > …an instance of third person is when you, log, reach into an artifact thread and drop a message from yourself.
 
 [Mail](../harness/mail.ts) · [Listeners](../server/listeners.ts) · [Workers](../workers/runner.ts)
