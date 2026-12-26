@@ -233,7 +233,7 @@ export const PARTS: Part[] = [
   {
     id: "ref/mentions",
     name: "Source, citations & threads",
-    lines: ["Follow a Ref source to its versioned fingerprint, catalog note, citing artifacts, decisions/memory, threads and todos; one tap opens the item beside a thread or jumps to what it influenced."],
+    lines: ["Follow a Library source to its versioned fingerprint, catalog note, citing artifacts, decisions/memory, threads and todos; one tap opens the item beside a thread or jumps to what it influenced."],
     links: [
       { file: "ref/mentions.ts", sym: "makeMentions", does: "which threads mention a file" },
       { file: "ref/provenance.ts", sym: "makeProvenance", does: "versioned source, catalog, artifacts, memory and todos" },
@@ -271,7 +271,7 @@ export const PARTS: Part[] = [
     id: "ref/max",
     name: "User",
     sub: "reads",
-    lines: ["Read on your Mac or phone. Ref remembers your place across devices."],
+    lines: ["Read on your Mac or phone. Library remembers your place across devices."],
     links: [{ part: "ref/place" }, { part: "ref/view" }],
   },
   {

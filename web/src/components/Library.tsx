@@ -20,7 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { finished, places, progress, tracked, type Place } from "@/lib/reading"
+import { finished, progress, refreshPlaces, tracked, type Place } from "@/lib/reading"
 import { fileUrl } from "@/lib/files"
 import { adopt, useView } from "@/lib/view"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -81,8 +81,8 @@ const shortAuthors = (a?: string) => {
 }
 
 let cached: { at: number; items: Promise<Item[]> } | undefined
-export function library(): Promise<Item[]> {
-  if (cached && Date.now() - cached.at < 60_000) return cached.items
+export function library(fresh = false): Promise<Item[]> {
+  if (!fresh && cached && Date.now() - cached.at < 60_000) return cached.items
   const items = (async () => {
     const readme = await fetch(fileUrl(`${ROOT}/README.md`)).then((r) => (r.ok ? r.text() : ""))
     const notes = fromReadme(readme)
@@ -421,8 +421,13 @@ export default function Library({ open, all }: { open: (path: string) => void; a
   const [read, setRead] = useState<Record<string, Place>>({})
   const [q, setQ] = useState("")
   useEffect(() => {
-    library().then(setItems, () => setItems([]))
-    places().then((p) => setRead({ ...p }))
+    let live = true
+    library().then((x) => live && setItems(x), () => live && setItems([]))
+    library(true).then((x) => live && setItems(x), () => {})
+    refreshPlaces().then((p) => live && setRead({ ...p }))
+    return () => {
+      live = false
+    }
   }, [])
   const v = useLibraryView(items, read, q, setQ)
   const { shown, sections, continuing, active, clear, filter } = v

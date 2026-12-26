@@ -5,7 +5,8 @@
 // view.ts, log_state "view"), so the phone and the Mac share it, and mirrored in localStorage ("log.view") so the
 // first paint has it before the server answers. Once the server answers, its values win (except a write still on its
 // way). Writes go to the mirror at once and to the server ~300 ms later, the last one per key. Other devices pick a
-// change up when they next load; no live push. A value is at most 2 KB as JSON (the server refuses more).
+// change up on load, when a tab regains focus/visibility, or when a view calls refreshView(). A value is at most 2 KB
+// as JSON (the server refuses more).
 //
 //   const [sort, setSort] = useView("library.view", { sort: "added" })   // in a component
 //   getView("fold", {}), setView("fold", next), onView(fn)              // outside React (lib/fold.ts)
@@ -57,6 +58,8 @@ const removeOld = (key: string) => {
 
 let values: Values = readMirror()
 const pending = new Map<string, ReturnType<typeof setTimeout>>()
+const inFlightPut = new Map<string, number>()
+const keyRev = new Map<string, number>()
 const listeners = new Set<() => void>()
 const notify = () => listeners.forEach((l) => l())
 
@@ -96,54 +99,96 @@ export function adopt(key: string, oldKey: string, parse: (raw: string) => unkno
 
 const put = (key: string) => {
   pending.delete(key)
-  fetch("/api/view", { method: "PUT", body: JSON.stringify({ key, value: values[key] ?? null }), keepalive: true }).catch(() => {})
+  const n = (inFlightPut.get(key) ?? 0) + 1
+  inFlightPut.set(key, n)
+  fetch("/api/view", { method: "PUT", body: JSON.stringify({ key, value: values[key] ?? null }), keepalive: true })
+    .catch(() => {})
+    .finally(() => {
+      const left = (inFlightPut.get(key) ?? 1) - 1
+      if (left <= 0) inFlightPut.delete(key)
+      else inFlightPut.set(key, left)
+    })
 }
 
-// The server's values, once; they win over the mirror, but a write not yet sent keeps its value. An old key the server
-// has no value for is seeded from localStorage, then removed.
+// Merge a server snapshot into local state while preserving any key with a pending timer, an in-flight PUT, or a
+// local write made after this GET started (compared against `snap`).
+export function mergeServerView(
+  current: Values,
+  server: Values,
+  snap: ReadonlyMap<string, number>,
+  curRev: ReadonlyMap<string, number>,
+  activePending: ReadonlySet<string>,
+  activePut: ReadonlySet<string>,
+): Values {
+  const next: Values = { ...server }
+  const keepKeys = new Set<string>([...activePending, ...activePut, ...curRev.keys()])
+  for (const k of keepKeys) {
+    const dirty = activePending.has(k) || activePut.has(k) || (curRev.get(k) ?? 0) !== (snap.get(k) ?? 0)
+    if (!dirty) continue
+    if (current[k] === undefined) delete next[k]
+    else next[k] = current[k]
+  }
+  return next
+}
+
+// The server's values, once on startup and again whenever refreshView() runs (tab focus/visibility or on demand).
+// Server values win over the mirror, except for keys with an unsent/in-flight local write or a write made after the
+// GET began. On first load, any legacy localStorage key the server lacks is seeded then removed.
 let loaded = false
-// Keys written here since the page started. The startup GET was asked for before these, so its answer is older: a local
-// write, sent or not, beats it.
-const wrote = new Set<string>()
-export const ready: Promise<void> =
-  typeof fetch === "undefined"
-    ? Promise.resolve()
-    : fetch("/api/view")
-        .then((r) => (r.ok ? (r.json() as Promise<Values>) : Promise.reject(new Error(String(r.status)))))
-        .then((server) => {
-          const next: Values = { ...server }
-          for (const k of wrote) {
-            if (values[k] === undefined) delete next[k]
-            else next[k] = values[k]
-          }
-          for (const [key, [oldKey, parse]] of olds) {
-            const raw = readOld(oldKey)
-            if (raw === null) continue
-            if (next[key] === undefined) {
-              try {
-                const v = parse(raw)
-                if (v !== undefined) {
-                  next[key] = v
-                  values = next
-                  put(key)
-                }
-              } catch {
-                // unreadable: dropped with the old key
+let lastFetched = 0
+let inFlightGet: Promise<void> | undefined
+
+function fetchServerView(initial: boolean): Promise<void> {
+  if (typeof fetch === "undefined") return Promise.resolve()
+  if (inFlightGet) return inFlightGet
+  const snap = new Map(keyRev)
+  const req = fetch("/api/view")
+    .then((r) => (r.ok ? (r.json() as Promise<Values>) : Promise.reject(new Error(String(r.status)))))
+    .then((server) => {
+      const next = mergeServerView(values, server, snap, keyRev, new Set(pending.keys()), new Set(inFlightPut.keys()))
+      if (initial) {
+        for (const [key, [oldKey, parse]] of olds) {
+          const raw = readOld(oldKey)
+          if (raw === null) continue
+          if (next[key] === undefined) {
+            try {
+              const v = parse(raw)
+              if (v !== undefined) {
+                next[key] = v
+                values = next
+                put(key)
               }
+            } catch {
+              // unreadable: dropped with the old key
             }
-            removeOld(oldKey)
           }
-          values = next
-          loaded = true
-          writeMirror()
-          notify()
-        })
-        .catch(() => {
-          // no server (offline, a static preview): the mirror stands
-        })
+          removeOld(oldKey)
+        }
+      }
+      values = next
+      loaded = true
+      lastFetched = Date.now()
+      writeMirror()
+      notify()
+    })
+    .catch(() => {
+      // no server (offline, a static preview): the mirror stands
+    })
+    .finally(() => {
+      if (inFlightGet === req) inFlightGet = undefined
+    })
+  inFlightGet = req
+  return req
+}
+
+export const ready: Promise<void> = fetchServerView(true)
+export const refreshView = (opts?: { minAgeMs?: number }): Promise<void> => {
+  if (opts?.minAgeMs && loaded && Date.now() - lastFetched < opts.minAgeMs) return Promise.resolve()
+  return fetchServerView(!loaded)
+}
 export const isLoaded = () => loaded
 
-// Leaving the page: send what's still waiting.
+// Leaving the page: send what's still waiting. Returning to the tab: pull fresher cross-device state.
 if (typeof window !== "undefined") {
   window.addEventListener("pagehide", () => {
     for (const [key, t] of pending) {
@@ -151,11 +196,18 @@ if (typeof window !== "undefined") {
       put(key)
     }
   })
+  window.addEventListener("focus", () => void refreshView({ minAgeMs: 3000 }))
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") void refreshView({ minAgeMs: 3000 })
+    })
+  }
   // Another tab on this device changed something: follow it.
   window.addEventListener("storage", (e) => {
     if (e.key !== MIRROR) return
     const theirs = readMirror()
     for (const k of pending.keys()) theirs[k] = values[k]
+    for (const k of inFlightPut.keys()) theirs[k] = values[k]
     values = theirs
     notify()
   })
@@ -165,7 +217,7 @@ export const getView = <T>(key: string, initial: T): T => (values[key] === undef
 
 // Set (undefined or null forgets it). The mirror now, the server after DEBOUNCE.
 export function setView(key: string, value: unknown) {
-  wrote.add(key)
+  keyRev.set(key, (keyRev.get(key) ?? 0) + 1)
   if (value === undefined || value === null) {
     values = { ...values }
     delete values[key]

@@ -73,3 +73,99 @@ export const MAX_ASK = 100_000 // a number no block needs; keeps a huge or odd a
 export const liveHeight = (asked: number, mobile = false) =>
   `min(${Math.max(0, Math.min(MAX_ASK, Math.ceil(asked)))}px, ${LIVE_CAP * 100}${mobile ? "dvh" : "vh"})`
 export const liveHeightPx = (asked: number, viewport: number) => Math.min(Math.max(0, Math.ceil(asked)), Math.floor(LIVE_CAP * viewport))
+
+// Injected ahead of every ```live block: Log's light/dark design tokens, clean `:where(...)` base styles the block
+// can override freely, the activation-gated `window.log` bridge (`send`, `open`, `expand`, `resize`, `theme`, `mobile`,
+// `onTheme`), link forwarding, auto-sizing, and a quiet inline error note if the block throws.
+export function buildLiveBridge({ dark = false, mobile = false }: { dark?: boolean; mobile?: boolean } = {}): string {
+  const initTheme = dark ? "dark" : "light"
+  const initMobile = mobile ? "true" : "false"
+  return `<style>
+:where(:root){
+  color-scheme:light dark;
+  --surface:#ffffff;--surface-2:#f5f5f5;--fg:#171717;--muted:#666666;--border:rgba(0,0,0,0.09);
+  --accent:#006adc;--accent-ink:#0759b0;
+  --viz-1:#2a78d6;--viz-2:#eb6834;--viz-3:#1baf7a;--viz-4:#eda100;--viz-5:#e87ba4;--viz-6:#008300;--viz-7:#6250d6;
+  --font-sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+  --font-mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,monospace;
+  --radius:10px;
+}
+:where(:root[data-theme="dark"]){
+  color-scheme:dark;
+  --surface:#1e1e1e;--surface-2:#262626;--fg:#f2f2f2;--muted:#a1a1a1;--border:rgba(255,255,255,0.11);
+  --accent:#3d9bff;--accent-ink:#6fb5ff;
+  --viz-1:#3987e5;--viz-2:#d95926;--viz-3:#199e70;--viz-4:#c98500;--viz-5:#d55181;--viz-6:#008300;--viz-7:#9085e9;
+}
+:where(:root[data-theme="light"]){color-scheme:light}
+:where(*,*::before,*::after){box-sizing:border-box}
+:where(html){background:transparent;color:var(--fg);font:14px/1.4 var(--font-sans);-webkit-font-smoothing:antialiased}
+html{overscroll-behavior:auto}
+:where(body){margin:0;color:var(--fg)}
+:where(svg){max-width:100%;height:auto}
+:where(button,input,select){font:inherit;color:inherit}
+.log-live-err{margin:8px 0 0;padding:6px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--viz-2) 35%,transparent);background:color-mix(in srgb,var(--viz-2) 10%,transparent);color:var(--fg);font:12px/1.35 var(--font-mono)}
+</style>
+<script>
+(() => {
+  const root = document.documentElement;
+  const listeners = new Set();
+  let theme = ${JSON.stringify(initTheme)};
+  let isMobile = ${initMobile};
+  const applyTheme = (nextTheme, nextMobile) => {
+    theme = nextTheme === "dark" ? "dark" : "light";
+    if (typeof nextMobile === "boolean") isMobile = nextMobile;
+    root.dataset.theme = theme;
+    root.dataset.mobile = isMobile ? "1" : "0";
+    for (const fn of listeners) { try { fn(theme, { dark: theme === "dark", mobile: isMobile }); } catch {} }
+  };
+  applyTheme(theme, isMobile);
+  const act = () => !!(navigator.userActivation && navigator.userActivation.isActive);
+  const touch = (e) => e.isTrusted && parent.postMessage({ type: "log:touch" }, "*");
+  addEventListener("pointerdown", touch, true);
+  addEventListener("keydown", touch, true);
+  addEventListener("message", (e) => {
+    const m = e.data;
+    if (m && m.type === "log:theme") applyTheme(m.dark ? "dark" : "light", typeof m.mobile === "boolean" ? m.mobile : isMobile);
+  });
+  addEventListener("click", (e) => {
+    if (!e.isTrusted || e.defaultPrevented || e.button !== 0) return;
+    const a = e.target && e.target.closest && e.target.closest("a[href]");
+    if (!a) return;
+    const href = a.getAttribute("href");
+    if (!href) return;
+    if (href.startsWith("#") && href.length > 1 && document.getElementById(href.slice(1))) return;
+    e.preventDefault();
+    parent.postMessage({ type: "log:open", href, act: act() }, "*");
+  }, false);
+  window.log = {
+    get theme() { return theme; },
+    get mobile() { return isMobile; },
+    onTheme: (fn) => {
+      if (typeof fn !== "function") return () => {};
+      listeners.add(fn);
+      try { fn(theme, { dark: theme === "dark", mobile: isMobile }); } catch {}
+      return () => listeners.delete(fn);
+    },
+    send: (text) => parent.postMessage({ type: "log:send", text: String(text), act: act() }, "*"),
+    open: (href) => parent.postMessage({ type: "log:open", href: String(href), act: act() }, "*"),
+    expand: (on = true) => parent.postMessage({ type: "log:expand", on: !!on, act: act() }, "*"),
+    resize: (height) => parent.postMessage({ type: "log:resize", height }, "*"),
+  };
+  const showErr = (msg) => {
+    const mount = () => {
+      const host = document.body || document.documentElement;
+      if (!host) return;
+      let el = document.querySelector(".log-live-err");
+      if (!el) { el = document.createElement("div"); el.className = "log-live-err"; host.appendChild(el); }
+      el.textContent = "Live UI error: " + String(msg || "unknown error");
+    };
+    if (document.body) mount(); else addEventListener("DOMContentLoaded", mount, { once: true });
+  };
+  addEventListener("error", (e) => showErr(e.message || (e.error && e.error.message)));
+  addEventListener("unhandledrejection", (e) => showErr(e.reason && (e.reason.message || e.reason)));
+})();
+new ResizeObserver(() => parent.postMessage({ type: "log:resize", height: Math.ceil(document.documentElement.getBoundingClientRect().height), auto: true }, "*")).observe(document.documentElement);
+addEventListener("keydown", (e) => { if (e.key === "Escape") setTimeout(() => e.defaultPrevented || parent.postMessage({ type: "log:escape" }, "*")); });
+</script>
+`
+}

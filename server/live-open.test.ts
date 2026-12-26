@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CLICK_MS, mayOpen, safeLiveHref } from "../web/src/lib/liveSend.ts";
+import { buildLiveBridge, CLICK_MS, mayOpen, safeLiveHref } from "../web/src/lib/liveSend.ts";
 
 test("mayOpen enforces the same user-activation gate as maySend", () => {
 	const now = 10_000;
@@ -36,4 +36,23 @@ test("safeLiveHref allows safe http(s)/relative URLs, rewrites localhost:4747, a
 	]) {
 		assert.equal(safeLiveHref(bad, base), undefined, `expected rejected: ${String(bad)}`);
 	}
+});
+
+test("buildLiveBridge injects light/dark design tokens, live theme sync, and error handling", () => {
+	const light = buildLiveBridge({ dark: false, mobile: false });
+	const darkMobile = buildLiveBridge({ dark: true, mobile: true });
+
+	for (const token of ["--surface", "--surface-2", "--fg", "--muted", "--border", "--accent", "--viz-1", "--viz-7", "--font-sans", "--font-mono"]) {
+		assert.ok(light.includes(token), `missing token ${token}`);
+	}
+	assert.match(light, /let theme = "light";/);
+	assert.match(light, /let isMobile = false;/);
+	assert.match(darkMobile, /let theme = "dark";/);
+	assert.match(darkMobile, /let isMobile = true;/);
+	assert.match(light, /m\.type === "log:theme"/);
+	assert.match(light, /onTheme:/);
+	assert.match(light, /log-live-err/);
+	assert.match(light, /type: "log:send"/);
+	assert.match(light, /type: "log:open"/);
+	assert.match(light, /type: "log:expand"/);
 });

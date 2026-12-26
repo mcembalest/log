@@ -159,6 +159,41 @@ function ArtifactBody({ id, pin }: { id: number; pin?: ReactNode }) {
   return <Liquid id={id} thread={threadPane} panel={panel} />;
 }
 
+// Live inline workspace for Topos · Files: renders the selected artifact's live durable thread + full artifact panel
+// (or a room's live durable thread without duplicating its Finder member list) directly as the user explores.
+export function InlineArtifactBody({ id, mode = "split" }: { id: number; mode?: "split" | "thread" | "artifact" }) {
+  const { rooms, open } = useArtifactCatalog();
+  const { artifact, missing } = useArtifactMeta();
+  const room = isRoom(rooms, id);
+  const stage = useStage(id);
+  if (open !== id) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center text-xs text-muted-foreground">
+        Connecting to live thread…
+      </div>
+    );
+  }
+  if (missing) {
+    return <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">No such artifact.</div>;
+  }
+  const threadPane = <Thread key={id} id={id} room={!!room} />;
+  if (room) {
+    if (stage) {
+      return (
+        <RoomWear thread={id}>
+          <Liquid id={id} thread={threadPane} panel={<StageBody thread={id} garment={stage} />} />
+        </RoomWear>
+      );
+    }
+    return <RoomWear thread={id}>{threadPane}</RoomWear>;
+  }
+  const docPanel = artifact ? <Panel key={id} artifact={artifact} /> : <div className="m-auto text-xs text-muted-foreground">Loading artifact…</div>;
+  const panel = stage ? <StagePane thread={id} garment={stage}>{docPanel}</StagePane> : docPanel;
+  if (mode === "thread") return <div className="flex min-h-0 min-w-0 flex-1 flex-col">{threadPane}</div>;
+  if (mode === "artifact") return <div className="flex min-h-0 min-w-0 flex-1 flex-col">{panel}</div>;
+  return <Liquid id={id} thread={threadPane} panel={panel} />;
+}
+
 // ---- The thread ----
 // The main chat's transcript and composer (useTranscript, Transcript, Composer), talking to this artifact's
 // conversation: its own Reply and Info (Replies), queue, "New message" pill, Show earlier, and draft (draftKey).
@@ -307,7 +342,7 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
   return (
     <Replies.Provider value={replies}>
       <Sender.Provider value={sendHere}>
-        <Dress wear={wear} className="flex h-full min-h-0 flex-col" attrs={{ "data-artifact-thread": "" }}>
+        <Dress wear={wear} className="flex h-full min-h-0 min-w-0 flex-1 flex-col" attrs={{ "data-artifact-thread": "" }}>
           <RawBar before={<PlainToggle />} context={`/api/artifacts/${id}/context`} />
           {rawOn && <RawLog base={`/api/artifacts/${id}/raw`} />}
           {!rawOn && pin}
@@ -1129,7 +1164,7 @@ const Panel = memo(function Panel({ artifact }: { artifact: ArtifactMeta }) {
   return (
     <div
       className={cn(
-        "flex min-h-0 flex-1 flex-col bg-background",
+        "flex min-h-0 min-w-0 flex-1 flex-col bg-background",
         full && "fixed inset-0 z-50",
       )}
       data-artifact-panel

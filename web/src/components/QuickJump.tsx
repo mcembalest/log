@@ -15,7 +15,7 @@ type SheetCelLite = { label?: string; state?: string; title?: string; job?: { ti
 
 type Entry = {
   id: string
-  group: "Systems" | "Cels" | "Ref" | "Artifacts" | "Todos"
+  group: "Systems" | "Cels" | "Library" | "Artifacts" | "Todos"
   title: string
   hint?: string
   modal: Modal
@@ -88,7 +88,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
     })
     const refEntries: Entry[] = refFiles.slice(0, 40).map((f) => ({
       id: `ref:${f.name}`,
-      group: "Ref",
+      group: "Library",
       title: f.name,
       hint: f.dir ? "~/Ref folder" : "~/Ref file",
       modal: { kind: "file", path: `${LIBRARY}/${f.name}` },
@@ -196,7 +196,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                     const icon =
                       item.group === "Cels" ? (
                         <Terminal className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      ) : item.group === "Ref" ? (
+                      ) : item.group === "Library" ? (
                         <DiskFileIcon name={item.title} dir={item.hint === "folder"} />
                       ) : item.group === "Todos" ? (
                         <CheckSquare className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />

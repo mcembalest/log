@@ -114,7 +114,7 @@ export function Now() {
       {has(n.ref) && (
         <Item>
           <button type="button" className={link} onClick={() => openModal({ kind: "file", path: LIBRARY })}>
-            {n.ref} works in Ref{n.fetch ? `, ${n.fetch} to fetch` : ""}
+            {n.ref} works in Library{n.fetch ? `, ${n.fetch} to fetch` : ""}
           </button>
         </Item>
       )}

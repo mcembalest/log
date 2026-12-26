@@ -83,7 +83,7 @@ function LibraryThread({ owner, path, jump }: { owner: number; path: string; jum
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="sm" className="-ml-2 h-7 max-w-full gap-1 px-2 text-xs font-normal text-muted-foreground" data-mention-picker>
           <span className="truncate">
-            {here ? `${here.title} · ${here.count} ${here.count === 1 ? "mention" : "mentions"}` : ms.length ? "Ref thread · no mentions here" : "Ref thread · nothing mentions this yet"}
+            {here ? `${here.title} · ${here.count} ${here.count === 1 ? "mention" : "mentions"}` : ms.length ? "Library thread · no mentions here" : "Library thread · nothing mentions this yet"}
           </span>
           <ChevronDown className="size-3.5 shrink-0" />
         </Button>
@@ -102,7 +102,7 @@ function LibraryThread({ owner, path, jump }: { owner: number; path: string; jum
         {!ms.some((m) => m.thread === OWNER.library) && (
           <DropdownMenuItem onSelect={() => owner !== OWNER.library && replaceTop({ kind: "file", path, owner: OWNER.library })} data-mention-thread={OWNER.library}>
             <Check className={owner === OWNER.library ? "" : "invisible"} />
-            <span className="truncate">Ref</span>
+            <span className="truncate">Library</span>
             <span className="ml-auto pl-2 text-xs text-muted-foreground tabular-nums">0</span>
           </DropdownMenuItem>
         )}
