@@ -12,11 +12,11 @@
     "land-check": "node --experimental-strip-types --no-warnings scripts/typecheck.ts"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.11.0",
-    "@earendil-works/pi-ai": "1.11.0",
-    "@earendil-works/pi-codemode": "1.11.0",
-    "@earendil-works/pi-durable": "1.11.0",
-    "@earendil-works/pi-schema": "1.11.0",
+    "@earendil-works/chord": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-codemode": "1.12.0",
+    "@earendil-works/pi-durable": "1.12.0",
+    "@earendil-works/pi-schema": "1.12.0",
     "@modelcontextprotocol/node": "2.1.3",
     "@modelcontextprotocol/server": "2.6.0",
     "@mozilla/readability": "0.6.0",
@@ -33,6 +33,6 @@
     "@typescript/typescript-linux-arm64": "7.0.2"
   },
   "patchedDependencies": {
-    "@earendil-works/pi-durable@1.11.0": "patches/@earendil-works%2Fpi-durable@1.11.0.patch"
+    "@earendil-works/pi-durable@1.12.0": "patches/@earendil-works%2Fpi-durable@1.12.0.patch"
   }
 }

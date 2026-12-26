@@ -9,6 +9,7 @@ import {
 	capHead,
 	capTail,
 	CODEMODE_MODEL_CONCURRENCY_DEFAULT,
+	codemodeMeter,
 	codemodeModelConcurrency,
 	replaySafe,
 	READ_INLINE_BYTES,
@@ -45,8 +46,8 @@ test("bashCap caps direct top-level bash output and spills full text, while keep
 		execute: async () => ({ structuredOutput: { output: big, truncated: false, exitCode: 0 } }),
 	});
 
-	// Top-level model call (callId has no "/") is capped + spilled
-	const top = await wrapped.execute({ command: "cat big" }, { callId: "call_123" }, {});
+	// Top-level model call (caller: "model") is capped + spilled
+	const top = await wrapped.execute({ command: "cat big" }, { callId: "call_123", caller: "model" }, {});
 	assert.ok(top.output);
 	assert.ok(Buffer.byteLength(top.output[0].text, "utf8") <= BASH_INLINE_BYTES);
 	const diag = top.diagnostics.find((d: any) => d.code === "inline_cap");
@@ -56,8 +57,8 @@ test("bashCap caps direct top-level bash output and spills full text, while keep
 	assert.equal(readFileSync(m[1], "utf8"), big);
 	unlinkSync(m[1]);
 
-	// Nested call inside codemode (callId has "/") stays uncapped
-	const nested = await wrapped.execute({ command: "cat big" }, { callId: "call_123/c1" }, {});
+	// Nested call inside codemode (caller: "tools", regardless of callId shape) stays uncapped
+	const nested = await wrapped.execute({ command: "cat big" }, { callId: "call_123_nested", caller: "tools" }, {});
 	assert.equal(nested.output, undefined);
 	assert.equal(nested.structuredOutput.output, big);
 });
@@ -71,17 +72,32 @@ test("bashCap caps direct top-level read without limit, while respecting explici
 		execute: async () => ({ output: [{ type: "text", text: big }], structuredOutput: big, diagnostics: [] }),
 	});
 
-	const top = await wrapped.execute({ path: "big.txt" }, { callId: "call_456" }, {});
+	const top = await wrapped.execute({ path: "big.txt" }, { callId: "call_456", caller: "model" }, {});
 	assert.ok(Buffer.byteLength(top.output[0].text, "utf8") <= READ_INLINE_BYTES);
 	assert.ok(top.diagnostics.some((d: any) => d.code === "inline_cap"));
 
 	// Explicit limit is respected untouched
-	const limited = await wrapped.execute({ path: "big.txt", limit: 500 }, { callId: "call_457" }, {});
+	const limited = await wrapped.execute({ path: "big.txt", limit: 500 }, { callId: "call_457", caller: "model" }, {});
 	assert.equal(limited.output[0].text, big);
 
-	// Nested inside codemode stays untouched
-	const nested = await wrapped.execute({ path: "big.txt" }, { callId: "call_456/c2" }, {});
+	// Nested inside codemode (caller: "tools") stays untouched
+	const nested = await wrapped.execute({ path: "big.txt" }, { callId: "call_456_nested", caller: "tools" }, {});
 	assert.equal(nested.output[0].text, big);
+});
+
+test("codemodeMeter records only nested caller==='tools' invocations", async () => {
+	const seen: Array<[string, number]> = [];
+	const ext = codemodeMeter((cid, sz) => seen.push([cid, sz]));
+	const bashWrap = (ext.wraps as any[]).find((w: any) => w.tool === "bash");
+	const wrapped = bashWrap.wrap({
+		name: "bash",
+		execute: async () => ({ structuredOutput: { output: "hello", exitCode: 0 } }),
+	});
+	await wrapped.execute({ command: "echo hi" }, { callId: "top_1", caller: "model" }, {});
+	await wrapped.execute({ command: "echo hi" }, { callId: "top_1/c1", caller: "tools" }, {});
+	assert.equal(seen.length, 1);
+	assert.equal(seen[0][0], "top_1/c1");
+	assert.ok(seen[0][1] > 0);
 });
 
 test("codemodeModelConcurrency defaults to 16 and clamps 1..24", () => {

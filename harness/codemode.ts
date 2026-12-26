@@ -33,8 +33,8 @@ export const observeTool = defineTool({
 
 export const replaySafe = defineExtension({ name: "replay", tools: [observeTool], wraps: ["read"].map((name) => wrapTool({ name } as any, (tool: any) => ({ ...tool, replay: "safe" }))) });
 
-// Context-boundary membrane for direct top-level tool calls (nested calls inside codemode keep full 50KB out of
-// context so scripts can filter without extra round-trips).
+// Context-boundary membrane for direct top-level tool calls (nested calls inside codemode keep full output out of
+// context — up to 1 MiB for bash — so scripts can filter without extra round-trips).
 export const BASH_INLINE_BYTES = 16_000;
 export const BASH_INLINE_LINES = 400;
 export const READ_INLINE_BYTES = 16_000;
@@ -76,8 +76,6 @@ export const capHead = (text: string, maxBytes = READ_INLINE_BYTES, maxLines = R
 	return { text: out, truncated: kept.length < lines.length, shownLines: kept.length, totalLines: lines.length };
 };
 
-const isNested = (api: any) => typeof api?.callId === "string" && api.callId.includes("/");
-
 // A thread's bash stops at BASH_CAP_S whatever timeout it asks for: the user's message waits behind a running tool
 // And an unbounded grep held main for 2.4 h. Longer work goes to a durable job.
 export const BASH_CAP_S = 300;
@@ -101,7 +99,7 @@ export const bashCap = defineExtension({
 				const timeout = Math.min(args?.timeout ?? BASH_CAP_S, BASH_CAP_S);
 				try {
 					const res = await tool.execute({ ...args, timeout }, api, context);
-					if (!isNested(api) && typeof res?.structuredOutput?.output === "string") {
+					if (api?.caller !== "tools" && typeof res?.structuredOutput?.output === "string") {
 						const raw: string = res.structuredOutput.output;
 						const capped = capTail(raw);
 						if (capped.truncated) {
@@ -134,7 +132,7 @@ export const bashCap = defineExtension({
 			...tool,
 			execute: async (args: Record<string, any>, api: any, context: any) => {
 				const res = await tool.execute(args, api, context);
-				if (!isNested(api) && args?.limit === undefined && Array.isArray(res?.output) && res.output.length === 1 && res.output[0]?.type === "text") {
+				if (api?.caller !== "tools" && args?.limit === undefined && Array.isArray(res?.output) && res.output.length === 1 && res.output[0]?.type === "text") {
 					const raw: string = res.output[0].text;
 					const capped = capHead(raw);
 					if (capped.truncated) {
@@ -175,7 +173,7 @@ export const sys1Description = defineExtension({
 	],
 });
 
-// Records the out-of-context output size of every nested codemode tool call (identified by toolCallId "<parent>/c<n>")
+// Records the out-of-context output size of every nested codemode tool call (`api.caller === "tools"`)
 // so the Context-Boundary Execution Strip shows exact out -> in byte compression even after pi-durable prunes temp docs.
 const METERED_TOOLS = ["read", "write", "edit", "bash", "history", "memory", "standing", "keys", "todo", "artifact", "sql", "tracepress", "llm_query", "pi.codemode.models.classify"];
 export const codemodeMeter = (
@@ -191,7 +189,7 @@ export const codemodeMeter = (
 				execute: async (args: any, api: any, context: any) => {
 					const res = await tool.execute(args, api, context);
 					const cid = (api as any)?.callId;
-					if (typeof cid === "string" && cid.includes("/")) {
+					if (api?.caller === "tools" && typeof cid === "string") {
 						const payload = (res as any)?.structuredOutput ?? (res as any)?.content ?? res;
 						const sz = byteLen(payload);
 						record(cid, sz);
