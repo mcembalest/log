@@ -7,6 +7,8 @@ import { membersOf, openArtifact, useArtifactCatalog, type Member } from "@/comp
 import { ARTIFACT_META, ArtifactIcon, FormatTag, IconBox, RoomIcon } from "@/components/FileIcon"
 import { PeekTrigger } from "@/components/nav/Peek"
 import { CostPill } from "@/components/CostPill"
+import { VisualArtifactFrame } from "@/components/VisualFrame"
+import { useVisualIdentity } from "@/lib/visual"
 import { costIn, useThreadCosts } from "@/lib/threadCost"
 import { cn } from "@/lib/utils"
 import { embedFetch } from "@/lib/embed"
@@ -96,6 +98,7 @@ const Fade = () => <div className="pointer-events-none absolute inset-x-0 bottom
 
 export function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }) {
   const { id, version, type } = m.item
+  const visual = useVisualIdentity()
   const framed = type === "html" || type === "react" || type === "svg"
   const src = useLoad(() => (framed ? undefined : sourceOf(id, version)), [id, version, framed])
   const frame = useLoad(() => (framed ? frameOf(id, version) : undefined), [id, version, framed])
@@ -104,12 +107,11 @@ export function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }
   if (v === "error" || v === null) return <div className="p-3 text-xs text-muted-foreground">No preview.</div>
   if (framed)
     return (
-      <iframe
+      <VisualArtifactFrame
         title={m.item.title}
-        sandbox="allow-scripts"
         srcDoc={v as string}
         tabIndex={-1}
-        aria-hidden
+        ariaHidden
         className="pointer-events-none absolute top-0 left-0 h-[640px] w-[1280px] origin-top-left scale-25 border-0 bg-background"
       />
     )
@@ -123,7 +125,12 @@ export function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }
     )
   return (
     <>
-      <div className={cn("pointer-events-none p-3 text-xs leading-snug select-none", viewerMarkdown.className, "[&_h1]:text-sm [&_h1]:font-semibold [&_h2]:text-xs [&_h2]:font-semibold [&_img]:max-h-24 [&_p]:my-1")}>
+      <div
+        data-visual-surface=""
+        data-visual-layout={visual.identity.layout}
+        data-visual-density={visual.identity.density}
+        className={cn("pointer-events-none min-h-full p-3 text-xs leading-snug select-none", viewerMarkdown.className, "[&_h1]:text-sm [&_h1]:font-semibold [&_h2]:text-xs [&_h2]:font-semibold [&_img]:max-h-24 [&_p]:my-1")}
+      >
         <Markdown components={viewerMarkdown.components} remarkPlugins={viewerMarkdown.plugins} rehypePlugins={viewerMarkdown.rehype} remarkRehypeOptions={viewerMarkdown.remarkRehype}>
           {source.replace(/^---\n[\s\S]*?\n---\n/, "").slice(0, 1500)}
         </Markdown>

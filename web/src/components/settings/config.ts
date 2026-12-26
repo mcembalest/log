@@ -2,6 +2,7 @@
 // server says when it changed elsewhere (App's stream: {type: "config"}), and every open view follows.
 import { useEffect, useSyncExternalStore } from "react"
 import { toast } from "sonner"
+import { visualChanged } from "@/lib/visual"
 
 type Common = { path: string; group: string; label: string; help: string; pick?: string; applies?: "restart"; waiting?: boolean; last?: { n: number; at: number; by: string } }
 export type Setting = Common &
@@ -62,13 +63,17 @@ const subs = new Set<() => void>()
 const put = (c: Config) => {
   config = c
   subs.forEach((f) => f())
+  visualChanged()
 }
 const load = () =>
   fetch("/api/config")
     .then((r) => (r.ok ? r.json() : undefined))
     .then((c) => c && put(c), () => {})
-// The stream said something changed: refetch, but only for a card that is open.
-export const configChanged = () => void (subs.size && load())
+// The stream said something changed: refetch, and always refresh visual tokens for open artifacts/live blocks.
+export const configChanged = () => {
+  visualChanged()
+  if (subs.size) void load()
+}
 
 const post = async (url: string, body: object): Promise<boolean> => {
   const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).catch(() => undefined)

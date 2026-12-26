@@ -38,4 +38,16 @@ export default function Demo() {
 		assert.ok(html, "expected compiled HTML frame");
 		assert.ok(!html.includes("prefers-color-scheme: dark"));
 	});
+
+	test("react, html, and svg artifact frames inherit /api/visual/tokens.css and live log:visual sync", async () => {
+		const { frame } = makeRenderer(ROOT);
+		const reactHtml = await frame("react", `export default function A() { return <div />; }`);
+		const rawHtml = await frame("html", `<h1>Report</h1>`);
+		const svgHtml = await frame("svg", `<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>`);
+		for (const doc of [reactHtml, rawHtml, svgHtml]) {
+			assert.ok(doc, "expected rendered frame");
+			assert.ok(doc.includes('href="__ARTIFACT_ORIGIN__/api/visual/tokens.css"'));
+			assert.ok(doc.includes('d.type==="log:visual"'));
+		}
+	});
 });
