@@ -5,19 +5,25 @@ import {
 	droppedGates,
 	errorAfter,
 	expirePending,
+	gateConfig,
 	gateCount,
 	liveLines,
 	merge,
 	namedTodos,
 	openGates,
+	sharedList,
 	staleIds,
+	strayCopy,
+	strayGates,
 	sweepGates,
+	todoTool,
 	todoView,
 	withError,
 	withPending,
 	withPriority,
 	type JobRecord,
 	type TodoItem,
+	type TodosDoc,
 	type ViewMessage,
 } from "./todos.ts";
 
@@ -327,3 +333,173 @@ test("briefing groupTodos folds idle someday+active items into Someday while sur
 	const b = briefing(todos, now, live);
 	assert.ok(b.parts.length >= 1);
 });
+
+// Minimal in-memory harness for todoTool.execute matching pi-durable's ToolApi.
+const makeTodoHarness = (initial: Record<number, TodosDoc> = {}) => {
+	const docs = new Map<number, TodosDoc>();
+	for (const [k, v] of Object.entries(initial)) docs.set(Number(k), structuredClone(v));
+	const docFor = (id: number): TodosDoc => {
+		let d = docs.get(id);
+		if (!d) {
+			d = { items: [] };
+			docs.set(id, d);
+		}
+		return d;
+	};
+	const call = async (conversationId: number, args: Record<string, unknown>): Promise<string> => {
+		const api = {
+			conversationId,
+			commit: async (fn: (tx: { doc: (_spec: unknown, owner: number) => Promise<TodosDoc> }) => Promise<void>) => {
+				await fn({ doc: async (_spec, owner) => docFor(owner) });
+			},
+		};
+		const res = await (todoTool as unknown as {
+			execute: (rawArgs: unknown, api: unknown, context: unknown) => Promise<{ output: { type: string; text: string }[] }>;
+		}).execute(args, api, {});
+		return res.output.map((b) => b.text).join("\n");
+	};
+	return { call, docFor };
+};
+
+const withSharedList = async (
+	setup: { root?: number; threads?: number[]; ownedBy?: (id: number) => Set<string>; ids?: () => Set<string> },
+	fn: () => Promise<void>,
+) => {
+	const prevRoot = sharedList.root;
+	const prevThreads = new Set(sharedList.threads);
+	const prevIds = sharedList.ids;
+	const prevOwnedBy = sharedList.ownedBy;
+	try {
+		sharedList.root = setup.root as typeof sharedList.root;
+		sharedList.threads.clear();
+		for (const id of setup.threads ?? []) sharedList.threads.add(id);
+		if (setup.ids) sharedList.ids = setup.ids;
+		if (setup.ownedBy) sharedList.ownedBy = setup.ownedBy as typeof sharedList.ownedBy;
+		await fn();
+	} finally {
+		sharedList.root = prevRoot;
+		sharedList.threads.clear();
+		for (const id of prevThreads) sharedList.threads.add(id);
+		sharedList.ids = prevIds;
+		sharedList.ownedBy = prevOwnedBy;
+	}
+};
+
+test("todoTool.execute handles read, patch set/drop, null removals, and optimistic base checks", async () => {
+	const { call, docFor } = makeTodoHarness({
+		1: {
+			items: [
+				{ id: "a", text: "Alpha", status: "active", gate: "Ship?", detail: "Details", owner: "main" },
+				{ id: "b", text: "Beta", status: "pending", owner: "main" },
+				{ id: "done-1", text: "Finished", status: "done", outcome: "Landed", owner: "main" },
+			],
+			rev: 5,
+			revs: { a: 5, b: 4 },
+		},
+	});
+	await withSharedList({ root: 1, threads: [16694], ids: () => new Set(docFor(1).items.map((t) => t.id)) }, async () => {
+		const read = await call(1, {});
+		assert.match(read, /\[>\] a\. Alpha \(gate: Ship\?\)/);
+		assert.match(read, /1 done items not shown/);
+		assert.match(read, /revision 5$/);
+
+		const readAll = await call(1, { done: true });
+		assert.match(readAll, /\[x\] done-1\. Finished/);
+
+		const badBaseRead = await call(1, { base: 5 });
+		assert.match(badBaseRead, /Refused: send items/);
+
+		// Stale base on item 'a' (changed at rev 5) is refused; disjoint patch on 'b' (last changed at rev 4) succeeds.
+		const refusedStale = await call(16694, { base: 4, set: [{ id: "a", next: "later" }] });
+		assert.match(refusedStale, /Refused: the list is at revision 5.*a changed/);
+
+		const okDisjoint = await call(16694, { base: 4, set: [{ id: "b", next: "verify" }] });
+		assert.match(okDisjoint, /changed:\n\[ \] b\. Beta/);
+		assert.match(okDisjoint, /revision 6$/);
+		assert.equal(docFor(1).items.find((t) => t.id === "b")?.next, "verify");
+
+		// Clearing gate via null reports dropped gate and removes detail; creating new item missing text/status is refused.
+		const badNew = await call(1, { set: [{ id: "c", status: "pending" }] });
+		assert.match(badNew, /Refused: c is not on the list/);
+
+		const cleared = await call(1, {
+			base: 6,
+			set: [
+				{ id: "a", gate: null, next: "proceed" },
+				{ id: "c", text: "Gamma", status: "pending" },
+			],
+			drop: ["b"],
+		});
+		assert.match(cleared, /gate removed on a: Ship\?/);
+		assert.match(cleared, /dropped: b/);
+		assert.match(cleared, /revision 7$/);
+		const aAfter = docFor(1).items.find((t) => t.id === "a");
+		assert.equal(aAfter?.gate, undefined);
+		assert.equal(aAfter?.detail, undefined);
+		assert.equal(docFor(1).items.find((t) => t.id === "b"), undefined);
+		assert.equal(docFor(1).items.find((t) => t.id === "c")?.text, "Gamma");
+
+		// Explicitly passing a standalone detail alongside gate: null preserves that new detail.
+		await call(1, { base: 7, set: [{ id: "c", gate: "Check?", detail: "Old gate note" }] });
+		await call(1, { base: 8, set: [{ id: "c", gate: null, detail: "Standalone note" }] });
+		assert.equal(docFor(1).items.find((t) => t.id === "c")?.gate, undefined);
+		assert.equal(docFor(1).items.find((t) => t.id === "c")?.detail, "Standalone note");
+	});
+});
+
+test("todoTool.execute enforces owner-scoped writes and preserves omitted done items on whole-list writes", async () => {
+	const { call, docFor } = makeTodoHarness({
+		1: {
+			items: [
+				{ id: "owned", text: "Owned by 500", status: "active", owner: 500 },
+				{ id: "other", text: "Owned by main", status: "active", owner: "main" },
+				{ id: "old-done", text: "Old done", status: "done", outcome: "Kept", owner: "main" },
+			],
+			rev: 2,
+			revs: {},
+		},
+	});
+	const ownedBy = (id: number) =>
+		new Set(docFor(1).items.filter((t) => t.status !== "done" && t.owner === id).map((t) => t.id));
+	await withSharedList({ root: 1, threads: [16694], ids: () => new Set(docFor(1).items.map((t) => t.id)), ownedBy }, async () => {
+		// Owner thread 500 sees only its own todo on read and can patch it on the shared list.
+		const ownerRead = await call(500, {});
+		assert.match(ownerRead, /owned\. Owned by 500/);
+		assert.doesNotMatch(ownerRead, /other\. Owned by main/);
+
+		const refusedOther = await call(500, { set: [{ id: "other", status: "done" }] });
+		assert.match(refusedOther, /Refused: this thread changes only the todos it owns.*other isn't yours/);
+
+		const refusedWhole = await call(500, { items: [{ id: "owned", text: "Owned by 500", status: "done" }] });
+		assert.match(refusedWhole, /Refused: this thread changes only the todos it owns/);
+
+		const closedOwned = await call(500, { set: [{ id: "owned", status: "done", outcome: "Done by owner" }] });
+		assert.match(closedOwned, /\[x\] owned\. Owned by 500/);
+		assert.equal(docFor(1).items.find((t) => t.id === "owned")?.status, "done");
+
+		// Once its owned todo is closed, thread 500 owns none and cannot create or edit other shared todos.
+		const refusedAfterClose = await call(500, { set: [{ id: "other", next: "hijack" }] });
+		assert.match(refusedAfterClose, /\(none\)/);
+
+		// Whole-list write from main keeps omitted done items unless explicitly dropped, and warns over gate cap.
+		const { cap } = gateConfig();
+		const gatedItems = Array.from({ length: cap + 1 }, (_, i) => ({
+			id: `g-${i}`,
+			text: `Gate ${i}`,
+			status: "pending",
+			gate: `Approve ${i}?`,
+		}));
+		const overCap = await call(1, { items: gatedItems });
+		assert.match(overCap, new RegExp(`over the gate cap \\(${cap + 1}/${cap}\\)`));
+		assert.ok(docFor(1).items.some((t) => t.id === "old-done"));
+		assert.ok(docFor(1).items.some((t) => t.id === "owned" && t.status === "done"));
+
+		// strayCopy and strayGates detect private-plan leaks while ignoring shared-list threads.
+		const cid = (n: number) => n as Parameters<typeof strayCopy>[0];
+		assert.deepEqual(strayCopy(cid(16694), [{ id: "g-0" }, { id: "g-1" }, { id: "g-2" }]), []);
+		assert.deepEqual(strayCopy(cid(999), [{ id: "g-0" }, { id: "g-1" }, { id: "g-2" }]), ["g-0", "g-1", "g-2"]);
+		assert.deepEqual(strayGates(cid(16694), [{ id: "x", gate: "Ask?" }]), []);
+		assert.deepEqual(strayGates(cid(999), [{ id: "x", gate: "Ask?" }, { id: "y", who: "max" }]), ["x", "y"]);
+	});
+});
+

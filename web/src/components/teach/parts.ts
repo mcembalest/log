@@ -472,7 +472,13 @@ export const PARTS: Part[] = [
     name: "Todos",
     sub: "by whose move it is",
     lines: ["Your move holds the gates and what only the user can do; Log's move, what log or a worker is on, each with its holdup line.", "Someday folds away; done items fold into Done today and the Logbook."],
-    links: [{ part: "todos/todo" }, { file: "web/src/components/TodoModal.tsx", sym: "TodosModal", does: "the list" }, { part: "todos/holdup" }, { part: "todos/star" }],
+    links: [
+      { part: "todos/todo" },
+      { file: "web/src/components/TodosList.tsx", sym: "TodosBody", does: "the list" },
+      { file: "web/src/components/TodosShell.tsx", sym: "TodosShell", does: "the Todos surface" },
+      { part: "todos/holdup" },
+      { part: "todos/star" },
+    ],
   },
   {
     id: "todos/holdup",

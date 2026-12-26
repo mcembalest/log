@@ -644,6 +644,8 @@ export const todoTool = defineTool({
 					const { id: _id, ...fields } = p;
 					const item: Record<string, unknown> = { ...(byId.get(id) ?? {}), ...fields, id };
 					for (const k of Object.keys(item)) if (item[k] === null) delete item[k];
+					// Clearing a gate in patch mode drops the old gate's detail (matching merge's whole-list rule) unless a new detail was explicitly sent.
+					if ((fields.gate === null || fields.gate === "") && !("detail" in fields)) delete item.detail;
 					if (!byId.has(id) && (!String(item.text ?? "").trim() || !item.status)) return void (bad = id);
 					built.push(item as TodoInput);
 				}
