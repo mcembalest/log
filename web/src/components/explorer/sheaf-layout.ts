@@ -47,6 +47,26 @@ export type SheafNode = {
   runningWorkers: number
   waits: number
 }
+export type SheafClientKind = "web" | "mcp"
+export type SheafClientStatus = "connected" | "scoped" | "provenance"
+export type SheafClientEvidence = {
+  thread: number
+  count: number
+  lastAt: number
+  preview?: string
+}
+export type SheafClient = {
+  id: string
+  label: string
+  kind: SheafClientKind
+  status: SheafClientStatus
+  readOnly: boolean
+  threads: number[]
+  send: number[]
+  evidence: SheafClientEvidence[]
+  lastAt: number | null
+  eventCount: number
+}
 export type SheafData = {
   since: number
   now: number
@@ -55,10 +75,12 @@ export type SheafData = {
   nodes: SheafNode[]
   workers: SheafWorker[]
   edges: SheafEdge[]
+  clients?: SheafClient[]
   counts: {
     states: Record<SheafState, number>
     truths: Record<OmegaTruth, number>
     activeWorkers: number
+    clients?: number
   }
 }
 
@@ -69,6 +91,20 @@ export type FlatRow = {
   hiddenChildren: number
   y: number
   workers: Array<SheafWorker & { lane: number }>
+}
+
+export type PlacedClientEdge = {
+  targetRow: FlatRow
+  targetId: number
+  canSend: boolean
+  evidence?: SheafClientEvidence
+}
+
+export type PlacedClient = {
+  client: SheafClient
+  y: number
+  edges: PlacedClientEdge[]
+  hiddenTargets: number
 }
 
 export type BundledEdge = { edge: SheafEdge; fromRow: FlatRow; toRow: FlatRow; count: number }
@@ -216,8 +252,16 @@ export function buildSheafLayout(opts: {
       }
     }
   }
+  const clientMatchThreadIds = new Set<number>()
+  if (q && data.clients?.length) {
+    for (const c of data.clients) {
+      if (c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)) {
+        for (const tid of c.threads) clientMatchThreadIds.add(tid)
+      }
+    }
+  }
   for (const n of data.nodes) {
-    const textOk = !q || n.title.toLowerCase().includes(q) || (n.path?.toLowerCase().includes(q) ?? false)
+    const textOk = !q || n.title.toLowerCase().includes(q) || (n.path?.toLowerCase().includes(q) ?? false) || clientMatchThreadIds.has(n.id)
     const stateOk = !stateFilter || n.state === stateFilter
     const truthOk = !truthFilter || edgeMatchIds.has(n.id)
     const activeOk = showAll || Boolean(q) || Boolean(stateFilter) || Boolean(truthFilter) || n.state !== "muted"
@@ -309,14 +353,74 @@ export function buildSheafLayout(opts: {
     r.y = curY + BASE_ROW_H / 2
     curY += BASE_ROW_H
   }
-  const totalH = Math.max(240, curY + 24)
 
+  // Place boundary clients on the outer left rail when present, drawing edges ONLY to granted/evidenced visible rows.
+  const rawClients = (data.clients ?? []).filter((c) => {
+    if (!q) return true
+    if (c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)) return true
+    return c.threads.some((tid) => {
+      const anc = visibleAncestor.get(tid)
+      return anc != null && rowById.has(anc)
+    })
+  })
+  const hasClients = rawClients.length > 0
+  const CLIENT_X = 114
+  const BOUNDARY_X = 136
   const STEP_X = 22
-  const NODE_X0 = 26
+  const NODE_X0 = hasClients ? 160 : 26
   const spineEnd = NODE_X0 + Math.min(maxDepth, 5) * STEP_X + 150
-  const TRACK_X0 = Math.max(220, Math.min(278, spineEnd))
-  const SVG_W = 920
+  const TRACK_X0 = hasClients ? Math.max(354, Math.min(412, spineEnd)) : Math.max(220, Math.min(278, spineEnd))
+  const SVG_W = hasClients ? 1040 : 920
   const TRACK_X1 = SVG_W - 24
+
+  const rootRow = rowById.get(data.root)
+  const statusRank: Record<SheafClientStatus, number> = { connected: 0, provenance: 1, scoped: 2 }
+  const preClients = rawClients.map((client) => {
+    const evByThread = new Map(client.evidence.map((e) => [e.thread, e]))
+    const sendSet = new Set(client.send)
+    const edgeByRow = new Map<number, PlacedClientEdge>()
+    let hiddenTargets = 0
+    for (const tid of client.threads) {
+      const anc = visibleAncestor.get(tid)
+      const row = anc != null ? rowById.get(anc) : undefined
+      if (!row) {
+        hiddenTargets++
+        continue
+      }
+      const ev = evByThread.get(tid)
+      const canSend = client.kind === "web" || sendSet.has(tid)
+      const prev = edgeByRow.get(row.node.id)
+      if (!prev) {
+        edgeByRow.set(row.node.id, { targetRow: row, targetId: tid, canSend, ...(ev ? { evidence: ev } : {}) })
+      } else {
+        if (canSend) prev.canSend = true
+        if (ev && (!prev.evidence || ev.lastAt > prev.evidence.lastAt)) prev.evidence = ev
+      }
+    }
+    const edges = [...edgeByRow.values()].sort((a, b) => a.targetRow.y - b.targetRow.y)
+    const idealY = edges.length
+      ? edges.reduce((s, e) => s + e.targetRow.y, 0) / edges.length
+      : (rootRow?.y ?? TOP_PAD + 20)
+    return { client, edges, hiddenTargets, idealY }
+  })
+  preClients.sort(
+    (a, b) =>
+      (a.client.kind === "web" ? -1 : b.client.kind === "web" ? 1 : 0) ||
+      statusRank[a.client.status] - statusRank[b.client.status] ||
+      a.idealY - b.idealY ||
+      a.client.label.localeCompare(b.client.label),
+  )
+
+  const MIN_CLIENT_GAP = 36
+  const placedClients: PlacedClient[] = []
+  let nextClientY = TOP_PAD + 16
+  for (const pc of preClients) {
+    const y = Math.max(nextClientY, pc.idealY)
+    placedClients.push({ client: pc.client, y, edges: pc.edges, hiddenTargets: pc.hiddenTargets })
+    nextClientY = y + MIN_CLIENT_GAP
+  }
+  const clientBottom = placedClients.length ? placedClients[placedClients.length - 1].y + 28 : 0
+  const totalH = Math.max(240, curY + 24, clientBottom)
 
   const spanMs = Math.max(1, data.now - data.since)
   const timeToX = (ts: number) => {
@@ -350,5 +454,22 @@ export function buildSheafLayout(opts: {
     return { ts, x: timeToX(ts), label: i === tickCount ? "now" : fmtAxisTick(ts, days) }
   })
 
-  return { rows, rowById, visEdges, totalH, STEP_X, NODE_X0, TRACK_X0, TRACK_X1, SVG_W, timeToX, ticks, SPUR_STEP }
+  return {
+    rows,
+    rowById,
+    visEdges,
+    placedClients,
+    hasClients,
+    CLIENT_X,
+    BOUNDARY_X,
+    totalH,
+    STEP_X,
+    NODE_X0,
+    TRACK_X0,
+    TRACK_X1,
+    SVG_W,
+    timeToX,
+    ticks,
+    SPUR_STEP,
+  }
 }
