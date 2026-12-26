@@ -19,7 +19,6 @@ import { join, relative, resolve } from "node:path";
 import { GROUPS, PLUGIN_OPTIONS, SCHEMA } from "../server/config.ts";
 import { MODELS, WORKER_MODELS } from "../harness/model-catalog.ts";
 import {
-	CAPABILITIES,
 	renderSystemMapTable,
 	verifyArchitectureGraph,
 	viewpointFigure,
@@ -261,9 +260,6 @@ const buildHtml = (): string => {
 		"Code Mode test",
 	).replace(/^\t\t/gm, "");
 	const count = systems.reduce((sum, s) => sum + s.modules.length, 0);
-	const implCount = CAPABILITIES.filter((c) => c.status === "implemented").length;
-	const propCount = CAPABILITIES.filter((c) => c.status === "proposed").length;
-	const providers = [...new Set(Object.values(MODELS).map((m) => m.provider))].sort();
 	const circuitLegend =
 		'<ul class="wire-legend" aria-label="Circuit color key"><li class="wire-read">Read / query</li><li class="wire-model">Model / thread</li><li class="wire-pure">Harness / logic</li><li class="wire-write">Write / worker</li><li class="wire-neutral">Value / boundary</li></ul>';
 	page(
@@ -279,11 +275,11 @@ const buildHtml = (): string => {
  ${quote(codeIntro)}
  ${heading("explore", "Explore the docs")}
  <div class="links">
- <a href="#system-map">System map <span>${implCount} implemented · ${propCount} proposed</span></a>
+ <a href="#system-map">System map</a>
  <a href="#quickstart">Quickstart</a>
- <a href="#architecture">Architecture <span>4 viewpoint circuits</span></a>
+ <a href="#architecture">Architecture</a>
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
- <a href="#models">Models and workers <span>${providers.join(" · ")}</span></a>
+ <a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>${entries.length} settings</span></a>
  <a href="#module-reference">Module reference <span>${count} modules</span></a>
  </div>`,
@@ -294,16 +290,13 @@ const buildHtml = (): string => {
 		"system-map",
 		"System map",
 		`
- <p class="lead">Canonical provider-neutral map · ${implCount} implemented · ${propCount} proposed · ${count} modules · ${entries.length} settings</p>
- ${heading("capabilities", "Modular capabilities")}
  ${renderSystemMapTable(knownAnchors)}
  ${source("scripts/docs/architecture-graph.ts")}
- ${heading("viewpoints", "Viewpoint circuits")}
  <div class="links">
- <a href="#view-thread-worker">Thread ↔ Worker<span>rexcel · container worktree · land</span></a>
- <a href="#view-pi-vs-durable">Pi vs Pi Durable<span>stateless turn API vs durable record</span></a>
- <a href="#view-room-artifact">Room ↔ Artifact<span>home room · cross-room refs · disk sync</span></a>
- <a href="#view-mcp-rex-tailscale">MCP / Rex / Tailscale<span>:4749 opt-in vs off-by-default edge</span></a>
+ <a href="#view-thread-worker">Thread ↔ Worker</a>
+ <a href="#view-pi-vs-durable">Pi vs Pi Durable</a>
+ <a href="#view-room-artifact">Room ↔ Artifact</a>
+ <a href="#view-mcp-rex-tailscale">MCP / Rex / Tailscale</a>
  </div>`,
 		"scripts/docs/architecture-graph.ts",
 	);

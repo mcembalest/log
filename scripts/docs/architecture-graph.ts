@@ -210,7 +210,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	thread_owner: {
 		id: "thread_owner",
 		title: "Owner thread",
-		detail: "main / room / artifact · log.ts",
+		detail: "log.ts",
 		tone: "model",
 		status: "implemented",
 		source: "log.ts",
@@ -219,7 +219,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	rexcel_cli: {
 		id: "rexcel_cli",
 		title: "rexcel CLI & store",
-		detail: "workers/jobs.ts · --key --after",
+		detail: "workers/jobs.ts",
 		tone: "pure",
 		status: "implemented",
 		source: "workers/jobs.ts",
@@ -228,8 +228,8 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	},
 	rex_runner: {
 		id: "rex_runner",
-		title: "Rex window · runner.ts",
-		detail: "workers/runner.ts · execRun / sweepRuns",
+		title: "runner.ts",
+		detail: "workers/runner.ts",
 		tone: "write",
 		status: "implemented",
 		source: "workers/runner.ts",
@@ -239,7 +239,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	worker_contained: {
 		id: "worker_contained",
 		title: "Contained worker (default)",
-		detail: "Apple container + git worktree",
+		detail: "workers/jobs-worktree.ts",
 		tone: "write",
 		status: "implemented",
 		source: "workers/jobs-worktree.ts",
@@ -249,7 +249,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	worker_host: {
 		id: "worker_host",
 		title: "Host worker (--uncontained)",
-		detail: "explicit opt-in · launchd / Keychain",
+		detail: "workers/capacity.ts",
 		tone: "write",
 		status: "implemented",
 		source: "workers/capacity.ts",
@@ -259,7 +259,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	worker_land: {
 		id: "worker_land",
 		title: "ASK: / DONE -> rexcel land",
-		detail: "workers/jobs-lifecycle.ts · owner verifies",
+		detail: "workers/jobs-lifecycle.ts",
 		tone: "read",
 		status: "implemented",
 		source: "workers/jobs-lifecycle.ts",
@@ -271,7 +271,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	pi_ai: {
 		id: "pi_ai",
 		title: "pi-ai (stateless turn API)",
-		detail: "harness/models.ts · providers + streaming",
+		detail: "harness/models.ts",
 		tone: "model",
 		status: "implemented",
 		source: "harness/models.ts",
@@ -281,7 +281,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	harness_seam: {
 		id: "harness_seam",
 		title: "HarnessAdapter seam",
-		detail: "harness/harness.ts · piAiAdapter | ACP",
+		detail: "harness/harness.ts",
 		tone: "pure",
 		status: "implemented",
 		source: "harness/harness.ts",
@@ -291,7 +291,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	acp_cli: {
 		id: "acp_cli",
 		title: "ACP external CLI adapter",
-		detail: "harness/acp.ts · JSON-RPC stdio",
+		detail: "harness/acp.ts",
 		tone: "model",
 		status: "implemented",
 		source: "harness/acp.ts",
@@ -301,7 +301,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	pi_durable: {
 		id: "pi_durable",
 		title: "pi-durable runtime",
-		detail: "durable tasks, tool loop, replay",
+		detail: "harness/harness.ts",
 		tone: "pure",
 		status: "implemented",
 		source: "harness/harness.ts",
@@ -310,7 +310,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	log_sqlite: {
 		id: "log_sqlite",
 		title: "log.sqlite (append-only)",
-		detail: "entries · docs · memory · todos",
+		detail: "log.sqlite",
 		tone: "read",
 		status: "implemented",
 		source: "memory/history.ts",
@@ -320,7 +320,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	context_view: {
 		id: "context_view",
 		title: "Context view & compaction",
-		detail: "harness/view.ts + compaction.ts",
+		detail: "harness/view.ts",
 		tone: "read",
 		status: "implemented",
 		source: "harness/compaction.ts",
@@ -332,7 +332,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	main_room: {
 		id: "main_room",
 		title: "Main outer room",
-		detail: "root thread · artifacts/rooms.ts",
+		detail: "artifacts/rooms.ts",
 		tone: "neutral",
 		status: "implemented",
 		source: "artifacts/rooms.ts",
@@ -342,7 +342,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	child_room: {
 		id: "child_room",
 		title: "Room (nested)",
-		detail: "durable thread + member index",
+		detail: "artifacts/rooms.ts",
 		tone: "pure",
 		status: "implemented",
 		source: "artifacts/rooms.ts",
@@ -351,7 +351,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	artifact_doc: {
 		id: "artifact_doc",
 		title: "ArtifactDoc (1 home room)",
-		detail: "artifacts.ts · versions[1..n]",
+		detail: "artifacts/artifacts.ts",
 		tone: "model",
 		status: "implemented",
 		source: "artifacts/artifacts.ts",
@@ -360,7 +360,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	artifact_refs: {
 		id: "artifact_refs",
 		title: "Cross-room refs & mail",
-		detail: "harness/mail.ts · log.third",
+		detail: "harness/mail.ts",
 		tone: "read",
 		status: "implemented",
 		source: "harness/mail.ts",
@@ -370,7 +370,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	file_backed: {
 		id: "file_backed",
 		title: "File-backed disk sync",
-		detail: "filebacked.ts · atomic rename",
+		detail: "artifacts/filebacked.ts",
 		tone: "write",
 		status: "implemented",
 		source: "artifacts/filebacked.ts",
@@ -379,7 +379,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	artifact_runtime: {
 		id: "artifact_runtime",
 		title: "Sandboxed frame",
-		detail: "/artifact-runtime/ · UI",
+		detail: "artifacts/render.ts",
 		tone: "pure",
 		status: "implemented",
 		source: "artifacts/render.ts",
@@ -391,7 +391,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	local_client: {
 		id: "local_client",
 		title: "Local MCP client",
-		detail: "loopback bearer · per-client grant",
+		detail: "127.0.0.1:4749",
 		tone: "neutral",
 		status: "implemented",
 		source: "docs/scoped-mcp.md",
@@ -399,7 +399,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	remote_client: {
 		id: "remote_client",
 		title: "Cloud remote MCP client",
-		detail: "proposed · OAuth + HTTPS tunnel",
+		detail: "docs/mcp-gateway.md",
 		tone: "neutral",
 		status: "proposed",
 		source: "docs/mcp-gateway.md",
@@ -407,7 +407,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	tsnet_edge: {
 		id: "tsnet_edge",
 		title: "Isolated tsnet :443 edge",
-		detail: "edge/tsnet-mcp/ · off by default",
+		detail: "edge/tsnet-mcp/",
 		tone: "read",
 		status: "implemented",
 		source: "edge/tsnet-mcp/handler.go",
@@ -415,7 +415,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	oauth_gateway: {
 		id: "oauth_gateway",
 		title: "OAuth 2.1 gateway :4750",
-		detail: "mcp-gateway.ts · off by default",
+		detail: "server/mcp-gateway.ts",
 		tone: "pure",
 		status: "implemented",
 		source: "server/mcp-gateway.ts",
@@ -424,7 +424,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	scoped_mcp: {
 		id: "scoped_mcp",
 		title: "Scoped MCP 127.0.0.1:4749",
-		detail: "scoped-mcp.ts · opt-in grants",
+		detail: "server/scoped-mcp.ts",
 		tone: "model",
 		status: "implemented",
 		source: "server/scoped-mcp.ts",
@@ -433,7 +433,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	log_core: {
 		id: "log_core",
 		title: "Log core :4747 (local UI/API)",
-		detail: "log.ts · log.sqlite · local only",
+		detail: "log.ts",
 		tone: "read",
 		status: "implemented",
 		source: "log.ts",
@@ -442,7 +442,7 @@ export const GRAPH_NODES: Readonly<Record<string, GraphNode>> = {
 	rex_local: {
 		id: "rex_local",
 		title: "Rex terminal / worker sheet",
-		detail: "workers/sheet.ts · host-only",
+		detail: "workers/sheet.ts",
 		tone: "write",
 		status: "implemented",
 		source: "workers/sheet.ts",
@@ -641,7 +641,7 @@ export const VIEWPOINTS: Readonly<Record<ViewpointId, ViewpointLayout>> = {
 		id: "mcp-rex-tailscale",
 		heading: "MCP / Rex / Tailscale",
 		caption:
-			"One role per layer. Local scoped MCP (127.0.0.1:4749, implemented · opt-in) serves explicit per-client thread grants. The OAuth RS gateway (:4750) and isolated tsnet :443 edge are implemented but off by default; public cloud remote connectors remain proposed. External agents are delegated clients scoped to the human principal, and Rex/UI (:4747) are never exposed over MCP.",
+			"One role per layer. Local scoped MCP (127.0.0.1:4749, opt-in) serves explicit per-client thread grants. The OAuth RS gateway (:4750) and isolated tsnet :443 edge are implemented but off by default; public cloud remote connectors remain proposed. External agents are delegated clients scoped to the human principal, and Rex/UI (:4747) are never exposed over MCP.",
 		title: "Layered boundaries for MCP, Rex, and Tailscale: proposed cloud remote client through off-by-default tsnet :443 edge and OAuth RS gateway :4750 alongside local delegated MCP client into opt-in loopback scoped MCP :4749, feeding local Log core :4747 and host-only Rex workers.",
 		width: 720,
 		height: 540,
@@ -754,7 +754,7 @@ export function renderSystemMapTable(anchors?: ReadonlySet<string>): string {
 	const rows = CAPABILITIES.map((cap) => {
 		const badge =
 			cap.status === "implemented"
-				? `<span class="status-tag status-impl">implemented${cap.mode === "opt-in" ? " · opt-in" : ""}</span>`
+				? `<span class="status-tag status-impl">implemented${cap.mode === "opt-in" ? " (opt-in)" : ""}</span>`
 				: `<span class="status-tag status-prop">proposed</span>`;
 		const links = cap.sources
 			.map((src) => `<a href="${REPO}/blob/main/${escapeSvg(src)}"><code>${escapeSvg(src)}</code></a>`)

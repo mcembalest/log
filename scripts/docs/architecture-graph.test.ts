@@ -191,6 +191,20 @@ test("system map table marks implemented vs proposed and respects principal vs d
 	assert.ok(table.includes("proposed"));
 	assert.ok(table.includes("delegated clients, never principals"));
 	assert.doesNotMatch(table, /external (?:agent|app|client)s? (?:are|as) principals/i);
+	assert.ok(!table.includes("·"), "system map table must not use middot separator chains");
+});
+
+test("architecture graph nodes and rendered #system-map avoid middot separator chains and boilerplate headings", () => {
+	for (const node of Object.values(GRAPH_NODES)) {
+		assert.ok(!node.title.includes("·"), `node ${node.id} title must not use middot separator: ${node.title}`);
+		assert.ok(!node.detail.includes("·"), `node ${node.id} detail must not use middot separator: ${node.detail}`);
+	}
+	const html = readFileSync(resolve(ROOT, "docs/index.html"), "utf8");
+	const sysMap = html.match(/<section id="system-map"[\s\S]*?<\/section>/)?.[0] ?? "";
+	assert.ok(sysMap.length > 0, "rendered docs/index.html must contain #system-map section");
+	assert.ok(!sysMap.includes("Modular capabilities"), "#system-map must not include boilerplate heading");
+	assert.ok(!sysMap.includes("Canonical provider-neutral map"), "#system-map must not include boilerplate lead");
+	assert.ok(!sysMap.includes("·"), "#system-map must not include middot-separated chains");
 });
 
 test("every quote in README.md and docs/Log.md matches a canonical passage without distortion (omission and reordering allowed)", () => {
