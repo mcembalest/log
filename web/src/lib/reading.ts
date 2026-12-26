@@ -14,15 +14,110 @@ const local = (): Record<string, Place> => {
 }
 
 let all: Promise<Record<string, Place>> | undefined
+let currentPlaces: Record<string, Place> | undefined
+let refreshing: Promise<Record<string, Place>> | undefined
+
+export function mergePlaces(localMap: Record<string, Place>, remoteMap: Record<string, Place>): Record<string, Place> {
+  const out: Record<string, Place> = { ...remoteMap }
+  for (const [k, v] of Object.entries(localMap)) {
+    const r = out[k]
+    if (!r || (v.t ?? 0) >= (r.t ?? 0)) out[k] = v
+  }
+  return out
+}
+
+const saveLocal = (map: Record<string, Place>) => {
+  try {
+    // eslint-disable-next-line no-restricted-properties -- the offline copy of /api/reading's places (reading records, not view state)
+    localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(Object.entries(map).slice(-200))))
+  } catch {
+    // storage full or off: the server copy is enough
+  }
+}
+
 export const places = () =>
   (all ??= fetch("/api/reading")
-    .then((r) => (r.ok ? r.json() : Promise.reject()))
-    .catch(local))
+    .then((r) => (r.ok ? (r.json() as Promise<Record<string, Place>>) : Promise.reject()))
+    .then((remote) => {
+      const merged = mergePlaces(currentPlaces ?? local(), remote)
+      currentPlaces = merged
+      saveLocal(merged)
+      return merged
+    })
+    .catch(() => {
+      currentPlaces ??= local()
+      return currentPlaces
+    }))
+
+// Re-fetch reading places from the server so another device's progress shows up without a page reload.
+export const refreshPlaces = (): Promise<Record<string, Place>> => {
+  if (typeof fetch === "undefined") return places()
+  if (refreshing) return refreshing
+  const req = fetch("/api/reading")
+    .then((r) => (r.ok ? (r.json() as Promise<Record<string, Place>>) : Promise.reject()))
+    .then((remote) => {
+      const merged = mergePlaces(currentPlaces ?? local(), remote)
+      currentPlaces = merged
+      all = Promise.resolve(merged)
+      saveLocal(merged)
+      return merged
+    })
+    .catch(() => places())
+    .finally(() => {
+      if (refreshing === req) refreshing = undefined
+    })
+  refreshing = req
+  return req
+}
 
 // Only what is read: under ~/Ref (or its old name).
 export const readable = (path: string) => /^~\/Ref(erence)?\//.test(path)
+// Any concrete file under ~/Ref (not the root directory itself), eligible for Ref's last-opened state.
+export const isRefFile = (path: string) => readable(path) && path !== "~/Ref" && path !== "~/Ref/" && path !== "~/Reference" && path !== "~/Reference/"
 // What is read through and finished (papers, not docs or devices): reading/ (research/ is gone).
 export const tracked = (path: string) => /^~\/Ref\/reading\//.test(path)
+
+// Ref's last-opened file state (view store key "ref.open"): remembers the last file opened under ~/Ref so the
+// Library shelf can offer Resume, and tracks whether the file was left open (auto-reopen on fresh #library) vs.
+// explicitly closed back to the shelf (stay on the shelf with Resume at the top).
+export const REF_OPEN = "ref.open"
+export type RefOpen = { path: string; title?: string; open?: boolean; at?: number }
+
+export function parseRefOpen(v: unknown): RefOpen | undefined {
+  if (!v || typeof v !== "object") return undefined
+  const rec = v as Partial<RefOpen>
+  if (typeof rec.path !== "string" || !isRefFile(rec.path)) return undefined
+  return {
+    path: rec.path,
+    title: typeof rec.title === "string" ? rec.title : undefined,
+    open: typeof rec.open === "boolean" ? rec.open : undefined,
+    at: typeof rec.at === "number" ? rec.at : undefined,
+  }
+}
+
+export function openRefState(prev: RefOpen | undefined, path: string, title?: string, now = Date.now()): RefOpen {
+  return {
+    path,
+    title: title ?? (prev?.path === path ? prev.title : undefined),
+    open: true,
+    at: now,
+  }
+}
+
+export function retitleRefState(prev: RefOpen | undefined, path: string, title: string): RefOpen | undefined {
+  if (!prev || prev.path !== path) return undefined
+  if (prev.title === title) return undefined
+  return { ...prev, title }
+}
+
+export function closeRefState(prev: RefOpen | undefined, path?: string, now = Date.now()): RefOpen | undefined {
+  if (!prev) return undefined
+  if (path && prev.path !== path) return undefined
+  if (prev.open === false) return undefined
+  return { ...prev, open: false, at: now }
+}
+
+export const shouldAutoReopen = (k: RefOpen | undefined): k is RefOpen => !!k && k.open === true && isRefFile(k.path)
 
 // How far through, 0–1, from the saved label ("p. 5 of 355", "40%"); undefined when it doesn't say.
 export const progress = (p?: Place) => {
@@ -34,14 +129,8 @@ export const finished = (p?: Place) => !!p && (p.done ?? (progress(p) ?? 0) >= 0
 async function record(path: string, place: Place) {
   const map = await places()
   map[path] = place
-  try {
-    const l = local()
-    l[path] = place
-    // eslint-disable-next-line no-restricted-properties -- the offline copy of /api/reading's places (reading records, not view state)
-    localStorage.setItem(KEY, JSON.stringify(Object.fromEntries(Object.entries(l).slice(-200))))
-  } catch {
-    // storage full or off: the server copy is enough
-  }
+  currentPlaces = map
+  saveLocal(map)
   const { pos, label, done } = place
   fetch("/api/reading", { method: "PUT", body: JSON.stringify({ path, pos, label, done }), keepalive: true }).catch(() => {})
 }
