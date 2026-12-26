@@ -78,10 +78,11 @@ interface HandleHelpers {
 // ---- The server side ----
 
 export const startArtifacts = async ({
-	harness, root, ctx, dir, home, toMessage, queueOf, input, onStop, leanSections,
+	harness, root, ctx, dir, home, toMessage, queueOf, input, onStop, leanSections, onLive,
 }: {
 	harness: any; root: any; ctx: any; dir: string; home: string; toMessage: any; queueOf: any; input: any; onStop: any;
 	leanSections?: (cid: number) => Promise<Record<string, string | null>> | Record<string, string | null>;
+	onLive?: (id: number, live: { busy: boolean; text: string; thinking: string }) => void;
 }) => {
 	const renderer = makeRenderer(dir);
 	flagEnv.ctx = ctx;
@@ -349,7 +350,10 @@ export const startArtifacts = async ({
 				t.runTask = call.value?.run?.taskId;
 				const block = call.value?.generation?.message?.content?.find((c: any) => c.type === "text");
 				const next = { busy: call.value?.run !== undefined, text: block?.text ?? "", thinking: liveThinking(call.value) };
-				if (next.busy !== t.live.busy || next.text !== t.live.text || next.thinking !== t.live.thinking) send({ type: "artifact:live", id, ...next });
+				if (next.busy !== t.live.busy || next.text !== t.live.text || next.thinking !== t.live.thinking) {
+					send({ type: "artifact:live", id, ...next });
+					onLive?.(id, next);
+				}
 				t.live = next;
 			});
 			const docWatch = await harness.watchDoc(Artifact, id, ctx);

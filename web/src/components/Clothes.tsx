@@ -4,7 +4,7 @@
 //   <Region>     the top or bottom garments, where the view puts them
 //   <ChatArea>   wraps the chat's scroller: side column, behind layer, and instead (in place of the chat)
 // The user can take any garment off (×), fold one, flip an "instead" back to the chat, or see the thread plain (Plain).
-import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
+import { createContext, lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react"
 import { Check, ChevronDown, ChevronRight, ChevronUp, LoaderCircle, Maximize2, MessageSquare, Minus, Shirt, X } from "lucide-react"
 import Markdown from "react-markdown"
 import { viewerMarkdown } from "@/components/Prose"
@@ -482,7 +482,7 @@ function Body({ thread, g, fill, now }: { thread: number; g: Garment; fill?: boo
       {"artifact" in g ? (
         (() => {
           const item = list.find((i) => i.id === g.artifact)
-          return item ? <ArtifactBody id={g.artifact} version={item.version} type={item.type} height={h} /> : <div className="px-3 py-2 text-meta text-muted-foreground">Not on the list.</div>
+          return item ? <ArtifactBody id={g.artifact} version={item.version} type={item.type} height={h} bridgeMesh={g.id === "mesh-intranet"} /> : <div className="px-3 py-2 text-meta text-muted-foreground">Not on the list.</div>
         })()
       ) : "cel" in g ? (
         <div className="[&>div]:rounded-none [&>div]:border-0">
@@ -507,9 +507,15 @@ function Body({ thread, g, fill, now }: { thread: number; g: Garment; fill?: boo
   )
 }
 
-function ArtifactBody({ id, version, type, height }: { id: number; version: number; type: string; height?: number | string }) {
+function ArtifactBody({ id, version, type, height, bridgeMesh }: { id: number; version: number; type: string; height?: number | string; bridgeMesh?: boolean }) {
   const framed = type === "html" || type === "react" || type === "svg"
   const [v, setV] = useState<string | null>()
+  const frameRef = useRef<HTMLIFrameElement | null>(null)
+  const snapRef = useRef<unknown>(null)
+  const [meshActive, setMeshActive] = useState(!!bridgeMesh)
+  useEffect(() => {
+    setMeshActive(!!bridgeMesh)
+  }, [bridgeMesh, id, version])
   useEffect(() => {
     let live = true
     const got = framed
@@ -518,9 +524,51 @@ function ArtifactBody({ id, version, type, height }: { id: number; version: numb
     got.then((x) => live && setV(x), () => live && setV(null))
     return () => void (live = false)
   }, [id, version, framed])
+  // Read-only Mesh SSE -> postMessage bridge (sandbox="allow-scripts" & connect-src 'none' remain intact).
+  useEffect(() => {
+    if (!framed || !v) return
+    const onMsg = (e: MessageEvent) => {
+      if (!frameRef.current || e.source !== frameRef.current.contentWindow) return
+      const d = e.data
+      if (!d || typeof d !== "object") return
+      if (d.type === "mesh:ready") setMeshActive(true)
+      else if (d.type === "mesh:open" && meshActive && typeof d.id === "number" && Number.isInteger(d.id) && d.id > 0) openArtifact(d.id)
+    }
+    window.addEventListener("message", onMsg)
+    return () => window.removeEventListener("message", onMsg)
+  }, [framed, v, meshActive])
+  useEffect(() => {
+    if (!framed || !v || !meshActive) return
+    const es = new EventSource("/api/mesh/stream")
+    es.onmessage = (e) => {
+      try {
+        const payload = JSON.parse(e.data)
+        if (payload?.type === "mesh:snapshot") snapRef.current = payload
+        frameRef.current?.contentWindow?.postMessage(payload, "*")
+      } catch {}
+    }
+    return () => {
+      es.close()
+      snapRef.current = null
+    }
+  }, [framed, v, meshActive])
   if (v === undefined) return <div className="px-3 py-2 text-meta text-muted-foreground">Loading…</div>
   if (v === null) return <div className="px-3 py-2 text-meta text-muted-foreground">Can't show it.</div>
-  if (framed) return <iframe title={`artifact ${id}`} sandbox="allow-scripts" srcDoc={v} className="block w-full border-0 bg-background" style={{ height: height ?? 200 }} />
+  if (framed) {
+    return (
+      <iframe
+        ref={frameRef}
+        title={`artifact ${id}`}
+        sandbox="allow-scripts"
+        srcDoc={v}
+        onLoad={() => {
+          if (snapRef.current) frameRef.current?.contentWindow?.postMessage(snapRef.current, "*")
+        }}
+        className="block w-full border-0 bg-background"
+        style={{ height: height ?? 200 }}
+      />
+    )
+  }
   if (type === "code") return <pre className="overflow-x-auto p-2.5 font-mono text-[11px] leading-snug">{v}</pre>
   return <MarkdownBody source={v} height={typeof height === "number" ? height : undefined} />
 }
@@ -553,7 +601,7 @@ function HtmlFrame({ title, html, height }: { title: string; html: string; heigh
     return () => window.removeEventListener("message", on)
   }, [ref, height])
   return (
-    <div ref={setBox} className="w-full">
+    <div ref={setBox} className={cn("w-full", height === "100%" && "h-full flex-1")}>
       {base && <iframe ref={setRef} title={title} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcDoc={base + html} className="block w-full border-0 bg-transparent" style={{ height: height ?? (auto || 48) }} />}
     </div>
   )

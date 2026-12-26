@@ -654,7 +654,7 @@ blockquote.lead {
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a><a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>78 settings</span></a>
- <a href="#module-reference">Module reference <span>106 modules</span></a>
+ <a href="#module-reference">Module reference <span>107 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#quickstart">Quickstart →</a></footer></section>
@@ -1319,13 +1319,13 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">106 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>32 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>20 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>20 modules · <code>usage/</code></span></a></div>
+ <p class="lead">107 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>20 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>20 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Server &amp; Config</h1>
- <p class="lead">32 modules · <code>server/</code></p><article>
+ <p class="lead">33 modules · <code>server/</code></p><article>
   <h2 id="server/activity.ts"><a href="#server/activity.ts">server/activity.ts</a></h2>
   <p>Global activity control: declarative room/thread muting (<code>activity.mutedRooms</code>, <code>activity.mutedThreads</code> in
 server/config.ts) plus the unified hierarchical snapshot of every scheduled watcher, plugin and nightly job.
@@ -1469,6 +1469,13 @@ upstream Host, bounds request/response size and timeouts, and supports an explic
 synthetic-only disposable-bearer canary mode with per-principal TTL and instant revocation.</p>
   <details><summary>Exports (16)</summary><code>SYNTHETIC_CANARY_ENV</code> <code>SYNTHETIC_CANARY_ACK</code> <code>canaryPrincipalSchema</code> <code>CanaryPrincipal</code> <code>canaryStateSchema</code> <code>CanaryState</code> <code>edgeConfig</code> <code>EdgeConfig</code> <code>readPrivateJson</code> <code>writePrivateJsonAtomic</code> <code>loadEdgeConfig</code> <code>loadCanaryState</code> <code>hasActiveCanaryPrincipal</code> <code>revokeCanaryPrincipals</code> <code>EdgeOptions</code> <code>mcpEdge</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/mcp-edge.ts">View source ↗</a></article>
+<article>
+  <h2 id="server/mesh-stream.ts"><a href="#server/mesh-stream.ts">server/mesh-stream.ts</a></h2>
+  <p>Live Mesh intranet stream: GET /api/mesh/snapshot and GET /api/mesh/stream (SSE).
+Read-only view over log.sqlite + public grant metadata (client names &amp; thread ids only; never tokens or hashes)
+plus live streaming thinking deltas forwarded from Main and open artifact threads.</p>
+  <details><summary>Exports (9)</summary><code>MeshPacketKind</code> <code>MeshEvent</code> <code>MeshClientGrant</code> <code>MeshSnapshot</code> <code>parseThinking</code> <code>parseThirdSender</code> <code>readMcpClients</code> <code>entryToMeshEvent</code> <code>createMeshStream</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/server/mesh-stream.ts">View source ↗</a></article>
 <article>
   <h2 id="server/night.ts"><a href="#server/night.ts">server/night.ts</a></h2>
   <p>The night's fixed routine. At one local time (config <code>routine</code>, default 23:30) the server sets the routine's jobs
