@@ -971,10 +971,19 @@ export function CodemodeNodeInspector({
         </InspectorSection>
       )}
 
-      {/* 4. Isolated JS expression (for pure AST nodes) */}
+      {/* 4. Embedded SQL plan & isolated expression (for pure / unpacked AST nodes) */}
+      {!effectiveCall && node?.sqlPlan && (
+        <InspectorSection label="Embedded SQL plan" meta={node.sqlPlan.engine}>
+          <SqlPlanInspector plan={node.sqlPlan} />
+        </InspectorSection>
+      )}
       {!effectiveCall && node?.source && (
         <InspectorSection label="Operation expression" meta={`${node.opClass} · ${node.opLabel}`}>
-          <CodeHighlight code={node.source} language="javascript" label={node.varName ? `${node.varName} = …` : node.opLabel} />
+          <CodeHighlight
+            code={node.source}
+            language={node.sqlPlan ? "sql" : node.id.includes("_sub_") ? "python" : "javascript"}
+            label={node.varName ? `${node.varName} = …` : node.opLabel}
+          />
         </InspectorSection>
       )}
 

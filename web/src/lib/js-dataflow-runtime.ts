@@ -2,6 +2,7 @@ import type { CodemodeCall } from "@/components/CodemodeBox"
 import { extractBashCommand, parseBashSubcircuit } from "@/lib/bash-subcircuit"
 import type { Stmt } from "@/lib/js-ast"
 import type { DataflowEdge, DataflowNode, ReturnEntry } from "@/lib/js-dataflow"
+import { extractFirstSqlPlan } from "@/lib/sql-plan"
 
 export type LoopIterationSlice = {
   k: number
@@ -318,7 +319,7 @@ export function expandBashSubcircuits(
     const cmd = extractBashCommand(bn.call?.args || "") || extractBashCommand(bn.source)
     if (!cmd) continue
     const stages = parseBashSubcircuit(cmd)
-    if (!stages || stages.length < 2) continue
+    if (!stages || (stages.length < 2 && !stages.some((st) => !!st.sqlPlan))) continue
     const ids = stages.map(() => nextId("sh"))
     const outId = ids[Math.max(0, stages.findIndex((st) => st.isOut))]
     for (const e of finalEdges) if (e.from === bn.id) e.from = outId
@@ -337,11 +338,32 @@ export function expandBashSubcircuits(
         staticIterations: st.staticIterations,
         iterLabels: st.iterLabels,
         explicitLoopBodyIds: st.loopBodyIdxs?.map((bi) => ids[bi]).filter(Boolean),
+        sqlPlan: st.sqlPlan,
         orderGroup: bn.orderGroup,
       })
       for (const from of st.from.length ? st.from.map((f) => ids[f]) : [bn.id]) {
         finalEdges.push({ id: `e_${finalEdges.length + 1}`, from, to: ids[i], kind: st.edgeKind ?? "data", label: st.edgeLabel })
       }
     })
+  }
+}
+
+/**
+ * Fallback SQL AST unpacking for non-bash nodes that contain embedded SQL (e.g. `tools.sql` before a DuckDB profile
+ * arrives, or JS expressions calling `db.prepare("SELECT ...")` / holding a SQL query string).
+ */
+export function attachEmbeddedSql(finalNodes: DataflowNode[]) {
+  for (const n of finalNodes) {
+    if (n.call?.sqlPlan || n.sqlPlan) continue
+    if (n.id.startsWith("sh_")) continue
+    if (n.kind === "loop" || n.kind === "gate" || n.opClass === "gather") continue
+    const tool = n.call?.name ?? n.toolName
+    if (tool === "bash") continue
+    const src = n.call?.args || n.source
+    if (!src || src.length < 16) continue
+    if (tool === "sql" || /\b(?:select|with|insert\s+into|update\s+\w+\s+set|delete\s+from)\b/i.test(src)) {
+      const plan = extractFirstSqlPlan(src, tool === "sql" ? "duckdb" : "sqlite")
+      if (plan) n.sqlPlan = plan
+    }
   }
 }

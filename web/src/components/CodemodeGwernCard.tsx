@@ -90,7 +90,7 @@ export function CodemodeGwernCard({
   const call: CodemodeCall | undefined = node.call
   const sys2 = call?.sys2
   const fan = call?.sys1Fanout
-  const sql = call?.sqlPlan
+  const sql = call?.sqlPlan ?? node.sqlPlan
   const running = call?.status === "running"
   const bad = call?.status === "error"
   const eff = call ? inferEffect(call) : undefined

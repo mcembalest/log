@@ -6,7 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { SqlScrollBody, sqlNeedsScroll } from "@/components/SqlWiring"
+import { SqlCompoundBox, SqlScrollBody, sqlNeedsScroll } from "@/components/SqlWiring"
 import { CodemodeGwernCard, type GwernAnchor } from "@/components/CodemodeGwernCard"
 import { CircuitDepthPlates, LoopDeckEnclosure } from "@/components/CircuitDepthStack"
 import {
@@ -566,9 +566,10 @@ export function AstDataflowDiagram({
     ? "running…"
     : ["return", retKeysPart, summary?.inBytes ? fmtBytes(summary.inBytes) : ""].filter(Boolean).join(" · ")
 
-  const scrollSql = layout.placedNodes.filter(
-    (p) => p.node.call?.sqlPlan && p.h - p.padT > BOX_H + 10 && sqlNeedsScroll(p.node.call.sqlPlan, p.w - p.padR),
-  )
+  const scrollSql = layout.placedNodes.filter((p) => {
+    const plan = p.node.call?.sqlPlan ?? p.node.sqlPlan
+    return !!plan && p.h - p.padT > BOX_H + 10 && sqlNeedsScroll(plan, p.w - p.padR)
+  })
   const enclosedLoopSet = new Set(layout.placedLoops.map((lp) => lp.loopNode.id))
 
   const baseScale = layout.needsScroll && fitView && width > 0 ? Math.min(1, width / layout.wd) : 1
@@ -805,10 +806,12 @@ export function AstDataflowDiagram({
             const dim = activeSet !== null && !activeSet.has(p.node.id)
             const hot = hoveredId === p.node.id
             if (p.node.kind === "tool" && p.node.call) {
+              const effectiveCall =
+                p.node.sqlPlan && !p.node.call.sqlPlan ? { ...p.node.call, sqlPlan: p.node.sqlPlan } : p.node.call
               return (
                 <MorphismBox
                   key={p.node.id}
-                  call={p.node.call}
+                  call={effectiveCall}
                   x={p.x}
                   y={p.y + p.padT}
                   w={p.w - p.padR}
@@ -827,6 +830,46 @@ export function AstDataflowDiagram({
                   onSelect={onSelectNode ? () => handleSelectAndHarden(p.node) : undefined}
                   onSelectIteration={onSelectNode ? (k) => handleSelectAndHarden(p.node, k) : undefined}
                 />
+              )
+            }
+            if (p.node.sqlPlan && p.h - p.padT > BOX_H + 10) {
+              const title = p.node.varName ? `${p.node.varName} = ${p.node.opLabel}` : p.node.opLabel
+              const meta = p.node.detail ? `${p.node.detail} · ast` : `${p.node.sqlPlan.engine} · ast`
+              return (
+                <g
+                  key={p.node.id}
+                  style={{ opacity: dim ? 0.3 : 1, transition: "opacity 140ms ease" }}
+                  onMouseEnter={(e) => handleNodeHover(p.node, true, e.currentTarget)}
+                  onMouseLeave={() => handleNodeHover(p.node, false)}
+                >
+                  <SqlCompoundBox
+                    plan={p.node.sqlPlan}
+                    x={p.x}
+                    y={p.y + p.padT}
+                    w={p.w - p.padR}
+                    h={p.h - p.padT}
+                    title={title}
+                    meta={meta}
+                    barFrac={0}
+                    bad={false}
+                    running={!!summary?.live}
+                    scrollOverlay={sqlNeedsScroll(p.node.sqlPlan, p.w - p.padR)}
+                    onHeaderPopover={(hdr) => (
+                      <g
+                        onClick={
+                          onSelectNode
+                            ? (e) => {
+                                e.stopPropagation()
+                                handleSelectAndHarden(p.node)
+                              }
+                            : undefined
+                        }
+                      >
+                        {hdr}
+                      </g>
+                    )}
+                  />
+                </g>
               )
             }
             return (
@@ -849,7 +892,7 @@ export function AstDataflowDiagram({
 
         {/* Scroll overlays for wide nested SQL DAGs */}
         {effScale === 1 && scrollSql.map((p) => (
-          <SqlScrollBody key={`scroll-${p.node.id}`} plan={p.node.call!.sqlPlan!} boxX={p.x} boxY={p.y + p.padT} boxW={p.w - p.padR} />
+          <SqlScrollBody key={`scroll-${p.node.id}`} plan={(p.node.call?.sqlPlan ?? p.node.sqlPlan)!} boxX={p.x} boxY={p.y + p.padT} boxW={p.w - p.padR} />
         ))}
         </div>
       </div>

@@ -7,8 +7,9 @@
 //   - monoidal copy spiders (out-degree >= 2: Δ ×k) and return collector bundles.
 import { collapseSys1Calls } from "@/components/Sys1Wiring"
 import type { CodemodeCall } from "@/components/CodemodeBox"
-import { attachLoopProgress, expandBashSubcircuits, inferStaticLoopCount, type LoopDeckInfo } from "@/lib/js-dataflow-runtime"
+import { attachEmbeddedSql, attachLoopProgress, expandBashSubcircuits, inferStaticLoopCount, type LoopDeckInfo } from "@/lib/js-dataflow-runtime"
 import { parseScript, type Expr, type Pattern, type Stmt } from "@/lib/js-ast"
+import type { SqlPlan } from "@/lib/sql-plan"
 import {
   classifyPureExpr,
   cleanSnippet,
@@ -85,6 +86,8 @@ export type DataflowNode = {
   iterLabels?: string[]
   /** Explicit body node IDs when parsed directly from a structured sub-circuit (e.g. bash loop) */
   explicitLoopBodyIds?: string[]
+  /** Parsed relational-algebra SQL plan unpacked from bash/python/JS embedded SQL or static tools.sql */
+  sqlPlan?: SqlPlan
   /** Live iteration/progress & 3D loop deck metadata for kind === "loop" nodes */
   loopProgress?: LoopProgress
   loopInfo?: LoopDeckInfo
@@ -932,8 +935,10 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
     })
   })
 
-  // Expand structured `tools.bash` calls (for-loops, pipelines, && chains, python heredocs) into nested stages
+  // Expand structured `tools.bash` calls (for-loops, pipelines, && chains, python heredocs, sqlite3/duckdb SQL) into nested stages
   expandBashSubcircuits(finalNodes, finalEdges, returns, normToolName, nextId)
+  // Fallback SQL AST unpacking for non-bash nodes (e.g. static `tools.sql` or JS embedded SQL)
+  attachEmbeddedSql(finalNodes)
 
   // Pass 4: Compute live iteration, depth-stack & progress metrics across ALL loops (JS + bash/python sub-circuits)
   attachLoopProgress(finalNodes, finalEdges, batchMembers)
@@ -951,9 +956,9 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
   const joinCount = finalNodes.filter((n) => n.kind === "join").length
   const spiderCount = Object.values(outDegree).filter((d) => d >= 2).length
 
-  // Progressive discovery: only switch to the full ASIC circuit when the script has genuine JS dataflow
-  // (pure transforms, multi-input joins, copy spiders, gates, loops, or return projections).
-  const rich = ok && (pureNodeCount >= 1 || spiderCount >= 1)
+  // Progressive discovery: switch to the full ASIC circuit when the script has genuine JS/polyglot dataflow
+  // (pure transforms, multi-input joins, copy spiders, gates, loops, unpacked SQL plans, or return projections).
+  const rich = ok && (pureNodeCount >= 1 || spiderCount >= 1 || finalNodes.some((n) => !!n.sqlPlan))
 
   return {
     nodes: finalNodes,

@@ -1,12 +1,16 @@
-// Shell decomposer for Codemode wiring diagrams: turns one `tools.bash({ command })` script into stages.
+// Recursive polyglot shell decomposer for Codemode wiring diagrams: turns `tools.bash({ command })` into nested stages
+// across language boundaries (bash -> subshells/pipelines/loops/conditionals -> python/node/bun/sqlite3/duckdb/jq -> SQL).
 //   - statements (newline, `;`) each get a branch, in order, and their printed output meets at ⊕ stdout
-//   - silent statements (sleep, > /dev/null, X=...) sit on the trunk: what follows hangs below them
-//   - `a | b` and `a && b` chain; for / while / if nest; python (-c or heredoc) opens into its own loops
-import type { DataflowNodeKind, PureOpClass } from "@/lib/js-dataflow"
+//   - silent/barrier statements (sleep, > file, git commit, X=...) sit on the trunk: what follows hangs below them
+//   - `a | b` and `a && b` chain; for / while / if / bash -c nest recursively up to MAX_DEPTH = 6
+//   - python (-c or heredoc) delegates to the indentation-aware block parser (`python-subcircuit.ts`)
+//   - sqlite3 / duckdb CLI invocations & embedded Python/JS SQL attach `sqlPlan` for nested SqlCompoundBox rendering
+import { parsePythonSubcircuit, type SubStageKind, type SubStageOpClass } from "./python-subcircuit.ts"
+import { extractFirstSqlPlan, extractStringLiterals, looksLikeSql, parseSqlToPlan, type SqlPlan } from "./sql-plan.ts"
 
 export type SubStage = {
-  kind: DataflowNodeKind
-  opClass: PureOpClass
+  kind: SubStageKind
+  opClass: SubStageOpClass
   sym: string
   opLabel: string
   detail?: string
@@ -25,13 +29,14 @@ export type SubStage = {
   iterLabels?: string[]
   /** Stage indices belonging directly to this loop's body */
   loopBodyIdxs?: number[]
+  /** Parsed relational-algebra SQL plan for sqlite3 / duckdb / Python con.execute / JS embedded SQL */
+  sqlPlan?: SqlPlan
 }
 
 /** Extract the raw command string from a runtime `call.args` or JS AST `tools.bash({ command: ... })` slice. */
 export function extractBashCommand(argsOrSource: string): string | null {
   const s = argsOrSource.trim()
   if (!s) return null
-  // Runtime call.args is often JSON `{"command":"..."}`
   if (s.startsWith("{")) {
     try {
       const parsed = JSON.parse(s) as { command?: unknown }
@@ -40,7 +45,6 @@ export function extractBashCommand(argsOrSource: string): string | null {
       // fall through to JS source extraction
     }
   }
-  // JS source literal: command: `...` or "..." or '...'
   const m = s.match(/command\s*:\s*(`([\s\S]*?)`|"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')/)
   if (!m) return null
   const raw = m[2] ?? m[3] ?? m[4] ?? ""
@@ -198,14 +202,7 @@ function classifyShellCmd(cmd: string): Op {
         source: c,
       }
     }
-    return {
-      kind: "transform",
-      opClass: "map",
-      sym: "↦",
-      opLabel: bin,
-      detail: trunc(rest, 22),
-      source: c,
-    }
+    return { kind: "transform", opClass: "map", sym: "↦", opLabel: bin, detail: trunc(rest, 22), source: c }
   }
   if (/^(awk|jq|tr|xargs)$/.test(bin)) {
     return {
@@ -218,26 +215,11 @@ function classifyShellCmd(cmd: string): Op {
     }
   }
   if (/^(sort|uniq)$/.test(bin)) {
-    return {
-      kind: "transform",
-      opClass: "sort",
-      sym: "⇅",
-      opLabel: bin,
-      detail: rest ? trunc(rest, 18) : undefined,
-      source: c,
-    }
+    return { kind: "transform", opClass: "sort", sym: "⇅", opLabel: bin, detail: rest ? trunc(rest, 18) : undefined, source: c }
   }
   if (/^(wc)$/.test(bin)) {
-    return {
-      kind: "transform",
-      opClass: "reduce",
-      sym: "Σ",
-      opLabel: "wc",
-      detail: rest ? trunc(rest, 16) : undefined,
-      source: c,
-    }
+    return { kind: "transform", opClass: "reduce", sym: "Σ", opLabel: "wc", detail: rest ? trunc(rest, 16) : undefined, source: c }
   }
-  // Named two-word CLIs (rex capture, git status, bun test, python3 bench/...)
   const sub = tokens[1] && !tokens[1].startsWith("-") ? `${bin} ${tokens[1]}` : bin
   const detailTokens = tokens[1] && !tokens[1].startsWith("-") ? tokens.slice(2).join(" ") : rest
   return {
@@ -250,13 +232,13 @@ function classifyShellCmd(cmd: string): Op {
   }
 }
 
-const MAX_STAGES = 18
+const MAX_STAGES = 48
+const MAX_DEPTH = 6
 
 /** Infer exact static iteration count & labels for a shell `for var in <rhs>` header. */
 function parseShellForItems(varName: string, rhsRaw: string): { count: number; labels: string[]; preview: string } | null {
   const rhs = rhsRaw.trim()
   if (!rhs) return null
-  // Numeric brace expansion: {1..9} or {0..10..2}
   const braceRange = rhs.match(/^\{(-?\d+)\.\.(-?\d+)(?:\.\.(-?\d+))?\}$/)
   if (braceRange) {
     const start = Number(braceRange[1])
@@ -270,7 +252,6 @@ function parseShellForItems(varName: string, rhsRaw: string): { count: number; l
       return { count, labels: sample, preview: `${start}..${end}` }
     }
   }
-  // Brace comma list: {a,b,c}
   const braceList = rhs.match(/^\{([^${}*?\x60\s]+)\}$/)
   if (braceList && braceList[1].includes(",")) {
     const items = braceList[1].split(",").filter(Boolean)
@@ -278,7 +259,6 @@ function parseShellForItems(varName: string, rhsRaw: string): { count: number; l
       return { count: items.length, labels: items.slice(0, 40).map((x) => `$${varName}=${x}`), preview: items.join(", ") }
     }
   }
-  // $(seq N) | $(seq A B) | $(seq A STEP B)
   const seqMatch = rhs.match(/^\$\(\s*seq\s+(-?\d+)(?:\s+(-?\d+))?(?:\s+(-?\d+))?\s*\)$/)
   if (seqMatch) {
     const a = Number(seqMatch[1])
@@ -296,7 +276,6 @@ function parseShellForItems(varName: string, rhsRaw: string): { count: number; l
       }
     }
   }
-  // Plain whitespace-separated literal list (no variable/glob/subshell expansion)
   if (!/[$*?\x60{]/.test(rhs)) {
     const items = rhs.split(/\s+/).filter(Boolean).map((x) => x.replace(/^(['"])(.*)\1$/, "$2"))
     if (items.length >= 1) {
@@ -306,113 +285,111 @@ function parseShellForItems(varName: string, rhsRaw: string): { count: number; l
   return null
 }
 
-/** Infer exact static iteration count & labels for a Python `for var in <iter>:` header. */
-function parsePythonIterCount(varName: string, iterRaw: string): { count: number; labels?: string[] } | null {
-  const s = iterRaw.trim()
-  const rangeM = s.match(/^range\(\s*(-?\d+)(?:\s*,\s*(-?\d+))?(?:\s*,\s*(-?\d+))?\s*\)$/)
-  if (rangeM) {
-    const a = Number(rangeM[1])
-    const b = rangeM[2] !== undefined ? Number(rangeM[2]) : undefined
-    const c = rangeM[3] !== undefined ? Number(rangeM[3]) : undefined
-    const start = b === undefined ? 0 : a
-    const end = b === undefined ? a : b
-    const step = c ?? 1
-    if (step !== 0) {
-      const count = Math.max(0, Math.ceil((end - start) / step))
-      if (count >= 1 && count <= 10000) {
-        const labels: string[] = []
-        for (let i = 0; i < Math.min(count, 40); i++) labels.push(`${varName}=${start + i * step}`)
-        return { count, labels }
-      }
-    }
-  }
-  if ((s.startsWith("[") && s.endsWith("]")) || (s.startsWith("(") && s.endsWith(")"))) {
-    const inner = s.slice(1, -1).trim()
-    if (inner && !/[[\](){}]/.test(inner)) {
-      const items = inner.split(",").map((x) => x.trim().replace(/^(['"])(.*)\1$/, "$2")).filter(Boolean)
-      if (items.length >= 1) {
-        return { count: items.length, labels: items.slice(0, 40).map((x) => `${varName}=${x}`) }
-      }
-    }
-  }
-  return null
+function extractHeredocBody(cmd: string): string | null {
+  const here = cmd.match(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\s*$/)
+  return here ? here[3] : null
 }
 
-/** Python source as ops in the order they appear: read, loop, filter, http, aggregate, print. */
-function pythonOps(body: string): Op[] {
-  const found: Array<{ at: number; op: Op }> = []
-  const lineAt = (at: number) => {
-    const s = body.lastIndexOf("\n", at) + 1
-    const e = body.indexOf("\n", at)
-    return body.slice(s, e < 0 ? body.length : e).trim()
-  }
-  const add = (at: number, op: Omit<Op, "source">) => found.push({ at, op: { ...op, source: lineAt(at) } })
-
-  const read = body.match(/\bjson\.loads?\b|\bcsv\.\w*reader\b|\bopen\(|\.read_text\(/)
-  if (read) add(read.index!, { kind: "transform", opClass: "parse", sym: "{}", opLabel: read[0].replace(/[(]|^\./g, ""), detail: "python" })
-  const http = body.match(/\burllib\.request\.\w+\(|\brequests\.\w+\(|\burlopen\(/)
-  if (http) add(http.index!, { kind: "transform", opClass: "fn", sym: "◆", opLabel: "http", detail: "python" })
-
-  let loops = 0
-  for (const m of body.matchAll(/(^|;)([ \t]*)for\s+([\w,\s()*]+?)\s+in\s+/gm)) {
-    if (++loops > 3) break
-    const at = m.index! + m[1].length + m[2].length
-    // The iterable runs to the ":" outside any bracket or string
-    let i = m.index! + m[0].length
-    const start = i
-    let depth = 0
-    let q = ""
-    for (; i < body.length; i++) {
-      const c = body[i]
-      if (q) {
-        if (c === "\\") i++
-        else if (c === q) q = ""
-      } else if (c === "'" || c === '"') q = c
-      else if ("([{".includes(c)) depth++
-      else if (")]}".includes(c)) depth--
-      else if (c === ":" && depth === 0) break
-    }
-    const iterExpr = body.slice(start, i)
-    const pyIter = parsePythonIterCount(m[3].trim(), iterExpr)
-    add(at, {
-      kind: "loop",
-      opClass: "loop",
-      sym: "↻",
-      opLabel: "for " + trunc(m[3], 14) + (pyIter ? " ×" + pyIter.count : ""),
-      detail: "in " + trunc(iterExpr, 22),
-      staticIterations: pyIter?.count,
-      iterLabels: pyIter?.labels,
-    })
-    const rest = body.slice(i)
-    const cond = rest.match(/^[ \t]*(?:if|elif)\s+([\s\S]+?):[ \t]*(?:\n|\S)/m)
-    const nextLoop = rest.search(/^[ \t]*for\s/m)
-    if (cond && (nextLoop < 0 || cond.index! < nextLoop)) {
-      add(i + cond.index! + cond[0].search(/\S/), { kind: "transform", opClass: "filter", sym: "∇", opLabel: "if", detail: trunc(cond[1], 22) })
-    }
-  }
-  const agg = [...body.matchAll(/\b(sum|sorted|Counter|defaultdict|groupby|mean|round)\(/g)]
-  if (agg.length) {
-    const names = [...new Set(agg.map((m) => m[1]))]
-    const only = names.length === 1 && names[0] === "round"
-    add(agg[0].index!, { kind: "transform", opClass: only ? "map" : "reduce", sym: only ? "↦" : "Σ", opLabel: names.slice(0, 3).join("·"), detail: trunc(lineAt(agg[0].index!), 24) })
-  }
-  const prints = [...body.matchAll(/\bprint\(/g)]
-  if (prints.length && loops) {
-    const at = prints[prints.length - 1].index!
-    add(at, { kind: "transform", opClass: "fn", sym: "◆", opLabel: "print", detail: trunc(lineAt(at).replace(/^.*?print\(/, "").replace(/\)$/, ""), 24) })
-  }
-  const seen = new Set<string>()
-  return found
-    .sort((a, b) => a.at - b.at)
-    .map((f) => f.op)
-    .filter((o) => !seen.has(o.opLabel + o.source) && !!seen.add(o.opLabel + o.source))
+function extractFlagCode(cmd: string, flag: string): string | null {
+  const re = new RegExp(`(?:^|\\s)${flag}\\s+(['"])([\\s\\S]*)\\1(?:\\s|$)`)
+  const m = cmd.match(re)
+  return m ? m[2] : null
 }
 
 function pythonBody(cmd: string): string | null {
-  if (!/^(?:\S*\/)?(?:uv run\b.*?)?python[\d.]*\s/.test(cmd.replace(ENV_PREFIX, ""))) return null
-  const here = cmd.match(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n([\s\S]*?)\n\s*\2\s*$/)
-  if (here) return here[3]
-  return cmd.match(/\s-c\s+(['"])([\s\S]*)\1/)?.[2] ?? null
+  const clean = cmd.replace(ENV_PREFIX, "").trim()
+  if (!/^(?:\S*\/)?(?:uv\s+run\b[^;\n]*?\s+)?python[\d.]*\s/.test(clean)) return null
+  return extractHeredocBody(clean) ?? extractFlagCode(clean, "-c")
+}
+
+function nestedShellBody(cmd: string): string | null {
+  const clean = cmd.replace(ENV_PREFIX, "").trim()
+  if (!/^(?:\S*\/)?(?:bash|sh|zsh)\s/.test(clean)) return null
+  return extractFlagCode(clean, "-c") ?? extractHeredocBody(clean)
+}
+
+function nodeOrBunBody(cmd: string): string | null {
+  const clean = cmd.replace(ENV_PREFIX, "").trim()
+  if (!/^(?:\S*\/)?(?:node|bun)\s/.test(clean)) return null
+  return extractFlagCode(clean, "-e") ?? extractHeredocBody(clean)
+}
+
+/** Extract a SqlPlan from `sqlite3 <db> "SELECT ..."` / `duckdb -c "SELECT ..."` / heredoc SQL CLI invocations. */
+function extractSqlCliOp(cmd: string): Op | null {
+  const clean = cmd.replace(ENV_PREFIX, "").trim()
+  const cliM = clean.match(/^(?:\S*\/)?(sqlite3|duckdb)\b/)
+  if (!cliM) return null
+  const engine: "duckdb" | "sqlite" = cliM[1] === "duckdb" ? "duckdb" : "sqlite"
+
+  // Check heredoc body first (`sqlite3 db.sqlite <<'EOF' ... EOF`), then `-c "..."`, then any quoted SQL arg
+  const here = extractHeredocBody(clean)
+  let plan: SqlPlan | undefined
+  if (here) {
+    // Heredoc may hold multiple statements (PRAGMA / SELECT); pick the richest queryable statement
+    const stmts = here
+      .split(";")
+      .map((s) => s.trim())
+      .filter(Boolean)
+    for (let i = stmts.length - 1; i >= 0; i--) {
+      if (looksLikeSql(stmts[i])) {
+        plan = parseSqlToPlan(stmts[i], engine)
+        if (plan) break
+      }
+    }
+    if (!plan) plan = parseSqlToPlan(here, engine)
+  }
+  if (!plan) {
+    for (const lit of extractStringLiterals(clean)) {
+      const stmts = lit
+        .split(";")
+        .map((s) => s.trim())
+        .filter(Boolean)
+      for (let i = stmts.length - 1; i >= 0; i--) {
+        if (looksLikeSql(stmts[i])) {
+          plan = parseSqlToPlan(stmts[i], engine)
+          if (plan) break
+        }
+      }
+      if (plan) break
+    }
+  }
+  if (!plan) return null
+
+  const dbArg = clean.match(/\b[\w./~-]+\.(?:sqlite3?|db|duckdb)\b/i)?.[0]
+  const dbShort = dbArg ? dbArg.split("/").pop() : undefined
+  return {
+    kind: "transform",
+    opClass: "parse",
+    sym: "⋈",
+    opLabel: engine,
+    detail: dbShort ?? engine,
+    source: clean,
+    sqlPlan: plan,
+  }
+}
+
+/** Unpack inline `node -e` / `bun -e` snippets (embedded SQL, JSON.parse, fetch, fs.readFileSync). */
+function nodeOps(body: string): Op[] {
+  const ops: Op[] = []
+  const sqlPlan = extractFirstSqlPlan(body, /\bduckdb\b/i.test(body) ? "duckdb" : "sqlite")
+  if (sqlPlan) {
+    ops.push({
+      kind: "transform",
+      opClass: "parse",
+      sym: "⋈",
+      opLabel: sqlPlan.engine,
+      detail: trunc(sqlPlan.root.label, 24),
+      source: body,
+      sqlPlan,
+    })
+  }
+  if (/\bfetch\s*\(/.test(body)) {
+    ops.push({ kind: "transform", opClass: "fn", sym: "◆", opLabel: "fetch", detail: "js", source: body })
+  }
+  if (/\bJSON\.parse\s*\(/.test(body)) {
+    ops.push({ kind: "transform", opClass: "parse", sym: "{}", opLabel: "JSON.parse", detail: "js", source: body })
+  }
+  return ops
 }
 
 /** Commands that only set the scene and print nothing worth a node */
@@ -424,12 +401,13 @@ const SEQUENTIAL_EFFECT =
   /^(?:git\s+(?:add|commit|push|pull|fetch|checkout|switch|merge|rebase|reset|stash|tag|rm|mv|cherry-pick|revert)\b|bun\s+(?:test|run|install|add|remove|build|scripts\/)\b|(?:npm|pnpm|yarn|uv|pip|brew|cargo|make|tectonic|launchctl)\b|rexcel\s+(?:set|rm|stop|land|revert)\b|rex\s+(?:block|send|new|kill|cp|do)\b|(?:rm|mv|cp|mkdir|chmod|chown|ln|touch|kill|pkill|tee)\b|sed\s+-i\b)/
 
 /**
- * Decompose a bash script into stages with explicit inputs (`from`).
- * Returns null for a single plain command so flat calls stay compact.
+ * Recursively decompose a bash script across language boundaries into stages with explicit inputs (`from`) and `sqlPlan`.
+ * Returns null for a single plain non-SQL command so trivial flat calls stay compact.
  */
 export function parseBashSubcircuit(cmd: string): SubStage[] | null {
   if (!cmd.trim()) return null
   const stages: SubStage[] = []
+  const visited = new Set<string>()
   let dropped = 0
 
   const push = (op: Op, from: number[], edgeKind: SubStage["edgeKind"], edgeLabel?: string): number[] => {
@@ -441,64 +419,141 @@ export function parseBashSubcircuit(cmd: string): SubStage[] | null {
     return [stages.length - 1]
   }
 
-  /** One command (possibly a compound one). Returns the stages that carry its output. */
-  const command = (src: string, from: number[], kind: SubStage["edgeKind"], label?: string): number[] => {
-    const loop = src.match(/^(for|while|until)\s+([\s\S]*?)(?:;|\n)\s*do\b([\s\S]*)\bdone\b[^\n]*$/)
-    if (loop) {
-      const it = loop[1] === "for" ? loop[2].match(/^(\w+)\s+in\s+([\s\S]*)$/) : null
-      const parsed = it ? parseShellForItems(it[1], it[2]) : null
-      const head = push(
-        {
-          kind: "loop",
-          opClass: "loop",
-          sym: "↻",
-          opLabel: it ? "for " + it[1] + (parsed ? " ×" + parsed.count : "") : loop[1],
-          detail: trunc(parsed ? parsed.preview : it ? "in " + it[2] : loop[2], 26),
-          source: src,
-          staticIterations: parsed?.count,
-          iterLabels: parsed?.labels,
-        },
-        from,
-        kind,
-        label,
-      )
-      const bodyStart = stages.length
-      const r = block(loop[3], head, it ? "$" + it[1] : undefined)
-      if (head.length === 1 && stages.length > bodyStart) {
-        const bodyIdxs: number[] = []
-        for (let idx = bodyStart; idx < stages.length; idx++) bodyIdxs.push(idx)
-        stages[head[0]].loopBodyIdxs = bodyIdxs
-      }
-      return r.outs.length ? r.outs : r.trunk
-    }
-    const cond = src.match(/^if\s+([\s\S]*?)(?:;|\n)\s*then\b([\s\S]*)\bfi\b[^\n]*$/)
-    if (cond) {
-      const head = push({ kind: "gate", opClass: "branch", sym: "◇", opLabel: "if", detail: trunc(cond[1], 24), source: src }, from, kind, label)
-      const arms = /\b(if|elif)\b/.test(cond[2]) ? [cond[2]] : cond[2].split(/(?:^|[;\n])\s*else\b/)
-      const outs = arms.slice(0, 2).flatMap((arm, i) => {
-        const r = block(arm, head, i ? "F" : "T")
+  /** One command (possibly compound or polyglot). Recurses up to MAX_DEPTH across bash/python/node/SQL boundaries. */
+  const command = (src: string, from: number[], kind: SubStage["edgeKind"], label: string | undefined, depth: number): number[] => {
+    const trimmed = src.trim()
+    if (!trimmed) return from
+
+    if (depth < MAX_DEPTH && !visited.has(trimmed)) {
+      visited.add(trimmed)
+
+      // 1. Shell loop: for / while / until
+      const loop = trimmed.match(/^(for|while|until)\s+([\s\S]*?)(?:;|\n)\s*do\b([\s\S]*)\bdone\b[^\n]*$/)
+      if (loop) {
+        const it = loop[1] === "for" ? loop[2].match(/^(\w+)\s+in\s+([\s\S]*)$/) : null
+        const parsed = it ? parseShellForItems(it[1], it[2]) : null
+        const head = push(
+          {
+            kind: "loop",
+            opClass: "loop",
+            sym: "↻",
+            opLabel: it ? "for " + it[1] + (parsed ? " ×" + parsed.count : "") : loop[1],
+            detail: trunc(parsed ? parsed.preview : it ? "in " + it[2] : loop[2], 26),
+            source: trimmed,
+            staticIterations: parsed?.count,
+            iterLabels: parsed?.labels,
+          },
+          from,
+          kind,
+          label,
+        )
+        const bodyStart = stages.length
+        const r = block(loop[3], head, it ? "$" + it[1] : undefined, depth + 1)
+        if (head.length === 1 && stages.length > bodyStart) {
+          const bodyIdxs: number[] = []
+          for (let idx = bodyStart; idx < stages.length; idx++) bodyIdxs.push(idx)
+          stages[head[0]].loopBodyIdxs = bodyIdxs
+        }
         return r.outs.length ? r.outs : r.trunk
-      })
-      return [...new Set(outs)]
+      }
+
+      // 2. Shell conditional: if ... then ... [elif/else] ... fi
+      const cond = trimmed.match(/^if\s+([\s\S]*?)(?:;|\n)\s*then\b([\s\S]*)\bfi\b[^\n]*$/)
+      if (cond) {
+        const head = push({ kind: "gate", opClass: "branch", sym: "◇", opLabel: "if", detail: trunc(cond[1], 24), source: trimmed }, from, kind, label)
+        const arms = /\b(if|elif)\b/.test(cond[2]) ? [cond[2]] : cond[2].split(/(?:^|[;\n])\s*else\b/)
+        const outs = arms.slice(0, 2).flatMap((arm, i) => {
+          const r = block(arm, head, i ? "F" : "T", depth + 1)
+          return r.outs.length ? r.outs : r.trunk
+        })
+        return [...new Set(outs)]
+      }
+
+      // 3. Subshell (...) or brace group {...}
+      const group = trimmed.match(/^[({]([\s\S]*)[)}]\s*(?:\d?>&?\s*\S+\s*)*$/)
+      if (group) {
+        const r = block(group[1], from, label, depth + 1)
+        return r.outs.length ? r.outs : r.trunk
+      }
+
+      // 4. Nested bash -c / sh -c / zsh -c
+      const innerSh = nestedShellBody(trimmed)
+      if (innerSh && innerSh.trim() && innerSh.trim() !== trimmed) {
+        const r = block(innerSh, from, label, depth + 1)
+        return r.outs.length ? r.outs : r.trunk
+      }
+
+      // 5. Python (-c or heredoc) -> full indentation-aware block & embedded SQL unpacker
+      const py = pythonBody(trimmed)
+      if (py) {
+        const budget = Math.max(0, MAX_STAGES - stages.length)
+        const pyStages = budget > 0 ? parsePythonSubcircuit(py, budget) : []
+        if (pyStages.length) {
+          const base = stages.length
+          const idxMap = new Map<number, number>()
+          const leaves = new Set<number>()
+          for (let i = 0; i < pyStages.length; i++) {
+            const ps = pyStages[i]
+            const mappedFrom = ps.from.length
+              ? ps.from.map((f) => idxMap.get(f)).filter((x): x is number => x !== undefined)
+              : from
+            const gIdx = stages.length
+            idxMap.set(i, gIdx)
+            for (const f of mappedFrom) leaves.delete(f)
+            leaves.add(gIdx)
+            stages.push({
+              kind: ps.kind,
+              opClass: ps.opClass,
+              sym: ps.sym,
+              opLabel: ps.opLabel,
+              detail: ps.detail,
+              source: ps.source,
+              varName: ps.varName,
+              edgeKind: ps.from.length ? (ps.edgeKind ?? "data") : (ps.edgeKind ?? kind),
+              edgeLabel: ps.from.length ? ps.edgeLabel : (ps.edgeLabel ?? label),
+              from: mappedFrom,
+              staticIterations: ps.staticIterations,
+              iterLabels: ps.iterLabels,
+              sqlPlan: ps.sqlPlan,
+            })
+          }
+          // Remap loopBodyIdxs to global stage indices
+          for (let i = 0; i < pyStages.length; i++) {
+            const body = pyStages[i].loopBodyIdxs
+            const gIdx = idxMap.get(i)
+            if (body?.length && gIdx !== undefined) {
+              stages[gIdx].loopBodyIdxs = body.map((bi) => idxMap.get(bi)).filter((x): x is number => x !== undefined)
+            }
+          }
+          const outLeaves = [...leaves].filter((x) => x >= base)
+          return outLeaves.length ? outLeaves : [stages.length - 1]
+        }
+      }
+
+      // 6. Direct sqlite3 / duckdb CLI query -> nested SqlCompoundBox stage
+      const sqlCli = extractSqlCliOp(trimmed)
+      if (sqlCli) {
+        return push(sqlCli, from, kind, label)
+      }
+
+      // 7. Inline node -e / bun -e -> extract embedded SQL / fetch / JSON.parse
+      const jsBody = nodeOrBunBody(trimmed)
+      if (jsBody) {
+        const jOps = nodeOps(jsBody)
+        if (jOps.length) {
+          return jOps.reduce((prev, op, i) => push(op, prev, i ? "data" : kind, i ? undefined : label), from)
+        }
+      }
     }
-    const group = src.match(/^[({]([\s\S]*)[)}]\s*(?:\d?>&?\s*\S+\s*)*$/)
-    if (group) {
-      const r = block(group[1], from, label)
-      return r.outs.length ? r.outs : r.trunk
-    }
-    const py = pythonBody(src)
-    const ops = py ? pythonOps(py) : []
-    if (ops.length) {
-      return ops.reduce((prev, op, i) => push(op, prev, i ? "data" : kind, i ? undefined : label), from)
-    }
-    return push({ ...classifyShellCmd(src), source: src }, from, kind, label)
+
+    return push({ ...classifyShellCmd(trimmed), source: trimmed }, from, kind, label)
   }
 
-  const pipeline = (src: string, from: number[], kind: SubStage["edgeKind"], label?: string): number[] =>
-    splitShell(src, "pipe").reduce((prev, p, i) => command(p.text, prev, i ? "data" : kind, i ? "|" : label), from)
+  const pipeline = (src: string, from: number[], kind: SubStage["edgeKind"], label: string | undefined, depth: number): number[] =>
+    splitShell(src, "pipe").reduce((prev, p, i) => command(p.text, prev, i ? "data" : kind, i ? "|" : label, depth), from)
 
-  /** A run of statements: silent & mutating/barrier commands extend the sequential trunk; independent read-only probes branch off it. */
-  const block = (src: string, from: number[], firstLabel?: string): { outs: number[]; trunk: number[] } => {
+  /** A run of statements: silent & mutating/barrier commands extend the sequential trunk; independent probes branch off it. */
+  const block = (src: string, from: number[], firstLabel: string | undefined, depth: number): { outs: number[]; trunk: number[] } => {
     let trunk = from
     let last = from
     let outs: number[] = []
@@ -520,8 +575,8 @@ export function parseBashSubcircuit(cmd: string): SubStage[] | null {
       const seq = chained || silent || barrier
       const before = stages.length
       const srcFrom = seq && last !== from ? last : trunk
-      const end = pipeline(assign ? assign[2] : text, srcFrom, seq ? "effect" : "control", chained ? op : label)
-      if (assign && end[0] >= before) stages[end[0]].varName = assign[1]
+      const end = pipeline(assign ? assign[2] : text, srcFrom, seq ? "effect" : "control", chained ? op : label, depth)
+      if (assign && end[0] !== undefined && end[0] >= before) stages[end[0]].varName = assign[1]
       label = undefined
       if (chained || barrier) outs = outs.filter((o) => !lastPrinted.includes(o))
       last = end
@@ -537,8 +592,9 @@ export function parseBashSubcircuit(cmd: string): SubStage[] | null {
     return { outs, trunk }
   }
 
-  const { outs, trunk } = block(cmd, [])
-  if (stages.length < 2) return null
+  const { outs, trunk } = block(cmd, [], undefined, 0)
+  const hasSql = stages.some((st) => !!st.sqlPlan)
+  if (stages.length < 2 && !hasSql) return null
   let result = outs.length ? outs : trunk
   if (result.length > 1 || dropped) {
     stages.push({
