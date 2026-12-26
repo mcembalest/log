@@ -251,15 +251,15 @@ figure img {
 	width: 100%;
 	height: auto;
 }
-/* Code Mode circuits. Shared palette for typed ports, operations and wires. */
-#codemode {
+/* Shared circuit palette for Code Mode and Architecture viewpoints. */
+:root {
 	--wire-read: #137b9a;
 	--wire-model: #087c5c;
 	--wire-pure: #684db2;
 	--wire-write: #a34e24;
 	--wire-neutral: #77736b;
 }
-.dark #codemode {
+:root.dark {
 	--wire-read: #6dd4ea;
 	--wire-model: #63d3ad;
 	--wire-pure: #b9a5ff;
@@ -301,6 +301,21 @@ figure img {
 	fill: var(--muted);
 	font-size: 12px;
 	text-anchor: middle;
+}
+.wire-label-bg {
+	fill: var(--panel);
+	opacity: 0.94;
+}
+.wire-edge-label {
+	fill: var(--muted);
+	font-size: 11px;
+	text-anchor: middle;
+}
+.wire-circuit a {
+	text-decoration: none;
+}
+.wire-circuit a:hover .wire-box {
+	stroke-width: 2.25;
 }
 .wire-line {
 	stroke: var(--wire);
@@ -582,9 +597,84 @@ blockquote {
 	padding-left: 1em;
 	border-left: 2px solid var(--accent);
 }
+blockquote[data-abridged="true"]::after {
+	content: "abridged excerpt";
+	display: block;
+	margin-top: 4px;
+	font-size: 11px;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--muted);
+}
 blockquote.lead {
 	border: 0;
 	padding: 0;
+}
+.table-scroll {
+	overflow-x: auto;
+}
+.system-map th,
+.system-map td {
+	vertical-align: top;
+	padding: 12px 8px;
+	overflow-wrap: break-word;
+	word-break: normal;
+}
+.system-map th:nth-child(1),
+.system-map td:nth-child(1) {
+	width: 34%;
+}
+.system-map th:nth-child(2),
+.system-map td:nth-child(2) {
+	width: 34%;
+}
+.cap-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.cap-io + .cap-io {
+	margin-top: 6px;
+}
+.cap-k {
+	font: 600 11px ui-monospace, monospace;
+	text-transform: uppercase;
+	color: var(--muted);
+	margin-right: 4px;
+}
+.cap-sources {
+	margin-top: 6px;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 6px;
+}
+.cap-sources code {
+	white-space: nowrap;
+	font-size: 0.78em;
+}
+.cap-sources a {
+	text-decoration: none;
+}
+.status-tag {
+	display: inline-block;
+	white-space: nowrap;
+	padding: 2px 8px;
+	border-radius: 999px;
+	font-size: 12px;
+	font-weight: 600;
+	border: 1px solid var(--line);
+}
+.status-impl {
+	color: var(--wire-model);
+	border-color: var(--wire-model);
+	background: color-mix(in srgb, var(--wire-model) 10%, transparent);
+}
+.status-prop {
+	color: var(--wire-write);
+	border-color: var(--wire-write);
+	border-style: dashed;
+	background: color-mix(in srgb, var(--wire-write) 8%, transparent);
 }
 
 @media (max-width: 560px) {

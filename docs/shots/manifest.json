@@ -5,62 +5,62 @@
     "chat.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 100593,
-      "sha256": "d76458229fc07c368ee4f7eb2202cb52bd60efa45be3827133ed79fa2856f107"
+      "bytes": 98832,
+      "sha256": "e1d72d26e023bcb4cb5b6bc5d0c241522e4296875a94f830b5a4065ca8663a2d"
     },
     "phone.png": {
       "width": 780,
       "height": 1688,
-      "bytes": 170348,
-      "sha256": "dbbd5244163e0f80429005d879a75dcd237a218765cb4a8860d7089be8c6e5b0"
+      "bytes": 171290,
+      "sha256": "ce9d39674964b6001d98d2e54d4902c2cf47237479c56595341f71393e83e55f"
     },
     "artifacts.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 93837,
-      "sha256": "4747288852b92183815402a2484031aed09a53203db8b1501552ac18740d7aed"
+      "bytes": 92302,
+      "sha256": "1588c2936238a6e9530fadc7d40954c4351755bd6b8a1e5498e98b9ae943774e"
     },
     "artifact.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 121443,
-      "sha256": "051fcea0e30384e8372a1b6c192af82ca530c156ca80e8a3fa6822303e4b997c"
+      "bytes": 119527,
+      "sha256": "280a78a4211e601459cac0942799b5f50f54d06a6a19db7bba784a0bd63a11c1"
     },
     "context.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 109052,
-      "sha256": "41641b44a60bb932150a7896793a6a3348748a9d27a1fdcf09f4d153e4c47a86"
+      "bytes": 106955,
+      "sha256": "74dadc6925db714347fb51cce419dcf52a757895de79fc502edf443b7ba57055"
     },
     "context-map.png": {
       "width": 1280,
       "height": 820,
-      "bytes": 82282,
-      "sha256": "3ba44b9d0e14d8cd6f48c9e4d6fadaba673e3aea4844af3a6bf282d50b95c4a3"
+      "bytes": 80465,
+      "sha256": "1e5af4e0a788653cfb0a6f21c9bfad14af76712fee6982a4a5bd2ca531a37b43"
     },
     "todos.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 51243,
-      "sha256": "24ba6c2f3ca26f06d3f76a7e62b07eaaf0811cba59004a32bd53bab7967caafe"
+      "bytes": 49089,
+      "sha256": "40d620e14a79ed68034673c6f16c7a0dd9624db1259247101cb7de0c225140c6"
     },
     "sheet.png": {
       "width": 1280,
       "height": 800,
-      "bytes": 95280,
-      "sha256": "1fb04eb144c30c39c4941afe157f6753d63987dc548415aa53dd6a2cfa7d80e0"
+      "bytes": 97926,
+      "sha256": "a9e62b91722be646c7f62a8b9ccb9e67e3b1b9a3616d7d18a8fed960579bbce3"
     },
     "teach.png": {
       "width": 1400,
       "height": 940,
-      "bytes": 101823,
-      "sha256": "ff016a969c7cf14e2e88ad7b0955a7a6f17582872f7914ad42d7882ccf8cd4af"
+      "bytes": 100643,
+      "sha256": "6b191cab6f4a29e1b80714e63a782f4dc34ec6a4c3efd6900e355be6e567f414"
     },
     "wiring.png": {
       "width": 1280,
       "height": 860,
-      "bytes": 197351,
-      "sha256": "f15b52c47dcb732095b226813b94d52a5b38dc7f6f0b066a2e4482106bd96041"
+      "bytes": 195475,
+      "sha256": "7ddf8f9ae18805218f9621e0b5c1214d32554a6d72bfd3422ccda930f5274896"
     }
   }
 }

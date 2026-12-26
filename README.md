@@ -8,11 +8,11 @@ Log is a multithread system for personal work.
 
 ## How it works
 
-> It seems that what we really want is rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread
+> …rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread
 
 > codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.
 
-[Documentation](https://mcembalest.github.io/log/) · [System design](docs/Log.md) · [Contributing](docs/CONTRIBUTING.md)
+[Documentation](https://mcembalest.github.io/log/) · [System map](https://mcembalest.github.io/log/#system-map) · [System design](docs/Log.md) · [Contributing](docs/CONTRIBUTING.md)
 
 ## Quickstart
 
