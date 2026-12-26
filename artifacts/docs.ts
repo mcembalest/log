@@ -5,7 +5,68 @@ export const TYPES = ["react", "html", "markdown", "svg", "code"];
 export const USER = "log.user";
 export const EVENT = "log.event";
 
-export const Artifact = defineDoc({
+export type ArtifactWriter =
+	| { kind: "thread"; id: number | string }
+	| { kind: "job"; id: string; cel?: string }
+	| { kind: "commit"; hash: string }
+	| { kind: "max"; via?: string }
+	| { kind: "unknown"; via?: string };
+
+export type ArtifactVersion = {
+	n: number;
+	at: number;
+	message: string;
+	by?: number | string;
+	writer?: ArtifactWriter;
+	source: string;
+};
+
+export type ArtifactDoc = {
+	title: string;
+	type: string;
+	language?: string;
+	path?: string;
+	readOnly?: boolean;
+	source: string;
+	version: number;
+	versions: ArtifactVersion[];
+};
+
+export type ArtifactEntry = {
+	id: number;
+	title: string;
+	type: string;
+	version: number;
+	path?: string;
+	readOnly?: boolean;
+	call?: string;
+	from?: number | string;
+	at: number;
+	updatedAt: number;
+	home?: number | null;
+	owners?: any;
+	refs?: any;
+};
+
+export type RoomEntry = {
+	id: number;
+	title: string;
+	home: number | null;
+	from?: number | string;
+	call?: string;
+	at: number;
+	updatedAt: number;
+	owners?: any;
+	refs?: any;
+};
+
+export type ArtifactIndexDoc = {
+	items: ArtifactEntry[];
+	rooms?: RoomEntry[];
+	root?: number;
+};
+
+export const Artifact = defineDoc<ArtifactDoc>({
 	kind: "rexcel.artifact",
 	version: 1,
 	scope: "conversation",
@@ -17,11 +78,11 @@ export const Artifact = defineDoc({
 });
 
 // Every artifact, newest last, for the list and the chat's cards (a card finds its artifact by the call that made it).
-export const ArtifactIndex = defineDoc({
+export const ArtifactIndex = defineDoc<ArtifactIndexDoc>({
 	kind: "rexcel.artifacts",
 	version: 1,
 	scope: "session",
-	initial: () => ({ items: [] as any[] }),
+	initial: () => ({ items: [] }),
 	checkpointWhen: ({ deltasSinceBase }: any) => deltasSinceBase >= 50,
 });
 

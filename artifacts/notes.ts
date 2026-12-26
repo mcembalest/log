@@ -21,7 +21,7 @@ export type NoteVersion = {
 	n: number;
 	source?: string;
 	writer?: { kind?: string };
-	by?: string;
+	by?: string | number;
 	message?: string;
 };
 
