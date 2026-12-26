@@ -79,8 +79,55 @@ export const route = (
 	labelAt?: Point,
 ): Wire => ({ from, to, tone, via, dashed, label, labelAt });
 
-export function renderCircuit(c: Circuit): string {
-	const { title, width = 680, height, nodes, wires, boundaries = [] } = c;
+const STANDALONE_STYLE = `
+:root {
+	--bg: #fffefa;
+	--ink: #24221e;
+	--muted: #69665f;
+	--panel: #f8f7f2;
+	--line: #e2dfd6;
+	--wire-read: #137b9a;
+	--wire-model: #087c5c;
+	--wire-pure: #684db2;
+	--wire-write: #a34e24;
+	--wire-neutral: #77736b;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #191917;
+		--ink: #efede6;
+		--muted: #b4b0a7;
+		--panel: #22221f;
+		--line: #413f37;
+		--wire-read: #6dd4ea;
+		--wire-model: #63d3ad;
+		--wire-pure: #b9a5ff;
+		--wire-write: #f2ac7e;
+		--wire-neutral: #b4b0a7;
+	}
+}
+.wire-circuit { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.wire-bg { fill: var(--panel); stroke: var(--line); stroke-width: 1; }
+.wire-read { --wire: var(--wire-read); }
+.wire-model { --wire: var(--wire-model); }
+.wire-pure { --wire: var(--wire-pure); }
+.wire-write { --wire: var(--wire-write); }
+.wire-neutral { --wire: var(--wire-neutral); }
+.wire-box { fill: var(--bg); stroke: var(--wire); stroke-width: 1.5; }
+.wire-node { fill: var(--ink); font-size: 15px; font-weight: 600; text-anchor: middle; }
+.wire-detail { fill: var(--muted); font-size: 12px; text-anchor: middle; }
+.wire-label-bg { fill: var(--panel); opacity: 0.94; }
+.wire-edge-label { fill: var(--muted); font-size: 11px; text-anchor: middle; }
+.wire-line { stroke: var(--wire); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.wire-port, .wire-arrow { fill: var(--wire); }
+.wire-input { fill: var(--bg); stroke: var(--wire); stroke-width: 1.5; }
+.wire-dashed { stroke-dasharray: 5 5; }
+.wire-boundary { fill: none; stroke: var(--wire-neutral); stroke-dasharray: 6 5; stroke-width: 1.25; }
+.wire-boundary-label { fill: var(--muted); font-size: 11px; letter-spacing: 0.6px; }
+`.trim();
+
+function renderCircuitBody(c: Circuit): string {
+	const { nodes, wires, boundaries = [] } = c;
 	const enclosure = boundaries
 		.map(
 			({ x, y, w, h, label }) =>
@@ -121,7 +168,17 @@ export function renderCircuit(c: Circuit): string {
 			return `<g class="wire-${tone}">${wrapped}</g>`;
 		})
 		.join("");
-	return `<svg class="wire-circuit" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeSvg(title)}"><title>${escapeSvg(title)}</title>${enclosure}${blocks}${connectors}</svg>`;
+	return `${enclosure}${blocks}${connectors}`;
+}
+
+export function renderCircuit(c: Circuit): string {
+	const { title, width = 680, height } = c;
+	return `<svg class="wire-circuit" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeSvg(title)}"><title>${escapeSvg(title)}</title>${renderCircuitBody(c)}</svg>`;
+}
+
+export function renderStandaloneCircuit(c: Circuit): string {
+	const { title, width = 680, height } = c;
+	return `<svg xmlns="http://www.w3.org/2000/svg" class="wire-circuit" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${escapeSvg(title)}">\n<title>${escapeSvg(title)}</title>\n<style>\n${STANDALONE_STYLE}\n</style>\n<rect class="wire-bg" x="0.5" y="0.5" width="${width - 1}" height="${height - 1}" rx="12"/>\n${renderCircuitBody(c)}\n</svg>\n`;
 }
 
 export const circuitFigure = (circuit: Circuit, caption: string) =>
