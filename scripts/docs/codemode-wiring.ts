@@ -1,7 +1,7 @@
 // Static, illustrative circuits for the public Code Mode guide. These are not
 // execution traces: the live circuit and telemetry live in AstDataflowDiagram.tsx
 // and server/codemode-calls.ts. Keep the labels aligned with those implementations.
-import { circuitFigure, edge, node, route, type Circuit } from "./circuit.ts";
+import { circuitFigure, edge, node, renderCircuit, renderStandaloneCircuit, route, type Circuit } from "./circuit.ts";
 
 export const codemodeCircuits: Record<string, Circuit> = {
 	boundary: (() => {
@@ -216,3 +216,8 @@ export const wiringFigure = (key: string, caption: string) => {
 	if (!circuit) throw new Error("Unknown Code Mode circuit: " + key);
 	return circuitFigure(circuit, caption);
 };
+
+export const codemodeMapSvg = () => renderStandaloneCircuit(codemodeCircuits.boundary);
+
+export const codemodeInlineMap = () =>
+	`<figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram">${renderCircuit(codemodeCircuits.boundary)}</div></figure>`;
