@@ -30,6 +30,7 @@ import { standingForPrompt, standingSection, standingTool } from "./memory/stand
 import { keysSection, keysTool, openKeys } from "./memory/keys.ts";
 import { memoryDb, memoryTool, readTopic, stringOf } from "./memory/memtable.ts";
 import { handleExplorer, hear } from "./explorer/http.ts";
+import { createMeshStream } from "./server/mesh-stream.ts";
 import { openRecall, withRecall } from "./memory/recall.ts";
 import { dispatchFeedback } from "./server/dispatch.ts";
 import { senderScope, submitOnce } from "./server/nonce.ts";
@@ -552,6 +553,8 @@ const stop = async () => {
 	harnesses.stop(root.id);
 };
 
+const meshStream = createMeshStream({ home, rootId: root.id });
+
 const liveWatch = await harness.watchDoc(LiveDoc, root.id, ctx);
 liveValue = liveWatch?.value; // the revision at acquisition: a compaction left from before a restart is in it
 liveWatch.start(async (call) => {
@@ -561,7 +564,10 @@ liveWatch.start(async (call) => {
 	runTask = value?.run?.taskId;
 	const block = value?.generation?.message?.content?.find((c) => c.type === "text");
 	const next = { busy: value?.run !== undefined, text: block?.text ?? "", thinking: liveThinking(value) };
-	if (next.busy !== live.busy || next.text !== live.text || next.thinking !== live.thinking) broadcast({ type: "live", ...next });
+	if (next.busy !== live.busy || next.text !== live.text || next.thinking !== live.thinking) {
+		broadcast({ type: "live", ...next });
+		meshStream.pushThinking(root.id, next.thinking, next.busy);
+	}
 	live = next;
 });
 
@@ -592,6 +598,7 @@ let refTrace; // GET /api/mentions and GET /api/ref/provenance, made on first us
 export const artifacts = await startArtifacts({
 	harness, root, ctx, dir, home, toMessage, queueOf, leanSections: liveSections,
 	onStop: (id) => harnesses.stop(id),
+	onLive: (id, next) => meshStream.pushThinking(id, next.thinking, next.busy),
 	input: async (req, { text: raw, images: srcs, replyTo, via }, thread = [], id) => {
 		const t = typeof raw === "string" ? raw.trim() : "";
 		const images = await imagesFor(srcs, media);
@@ -899,6 +906,7 @@ const serve = async (req, res) => {
 		req.on("close", () => (clients.delete(res), leaveArtifacts()));
 		return;
 	}
+	if (meshStream.handle(req, res, url, { json })) return;
 	// The raw durable view of the main chat: every entry as stored (raw.ts). Read-only.
 	if (url.pathname === "/api/raw") {
 		const out = await rawView(root, ctx, url.searchParams).catch(() => undefined);
