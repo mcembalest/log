@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { makeProvenance, type ArtifactSummary, type RefProvenance } from "./provenance.ts";
+import { makeProvenance, makeRefTrace, type ArtifactSummary, type RefProvenance } from "./provenance.ts";
 
 async function serve(handler: ReturnType<typeof makeProvenance>, check: (get: (path: string) => Promise<Response>) => Promise<void>) {
 	const server = createServer((req, res) => {
@@ -70,7 +70,7 @@ test("provenance resolves versioned file, catalog, artifacts, decisions/memory, 
 
 		const handler = makeProvenance({
 			dbPath,
-			home,
+			userHome: home,
 			refDir,
 			allowedRoots: [refDir],
 			artifacts: () => arts,
@@ -145,7 +145,7 @@ test("provenance handles fresh install with missing optional tables gracefully",
 
 		const handler = makeProvenance({
 			dbPath,
-			home,
+			userHome: home,
 			refDir,
 			allowedRoots: [refDir],
 			artifacts: () => [],
@@ -164,6 +164,46 @@ test("provenance handles fresh install with missing optional tables gracefully",
 			assert.deepEqual(body.memory, []);
 			assert.deepEqual(body.threads, []);
 			assert.deepEqual(body.todos, []);
+		});
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("makeRefTrace resolves Ref files under userHome even when dbPath lives in a separate state dir", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "prov-trace-"));
+	try {
+		const userHome = join(dir, "user");
+		const stateDir = join(userHome, ".log-server");
+		const refDir = join(userHome, "Ref");
+		mkdirSync(stateDir, { recursive: true });
+		mkdirSync(join(refDir, "reading"), { recursive: true });
+		const mdPath = join(refDir, "reading", "ord-2026-swarm-scaling.md");
+		writeFileSync(mdPath, "# Swarm Scaling\n");
+
+		const dbPath = join(stateDir, "log.sqlite");
+		const db = new DatabaseSync(dbPath);
+		db.close();
+
+		const handler = makeRefTrace({
+			dbPath,
+			userHome,
+			title: () => undefined,
+			artifacts: () => [],
+			readSnapshot: async () => undefined,
+			allTodos: async () => [],
+		});
+
+		await serve(handler, async (get) => {
+			const r1 = await get("~/Ref/reading/ord-2026-swarm-scaling.md");
+			assert.equal(r1.status, 200);
+			const b1 = (await r1.json()) as RefProvenance;
+			assert.ok(b1.file && b1.file.size === 16 && b1.file.sha256.length === 12);
+
+			const r2 = await get(mdPath);
+			assert.equal(r2.status, 200);
+			const b2 = (await r2.json()) as RefProvenance;
+			assert.deepEqual(b2.file, b1.file);
 		});
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
