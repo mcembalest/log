@@ -4,7 +4,9 @@
 // opens alone in FileViewer (no thread beside it unless the user opens one with its Threads button; nav/Doc), which keeps the PDF reader, the Original |
 // Annotated tabs and the place in each document. Lazy, as the Library always was (it is part of the viewer's chunk).
 // The file last opened from here is remembered (view state "ref.open", lib/view.ts): #library with nothing over it
-// reopens that file, where lib/reading.ts puts it back at its place; FileViewer records it on every open and nothing clears it; back at this list a Continue row reopens it.
+// reopens that file only when it was left open (e.g. reload, switch device, switch surface without closing it), after
+// refreshing view state from the server. Explicitly closing or backing out of a file to the shelf marks open: false
+// while keeping the file as the Resume row at the top.
 import { useEffect, useRef, useState } from "react"
 import { PenLine } from "lucide-react"
 import { Byline, Chips, FilterMenu, library, placeOf, SORTS as LIBRARY_SORTS, useLibraryView, type Item } from "@/components/Library"
@@ -12,9 +14,9 @@ import { FormatTag, RefIcon, refSpec } from "@/components/FileIcon"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { fileUrl, openFile } from "@/lib/files"
-import { hashOf, LIBRARY, modals, openModal } from "@/lib/modals"
-import { finished, places, progress, tracked, type Place } from "@/lib/reading"
-import { getView, ready, useView } from "@/lib/view"
+import { hashOf, LIBRARY, modals, openModal, useModals } from "@/lib/modals"
+import { closeRefState, finished, isRefFile, parseRefOpen, progress, REF_OPEN, refreshPlaces, shouldAutoReopen, tracked, type Place, type RefOpen } from "@/lib/reading"
+import { getView, refreshView, setView, useView } from "@/lib/view"
 import { OWNER } from "@/components/nav/flag"
 import { ago, Fade, PeekCard, PeekTrigger, useHead } from "@/components/nav/Peek"
 import { NavGroup, NavRow, NavShell } from "@/components/nav/Shell"
@@ -33,10 +35,17 @@ export default function LibraryNav({ onClose }: { onClose: () => void }) {
   const [read, setRead] = useState<Record<string, Place>>({})
   const [q, setQ] = useState("")
   const open = (i: Item) => openModal({ kind: "file", path: i.path })
-  const last = useRefOpen()
+  const last = useRefOpen(() => {
+    refreshPlaces().then((p) => setRead({ ...p }))
+  })
   useEffect(() => {
-    library().then(setItems, () => setItems([]))
-    places().then((p) => setRead({ ...p }))
+    let live = true
+    library().then((x) => live && setItems(x), () => live && setItems([]))
+    library(true).then((x) => live && setItems(x), () => {})
+    refreshPlaces().then((p) => live && setRead({ ...p }))
+    return () => {
+      live = false
+    }
   }, [])
   // The old Library's own sorts and filters (Library.tsx useLibraryView), so both show the same items in the same order
   // and share this device's choices. The search is its search too (titles, authors, years, notes).
@@ -154,34 +163,61 @@ export default function LibraryNav({ onClose }: { onClose: () => void }) {
   )
 }
 
-// Ref's last open file: { path, title } (view state), recorded by FileViewer wherever a reading file opens.
-const REF_OPEN = "ref.open"
-type RefOpen = { path: string; title?: string }
+// Ref's last open file: { path, title, open } (view state), recorded by FileViewer wherever a ~/Ref file opens.
 const pct = (p?: Place) => {
   const f = progress(p)
   return f === undefined ? undefined : `${Math.round(f * 100)}%`
 }
 const SELF = hashOf({ kind: "file", path: LIBRARY })
+// Modal entry keys for which LibraryNav already evaluated auto-reopen. Modals.tsx unmounts non-top thread modals
+// (including #library) when an artifact or #doc opens over them; tracking by entry key ensures returning to the same
+// #library entry never re-triggers auto-reopen.
+const handledEntries = new Set<number>()
 
-function useRefOpen(): RefOpen | undefined {
-  // Reopen once, when this list is the top (a fresh #library, not a reload that already has the file over it), after
-  // the server's value is in (another device may have opened something since). Back from the file with ‹ lands on the
-  // list without reopening it (this is not remounted); the Continue row is the way back in.
+function useRefOpen(onReturnToShelf?: () => void): RefOpen | undefined {
   const [kept] = useView<RefOpen | null>(REF_OPEN, null)
+  const stack = useModals()
   const tried = useRef(false)
+  const hadRefAbove = useRef<string | undefined>(undefined)
+  const onReturnRef = useRef(onReturnToShelf)
+  onReturnRef.current = onReturnToShelf
+
+  useEffect(() => {
+    const top = stack.at(-1)
+    if (top?.modal.kind === "file" && isRefFile(top.modal.path)) {
+      hadRefAbove.current = top.modal.path
+      return
+    }
+    if (top?.hash === SELF && hadRefAbove.current) {
+      const closedPath = hadRefAbove.current
+      hadRefAbove.current = undefined
+      const next = closeRefState(parseRefOpen(getView(REF_OPEN, null)), closedPath)
+      if (next) setView(REF_OPEN, next)
+      onReturnRef.current?.()
+    }
+  }, [stack])
+
   useEffect(() => {
     if (tried.current) return
     tried.current = true
+    const selfEntry = [...modals()].reverse().find((e) => e.hash === SELF)
+    if (selfEntry && handledEntries.has(selfEntry.key)) return
+    if (selfEntry) {
+      handledEntries.add(selfEntry.key)
+      if (handledEntries.size > 50) {
+        const first = handledEntries.values().next().value
+        if (first !== undefined) handledEntries.delete(first)
+      }
+    }
     let gone = false
-    ready.then(() => {
+    refreshView().then(() => {
       if (gone || modals().at(-1)?.hash !== SELF) return
-      const k = getView<RefOpen | null>(REF_OPEN, null)
-      const path = (k && typeof k === "object" && typeof k.path === "string" && k.path) || undefined
-      if (path && tracked(path)) openModal({ kind: "file", path })
+      const k = parseRefOpen(getView(REF_OPEN, null))
+      if (shouldAutoReopen(k)) openModal({ kind: "file", path: k.path })
     })
     return () => void (gone = true)
   }, [])
-  return kept && typeof kept === "object" && typeof kept.path === "string" && tracked(kept.path) ? kept : undefined
+  return parseRefOpen(kept)
 }
 
 // A Library item's preview: title, authors and year; the first page of its text (its text twin for a PDF, else the

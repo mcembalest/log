@@ -19,14 +19,14 @@ import { openArtifact } from "@/components/ArtifactCard"
 import { download, prepare } from "@/lib/download"
 import { cn } from "@/lib/utils"
 import { type FileTarget, fileUrl, fileVersion, resolveFrom } from "@/lib/files"
-import { type Pos, finished, markDone, places, readable, remember, tracked } from "@/lib/reading"
+import { type Pos, REF_OPEN, closeRefState, finished, isRefFile, markDone, openRefState, parseRefOpen, places, readable, refreshPlaces, remember, retitleRefState, tracked } from "@/lib/reading"
 import Library, { findItem, type Item } from "@/components/Library"
 import { Button } from "@/components/ui/button"
 import { Modal, type ModalProps } from "@/components/Modal"
 import { SystemIcon } from "@/components/systems"
 import { useMobile } from "@/lib/mobile"
 import { LIBRARY } from "@/lib/modals"
-import { setView } from "@/lib/view"
+import { getView, setView } from "@/lib/view"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -64,7 +64,7 @@ async function load(path: string): Promise<Loaded> {
   const r = await fetch(`${fileUrl(path)}&meta=1`)
   const body = await r.json().catch(() => ({}))
   if (!r.ok) return { error: body.error ?? "not found", status: r.status, path: body.path ?? path }
-  if (body.kind !== "dir") return { meta: body, place: readable(body.path) ? (await places())[body.path]?.pos : undefined }
+  if (body.kind !== "dir") return { meta: body, place: readable(body.path) ? (await refreshPlaces())[body.path]?.pos : undefined }
   const d = await fetch(`/api/dir?path=${encodeURIComponent(body.path)}`).then((r) => r.json())
   return { meta: d, entries: d.entries }
 }
@@ -817,14 +817,17 @@ export default function FileViewer({
         if (!live) return
         setLoaded(l)
         if ("meta" in l && readable(l.meta.path) && l.meta.kind !== "dir") {
-          // Ref's last-read file ("ref.open"): recorded here, where every open passes through (list, deep link, artifact
-          // link, search), and never cleared when the file closes. LibraryNav reopens it and offers it as Continue.
+          // Ref's last-read file ("ref.open"): recorded here for every file under ~/Ref (list, deep link, artifact
+          // link, search). Explicit close marks open: false (keeping it in Library's Resume row without auto-reopening).
           const p = l.meta.path
-          if (tracked(p)) setView("ref.open", { path: p, title: l.meta.name })
+          if (isRefFile(p)) setView(REF_OPEN, openRefState(parseRefOpen(getView(REF_OPEN, null)), p, l.meta.name))
           findItem(p).then((i) => {
             if (!live) return
             setItem(i)
-            if (i && tracked(p)) setView("ref.open", { path: p, title: i.title })
+            if (i && isRefFile(p)) {
+              const titled = retitleRefState(parseRefOpen(getView(REF_OPEN, null)), p, i.title)
+              if (titled) setView(REF_OPEN, titled)
+            }
           })
         }
       },
@@ -945,6 +948,13 @@ export default function FileViewer({
       )}
     </>
   )
+  const closeViewer = useCallback(() => {
+    if (reading && isRefFile(shownPath)) {
+      const next = closeRefState(parseRefOpen(getView(REF_OPEN, null)), shownPath)
+      if (next) setView(REF_OPEN, next)
+    }
+    onClose()
+  }, [onClose, reading, shownPath])
   return (
     <Frame
       wide
@@ -955,7 +965,7 @@ export default function FileViewer({
       actions={actions}
       lesson={readable(shownPath) || library ? "ref" : undefined}
       under={under}
-      onClose={onClose}
+      onClose={closeViewer}
       data-modal={library || (path === LIBRARY && !raw) ? "library" : "file"}
     >
       <div ref={scroller} data-scroll data-reading style={{ touchAction: "pan-x pan-y" }} className="relative min-h-0 min-w-0 w-full flex-1 overflow-auto overscroll-contain">
