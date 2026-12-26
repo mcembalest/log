@@ -8,13 +8,14 @@ import { prune } from "../artifacts/clothes.ts";
 const SURFACES: { name: string; label: string; hash: string }[] = [
 	{ name: "main", label: "Main", hash: "" },
 	{ name: "todos", label: "Todos", hash: "#todos" },
+	{ name: "artifacts", label: "Rooms", hash: "#todos/rooms" },
+	{ name: "explorer", label: "Explorer", hash: "#todos/explorer" },
+	{ name: "library", label: "Library", hash: "#library" },
+	{ name: "system", label: "System", hash: "#system" },
+	{ name: "memory", label: "Memory", hash: "#system/memory" },
+	{ name: "sheet", label: "Workers", hash: "#system/workers" },
 	{ name: "usage", label: "Usage", hash: "#cost" },
-	{ name: "sheet", label: "Workers", hash: "#sheet" },
-	{ name: "memory", label: "Memory", hash: "#memory" },
-	{ name: "artifacts", label: "Artifacts", hash: "#artifacts" },
-	{ name: "library", label: "Ref", hash: "#library" },
 	{ name: "teach", label: "How Log works", hash: "#teach/log" },
-	{ name: "explorer", label: "Explorer", hash: "#teach/explorer" },
 	{ name: "contact", label: "Contact", hash: "" },
 ];
 
@@ -25,6 +26,7 @@ type StudioArgs = {
 	items: any[];
 	todos: any[];
 	root: number;
+	thread?: number;
 };
 
 function latestSweep(home: string) {
@@ -60,7 +62,7 @@ function latestDeploy(home: string) {
 	return null;
 }
 
-export function uiStudio({ dbPath, home, rooms, items, todos, root }: StudioArgs) {
+export function uiStudio({ dbPath, home, rooms, items, todos, root, thread }: StudioArgs) {
 	const byId = new Map<number, { title: string; isRoom: boolean }>();
 	byId.set(root, { title: "Main chat", isRoom: true });
 	for (const r of rooms) byId.set(Number(r.id), { title: r.title, isRoom: true });
@@ -112,7 +114,11 @@ export function uiStudio({ dbPath, home, rooms, items, todos, root }: StudioArgs
 	}
 
 	const uiTodos = (todos ?? [])
-		.filter((t: any) => t.status !== "done" && (t.owner === 25243 || ["ui-coherence", "num-records", "how-log-works", "explorer-universe"].includes(t.id)))
+		.filter((t: any) => {
+			if (t.status === "done") return false;
+			if (thread !== undefined) return t.owner === thread;
+			return /^ui[-_]/i.test(String(t.id ?? ""));
+		})
 		.map((t: any) => ({ id: t.id, text: t.text, status: t.status, next: t.next, outcome: t.outcome }));
 
 	return {

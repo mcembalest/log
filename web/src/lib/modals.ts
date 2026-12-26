@@ -10,13 +10,17 @@ import type { CelTarget } from "@/lib/cels"
 import { FOLDED, LESSONS, type Topic } from "@/lib/teach"
 import { REF } from "@/lib/instance"
 
+export type TodosTab = "plan" | "rooms" | "explorer"
+export type SystemTab = "settings" | "memory" | "workers" | "design"
+
 export type Modal =
   | { kind: "sheet"; cel?: CelTarget }
   | { kind: "file"; path: string; line?: number; owner?: number } // ~/Ref is the Library; owner: beside that thread (#doc)
   | { kind: "artifacts" }
   | { kind: "artifact"; id: number }
-  | { kind: "todos" }
+  | { kind: "todos"; tab?: TodosTab }
   | { kind: "todo"; id: string }
+  | { kind: "system"; tab?: SystemTab }
   | { kind: "teach"; topic: Topic }
   | { kind: "part"; id: string } // "<tab>/<part>": one part of How Log works' pictures (components/teach/parts.ts)
   | { kind: "explore"; id: string } // one name in the Log explorer, in depth (components/explorer/NodeSheet)
@@ -39,8 +43,12 @@ export function hashOf(m: Modal): string {
       return m.path === LIBRARY && !m.line ? "#library" : `#file/${encodeURIComponent(m.line ? `${m.path}:${m.line}` : m.path)}`
     case "artifact":
       return `#artifact/${m.id}`
+    case "todos":
+      return m.tab && m.tab !== "plan" ? `#todos/${m.tab}` : "#todos"
     case "todo":
       return `#todo/${encodeURIComponent(m.id)}`
+    case "system":
+      return m.tab && m.tab !== "settings" ? `#system/${m.tab}` : "#system"
     case "teach":
       return `#teach/${m.topic}`
     case "part":
@@ -77,8 +85,15 @@ export function parse(hash: string): Modal | undefined {
     }
     case "cost":
       return !arg ? { kind: "cost" } : arg === "workers" ? { kind: "cost", span: "workers" } : undefined
-    case "artifacts":
     case "todos":
+      return !arg ? { kind: "todos" } : arg === "plan" || arg === "rooms" || arg === "explorer" ? { kind: "todos", tab: arg } : undefined
+    case "system":
+      return !arg
+        ? { kind: "system" }
+        : arg === "settings" || arg === "memory" || arg === "workers" || arg === "design"
+          ? { kind: "system", tab: arg }
+          : undefined
+    case "artifacts":
     case "memory":
     case "secrets":
       return arg ? undefined : { kind: m[1] }
@@ -100,7 +115,7 @@ export function parse(hash: string): Modal | undefined {
     case "about":
       return { kind: "teach", topic: "log" }
     case "explorer":
-      return arg ? undefined : { kind: "teach", topic: "explorer" }
+      return arg ? undefined : { kind: "todos", tab: "explorer" }
     case "teach": {
       const part = arg && /^([a-z]+)\/[a-z0-9-]+$/.exec(arg)
       // An old part link (#teach/rex/land) opens the same slug under the tab it moved to.

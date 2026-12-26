@@ -769,9 +769,9 @@ function Group({ label, n, card, group, children }: { label: string; n: number; 
   )
 }
 
-// The list: whose move it is (Your move, with Parked folded in it; Log's move; Someday folded), then Done today and
-// the Logbook, folded.
-export function TodosModal({ todos, onClose }: { todos: Todo[]; onClose: () => void }) {
+// The list body (reused by TodosModal and the unified TodosShell): whose move it is (Your move, with Parked folded in
+// it; Log's move; Someday folded), then Done today and the Logbook, folded.
+export function TodosBody({ todos }: { todos: Todo[] }) {
   const mobile = useMobile()
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
@@ -816,46 +816,52 @@ export function TodosModal({ todos, onClose }: { todos: Todo[]; onClose: () => v
     </>
   )
   return (
-      <Modal title="Todos" icon={<SystemIcon name="Todos" />} lesson="todos" onClose={onClose} data-modal="todos">
-        <div className="flex flex-col gap-5 px-3 pt-3 pb-5">
-          <Group label="Your move" n={s.today.length + s.wait.length + s.parked.length} card="amber" group="mine">
-            {s.today.length > 0 && s.wait.length > 0 && <div data-half="today" className="px-2 pt-1 text-meta font-medium tracking-wide text-amber-700 uppercase dark:text-amber-400">Today</div>}
-            {s.today.map((t) => (
-              <Row key={t.id} t={t} {...p} waiting />
+    <div className="flex flex-col gap-5 px-3 pt-3 pb-5">
+      <Group label="Your move" n={s.today.length + s.wait.length + s.parked.length} card="amber" group="mine">
+        {s.today.length > 0 && s.wait.length > 0 && <div data-half="today" className="px-2 pt-1 text-meta font-medium tracking-wide text-amber-700 uppercase dark:text-amber-400">Today</div>}
+        {s.today.map((t) => (
+          <Row key={t.id} t={t} {...p} waiting />
+        ))}
+        {s.wait.length > 0 && <div data-half="wait" className="px-2 pt-1.5 text-meta font-medium tracking-wide text-muted-foreground uppercase">Can wait</div>}
+        {s.wait.map((t) => (
+          <Row key={t.id} t={t} {...p} waiting />
+        ))}
+        {s.parked.length > 0 && (
+          <Fold id="todos:parked" className="px-2 pt-1" trigger="text-note" label={`Parked · ${s.parked.length}`}>
+            <div className="-mx-2 mt-1 flex flex-col">
+              {s.parked.map((t) => (
+                <Row key={t.id} t={t} {...p} waiting />
+              ))}
+            </div>
+          </Fold>
+        )}
+      </Group>
+      <Group label="Log's move" n={s.log.length} group="working">
+        {s.log.map((t) => (
+          <Row key={t.id} t={t} {...p} />
+        ))}
+      </Group>
+      {s.someday.length > 0 && (
+        <Fold id="todos:someday" className="px-0.5" trigger="text-note" label={`Someday · ${s.someday.length}`}>
+          <div className="-mx-1.5 mt-1 flex flex-col">
+            {s.someday.map((t) => (
+              <Row key={t.id} t={t} {...p} faint />
             ))}
-            {s.wait.length > 0 && <div data-half="wait" className="px-2 pt-1.5 text-meta font-medium tracking-wide text-muted-foreground uppercase">Can wait</div>}
-            {s.wait.map((t) => (
-              <Row key={t.id} t={t} {...p} waiting />
-            ))}
-            {s.parked.length > 0 && (
-              <Fold id="todos:parked" className="px-2 pt-1" trigger="text-note" label={`Parked · ${s.parked.length}`}>
-                <div className="-mx-2 mt-1 flex flex-col">
-                  {s.parked.map((t) => (
-                    <Row key={t.id} t={t} {...p} waiting />
-                  ))}
-                </div>
-              </Fold>
-            )}
-          </Group>
-          <Group label="Log's move" n={s.log.length} group="working">
-            {s.log.map((t) => (
-              <Row key={t.id} t={t} {...p} />
-            ))}
-          </Group>
-          {s.someday.length > 0 && (
-            <Fold id="todos:someday" className="px-0.5" trigger="text-note" label={`Someday · ${s.someday.length}`}>
-              <div className="-mx-1.5 mt-1 flex flex-col">
-                {s.someday.map((t) => (
-                  <Row key={t.id} t={t} {...p} faint />
-                ))}
-              </div>
-            </Fold>
-          )}
-          {folded}
-          {!todos.length && <div className="py-8 text-center text-note text-muted-foreground">No todos. log writes its plan here when a task has steps.</div>}
-        </div>
-      </Modal>
-    )
+          </div>
+        </Fold>
+      )}
+      {folded}
+      {!todos.length && <div className="py-8 text-center text-note text-muted-foreground">No todos. log writes its plan here when a task has steps.</div>}
+    </div>
+  )
+}
+
+export function TodosModal({ todos, onClose }: { todos: Todo[]; onClose: () => void }) {
+  return (
+    <Modal title="Todos" icon={<SystemIcon name="Todos" />} lesson="todos" onClose={onClose} data-modal="todos">
+      <TodosBody todos={todos} />
+    </Modal>
+  )
 }
 
 // One-tap priority star (shared by TodoModal and TodoPin); optimistic until SSE catches up.

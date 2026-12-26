@@ -949,7 +949,7 @@ export default function FileViewer({
     <Frame
       wide
       title={<span className={cn(reading && "font-serif")}>{name}</span>}
-      icon={library ? <SystemIcon name="Ref" /> : undefined}
+      icon={library ? <SystemIcon name="Library" /> : undefined}
       sub={byline || undefined}
       back={stack.length > 1 ? back : undefined}
       actions={actions}

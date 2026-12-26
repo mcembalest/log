@@ -23,7 +23,7 @@ import { openModal } from "@/lib/modals"
 import { cn } from "@/lib/utils"
 import { useView } from "@/lib/view"
 
-type Props = { connected: boolean; busy: boolean; step?: Step; short?: boolean }
+type Props = { connected: boolean; busy: boolean; step?: Step; short?: boolean; inSystem?: boolean }
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`
 
 function Row({ label, value, onClick }: { label: string; value?: ReactNode; onClick: () => void }) {
@@ -283,7 +283,7 @@ const PAGES: Record<string, { label: string; help?: string }> = {
   file: { label: "Config file", help: "Declarative overrides (omitted keys use defaults). Applying creates one new generation." },
 }
 
-export function CardBody({ connected, busy, step, short }: Props) {
+export function CardBody({ connected, busy, step, short, inSystem }: Props) {
   const c = useConfig()
   const plans = usePlans()
   const [trail, setTrail] = useState<string[]>([])
@@ -354,6 +354,15 @@ export function CardBody({ connected, busy, step, short }: Props) {
         {waiting && <p className="text-xs text-amber-700 dark:text-amber-400">A changed setting starts after a restart.</p>}
         <Restart connected={connected} step={step} />
       </Section>
+      {!inSystem && (
+        <div className="-mx-2 border-t pt-2">
+          <Row
+            label="Open System"
+            value="Full settings, Memory & Context, Workers, Design Kit"
+            onClick={() => openModal({ kind: "system" })}
+          />
+        </div>
+      )}
     </div>
   )
 }

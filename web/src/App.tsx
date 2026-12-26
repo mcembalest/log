@@ -270,12 +270,33 @@ function ExpandButton() {
 }
 
 const retry = () => void fetch("/api/retry", { method: "POST" })
-// The four systems' icons in the top bar (components/systems), each opening its modal. Todos carries the number of
-// gates waiting on the user and overdue items (the menu bar's count, /api/needs), or while log works through its plan, a ring of its progress.
-const sameModal = (a: Modal, b: Modal) => a.kind === b.kind && ("id" in a ? "id" in b && a.id === b.id : true) && ("path" in a ? "path" in b && a.path === b.path : true)
-// the system a window belongs to: its own button, else a todo's is Todos and an artifact's Artifacts
-const lights = (top: Modal, x: (typeof SYSTEMS)[number]) =>
-  SYSTEMS.some((y) => sameModal(top, y.modal)) ? sameModal(top, x.modal) : (top.kind === "todo" && x.name === "Todos") || (top.kind === "artifact" && x.name === "Artifacts")
+// The four surfaces in the sidebar and phone tab bar (components/systems), each opening its unified shell.
+// Todos carries the number of gates waiting on the user and overdue items (/api/needs), or a ring of progress.
+const surfaceOf = (top: Modal): (typeof SYSTEMS)[number]["name"] | undefined => {
+  switch (top.kind) {
+    case "todos":
+    case "todo":
+    case "artifacts":
+    case "artifact":
+    case "explore":
+      return "Todos"
+    case "file":
+      return "Library"
+    case "system":
+    case "memory":
+    case "sheet":
+    case "secrets":
+      return "System"
+    case "cost":
+    case "q":
+      return "Usage"
+    case "teach":
+      return top.topic === "explorer" ? "Todos" : "System"
+    default:
+      return undefined
+  }
+}
+const lights = (top: Modal, x: (typeof SYSTEMS)[number]) => surfaceOf(top) === x.name
 
 function SystemButton({ name, todos }: { name: (typeof SYSTEMS)[number]["name"]; todos: Todo[] }) {
   const s = SYSTEMS.find((x) => x.name === name)!
@@ -452,14 +473,12 @@ export default function App() {
             compact && "pt-[calc(env(safe-area-inset-top)+0.25rem)] pb-1",
           )}
         >
-          {/* The six systems, three each side of log, in order; in the window, level with the traffic lights. A phone
-              held upright has them in a tab bar under the composer instead (thumb reach), hidden while typing; a
-              desktop, in a labeled rail down the left. */}
+          {/* The four surfaces (Todos, Library, System, Usage): labeled rail down the left on desktop, four-tab bar
+              under the composer on upright phones, and two each side of log on short landscape phones. */}
           {!tabBar && !rail && (
             <div className={cn("absolute top-[env(safe-area-inset-top)] bottom-0 left-2 flex items-center", inWindow && "bottom-auto left-20 h-10")}>
-              <SystemButton name="Workers" todos={todos} />
-              <SystemButton name="Ref" todos={todos} />
-              <SystemButton name="Memory" todos={todos} />
+              <SystemButton name="Todos" todos={todos} />
+              <SystemButton name="Library" todos={todos} />
             </div>
           )}
           <Contact connected={connected} compact={compact} busy={live.busy} step={live.busy ? currentStep(messages) : undefined} />
@@ -468,10 +487,8 @@ export default function App() {
           <div className={cn("absolute top-[env(safe-area-inset-top)] right-2 bottom-0 flex items-center", inWindow && "bottom-auto h-10")}>
             {!tabBar && !rail && (
               <>
-                <SystemButton name="Artifacts" todos={todos} />
-                <SystemButton name="Todos" todos={todos} />
+                <SystemButton name="System" todos={todos} />
                 <SystemButton name="Usage" todos={todos} />
-                <SystemButton name="UI" todos={todos} />
               </>
             )}
             <QuickJump todos={todos} />
@@ -483,7 +500,7 @@ export default function App() {
         </header>
         <div className="flex min-h-0 flex-1">
         {rail && (
-          <nav aria-label="Systems" className="flex w-19 shrink-0 flex-col items-center gap-3 border-r pt-4">
+          <nav aria-label="Systems" className="flex w-19 shrink-0 flex-col items-center gap-3.5 border-r pt-4">
             {SYSTEMS.map((x) => (
               <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[11px] text-muted-foreground transition-colors data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
                 <SystemButton name={x.name} todos={todos} />
@@ -521,8 +538,13 @@ export default function App() {
           {!rawOn && <Region where="bottom" />}
           <Composer input={input} busy={live.busy} replying={replying} onCancelReply={cancelReply} />
           {tabBar && (
-            <nav aria-label="Systems" className="mt-1 flex justify-around pb-[max(env(safe-area-inset-bottom),0.25rem)] group-has-[textarea:focus]/foot:hidden">
-              {SYSTEMS.map((x) => <SystemButton key={x.name} name={x.name} todos={todos} />)}
+            <nav aria-label="Systems" className="mt-1 grid grid-cols-4 pb-[max(env(safe-area-inset-bottom),0.25rem)] group-has-[textarea:focus]/foot:hidden">
+              {SYSTEMS.map((x) => (
+                <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[10px] leading-tight text-muted-foreground data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
+                  <SystemButton name={x.name} todos={todos} />
+                  <span>{x.name}</span>
+                </div>
+              ))}
             </nav>
           )}
         </footer>
@@ -532,7 +554,7 @@ export default function App() {
       <InfoHost target={info} turns={turns} onClose={closeInfo} />
     </Replies.Provider>
     {/* Outside Replies: an artifact's thread has its own Reply and Info. */}
-    <ModalStack md={viewerMarkdown} todos={todos} send={submit} jump={t.jump} />
+    <ModalStack md={viewerMarkdown} todos={todos} send={submit} jump={t.jump} connected={connected} busy={live.busy} step={live.busy ? currentStep(messages) : undefined} />
     </>
   )
 }
