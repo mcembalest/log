@@ -54,5 +54,5 @@ export const writeThrough = (path: string, source: string) => {
 	}
 };
 // Set by startArtifacts: read a file's outside change in now (a conflict found it before the watcher did).
-export let ingestSoon: () => void = () => {};
-export const setIngestSoon = (f: () => void) => (ingestSoon = f);
+export let ingestSoon: (path: string) => void = () => {};
+export const setIngestSoon = (f: (path: string) => void) => (ingestSoon = f);
