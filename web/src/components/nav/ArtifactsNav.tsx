@@ -17,7 +17,7 @@ const SORTS = { recent: "Recent", name: "Name", cost: "Cost" }
 type ViewMode = "columns" | "grid"
 adopt("nav.view.artifacts", "nav.view.artifacts", (s) => s)
 
-export function ArtifactsNav({ onClose }: { onClose: () => void }) {
+export function ArtifactsNav({ onClose, embedded }: { onClose: () => void; embedded?: boolean }) {
   const { list, rooms } = useArtifactCatalog()
   const [q, setQ] = useState("")
   const [sort, setSort] = useSort<keyof typeof SORTS>("artifacts", SORTS, "recent")
@@ -79,6 +79,7 @@ export function ArtifactsNav({ onClose }: { onClose: () => void }) {
       setSort={setSort}
       tools={viewToggle}
       flush={columnsMode}
+      embedded={embedded}
       onClose={onClose}
     >
       {columnsMode ? (

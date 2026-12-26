@@ -62,6 +62,7 @@ export function MemoryNav({
   contextUrl = "/api/context",
   threadTitle,
   initialTab = "overview",
+  embedded,
   onClose,
 }: {
   md?: MarkdownSetup
@@ -69,6 +70,7 @@ export function MemoryNav({
   contextUrl?: string
   threadTitle?: string
   initialTab?: MemoryTab
+  embedded?: boolean
   onClose: () => void
 }) {
   const [data, loadMemory] = useMemory()
@@ -308,6 +310,7 @@ export function MemoryNav({
       sort={sort}
       setSort={setSort}
       tools={tabSwitcher}
+      embedded={embedded}
       onClose={onClose}
     >
       {body}

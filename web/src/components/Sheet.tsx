@@ -4,7 +4,7 @@
 // By state, By todo. A tap on a cel opens its panel (job, todo, thread, state, time, cost, direct actions; formula,
 // earlier runs and live screen under it): beside the view when wide, replacing it (with Back) when narrow.
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ExternalLink, EyeOff, GitMerge, PanelTop, Square, X } from "lucide-react"
+import { ChevronLeft, ExternalLink, EyeOff, GitMerge, LayoutGrid, PanelTop, Square, X } from "lucide-react"
 import { Answer, Cel, Glyph, celName, postCel, postRun, postSheet, runShownState, shownState, stateOf, stopped, titleOf, useFeeds, useSheet, useWide, windowOf, type CelInfo, type Sheet, type State, type StructuredRun } from "@/components/cel"
 import { CostPill } from "@/components/CostPill"
 import { CostAlert } from "@/components/CostAlert"
@@ -13,7 +13,6 @@ import { formatHoldup, type Live } from "@/lib/holdup"
 import { Modal } from "@/components/Modal"
 import { SheetGrid } from "@/components/SheetGrid"
 import { fmtTok } from "@/components/SheetTiles"
-import { SystemIcon } from "@/components/systems"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -525,7 +524,7 @@ type View = keyof typeof VIEWS
 const VIEW = "sheet.view" // view state (lib/view.ts)
 adopt(VIEW, "log.workers.view", (s) => s)
 
-export default function SheetViewer({ target, onClose }: { target: SheetTarget; onClose: () => void }) {
+export default function SheetViewer({ target, onClose, embedded }: { target: SheetTarget; onClose: () => void; embedded?: boolean }) {
   const wide = useWide()
   const { sheet, error } = useSheet()
   const [kept, setView] = useView<string>(VIEW, "map")
@@ -587,18 +586,37 @@ export default function SheetViewer({ target, onClose }: { target: SheetTarget; 
   ) : undefined
   const back = alone ? () => setAlone(undefined) : !wide && (sel || selRun) ? () => { setPicked(undefined); setPickedRunId(undefined) } : undefined
 
+  const body =
+    alone && sheet ? (
+      <Cel key={alone} block={alone} info={sheet.blocks[alone]} feed={feedAlone(alone)} onBack={() => setAlone(undefined)} />
+    ) : wide ? (
+      <div className="flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain">{overview}</div>
+        {panel && <div className="w-[clamp(360px,36%,500px)] shrink-0 overflow-y-auto overscroll-contain border-l">{panel}</div>}
+      </div>
+    ) : (
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{panel || overview}</div>
+    )
+
+  if (embedded) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-sheet>
+        {back && (
+          <div className="flex shrink-0 items-center border-b px-2 py-1">
+            <Button variant="ghost" size="sm" onClick={back} className="h-8 gap-1 px-2 text-xs text-muted-foreground">
+              <ChevronLeft className="size-4" />
+              Back to workers
+            </Button>
+          </div>
+        )}
+        {body}
+      </div>
+    )
+  }
+
   return (
-    <Modal wide title="Workers" icon={<SystemIcon name="Workers" />} back={back} lesson="workers" onClose={onClose} data-modal="sheet" data-sheet>
-      {alone && sheet ? (
-        <Cel key={alone} block={alone} info={sheet.blocks[alone]} feed={feedAlone(alone)} onBack={() => setAlone(undefined)} />
-      ) : wide ? (
-        <div className="flex min-h-0 flex-1">
-          <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain">{overview}</div>
-          {panel && <div className="w-[clamp(360px,36%,500px)] shrink-0 overflow-y-auto overscroll-contain border-l">{panel}</div>}
-        </div>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{panel || overview}</div>
-      )}
+    <Modal wide title="Workers" icon={<LayoutGrid className="size-4" />} back={back} lesson="workers" onClose={onClose} data-modal="sheet" data-sheet>
+      {body}
     </Modal>
   )
 }

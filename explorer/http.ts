@@ -56,7 +56,11 @@ const bad = (res: any, why: string) => (res.writeHead(400, { "content-type": "te
 
 export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 	if (req.method === "GET" && url.pathname === "/api/services") return c.json(req, res, await services(c.home)), true;
-	if (req.method === "GET" && url.pathname === "/api/ui/studio") return c.json(req, res, uiStudio({ dbPath: c.dbPath, home: c.home, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), root: c.root })), true;
+	if (req.method === "GET" && url.pathname === "/api/ui/studio") {
+		const rawThread = Number(url.searchParams.get("thread") ?? NaN);
+		const thread = Number.isInteger(rawThread) && rawThread > 0 ? rawThread : undefined;
+		return c.json(req, res, uiStudio({ dbPath: c.dbPath, home: c.home, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), root: c.root, thread })), true;
+	}
 	if (req.method !== "GET" || !url.pathname.startsWith("/api/explorer")) return false;
 	const p = url.pathname;
 	const fresh = url.searchParams.get("fresh") === "1";

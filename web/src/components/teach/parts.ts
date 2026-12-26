@@ -214,11 +214,11 @@ export const PARTS: Part[] = [
   // ---- Ref ----
   {
     id: "ref/view",
-    name: "Ref",
-    sub: "the top bar's book",
+    name: "Library",
+    sub: "the sidebar's book",
     lines: ["~/Ref as a library: Reading, Research by topic, Docs and Hardware, with titles and authors from the names and the README."],
     links: [{ part: "ref/item" }, { part: "ref/mentions" }, 
-      { file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "Ref in the top bar" },
+      { file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "Library in the sidebar" },
       { file: "web/src/components/Library.tsx", sym: "SECTIONS", does: "its sections" },
       { file: "web/src/components/Library.tsx", sym: "fromReadme", does: "titles from the README" },
     ],
@@ -656,10 +656,10 @@ export const PARTS: Part[] = [
   // ---- Artifacts ----
   {
     id: "artifacts/view",
-    name: "Artifacts",
-    sub: "artifacts and rooms",
+    name: "Rooms & Artifacts",
+    sub: "inside Todos",
     lines: ["The rooms, from the main chat down, and what is homed in each; a thing's preview shows its cost."],
-    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "Artifacts in the top bar" }, { part: "artifacts/room" }],
+    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "Todos in the sidebar" }, { part: "artifacts/room" }],
   },
   {
     id: "artifacts/artifact",
@@ -877,9 +877,9 @@ export const PARTS: Part[] = [
   // ---- UI ----
   {
     id: "ui/bar",
-    name: "the top bar",
-    lines: ["Workers and Ref to the left of the title, Artifacts, Todos and the ? to its right: each organ has one icon and one window, the same in both."],
-    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the four" }],
+    name: "the sidebar",
+    lines: ["Four surfaces — Todos (Plan, Rooms, Explorer), Library, System (Settings, Memory, Workers, Design Kit) and Usage: one icon and one unified shell each."],
+    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the four surfaces" }],
   },
   {
     id: "ui/modal",

@@ -474,7 +474,7 @@ function Piece({ thread, g, fill }: { thread: number; g: Garment; fill?: boolean
 }
 
 // What a garment holds. fill: it takes the whole box it is given (behind, instead, full).
-function Body({ g, fill, now }: { thread: number; g: Garment; fill?: boolean; now?: number }) {
+function Body({ thread, g, fill, now }: { thread: number; g: Garment; fill?: boolean; now?: number }) {
   const { list } = useArtifactCatalog()
   const h = fill ? "100%" : g.height
   return (
@@ -490,7 +490,7 @@ function Body({ g, fill, now }: { thread: number; g: Garment; fill?: boolean; no
         </div>
       ) : "view" in g ? (
         g.view === "ui-studio" ? (
-          <UiStudio />
+          <UiStudio threadId={thread} />
         ) : null
       ) : "url" in g ? (
         <iframe title={g.title ?? g.id} src={g.url} allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" className="block w-full border-0 bg-background" style={{ height: h ?? 480 }} />

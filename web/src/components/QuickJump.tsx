@@ -22,13 +22,15 @@ type Entry = {
 }
 
 const SYSTEM_ENTRIES: Entry[] = [
-  { id: "sys:workers", group: "Systems", title: "Workers / Sheet", hint: "Rexcel cels & jobs", modal: { kind: "sheet" } },
-  { id: "sys:artifacts", group: "Systems", title: "Artifacts & Rooms", hint: "Browse all threads", modal: { kind: "artifacts" } },
-  { id: "sys:todos", group: "Systems", title: "Todos", hint: "Open list & gates", modal: { kind: "todos" } },
-  { id: "sys:ref", group: "Systems", title: "Ref Library", hint: "~/Ref papers & PDFs", modal: { kind: "file", path: LIBRARY } },
-  { id: "sys:memory", group: "Systems", title: "Memory", hint: "Pinned & long-term topics", modal: { kind: "memory" } },
-  { id: "sys:usage", group: "Systems", title: "Usage & Cost", hint: "Spend & reactions", modal: { kind: "cost" } },
-  { id: "sys:explorer", group: "Systems", title: "Log Explorer", hint: "How Log works", modal: { kind: "teach", topic: "explorer" } },
+  { id: "sys:todos", group: "Systems", title: "Todos · Plan", hint: "Open list & gates", modal: { kind: "todos", tab: "plan" } },
+  { id: "sys:artifacts", group: "Systems", title: "Todos · Rooms & Artifacts", hint: "Browse all folders and threads", modal: { kind: "todos", tab: "rooms" } },
+  { id: "sys:explorer", group: "Systems", title: "Todos · Explorer", hint: "Live topology across rooms & threads", modal: { kind: "todos", tab: "explorer" } },
+  { id: "sys:library", group: "Systems", title: "Library", hint: "~/Ref papers, books & long-term files", modal: { kind: "file", path: LIBRARY } },
+  { id: "sys:settings", group: "Systems", title: "System · Settings", hint: "Config, schedules, plugins & server", modal: { kind: "system", tab: "settings" } },
+  { id: "sys:memory", group: "Systems", title: "System · Memory & Context", hint: "Pinned topics & global context", modal: { kind: "system", tab: "memory" } },
+  { id: "sys:workers", group: "Systems", title: "System · Workers", hint: "Rexcel cels & background runs", modal: { kind: "system", tab: "workers" } },
+  { id: "sys:design", group: "Systems", title: "System · Design Kit", hint: "Tokens, primitives & thread wardrobe", modal: { kind: "system", tab: "design" } },
+  { id: "sys:usage", group: "Systems", title: "Usage & Plans", hint: "Cost, allocation & billing clarity", modal: { kind: "cost" } },
   { id: "sys:secrets", group: "Systems", title: "Secrets", hint: "Keychain list", modal: { kind: "secrets" } },
 ]
 

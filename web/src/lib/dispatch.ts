@@ -19,10 +19,11 @@ export const OWNERS = {
   sheet: { screen: "Workers", to: organ("workers") },
   todos: { screen: "Todos", to: organ("todos") },
   todo: { screen: "Todos", to: organ("todos") },
-  file: { screen: "Ref", to: organ("ref") },
+  file: { screen: "Library", to: organ("ref") },
   cost: { screen: "Usage", to: organ("usage") },
   memory: { screen: "Memory", to: organ("memory") },
-  artifacts: { screen: "Artifacts", to: organ("artifacts") },
+  artifacts: { screen: "Rooms", to: organ("artifacts") },
+  system: { screen: "System", to: organ("room") },
   teach: { screen: "How log works", to: organ("ui") },
   part: { screen: "How log works", to: organ("ui") },
   explore: { screen: "Log explorer", to: organ("ui") },
@@ -41,8 +42,17 @@ export function whereOf(m: Modal | undefined): Where {
       const cel = m.cel?.label ?? m.cel?.worker
       return { ...OWNERS.sheet, item: cel ? `cel ${cel}` : undefined }
     }
+    case "todos":
+      if (m.tab === "rooms") return OWNERS.artifacts
+      if (m.tab === "explorer") return OWNERS.explore
+      return OWNERS.todos
     case "todo":
       return { ...OWNERS.todo, item: `todo ${m.id}` }
+    case "system":
+      if (m.tab === "memory") return OWNERS.memory
+      if (m.tab === "workers") return OWNERS.sheet
+      if (m.tab === "design") return { screen: "Design Kit", to: organ("ui") }
+      return OWNERS.system
     case "file":
       return { ...OWNERS.file, item: m.path + (m.line ? `:${m.line}` : "") }
     case "cost":

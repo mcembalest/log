@@ -3,20 +3,19 @@
 // One exception: only the topmost artifact is drawn, since the view follows one artifact's thread at a time (a doc,
 // which shows its organ's owner thread, counts as one).
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo } from "react"
+import type { Step } from "@/components/ChatChrome"
 import { CostModal } from "@/components/CostExplorer"
 import type { MarkdownSetup } from "@/components/FileViewer"
-import { MemoryModal } from "@/components/MemoryModal"
 import { SecretsModal } from "@/components/SecretsModal"
-import { ArtifactsNav } from "@/components/nav/ArtifactsNav"
 import { navOn, threadOf, todoOwners, todoThreadOn } from "@/components/nav/flag"
 import { refollow } from "@/components/ArtifactCard"
-import { MemoryNav } from "@/components/nav/MemoryNav"
+import { SystemModal } from "@/components/SystemModal"
+import { TodosShell } from "@/components/TodosShell"
 import { Lesson } from "@/components/teach/Host"
-import { type Todo, TodoModal, TodoPin, TodosModal } from "@/components/TodoModal"
+import { type Todo, TodoModal, TodoPin } from "@/components/TodoModal"
 import { closeEntry, type Entry, LIBRARY, useModals } from "@/lib/modals"
 
 const FileViewer = lazy(() => import("@/components/FileViewer"))
-const SheetViewer = lazy(() => import("@/components/Sheet"))
 const ArtifactView = lazy(() => import("@/components/ArtifactView"))
 // The nav shell (flag nav, components/nav): the Library list and an opened file, lazy as the viewer is.
 const LibraryNav = lazy(() => import("@/components/nav/LibraryNav"))
@@ -29,7 +28,15 @@ const Records = lazy(() => import("@/components/Records"))
 // An artifact, a file beside its owner thread (#doc) or the shelf (flag nav): each shows the one streamed thread.
 const isThread = (e: Entry) => threadOf(e.modal) !== undefined
 
-type Props = { md: MarkdownSetup; todos: Todo[]; send: (text: string) => Promise<unknown>; jump: (id: number) => void }
+type Props = {
+  md: MarkdownSetup
+  todos: Todo[]
+  send: (text: string) => Promise<unknown>
+  jump: (id: number) => void
+  connected: boolean
+  busy: boolean
+  step?: Step
+}
 
 export const ModalStack = memo(function ModalStack(props: Props) {
   const stack = useModals()
@@ -63,27 +70,29 @@ function FileModal({ path, line, md, jump, onClose }: { path: string; line?: num
   return <FileViewer target={target} md={md} jump={jump} onClose={onClose} />
 }
 
-function One({ e, md, todos, send, jump }: Props & { e: Entry }) {
+function One({ e, md, todos, send, jump, connected, busy, step }: Props & { e: Entry }) {
   const close = useCallback(() => closeEntry(e.key), [e.key])
   const m = e.modal
   switch (m.kind) {
     case "sheet":
-      return <SheetViewer target={{ cel: m.cel }} onClose={close} />
+      return <SystemModal initialTab="workers" cel={m.cel} connected={connected} busy={busy} step={step} md={md} send={send} onClose={close} />
     case "file":
       if (m.owner) return <Doc owner={m.owner} path={m.path} md={md} jump={jump} onClose={close} />
       if (navOn && m.path === LIBRARY && !m.line) return <LibraryNav onClose={close} />
       return <FileModal path={m.path} line={m.line} md={md} jump={jump} onClose={close} />
     case "artifacts":
-      return <ArtifactsNav onClose={close} />
+      return <TodosShell todos={todos} initialTab="rooms" onClose={close} />
     case "artifact":
       return <ArtifactView id={m.id} onClose={close} />
     case "todos":
-      return <TodosModal todos={todos} onClose={close} />
+      return <TodosShell todos={todos} initialTab={m.tab ?? "plan"} onClose={close} />
     case "todo": {
       const owner = todoThreadOn ? todoOwners.get(m.id) : undefined
       if (owner) return <ArtifactView id={owner} onClose={close} pin={<TodoPin id={m.id} todos={todos} md={md} send={send} jump={jump} />} />
       return <TodoModal id={m.id} todos={todos} md={md} send={send} jump={jump} onClose={close} />
     }
+    case "system":
+      return <SystemModal initialTab={m.tab ?? "settings"} connected={connected} busy={busy} step={step} md={md} send={send} onClose={close} />
     case "teach":
       return <Lesson topic={m.topic} onClose={close} />
     case "part":
@@ -97,6 +106,6 @@ function One({ e, md, todos, send, jump }: Props & { e: Entry }) {
     case "secrets":
       return <SecretsModal onClose={close} />
     case "memory":
-      return navOn ? <MemoryNav md={md} send={send} onClose={close} /> : <MemoryModal md={md} send={send} onClose={close} />
+      return <SystemModal initialTab="memory" connected={connected} busy={busy} step={step} md={md} send={send} onClose={close} />
   }
 }

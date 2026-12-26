@@ -2,7 +2,7 @@
 // that organ whose hits show their path, and its groups as Collapsible headers of the same rows. Each organ keeps its
 // own pieces inside (rooms and tiles, In mind and Pin, the Annotated tab).
 import { type ReactNode } from "react"
-import { ArrowUpDown, ChevronRight, Search } from "lucide-react"
+import { ArrowUpDown, Brain, ChevronLeft, ChevronRight, Search, Shapes } from "lucide-react"
 import { Modal } from "@/components/Modal"
 import { SystemIcon } from "@/components/systems"
 import { iconToneBg, type IconTone } from "@/components/FileIcon"
@@ -20,9 +20,9 @@ import { Split } from "@/components/nav/Thread"
 
 export type Organ = "artifacts" | "memory" | "library"
 const ORGANS: { organ: Organ; title: string; icon: ReactNode; modal: ModalKind }[] = [
-  { organ: "artifacts", title: "Artifacts", icon: <SystemIcon name="Artifacts" />, modal: { kind: "artifacts" } },
-  { organ: "memory", title: "Memory", icon: <SystemIcon name="Memory" />, modal: { kind: "memory" } },
-  { organ: "library", title: "Ref", icon: <SystemIcon name="Ref" />, modal: { kind: "file", path: LIBRARY } },
+  { organ: "artifacts", title: "Rooms", icon: <Shapes className="size-4" />, modal: { kind: "todos", tab: "rooms" } },
+  { organ: "memory", title: "Memory", icon: <Brain className="size-4" />, modal: { kind: "system", tab: "memory" } },
+  { organ: "library", title: "Library", icon: <SystemIcon name="Library" />, modal: { kind: "file", path: LIBRARY } },
 ]
 
 export function NavShell({
@@ -41,6 +41,7 @@ export function NavShell({
   tools,
   chips,
   flush,
+  embedded,
   children,
   onClose,
 }: {
@@ -59,6 +60,7 @@ export function NavShell({
   tools?: ReactNode // the organ's own controls beside Sort (the Library's Filter)
   chips?: ReactNode // a row under the search (the Library's chosen filters)
   flush?: boolean // fills the modal body edge-to-edge without outer scrolling (Finder columns)
+  embedded?: boolean // renders inside a parent shell (Todos or System) without a nested Modal
   children: ReactNode
   onClose: () => void
 }) {
@@ -94,16 +96,39 @@ export function NavShell({
       {chips && <div className="-mx-1 flex flex-wrap items-center gap-1">{chips}</div>}
     </div>
   )
+  const content = beside ? (
+    <Split thread={beside} label={me.title}>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
+    </Split>
+  ) : (
+    // Its width is the container the organ lays out by: one column in a drawer, rooms and groups side by side on a page.
+    <div className={cn("@container/nav", flush && "flex min-h-0 flex-1 flex-col overflow-hidden")}>{children}</div>
+  )
+  if (embedded) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-nav={organ}>
+        {back ? (
+          <div className="flex shrink-0 items-center gap-1.5 border-b px-2 py-1.5">
+            <Button variant="ghost" size="sm" onClick={back} className="h-8 gap-1 px-2 text-xs text-muted-foreground">
+              <ChevronLeft className="size-4" />
+              Back
+            </Button>
+            {title && <span className="truncate text-sm font-medium">{title}</span>}
+          </div>
+        ) : (
+          <div className="shrink-0 border-b px-2 py-1.5">
+            {under}
+          </div>
+        )}
+        <div className={cn("flex min-h-0 flex-1 flex-col", flush ? "overflow-hidden" : "overflow-y-auto overscroll-contain")}>
+          {content}
+        </div>
+      </div>
+    )
+  }
   return (
     <Modal wide={!!beside} fill title={title ?? me.title} icon={back ? undefined : me.icon} sub={sub} lesson={lesson} back={back} under={under} onClose={onClose} data-modal={organ} data-nav={organ}>
-      {beside ? (
-        <Split thread={beside} label={me.title}>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
-        </Split>
-      ) : (
-        // Its width is the container the organ lays out by: one column in a drawer, rooms and groups side by side on a page.
-        <div className={cn("@container/nav", flush && "flex min-h-0 flex-1 flex-col overflow-hidden")}>{children}</div>
-      )}
+      {content}
     </Modal>
   )
 }

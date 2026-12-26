@@ -3,7 +3,9 @@
 // thread wardrobe controls, runtime feature switches, and the solid-core token specimen.
 import { useCallback, useEffect, useState } from "react"
 import { ArrowUpRight, Compass, ExternalLink, Folder, Layers, RefreshCw, RotateCcw, X } from "lucide-react"
-import { openArtifact } from "@/components/ArtifactCard"
+import { openArtifact, useRootRoomId } from "@/components/ArtifactCard"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { closeAll, LIBRARY, openModal, type Modal } from "@/lib/modals"
 import { useView } from "@/lib/view"
@@ -43,12 +45,13 @@ const HASH_MODAL: Record<string, Modal | "main"> = {
   "": "main",
   "#todos": { kind: "todos" },
   "#cost": { kind: "cost" },
-  "#sheet": { kind: "sheet" },
-  "#memory": { kind: "memory" },
-  "#artifacts": { kind: "artifacts" },
+  "#sheet": { kind: "system", tab: "workers" },
+  "#memory": { kind: "system", tab: "memory" },
+  "#artifacts": { kind: "todos", tab: "rooms" },
   "#library": { kind: "file", path: LIBRARY },
+  "#system": { kind: "system" },
   "#teach/log": { kind: "teach", topic: "log" },
-  "#teach/explorer": { kind: "teach", topic: "explorer" },
+  "#teach/explorer": { kind: "todos", tab: "explorer" },
 }
 
 const openHash = (hash: string) => {
@@ -115,7 +118,9 @@ const TOKENS = [
   { name: "destructive", css: "bg-destructive", label: "alert" },
 ]
 
-export default function UiStudio() {
+export default function UiStudio({ threadId, embedded }: { threadId?: number; embedded?: boolean } = {}) {
+  const rootId = useRootRoomId()
+  const targetThread = threadId ?? rootId
   const [data, setData] = useState<StudioData | undefined>(cachedStudio)
   const [loading, setLoading] = useState(!cachedStudio)
   const [zoom, setZoom] = useState<SweepShot | null>(null)
@@ -126,10 +131,12 @@ export default function UiStudio() {
   const [latent, setLatent] = useState(() => readFlag("latent"))
   const [dirtyReload, setDirtyReload] = useState(false)
   const [thinking, setThinking] = useView<boolean>("thinking", true)
+  const [sampleSwitch, setSampleSwitch] = useState(true)
 
   const refresh = useCallback(() => {
     setLoading(true)
-    fetch("/api/ui/studio")
+    const url = threadId ? `/api/ui/studio?thread=${threadId}` : "/api/ui/studio"
+    fetch(url)
       .then((r) => (r.ok ? r.json() : undefined))
       .then((d: StudioData | undefined) => {
         if (d) {
@@ -138,7 +145,7 @@ export default function UiStudio() {
         }
       })
       .finally(() => setLoading(false))
-  }, [])
+  }, [threadId])
 
   useEffect(() => {
     refresh()
@@ -172,14 +179,16 @@ export default function UiStudio() {
     }
   }
 
-  const demoFloatOn = data?.wardrobe.find((w) => w.id === 25243)?.garments.some((g) => g.id === "studio-demo")
+  const demoFloatOn =
+    targetThread !== undefined && data?.wardrobe.find((w) => w.id === targetThread)?.garments.some((g) => g.id === "studio-demo")
   const toggleDemoFloat = async () => {
+    if (targetThread === undefined) return
     setBusy("demo")
     try {
       const body = demoFloatOn
-        ? { thread: 25243, take: "studio-demo" }
+        ? { thread: targetThread, take: "studio-demo" }
         : {
-            thread: 25243,
+            thread: targetThread,
             put: {
               id: "studio-demo",
               where: "float",
@@ -230,7 +239,7 @@ export default function UiStudio() {
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
           <span className="inline-flex items-center gap-1.5 font-sans text-xs font-medium tracking-tight text-foreground">
             <span className="size-1.5 rounded-full bg-emerald-500" />
-            UI Studio
+            {embedded ? "Design Kit" : "UI Studio"}
           </span>
           <span className={cn(metrics.nodes < 4500 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-500")}>
             {metrics.nodes.toLocaleString()} DOM
@@ -325,7 +334,7 @@ export default function UiStudio() {
             </div>
             <button
               type="button"
-              disabled={busy === "demo"}
+              disabled={busy === "demo" || targetThread === undefined}
               onClick={toggleDemoFloat}
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors",
@@ -369,7 +378,7 @@ export default function UiStudio() {
                   </div>
 
                   {/* Reset thread */}
-                  {w.id !== 25243 ? (
+                  {w.id !== threadId ? (
                     <button
                       type="button"
                       disabled={busy === `reset:${w.id}`}
@@ -489,6 +498,16 @@ export default function UiStudio() {
                   <span className="font-mono text-[11px] tabular-nums text-foreground">0123456789 · $4.20 · 60 fps</span>
                   <span className="font-mono text-[10px] text-muted-foreground">11px · tabular</span>
                 </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-2.5">
+                <Button size="xs" className="bg-brand text-white hover:bg-brand/90">Primary</Button>
+                <Button size="xs" variant="outline">Outline</Button>
+                <Button size="xs" variant="ghost">Ghost</Button>
+                <Badge variant="outline" className="font-normal">Badge</Badge>
+                <Badge variant="outline" className="border-amber-500/50 font-normal text-amber-700 dark:text-amber-400">Needs you</Badge>
+                <span className="ml-auto inline-flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <Switch checked={sampleSwitch} onCheckedChange={setSampleSwitch} aria-label="Sample switch" />
+                </span>
               </div>
             </div>
           </section>
