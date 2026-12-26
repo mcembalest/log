@@ -27,7 +27,7 @@ export function Liquid({ id, thread, panel }: { id: number; thread: ReactNode; p
     window.addEventListener("pointerup", up)
   }
   return (
-    <div ref={box} className={cn("flex min-h-0 flex-1", stack ? "flex-col" : right ? "flex-row-reverse" : "flex-row")} data-liquid>
+    <div ref={box} className={cn("flex min-h-0 min-w-0 flex-1", stack ? "flex-col" : right ? "flex-row-reverse" : "flex-row")} data-liquid>
       <div className="flex min-h-0 min-w-0 flex-col" style={{ flex: `0 0 ${share * 100}%` }}>{thread}</div>
       <div
         role="separator"

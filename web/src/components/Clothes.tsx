@@ -313,7 +313,7 @@ export function RoomWear({ thread, children }: { thread: number; children: React
   const list = worn(w, "room")
   if (!list.length) return <>{children}</>
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-room-wear>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-room-wear>
       {/* the stage takes room only while something on it is open; folded garments are just their title lines */}
       <div className="flex min-h-0 flex-none flex-col gap-2 overflow-y-auto overscroll-contain p-2 has-[[aria-expanded=true]]:flex-[3]">
         {list.map((g) => (
@@ -322,7 +322,7 @@ export function RoomWear({ thread, children }: { thread: number; children: React
           </div>
         ))}
       </div>
-      <div className="flex min-h-[140px] flex-1 flex-col border-t">{children}</div>
+      <div className="flex min-h-[140px] min-w-0 flex-1 flex-col border-t">{children}</div>
     </div>
   )
 }
