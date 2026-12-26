@@ -1,4 +1,4 @@
-// Unified preview trigger & card across all filesystem and organ lists (Ref, Artifacts, FileViewer, Memory).
+// Unified preview trigger & card across all filesystem and organ lists (Library, Artifacts, FileViewer, Memory).
 // Mouse: snappy HoverCard with warm-switch timing (220ms cold, 55ms while gliding across sibling items), dismissed
 // immediately on click or scroll. Touch: 450ms long press opens the same preview in a bottom Drawer with Open.
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"

@@ -23,7 +23,7 @@ export const ORGAN_THREADS = new Set(ROLES.map((r) => ORGANS[r]).filter((id) => 
 // Each organ thread's name, by id (the main chat too), for reports.
 export const ORGAN_NAMES: Record<number, string> = {
 	[MAIN]: "main",
-	...Object.fromEntries(ROLES.filter((r) => ORGANS[r]).map((r) => [ORGANS[r], ({ log: "Log", ui: "UI", room: "Log room" } as Record<string, string>)[r] ?? r[0].toUpperCase() + r.slice(1)])),
+	...Object.fromEntries(ROLES.filter((r) => ORGANS[r]).map((r) => [ORGANS[r], ({ log: "Log", ui: "UI", room: "Log room", ref: "Library" } as Record<string, string>)[r] ?? r[0].toUpperCase() + r.slice(1)])),
 };
 export const TZ = process.env.LOG_TZ || conf("system.tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;
 // SQLite's 'localtime' (usage/views.sql) and Date's local methods follow the process's zone, so it is the instance's.

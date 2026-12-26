@@ -1,4 +1,4 @@
-// Progressive-disclosure provenance popover for a Ref reading: keeps the first reading minimal, and on demand
+// Progressive-disclosure provenance popover for a Library reading: keeps the first reading minimal, and on demand
 // reveals the versioned source fingerprint, catalog note, citing artifacts (by version), memory/decisions, threads
 // (including Main chat) and todos.
 import { useState } from "react"

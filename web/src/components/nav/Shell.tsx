@@ -1,4 +1,4 @@
-// The parts Artifacts, Memory and Ref each build their own page from: the organ's title and icon, one search box over
+// The parts Artifacts, Memory and Library each build their own page from: the organ's title and icon, one search box over
 // that organ whose hits show their path, and its groups as Collapsible headers of the same rows. Each organ keeps its
 // own pieces inside (rooms and tiles, In mind and Pin, the Annotated tab).
 import { type ReactNode } from "react"

@@ -90,7 +90,7 @@ test("Layer 3 Bradley plug gate: uncertain band escalates to cloud; cloud resolv
 	await withTempHome(async (home) => {
 		let wakes = 0;
 		const plugged = await routeMessage(
-			{ topic: "status", fromThread: 16685, toThread: 25243, kind: "report", text: "Completed minor ref sweep." },
+			{ topic: "status", fromThread: 16685, toThread: 25243, kind: "report", text: "Completed minor library sweep." },
 			{
 				home,
 				localClassify: async () => ({ p: 0.45, cost: 0, ms: 90 }),
@@ -153,7 +153,7 @@ test("harness/mail integration: fyi & low-pWake reports plug into blackboard wit
 		};
 		const t0 = 1_000_000;
 		// 1. Pure fyi -> plugs directly at $0 without calling cloud or waking Layer 4
-		post("101", { text: "(fyi) Minor ref update", by: "Ref", at: t0, data: { kind: "fyi", from: 16712 } }, home);
+		post("101", { text: "(fyi) Minor library update", by: "Library", at: t0, data: { kind: "fyi", from: 16712 } }, home);
 		// 2. Low-pWake report (p=0.065, the exact live case the old dual-gate woke!) -> plugs via cloud Sys1
 		post("102", { text: "(report) Completed nightly check with 0 issues", by: "Workers", at: t0, data: { kind: "report", from: 16685 } }, home);
 		// 3. Explicit ask -> wakes immediately

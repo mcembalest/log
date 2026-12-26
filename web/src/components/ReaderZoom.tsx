@@ -1,4 +1,4 @@
-// Smooth pinch, double-tap, Ctrl/Cmd-wheel, and +/- zoom controls for Ref PDFs, images, and reading docs.
+// Smooth pinch, double-tap, Ctrl/Cmd-wheel, and +/- zoom controls for Library PDFs, images, and reading docs.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Minus, Plus, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"

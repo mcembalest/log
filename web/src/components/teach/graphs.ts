@@ -89,7 +89,7 @@ const log: Graph = {
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "log/max", p: 0 },
     { id: "main", name: "the main chat", size: SIZE.big, part: "log/main", p: 1 },
-    { id: "ref", name: "Library", topic: "ref", p: 2 },
+    { id: "ref", name: "Library", topic: "library", p: 2 },
     { id: "memory", name: "Memory", topic: "memory", p: 2 },
     { id: "todos", name: "Todos", topic: "todos", p: 2 },
     { id: "artifacts", name: "Artifacts", topic: "artifacts", p: 2 },
@@ -98,7 +98,7 @@ const log: Graph = {
   edges: [
     // ev: server/inputs.ts:userInput; most of the user's messages go to the main chat (a count of log.user entries per thread)
     { from: "max", to: "main", label: "asks · answers", both: true, straight: true, part: "log/talks", trip: 1, back: 5 },
-    // ev: home, not a flow: the user's drawing ~/Artifacts/Log/drawing.jpg hangs Ref from the main chat; Ref is an organ thread (usage/cost-items.ts:ORGAN_THREADS)
+    // ev: home, not a flow: the user's drawing ~/Artifacts/Log/drawing.jpg hangs Library from the main chat; Library is an organ thread (usage/cost-items.ts:ORGAN_THREADS)
     { from: "main", to: "ref", plain: true },
     // ev: home, not a flow: the user's drawing ~/Artifacts/Log/drawing.jpg; Memory is an organ thread (usage/cost-items.ts:ORGAN_THREADS)
     { from: "main", to: "memory", plain: true },
@@ -111,37 +111,37 @@ const log: Graph = {
   ],
 }
 
-// ---- Ref ----
+// ---- Library ----
 
 const ref: Graph = {
   id: "ref",
   label:
     "Scan.app scans into ~/Ref; log and workers add sources to it and set ref-catalog records, which render ~/Ref's README.md. Library, the reader, opens ~/Ref and shows the user a page, and keeps their place in reading.",
   nodes: [
-    { id: "max", name: "User", sees: true, size: SIZE.max, part: "ref/max", p: 0 },
-    { id: "view", name: "Library", sees: true, size: SIZE.big, part: "ref/view", p: 1 },
-    { id: "reading", name: "reading", mono: true, size: SIZE.small, part: "ref/reading", p: 1 },
-    { id: "files", name: "~/Ref", sub: ["reading/ software/ hardware/"], mono: true, size: SIZE.big, part: "ref/files", p: 2 },
-    { id: "readme", name: "README.md", view: true, mono: true, size: SIZE.small, part: "ref/readme", p: 2 },
-    { id: "catalog", name: "ref-catalog", mono: true, size: SIZE.small, part: "ref/catalog", p: 3 },
-    { id: "scan", name: "Scan.app", part: "ref/scan", p: 4 },
-    { id: "log", name: "log · workers", part: "ref/log", p: 4 },
+    { id: "max", name: "User", sees: true, size: SIZE.max, part: "library/max", p: 0 },
+    { id: "view", name: "Library", sees: true, size: SIZE.big, part: "library/view", p: 1 },
+    { id: "reading", name: "reading", mono: true, size: SIZE.small, part: "library/reading", p: 1 },
+    { id: "files", name: "~/Ref", sub: ["reading/ software/ hardware/"], mono: true, size: SIZE.big, part: "library/files", p: 2 },
+    { id: "readme", name: "README.md", view: true, mono: true, size: SIZE.small, part: "library/readme", p: 2 },
+    { id: "catalog", name: "ref-catalog", mono: true, size: SIZE.small, part: "library/catalog", p: 3 },
+    { id: "scan", name: "Scan.app", part: "library/scan", p: 4 },
+    { id: "log", name: "log · workers", part: "library/log", p: 4 },
   ],
   edges: [
     // ev: ~/Code/scan/scan.swift:annotated (writes annotated*.pdf beside the scanned paper)
-    { from: "scan", to: "files", label: "scans", part: "ref/scans", trip: 1 },
+    { from: "scan", to: "files", label: "scans", part: "library/scans", trip: 1 },
     // ev: log.ts:preamble (fetch a source when the work needs it, into ~/Ref)
-    { from: "log", to: "files", label: "sources", part: "ref/log", trip: 2 },
+    { from: "log", to: "files", label: "sources", part: "library/log", trip: 2 },
     // ev: scripts/ref-catalog.ts:records (set and rm change one ref-catalog record)
-    { from: "log", to: "catalog", label: "sets", part: "ref/sets", trip: 3 },
+    { from: "log", to: "catalog", label: "sets", part: "library/sets", trip: 3 },
     // ev: scripts/ref-catalog.ts:render
-    { from: "catalog", to: "readme", label: "renders", dotted: true, part: "ref/renders", trip: 4 },
+    { from: "catalog", to: "readme", label: "renders", dotted: true, part: "library/renders", trip: 4 },
     // ev: ref/files.ts:handleFiles serves GET /api/dir; web/src/components/Library.tsx:fromReadme reads ~/Ref
-    { from: "files", to: "view", label: "opens", part: "ref/files", trip: 5 },
+    { from: "files", to: "view", label: "opens", part: "library/files", trip: 5 },
     // ev: web/src/components/Library.tsx:SECTIONS; use taps: open library 41
-    { from: "view", to: "max", label: "a page", part: "ref/view", trip: 6 },
+    { from: "view", to: "max", label: "a page", part: "library/view", trip: 6 },
     // ev: ref/reading.ts:handleReading
-    { from: "view", to: "reading", label: "keeps", both: true, part: "ref/place", trip: 7 },
+    { from: "view", to: "reading", label: "keeps", both: true, part: "library/place", trip: 7 },
   ],
 }
 

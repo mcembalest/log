@@ -18,7 +18,7 @@ type CatalogRow = [string, CatalogRecord];
 const STORE = "ref-catalog";
 const readme = (): string => process.env.REF_README ?? join(homedir(), "Ref", "README.md");
 const hash = (s: string): string => createHash("sha256").update(s).digest("hex");
-const HEADER = `# Ref
+const HEADER = `# Library
 
 Canonical local library: docs, reading and research topics. \`.txt\` beside each PDF is extracted text for grep.
 Generated from log.sqlite (store ref-catalog) by scripts/ref-catalog.ts; edit with it, not by hand.

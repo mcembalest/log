@@ -1497,7 +1497,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
 <article>
    <h2 id="places.ref"><a href="#places.ref">places.ref</a></h2>
-   <p>Relative to ~: reading material and software docs.</p>
+   <p>Relative to ~: reading material and software docs (default Ref; avoid ~/Library on macOS).</p>
    <div class="meta">Type <code>text</code> Default <code>&quot;Ref&quot;</code> · Restart required</div>
 
    </article>
@@ -1919,7 +1919,7 @@ the newest visual sweep contact sheet, live deploy hash, and UI's open todos. Re
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/ui-studio.ts">View source ↗</a></article>
 <article>
   <h2 id="server/view.ts"><a href="#server/view.ts">server/view.ts</a></h2>
-  <p>Every view's remembered state: which file Ref had open, Library's sort, each organ's
+  <p>Every view's remembered state: which file Library had open, Library's sort, each organ's
 sort, folds, … shared by the phone and the Mac the way /api/reading shares places in a file.
 GET /api/view → { &quot;&lt;key&gt;&quot;: value }; PUT /api/view { key, value } records one (value null deletes it).
 Kept in log_state &quot;view&quot; (state.ts). A value is at most 2 KB as JSON; past 1000 keys the oldest written go.

@@ -1,4 +1,4 @@
-// PDF viewer for Ref & FileViewer: lazy pdf.js rendering with pinch, double-tap, Ctrl/Cmd-wheel, and +/- zoom.
+// PDF viewer for Library & FileViewer: lazy pdf.js rendering with pinch, double-tap, Ctrl/Cmd-wheel, and +/- zoom.
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { ZoomControls, ZoomResetButton, useReaderZoom } from "@/components/ReaderZoom"
 import { Button } from "@/components/ui/button"

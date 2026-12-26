@@ -1,4 +1,4 @@
-// Provenance for a Ref source (GET /api/ref/provenance): versioned file fingerprint, catalog note,
+// Provenance for a Library source (GET /api/library/provenance, alias /api/ref/provenance): versioned file fingerprint, catalog note,
 // citing artifacts (with versions), memory/decisions, threads and todos, cached 30 s per path.
 import type { Mention } from "@/lib/mentions"
 

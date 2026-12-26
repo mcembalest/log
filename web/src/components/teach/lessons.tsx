@@ -3,7 +3,7 @@ import { type Tab, type Topic } from "@/lib/teach"
 import mapUrl from "./thread-map.svg"
 import ExplorerLesson from "./explorer"
 import LogLesson from "./log"
-import RefLesson from "./ref"
+import LibraryLesson from "./ref"
 import MemoryLesson from "./memory"
 import TodosLesson from "./todos"
 import ArtifactsLesson from "./artifacts"
@@ -15,7 +15,7 @@ import UiLesson from "./ui"
 const BODIES: Record<Tab, () => React.ReactNode> = {
   explorer: ExplorerLesson,
   log: LogLesson,
-  ref: RefLesson,
+  library: LibraryLesson,
   memory: MemoryLesson,
   todos: TodosLesson,
   artifacts: ArtifactsLesson,
@@ -27,7 +27,7 @@ const BODIES: Record<Tab, () => React.ReactNode> = {
 
 const orientation: Record<Exclude<Tab, "explorer">, string> = {
   log: "Log is a multithread system for personal work. Start at Main and browse like a filesystem. Every folder and file has a conversation you can return to.",
-  ref: "Library keeps the sources behind a project. A thread checking a claim can go back to the original page.",
+  library: "Library keeps the sources behind a project. A thread checking a claim can go back to the original page.",
   memory: "History keeps what happened. Memory helps each thread bring relevant facts and instructions into its next turn.",
   todos: "A todo records who owns the work. When a decision needs you, your answer returns to that owner.",
   artifacts: "A room holds related work. An artifact keeps the versions of a document and its own conversation.",

@@ -396,7 +396,7 @@ const words = (s) => s.split(/\s+/).filter(Boolean).length;
 // No words under the pictures: the old surface lines and hint are gone for good.
 for (const k of ["SURFACES", "HINT"]) if (k in PARTS_MOD) fail(`parts.ts: exports ${k}: a tab is its pictures only, no caption or hint (briefs/BRIEF-organ-diagrams-show.md)`);
 // Each tab's lesson: <Surface tab> around its picture and nothing else.
-const TAB_FILE = { explorer: "explorer.tsx", log: "log.tsx", ref: "ref.tsx", memory: "memory.tsx", todos: "todos.tsx", artifacts: "artifacts.tsx", workers: "workers.tsx", services: "services.tsx", usage: "usage.tsx", ui: "ui.tsx" };
+const TAB_FILE = { explorer: "explorer.tsx", log: "log.tsx", library: "ref.tsx", memory: "memory.tsx", todos: "todos.tsx", artifacts: "artifacts.tsx", workers: "workers.tsx", services: "services.tsx", usage: "usage.tsx", ui: "ui.tsx" };
 for (const t of tabs) {
 	const f = TAB_FILE[t];
 	if (!f || !existsSync(join(TEACH, f))) {

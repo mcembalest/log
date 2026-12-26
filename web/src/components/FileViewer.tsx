@@ -817,7 +817,7 @@ export default function FileViewer({
         if (!live) return
         setLoaded(l)
         if ("meta" in l && readable(l.meta.path) && l.meta.kind !== "dir") {
-          // Ref's last-read file ("ref.open"): recorded here for every file under ~/Ref (list, deep link, artifact
+          // Library's last-read file ("ref.open"): recorded here for every file under ~/Ref (list, deep link, artifact
           // link, search). Explicit close marks open: false (keeping it in Library's Resume row without auto-reopening).
           const p = l.meta.path
           if (isRefFile(p)) setView(REF_OPEN, openRefState(parseRefOpen(getView(REF_OPEN, null)), p, l.meta.name))
@@ -963,7 +963,7 @@ export default function FileViewer({
       sub={byline || undefined}
       back={stack.length > 1 ? back : undefined}
       actions={actions}
-      lesson={readable(shownPath) || library ? "ref" : undefined}
+      lesson={readable(shownPath) || library ? "library" : undefined}
       under={under}
       onClose={closeViewer}
       data-modal={library || (path === LIBRARY && !raw) ? "library" : "file"}

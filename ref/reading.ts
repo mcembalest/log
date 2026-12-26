@@ -5,7 +5,7 @@
 import { getDoc, setDoc } from "../server/state.ts";
 import { check } from "../scripts/ref-catalog.ts";
 
-// GET /api/ref/check → the catalog against ~/Ref on disk (scripts/ref-catalog.ts check): counts, and the gaps by name.
+// GET /api/library/check (alias /api/ref/check) → the Library catalog against ~/Ref on disk (scripts/ref-catalog.ts check): counts, and the gaps by name.
 let checked: { at: number; v: unknown } | undefined; // a walk of ~/Ref takes a moment, so answer from the last minute's
 const refCheck = () => (checked && Date.now() - checked.at < 60_000 ? checked.v : (checked = { at: Date.now(), v: check() }).v);
 
@@ -19,7 +19,7 @@ const save = () => {
 };
 
 export async function handleReading(req: any, res: any, url: URL, { json, body }: { json: (req: any, res: any, v: unknown) => void; body: (req: any) => Promise<string> }) {
-	if (url.pathname === "/api/ref/check" && req.method === "GET") return json(req, res, refCheck()), true;
+	if ((url.pathname === "/api/library/check" || url.pathname === "/api/ref/check") && req.method === "GET") return json(req, res, refCheck()), true;
 	if (url.pathname !== "/api/reading") return false;
 	const map = load();
 	if (req.method === "PUT") {

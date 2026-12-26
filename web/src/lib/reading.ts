@@ -72,12 +72,12 @@ export const refreshPlaces = (): Promise<Record<string, Place>> => {
 
 // Only what is read: under ~/Ref (or its old name).
 export const readable = (path: string) => /^~\/Ref(erence)?\//.test(path)
-// Any concrete file under ~/Ref (not the root directory itself), eligible for Ref's last-opened state.
+// Any concrete file under ~/Ref (not the root directory itself), eligible for Library's last-opened state.
 export const isRefFile = (path: string) => readable(path) && path !== "~/Ref" && path !== "~/Ref/" && path !== "~/Reference" && path !== "~/Reference/"
 // What is read through and finished (papers, not docs or devices): reading/ (research/ is gone).
 export const tracked = (path: string) => /^~\/Ref\/reading\//.test(path)
 
-// Ref's last-opened file state (view store key "ref.open"): remembers the last file opened under ~/Ref so the
+// Library's last-opened file state (view store key "ref.open"): remembers the last file opened under ~/Ref so the
 // Library shelf can offer Resume, and tracks whether the file was left open (auto-reopen on fresh #library) vs.
 // explicitly closed back to the shelf (stay on the shelf with Resume at the top).
 export const REF_OPEN = "ref.open"
