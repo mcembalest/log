@@ -86,9 +86,22 @@ const setCatalog = (next: Partial<CatalogState>) => {
   notify(catalogListeners)
   notify(allListeners)
 }
+const WARM_MAX = 20
+const warmCache = new Map<number, ThreadState>()
+const saveWarm = (id: number | undefined, t: ThreadState) => {
+  if (id == null || (!t.messages.length && !t.artifact && !t.pendingMail.length)) return
+  warmCache.delete(id)
+  warmCache.set(id, t)
+  if (warmCache.size > WARM_MAX) {
+    const oldest = warmCache.keys().next().value
+    if (oldest !== undefined) warmCache.delete(oldest)
+  }
+}
+
 const setThread = (fn: (t: ThreadState) => ThreadState) => {
   const prev = thread
   thread = fn(prev)
+  saveWarm(catalog.open, thread)
   const metaChanged = prev.artifact !== thread.artifact || prev.missing !== thread.missing
   if (metaChanged) meta = { artifact: thread.artifact, missing: thread.missing }
   syncCombined()
@@ -123,13 +136,42 @@ type ArtifactEvent =
   | { type: "artifact:meta"; id: number; artifact: ArtifactMeta }
   | { type: "artifact:missing"; id: number }
   | { type: "artifact:clothes"; thread: number; clothes: Outfit }
-const tell = () =>
-  fetch("/api/artifacts/open", { method: "POST", body: JSON.stringify({ view: viewId, id: state.open ?? null }), headers: { "content-type": "application/json" } }).catch(() => {})
+let tellTimer: number | undefined
+let pendingOpenId: number | null | undefined = undefined
+let lastTellAt = 0
+const sendOpen = (id: number | undefined) => {
+  const want = id ?? null
+  pendingOpenId = want
+  lastTellAt = Date.now()
+  fetch("/api/artifacts/open", {
+    method: "POST",
+    body: JSON.stringify({ view: viewId, id: want }),
+    headers: { "content-type": "application/json" },
+  })
+    .catch(() => {})
+    .finally(() => {
+      if (pendingOpenId === want) pendingOpenId = undefined
+    })
+}
+const tell = (coalesce = false) => {
+  clearTimeout(tellTimer)
+  tellTimer = undefined
+  const target = state.open
+  if (coalesce && Date.now() - lastTellAt < 45) {
+    tellTimer = window.setTimeout(() => {
+      tellTimer = undefined
+      sendOpen(state.open)
+    }, 45)
+    return
+  }
+  sendOpen(target)
+}
 export function artifactEvent(ev: ArtifactEvent) {
   if (ev.type === "artifact:clothes") return clothesEvent(ev)
   if (ev.type === "artifact:list") {
     setCatalog({ list: ev.artifacts, rooms: ev.rooms ?? [] })
-    if ((ev.open ?? undefined) !== state.open) tell()
+    const want = state.open ?? null
+    if ((ev.open ?? null) !== want && !tellTimer && pendingOpenId !== want) tell()
     return
   }
   if (ev.id !== state.open) return
@@ -144,26 +186,37 @@ export function artifactEvent(ev: ArtifactEvent) {
   else if (ev.type === "artifact:missing") setThread((t) => ({ ...t, missing: true }))
 }
 
-// The open artifact is the topmost one on the modal stack; the server is told, and streams its thread. A doc (a Memory
-// or Library file in the nav shell, components/nav) streams its organ's owner thread the same way.
-const follow = () => {
+// Inline selection inside Topos · Files: drives the live pi-durable stream whenever no standalone artifact/doc/todo
+// modal is stacked above it. Switching restores any warm-cached snapshot synchronously while SSE refreshes live.
+let inlineOpen: number | undefined
+export function setInlineArtifact(id: number | undefined) {
+  if (inlineOpen === id) return
+  inlineOpen = id
+  follow(true)
+}
+
+// The open artifact is the topmost one on the modal stack (or the inline selection in Topos · Files); the server is
+// told, and streams its thread. A doc (Memory/Library file in the nav shell) streams its organ's owner thread.
+const follow = (coalesce = false) => {
   const top = [...modals()].reverse().find((e) => threadOf(e.modal) !== undefined)?.modal
-  const open = top && threadOf(top)
+  const open = (top && threadOf(top)) ?? inlineOpen
   if (open === state.open) return
+  saveWarm(state.open, thread)
   catalog = { ...catalog, open }
-  thread = empty()
-  meta = {}
+  const warm = open !== undefined ? warmCache.get(open) : undefined
+  thread = warm ? { ...warm } : empty()
+  meta = warm ? { artifact: warm.artifact, missing: warm.missing } : {}
   syncCombined()
   notify(catalogListeners)
   notify(metaListeners)
   notify(threadListeners)
   notify(allListeners)
-  tell()
+  tell(coalesce)
 }
-onModals(follow)
+onModals(() => follow(false))
 follow()
 // Something threadOf reads changed (a todo's owner arrived): follow again.
-export const refollow = follow
+export const refollow = () => follow(false)
 export const openArtifact = (id: number) => openModal({ kind: "artifact", id })
 export async function earlierArtifact(id: number, all?: boolean) {
   const first = state.thread.messages[0]?.id

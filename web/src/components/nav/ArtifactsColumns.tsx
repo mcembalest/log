@@ -1,35 +1,39 @@
-// macOS Finder-style Column View (Miller columns) for Artifacts: rooms as folders, artifacts as files.
-// Desktop: side-by-side resizable columns with active vs ancestor selection, arrow-key navigation, a right-hand
-// Preview/Inspector column when an artifact is selected, and a clickable Path Bar at the bottom.
+// macOS Finder-style Column View (Miller columns) paired with a live inline Artifact + Thread workspace:
+// Desktop: sleek resizable file columns on the left + the selected artifact's live durable thread and full rendered
+// artifact (or room thread) open immediately on the right — zero need to click "Open artifact".
 // Phone: single-column drill-down with a clickable breadcrumb bar at the top.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowUpRight, ChevronLeft, ChevronRight, FolderPlus, HardDrive } from "lucide-react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ArrowUpRight, ChevronLeft, ChevronRight, FolderPlus, HardDrive, Maximize2, PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import {
-  homePath,
   MemberDialogs,
   membersOf,
   MoreMenu,
   openArtifact,
   rootOf,
+  setInlineArtifact,
   useArtifactCatalog,
   type Act,
-  type ArtifactItem,
   type Member,
   type RoomItem,
 } from "@/components/ArtifactCard"
-import { ago, ArtifactPeek, PreviewTrigger, Recent, RoomPeek } from "@/components/ArtifactPreview"
-import { ARTIFACT_META, ArtifactIcon, FormatTag, IconBox, RoomIcon } from "@/components/FileIcon"
+import { PreviewTrigger } from "@/components/ArtifactPreview"
+import { ARTIFACT_META, ArtifactIcon, FormatTag, RoomIcon } from "@/components/FileIcon"
 import { CostAlert } from "@/components/CostAlert"
 import { CostPill } from "@/components/CostPill"
+import { Num } from "@/components/Num"
 import { Button } from "@/components/ui/button"
+import { usd } from "@/lib/cost"
 import { openFile } from "@/lib/files"
 import { useMobile } from "@/lib/mobile"
 import { costIn, useThreadCosts } from "@/lib/threadCost"
+import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
-const DEFAULT_WIDTH = 248
-const MIN_WIDTH = 176
-const MAX_WIDTH = 440
+const InlineArtifactBody = lazy(() => import("@/components/ArtifactView").then((m) => ({ default: m.InlineArtifactBody })))
+
+const DEFAULT_WIDTH = 192
+const MIN_WIDTH = 144
+const MAX_WIDTH = 320
 
 function sortColumn(ms: Member[], isRoot: boolean, order: ((a: Member, b: Member) => number) | null, archiveLast: boolean): Member[] {
   const rs = ms.filter((m) => m.kind === "room")
@@ -44,14 +48,13 @@ function sortColumn(ms: Member[], isRoot: boolean, order: ((a: Member, b: Member
 
 const tilde = (p: string) => p.replace(/^\/Users\/[^/]+/, "~")
 
-const formatDate = (t: number) =>
-  new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" })
-
 type ColumnData = {
   parentId: number | undefined
   room?: RoomItem // undefined for root
   members: Member[]
 }
+
+type WorkspaceMode = "split" | "thread" | "artifact"
 
 export function ArtifactsColumns({
   order,
@@ -61,13 +64,17 @@ export function ArtifactsColumns({
   archiveLast: boolean
 }) {
   const { list, rooms } = useArtifactCatalog()
-  const week = useThreadCosts().week
+  const costs = useThreadCosts()
+  const week = costs.week
   const mobile = useMobile()
   const root = rootOf(rooms)
   const rootRoom = useMemo(() => rooms.find((r) => r.home == null), [rooms])
 
-  // Ordered selection trail of ids from root down: e.g. [AP, APlang, Languages, artifact].
-  const [rawPath, setRawPath] = useState<number[]>([])
+  // Persisted selection trail of ids from root down: e.g. [Log room, Mesh].
+  const [rawPath, setRawPath] = useView<number[]>("artifacts.colPath", [])
+  const [sidebarOpen, setSidebarOpen] = useView<boolean>("artifacts.colSidebar", true)
+  const [rawMode, setMode] = useView<string>("artifacts.colMode", "split")
+  const mode: WorkspaceMode = rawMode === "thread" || rawMode === "artifact" ? rawMode : "split"
   const [widths, setWidths] = useState<Record<number, number>>({})
   const [pending, setPending] = useState<Act | null>(null)
   const touched = useRef(false)
@@ -108,37 +115,57 @@ export function ArtifactsColumns({
     return { path: clean, columns: cols, selected: chosen }
   }, [rawPath, root, membersIn])
 
-  // On desktop initial load, select the first room so two columns are open immediately instead of empty space.
+  // On desktop initial load (when no saved path exists yet), open the first room AND its first artifact so a live
+  // thread + artifact workspace is open immediately without requiring an extra click.
   useEffect(() => {
-    if (mobile || touched.current || rawPath.length > 0) return
-    const firstRoom = columns[0]?.members.find((m) => m.kind === "room") ?? columns[0]?.members[0]
-    if (firstRoom) setRawPath([firstRoom.item.id])
-  }, [mobile, rawPath.length, columns])
+    if (mobile || touched.current || path.length > 0) return
+    const firstRoom = columns[0]?.members.find((m) => m.kind === "room")
+    if (firstRoom) {
+      const kids = membersIn(firstRoom.item.id)
+      const firstArt = kids.find((m) => m.kind === "artifact")
+      setRawPath(firstArt ? [firstRoom.item.id, firstArt.item.id] : [firstRoom.item.id])
+      return
+    }
+    const firstAny = columns[0]?.members[0]
+    if (firstAny) setRawPath([firstAny.item.id])
+  }, [mobile, path.length, columns, membersIn, setRawPath])
 
-  const selectAt = useCallback((colIdx: number, id: number) => {
-    touched.current = true
-    setRawPath((prev) => [...prev.slice(0, colIdx), id])
-  }, [])
+  // Stream the selected room/artifact live over pi-durable SSE while browsing on desktop.
+  const selectedId = !mobile ? selected?.item.id : undefined
+  useEffect(() => {
+    setInlineArtifact(selectedId)
+    return () => setInlineArtifact(undefined)
+  }, [selectedId])
 
-  const jumpToDepth = useCallback((depth: number) => {
-    touched.current = true
-    setRawPath((prev) => prev.slice(0, depth))
-  }, [])
+  const selectAt = useCallback(
+    (colIdx: number, id: number) => {
+      touched.current = true
+      setRawPath([...path.slice(0, colIdx), id])
+    },
+    [path, setRawPath],
+  )
 
-  // Auto-scroll strip right when a deeper column or inspector opens.
-  const paneCount = columns.length + (selected ? 1 : 0)
+  const jumpToDepth = useCallback(
+    (depth: number) => {
+      touched.current = true
+      setRawPath(path.slice(0, depth))
+    },
+    [path, setRawPath],
+  )
+
+  // Auto-scroll column rail right when drilling into a deeper room.
   useEffect(() => {
     if (mobile) return
-    if (paneCount > prevColCount.current) {
+    if (columns.length > prevColCount.current) {
       requestAnimationFrame(() => {
         const el = stripRef.current
         if (el) el.scrollTo({ left: el.scrollWidth, behavior: "smooth" })
       })
     }
-    prevColCount.current = paneCount
-  }, [paneCount, mobile])
+    prevColCount.current = columns.length
+  }, [columns.length, mobile])
 
-  // Keyboard navigation (Finder-style: ↑↓ within column, → into room, ← back to parent, Enter to open).
+  // Keyboard navigation (Finder-style: ↑↓ within column, → into room, ← back to parent, Enter opens standalone).
   useEffect(() => {
     if (mobile) return
     const onKey = (e: KeyboardEvent) => {
@@ -188,13 +215,14 @@ export function ArtifactsColumns({
         jumpToDepth(path.length - 1)
       } else if (e.key === "Enter" && selected) {
         e.preventDefault()
-        if (selected.kind === "artifact" || e.metaKey || e.ctrlKey) {
-          openArtifact(selected.item.id)
-        } else {
+        if (selected.kind === "room" && !e.metaKey && !e.ctrlKey) {
           const childCol = columns[path.length]
-          if (childCol?.members.length) selectAt(path.length, childCol.members[0].item.id)
-          else openArtifact(selected.item.id)
+          if (childCol?.members.length) {
+            selectAt(path.length, childCol.members[0].item.id)
+            return
+          }
         }
+        openArtifact(selected.item.id)
       }
     }
     window.addEventListener("keydown", onKey)
@@ -221,7 +249,6 @@ export function ArtifactsColumns({
     [widths],
   )
 
-  // Breadcrumb trail for both the mobile header and the desktop bottom Path Bar.
   const trail = useMemo(() => {
     const out: Member[] = []
     for (let i = 0; i < path.length; i++) {
@@ -259,7 +286,7 @@ export function ArtifactsColumns({
               onClick={() => jumpToDepth(0)}
               className={cn("shrink-0 rounded px-1 py-0.5 hover:bg-muted", roomTrail.length === 0 && "font-medium text-foreground")}
             >
-              Artifacts
+              Files
             </button>
             {roomTrail.map((m, i) => (
               <span key={m.item.id} className="flex shrink-0 items-center gap-0.5">
@@ -351,204 +378,195 @@ export function ArtifactsColumns({
     )
   }
 
-  // ---- Desktop: macOS Finder Miller columns + Preview pane + Path Bar ----
+  // ---- Desktop: Collapsible Finder Miller Columns (left) + Live Artifact & Thread Workspace (right) ----
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden select-none" data-artifacts-columns="desktop">
-      <div ref={stripRef} className="flex min-h-0 flex-1 overflow-x-auto overflow-y-hidden">
-        {columns.map((col, colIdx) => {
-          const w = widths[colIdx] ?? DEFAULT_WIDTH
-          const selectedId = path[colIdx]
-          const isActiveCol = colIdx === path.length - 1
-          return (
-            <div
-              key={col.parentId ?? "root"}
-              style={{ width: w }}
-              data-col-pane={colIdx}
-              className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-border/80 bg-background"
-            >
-              {/* Column header */}
-              <div className="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-border/60 bg-muted/20 px-2.5">
-                <span className="truncate text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                  {col.room ? col.room.title : "Rooms"}
-                </span>
-                <div className="flex shrink-0 items-center gap-0.5">
-                  {col.room ? (
-                    <>
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        title={`Open ${col.room.title} room thread`}
-                        aria-label={`Open ${col.room.title} room thread`}
-                        onClick={() => openArtifact(col.room!.id)}
-                        className="size-6 rounded text-muted-foreground hover:text-foreground"
-                      >
-                        <ArrowUpRight className="size-3.5" />
-                      </Button>
-                      <MoreMenu m={{ kind: "room", item: col.room }} ask={setPending} className="size-6 rounded opacity-70 hover:opacity-100" />
-                    </>
-                  ) : (
-                    rootRoom && (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        title="New room"
-                        aria-label="New room"
-                        onClick={() => setPending({ m: { kind: "room", item: rootRoom }, what: "room" })}
-                        className="size-6 rounded text-muted-foreground hover:text-foreground"
-                      >
-                        <FolderPlus className="size-3.5" />
-                      </Button>
-                    )
-                  )}
-                </div>
-              </div>
-
-              {/* Column items */}
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1.5">
-                {col.members.length === 0 ? (
-                  <div className="flex flex-col items-center gap-2 px-3 py-10 text-center text-xs text-muted-foreground">
-                    <span>Empty</span>
-                    {col.room && (
-                      <div className="flex flex-wrap justify-center gap-1.5">
-                        <Button variant="outline" size="xs" onClick={() => openArtifact(col.room!.id)}>
-                          Open room
-                        </Button>
-                        <Button variant="ghost" size="xs" onClick={() => setPending({ m: { kind: "room", item: col.room! }, what: "room" })}>
-                          New room
-                        </Button>
-                      </div>
-                    )}
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-artifacts-columns="desktop">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Miller-column browser rail (horizontally scrollable when deep, capped so workspace stays wide) */}
+        {sidebarOpen && (
+          <div
+            ref={stripRef}
+            data-col-rail
+            className="flex h-full min-h-0 max-w-[44%] shrink-0 overflow-x-auto overflow-y-hidden border-r border-border/80 bg-background select-none"
+          >
+            {columns.map((col, colIdx) => {
+              const w = widths[colIdx] ?? DEFAULT_WIDTH
+              const pickedId = path[colIdx]
+              const isActiveCol = colIdx === path.length - 1
+              return (
+                <div
+                  key={col.parentId ?? "root"}
+                  style={{ width: w }}
+                  data-col-pane={colIdx}
+                  className="relative flex h-full min-h-0 shrink-0 flex-col border-r border-border/70 bg-background last:border-r-0"
+                >
+                  {/* Column header */}
+                  <div className="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-border/60 bg-muted/20 px-2.5">
+                    <span className="truncate text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                      {col.room ? col.room.title : "Rooms"}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {col.room ? (
+                        <MoreMenu m={{ kind: "room", item: col.room }} ask={setPending} className="size-6 rounded opacity-70 hover:opacity-100" />
+                      ) : (
+                        rootRoom && (
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            title="New room"
+                            aria-label="New room"
+                            onClick={() => setPending({ m: { kind: "room", item: rootRoom }, what: "room" })}
+                            className="size-6 rounded text-muted-foreground hover:text-foreground"
+                          >
+                            <FolderPlus className="size-3.5" />
+                          </Button>
+                        )
+                      )}
+                    </div>
                   </div>
-                ) : (
-                  <ul className="flex flex-col gap-0.5" role="listbox" aria-label={col.room ? col.room.title : "Rooms"}>
-                    {col.members.map((m) => {
-                      const isPicked = m.item.id === selectedId
-                      const isActive = isPicked && isActiveCol
-                      const isAncestor = isPicked && !isActiveCol
-                      const count = m.kind === "room" ? membersOf(list, rooms, m.item.id).length : 0
-                      const cost = costIn(m.item.id, week, list, rooms)
-                      const inspected = selected?.item.id === m.item.id
-                      return (
-                        <li key={m.item.id} className="group/room relative flex items-center">
-                          <PreviewTrigger m={m} disabled={inspected}>
-                            <div
-                              role="option"
-                              aria-selected={isPicked}
-                              tabIndex={0}
-                              data-col-item={m.item.id}
-                              data-col-active={isActive || undefined}
-                              onClick={() => selectAt(colIdx, m.item.id)}
-                              onDoubleClick={() => openArtifact(m.item.id)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault()
-                                  selectAt(colIdx, m.item.id)
-                                }
-                              }}
-                              className={cn(
-                                "flex h-8 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-[13px] transition-colors duration-100 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                                isActive
-                                  ? "bg-brand text-white"
-                                  : isAncestor
-                                    ? "bg-muted font-medium text-foreground"
-                                    : "text-foreground/90 hover:bg-muted/75",
-                              )}
-                            >
-                              {m.kind === "room" ? (
-                                <RoomIcon open={isPicked} archive={m.item.title === "Archive"} active={isActive} />
-                              ) : (
-                                <ArtifactIcon type={m.item.type} active={isActive} />
-                              )}
-                              <span className="min-w-0 flex-1 truncate">{m.item.title}</span>
-                              {!isActive && <CostAlert cost={cost} item={{ kind: m.kind, id: m.item.id }} className="shrink-0" />}
-                              <span className="hidden shrink-0 items-center gap-0.5 group-hover/room:flex group-focus-within/room:flex">
-                                <button
-                                  type="button"
-                                  title={`Open ${m.kind === "room" ? `${m.item.title} room thread` : m.item.title}`}
-                                  aria-label={`Open ${m.item.title}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation()
-                                    openArtifact(m.item.id)
+
+                  {/* Column items */}
+                  <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1">
+                    {col.members.length === 0 ? (
+                      <div className="flex flex-col items-center gap-2 px-3 py-10 text-center text-xs text-muted-foreground">
+                        <span>Empty</span>
+                        {col.room && (
+                          <Button variant="ghost" size="xs" onClick={() => setPending({ m: { kind: "room", item: col.room! }, what: "room" })}>
+                            New room
+                          </Button>
+                        )}
+                      </div>
+                    ) : (
+                      <ul className="flex flex-col gap-0.5" role="listbox" aria-label={col.room ? col.room.title : "Rooms"}>
+                        {col.members.map((m) => {
+                          const isPicked = m.item.id === pickedId
+                          const isActive = isPicked && isActiveCol
+                          const isAncestor = isPicked && !isActiveCol
+                          const count = m.kind === "room" ? membersOf(list, rooms, m.item.id).length : 0
+                          const cost = costIn(m.item.id, week, list, rooms)
+                          const inspected = selected?.item.id === m.item.id
+                          return (
+                            <li key={m.item.id} className="group/room relative flex items-center">
+                              <PreviewTrigger m={m} disabled={inspected}>
+                                <div
+                                  role="option"
+                                  aria-selected={isPicked}
+                                  tabIndex={0}
+                                  data-col-item={m.item.id}
+                                  data-col-active={isActive || undefined}
+                                  onClick={() => selectAt(colIdx, m.item.id)}
+                                  onDoubleClick={() => openArtifact(m.item.id)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault()
+                                      selectAt(colIdx, m.item.id)
+                                    }
                                   }}
                                   className={cn(
-                                    "flex size-5.5 items-center justify-center rounded transition-colors",
-                                    isActive ? "text-white/85 hover:bg-white/20 hover:text-white" : "text-muted-foreground hover:bg-background/80 hover:text-foreground",
+                                    "flex h-7.5 w-full min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] transition-colors duration-100 outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                                    isActive
+                                      ? "bg-brand text-white"
+                                      : isAncestor
+                                        ? "bg-muted font-medium text-foreground"
+                                        : "text-foreground/90 hover:bg-muted/75",
                                   )}
                                 >
-                                  <ArrowUpRight className="size-3.5" />
-                                </button>
-                                <span onClick={(e) => e.stopPropagation()}>
-                                  <MoreMenu
-                                    m={m}
-                                    ask={setPending}
-                                    className={cn(
-                                      "size-5.5 rounded opacity-100",
-                                      isActive && "text-white/85 hover:bg-white/20 hover:text-white",
-                                    )}
-                                  />
-                                </span>
-                              </span>
-                              {m.kind === "room" ? (
-                                <span className={cn("flex shrink-0 items-center gap-0.5 text-[11px] tabular-nums", isActive ? "text-white/80" : "text-muted-foreground")}>
-                                  <span className="group-hover/room:hidden">{count}</span>
-                                  <ChevronRight className="size-3.5" />
-                                </span>
-                              ) : (
-                                <span className={cn("shrink-0 font-mono text-[10px] tabular-nums group-hover/room:hidden", isActive ? "text-white/75" : "text-muted-foreground/70")}>
-                                  {ARTIFACT_META[m.item.type]?.tag}
-                                </span>
-                              )}
-                            </div>
-                          </PreviewTrigger>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-              </div>
+                                  {m.kind === "room" ? (
+                                    <RoomIcon open={isPicked} archive={m.item.title === "Archive"} active={isActive} />
+                                  ) : (
+                                    <ArtifactIcon type={m.item.type} active={isActive} />
+                                  )}
+                                  <span className="min-w-0 flex-1 truncate">{m.item.title}</span>
+                                  {!isActive && <CostAlert cost={cost} item={{ kind: m.kind, id: m.item.id }} className="shrink-0" />}
+                                  <span className="hidden shrink-0 items-center gap-0.5 group-hover/room:flex group-focus-within/room:flex">
+                                    <button
+                                      type="button"
+                                      title={`Pop out ${m.item.title}`}
+                                      aria-label={`Pop out ${m.item.title}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        openArtifact(m.item.id)
+                                      }}
+                                      className={cn(
+                                        "flex size-5 items-center justify-center rounded transition-colors",
+                                        isActive ? "text-white/85 hover:bg-white/20 hover:text-white" : "text-muted-foreground hover:bg-background/80 hover:text-foreground",
+                                      )}
+                                    >
+                                      <ArrowUpRight className="size-3" />
+                                    </button>
+                                    <span onClick={(e) => e.stopPropagation()}>
+                                      <MoreMenu
+                                        m={m}
+                                        ask={setPending}
+                                        className={cn(
+                                          "size-5 rounded opacity-100",
+                                          isActive && "text-white/85 hover:bg-white/20 hover:text-white",
+                                        )}
+                                      />
+                                    </span>
+                                  </span>
+                                  {m.kind === "room" ? (
+                                    <span className={cn("flex shrink-0 items-center gap-0.5 text-[10.5px] tabular-nums", isActive ? "text-white/80" : "text-muted-foreground")}>
+                                      <span className="group-hover/room:hidden">{count}</span>
+                                      <ChevronRight className="size-3" />
+                                    </span>
+                                  ) : (
+                                    <span className={cn("shrink-0 font-mono text-[9.5px] tabular-nums group-hover/room:hidden", isActive ? "text-white/75" : "text-muted-foreground/70")}>
+                                      {ARTIFACT_META[m.item.type]?.tag}
+                                    </span>
+                                  )}
+                                </div>
+                              </PreviewTrigger>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                  </div>
 
-              {/* Column right-edge resize handle */}
-              <div
-                onPointerDown={(e) => startResize(colIdx, e)}
-                onDoubleClick={() => setWidths((prev) => ({ ...prev, [colIdx]: DEFAULT_WIDTH }))}
-                title="Drag to resize · Double-click to reset"
-                className="absolute top-0 -right-[3px] z-10 h-full w-[5px] cursor-col-resize hover:bg-brand/40 active:bg-brand/60"
-              />
-            </div>
-          )
-        })}
+                  {/* Column right-edge resize handle */}
+                  <div
+                    onPointerDown={(e) => startResize(colIdx, e)}
+                    onDoubleClick={() => setWidths((prev) => ({ ...prev, [colIdx]: DEFAULT_WIDTH }))}
+                    title="Drag to resize · Double-click to reset"
+                    className="absolute top-0 -right-[3px] z-10 h-full w-[5px] cursor-col-resize hover:bg-brand/40 active:bg-brand/60"
+                  />
+                </div>
+              )
+            })}
+          </div>
+        )}
 
-        {/* Rightmost Preview / Inspector pane */}
-        {selected?.kind === "artifact" ? (
-          <ArtifactInspector
-            item={selected.item}
-            onJumpRoom={(roomId) => {
-              const chain = homePath(rooms, list, roomId)
-                .filter((r) => r.home != null)
-                .map((r) => r.id)
-              touched.current = true
-              setRawPath(chain)
-            }}
+        {/* Right live workspace: full Artifact + Durable Thread open immediately as you explore */}
+        {selected ? (
+          <LiveWorkspace
+            selected={selected}
+            mode={mode}
+            onMode={setMode}
+            sidebarOpen={sidebarOpen}
+            onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
             ask={setPending}
+            costs={costs}
           />
-        ) : selected?.kind === "room" ? (
-          <RoomInspector
-            room={selected.item}
-            onSelectMember={(memberId) => selectAt(path.length, memberId)}
-            ask={setPending}
-          />
-        ) : null}
+        ) : (
+          <div className="flex min-h-0 flex-1 items-center justify-center text-xs text-muted-foreground">
+            Select a room or artifact to open its live thread and document here.
+          </div>
+        )}
       </div>
 
       {/* macOS Finder-style bottom Path Bar */}
-      <footer className="flex h-8 shrink-0 items-center justify-between gap-3 border-t border-border/80 bg-muted/20 px-3 text-xs text-muted-foreground" data-col-pathbar>
+      <footer className="flex h-7.5 shrink-0 items-center justify-between gap-3 border-t border-border/80 bg-muted/20 px-3 text-xs text-muted-foreground select-none" data-col-pathbar>
         <nav className="flex min-w-0 items-center gap-1 overflow-x-auto" aria-label="Path">
           <button
-            onClick={() => jumpToDepth(0)}
+            onClick={() => {
+              if (!sidebarOpen) setSidebarOpen(true)
+              jumpToDepth(0)
+            }}
             className="flex shrink-0 cursor-pointer items-center gap-1 rounded px-1 py-0.5 hover:bg-muted hover:text-foreground"
           >
             <RoomIcon className="size-3" />
-            <span>Artifacts</span>
+            <span>Files</span>
           </button>
           {trail.map((m, i) => {
             const last = i === trail.length - 1
@@ -601,190 +619,120 @@ export function ArtifactsColumns({
   )
 }
 
-function ArtifactInspector({
-  item,
-  onJumpRoom,
+function LiveWorkspace({
+  selected,
+  mode,
+  onMode,
+  sidebarOpen,
+  onToggleSidebar,
   ask,
+  costs,
 }: {
-  item: ArtifactItem
-  onJumpRoom: (roomId: number) => void
+  selected: Member
+  mode: WorkspaceMode
+  onMode: (m: WorkspaceMode) => void
+  sidebarOpen: boolean
+  onToggleSidebar: () => void
   ask: (a: Act) => void
+  costs: ReturnType<typeof useThreadCosts>
 }) {
   const { list, rooms } = useArtifactCatalog()
-  const week = costIn(item.id, useThreadCosts().week, list, rooms)
-  const meta = ARTIFACT_META[item.type] ?? ARTIFACT_META.markdown
-  const roomChain = homePath(rooms, list, item.id).filter((r) => r.home != null)
-  const m: Extract<Member, { kind: "artifact" }> = { kind: "artifact", item }
+  const id = selected.item.id
+  const isArt = selected.kind === "artifact"
+  const meta = isArt ? ARTIFACT_META[selected.item.type] ?? ARTIFACT_META.markdown : null
+  const life = costIn(id, costs.life, list, rooms)
+  const week = Math.min(costIn(id, costs.week, list, rooms), life)
+  const memberCount = !isArt ? membersOf(list, rooms, id).length : 0
 
   return (
-    <aside
-      data-col-inspector={item.id}
-      className="flex h-full min-h-0 min-w-[300px] flex-1 flex-col overflow-y-auto overscroll-contain bg-background p-5 select-text"
+    <section
+      data-col-workspace={id}
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
     >
-      <div className="mx-auto flex w-full max-w-md flex-col gap-4">
-        {/* Live visual preview */}
-        <button
-          onClick={() => openArtifact(item.id)}
-          title={`Open ${item.title}`}
-          className="group relative h-52 w-full cursor-pointer overflow-hidden rounded-lg border bg-background text-left transition-colors hover:border-foreground/30 focus-visible:ring-2 focus-visible:ring-ring/50"
-        >
-          <ArtifactPeek m={m} />
-        </button>
+      {/* Compact live workspace header */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border/70 bg-muted/15 px-2.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            onClick={onToggleSidebar}
+            title={sidebarOpen ? "Hide file columns" : "Show file columns"}
+            aria-label={sidebarOpen ? "Hide file columns" : "Show file columns"}
+            data-col-sidebar-toggle
+            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            {sidebarOpen ? <PanelLeftClose className="size-3.5" /> : <PanelLeftOpen className="size-3.5" />}
+          </Button>
+          {isArt ? (
+            <ArtifactIcon type={selected.item.type} className="size-3.5 shrink-0" />
+          ) : (
+            <RoomIcon open archive={selected.item.title === "Archive"} className="size-3.5 shrink-0" />
+          )}
+          <span className="truncate text-xs font-semibold text-foreground">{selected.item.title}</span>
+          {meta && <FormatTag label={meta.tag} tone={meta.tone} />}
+          <span className="hidden shrink-0 font-mono text-[10.5px] text-muted-foreground tabular-nums sm:inline">
+            {isArt ? `v${selected.item.version}` : `${memberCount} ${memberCount === 1 ? "item" : "items"}`}
+          </span>
+          {life > 0 && (
+            <span className="hidden shrink-0 items-center gap-1 text-[11px] text-muted-foreground tabular-nums lg:inline-flex">
+              <CostPill cost={week} />
+              <Num q={isArt ? "artifact-cost" : "room-cost"} args={{ thread: String(id) }}>
+                {usd(week) === usd(life) ? usd(life) : `${usd(week)} / ${usd(life)}`}
+              </Num>
+            </span>
+          )}
+        </div>
 
-        {/* Title + primary actions */}
-        <div className="flex flex-col gap-2">
-          <div className="flex items-start gap-2.5">
-            <IconBox tone={meta.tone} size="sm" file={!!item.path} className="mt-0.5">
-              <ArtifactIcon type={item.type} />
-            </IconBox>
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <h3 className="text-sm font-semibold leading-snug break-words text-foreground">{item.title}</h3>
-                <FormatTag label={meta.tag} tone={meta.tone} />
-                <CostPill cost={week} className="shrink-0" />
-              </div>
-              <p className="text-xs text-muted-foreground">
-                {meta.label} · v{item.version} · {ago(item.updatedAt)}
-              </p>
+        <div className="flex shrink-0 items-center gap-1">
+          {isArt && (
+            <div
+              role="group"
+              aria-label="Workspace layout"
+              data-col-workspace-mode
+              className="inline-flex items-center rounded-md border bg-muted/40 p-0.5"
+            >
+              {(["split", "thread", "artifact"] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  onClick={() => onMode(m)}
+                  className={cn(
+                    "cursor-pointer rounded-sm px-2 py-0.5 text-[11px] capitalize transition-colors",
+                    mode === m ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {m}
+                </button>
+              ))}
             </div>
-          </div>
-
-          <div className="flex items-center gap-1.5 pt-1">
-            <Button size="sm" onClick={() => openArtifact(item.id)} data-col-open={item.id} className="h-8 gap-1.5 px-3 text-xs">
-              Open artifact
-              <ArrowUpRight className="size-3.5" />
+          )}
+          {isArt && selected.item.path && (
+            <Button variant="ghost" size="xs" onClick={() => openFile(selected.item.path!)} className="hidden h-6.5 px-2 text-[11px] text-muted-foreground xl:inline-flex">
+              Raw file
             </Button>
-            {item.path && (
-              <Button variant="outline" size="sm" onClick={() => openFile(item.path!)} className="h-8 px-2.5 text-xs">
-                Raw file
-              </Button>
-            )}
-            <MoreMenu m={m} ask={ask} className="ml-auto size-8 rounded-md opacity-100" />
-          </div>
-        </div>
-
-        {/* Finder-style Information metadata table */}
-        <dl className="grid grid-cols-[72px_1fr] gap-x-3 gap-y-1.5 border-t pt-3 text-xs">
-          <dt className="text-muted-foreground">Kind</dt>
-          <dd className="capitalize text-foreground">{item.type}</dd>
-
-          <dt className="text-muted-foreground">Version</dt>
-          <dd className="tabular-nums text-foreground">v{item.version}</dd>
-
-          <dt className="text-muted-foreground">Modified</dt>
-          <dd className="tabular-nums text-foreground">{formatDate(item.updatedAt)}</dd>
-
-          <dt className="text-muted-foreground">Room</dt>
-          <dd className="min-w-0 text-foreground">
-            {roomChain.length === 0 ? (
-              "Main chat"
-            ) : (
-              <span className="flex flex-wrap items-center gap-0.5">
-                {roomChain.map((r, i) => (
-                  <span key={r.id} className="inline-flex items-center gap-0.5">
-                    {i > 0 && <ChevronRight className="size-3 text-muted-foreground" />}
-                    <button onClick={() => onJumpRoom(r.id)} className="rounded hover:underline">
-                      {r.title}
-                    </button>
-                  </span>
-                ))}
-              </span>
-            )}
-          </dd>
-
-          {item.path && (
-            <>
-              <dt className="text-muted-foreground">File</dt>
-              <dd className="min-w-0 break-all font-mono text-[11px] text-muted-foreground">{tilde(item.path)}</dd>
-            </>
           )}
-
-          {item.readOnly && (
-            <>
-              <dt className="text-muted-foreground">Access</dt>
-              <dd className="text-muted-foreground">Read-only</dd>
-            </>
-          )}
-        </dl>
-
-        {/* Recent thread activity */}
-        <div className="flex flex-col gap-1.5 border-t pt-3">
-          <div className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Thread</div>
-          <Recent id={item.id} />
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            onClick={() => openArtifact(id)}
+            title="Pop out full screen"
+            aria-label="Pop out full screen"
+            data-col-popout={id}
+            className="size-6.5 text-muted-foreground hover:text-foreground"
+          >
+            <Maximize2 className="size-3.5" />
+          </Button>
+          <MoreMenu m={selected} ask={ask} className="size-6.5 rounded opacity-80 hover:opacity-100" />
         </div>
       </div>
-    </aside>
-  )
-}
 
-function RoomInspector({
-  room,
-  onSelectMember,
-  ask,
-}: {
-  room: RoomItem
-  onSelectMember: (id: number) => void
-  ask: (a: Act) => void
-}) {
-  const { list, rooms } = useArtifactCatalog()
-  const members = membersOf(list, rooms, room.id)
-  const subRooms = members.filter((x) => x.kind === "room").length
-  const artifacts = members.length - subRooms
-  const week = costIn(room.id, useThreadCosts().week, list, rooms)
-  const isArchive = room.title === "Archive"
-  const m: Extract<Member, { kind: "room" }> = { kind: "room", item: room }
-
-  return (
-    <aside
-      data-col-room-inspector={room.id}
-      className="flex h-full min-h-0 min-w-[280px] flex-1 flex-col overflow-y-auto overscroll-contain bg-background/60 p-5 select-text"
-    >
-      <div className="mx-auto flex w-full max-w-md flex-col gap-4">
-        <div className="flex items-start gap-3">
-          <IconBox tone={isArchive ? "slate" : "sky"} size="md">
-            <RoomIcon open archive={isArchive} className="size-5" />
-          </IconBox>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <h3 className="truncate text-sm font-semibold text-foreground">{room.title}</h3>
-              <CostPill cost={week} className="shrink-0" />
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {[
-                subRooms > 0 && `${subRooms} ${subRooms === 1 ? "room" : "rooms"}`,
-                artifacts > 0 && `${artifacts} ${artifacts === 1 ? "artifact" : "artifacts"}`,
-                !members.length && "Empty room",
-                ago(room.updatedAt),
-              ]
-                .filter(Boolean)
-                .join(" · ")}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <Button size="sm" onClick={() => openArtifact(room.id)} className="h-8 gap-1.5 px-3 text-xs">
-            Open room thread
-            <ArrowUpRight className="size-3.5" />
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => ask({ m, what: "room" })} className="h-8 gap-1 px-2.5 text-xs">
-            <FolderPlus className="size-3.5" />
-            New room
-          </Button>
-          <MoreMenu m={m} ask={ask} className="ml-auto size-8 rounded-md opacity-100" />
-        </div>
-
-        {members.length > 0 && (
-          <div className="rounded-lg border bg-background">
-            <RoomPeek id={room.id} onPick={(picked) => onSelectMember(picked.item.id)} />
-          </div>
-        )}
-
-        <div className="flex flex-col gap-1.5 border-t pt-3">
-          <div className="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Recent in room thread</div>
-          <Recent id={room.id} />
-        </div>
+      {/* Live durable thread + full rendered artifact */}
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <Suspense fallback={<div className="m-auto text-xs text-muted-foreground">Opening live workspace…</div>}>
+          <InlineArtifactBody id={id} mode={mode} />
+        </Suspense>
       </div>
-    </aside>
+    </section>
   )
 }
