@@ -101,7 +101,7 @@ export default function LibraryNav({ onClose }: { onClose: () => void }) {
     <NavShell
       organ="library"
       sub={items ? `${items.length} items in ~/Ref` : undefined}
-      lesson="ref"
+      lesson="library"
       q={q}
       setQ={setQ}
       placeholder="Search"
@@ -163,7 +163,7 @@ export default function LibraryNav({ onClose }: { onClose: () => void }) {
   )
 }
 
-// Ref's last open file: { path, title, open } (view state), recorded by FileViewer wherever a ~/Ref file opens.
+// Library's last open file: { path, title, open } (view state), recorded by FileViewer wherever a ~/Ref file opens.
 const pct = (p?: Place) => {
   const f = progress(p)
   return f === undefined ? undefined : `${Math.round(f * 100)}%`

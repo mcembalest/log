@@ -6,7 +6,7 @@
 export const LESSONS = [
   { topic: "explorer", short: "Explorer", title: "Log explorer", description: "Your rooms, thread activity, messages, jobs and services." },
   { topic: "log", short: "Log", title: "Log", description: "The whole: the user, the main chat, four organs, the message bus and Workers, with UI and Usage across all, all kept in log.sqlite." },
-  { topic: "ref", short: "Library", title: "Library", description: "What the work reads and cites: the user's files in ~/Ref, the catalog records the README is drawn from, and their place in each thing." },
+  { topic: "library", short: "Library", title: "Library", description: "What the work reads and cites: the user's files in ~/Ref, the catalog records the README is drawn from, and their place in each thing." },
   { topic: "memory", short: "Memory", title: "Memory", description: "What log knows and what it has in mind: the memory table, every thread's verbatim history, its standing asks and its keys." },
   { topic: "todos", short: "Todos", title: "Todos", description: "The user's one list: written by the main chat and the Todos thread, answered by the user, and a todo's life from its TLA+ spec." },
   { topic: "artifacts", short: "Artifacts", title: "Artifacts and rooms", description: "The user's documents, each with its own thread and every version kept, homed in a tree of rooms." },
@@ -21,9 +21,9 @@ export type Topic = Tab
 export const tabOf = (t: Topic): Tab => t
 export const lesson = (t: Topic): { title: string; description: string } => LESSONS.find((l) => l.topic === t)!
 
-// Old links still open the right tab: the folded topic lessons, the renamed or merged tabs (library is Ref, threads is Artifacts, rex is Workers, Where it runs went into Log's part modals), and
+// Old links still open the right tab: the folded topic lessons, the renamed or merged tabs (ref is Library, threads is Artifacts, rex is Workers, Where it runs went into Log's part modals), and
 // pi-durable, a part of Log.
-export const FOLDED: Record<string, Topic> = { rexcel: "workers", rex: "workers", library: "ref", threads: "artifacts", rooms: "artifacts", cost: "usage", durable: "log", system: "log" }
+export const FOLDED: Record<string, Topic> = { rexcel: "workers", rex: "workers", ref: "library", threads: "artifacts", rooms: "artifacts", cost: "usage", durable: "log", system: "log" }
 
 // No text in a diagram renders below text-meta (11px, web/UI.md). A picture too narrow for that at its smallest text
 // keeps its size and scrolls sideways inside its frame (kit.tsx, legible) instead of shrinking.

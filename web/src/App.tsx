@@ -294,7 +294,7 @@ const surfaceOf = (top: Modal): (typeof SYSTEMS)[number]["name"] | undefined => 
     case "q":
       return "Usage"
     case "teach":
-      return top.topic === "explorer" || top.topic === "artifacts" ? "Topos" : top.topic === "todos" ? "Todos" : top.topic === "ref" ? "Library" : top.topic === "usage" ? "Usage" : "System"
+      return top.topic === "explorer" || top.topic === "artifacts" ? "Topos" : top.topic === "todos" ? "Todos" : top.topic === "library" ? "Library" : top.topic === "usage" ? "Usage" : "System"
     default:
       return undefined
   }

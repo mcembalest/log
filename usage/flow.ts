@@ -259,11 +259,11 @@ export const drawSvg = async (F) => {
 	const MIN = 2; // per day
 	const E = Object.entries(F.edges).map(([k, n]) => { const [a, b] = k.split(">"); return { a, b, d: n / F.days }; });
 	const keep = E.filter((e) => e.d >= MIN && e.a !== "unknown");
-	const NAMES = ["User", "main", "Todos", "Workers", "work threads", "UI", "Log", "Usage", "Log room", "Artifacts", "Ref", "Memory", "jobs", "clocks"];
+	const NAMES = ["User", "main", "Todos", "Workers", "work threads", "UI", "Log", "Usage", "Log room", "Artifacts", "Library", "Memory", "jobs", "clocks"];
 	const cost = (n) => (F.perNode[n] ? `$${Math.round(F.perNode[n].cost / F.days)}/day` : n === "jobs" ? `$${Math.round(F.jobCost / F.days)}/day` : "");
 	const inflow = (n) => E.filter((e) => e.b === n).reduce((s, e) => s + e.d, 0);
 	const fs = 20, cw = 11;
-	const PART = { User: 0, main: 1, "work threads": 1, Todos: 2, clocks: 2, Workers: 3, jobs: 4, UI: 4, Log: 4, Usage: 5, "Log room": 5, Artifacts: 6, Ref: 6, Memory: 6 };
+	const PART = { User: 0, main: 1, "work threads": 1, Todos: 2, clocks: 2, Workers: 3, jobs: 4, UI: 4, Log: 4, Usage: 5, "Log room": 5, Artifacts: 6, Library: 6, Memory: 6 };
 	const shows = (n) => (n !== "main" && F.perNode[n] ? Math.round(F.perNode[n].visible / F.days) : 0);
 	const label = (n) => [n, [cost(n), shows(n) >= 2 ? `shows ${shows(n)}` : ""].filter(Boolean).join(" · ")].filter(Boolean);
 	const graph = {

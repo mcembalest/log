@@ -1,5 +1,5 @@
 // Shared semantic icons and subtle format badges across Log's filesystem and organ views
-// (Artifacts columns/grid/cards, Ref library, FileViewer directories, Memory topics, QuickJump).
+// (Artifacts columns/grid/cards, Library, FileViewer directories, Memory topics, QuickJump).
 import type { ReactNode } from "react"
 import {
   AppWindow,
@@ -182,7 +182,7 @@ export function ArtifactIcon({
   return <Icon className={cn("size-4 shrink-0", iconToneFg(tone, active), className)} />
 }
 
-// ---- Real Disk Files (FileViewer, Ref, QuickJump) ----
+// ---- Real Disk Files (FileViewer, Library, QuickJump) ----
 export type DiskSpec = { Icon: typeof File; tone: IconTone; tag?: string; filled?: boolean }
 
 export function diskSpec(name: string, opts?: { dir?: boolean; denied?: boolean; open?: boolean }): DiskSpec {
@@ -237,7 +237,7 @@ export function DiskFileIcon({
   )
 }
 
-// ---- Ref / Library items ----
+// ---- Library items ----
 export function refSpec(item: { section?: string; path: string; annotated?: string }): { Icon: typeof FileText; tone: IconTone; tag?: string } {
   if (item.section === "Docs") return { Icon: BookMarked, tone: "indigo", tag: "DOCS" }
   if (item.section === "Hardware") return { Icon: Cpu, tone: "teal", tag: "HW" }

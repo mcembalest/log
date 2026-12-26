@@ -8,7 +8,7 @@ const q = (name: string, args = "") => json(`/api/q/${name}${args}`)
 const json = (u: string) => fetch(u).then((r) => (r.ok ? r.json() : undefined)).catch(() => undefined)
 
 // What's happening now, from the views Log already serves: decisions waiting on the user, workers running or stuck on them,
-// today's spend, reader notes open on their shares, and Ref's works still to fetch. The last answer is kept (on this
+// today's spend, reader notes open on their shares, and Library's works still to fetch. The last answer is kept (on this
 // device), so the line never shows a zero it hasn't read; each source paints as soon as it answers instead of waiting
 // behind the slowest endpoint.
 type NowData = { mine?: number; working?: number; needs?: number; usd?: number; notes?: number; behind?: number; ref?: number; fetch?: number }

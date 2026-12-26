@@ -28,6 +28,7 @@ export type PlaceKey = "state" | "ref" | "shopping" | "artifacts" | "log" | "cod
 // The design's places; an instance configures any of them via server/config.ts (places.*).
 const DEFAULTS: Record<PlaceKey, PlaceDef> = {
 	state: { path: ".log-server", aliases: [".log", ".rexcel"], root: true },
+	// Keep the disk folder "Ref" (never "Library"): ~/Library is macOS's protected system directory.
 	ref: { path: "Ref", aliases: ["Reference"], root: true },
 	shopping: { path: "Artifacts/Shopping", aliases: ["Shopping"] },
 	artifacts: { path: "Artifacts", aliases: [], root: true, backup: "artifacts" },

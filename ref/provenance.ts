@@ -1,4 +1,4 @@
-// GET /api/ref/provenance?path=... — follow a Ref source to its versioned file fingerprint, catalog provenance,
+// GET /api/library/provenance?path=... (alias /api/ref/provenance) — follow a Library source to its versioned file fingerprint, catalog provenance,
 // citing artifacts (with versions), memory/decisions, threads and todos.
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
@@ -216,7 +216,7 @@ export function makeProvenance({
 	};
 
 	return async (req: IncomingMessage, res: ServerResponse, url: URL, { json }: { json: (req: IncomingMessage, res: ServerResponse, v: unknown) => void }) => {
-		if (url.pathname !== "/api/ref/provenance" || req.method !== "GET") return false;
+		if ((url.pathname !== "/api/library/provenance" && url.pathname !== "/api/ref/provenance") || req.method !== "GET") return false;
 		const rawPath = url.searchParams.get("path");
 		const rel = rawPath ? relativeRefPath(rawPath, userHome, refDir) : null;
 		if (!rawPath || !rel) return res.writeHead(400).end("path"), true;
@@ -250,7 +250,7 @@ export function makeProvenance({
 	};
 }
 
-// Combined HTTP handler for GET /api/mentions and GET /api/ref/provenance, sharing one mentions scanner & cache.
+// Combined HTTP handler for GET /api/mentions and GET /api/library/provenance (/api/ref/provenance), sharing one mentions scanner & cache.
 export function makeRefTrace(opts: {
 	dbPath: string;
 	userHome?: string;

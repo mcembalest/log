@@ -8,7 +8,10 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { makeProvenance, makeRefTrace, type ArtifactSummary, type RefProvenance } from "./provenance.ts";
 
-async function serve(handler: ReturnType<typeof makeProvenance>, check: (get: (path: string) => Promise<Response>) => Promise<void>) {
+async function serve(
+	handler: ReturnType<typeof makeProvenance>,
+	check: (get: (path: string, endpoint?: string) => Promise<Response>) => Promise<void>,
+) {
 	const server = createServer((req, res) => {
 		void handler(req, res, new URL(req.url!, "http://localhost"), { json: (_, r, v) => r.end(JSON.stringify(v)) });
 	});
@@ -17,7 +20,9 @@ async function serve(handler: ReturnType<typeof makeProvenance>, check: (get: (p
 	const addr = server.address();
 	assert.ok(addr && typeof addr !== "string");
 	try {
-		await check((path) => fetch(`http://127.0.0.1:${addr.port}/api/ref/provenance?path=${encodeURIComponent(path)}`));
+		await check((path, endpoint = "/api/ref/provenance") =>
+			fetch(`http://127.0.0.1:${addr.port}${endpoint}?path=${encodeURIComponent(path)}`),
+		);
 	} finally {
 		server.close();
 		server.closeAllConnections();
@@ -170,7 +175,7 @@ test("provenance handles fresh install with missing optional tables gracefully",
 	}
 });
 
-test("makeRefTrace resolves Ref files under userHome even when dbPath lives in a separate state dir", async () => {
+test("makeRefTrace resolves Library files under userHome even when dbPath lives in a separate state dir", async () => {
 	const dir = mkdtempSync(join(tmpdir(), "prov-trace-"));
 	try {
 		const userHome = join(dir, "user");
@@ -204,6 +209,11 @@ test("makeRefTrace resolves Ref files under userHome even when dbPath lives in a
 			assert.equal(r2.status, 200);
 			const b2 = (await r2.json()) as RefProvenance;
 			assert.deepEqual(b2.file, b1.file);
+
+			const r3 = await get("~/Ref/reading/ord-2026-swarm-scaling.md", "/api/library/provenance");
+			assert.equal(r3.status, 200);
+			const b3 = (await r3.json()) as RefProvenance;
+			assert.deepEqual(b3.file, b1.file);
 		});
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

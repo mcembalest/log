@@ -36,7 +36,7 @@ const WORK: WorkItem[] = (
 		{ path: "~/Workers/briefs", also: ["~/Code/log"], label: "Briefs", glob: /^BRIEF-.*\.md$/ },
 		{ path: "~/Code/log/NIGHT.md", label: "Overnight work" },
 		{ path: "~/Code/log/workers/DESIGN.md", label: "Rexcel design" },
-		{ path: "~/Ref/README.md", label: "Ref library map" },
+		{ path: "~/Ref/README.md", label: "Library map" },
 	] as WorkItem[]
 ).map((w) => ({ ...w, path: placed(w.path), also: w.also?.map(placed) }));
 
