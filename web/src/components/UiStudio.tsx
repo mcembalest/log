@@ -43,15 +43,19 @@ type StudioData = {
 
 const HASH_MODAL: Record<string, Modal | "main"> = {
   "": "main",
+  "#topos": { kind: "topos" },
+  "#topos/files": { kind: "topos", tab: "files" },
+  "#topos/sheaf": { kind: "topos", tab: "sheaf" },
+  "#topos/explorer": { kind: "topos", tab: "explorer" },
   "#todos": { kind: "todos" },
   "#cost": { kind: "cost" },
   "#sheet": { kind: "system", tab: "workers" },
   "#memory": { kind: "system", tab: "memory" },
-  "#artifacts": { kind: "todos", tab: "rooms" },
+  "#artifacts": { kind: "topos", tab: "files" },
   "#library": { kind: "file", path: LIBRARY },
   "#system": { kind: "system" },
   "#teach/log": { kind: "teach", topic: "log" },
-  "#teach/explorer": { kind: "todos", tab: "explorer" },
+  "#teach/explorer": { kind: "topos", tab: "explorer" },
 }
 
 const openHash = (hash: string) => {

@@ -16,13 +16,14 @@ export const LOG_ROOM = organ("room")
 
 // Each window's owner thread. An open artifact goes to its own thread (whereOf).
 export const OWNERS = {
+  topos: { screen: "Topos", to: organ("ui") },
   sheet: { screen: "Workers", to: organ("workers") },
   todos: { screen: "Todos", to: organ("todos") },
   todo: { screen: "Todos", to: organ("todos") },
   file: { screen: "Library", to: organ("ref") },
   cost: { screen: "Usage", to: organ("usage") },
   memory: { screen: "Memory", to: organ("memory") },
-  artifacts: { screen: "Rooms", to: organ("artifacts") },
+  artifacts: { screen: "Files", to: organ("artifacts") },
   system: { screen: "System", to: organ("room") },
   teach: { screen: "How log works", to: organ("ui") },
   part: { screen: "How log works", to: organ("ui") },
@@ -42,9 +43,11 @@ export function whereOf(m: Modal | undefined): Where {
       const cel = m.cel?.label ?? m.cel?.worker
       return { ...OWNERS.sheet, item: cel ? `cel ${cel}` : undefined }
     }
-    case "todos":
-      if (m.tab === "rooms") return OWNERS.artifacts
+    case "topos":
+      if (m.tab === "files") return OWNERS.artifacts
       if (m.tab === "explorer") return OWNERS.explore
+      return OWNERS.topos
+    case "todos":
       return OWNERS.todos
     case "todo":
       return { ...OWNERS.todo, item: `todo ${m.id}` }

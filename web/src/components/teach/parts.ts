@@ -475,7 +475,7 @@ export const PARTS: Part[] = [
     links: [
       { part: "todos/todo" },
       { file: "web/src/components/TodosList.tsx", sym: "TodosBody", does: "the list" },
-      { file: "web/src/components/TodosShell.tsx", sym: "TodosShell", does: "the Todos surface" },
+      { file: "web/src/components/TodosList.tsx", sym: "TodosModal", does: "the Todos surface" },
       { part: "todos/holdup" },
       { part: "todos/star" },
     ],
@@ -663,9 +663,9 @@ export const PARTS: Part[] = [
   {
     id: "artifacts/view",
     name: "Rooms & Artifacts",
-    sub: "inside Todos",
+    sub: "inside Topos",
     lines: ["The rooms, from the main chat down, and what is homed in each; a thing's preview shows its cost."],
-    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "Todos in the sidebar" }, { part: "artifacts/room" }],
+    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "Topos in the sidebar" }, { part: "artifacts/room" }],
   },
   {
     id: "artifacts/artifact",
@@ -884,8 +884,8 @@ export const PARTS: Part[] = [
   {
     id: "ui/bar",
     name: "the sidebar",
-    lines: ["Four surfaces — Todos (Plan, Rooms, Explorer), Library, System (Settings, Memory, Workers, Design Kit) and Usage: one icon and one unified shell each."],
-    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the four surfaces" }],
+    lines: ["Five surfaces — Topos (Files, Sheaf, Explorer), Todos, Library, System (Settings, Memory, Workers, Design Kit) and Usage: one icon and one shell each."],
+    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the five surfaces" }],
   },
   {
     id: "ui/modal",

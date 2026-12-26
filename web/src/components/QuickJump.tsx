@@ -22,9 +22,10 @@ type Entry = {
 }
 
 const SYSTEM_ENTRIES: Entry[] = [
-  { id: "sys:todos", group: "Systems", title: "Todos · Plan", hint: "Open list & gates", modal: { kind: "todos", tab: "plan" } },
-  { id: "sys:artifacts", group: "Systems", title: "Todos · Rooms & Artifacts", hint: "Browse all folders and threads", modal: { kind: "todos", tab: "rooms" } },
-  { id: "sys:explorer", group: "Systems", title: "Todos · Explorer", hint: "Live topology across rooms & threads", modal: { kind: "todos", tab: "explorer" } },
+  { id: "sys:topos", group: "Systems", title: "Topos · Sheaf", hint: "Live thread-map, stalks, workers & Ω truth", modal: { kind: "topos", tab: "sheaf" } },
+  { id: "sys:artifacts", group: "Systems", title: "Topos · Files", hint: "Browse all rooms and artifacts", modal: { kind: "topos", tab: "files" } },
+  { id: "sys:explorer", group: "Systems", title: "Topos · Explorer", hint: "Universe, Threads, Almanac & Tape", modal: { kind: "topos", tab: "explorer" } },
+  { id: "sys:todos", group: "Systems", title: "Todos", hint: "Open list & gates waiting on you", modal: { kind: "todos" } },
   { id: "sys:library", group: "Systems", title: "Library", hint: "~/Ref papers, books & long-term files", modal: { kind: "file", path: LIBRARY } },
   { id: "sys:settings", group: "Systems", title: "System · Settings", hint: "Config, schedules, plugins & server", modal: { kind: "system", tab: "settings" } },
   { id: "sys:memory", group: "Systems", title: "System · Memory & Context", hint: "Pinned topics & global context", modal: { kind: "system", tab: "memory" } },

@@ -10,15 +10,16 @@ import type { CelTarget } from "@/lib/cels"
 import { FOLDED, LESSONS, type Topic } from "@/lib/teach"
 import { REF } from "@/lib/instance"
 
-export type TodosTab = "plan" | "rooms" | "explorer"
+export type ToposTab = "files" | "sheaf" | "explorer"
 export type SystemTab = "settings" | "memory" | "workers" | "design"
 
 export type Modal =
+  | { kind: "topos"; tab?: ToposTab }
   | { kind: "sheet"; cel?: CelTarget }
   | { kind: "file"; path: string; line?: number; owner?: number } // ~/Ref is the Library; owner: beside that thread (#doc)
   | { kind: "artifacts" }
   | { kind: "artifact"; id: number }
-  | { kind: "todos"; tab?: TodosTab }
+  | { kind: "todos" }
   | { kind: "todo"; id: string }
   | { kind: "system"; tab?: SystemTab }
   | { kind: "teach"; topic: Topic }
@@ -41,10 +42,12 @@ export function hashOf(m: Modal): string {
       // A Memory or Library file opened from the nav shell (components/nav, flag nav), beside its organ's owner thread.
       if (m.owner) return `#doc/${encodeURIComponent(`${m.owner}/${m.path}`)}`
       return m.path === LIBRARY && !m.line ? "#library" : `#file/${encodeURIComponent(m.line ? `${m.path}:${m.line}` : m.path)}`
+    case "topos":
+      return m.tab ? `#topos/${m.tab}` : "#topos"
     case "artifact":
       return `#artifact/${m.id}`
     case "todos":
-      return m.tab && m.tab !== "plan" ? `#todos/${m.tab}` : "#todos"
+      return "#todos"
     case "todo":
       return `#todo/${encodeURIComponent(m.id)}`
     case "system":
@@ -83,10 +86,19 @@ export function parse(hash: string): Modal | undefined {
       const line = /:(\d+)$/.exec(arg)
       return line ? { kind: "file", path: arg.slice(0, line.index), line: Number(line[1]) } : { kind: "file", path: arg }
     }
+    case "topos":
+      return !arg
+        ? { kind: "topos" }
+        : arg === "files" || arg === "sheaf" || arg === "explorer"
+          ? { kind: "topos", tab: arg }
+          : undefined
     case "cost":
       return !arg ? { kind: "cost" } : arg === "workers" ? { kind: "cost", span: "workers" } : undefined
     case "todos":
-      return !arg ? { kind: "todos" } : arg === "plan" || arg === "rooms" || arg === "explorer" ? { kind: "todos", tab: arg } : undefined
+      if (!arg || arg === "plan") return { kind: "todos" }
+      if (arg === "rooms") return { kind: "topos", tab: "files" }
+      if (arg === "explorer") return { kind: "topos", tab: "explorer" }
+      return undefined
     case "system":
       return !arg
         ? { kind: "system" }
@@ -115,7 +127,7 @@ export function parse(hash: string): Modal | undefined {
     case "about":
       return { kind: "teach", topic: "log" }
     case "explorer":
-      return arg ? undefined : { kind: "todos", tab: "explorer" }
+      return arg ? undefined : { kind: "topos", tab: "explorer" }
     case "teach": {
       const part = arg && /^([a-z]+)\/[a-z0-9-]+$/.exec(arg)
       // An old part link (#teach/rex/land) opens the same slug under the tab it moved to.
