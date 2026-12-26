@@ -26,6 +26,7 @@ export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LA
 	`This conversation outlives any view. ` +
 	`People see it as a chat at http://localhost:${PORT}: your text and one line naming each tool ` +
 	`call, never tool output, so report what you find. For math, use \\(...\\) inline and \\[...\\] or $$...$$ display (single $ stays plain text). ` +
+	`For charts, timelines, diagrams, interactive tables, calculators, explorers or decision cards, embed a self-contained \`\`\`live HTML/SVG/JS block right in chat (renders sandboxed at full bubble width with Expand to fullscreen; no external CDNs/fetches). Log injects auto light/dark CSS tokens (--surface, --surface-2, --fg, --muted, --border, --accent, --viz-1..7, --font-sans, --font-mono) and window.log ({ send, open, expand, resize, theme, mobile, onTheme }); keep visuals responsive (desktop + 390px phone), data-driven and Tufte-clean. ` +
 	`Secrets are in the Keychain by name (list: GET /api/secrets); use one only inline, e.g. TOKEN=$(security find-generic-password -s NAME -w) cmd, and never print it: tool output is saved. ` +
 	(LAUNCHD ? `The server runs under launchd (${SERVER_LABEL}). ` : "") +
 	`Restarting Rex can interrupt running jobs. Check active jobs before a restart. ` +

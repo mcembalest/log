@@ -46,6 +46,11 @@ test("automatic context removes proven duplicate boilerplate while preserving ev
 	assert.doesNotMatch(harness, /Pass base on every todo write/);
 	assert.doesNotMatch(rex, /Don't gate or set jobs for a todo you don't own/);
 
+	// Smart embedded chat UI contract lives once in harnessText and propagates to every thread.
+	assert.match(harness, /```live HTML\/SVG\/JS/);
+	assert.match(harness, /--viz-1\.\.7/);
+	assert.match(harness, /onTheme/);
+
 	// bashCap keeps the 300s cap without duplicating rexcelText's --key / --heavy flags.
 	const wrap = (bashCap.wraps as any[])[0];
 	const wrapped = wrap.wrap({ name: "bash", description: "Run shell." });

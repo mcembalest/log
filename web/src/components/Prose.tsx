@@ -28,7 +28,7 @@ import { htmlRemarkRehype, htmlSchema, rehypeFragmentLinks, rehypeToc } from "@/
 import { mountTimeline } from "@/lib/timeline"
 import { mountToc } from "@/lib/toc"
 import "@/lib/toc.css"
-import { liveHeight, mayExpand, mayOpen, maySend, safeLiveHref, touchCounts } from "@/lib/liveSend"
+import { buildLiveBridge, liveHeight, mayExpand, mayOpen, maySend, safeLiveHref, touchCounts } from "@/lib/liveSend"
 
 // Where a live block's log.send goes: the main chat, unless the block is inside an artifact's thread (ArtifactView
 // provides that thread's sender), so a Qcard answered there stays there. via "card": always, from a live block; the
@@ -64,35 +64,6 @@ function closedLive(text: string): { text: string; building: boolean } {
   return open?.live ? { text: text.slice(0, open.start), building: true } : { text, building: false }
 }
 
-// Injected first in every block: base styles the block's own override, `log.send/open/expand/resize`, link forwarding, and auto-sizing.
-const BRIDGE = `<style>:where(html){color-scheme:light dark;background:transparent;font:15px/1.35 -apple-system,system-ui,sans-serif}html{overscroll-behavior:auto}:where(body){margin:0}</style>
-<script>
-(() => {
-  const act = () => !!(navigator.userActivation && navigator.userActivation.isActive);
-  const touch = (e) => e.isTrusted && parent.postMessage({ type: "log:touch" }, "*");
-  addEventListener("pointerdown", touch, true);
-  addEventListener("keydown", touch, true);
-  addEventListener("click", (e) => {
-    if (!e.isTrusted || e.defaultPrevented || e.button !== 0) return;
-    const a = e.target && e.target.closest && e.target.closest("a[href]");
-    if (!a) return;
-    const href = a.getAttribute("href");
-    if (!href) return;
-    if (href.startsWith("#") && href.length > 1 && document.getElementById(href.slice(1))) return;
-    e.preventDefault();
-    parent.postMessage({ type: "log:open", href, act: act() }, "*");
-  }, false);
-  window.log = {
-    send: (text) => parent.postMessage({ type: "log:send", text: String(text), act: act() }, "*"),
-    open: (href) => parent.postMessage({ type: "log:open", href: String(href), act: act() }, "*"),
-    expand: (on = true) => parent.postMessage({ type: "log:expand", on: !!on, act: act() }, "*"),
-    resize: (height) => parent.postMessage({ type: "log:resize", height }, "*"),
-  };
-})();
-new ResizeObserver(() => parent.postMessage({ type: "log:resize", height: Math.ceil(document.documentElement.getBoundingClientRect().height), auto: true }, "*")).observe(document.documentElement);
-addEventListener("keydown", (e) => { if (e.key === "Escape") setTimeout(() => e.defaultPrevented || parent.postMessage({ type: "log:escape" }, "*")); });
-</script>
-`
 // A block may point at log's server as localhost, which on a phone over the tailnet is the phone itself; point those
 // at wherever this page came from.
 const ownModal = (href?: string) => {
@@ -106,9 +77,9 @@ const ownModal = (href?: string) => {
   }
 }
 const LOCAL_SERVER = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1):4747(?=[/"'?#)\s]|$)/g
-const withBridge = (html: string) => {
+const withBridge = (html: string, opts: { dark: boolean; mobile: boolean }) => {
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? ""
-  return doctype + BRIDGE + html.slice(doctype.length).replace(LOCAL_SERVER, location.origin)
+  return doctype + buildLiveBridge(opts) + html.slice(doctype.length).replace(LOCAL_SERVER, location.origin)
 }
 
 // A block starts this tall. One that fills its viewport (height: 100% roots) measures as the frame itself, so it
@@ -124,11 +95,29 @@ function LiveBlock({ html }: { html: string }) {
   const isExpanded = useRef(false)
   isExpanded.current = expanded
   const sizedByBlock = useRef(false)
-  const srcDoc = useMemo(() => withBridge(html), [html])
   const mobile = useMobile()
+  const initOpts = useRef({ dark: document.documentElement.classList.contains("dark"), mobile })
+  const srcDoc = useMemo(() => withBridge(html, initOpts.current), [html])
   const send = useContext(Sender)
   // The parent's own record of the user's last click or key into this frame (lib/liveSend.ts): what lets a send through.
   const touchedAt = useRef<number | undefined>(undefined)
+
+  // Keep the sandboxed block synced with Log's theme and mobile state without reloading its iframe.
+  useEffect(() => {
+    const sync = () => {
+      const dark = document.documentElement.classList.contains("dark")
+      frame.current?.contentWindow?.postMessage({ type: "log:theme", dark, mobile }, "*")
+    }
+    sync()
+    const obs = new MutationObserver(sync)
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
+    const el = frame.current
+    el?.addEventListener("load", sync)
+    return () => {
+      obs.disconnect()
+      el?.removeEventListener("load", sync)
+    }
+  }, [mobile])
 
   useEffect(() => {
     const activation = () => ({
