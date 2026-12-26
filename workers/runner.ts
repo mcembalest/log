@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { conf } from "../server/config.ts";
 import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
+import { GEMINI_4_HELIUM } from "../harness/google-decisions.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
 import { hasSecretSync, readSecretSync } from "../server/secrets.ts";
 import { claimPublish, claimWaiting, listRuns, markRunStale, peekRunSteers, queueRunSteer, readRun, registerWaiting, runStaleState, supersedeLane, takeRunSteers, unsettledRuns, waitingRuns } from "../server/runs.ts";
@@ -44,19 +45,19 @@ export const AP_GEMINI_KEY_ITEM = installation.geminiWork; // AP Tier 3 Gemini A
 export const PERSONAL_GEMINI_KEY_ITEM = installation.geminiPersonal; // Personal Gemini API key
 export { AP_KEY_ITEM };
 const PI_BIN = join(homedir(), ".local", "bin", "pi");
-const PI_MODELS_JSON = JSON.stringify({
+export const PI_MODELS_JSON = JSON.stringify({
 	providers: {
 		google: {
 			models: [
 				{
-					id: "gemini-4-helium",
-					name: "Gemini 4 Helium",
-					api: "google-generative-ai",
-					reasoning: true,
-					input: ["text", "image"],
-					cost: { input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0 },
-					contextWindow: 1_048_576,
-					maxTokens: 65_536,
+					id: GEMINI_4_HELIUM.id,
+					name: GEMINI_4_HELIUM.name,
+					api: GEMINI_4_HELIUM.api,
+					reasoning: GEMINI_4_HELIUM.reasoning,
+					input: GEMINI_4_HELIUM.input,
+					cost: GEMINI_4_HELIUM.cost,
+					contextWindow: GEMINI_4_HELIUM.contextWindow,
+					maxTokens: GEMINI_4_HELIUM.maxTokens,
 				},
 			],
 		},

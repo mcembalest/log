@@ -2,8 +2,11 @@
 // node usage/audit/1-prices.ts
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { LONG_PRICES, PRICES, claudeCodeCalls } from "../claudecode.ts";
 import { NEON_KEY_PRICES } from "../../harness/agy.ts";
+import { GEMINI_4_HELIUM } from "../../harness/google-decisions.ts";
 import { assistants, isQuota, PUBLISHED, PRICING_URL, verdict } from "./lib.ts";
 
 const require = createRequire(import.meta.url);
@@ -50,12 +53,24 @@ const writes = rows.reduce((n, r) => n + (r.u.cacheWrite ?? 0), 0);
 const w1h = rows.reduce((n, r) => n + Math.min(r.u.cacheWrite1h ?? 0, r.u.cacheWrite ?? 0), 0);
 const noField = rows.filter((r) => (r.u.cacheWrite ?? 0) > 0 && r.u.cacheWrite1h === undefined).length;
 console.log(`cache writes in entries: ${writes} tokens, of which the API reported ${w1h} as 1h (${writes ? ((100 * w1h) / writes).toFixed(1) : "0.0"}%); calls with writes but no cacheWrite1h field: ${noField}`);
-// Neon "pro" is quota ($0); "key" (@key) is $3 / $15 / $0.15 per MTok, in agy.ts and PUBLISHED alike.
+// Neon "pro" is quota ($0); "key" (@key) is $3 / $15 / $0.15 per MTok, in agy.ts, pi-ai google.json and PUBLISHED alike.
+const googleTable = JSON.parse(readFileSync(`${piDir}dist/providers/data/google.json`, "utf8"))["google-generative-ai"] ?? {};
+const sameGemini = (a: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number } | undefined, pub: { input: number; output: number; read: number; write5m: number; write1h: number }) =>
+	Boolean(a && a.input === pub.input && a.output === pub.output && a.cacheRead === pub.read && a.cacheWrite === pub.write5m && a.cacheWrite === pub.write1h);
 const neon = PUBLISHED["gemini-4-neon"];
-const neonSame = neon.input === NEON_KEY_PRICES.input && neon.output === NEON_KEY_PRICES.output && neon.read === NEON_KEY_PRICES.cacheRead && neon.write5m === NEON_KEY_PRICES.cacheWrite && neon.write1h === NEON_KEY_PRICES.cacheWrite;
-console.log(`gemini-4-neon: pro = quota ($0); key = ${neon.input} / ${neon.output} / ${neon.read} (${keyCalls} paid-key calls in entries); agy.mjs ${neonSame ? "matches" : "DIFFERS from"} published`);
+const neonSame = sameGemini(NEON_KEY_PRICES, neon) && sameGemini(googleTable["chat:gemini-4-neon"]?.cost, neon);
+console.log(`gemini-4-neon: pro = quota ($0); key = ${neon.input} / ${neon.output} / ${neon.read} (${keyCalls} paid-key calls in entries); agy.ts + pi-ai ${neonSame ? "match" : "DIFFER from"} published`);
 if (!neonSame) bad++;
-verdict("prices", bad === 0, `${used.length} models, ${bad} differ from ${PRICING_URL}`);
+
+// Helium ($1.50 / $7.50 / $0.075 per MTok): checked across google-decisions.ts, workers/contained pi_models, and pi-ai google.json.
+const helium = PUBLISHED["gemini-4-helium"];
+const containedPath = join(dirname(fileURLToPath(import.meta.url)), "../../workers/contained");
+const containedMatch = readFileSync(containedPath, "utf8").match(/pi_models='([^']+)'/);
+const containedHelium = containedMatch ? JSON.parse(containedMatch[1]).providers?.google?.models?.find((m: any) => m.id === "gemini-4-helium")?.cost : undefined;
+const heliumSame = sameGemini(GEMINI_4_HELIUM.cost, helium) && sameGemini(containedHelium, helium) && sameGemini(googleTable["chat:gemini-helium"]?.cost, helium);
+console.log(`gemini-4-helium: ${helium.input} / ${helium.output} / ${helium.read}; google-decisions.ts + workers/contained + pi-ai ${heliumSame ? "match" : "DIFFER from"} published`);
+if (!heliumSame) bad++;
+verdict("prices", bad === 0, `${used.length + 2} models, ${bad} differ from published pricing`);
 
 // Claude Code's own table (claudecode.ts PRICES, LONG_PRICES) against PUBLISHED, for every model in Claude Code's calls
 // still on disk. A model with no row there, or a row that differs, fails.
