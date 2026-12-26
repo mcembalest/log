@@ -766,7 +766,7 @@ export const PARTS: Part[] = [
   {
     id: "workers/sheet",
     name: "Workers",
-    sub: "the top bar's grid",
+    sub: "inside System",
     lines: ["The user's own terminals, live, beside the latest jobs. The bar starts a job; a job's panel answers it, stops it, lands it or opens it in Rex."],
     links: [{ part: "workers/costs" }, { part: "workers/todo" }, { file: "workers/sheet.ts", sym: "startSheet", does: "streams every terminal" }],
   },
