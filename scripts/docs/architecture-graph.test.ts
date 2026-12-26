@@ -13,6 +13,7 @@ import {
 	viewpointFigure,
 	type ViewpointId,
 } from "./architecture-graph.ts";
+import { codemodeMapSvg } from "./codemode-wiring.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -205,6 +206,18 @@ test("architecture graph nodes and rendered #system-map avoid middot separator c
 	assert.ok(!sysMap.includes("Modular capabilities"), "#system-map must not include boilerplate heading");
 	assert.ok(!sysMap.includes("Canonical provider-neutral map"), "#system-map must not include boilerplate lead");
 	assert.ok(!sysMap.includes("·"), "#system-map must not include middot-separated chains");
+});
+
+test("README pairs multithread and generated Code Mode SVG without separator chains", () => {
+	const svg = readFileSync(resolve(ROOT, "docs/codemode-map.svg"), "utf8");
+	assert.equal(svg, codemodeMapSvg(), "docs/codemode-map.svg must match canonical codemode-wiring.ts output");
+	assert.ok(svg.includes('xmlns="http://www.w3.org/2000/svg"'), "standalone SVG must declare xmlns");
+	assert.ok(svg.includes("prefers-color-scheme: dark"), "standalone SVG must support dark mode");
+	assert.ok(svg.includes("OUTSIDE THREAD CONTEXT"), "standalone SVG must show the context boundary");
+	const readme = readFileSync(resolve(ROOT, "README.md"), "utf8");
+	assert.ok(readme.includes("(web/src/components/teach/thread-map.svg)"), "README must render thread-map.svg");
+	assert.ok(readme.includes("(docs/codemode-map.svg)"), "README must render generated docs/codemode-map.svg");
+	assert.ok(!readme.includes("·"), "README must not use middot separator chains");
 });
 
 test("every quote in README.md and docs/Log.md matches a canonical passage without distortion (omission and reordering allowed)", () => {

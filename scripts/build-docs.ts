@@ -23,9 +23,10 @@ import {
 	verifyArchitectureGraph,
 	viewpointFigure,
 } from "./docs/architecture-graph.ts";
-import { wiringFigure } from "./docs/codemode-wiring.ts";
+import { codemodeInlineMap, codemodeMapSvg, wiringFigure } from "./docs/codemode-wiring.ts";
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "docs", "index.html");
+const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
 
 const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 	{
@@ -273,6 +274,7 @@ const buildHtml = (): string => {
  ${heading("workspace", "How it works")}
  ${quote(rooms)}
  ${quote(codeIntro)}
+ ${codemodeInlineMap()}
  ${heading("explore", "Explore the docs")}
  <div class="links">
  <a href="#system-map">System map</a>
@@ -521,13 +523,21 @@ if (!existsSync(join(ROOT, "docs/shots/wiring.png"))) throw new Error("Missing d
 for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
 	if (!targets.has(id)) throw new Error("Missing docs anchor: " + id);
 }
-const current = existsSync(OUT) ? readFileSync(OUT, "utf8") : "";
-if (current === html) {
-	console.log("docs/index.html is up to date");
-} else if (process.argv.includes("--check")) {
-	console.error("docs/index.html is out of date — run bun run docs:build and stage the result");
-	process.exitCode = 1;
-} else {
-	writeFileSync(OUT, html);
-	console.log(`wrote ${relative(ROOT, OUT)} (${(Buffer.byteLength(html) / 1024).toFixed(1)} KiB)`);
+const outputs: { path: string; content: string }[] = [
+	{ path: CODEMODE_SVG_OUT, content: codemodeMapSvg() },
+	{ path: OUT, content: html },
+];
+const check = process.argv.includes("--check");
+for (const out of outputs) {
+	const rel = relative(ROOT, out.path);
+	const current = existsSync(out.path) ? readFileSync(out.path, "utf8") : "";
+	if (current === out.content) {
+		console.log(`${rel} is up to date`);
+	} else if (check) {
+		console.error(`${rel} is out of date — run bun run docs:build and stage the result`);
+		process.exitCode = 1;
+	} else {
+		writeFileSync(out.path, out.content);
+		console.log(`wrote ${rel} (${(Buffer.byteLength(out.content) / 1024).toFixed(1)} KiB)`);
+	}
 }

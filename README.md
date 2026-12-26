@@ -12,7 +12,13 @@ Log is a multithread system for personal work.
 
 > codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.
 
-[Documentation](https://mcembalest.github.io/log/) · [System map](https://mcembalest.github.io/log/#system-map) · [System design](docs/Log.md) · [Contributing](docs/CONTRIBUTING.md)
+![Code Mode: thread model sends JavaScript into a sandbox; tool calls run outside thread context and return a compact summary](docs/codemode-map.svg)
+
+- [Documentation](https://mcembalest.github.io/log/)
+- [Code Mode diagrams](https://mcembalest.github.io/log/#codemode)
+- [System map](https://mcembalest.github.io/log/#system-map)
+- [System design](docs/Log.md)
+- [Contributing](docs/CONTRIBUTING.md)
 
 ## Quickstart
 

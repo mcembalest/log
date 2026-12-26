@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="wire-circuit" viewBox="0 0 680 454" width="680" height="454" role="img" aria-label="A thread sends JavaScript into a sandbox; nested tool results join inside code, and only the compact return crosses back into the thread context.">
+<title>A thread sends JavaScript into a sandbox; nested tool results join inside code, and only the compact return crosses back into the thread context.</title>
+<style>
+:root {
+	--bg: #fffefa;
+	--ink: #24221e;
+	--muted: #69665f;
+	--panel: #f8f7f2;
+	--line: #e2dfd6;
+	--wire-read: #137b9a;
+	--wire-model: #087c5c;
+	--wire-pure: #684db2;
+	--wire-write: #a34e24;
+	--wire-neutral: #77736b;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--bg: #191917;
+		--ink: #efede6;
+		--muted: #b4b0a7;
+		--panel: #22221f;
+		--line: #413f37;
+		--wire-read: #6dd4ea;
+		--wire-model: #63d3ad;
+		--wire-pure: #b9a5ff;
+		--wire-write: #f2ac7e;
+		--wire-neutral: #b4b0a7;
+	}
+}
+.wire-circuit { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.wire-bg { fill: var(--panel); stroke: var(--line); stroke-width: 1; }
+.wire-read { --wire: var(--wire-read); }
+.wire-model { --wire: var(--wire-model); }
+.wire-pure { --wire: var(--wire-pure); }
+.wire-write { --wire: var(--wire-write); }
+.wire-neutral { --wire: var(--wire-neutral); }
+.wire-box { fill: var(--bg); stroke: var(--wire); stroke-width: 1.5; }
+.wire-node { fill: var(--ink); font-size: 15px; font-weight: 600; text-anchor: middle; }
+.wire-detail { fill: var(--muted); font-size: 12px; text-anchor: middle; }
+.wire-label-bg { fill: var(--panel); opacity: 0.94; }
+.wire-edge-label { fill: var(--muted); font-size: 11px; text-anchor: middle; }
+.wire-line { stroke: var(--wire); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.wire-port, .wire-arrow { fill: var(--wire); }
+.wire-input { fill: var(--bg); stroke: var(--wire); stroke-width: 1.5; }
+.wire-dashed { stroke-dasharray: 5 5; }
+.wire-boundary { fill: none; stroke: var(--wire-neutral); stroke-dasharray: 6 5; stroke-width: 1.25; }
+.wire-boundary-label { fill: var(--muted); font-size: 11px; letter-spacing: 0.6px; }
+</style>
+<rect class="wire-bg" x="0.5" y="0.5" width="679" height="453" rx="12"/>
+<rect class="wire-boundary" x="26" y="86" width="628" height="260" rx="12"/><text class="wire-boundary-label" x="38" y="106">OUTSIDE THREAD CONTEXT</text><g class="wire-neutral"><rect class="wire-box" x="220" y="18" width="240" height="52" rx="7"/><text class="wire-node" x="340" y="38">Thread model</text><text class="wire-detail" x="340" y="56">writes JavaScript</text></g><g class="wire-pure"><rect class="wire-box" x="246" y="108" width="188" height="52" rx="7"/><text class="wire-node" x="340" y="128">codemode</text><text class="wire-detail" x="340" y="146">QuickJS sandbox</text></g><g class="wire-read"><rect class="wire-box" x="60" y="191" width="174" height="52" rx="7"/><text class="wire-node" x="147" y="211">tools.read</text><text class="wire-detail" x="147" y="229">file content</text></g><g class="wire-read"><rect class="wire-box" x="253" y="191" width="174" height="52" rx="7"/><text class="wire-node" x="340" y="211">tools.sql</text><text class="wire-detail" x="340" y="229">rows</text></g><g class="wire-write"><rect class="wire-box" x="446" y="191" width="174" height="52" rx="7"/><text class="wire-node" x="533" y="211">tools.bash</text><text class="wire-detail" x="533" y="229">command output</text></g><g class="wire-pure"><rect class="wire-box" x="220" y="278" width="240" height="52" rx="7"/><text class="wire-node" x="340" y="298">filter / map / reduce</text><text class="wire-detail" x="340" y="316">full results stay in code</text></g><g class="wire-neutral"><rect class="wire-box" x="210" y="384" width="260" height="52" rx="7"/><text class="wire-node" x="340" y="404">return { summary }</text><text class="wire-detail" x="340" y="422">capped output to thread model</text></g><g class="wire-neutral"><path class="wire-line" d="M340 70 L340 89 L340 89 L340 108"/><path class="wire-arrow" d="M340 101 L336.5 95 L343.5 95 Z"/><circle class="wire-port" cx="340" cy="70" r="3"/><circle class="wire-input" cx="340" cy="108" r="3"/></g><g class="wire-read"><path class="wire-line" d="M296 160 L296 175.5 L147 175.5 L147 191"/><path class="wire-arrow" d="M147 184 L143.5 178 L150.5 178 Z"/><circle class="wire-port" cx="296" cy="160" r="3"/><circle class="wire-input" cx="147" cy="191" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 160 L340 175.5 L340 175.5 L340 191"/><path class="wire-arrow" d="M340 184 L336.5 178 L343.5 178 Z"/><circle class="wire-port" cx="340" cy="160" r="3"/><circle class="wire-input" cx="340" cy="191" r="3"/></g><g class="wire-write"><path class="wire-line" d="M384 160 L384 175.5 L533 175.5 L533 191"/><path class="wire-arrow" d="M533 184 L529.5 178 L536.5 178 Z"/><circle class="wire-port" cx="384" cy="160" r="3"/><circle class="wire-input" cx="533" cy="191" r="3"/></g><g class="wire-read"><path class="wire-line" d="M147 243 L147 260.5 L268 260.5 L268 278"/><path class="wire-arrow" d="M268 271 L264.5 265 L271.5 265 Z"/><circle class="wire-port" cx="147" cy="243" r="3"/><circle class="wire-input" cx="268" cy="278" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 243 L340 260.5 L340 260.5 L340 278"/><path class="wire-arrow" d="M340 271 L336.5 265 L343.5 265 Z"/><circle class="wire-port" cx="340" cy="243" r="3"/><circle class="wire-input" cx="340" cy="278" r="3"/></g><g class="wire-write"><path class="wire-line" d="M533 243 L533 260.5 L412 260.5 L412 278"/><path class="wire-arrow" d="M412 271 L408.5 265 L415.5 265 Z"/><circle class="wire-port" cx="533" cy="243" r="3"/><circle class="wire-input" cx="412" cy="278" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 330 L340 357 L340 357 L340 384"/><path class="wire-arrow" d="M340 377 L336.5 371 L343.5 371 Z"/><circle class="wire-port" cx="340" cy="330" r="3"/><circle class="wire-input" cx="340" cy="384" r="3"/></g>
+</svg>
