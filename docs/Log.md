@@ -1,7 +1,5 @@
 # Log
 
-> The most important artifact in Log is Log itself
-
 ![Main, rooms, artifacts, conversations, messages, workers](../web/src/components/teach/thread-map.svg)
 
 ## Principles

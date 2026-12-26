@@ -21,13 +21,15 @@ import { harnessHooks } from "./harness.ts";
 import { appendQuota, readQuota } from "../usage/quota.ts";
 import { conf } from "../server/config.ts";
 
-export const AGY = "agy";
+import { NEON as neonModel } from "./model-catalog.ts";
+
+export const AGY = neonModel.provider;
 // Bytes of UTF-8, not characters: agy cuts a single user message at 192,000 bytes, end first.
 export const PROMPT_MAX = 180_000;
-export const NEON_ID = "gemini-4-neon";
+export const NEON_ID = neonModel.modelId;
 // The contact card's Neon (log.ts MODELS): the effort is not part of the stored model, so changing it needs no
 // configure() of any thread.
-export const NEON = { provider: AGY, modelId: NEON_ID };
+export const NEON = neonModel;
 export const EFFORTS = ["low", "medium", "high", "xhigh"];
 export const DEFAULT_EFFORT = "high";
 // Log's tools agy may call, when the thread offers them.

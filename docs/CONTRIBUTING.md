@@ -22,7 +22,20 @@ Run `bash scripts/check-public.sh` in a clean checkout with Bun and Node 24 or n
 
 Update the directly imported Pi packages together and commit the lockfile. Log carries one Pi Durable patch for per-script model concurrency. Keep the behavior covered by `harness/codemode.test.ts`. On each upgrade try the unpatched release first. Retire the patch when the same concurrency and budget tests pass. Send reusable fixes upstream with a standalone reproduction.
 
-Edit the source behind the reference pages and regenerate them with `bun scripts/build-docs.ts`. The generated site should match the code under review.
+## Edit the docs
+
+From the repository root, run `bun run docs:dev` and open [the preview](http://127.0.0.1:4173/#codemode). Bun alone is enough for the preview. To use another port, set `DOCS_PORT`. Saving a source rebuilds the page and keeps your place. If a build fails, the preview shows the error over the last working page. Fix the source and save again.
+
+| To change | Edit |
+| --- | --- |
+| Intro, setup commands and opening quotes | [README.md](../README.md) |
+| Guide excerpts and runtime table | [docs/Log.md](Log.md). Keep each excerpt on a line starting with `> ` under its existing heading. |
+| Code Mode circuits | [codemode-wiring.ts](../scripts/docs/codemode-wiring.ts) |
+| Page order, headings, captions and links | [build-docs.ts](../scripts/build-docs.ts) |
+| Search, navigation and styling | [client.js](../scripts/docs/client.js) and [style.css](../scripts/docs/style.css) |
+| Settings, models and modules | [Config schema](../server/config.ts), [model catalog](../harness/model-catalog.ts), or the module’s leading comments and exports |
+
+For a one-off build, run `bun run docs:build`. Commit the source edits and the resulting `docs/index.html` together. Run `bun run docs:check` with Bun and Node 24+ to check the generated file, anchors, scripts and screenshot manifest without starting Log or installing packages.
 
 ## Personal installations
 

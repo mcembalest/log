@@ -255,6 +255,111 @@ figure img {
 	width: 100%;
 	height: auto;
 }
+/* Code Mode circuits. Shared palette for typed ports, operations and wires. */
+#codemode {
+	--wire-read: #137b9a;
+	--wire-model: #087c5c;
+	--wire-pure: #684db2;
+	--wire-write: #a34e24;
+	--wire-neutral: #77736b;
+}
+.dark #codemode {
+	--wire-read: #6dd4ea;
+	--wire-model: #63d3ad;
+	--wire-pure: #b9a5ff;
+	--wire-write: #f2ac7e;
+	--wire-neutral: #b4b0a7;
+}
+.wire-scroll {
+	overflow-x: auto;
+	background: var(--panel);
+}
+.wire-scroll:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+.wire-circuit {
+	display: block;
+	width: 100%;
+	min-width: 510px;
+	height: auto;
+	font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.wire-read { --wire: var(--wire-read); }
+.wire-model { --wire: var(--wire-model); }
+.wire-pure { --wire: var(--wire-pure); }
+.wire-write { --wire: var(--wire-write); }
+.wire-neutral { --wire: var(--wire-neutral); }
+.wire-box {
+	fill: var(--bg);
+	stroke: var(--wire);
+	stroke-width: 1.5;
+}
+.wire-node {
+	fill: var(--ink);
+	font-size: 15px;
+	font-weight: 600;
+	text-anchor: middle;
+}
+.wire-detail {
+	fill: var(--muted);
+	font-size: 12px;
+	text-anchor: middle;
+}
+.wire-line {
+	stroke: var(--wire);
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	fill: none;
+}
+.wire-port, .wire-arrow { fill: var(--wire); }
+.wire-input {
+	fill: var(--bg);
+	stroke: var(--wire);
+	stroke-width: 1.5;
+}
+.wire-dashed { stroke-dasharray: 5 5; }
+.wire-boundary {
+	fill: none;
+	stroke: var(--wire-neutral);
+	stroke-dasharray: 6 5;
+	stroke-width: 1.25;
+}
+.wire-boundary-label {
+	fill: var(--muted);
+	font-size: 11px;
+	letter-spacing: .6px;
+}
+.wiring-figure figcaption {
+	padding: 13px 16px;
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+	font-size: 14px;
+	line-height: 1.5;
+}
+.wiring-figure .wire-scroll img {
+	min-width: 680px;
+}
+.wire-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 18px;
+	padding: 0;
+	margin: 14px 0 0;
+	list-style: none;
+	color: var(--muted);
+	font-size: 13px;
+}
+.wire-legend li { display: flex; align-items: center; gap: 7px; }
+.wire-legend li::before {
+	content: "";
+	display: block;
+	width: 18px;
+	height: 3px;
+	border-radius: 2px;
+	background: var(--wire);
+}
 .links {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
@@ -485,7 +590,19 @@ blockquote.lead {
 	border: 0;
 	padding: 0;
 }
-</style></head>
+
+@media (max-width: 560px) {
+	.wiring-figure::before {
+		content: "Scroll horizontally to see the full circuit";
+		display: block;
+		padding: 7px 12px;
+		background: var(--panel);
+		border-bottom: 1px solid var(--line);
+		color: var(--muted);
+		font-size: 12px;
+	}
+}
+</style><noscript><style>main section[hidden] { display: block; }</style></noscript></head>
 <body>
 <header><div class="wrap">
 <button id="menu" aria-label="Toggle navigation" aria-expanded="false">☰</button>
@@ -535,12 +652,13 @@ blockquote.lead {
  <h2 id="explore"><a href="#explore">Explore the docs</a></h2>
  <div class="links">
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
+ <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a><a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>78 settings</span></a>
- <a href="#module-reference">Module reference <span>105 modules</span></a>
+ <a href="#module-reference">Module reference <span>106 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#quickstart">Quickstart →</a></footer></section>
-<section id="quickstart" data-file="README.md">
+<section id="quickstart" data-file="README.md" hidden>
  <div class="eyebrow">Getting started</div><h1 tabindex="-1">Quickstart</h1>
 
  <p class="lead">Requires <a href="https://bun.sh">Bun</a>.</p>
@@ -556,10 +674,9 @@ bun log.ts</code></pre></div>
  <table><tbody><tr><th>Server</th><td><code>bun log.ts</code> · <a href="http://localhost:4747/">localhost:4747</a></td></tr><tr><th>Web</th><td><code>cd web &amp;&amp; bun run build</code></td></tr><tr><th>State</th><td><code>LOG_HOME</code> · <code>log.sqlite</code> · <code>organs.json</code></td></tr><tr><th>Time zone</th><td><code>LOG_TZ</code></td></tr><tr><th>Configuration</th><td><a href="https://github.com/mcembalest/log/blob/main/server/config.ts">config.json</a> · <a href="https://github.com/mcembalest/log/blob/main/server/secrets.ts">Keychain</a></td></tr><tr><th>Workers</th><td>Rex · Apple containers</td></tr><tr><th>Installation</th><td><a href="https://github.com/mcembalest/log/blob/main/README.md#quickstart">Quickstart</a> · <a href="https://github.com/mcembalest/log/blob/main/docs/instances.md">Instances</a></td></tr></tbody></table><a class="source" href="https://github.com/mcembalest/log/blob/main/docs/Log.md">View source ↗</a>
  <footer><a href="#introduction">← Introduction</a>
  <a class="next" href="#architecture">Architecture →</a></footer></section>
-<section id="architecture" data-file="docs/Log.md">
+<section id="architecture" data-file="docs/Log.md" hidden>
  <div class="eyebrow">Guides</div><h1 tabindex="-1">Architecture</h1>
 
- <blockquote class="lead">The most important artifact in Log is Log itself</blockquote>
  <figure><img alt="Main, rooms, artifacts, conversations, messages, workers" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA4NDAgNjM2IiB3aWR0aD0iODQwIiBoZWlnaHQ9IjYzNiIgcm9sZT0iaW1nIiBhcmlhLWxhYmVsbGVkYnk9InQgZCI+CiAgPHRpdGxlIGlkPSJ0Ij5NYWluLCByb29tcywgYXJ0aWZhY3RzLCBjb252ZXJzYXRpb25zLCBtZXNzYWdlcywgd29ya2VyczwvdGl0bGU+CiAgPGRlc2MgaWQ9ImQiPk1haW4gc2l0cyBhdCB0aGUgcm9vdCBhbmQgYnJhbmNoZXMgaW50byBuZXN0ZWQgcm9vbXMsIGRyYXduIGFzIG9wZW4gc3F1YXJlcywgYW5kIGFydGlmYWN0cywgZHJhd24gYXMgc29saWQgc2hlZXRzLiBFdmVyeSBub2RlIGNhcnJpZXMgaXRzIG93biBjb252ZXJzYXRpb24sIGEgbGluZSBydW5uaW5nIHRvIHRoZSByaWdodC4gTWVzc2FnZXMgY3Jvc3MgZnJvbSBhIGNvbnZlcnNhdGlvbiBpbiBvbmUgYnJhbmNoIHRvIGEgY29udmVyc2F0aW9uIGluIGFub3RoZXIuIFRocmVlIHRlbXBvcmFyeSB3b3JrZXJzIGxlYXZlIGEgY29udmVyc2F0aW9uLCBydW4gYmVzaWRlIGl0LCBhbmQgcmV0dXJuIHRoZWlyIHJlc3VsdHMgdG8gdGhlIGNvbW1pc3Npb25pbmcgdGhyZWFkLjwvZGVzYz4KICA8cmVjdCB3aWR0aD0iODQwIiBoZWlnaHQ9IjYzNiIgZmlsbD0iI2ZmZmZmZiIvPgogIDwhLS0gQ29udmVyc2F0aW9uczogb25lIGxpbmUgcGVyIG5vZGUsIHR1cm5zIGFsdGVybmF0aW5nIGFib3ZlIGFuZCBiZWxvdyAtLT4KICA8ZyBzdHJva2U9IiNjZGQyZDUiIHN0cm9rZS13aWR0aD0iMS41IiBmaWxsPSJub25lIj4KICAgIDxwYXRoIGQ9Ik00NCAzNzJIODA4Ii8+CiAgICA8cGF0aCBkPSJNMjA4IDQ0SDgwOCIvPgogICAgPHBhdGggZD0iTTEyNiA4OEg4MDgiLz4KICAgIDxwYXRoIGQ9Ik0yMDggMjgwSDgwOCIvPgogICAgPHBhdGggZD0iTTI5MCAzMjZIODA4Ii8+CiAgICA8cGF0aCBkPSJNMTI2IDQxOEg4MDgiLz4KICAgIDxwYXRoIGQ9Ik0yMDggNDY0SDgwOCIvPgogICAgPHBhdGggZD0iTTEyNiA1MTBIODA4Ii8+CiAgICA8cGF0aCBkPSJNMjA4IDU1Nkg4MDgiLz4KICA8L2c+CiAgPGcgZmlsbD0ibm9uZSIgc3Ryb2tlLXdpZHRoPSI0LjUiPjxwYXRoIHN0cm9rZT0iIzlhYTFhNiIgZD0iTTEwNiAzNjZoMTNNMjA3IDM2NmgxN00yNzcgMzY2aDE3TTM4NSAzNjZoMTBNNDQwIDM2NmgxM001MzYgMzY2aDEwTTU4NCAzNjZoMTdNNjc0IDM2NmgxN003NTggMzY2aDEwTTIzNCAzOGgxM00yOTUgMzhoMTNNMzY0IDM4aDE3TTQ1MyAzOGgxM001MDcgMzhoMTBNNTYwIDM4aDE3TTY2MiAzOGgxN003MzYgMzhoMTNNNzg5IDM4aDEwTTE4OCA4MmgxME0yNjcgODJoMTdNMzUwIDgyaDEwTTQyNiA4MmgxM001MDggODJoMTBNNTc1IDgyaDEwTTYyNCA4MmgxME03MDcgODJoMTNNNzg5IDgyaDEwTTI3MCAyNzRoMTBNMzMyIDI3NGgxME00ODAgMjc0aDEwTTUyOSAyNzRoMTBNNjE0IDI3NGgxN003NDQgMjc0aDEzTTMxNiAzMjBoMTBNMzkxIDMyMGgxN000NTEgMzIwaDEzTTU3MSAzMjBoMTNNNjM3IDMyMGgxME03NTIgMzIwaDE3TTE1MiA0MTJoMTdNMjEyIDQxMmgxN00yODQgNDEyaDE3TTQxNiA0MTJoMTNNNDcxIDQxMmgxN001OTEgNDEyaDEwTTY3NiA0MTJoMTBNNzY0IDQxMmgxM00yMzQgNDU4aDE3TTMwNSA0NThoMTBNNDQ0IDQ1OGgxN001NTIgNDU4aDEwTTYyMCA0NThoMTBNNjg1IDQ1OGgxME0xODggNTA0aDEwTTI3MSA1MDRoMTdNMzUxIDUwNGgxM000MTYgNTA0aDE3TTQ4NyA1MDRoMTBNNjA4IDUwNGgxME02NjkgNTA0aDEwTTcyMSA1MDRoMTBNMjM0IDU1MGgxME0zMzIgNTUwaDEzTTQyMyA1NTBoMTNNNDc5IDU1MGgxN002NjAgNTUwaDE3TTcyOCA1NTBoMTBNNzk0IDU1MGgxMCIvPjxwYXRoIHN0cm9rZT0iI2NiZDBkMyIgZD0iTTEyNyAzNzhoNTRNMjI5IDM3OGgzMk0zMDIgMzc4aDMyTTQwMCAzNzhoMjRNNDYxIDM3OGgzMk01NTEgMzc4aDI0TTYwNiAzNzhoNTRNNjk2IDM3OGgzMk03NzYgMzc4aDI0TTI1NSA1MGgyNE0zMTMgNTBoNDJNMzg2IDUwaDU0TTQ3MSA1MGgyNE01MjIgNTBoMjRNNTgzIDUwaDU0TTY4NCA1MGg0Mk03NTUgNTBoMjRNMjAzIDk0aDU0TTI5MiA5NGgzMk0zNjggOTRoMzJNNDQ0IDk0aDU0TTUyNCA5NGg0Mk01OTEgOTRoMjRNNjQwIDk0aDQyTTcyNiA5NGg1NE0yODggMjg2aDMyTTQwMCAyODZoNTRNNDk2IDI4NmgyNE01NDcgMjg2aDQyTTYzNyAyODZoNDJNNzY1IDI4NmgzMk0zMzIgMzMyaDI0TTQxMyAzMzJoMjRNNTM0IDMzMmgyNE01OTIgMzMyaDMyTTY1MyAzMzJoNDJNMTc0IDQyNGgyNE0yMzUgNDI0aDI0TTM3NiA0MjRoMjRNNDM0IDQyNGgyNE01NDUgNDI0aDMyTTYwOSA0MjRoNTRNNjkyIDQyNGgyNE0yNTYgNDcwaDI0TTM3NiA0NzBoNDJNNDY5IDQ3MGg1NE01NzAgNDcwaDI0TTYzNiA0NzBoMjRNMjA0IDUxNmg0Mk0yOTMgNTE2aDMyTTM3MCA1MTZoMzJNNDM5IDUxNmgzMk01NjAgNTE2aDMyTTYyMyA1MTZoMzJNNjg3IDUxNmgyNE0yNTAgNTYyaDU0TTM1MyA1NjJoNDJNNDQyIDU2MmgyNE01OTIgNTYyaDQyTTY4MiA1NjJoMzJNNzQzIDU2Mmg0MiIvPjwvZz4KICA8IS0tIEhpZXJhcmNoeSAtLT4KICA8ZyBmaWxsPSJub25lIiBzdHJva2U9IiMyNDMwM2EiIHN0cm9rZS13aWR0aD0iMi4yNSI+CiAgICA8cGF0aCBkPSJNMTM1LjUgODhDMTc2LjEgODggMTYwLjQgNDQgMjAxIDQ0Ii8+CiAgICA8cGF0aCBkPSJNNTkgMzcyQzk0LjcgMzcyIDgwLjggODggMTE2LjUgODgiLz4KICAgIDxwYXRoIGQ9Ik0yMTcuNSAyODBDMjU4LjEgMjgwIDI0Mi40IDIzNCAyODMgMjM0Ii8+CiAgICA8cGF0aCBkPSJNMTM1LjUgODhDMTc0LjYgODggMTU5LjQgMjgwIDE5OC41IDI4MCIvPgogICAgPHBhdGggZD0iTTIxNy41IDI4MEMyNTguMSAyODAgMjQyLjQgMzI2IDI4MyAzMjYiLz4KICAgIDxwYXRoIGQ9Ik01OSAzNzJDOTYuMiAzNzIgODEuOCA0MTggMTE5IDQxOCIvPgogICAgPHBhdGggZD0iTTEzNS41IDUxMEMxNzYuMSA1MTAgMTYwLjQgNDY0IDIwMSA0NjQiLz4KICAgIDxwYXRoIGQ9Ik01OSAzNzJDOTQuNyAzNzIgODAuOCA1MTAgMTE2LjUgNTEwIi8+CiAgICA8cGF0aCBkPSJNMTM1LjUgNTEwQzE3Ni4xIDUxMCAxNjAuNCA1NTYgMjAxIDU1NiIvPgogIDwvZz4KICA8IS0tIFRoZSByZXF1ZXN0aW5nIGNvbnZlcnNhdGlvbiwgaXRzIHdvcmtlcnMsIGFuZCB0aGVpciByZXN1bHRzIC0tPgogIDxwYXRoIGQ9Ik0yOTAgMjM0SDgwOCIgc3Ryb2tlPSIjMGQ2ZTY2IiBzdHJva2Utd2lkdGg9IjMiIGZpbGw9Im5vbmUiLz4KICA8cGF0aCBkPSJNMzE0IDIyOGgxM001NDQgMjI4aDEzTTczOCAyMjhoMTciIHN0cm9rZT0iIzBkNmU2NiIgc3Ryb2tlLXdpZHRoPSI0LjUiLz48cGF0aCBkPSJNMzMyIDI0MGgzNE00NzggMjQwaDU4TTU2MiAyNDBoMjZNNzYwIDI0MGg0MCIgc3Ryb2tlPSIjODZiN2IxIiBzdHJva2Utd2lkdGg9IjQuNSIvPgogIDxwYXRoIGQ9Ik00MzggMjM0QzQ3Ni40IDIzNCA0NjEuNiAxOTggNTAwIDE5OEg1NDEiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzBkNmU2NiIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtZGFzaGFycmF5PSIyLjUgNC41Ii8+CiAgPHBhdGggZD0iTTU0MSAxOThINTU2QzU4NiAxOTggNTY4IDIzNCA1OTggMjM0IiBmaWxsPSJub25lIiBzdHJva2U9IiMwZDZlNjYiIHN0cm9rZS13aWR0aD0iMi4yNSIvPgogIDxjaXJjbGUgY3g9IjU0MSIgY3k9IjE5OCIgcj0iNS41IiBmaWxsPSIjZmZmIiBzdHJva2U9IiMwZDZlNjYiIHN0cm9rZS13aWR0aD0iMi4yNSIvPgogIDxjaXJjbGUgY3g9IjU5OCIgY3k9IjIzNCIgcj0iNSIgZmlsbD0iIzBkNmU2NiIvPgogIDxwYXRoIGQ9Ik00MzggMjM0QzQ2OS4wIDIzNCA0NTcuMCAxNjYgNDg4IDE2Nkg1NTMiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzBkNmU2NiIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtZGFzaGFycmF5PSIyLjUgNC41Ii8+CiAgPHBhdGggZD0iTTU1MyAxNjZINTkyQzYyMiAxNjYgNjA0IDIzNCA2MzQgMjM0IiBmaWxsPSJub25lIiBzdHJva2U9IiMwZDZlNjYiIHN0cm9rZS13aWR0aD0iMi4yNSIvPgogIDxjaXJjbGUgY3g9IjU1MyIgY3k9IjE2NiIgcj0iNS41IiBmaWxsPSIjZmZmIiBzdHJva2U9IiMwZDZlNjYiIHN0cm9rZS13aWR0aD0iMi4yNSIvPgogIDxjaXJjbGUgY3g9IjYzNCIgY3k9IjIzNCIgcj0iNSIgZmlsbD0iIzBkNmU2NiIvPgogIDxwYXRoIGQ9Ik00MzggMjM0QzQ2MS42IDIzNCA0NTIuNCAxMzQgNDc2IDEzNEg1NjUiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzBkNmU2NiIgc3Ryb2tlLXdpZHRoPSIyIiBzdHJva2UtZGFzaGFycmF5PSIyLjUgNC41Ii8+CiAgPHBhdGggZD0iTTU2NSAxMzRINjI4QzY1OCAxMzQgNjQwIDIzNCA2NzAgMjM0IiBmaWxsPSJub25lIiBzdHJva2U9IiMwZDZlNjYiIHN0cm9rZS13aWR0aD0iMi4yNSIvPgogIDxjaXJjbGUgY3g9IjU2NSIgY3k9IjEzNCIgcj0iNS41IiBmaWxsPSIjZmZmIiBzdHJva2U9IiMwZDZlNjYiIHN0cm9rZS13aWR0aD0iMi4yNSIvPgogIDxjaXJjbGUgY3g9IjY3MCIgY3k9IjIzNCIgcj0iNSIgZmlsbD0iIzBkNmU2NiIvPgogIDxjaXJjbGUgY3g9IjQzOCIgY3k9IjIzNCIgcj0iNSIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMGQ2ZTY2IiBzdHJva2Utd2lkdGg9IjIuMjUiLz4KICA8IS0tIE1lc3NhZ2VzIGFjcm9zcyBicmFuY2hlcyAtLT4KICA8cGF0aCBkPSJNMzMwIDQ2NEMzODAuOCA0NjQgMzYxLjIgMjM0IDQxMiAyMzQiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxMSIgcGF0aExlbmd0aD0iMTAwIiBzdHJva2UtZGFzaGFycmF5PSIwIDE0IDcyIDEwMCIvPgogIDxwYXRoIGQ9Ik0zMzAgNDY0QzM4MC44IDQ2NCAzNjEuMiAyMzQgNDEyIDIzNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjYzA0YTIyIiBzdHJva2Utd2lkdGg9IjMiLz4KICA8Y2lyY2xlIGN4PSIzMzAiIGN5PSI0NjQiIHI9IjUiIGZpbGw9IiNjMDRhMjIiLz48cGF0aCBkPSJNNDIwIDIzNGwtMTQgLTcuNXYxNXoiIGZpbGw9IiNjMDRhMjIiLz4KICA8cGF0aCBkPSJNNDg4IDMyNkM1NDEuMyAzMjYgNTIwLjcgNTU2IDU3NCA1NTYiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxMSIgcGF0aExlbmd0aD0iMTAwIiBzdHJva2UtZGFzaGFycmF5PSIwIDE0IDcyIDEwMCIvPgogIDxwYXRoIGQ9Ik00ODggMzI2QzU0MS4zIDMyNiA1MjAuNyA1NTYgNTc0IDU1NiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjYzA0YTIyIiBzdHJva2Utd2lkdGg9IjMiLz4KICA8Y2lyY2xlIGN4PSI0ODgiIGN5PSIzMjYiIHI9IjUiIGZpbGw9IiNjMDRhMjIiLz48cGF0aCBkPSJNNTgyIDU1NmwtMTQgLTcuNXYxNXoiIGZpbGw9IiNjMDRhMjIiLz4KICA8cGF0aCBkPSJNNzAwIDIzNEM3NTAuOCAyMzQgNzMxLjIgNTEwIDc4MiA1MTAiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIxMSIgcGF0aExlbmd0aD0iMTAwIiBzdHJva2UtZGFzaGFycmF5PSIwIDE0IDcyIDEwMCIvPgogIDxwYXRoIGQ9Ik03MDAgMjM0Qzc1MC44IDIzNCA3MzEuMiA1MTAgNzgyIDUxMCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjYzA0YTIyIiBzdHJva2Utd2lkdGg9IjMiLz4KICA8Y2lyY2xlIGN4PSI3MDAiIGN5PSIyMzQiIHI9IjUiIGZpbGw9IiNjMDRhMjIiLz48cGF0aCBkPSJNNzkwIDUxMGwtMTQgLTcuNXYxNXoiIGZpbGw9IiNjMDRhMjIiLz4KICA8IS0tIE5vZGVzOiByb290IE1haW4sIG9wZW4gc3F1YXJlcyBhcmUgcm9vbXMsIHNvbGlkIHNoZWV0cyBhcmUgYXJ0aWZhY3RzIC0tPgogIDxyZWN0IHg9IjI5IiB5PSIzNTciIHdpZHRoPSIzMCIgaGVpZ2h0PSIzMCIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMjQzMDNhIiBzdHJva2Utd2lkdGg9IjMiLz4KICA8cmVjdCB4PSIzOCIgeT0iMzY2IiB3aWR0aD0iMTIiIGhlaWdodD0iMTIiIGZpbGw9IiMyNDMwM2EiLz4KICA8cGF0aCBkPSJNMjAxIDM0aDlsNiA2djE0aC0xNXoiIGZpbGw9IiMyNDMwM2EiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyLjUiIHBhaW50LW9yZGVyPSJzdHJva2UiLz4KICA8cmVjdCB4PSIxMTYuNSIgeT0iNzguNSIgd2lkdGg9IjE5LjAiIGhlaWdodD0iMTkuMCIgZmlsbD0iI2ZmZiIgc3Ryb2tlPSIjMjQzMDNhIiBzdHJva2Utd2lkdGg9IjIuNSIvPgogIDxwYXRoIGQ9Ik0yODMgMjI0aDlsNiA2djE0aC0xNXoiIGZpbGw9IiMwZDZlNjYiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyLjUiIHBhaW50LW9yZGVyPSJzdHJva2UiLz4KICA8cmVjdCB4PSIxOTguNSIgeT0iMjcwLjUiIHdpZHRoPSIxOS4wIiBoZWlnaHQ9IjE5LjAiIGZpbGw9IiNmZmYiIHN0cm9rZT0iIzI0MzAzYSIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KICA8cGF0aCBkPSJNMjgzIDMxNmg5bDYgNnYxNGgtMTV6IiBmaWxsPSIjMjQzMDNhIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMi41IiBwYWludC1vcmRlcj0ic3Ryb2tlIi8+CiAgPHBhdGggZD0iTTExOSA0MDhoOWw2IDZ2MTRoLTE1eiIgZmlsbD0iIzI0MzAzYSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjIuNSIgcGFpbnQtb3JkZXI9InN0cm9rZSIvPgogIDxwYXRoIGQ9Ik0yMDEgNDU0aDlsNiA2djE0aC0xNXoiIGZpbGw9IiMyNDMwM2EiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyLjUiIHBhaW50LW9yZGVyPSJzdHJva2UiLz4KICA8cmVjdCB4PSIxMTYuNSIgeT0iNTAwLjUiIHdpZHRoPSIxOS4wIiBoZWlnaHQ9IjE5LjAiIGZpbGw9IiNmZmYiIHN0cm9rZT0iIzI0MzAzYSIgc3Ryb2tlLXdpZHRoPSIyLjUiLz4KICA8cGF0aCBkPSJNMjAxIDU0Nmg5bDYgNnYxNGgtMTV6IiBmaWxsPSIjMjQzMDNhIiBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMi41IiBwYWludC1vcmRlcj0ic3Ryb2tlIi8+CiAgPCEtLSBNaW5pbWFsIGxhYmVscyAtLT4KICA8ZyBmb250LWZhbWlseT0iLWFwcGxlLXN5c3RlbSwgQmxpbmtNYWNTeXN0ZW1Gb250LCAnU2Vnb2UgVUknLCBIZWx2ZXRpY2EsIEFyaWFsLCBzYW5zLXNlcmlmIiBmb250LXNpemU9IjI0IiBmb250LXdlaWdodD0iNTAwIj4KICAgIDx0ZXh0IHg9IjQ0IiB5PSIzNDQiIHRleHQtYW5jaG9yPSJtaWRkbGUiIGZvbnQtc2l6ZT0iMjAiIGZvbnQtd2VpZ2h0PSI2MDAiIGZpbGw9IiMyNDMwM2EiPk1haW48L3RleHQ+CiAgICA8dGV4dCB4PSI2OTAiIHk9IjE0NiIgZmlsbD0iIzBkNmU2NiI+d29ya2VyczwvdGV4dD4KICAgIDxyZWN0IHg9IjI4IiB5PSI1OTYuNSIgd2lkdGg9IjE1IiBoZWlnaHQ9IjE1IiBmaWxsPSIjZmZmIiBzdHJva2U9IiMyNDMwM2EiIHN0cm9rZS13aWR0aD0iMi4yNSIvPgogICAgPHRleHQgeD0iNTEiIHk9IjYxMiIgZmlsbD0iIzI0MzAzYSI+cm9vbXM8L3RleHQ+CiAgICA8cGF0aCBkPSJNMTUzIDU5Nmg4bDUgNXYxMWgtMTN6IiBmaWxsPSIjMjQzMDNhIi8+CiAgICA8dGV4dCB4PSIxNzQiIHk9IjYxMiIgZmlsbD0iIzI0MzAzYSI+YXJ0aWZhY3RzPC90ZXh0PgogICAgPHRleHQgeD0iMzA4IiB5PSI2MTIiIGZpbGw9IiM2Yjc0N2IiPmNvbnZlcnNhdGlvbnM8L3RleHQ+CiAgICA8dGV4dCB4PSI1NDEiIHk9IjYxMiIgZmlsbD0iI2MwNGEyMiI+bWVzc2FnZXM8L3RleHQ+CiAgPC9nPgo8L3N2Zz4K"></figure>
  <h2 id="rooms"><a href="#rooms">Rooms and threads</a></h2>
  <blockquote>Thus we have main chat corresponding to the overall “room” if you will, then all other rooms are implicitly inside this outer room</blockquote>
@@ -577,12 +694,26 @@ bun log.ts</code></pre></div>
  <p><a href="#mod-todos">Todos &amp; Gates</a> · <a href="#mod-memory">Memory &amp; Standing</a></p>
  <footer><a href="#quickstart">← Quickstart</a>
  <a class="next" href="#codemode">Code Mode →</a></footer></section>
-<section id="codemode" data-file="README.md">
+<section id="codemode" data-file="scripts/docs/codemode-wiring.ts" hidden>
  <div class="eyebrow">Guides</div><h1 tabindex="-1">Code Mode</h1>
 
  <blockquote class="lead">codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.</blockquote>
  <blockquote>I want to emphasize the power of codemode is out of context processing for everything until a model needs to make the next judgment itself. If it already knows the known unknowns it can still express that in a block of code.</blockquote>
+ <h2 id="codemode-context-boundary"><a href="#codemode-context-boundary">The context boundary</a></h2>
+ <ul class="wire-legend" aria-label="Circuit color key"><li class="wire-read">Read / query</li><li class="wire-model">Model call</li><li class="wire-pure">JavaScript</li><li class="wire-write">Write / command</li><li class="wire-neutral">Value / control</li></ul>
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram"><svg class="wire-circuit" viewBox="0 0 680 454" role="img" aria-label="A thread sends JavaScript into a sandbox; nested tool results join inside code, and only the compact return crosses back into the thread context."><title>A thread sends JavaScript into a sandbox; nested tool results join inside code, and only the compact return crosses back into the thread context.</title><rect class="wire-boundary" x="26" y="86" width="628" height="260" rx="12"/><text class="wire-boundary-label" x="38" y="106">OUTSIDE THREAD CONTEXT</text><g class="wire-neutral"><rect class="wire-box" x="220" y="18" width="240" height="52" rx="7"/><text class="wire-node" x="340" y="38">Thread model</text><text class="wire-detail" x="340" y="56">writes JavaScript</text></g><g class="wire-pure"><rect class="wire-box" x="246" y="108" width="188" height="52" rx="7"/><text class="wire-node" x="340" y="128">codemode</text><text class="wire-detail" x="340" y="146">QuickJS sandbox</text></g><g class="wire-read"><rect class="wire-box" x="60" y="191" width="174" height="52" rx="7"/><text class="wire-node" x="147" y="211">tools.read</text><text class="wire-detail" x="147" y="229">file content</text></g><g class="wire-read"><rect class="wire-box" x="253" y="191" width="174" height="52" rx="7"/><text class="wire-node" x="340" y="211">tools.sql</text><text class="wire-detail" x="340" y="229">rows</text></g><g class="wire-write"><rect class="wire-box" x="446" y="191" width="174" height="52" rx="7"/><text class="wire-node" x="533" y="211">tools.bash</text><text class="wire-detail" x="533" y="229">command output</text></g><g class="wire-pure"><rect class="wire-box" x="220" y="278" width="240" height="52" rx="7"/><text class="wire-node" x="340" y="298">filter / map / reduce</text><text class="wire-detail" x="340" y="316">full results stay in code</text></g><g class="wire-neutral"><rect class="wire-box" x="210" y="384" width="260" height="52" rx="7"/><text class="wire-node" x="340" y="404">return { summary }</text><text class="wire-detail" x="340" y="422">capped output to thread model</text></g><g class="wire-neutral"><path class="wire-line" d="M340 70 L340 89 L340 89 L340 108"/><path class="wire-arrow" d="M340 101 L336.5 95 L343.5 95 Z"/><circle class="wire-port" cx="340" cy="70" r="3"/><circle class="wire-input" cx="340" cy="108" r="3"/></g><g class="wire-read"><path class="wire-line" d="M296 160 L296 175.5 L147 175.5 L147 191"/><path class="wire-arrow" d="M147 184 L143.5 178 L150.5 178 Z"/><circle class="wire-port" cx="296" cy="160" r="3"/><circle class="wire-input" cx="147" cy="191" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 160 L340 175.5 L340 175.5 L340 191"/><path class="wire-arrow" d="M340 184 L336.5 178 L343.5 178 Z"/><circle class="wire-port" cx="340" cy="160" r="3"/><circle class="wire-input" cx="340" cy="191" r="3"/></g><g class="wire-write"><path class="wire-line" d="M384 160 L384 175.5 L533 175.5 L533 191"/><path class="wire-arrow" d="M533 184 L529.5 178 L536.5 178 Z"/><circle class="wire-port" cx="384" cy="160" r="3"/><circle class="wire-input" cx="533" cy="191" r="3"/></g><g class="wire-read"><path class="wire-line" d="M147 243 L147 260.5 L268 260.5 L268 278"/><path class="wire-arrow" d="M268 271 L264.5 265 L271.5 265 Z"/><circle class="wire-port" cx="147" cy="243" r="3"/><circle class="wire-input" cx="268" cy="278" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 243 L340 260.5 L340 260.5 L340 278"/><path class="wire-arrow" d="M340 271 L336.5 265 L343.5 265 Z"/><circle class="wire-port" cx="340" cy="243" r="3"/><circle class="wire-input" cx="340" cy="278" r="3"/></g><g class="wire-write"><path class="wire-line" d="M533 243 L533 260.5 L412 260.5 L412 278"/><path class="wire-arrow" d="M412 271 L408.5 265 L415.5 265 Z"/><circle class="wire-port" cx="533" cy="243" r="3"/><circle class="wire-input" cx="412" cy="278" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 330 L340 357 L340 357 L340 384"/><path class="wire-arrow" d="M340 377 L336.5 371 L343.5 371 Z"/><circle class="wire-port" cx="340" cy="330" r="3"/><circle class="wire-input" cx="340" cy="384" r="3"/></g></svg></div><figcaption>The script filters tool output inside the sandbox. Only the summary enters the thread’s context.</figcaption></figure>
+ <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/codemode.ts">View source ↗</a>
+ <h2 id="codemode-parallel"><a href="#codemode-parallel">Scatter, gather and reduce</a></h2>
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram"><svg class="wire-circuit" viewBox="0 0 680 484" role="img" aria-label="Parallel fan-out over paths: three read calls, a Promise.all gather, and a reduction to one count."><title>Parallel fan-out over paths: three read calls, a Promise.all gather, and a reduction to one count.</title><g class="wire-neutral"><rect class="wire-box" x="254" y="18" width="172" height="52" rx="7"/><text class="wire-node" x="340" y="38">paths[]</text><text class="wire-detail" x="340" y="56">input collection</text></g><g class="wire-pure"><rect class="wire-box" x="229" y="98" width="222" height="52" rx="7"/><text class="wire-node" x="340" y="118">Δ scatter</text><text class="wire-detail" x="340" y="136">paths.map(…)</text></g><g class="wire-read"><rect class="wire-box" x="57" y="184" width="166" height="52" rx="7"/><text class="wire-node" x="140" y="204">tools.read</text><text class="wire-detail" x="140" y="222">path A</text></g><g class="wire-read"><rect class="wire-box" x="257" y="184" width="166" height="52" rx="7"/><text class="wire-node" x="340" y="204">tools.read</text><text class="wire-detail" x="340" y="222">path B</text></g><g class="wire-read"><rect class="wire-box" x="457" y="184" width="166" height="52" rx="7"/><text class="wire-node" x="540" y="204">tools.read</text><text class="wire-detail" x="540" y="222">path C</text></g><g class="wire-pure"><rect class="wire-box" x="229" y="270" width="222" height="52" rx="7"/><text class="wire-node" x="340" y="290">⊕ gather</text><text class="wire-detail" x="340" y="308">await Promise.all</text></g><g class="wire-pure"><rect class="wire-box" x="229" y="352" width="222" height="52" rx="7"/><text class="wire-node" x="340" y="372">Σ reduce</text><text class="wire-detail" x="340" y="390">count matching records</text></g><g class="wire-neutral"><rect class="wire-box" x="255" y="430" width="170" height="36" rx="7"/><text class="wire-node" x="340" y="453">return count</text></g><g class="wire-neutral"><path class="wire-line" d="M340 70 L340 84 L340 84 L340 98"/><path class="wire-arrow" d="M340 91 L336.5 85 L343.5 85 Z"/><circle class="wire-port" cx="340" cy="70" r="3"/><circle class="wire-input" cx="340" cy="98" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M292 150 L292 167 L140 167 L140 184"/><path class="wire-arrow" d="M140 177 L136.5 171 L143.5 171 Z"/><circle class="wire-port" cx="292" cy="150" r="3"/><circle class="wire-input" cx="140" cy="184" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 150 L340 167 L340 167 L340 184"/><path class="wire-arrow" d="M340 177 L336.5 171 L343.5 171 Z"/><circle class="wire-port" cx="340" cy="150" r="3"/><circle class="wire-input" cx="340" cy="184" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M388 150 L388 167 L540 167 L540 184"/><path class="wire-arrow" d="M540 177 L536.5 171 L543.5 171 Z"/><circle class="wire-port" cx="388" cy="150" r="3"/><circle class="wire-input" cx="540" cy="184" r="3"/></g><g class="wire-read"><path class="wire-line" d="M140 236 L140 253 L284 253 L284 270"/><path class="wire-arrow" d="M284 263 L280.5 257 L287.5 257 Z"/><circle class="wire-port" cx="140" cy="236" r="3"/><circle class="wire-input" cx="284" cy="270" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 236 L340 253 L340 253 L340 270"/><path class="wire-arrow" d="M340 263 L336.5 257 L343.5 257 Z"/><circle class="wire-port" cx="340" cy="236" r="3"/><circle class="wire-input" cx="340" cy="270" r="3"/></g><g class="wire-read"><path class="wire-line" d="M540 236 L540 253 L396 253 L396 270"/><path class="wire-arrow" d="M396 263 L392.5 257 L399.5 257 Z"/><circle class="wire-port" cx="540" cy="236" r="3"/><circle class="wire-input" cx="396" cy="270" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 322 L340 337 L340 337 L340 352"/><path class="wire-arrow" d="M340 345 L336.5 339 L343.5 339 Z"/><circle class="wire-port" cx="340" cy="322" r="3"/><circle class="wire-input" cx="340" cy="352" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 404 L340 417 L340 417 L340 430"/><path class="wire-arrow" d="M340 423 L336.5 417 L343.5 417 Z"/><circle class="wire-port" cx="340" cy="404" r="3"/><circle class="wire-input" cx="340" cy="430" r="3"/></g></svg></div><figcaption>Read three files in parallel. Promise.all gathers the results in input order, then reduce counts the matching records.</figcaption></figure>
+ <a class="source" href="https://github.com/mcembalest/log/blob/main/web/src/lib/js-dataflow.ts">View source ↗</a>
+ <h2 id="codemode-sql"><a href="#codemode-sql">SQL inside JavaScript</a></h2>
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram"><svg class="wire-circuit" viewBox="0 0 680 572" role="img" aria-label="An illustrative SQL operator tree with two scans, a filter, join, aggregation, projection, sort/limit, and a row result."><title>An illustrative SQL operator tree with two scans, a filter, join, aggregation, projection, sort/limit, and a row result.</title><rect class="wire-boundary" x="35" y="14" width="610" height="484" rx="12"/><text class="wire-boundary-label" x="47" y="34">tools.sql · RELATIONAL PLAN</text><g class="wire-read"><rect class="wire-box" x="80" y="46" width="220" height="52" rx="7"/><text class="wire-node" x="190" y="66">R  issues</text><text class="wire-detail" x="190" y="84">scan</text></g><g class="wire-read"><rect class="wire-box" x="380" y="46" width="220" height="52" rx="7"/><text class="wire-node" x="490" y="66">R  commits</text><text class="wire-detail" x="490" y="84">scan</text></g><g class="wire-pure"><rect class="wire-box" x="80" y="120" width="220" height="52" rx="7"/><text class="wire-node" x="190" y="140">σ  filter</text><text class="wire-detail" x="190" y="158">open issues only</text></g><g class="wire-pure"><rect class="wire-box" x="230" y="202" width="220" height="52" rx="7"/><text class="wire-node" x="340" y="222">⋈  join</text><text class="wire-detail" x="340" y="240">commits.issue = issues.id</text></g><g class="wire-pure"><rect class="wire-box" x="230" y="278" width="220" height="52" rx="7"/><text class="wire-node" x="340" y="298">γ  group</text><text class="wire-detail" x="340" y="316">count recent commits</text></g><g class="wire-pure"><rect class="wire-box" x="230" y="354" width="220" height="52" rx="7"/><text class="wire-node" x="340" y="374">π  project</text><text class="wire-detail" x="340" y="392">id, title, touches</text></g><g class="wire-pure"><rect class="wire-box" x="230" y="430" width="220" height="52" rx="7"/><text class="wire-node" x="340" y="450">τ  sort / limit</text><text class="wire-detail" x="340" y="468">top 12</text></g><g class="wire-read"><rect class="wire-box" x="250" y="516" width="180" height="36" rx="7"/><text class="wire-node" x="340" y="539">rows[]</text></g><g class="wire-read"><path class="wire-line" d="M190 98 L190 109 L190 109 L190 120"/><circle class="wire-port" cx="190" cy="98" r="3"/><circle class="wire-input" cx="190" cy="120" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M190 172 L190 187 L288 187 L288 202"/><path class="wire-arrow" d="M288 195 L284.5 189 L291.5 189 Z"/><circle class="wire-port" cx="190" cy="172" r="3"/><circle class="wire-input" cx="288" cy="202" r="3"/></g><g class="wire-read"><path class="wire-line" d="M490 98 L490 150 L392 150 L392 202"/><path class="wire-arrow" d="M392 195 L388.5 189 L395.5 189 Z"/><circle class="wire-port" cx="490" cy="98" r="3"/><circle class="wire-input" cx="392" cy="202" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 254 L340 266 L340 266 L340 278"/><path class="wire-arrow" d="M340 271 L336.5 265 L343.5 265 Z"/><circle class="wire-port" cx="340" cy="254" r="3"/><circle class="wire-input" cx="340" cy="278" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 330 L340 342 L340 342 L340 354"/><path class="wire-arrow" d="M340 347 L336.5 341 L343.5 341 Z"/><circle class="wire-port" cx="340" cy="330" r="3"/><circle class="wire-input" cx="340" cy="354" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 406 L340 418 L340 418 L340 430"/><path class="wire-arrow" d="M340 423 L336.5 417 L343.5 417 Z"/><circle class="wire-port" cx="340" cy="406" r="3"/><circle class="wire-input" cx="340" cy="430" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 482 L340 499 L340 499 L340 516"/><path class="wire-arrow" d="M340 509 L336.5 503 L343.5 503 Z"/><circle class="wire-port" cx="340" cy="482" r="3"/><circle class="wire-input" cx="340" cy="516" r="3"/></g></svg></div><figcaption>This example joins issues with commits and keeps the 12 most active issues. With DuckDB profiling enabled, Log also shows row counts and timing for each operation.</figcaption></figure>
+ <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/sql.ts">View source ↗</a>
+ <h2 id="codemode-system-one"><a href="#codemode-system-one">System One · typed questions</a></h2>
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram"><svg class="wire-circuit" viewBox="0 0 680 436" role="img" aria-label="System One: shared state plus independent typed questions, one prefill, calibrated answers, and JavaScript control flow."><title>System One: shared state plus independent typed questions, one prefill, calibrated answers, and JavaScript control flow.</title><g class="wire-neutral"><rect class="wire-box" x="68" y="18" width="224" height="52" rx="7"/><text class="wire-node" x="180" y="38">state / images</text><text class="wire-detail" x="180" y="56">shared input</text></g><g class="wire-neutral"><rect class="wire-box" x="388" y="18" width="224" height="52" rx="7"/><text class="wire-node" x="500" y="38">questions</text><text class="wire-detail" x="500" y="56">named typed primitives</text></g><g class="wire-model"><rect class="wire-box" x="205" y="110" width="270" height="52" rx="7"/><text class="wire-node" x="340" y="130">models.classify</text><text class="wire-detail" x="340" y="148">one shared prefill · System One</text></g><g class="wire-model"><rect class="wire-box" x="48" y="206" width="184" height="52" rx="7"/><text class="wire-node" x="140" y="226">bool</text><text class="wire-detail" x="140" y="244">P(yes)</text></g><g class="wire-model"><rect class="wire-box" x="248" y="206" width="184" height="52" rx="7"/><text class="wire-node" x="340" y="226">choice</text><text class="wire-detail" x="340" y="244">label + probabilities</text></g><g class="wire-model"><rect class="wire-box" x="448" y="206" width="184" height="52" rx="7"/><text class="wire-node" x="540" y="226">score</text><text class="wire-detail" x="540" y="244">ordinal distribution</text></g><g class="wire-pure"><rect class="wire-box" x="210" y="300" width="260" height="52" rx="7"/><text class="wire-node" x="340" y="320">rank / filter / branch</text><text class="wire-detail" x="340" y="338">JavaScript owns control flow</text></g><g class="wire-neutral"><rect class="wire-box" x="228" y="382" width="224" height="36" rx="7"/><text class="wire-node" x="340" y="405">return selected answers</text></g><g class="wire-neutral"><path class="wire-line" d="M180 70 L180 90 L280 90 L280 110"/><path class="wire-arrow" d="M280 103 L276.5 97 L283.5 97 Z"/><circle class="wire-port" cx="180" cy="70" r="3"/><circle class="wire-input" cx="280" cy="110" r="3"/></g><g class="wire-neutral"><path class="wire-line" d="M500 70 L500 90 L400 90 L400 110"/><path class="wire-arrow" d="M400 103 L396.5 97 L403.5 97 Z"/><circle class="wire-port" cx="500" cy="70" r="3"/><circle class="wire-input" cx="400" cy="110" r="3"/></g><g class="wire-model"><path class="wire-line" d="M268 162 L268 184 L140 184 L140 206"/><path class="wire-arrow" d="M140 199 L136.5 193 L143.5 193 Z"/><circle class="wire-port" cx="268" cy="162" r="3"/><circle class="wire-input" cx="140" cy="206" r="3"/></g><g class="wire-model"><path class="wire-line" d="M340 162 L340 184 L340 184 L340 206"/><path class="wire-arrow" d="M340 199 L336.5 193 L343.5 193 Z"/><circle class="wire-port" cx="340" cy="162" r="3"/><circle class="wire-input" cx="340" cy="206" r="3"/></g><g class="wire-model"><path class="wire-line" d="M412 162 L412 184 L540 184 L540 206"/><path class="wire-arrow" d="M540 199 L536.5 193 L543.5 193 Z"/><circle class="wire-port" cx="412" cy="162" r="3"/><circle class="wire-input" cx="540" cy="206" r="3"/></g><g class="wire-model"><path class="wire-line" d="M140 258 L140 279 L268 279 L268 300"/><path class="wire-arrow" d="M268 293 L264.5 287 L271.5 287 Z"/><circle class="wire-port" cx="140" cy="258" r="3"/><circle class="wire-input" cx="268" cy="300" r="3"/></g><g class="wire-model"><path class="wire-line" d="M340 258 L340 279 L340 279 L340 300"/><path class="wire-arrow" d="M340 293 L336.5 287 L343.5 287 Z"/><circle class="wire-port" cx="340" cy="258" r="3"/><circle class="wire-input" cx="340" cy="300" r="3"/></g><g class="wire-model"><path class="wire-line" d="M540 258 L540 279 L412 279 L412 300"/><path class="wire-arrow" d="M412 293 L408.5 287 L415.5 287 Z"/><circle class="wire-port" cx="540" cy="258" r="3"/><circle class="wire-input" cx="412" cy="300" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 352 L340 367 L340 367 L340 382"/><path class="wire-arrow" d="M340 375 L336.5 369 L343.5 369 Z"/><circle class="wire-port" cx="340" cy="352" r="3"/><circle class="wire-input" cx="340" cy="382" r="3"/></g></svg></div><figcaption>Ask several independent questions about the same input. System One returns typed answers and probabilities that the script can use to rank or filter records.</figcaption></figure>
+ <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/codemode.ts">View source ↗</a>
  <h2 id="classify"><a href="#classify">models.classify &amp; models.complete</a></h2>
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram"><svg class="wire-circuit" viewBox="0 0 680 505" role="img" aria-label="The llm-query test: classify the signal, build a fresh completion prompt from its choice, return the choice, completion and model."><title>The llm-query test: classify the signal, build a fresh completion prompt from its choice, return the choice, completion and model.</title><g class="wire-neutral"><rect class="wire-box" x="226" y="18" width="228" height="52" rx="7"/><text class="wire-node" x="340" y="38">state.text</text><text class="wire-detail" x="340" y="56">&quot;important signal&quot;</text></g><g class="wire-model"><rect class="wire-box" x="215" y="96" width="250" height="52" rx="7"/><text class="wire-node" x="340" y="116">models.classify</text><text class="wire-detail" x="340" y="134">question: keep?</text></g><g class="wire-pure"><rect class="wire-box" x="216" y="176" width="248" height="52" rx="7"/><text class="wire-node" x="340" y="196">s1.answers.keep.choice</text><text class="wire-detail" x="340" y="214">&quot;yes&quot; (test fixture)</text></g><g class="wire-pure"><rect class="wire-box" x="319" y="260" width="252" height="52" rx="7"/><text class="wire-node" x="445" y="280">&quot;Synthesize: &quot; + choice</text><text class="wire-detail" x="445" y="298">fresh prompt</text></g><g class="wire-model"><rect class="wire-box" x="319" y="340" width="252" height="52" rx="7"/><text class="wire-node" x="445" y="360">models.complete</text><text class="wire-detail" x="445" y="378">System Two → llm_query</text></g><g class="wire-neutral"><rect class="wire-box" x="175" y="434" width="330" height="52" rx="7"/><text class="wire-node" x="340" y="454">return { s1, s2, model }</text><text class="wire-detail" x="340" y="472">choice + completion text + model</text></g><g class="wire-neutral"><path class="wire-line" d="M340 70 L340 83 L340 83 L340 96"/><path class="wire-arrow" d="M340 89 L336.5 83 L343.5 83 Z"/><circle class="wire-port" cx="340" cy="70" r="3"/><circle class="wire-input" cx="340" cy="96" r="3"/></g><g class="wire-model"><path class="wire-line" d="M340 148 L340 162 L340 162 L340 176"/><path class="wire-arrow" d="M340 169 L336.5 163 L343.5 163 Z"/><circle class="wire-port" cx="340" cy="148" r="3"/><circle class="wire-input" cx="340" cy="176" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M400 228 L400 244 L445 244 L445 260"/><path class="wire-arrow" d="M445 253 L441.5 247 L448.5 247 Z"/><circle class="wire-port" cx="400" cy="228" r="3"/><circle class="wire-input" cx="445" cy="260" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M445 312 L445 326 L445 326 L445 340"/><path class="wire-arrow" d="M445 333 L441.5 327 L448.5 327 Z"/><circle class="wire-port" cx="445" cy="312" r="3"/><circle class="wire-input" cx="445" cy="340" r="3"/></g><g class="wire-model"><path class="wire-line" d="M445 392 L445 413 L432 413 L432 434"/><path class="wire-arrow" d="M432 427 L428.5 421 L435.5 421 Z"/><circle class="wire-port" cx="445" cy="392" r="3"/><circle class="wire-input" cx="432" cy="434" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M280 228 L280 240 L155 240 L155 410 L248 410 L248 434"/><path class="wire-arrow" d="M248 427 L244.5 421 L251.5 421 Z"/><circle class="wire-port" cx="280" cy="228" r="3"/><circle class="wire-input" cx="248" cy="434" r="3"/></g></svg></div><figcaption>In this test the classifier chooses “yes”. The script sends “Synthesize: yes” to a second model and returns the choice, reply and model ID.</figcaption></figure>
  <div class="snippet"><div>JavaScript · llm-query.test.ts<button type="button" data-copy>Copy</button></div><pre><code>const clf = { provider: &quot;test&quot;, id: &quot;clf&quot; };
 const chat = { provider: &quot;anthropic&quot;, id: &quot;claude-fable-5-2&quot; };
 const s1 = await models.classify(clf, {
@@ -592,10 +723,22 @@ const s1 = await models.classify(clf, {
 const s2 = await models.complete(chat, &quot;Synthesize: &quot; + s1.answers.keep.choice);
 return { s1: s1.answers.keep.choice, s2: s2.text, model: s2.model };</code></pre></div>
  <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/llm-query.test.ts">View source ↗</a>
+ <h2 id="codemode-branch"><a href="#codemode-branch">Escalate only uncertain cases</a></h2>
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram"><svg class="wire-circuit" viewBox="0 0 680 500" role="img" aria-label="Example branch gate: JavaScript accepts confident picks and optionally escalates uncertain picks to a fresh-context completion."><title>Example branch gate: JavaScript accepts confident picks and optionally escalates uncertain picks to a fresh-context completion.</title><g class="wire-neutral"><rect class="wire-box" x="228" y="18" width="224" height="52" rx="7"/><text class="wire-node" x="340" y="38">items[]</text><text class="wire-detail" x="340" y="56">evidence to score</text></g><g class="wire-model"><rect class="wire-box" x="220" y="96" width="240" height="52" rx="7"/><text class="wire-node" x="340" y="116">models.classify</text><text class="wire-detail" x="340" y="134">choice + probabilities</text></g><g class="wire-pure"><rect class="wire-box" x="220" y="176" width="240" height="52" rx="7"/><text class="wire-node" x="340" y="196">◇ confidence gate</text><text class="wire-detail" x="340" y="214">threshold chosen in code</text></g><g class="wire-pure"><rect class="wire-box" x="44" y="270" width="252" height="52" rx="7"/><text class="wire-node" x="170" y="290">accept choice</text><text class="wire-detail" x="170" y="308">confident</text></g><g class="wire-model"><rect class="wire-box" x="384" y="270" width="252" height="52" rx="7"/><text class="wire-node" x="510" y="290">models.complete</text><text class="wire-detail" x="510" y="308">uncertain → fresh context</text></g><g class="wire-pure"><rect class="wire-box" x="219" y="362" width="242" height="52" rx="7"/><text class="wire-node" x="340" y="382">⊕ collect judgments</text><text class="wire-detail" x="340" y="400">preserve chosen result</text></g><g class="wire-neutral"><rect class="wire-box" x="248" y="444" width="184" height="36" rx="7"/><text class="wire-node" x="340" y="467">return summary</text></g><g class="wire-neutral"><path class="wire-line" d="M340 70 L340 83 L340 83 L340 96"/><path class="wire-arrow" d="M340 89 L336.5 83 L343.5 83 Z"/><circle class="wire-port" cx="340" cy="70" r="3"/><circle class="wire-input" cx="340" cy="96" r="3"/></g><g class="wire-model"><path class="wire-line" d="M340 148 L340 162 L340 162 L340 176"/><path class="wire-arrow" d="M340 169 L336.5 163 L343.5 163 Z"/><circle class="wire-port" cx="340" cy="148" r="3"/><circle class="wire-input" cx="340" cy="176" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M276 228 L276 249 L170 249 L170 270"/><path class="wire-arrow" d="M170 263 L166.5 257 L173.5 257 Z"/><circle class="wire-port" cx="276" cy="228" r="3"/><circle class="wire-input" cx="170" cy="270" r="3"/></g><g class="wire-model"><path class="wire-line" d="M404 228 L404 249 L510 249 L510 270"/><path class="wire-arrow" d="M510 263 L506.5 257 L513.5 257 Z"/><circle class="wire-port" cx="404" cy="228" r="3"/><circle class="wire-input" cx="510" cy="270" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M170 322 L170 342 L280 342 L280 362"/><path class="wire-arrow" d="M280 355 L276.5 349 L283.5 349 Z"/><circle class="wire-port" cx="170" cy="322" r="3"/><circle class="wire-input" cx="280" cy="362" r="3"/></g><g class="wire-model"><path class="wire-line" d="M510 322 L510 342 L400 342 L400 362"/><path class="wire-arrow" d="M400 355 L396.5 349 L403.5 349 Z"/><circle class="wire-port" cx="510" cy="322" r="3"/><circle class="wire-input" cx="400" cy="362" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 414 L340 429 L340 429 L340 444"/><path class="wire-arrow" d="M340 437 L336.5 431 L343.5 431 Z"/><circle class="wire-port" cx="340" cy="414" r="3"/><circle class="wire-input" cx="340" cy="444" r="3"/></g></svg></div><figcaption>The script checks the classifier’s confidence against a threshold. Only uncertain cases go to the second model.</figcaption></figure>
+ <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/llm-query.ts">View source ↗</a>
+ <h2 id="codemode-recursive"><a href="#codemode-recursive">Recursive sub-calls</a></h2>
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram"><svg class="wire-circuit" viewBox="0 0 680 438" role="img" aria-label="Recursive System Two: the root creates a recursive child with its own codemode sandbox, which invokes a grandchild; results travel back up under a shared root budget."><title>Recursive System Two: the root creates a recursive child with its own codemode sandbox, which invokes a grandchild; results travel back up under a shared root budget.</title><rect class="wire-boundary" x="22" y="70" width="636" height="356" rx="12"/><text class="wire-boundary-label" x="34" y="90">SHARED ROOT SCRIPT BUDGET</text><g class="wire-pure"><rect class="wire-box" x="53" y="98" width="244" height="52" rx="7"/><text class="wire-node" x="175" y="118">Root codemode</text><text class="wire-detail" x="175" y="136">parent script</text></g><g class="wire-model"><rect class="wire-box" x="53" y="180" width="244" height="52" rx="7"/><text class="wire-node" x="175" y="200">tools.llm_query</text><text class="wire-detail" x="175" y="218">recursive: true</text></g><g class="wire-pure"><rect class="wire-box" x="53" y="268" width="244" height="52" rx="7"/><text class="wire-node" x="175" y="288">Child codemode</text><text class="wire-detail" x="175" y="306">tools + models + further calls</text></g><g class="wire-model"><rect class="wire-box" x="53" y="356" width="244" height="52" rx="7"/><text class="wire-node" x="175" y="376">models.complete</text><text class="wire-detail" x="175" y="394">grandchild judgment</text></g><g class="wire-pure"><rect class="wire-box" x="389" y="356" width="232" height="52" rx="7"/><text class="wire-node" x="505" y="376">Child return</text><text class="wire-detail" x="505" y="394">compact result</text></g><g class="wire-pure"><rect class="wire-box" x="389" y="180" width="232" height="52" rx="7"/><text class="wire-node" x="505" y="200">Root return</text><text class="wire-detail" x="505" y="218">child result + local data</text></g><g class="wire-neutral"><rect class="wire-box" x="389" y="4" width="232" height="52" rx="7"/><text class="wire-node" x="505" y="24">Thread model</text><text class="wire-detail" x="505" y="42">receives final output</text></g><g class="wire-pure"><path class="wire-line" d="M175 150 L175 165 L175 165 L175 180"/><path class="wire-arrow" d="M175 173 L171.5 167 L178.5 167 Z"/><circle class="wire-port" cx="175" cy="150" r="3"/><circle class="wire-input" cx="175" cy="180" r="3"/></g><g class="wire-model"><path class="wire-line" d="M175 232 L175 250 L175 250 L175 268"/><path class="wire-arrow" d="M175 261 L171.5 255 L178.5 255 Z"/><circle class="wire-port" cx="175" cy="232" r="3"/><circle class="wire-input" cx="175" cy="268" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M175 320 L175 338 L175 338 L175 356"/><path class="wire-arrow" d="M175 349 L171.5 343 L178.5 343 Z"/><circle class="wire-port" cx="175" cy="320" r="3"/><circle class="wire-input" cx="175" cy="356" r="3"/></g><g class="wire-model"><path class="wire-line" d="M297 382 L343 382 L389 382"/><path class="wire-arrow" d="M382 382 L376 385.5 L376 378.5 Z"/><circle class="wire-port" cx="297" cy="382" r="3"/><circle class="wire-input" cx="389" cy="382" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M505 356 L505 294 L505 232"/><path class="wire-arrow" d="M505 239 L508.5 245 L501.5 245 Z"/><circle class="wire-port" cx="505" cy="356" r="3"/><circle class="wire-input" cx="505" cy="232" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M505 180 L505 118 L505 56"/><path class="wire-arrow" d="M505 63 L508.5 69 L501.5 69 Z"/><circle class="wire-port" cx="505" cy="180" r="3"/><circle class="wire-input" cx="505" cy="56" r="3"/></g></svg></div><figcaption>Follow the calls down the left and their results up the right. A child can run its own script, and all System Two calls share the original script’s limits on calls and spending.</figcaption></figure>
+ <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/llm-query.ts">View source ↗</a>
+ <h2 id="codemode-replay"><a href="#codemode-replay">Durable execution and replay</a></h2>
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram"><svg class="wire-circuit" viewBox="0 0 680 380" role="img" aria-label="Crash replay: completed outputs are replayed from the journal, interrupted reads may run again, and interrupted writes are reported rather than repeated."><title>Crash replay: completed outputs are replayed from the journal, interrupted reads may run again, and interrupted writes are reported rather than repeated.</title><g class="wire-neutral"><rect class="wire-box" x="222" y="18" width="236" height="52" rx="7"/><text class="wire-node" x="340" y="38">Restart script</text><text class="wire-detail" x="340" y="56">durable execution journal</text></g><g class="wire-neutral"><rect class="wire-box" x="47" y="116" width="186" height="52" rx="7"/><text class="wire-node" x="140" y="136">Completed call</text><text class="wire-detail" x="140" y="154">saved result</text></g><g class="wire-read"><rect class="wire-box" x="247" y="116" width="186" height="52" rx="7"/><text class="wire-node" x="340" y="136">Interrupted read</text><text class="wire-detail" x="340" y="154">replay-safe</text></g><g class="wire-write"><rect class="wire-box" x="447" y="116" width="186" height="52" rx="7"/><text class="wire-node" x="540" y="136">Interrupted write</text><text class="wire-detail" x="540" y="154">unsafe to replay</text></g><g class="wire-pure"><rect class="wire-box" x="47" y="212" width="186" height="52" rx="7"/><text class="wire-node" x="140" y="232">Replay result</text><text class="wire-detail" x="140" y="250">no new effect</text></g><g class="wire-read"><rect class="wire-box" x="247" y="212" width="186" height="52" rx="7"/><text class="wire-node" x="340" y="232">May rerun read</text><text class="wire-detail" x="340" y="250">read again</text></g><g class="wire-write"><rect class="wire-box" x="447" y="212" width="186" height="52" rx="7"/><text class="wire-node" x="540" y="232">Report interrupted</text><text class="wire-detail" x="540" y="250">do not repeat write</text></g><g class="wire-neutral"><rect class="wire-box" x="201" y="308" width="278" height="52" rx="7"/><text class="wire-node" x="340" y="328">Script / model resumes</text><text class="wire-detail" x="340" y="346">with results or interruption</text></g><g class="wire-neutral"><path class="wire-line" d="M270 70 L270 93 L140 93 L140 116"/><path class="wire-arrow" d="M140 109 L136.5 103 L143.5 103 Z"/><circle class="wire-port" cx="270" cy="70" r="3"/><circle class="wire-input" cx="140" cy="116" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 70 L340 93 L340 93 L340 116"/><path class="wire-arrow" d="M340 109 L336.5 103 L343.5 103 Z"/><circle class="wire-port" cx="340" cy="70" r="3"/><circle class="wire-input" cx="340" cy="116" r="3"/></g><g class="wire-write"><path class="wire-line" d="M410 70 L410 93 L540 93 L540 116"/><path class="wire-arrow" d="M540 109 L536.5 103 L543.5 103 Z"/><circle class="wire-port" cx="410" cy="70" r="3"/><circle class="wire-input" cx="540" cy="116" r="3"/></g><g class="wire-neutral"><path class="wire-line" d="M140 168 L140 190 L140 190 L140 212"/><path class="wire-arrow" d="M140 205 L136.5 199 L143.5 199 Z"/><circle class="wire-port" cx="140" cy="168" r="3"/><circle class="wire-input" cx="140" cy="212" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 168 L340 190 L340 190 L340 212"/><path class="wire-arrow" d="M340 205 L336.5 199 L343.5 199 Z"/><circle class="wire-port" cx="340" cy="168" r="3"/><circle class="wire-input" cx="340" cy="212" r="3"/></g><g class="wire-write"><path class="wire-line" d="M540 168 L540 190 L540 190 L540 212"/><path class="wire-arrow" d="M540 205 L536.5 199 L543.5 199 Z"/><circle class="wire-port" cx="540" cy="168" r="3"/><circle class="wire-input" cx="540" cy="212" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M140 264 L140 286 L268 286 L268 308"/><path class="wire-arrow" d="M268 301 L264.5 295 L271.5 295 Z"/><circle class="wire-port" cx="140" cy="264" r="3"/><circle class="wire-input" cx="268" cy="308" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 264 L340 286 L340 286 L340 308"/><path class="wire-arrow" d="M340 301 L336.5 295 L343.5 295 Z"/><circle class="wire-port" cx="340" cy="264" r="3"/><circle class="wire-input" cx="340" cy="308" r="3"/></g><g class="wire-write"><path class="wire-line" d="M540 264 L540 286 L412 286 L412 308"/><path class="wire-arrow" d="M412 301 L408.5 295 L415.5 295 Z"/><circle class="wire-port" cx="540" cy="264" r="3"/><circle class="wire-input" cx="412" cy="308" r="3"/></g></svg></div><figcaption>After a restart, Log reuses saved results and can retry unfinished reads. For an interrupted write, edit or shell command, the script receives an interruption notice.</figcaption></figure>
+ <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/codemode.ts">View source ↗</a>
+ <h2 id="codemode-live-wiring"><a href="#codemode-live-wiring">Wiring in Log</a></h2>
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable Log screenshot"><a href="shots/wiring.png" title="Open the full-size screenshot"><img src="shots/wiring.png" loading="lazy" decoding="async" width="1280" height="860" alt="Log’s actual Code Mode split view: JavaScript on the left and nested SQL and System One wiring on the right"></a></div><figcaption>Log’s circuit inspector shows a sample run with synthetic data. The script checks 12 issues, flags 3 for review and updates the triage note. Open the image to inspect the code and wiring at full size.</figcaption></figure>
+ <a class="source" href="https://github.com/mcembalest/log/blob/main/web/src/components/Codemode.tsx">View source ↗</a>
  <p><a href="#cfg-codemode">Codemode &amp; sub-calls</a></p>
  <footer><a href="#architecture">← Architecture</a>
  <a class="next" href="#activity">Activity and plugins →</a></footer></section>
-<section id="activity" data-file="server/activity.ts">
+<section id="activity" data-file="server/activity.ts" hidden>
  <div class="eyebrow">Guides</div><h1 tabindex="-1">Activity and plugins</h1>
 
  <blockquote class="lead">In general, when threads are proactive because they are just clearly reacting to context and suggesting work &amp; ideas that clearly align with my goals, really anything that literally ‘aligns with my goals’ is in the spirit of goal orientation.</blockquote>
@@ -604,37 +747,37 @@ return { s1: s1.answers.keep.choice, s2: s2.text, model: s2.model };</code></pre
  <p><a href="#activity.mutedRooms">activity.mutedRooms</a> · <a href="#activity.mutedThreads">activity.mutedThreads</a></p>
  <h2 id="plugins"><a href="#plugins">Plugins</a></h2>
  <p><a href="#system.plugins"><code>system.plugins</code></a> · Optional personal integrations loaded on startup.</p>
- <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody><tr><td><code>tweets</code></td><td>Tweet cards</td></tr>
-<tr><td><code>sharing</code></td><td>Shared pages</td></tr>
-<tr><td><code>reading</code></td><td>Reading position</td></tr>
-<tr><td><code>scan</code></td><td>Scan panel</td></tr>
-<tr><td><code>night</code></td><td>Nightly routine</td></tr>
-<tr><td><code>voice</code></td><td>Voice inbox</td></tr></tbody></table>
+ <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody><tr id="plugin-tweets"><td><code>tweets</code></td><td>Tweet cards</td></tr>
+<tr id="plugin-sharing"><td><code>sharing</code></td><td>Shared pages</td></tr>
+<tr id="plugin-reading"><td><code>reading</code></td><td>Reading position</td></tr>
+<tr id="plugin-scan"><td><code>scan</code></td><td>Scan panel</td></tr>
+<tr id="plugin-night"><td><code>night</code></td><td>Nightly routine</td></tr>
+<tr id="plugin-voice"><td><code>voice</code></td><td>Voice inbox</td></tr></tbody></table>
  <footer><a href="#codemode">← Code Mode</a>
  <a class="next" href="#models">Models and workers →</a></footer></section>
-<section id="models" data-file="harness/models.ts">
+<section id="models" data-file="harness/model-catalog.ts" hidden>
  <div class="eyebrow">Guides</div><h1 tabindex="-1">Models and workers</h1>
 
  <blockquote class="lead">We need to be clear that the goal of a thread harness is to be the most efficient thing yet most observant and recollective. These goals are in tension and we must be cost conscious while realizing where investment produces insanely valuable compounding returns.</blockquote>
  <h2 id="thread-models"><a href="#thread-models">Thread models</a></h2>
  <p><a href="#threads.model">What answers you, here and in every thread</a> · <a href="#cfg-backup">When a model is down</a></p>
- <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody><tr><td><code>Opus</code></td><td><code>anthropic</code></td><td><code>claude-opus-5-6</code></td></tr>
-<tr><td><code>Fable</code></td><td><code>anthropic</code></td><td><code>claude-fable-5-2</code></td></tr>
-<tr><td><code>NeonApi</code></td><td><code>google</code></td><td><code>gemini-4-neon</code></td></tr>
-<tr><td><code>Neon</code></td><td><code>agy</code></td><td><code>gemini-4-neon</code></td></tr>
-<tr><td><code>GPT</code></td><td><code>openai</code></td><td><code>gpt-6.2-sol</code></td></tr></tbody></table>
+ <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody><tr id="thread-Opus"><td><code>Opus</code></td><td><code>anthropic</code></td><td><code>claude-opus-5-6</code></td></tr>
+<tr id="thread-Fable"><td><code>Fable</code></td><td><code>anthropic</code></td><td><code>claude-fable-5-2</code></td></tr>
+<tr id="thread-NeonApi"><td><code>NeonApi</code></td><td><code>google</code></td><td><code>gemini-4-neon</code></td></tr>
+<tr id="thread-Neon"><td><code>Neon</code></td><td><code>agy</code></td><td><code>gemini-4-neon</code></td></tr>
+<tr id="thread-GPT"><td><code>GPT</code></td><td><code>openai</code></td><td><code>gpt-6.2-sol</code></td></tr></tbody></table>
  <h2 id="worker-models"><a href="#worker-models">Worker and nightly models</a></h2>
  <blockquote>Yeah so a very productive harmony should exist between rexcel as a worker substrate, artifacts as my products, and todos as the important high level tracking system, scheduling and overnight work should obviously exist in the interplay between these systems.</blockquote>
  <p><a href="#cfg-workers">Workers</a> · <a href="#cfg-nightly">Nightly jobs</a></p>
- <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody><tr><td><code>sonnet</code></td><td>Sonnet 5.6</td><td><code>Claude Code</code></td><td>Work &amp; Personal</td></tr>
-<tr><td><code>opus</code></td><td>Opus 5.6</td><td><code>Claude Code</code></td><td>Work &amp; Personal</td></tr>
-<tr><td><code>haiku</code></td><td>Haiku 5.5</td><td><code>Claude Code</code></td><td>Work &amp; Personal</td></tr>
-<tr><td><code>helium</code></td><td>Gemini 4 Helium</td><td><code>pi (Gemini API key)</code></td><td>Work &amp; Personal</td></tr>
-<tr><td><code>neon</code></td><td>Gemini 4 Neon</td><td><code>pi (Gemini API key)</code></td><td>Work &amp; Personal</td></tr></tbody></table>
+ <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody><tr id="worker-sonnet"><td><code>sonnet</code></td><td>Sonnet 5.6</td><td><code>Claude Code</code></td><td>Work &amp; Personal</td></tr>
+<tr id="worker-opus"><td><code>opus</code></td><td>Opus 5.6</td><td><code>Claude Code</code></td><td>Work &amp; Personal</td></tr>
+<tr id="worker-haiku"><td><code>haiku</code></td><td>Haiku 5.5</td><td><code>Claude Code</code></td><td>Work &amp; Personal</td></tr>
+<tr id="worker-helium"><td><code>helium</code></td><td>Gemini 4 Helium</td><td><code>pi (Gemini API key)</code></td><td>Work &amp; Personal</td></tr>
+<tr id="worker-neon"><td><code>neon</code></td><td>Gemini 4 Neon</td><td><code>pi (Gemini API key)</code></td><td>Work &amp; Personal</td></tr></tbody></table>
  <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/drivers.ts">View source ↗</a>
  <footer><a href="#activity">← Activity and plugins</a>
  <a class="next" href="#config-reference">Configuration reference →</a></footer></section>
-<section id="config-reference" data-file="server/config.ts">
+<section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
  <p class="lead"><code>config.json</code> · 78 settings</p>
@@ -646,7 +789,7 @@ bun server/config.ts apply my.json</code></pre></div>
  <div class="links"><a href="#cfg-activity">Global activity<span>Which rooms, threads, plugins and nightly jobs run on their own</span></a><a href="#cfg-threads">Threads<span>What answers you, here and in every thread</span></a><a href="#cfg-workers">Workers<span>What runs a job that doesn't say</span></a><a href="#cfg-nightly">Nightly jobs<span>The jobs Log starts on its own each night</span></a><a href="#cfg-backup">When a model is down<span>Which model takes over, and for how long</span></a><a href="#cfg-routing">Account routing (shadow)<span>Shadow-only domain assignment for Usage and dry-run routing plans; never switches live models or runs probes</span></a><a href="#cfg-codemode">Codemode &amp; sub-calls<span>Budgets and parallelism for scripts and child models</span></a><a href="#cfg-limits">Limits and alerts<span>How much waits on you, and what counts as expensive</span></a><a href="#cfg-memory">Memory<span>What Log looks up before it answers</span></a><a href="#cfg-local">Local model<span>A model running on your own machine</span></a><a href="#cfg-backups">Backups<span>Daily local snapshots and encrypted off-machine R2 backups</span></a><a href="#cfg-wiring">Connections<span>The outside services Log is wired to</span></a><a href="#cfg-system">System<span>Plugins, ports, timezone and Rex session</span></a><a href="#cfg-places">Folders<span>Where Log's files live, relative to your home folder</span></a><a href="#cfg-organs">Organ threads<span>Which thread ID plays each organ's role (0 = unset)</span></a></div>
  <footer><a href="#models">← Models and workers</a>
  <a class="next" href="#cfg-activity">Global activity →</a></footer></section>
-<section id="cfg-activity" data-file="server/config.ts">
+<section id="cfg-activity" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Global activity</h1>
  <p class="lead">Which rooms, threads, plugins and nightly jobs run on their own</p><article>
    <h2 id="activity.mutedRooms"><a href="#activity.mutedRooms">activity.mutedRooms</a></h2>
@@ -662,7 +805,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#config-reference">← Configuration reference</a>
  <a class="next" href="#cfg-threads">Threads →</a></footer></section>
-<section id="cfg-threads" data-file="server/config.ts">
+<section id="cfg-threads" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Threads</h1>
  <p class="lead">What answers you, here and in every thread</p><article>
    <h2 id="threads.feedbackIndex"><a href="#threads.feedbackIndex">threads.feedbackIndex</a></h2>
@@ -738,7 +881,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-activity">← Global activity</a>
  <a class="next" href="#cfg-workers">Workers →</a></footer></section>
-<section id="cfg-workers" data-file="server/config.ts">
+<section id="cfg-workers" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Workers</h1>
  <p class="lead">What runs a job that doesn't say</p><article>
    <h2 id="workers.model"><a href="#workers.model">workers.model</a></h2>
@@ -754,7 +897,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-threads">← Threads</a>
  <a class="next" href="#cfg-nightly">Nightly jobs →</a></footer></section>
-<section id="cfg-nightly" data-file="server/config.ts">
+<section id="cfg-nightly" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Nightly jobs</h1>
  <p class="lead">The jobs Log starts on its own each night</p><article>
    <h2 id="nightly.on"><a href="#nightly.on">nightly.on</a></h2>
@@ -788,7 +931,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-workers">← Workers</a>
  <a class="next" href="#cfg-backup">When a model is down →</a></footer></section>
-<section id="cfg-backup" data-file="server/config.ts">
+<section id="cfg-backup" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">When a model is down</h1>
  <p class="lead">Which model takes over, and for how long</p><article>
    <h2 id="backup.on"><a href="#backup.on">backup.on</a></h2>
@@ -816,7 +959,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-nightly">← Nightly jobs</a>
  <a class="next" href="#cfg-routing">Account routing (shadow) →</a></footer></section>
-<section id="cfg-routing" data-file="server/config.ts">
+<section id="cfg-routing" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Account routing (shadow)</h1>
  <p class="lead">Shadow-only domain assignment for Usage and dry-run routing plans; never switches live models or runs probes</p><article>
    <h2 id="routing.mode"><a href="#routing.mode">routing.mode</a></h2>
@@ -856,7 +999,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-backup">← When a model is down</a>
  <a class="next" href="#cfg-codemode">Codemode &amp; sub-calls →</a></footer></section>
-<section id="cfg-codemode" data-file="server/config.ts">
+<section id="cfg-codemode" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Codemode &amp; sub-calls</h1>
  <p class="lead">Budgets and parallelism for scripts and child models</p><article>
    <h2 id="codemode.maxOutputTokens"><a href="#codemode.maxOutputTokens">codemode.maxOutputTokens</a></h2>
@@ -902,7 +1045,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-routing">← Account routing (shadow)</a>
  <a class="next" href="#cfg-limits">Limits and alerts →</a></footer></section>
-<section id="cfg-limits" data-file="server/config.ts">
+<section id="cfg-limits" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Limits and alerts</h1>
  <p class="lead">How much waits on you, and what counts as expensive</p><article>
    <h2 id="limits.gates"><a href="#limits.gates">limits.gates</a></h2>
@@ -924,7 +1067,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-codemode">← Codemode &amp; sub-calls</a>
  <a class="next" href="#cfg-memory">Memory →</a></footer></section>
-<section id="cfg-memory" data-file="server/config.ts">
+<section id="cfg-memory" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Memory</h1>
  <p class="lead">What Log looks up before it answers</p><article>
    <h2 id="memory.recall"><a href="#memory.recall">memory.recall</a></h2>
@@ -934,7 +1077,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-limits">← Limits and alerts</a>
  <a class="next" href="#cfg-local">Local model →</a></footer></section>
-<section id="cfg-local" data-file="server/config.ts">
+<section id="cfg-local" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Local model</h1>
  <p class="lead">A model running on your own machine</p><article>
    <h2 id="local.url"><a href="#local.url">local.url</a></h2>
@@ -980,7 +1123,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-memory">← Memory</a>
  <a class="next" href="#cfg-backups">Backups →</a></footer></section>
-<section id="cfg-backups" data-file="server/config.ts">
+<section id="cfg-backups" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Backups</h1>
  <p class="lead">Daily local snapshots and encrypted off-machine R2 backups</p><article>
    <h2 id="backups.r2Bucket"><a href="#backups.r2Bucket">backups.r2Bucket</a></h2>
@@ -996,7 +1139,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-local">← Local model</a>
  <a class="next" href="#cfg-wiring">Connections →</a></footer></section>
-<section id="cfg-wiring" data-file="server/config.ts">
+<section id="cfg-wiring" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Connections</h1>
  <p class="lead">The outside services Log is wired to</p><article>
    <h2 id="wiring.deadman"><a href="#wiring.deadman">wiring.deadman</a></h2>
@@ -1030,7 +1173,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-backups">← Backups</a>
  <a class="next" href="#cfg-system">System →</a></footer></section>
-<section id="cfg-system" data-file="server/config.ts">
+<section id="cfg-system" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">System</h1>
  <p class="lead">Plugins, ports, timezone and Rex session</p><article>
    <h2 id="system.plugins"><a href="#system.plugins">system.plugins</a></h2>
@@ -1070,7 +1213,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-wiring">← Connections</a>
  <a class="next" href="#cfg-places">Folders →</a></footer></section>
-<section id="cfg-places" data-file="server/config.ts">
+<section id="cfg-places" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Folders</h1>
  <p class="lead">Where Log's files live, relative to your home folder</p><article>
    <h2 id="places.state"><a href="#places.state">places.state</a></h2>
@@ -1116,7 +1259,7 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-system">← System</a>
  <a class="next" href="#cfg-organs">Organ threads →</a></footer></section>
-<section id="cfg-organs" data-file="server/config.ts">
+<section id="cfg-organs" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Organ threads</h1>
  <p class="lead">Which thread ID plays each organ's role (0 = unset)</p><article>
    <h2 id="organs.room"><a href="#organs.room">organs.room</a></h2>
@@ -1174,13 +1317,13 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
  <footer><a href="#cfg-places">← Folders</a>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
-<section id="module-reference" data-file="scripts/build-docs.ts">
+<section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">105 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>32 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>19 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>20 modules · <code>usage/</code></span></a></div>
+ <p class="lead">106 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>32 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>20 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>20 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
-<section id="mod-server" data-file="server">
+<section id="mod-server" data-file="server" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Server &amp; Config</h1>
  <p class="lead">32 modules · <code>server/</code></p><article>
   <h2 id="server/activity.ts"><a href="#server/activity.ts">server/activity.ts</a></h2>
@@ -1512,9 +1655,9 @@ same Web Push subscriptions the server keeps, then once more when Log answers ag
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/watchdog.ts">View source ↗</a></article>
  <footer><a href="#module-reference">← Module reference</a>
  <a class="next" href="#mod-harness">Harness &amp; Models →</a></footer></section>
-<section id="mod-harness" data-file="harness">
+<section id="mod-harness" data-file="harness" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Harness &amp; Models</h1>
- <p class="lead">19 modules · <code>harness/</code></p><article>
+ <p class="lead">20 modules · <code>harness/</code></p><article>
   <h2 id="harness/account-routing.ts"><a href="#harness/account-routing.ts">harness/account-routing.ts</a></h2>
   <p>Account-aware routing: a declarative registry over six orthogonal axes (account, payer, model, harness, compute
 host, data domain), a deterministic validator, a no-spend dry-run planner, an entitlement-aware failover-chain
@@ -1681,6 +1824,12 @@ Protocol: MCP over stdio, one JSON-RPC message per line.</p>
 
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/mcp-shim.ts">View source ↗</a></article>
 <article>
+  <h2 id="harness/model-catalog.ts"><a href="#harness/model-catalog.ts">harness/model-catalog.ts</a></h2>
+  <p>Thread aliases and worker choices shared by the harness and the public docs.
+Keep these declarations independent of provider initialization and instance state.</p>
+  <details><summary>Exports (4)</summary><code>NEON</code> <code>ModelRef</code> <code>MODELS</code> <code>WORKER_MODELS</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/model-catalog.ts">View source ↗</a></article>
+<article>
   <h2 id="harness/refs.ts"><a href="#harness/refs.ts">harness/refs.ts</a></h2>
   <p>A message between threads carries checks, not claims (docs/threads.md): each ref names something the receiver could
 look at itself, and it is checked when sent, so the receiver reads &quot;✓ commit 249751f in ~/Code/log-server&quot; instead of
@@ -1735,7 +1884,7 @@ The config's threads.trim turns it off.</p>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/view.ts">View source ↗</a></article>
  <footer><a href="#mod-server">← Server &amp; Config</a>
  <a class="next" href="#mod-workers">Workers &amp; Containment →</a></footer></section>
-<section id="mod-workers" data-file="workers">
+<section id="mod-workers" data-file="workers" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Workers &amp; Containment</h1>
  <p class="lead">17 modules · <code>workers/</code></p><article>
   <h2 id="workers/capacity.ts"><a href="#workers/capacity.ts">workers/capacity.ts</a></h2>
@@ -2083,7 +2232,7 @@ only when asked for by name ({allowMacro: true}). Each write is logged to $REXCE
   <a class="source" href="https://github.com/mcembalest/log/blob/main/workers/sheet.ts">View source ↗</a></article>
  <footer><a href="#mod-harness">← Harness &amp; Models</a>
  <a class="next" href="#mod-artifacts">Artifacts &amp; Rooms →</a></footer></section>
-<section id="mod-artifacts" data-file="artifacts">
+<section id="mod-artifacts" data-file="artifacts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Artifacts &amp; Rooms</h1>
  <p class="lead">7 modules · <code>artifacts/</code></p><article>
   <h2 id="artifacts/artifacts.ts"><a href="#artifacts/artifacts.ts">artifacts/artifacts.ts</a></h2>
@@ -2166,7 +2315,7 @@ its full length, so the view truncates what is large and fetches the rest when i
   <a class="source" href="https://github.com/mcembalest/log/blob/main/artifacts/raw.ts">View source ↗</a></article>
  <footer><a href="#mod-workers">← Workers &amp; Containment</a>
  <a class="next" href="#mod-memory">Memory &amp; Standing →</a></footer></section>
-<section id="mod-memory" data-file="memory">
+<section id="mod-memory" data-file="memory" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Memory &amp; Standing</h1>
  <p class="lead">7 modules · <code>memory/</code></p><article>
   <h2 id="memory/history.ts"><a href="#memory/history.ts">memory/history.ts</a></h2>
@@ -2276,7 +2425,7 @@ section that changed, so a change re-sends this section alone.</p><p>  bun stand
   <a class="source" href="https://github.com/mcembalest/log/blob/main/memory/standing.ts">View source ↗</a></article>
  <footer><a href="#mod-artifacts">← Artifacts &amp; Rooms</a>
  <a class="next" href="#mod-todos">Todos &amp; Gates →</a></footer></section>
-<section id="mod-todos" data-file="todos">
+<section id="mod-todos" data-file="todos" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Todos &amp; Gates</h1>
  <p class="lead">3 modules · <code>todos/</code></p><article>
   <h2 id="todos/owners.ts"><a href="#todos/owners.ts">todos/owners.ts</a></h2>
@@ -2313,7 +2462,7 @@ messages, and jobs for a todo modal).</p>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/view.ts">View source ↗</a></article>
  <footer><a href="#mod-memory">← Memory &amp; Standing</a>
  <a class="next" href="#mod-usage">Usage &amp; Telemetry →</a></footer></section>
-<section id="mod-usage" data-file="usage">
+<section id="mod-usage" data-file="usage" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Usage &amp; Telemetry</h1>
  <p class="lead">20 modules · <code>usage/</code></p><article>
   <h2 id="usage/claudecode.ts"><a href="#usage/claudecode.ts">usage/claudecode.ts</a></h2>
@@ -2654,36 +2803,50 @@ function link(label, id) {
 	a.textContent = label;
 	return a;
 }
-const index = [];
-for (const page of pages) {
-	const title = page.querySelector("h1").textContent;
-	index.push({
-		id: page.id,
-		title,
-		group: page.querySelector(".eyebrow").textContent,
-		text: page.querySelector(".lead").textContent,
-	});
-	for (const h of page.querySelectorAll("h2")) {
-		let text = "";
-		for (let n = h.nextElementSibling; n && n.tagName !== "H2"; n = n.nextElementSibling) {
-			if (!["TABLE", "FOOTER"].includes(n.tagName)) text += " " + n.textContent;
+// Build once on first search. Deep links (including model rows) exist in the HTML.
+let index;
+function buildIndex() {
+	const entries = [];
+	function add(id, title, group, text) {
+		const key = title.toLowerCase();
+		entries.push({ id, title, group, key, haystack: [key, group, text].join(" ").toLowerCase() });
+	}
+	for (const page of pages) {
+		const title = page.querySelector("h1").textContent;
+		add(page.id, title, page.querySelector(".eyebrow").textContent, page.querySelector(".lead")?.textContent);
+		for (const h of page.querySelectorAll("h2")) {
+			let text = "";
+			for (let n = h.nextElementSibling; n && n.tagName !== "H2"; n = n.nextElementSibling) {
+				if (!["TABLE", "FOOTER"].includes(n.tagName)) text += " " + n.textContent;
+			}
+			add(h.id, h.textContent, title, text);
 		}
-		index.push({ id: h.id, title: h.textContent, group: title, text });
+		for (const row of page.querySelectorAll("table[data-group] tbody tr")) {
+			add(row.id, row.cells[0].textContent, title, [...row.cells].map((c) => c.textContent).join(" "));
+		}
 	}
-	for (const row of page.querySelectorAll("table[data-group] tbody tr")) {
-		const name = row.cells[0].textContent;
-		row.id = row.closest("table").dataset.group + "-" + name.replace(/[^a-z0-9-]/gi, "-");
-		index.push({ id: row.id, title: name, group: title, text: [...row.cells].map((c) => c.textContent).join(" ") });
-	}
+	return entries;
 }
+let visiblePage, outline = [], activeLink, frame;
 function updateOutline() {
-	const links = [...aside.querySelectorAll('a[href^="#"]')];
-	const current = links.filter((a) => document.getElementById(a.hash.slice(1)).getBoundingClientRect().top < 120).pop();
-	for (const a of links) a.classList.toggle("active", a === current);
+	frame = undefined;
+	let current;
+	// Headings are ordered vertically. Only measure the few needed to locate the active one.
+	let low = 0, high = outline.length;
+	while (low < high) {
+		const mid = (low + high) >>> 1;
+		if (outline[mid].heading.getBoundingClientRect().top < 120) low = mid + 1;
+		else high = mid;
+	}
+	current = outline[low - 1]?.link;
+	if (current === activeLink) return;
+	activeLink?.classList.remove("active");
+	current?.classList.add("active");
+	activeLink = current;
 }
-function route() {
-	const target = document.getElementById(location.hash.slice(1));
-	const page = target?.closest("section") || pages[0];
+function showPage(page) {
+	if (visiblePage === page) return;
+	visiblePage = page;
 	pages.forEach((p) => (p.hidden = p !== page));
 	const title = page.querySelector("h1");
 	document.title = title.textContent + " · Log Docs";
@@ -2696,10 +2859,11 @@ function route() {
 	}
 	aside.replaceChildren();
 	const headings = page.querySelectorAll("h2");
+	outline = [...headings].map((heading) => ({ heading, link: link(heading.textContent, heading.id) }));
 	if (headings.length) {
 		const label = document.createElement("strong");
 		label.textContent = "On this page";
-		aside.append(label, ...[...headings].map((h) => link(h.textContent, h.id)), document.createElement("hr"));
+		aside.append(label, ...outline.map((item) => item.link), document.createElement("hr"));
 	}
 	const source = link("View source ↗", "");
 	source.href =
@@ -2709,28 +2873,28 @@ function route() {
 		page.dataset.file;
 	aside.append(source);
 	aside.scrollTop = 0;
+}
+function route() {
+	const target = document.getElementById(location.hash.slice(1));
+	const page = target?.closest("section") || pages[0];
+	showPage(page);
 	if (target && target !== page && page.contains(target)) target.scrollIntoView();
 	else window.scrollTo(0, 0);
 	updateOutline();
 }
 window.addEventListener("hashchange", route);
-window.addEventListener("scroll", updateOutline, { passive: true });
+window.addEventListener("scroll", () => {
+	if (frame === undefined && aside.clientWidth) frame = requestAnimationFrame(updateOutline);
+}, { passive: true });
+window.addEventListener("resize", updateOutline);
 route();
 function search() {
 	const q = input.value.trim().toLowerCase();
 	const terms = q.split(/\s+/);
 	results.replaceChildren();
-	const matches = index.filter((item) =>
-		terms.every((t) => (item.title + " " + item.group + " " + item.text).toLowerCase().includes(t)),
-	);
-	const score = (item) =>
-		item.title.toLowerCase() === q
-			? 0
-			: item.title.toLowerCase().startsWith(q)
-				? 1
-				: item.title.toLowerCase().includes(q)
-					? 2
-					: 3;
+	index ??= buildIndex();
+	const matches = q ? index.filter((item) => terms.every((term) => item.haystack.includes(term))) : index;
+	const score = (item) => item.key === q ? 0 : item.key.startsWith(q) ? 1 : item.key.includes(q) ? 2 : 3;
 	if (q) matches.sort((a, b) => score(a) - score(b));
 	for (const item of matches.slice(0, q ? 60 : 8)) {
 		const a = link(item.title, item.id),
