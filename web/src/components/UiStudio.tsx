@@ -4,10 +4,11 @@
 import { useCallback, useEffect, useState } from "react"
 import { ArrowUpRight, Compass, ExternalLink, Folder, Layers, RefreshCw, RotateCcw, X } from "lucide-react"
 import { openArtifact, useRootRoomId } from "@/components/ArtifactCard"
+import { DesignKitShowcase } from "@/components/DesignKitShowcase"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
-import { closeAll, LIBRARY, openModal, type Modal } from "@/lib/modals"
+import { closeAll, openModal, parse } from "@/lib/modals"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
@@ -41,27 +42,13 @@ type StudioData = {
   todos: { id: string; text: string; status: string; next?: string; outcome?: string }[]
 }
 
-const HASH_MODAL: Record<string, Modal | "main"> = {
-  "": "main",
-  "#topos": { kind: "topos" },
-  "#topos/files": { kind: "topos", tab: "files" },
-  "#topos/sheaf": { kind: "topos", tab: "sheaf" },
-  "#topos/explorer": { kind: "topos", tab: "explorer" },
-  "#todos": { kind: "todos" },
-  "#cost": { kind: "cost" },
-  "#sheet": { kind: "system", tab: "workers" },
-  "#memory": { kind: "system", tab: "memory" },
-  "#artifacts": { kind: "topos", tab: "files" },
-  "#library": { kind: "file", path: LIBRARY },
-  "#system": { kind: "system" },
-  "#teach/log": { kind: "teach", topic: "log" },
-  "#teach/explorer": { kind: "topos", tab: "explorer" },
-}
-
 const openHash = (hash: string) => {
-  const target = HASH_MODAL[hash]
-  if (target === "main") closeAll()
-  else if (target) openModal(target)
+  if (!hash) {
+    closeAll()
+    return
+  }
+  const target = parse(hash)
+  if (target) openModal(target)
 }
 
 const readFlag = (key: string) => {
@@ -75,10 +62,16 @@ const readFlag = (key: string) => {
 
 const writeFlag = (key: string, on: boolean) => {
   try {
-    // eslint-disable-next-line no-restricted-properties -- developer switches (lib/preview.ts)
-    if (on) localStorage.removeItem(key)
-    else localStorage.setItem(key, "0")
-  } catch {}
+    if (on) {
+      // eslint-disable-next-line no-restricted-properties -- developer switches (lib/preview.ts)
+      localStorage.removeItem(key)
+    } else {
+      // eslint-disable-next-line no-restricted-properties -- developer switches (lib/preview.ts)
+      localStorage.setItem(key, "0")
+    }
+  } catch {
+    // ignore storage failures in private browsing
+  }
 }
 
 let cachedStudio: StudioData | undefined
@@ -516,6 +509,9 @@ export default function UiStudio({ threadId, embedded }: { threadId?: number; em
             </div>
           </section>
         </div>
+
+        {/* Section 3.5: Living Design Kit (@log/ui) interactive specimens */}
+        <DesignKitShowcase />
 
         {/* Section 4: Active UI Fronts */}
         {data?.todos && data.todos.length > 0 && (

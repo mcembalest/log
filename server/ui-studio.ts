@@ -15,6 +15,7 @@ const SURFACES: { name: string; label: string; hash: string }[] = [
 	{ name: "system", label: "System", hash: "#system" },
 	{ name: "memory", label: "Memory", hash: "#system/memory" },
 	{ name: "sheet", label: "Workers", hash: "#system/workers" },
+	{ name: "design", label: "Design Kit", hash: "#system/design" },
 	{ name: "usage", label: "Usage", hash: "#cost" },
 	{ name: "teach", label: "How Log works", hash: "#teach/log" },
 	{ name: "contact", label: "Contact", hash: "" },
@@ -56,7 +57,7 @@ function latestDeploy(home: string) {
 	try {
 		const lines = readFileSync(join(home, "live-deploy.log"), "utf8").trim().split("\n");
 		for (let i = lines.length - 1; i >= 0; i--) {
-			const m = lines[i].match(/^(\S+)\s+([0-9a-f]{7,})\s+is live/);
+			const m = lines[i].match(/^(\S+)\s+([0-9a-f]{7,})(?:\s+\([^)]+\))?\s+is live/);
 			if (m) return { at: m[1], hash: m[2] };
 		}
 	} catch {}

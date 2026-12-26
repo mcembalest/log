@@ -19,7 +19,9 @@ const RUNTIME: Record<string, string> = {
 	elkjs: "elkjs.js",
 	"elkjs/lib/elk.bundled.js": "elkjs.js",
 	"elkjs/lib/elk-api": "elkjs.js",
-	// shadcn/ui: log's own components, imported the way web/src does (web/artifact-runtime/ui.ts)
+	// shadcn/ui + Design Kit composites: imported as "@log/ui", "@/design-kit", or "@/components/ui/<name>" (web/artifact-runtime/ui.ts)
+	"@log/ui": "ui.js",
+	"@/design-kit": "ui.js",
 	"@/lib/utils": "ui.js",
 	cn: "ui.js",
 };
@@ -32,9 +34,18 @@ const uiNames = (dir: string): string[] => {
 		return [];
 	}
 };
-// A source that imports shadcn/ui gets log's theme (index.css: tokens, light and dark, base layer, animations) and the
-// classes its components use; any other keeps the plain Tailwind it always had.
-const USES_UI = /["'](?:@\/components\/ui\/[\w-]+|@\/lib\/utils)["']/;
+const designKitNames = (dir: string): string[] => {
+	try {
+		return readdirSync(join(dir, "web", "src", "design-kit"))
+			.filter((f) => f.endsWith(".tsx"))
+			.map((f) => f.slice(0, -4));
+	} catch {
+		return [];
+	}
+};
+// A source that imports shadcn/ui or @log/ui gets log's theme (index.css: tokens, light and dark, base layer,
+// animations) and the classes its components use; any other keeps the plain Tailwind it always had.
+const USES_UI = /["'](?:@log\/ui|@\/design-kit(?:\/[\w-]+)?|@\/components\/ui\/[\w-]+|@\/lib\/utils)["']/;
 // The frame is srcdoc in an opaque origin, so the bundle's URLs are absolute; the view fills in its origin.
 const ORIGIN = "__ARTIFACT_ORIGIN__";
 let runtime: Record<string, string> = RUNTIME;
@@ -68,7 +79,11 @@ type OxideScanner = (content: string, extension: string) => string[];
 
 export const makeRenderer = (dir: string) => {
 	const require = createRequire(join(web(dir), "x.js"));
-	runtime = { ...RUNTIME, ...Object.fromEntries(uiNames(dir).map((n) => [`@/components/ui/${n}`, "ui.js"])) };
+	runtime = {
+		...RUNTIME,
+		...Object.fromEntries(uiNames(dir).map((n) => [`@/components/ui/${n}`, "ui.js"])),
+		...Object.fromEntries(designKitNames(dir).map((n) => [`@/design-kit/${n}`, "ui.js"])),
+	};
 	let esbuild: EsbuildModule | undefined;
 	let tailwind: TailwindCompiler | undefined;
 	let themed: TailwindCompiler | undefined;
@@ -113,7 +128,11 @@ export const makeRenderer = (dir: string) => {
 					return path ? { path, base: join(path, ".."), content: await readFile(path, "utf8") } : { path: id, base: src, content: "" };
 				},
 			});
-			uiSource = (await Promise.all(uiNames(dir).map((n) => readFile(join(src, "components", "ui", `${n}.tsx`), "utf8")))).join("\n");
+			const uiFiles = [
+				...uiNames(dir).map((n) => join(src, "components", "ui", `${n}.tsx`)),
+				...designKitNames(dir).map((n) => join(src, "design-kit", `${n}.tsx`)),
+			];
+			uiSource = (await Promise.all(uiFiles.map((f) => readFile(f, "utf8")))).join("\n");
 		}
 		return { themed, uiSource };
 	};
