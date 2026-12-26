@@ -143,8 +143,8 @@ function lookupMemory(dbPath: string, needle: string): RefProvenance["memory"] {
 
 export function makeProvenance({
 	dbPath,
-	home = homedir(),
-	refDir = placePath("ref", home),
+	userHome = homedir(),
+	refDir = placePath("ref", userHome),
 	allowedRoots,
 	artifacts,
 	readArtifact,
@@ -152,7 +152,7 @@ export function makeProvenance({
 	allTodos,
 }: {
 	dbPath: string;
-	home?: string;
+	userHome?: string;
 	refDir?: string;
 	allowedRoots?: string[];
 	artifacts: () => ArtifactSummary[];
@@ -166,7 +166,7 @@ export function makeProvenance({
 
 	const getRoots = async (): Promise<string[]> => {
 		if (realRoots) return realRoots;
-		const raw = allowedRoots ?? [refDir, ...placeRoots(home)];
+		const raw = allowedRoots ?? [refDir, ...placeRoots(userHome)];
 		const resolved = await Promise.all(raw.map((r) => realpath(r).catch(() => undefined)));
 		return (realRoots = [...new Set(resolved.filter((r): r is string => Boolean(r)))]);
 	};
@@ -218,7 +218,7 @@ export function makeProvenance({
 	return async (req: IncomingMessage, res: ServerResponse, url: URL, { json }: { json: (req: IncomingMessage, res: ServerResponse, v: unknown) => void }) => {
 		if (url.pathname !== "/api/ref/provenance" || req.method !== "GET") return false;
 		const rawPath = url.searchParams.get("path");
-		const rel = rawPath ? relativeRefPath(rawPath, home, refDir) : null;
+		const rel = rawPath ? relativeRefPath(rawPath, userHome, refDir) : null;
 		if (!rawPath || !rel) return res.writeHead(400).end("path"), true;
 
 		const hit = respCache.get(rel);
@@ -253,7 +253,7 @@ export function makeProvenance({
 // Combined HTTP handler for GET /api/mentions and GET /api/ref/provenance, sharing one mentions scanner & cache.
 export function makeRefTrace(opts: {
 	dbPath: string;
-	home?: string;
+	userHome?: string;
 	title: (id: number) => string | undefined;
 	artifacts: () => ArtifactSummary[];
 	readSnapshot: (id: number) => Promise<string | undefined>;
@@ -262,7 +262,7 @@ export function makeRefTrace(opts: {
 	const mentions = makeMentions({ dbPath: opts.dbPath, title: opts.title });
 	const provenance = makeProvenance({
 		dbPath: opts.dbPath,
-		home: opts.home,
+		userHome: opts.userHome,
 		artifacts: opts.artifacts,
 		readArtifact: (item) => (item.path ? readFile(item.path, "utf8").catch(() => opts.readSnapshot(item.id)) : opts.readSnapshot(item.id)),
 		mentions: mentions.find,

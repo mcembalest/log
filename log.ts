@@ -1104,7 +1104,7 @@ const serve = async (req, res) => {
 	if (await push.handle(req, res, url, { json, body })) return;
 	if (await handleFiles(req, res, url, { media, send, pageOnEmbed: (q, r) => rendersAsPage(q) && (toEmbed(q, r), true) })) return;
 	if (await handleMemory(req, res, url, { json, dbPath, body })) return;
-	if (await (refTrace ??= makeRefTrace({ dbPath, home, title: artifacts.title, artifacts: artifacts.list, readSnapshot: async (id) => (await harness.snapshot(Artifact, id as typeof root.id, ctx).catch(() => undefined))?.source, allTodos }))(req, res, url, { json })) return; // mentions & Ref provenance (mentions.ts, provenance.ts)
+	if (await (refTrace ??= makeRefTrace({ dbPath, title: artifacts.title, artifacts: artifacts.list, readSnapshot: async (id) => (await harness.snapshot(Artifact, id as typeof root.id, ctx).catch(() => undefined))?.source, allTodos }))(req, res, url, { json })) return; // mentions & Ref provenance (mentions.ts, provenance.ts)
 	if (await handleView(req, res, url, { json, body, home })) return; // every view's remembered state, to log_state "view" (view.ts)
 	if ((await handleUse(req, res, url, { home, sender })) || (await handleOtel(req, res, url, { home }))) return; // how the user uses the view (log_state "use"); the laptops' Claude Code, OTLP logs (log_state "cc-otel")
 	const file = normalize(join(dist, url.pathname === "/" || plugins.isSpaPath(url.pathname) ? "index.html" : url.pathname));
