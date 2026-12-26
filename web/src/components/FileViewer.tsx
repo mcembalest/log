@@ -869,7 +869,7 @@ export default function FileViewer({
   const shownPath = meta?.path ?? path
   // The item's own file, or its annotated scan: both are the item (title, byline, tabs).
   const itself = !!item && (item.path === shownPath || item.annotated === shownPath)
-  const name = library ? "Ref" : (itself ? item?.title : undefined) ?? meta?.name ?? path.split("/").pop() ?? path
+  const name = library ? "Library" : (itself ? item?.title : undefined) ?? meta?.name ?? path.split("/").pop() ?? path
   const byline = itself ? [item?.authors, item?.year].filter(Boolean).join(" · ") : ""
   const others = item?.others.filter((o) => o !== item.annotated) ?? []
   // A tab swaps the file in place: ‹ still goes back to where the item was opened from.

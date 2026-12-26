@@ -27,7 +27,7 @@ const BODIES: Record<Tab, () => React.ReactNode> = {
 
 const orientation: Record<Exclude<Tab, "explorer">, string> = {
   log: "Log is a multithread system for personal work. Start at Main and browse like a filesystem. Every folder and file has a conversation you can return to.",
-  ref: "Ref keeps the sources behind a project. A thread checking a claim can go back to the original page.",
+  ref: "Library keeps the sources behind a project. A thread checking a claim can go back to the original page.",
   memory: "History keeps what happened. Memory helps each thread bring relevant facts and instructions into its next turn.",
   todos: "A todo records who owns the work. When a decision needs you, your answer returns to that owner.",
   artifacts: "A room holds related work. An artifact keeps the versions of a document and its own conversation.",
