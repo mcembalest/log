@@ -1,7 +1,7 @@
-// Interactive Topos Sheaf view: brings web/src/components/teach/thread-map.svg to life on live Log data.
-// Left spine = base space X (Main -> nested rooms as open squares -> artifacts as solid sheets, collapsible).
+// Topos Timeline lens (formerly "Sheaf"): brings web/src/components/teach/thread-map.svg to life on live Log data.
+// Left spine = threads (Main -> nested rooms as open squares -> artifacts as solid sheets, collapsible).
 // Right field = conversation stalks/fibers (turns above/below axis), temporary worker spurs (dashed out, solid return),
-// and cross-branch overlap curves styled by multi-valued Omega truth states (incorporated | read | submitted | queued).
+// and cross-branch curves styled by delivery state (incorporated | read | submitted | queued).
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight, RefreshCw, Search, X } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -231,7 +231,7 @@ export function SheafView() {
         </div>
       </div>
 
-      {/* Tufte legend & clickable state / Omega truth filters */}
+      {/* Tufte legend & clickable state / delivery filters */}
       {data && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b bg-muted/20 px-3 py-1.5 text-[11px] sm:px-5">
           <div className="flex flex-wrap items-center gap-1">
@@ -259,7 +259,7 @@ export function SheafView() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Ω truth</span>
+            <span className="mr-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">delivery</span>
             {(["incorporated", "read", "submitted", "queued"] as OmegaTruth[]).map((tr) => {
               const n = data.counts.truths[tr]
               const on = truthFilter === tr
@@ -327,7 +327,7 @@ export function SheafView() {
               preserveAspectRatio={fit ? "xMidYMid meet" : undefined}
               className={cn("block select-none", fit ? "h-full w-full" : "h-auto w-full")}
               role="img"
-              aria-label="Live Topos Sheaf: base space hierarchy, conversation stalks, worker spurs, and cross-branch truth curves"
+              aria-label="Topos Timeline: thread hierarchy, conversation stalks, worker spurs, and cross-thread delivery curves"
               onClick={() => setPinned(null)}
             >
               {/* Time-axis ticks and faint vertical gridlines */}
@@ -370,7 +370,7 @@ export function SheafView() {
                   </>
                 )}
                 <text x={layout.NODE_X0 - 6} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
-                  base space X
+                  threads
                 </text>
               </g>
 
@@ -652,7 +652,7 @@ export function SheafView() {
                 )}
               </g>
 
-              {/* Layer 4: Cross-branch overlap curves with Omega multi-valued truth states */}
+              {/* Layer 4: Cross-branch curves styled by delivery state */}
               <g>
                 {layout.visEdges.map(({ edge, fromRow, toRow, count }, idx) => {
                   const m = layout.metrics

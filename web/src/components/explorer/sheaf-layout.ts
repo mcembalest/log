@@ -70,6 +70,18 @@ export type SheafClient = {
   lastAt: number | null
   eventCount: number
 }
+/** Real mereotopological connection across rooms (explorer/sheaf.ts `overlaps`). */
+export type MereoOverlap = {
+  id: string
+  kind: "memory" | "todo"
+  label: string
+  threads: number[]
+  rooms: number[]
+  weight: number
+  lastAt: number | null
+  rel?: "waits" | "parent"
+  todo?: string
+}
 export type SheafData = {
   since: number
   now: number
@@ -79,6 +91,7 @@ export type SheafData = {
   workers: SheafWorker[]
   edges: SheafEdge[]
   clients?: SheafClient[]
+  overlaps?: MereoOverlap[]
   counts: {
     states: Record<SheafState, number>
     truths: Record<OmegaTruth, number>
