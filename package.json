@@ -6,7 +6,7 @@
   "scripts": {
     "docs:dev": "bun scripts/docs/dev.mjs",
     "docs:build": "bun scripts/build-docs.ts",
-    "docs:check": "bun scripts/build-docs.ts --check && node --check scripts/docs/client.js && node --check scripts/docs/dev.mjs && node scripts/refresh-shots.mjs --check",
+    "docs:check": "bun scripts/build-docs.ts --check && node --test scripts/docs/architecture-graph.test.ts && node --check scripts/docs/client.js && node --check scripts/docs/dev.mjs && node scripts/refresh-shots.mjs --check",
     "check": "bun scripts/typecheck.ts",
     "check:all": "tsc -p .",
     "land-check": "node --experimental-strip-types --no-warnings scripts/typecheck.ts"

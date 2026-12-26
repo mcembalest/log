@@ -7,6 +7,7 @@
 //   - Models & Workers:   `harness/model-catalog.ts` (MODELS, WORKER_MODELS)
 //   - Module Reference:   leading docstrings (`// ...`) and exported symbols across the core directories
 //   - Thread diagram:     `web/src/components/teach/thread-map.svg`
+//   - System map & views: `scripts/docs/architecture-graph.ts` (one code-derived graph)
 //   - Code Mode wiring:   `scripts/docs/codemode-wiring.ts` and the synthetic public screenshot
 //
 // Usage:
@@ -17,6 +18,12 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { GROUPS, PLUGIN_OPTIONS, SCHEMA } from "../server/config.ts";
 import { MODELS, WORKER_MODELS } from "../harness/model-catalog.ts";
+import {
+	CAPABILITIES,
+	renderSystemMapTable,
+	verifyArchitectureGraph,
+	viewpointFigure,
+} from "./docs/architecture-graph.ts";
 import { wiringFigure } from "./docs/codemode-wiring.ts";
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "docs", "index.html");
@@ -136,6 +143,20 @@ const buildHtml = (): string => {
 	const groups = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
 	const entries = Object.entries(SCHEMA);
 	const systems = SUBSYSTEMS.map((s) => ({ ...s, modules: collectModules(s.dir) }));
+	verifyArchitectureGraph(ROOT);
+	const knownAnchors = new Set<string>([
+		"introduction",
+		"system-map",
+		"quickstart",
+		"architecture",
+		"codemode",
+		"activity",
+		"models",
+		"config-reference",
+		"module-reference",
+		...systems.map((s) => "mod-" + s.id),
+		...systems.flatMap((s) => s.modules.map((m) => m.path)),
+	]);
 	const pages: { group: string; id: string; title: string; body: string; file: string }[] = [];
 	function page(group: string, id: string, title: string, body: string, file = "scripts/build-docs.ts") {
 		pages.push({ group, id, title, body, file });
@@ -184,8 +205,17 @@ const buildHtml = (): string => {
 		if (!lines.length) throw new Error("Expected a > quote in " + (md === design ? "docs/Log.md" : "README.md") + " under ## " + name);
 		return lines;
 	}
-	const quote = (text: string, lead = false) =>
-		`<blockquote${lead ? ' class="lead"' : ""}>${esc(required(text, "author excerpt"))}</blockquote>`;
+	const quote = (text: string, lead = false) => {
+		const raw = required(text, "author excerpt");
+		const abridged = raw.startsWith("…") || raw.endsWith("…");
+		const attrs = [
+			lead ? 'class="lead"' : "",
+			abridged ? 'data-abridged="true" aria-label="Abridged author excerpt"' : "",
+		]
+			.filter(Boolean)
+			.join(" ");
+		return `<blockquote${attrs ? " " + attrs : ""}>${esc(raw)}</blockquote>`;
+	};
 	const passage = (name: string) =>
 		excerpts(design, name)
 			.map((text) => quote(text))
@@ -231,6 +261,11 @@ const buildHtml = (): string => {
 		"Code Mode test",
 	).replace(/^\t\t/gm, "");
 	const count = systems.reduce((sum, s) => sum + s.modules.length, 0);
+	const implCount = CAPABILITIES.filter((c) => c.status === "implemented").length;
+	const propCount = CAPABILITIES.filter((c) => c.status === "proposed").length;
+	const providers = [...new Set(Object.values(MODELS).map((m) => m.provider))].sort();
+	const circuitLegend =
+		'<ul class="wire-legend" aria-label="Circuit color key"><li class="wire-read">Read / query</li><li class="wire-model">Model / thread</li><li class="wire-pure">Harness / logic</li><li class="wire-write">Write / worker</li><li class="wire-neutral">Value / boundary</li></ul>';
 	page(
 		start,
 		"introduction",
@@ -244,12 +279,33 @@ const buildHtml = (): string => {
  ${quote(codeIntro)}
  ${heading("explore", "Explore the docs")}
  <div class="links">
- <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
- <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a><a href="#models">Models and workers</a>
+ <a href="#system-map">System map <span>${implCount} implemented · ${propCount} proposed</span></a>
+ <a href="#quickstart">Quickstart</a>
+ <a href="#architecture">Architecture <span>4 viewpoint circuits</span></a>
+ <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
+ <a href="#models">Models and workers <span>${providers.join(" · ")}</span></a>
  <a href="#config-reference">Configuration <span>${entries.length} settings</span></a>
  <a href="#module-reference">Module reference <span>${count} modules</span></a>
  </div>`,
 		"README.md",
+	);
+	page(
+		start,
+		"system-map",
+		"System map",
+		`
+ <p class="lead">Canonical provider-neutral map · ${implCount} implemented · ${propCount} proposed · ${count} modules · ${entries.length} settings</p>
+ ${heading("capabilities", "Modular capabilities")}
+ ${renderSystemMapTable(knownAnchors)}
+ ${source("scripts/docs/architecture-graph.ts")}
+ ${heading("viewpoints", "Viewpoint circuits")}
+ <div class="links">
+ <a href="#view-thread-worker">Thread ↔ Worker<span>rexcel · container worktree · land</span></a>
+ <a href="#view-pi-vs-durable">Pi vs Pi Durable<span>stateless turn API vs durable record</span></a>
+ <a href="#view-room-artifact">Room ↔ Artifact<span>home room · cross-room refs · disk sync</span></a>
+ <a href="#view-mcp-rex-tailscale">MCP / Rex / Tailscale<span>:4749 opt-in vs off-by-default edge</span></a>
+ </div>`,
+		"scripts/docs/architecture-graph.ts",
 	);
 	page(
 		start,
@@ -271,17 +327,26 @@ const buildHtml = (): string => {
 		"Architecture",
 		`
  ${map}
+ ${circuitLegend}
  ${heading("rooms", "Rooms and threads")}
  ${passage("Rooms and threads")}
+ ${heading("view-room-artifact", "Room ↔ Artifact")}
+ ${viewpointFigure("room-artifact", knownAnchors)}
  ${heading("thread-map", "How threads work together")}
  ${passage("How threads work together")}
+ ${heading("view-thread-worker", "Thread ↔ Worker")}
+ ${viewpointFigure("thread-worker", knownAnchors)}
  ${heading("history", "History and context")}
  ${passage("History and context")}
+ ${heading("view-pi-vs-durable", "Pi vs Pi Durable")}
+ ${viewpointFigure("pi-vs-durable", knownAnchors)}
+ ${heading("view-mcp-rex-tailscale", "MCP / Rex / Tailscale")}
+ ${viewpointFigure("mcp-rex-tailscale", knownAnchors)}
  ${heading("principles", "Principles")}
  ${passage("Principles")}
  ${heading("decisions", "Who decides")}
  ${passage("Who decides")}
- <p><a href="#mod-todos">Todos &amp; Gates</a> · <a href="#mod-memory">Memory &amp; Standing</a></p>`,
+ <p><a href="#system-map">System map</a> · <a href="#mod-todos">Todos &amp; Gates</a> · <a href="#mod-memory">Memory &amp; Standing</a></p>`,
 		"docs/Log.md",
 	);
 	page(
