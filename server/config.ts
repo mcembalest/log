@@ -133,7 +133,7 @@ export const SCHEMA = {
 	"system.rexSession": { group: "system", type: "text", default: "rexcel", match: /^[A-Za-z0-9._-]+$/, applies: "restart", label: "Rex session", help: "Rex session holding the user's terminals and sheet." },
 
 	"places.state": { group: "places", type: "text", default: ".log-server", match: REL_PATH, applies: "restart", label: "State folder", help: "Relative to ~: holds log.sqlite, config.json, backups." },
-	"places.ref": { group: "places", type: "text", default: "Ref", match: REL_PATH, applies: "restart", label: "Reference library", help: "Relative to ~: reading material and software docs." },
+	"places.ref": { group: "places", type: "text", default: "Ref", match: REL_PATH, applies: "restart", label: "Library folder", help: "Relative to ~: reading material and software docs." },
 	"places.artifacts": { group: "places", type: "text", default: "Artifacts", match: REL_PATH, applies: "restart", label: "Artifacts", help: "Relative to ~: file-backed artifacts and memos." },
 	"places.shopping": { group: "places", type: "text", default: "Artifacts/Shopping", match: REL_PATH, applies: "restart", label: "Shopping", help: "Relative to ~: shopping lists and collages." },
 	"places.log": { group: "places", type: "text", default: "Code/log", match: REL_PATH, applies: "restart", label: "Log codebase", help: "Relative to ~: this repository." },
@@ -145,7 +145,7 @@ export const SCHEMA = {
 	"organs.workers": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Workers organ", help: "Workers thread ID (0 = unset)." },
 	"organs.todos": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Todos organ", help: "Todos thread ID (0 = unset)." },
 	"organs.artifacts": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Artifacts organ", help: "Artifacts thread ID (0 = unset)." },
-	"organs.ref": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Ref organ", help: "Ref thread ID (0 = unset)." },
+	"organs.ref": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Library organ", help: "Library thread ID (0 = unset)." },
 	"organs.usage": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Usage organ", help: "Usage thread ID (0 = unset)." },
 	"organs.ui": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "UI organ", help: "UI thread ID (0 = unset)." },
 	"organs.memory": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Memory organ", help: "Memory thread ID (0 = unset)." },

@@ -219,7 +219,7 @@ export function RefProvenance({ path, className, jump }: { path: string; classNa
                   }}
                 >
                   <BookMarked className="size-3" />
-                  Ref thread
+                  Library thread
                 </button>
               </div>
             )}

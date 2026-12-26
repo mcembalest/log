@@ -82,14 +82,14 @@ export const labelSize = (e: GEdge) => {
 const log: Graph = {
   id: "log",
   label:
-    "The user asks the main chat, and it answers them. Ref, Memory, Todos and Artifacts hang from the main chat; it sets Workers a job only for long or parallel work, and the report comes back to it. UI and Usage cut across all of it.",
+    "The user asks the main chat, and it answers them. Library, Memory, Todos and Artifacts hang from the main chat; it sets Workers a job only for long or parallel work, and the report comes back to it. UI and Usage cut across all of it.",
   // The user's drawing (~/Artifacts/Log/drawing.jpg): the user over the main chat, the organs hanging from it, Workers at the end
   // of its line. UI and Usage cut across everything, so they are the tab's one line, not peers in the graph.
   elk: { "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.spacing.nodeNode": "22" },
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "log/max", p: 0 },
     { id: "main", name: "the main chat", size: SIZE.big, part: "log/main", p: 1 },
-    { id: "ref", name: "Ref", topic: "ref", p: 2 },
+    { id: "ref", name: "Library", topic: "ref", p: 2 },
     { id: "memory", name: "Memory", topic: "memory", p: 2 },
     { id: "todos", name: "Todos", topic: "todos", p: 2 },
     { id: "artifacts", name: "Artifacts", topic: "artifacts", p: 2 },
@@ -116,10 +116,10 @@ const log: Graph = {
 const ref: Graph = {
   id: "ref",
   label:
-    "Scan.app scans into ~/Ref; log and workers add sources to it and set ref-catalog records, which render ~/Ref's README.md. Ref, the reader, opens ~/Ref and shows the user a page, and keeps their place in reading.",
+    "Scan.app scans into ~/Ref; log and workers add sources to it and set ref-catalog records, which render ~/Ref's README.md. Library, the reader, opens ~/Ref and shows the user a page, and keeps their place in reading.",
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "ref/max", p: 0 },
-    { id: "view", name: "Ref", sees: true, size: SIZE.big, part: "ref/view", p: 1 },
+    { id: "view", name: "Library", sees: true, size: SIZE.big, part: "ref/view", p: 1 },
     { id: "reading", name: "reading", mono: true, size: SIZE.small, part: "ref/reading", p: 1 },
     { id: "files", name: "~/Ref", sub: ["reading/ software/ hardware/"], mono: true, size: SIZE.big, part: "ref/files", p: 2 },
     { id: "readme", name: "README.md", view: true, mono: true, size: SIZE.small, part: "ref/readme", p: 2 },
