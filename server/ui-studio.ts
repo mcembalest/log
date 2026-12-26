@@ -7,9 +7,10 @@ import { prune } from "../artifacts/clothes.ts";
 
 const SURFACES: { name: string; label: string; hash: string }[] = [
 	{ name: "main", label: "Main", hash: "" },
+	{ name: "topos", label: "Topos", hash: "#topos" },
+	{ name: "artifacts", label: "Files", hash: "#topos/files" },
+	{ name: "explorer", label: "Explorer", hash: "#topos/explorer" },
 	{ name: "todos", label: "Todos", hash: "#todos" },
-	{ name: "artifacts", label: "Rooms", hash: "#todos/rooms" },
-	{ name: "explorer", label: "Explorer", hash: "#todos/explorer" },
 	{ name: "library", label: "Library", hash: "#library" },
 	{ name: "system", label: "System", hash: "#system" },
 	{ name: "memory", label: "Memory", hash: "#system/memory" },

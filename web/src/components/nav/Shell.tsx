@@ -20,7 +20,7 @@ import { Split } from "@/components/nav/Thread"
 
 export type Organ = "artifacts" | "memory" | "library"
 const ORGANS: { organ: Organ; title: string; icon: ReactNode; modal: ModalKind }[] = [
-  { organ: "artifacts", title: "Rooms", icon: <Shapes className="size-4" />, modal: { kind: "todos", tab: "rooms" } },
+  { organ: "artifacts", title: "Topos", icon: <Shapes className="size-4" />, modal: { kind: "topos", tab: "files" } },
   { organ: "memory", title: "Memory", icon: <Brain className="size-4" />, modal: { kind: "system", tab: "memory" } },
   { organ: "library", title: "Library", icon: <SystemIcon name="Library" />, modal: { kind: "file", path: LIBRARY } },
 ]

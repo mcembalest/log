@@ -1,10 +1,12 @@
-// The Todos list (rendered inside TodosShell's Plan tab): grouped by whose move it is (Your move, with Parked folded
+// The Todos list (direct #todos modal): grouped by whose move it is (Your move, with Parked folded
 // in it; Log's move with each item's live holdup line; Someday folded; done folded into Done today and a Logbook).
 import { useEffect, useState } from "react"
 import { Info, Star, User } from "lucide-react"
 import { CostAlert } from "@/components/CostAlert"
 import { Fold } from "@/components/Fold"
 import { HoldupLine, useTodosLive } from "@/components/HoldupLine"
+import { Modal } from "@/components/Modal"
+import { SystemIcon } from "@/components/systems"
 import { clock, dayName, Mark, openTodo, Part, Tapped, TodoMark, type Live, type Todo } from "@/components/TodoModal"
 import { Badge } from "@/components/ui/badge"
 import { Item } from "@/components/ui/item"
@@ -227,5 +229,13 @@ export function TodosBody({ todos }: { todos: Todo[] }) {
       {folded}
       {!todos.length && <div className="py-8 text-center text-note text-muted-foreground">No todos. log writes its plan here when a task has steps.</div>}
     </div>
+  )
+}
+
+export function TodosModal({ todos, onClose }: { todos: Todo[]; onClose: () => void }) {
+  return (
+    <Modal title="Todos" icon={<SystemIcon name="Todos" />} lesson="todos" onClose={onClose} data-modal="todos">
+      <TodosBody todos={todos} />
+    </Modal>
   )
 }

@@ -271,15 +271,17 @@ function ExpandButton() {
 }
 
 const retry = () => void fetch("/api/retry", { method: "POST" })
-// The four surfaces in the sidebar and phone tab bar (components/systems), each opening its unified shell.
+// The five surfaces in the sidebar and phone tab bar (components/systems), each opening its shell directly.
 // Todos carries the number of gates waiting on the user and overdue items (/api/needs), or a ring of progress.
 const surfaceOf = (top: Modal): (typeof SYSTEMS)[number]["name"] | undefined => {
   switch (top.kind) {
-    case "todos":
-    case "todo":
+    case "topos":
     case "artifacts":
     case "artifact":
     case "explore":
+      return "Topos"
+    case "todos":
+    case "todo":
       return "Todos"
     case "file":
       return "Library"
@@ -292,7 +294,7 @@ const surfaceOf = (top: Modal): (typeof SYSTEMS)[number]["name"] | undefined => 
     case "q":
       return "Usage"
     case "teach":
-      return top.topic === "explorer" ? "Todos" : "System"
+      return top.topic === "explorer" || top.topic === "artifacts" ? "Topos" : top.topic === "todos" ? "Todos" : top.topic === "ref" ? "Library" : top.topic === "usage" ? "Usage" : "System"
     default:
       return undefined
   }
@@ -474,12 +476,12 @@ export default function App() {
             compact && "pt-[calc(env(safe-area-inset-top)+0.25rem)] pb-1",
           )}
         >
-          {/* The four surfaces (Todos, Library, System, Usage): labeled rail down the left on desktop, four-tab bar
-              under the composer on upright phones, and two each side of log on short landscape phones. */}
+          {/* The five surfaces (Topos, Todos, Library, System, Usage): labeled rail down the left on desktop,
+              five-tab bar under the composer on upright phones, and split around log on short landscape phones. */}
           {!tabBar && !rail && (
             <div className={cn("absolute top-[env(safe-area-inset-top)] bottom-0 left-2 flex items-center", inWindow && "bottom-auto left-20 h-10")}>
+              <SystemButton name="Topos" todos={todos} />
               <SystemButton name="Todos" todos={todos} />
-              <SystemButton name="Library" todos={todos} />
             </div>
           )}
           <Contact connected={connected} compact={compact} busy={live.busy} step={live.busy ? currentStep(messages) : undefined} />
@@ -488,6 +490,7 @@ export default function App() {
           <div className={cn("absolute top-[env(safe-area-inset-top)] right-2 bottom-0 flex items-center", inWindow && "bottom-auto h-10")}>
             {!tabBar && !rail && (
               <>
+                <SystemButton name="Library" todos={todos} />
                 <SystemButton name="System" todos={todos} />
                 <SystemButton name="Usage" todos={todos} />
               </>
@@ -501,7 +504,7 @@ export default function App() {
         </header>
         <div className="flex min-h-0 flex-1">
         {rail && (
-          <nav aria-label="Systems" className="flex w-19 shrink-0 flex-col items-center gap-3.5 border-r pt-4">
+          <nav aria-label="Systems" className="flex w-19 shrink-0 flex-col items-center gap-3 border-r pt-4">
             {SYSTEMS.map((x) => (
               <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[11px] text-muted-foreground transition-colors data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
                 <SystemButton name={x.name} todos={todos} />
@@ -539,7 +542,7 @@ export default function App() {
           {!rawOn && <Region where="bottom" />}
           <Composer input={input} busy={live.busy} replying={replying} onCancelReply={cancelReply} />
           {tabBar && (
-            <nav aria-label="Systems" className="mt-1 grid grid-cols-4 pb-[max(env(safe-area-inset-bottom),0.25rem)] group-has-[textarea:focus]/foot:hidden">
+            <nav aria-label="Systems" className="mt-1 grid grid-cols-5 pb-[max(env(safe-area-inset-bottom),0.25rem)] group-has-[textarea:focus]/foot:hidden">
               {SYSTEMS.map((x) => (
                 <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[10px] leading-tight text-muted-foreground data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
                   <SystemButton name={x.name} todos={todos} />

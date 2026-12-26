@@ -4,6 +4,7 @@
 // while refreshing asynchronously behind the scenes (?fresh=1 bypasses).
 import { explorer, explorerNode } from "./api.ts";
 import { atlas } from "./atlas.ts";
+import { sheaf } from "./sheaf.ts";
 import { services } from "../server/services.ts";
 import { uiStudio } from "../server/ui-studio.ts";
 export { hear } from "../server/services.ts";
@@ -84,6 +85,14 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 		const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days") ?? 7) || 7));
 		const { value, state, ms } = await swr(`atlas:${days}`, 20_000, fresh, async () =>
 			atlas({ dbPath: c.dbPath, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), days, root: c.root }),
+		);
+		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
+		return c.json(req, res, value), true;
+	}
+	if (p === "/api/explorer/sheaf") {
+		const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days") ?? 7) || 7));
+		const { value, state, ms } = await swr(`sheaf:${days}`, 15_000, fresh, async () =>
+			sheaf({ dbPath: c.dbPath, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), days, root: c.root }),
 		);
 		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
 		return c.json(req, res, value), true;
