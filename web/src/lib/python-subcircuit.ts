@@ -13,7 +13,6 @@ export type SubStageOpClass =
   | "sort"
   | "regex"
   | "parse"
-  | "split"
   | "join"
   | "fn"
   | "gather"
