@@ -10,30 +10,9 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import type { SqlOpKind, SqlPlan, SqlPlanNode } from "@/lib/sql-plan"
 
-export type SqlOpKind = "scan" | "filter" | "join" | "agg" | "project" | "sort" | "limit" | "union" | "op"
-
-export type SqlPlanNode = {
-  id: string
-  op: SqlOpKind
-  sym: string
-  label: string
-  detail?: string
-  rows?: number
-  bytes?: number
-  ms?: number
-  children: SqlPlanNode[]
-}
-
-export type SqlPlan = {
-  engine: "duckdb" | "sqlite"
-  source: "profile" | "ast"
-  query: string
-  totalMs?: number
-  bytesScanned?: number
-  outPath?: string
-  root: SqlPlanNode
-}
+export type { SqlOpKind, SqlPlan, SqlPlanNode }
 
 export const SQL_HEADER_H = 34
 export const SQL_FOOTER_H = 12

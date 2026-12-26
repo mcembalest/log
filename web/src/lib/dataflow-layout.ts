@@ -81,11 +81,12 @@ function measureNode(
 ): { w: number; h: number; padR: number; padT: number } {
   let w: number
   let h: number
-  if (n.kind === "tool" && n.call) {
-    if (n.call.sqlPlan) {
-      w = sqlPreferredWidth(n.call.sqlPlan, Math.min(maxRoom, spacious ? 680 : 520))
-      h = sqlCompoundHeight(n.call.sqlPlan)
-    } else if (n.call.sys1Fanout) {
+  const sqlPlan = n.call?.sqlPlan ?? n.sqlPlan
+  if (sqlPlan) {
+    w = sqlPreferredWidth(sqlPlan, Math.min(maxRoom, spacious ? 680 : 520))
+    h = sqlCompoundHeight(sqlPlan)
+  } else if (n.kind === "tool" && n.call) {
+    if (n.call.sys1Fanout) {
       w = sys1PreferredWidth(n.call.sys1Fanout, Math.min(maxRoom, spacious ? 720 : 580))
       h = sys1CompoundHeight(n.call.sys1Fanout, w)
     } else {

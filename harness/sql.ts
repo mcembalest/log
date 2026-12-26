@@ -9,35 +9,14 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { defineTool } from "@earendil-works/pi-durable";
 import { arr, map, num, obj, opt, str, unknown } from "@earendil-works/pi-schema";
+import { parseSqlToPlan, type SqlOpKind, type SqlPlan, type SqlPlanNode } from "../web/src/lib/sql-plan.ts";
+
+export { parseSqlToPlan, type SqlOpKind, type SqlPlan, type SqlPlanNode };
 
 const execFileAsync = promisify(execFile);
 const DUCKDB_BIN = "/opt/homebrew/bin/duckdb";
 const DEFAULT_LIMIT = 200;
 const MAX_LIMIT = 2000;
-
-export type SqlOpKind = "scan" | "filter" | "join" | "agg" | "project" | "sort" | "limit" | "union" | "op";
-
-export type SqlPlanNode = {
-	id: string;
-	op: SqlOpKind;
-	sym: string;
-	label: string;
-	detail?: string;
-	rows?: number;
-	bytes?: number;
-	ms?: number;
-	children: SqlPlanNode[];
-};
-
-export type SqlPlan = {
-	engine: "duckdb" | "sqlite";
-	source: "profile" | "ast";
-	query: string;
-	totalMs?: number;
-	bytesScanned?: number;
-	outPath?: string;
-	root: SqlPlanNode;
-};
 
 const expandHome = (p: string) => (p.startsWith("~/") ? join(homedir(), p.slice(2)) : p);
 
@@ -225,80 +204,6 @@ export function compressDuckProfile(
 	const ioRead = typeof prof?.io?.total_bytes_read === "number" ? prof.io.total_bytes_read : 0;
 	const bytesScanned = Math.max(scannedSum, ioRead) || undefined;
 	return { engine: "duckdb", source: "profile", query, totalMs, bytesScanned, outPath: opts?.outPath, root };
-}
-
-// Lightweight SQL clause -> relational algebra AST fallback (for bash sqlite3/duckdb calls or non-profiled queries).
-export function parseSqlToPlan(sql: string, engine: "duckdb" | "sqlite" = "sqlite"): SqlPlan | undefined {
-	const cleaned = sql.replace(/--[^\n]*/g, " ").replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\s+/g, " ").trim();
-	if (!/\b(select|with)\b/i.test(cleaned)) return undefined;
-
-	let seq = 0;
-	const nid = () => `a${++seq}`;
-
-	// Collect CTE alias names (WITH a AS (...), b AS (...)) so CTE references aren't double-counted as extra base table scans.
-	const cteNames = new Set<string>();
-	for (const m of cleaned.matchAll(/(?:\bwith(?:\s+recursive)?|,)\s*([a-zA-Z_]\w*)\s+as\s*\(/gi)) {
-		cteNames.add(m[1].toLowerCase());
-	}
-
-	const fromMatches = [...cleaned.matchAll(/\bfrom\s+([\w."'\/~-]+(?:\([^)]*\))?)(?:\s+(?:as\s+)?(\w+))?/gi)];
-	const joinMatches = [...cleaned.matchAll(/\b((?:left|right|inner|outer|full|cross)?\s*join)\s+([\w."'\/~-]+(?:\([^)]*\))?)(?:\s+(?:as\s+)?(\w+))?(?:\s+on\s+([^;]+?)(?=\b(?:left|right|inner|outer|full|cross)?\s*join\b|\bwhere\b|\bgroup\s+by\b|\border\s+by\b|\blimit\b|\bhaving\b|$))?/gi)];
-
-	const scans: SqlPlanNode[] = [];
-	const seen = new Set<string>();
-	for (const m of fromMatches) {
-		const raw = m[1].replace(/^['"]|['"]$/g, "");
-		if (cteNames.has(raw.toLowerCase())) continue;
-		const lbl = shortFile(raw);
-		if (!seen.has(lbl)) {
-			seen.add(lbl);
-			scans.push({ id: nid(), op: "scan", sym: "R", label: lbl, detail: m[0].trim(), children: [] });
-		}
-	}
-	if (!scans.length) scans.push({ id: nid(), op: "scan", sym: "R", label: "input", children: [] });
-
-	let cur: SqlPlanNode = scans[0];
-	for (let i = 1; i < scans.length; i++) {
-		cur = { id: nid(), op: "join", sym: "⋈", label: "join", children: [cur, scans[i]] };
-	}
-	for (const jm of joinMatches) {
-		const jt = (jm[1] || "join").toLowerCase().replace(/\s+/g, " ").trim();
-		const rawTbl = jm[2].replace(/^['"]|['"]$/g, "");
-		if (cteNames.has(rawTbl.toLowerCase())) continue;
-		const tbl = shortFile(rawTbl);
-		const cond = (jm[4] || "").trim();
-		const right: SqlPlanNode = { id: nid(), op: "scan", sym: "R", label: tbl, detail: jm[0].trim(), children: [] };
-		cur = { id: nid(), op: "join", sym: "⋈", label: cond ? `${jt.replace(/\s*join$/, "") || "inner"} · ${cond}` : jt, detail: jm[0].trim(), children: [cur, right] };
-	}
-
-	const whereM = /\bwhere\s+(.+?)(?=\bgroup\s+by\b|\border\s+by\b|\blimit\b|\bhaving\b|\bunion\b|;|$)/i.exec(cleaned);
-	if (whereM) {
-		cur = { id: nid(), op: "filter", sym: "σ", label: whereM[1].trim(), detail: `WHERE ${whereM[1].trim()}`, children: [cur] };
-	}
-
-	const groupM = /\bgroup\s+by\s+(.+?)(?=\bhaving\b|\border\s+by\b|\blimit\b|\bunion\b|;|$)/i.exec(cleaned);
-	const selM = /\bselect\s+(?:distinct\s+)?(.+?)\bfrom\b/i.exec(cleaned);
-	const hasAgg = selM && /\b(count|sum|avg|min|max|string_agg|array_agg|json_group_array)\s*\(/i.test(selM[1]);
-	if (groupM || hasAgg) {
-		const gTxt = groupM ? `by ${groupM[1].trim()}` : "aggregate";
-		cur = { id: nid(), op: "agg", sym: "γ", label: gTxt, detail: selM ? `SELECT ${selM[1].trim()}` : gTxt, children: [cur] };
-	}
-
-	const orderM = /\border\s+by\s+(.+?)(?=\blimit\b|\boffset\b|;|$)/i.exec(cleaned);
-	const limitM = /\blimit\s+(\d+)/i.exec(cleaned);
-	if (orderM || limitM) {
-		const bits = [orderM?.[1]?.trim(), limitM && `top ${limitM[1]}`].filter(Boolean);
-		cur = { id: nid(), op: orderM ? "sort" : "limit", sym: "τ", label: bits.join(" · "), detail: bits.join(" · "), children: [cur] };
-	}
-
-	if (selM && !/^[\s*]+$/.test(selM[1])) {
-		const cols = selM[1].trim();
-		if (cols.length <= 120) {
-			cur = { id: nid(), op: "project", sym: "π", label: cols, detail: `SELECT ${cols}`, children: [cur] };
-		}
-	}
-
-	return { engine, source: "ast", query: cleaned, root: cur };
 }
 
 const safeIdent = (name: string) => {
