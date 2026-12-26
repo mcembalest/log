@@ -28,14 +28,8 @@ const HARNESS: Record<string, string> = { anthropic: "pi", google: "pi", openai:
 // What pays for Neon, by agy.ts plan: "pro" is the user's AI Pro sign-in (cost.ts QUOTA.agy), "key" their Gemini key.
 const NEON_PAYER = { pro: "AI Pro", key: "API key" };
 
-// Worker models: Claude runs through Claude Code; Gemini runs through pi on a Gemini API key.
-export const WORKER_MODELS = [
-	{ id: "sonnet", name: "Sonnet 5.6", provider: "claude" as const },
-	{ id: "opus", name: "Opus 5.6", provider: "claude" as const },
-	{ id: "haiku", name: "Haiku 5.5", provider: "claude" as const },
-	{ id: "helium", name: "Gemini 4 Helium", provider: "gemini" as const },
-	{ id: "neon", name: "Gemini 4 Neon", provider: "gemini" as const },
-];
+import { WORKER_MODELS as workerModels } from "./model-catalog.ts";
+export const WORKER_MODELS = workerModels;
 export const WORKER_HARNESS = "Claude Code";
 
 export const isGeminiWorkerModel = (model?: string): boolean => {

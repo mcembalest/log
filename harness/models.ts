@@ -2,7 +2,7 @@ import { installation } from "../server/installation.ts";
 import { readSecretSync } from "../server/secrets.ts";
 import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { DEFAULT_EFFORT, NEON, neonEffort } from "./agy.ts";
+import { DEFAULT_EFFORT, neonEffort } from "./agy.ts";
 
 const piDir = `${homedir()}/.pi/agent`;
 export const authPath = `${piDir}/auth.json`;
@@ -24,18 +24,8 @@ export const typesafeApiKey = (): string | undefined =>
 	process.env.TYPESAFE_API_KEY?.trim() || keychainSecret(TYPESAFE_KEY_ITEM) || keychainSecret("typesafe", "jev");
 export const cloudflareApiKey = (): string | undefined => process.env.CLOUDFLARE_API_KEY?.trim() || process.env.CLOUDFLARE_API_TOKEN?.trim() || keychainSecret(CLOUDFLARE_KEY_ITEM);
 
-// The models the view's toggle offers, by the alias it shows ("Opus", "Fable", "NeonApi", "Neon", "GPT").
-// NeonApi is Gemini 4 Neon direct via pi-ai on AP's paid Gemini API key (Keychain log-gemini-token-work);
-// Neon is Gemini 4 Neon via Antigravity CLI (agy-pro acp) on personal AI Pro subscription quota.
-export type ModelRef = { provider: string; modelId: string };
-export const MODELS: Record<"Opus" | "Fable" | "NeonApi" | "Neon" | "GPT", ModelRef> = {
-	Opus: { provider: "anthropic", modelId: "claude-opus-5-6" },
-	Fable: { provider: "anthropic", modelId: "claude-fable-5-2" },
-	NeonApi: { provider: "google", modelId: "gemini-4-neon" },
-	Neon: NEON,
-	// Through pi's "Sign in with ChatGPT" (scripts/login.ts openai); offered only once that sign-in is in auth.json.
-	GPT: { provider: "openai", modelId: "gpt-6.2-sol" },
-};
+import { MODELS, type ModelRef } from "./model-catalog.ts";
+export { MODELS, type ModelRef };
 export const modelName = (m?: Partial<ModelRef> | null): string =>
 	(Object.keys(MODELS) as Array<keyof typeof MODELS>).find((k) => MODELS[k].provider === m?.provider && MODELS[k].modelId === m?.modelId) ?? m?.modelId ?? "";
 import { conf } from "../server/config.ts";

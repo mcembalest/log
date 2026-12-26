@@ -4,18 +4,20 @@
 // Keep the private history outside the repo. Headings, navigation and reference data are separate.
 // Every reference section is derived directly from live code so the docs never drift:
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
-//   - Models & Workers:   `harness/models.ts` (MODELS) and `harness/drivers.ts` (WORKER_MODELS)
+//   - Models & Workers:   `harness/model-catalog.ts` (MODELS, WORKER_MODELS)
 //   - Module Reference:   leading docstrings (`// ...`) and exported symbols across the core directories
 //   - Thread diagram:     `web/src/components/teach/thread-map.svg`
+//   - Code Mode wiring:   `scripts/docs/codemode-wiring.ts` and the synthetic public screenshot
 //
 // Usage:
+//   bun run docs:dev                    watch sources and reload the local preview
 //   bun scripts/build-docs.ts           generate docs/index.html
 //   bun scripts/build-docs.ts --check   exit 1 if docs/index.html is out of date
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { GROUPS, PLUGIN_OPTIONS, SCHEMA } from "../server/config.ts";
-import { WORKER_MODELS } from "../harness/drivers.ts";
-import { MODELS } from "../harness/models.ts";
+import { MODELS, WORKER_MODELS } from "../harness/model-catalog.ts";
+import { wiringFigure } from "./docs/codemode-wiring.ts";
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, "docs", "index.html");
 
@@ -86,7 +88,6 @@ const sanitizeDoc = (raw: string): string => {
 
 interface ModuleDoc {
 	path: string;
-	lines: number;
 	doc: string;
 	exports: string[];
 }
@@ -95,21 +96,20 @@ const extractModule = (absPath: string): ModuleDoc | undefined => {
 	const rel = relative(ROOT, absPath);
 	if (EXCLUDE_FILES.has(rel) || rel.endsWith(".test.ts") || rel.endsWith(".test.mjs")) return undefined;
 	const src = readFileSync(absPath, "utf8");
-	const lines = src.split("\n");
+	// Read just the leading comment block before scanning for exports.
 	const docLines: string[] = [];
-	let i = 0;
-	if (lines[0]?.startsWith("#!")) i = 1;
-	while (i < lines.length && (lines[i].startsWith("//") || lines[i].trim() === "")) {
-		if (lines[i].startsWith("//")) docLines.push(lines[i].replace(/^\/\/\s?/, ""));
-		else if (docLines.length) break;
-		i++;
+	for (const match of src.matchAll(/^.*$/gm)) {
+		const line = match[0];
+		if (match.index === 0 && line.startsWith("#!")) continue;
+		if (line.startsWith("//")) docLines.push(line.replace(/^\/\/\s?/, ""));
+		else if (docLines.length || line.trim()) break;
 	}
 	const doc = sanitizeDoc(docLines.join("\n").trim());
 	if (!doc) return undefined;
 	const exports = [
 		...src.matchAll(/^export\s+(?:async\s+)?(?:const|function|class|type|interface)\s+([A-Za-z0-9_]+)/gm),
 	].map((m) => m[1]);
-	return { path: rel, lines: lines.length, doc, exports: [...new Set(exports)] };
+	return { path: rel, doc, exports: [...new Set(exports)] };
 };
 
 const collectModules = (dir: string): ModuleDoc[] => {
@@ -131,6 +131,7 @@ const block = (label: string, code: string) =>
 	`<div class="snippet"><div>${label}<button type="button" data-copy>Copy</button></div><pre><code>${esc(code.trim())}</code></pre></div>`;
 const heading = (id: string, label: string) => `<h2 id="${id}"><a href="#${id}">${esc(label)}</a></h2>`;
 const source = (path: string) => `<a class="source" href="${repo}/blob/main/${esc(path)}">View source ↗</a>`;
+const rowId = (group: string, name: string) => group + "-" + name.replace(/[^a-z0-9-]/gi, "-");
 const buildHtml = (): string => {
 	const groups = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
 	const entries = Object.entries(SCHEMA);
@@ -142,25 +143,25 @@ const buildHtml = (): string => {
 	const threadModelRows = Object.entries(MODELS)
 		.map(
 			([alias, m]) =>
-				`<tr><td><code>${esc(alias)}</code></td><td><code>${esc(m.provider)}</code></td><td><code>${esc(m.modelId)}</code></td></tr>`,
+				`<tr id="${rowId("thread", alias)}"><td><code>${esc(alias)}</code></td><td><code>${esc(m.provider)}</code></td><td><code>${esc(m.modelId)}</code></td></tr>`,
 		)
 		.join("\n");
 
 	const workerModelRows = WORKER_MODELS.map(
 		(w) =>
-			`<tr><td><code>${esc(w.id)}</code></td><td>${esc(w.name)}</td><td><code>${esc(w.provider === "gemini" ? "pi (Gemini API key)" : "Claude Code")}</code></td><td>Work &amp; Personal</td></tr>`,
+			`<tr id="${rowId("worker", w.id)}"><td><code>${esc(w.id)}</code></td><td>${esc(w.name)}</td><td><code>${esc(w.provider === "gemini" ? "pi (Gemini API key)" : "Claude Code")}</code></td><td>Work &amp; Personal</td></tr>`,
 	).join("\n");
 
 	const pluginRows = Object.entries(PLUGIN_OPTIONS)
-		.map(([id, label]) => `<tr><td><code>${esc(id)}</code></td><td>${esc(label)}</td></tr>`)
+		.map(([id, label]) => `<tr id="${rowId("plugin", id)}"><td><code>${esc(id)}</code></td><td>${esc(label)}</td></tr>`)
 		.join("\n");
 
 	const start = "Getting started",
 		guides = "Guides",
 		config = "Configuration",
 		modules = "Modules";
-	const readme = read("README.md");
-	const design = read("docs/Log.md");
+	const readme = read("README.md").replace(/\r\n/g, "\n");
+	const design = read("docs/Log.md").replace(/\r\n/g, "\n");
 	// Keep prose in the original documents. Missing excerpts should fail the build,
 	// never silently fall back to a separately written description.
 	function required(value: string | undefined, name: string) {
@@ -168,8 +169,10 @@ const buildHtml = (): string => {
 		return value.trim();
 	}
 	function section(md: string, name: string) {
-		const match = md.split(/^## /m).find((part) => part.startsWith(name + "\n"));
-		return required(match?.slice(name.length), name);
+		const matches = md.split(/^## /m).filter((part) => part.startsWith(name + "\n"));
+		const source = md === design ? "docs/Log.md" : "README.md";
+		if (matches.length > 1) throw new Error("Duplicate heading in " + source + " — ## " + name);
+		return required(matches[0]?.slice(name.length), source + " — ## " + name);
 	}
 	// Only explicitly quoted lines can become narrative text. Never import the
 	// rest of a Markdown section as a fallback when a passage is missing.
@@ -178,7 +181,7 @@ const buildHtml = (): string => {
 			.split("\n")
 			.filter((line) => line.startsWith("> "))
 			.map((line) => line.slice(2));
-		if (!lines.length) throw new Error("Missing author excerpt: " + name);
+		if (!lines.length) throw new Error("Expected a > quote in " + (md === design ? "docs/Log.md" : "README.md") + " under ## " + name);
 		return lines;
 	}
 	const quote = (text: string, lead = false) =>
@@ -199,6 +202,9 @@ const buildHtml = (): string => {
 	const map = `<figure><img alt="${esc(alt)}" src="${svg("web/src/components/teach/thread-map.svg")}"></figure>`;
 	const threads = required(opening?.match(/^> (.+)$/)?.[1], "README opening quote");
 	const [rooms, codeIntro] = excerpts(readme, "How it works");
+	required(codeIntro, "README.md — second quote under ## How it works");
+	const [threadIntro, workerIntro] = excerpts(design, "Models and workers");
+	required(workerIntro, "docs/Log.md — second quote under ## Models and workers");
 	const quick = section(readme, "Quickstart");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
 	const linked = (line: string) => esc(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
@@ -239,6 +245,7 @@ const buildHtml = (): string => {
  ${heading("explore", "Explore the docs")}
  <div class="links">
  <a href="#quickstart">Quickstart</a><a href="#architecture">Architecture</a>
+ <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a><a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>${entries.length} settings</span></a>
  <a href="#module-reference">Module reference <span>${count} modules</span></a>
  </div>`,
@@ -263,7 +270,6 @@ const buildHtml = (): string => {
 		"architecture",
 		"Architecture",
 		`
- ${quote(required(design.match(/^> (.+)$/m)?.[1], "design opening"), true)}
  ${map}
  ${heading("rooms", "Rooms and threads")}
  ${passage("Rooms and threads")}
@@ -285,11 +291,37 @@ const buildHtml = (): string => {
 		`
  ${quote(codeIntro, true)}
  ${passage("Code Mode")}
+ ${heading("codemode-context-boundary", "The context boundary")}
+ <ul class="wire-legend" aria-label="Circuit color key"><li class="wire-read">Read / query</li><li class="wire-model">Model call</li><li class="wire-pure">JavaScript</li><li class="wire-write">Write / command</li><li class="wire-neutral">Value / control</li></ul>
+ ${wiringFigure("boundary", "The script filters tool output inside the sandbox. Only the summary enters the thread’s context.")}
+ ${source("harness/codemode.ts")}
+ ${heading("codemode-parallel", "Scatter, gather and reduce")}
+ ${wiringFigure("parallel", "Read three files in parallel. Promise.all gathers the results in input order, then reduce counts the matching records.")}
+ ${source("web/src/lib/js-dataflow.ts")}
+ ${heading("codemode-sql", "SQL inside JavaScript")}
+ ${wiringFigure("sql", "This example joins issues with commits and keeps the 12 most active issues. With DuckDB profiling enabled, Log also shows row counts and timing for each operation.")}
+ ${source("harness/sql.ts")}
+ ${heading("codemode-system-one", "System One · typed questions")}
+ ${wiringFigure("sys1", "Ask several independent questions about the same input. System One returns typed answers and probabilities that the script can use to rank or filter records.")}
+ ${source("harness/codemode.ts")}
  ${heading("classify", "models.classify & models.complete")}
+ ${wiringFigure("dual", "In this test the classifier chooses “yes”. The script sends “Synthesize: yes” to a second model and returns the choice, reply and model ID.")}
  ${block("JavaScript · llm-query.test.ts", example)}
  ${source(exampleFile)}
+ ${heading("codemode-branch", "Escalate only uncertain cases")}
+ ${wiringFigure("branch", "The script checks the classifier’s confidence against a threshold. Only uncertain cases go to the second model.")}
+ ${source("harness/llm-query.ts")}
+ ${heading("codemode-recursive", "Recursive sub-calls")}
+ ${wiringFigure("recursive", "Follow the calls down the left and their results up the right. A child can run its own script, and all System Two calls share the original script’s limits on calls and spending.")}
+ ${source("harness/llm-query.ts")}
+ ${heading("codemode-replay", "Durable execution and replay")}
+ ${wiringFigure("replay", "After a restart, Log reuses saved results and can retry unfinished reads. For an interrupted write, edit or shell command, the script receives an interruption notice.")}
+ ${source("harness/codemode.ts")}
+ ${heading("codemode-live-wiring", "Wiring in Log")}
+ <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable Log screenshot"><a href="shots/wiring.png" title="Open the full-size screenshot"><img src="shots/wiring.png" loading="lazy" decoding="async" width="1280" height="860" alt="Log’s actual Code Mode split view: JavaScript on the left and nested SQL and System One wiring on the right"></a></div><figcaption>Log’s circuit inspector shows a sample run with synthetic data. The script checks 12 issues, flags 3 for review and updates the triage note. Open the image to inspect the code and wiring at full size.</figcaption></figure>
+ ${source("web/src/components/Codemode.tsx")}
  <p><a href="#cfg-codemode">${esc(GROUPS.codemode.label)}</a></p>`,
-		"README.md",
+		"scripts/docs/codemode-wiring.ts",
 	);
 	page(
 		guides,
@@ -310,16 +342,16 @@ const buildHtml = (): string => {
 		"models",
 		"Models and workers",
 		`
- ${quote(excerpts(design, "Models and workers")[0], true)}
+ ${quote(threadIntro, true)}
  ${heading("thread-models", "Thread models")}
  <p><a href="#threads.model">${esc(GROUPS.threads.help)}</a> · <a href="#cfg-backup">${esc(GROUPS.backup.label)}</a></p>
  <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
  ${heading("worker-models", "Worker and nightly models")}
- ${quote(excerpts(design, "Models and workers")[1])}
+ ${quote(workerIntro)}
  <p><a href="#cfg-workers">${esc(GROUPS.workers.label)}</a> · <a href="#cfg-nightly">${esc(GROUPS.nightly.label)}</a></p>
  <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>
  ${source("harness/drivers.ts")}`,
-		"harness/models.ts",
+		"harness/model-catalog.ts",
 	);
 	page(
 		config,
@@ -393,7 +425,7 @@ const buildHtml = (): string => {
 		.join("\n");
 	const bodies = pages
 		.map(
-			(p, i) => `<section id="${p.id}" data-file="${p.file}">
+			(p, i) => `<section id="${p.id}" data-file="${p.file}"${i ? " hidden" : ""}>
  <div class="eyebrow">${p.group}</div><h1 tabindex="-1">${esc(p.title)}</h1>
  ${p.body}
  <footer>${i ? `<a href="#${pages[i - 1].id}">← ${esc(pages[i - 1].title)}</a>` : ""}
@@ -404,7 +436,7 @@ const buildHtml = (): string => {
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log — Documentation</title><link rel="icon" href="${logo}">
-<style>${read("scripts/docs/style.css")}</style></head>
+<style>${read("scripts/docs/style.css")}</style><noscript><style>main section[hidden] { display: block; }</style></noscript></head>
 <body>
 <header><div class="wrap">
 <button id="menu" aria-label="Toggle navigation" aria-expanded="false">☰</button>
@@ -422,19 +454,22 @@ const buildHtml = (): string => {
 const html = buildHtml().replace(/[ \t]+$/gm, "");
 // Keep deep links valid as the schema, modules and guide content change.
 const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
-const targets = new Set(ids);
-if (targets.size !== ids.length) throw new Error("Duplicate docs anchor");
+const targets = new Set<string>();
+for (const id of ids) {
+	if (targets.has(id)) throw new Error("Duplicate docs anchor: #" + id);
+	targets.add(id);
+}
+if (!existsSync(join(ROOT, "docs/shots/wiring.png"))) throw new Error("Missing docs/shots/wiring.png");
 for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
 	if (!targets.has(id)) throw new Error("Missing docs anchor: " + id);
 }
-if (process.argv.includes("--check")) {
-	const cur = existsSync(OUT) ? readFileSync(OUT, "utf8") : "";
-	if (cur !== html) {
-		console.error("docs/index.html is out of date — run: bun scripts/build-docs.ts");
-		process.exit(1);
-	}
+const current = existsSync(OUT) ? readFileSync(OUT, "utf8") : "";
+if (current === html) {
 	console.log("docs/index.html is up to date");
+} else if (process.argv.includes("--check")) {
+	console.error("docs/index.html is out of date — run bun run docs:build and stage the result");
+	process.exitCode = 1;
 } else {
 	writeFileSync(OUT, html);
-	console.log(`wrote ${relative(ROOT, OUT)} (${(html.length / 1024).toFixed(1)} KB)`);
+	console.log(`wrote ${relative(ROOT, OUT)} (${(Buffer.byteLength(html) / 1024).toFixed(1)} KiB)`);
 }

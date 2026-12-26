@@ -251,6 +251,111 @@ figure img {
 	width: 100%;
 	height: auto;
 }
+/* Code Mode circuits. Shared palette for typed ports, operations and wires. */
+#codemode {
+	--wire-read: #137b9a;
+	--wire-model: #087c5c;
+	--wire-pure: #684db2;
+	--wire-write: #a34e24;
+	--wire-neutral: #77736b;
+}
+.dark #codemode {
+	--wire-read: #6dd4ea;
+	--wire-model: #63d3ad;
+	--wire-pure: #b9a5ff;
+	--wire-write: #f2ac7e;
+	--wire-neutral: #b4b0a7;
+}
+.wire-scroll {
+	overflow-x: auto;
+	background: var(--panel);
+}
+.wire-scroll:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+}
+.wire-circuit {
+	display: block;
+	width: 100%;
+	min-width: 510px;
+	height: auto;
+	font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.wire-read { --wire: var(--wire-read); }
+.wire-model { --wire: var(--wire-model); }
+.wire-pure { --wire: var(--wire-pure); }
+.wire-write { --wire: var(--wire-write); }
+.wire-neutral { --wire: var(--wire-neutral); }
+.wire-box {
+	fill: var(--bg);
+	stroke: var(--wire);
+	stroke-width: 1.5;
+}
+.wire-node {
+	fill: var(--ink);
+	font-size: 15px;
+	font-weight: 600;
+	text-anchor: middle;
+}
+.wire-detail {
+	fill: var(--muted);
+	font-size: 12px;
+	text-anchor: middle;
+}
+.wire-line {
+	stroke: var(--wire);
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	fill: none;
+}
+.wire-port, .wire-arrow { fill: var(--wire); }
+.wire-input {
+	fill: var(--bg);
+	stroke: var(--wire);
+	stroke-width: 1.5;
+}
+.wire-dashed { stroke-dasharray: 5 5; }
+.wire-boundary {
+	fill: none;
+	stroke: var(--wire-neutral);
+	stroke-dasharray: 6 5;
+	stroke-width: 1.25;
+}
+.wire-boundary-label {
+	fill: var(--muted);
+	font-size: 11px;
+	letter-spacing: .6px;
+}
+.wiring-figure figcaption {
+	padding: 13px 16px;
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+	font-size: 14px;
+	line-height: 1.5;
+}
+.wiring-figure .wire-scroll img {
+	min-width: 680px;
+}
+.wire-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 18px;
+	padding: 0;
+	margin: 14px 0 0;
+	list-style: none;
+	color: var(--muted);
+	font-size: 13px;
+}
+.wire-legend li { display: flex; align-items: center; gap: 7px; }
+.wire-legend li::before {
+	content: "";
+	display: block;
+	width: 18px;
+	height: 3px;
+	border-radius: 2px;
+	background: var(--wire);
+}
 .links {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
@@ -480,4 +585,16 @@ blockquote {
 blockquote.lead {
 	border: 0;
 	padding: 0;
+}
+
+@media (max-width: 560px) {
+	.wiring-figure::before {
+		content: "Scroll horizontally to see the full circuit";
+		display: block;
+		padding: 7px 12px;
+		background: var(--panel);
+		border-bottom: 1px solid var(--line);
+		color: var(--muted);
+		font-size: 12px;
+	}
 }

@@ -34,36 +34,50 @@ function link(label, id) {
 	a.textContent = label;
 	return a;
 }
-const index = [];
-for (const page of pages) {
-	const title = page.querySelector("h1").textContent;
-	index.push({
-		id: page.id,
-		title,
-		group: page.querySelector(".eyebrow").textContent,
-		text: page.querySelector(".lead").textContent,
-	});
-	for (const h of page.querySelectorAll("h2")) {
-		let text = "";
-		for (let n = h.nextElementSibling; n && n.tagName !== "H2"; n = n.nextElementSibling) {
-			if (!["TABLE", "FOOTER"].includes(n.tagName)) text += " " + n.textContent;
+// Build once on first search. Deep links (including model rows) exist in the HTML.
+let index;
+function buildIndex() {
+	const entries = [];
+	function add(id, title, group, text) {
+		const key = title.toLowerCase();
+		entries.push({ id, title, group, key, haystack: [key, group, text].join(" ").toLowerCase() });
+	}
+	for (const page of pages) {
+		const title = page.querySelector("h1").textContent;
+		add(page.id, title, page.querySelector(".eyebrow").textContent, page.querySelector(".lead")?.textContent);
+		for (const h of page.querySelectorAll("h2")) {
+			let text = "";
+			for (let n = h.nextElementSibling; n && n.tagName !== "H2"; n = n.nextElementSibling) {
+				if (!["TABLE", "FOOTER"].includes(n.tagName)) text += " " + n.textContent;
+			}
+			add(h.id, h.textContent, title, text);
 		}
-		index.push({ id: h.id, title: h.textContent, group: title, text });
+		for (const row of page.querySelectorAll("table[data-group] tbody tr")) {
+			add(row.id, row.cells[0].textContent, title, [...row.cells].map((c) => c.textContent).join(" "));
+		}
 	}
-	for (const row of page.querySelectorAll("table[data-group] tbody tr")) {
-		const name = row.cells[0].textContent;
-		row.id = row.closest("table").dataset.group + "-" + name.replace(/[^a-z0-9-]/gi, "-");
-		index.push({ id: row.id, title: name, group: title, text: [...row.cells].map((c) => c.textContent).join(" ") });
-	}
+	return entries;
 }
+let visiblePage, outline = [], activeLink, frame;
 function updateOutline() {
-	const links = [...aside.querySelectorAll('a[href^="#"]')];
-	const current = links.filter((a) => document.getElementById(a.hash.slice(1)).getBoundingClientRect().top < 120).pop();
-	for (const a of links) a.classList.toggle("active", a === current);
+	frame = undefined;
+	let current;
+	// Headings are ordered vertically. Only measure the few needed to locate the active one.
+	let low = 0, high = outline.length;
+	while (low < high) {
+		const mid = (low + high) >>> 1;
+		if (outline[mid].heading.getBoundingClientRect().top < 120) low = mid + 1;
+		else high = mid;
+	}
+	current = outline[low - 1]?.link;
+	if (current === activeLink) return;
+	activeLink?.classList.remove("active");
+	current?.classList.add("active");
+	activeLink = current;
 }
-function route() {
-	const target = document.getElementById(location.hash.slice(1));
-	const page = target?.closest("section") || pages[0];
+function showPage(page) {
+	if (visiblePage === page) return;
+	visiblePage = page;
 	pages.forEach((p) => (p.hidden = p !== page));
 	const title = page.querySelector("h1");
 	document.title = title.textContent + " · Log Docs";
@@ -76,10 +90,11 @@ function route() {
 	}
 	aside.replaceChildren();
 	const headings = page.querySelectorAll("h2");
+	outline = [...headings].map((heading) => ({ heading, link: link(heading.textContent, heading.id) }));
 	if (headings.length) {
 		const label = document.createElement("strong");
 		label.textContent = "On this page";
-		aside.append(label, ...[...headings].map((h) => link(h.textContent, h.id)), document.createElement("hr"));
+		aside.append(label, ...outline.map((item) => item.link), document.createElement("hr"));
 	}
 	const source = link("View source ↗", "");
 	source.href =
@@ -89,28 +104,28 @@ function route() {
 		page.dataset.file;
 	aside.append(source);
 	aside.scrollTop = 0;
+}
+function route() {
+	const target = document.getElementById(location.hash.slice(1));
+	const page = target?.closest("section") || pages[0];
+	showPage(page);
 	if (target && target !== page && page.contains(target)) target.scrollIntoView();
 	else window.scrollTo(0, 0);
 	updateOutline();
 }
 window.addEventListener("hashchange", route);
-window.addEventListener("scroll", updateOutline, { passive: true });
+window.addEventListener("scroll", () => {
+	if (frame === undefined && aside.clientWidth) frame = requestAnimationFrame(updateOutline);
+}, { passive: true });
+window.addEventListener("resize", updateOutline);
 route();
 function search() {
 	const q = input.value.trim().toLowerCase();
 	const terms = q.split(/\s+/);
 	results.replaceChildren();
-	const matches = index.filter((item) =>
-		terms.every((t) => (item.title + " " + item.group + " " + item.text).toLowerCase().includes(t)),
-	);
-	const score = (item) =>
-		item.title.toLowerCase() === q
-			? 0
-			: item.title.toLowerCase().startsWith(q)
-				? 1
-				: item.title.toLowerCase().includes(q)
-					? 2
-					: 3;
+	index ??= buildIndex();
+	const matches = q ? index.filter((item) => terms.every((term) => item.haystack.includes(term))) : index;
+	const score = (item) => item.key === q ? 0 : item.key.startsWith(q) ? 1 : item.key.includes(q) ? 2 : 3;
 	if (q) matches.sort((a, b) => score(a) - score(b));
 	for (const item of matches.slice(0, q ? 60 : 8)) {
 		const a = link(item.title, item.id),
