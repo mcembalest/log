@@ -11,6 +11,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "n
 import { dirname, join } from "node:path";
 import { append, get, getDoc, stateDb } from "./state.ts";
 import { logHome } from "./home.ts";
+import { SAFE_COLOR_RE, SAFE_FONT_RE } from "../web/src/lib/visual-tokens.ts";
 
 type Base = { group: Group; label: string; help: string; applies?: "restart"; pick?: string };
 type Field =
@@ -24,6 +25,7 @@ type Field =
 
 export const GROUPS = {
 	activity: { label: "Global activity", help: "Which rooms, threads, plugins and nightly jobs run on their own" },
+	visual: { label: "Visual identity", help: "Root colors, typography, and arrangement style shared by all artifacts, live blocks, and Design Kit" },
 	threads: { label: "Threads", help: "What answers you, here and in every thread" },
 	workers: { label: "Workers", help: "What runs a job that doesn't say" },
 	nightly: { label: "Nightly jobs", help: "The jobs Log starts on its own each night" },
@@ -54,11 +56,37 @@ export const PLUGIN_OPTIONS = {
 	voice: "Voice inbox",
 } as const;
 const REL_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
+const VIZ_LIST_RE = /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-zA-Z.,%/\s+-]+\))(?:\s*,\s*(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-zA-Z.,%/\s+-]+\))){0,6}$/;
 
 // `pick`: chosen together with others in one select (model and whose account pays), so the card shows no control of its own.
 export const SCHEMA = {
 	"activity.mutedRooms": { group: "activity", type: "ids", default: [] as readonly number[], label: "Muted rooms", help: "Rooms whose scheduled wakes (daily rounds, reminders, software checks) are paused — cascades to every subroom and artifact inside. Manual messages still wake them." },
 	"activity.mutedThreads": { group: "activity", type: "ids", default: [] as readonly number[], label: "Muted threads", help: "Individual threads whose scheduled wakes are paused." },
+
+	"visual.preset": { group: "visual", type: "choice", default: "editorial", options: { editorial: "Editorial (Eye on the Market)", studio: "Studio", "high-contrast": "High-Contrast" }, label: "Identity preset", help: "Base palette, typography, and arrangement style inherited by every artifact and live block." },
+	"visual.layout": { group: "visual", type: "choice", default: "", options: { "": "Preset default", editorial: "Editorial (hairlines & direct labels)", compact: "Compact", gallery: "Gallery" }, label: "Arrangement style", help: "Default layout grammar for artifacts and live charts." },
+	"visual.density": { group: "visual", type: "choice", default: "", options: { "": "Preset default", comfortable: "Comfortable", compact: "Compact", spacious: "Spacious" }, label: "Chart & table density", help: "Rhythm and row spacing across artifacts and tables." },
+	"visual.radius": { group: "visual", type: "number", default: -1, min: -1, max: 10, step: 1, unit: "px", label: "Corner radius", help: "Corner rounding (0–10 px; -1 uses preset)." },
+	"visual.hairline": { group: "visual", type: "number", default: 0, min: 0, max: 2, step: 0.5, unit: "px", label: "Hairline width", help: "Rule & divider weight (0.5–2 px; 0 uses preset)." },
+	"visual.scale": { group: "visual", type: "number", default: 0, min: 0, max: 1.2, step: 0.05, label: "Type scale", help: "Base type multiplier (0.85–1.2; 0 uses preset)." },
+	"visual.font.display": { group: "visual", type: "text", default: "", match: SAFE_FONT_RE, label: "Display font", help: "Heading / title font stack (empty uses preset)." },
+	"visual.font.body": { group: "visual", type: "text", default: "", match: SAFE_FONT_RE, label: "Body font", help: "Primary prose & UI font stack (empty uses preset)." },
+	"visual.font.mono": { group: "visual", type: "text", default: "", match: SAFE_FONT_RE, label: "Mono / tabular font", help: "Numbers, code, and tables font stack (empty uses preset)." },
+	"visual.font.ai": { group: "visual", type: "text", default: "", match: SAFE_FONT_RE, label: "AI annotation font", help: "Optional distinct font face for .ai-note annotations (empty uses preset)." },
+	"visual.light.surface": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light surface", help: "Light page background color (empty uses preset)." },
+	"visual.light.surface2": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light surface 2", help: "Light secondary/band surface color (empty uses preset)." },
+	"visual.light.fg": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light ink", help: "Light primary text color (empty uses preset)." },
+	"visual.light.muted": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light muted", help: "Light secondary caption/meta ink (empty uses preset)." },
+	"visual.light.border": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light border / rule", help: "Light hairline rule color (empty uses preset)." },
+	"visual.light.accent": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light accent", help: "Light primary accent & highlight color (empty uses preset)." },
+	"visual.light.viz": { group: "visual", type: "text", default: "", match: VIZ_LIST_RE, label: "Light viz series (1–7)", help: "Comma-separated light chart colors --viz-1..7 (empty uses preset)." },
+	"visual.dark.surface": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark surface", help: "Dark page background color (empty uses preset)." },
+	"visual.dark.surface2": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark surface 2", help: "Dark secondary/band surface color (empty uses preset)." },
+	"visual.dark.fg": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark ink", help: "Dark primary text color (empty uses preset)." },
+	"visual.dark.muted": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark muted", help: "Dark secondary caption/meta ink (empty uses preset)." },
+	"visual.dark.border": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark border / rule", help: "Dark hairline rule color (empty uses preset)." },
+	"visual.dark.accent": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark accent", help: "Dark primary accent & highlight color (empty uses preset)." },
+	"visual.dark.viz": { group: "visual", type: "text", default: "", match: VIZ_LIST_RE, label: "Dark viz series (1–7)", help: "Comma-separated dark chart colors --viz-1..7 (empty uses preset)." },
 
 	"threads.feedbackIndex": { group: "threads", type: "choice", default: "copy", options: { copy: "Send copy", passive: "Passive pointer" }, label: "Feedback index", help: "Passive mode records an owner pointer without waking the coordinating room." },
 	"threads.model": { group: "threads", type: "choice", default: "Opus", options: THREAD_MODELS, pick: "threads", label: "Model", help: "Every thread runs on it from its next turn." },

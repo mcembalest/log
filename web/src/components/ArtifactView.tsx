@@ -16,6 +16,8 @@ import {
 import { Check, ChevronLeft, ChevronRight, Copy, Ellipsis, ExternalLink, Maximize2, Minimize2, RefreshCw, Search, Share2, X } from "lucide-react";
 import { Modal } from "@/components/Modal";
 import { CheckOutput, useCheck } from "@/components/ArtifactCheck";
+import { VisualArtifactFrame } from "@/components/VisualFrame";
+import { useVisualIdentity } from "@/lib/visual";
 import { FindBar, FindLayer, type FindMarks } from "@/components/FindBar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { createPortal } from "react-dom";
@@ -1048,6 +1050,7 @@ function MoreMenu({ artifact, source }: { artifact: ArtifactMeta; source?: strin
 const Panel = memo(function Panel({ artifact }: { artifact: ArtifactMeta }) {
   const mobile = useMobile();
   const [mode, setMode] = useState<"preview" | "code">("preview");
+  const visual = useVisualIdentity();
   // The newest version, unless the user went back to an older one; a new version brings them to it.
   const [picked, setPicked] = useState<number>();
   useEffect(() => setPicked(undefined), [artifact.version]);
@@ -1343,34 +1346,25 @@ const Panel = memo(function Panel({ artifact }: { artifact: ArtifactMeta }) {
         ) : !current ? null : mode === "code" || artifact.type === "code" ? (
           <Code text={current.source} name={fileName(artifact)} />
         ) : inView ? (
-          // The file viewer's document styling (not a chat bubble's).
           <div
             ref={setDocEl}
             data-artifact-doc
+            data-visual-surface=""
+            data-visual-layout={visual.identity.layout}
+            data-visual-density={visual.identity.density}
             className={cn(
               "mx-auto max-w-3xl px-5 py-5 text-chat leading-relaxed",
               viewerMarkdown.className,
               "[&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_hr]:my-4",
             )}
           >
-            <Markdown
-              components={mdComponents}
-              remarkPlugins={viewerMarkdown.plugins} rehypePlugins={viewerMarkdown.rehype} remarkRehypeOptions={viewerMarkdown.remarkRehype}
-            >
+            <Markdown components={mdComponents} remarkPlugins={viewerMarkdown.plugins} rehypePlugins={viewerMarkdown.rehype} remarkRehypeOptions={viewerMarkdown.remarkRehype}>
               {current.source.replace(/^---\n[\s\S]*?\n---\n/, "")}
             </Markdown>
             {artifact.type === "markdown" && <DocNotes doc={docEl} notes={docNotes.notes} set={docNotes.set} remove={docNotes.remove} source={current.source} />}
           </div>
         ) : frame ? (
-          // No allow-same-origin: the artifact runs in an opaque origin, with no access to log, its cookies or storage.
-          <iframe
-            key={`${artifact.id}:${n}`}
-            data-artifact-frame
-            title={artifact.title}
-            sandbox="allow-scripts"
-            srcDoc={frame}
-            className="absolute inset-0 size-full border-0 bg-background"
-          />
+          <VisualArtifactFrame key={`${artifact.id}:${n}`} dataArtifactFrame title={artifact.title} srcDoc={frame} className="absolute inset-0 size-full border-0 bg-background" />
         ) : null}
       </div>
       {checkable && checked && <CheckOutput result={checked} onLine={goto} />}

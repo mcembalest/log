@@ -120,7 +120,8 @@ test("every setting is read by something, and nothing else decides one", () => {
 		const template =
 			(["workers", "nightly"].includes(group) && code.includes(`\`\${group}.${name}\``)) ||
 			(group === "places" && code.includes("`places.${k}`")) ||
-			(group === "organs" && code.includes("`organs.${r}`"));
+			(group === "organs" && code.includes("`organs.${r}`")) ||
+			(group === "visual" && code.includes("`visual.${k}`"));
 		assert.ok(direct || template, `nothing reads ${p}`);
 	}
 	assert.deepEqual(grep("-E", "(^|[^[:alnum:]_])(get|set|getDoc|setDoc)\\(\"(config|night|neon|models)\"", "--", "*.ts", ":!server/config.ts", ":!*.test.ts"), []);

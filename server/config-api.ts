@@ -12,6 +12,7 @@ import { planChanged } from "../harness/agy.ts";
 import { set as setState } from "./state.ts";
 import { buildActivitySnapshot, type WorkspaceTree } from "./activity.ts";
 import { uiPrefs } from "./installation.ts";
+import { renderVisualCss, resolveVisualIdentity } from "../web/src/lib/visual-tokens.ts";
 import {
 	applyConfig,
 	type ApplyOutcome,
@@ -108,6 +109,39 @@ export const configView = ({
 		watchers: allWatchers.map((w) => ({ id: w.id, thread: w.thread, title: threadTitle?.(w.thread), name: w.name, source: w.source, every: w.every, cap: w.cap, on: !w.paused, capped: w.paused === 2, last: w.last_run })),
 		...(tree && { activity: buildActivitySnapshot({ home, tree: tree(), watchers: allWatchers }) }),
 	};
+};
+
+const VISUAL_SUFFIXES = [
+	"preset",
+	"layout",
+	"density",
+	"radius",
+	"hairline",
+	"scale",
+	"font.display",
+	"font.body",
+	"font.mono",
+	"font.ai",
+	"light.surface",
+	"light.surface2",
+	"light.fg",
+	"light.muted",
+	"light.border",
+	"light.accent",
+	"light.viz",
+	"dark.surface",
+	"dark.surface2",
+	"dark.fg",
+	"dark.muted",
+	"dark.border",
+	"dark.accent",
+	"dark.viz",
+] as const;
+
+const readVisualConfig = (home: string): Record<string, unknown> => {
+	const raw: Record<string, unknown> = {};
+	for (const k of VISUAL_SUFFIXES) raw[`visual.${k}`] = conf(`visual.${k}` as Path, home);
+	return raw;
 };
 
 export const configRoutes = (o: Options): ConfigHandler => {
@@ -266,6 +300,28 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify({ error: why, ...extra })),
 			true
 		);
+		if (url.pathname === "/api/visual/tokens.css" && (req.method === "GET" || req.method === "HEAD")) {
+			const id = resolveVisualIdentity(readVisualConfig(o.home));
+			const css = renderVisualCss(id, { scope: "root" });
+			res.writeHead(200, {
+				"content-type": "text/css; charset=utf-8",
+				"cache-control": "no-store",
+				"access-control-allow-origin": "*",
+			});
+			res.end(req.method === "HEAD" ? undefined : css);
+			return true;
+		}
+		if (url.pathname === "/api/visual/tokens.json" && req.method === "GET") {
+			const id = resolveVisualIdentity(readVisualConfig(o.home));
+			const payload = {
+				generation: generations(o.home, 1)[0]?.n ?? 0,
+				identity: id,
+				css: renderVisualCss(id, { scope: "root" }),
+				surfaceCss: renderVisualCss(id, { scope: "surface" }),
+			};
+			res.setHeader("cache-control", "no-store");
+			return o.json(req, res, payload), true;
+		}
 		if (url.pathname === "/api/config/file" && req.method === "GET") {
 			return o.json(req, res, exportConfig(o.home, { full: url.searchParams.get("all") === "1" })), true;
 		}

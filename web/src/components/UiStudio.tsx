@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react"
 import { ArrowUpRight, Compass, ExternalLink, Folder, Layers, RefreshCw, RotateCcw, X } from "lucide-react"
 import { openArtifact, useRootRoomId } from "@/components/ArtifactCard"
 import { DesignKitShowcase } from "@/components/DesignKitShowcase"
+import { VisualIdentityStudio } from "@/components/VisualIdentityStudio"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -272,6 +273,9 @@ export default function UiStudio({ threadId, embedded }: { threadId?: number; em
       </div>
 
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-7 px-4 py-5 sm:px-6">
+        {/* Section 0: Root Visual Identity (Log = f(config)) */}
+        <VisualIdentityStudio />
+
         {/* Section 1: Surface Contact Sheet (Visual First) */}
         {data?.sweep && data.sweep.shots.length > 0 && (
           <section className="flex flex-col gap-2.5">

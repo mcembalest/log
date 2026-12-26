@@ -710,6 +710,7 @@ blockquote.lead {
 <a href="#models">Models and workers</a>
 <strong>Configuration</strong><a href="#config-reference">Configuration reference</a>
 <a href="#cfg-activity">Global activity</a>
+<a href="#cfg-visual">Visual identity</a>
 <a href="#cfg-threads">Threads</a>
 <a href="#cfg-workers">Workers</a>
 <a href="#cfg-nightly">Nightly jobs</a>
@@ -748,7 +749,7 @@ blockquote.lead {
  <a href="#architecture">Architecture</a>
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
  <a href="#models">Models and workers</a>
- <a href="#config-reference">Configuration <span>78 settings</span></a>
+ <a href="#config-reference">Configuration <span>102 settings</span></a>
  <a href="#module-reference">Module reference <span>107 modules</span></a>
  </div>
  <footer>
@@ -905,13 +906,13 @@ return { s1: s1.answers.keep.choice, s2: s2.text, model: s2.model };</code></pre
 <section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code> · 78 settings</p>
+ <p class="lead"><code>config.json</code> · 102 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
  <h2 id="settings"><a href="#settings">Settings by group</a></h2>
- <div class="links"><a href="#cfg-activity">Global activity<span>Which rooms, threads, plugins and nightly jobs run on their own</span></a><a href="#cfg-threads">Threads<span>What answers you, here and in every thread</span></a><a href="#cfg-workers">Workers<span>What runs a job that doesn't say</span></a><a href="#cfg-nightly">Nightly jobs<span>The jobs Log starts on its own each night</span></a><a href="#cfg-backup">When a model is down<span>Which model takes over, and for how long</span></a><a href="#cfg-routing">Account routing (shadow)<span>Shadow-only domain assignment for Usage and dry-run routing plans; never switches live models or runs probes</span></a><a href="#cfg-codemode">Codemode &amp; sub-calls<span>Budgets and parallelism for scripts and child models</span></a><a href="#cfg-limits">Limits and alerts<span>How much waits on you, and what counts as expensive</span></a><a href="#cfg-memory">Memory<span>What Log looks up before it answers</span></a><a href="#cfg-local">Local model<span>A model running on your own machine</span></a><a href="#cfg-backups">Backups<span>Daily local snapshots and encrypted off-machine R2 backups</span></a><a href="#cfg-wiring">Connections<span>The outside services Log is wired to</span></a><a href="#cfg-system">System<span>Plugins, ports, timezone and Rex session</span></a><a href="#cfg-places">Folders<span>Where Log's files live, relative to your home folder</span></a><a href="#cfg-organs">Organ threads<span>Which thread ID plays each organ's role (0 = unset)</span></a></div>
+ <div class="links"><a href="#cfg-activity">Global activity<span>Which rooms, threads, plugins and nightly jobs run on their own</span></a><a href="#cfg-visual">Visual identity<span>Root colors, typography, and arrangement style shared by all artifacts, live blocks, and Design Kit</span></a><a href="#cfg-threads">Threads<span>What answers you, here and in every thread</span></a><a href="#cfg-workers">Workers<span>What runs a job that doesn't say</span></a><a href="#cfg-nightly">Nightly jobs<span>The jobs Log starts on its own each night</span></a><a href="#cfg-backup">When a model is down<span>Which model takes over, and for how long</span></a><a href="#cfg-routing">Account routing (shadow)<span>Shadow-only domain assignment for Usage and dry-run routing plans; never switches live models or runs probes</span></a><a href="#cfg-codemode">Codemode &amp; sub-calls<span>Budgets and parallelism for scripts and child models</span></a><a href="#cfg-limits">Limits and alerts<span>How much waits on you, and what counts as expensive</span></a><a href="#cfg-memory">Memory<span>What Log looks up before it answers</span></a><a href="#cfg-local">Local model<span>A model running on your own machine</span></a><a href="#cfg-backups">Backups<span>Daily local snapshots and encrypted off-machine R2 backups</span></a><a href="#cfg-wiring">Connections<span>The outside services Log is wired to</span></a><a href="#cfg-system">System<span>Plugins, ports, timezone and Rex session</span></a><a href="#cfg-places">Folders<span>Where Log's files live, relative to your home folder</span></a><a href="#cfg-organs">Organ threads<span>Which thread ID plays each organ's role (0 = unset)</span></a></div>
  <footer><a href="#models">← Models and workers</a>
  <a class="next" href="#cfg-activity">Global activity →</a></footer></section>
 <section id="cfg-activity" data-file="server/config.ts" hidden>
@@ -929,6 +930,154 @@ bun server/config.ts apply my.json</code></pre></div>
 
    </article>
  <footer><a href="#config-reference">← Configuration reference</a>
+ <a class="next" href="#cfg-visual">Visual identity →</a></footer></section>
+<section id="cfg-visual" data-file="server/config.ts" hidden>
+ <div class="eyebrow">Configuration</div><h1 tabindex="-1">Visual identity</h1>
+ <p class="lead">Root colors, typography, and arrangement style shared by all artifacts, live blocks, and Design Kit</p><article>
+   <h2 id="visual.preset"><a href="#visual.preset">visual.preset</a></h2>
+   <p>Base palette, typography, and arrangement style inherited by every artifact and live block.</p>
+   <div class="meta">Type <code>choice</code> Default <code>&quot;editorial&quot;</code></div>
+   <div class="meta">Options <code>editorial</code> <code>studio</code> <code>high-contrast</code></div>
+   </article>
+<article>
+   <h2 id="visual.layout"><a href="#visual.layout">visual.layout</a></h2>
+   <p>Default layout grammar for artifacts and live charts.</p>
+   <div class="meta">Type <code>choice</code> Default <code>&quot;&quot;</code></div>
+   <div class="meta">Options <code></code> <code>editorial</code> <code>compact</code> <code>gallery</code></div>
+   </article>
+<article>
+   <h2 id="visual.density"><a href="#visual.density">visual.density</a></h2>
+   <p>Rhythm and row spacing across artifacts and tables.</p>
+   <div class="meta">Type <code>choice</code> Default <code>&quot;&quot;</code></div>
+   <div class="meta">Options <code></code> <code>comfortable</code> <code>compact</code> <code>spacious</code></div>
+   </article>
+<article>
+   <h2 id="visual.radius"><a href="#visual.radius">visual.radius</a></h2>
+   <p>Corner rounding (0–10 px; -1 uses preset).</p>
+   <div class="meta">Type <code>number</code> Default <code>-1</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.hairline"><a href="#visual.hairline">visual.hairline</a></h2>
+   <p>Rule &amp; divider weight (0.5–2 px; 0 uses preset).</p>
+   <div class="meta">Type <code>number</code> Default <code>0</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.scale"><a href="#visual.scale">visual.scale</a></h2>
+   <p>Base type multiplier (0.85–1.2; 0 uses preset).</p>
+   <div class="meta">Type <code>number</code> Default <code>0</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.font.display"><a href="#visual.font.display">visual.font.display</a></h2>
+   <p>Heading / title font stack (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.font.body"><a href="#visual.font.body">visual.font.body</a></h2>
+   <p>Primary prose &amp; UI font stack (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.font.mono"><a href="#visual.font.mono">visual.font.mono</a></h2>
+   <p>Numbers, code, and tables font stack (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.font.ai"><a href="#visual.font.ai">visual.font.ai</a></h2>
+   <p>Optional distinct font face for .ai-note annotations (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.surface"><a href="#visual.light.surface">visual.light.surface</a></h2>
+   <p>Light page background color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.surface2"><a href="#visual.light.surface2">visual.light.surface2</a></h2>
+   <p>Light secondary/band surface color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.fg"><a href="#visual.light.fg">visual.light.fg</a></h2>
+   <p>Light primary text color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.muted"><a href="#visual.light.muted">visual.light.muted</a></h2>
+   <p>Light secondary caption/meta ink (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.border"><a href="#visual.light.border">visual.light.border</a></h2>
+   <p>Light hairline rule color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.accent"><a href="#visual.light.accent">visual.light.accent</a></h2>
+   <p>Light primary accent &amp; highlight color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.viz"><a href="#visual.light.viz">visual.light.viz</a></h2>
+   <p>Comma-separated light chart colors --viz-1..7 (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.surface"><a href="#visual.dark.surface">visual.dark.surface</a></h2>
+   <p>Dark page background color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.surface2"><a href="#visual.dark.surface2">visual.dark.surface2</a></h2>
+   <p>Dark secondary/band surface color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.fg"><a href="#visual.dark.fg">visual.dark.fg</a></h2>
+   <p>Dark primary text color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.muted"><a href="#visual.dark.muted">visual.dark.muted</a></h2>
+   <p>Dark secondary caption/meta ink (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.border"><a href="#visual.dark.border">visual.dark.border</a></h2>
+   <p>Dark hairline rule color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.accent"><a href="#visual.dark.accent">visual.dark.accent</a></h2>
+   <p>Dark primary accent &amp; highlight color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.viz"><a href="#visual.dark.viz">visual.dark.viz</a></h2>
+   <p>Comma-separated dark chart colors --viz-1..7 (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+ <footer><a href="#cfg-activity">← Global activity</a>
  <a class="next" href="#cfg-threads">Threads →</a></footer></section>
 <section id="cfg-threads" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Threads</h1>
@@ -1004,7 +1153,7 @@ bun server/config.ts apply my.json</code></pre></div>
    <div class="meta">Type <code>number</code> Default <code>60</code></div>
 
    </article>
- <footer><a href="#cfg-activity">← Global activity</a>
+ <footer><a href="#cfg-visual">← Visual identity</a>
  <a class="next" href="#cfg-workers">Workers →</a></footer></section>
 <section id="cfg-workers" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Workers</h1>

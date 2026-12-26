@@ -29,6 +29,7 @@ import { mountTimeline } from "@/lib/timeline"
 import { mountToc } from "@/lib/toc"
 import "@/lib/toc.css"
 import { buildLiveBridge, liveHeight, mayExpand, mayOpen, maySend, safeLiveHref, touchCounts } from "@/lib/liveSend"
+import { syncFrameVisual, useVisualIdentity } from "@/lib/visual"
 
 // Where a live block's log.send goes: the main chat, unless the block is inside an artifact's thread (ArtifactView
 // provides that thread's sender), so a Qcard answered there stays there. via "card": always, from a live block; the
@@ -77,7 +78,7 @@ const ownModal = (href?: string) => {
   }
 }
 const LOCAL_SERVER = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1):4747(?=[/"'?#)\s]|$)/g
-const withBridge = (html: string, opts: { dark: boolean; mobile: boolean }) => {
+const withBridge = (html: string, opts: { dark: boolean; mobile: boolean; visualCss: string; layout: string; density: string }) => {
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? ""
   return doctype + buildLiveBridge(opts) + html.slice(doctype.length).replace(LOCAL_SERVER, location.origin)
 }
@@ -96,17 +97,25 @@ function LiveBlock({ html }: { html: string }) {
   isExpanded.current = expanded
   const sizedByBlock = useRef(false)
   const mobile = useMobile()
-  const initOpts = useRef({ dark: document.documentElement.classList.contains("dark"), mobile })
+  const visual = useVisualIdentity()
+  const initOpts = useRef({
+    dark: document.documentElement.classList.contains("dark"),
+    mobile,
+    visualCss: visual.css,
+    layout: visual.identity.layout,
+    density: visual.identity.density,
+  })
   const srcDoc = useMemo(() => withBridge(html, initOpts.current), [html])
   const send = useContext(Sender)
   // The parent's own record of the user's last click or key into this frame (lib/liveSend.ts): what lets a send through.
   const touchedAt = useRef<number | undefined>(undefined)
 
-  // Keep the sandboxed block synced with Log's theme and mobile state without reloading its iframe.
+  // Keep the sandboxed block synced with Log's theme, mobile state, and root visual identity without reloading its iframe.
   useEffect(() => {
     const sync = () => {
       const dark = document.documentElement.classList.contains("dark")
       frame.current?.contentWindow?.postMessage({ type: "log:theme", dark, mobile }, "*")
+      syncFrameVisual(frame.current, visual)
     }
     sync()
     const obs = new MutationObserver(sync)
@@ -117,7 +126,7 @@ function LiveBlock({ html }: { html: string }) {
       obs.disconnect()
       el?.removeEventListener("load", sync)
     }
-  }, [mobile])
+  }, [mobile, visual])
 
   useEffect(() => {
     const activation = () => ({
