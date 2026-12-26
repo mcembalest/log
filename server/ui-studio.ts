@@ -15,6 +15,7 @@ const SURFACES: { name: string; label: string; hash: string }[] = [
 	{ name: "system", label: "System", hash: "#system" },
 	{ name: "memory", label: "Memory", hash: "#system/memory" },
 	{ name: "sheet", label: "Workers", hash: "#system/workers" },
+	{ name: "design", label: "Design Kit", hash: "#system/design" },
 	{ name: "usage", label: "Usage", hash: "#cost" },
 	{ name: "teach", label: "How Log works", hash: "#teach/log" },
 	{ name: "contact", label: "Contact", hash: "" },
