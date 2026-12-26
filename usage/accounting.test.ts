@@ -1,9 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { GEMINI_4_HELIUM } from "../harness/google-decisions.ts";
+import { PI_MODELS_JSON } from "../workers/runner.ts";
+import { PUBLISHED } from "./audit/lib.ts";
 import { dailyCost } from "./costhistory.ts";
 import { read as readFlow } from "./flow.ts";
 import { createOverview } from "./overview.ts";
@@ -180,4 +184,20 @@ test("pi Gemini worker jobs are counted in costhistory, overview and SQL views w
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
+});
+
+test("gemini-4-helium runtime pricing stays aligned across google-decisions, runner, contained, and audit", () => {
+	const pub = PUBLISHED["gemini-4-helium"];
+	const expected = { input: pub.input, output: pub.output, cacheRead: pub.read, cacheWrite: pub.write5m };
+	assert.deepEqual(expected, { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 });
+	assert.deepEqual(GEMINI_4_HELIUM.cost, expected);
+
+	const runnerModel = JSON.parse(PI_MODELS_JSON).providers.google.models.find((m: any) => m.id === "gemini-4-helium");
+	assert.deepEqual(runnerModel?.cost, expected);
+
+	const containedPath = join(dirname(fileURLToPath(import.meta.url)), "../workers/contained");
+	const containedMatch = readFileSync(containedPath, "utf8").match(/pi_models='([^']+)'/);
+	assert.ok(containedMatch, "workers/contained should define pi_models JSON");
+	const containedModel = JSON.parse(containedMatch[1]).providers.google.models.find((m: any) => m.id === "gemini-4-helium");
+	assert.deepEqual(containedModel?.cost, expected);
 });

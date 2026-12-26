@@ -36,7 +36,7 @@ export const GEMINI_4_HELIUM = {
 	baseUrl: BASE_URL,
 	reasoning: true,
 	input: ["text", "image"] as ("text" | "image")[],
-	cost: { input: 0.5, output: 3, cacheRead: 0.05, cacheWrite: 0 },
+	cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
 	contextWindow: 1_048_576,
 	maxTokens: 65_536,
 };

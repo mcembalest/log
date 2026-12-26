@@ -64,7 +64,7 @@ if [ "${1:-}" = --pi ]; then
   shift
   argv0=pi-contained
   pi_args=("$@")
-  pi_models='{"providers":{"google":{"models":[{"id":"gemini-4-helium","name":"Gemini 4 Helium","api":"google-generative-ai","reasoning":true,"input":["text","image"],"cost":{"input":0.5,"output":3,"cacheRead":0.05,"cacheWrite":0},"contextWindow":1048576,"maxTokens":65536}]}}}'
+  pi_models='{"providers":{"google":{"models":[{"id":"gemini-4-helium","name":"Gemini 4 Helium","api":"google-generative-ai","reasoning":true,"input":["text","image"],"cost":{"input":1.5,"output":7.5,"cacheRead":0.075,"cacheWrite":0},"contextWindow":1048576,"maxTokens":65536}]}}}'
   run=(bash -c 'mkdir -p /tmp/pi-agent /scratch/pi-sessions && printf "%s\n" "$1" > /tmp/pi-agent/models.json && shift && exec /usr/local/bin/node /opt/pi/node_modules/.bin/pi --agent-dir /tmp/pi-agent --session-dir /scratch/pi-sessions "$@"' _ "$pi_models" "${pi_args[@]}")
 fi
 [ "${#run[@]}" -gt 0 ] || { echo "contained: --headless, --pi, or --exec" >&2; exit 1; }
