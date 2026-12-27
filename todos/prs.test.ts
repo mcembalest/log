@@ -6,6 +6,7 @@ import {
 	extractTodoIdsFromPr,
 	liveLines,
 	merge,
+	normalizeTodoPr,
 	prPhase,
 	prTransitionKey,
 	reconcilePrs,
@@ -446,5 +447,209 @@ test("todoTool patch preserves prs when omitted, renders active PR tags, and cle
 		sharedList.threads = prevThreads;
 	}
 });
+
+test("PR fixture (h): head change resets stale checks to unknown unless explicitly bound to new head (applyObservation and normalizeTodoPr)", () => {
+	const t0 = 1_798_360_000_000;
+	const items: TodoItem[] = [
+		{ id: "scoped-mcp", text: "Scoped MCP", status: "active", owner: 17437 },
+	];
+
+	// Head A passes CI with mergeCriterion -> ready-review handoff emitted.
+	const headA = reconcilePrs(
+		items,
+		[
+			{
+				repo: "mcembalest/log",
+				number: 31,
+				head: "aaaa111",
+				state: "open",
+				checks: "pass",
+				mergeCriterion: "review",
+				review: { status: "pending", reviewer: "LogGPT", requestedAt: t0 },
+				todoId: "scoped-mcp",
+				source: "github",
+			},
+		],
+		{ now: t0 },
+	);
+	assert.equal(headA.actions.length, 1);
+	assert.equal(headA.actions[0].phase, "ready-review");
+	assert.equal(headA.items[0].prs?.[0].checks, "pass");
+
+	// New head B arrives with checks omitted -> MUST NOT carry head A's "pass" or emit premature ready-review!
+	const headBOmitted = reconcilePrs(
+		headA.items,
+		[
+			{
+				repo: "mcembalest/log",
+				number: 31,
+				head: "bbbb222",
+				state: "open",
+				source: "github",
+			},
+		],
+		{ now: t0 + 60_000 },
+	);
+	assert.equal(headBOmitted.changed, true);
+	const prB = headBOmitted.items[0].prs?.[0];
+	assert.ok(prB);
+	assert.equal(prB.head, "bbbb222");
+	assert.equal(prB.checks, "unknown");
+	assert.equal(prPhase(prB), "open-pending");
+	assert.equal(headBOmitted.actions.length, 0);
+
+	// Once CI explicitly passes on head B -> transitions to ready-review and emits 1 handoff for B.
+	const headBPass = reconcilePrs(
+		headBOmitted.items,
+		[
+			{
+				repo: "mcembalest/log",
+				number: 31,
+				head: "bbbb222",
+				state: "open",
+				checks: "pass",
+				source: "github",
+			},
+		],
+		{ now: t0 + 120_000 },
+	);
+	assert.equal(headBPass.changed, true);
+	assert.equal(headBPass.items[0].prs?.[0].checks, "pass");
+	assert.equal(headBPass.actions.length, 1);
+	assert.equal(headBPass.actions[0].key, "mcembalest/log#31@bbbb222:ready-review");
+
+	// normalizeTodoPr directly + merge(): head change with omitted checks resets to "unknown"; same head preserves; explicit checks bound to B kept.
+	const prevPr = headA.items[0].prs![0];
+	const normNewHeadOmitted = normalizeTodoPr({ repo: "mcembalest/log", number: 31, head: "cccc333", state: "open" }, prevPr, t0 + 180_000);
+	assert.ok(normNewHeadOmitted);
+	assert.equal(normNewHeadOmitted.checks, "unknown");
+	assert.equal(prPhase(normNewHeadOmitted), "open-pending");
+
+	const normNewHeadExplicit = normalizeTodoPr(
+		{ repo: "mcembalest/log", number: 31, head: "cccc333", state: "open", checks: "pass" },
+		prevPr,
+		t0 + 180_000,
+	);
+	assert.ok(normNewHeadExplicit);
+	assert.equal(normNewHeadExplicit.checks, "pass");
+	assert.equal(prPhase(normNewHeadExplicit), "ready-review");
+
+	const normSameHeadOmitted = normalizeTodoPr({ repo: "mcembalest/log", number: 31, head: "aaaa111", state: "open" }, prevPr, t0 + 180_000);
+	assert.ok(normSameHeadOmitted);
+	assert.equal(normSameHeadOmitted.checks, "pass");
+
+	const mergedNewHead = merge(
+		headA.items,
+		[{ id: "scoped-mcp", text: "Scoped MCP", status: "active", prs: [{ repo: "mcembalest/log", number: 31, head: "dddd444", state: "open" }] }],
+		t0 + 240_000,
+	);
+	assert.equal(mergedNewHead[0].prs?.[0].checks, "unknown");
+	assert.equal(prPhase(mergedNewHead[0].prs![0]), "open-pending");
+});
+
+test("PR fixture (i): unknown-triage PR atomically migrates to explicit verified todoId with provenance intact, restart safety, and single owner handoff", () => {
+	const t0 = 1_798_370_000_000;
+	const items: TodoItem[] = [
+		{ id: "triage-inbox", text: "Unassigned PR triage", status: "active", owner: "main" },
+		{ id: "actual", text: "Actual owning todo", status: "active", owner: 17437 },
+	];
+
+	// Step 1: external PR arrives with no trailer -> tracked on triage-inbox with ownershipUnknown: true.
+	const externalObs: PrObservation = {
+		repo: "mcembalest/log",
+		number: 99,
+		head: "deadbeef1234",
+		branch: "hotfix/manual-from-laptop",
+		title: "Manual hotfix opened outside Log",
+		url: "https://github.com/mcembalest/log/pull/99",
+		state: "open",
+		checks: "pass",
+		deployGate: { status: "pending", summary: "verify live config before restart" },
+		author: "mcembalest",
+		body: "Quick manual patch with no trailer.",
+		source: "github",
+	};
+	const s1 = reconcilePrs(items, [externalObs], { now: t0, triageTarget: 16694, trackUnknownOnTodoId: "triage-inbox" });
+	assert.equal(s1.changed, true);
+	assert.equal(s1.actions.length, 1);
+	assert.equal(s1.actions[0].kind, "unknown-owner");
+	assert.equal(s1.actions[0].target, 16694);
+	assert.equal(s1.items.find((t) => t.id === "triage-inbox")?.prs?.length, 1);
+	assert.equal(s1.items.find((t) => t.id === "actual")?.prs, undefined);
+
+	// Step 2a (guard): unverified / nonexistent todoId must NOT clear ownershipUnknown or migrate.
+	const bogus = reconcilePrs(
+		s1.items,
+		[{ repo: "mcembalest/log", number: 99, head: "deadbeef1234", state: "open", todoId: "does-not-exist", author: "mcembalest", source: "manual" }],
+		{ now: t0 + 30_000, triageTarget: 16694, trackUnknownOnTodoId: "triage-inbox" },
+	);
+	assert.equal(bogus.changed, false);
+	assert.equal(bogus.actions.length, 0);
+	assert.equal(bogus.items.find((t) => t.id === "triage-inbox")?.prs?.[0].ownershipUnknown, true);
+	assert.equal(bogus.items.find((t) => t.id === "actual")?.prs, undefined);
+
+	// Step 2b: explicit verified todoId: "actual" arrives (omitting title/branch/url/checks/deployGate to verify provenance carry).
+	const migrated = reconcilePrs(
+		bogus.items,
+		[{ repo: "mcembalest/log", number: 99, head: "deadbeef1234", state: "open", todoId: "actual", source: "manual" }],
+		{ now: t0 + 60_000, triageTarget: 16694, trackUnknownOnTodoId: "triage-inbox" },
+	);
+	assert.equal(migrated.changed, true);
+	assert.equal(migrated.unknownPrs.length, 0);
+
+	// Triage todo is cleanly emptied; actual todo owns the migrated PR with provenance intact and ownershipUnknown cleared.
+	const triageAfter = migrated.items.find((t) => t.id === "triage-inbox")!;
+	const actualAfter = migrated.items.find((t) => t.id === "actual")!;
+	assert.equal(triageAfter.prs, undefined);
+	assert.equal(actualAfter.prs?.length, 1);
+	const migratedPr = actualAfter.prs![0];
+	assert.equal(migratedPr.ownershipUnknown, undefined);
+	assert.equal(migratedPr.title, "Manual hotfix opened outside Log");
+	assert.equal(migratedPr.branch, "hotfix/manual-from-laptop");
+	assert.equal(migratedPr.url, "https://github.com/mcembalest/log/pull/99");
+	assert.equal(migratedPr.checks, "pass");
+	assert.equal(migratedPr.deployGate?.summary, "verify live config before restart");
+
+	// Exactly one actionable handoff delivered to actual's owner (17437), NOT triage-inbox's owner ("main").
+	assert.equal(migrated.actions.length, 1);
+	assert.equal(migrated.actions[0].kind, "handoff");
+	assert.equal(migrated.actions[0].delivery, "followUp");
+	assert.equal(migrated.actions[0].target, 17437);
+	assert.equal(migrated.actions[0].todoId, "actual");
+	assert.equal(migrated.actions[0].key, "mcembalest/log#99@deadbee:green-open");
+
+	// Step 3: Restart round-trip + repeated scans (both with todoId and plain GitHub scan without todoId) emit 0 duplicates.
+	const afterRestart: TodoItem[] = JSON.parse(JSON.stringify(migrated.items));
+	const repeatWithId = reconcilePrs(
+		afterRestart,
+		[{ repo: "mcembalest/log", number: 99, head: "deadbeef", state: "open", todoId: "actual", source: "manual" }],
+		{ now: t0 + 120_000, triageTarget: 16694, trackUnknownOnTodoId: "triage-inbox" },
+	);
+	assert.equal(repeatWithId.changed, false);
+	assert.equal(repeatWithId.actions.length, 0);
+
+	const repeatPlainGh = reconcilePrs(
+		repeatWithId.items,
+		[{ ...externalObs, head: "deadbeef", source: "github" }],
+		{ now: t0 + 180_000, triageTarget: 16694, trackUnknownOnTodoId: "triage-inbox" },
+	);
+	assert.equal(repeatPlainGh.changed, false);
+	assert.equal(repeatPlainGh.actions.length, 0);
+	assert.equal(repeatPlainGh.items.find((t) => t.id === "triage-inbox")?.prs, undefined);
+	assert.equal(repeatPlainGh.items.find((t) => t.id === "actual")?.prs?.length, 1);
+
+	// Step 4: Explicit `Todo: actual` trailer in PR body also triggers atomic migration from unknown triage.
+	const trailerMigrated = reconcilePrs(
+		s1.items,
+		[{ ...externalObs, body: "Added trailer.\n\nTodo: actual", source: "github" }],
+		{ now: t0 + 60_000, triageTarget: 16694, trackUnknownOnTodoId: "triage-inbox" },
+	);
+	assert.equal(trailerMigrated.items.find((t) => t.id === "triage-inbox")?.prs, undefined);
+	assert.equal(trailerMigrated.items.find((t) => t.id === "actual")?.prs?.length, 1);
+	assert.equal(trailerMigrated.actions.length, 1);
+	assert.equal(trailerMigrated.actions[0].target, 17437);
+	assert.equal(trailerMigrated.actions[0].todoId, "actual");
+});
+
 
 
