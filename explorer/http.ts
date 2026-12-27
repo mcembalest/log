@@ -131,10 +131,12 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 		let threads: Set<number> | undefined;
 		if (room !== undefined) {
 			const seeds = [
-				{ id: c.root, home: null as number | null },
-				...c.rooms().filter((r: any) => r.id !== c.root).map((r: any) => ({ id: r.id, home: r.home ?? c.root })),
-				...c.items().map((a: any) => ({ id: a.id, home: a.home ?? c.root })),
+				{ id: c.root, title: "Main", home: null as number | null, room: true },
+				...c.rooms().filter((r: any) => r.id !== c.root).map((r: any) => ({ id: r.id, title: r.title ?? `#${r.id}`, home: r.home ?? c.root, room: true })),
+				...c.items().map((a: any) => ({ id: a.id, title: a.title ?? `#${a.id}`, home: a.home ?? c.root, room: false })),
 			];
+			const known = new Set(seeds.map((s) => s.id));
+			for (const s of seeds) if (s.home !== null && !known.has(s.home)) s.home = c.root;
 			const sub = subsiteOf(seeds, room);
 			if (!sub) {
 				res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "unknown_room", roomId: room }));

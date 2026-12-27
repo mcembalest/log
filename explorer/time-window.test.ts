@@ -208,6 +208,13 @@ test("handleExplorer serves GET /api/explorer/window and accepts ?from=&to= acro
 	assert.equal(sh.status, 200);
 	assert.equal((sh.body as any).histogram.length, 12);
 
+	const winRoom = await invoke(`/api/explorer/window?from=${from}&to=${to}&buckets=10&room=2`);
+	assert.equal(winRoom.status, 200);
+	assert.equal((winRoom.body as any).histogram.length, 10);
+
+	const missingRoom = await invoke(`/api/explorer/window?from=${from}&to=${to}&room=999`);
+	assert.equal(missingRoom.status, 404);
+
 	const badRes = await invoke(`/api/explorer/window?from=${to}&to=${from}`);
 	assert.equal(badRes.status, 400);
 });
