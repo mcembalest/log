@@ -6,6 +6,7 @@
 //      with stepped causal k -> k+1 relay wires between adjacent tiers + vertical feedback arc.
 import { useState } from "react"
 import { cn } from "cn"
+import type { CircuitLod } from "@/lib/circuit-subgraph"
 import type { LoopIterationSlice } from "@/lib/js-dataflow-runtime"
 
 export type DepthVariant = "box" | "sys1" | "sys2" | "loop"
@@ -378,7 +379,10 @@ export function LoopDeckEnclosure({
   dimmed,
   highlighted,
   slices,
+  lod = "full",
+  strokeBoost = 1,
   onSelectIteration,
+  onSelectDeck,
 }: {
   x: number
   y: number
@@ -393,8 +397,14 @@ export function LoopDeckEnclosure({
   dimmed?: boolean
   highlighted?: boolean
   slices?: LoopIterationSlice[]
+  /** Semantic LOD: below full the feedback wire label is dropped, schematic also drops the k badge text */
+  lod?: CircuitLod
+  strokeBoost?: number
   onSelectIteration?: (k: number) => void
+  /** Click on the deck body (not an iteration tier): unpack the loop sub-circuit */
+  onSelectDeck?: () => void
 }) {
+  const sb = strokeBoost
   const [hoveredPlate, setHoveredPlate] = useState<number | null>(null)
   const effectiveK = iterations >= 2 ? iterations : 3
   const spec = depthStackSpec(effectiveK, "loop", "sequential")
@@ -480,7 +490,7 @@ export function LoopDeckEnclosure({
                 isHot ? "stroke-cyan-500 dark:stroke-cyan-400" : accentStroke,
               )}
               strokeOpacity={strokeOp}
-              strokeWidth={isHot ? 1.35 : 1.0}
+              strokeWidth={(isHot ? 1.35 : 1.0) * sb}
             />
             {/* Tier interior circuit register lines + crisp k=N tier tag on spaced shoulder */}
             <line
@@ -508,21 +518,34 @@ export function LoopDeckEnclosure({
       })}
 
       {/* Front active circuit tier */}
-      <rect x={x} y={y} width={w} height={h} rx={10} className="fill-background" />
-      <rect
-        x={x}
-        y={y}
-        width={w}
-        height={h}
-        rx={10}
-        className={cn(
-          isRefinement ? "fill-indigo-500/[0.035] dark:fill-indigo-400/[0.055]" : "fill-violet-500/[0.03] dark:fill-violet-400/[0.045]",
-          highlighted ? "stroke-cyan-500 dark:stroke-cyan-400" : accentStroke,
-        )}
-        strokeOpacity={highlighted ? 0.8 : 0.55}
-        strokeWidth={highlighted ? 1.5 : 1.15}
-        strokeDasharray="5 3"
-      />
+      <g
+        className={cn(onSelectDeck && "cursor-zoom-in")}
+        onClick={
+          onSelectDeck
+            ? (e) => {
+                e.stopPropagation()
+                onSelectDeck()
+              }
+            : undefined
+        }
+      >
+        {onSelectDeck && <title>Unpack loop sub-circuit</title>}
+        <rect x={x} y={y} width={w} height={h} rx={10} className="fill-background" />
+        <rect
+          x={x}
+          y={y}
+          width={w}
+          height={h}
+          rx={10}
+          className={cn(
+            isRefinement ? "fill-indigo-500/[0.035] dark:fill-indigo-400/[0.055]" : "fill-violet-500/[0.03] dark:fill-violet-400/[0.045]",
+            highlighted ? "stroke-cyan-500 dark:stroke-cyan-400" : accentStroke,
+          )}
+          strokeOpacity={highlighted ? 0.8 : 0.55}
+          strokeWidth={(highlighted ? 1.5 : 1.15) * sb}
+          strokeDasharray={`${5 * sb} ${3 * sb}`}
+        />
+      </g>
 
       {/* Stepped causal k -> k+1 relay ticks connecting each back tier forward to the next tier */}
       <g pointerEvents="none">
@@ -541,7 +564,7 @@ export function LoopDeckEnclosure({
                 fill="none"
                 className={cn(running ? "stroke-emerald-500 dark:stroke-emerald-400" : accentStroke)}
                 strokeOpacity={0.72}
-                strokeWidth={1.15}
+                strokeWidth={1.15 * sb}
               />
               <circle cx={tx} cy={ty} r={1.6} className={cn(running ? "fill-emerald-500" : accentText)} fillOpacity={0.85} />
             </g>
@@ -558,30 +581,34 @@ export function LoopDeckEnclosure({
           y2={y - totalDy + 2}
           className={accentStroke}
           strokeOpacity={0.6}
-          strokeWidth={1.05}
+          strokeWidth={1.05 * sb}
         />
-        <rect
-          x={badgeX}
-          y={badgeY}
-          width={badgeW}
-          height={12}
-          rx={4}
-          className={cn(
-            "fill-background/95",
-            running ? "stroke-emerald-500/70" : isRefinement ? "stroke-indigo-500/60" : "stroke-violet-500/55",
-          )}
-          strokeWidth={0.85}
-        />
-        <text
-          x={badgeX + badgeW / 2}
-          y={badgeY + 8.6}
-          textAnchor="middle"
-          fontSize={7.8}
-          fontWeight={600}
-          className={cn("font-mono tabular-nums", running ? "fill-emerald-600 dark:fill-emerald-400" : accentText)}
-        >
-          {depthBadge}
-        </text>
+        {lod !== "schematic" && (
+          <>
+            <rect
+              x={badgeX}
+              y={badgeY}
+              width={badgeW}
+              height={12}
+              rx={4}
+              className={cn(
+                "fill-background/95",
+                running ? "stroke-emerald-500/70" : isRefinement ? "stroke-indigo-500/60" : "stroke-violet-500/55",
+              )}
+              strokeWidth={0.85}
+            />
+            <text
+              x={badgeX + badgeW / 2}
+              y={badgeY + 8.6}
+              textAnchor="middle"
+              fontSize={7.8}
+              fontWeight={600}
+              className={cn("font-mono tabular-nums", running ? "fill-emerald-600 dark:fill-emerald-400" : accentText)}
+            >
+              {depthBadge}
+            </text>
+          </>
+        )}
       </g>
 
       {/* Vertical inter-iteration causal feedback wire (carries refined Q / state from tier k -> k+1) */}
@@ -593,40 +620,44 @@ export function LoopDeckEnclosure({
             running ? "stroke-emerald-500 dark:stroke-emerald-400 cm-loop-flow" : highlighted ? "stroke-cyan-500 dark:stroke-cyan-400 cm-loop-flow" : accentStroke,
           )}
           strokeOpacity={running || highlighted ? 0.92 : 0.7}
-          strokeWidth={running || highlighted ? 1.6 : 1.35}
-          strokeDasharray="4 3"
+          strokeWidth={(running || highlighted ? 1.6 : 1.35) * sb}
+          strokeDasharray={`${4 * sb} ${3 * sb}`}
         />
         <path
           d={`M${x + w + 7} ${fbEndY - 3.5} L${x + w + 1.5} ${fbEndY} L${x + w + 7} ${fbEndY + 3.5}`}
           fill="none"
           className={running ? "stroke-emerald-500 dark:stroke-emerald-400" : highlighted ? "stroke-cyan-500 dark:stroke-cyan-400" : accentStroke}
           strokeOpacity={running || highlighted ? 0.95 : 0.82}
-          strokeWidth={1.35}
+          strokeWidth={1.35 * sb}
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <rect
-          x={fbOutX - fbPillW / 2 - 2}
-          y={fbMidY - 6.5}
-          width={fbPillW}
-          height={13}
-          rx={6.5}
-          className={cn(
-            "fill-background/95",
-            running ? "stroke-emerald-500/70" : isRefinement ? "stroke-indigo-500/65" : "stroke-violet-500/55",
-          )}
-          strokeWidth={0.85}
-        />
-        <text
-          x={fbOutX - 2}
-          y={fbMidY + 2.8}
-          textAnchor="middle"
-          fontSize={7.6}
-          fontWeight={600}
-          className={cn("font-mono", running ? "fill-emerald-600 dark:fill-emerald-400" : accentText)}
-        >
-          {feedbackLabel}
-        </text>
+        {lod === "full" && (
+          <>
+            <rect
+              x={fbOutX - fbPillW / 2 - 2}
+              y={fbMidY - 6.5}
+              width={fbPillW}
+              height={13}
+              rx={6.5}
+              className={cn(
+                "fill-background/95",
+                running ? "stroke-emerald-500/70" : isRefinement ? "stroke-indigo-500/65" : "stroke-violet-500/55",
+              )}
+              strokeWidth={0.85}
+            />
+            <text
+              x={fbOutX - 2}
+              y={fbMidY + 2.8}
+              textAnchor="middle"
+              fontSize={7.6}
+              fontWeight={600}
+              className={cn("font-mono", running ? "fill-emerald-600 dark:fill-emerald-400" : accentText)}
+            >
+              {feedbackLabel}
+            </text>
+          </>
+        )}
       </g>
     </g>
   )

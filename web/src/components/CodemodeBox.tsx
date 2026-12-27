@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { SqlCompoundBox, sqlNeedsScroll, type SqlPlan } from "@/components/SqlWiring"
 import { Sys1FanoutBox, type Sys1CallInfo, type Sys1Fanout } from "@/components/Sys1Wiring"
 import { CircuitDepthPlates, type DepthMode, type DepthPlateItem } from "@/components/CircuitDepthStack"
+import { lodStrokeBoost, type CircuitLod } from "@/lib/circuit-subgraph"
 
 export type EffectClass = "read" | "write" | "model"
 
@@ -208,6 +209,21 @@ export const typeTag = (c: CodemodeCall): string => {
   return inferEffect(c)
 }
 
+/** Concise structural tool tag for bird's-eye schematic boxes (SQL, S1, S2, BASH, READ, ...). */
+export const shortToolTag = (c: CodemodeCall): string => {
+  if (c.sys1Fanout) return "S1"
+  if (c.sys2) return "S2"
+  if (c.sqlPlan) return "SQL"
+  const n = c.name.toLowerCase().replace(/^(tools|models)\./, "")
+  if (n.includes("classify")) return "S1"
+  if (n.includes("llm_query") || n.includes("complete")) return "S2"
+  if (n.includes("generateimage")) return "IMG"
+  if (n === "artifact") return "ART"
+  if (n === "history") return "LOG"
+  if (n === "memory") return "MEM"
+  return n.toUpperCase().slice(0, 5)
+}
+
 export const wireWidth = (bytes?: number) => {
   if (!bytes || bytes <= 0) return 1.35
   return Math.min(3.2, 1.35 + Math.log10(1 + bytes / 256) * 0.72)
@@ -271,6 +287,8 @@ export function MorphismBox({
   highlighted,
   suppressTitle,
   allowScrollOverlay = true,
+  lod = "full",
+  renderScale = 1,
   onHover,
   onSelect,
   onSelectIteration,
@@ -291,10 +309,15 @@ export function MorphismBox({
   highlighted?: boolean
   suppressTitle?: boolean
   allowScrollOverlay?: boolean
+  lod?: CircuitLod
+  renderScale?: number
   onHover?: (over: boolean, el?: SVGGElement | null) => void
   onSelect?: (call: CodemodeCall) => void
   onSelectIteration?: (k: number) => void
 }) {
+  const sb = lodStrokeBoost(lod, renderScale)
+  const full = lod === "full"
+  const schematic = lod === "schematic"
   const eff = inferEffect(call)
   const bad = call.status === "error"
   const parked = call.status === "parked"
@@ -383,7 +406,9 @@ export function MorphismBox({
           barFrac={barFrac}
           bad={bad}
           running={running}
-          scrollOverlay={allowScrollOverlay && sqlNeedsScroll(call.sqlPlan, w)}
+          scrollOverlay={full && allowScrollOverlay && sqlNeedsScroll(call.sqlPlan, w)}
+          lod={lod}
+          renderScale={renderScale}
           onHeaderPopover={wrapHeader}
         />
       </g>
@@ -424,6 +449,8 @@ export function MorphismBox({
           barFrac={barFrac}
           bad={bad}
           running={running}
+          lod={lod}
+          renderScale={renderScale}
           onHeaderPopover={wrapHeader}
         />
       </g>
@@ -488,50 +515,52 @@ export function MorphismBox({
           highlighted && "stroke-cyan-500 dark:stroke-cyan-400",
         )}
         stroke={highlighted ? undefined : "currentColor"}
-        strokeOpacity={highlighted ? 0.95 : bad ? 0.85 : eff === "write" ? 0.55 : eff === "model" ? 0.65 : 0.35}
-        strokeWidth={highlighted ? 1.85 : eff === "write" || bad ? 1.5 : 1.15}
-        strokeDasharray={call.status === "cancelled" || running || parked ? "4 3" : undefined}
+        strokeOpacity={highlighted ? 0.95 : bad ? 0.85 : eff === "write" ? 0.55 : eff === "model" ? 0.65 : full ? 0.35 : 0.5}
+        strokeWidth={(highlighted ? 1.85 : eff === "write" || bad ? 1.5 : 1.15) * sb}
+        strokeDasharray={call.status === "cancelled" || running || parked ? `${4 * sb} ${3 * sb}` : undefined}
       />
-      {(eff === "write" || eff === "model" || bad) && (
+      {(eff === "write" || eff === "model" || bad || !full) && (
         <rect
           x={x + 1.5}
-          y={y + 6}
-          width={2.5}
-          height={BOX_H - 12}
+          y={schematic ? y + 3 : y + 6}
+          width={schematic ? 3.6 : 2.5}
+          height={schematic ? BOX_H - 6 : BOX_H - 12}
           rx={1.25}
-          className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/65")}
+          className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : eff === "write" ? "fill-foreground/65" : "fill-foreground/30")}
         />
       )}
-      {bad ? (
-        <text x={x + 11} y={y + 15} fontSize={9} fontWeight={700} fill="currentColor" textAnchor="middle">
-          ✕
-        </text>
-      ) : eff === "write" ? (
-        <circle cx={x + 11} cy={y + 11.5} r={2.3} fill="currentColor" fillOpacity={0.85} />
-      ) : eff === "model" ? (
-        <polygon points={`${x + 11},${y + 8.5} ${x + 14},${y + 11.5} ${x + 11},${y + 14.5} ${x + 8},${y + 11.5}`} className="fill-emerald-500" />
+      {schematic ? (
+        <SchematicToolFace call={call} x={x} y={y} w={w} eff={eff} bad={bad} renderScale={renderScale} />
       ) : (
-        <circle cx={x + 11} cy={y + 11.5} r={2.2} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.1} />
+        <>
+          <EffectGlyph x={x + 11} y={full ? y + 11.5 : y + 19} eff={eff} bad={bad} scale={full ? 1 : 1.3} />
+          <text x={x + 18} y={full ? y + 14.5 : y + 23} fill="currentColor" fontSize={full ? 11 : 13} fontWeight={600} className="font-mono">
+            {cut(call.name, full ? nameBudget : Math.max(5, Math.floor((w - 28) / 7.8)))}
+          </text>
+          {full && (
+            <text x={x + w - 8} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={9} className="font-mono">
+              {sig}
+            </text>
+          )}
+        </>
       )}
-      <text x={x + 18} y={y + 14.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
-        {cut(call.name, nameBudget)}
-      </text>
-      <text x={x + w - 8} y={y + 14} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={9} className="font-mono">
-        {sig}
-      </text>
-      <text x={x + 9} y={y + 27.5} fill="currentColor" fillOpacity={0.75} fontSize={9.8} className="font-mono">
-        {cut(tgt || "—", Math.max(6, Math.floor((w - 18) / 5.9)))}
-      </text>
-      <text x={x + 9} y={y + 39} fill="currentColor" fillOpacity={0.58} fontSize={9} className="font-mono tabular-nums">
-        {cut(meta, Math.max(6, Math.floor((w - 18) / 5.5)))}
-      </text>
-      <rect x={x + 8} y={y + BOX_H - 6.5} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />
+      {full && (
+        <>
+          <text x={x + 9} y={y + 27.5} fill="currentColor" fillOpacity={0.75} fontSize={9.8} className="font-mono">
+            {cut(tgt || "—", Math.max(6, Math.floor((w - 18) / 5.9)))}
+          </text>
+          <text x={x + 9} y={y + 39} fill="currentColor" fillOpacity={0.58} fontSize={9} className="font-mono tabular-nums">
+            {cut(meta, Math.max(6, Math.floor((w - 18) / 5.5)))}
+          </text>
+        </>
+      )}
+      <rect x={x + 8} y={y + BOX_H - 6.5} width={innerW} height={2.8 * Math.min(sb, 1.6)} rx={1.4} fill="currentColor" fillOpacity={0.1} />
       {barW > 0 && (
         <rect
           x={x + 8}
           y={y + BOX_H - 6.5}
           width={barW}
-          height={2.8}
+          height={2.8 * Math.min(sb, 1.6)}
           rx={1.4}
           className={cn(bad ? "fill-red-500" : eff === "model" ? "fill-emerald-500" : "fill-foreground/75")}
         />
@@ -542,12 +571,62 @@ export function MorphismBox({
   return onSelect ? boxEl : <CallPopover call={call} ms={ms} eff={eff}>{boxEl}</CallPopover>
 }
 
+function EffectGlyph({ x, y, eff, bad, scale = 1 }: { x: number; y: number; eff: EffectClass; bad: boolean; scale?: number }) {
+  const k = scale
+  if (bad)
+    return (
+      <text x={x} y={y + 3.5 * k} fontSize={9 * k} fontWeight={700} fill="currentColor" textAnchor="middle">
+        ✕
+      </text>
+    )
+  if (eff === "write") return <circle cx={x} cy={y} r={2.3 * k} fill="currentColor" fillOpacity={0.85} />
+  if (eff === "model")
+    return <polygon points={`${x},${y - 3 * k} ${x + 3 * k},${y} ${x},${y + 3 * k} ${x - 3 * k},${y}`} className="fill-emerald-500" />
+  return <circle cx={x} cy={y} r={2.2 * k} fill="none" stroke="currentColor" strokeOpacity={0.55} strokeWidth={1.1 * k} />
+}
+
+// Bird's-eye tool face: bold effect glyph + concise tool tag sized to the box, no micro-text.
+function SchematicToolFace({
+  call,
+  x,
+  y,
+  w,
+  eff,
+  bad,
+  renderScale,
+}: {
+  call: CodemodeCall
+  x: number
+  y: number
+  w: number
+  eff: EffectClass
+  bad: boolean
+  renderScale: number
+}) {
+  const tag = shortToolTag(call)
+  const glyphK = 2.4
+  const tagX = x + 26
+  const font = Math.max(10, Math.min(BOX_H * 0.5, (w - 34) / Math.max(1.5, tag.length * 0.64)))
+  const legible = font * renderScale >= 4.5
+  return (
+    <>
+      <EffectGlyph x={x + 15} y={y + BOX_H / 2 - 2} eff={eff} bad={bad} scale={glyphK} />
+      {legible && (
+        <text x={tagX} y={y + BOX_H / 2 - 2 + font * 0.36} fill="currentColor" fontSize={font} fontWeight={800} className="font-mono tracking-tight">
+          {tag}
+        </text>
+      )}
+    </>
+  )
+}
+
 export function Terminal({
   x,
   y,
   label,
   top,
   emerald,
+  bare,
   onClick,
 }: {
   x: number
@@ -555,6 +634,8 @@ export function Terminal({
   label: string
   top?: boolean
   emerald?: boolean
+  /** Terminal dot only (bird's-eye schematic): the label would be unreadable */
+  bare?: boolean
   onClick?: () => void
 }) {
   return (
@@ -576,9 +657,11 @@ export function Terminal({
     >
       {onClick && <rect x={x - 90} y={top ? y - 20 : y - 6} width={180} height={26} rx={6} className="fill-transparent transition-colors group-hover:fill-emerald-500/10" />}
       <circle cx={x} cy={y} r={3.2} className="fill-background" stroke="currentColor" strokeOpacity={emerald ? 0.9 : 0.6} strokeWidth={1.5} />
-      <text x={x} y={top ? y - 8 : y + 15} textAnchor="middle" fill="currentColor" fillOpacity={emerald ? 0.9 : 0.58} fontSize={9.5} fontWeight={500} className="font-mono tracking-wide">
-        {label}
-      </text>
+      {!bare && (
+        <text x={x} y={top ? y - 8 : y + 15} textAnchor="middle" fill="currentColor" fillOpacity={emerald ? 0.9 : 0.58} fontSize={9.5} fontWeight={500} className="font-mono tracking-wide">
+          {label}
+        </text>
+      )}
     </g>
   )
 }
