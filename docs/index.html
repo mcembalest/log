@@ -750,7 +750,7 @@ blockquote.lead {
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
  <a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>134 settings</span></a>
- <a href="#module-reference">Module reference <span>110 modules</span></a>
+ <a href="#module-reference">Module reference <span>111 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#system-map">System map →</a></footer></section>
@@ -1785,8 +1785,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">110 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>21 modules · <code>usage/</code></span></a></div>
+ <p class="lead">111 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>4 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>21 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -2923,7 +2923,7 @@ section that changed, so a change re-sends this section alone.</p><p>  bun stand
  <a class="next" href="#mod-todos">Todos &amp; Gates →</a></footer></section>
 <section id="mod-todos" data-file="todos" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Todos &amp; Gates</h1>
- <p class="lead">3 modules · <code>todos/</code></p><article>
+ <p class="lead">4 modules · <code>todos/</code></p><article>
   <h2 id="todos/owners.ts"><a href="#todos/owners.ts">todos/owners.ts</a></h2>
   <p>Todos owned outside the organ threads: such a thread gets the todo tool back (rooms.ts NO_TODO took it) and, through
 sharedList.ownedBy, edits only its own items on the user's list, with no relay through the Todos thread.</p>
@@ -2948,13 +2948,18 @@ keep/someday/drop asker.</p><p>The user's tap, shown at once: <code>pending</cod
 status, next and text are unchanged, and drops it once any of them changes. Left PENDING_MS (30 min) with no change,
 it turns into <code>unhandled</code> (same shape, expirePending), so a stuck thread shows; that lasts until the item changes or he
 taps again. A gate with pending no longer waits on the user: out of openGates, gateCount and /api/needs.</p>
-  <details><summary>Exports (48)</summary><code>TodoStatus</code> <code>TodoWho</code> <code>TodoOwner</code> <code>TodoSpan</code> <code>TodoRetry</code> <code>TodoPending</code> <code>TodoError</code> <code>TodoItem</code> <code>TodoInput</code> <code>TodoPatch</code> <code>TodosDoc</code> <code>JobRecord</code> <code>StuckRecord</code> <code>PendingRestart</code> <code>LiveLine</code> <code>Todos</code> <code>ownerOf</code> <code>ownerId</code> <code>merge</code> <code>namedTodos</code> <code>todoLine</code> <code>lastSeen</code> <code>localDay</code> <code>overdueOf</code> <code>STALE_MS</code> <code>shortModel</code> <code>liveLines</code> <code>PENDING_MS</code> <code>withPending</code> <code>withPriority</code> <code>expirePending</code> <code>HOME</code> <code>gateConfig</code> <code>openGates</code> <code>gateCount</code> <code>withError</code> <code>errorAfter</code> <code>sweepGates</code> <code>closedPerDay</code> <code>sharedList</code> <code>listOwner</code> <code>strayCopy</code> <code>strayGates</code> <code>TODO_INSTRUCTIONS</code> <code>todoNamespace</code> <code>todoTool</code> <code>staleIds</code> <code>droppedGates</code></details>
+  <details><summary>Exports (45)</summary><code>TodoStatus</code> <code>TodoWho</code> <code>TodoOwner</code> <code>TodoSpan</code> <code>TodoRetry</code> <code>TodoPending</code> <code>TodoError</code> <code>TodoItem</code> <code>TodoInput</code> <code>TodoPatch</code> <code>TodosDoc</code> <code>JobRecord</code> <code>StuckRecord</code> <code>PendingRestart</code> <code>LiveLine</code> <code>Todos</code> <code>ownerOf</code> <code>ownerId</code> <code>merge</code> <code>namedTodos</code> <code>todoLine</code> <code>lastSeen</code> <code>localDay</code> <code>overdueOf</code> <code>STALE_MS</code> <code>shortModel</code> <code>liveLines</code> <code>PENDING_MS</code> <code>withPending</code> <code>withPriority</code> <code>expirePending</code> <code>HOME</code> <code>gateConfig</code> <code>openGates</code> <code>gateCount</code> <code>withError</code> <code>errorAfter</code> <code>sweepGates</code> <code>closedPerDay</code> <code>sharedList</code> <code>listOwner</code> <code>privatePlan</code> <code>strayCopy</code> <code>strayGates</code> <code>same</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/todos.ts">View source ↗</a></article>
+<article>
+  <h2 id="todos/tool.ts"><a href="#todos/tool.ts">todos/tool.ts</a></h2>
+  <p>The todo agent tool, its detailed namespace instructions, list rendering, and optimistic revision conflict checks.</p>
+  <details><summary>Exports (5)</summary><code>TODO_INSTRUCTIONS</code> <code>todoNamespace</code> <code>staleIds</code> <code>droppedGates</code> <code>todoTool</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/tool.ts">View source ↗</a></article>
 <article>
   <h2 id="todos/view.ts"><a href="#todos/view.ts">todos/view.ts</a></h2>
   <p>Todo detail and HTTP routes: GET /api/todos (live holdup lines) and GET /api/todos/&lt;id&gt; (declared work, commits,
 messages, and jobs for a todo modal).</p>
-  <details><summary>Exports (3)</summary><code>ViewMessage</code> <code>TodoViewOptions</code> <code>todoView</code></details>
+  <details><summary>Exports (4)</summary><code>ViewMessage</code> <code>TodoViewOptions</code> <code>discoverRepos</code> <code>todoView</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/view.ts">View source ↗</a></article>
  <footer><a href="#mod-memory">← Memory &amp; Standing</a>
  <a class="next" href="#mod-usage">Usage &amp; Telemetry →</a></footer></section>

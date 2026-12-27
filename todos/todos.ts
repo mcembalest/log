@@ -23,8 +23,7 @@ import { conf } from "../server/config.ts";
 import { logHome } from "../server/places.ts";
 import { DatabaseSync } from "node:sqlite";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { defineDoc, defineTool, type ConversationId, type ToolNamespace } from "@earendil-works/pi-durable";
-import { MAIN, ORGANS } from "../server/organs.ts";
+import { defineDoc, type ConversationId } from "@earendil-works/pi-durable";
 
 export type TodoStatus = "pending" | "active" | "done";
 export type TodoWho = "max" | "log";
@@ -148,7 +147,6 @@ export const Todos = defineDoc<TodosDoc>({
 	checkpointWhen: () => true, // each write replaces the whole list
 });
 
-const STATUS = ["pending", "active", "done"] as const;
 const FIELDS = ["parent", "next", "worker", "gate", "waits"] as const;
 // Whose move it is: the user's or log's. An open gate counts as the user's whatever this says.
 const WHO: readonly string[] = ["max", "log"];
@@ -470,7 +468,7 @@ export const sharedList: {
 export const listOwner = (id: ConversationId): ConversationId => (sharedList.root !== undefined && sharedList.threads.has(id) ? sharedList.root : id);
 // Any other thread's todo tool keeps that thread's own small plan. A write from such a thread that carries the user's list
 // (3 or more of its ids) would go to a private copy no one sees; refuse it and point at the Todos thread instead.
-const privatePlan = (conversationId: ConversationId): boolean =>
+export const privatePlan = (conversationId: ConversationId): boolean =>
 	sharedList.root !== undefined && conversationId !== sharedList.root && !sharedList.threads.has(conversationId);
 export const strayCopy = (conversationId: ConversationId, items: readonly { id?: unknown }[] | undefined): string[] => {
 	if (!privatePlan(conversationId)) return [];
@@ -482,237 +480,9 @@ export const strayCopy = (conversationId: ConversationId, items: readonly { id?:
 export const strayGates = (conversationId: ConversationId, items: readonly Record<string, unknown>[] | undefined): string[] =>
 	!privatePlan(conversationId) ? [] : (items ?? []).filter((t) => String(t?.gate ?? "").trim() || t?.who === "max").map((t) => String(t?.id ?? t?.text ?? ""));
 
-// A todo list as the tool answers it: the changed items first, then the open ones, then a count of the done ones left out
-// (all = true shows every item as the whole list). Dropped ids (changed but gone) are named in one line.
-const renderList = (items: TodoItem[], changed: string[], all?: boolean): string => {
-	const mark: Record<TodoStatus, string> = { pending: "[ ]", active: "[>]", done: "[x]" };
-	const line = (t: TodoItem) => `${mark[t.status]} ${t.id}. ${t.text}${t.who === "max" ? " (the user's)" : ""}${t.due ? ` (due ${t.due})` : ""}${t.priority ? " (priority)" : ""}${t.someday ? " (someday)" : ""}${t.cap ? ` (cap $${t.cap})` : ""}${t.waits ? ` (waits on ${t.waits})` : ""}${t.retry ? ` (try ${t.retry.n}: ${t.retry.why})` : ""}${t.gate ? ` (gate: ${t.gate}${t.choices ? `: ${t.choices.join(" / ")}` : ""})` : ""}`;
-	if (all) return items.map(line).join("\n") || "Todo list cleared.";
-	const ids = new Set(changed);
-	const byId = new Map(items.map((t) => [t.id, t]));
-	const head = changed.filter((id) => byId.has(id)).map((id) => line(byId.get(id)!));
-	const gone = changed.filter((id) => !byId.has(id));
-	const open = items.filter((t) => t.status !== "done" && !ids.has(t.id)).map(line);
-	const hidden = items.filter((t) => t.status === "done" && !ids.has(t.id)).length;
-	const parts: string[] = [];
-	if (head.length) parts.push(`changed:\n${head.join("\n")}`);
-	if (gone.length) parts.push(`dropped: ${gone.join(", ")}`);
-	// A write answers with what it changed; the open list only on a bare read, so each write isn't a copy of the list.
-	if (open.length) parts.push(changed.length ? `${open.length} other open items not shown` : open.join("\n"));
-	if (hidden) parts.push(`${hidden} done items not shown`);
-	return parts.join("\n") || "Todo list cleared.";
-};
-export const TODO_INSTRUCTIONS =
-	"Optional per-item fields:\n" +
-	"- parent: parent todo id; next: short next step; worker: worker cel name; waits: todo id this waits on (skips stall timer).\n" +
-	"- owner: thread id or 'main' (defaults to creator; tell the owner—never gate or set jobs for a todo you don't own).\n" +
-	"- gate: approval needed from the user; choices: e.g. ['Keep', 'Discard'] (each becomes a button); detail: markdown context (what is decided and why now, choices and where they lead, your pick, where to read more; kept until replaced).\n" +
-	"- outcome: one plain sentence when done/progressing (what was done and where, e.g. commit hash); who: 'max' | 'log'; due: YYYY-MM-DD; someday: true (folded under Quiet); priority: true (the user's tap only, preserve it).\n" +
-	"- Weekly review: reviewed: true (stamps time, skips next 7d); review: [ids] on weekly review gate (the user answers keep/someday/drop).\n" +
-	"- Cost gate ($100 auto-opened by server as 'Still worth it?' Keep going / Cap at $N / Stop): Keep going -> drop gate; Cap -> drop gate + cap: N (0 clears); Stop -> stop work and close with outcome.\n" +
-	"- retry: { n, why } only after a refused/failed/spent approval (retry: null clears stale); #ERR worker items should become a gate like ['Retry', 'Rewrite the brief', 'Drop'].\n" +
-	"- Commits for a todo end with trailer 'Todo: <id>'. Pass revision as base on writes; with set, base is optional and refuses only if a named item changed. With items, omitted open items are removed (done kept).";
-
-export const todoNamespace: ToolNamespace = {
-	name: "log_todos",
-	description: "Detailed todo fields, gates, cost caps, weekly review, retry and conflict rules",
-	instructions: TODO_INSTRUCTIONS,
-};
-
-type TodoToolArgs = {
-	set?: TodoPatch[];
-	drop?: string[];
-	done?: boolean;
-	base?: number;
-	items?: TodoInput[];
-};
-
-export const todoTool = defineTool({
-	name: "todo",
-	subject: (rawArgs): Record<string, string | number | string[]> => {
-		const args = (rawArgs ?? {}) as TodoToolArgs;
-		if (Array.isArray(args.set)) return { action: "set", ids: args.set.map((x) => String(x?.id ?? "")).filter(Boolean).slice(0, 8) };
-		if (Array.isArray(args.drop)) return { action: "drop", ids: args.drop.map(String).slice(0, 8) };
-		if (Array.isArray(args.items)) return { action: "replace", count: args.items.length };
-		return { action: args.done ? "list-all" : "list" };
-	},
-	description:
-		"Read or patch the todo list shown at the top of Log (use for 3+ step work). Bare call lists open items + done count (done: true shows all). " +
-		"Prefer patches: set: [{id, ...fields}] (null removes a field; unknown id appends with text+status) and drop: [ids]; pass base revision to avoid races. " +
-		"Key fields: status (pending|active|done), next, owner, gate, choices, detail (with every gate), outcome, who (max|log), due (YYYY-MM-DD), parent, waits, someday. " +
-		"Commits for a todo end with trailer 'Todo: <id>'. For full field/cost-gate/review/retry rules, call describeNamespace('log_todos') in codemode.",
-	parameters: {
-		type: "object",
-		properties: {
-			set: { type: "array", description: "Patch: [{id, ...fields}]; only the named items and fields change; null removes a field", items: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: true } },
-			drop: { type: "array", items: { type: "string" }, description: "Ids of items to remove" },
-			done: { type: "boolean", description: "true: show done items too (a write or a bare read lists open items and what changed)" },
-			base: { type: "number", description: "The revision your copy of the list is from (the last todo result's \"revision N\")" },
-			items: {
-				type: "array",
-				items: {
-					type: "object",
-					required: ["text", "status"],
-					properties: {
-						id: { type: "string", description: "Keep an item's id across updates" },
-						text: { type: "string" },
-						status: { anyOf: STATUS.map((s) => ({ type: "string", const: s })) },
-						parent: { type: "string" },
-						next: { type: "string" },
-						worker: { type: "string" },
-						gate: { type: "string" },
-						waits: { type: "string", description: "id of another todo this one waits on; the stall timer skips it while that todo is open" },
-						retry: {
-							anyOf: [
-								{ type: "object", properties: { why: { type: "string" }, n: { type: "integer" } }, required: ["why", "n"] },
-								{ type: "null" },
-							],
-							description: "a re-request after a failed try: n = which try this is, why = what went wrong last time (one short line, e.g. 'bench failed: chat-parity 54/56'). Set retry only after a refused, failed or spent approval; send retry: null to clear a stale one. A request superseded by our own choice is not a retry: keep n as is, or drop retry.",
-						},
-						choices: { type: "array", items: { type: "string" } },
-						outcome: { type: "string" },
-						detail: { type: "string" },
-						who: { anyOf: WHO.map((w) => ({ type: "string", const: w })) },
-						due: { type: "string", description: "YYYY-MM-DD" },
-						someday: { type: "boolean" },
-						priority: { type: "boolean", description: "true: the user starred this as high priority (floats to Today / top of Log's move; cleared when done)" },
-						reviewed: { type: "boolean", description: "true: the weekly review covered it just now" },
-						review: { type: "array", items: { type: "string" }, description: "On the weekly review gate: the ids it asks keep / someday / drop about" },
-						owner: { type: "string", description: "The thread that answers for this todo: a thread id, or \"main\" for the main chat. Defaults to the thread that creates it. Tell the owner; don't gate or set jobs for a todo you don't own." },
-						cap: { type: "number", description: "Dollars: after the user's \"Cap at $N\" on a cost gate, N; 0 clears it" },
-					},
-				},
-			},
-		},
-	},
-	replay: "safe",
-	execute: async (rawArgs, api, context) => {
-		const args = (rawArgs ?? {}) as TodoToolArgs;
-		const patch = args.items == null && (args.set || args.drop);
-		// Any other thread that owns todos on the user's list edits those, and only those, in place (set / drop by id).
-		const owner = privatePlan(api.conversationId) && sharedList.ownedBy(api.conversationId);
-		if (owner) {
-			const named = [...(args.set ?? []).map((t) => String(t?.id ?? "")), ...(args.drop ?? []).map(String)];
-			const not = named.filter((id) => !owner.has(id));
-			if (args.items != null || not.length)
-				return { output: [{ type: "text", text: `Refused: this thread changes only the todos it owns on the user's list (${[...owner].join(", ") || "none"}), by set or drop. ${not.length ? `${not.join(", ")} ${not.length > 1 ? "aren't" : "isn't"} yours: tell the owner, or ask Todos (${ORGANS.todos ?? MAIN}) for a new one.` : "Send set: [{id, ...fields}]."}` }] };
-		}
-		const listOf = (): ConversationId => (owner && sharedList.root !== undefined ? sharedList.root : listOwner(api.conversationId));
-		if (args.items == null && !patch) {
-			if (args.base != null) return { output: [{ type: "text", text: "Refused: send items (the whole list), or set / drop." }] };
-			// A bare call reads: the open items, a count of the done ones, the revision.
-			let cur: TodoItem[] = [];
-			let crev = 0;
-			await api.commit(async (tx) => {
-				const doc = await tx.doc(Todos, listOf());
-				cur = (JSON.parse(JSON.stringify(doc.items ?? [])) as TodoItem[]).filter((t) => !owner || owner.has(t.id));
-				crev = doc.rev ?? 0;
-			}, context);
-			return { output: [{ type: "text", text: `${renderList(cur, [], args.done)}\nrevision ${crev}` }] };
-		}
-		const sets = patch ? (args.set ?? []) : [];
-		const drops = new Set((args.drop ?? []).map(String));
-		const touchedItems = patch ? sets : (args.items ?? []);
-		const stray = owner ? [] : strayCopy(api.conversationId, touchedItems);
-		if (stray.length >= 3)
-			return {
-				output: [{ type: "text", text: `Refused: this thread's todo tool keeps only its own plan, not the user's list (${stray.slice(0, 5).join(", ")}${stray.length > 5 ? ", ..." : ""} are on the user's list). To change the user's list, tell the Todos thread: artifact tell {id: ${ORGANS.todos ?? MAIN}, text}.` }],
-			};
-		if (!owner && strayGates(api.conversationId, touchedItems).length)
-			return {
-				output: [{ type: "text", text: `Refused: gates and the user's moves go on the user's list, which this thread can't write. Tell the Todos thread: artifact tell {id: ${ORGANS.todos ?? MAIN}, text}, with the gate, choices and detail, and it adds it.` }],
-			};
-		let items: TodoItem[] = [];
-		let changed: string[] = [];
-		let before = 0;
-		let rev = 0;
-		let stale: string[] = [];
-		let gone: TodoItem[] = [];
-		let bad: string | undefined;
-		await api.commit(async (tx) => {
-			const doc = await tx.doc(Todos, listOf());
-			const old: TodoItem[] = doc.items ?? [];
-			let next: TodoItem[];
-			let named: Set<string> | undefined;
-			if (patch) {
-				// Only the named items change: each is its old self plus the fields given (null removes one), merged alone.
-				const byId = new Map(old.map((t) => [t.id, t]));
-				named = new Set([...sets.map((p) => String(p.id)), ...drops]);
-				const built: TodoInput[] = [];
-				for (const p of sets) {
-					const id = String(p.id);
-					const { id: _id, ...fields } = p;
-					const item: Record<string, unknown> = { ...(byId.get(id) ?? {}), ...fields, id };
-					for (const k of Object.keys(item)) if (item[k] === null) delete item[k];
-					// Clearing a gate in patch mode drops the old gate's detail (matching merge's whole-list rule) unless a new detail was explicitly sent.
-					if ((fields.gate === null || fields.gate === "") && !("detail" in fields)) delete item.detail;
-					if (!byId.has(id) && (!String(item.text ?? "").trim() || !item.status)) return void (bad = id);
-					built.push(item as TodoInput);
-				}
-				const done = new Map(merge(old, built, Date.now(), api.conversationId).map((t) => [t.id, t]));
-				next = old.filter((t) => !drops.has(t.id)).map((t) => done.get(t.id) ?? t);
-				for (const [id, t] of done) if (!byId.has(id)) next.push(t);
-			} else {
-				next = merge(old, args.items ?? [], Date.now(), api.conversationId);
-				// Done items left out of a whole-list write are kept (a shorter answer hides them), unless named in drop.
-				const sent = new Set(next.map((t) => t.id));
-				for (const t of old) if (t.status === "done" && !sent.has(t.id) && !drops.has(t.id)) next.push(t);
-			}
-			rev = doc.rev ?? 0;
-			stale = staleIds(doc, next, args.base).filter((id) => !named || named.has(id));
-			if (stale.length) return;
-			before = gateCount(old);
-			gone = JSON.parse(JSON.stringify(droppedGates(old, next))) as TodoItem[]; // plain copies: these are overlay items, unusable after the commit settles
-			const revs: Record<string, number> = { ...(doc.revs ?? {}) };
-			rev += 1;
-			changed = changedIds(old, next);
-			for (const id of changed) revs[id] = rev;
-			// Keep the last 200 revisions' worth; an older base than that is refused only by rev, never wrongly passed.
-			for (const id of Object.keys(revs)) if (revs[id] <= rev - 200) delete revs[id];
-			doc.items = next;
-			items = JSON.parse(JSON.stringify(next)) as TodoItem[]; // plain copies: next holds overlay items, unusable after the commit settles
-			doc.rev = rev;
-			doc.revs = revs;
-		}, context);
-		if (bad) return { output: [{ type: "text", text: `Refused: ${bad} is not on the list; a new item needs text and status.` }] };
-		if (stale.length)
-			return {
-				output: [{ type: "text", text: `Refused: the list is at revision ${rev}, your copy is from ${args.base}, and since then ${stale.join(", ")} changed. Read the list again and send it with base ${rev}.` }],
-			};
-		// Over the cap the write still stands; the result says so (Little: more open gates only means longer waits).
-		const { cap } = gateConfig();
-		const count = gateCount(items);
-		const list = renderList(owner ? items.filter((t) => owner.has(t.id) || changed.includes(t.id)) : items, changed, args.done);
-		const over = count > cap && count > before ? `\nover the gate cap (${count}/${cap}): fold new questions into an existing gate` : "";
-		const removed = gone.map((t) => `\ngate removed on ${t.id}: ${t.gate}`).join("");
-		return { output: [{ type: "text", text: (list || "Todo list cleared.") + over + removed + `\nrevision ${rev}` }] };
-	},
-});
-
-// ---- Two writers, one list ----
-// The main chat and the Todos thread each send the whole list. The doc keeps its own revision, `rev` (bumped by each
-// todo write), and `revs` ({ id: rev it last changed or was dropped at }); durable keeps only the latest revision, so
-// this is what says what changed since a writer's copy. A write with `base` older than rev that changes or drops an
-// item changed since base is refused; a write without base goes through as before.
 const SHOWN: readonly (keyof TodoItem)[] = ["owner", "text", "status", "parent", "next", "worker", "gate", "choices", "outcome", "detail", "who", "due", "someday", "priority", "review", "reviewed", "cap", "waits", "retry"];
-const same = (a: TodoItem | undefined, b: TodoItem | undefined): boolean =>
+export const same = (a: TodoItem | undefined, b: TodoItem | undefined): boolean =>
 	(!a && !b) || (!!a && !!b && SHOWN.every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null)));
-// Ids whose item differs between two lists (changed, added or dropped).
-const changedIds = (old: TodoItem[], next: TodoItem[]): string[] => {
-	const a = new Map(old.map((t) => [t.id, t]));
-	const b = new Map(next.map((t) => [t.id, t]));
-	return [...new Set([...a.keys(), ...b.keys()])].filter((id) => !same(a.get(id), b.get(id)));
-};
-// The ids a write from base would overwrite: changed since base, and this write makes them differ from now.
-export const staleIds = (doc: Partial<TodosDoc>, next: TodoItem[], base?: number): string[] => {
-	if (base == null || !(Number(base) < (doc.rev ?? 0))) return [];
-	const since = new Set(Object.entries(doc.revs ?? {}).filter(([, r]) => r > Number(base)).map(([id]) => id));
-	return changedIds(doc.items ?? [], next).filter((id) => since.has(id));
-};
-// Open gates a write takes away (the item kept but its gate gone, or the item dropped), for the result to name.
-export const droppedGates = (old: TodoItem[], next: TodoItem[]): TodoItem[] => {
-	const after = new Map(next.map((t) => [t.id, t]));
-	return old.filter((t) => t.gate && t.status !== "done" && !after.get(t.id)?.gate && after.get(t.id)?.status !== "done");
-};
 
-export { todoView, type TodoViewOptions, type ViewMessage } from "./view.ts";
+export { droppedGates, staleIds, TODO_INSTRUCTIONS, todoNamespace, todoTool } from "./tool.ts";
+export { discoverRepos, todoView, type TodoViewOptions, type ViewMessage } from "./view.ts";
