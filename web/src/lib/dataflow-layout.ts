@@ -2,7 +2,13 @@
 import { sqlCompoundHeight, sqlPreferredWidth } from "@/components/SqlWiring"
 import { sys1CompoundHeight, sys1PreferredWidth } from "@/components/Sys1Wiring"
 import { BOX_H, wireWidth, type CodemodeSummary } from "@/components/CodemodeBox"
-import { depthStackSpec, type DepthVariant } from "@/components/CircuitDepthStack"
+import {
+  depthStackSpec,
+  multiplicityGeometry,
+  stackToMultiplicity,
+  type DepthVariant,
+  type MultiplicitySpec,
+} from "@/components/CircuitDepthStack"
 import type { DataflowEdge, DataflowNode, JsDataflowGraph, ReturnEntry } from "@/lib/js-dataflow"
 
 export const PURE_H = 34
@@ -116,9 +122,20 @@ function measureNode(
     }
   }
 
-  const stackCount = n.kind === "loop" && loopHasEnclosure ? 0 : (n.stackDepth ?? 0)
-  const spec = depthStackSpec(stackCount, nodeDepthVariant(n), n.stackMode ?? "sequential")
-  return { w: w + spec.padR, h: h + spec.padT, padR: spec.padR, padT: spec.padT }
+  const geom = multiplicityGeometry(renderedMultiplicity(n, loopHasEnclosure), w, h, nodeDepthVariant(n))
+  const padR = geom?.padR ?? 0
+  const padT = geom?.padT ?? 0
+  return { w: w + padR, h: h + padT, padR, padT }
+}
+
+/**
+ * The compute multiplicity drawn on a node's own geometry (copy spiders live on the wire, and an enclosed loop's
+ * sequential tiers are drawn by its Loop Deck enclosure instead).
+ */
+export function renderedMultiplicity(n: DataflowNode, loopHasEnclosure = false): MultiplicitySpec | undefined {
+  if (n.kind === "loop") return loopHasEnclosure ? undefined : stackToMultiplicity(n.stackDepth, "sequential")
+  const m = n.multiplicity ?? stackToMultiplicity(n.stackDepth, n.stackMode ?? "sequential")
+  return m?.kind === "copy" ? undefined : m
 }
 
 export type CircuitLayout = ReturnType<typeof layoutCircuit>

@@ -12,7 +12,10 @@ import {
   attachLoopProgress,
   bindRuntimeCalls,
   expandBashSubcircuits,
+  inferMultiplicity,
   inferStaticLoopCount,
+  type MultiplicityHint,
+  type MultiplicitySpec,
 } from "@/lib/js-dataflow-runtime"
 import { parseScript, type Expr, type Pattern, type Stmt } from "@/lib/js-ast"
 import {
@@ -37,7 +40,42 @@ import type {
   ReturnEntry,
 } from "@/lib/js-dataflow-types"
 
-export type { DataflowEdge, DataflowNode, DataflowNodeKind, JsDataflowGraph, LoopProgress, PureOpClass, ReturnEntry }
+export type { DataflowEdge, DataflowNode, DataflowNodeKind, JsDataflowGraph, LoopProgress, MultiplicitySpec, PureOpClass, ReturnEntry }
+
+/** Depth-first visit of every AST node (Expr or Stmt) under `root`. */
+function walkAst(root: unknown, visit: (e: Expr) => void) {
+  const stack: unknown[] = [root]
+  while (stack.length) {
+    const cur = stack.pop()
+    if (Array.isArray(cur)) {
+      for (const c of cur) stack.push(c)
+      continue
+    }
+    if (!cur || typeof cur !== "object") continue
+    if ("type" in cur && "start" in cur) visit(cur as Expr)
+    for (const v of Object.values(cur)) if (v && typeof v === "object") stack.push(v)
+  }
+}
+
+/** Helpers that call themselves (`function f(x) { … f(y) … }` or `const f = async (x) => … f(y)`). */
+function findRecursiveHelpers(stmts: Stmt[], code: string): Set<string> {
+  const out = new Set<string>()
+  const selfCalls = (name: string, src: string) => (src.match(new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}\\s*\\(`, "g")) ?? []).length
+  walkAst(stmts, (n) => {
+    const st = n as unknown as Stmt
+    if (st.type === "FuncDecl") {
+      // The declaration header `function f(` is itself one match
+      if (selfCalls(st.name, code.slice(st.start, st.end)) >= 2) out.add(st.name)
+    } else if (st.type === "VarDecl") {
+      for (const d of st.decls) {
+        if (d.pat.type === "Id" && d.init?.type === "Arrow" && selfCalls(d.pat.name, code.slice(d.init.start, d.init.end)) >= 1) {
+          out.add(d.pat.name)
+        }
+      }
+    }
+  })
+  return out
+}
 
 // ============================================================================
 // 4. Dataflow Graph Construction + Runtime Call Telemetry Binding
@@ -84,6 +122,59 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
   const staticConsts = new Set<string>()
   const constArrayLens = new Map<string, number>()
   const objProps = new Map<string, Array<{ key: string; from: string }>>()
+  const constObjKeys = new Map<string, number>()
+  // Static multiplicity evidence (fan-out axes, classify question counts, recursion) keyed by node id
+  const hints = new Map<string, MultiplicityHint>()
+  const hint = (id: string, h: MultiplicityHint) => hints.set(id, { ...hints.get(id), ...h })
+  const recursiveHelpers = findRecursiveHelpers(stmts, code)
+
+  /** Static item count of a fan-out source: literal array, const array, Array.from({ length }), or `.slice(a, b)`. */
+  const staticLen = (e: Expr): number | undefined => {
+    if (e.type === "Arr") return e.elems.length || undefined
+    if (e.type === "Id") return constArrayLens.get(e.name)
+    const m = /^Array\.from\(\s*\{\s*length\s*:\s*(\d+)/.exec(code.slice(e.start, e.end))
+    if (m) return Number(m[1]) || undefined
+    if (e.type === "Call" && e.callee.type === "Member" && e.callee.prop === "slice") {
+      const [a, b] = e.args.map((x) => (x.type === "Lit" && x.kind === "num" ? Number(x.raw) : undefined))
+      const base = staticLen(e.callee.obj)
+      if (a !== undefined && b !== undefined && b > a) return base ? Math.min(base, b - a) : b - a
+      if (a !== undefined && b === undefined && base) return Math.max(0, base - a) || undefined
+    }
+    return undefined
+  }
+
+  /** Static multiplicity evidence carried by one tool call's own arguments. */
+  const callHints = (tc: { callExpr: Expr; viaHelper?: string }, toolName: string): MultiplicityHint => {
+    const h: MultiplicityHint = {}
+    if (tc.viaHelper && recursiveHelpers.has(tc.viaHelper)) h.recursive = true
+    const call = tc.callExpr
+    if (call.type !== "Call") return h
+    for (const arg of call.args) {
+      if (arg.type !== "Obj") continue
+      for (const pr of arg.props) {
+        const v = pr.value
+        const num = v.type === "Lit" && v.kind === "num" ? Number(v.raw) : undefined
+        if (pr.key === "questions" && /classify/i.test(toolName)) {
+          h.questions =
+            v.type === "Obj"
+              ? v.props.length
+              : v.type === "Arr"
+                ? v.elems.length
+                : v.type === "Id"
+                  ? (constObjKeys.get(v.name) ?? constArrayLens.get(v.name))
+                  : undefined
+          h.questionsLabel = v.type === "Id" ? v.name : "questions"
+        } else if (pr.key === "recursive" && v.type === "Lit" && v.raw === "true") {
+          h.recursive = true
+        } else if (/^(depth|maxDepth|max_depth)$/.test(pr.key) && num) {
+          h.depth = num
+        } else if (/^(branching|breadth|fanout|fan_out)$/.test(pr.key) && num) {
+          h.branching = num
+        }
+      }
+    }
+    return h
+  }
 
   let seq = 0
   let pGroup = 0
@@ -151,6 +242,8 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
       orderGroup,
     }
     nodes.push(node)
+    const ch = callHints(tc, tc.toolName)
+    if (Object.keys(ch).length) hint(id, ch)
     if (controlFrom) addEdge(controlFrom.id, id, "control", controlFrom.label)
     if (inputs.length > 0) {
       wireInputs(id, inputs)
@@ -222,10 +315,28 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
       wireInputs(scId, arrVars)
       orderGroup++
       let prevId: string = scId
+      const outerAxis = { len: staticLen(paMap.target), label: cleanSnippet(code.slice(paMap.target.start, paMap.target.end), 14) }
+      if (outerAxis.len) hint(scId, { count: outerAxis.len })
+      // Nested Promise.all(xs.map(...)) layers inside the kernel add fan-out axes (2D map, N×M×Q tensors)
+      const innerMaps: { start: number; end: number; len?: number; label: string }[] = []
+      walkAst(paMap.arrow.body, (e) => {
+        const inner = detectPromiseAll(e)
+        if (inner?.kind === "map") {
+          innerMaps.push({
+            start: inner.arrow.start,
+            end: inner.arrow.end,
+            len: staticLen(inner.target),
+            label: cleanSnippet(code.slice(inner.target.start, inner.target.end), 14),
+          })
+        }
+      })
+      innerMaps.sort((a, b) => a.start - b.start)
       for (let k = 0; k < nestedTools.length; k++) {
         const nt = nestedTools[k]
         const ownVars = collectFreeVars(nt.callExpr, env)
         const node = createToolNode(nt, undefined, pg, ownVars, undefined)
+        const enclosing = innerMaps.filter((im) => im.start <= nt.callExpr.start && nt.callExpr.end <= im.end)
+        hint(node.id, { axes: [outerAxis, ...enclosing.map((im) => ({ len: im.len, label: im.label }))] })
         addEdge(prevId, node.id, k === 0 ? "control" : "data", k === 0 ? "⊗" : undefined)
         prevId = node.id
       }
@@ -251,6 +362,8 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
     const bodyVars = collectFreeVars(paMap.arrow, env)
     const allVars = Array.from(new Set([...arrVars, ...bodyVars]))
     const id = nextId("op")
+    const mapLen = staticLen(paMap.target)
+    if (mapLen) hint(id, { count: mapLen })
     const node: DataflowNode = {
       id,
       kind: "transform",
@@ -525,6 +638,7 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
           } else if (d.pat.type === "Id") {
             staticConsts.add(d.pat.name)
             if (init.type === "Arr" && init.elems.length > 0) constArrayLens.set(d.pat.name, init.elems.length)
+            if (init.type === "Obj" && init.props.length > 0 && !init.props.some((p) => p.spread)) constObjKeys.set(d.pat.name, init.props.length)
           }
         }
         continue
@@ -948,6 +1062,18 @@ export function buildJsDataflow(code: string, runtimeCalls: CodemodeCall[] = [])
 
   // Pass 4: Compute live iteration, depth-stack & progress metrics across ALL loops (JS + bash/python sub-circuits)
   attachLoopProgress(finalNodes, finalEdges, batchMembers)
+
+  // Pure calls into a self-calling helper are recursive frames too
+  if (recursiveHelpers.size) {
+    for (const n of finalNodes) {
+      if (n.kind === "tool") continue
+      for (const name of recursiveHelpers) {
+        if (new RegExp(`(?<![\\w$.])${name.replace(/\$/g, "\\$")}\\s*\\(`).test(n.source)) hint(n.id, { recursive: true })
+      }
+    }
+  }
+  // Pass 5: 7-primitive multiplicity grammar (copy spiders, parallel / tensor lattices, sequential, recursive, sparse)
+  inferMultiplicity(finalNodes, finalEdges, returns, hints)
 
   // Compute outgoing data/return degree per node (for monoidal copy spiders Δ ×k)
   const outDegree: Record<string, number> = {}

@@ -119,23 +119,36 @@ const fmtUsd = (u: number) => {
   return `$${u.toFixed(2)}`
 }
 
-const CHOICE_PALETTE = [
-  "fill-emerald-600/85 dark:fill-emerald-400/85",
-  "fill-cyan-600/80 dark:fill-cyan-400/80",
-  "fill-amber-500/85 dark:fill-amber-400/85",
-  "fill-indigo-500/80 dark:fill-indigo-400/80",
-  "fill-rose-500/80 dark:fill-rose-400/80",
-  "fill-slate-500/65 dark:fill-slate-400/65",
-]
+// Calibrated choice segments: one accent (model intelligence), ranked by opacity instead of a rainbow palette.
+const CHOICE_OPACITY = [0.9, 0.64, 0.44, 0.3, 0.2, 0.12]
 
-const CHOICE_DOTS = [
-  "bg-emerald-600 dark:bg-emerald-400",
-  "bg-cyan-600 dark:bg-cyan-400",
-  "bg-amber-500 dark:bg-amber-400",
-  "bg-indigo-500 dark:bg-indigo-400",
-  "bg-rose-500 dark:bg-rose-400",
-  "bg-slate-500 dark:bg-slate-400",
-]
+// Greedy fit of separate annotation bits into an approximate monospace character budget (gap ~2 chars).
+const fitBits = (bits: string[], budget: number): string[] => {
+  const out: string[] = []
+  let used = 0
+  for (const b of bits) {
+    const need = (out.length ? 2 : 0) + b.length
+    if (used + need > budget) break
+    out.push(b)
+    used += need
+  }
+  if (!out.length && bits.length) return [cut(bits[0], Math.max(1, budget))]
+  return out
+}
+const bitsLen = (bits: string[]) => bits.reduce((n, b, i) => n + b.length + (i ? 2 : 0), 0)
+
+// Spatially separated SVG annotation bits (no inline separator glyphs): one <tspan> per bit, gap via dx.
+function SpacedText({ bits, gap = 7, ...props }: { bits: string[]; gap?: number } & Omit<React.SVGAttributes<SVGTextElement>, "children">) {
+  return (
+    <text {...props}>
+      {bits.map((b, i) => (
+        <tspan key={i} dx={i ? gap : undefined}>
+          {b}
+        </tspan>
+      ))}
+    </text>
+  )
+}
 
 export function aggregateSys1Fanout(
   items: { status: string; start?: number; end?: number; durationMs?: number; sys1: Sys1CallInfo }[],
@@ -427,9 +440,9 @@ function HeadPopover({ head, fan, children }: { head: Sys1HeadAgg; fan: Sys1Fano
   return (
     <Popover>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] text-xs" align="start">
-        <div className="flex items-center gap-1.5 pb-1">
-          <span className="inline-flex h-4 items-center rounded bg-emerald-500/15 px-1.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+      <PopoverContent className="log-circuit w-80 max-w-[calc(100vw-2rem)] text-xs" align="start">
+        <div className="flex items-center gap-1.5 pb-1" data-role="sys1">
+          <span className="cx-bg-accent-soft cx-c-accent cx-radius-inner inline-flex h-4 items-center px-1.5 font-mono text-[10px] font-semibold">
             {head.type}
           </span>
           <span className="font-mono font-semibold">{head.id}</span>
@@ -447,10 +460,12 @@ function HeadPopover({ head, fan, children }: { head: Sys1HeadAgg; fan: Sys1Fano
               const mp = Math.round((head.meanProbs[lbl] ?? 0) * 100)
               return (
                 <div key={lbl} className="flex items-center gap-1.5 font-mono text-[10.5px]">
-                  <span className={cn("size-2 shrink-0 rounded-full", CHOICE_DOTS[idx % CHOICE_DOTS.length])} />
-                  <span className="truncate font-medium">{lbl}</span>
-                  <span className="ml-auto tabular-nums text-muted-foreground">
-                    {cnt} ({pct}% · μp {mp}%)
+                  <span className="cx-bg-accent size-2 shrink-0 rounded-full" style={{ opacity: CHOICE_OPACITY[idx % CHOICE_OPACITY.length] }} />
+                  <span className="cx-primary truncate font-medium">{lbl}</span>
+                  <span className="cx-metrics ml-auto text-muted-foreground">
+                    <span>{cnt}</span>
+                    <span>{pct}%</span>
+                    <span>μp {mp}%</span>
                   </span>
                 </div>
               )
@@ -459,10 +474,20 @@ function HeadPopover({ head, fan, children }: { head: Sys1HeadAgg; fan: Sys1Fano
         )}
 
         {head.type === "bool" && (
-          <div className="pb-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
-            true: <span className="text-foreground font-medium">{head.trueCount}/{head.answered}</span> (
-            {head.answered > 0 ? Math.round((head.trueCount / head.answered) * 100) : 0}%) · mean P(true) ={" "}
-            <span className="text-foreground font-medium">{(head.meanBool * 100).toFixed(1)}%</span>
+          <div className="space-y-0.5 pb-1.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+            <div className="cx-row">
+              <span className="cx-primary">true</span>
+              <span className="cx-metric cx-metrics">
+                <span className="text-foreground font-medium">
+                  {head.trueCount}/{head.answered}
+                </span>
+                <span>{head.answered > 0 ? Math.round((head.trueCount / head.answered) * 100) : 0}%</span>
+              </span>
+            </div>
+            <div className="cx-row">
+              <span className="cx-primary">mean P(true)</span>
+              <span className="cx-metric text-foreground font-medium">{(head.meanBool * 100).toFixed(1)}%</span>
+            </div>
           </div>
         )}
 
@@ -483,7 +508,7 @@ function HeadPopover({ head, fan, children }: { head: Sys1HeadAgg; fan: Sys1Fano
 
         {head.uncertainCount > 0 && (
           <div className="mt-1 border-t border-border/60 pt-1.5">
-            <div className="pb-1 font-mono text-[10px] font-medium text-amber-600 dark:text-amber-400">
+            <div className="cx-c-alert pb-1 font-mono text-[10px] font-medium">
               ⚠ {head.uncertainCount} uncertain (Chow Sys2 escalation candidates)
             </div>
             <div className="space-y-0.5 font-mono text-[10px] text-muted-foreground">
@@ -542,16 +567,22 @@ export function Sys1FanoutBox({
   const gridTop = y + HEADER_H + FAN_H
 
   const sig = `${fan.totalImages > 0 ? "Img+" : ""}State[${fan.count}] → Δ(Y)[${fan.count * Math.max(1, nHeads)}]`
-  const metaBits = [
+  // Spatial header annotation: wall / latency primary bits left, token / cost / parallelism metrics right-aligned.
+  const metaLeftBits = [
     running ? `${fan.okCount}/${fan.count} running…` : fmtMs(wallMs),
-    fan.count > 1 && fan.p50Ms !== undefined
-      ? `p50 ${fmtMs(fan.p50Ms)}${fan.p95Ms !== undefined && fan.p95Ms > fan.p50Ms * 1.15 ? ` · p95 ${fmtMs(fan.p95Ms)}` : ""}`
-      : "",
-    fan.totalInputTokens > 0 ? `${fmtTok(fan.totalInputTokens)} in · 0 out` : "0 out",
+    fan.count > 1 && fan.p50Ms !== undefined ? `p50 ${fmtMs(fan.p50Ms)}` : "",
+    fan.count > 1 && fan.p50Ms !== undefined && fan.p95Ms !== undefined && fan.p95Ms > fan.p50Ms * 1.15 ? `p95 ${fmtMs(fan.p95Ms)}` : "",
+  ].filter(Boolean)
+  const metaRightBits = [
+    fan.totalInputTokens > 0 ? `${fmtTok(fan.totalInputTokens)} in` : "",
+    "0 out",
     fan.totalCostUsd > 0 ? fmtUsd(fan.totalCostUsd) : "",
     fan.concurrency > 1 ? `${fan.concurrency}× par` : "",
     fan.totalImages > 0 ? `${fan.totalImages} imgs` : "",
   ].filter(Boolean)
+  const metaBudget = Math.max(12, Math.floor((w - 20) / 5.2))
+  const metaRight = fitBits(metaRightBits, Math.floor(metaBudget * 0.55))
+  const metaLeft = fitBits(metaLeftBits, Math.max(4, metaBudget - bitsLen(metaRight) - 3))
 
   // Compute placed head boxes
   const placedHeads = fan.heads.map((head, idx) => {
@@ -570,9 +601,9 @@ export function Sys1FanoutBox({
   const busBotY = h + y - (routedTotal > 0 ? ROUTE_H + 9 : 9)
 
   return (
-    <g className={cn(bad && "text-red-500", running && "animate-pulse")}>
+    <g data-role="sys1" data-lod={lod} className={cn(bad && "cx-c-alert", running && "animate-pulse")}>
       {/* Opaque card base so stacked depth plates behind this card occlude cleanly */}
-      <rect x={x + 0.75} y={y + 0.75} width={w - 1.5} height={h - 1.5} rx={9} className="fill-background" />
+      <rect x={x + 0.75} y={y + 0.75} width={w - 1.5} height={h - 1.5} rx={9} className="cx-node fill-background" />
       {/* Compound outer System One ASIC morphism frame */}
       <rect
         x={x + 0.75}
@@ -580,20 +611,22 @@ export function Sys1FanoutBox({
         width={w - 1.5}
         height={h - 1.5}
         rx={9}
-        className={cn(bad ? "fill-red-500/[0.06]" : "fill-emerald-500/[0.035] dark:fill-emerald-400/[0.05]")}
+        className={cn("cx-node", bad ? "cx-f-alert" : "cx-f-role", running && !bad && "cx-s-accent")}
+        fillOpacity={bad ? 0.06 : 0.045}
         stroke="currentColor"
         strokeOpacity={bad ? 0.8 : 0.42}
         strokeWidth={1.25 * sb}
         strokeDasharray={running ? `${4 * sb} ${3 * sb}` : undefined}
       />
-      {/* Left emerald accent rail */}
+      {/* Left accent rail (model intelligence) */}
       <rect
         x={x + 1.5}
         y={schematic ? y + 4 : y + 7}
         width={schematic ? 3.6 : 2.5}
         height={schematic ? HEADER_H - 6 : HEADER_H - 12}
         rx={1.25}
-        className={bad ? "fill-red-500" : "fill-emerald-600/85 dark:fill-emerald-400/85"}
+        className={bad ? "cx-f-alert" : "cx-f-role"}
+        fillOpacity={bad ? 1 : 0.85}
       />
       {/* Header divider + live churn progress hairline */}
       <line x1={x + 8} y1={y + HEADER_H} x2={x + w - 8} y2={y + HEADER_H} stroke="currentColor" strokeOpacity={0.12} strokeWidth={1} />
@@ -604,7 +637,7 @@ export function Sys1FanoutBox({
           width={Math.max(10, ((w - 16) * Math.max(fan.okCount, 0.25)) / Math.max(1, fan.count))}
           height={2.5}
           rx={1.25}
-          className="fill-emerald-500 cm-stream-bar"
+          className="cx-f-accent cm-stream-bar"
           style={{ transition: "width 220ms ease" }}
         />
       )}
@@ -616,12 +649,12 @@ export function Sys1FanoutBox({
           {full ? (
             <polygon
               points={`${x + 12},${y + 9} ${x + 15.5},${y + 12.5} ${x + 12},${y + 16} ${x + 8.5},${y + 12.5}`}
-              className="fill-emerald-600 dark:fill-emerald-400"
+              className="cx-f-role"
             />
           ) : (
             <polygon
               points={`${x + 14},${y + HEADER_H / 2 - 6.5} ${x + 20.5},${y + HEADER_H / 2} ${x + 14},${y + HEADER_H / 2 + 6.5} ${x + 7.5},${y + HEADER_H / 2}`}
-              className="fill-emerald-600 dark:fill-emerald-400"
+              className="cx-f-role"
             />
           )}
           <text
@@ -635,19 +668,27 @@ export function Sys1FanoutBox({
             {schematic ? "S1" : "sys1"}
           </text>
           {full && w - 58 - sig.length * 5.4 - 16 >= 26 && (
-            <text x={x + 54} y={y + 15} fill="currentColor" fillOpacity={0.55} fontSize={8.5} className="font-mono">
-              {cut(`${fan.model} · ×${fan.count}`, Math.max(4, Math.floor((w - 58 - sig.length * 5.4 - 16) / 5.2)))}
-            </text>
+            <SpacedText
+              bits={fitBits([fan.model, `×${fan.count}`], Math.max(4, Math.floor((w - 58 - sig.length * 5.4 - 16) / 5.2)))}
+              gap={6}
+              x={x + 54}
+              y={y + 15}
+              fill="currentColor"
+              fillOpacity={0.55}
+              fontSize={8.5}
+              className="font-mono"
+            />
           )}
           {!schematic && (
             <text x={x + w - 9} y={full ? y + 15 : y + HEADER_H / 2 + 3.2} textAnchor="end" fill="currentColor" fillOpacity={0.6} fontSize={8.8} className="font-mono">
               {sig}
             </text>
           )}
-          {full && (
-            <text x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.6} className="font-mono tabular-nums">
-              {cut(metaBits.join(" · "), Math.max(12, Math.floor((w - 20) / 5.2)))}
-            </text>
+          {full && metaLeft.length > 0 && (
+            <SpacedText bits={metaLeft} gap={7} x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.6} className="font-mono tabular-nums" />
+          )}
+          {full && metaRight.length > 0 && (
+            <SpacedText bits={metaRight} gap={7} x={x + w - 9} y={y + 28} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={8.6} className="font-mono tabular-nums" />
           )}
         </g>,
       )}
@@ -662,7 +703,7 @@ export function Sys1FanoutBox({
               const tx = p.x + p.w / 2
               const d = `M${cx} ${busTopY} C${cx} ${busTopY + FAN_H * 0.65} ${tx} ${p.y - FAN_H * 0.55} ${tx} ${p.y}`
               els.push(
-                <path key={`in-${p.head.id}`} d={d} className="stroke-emerald-600/40 dark:stroke-emerald-400/40" strokeWidth={sw} />,
+                <path key={`in-${p.head.id}`} d={d} className="cx-s-role" strokeOpacity={0.4} strokeWidth={sw} />,
               )
               if (running || fan.count >= 4) {
                 els.push(
@@ -670,7 +711,7 @@ export function Sys1FanoutBox({
                     key={`in-flow-${p.head.id}`}
                     d={d}
                     className={cn(
-                      "stroke-emerald-500 dark:stroke-emerald-300",
+                      "cx-s-accent",
                       running ? "cm-wire-flow-fast opacity-90" : "cm-wire-flow opacity-25",
                     )}
                     strokeWidth={Math.max(1.3, sw * 0.85)}
@@ -683,14 +724,14 @@ export function Sys1FanoutBox({
               const by = p.y + p.h
               const d = `M${bx} ${by} C${bx} ${by + FAN_H * 0.65} ${cx} ${busBotY - FAN_H * 0.55} ${cx} ${busBotY}`
               els.push(
-                <path key={`out-${p.head.id}`} d={d} className="stroke-emerald-600/45 dark:stroke-emerald-400/45" strokeWidth={sw} />,
+                <path key={`out-${p.head.id}`} d={d} className="cx-s-role" strokeOpacity={0.45} strokeWidth={sw} />,
               )
               if (running) {
                 els.push(
                   <path
                     key={`out-flow-${p.head.id}`}
                     d={d}
-                    className="stroke-emerald-500 dark:stroke-emerald-300 cm-wire-flow-fast opacity-85"
+                    className="cx-s-accent cm-wire-flow-fast opacity-85"
                     strokeWidth={Math.max(1.3, sw * 0.85)}
                   />,
                 )
@@ -702,7 +743,7 @@ export function Sys1FanoutBox({
               const yA = gridTop + r * (HEAD_H + ROW_GAP) + HEAD_H
               const yB = gridTop + (r + 1) * (HEAD_H + ROW_GAP)
               els.push(
-                <line key={`row-${r}`} x1={cx} y1={yA} x2={cx} y2={yB} className="stroke-emerald-600/45 dark:stroke-emerald-400/45" strokeWidth={sw} />,
+                <line key={`row-${r}`} x1={cx} y1={yA} x2={cx} y2={yB} className="cx-s-role" strokeOpacity={0.45} strokeWidth={sw} />,
               )
             }
           }
@@ -719,10 +760,12 @@ export function Sys1FanoutBox({
             width={48}
             height={11.5}
             rx={3.5}
-            className="fill-background/95 stroke-emerald-600/35 dark:stroke-emerald-400/35"
+            className="cx-f-surface cx-s-role cx-inner"
+            fillOpacity={0.95}
+            strokeOpacity={0.35}
             strokeWidth={0.8}
           />
-          <text x={cx} y={busTopY + 9.2} textAnchor="middle" fontSize={7.8} fontWeight={600} className="fill-emerald-700 dark:fill-emerald-300 font-mono tabular-nums">
+          <text x={cx} y={busTopY + 9.2} textAnchor="middle" fontSize={7.8} fontWeight={600} className="cx-f-role font-mono tabular-nums">
             ⊗ ×{fan.count}
           </text>
         </g>
@@ -756,23 +799,29 @@ export function Sys1FanoutBox({
           const sw = frac * barMaxW
           const sx = segX
           segX += sw
-          return { lbl, frac, sx, sw, color: CHOICE_PALETTE[idx % CHOICE_PALETTE.length] }
+          return { lbl, frac, sx, sw, opacity: CHOICE_OPACITY[idx % CHOICE_OPACITY.length] }
         })
 
-        // Bottom caption summary
-        let bottomText = ""
+        // Bottom caption summary: primary bits left, tabular metric right-aligned at the card edge
+        let bottomLeft: string[] = []
+        let bottomRight = ""
         if (head.type === "choice") {
           const topBits = sortedChoices
             .filter((l) => (head.counts[l] ?? 0) > 0)
             .slice(0, 3)
             .map((l) => `${l} ${Math.round(((head.counts[l] ?? 0) / Math.max(1, head.answered)) * 100)}%`)
-          bottomText = topBits.join(" · ") || "pending…"
+          bottomLeft = topBits.length ? topBits : ["pending…"]
         } else if (head.type === "bool") {
           const pct = head.answered > 0 ? Math.round((head.trueCount / head.answered) * 100) : 0
-          bottomText = `true ${pct}% (${head.trueCount}/${head.answered}) · μ=${head.meanBool.toFixed(2)}`
+          bottomLeft = [`true ${pct}%`, `${head.trueCount}/${head.answered}`]
+          bottomRight = `μ=${head.meanBool.toFixed(2)}`
         } else {
-          bottomText = `μ=${head.meanScore.toFixed(2)} / ${Math.max(1, head.labels.length - 1)}${head.meanConf !== undefined ? ` · conf ${Math.round(head.meanConf * 100)}%` : ""}`
+          bottomLeft = [`μ=${head.meanScore.toFixed(2)} / ${Math.max(1, head.labels.length - 1)}`]
+          bottomRight = head.meanConf !== undefined ? `conf ${Math.round(head.meanConf * 100)}%` : ""
         }
+        const rightFits = !!bottomRight && bottomRight.length + 6 <= maxChars
+        const bottomLeftFit = fitBits(bottomLeft, rightFits ? maxChars - bottomRight.length - 2 : maxChars)
+        const tip = [`${head.id} (${head.type})`, ...bottomLeft, bottomRight].filter(Boolean).join("\n")
 
         const badgeKind = head.type === "choice" ? "Δ" : head.type === "bool" ? "P" : "S"
         const maxScoreCount = Math.max(1, ...head.scoreCounts)
@@ -780,7 +829,7 @@ export function Sys1FanoutBox({
         return (
           <HeadPopover key={head.id} head={head} fan={fan}>
             <g role="button" tabIndex={0} className="group cursor-pointer outline-none">
-              <title>{`${head.id} (${head.type}): ${bottomText}`}</title>
+              <title>{tip}</title>
               <rect
                 x={hx}
                 y={hy}
@@ -788,23 +837,23 @@ export function Sys1FanoutBox({
                 height={hh}
                 rx={6}
                 className={cn(
-                  "fill-background/85 transition-colors group-hover:fill-emerald-500/[0.06]",
-                  !full && head.uncertainCount > 0
-                    ? "stroke-amber-500/80 dark:stroke-amber-400/80"
-                    : "stroke-emerald-600/40 dark:stroke-emerald-400/45",
+                  "cx-chip cx-f-surface transition-colors cx-hover-accent-soft",
+                  !full && head.uncertainCount > 0 ? "cx-s-alert" : "cx-s-role",
                 )}
+                fillOpacity={0.85}
+                strokeOpacity={!full && head.uncertainCount > 0 ? 0.8 : 0.42}
                 strokeWidth={(!full && head.uncertainCount > 0 ? 1.5 : 1.1) * sb}
               />
               <g clipPath={`url(#${clipPrefix}-${head.id})`}>
                 {/* Symbol badge */}
-                <rect x={hx + 5} y={hy + 4.5} width={schematic ? 18 : 14} height={schematic ? 18 : 14} rx={3} className="fill-emerald-500/18" />
+                <rect x={hx + 5} y={hy + 4.5} width={schematic ? 18 : 14} height={schematic ? 18 : 14} rx={3} className="cx-f-role cx-inner" fillOpacity={0.18} />
                 <text
                   x={hx + (schematic ? 14 : 12)}
                   y={hy + (schematic ? 18 : 14.5)}
                   textAnchor="middle"
                   fontSize={schematic ? 13 : 9.5}
                   fontWeight={700}
-                  className="fill-emerald-700 dark:fill-emerald-300 font-mono"
+                  className="cx-f-role font-mono"
                 >
                   {badgeKind}
                 </text>
@@ -816,12 +865,19 @@ export function Sys1FanoutBox({
                 )}
                 {/* Chow uncertainty marker (vector, no micro-text) below full detail */}
                 {!full && head.uncertainCount > 0 && (
-                  <circle cx={hx + hw - 9} cy={hy + 11.5} r={schematic ? 4.5 : 3.5} className="fill-amber-500 dark:fill-amber-400" />
+                  <circle cx={hx + hw - 9} cy={hy + 11.5} r={schematic ? 4.5 : 3.5} className="cx-f-alert" />
                 )}
                 {/* Mean confidence & Chow uncertainty badge (top right) */}
                 {!full ? null : head.uncertainCount > 0 ? (
-                  <text x={hx + hw - 6} y={hy + 14.2} textAnchor="end" fontSize={7.8} fontWeight={600} className="fill-amber-600 dark:fill-amber-400 font-mono tabular-nums">
-                    {head.meanConf !== undefined && hw >= 170 ? `${Math.round(head.meanConf * 100)}% · ` : ""}⚠ {head.uncertainCount}
+                  <text x={hx + hw - 6} y={hy + 14.2} textAnchor="end" fontSize={7.8} fontWeight={600} className="font-mono tabular-nums">
+                    {head.meanConf !== undefined && hw >= 170 && (
+                      <tspan className="cx-f-muted" fontWeight={500}>
+                        {Math.round(head.meanConf * 100)}%
+                      </tspan>
+                    )}
+                    <tspan className="cx-f-alert" dx={head.meanConf !== undefined && hw >= 170 ? 6 : undefined}>
+                      ⚠ {head.uncertainCount}
+                    </tspan>
                   </text>
                 ) : head.meanConf !== undefined ? (
                   <text x={hx + hw - 6} y={hy + 14.2} textAnchor="end" fill="currentColor" fillOpacity={0.52} fontSize={7.8} className="font-mono tabular-nums">
@@ -835,7 +891,7 @@ export function Sys1FanoutBox({
                     <rect x={barX} y={barY} width={barMaxW} height={barH} rx={2.5} fill="currentColor" fillOpacity={0.08} />
                     {choiceSegs.map((seg) =>
                       seg.sw > 0.5 ? (
-                        <rect key={seg.lbl} x={seg.sx} y={barY} width={Math.max(1.5, seg.sw - 0.6)} height={barH} rx={1.5} className={seg.color} />
+                        <rect key={seg.lbl} x={seg.sx} y={barY} width={Math.max(1.5, seg.sw - 0.6)} height={barH} rx={1.5} className="cx-f-role" fillOpacity={seg.opacity} />
                       ) : null,
                     )}
                   </g>
@@ -850,7 +906,8 @@ export function Sys1FanoutBox({
                       width={Math.max(2, head.meanBool * barMaxW)}
                       height={barH}
                       rx={2.5}
-                      className="fill-emerald-600/80 dark:fill-emerald-400/80"
+                      className="cx-f-role"
+                      fillOpacity={0.8}
                     />
                     {/* 0.5 threshold hairline */}
                     <line x1={barX + barMaxW / 2} y1={barY - 1} x2={barX + barMaxW / 2} y2={barY + barH + 1} stroke="currentColor" strokeOpacity={0.35} strokeWidth={0.8} strokeDasharray="1.5 1.5" />
@@ -872,7 +929,8 @@ export function Sys1FanoutBox({
                           width={bw}
                           height={bh}
                           rx={1.5}
-                          className={cnt > 0 ? "fill-emerald-600/80 dark:fill-emerald-400/80" : "fill-foreground/10"}
+                          className={cnt > 0 ? "cx-f-role" : "fill-foreground/10"}
+                          fillOpacity={cnt > 0 ? 0.8 : undefined}
                         />
                       )
                     })}
@@ -880,9 +938,12 @@ export function Sys1FanoutBox({
                 )}
 
                 {/* Aggregated summary micro-line */}
-                {full && (
-                  <text x={hx + 7} y={hy + 45.5} fill="currentColor" fillOpacity={0.62} fontSize={7.9} className="font-mono tabular-nums">
-                    {cut(bottomText, maxChars)}
+                {full && bottomLeftFit.length > 0 && (
+                  <SpacedText bits={bottomLeftFit} gap={6} x={hx + 7} y={hy + 45.5} fill="currentColor" fillOpacity={0.62} fontSize={7.9} className="font-mono tabular-nums" />
+                )}
+                {full && rightFits && (
+                  <text x={hx + hw - 7} y={hy + 45.5} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={7.9} className="font-mono tabular-nums">
+                    {bottomRight}
                   </text>
                 )}
               </g>
@@ -900,16 +961,20 @@ export function Sys1FanoutBox({
         const routeBarH = full ? 3.5 : 7
         const rBarW = Math.max(20, innerW)
         const autoW = autoFrac * rBarW
-        const confStr = fan.overallConf !== undefined ? ` · μconf ${Math.round(fan.overallConf * 100)}%` : ""
-        const routeText =
-          fan.routedSys2 > 0
-            ? `✓ ${fan.routedAuto} auto (${autoPct}%) · ⚠ ${fan.routedSys2} → Sys2 (${escPct}%)${confStr}`
-            : `✓ ${fan.routedAuto}/${routedTotal} auto-resolved (100%${confStr})`
+        // Spatial routing annotation: auto (accent) and Sys2 escalation (alert) left, mean confidence right-aligned.
+        const routeBudget = Math.max(14, Math.floor(innerW / 5))
+        const confStr = fan.overallConf !== undefined ? `μconf ${Math.round(fan.overallConf * 100)}%` : ""
+        const autoStr = fan.routedSys2 > 0 ? `✓ ${fan.routedAuto} auto (${autoPct}%)` : `✓ ${fan.routedAuto}/${routedTotal} auto-resolved (100%)`
+        const escStr = fan.routedSys2 > 0 ? `⚠ ${fan.routedSys2} → Sys2 (${escPct}%)` : ""
+        const confFits = !!confStr && autoStr.length + confStr.length + 2 <= routeBudget
+        const leftBudget = confFits ? routeBudget - confStr.length - 2 : routeBudget
+        const escBudget = leftBudget - Math.min(autoStr.length, leftBudget) - 2
+        const escShown = escStr && escBudget >= 6 ? cut(escStr, escBudget) : ""
         return (
           <g>
             <rect x={x + 8} y={ry + 1} width={rBarW} height={routeBarH} rx={1.75} className="fill-foreground/10" />
             {autoW > 0.5 && (
-              <rect x={x + 8} y={ry + 1} width={Math.max(2, autoW)} height={routeBarH} rx={1.75} className="fill-emerald-600/80 dark:fill-emerald-400/80" />
+              <rect x={x + 8} y={ry + 1} width={Math.max(2, autoW)} height={routeBarH} rx={1.75} className="cx-f-accent" fillOpacity={0.8} />
             )}
             {fan.routedSys2 > 0 && (
               <rect
@@ -918,12 +983,23 @@ export function Sys1FanoutBox({
                 width={Math.max(2, rBarW - autoW - 0.8)}
                 height={routeBarH}
                 rx={1.75}
-                className="fill-amber-500/85 dark:fill-amber-400/85"
+                className="cx-f-alert"
+                fillOpacity={0.85}
               />
             )}
             {full && (
               <text x={x + 8} y={ry + 14.5} fill="currentColor" fillOpacity={0.68} fontSize={8.1} className="font-mono tabular-nums">
-                {cut(routeText, Math.max(14, Math.floor(innerW / 5)))}
+                <tspan>{cut(autoStr, leftBudget)}</tspan>
+                {escShown && (
+                  <tspan dx={8} className="cx-f-alert">
+                    {escShown}
+                  </tspan>
+                )}
+              </text>
+            )}
+            {full && confFits && (
+              <text x={x + 8 + rBarW} y={ry + 14.5} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={8.1} className="font-mono tabular-nums">
+                {confStr}
               </text>
             )}
           </g>
@@ -939,7 +1015,8 @@ export function Sys1FanoutBox({
           width={barW}
           height={2.8}
           rx={1.4}
-          className={bad ? "fill-red-500" : "fill-emerald-600/80 dark:fill-emerald-400/80"}
+          className={bad ? "cx-f-alert" : "cx-f-role"}
+          fillOpacity={bad ? 1 : 0.8}
         />
       )}
     </g>

@@ -74,11 +74,13 @@ export const liveHeight = (asked: number, mobile = false) =>
   `min(${Math.max(0, Math.min(MAX_ASK, Math.ceil(asked)))}px, ${LIVE_CAP * 100}${mobile ? "dvh" : "vh"})`
 export const liveHeightPx = (asked: number, viewport: number) => Math.min(Math.max(0, Math.ceil(asked)), Math.floor(LIVE_CAP * viewport))
 
-// Injected ahead of every ```live block: Log's light/dark design tokens, clean `:where(...)` base styles the block
-// can override freely, the activation-gated `window.log` bridge (`send`, `open`, `expand`, `resize`, `theme`, `mobile`,
-// `onTheme`), link forwarding, auto-sizing, and a quiet inline error note if the block throws.
+// Injected ahead of every ```live block: Log's light/dark design tokens plus every coexisting `[data-scheme="<id>"]`
+// scope and rank alias (`primary`, `secondary`, `tertiary`, ...) so a block can mix schemes per element, clean
+// `:where(...)` base styles the block can override freely, the activation-gated `window.log` bridge (`send`, `open`,
+// `expand`, `resize`, `theme`, `mobile`, `scheme`, `onTheme`), link forwarding, auto-sizing, and a quiet inline error
+// note if the block throws.
 import { MEDIA_OBSERVER_SCRIPT } from "./media-use.ts"
-import { DEFAULT_VISUAL_IDENTITY, renderVisualCss } from "./visual-tokens.ts"
+import { BUILTIN_SCHEMES, DEFAULT_VISUAL_IDENTITY, renderVisualCss, SAFE_SCHEME_ID_RE } from "./visual-tokens.ts"
 
 export function buildLiveBridge({
   dark = false,
@@ -86,18 +88,24 @@ export function buildLiveBridge({
   visualCss,
   layout,
   density,
+  scheme,
 }: {
   dark?: boolean
   mobile?: boolean
   visualCss?: string
   layout?: string
   density?: string
+  /** Active scheme id, exposed read-only as `log.scheme` and `data-active-scheme` on the root. */
+  scheme?: string
 } = {}): string {
   const initTheme = dark ? "dark" : "light"
   const initMobile = mobile ? "true" : "false"
   const initLayout = layout || DEFAULT_VISUAL_IDENTITY.layout
   const initDensity = density || DEFAULT_VISUAL_IDENTITY.density
-  const tokensCss = (visualCss || renderVisualCss(DEFAULT_VISUAL_IDENTITY, { scope: "root" })).replace(/<\/style/gi, "<\\/style")
+  const initScheme = scheme && SAFE_SCHEME_ID_RE.test(scheme) ? scheme : DEFAULT_VISUAL_IDENTITY.preset
+  const tokensCss = (
+    visualCss || renderVisualCss(DEFAULT_VISUAL_IDENTITY, { scope: "root", schemes: BUILTIN_SCHEMES })
+  ).replace(/<\/style/gi, "<\\/style")
   return `<style id="log-visual-tokens">\n${tokensCss}\n</style>
 <style>
 :where(*,*::before,*::after){box-sizing:border-box}
@@ -116,6 +124,7 @@ html{overscroll-behavior:auto}
   let isMobile = ${initMobile};
   root.dataset.visualLayout = ${JSON.stringify(initLayout)};
   root.dataset.visualDensity = ${JSON.stringify(initDensity)};
+  root.dataset.activeScheme = ${JSON.stringify(initScheme)};
   const applyTheme = (nextTheme, nextMobile) => {
     theme = nextTheme === "dark" ? "dark" : "light";
     if (typeof nextMobile === "boolean") isMobile = nextMobile;
@@ -140,6 +149,7 @@ html{overscroll-behavior:auto}
       }
       if (typeof m.layout === "string") root.dataset.visualLayout = m.layout;
       if (typeof m.density === "string") root.dataset.visualDensity = m.density;
+      if (typeof m.scheme === "string" && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(m.scheme)) root.dataset.activeScheme = m.scheme;
     }
   });
   addEventListener("click", (e) => {
@@ -155,6 +165,7 @@ html{overscroll-behavior:auto}
   window.log = {
     get theme() { return theme; },
     get mobile() { return isMobile; },
+    get scheme() { return root.dataset.activeScheme; },
     onTheme: (fn) => {
       if (typeof fn !== "function") return () => {};
       listeners.add(fn);

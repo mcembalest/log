@@ -60,62 +60,53 @@ const rowWireW = (rows?: number) => {
   return Math.min(3.4, Math.max(1.15, 0.9 + Math.log10(rows + 1) * 0.48))
 }
 
-type OpStyle = { fill: string; stroke: string; badgeFill: string; badgeText: string }
+// Ink-first relational algebra: every operator kind is structural ink, differentiated by glyph (badge symbol),
+// stroke weight, dash pattern and opacity rather than hue. Accent / alert are reserved for live state and hotspots.
+type OpStyle = {
+  fillOpacity: number
+  strokeOpacity: number
+  strokeW: number
+  dash?: string
+  badgeOpacity: number
+}
 const OP_STYLES: Record<SqlOpKind, OpStyle> = {
-  scan: {
-    fill: "fill-slate-500/[0.06] dark:fill-slate-400/[0.08]",
-    stroke: "stroke-slate-500/45 dark:stroke-slate-400/45",
-    badgeFill: "fill-slate-500/15 dark:fill-slate-400/20",
-    badgeText: "fill-slate-700 dark:fill-slate-200",
-  },
-  filter: {
-    fill: "fill-amber-500/[0.07] dark:fill-amber-400/[0.09]",
-    stroke: "stroke-amber-600/50 dark:stroke-amber-400/55",
-    badgeFill: "fill-amber-500/20",
-    badgeText: "fill-amber-700 dark:fill-amber-300",
-  },
-  join: {
-    fill: "fill-indigo-500/[0.08] dark:fill-indigo-400/[0.11]",
-    stroke: "stroke-indigo-600/55 dark:stroke-indigo-400/60",
-    badgeFill: "fill-indigo-500/20",
-    badgeText: "fill-indigo-700 dark:fill-indigo-300",
-  },
-  agg: {
-    fill: "fill-cyan-500/[0.08] dark:fill-cyan-400/[0.10]",
-    stroke: "stroke-cyan-600/55 dark:stroke-cyan-400/60",
-    badgeFill: "fill-cyan-500/20",
-    badgeText: "fill-cyan-700 dark:fill-cyan-300",
-  },
-  sort: {
-    fill: "fill-violet-500/[0.06] dark:fill-violet-400/[0.09]",
-    stroke: "stroke-violet-600/45 dark:stroke-violet-400/50",
-    badgeFill: "fill-violet-500/18",
-    badgeText: "fill-violet-700 dark:fill-violet-300",
-  },
-  limit: {
-    fill: "fill-violet-500/[0.06] dark:fill-violet-400/[0.09]",
-    stroke: "stroke-violet-600/45 dark:stroke-violet-400/50",
-    badgeFill: "fill-violet-500/18",
-    badgeText: "fill-violet-700 dark:fill-violet-300",
-  },
-  project: {
-    fill: "fill-foreground/[0.03]",
-    stroke: "stroke-foreground/30",
-    badgeFill: "fill-foreground/10",
-    badgeText: "fill-foreground/80",
-  },
-  union: {
-    fill: "fill-emerald-500/[0.07]",
-    stroke: "stroke-emerald-600/50 dark:stroke-emerald-400/55",
-    badgeFill: "fill-emerald-500/20",
-    badgeText: "fill-emerald-700 dark:fill-emerald-300",
-  },
-  op: {
-    fill: "fill-foreground/[0.03]",
-    stroke: "stroke-foreground/30",
-    badgeFill: "fill-foreground/10",
-    badgeText: "fill-foreground/80",
-  },
+  scan: { fillOpacity: 0.035, strokeOpacity: 0.4, strokeW: 1, badgeOpacity: 0.1 },
+  filter: { fillOpacity: 0.03, strokeOpacity: 0.5, strokeW: 1.05, dash: "3 2", badgeOpacity: 0.12 },
+  join: { fillOpacity: 0.06, strokeOpacity: 0.62, strokeW: 1.35, badgeOpacity: 0.16 },
+  agg: { fillOpacity: 0.05, strokeOpacity: 0.56, strokeW: 1.2, badgeOpacity: 0.14 },
+  sort: { fillOpacity: 0.03, strokeOpacity: 0.45, strokeW: 1, dash: "1.5 2", badgeOpacity: 0.11 },
+  limit: { fillOpacity: 0.03, strokeOpacity: 0.45, strokeW: 1, dash: "1.5 2", badgeOpacity: 0.11 },
+  project: { fillOpacity: 0.025, strokeOpacity: 0.3, strokeW: 1, badgeOpacity: 0.09 },
+  union: { fillOpacity: 0.04, strokeOpacity: 0.5, strokeW: 1.1, dash: "5 2", badgeOpacity: 0.13 },
+  op: { fillOpacity: 0.025, strokeOpacity: 0.3, strokeW: 1, badgeOpacity: 0.09 },
+}
+
+// Greedy fit of separate annotation bits into an approximate monospace character budget (gap ~2 chars).
+const fitBits = (bits: string[], budget: number): string[] => {
+  const out: string[] = []
+  let used = 0
+  for (const b of bits) {
+    const need = (out.length ? 2 : 0) + b.length
+    if (used + need > budget) break
+    out.push(b)
+    used += need
+  }
+  if (!out.length && bits.length) return [cut(bits[0], Math.max(1, budget))]
+  return out
+}
+const bitsLen = (bits: string[]) => bits.reduce((n, b, i) => n + b.length + (i ? 2 : 0), 0)
+
+// Spatially separated SVG annotation bits (no inline separator glyphs): one <tspan> per bit, gap via dx.
+function SpacedText({ bits, gap = 7, ...props }: { bits: string[]; gap?: number } & Omit<React.SVGAttributes<SVGTextElement>, "children">) {
+  return (
+    <text {...props}>
+      {bits.map((b, i) => (
+        <tspan key={i} dx={i ? gap : undefined}>
+          {b}
+        </tspan>
+      ))}
+    </text>
+  )
 }
 
 type PlacedOp = {
@@ -285,19 +276,21 @@ function OpPopover({ node, plan, sharePct, sel, children }: { node: SqlPlanNode;
   return (
     <Popover>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent className="w-80 max-w-[calc(100vw-2rem)] text-xs" align="start">
+      <PopoverContent className="log-circuit w-80 max-w-[calc(100vw-2rem)] text-xs" align="start">
         <div className="flex items-center gap-1.5 pb-1">
-          <span className="inline-flex size-5 items-center justify-center rounded bg-cyan-500/15 font-mono text-[11px] font-semibold text-cyan-700 dark:text-cyan-300">
+          <span className="cx-bg-ink-soft cx-c-ink cx-radius-inner inline-flex size-5 items-center justify-center font-mono text-[11px] font-semibold">
             {node.sym}
           </span>
           <span className="font-mono font-semibold">{node.op}</span>
           <span className="rounded bg-muted px-1.5 py-px font-mono text-[10px] text-muted-foreground">{plan.engine}</span>
-          {sel && <span className="rounded bg-amber-500/15 px-1 py-px font-mono text-[10px] text-amber-700 dark:text-amber-300">{sel}</span>}
+          {sel && <span className="cx-bg-ink-soft cx-c-ink cx-radius-inner px-1 py-px font-mono text-[10px]">{sel}</span>}
           {sharePct !== undefined && sharePct >= 35 && (
-            <span className="rounded bg-amber-500/20 px-1 py-px font-mono text-[10px] font-medium text-amber-700 dark:text-amber-300">{sharePct}%</span>
+            <span className="cx-bg-alert-soft cx-c-alert cx-radius-inner px-1 py-px font-mono text-[10px] font-medium">{sharePct}%</span>
           )}
-          <span className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground">
-            {[node.rows !== undefined ? `${fmtRows(node.rows)}r` : "", fmtBytes(node.bytes), fmtMs(node.ms)].filter(Boolean).join(" · ")}
+          <span className="cx-metrics ml-auto text-[11px] text-muted-foreground">
+            {node.rows !== undefined && <span>{fmtRows(node.rows)}r</span>}
+            {fmtBytes(node.bytes) && <span>{fmtBytes(node.bytes)}</span>}
+            {fmtMs(node.ms) && <span>{fmtMs(node.ms)}</span>}
           </span>
         </div>
         <div className="font-mono text-[11px] text-foreground break-words pb-1">{node.label}</div>
@@ -353,7 +346,7 @@ function SqlPlanNodes({
       {/* Internal relational-algebra wires (Δlayer = 1, planar) */}
       <g fill="none" strokeLinecap="round">
         {layout.edges.map((e, i) => (
-          <path key={i} d={e.d} className={full ? "stroke-cyan-700/45 dark:stroke-cyan-300/45" : "stroke-cyan-700/60 dark:stroke-cyan-300/60"} strokeWidth={e.strokeW * sb} />
+          <path key={i} d={e.d} className="cx-s-ink" strokeOpacity={full ? 0.45 : 0.6} strokeWidth={e.strokeW * sb} />
         ))}
       </g>
       {/* Inline row cardinality pills (guaranteed inside the box-free LAYER_GAP band) */}
@@ -370,7 +363,8 @@ function SqlPlanNodes({
                   width={pillW}
                   height={11}
                   rx={3}
-                  className="fill-background/95 stroke-cyan-700/20 dark:stroke-cyan-300/20"
+                  className="cx-f-surface cx-s-border cx-inner"
+                  fillOpacity={0.95}
                   strokeWidth={0.75}
                 />
                 <text x={e.lx} y={e.ly + 2.8} textAnchor="middle" fill="currentColor" fillOpacity={0.78} fontSize={7.8} className="font-mono tabular-nums">
@@ -394,7 +388,8 @@ function SqlPlanNodes({
           y1={outY1}
           x2={outX}
           y2={originY + bodyH}
-          className="stroke-cyan-700/45 dark:stroke-cyan-300/45"
+          className="cx-s-ink"
+          strokeOpacity={0.45}
           strokeWidth={rowWireW(layout.rootPlaced.node.rows) * sb}
         />
       )}
@@ -420,23 +415,51 @@ function SqlPlanNodes({
           p.node.op === "scan" && p.node.bytes ? fmtBytes(p.node.bytes) : "",
           p.node.ms !== undefined ? fmtMs(p.node.ms) : "",
         ].filter(Boolean)
+        // Spatial annotation: cardinality / selectivity / bytes left, latency metric right-aligned at the edge.
+        const msMetric = p.node.ms !== undefined ? fmtMs(p.node.ms) : ""
+        const msFits = !!msMetric && msMetric.length + 6 <= maxChars
+        const leftBits = fitBits(
+          [
+            p.node.rows !== undefined ? `${fmtRows(p.node.rows)}r` : "",
+            sel,
+            p.node.op === "scan" && p.node.bytes ? fmtBytes(p.node.bytes) : "",
+            msFits ? "" : msMetric,
+          ].filter(Boolean),
+          msFits ? maxChars - msMetric.length - 2 : maxChars,
+        )
+        const tip = [
+          `${p.node.sym} ${p.node.op}: ${p.node.label}`,
+          ...subBits,
+          hot ? `hotspot ${sharePct}%` : "",
+        ].filter(Boolean).join("\n")
         return (
           <OpPopover key={p.node.id} node={p.node} plan={plan} sharePct={sharePct} sel={sel}>
             <g role="button" tabIndex={0} className="group cursor-pointer outline-none">
-              <title>{`${p.node.sym} ${p.node.op}: ${p.node.label}${subBits.length ? " (" + subBits.join(" · ") + ")" : ""}${hot ? ` · hotspot ${sharePct}%` : ""}`}</title>
-              <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={5.5} className={cn("transition-colors", st.fill, st.stroke)} strokeWidth={(hot ? 1.35 : 1.1) * sb} />
+              <title>{tip}</title>
+              <rect
+                x={p.x}
+                y={p.y}
+                width={p.w}
+                height={p.h}
+                rx={5.5}
+                className={cn("cx-chip transition-colors", hot ? "cx-s-alert" : "cx-s-ink", "cx-f-ink")}
+                fillOpacity={st.fillOpacity}
+                strokeOpacity={hot ? 0.8 : st.strokeOpacity}
+                strokeDasharray={st.dash}
+                strokeWidth={(hot ? Math.max(1.35, st.strokeW) : st.strokeW * 1.1) * sb}
+              />
               <g clipPath={`url(#${clipPrefix}-${p.node.id})`}>
                 {schematic ? (
                   <>
-                    <rect x={p.x + 3} y={p.y + 3} width={p.h - 6} height={p.h - 6} rx={4} className={st.badgeFill} />
-                    <text x={p.x + p.h / 2} y={p.y + p.h / 2 + 6} textAnchor="middle" fontSize={17} fontWeight={800} className={cn("font-mono", st.badgeText)}>
+                    <rect x={p.x + 3} y={p.y + 3} width={p.h - 6} height={p.h - 6} rx={4} className="cx-f-ink cx-inner" fillOpacity={st.badgeOpacity} />
+                    <text x={p.x + p.h / 2} y={p.y + p.h / 2 + 6} textAnchor="middle" fontSize={17} fontWeight={800} className="cx-f-ink font-mono">
                       {p.node.sym}
                     </text>
                   </>
                 ) : (
                   <>
-                    <rect x={p.x + 3.5} y={full ? p.y + 4.5 : p.y + 7} width={16} height={16} rx={3.5} className={st.badgeFill} />
-                    <text x={p.x + 11.5} y={full ? p.y + 15.8 : p.y + 18.3} textAnchor="middle" fontSize={10.5} fontWeight={700} className={cn("font-mono", st.badgeText)}>
+                    <rect x={p.x + 3.5} y={full ? p.y + 4.5 : p.y + 7} width={16} height={16} rx={3.5} className="cx-f-ink cx-inner" fillOpacity={st.badgeOpacity} />
+                    <text x={p.x + 11.5} y={full ? p.y + 15.8 : p.y + 18.3} textAnchor="middle" fontSize={10.5} fontWeight={700} className="cx-f-ink font-mono">
                       {p.node.sym}
                     </text>
                     <text x={p.x + 23.5} y={full ? p.y + 13 : p.y + 18.5} fill="currentColor" fillOpacity={0.88} fontSize={full ? 8.8 : 10} fontWeight={full ? 500 : 600} className="font-mono">
@@ -444,9 +467,20 @@ function SqlPlanNodes({
                     </text>
                   </>
                 )}
-                {full && subBits.length > 0 && (
-                  <text x={p.x + 23.5} y={p.y + 23.2} fill="currentColor" fillOpacity={0.55} fontSize={7.8} className="font-mono tabular-nums">
-                    {cut(subBits.join(" · "), maxChars)}
+                {full && leftBits.length > 0 && (
+                  <SpacedText bits={leftBits} gap={6} x={p.x + 23.5} y={p.y + 23.2} fill="currentColor" fillOpacity={0.55} fontSize={7.8} className="font-mono tabular-nums" />
+                )}
+                {full && msFits && (
+                  <text
+                    x={p.x + p.w - 5}
+                    y={p.y + 23.2}
+                    textAnchor="end"
+                    fill="currentColor"
+                    fillOpacity={hot ? 0.9 : 0.55}
+                    fontSize={7.8}
+                    className={cn("font-mono tabular-nums", hot && "cx-f-alert")}
+                  >
+                    {msMetric}
                   </text>
                 )}
                 {opBarW > 0 && (
@@ -456,7 +490,8 @@ function SqlPlanNodes({
                     width={opBarW}
                     height={(hot ? 2.2 : 1.8) * Math.min(sb, 1.6)}
                     rx={0.9}
-                    className={hot ? "fill-amber-500/85 dark:fill-amber-400/85" : "fill-cyan-600/70 dark:fill-cyan-400/70"}
+                    className={hot ? "cx-f-alert" : "cx-f-ink"}
+                    fillOpacity={hot ? 0.85 : 0.45}
                   />
                 )}
               </g>
@@ -508,7 +543,7 @@ export function SqlScrollBody({ plan, boxX, boxY, boxW }: { plan: SqlPlan; boxX:
         width: viewW,
         height: bodyH + 2,
       }}
-      className="overflow-hidden"
+      className="log-circuit overflow-hidden"
     >
       <div
         ref={scroller}
@@ -584,8 +619,11 @@ export function SqlCompoundBox({
   const scannedMeta = plan.bytesScanned ? `${fmtBytes(plan.bytesScanned)} scanned` : ""
   const outName = plan.outPath ? `→ ${plan.outPath.split("/").pop()}` : ""
   const scrollHint = overlay ? "↔ swipe" : ""
-  const fullMeta = [meta, scannedMeta, outName, scrollHint].filter(Boolean).join(" · ")
-  const engineLabel = `${plan.engine}${plan.source === "profile" ? " · live plan" : ""}`
+  // Spatial header annotation: caller meta left (primary), scanned / output / swipe metrics right-aligned.
+  const metaBudget = Math.max(12, Math.floor((w - 20) / 5.2))
+  const metaRight = fitBits([scannedMeta, outName, scrollHint].filter(Boolean), Math.floor(metaBudget * 0.6))
+  const metaLeft = meta ? cut(meta, Math.max(4, metaBudget - bitsLen(metaRight) - 3)) : ""
+  const engineBits = [plan.engine, plan.source === "profile" ? "live plan" : ""].filter(Boolean)
   const engineX = x + 20 + title.length * 6.8 + 6
   const sigW = sig.length * 5.6 + 14
   const engineBudget = Math.floor((x + w - sigW - engineX) / 5.2)
@@ -596,14 +634,14 @@ export function SqlCompoundBox({
   const headTitleFont = schematic ? Math.min(SQL_HEADER_H * 0.56, 18) : full ? 11 : 12.5
 
   return (
-    <g className={cn(bad && "text-red-500", running && "animate-pulse")}>
+    <g data-role="sql" data-lod={lod} className={cn(bad && "cx-c-alert", running && "animate-pulse")}>
       <rect
         x={x + 0.75}
         y={y + 0.75}
         width={w - 1.5}
         height={h - 1.5}
         rx={9}
-        className={cn(bad ? "fill-red-500/[0.06]" : "fill-cyan-500/[0.03] dark:fill-cyan-400/[0.045]")}
+        className={cn("cx-node", bad ? "cx-f-alert-soft" : "cx-f-ink-soft", running && !bad && "cx-s-accent")}
         stroke="currentColor"
         strokeOpacity={bad ? 0.8 : 0.42}
         strokeWidth={1.25 * sb}
@@ -615,7 +653,8 @@ export function SqlCompoundBox({
         width={schematic ? 3.6 : 2.5}
         height={schematic ? SQL_HEADER_H - 6 : SQL_HEADER_H - 12}
         rx={1.25}
-        className={bad ? "fill-red-500" : "fill-cyan-500/80 dark:fill-cyan-400/80"}
+        className={bad ? "cx-f-alert" : running ? "cx-f-accent" : "cx-f-role"}
+        fillOpacity={bad ? 1 : 0.8}
       />
       <line x1={x + 8} y1={y + SQL_HEADER_H} x2={x + w - 8} y2={y + SQL_HEADER_H} stroke="currentColor" strokeOpacity={0.12} strokeWidth={1} />
 
@@ -625,13 +664,13 @@ export function SqlCompoundBox({
           {full ? (
             <polygon
               points={`${x + 12},${y + 9} ${x + 15.5},${y + 12.5} ${x + 12},${y + 16} ${x + 8.5},${y + 12.5}`}
-              className="fill-none stroke-cyan-600 dark:stroke-cyan-400"
+              className={cn("cx-f-none", bad ? "cx-s-alert" : running ? "cx-s-accent" : "cx-s-role")}
               strokeWidth={1.3}
             />
           ) : (
             <polygon
               points={`${x + 14},${y + SQL_HEADER_H / 2 - 6.5} ${x + 20.5},${y + SQL_HEADER_H / 2} ${x + 14},${y + SQL_HEADER_H / 2 + 6.5} ${x + 7.5},${y + SQL_HEADER_H / 2}`}
-              className="fill-none stroke-cyan-600 dark:stroke-cyan-400"
+              className={cn("cx-f-none", bad ? "cx-s-alert" : running ? "cx-s-accent" : "cx-s-role")}
               strokeWidth={1.6 * sb}
             />
           )}
@@ -646,19 +685,20 @@ export function SqlCompoundBox({
             {schematic ? "SQL" : full ? title : cut(title, Math.max(4, Math.floor((w - 40 - sig.length * 5.6) / (headTitleFont * 0.6))))}
           </text>
           {full && engineBudget >= 6 && (
-            <text x={engineX} y={y + 15} fill="currentColor" fillOpacity={0.48} fontSize={8.5} className="font-mono">
-              {cut(engineLabel, engineBudget)}
-            </text>
+            <SpacedText bits={fitBits(engineBits, engineBudget)} gap={6} x={engineX} y={y + 15} fill="currentColor" fillOpacity={0.48} fontSize={8.5} className="font-mono" />
           )}
           {!schematic && (
             <text x={x + w - 9} y={full ? y + 15 : y + SQL_HEADER_H / 2 + 3.2} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={9} className="font-mono">
               {sig}
             </text>
           )}
-          {full && (
+          {full && metaLeft && (
             <text x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.6} className="font-mono tabular-nums">
-              {cut(fullMeta, Math.max(12, Math.floor((w - 20) / 5.2)))}
+              {metaLeft}
             </text>
+          )}
+          {full && metaRight.length > 0 && (
+            <SpacedText bits={metaRight} gap={7} x={x + w - 9} y={y + 28} textAnchor="end" fill="currentColor" fillOpacity={0.5} fontSize={8.6} className="font-mono tabular-nums" />
           )}
         </g>,
       )}
@@ -682,7 +722,8 @@ export function SqlCompoundBox({
           width={barW}
           height={2.8 * Math.min(sb, 1.6)}
           rx={1.4}
-          className={bad ? "fill-red-500" : "fill-cyan-600/80 dark:fill-cyan-400/80"}
+          className={bad ? "cx-f-alert" : running ? "cx-f-accent" : "cx-f-ink"}
+          fillOpacity={bad ? 1 : 0.7}
         />
       )}
     </g>

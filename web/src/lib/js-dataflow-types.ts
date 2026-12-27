@@ -1,6 +1,6 @@
 // Shared AST dataflow graph types for Codemode wiring diagrams.
 import type { CodemodeCall } from "@/components/CodemodeBox"
-import type { LoopDeckInfo } from "@/lib/js-dataflow-runtime"
+import type { LoopDeckInfo, MultiplicitySpec } from "@/lib/js-dataflow-runtime"
 import type { SqlPlan } from "@/lib/sql-plan"
 
 export type DataflowNodeKind = "tool" | "transform" | "join" | "gate" | "loop" | "bundle"
@@ -73,6 +73,10 @@ export type DataflowNode = {
   /** Live iteration/progress & 3D loop deck metadata for kind === "loop" nodes */
   loopProgress?: LoopProgress
   loopInfo?: LoopDeckInfo
+  /** Compute multiplicity primitive (parallel / tensor / sequential / recursive / sparse); never "copy" */
+  multiplicity?: MultiplicitySpec
+  /** Wire-level copy spider when this node's output fans out to >= 2 consumers */
+  copy?: Extract<MultiplicitySpec, { kind: "copy" }>
   /** Promise.all / parallel batch group id */
   parallelGroup?: number
   /** True for projections created directly inside `return { key: expr }` */

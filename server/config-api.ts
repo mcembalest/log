@@ -11,8 +11,14 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { planChanged } from "../harness/agy.ts";
 import { set as setState } from "./state.ts";
 import { buildActivitySnapshot, type WorkspaceTree } from "./activity.ts";
-import { uiPrefs } from "./installation.ts";
-import { renderVisualCss, resolveVisualIdentity } from "../web/src/lib/visual-tokens.ts";
+import { instanceDefaultScheme, instanceSchemes, uiPrefs } from "./installation.ts";
+import {
+	mergeVisualSchemes,
+	parseVisualSchemes,
+	renderVisualCss,
+	resolveVisualIdentity,
+	type VisualScheme,
+} from "../web/src/lib/visual-tokens.ts";
 import {
 	applyConfig,
 	type ApplyOutcome,
@@ -48,6 +54,9 @@ type Options = {
 	threadTitle: (id: number) => string | undefined;
 	tree?: () => WorkspaceTree;
 	currentModel?: () => string | undefined;
+	// Private schemes from <instanceDir>/schemes.json (defaults to installation.ts); injectable for tests.
+	instanceSchemes?: readonly VisualScheme[];
+	instanceDefaultScheme?: string;
 };
 export type SyncStatus = {
 	desired: number;
@@ -128,6 +137,7 @@ const VISUAL_SUFFIXES = [
 	"light.muted",
 	"light.border",
 	"light.accent",
+	"light.alert",
 	"light.viz",
 	"dark.surface",
 	"dark.surface2",
@@ -135,13 +145,30 @@ const VISUAL_SUFFIXES = [
 	"dark.muted",
 	"dark.border",
 	"dark.accent",
+	"dark.alert",
 	"dark.viz",
 ] as const;
 
-const readVisualConfig = (home: string): Record<string, unknown> => {
+const readVisualConfig = (home: string, defaultScheme?: string): Record<string, unknown> => {
 	const raw: Record<string, unknown> = {};
 	for (const k of VISUAL_SUFFIXES) raw[`visual.${k}`] = conf(`visual.${k}` as Path, home);
+	// visual.preset left at its default (config keeps no override equal to the default): the private instance's
+	// defaultPreset from schemes.json when it names one, else the schema default (editorial).
+	if (defaultScheme) {
+		const set = generations(home, 1)[0]?.set ?? exportConfig(home);
+		if (!Object.hasOwn(set, "visual.preset")) raw["visual.preset"] = defaultScheme;
+	}
 	return raw;
+};
+
+// The ordered registry: instance schemes, then visual.schemes (same id overrides), then the generic built-ins.
+const visualRegistry = (home: string, instance: readonly VisualScheme[]): VisualScheme[] =>
+	mergeVisualSchemes(instance, parseVisualSchemes(conf("visual.schemes", home), "config"));
+
+const visualState = (o: Options) => {
+	const schemes = visualRegistry(o.home, o.instanceSchemes ?? instanceSchemes);
+	const identity = resolveVisualIdentity(readVisualConfig(o.home, o.instanceDefaultScheme ?? instanceDefaultScheme), schemes);
+	return { schemes, identity };
 };
 
 export const configRoutes = (o: Options): ConfigHandler => {
@@ -301,8 +328,8 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			true
 		);
 		if (url.pathname === "/api/visual/tokens.css" && (req.method === "GET" || req.method === "HEAD")) {
-			const id = resolveVisualIdentity(readVisualConfig(o.home));
-			const css = renderVisualCss(id, { scope: "root" });
+			const { identity, schemes } = visualState(o);
+			const css = renderVisualCss(identity, { scope: "root", schemes });
 			res.writeHead(200, {
 				"content-type": "text/css; charset=utf-8",
 				"cache-control": "no-store",
@@ -312,12 +339,15 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			return true;
 		}
 		if (url.pathname === "/api/visual/tokens.json" && req.method === "GET") {
-			const id = resolveVisualIdentity(readVisualConfig(o.home));
+			const { identity, schemes } = visualState(o);
 			const payload = {
 				generation: generations(o.home, 1)[0]?.n ?? 0,
-				identity: id,
-				css: renderVisualCss(id, { scope: "root" }),
-				surfaceCss: renderVisualCss(id, { scope: "surface" }),
+				identity,
+				activeSchemeId: identity.preset,
+				schemes,
+				css: renderVisualCss(identity, { scope: "root", schemes }),
+				surfaceCss: renderVisualCss(identity, { scope: "surface" }),
+				hostCss: renderVisualCss(identity, { scope: "host", schemes }),
 			};
 			res.setHeader("cache-control", "no-store");
 			return o.json(req, res, payload), true;
