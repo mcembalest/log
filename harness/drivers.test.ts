@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { drivers, geminiWorkerModelId, isGeminiWorkerModel, notReady } from "./drivers.ts";
-import { MODELS } from "./models.ts";
+import { drivers, geminiWorkerModelId, isGeminiWorkerModel, notReady, piPayer, signedIn } from "./drivers.ts";
+import { ANTHROPIC_PERSONAL_KEY, MODELS, resolveAnthropicCredential } from "./models.ts";
 
 test("workers and nightly include Claude (AP/Personal) and Gemini Helium/Neon (AP/Personal) with accurate badges and readiness", () => {
 	const dir = mkdtempSync(join(tmpdir(), "log-drivers-"));
@@ -150,6 +150,110 @@ test("drivers surfaces verified vs unverified/stale org tags and flags org misma
 		const sharedPersonal = shared.workers.options.find((o) => o.id === "opus:personal") as { warning?: string } | undefined;
 		assert.match(sharedAp?.warning ?? "", new RegExp(installation.claudePersonal));
 		assert.match(sharedPersonal?.warning ?? "", new RegExp(installation.claudeWork));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("resolveAnthropicCredential, signedIn, piPayer, and drivers stay aligned across valid, expired, missing, and no-fallback cases for AP and personal", () => {
+	const dir = mkdtempSync(join(tmpdir(), "log-drivers-auth-matrix-"));
+	const now = 1_800_000_000_000;
+	try {
+		const cases: Array<{
+			name: string;
+			authDoc: Record<string, any>;
+			fallback: { ap: boolean; personal: boolean };
+			expectAp: { source: string; ready: boolean; signedIn: boolean; usesFallback: boolean };
+			expectPersonal: { source: string; ready: boolean; signedIn: boolean; usesFallback: boolean; showsFable: boolean };
+		}> = [
+			{
+				name: "valid saved OAuth (both)",
+				authDoc: {
+					anthropic: { type: "oauth", access: "live-ap", refresh: "r-ap", expires: now + 60_000 },
+					[ANTHROPIC_PERSONAL_KEY]: { type: "oauth", access: "live-p", refresh: "r-p", expires: now + 60_000 },
+				},
+				fallback: { ap: true, personal: true },
+				expectAp: { source: "auth_oauth", ready: true, signedIn: true, usesFallback: false },
+				expectPersonal: { source: "auth_oauth", ready: true, signedIn: true, usesFallback: false, showsFable: true },
+			},
+			{
+				name: "expired saved OAuth + fallback (both)",
+				authDoc: {
+					anthropic: { type: "oauth", access: "old-ap", refresh: "exp-ap", expires: now - 10_000 },
+					[ANTHROPIC_PERSONAL_KEY]: { type: "oauth", access: "old-p", refresh: "exp-p", expires: now - 10_000 },
+				},
+				fallback: { ap: true, personal: true },
+				expectAp: { source: "keychain_fallback", ready: true, signedIn: true, usesFallback: true },
+				expectPersonal: { source: "keychain_fallback", ready: true, signedIn: true, usesFallback: true, showsFable: true },
+			},
+			{
+				name: "missing saved OAuth + fallback (both)",
+				authDoc: {},
+				fallback: { ap: true, personal: true },
+				expectAp: { source: "keychain_fallback", ready: true, signedIn: true, usesFallback: true },
+				expectPersonal: { source: "keychain_fallback", ready: true, signedIn: true, usesFallback: true, showsFable: true },
+			},
+			{
+				name: "expired saved OAuth + no fallback (AP), missing + no fallback (personal)",
+				authDoc: {
+					anthropic: { type: "oauth", access: "old-ap", refresh: "exp-ap", expires: now - 10_000 },
+				},
+				fallback: { ap: false, personal: false },
+				expectAp: { source: "auth_oauth_expired", ready: false, signedIn: true, usesFallback: false },
+				expectPersonal: { source: "none", ready: false, signedIn: false, usesFallback: false, showsFable: false },
+			},
+		];
+
+		for (const tc of cases) {
+			const authPath = join(dir, `${tc.name.replace(/[^a-z0-9]+/gi, "-")}.json`);
+			writeFileSync(authPath, JSON.stringify(tc.authDoc));
+
+			const apResolved = resolveAnthropicCredential(tc.authDoc.anthropic, tc.fallback.ap ? "synthetic-ap-tok" : undefined, now);
+			assert.equal(apResolved?.key === "synthetic-ap-tok", tc.expectAp.usesFallback, `${tc.name} AP runtime resolution`);
+
+			const pResolved = resolveAnthropicCredential(tc.authDoc[ANTHROPIC_PERSONAL_KEY], tc.fallback.personal ? "synthetic-p-tok" : undefined, now);
+			assert.equal(pResolved?.key === "synthetic-p-tok", tc.expectPersonal.usesFallback, `${tc.name} personal runtime resolution`);
+
+			assert.equal(signedIn(authPath, "anthropic", dir, { hasKeychainFallback: tc.fallback.ap, now }), tc.expectAp.signedIn, `${tc.name} AP signedIn`);
+			assert.equal(signedIn(authPath, ANTHROPIC_PERSONAL_KEY, dir, { hasKeychainFallback: tc.fallback.personal, now }), tc.expectPersonal.signedIn, `${tc.name} personal signedIn`);
+
+			const d = drivers({
+				home: dir,
+				models: MODELS,
+				model: "NeonApi",
+				neonPlan: "pro",
+				plans: ["pro", "key"],
+				authPath,
+				claudeJson: join(dir, "missing.json"),
+				personalClaudeJson: join(dir, "missing-p.json"),
+				workerReady: { ap: tc.fallback.ap, personal: tc.fallback.personal },
+				geminiReady: { ap: true, personal: true },
+				anthropicFallback: tc.fallback,
+				now,
+			});
+
+			const opusAp = d.threads.options.find((o) => o.id === "Opus:ap");
+			assert.equal(opusAp?.credentialSource, tc.expectAp.source, `${tc.name} AP credentialSource`);
+			assert.equal(opusAp?.ready, tc.expectAp.ready, `${tc.name} AP ready`);
+			assert.equal(opusAp?.payerUnverified, true, `${tc.name} AP payerUnverified`);
+			assert.equal(opusAp?.how, `${piPayer(authPath, "anthropic", { hasKeychainFallback: tc.fallback.ap, now })} · pi`, `${tc.name} AP how matches piPayer`);
+			assert.equal(/Claude plan|API key/i.test(opusAp?.how ?? ""), false, `${tc.name} AP how never fabricates plan/API billing`);
+			if (tc.expectAp.source === "keychain_fallback") {
+				assert.equal(opusAp?.email, `Keychain ${installation.claudeWork}`);
+			}
+
+			const opusPersonal = d.threads.options.find((o) => o.id === "Opus:personal");
+			assert.equal(opusPersonal?.credentialSource, tc.expectPersonal.source, `${tc.name} personal credentialSource`);
+			assert.equal(opusPersonal?.ready, tc.expectPersonal.ready, `${tc.name} personal ready`);
+			assert.equal(opusPersonal?.payerUnverified, true, `${tc.name} personal payerUnverified`);
+			assert.equal(opusPersonal?.how, `${piPayer(authPath, ANTHROPIC_PERSONAL_KEY, { hasKeychainFallback: tc.fallback.personal, now })} · pi`, `${tc.name} personal how matches piPayer`);
+			if (tc.expectPersonal.source === "keychain_fallback") {
+				assert.equal(opusPersonal?.email, `Keychain ${installation.claudePersonal}`);
+			}
+
+			const fablePersonal = d.threads.options.find((o) => o.id === "Fable:personal");
+			assert.equal(Boolean(fablePersonal), tc.expectPersonal.showsFable, `${tc.name} Fable:personal visibility`);
+		}
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}

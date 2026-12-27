@@ -1,36 +1,78 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isExpiredOAuth, resolveAnthropicCredential } from "./models.ts";
+import { effectiveAnthropicAuth, isExpiredOAuth, resolveAnthropicCredential } from "./models.ts";
 
-describe("harness/models Anthropic Keychain setup-token fallback", () => {
+describe("harness/models effectiveAnthropicAuth & Keychain fallback", () => {
 	const now = 1_800_000_000_000;
 
-	it("keeps a live (unexpired) OAuth or API key credential from auth.json", () => {
+	it("keeps a live (unexpired) OAuth or API key credential from auth.json and marks payer unverified", () => {
 		const liveOAuth = { type: "oauth", access: "a", refresh: "r", expires: now + 60_000 };
 		assert.equal(isExpiredOAuth(liveOAuth, now), false);
 		assert.equal(resolveAnthropicCredential(liveOAuth, "sk-ant-oat01-keychain", now), liveOAuth);
+		const effOAuth = effectiveAnthropicAuth({ account: "ap", saved: liveOAuth, hasKeychainFallback: true, now });
+		assert.equal(effOAuth.source, "auth_oauth");
+		assert.equal(effOAuth.ready, true);
+		assert.equal(effOAuth.signedIn, true);
+		assert.equal(effOAuth.oauthExpired, false);
+		assert.equal(effOAuth.payerUnverified, true);
+		assert.match(effOAuth.label, /OAuth.*payer unverified/);
 
 		const apiKey = { type: "api_key", key: "sk-ant-api03-saved" };
 		assert.equal(isExpiredOAuth(apiKey, now), false);
 		assert.equal(resolveAnthropicCredential(apiKey, "sk-ant-oat01-keychain", now), apiKey);
+		const effKey = effectiveAnthropicAuth({ account: "ap", saved: apiKey, hasKeychainFallback: true, now });
+		assert.equal(effKey.source, "auth_api_key");
+		assert.equal(effKey.ready, true);
+		assert.equal(effKey.signedIn, true);
+		assert.equal(effKey.payerUnverified, true);
 	});
 
-	it("falls back to the account's Keychain setup-token when auth.json OAuth is expired or missing", () => {
+	it("falls back to account-matched Keychain token for expired or missing auth.json OAuth without claiming API billing or plan entitlement", () => {
 		const expiredOAuth = { type: "oauth", access: "old", refresh: "expired", expires: now - 1000 };
 		assert.equal(isExpiredOAuth(expiredOAuth, now), true);
 		assert.deepEqual(resolveAnthropicCredential(expiredOAuth, "sk-ant-oat01-work", now), {
 			type: "api_key",
 			key: "sk-ant-oat01-work",
 		});
+		const effExp = effectiveAnthropicAuth({ account: "ap", saved: expiredOAuth, hasKeychainFallback: true, now });
+		assert.equal(effExp.source, "keychain_fallback");
+		assert.equal(effExp.ready, true);
+		assert.equal(effExp.signedIn, true);
+		assert.equal(effExp.oauthExpired, true);
+		assert.equal(effExp.payerUnverified, true);
+		assert.match(effExp.label, /Keychain token.*OAuth expired.*payer unverified/);
+		assert.equal(/Claude plan|API key/i.test(effExp.label), false);
+
 		assert.deepEqual(resolveAnthropicCredential(undefined, "sk-ant-oat01-work", now), {
 			type: "api_key",
 			key: "sk-ant-oat01-work",
 		});
+		const effMissing = effectiveAnthropicAuth({ account: "personal", saved: undefined, hasKeychainFallback: true, now });
+		assert.equal(effMissing.source, "keychain_fallback");
+		assert.equal(effMissing.ready, true);
+		assert.equal(effMissing.signedIn, true);
+		assert.equal(effMissing.oauthExpired, false);
+		assert.equal(effMissing.payerUnverified, true);
+		assert.match(effMissing.label, /Keychain token.*fallback.*payer unverified/);
+		assert.equal(/Claude plan|API key/i.test(effMissing.label), false);
 	});
 
-	it("preserves account isolation: returns expired saved OAuth (never another account's key) when this account has no Keychain token", () => {
+	it("preserves account isolation and reports not-ready cleanly when no Keychain fallback exists", () => {
 		const expiredPersonal = { type: "oauth", access: "old-p", refresh: "exp-p", expires: now - 5000 };
 		assert.equal(resolveAnthropicCredential(expiredPersonal, undefined, now), expiredPersonal);
+		const effExpNoFb = effectiveAnthropicAuth({ account: "personal", saved: expiredPersonal, hasKeychainFallback: false, now });
+		assert.equal(effExpNoFb.source, "auth_oauth_expired");
+		assert.equal(effExpNoFb.ready, false);
+		assert.equal(effExpNoFb.signedIn, true);
+		assert.equal(effExpNoFb.oauthExpired, true);
+		assert.match(effExpNoFb.label, /OAuth expired/);
+
 		assert.equal(resolveAnthropicCredential(undefined, undefined, now), undefined);
+		const effNone = effectiveAnthropicAuth({ account: "personal", saved: undefined, hasKeychainFallback: false, now });
+		assert.equal(effNone.source, "none");
+		assert.equal(effNone.ready, false);
+		assert.equal(effNone.signedIn, false);
+		assert.equal(effNone.oauthExpired, false);
+		assert.equal(effNone.label, "sign in needed");
 	});
 });

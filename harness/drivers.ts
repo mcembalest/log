@@ -8,7 +8,16 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { conf, type Path } from "../server/config.ts";
 
-import { ANTHROPIC_PERSONAL_KEY, anthropicAccount, anthropicKeychainToken, GOOGLE_KEY_ITEM, googleApiKey, type AnthropicAccount } from "./models.ts";
+import {
+	ANTHROPIC_PERSONAL_KEY,
+	anthropicAccount,
+	anthropicKeychainToken,
+	effectiveAnthropicAuth,
+	GOOGLE_KEY_ITEM,
+	googleApiKey,
+	type AnthropicAccount,
+	type AnthropicCredentialSource,
+} from "./models.ts";
 import { LOCAL_PROVIDER_ID, readLocalConfig } from "./local.ts";
 import { accountOfEmail, readSignIn } from "./claude-account.ts";
 import { checkWorkerOrg, knownOrgs, shortOrg, warmWorkerOrgs, workerOrgs as cachedWorkerOrgs, type WorkerOrgs } from "./org-probe.ts";
@@ -57,25 +66,38 @@ const readJson = (p: string): Record<string, any> => {
 		return {};
 	}
 };
-// Who pays for a provider's pi sign-in: pi's auth.json entry type, "oauth" (a subscription sign-in) or "api_key".
+// Who pays / which credential source backs a provider's pi sign-in: for Anthropic, delegates to the shared
+// effectiveAnthropicAuth projection so label, readiness, and runtime selection stay aligned without fabricating payer.
 const PLAN: Record<string, string> = { anthropic: "Claude plan", openai: "ChatGPT plan" };
-export const piPayer = (authPath: string, provider: string) => {
+export const piPayer = (authPath: string, provider: string, opts?: { hasKeychainFallback?: boolean; now?: number }) => {
 	if (provider === "google") return "API key";
+	if (provider === "anthropic" || provider === ANTHROPIC_PERSONAL_KEY) {
+		const account: AnthropicAccount = provider === ANTHROPIC_PERSONAL_KEY ? "personal" : "ap";
+		const saved = readJson(authPath)[provider];
+		const hasKeychainFallback = opts?.hasKeychainFallback ?? Boolean(anthropicKeychainToken(account));
+		return effectiveAnthropicAuth({ account, saved, hasKeychainFallback, now: opts?.now }).label;
+	}
 	const t = readJson(authPath)[provider]?.type;
 	const plan = PLAN[provider] ?? "plan";
 	return t === "oauth" ? plan : t === "api_key" ? "API key" : `${plan}?`;
 };
-// A pi provider with no sign-in in auth.json (or Keychain fallback) isn't offered: choosing it would stop every thread.
-export const signedIn = (authPath: string, provider: string, home?: string) =>
-	provider === "google"
-		? !!(readJson(authPath).google || googleApiKey())
-		: provider === "anthropic"
-			? !!(readJson(authPath).anthropic || anthropicKeychainToken("ap"))
-			: provider === ANTHROPIC_PERSONAL_KEY
-				? !!(readJson(authPath)[ANTHROPIC_PERSONAL_KEY] || anthropicKeychainToken("personal"))
-				: provider === LOCAL_PROVIDER_ID
-					? Boolean(readLocalConfig(home))
-					: !!readJson(authPath)[provider];
+// A pi provider with no sign-in in auth.json (or account-matched Keychain fallback) isn't offered.
+export const signedIn = (
+	authPath: string,
+	provider: string,
+	home?: string,
+	opts?: { hasKeychainFallback?: boolean; now?: number },
+) => {
+	if (provider === "google") return !!(readJson(authPath).google || googleApiKey());
+	if (provider === "anthropic" || provider === ANTHROPIC_PERSONAL_KEY) {
+		const account: AnthropicAccount = provider === ANTHROPIC_PERSONAL_KEY ? "personal" : "ap";
+		const saved = readJson(authPath)[provider];
+		const hasKeychainFallback = opts?.hasKeychainFallback ?? Boolean(anthropicKeychainToken(account));
+		return effectiveAnthropicAuth({ account, saved, hasKeychainFallback, now: opts?.now }).signedIn;
+	}
+	if (provider === LOCAL_PROVIDER_ID) return Boolean(readLocalConfig(home));
+	return !!readJson(authPath)[provider];
+};
 // Claude Code's own: ~/.claude.json's oauthAccount (a signed-in plan, its billingType the subscription) else a key.
 export const claudeCodePayer = (claudeJson = `${homedir()}/.claude.json`) => {
 	const a = readJson(claudeJson).oauthAccount;
@@ -167,11 +189,14 @@ interface ThreadDriverOption {
 	email: string;
 	how: string;
 	ready?: boolean;
+	/** Selected non-secret credential source (kept separate from principal/org, payer, quota, and verification). */
+	credentialSource?: AnthropicCredentialSource;
+	payerUnverified?: boolean;
 }
 
 // models: log.ts MODELS; current: the thread model's alias and the Neon plan; authPath: pi's auth.json.
 // workerOrgs: the orgs the worker Keychain tokens bill (default: what warmAccounts last probed; never fetched here).
-export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson, personalClaudeJson, workerReady, geminiReady, workerOrgs }: {
+export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson, personalClaudeJson, workerReady, geminiReady, workerOrgs, anthropicFallback, now }: {
 	home?: string;
 	models: Record<string, { provider: string; modelId: string }>;
 	model: string;
@@ -183,10 +208,23 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 	workerOrgs?: WorkerOrgs;
 	workerReady?: { ap: boolean; personal: boolean };
 	geminiReady?: { ap: boolean; personal: boolean };
+	anthropicFallback?: { ap?: boolean; personal?: boolean };
+	now?: number;
 }) => {
 	const threads: ThreadDriverOption[] = [];
 	const auth = readJson(authPath);
-	const hasPersonalAnthropic = !!auth[ANTHROPIC_PERSONAL_KEY];
+	const apAuth = effectiveAnthropicAuth({
+		account: "ap",
+		saved: auth.anthropic,
+		hasKeychainFallback: anthropicFallback?.ap ?? Boolean(anthropicKeychainToken("ap")),
+		now,
+	});
+	const personalAuth = effectiveAnthropicAuth({
+		account: "personal",
+		saved: auth[ANTHROPIC_PERSONAL_KEY],
+		hasKeychainFallback: anthropicFallback?.personal ?? Boolean(anthropicKeychainToken("personal")),
+		now,
+	});
 	const personalEmail = fetched.get(ANTHROPIC_PERSONAL_KEY) ?? "";
 	const activeAnthropic = anthropicAccount(home);
 	const hasDirectGoogle = Object.values(models).some((x) => x.provider === "google");
@@ -198,8 +236,30 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 			for (const plan of agyPlans) threads.push({ id: `${alias}:${plan}`, model: alias, plan, quota: plan === "pro" ? "ai-pro" : "api-key", label: name, ...account("agy", plan, authPath), how: `${(NEON_PAYER as Record<string, string>)[plan] ?? plan} · ${harness}` });
 		} else if (m.provider === "anthropic") {
 			const apInfo = account("anthropic", undefined, authPath);
-			threads.push({ id: `${alias}:ap`, model: alias, account: "ap", quota: "claude", label: name, who: apInfo.who || "AP", email: apInfo.email, how: `${piPayer(authPath, "anthropic")} · ${harness}`, ready: !!auth.anthropic });
-			if (alias === "Opus" || hasPersonalAnthropic) {
+			const apEmail =
+				apAuth.source === "keychain_fallback"
+					? apInfo.email || `Keychain ${apAuth.keychainItem}`
+					: apAuth.source === "none"
+						? apInfo.email || "bun scripts/login.ts anthropic"
+						: apInfo.email;
+			threads.push({
+				id: `${alias}:ap`,
+				model: alias,
+				account: "ap",
+				quota: "claude",
+				label: name,
+				who: apInfo.who || "AP",
+				email: apEmail,
+				how: `${apAuth.label} · ${harness}`,
+				ready: apAuth.ready,
+				credentialSource: apAuth.source,
+				payerUnverified: apAuth.payerUnverified,
+			});
+			if (alias === "Opus" || personalAuth.signedIn) {
+				const pEmail =
+					personalAuth.source === "keychain_fallback"
+						? personalEmail || `Keychain ${personalAuth.keychainItem}`
+						: personalEmail || "bun scripts/login.ts anthropic-personal";
 				threads.push({
 					id: `${alias}:personal`,
 					model: alias,
@@ -207,9 +267,11 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 					quota: "claude-personal",
 					label: name,
 					who: "Personal",
-					email: personalEmail || "bun scripts/login.ts anthropic-personal",
-					how: hasPersonalAnthropic ? `Claude plan · ${harness}` : `Claude plan · ${harness} · sign in needed`,
-					ready: hasPersonalAnthropic,
+					email: pEmail,
+					how: `${personalAuth.label} · ${harness}`,
+					ready: personalAuth.ready,
+					credentialSource: personalAuth.source,
+					payerUnverified: personalAuth.payerUnverified,
 				});
 			}
 		} else if ((m.provider !== "openai" && m.provider !== "google") || signedIn(authPath, m.provider)) {

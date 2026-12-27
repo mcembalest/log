@@ -36,15 +36,112 @@ export const ANTHROPIC_PERSONAL_KEY = "anthropic-personal";
 export type AnthropicAccount = "ap" | "personal";
 export const anthropicAccount = (home?: string): AnthropicAccount =>
 	conf("threads.account", home) === "personal" ? "personal" : "ap";
+export type AnthropicCredentialSource =
+	| "auth_oauth"
+	| "auth_api_key"
+	| "keychain_fallback"
+	| "auth_oauth_expired"
+	| "none";
+
+export interface EffectiveAnthropicAuth {
+	account: AnthropicAccount;
+	slot: "anthropic" | typeof ANTHROPIC_PERSONAL_KEY;
+	keychainItem: string;
+	/** Selected non-secret credential source (distinct from principal/org, payer, quota, or verification). */
+	source: AnthropicCredentialSource;
+	/** True when an immediately usable credential exists without waiting on refresh or interactive login. */
+	ready: boolean;
+	/** True when runtime has any credential to attempt (including expired OAuth that pi-ai may try to refresh). */
+	signedIn: boolean;
+	oauthExpired: boolean;
+	/** Honest non-secret source label; never implies verified Console API billing or plan entitlement. */
+	label: string;
+	payerUnverified: boolean;
+}
+
+export const anthropicKeychainItem = (account: AnthropicAccount): string =>
+	account === "personal" ? ANTHROPIC_PERSONAL_KEY_ITEM : ANTHROPIC_WORK_KEY_ITEM;
 export const anthropicKeychainToken = (account: AnthropicAccount = anthropicAccount()): string | undefined =>
-	keychainSecret(account === "personal" ? ANTHROPIC_PERSONAL_KEY_ITEM : ANTHROPIC_WORK_KEY_ITEM);
+	keychainSecret(anthropicKeychainItem(account));
 export const isExpiredOAuth = (cred: any, now = Date.now()): boolean =>
 	cred?.type === "oauth" && typeof cred.expires === "number" && cred.expires <= now;
+
+// Single shared non-secret projection of Anthropic credential source and readiness for AP & Personal.
+// Keeps credential source strictly separate from principal/org, payer, quota, and verification/staleness.
+export const effectiveAnthropicAuth = ({
+	account,
+	saved,
+	hasKeychainFallback,
+	keychainItem = anthropicKeychainItem(account),
+	now = Date.now(),
+}: {
+	account: AnthropicAccount;
+	saved: any;
+	hasKeychainFallback: boolean;
+	keychainItem?: string;
+	now?: number;
+}): EffectiveAnthropicAuth => {
+	const slot = account === "personal" ? ANTHROPIC_PERSONAL_KEY : "anthropic";
+	const oauthExpired = isExpiredOAuth(saved, now);
+	if (saved && !oauthExpired) {
+		const isOAuth = saved.type === "oauth";
+		return {
+			account,
+			slot,
+			keychainItem,
+			source: isOAuth ? "auth_oauth" : "auth_api_key",
+			ready: true,
+			signedIn: true,
+			oauthExpired: false,
+			label: isOAuth ? "OAuth (payer unverified)" : "auth.json key (payer unverified)",
+			payerUnverified: true,
+		};
+	}
+	if (hasKeychainFallback) {
+		return {
+			account,
+			slot,
+			keychainItem,
+			source: "keychain_fallback",
+			ready: true,
+			signedIn: true,
+			oauthExpired,
+			label: oauthExpired ? "Keychain token (OAuth expired, payer unverified)" : "Keychain token (fallback, payer unverified)",
+			payerUnverified: true,
+		};
+	}
+	if (oauthExpired) {
+		return {
+			account,
+			slot,
+			keychainItem,
+			source: "auth_oauth_expired",
+			ready: false,
+			signedIn: true,
+			oauthExpired: true,
+			label: "OAuth expired (refresh needed)",
+			payerUnverified: true,
+		};
+	}
+	return {
+		account,
+		slot,
+		keychainItem,
+		source: "none",
+		ready: false,
+		signedIn: false,
+		oauthExpired: false,
+		label: "sign in needed",
+		payerUnverified: true,
+	};
+};
+
 // Resolve Anthropic credentials per account without crossing domains: live auth.json wins; when missing or its OAuth
-// token is expired, fall back to that account's non-rotating Keychain setup-token (pi-ai handles sk-ant-oat natively).
+// token is expired, fall back to that account's non-rotating Keychain token (pi-ai's internal `api_key` transport
+// shape handles `sk-ant-oat` tokens, without implying Console API billing or plan entitlement).
 export const resolveAnthropicCredential = (saved: any, keychainToken: string | undefined, now = Date.now()): any => {
-	if (saved && !isExpiredOAuth(saved, now)) return saved;
-	if (keychainToken) return { type: "api_key", key: keychainToken };
+	const eff = effectiveAnthropicAuth({ account: "ap", saved, hasKeychainFallback: Boolean(keychainToken), now });
+	if (eff.source === "keychain_fallback" && keychainToken) return { type: "api_key", key: keychainToken };
 	return saved;
 };
 const authSlot = (id: string) => (id === "anthropic" && anthropicAccount() === "personal" ? ANTHROPIC_PERSONAL_KEY : id);
