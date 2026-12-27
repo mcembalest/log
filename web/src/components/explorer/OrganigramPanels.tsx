@@ -3,7 +3,8 @@
 // 2. OrganigramMatrix: Obligations x Organs matrix drawer (rows = open todos/PRs, columns = owning organs)
 // 3. LocalChartView: zoomable mereotopological local chart φ of any room/organ (reusing topos-layout.ts)
 import { useMemo } from "react"
-import { ArrowLeft, ArrowUpRight, Layers, ListTodo, X } from "lucide-react"
+import { ArrowLeft, ArrowUpRight, FileText, Folder, FolderTree, Layers, ListTodo, X } from "lucide-react"
+import { openArtifact, useArtifactCatalog } from "@/components/ArtifactCard"
 import {
   formatTruthSummary,
   type MeshLink,
@@ -58,6 +59,7 @@ export function OrganInspector({
   onClose,
   onZoomIn,
   onFilterTodos,
+  onOpenInFiles,
 }: {
   node: MeshNode
   bucket?: OwnerObligations
@@ -68,11 +70,25 @@ export function OrganInspector({
   onClose: () => void
   onZoomIn: (cid: number) => void
   onFilterTodos: (ownerId: number, label: string) => void
+  onOpenInFiles?: (targetId: number) => void
 }) {
+  const { list, rooms } = useArtifactCatalog()
   const thoughts = history.filter((h) => h.dir === "think").slice(0, 6)
   const traffic = history.filter((h) => h.dir !== "think").slice(0, 12)
   const m = node.metrics
   const truthLinks = links.filter((l) => (l.from === node.id || l.to === node.id) && l.truths && (l.edgeCount ?? 0) > 0)
+  const roomChildren = useMemo(() => {
+    if (!node.cid || node.cid === 1) return []
+    const subRooms = rooms
+      .filter((r) => r.home === node.cid)
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .map((r) => ({ id: r.id, title: r.title, kind: "room" as const }))
+    const arts = list
+      .filter((a) => a.home === node.cid)
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))
+      .map((a) => ({ id: a.id, title: a.title, kind: "artifact" as const }))
+    return [...subRooms, ...arts].slice(0, 10)
+  }, [node.cid, list, rooms])
 
   return (
     <aside className="mesh-inspector" aria-label={`${node.label} inspector`} data-mesh-inspector>
@@ -98,12 +114,25 @@ export function OrganInspector({
               <span>φ</span>
             </button>
           )}
+          {node.cid && node.cid !== 1 && onOpenInFiles && (
+            <button
+              type="button"
+              className="mesh-btn mesh-btn-outline"
+              onClick={() => onOpenInFiles(node.cid!)}
+              title={`Open ${node.label} in Files`}
+              data-inspector-files={node.cid}
+            >
+              <FolderTree className="size-3" />
+              <span>Files</span>
+            </button>
+          )}
           {node.cid && (
             <button
               type="button"
               className="mesh-btn mesh-btn-outline"
               onClick={() => openThreadId(node.cid!)}
               title="Open thread"
+              data-inspector-open={node.cid}
             >
               <span>Open</span>
               <ArrowUpRight className="size-3" />
@@ -140,6 +169,31 @@ export function OrganInspector({
       </div>
 
       <div className="mesh-ins-body">
+        {roomChildren.length > 0 && (
+          <div>
+            <div className="mesh-sec-label">Places inside ({roomChildren.length})</div>
+            <div className="flex flex-wrap gap-1.5">
+              {roomChildren.map((child) => (
+                <button
+                  key={`${child.kind}-${child.id}`}
+                  type="button"
+                  data-inspector-child={child.id}
+                  onClick={() => {
+                    if (child.kind === "room" && onOpenInFiles) onOpenInFiles(child.id)
+                    else openArtifact(child.id)
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 py-1 text-xs text-foreground transition-colors hover:border-foreground/45 hover:bg-muted"
+                  title={child.kind === "room" ? `Open ${child.title} room in Files` : `Open ${child.title}`}
+                >
+                  {child.kind === "room" ? <Folder className="size-3 shrink-0 opacity-75" /> : <FileText className="size-3 shrink-0 opacity-75" />}
+                  <span className="max-w-36 truncate">{child.title}</span>
+                  <ArrowUpRight className="size-2.5 shrink-0 opacity-60" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
         {bucket && bucket.rows.length > 0 && (
           <div>
             <div className="mesh-sec-label">Obligations ({bucket.rows.length})</div>
