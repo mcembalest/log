@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 680" width="1100" height="680" role="img" aria-labelledby="t d">
   <title id="t">Multi-client entrypoints into Main, rooms, artifacts, conversations, messages, workers</title>
-  <desc id="d">Multi device x multi account reality enters through a multi-client boundary (Log web / PWA, GPT / LogGPT, Claude / MCP, Muse) into Log's multithread system. Solid lines show connected local web and scoped MCP clients; dashed lines show staged or unconnected clients. Inside Log, Main sits at the root and branches into nested rooms, drawn as open squares, and artifacts, drawn as solid sheets. Every node carries its own conversation, a line running to the right. Messages cross from a conversation in one branch to a conversation in another. Three temporary workers leave a conversation on the execution rail and return their results to the commissioning thread.</desc>
+  <desc id="d">Multi device x multi account reality enters Log's multithread system across a clear boundary. Log web / PWA connects directly to Main. Delegated clients (LogGPT, LogClaude; declared device x account distinct from observed usage) cross a single opt-in scoped MCP boundary with separate read and send grants into a dedicated Mesh channel, while optional cloud connectors and Muse remain unconnected. Inside Log, Main sits at the root and branches into nested rooms, drawn as open squares, and artifacts, drawn as solid sheets. Every node carries its own conversation, a line running to the right. Messages cross from a conversation in one branch to a conversation in another. Three temporary workers leave a conversation on the execution rail and return their results to the commissioning thread.</desc>
   <rect width="1100" height="680" fill="#ffffff"/>
   <!-- Progression strip -->
   <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14">
@@ -11,35 +11,57 @@
     <text x="410" y="26" fill="#24303a" font-weight="600">Multi thread system</text>
   </g>
   <!-- System boundary between external clients and multithread space -->
-  <line x1="244" y1="48" x2="244" y2="616" stroke="#cdd2d5" stroke-width="1.5" stroke-dasharray="4 5"/>
+  <line x1="236" y1="48" x2="236" y2="616" stroke="#cdd2d5" stroke-width="1.5" stroke-dasharray="4 5"/>
   <!-- Outer left entrypoint / client rail -->
-  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="500">
-    <!-- GPT / LogGPT (connected local scoped MCP -> Main + scoped branch) -->
-    <path d="M206 254C266 254 260 128 368 128" fill="none" stroke="#2b5c8f" stroke-width="2.25"/>
-    <path d="M375 128l-11 -5.5v11z" fill="#2b5c8f"/>
-    <path d="M206 254C244 254 242 398 282 398" fill="none" stroke="#2b5c8f" stroke-width="1.85" stroke-opacity="0.72"/>
-    <path d="M288 398l-9 -4.5v9z" fill="#2b5c8f" fill-opacity="0.72"/>
-    <circle cx="200" cy="254" r="5.5" fill="#2b5c8f"/>
-    <text x="184" y="260" text-anchor="end" fill="#24303a">GPT / LogGPT</text>
-    <!-- Log web / PWA (connected local web -> Main) -->
-    <path d="M206 412H282" fill="none" stroke="#24303a" stroke-width="2.5"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <!-- Boundary distinction labels: declared device x account vs observed usage -->
+    <text x="220" y="76" text-anchor="end" font-size="12" fill="#6b747b">declared device × account</text>
+    <text x="252" y="76" text-anchor="start" font-size="12" fill="#6b747b">observed usage</text>
+
+    <!-- Log web / PWA (direct -> Main) -->
+    <path d="M180 412H282" fill="none" stroke="#24303a" stroke-width="2.5"/>
     <path d="M288 412l-11 -5.5v11z" fill="#24303a"/>
-    <rect x="194.5" y="406.5" width="11" height="11" rx="2" fill="#24303a"/>
-    <text x="184" y="418" text-anchor="end" fill="#24303a" font-weight="600">Log web / PWA</text>
-    <!-- Claude / MCP (connected local scoped MCP) -->
-    <path d="M206 492C260 492 268 550 368 550" fill="none" stroke="#2b5c8f" stroke-width="2.1"/>
-    <path d="M375 550l-11 -5.5v11z" fill="#2b5c8f"/>
-    <circle cx="200" cy="492" r="5.5" fill="#2b5c8f"/>
-    <text x="184" y="498" text-anchor="end" fill="#24303a">Claude / MCP</text>
-    <!-- Muse (proposed / unconnected) -->
-    <path d="M206 562H240" fill="none" stroke="#6b747b" stroke-width="2" stroke-dasharray="4.5 4.5"/>
-    <circle cx="200" cy="562" r="5" fill="#ffffff" stroke="#6b747b" stroke-width="2"/>
-    <text x="184" y="568" text-anchor="end" fill="#6b747b">Muse</text>
-    <!-- Line legend (solid vs dashed) -->
-    <line x1="24" y1="646" x2="46" y2="646" stroke="#24303a" stroke-width="2.25"/>
-    <text x="54" y="652" font-size="16" fill="#24303a">connected</text>
-    <line x1="146" y1="646" x2="168" y2="646" stroke="#6b747b" stroke-width="2" stroke-dasharray="4.5 4"/>
-    <text x="176" y="652" font-size="16" fill="#6b747b">staged</text>
+    <rect x="168.5" y="406.5" width="11" height="11" rx="2" fill="#24303a"/>
+    <text x="158" y="417" text-anchor="end" font-size="17" fill="#24303a" font-weight="600">Log web / PWA</text>
+    <text x="158" y="434" text-anchor="end" font-size="12" fill="#6b747b">direct</text>
+
+    <!-- Delegated MCP clients -> single opt-in scoped MCP boundary -->
+    <!-- LogGPT -->
+    <path d="M144 482C170 482 174 510 192 512" fill="none" stroke="#2b5c8f" stroke-width="2"/>
+    <circle cx="138" cy="482" r="5" fill="#2b5c8f"/>
+    <text x="124" y="488" text-anchor="end" font-size="17" font-weight="500" fill="#24303a">LogGPT</text>
+    <!-- LogClaude -->
+    <path d="M144 524H192" fill="none" stroke="#2b5c8f" stroke-width="2"/>
+    <circle cx="138" cy="524" r="5" fill="#2b5c8f"/>
+    <text x="124" y="530" text-anchor="end" font-size="17" font-weight="500" fill="#24303a">LogClaude</text>
+    <!-- Optional Cloud / Muse (unconnected) -->
+    <path d="M144 568C168 568 174 552 188 544" fill="none" stroke="#6b747b" stroke-width="1.8" stroke-dasharray="4 4"/>
+    <circle cx="138" cy="568" r="4.8" fill="#ffffff" stroke="#6b747b" stroke-width="2"/>
+    <text x="124" y="574" text-anchor="end" font-size="16" font-weight="500" fill="#6b747b">Cloud / Muse</text>
+
+    <!-- Single opt-in scoped MCP gate sitting on the boundary -->
+    <rect x="192" y="496" width="88" height="48" rx="8" fill="#ffffff" stroke="#2b5c8f" stroke-width="2"/>
+    <text x="236" y="516" text-anchor="middle" font-size="12" font-weight="600" fill="#2b5c8f">scoped MCP</text>
+    <text x="236" y="532" text-anchor="middle" font-size="10.5" fill="#6b747b">opt-in</text>
+    <text x="236" y="560" text-anchor="middle" font-size="11" fill="#6b747b">read ≠ send</text>
+
+    <!-- Scoped read (dashed blue) -> Main (read-only grant, separate from send) -->
+    <path d="M258 496C276 470 294 454 300 432" fill="none" stroke="#2b5c8f" stroke-width="1.75" stroke-dasharray="4 3.5" stroke-opacity="0.8"/>
+    <path d="M302 426l-6.5 8.5l8.8 2.2z" fill="#2b5c8f" fill-opacity="0.8"/>
+
+    <!-- Scoped send (solid blue) -> dedicated Mesh channel sheet at canvas (379, 458) -->
+    <path d="M280 516C320 516 324 458 370 458" fill="none" stroke="#2b5c8f" stroke-width="2.25"/>
+    <path d="M377 458l-10 -5v10z" fill="#2b5c8f"/>
+
+    <!-- Legend (bottom-left, aligned with right legend baseline y=652) -->
+    <line x1="24" y1="647" x2="42" y2="647" stroke="#24303a" stroke-width="2.25"/>
+    <text x="48" y="652" font-size="13.5" fill="#24303a">direct</text>
+    <line x1="94" y1="647" x2="112" y2="647" stroke="#2b5c8f" stroke-width="2.25"/>
+    <text x="118" y="652" font-size="13.5" fill="#2b5c8f">send</text>
+    <line x1="158" y1="647" x2="176" y2="647" stroke="#2b5c8f" stroke-width="1.8" stroke-dasharray="4 3"/>
+    <text x="182" y="652" font-size="13.5" fill="#2b5c8f">read</text>
+    <line x1="220" y1="647" x2="238" y2="647" stroke="#6b747b" stroke-width="1.8" stroke-dasharray="4 3"/>
+    <text x="244" y="652" font-size="13.5" fill="#6b747b">unconnected</text>
   </g>
   <!-- Existing multithread system grammar preserved intact -->
   <g transform="translate(260, 40)">
@@ -102,20 +124,22 @@
     <path d="M283 224h9l6 6v14h-15z" fill="#0d6e66" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
     <rect x="198.5" y="270.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
     <path d="M283 316h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
-    <path d="M119 408h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
+    <!-- Dedicated Mesh channel artifact (scoped MCP send target, NO_TODO boundary) -->
+    <path d="M119 408h9l6 6v14h-15z" fill="#2b5c8f" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
     <path d="M201 454h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
     <rect x="116.5" y="500.5" width="19.0" height="19.0" fill="#fff" stroke="#24303a" stroke-width="2.5"/>
     <path d="M201 546h9l6 6v14h-15z" fill="#24303a" stroke="#fff" stroke-width="2.5" paint-order="stroke"/>
     <!-- Minimal labels -->
     <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="24" font-weight="500">
       <text x="44" y="344" text-anchor="middle" font-size="20" font-weight="600" fill="#24303a">Main</text>
+      <text x="138" y="446" text-anchor="start" font-size="13" font-weight="600" fill="#2b5c8f" stroke="#ffffff" stroke-width="4" paint-order="stroke">Mesh channel</text>
       <text x="690" y="146" fill="#0d6e66">workers</text>
-      <rect x="28" y="596.5" width="15" height="15" fill="#fff" stroke="#24303a" stroke-width="2.25"/>
-      <text x="51" y="612" fill="#24303a">rooms</text>
-      <path d="M153 596h8l5 5v11h-13z" fill="#24303a"/>
-      <text x="174" y="612" fill="#24303a">artifacts</text>
-      <text x="308" y="612" fill="#6b747b">conversations</text>
-      <text x="541" y="612" fill="#c04a22">messages</text>
+      <rect x="116" y="596.5" width="15" height="15" fill="#fff" stroke="#24303a" stroke-width="2.25"/>
+      <text x="139" y="612" fill="#24303a">rooms</text>
+      <path d="M226 596h8l5 5v11h-13z" fill="#24303a"/>
+      <text x="247" y="612" fill="#24303a">artifacts</text>
+      <text x="366" y="612" fill="#6b747b">conversations</text>
+      <text x="562" y="612" fill="#c04a22">messages</text>
     </g>
   </g>
 </svg>
