@@ -267,9 +267,14 @@ test("fkit-promote enriches entryIds read-only from log.sqlite and telemetry.sql
 	try {
 		const { db, tel } = seedDb(home);
 		db.prepare("INSERT INTO entries VALUES (?, ?, ?)").run(
+			100,
+			55,
+			JSON.stringify({ kind: "pi.assistant", model: [{ role: "assistant", usage: { input: 500, output: 200, cost: { total: 0.15 } } }] }),
+		);
+		db.prepare("INSERT INTO entries VALUES (?, ?, ?)").run(
 			101,
 			55,
-			JSON.stringify({ kind: "pi.assistant", usage: { input: 500, output: 200, cost: { total: 0.15 } } }),
+			JSON.stringify({ kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "codemode" }] }),
 		);
 		db.prepare("INSERT INTO entries VALUES (?, ?, ?)").run(
 			102,
@@ -395,4 +400,13 @@ test("fkit-promote parses exact fk scripts --json {scripts, patterns} output wit
 	assert.equal(ranked[1].kind, "bash");
 	assert.equal(ranked[1].threadCount, 13);
 	assert.ok(ranked[0].score > ranked[1].score);
+
+	// When both clusters (with entry_ids) and patterns are present, prefer clusters so --enrich has entryIds.
+	const both = parseFkitScripts({
+		patterns: [{ skeleton: "foo", source: "log-codemode", runs: 5, threads: 2, total_seconds: 10 }],
+		clusters: [{ id: "abc123", kind: "codemode", skeleton: "foo", runs: 5, threads: 2, entry_ids: [101, 102], wall_secs: 10 }],
+	});
+	assert.equal(both.length, 1);
+	assert.equal(both[0].id, "abc123");
+	assert.deepEqual(both[0].entryIds, [101, 102]);
 });
