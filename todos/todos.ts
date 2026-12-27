@@ -515,6 +515,7 @@ export {
 	prTransitionKey,
 	reconcilePrs,
 	sameHead,
+	sameTransitionKey,
 	shortSha,
 	type PrAction,
 	type PrActionKind,

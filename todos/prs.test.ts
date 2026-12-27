@@ -10,6 +10,7 @@ import {
 	prPhase,
 	prTransitionKey,
 	reconcilePrs,
+	sameTransitionKey,
 	sharedList,
 	todoLine,
 	todoTool,
@@ -57,7 +58,7 @@ test("PR fixture (a)+(b): PR #31-shaped green PR waiting on external review surv
 	assert.equal(first.actions[0].delivery, "followUp");
 	assert.equal(first.actions[0].target, 17437);
 	assert.equal(first.actions[0].todoId, "scoped-mcp");
-	assert.equal(first.actions[0].key, "mcembalest/log#31@131777c:ready-review");
+	assert.equal(first.actions[0].key, "mcembalest/log#31@131777c89abcdef0123456789abcdef012345678:ready-review");
 
 	// Simulate restart round-trip through JSON doc storage (as Todos defineDoc persists in log.sqlite).
 	const afterRestart: TodoItem[] = JSON.parse(JSON.stringify(first.items));
@@ -212,7 +213,7 @@ test("PR fixture (d): external squash merge closes source-merge only and preserv
 	assert.equal(pr.deployGate?.summary, "pre-remote mcp-edge-method-parity (TS + Go)");
 	assert.equal(prPhase(pr), "merged:deploy-gate-pending");
 	assert.equal(res.actions.length, 1);
-	assert.equal(res.actions[0].key, "mcembalest/log#31@7c28912:merged:deploy-gate-pending");
+	assert.equal(res.actions[0].key, "mcembalest/log#31@7c289121531dd9dea3ca5fd1b87dd51554b91dc8:merged:deploy-gate-pending");
 	assert.match(res.actions[0].text, /source merged \(7c28912\); deploy gate open/);
 
 	// Still shows up as an active PR obligation in liveLines until deployGate is satisfied.
@@ -320,7 +321,7 @@ test("PR fixture (f): external PR without Todo: trailer is flagged ownershipUnkn
 	assert.equal(r1.actions[0].kind, "unknown-owner");
 	assert.equal(r1.actions[0].target, 16694);
 	assert.equal(r1.actions[0].delivery, "followUp");
-	assert.equal(r1.actions[0].key, "mcembalest/log#99@deadbee:unknown-owner");
+	assert.equal(r1.actions[0].key, "mcembalest/log#99@deadbeef1234:unknown-owner");
 	assert.match(r1.actions[0].text, /unknown ownership.*not guessed from GitHub login/);
 
 	// Passing knownUnknownKeys deduplicates subsequent scans.
@@ -337,7 +338,7 @@ test("PR fixture (f): external PR without Todo: trailer is flagged ownershipUnkn
 	assert.equal(r2.actions.length, 1);
 	const tracked = r2.items.find((t) => t.id === "triage-inbox")!.prs?.[0];
 	assert.equal(tracked?.ownershipUnknown, true);
-	assert.equal(prTransitionKey(tracked!), "mcembalest/log#99@deadbee:unknown-owner");
+	assert.equal(prTransitionKey(tracked!), "mcembalest/log#99@deadbeef1234:unknown-owner");
 
 	const r2Repeat = reconcilePrs(r2.items, [externalObs], { now: t0 + 60_000, triageTarget: 16694, trackUnknownOnTodoId: "triage-inbox" });
 	assert.equal(r2Repeat.changed, false);
@@ -616,7 +617,7 @@ test("PR fixture (i): unknown-triage PR atomically migrates to explicit verified
 	assert.equal(migrated.actions[0].delivery, "followUp");
 	assert.equal(migrated.actions[0].target, 17437);
 	assert.equal(migrated.actions[0].todoId, "actual");
-	assert.equal(migrated.actions[0].key, "mcembalest/log#99@deadbee:green-open");
+	assert.equal(migrated.actions[0].key, "mcembalest/log#99@deadbeef1234:green-open");
 
 	// Step 3: Restart round-trip + repeated scans (both with todoId and plain GitHub scan without todoId) emit 0 duplicates.
 	const afterRestart: TodoItem[] = JSON.parse(JSON.stringify(migrated.items));
@@ -649,6 +650,172 @@ test("PR fixture (i): unknown-triage PR atomically migrates to explicit verified
 	assert.equal(trailerMigrated.actions.length, 1);
 	assert.equal(trailerMigrated.actions[0].target, 17437);
 	assert.equal(trailerMigrated.actions[0].todoId, "actual");
+});
+
+test("PR fixture (j): distinct full SHAs sharing a 7-char prefix are never collapsed in prTransitionKey or reconcilePrs", () => {
+	const t0 = 1_798_380_000_000;
+	const items: TodoItem[] = [
+		{ id: "scoped-mcp", text: "Scoped MCP", status: "active", owner: 17437 },
+	];
+
+	// Exact repro: 1111111aaa -> 1111111bbb (same 7-char prefix, both green/open).
+	const s1 = reconcilePrs(
+		items,
+		[
+			{
+				repo: "mcembalest/log",
+				number: 31,
+				head: "1111111aaa",
+				state: "open",
+				checks: "pass",
+				todoId: "scoped-mcp",
+				source: "github",
+			},
+		],
+		{ now: t0 },
+	);
+	assert.equal(s1.changed, true);
+	assert.equal(s1.actions.length, 1);
+	assert.equal(s1.actions[0].key, "mcembalest/log#31@1111111aaa:green-open");
+
+	const s2 = reconcilePrs(
+		s1.items,
+		[
+			{
+				repo: "mcembalest/log",
+				number: 31,
+				head: "1111111bbb",
+				state: "open",
+				checks: "pass",
+				todoId: "scoped-mcp",
+				source: "github",
+			},
+		],
+		{ now: t0 + 60_000 },
+	);
+	assert.equal(s2.changed, true);
+	assert.equal(s2.actions.length, 1);
+	assert.equal(s2.actions[0].key, "mcembalest/log#31@1111111bbb:green-open");
+	assert.equal(s2.items[0].prs?.[0].head, "1111111bbb");
+	assert.equal(s2.items[0].prs?.[0].notifiedKey, "mcembalest/log#31@1111111bbb:green-open");
+	assert.equal(sameTransitionKey(s1.actions[0].key, s2.actions[0].key), false);
+
+	// 40-char full SHAs sharing the same 7-char prefix also stay distinct across restarts.
+	const fullA = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+	const fullB = "1111111bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+	const rA = reconcilePrs(
+		items,
+		[{ repo: "mcembalest/log", number: 31, head: fullA, state: "open", checks: "pass", todoId: "scoped-mcp", source: "github" }],
+		{ now: t0 },
+	);
+	assert.equal(rA.actions.length, 1);
+	assert.equal(rA.actions[0].key, `mcembalest/log#31@${fullA}:green-open`);
+	const afterRestart: TodoItem[] = JSON.parse(JSON.stringify(rA.items));
+	const rB = reconcilePrs(
+		afterRestart,
+		[{ repo: "mcembalest/log", number: 31, head: fullB, state: "open", checks: "pass", todoId: "scoped-mcp", source: "github" }],
+		{ now: t0 + 60_000 },
+	);
+	assert.equal(rB.actions.length, 1);
+	assert.equal(rB.actions[0].key, `mcembalest/log#31@${fullB}:green-open`);
+	// Display text remains compact (7-char short SHA) while identity key uses full SHA.
+	assert.match(rB.actions[0].text, /\(1111111\)/);
+});
+
+test("PR fixture (k): abbreviated worker head resolves to full SHA without duplicate transition, then distinguishes later colliding full SHAs", () => {
+	const t0 = 1_798_390_000_000;
+	const full1 = "abc1234567890abcdef01234567890abcdef0123";
+	const full2 = "abc1234999999999999999999999999999999999";
+	const items: TodoItem[] = [
+		{ id: "scoped-mcp", text: "Scoped MCP", status: "active", owner: 17437 },
+	];
+
+	// Step 1: worker reports abbreviated 7-char head -> 1 handoff emitted.
+	const s1 = reconcilePrs(
+		items,
+		[
+			{
+				repo: "mcembalest/log",
+				number: 31,
+				head: "abc1234",
+				state: "open",
+				checks: "pass",
+				review: { status: "pending", reviewer: "LogGPT", requestedAt: t0 },
+				todoId: "scoped-mcp",
+				source: "worker",
+			},
+		],
+		{ now: t0 },
+	);
+	assert.equal(s1.actions.length, 1);
+	assert.equal(s1.actions[0].key, "mcembalest/log#31@abc1234:ready-review");
+
+	// Step 2: GitHub resolves abbreviated head to full 40-char SHA -> 0 duplicate actions, canonical head & notifiedKey upgraded!
+	const s2 = reconcilePrs(
+		s1.items,
+		[
+			{
+				repo: "mcembalest/log",
+				number: 31,
+				head: full1,
+				state: "open",
+				checks: "pass",
+				source: "github",
+			},
+		],
+		{ now: t0 + 30_000 },
+	);
+	assert.equal(s2.actions.length, 0);
+	assert.equal(s2.changed, true);
+	assert.equal(s2.items[0].prs?.[0].head, full1);
+	assert.equal(s2.items[0].prs?.[0].notifiedKey, `mcembalest/log#31@${full1}:ready-review`);
+	assert.equal(s2.items[0].prs?.[0].updatedAt, t0);
+
+	// Step 3: Restart + repeated scans (both full SHA and abbreviated echo) produce 0 changes and 0 actions.
+	const afterRestart: TodoItem[] = JSON.parse(JSON.stringify(s2.items));
+	const s3Full = reconcilePrs(
+		afterRestart,
+		[{ repo: "mcembalest/log", number: 31, head: full1, state: "open", checks: "pass", source: "github" }],
+		{ now: t0 + 60_000 },
+	);
+	assert.equal(s3Full.changed, false);
+	assert.equal(s3Full.actions.length, 0);
+
+	const s3Short = reconcilePrs(
+		s3Full.items,
+		[{ repo: "mcembalest/log", number: 31, head: "abc1234", state: "open", checks: "pass", source: "worker" }],
+		{ now: t0 + 90_000 },
+	);
+	assert.equal(s3Short.changed, false);
+	assert.equal(s3Short.actions.length, 0);
+
+	// Step 4: A distinct full SHA sharing the same 7-char prefix `abc1234` DOES emit a new transition!
+	const s4 = reconcilePrs(
+		s3Short.items,
+		[{ repo: "mcembalest/log", number: 31, head: full2, state: "open", checks: "pass", source: "github" }],
+		{ now: t0 + 120_000 },
+	);
+	assert.equal(s4.changed, true);
+	assert.equal(s4.actions.length, 1);
+	assert.equal(s4.actions[0].key, `mcembalest/log#31@${full2}:ready-review`);
+	assert.equal(s4.items[0].prs?.[0].head, full2);
+
+	// Step 5: knownUnknownKeys resolves abbreviated -> full without duplicate, while keeping distinct colliding full SHAs separate.
+	const ext1: PrObservation = { repo: "mcembalest/log", number: 99, head: full1, state: "open", source: "github" };
+	const ext2: PrObservation = { repo: "mcembalest/log", number: 99, head: full2, state: "open", source: "github" };
+	const unkResolved = reconcilePrs(items, [ext1], {
+		now: t0,
+		triageTarget: 16694,
+		knownUnknownKeys: new Set(["mcembalest/log#99@abc1234:unknown-owner"]),
+	});
+	assert.equal(unkResolved.actions.length, 0);
+	const unkColliding = reconcilePrs(items, [ext2], {
+		now: t0,
+		triageTarget: 16694,
+		knownUnknownKeys: new Set([`mcembalest/log#99@${full1}:unknown-owner`]),
+	});
+	assert.equal(unkColliding.actions.length, 1);
+	assert.equal(unkColliding.actions[0].key, `mcembalest/log#99@${full2}:unknown-owner`);
 });
 
 
