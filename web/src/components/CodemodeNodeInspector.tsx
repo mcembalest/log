@@ -20,7 +20,9 @@ export type CodemodeResult = {
 }
 
 export type CodemodeInspectTarget =
-  | { kind: "overview" }
+  | { kind: "overview"; initialTab?: "circuit" | "code" | "calls" | "result" }
+  /** A loop / compound sub-circuit / stage unpacked into its own stacked circuit layer */
+  | { kind: "subgraph"; title: string; subtitle?: string; nodeIds: string[]; focusNodeId?: string }
   | { kind: "node"; nodeId: string; iterIndex?: number }
   | { kind: "call"; callId: number }
   | { kind: "return" }

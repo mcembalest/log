@@ -121,6 +121,8 @@ function measureNode(
   return { w: w + spec.padR, h: h + spec.padT, padR: spec.padR, padT: spec.padT }
 }
 
+export type CircuitLayout = ReturnType<typeof layoutCircuit>
+
 export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summary?: CodemodeSummary, spacious = false) {
   const { nodes, edges, returns, outDegree } = graph
   const byId = new Map<string, DataflowNode>()

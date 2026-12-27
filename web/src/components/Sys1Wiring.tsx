@@ -6,6 +6,7 @@
 import { useId } from "react"
 import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { lodStrokeBoost, type CircuitLod } from "@/lib/circuit-subgraph"
 
 export type Sys1QuestionMeta = {
   type: "choice" | "score" | "bool"
@@ -510,6 +511,8 @@ export function Sys1FanoutBox({
   barFrac,
   bad,
   running,
+  lod = "full",
+  renderScale = 1,
   onHeaderPopover,
 }: {
   fan: Sys1Fanout
@@ -521,8 +524,14 @@ export function Sys1FanoutBox({
   barFrac: number
   bad?: boolean
   running?: boolean
+  /** Below full LOD every head card, distribution bar and Chow highlight stays; only micro-text is dropped */
+  lod?: CircuitLod
+  renderScale?: number
   onHeaderPopover: (node: React.ReactNode) => React.ReactNode
 }) {
+  const sb = lodStrokeBoost(lod, renderScale)
+  const full = lod === "full"
+  const schematic = lod === "schematic"
   const clipPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const innerW = Math.max(12, w - 16)
   const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
@@ -574,15 +583,15 @@ export function Sys1FanoutBox({
         className={cn(bad ? "fill-red-500/[0.06]" : "fill-emerald-500/[0.035] dark:fill-emerald-400/[0.05]")}
         stroke="currentColor"
         strokeOpacity={bad ? 0.8 : 0.42}
-        strokeWidth={1.25}
-        strokeDasharray={running ? "4 3" : undefined}
+        strokeWidth={1.25 * sb}
+        strokeDasharray={running ? `${4 * sb} ${3 * sb}` : undefined}
       />
       {/* Left emerald accent rail */}
       <rect
         x={x + 1.5}
-        y={y + 7}
-        width={2.5}
-        height={HEADER_H - 12}
+        y={schematic ? y + 4 : y + 7}
+        width={schematic ? 3.6 : 2.5}
+        height={schematic ? HEADER_H - 6 : HEADER_H - 12}
         rx={1.25}
         className={bad ? "fill-red-500" : "fill-emerald-600/85 dark:fill-emerald-400/85"}
       />
@@ -604,31 +613,49 @@ export function Sys1FanoutBox({
       {onHeaderPopover(
         <g role="button" tabIndex={0} className="cursor-pointer outline-none">
           <rect x={x + 4} y={y + 2} width={w - 8} height={HEADER_H - 3} rx={6} fill="transparent" />
-          <polygon
-            points={`${x + 12},${y + 9} ${x + 15.5},${y + 12.5} ${x + 12},${y + 16} ${x + 8.5},${y + 12.5}`}
-            className="fill-emerald-600 dark:fill-emerald-400"
-          />
-          <text x={x + 20} y={y + 15.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
-            sys1
+          {full ? (
+            <polygon
+              points={`${x + 12},${y + 9} ${x + 15.5},${y + 12.5} ${x + 12},${y + 16} ${x + 8.5},${y + 12.5}`}
+              className="fill-emerald-600 dark:fill-emerald-400"
+            />
+          ) : (
+            <polygon
+              points={`${x + 14},${y + HEADER_H / 2 - 6.5} ${x + 20.5},${y + HEADER_H / 2} ${x + 14},${y + HEADER_H / 2 + 6.5} ${x + 7.5},${y + HEADER_H / 2}`}
+              className="fill-emerald-600 dark:fill-emerald-400"
+            />
+          )}
+          <text
+            x={full ? x + 20 : x + 26}
+            y={full ? y + 15.5 : y + HEADER_H / 2 + (schematic ? 6.5 : 4.5)}
+            fill="currentColor"
+            fontSize={full ? 11 : schematic ? 18 : 12.5}
+            fontWeight={schematic ? 800 : 600}
+            className="font-mono"
+          >
+            {schematic ? "S1" : "sys1"}
           </text>
-          {w - 58 - sig.length * 5.4 - 16 >= 26 && (
+          {full && w - 58 - sig.length * 5.4 - 16 >= 26 && (
             <text x={x + 54} y={y + 15} fill="currentColor" fillOpacity={0.55} fontSize={8.5} className="font-mono">
               {cut(`${fan.model} · ×${fan.count}`, Math.max(4, Math.floor((w - 58 - sig.length * 5.4 - 16) / 5.2)))}
             </text>
           )}
-          <text x={x + w - 9} y={y + 15} textAnchor="end" fill="currentColor" fillOpacity={0.6} fontSize={8.8} className="font-mono">
-            {sig}
-          </text>
-          <text x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.6} className="font-mono tabular-nums">
-            {cut(metaBits.join(" · "), Math.max(12, Math.floor((w - 20) / 5.2)))}
-          </text>
+          {!schematic && (
+            <text x={x + w - 9} y={full ? y + 15 : y + HEADER_H / 2 + 3.2} textAnchor="end" fill="currentColor" fillOpacity={0.6} fontSize={8.8} className="font-mono">
+              {sig}
+            </text>
+          )}
+          {full && (
+            <text x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.6} className="font-mono tabular-nums">
+              {cut(metaBits.join(" · "), Math.max(12, Math.floor((w - 20) / 5.2)))}
+            </text>
+          )}
         </g>,
       )}
 
       {/* Top fan-out wires (⊗ ×N) and bottom fan-in wires; live animated pulses when churning */}
       <g fill="none" strokeLinecap="round">
         {(() => {
-          const sw = Math.min(2.8, 1.1 + Math.log10(fan.count + 1) * 0.8)
+          const sw = Math.min(2.8, 1.1 + Math.log10(fan.count + 1) * 0.8) * sb
           const els: React.ReactNode[] = []
           for (const p of placedHeads) {
             if (p.r === 0) {
@@ -684,7 +711,7 @@ export function Sys1FanoutBox({
       </g>
 
       {/* Fan-out pill badge (⊗ ×N) */}
-      {fan.count > 1 && (
+      {fan.count > 1 && !schematic && (
         <g>
           <rect
             x={cx - 24}
@@ -714,8 +741,8 @@ export function Sys1FanoutBox({
       {placedHeads.map(({ head, x: hx, y: hy, w: hw, h: hh }) => {
         const barX = hx + 7
         const barMaxW = Math.max(20, hw - 14)
-        const barY = hy + 23
-        const barH = 9
+        const barY = schematic ? hy + 26 : full ? hy + 23 : hy + 25
+        const barH = schematic ? 18 : full ? 9 : 14
         const maxChars = Math.max(8, Math.floor((hw - 16) / 5.2))
 
         // Choice segments sorted by frequency
@@ -760,21 +787,39 @@ export function Sys1FanoutBox({
                 width={hw}
                 height={hh}
                 rx={6}
-                className="fill-background/85 stroke-emerald-600/40 dark:stroke-emerald-400/45 transition-colors group-hover:fill-emerald-500/[0.06]"
-                strokeWidth={1.1}
+                className={cn(
+                  "fill-background/85 transition-colors group-hover:fill-emerald-500/[0.06]",
+                  !full && head.uncertainCount > 0
+                    ? "stroke-amber-500/80 dark:stroke-amber-400/80"
+                    : "stroke-emerald-600/40 dark:stroke-emerald-400/45",
+                )}
+                strokeWidth={(!full && head.uncertainCount > 0 ? 1.5 : 1.1) * sb}
               />
               <g clipPath={`url(#${clipPrefix}-${head.id})`}>
                 {/* Symbol badge */}
-                <rect x={hx + 5} y={hy + 4.5} width={14} height={14} rx={3} className="fill-emerald-500/18" />
-                <text x={hx + 12} y={hy + 14.5} textAnchor="middle" fontSize={9.5} fontWeight={700} className="fill-emerald-700 dark:fill-emerald-300 font-mono">
+                <rect x={hx + 5} y={hy + 4.5} width={schematic ? 18 : 14} height={schematic ? 18 : 14} rx={3} className="fill-emerald-500/18" />
+                <text
+                  x={hx + (schematic ? 14 : 12)}
+                  y={hy + (schematic ? 18 : 14.5)}
+                  textAnchor="middle"
+                  fontSize={schematic ? 13 : 9.5}
+                  fontWeight={700}
+                  className="fill-emerald-700 dark:fill-emerald-300 font-mono"
+                >
                   {badgeKind}
                 </text>
                 {/* Head name */}
-                <text x={hx + 23} y={hy + 14.5} fill="currentColor" fillOpacity={0.9} fontSize={9.2} fontWeight={600} className="font-mono">
-                  {cut(head.id, Math.max(5, maxChars - 8))}
-                </text>
+                {!schematic && (
+                  <text x={hx + 23} y={hy + (full ? 14.5 : 15.5)} fill="currentColor" fillOpacity={0.9} fontSize={full ? 9.2 : 11} fontWeight={600} className="font-mono">
+                    {cut(head.id, full ? Math.max(5, maxChars - 8) : Math.max(4, Math.floor((hw - 34) / 6.4)))}
+                  </text>
+                )}
+                {/* Chow uncertainty marker (vector, no micro-text) below full detail */}
+                {!full && head.uncertainCount > 0 && (
+                  <circle cx={hx + hw - 9} cy={hy + 11.5} r={schematic ? 4.5 : 3.5} className="fill-amber-500 dark:fill-amber-400" />
+                )}
                 {/* Mean confidence & Chow uncertainty badge (top right) */}
-                {head.uncertainCount > 0 ? (
+                {!full ? null : head.uncertainCount > 0 ? (
                   <text x={hx + hw - 6} y={hy + 14.2} textAnchor="end" fontSize={7.8} fontWeight={600} className="fill-amber-600 dark:fill-amber-400 font-mono tabular-nums">
                     {head.meanConf !== undefined && hw >= 170 ? `${Math.round(head.meanConf * 100)}% · ` : ""}⚠ {head.uncertainCount}
                   </text>
@@ -835,9 +880,11 @@ export function Sys1FanoutBox({
                 )}
 
                 {/* Aggregated summary micro-line */}
-                <text x={hx + 7} y={hy + 45.5} fill="currentColor" fillOpacity={0.62} fontSize={7.9} className="font-mono tabular-nums">
-                  {cut(bottomText, maxChars)}
-                </text>
+                {full && (
+                  <text x={hx + 7} y={hy + 45.5} fill="currentColor" fillOpacity={0.62} fontSize={7.9} className="font-mono tabular-nums">
+                    {cut(bottomText, maxChars)}
+                  </text>
+                )}
               </g>
             </g>
           </HeadPopover>
@@ -850,6 +897,7 @@ export function Sys1FanoutBox({
         const autoFrac = fan.routedAuto / routedTotal
         const autoPct = Math.round(autoFrac * 100)
         const escPct = 100 - autoPct
+        const routeBarH = full ? 3.5 : 7
         const rBarW = Math.max(20, innerW)
         const autoW = autoFrac * rBarW
         const confStr = fan.overallConf !== undefined ? ` · μconf ${Math.round(fan.overallConf * 100)}%` : ""
@@ -859,23 +907,25 @@ export function Sys1FanoutBox({
             : `✓ ${fan.routedAuto}/${routedTotal} auto-resolved (100%${confStr})`
         return (
           <g>
-            <rect x={x + 8} y={ry + 1} width={rBarW} height={3.5} rx={1.75} className="fill-foreground/10" />
+            <rect x={x + 8} y={ry + 1} width={rBarW} height={routeBarH} rx={1.75} className="fill-foreground/10" />
             {autoW > 0.5 && (
-              <rect x={x + 8} y={ry + 1} width={Math.max(2, autoW)} height={3.5} rx={1.75} className="fill-emerald-600/80 dark:fill-emerald-400/80" />
+              <rect x={x + 8} y={ry + 1} width={Math.max(2, autoW)} height={routeBarH} rx={1.75} className="fill-emerald-600/80 dark:fill-emerald-400/80" />
             )}
             {fan.routedSys2 > 0 && (
               <rect
                 x={x + 8 + autoW + 0.8}
                 y={ry + 1}
                 width={Math.max(2, rBarW - autoW - 0.8)}
-                height={3.5}
+                height={routeBarH}
                 rx={1.75}
                 className="fill-amber-500/85 dark:fill-amber-400/85"
               />
             )}
-            <text x={x + 8} y={ry + 14.5} fill="currentColor" fillOpacity={0.68} fontSize={8.1} className="font-mono tabular-nums">
-              {cut(routeText, Math.max(14, Math.floor(innerW / 5)))}
-            </text>
+            {full && (
+              <text x={x + 8} y={ry + 14.5} fill="currentColor" fillOpacity={0.68} fontSize={8.1} className="font-mono tabular-nums">
+                {cut(routeText, Math.max(14, Math.floor(innerW / 5)))}
+              </text>
+            )}
           </g>
         )
       })()}

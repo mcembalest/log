@@ -2,12 +2,13 @@
 // Opens from clicking the `{} codemode` pill, the inline expand button, or any node inside a compact inline
 // wiring diagram. Supports progressive modal stacking (overview -> node -> upstream/downstream/return) with
 // side-by-side annotated code + spacious interactive circuit, bidirectional hover linking, calls table,
-// timeline waterfall, and formatted return output.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
-import { Braces, Columns2, Minus, Plus, RotateCcw } from "lucide-react"
+// timeline waterfall, and formatted return output. The circuit is a zero-scroll pinchable viewport; loops, compound
+// sub-circuits and stages unpack into further stacked `subgraph` layers (fractal progressive discovery).
+import { useEffect, useMemo, useState } from "react"
+import { Braces, Columns2, Workflow } from "lucide-react"
 import { Modal } from "@/components/Modal"
 import { Skeleton } from "@/components/ui/skeleton"
-import { AstDataflowDiagram } from "@/components/AstDataflowDiagram"
+import { CircuitPane, CodemodeSubgraphView } from "@/components/CodemodeCircuitPane"
 import {
   computeStepSpend,
   cut,
@@ -29,6 +30,7 @@ import {
 } from "@/components/CodemodeNodeInspector"
 import { CodemodeScriptView } from "@/components/CodemodeScriptView"
 import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "@/lib/js-dataflow"
+import { subgraphTargetOf, type CircuitRegion } from "@/lib/circuit-subgraph"
 import { useMobile } from "@/lib/mobile"
 import { cn } from "@/lib/utils"
 
@@ -260,54 +262,39 @@ function DiagramCanvas({
   graph,
   calls,
   summary,
-  zoom,
   hoveredNodeId,
   onHoverNode,
   onSelectNode,
   onSelectCall,
   onSelectReturn,
+  onUnpackRegion,
 }: {
   graph?: JsDataflowGraph
   calls?: CodemodeCall[]
   summary?: CodemodeSummary
-  zoom: number
   hoveredNodeId: string | null
   onHoverNode: (id: string | null) => void
   onSelectNode: (node: DataflowNode, iterIndex?: number) => void
   onSelectCall: (call: CodemodeCall) => void
   onSelectReturn: () => void
+  onUnpackRegion: (region: CircuitRegion) => void
 }) {
-  const hostRef = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(0)
-
-  useLayoutEffect(() => {
-    const el = hostRef.current
-    if (!el) return
-    const measure = () => setWidth(Math.max(320, Math.floor(el.clientWidth)))
-    measure()
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
-  const axisSpan = Math.max(1000, summary?.wallMs ?? 1000)
-
+  if (graph && graph.nodes.length > 0) {
+    return (
+      <CircuitPane
+        graph={graph}
+        summary={summary}
+        hoveredNodeId={hoveredNodeId}
+        onHoverNode={onHoverNode}
+        onSelectNode={onSelectNode}
+        onSelectReturn={onSelectReturn}
+        onUnpackRegion={onUnpackRegion}
+      />
+    )
+  }
   return (
-    <div ref={hostRef} className="min-h-0 flex-1 overflow-auto p-4">
-      {graph && graph.nodes.length > 0 && width > 0 ? (
-        <AstDataflowDiagram
-          graph={graph}
-          summary={summary}
-          width={Math.max(320, width - 32)}
-          axisSpan={axisSpan}
-          spacious
-          zoom={zoom}
-          externalHoveredId={hoveredNodeId}
-          onHoverNode={onHoverNode}
-          onSelectNode={onSelectNode}
-          onSelectReturn={onSelectReturn}
-        />
-      ) : calls && calls.length > 0 ? (
+    <div className="min-h-0 flex-1 overflow-auto p-4">
+      {calls && calls.length > 0 ? (
         <SpaciousCallsTable calls={calls} summary={summary} graph={graph} onSelectCall={onSelectCall} />
       ) : (
         <div className="py-12 text-center font-mono text-xs text-muted-foreground">
@@ -332,10 +319,13 @@ export function CodemodeModal({
   const mobile = useMobile()
   const [payload, setPayload] = useState<ToolPayload | "missing" | undefined>(() => initialCall ?? toolCache.get(id))
   const [stack, setStack] = useState<CodemodeInspectTarget[]>(() => [initialTarget ?? { kind: "overview" }])
-  const [layout, setLayout] = useState<"split" | "code" | "diagram" | "result">("split")
-  const [rightTab, setRightTab] = useState<"circuit" | "calls" | "timeline" | "result">("circuit")
-  const [mobileTab, setMobileTab] = useState<"code" | "circuit" | "calls" | "result">("code")
-  const [zoom, setZoom] = useState(1)
+  const initialTab = initialTarget?.kind === "overview" ? initialTarget.initialTab : undefined
+  const [layout, setLayout] = useState<"split" | "code" | "diagram" | "result">(() =>
+    initialTab === "code" ? "code" : initialTab === "circuit" ? "diagram" : "split",
+  )
+  const [rightTab, setRightTab] = useState<"circuit" | "calls" | "timeline" | "result">(() =>
+    initialTab === "calls" ? "calls" : initialTab === "result" ? "result" : "circuit",
+  )
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null)
 
   // Fetch / poll live tool payload if missing or still running
@@ -371,6 +361,10 @@ export function CodemodeModal({
   const graph = useMemo(
     () => (code.trim().length > 0 && calls ? buildJsDataflow(code, calls) : undefined),
     [code, calls],
+  )
+  // Phones open straight into the full-screen pinchable circuit unless a tab was asked for
+  const [mobileTab, setMobileTab] = useState<"code" | "circuit" | "calls" | "result">(() =>
+    initialTarget?.kind === "overview" ? (initialTarget.initialTab ?? (graph?.nodes.length || calls?.length ? "circuit" : "code")) : "circuit",
   )
 
   const nodeById = useMemo(() => new Map((graph?.nodes ?? []).map((n) => [n.id, n])), [graph])
@@ -415,6 +409,7 @@ export function CodemodeModal({
     else push({ kind: "call", callId: call.id })
   }
   const handleSelectReturn = () => push({ kind: "return" })
+  const handleUnpackRegion = (region: CircuitRegion) => push(subgraphTargetOf(region))
 
   const overviewTitle = scriptTitleOf(code, calls, graph)
   const overviewSub = summaryLineOf(summary, calls, graph)
@@ -500,7 +495,7 @@ export function CodemodeModal({
                 <div className="p-8 text-center text-sm text-muted-foreground">This codemode step is no longer in the log.</div>
               )}
               {data && mobile && (
-                <div className="flex min-h-0 flex-1 flex-col p-3">
+                <div className={cn("flex min-h-0 flex-1 flex-col", mobileTab === "circuit" ? "px-1 pt-1" : "p-3")}>
                   {mobileTab === "code" && code && (
                     <CodemodeScriptView
                       code={code}
@@ -516,12 +511,12 @@ export function CodemodeModal({
                       graph={graph}
                       calls={calls}
                       summary={summary}
-                      zoom={1}
                       hoveredNodeId={hoveredNodeId}
                       onHoverNode={setHoveredNodeId}
                       onSelectNode={handleSelectNode}
                       onSelectCall={handleSelectCall}
                       onSelectReturn={handleSelectReturn}
+                      onUnpackRegion={handleUnpackRegion}
                     />
                   )}
                   {mobileTab === "calls" && (
@@ -608,36 +603,9 @@ export function CodemodeModal({
                           </div>
 
                           {rightTab === "circuit" && (
-                            <div className="flex items-center gap-1 text-muted-foreground">
-                              <span className="mr-2 hidden text-[10px] xl:inline">click any node to drill in</span>
-                              <button
-                                type="button"
-                                onClick={() => setZoom((z) => Math.max(0.6, Math.round((z - 0.15) * 100) / 100))}
-                                className="inline-flex size-6 items-center justify-center rounded border border-border/60 bg-background/80 hover:text-foreground"
-                                title="Zoom out"
-                              >
-                                <Minus className="size-3" />
-                              </button>
-                              <span className="w-10 text-center text-[10.5px] tabular-nums">{Math.round(zoom * 100)}%</span>
-                              <button
-                                type="button"
-                                onClick={() => setZoom((z) => Math.min(1.8, Math.round((z + 0.15) * 100) / 100))}
-                                className="inline-flex size-6 items-center justify-center rounded border border-border/60 bg-background/80 hover:text-foreground"
-                                title="Zoom in"
-                              >
-                                <Plus className="size-3" />
-                              </button>
-                              {zoom !== 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setZoom(1)}
-                                  className="inline-flex size-6 items-center justify-center rounded border border-border/60 bg-background/80 hover:text-foreground"
-                                  title="Reset zoom"
-                                >
-                                  <RotateCcw className="size-3" />
-                                </button>
-                              )}
-                            </div>
+                            <span className="hidden text-[10px] text-muted-foreground xl:inline">
+                              click a node to drill in, ctrl+scroll or pinch to zoom
+                            </span>
                           )}
                         </div>
 
@@ -646,12 +614,12 @@ export function CodemodeModal({
                             graph={graph}
                             calls={calls}
                             summary={summary}
-                            zoom={zoom}
                             hoveredNodeId={hoveredNodeId}
                             onHoverNode={setHoveredNodeId}
                             onSelectNode={handleSelectNode}
                             onSelectCall={handleSelectCall}
                             onSelectReturn={handleSelectReturn}
+                            onUnpackRegion={handleUnpackRegion}
                           />
                         )}
 
@@ -738,6 +706,43 @@ export function CodemodeModal({
                   />
                 )}
               </div>
+            </Modal>
+          )
+        }
+
+        if (layer.kind === "subgraph") {
+          const hasOverviewBelow = stack.some((s, i) => i < depth && s.kind === "overview")
+          return (
+            <Modal
+              key={`subgraph-${depth}-${layer.nodeIds.join(",")}`}
+              wide
+              fill
+              title={layer.title}
+              sub={layer.subtitle || undefined}
+              icon={<Workflow className="size-4 text-emerald-600 dark:text-emerald-400" />}
+              back={onLayerBack}
+              actions={
+                !hasOverviewBelow ? (
+                  <button
+                    type="button"
+                    onClick={openFullWorkspace}
+                    className="mr-1 inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2.5 py-1 font-mono text-[11px] text-foreground transition-colors hover:bg-muted"
+                  >
+                    <Columns2 className="size-3.5" />
+                    {mobile ? "Full circuit" : "Full script & circuit"}
+                  </button>
+                ) : undefined
+              }
+              onClose={onLayerClose}
+              data-modal="codemode-subgraph"
+            >
+              {graph ? (
+                <CodemodeSubgraphView graph={graph} target={layer} summary={summary} onDrill={push} />
+              ) : (
+                <div className="mx-auto w-full max-w-5xl p-6">
+                  <Skeleton className="h-48 rounded-lg bg-black/5 dark:bg-white/5" />
+                </div>
+              )}
             </Modal>
           )
         }

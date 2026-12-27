@@ -7,10 +7,16 @@
 // 2. Exact bottom-up required width reqW guarantees every node has width >= MIN_LEAF_W (never crushed or overlapping).
 // 3. When intrinsicW exceeds the available box width (e.g. a 9-leaf CTE query on a 390px phone), the outer frame stays
 //    strictly inside the card while the inner DAG renders at full intrinsicW inside a native horizontal scroll strip.
+// 4. Without a scroll strip (zoomable viewports, fitted mobile diagrams, any non-full LOD) the whole operator DAG is
+//    scaled to fit inside the box, and below full LOD it keeps every operator and wire while dropping micro-text.
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { lodForScale, lodStrokeBoost, type CircuitLod } from "@/lib/circuit-subgraph"
 import type { SqlOpKind, SqlPlan, SqlPlanNode } from "@/lib/sql-plan"
+
+const LOD_RANK: Record<CircuitLod, number> = { schematic: 0, compact: 1, full: 2 }
+const minLod = (a: CircuitLod, b: CircuitLod): CircuitLod => (LOD_RANK[a] <= LOD_RANK[b] ? a : b)
 
 export type { SqlOpKind, SqlPlan, SqlPlanNode }
 
@@ -323,13 +329,20 @@ function SqlPlanNodes({
   originY,
   containerW,
   bodyH,
+  lod = "full",
+  strokeBoost = 1,
 }: {
   plan: SqlPlan
   originX: number
   originY: number
   containerW: number
   bodyH: number
+  lod?: CircuitLod
+  strokeBoost?: number
 }) {
+  const sb = strokeBoost
+  const full = lod === "full"
+  const schematic = lod === "schematic"
   const clipPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "")
   const layout = useMemo(() => layoutPlan(plan, originX, originY, containerW), [plan, originX, originY, containerW])
   const outX = layout.rootPlaced ? layout.rootPlaced.x + layout.rootPlaced.w / 2 : originX + layout.fullW / 2
@@ -340,13 +353,13 @@ function SqlPlanNodes({
       {/* Internal relational-algebra wires (Δlayer = 1, planar) */}
       <g fill="none" strokeLinecap="round">
         {layout.edges.map((e, i) => (
-          <path key={i} d={e.d} className="stroke-cyan-700/45 dark:stroke-cyan-300/45" strokeWidth={e.strokeW} />
+          <path key={i} d={e.d} className={full ? "stroke-cyan-700/45 dark:stroke-cyan-300/45" : "stroke-cyan-700/60 dark:stroke-cyan-300/60"} strokeWidth={e.strokeW * sb} />
         ))}
       </g>
       {/* Inline row cardinality pills (guaranteed inside the box-free LAYER_GAP band) */}
       <g>
         {layout.edges.map((e, i) => {
-          if (!e.label) return null
+          if (!full || !e.label) return null
           const pillW = Math.max(12, e.label.length * 5.1 + 6)
           if (e.centered) {
             return (
@@ -382,7 +395,7 @@ function SqlPlanNodes({
           x2={outX}
           y2={originY + bodyH}
           className="stroke-cyan-700/45 dark:stroke-cyan-300/45"
-          strokeWidth={rowWireW(layout.rootPlaced.node.rows)}
+          strokeWidth={rowWireW(layout.rootPlaced.node.rows) * sb}
         />
       )}
 
@@ -411,16 +424,27 @@ function SqlPlanNodes({
           <OpPopover key={p.node.id} node={p.node} plan={plan} sharePct={sharePct} sel={sel}>
             <g role="button" tabIndex={0} className="group cursor-pointer outline-none">
               <title>{`${p.node.sym} ${p.node.op}: ${p.node.label}${subBits.length ? " (" + subBits.join(" · ") + ")" : ""}${hot ? ` · hotspot ${sharePct}%` : ""}`}</title>
-              <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={5.5} className={cn("transition-colors", st.fill, st.stroke)} strokeWidth={hot ? 1.35 : 1.1} />
+              <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={5.5} className={cn("transition-colors", st.fill, st.stroke)} strokeWidth={(hot ? 1.35 : 1.1) * sb} />
               <g clipPath={`url(#${clipPrefix}-${p.node.id})`}>
-                <rect x={p.x + 3.5} y={p.y + 4.5} width={16} height={16} rx={3.5} className={st.badgeFill} />
-                <text x={p.x + 11.5} y={p.y + 15.8} textAnchor="middle" fontSize={10.5} fontWeight={700} className={cn("font-mono", st.badgeText)}>
-                  {p.node.sym}
-                </text>
-                <text x={p.x + 23.5} y={p.y + 13} fill="currentColor" fillOpacity={0.88} fontSize={8.8} fontWeight={500} className="font-mono">
-                  {cut(p.node.label, maxChars)}
-                </text>
-                {subBits.length > 0 && (
+                {schematic ? (
+                  <>
+                    <rect x={p.x + 3} y={p.y + 3} width={p.h - 6} height={p.h - 6} rx={4} className={st.badgeFill} />
+                    <text x={p.x + p.h / 2} y={p.y + p.h / 2 + 6} textAnchor="middle" fontSize={17} fontWeight={800} className={cn("font-mono", st.badgeText)}>
+                      {p.node.sym}
+                    </text>
+                  </>
+                ) : (
+                  <>
+                    <rect x={p.x + 3.5} y={full ? p.y + 4.5 : p.y + 7} width={16} height={16} rx={3.5} className={st.badgeFill} />
+                    <text x={p.x + 11.5} y={full ? p.y + 15.8 : p.y + 18.3} textAnchor="middle" fontSize={10.5} fontWeight={700} className={cn("font-mono", st.badgeText)}>
+                      {p.node.sym}
+                    </text>
+                    <text x={p.x + 23.5} y={full ? p.y + 13 : p.y + 18.5} fill="currentColor" fillOpacity={0.88} fontSize={full ? 8.8 : 10} fontWeight={full ? 500 : 600} className="font-mono">
+                      {cut(p.node.label, full ? maxChars : Math.max(3, Math.floor((p.w - 28) / 6)))}
+                    </text>
+                  </>
+                )}
+                {full && subBits.length > 0 && (
                   <text x={p.x + 23.5} y={p.y + 23.2} fill="currentColor" fillOpacity={0.55} fontSize={7.8} className="font-mono tabular-nums">
                     {cut(subBits.join(" · "), maxChars)}
                   </text>
@@ -430,7 +454,7 @@ function SqlPlanNodes({
                     x={p.x + 5}
                     y={p.y + p.h - 3.5}
                     width={opBarW}
-                    height={hot ? 2.2 : 1.8}
+                    height={(hot ? 2.2 : 1.8) * Math.min(sb, 1.6)}
                     rx={0.9}
                     className={hot ? "fill-amber-500/85 dark:fill-amber-400/85" : "fill-cyan-600/70 dark:fill-cyan-400/70"}
                   />
@@ -523,6 +547,8 @@ export function SqlCompoundBox({
   bad,
   running,
   scrollOverlay,
+  lod = "full",
+  renderScale = 1,
   onHeaderPopover,
 }: {
   plan: SqlPlan
@@ -536,8 +562,15 @@ export function SqlCompoundBox({
   bad?: boolean
   running?: boolean
   scrollOverlay?: boolean
+  lod?: CircuitLod
+  renderScale?: number
   onHeaderPopover: (node: React.ReactNode) => React.ReactNode
 }) {
+  // Below full LOD never hand off to a scroll strip: the whole real operator DAG is scaled to fit inside the box.
+  const overlay = lod === "full" && !!scrollOverlay
+  const sb = lodStrokeBoost(lod, renderScale)
+  const full = lod === "full"
+  const schematic = lod === "schematic"
   const innerW = Math.max(12, w - 16)
   const barW = barFrac > 0 ? Math.max(3, barFrac * innerW) : 0
   const bodyH = sqlBodyHeight(plan)
@@ -550,12 +583,17 @@ export function SqlCompoundBox({
       : "SQL → Rows"
   const scannedMeta = plan.bytesScanned ? `${fmtBytes(plan.bytesScanned)} scanned` : ""
   const outName = plan.outPath ? `→ ${plan.outPath.split("/").pop()}` : ""
-  const scrollHint = scrollOverlay ? "↔ swipe" : ""
+  const scrollHint = overlay ? "↔ swipe" : ""
   const fullMeta = [meta, scannedMeta, outName, scrollHint].filter(Boolean).join(" · ")
   const engineLabel = `${plan.engine}${plan.source === "profile" ? " · live plan" : ""}`
   const engineX = x + 20 + title.length * 6.8 + 6
   const sigW = sig.length * 5.6 + 14
   const engineBudget = Math.floor((x + w - sigW - engineX) / 5.2)
+  const fullW = sqlIntrinsicWidth(plan)
+  const fitK = !overlay && fullW > w - 4 ? (w - 4) / fullW : 1
+  const bodyLod = fitK < 1 ? minLod(lod, lodForScale(renderScale * fitK)) : lod
+  const bodyBoost = fitK < 1 ? Math.min(3, lodStrokeBoost(bodyLod, renderScale * fitK) / fitK) : sb
+  const headTitleFont = schematic ? Math.min(SQL_HEADER_H * 0.56, 18) : full ? 11 : 12.5
 
   return (
     <g className={cn(bad && "text-red-500", running && "animate-pulse")}>
@@ -568,14 +606,14 @@ export function SqlCompoundBox({
         className={cn(bad ? "fill-red-500/[0.06]" : "fill-cyan-500/[0.03] dark:fill-cyan-400/[0.045]")}
         stroke="currentColor"
         strokeOpacity={bad ? 0.8 : 0.42}
-        strokeWidth={1.25}
-        strokeDasharray={running ? "4 3" : undefined}
+        strokeWidth={1.25 * sb}
+        strokeDasharray={running ? `${4 * sb} ${3 * sb}` : undefined}
       />
       <rect
         x={x + 1.5}
-        y={y + 7}
-        width={2.5}
-        height={SQL_HEADER_H - 12}
+        y={schematic ? y + 4 : y + 7}
+        width={schematic ? 3.6 : 2.5}
+        height={schematic ? SQL_HEADER_H - 6 : SQL_HEADER_H - 12}
         rx={1.25}
         className={bad ? "fill-red-500" : "fill-cyan-500/80 dark:fill-cyan-400/80"}
       />
@@ -584,39 +622,65 @@ export function SqlCompoundBox({
       {onHeaderPopover(
         <g role="button" tabIndex={0} className="cursor-pointer outline-none">
           <rect x={x + 4} y={y + 2} width={w - 8} height={SQL_HEADER_H - 3} rx={6} fill="transparent" />
-          <polygon
-            points={`${x + 12},${y + 9} ${x + 15.5},${y + 12.5} ${x + 12},${y + 16} ${x + 8.5},${y + 12.5}`}
-            className="fill-none stroke-cyan-600 dark:stroke-cyan-400"
-            strokeWidth={1.3}
-          />
-          <text x={x + 20} y={y + 15.5} fill="currentColor" fontSize={11} fontWeight={600} className="font-mono">
-            {title}
+          {full ? (
+            <polygon
+              points={`${x + 12},${y + 9} ${x + 15.5},${y + 12.5} ${x + 12},${y + 16} ${x + 8.5},${y + 12.5}`}
+              className="fill-none stroke-cyan-600 dark:stroke-cyan-400"
+              strokeWidth={1.3}
+            />
+          ) : (
+            <polygon
+              points={`${x + 14},${y + SQL_HEADER_H / 2 - 6.5} ${x + 20.5},${y + SQL_HEADER_H / 2} ${x + 14},${y + SQL_HEADER_H / 2 + 6.5} ${x + 7.5},${y + SQL_HEADER_H / 2}`}
+              className="fill-none stroke-cyan-600 dark:stroke-cyan-400"
+              strokeWidth={1.6 * sb}
+            />
+          )}
+          <text
+            x={full ? x + 20 : x + 26}
+            y={full ? y + 15.5 : y + SQL_HEADER_H / 2 + headTitleFont * 0.36}
+            fill="currentColor"
+            fontSize={headTitleFont}
+            fontWeight={schematic ? 800 : 600}
+            className="font-mono"
+          >
+            {schematic ? "SQL" : full ? title : cut(title, Math.max(4, Math.floor((w - 40 - sig.length * 5.6) / (headTitleFont * 0.6))))}
           </text>
-          {engineBudget >= 6 && (
+          {full && engineBudget >= 6 && (
             <text x={engineX} y={y + 15} fill="currentColor" fillOpacity={0.48} fontSize={8.5} className="font-mono">
               {cut(engineLabel, engineBudget)}
             </text>
           )}
-          <text x={x + w - 9} y={y + 15} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={9} className="font-mono">
-            {sig}
-          </text>
-          <text x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.6} className="font-mono tabular-nums">
-            {cut(fullMeta, Math.max(12, Math.floor((w - 20) / 5.2)))}
-          </text>
+          {!schematic && (
+            <text x={x + w - 9} y={full ? y + 15 : y + SQL_HEADER_H / 2 + 3.2} textAnchor="end" fill="currentColor" fillOpacity={0.55} fontSize={9} className="font-mono">
+              {sig}
+            </text>
+          )}
+          {full && (
+            <text x={x + 10} y={y + 28} fill="currentColor" fillOpacity={0.58} fontSize={8.6} className="font-mono tabular-nums">
+              {cut(fullMeta, Math.max(12, Math.floor((w - 20) / 5.2)))}
+            </text>
+          )}
         </g>,
       )}
 
       {/* Render inline inside SVG when it fits; otherwise Codemode overlays <SqlScrollBody> cleanly */}
-      {!scrollOverlay && <SqlPlanNodes plan={plan} originX={x} originY={y + SQL_HEADER_H} containerW={w} bodyH={bodyH} />}
+      {!overlay &&
+        (fitK < 1 ? (
+          <g transform={`translate(${x + 2} ${y + SQL_HEADER_H + (bodyH * (1 - fitK)) / 2}) scale(${fitK})`}>
+            <SqlPlanNodes plan={plan} originX={0} originY={0} containerW={fullW} bodyH={bodyH} lod={bodyLod} strokeBoost={bodyBoost} />
+          </g>
+        ) : (
+          <SqlPlanNodes plan={plan} originX={x} originY={y + SQL_HEADER_H} containerW={w} bodyH={bodyH} lod={lod} strokeBoost={sb} />
+        ))}
 
       {/* Outer globally-scaled latency bar flush along compound box bottom */}
-      <rect x={x + 8} y={y + h - 6} width={innerW} height={2.8} rx={1.4} fill="currentColor" fillOpacity={0.1} />
+      <rect x={x + 8} y={y + h - 6} width={innerW} height={2.8 * Math.min(sb, 1.6)} rx={1.4} fill="currentColor" fillOpacity={0.1} />
       {barW > 0 && (
         <rect
           x={x + 8}
           y={y + h - 6}
           width={barW}
-          height={2.8}
+          height={2.8 * Math.min(sb, 1.6)}
           rx={1.4}
           className={bad ? "fill-red-500" : "fill-cyan-600/80 dark:fill-cyan-400/80"}
         />

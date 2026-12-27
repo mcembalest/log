@@ -19,6 +19,8 @@ import {
 import { AstDataflowDiagram } from "@/components/AstDataflowDiagram"
 import type { CodemodeInspectTarget } from "@/components/CodemodeNodeInspector"
 import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "@/lib/js-dataflow"
+import { lodForScale, subgraphTargetOf, type CircuitRegion } from "@/lib/circuit-subgraph"
+import { useMobile } from "@/lib/mobile"
 
 const CodemodeModal = lazy(() => import("@/components/CodemodeModal").then((m) => ({ default: m.CodemodeModal })))
 
@@ -266,6 +268,8 @@ const ONE_W = 284
 const MAX_W = 1280
 const RAIL = 10
 const TERM = 20
+/** Mobile inline tool diagrams fit inside this height: zero scroll, tap to open the pinchable circuit. */
+const MOBILE_STRING_MAX_H = 340
 
 type Placed = { call: CodemodeCall; x: number; y: number; w: number; h: number }
 type Wire = { d: string; strokeW: number; emerald?: boolean; dashed?: boolean }
@@ -444,6 +448,7 @@ function StringDiagram({
   axisSpan,
   onSelectCall,
   onSelectReturn,
+  onExpandCircuit,
 }: {
   calls: CodemodeCall[]
   summary?: CodemodeSummary
@@ -451,16 +456,35 @@ function StringDiagram({
   axisSpan: number
   onSelectCall?: (call: CodemodeCall) => void
   onSelectReturn?: () => void
+  onExpandCircuit?: () => void
 }) {
+  const mobile = useMobile()
   const gs = useMemo(() => groupsOf(calls), [calls])
   const l = useMemo(() => (width ? layoutDiagram(gs, width, summary?.live, summary?.inBytes) : undefined), [gs, width, summary?.live, summary?.inBytes])
   if (!l) return null
+  // Mobile: fit width and height with zero scroll; semantic LOD keeps every box and wire legible as structure
+  const scale = mobile ? Math.min(1, width / l.wd, MOBILE_STRING_MAX_H / l.height) : 1
+  const lod = mobile ? lodForScale(scale) : "full"
+  const expandOnTap = mobile && scale < 0.6 && !!onExpandCircuit
   const retLabel = summary?.live ? "running…" : summary?.inBytes ? `return · ${fmtBytes(summary.inBytes)}` : "return"
-  const scrollSql = l.boxes.filter((b) => b.call.sqlPlan && b.h > BOX_H + 10 && sqlNeedsScroll(b.call.sqlPlan, b.w))
+  const scrollSql = scale === 1 ? l.boxes.filter((b) => b.call.sqlPlan && b.h > BOX_H + 10 && sqlNeedsScroll(b.call.sqlPlan, b.w)) : []
+  const dispW = Math.round(l.wd * scale)
+  const dispH = Math.round(l.height * scale)
   return (
-    <div className="flex w-full justify-center">
-      <div className="relative" style={{ width: l.wd, height: l.height }}>
-        <svg width={l.wd} height={l.height} viewBox={`0 0 ${l.wd} ${l.height}`} className="block overflow-visible" role="img" aria-label={`Wiring diagram of ${calls.length} calls`}>
+    <div
+      className={cn("flex w-full justify-center", expandOnTap && "cursor-zoom-in")}
+      onClickCapture={
+        expandOnTap
+          ? (e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              onExpandCircuit?.()
+            }
+          : undefined
+      }
+    >
+      <div className="relative" style={{ width: dispW, height: dispH }}>
+        <svg width={dispW} height={dispH} viewBox={`0 0 ${l.wd} ${l.height}`} className="block overflow-visible" role="img" aria-label={`Wiring diagram of ${calls.length} calls`}>
           <g fill="none" strokeLinecap="round">
             {l.wires.map((w, i) => (
               <path
@@ -486,15 +510,15 @@ function StringDiagram({
               </text>
             ))}
           </g>
-          <Terminal x={l.cx} y={TERM} label="script" top />
-          {axisSpan > 1 && (
+          <Terminal x={l.cx} y={TERM} label="script" top bare={lod === "schematic"} />
+          {axisSpan > 1 && lod === "full" && (
             <text x={l.wd - 2} y={TERM - 8} textAnchor="end" fill="currentColor" fillOpacity={0.42} fontSize={8.5} className="font-mono tabular-nums">
               bar / {fmtMs(axisSpan)}
             </text>
           )}
-          <Terminal x={l.cx} y={l.height - TERM} label={retLabel} emerald={!summary?.live && !!summary?.inBytes} onClick={onSelectReturn} />
+          <Terminal x={l.cx} y={l.height - TERM} label={retLabel} emerald={!summary?.live && !!summary?.inBytes} bare={lod === "schematic"} onClick={onSelectReturn} />
           {l.boxes.map((b) => (
-            <MorphismBox key={b.call.id} {...b} axisSpan={axisSpan} onSelect={onSelectCall} />
+            <MorphismBox key={b.call.id} {...b} axisSpan={axisSpan} lod={lod} renderScale={scale} allowScrollOverlay={scale === 1} onSelect={onSelectCall} />
           ))}
         </svg>
         {scrollSql.map((b) => (
@@ -671,6 +695,8 @@ export function Wiring({
   onSelectNode,
   onSelectCall,
   onSelectReturn,
+  onUnpackRegion,
+  onExpandCircuit,
 }: {
   calls: CodemodeCall[]
   summary?: CodemodeSummary
@@ -681,7 +707,12 @@ export function Wiring({
   onSelectNode?: (node: DataflowNode, iterIndex?: number) => void
   onSelectCall?: (call: CodemodeCall) => void
   onSelectReturn?: () => void
+  /** Unpack a loop / compound / stage of the circuit into its own stacked layer */
+  onUnpackRegion?: (region: CircuitRegion) => void
+  /** Open the full pinchable circuit (tapping a heavily fitted mobile diagram) */
+  onExpandCircuit?: () => void
 }) {
+  const mobile = useMobile()
   const autoKey = useId()
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
@@ -733,6 +764,8 @@ export function Wiring({
             axisSpan={1}
             onSelectNode={onSelectNode}
             onSelectReturn={onSelectReturn}
+            onUnpackRegion={onUnpackRegion}
+            onExpandCircuit={onExpandCircuit}
           />
         ) : (
           <div className="font-mono text-[11px] text-muted-foreground">pure compute · no tool calls</div>
@@ -759,6 +792,8 @@ export function Wiring({
             axisSpan={axisSpan}
             onSelectNode={onSelectNode}
             onSelectReturn={onSelectReturn}
+            onUnpackRegion={onUnpackRegion}
+            onExpandCircuit={onExpandCircuit}
           />
         ) : (
           <StringDiagram
@@ -768,12 +803,13 @@ export function Wiring({
             axisSpan={axisSpan}
             onSelectCall={onSelectCall}
             onSelectReturn={onSelectReturn}
+            onExpandCircuit={onExpandCircuit}
           />
         )
       )}
-      <div className="flex items-center justify-between gap-2 pt-0.5 font-mono text-[9.5px] text-muted-foreground/75">
-        <span className="truncate">
-          {showingCircuit
+      <div className="flex items-center justify-between gap-2 pt-0.5 font-mono text-[9.5px] whitespace-nowrap text-muted-foreground/75">
+        <span className="min-w-0 truncate">
+          {showingCircuit && !mobile
             ? `○ read · ● write · ◆ model · Δ copy · ∖/⋈ join${dataflow?.nodes.some((n) => (n.stackDepth ?? 0) >= 2 || n.kind === "loop") ? " · ⊗×N parallel · ↻ k→k+1 tiers" : ""}`
             : "○ read · ● write · ◆ model"}
         </span>
@@ -968,6 +1004,8 @@ export function CodemodeStep({ id }: { id: string }) {
                     onSelectNode={(node, iterIndex) => setInspect({ kind: "node", nodeId: node.id, iterIndex })}
                     onSelectCall={(c) => setInspect({ kind: "call", callId: c.id })}
                     onSelectReturn={() => setInspect({ kind: "return" })}
+                    onUnpackRegion={(r) => setInspect(subgraphTargetOf(r))}
+                    onExpandCircuit={() => setInspect({ kind: "overview", initialTab: "circuit" })}
                   />
                 ) : (
                   <div className="font-mono text-[11px] text-muted-foreground animate-pulse">starting script…</div>
