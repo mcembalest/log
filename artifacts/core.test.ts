@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -292,4 +292,91 @@ test("migrateRooms restores todo only for internal organs and actively applies N
 	// Existing Mesh thread has NO_TODO actively applied (fail-closed: strips any prior restoreTodo from #78).
 	const meshTools = seen.get(328368)?.tools;
 	assert.deepEqual(meshTools?.remove, ["todo"]);
+});
+
+test("Gate E: pre-side-effect version CAS on in-memory and file-backed artifacts across source, edits, title, and path", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "artifacts-gate-e-test-"));
+	try {
+		const realDir = realpathSync(dir);
+		const { tx, index } = makeFakeTx();
+
+		// 1. In-memory artifact: v1 -> v2, then reject stale base: 1 on edits, source, title, path, and combined calls.
+		const mem = await createIn(tx, { title: "Memo", type: "markdown", source: "alpha\n", as: 1 });
+		const v2 = await updateIn(tx, mem.id, { edits: [{ oldText: "alpha", newText: "beta" }], base: 1, as: 1 });
+		assert.equal(v2.version, 2);
+
+		const attachTarget = join(realDir, "should-not-exist.md");
+		await assert.rejects(
+			() => updateIn(tx, mem.id, { edits: [{ oldText: "beta", newText: "stale" }], base: 1, as: 1 }),
+			/conflict: this change was made from v1, but the newest is v2/,
+		);
+		await assert.rejects(
+			() => updateIn(tx, mem.id, { source: "stale\n", base: 1, as: 1 }),
+			/conflict: this change was made from v1, but the newest is v2/,
+		);
+		await assert.rejects(
+			() => updateIn(tx, mem.id, { title: "Stale Title", base: 1, as: 1 }),
+			/conflict: this change was made from v1, but the newest is v2/,
+		);
+		await assert.rejects(
+			() => updateIn(tx, mem.id, { path: attachTarget, title: "Stale Attach", source: "stale\n", base: 1, as: 1 }),
+			/conflict: this change was made from v1, but the newest is v2/,
+		);
+
+		const memDoc: ArtifactDoc = await tx.doc(Artifact, mem.id);
+		assert.equal(memDoc.version, 2);
+		assert.equal(memDoc.source, "beta\n");
+		assert.equal(memDoc.title, "Memo");
+		assert.equal(memDoc.path, undefined);
+		assert.equal(existsSync(attachTarget), false);
+		assert.equal(index.items.find((i) => i.id === mem.id)?.title, "Memo");
+
+		// Matching base: 2 succeeds and creates v3.
+		const v3 = await updateIn(tx, mem.id, { edits: [{ oldText: "beta", newText: "gamma" }], base: 2, as: 1 });
+		assert.equal(v3.version, 3);
+		assert.equal(memDoc.source, "gamma\n");
+
+		// 2. File-backed artifact: stale base, failing edits, and outside disk changes must NOT move file or rename title.
+		const origPath = join(realDir, "orig.md");
+		const movedPath = join(realDir, "moved.md");
+		writeFileSync(origPath, "v1\n");
+		const fb = await createIn(tx, { file: fileInfo(origPath), from: 1, as: 1 });
+		const fb2 = await updateIn(tx, fb.id, { source: "v2\n", base: 1, as: 1 });
+		assert.equal(fb2.version, 2);
+
+		await assert.rejects(
+			() => updateIn(tx, fb.id, { path: movedPath, title: "Stale Move", source: "v3\n", base: 1, as: 1 }),
+			/conflict: this change was made from v1, but the newest is v2/,
+		);
+		await assert.rejects(
+			() => updateIn(tx, fb.id, { path: movedPath, title: "Bad Edit Move", edits: [{ oldText: "missing", newText: "x" }], base: 2, as: 1 }),
+			/not found/,
+		);
+		writeFileSync(origPath, "outside\n");
+		await assert.rejects(
+			() => updateIn(tx, fb.id, { path: movedPath, title: "Outside Move", source: "v3\n", base: 2, as: 1 }),
+			new RegExp(`conflict:.*${OUTSIDE}`),
+		);
+
+		const fbDoc: ArtifactDoc = await tx.doc(Artifact, fb.id);
+		assert.equal(fbDoc.version, 2);
+		assert.equal(fbDoc.title, "orig.md");
+		assert.equal(fbDoc.path, origPath);
+		assert.equal(existsSync(origPath), true);
+		assert.equal(existsSync(movedPath), false);
+		assert.equal(readFileSync(origPath, "utf8"), "outside\n");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("Artifact and ArtifactIndex checkpointWhen inspect third-argument CheckpointInfo.deltasSinceBase", () => {
+	const fakeDoc = { title: "T", type: "markdown", source: "", version: 20, versions: [] } as ArtifactDoc;
+	const fakeIndex = { items: [] } as ArtifactIndexDoc;
+	assert.equal(Artifact.definition.checkpointWhen(fakeDoc, [], { deltasSinceBase: 19 }), false);
+	assert.equal(Artifact.definition.checkpointWhen(fakeDoc, [], { deltasSinceBase: 20 }), true);
+	assert.equal(Artifact.definition.checkpointWhen({ ...(fakeDoc as any), deltasSinceBase: 999 }, [], { deltasSinceBase: 5 }), false);
+	assert.equal(ArtifactIndex.definition.checkpointWhen(fakeIndex, [], { deltasSinceBase: 49 }), false);
+	assert.equal(ArtifactIndex.definition.checkpointWhen(fakeIndex, [], { deltasSinceBase: 50 }), true);
+	assert.equal(ArtifactIndex.definition.checkpointWhen({ ...(fakeIndex as any), deltasSinceBase: 999 }, [], { deltasSinceBase: 5 }), false);
 });
