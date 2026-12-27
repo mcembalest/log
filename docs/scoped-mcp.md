@@ -6,6 +6,18 @@ Create mcp-grants.json in the Log home with mode 0600. Store an array of objects
 
 Use thread_tree to find granted IDs, atlas for local counts, job_status for recent worker state and artifact_versions for revision metadata. Set archived on supported tools to include unlisted conversations if granted. Use history_search with query and optionally role (user, assistant, or third_person), then pass before back until absent. entry_read returns up to 8000 characters. Third-person entries (source log.third, including thread mail and attributed MCP follow-ups) carry role third_person, thirdPerson: true, and optional by provenance; they are never reported as role user. Entry roles describe storage provenance and do not authenticate a human author.
 
+## Usage by thread
+
+Main, other rooms and artifact threads are direct targets. Use `thread_tree` to look up their IDs. Reading the conversation named Usage is separate from querying usage metrics.
+
+To enable `usage_summary`, add a per-app `usage` array of IDs drawn from `threads`. It defaults to empty. Only the intersection of both grants and the current tree contributes, including to page limits and totals. Use `{}` for all eligible threads or `{"thread":2}` for one. Archived threads require both archive opt-ins. This read grants no right to send.
+
+Each page covers up to 500 owned Pi entries, newest ID first. A fork does not count its parent's entries again. Set `window` to `{ "fromMs": 0, "toMs": 1000 }` for the first second of the Unix epoch. The lower bound is inclusive. Undated entries count only without a window. Keep the same filters and pass back `before` until absent, even after an empty page. Sum page totals over a stable grant. A single page describes only the entries it scanned.
+
+The `atlas` field projects Explorer traffic over the same page. It counts timestamped user inputs (`said`) and assistant rows (`turns`), shows the latest assistant timestamp and includes mail edges only between two selected threads. The original single-thread `atlas` tool stays unchanged. No private memory, job names, message bodies or credentials are returned.
+
+Compare user and MCP message counts separately. Attribution follows stored roles and sender labels. Assistant calls include tool steps. Token totals cover complete input, output and cache reports. Compare `tokenReports` and `costReports` against `assistantCalls` for gaps. `recordedUsd` sums reported Pi costs and stays null when none are available. It excludes external worker ledgers and establishes neither payer nor invoiced spend.
+
 ## Optional follow-ups
 
 Leave LOG_MCP_FOLLOW_UP unset for read-only use. A host operator may explicitly enable normal model turns (which can incur costs) with LOG_MCP_FOLLOW_UP=1 and an additional send array of conversation IDs on the app grant. Both threads and send must include the target, which must be currently listed. App IDs must be unique and stable across token rotations. Never reuse an app ID for another principal.

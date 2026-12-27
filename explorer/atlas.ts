@@ -2,6 +2,7 @@
 // from what Log already keeps (no copy): rooms & artifacts, todos, standing & keys, memory (plus pins & size),
 // jobs, model calls (turns, cost, sparklines, codemode share, circadian hours, daily ledger) and mail.
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { atlasMailSource } from "./atlas-mail.ts";
 import { uiPrefs } from "../server/installation.ts";
 import { bracketEntries, DAY_MS as DAY, globalTimeBounds, resolveWindowRange } from "./time-window.ts";
 
@@ -197,8 +198,8 @@ export const atlas = ({
 				continue;
 			}
 			const by = String(r.by ?? "");
-			const from = /^(?:artifact|room) (\d+)/.exec(by)?.[1] ?? (by.startsWith("log (main chat)") ? String(root) : undefined);
-			if (!from || Number(from) === cid) continue;
+			const from = atlasMailSource(by, root);
+			if (from === undefined || from === cid) continue;
 			const k = `${from}>${cid}`;
 			mail.set(k, (mail.get(k) ?? 0) + 1);
 		}
