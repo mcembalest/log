@@ -4,7 +4,7 @@
 // while refreshing asynchronously behind the scenes (?fresh=1 bypasses).
 import { explorer, explorerNode } from "./api.ts";
 import { atlas } from "./atlas.ts";
-import { sheaf } from "./sheaf.ts";
+import { sheaf, SheafRoomNotFoundError } from "./sheaf.ts";
 import { services } from "../server/services.ts";
 import { uiStudio } from "../server/ui-studio.ts";
 export { hear } from "../server/services.ts";
@@ -91,11 +91,27 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 	}
 	if (p === "/api/explorer/sheaf") {
 		const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days") ?? 7) || 7));
-		const { value, state, ms } = await swr(`sheaf:${days}`, 15_000, fresh, async () =>
-			sheaf({ dbPath: c.dbPath, home: c.home, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), days, root: c.root }),
-		);
-		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
-		return c.json(req, res, value), true;
+		const rawRoom = url.searchParams.get("room");
+		let room: number | undefined;
+		if (rawRoom !== null && rawRoom !== "") {
+			const parsed = Number(rawRoom);
+			if (!Number.isInteger(parsed) || parsed <= 0) return bad(res, "room: a positive room id");
+			room = parsed;
+		}
+		const key = room !== undefined ? `sheaf:${days}:r${room}` : `sheaf:${days}`;
+		try {
+			const { value, state, ms } = await swr(key, 15_000, fresh, async () =>
+				sheaf({ dbPath: c.dbPath, home: c.home, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), days, root: c.root, room }),
+			);
+			res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
+			return c.json(req, res, value), true;
+		} catch (e: unknown) {
+			if (e instanceof SheafRoomNotFoundError) {
+				res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "unknown_room", roomId: e.roomId }));
+				return true;
+			}
+			throw e;
+		}
 	}
 	return false;
 };
