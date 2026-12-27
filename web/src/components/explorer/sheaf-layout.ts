@@ -1,5 +1,13 @@
 // Types, data hook, visual styling metadata, and pure layout geometry for the Topos Sheaf view.
 import { useEffect, useState } from "react"
+import {
+  buildFlexibleTimeMapper,
+  classifyFlowKind,
+  inferClientBrand,
+  type BrandMarkName,
+  type EdgeKind,
+  type PrincipalBarLayout,
+} from "@/components/explorer/visual-grammar"
 
 export type SheafState = "running" | "gated" | "blocked" | "idle" | "muted"
 export type OmegaTruth = "incorporated" | "read" | "submitted" | "queued" | "unknown"
@@ -173,12 +181,15 @@ export type PlacedClientEdge = {
 
 export type PlacedClient = {
   client: SheafClient
+  displayLabel: string
+  brand?: BrandMarkName
+  secondaryBrand?: BrandMarkName
   y: number
   edges: PlacedClientEdge[]
   hiddenTargets: number
 }
 
-export type BundledEdge = { edge: SheafEdge; fromRow: FlatRow; toRow: FlatRow; count: number }
+export type BundledEdge = { edge: SheafEdge; flowKind: EdgeKind; fromRow: FlatRow; toRow: FlatRow; count: number }
 
 export const STATE_META: Record<SheafState, { label: string; dot: string; badge: string }> = {
   running: { label: "running", dot: "bg-teal-600 dark:bg-teal-400", badge: "bg-teal-500/12 text-teal-700 dark:text-teal-300" },
@@ -658,20 +669,41 @@ export function buildSheafLayout(opts: {
       }
     }
   }
-  const placedClients: PlacedClient[] = preClients.map((pc, i) => ({
-    client: pc.client,
-    y: clientYs[i],
-    edges: pc.edges,
-    hiddenTargets: pc.hiddenTargets,
-  }))
+  const placedClients: PlacedClient[] = preClients.map((pc, i) => {
+    const inferred = inferClientBrand(pc.client.id, pc.client.label, pc.client.kind)
+    return {
+      client: pc.client,
+      displayLabel: narrow ? inferred.tightName : inferred.productName,
+      brand: inferred.brand ?? undefined,
+      secondaryBrand: inferred.secondaryBrand,
+      y: clientYs[i],
+      edges: pc.edges,
+      hiddenTargets: pc.hiddenTargets,
+    }
+  })
   const clientBottom = placedClients.length ? placedClients[placedClients.length - 1].y + 24 : 0
   const totalH = fit ? targetTotalH : Math.max(targetTotalH, clientBottom)
 
-  const spanMs = Math.max(1, data.now - data.since)
-  const timeToX = (ts: number) => {
-    const clamped = Math.max(data.since, Math.min(data.now, ts))
-    return TRACK_X0 + 12 + ((clamped - data.since) / spanMs) * (TRACK_X1 - TRACK_X0 - 20)
+  // Flexible monotone nonuniform time axis (Opus §1(b), §4):
+  // Later is never left of earlier; spacing compresses dead gaps and opens bursts without forcing equal clock steps.
+  const allTimes: number[] = [data.since, data.now]
+  let undatedCount = 0
+  for (const r of rows) {
+    if (r.node.lastAt == null && r.node.turns.length === 0) undatedCount++
+    for (const t of r.node.turns) allTimes.push(t.at)
+    for (const w of r.workers) {
+      allTimes.push(w.started)
+      if (w.ended != null) allTimes.push(w.ended)
+    }
   }
+  for (const e of data.edges) allTimes.push(e.at)
+
+  const trackStart = TRACK_X0 + 12
+  const trackEnd = Math.max(trackStart + 40, TRACK_X1 - 8)
+  const trackW = TRACK_X1 - TRACK_X0
+  const maxTicks = trackW < 240 ? 2 : trackW < 380 ? 3 : 5
+  const timeMapper = buildFlexibleTimeMapper(allTimes, trackStart, trackEnd, maxTicks)
+  const timeToX = (ts: number) => timeMapper.toPos(Math.max(data.since, Math.min(data.now, ts)))
 
   const bundled = new Map<string, BundledEdge>()
   for (const e of data.edges) {
@@ -682,10 +714,11 @@ export function buildSheafLayout(opts: {
     const fromRow = rowById.get(fromV)
     const toRow = rowById.get(toV)
     if (!fromRow || !toRow) continue
+    const flowKind = classifyFlowKind(e.kind)
     const xBucket = Math.round(timeToX(e.at) / 22)
-    const bKey = `${fromV}>${toV}:${e.truth}:${xBucket}`
+    const bKey = `${fromV}>${toV}:${flowKind}:${e.truth}:${xBucket}`
     const prev = bundled.get(bKey)
-    if (!prev) bundled.set(bKey, { edge: e, fromRow, toRow, count: 1 })
+    if (!prev) bundled.set(bKey, { edge: e, flowKind, fromRow, toRow, count: 1 })
     else {
       prev.count++
       if (e.at >= prev.edge.at) prev.edge = e
@@ -693,18 +726,23 @@ export function buildSheafLayout(opts: {
   }
   const visEdges = [...bundled.values()].sort((a, b) => a.edge.at - b.edge.at)
 
-  const trackW = TRACK_X1 - TRACK_X0
-  const tickCount = trackW < 240 ? 2 : trackW < 380 ? 3 : days <= 1 ? 6 : days <= 7 ? 7 : 6
-  const ticks = Array.from({ length: tickCount + 1 }, (_, i) => {
-    const ts = data.since + (spanMs * i) / tickCount
-    return { ts, x: timeToX(ts), label: i === tickCount ? "now" : fmtAxisTick(ts, days) }
-  })
+  const ticks = timeMapper.ticks.map((tk, i) => ({
+    ts: tk.at,
+    x: tk.pos,
+    label: i === timeMapper.ticks.length - 1 && Math.abs(tk.at - data.now) < 60_000 ? "now" : fmtAxisTick(tk.at, days),
+    elapsed: tk.elapsed,
+  }))
+
+  // Single-human Log omits invented multi-principal rails (e389587); opt-in only when >1 human principals exist.
+  const principals: PrincipalBarLayout[] = []
 
   return {
     rows,
     rowById,
     visEdges,
     placedClients,
+    principals,
+    undatedCount,
     hasClients,
     CLIENT_X,
     BOUNDARY_X,

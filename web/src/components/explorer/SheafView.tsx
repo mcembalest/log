@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight, RefreshCw, Search, X } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { BrandMarkSvg } from "@/components/BrandMarks"
 import { openThread } from "@/components/explorer/types"
 import { SheafDetailBar, type SheafTarget } from "@/components/explorer/SheafDetailBar"
 import {
@@ -20,6 +21,9 @@ import {
   type SheafState,
   type SheafWorker,
 } from "@/components/explorer/sheaf-layout"
+import { cubicChevrons, EDGE_GRAMMAR } from "@/components/explorer/visual-grammar"
+import { VisualGrammarDefs, VisualGrammarLegend } from "@/components/explorer/VisualGrammarSvg"
+import "@/components/explorer/mesh-styles.css"
 import { openModal } from "@/lib/modals"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
@@ -302,6 +306,47 @@ export function SheafView() {
         </div>
       )}
 
+      {/* Flexible time scale notice (+ multi-principal bars ONLY when >1 distinct human principals exist) */}
+      {layout && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1 text-[11px] sm:px-4"
+          data-sheaf-axis-bar
+        >
+          <div className="flex flex-wrap items-center gap-3">
+            {layout.principals.length > 1 && (
+              <>
+                <span className="font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground">
+                  Principals
+                </span>
+                {layout.principals.map((pb) => {
+                  const barW = pb.hollow ? 12 : Math.max(3, Math.round(pb.extent * 0.72))
+                  return (
+                    <span
+                      key={pb.principal.principalId ?? "unattributed"}
+                      className="inline-flex items-center gap-1.5"
+                      title={`${pb.principal.roleLabel}: ${pb.principal.observedCount} observed events`}
+                    >
+                      <span className="font-medium text-foreground">{pb.principal.roleLabel}</span>
+                      <svg width={barW} height={12} aria-hidden="true">
+                        <rect x={0} y={0} width={barW} height={12} fill="var(--mesh-ink)" fillOpacity={0.9} />
+                      </svg>
+                    </span>
+                  )
+                })}
+              </>
+            )}
+            {layout.undatedCount > 0 && (
+              <span className="font-mono text-[10px] text-muted-foreground" data-undated-lane>
+                Undated {layout.undatedCount}
+              </span>
+            )}
+          </div>
+          <span className="font-mono text-[10px] text-muted-foreground" data-flexible-time-note>
+            time → spacing not to scale
+          </span>
+        </div>
+      )}
+
       {/* Interactive SVG Sheaf canvas */}
       <div
         ref={canvasRef}
@@ -327,10 +372,11 @@ export function SheafView() {
               preserveAspectRatio={fit ? "xMidYMid meet" : undefined}
               className={cn("block select-none", fit ? "h-full w-full" : "h-auto w-full")}
               role="img"
-              aria-label="Topos Timeline: thread hierarchy, conversation stalks, worker spurs, and cross-thread delivery curves"
+              aria-label="Topos Timeline: thread hierarchy, conversation stalks, Rex worker spurs, and typed request/support curves over flexible time"
               onClick={() => setPinned(null)}
             >
-              {/* Time-axis ticks and faint vertical gridlines */}
+              <VisualGrammarDefs prefix="sheaf-vg" />
+              {/* Flexible monotone time-axis ticks and vertical phase rules */}
               <g>
                 {layout.ticks.map((tk, i) => (
                   <g key={i}>
@@ -339,33 +385,43 @@ export function SheafView() {
                       y1={layout.metrics.topPad - 2}
                       x2={tk.x}
                       y2={layout.totalH - 6}
-                      stroke="currentColor"
-                      strokeOpacity={i === layout.ticks.length - 1 ? 0.16 : 0.06}
-                      strokeWidth={1}
+                      stroke="var(--mesh-rule)"
+                      strokeOpacity={i === layout.ticks.length - 1 ? 0.85 : 0.5}
+                      strokeWidth={0.85}
                     />
                     <text
                       x={tk.x}
-                      y={13}
+                      y={11}
                       textAnchor={i === 0 ? "start" : i === layout.ticks.length - 1 ? "end" : "middle"}
                       className="fill-muted-foreground font-mono text-[9.5px]"
                     >
                       {tk.label}
                     </text>
+                    {tk.elapsed && layout.SVG_W >= 640 && (
+                      <text
+                        x={(tk.x + layout.ticks[i - 1].x) / 2}
+                        y={21}
+                        textAnchor="middle"
+                        className="fill-muted-foreground/75 font-mono text-[8.5px]"
+                      >
+                        {tk.elapsed}
+                      </text>
+                    )}
                   </g>
                 ))}
                 {layout.hasClients && (
                   <>
                     <text x={8} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
-                      clients
+                      apps
                     </text>
                     <line
                       x1={layout.BOUNDARY_X}
                       y1={layout.metrics.topPad - 2}
                       x2={layout.BOUNDARY_X}
                       y2={layout.totalH - 6}
-                      stroke="var(--sheaf-axis)"
-                      strokeWidth={1}
-                      strokeDasharray="3 4"
+                      stroke="var(--mesh-rule-strong)"
+                      strokeWidth={1.25}
+                      strokeDasharray="4 5"
                     />
                   </>
                 )}
@@ -374,19 +430,36 @@ export function SheafView() {
                 </text>
               </g>
 
-              {/* Layer 0b: Boundary clients (Log web / PWA + real scoped MCP grants & provenance) */}
+              {/* Layer 0b: Single human glyph + boundary apps (Chrome/Log web UI + scoped MCP grants, read != send) */}
               {layout.hasClients && (
                 <g data-sheaf-clients>
+                  {layout.placedClients.length > 0 && layout.SVG_W >= 640 && (() => {
+                    const userY =
+                      layout.placedClients.reduce((s, p) => s + p.y, 0) / layout.placedClients.length
+                    return (
+                      <g data-single-user-glyph>
+                        <title>Single user across devices and apps</title>
+                        <BrandMarkSvg name="user" x={14} y={userY - 10} size={20} color="var(--mesh-ink)" />
+                        {layout.placedClients
+                          .filter((pc) => pc.client.status !== "historical")
+                          .map((pc) => (
+                            <path
+                              key={`u-${pc.client.id}`}
+                              d={`M 36 ${userY.toFixed(1)} C 54 ${userY.toFixed(1)}, 54 ${pc.y.toFixed(1)}, ${(layout.CLIENT_X - (pc.secondaryBrand ? 32 : 14)).toFixed(1)} ${pc.y.toFixed(1)}`}
+                              className="mesh-principal-strand"
+                            />
+                          ))}
+                      </g>
+                    )
+                  })()}
                   {layout.placedClients.map((pc) => {
                     const c = pc.client
                     const isWeb = c.kind === "web"
                     const isHistorical = c.status === "historical"
-                    const isConnected = c.status === "connected"
                     const isClientFocused = focusClientId === c.id
                     const touchesFocusedNode = focusNodeId != null && pc.edges.some((e) => e.targetRow.node.id === focusNodeId)
                     const anyFocus = focusClientId != null || focusNodeId != null || focusEdgeId != null || focusWorkerId != null
-                    const opacity = anyFocus ? (isClientFocused || touchesFocusedNode ? 1 : 0.18) : isHistorical ? 0.62 : 0.96
-                    const baseStroke = isWeb ? "var(--sheaf-ink)" : isHistorical ? "var(--sheaf-unk)" : "var(--sheaf-client)"
+                    const opacity = anyFocus ? (isClientFocused || touchesFocusedNode ? 1 : 0.15) : isHistorical ? 0.62 : 0.96
                     const broadScope = pc.edges.length > 8
 
                     return (
@@ -402,86 +475,145 @@ export function SheafView() {
                           setPinned((p) => (p?.kind === "client" && p.id === c.id ? null : { kind: "client", id: c.id }))
                         }}
                       >
-                        <rect x={2} y={pc.y - 10} width={layout.CLIENT_X + 6} height={20} fill="transparent" />
+                        <rect x={2} y={pc.y - 11} width={layout.CLIENT_X + 8} height={22} fill="transparent" />
                         {pc.edges.map((ce) => {
                           const targetOffset = ce.targetRow.node.id === data?.root ? layout.metrics.rootHalf + 2 : layout.metrics.roomHalf + 2.5
                           const targetX = layout.NODE_X0 + Math.min(ce.targetRow.depth, 5) * layout.STEP_X - targetOffset
-                          const x1 = layout.CLIENT_X + 5
+                          const x1 = layout.CLIENT_X + 6
                           const y1 = pc.y
                           const x2 = targetX
                           const y2 = ce.targetRow.y
                           const cx1 = layout.BOUNDARY_X + 2
                           const cx2 = Math.max(layout.BOUNDARY_X + 4, x2 - 18)
-                          const d = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`
                           const isEdgeHist = ce.edgeKind === "historical"
-                          const isEdgeSolid = ce.edgeKind === "web" || ce.edgeKind === "active"
-                          const edgeStroke = isEdgeHist ? "var(--sheaf-unk)" : baseStroke
-                          const edgeDash = isEdgeSolid ? undefined : isEdgeHist ? "2 3.5" : "4 3"
                           const edgeHighlight = isClientFocused || focusNodeId === ce.targetRow.node.id
-                          const edgeOpacity = edgeHighlight
-                            ? 0.96
-                            : broadScope && !isEdgeSolid
-                              ? 0.16
-                              : isEdgeSolid
-                                ? 0.82
-                                : isEdgeHist
-                                  ? 0.52
-                                  : 0.65
+
+                          if (isWeb) {
+                            const d = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`
+                            return (
+                              <g key={`ce-${c.id}-${ce.targetRow.node.id}`}>
+                                <path
+                                  d={d}
+                                  fill="none"
+                                  stroke="var(--mesh-ink)"
+                                  strokeWidth={edgeHighlight ? 2.4 : 2}
+                                  strokeOpacity={edgeHighlight ? 0.96 : 0.82}
+                                  vectorEffect="non-scaling-stroke"
+                                />
+                                <path d={`M ${x2 + 1.5} ${y2} L ${x2 - 4.5} ${y2 - 2.8} V ${y2 + 2.8} Z`} fill="var(--mesh-ink)" />
+                              </g>
+                            )
+                          }
+
+                          if (isEdgeHist) {
+                            // Historical (no active grant) stub stops short of the gate with a hollow circle.
+                            const stubX = Math.min(layout.BOUNDARY_X - 6, x1 + 26)
+                            return (
+                              <g key={`ce-${c.id}-${ce.targetRow.node.id}`}>
+                                <line
+                                  x1={x1}
+                                  y1={y1}
+                                  x2={stubX}
+                                  y2={y1}
+                                  stroke="var(--mesh-muted)"
+                                  strokeWidth={1.5}
+                                  strokeDasharray="2 4"
+                                  strokeOpacity={0.62}
+                                />
+                                <circle cx={stubX + 2} cy={y1} r={2.4} fill="var(--background)" stroke="var(--mesh-muted)" strokeWidth={1.3} />
+                              </g>
+                            )
+                          }
+
+                          // Active MCP grant: render separate scoped-read (dashed) and scoped-send (solid) paths.
+                          const dRead = `M ${x1} ${y1 - (ce.canSend ? 2.5 : 0)} C ${cx1} ${y1 - (ce.canSend ? 2.5 : 0)}, ${cx2} ${y2 - (ce.canSend ? 2.2 : 0)}, ${x2} ${y2 - (ce.canSend ? 2.2 : 0)}`
+                          const dSend = `M ${x1} ${y1 + 2.5} C ${cx1} ${y1 + 2.5}, ${cx2} ${y2 + 2.2}, ${x2} ${y2 + 2.2}`
+                          const readOpacity = edgeHighlight ? 0.92 : broadScope ? 0.16 : 0.72
+                          const sendOpacity = edgeHighlight ? 0.98 : 0.88
                           return (
                             <g key={`ce-${c.id}-${ce.targetRow.node.id}`}>
                               <path
-                                d={d}
+                                d={dRead}
                                 fill="none"
-                                stroke={edgeStroke}
-                                strokeWidth={edgeHighlight ? 1.9 : broadScope ? 0.9 : isEdgeSolid ? 1.5 : 1.15}
-                                strokeDasharray={edgeDash}
-                                strokeOpacity={edgeOpacity}
+                                stroke="var(--mesh-scope)"
+                                strokeWidth={edgeHighlight ? 1.85 : broadScope ? 0.95 : 1.5}
+                                strokeDasharray="4 3.5"
+                                strokeOpacity={readOpacity}
+                                vectorEffect="non-scaling-stroke"
                               />
-                              {(!broadScope || edgeHighlight) &&
-                                (isEdgeSolid ? (
-                                  <path d={`M ${x2 + 1.5} ${y2} L ${x2 - 4} ${y2 - 2.6} V ${y2 + 2.6} Z`} fill={edgeStroke} fillOpacity={edgeHighlight ? 1 : 0.85} />
-                                ) : isEdgeHist ? (
-                                  <circle cx={x2 - 1} cy={y2} r={2} fill="var(--background)" stroke={edgeStroke} strokeWidth={1.2} />
-                                ) : (
-                                  <path d={`M ${x2 - 3.5} ${y2 - 2.4} L ${x2 + 1} ${y2} L ${x2 - 3.5} ${y2 + 2.4}`} fill="none" stroke={edgeStroke} strokeWidth={1.25} />
-                                ))}
+                              {(!broadScope || edgeHighlight) && (
+                                <path
+                                  d={`M ${x2 + 1} ${y2 - (ce.canSend ? 2.2 : 0)} L ${x2 - 3.6} ${y2 - (ce.canSend ? 2.2 : 0) - 2.1} V ${y2 - (ce.canSend ? 2.2 : 0) + 2.1} Z`}
+                                  fill="var(--mesh-scope)"
+                                  fillOpacity={readOpacity}
+                                />
+                              )}
+                              {ce.canSend && (
+                                <>
+                                  <path
+                                    d={dSend}
+                                    fill="none"
+                                    stroke="var(--mesh-scope)"
+                                    strokeWidth={edgeHighlight ? 2.4 : 2.1}
+                                    strokeOpacity={sendOpacity}
+                                    vectorEffect="non-scaling-stroke"
+                                  />
+                                  <path
+                                    d={`M ${x2 + 1.5} ${y2 + 2.2} L ${x2 - 4.2} ${y2 + 2.2 - 2.6} V ${y2 + 2.2 + 2.6} Z`}
+                                    fill="var(--mesh-scope)"
+                                    fillOpacity={sendOpacity}
+                                  />
+                                </>
+                              )}
                             </g>
                           )
                         })}
 
-                        {isWeb ? (
-                          <rect
-                            x={layout.CLIENT_X - 3.5}
-                            y={pc.y - 3.5}
-                            width={7}
-                            height={7}
-                            rx={1.5}
-                            fill={baseStroke}
-                          />
+                        {pc.brand ? (
+                          <g>
+                            <title>{pc.displayLabel}</title>
+                            <BrandMarkSvg
+                              name={pc.brand}
+                              x={layout.CLIENT_X - 10}
+                              y={pc.y - 9}
+                              size={18}
+                              color={isHistorical ? "var(--mesh-muted)" : "var(--mesh-ink)"}
+                            />
+                            {pc.secondaryBrand && !layout.metrics.compact && (
+                              <BrandMarkSvg
+                                name={pc.secondaryBrand}
+                                x={layout.CLIENT_X - 30}
+                                y={pc.y - 8}
+                                size={16}
+                                mono
+                                color="var(--mesh-ink)"
+                              />
+                            )}
+                          </g>
                         ) : (
-                          <circle
-                            cx={layout.CLIENT_X}
-                            cy={pc.y}
-                            r={3.5}
-                            fill={isConnected ? baseStroke : "var(--background)"}
-                            stroke={baseStroke}
-                            strokeWidth={1.6}
-                            strokeDasharray={isHistorical ? "2 2" : undefined}
-                          />
+                          <>
+                            <circle
+                              cx={layout.CLIENT_X}
+                              cy={pc.y}
+                              r={3.5}
+                              fill={isHistorical ? "var(--background)" : "var(--mesh-scope)"}
+                              stroke={isHistorical ? "var(--mesh-muted)" : "var(--mesh-scope)"}
+                              strokeWidth={1.6}
+                            />
+                            <text
+                              x={layout.CLIENT_X - 8}
+                              y={pc.y + 3}
+                              textAnchor="end"
+                              fontSize={layout.metrics.compact ? 9.5 : 10.5}
+                              className={cn(
+                                isWeb ? "font-semibold" : "font-medium",
+                                isClientFocused ? "fill-foreground underline" : isHistorical ? "fill-muted-foreground italic" : "fill-foreground/90",
+                              )}
+                            >
+                              {trunc(pc.displayLabel, layout.metrics.clientMaxChars)}
+                            </text>
+                          </>
                         )}
-
-                        <text
-                          x={layout.CLIENT_X - 8}
-                          y={pc.y + 3}
-                          textAnchor="end"
-                          fontSize={layout.metrics.compact ? 9.5 : 10.5}
-                          className={cn(
-                            isWeb ? "font-semibold" : "font-medium",
-                            isClientFocused ? "fill-foreground underline" : isHistorical ? "fill-muted-foreground italic" : "fill-foreground/90",
-                          )}
-                        >
-                          {trunc(c.label, layout.metrics.clientMaxChars)}
-                        </text>
                       </g>
                     )
                   })}
@@ -600,11 +732,13 @@ export function SheafView() {
                     const xShoulderR = Math.max(xMid + 3, xEnd - shoulder)
                     const isFocused = focusWorkerId === w.id || focusNodeId === r.node.id
                     const isDimmed = (focusNodeId != null || focusEdgeId != null || focusWorkerId != null || focusClientId != null) && !isFocused
-                    const color = failedW ? "#dc2626" : "var(--sheaf-teal)"
+                    const dispatchColor = failedW ? "var(--mesh-alert)" : "var(--mesh-request)"
+                    const runColor = failedW ? "var(--mesh-alert)" : "var(--mesh-ink)"
+                    const returnColor = failedW ? "var(--mesh-alert)" : "var(--mesh-support)"
                     return (
                       <g
                         key={`w-${w.id}`}
-                        opacity={isDimmed ? 0.14 : 0.92}
+                        opacity={isDimmed ? 0.15 : 0.94}
                         className="cursor-pointer transition-opacity duration-150"
                         onMouseEnter={() => setHovered({ kind: "worker", worker: w })}
                         onMouseLeave={() => setHovered((h) => (h?.kind === "worker" && h.worker.id === w.id ? null : h))}
@@ -613,11 +747,20 @@ export function SheafView() {
                           openWorker(w)
                         }}
                       >
+                        {/* Split worker spur (Opus §3): solid request dispatch -> dotted ink run -> support return */}
                         <path
-                          d={`M ${xStart} ${r.y} C ${xStart + 5} ${r.y}, ${xStart + 3} ${ySpur}, ${xShoulderL} ${ySpur} H ${xMid}`}
+                          d={`M ${xStart} ${r.y} C ${xStart + 5} ${r.y}, ${xStart + 3} ${ySpur}, ${xShoulderL} ${ySpur}`}
                           fill="none"
-                          stroke={color}
-                          strokeWidth={m.compact ? 1.15 : 1.5}
+                          stroke={dispatchColor}
+                          strokeWidth={m.compact ? 1.4 : 1.85}
+                        />
+                        <line
+                          x1={xShoulderL}
+                          y1={ySpur}
+                          x2={xMid}
+                          y2={ySpur}
+                          stroke={runColor}
+                          strokeWidth={m.compact ? 1.25 : 1.65}
                           strokeDasharray="2.5 3"
                         />
                         {!running && (
@@ -625,26 +768,34 @@ export function SheafView() {
                             <path
                               d={`M ${xMid} ${ySpur} H ${xShoulderR} C ${xEnd - 3} ${ySpur}, ${xEnd - 5} ${r.y}, ${xEnd} ${r.y}`}
                               fill="none"
-                              stroke={color}
-                              strokeWidth={m.compact ? 1.3 : 1.7}
+                              stroke={returnColor}
+                              strokeWidth={m.compact ? 1.4 : 1.85}
                             />
-                            <circle cx={xEnd} cy={r.y} r={m.spurNodeR * 0.78} fill={color} />
+                            <path
+                              d={`M ${xEnd + 1} ${r.y} L ${xEnd - 4} ${r.y - 2.5} V ${r.y + 2.5} Z`}
+                              fill="var(--background)"
+                              stroke={returnColor}
+                              strokeWidth={1.2}
+                            />
                           </>
                         )}
-                        <circle cx={xStart} cy={r.y} r={m.spurNodeR * 0.72} fill="var(--background)" stroke={color} strokeWidth={1.2} />
+                        <circle cx={xStart} cy={r.y} r={m.spurNodeR * 0.72} fill={dispatchColor} />
                         {running && (
                           <circle
                             cx={xMid}
                             cy={ySpur}
                             r={m.spurNodeR * 2}
                             fill="none"
-                            stroke={color}
+                            stroke={dispatchColor}
                             strokeOpacity={0.35}
                             strokeWidth={1.2}
                             className="animate-pulse"
                           />
                         )}
-                        <circle cx={xMid} cy={ySpur} r={m.spurNodeR} fill="var(--background)" stroke={color} strokeWidth={m.compact ? 1.25 : 1.65} />
+                        <circle cx={xMid} cy={ySpur} r={m.spurNodeR} fill="var(--background)" stroke={runColor} strokeWidth={m.compact ? 1.25 : 1.65} />
+                        {w.lane === 0 && !m.compact && (
+                          <BrandMarkSvg name="rex" x={xMid - 6} y={ySpur - 15} size={12} color="var(--mesh-ink)" />
+                        )}
                         <path d={`M ${xStart} ${r.y} L ${xMid} ${ySpur} L ${xEnd} ${r.y}`} fill="none" stroke="transparent" strokeWidth={10} />
                       </g>
                     )
@@ -652,11 +803,12 @@ export function SheafView() {
                 )}
               </g>
 
-              {/* Layer 4: Cross-branch curves styled by delivery state */}
+              {/* Layer 4: Cross-branch curves typed by Request / Support / Handoff / Context */}
               <g>
-                {layout.visEdges.map(({ edge, fromRow, toRow, count }, idx) => {
+                {layout.visEdges.map(({ edge, flowKind, fromRow, toRow, count }, idx) => {
                   const m = layout.metrics
-                  const meta = TRUTH_META[edge.truth]
+                  const truthMeta = TRUTH_META[edge.truth]
+                  const grammar = EDGE_GRAMMAR[flowKind]
                   const xBase = layout.timeToX(edge.at)
                   const x1 = Math.min(layout.TRACK_X1 - 24, xBase)
                   const dx = Math.min(34, Math.max(14, Math.abs(toRow.y - fromRow.y) * 0.14))
@@ -676,19 +828,24 @@ export function SheafView() {
                       ? 0.92
                       : edge.truth === "incorporated"
                         ? isOlder
-                          ? 0.25
-                          : 0.7
+                          ? 0.34
+                          : 0.84
                         : isOlder
-                          ? 0.18
-                          : 0.48
-                  const opacity = anyFocus ? (exact || incident ? 1 : 0.08) : baseOpacity
-                  const baseW = m.compact ? (edge.truth === "incorporated" ? 1.45 : 1.2) : edge.truth === "incorporated" ? 1.8 : 1.5
-                  const strokeW = exact || incident ? 2.2 : count > 2 ? baseW + 0.35 : baseW
+                          ? 0.26
+                          : 0.64
+                  const opacity = anyFocus ? (exact || incident ? 1 : 0.15) : baseOpacity
+                  const baseW = m.compact
+                    ? Math.max(1.35, grammar.width * 0.56)
+                    : Math.max(1.75, grammar.width * 0.78)
+                  const strokeW = exact || incident ? baseW + 0.65 : count > 2 ? baseW + 0.35 : baseW
+                  const strokeDash = edge.truth === "queued" || edge.truth === "submitted" ? truthMeta.dash : grammar.dash
+                  const chevrons = grammar.chevrons ? cubicChevrons(x1, y1, cx1, y1, cx2, y2, x2, y2, 40) : []
 
                   return (
                     <g
                       key={edge.id}
                       opacity={opacity}
+                      data-flow={flowKind}
                       className="cursor-pointer transition-opacity duration-150"
                       onMouseEnter={() => setHovered({ kind: "edge", edge })}
                       onMouseLeave={() => setHovered((h) => (h?.kind === "edge" && h.edge.id === edge.id ? null : h))}
@@ -698,21 +855,35 @@ export function SheafView() {
                       }}
                     >
                       <path d={d} fill="none" stroke="var(--background)" strokeWidth={strokeW + m.haloPad} pathLength={100} strokeDasharray="0 12 76 100" />
-                      <path d={d} fill="none" stroke={meta.stroke} strokeWidth={strokeW} strokeDasharray={meta.dash} />
-                      <circle cx={x1} cy={y1} r={m.compact ? 2.1 : 2.6} fill={meta.stroke} />
-                      {meta.capDot ? (
-                        <circle cx={x2} cy={y2} r={m.compact ? 2.5 : 3.1} fill="var(--background)" stroke={meta.stroke} strokeWidth={1.5} />
-                      ) : meta.filledHead ? (
+                      <path d={d} fill="none" stroke={grammar.strokeVar} strokeWidth={strokeW} strokeDasharray={strokeDash} vectorEffect="non-scaling-stroke" />
+                      {chevrons.map((ch, ci) => (
+                        <path
+                          key={ci}
+                          d="M -2.2 -1.8 L 1.2 0 L -2.2 1.8"
+                          transform={`translate(${ch.x.toFixed(1)}, ${ch.y.toFixed(1)}) rotate(${ch.deg.toFixed(1)})`}
+                          fill="none"
+                          stroke="var(--background)"
+                          strokeWidth={1.2}
+                          strokeLinecap="round"
+                        />
+                      ))}
+                      {grammar.startDot === "filled" && (
+                        <circle cx={x1} cy={y1} r={m.compact ? 2.1 : 2.6} fill={grammar.strokeVar} />
+                      )}
+                      {truthMeta.capDot ? (
+                        <circle cx={x2} cy={y2} r={m.compact ? 2.5 : 3.1} fill="var(--background)" stroke={grammar.strokeVar} strokeWidth={1.5} />
+                      ) : grammar.endMark === "open-tri" ? (
                         <path
                           d={`M ${x2 + m.arrowLen - 0.5} ${y2} L ${x2 - m.arrowLen} ${y2 - m.arrowHalfH} V ${y2 + m.arrowHalfH} Z`}
-                          fill={meta.stroke}
+                          fill="var(--background)"
+                          stroke={grammar.strokeVar}
+                          strokeWidth={1.4}
+                          strokeLinejoin="round"
                         />
                       ) : (
                         <path
-                          d={`M ${x2 - m.arrowLen} ${y2 - m.arrowHalfH} L ${x2 + 1.5} ${y2} L ${x2 - m.arrowLen} ${y2 + m.arrowHalfH}`}
-                          fill="none"
-                          stroke={meta.stroke}
-                          strokeWidth={1.45}
+                          d={`M ${x2 + m.arrowLen - 0.5} ${y2} L ${x2 - m.arrowLen} ${y2 - m.arrowHalfH} V ${y2 + m.arrowHalfH} Z`}
+                          fill={grammar.strokeVar}
                         />
                       )}
                       {count > 1 && (exact || incident) && (
@@ -931,6 +1102,10 @@ export function SheafView() {
             </svg>
           </div>
         )}
+      </div>
+
+      <div className="border-t border-border/60 bg-background/90 px-3 py-1.5 sm:px-4">
+        <VisualGrammarLegend items={["direct", "read", "send", "unconnected", "request", "support", "handoff"]} />
       </div>
 
       <SheafDetailBar

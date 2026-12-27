@@ -4,6 +4,7 @@
 import { useMemo } from "react"
 import { ArrowUpRight, FileText, Folder, FolderTree, Layers, ListTodo, X } from "lucide-react"
 import { openArtifact, useArtifactCatalog } from "@/components/ArtifactCard"
+import { BrandMark } from "@/components/BrandMarks"
 import {
   formatTruthSummary,
   type MeshLink,
@@ -25,9 +26,11 @@ export interface InspectorHistoryItem {
   t: string
 }
 
-const kindTone = (kind: MeshPacketKind | "think"): "accent" | "alert" | "ink" => {
-  if (kind === "mcp" || kind === "think") return "accent"
-  if (kind === "ask" || kind === "worker") return "alert"
+const kindTone = (kind: MeshPacketKind | "think"): "accent" | "alert" | "ink" | "request" | "support" | "scope" => {
+  if (kind === "think") return "accent"
+  if (kind === "mcp") return "scope"
+  if (kind === "ask" || kind === "worker") return "request"
+  if (kind === "report") return "support"
   return "ink"
 }
 
@@ -92,10 +95,12 @@ export function OrganInspector({
     <aside className="mesh-inspector" aria-label={`${node.label} inspector`} data-mesh-inspector>
       <div className="mesh-ins-head">
         <div className="min-w-0">
-          <div className="mesh-ins-title">
-            {node.label}
-            {node.cid ? <span className="ml-1.5 font-mono text-xs text-muted-foreground">#{node.cid}</span> : null}
-            {node.vsm ? <span className="ml-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">{node.vsm}</span> : null}
+          <div className="mesh-ins-title inline-flex items-center gap-1.5">
+            {node.brand && <BrandMark name={node.brand} size={18} />}
+            {node.secondaryBrand && <BrandMark name={node.secondaryBrand} size={16} mono />}
+            <span>{node.label}</span>
+            {node.cid ? <span className="ml-1 font-mono text-xs text-muted-foreground">#{node.cid}</span> : null}
+            {node.vsm ? <span className="ml-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">{node.vsm}</span> : null}
           </div>
           <div className="mesh-ins-sub">{node.role}</div>
         </div>
@@ -142,10 +147,39 @@ export function OrganInspector({
         </div>
       </div>
 
-      {/* Scopes, boundary state, and McCallum real counts */}
+      {/* Separate Read / Send scope rows (read != send) + config error surfacing */}
+      {(node.scopeRead || node.scopeSend || node.configError) && (
+        <div className="flex flex-col gap-1.5 border-b border-border/70 bg-muted/30 px-3 py-2 text-[11px]" data-inspector-grants>
+          {node.configError && (
+            <div className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 font-mono text-[10.5px] text-destructive" data-config-error>
+              Config error: {node.configError}
+            </div>
+          )}
+          {node.scopeRead && (
+            <div className="flex items-center justify-between gap-2" data-grant-row="read">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Read grant</span>
+              <span className="mesh-pill" data-tone="scope">{node.scopeRead}</span>
+            </div>
+          )}
+          {node.scopeSend && (
+            <div className="flex items-center justify-between gap-2" data-grant-row="send">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Send grant</span>
+              <span className="mesh-pill" data-tone={node.configError ? "alert" : node.status === "active" ? "scope" : undefined}>
+                {node.scopeSend}
+              </span>
+            </div>
+          )}
+          {node.clientId && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Grant ID</span>
+              <span className="font-mono text-[10.5px] text-muted-foreground">{node.clientId}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Boundary state and McCallum real counts */}
       <div className="mesh-ins-scopes">
-        {node.scopeRead && <span className="mesh-pill" data-tone={node.status === "active" ? "accent" : undefined}>{node.scopeRead}</span>}
-        {node.scopeSend && <span className="mesh-pill">{node.scopeSend}</span>}
         {node.status === "historical" && <span className="mesh-pill">historical (no grant)</span>}
         {node.zone === "unconnected" && <span className="mesh-pill">unconnected</span>}
         {m && m.turns > 0 && <span className="mesh-pill">{m.turns} turns</span>}
