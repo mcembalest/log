@@ -23,7 +23,7 @@ export type PlaceDef = {
 	backup?: string;
 };
 
-export type PlaceKey = "state" | "library" | "ref" | "shopping" | "artifacts" | "log" | "code" | "workers";
+export type PlaceKey = "state" | "library" | "ref" | "shopping" | "artifacts" | "log" | "code" | "workers" | "fkit";
 
 // Resolve the active Library folder relative to $HOME:
 // 1. Explicit non-default places.library wins.
@@ -62,6 +62,7 @@ const DEFAULTS: Record<PlaceKey, PlaceDef> = {
 	log: { path: "Code/log", aliases: ["Code/log-server"], backup: "rexcel" },
 	code: { path: "Code", aliases: [], root: true },
 	workers: { path: "Workers", aliases: [] },
+	fkit: { path: "Code/fkit", aliases: [] },
 };
 
 bootstrapConfig();
@@ -93,7 +94,7 @@ export const PLACES: Record<PlaceKey, PlaceDef> = Object.fromEntries(
 // A place as ~/…, and text (prompts, listener notes) with the design's default places rewritten to this instance's.
 export const tilde = (key: PlaceKey | string): string => `~/${PLACES[key as PlaceKey].path}`;
 export const placed = (text: string): string =>
-	(["log", "artifacts", "library", "ref", "workers"] as const).reduce(
+	(["log", "artifacts", "library", "ref", "workers", "fkit"] as const).reduce(
 		(t, k) => (DEFAULTS[k].path === PLACES[k].path ? t : t.replace(new RegExp(`~/${DEFAULTS[k].path}(?=[/\\s\`'".,;:)]|$)`, "g"), tilde(k))),
 		text,
 	);
@@ -121,6 +122,20 @@ export const resolvePlaceAlias = (absPath: string, home = homedir()): string | u
 const abs = (p: string, home: string): string => join(home, p);
 export const placePath = (key: PlaceKey | string, home = homedir()): string =>
 	abs(key === "library" || key === "ref" ? libraryRelFor(home) : PLACES[key as PlaceKey].path, home);
+
+// Optional fkit checkout root (requires an `fk` entry point); undefined when absent so Log has zero hard dependency on fkit.
+export const fkitRoot = (home = homedir(), exists: (p: string) => boolean = existsSync): string | undefined => {
+	const dir = placePath("fkit", home);
+	return exists(join(dir, "fk")) ? dir : undefined;
+};
+
+// Exists-gated PATH entries for fkit (`<fkit>/bin`, `<fkit>`), or [] when fkit is absent.
+export const fkitPathEntries = (home = homedir(), exists: (p: string) => boolean = existsSync): string[] => {
+	const root = fkitRoot(home, exists);
+	if (!root) return [];
+	const bin = join(root, "bin");
+	return [...(exists(bin) ? [bin] : []), root];
+};
 export const roots = (home = homedir()): string[] => [
 	...new Set(
 		(Object.entries(PLACES) as [PlaceKey, PlaceDef][])

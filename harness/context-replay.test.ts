@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { harnessText, memoryText, preambleText, rexcelText } from "./prompt.ts";
+import { harnessText, memoryText, preambleText, rexcelText, threadShellEnv } from "./prompt.ts";
+import { fkitPathEntries, fkitRoot, placePath } from "../server/places.ts";
 import { bashCap } from "./codemode.ts";
 import { compactionText, threadTodos } from "./compaction.ts";
 import { buildView, COLD_GAP_MS } from "./view.ts";
@@ -302,3 +303,57 @@ test(
 		keysDb.close();
 	}),
 );
+
+test("optional fkit integration is exists-gated across places, thread shell env, and harness prompt", withHome((fakeHome) => {
+		const fkitDir = placePath("fkit", fakeHome);
+		const fkitBin = join(fkitDir, "bin");
+
+		// Absent on disk: zero hard dependency, PATH untouched, prompt omits fk hint.
+		assert.equal(fkitRoot(fakeHome), undefined);
+		assert.deepEqual(fkitPathEntries(fakeHome), []);
+		assert.deepEqual(
+			threadShellEnv({ conversationId: 128950, baseEnv: { PATH: "/usr/bin:/bin", HOME: fakeHome } }),
+			{ REXCEL_THREAD: "128950", LOG_THREAD: "128950" },
+		);
+		const withoutFkit = harnessText({
+			agent: { model: "synthetic-model" },
+			harnesses: { describe: () => "Model: synthetic." },
+			dbPath: "/tmp/synthetic-log/log.sqlite",
+			PORT: 4747,
+			LAUNCHD: false,
+			SERVER_LABEL: "test.log.server",
+			fkit: false,
+		});
+		assert.doesNotMatch(withoutFkit, /fk why/);
+
+		// Present with fk only: exposes fkit root on PATH after system dirs (no shadowing).
+		mkdirSync(fkitDir, { recursive: true });
+		writeFileSync(join(fkitDir, "fk"), "#!/bin/sh\n");
+		assert.equal(fkitRoot(fakeHome), fkitDir);
+		assert.deepEqual(fkitPathEntries(fakeHome), [fkitDir]);
+		assert.deepEqual(
+			threadShellEnv({ conversationId: 17437, baseEnv: { PATH: "/usr/bin:/bin", HOME: fakeHome } }),
+			{ REXCEL_THREAD: "17437", LOG_THREAD: "17437", PATH: `/usr/bin:/bin:${fkitDir}` },
+		);
+
+		// Present with fk + bin: appends bin and root, deduplicating existing PATH entries.
+		mkdirSync(fkitBin, { recursive: true });
+		assert.deepEqual(fkitPathEntries(fakeHome), [fkitBin, fkitDir]);
+		assert.deepEqual(
+			threadShellEnv({ conversationId: "17437", baseEnv: { PATH: `/usr/bin:${fkitBin}`, HOME: fakeHome } }),
+			{ REXCEL_THREAD: "17437", LOG_THREAD: "17437", PATH: `/usr/bin:${fkitBin}:${fkitDir}` },
+		);
+
+		// Conditional 1-line prompt hint appears only when fk is present and never dumps the catalog.
+		const withFkit = harnessText({
+			agent: { model: "synthetic-model" },
+			harnesses: { describe: () => "Model: synthetic." },
+			dbPath: "/tmp/synthetic-log/log.sqlite",
+			PORT: 4747,
+			LAUNCHD: false,
+			SERVER_LABEL: "test.log.server",
+			fkit: true,
+		});
+		assert.match(withFkit, /`fk`/);
+		assert.match(withFkit, /`fk why <path>`/);
+	}));

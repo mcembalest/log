@@ -1,8 +1,45 @@
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { conf } from "../server/config.ts";
 import { installation } from "../server/installation.ts";
-import { placed } from "../server/places.ts";
+import { fkitPathEntries, fkitRoot, placed } from "../server/places.ts";
 import { MAIN, ORGANS } from "../server/organs.ts";
+
+// Per-thread shell environment: REXCEL_THREAD routes `rexcel run` notes, LOG_THREAD attributes fkit calls,
+// and exists-gated fkit PATH entries append `<fkit>/bin` and `<fkit>` without shadowing system binaries.
+export const threadShellEnv = ({
+	conversationId,
+	baseEnv = process.env,
+	home = baseEnv.HOME || homedir(),
+	exists = existsSync,
+}: {
+	conversationId?: string | number;
+	baseEnv?: NodeJS.ProcessEnv;
+	home?: string;
+	exists?: (p: string) => boolean;
+} = {}): Record<string, string> => {
+	const out: Record<string, string> = {};
+	const key = conversationId === undefined || conversationId === null ? "" : String(conversationId);
+	if (key) {
+		out.REXCEL_THREAD = key;
+		out.LOG_THREAD = key;
+	}
+	const fkitDirs = fkitPathEntries(home, exists);
+	if (fkitDirs.length) {
+		const parts = (baseEnv.PATH ?? "").split(":").filter(Boolean);
+		const seen = new Set(parts);
+		for (const dir of fkitDirs) {
+			if (!seen.has(dir)) {
+				parts.push(dir);
+				seen.add(dir);
+			}
+		}
+		const nextPath = parts.join(":");
+		if (nextPath !== (baseEnv.PATH ?? "")) out.PATH = nextPath;
+	}
+	return out;
+};
 
 export const preambleText = () =>
 	(installation.preamble || "You are the user's Log.") + " Be brief. Keep independent goals alive when they add another. Apply corrections and stops only to the intended work. " +
@@ -38,7 +75,10 @@ const configProprioception = (home: string): string => {
 	}
 };
 
-export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL, home }: { agent: any; harnesses: any; dbPath: string; PORT: number | string; LAUNCHD: boolean; SERVER_LABEL: string; home?: string }) => placed(
+const fkitHint = (present: boolean): string =>
+	present ? " Reusable typed shell functions live in `fk` (run `fk` to list, `fk why <path>` for provenance) rather than bespoke wrapper CLIs." : "";
+
+export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL, home, fkit }: { agent: any; harnesses: any; dbPath: string; PORT: number | string; LAUNCHD: boolean; SERVER_LABEL: string; home?: string; fkit?: boolean }) => placed(
 	`Log is a TypeScript server built on Pi Durable. ` +
 	`${harnesses.describe(agent.model).trimEnd()} ` +
 	configProprioception(home ?? dirname(dbPath)) +
@@ -51,7 +91,8 @@ export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LA
 	`Restarting Rex can interrupt running jobs. Check active jobs before a restart. ` +
 	(installation.development || "Develop shared features in this repository. Keep personal integrations and data in the local installation. Test the change, coordinate authorized deployments and verify the running revision before reporting success.") + " " +
 	`Started in ${process.cwd()}. ` +
-	`Codemode is the suggested interface for multi-step tools, SQL, loops, MCP servers and other models: compose the steps in one script and keep intermediate results out of context until a judgment needs you. For a single call (\`tell\`, \`artifact\`, \`todo\`, \`read\`, \`edit\`, \`bash\`), call the tool directly.`);
+	`Codemode is the suggested interface for multi-step tools, SQL, loops, MCP servers and other models: compose the steps in one script and keep intermediate results out of context until a judgment needs you. For a single call (\`tell\`, \`artifact\`, \`todo\`, \`read\`, \`edit\`, \`bash\`), call the tool directly.` +
+	fkitHint(fkit ?? Boolean(fkitRoot())));
 
 export const memoryText = (dbPath: string) => placed(
 	"Long-term memory is the `memory` table in log.sqlite (tools.memory: list, read, search, write with cites). " +
