@@ -749,7 +749,7 @@ blockquote.lead {
  <a href="#architecture">Architecture</a>
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
  <a href="#models">Models and workers</a>
- <a href="#config-reference">Configuration <span>134 settings</span></a>
+ <a href="#config-reference">Configuration <span>137 settings</span></a>
  <a href="#module-reference">Module reference <span>112 modules</span></a>
  </div>
  <footer>
@@ -906,7 +906,7 @@ return { s1: s1.answers.keep.choice, s2: s2.text, model: s2.model };</code></pre
 <section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code> · 134 settings</p>
+ <p class="lead"><code>config.json</code> · 137 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -935,9 +935,15 @@ bun server/config.ts apply my.json</code></pre></div>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Visual identity</h1>
  <p class="lead">Root colors, typography, and arrangement style shared by all artifacts, live blocks, and Design Kit</p><article>
    <h2 id="visual.preset"><a href="#visual.preset">visual.preset</a></h2>
-   <p>Base palette, typography, and arrangement style inherited by every artifact and live block.</p>
-   <div class="meta">Type <code>choice</code> Default <code>&quot;editorial&quot;</code></div>
-   <div class="meta">Options <code>editorial</code> <code>studio</code> <code>high-contrast</code></div>
+   <p>Id of the active scheme: a built-in (editorial, studio, high-contrast), one from &lt;instance&gt;/schemes.json, or one in visual.schemes. Inherited by every artifact and live block.</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;editorial&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.schemes"><a href="#visual.schemes">visual.schemes</a></h2>
+   <p>JSON array of custom schemes ({ id, label, base?, layout, radius, light: {...}, dark: {...}, fonts }) ranked ahead of the built-ins; each compiles to its own [data-scheme] scope.</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
    </article>
 <article>
    <h2 id="visual.layout"><a href="#visual.layout">visual.layout</a></h2>
@@ -1030,6 +1036,12 @@ bun server/config.ts apply my.json</code></pre></div>
 
    </article>
 <article>
+   <h2 id="visual.light.alert"><a href="#visual.light.alert">visual.light.alert</a></h2>
+   <p>Light alert / destructive color (empty uses scheme).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
    <h2 id="visual.light.viz"><a href="#visual.light.viz">visual.light.viz</a></h2>
    <p>Comma-separated light chart colors --viz-1..7 (empty uses preset).</p>
    <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
@@ -1068,6 +1080,12 @@ bun server/config.ts apply my.json</code></pre></div>
 <article>
    <h2 id="visual.dark.accent"><a href="#visual.dark.accent">visual.dark.accent</a></h2>
    <p>Dark primary accent &amp; highlight color (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.alert"><a href="#visual.dark.alert">visual.dark.alert</a></h2>
+   <p>Dark alert / destructive color (empty uses scheme).</p>
    <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
 
    </article>
@@ -1892,7 +1910,7 @@ Kept in its own tiny file so state.ts and config.ts never cycle with places.ts.<
   2. LOG_INSTANCE (explicit private instance dir),
   3. &lt;LOG_HOME&gt;/instance (default: ~/.log-server/instance),
   4. legacy &lt;repo&gt;/installation/ if present.</p>
-  <details><summary>Exports (8)</summary><code>UiPrefs</code> <code>resolveInstanceDir</code> <code>readInstallation</code> <code>readUiPrefs</code> <code>instanceDir</code> <code>installation</code> <code>uiPrefs</code> <code>isRelay</code></details>
+  <details><summary>Exports (13)</summary><code>UiPrefs</code> <code>resolveInstanceDir</code> <code>readInstallation</code> <code>readUiPrefs</code> <code>VisualSchemesFile</code> <code>readVisualSchemesFile</code> <code>readVisualSchemes</code> <code>instanceDir</code> <code>installation</code> <code>uiPrefs</code> <code>instanceSchemes</code> <code>instanceDefaultScheme</code> <code>isRelay</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/installation.ts">View source ↗</a></article>
 <article>
   <h2 id="server/integrations.ts"><a href="#server/integrations.ts">server/integrations.ts</a></h2>

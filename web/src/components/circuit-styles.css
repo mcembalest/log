@@ -25,8 +25,8 @@
  * re-derives them from its own identity variables; `:root` supplies defaults for circuit parts that render
  * outside a circuit root (e.g. tool boxes in the plain string diagram). All zero specificity, ordered below.
  */
-:where(:root, .log-circuit, [data-scheme], [data-visual-surface]) {
-  /* Host app (shadcn) has no --fg / --surface; Log identity scopes define them. */
+:where(:root) {
+  /* Host app (shadcn) has no --fg / --surface; Log identity hostCss overrides these on :root once loaded. */
   --circuit-ink: var(--fg, var(--foreground, #141414));
   --circuit-muted: var(--muted-foreground, #6b6b6b);
   --circuit-surface: var(--surface, var(--background, #ffffff));
@@ -39,24 +39,22 @@
   --circuit-hairline: var(--hairline, 1px);
   --circuit-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   --circuit-font-body: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
-  /* Inner sub-chips (operators, slots, badges) clamp the enclosure radius so tiny parts never turn into pills. */
+}
+
+:where(:root.dark, :root[data-theme="dark"]) {
+  --circuit-accent: var(--accent-ink, #8aa8ff);
+  --circuit-alert: var(--alert, #ff6b6b);
+}
+
+/* Re-derive soft fills and clamped inner radii on every scope root so they follow inherited or scoped --circuit-* tokens
+   without clobbering :root's hostCss tokens on .log-circuit. */
+:where(:root, [data-scheme], [data-visual-surface], .log-circuit) {
   --circuit-radius-inner: clamp(2px, calc(var(--circuit-radius) * 0.5), 5px);
   --circuit-radius-chip: clamp(3px, calc(var(--circuit-radius) * 0.75), 7px);
   --circuit-ink-soft: color-mix(in oklab, var(--circuit-ink) 4%, transparent);
   --circuit-accent-soft: color-mix(in oklab, var(--circuit-accent) 8%, transparent);
   --circuit-alert-soft: color-mix(in oklab, var(--circuit-alert) 8%, transparent);
   --role: var(--circuit-ink);
-}
-
-:where(:root.dark, :root[data-theme="dark"], .dark .log-circuit, .log-circuit.dark, [data-theme="dark"] .log-circuit, .dark [data-scheme], .dark [data-visual-surface]) {
-  --circuit-accent: var(--accent-ink, #8aa8ff);
-  --circuit-alert: var(--alert, #ff6b6b);
-}
-
-/* Inside an explicit Log identity / scheme scope, --accent and --muted are the identity's own colors. */
-:where([data-visual-surface], [data-scheme], [data-visual-surface] .log-circuit, [data-scheme] .log-circuit) {
-  --circuit-muted: var(--muted, var(--muted-foreground, #6b6b6b));
-  --circuit-accent: var(--accent, var(--accent-ink, #2b59d9));
 }
 
 .log-circuit {

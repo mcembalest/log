@@ -7,6 +7,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { startPush } from './lib/push'
 import { startNoZoom } from './lib/nozoom'
 import { startUse } from './lib/use'
+import { loadVisualIdentity } from './lib/visual'
 import { TZ } from './lib/instance'
 
 // /scan is the Scan.app control panel (opened by ⌘, in Scan, or from the phone): a page of its own, not part of the chat app.
@@ -14,6 +15,7 @@ const scan = location.pathname === '/scan'
 const Page = scan ? lazy(() => import('./components/ScanPanel.tsx')) : App
 
 if (!scan) {
+  loadVisualIdentity()
   startPush()
   startNoZoom()
   startUse() // how the user uses the view, for the Usage thread (lib/use.ts)

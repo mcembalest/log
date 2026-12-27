@@ -78,7 +78,7 @@ const ownModal = (href?: string) => {
   }
 }
 const LOCAL_SERVER = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1):4747(?=[/"'?#)\s]|$)/g
-const withBridge = (html: string, opts: { dark: boolean; mobile: boolean; visualCss: string; layout: string; density: string }) => {
+const withBridge = (html: string, opts: { dark: boolean; mobile: boolean; visualCss: string; layout: string; density: string; scheme?: string }) => {
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? ""
   return doctype + buildLiveBridge(opts) + html.slice(doctype.length).replace(LOCAL_SERVER, location.origin)
 }
@@ -104,6 +104,7 @@ function LiveBlock({ html }: { html: string }) {
     visualCss: visual.css,
     layout: visual.identity.layout,
     density: visual.identity.density,
+    scheme: visual.activeSchemeId,
   })
   const srcDoc = useMemo(() => withBridge(html, initOpts.current), [html])
   const send = useContext(Sender)
