@@ -195,6 +195,12 @@ export const sameHead = (a?: string, b?: string): boolean => {
 	return false;
 };
 
+const canonicalSha = (incoming: string, prev?: string): string => {
+	const a = incoming.trim();
+	if (prev && sameHead(prev, a)) return a.length > prev.length ? a : prev;
+	return a;
+};
+
 const normalizeReview = (
 	raw: TodoPrInput["review"] | Partial<TodoPrReview> | undefined,
 	prev: TodoPr | undefined,
@@ -414,8 +420,10 @@ export const projectTodoPrs = (todo: Pick<TodoItem, "prs">, now = Date.now(), ov
 export const normalizeTodoPr = (raw: TodoPrInput, prev: TodoPr | undefined, now: number): TodoPr | undefined => {
 	const repo = normalizeRepo(raw.repo);
 	const number = Number(raw.number);
-	const head = trimOpt(raw.head);
-	if (!repo || !Number.isInteger(number) || number <= 0 || !head) return undefined;
+	const rawHead = trimOpt(raw.head);
+	if (!repo || !Number.isInteger(number) || number <= 0 || !rawHead) return undefined;
+	const headChanged = !!prev && !sameHead(prev.head, rawHead);
+	const head = canonicalSha(rawHead, prev?.head);
 	const state: TodoPrState =
 		typeof raw.state === "string" && (PR_STATES as readonly string[]).includes(raw.state)
 			? (raw.state as TodoPrState)
@@ -423,13 +431,19 @@ export const normalizeTodoPr = (raw: TodoPrInput, prev: TodoPr | undefined, now:
 	const branch = "branch" in raw ? trimOpt(raw.branch) : prev?.branch;
 	const title = "title" in raw ? trimOpt(raw.title) : prev?.title;
 	const url = "url" in raw ? trimOpt(raw.url) : prev?.url;
-	const mergeSha = "mergeSha" in raw ? trimOpt(raw.mergeSha) : prev?.mergeSha;
+	const rawMergeSha = "mergeSha" in raw ? trimOpt(raw.mergeSha) : prev?.mergeSha;
+	const mergeSha = rawMergeSha ? canonicalSha(rawMergeSha, prev?.mergeSha) : undefined;
+	// Never carry prior head's checks across a head change unless explicitly bound to the new head.
 	const checks: TodoPrChecks | undefined =
-		"checks" in raw
-			? typeof raw.checks === "string" && (PR_CHECKS as readonly string[]).includes(raw.checks)
-				? (raw.checks as TodoPrChecks)
-				: undefined
-			: prev?.checks;
+		raw.checks === null
+			? undefined
+			: raw.checks !== undefined
+				? typeof raw.checks === "string" && (PR_CHECKS as readonly string[]).includes(raw.checks)
+					? (raw.checks as TodoPrChecks)
+					: undefined
+				: headChanged
+					? "unknown"
+					: prev?.checks;
 	const review = normalizeReview(raw.review, prev, head, now);
 	const mergeCriterion = "mergeCriterion" in raw ? trimOpt(raw.mergeCriterion) : prev?.mergeCriterion;
 	const holdReason = "holdReason" in raw ? trimOpt(raw.holdReason) : prev?.holdReason;
@@ -541,12 +555,6 @@ const formatOverdueText = (pr: TodoPr, proj: PrProjection, todo?: TodoItem): str
 const formatUnknownOwnerText = (pr: TodoPr): string =>
 	`External PR ${pr.repo}#${pr.number} (${shortSha(pr.head)}, ${pr.state}) has unknown ownership (no Todo: trailer or linked todo; not guessed from GitHub login)${pr.title ? ` — ${pr.title}` : ""}. Link to a todo or assign an owner.`;
 
-const canonicalSha = (incoming: string, prev?: string): string => {
-	const a = incoming.trim();
-	if (prev && sameHead(prev, a)) return a.length > prev.length ? a : prev;
-	return a;
-};
-
 const canonicalPr = (pr: TodoPr): TodoPr => ({
 	repo: pr.repo,
 	number: pr.number,
@@ -591,6 +599,7 @@ const samePr = (a: TodoPr | undefined, b: TodoPr | undefined): boolean =>
 
 const applyObservation = (obs: PrObservation, prev: TodoPr | undefined, now: number, ownershipUnknown = false): TodoPr => {
 	const repo = normalizeRepo(obs.repo);
+	const headChanged = !!prev && !sameHead(prev.head, obs.head);
 	const head = canonicalSha(obs.head, prev?.head);
 	const state = obs.state;
 	const branch = obs.branch !== undefined ? trimOpt(obs.branch) : prev?.branch;
@@ -598,13 +607,14 @@ const applyObservation = (obs: PrObservation, prev: TodoPr | undefined, now: num
 	const url = obs.url !== undefined ? trimOpt(obs.url) : prev?.url;
 	const rawMergeSha = obs.mergeSha !== undefined ? trimOpt(obs.mergeSha) : prev?.mergeSha;
 	const mergeSha = rawMergeSha ? canonicalSha(rawMergeSha, prev?.mergeSha) : undefined;
-	const checks = obs.checks !== undefined ? obs.checks : prev?.checks;
+	// Never carry prior head's checks across a head change unless explicitly bound to the new head.
+	const checks: TodoPrChecks | undefined = obs.checks !== undefined ? obs.checks : headChanged ? "unknown" : prev?.checks;
 	const review = normalizeReview(obs.review, prev, head, now);
 	const mergeCriterion = obs.mergeCriterion !== undefined ? trimOpt(obs.mergeCriterion) : prev?.mergeCriterion;
 	const holdReason = obs.holdReason === undefined ? prev?.holdReason : trimOpt(obs.holdReason);
 	const deadlineAt = obs.deadlineAt === undefined ? prev?.deadlineAt : finitePos(obs.deadlineAt);
 	const deployGate = normalizeDeployGate(obs.deployGate, prev?.deployGate);
-	const unknown = ownershipUnknown || (prev?.ownershipUnknown === true && !obs.todoId);
+	const unknown = ownershipUnknown;
 
 	const built: TodoPr = {
 		repo,
@@ -662,15 +672,47 @@ export const reconcilePrs = (
 	const emittedThisRun = new Set<string>();
 	let changed = false;
 
-	const findOwnerTodoForPr = (key: string, o: PrObservation): TodoItem | undefined => {
-		// 1. Existing PR link (prefer open todo if somehow duplicated).
+	const resolveTarget = (
+		key: string,
+		o: PrObservation,
+	): { targetTodo?: TodoItem; migratedFrom?: TodoItem; prevPr?: TodoPr; ownershipUnknown: boolean } => {
 		const linked = nextItems.filter((t) => (t.prs ?? []).some((p) => prKey(p.repo, p.number) === key));
-		if (linked.length) return linked.find((t) => t.status !== "done") ?? linked[0];
-		// 2. Explicit Todo: trailer / todoId (never author login).
+		const knownLinked = linked.filter((t) => (t.prs ?? []).some((p) => prKey(p.repo, p.number) === key && !p.ownershipUnknown));
+		const unknownLinked = linked.filter((t) => (t.prs ?? []).some((p) => prKey(p.repo, p.number) === key && p.ownershipUnknown));
+
+		// 1. Existing verified (non-unknown) PR link wins (prefer open todo).
+		if (knownLinked.length) {
+			const targetTodo = knownLinked.find((t) => t.status !== "done") ?? knownLinked[0];
+			const prevPr = targetTodo.prs?.find((p) => prKey(p.repo, p.number) === key);
+			return { targetTodo, prevPr, ownershipUnknown: false };
+		}
+
+		// 2. Explicit verified Todo: trailer / todoId (never author login).
+		// If the PR was previously held on an unknown-owner triage todo, atomically migrate it with provenance intact.
 		const ids = extractTodoIdsFromPr(o, allIds);
 		const matched = ids.map((id) => byId.get(id)).filter((t): t is TodoItem => !!t);
-		if (matched.length) return matched.find((t) => t.status !== "done") ?? matched[0];
-		return undefined;
+		if (matched.length) {
+			const targetTodo = matched.find((t) => t.status !== "done") ?? matched[0];
+			const triageTodo = unknownLinked.find((t) => t.status !== "done") ?? unknownLinked[0];
+			const prevPr =
+				targetTodo.prs?.find((p) => prKey(p.repo, p.number) === key) ??
+				triageTodo?.prs?.find((p) => prKey(p.repo, p.number) === key);
+			return {
+				targetTodo,
+				...(triageTodo && triageTodo.id !== targetTodo.id ? { migratedFrom: triageTodo } : {}),
+				prevPr,
+				ownershipUnknown: false,
+			};
+		}
+
+		// 3. Still tracked on an unknown-owner triage todo with no verified explicit assignment.
+		if (unknownLinked.length) {
+			const triageTodo = unknownLinked.find((t) => t.status !== "done") ?? unknownLinked[0];
+			const prevPr = triageTodo.prs?.find((p) => prKey(p.repo, p.number) === key);
+			return { targetTodo: triageTodo, prevPr, ownershipUnknown: true };
+		}
+
+		return { ownershipUnknown: true };
 	};
 
 	// Step 1: Apply incoming observations.
@@ -678,7 +720,7 @@ export const reconcilePrs = (
 		const repo = normalizeRepo(o.repo);
 		if (!repo || !Number.isInteger(o.number) || o.number <= 0 || !o.head?.trim()) continue;
 		const key = prKey(repo, o.number);
-		const targetTodo = findOwnerTodoForPr(key, o);
+		const { targetTodo, migratedFrom, prevPr, ownershipUnknown } = resolveTarget(key, o);
 
 		if (!targetTodo) {
 			// Unlinked external PR: never guess owner from GitHub login.
@@ -735,10 +777,20 @@ export const reconcilePrs = (
 			continue;
 		}
 
+		// Atomic migration: remove PR from the unknown-owner triage todo before attaching to verified owner todo.
+		if (migratedFrom?.prs) {
+			const remaining = migratedFrom.prs.filter((p) => prKey(p.repo, p.number) !== key);
+			if (remaining.length !== migratedFrom.prs.length) {
+				if (remaining.length) migratedFrom.prs = remaining;
+				else delete migratedFrom.prs;
+				migratedFrom.touched = now;
+				changed = true;
+			}
+		}
+
 		const prevList = targetTodo.prs ?? [];
 		const idx = prevList.findIndex((p) => prKey(p.repo, p.number) === key);
-		const prevPr = idx >= 0 ? prevList[idx] : undefined;
-		const mergedPr = applyObservation(o, prevPr, now, prevPr?.ownershipUnknown === true && !o.todoId);
+		const mergedPr = applyObservation(o, prevPr, now, ownershipUnknown);
 		const phase = prPhase(mergedPr);
 		const tKey = prTransitionKey(mergedPr);
 		const proj = projectPr(mergedPr, now, overdueMs);
@@ -760,7 +812,7 @@ export const reconcilePrs = (
 					text: formatUnknownOwnerText(mergedPr),
 				});
 			}
-		} else if (ACTIONABLE_PHASES.has(phase) && prevPr?.notifiedKey !== tKey) {
+		} else if (ACTIONABLE_PHASES.has(phase) && (migratedFrom || prevPr?.notifiedKey !== tKey)) {
 			mergedPr.notifiedKey = tKey;
 			emittedThisRun.add(key);
 			actions.push({
@@ -778,7 +830,8 @@ export const reconcilePrs = (
 		}
 
 		const nextEntry = canonicalPr(mergedPr);
-		if (!samePr(prevPr, nextEntry)) {
+		const existingEntry = idx >= 0 ? prevList[idx] : undefined;
+		if (!samePr(existingEntry, nextEntry)) {
 			targetTodo.prs = idx >= 0 ? prevList.map((p, i) => (i === idx ? nextEntry : p)) : [...prevList, nextEntry];
 			if (!targetTodo.next && isActivePrObligation(nextEntry)) {
 				targetTodo.next = `PR ${nextEntry.repo}#${nextEntry.number}: ${proj.nextAction}`;
