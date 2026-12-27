@@ -34,8 +34,12 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 			{ type: "text", text: "visible" }, { type: "toolCall", arguments: "hidden" },
 		] }] }] };
 	};
+	let onTreeRead = () => {};
 	const http = listener({ home, harness: { conversation: () => ({ entries }), snapshot: () => ({ versions: [{ n: 1, at: 10, source: "hidden" }] }) } } as any,
-		() => ({ root: 1, rooms: [{ id: 2 }, { id: 3, title: "hidden" }], artifacts: [{ id: 8 }] }), db);
+		() => {
+			onTreeRead();
+			return { root: 1, rooms: [{ id: 2 }, { id: 3, title: "hidden" }], artifacts: [{ id: 8 }] };
+		}, db);
 	t.after(() => { http.close(); db.close(); rmSync(home, { recursive: true }); });
 	http.listen(0, "127.0.0.1");
 	await once(http, "listening");
@@ -76,6 +80,53 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [{ id: 2, title: "", kind: "room" }, { id: 8, title: "", kind: "artifact" }]);
 	assert.equal((await call("thread_tree", { archived: true })).structuredContent.threads.at(-1).id, 7);
 	assert.equal((await call("atlas", { thread: 2 })).structuredContent.standing.asks, 0);
+	// No Main grant. The Usage subset covers a room and an artifact, plus a separate archive opt-in.
+	const setUsage = (usage: number[]) => writeFileSync(file, JSON.stringify([{
+		app: "test", sha256: createHash("sha256").update(key).digest("hex"), threads: [2, 7, 8], usage, archived: true,
+	}]));
+	setUsage([2, 7, 8]);
+	assert.ok((await rpc("tools/list", {})).tools.some((tool: any) => tool.name === "usage_summary"));
+	const insert = db.prepare("INSERT INTO entries VALUES(?,?,1,?)");
+	insert.run(7, 8, JSON.stringify({ kind: "log.third", data: { by: "MCP app test / send", at: 101, text: "hidden" } }));
+	insert.run(8, 2, JSON.stringify({ kind: "pi.assistant", model: [{ timestamp: 102, usage: {
+		input: 8, output: 4, cacheRead: 7, cacheWrite: 0, cost: { total: 0.125 },
+	} }] }));
+	insert.run(9, 8, JSON.stringify({ kind: "pi.assistant", model: [{ timestamp: 103 }] }));
+	insert.run(10, 8, JSON.stringify({ kind: "log.third", data: { by: "mail" } }));
+	const usage = async (args = {}) => (await call("usage_summary", args)).structuredContent;
+	const page = await usage();
+	assert.deepEqual(page.total, { userMessages: 1, mcpMessages: 1, otherThirdPartyMessages: 1, assistantCalls: 2,
+		tokenReports: 1, input: 8, output: 4, cacheRead: 7, cacheWrite: 0, costReports: 1, recordedUsd: 0.125 });
+	assert.deepEqual([page.entries, page.earliestMs, page.latestMs, page.before], [5, 101, 103, undefined]);
+	assert.deepEqual(page.threads.map((r: any) => r.thread), [2, 8]);
+	assert.equal((await usage({ thread: 8 })).total.recordedUsd, null);
+	assert.equal((await usage({ archived: true })).entries, 6);
+	const window = { fromMs: 102, toMs: 103 };
+	const timed = await usage({ window });
+	assert.deepEqual([timed.scanned, timed.entries, timed.undated, timed.total.recordedUsd], [5, 1, 2, 0.125]);
+	assert.equal((await call("usage_summary", { window: { fromMs: 1, toMs: 1 } })).isError, true);
+	for (const thread of [1, 3, 7]) assert.equal((await call("usage_summary", { thread })).isError, true);
+	for (let i = 11; i <= 520; i++) insert.run(i, 3, '{"kind":"log.user","data":{"at":999999}}');
+	assert.deepEqual(await usage(), page);
+	for (let i = 521; i <= 1020; i++) insert.run(i, 8, '{"kind":"pi.user"}');
+	const recent = await usage();
+	assert.deepEqual([recent.entries, recent.total.userMessages, recent.before], [500, 500, 521]);
+	assert.deepEqual(await usage({ before: recent.before }), page);
+	const empty = await usage({ window });
+	assert.equal(empty.entries, 0);
+	assert.deepEqual(await usage({ window, before: empty.before }), timed);
+	// Revoke between initial authorization and the final read check.
+	onTreeRead = () => setUsage([2]);
+	const changed = await call("usage_summary", {});
+	assert.equal(changed.isError, true);
+	assert.equal(changed.structuredContent, undefined);
+	onTreeRead = () => {};
+	setUsage([2]);
+	assert.equal((await call("usage_summary", { thread: 8 })).isError, true);
+	assert.equal((await usage({ before: recent.before })).entries, 2);
+	setUsage([]);
+	assert.equal((await rpc("tools/list", {})).tools.length, 6);
+
 	const state = (await call("job_status", { thread: 2 })).structuredContent;
 	assert.equal(state.tasks[0].status, "waiting");
 	assert.equal(state.jobs[0].status, "done");

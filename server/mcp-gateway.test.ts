@@ -62,7 +62,8 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 	const resource = "https://" + host + "/mcp";
 	const configPath = home + "/gateway.json";
 	writeFileSync(configPath, JSON.stringify({ resource, issuer: "https://issuer.example/",
-		jwksUri: "https://issuer.example/keys", listenPort: 5511, backendPort, grantsFile, clients }), { mode: 0o600 });
+		jwksUri: "https://issuer.example/keys", listenPort: 5511, backendPort, grantsFile,
+		clients: [{ ...clients[0], scopes: ["log.read", "log.usage.read"] }, clients[1]] }), { mode: 0o600 });
 	const config = loadGatewayConfig(configPath);
 	chmodSync(configPath, 0o644);
 	assert.throws(() => loadGatewayConfig(configPath));
@@ -91,7 +92,7 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 	assert.match(blocked.challenge!, /resource_metadata="https:\/\/gateway.example\/.well-known\/oauth-protected-resource\/mcp"/);
 	for (const suffix of ["", "/mcp"]) {
 		const metadata = await call("", "/.well-known/oauth-protected-resource" + suffix);
-		assert.deepEqual(JSON.parse(metadata.raw), { resource, authorization_servers: [config.issuer], bearer_methods_supported: ["header"], scopes_supported: ["log.read"] });
+		assert.deepEqual(JSON.parse(metadata.raw), { resource, authorization_servers: [config.issuer], bearer_methods_supported: ["header"], scopes_supported: ["log.read", "log.usage.read"] });
 	}
 	const wrong = await call(await issue(0,"other"), "/mcp", tree);
 	assert.equal(wrong.status, 403);
@@ -127,6 +128,16 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 	assert.deepEqual(one.structuredContent.threads, [{ id: 2, title: "alpha", kind: "room" }]);
 	assert.equal((await result(beta, tree)).structuredContent.threads[0].id, 3);
 	assert.ok((await result(alpha, rpc("tools/call", { name: "atlas", arguments: { thread: 3 } }))).isError);
+	const summary = rpc("tools/call", { name: "usage_summary", arguments: {} });
+	const usageToken = await issue(0, "log.read log.usage.read");
+	save([{ ...grants[0], usage: [2] }, grants[1]]);
+	assert.equal((await call(alpha, "/mcp", summary)).status, 403);
+	assert.equal((await call(await issue(1, "log.read log.usage.read"), "/mcp", summary)).status, 403);
+	assert.deepEqual((await result(usageToken, summary)).structuredContent.threads.map((r: any) => r.thread), [2]);
+	save([{ ...grants[0], usage: [3] }, { ...grants[1], usage: [3] }]);
+	assert.equal((await call(usageToken, "/mcp", summary)).status, 401);
+	assert.equal((await call(beta, "/mcp", tree)).status, 401);
+	save(grants);
 	const withdrawn = await call(alpha, "/mcp", rpc("tools/call", { name: "entry_read", arguments: { thread: 2, id: 4 } }));
 	assert.equal(withdrawn.status, 401);
 	assert.doesNotMatch(withdrawn.raw, /withdrawn/);

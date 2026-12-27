@@ -33,6 +33,8 @@ The template uses gateway port 4750 and backend 4749. The only backend destinati
 
 By default each client binding has `scopes: ["log.read"]`, allowing only six read tools, discovery, initialization, ping and read-only event listing and polling; backend grants with `send` or `webhooks` are rejected on read-only bindings. Operators may opt a specific client binding into `log.write` (`message_submit`, `message_status`) and/or `log.events.webhook` (`events/subscribe`, `events/unsubscribe`). Every privileged call requires both the gateway binding's opt-in scope and the verified JWT's `scope` claim (missing scope returns HTTP 403 with `WWW-Authenticate: Bearer ..., error="insufficient_scope"`), in addition to the backend host env flags (`LOG_MCP_FOLLOW_UP=1`, `LOG_MCP_EVENTS=1`, `LOG_MCP_WEBHOOKS=1`) and backend per-app grants. Protected resource metadata advertises only the scopes configured across the gateway's bindings.
 
+For [Usage by thread](scoped-mcp.md#usage-by-thread), add `log.usage.read` alongside `log.read` on the binding and grant the corresponding token scope. The tsidp profile derives these permissions from the binding. The local grant must separately list eligible IDs in `usage` and `threads`. The gateway rejects a binding that omits the Usage permission when its backend grants Usage. Synthetic bearer canaries cannot carry Usage grants.
+
 ## First-call acceptance
 
 Before routing anything, substitute the configured Host below. Both requests use the gateway port. The first must return 200 and identify exactly the expected resource and issuer. The second must return 401 with a Bearer resource_metadata challenge and log.read.

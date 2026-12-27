@@ -1,5 +1,5 @@
 import { createServer, request, type IncomingMessage } from "node:http";
-import { gatewayConfig, grantSnapshot, scope, SCOPES, verifier, webhookScope, writeScope, type GatewayConfigInput, type GatewayScope, type IntrospectFetch } from "./mcp-resource-auth.ts";
+import { gatewayConfig, grantSnapshot, scope, SCOPES, usageScope, verifier, webhookScope, writeScope, type GatewayConfigInput, type GatewayScope, type IntrospectFetch } from "./mcp-resource-auth.ts";
 
 const reads = new Set(["thread_tree", "atlas", "history_search", "entry_read", "artifact_versions", "job_status"]);
 const writes = new Set(["message_submit", "message_status"]);
@@ -108,7 +108,9 @@ export function gateway(raw: GatewayConfigInput, keys?: Parameters<typeof verifi
 			let localAction: "method_not_found" | "accept_notification" | null = null;
 			if (rpc.method === "tools/call") {
 				const name = rpc.params?.name;
-				if (writes.has(name)) {
+				if (name === "usage_summary") {
+					if (!scopes.has(usageScope)) return fail(403, "insufficient_scope", usageScope);
+				} else if (writes.has(name)) {
 					if (!scopes.has(writeScope)) return fail(403, "insufficient_scope", writeScope);
 				} else if (!reads.has(name)) {
 					return fail(403);

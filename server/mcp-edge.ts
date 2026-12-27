@@ -188,7 +188,7 @@ function resolveCanaryPrincipal(cfg: EdgeConfig, inboundToken: string, nowMs: nu
 		threads.length < 1 || threads.length > 2 || send === null ||
 		(!matched.allowSend && send.length > 0) ||
 		send.some(id => !threads.includes(id)) ||
-		g.webhooks !== undefined) return;
+		g.usage !== undefined || g.webhooks !== undefined) return;
 	return { principal: matched, snapshot: JSON.stringify({ enabled: state.enabled, principal: matched, grant: g }) };
 }
 

@@ -12,6 +12,7 @@ import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { polling } from "./mcp-events.ts";
+import { usageSummary } from "./mcp-usage.ts";
 import { mailbox, message, messageWithAttachments, receipt, visibleAttachments, visibleMessage } from "./mcp-mail.ts";
 import { Artifact } from "../artifacts/docs.ts";
 import { AttachmentError } from "../artifacts/media.ts";
@@ -25,6 +26,7 @@ const grant = z.strictObject({
 	sha256: z.string().regex(/^[a-f0-9]{64}$/),
 	threads: z.array(id).max(200),
 	send: z.array(id).max(200).default([]),
+	usage: z.array(id).max(200).default([]),
 	attach: z.array(id).max(200).default([]),
 	archived: z.boolean().default(false),
 	webhooks: webhookGrant.optional(),
@@ -67,14 +69,14 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 	const extensions: ReturnType<typeof polling>[] = events ? [events] : [];
 	const server = new McpServer({ name: "log", version: "1.0.0" }, { extensions });
 	function read<S extends z.ZodObject>(name: string, description: string, inputSchema: S,
-		run: (a: z.output<S>, items: ReturnType<typeof index>) => Promise<Record<string, unknown>>) {
+		run: (a: z.output<S>, items: ReturnType<typeof index>, grant: Grant) => Promise<Record<string, unknown>>) {
 		server.registerTool(name, { description, inputSchema: inputSchema as z.ZodObject, annotations: { readOnlyHint: true } }, async (args) => {
 			try {
 				const g = auth();
 				const a = args as z.output<S> & { thread?: number; archived?: boolean };
 				const items = index(tree, g, db, !!a.archived);
 				if (a.thread && !items.has(a.thread)) throw Error();
-				const data = await run(a, items);
+				const data = await run(a, items, g);
 				if (JSON.stringify(auth()) !== JSON.stringify(g) ||
 					JSON.stringify([...items]) !== JSON.stringify([...index(tree, g, db, !!a.archived)])) throw Error();
 				console.info("mcp", g.app, name, a.thread ?? "-", "ok");
@@ -88,6 +90,15 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 	const archive = { archived: z.boolean().default(false) };
 	read("thread_tree", "Explicitly granted conversations only. Archived threads require opt-in.", z.strictObject(archive),
 		async (_, items) => ({ threads: [...items.values()] }));
+	if (principal.usage.length) read("usage_summary",
+		"Usage and Explorer Atlas traffic for granted threads or one thread. Mail edges require both endpoints. Up to 500 owned entries newest first. Optional window is [fromMs, toMs) in Unix milliseconds. Repeat with before until absent, even for empty pages. MCP attribution is recorded provenance. Assistant calls are not turns. Token and cost reports may be partial. Recorded USD is not an invoice.",
+		z.strictObject({
+			thread: id.optional(), before: id.optional(), ...archive,
+			window: z.strictObject({ fromMs: z.int().nonnegative(), toMs: id }).optional(),
+		}), async (a, items, g) => {
+			const allowed = [...items.keys()].filter(cid => g.usage.includes(cid) && (!a.thread || cid === a.thread));
+			return usageSummary(db, tree().root, allowed, a);
+		});
 	read("atlas", "Thread activity counts. Assistant entries are not turns.", thread.extend(archive), async a => ({
 		thread: a.thread,
 		activity: db.prepare("SELECT count(*) AS entries, max(id) AS latest FROM entries WHERE conversation_id=?").get(a.thread),

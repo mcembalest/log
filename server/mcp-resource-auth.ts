@@ -15,7 +15,8 @@ const port = z.int().min(1024).max(65535).refine(n => n !== 4747 && n !== 4748);
 export const scope = "log.read";
 export const writeScope = "log.write";
 export const webhookScope = "log.events.webhook";
-export const SCOPES = [scope, writeScope, webhookScope] as const;
+export const usageScope = "log.usage.read";
+export const SCOPES = [scope, writeScope, webhookScope, usageScope] as const;
 export type GatewayScope = (typeof SCOPES)[number];
 
 const binding = z.strictObject({
@@ -72,6 +73,8 @@ export function grantSnapshot(config: GatewayConfig, client: Binding): string | 
 		const allowWrite = client.scopes.includes(writeScope);
 		const allowWebhook = client.scopes.includes(webhookScope);
 		if (g.app !== client.app || g.sha256 !== digest || !Array.isArray(g.threads) || !g.threads.length || g.archived ||
+			(g.usage !== undefined && (!Array.isArray(g.usage) || (!client.scopes.includes(usageScope) && g.usage.length) ||
+				g.usage.some((id: unknown) => !g.threads.includes(id)))) ||
 			(g.send !== undefined && (!Array.isArray(g.send) || (!allowWrite && g.send.length) ||
 				g.send.some((id: unknown) => !g.threads.includes(id)))) ||
 			(!allowWebhook && g.webhooks)) return;

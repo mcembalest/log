@@ -136,7 +136,7 @@ export type MailboxAttachmentContext = {
 const MAX_REPLY_DEPTH = 6;
 const MAX_CONSECUTIVE_MCP = 6;
 const MAX_APP_PER_MINUTE = 10;
-const MCP_BY = /^MCP app ([a-z0-9_-]{1,64}) \/ (?:send|request|reply(?: to entry (\d+))?)$/;
+export const MCP_BY = /^MCP app ([a-z0-9_-]{1,64}) \/ (?:send|request|reply(?: to entry (\d+))?)$/;
 
 async function replyChainDepth(conv: Conversation, startId: number, ctx: Context): Promise<number> {
 	let cur: number | undefined = startId;
