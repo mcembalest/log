@@ -7,6 +7,8 @@ import { DEFAULT_EFFORT, neonEffort } from "./agy.ts";
 const piDir = `${homedir()}/.pi/agent`;
 export const authPath = `${piDir}/auth.json`;
 export const GOOGLE_KEY_ITEM = installation.geminiWork;
+export const ANTHROPIC_WORK_KEY_ITEM = installation.claudeWork;
+export const ANTHROPIC_PERSONAL_KEY_ITEM = installation.claudePersonal;
 export const TYPESAFE_KEY_ITEM = "typesafe-api";
 export const CLOUDFLARE_KEY_ITEM = installation.cloudflareItem;
 export const CLOUDFLARE_ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID?.trim() || installation.cloudflareAccount;
@@ -34,14 +36,32 @@ export const ANTHROPIC_PERSONAL_KEY = "anthropic-personal";
 export type AnthropicAccount = "ap" | "personal";
 export const anthropicAccount = (home?: string): AnthropicAccount =>
 	conf("threads.account", home) === "personal" ? "personal" : "ap";
+export const anthropicKeychainToken = (account: AnthropicAccount = anthropicAccount()): string | undefined =>
+	keychainSecret(account === "personal" ? ANTHROPIC_PERSONAL_KEY_ITEM : ANTHROPIC_WORK_KEY_ITEM);
+export const isExpiredOAuth = (cred: any, now = Date.now()): boolean =>
+	cred?.type === "oauth" && typeof cred.expires === "number" && cred.expires <= now;
+// Resolve Anthropic credentials per account without crossing domains: live auth.json wins; when missing or its OAuth
+// token is expired, fall back to that account's non-rotating Keychain setup-token (pi-ai handles sk-ant-oat natively).
+export const resolveAnthropicCredential = (saved: any, keychainToken: string | undefined, now = Date.now()): any => {
+	if (saved && !isExpiredOAuth(saved, now)) return saved;
+	if (keychainToken) return { type: "api_key", key: keychainToken };
+	return saved;
+};
 const authSlot = (id: string) => (id === "anthropic" && anthropicAccount() === "personal" ? ANTHROPIC_PERSONAL_KEY : id);
 
-// Share pi's auth.json, so refreshed tokens reach pi too; AP's Gemini key stays in Keychain (never written to disk).
-const loadAuth = () => JSON.parse(readFileSync(authPath, "utf8"));
+// Share pi's auth.json, so refreshed tokens reach pi too; Keychain keys/setup-tokens never touch disk.
+const loadAuth = (): Record<string, any> => {
+	try {
+		return JSON.parse(readFileSync(authPath, "utf8"));
+	} catch {
+		return {};
+	}
+};
 export const credentials = {
 	read: async (id: string) => {
 		const auth = loadAuth();
 		const saved = auth[authSlot(id)];
+		if (id === "anthropic") return resolveAnthropicCredential(saved, anthropicKeychainToken());
 		if (saved) return saved;
 		if (id === "google") {
 			const key = googleApiKey();
@@ -64,6 +84,7 @@ export const credentials = {
 	list: async () => {
 		const auth = loadAuth();
 		const list = Object.entries(auth).map(([providerId, c]: [string, any]) => ({ providerId, type: c.type }));
+		if (!auth[authSlot("anthropic")] && anthropicKeychainToken()) list.push({ providerId: "anthropic", type: "api_key" });
 		if (!auth.google && googleApiKey()) list.push({ providerId: "google", type: "api_key" });
 		if (!auth.typesafe && typesafeApiKey()) list.push({ providerId: "typesafe", type: "api_key" });
 		if (!auth["cloudflare-workers-ai"] && cloudflareApiKey()) list.push({ providerId: "cloudflare-workers-ai", type: "api_key" });

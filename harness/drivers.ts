@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { conf, type Path } from "../server/config.ts";
 
-import { ANTHROPIC_PERSONAL_KEY, anthropicAccount, GOOGLE_KEY_ITEM, googleApiKey, type AnthropicAccount } from "./models.ts";
+import { ANTHROPIC_PERSONAL_KEY, anthropicAccount, anthropicKeychainToken, GOOGLE_KEY_ITEM, googleApiKey, type AnthropicAccount } from "./models.ts";
 import { LOCAL_PROVIDER_ID, readLocalConfig } from "./local.ts";
 import { accountOfEmail, readSignIn } from "./claude-account.ts";
 import { checkWorkerOrg, knownOrgs, shortOrg, warmWorkerOrgs, workerOrgs as cachedWorkerOrgs, type WorkerOrgs } from "./org-probe.ts";
@@ -65,13 +65,17 @@ export const piPayer = (authPath: string, provider: string) => {
 	const plan = PLAN[provider] ?? "plan";
 	return t === "oauth" ? plan : t === "api_key" ? "API key" : `${plan}?`;
 };
-// A pi provider with no sign-in in auth.json isn't offered: choosing it would stop every thread.
+// A pi provider with no sign-in in auth.json (or Keychain fallback) isn't offered: choosing it would stop every thread.
 export const signedIn = (authPath: string, provider: string, home?: string) =>
 	provider === "google"
 		? !!(readJson(authPath).google || googleApiKey())
-		: provider === LOCAL_PROVIDER_ID
-			? Boolean(readLocalConfig(home))
-			: !!readJson(authPath)[provider];
+		: provider === "anthropic"
+			? !!(readJson(authPath).anthropic || anthropicKeychainToken("ap"))
+			: provider === ANTHROPIC_PERSONAL_KEY
+				? !!(readJson(authPath)[ANTHROPIC_PERSONAL_KEY] || anthropicKeychainToken("personal"))
+				: provider === LOCAL_PROVIDER_ID
+					? Boolean(readLocalConfig(home))
+					: !!readJson(authPath)[provider];
 // Claude Code's own: ~/.claude.json's oauthAccount (a signed-in plan, its billingType the subscription) else a key.
 export const claudeCodePayer = (claudeJson = `${homedir()}/.claude.json`) => {
 	const a = readJson(claudeJson).oauthAccount;
