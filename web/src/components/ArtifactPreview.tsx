@@ -8,6 +8,7 @@ import { ARTIFACT_META, ArtifactIcon, FormatTag, IconBox, RoomIcon } from "@/com
 import { PeekTrigger } from "@/components/nav/Peek"
 import { CostPill } from "@/components/CostPill"
 import { VisualArtifactFrame } from "@/components/VisualFrame"
+import { parseArtifactScheme, stripMarkdownFrontmatter } from "@/lib/artifact-scheme"
 import { useVisualIdentity } from "@/lib/visual"
 import { costIn, useThreadCosts } from "@/lib/threadCost"
 import { cn } from "@/lib/utils"
@@ -127,12 +128,13 @@ export function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }
     <>
       <div
         data-visual-surface=""
+        data-scheme={parseArtifactScheme("markdown", source)}
         data-visual-layout={visual.identity.layout}
         data-visual-density={visual.identity.density}
         className={cn("pointer-events-none min-h-full p-3 text-xs leading-snug select-none", viewerMarkdown.className, "[&_h1]:text-sm [&_h1]:font-semibold [&_h2]:text-xs [&_h2]:font-semibold [&_img]:max-h-24 [&_p]:my-1")}
       >
         <Markdown components={viewerMarkdown.components} remarkPlugins={viewerMarkdown.plugins} rehypePlugins={viewerMarkdown.rehype} remarkRehypeOptions={viewerMarkdown.remarkRehype}>
-          {source.replace(/^---\n[\s\S]*?\n---\n/, "").slice(0, 1500)}
+          {stripMarkdownFrontmatter(source).slice(0, 1500)}
         </Markdown>
       </div>
       <Fade />

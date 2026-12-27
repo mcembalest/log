@@ -11,6 +11,8 @@ import { viewerMarkdown } from "@/components/Prose"
 import { openArtifact, useArtifactCatalog, useRootRoomId } from "@/components/ArtifactCard"
 import type { Todo } from "@/components/TodoModal"
 import { embedFetch } from "@/lib/embed"
+import { parseArtifactScheme, stripMarkdownFrontmatter } from "@/lib/artifact-scheme"
+import { syncFrameVisual, useVisualIdentity } from "@/lib/visual"
 import { useView } from "@/lib/view"
 import { MEDIA_OBSERVER_SCRIPT } from "@/lib/media-use"
 import { cn } from "@/lib/utils"
@@ -513,6 +515,7 @@ function ArtifactBody({ id, version, type, height, bridgeMesh }: { id: number; v
   const [v, setV] = useState<string | null>()
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const snapRef = useRef<unknown>(null)
+  const visual = useVisualIdentity()
   const [meshActive, setMeshActive] = useState(!!bridgeMesh)
   useEffect(() => {
     setMeshActive(!!bridgeMesh)
@@ -525,6 +528,22 @@ function ArtifactBody({ id, version, type, height, bridgeMesh }: { id: number; v
     got.then((x) => live && setV(x), () => live && setV(null))
     return () => void (live = false)
   }, [id, version, framed])
+  useEffect(() => {
+    if (!framed || !v) return
+    const push = () => {
+      const dark = document.documentElement.classList.contains("dark")
+      syncFrameVisual(frameRef.current, visual, dark)
+    }
+    push()
+    const obs = new MutationObserver(push)
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
+    const el = frameRef.current
+    el?.addEventListener("load", push)
+    return () => {
+      obs.disconnect()
+      el?.removeEventListener("load", push)
+    }
+  }, [framed, v, visual])
   // Read-only Mesh SSE -> postMessage bridge (sandbox="allow-scripts" & connect-src 'none' remain intact).
   useEffect(() => {
     if (!framed || !v) return
@@ -577,10 +596,18 @@ function ArtifactBody({ id, version, type, height, bridgeMesh }: { id: number; v
 }
 
 function MarkdownBody({ source, height }: { source: string; height?: number }) {
+  const visual = useVisualIdentity()
   return (
-    <div className={cn("px-3 py-2 text-sm", viewerMarkdown.className)} style={height ? { maxHeight: height, overflowY: "auto" } : undefined}>
+    <div
+      data-visual-surface=""
+      data-scheme={parseArtifactScheme("markdown", source)}
+      data-visual-layout={visual.identity.layout}
+      data-visual-density={visual.identity.density}
+      className={cn("px-3 py-2 text-sm", viewerMarkdown.className)}
+      style={height ? { maxHeight: height, overflowY: "auto" } : undefined}
+    >
       <Markdown components={viewerMarkdown.components} remarkPlugins={viewerMarkdown.plugins} rehypePlugins={viewerMarkdown.rehype} remarkRehypeOptions={viewerMarkdown.remarkRehype}>
-        {source}
+        {stripMarkdownFrontmatter(source)}
       </Markdown>
     </div>
   )

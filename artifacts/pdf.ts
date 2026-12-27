@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { getDoc } from "../server/state.ts";
+import { stripMarkdownFrontmatter } from "../web/src/lib/artifact-scheme.ts";
 
 const run = promisify(execFile);
 const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -46,7 +47,7 @@ const cutsOf = (home: string, id: string | number): PdfCuts => {
 
 // The markdown to print: front matter dropped (as the view does); short, up to the `## Agent notes` line, less its cuts.
 export const printable = (source: unknown, short?: boolean, cuts: PdfCuts = {}) => {
-	const md = String(source).replace(/^---\n[\s\S]*?\n---\n/, "");
+	const md = stripMarkdownFrontmatter(String(source));
 	if (!short) return md;
 	let lines = md.split("\n");
 	const at = lines.findIndex((l) => l.trim() === "## Agent notes");

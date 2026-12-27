@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parseArtifactScheme, stripMarkdownFrontmatter } from "../web/src/lib/artifact-scheme.ts";
 import { makeRenderer } from "./render.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -48,6 +51,87 @@ export default function Demo() {
 			assert.ok(doc, "expected rendered frame");
 			assert.ok(doc.includes('href="__ARTIFACT_ORIGIN__/api/visual/tokens.css"'));
 			assert.ok(doc.includes('d.type==="log:visual"'));
+			assert.ok(doc.includes("r.dataset.activeScheme=d.scheme"));
+			assert.ok(doc.startsWith("<!doctype html><html>"), "default artifacts omit data-scheme to inherit root primary");
 		}
+	});
+
+	test("@log/ui React artifacts place compiled index.css before visual tokens and lower :root/.dark specificity", async () => {
+		const { frame } = makeRenderer(ROOT);
+		const src = `
+import { MetricStrip } from "@log/ui";
+export default function Demo() {
+  return <div className="bg-background text-foreground"><MetricStrip items={[{ label: "A", value: "1" }]} /></div>;
+}
+`;
+		const html = await frame("react", src);
+		assert.ok(html, "expected compiled HTML frame");
+		const styleIdx = html.indexOf("<style>");
+		const tokensIdx = html.indexOf('id="log-visual-tokens"');
+		assert.ok(styleIdx > 0 && tokensIdx > styleIdx, "compiled Tailwind/index.css must precede log-visual-tokens");
+		const compiledCss = html.slice(styleIdx, tokensIdx);
+		assert.ok(compiledCss.includes(":where(:root)"), "expected lowered :where(:root) in compiled index.css");
+		assert.ok(compiledCss.includes(":where(.dark)"), "expected lowered :where(.dark) in compiled index.css");
+		assert.ok(!/(?:^|[}\s]):root\s*\{/.test(compiledCss), "unlayered :root must not clobber :where(:root) tokens");
+		assert.ok(!/(?:^|[}\s])\.dark\s*\{/.test(compiledCss), "unlayered .dark must not clobber :where([data-scheme]) tokens");
+	});
+
+	test("whole-artifact scheme opt-in propagates data-scheme onto <html> for react, html, and svg", async () => {
+		const { frame } = makeRenderer(ROOT);
+		const reactSecondary = await frame("react", `// @scheme: secondary\nexport default function A() { return <div />; }`);
+		assert.ok(reactSecondary?.startsWith('<!doctype html><html data-scheme="secondary">'));
+
+		const reactBlock = await frame("react", `/* @scheme: red-blue */\nexport default function B() { return <div />; }`);
+		assert.ok(reactBlock?.startsWith('<!doctype html><html data-scheme="red-blue">'));
+
+		const htmlMeta = await frame("html", `<!doctype html><html><head><meta name="log:scheme" content="secondary"></head><body><h1>Hi</h1></body></html>`);
+		assert.ok(htmlMeta?.includes('<html data-scheme="secondary">'));
+
+		const htmlNative = await frame("html", `<!doctype html><html data-scheme="red-blue"><head></head><body><h1>Hi</h1></body></html>`);
+		assert.ok(htmlNative?.includes('<html data-scheme="red-blue">'));
+		assert.equal((htmlNative?.match(/data-scheme=/g) ?? []).length, 1, "does not duplicate existing data-scheme on <html>");
+
+		const htmlFrag = await frame("html", `<!-- @scheme: secondary -->\n<main>Hi</main>`);
+		assert.ok(htmlFrag?.startsWith('<!doctype html><html data-scheme="secondary">'));
+
+		const svgSecondary = await frame("svg", `<svg data-scheme="secondary" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>`);
+		assert.ok(svgSecondary?.startsWith('<!doctype html><html data-scheme="secondary">'));
+
+		const svgComment = await frame("svg", `<!-- @scheme: red-blue -->\n<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>`);
+		assert.ok(svgComment?.startsWith('<!doctype html><html data-scheme="red-blue">'));
+
+		const invalidReact = await frame("react", `// @scheme: bad"value\nexport default function C() { return <div />; }`);
+		assert.ok(invalidReact?.startsWith("<!doctype html><html>"), "invalid scheme pragma is ignored");
+	});
+});
+
+describe("artifact scheme parsing & markdown sanitization", () => {
+	test("parseArtifactScheme reads markdown frontmatter and rejects invalid slugs", () => {
+		assert.equal(parseArtifactScheme("markdown", "---\ntitle: Demo\nscheme: secondary\n---\n# Hi\n"), "secondary");
+		assert.equal(parseArtifactScheme("markdown", '---\nscheme: "red-blue"\n---\nBody'), "red-blue");
+		assert.equal(parseArtifactScheme("markdown", "---\nscheme: bad;color:red\n---\nBody"), undefined);
+		assert.equal(parseArtifactScheme("markdown", "# No frontmatter\nscheme: secondary\n"), undefined);
+		assert.equal(stripMarkdownFrontmatter("---\nscheme: secondary\n---\n# Title\n"), "# Title\n");
+	});
+
+	test("markdown sanitizer preserves safe data-scheme/data-theme/data-ai-note/data-alert and strips unsafe attributes", () => {
+		const md = [
+			'<figure data-scheme="secondary" data-theme="dark">Figure A</figure>',
+			'<div data-scheme="red-blue" data-ai-note="">Note</div>',
+			'<div data-alert="">Alert</div>',
+			'<div data-scheme="bad;value" onclick="alert(1)">Unsafe</div>',
+		].join("\n\n");
+		const html = execFileSync(process.execPath, [join(ROOT, "web/scripts/md2html.ts")], {
+			cwd: join(ROOT, "web"),
+			input: md,
+			encoding: "utf8",
+		});
+		assert.ok(html.includes('data-scheme="secondary"'), `expected secondary data-scheme in: ${html}`);
+		assert.ok(html.includes('data-theme="dark"'), `expected data-theme in: ${html}`);
+		assert.ok(html.includes('data-scheme="red-blue"'), `expected red-blue data-scheme in: ${html}`);
+		assert.ok(html.includes("data-ai-note"), `expected data-ai-note in: ${html}`);
+		assert.ok(html.includes("data-alert"), `expected data-alert in: ${html}`);
+		assert.ok(!html.includes("bad;value"), `unsafe data-scheme must be stripped: ${html}`);
+		assert.ok(!html.includes("onclick"), `onclick must be stripped: ${html}`);
 	});
 });
