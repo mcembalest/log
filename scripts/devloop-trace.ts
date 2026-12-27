@@ -14,6 +14,7 @@ export const DEVLOOP_STAGES = [
 	"first_edit",
 	"preview",
 	"check",
+	"delivered",
 	"pr_open",
 	"merge",
 	"publish",
@@ -38,8 +39,12 @@ export interface DevloopSummary {
 		admitToFirstEdit?: number;
 		firstEditToPreview?: number;
 		previewToCheck?: number;
+		previewToDelivered?: number;
 		checkToPrOpen?: number;
+		admitToPreview?: number;
+		admitToDelivered?: number;
 		requestToPreview?: number;
+		requestToDelivered?: number;
 		requestToPrOpen?: number;
 		prOpenToMerge?: number;
 		mergeToPublish?: number;
@@ -94,33 +99,46 @@ const diff = (a?: number, b?: number): number | undefined =>
 export const summarizeTrace = (events: DevloopEvent[], id: string): DevloopSummary => {
 	const timestamps: Partial<Record<DevloopStage, number>> = {};
 	let label: string | undefined;
+	const keepEarliest = new Set<DevloopStage>(["request", "admit", "first_edit", "preview", "delivered"]);
 	for (const ev of events) {
 		if (ev.id !== id) continue;
 		if (ev.label && !label) label = ev.label;
-		// Keep earliest timestamp for request/admit/first_edit, latest for downstream completion stages.
-		if (ev.stage === "request" || ev.stage === "admit" || ev.stage === "first_edit") {
+		// Keep earliest timestamp for request, admit, first_edit, first preview, and first visible delivery;
+		// keep latest for downstream completion/release stages (check, pr_open, merge, publish).
+		if (keepEarliest.has(ev.stage)) {
 			if (timestamps[ev.stage] === undefined || ev.ts < timestamps[ev.stage]!) timestamps[ev.stage] = ev.ts;
 		} else {
 			if (timestamps[ev.stage] === undefined || ev.ts > timestamps[ev.stage]!) timestamps[ev.stage] = ev.ts;
 		}
 	}
-	const anchor = timestamps.request ?? timestamps.admit;
-	const end = timestamps.publish ?? timestamps.merge ?? timestamps.pr_open ?? timestamps.check ?? timestamps.preview;
+	// Never substitute `admit` for `request`: request-anchored metrics stay undefined when `request` is missing.
+	const req = timestamps.request;
+	const end =
+		timestamps.publish ??
+		timestamps.merge ??
+		timestamps.pr_open ??
+		timestamps.delivered ??
+		timestamps.check ??
+		timestamps.preview;
 	return {
 		id,
 		...(label ? { label } : {}),
 		timestamps,
 		deltasMs: {
-			requestToAdmit: diff(timestamps.request, timestamps.admit),
+			requestToAdmit: diff(req, timestamps.admit),
 			admitToFirstEdit: diff(timestamps.admit, timestamps.first_edit),
 			firstEditToPreview: diff(timestamps.first_edit, timestamps.preview),
 			previewToCheck: diff(timestamps.preview, timestamps.check),
+			previewToDelivered: diff(timestamps.preview, timestamps.delivered),
 			checkToPrOpen: diff(timestamps.check, timestamps.pr_open),
-			requestToPreview: diff(anchor, timestamps.preview),
-			requestToPrOpen: diff(anchor, timestamps.pr_open),
+			admitToPreview: diff(timestamps.admit, timestamps.preview),
+			admitToDelivered: diff(timestamps.admit, timestamps.delivered),
+			requestToPreview: diff(req, timestamps.preview),
+			requestToDelivered: diff(req, timestamps.delivered),
+			requestToPrOpen: diff(req, timestamps.pr_open),
 			prOpenToMerge: diff(timestamps.pr_open, timestamps.merge),
 			mergeToPublish: diff(timestamps.merge, timestamps.publish),
-			total: diff(anchor, end),
+			total: diff(req, end),
 		},
 	};
 };
@@ -141,6 +159,7 @@ export const formatSummaryLine = (s: DevloopSummary): string => {
 		`admit=${formatDuration(d.requestToAdmit)}`,
 		`edit=${formatDuration(d.admitToFirstEdit)}`,
 		`preview=${formatDuration(d.requestToPreview)}`,
+		`delivered=${formatDuration(d.requestToDelivered)}`,
 		`check=${formatDuration(d.previewToCheck)}`,
 		`pr=${formatDuration(d.requestToPrOpen)}`,
 		`merge=${formatDuration(d.prOpenToMerge)}`,

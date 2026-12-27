@@ -95,6 +95,14 @@ export interface PreviewOptions {
 	runCmd?: RunCmdFn;
 }
 
+export interface DocsPreviewReceipt {
+	url: string;
+	path: string;
+	sha256: string;
+	started: string;
+	ready: string;
+}
+
 export interface PreviewResult {
 	ok: boolean;
 	eligible: boolean;
@@ -103,6 +111,7 @@ export interface PreviewResult {
 	changedLines: number;
 	hasPreviewArtifact: boolean;
 	previewArtifact: string | null;
+	previewReceipt?: DocsPreviewReceipt | null;
 	previewMs: number | null;
 	checkMs: number;
 	diffStat: string;
@@ -657,12 +666,14 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 
 	let hasPreviewArtifact = false;
 	let previewArtifact: string | null = null;
+	let previewReceipt: DocsPreviewReceipt | null = null;
 	let previewMs: number | null = null;
 	let previewHint = `diff-only check in ${wtCheck.realWorktree} (no preview artifact generated)`;
 
 	if (cls.kind === "docs") {
 		const tp = performance.now();
-		const r = runCmd(process.execPath, ["scripts/build-docs.ts"], wtCheck.realWorktree);
+		// Consume PR #110's immutable `--preview` receipt without mutating tracked `docs/index.html`.
+		const r = runCmd(process.execPath, ["scripts/build-docs.ts", "--preview"], wtCheck.realWorktree);
 		previewMs = Math.round(performance.now() - tp);
 		if (r.status !== 0) {
 			return {
@@ -673,20 +684,99 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 				changedLines: inspected.changedLines,
 				hasPreviewArtifact: false,
 				previewArtifact: null,
+				previewReceipt: null,
 				previewMs,
 				checkMs: 0,
 				diffStat: inspected.diffStat,
 				previewHint,
-				error: (r.stderr || r.stdout || "docs build failed").trim(),
+				error: (r.stderr || r.stdout || "docs preview failed").trim(),
+			};
+		}
+		let parsed: Partial<{ url: string; sha256: string; started: string; ready: string }>;
+		try {
+			parsed = JSON.parse(r.stdout.trim()) as Partial<{ url: string; sha256: string; started: string; ready: string }>;
+		} catch {
+			return {
+				ok: false,
+				eligible: true,
+				kind: cls.kind,
+				files: inspected.files,
+				changedLines: inspected.changedLines,
+				hasPreviewArtifact: false,
+				previewArtifact: null,
+				previewReceipt: null,
+				previewMs,
+				checkMs: 0,
+				diffStat: inspected.diffStat,
+				previewHint,
+				error: `invalid docs --preview JSON receipt: ${r.stdout.trim().slice(0, 120)}`,
+			};
+		}
+		if (
+			typeof parsed.url !== "string" ||
+			!parsed.url.startsWith("file://") ||
+			typeof parsed.sha256 !== "string" ||
+			!/^[0-9a-f]{64}$/.test(parsed.sha256) ||
+			typeof parsed.started !== "string" ||
+			typeof parsed.ready !== "string" ||
+			!Number.isFinite(Date.parse(parsed.ready))
+		) {
+			return {
+				ok: false,
+				eligible: true,
+				kind: cls.kind,
+				files: inspected.files,
+				changedLines: inspected.changedLines,
+				hasPreviewArtifact: false,
+				previewArtifact: null,
+				previewReceipt: null,
+				previewMs,
+				checkMs: 0,
+				diffStat: inspected.diffStat,
+				previewHint,
+				error: `incomplete docs --preview receipt: ${r.stdout.trim().slice(0, 120)}`,
+			};
+		}
+		const previewPath = fileURLToPath(parsed.url);
+		const trackedHtml = join(wtCheck.realWorktree, "docs", "index.html");
+		if (resolve(previewPath) === resolve(trackedHtml)) {
+			return {
+				ok: false,
+				eligible: true,
+				kind: cls.kind,
+				files: inspected.files,
+				changedLines: inspected.changedLines,
+				hasPreviewArtifact: false,
+				previewArtifact: null,
+				previewReceipt: null,
+				previewMs,
+				checkMs: 0,
+				diffStat: inspected.diffStat,
+				previewHint,
+				error: "docs --preview must write an immutable temporary snapshot, never tracked docs/index.html",
 			};
 		}
 		hasPreviewArtifact = true;
-		previewArtifact = `file://${join(wtCheck.realWorktree, "docs/index.html")}`;
-		previewHint = `${previewArtifact} (or http://127.0.0.1:4173/ via bun run docs:dev)`;
+		previewArtifact = parsed.url;
+		previewReceipt = {
+			url: parsed.url,
+			path: previewPath,
+			sha256: parsed.sha256,
+			started: parsed.started,
+			ready: parsed.ready,
+		};
+		previewHint = `${previewArtifact} (immutable snapshot sha256=${parsed.sha256.slice(0, 12)}; attach privately for mobile review; tracked docs/index.html untouched)`;
 		if (opts?.traceId) {
 			recordStage(opts.traceId, "preview", {
+				ts: Date.parse(parsed.ready),
 				file: opts.traceFile,
-				meta: { kind: cls.kind, previewMs, artifact: previewArtifact },
+				meta: {
+					kind: cls.kind,
+					previewMs,
+					artifact: previewArtifact,
+					path: previewPath,
+					sha256: parsed.sha256,
+				},
 			});
 		}
 	}
@@ -694,7 +784,8 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 	const tc = performance.now();
 	let checkCmd: [string, string[], string];
 	if (cls.kind === "docs") {
-		checkCmd = [process.execPath, ["run", "docs:check"], wtCheck.realWorktree];
+		// `--preview` already ran every build-docs.ts invariant without mutating tracked HTML; verify client/dev JS syntax.
+		checkCmd = ["node", ["--check", "scripts/docs/client.js"], wtCheck.realWorktree];
 	} else if (cls.kind === "web") {
 		checkCmd = [process.execPath, ["test", "src"], join(wtCheck.realWorktree, "web")];
 	} else {
@@ -717,6 +808,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 			changedLines: inspected.changedLines,
 			hasPreviewArtifact,
 			previewArtifact,
+			previewReceipt,
 			previewMs,
 			checkMs,
 			diffStat: inspected.diffStat,
@@ -733,6 +825,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 		changedLines: inspected.changedLines,
 		hasPreviewArtifact,
 		previewArtifact,
+		previewReceipt,
 		previewMs,
 		checkMs,
 		diffStat: inspected.diffStat,
@@ -786,6 +879,7 @@ if (isMain) {
 			`fast-edit: ok (${res.kind}, ${res.files.length} files, ${res.changedLines} lines, ${previewPart}, check=${res.checkMs}ms)`,
 		);
 		console.log(`preview: ${res.previewHint}`);
+		if (res.previewReceipt) console.log(`receipt: ${JSON.stringify(res.previewReceipt)}`);
 		if (res.diffStat) console.log(res.diffStat);
 		if (traceId) {
 			console.log(formatSummaryLine(summarizeTrace(readEvents(), traceId)));

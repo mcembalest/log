@@ -33,7 +33,7 @@ const NODE_DIR_PREFIXES = [
 	"scripts/",
 ];
 
-const WEB_PREFIX = "web/src/";
+const WEB_PREFIX = "web/";
 
 export function classifyTestFile(relPath: string): TestRunnerGroup | null {
 	const norm = relPath.replace(/\\/g, "/");
