@@ -750,7 +750,7 @@ blockquote.lead {
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
  <a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>134 settings</span></a>
- <a href="#module-reference">Module reference <span>107 modules</span></a>
+ <a href="#module-reference">Module reference <span>108 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#system-map">System map →</a></footer></section>
@@ -1785,8 +1785,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">107 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>20 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>20 modules · <code>usage/</code></span></a></div>
+ <p class="lead">108 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>20 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>21 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -2939,7 +2939,7 @@ messages, and jobs for a todo modal).</p>
  <a class="next" href="#mod-usage">Usage &amp; Telemetry →</a></footer></section>
 <section id="mod-usage" data-file="usage" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Usage &amp; Telemetry</h1>
- <p class="lead">20 modules · <code>usage/</code></p><article>
+ <p class="lead">21 modules · <code>usage/</code></p><article>
   <h2 id="usage/claudecode.ts"><a href="#usage/claudecode.ts">usage/claudecode.ts</a></h2>
   <p>What Claude Code costs on this machine, read from its own session logs: ~/.claude/projects/&lt;project&gt;/&lt;session&gt;.jsonl
 and &lt;session&gt;/subagents/**/*.jsonl. Every Claude Code session counts, the user's own and the workers', so this is the spend
@@ -3120,6 +3120,14 @@ A note left through a key link has {from: &lt;label&gt;, via: &quot;key&quot;} a
   <details><summary>Exports (4)</summary><code>FeedbackLineInput</code> <code>FeedbackNote</code> <code>line</code> <code>startFeedback</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/feedback.ts">View source ↗</a></article>
 <article>
+  <h2 id="usage/fkit-promote.ts"><a href="#usage/fkit-promote.ts">usage/fkit-promote.ts</a></h2>
+  <p>Periodic fkit promotion pass: ranks unpromoted bash/codemode clusters from <code>fk scripts --json</code>
+by recurrence x wall-time x token-cost, keeping measured metrics distinct from unknowns and
+enforcing per-cluster dedup, cooldown, cap and stop conditions so recurring checks never loop.
+  bun usage/fkit-promote.ts [--input PATH | --stdin | --run-fk] [--min-count 3] [--limit 10] [--enrich] [--json]</p>
+  <details><summary>Exports (11)</summary><code>FkitClusterKind</code> <code>FkitScriptCluster</code> <code>PromotionCandidate</code> <code>PromotionHistoryEntry</code> <code>PromotionAlertSelection</code> <code>parseFkitScripts</code> <code>enrichClustersFromLog</code> <code>scorePromotionCandidate</code> <code>rankPromotionCandidates</code> <code>selectPromotionAlerts</code> <code>runFkScriptsJson</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/fkit-promote.ts">View source ↗</a></article>
+<article>
   <h2 id="usage/flow.ts"><a href="#usage/flow.ts">usage/flow.ts</a></h2>
   <p>Log's daily flow, as code: messages between its organs, model cost, jobs; the diagram; and the
 triggers that wake the Usage thread (the Usage thread) only when something trips. No model calls. Reads log.sqlite and
@@ -3237,7 +3245,7 @@ Usage: bun usage/use.ts [days, default 7] [--now ms]   (LOG_HOME picks the home)
   <h2 id="usage/view.ts"><a href="#usage/view.ts">usage/view.ts</a></h2>
   <p>Run a named view from usage/views.sql over log.sqlite, read-only (numbers as views, records one query away).
 bun usage/view.ts &lt;name&gt; [--rows] [--day YYYY-MM-DD, default today] [--thread N] [--todo ID] [--from ms] [--to ms] [--json]</p>
-  <details><summary>Exports (2)</summary><code>views</code> <code>run</code></details>
+  <details><summary>Exports (3)</summary><code>views</code> <code>readFkitCalls</code> <code>run</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/view.ts">View source ↗</a></article>
  <footer><a href="#mod-todos">← Todos &amp; Gates</a>
  </footer></section></main><aside></aside></div>

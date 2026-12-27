@@ -82,7 +82,7 @@ export const MORE: Part[] = [
     name: "the Usage thread",
     sub: "tracks, balances, refactors",
     lines: ["Every number is a named view (usage/views.sql) served at /api/q, its rows a tap away; the Usage thread owns cost, bottleneck concentration, traffic balancing, and refactoring PRs.", "At 06:00 each thread past a rule's line gets that rule's reaction by mail (structural cache, mail, hub-concentration, and Copy: waste alerts route to Usage itself); a week later the same measure is taken again."],
-    links: [{ file: "usage/flow.ts", does: "the daily flow reading and its triggers" }, { file: "usage/qcache.ts", sym: "qCached", does: "caches /api/q (today 60 s, past days 1 h)" }, { file: "usage/reactions.ts", sym: "usageOwner", does: "routes structural reactions to Usage instead of the coordinating room" }, { memo: "~/Artifacts/Log/Usage.md" }],
+    links: [{ file: "usage/flow.ts", does: "the daily flow reading and its triggers" }, { file: "usage/qcache.ts", sym: "qCached", does: "caches /api/q (today 60 s, past days 1 h)" }, { file: "usage/reactions.ts", sym: "usageOwner", does: "routes structural reactions to Usage instead of the coordinating room" }, { file: "usage/fkit-promote.ts", sym: "rankPromotionCandidates", does: "ranks repeated bash and codemode clusters for fkit promotion" }, { memo: "~/Artifacts/Log/Usage.md" }],
   },
   {
     id: "usage/calls",
