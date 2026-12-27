@@ -13,7 +13,7 @@ function publish() {
 	const event = "data: " + JSON.stringify({ version, error }) + "\n\n";
 	for (const client of clients) client.write(event);
 }
-function rebuild(assetChanged = false) {
+function rebuild() {
 	const start = performance.now();
 	const result = spawnSync(process.execPath, ["scripts/build-docs.ts"], { cwd: root, encoding: "utf8" });
 	if (result.status !== 0) {
@@ -23,25 +23,21 @@ function rebuild(assetChanged = false) {
 		return;
 	}
 	const next = readFileSync(resolve(root, "docs/index.html"), "utf8");
-	if (next !== html || assetChanged || error) version++;
+	if (next !== html || error) version++;
 	html = next;
 	error = "";
-	console.log(result.stdout.trim(), "·", Math.round(performance.now() - start), "ms");
+	console.log(result.stdout.trim(), `(${Math.round(performance.now() - start)} ms)`);
 	publish();
 }
 
 // Only watch input directories, including file replacements by editors. Never
 // watch the generated index, installed packages or a user's Log state.
-let timer, refreshAsset = false;
+let timer;
 function observe(directory, filter) {
 	watch(resolve(root, directory), (_, name) => {
 		if (name && !filter.test(name)) return;
-		refreshAsset ||= directory === "docs/shots";
 		clearTimeout(timer);
-		timer = setTimeout(() => {
-			rebuild(refreshAsset);
-			refreshAsset = false;
-		}, 60);
+		timer = setTimeout(rebuild, 60);
 	});
 }
 for (const dir of ["server", "harness", "workers", "artifacts", "memory", "todos", "usage"]) {
@@ -49,12 +45,12 @@ for (const dir of ["server", "harness", "workers", "artifacts", "memory", "todos
 }
 observe(".", /^README\.md$/);
 observe("docs", /^Log\.md$/);
-observe("docs/shots", /^wiring\.png$/);
 observe("scripts", /^build-docs\.ts$/);
+// The figures: scripts/docs/pilot.ts and capabilities.ts, the teach graphs and their scene, and the circuit pipeline.
 observe("scripts/docs", /\.(ts|js|css)$/);
 observe("web/public", /^log\.svg$/);
 observe("web/src/components/teach", /^(thread-map\.svg|graphs\.ts|scene\.ts|layout\.json)$/);
-observe("web/src/lib", /^(js-dataflow[\w-]*|dataflow-layout|circuit-geometry|sql-plan|js-ast)\.ts$/);
+observe("web/src/lib", /^(?![\w-]+\.test\.ts$)[\w-]+\.ts$/); // the circuit pipeline (js-dataflow.ts, dataflow-layout.ts, circuit-geometry.ts …)
 observe("web/src/components", /^circuit-styles\.css$/);
 rebuild();
 
@@ -71,13 +67,6 @@ const server = createServer((req, res) => {
 		clients.add(res);
 		res.on("close", () => clients.delete(res));
 		publish();
-		return;
-	}
-	if (path === "/shots/wiring.png") {
-		try {
-			const png = readFileSync(resolve(root, "docs/shots/wiring.png"));
-			res.writeHead(200, { "Content-Type": "image/png" }).end(png);
-		} catch { res.writeHead(404).end(); }
 		return;
 	}
 	if (path !== "/" && path !== "/index.html") return res.writeHead(404).end();

@@ -1,16 +1,19 @@
-// Docs Phase A pilot: two figures drawn by the app's own code instead of a hand-written docs copy, beside the figures
-// they may replace (thread-map.svg, scripts/docs/circuit.ts and codemode-wiring.ts stay until parity, Phase B).
-//   - Whole: How Log works' "log" graph (web/src/components/teach/graphs.ts, laid out in layout.json), through the
-//     same scene.ts geometry the app's Diagram.tsx draws, with its typed edge evidence.
-//   - Code Mode: one synthetic script and synthetic calls (CODEMODE_FIXTURE), parsed by the real web/src/lib/js-dataflow.ts,
-//     laid out by dataflow-layout.ts, its multiplicity marks from circuit-geometry.ts (#73's grammar), in
-//     circuit-styles.css's classes (ink, --accent for model calls, --alert for writes and gates).
-// Each is inline SVG plus a <details> text alternative (names, lines, evidence pins), and a ladder for narrow frames,
-// so no word is under 11px at 320px and nothing scrolls sideways. Deterministic: no clock, no randomness, no home
-// folder, no database; build-docs.ts --check verifies it (verifyPilots).
+// The docs' figures, drawn by the app's own code instead of a hand-written docs copy (Docs Phase B: the Phase A pilot,
+// at parity, replacing scripts/docs/circuit.ts, codemode-wiring.ts and architecture-graph.ts's viewpoints):
+//   - Teach graphs: How Log works' graphs (web/src/components/teach/graphs.ts, laid out in layout.json) through the same
+//     scene.ts geometry the app's Diagram.tsx draws, each with its typed edge evidence (GEdge.ev). The Whole on
+//     #system-map; the #architecture viewpoints draw the canonical graphs for their subject (TEACH_FIGURES).
+//   - Code Mode circuits: synthetic scripts and synthetic calls (CIRCUITS), parsed by the real web/src/lib/js-dataflow.ts,
+//     laid out by dataflow-layout.ts, their multiplicity marks from circuit-geometry.ts (#73's grammar), in
+//     circuit-styles.css's classes (ink, --accent for model calls, --alert for writes and gates). docs/codemode-map.svg
+//     (README.md) is CODEMODE_FIXTURE's circuit as a standalone SVG with its own light and dark tokens.
+// Each figure is inline SVG plus a <details> text alternative (names, lines, evidence pins), and a ladder for narrow
+// frames, so no word is under 11px at 320px and nothing scrolls sideways. The docs never chain words with middots: a
+// source's " · " list (a graph name, a SQL plan label) is drawn with commas (noMiddot). Deterministic: no clock, no
+// randomness, no home folder, no database; build-docs.ts --check verifies it (verifyFigures).
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { GRAPH, type Graph } from "../../web/src/components/teach/graphs.ts";
+import { GRAPH, type GEdge, type Graph } from "../../web/src/components/teach/graphs.ts";
 import {
 	buildDiagramScene,
 	escapeXml as esc,
@@ -28,22 +31,25 @@ import { layoutCircuit, nodeDepthVariant, renderedMultiplicity, type CircuitLayo
 import { multiplicityGeometry } from "../../web/src/lib/circuit-geometry.ts";
 import { multiplicityTag } from "../../web/src/lib/js-dataflow-runtime.ts";
 import type { CodemodeCall } from "../../web/src/lib/js-dataflow-types.ts";
+import type { SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const n2 = (v: number) => String(Math.round(v * 100) / 100);
+// A source's middot list, as the docs write a list: with commas.
+export const noMiddot = (s: string) => s.replace(/\s*·\s*/g, ", ");
 
 // ---- Shared: a figure with a wide drawing, a narrow ladder, and its text alternative ----
 
 // The docs frame at a 320px viewport: .wrap is 91% wide under 760px (style.css), main has no side padding, and the
-// figure's border is 1px each side. verifyPilots fails if style.css stops saying so.
+// figure's border is 1px each side. verifyFigures fails if style.css stops saying so.
 export const NARROW_VIEWPORT = 320;
 export const frameAt = (viewport: number) => Math.floor(viewport * 0.91) - 2;
 
-const figure = (id: string, wide: string, narrow: string, legiblePx: number, details: string, caption?: string) =>
-	`<figure class="pilot" id="${id}" data-pilot="${id}" data-legible-px="${legiblePx}">` +
+const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: string, legiblePx: number, details: string, caption?: string) =>
+	`<figure class="fig" id="${id}" data-fig="${kind}" data-legible-px="${legiblePx}">` +
 	// The wide drawing only where its smallest word is at least 11px; the ladder everywhere else.
-	`<style>@container (min-width: ${legiblePx}px) { #${id} .pilot-wide { display: block; } #${id} .pilot-narrow { display: none; } }</style>` +
-	`<div class="pilot-wide">${wide}</div><div class="pilot-narrow">${narrow}</div>` +
+	`<style>@container (min-width: ${legiblePx}px) { #${id} .fig-wide { display: block; } #${id} .fig-narrow { display: none; } }</style>` +
+	`<div class="fig-wide">${wide}</div><div class="fig-narrow">${narrow}</div>` +
 	details +
 	(caption ? `<figcaption>${esc(caption)}</figcaption>` : "") +
 	`</figure>`;
@@ -53,22 +59,47 @@ const repoLink = (repo: string, pin: string) => {
 	return `<a href="${esc(`${repo}/blob/main/${file}`)}"><code>${esc(file)}</code> <code>${esc(sym ?? "")}</code></a>`;
 };
 
-// ---- Pilot 1: the whole ----
+// ---- Teach graphs ----
 
 const LAYOUTS = JSON.parse(readFileSync(join(ROOT, "web/src/components/teach/layout.json"), "utf8")) as Record<string, Layout>;
-export const WHOLE_ID = "log";
 
-export function wholeGraph(): Graph {
-	const g = GRAPH.get(WHOLE_ID);
-	if (!g) throw new Error(`teach graph ${WHOLE_ID} is missing`);
-	return g;
+// Which canonical graph each docs figure draws: the Whole on #system-map, then the #architecture viewpoints.
+export const TEACH_FIGURES = [
+	{ id: "pilot-whole", graph: "log" },
+	{ id: "fig-artifacts", graph: "artifacts" },
+	{ id: "fig-workers", graph: "workers" },
+	{ id: "fig-job", graph: "job" },
+	{ id: "fig-memory", graph: "memory" },
+	{ id: "fig-message", graph: "message" },
+	{ id: "fig-services-in", graph: "services-in" },
+	{ id: "fig-services-up", graph: "services-up" },
+] as const;
+
+// A graph as the docs draw it: the same names, edges, evidence and layout, its middot lists with commas.
+export function teachGraph(id: string): Graph {
+	const g = GRAPH.get(id);
+	if (!g) throw new Error(`teach graph ${id} is missing`);
+	if (!LAYOUTS[id]) throw new Error(`teach graph ${id} has no layout in layout.json`);
+	return {
+		...g,
+		label: noMiddot(g.label),
+		nodes: g.nodes.map((n) => ({ ...n, name: noMiddot(n.name), sub: n.sub?.map(noMiddot) })),
+		edges: g.edges.map((e) => ({ ...e, label: e.label === undefined ? undefined : noMiddot(e.label) })),
+		groups: g.groups?.map((gr) => ({ ...gr, name: gr.name === undefined ? undefined : noMiddot(gr.name) })),
+	};
 }
 
-export function wholeFigure(repo: string): string {
-	const g = wholeGraph();
+// The glyph between an edge's ends in a text alternative: a plain edge is a home, not a flow, so an em dash; an arrow
+// only for a real flow, ↔ when it runs both ways.
+export const edgeGlyph = (e: Pick<GEdge, "plain" | "both">) => (e.plain ? "—" : e.both ? "↔" : "→");
+export const edgeText = (from: string, to: string, e: Pick<GEdge, "plain" | "both" | "label">) =>
+	`${from} ${edgeGlyph(e)} ${to}${e.label ? `: ${e.label.replace(/\n/g, " ")}` : e.plain ? " (a home, not a flow)" : ""}`;
+
+export function teachFigure(figId: string, graphId: string, repo: string, caption?: string): string {
+	const g = teachGraph(graphId);
 	const scene = buildDiagramScene(g, LAYOUTS[g.id]);
-	const wide = renderDiagramSvg(scene, { idPrefix: "pilot-whole-svg" });
-	const narrow = renderDiagramSvg(scene, { idPrefix: "pilot-whole-ladder", narrow: true });
+	const wide = renderDiagramSvg(scene, { idPrefix: `${figId}-svg` });
+	const narrow = renderDiagramSvg(scene, { idPrefix: `${figId}-ladder`, narrow: true });
 	const name = new Map(g.nodes.map((n) => [n.id, n.name]));
 	const nodes = g.nodes
 		.map((n) => `<li data-node="${esc(n.id)}"><span>${esc(n.name)}</span>${n.part ? ` <code>${esc(n.part)}</code>` : n.topic ? ` <code>${esc(n.topic)}</code>` : ""}</li>`)
@@ -78,15 +109,32 @@ export function wholeFigure(repo: string): string {
 			const pins = (e.ev ?? [])
 				.map((x) => `<li data-pin="${esc(x.pin)}">${repoLink(repo, x.pin)} <span>${esc(x.rel)}, ${esc(x.level)}</span>${x.witness ? ` <span>witness</span> ${repoLink(repo, x.witness)}` : ""}</li>`)
 				.join("");
-			const label = e.label ? `: ${esc(e.label.replace(/\n/g, " "))}` : e.plain ? ": home, not a flow" : "";
-			return `<li data-edge="${esc(`${e.from}>${e.to}`)}"><span>${esc(name.get(e.from) ?? e.from)} ${e.both ? "↔" : "→"} ${esc(name.get(e.to) ?? e.to)}${label}</span>${pins ? `<ul class="pilot-pins">${pins}</ul>` : ""}</li>`;
+			const glyph = edgeGlyph(e);
+			return `<li data-edge="${esc(`${e.from}>${e.to}`)}" data-glyph="${glyph}"><span>${esc(edgeText(name.get(e.from) ?? e.from, name.get(e.to) ?? e.to, e))}</span>${pins ? `<ul class="fig-pins">${pins}</ul>` : ""}</li>`;
 		})
 		.join("");
-	const details = `<details class="pilot-details"><summary>Names and evidence (${g.nodes.length} names, ${g.edges.length} lines)</summary><h3>Names</h3><ul class="pilot-list">${nodes}</ul><h3>Lines and their evidence</h3><ul class="pilot-list">${edges}</ul></details>`;
-	return figure("pilot-whole", wide, narrow, legibleWidth(scene.w, scene.minFont), details);
+	const details = `<details class="fig-details"><summary>Names and evidence (${g.nodes.length} names, ${g.edges.length} lines)</summary><h3>Names</h3><ul class="fig-list">${nodes}</ul><h3>Lines and their evidence</h3><ul class="fig-list">${edges}</ul><p class="fig-pins">${repoLink(repo, `web/src/components/teach/graphs.ts#${graphId === "log" ? "log" : "GRAPHS"}`)}</p></details>`;
+	return figure(figId, "teach", wide, narrow, legibleWidth(scene.w, scene.minFont), details, caption);
 }
 
-// ---- Pilot 2: one Code Mode script, through the real parser ----
+export const wholeFigure = (repo: string) => teachFigure("pilot-whole", "log", repo);
+
+// ---- Code Mode circuits: synthetic scripts through the real parser ----
+
+const call = (id: number, name: string, args: object, extra: Partial<CodemodeCall> = {}): CodemodeCall => ({
+	id,
+	name,
+	args: JSON.stringify(args),
+	status: "ok",
+	durationMs: 12,
+	outputBytes: 256,
+	start: id * 10,
+	end: id * 10 + 8,
+	...extra,
+});
+type Questions = NonNullable<CodemodeCall["sys1"]>["questions"];
+const sys1 = (id: number, questions: Questions, extra: Partial<CodemodeCall> = {}) =>
+	call(id, "models.classify", { item: id }, { effect: "model", sys1: { model: "sys1", hasImages: false, imageCount: 0, stateBytes: 64, questions }, ...extra });
 
 // Synthetic and public: no real paths, people or data. It exercises fork/join (Promise.all over reads), a parallel
 // Sys1 classify that is a tensor (items × questions), a sequential refinement loop, a write, and a sparse escalation
@@ -105,33 +153,128 @@ const hard = scored.filter((s) => s.conf < 0.6);
 const escalated = await Promise.all(hard.map((h) => tools.llm_query({ prompt: h.state })));
 return { draft, escalated };`;
 
-const QUESTIONS = { urgent: { type: "bool" as const }, topic: { type: "choice" as const, labels: ["bug", "idea", "chore"] } };
-const call = (id: number, name: string, args: object, extra: Partial<CodemodeCall> = {}): CodemodeCall => ({
-	id,
-	name,
-	args: JSON.stringify(args),
-	status: "ok",
-	durationMs: 12,
-	outputBytes: 256,
-	start: id * 10,
-	end: id * 10 + 8,
-	...extra,
-});
+const QUESTIONS: Questions = { urgent: { type: "bool" }, topic: { type: "choice", labels: ["bug", "idea", "chore"] } };
 // The calls a run of the fixture would record, with fixed ids and times (no clock).
 export const CODEMODE_CALLS: CodemodeCall[] = [
 	...[1, 2, 3].map((i) => call(i, "read", { path: `notes/${"abc"[i - 1]}.md` }, { effect: "read", start: 0, end: 10 })),
-	...[4, 5, 6, 7, 8, 9].map((i) =>
-		call(i, "models.classify", { item: i - 3 }, { effect: "model", sys1: { model: "sys1", hasImages: false, imageCount: 0, stateBytes: 64, questions: QUESTIONS } }),
-	),
+	...[4, 5, 6, 7, 8, 9].map((i) => sys1(i, QUESTIONS)),
 	...[20, 21, 22].map((i) => call(i, "llm_query", { prompt: `refine ${i - 19}` }, { effect: "model" })),
 	call(30, "write", { path: "triage.md" }, { effect: "write" }),
 	...[40, 41].map((i) => call(i, "llm_query", { prompt: `item ${i - 39}` }, { effect: "model", start: 400, end: 430 })),
 ];
 
-export function codemodeGraph(): { g: JsDataflowGraph; L: CircuitLayout } {
-	const g = buildJsDataflow(CODEMODE_FIXTURE, CODEMODE_CALLS);
+export type CircuitSpec = { script: string; calls: CodemodeCall[]; caption: string; label: string; expect: { tools: string[]; multiplicity?: string[]; effects?: string[] } };
+
+// The Code Mode guide's circuits, one per section (build-docs.ts places each under its heading). Every caption says
+// what the parsed circuit shows; --check proves each script still parses and draws what its caption claims (expect).
+export const CIRCUITS: Record<string, CircuitSpec> = {
+	boundary: {
+		label: "context boundary",
+		script: `const notes = await tools.read({ path: "notes/inbox.md" });
+const rows = await tools.sql({ query: "select id, title from issues where open" });
+const log = await tools.bash({ command: "git log --oneline -20" });
+const open = rows.filter((r) => notes.includes(r.title));
+return { summary: open.length + " open, " + log.split("\\n").length + " commits" };`,
+		calls: [call(1, "read", { path: "notes/inbox.md" }, { effect: "read" }), call(2, "sql", { query: "select id, title from issues where open" }, { effect: "read" }), call(3, "bash", { command: "git log --oneline -20" }, { effect: "read" })],
+		caption: "The script reads a file, queries a table and runs a command inside the sandbox, then joins them there. Only the one-line summary it returns enters the thread’s context.",
+		expect: { tools: ["read", "sql", "bash"], effects: ["read"] },
+	},
+	parallel: {
+		label: "scatter, gather and reduce",
+		script: `const paths = ["logs/a.jsonl", "logs/b.jsonl", "logs/c.jsonl"];
+const files = await Promise.all(paths.map((p) => tools.read({ path: p })));
+const count = files.reduce((n, f) => n + f.split("\\n").filter((l) => l.includes("error")).length, 0);
+return { count };`,
+		calls: [1, 2, 3].map((i) => call(i, "read", { path: `logs/${"abc"[i - 1]}.jsonl` }, { effect: "read", start: 0, end: 10 })),
+		caption: "Read three files in parallel. Promise.all gathers the results in input order, then reduce counts the matching records.",
+		expect: { tools: ["read"], multiplicity: ["parallel-1d"] },
+	},
+	sql: {
+		label: "SQL inside JavaScript",
+		script: `const top = await tools.sql({ query: "select i.id, i.title, count(c.sha) as n from issues i join commits c on c.issue = i.id group by i.id order by n desc limit 12" });
+return { top };`,
+		calls: [call(1, "sql", { query: "select i.id, i.title, count(c.sha) as n from issues i join commits c on c.issue = i.id group by i.id order by n desc limit 12" }, { effect: "read" })],
+		caption: "This query joins issues with commits and keeps the 12 most active issues. The parser unpacks it into its relational plan (in the list below); with DuckDB profiling on, Log also shows row counts and timing for each operation.",
+		expect: { tools: ["sql"] },
+	},
+	sys1: {
+		label: "System One typed questions",
+		script: `const items = await tools.read({ path: "inbox.json" }).then(JSON.parse);
+const qs = { urgent: { type: "bool" }, topic: { type: "choice", labels: ["bug", "idea", "chore"] }, effort: { type: "score" } };
+const answers = await Promise.all(items.map((it) => models.classify(m, { state: it, questions: qs })));
+const ranked = answers.sort((a, b) => b.urgent - a.urgent).slice(0, 5);
+return { ranked };`,
+		calls: [
+			call(1, "read", { path: "inbox.json" }, { effect: "read" }),
+			...[2, 3, 4, 5].map((i) => sys1(i, { urgent: { type: "bool" }, topic: { type: "choice", labels: ["bug", "idea", "chore"] }, effort: { type: "score" } })),
+		],
+		caption: "Ask three independent questions about every item: System One answers each item and question, a tensor of typed answers and probabilities, and the script ranks the records by them.",
+		expect: { tools: ["models.classify"], multiplicity: ["tensor-2d"], effects: ["model"] },
+	},
+	branch: {
+		label: "escalate only uncertain cases",
+		script: `const items = ["a", "b", "c", "d", "e", "f", "g", "h"];
+const out = [];
+for (const it of items) {
+  const c = await models.classify(m, { state: it, questions: { keep: { type: "bool" } } });
+  if (c.conf < 0.6) {
+    out.push(await tools.llm_query({ prompt: it }));
+  }
+}
+return { out };`,
+		calls: [...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => sys1(i, { keep: { type: "bool" } })), ...[20, 21].map((i) => call(i, "llm_query", { prompt: `item ${i - 19}` }, { effect: "model" }))],
+		caption: "The script checks the classifier’s confidence against a threshold. Only the uncertain cases, 2 of 8 here, go to the second model.",
+		expect: { tools: ["models.classify", "llm_query"], multiplicity: ["sparse", "sequential"] },
+	},
+	recursive: {
+		label: "recursive sub-calls",
+		script: `const plan = await tools.llm_query({ prompt: "split the audit into parts", recursive: true, depth: 3, branching: 2 });
+return { plan };`,
+		calls: [call(1, "llm_query", { prompt: "split the audit into parts", recursive: true }, { effect: "model" })],
+		caption: "A recursive System Two call: a child can run its own script, three levels deep and two wide here, and every call shares the original script’s limits on calls and spending.",
+		expect: { tools: ["llm_query"], multiplicity: ["recursive"] },
+	},
+	replay: {
+		label: "durable execution and replay",
+		script: `const a = await tools.read({ path: "notes/a.md" });
+const b = await tools.read({ path: "notes/b.md" });
+await tools.write({ path: "notes/merged.md", content: a + b });
+return { merged: true };`,
+		calls: [
+			call(1, "read", { path: "notes/a.md" }, { effect: "read" }),
+			call(2, "read", { path: "notes/b.md" }, { effect: "read" }),
+			call(3, "write", { path: "notes/merged.md" }, { effect: "write", status: "cancelled", error: "interrupted by a restart" }),
+		],
+		caption: "After a restart, Log reuses the saved results of both reads and can retry an unfinished read. The write was interrupted, so the script receives an interruption notice instead of a second write.",
+		expect: { tools: ["read", "write"], effects: ["read", "write"] },
+	},
+	pilot: {
+		label: "synthetic triage script",
+		script: CODEMODE_FIXTURE,
+		calls: CODEMODE_CALLS,
+		caption: "A synthetic script and its synthetic calls, drawn by Log’s own parser and layout: three reads in parallel, a classifier over every item and question, three refinement rounds, one write, and a second model only for the uncertain items.",
+		expect: { tools: ["read", "models.classify", "llm_query", "write"], multiplicity: ["parallel-1d", "tensor-2d", "sequential", "sparse"], effects: ["read", "write", "model"] },
+	},
+};
+
+// The classify section draws harness/llm-query.test.ts's own script (build-docs.ts reads it), with the two calls that
+// test records: the classifier chooses "yes", and the second model gets "Synthesize: yes".
+export const classifySpec = (script: string): CircuitSpec => ({
+	label: "models.classify and models.complete",
+	script,
+	calls: [
+		sys1(1, { keep: { type: "choice", labels: ["yes", "no"] } }),
+		call(2, "models.complete", { prompt: "Synthesize: yes" }, { effect: "model" }),
+	],
+	caption: "In this test the classifier chooses “yes”. The script sends “Synthesize: yes” to a second model and returns the choice, reply and model ID.",
+	expect: { tools: ["models.classify", "models.complete"], effects: ["model"] },
+});
+
+export function circuitGraph(spec: CircuitSpec): { g: JsDataflowGraph; L: CircuitLayout } {
+	const g = buildJsDataflow(spec.script, spec.calls);
 	return { g, L: layoutCircuit(g, 900, undefined, false) };
 }
+export const codemodeGraph = () => circuitGraph(CIRCUITS.pilot);
 
 const FONT = 13;
 const role = (n: DataflowNode): string => {
@@ -146,7 +289,9 @@ const role = (n: DataflowNode): string => {
 	return "structure";
 };
 const effectOf = (n: DataflowNode) => (n.kind === "tool" ? (n.call?.effect ?? (role(n) === "write" ? "write" : "read")) : "pure");
-const title = (n: DataflowNode) => (n.kind === "tool" ? (n.toolName ?? n.opLabel) : n.opLabel);
+const title = (n: DataflowNode) => noMiddot(n.kind === "tool" ? (n.toolName ?? n.opLabel) : n.opLabel);
+// A call that didn't finish (a replay's interrupted write): its status, drawn under its name and in the list.
+const statusOf = (n: DataflowNode) => (n.call && n.call.status !== "ok" ? n.call.status : undefined);
 const fit = (s: string, w: number, size = FONT) => {
 	const max = Math.max(3, Math.floor((w - 12) / (size * 0.6)));
 	return s.length <= max ? s : `${s.slice(0, max - 1)}…`;
@@ -174,7 +319,7 @@ function nodeSvg(p: CircuitLayout["placedNodes"][number], loopHasEnclosure: bool
 	const geom = multiplicityGeometry(spec, w, h, nodeDepthVariant(n));
 	const out: string[] = [];
 	out.push(
-		`<g data-node="${esc(n.id)}" data-kind="${n.kind}" data-role="${r}" data-effect="${effectOf(n)}" data-line="${n.line}"${spec ? ` data-multiplicity="${spec.kind}"` : ""}>`,
+		`<g data-node="${esc(n.id)}" data-kind="${n.kind}" data-role="${r}" data-effect="${effectOf(n)}" data-line="${n.line}"${spec ? ` data-multiplicity="${spec.kind}"` : ""}${statusOf(n) ? ` data-status="${statusOf(n)}"` : ""}>`,
 	);
 	if (geom) {
 		for (const pl of [...geom.plates].reverse()) {
@@ -223,16 +368,20 @@ function nodeSvg(p: CircuitLayout["placedNodes"][number], loopHasEnclosure: bool
 	const tag = multiplicityTag(spec);
 	if (n.call?.sys1Fanout) lines.push(`Sys1 ${tag}`.trim(), ...n.call.sys1Fanout.heads.map((hd) => hd.id));
 	else if (tag) lines.push(tag);
+	if (statusOf(n)) lines.push(n.call?.error ? "interrupted" : (statusOf(n) as string));
 	const room = Math.max(1, Math.floor((h - 8) / 16));
 	lines.slice(0, room).forEach((t, i) => {
 		const ty = y + (room === 1 ? h / 2 + FONT * 0.35 : 18 + i * 16);
-		out.push(`<text x="${n2(x + w / 2)}" y="${n2(ty)}" font-size="${FONT}" text-anchor="middle" class="${i ? "cx-f-muted cx-mono" : "cx-f-ink"}"${i ? "" : ' font-weight="600"'}>${esc(fit(t, w))}</text>`);
+		out.push(`<text x="${n2(x + w / 2)}" y="${n2(ty)}" font-size="${FONT}" text-anchor="middle" class="${i ? (statusOf(n) && i === lines.length - 1 ? "cx-f-role cx-mono" : "cx-f-muted cx-mono") : "cx-f-ink"}"${i ? "" : ' font-weight="600"'}>${esc(fit(t, w))}</text>`);
 	});
 	out.push(`</g>`);
 	return out.join("");
 }
 
-export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix: string): { svg: string; vbW: number; minFont: number } {
+export type CircuitSvgOptions = { label: string; standalone?: string };
+// standalone: the circuit as a file of its own (docs/codemode-map.svg), with this stylesheet inlined and a frame round
+// the script, the context it runs outside of.
+export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix: string, opts: CircuitSvgOptions): { svg: string; vbW: number; minFont: number } {
 	const id = safeId(idPrefix);
 	const xs: number[] = [];
 	const ys: number[] = [];
@@ -241,16 +390,24 @@ export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix:
 	for (const wr of L.wires) for (const [px, py] of pathPoints(wr.d)) xs.push(px), ys.push(py);
 	ys.push(L.retY + 18);
 	const x0 = Math.floor(Math.min(...xs) - 14);
-	const y0 = Math.floor(Math.min(...ys) - 22);
+	const y0 = Math.floor(Math.min(...ys) - (opts.standalone ? 30 : 22));
 	const vbW = Math.ceil(Math.max(...xs) + 14 - x0);
 	const vbH = Math.ceil(Math.max(...ys) + 10 - y0);
 	const loopIds = new Set(L.placedLoops.map((lp) => lp.loopNode.id));
 	const byId = new Map(g.nodes.map((n) => [n.id, n]));
 	const out: string[] = [];
+	// Inline, a circuit is drawn at most a little over its own size (a three-node script isn't blown up to the column),
+	// never under its legible width (verifyFigures checks).
+	const size = opts.standalone ? ` width="${vbW}" height="${vbH}"` : ` style="max-width: ${Math.round(vbW * 1.2)}px"`;
 	out.push(
-		`<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="log-circuit pilot-circuit" viewBox="${x0} ${y0} ${vbW} ${vbH}" role="img" aria-labelledby="${id}-title" data-vbw="${vbW}" data-min-font="${FONT}" data-legible-px="${legibleWidth(vbW, FONT)}">`,
-		`<title id="${id}-title">${esc(`Code Mode circuit of a synthetic script: ${g.nodes.length} nodes and ${L.wires.length} wires, parsed by js-dataflow.ts and laid out by dataflow-layout.ts`)}</title>`,
+		`<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="log-circuit fig-circuit" viewBox="${x0} ${y0} ${vbW} ${vbH}"${size} role="img" aria-labelledby="${id}-title" data-vbw="${vbW}" data-min-font="${FONT}" data-legible-px="${legibleWidth(vbW, FONT)}">`,
+		`<title id="${id}-title">${esc(`Code Mode circuit of a ${opts.label}: ${g.nodes.length} nodes and ${L.wires.length} wires, parsed by js-dataflow.ts and laid out by dataflow-layout.ts`)}</title>`,
 	);
+	if (opts.standalone) {
+		out.push(`<style>${opts.standalone}</style>`, `<rect x="${x0}" y="${y0}" width="${vbW}" height="${vbH}" rx="12" class="cx-f-surface cx-s-border" stroke-width="1"/>`);
+		out.push(`<rect x="${n2(x0 + 4)}" y="${n2(y0 + 24)}" width="${n2(vbW - 8)}" height="${n2(L.retY - y0 - 32)}" rx="10" class="cx-f-none cx-s-muted" stroke-width="1" stroke-dasharray="6 5" data-boundary="context"/>`);
+		out.push(`<text x="${n2(x0 + vbW - 10)}" y="${n2(y0 + 17)}" font-size="${FONT}" text-anchor="end" class="cx-f-muted cx-mono">outside the thread’s context</text>`);
+	}
 	for (const lp of L.placedLoops)
 		out.push(
 			`<g data-loop="${esc(lp.loopNode.id)}" data-role="loop" data-multiplicity="sequential"><rect x="${n2(lp.x)}" y="${n2(lp.y)}" width="${n2(lp.w)}" height="${n2(lp.h)}" rx="10" class="cx-f-none cx-s-role" stroke-width="1" stroke-dasharray="5 4"/></g>`,
@@ -261,7 +418,7 @@ export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix:
 		out.push(
 			`<g data-wire="${esc(wr.id)}" data-from="${esc(wr.from)}" data-to="${esc(wr.to)}" data-kind="${wr.kind}"><path d="${esc(wr.d)}" class="cx-wire" data-role="${r}" fill="none" stroke-width="${n2(wr.strokeW)}"${wr.kind === "effect" || wr.dashed ? ' stroke-dasharray="3 3"' : ""}${wr.kind === "effect" ? ' stroke-opacity="0.5"' : ""}/>` +
 				(wr.label && wr.lx !== undefined && wr.ly !== undefined
-					? `<text x="${n2(wr.lx)}" y="${n2(wr.ly)}" font-size="${FONT}" class="cx-f-muted cx-mono pilot-halo">${esc(wr.label)}</text>`
+					? `<text x="${n2(wr.lx)}" y="${n2(wr.ly)}" font-size="${FONT}" class="cx-f-muted cx-mono fig-halo">${esc(noMiddot(wr.label))}</text>`
 					: "") +
 				`</g>`,
 		);
@@ -277,67 +434,85 @@ export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix:
 }
 
 // The same circuit as a ladder (scene.ts), for frames too narrow for the wide drawing to keep 11px words.
-export function circuitLadder(g: JsDataflowGraph, L: CircuitLayout): Ladder {
+
+// The same circuit as a ladder (scene.ts), for frames too narrow for the wide drawing to keep 11px words.
+export function circuitLadder(g: JsDataflowGraph, L: CircuitLayout, figId: string, label: string): Ladder {
 	const order = [...L.placedNodes].sort((a, b) => a.y - b.y || a.x - b.x).map((p) => p.node);
 	const tone = (n: DataflowNode): LadderItem["tone"] => (role(n) === "write" || role(n) === "gate" ? "alert" : role(n) === "sys1" || role(n) === "sys2" ? "accent" : "fg");
 	return {
-		id: "codemode-pilot",
-		label: `Code Mode circuit of a synthetic script, as a list: ${g.nodes.length} nodes, top to bottom, each wire a lane on the left`,
+		id: figId,
+		label: `Code Mode circuit of a ${label}, as a list: ${g.nodes.length} nodes, top to bottom, each wire a lane on the left`,
 		items: order.map((n): LadderItem => {
 			const tag = multiplicityTag(renderedMultiplicity(n, L.placedLoops.some((lp) => lp.loopNode.id === n.id)));
-			return { id: n.id, name: title(n), sub: [[n.varName, tag].filter(Boolean).join(" ")].filter(Boolean), tone: tone(n), mono: true, role: role(n) };
+			return { id: n.id, name: title(n), sub: [[n.varName, tag, statusOf(n)].filter(Boolean).join(" ")].filter(Boolean), tone: tone(n), mono: true, role: role(n) };
 		}),
-		links: g.edges.map((e) => ({ from: e.from, to: e.to, label: e.label && e.kind === "data" ? e.label : undefined, dotted: e.kind !== "data", role: e.kind })),
+		links: g.edges.map((e) => ({ from: e.from, to: e.to, label: e.label && e.kind === "data" ? noMiddot(e.label) : undefined, dotted: e.kind !== "data", role: e.kind })),
 	};
 }
 
-export function codemodeFigure(repo: string): string {
-	const { g, L } = codemodeGraph();
-	const { svg, vbW, minFont } = renderCircuitSvg(g, L, "pilot-codemode-svg");
-	const narrow = renderLadderSvg(circuitLadder(g, L), { idPrefix: "pilot-codemode-ladder" });
-	const srcLines = CODEMODE_FIXTURE.split("\n");
+// A SQL call's relational plan, root first, one operator a line (the parser's own labels, middots as commas).
+const planLines = (p: SqlPlanNode, depth = 0): string[] => [`${"  ".repeat(depth)}${p.sym} ${noMiddot(p.label)}`, ...p.children.flatMap((c) => planLines(c, depth + 1))];
+
+export function circuitFigure(figId: string, spec: CircuitSpec, repo: string): string {
+	const { g, L } = circuitGraph(spec);
+	const { svg, vbW, minFont } = renderCircuitSvg(g, L, `${figId}-svg`, { label: spec.label });
+	const narrow = renderLadderSvg(circuitLadder(g, L, figId, spec.label), { idPrefix: `${figId}-ladder` });
+	const srcLines = spec.script.split("\n");
 	const nodes = g.nodes
 		.map((n) => {
-			const spec = renderedMultiplicity(n, L.placedLoops.some((lp) => lp.loopNode.id === n.id));
-			const bits = [n.kind, effectOf(n), spec ? `${spec.kind} ${multiplicityTag(spec)}` : ""].filter(Boolean).join(", ");
-			return `<li data-node="${esc(n.id)}"><code>${esc(n.id)}</code> <span>${esc(title(n))}</span> <span>${esc(bits)}</span> <span>line ${n.line}: <code>${esc(srcLines[n.line - 1]?.trim() ?? "")}</code></span></li>`;
+			const m = renderedMultiplicity(n, L.placedLoops.some((lp) => lp.loopNode.id === n.id));
+			const bits = [n.kind, effectOf(n), m ? `${m.kind} ${multiplicityTag(m)}`.trim() : "", statusOf(n) ? `${statusOf(n)}${n.call?.error ? `: ${n.call.error}` : ""}` : ""].filter(Boolean).join(", ");
+			const plan = n.sqlPlan ? `<pre class="fig-plan" data-plan="${esc(n.id)}"><code>${esc(planLines(n.sqlPlan.root).join("\n"))}</code></pre>` : "";
+			return `<li data-node="${esc(n.id)}"><code>${esc(n.id)}</code> <span>${esc(title(n))}</span> <span>${esc(bits)}</span> <span>line ${n.line}: <code>${esc(srcLines[n.line - 1]?.trim() ?? "")}</code></span>${plan}</li>`;
 		})
 		.join("");
 	const wires = g.edges
-		.map((e) => `<li data-wire="${esc(e.id)}"><code>${esc(e.from)}</code> → <code>${esc(e.to)}</code> <span>${esc(e.kind)}${e.label ? `: ${esc(e.label)}` : ""}</span></li>`)
+		.map((e) => `<li data-wire="${esc(e.id)}"><code>${esc(e.from)}</code> → <code>${esc(e.to)}</code> <span>${esc(e.kind)}${e.label ? `: ${esc(noMiddot(e.label))}` : ""}</span></li>`)
 		.join("");
 	const details =
-		`<details class="pilot-details"><summary>Nodes, wires and source (${g.nodes.length} nodes, ${g.edges.length} wires)</summary>` +
-		`<h3>Nodes</h3><ol class="pilot-list">${nodes}</ol><h3>Wires</h3><ul class="pilot-list">${wires}</ul>` +
-		`<h3>Source</h3><pre><code>${esc(CODEMODE_FIXTURE)}</code></pre>` +
-		`<p class="pilot-pins">${repoLink(repo, "web/src/lib/js-dataflow.ts#buildJsDataflow")} ${repoLink(repo, "web/src/lib/dataflow-layout.ts#layoutCircuit")} ${repoLink(repo, "web/src/lib/circuit-geometry.ts#multiplicityGeometry")}</p></details>`;
-	return figure(
-		"pilot-codemode",
-		svg,
-		narrow,
-		legibleWidth(vbW, minFont),
-		details,
-		"A synthetic script and its synthetic calls, drawn by Log’s own parser and layout: three reads in parallel, a classifier over every item and question, three refinement rounds, one write, and a second model only for the uncertain items.",
-	);
+		`<details class="fig-details"><summary>Nodes, wires and source (${g.nodes.length} nodes, ${g.edges.length} wires)</summary>` +
+		`<h3>Nodes</h3><ol class="fig-list">${nodes}</ol><h3>Wires</h3><ul class="fig-list">${wires}</ul>` +
+		`<h3>Source</h3><pre><code>${esc(spec.script)}</code></pre>` +
+		`<p class="fig-pins">${repoLink(repo, "web/src/lib/js-dataflow.ts#buildJsDataflow")} ${repoLink(repo, "web/src/lib/dataflow-layout.ts#layoutCircuit")} ${repoLink(repo, "web/src/lib/circuit-geometry.ts#multiplicityGeometry")}</p></details>`;
+	return figure(figId, "circuit", svg, narrow, legibleWidth(vbW, minFont), details, spec.caption);
+}
+
+export const codemodeFigure = (repo: string) => circuitFigure("pilot-codemode", CIRCUITS.pilot, repo);
+
+// docs/codemode-map.svg: README.md's Code Mode picture, CODEMODE_FIXTURE's circuit drawn exactly as the docs draw it,
+// standalone. circuit-styles.css itself is inlined, under GitHub-safe tokens that follow the reader's light or dark
+// scheme (an <img> SVG sees prefers-color-scheme, not the page's classes).
+const STANDALONE_TOKENS =
+	`:root{--fg:#1f2328;--muted-foreground:#59636e;--surface:#ffffff;--surface-2:#f6f8fa;--border:#d1d9e0;--accent-ink:#0969da;--alert:#cf222e;color:#1f2328}` +
+	`@media (prefers-color-scheme: dark){:root{--fg:#f0f6fc;--muted-foreground:#9198a1;--surface:#0d1117;--surface-2:#151b23;--border:#3d444d;--accent-ink:#4493f8;--alert:#f85149;color:#f0f6fc}}` +
+	`.fig-halo{stroke:var(--circuit-surface);stroke-width:4;stroke-linejoin:round;paint-order:stroke}`;
+
+export function codemodeMapSvg(): string {
+	const { g, L } = codemodeGraph();
+	const css = readFileSync(join(ROOT, "web/src/components/circuit-styles.css"), "utf8")
+		.replace(/\/\*[\s\S]*?\*\//g, "")
+		.replace(/\n\s*\n+/g, "\n")
+		.trim();
+	return renderCircuitSvg(g, L, "codemode-map", { label: CIRCUITS.pilot.label, standalone: `${css}\n${STANDALONE_TOKENS}` }).svg + "\n";
 }
 
 // ---- Verification (build-docs.ts --check) ----
 
 const attrAll = (html: string, name: string) => [...html.matchAll(new RegExp(` ${name}="([^"]*)"`, "g"))].map((m) => m[1].replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&"));
 const figureHtml = (html: string, id: string) => {
-	const at = html.indexOf(`<figure class="pilot" id="${id}"`);
+	const at = html.indexOf(`<figure class="fig" id="${id}"`);
 	if (at < 0) return undefined;
 	return html.slice(at, html.indexOf("</figure>", at) + "</figure>".length);
 };
 const svgsIn = (html: string) => [...html.matchAll(/<svg\b[^>]*>[\s\S]*?<\/svg>/g)].map((m) => m[0]);
+const figureIds = (html: string) => [...html.matchAll(/<figure class="fig" id="([^"]+)"/g)].map((m) => m[1]);
 
-// The smallest word of each svg in a pilot figure, in px, in the frame a 320px viewport gives it.
+// The smallest word of each svg in every figure, in px, in the frame a 320px viewport gives it.
 export function fontFloor(html: string, viewport = NARROW_VIEWPORT): { svg: string; px: number; shownAt: number }[] {
 	const frame = frameAt(viewport);
 	const out: { svg: string; px: number; shownAt: number }[] = [];
-	for (const id of ["pilot-whole", "pilot-codemode"]) {
-		const fig = figureHtml(html, id);
-		if (!fig) continue;
+	for (const id of figureIds(html)) {
+		const fig = figureHtml(html, id)!;
 		const legible = Number(/data-legible-px="(\d+)"/.exec(fig)?.[1]);
 		for (const svg of svgsIn(fig)) {
 			const vb = /viewBox="[-\d.]+ [-\d.]+ ([\d.]+) [\d.]+"/.exec(svg);
@@ -345,56 +520,102 @@ export function fontFloor(html: string, viewport = NARROW_VIEWPORT): { svg: stri
 			if (!vb || !sizes.length) continue;
 			const vbW = Number(vb[1]);
 			const ladder = /\bteach-ladder\b/.test(svg);
-			// The ladder shows below the figure's legible width, the wide drawing at and above it.
+			const id = /id="([^"]+)"/.exec(svg)?.[1] ?? "?";
+			// The ladder shows below the figure's legible width, the wide drawing at and above it. A wide drawing already
+			// legible in the 320px frame means the ladder never shows at a supported width: nothing to measure.
+			if (ladder && legible <= frame) {
+				out.push({ svg: id, px: Infinity, shownAt: 0 });
+				continue;
+			}
 			const shownAt = ladder ? Math.min(frame, legible - 1) : Math.max(frame, legible);
-			out.push({ svg: /id="([^"]+)"/.exec(svg)?.[1] ?? "?", px: (Math.min(...sizes) * shownAt) / vbW, shownAt });
+			out.push({ svg: id, px: (Math.min(...sizes) * shownAt) / vbW, shownAt });
 		}
 	}
 	return out;
 }
 
-// What --check proves about the pilots, from the built HTML: both figures there, every node of the canonical graph and of
-// the parsed fixture drawn and listed, every typed evidence pin shown, #73's primitives present, the font floor kept.
-export function verifyPilots(html: string, styleCss: string): string[] {
+export type FigurePlan = { teach: readonly { id: string; graph: string }[]; circuits: readonly { id: string; spec: CircuitSpec }[] };
+
+// What --check proves about the figures, from the built HTML: every planned figure there once, every node of its canonical
+// graph or parsed script drawn and listed, every typed evidence pin shown, every line's glyph true to the edge (— for a
+// plain home, ↔ both ways, → a flow), each script's claimed tools, primitives and effects drawn, no figure that
+// isn't planned, the font floor kept, and docs/codemode-map.svg standalone and self-styled.
+export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, mapSvg: string): string[] {
 	const errors: string[] = [];
 	if (!/@media \(max-width: 760px\) \{\s*\.wrap \{\s*width: 91%;/.test(styleCss)) errors.push("style.css no longer makes .wrap 91% wide under 760px: update frameAt in scripts/docs/pilot.ts");
 	if (!/figure \{[^}]*border: 1px solid/.test(styleCss)) errors.push("style.css figure border is no longer 1px: update frameAt in scripts/docs/pilot.ts");
-	const whole = figureHtml(html, "pilot-whole");
-	if (!whole) errors.push("pilot Whole figure missing from docs/index.html");
-	else {
-		const g = wholeGraph();
-		const drawn = new Set(attrAll(whole, "data-node"));
-		for (const n of g.nodes) if (!drawn.has(n.id)) errors.push(`pilot Whole: node ${n.id} not drawn or listed`);
-		for (const id of drawn) if (!g.nodes.some((n) => n.id === id)) errors.push(`pilot Whole: draws ${id}, which the ${g.id} graph doesn't have`);
-		const edges = new Set(attrAll(whole, "data-edge"));
-		for (const e of g.edges) if (!edges.has(`${e.from}>${e.to}`)) errors.push(`pilot Whole: edge ${e.from}>${e.to} not drawn`);
-		const pins = new Set(attrAll(whole, "data-pin"));
-		for (const e of g.edges) for (const x of e.ev ?? []) if (!pins.has(x.pin)) errors.push(`pilot Whole: evidence pin ${x.pin} not listed`);
-		if (!g.edges.some((e) => e.ev?.length)) errors.push(`pilot Whole: the ${g.id} graph carries no typed evidence`);
-		if (svgsIn(whole).length !== 2) errors.push("pilot Whole: expected a wide drawing and a ladder");
-	}
-	const cm = figureHtml(html, "pilot-codemode");
-	if (!cm) errors.push("pilot Code Mode figure missing from docs/index.html");
-	else {
-		// Raw source → normalized graph → rendered node ids: parse the fixture again and find every node in the figure.
-		const g = buildJsDataflow(CODEMODE_FIXTURE, CODEMODE_CALLS);
-		if (!g.parsed) errors.push("pilot Code Mode: the fixture no longer parses");
-		const [wide] = svgsIn(cm);
-		const inWide = new Set(attrAll(wide ?? "", "data-node"));
-		const listed = new Set(attrAll(cm.slice(cm.indexOf("<details")), "data-node"));
-		for (const n of g.nodes) {
-			if (!inWide.has(n.id)) errors.push(`pilot Code Mode: node ${n.id} (${n.opLabel}) not drawn`);
-			if (!listed.has(n.id)) errors.push(`pilot Code Mode: node ${n.id} not in the text alternative`);
+	const planned = [...plan.teach.map((t) => t.id), ...plan.circuits.map((c) => c.id)];
+	const found = figureIds(html);
+	for (const id of found) if (!planned.includes(id)) errors.push(`figure ${id}: not in the plan (TEACH_FIGURES or the circuits build-docs.ts places)`);
+	for (const id of planned) if (found.filter((f) => f === id).length !== 1) errors.push(`figure ${id}: expected once in docs/index.html, found ${found.filter((f) => f === id).length}`);
+	for (const t of plan.teach) {
+		const fig = figureHtml(html, t.id);
+		if (!fig) continue;
+		const g = teachGraph(t.graph);
+		const drawn = new Set(attrAll(fig, "data-node"));
+		for (const n of g.nodes) if (!drawn.has(n.id)) errors.push(`figure ${t.id}: node ${n.id} of ${g.id} not drawn or listed`);
+		for (const id of drawn) if (!g.nodes.some((n) => n.id === id)) errors.push(`figure ${t.id}: draws ${id}, which the ${g.id} graph doesn't have`);
+		const edges = new Set(attrAll(fig, "data-edge"));
+		for (const e of g.edges) if (!edges.has(`${e.from}>${e.to}`)) errors.push(`figure ${t.id}: edge ${e.from}>${e.to} not drawn`);
+		const pins = new Set(attrAll(fig, "data-pin"));
+		for (const e of g.edges) {
+			if (!e.ev?.length && !e.plain) errors.push(`figure ${t.id}: edge ${e.from}>${e.to} of ${g.id} has no typed evidence`);
+			for (const x of e.ev ?? []) if (!pins.has(x.pin)) errors.push(`figure ${t.id}: evidence pin ${x.pin} not listed`);
 		}
-		for (const id of inWide) if (!g.nodes.some((n) => n.id === id)) errors.push(`pilot Code Mode: draws ${id}, which the parsed fixture doesn't have`);
-		const kinds = new Set(attrAll(wide ?? "", "data-multiplicity"));
-		for (const k of ["parallel-1d", "tensor-2d", "sequential", "sparse"]) if (!kinds.has(k)) errors.push(`pilot Code Mode: no ${k} primitive drawn`);
-		const effects = new Set(attrAll(wide ?? "", "data-effect"));
-		for (const k of ["read", "write", "model"]) if (!effects.has(k)) errors.push(`pilot Code Mode: no ${k} effect drawn`);
-		if (!g.nodes.some((n) => n.opClass === "gather")) errors.push("pilot Code Mode: no join (gather) in the fixture");
-		if (svgsIn(cm).length !== 2) errors.push("pilot Code Mode: expected a wide drawing and a ladder");
+		// The text alternative's glyphs: one li per edge, its glyph and its words agree with the edge.
+		const details = fig.slice(fig.indexOf("<details"));
+		for (const m of details.matchAll(/<li data-edge="([^"]+)" data-glyph="([^"]+)"><span>([^<]*)<\/span>/g)) {
+			const edge = m[1].replace(/&gt;/g, ">");
+			const e = g.edges.find((x) => `${x.from}>${x.to}` === edge);
+			if (!e) continue;
+			const want = edgeGlyph(e);
+			if (m[2] !== want) errors.push(`figure ${t.id}: edge ${edge} is marked ${m[2]}, but it is ${e.plain ? "plain (a home: —)" : e.both ? "two-way (↔)" : "a flow (→)"}`);
+			if (!m[3].includes(` ${want} `)) errors.push(`figure ${t.id}: edge ${edge}'s words don't carry ${want}`);
+			for (const other of ["—", "↔", "→"]) if (other !== want && m[3].includes(` ${other} `)) errors.push(`figure ${t.id}: edge ${edge}'s words carry ${other}, but it is ${want}`);
+		}
+		if (svgsIn(fig).length !== 2) errors.push(`figure ${t.id}: expected a wide drawing and a ladder`);
 	}
-	for (const f of fontFloor(html)) if (f.px < FONT_FLOOR_PX - 1e-9) errors.push(`pilot ${f.svg}: smallest word ${f.px.toFixed(2)}px in a ${f.shownAt}px frame at ${NARROW_VIEWPORT}px (floor ${FONT_FLOOR_PX}px)`);
-	if (fontFloor(html).length !== 4) errors.push("pilot figures: expected 4 svgs with sized words");
+	for (const c of plan.circuits) {
+		const fig = figureHtml(html, c.id);
+		if (!fig) continue;
+		// Raw source → normalized graph → rendered node ids: parse the script again and find every node in the figure.
+		const g = buildJsDataflow(c.spec.script, c.spec.calls);
+		if (!g.parsed) errors.push(`figure ${c.id}: its script no longer parses`);
+		const [wide] = svgsIn(fig);
+		const inWide = new Set(attrAll(wide ?? "", "data-node"));
+		const listed = new Set(attrAll(fig.slice(fig.indexOf("<details")), "data-node"));
+		for (const n of g.nodes) {
+			if (!inWide.has(n.id)) errors.push(`figure ${c.id}: node ${n.id} (${n.opLabel}) not drawn`);
+			if (!listed.has(n.id)) errors.push(`figure ${c.id}: node ${n.id} not in the text alternative`);
+		}
+		for (const id of inWide) if (!g.nodes.some((n) => n.id === id)) errors.push(`figure ${c.id}: draws ${id}, which the parsed script doesn't have`);
+		const tools = new Set(g.nodes.filter((n) => n.kind === "tool").map((n) => n.toolName));
+		for (const t of c.spec.expect.tools) if (!tools.has(t)) errors.push(`figure ${c.id}: the script draws no ${t} call`);
+		const kinds = new Set(attrAll(wide ?? "", "data-multiplicity"));
+		for (const k of c.spec.expect.multiplicity ?? []) if (!kinds.has(k)) errors.push(`figure ${c.id}: no ${k} primitive drawn`);
+		const effects = new Set(attrAll(wide ?? "", "data-effect"));
+		for (const k of c.spec.expect.effects ?? []) if (!effects.has(k)) errors.push(`figure ${c.id}: no ${k} effect drawn`);
+		if (svgsIn(fig).length !== 2) errors.push(`figure ${c.id}: expected a wide drawing and a ladder`);
+		const cap = Number(/max-width: (\d+)px/.exec(wide ?? "")?.[1]);
+		const legible = Number(/data-legible-px="(\d+)"/.exec(fig)?.[1]);
+		if (!(cap >= legible)) errors.push(`figure ${c.id}: its wide drawing is capped at ${cap}px, under its legible ${legible}px`);
+	}
+	const sql = plan.circuits.find((c) => c.spec === CIRCUITS.sql);
+	if (sql && !figureHtml(html, sql.id)?.includes("data-plan=")) errors.push(`figure ${sql.id}: the SQL call's relational plan isn't listed`);
+	const replay = plan.circuits.find((c) => c.spec === CIRCUITS.replay);
+	if (replay && !figureHtml(html, replay.id)?.includes('data-status="cancelled"')) errors.push(`figure ${replay.id}: the interrupted write isn't drawn`);
+	const pilot = figureHtml(html, "pilot-codemode");
+	if (pilot && !buildJsDataflow(CODEMODE_FIXTURE, CODEMODE_CALLS).nodes.some((n) => n.opClass === "gather")) errors.push("pilot-codemode: no join (gather) in the fixture");
+	const floors = fontFloor(html);
+	for (const f of floors) if (f.px < FONT_FLOOR_PX - 1e-9) errors.push(`${f.svg}: smallest word ${f.px.toFixed(2)}px in a ${f.shownAt}px frame at ${NARROW_VIEWPORT}px (floor ${FONT_FLOOR_PX}px)`);
+	if (floors.length !== 2 * planned.length) errors.push(`figures: expected ${2 * planned.length} svgs with sized words, found ${floors.length}`);
+	// docs/codemode-map.svg: a file of its own that renders on GitHub in light and dark, from the same circuit.
+	if (!mapSvg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')) errors.push("docs/codemode-map.svg: not a standalone svg with xmlns");
+	if (!mapSvg.includes("prefers-color-scheme: dark")) errors.push("docs/codemode-map.svg: no dark scheme");
+	if (!/ width="\d+" height="\d+"/.test(mapSvg)) errors.push("docs/codemode-map.svg: no intrinsic size");
+	if (!mapSvg.includes('data-boundary="context"') || !mapSvg.includes("outside the thread’s context")) errors.push("docs/codemode-map.svg: the context boundary isn't drawn");
+	const mapNodes = new Set(attrAll(mapSvg, "data-node"));
+	for (const n of codemodeGraph().g.nodes) if (!mapNodes.has(n.id)) errors.push(`docs/codemode-map.svg: node ${n.id} not drawn`);
+	if (/\s·\s/.test(mapSvg)) errors.push("docs/codemode-map.svg: a middot chain");
 	return errors;
 }

@@ -39,12 +39,10 @@
 //    d, a point or a bend). And no picture breaks layout.ts's lint: no line,
 //    and so no dot riding it, through a label's box or a name; no two lines crossing; no line with more than 2 bends;
 //    no bend on the main path; no wrap-around (a line turning back on itself), but a lifecycle's one-U back edge.
-// 9. Every edge has its evidence (so no picture draws a flow that
-//    isn't there): in graphs.ts each { from: … } line has a `// ev: …` comment right
-//    above it, a code ref (file:symbol) for a mechanism, or a count (the user's log.user messages per thread, use taps, tool
-//    calls) for who talks to whom. Every file:symbol it names must exist and contain that symbol. Or, typed (migrated
-//    graphs, graphs.ts EdgeEvidence): ev: [{ rel, pin, level, witness? }], each pin a committed public file#symbol,
-//    never "observed", "tested" only with a witness test's file#symbol; in a migrated graph every edge is typed.
+// 9. Every edge has its evidence (so no picture draws a flow that isn't there): typed, in every graph (graphs.ts
+//    EdgeEvidence), ev: [{ rel, pin, level, witness? }], each pin a committed public file#symbol at HEAD, never
+//    "observed" (a count from a live database is private), "tested" only with a witness test's file#symbol. The old
+//    `// ev:` comments are retired: one in graphs.ts fails.
 // 10. Show, don't describe: no graph has a title, and no node has a sub line over 3 words unless the node is mono (a real path or
 //    name), so nothing under a name explains it.
 import { execFileSync } from "node:child_process";
@@ -178,6 +176,7 @@ const NOT_DRAWN = {
 	"visual-tokens.ts": "root visual identity compiler for /api/visual/tokens.{css,json}, live blocks, artifacts and System → Design Kit: shared tokens, not a mover",
 	"model-catalog.ts": "shared thread model aliases and worker model list (MODELS, WORKER_MODELS) for the harness and docs: declaration table, inside the harness",
 	"mesh-stream.ts": "live Mesh intranet snapshot and SSE stream (GET /api/mesh/snapshot, /api/mesh/stream) over log.sqlite and grant metadata: read-only seam",
+	"health-extras.ts": "7-day Media watching and fkit reuse rollups for GET /api/usage/overview: part of overview.ts, which the Usage view draws",
 	"sql-plan.ts": "pure-TypeScript SQL clause to relational-algebra AST parser shared by harness/sql.ts and browser subcircuit diagrams: helper, inside codemode",
 };
 // launchd jobs no picture or part names on purpose.
@@ -536,24 +535,31 @@ console.log(`specs: ${Object.keys(tla).length} TLA+ specs, ${tlaNames} names dra
 // ---- 8. Laid out by ELK, never by hand ----
 
 let laidOut = 0;
+let elkLoaded = false;
 {
-	const { layoutAll, serialize, FRAME, lint } = await import(join(TEACH, "layout.ts"));
-	const now = await layoutAll();
 	let stored = "";
 	try {
 		stored = committed(join(TEACH, "layout.json"));
 	} catch {
 		fail("teach/layout.json isn't committed: run node web/src/components/teach/layout.ts");
 	}
-	if (stored && stored !== serialize(now)) fail("teach/layout.json is stale (graphs.ts or layout.ts changed since): run node web/src/components/teach/layout.ts and commit it");
+	// Without elkjs installed (a bare checkout, a container) layout.ts can't load: that is one failure, and the checks
+	// below still run on the committed layout.json, so it can't hide the rest.
+	const elk = await import(join(TEACH, "layout.ts")).catch((e) => {
+		if (e?.code !== "MODULE_NOT_FOUND") throw e;
+		fail(`teach/layout.ts can't load (${e.message.split("\n")[0]}): install packages to check layout.json is current and lint-clean`);
+	});
+	elkLoaded = !!elk;
+	const { GRAPHS } = await import(join(TEACH, "graphs.ts"));
+	const now = elk ? await elk.layoutAll() : JSON.parse(stored || "{}");
+	if (elk && stored && stored !== elk.serialize(now)) fail("teach/layout.json is stale (graphs.ts or layout.ts changed since): run node web/src/components/teach/layout.ts and commit it");
 	for (const [id, l] of Object.entries(now)) {
 		laidOut++;
-		if (l.w > FRAME) fail(`teach graph ${id}: ELK lays it out ${l.w} wide, over the ${FRAME}-unit frame, so its type would be under 11px at 390`);
+		if (elk && l.w > elk.FRAME) fail(`teach graph ${id}: ELK lays it out ${l.w} wide, over the ${elk.FRAME}-unit frame, so its type would be under 11px at 390`);
 	}
-	const { GRAPHS } = await import(join(TEACH, "graphs.ts"));
 	// What a picture must never do (layout.ts lint): a line or its moving dot through a label or a name, two lines
 	// crossing, a line with more than 2 bends, a main-path line that bends, a wrap-around.
-	for (const g of GRAPHS) for (const p of lint(g, now[g.id])) fail(`teach graph ${g.id}: ${p}`);
+	if (elk) for (const g of GRAPHS) for (const p of elk.lint(g, now[g.id])) fail(`teach graph ${g.id}: ${p}`);
 	const used = new Set();
 	// A coordinate written by hand: an SVG position or size attribute with a number, a path's d starting with a number, or
 	// (in graphs.ts) an x, y, points or bends key.
@@ -603,39 +609,17 @@ let laidOut = 0;
 // ---- 9. Every edge has its evidence ----
 
 let evEdges = 0;
-let evRefs = 0;
 let evTyped = 0;
 let evPins = 0;
 {
-	const lines = read(join(TEACH, "graphs.ts")).split("\n");
-	let legacy = 0;
-	lines.forEach((line, i) => {
-		if (!/^\s*\{\s*from:\s*"/.test(line)) return;
-		// A one-line edge that carries typed evidence (ev: [...]) is checked below, from the graph itself.
-		if (/\bev:\s*\[/.test(line)) return;
-		evEdges++;
-		legacy++;
-		const edge = line.trim().replace(/,\s*part:.*$/, "").slice(0, 60);
-		const ev = /^\s*\/\/ ev:\s*(.*)$/.exec(lines[i - 1] ?? "")?.[1]?.trim();
-		if (!ev) return fail(`graphs.ts:${i + 1}: an edge with no evidence (${edge}): put "// ev: file:symbol" or a count on the line above, typed ev: [{ rel, pin, level }], or drop the edge`);
-		// A code ref: a path with an extension, or rexcel, then :symbol.
-		for (const m of ev.matchAll(/(~?[\w./-]+\.(?:mjs|js|ts|tsx|swift|tla|lua)|\brexcel):(\w+)/g)) {
-			evRefs++;
-			const [, f, sym] = m;
-			let text;
-			try {
-				text = committed(where(f));
-			} catch {
-				fail(`graphs.ts:${i}: evidence names ${f}, which ${existsSync(where(f)) ? "isn't committed" : "doesn't exist"}`);
-				continue;
-			}
-			if (!new RegExp(`(?<![\\w$])${sym}(?![\\w$])`).test(text)) fail(`graphs.ts:${i}: evidence names ${f}:${sym}, which ${f} doesn't contain`);
-		}
-	});
+	// The retired form: a `// ev:` comment over a one-line edge. Every edge now carries its evidence as data.
+	read(join(TEACH, "graphs.ts"))
+		.split("\n")
+		.forEach((line, i) => /^\s*\/\/ ev:/.test(line) && fail(`graphs.ts:${i + 1}: a \`// ev:\` comment: evidence is typed now (ev: [{ rel, pin, level }] on the edge)`));
 	// Typed evidence (graphs.ts EdgeEvidence): every pin resolves in the repo at HEAD (a committed file, public, with the
 	// symbol as a word), no "observed" (a public picture cites code, never a private count or a live database), and
-	// "tested" names its witness, a committed test file that has the symbol. A graph with any typed edge is migrated:
-	// every edge in it is typed, and every edge but a plain one (a home, not a flow) has at least one pin.
+	// "tested" names its witness, a committed test file that has the symbol. Every edge of every graph is typed, and every
+	// edge but a plain one (a home, not a flow) has at least one pin.
 	const { GRAPHS } = await import(join(TEACH, "graphs.ts"));
 	const RELS = new Set(["call", "import", "data", "control", "containment", "transport", "effect"]);
 	const LEVELS = new Set(["declared", "derived", "tested"]);
@@ -656,20 +640,19 @@ let evPins = 0;
 		const esc = sym.replace(/[$-]/g, "\\$&");
 		if (!new RegExp(`(?<![\\w$])${esc}(?![\\w$])`).test(text)) return `${what} ${pin}: ${f} doesn't contain ${sym}`;
 	};
-	let typed = 0;
-	let total = 0;
-	for (const g of GRAPHS) {
-		const migrated = g.edges.some((e) => "ev" in e);
-		g.edges.forEach((e) => {
-			total++;
+	for (const g of GRAPHS)
+		for (const e of g.edges) {
+			evEdges++;
 			const name = `teach graph ${g.id}: edge ${e.from} → ${e.to}`;
 			if (!("ev" in e)) {
-				if (migrated) fail(`${name} has no typed ev, but ${g.id} is migrated (every edge in it carries ev: [...])`);
-				return;
+				fail(`${name} has no typed ev (every edge carries ev: [{ rel, pin, level }])`);
+				continue;
 			}
-			typed++;
 			evTyped++;
-			if (!Array.isArray(e.ev)) return fail(`${name}: ev is not an array`);
+			if (!Array.isArray(e.ev)) {
+				fail(`${name}: ev is not an array`);
+				continue;
+			}
 			if (!e.plain && !e.ev.length) fail(`${name}: a flow with empty ev (only a plain edge, a home, may have none)`);
 			for (const [k, x] of e.ev.entries()) {
 				const at = `${name} ev[${k}]`;
@@ -688,11 +671,8 @@ let evPins = 0;
 				}
 				for (const key of Object.keys(x)) if (!["rel", "pin", "level", "witness"].includes(key)) fail(`${at}: unknown key ${key}`);
 			}
-		});
-	}
-	// Every edge is accounted for: a one-line edge with its // ev: comment, or typed.
-	if (legacy + typed !== total) fail(`graphs.ts: ${total} edges, but ${legacy} one-line edges with a // ev: comment and ${typed} typed: an edge is neither (write it on one line under its // ev:, or give it ev: [...])`);
-	evEdges = total;
+		}
+	if (GRAPHS.length !== 17) warn(`teach: ${GRAPHS.length} graphs (17 when every edge was typed): check every new one carries ev`);
 }
 // ---- 10. Show, don't describe ----
 
@@ -708,8 +688,8 @@ let shownNodes = 0;
 	}
 }
 console.log(`show: ${shownNodes} nodes, no titles, no explaining subs`);
-console.log(`evidence: ${evEdges} edges, ${evEdges - evTyped} with an ev: comment (${evRefs} file:symbol refs), ${evTyped} typed (${evPins} pins resolved at HEAD)`);
-console.log(`layout: ${laidOut} graphs laid out by ELK, layout.json current, no hand coordinates, lint clean`);
+console.log(`evidence: ${evEdges} edges, ${evTyped} typed (${evPins} pins and witnesses resolved at HEAD), no // ev: comments`);
+console.log(elkLoaded ? `layout: ${laidOut} graphs laid out by ELK, layout.json current, no hand coordinates, lint clean` : `layout: ${laidOut} graphs from the committed layout.json, no hand coordinates (elkjs missing: staleness and lint not checked)`);
 console.log(`parts: ${PART.size} parts, ${drawn.size} drawn, ${partLinks} links, ${symbols} file#symbol anchors`);
 
 console.log(failed ? `${failed} failed, ${warned} warnings` : `all checks pass${warned ? ` (${warned} warnings)` : ""}`);
