@@ -28,10 +28,10 @@ import {
 } from "../../web/src/components/teach/scene.ts";
 import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "../../web/src/lib/js-dataflow.ts";
 import { layoutCircuit, nodeDepthVariant, renderedMultiplicity, type CircuitLayout } from "../../web/src/lib/dataflow-layout.ts";
-import { multiplicityGeometry } from "../../web/src/lib/circuit-geometry.ts";
+import { measurePlan, multiplicityGeometry, SQL_DIMS, SYS1_DIMS, sys1HeadGrid } from "../../web/src/lib/circuit-geometry.ts";
 import { multiplicityTag } from "../../web/src/lib/js-dataflow-runtime.ts";
-import type { CodemodeCall } from "../../web/src/lib/js-dataflow-types.ts";
-import type { SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
+import type { CodemodeCall, Sys1Fanout } from "../../web/src/lib/js-dataflow-types.ts";
+import type { SqlPlan, SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const n2 = (v: number) => String(Math.round(v * 100) / 100);
@@ -194,7 +194,7 @@ return { count };`,
 		script: `const top = await tools.sql({ query: "select i.id, i.title, count(c.sha) as n from issues i join commits c on c.issue = i.id group by i.id order by n desc limit 12" });
 return { top };`,
 		calls: [call(1, "sql", { query: "select i.id, i.title, count(c.sha) as n from issues i join commits c on c.issue = i.id group by i.id order by n desc limit 12" }, { effect: "read" })],
-		caption: "This query joins issues with commits and keeps the 12 most active issues. The parser unpacks it into its relational plan (in the list below); with DuckDB profiling on, Log also shows row counts and timing for each operation.",
+		caption: "This query joins issues with commits and keeps the 12 most active issues. The parser unpacks it into its relational plan inside the node and in the list below; with DuckDB profiling on, Log also shows row counts and timing for each operation.",
 		expect: { tools: ["sql"] },
 	},
 	sys1: {
@@ -364,18 +364,113 @@ function nodeSvg(p: CircuitLayout["placedNodes"][number], loopHasEnclosure: bool
 	}
 	out.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="8" class="cx-f-surface"/>`);
 	out.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="${n.kind === "tool" ? 1.4 : 1}"${n.kind === "loop" ? ' stroke-dasharray="4 3"' : ""}/>`);
-	const lines = [title(n)];
 	const tag = multiplicityTag(spec);
-	if (n.call?.sys1Fanout) lines.push(`Sys1 ${tag}`.trim(), ...n.call.sys1Fanout.heads.map((hd) => hd.id));
-	else if (tag) lines.push(tag);
-	if (statusOf(n)) lines.push(n.call?.error ? "interrupted" : (statusOf(n) as string));
-	const room = Math.max(1, Math.floor((h - 8) / 16));
-	lines.slice(0, room).forEach((t, i) => {
-		const ty = y + (room === 1 ? h / 2 + FONT * 0.35 : 18 + i * 16);
-		out.push(`<text x="${n2(x + w / 2)}" y="${n2(ty)}" font-size="${FONT}" text-anchor="middle" class="${i ? (statusOf(n) && i === lines.length - 1 ? "cx-f-role cx-mono" : "cx-f-muted cx-mono") : "cx-f-ink"}"${i ? "" : ' font-weight="600"'}>${esc(fit(t, w))}</text>`);
-	});
+	const sqlPlan = n.call?.sqlPlan ?? n.sqlPlan;
+	const fan = n.call?.sys1Fanout;
+	if (sqlPlan && h > SQL_DIMS.SQL_HEADER_H + SQL_DIMS.OP_H) {
+		out.push(...sqlBodySvg(sqlPlan, x, y, w, title(n)));
+	} else if (fan && h > SYS1_DIMS.HEADER_H + SYS1_DIMS.HEAD_H) {
+		out.push(...sys1BodySvg(fan, x, y, w, h, title(n), tag));
+	} else {
+		const lines = [title(n)];
+		if (fan) lines.push(`Sys1 ${tag}`.trim(), ...fan.heads.map((hd) => hd.id));
+		else if (tag) lines.push(tag);
+		if (statusOf(n)) lines.push(n.call?.error ? "interrupted" : (statusOf(n) as string));
+		const room = Math.max(1, Math.floor((h - 8) / 16));
+		lines.slice(0, room).forEach((t, i) => {
+			const ty = y + (room === 1 ? h / 2 + FONT * 0.35 : 18 + i * 16);
+			out.push(`<text x="${n2(x + w / 2)}" y="${n2(ty)}" font-size="${FONT}" text-anchor="middle" class="${i ? (statusOf(n) && i === lines.length - 1 ? "cx-f-role cx-mono" : "cx-f-muted cx-mono") : "cx-f-ink"}"${i ? "" : ' font-weight="600"'}>${esc(fit(t, w))}</text>`);
+		});
+	}
 	out.push(`</g>`);
 	return out.join("");
+}
+
+// Nested SQL relational-algebra operator DAG inside a sql compound node, using circuit-geometry.ts's SQL_DIMS + measurePlan.
+function sqlBodySvg(plan: SqlPlan, x: number, y: number, w: number, label: string): string[] {
+	const { SQL_HEADER_H, OP_H, LAYER_GAP, SIBLING_GAP, PAD_X, PAD_TOP, MIN_LEAF_W, MAX_NODE_W } = SQL_DIMS;
+	const { maxDepth, minInnerW, reqW } = measurePlan(plan.root);
+	const innerW = Math.max(minInnerW, w - PAD_X * 2);
+	const startX = x + (w - innerW) / 2;
+	const startY = y + SQL_HEADER_H + PAD_TOP;
+	const placed: { node: SqlPlanNode; x: number; y: number; w: number; h: number }[] = [];
+	const byNode = new Map<SqlPlanNode, (typeof placed)[number]>();
+	const place = (op: SqlPlanNode, slotL: number, slotR: number, layer: number) => {
+		const slotW = slotR - slotL;
+		const desiredW = op.children.length > 1 ? Math.min(MAX_NODE_W, Math.max(MIN_LEAF_W, slotW * 0.68)) : Math.min(MAX_NODE_W, Math.max(MIN_LEAF_W, slotW));
+		const ow = Math.min(slotW, desiredW);
+		const p = { node: op, x: (slotL + slotR - ow) / 2, y: startY + layer * (OP_H + LAYER_GAP), w: ow, h: OP_H };
+		placed.push(p);
+		byNode.set(op, p);
+		if (op.children.length) {
+			const avail = Math.max(0, slotW - SIBLING_GAP * (op.children.length - 1));
+			const sumReq = op.children.reduce((s, c) => s + (reqW.get(c) ?? MIN_LEAF_W), 0);
+			const extra = Math.max(0, avail - sumReq);
+			let curL = slotL;
+			for (const c of op.children) {
+				const cw = sumReq > 0 ? (reqW.get(c) ?? MIN_LEAF_W) + extra * ((reqW.get(c) ?? MIN_LEAF_W) / sumReq) : avail / op.children.length;
+				place(c, curL, curL + cw, Math.max(0, layer - 1));
+				curL += cw + SIBLING_GAP;
+			}
+		}
+	};
+	place(plan.root, startX, startX + innerW, maxDepth);
+	const out: string[] = [
+		`<text x="${n2(x + 12)}" y="${n2(y + 21)}" font-size="${FONT}" class="cx-f-ink" font-weight="600">${esc(label)}</text>`,
+		`<text x="${n2(x + w - 12)}" y="${n2(y + 21)}" font-size="${FONT}" text-anchor="end" class="cx-f-muted cx-mono">${esc(plan.engine)}</text>`,
+		`<line x1="${n2(x + 8)}" y1="${n2(y + SQL_HEADER_H)}" x2="${n2(x + w - 8)}" y2="${n2(y + SQL_HEADER_H)}" class="cx-s-border" stroke-width="1"/>`,
+	];
+	for (const p of placed) {
+		p.node.children.forEach((kid, idx) => {
+			const kp = byNode.get(kid);
+			if (!kp) return;
+			const x1 = kp.x + kp.w / 2;
+			const y1 = kp.y + kp.h;
+			const x2 = p.x + p.w * (p.node.children.length === 1 ? 0.5 : (idx + 0.65) / (p.node.children.length + 0.3));
+			const y2 = p.y;
+			const dy = Math.max(6, (y2 - y1) * 0.55);
+			out.push(`<path d="M${n2(x1)} ${n2(y1)}C${n2(x1)} ${n2(y1 + dy)} ${n2(x2)} ${n2(y2 - dy)} ${n2(x2)} ${n2(y2)}" class="cx-wire" data-role="structure" fill="none" stroke-width="1.2"/>`);
+		});
+	}
+	for (const p of placed) {
+		const dash = p.node.op === "filter" ? ' stroke-dasharray="3 2"' : p.node.op === "sort" || p.node.op === "limit" ? ' stroke-dasharray="1.5 2"' : "";
+		const txt = `${p.node.sym} ${noMiddot(p.node.label)}`;
+		out.push(`<rect x="${n2(p.x)}" y="${n2(p.y)}" width="${n2(p.w)}" height="${n2(p.h)}" rx="6" class="cx-f-surface cx-s-role" stroke-width="1"${dash}/>`);
+		out.push(`<text x="${n2(p.x + p.w / 2)}" y="${n2(p.y + p.h / 2 + FONT * 0.35)}" font-size="${FONT}" text-anchor="middle" class="cx-f-ink cx-mono">${esc(fit(txt, p.w))}</text>`);
+	}
+	return out;
+}
+
+// Nested System One parallel question heads inside a models.classify compound node, using circuit-geometry.ts's SYS1_DIMS + sys1HeadGrid.
+function sys1BodySvg(fan: Sys1Fanout, x: number, y: number, w: number, h: number, label: string, tag: string): string[] {
+	const { HEADER_H, FAN_H, HEAD_H, ROW_GAP, COL_GAP } = SYS1_DIMS;
+	const nHeads = Math.max(1, fan.heads.length);
+	const { cols, cellW } = sys1HeadGrid(nHeads, w);
+	const cx = x + w / 2;
+	const gridTop = y + HEADER_H + FAN_H;
+	const busTopY = y + HEADER_H + 2;
+	const busBotY = y + h - 8;
+	const out: string[] = [
+		`<text x="${n2(x + 12)}" y="${n2(y + 21)}" font-size="${FONT}" class="cx-f-ink" font-weight="600">${esc(label)}</text>`,
+		`<text x="${n2(x + w - 12)}" y="${n2(y + 21)}" font-size="${FONT}" text-anchor="end" class="cx-f-muted cx-mono">${esc(`Sys1 ${tag}`.trim())}</text>`,
+		`<line x1="${n2(x + 8)}" y1="${n2(y + HEADER_H)}" x2="${n2(x + w - 8)}" y2="${n2(y + HEADER_H)}" class="cx-s-border" stroke-width="1"/>`,
+	];
+	fan.heads.forEach((hd, idx) => {
+		const r = Math.floor(idx / cols);
+		const c = idx % cols;
+		const rowItems = Math.min(cols, nHeads - r * cols);
+		const rowW = rowItems * cellW + (rowItems - 1) * COL_GAP;
+		const hx = cx - rowW / 2 + c * (cellW + COL_GAP);
+		const hy = gridTop + r * (HEAD_H + ROW_GAP);
+		const hcx = hx + cellW / 2;
+		out.push(`<path d="M${n2(cx)} ${n2(busTopY)}C${n2(cx)} ${n2(busTopY + FAN_H * 0.55)} ${n2(hcx)} ${n2(hy - FAN_H * 0.45)} ${n2(hcx)} ${n2(hy)}" class="cx-wire" data-role="model" fill="none" stroke-width="1.15"/>`);
+		out.push(`<path d="M${n2(hcx)} ${n2(hy + HEAD_H)}C${n2(hcx)} ${n2(hy + HEAD_H + FAN_H * 0.5)} ${n2(cx)} ${n2(busBotY - FAN_H * 0.45)} ${n2(cx)} ${n2(busBotY)}" class="cx-wire" data-role="model" fill="none" stroke-width="1.15"/>`);
+		out.push(`<rect x="${n2(hx)}" y="${n2(hy)}" width="${n2(cellW)}" height="${n2(HEAD_H)}" rx="6" class="cx-f-surface cx-s-role" stroke-width="1"/>`);
+		const sub = hd.type === "choice" && hd.labels.length ? hd.labels.join(" / ") : hd.type;
+		out.push(`<text x="${n2(hcx)}" y="${n2(hy + 22)}" font-size="${FONT}" text-anchor="middle" class="cx-f-ink" font-weight="600">${esc(fit(hd.id, cellW))}</text>`);
+		out.push(`<text x="${n2(hcx)}" y="${n2(hy + 42)}" font-size="${FONT}" text-anchor="middle" class="cx-f-muted cx-mono">${esc(fit(sub, cellW))}</text>`);
+	});
+	return out;
 }
 
 export type CircuitSvgOptions = { label: string; standalone?: string };
