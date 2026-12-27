@@ -750,7 +750,7 @@ blockquote.lead {
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
  <a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>134 settings</span></a>
- <a href="#module-reference">Module reference <span>111 modules</span></a>
+ <a href="#module-reference">Module reference <span>112 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#system-map">System map →</a></footer></section>
@@ -1785,8 +1785,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">111 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>4 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>21 modules · <code>usage/</code></span></a></div>
+ <p class="lead">112 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>4 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -2965,7 +2965,7 @@ messages, and jobs for a todo modal).</p>
  <a class="next" href="#mod-usage">Usage &amp; Telemetry →</a></footer></section>
 <section id="mod-usage" data-file="usage" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Usage &amp; Telemetry</h1>
- <p class="lead">21 modules · <code>usage/</code></p><article>
+ <p class="lead">22 modules · <code>usage/</code></p><article>
   <h2 id="usage/claudecode.ts"><a href="#usage/claudecode.ts">usage/claudecode.ts</a></h2>
   <p>What Claude Code costs on this machine, read from its own session logs: ~/.claude/projects/&lt;project&gt;/&lt;session&gt;.jsonl
 and &lt;session&gt;/subagents/**/*.jsonl. Every Claude Code session counts, the user's own and the workers', so this is the spend
@@ -3168,6 +3168,11 @@ Usage: bun usage/flow.ts [--days N, default 30] [--json] [--svg [file]] [--png [
 log.ts runs --daily once a day (which also runs usage/reactions.ts) and posts each note to the Usage thread (by: &quot;Usage (flow)&quot;), as backup.ts is run.</p>
   <details><summary>Exports (5)</summary><code>read</code> <code>summarize</code> <code>triggers</code> <code>drawSvg</code> <code>drawPng</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/flow.ts">View source ↗</a></article>
+<article>
+  <h2 id="usage/health-extras.ts"><a href="#usage/health-extras.ts">usage/health-extras.ts</a></h2>
+  <p>Compact 7-day Media watching and fkit reuse rollups for GET /api/usage/overview (usage/overview.ts).</p>
+  <details><summary>Exports (6)</summary><code>MediaWatchItem</code> <code>MediaWatchOverview</code> <code>FkitReuseItem</code> <code>FkitReuseOverview</code> <code>summarizeMediaWatch</code> <code>summarizeFkitReuse</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/health-extras.ts">View source ↗</a></article>
 <article>
   <h2 id="usage/moments.ts"><a href="#usage/moments.ts">usage/moments.ts</a></h2>
   <p>The Lifetime chart's moments are records (log_state store &quot;moments&quot;, one per date; costhistory.ts reads them), so the

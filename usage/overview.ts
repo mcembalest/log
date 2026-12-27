@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { WorkspaceTree } from "../server/activity.ts";
 import { dayStartMs, localDay } from "../server/organs.ts";
 import { price } from "./claudecode.ts";
+import { summarizeFkitReuse, summarizeMediaWatch } from "./health-extras.ts";
 import { readPiWorkerJobs } from "./pi-jobs.ts";
 import { buildShadowRoutingSnapshot, classifyPayerFunding, summarizeFunding } from "./shadow-routing.ts";
 
@@ -1075,6 +1076,8 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 					},
 					threads: [...weekThreads.values()].sort((a, b) => b.usd - a.usd).slice(0, 12).map(formatThread),
 					balance,
+					media: summarizeMediaWatch(db, weekFrom, now),
+					fkit: summarizeFkitReuse(weekFrom, now),
 					decisions,
 					reactions,
 				},

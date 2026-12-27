@@ -60,16 +60,17 @@ const triggerOf = (k: string, meta: string | null, mailFrom?: string | null) =>
 	: meta === "mail" ? ((s) => ({ cls: "talk", src: s === "clocks" ? "other" : s }))(fromBy(mailFrom ?? null))
 	: ((s) => ({ cls: ["jobs", "clocks", "other"].includes(s) ? "machine" : "talk", src: s }))(fromBy(meta));
 
-type FlowRow = { id: number; c: number; k: string; t: number | null; meta: string | null; mailFrom: string | null; byTask: number | null; cost: number | null; stop: string | null; content: string | null };
+type FlowRow = { id: number; c: number; k: string; t: number | null; meta: string | null; mailFrom: string | null; byTask: number | null; cost: number | null; stop: string | null; content: string | null; didWork: number | null };
 
 // Everything in [from, to), as plain lists the summaries below cut by window.
 export const read = (home, from, to) => {
 	const db = new DatabaseSync(`${home}/log.sqlite`, { readOnly: true, timeout: 5000 });
 	const msgs = []; // { t, c, kind: user|third|event, src }
-	const turns = []; // { t, c, cost, folded, cls, src }  a turn's cost, kept to where it ended; cls max|talk|machine by its trigger
+	const turns = []; // { t, c, cost, folded, worked, cls, src }  a turn's cost, kept to where it ended; cls max|talk|machine by its trigger
 	const last: Record<number, ReturnType<typeof triggerOf> | null> = {}, cur: Record<number, ReturnType<typeof triggerOf>> = {}; // per conversation: the latest trigger entry, and the trigger of the turn under way
 	const calls = []; // { t, c, cost }          each model call
 	const acc: Record<number, number> = {};
+	const workedAcc: Record<number, boolean> = {};
 	const startId = findStartId(db, from - 3 * DAY);
 	const prior = db.prepare(
 		`SELECT json_extract(record, '$.kind') k,
@@ -90,7 +91,33 @@ export const read = (home, from, to) => {
 		        CASE json_extract(record, '$.kind') WHEN 'pi.assistant' THEN json_extract(record, '$.model[0].usage.cost.total') END cost,
 		        CASE json_extract(record, '$.kind') WHEN 'pi.assistant' THEN json_extract(record, '$.model[0].stopReason') END stop,
 		        CASE WHEN json_extract(record, '$.kind') = 'pi.assistant' AND json_extract(record, '$.model[0].stopReason') IN ('stop', 'end_turn', 'endTurn')
-		             THEN json_extract(record, '$.model[0].content') END content
+		             THEN json_extract(record, '$.model[0].content') END content,
+		        CASE WHEN json_extract(record, '$.kind') = 'pi.assistant' THEN
+		          EXISTS (SELECT 1 FROM json_each(json_extract(record, '$.model[0].content')) v
+		            WHERE json_extract(v.value, '$.type') = 'toolCall' AND (
+		              json_extract(v.value, '$.name') IN ('edit', 'write', 'tell')
+		              OR (json_extract(v.value, '$.name') = 'artifact' AND json_extract(v.value, '$.arguments.action') IN ('create', 'update', 'delete', 'tell', 'flag', 'room', 'move'))
+		              OR (json_extract(v.value, '$.name') = 'todo' AND (json_extract(v.value, '$.arguments.set') IS NOT NULL OR json_extract(v.value, '$.arguments.drop') IS NOT NULL OR json_extract(v.value, '$.arguments.items') IS NOT NULL))
+		              OR (json_extract(v.value, '$.name') = 'bash' AND (
+		                json_extract(v.value, '$.arguments.command') LIKE '%git commit%'
+		                OR json_extract(v.value, '$.arguments.command') LIKE '%gh pr %'
+		                OR json_extract(v.value, '$.arguments.command') LIKE '%rexcel run%'
+		              ))
+		              OR (json_extract(v.value, '$.name') = 'codemode' AND (
+		                json_extract(v.value, '$.arguments.code') LIKE '%tools.edit(%'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%tools.write(%'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%tools.tell(%'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%git commit%'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%gh pr %'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%rexcel run%'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%"tell"%'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%"update"%'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%"create"%'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%tools.memory(%write%'
+		                OR json_extract(v.value, '$.arguments.code') LIKE '%tools.todo(%set%'
+		              ))
+		            ))
+		        ELSE 0 END didWork
 		 FROM entries
 		 WHERE id >= ? AND json_extract(record, '$.kind') IN ('log.user', 'log.third', 'log.event', 'pi.assistant')
 		 ORDER BY id`,
@@ -116,11 +143,13 @@ export const read = (home, from, to) => {
 			}
 			calls.push({ t, c, cost });
 			acc[c] = (acc[c] ?? 0) + cost;
+			if (row.didWork) workedAcc[c] = true;
 			if (row.stop && TURN_END.includes(row.stop)) {
 				const blocks: Array<{ type?: string; text?: string }> = row.content ? JSON.parse(row.content) : [];
 				const txt = blocks.filter((x) => x.type === "text").map((x) => x.text ?? "").join("").trim();
-				turns.push({ t, c, cost: acc[c], folded: txt === "·" || txt === "", ...cur[c] });
+				turns.push({ t, c, cost: acc[c], folded: txt === "·" || txt === "", worked: Boolean(workedAcc[c]), ...cur[c] });
 				acc[c] = 0;
+				workedAcc[c] = false;
 				delete cur[c];
 			}
 		}
@@ -233,19 +262,20 @@ export const triggers = (data, now, png) => {
 		const tk = ts.filter((x) => x.cls === "talk"), tc = tk.reduce((s, x) => s + x.cost, 0);
 		const pc = win(data.turns, w0 - 7 * DAY, w0).filter((x) => x.cls === "talk").reduce((s, x) => s + x.cost, 0);
 		if (all > 0 && tk.length && (tc / 7 > 60 || (pc > 0 && tc > 1.5 * pc))) {
-			const [pair, pv] = top(sumBy(tk, (x) => `${x.src}→${nameOf(x.c)}`, (x) => x.cost));
-			const fo = tk.filter((x) => x.folded).length;
-			notes.push(`Flow trigger: talk-triggered turns cost ${usd(tc)} of ${usd(all)} thread spend over the last 7 days (${Math.round((100 * tc) / all)}%, ${usd(tc / 7)} a day; trigger over $60 a day, or over 1.5× the ${usd(pc)} (${usd(pc / 7)} a day) of the 7 days before). ${tk.length} turns, ${fo} folded. Top pair: ${pair}, ${usd(pv)}.` + tail);
+			const [pair, pv] = top(sumBy(tk, (x: any) => `${x.src}→${nameOf(x.c)}`, (x: any) => x.cost));
+			const fo = tk.filter((x: any) => x.folded).length;
+			const emptyFo = tk.filter((x: any) => x.folded && !x.worked).length;
+			notes.push(`Flow trigger: talk-triggered turns cost ${usd(tc)} of ${usd(all)} thread spend over the last 7 days (${Math.round((100 * tc) / all)}%, ${usd(tc / 7)} a day; trigger over $60 a day, or over 1.5× the ${usd(pc)} (${usd(pc / 7)} a day) of the 7 days before). ${tk.length} turns, ${fo} folded (${emptyFo} empty). Top pair: ${pair}, ${usd(pv)}.` + tail);
 		}
 	}
 	// 7. Daily-round wakes (watched, not capped): a thread whose wakes over the last 7 days cost over $2 and all ended
-	// folded ("·"), i.e. it keeps paying to find nothing to do. The note also gives all wakes' cost.
+	// folded ("·") without edits, commits, tells, or artifact/todo writes, i.e. it keeps paying to find nothing to do.
 	{
-		const ws = win(data.turns, w0, today).filter((x) => x.wake);
-		const per = {};
-		for (const x of ws) { const p = (per[x.c] ??= { n: 0, cost: 0, shown: 0 }); p.n++; p.cost += x.cost; if (!x.folded) p.shown++; }
-		const idle = Object.entries(per).filter(([, p]) => p.n >= 3 && p.shown === 0 && p.cost > 2).sort((a, b) => b[1].cost - a[1].cost);
-		if (idle.length) notes.push(`Flow trigger: daily wakes that cost money and found nothing over the last 7 days (every one ended "·"): ${idle.map(([c, p]) => `${nameOf(+c)} ${usd(p.cost)} in ${p.n}`).join(", ")}. All wakes: ${usd(ws.reduce((a, x) => a + x.cost, 0))} in ${ws.length} turns.` + tail);
+		const ws = win(data.turns, w0, today).filter((x: any) => x.wake);
+		const per: Record<number, { n: number; cost: number; active: number }> = {};
+		for (const x of ws) { const p = (per[x.c] ??= { n: 0, cost: 0, active: 0 }); p.n++; p.cost += x.cost; if (!x.folded || x.worked) p.active++; }
+		const idle = Object.entries(per).filter(([, p]) => p.n >= 3 && p.active === 0 && p.cost > 2).sort((a, b) => b[1].cost - a[1].cost);
+		if (idle.length) notes.push(`Flow trigger: daily wakes that cost money and found nothing over the last 7 days (every one ended "·" with no work): ${idle.map(([c, p]) => `${nameOf(+c)} ${usd(p.cost)} in ${p.n}`).join(", ")}. All wakes: ${usd(ws.reduce((a: number, x: any) => a + x.cost, 0))} in ${ws.length} turns.` + tail);
 	}
 	return notes;
 };

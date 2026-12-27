@@ -331,14 +331,21 @@ with ev as (
     case when json_extract(record,'$.kind') = 'pi.assistant' then
       exists (select 1 from json_each(json_extract(record,'$.model[0].content')) v
         where json_extract(v.value,'$.type') = 'toolCall' and (
-          json_extract(v.value,'$.name') in ('edit','write')
+          json_extract(v.value,'$.name') in ('edit','write','tell')
           or (json_extract(v.value,'$.name') = 'artifact' and json_extract(v.value,'$.arguments.action') in ('create','update','delete','tell','flag','room','move'))
           or (json_extract(v.value,'$.name') = 'todo' and (json_extract(v.value,'$.arguments.set') is not null or json_extract(v.value,'$.arguments.drop') is not null or json_extract(v.value,'$.arguments.items') is not null))
-          or (json_extract(v.value,'$.name') = 'bash' and json_extract(v.value,'$.arguments.command') like '%git commit%')
+          or (json_extract(v.value,'$.name') = 'bash' and (
+            json_extract(v.value,'$.arguments.command') like '%git commit%'
+            or json_extract(v.value,'$.arguments.command') like '%gh pr %'
+            or json_extract(v.value,'$.arguments.command') like '%rexcel run%'
+          ))
           or (json_extract(v.value,'$.name') = 'codemode' and (
             json_extract(v.value,'$.arguments.code') like '%tools.edit(%'
             or json_extract(v.value,'$.arguments.code') like '%tools.write(%'
+            or json_extract(v.value,'$.arguments.code') like '%tools.tell(%'
             or json_extract(v.value,'$.arguments.code') like '%git commit%'
+            or json_extract(v.value,'$.arguments.code') like '%gh pr %'
+            or json_extract(v.value,'$.arguments.code') like '%rexcel run%'
             or json_extract(v.value,'$.arguments.code') like '%"tell"%'
             or json_extract(v.value,'$.arguments.code') like '%"update"%'
             or json_extract(v.value,'$.arguments.code') like '%"create"%'
@@ -416,10 +423,10 @@ from m order by start_s desc;
 select count(*) messages, round(avg(start_s), 1) avg_start_s, max(start_s) max_start_s, round(avg(answer_s), 1) avg_answer_s, max(answer_s) max_answer_s
 from (@max-waits);
 
--- empty-turns: model calls in the window in turns that ended in '·' (nothing for the user), per thread, and what they cost.
--- Rows: turn-shape.
+-- empty-turns: model calls in the window in turns that ended in '·' without edits, commits, tells, or artifact/todo writes,
+-- per thread, and what they cost. Rows: turn-shape.
 -- @name empty-turns  @rows turn-shape
-select thread, count(*) calls, round(sum(cost), 2) usd from (@turn-shape) where dot group by thread order by usd desc;
+select thread, count(*) calls, round(sum(cost), 2) usd from (@turn-shape) where dot and not worked group by thread order by usd desc;
 
 -- max-corrections: the user's messages in the window that repeat a correction ('still', 'i repeat', 'once again', 'i said',
 -- 'told you'; bare 'again' left out, it mostly means 'back to'; relayed '[...' messages left out), by thread, newest first. Two in one thread on one subject: put the rule in its ledger.
