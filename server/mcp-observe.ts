@@ -1,15 +1,20 @@
 import { closeSync, constants, existsSync, fstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { Artifact, type ArtifactDoc } from "../artifacts/docs.ts";
 import { liveTopics, readTopic, searchTopics } from "../memory/memtable.ts";
 import { Todos, type TodosDoc } from "../todos/todos.ts";
 import { exportConfig, latestGeneration, SCHEMA } from "./config.ts";
+import { DEFAULT_HOME_DIR } from "./home.ts";
 import { visibleMessage } from "./mcp-mail.ts";
 import { observe } from "./observe.ts";
+import { dayStartMs } from "./organs.ts";
 import { placePath } from "./places.ts";
 import type { PluginSetupContext } from "./plugins.ts";
+import { qCached } from "../usage/qcache.ts";
 import { run as runUsageView } from "../usage/view.ts";
 
 export type IdScope = "*" | number[];
@@ -305,26 +310,66 @@ const nyDay = (ms: number) => new Intl.DateTimeFormat("en-CA", {
 	day: "2-digit",
 }).format(new Date(ms));
 
-export function readUsageOverview(home: string, { days = 7 }: { days?: number } = {}) {
-	const now = Date.now();
+const VIEW_SCRIPT = join(dirname(fileURLToPath(import.meta.url)), "..", "usage", "view.ts");
+
+export async function readUsageOverview(
+	home: string,
+	{ days = 7 }: { days?: number } = {},
+	opts: { now?: number; useCache?: boolean } = {},
+) {
+	const now = opts.now ?? Date.now();
 	const spanDays = Math.min(90, Math.max(1, Math.trunc(days)));
-	const from = nyDay(now - (spanDays - 1) * 86_400_000);
-	const to = nyDay(now);
-	const safeView = (name: string) => {
+	const today = nyDay(now);
+	const from = nyDay(dayStartMs(today) - (spanDays - 1) * 86_400_000 + 12 * 3_600_000);
+	// usage/view.ts treats --to YYYY-MM-DD as exclusive midnight, so use tomorrow NY day to include today.
+	const toExclusive = nyDay(dayStartMs(today) + 36 * 3_600_000);
+	const defaultLiveHome = join(process.env.HOME || homedir(), DEFAULT_HOME_DIR);
+	const isLiveHome = resolve(home) === resolve(defaultLiveHome);
+	const useCache = opts.useCache ?? true;
+
+	const safeView = async (name: string): Promise<unknown> => {
 		try {
-			return runUsageView(name, { home, jobsHome: home, params: { from, to, days: spanDays } });
+			if (useCache) {
+				const args = [
+					VIEW_SCRIPT,
+					name,
+					"--api",
+					"--from",
+					from,
+					"--to",
+					toExclusive,
+					...(!isLiveHome && !process.env.LOG_API_URL ? ["--no-api"] : []),
+				];
+				const res = await qCached(args, { to: toExclusive, home });
+				if (res && !res.error && "value" in res) return res.value;
+			}
+			return runUsageView(name, { home, jobsHome: home, params: { from, to: toExclusive } });
 		} catch {
 			return null;
 		}
 	};
+
+	const [costByDayRaw, bottleneckBalance, userMessages, jobOutcomes] = await Promise.all([
+		safeView("cost-by-day"),
+		safeView("bottleneck-balance"),
+		safeView("max-messages"),
+		safeView("job-outcomes"),
+	]);
+	const costByDay = Array.isArray(costByDayRaw)
+		? costByDayRaw.filter((r: unknown) => {
+			const day = typeof r === "object" && r !== null ? (r as { day?: unknown }).day : null;
+			return typeof day === "string" && day >= from && day <= today;
+		})
+		: costByDayRaw;
+
 	return {
 		generatedAt: new Date(now).toISOString(),
 		days: spanDays,
-		window: { from, to, timezone: "America/New_York" },
-		costByDay: safeView("cost-by-day"),
-		bottleneckBalance: safeView("bottleneck-balance"),
-		userMessages: safeView("max-messages"),
-		jobOutcomes: safeView("job-outcomes"),
+		window: { from, to: today, toExclusive, timezone: "America/New_York" },
+		costByDay,
+		bottleneckBalance,
+		userMessages,
+		jobOutcomes,
 		accountingNote: "API list-price equivalent; payer/entitlement unverified unless backed by explicit provider evidence.",
 	};
 }
