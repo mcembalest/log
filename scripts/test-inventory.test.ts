@@ -18,11 +18,15 @@ describe("scripts/test-inventory.ts", () => {
 		assert.ok(audit.node.includes("workers/jobs-worktree.test.ts"));
 		assert.ok(audit.node.includes("workers/local-compute.test.ts"));
 		assert.ok(audit.node.includes("scripts/docs/dev.test.ts"));
-		// All web suites must be included (not just the original 4).
-		assert.ok(audit.web.length >= 10, `expected >= 10 web test files, got ${audit.web.length}`);
+		assert.ok(audit.node.includes("scripts/docs/preview.test.mjs"));
+		// All web suites must be included (src/, demo/, scripts/, vite config).
+		assert.ok(audit.web.length >= 13, `expected >= 13 web test files, got ${audit.web.length}`);
 		assert.ok(audit.web.includes("web/src/components/active-places.test.ts"));
 		assert.ok(audit.web.includes("web/src/components/explorer/visual-grammar.test.ts"));
 		assert.ok(audit.web.includes("web/src/lib/multiplicity.test.ts"));
+		assert.ok(audit.web.includes("web/demo/shim.test.ts"));
+		assert.ok(audit.web.includes("web/scripts/preview-loop.test.ts"));
+		assert.ok(audit.web.includes("web/vite-worktree.test.ts"));
 	});
 
 	test("fails closed when an unassigned test file exists", () => {

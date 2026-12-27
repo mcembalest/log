@@ -263,7 +263,7 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		assert.equal(check.meta?.hasPreviewArtifact, false);
 	});
 
-	test("honest timestamps: docs run builds preview artifact and emits both preview and check stages", (t) => {
+	test("honest timestamps: docs run consumes --preview immutable receipt without touching tracked docs/index.html", (t) => {
 		const { dir, repo, wt } = makeTempRepoWithWorktree("honest-docs");
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -272,9 +272,25 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		const pastMs = Math.floor((Date.now() - 120_000) / 1000) * 1000;
 		utimesSync(target, pastMs / 1000, pastMs / 1000);
 
+		const snapDir = join(dir, "log-docs-snap");
+		mkdirSync(snapDir, { recursive: true });
+		const snapPath = join(snapDir, "index.html");
+		writeFileSync(snapPath, "<!doctype html><title>snap</title>");
+		const startedIso = new Date(pastMs + 5000).toISOString();
+		const readyIso = new Date(pastMs + 5086).toISOString();
+		const sha256 = "a".repeat(64);
+		const snapUrl = `file://${snapPath}`;
+
 		const cmds: string[][] = [];
 		const runCmd: RunCmdFn = (cmd, args) => {
 			cmds.push([cmd, ...args]);
+			if (args.includes("--preview")) {
+				return {
+					status: 0,
+					stdout: JSON.stringify({ started: startedIso, ready: readyIso, url: snapUrl, sha256 }) + "\n",
+					stderr: "",
+				};
+			}
 			return { status: 0, stdout: "ok", stderr: "" };
 		};
 		const traceFile = join(dir, "trace.jsonl");
@@ -282,17 +298,28 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		assert.equal(res.ok, true);
 		assert.equal(res.kind, "docs");
 		assert.equal(res.hasPreviewArtifact, true);
-		assert.ok(res.previewArtifact?.startsWith("file://"));
+		assert.equal(res.previewArtifact, snapUrl);
+		assert.equal(res.previewReceipt?.sha256, sha256);
+		assert.equal(res.previewReceipt?.path, snapPath);
 		assert.equal(typeof res.previewMs, "number");
-		assert.equal(cmds.length, 2, "docs run builds preview artifact and runs docs:check");
+		assert.equal(cmds.length, 2, "docs run calls build-docs --preview and JS syntax check");
+		assert.ok(cmds[0].includes("--preview"), "must invoke build-docs.ts --preview");
 
 		const events = readEvents(traceFile);
 		const firstEdit = events.find((e) => e.stage === "first_edit");
 		const preview = events.find((e) => e.stage === "preview");
 		const check = events.find((e) => e.stage === "check");
 		assert.ok(firstEdit && firstEdit.ts === pastMs);
-		assert.ok(preview, "docs run with built artifact MUST emit preview stage");
+		assert.ok(preview && preview.ts === Date.parse(readyIso), "preview stage must use receipt ready timestamp");
 		assert.ok(check && check.meta?.hasPreviewArtifact === true);
+
+		// Invalid --preview receipt fails closed
+		const badRes = runFastPreviewAndCheck(wt, {
+			repoRoot: repo,
+			runCmd: () => ({ status: 0, stdout: "not-json\n", stderr: "" }),
+		});
+		assert.equal(badRes.ok, false);
+		assert.match(badRes.error ?? "", /invalid docs --preview JSON receipt/i);
 
 		// Sanity check inspectWorktreeChanges directly on staged+unstaged combo
 		const ins = inspectWorktreeChanges(wt);
