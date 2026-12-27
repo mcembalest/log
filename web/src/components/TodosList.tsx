@@ -154,7 +154,7 @@ export function TodosBody({ todos }: { todos: Todo[] }) {
     const t = setInterval(() => setNow(Date.now()), 30000)
     return () => clearInterval(t)
   }, [])
-  const live = useTodosLive(JSON.stringify(todos.map((t) => [t.id, t.status, t.worker])))
+  const live = useTodosLive(JSON.stringify(todos.map((t) => [t.id, t.status, t.worker, t.prs?.map((p) => `${p.repo}#${p.number}@${p.head}:${p.state}:${p.checks ?? ""}:${p.review?.status ?? ""}:${p.deployGate?.status ?? ""}`)])))
   const g = groupTodos(todos, now, live)
   const costs = useTodoCosts()
   const p = { todos, mobile, now, live, costs }

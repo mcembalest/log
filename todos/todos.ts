@@ -24,6 +24,7 @@ import { logHome } from "../server/places.ts";
 import { DatabaseSync } from "node:sqlite";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc, type ConversationId } from "@earendil-works/pi-durable";
+import { normalizeTodoPrs, projectTodoPrs, shortSha, type PrProjection, type TodoPr, type TodoPrInput } from "./prs.ts";
 
 export type TodoStatus = "pending" | "active" | "done";
 export type TodoWho = "max" | "log";
@@ -65,6 +66,7 @@ export type TodoItem = {
 	pending?: TodoPending;
 	unhandled?: TodoPending;
 	request?: JsonValue;
+	prs?: TodoPr[];
 };
 export type TodoInput = {
 	id?: string | number;
@@ -87,6 +89,7 @@ export type TodoInput = {
 	retry?: { why?: unknown; n?: unknown } | null;
 	reviewed?: boolean | number;
 	cap?: number;
+	prs?: TodoPrInput[] | null;
 	[key: string]: unknown;
 };
 export type TodoPatch = { id: string; [key: string]: unknown };
@@ -135,6 +138,7 @@ export type LiveLine = {
 	queuedCheck?: boolean;
 	waits?: string;
 	landed?: unknown;
+	prs?: PrProjection[];
 };
 
 export const Todos = defineDoc<TodosDoc>({
@@ -211,6 +215,9 @@ export const merge = (old: TodoItem[], incoming: TodoInput[], now = Date.now(), 
 			if (retry) item.retry = retry;
 		}
 		if (spans.length) item.spans = spans;
+		// Pull request obligations: omitted carries prev, null or [] clears, array merges by repo#number and invalidates stale reviews on head changes.
+		const prs = normalizeTodoPrs(t.prs, prev?.prs, now);
+		if (prs?.length) item.prs = prs;
 		// When the weekly review last covered it: true stamps now, a time is kept as sent, absent carries it.
 		const reviewed = t.reviewed === true ? now : typeof t.reviewed === "number" && Number.isFinite(t.reviewed) && t.reviewed > 0 ? t.reviewed : prev?.reviewed;
 		if (reviewed) item.reviewed = reviewed;
@@ -256,8 +263,13 @@ export const namedTodos = (text: unknown, items: TodoItem[] | undefined, explici
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
 // The one-line current state of a todo, read from the list at delivery time: what a tell or a flag naming it ends with.
 // ownerName(owner): the owner's name (a thread's, "the main chat"); none when it has no owner.
-export const todoLine = (t: TodoItem, ownerName: (o: TodoOwner) => string = (o) => String(o)) =>
-	`[todo ${t.id} now: ${t.status} · next: ${t.next || "none"} · worker: ${t.worker || "none"} · gate: ${t.gate ? "yes" : "no"} · owner: ${t.owner !== undefined ? ownerName(t.owner) : "none"} · touched ${hhmm(t.touched ?? lastSeen(t))}]`;
+export const todoLine = (t: TodoItem, ownerName: (o: TodoOwner) => string = (o) => String(o)) => {
+	const activePrs = projectTodoPrs(t).filter((p) => p.active);
+	const prPart = activePrs.length
+		? ` · prs: ${activePrs.map((p) => `#${p.number}@${shortSha(p.mergeSha ?? p.head)}(${p.phase}${p.actor ? `:${p.actor}` : ""})`).join(", ")}`
+		: "";
+	return `[todo ${t.id} now: ${t.status} · next: ${t.next || "none"} · worker: ${t.worker || "none"} · gate: ${t.gate ? "yes" : "no"} · owner: ${t.owner !== undefined ? ownerName(t.owner) : "none"}${prPart} · touched ${hhmm(t.touched ?? lastSeen(t))}]`;
+};
 
 // ---- Whose move, due dates and the live line ----
 
@@ -318,6 +330,7 @@ export const liveLines = (
 		const model = shortModel(j?.model);
 		const failedJob = last && isFailedJob(last) && !(fresh && !isFailedJob(j)) ? last : undefined;
 		const stuck = j && !j.closed ? (j.stuck ?? opts.stuck?.(j.block)) : undefined;
+		const activePrs = projectTodoPrs(t, now).filter((p) => p.active);
 		let e: LiveLine;
 		if (t.error || failedJob) {
 			const fails = t.error?.attempts?.length ?? mine.filter(isFailedJob).length;
@@ -330,9 +343,11 @@ export const liveLines = (
 			const builderDoneAt = mine.findLast((x) => !isChecker(x) && x.outcome === "DONE")?.end;
 			e = { ...base, state: "checking", ...(model && { model }), ...(builderDoneAt && { builderDoneAt }) };
 		} else if (fresh) e = { ...base, state: "running", ...(model && { model }), ...(mine.some((x) => isChecker(x) && (x.outcome === "waiting" || x.outcome === "queued")) && { queuedCheck: true }) };
+		else if (activePrs.length) e = { ...base, state: "pr", live: false, at: Math.max(at, ...activePrs.map((p) => p.updatedAt ?? 0)) };
 		else if (t.waits) e = { ...base, state: "waiting", waits: t.waits, live: false };
 		else if (j || t.status === "active") e = { ...base, state: "idle", live: false };
 		else continue;
+		if (activePrs.length) e.prs = activePrs;
 		out[t.id] = e;
 	}
 	return out;
@@ -480,9 +495,41 @@ export const strayCopy = (conversationId: ConversationId, items: readonly { id?:
 export const strayGates = (conversationId: ConversationId, items: readonly Record<string, unknown>[] | undefined): string[] =>
 	!privatePlan(conversationId) ? [] : (items ?? []).filter((t) => String(t?.gate ?? "").trim() || t?.who === "max").map((t) => String(t?.id ?? t?.text ?? ""));
 
-const SHOWN: readonly (keyof TodoItem)[] = ["owner", "text", "status", "parent", "next", "worker", "gate", "choices", "outcome", "detail", "who", "due", "someday", "priority", "review", "reviewed", "cap", "waits", "retry"];
+const SHOWN: readonly (keyof TodoItem)[] = ["owner", "text", "status", "parent", "next", "worker", "gate", "choices", "outcome", "detail", "who", "due", "someday", "priority", "review", "reviewed", "cap", "waits", "retry", "prs"];
 export const same = (a: TodoItem | undefined, b: TodoItem | undefined): boolean =>
 	(!a && !b) || (!!a && !!b && SHOWN.every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null)));
 
+export {
+	DEFAULT_PR_OVERDUE_MS,
+	extractTodoIdsFromPr,
+	isActivePrObligation,
+	normalizeRepo,
+	normalizeTodoPr,
+	normalizeTodoPrs,
+	prKey,
+	projectPr,
+	projectTodoPrs,
+	prOverdueAt,
+	prOverdueKey,
+	prPhase,
+	prTransitionKey,
+	reconcilePrs,
+	sameHead,
+	shortSha,
+	type PrAction,
+	type PrActionKind,
+	type PrObservation,
+	type PrProjection,
+	type PrWhoseMove,
+	type ReconcilePrsOptions,
+	type ReconcilePrsResult,
+	type TodoPr,
+	type TodoPrChecks,
+	type TodoPrDeployGate,
+	type TodoPrInput,
+	type TodoPrReview,
+	type TodoPrReviewStatus,
+	type TodoPrState,
+} from "./prs.ts";
 export { droppedGates, staleIds, TODO_INSTRUCTIONS, todoNamespace, todoTool } from "./tool.ts";
 export { discoverRepos, todoView, type TodoViewOptions, type ViewMessage } from "./view.ts";

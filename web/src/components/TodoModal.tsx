@@ -29,8 +29,8 @@ import { closeAll, openModal } from "@/lib/modals"
 import { cn } from "@/lib/utils"
 import { gateView, tapLabel } from "@/lib/tap"
 import { groupTodos, isMine, lastSeen, parkedOf, simpleGroups } from "@/lib/briefing"
-import { formatHoldup, type Live } from "@/lib/holdup"
-export type { Live }
+import { formatHoldup, type Live, type PrLive } from "@/lib/holdup"
+export type { Live, PrLive }
 export { groupTodos, isMine, parkedOf, simpleGroups }
 import { Num } from "@/components/Num"
 import { CostPill } from "@/components/CostPill"
@@ -40,6 +40,27 @@ import { Item } from "@/components/ui/item"
 import { toast } from "sonner"
 
 const WorkerCel = lazy(() => import("@/components/Sheet").then((m) => ({ default: m.WorkerCel })))
+
+export type TodoPr = {
+  repo: string
+  number: number
+  head: string
+  branch?: string
+  title?: string
+  url?: string
+  state: "open" | "draft" | "merged" | "closed"
+  mergeSha?: string
+  checks?: "pending" | "pass" | "fail" | "unknown"
+  review?: { status: string; reviewer?: string; reviewedHead?: string; requestedAt?: number }
+  mergeCriterion?: string
+  holdReason?: string
+  deadlineAt?: number
+  deployGate?: { status: "pending" | "satisfied"; summary: string; ref?: string; updatedAt?: number }
+  ownershipUnknown?: boolean
+  notifiedKey?: string
+  escalatedAt?: number
+  updatedAt?: number
+}
 
 export type Todo = {
   id: string
@@ -75,12 +96,14 @@ export type Todo = {
   owner?: number | "main" // The thread that answers for it (a thread id, or the main chat)
   waits?: string // the id of the todo this one waits on (todos.ts; may be absent)
   retry?: { why: string; n: number } // a gate that re-requests after a failed land or job (the server may add it; may be absent)
+  prs?: TodoPr[] // canonical PR obligations keyed by repo#number
 }
 type Tap = { text: string; at: number }
 type Message = { id: number; role: "user" | "assistant"; at?: number; text: string; thread?: number }
 type Commit = { repo: string; hash: string; at: number; subject: string; files: string[]; copies?: number; landed?: boolean }
 type Job = { id: string; cel?: string; brief?: string; start?: number; end?: number; outcome?: string; result?: string; verdict?: { outcome?: string; result?: string } }
 type Detail = {
+  prs?: PrLive[]
   messages: Message[]
   jobs?: Job[]
   commits: Commit[]
@@ -476,6 +499,61 @@ function Body({ todo, todos, live, md, mobile, send, jump, close, inThread, onFo
         </div>
       )}
       {todo.status !== "done" && <Now todo={todo} live={live} />}
+      {((detail?.prs && detail.prs.length > 0) || (todo.prs && todo.prs.length > 0)) && (
+        <Part label="Pull requests">
+          <div data-todo-prs className="flex flex-col gap-2">
+            {(detail?.prs ?? todo.prs ?? []).map((p) => {
+              const proj = "phase" in p ? (p as PrLive) : undefined
+              const sha = (p.state === "merged" && p.mergeSha ? p.mergeSha : p.head).slice(0, 7)
+              const tone =
+                proj?.phase === "checks-fail"
+                  ? "border-destructive/40 text-destructive"
+                  : p.ownershipUnknown || proj?.overdue || proj?.phase === "review-stale" || proj?.phase === "ready-review" || p.deployGate?.status === "pending"
+                    ? "border-amber-500/40 text-amber-700 dark:text-amber-400"
+                    : "border-border text-muted-foreground"
+              return (
+                <div key={`${p.repo}#${p.number}`} data-todo-pr={`${p.repo}#${p.number}`} className="flex flex-col gap-1 rounded-xl border px-3 py-2 text-note">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span className="font-mono text-xs font-medium">
+                      {p.url ? (
+                        <a href={p.url} target="_blank" rel="noreferrer" className="hover:underline">
+                          {p.repo}#{p.number}
+                        </a>
+                      ) : (
+                        `${p.repo}#${p.number}`
+                      )}
+                    </span>
+                    <span className="font-mono text-meta text-muted-foreground">{sha}</span>
+                    {p.branch && <span className="font-mono text-meta text-muted-foreground">{p.branch}</span>}
+                    <span className={cn("rounded-full border px-1.5 font-mono text-[11px] leading-4", tone)}>{proj?.phase ?? p.state}</span>
+                    {p.ownershipUnknown && (
+                      <span className="rounded-full border border-amber-500/50 px-1.5 font-mono text-[11px] leading-4 text-amber-700 dark:text-amber-400">unknown owner</span>
+                    )}
+                    {proj?.overdue && (
+                      <span className="rounded-full border border-amber-500/50 px-1.5 font-mono text-[11px] leading-4 text-amber-700 dark:text-amber-400">overdue</span>
+                    )}
+                  </div>
+                  {proj?.nextAction && <div className="text-note leading-snug">{proj.nextAction}</div>}
+                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                    {proj && (
+                      <span>
+                        move: {proj.actor ? `${proj.whoseMove} (${proj.actor})` : proj.whoseMove}
+                      </span>
+                    )}
+                    {p.checks && <span>CI: {p.checks}</span>}
+                    {p.holdReason && <span>hold: {p.holdReason}</span>}
+                    {p.deployGate && (
+                      <span>
+                        deploy gate ({p.deployGate.status}): {p.deployGate.summary}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </Part>
+      )}
       {!todo.outcome && <Work todo={todo} detail={detail} />}
       {!todo.gate && <Tapped t={todo} className="-mt-2" />}
       {!inThread && <form

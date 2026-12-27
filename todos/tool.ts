@@ -7,8 +7,10 @@ import {
 	listOwner,
 	merge,
 	privatePlan,
+	projectTodoPrs,
 	same,
 	sharedList,
+	shortSha,
 	strayCopy,
 	strayGates,
 	Todos,
@@ -22,11 +24,25 @@ import {
 const STATUS = ["pending", "active", "done"] as const;
 const WHO: readonly string[] = ["max", "log"];
 
+const formatPrTags = (t: TodoItem): string => {
+	const active = projectTodoPrs(t).filter((p) => p.active);
+	if (!active.length) return "";
+	return active
+		.map((p) => {
+			const sha = shortSha(p.mergeSha ?? p.head);
+			const who = p.actor ? `: ${p.actor}` : p.ownershipUnknown ? ": unknown owner" : "";
+			const gate = p.deployGate?.status === "pending" ? ` · deploy gate: ${p.deployGate.summary}` : "";
+			const hold = p.holdReason ? ` · hold: ${p.holdReason}` : "";
+			return ` (PR ${p.repo}#${p.number}@${sha} ${p.phase}${who}${gate}${hold})`;
+		})
+		.join("");
+};
+
 // A todo list as the tool answers it: the changed items first, then the open ones, then a count of the done ones left out
 // (all = true shows every item as the whole list). Dropped ids (changed but gone) are named in one line.
 const renderList = (items: TodoItem[], changed: string[], all?: boolean): string => {
 	const mark: Record<TodoStatus, string> = { pending: "[ ]", active: "[>]", done: "[x]" };
-	const line = (t: TodoItem) => `${mark[t.status]} ${t.id}. ${t.text}${t.who === "max" ? " (the user's)" : ""}${t.due ? ` (due ${t.due})` : ""}${t.priority ? " (priority)" : ""}${t.someday ? " (someday)" : ""}${t.cap ? ` (cap $${t.cap})` : ""}${t.waits ? ` (waits on ${t.waits})` : ""}${t.retry ? ` (try ${t.retry.n}: ${t.retry.why})` : ""}${t.gate ? ` (gate: ${t.gate}${t.choices ? `: ${t.choices.join(" / ")}` : ""})` : ""}`;
+	const line = (t: TodoItem) => `${mark[t.status]} ${t.id}. ${t.text}${t.who === "max" ? " (the user's)" : ""}${t.due ? ` (due ${t.due})` : ""}${t.priority ? " (priority)" : ""}${t.someday ? " (someday)" : ""}${t.cap ? ` (cap $${t.cap})` : ""}${t.waits ? ` (waits on ${t.waits})` : ""}${t.retry ? ` (try ${t.retry.n}: ${t.retry.why})` : ""}${formatPrTags(t)}${t.gate ? ` (gate: ${t.gate}${t.choices ? `: ${t.choices.join(" / ")}` : ""})` : ""}`;
 	if (all) return items.map(line).join("\n") || "Todo list cleared.";
 	const ids = new Set(changed);
 	const byId = new Map(items.map((t) => [t.id, t]));
@@ -52,6 +68,7 @@ export const TODO_INSTRUCTIONS =
 	"- Weekly review: reviewed: true (stamps time, skips next 7d); review: [ids] on weekly review gate (the user answers keep/someday/drop).\n" +
 	"- Cost gate ($100 auto-opened by server as 'Still worth it?' Keep going / Cap at $N / Stop): Keep going -> drop gate; Cap -> drop gate + cap: N (0 clears); Stop -> stop work and close with outcome.\n" +
 	"- retry: { n, why } only after a refused/failed/spent approval (retry: null clears stale); #ERR worker items should become a gate like ['Retry', 'Rewrite the brief', 'Drop'].\n" +
+	"- prs: [{ repo, number, head, state ('open'|'draft'|'merged'|'closed'), branch?, title?, url?, mergeSha?, checks? ('pending'|'pass'|'fail'|'unknown'), review?: { status, reviewer?, reviewedHead?, requestedAt? }, mergeCriterion?, holdReason?, deadlineAt?, deployGate?: { status ('pending'|'satisfied'), summary, ref? }, ownershipUnknown? }] (prs: null clears). PR open/CI green is not done integrating; source merge closes source only and preserves any open deployGate; new head invalidates prior head-specific review; never guess external PR ownership from GitHub login.\n" +
 	"- Commits for a todo end with trailer 'Todo: <id>'. Pass revision as base on writes; with set, base is optional and refuses only if a named item changed. With items, omitted open items are removed (done kept).";
 
 export const todoNamespace: ToolNamespace = {
@@ -145,6 +162,52 @@ export const todoTool = defineTool({
 						review: { type: "array", items: { type: "string" }, description: "On the weekly review gate: the ids it asks keep / someday / drop about" },
 						owner: { type: "string", description: "The thread that answers for this todo: a thread id, or \"main\" for the main chat. Defaults to the thread that creates it. Tell the owner; don't gate or set jobs for a todo you don't own." },
 						cap: { type: "number", description: "Dollars: after the user's \"Cap at $N\" on a cost gate, N; 0 clears it" },
+						prs: {
+							anyOf: [
+								{
+									type: "array",
+									items: {
+										type: "object",
+										required: ["repo", "number", "head"],
+										properties: {
+											repo: { type: "string" },
+											number: { type: "integer" },
+											head: { type: "string" },
+											state: { type: "string", enum: ["open", "draft", "merged", "closed"] },
+											branch: { type: "string" },
+											title: { type: "string" },
+											url: { type: "string" },
+											mergeSha: { type: "string" },
+											checks: { type: "string", enum: ["pending", "pass", "fail", "unknown"] },
+											review: {
+												type: "object",
+												properties: {
+													status: { type: "string", enum: ["none", "pending", "approved", "changes_requested", "stale"] },
+													reviewer: { type: "string" },
+													reviewedHead: { type: "string" },
+													requestedAt: { type: "number" },
+												},
+											},
+											mergeCriterion: { type: "string" },
+											holdReason: { type: "string" },
+											deadlineAt: { type: "number" },
+											deployGate: {
+												type: "object",
+												properties: {
+													status: { type: "string", enum: ["pending", "satisfied"] },
+													summary: { type: "string" },
+													ref: { type: "string" },
+												},
+												required: ["status", "summary"],
+											},
+											ownershipUnknown: { type: "boolean" },
+										},
+									},
+								},
+								{ type: "null" },
+							],
+							description: "Canonical PR obligations keyed by repo#number; null clears",
+						},
 					},
 				},
 			},
@@ -209,6 +272,8 @@ export const todoTool = defineTool({
 					const { id: _id, ...fields } = p;
 					const item: Record<string, unknown> = { ...(byId.get(id) ?? {}), ...fields, id };
 					for (const k of Object.keys(item)) if (item[k] === null) delete item[k];
+					// Explicit prs: null must reach merge() as null rather than undefined (which carries prev.prs).
+					if (fields.prs === null) item.prs = null;
 					// Clearing a gate in patch mode drops the old gate's detail (matching merge's whole-list rule) unless a new detail was explicitly sent.
 					if ((fields.gate === null || fields.gate === "") && !("detail" in fields)) delete item.detail;
 					if (!byId.has(id) && (!String(item.text ?? "").trim() || !item.status)) return void (bad = id);
