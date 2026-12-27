@@ -688,3 +688,98 @@ blockquote.lead {
 		font-size: 12px;
 	}
 }
+/* Docs Phase A pilots (scripts/docs/pilot.ts): the app's own drawings, inline. Each figure is a size container: its
+   wide drawing shows only where its smallest word is at least 11px (a per-figure @container rule), its ladder
+   everywhere else, so nothing scrolls sideways at 320px. The SVGs read --fg, --muted, --accent, --border, --surface
+   and --alert (currentColor without them); the Code Mode circuit uses circuit-styles.css's own tokens. */
+.pilot {
+	container-type: inline-size;
+	--fg: var(--ink);
+	--border: var(--line);
+	--surface: var(--bg);
+	--alert: #b3261e;
+}
+:root.dark .pilot {
+	--alert: #ff8a80;
+}
+.pilot svg {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+.pilot-wide {
+	display: none;
+}
+.pilot-narrow svg {
+	max-width: 420px;
+	margin: 0 auto;
+}
+.pilot .log-circuit {
+	--circuit-ink: var(--ink);
+	--circuit-muted: var(--muted);
+	--circuit-surface: var(--bg);
+	--circuit-surface-2: var(--panel);
+	--circuit-border: var(--line);
+	--circuit-accent: var(--accent);
+	--circuit-alert: var(--alert);
+}
+.pilot-halo {
+	stroke: var(--bg);
+	stroke-width: 4;
+	stroke-linejoin: round;
+	paint-order: stroke;
+}
+.pilot figcaption {
+	padding: 13px 16px;
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+	font-size: 14px;
+}
+.pilot-details {
+	border-top: 1px solid var(--line);
+}
+.pilot-details summary {
+	display: flex;
+	align-items: center;
+	min-height: 44px;
+	padding: 0 16px;
+	font-weight: 600;
+}
+.pilot-details h3 {
+	margin: 14px 16px 4px;
+	font-size: 15px;
+}
+.pilot-list {
+	margin: 0;
+	padding: 0 16px 8px 36px;
+}
+.pilot-list li {
+	min-height: 44px;
+	padding: 10px 0;
+	border-bottom: 1px solid var(--line);
+}
+.pilot-list span + span {
+	margin-left: 0.6em;
+	color: var(--muted);
+}
+.pilot-pins {
+	margin: 4px 0 0;
+	padding: 0 0 0 18px;
+	font-size: 14px;
+}
+.pilot-pins a,
+.pilot-list a {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4em;
+	min-height: 44px;
+}
+p.pilot-pins {
+	padding: 0 16px;
+}
+.pilot-details pre {
+	margin: 8px 16px 16px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}

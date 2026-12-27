@@ -1,7 +1,7 @@
 // Semantic AST classification helpers for Codemode JS dataflow extraction.
-import type { Expr, Pattern, Stmt } from "@/lib/js-ast"
-import type { DataflowNodeKind, PureOpClass } from "@/lib/js-dataflow-types"
-import { extractStringLiterals } from "@/lib/sql-plan"
+import type { Expr, Pattern, Stmt } from "./js-ast.ts"
+import type { DataflowNodeKind, PureOpClass } from "./js-dataflow-types.ts"
+import { extractStringLiterals } from "./sql-plan.ts"
 
 // ============================================================================
 // 3. AST Inspection Helpers & Semantic Classification

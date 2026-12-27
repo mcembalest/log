@@ -20,16 +20,22 @@ const minLod = (a: CircuitLod, b: CircuitLod): CircuitLod => (LOD_RANK[a] <= LOD
 
 export type { SqlOpKind, SqlPlan, SqlPlanNode }
 
-export const SQL_HEADER_H = 34
-export const SQL_FOOTER_H = 12
-const OP_H = 30
-const LAYER_GAP = 18
-const SIBLING_GAP = 8
-const PAD_X = 10
-const PAD_TOP = 6
-const PAD_BOT = 8
-const MIN_LEAF_W = 92
-const MAX_NODE_W = 290
+import {
+  SQL_DIMS,
+  SQL_FOOTER_H,
+  SQL_HEADER_H,
+  measurePlan,
+  sqlBodyHeight,
+  sqlCompoundHeight,
+  sqlIntrinsicWidth,
+  sqlNeedsScroll,
+  sqlPreferredWidth,
+} from "@/lib/circuit-geometry"
+
+// Pure layout math lives in lib/circuit-geometry.ts (Bun/Node importable, no React); re-exported so imports keep working.
+export { SQL_FOOTER_H, SQL_HEADER_H, sqlBodyHeight, sqlCompoundHeight, sqlIntrinsicWidth, sqlNeedsScroll, sqlPreferredWidth }
+
+const { OP_H, LAYER_GAP, SIBLING_GAP, PAD_X, PAD_TOP, MIN_LEAF_W, MAX_NODE_W } = SQL_DIMS
 
 const fmtRows = (n?: number) => {
   if (n === undefined || n === null || Number.isNaN(n)) return ""
@@ -127,33 +133,6 @@ type SqlEdge = {
   centered?: boolean
 }
 
-function measurePlan(root: SqlPlanNode) {
-  let count = 0
-  let maxDepth = 0
-  let maxMs = 0.01
-  let totalMs = 0
-  const reqW = new Map<SqlPlanNode, number>()
-
-  const walk = (n: SqlPlanNode, depthFromRoot: number): number => {
-    count++
-    if (depthFromRoot > maxDepth) maxDepth = depthFromRoot
-    if (n.ms && n.ms > 0) {
-      totalMs += n.ms
-      if (n.ms > maxMs) maxMs = n.ms
-    }
-    if (!n.children.length) {
-      reqW.set(n, MIN_LEAF_W)
-      return MIN_LEAF_W
-    }
-    const kidReqs = n.children.map((c) => walk(c, depthFromRoot + 1))
-    const sum = kidReqs.reduce((a, b) => a + b, 0) + SIBLING_GAP * (n.children.length - 1)
-    const need = Math.max(MIN_LEAF_W, sum)
-    reqW.set(n, need)
-    return need
-  }
-  const minInnerW = walk(root, 0)
-  return { count, maxDepth, minInnerW, maxMs, totalMs, reqW }
-}
 
 // Selectivity / fanout ratio for filter or join operators relative to primary input rows.
 function selectivityOf(n: SqlPlanNode): string {
@@ -170,31 +149,6 @@ function selectivityOf(n: SqlPlanNode): string {
   return ""
 }
 
-export function sqlBodyHeight(plan: SqlPlan): number {
-  const { maxDepth } = measurePlan(plan.root)
-  const layers = maxDepth + 1
-  return PAD_TOP + layers * OP_H + Math.max(0, layers - 1) * LAYER_GAP + PAD_BOT
-}
-
-export function sqlCompoundHeight(plan: SqlPlan): number {
-  return SQL_HEADER_H + sqlBodyHeight(plan) + SQL_FOOTER_H
-}
-
-// Minimum non-overlapping width for the whole SQL compound box.
-export function sqlIntrinsicWidth(plan: SqlPlan): number {
-  const { minInnerW } = measurePlan(plan.root)
-  return minInnerW + PAD_X * 2
-}
-
-export function sqlPreferredWidth(plan: SqlPlan, maxWidth: number): number {
-  const intrinsic = sqlIntrinsicWidth(plan)
-  const want = Math.max(320, Math.min(intrinsic, 960))
-  return Math.min(maxWidth, want)
-}
-
-export function sqlNeedsScroll(plan: SqlPlan, boxW: number): boolean {
-  return sqlIntrinsicWidth(plan) > boxW + 1
-}
 
 // Pure planar tree layout: every child sits at layer = parentLayer - 1 (Δlayer = 1) inside a disjoint
 // horizontal sub-interval whose width is >= reqW(child). Guarantees zero box overlaps and zero wire-box crossings.

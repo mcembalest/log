@@ -42,7 +42,14 @@ export type GEdge = {
   loop?: boolean // a lifecycle's back edge: one U, on the main path's left
   tail?: boolean // its label sits by its source, taking no row of its own
   aside?: boolean // a side path off the main path: it leaves and rejoins the main path on the left
+  ev?: EdgeEvidence[] // typed evidence (check.ts resolves every pin at HEAD); an edge without it keeps its // ev: comment
 }
+// An edge's evidence, typed: what kind of relation the line draws (rel), where in the repo it is (pin, file#symbol),
+// and how sure (level): declared in code, derived from code by reading it, or tested (witness: the test's
+// file#symbol). No "observed": a public picture never cites a private count or a live database.
+export type EdgeRel = "call" | "import" | "data" | "control" | "containment" | "transport" | "effect"
+export type EdgeLevel = "declared" | "derived" | "tested"
+export type EdgeEvidence = { rel: EdgeRel; pin: string; level: EdgeLevel; witness?: string }
 // A group: outline is a hairline round it (the shape is the fact: the Mac's screen, the phone); divider is a dotted
 // line under it (a lifecycle's "open" states); none is only a name at its top left.
 export type GGroup = { id: string; name?: string; part?: string; mono?: boolean; style: "outline" | "divider" | "none"; round?: number; p?: number }
@@ -96,18 +103,51 @@ const log: Graph = {
     { id: "workers", name: "Workers", topic: "workers", p: 3 },
   ],
   edges: [
-    // ev: server/inputs.ts:userInput; most of the user's messages go to the main chat (a count of log.user entries per thread)
-    { from: "max", to: "main", label: "asks · answers", both: true, straight: true, part: "log/talks", trip: 1, back: 5 },
-    // ev: home, not a flow: the user's drawing ~/Artifacts/Log/drawing.jpg hangs Library from the main chat; Library is an organ thread (usage/cost-items.ts:ORGAN_THREADS)
-    { from: "main", to: "ref", plain: true },
-    // ev: home, not a flow: the user's drawing ~/Artifacts/Log/drawing.jpg; Memory is an organ thread (usage/cost-items.ts:ORGAN_THREADS)
-    { from: "main", to: "memory", plain: true },
-    // ev: log.ts#rexcel (a thread sets its own job, only for long or parallel work, and lands it); job notes back to the setter: log.ts:deliver
-    { from: "main", to: "workers", label: "jobs", both: true, straight: true, part: "log/bus", trip: 3, back: 4 },
-    // ev: todos/todos.ts:todoTool; todo tool calls: main chat 107 (Todos thread 345)
-    { from: "main", to: "todos", part: "todos/tool", trip: 2 },
-    // ev: home, not a flow: the user's drawing ~/Artifacts/Log/drawing.jpg; every artifact's rooms climb to the main chat (artifacts/rooms.ts:flagUp)
-    { from: "main", to: "artifacts", plain: true },
+    // The user's message (Composer's POST /api/send) becomes the main chat's turn input; the answer streams back.
+    {
+      from: "max", to: "main", label: "ask and answer", both: true, straight: true, part: "log/talks", trip: 1, back: 5,
+      ev: [
+        { rel: "transport", pin: "web/src/lib/send.ts#postOnce", level: "declared" },
+        { rel: "data", pin: "server/inputs.ts#userInput", level: "tested", witness: "harness/parallel-intents.test.ts#userInput" },
+      ],
+    },
+    // Home, not a flow (the user's drawing hangs Library from the main chat): Library is an organ thread.
+    {
+      from: "main", to: "ref", plain: true,
+      ev: [
+        { rel: "containment", pin: "server/organs.ts#ROLES", level: "declared" },
+        { rel: "containment", pin: "server/organs.ts#ORGAN_THREADS", level: "declared" },
+      ],
+    },
+    // Home, not a flow: Memory is an organ thread.
+    {
+      from: "main", to: "memory", plain: true,
+      ev: [
+        { rel: "containment", pin: "server/organs.ts#ROLES", level: "declared" },
+        { rel: "containment", pin: "server/organs.ts#ORGAN_THREADS", level: "declared" },
+      ],
+    },
+    // A thread sets its own job, only for long or parallel work (the rexcel tool); the job's notes come back to it.
+    {
+      from: "main", to: "workers", label: "jobs", both: true, straight: true, part: "log/bus", trip: 3, back: 4,
+      ev: [
+        { rel: "call", pin: "log.ts#rexcel", level: "declared" },
+        { rel: "transport", pin: "log.ts#deliver", level: "declared" },
+      ],
+    },
+    // The todo tool, offered in the main chat and the organ threads (HAS_TODO).
+    {
+      from: "main", to: "todos", part: "todos/tool", trip: 2,
+      ev: [
+        { rel: "call", pin: "todos/todos.ts#todoTool", level: "tested", witness: "todos/todos.test.ts#todoTool" },
+        { rel: "control", pin: "artifacts/rooms.ts#HAS_TODO", level: "declared" },
+      ],
+    },
+    // Home, not a flow: every artifact's rooms climb to the main chat.
+    {
+      from: "main", to: "artifacts", plain: true,
+      ev: [{ rel: "containment", pin: "artifacts/rooms.ts#flagUp", level: "declared" }],
+    },
   ],
 }
 

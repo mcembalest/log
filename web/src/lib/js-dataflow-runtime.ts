@@ -1,8 +1,7 @@
-import type { CodemodeCall } from "@/components/CodemodeBox"
-import { extractBashCommand, parseBashSubcircuit } from "@/lib/bash-subcircuit"
-import type { Stmt } from "@/lib/js-ast"
-import type { DataflowEdge, DataflowNode, ReturnEntry } from "@/lib/js-dataflow-types"
-import { extractFirstSqlPlan, extractStringLiterals } from "@/lib/sql-plan"
+import { extractBashCommand, parseBashSubcircuit } from "./bash-subcircuit.ts"
+import type { Stmt } from "./js-ast.ts"
+import type { CodemodeCall, DataflowEdge, DataflowNode, ReturnEntry } from "./js-dataflow-types.ts"
+import { extractFirstSqlPlan, extractStringLiterals } from "./sql-plan.ts"
 
 export type LoopIterationSlice = {
   k: number

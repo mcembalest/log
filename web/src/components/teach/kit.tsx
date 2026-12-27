@@ -14,16 +14,12 @@ import { cn } from "@/lib/utils"
 import { lesson, MIN_TEXT_PX, type Topic } from "@/lib/teach"
 import { openPart, openTeach } from "@/lib/modals"
 import { PART } from "./parts"
+import { around, arrowPoints, flowBox, LABEL_GAP, MONO, SMALL, W, type Anchor, type Box, type Dir } from "./scene"
 
-export type Box = { x: number; y: number; w: number; h: number }
-type Anchor = "start" | "middle" | "end"
-
-export const MONO = "ui-monospace, SFMono-Regular, Menlo, monospace"
+// The geometry (boxes, arrowheads, label boxes, a line's hit box) is ./scene.ts's, shared with the static docs.
+export { around, LABEL_GAP, MONO, SMALL, W } from "./scene"
+export type { Box, Dir }
 export const DIAGRAM = "h-auto w-full select-none font-sans"
-export const W = 440
-export const SMALL = 14
-// Average advance per character, for hit boxes.
-const adv = (size: number, mono?: boolean) => size * (mono ? 0.61 : 0.53)
 
 const reducedQuery = typeof window === "undefined" ? undefined : window.matchMedia("(prefers-reduced-motion: reduce)")
 export const useReducedMotion = () =>
@@ -142,18 +138,8 @@ export function Label({
 
 // ---- Lines ----
 
-export type Dir = "r" | "d" | "l" | "u"
 export function Arrow({ x, y, dir }: { x: number; y: number; dir: Dir }) {
-  const k = 4.5
-  const pts =
-    dir === "r"
-      ? [[x, y], [x - k * 1.4, y - k * 0.8], [x - k * 1.4, y + k * 0.8]]
-      : dir === "l"
-        ? [[x, y], [x + k * 1.4, y - k * 0.8], [x + k * 1.4, y + k * 0.8]]
-        : dir === "d"
-          ? [[x, y], [x - k * 0.8, y - k * 1.4], [x + k * 0.8, y - k * 1.4]]
-          : [[x, y], [x - k * 0.8, y + k * 1.4], [x + k * 0.8, y + k * 1.4]]
-  return <polygon points={pts.map((p) => p.join(",")).join(" ")} className="fill-foreground/45" />
+  return <polygon points={arrowPoints(x, y, dir).map((p) => p.join(",")).join(" ")} className="fill-foreground/45" />
 }
 
 // A path: a hairline, an arrowhead at each end something arrives at, and its label where given.
@@ -187,15 +173,8 @@ export function Flow({
     </g>
   )
   if (!part) return body
-  // As a part: the line's own span and its label, at least a finger wide.
-  const pts = absolute(d)
-  const xs = pts.map((p) => p[0])
-  const ys = pts.map((p) => p[1])
-  const lb = label && at ? around(at[0], at[1], label, SMALL, anchor, mono) : undefined
-  const x0 = Math.min(...xs, lb?.x ?? Infinity) - 6
-  const y0 = Math.min(...ys, lb?.y ?? Infinity) - 4
-  const x1 = Math.max(...xs, lb ? lb.x + lb.w : -Infinity) + 6
-  const y1 = Math.max(...ys, lb ? lb.y + lb.h : -Infinity) + 4
+  // As a part: the line's own span and its label, at least a finger wide (scene flowBox).
+  const { box, label: lb } = flowBox(d, label, at, anchor, mono)
   // Hit only along the line itself (and its label), so an elbow's corner never covers another part.
   const hit = (
     <g>
@@ -203,21 +182,7 @@ export function Flow({
       {lb && <rect x={lb.x} y={lb.y} width={lb.w} height={lb.h} className="fill-transparent" />}
     </g>
   )
-  return <PartLink id={part} b={{ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }} rx={6} hit={hit}>{body}</PartLink>
-}
-
-// The points of a path of M, L, H and V commands (absolute), for a line's hit box.
-function absolute(d: string): [number, number][] {
-  const out: [number, number][] = []
-  let x = 0
-  let y = 0
-  for (const m of d.matchAll(/([MLHV])\s*([-\d.,\s]+)/g)) {
-    const n = m[2].trim().split(/[\s,]+/).map(Number)
-    if (m[1] === "H") for (const v of n) out.push([(x = v), y])
-    else if (m[1] === "V") for (const v of n) out.push([x, (y = v)])
-    else for (let i = 0; i + 1 < n.length; i += 2) out.push([(x = n[i]), (y = n[i + 1])])
-  }
-  return out
+  return <PartLink id={part} b={box} rx={6} hit={hit}>{body}</PartLink>
 }
 
 // ---- Links ----
@@ -280,16 +245,6 @@ export function PartLink({ id, b, rx = 8, hit: hitArea, children }: { id: string
       <rect x={hit.x - 3} y={hit.y - 3} width={hit.w + 6} height={hit.h + 6} rx={rx + 3} strokeWidth={2} className={cn("pointer-events-none fill-none stroke-brand opacity-0 transition-opacity group-focus-visible:opacity-100", !hitArea && "group-hover:opacity-70 group-active:opacity-100")} />
     </a>
   )
-}
-
-// The box around a label (its estimated width), to make a labelled line a part.
-// A label's lines (a label may break with \n, one line under the other, LABEL_GAP apart).
-export const LABEL_GAP = 4
-export function around(x: number, y: number, text: string, size: number, anchor: Anchor = "start", mono?: boolean): Box {
-  const lines = text.split("\n")
-  const w = Math.max(...lines.map((l) => l.length)) * adv(size, mono) + 12
-  const left = anchor === "start" ? x - 6 : anchor === "middle" ? x - w / 2 : x - w + 6
-  return { x: left, y: y - size - 4, w, h: size + 10 + (lines.length - 1) * (size + LABEL_GAP) }
 }
 
 // ---- The tab ----
