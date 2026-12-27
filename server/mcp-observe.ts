@@ -5,7 +5,7 @@ import { z } from "zod";
 import { Artifact, type ArtifactDoc } from "../artifacts/docs.ts";
 import { liveTopics, readTopic, searchTopics } from "../memory/memtable.ts";
 import { Todos, type TodosDoc } from "../todos/todos.ts";
-import { exportConfig, latestGeneration } from "./config.ts";
+import { exportConfig, latestGeneration, SCHEMA } from "./config.ts";
 import { visibleMessage } from "./mcp-mail.ts";
 import { observe } from "./observe.ts";
 import { placePath } from "./places.ts";
@@ -24,6 +24,8 @@ export const intersects = (a: IdScope, b: IdScope): boolean =>
 const MAX_READ_BYTES = 65_536;
 const SECRET_KEY_RE = /token|secret|password|apikey|api_key|bearer|credential/i;
 
+const ALLOWED_CONFIG_KEYS = new Set(Object.keys(SCHEMA).filter((k) => !SECRET_KEY_RE.test(k)));
+
 function scrubSecrets(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(scrubSecrets);
 	if (value && typeof value === "object") {
@@ -35,6 +37,15 @@ function scrubSecrets(value: unknown): unknown {
 		return out;
 	}
 	return value;
+}
+
+function projectAllowedConfig(raw: Record<string, unknown>): Record<string, unknown> {
+	const out: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(raw)) {
+		if (!ALLOWED_CONFIG_KEYS.has(k) || SECRET_KEY_RE.test(k)) continue;
+		out[k] = scrubSecrets(v);
+	}
+	return out;
 }
 
 export async function readArtifact(c: PluginSetupContext, cid: number, version?: number) {
@@ -104,7 +115,21 @@ export function searchMemoryTopics(db: DatabaseSync, query: string, limit = 20) 
 	return { query, hits };
 }
 
-export function readStanding(db: DatabaseSync, thread?: number) {
+export function readStanding(db: DatabaseSync, { thread, allowedIds }: { thread?: number; allowedIds?: number[] } = {}) {
+	if (allowedIds !== undefined) {
+		const targets = thread !== undefined
+			? (allowedIds.includes(thread) ? [thread] : (() => { throw Error("Unavailable"); })())
+			: allowedIds;
+		if (!targets.length) return { asks: [] };
+		const ph = targets.map(() => "?").join(",");
+		const rows = db.prepare(`
+			SELECT cid, key, topic, quote, how, at, by, ts FROM standing
+			WHERE state = 'live' AND cid IN (${ph}) AND id IN (
+				SELECT max(id) FROM standing WHERE cid IN (${ph}) AND history = 0 GROUP BY cid, key
+			) ORDER BY cid ASC, id ASC LIMIT 200
+		`).all(...targets, ...targets);
+		return { asks: rows };
+	}
 	const sql = thread !== undefined
 		? `SELECT cid, key, topic, quote, how, at, by, ts FROM standing
 			WHERE state = 'live' AND cid = ? AND id IN (
@@ -123,7 +148,7 @@ export function readStanding(db: DatabaseSync, thread?: number) {
 export function readConfig(home: string, full = false) {
 	return {
 		generation: latestGeneration(home),
-		settings: scrubSecrets(exportConfig(home, { full })),
+		settings: projectAllowedConfig(exportConfig(home, { full })),
 	};
 }
 
@@ -185,10 +210,23 @@ export function readLibraryFile(home: string, relPath: string) {
 	}
 }
 
-export function listJobs(db: DatabaseSync, { thread, status, limit = 25 }: { thread?: number; status?: string; limit?: number }) {
+export function listJobs(
+	db: DatabaseSync,
+	{ thread, status, limit = 25, allowedIds }: { thread?: number; status?: string; limit?: number; allowedIds?: number[] },
+) {
 	const clauses = ["kind IN ('job', 'run')"];
 	const params: (string | number)[] = [];
-	if (thread !== undefined) { clauses.push("thread = ?"); params.push(String(thread)); }
+	if (allowedIds !== undefined) {
+		const targets = thread !== undefined
+			? (allowedIds.includes(thread) ? [thread] : (() => { throw Error("Unavailable"); })())
+			: allowedIds;
+		if (!targets.length) return { jobs: [] };
+		clauses.push(`thread IN (${targets.map(() => "?").join(",")})`);
+		for (const cid of targets) params.push(String(cid));
+	} else if (thread !== undefined) {
+		clauses.push("thread = ?");
+		params.push(String(thread));
+	}
 	if (status) { clauses.push("status = ?"); params.push(status); }
 	params.push(limit);
 	const jobs = db.prepare(`
@@ -237,7 +275,26 @@ export function searchThreads(
 	return { matches, ...(nextBefore !== undefined ? { before: nextBefore } : {}) };
 }
 
-export function runObserve(home: string, dir: string | undefined, input: Record<string, unknown>) {
+export function runObserve(
+	home: string,
+	dir: string | undefined,
+	input: Record<string, unknown>,
+	allowedIds?: number[],
+) {
+	if (allowedIds !== undefined) {
+		// Scoped non-admin observe: strictly thread-scoped subset only (no global release/workers/congestion/orphans).
+		if (input.workers || input.release || input.congestion || input.orphans) throw Error("Unavailable");
+		const allowedSet = new Set(allowedIds);
+		let targetThreads: number[];
+		if (Array.isArray(input.threads)) {
+			targetThreads = input.threads.map(Number);
+			if (!targetThreads.length || targetThreads.some((cid) => !allowedSet.has(cid))) throw Error("Unavailable");
+		} else {
+			targetThreads = allowedIds.slice(0, 4);
+		}
+		if (!targetThreads.length) throw Error("Unavailable");
+		return observe({ threads: targetThreads }, { home, ...(dir ? { repo: dir } : {}) });
+	}
 	return observe(input, { home, ...(dir ? { repo: dir } : {}) });
 }
 

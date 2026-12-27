@@ -52,7 +52,7 @@ const normalizeGrant = (g: Grant): Grant => g.tier === "principal-admin"
 const STANDARD_MAX_BODY = 32_768;
 const ATTACH_MAX_BODY = 6 * 1024 * 1024;
 const isPrincipalAdmin = (g: Grant) => g.tier === "principal-admin";
-const hasObservability = (g: Grant) => isPrincipalAdmin(g) || isWildcard(g.threads) || g.observe;
+const hasThreadObserve = (g: Grant) => isPrincipalAdmin(g) || isWildcard(g.threads) || g.observe;
 const hasAttachAuthority = (g: Grant) =>
 	(isPrincipalAdmin(g) || process.env.LOG_MCP_FOLLOW_UP === "1") &&
 	process.env.LOG_MCP_ATTACH === "1" &&
@@ -174,49 +174,58 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			}
 			return { thread: a.thread, matches, before: matches.length === a.limit ? matches.at(-1)?.id : before };
 		});
-	if (hasObservability(principal) || isWildcard(principal.usage)) {
-		read("usage_overview", "Canonical full-instance Log spend and usage overview (cost by day, thread balance, user messages, job outcomes). API list-price equivalent; spend visibility is ungated for principal-admin/wildcard clients.",
-			z.strictObject({ days: z.int().min(1).max(90).default(7) }),
-			async (a, _, g) => {
-				if (!hasObservability(g) && !isWildcard(g.usage)) throw Error();
-				return readUsageOverview(c.home, a);
-			});
-	}
-	if (hasObservability(principal)) {
-		const checkObs = (g: Grant) => { if (!hasObservability(g)) throw Error(); };
+	// Scoped thread-level observability (authorize-before-SQL for non-admin grants).
+	if (hasThreadObserve(principal)) {
+		const checkThreadObs = (g: Grant) => { if (!hasThreadObserve(g)) throw Error(); };
 		read("artifact_read", "Read a granted artifact's metadata, version list, and bounded source.", thread.extend({ version: id.optional() }),
-			async (a, items, g) => { checkObs(g); if (items.get(a.thread)?.kind !== "artifact") throw Error(); return readArtifact(c, a.thread, a.version); });
+			async (a, items, g) => { checkThreadObs(g); if (items.get(a.thread)?.kind !== "artifact") throw Error(); return readArtifact(c, a.thread, a.version); });
 		read("threads_search", "Search visible messages across all granted threads, authorize-before-SQL, newest first." + note,
 			z.strictObject({ ...archive, before: id.optional(), query: z.string().min(1).max(128), role: z.enum(["assistant", "user", "third_person"]).optional(), limit: page }),
-			async (a, items, g) => { checkObs(g); return searchThreads(db, [...items.keys()], a); });
-		read("observe", "Read-only Log health, release, congestion, thread, worker, and orphan snapshot.",
+			async (a, items, g) => { checkThreadObs(g); return searchThreads(db, [...items.keys()], a); });
+		read("observe", "Read-only Log health/thread snapshot (global release/workers/congestion/orphans require principal-admin; scoped clients get granted threads only).",
 			z.strictObject({
 				threads: z.union([z.boolean(), z.array(id).max(4)]).optional(),
 				workers: z.union([z.boolean(), z.array(z.string().max(64)).max(4)]).optional(),
 				release: z.boolean().optional(), congestion: z.boolean().optional(), orphans: z.boolean().optional(),
-			}), async (a, _, g) => { checkObs(g); return runObserve(c.home, c.dir, a); });
-		read("todos_list", "Read Log's canonical todo list (open items, revision, gates, PRs; optional done items).",
-			z.strictObject({ done: z.boolean().default(false) }),
-			async (a, _, g) => { checkObs(g); return readTodos(c, tree().root, a.done); });
-		read("memory_list", "List live long-term memory topics with version metadata.", z.strictObject({}),
-			async (_, __, g) => { checkObs(g); return readMemoryList(db); });
-		read("memory_read", "Read a live long-term memory topic by name.", z.strictObject({ topic: z.string().min(1).max(160) }),
-			async (a, _, g) => { checkObs(g); return readMemoryTopic(db, a.topic); });
-		read("memory_search", "Search live long-term memory topics.", z.strictObject({ query: z.string().min(1).max(128), limit: page }),
-			async (a, _, g) => { checkObs(g); return searchMemoryTopics(db, a.query, a.limit); });
-		read("standing_list", "List live standing asks across Log or for one thread.", z.strictObject({ thread: id.optional() }),
-			async (a, _, g) => { checkObs(g); return readStanding(db, a.thread); });
-		read("config_read", "Read non-secret Log configuration generation and settings.", z.strictObject({ full: z.boolean().default(false) }),
-			async (a, _, g) => { checkObs(g); return readConfig(c.home, a.full); });
-		read("library_list", "List files and directories inside Log's Library (read-only).",
-			z.strictObject({ path: z.string().max(256).default(""), limit: z.int().min(1).max(200).default(100) }),
-			async (a, _, g) => { checkObs(g); return listLibrary(c.home, a.path, a.limit); });
-		read("library_read", "Read a bounded text file inside Log's Library (read-only, symlink-safe).",
-			z.strictObject({ path: z.string().min(1).max(256) }),
-			async (a, _, g) => { checkObs(g); return readLibraryFile(c.home, a.path); });
-		read("jobs_list", "List recent worker jobs across Log (metadata only, no raw commands/secrets).",
+			}), async (a, items, g) => {
+				checkThreadObs(g);
+				return runObserve(c.home, c.dir, a, isPrincipalAdmin(g) ? undefined : [...items.keys()]);
+			});
+		read("standing_list", "List live standing asks (scoped to granted threads for non-admin clients).", z.strictObject({ thread: id.optional() }),
+			async (a, items, g) => {
+				checkThreadObs(g);
+				return readStanding(db, { thread: a.thread, ...(isPrincipalAdmin(g) ? {} : { allowedIds: [...items.keys()] }) });
+			});
+		read("jobs_list", "List recent worker jobs (metadata only, no raw commands/secrets; scoped to granted threads for non-admin clients).",
 			z.strictObject({ thread: id.optional(), status: z.string().max(32).optional(), limit: z.int().min(1).max(50).default(25) }),
-			async (a, _, g) => { checkObs(g); return listJobs(db, a); });
+			async (a, items, g) => {
+				checkThreadObs(g);
+				return listJobs(db, { ...a, ...(isPrincipalAdmin(g) ? {} : { allowedIds: [...items.keys()] }) });
+			});
+	}
+	// Global private observability (todos, memory, config, library, full spend overview): strictly principal-admin ONLY.
+	if (isPrincipalAdmin(principal)) {
+		const checkAdmin = (g: Grant) => { if (!isPrincipalAdmin(g)) throw Error(); };
+		read("usage_overview", "Canonical full-instance Log spend and usage overview (cost by day, thread balance, user messages, job outcomes). API list-price equivalent; principal-admin only.",
+			z.strictObject({ days: z.int().min(1).max(90).default(7) }),
+			async (a, _, g) => { checkAdmin(g); return readUsageOverview(c.home, a); });
+		read("todos_list", "Read Log's canonical todo list (open items, revision, gates, PRs; optional done items). Principal-admin only.",
+			z.strictObject({ done: z.boolean().default(false) }),
+			async (a, _, g) => { checkAdmin(g); return readTodos(c, tree().root, a.done); });
+		read("memory_list", "List live long-term memory topics with version metadata. Principal-admin only.", z.strictObject({}),
+			async (_, __, g) => { checkAdmin(g); return readMemoryList(db); });
+		read("memory_read", "Read a live long-term memory topic by name. Principal-admin only.", z.strictObject({ topic: z.string().min(1).max(160) }),
+			async (a, _, g) => { checkAdmin(g); return readMemoryTopic(db, a.topic); });
+		read("memory_search", "Search live long-term memory topics. Principal-admin only.", z.strictObject({ query: z.string().min(1).max(128), limit: page }),
+			async (a, _, g) => { checkAdmin(g); return searchMemoryTopics(db, a.query, a.limit); });
+		read("config_read", "Read schema-allowlisted non-secret Log configuration generation and settings. Principal-admin only.", z.strictObject({ full: z.boolean().default(false) }),
+			async (a, _, g) => { checkAdmin(g); return readConfig(c.home, a.full); });
+		read("library_list", "List files and directories inside Log's Library (read-only). Principal-admin only.",
+			z.strictObject({ path: z.string().max(256).default(""), limit: z.int().min(1).max(200).default(100) }),
+			async (a, _, g) => { checkAdmin(g); return listLibrary(c.home, a.path, a.limit); });
+		read("library_read", "Read a bounded text file inside Log's Library (read-only, symlink-safe). Principal-admin only.",
+			z.strictObject({ path: z.string().min(1).max(256) }),
+			async (a, _, g) => { checkAdmin(g); return readLibraryFile(c.home, a.path); });
 	}
 	// Principal-admin attributed reversible control/admin surface (local/tailnet only; never registered on public gateway).
 	if (isPrincipalAdmin(principal)) {
