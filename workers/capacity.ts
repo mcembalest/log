@@ -3,9 +3,9 @@
 // Floors and the quota ceiling come from server/config.ts (workers.*); explicit opts, then LOG_* env, override them.
 // Disk is also sensed as a trend (burn rate and time to exhaustion) so callers can see trouble coming; it never blocks.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statfsSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statfsSync } from "node:fs";
 import { availableParallelism, freemem, homedir, loadavg, totalmem } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { isGeminiWorkerModel } from "../harness/drivers.ts";
 import { conf, SCHEMA } from "../server/config.ts";
@@ -435,9 +435,63 @@ function shellInnerCommand(args: string[]): string | undefined {
 	return undefined;
 }
 
-// Match direct and transparently wrapped heavy commands (env, nice, caffeinate, timeout, sh -c, pipelines).
-// Never infer compute work from quoted text inside echo/printf/probes or agent prompts.
-export function computeCommand(command: string, depth = 0): boolean {
+const FK_BUILTINS = new Set(["list", "log", "feed", "why", "blocks", "scripts", "keep", "block", "env", "sig", "check", "verify", "new"]);
+const FK_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const FK_HEAVY_HDR = /^#\s*heavy:\s*(\S+)/i;
+const FK_FALSY = new Set(["false", "no", "0", "off", "none"]);
+
+function defaultFkitFunctionsDir(home?: string): string {
+	if (process.env.FK_FUNCTIONS) return process.env.FK_FUNCTIONS;
+	if (process.env.FK_HOME) return join(process.env.FK_HOME, "functions");
+	return join(home ?? process.env.HOME ?? homedir(), "Code", "fkit", "functions");
+}
+
+function hasHeavyHeader(filePath: string): boolean {
+	try {
+		const text = readFileSync(filePath, "utf8");
+		for (const line of text.split(/\r?\n/)) {
+			if (!line.startsWith("#")) {
+				if (line.trim()) break;
+				continue;
+			}
+			const m = FK_HEAVY_HDR.exec(line);
+			if (m) return !FK_FALSY.has(m[1].toLowerCase());
+		}
+	} catch {}
+	return false;
+}
+
+function isHeavyFkitCall(bin: string, name: string, args: string[], fkitFunctionsDir: string, home?: string): boolean {
+	let fn: string;
+	let fnArgs: string[];
+	if (name === "fk" || name === "fk.sh") {
+		const sub = args[0];
+		if (!sub || sub.startsWith("-") || FK_BUILTINS.has(sub)) return false;
+		fn = sub;
+		fnArgs = args.slice(1);
+	} else {
+		fn = name;
+		fnArgs = args;
+	}
+	if (!FK_NAME.test(fn)) return false;
+	if (fnArgs.some((a) => a === "-h" || a === "--help")) return false;
+
+	if (bin.includes("/")) {
+		const resolvedBin = bin.startsWith("~/") ? join(home ?? process.env.HOME ?? homedir(), bin.slice(2)) : bin;
+		try {
+			const realBin = realpathSync(resolvedBin);
+			const realBase = realBin.split("/").pop() ?? "";
+			if (realBase === "fk" || realBase === "fk.sh") {
+				if (hasHeavyHeader(join(dirname(realBin), "functions", `${fn}.sh`))) return true;
+			} else if (realBase.endsWith(".sh") && dirname(realBin) === realpathSync(fkitFunctionsDir)) {
+				return hasHeavyHeader(realBin);
+			}
+		} catch {}
+	}
+	return hasHeavyHeader(join(fkitFunctionsDir, `${fn}.sh`));
+}
+
+function computeCommandInner(command: string, depth: number, fkitFunctionsDir: string, home?: string): boolean {
 	if (depth > 3) return false;
 	for (const seg of splitShellCommands(command)) {
 		const unwrapped = unwrapPrefix(seg);
@@ -446,7 +500,7 @@ export function computeCommand(command: string, depth = 0): boolean {
 		const name = bin.split("/").pop() ?? "";
 		if (SHELLS.has(name)) {
 			const inner = shellInnerCommand(args);
-			if (inner && computeCommand(inner, depth + 1)) return true;
+			if (inner && computeCommandInner(inner, depth + 1, fkitFunctionsDir, home)) return true;
 			continue;
 		}
 		if (["-h", "--help", "-version", "--version"].includes(args[0])) continue;
@@ -454,8 +508,16 @@ export function computeCommand(command: string, depth = 0): boolean {
 		if (name === "blender" && args.some((x) => ["-a", "--render-anim", "-f", "--render-frame"].includes(x))) return true;
 		if (name === "reel" && args[0] === "render") return true;
 		if (ENCODERS.has(name)) return true;
+		if (fkitFunctionsDir && isHeavyFkitCall(bin, name, args, fkitFunctionsDir, home)) return true;
 	}
 	return false;
+}
+
+// Match direct and transparently wrapped heavy commands (env, nice, caffeinate, timeout, sh -c, pipelines),
+// including fkit functions declaring a `# heavy:` header.
+// Never infer compute work from quoted text inside echo/printf/probes or agent prompts.
+export function computeCommand(command: string, opts?: { fkitFunctionsDir?: string; home?: string }): boolean {
+	return computeCommandInner(command, 0, opts?.fkitFunctionsDir ?? defaultFkitFunctionsDir(opts?.home), opts?.home);
 }
 
 export function workerPath(
@@ -470,6 +532,8 @@ export function workerPath(
 	const candidates = [
 		join(home, ".bun", "bin"),
 		join(home, ".local", "bin"),
+		join(home, "Code", "fkit", "bin"),
+		join(home, "Code", "fkit"),
 		...(platform === "darwin"
 			? [
 					join(home, "Library", "Application Support", "com.superlogical.rex", "RexServer", "Versions", "Current", "Rex Server.app", "Contents", "MacOS"),
@@ -487,12 +551,14 @@ export function workerPath(
 	return parts.join(":");
 }
 
-export function shellEnvironment(base: NodeJS.ProcessEnv, job: { from?: string; heavy?: boolean }, budget?: number) {
+export function shellEnvironment(base: NodeJS.ProcessEnv, job: { id?: string; from?: string; heavy?: boolean }, budget?: number) {
 	const env = { ...base };
 	if (env.PATH !== undefined) env.PATH = workerPath(env.PATH, { home: env.HOME });
 	// A queued job can be started by a different thread or by the server tick.
 	if (job.from) env.REXCEL_THREAD = job.from;
 	else delete env.REXCEL_THREAD;
+	if (job.id) env.REXCEL_JOB = job.id;
+	else delete env.REXCEL_JOB;
 	if (job.heavy) {
 		const limit = String(budget ?? hostCapacity().workerThreads);
 		env.LOG_JOB_THREADS = limit;

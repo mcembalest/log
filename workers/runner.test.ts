@@ -1107,4 +1107,55 @@ inHome("shell jobs resolve ~/.bun/bin tools even when launched with a stripped P
 	}
 });
 
+inHome("shell jobs export REXCEL_JOB and serialize # heavy: fkit calls on the single heavy slot", async (home) => {
+	const fakeHome = join(home, "fake-home");
+	const fkitRoot = join(fakeHome, "Code", "fkit");
+	const fkitBin = join(fkitRoot, "bin");
+	const fkitFns = join(fkitRoot, "functions");
+	mkdirSync(fkitBin, { recursive: true });
+	mkdirSync(fkitFns, { recursive: true });
+	writeFileSync(join(fkitFns, "bs-render.sh"), "#!/usr/bin/env bash\n# desc: render\n# heavy: true\n");
+	const fakeRender = join(fkitBin, "bs-render");
+	writeFileSync(
+		fakeRender,
+		`#!/bin/sh
+echo "start:$1:$REXCEL_THREAD:$REXCEL_JOB" >> "${join(home, "fkit.log")}"
+if [ "$1" = "a" ]; then
+  i=0; until test -f "${join(home, "go")}"; do i=$((i+1)); test "$i" -le 100 || exit 1; sleep 0.05; done
+fi
+echo "end:$1" >> "${join(home, "fkit.log")}"
+`,
+	);
+	chmodSync(fakeRender, 0o755);
+
+	const prevPath = process.env.PATH;
+	const prevHome = process.env.HOME;
+	const prevFkFns = process.env.FK_FUNCTIONS;
+	process.env.PATH = "/usr/bin:/bin";
+	process.env.HOME = fakeHome;
+	delete process.env.FK_FUNCTIONS;
+	try {
+		const j1 = startRun({ home, cwd: home, from: "128950", cmd: "bs-render a" });
+		assert.equal(j1.heavy, true);
+		await until(() => existsSync(join(home, "fkit.log")));
+
+		const j2 = startRun({ home, cwd: home, from: "128950", cmd: "bs-render b" });
+		assert.equal(j2.heavy, true);
+		assert.equal(j2.outcome, "waiting");
+		assert.match(waitingReason(j2, home)!, /CPU/);
+
+		writeFileSync(join(home, "go"), "1");
+		const [r1, r2] = await Promise.all([waitRun(j1.id, home, { timeoutMs: 8_000 }), waitRun(j2.id, home, { timeoutMs: 8_000 })]);
+		assert.deepEqual([r1.outcome, r2.outcome], ["DONE", "DONE"]);
+		const lines = readFileSync(join(home, "fkit.log"), "utf8").trim().split("\n");
+		assert.deepEqual(lines, [`start:a:128950:${j1.id}`, "end:a", `start:b:128950:${j2.id}`, "end:b"]);
+	} finally {
+		process.env.PATH = prevPath;
+		if (prevHome === undefined) delete process.env.HOME;
+		else process.env.HOME = prevHome;
+		if (prevFkFns === undefined) delete process.env.FK_FUNCTIONS;
+		else process.env.FK_FUNCTIONS = prevFkFns;
+	}
+});
+
 
