@@ -1,13 +1,15 @@
 // The demo build: the real view, with a scripted fixture behind it (demo/), as a static folder.
 // `bun run build:demo` writes it to DEMO_OUT (default: web/dist-demo). The live build (vite.config.ts, web/dist) never sees demo/: the shim exists only here.
-import { copyFileSync } from "fs"
+import { copyFileSync, existsSync, readFileSync, realpathSync } from "fs"
 import path from "path"
 import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig, type Plugin } from "vite"
 import live from "./vite.config"
+import { worktreeServerConfig } from "./vite-worktree"
 
 const OUT = process.env.DEMO_OUT ?? path.resolve(__dirname, "dist-demo")
+const wt = worktreeServerConfig(path.resolve(__dirname, ".."), "demo")
 
 // Replace local launchd prefixes in the static demo bundle without touching web/src.
 const SCRUB: [string | RegExp, string][] = [
@@ -39,17 +41,39 @@ const subpath = (): Plugin => ({
       }
     return out === code ? undefined : out
   },
+  configureServer(server) {
+    server.middlewares.use((req, res, next) => {
+      if (req.url === "/log.svg") {
+        res.setHeader("content-type", "image/svg+xml")
+        res.end(readFileSync(path.resolve(__dirname, "public/log.svg")))
+        return
+      }
+      next()
+    })
+  },
   closeBundle() {
     copyFileSync(path.resolve(__dirname, "public/log.svg"), path.join(OUT, "log.svg"))
   },
 })
 
+const fsAllow = [__dirname, path.resolve(__dirname, "..")]
+const nmPath = path.resolve(__dirname, "node_modules")
+if (existsSync(nmPath)) fsAllow.push(realpathSync(nmPath))
+
 export default defineConfig({
   root: path.resolve(__dirname, "demo"),
+  cacheDir: wt.cacheDir,
   base: "./",
   publicDir: false,
   plugins: [subpath(), react(), tailwindcss()],
   define: { ...live.define, __FOCUS_ROOMS__: "[]" },
+  server: {
+    host: wt.host,
+    port: wt.port,
+    strictPort: wt.strictPort,
+    fs: { allow: fsAllow },
+  },
+  preview: { host: wt.host, port: wt.port + 1, strictPort: wt.strictPort },
   resolve: {
     alias: [
       { find: "@", replacement: path.resolve(__dirname, "./src") },
