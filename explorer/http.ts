@@ -1,9 +1,9 @@
 // The explorer's routes: GET /api/explorer (the week's movements), /api/explorer/node (one thread's sheet),
-// /api/explorer/atlas (everything, by thread) and /api/services (the background services, server/services.ts).
-// /api/explorer and /api/explorer/atlas use an in-memory stale-while-revalidate cache so repeat opens answer in <2 ms
+// /api/explorer/threads (everything, by thread) and /api/services (the background services, server/services.ts).
+// /api/explorer and /api/explorer/threads use an in-memory stale-while-revalidate cache so repeat opens answer in <2 ms
 // while refreshing asynchronously behind the scenes (?fresh=1 bypasses).
 import { explorer, explorerNode } from "./api.ts";
-import { atlas } from "./atlas.ts";
+import { explorerThreads } from "./threads.ts";
 import { sheaf, SheafRoomNotFoundError, subsiteOf } from "./sheaf.ts";
 import { parseTimeWindow, queryTimeWindow, TimeWindowError } from "./time-window.ts";
 import { services } from "../server/services.ts";
@@ -157,7 +157,7 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
 		return c.json(req, res, value), true;
 	}
-	if (p === "/api/explorer/atlas") {
+	if (p === "/api/explorer/threads" || p === "/api/explorer/atlas") {
 		let win;
 		try {
 			win = parseTimeWindow(url.searchParams, { defaultDays: 7 });
@@ -165,8 +165,8 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 			if (e instanceof TimeWindowError) return bad(res, e.message);
 			throw e;
 		}
-		const { value, state, ms } = await swr(`atlas:${win.cacheKey}`, 20_000, fresh, async () =>
-			atlas({
+		const { value, state, ms } = await swr(`threads:${win.cacheKey}`, 20_000, fresh, async () =>
+			explorerThreads({
 				dbPath: c.dbPath,
 				rooms: c.rooms(),
 				items: c.items(),

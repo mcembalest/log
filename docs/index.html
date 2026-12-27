@@ -3758,17 +3758,10 @@ an artifact write). woke: turn starts per thread in the window.</p>
   <details><summary>Exports (3)</summary><code>orderOf</code> <code>explorer</code> <code>explorerNode</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/explorer/api.ts">View source ↗</a></article>
 <article>
-  <h2 id="explorer/atlas.ts"><a href="#explorer/atlas.ts">explorer/atlas.ts</a></h2>
-  <p>GET /api/explorer/atlas?days=N: everything the user has in Log, by thread, and how the threads bear on one another, read
-from what Log already keeps (no copy): rooms &amp; artifacts, todos, standing &amp; keys, memory (plus pins &amp; size),
-jobs, model calls (turns, cost, sparklines, codemode share, circadian hours, daily ledger) and mail.</p>
-  <details><summary>Exports (1)</summary><code>atlas</code></details>
-  <a class="source" href="https://github.com/mcembalest/log/blob/main/explorer/atlas.ts">View source ↗</a></article>
-<article>
   <h2 id="explorer/http.ts"><a href="#explorer/http.ts">explorer/http.ts</a></h2>
   <p>The explorer's routes: GET /api/explorer (the week's movements), /api/explorer/node (one thread's sheet),
-/api/explorer/atlas (everything, by thread) and /api/services (the background services, server/services.ts).
-/api/explorer and /api/explorer/atlas use an in-memory stale-while-revalidate cache so repeat opens answer in &lt;2 ms
+/api/explorer/threads (everything, by thread) and /api/services (the background services, server/services.ts).
+/api/explorer and /api/explorer/threads use an in-memory stale-while-revalidate cache so repeat opens answer in &lt;2 ms
 while refreshing asynchronously behind the scenes (?fresh=1 bypasses).</p>
   <details><summary>Exports (1)</summary><code>handleExplorer</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/explorer/http.ts">View source ↗</a></article>
@@ -3790,10 +3783,17 @@ plus <code>overlaps</code>: real mereotopological connections across rooms (shar
   <details><summary>Exports (2)</summary><code>mereoOverlaps</code> <code>sheaf</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/explorer/sheaf.ts">View source ↗</a></article>
 <article>
+  <h2 id="explorer/threads.ts"><a href="#explorer/threads.ts">explorer/threads.ts</a></h2>
+  <p>GET /api/explorer/threads?days=N: everything the user has in Log, by thread, and how the threads bear on one another, read
+from what Log already keeps (no copy): rooms &amp; artifacts, todos, standing &amp; keys, memory (plus pins &amp; size),
+jobs, model calls (turns, cost, sparklines, codemode share, circadian hours, daily ledger) and mail.</p>
+  <details><summary>Exports (1)</summary><code>explorerThreads</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/explorer/threads.ts">View source ↗</a></article>
+<article>
   <h2 id="explorer/time-window.ts"><a href="#explorer/time-window.ts">explorer/time-window.ts</a></h2>
   <p>Shared time-window parsing, two-sided SQLite entry bracketing, global time bounds,
 adaptive SWR quantization, and activity density histograms for all Explorer views
-(Topos Timeline / Sheaf, Atlas, Explorer, and future Usage/Records scrubbers).</p>
+(Topos Timeline / Sheaf, Explorer, and future Usage/Records scrubbers).</p>
   <details><summary>Exports (21)</summary><code>DAY_MS</code> <code>HOUR_MS</code> <code>DEFAULT_BUCKETS</code> <code>MAX_BUCKETS</code> <code>TimeBounds</code> <code>TimeWindowLod</code> <code>ActivityBucket</code> <code>TimeWindowSpec</code> <code>TimeWindowSummary</code> <code>TimeWindowError</code> <code>lodForSpan</code> <code>quantizeStepMs</code> <code>ParseTimeWindowOpts</code> <code>parseTimeWindow</code> <code>resolveWindowRange</code> <code>findFirstId</code> <code>bracketEntries</code> <code>globalTimeBounds</code> <code>ActivityEvent</code> <code>buildActivityHistogram</code> <code>queryTimeWindow</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/explorer/time-window.ts">View source ↗</a></article>
  <footer><a href="#mod-usage">← Usage &amp; Telemetry</a>
@@ -3903,7 +3903,8 @@ function showPage(page) {
 	aside.scrollTop = 0;
 }
 function route() {
-	const target = document.getElementById(location.hash.slice(1));
+	const id = location.hash.slice(1);
+	const target = document.getElementById(id === "explorer/atlas.ts" ? "explorer/threads.ts" : id);
 	const page = target?.closest("section") || pages[0];
 	showPage(page);
 	if (target && target !== page && page.contains(target)) target.scrollIntoView();

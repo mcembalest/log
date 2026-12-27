@@ -79,7 +79,12 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 	const call = (name: string, args: object) => rpc("tools/call", { name, arguments: args });
 	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [{ id: 2, title: "", kind: "room" }, { id: 8, title: "", kind: "artifact" }]);
 	assert.equal((await call("thread_tree", { archived: true })).structuredContent.threads.at(-1).id, 7);
-	assert.equal((await call("atlas", { thread: 2 })).structuredContent.standing.asks, 0);
+	const names = (await rpc("tools/list", {})).tools.map((tool: any) => tool.name);
+	assert.ok(names.includes("thread_activity") && !names.includes("atlas"));
+	const activity = await call("thread_activity", { thread: 2 });
+	assert.equal(activity.structuredContent.standing.asks, 0);
+	assert.deepEqual(await call("atlas", { thread: 2 }), activity);
+	assert.equal((await call("atlas", { thread: 3 })).isError, true);
 	// No Main grant. The Usage subset covers a room and an artifact, plus a separate archive opt-in.
 	const setUsage = (usage: number[]) => writeFileSync(file, JSON.stringify([{
 		app: "test", sha256: createHash("sha256").update(key).digest("hex"), threads: [2, 7, 8], usage, archived: true,
@@ -95,6 +100,8 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 	insert.run(10, 8, JSON.stringify({ kind: "log.third", data: { by: "mail" } }));
 	const usage = async (args = {}) => (await call("usage_summary", args)).structuredContent;
 	const page = await usage();
+	assert.ok(!("atlas" in page));
+	assert.equal(page.threads[0].thread, 2);
 	assert.deepEqual(page.total, { userMessages: 1, mcpMessages: 1, otherThirdPartyMessages: 1, assistantCalls: 2,
 		tokenReports: 1, input: 8, output: 4, cacheRead: 7, cacheWrite: 0, costReports: 1, recordedUsd: 0.125 });
 	assert.deepEqual([page.entries, page.earliestMs, page.latestMs, page.before], [5, 101, 103, undefined]);

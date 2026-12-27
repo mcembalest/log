@@ -70,7 +70,7 @@ const ORIGIN = process.env.LOG_ORIGIN ?? "http://localhost:4747"; // read-only G
 // Modules log.ts runs that no picture or part names on purpose, and why (the phrases "drawn as", "box" and "in the
 // words" date from the old Where it runs picture: each is now a thing in a part modal, or deliberately left out).
 const NOT_DRAWN = {
-	"atlas.ts": "the explorer's data (everything by thread): it feeds the explorer tab, which is the picture",
+	"threads.ts": "activity and relationships by thread in Explorer",
 	"sheaf.ts": "the Topos data (thread hierarchy, conversation stalks, worker spurs, delivery edges, cross-room overlaps, pre-cap room subsites): the Organigram, Room Zoom and Timeline lenses are the picture",
 	"sheaf-scope.ts": "pure room-subsite restriction and boundary-stub projection for Topos room zoom: part of sheaf.ts",
 	"artifact-scheme.ts": "shared zero-dep visual scheme declaration and frontmatter helper for artifacts: a library, like htmlSchema.ts, not a mover",

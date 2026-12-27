@@ -41,7 +41,7 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 	const old = process.env.LOG_MCP_EVENTS;
 	process.env.LOG_MCP_EVENTS = "1";
 	t.after(() => { if (old === undefined) delete process.env.LOG_MCP_EVENTS; else process.env.LOG_MCP_EVENTS = old; });
-	db.exec("CREATE TABLE entries(id,conversation_id,commit_seq,record)");
+	db.exec("CREATE TABLE entries(id,conversation_id,commit_seq,record); CREATE TABLE standing(id,cid,key,state,history)");
 	const harness = { conversation: () => ({ entries() {
 		save([grants[1]]);
 		return { items: [{ kind: "log.user", id: 4, data: { text: "withdrawn" } }] };
@@ -128,6 +128,12 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 	assert.deepEqual(one.structuredContent.threads, [{ id: 2, title: "alpha", kind: "room" }]);
 	assert.equal((await result(beta, tree)).structuredContent.threads[0].id, 3);
 	assert.ok((await result(alpha, rpc("tools/call", { name: "atlas", arguments: { thread: 3 } }))).isError);
+	assert.ok((await result(alpha, rpc("tools/call", { name: "thread_activity", arguments: { thread: 3 } }))).isError);
+	for (const name of ["thread_activity", "atlas"]) {
+		const response = await result(alpha, rpc("tools/call", { name, arguments: { thread: 2 }, _meta }),
+			{ "MCP-Protocol-Version": version, "Mcp-Method": "tools/call", "Mcp-Name": name });
+		assert.equal(response.structuredContent.thread, 2);
+	}
 	const summary = rpc("tools/call", { name: "usage_summary", arguments: {} });
 	const usageToken = await issue(0, "log.read log.usage.read");
 	save([{ ...grants[0], usage: [2] }, grants[1]]);

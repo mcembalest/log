@@ -5,13 +5,13 @@ import { ArrowUpRight } from "lucide-react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
-import { fmtClock, fmtCount, moveStyle, openThread, type AtlasData, type MovesData, type RawMove } from "./types"
+import { fmtClock, fmtCount, moveStyle, openThread, type ExplorerData, type MovesData, type RawMove } from "./types"
 
 type Mode = "score" | "matrix"
 type MatrixOrder = "seriate" | "volume" | "alpha"
 
 type Props = {
-  data: AtlasData
+  data: ExplorerData
   moves?: MovesData
   query: string
   focusThread?: number
@@ -53,7 +53,7 @@ export function TapeView({ data, moves, query, focusThread, onClearFocus }: Prop
     return m
   }, [data.threads, moves])
 
-  // Build ordered polyphonic tracks from live moves + atlas activity.
+  // Build ordered polyphonic tracks from live moves + thread activity.
   const { tracks, spanMoves, since, now } = useMemo(() => {
     const allMoves = moves?.moves ?? []
     const s = moves?.since ?? data.since

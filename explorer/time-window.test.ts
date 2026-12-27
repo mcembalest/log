@@ -15,7 +15,7 @@ import {
 	TimeWindowError,
 } from "./time-window.ts";
 import { sheaf } from "./sheaf.ts";
-import { atlas } from "./atlas.ts";
+import { explorerThreads } from "./threads.ts";
 import { explorer } from "./api.ts";
 import { handleExplorer } from "./http.ts";
 
@@ -136,7 +136,7 @@ test("bracketEntries, globalTimeBounds, buildActivityHistogram, and unified expl
 	assert.equal(s.workers.length, 1);
 	assert.equal(s.workers[0].id, "job-old");
 
-	const a = atlas({ dbPath, rooms, items: [], todos: [], since: histSince, until: histUntil });
+	const a = explorerThreads({ dbPath, rooms, items: [], todos: [], since: histSince, until: histUntil });
 	assert.deepEqual(a.bounds, bounds);
 	assert.equal(a.lod, "medium");
 	const r2 = a.threads.find((th) => th.id === 2);
@@ -152,7 +152,7 @@ test("bracketEntries, globalTimeBounds, buildActivityHistogram, and unified expl
 	assert.ok(w.histogram.some((b) => b.workers > 0));
 });
 
-test("handleExplorer serves GET /api/explorer/window and accepts ?from=&to= across sheaf/atlas/explorer with 400 on bad range", async (t) => {
+test("handleExplorer serves GET /api/explorer/window and accepts ?from=&to= across sheaf/threads/explorer with 400 on bad range", async (t) => {
 	const wallNow = Date.now();
 	const { dir, dbPath } = makeSyntheticDb(wallNow);
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -197,6 +197,12 @@ test("handleExplorer serves GET /api/explorer/window and accepts ?from=&to= acro
 
 	const from = wallNow - 8 * DAY_MS;
 	const to = wallNow - 6 * DAY_MS;
+	const current = await invoke(`/api/explorer/threads?from=${from}&to=${to}`);
+	assert.equal(current.handled, true);
+	assert.equal(current.status, 200);
+	const legacy = await invoke(`/api/explorer/atlas?from=${from}&to=${to}`);
+	assert.deepEqual(legacy.body, current.body);
+	assert.match(legacy.headers["Server-Timing"], /hit/);
 	const win = await invoke(`/api/explorer/window?from=${from}&to=${to}&buckets=20`);
 	assert.equal(win.handled, true);
 	assert.equal(win.status, 200);

@@ -17,8 +17,8 @@ import {
   openThread,
   squarify,
   topRoomOf,
-  type AtlasData,
-  type AtlasThread,
+  type ExplorerData,
+  type ExplorerThread,
   type MovesData,
   type Rect,
 } from "./types"
@@ -26,7 +26,7 @@ import {
 type Metric = "activity" | "spend" | "work"
 
 type Props = {
-  data: AtlasData
+  data: ExplorerData
   moves?: MovesData
   query: string
   topicFilter?: string
@@ -48,7 +48,7 @@ function Spark({ values, className }: { values: number[]; className?: string }) 
   )
 }
 
-function gravityOf(t: AtlasThread, metric: Metric): number {
+function gravityOf(t: ExplorerThread, metric: Metric): number {
   if (metric === "spend") {
     const u = t.usd + t.jobs.usd
     return u > 0 ? Math.pow(u, 0.72) : t.turns > 0 ? 0.15 : 0
@@ -61,7 +61,7 @@ function gravityOf(t: AtlasThread, metric: Metric): number {
   return a > 0 ? Math.pow(a, 0.62) : 0
 }
 
-type PlacedTile = { thread: AtlasThread; roomId: number; rect: Rect }
+type PlacedTile = { thread: ExplorerThread; roomId: number; rect: Rect }
 type PlacedRoom = { id: number; title: string; rect: Rect; tiles: PlacedTile[]; turns: number; usd: number; gates: number }
 
 export function UniverseView({ data, moves, query, topicFilter, onTopicFilter, onJumpTape }: Props) {
@@ -112,7 +112,7 @@ export function UniverseView({ data, moves, query, topicFilter, onTopicFilter, o
       return true
     })
 
-    const groups = new Map<number, AtlasThread[]>()
+    const groups = new Map<number, ExplorerThread[]>()
     for (const t of visible) {
       const topId = focusRoom !== null ? focusRoom : t.id === 1 ? 1 : topRoomOf(t, byId)
       const list = groups.get(topId) ?? []

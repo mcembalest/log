@@ -16,15 +16,15 @@ import {
   moveStyle,
   openThread,
   topRoomOf,
-  type AtlasData,
-  type AtlasThread,
+  type ExplorerData,
+  type ExplorerThread,
   type MovesData,
 } from "./types"
 
 type SortKey = "turns" | "usd" | "said" | "todos" | "recent"
 
 type Props = {
-  data: AtlasData
+  data: ExplorerData
   moves?: MovesData
   query: string
   topicFilter?: string
@@ -99,7 +99,7 @@ export function AlmanacView({ data, moves, query, topicFilter, onTopicFilter, on
     return { rows: kept, hiddenQuiet: quiet, globalSparkMax: gMax }
   }, [data.threads, byId, query, topicFilter, showQuiet, sort])
 
-  const selectedThread: AtlasThread | undefined = selectedId !== null ? byId.get(selectedId) : undefined
+  const selectedThread: ExplorerThread | undefined = selectedId !== null ? byId.get(selectedId) : undefined
 
   // Ledger of moves (filtered by selected thread or spotlight query)
   const ledgerMoves = useMemo(() => {

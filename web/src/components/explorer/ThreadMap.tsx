@@ -1,7 +1,7 @@
-// The atlas models Main as root, rooms as folders, artifacts as files with conversations, and short-lived workers reporting back.
+// Explorer models Main as root, rooms as folders, artifacts as files with conversations, and short-lived workers reporting back.
 import { useState } from "react"
 import { ChevronDown, ChevronRight, FileText, Folder, MessagesSquare } from "lucide-react"
-import { fmtCount, fmtUsd, openThread, shortPath, type AtlasData, type AtlasThread, type ShareInfo } from "./types"
+import { fmtCount, fmtUsd, openThread, shortPath, type ExplorerData, type ExplorerThread, type ShareInfo } from "./types"
 import { cn } from "@/lib/utils"
 
 declare const __FOCUS_ROOMS__: string[]
@@ -17,7 +17,7 @@ type Rollup = {
   notes: number
 }
 
-function summarizeWaiting(t: AtlasThread, share?: ShareInfo): string[] {
+function summarizeWaiting(t: ExplorerThread, share?: ShareInfo): string[] {
   const out: string[] = []
   for (const todo of t.todos) {
     if (todo.gate) out.push(typeof todo.gate === "string" ? `Decision: ${todo.gate}` : `Decision: ${todo.text}`)
@@ -43,7 +43,7 @@ export function ThreadMap({
   clearQuery,
   onTape,
 }: {
-  data: AtlasData
+  data: ExplorerData
   shares?: Map<number, ShareInfo>
   query: string
   clearQuery: () => void
@@ -55,7 +55,7 @@ export function ThreadMap({
   const [showLoops, setShowLoops] = useState(true)
 
   const byId = new Map(data.threads.map((t) => [t.id, t]))
-  const allChildren = new Map<number, AtlasThread[]>()
+  const allChildren = new Map<number, ExplorerThread[]>()
   for (const t of data.threads) {
     if (t.home == null) continue
     const list = allChildren.get(t.home) ?? []
@@ -66,7 +66,7 @@ export function ThreadMap({
   const root = data.threads.find((t) => t.home == null)
   if (!root) return <p>No rooms to show yet.</p>
 
-  const path = (t: AtlasThread) => {
+  const path = (t: ExplorerThread) => {
     const lineage = [t]
     while (lineage[0].home != null) {
       const parent = byId.get(lineage[0].home)
@@ -140,7 +140,7 @@ export function ThreadMap({
   const trail = path(current)
   if (!q) trail.forEach((t) => visible.add(t))
 
-  const children = new Map<number, AtlasThread[]>()
+  const children = new Map<number, ExplorerThread[]>()
   for (const t of visible) {
     if (t.home == null) continue
     const list = children.get(t.home) ?? []
@@ -148,7 +148,7 @@ export function ThreadMap({
     children.set(t.home, list)
   }
 
-  const choose = (t: AtlasThread) => {
+  const choose = (t: ExplorerThread) => {
     select(t.id)
     setFolds((prev) => ({ ...prev, ...Object.fromEntries(path(t).map((p) => [p.id, false])) }))
   }
@@ -179,7 +179,7 @@ export function ThreadMap({
     })
     .sort((a, b) => b.score - a.score || (b.t.lastAt ?? 0) - (a.t.lastAt ?? 0))
 
-  function branch(t: AtlasThread, seen: number[]): React.ReactNode {
+  function branch(t: ExplorerThread, seen: number[]): React.ReactNode {
     if (seen.includes(t.id)) return null
     const rows = children.get(t.id) ?? []
     const folded = !q && (folds[t.id] ?? (all && !trail.includes(t) && seen.length > 0))

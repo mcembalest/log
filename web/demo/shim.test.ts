@@ -33,6 +33,7 @@ describe("demo fixture and fail-closed shim", () => {
       "/api/needs",
       "/api/explorer/sheaf",
       "/api/explorer/window",
+      "/api/explorer/threads",
       "/api/explorer/atlas",
       "/api/q/cost-today",
     ]) {
@@ -40,6 +41,7 @@ describe("demo fixture and fail-closed shim", () => {
       expect(res.status).toBe(200)
       const data = (await res.json()) as Record<string, unknown>
       expect(data).toBeTruthy()
+      if (p === "/api/explorer/threads") expect(data.threads).toBeInstanceOf(Array)
     }
   })
 

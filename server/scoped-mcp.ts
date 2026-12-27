@@ -91,7 +91,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 	read("thread_tree", "Explicitly granted conversations only. Archived threads require opt-in.", z.strictObject(archive),
 		async (_, items) => ({ threads: [...items.values()] }));
 	if (principal.usage.length) read("usage_summary",
-		"Usage and Explorer Atlas traffic for granted threads or one thread. Mail edges require both endpoints. Up to 500 owned entries newest first. Optional window is [fromMs, toMs) in Unix milliseconds. Repeat with before until absent, even for empty pages. MCP attribution is recorded provenance. Assistant calls are not turns. Token and cost reports may be partial. Recorded USD is not an invoice.",
+		"Usage per granted thread and traffic between them. Mail edges require both endpoints. Up to 500 owned entries newest first. Optional window is [fromMs, toMs) in Unix milliseconds. Repeat with before until absent, even for empty pages. MCP attribution is recorded provenance. Assistant calls are not turns. Token and cost reports may be partial. Recorded USD is not an invoice.",
 		z.strictObject({
 			thread: id.optional(), before: id.optional(), ...archive,
 			window: z.strictObject({ fromMs: z.int().nonnegative(), toMs: id }).optional(),
@@ -99,7 +99,12 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			const allowed = [...items.keys()].filter(cid => g.usage.includes(cid) && (!a.thread || cid === a.thread));
 			return usageSummary(db, tree().root, allowed, a);
 		});
-	read("atlas", "Thread activity counts. Assistant entries are not turns.", thread.extend(archive), async a => ({
+	// Older clients may still call the former name. Only advertise the current tool.
+	server.server.use("tools/call", (request, ctx, next) => {
+		if (request.params?.name !== "atlas") return next(request, ctx);
+		return next({ ...request, params: { ...request.params, name: "thread_activity" } }, ctx);
+	});
+	read("thread_activity", "Thread activity counts. Assistant entries are not turns.", thread.extend(archive), async a => ({
 		thread: a.thread,
 		activity: db.prepare("SELECT count(*) AS entries, max(id) AS latest FROM entries WHERE conversation_id=?").get(a.thread),
 		standing: db.prepare("SELECT count(*) AS asks FROM standing WHERE state='live' AND id IN (SELECT max(id) FROM standing WHERE cid=? AND history=0 GROUP BY key)").get(a.thread),
