@@ -11,7 +11,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "n
 import { dirname, join } from "node:path";
 import { append, get, getDoc, stateDb } from "./state.ts";
 import { logHome } from "./home.ts";
-import { SAFE_COLOR_RE, SAFE_FONT_RE } from "../web/src/lib/visual-tokens.ts";
+import { isSafeColorList, SAFE_COLOR_RE, SAFE_FONT_RE, SAFE_SCHEME_ID_RE, visualSchemesProblem } from "../web/src/lib/visual-tokens.ts";
 
 type Base = { group: Group; label: string; help: string; applies?: "restart"; pick?: string };
 type Field =
@@ -19,7 +19,7 @@ type Field =
 	| (Base & { type: "choice"; default: string; options: Record<string, string> })
 	| (Base & { type: "time"; default: string })
 	| (Base & { type: "number"; default: number; min: number; max: number; step?: number; unit?: string })
-	| (Base & { type: "text"; default: string; match?: RegExp })
+	| (Base & { type: "text"; default: string; match?: RegExp; max?: number; problem?: (t: string) => string | undefined })
 	| (Base & { type: "list"; default: string[]; options: Record<string, string>; ordered?: true })
 	| (Base & { type: "ids"; default: readonly number[] });
 
@@ -56,14 +56,15 @@ export const PLUGIN_OPTIONS = {
 	voice: "Voice inbox",
 } as const;
 const REL_PATH = /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*$/;
-const VIZ_LIST_RE = /^(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-zA-Z.,%/\s+-]+\))(?:\s*,\s*(?:#[0-9a-fA-F]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-zA-Z.,%/\s+-]+\))){0,6}$/;
+const vizProblem = (t: string): string | undefined => (isSafeColorList(t) ? undefined : "1–7 comma-separated colors");
 
 // `pick`: chosen together with others in one select (model and whose account pays), so the card shows no control of its own.
 export const SCHEMA = {
 	"activity.mutedRooms": { group: "activity", type: "ids", default: [] as readonly number[], label: "Muted rooms", help: "Rooms whose scheduled wakes (daily rounds, reminders, software checks) are paused — cascades to every subroom and artifact inside. Manual messages still wake them." },
 	"activity.mutedThreads": { group: "activity", type: "ids", default: [] as readonly number[], label: "Muted threads", help: "Individual threads whose scheduled wakes are paused." },
 
-	"visual.preset": { group: "visual", type: "choice", default: "editorial", options: { editorial: "Editorial (Eye on the Market)", studio: "Studio", "high-contrast": "High-Contrast" }, label: "Identity preset", help: "Base palette, typography, and arrangement style inherited by every artifact and live block." },
+	"visual.preset": { group: "visual", type: "text", default: "editorial", match: SAFE_SCHEME_ID_RE, label: "Active scheme", help: "Id of the active scheme: a built-in (editorial, studio, high-contrast), one from <instance>/schemes.json, or one in visual.schemes. Inherited by every artifact and live block." },
+	"visual.schemes": { group: "visual", type: "text", default: "", max: 32000, problem: visualSchemesProblem, label: "Custom schemes", help: "JSON array of custom schemes ({ id, label, base?, layout, radius, light: {...}, dark: {...}, fonts }) ranked ahead of the built-ins; each compiles to its own [data-scheme] scope." },
 	"visual.layout": { group: "visual", type: "choice", default: "", options: { "": "Preset default", editorial: "Editorial (hairlines & direct labels)", compact: "Compact", gallery: "Gallery" }, label: "Arrangement style", help: "Default layout grammar for artifacts and live charts." },
 	"visual.density": { group: "visual", type: "choice", default: "", options: { "": "Preset default", comfortable: "Comfortable", compact: "Compact", spacious: "Spacious" }, label: "Chart & table density", help: "Rhythm and row spacing across artifacts and tables." },
 	"visual.radius": { group: "visual", type: "number", default: -1, min: -1, max: 10, step: 1, unit: "px", label: "Corner radius", help: "Corner rounding (0–10 px; -1 uses preset)." },
@@ -79,14 +80,16 @@ export const SCHEMA = {
 	"visual.light.muted": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light muted", help: "Light secondary caption/meta ink (empty uses preset)." },
 	"visual.light.border": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light border / rule", help: "Light hairline rule color (empty uses preset)." },
 	"visual.light.accent": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light accent", help: "Light primary accent & highlight color (empty uses preset)." },
-	"visual.light.viz": { group: "visual", type: "text", default: "", match: VIZ_LIST_RE, label: "Light viz series (1–7)", help: "Comma-separated light chart colors --viz-1..7 (empty uses preset)." },
+	"visual.light.alert": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Light alert", help: "Light alert / destructive color (empty uses scheme)." },
+	"visual.light.viz": { group: "visual", type: "text", default: "", problem: vizProblem, label: "Light viz series (1–7)", help: "Comma-separated light chart colors --viz-1..7 (empty uses preset)." },
 	"visual.dark.surface": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark surface", help: "Dark page background color (empty uses preset)." },
 	"visual.dark.surface2": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark surface 2", help: "Dark secondary/band surface color (empty uses preset)." },
 	"visual.dark.fg": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark ink", help: "Dark primary text color (empty uses preset)." },
 	"visual.dark.muted": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark muted", help: "Dark secondary caption/meta ink (empty uses preset)." },
 	"visual.dark.border": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark border / rule", help: "Dark hairline rule color (empty uses preset)." },
 	"visual.dark.accent": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark accent", help: "Dark primary accent & highlight color (empty uses preset)." },
-	"visual.dark.viz": { group: "visual", type: "text", default: "", match: VIZ_LIST_RE, label: "Dark viz series (1–7)", help: "Comma-separated dark chart colors --viz-1..7 (empty uses preset)." },
+	"visual.dark.alert": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark alert", help: "Dark alert / destructive color (empty uses scheme)." },
+	"visual.dark.viz": { group: "visual", type: "text", default: "", problem: vizProblem, label: "Dark viz series (1–7)", help: "Comma-separated dark chart colors --viz-1..7 (empty uses preset)." },
 
 	"threads.feedbackIndex": { group: "threads", type: "choice", default: "copy", options: { copy: "Send copy", passive: "Passive pointer" }, label: "Feedback index", help: "Passive mode records an owner pointer without waking the coordinating room." },
 	"threads.model": { group: "threads", type: "choice", default: "Opus", options: THREAD_MODELS, pick: "threads", label: "Model", help: "Every thread runs on it from its next turn." },
@@ -246,7 +249,9 @@ export const checked = (p: string, v: unknown): unknown => {
 			return v;
 		case "text": {
 			const t = typeof v === "string" ? v.trim() : undefined;
-			if (t === undefined || t.length > 500 || (t && f.match && !f.match.test(t))) throw bad("doesn't look right");
+			if (t === undefined || t.length > ("max" in f && f.max ? f.max : 500) || (t && f.match && !f.match.test(t))) throw bad("doesn't look right");
+			const why = t && "problem" in f && f.problem ? f.problem(t) : undefined;
+			if (why) throw bad(why);
 			return t;
 		}
 		case "list":

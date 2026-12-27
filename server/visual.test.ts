@@ -5,7 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { configRoutes } from "./config-api.ts";
-import { renderVisualCss, resolveVisualIdentity, VISUAL_PRESETS } from "../web/src/lib/visual-tokens.ts";
+import {
+	BUILTIN_SCHEMES,
+	mergeVisualSchemes,
+	parseVisualSchemes,
+	renderVisualCss,
+	resolveVisualIdentity,
+	SAFE_COLOR_RE,
+	schemeRankAlias,
+	VISUAL_PRESETS,
+	visualSchemesProblem,
+} from "../web/src/lib/visual-tokens.ts";
+import { checked } from "./config.ts";
 
 const runRoute = async (
 	route: ReturnType<typeof configRoutes>,
@@ -37,6 +48,28 @@ const runRoute = async (
 	assert.equal(handled, true);
 	return { status, headers, text };
 };
+
+const makeRoute = (home: string, extra: Partial<Parameters<typeof configRoutes>[0]> = {}) =>
+	configRoutes({
+		home,
+		refuse: () => undefined,
+		effects: async () => {},
+		picks: async () => ({}),
+		json: (_req, res, data) => {
+			res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
+		},
+		body: async (req) => (req as IncomingMessage & { __rawBody?: string }).__rawBody ?? "",
+		sender: async () => "test",
+		watchers: { all: () => [], setPaused: () => {} },
+		threadTitle: () => "main",
+		currentModel: () => "Opus",
+		instanceSchemes: [],
+		...extra,
+	});
+
+// Generic fixture schemes (never real brand palettes: this repo is public).
+const OCEAN = { id: "ocean", label: "Ocean", base: "studio", light: { accent: "#0a6e8a", alert: "#b42318" }, dark: { accent: "#4cc3e0" } };
+const FOREST = { id: "forest", label: "Forest", light: { surface: "#f6f8f4", accent: "#2f6b3a" }, radius: 4 };
 
 describe("root visual identity", () => {
 	test("defaults to editorial preset and inherits preset switches cleanly", () => {
@@ -93,20 +126,7 @@ describe("root visual identity", () => {
 	test("configRoutes serves /api/visual/tokens.css & .json, updates on POST /api/config, and rolls back", async () => {
 		const home = mkdtempSync(join(tmpdir(), "log-visual-test-"));
 		try {
-			const route = configRoutes({
-				home,
-				refuse: () => undefined,
-				effects: async () => {},
-				picks: async () => ({}),
-				json: (_req, res, data) => {
-					res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(data));
-				},
-				body: async (req) => (req as IncomingMessage & { __rawBody?: string }).__rawBody ?? "",
-				sender: async () => "test",
-				watchers: { all: () => [], setPaused: () => {} },
-				threadTitle: () => "main",
-				currentModel: () => "Opus",
-			});
+			const route = makeRoute(home);
 
 			const initialCss = await runRoute(route, "GET", "/api/visual/tokens.css");
 			assert.equal(initialCss.status, 200);
@@ -148,6 +168,198 @@ describe("root visual identity", () => {
 			const afterRevertCss = await runRoute(route, "GET", "/api/visual/tokens.css");
 			assert.ok(afterRevertCss.text.includes("--accent:#225588"));
 			assert.ok(afterRevertCss.text.includes("--radius:3px"));
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+	test("alert tokens default per mode, follow overrides, and compile with --circuit-* tokens", () => {
+		const def = resolveVisualIdentity({});
+		assert.equal(def.light.alert, "#c81e1e");
+		assert.equal(def.light.alertInk, "#991b1b");
+		assert.equal(def.dark.alert, "#ff6b6b");
+		assert.equal(def.dark.alertInk, "#ffa3a3");
+
+		const id = resolveVisualIdentity({ "visual.light.alert": "#aa0000", "visual.dark.alert": "oklch(0.7 0.2 25)" });
+		assert.equal(id.light.alert, "#aa0000");
+		assert.equal(id.light.alertInk, "#aa0000");
+		assert.equal(id.dark.alert, "oklch(0.7 0.2 25)");
+		const css = renderVisualCss(id);
+		for (const token of ["--alert:#aa0000", "--alert-ink:#aa0000", "--circuit-ink:", "--circuit-muted:", "--circuit-surface:", "--circuit-surface-2:", "--circuit-border:", "--circuit-accent:", "--circuit-alert:#aa0000", "--circuit-radius:2px", "--circuit-hairline:1px"])
+			assert.ok(css.includes(token), token);
+		assert.ok(css.includes("--alert:oklch(0.7 0.2 25)"));
+	});
+
+	test("any valid CSS color is accepted while injection stays impossible", () => {
+		for (const ok of ["#abc", "#11223344", "rebeccapurple", "transparent", "rgb(1 2 3 / 50%)", "hsl(210, 40%, 50%)", "oklch(0.6 0.1 200)", "lab(50% 40 59)", "hwb(194 0% 0%)", "color(display-p3 1 0 0)", "color-mix(in oklab, var(--accent) 40%, white)", "var(--brand)"])
+			assert.ok(SAFE_COLOR_RE.test(ok), ok);
+		for (const bad of ["red; background:url(x)", "url(https://x.test/a.png)", "#fff}body{display:none", "expression(alert(1))", "rgb(1,2,3);", "<script>", '"red"'])
+			assert.ok(!SAFE_COLOR_RE.test(bad), bad);
+	});
+
+	test("parseVisualSchemes sanitizes extensible slugs and inherits from base schemes", () => {
+		const parsed = parseVisualSchemes(
+			[OCEAN, FOREST, { id: "Bad Id" }, { id: "ocean", label: "dupe" }, { id: "x".repeat(49) }, "nope", { id: "evil", light: { accent: "red;}body{x" } }],
+			"config",
+		);
+		assert.deepEqual(parsed.map((s) => s.id), ["ocean", "forest", "evil"]);
+		const ocean = parsed[0];
+		assert.equal(ocean.source, "config");
+		assert.equal(ocean.layout, "compact");
+		assert.equal(ocean.radius, VISUAL_PRESETS.studio.radius);
+		assert.equal(ocean.light.accent, "#0a6e8a");
+		assert.equal(ocean.light.accentInk, "#0a6e8a");
+		assert.equal(ocean.light.alert, "#b42318");
+		assert.equal(ocean.light.surface, VISUAL_PRESETS.studio.light.surface);
+		assert.equal(parsed[1].radius, 4);
+		assert.equal(parsed[1].light.surface, "#f6f8f4");
+		assert.equal(parsed[2].light.accent, VISUAL_PRESETS.editorial.light.accent);
+		assert.deepEqual(parseVisualSchemes("{ not json", "config"), []);
+		assert.deepEqual(parseVisualSchemes(JSON.stringify({ schemes: [OCEAN] }), "instance").map((s) => s.source), ["instance"]);
+	});
+
+	test("mergeVisualSchemes ranks custom schemes first, config overriding instance ids in place", () => {
+		const inst = parseVisualSchemes([{ id: "ocean", label: "Instance Ocean" }, { id: "dune", label: "Dune" }], "instance");
+		const conf = parseVisualSchemes([FOREST, { ...OCEAN, label: "Config Ocean" }, { id: "studio", label: "My Studio" }], "config");
+		const merged = mergeVisualSchemes(inst, conf, BUILTIN_SCHEMES);
+		assert.deepEqual(merged.map((s) => s.id), ["ocean", "dune", "forest", "studio", "editorial", "high-contrast"]);
+		assert.equal(merged[0].label, "Config Ocean");
+		assert.equal(merged[0].source, "config");
+		assert.equal(merged[1].source, "instance");
+		assert.equal(merged[4].source, "builtin");
+		assert.deepEqual(mergeVisualSchemes([], [], BUILTIN_SCHEMES).map((s) => s.id), ["editorial", "studio", "high-contrast"]);
+	});
+
+	test("resolveVisualIdentity resolves any registered scheme id, then applies overrides", () => {
+		const extra = parseVisualSchemes([OCEAN, FOREST], "config");
+		const unset = resolveVisualIdentity({}, extra);
+		assert.equal(unset.preset, "ocean");
+		const forest = resolveVisualIdentity({ "visual.preset": "forest", "visual.light.alert": "#123456" }, extra);
+		assert.equal(forest.preset, "forest");
+		assert.equal(forest.radius, 4);
+		assert.equal(forest.light.accent, "#2f6b3a");
+		assert.equal(forest.light.alert, "#123456");
+		assert.equal(resolveVisualIdentity({ "visual.preset": "" }, extra).preset, "editorial");
+		assert.equal(resolveVisualIdentity({ "visual.preset": "missing" }, extra).preset, "editorial");
+		assert.equal(resolveVisualIdentity({ "visual.preset": "studio" }, extra).preset, "studio");
+	});
+
+	test("renderVisualCss emits coexisting [data-scheme] scopes with primary/secondary/tertiary aliases", () => {
+		const schemes = mergeVisualSchemes([], parseVisualSchemes([OCEAN, FOREST], "config"));
+		const id = resolveVisualIdentity({ "visual.preset": "forest", "visual.light.accent": "#654321" }, schemes);
+		const css = renderVisualCss(id, { scope: "root", schemes });
+		assert.ok(css.includes(':where([data-scheme="ocean"],[data-scheme="primary"])'));
+		assert.ok(css.includes(':where([data-scheme="forest"],[data-scheme="secondary"])'));
+		assert.ok(css.includes(':where([data-scheme="editorial"],[data-scheme="tertiary"])'));
+		assert.ok(css.includes(':where([data-scheme="studio"],[data-scheme="scheme-4"])'));
+		assert.ok(css.includes(':where([data-scheme="high-contrast"],[data-scheme="scheme-5"])'));
+		assert.ok(css.includes('.dark [data-scheme="ocean"]'));
+		assert.ok(css.includes('[data-scheme="ocean"][data-theme="dark"]'));
+		assert.ok(css.includes('@media (prefers-color-scheme:dark){:where(:root:not(.light):not([data-theme="light"]) [data-scheme="ocean"]'));
+		// The active scheme's scope carries its overrides; others keep their own palette.
+		const forestRule = css.split("\n").find((l) => l.startsWith(':where([data-scheme="forest"]'));
+		assert.ok(forestRule?.includes("--accent:#654321"));
+		const oceanRule = css.split("\n").find((l) => l.startsWith(':where([data-scheme="ocean"]'));
+		assert.ok(oceanRule?.includes("--accent:#0a6e8a"));
+		assert.equal(schemeRankAlias(0), "primary");
+		assert.equal(schemeRankAlias(7), "scheme-8");
+
+		// An explicit scheme id claiming an alias keeps it.
+		const claimed = mergeVisualSchemes([], parseVisualSchemes([OCEAN, { id: "primary", label: "Explicit" }], "config"));
+		const claimedCss = renderVisualCss(resolveVisualIdentity({}, claimed), { schemes: claimed });
+		assert.ok(claimedCss.includes(':where([data-scheme="ocean"]){'));
+		assert.ok(claimedCss.includes(':where([data-scheme="primary"],[data-scheme="secondary"])'));
+
+		// Host scope only sets namespaced tokens on :root (never --accent), plus scheme scopes, with no media query.
+		const host = renderVisualCss(id, { scope: "host", schemes });
+		const rootRule = host.split("\n")[0];
+		assert.ok(rootRule.startsWith(":where(:root){--circuit-ink:"));
+		assert.ok(!rootRule.includes("--accent:"));
+		assert.ok(host.includes('[data-scheme="primary"]'));
+		assert.ok(!host.includes("@media"));
+
+		// Backward compatible: no schemes means no scheme scopes.
+		assert.ok(!renderVisualCss(id).includes("data-scheme"));
+		assert.ok(!renderVisualCss(id, { scope: "surface" }).includes("data-scheme"));
+	});
+
+	test("config validates visual.preset slugs, alert colors, and visual.schemes JSON", () => {
+		assert.equal(checked("visual.preset", "my-scheme_2"), "my-scheme_2");
+		assert.throws(() => checked("visual.preset", "Bad Scheme"));
+		assert.throws(() => checked("visual.preset", "-lead"));
+		assert.equal(checked("visual.light.alert", "#c81e1e"), "#c81e1e");
+		assert.throws(() => checked("visual.dark.alert", "red;}"));
+		assert.equal(checked("visual.light.viz", "red, color-mix(in oklab, red, blue), #333"), "red, color-mix(in oklab, red, blue), #333");
+		assert.throws(() => checked("visual.light.viz", "#111,#222,#333,#444,#555,#666,#777,#888"));
+		const good = JSON.stringify([OCEAN, FOREST]);
+		assert.equal(checked("visual.schemes", good), good);
+		assert.equal(checked("visual.schemes", ""), "");
+		for (const bad of ["{oops", "42", JSON.stringify([{ id: "Bad" }]), JSON.stringify([OCEAN, OCEAN]), JSON.stringify([{ id: "x", light: { accent: "red;}" } }]), JSON.stringify([{ id: "x", radius: 99 }]), JSON.stringify([{ id: "x", fonts: { body: "x;}" } }]), JSON.stringify([{ id: "x", layout: "weird" }])])
+			assert.throws(() => checked("visual.schemes", bad), bad);
+		assert.equal(visualSchemesProblem(JSON.stringify({ schemes: [OCEAN] })), undefined);
+		assert.match(visualSchemesProblem("[1]") ?? "", /not an object/);
+	});
+
+	test("configRoutes serves instance + config schemes, switches active scheme, rejects bad schemes, and rolls back", async () => {
+		const home = mkdtempSync(join(tmpdir(), "log-visual-schemes-"));
+		try {
+			const instance = parseVisualSchemes([{ id: "dune", label: "Dune", light: { accent: "#9a5b13" } }], "instance");
+			const route = makeRoute(home, { instanceSchemes: instance });
+
+			const j0 = JSON.parse((await runRoute(route, "GET", "/api/visual/tokens.json")).text);
+			assert.equal(j0.activeSchemeId, "editorial");
+			assert.deepEqual(j0.schemes.map((s: { id: string }) => s.id), ["dune", "editorial", "studio", "high-contrast"]);
+			assert.equal(j0.schemes[0].source, "instance");
+			assert.ok(j0.css.includes('[data-scheme="primary"]'));
+			assert.ok(j0.hostCss.includes(':where([data-scheme="dune"],[data-scheme="primary"])'));
+			assert.ok(j0.hostCss.includes("--accent:#9a5b13"));
+			assert.ok(j0.hostCss.includes("--circuit-accent:#8b2635"));
+			assert.ok(typeof j0.surfaceCss === "string" && j0.surfaceCss.includes("[data-visual-surface]"));
+
+			const set1 = await runRoute(route, "POST", "/api/config", {
+				set: { "visual.schemes": JSON.stringify([OCEAN]), "visual.preset": "ocean", "visual.dark.alert": "#ff8080" },
+			});
+			assert.equal(set1.status, 200);
+			const gen1 = JSON.parse(set1.text).generations[0].n;
+			const css1 = (await runRoute(route, "GET", "/api/visual/tokens.css")).text;
+			assert.ok(css1.includes("--accent:#0a6e8a"));
+			assert.ok(css1.includes("--alert:#ff8080"));
+			assert.ok(css1.includes(':where([data-scheme="dune"],[data-scheme="primary"])'));
+			assert.ok(css1.includes(':where([data-scheme="ocean"],[data-scheme="secondary"])'));
+			const j1 = JSON.parse((await runRoute(route, "GET", "/api/visual/tokens.json")).text);
+			assert.equal(j1.activeSchemeId, "ocean");
+			assert.equal(j1.identity.preset, "ocean");
+
+			// Choosing a built-in sticks even with custom schemes ranked first.
+			const set2 = await runRoute(route, "POST", "/api/config", { set: { "visual.preset": "studio" } });
+			assert.equal(set2.status, 200);
+			assert.equal(JSON.parse((await runRoute(route, "GET", "/api/visual/tokens.json")).text).activeSchemeId, "studio");
+
+			for (const bad of ["{not json", JSON.stringify([{ id: "x", light: { accent: "red; background:url(x)" } }]), JSON.stringify([{ id: "Has Space" }])]) {
+				const r = await runRoute(route, "POST", "/api/config", { set: { "visual.schemes": bad } });
+				assert.equal(r.status, 400, bad);
+			}
+			assert.equal((await runRoute(route, "POST", "/api/config", { set: { "visual.preset": "Not A Slug" } })).status, 400);
+
+			const back = await runRoute(route, "POST", "/api/config", { to: gen1 });
+			assert.equal(back.status, 200);
+			const j2 = JSON.parse((await runRoute(route, "GET", "/api/visual/tokens.json")).text);
+			assert.equal(j2.activeSchemeId, "ocean");
+			assert.equal(j2.identity.dark.alert, "#ff8080");
+
+			// Removing the active custom scheme falls back cleanly.
+			await runRoute(route, "POST", "/api/config", { set: { "visual.schemes": null } });
+			const j3 = JSON.parse((await runRoute(route, "GET", "/api/visual/tokens.json")).text);
+			assert.equal(j3.activeSchemeId, "editorial");
+			assert.ok(!j3.schemes.some((s: { id: string }) => s.id === "ocean"));
+
+			// The instance's defaultPreset applies only while visual.preset is left at its default.
+			const route2 = makeRoute(home, { instanceSchemes: instance, instanceDefaultScheme: "dune" });
+			await runRoute(route2, "POST", "/api/config", { set: { "visual.preset": null } });
+			const j4 = JSON.parse((await runRoute(route2, "GET", "/api/visual/tokens.json")).text);
+			assert.equal(j4.activeSchemeId, "dune");
+			assert.ok(j4.hostCss.includes("--circuit-accent:#9a5b13"));
+			await runRoute(route2, "POST", "/api/config", { set: { "visual.preset": "studio" } });
+			assert.equal(JSON.parse((await runRoute(route2, "GET", "/api/visual/tokens.json")).text).activeSchemeId, "studio");
 		} finally {
 			rmSync(home, { recursive: true, force: true });
 		}
