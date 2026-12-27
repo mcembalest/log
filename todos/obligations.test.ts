@@ -14,7 +14,7 @@ const loadObligations = () =>
 			opts?: { now?: number; rootId?: number; roomOf?: (id: number) => number | undefined; includeSomeday?: boolean },
 		) => {
 			rows: Array<{ id: string; tone: string; overdue: boolean; prs: Array<Record<string, unknown>> }>;
-			byOwner: Record<number, { openCount: number; somedayCount: number; gateCount: number; overdueCount: number; failedCount: number; prCount: number; prHoldCount: number; deployGateCount: number; unknownOwnerPrCount: number; tone: string; rows: Array<{ id: string; prs: Array<Record<string, unknown>> }> }>;
+			byOwner: Record<number, { openCount: number; somedayCount: number; yourMoveCount: number; gateCount: number; overdueCount: number; failedCount: number; prCount: number; prHoldCount: number; deployGateCount: number; unknownOwnerPrCount: number; tone: string; rows: Array<{ id: string; yourMove: boolean; bucket: string; prs: Array<Record<string, unknown>> }> }>;
 			byRoom: Record<number, { openCount: number; somedayCount: number; gateCount: number; failedCount: number; tone: string }>;
 			totals: { somedayCount: number; prCount: number; deployGateCount: number; unknownOwnerPrCount: number };
 		};
@@ -261,4 +261,27 @@ test("projectObligations surfaces canonical PR holds, post-merge deployGate, and
 		],
 	};
 	assert.deepEqual(extractPrHolds(satisfied, undefined, now), []);
+});
+
+test("projectObligations promotes live blocked/asking worker items (including children) into Your move / today", async () => {
+	const { projectObligations } = await loadObligations();
+	const now = Date.parse("2026-12-27T18:00:00Z");
+	const items: TodoItem[] = [
+		{ id: "parent-work", text: "Parent", status: "active", owner: 17437, touched: now - 60_000 },
+		{ id: "child-asking", text: "Child asking user", status: "active", parent: "parent-work", who: "log", owner: 16103, touched: now - 30_000 },
+	];
+	const live = liveLines(
+		items,
+		[{ id: "j-ask-1", todo: "child-asking", name: "ask-job", outcome: "asking", result: "Approve paid billing?", start: now - 20_000, events: [{ at: now - 1000 }] }],
+		now,
+	) as Record<string, Live>;
+	assert.equal(live["child-asking"]?.state, "blocked");
+	const proj = projectObligations(items, live, { now });
+	const usage = proj.byOwner[16103];
+	assert.ok(usage);
+	assert.equal(usage.yourMoveCount, 1);
+	assert.equal(usage.tone, "amber");
+	assert.equal(usage.rows[0].id, "child-asking");
+	assert.equal(usage.rows[0].yourMove, true);
+	assert.equal(usage.rows[0].bucket, "today");
 });

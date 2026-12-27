@@ -9,8 +9,10 @@ export type Part = { kind: "late" | "mine" | "due" | "running"; pieces: Piece[] 
 
 const DAY = 86_400_000
 const open = (t: Todo) => t.status !== "done"
-// Someday items are Quiet, not the user's, unless they carry an open gate.
-export const isMine = (t: Todo) => open(t) && !t.pending && ((!!t.gate && !t.parked) || (t.who === "max" && !t.gate && !t.someday))
+export type LiveHint = { live?: boolean; at?: number; state?: string }
+// Someday items are Quiet, not the user's, unless they carry an open gate or a live blocked/asking worker.
+export const isMine = (t: Todo, live?: Record<string, LiveHint>) =>
+  open(t) && !t.pending && ((!!t.gate && !t.parked) || (t.who === "max" && !t.gate && !t.someday) || live?.[t.id]?.state === "blocked")
 const day = (ms: number) => {
   const d = new Date(ms)
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
@@ -30,7 +32,7 @@ export const nameOf = (t: Todo) => {
 
 // live: each open item's live line (GET /api/todos); when given, only an item a worker is on right now counts as running
 // (an item can keep a worker's name after the worker has gone).
-export function briefing(todos: Todo[], now = Date.now(), live?: Record<string, { live: boolean }>): { parts: Part[]; empty: string } {
+export function briefing(todos: Todo[], now = Date.now(), live?: Record<string, LiveHint>): { parts: Part[]; empty: string } {
   const parts: Part[] = []
   const today = day(now)
   const named = (t: Todo, extra: Partial<Piece> = {}): Piece => ({ text: nameOf(t), id: t.id, bold: true, ...extra })
@@ -53,7 +55,7 @@ export function briefing(todos: Todo[], now = Date.now(), live?: Record<string, 
     }
   }
 
-  const mine = todos.filter(isMine)
+  const mine = todos.filter((t) => isMine(t, live))
   if (mine.length) {
     const first = [...mine].sort((a, b) => (a.gateAt ?? a.created ?? 0) - (b.gateAt ?? b.created ?? 0))[0]
     const tail: Piece[] = mine.length === 1 ? [{ text: "is waiting on you" }] : [{ text: "has waited longest of " }, { text: `your ${mine.length}`, group: "mine" }]
@@ -85,14 +87,12 @@ export const parkedOf = (todos: Todo[]) => todos.filter((t) => t.gate && t.statu
 // The latest sign of life of a todo's own: touched, created, done, or its spans' edges.
 export const lastSeen = (t: Todo) => Math.max(t.touched ?? 0, t.created ?? 0, t.done ?? 0, ...(t.spans ?? []).flat().filter((x): x is number => x != null))
 
-type LiveHint = { live?: boolean; at?: number }
-
 // The list's groups. Exported for TodoModal, header and menu bar, and directly testable under Node.
 export function groupTodos(todos: Todo[], now = Date.now(), live: Record<string, LiveHint> = {}) {
   const ids = new Map(todos.map((t) => [t.id, t]))
   // A part folds under its parent while the parent is open; the user's parts are also listed under Your move.
   const top = (t: Todo) => !(t.parent && ids.get(t.parent) && open(ids.get(t.parent)!))
-  const mine = todos.filter(isMine)
+  const mine = todos.filter((t) => isMine(t, live))
   const due = (t: Todo) => (t.due ? at(t.due) : Infinity)
   mine.sort((a, b) => Number(!!b.priority) - Number(!!a.priority) || due(a) - due(b))
   const handling = todos.filter((t) => open(t) && t.pending)
@@ -121,8 +121,8 @@ export function simpleGroups(g: ReturnType<typeof groupTodos>, todos: Todo[], no
   const ids = new Map(todos.map((t) => [t.id, t]))
   const flat = (t: Todo) => !(t.parent && ids.get(t.parent) && open(ids.get(t.parent)!))
   const log = [...g.handling, ...g.later].filter(flat).sort((a, b) => Number(!!b.priority) - Number(!!a.priority) || Number(!!live[b.id]?.live) - Number(!!live[a.id]?.live) || seen(b) - seen(a))
-  // Urgent apart: starred, due today or late, due tomorrow, or a gate with a worker waiting on it. g.mine is already priority/due-first.
+  // Urgent apart: starred, due today or late, due tomorrow, a gate with a worker waiting on it, or a live blocked/asking worker.
   const tomorrow = day(now + DAY)
-  const urgent = (t: Todo) => !!t.priority || (!!t.due && t.due.slice(0, 10) <= tomorrow) || (!!t.gate && !!live[t.id]?.live)
+  const urgent = (t: Todo) => !!t.priority || (!!t.due && t.due.slice(0, 10) <= tomorrow) || (!!t.gate && !!live[t.id]?.live) || live[t.id]?.state === "blocked"
   return { today: g.mine.filter(urgent), wait: g.mine.filter((t) => !urgent(t)), parked: g.parked, log, someday: g.someday, doneToday: g.doneToday, logbook: g.logbook }
 }

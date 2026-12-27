@@ -394,7 +394,7 @@ export function projectObligations(
     const prs = extractPrHolds(t, l, now)
     const failed = Boolean(t.error) || l?.state === "failed"
     const running = Boolean(l?.live)
-    const yourMove = isMine(t as never)
+    const yourMove = isMine(t as never, live)
     const gated = Boolean(t.gate && !t.parked && !t.pending)
     const parked = Boolean(t.gate && t.parked && !t.pending)
     const pendingTap = Boolean(t.pending)

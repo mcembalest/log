@@ -272,17 +272,22 @@ test("liveLines computes holdup states and precedence accurately", () => {
 	const items: TodoItem[] = [
 		{ id: "t-fail", text: "Failed", status: "active", error: { why: "crashed", at: now - 5000 } },
 		{ id: "t-tap", text: "Gated", status: "pending", gate: "Approve?", gateAt: now - 4000 },
+		{ id: "t-ask", text: "Asking worker", status: "active", worker: "w-ask" },
 		{ id: "t-run", text: "Running", status: "active", worker: "w-run" },
 		{ id: "t-wait", text: "Waiting", status: "pending", waits: "t-run" },
 		{ id: "t-idle", text: "Idle", status: "active", touched: now - 10_000 },
 		{ id: "t-quiet", text: "Quiet pending", status: "pending", touched: now - 10_000 },
 	];
 	const jobs: JobRecord[] = [
+		{ id: "j-ask", todo: "t-ask", name: "w-ask", addr: "1.3", outcome: "asking", result: "Need account choice?", start: now - 30_000, events: [{ at: now - 500 }] },
 		{ id: "j-run", todo: "t-run", name: "w-run", addr: "1.2", outcome: "running", model: "claude-opus-4-6", start: now - 60_000, events: [{ at: now - 1000 }] },
 	];
 	const live = liveLines(items, jobs, now);
 	assert.equal(live["t-fail"]?.state, "failed");
 	assert.equal(live["t-tap"]?.state, "tap");
+	assert.equal(live["t-ask"]?.state, "blocked");
+	assert.equal(live["t-ask"]?.live, true);
+	assert.equal(live["t-ask"]?.why, "Need account choice?");
 	assert.equal(live["t-run"]?.state, "running");
 	assert.equal(live["t-run"]?.live, true);
 	assert.equal(live["t-wait"]?.state, "waiting");
@@ -314,11 +319,13 @@ test("briefing groupTodos folds idle someday+active items into Someday while sur
 		{ id: "someday-active-running", text: "Parked item running now", status: "active", someday: true, worker: "w1", touched: now - 1000 },
 		{ id: "someday-starred", text: "Starred item", status: "active", someday: true, priority: true, touched: now - 1000 },
 		{ id: "someday-gated", text: "Gated someday", status: "pending", someday: true, gate: "Pick?", gateAt: now - 1000 },
+		{ id: "blocked-worker", text: "Blocked asking worker", status: "active", who: "log", worker: "w2", touched: now - 1000 },
 		{ id: "normal-active", text: "Active work", status: "active", touched: now - 1000 },
 	];
 	const live = {
 		"someday-active-idle": { live: false, at: now - 86_400_000 },
-		"someday-active-running": { live: true, at: now - 1000 },
+		"someday-active-running": { live: true, at: now - 1000, state: "running" },
+		"blocked-worker": { live: true, at: now - 500, state: "blocked" },
 	};
 	const g = groupTodos(todos, now, live);
 	const s = simpleGroups(g, todos, now, live);
@@ -332,8 +339,12 @@ test("briefing groupTodos folds idle someday+active items into Someday while sur
 		["normal-active", "someday-active-running", "someday-starred"],
 	);
 	assert.deepEqual(
-		g.mine.map((t) => t.id),
-		["someday-gated"],
+		g.mine.map((t) => t.id).sort(),
+		["blocked-worker", "someday-gated"],
+	);
+	assert.deepEqual(
+		s.today.map((t) => t.id),
+		["blocked-worker"],
 	);
 	const b = briefing(todos, now, live);
 	assert.ok(b.parts.length >= 1);
