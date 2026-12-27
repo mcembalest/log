@@ -163,16 +163,20 @@ export const openListenerStore = (dbPath: string, { busyTimeout = 5000, home = l
 		cursor: db.prepare("UPDATE listeners SET cursor = ? WHERE id = ?"),
 		lastRun: db.prepare("UPDATE listeners SET last_run = ? WHERE id = ?"),
 		seen: db.prepare("SELECT 1 FROM listener_runs WHERE listener = ? AND event_id = ?"),
-		knownEvents: db.prepare("SELECT event_id FROM listener_runs WHERE listener = ?"),
+		knownEvents: db.prepare("SELECT event_id FROM listener_runs WHERE listener = ? AND matched != 3"),
 		run: db.prepare("INSERT INTO listener_runs (listener, event_id, at, matched, cost) VALUES (?, ?, ?, ?, ?)"),
 		stage: db.prepare("INSERT OR IGNORE INTO listener_runs (listener, event_id, at, matched, cost, note, request_id) VALUES (?, ?, ?, 2, 0, ?, ?)"),
+		prepare: db.prepare("INSERT OR IGNORE INTO listener_runs (listener, event_id, at, matched, cost, note, request_id) VALUES (?, ?, ?, 3, 0, ?, ?)"),
 		pending: db.prepare("SELECT listener, event_id, at, note, request_id FROM listener_runs WHERE listener = ? AND matched = 2 ORDER BY at ASC, event_id ASC"),
+		prepared: db.prepare("SELECT listener, event_id, at, note, request_id FROM listener_runs WHERE listener = ? AND matched = 3 ORDER BY at ASC, event_id ASC"),
+		promote: db.prepare("UPDATE listener_runs SET matched = 2 WHERE listener = ? AND event_id = ? AND matched = 3"),
+		cancel: db.prepare("DELETE FROM listener_runs WHERE listener = ? AND event_id = ? AND matched = 3"),
 		confirm: db.prepare("UPDATE listener_runs SET matched = 1, note = NULL WHERE listener = ? AND event_id = ?"),
 		fail: db.prepare("UPDATE listener_runs SET matched = -1, note = NULL WHERE listener = ? AND event_id = ?"),
 		mark: db.prepare("UPDATE listener_runs SET matched = ? WHERE listener = ? AND event_id = ?"),
 		fired: db.prepare("SELECT count(*) AS n FROM listener_runs WHERE listener = ? AND matched IN (1, 2) AND at >= ?"),
 		stats: db.prepare("SELECT count(*) AS seen, sum(matched = 1) AS fired, sum(matched = 2) AS pending, sum(matched = -1) AS failed, max(CASE WHEN matched = 1 THEN at END) AS last, sum(cost) AS cost FROM listener_runs WHERE listener = ?"),
-		prune: db.prepare("DELETE FROM listener_runs WHERE matched != 2 AND at < ?"),
+		prune: db.prepare("DELETE FROM listener_runs WHERE matched NOT IN (2, 3) AND at < ?"),
 	};
 	const tx = <T>(fn: () => T): T => {
 		db.exec("BEGIN IMMEDIATE");
@@ -220,7 +224,13 @@ export const openListenerStore = (dbPath: string, { busyTimeout = 5000, home = l
 				q.stage.run(id, String(eid), at, note, requestId);
 				if (cursor !== undefined) q.cursor.run(String(cursor), id);
 			}),
+		// Two-phase prepare (matched = 3) before committing external state (e.g. Todos); promote -> 2 on commit, cancel on CAS abort.
+		prepare: (id: number, eid: string, at: number, note: string, requestId: string): boolean =>
+			Number(q.prepare.run(id, String(eid), at, note, requestId).changes ?? 0) > 0,
 		pending: (id: number): PendingListenerIntent[] => q.pending.all(id) as unknown as PendingListenerIntent[],
+		prepared: (id: number): PendingListenerIntent[] => q.prepared.all(id) as unknown as PendingListenerIntent[],
+		promote: (id: number, eid: string) => q.promote.run(id, String(eid)),
+		cancel: (id: number, eid: string) => q.cancel.run(id, String(eid)),
 		confirm: (id: number, eid: string) => q.confirm.run(id, String(eid)),
 		fail: (id: number, eid: string) => q.fail.run(id, String(eid)),
 		mark: (id: number, eid: string, matched: number) => q.mark.run(matched, id, String(eid)),

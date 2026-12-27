@@ -210,13 +210,13 @@ describe("pr-reconcile lifecycle, durability, caching, and bounded escalation", 
 			let items: TodoItem[] = [{ id: "scoped-mcp", text: "Scoped MCP", status: "active", owner: 17437 }];
 			let stagedAtCommitTime = 0;
 
-			// Simulate crash immediately after commitTodos succeeds (before deliver is ever reached).
+			// Simulate crash immediately after commitTodos succeeds (before promote 3->2 / deliver is reached).
 			const crashingRec = createPrReconciler({
 				store,
 				rootId: 1,
 				readTodos: () => items,
 				commitTodos: async (fn) => {
-					stagedAtCommitTime = store.pending(PR_INTENT_LISTENER_ID).length;
+					stagedAtCommitTime = store.prepared(PR_INTENT_LISTENER_ID).length;
 					const r = fn(items);
 					if (r.changed) items = r.items;
 					throw new Error("simulated crash right after Todos commit before delivery");
@@ -246,13 +246,15 @@ describe("pr-reconcile lifecycle, durability, caching, and bounded escalation", 
 				/simulated crash/,
 			);
 
-			// Intent was ALREADY durably staged with full SHA BEFORE commitTodos mutated notifiedKey!
+			// Intent was ALREADY durably prepared (matched=3) with full SHA BEFORE commitTodos mutated notifiedKey,
+			// and NOT yet blindly pending (matched=2).
 			assert.equal(stagedAtCommitTime, 1);
 			assert.ok(items[0].prs?.[0].notifiedKey);
-			assert.equal(store.pending(PR_INTENT_LISTENER_ID).length, 1);
-			assert.ok(store.pending(PR_INTENT_LISTENER_ID)[0].event_id.includes(fullSha));
+			assert.equal(store.prepared(PR_INTENT_LISTENER_ID).length, 1);
+			assert.equal(store.pending(PR_INTENT_LISTENER_ID).length, 0);
+			assert.ok(store.prepared(PR_INTENT_LISTENER_ID)[0].event_id.includes(fullSha));
 
-			// Restarted server drains the pending intent once and delivers the handoff even though Todos already committed notifiedKey.
+			// Restarted server reconciles prepared intent against committed Todos, promotes 3->2, and delivers once.
 			const delivered: Array<{ thread: number; text: string; reqId: string }> = [];
 			const recoveredRec = createPrReconciler({
 				store,
@@ -275,6 +277,7 @@ describe("pr-reconcile lifecycle, durability, caching, and bounded escalation", 
 			assert.equal(delivered.length, 1);
 			assert.equal(delivered[0].thread, 17437);
 			assert.ok(delivered[0].reqId.includes(fullSha));
+			assert.equal(store.prepared(PR_INTENT_LISTENER_ID).length, 0);
 			assert.equal(store.pending(PR_INTENT_LISTENER_ID).length, 0);
 
 			// Re-running reconcile with the same observation emits zero duplicates.
@@ -292,6 +295,236 @@ describe("pr-reconcile lifecycle, durability, caching, and bounded escalation", 
 				],
 			});
 			assert.equal(delivered.length, 1);
+			store.close();
+		});
+	});
+
+	it("handles concurrent owner reassignment (17437 -> 16694) inside commitTodos via CAS without delivering to stale owner, and discards uncommitted prepared intents on crash", async () => {
+		await withStore(async (dbPath, home) => {
+			const t = 1_798_388_000_000;
+			const fullSha = "131777c397316bf767270f5670b365f8bb8de063";
+			const store = openListenerStore(dbPath, { home });
+			let items: TodoItem[] = [{ id: "scoped-mcp", text: "Scoped MCP", status: "active", owner: 17437 }];
+			let ownerFlips = 0;
+			const delivered: Array<{ thread: number; text: string; reqId: string }> = [];
+
+			const rec = createPrReconciler({
+				store,
+				rootId: 1,
+				readTodos: () => items,
+				commitTodos: async (fn) => {
+					// Simulate owner changing 17437 -> 16694 AFTER Phase 1 preview prepared for 17437.
+					if (ownerFlips === 0) {
+						ownerFlips++;
+						items = items.map((item) => (item.id === "scoped-mcp" ? { ...item, owner: 16694 } : item));
+					}
+					const r = fn(items);
+					if (r.changed) items = r.items;
+				},
+				deliver: async (thread, text, meta) => {
+					delivered.push({ thread, text, reqId: meta.requestId });
+					return { status: "delivered" };
+				},
+				now: () => t,
+				log: () => {},
+			});
+
+			const res = await rec.reconcile({
+				observations: [
+					{
+						repo: "mcembalest/log",
+						number: 31,
+						head: fullSha,
+						state: "open",
+						checks: "pass",
+						todoId: "scoped-mcp",
+						source: "github",
+					},
+				],
+			});
+
+			// Canonical owner is 16694, returned action targets 16694, and delivery went SOLELY to 16694 (0 to 17437).
+			assert.equal(res.changed, true);
+			assert.equal(items[0].owner, 16694);
+			assert.equal(res.actions.length, 1);
+			assert.equal(res.actions[0].target, 16694);
+			assert.equal(delivered.length, 1);
+			assert.equal(delivered[0].thread, 16694);
+			assert.equal(delivered.filter((d) => d.thread === 17437).length, 0);
+			assert.equal(store.prepared(PR_INTENT_LISTENER_ID).length, 0);
+			assert.equal(store.pending(PR_INTENT_LISTENER_ID).length, 0);
+
+			// Crash BEFORE commitTodos commits (after Phase 1 prepared matched=3): drainPending cancels uncommitted intent (0 deliveries).
+			const sha2 = "242888d408427cf87838106781c47609cc9ef174";
+			const preCommitCrash = createPrReconciler({
+				store,
+				rootId: 1,
+				readTodos: () => items,
+				commitTodos: async () => {
+					throw new Error("crash before Todos commit");
+				},
+				deliver: async (thread, text, meta) => {
+					delivered.push({ thread, text, reqId: meta.requestId });
+					return { status: "delivered" };
+				},
+				now: () => t + 10_000,
+				log: () => {},
+			});
+
+			await assert.rejects(
+				() =>
+					preCommitCrash.reconcile({
+						observations: [
+							{
+								repo: "mcembalest/log",
+								number: 31,
+								head: sha2,
+								state: "open",
+								checks: "pass",
+								todoId: "scoped-mcp",
+								source: "github",
+							},
+						],
+					}),
+				/crash before Todos commit/,
+			);
+			assert.equal(store.prepared(PR_INTENT_LISTENER_ID).length, 1);
+			const drained = await rec.drainPending();
+			assert.equal(drained.delivered, 0);
+			assert.equal(delivered.length, 1); // still only the earlier 16694 delivery
+			assert.equal(store.prepared(PR_INTENT_LISTENER_ID).length, 0);
+			assert.equal(store.pending(PR_INTENT_LISTENER_ID).length, 0);
+			store.close();
+		});
+	});
+
+	it("never replays stale TTL cache hits or failed-refresh fallbacks over newer worker/merged state, while allowing fresh live updates", async () => {
+		await withStore(async (dbPath, home) => {
+			let t = 1_798_388_000_000;
+			const shaA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+			const shaB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+			const shaC = "cccccccccccccccccccccccccccccccccccccccc";
+			const mergeSha = "7c289121531dd9dea3ca5fd1b87dd51554b91dc8";
+			const store = openListenerStore(dbPath, { home });
+			let items: TodoItem[] = [{ id: "scoped-mcp", text: "Scoped MCP", status: "active", owner: 17437 }];
+
+			let ghMode: "open-A" | "fail" | "reopen-C" = "open-A";
+			let ghListCalls = 0;
+			const fakeExec: ExecCommand = async (_file, args) => {
+				if (args[0] === "pr" && args[1] === "list") {
+					ghListCalls++;
+					if (ghMode === "fail") throw new Error("network timeout");
+					if (ghMode === "open-A") {
+						return {
+							stdout: JSON.stringify([
+								{
+									number: 31,
+									headRefOid: shaA,
+									state: "OPEN",
+									statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }],
+									commits: [{ messageHeadline: "a", messageBody: "Todo: scoped-mcp" }],
+								} satisfies GhPrPayload,
+							]),
+							stderr: "",
+						};
+					}
+					return {
+						stdout: JSON.stringify([
+							{
+								number: 31,
+								headRefOid: shaC,
+								state: "OPEN",
+								statusCheckRollup: [{ status: "IN_PROGRESS" }],
+								commits: [{ messageHeadline: "c", messageBody: "Todo: scoped-mcp" }],
+							} satisfies GhPrPayload,
+						]),
+						stderr: "",
+					};
+				}
+				throw new Error(`unexpected gh args: ${args.join(" ")}`);
+			};
+
+			const github = createGithubPrReader({ ttlMs: 15 * 60_000, now: () => t, exec: fakeExec, log: () => {} });
+			const rec = createPrReconciler({
+				store,
+				rootId: 1,
+				readTodos: () => items,
+				commitTodos: async (fn) => {
+					const r = fn(items);
+					if (r.changed) items = r.items;
+				},
+				deliver: async () => ({ status: "delivered" }),
+				github,
+				defaultRepos: () => ["mcembalest/log"],
+				now: () => t,
+				log: () => {},
+			});
+
+			// 1. Initial fresh GH fetch seeds A/open/pass.
+			await rec.reconcile({ includeGithub: true });
+			assert.equal(ghListCalls, 1);
+			assert.equal(items[0].prs?.[0].head, shaA);
+			assert.equal(items[0].prs?.[0].checks, "pass");
+
+			// 2. Newer worker receipt updates PR #31 to B/open/unknown (checks omitted on head change).
+			t += 60_000;
+			await rec.onJobDone({
+				outcome: "DONE",
+				todo: "scoped-mcp",
+				commit: shaB,
+				result: `Updated https://github.com/mcembalest/log/pull/31 to ${shaB}`,
+			});
+			assert.equal(items[0].prs?.[0].head, shaB);
+			assert.equal(items[0].prs?.[0].checks, "unknown");
+
+			// 3. Mock TTL hit (within 15m): throttles fetch (0 new gh calls) and NEVER reverts B/unknown back to A/pass.
+			t += 5 * 60_000;
+			await rec.reconcile({ includeGithub: true });
+			assert.equal(ghListCalls, 1);
+			assert.equal(items[0].prs?.[0].head, shaB);
+			assert.equal(items[0].prs?.[0].checks, "unknown");
+
+			// 4. Past TTL with failed GH refresh: NEVER falls back to stale A/pass; B/unknown stays intact.
+			ghMode = "fail";
+			t += 20 * 60_000;
+			await rec.reconcile({ includeGithub: true });
+			assert.equal(ghListCalls, 2);
+			assert.equal(items[0].prs?.[0].head, shaB);
+			assert.equal(items[0].prs?.[0].checks, "unknown");
+
+			// 5. Cached-open-after-merged: PR #31 is merged (preserving pending deployGate); TTL hit & failed refresh keep merged state.
+			t += 60_000;
+			await rec.reconcile({
+				observations: [
+					{
+						repo: "mcembalest/log",
+						number: 31,
+						head: shaB,
+						state: "merged",
+						mergeSha,
+						deployGate: { status: "pending", summary: "mcp-edge-method-parity" },
+						todoId: "scoped-mcp",
+						source: "manual",
+					},
+				],
+			});
+			assert.equal(items[0].prs?.[0].state, "merged");
+			assert.equal(items[0].prs?.[0].mergeSha, mergeSha);
+			assert.equal(items[0].prs?.[0].deployGate?.status, "pending");
+
+			// Failed refresh cannot revert merged -> open.
+			t += 60_000;
+			await rec.reconcile({ includeGithub: true });
+			assert.equal(items[0].prs?.[0].state, "merged");
+			assert.equal(items[0].prs?.[0].mergeSha, mergeSha);
+
+			// 6. Legitimate fresh live GH fetch (e.g. reopen / force-push to head C) STILL applies cleanly.
+			ghMode = "reopen-C";
+			t += 20 * 60_000;
+			await rec.reconcile({ includeGithub: true });
+			assert.equal(items[0].prs?.[0].head, shaC);
+			assert.equal(items[0].prs?.[0].state, "open");
+			assert.equal(items[0].prs?.[0].checks, "pending");
 			store.close();
 		});
 	});
