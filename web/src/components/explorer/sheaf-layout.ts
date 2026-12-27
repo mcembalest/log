@@ -28,6 +28,8 @@ export type SheafEdge = {
   refsOk?: number
   refsBad?: number
   preview?: string
+  /** Set only in room-scoped views when one endpoint lies outside the room subsite. */
+  crossing?: "in" | "out"
 }
 export type SheafNode = {
   id: number
@@ -82,14 +84,42 @@ export type MereoOverlap = {
   rel?: "waits" | "parent"
   todo?: string
 }
+export type SheafAncestor = { id: number; title: string }
+export type SheafScope =
+  | { kind: "global" }
+  | { kind: "room"; roomId: number; title: string; ancestors: SheafAncestor[]; nodeCount: number }
+export type SheafTruncation = {
+  edgesCut: boolean
+  edgeLimit: number
+  oldestEdgeAt: number | null
+  workersCut: boolean
+  workerLimit: number
+  oldestWorkerAt: number | null
+  overlapsCut: boolean
+  overlapLimit: number
+}
+export type SheafBoundaryStub = {
+  id: number
+  title: string
+  home: number | null
+  room: boolean
+  roomId: number
+  roomTitle: string
+  inCount: number
+  outCount: number
+  edgeIds: string[]
+}
 export type SheafData = {
   since: number
   now: number
   days: number
   root: number
+  scope?: SheafScope
+  truncation?: SheafTruncation
   nodes: SheafNode[]
   workers: SheafWorker[]
   edges: SheafEdge[]
+  boundaryStubs?: SheafBoundaryStub[]
   clients?: SheafClient[]
   overlaps?: MereoOverlap[]
   counts: {
@@ -202,38 +232,79 @@ export const TRUTH_META: Record<
   },
 }
 
-const sheafCache = new Map<number, SheafData>()
+const sheafCache = new Map<string, SheafData>()
 
-export function useSheaf(days: number, nonce = 0) {
-  const [data, setData] = useState<SheafData | undefined>(() => sheafCache.get(days))
-  const [loading, setLoading] = useState(!sheafCache.has(days))
+export function formatCutoffTime(ms: number | null | undefined, now = Date.now()): string | null {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return null
+  const d = new Date(ms)
+  const sameDay = new Date(now).toDateString() === d.toDateString()
+  if (sameDay) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+  return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+}
+
+export function formatTruncationNotice(truncation: SheafTruncation | undefined, now = Date.now()): string | null {
+  if (!truncation) return null
+  if (truncation.edgesCut) {
+    const t = formatCutoffTime(truncation.oldestEdgeAt, now)
+    return t ? `Edges cut off at ${t}` : `Edges capped at ${truncation.edgeLimit}`
+  }
+  if (truncation.workersCut) {
+    const t = formatCutoffTime(truncation.oldestWorkerAt, now)
+    return t ? `Workers cut off at ${t}` : `Workers capped at ${truncation.workerLimit}`
+  }
+  return null
+}
+
+export function useSheaf(days: number, nonce = 0, roomId?: number | null) {
+  const scopeKey = `${days}:${roomId != null ? roomId : "global"}`
+  const [data, setData] = useState<SheafData | undefined>(() => sheafCache.get(scopeKey))
+  const [loading, setLoading] = useState(!sheafCache.has(scopeKey))
   const [failed, setFailed] = useState(false)
+  const [notFound, setNotFound] = useState(false)
 
   useEffect(() => {
     let alive = true
-    const cached = sheafCache.get(days)
-    if (cached) setData(cached)
+    const cached = sheafCache.get(scopeKey)
+    setData(cached)
     setLoading(!cached)
     setFailed(false)
-    fetch(`/api/explorer/sheaf?days=${days}${nonce ? "&fresh=1" : ""}`)
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+    setNotFound(false)
+    const params = new URLSearchParams({ days: String(days) })
+    if (roomId != null) params.set("room", String(roomId))
+    if (nonce) params.set("fresh", "1")
+    fetch(`/api/explorer/sheaf?${params.toString()}`)
+      .then(async (r) => {
+        if (r.status === 404) {
+          const err = new Error("unknown_room") as Error & { status?: number }
+          err.status = 404
+          throw err
+        }
+        if (!r.ok) throw new Error(String(r.status))
+        return (await r.json()) as SheafData
+      })
       .then((d: SheafData) => {
         if (!alive) return
-        sheafCache.set(days, d)
+        sheafCache.set(scopeKey, d)
         setData(d)
         setLoading(false)
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (!alive) return
         setLoading(false)
-        if (!sheafCache.has(days)) setFailed(true)
+        const status = (err as { status?: number } | null)?.status
+        if (status === 404) {
+          setNotFound(true)
+          setData(undefined)
+          return
+        }
+        if (!sheafCache.has(scopeKey)) setFailed(true)
       })
     return () => {
       alive = false
     }
-  }, [days, nonce])
+  }, [days, nonce, roomId, scopeKey])
 
-  return { data, loading, failed }
+  return { data, loading, failed, notFound }
 }
 
 export const fmtDur = (ms: number) => {

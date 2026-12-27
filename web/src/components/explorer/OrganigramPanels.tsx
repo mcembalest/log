@@ -1,9 +1,8 @@
 // Sub-panels for the unified Live Organigram:
-// 1. OrganInspector: node inspector (McCallum real counts, VSM role, live scopes, obligations, thinking, traffic)
+// 1. OrganInspector: node inspector (McCallum real counts, VSM role, live scopes, declared device links, obligations, thinking, traffic)
 // 2. OrganigramMatrix: Obligations x Organs matrix drawer (rows = open todos/PRs, columns = owning organs)
-// 3. LocalChartView: zoomable mereotopological local chart φ of any room/organ (reusing topos-layout.ts)
 import { useMemo } from "react"
-import { ArrowLeft, ArrowUpRight, FileText, Folder, FolderTree, Layers, ListTodo, X } from "lucide-react"
+import { ArrowUpRight, FileText, Folder, FolderTree, Layers, ListTodo, X } from "lucide-react"
 import { openArtifact, useArtifactCatalog } from "@/components/ArtifactCard"
 import {
   formatTruthSummary,
@@ -11,8 +10,6 @@ import {
   type MeshNode,
   type MeshPacketKind,
 } from "@/components/explorer/mesh-layout"
-import type { SheafData } from "@/components/explorer/sheaf-layout"
-import { curvePath, layoutTopos, veeHead } from "@/components/explorer/topos-layout"
 import { openTodo } from "@/components/TodoModal"
 import { closeAll, openModal } from "@/lib/modals"
 import type { ObligationRow, ObligationTone, OwnerObligations } from "@/lib/obligations"
@@ -77,6 +74,7 @@ export function OrganInspector({
   const traffic = history.filter((h) => h.dir !== "think").slice(0, 12)
   const m = node.metrics
   const truthLinks = links.filter((l) => (l.from === node.id || l.to === node.id) && l.truths && (l.edgeCount ?? 0) > 0)
+  const declaredLinks = links.filter((l) => (l.from === node.id || l.to === node.id) && l.declared)
   const roomChildren = useMemo(() => {
     if (!node.cid || node.cid === 1) return []
     const subRooms = rooms
@@ -107,11 +105,11 @@ export function OrganInspector({
               type="button"
               className="mesh-btn mesh-btn-outline"
               onClick={() => onZoomIn(node.cid!)}
-              title="Zoom into local chart φ"
+              title="Zoom into room local topos"
               data-zoom-phi
             >
               <Layers className="size-3" />
-              <span>φ</span>
+              <span>Zoom</span>
             </button>
           )}
           {node.cid && node.cid !== 1 && onOpenInFiles && (
@@ -215,6 +213,28 @@ export function OrganInspector({
                   {row.text}
                 </button>
               ))}
+            </div>
+          </div>
+        )}
+
+        {declaredLinks.length > 0 && (
+          <div data-declared-links>
+            <div className="mesh-sec-label">Declared device links ({declaredLinks.length})</div>
+            <div className="mb-1.5 text-[11px] text-muted-foreground">
+              Declared in mesh config — MCP traffic is attributed by grant app name, not originating device.
+            </div>
+            <div className="flex flex-col gap-1.5">
+              {declaredLinks.map((lk) => {
+                const peer = lk.from === node.id ? lk.to : lk.from
+                return (
+                  <div key={lk.id} className="mesh-card">
+                    <div className="mesh-card-meta">
+                      <span>{labelFor(peer)}</span>
+                      <span className="mesh-pill">declared</span>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </div>
         )}
@@ -373,84 +393,5 @@ export function OrganigramMatrix({
         </table>
       </div>
     </section>
-  )
-}
-
-export function LocalChartView({
-  sheaf,
-  regionId,
-  width,
-  height,
-  onBack,
-}: {
-  sheaf: SheafData
-  regionId: number
-  width: number
-  height: number
-  onBack: () => void
-}) {
-  const layout = useMemo(
-    () => layoutTopos({ data: sheaf, width: Math.max(340, width), height: Math.max(280, height), scope: "all", selected: regionId }),
-    [height, regionId, sheaf, width],
-  )
-  const chart = layout.chart
-  const title = sheaf.nodes.find((n) => n.id === regionId)?.title ?? `#${regionId}`
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col" data-local-chart={regionId}>
-      <div className="mesh-zoom-bar">
-        <div className="flex items-center gap-2">
-          <button type="button" className="mesh-btn mesh-btn-outline" onClick={onBack}>
-            <ArrowLeft className="size-3" />
-            <span>Organigram</span>
-          </button>
-          <span className="font-medium">φ({title})</span>
-          <span className="font-mono text-[11px] text-muted-foreground">
-            {chart ? `${chart.points.length} threads` : "no sub-chart"}
-          </span>
-        </div>
-        <button type="button" className="mesh-btn mesh-btn-outline" onClick={() => openThreadId(regionId)}>
-          <span>Open thread</span>
-          <ArrowUpRight className="size-3" />
-        </button>
-      </div>
-      {chart ? (
-        <div className="min-h-0 flex-1 overflow-auto p-3">
-          <svg
-            viewBox={`${chart.box.x - 16} ${chart.box.y - 16} ${chart.box.w + 32} ${chart.box.h + 32}`}
-            className="mx-auto block h-full max-h-[620px] w-full"
-          >
-            <rect x={chart.box.x} y={chart.box.y} width={chart.box.w} height={chart.box.h} rx={10} className="mesh-zone-fill" />
-            {chart.arrows.map((a) => (
-              <g key={a.id}>
-                <path
-                  d={curvePath(a.curve)}
-                  fill="none"
-                  stroke={a.settled ? "var(--mesh-ink)" : "var(--mesh-accent)"}
-                  strokeWidth={1.3}
-                  strokeDasharray={a.settled ? undefined : "4 3"}
-                />
-                <path
-                  d={veeHead(a.curve, 6)}
-                  fill="none"
-                  stroke={a.settled ? "var(--mesh-ink)" : "var(--mesh-accent)"}
-                  strokeWidth={1.3}
-                />
-              </g>
-            ))}
-            {chart.points.map((pt) => (
-              <g key={pt.id} className="mesh-node" tabIndex={0} role="button" onClick={() => openThreadId(pt.id)}>
-                <circle cx={pt.x} cy={pt.y} r={7} className="mesh-node-body" />
-                <text x={pt.x + 13} y={pt.y} dominantBaseline="central" className="mesh-node-label">
-                  {pt.title}
-                </text>
-              </g>
-            ))}
-          </svg>
-        </div>
-      ) : (
-        <div className="py-12 text-center text-xs text-muted-foreground">No child threads inside this node.</div>
-      )}
-    </div>
   )
 }

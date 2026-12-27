@@ -15,7 +15,7 @@ export type ToposFocus = "membrane" | "obligations"
 export type SystemTab = "settings" | "memory" | "workers" | "design"
 
 export type Modal =
-  | { kind: "topos"; tab?: ToposTab; focus?: ToposFocus }
+  | { kind: "topos"; tab?: ToposTab; focus?: ToposFocus; roomId?: number }
   | { kind: "sheet"; cel?: CelTarget }
   | { kind: "file"; path: string; line?: number; owner?: number } // ~/Ref is the Library; owner: beside that thread (#doc)
   | { kind: "artifacts" }
@@ -44,6 +44,7 @@ export function hashOf(m: Modal): string {
       if (m.owner) return `#doc/${encodeURIComponent(`${m.owner}/${m.path}`)}`
       return m.path === LIBRARY && !m.line ? "#library" : `#file/${encodeURIComponent(m.line ? `${m.path}:${m.line}` : m.path)}`
     case "topos":
+      if (m.roomId != null && Number.isInteger(m.roomId) && m.roomId > 0) return `#topos/room/${m.roomId}`
       if (m.focus === "membrane") return "#topos/mesh"
       return m.tab && m.tab !== "organigram" ? `#topos/${m.tab}` : "#topos"
     case "artifact":
@@ -88,14 +89,20 @@ export function parse(hash: string): Modal | undefined {
       const line = /:(\d+)$/.exec(arg)
       return line ? { kind: "file", path: arg.slice(0, line.index), line: Number(line[1]) } : { kind: "file", path: arg }
     }
-    case "topos":
+    case "topos": {
       if (!arg) return { kind: "topos" }
+      const roomMatch = /^room\/(\d+)$/.exec(arg)
+      if (roomMatch) {
+        const roomId = Number(roomMatch[1])
+        return Number.isSafeInteger(roomId) && roomId > 0 ? { kind: "topos", tab: "organigram", roomId } : undefined
+      }
       if (arg === "organigram" || arg === "topology") return { kind: "topos", tab: "organigram" }
       if (arg === "mesh") return { kind: "topos", tab: "organigram", focus: "membrane" }
       if (arg === "timeline" || arg === "sheaf") return { kind: "topos", tab: "timeline" }
       if (arg === "files") return { kind: "topos", tab: "files" }
       if (arg === "explorer" || arg === "almanac") return { kind: "topos", tab: "organigram" }
       return undefined
+    }
     case "mesh":
       return arg ? undefined : { kind: "topos", tab: "organigram", focus: "membrane" }
     case "cost":
@@ -160,9 +167,19 @@ const stateOf = (): State | undefined => {
   return Array.isArray(s?.modals) ? { modals: s.modals.filter((h) => parse(h)), base: s.base ?? 0 } : undefined
 }
 
+const sameToposShell = (a: Modal, b: Modal): boolean =>
+  (a.kind === "topos" || a.kind === "todos" || a.kind === "artifacts") &&
+  (b.kind === "topos" || b.kind === "todos" || b.kind === "artifacts")
+
 // The entries for these hashes, keeping each one that stays where it was (so it isn't remounted).
 function show(hashes: string[]) {
-  const next = hashes.map((h, i) => (stack[i]?.hash === h ? stack[i] : { key: ++key, hash: h, modal: parse(h)! }))
+  const next = hashes.map((h, i) => {
+    const prev = stack[i]
+    if (prev?.hash === h) return prev
+    const parsed = parse(h)!
+    if (prev && sameToposShell(prev.modal, parsed)) return { key: prev.key, hash: h, modal: parsed }
+    return { key: ++key, hash: h, modal: parsed }
+  })
   if (next.length === stack.length && next.every((e, i) => e === stack[i])) return
   stack = next
   subs.forEach((fn) => fn())
@@ -179,20 +196,20 @@ function write(hashes: string[], b: number, push: boolean) {
 }
 
 // Back or forward: the stack that entry had. A link to a hash (a click, or the address typed): it opens on the stack.
-window.addEventListener("popstate", () => {
-  const s = stateOf()
-  if (s) {
-    base = s.base
-    return show(s.modals)
-  }
-  const m = parse(location.hash)
-  const hashes = stack.map((e) => e.hash)
-  if (m) write([...hashes, hashOf(m)], base, false)
-  else write([], 0, false)
-})
+if (typeof window !== "undefined" && typeof history !== "undefined") {
+  window.addEventListener("popstate", () => {
+    const s = stateOf()
+    if (s) {
+      base = s.base
+      return show(s.modals)
+    }
+    const m = parse(location.hash)
+    const hashes = stack.map((e) => e.hash)
+    if (m) write([...hashes, hashOf(m)], base, false)
+    else write([], 0, false)
+  })
 
-// On load: the stack from before a reload, or the modal the address names.
-{
+  // On load: the stack from before a reload, or the modal the address names.
   const s = stateOf()
   const m = parse(location.hash)
   if (s && s.modals.at(-1) === (m && hashOf(m))) write(s.modals, Math.min(s.base, s.modals.length), false)
@@ -213,6 +230,15 @@ export function replaceTop(m: Modal) {
   const hashes = stack.map((e) => e.hash)
   if (!hashes.length) return openModal(m)
   write([...hashes.slice(0, -1), hashOf(m)], base, false)
+}
+
+// Navigate the top modal to a new hash with browser history push (Back/Forward step through nested room zoom).
+export function navigateTop(m: Modal) {
+  const h = hashOf(m)
+  const hashes = stack.map((e) => e.hash)
+  if (!hashes.length) return openModal(m)
+  if (hashes.at(-1) === h) return
+  write([...hashes.slice(0, -1), h], base, true)
 }
 
 // A lesson opens over whatever is open; from a lesson, another lesson takes its place, back at the top.
@@ -263,4 +289,6 @@ export const onModals = (fn: () => void) => {
 export const useModals = () => useSyncExternalStore(onModals, modals)
 
 // For the menu bar app: its count opens the todo that waits on the user.
-;(window as unknown as { logOpenTodo: (id: string) => void }).logOpenTodo = (id: string) => openModal({ kind: "todo", id })
+if (typeof window !== "undefined") {
+  ;(window as unknown as { logOpenTodo: (id: string) => void }).logOpenTodo = (id: string) => openModal({ kind: "todo", id })
+}

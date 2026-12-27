@@ -35,12 +35,12 @@ import {
   type ThoughtObstacle,
 } from "@/components/explorer/mesh-layout"
 import {
-  LocalChartView,
   OrganigramMatrix,
   OrganInspector,
   type InspectorHistoryItem,
 } from "@/components/explorer/OrganigramPanels"
-import { useSheaf } from "@/components/explorer/sheaf-layout"
+import { RoomLocalChart } from "@/components/explorer/RoomLocalChart"
+import { formatTruncationNotice, useSheaf } from "@/components/explorer/sheaf-layout"
 import type { Live, Todo } from "@/components/TodoModal"
 import { TZ } from "@/lib/instance"
 import { projectObligations, type ObligationTone, type OwnerObligations } from "@/lib/obligations"
@@ -128,7 +128,7 @@ const estimateThoughtHeight = (headline: string, text: string, width: number): n
   const charsPerLine = Math.max(22, Math.floor((width - 22) / 6.7))
   const lines = text.split(/\r?\n/).reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0)
   const headLines = headline ? Math.max(1, Math.ceil(headline.length / Math.max(20, charsPerLine - 2))) : 0
-  return Math.min(224, Math.max(66, 36 + headLines * 16 + lines * 16.5))
+  return Math.min(280, Math.max(66, 36 + headLines * 16 + lines * 16.5))
 }
 
 const activateKey = (fn: () => void) => (e: ReactKeyboardEvent) => {
@@ -144,6 +144,9 @@ export function OrganigramView({
   todosLive,
   initialFocus,
   initialSelectedId,
+  roomId = null,
+  onZoomRoom,
+  onExitRoom,
   onFlipToOwnerTodos,
   onOpenAlmanac,
   onOpenInFiles,
@@ -152,6 +155,9 @@ export function OrganigramView({
   todosLive: Record<string, Live>
   initialFocus?: "membrane" | "obligations"
   initialSelectedId?: string | null
+  roomId?: number | null
+  onZoomRoom?: (roomId: number) => void
+  onExitRoom?: () => void
   onFlipToOwnerTodos: (ownerId: number, label: string) => void
   onOpenAlmanac?: () => void
   onOpenInFiles?: (targetId?: number) => void
@@ -169,7 +175,6 @@ export function OrganigramView({
   const [showObligations, setShowObligations] = useState(true)
   const [showOverlaps, setShowOverlaps] = useState(false)
   const [matrixOpen, setMatrixOpen] = useState(initialFocus === "obligations")
-  const [zoomRegionId, setZoomRegionId] = useState<number | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [hoverPos, setHoverPos] = useState<Point | null>(null)
@@ -261,13 +266,13 @@ export function OrganigramView({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return
-      if (zoomRegionId !== null) setZoomRegionId(null)
+      if (roomId != null) onExitRoom?.()
       else if (matrixOpen) setMatrixOpen(false)
       else if (selectedId) setSelectedId(null)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [matrixOpen, selectedId, zoomRegionId])
+  }, [matrixOpen, onExitRoom, roomId, selectedId])
 
   const resolveEndpoint = useCallback((rawId: string): MeshNode | undefined => {
     const g = graphRef.current
@@ -814,21 +819,7 @@ export function OrganigramView({
     [selectedId, historyVersion],
   )
   const latestWire = wireRows[0]
-
-  // Zoomed local chart φ view when user drills into a room/organ.
-  if (zoomRegionId !== null && sheaf) {
-    return (
-      <div className="log-mesh" data-mesh-view data-organigram>
-        <LocalChartView
-          sheaf={sheaf}
-          regionId={zoomRegionId}
-          width={stageSize.w}
-          height={stageSize.h}
-          onBack={() => setZoomRegionId(null)}
-        />
-      </div>
-    )
-  }
+  const globalTruncationNotice = formatTruncationNotice(sheaf?.truncation, sheaf?.now)
 
   return (
     <div className="log-mesh" data-mesh-view data-organigram>
@@ -840,6 +831,16 @@ export function OrganigramView({
             <span>{conn === "live" ? "Live SSE" : conn === "connecting" ? "Connecting" : "Reconnecting"}</span>
           </span>
           <span className="mesh-clock">{clock}</span>
+          {roomId == null && globalTruncationNotice && (
+            <span
+              data-truncation-badge
+              className="mesh-pill"
+              data-tone="amber"
+              title="Global 7d query is capped; zoom into any room to inspect its full pre-cap subsite"
+            >
+              {globalTruncationNotice}
+            </span>
+          )}
           <div className="mesh-seg" role="group" aria-label="Channel filter">
             {(
               [
@@ -963,6 +964,18 @@ export function OrganigramView({
         />
       )}
 
+      {/* Zoomed URL-backed room subsite (#topos/room/<id>) keeps toolbar & ActivePlacesStrip visible */}
+      {roomId != null ? (
+        <RoomLocalChart
+          roomId={roomId}
+          days={7}
+          onExitRoom={() => onExitRoom?.()}
+          onZoomRoom={(nextId) => onZoomRoom?.(nextId)}
+          onOpenInFiles={onOpenInFiles}
+          onFlipToOwnerTodos={onFlipToOwnerTodos}
+        />
+      ) : (
+        <>
       {/* Compact 390px phone Membrane Boundary Strip (Devices x Accounts) */}
       {isCompactStage && membraneNodes.length > 0 && (
         <div className="mesh-membrane-strip" aria-label="Devices and accounts boundary" data-membrane-strip>
@@ -1026,6 +1039,9 @@ export function OrganigramView({
                   <rect x={1000} y={54} width={164} height={552} rx={12} className="mesh-zone-fill" />
                   <text x={1082} y={76} textAnchor="middle" className="mesh-zone-title">
                     DEVICES
+                  </text>
+                  <text x={1082} y={91} textAnchor="middle" className="mesh-rail-sub">
+                    DECLARED LINKS
                   </text>
                 </>
               )}
@@ -1099,12 +1115,11 @@ export function OrganigramView({
                     onDoubleClick={(e) => {
                       e.stopPropagation()
                       if (!n.cid) return
-                      if (n.room && onOpenInFiles) {
-                        onOpenInFiles(n.cid)
+                      if (n.room && onZoomRoom) {
+                        setSelectedId(null)
+                        onZoomRoom(n.cid)
                       } else if (n.cid !== 1) {
                         openArtifact(n.cid)
-                      } else if (sheaf) {
-                        setZoomRegionId(n.cid)
                       }
                     }}
                     onKeyDown={activateKey(() => {
@@ -1286,10 +1301,13 @@ export function OrganigramView({
             bucket={bucketFor(selectedNode.cid)}
             history={selectedHistory}
             links={graph.links}
-            canZoom={Boolean(sheaf && selectedNode.cid && (selectedNode.room || (selectedNode.metrics?.childCount ?? 0) > 0))}
+            canZoom={Boolean(selectedNode.cid && selectedNode.room && onZoomRoom)}
             labelFor={labelFor}
             onClose={() => setSelectedId(null)}
-            onZoomIn={(cid) => setZoomRegionId(cid)}
+            onZoomIn={(cid) => {
+              setSelectedId(null)
+              onZoomRoom?.(cid)
+            }}
             onFilterTodos={onFlipToOwnerTodos}
             onOpenInFiles={onOpenInFiles}
           />
@@ -1337,6 +1355,8 @@ export function OrganigramView({
             )
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* Expandable Live Wire Log footer */}
