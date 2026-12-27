@@ -2,6 +2,7 @@
 // Treats the room ownership tree as a poset: a room's downward-closed subsite contains the room and all
 // descendant rooms/artifacts. Edges with exactly one endpoint inside the subsite become explicit crossing stubs
 // with stable IDs (never dropped silently, never double-counted).
+import { buildActivityHistogram, type ActivityBucket, type ActivityEvent, type TimeBounds, type TimeWindowLod } from "./time-window.ts";
 
 export type SheafState = "running" | "gated" | "blocked" | "idle" | "muted";
 export type OmegaTruth = "incorporated" | "read" | "submitted" | "queued" | "unknown";
@@ -111,6 +112,12 @@ export interface SheafData {
 	now: number;
 	days: number;
 	root: number;
+	/** Global DB time span across entries and runs (enables smooth "All" span presets). */
+	bounds?: TimeBounds;
+	/** Server-computed activity density histogram over [since, now] for continuous scrubbing/zooming. */
+	histogram?: ActivityBucket[];
+	/** Resolution hint derived from window span (fine <= 6h, medium <= 3d, coarse > 3d). */
+	lod?: TimeWindowLod;
 	scope: SheafScope;
 	truncation: SheafTruncation;
 	nodes: SheafNode[];
@@ -372,8 +379,22 @@ export const restrictSheaf = (data: SheafData, roomId: number): SheafData => {
 	const truths: Record<OmegaTruth, number> = { incorporated: 0, read: 0, submitted: 0, queued: 0, unknown: 0 };
 	for (const e of edges) truths[e.truth]++;
 
+	const histogram = data.histogram
+		? buildActivityHistogram(
+				[
+					...nodes.flatMap((n): ActivityEvent[] => n.turns.map((t) => ({ at: t.at, kind: "turn" }))),
+					...edges.map((e): ActivityEvent => ({ at: e.at, kind: "edge" })),
+					...workers.map((w): ActivityEvent => ({ at: w.started, kind: "worker" })),
+				],
+				data.since,
+				data.now,
+				data.histogram.length,
+			)
+		: undefined;
+
 	return {
 		...data,
+		...(histogram ? { histogram } : {}),
 		scope: { kind: "room", roomId, title: target.title, ancestors, nodeCount: nodes.length },
 		truncation: {
 			...data.truncation,

@@ -4,6 +4,7 @@
 // started a turn (the user, a tell, an event) and per tool call that reached a store (a commit, a job, a memory write,
 // an artifact write). woke: turn starts per thread in the window.
 import { DatabaseSync } from "node:sqlite";
+import { bracketEntries, globalTimeBounds, resolveWindowRange } from "./time-window.ts";
 
 const DAY = 86_400_000;
 const STORES: Record<string, string> = {
@@ -67,19 +68,23 @@ export const explorer = ({
 	rooms,
 	items,
 	since,
+	until,
 	decisions,
 }: {
 	dbPath: string;
 	rooms: ExplorerThing[];
 	items: ExplorerThing[];
 	since?: number;
+	until?: number;
 	decisions?: string;
 }) => {
 	const db = new DatabaseSync(dbPath, { readOnly: true });
 	try {
-		const start = since !== undefined && Number.isFinite(since) ? since : Date.now() - DAY;
-		const firstRow = db.prepare(`SELECT min(id) AS id FROM entries WHERE json_extract(record, '$.data.at') >= ?`).get(start) as { id?: number | null } | undefined;
-		const first = firstRow?.id ?? Number.MAX_SAFE_INTEGER;
+		const range = resolveWindowRange({ since, until, days: 1 });
+		const start = range.since;
+		const end = range.now;
+		const bounds = globalTimeBounds(db, end);
+		const { firstId: first, lastId: last } = bracketEntries(db, start, end, { explicitUntil: range.explicit });
 		const moves: ExplorerMove[] = [];
 		const woke: Record<number, number> = {};
 		const arrivals = db
@@ -87,11 +92,11 @@ export const explorer = ({
 				`SELECT id, conversation_id AS cid, json_extract(record, '$.kind') AS kind, json_extract(record, '$.data.at') AS at,
 				 json_extract(record, '$.data.by') AS by,
 				 substr(coalesce(json_extract(record, '$.data.text'), json_extract(record, '$.model[0].content'), ''), 1, 300) AS text
-				 FROM entries WHERE id >= ? AND json_extract(record, '$.kind') IN ('log.user', 'log.third', 'log.event')`,
+				 FROM entries WHERE id >= ? AND id <= ? AND json_extract(record, '$.kind') IN ('log.user', 'log.third', 'log.event')`,
 			)
-			.all(first) as unknown as ArrivalRow[];
+			.all(first, last) as unknown as ArrivalRow[];
 		for (const r of arrivals) {
-			if (typeof r.at !== "number" || !(r.at >= start)) continue;
+			if (typeof r.at !== "number" || !(r.at >= start) || r.at > end) continue;
 			woke[r.cid] = (woke[r.cid] ?? 0) + 1;
 			const text = String(r.text ?? "").replace(/^\[[^\]]*third person[^\]]*\]\s*/, "");
 			let from: NodeId;
@@ -107,11 +112,11 @@ export const explorer = ({
 			.prepare(
 				`SELECT e.id, e.conversation_id AS cid, json_extract(e.record, '$.model[0].timestamp') AS at, j.value AS call
 				 FROM entries e, json_each(json_extract(e.record, '$.model[0].content')) j
-				 WHERE e.id >= ? AND json_extract(e.record, '$.model[0].role') = 'assistant' AND json_extract(j.value, '$.type') = 'toolCall'`,
+				 WHERE e.id >= ? AND e.id <= ? AND json_extract(e.record, '$.model[0].role') = 'assistant' AND json_extract(j.value, '$.type') = 'toolCall'`,
 			)
-			.all(first) as unknown as CallRow[];
+			.all(first, last) as unknown as CallRow[];
 		for (const r of calls) {
-			if (typeof r.at !== "number" || !(r.at >= start)) continue;
+			if (typeof r.at !== "number" || !(r.at >= start) || r.at > end) continue;
 			const call = JSON.parse(r.call) as { name?: string; arguments?: Record<string, unknown> };
 			const args = JSON.stringify(call.arguments ?? {});
 			for (const [re, to, kind] of TOOLS) {
@@ -146,7 +151,7 @@ export const explorer = ({
 		const order = orderOf(decisions);
 		for (const id of order.keys()) ids.add(id);
 		const nodes: ExplorerNode[] = [...ids].map((id) => ({ ...nodeOf(id), ...(order.has(id) ? { order: order.get(id) } : {}) }));
-		return { since: start, now: Date.now(), nodes, moves: kept, woke };
+		return { since: start, now: end, bounds, lod: range.lod, nodes, moves: kept, woke };
 
 		function nodeOf(id: NodeId): ExplorerNode {
 			if (id === "max") return { id, name: "User", kind: "mind" };
