@@ -1080,7 +1080,10 @@ if (import.meta.main) {
 				.join("  "),
 		);
 	try {
-		if (cmd === "exec") await execRun(a, home);
+		if (cmd === "exec") {
+			await execRun(a, home);
+			process.exit(0);
+		}
 		else if (cmd === "run") {
 			const agent = a.startsWith(">");
 			if (f.light && (agent || f.heavy)) throw Error("--light requires a shell job without --heavy");
