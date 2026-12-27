@@ -28,6 +28,7 @@ import { useMobile } from "@/lib/mobile"
 import { costIn, useThreadCosts } from "@/lib/threadCost"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
+import { trailToMember } from "@/components/ActivePlacesStrip"
 
 const InlineArtifactBody = lazy(() => import("@/components/ArtifactView").then((m) => ({ default: m.InlineArtifactBody })))
 
@@ -59,9 +60,11 @@ type WorkspaceMode = "split" | "thread" | "artifact"
 export function ArtifactsColumns({
   order,
   archiveLast,
+  focus,
 }: {
   order: ((a: Member, b: Member) => number) | null
   archiveLast: boolean
+  focus?: { id: number; seq: number } | null
 }) {
   const { list, rooms } = useArtifactCatalog()
   const costs = useThreadCosts()
@@ -80,6 +83,19 @@ export function ArtifactsColumns({
   const touched = useRef(false)
   const stripRef = useRef<HTMLDivElement>(null)
   const prevColCount = useRef(0)
+  const appliedFocusSeq = useRef<number | null>(null)
+
+  // Deep-link jump from Todos or Organigram straight into a specific room or artifact column.
+  useEffect(() => {
+    if (!focus || appliedFocusSeq.current === focus.seq) return
+    if (rooms.length === 0 && list.length === 0) return
+    const trail = trailToMember(focus.id, list, rooms, root)
+    appliedFocusSeq.current = focus.seq
+    if (trail && trail.length > 0) {
+      touched.current = true
+      setRawPath(trail)
+    }
+  }, [focus, list, rooms, root, setRawPath])
 
   const membersIn = useCallback(
     (roomId: number | undefined) => sortColumn(membersOf(list, rooms, roomId), roomId === root, order, archiveLast),

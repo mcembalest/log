@@ -3,8 +3,10 @@
 // - `topos` face: 3 orthogonal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps),
 //   Timeline (#topos/timeline, stalks & delivery curves), and Files (#topos/files, rooms & artifacts), plus an optional
 //   Almanac broadsheet drill-in. Preserves every existing hash route (#todos, #topos, #topos/mesh, #mesh, #artifacts, #explorer).
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, FolderTree, Network, Waypoints } from "lucide-react"
+import { ActivePlacesStrip, resolvePlace } from "@/components/ActivePlacesStrip"
+import { useArtifactCatalog } from "@/components/ArtifactCard"
 import { useTodosLive } from "@/components/HoldupLine"
 import { Modal } from "@/components/Modal"
 import { ArtifactsNav } from "@/components/nav/ArtifactsNav"
@@ -25,8 +27,8 @@ const ExplorerLesson = lazy(() => import("@/components/teach/explorer"))
 
 const TABS: { id: Exclude<ToposTab, "almanac">; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
   { id: "organigram", label: "Organigram", Icon: Network, lesson: "explorer" },
-  { id: "timeline", label: "Timeline", Icon: Waypoints, lesson: "explorer" },
   { id: "files", label: "Files", Icon: FolderTree, lesson: "artifacts" },
+  { id: "timeline", label: "Timeline", Icon: Waypoints, lesson: "explorer" },
 ]
 
 const isLens = (v: string | undefined): v is Exclude<ToposTab, "almanac"> =>
@@ -66,6 +68,10 @@ export function ToposShell({
   const [focus, setFocus] = useState<ToposFocus | undefined>(initialFocus)
   const [focusOrganId, setFocusOrganId] = useState<string | null>(null)
   const [ownerFilter, setOwnerFilter] = useState<{ id: number; label: string } | null>(null)
+  const [filesFocus, setFilesFocus] = useState<{ id: number; seq: number } | null>(null)
+  const focusSeqRef = useRef(0)
+
+  const { list: catalogList, rooms: catalogRooms } = useArtifactCatalog()
 
   useEffect(() => {
     setFace(initialFace)
@@ -86,6 +92,10 @@ export function ToposShell({
 
   const organLabels = useMemo(() => buildOrganLabelMap(), [])
   const ownerLabel = useCallback((ownerId: number) => organLabels.get(ownerId), [organLabels])
+  const ownerPlace = useCallback(
+    (ownerId: number) => resolvePlace(ownerId, catalogList, catalogRooms, organLabels.get(ownerId)),
+    [catalogList, catalogRooms, organLabels],
+  )
 
   const gateCount = useMemo(
     () => gatesOf(todos).length + overdueOf(todos).filter((t) => !gatesOf([t]).length).length,
@@ -117,6 +127,20 @@ export function ToposShell({
     setOwnerFilter({ id: ownerId, label })
     setFace("todos")
   }, [])
+
+  const openFilesAt = useCallback(
+    (targetId?: number) => {
+      if (targetId != null && Number.isInteger(targetId) && targetId > 0) {
+        focusSeqRef.current += 1
+        setFilesFocus({ id: targetId, seq: focusSeqRef.current })
+      }
+      setFocus(undefined)
+      setTab("files")
+      setSavedTab("files")
+      setFace("topos")
+    },
+    [setSavedTab],
+  )
 
   const activeTabMeta = TABS.find((t) => t.id === tab) ?? TABS[0]
   const lesson: Topic = face === "todos" ? "todos" : activeTabMeta.lesson
@@ -156,6 +180,20 @@ export function ToposShell({
       </div>
     ) : undefined
 
+  const todosFilesBtn =
+    face === "todos" ? (
+      <button
+        type="button"
+        data-todos-open-files
+        onClick={() => openFilesAt()}
+        title="Jump straight to Files (rooms, artifacts, and live threads)"
+        className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border/90 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/40 hover:bg-muted"
+      >
+        <FolderTree className="size-3.5 shrink-0" />
+        <span>Files</span>
+      </button>
+    ) : undefined
+
   const modalKind = face === "todos" ? "todos" : tab === "files" ? "artifacts" : "topos"
 
   return (
@@ -165,7 +203,7 @@ export function ToposShell({
       title={<ToFlipSwitch face={face} onFlip={flipFace} gateCount={gateCount} />}
       icon={<SystemIcon name={face === "todos" ? "Todos" : "Topos"} />}
       lesson={lesson}
-      actions={!mobile ? switcher : undefined}
+      actions={face === "todos" ? todosFilesBtn : !mobile ? switcher : undefined}
       under={mobile && switcher ? <div className="px-1 pb-1">{switcher}</div> : undefined}
       onClose={onClose}
       data-modal={modalKind}
@@ -174,6 +212,7 @@ export function ToposShell({
     >
       {face === "todos" ? (
         <div className="mx-auto w-full max-w-3xl">
+          <ActivePlacesStrip todos={todos} onOpenFiles={openFilesAt} showFilesButton={false} />
           <TodosBody
             todos={todos}
             live={todosLive}
@@ -181,11 +220,13 @@ export function ToposShell({
             ownerFilterLabel={ownerFilter?.label}
             onClearOwnerFilter={ownerFilter ? () => setOwnerFilter(null) : undefined}
             ownerLabel={ownerLabel}
+            ownerPlace={ownerPlace}
             onOpenOwner={handleOpenOwnerFromTodos}
+            onOpenInFiles={openFilesAt}
           />
         </div>
       ) : tab === "files" ? (
-        <ArtifactsNav onClose={onClose} embedded />
+        <ArtifactsNav onClose={onClose} embedded focus={filesFocus} />
       ) : tab === "timeline" ? (
         <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeline…</div>}>
           <SheafView />
@@ -220,6 +261,7 @@ export function ToposShell({
             initialSelectedId={focusOrganId}
             onFlipToOwnerTodos={handleFlipToOwnerTodos}
             onOpenAlmanac={() => setTab("almanac")}
+            onOpenInFiles={openFilesAt}
           />
         </Suspense>
       )}

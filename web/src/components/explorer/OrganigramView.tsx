@@ -16,6 +16,8 @@ import {
   type WheelEvent as ReactWheelEvent,
 } from "react"
 import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, Minus, Pause, Play, Plus, Table2 } from "lucide-react"
+import { ActivePlacesStrip } from "@/components/ActivePlacesStrip"
+import { openArtifact } from "@/components/ArtifactCard"
 import {
   buildMeshGraph,
   layoutThoughtCards,
@@ -144,6 +146,7 @@ export function OrganigramView({
   initialSelectedId,
   onFlipToOwnerTodos,
   onOpenAlmanac,
+  onOpenInFiles,
 }: {
   todos: Todo[]
   todosLive: Record<string, Live>
@@ -151,6 +154,7 @@ export function OrganigramView({
   initialSelectedId?: string | null
   onFlipToOwnerTodos: (ownerId: number, label: string) => void
   onOpenAlmanac?: () => void
+  onOpenInFiles?: (targetId?: number) => void
 }) {
   useVisualIdentity()
 
@@ -949,6 +953,16 @@ export function OrganigramView({
         </div>
       </div>
 
+      {/* Persistent compact Active Places fast-jump ribbon so the Organigram never traps navigation */}
+      {onOpenInFiles && (
+        <ActivePlacesStrip
+          todos={todos}
+          onOpenFiles={onOpenInFiles}
+          compact
+          showFilesButton={false}
+        />
+      )}
+
       {/* Compact 390px phone Membrane Boundary Strip (Devices x Accounts) */}
       {isCompactStage && membraneNodes.length > 0 && (
         <div className="mesh-membrane-strip" aria-label="Devices and accounts boundary" data-membrane-strip>
@@ -1084,7 +1098,12 @@ export function OrganigramView({
                     }}
                     onDoubleClick={(e) => {
                       e.stopPropagation()
-                      if (n.cid && (n.room || (n.metrics?.childCount ?? 0) > 0) && sheaf) {
+                      if (!n.cid) return
+                      if (n.room && onOpenInFiles) {
+                        onOpenInFiles(n.cid)
+                      } else if (n.cid !== 1) {
+                        openArtifact(n.cid)
+                      } else if (sheaf) {
                         setZoomRegionId(n.cid)
                       }
                     }}
@@ -1272,6 +1291,7 @@ export function OrganigramView({
             onClose={() => setSelectedId(null)}
             onZoomIn={(cid) => setZoomRegionId(cid)}
             onFilterTodos={onFlipToOwnerTodos}
+            onOpenInFiles={onOpenInFiles}
           />
         )}
 

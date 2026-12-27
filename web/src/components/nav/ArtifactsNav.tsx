@@ -1,7 +1,7 @@
 // Artifacts in the nav shell: macOS Finder-style columns (ArtifactsColumns) or the icon-grid RoomTree, switched in the
 // toolbar (remembered in view state). A search lists hits as the shell's rows, each with where it lives; the preview
 // and the open (thread left, editor right) are the artifact's own.
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Columns3, LayoutGrid } from "lucide-react"
 import { PreviewTrigger } from "@/components/ArtifactPreview"
 import { homePath, MemberOrder, openArtifact, rootOf, RoomTree, useArtifactCatalog, type Member } from "@/components/ArtifactCard"
@@ -17,12 +17,26 @@ const SORTS = { recent: "Recent", name: "Name", cost: "Cost" }
 type ViewMode = "columns" | "grid"
 adopt("nav.view.artifacts", "nav.view.artifacts", (s) => s)
 
-export function ArtifactsNav({ onClose, embedded }: { onClose: () => void; embedded?: boolean }) {
+export function ArtifactsNav({
+  onClose,
+  embedded,
+  focus,
+}: {
+  onClose: () => void
+  embedded?: boolean
+  focus?: { id: number; seq: number } | null
+}) {
   const { list, rooms } = useArtifactCatalog()
   const [q, setQ] = useState("")
   const [sort, setSort] = useSort<keyof typeof SORTS>("artifacts", SORTS, "recent")
   const [rawView, setView] = useView<string>("nav.view.artifacts", "columns")
   const view: ViewMode = rawView === "grid" ? "grid" : "columns"
+
+  useEffect(() => {
+    if (!focus) return
+    setQ("")
+    if (rawView !== "columns") setView("columns")
+  }, [focus, rawView, setView])
   // Cost: this week's figure (/api/cost/items, a room summing its members), the highest first.
   const week = useThreadCosts().week
   const order = useMemo(() => {
@@ -83,7 +97,7 @@ export function ArtifactsNav({ onClose, embedded }: { onClose: () => void; embed
       onClose={onClose}
     >
       {columnsMode ? (
-        <ArtifactsColumns order={order} archiveLast={sort !== "cost"} />
+        <ArtifactsColumns order={order} archiveLast={sort !== "cost"} focus={focus} />
       ) : (
         <div className="p-2 @3xl/nav:px-5 @3xl/nav:py-4">
           <MemberOrder.Provider value={order}>

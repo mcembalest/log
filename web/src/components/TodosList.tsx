@@ -1,7 +1,9 @@
 // The Todos list (direct #todos modal): grouped by whose move it is (Your move, with Parked folded
 // in it; Log's move with each item's live holdup line; Someday folded; done folded into Done today and a Logbook).
 import { useEffect, useState } from "react"
-import { ArrowUpRight, Info, Star, User, X } from "lucide-react"
+import { ArrowUpRight, Folder, FolderTree, Info, Network, Star, User, X } from "lucide-react"
+import type { ResolvedPlace } from "@/components/ActivePlacesStrip"
+import { openArtifact } from "@/components/ArtifactCard"
 import { CostAlert } from "@/components/CostAlert"
 import { Fold } from "@/components/Fold"
 import { HoldupLine, useTodosLive } from "@/components/HoldupLine"
@@ -66,7 +68,9 @@ type RowProps = {
   costs: Record<string, number>
   rootId: number
   ownerLabel?: (ownerId: number) => string | undefined
+  ownerPlace?: (ownerId: number) => ResolvedPlace | undefined
   onOpenOwner?: (ownerId: number) => void
+  onOpenInFiles?: (targetId: number) => void
   waiting?: boolean
   faint?: boolean
 }
@@ -75,14 +79,15 @@ type RowProps = {
 // what it waits on, or the next step). A todo with parts says "1 of 2 parts" in a chip; the parts live in its modal
 // (done parts hide; the parent is never marked done).
 // No cost pill on a row (UI.md §Rules 7 v16), except ! at $100+, an alert, at its right end.
-function Row({ t, todos, mobile, now, live, costs, rootId, ownerLabel, onOpenOwner, waiting, faint }: RowProps) {
+function Row({ t, todos, mobile, now, live, costs, rootId, ownerLabel, ownerPlace, onOpenOwner, onOpenInFiles, waiting, faint }: RowProps) {
   const parts = todos.filter((c) => c.parent === t.id)
   const openParts = parts.filter(open)
   const mine = waiting && !t.gate && t.who === "max"
   const partOf = waiting && t.parent && todos.some((x) => x.id === t.parent) ? t.parent : undefined
   const choice = t.choices?.[0] ?? "Approve"
   const oid = ownerIdOf(t.owner, rootId)
-  const ownerName = ownerLabel?.(oid)
+  const place = ownerPlace?.(oid)
+  const ownerName = place?.label ?? ownerLabel?.(oid)
   const line = waiting && t.gate && !t.pending && t.retry ? (
     <span data-retry className={cn("text-note", t.parked ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
       Asked {t.retry.n} {t.retry.n === 1 ? "time" : "times"} · last time: {t.retry.why} · this tap: {choice} tries again
@@ -122,20 +127,74 @@ function Row({ t, todos, mobile, now, live, costs, rootId, ownerLabel, onOpenOwn
         <CostAlert cost={costs[t.id]} item={{ kind: "todo", id: t.id }} className="mt-0.5 shrink-0" />
       </button>
       </Item>
-      {ownerName && onOpenOwner && (
-        <button
-          type="button"
-          data-todo-owner={oid}
-          title={`View ${ownerName} in Topos`}
-          onClick={() => onOpenOwner(oid)}
-          className={cn(
-            "mt-1.5 mr-1 inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full border border-border/80 px-2 py-0.5 text-meta text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-muted hover:text-foreground",
-            mobile && "mt-2 max-w-24",
+      {ownerName && (
+        <div className={cn("mt-1.5 mr-1 flex shrink-0 items-center gap-1", mobile && "mt-2")}>
+          {oid !== rootId ? (
+            <button
+              type="button"
+              data-todo-open-place={oid}
+              title={
+                place?.kind === "room"
+                  ? `Open ${ownerName} room in Files`
+                  : place?.roomLabel
+                    ? `Open ${ownerName} thread (${place.roomLabel})`
+                    : `Open ${ownerName} thread`
+              }
+              onClick={() => {
+                if (place?.kind === "room" && onOpenInFiles) onOpenInFiles(oid)
+                else openArtifact(oid)
+              }}
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/80 px-2 py-0.5 text-meta text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-muted hover:text-foreground",
+                mobile && "max-w-24",
+              )}
+            >
+              {place?.kind === "room" ? (
+                <Folder className="size-2.5 shrink-0 opacity-75" />
+              ) : (
+                <ArrowUpRight className="size-2.5 shrink-0 opacity-75" />
+              )}
+              <span className="truncate">{ownerName}</span>
+            </button>
+          ) : (
+            onOpenOwner && (
+              <button
+                type="button"
+                data-todo-owner={oid}
+                title="Locate Main in Organigram"
+                onClick={() => onOpenOwner(oid)}
+                className="inline-flex cursor-pointer items-center gap-0.5 rounded-full border border-border/80 px-2 py-0.5 text-meta text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-muted hover:text-foreground"
+              >
+                <span className="truncate">{ownerName}</span>
+                <Network className="size-2.5 shrink-0 opacity-65" />
+              </button>
+            )
           )}
-        >
-          <span className="truncate">{ownerName}</span>
-          <ArrowUpRight className="size-2.5 shrink-0 opacity-65" />
-        </button>
+          {!mobile && oid !== rootId && place?.kind === "artifact" && onOpenInFiles && (
+            <button
+              type="button"
+              data-todo-open-files={oid}
+              title={place.roomLabel ? `Show ${ownerName} in Files (${place.roomLabel})` : `Show ${ownerName} in Files`}
+              onClick={() => onOpenInFiles(oid)}
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-full border border-border/70 text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-muted hover:text-foreground"
+              aria-label={`Show ${ownerName} in Files`}
+            >
+              <FolderTree className="size-2.5" />
+            </button>
+          )}
+          {oid !== rootId && onOpenOwner && (
+            <button
+              type="button"
+              data-todo-owner={oid}
+              title={`Locate ${ownerName} in Organigram`}
+              onClick={() => onOpenOwner(oid)}
+              className="inline-flex size-5 cursor-pointer items-center justify-center rounded-full border border-border/70 text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-muted hover:text-foreground"
+              aria-label={`Locate ${ownerName} in Organigram`}
+            >
+              <Network className="size-2.5" />
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
@@ -189,8 +248,12 @@ export type TodosBodyProps = {
   rootId?: number
   /** Resolves an owner thread id to a compact display label for row owner chips. */
   ownerLabel?: (ownerId: number) => string | undefined
-  /** Jumps from a todo row's owner chip to that organ/room/thread on Topos. */
+  /** Resolves an owner thread id to its room/artifact catalog metadata for direct 1-click jumps. */
+  ownerPlace?: (ownerId: number) => ResolvedPlace | undefined
+  /** Jumps from a todo row's owner chip to that organ/room/thread on Topos Organigram. */
   onOpenOwner?: (ownerId: number) => void
+  /** Jumps directly into Files focused on that room or artifact. */
+  onOpenInFiles?: (targetId: number) => void
 }
 
 export const todosLiveKey = (todos: readonly Todo[]): string =>
@@ -204,7 +267,7 @@ export const todosLiveKey = (todos: readonly Todo[]): string =>
   )
 
 function TodosBodyInner(props: TodosBodyProps & { live: Record<string, Live> }) {
-  const { todos, live, ownerFilter, ownerFilterIds, ownerFilterLabel, onClearOwnerFilter, rootId = 1, ownerLabel, onOpenOwner } = props
+  const { todos, live, ownerFilter, ownerFilterIds, ownerFilterLabel, onClearOwnerFilter, rootId = 1, ownerLabel, ownerPlace, onOpenOwner, onOpenInFiles } = props
   const mobile = useMobile()
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
@@ -220,7 +283,7 @@ function TodosBodyInner(props: TodosBodyProps & { live: Record<string, Live> }) 
     : todos
   const g = groupTodos(scopedTodos, now, live)
   const costs = useTodoCosts()
-  const p = { todos: scopedTodos, mobile, now, live, costs, rootId, ownerLabel, onOpenOwner }
+  const p = { todos: scopedTodos, mobile, now, live, costs, rootId, ownerLabel, ownerPlace, onOpenOwner, onOpenInFiles }
   const s = simpleGroups(g, scopedTodos, now, live)
   const folded = (
     <>
