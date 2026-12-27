@@ -10,7 +10,7 @@ import type { CelTarget } from "@/lib/cels"
 import { FOLDED, LESSONS, type Topic } from "@/lib/teach"
 import { REF } from "@/lib/instance"
 
-export type ToposTab = "files" | "topology" | "timeline" | "explorer"
+export type ToposTab = "files" | "topology" | "mesh" | "timeline" | "explorer"
 export type SystemTab = "settings" | "memory" | "workers" | "design"
 
 export type Modal =
@@ -89,11 +89,13 @@ export function parse(hash: string): Modal | undefined {
     case "topos":
       return !arg
         ? { kind: "topos" }
-        : arg === "files" || arg === "topology" || arg === "timeline" || arg === "explorer"
+        : arg === "files" || arg === "topology" || arg === "mesh" || arg === "timeline" || arg === "explorer"
           ? { kind: "topos", tab: arg }
           : arg === "sheaf" // the old name of the Timeline lens: keep links and saved hashes working
             ? { kind: "topos", tab: "timeline" }
             : undefined
+    case "mesh":
+      return arg ? undefined : { kind: "topos", tab: "mesh" }
     case "cost":
       return !arg ? { kind: "cost" } : arg === "workers" ? { kind: "cost", span: "workers" } : undefined
     case "todos":

@@ -1,0 +1,791 @@
+// Pure layout, organ resolution, client-grant binding, Bezier routing, and collision-free thought-card
+// placement for the native Topos Mesh lens. Zero DOM or React imports so layout invariants are unit-testable.
+
+export type MeshPacketKind = "mcp" | "ask" | "report" | "fyi" | "worker"
+
+export type MeshEvent =
+  | {
+      type: "packet"
+      entryId?: number
+      from: string
+      to: string
+      kind: MeshPacketKind
+      text: string
+      t: string
+      at: number
+    }
+  | {
+      type: "think"
+      entryId?: number
+      live?: boolean
+      node: string
+      headline: string
+      text: string
+      tool?: string
+      t: string
+      at: number
+    }
+
+export interface MeshClientGrant {
+  id: string
+  threads: number[]
+  send: number[]
+  readOnly: boolean
+}
+
+export interface MeshAccountSpec {
+  id: string
+  label: string
+  sub?: string
+  clientId?: string
+  target?: string
+  kind?: "mcp" | "host" | "unconnected"
+  role?: string
+}
+
+export interface MeshDeviceSpec {
+  id: string
+  label: string
+  sub?: string
+  role?: string
+  links: { to: string; kind: "device" | "pwa" }[]
+}
+
+export interface MeshSnapshot {
+  at: number
+  lastEntryId: number
+  clients: MeshClientGrant[]
+  events: MeshEvent[]
+  organs?: Record<string, number>
+  organNames?: Record<string, string>
+  accounts?: MeshAccountSpec[]
+  devices?: MeshDeviceSpec[]
+}
+
+export type MeshZone = "core" | "hub" | "organ" | "worker" | "external" | "host" | "unconnected" | "device"
+export type MeshShape = "circle" | "pill" | "device"
+export type MeshNodeStatus = "active" | "thinking" | "idle" | "readonly" | "unconnected"
+export type MeshLinkKind = "mcp" | "host" | "device" | "pwa" | "mail" | "worker"
+
+export interface MeshNode {
+  id: string
+  label: string
+  sub?: string
+  role: string
+  zone: MeshZone
+  shape: MeshShape
+  x: number
+  y: number
+  r: number
+  w?: number
+  h?: number
+  cid?: number
+  external?: boolean
+  status: MeshNodeStatus
+  scopeRead?: string
+  scopeSend?: string
+  clientId?: string
+}
+
+export interface MeshLink {
+  id: string
+  from: string
+  to: string
+  kind: MeshLinkKind
+  bend: number
+}
+
+export interface MeshGraph {
+  width: number
+  height: number
+  meshNodeId: string
+  nodes: MeshNode[]
+  links: MeshLink[]
+  byId: Map<string, MeshNode>
+  hasUnconnectedAccounts: boolean
+  accountsSplitY: number | null
+}
+
+export interface Point {
+  x: number
+  y: number
+}
+
+export interface ThoughtObstacle {
+  x: number
+  y: number
+  rx: number
+  ry: number
+}
+
+export interface ThoughtCardInput {
+  id: string
+  anchorX: number
+  anchorY: number
+  anchorR: number
+  width: number
+  height: number
+  zone: MeshZone
+}
+
+export interface PlacedThoughtCard {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  lineX1: number
+  lineY1: number
+  lineX2: number
+  lineY2: number
+}
+
+export const VB_W = 1180
+export const VB_H = 660
+export const INTRANET_CX = 408
+export const INTRANET_CY = 334
+
+export const CANONICAL_ORGAN_NAMES: Record<string, string> = {
+  log: "Log",
+  mesh: "Mesh",
+  ui: "UI",
+  todos: "Todos",
+  workers: "Workers",
+  artifacts: "Artifacts",
+  ref: "Library",
+  usage: "Usage",
+  memory: "Memory",
+  room: "Log room",
+}
+
+const ORGAN_DESCRIPTIONS: Record<string, string> = {
+  log: "Log artifact (server, docs, deploy)",
+  mesh: "Membrane and scoped boundary",
+  ui: "Web app, Topos, and Design Kit",
+  todos: "Open obligations and gates",
+  workers: "Execution substrate and containers",
+  artifacts: "Threads, rooms, and clothes",
+  ref: "Sources, papers, and provenance",
+  usage: "Billing, quotas, and balancing",
+  memory: "Durable topics and recall",
+  room: "Organs room",
+}
+
+const ORGAN_SLOTS: Record<string, { x: number; y: number; r: number }> = {
+  memory: { x: 406, y: 138, r: 28 },
+  log: { x: 526, y: 178, r: 29 },
+  ui: { x: 286, y: 178, r: 28 },
+  todos: { x: 196, y: 274, r: 28 },
+  workers: { x: 202, y: 404, r: 29 },
+  artifacts: { x: 300, y: 500, r: 29 },
+  ref: { x: 424, y: 522, r: 28 },
+  usage: { x: 534, y: 486, r: 28 },
+}
+
+const clipText = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s)
+
+const RING_ORDER = ["memory", "log", "ui", "todos", "workers", "artifacts", "ref", "usage"] as const
+
+const normalizeOrganLabel = (roleKey: string, rawName?: string): string => {
+  const canonical = CANONICAL_ORGAN_NAMES[roleKey]
+  if (!rawName || !rawName.trim()) return canonical ?? roleKey[0].toUpperCase() + roleKey.slice(1)
+  // Guard against legacy "Core" label for the Log organ.
+  if (roleKey === "log" && rawName.trim().toLowerCase() === "core") return "Log"
+  return rawName.trim()
+}
+
+export const formatScope = (threads: number[], send: number[], readOnly: boolean): { read: string; send: string } => {
+  const read =
+    threads.length === 0
+      ? "no read threads"
+      : threads.length <= 3
+        ? `read ${threads.map((t) => `#${t}`).join(", ")}`
+        : `read ${threads.length} threads`
+  const sendLabel =
+    readOnly || send.length === 0
+      ? "read-only"
+      : send.length <= 3
+        ? `send ${send.map((t) => `#${t}`).join(", ")}`
+        : `send ${send.length} threads`
+  return { read, send: sendLabel }
+}
+
+const inferMeshThreadId = (
+  organs: Record<string, number>,
+  clients: MeshClientGrant[],
+): number | undefined => {
+  if (Number.isInteger(organs.mesh) && organs.mesh > 1) return organs.mesh
+  const counts = new Map<number, number>()
+  const known = new Set(Object.values(organs))
+  for (const c of clients) {
+    for (const tid of c.send) {
+      if (tid > 1 && !known.has(tid)) {
+        counts.set(tid, (counts.get(tid) ?? 0) + 1)
+      }
+    }
+  }
+  let best: number | undefined
+  let bestCount = 0
+  for (const [tid, n] of counts) {
+    if (n > bestCount) {
+      best = tid
+      bestCount = n
+    }
+  }
+  return best
+}
+
+const prettyClientLabel = (id: string): { label: string; sub: string } => {
+  const lower = id.toLowerCase()
+  if (lower === "loggpt") return { label: "GPT", sub: `${id} :4749` }
+  if (lower === "log-claude") return { label: "Claude", sub: `${id} :4749` }
+  return { label: id, sub: ":4749" }
+}
+
+export function buildMeshGraph(
+  snapshot: MeshSnapshot | null,
+  windowOrgans: Partial<Record<string, number>> = {},
+): MeshGraph {
+  const mergedOrgans: Record<string, number> = {}
+  for (const [k, v] of Object.entries(windowOrgans)) {
+    if (typeof v === "number" && Number.isInteger(v) && v > 0) mergedOrgans[k] = v
+  }
+  for (const [k, v] of Object.entries(snapshot?.organs ?? {})) {
+    if (typeof v === "number" && Number.isInteger(v) && v > 0) mergedOrgans[k] = v
+  }
+
+  const organNames = snapshot?.organNames ?? {}
+  const clients = snapshot?.clients ?? []
+  const clientById = new Map<string, MeshClientGrant>(clients.map((c) => [c.id, c]))
+
+  const meshCid = inferMeshThreadId(mergedOrgans, clients)
+  const meshNodeId = meshCid ? String(meshCid) : "mesh"
+
+  const nodes: MeshNode[] = [
+    {
+      id: "1",
+      label: "Main",
+      role: "Root orchestrator",
+      zone: "core",
+      shape: "circle",
+      x: INTRANET_CX,
+      y: INTRANET_CY,
+      r: 33,
+      cid: 1,
+      status: "active",
+    },
+    {
+      id: meshNodeId,
+      label: normalizeOrganLabel("mesh", organNames[meshNodeId]),
+      role: ORGAN_DESCRIPTIONS.mesh,
+      zone: "hub",
+      shape: "circle",
+      x: 626,
+      y: INTRANET_CY,
+      r: 32,
+      ...(meshCid ? { cid: meshCid } : {}),
+      status: "active",
+    },
+  ]
+
+  // Place internal organs around Main.
+  const placedIds = new Set<string>(["1", meshNodeId])
+  const ringRoles: string[] = [...RING_ORDER]
+  for (const key of Object.keys(mergedOrgans)) {
+    if (key !== "mesh" && key !== "room" && !ringRoles.includes(key)) ringRoles.push(key)
+  }
+
+  let extraIdx = 0
+  for (const roleKey of ringRoles) {
+    const cid = mergedOrgans[roleKey]
+    if (!cid || cid === 1 || placedIds.has(String(cid))) continue
+    const id = String(cid)
+    placedIds.add(id)
+    const slot = ORGAN_SLOTS[roleKey] ?? {
+      x: INTRANET_CX + Math.cos((extraIdx++ * Math.PI) / 4 - 0.6) * 185,
+      y: INTRANET_CY + Math.sin((extraIdx * Math.PI) / 4 - 0.6) * 165,
+      r: 21,
+    }
+    nodes.push({
+      id,
+      label: normalizeOrganLabel(roleKey, organNames[id]),
+      role: ORGAN_DESCRIPTIONS[roleKey] ?? `${normalizeOrganLabel(roleKey)} organ`,
+      zone: "organ",
+      shape: "circle",
+      x: slot.x,
+      y: slot.y,
+      r: slot.r,
+      cid,
+      status: "idle",
+    })
+  }
+
+  // Execution substrate node.
+  const workersId = mergedOrgans.workers ? String(mergedOrgans.workers) : undefined
+  nodes.push({
+    id: "rexcel",
+    label: "Rexcel",
+    role: "Containers and background jobs",
+    zone: "worker",
+    shape: "circle",
+    x: 80,
+    y: 404,
+    r: 28,
+    external: true,
+    status: "idle",
+  })
+
+  // Build Accounts rail (x = 846): bind configured accounts against live mcp-grants clients,
+  // append any unmatched live clients, and separate active vs unconnected accounts cleanly.
+  const activeAccounts: { node: Omit<MeshNode, "x" | "y">; target: string; linkKind: MeshLinkKind }[] = []
+  const unconnectedAccounts: { node: Omit<MeshNode, "x" | "y">; target?: string; linkKind?: MeshLinkKind }[] = []
+  const claimedClients = new Set<string>()
+
+  if (snapshot?.accounts?.length) {
+    for (const spec of snapshot.accounts) {
+      const grantKey = spec.clientId ?? spec.id
+      const grant = clientById.get(grantKey)
+      if (grant) claimedClients.add(grant.id)
+
+      if (spec.kind === "host") {
+        activeAccounts.push({
+          node: {
+            id: spec.id,
+            label: clipText(spec.label, 20),
+            sub: clipText(spec.sub ?? "API host", 22),
+            role: spec.role ?? `${spec.label} model host`,
+            zone: "host",
+            shape: "pill",
+            r: 24,
+            w: 170,
+            h: 42,
+            external: true,
+            status: "active",
+          },
+          target: spec.target === "mesh" ? meshNodeId : (spec.target ?? "1"),
+          linkKind: "host",
+        })
+      } else if (grant) {
+        const scope = formatScope(grant.threads, grant.send, grant.readOnly)
+        const target =
+          spec.target === "mesh"
+            ? meshNodeId
+            : spec.target ?? (grant.send.includes(meshCid ?? -1) ? meshNodeId : String(grant.send[0] ?? grant.threads[0] ?? meshNodeId))
+        activeAccounts.push({
+          node: {
+            id: grant.id,
+            label: clipText(spec.label, 20),
+            sub: clipText(spec.sub ?? `${grant.id} :4749`, 22),
+            role: spec.role ?? `${spec.label} scoped MCP client`,
+            zone: "external",
+            shape: "pill",
+            r: 24,
+            w: 170,
+            h: 42,
+            external: true,
+            status: grant.readOnly ? "readonly" : "active",
+            scopeRead: scope.read,
+            scopeSend: scope.send,
+            clientId: grant.id,
+          },
+          target,
+          linkKind: "mcp",
+        })
+      } else {
+        unconnectedAccounts.push({
+          node: {
+            id: spec.id,
+            label: clipText(spec.label, 20),
+            sub: clipText(spec.sub ?? "unconnected", 22),
+            role: spec.role ?? `${spec.label} (not connected)`,
+            zone: "unconnected",
+            shape: "pill",
+            r: 20,
+            w: 170,
+            h: 36,
+            external: true,
+            status: "unconnected",
+          },
+        })
+      }
+    }
+  }
+
+  // Append any live MCP clients not already bound to a configured account.
+  for (const grant of clients) {
+    if (claimedClients.has(grant.id)) continue
+    const pretty = prettyClientLabel(grant.id)
+    const scope = formatScope(grant.threads, grant.send, grant.readOnly)
+    const target = grant.send.includes(meshCid ?? -1)
+      ? meshNodeId
+      : grant.send.length > 0
+        ? String(grant.send[0])
+        : meshNodeId
+    activeAccounts.push({
+      node: {
+        id: grant.id,
+        label: clipText(pretty.label, 20),
+        sub: clipText(grant.readOnly ? "read-only" : pretty.sub, 22),
+        role: grant.readOnly ? `${grant.id} scoped MCP client (read-only)` : `${grant.id} scoped MCP client`,
+        zone: "external",
+        shape: "pill",
+        r: 24,
+        w: 170,
+        h: 42,
+        external: true,
+        status: grant.readOnly ? "readonly" : "active",
+        scopeRead: scope.read,
+        scopeSend: scope.send,
+        clientId: grant.id,
+      },
+      target,
+      linkKind: "mcp",
+    })
+  }
+
+  // Ensure a Model Host anchor exists in generic mode (when no instance/mesh.json provided one).
+  if (!snapshot?.accounts?.length) {
+    activeAccounts.push({
+      node: {
+        id: "model-host",
+        label: "Model Host",
+        sub: "Active API",
+        role: "Configured thread and System One model API",
+        zone: "host",
+        shape: "pill",
+        r: 24,
+        w: 170,
+        h: 42,
+        external: true,
+        status: "active",
+      },
+      target: "1",
+      linkKind: "host",
+    })
+  }
+
+  // Lay out accounts vertically inside [96, 588] with clean breathing room.
+  const acctX = 846
+  const activeStep = activeAccounts.length > 4 ? 54 : 64
+  const unconnStep = unconnectedAccounts.length > 4 ? 46 : 54
+  const splitGap = activeAccounts.length > 0 && unconnectedAccounts.length > 0 ? 34 : 0
+  const totalAcctH =
+    Math.max(0, activeAccounts.length - 1) * activeStep +
+    splitGap +
+    Math.max(0, unconnectedAccounts.length - 1) * unconnStep
+  const acctStartY = Math.max(96, Math.round((VB_H - totalAcctH) / 2))
+
+  let curY = acctStartY
+  const links: MeshLink[] = []
+  const linkKeys = new Set<string>()
+  const addLink = (from: string, to: string, kind: MeshLinkKind, bend = 0) => {
+    if (from === to) return
+    const key = `${from}->${to}:${kind}`
+    if (linkKeys.has(key)) return
+    linkKeys.add(key)
+    links.push({ id: key, from, to, kind, bend })
+  }
+
+  activeAccounts.forEach((item, idx) => {
+    nodes.push({ ...item.node, x: acctX, y: curY })
+    const bend = item.linkKind === "host" ? 0.22 : idx === 0 ? 0.14 : idx === 1 ? 0.04 : -0.08
+    addLink(item.node.id, item.target, item.linkKind, bend)
+    curY += activeStep
+  })
+
+  let accountsSplitY: number | null = null
+  if (unconnectedAccounts.length > 0) {
+    if (activeAccounts.length > 0) {
+      accountsSplitY = curY - activeStep / 2 + splitGap / 2
+      curY += splitGap
+    }
+    unconnectedAccounts.forEach((item) => {
+      nodes.push({ ...item.node, x: acctX, y: curY })
+      curY += unconnStep
+    })
+  }
+
+  // Devices rail (x = 1082).
+  const devX = 1082
+  const activeMcpIds = activeAccounts.filter((a) => a.node.zone === "external" && a.node.status === "active").map((a) => a.node.id)
+  const hostId = activeAccounts.find((a) => a.node.zone === "host")?.node.id
+
+  const defaultDevices: MeshDeviceSpec[] = [
+    {
+      id: "dev-host",
+      label: "Host",
+      sub: ":4747 / :4749",
+      role: "Always-on Log server and MCP gateway",
+      links: [
+        ...activeMcpIds.map((to) => ({ to, kind: "device" as const })),
+        ...(hostId ? [{ to: hostId, kind: "device" as const }] : []),
+      ],
+    },
+    {
+      id: "dev-laptop",
+      label: "Laptop",
+      sub: "Workstation",
+      role: "Tailnet workstation connected to active accounts",
+      links: activeMcpIds.map((to) => ({ to, kind: "device" as const })),
+    },
+    {
+      id: "dev-phone",
+      label: "Phone",
+      sub: "Log PWA",
+      role: "Mobile client reaching Log and Mesh directly",
+      links: [{ to: "mesh", kind: "pwa" }],
+    },
+  ]
+
+  const deviceSpecs = snapshot?.devices?.length ? snapshot.devices : defaultDevices
+  const devYs =
+    deviceSpecs.length === 3
+      ? [180, 334, 520]
+      : deviceSpecs.map((_, i) => Math.round(160 + (i * 360) / Math.max(1, deviceSpecs.length - 1)))
+
+  const nodeIdsNow = new Set(nodes.map((n) => n.id))
+  deviceSpecs.forEach((dev, i) => {
+    nodes.push({
+      id: dev.id,
+      label: dev.label,
+      sub: dev.sub,
+      role: dev.role ?? dev.label,
+      zone: "device",
+      shape: "device",
+      x: devX,
+      y: devYs[i] ?? 334,
+      r: 24,
+      w: 118,
+      h: 46,
+      external: true,
+      status: "active",
+    })
+    nodeIdsNow.add(dev.id)
+  })
+
+  deviceSpecs.forEach((dev) => {
+    dev.links.forEach((lk, j) => {
+      const target = lk.to === "mesh" ? meshNodeId : lk.to
+      if (!nodeIdsNow.has(target)) return
+      const bend = lk.kind === "pwa" ? -0.52 : (j - (dev.links.length - 1) / 2) * 0.08
+      addLink(dev.id, target, lk.kind, bend)
+    })
+  })
+
+  // Internal Log intranet links.
+  addLink("1", meshNodeId, "mail", 0)
+  const logId = mergedOrgans.log ? String(mergedOrgans.log) : undefined
+  const uiId = mergedOrgans.ui ? String(mergedOrgans.ui) : undefined
+  for (const n of nodes) {
+    if (n.zone === "organ") addLink("1", n.id, "mail", 0)
+  }
+  if (logId && nodeIdsNow.has(logId)) {
+    addLink(meshNodeId, logId, "mail", 0.08)
+    if (uiId && nodeIdsNow.has(uiId)) addLink(uiId, logId, "mail", -0.06)
+    if (workersId && nodeIdsNow.has(workersId)) addLink(logId, workersId, "mail", 0.06)
+    addLink(logId, "rexcel", "worker", -0.14)
+  }
+  if (workersId && nodeIdsNow.has(workersId)) {
+    addLink(workersId, "rexcel", "worker", 0)
+  } else {
+    addLink("1", "rexcel", "worker", 0.1)
+  }
+
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  // Filter links so both endpoints always exist.
+  const validLinks = links.filter((l) => byId.has(l.from) && byId.has(l.to))
+
+  return {
+    width: VB_W,
+    height: VB_H,
+    meshNodeId,
+    nodes,
+    links: validLinks,
+    byId,
+    hasUnconnectedAccounts: unconnectedAccounts.length > 0,
+    accountsSplitY,
+  }
+}
+
+export function quadControl(a: Point, b: Point, bend = 0.16): Point {
+  const mx = (a.x + b.x) / 2
+  const my = (a.y + b.y) / 2
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  return { x: mx - dy * bend, y: my + dx * bend }
+}
+
+export function quadPoint(a: Point, b: Point, c: Point, t: number): Point {
+  const u = 1 - t
+  return {
+    x: u * u * a.x + 2 * u * t * c.x + t * t * b.x,
+    y: u * u * a.y + 2 * u * t * c.y + t * t * b.y,
+  }
+}
+
+export function quadPath(a: Point, b: Point, bend = 0): string {
+  if (Math.abs(bend) < 0.001) return `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`
+  const c = quadControl(a, b, bend)
+  return `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${c.x.toFixed(1)} ${c.y.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`
+}
+
+const rectOverlapArea = (
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  bx: number,
+  by: number,
+  bw: number,
+  bh: number,
+): number => {
+  const ox = Math.min(ax + aw, bx + bw) - Math.max(ax, bx)
+  const oy = Math.min(ay + ah, by + bh) - Math.max(ay, by)
+  return ox > 0 && oy > 0 ? ox * oy : 0
+}
+
+/**
+ * Deterministic obstacle-aware, collision-free placement for auto-expanding HTML streaming thought cards in
+ * stage coordinates. Evaluates perimeter candidate slots around each anchor node so cards land in open canvas
+ * margin (avoiding organ/account nodes), then separates any remaining card-to-card overlaps cleanly.
+ */
+export function layoutThoughtCards(
+  cards: ThoughtCardInput[],
+  stageW: number,
+  stageH: number,
+  pad = 12,
+  obstacles: ThoughtObstacle[] = [],
+): PlacedThoughtCard[] {
+  if (!cards.length || stageW < 120 || stageH < 120) return []
+  const gap = 10
+  const placed: (ThoughtCardInput & { x: number; y: number; width: number; height: number })[] = []
+  // Place left-to-right so left-ring nodes claim left margin and right-ring nodes claim right/center gutters without crossing leaders.
+  const ordered = [...cards].sort((a, b) => a.anchorX - b.anchorX || a.anchorY - b.anchorY)
+
+  for (const c of ordered) {
+    const w = Math.min(c.width, Math.max(150, stageW - pad * 2))
+    const h = Math.min(c.height, Math.max(54, stageH - pad * 2))
+    const margin = Math.max(20, c.anchorR + 18)
+
+    // Candidate slots: immediate cardinal/diagonal offsets around the anchor plus clean stage-edge margins.
+    const rawCandidates: Point[] = [
+      { x: c.anchorX - w - margin, y: c.anchorY - h / 2 },
+      { x: c.anchorX - w - margin, y: c.anchorY - h },
+      { x: c.anchorX - w - margin, y: c.anchorY },
+      { x: c.anchorX + margin, y: c.anchorY - h / 2 },
+      { x: c.anchorX + margin, y: c.anchorY - h },
+      { x: c.anchorX + margin, y: c.anchorY },
+      { x: c.anchorX - w / 2, y: c.anchorY - h - margin },
+      { x: c.anchorX - w / 2, y: c.anchorY + margin },
+      // Perimeter open-margin anchors (left rail, top/bottom center-right gutters between Intranet and Accounts)
+      { x: pad, y: pad },
+      { x: pad, y: Math.max(pad, c.anchorY - h / 2) },
+      { x: pad, y: stageH - h - pad },
+      { x: stageW * 0.52 - w / 2, y: pad },
+      { x: stageW * 0.52 - w / 2, y: stageH - h - pad },
+      { x: stageW * 0.36 - w / 2, y: stageH - h - pad },
+    ]
+
+    let bestX = pad
+    let bestY = pad
+    let bestScore = Number.POSITIVE_INFINITY
+
+    for (const cand of rawCandidates) {
+      const x = Math.max(pad, Math.min(stageW - w - pad, cand.x))
+      const y = Math.max(pad, Math.min(stageH - h - pad, cand.y))
+
+      // Heavy penalty for overlapping any graph node obstacle.
+      let nodePenalty = 0
+      for (const ob of obstacles) {
+        nodePenalty += rectOverlapArea(
+          x - 6,
+          y - 6,
+          w + 12,
+          h + 12,
+          ob.x - ob.rx,
+          ob.y - ob.ry,
+          ob.rx * 2,
+          ob.ry * 2,
+        )
+      }
+
+      // Very heavy penalty for overlapping already-placed cards.
+      let cardPenalty = 0
+      for (const prev of placed) {
+        cardPenalty += rectOverlapArea(
+          x - gap,
+          y - gap,
+          w + gap * 2,
+          h + gap * 2,
+          prev.x,
+          prev.y,
+          prev.width,
+          prev.height,
+        )
+      }
+
+      const dist = Math.hypot(x + w / 2 - c.anchorX, y + h / 2 - c.anchorY)
+      const score = cardPenalty * 60 + nodePenalty * 25 + dist
+      if (score < bestScore) {
+        bestScore = score
+        bestX = x
+        bestY = y
+      }
+    }
+
+    placed.push({ ...c, x: bestX, y: bestY, width: w, height: h })
+  }
+
+  // Final iterative AABB separation pass in case tight viewports caused minor card touches.
+  for (let pass = 0; pass < 16; pass++) {
+    let moved = false
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i]
+        const b = placed[j]
+        const ox = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + gap
+        const oy = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + gap
+        if (ox > 0 && oy > 0) {
+          moved = true
+          if (oy <= ox) {
+            const dir = a.y + a.height / 2 <= b.y + b.height / 2 ? -1 : 1
+            const shift = oy / 2
+            a.y += dir * shift
+            b.y -= dir * shift
+          } else {
+            const dir = a.x + a.width / 2 <= b.x + b.width / 2 ? -1 : 1
+            const shift = ox / 2
+            a.x += dir * shift
+            b.x -= dir * shift
+          }
+          a.x = Math.max(pad, Math.min(stageW - a.width - pad, a.x))
+          a.y = Math.max(pad, Math.min(stageH - a.height - pad, a.y))
+          b.x = Math.max(pad, Math.min(stageW - b.width - pad, b.x))
+          b.y = Math.max(pad, Math.min(stageH - b.height - pad, b.y))
+        }
+      }
+    }
+    if (!moved) break
+  }
+
+  return placed.map((b) => {
+    const cxBox = b.x + b.width / 2
+    const cyBox = b.y + b.height / 2
+    const clampedX = Math.max(b.x, Math.min(b.x + b.width, b.anchorX))
+    const clampedY = Math.max(b.y, Math.min(b.y + b.height, b.anchorY))
+    const dx = cxBox - b.anchorX
+    const dy = cyBox - b.anchorY
+    const dist = Math.hypot(dx, dy) || 1
+    return {
+      id: b.id,
+      x: Math.round(b.x),
+      y: Math.round(b.y),
+      width: Math.round(b.width),
+      height: Math.round(b.height),
+      lineX1: b.anchorX + (dx / dist) * b.anchorR,
+      lineY1: b.anchorY + (dy / dist) * b.anchorR,
+      lineX2: clampedX,
+      lineY2: clampedY,
+    }
+  })
+}
