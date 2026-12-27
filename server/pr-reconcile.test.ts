@@ -10,6 +10,7 @@ import {
 	PR_INTENT_LISTENER_ID,
 	createGithubPrReader,
 	createPrReconciler,
+	mapGhChecks,
 	mapGhPrJson,
 	parsePrHintsFromJob,
 	prIntentEventId,
@@ -715,4 +716,54 @@ describe("pr-reconcile lifecycle, durability, caching, and bounded escalation", 
 		assert.equal(calls, 1);
 		db.close();
 	});
+});
+
+it("mapGhChecks fails closed on skipped-only, unknown completed conclusion, stale green headSha, and missing/skipped required suites", () => {
+	const headA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+	const headB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+	// Explicit success passes.
+	assert.equal(
+		mapGhChecks([{ name: "check", status: "COMPLETED", conclusion: "SUCCESS", headSha: headA }], { expectedHead: headA, requiredChecks: ["check"] }),
+		"pass",
+	);
+
+	// Skipped-only or neutral-only or unknown completed conclusion MUST NOT pass.
+	assert.equal(mapGhChecks([{ name: "check", status: "COMPLETED", conclusion: "SKIPPED" }]), "unknown");
+	assert.equal(mapGhChecks([{ name: "check", status: "COMPLETED", conclusion: "NEUTRAL" }]), "unknown");
+	assert.equal(mapGhChecks([{ name: "check", status: "COMPLETED", conclusion: "MYSTERY_STATE" }]), "unknown");
+	assert.equal(mapGhChecks([{ name: "check", status: "COMPLETED", conclusion: "" }]), "unknown");
+
+	// Stale conclusion -> fail; stale green check bound to an older headSha -> unknown (never pass).
+	assert.equal(mapGhChecks([{ name: "check", status: "COMPLETED", conclusion: "STALE" }]), "fail");
+	assert.equal(
+		mapGhChecks([{ name: "check", status: "COMPLETED", conclusion: "SUCCESS", headSha: headB }], { expectedHead: headA }),
+		"unknown",
+	);
+	const staleObs = mapGhPrJson("mcembalest/log", {
+		number: 108,
+		headRefOid: headA,
+		state: "OPEN",
+		statusCheckRollup: [{ name: "check", status: "COMPLETED", conclusion: "SUCCESS", headSha: headB }],
+	});
+	assert.equal(staleObs?.checks, "unknown");
+
+	// Skipped or missing required suite MUST NOT pass even if another check succeeded.
+	assert.equal(
+		mapGhChecks(
+			[
+				{ name: "docs-typecheck", status: "COMPLETED", conclusion: "SUCCESS", headSha: headA },
+				{ name: "server-tests", status: "COMPLETED", conclusion: "SKIPPED", headSha: headA },
+			],
+			{ expectedHead: headA, requiredChecks: ["docs-typecheck", "server-tests"] },
+		),
+		"unknown",
+	);
+	assert.equal(
+		mapGhChecks(
+			[{ name: "docs-typecheck", status: "COMPLETED", conclusion: "SUCCESS", headSha: headA }],
+			{ expectedHead: headA, requiredChecks: ["docs-typecheck", "server-tests"] },
+		),
+		"unknown",
+	);
 });

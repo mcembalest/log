@@ -67,9 +67,12 @@ export interface ParsedJobPrHint {
 }
 
 export interface GhPrCheckNode {
+	name?: string;
+	context?: string;
 	status?: string;
 	conclusion?: string;
 	state?: string;
+	headSha?: string;
 }
 
 export interface GhPrReviewNode {
@@ -197,20 +200,55 @@ export const parsePrHintsFromJob = (job: JobPrReceipt, fallbackRepoSlug?: string
 	return [...seen.values()];
 };
 
-export const mapGhChecks = (rollup?: GhPrCheckNode[] | null): TodoPrChecks => {
+export interface MapGhChecksOpts {
+	expectedHead?: string;
+	requiredChecks?: string[];
+}
+
+export const mapGhChecks = (rollup?: GhPrCheckNode[] | null, opts?: MapGhChecksOpts): TodoPrChecks => {
 	if (!Array.isArray(rollup) || rollup.length === 0) return "unknown";
+	const expectedHead = opts?.expectedHead ? validSha(opts.expectedHead)?.toLowerCase() : undefined;
+	const passedNames = new Set<string>();
 	let hasPending = false;
+	let hasNonSuccess = false;
+	let successCount = 0;
 	for (const c of rollup) {
 		const st = String(c.status ?? c.state ?? "").toUpperCase();
 		const conc = String(c.conclusion ?? "").toUpperCase();
-		if (["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"].includes(conc) || ["FAILURE", "ERROR"].includes(st)) {
+		const checkHead = c.headSha ? validSha(c.headSha)?.toLowerCase() : undefined;
+		if (expectedHead && checkHead && checkHead !== expectedHead) {
+			// Stale check bound to a different commit SHA can never certify the candidate head.
+			hasNonSuccess = true;
+			continue;
+		}
+		if (["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"].includes(conc) || ["FAILURE", "ERROR"].includes(st)) {
 			return "fail";
 		}
 		if (["PENDING", "IN_PROGRESS", "QUEUED", "EXPECTED", "WAITING", "REQUESTED"].includes(st) || (!conc && st && st !== "COMPLETED" && st !== "SUCCESS")) {
 			hasPending = true;
+			continue;
+		}
+		// Strict explicit success only: SKIPPED, NEUTRAL, empty, or unknown conclusions never map to "pass".
+		const isExplicitSuccess =
+			(st === "COMPLETED" && conc === "SUCCESS") ||
+			(st === "SUCCESS" && (!conc || conc === "SUCCESS")) ||
+			(!st && conc === "SUCCESS");
+		if (isExplicitSuccess) {
+			successCount++;
+			const label = String(c.name ?? c.context ?? "").trim();
+			if (label) passedNames.add(label);
+		} else {
+			hasNonSuccess = true;
 		}
 	}
-	return hasPending ? "pending" : "pass";
+	if (hasPending) return "pending";
+	if (hasNonSuccess || successCount === 0) return "unknown";
+	if (opts?.requiredChecks?.length) {
+		for (const req of opts.requiredChecks) {
+			if (!passedNames.has(req)) return "unknown";
+		}
+	}
+	return "pass";
 };
 
 export const mapGhReview = (decision?: string | null, reviews?: GhPrReviewNode[] | null): Partial<TodoPrReview> | undefined => {
@@ -254,7 +292,7 @@ export const mapGhPrJson = (repo: string, raw: GhPrPayload): PrObservation | und
 	const state: TodoPrState =
 		ghState === "MERGED" ? "merged" : ghState === "CLOSED" ? "closed" : raw.isDraft ? "draft" : "open";
 	const mergeSha = validSha(raw.mergeCommit?.oid ?? undefined);
-	const checks = mapGhChecks(raw.statusCheckRollup);
+	const checks = mapGhChecks(raw.statusCheckRollup, { expectedHead: head });
 	const review = mapGhReview(raw.reviewDecision, raw.reviews);
 	const commitTrailers = extractCommitTrailers(raw.commits);
 	return {
