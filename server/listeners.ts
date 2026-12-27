@@ -76,7 +76,7 @@ export interface ListenerDeliverMeta {
 }
 export const listenerRequestId = (listenerId: number, thread: number, eventId: string): string =>
 	`listener:${listenerId}:${thread}:${eventId}`;
-const isPendingDelivery = (res: unknown): boolean =>
+export const isPendingDelivery = (res: unknown): boolean =>
 	Boolean(res && typeof res === "object" && ((res as { status?: unknown }).status === "pending" || (res as { pending?: unknown }).pending === true));
 export interface ListenerEvent {
 	id: string;
@@ -163,6 +163,7 @@ export const openListenerStore = (dbPath: string, { busyTimeout = 5000, home = l
 		cursor: db.prepare("UPDATE listeners SET cursor = ? WHERE id = ?"),
 		lastRun: db.prepare("UPDATE listeners SET last_run = ? WHERE id = ?"),
 		seen: db.prepare("SELECT 1 FROM listener_runs WHERE listener = ? AND event_id = ?"),
+		knownEvents: db.prepare("SELECT event_id FROM listener_runs WHERE listener = ?"),
 		run: db.prepare("INSERT INTO listener_runs (listener, event_id, at, matched, cost) VALUES (?, ?, ?, ?, ?)"),
 		stage: db.prepare("INSERT OR IGNORE INTO listener_runs (listener, event_id, at, matched, cost, note, request_id) VALUES (?, ?, ?, 2, 0, ?, ?)"),
 		pending: db.prepare("SELECT listener, event_id, at, note, request_id FROM listener_runs WHERE listener = ? AND matched = 2 ORDER BY at ASC, event_id ASC"),
@@ -205,6 +206,7 @@ export const openListenerStore = (dbPath: string, { busyTimeout = 5000, home = l
 		setCursor: (id: number, c: string) => q.cursor.run(String(c), id),
 		setLastRun: (id: number, t: number) => q.lastRun.run(t, id),
 		seen: (id: number, eid: string): boolean => !!q.seen.get(id, String(eid)),
+		knownEvents: (id: number): Set<string> => new Set((q.knownEvents.all(id) as Array<{ event_id: string }>).map((r) => r.event_id)),
 		// The event's dedupe row, and the cursor with it when given, in one transaction.
 		record: (id: number, eid: string, matched: number, at: number, cursor?: string) =>
 			tx(() => {
@@ -620,11 +622,13 @@ export const dailySource = ({
 	now = Date.now,
 	mailboxOf = mailbox,
 	congestionFor,
+	onDailyRound,
 }: {
 	db: DatabaseSync;
 	now?: () => number;
 	mailboxOf?: (thread: number) => unknown[];
 	congestionFor?: (thread: number) => string | null;
+	onDailyRound?: () => Promise<void> | void;
 }): ListenerSource => {
 	const events = new Map<string, DailyEvent>();
 	const maxEid = (thread: number): number => Number((db.prepare("SELECT coalesce(max(id), 0) AS m FROM entries WHERE conversation_id = ?").get(thread) as { m: number } | undefined)?.m ?? 0);
@@ -727,6 +731,11 @@ export const dailySource = ({
 			// Code first (docs/threads.md): skip seeded daily-round when nothing is new, nothing waits and no open todo is owned.
 			// Explicit thread-added reminders (name !== "daily-round") always wake at params.at.
 			if (isDailyRound(l) && !n && !mail && !open.length) return { ids: [], cursor: next };
+			if (isDailyRound(l) && onDailyRound) {
+				try {
+					await onDailyRound();
+				} catch {}
+			}
 			events.set(id, { id, from: "daily", subject: parts.join(", "), snippet: "", date: new Date(t).toISOString(), n, since: c.at ?? t, counts: parts.join(", "), open });
 			return { ids: [id], cursor: next };
 		},

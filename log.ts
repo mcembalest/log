@@ -59,6 +59,7 @@ import { secrets } from "./server/secrets.ts";
 import { createPluginRegistry } from "./server/plugins.ts";
 import { scopedMcp } from "./server/scoped-mcp.ts";
 import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
+import { createGithubPrReader, createPrReconciler, gitOriginRepoSlug, type PrReconciler } from "./server/pr-reconcile.ts";
 import { rawView } from "./artifacts/raw.ts";
 import { contextView } from "./harness/context.ts";
 import { CLI as TAILSCALE, startTailnet } from "./server/tailnet.ts";
@@ -183,6 +184,7 @@ const congestionContext = () => {
 	} catch {}
 	return { titles, todoOwners, root: root?.id ?? MAIN };
 };
+let prReconciler: PrReconciler | undefined;
 const listenerSources = {
 	software: softwareSource(),
 	daily: dailySource({
@@ -190,6 +192,9 @@ const listenerSources = {
 		congestionFor: (thread) => {
 			const c = congestionContext();
 			return ownerCongestionSignal(thread, { home, dbPath, root: c.root, titles: c.titles, todoOwners: c.todoOwners }).signal;
+		},
+		onDailyRound: async () => {
+			await prReconciler?.reconcile({ includeGithub: true }).catch((e) => console.log("log: pr reconcile (daily) failed", e));
 		},
 	}),
 };
@@ -687,20 +692,57 @@ const markTodo = async (job) => {
 		doc.items = withError(doc.items ?? [], job.todo, error ?? undefined);
 	}, ctx);
 };
+const deliverLatentEvent = async (thread: number, text: string, meta?: { requestId?: string }) => {
+	const conv = await harness.conversation(thread, ctx).catch(() => undefined);
+	if (!conv) throw new Error(`thread ${thread} is gone`);
+	return conv.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp", ...(meta?.requestId ? { requestId: meta.requestId } : {}) }, ctx);
+};
+prReconciler = createPrReconciler({
+	store: listenerStore,
+	rootId: root.id,
+	readTodos: () => todos,
+	commitTodos: async (fn) => {
+		await root.commit(async (tx) => {
+			const doc = await tx.doc(Todos, root.id);
+			const r = fn(doc.items ?? []);
+			if (!r.changed) return;
+			const rev = (doc.rev ?? 0) + 1;
+			doc.items = r.items;
+			doc.rev = rev;
+			if (r.changedIds.length) doc.revs = { ...(doc.revs ?? {}), ...Object.fromEntries(r.changedIds.map((id) => [id, rev])) };
+		}, ctx);
+	},
+	deliver: deliverLatentEvent,
+	github: createGithubPrReader(),
+	defaultRepos: async () => {
+		const slug = await gitOriginRepoSlug(dir);
+		return slug ? [slug] : [];
+	},
+});
+setTimeout(() => {
+	prReconciler?.drainPending().catch((e) => console.log("log: pr pending drain failed", e));
+	prReconciler?.reconcile({ includeGithub: true }).catch((e) => console.log("log: pr reconcile (startup) failed", e));
+}, 5_000).unref();
+
 startSweep(async (job) => {
 	await tellJob(job);
-	if (job.outcome === "DONE") landRoutine(job, home);
+	if (job.outcome === "DONE") {
+		landRoutine(job, home);
+		await prReconciler?.onJobDone(job).catch((e) => console.log("log: pr reconcile (job) failed", e));
+	}
 	await markTodo(job);
 }, home);
 
 // Gate time-out (todos.ts sweepGates): every 10 minutes a gate older than parkDays (7) is parked
 // silently (listed apart, out of the cap and the menu bar's count). The Sunday weekly review is the one asker.
-const sweep = () =>
-	root.commit(async (tx) => {
+const sweep = async () => {
+	await root.commit(async (tx) => {
 		const doc = await tx.doc(Todos, root.id);
 		const r = sweepGates(doc.items ?? [], Date.now(), gateConfig(home));
 		if (r.changed) doc.items = r.items;
 	}, ctx);
+	await prReconciler?.reconcile({ includeGithub: false });
+};
 // The user's taps the Todos thread left PENDING_MS without acting on turn into "not handled" (expirePending, todos.ts).
 const expire = () =>
 	todos.some((t) => t.pending) &&
@@ -816,11 +858,7 @@ startListeners({
 	store: listenerStore,
 	sources: listenerSources,
 	shouldSkip: (l) => isThreadMuted(l.thread, workspaceTree(), home).muted,
-	deliver: async (thread, text, meta) => {
-		const conv = await harness.conversation(thread, ctx).catch(() => undefined);
-		if (!conv) throw new Error(`thread ${thread} is gone`);
-		return conv.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp", ...(meta?.requestId ? { requestId: meta.requestId } : {}) }, ctx);
-	},
+	deliver: deliverLatentEvent,
 });
 
 // The cost gate (cost-items.ts costGates): once a minute, a todo whose cost (GET /api/cost/items)
