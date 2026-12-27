@@ -228,6 +228,8 @@ export interface FlexibleTimeTick {
 export interface FlexibleTimeMapper {
   /** Monotone mapping from timestamp -> screen coordinate within `[rangeStart, rangeEnd]`. */
   toPos: (t: number) => number
+  /** Inverse mapping from screen coordinate -> timestamp (for cursor-anchored zoom). */
+  toTime: (pos: number) => number
   /** Ordered phase / boundary ticks with real timestamps and elapsed durations between ticks. */
   ticks: FlexibleTimeTick[]
   /** Unscaled flexible span from `flexibleTimeScale`. */
@@ -268,13 +270,16 @@ export function buildFlexibleTimeMapper(
   rangeStart: number,
   rangeEnd: number,
   maxTicks = 5,
+  warp = 1,
 ): FlexibleTimeMapper {
+  const w = Math.max(0, Math.min(1, Number.isFinite(warp) ? warp : 1))
   const unique = [...new Set(times.filter((t) => Number.isFinite(t)))].sort((a, b) => a - b)
   const span = Math.max(1, rangeEnd - rangeStart)
 
   if (unique.length === 0) {
     return {
       toPos: () => rangeStart + span * 0.5,
+      toTime: () => Date.now(),
       ticks: [],
       rawSpan: 0,
       sortedTimes: [],
@@ -284,22 +289,29 @@ export function buildFlexibleTimeMapper(
     const only = unique[0]
     return {
       toPos: (t) => (t < only ? rangeStart : t > only ? rangeEnd : rangeStart + span * 0.5),
+      toTime: () => only,
       ticks: [{ at: only, pos: rangeStart + span * 0.5, label: fmtShortStamp(only, 0), elapsed: null }],
       rawSpan: 0,
       sortedTimes: unique,
     }
   }
 
+  const tMin = unique[0]
+  const tMax = unique[unique.length - 1]
+  const tSpan = Math.max(1, tMax - tMin)
   const rawMap = flexibleTimeScale(unique, 0)
-  const rawMax = Math.max(1, rawMap.get(unique[unique.length - 1]) ?? 1)
-  const scaled = unique.map((t) => rangeStart + ((rawMap.get(t) ?? 0) / rawMax) * span)
+  const rawMax = Math.max(1, rawMap.get(tMax) ?? 1)
+  const scaled = unique.map((t) => {
+    const lin = rangeStart + ((t - tMin) / tSpan) * span
+    const flx = rangeStart + ((rawMap.get(t) ?? 0) / rawMax) * span
+    return lin * (1 - w) + flx * w
+  })
 
   const toPos = (t: number): number => {
     if (!Number.isFinite(t)) return rangeStart
-    if (t <= unique[0]) return scaled[0]
+    if (t <= tMin) return scaled[0]
     const last = unique.length - 1
-    if (t >= unique[last]) return scaled[last]
-    // Binary search for bracketing interval [lo, lo + 1]
+    if (t >= tMax) return scaled[last]
     let lo = 0
     let hi = last
     while (lo + 1 < hi) {
@@ -311,6 +323,22 @@ export function buildFlexibleTimeMapper(
     const dt = unique[hi] - unique[lo]
     const frac = dt > 0 ? (t - unique[lo]) / dt : 0
     return scaled[lo] + frac * (scaled[hi] - scaled[lo])
+  }
+
+  const toTime = (pos: number): number => {
+    if (!Number.isFinite(pos) || pos <= scaled[0]) return tMin
+    const last = scaled.length - 1
+    if (pos >= scaled[last]) return tMax
+    let lo = 0
+    let hi = last
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1
+      if (scaled[mid] <= pos) lo = mid
+      else hi = mid
+    }
+    const dp = scaled[hi] - scaled[lo]
+    const frac = dp > 0 ? (pos - scaled[lo]) / dp : 0
+    return unique[lo] + frac * (unique[hi] - unique[lo])
   }
 
   // Pick up to `maxTicks` visually well-spaced ticks including start and end.
@@ -334,7 +362,7 @@ export function buildFlexibleTimeMapper(
   chosenIndices.push(unique.length - 1)
   chosenIndices.sort((a, b) => a - b)
 
-  const totalMs = unique[unique.length - 1] - unique[0]
+  const totalMs = tMax - tMin
   const ticks: FlexibleTimeTick[] = chosenIndices.map((idx, i) => ({
     at: unique[idx],
     pos: scaled[idx],
@@ -344,6 +372,7 @@ export function buildFlexibleTimeMapper(
 
   return {
     toPos,
+    toTime,
     ticks,
     rawSpan: rawMax,
     sortedTimes: unique,

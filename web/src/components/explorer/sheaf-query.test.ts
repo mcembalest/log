@@ -1,0 +1,130 @@
+import { describe, expect, it } from "bun:test"
+import {
+  computeActivityHistogram,
+  MIN_WINDOW_SPAN_MS,
+  parseDurationMs,
+  parseTimelineQuery,
+  removeQueryChip,
+  slideTimeWindow,
+  toggleQueryToken,
+  zoomTimeWindow,
+} from "./sheaf-query"
+import type { SheafData } from "./sheaf-layout"
+import { buildFlexibleTimeMapper } from "./visual-grammar"
+
+describe("sheaf-query: structured general query parser", () => {
+  it("parses room, kind, app, state, truth, has, last, quoted values, and free text", () => {
+    const q = parseTimelineQuery('room:"Music Videos" kind:request app:claude state:running truth:incorporated has:workers last:6h graceland')
+    expect(q.rooms).toEqual(["music videos"])
+    expect(q.kinds).toEqual(["request"])
+    expect(q.apps).toEqual(["claude"])
+    expect(q.states).toEqual(["running"])
+    expect(q.truths).toEqual(["incorporated"])
+    expect(q.has).toEqual(["workers"])
+    expect(q.lastMs).toBe(6 * 3_600_000)
+    expect(q.terms).toEqual(["graceland"])
+    expect(q.chips.length).toBe(7)
+  })
+
+  it("maps ask/report/fyi aliases cleanly and toggles/removes chips", () => {
+    expect(parseTimelineQuery("kind:ask kind:report kind:fyi").kinds).toEqual(["request", "support", "context"])
+    expect(parseDurationMs("15m")).toBe(900_000)
+    expect(parseDurationMs("2.5h")).toBe(9_000_000)
+    expect(parseDurationMs("3d")).toBe(3 * 86_400_000)
+
+    const added = toggleQueryToken("sheaf", "kind", "request")
+    expect(added).toBe("sheaf kind:request")
+    const removed = toggleQueryToken(added, "kind", "request")
+    expect(removed).toBe("sheaf")
+    expect(removeQueryChip('room:"Log room" kind:support', 'room:"Log room"')).toBe("kind:support")
+  })
+})
+
+describe("sheaf-query: smooth zoom, slide, and warp invariants", () => {
+  const bounds = { start: 1_700_000_000_000, end: 1_700_000_000_000 + 24 * 3_600_000 }
+
+  it("zooms around anchor timestamp without drifting or violating bounds", () => {
+    const anchor = bounds.start + 18 * 3_600_000 // 75% into the day
+    const z1 = zoomTimeWindow(bounds, anchor, 0.5, bounds)
+    expect(z1.end - z1.start).toBeCloseTo(12 * 3_600_000, -3)
+    // Anchor remains at 75% of the zoomed window
+    expect((anchor - z1.start) / (z1.end - z1.start)).toBeCloseTo(0.75, 2)
+    expect(z1.start).toBeGreaterThanOrEqual(bounds.start)
+    expect(z1.end).toBeLessThanOrEqual(bounds.end)
+
+    // Extreme zoom respects minimum 1-minute span
+    const tiny = zoomTimeWindow(bounds, anchor, 1e-6, bounds)
+    expect(tiny.end - tiny.start).toBe(MIN_WINDOW_SPAN_MS)
+  })
+
+  it("slides smoothly while preserving span and clamping cleanly to bounds", () => {
+    const win = { start: bounds.start + 6 * 3_600_000, end: bounds.start + 12 * 3_600_000 }
+    const right = slideTimeWindow(win, 20 * 3_600_000, bounds)
+    expect(right.end).toBe(bounds.end)
+    expect(right.end - right.start).toBe(6 * 3_600_000)
+
+    const left = slideTimeWindow(win, -20 * 3_600_000, bounds)
+    expect(left.start).toBe(bounds.start)
+    expect(left.end - left.start).toBe(6 * 3_600_000)
+  })
+
+  it("buildFlexibleTimeMapper preserves monotonicity and accurate toTime inverse across warp in [0, 1]", () => {
+    const t0 = bounds.start
+    const times = [t0, t0 + 10 * 60_000, t0 + 20 * 60_000, t0 + 18 * 3_600_000, bounds.end]
+    for (const warp of [0, 0.35, 0.7, 1]) {
+      const m = buildFlexibleTimeMapper(times, 100, 900, 5, warp)
+      let prev = -Infinity
+      for (const t of times) {
+        const p = m.toPos(t)
+        expect(p).toBeGreaterThan(prev)
+        prev = p
+        // Round-trip inverse stays accurate for cursor-anchored zoom
+        expect(Math.abs(m.toTime(p) - t)).toBeLessThan(1000)
+      }
+    }
+    // Linear (warp=0) places t0+18h at 75% of [100,900] = 700, while Flex (warp=1) compresses the 18h gap.
+    const lin = buildFlexibleTimeMapper(times, 100, 900, 5, 0)
+    const flx = buildFlexibleTimeMapper(times, 100, 900, 5, 1)
+    expect(lin.toPos(t0 + 18 * 3_600_000)).toBeCloseTo(700, 0)
+    expect(flx.toPos(t0 + 20 * 60_000)).toBeGreaterThan(lin.toPos(t0 + 20 * 60_000) + 100)
+  })
+
+  it("computes activity histogram bins across turns, edges, and workers", () => {
+    const data: SheafData = {
+      since: bounds.start,
+      now: bounds.end,
+      days: 1,
+      root: 1,
+      nodes: [
+        {
+          id: 1,
+          title: "Main",
+          home: null,
+          room: true,
+          state: "idle",
+          turns: [{ at: bounds.start + 3_600_000, side: "in", w: 1 }],
+          turnCount: 1,
+          usd: 0,
+          lastAt: bounds.start + 3_600_000,
+          openTodos: 0,
+          gates: 0,
+          queuedMail: 0,
+          runningWorkers: 0,
+          waits: 0,
+        },
+      ],
+      workers: [{ id: "w1", thread: 1, name: "job", status: "done", started: bounds.end - 3_600_000, ended: bounds.end - 1_800_000, cost: 0 }],
+      edges: [{ id: "e1", from: 1, to: 1, at: bounds.start + 12 * 3_600_000, kind: "ask", truth: "incorporated" }],
+      counts: {
+        states: { running: 0, gated: 0, blocked: 0, idle: 1, muted: 0 },
+        truths: { incorporated: 1, read: 0, submitted: 0, queued: 0, unknown: 0 },
+        activeWorkers: 0,
+      },
+    }
+    const bins = computeActivityHistogram(data, 24)
+    expect(bins.length).toBe(24)
+    expect(bins.reduce((s, b) => s + b.turns, 0)).toBe(1)
+    expect(bins.reduce((s, b) => s + b.edges, 0)).toBe(1)
+    expect(bins.reduce((s, b) => s + b.workers, 0)).toBe(1)
+  })
+})

@@ -98,10 +98,37 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 			if (!Number.isInteger(parsed) || parsed <= 0) return bad(res, "room: a positive room id");
 			room = parsed;
 		}
-		const key = room !== undefined ? `sheaf:${days}:r${room}` : `sheaf:${days}`;
+		const rawSince = url.searchParams.get("since");
+		const rawUntil = url.searchParams.get("until");
+		let since: number | undefined;
+		let until: number | undefined;
+		if ((rawSince !== null && rawSince !== "") || (rawUntil !== null && rawUntil !== "")) {
+			const s = Number(rawSince ?? NaN);
+			const u = Number(rawUntil ?? NaN);
+			if (!Number.isFinite(s) || !Number.isFinite(u) || s <= 0 || u <= s) {
+				return bad(res, "since/until: valid epoch ms with since < until");
+			}
+			since = Math.round(s);
+			until = Math.round(u);
+		}
+		const rangeKey =
+			since !== undefined && until !== undefined
+				? `w${Math.round(since / 15_000)}-${Math.round(until / 15_000)}`
+				: `d${days}`;
+		const key = room !== undefined ? `sheaf:${rangeKey}:r${room}` : `sheaf:${rangeKey}`;
 		try {
 			const { value, state, ms } = await swr(key, 15_000, fresh, async () =>
-				sheaf({ dbPath: c.dbPath, home: c.home, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), days, root: c.root, room }),
+				sheaf({
+					dbPath: c.dbPath,
+					home: c.home,
+					rooms: c.rooms(),
+					items: c.items(),
+					todos: await c.allTodos().catch(() => []),
+					days,
+					root: c.root,
+					room,
+					...(since !== undefined && until !== undefined ? { since, until } : {}),
+				}),
 			);
 			res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
 			return c.json(req, res, value), true;

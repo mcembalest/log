@@ -507,6 +507,25 @@ test("room-scoped sheaf rejects unknown/non-room IDs cleanly in API and HTTP rou
 		assert.equal((roomHttp.body as any).scope.kind, "room");
 		assert.equal((roomHttp.body as any).scope.roomId, 10);
 		assert.equal((roomHttp.body as any).nodes.length, 2);
+
+		// General time-window query (?since=&until=) validation & historical slice recovery
+		const badRange = await callHttp("?since=2000&until=1000");
+		assert.equal(badRange.status, 400);
+
+		const now = Date.now();
+		const oldAt = now - 3 * 86_400_000;
+		const insBb = db.prepare(
+			`INSERT INTO blackboard (topic, from_thread, to_thread, kind, text, refs, status, created_at) VALUES ('t', ?, ?, ?, ?, '[]', 'read', ?)`,
+		);
+		insBb.run(1, 11, "ask", "old-window-edge", oldAt);
+		for (let i = 0; i < 150; i++) {
+			insBb.run(1, 20, "fyi", `new-edge-${i}`, now - (150 - i) * 1000);
+		}
+		const sliced = await callHttp(`?since=${oldAt - 600_000}&until=${oldAt + 600_000}&fresh=1`);
+		assert.equal(sliced.status, 200);
+		const slicedEdges = (sliced.body as any).edges as Array<{ preview?: string }>;
+		assert.equal(slicedEdges.some((e) => e.preview?.includes("old-window-edge")), true);
+		assert.equal(slicedEdges.length, 1);
 	} finally {
 		db.close();
 		rmSync(dir, { recursive: true, force: true });

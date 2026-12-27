@@ -308,6 +308,8 @@ export const sheaf = ({
 	days = 7,
 	root = 1,
 	room,
+	since: sinceArg,
+	until: untilArg,
 }: {
 	dbPath: string;
 	home?: string;
@@ -317,9 +319,21 @@ export const sheaf = ({
 	days?: number;
 	root?: number;
 	room?: number;
+	since?: number;
+	until?: number;
 }): SheafData => {
-	const now = Date.now();
-	const since = now - days * DAY;
+	const wallNow = Date.now();
+	const hasExplicitRange =
+		typeof sinceArg === "number" &&
+		typeof untilArg === "number" &&
+		Number.isFinite(sinceArg) &&
+		Number.isFinite(untilArg) &&
+		untilArg > sinceArg;
+	const now = hasExplicitRange ? Math.min(wallNow, Math.round(untilArg)) : wallNow;
+	const since = hasExplicitRange
+		? Math.max(now - 90 * DAY, Math.min(now - 60_000, Math.round(sinceArg)))
+		: now - days * DAY;
+	const effectiveDays = hasExplicitRange ? Math.max(1 / 24, Number(((now - since) / DAY).toFixed(3))) : days;
 	const today = localToday(now);
 	const isRoom = new Set(rooms.map((r) => r.id));
 	const seeds: Array<{ id: number; title: string; home: number | null; room: boolean; type?: string; path?: string }> = [
@@ -353,6 +367,7 @@ export const sheaf = ({
 		};
 
 		const firstId = findFirstId(db, since);
+		const lastId = hasExplicitRange ? findFirstId(db, now + 60_000) : Number.MAX_SAFE_INTEGER;
 
 		// 1. Live active submissions (running / placed / queued) + done answers for truth resolution
 		const activeSubs = new Set<number>();
@@ -410,9 +425,12 @@ export const sheaf = ({
 					        json_extract(record, '$.cel') AS cel
 					 FROM runs
 					 WHERE kind IN ('job', 'run') AND thread IS NOT NULL AND CAST(thread AS INTEGER) IN (${subsitePh})
-					   AND (started >= ? OR ended IS NULL OR lower(coalesce(status, '')) IN ('running', 'queued'))
+					   AND started <= ?
+					   AND (started >= ? OR ended IS NULL OR ended >= ? OR lower(coalesce(status, '')) IN ('running', 'queued'))
 					 ORDER BY started DESC LIMIT ?`,
 					...subsiteIds,
+					now,
+					since,
 					since,
 					MAX_WORKERS + 1,
 				)
@@ -422,8 +440,11 @@ export const sheaf = ({
 					        json_extract(record, '$.cel') AS cel
 					 FROM runs
 					 WHERE kind IN ('job', 'run') AND thread IS NOT NULL
-					   AND (started >= ? OR ended IS NULL OR lower(coalesce(status, '')) IN ('running', 'queued'))
+					   AND started <= ?
+					   AND (started >= ? OR ended IS NULL OR ended >= ? OR lower(coalesce(status, '')) IN ('running', 'queued'))
 					 ORDER BY started DESC LIMIT ?`,
+					now,
+					since,
 					since,
 					MAX_WORKERS + 1,
 				);
@@ -487,13 +508,14 @@ export const sheaf = ({
 			        json_extract(record, '$.details.artifact.id') AS art_id,
 			        json_extract(record, '$.details.artifact.version') AS art_ver
 			 FROM entries
-			 WHERE id >= ?
+			 WHERE id >= ? AND id <= ?
 			   AND (
 			     json_extract(record, '$.kind') IN ('log.user', 'log.third', 'log.event')
 			     OR json_extract(record, '$.model[0].role') = 'assistant'
 			     OR json_extract(record, '$.details.artifact.id') IS NOT NULL
 			   )`,
 			firstId,
+			lastId,
 		)) {
 			const cid = Number(r.cid);
 			if (!known.has(cid)) continue;
@@ -504,12 +526,12 @@ export const sheaf = ({
 
 			if (r.art_id != null && r.art_ver != null) {
 				const at = Number(r.model_ts ?? r.data_at ?? now);
-				pushWrite(cid, id, at, `artifact:${r.art_id} v${r.art_ver}`);
+				if (at <= now) pushWrite(cid, id, at, `artifact:${r.art_id} v${r.art_ver}`);
 			}
 
 			if (role === "assistant") {
 				const ts = Number(r.model_ts ?? 0);
-				if (ts < since) continue;
+				if (ts < since || ts > now) continue;
 				let seqs = assistantSeqByThread.get(cid);
 				if (!seqs) assistantSeqByThread.set(cid, (seqs = []));
 				seqs.push(commitSeq);
@@ -527,7 +549,7 @@ export const sheaf = ({
 
 			if (kind === "log.user" || kind === "log.third" || kind === "log.event") {
 				const ts = Number(r.data_at ?? 0);
-				if (ts < since) continue;
+				if (ts < since || ts > now) continue;
 				const len = Number(r.data_len ?? 0);
 				const w = len >= 320 ? 3 : len >= 80 ? 2 : 1;
 				let list = rawTurns.get(cid);
@@ -644,25 +666,48 @@ export const sheaf = ({
 		const matchedEntryIds = new Set<number>();
 
 		const rawBbRows = subsite
-			? all(
-					`SELECT id, from_thread, to_thread, kind, substr(text, 1, 160) AS text, refs, status, created_at
-					 FROM blackboard
-					 WHERE to_thread IS NOT NULL AND (from_thread IN (${subsitePh}) OR to_thread IN (${subsitePh}))
-					   AND (created_at >= ? OR status IN ('open', 'plugged', 'woken', 'submitted'))
-					 ORDER BY created_at DESC LIMIT ?`,
-					...subsiteIds,
-					...subsiteIds,
-					since,
-					MAX_EDGES + 1,
-				)
-			: all(
-					`SELECT id, from_thread, to_thread, kind, substr(text, 1, 160) AS text, refs, status, created_at
-					 FROM blackboard
-					 WHERE to_thread IS NOT NULL AND (created_at >= ? OR status IN ('open', 'plugged', 'woken', 'submitted'))
-					 ORDER BY created_at DESC LIMIT ?`,
-					since,
-					MAX_EDGES + 1,
-				);
+			? hasExplicitRange
+				? all(
+						`SELECT id, from_thread, to_thread, kind, substr(text, 1, 160) AS text, refs, status, created_at
+						 FROM blackboard
+						 WHERE to_thread IS NOT NULL AND (from_thread IN (${subsitePh}) OR to_thread IN (${subsitePh}))
+						   AND created_at >= ? AND created_at <= ?
+						 ORDER BY created_at DESC LIMIT ?`,
+						...subsiteIds,
+						...subsiteIds,
+						since,
+						now,
+						MAX_EDGES + 1,
+					)
+				: all(
+						`SELECT id, from_thread, to_thread, kind, substr(text, 1, 160) AS text, refs, status, created_at
+						 FROM blackboard
+						 WHERE to_thread IS NOT NULL AND (from_thread IN (${subsitePh}) OR to_thread IN (${subsitePh}))
+						   AND (created_at >= ? OR status IN ('open', 'plugged', 'woken', 'submitted'))
+						 ORDER BY created_at DESC LIMIT ?`,
+						...subsiteIds,
+						...subsiteIds,
+						since,
+						MAX_EDGES + 1,
+					)
+			: hasExplicitRange
+				? all(
+						`SELECT id, from_thread, to_thread, kind, substr(text, 1, 160) AS text, refs, status, created_at
+						 FROM blackboard
+						 WHERE to_thread IS NOT NULL AND created_at >= ? AND created_at <= ?
+						 ORDER BY created_at DESC LIMIT ?`,
+						since,
+						now,
+						MAX_EDGES + 1,
+					)
+				: all(
+						`SELECT id, from_thread, to_thread, kind, substr(text, 1, 160) AS text, refs, status, created_at
+						 FROM blackboard
+						 WHERE to_thread IS NOT NULL AND (created_at >= ? OR status IN ('open', 'plugged', 'woken', 'submitted'))
+						 ORDER BY created_at DESC LIMIT ?`,
+						since,
+						MAX_EDGES + 1,
+					);
 		const bbCut = rawBbRows.length > MAX_EDGES;
 		const bbRows = bbCut ? rawBbRows.slice(0, MAX_EDGES) : rawBbRows;
 
@@ -955,7 +1000,7 @@ export const sheaf = ({
 		return {
 			since,
 			now,
-			days,
+			days: effectiveDays,
 			root,
 			scope,
 			truncation: {
