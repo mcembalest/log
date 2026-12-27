@@ -67,16 +67,16 @@ test("fkit-reuse and fkit-calls compute cache hits, avoided seconds/hours, and a
 				claude_session: "sess-2",
 				cwd: "/tmp/proj",
 			}),
-			// Cache hit with explicit avoided fields (measured)
+			// Cache hit with calls.py timestamp reused string + reused_seconds/reused_usd (measured)
 			JSON.stringify({
 				time: "2027-02-15T10:10:00Z",
 				fn: "render",
 				status: 0,
-				reused: true,
-				seconds: 0.05,
-				usd: 0.0,
-				avoided_seconds: 12.0,
-				avoided_usd: 0.08,
+				reused: "2027-02-15T09:55:00",
+				seconds: 0,
+				usd: 0,
+				reused_seconds: 12.0,
+				reused_usd: 0.08,
 				key: "k2",
 				thread: 42,
 				caller: "agent",
@@ -346,4 +346,53 @@ test("selectPromotionAlerts enforces dedup, cooldown, new-evidence break, cap, a
 	const pass4 = selectPromotionAlerts(grown, pass3.nextHistory, { now: now + 3 * 86_400_000, maxPerRun: 2 });
 	assert.equal(pass4.emit, true);
 	assert.deepEqual(pass4.selected.map((c) => c.id), ["c1"]);
+});
+
+test("fkit-promote parses exact fk scripts --json {scripts, patterns} output with numeric thread counts", () => {
+	const clusters = parseFkitScripts({
+		scripts: [{ path: "/tmp/helper.py", distinct: 3, runs: 5 }],
+		patterns: [
+			{
+				skeleton: "codemode[bash] - -> text/txt",
+				source: "log-codemode",
+				sig: "- -> text/txt",
+				runs: 161,
+				distinct: 161,
+				threads: 24,
+				total_seconds: 3633.7,
+				avg_seconds: 22.6,
+				score: 585025.7,
+				sample_id: "e1001",
+				sample_cmd: "await tools.bash({ command: 'ls' })",
+				last: 1798354573.28,
+			},
+			{
+				skeleton: "python3 - <<'PY'",
+				source: "log-codemode-bash",
+				sig: "- -> text",
+				runs: 60,
+				distinct: 1,
+				threads: 13,
+				total_seconds: 1412.9,
+				avg_seconds: 23.5,
+				score: 84774.0,
+				sample_id: "e1002.1",
+				sample_cmd: "python3 - <<'PY'",
+				last: 1798354832.748,
+			},
+		],
+	});
+
+	const ranked = rankPromotionCandidates(clusters, { minCount: 3, limit: 10 });
+	assert.equal(ranked.length, 2);
+	assert.equal(ranked[0].kind, "codemode");
+	assert.equal(ranked[0].source, "log-codemode");
+	assert.equal(ranked[0].threadCount, 24);
+	assert.equal(ranked[0].wallSecs, 3633.7);
+	assert.equal(ranked[0].wallStatus, "measured");
+	assert.equal(ranked[0].usdStatus, "unknown");
+	assert.equal(ranked[0].sampleId, "e1001");
+	assert.equal(ranked[1].kind, "bash");
+	assert.equal(ranked[1].threadCount, 13);
+	assert.ok(ranked[0].score > ranked[1].score);
 });
