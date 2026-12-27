@@ -1,7 +1,163 @@
-// Shared AST dataflow graph types for Codemode wiring diagrams.
-import type { CodemodeCall } from "@/components/CodemodeBox"
-import type { LoopDeckInfo, MultiplicitySpec } from "@/lib/js-dataflow-runtime"
-import type { SqlPlan } from "@/lib/sql-plan"
+// Shared AST dataflow graph types for Codemode wiring diagrams, and the pure Code Mode telemetry types
+// (CodemodeCall, CodemodeSummary, Sys1 fan-out …) they reference. Pure TS: Bun and Node import it without React.
+import type { LoopDeckInfo, MultiplicitySpec } from "./js-dataflow-runtime.ts"
+import type { SqlPlan } from "./sql-plan.ts"
+
+export type Sys1QuestionMeta = {
+  type: "choice" | "score" | "bool"
+  instructions?: string
+  labels?: string[]
+}
+
+export type Sys1AnswerItem = {
+  type: "choice" | "score" | "bool"
+  choice?: string
+  probability?: number
+  score?: number
+  confidence?: number
+  probabilities?: Record<string, number>
+}
+
+export type Sys1CallInfo = {
+  model: string
+  hasImages: boolean
+  imageCount: number
+  stateBytes: number
+  statePreview?: string
+  inputTokens?: number
+  costUsd?: number
+  questions: Record<string, Sys1QuestionMeta>
+  answers?: Record<string, Sys1AnswerItem>
+}
+
+export type Sys1HeadAgg = {
+  id: string
+  type: "choice" | "score" | "bool"
+  instructions?: string
+  labels: string[]
+  answered: number
+  // choice: count & mean prob per label
+  counts: Record<string, number>
+  meanProbs: Record<string, number>
+  // bool: true count & mean P(true)
+  trueCount: number
+  meanBool: number
+  // score: level histogram & mean score
+  scoreCounts: number[]
+  meanScore: number
+  meanConf?: number
+  uncertainCount: number
+  uncertainSamples: { preview: string; summary: string }[]
+}
+
+export type Sys1FanoutItem = {
+  id: number
+  status: "running" | "parked" | "ok" | "error" | "cancelled"
+  durationMs?: number
+  start?: number
+  end?: number
+  outputBytes?: number
+  sys1: Sys1CallInfo
+}
+
+export type Sys1Fanout = {
+  model: string
+  count: number
+  okCount: number
+  errCount: number
+  runningCount: number
+  concurrency: number
+  totalInputTokens: number
+  totalCostUsd: number
+  totalImages: number
+  totalStateBytes: number
+  avgMs?: number
+  p50Ms?: number
+  p95Ms?: number
+  routedAuto: number
+  routedSys2: number
+  overallConf?: number
+  heads: Sys1HeadAgg[]
+  items?: Sys1FanoutItem[]
+}
+
+export type EffectClass = "read" | "write" | "model"
+
+export type Sys2CallInfo = {
+  model: string
+  promptBytes: number
+  promptPreview?: string
+  outputBytes?: number
+  outputPreview?: string
+  thinkingPreview?: string
+  inputTokens?: number
+  outputTokens?: number
+  maxTokens?: number
+  costUsd?: number
+  stopReason?: string
+  reasoning?: string
+  json?: boolean
+  streaming?: boolean
+  liveChars?: number
+  liveThinkingChars?: number
+  liveTail?: string
+  liveThinkingTail?: string
+}
+
+export type CodemodeCall = {
+  id: number
+  name: string
+  args: string
+  subject?: Record<string, unknown>
+  status: "running" | "parked" | "ok" | "error" | "cancelled"
+  durationMs?: number
+  error?: string
+  start?: number
+  end?: number
+  outputBytes?: number
+  effect?: EffectClass
+  sourceLine?: number
+  sqlPlan?: SqlPlan
+  sys1?: Sys1CallInfo
+  sys1Fanout?: Sys1Fanout
+  sys2?: Sys2CallInfo
+}
+
+export type CodemodeSummary = {
+  outBytes: number
+  inBytes: number
+  ratio?: number
+  outTokens?: number
+  inTokens?: number
+  savedTokens?: number
+  tokenRatio?: number
+  wallMs?: number
+  t0?: number
+  t1?: number
+  reads: number
+  writes: number
+  models: number
+  errors: number
+  live?: boolean
+  modelCostUsd?: number
+  machineCostUsd?: number
+  machineLabel?: string
+}
+
+export type CodemodeResultPayload = {
+  isError: boolean
+  durationMs?: number
+  content: ({ type: "text"; text: string } | { type: "image"; src: string })[]
+}
+
+export type ToolPayload = {
+  id?: string
+  name?: string
+  arguments: Record<string, unknown>
+  calls?: CodemodeCall[]
+  summary?: CodemodeSummary
+  result?: CodemodeResultPayload
+}
 
 export type DataflowNodeKind = "tool" | "transform" | "join" | "gate" | "loop" | "bundle"
 

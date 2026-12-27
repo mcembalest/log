@@ -10,7 +10,6 @@ import { useState } from "react"
 import { cn } from "cn"
 import type { CircuitLod } from "@/lib/circuit-subgraph"
 import {
-  multiplicityTag,
   type LoopIterationSlice,
   type MultiplicityKind,
   type MultiplicitySpec,
@@ -18,284 +17,23 @@ import {
 
 export type { MultiplicityKind, MultiplicitySpec }
 
-export type DepthVariant = "box" | "sys1" | "sys2" | "loop"
-export type DepthMode = "parallel" | "sequential"
+import {
+  depthStackSpec,
+  multiplicityGeometry,
+  plateIterationIndex,
+  stackToMultiplicity,
+  type DepthMode,
+  type DepthPlateItem,
+  type DepthStackSpec,
+  type DepthVariant,
+  type GeomRect,
+  type MultiplicityGeometry,
+  type MultiplicityMark,
+} from "@/lib/circuit-geometry"
 
-export type DepthPlateItem = {
-  k: number
-  status: "ok" | "error" | "running" | "parked" | "cancelled"
-  tip: string
-}
-
-export type DepthStackSpec = {
-  count: number
-  layers: number
-  mode: DepthMode
-  dx: number
-  dy: number
-  extraGap: number
-  padR: number
-  padT: number
-  truncated: boolean
-}
-
-const MAX_PARALLEL_PLATES = 6
-const MAX_SEQUENTIAL_PLATES = 5
-
-export function depthStackSpec(
-  count?: number,
-  variant: DepthVariant = "box",
-  mode: DepthMode = "sequential",
-): DepthStackSpec {
-  if (!count || count < 2) {
-    return { count: 0, layers: 1, mode, dx: 0, dy: 0, extraGap: 0, padR: 0, padT: 0, truncated: false }
-  }
-  const maxPlates = mode === "parallel" ? MAX_PARALLEL_PLATES : MAX_SEQUENTIAL_PLATES
-  const layers = Math.min(count, maxPlates)
-  const truncated = count > maxPlates
-
-  // Parallel fan-out: tightly laminated touching sheets (flush 2px step, zero air gap)
-  // Sequential iterations: spaced architectural tiers (5.4–6.4px step) with room for k -> k+1 causal wires
-  const dx =
-    mode === "parallel"
-      ? variant === "sys1"
-        ? 2.3
-        : 2.0
-      : variant === "loop"
-        ? 6.4
-        : variant === "sys1"
-          ? 5.6
-          : 5.4
-  const dy =
-    mode === "parallel"
-      ? variant === "sys1"
-        ? 2.2
-        : 1.9
-      : variant === "loop"
-        ? 6.4
-        : variant === "sys1"
-          ? 5.4
-          : 5.2
-
-  const extraGap = truncated ? (mode === "parallel" ? 1.2 : 4.0) : 0
-  const spanR = (layers - 1) * dx + extraGap
-  const spanT = (layers - 1) * dy + extraGap
-  // Sequential spaced tiers reserve extra right gutter for stepped k -> k+1 causal relay arrows
-  const rightGutter = mode === "parallel" ? 9 : 18
-  return {
-    count,
-    layers,
-    mode,
-    dx,
-    dy,
-    extraGap,
-    padR: Math.ceil(spanR + rightGutter),
-    padT: Math.ceil(spanT + 12),
-    truncated,
-  }
-}
-
-/** Map visible back-plate slot i (1 = just behind front, layers-1 = rearmost) to 1-based iteration k. */
-function plateIterationIndex(i: number, layers: number, count: number): number {
-  if (count <= layers) return Math.max(1, count - i)
-  if (i === layers - 1) return 1
-  const frac = 1 - i / (layers - 1)
-  return Math.max(2, Math.min(count - 1, Math.round(1 + frac * (count - 1))))
-}
-
-// ============================================================================
-// 7-Primitive Multiplicity Geometry
-// ============================================================================
-// Pure geometry (relative to the front box at 0,0,w,h; plates recede up-right with +dx right / +dy up) so layout,
-// renderers and tests agree. Each primitive owns an orthogonal set of marks, so it reads with zero text at schematic:
-//   copy         spider + prongs on the wire          parallel-1d  flush laminate + ⊗ bracket
-//   tensor-2d    rows × cols lattice                  tensor-nd    lattice slabs receding in depth
-//   sequential   spaced tiers + relay ticks (+ ↻ arc)  recursive    concentric nested frames
-//   sparse       tapered ghost slots + lit slots + ◇ gate
-
-export type MultiplicityMark =
-  | "spider"
-  | "prongs"
-  | "laminate"
-  | "bracket"
-  | "lattice"
-  | "slabs"
-  | "tiers"
-  | "relay"
-  | "feedback"
-  | "frames"
-  | "ghost"
-  | "lit"
-  | "gate"
-
-export type GeomRect = { x: number; y: number; w: number; h: number }
-
-export type MultiplicityGeometry = {
-  kind: MultiplicityKind
-  padR: number
-  padT: number
-  /** Back plates, nearest-first (index 1 = just behind the front box) */
-  plates: { i: number; dx: number; dy: number; w: number; h: number; ghost?: boolean; lit?: boolean }[]
-  /** Air gap between adjacent plates along the depth diagonal (0 = flush lamination) */
-  airGap: number
-  truncated: boolean
-  lattice?: GeomRect & { rows: number; cols: number; cell: number; slabs: number; slabStep: number; moreRows: boolean; moreCols: boolean }
-  /** Concentric frames, outermost first; `children` sit inside the innermost frame */
-  frames?: GeomRect[]
-  children?: GeomRect[]
-  relays: number
-  feedback: boolean
-  bracket?: { x: number; y0: number; y1: number }
-  gate?: { cx: number; cy: number; r: number }
-  spider?: { prongs: number }
-  /** Shape tag text (dropped at schematic LOD) */
-  tag: string
-  /** Non-text marks this primitive draws (all survive schematic LOD) */
-  marks: MultiplicityMark[]
-}
-
-const MAX_LATTICE = 6
-const MAX_SPARSE_SLOTS = 8
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
-
-/** Legacy depth-stack inputs (count + parallel/sequential idiom) expressed in the multiplicity grammar. */
-export function stackToMultiplicity(count?: number, mode: DepthMode = "sequential"): MultiplicitySpec | undefined {
-  if (!count || count < 2) return undefined
-  return mode === "parallel" ? { kind: "parallel-1d", count } : { kind: "sequential", steps: count, feedback: false }
-}
-
-export function multiplicityGeometry(
-  spec: MultiplicitySpec | undefined,
-  w: number,
-  h: number,
-  variant: DepthVariant = "box",
-): MultiplicityGeometry | undefined {
-  if (!spec) return undefined
-  const base = { kind: spec.kind, plates: [], airGap: 0, truncated: false, relays: 0, feedback: false, tag: multiplicityTag(spec) }
-
-  switch (spec.kind) {
-    case "copy": {
-      if (spec.copies < 2) return undefined
-      return { ...base, padR: 0, padT: 0, spider: { prongs: Math.min(spec.copies, 5) }, marks: ["spider", "prongs"] }
-    }
-    case "parallel-1d":
-    case "sequential": {
-      const parallel = spec.kind === "parallel-1d"
-      const n = parallel ? spec.count : spec.steps >= 2 ? spec.steps : 3
-      const ds = depthStackSpec(n, variant, parallel ? "parallel" : "sequential")
-      if (ds.layers <= 1) return undefined
-      const plates = []
-      for (let i = 1; i < ds.layers; i++) {
-        const gap = ds.truncated && i === ds.layers - 1 ? ds.extraGap : 0
-        plates.push({ i, dx: i * ds.dx + gap, dy: i * ds.dy + gap, w, h })
-      }
-      const span = (ds.layers - 1) * ds.dx + ds.extraGap
-      const feedback = !parallel && !!spec.feedback
-      if (parallel) {
-        return {
-          ...base,
-          padR: ds.padR,
-          padT: ds.padT,
-          plates,
-          truncated: ds.truncated,
-          // Flush lamination: the diagonal step is no larger than the plate stroke, so sheets touch
-          airGap: 0,
-          bracket: { x: w + span + 3, y0: -(ds.layers - 1) * ds.dy + 2, y1: h - 2 },
-          marks: ["laminate", "bracket"],
-        }
-      }
-      return {
-        ...base,
-        padR: ds.padR + (feedback ? 10 : 0),
-        padT: ds.padT,
-        plates,
-        truncated: ds.truncated,
-        airGap: Math.hypot(ds.dx, ds.dy) - 1.5,
-        relays: ds.layers - 1 - (ds.truncated ? 1 : 0),
-        feedback,
-        marks: feedback ? ["tiers", "relay", "feedback"] : ["tiers", "relay"],
-      }
-    }
-    case "tensor-2d":
-    case "tensor-nd": {
-      const dims = spec.kind === "tensor-2d" ? [spec.rows, spec.cols] : spec.dims
-      const rowsN = dims.length >= 2 ? dims[dims.length - 2] : dims[0]
-      const colsN = dims.length >= 2 ? dims[dims.length - 1] : 1
-      const rows = clamp(rowsN || 3, 1, MAX_LATTICE)
-      const cols = clamp(colsN || 3, 1, MAX_LATTICE)
-      const slabs = spec.kind === "tensor-nd" ? clamp(dims.length - 1, 2, 3) : 1
-      const slabStep = 3.5
-      const cell = clamp((h - 10) / rows, 3.5, 8)
-      const lw = cols * cell
-      const lh = rows * cell
-      const lattice = {
-        x: w + 3,
-        y: Math.max(2, (h - lh) / 2),
-        w: lw,
-        h: lh,
-        rows,
-        cols,
-        cell,
-        slabs,
-        slabStep,
-        moreRows: rowsN > MAX_LATTICE,
-        moreCols: colsN > MAX_LATTICE,
-      }
-      const depth = (slabs - 1) * slabStep
-      return {
-        ...base,
-        padR: Math.ceil(lw + 8 + depth),
-        padT: Math.ceil(12 + depth),
-        lattice,
-        marks: slabs > 1 ? ["lattice", "slabs"] : ["lattice"],
-      }
-    }
-    case "recursive": {
-      const levels = clamp(spec.depth ?? 3, 2, 4)
-      const s = clamp(h - 8, 18, 34)
-      const ox = w + 4
-      const oy = (h - s) / 2
-      const step = s / (2 * levels + 1)
-      const frames: GeomRect[] = []
-      for (let i = 0; i < levels; i++) frames.push({ x: ox + i * step, y: oy + i * step, w: s - 2 * i * step, h: s - 2 * i * step })
-      const inner = frames[frames.length - 1]
-      const kids = clamp(spec.branching ?? 1, 1, 3)
-      const kw = (inner.w - 2 - (kids - 1) * 1.2) / kids
-      const children: GeomRect[] = []
-      if (spec.branching && spec.branching >= 2) {
-        for (let k = 0; k < kids; k++) children.push({ x: inner.x + 1 + k * (kw + 1.2), y: inner.y + 1, w: kw, h: inner.h - 2 })
-      }
-      return { ...base, padR: Math.ceil(s + 10), padT: 12, frames, children, marks: ["frames"] }
-    }
-    case "sparse": {
-      const total = Math.max(2, spec.total)
-      const slots = Math.min(total, MAX_SPARSE_SLOTS)
-      const active = clamp(spec.active, 0, total)
-      // Lit slots keep the m/N ratio but never light every slot while m < N, and the front box is always lit
-      const litN = active >= total ? slots : clamp(Math.round((active / total) * slots), 1, slots - 1)
-      const lit = new Set<number>([0])
-      for (let k = 1; k < litN; k++) lit.add(Math.round((k * (slots - 1)) / Math.max(1, litN - 1)))
-      const dx = 2.6
-      const dy = 2.4
-      const taper = Math.min(3, (w * 0.3) / slots)
-      const plates = []
-      for (let i = 1; i < slots; i++) {
-        plates.push({ i, dx: i * dx, dy: i * dy, w: w - i * taper, h: h - i * 1.2, ghost: !lit.has(i), lit: lit.has(i) })
-      }
-      const span = (slots - 1) * dx
-      return {
-        ...base,
-        padR: Math.ceil(span + 16),
-        padT: Math.ceil((slots - 1) * dy + 12),
-        plates,
-        truncated: total > MAX_SPARSE_SLOTS,
-        airGap: 0,
-        gate: { cx: w + span + 8, cy: h / 2, r: 4 },
-        marks: ["ghost", "lit", "gate"],
-      }
-    }
-  }
-}
+// Pure geometry lives in lib/circuit-geometry.ts (Bun/Node importable, no React); re-exported so imports keep working.
+export { depthStackSpec, multiplicityGeometry, plateIterationIndex, stackToMultiplicity }
+export type { DepthMode, DepthPlateItem, DepthStackSpec, DepthVariant, GeomRect, MultiplicityGeometry, MultiplicityMark }
 
 const VARIANT_ROLE: Record<DepthVariant, string> = { box: "structure", sys1: "sys1", sys2: "sys2", loop: "loop" }
 

@@ -9,22 +9,29 @@
 //   - Thread diagram:     `web/src/components/teach/thread-map.svg`
 //   - System map & views: `scripts/docs/architecture-graph.ts` (one code-derived graph)
 //   - Code Mode wiring:   `scripts/docs/codemode-wiring.ts` and the synthetic public screenshot
+//   - Phase A pilots:     `scripts/docs/pilot.ts` (How Log works' Whole graph through teach/scene.ts, and one
+//                         synthetic Code Mode script through the real web/src/lib/js-dataflow.ts)
 //
 // Usage:
 //   bun run docs:dev                    watch sources and reload the local preview
 //   bun scripts/build-docs.ts           generate docs/index.html
-//   bun scripts/build-docs.ts --check   exit 1 if docs/index.html is out of date
+//   bun scripts/build-docs.ts --check   exit 1 if docs/index.html is out of date, the build isn't deterministic, or a
+//                                       pilot figure's invariants fail (scripts/docs/pilot.ts verifyPilots)
+import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
-import { GROUPS, PLUGIN_OPTIONS, SCHEMA } from "../server/config.ts";
-import { MODELS, WORKER_MODELS } from "../harness/model-catalog.ts";
-import {
-	renderSystemMapTable,
-	verifyArchitectureGraph,
-	viewpointFigure,
-} from "./docs/architecture-graph.ts";
-import { codemodeInlineMap, codemodeMapSvg, wiringFigure } from "./docs/codemode-wiring.ts";
 const ROOT = resolve(import.meta.dirname, "..");
+// No private data: the docs come from a clean checkout alone. Before any module loads, every home the code knows
+// (HOME, LOG_HOME, REXCEL_HOME, LOG_INSTANCE) points at a folder that doesn't exist, so a read of log.sqlite, an
+// instance profile or anything under ~ fails the build instead of leaking into it; --check also proves the folder
+// was never made.
+const NO_HOME = join(ROOT, "docs", ".no-private-home");
+for (const k of ["HOME", "LOG_HOME", "REXCEL_HOME", "LOG_INSTANCE"]) process.env[k] = NO_HOME;
+const { GROUPS, PLUGIN_OPTIONS, SCHEMA } = await import("../server/config.ts");
+const { MODELS, WORKER_MODELS } = await import("../harness/model-catalog.ts");
+const { renderSystemMapTable, verifyArchitectureGraph, viewpointFigure } = await import("./docs/architecture-graph.ts");
+const { codemodeInlineMap, codemodeMapSvg, wiringFigure } = await import("./docs/codemode-wiring.ts");
+const { codemodeFigure, verifyPilots, wholeFigure } = await import("./docs/pilot.ts");
 const OUT = join(ROOT, "docs", "index.html");
 const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
 
@@ -292,6 +299,7 @@ const buildHtml = (): string => {
 		"system-map",
 		"System map",
 		`
+ ${wholeFigure(repo)}
  ${renderSystemMapTable(knownAnchors)}
  ${source("scripts/docs/architecture-graph.ts")}
  <div class="links">
@@ -377,6 +385,9 @@ const buildHtml = (): string => {
  ${heading("codemode-replay", "Durable execution and replay")}
  ${wiringFigure("replay", "After a restart, Log reuses saved results and can retry unfinished reads. For an interrupted write, edit or shell command, the script receives an interruption notice.")}
  ${source("harness/codemode.ts")}
+ ${heading("codemode-pilot", "Parsed from a script")}
+ ${codemodeFigure(repo)}
+ ${source("scripts/docs/pilot.ts")}
  ${heading("codemode-live-wiring", "Wiring in Log")}
  <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable Log screenshot"><a href="shots/wiring.png" title="Open the full-size screenshot"><img src="shots/wiring.png" loading="lazy" decoding="async" width="1280" height="860" alt="Log’s actual Code Mode split view: JavaScript on the left and nested SQL and System One wiring on the right"></a></div><figcaption>Log’s circuit inspector shows a sample run with synthetic data. The script checks 12 issues, flags 3 for review and updates the triage note. Open the image to inspect the code and wiring at full size.</figcaption></figure>
  ${source("web/src/components/Codemode.tsx")}
@@ -496,7 +507,8 @@ const buildHtml = (): string => {
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log — Documentation</title><link rel="icon" href="${logo}">
-<style>${read("scripts/docs/style.css")}</style><noscript><style>main section[hidden] { display: block; }</style></noscript></head>
+<style>${read("scripts/docs/style.css")}
+${read("web/src/components/circuit-styles.css")}</style><noscript><style>main section[hidden] { display: block; }</style></noscript></head>
 <body>
 <header><div class="wrap">
 <button id="menu" aria-label="Toggle navigation" aria-expanded="false">☰</button>
@@ -512,6 +524,7 @@ const buildHtml = (): string => {
 };
 
 const html = buildHtml().replace(/[ \t]+$/gm, "");
+const check = process.argv.includes("--check");
 // Keep deep links valid as the schema, modules and guide content change.
 const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
 const targets = new Set<string>();
@@ -527,7 +540,38 @@ const outputs: { path: string; content: string }[] = [
 	{ path: CODEMODE_SVG_OUT, content: codemodeMapSvg() },
 	{ path: OUT, content: html },
 ];
-const check = process.argv.includes("--check");
+// Phase A pilot invariants (no separate test file): the build is deterministic, reads nothing private, and the pilot
+// figures draw every node of their source graph, list every evidence pin and keep 11px words at 320px.
+if (check) {
+	const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+	const again = buildHtml().replace(/[ \t]+$/gm, "");
+	const problems = [
+		...(sha(again) === sha(html) ? [] : ["docs/index.html: two builds differ (a clock, randomness or a private read crept in)"]),
+		...(existsSync(NO_HOME) ? [`${relative(ROOT, NO_HOME)} exists: something tried to write a home folder during the docs build`] : []),
+		...verifyPilots(html, read("scripts/docs/style.css")),
+		...privateReads(),
+	];
+	for (const p of problems) console.error(`pilot check: ${p}`);
+	if (problems.length) process.exitCode = 1;
+	else console.log(`pilot check: deterministic (sha256 ${sha(html).slice(0, 12)}), no private reads, Whole and Code Mode figures verified`);
+}
+// The pilot's own modules, followed through their relative imports: none may open a database, run a command (the
+// Keychain is a command) or look at the home folder.
+function privateReads(): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	const visit = (file: string) => {
+		if (seen.has(file)) return;
+		seen.add(file);
+		const src = readFileSync(file, "utf8");
+		const bad = /["'](?:node:sqlite|bun:sqlite|node:child_process|child_process|node:os)["']|\bhomedir\(|\bprocess\.env\b|\bKeychain\b|\bsecurity find-/.exec(src.replace(/^\s*\/\/.*$/gm, ""));
+		if (bad) out.push(`${relative(ROOT, file)}: ${bad[0]} (a pilot module reads nothing private)`);
+		for (const m of src.matchAll(/(?:from|import)\s*\(?\s*"(\.\.?\/[^"]+\.ts)"/g)) visit(resolve(file, "..", m[1]));
+	};
+	visit(join(ROOT, "scripts/docs/pilot.ts"));
+	if (seen.size < 8) out.push(`scripts/docs/pilot.ts: only ${seen.size} modules followed; expected the teach scene and the js-dataflow pipeline`);
+	return out;
+}
 for (const out of outputs) {
 	const rel = relative(ROOT, out.path);
 	const current = existsSync(out.path) ? readFileSync(out.path, "utf8") : "";

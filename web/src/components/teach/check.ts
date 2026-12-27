@@ -42,7 +42,9 @@
 // 9. Every edge has its evidence (so no picture draws a flow that
 //    isn't there): in graphs.ts each { from: … } line has a `// ev: …` comment right
 //    above it, a code ref (file:symbol) for a mechanism, or a count (the user's log.user messages per thread, use taps, tool
-//    calls) for who talks to whom. Every file:symbol it names must exist and contain that symbol.
+//    calls) for who talks to whom. Every file:symbol it names must exist and contain that symbol. Or, typed (migrated
+//    graphs, graphs.ts EdgeEvidence): ev: [{ rel, pin, level, witness? }], each pin a committed public file#symbol,
+//    never "observed", "tested" only with a witness test's file#symbol; in a migrated graph every edge is typed.
 // 10. Show, don't describe: no graph has a title, and no node has a sub line over 3 words unless the node is mono (a real path or
 //    name), so nothing under a name explains it.
 import { execFileSync } from "node:child_process";
@@ -568,19 +570,54 @@ let laidOut = 0;
 	if (key) fail(`graphs.ts: a hand-written coordinate (${key[0]}): give names, edges and partitions, and let ELK place them`);
 	for (const g of GRAPHS) if (!used.has(g.id)) fail(`graphs.ts: graph ${g.id} is drawn by no tab (<Diagram id="${g.id}" />)`);
 	for (const id of used) if (!GRAPHS.some((g) => g.id === id)) fail(`a tab draws <Diagram id="${id}" />, which graphs.ts doesn't define`);
+	// Every file in teach/ has one role. The pure ones (graphs.ts, the data; scene.ts, the one geometry) import only each
+	// other, with no React, JSX, DOM or @/ alias, so Node and Bun (scripts/build-docs.ts) import them as they are (this
+	// check imports scene.ts and draws every graph with it); and Diagram.tsx draws through scene.ts's buildDiagramScene,
+	// never geometry of its own, so the app and the static docs draw one picture one way.
+	const ROLES = {
+		tab: Object.values(TAB_FILE),
+		drawing: ["Diagram.tsx", "kit.tsx", "Host.tsx", "PartModal.tsx", "lessons.tsx"],
+		pure: ["graphs.ts", "scene.ts"],
+		data: ["parts.ts", "parts-more.ts", "layout.json", "thread-map.svg"],
+		tool: ["check.ts", "layout.ts"],
+	};
+	const roleOf = new Map(Object.entries(ROLES).flatMap(([role, files]) => files.map((f) => [f, role])));
+	for (const f of readdirSync(TEACH)) if (!roleOf.has(f)) fail(`teach/${f}: a file with no role (add it to ROLES in check.ts: tab, drawing, pure, data or tool)`);
+	for (const f of ROLES.pure) {
+		const src = read(join(TEACH, f));
+		for (const m of src.matchAll(/^\s*(?:import|export)\b[^\n]*?\bfrom\s+"([^"]+)"/gm))
+			if (!/^\.\/(graphs|scene)\.ts$/.test(m[1])) fail(`teach/${f}: imports ${m[1]}: a pure file imports only ./graphs.ts or ./scene.ts (with the extension), so Node and Bun load it as is`);
+		if (/\bfrom\s+"react"/.test(src) || /\bReact\.|\bdocument\.|\bwindow\./.test(src.replace(/^\s*\/\/.*$/gm, "").replace(/"(?:[^"\\\n]|\\.)*"/g, "\"\""))) fail(`teach/${f}: a pure file uses React or the DOM`);
+	}
+	const { buildDiagramScene, renderDiagramSvg } = await import(join(TEACH, "scene.ts"));
+	for (const g of GRAPHS) {
+		const svg = renderDiagramSvg(buildDiagramScene(g, now[g.id]));
+		for (const n of g.nodes) if (!svg.includes(`data-node="${n.id.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`)) fail(`teach graph ${g.id}: scene.ts's SVG has no data-node for ${n.id}`);
+	}
+	const diagramSrc = read(join(TEACH, "Diagram.tsx")).replace(/^\s*\/\/.*$/gm, "");
+	if (!/\bbuildDiagramScene\(/.test(diagramSrc)) fail("Diagram.tsx: doesn't draw through scene.ts's buildDiagramScene (one geometry for the app and the docs)");
+	const own = /\b(?:const|function)\s+(pathOf|length|heading|schedule|absolute|around|arrowPoints|flowBox)\b/.exec(diagramSrc + read(join(TEACH, "kit.tsx")));
+	if (own) fail(`Diagram.tsx or kit.tsx: defines ${own[1]}, which is scene.ts's (one geometry for the app and the docs)`);
+	console.log(`roles: ${roleOf.size} teach files, pure ${ROLES.pure.join(" and ")}, Diagram.tsx draws through scene.ts`);
 }
 // ---- 9. Every edge has its evidence ----
 
 let evEdges = 0;
 let evRefs = 0;
+let evTyped = 0;
+let evPins = 0;
 {
 	const lines = read(join(TEACH, "graphs.ts")).split("\n");
+	let legacy = 0;
 	lines.forEach((line, i) => {
 		if (!/^\s*\{\s*from:\s*"/.test(line)) return;
+		// A one-line edge that carries typed evidence (ev: [...]) is checked below, from the graph itself.
+		if (/\bev:\s*\[/.test(line)) return;
 		evEdges++;
+		legacy++;
 		const edge = line.trim().replace(/,\s*part:.*$/, "").slice(0, 60);
 		const ev = /^\s*\/\/ ev:\s*(.*)$/.exec(lines[i - 1] ?? "")?.[1]?.trim();
-		if (!ev) return fail(`graphs.ts:${i + 1}: an edge with no evidence (${edge}): put "// ev: file:symbol" or a count on the line above, or drop the edge`);
+		if (!ev) return fail(`graphs.ts:${i + 1}: an edge with no evidence (${edge}): put "// ev: file:symbol" or a count on the line above, typed ev: [{ rel, pin, level }], or drop the edge`);
 		// A code ref: a path with an extension, or rexcel, then :symbol.
 		for (const m of ev.matchAll(/(~?[\w./-]+\.(?:mjs|js|ts|tsx|swift|tla|lua)|\brexcel):(\w+)/g)) {
 			evRefs++;
@@ -595,6 +632,67 @@ let evRefs = 0;
 			if (!new RegExp(`(?<![\\w$])${sym}(?![\\w$])`).test(text)) fail(`graphs.ts:${i}: evidence names ${f}:${sym}, which ${f} doesn't contain`);
 		}
 	});
+	// Typed evidence (graphs.ts EdgeEvidence): every pin resolves in the repo at HEAD (a committed file, public, with the
+	// symbol as a word), no "observed" (a public picture cites code, never a private count or a live database), and
+	// "tested" names its witness, a committed test file that has the symbol. A graph with any typed edge is migrated:
+	// every edge in it is typed, and every edge but a plain one (a home, not a flow) has at least one pin.
+	const { GRAPHS } = await import(join(TEACH, "graphs.ts"));
+	const RELS = new Set(["call", "import", "data", "control", "containment", "transport", "effect"]);
+	const LEVELS = new Set(["declared", "derived", "tested"]);
+	const PIN = /^([\w][\w./-]*\.(?:mjs|js|ts|tsx|swift|tla|lua|css|md))[#:]([\w$-]+)$/;
+	const PRIVATE = /(^~|^\/|\.\.|\.sqlite\b|\.log-server|Keychain|\.env\b|\binstallation\/)/i;
+	const resolvePin = (pin, what) => {
+		if (typeof pin !== "string" || PRIVATE.test(pin)) return `${what} ${JSON.stringify(pin)} is not a public repo pin (file#symbol under the repo, never ~, a database or a secret)`;
+		const m = PIN.exec(pin);
+		if (!m) return `${what} ${JSON.stringify(pin)} is not file#symbol`;
+		const [, f, sym] = m;
+		let text;
+		try {
+			text = committed(join(ROOT, f));
+		} catch {
+			return `${what} ${pin}: ${f} ${existsSync(join(ROOT, f)) ? "isn't committed" : "doesn't exist"}`;
+		}
+		evPins++;
+		const esc = sym.replace(/[$-]/g, "\\$&");
+		if (!new RegExp(`(?<![\\w$])${esc}(?![\\w$])`).test(text)) return `${what} ${pin}: ${f} doesn't contain ${sym}`;
+	};
+	let typed = 0;
+	let total = 0;
+	for (const g of GRAPHS) {
+		const migrated = g.edges.some((e) => "ev" in e);
+		g.edges.forEach((e) => {
+			total++;
+			const name = `teach graph ${g.id}: edge ${e.from} → ${e.to}`;
+			if (!("ev" in e)) {
+				if (migrated) fail(`${name} has no typed ev, but ${g.id} is migrated (every edge in it carries ev: [...])`);
+				return;
+			}
+			typed++;
+			evTyped++;
+			if (!Array.isArray(e.ev)) return fail(`${name}: ev is not an array`);
+			if (!e.plain && !e.ev.length) fail(`${name}: a flow with empty ev (only a plain edge, a home, may have none)`);
+			for (const [k, x] of e.ev.entries()) {
+				const at = `${name} ev[${k}]`;
+				if (!RELS.has(x.rel)) fail(`${at}: rel ${JSON.stringify(x.rel)} is not one of ${[...RELS].join(" ")}`);
+				if (x.level === "observed") fail(`${at}: level "observed" in a public graph (a count from a live database is private; cite code)`);
+				else if (!LEVELS.has(x.level)) fail(`${at}: level ${JSON.stringify(x.level)} is not one of ${[...LEVELS].join(" ")}`);
+				const bad = resolvePin(x.pin, "pin");
+				if (bad) fail(`${at}: ${bad}`);
+				if (x.level === "tested" || x.witness !== undefined) {
+					if (!x.witness) fail(`${at}: level "tested" with no witness (the test's file#symbol)`);
+					else if (!/\.test\.(?:ts|tsx|mjs|js)[#:]/.test(x.witness)) fail(`${at}: witness ${x.witness} is not a test file (*.test.ts)`);
+					else {
+						const badW = resolvePin(x.witness, "witness");
+						if (badW) fail(`${at}: ${badW}`);
+					}
+				}
+				for (const key of Object.keys(x)) if (!["rel", "pin", "level", "witness"].includes(key)) fail(`${at}: unknown key ${key}`);
+			}
+		});
+	}
+	// Every edge is accounted for: a one-line edge with its // ev: comment, or typed.
+	if (legacy + typed !== total) fail(`graphs.ts: ${total} edges, but ${legacy} one-line edges with a // ev: comment and ${typed} typed: an edge is neither (write it on one line under its // ev:, or give it ev: [...])`);
+	evEdges = total;
 }
 // ---- 10. Show, don't describe ----
 
@@ -610,7 +708,7 @@ let shownNodes = 0;
 	}
 }
 console.log(`show: ${shownNodes} nodes, no titles, no explaining subs`);
-console.log(`evidence: ${evEdges} edges, each with an ev: comment; ${evRefs} file:symbol refs found`);
+console.log(`evidence: ${evEdges} edges, ${evEdges - evTyped} with an ev: comment (${evRefs} file:symbol refs), ${evTyped} typed (${evPins} pins resolved at HEAD)`);
 console.log(`layout: ${laidOut} graphs laid out by ELK, layout.json current, no hand coordinates, lint clean`);
 console.log(`parts: ${PART.size} parts, ${drawn.size} drawn, ${partLinks} links, ${symbols} file#symbol anchors`);
 

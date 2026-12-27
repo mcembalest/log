@@ -692,6 +692,331 @@ blockquote.lead {
 		font-size: 12px;
 	}
 }
+/* Docs Phase A pilots (scripts/docs/pilot.ts): the app's own drawings, inline. Each figure is a size container: its
+   wide drawing shows only where its smallest word is at least 11px (a per-figure @container rule), its ladder
+   everywhere else, so nothing scrolls sideways at 320px. The SVGs read --fg, --muted, --accent, --border, --surface
+   and --alert (currentColor without them); the Code Mode circuit uses circuit-styles.css's own tokens. */
+.pilot {
+	container-type: inline-size;
+	--fg: var(--ink);
+	--border: var(--line);
+	--surface: var(--bg);
+	--alert: #b3261e;
+}
+:root.dark .pilot {
+	--alert: #ff8a80;
+}
+.pilot svg {
+	display: block;
+	width: 100%;
+	height: auto;
+}
+.pilot-wide {
+	display: none;
+}
+.pilot-narrow svg {
+	max-width: 420px;
+	margin: 0 auto;
+}
+.pilot .log-circuit {
+	--circuit-ink: var(--ink);
+	--circuit-muted: var(--muted);
+	--circuit-surface: var(--bg);
+	--circuit-surface-2: var(--panel);
+	--circuit-border: var(--line);
+	--circuit-accent: var(--accent);
+	--circuit-alert: var(--alert);
+}
+.pilot-halo {
+	stroke: var(--bg);
+	stroke-width: 4;
+	stroke-linejoin: round;
+	paint-order: stroke;
+}
+.pilot figcaption {
+	padding: 13px 16px;
+	border-top: 1px solid var(--line);
+	color: var(--muted);
+	font-size: 14px;
+}
+.pilot-details {
+	border-top: 1px solid var(--line);
+}
+.pilot-details summary {
+	display: flex;
+	align-items: center;
+	min-height: 44px;
+	padding: 0 16px;
+	font-weight: 600;
+}
+.pilot-details h3 {
+	margin: 14px 16px 4px;
+	font-size: 15px;
+}
+.pilot-list {
+	margin: 0;
+	padding: 0 16px 8px 36px;
+}
+.pilot-list li {
+	min-height: 44px;
+	padding: 10px 0;
+	border-bottom: 1px solid var(--line);
+}
+.pilot-list span + span {
+	margin-left: 0.6em;
+	color: var(--muted);
+}
+.pilot-pins {
+	margin: 4px 0 0;
+	padding: 0 0 0 18px;
+	font-size: 14px;
+}
+.pilot-pins a,
+.pilot-list a {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4em;
+	min-height: 44px;
+}
+p.pilot-pins {
+	padding: 0 16px;
+}
+.pilot-details pre {
+	margin: 8px 16px 16px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+/*
+ * Codemode circuit styling: ink first, two accents.
+ *
+ *   ink    (--fg / --muted / --border)  deterministic code, structure, SQL algebra, pure ops, copy spiders,
+ *                                        parallel / tensor lattices, baseline wires
+ *   accent (--accent)                    model intelligence (Sys1 / Sys2 / llm_query / recursive frames),
+ *                                        settled return, active hover / causal trace, live flow
+ *   alert  (--alert)                     side-effect writes, errors, Chow / sparse uncertainty gates
+ *
+ * Every circuit root carries `.log-circuit`; tokens resolve on that element, so Log = f(config) cascades in
+ * from any enclosing identity scope (`[data-visual-surface]`, `[data-scheme="..."]`, root tokens.css) and
+ * coexisting scopes on one page each recolor their own circuits. Portaled popovers carry `.log-circuit` too.
+ * The `cx-*` classes and role / multiplicity attributes are unscoped and unlayered: they are this file's own
+ * vocabulary, so they win over Tailwind utilities on the same element; hover states use the cx-hover-* rules.
+ *
+ * Roles:        [data-role="structure"|"model"|"sys1"|"sys2"|"sql"|"gate"|"write"|"error"|"return"|"loop"]
+ * Semantic LOD: [data-lod="schematic"|"compact"|"full"]
+ * Multiplicity: [data-multiplicity="copy"|"parallel-1d"|"tensor-2d"|"tensor-nd"|"sequential"|"recursive"|"sparse"]
+ */
+
+/* ---------------------------------------------------------------- tokens */
+
+/*
+ * Tokens resolve on every scope root, so each `.log-circuit`, `[data-scheme]` and `[data-visual-surface]`
+ * re-derives them from its own identity variables; `:root` supplies defaults for circuit parts that render
+ * outside a circuit root (e.g. tool boxes in the plain string diagram). All zero specificity, ordered below.
+ */
+:where(:root) {
+  /* Host app (shadcn) has no --fg / --surface; Log identity hostCss overrides these on :root once loaded. */
+  --circuit-ink: var(--fg, var(--foreground, #141414));
+  --circuit-muted: var(--muted-foreground, #6b6b6b);
+  --circuit-surface: var(--surface, var(--background, #ffffff));
+  --circuit-surface-2: var(--surface-2, color-mix(in oklab, var(--circuit-ink) 4%, var(--circuit-surface)));
+  --circuit-border: var(--border, color-mix(in oklab, var(--circuit-ink) 14%, transparent));
+  /* shadcn's --accent is a neutral hover grey, so outside an identity scope prefer --accent-ink, then our own. */
+  --circuit-accent: var(--accent-ink, #2b59d9);
+  --circuit-alert: var(--alert, #d62728);
+  --circuit-radius: var(--radius, 8px);
+  --circuit-hairline: var(--hairline, 1px);
+  --circuit-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  --circuit-font-body: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+}
+
+:where(:root.dark, :root[data-theme="dark"]) {
+  --circuit-accent: var(--accent-ink, #8aa8ff);
+  --circuit-alert: var(--alert, #ff6b6b);
+}
+
+/* Re-derive soft fills and clamped inner radii on every scope root so they follow inherited or scoped --circuit-* tokens
+   without clobbering :root's hostCss tokens on .log-circuit. */
+:where(:root, [data-scheme], [data-visual-surface], .log-circuit) {
+  --circuit-radius-inner: clamp(2px, calc(var(--circuit-radius) * 0.5), 5px);
+  --circuit-radius-chip: clamp(3px, calc(var(--circuit-radius) * 0.75), 7px);
+  --circuit-ink-soft: color-mix(in oklab, var(--circuit-ink) 4%, transparent);
+  --circuit-accent-soft: color-mix(in oklab, var(--circuit-accent) 8%, transparent);
+  --circuit-alert-soft: color-mix(in oklab, var(--circuit-alert) 8%, transparent);
+  --role: var(--circuit-ink);
+}
+
+.log-circuit {
+  font-family: var(--circuit-font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-circuit .font-mono,
+.cx-mono {
+  font-family: var(--circuit-font-mono);
+}
+
+/* ------------------------------------------------------------------ roles */
+
+[data-role="structure"],
+[data-role="sql"],
+[data-role="loop"] {
+  --role: var(--circuit-ink);
+}
+[data-role="model"],
+[data-role="sys1"],
+[data-role="sys2"],
+[data-role="return"] {
+  --role: var(--circuit-accent);
+}
+[data-role="gate"],
+[data-role="write"],
+[data-role="error"] {
+  --role: var(--circuit-alert);
+}
+
+/* ------------------------------------------------------- SVG paint classes */
+
+.cx-s-ink { stroke: var(--circuit-ink); }
+.cx-s-muted { stroke: var(--circuit-muted); }
+.cx-s-border { stroke: var(--circuit-border); }
+.cx-s-accent { stroke: var(--circuit-accent); }
+.cx-s-alert { stroke: var(--circuit-alert); }
+.cx-s-role { stroke: var(--role); }
+
+.cx-f-ink { fill: var(--circuit-ink); }
+.cx-f-muted { fill: var(--circuit-muted); }
+.cx-f-surface { fill: var(--circuit-surface); }
+.cx-f-surface-2 { fill: var(--circuit-surface-2); }
+.cx-f-accent { fill: var(--circuit-accent); }
+.cx-f-alert { fill: var(--circuit-alert); }
+.cx-f-role { fill: var(--role); }
+.cx-f-none { fill: none; }
+.cx-f-ink-soft { fill: var(--circuit-ink-soft); }
+.cx-f-accent-soft { fill: var(--circuit-accent-soft); }
+.cx-f-alert-soft { fill: var(--circuit-alert-soft); }
+.cx-f-role-soft { fill: color-mix(in oklab, var(--role) 7%, transparent); }
+
+/* `currentColor` carriers (SVG groups and HTML text alike). */
+.cx-c-ink { color: var(--circuit-ink); }
+.cx-c-muted { color: var(--circuit-muted); }
+.cx-c-accent { color: var(--circuit-accent); }
+.cx-c-alert { color: var(--circuit-alert); }
+.cx-c-role { color: var(--role); }
+
+/* ---------------------------------------------------------- HTML classes */
+
+.cx-bg-surface { background-color: var(--circuit-surface); }
+.cx-bg-surface-2 { background-color: var(--circuit-surface-2); }
+.cx-bg-accent-soft { background-color: var(--circuit-accent-soft); }
+.cx-bg-alert-soft { background-color: var(--circuit-alert-soft); }
+.cx-bg-ink-soft { background-color: var(--circuit-ink-soft); }
+.cx-bg-accent { background-color: var(--circuit-accent); }
+.cx-bg-alert { background-color: var(--circuit-alert); }
+.cx-bg-ink { background-color: var(--circuit-ink); }
+.cx-bd { border-color: var(--circuit-border); }
+.cx-bd-accent { border-color: color-mix(in oklab, var(--circuit-accent) 45%, transparent); }
+.cx-bd-alert { border-color: color-mix(in oklab, var(--circuit-alert) 45%, transparent); }
+.cx-bd-ink { border-color: color-mix(in oklab, var(--circuit-ink) 35%, transparent); }
+.cx-hover-accent:hover { color: var(--circuit-accent); }
+.group:hover .cx-hover-surface-2 { fill: var(--circuit-surface-2); }
+.group:hover .cx-hover-accent-soft { fill: var(--circuit-accent-soft); }
+.cx-hover-bg:hover { background-color: var(--circuit-surface-2); }
+.cx-radius { border-radius: var(--circuit-radius); }
+.cx-radius-inner { border-radius: var(--circuit-radius-inner); }
+.cx-hairline { border-width: var(--circuit-hairline); }
+
+/* Spatial annotation row: primary label left, tabular metric right, quiet secondary line below. */
+.cx-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75em;
+  min-width: 0;
+}
+.cx-row > .cx-primary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-row > .cx-metric {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: var(--circuit-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--circuit-muted);
+}
+.cx-metrics {
+  display: inline-flex;
+  gap: 0.9em;
+  font-family: var(--circuit-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.cx-secondary {
+  color: var(--circuit-muted);
+  font-size: 0.92em;
+}
+
+/* --------------------------------------------- geometry synced to tokens */
+
+/* SVG2 geometry properties: browsers that support CSS `rx` follow the identity radius; others keep the attribute. */
+.cx-node { rx: var(--circuit-radius); ry: var(--circuit-radius); }
+.cx-chip { rx: var(--circuit-radius-chip); ry: var(--circuit-radius-chip); }
+.cx-inner { rx: var(--circuit-radius-inner); ry: var(--circuit-radius-inner); }
+
+/* ----------------------------------------------------------- semantic LOD */
+
+/* Bird's-eye: drop micro-text but keep every multiplicity mark, thickened for legibility. */
+[data-lod="schematic"] .cx-micro,
+.log-circuit[data-lod="schematic"] .cx-micro { display: none; }
+[data-lod="compact"] .cx-full-only,
+.log-circuit[data-lod="compact"] .cx-full-only,
+[data-lod="schematic"] .cx-full-only,
+.log-circuit[data-lod="schematic"] .cx-full-only { display: none; }
+
+/* ------------------------------------------------------------ multiplicity */
+
+[data-multiplicity] { --mult: var(--role); }
+[data-multiplicity] .cx-plate {
+  fill: var(--circuit-surface);
+  stroke: var(--mult);
+}
+[data-multiplicity] .cx-lattice { stroke: var(--mult); fill: none; }
+[data-multiplicity] .cx-mark { stroke: var(--mult); fill: none; }
+[data-multiplicity] .cx-mark-fill { fill: var(--mult); }
+
+/* copy: wire-level Δ spider, always ink (structure, not compute) */
+[data-multiplicity="copy"] { --mult: var(--circuit-ink); }
+/* parallel / tensor lattices are structural ink unless they wrap a model kernel */
+[data-multiplicity="parallel-1d"]:not([data-role="model"], [data-role="sys1"], [data-role="sys2"]),
+[data-multiplicity="tensor-2d"]:not([data-role="model"], [data-role="sys1"], [data-role="sys2"]),
+[data-multiplicity="tensor-nd"]:not([data-role="model"], [data-role="sys1"], [data-role="sys2"]) {
+  --mult: var(--circuit-ink);
+}
+/* recursive frames are model intelligence */
+[data-multiplicity="recursive"] { --mult: var(--circuit-accent); }
+/* sparse: ghost slots stay quiet ink, lit slots + m/N gate carry the alert */
+[data-multiplicity="sparse"] { --mult: var(--circuit-alert); }
+[data-multiplicity="sparse"] .cx-ghost {
+  fill: none;
+  stroke: var(--circuit-muted);
+  stroke-dasharray: 2 2;
+  opacity: 0.55;
+}
+[data-multiplicity="sparse"] .cx-lit {
+  fill: var(--circuit-surface);
+  stroke: var(--circuit-alert);
+}
+[data-multiplicity="sequential"] .cx-relay { stroke: var(--mult); fill: none; }
+
+/* -------------------------------------------------------------- wires */
+
+.cx-wire { stroke: var(--circuit-ink); }
+.cx-wire[data-role="gate"] { stroke: var(--circuit-muted); }
+.cx-wire[data-role="model"] { stroke: var(--circuit-accent); }
+.cx-wire[data-role="return"] { stroke: var(--circuit-accent); }
+.cx-wire[data-active="true"] { stroke: var(--circuit-accent); }
 </style><noscript><style>main section[hidden] { display: block; }</style></noscript></head>
 <body>
 <header><div class="wrap">
@@ -757,6 +1082,7 @@ blockquote.lead {
 <section id="system-map" data-file="scripts/docs/architecture-graph.ts" hidden>
  <div class="eyebrow">Getting started</div><h1 tabindex="-1">System map</h1>
 
+ <figure class="pilot" id="pilot-whole" data-pilot="pilot-whole" data-legible-px="346"><style>@container (min-width: 346px) { #pilot-whole .pilot-wide { display: block; } #pilot-whole .pilot-narrow { display: none; } }</style><div class="pilot-wide"><svg xmlns="http://www.w3.org/2000/svg" id="pilot-whole-svg" viewBox="0 0 440 218" role="img" aria-labelledby="pilot-whole-svg-title" class="teach-scene" data-scene="log" data-vbw="440" data-min-font="14" data-legible-px="346"><title id="pilot-whole-svg-title">The user asks the main chat, and it answers them. Library, Memory, Todos and Artifacts hang from the main chat; it sets Workers a job only for long or parallel work, and the report comes back to it. UI and Usage cut across all of it.</title><style>#pilot-whole-svg{font-family:var(--font-sans,system-ui,-apple-system,"Segoe UI",sans-serif);color:var(--fg,currentColor)}#pilot-whole-svg .ts-fg{fill:var(--fg,currentColor)}#pilot-whole-svg .ts-muted{fill:var(--muted,currentColor)}#pilot-whole-svg .ts-sees{fill:var(--accent,currentColor)}#pilot-whole-svg .ts-mono{font-family:ui-monospace, SFMono-Regular, Menlo, monospace}#pilot-whole-svg .ts-line{fill:none;stroke:var(--fg,currentColor);stroke-opacity:.4;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}#pilot-whole-svg .ts-dotted{stroke-dasharray:2 4}#pilot-whole-svg .ts-arrow{fill:var(--fg,currentColor);fill-opacity:.55}#pilot-whole-svg .ts-label{stroke:var(--surface,Canvas);stroke-width:5;stroke-linejoin:round;paint-order:stroke}#pilot-whole-svg .ts-group{fill:none;stroke:var(--border,currentColor);stroke-width:1.1}#pilot-whole-svg .ts-divider{stroke-dasharray:2 4;stroke-linecap:round}#pilot-whole-svg .ts-link{text-decoration:underline;text-decoration-color:var(--border,currentColor);text-underline-offset:3px}</style><g data-edge="max&gt;main" data-ev="web/src/lib/send.ts#postOnce server/inputs.ts#userInput" data-part="log/talks"><path d="M238.5,30 L238.5,90" class="ts-line"/><polygon points="238.5,90 234.9,83.7 242.1,83.7" class="ts-arrow"/><polygon points="238.5,30 234.9,36.3 242.1,36.3" class="ts-arrow"/><text x="172.5" y="65" font-size="14" text-anchor="middle" class="ts-label ts-muted">ask and answer</text></g><g data-edge="main&gt;ref" data-ev="server/organs.ts#ROLES server/organs.ts#ORGAN_THREADS"><path d="M195.5,116 L195.5,126 L47.5,126 L47.5,146" class="ts-line"/></g><g data-edge="main&gt;memory" data-ev="server/organs.ts#ROLES server/organs.ts#ORGAN_THREADS"><path d="M216.5,116 L216.5,136 L137.5,136 L137.5,146" class="ts-line"/></g><g data-edge="main&gt;workers" data-ev="log.ts#rexcel log.ts#deliver" data-part="log/bus"><path d="M238.5,116 L238.5,191" class="ts-line"/><polygon points="238.5,191 234.9,184.7 242.1,184.7" class="ts-arrow"/><polygon points="238.5,116 234.9,122.3 242.1,122.3" class="ts-arrow"/><text x="211" y="163.5" font-size="14" text-anchor="middle" class="ts-label ts-muted">jobs</text></g><g data-edge="main&gt;todos" data-ev="todos/todos.ts#todoTool artifacts/rooms.ts#HAS_TODO" data-part="todos/tool"><path d="M259.5,116 L259.5,136 L289.5,136 L289.5,146" class="ts-line"/><polygon points="289.5,146 285.9,139.7 293.1,139.7" class="ts-arrow"/></g><g data-edge="main&gt;artifacts" data-ev="artifacts/rooms.ts#flagUp"><path d="M281.5,116 L281.5,126 L384.5,126 L384.5,146" class="ts-line"/></g><g id="pilot-whole-svg-n-max" data-node="max" data-part="log/max"><text x="238.5" y="21.4" font-size="18" text-anchor="middle" font-weight="600" class="ts-link ts-sees">User</text></g><g id="pilot-whole-svg-n-main" data-node="main" data-part="log/main"><text x="238" y="107.8" font-size="16" text-anchor="middle" font-weight="600" class="ts-link ts-fg">the main chat</text></g><g id="pilot-whole-svg-n-ref" data-node="ref" data-topic="library"><text x="47.5" y="163" font-size="15" text-anchor="middle" font-weight="600" class="ts-link ts-fg">Library</text></g><g id="pilot-whole-svg-n-memory" data-node="memory" data-topic="memory"><text x="137.5" y="163" font-size="15" text-anchor="middle" font-weight="600" class="ts-link ts-fg">Memory</text></g><g id="pilot-whole-svg-n-todos" data-node="todos" data-topic="todos"><text x="289.5" y="163" font-size="15" text-anchor="middle" font-weight="600" class="ts-link ts-fg">Todos</text></g><g id="pilot-whole-svg-n-artifacts" data-node="artifacts" data-topic="artifacts"><text x="384" y="163" font-size="15" text-anchor="middle" font-weight="600" class="ts-link ts-fg">Artifacts</text></g><g id="pilot-whole-svg-n-workers" data-node="workers" data-topic="workers"><text x="238.5" y="208" font-size="15" text-anchor="middle" font-weight="600" class="ts-link ts-fg">Workers</text></g></svg></div><div class="pilot-narrow"><svg xmlns="http://www.w3.org/2000/svg" id="pilot-whole-ladder" viewBox="0 0 280 334" role="img" aria-labelledby="pilot-whole-ladder-title" class="teach-scene teach-ladder" data-scene="log" data-vbw="280" data-min-font="14" data-legible-px="220"><title id="pilot-whole-ladder-title">The user asks the main chat, and it answers them. Library, Memory, Todos and Artifacts hang from the main chat; it sets Workers a job only for long or parallel work, and the report comes back to it. UI and Usage cut across all of it.</title><style>#pilot-whole-ladder{font-family:var(--font-sans,system-ui,-apple-system,"Segoe UI",sans-serif);color:var(--fg,currentColor)}#pilot-whole-ladder .ts-fg{fill:var(--fg,currentColor)}#pilot-whole-ladder .ts-muted{fill:var(--muted,currentColor)}#pilot-whole-ladder .ts-sees{fill:var(--accent,currentColor)}#pilot-whole-ladder .ts-mono{font-family:ui-monospace, SFMono-Regular, Menlo, monospace}#pilot-whole-ladder .ts-line{fill:none;stroke:var(--fg,currentColor);stroke-opacity:.4;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}#pilot-whole-ladder .ts-dotted{stroke-dasharray:2 4}#pilot-whole-ladder .ts-arrow{fill:var(--fg,currentColor);fill-opacity:.55}#pilot-whole-ladder .ts-label{stroke:var(--surface,Canvas);stroke-width:5;stroke-linejoin:round;paint-order:stroke}#pilot-whole-ladder .ts-group{fill:none;stroke:var(--border,currentColor);stroke-width:1.1}#pilot-whole-ladder .ts-divider{stroke-dasharray:2 4;stroke-linecap:round}#pilot-whole-ladder .ts-link{text-decoration:underline;text-decoration-color:var(--border,currentColor);text-underline-offset:3px}</style><style>#pilot-whole-ladder .ts-accent{fill:var(--accent,currentColor)}#pilot-whole-ladder .ts-alert{fill:var(--alert,currentColor)}#pilot-whole-ladder .ts-rule{stroke:var(--border,currentColor);stroke-opacity:.5;stroke-width:1}</style><path d="M66,57 H274" class="ts-rule"/><path d="M66,110 H274" class="ts-rule"/><path d="M66,154 H274" class="ts-rule"/><path d="M66,198 H274" class="ts-rule"/><path d="M66,242 H274" class="ts-rule"/><path d="M66,286 H274" class="ts-rule"/><g data-edge="max&gt;main" data-ev="web/src/lib/send.ts#postOnce server/inputs.ts#userInput"><path d="M62,40 H56 V75 H62" class="ts-line"/><polygon points="62,75 55.7,71.4 55.7,78.6" class="ts-arrow"/><polygon points="62,40 55.7,36.4 55.7,43.6" class="ts-arrow"/></g><g data-edge="main&gt;ref" data-ev="server/organs.ts#ROLES server/organs.ts#ORGAN_THREADS"><path d="M62,75 H48 V128 H62" class="ts-line ts-dotted"/></g><g data-edge="main&gt;memory" data-ev="server/organs.ts#ROLES server/organs.ts#ORGAN_THREADS"><path d="M62,75 H40 V172 H62" class="ts-line ts-dotted"/></g><g data-edge="main&gt;workers" data-ev="log.ts#rexcel log.ts#deliver"><path d="M62,93 H16 V304 H62" class="ts-line"/><polygon points="62,304 55.7,300.4 55.7,307.6" class="ts-arrow"/><polygon points="62,93 55.7,89.4 55.7,96.6" class="ts-arrow"/></g><g data-edge="main&gt;todos" data-ev="todos/todos.ts#todoTool artifacts/rooms.ts#HAS_TODO"><path d="M62,75 H32 V216 H62" class="ts-line"/><polygon points="62,216 55.7,212.4 55.7,219.6" class="ts-arrow"/></g><g data-edge="main&gt;artifacts" data-ev="artifacts/rooms.ts#flagUp"><path d="M62,75 H24 V260 H62" class="ts-line ts-dotted"/></g><g id="pilot-whole-ladder-n-max" data-node="max"><text x="66" y="27" font-size="15" text-anchor="start" font-weight="600" class=" ts-sees">User</text><text x="78" y="45" font-size="14" text-anchor="start" class=" ts-muted">ask and answer</text></g><g id="pilot-whole-ladder-n-main" data-node="main"><text x="66" y="80" font-size="15" text-anchor="start" font-weight="600" class=" ts-fg">the main chat</text><text x="78" y="98" font-size="14" text-anchor="start" class=" ts-muted">jobs</text></g><g id="pilot-whole-ladder-n-ref" data-node="ref"><text x="66" y="133" font-size="15" text-anchor="start" font-weight="600" class=" ts-fg">Library</text></g><g id="pilot-whole-ladder-n-memory" data-node="memory"><text x="66" y="177" font-size="15" text-anchor="start" font-weight="600" class=" ts-fg">Memory</text></g><g id="pilot-whole-ladder-n-todos" data-node="todos"><text x="66" y="221" font-size="15" text-anchor="start" font-weight="600" class=" ts-fg">Todos</text></g><g id="pilot-whole-ladder-n-artifacts" data-node="artifacts"><text x="66" y="265" font-size="15" text-anchor="start" font-weight="600" class=" ts-fg">Artifacts</text></g><g id="pilot-whole-ladder-n-workers" data-node="workers"><text x="66" y="309" font-size="15" text-anchor="start" font-weight="600" class=" ts-fg">Workers</text></g></svg></div><details class="pilot-details"><summary>Names and evidence (7 names, 6 lines)</summary><h3>Names</h3><ul class="pilot-list"><li data-node="max"><span>User</span> <code>log/max</code></li><li data-node="main"><span>the main chat</span> <code>log/main</code></li><li data-node="ref"><span>Library</span> <code>library</code></li><li data-node="memory"><span>Memory</span> <code>memory</code></li><li data-node="todos"><span>Todos</span> <code>todos</code></li><li data-node="artifacts"><span>Artifacts</span> <code>artifacts</code></li><li data-node="workers"><span>Workers</span> <code>workers</code></li></ul><h3>Lines and their evidence</h3><ul class="pilot-list"><li data-edge="max&gt;main"><span>User ↔ the main chat: ask and answer</span><ul class="pilot-pins"><li data-pin="web/src/lib/send.ts#postOnce"><a href="https://github.com/mcembalest/log/blob/main/web/src/lib/send.ts"><code>web/src/lib/send.ts</code> <code>postOnce</code></a> <span>transport, declared</span></li><li data-pin="server/inputs.ts#userInput"><a href="https://github.com/mcembalest/log/blob/main/server/inputs.ts"><code>server/inputs.ts</code> <code>userInput</code></a> <span>data, tested</span> <span>witness</span> <a href="https://github.com/mcembalest/log/blob/main/harness/parallel-intents.test.ts"><code>harness/parallel-intents.test.ts</code> <code>userInput</code></a></li></ul></li><li data-edge="main&gt;ref"><span>the main chat → Library: home, not a flow</span><ul class="pilot-pins"><li data-pin="server/organs.ts#ROLES"><a href="https://github.com/mcembalest/log/blob/main/server/organs.ts"><code>server/organs.ts</code> <code>ROLES</code></a> <span>containment, declared</span></li><li data-pin="server/organs.ts#ORGAN_THREADS"><a href="https://github.com/mcembalest/log/blob/main/server/organs.ts"><code>server/organs.ts</code> <code>ORGAN_THREADS</code></a> <span>containment, declared</span></li></ul></li><li data-edge="main&gt;memory"><span>the main chat → Memory: home, not a flow</span><ul class="pilot-pins"><li data-pin="server/organs.ts#ROLES"><a href="https://github.com/mcembalest/log/blob/main/server/organs.ts"><code>server/organs.ts</code> <code>ROLES</code></a> <span>containment, declared</span></li><li data-pin="server/organs.ts#ORGAN_THREADS"><a href="https://github.com/mcembalest/log/blob/main/server/organs.ts"><code>server/organs.ts</code> <code>ORGAN_THREADS</code></a> <span>containment, declared</span></li></ul></li><li data-edge="main&gt;workers"><span>the main chat ↔ Workers: jobs</span><ul class="pilot-pins"><li data-pin="log.ts#rexcel"><a href="https://github.com/mcembalest/log/blob/main/log.ts"><code>log.ts</code> <code>rexcel</code></a> <span>call, declared</span></li><li data-pin="log.ts#deliver"><a href="https://github.com/mcembalest/log/blob/main/log.ts"><code>log.ts</code> <code>deliver</code></a> <span>transport, declared</span></li></ul></li><li data-edge="main&gt;todos"><span>the main chat → Todos</span><ul class="pilot-pins"><li data-pin="todos/todos.ts#todoTool"><a href="https://github.com/mcembalest/log/blob/main/todos/todos.ts"><code>todos/todos.ts</code> <code>todoTool</code></a> <span>call, tested</span> <span>witness</span> <a href="https://github.com/mcembalest/log/blob/main/todos/todos.test.ts"><code>todos/todos.test.ts</code> <code>todoTool</code></a></li><li data-pin="artifacts/rooms.ts#HAS_TODO"><a href="https://github.com/mcembalest/log/blob/main/artifacts/rooms.ts"><code>artifacts/rooms.ts</code> <code>HAS_TODO</code></a> <span>control, declared</span></li></ul></li><li data-edge="main&gt;artifacts"><span>the main chat → Artifacts: home, not a flow</span><ul class="pilot-pins"><li data-pin="artifacts/rooms.ts#flagUp"><a href="https://github.com/mcembalest/log/blob/main/artifacts/rooms.ts"><code>artifacts/rooms.ts</code> <code>flagUp</code></a> <span>containment, declared</span></li></ul></li></ul></details></figure>
  <div class="table-scroll"><table class="system-map" data-group="capability"><thead><tr><th>Capability &amp; source</th><th>Inputs / Outputs</th><th>Invariants</th></tr></thead><tbody><tr id="cap-server-http"><td><div class="cap-head"><a href="#mod-server"><strong>Server, HTTP &amp; SSE</strong></a> <span class="status-tag status-impl">implemented</span></div><div class="cap-sources"><a href="https://github.com/mcembalest/log/blob/main/log.ts"><code>log.ts</code></a> <a href="https://github.com/mcembalest/log/blob/main/server/http.ts"><code>server/http.ts</code></a> <a href="https://github.com/mcembalest/log/blob/main/server/config.ts"><code>server/config.ts</code></a> <a href="https://github.com/mcembalest/log/blob/main/server/health.ts"><code>server/health.ts</code></a></div></td><td><div class="cap-io"><span class="cap-k">In</span> HTTP /api/*, config.json, Keychain secrets</div><div class="cap-io"><span class="cap-k">Out</span> SSE streams, static web bundle, /api/health</div></td><td>Loopback :4747; secrets stay in Keychain and out of logs/repo</td></tr>
 <tr id="cap-rooms-artifacts"><td><div class="cap-head"><a href="#mod-artifacts"><strong>Rooms &amp; Artifacts</strong></a> <span class="status-tag status-impl">implemented</span></div><div class="cap-sources"><a href="https://github.com/mcembalest/log/blob/main/artifacts/rooms.ts"><code>artifacts/rooms.ts</code></a> <a href="https://github.com/mcembalest/log/blob/main/artifacts/artifacts.ts"><code>artifacts/artifacts.ts</code></a> <a href="https://github.com/mcembalest/log/blob/main/artifacts/filebacked.ts"><code>artifacts/filebacked.ts</code></a></div></td><td><div class="cap-io"><span class="cap-k">In</span> artifact tool calls, disk file-watch events</div><div class="cap-io"><span class="cap-k">Out</span> Versioned ArtifactDoc, sandboxed runtime frame, temp+rename writes</div></td><td>One home room per artifact; references cross rooms; server never commits git</td></tr>
 <tr id="cap-durable-harness"><td><div class="cap-head"><a href="#mod-harness"><strong>Durable Thread Harness (Pi Durable + ACP)</strong></a> <span class="status-tag status-impl">implemented</span></div><div class="cap-sources"><a href="https://github.com/mcembalest/log/blob/main/harness/harness.ts"><code>harness/harness.ts</code></a> <a href="https://github.com/mcembalest/log/blob/main/harness/models.ts"><code>harness/models.ts</code></a> <a href="https://github.com/mcembalest/log/blob/main/harness/acp.ts"><code>harness/acp.ts</code></a> <a href="https://github.com/mcembalest/log/blob/main/harness/view.ts"><code>harness/view.ts</code></a> <a href="https://github.com/mcembalest/log/blob/main/harness/compaction.ts"><code>harness/compaction.ts</code></a></div></td><td><div class="cap-io"><span class="cap-k">In</span> User messages, third-person mail, listeners, pinned memory/standing/keys</div><div class="cap-io"><span class="cap-k">Out</span> Append-only log.sqlite entries, compacted context views, provider turns</div></td><td>log.sqlite is source of truth; context is a view; provider-neutral via HarnessAdapter</td></tr>
@@ -858,6 +1184,21 @@ return { s1: s1.answers.keep.choice, s2: s2.text, model: s2.model };</code></pre
  <h2 id="codemode-replay"><a href="#codemode-replay">Durable execution and replay</a></h2>
  <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable circuit diagram"><svg class="wire-circuit" viewBox="0 0 680 380" role="img" aria-label="Crash replay: completed outputs are replayed from the journal, interrupted reads may run again, and interrupted writes are reported rather than repeated."><title>Crash replay: completed outputs are replayed from the journal, interrupted reads may run again, and interrupted writes are reported rather than repeated.</title><g class="wire-neutral"><rect class="wire-box" x="222" y="18" width="236" height="52" rx="7"/><text class="wire-node" x="340" y="38">Restart script</text><text class="wire-detail" x="340" y="56">durable execution journal</text></g><g class="wire-neutral"><rect class="wire-box" x="47" y="116" width="186" height="52" rx="7"/><text class="wire-node" x="140" y="136">Completed call</text><text class="wire-detail" x="140" y="154">saved result</text></g><g class="wire-read"><rect class="wire-box" x="247" y="116" width="186" height="52" rx="7"/><text class="wire-node" x="340" y="136">Interrupted read</text><text class="wire-detail" x="340" y="154">replay-safe</text></g><g class="wire-write"><rect class="wire-box" x="447" y="116" width="186" height="52" rx="7"/><text class="wire-node" x="540" y="136">Interrupted write</text><text class="wire-detail" x="540" y="154">unsafe to replay</text></g><g class="wire-pure"><rect class="wire-box" x="47" y="212" width="186" height="52" rx="7"/><text class="wire-node" x="140" y="232">Replay result</text><text class="wire-detail" x="140" y="250">no new effect</text></g><g class="wire-read"><rect class="wire-box" x="247" y="212" width="186" height="52" rx="7"/><text class="wire-node" x="340" y="232">May rerun read</text><text class="wire-detail" x="340" y="250">read again</text></g><g class="wire-write"><rect class="wire-box" x="447" y="212" width="186" height="52" rx="7"/><text class="wire-node" x="540" y="232">Report interrupted</text><text class="wire-detail" x="540" y="250">do not repeat write</text></g><g class="wire-neutral"><rect class="wire-box" x="201" y="308" width="278" height="52" rx="7"/><text class="wire-node" x="340" y="328">Script / model resumes</text><text class="wire-detail" x="340" y="346">with results or interruption</text></g><g class="wire-neutral"><path class="wire-line" d="M270 70 L270 93 L140 93 L140 116"/><path class="wire-arrow" d="M140 109 L136.5 103 L143.5 103 Z"/><circle class="wire-port" cx="270" cy="70" r="3"/><circle class="wire-input" cx="140" cy="116" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 70 L340 93 L340 93 L340 116"/><path class="wire-arrow" d="M340 109 L336.5 103 L343.5 103 Z"/><circle class="wire-port" cx="340" cy="70" r="3"/><circle class="wire-input" cx="340" cy="116" r="3"/></g><g class="wire-write"><path class="wire-line" d="M410 70 L410 93 L540 93 L540 116"/><path class="wire-arrow" d="M540 109 L536.5 103 L543.5 103 Z"/><circle class="wire-port" cx="410" cy="70" r="3"/><circle class="wire-input" cx="540" cy="116" r="3"/></g><g class="wire-neutral"><path class="wire-line" d="M140 168 L140 190 L140 190 L140 212"/><path class="wire-arrow" d="M140 205 L136.5 199 L143.5 199 Z"/><circle class="wire-port" cx="140" cy="168" r="3"/><circle class="wire-input" cx="140" cy="212" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 168 L340 190 L340 190 L340 212"/><path class="wire-arrow" d="M340 205 L336.5 199 L343.5 199 Z"/><circle class="wire-port" cx="340" cy="168" r="3"/><circle class="wire-input" cx="340" cy="212" r="3"/></g><g class="wire-write"><path class="wire-line" d="M540 168 L540 190 L540 190 L540 212"/><path class="wire-arrow" d="M540 205 L536.5 199 L543.5 199 Z"/><circle class="wire-port" cx="540" cy="168" r="3"/><circle class="wire-input" cx="540" cy="212" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M140 264 L140 286 L268 286 L268 308"/><path class="wire-arrow" d="M268 301 L264.5 295 L271.5 295 Z"/><circle class="wire-port" cx="140" cy="264" r="3"/><circle class="wire-input" cx="268" cy="308" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 264 L340 286 L340 286 L340 308"/><path class="wire-arrow" d="M340 301 L336.5 295 L343.5 295 Z"/><circle class="wire-port" cx="340" cy="264" r="3"/><circle class="wire-input" cx="340" cy="308" r="3"/></g><g class="wire-write"><path class="wire-line" d="M540 264 L540 286 L412 286 L412 308"/><path class="wire-arrow" d="M412 301 L408.5 295 L415.5 295 Z"/><circle class="wire-port" cx="540" cy="264" r="3"/><circle class="wire-input" cx="412" cy="308" r="3"/></g></svg></div><figcaption>After a restart, Log reuses saved results and can retry unfinished reads. For an interrupted write, edit or shell command, the script receives an interruption notice.</figcaption></figure>
  <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/codemode.ts">View source ↗</a>
+ <h2 id="codemode-pilot"><a href="#codemode-pilot">Parsed from a script</a></h2>
+ <figure class="pilot" id="pilot-codemode" data-pilot="pilot-codemode" data-legible-px="545"><style>@container (min-width: 545px) { #pilot-codemode .pilot-wide { display: block; } #pilot-codemode .pilot-narrow { display: none; } }</style><div class="pilot-wide"><svg xmlns="http://www.w3.org/2000/svg" id="pilot-codemode-svg" class="log-circuit pilot-circuit" viewBox="193 -2 644 1344" role="img" aria-labelledby="pilot-codemode-svg-title" data-vbw="644" data-min-font="13" data-legible-px="545"><title id="pilot-codemode-svg-title">Code Mode circuit of a synthetic script: 16 nodes and 21 wires, parsed by js-dataflow.ts and laid out by dataflow-layout.ts</title><g data-loop="loop_9" data-role="loop" data-multiplicity="sequential"><rect x="387.3" y="793" width="230" height="163" rx="10" class="cx-f-none cx-s-role" stroke-width="1" stroke-dasharray="5 4"/></g><g data-wire="entry_op_1" data-from="SCRIPT" data-to="op_1" data-kind="entry"><path d="M414 20C414 33.92 407.5 46.08 407.5 60" class="cx-wire" data-role="structure" fill="none" stroke-width="1.25"/></g><g data-wire="e_1" data-from="op_1" data-to="tool_2" data-kind="control"><path d="M407.5 94.0V144.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1.35" stroke-dasharray="3 3"/><text x="407.5" y="119" font-size="13" class="cx-f-muted cx-mono pilot-halo">⊗</text></g><g data-wire="e_2" data-from="tool_2" data-to="join_3" data-kind="data"><path d="M407.5 194.0C407.5 211.7 414.0 210.3 414.0 228.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.78"/></g><g data-wire="e_3" data-from="join_3" data-to="op_4" data-kind="data"><path d="M414.0 266.0C414.0 283.7 486.6 282.3 486.6 300.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_4" data-from="op_4" data-to="op_5" data-kind="data"><path d="M486.6 334.0V368.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_5" data-from="join_3" data-to="tool_6" data-kind="effect"><path d="M414.0 266.0V298.0V336.0V366.0V404.0C414.0 426.9 342.1 425.1 342.1 448.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1" stroke-dasharray="3 3" stroke-opacity="0.5"/></g><g data-wire="e_6" data-from="op_5" data-to="tool_6" data-kind="control"><path d="M486.6 402.0C486.6 425.9 534.5 424.1 534.5 448.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1.35" stroke-dasharray="3 3"/><text x="519.21" y="433.28" font-size="13" class="cx-f-muted cx-mono pilot-halo">⊗</text></g><g data-wire="e_7" data-from="tool_6" data-to="join_7" data-kind="data"><path d="M438.3 594.0C438.3 611.7 450.3 610.3 450.3 628.0" class="cx-wire" data-role="model" fill="none" stroke-width="1.96"/></g><g data-wire="e_8" data-from="join_7" data-to="op_8" data-kind="data"><path d="M450.3 677.0V700.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_9" data-from="op_8" data-to="loop_9" data-kind="data"><path d="M450.3 745.0C450.3 775.2 541.3 772.8 541.3 803.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_10" data-from="loop_9" data-to="tool_10" data-kind="control"><path d="M541.3 839.0C541.3 868.6 516.3 866.4 516.3 896.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1.35" stroke-dasharray="3 3"/><text x="524.3" y="877.76" font-size="13" class="cx-f-muted cx-mono pilot-halo">↻</text></g><g data-wire="e_11" data-from="op_8" data-to="tool_10" data-kind="data"><path d="M450.3 745.0V801.0V841.0C450.3 869.6 446.3 867.4 446.3 896.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_12" data-from="tool_10" data-to="join_11" data-kind="data"><path d="M481.3 946.0C481.3 963.7 495.8 962.3 495.8 980.0" class="cx-wire" data-role="model" fill="none" stroke-width="1.78"/></g><g data-wire="e_13" data-from="join_11" data-to="tool_12" data-kind="data"><path d="M495.8 1029.0C495.8 1041.0 594.8 1040.0 594.8 1052.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_14" data-from="join_7" data-to="op_13" data-kind="data"><path d="M450.3 677.0C450.3 689.0 577.8 688.0 577.8 700.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_15" data-from="op_13" data-to="op_14" data-kind="data"><path d="M577.8 734.0C577.8 769.9 749.3 767.1 749.3 803.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_16" data-from="tool_12" data-to="tool_15" data-kind="effect"><path d="M594.8 1102.0C594.8 1132.2 622.5 1129.8 622.5 1160.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1" stroke-dasharray="3 3" stroke-opacity="0.5"/></g><g data-wire="e_17" data-from="op_14" data-to="tool_15" data-kind="control"><path d="M749.3 837.0V871.0V948.0V978.0V1020.0V1050.0V1104.0C749.3 1133.1 692.5 1130.9 692.5 1160.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1.35" stroke-dasharray="3 3"/><text x="710.71" y="1056.64" font-size="13" class="cx-f-muted cx-mono pilot-halo">⊗</text></g><g data-wire="e_18" data-from="tool_15" data-to="join_16" data-kind="data"><path d="M657.5 1210.0C657.5 1227.7 672.0 1226.3 672.0 1244.0" class="cx-wire" data-role="model" fill="none" stroke-width="1.69"/></g><g data-wire="ret_0_join_11" data-from="join_11" data-to="RETURN" data-kind="return"><path d="M495.8 1029.0V1050.0V1104.0V1134.0V1212.0V1242.0V1284.0C495.8 1299.6 414.0 1298.4 414.0 1314.0" class="cx-wire" data-role="return" fill="none" stroke-width="1.35"/></g><g data-wire="ret_1_join_16" data-from="join_16" data-to="RETURN" data-kind="return"><path d="M672.0 1282.0C672.0 1298.6 414.0 1297.4 414.0 1314.0" class="cx-wire" data-role="return" fill="none" stroke-width="1.35"/></g><g data-node="op_1" data-kind="transform" data-role="structure" data-effect="pure" data-line="2" data-multiplicity="parallel-1d"><rect x="355.1" y="40.8" width="125.8" height="48.8" rx="7" class="cx-plate" stroke-width="1"/><rect x="353.1" y="42.7" width="125.8" height="48.8" rx="7" class="cx-plate" stroke-width="1"/><path d="M481.5,42.2 H484.5 V92 H481.5" class="cx-mark" stroke-width="1.1"/><circle cx="484.5" cy="67.1" r="3" class="cx-mark cx-f-surface" stroke-width="1"/><rect x="350.5" y="44" width="127" height="50" rx="8" class="cx-f-surface"/><rect x="350.5" y="44" width="127" height="50" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="414" y="62" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">scatter</text><text x="414" y="78" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">×3</text></g><g data-node="tool_2" data-kind="tool" data-role="structure" data-effect="read" data-line="2" data-multiplicity="parallel-1d"><rect x="328.1" y="124.8" width="179.8" height="64.8" rx="7" class="cx-plate" stroke-width="1"/><rect x="326.1" y="126.7" width="179.8" height="64.8" rx="7" class="cx-plate" stroke-width="1"/><path d="M508.5,126.2 H511.5 V192 H508.5" class="cx-mark" stroke-width="1.1"/><circle cx="511.5" cy="159.1" r="3" class="cx-mark cx-f-surface" stroke-width="1"/><rect x="323.5" y="128" width="181" height="66" rx="8" class="cx-f-surface"/><rect x="323.5" y="128" width="181" height="66" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="414" y="146" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">read</text><text x="414" y="162" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">×3</text></g><g data-node="join_3" data-kind="join" data-role="structure" data-effect="pure" data-line="2"><rect x="351" y="228" width="126" height="38" rx="8" class="cx-f-surface"/><rect x="351" y="228" width="126" height="38" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="414" y="251.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">gather</text></g><g data-node="op_4" data-kind="transform" data-role="structure" data-effect="pure" data-line="3"><rect x="429" y="300" width="115.2" height="34" rx="8" class="cx-f-surface"/><rect x="429" y="300" width="115.2" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="486.6" y="321.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">flatMap</text></g><g data-node="op_5" data-kind="transform" data-role="structure" data-effect="pure" data-line="5"><rect x="429.6" y="368" width="114" height="34" rx="8" class="cx-f-surface"/><rect x="429.6" y="368" width="114" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="486.6" y="389.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">scatter</text></g><g data-node="tool_6" data-kind="tool" data-role="sys1" data-effect="model" data-line="5" data-multiplicity="tensor-2d"><rect x="696.3" y="491" width="16" height="48" rx="2" class="cx-plate" stroke-width="0.9"/><path d="M696.3,499 H712.3 M696.3,507 H712.3 M696.3,515 H712.3 M696.3,523 H712.3 M696.3,531 H712.3 M704.3,491 V539" class="cx-lattice" stroke-width="0.6"/><rect x="207.3" y="436" width="486" height="158" rx="8" class="cx-f-surface"/><rect x="207.3" y="436" width="486" height="158" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="450.3" y="454" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">models.classify</text><text x="450.3" y="470" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">Sys1 [6×2]</text><text x="450.3" y="486" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">urgent</text><text x="450.3" y="502" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">topic</text></g><g data-node="join_7" data-kind="join" data-role="structure" data-effect="pure" data-line="5"><rect x="387.3" y="628" width="126" height="38" rx="8" class="cx-f-surface"/><rect x="387.3" y="628" width="126" height="38" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="450.3" y="651.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">gather</text></g><g data-node="op_8" data-kind="transform" data-role="structure" data-effect="pure" data-line="6"><rect x="389.85" y="700" width="120.9" height="34" rx="8" class="cx-f-surface"/><rect x="389.85" y="700" width="120.9" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="450.3" y="721.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">map→join</text></g><g data-node="op_13" data-kind="transform" data-role="structure" data-effect="pure" data-line="11"><rect x="520.75" y="700" width="114" height="34" rx="8" class="cx-f-surface"/><rect x="520.75" y="700" width="114" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="577.75" y="721.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">filter</text></g><g data-node="loop_9" data-kind="loop" data-role="loop" data-effect="pure" data-line="7"><rect x="475.3" y="803" width="132" height="36" rx="8" class="cx-f-surface"/><rect x="475.3" y="803" width="132" height="36" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1" stroke-dasharray="4 3"/><text x="541.3" y="825.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">loop</text></g><g data-node="op_14" data-kind="transform" data-role="structure" data-effect="pure" data-line="12"><rect x="692.3" y="803" width="114" height="34" rx="8" class="cx-f-surface"/><rect x="692.3" y="803" width="114" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="749.3" y="824.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">scatter</text></g><g data-node="tool_10" data-kind="tool" data-role="sys2" data-effect="model" data-line="8" data-multiplicity="sequential"><rect x="408.7" y="863.2" width="195.8" height="71.8" rx="7" class="cx-plate" stroke-width="1"/><rect x="403.3" y="868.4" width="195.8" height="71.8" rx="7" class="cx-plate" stroke-width="1"/><path d="M599.7,885.8 C607.2,885.8 607.2,897 595.3,897" class="cx-relay" stroke-width="1.1"/><path d="M605.1,880.6 C612.6,880.6 612.6,891.8 600.7,891.8" class="cx-relay" stroke-width="1.1"/><rect x="397.3" y="873" width="197" height="73" rx="8" class="cx-f-surface"/><rect x="397.3" y="873" width="197" height="73" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="495.8" y="891" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">llm_query</text><text x="495.8" y="907" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">k=1→3</text></g><g data-node="join_11" data-kind="join" data-role="structure" data-effect="pure" data-line="7"><rect x="432.8" y="980" width="126" height="38" rx="8" class="cx-f-surface"/><rect x="432.8" y="980" width="126" height="38" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="495.8" y="1003.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">gather</text></g><g data-node="tool_12" data-kind="tool" data-role="write" data-effect="write" data-line="10"><rect x="510.8" y="1052" width="168" height="50" rx="8" class="cx-f-surface"/><rect x="510.8" y="1052" width="168" height="50" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="594.8" y="1070" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">write</text></g><g data-node="tool_15" data-kind="tool" data-role="sys2" data-effect="model" data-line="12" data-multiplicity="sparse"><rect x="587.15" y="1124.6" width="180.8" height="66.8" rx="7" class="cx-lit" stroke-width="1"/><rect x="584.55" y="1127" width="183.8" height="68" rx="7" class="cx-ghost" stroke-width="1"/><rect x="581.95" y="1129.4" width="186.8" height="69.2" rx="7" class="cx-ghost" stroke-width="1"/><rect x="579.35" y="1131.8" width="189.8" height="70.4" rx="7" class="cx-ghost" stroke-width="1"/><rect x="576.75" y="1134.2" width="192.8" height="71.6" rx="7" class="cx-ghost" stroke-width="1"/><path d="M791.55,1168 L796.55,1173 L791.55,1178 L786.55,1173 Z" class="cx-mark-fill"/><rect x="573.55" y="1136" width="197" height="74" rx="8" class="cx-f-surface"/><rect x="573.55" y="1136" width="197" height="74" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="672.05" y="1154" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">llm_query</text><text x="672.05" y="1170" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">2/6</text></g><g data-node="join_16" data-kind="join" data-role="structure" data-effect="pure" data-line="12"><rect x="605.9" y="1244" width="132.3" height="38" rx="8" class="cx-f-surface"/><rect x="605.9" y="1244" width="132.3" height="38" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="672.05" y="1267.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">gather</text></g><text x="201" y="14" font-size="13" class="cx-f-muted cx-mono">script</text><g data-return="draft escalated" data-role="return"><path d="M201,1314 H829" class="cx-s-role" stroke-width="1.4"/><text x="201" y="1330" font-size="13" class="cx-f-role cx-mono">return { draft, escalated }</text></g></svg></div><div class="pilot-narrow"><svg xmlns="http://www.w3.org/2000/svg" id="pilot-codemode-ladder" viewBox="0 0 280 1045" role="img" aria-labelledby="pilot-codemode-ladder-title" class="teach-scene teach-ladder" data-scene="codemode-pilot" data-vbw="280" data-min-font="14" data-legible-px="220"><title id="pilot-codemode-ladder-title">Code Mode circuit of a synthetic script, as a list: 16 nodes, top to bottom, each wire a lane on the left</title><style>#pilot-codemode-ladder{font-family:var(--font-sans,system-ui,-apple-system,"Segoe UI",sans-serif);color:var(--fg,currentColor)}#pilot-codemode-ladder .ts-fg{fill:var(--fg,currentColor)}#pilot-codemode-ladder .ts-muted{fill:var(--muted,currentColor)}#pilot-codemode-ladder .ts-sees{fill:var(--accent,currentColor)}#pilot-codemode-ladder .ts-mono{font-family:ui-monospace, SFMono-Regular, Menlo, monospace}#pilot-codemode-ladder .ts-line{fill:none;stroke:var(--fg,currentColor);stroke-opacity:.4;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}#pilot-codemode-ladder .ts-dotted{stroke-dasharray:2 4}#pilot-codemode-ladder .ts-arrow{fill:var(--fg,currentColor);fill-opacity:.55}#pilot-codemode-ladder .ts-label{stroke:var(--surface,Canvas);stroke-width:5;stroke-linejoin:round;paint-order:stroke}#pilot-codemode-ladder .ts-group{fill:none;stroke:var(--border,currentColor);stroke-width:1.1}#pilot-codemode-ladder .ts-divider{stroke-dasharray:2 4;stroke-linecap:round}#pilot-codemode-ladder .ts-link{text-decoration:underline;text-decoration-color:var(--border,currentColor);text-underline-offset:3px}</style><style>#pilot-codemode-ladder .ts-accent{fill:var(--accent,currentColor)}#pilot-codemode-ladder .ts-alert{fill:var(--alert,currentColor)}#pilot-codemode-ladder .ts-rule{stroke:var(--border,currentColor);stroke-opacity:.5;stroke-width:1}</style><path d="M58,57 H274" class="ts-rule"/><path d="M58,128 H274" class="ts-rule"/><path d="M58,199 H274" class="ts-rule"/><path d="M58,270 H274" class="ts-rule"/><path d="M58,314 H274" class="ts-rule"/><path d="M58,385 H274" class="ts-rule"/><path d="M58,474 H274" class="ts-rule"/><path d="M58,563 H274" class="ts-rule"/><path d="M58,634 H274" class="ts-rule"/><path d="M58,687 H274" class="ts-rule"/><path d="M58,731 H274" class="ts-rule"/><path d="M58,802 H274" class="ts-rule"/><path d="M58,873 H274" class="ts-rule"/><path d="M58,917 H274" class="ts-rule"/><path d="M58,988 H274" class="ts-rule"/><g data-edge="op_1&gt;tool_2" data-role="control"><path d="M54,22 H48 V75 H54" class="ts-line ts-dotted"/><polygon points="54,75 47.7,71.4 47.7,78.6" class="ts-arrow"/></g><g data-edge="tool_2&gt;join_3" data-role="data"><path d="M54,111 H40 V146 H54" class="ts-line"/><polygon points="54,146 47.7,142.4 47.7,149.6" class="ts-arrow"/></g><g data-edge="join_3&gt;op_4" data-role="data"><path d="M54,182 H48 V217 H54" class="ts-line"/><polygon points="54,217 47.7,213.4 47.7,220.6" class="ts-arrow"/></g><g data-edge="op_4&gt;op_5" data-role="data"><path d="M54,253 H40 V288 H54" class="ts-line"/><polygon points="54,288 47.7,284.4 47.7,291.6" class="ts-arrow"/></g><g data-edge="join_3&gt;tool_6" data-role="effect"><path d="M54,146 H32 V332 H54" class="ts-line ts-dotted"/><polygon points="54,332 47.7,328.4 47.7,335.6" class="ts-arrow"/></g><g data-edge="op_5&gt;tool_6" data-role="control"><path d="M54,288 H48 V332 H54" class="ts-line ts-dotted"/><polygon points="54,332 47.7,328.4 47.7,335.6" class="ts-arrow"/></g><g data-edge="tool_6&gt;join_7" data-role="data"><path d="M54,368 H40 V403 H54" class="ts-line"/><polygon points="54,403 47.7,399.4 47.7,406.6" class="ts-arrow"/></g><g data-edge="join_7&gt;op_8" data-role="data"><path d="M54,439 H48 V492 H54" class="ts-line"/><polygon points="54,492 47.7,488.4 47.7,495.6" class="ts-arrow"/></g><g data-edge="op_8&gt;loop_9" data-role="data"><path d="M54,528 H40 V652 H54" class="ts-line"/><polygon points="54,652 47.7,648.4 47.7,655.6" class="ts-arrow"/></g><g data-edge="loop_9&gt;tool_10" data-role="control"><path d="M54,652 H32 V749 H54" class="ts-line ts-dotted"/><polygon points="54,749 47.7,745.4 47.7,752.6" class="ts-arrow"/></g><g data-edge="op_8&gt;tool_10" data-role="data"><path d="M54,546 H24 V749 H54" class="ts-line"/><polygon points="54,749 47.7,745.4 47.7,752.6" class="ts-arrow"/></g><g data-edge="tool_10&gt;join_11" data-role="data"><path d="M54,785 H48 V820 H54" class="ts-line"/><polygon points="54,820 47.7,816.4 47.7,823.6" class="ts-arrow"/></g><g data-edge="join_11&gt;tool_12" data-role="data"><path d="M54,856 H40 V891 H54" class="ts-line"/><polygon points="54,891 47.7,887.4 47.7,894.6" class="ts-arrow"/></g><g data-edge="join_7&gt;op_13" data-role="data"><path d="M54,457 H32 V581 H54" class="ts-line"/><polygon points="54,581 47.7,577.4 47.7,584.6" class="ts-arrow"/></g><g data-edge="op_13&gt;op_14" data-role="data"><path d="M54,617 H48 V705 H54" class="ts-line"/><polygon points="54,705 47.7,701.4 47.7,708.6" class="ts-arrow"/></g><g data-edge="tool_12&gt;tool_15" data-role="effect"><path d="M54,891 H48 V935 H54" class="ts-line ts-dotted"/><polygon points="54,935 47.7,931.4 47.7,938.6" class="ts-arrow"/></g><g data-edge="op_14&gt;tool_15" data-role="control"><path d="M54,705 H16 V935 H54" class="ts-line ts-dotted"/><polygon points="54,935 47.7,931.4 47.7,938.6" class="ts-arrow"/></g><g data-edge="tool_15&gt;join_16" data-role="data"><path d="M54,971 H40 V1006 H54" class="ts-line"/><polygon points="54,1006 47.7,1002.4 47.7,1009.6" class="ts-arrow"/></g><g id="pilot-codemode-ladder-n-op_1" data-node="op_1" data-role="structure"><text x="58" y="27" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">scatter</text><text x="58" y="45" font-size="14" text-anchor="start" class=" ts-mono ts-muted">×3</text></g><g id="pilot-codemode-ladder-n-tool_2" data-node="tool_2" data-role="structure"><text x="58" y="80" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">read</text><text x="58" y="98" font-size="14" text-anchor="start" class=" ts-mono ts-muted">×3</text><text x="70" y="116" font-size="14" text-anchor="start" class=" ts-muted">collect</text></g><g id="pilot-codemode-ladder-n-join_3" data-node="join_3" data-role="structure"><text x="58" y="151" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">gather</text><text x="58" y="169" font-size="14" text-anchor="start" class=" ts-mono ts-muted">docs</text><text x="70" y="187" font-size="14" text-anchor="start" class=" ts-muted">docs</text></g><g id="pilot-codemode-ladder-n-op_4" data-node="op_4" data-role="structure"><text x="58" y="222" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">flatMap</text><text x="58" y="240" font-size="14" text-anchor="start" class=" ts-mono ts-muted">items</text><text x="70" y="258" font-size="14" text-anchor="start" class=" ts-muted">items</text></g><g id="pilot-codemode-ladder-n-op_5" data-node="op_5" data-role="structure"><text x="58" y="293" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">scatter</text></g><g id="pilot-codemode-ladder-n-tool_6" data-node="tool_6" data-role="sys1"><text x="58" y="337" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-accent">models.classify</text><text x="58" y="355" font-size="14" text-anchor="start" class=" ts-mono ts-muted">[6×2]</text><text x="70" y="373" font-size="14" text-anchor="start" class=" ts-muted">collect</text></g><g id="pilot-codemode-ladder-n-join_7" data-node="join_7" data-role="structure"><text x="58" y="408" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">gather</text><text x="58" y="426" font-size="14" text-anchor="start" class=" ts-mono ts-muted">scored</text><text x="70" y="444" font-size="14" text-anchor="start" class=" ts-muted">scored</text><text x="70" y="462" font-size="14" text-anchor="start" class=" ts-muted">scored</text></g><g id="pilot-codemode-ladder-n-op_8" data-node="op_8" data-role="structure"><text x="58" y="497" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">map→join</text><text x="58" y="515" font-size="14" text-anchor="start" class=" ts-mono ts-muted">draft</text><text x="70" y="533" font-size="14" text-anchor="start" class=" ts-muted">draft</text><text x="70" y="551" font-size="14" text-anchor="start" class=" ts-muted">draft</text></g><g id="pilot-codemode-ladder-n-op_13" data-node="op_13" data-role="structure"><text x="58" y="586" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">filter</text><text x="58" y="604" font-size="14" text-anchor="start" class=" ts-mono ts-muted">hard</text><text x="70" y="622" font-size="14" text-anchor="start" class=" ts-muted">hard</text></g><g id="pilot-codemode-ladder-n-loop_9" data-node="loop_9" data-role="loop"><text x="58" y="657" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">loop</text><text x="58" y="675" font-size="14" text-anchor="start" class=" ts-mono ts-muted">draft</text></g><g id="pilot-codemode-ladder-n-op_14" data-node="op_14" data-role="structure"><text x="58" y="710" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">scatter</text></g><g id="pilot-codemode-ladder-n-tool_10" data-node="tool_10" data-role="sys2"><text x="58" y="754" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-accent">llm_query</text><text x="58" y="772" font-size="14" text-anchor="start" class=" ts-mono ts-muted">draft k=1→3</text><text x="70" y="790" font-size="14" text-anchor="start" class=" ts-muted">collect</text></g><g id="pilot-codemode-ladder-n-join_11" data-node="join_11" data-role="structure"><text x="58" y="825" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">gather</text><text x="58" y="843" font-size="14" text-anchor="start" class=" ts-mono ts-muted">draft</text><text x="70" y="861" font-size="14" text-anchor="start" class=" ts-muted">draft</text></g><g id="pilot-codemode-ladder-n-tool_12" data-node="tool_12" data-role="write"><text x="58" y="896" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-alert">write</text></g><g id="pilot-codemode-ladder-n-tool_15" data-node="tool_15" data-role="sys2"><text x="58" y="940" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-accent">llm_query</text><text x="58" y="958" font-size="14" text-anchor="start" class=" ts-mono ts-muted">2/6</text><text x="70" y="976" font-size="14" text-anchor="start" class=" ts-muted">collect</text></g><g id="pilot-codemode-ladder-n-join_16" data-node="join_16" data-role="structure"><text x="58" y="1011" font-size="15" text-anchor="start" font-weight="600" class=" ts-mono ts-fg">gather</text><text x="58" y="1029" font-size="14" text-anchor="start" class=" ts-mono ts-muted">escalated</text></g></svg></div><details class="pilot-details"><summary>Nodes, wires and source (16 nodes, 18 wires)</summary><h3>Nodes</h3><ol class="pilot-list"><li data-node="op_1"><code>op_1</code> <span>scatter</span> <span>transform, pure, parallel-1d ×3</span> <span>line 2: <code>const docs = await Promise.all(paths.map((p) =&gt; tools.read({ path: p })));</code></span></li><li data-node="tool_2"><code>tool_2</code> <span>read</span> <span>tool, read, parallel-1d ×3</span> <span>line 2: <code>const docs = await Promise.all(paths.map((p) =&gt; tools.read({ path: p })));</code></span></li><li data-node="join_3"><code>join_3</code> <span>gather</span> <span>join, pure</span> <span>line 2: <code>const docs = await Promise.all(paths.map((p) =&gt; tools.read({ path: p })));</code></span></li><li data-node="op_4"><code>op_4</code> <span>flatMap</span> <span>transform, pure</span> <span>line 3: <code>const items = docs.flatMap((d) =&gt; d.split(&quot;\n\n&quot;));</code></span></li><li data-node="op_5"><code>op_5</code> <span>scatter</span> <span>transform, pure</span> <span>line 5: <code>const scored = await Promise.all(items.map((it) =&gt; models.classify(m, { state: it, questions: qs })));</code></span></li><li data-node="tool_6"><code>tool_6</code> <span>models.classify</span> <span>tool, model, tensor-2d [6×2]</span> <span>line 5: <code>const scored = await Promise.all(items.map((it) =&gt; models.classify(m, { state: it, questions: qs })));</code></span></li><li data-node="join_7"><code>join_7</code> <span>gather</span> <span>join, pure</span> <span>line 5: <code>const scored = await Promise.all(items.map((it) =&gt; models.classify(m, { state: it, questions: qs })));</code></span></li><li data-node="op_8"><code>op_8</code> <span>map→join</span> <span>transform, pure</span> <span>line 6: <code>let draft = scored.map((s) =&gt; s.topic).join(&quot;\n&quot;);</code></span></li><li data-node="loop_9"><code>loop_9</code> <span>loop</span> <span>loop, pure</span> <span>line 7: <code>for (let round = 0; round &lt; 3; round++) {</code></span></li><li data-node="tool_10"><code>tool_10</code> <span>llm_query</span> <span>tool, model, sequential k=1→3</span> <span>line 8: <code>draft = await tools.llm_query({ prompt: &quot;refine: &quot; + draft });</code></span></li><li data-node="join_11"><code>join_11</code> <span>gather</span> <span>join, pure</span> <span>line 7: <code>for (let round = 0; round &lt; 3; round++) {</code></span></li><li data-node="tool_12"><code>tool_12</code> <span>write</span> <span>tool, write</span> <span>line 10: <code>await tools.write({ path: &quot;triage.md&quot;, content: draft });</code></span></li><li data-node="op_13"><code>op_13</code> <span>filter</span> <span>transform, pure</span> <span>line 11: <code>const hard = scored.filter((s) =&gt; s.conf &lt; 0.6);</code></span></li><li data-node="op_14"><code>op_14</code> <span>scatter</span> <span>transform, pure</span> <span>line 12: <code>const escalated = await Promise.all(hard.map((h) =&gt; tools.llm_query({ prompt: h.state })));</code></span></li><li data-node="tool_15"><code>tool_15</code> <span>llm_query</span> <span>tool, model, sparse 2/6</span> <span>line 12: <code>const escalated = await Promise.all(hard.map((h) =&gt; tools.llm_query({ prompt: h.state })));</code></span></li><li data-node="join_16"><code>join_16</code> <span>gather</span> <span>join, pure</span> <span>line 12: <code>const escalated = await Promise.all(hard.map((h) =&gt; tools.llm_query({ prompt: h.state })));</code></span></li></ol><h3>Wires</h3><ul class="pilot-list"><li data-wire="e_1"><code>op_1</code> → <code>tool_2</code> <span>control: ⊗</span></li><li data-wire="e_2"><code>tool_2</code> → <code>join_3</code> <span>data: collect</span></li><li data-wire="e_3"><code>join_3</code> → <code>op_4</code> <span>data: docs</span></li><li data-wire="e_4"><code>op_4</code> → <code>op_5</code> <span>data: items</span></li><li data-wire="e_5"><code>join_3</code> → <code>tool_6</code> <span>effect</span></li><li data-wire="e_6"><code>op_5</code> → <code>tool_6</code> <span>control: ⊗</span></li><li data-wire="e_7"><code>tool_6</code> → <code>join_7</code> <span>data: collect</span></li><li data-wire="e_8"><code>join_7</code> → <code>op_8</code> <span>data: scored</span></li><li data-wire="e_9"><code>op_8</code> → <code>loop_9</code> <span>data: draft</span></li><li data-wire="e_10"><code>loop_9</code> → <code>tool_10</code> <span>control: ↻</span></li><li data-wire="e_11"><code>op_8</code> → <code>tool_10</code> <span>data: draft</span></li><li data-wire="e_12"><code>tool_10</code> → <code>join_11</code> <span>data: collect</span></li><li data-wire="e_13"><code>join_11</code> → <code>tool_12</code> <span>data: draft</span></li><li data-wire="e_14"><code>join_7</code> → <code>op_13</code> <span>data: scored</span></li><li data-wire="e_15"><code>op_13</code> → <code>op_14</code> <span>data: hard</span></li><li data-wire="e_16"><code>tool_12</code> → <code>tool_15</code> <span>effect</span></li><li data-wire="e_17"><code>op_14</code> → <code>tool_15</code> <span>control: ⊗</span></li><li data-wire="e_18"><code>tool_15</code> → <code>join_16</code> <span>data: collect</span></li></ul><h3>Source</h3><pre><code>const paths = [&quot;notes/a.md&quot;, &quot;notes/b.md&quot;, &quot;notes/c.md&quot;];
+const docs = await Promise.all(paths.map((p) =&gt; tools.read({ path: p })));
+const items = docs.flatMap((d) =&gt; d.split(&quot;\n\n&quot;));
+const qs = { urgent: { type: &quot;bool&quot; }, topic: { type: &quot;choice&quot;, labels: [&quot;bug&quot;, &quot;idea&quot;, &quot;chore&quot;] } };
+const scored = await Promise.all(items.map((it) =&gt; models.classify(m, { state: it, questions: qs })));
+let draft = scored.map((s) =&gt; s.topic).join(&quot;\n&quot;);
+for (let round = 0; round &lt; 3; round++) {
+  draft = await tools.llm_query({ prompt: &quot;refine: &quot; + draft });
+}
+await tools.write({ path: &quot;triage.md&quot;, content: draft });
+const hard = scored.filter((s) =&gt; s.conf &lt; 0.6);
+const escalated = await Promise.all(hard.map((h) =&gt; tools.llm_query({ prompt: h.state })));
+return { draft, escalated };</code></pre><p class="pilot-pins"><a href="https://github.com/mcembalest/log/blob/main/web/src/lib/js-dataflow.ts"><code>web/src/lib/js-dataflow.ts</code> <code>buildJsDataflow</code></a> <a href="https://github.com/mcembalest/log/blob/main/web/src/lib/dataflow-layout.ts"><code>web/src/lib/dataflow-layout.ts</code> <code>layoutCircuit</code></a> <a href="https://github.com/mcembalest/log/blob/main/web/src/lib/circuit-geometry.ts"><code>web/src/lib/circuit-geometry.ts</code> <code>multiplicityGeometry</code></a></p></details><figcaption>A synthetic script and its synthetic calls, drawn by Log’s own parser and layout: three reads in parallel, a classifier over every item and question, three refinement rounds, one write, and a second model only for the uncertain items.</figcaption></figure>
+ <a class="source" href="https://github.com/mcembalest/log/blob/main/scripts/docs/pilot.ts">View source ↗</a>
  <h2 id="codemode-live-wiring"><a href="#codemode-live-wiring">Wiring in Log</a></h2>
  <figure class="wiring-figure"><div class="wire-scroll" tabindex="0" role="region" aria-label="Scrollable Log screenshot"><a href="shots/wiring.png" title="Open the full-size screenshot"><img src="shots/wiring.png" loading="lazy" decoding="async" width="1280" height="860" alt="Log’s actual Code Mode split view: JavaScript on the left and nested SQL and System One wiring on the right"></a></div><figcaption>Log’s circuit inspector shows a sample run with synthetic data. The script checks 12 issues, flags 3 for review and updates the triage note. Open the image to inspect the code and wiring at full size.</figcaption></figure>
  <a class="source" href="https://github.com/mcembalest/log/blob/main/web/src/components/Codemode.tsx">View source ↗</a>

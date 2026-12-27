@@ -1,15 +1,19 @@
 // Sugiyama layered DAG layout with virtual dummy waypoints & 2-pass barycenter crossing minimization.
-import { sqlCompoundHeight, sqlPreferredWidth } from "@/components/SqlWiring"
-import { sys1CompoundHeight, sys1PreferredWidth } from "@/components/Sys1Wiring"
-import { BOX_H, wireWidth, type CodemodeSummary } from "@/components/CodemodeBox"
 import {
+  BOX_H,
   depthStackSpec,
   multiplicityGeometry,
+  sqlCompoundHeight,
+  sqlPreferredWidth,
   stackToMultiplicity,
+  sys1CompoundHeight,
+  sys1PreferredWidth,
+  wireWidth,
   type DepthVariant,
-  type MultiplicitySpec,
-} from "@/components/CircuitDepthStack"
-import type { DataflowEdge, DataflowNode, JsDataflowGraph, ReturnEntry } from "@/lib/js-dataflow"
+} from "./circuit-geometry.ts"
+import type { MultiplicitySpec } from "./js-dataflow-runtime.ts"
+import type { CodemodeSummary } from "./js-dataflow-types.ts"
+import type { DataflowEdge, DataflowNode, JsDataflowGraph, ReturnEntry } from "./js-dataflow.ts"
 
 export const PURE_H = 34
 export const GATE_H = 38

@@ -53,7 +53,9 @@ observe("docs/shots", /^wiring\.png$/);
 observe("scripts", /^build-docs\.ts$/);
 observe("scripts/docs", /\.(ts|js|css)$/);
 observe("web/public", /^log\.svg$/);
-observe("web/src/components/teach", /^thread-map\.svg$/);
+observe("web/src/components/teach", /^(thread-map\.svg|graphs\.ts|scene\.ts|layout\.json)$/);
+observe("web/src/lib", /^(js-dataflow[\w-]*|dataflow-layout|circuit-geometry|sql-plan|js-ast)\.ts$/);
+observe("web/src/components", /^circuit-styles\.css$/);
 rebuild();
 
 const server = createServer((req, res) => {

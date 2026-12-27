@@ -2,74 +2,16 @@
 // used by both the tool-only StringDiagram/Waterfall and the full JS AST Dataflow Circuit.
 import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { SqlCompoundBox, sqlNeedsScroll, type SqlPlan } from "@/components/SqlWiring"
-import { Sys1FanoutBox, type Sys1CallInfo, type Sys1Fanout } from "@/components/Sys1Wiring"
+import { SqlCompoundBox, sqlNeedsScroll } from "@/components/SqlWiring"
+import { Sys1FanoutBox } from "@/components/Sys1Wiring"
 import { CircuitDepthPlates, type DepthMode, type DepthPlateItem, type MultiplicitySpec } from "@/components/CircuitDepthStack"
 import { lodStrokeBoost, type CircuitLod } from "@/lib/circuit-subgraph"
+import { BOX_H, wireWidth } from "@/lib/circuit-geometry"
+import type { CodemodeCall, CodemodeResultPayload, CodemodeSummary, EffectClass, Sys2CallInfo, ToolPayload } from "@/lib/js-dataflow-types"
 import "./circuit-styles.css"
 
-export type EffectClass = "read" | "write" | "model"
-
-export type Sys2CallInfo = {
-  model: string
-  promptBytes: number
-  promptPreview?: string
-  outputBytes?: number
-  outputPreview?: string
-  thinkingPreview?: string
-  inputTokens?: number
-  outputTokens?: number
-  maxTokens?: number
-  costUsd?: number
-  stopReason?: string
-  reasoning?: string
-  json?: boolean
-  streaming?: boolean
-  liveChars?: number
-  liveThinkingChars?: number
-  liveTail?: string
-  liveThinkingTail?: string
-}
-
-export type CodemodeCall = {
-  id: number
-  name: string
-  args: string
-  subject?: Record<string, unknown>
-  status: "running" | "parked" | "ok" | "error" | "cancelled"
-  durationMs?: number
-  error?: string
-  start?: number
-  end?: number
-  outputBytes?: number
-  effect?: EffectClass
-  sourceLine?: number
-  sqlPlan?: SqlPlan
-  sys1?: Sys1CallInfo
-  sys1Fanout?: Sys1Fanout
-  sys2?: Sys2CallInfo
-}
-
-export type CodemodeSummary = {
-  outBytes: number
-  inBytes: number
-  ratio?: number
-  outTokens?: number
-  inTokens?: number
-  savedTokens?: number
-  tokenRatio?: number
-  wallMs?: number
-  t0?: number
-  t1?: number
-  reads: number
-  writes: number
-  models: number
-  errors: number
-  live?: boolean
-  modelCostUsd?: number
-  machineCostUsd?: number
-  machineLabel?: string
-}
+// Pure Code Mode data types live in lib/js-dataflow-types.ts (Bun/Node importable); re-exported so imports keep working.
+export type { CodemodeCall, CodemodeResultPayload, CodemodeSummary, EffectClass, Sys2CallInfo, ToolPayload }
 
 export const fmtUsd = (u?: number) => {
   if (!u || u <= 0) return "$0"
@@ -95,24 +37,9 @@ export function computeStepSpend(summary?: CodemodeSummary, calls?: CodemodeCall
   return { modelCostUsd, machineCostUsd, machineLabel }
 }
 
-export type CodemodeResultPayload = {
-  isError: boolean
-  durationMs?: number
-  content: ({ type: "text"; text: string } | { type: "image"; src: string })[]
-}
-
-export type ToolPayload = {
-  id?: string
-  name?: string
-  arguments: Record<string, unknown>
-  calls?: CodemodeCall[]
-  summary?: CodemodeSummary
-  result?: CodemodeResultPayload
-}
-
 export const toolCache = new Map<string, ToolPayload>()
 
-export const BOX_H = 50
+export { BOX_H }
 
 export const fmtBytes = (b?: number) => {
   if (!b || b <= 0) return "0 B"
@@ -225,10 +152,7 @@ export const shortToolTag = (c: CodemodeCall): string => {
   return n.toUpperCase().slice(0, 5)
 }
 
-export const wireWidth = (bytes?: number) => {
-  if (!bytes || bytes <= 0) return 1.35
-  return Math.min(3.2, 1.35 + Math.log10(1 + bytes / 256) * 0.72)
-}
+export { wireWidth }
 
 import { parseShowHint, type ShowHint } from "@/lib/show-hint"
 export { parseShowHint, type ShowHint }

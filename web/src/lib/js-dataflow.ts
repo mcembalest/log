@@ -5,8 +5,7 @@
 //   - multi-input join / set-diff gates (in-degree >= 2: set diff \, intersect ∩, combine ⋈)
 //   - conditional / Chow gates (if / ternary ◇) and loop scopes (for / while ↻)
 //   - monoidal copy spiders (out-degree >= 2: Δ ×k) and return collector bundles.
-import { collapseSys1Calls } from "@/components/Sys1Wiring"
-import type { CodemodeCall } from "@/components/CodemodeBox"
+import { collapseSys1Calls } from "./circuit-geometry.ts"
 import {
   attachEmbeddedSql,
   attachLoopProgress,
@@ -16,8 +15,8 @@ import {
   inferStaticLoopCount,
   type MultiplicityHint,
   type MultiplicitySpec,
-} from "@/lib/js-dataflow-runtime"
-import { parseScript, type Expr, type Pattern, type Stmt } from "@/lib/js-ast"
+} from "./js-dataflow-runtime.ts"
+import { parseScript, type Expr, type Pattern, type Stmt } from "./js-ast.ts"
 import {
   classifyPureExpr,
   cleanSnippet,
@@ -29,8 +28,9 @@ import {
   findNestedToolCalls,
   scanLoopBodyVars,
   trivialPassThrough,
-} from "@/lib/js-dataflow-classify"
+} from "./js-dataflow-classify.ts"
 import type {
+  CodemodeCall,
   DataflowEdge,
   DataflowNode,
   DataflowNodeKind,
@@ -38,7 +38,7 @@ import type {
   LoopProgress,
   PureOpClass,
   ReturnEntry,
-} from "@/lib/js-dataflow-types"
+} from "./js-dataflow-types.ts"
 
 export type { DataflowEdge, DataflowNode, DataflowNodeKind, JsDataflowGraph, LoopProgress, MultiplicitySpec, PureOpClass, ReturnEntry }
 
