@@ -75,8 +75,11 @@ describe("mesh-layout", () => {
     expect(extra?.scopeRead).toBe("read 5 threads")
     expect(extra?.scopeSend).toBe("read-only")
 
-    // Device PWA link resolves "mesh" alias to node "90".
-    expect(g.links.some((l) => l.from === "dev-phone" && l.to === "90" && l.kind === "pwa")).toBe(true)
+    // Device links carry declared=true (never misrepresented as observed per-device MCP attribution).
+    const devLinks = g.links.filter((l) => l.kind === "device" || l.kind === "pwa")
+    expect(devLinks.length).toBeGreaterThanOrEqual(3)
+    expect(devLinks.every((l) => l.declared === true)).toBe(true)
+    expect(g.links.some((l) => l.from === "dev-phone" && l.to === "90" && l.kind === "pwa" && l.declared === true)).toBe(true)
     expect(g.hasUnconnectedAccounts).toBe(true)
     expect(g.accountsSplitY).not.toBeNull()
   })

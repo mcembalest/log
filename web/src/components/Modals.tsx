@@ -75,7 +75,7 @@ function One({ e, md, todos, send, jump, connected, busy, step }: Props & { e: E
   const m = e.modal
   switch (m.kind) {
     case "topos":
-      return <ToposShell todos={todos} initialFace="topos" initialTab={m.tab} initialFocus={m.focus} onClose={close} />
+      return <ToposShell todos={todos} initialFace="topos" initialTab={m.tab} initialFocus={m.focus} initialRoomId={m.roomId} onClose={close} />
     case "sheet":
       return <SystemModal initialTab="workers" cel={m.cel} connected={connected} busy={busy} step={step} md={md} send={send} onClose={close} />
     case "file":

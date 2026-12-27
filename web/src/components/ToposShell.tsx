@@ -16,7 +16,7 @@ import type { Todo } from "@/components/TodoModal"
 import { ToFlipSwitch, type TodosToposFace } from "@/components/ToFlipWord"
 import { CANONICAL_ORGAN_NAMES } from "@/components/explorer/mesh-layout"
 import { useMobile } from "@/lib/mobile"
-import type { ToposFocus, ToposTab } from "@/lib/modals"
+import { navigateTop, type ToposFocus, type ToposTab } from "@/lib/modals"
 import type { Topic } from "@/lib/teach"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
@@ -52,20 +52,23 @@ export function ToposShell({
   initialFace = "topos",
   initialTab,
   initialFocus,
+  initialRoomId,
   onClose,
 }: {
   todos: Todo[]
   initialFace?: TodosToposFace
   initialTab?: ToposTab
   initialFocus?: ToposFocus
+  initialRoomId?: number
   onClose: () => void
 }) {
   const mobile = useMobile()
   const [face, setFace] = useState<TodosToposFace>(initialFace)
   const [savedTab, setSavedTab] = useView<string>("topos.lens.v2", DEFAULT_TAB)
   const fallback: ToposTab = isLens(savedTab) ? savedTab : DEFAULT_TAB
-  const [tab, setTab] = useState<ToposTab>(initialTab ?? fallback)
+  const [tab, setTab] = useState<ToposTab>(initialRoomId ? "organigram" : (initialTab ?? fallback))
   const [focus, setFocus] = useState<ToposFocus | undefined>(initialFocus)
+  const [roomId, setRoomId] = useState<number | null>(initialRoomId ?? null)
   const [focusOrganId, setFocusOrganId] = useState<string | null>(null)
   const [ownerFilter, setOwnerFilter] = useState<{ id: number; label: string } | null>(null)
   const [filesFocus, setFilesFocus] = useState<{ id: number; seq: number } | null>(null)
@@ -78,9 +81,18 @@ export function ToposShell({
   }, [initialFace])
 
   useEffect(() => {
+    setRoomId(initialRoomId ?? null)
+    if (initialRoomId != null) {
+      setTab("organigram")
+      setFace("topos")
+    }
+  }, [initialRoomId])
+
+  useEffect(() => {
+    if (initialRoomId != null) return
     if (initialTab) setTab(initialTab)
     else setTab(isLens(savedTab) ? savedTab : DEFAULT_TAB)
-  }, [initialTab, savedTab])
+  }, [initialTab, savedTab, initialRoomId])
 
   useEffect(() => {
     setFocus(initialFocus)
@@ -104,19 +116,43 @@ export function ToposShell({
 
   const pickTab = (next: ToposTab) => {
     setTab(next)
+    setRoomId(null)
     if (isLens(next)) setSavedTab(next)
     if (next !== "organigram") setFocus(undefined)
+    if (roomId != null) {
+      navigateTop({ kind: "topos", tab: next === "almanac" ? "organigram" : next })
+    }
   }
 
   const flipFace = () => {
-    setFace((prev) => {
-      const next: TodosToposFace = prev === "todos" ? "topos" : "todos"
-      if (next === "topos") setOwnerFilter(null)
-      return next
-    })
+    const next: TodosToposFace = face === "todos" ? "topos" : "todos"
+    setFace(next)
+    if (next === "topos") {
+      setOwnerFilter(null)
+    } else if (roomId != null) {
+      setRoomId(null)
+      navigateTop({ kind: "todos" })
+    }
   }
 
+  const handleZoomRoom = useCallback((nextRoomId: number) => {
+    setRoomId(nextRoomId)
+    setFocus(undefined)
+    setTab("organigram")
+    setFace("topos")
+    navigateTop({ kind: "topos", tab: "organigram", roomId: nextRoomId })
+  }, [])
+
+  const handleExitRoom = useCallback(() => {
+    setRoomId(null)
+    setFocus(undefined)
+    setTab("organigram")
+    setFace("topos")
+    navigateTop({ kind: "topos", tab: "organigram" })
+  }, [])
+
   const handleOpenOwnerFromTodos = useCallback((ownerId: number) => {
+    setRoomId(null)
     setFocusOrganId(String(ownerId))
     setFocus(undefined)
     setTab("organigram")
@@ -125,7 +161,9 @@ export function ToposShell({
 
   const handleFlipToOwnerTodos = useCallback((ownerId: number, label: string) => {
     setOwnerFilter({ id: ownerId, label })
+    setRoomId(null)
     setFace("todos")
+    navigateTop({ kind: "todos" })
   }, [])
 
   const openFilesAt = useCallback(
@@ -134,10 +172,12 @@ export function ToposShell({
         focusSeqRef.current += 1
         setFilesFocus({ id: targetId, seq: focusSeqRef.current })
       }
+      setRoomId(null)
       setFocus(undefined)
       setTab("files")
       setSavedTab("files")
       setFace("topos")
+      navigateTop({ kind: "topos", tab: "files" })
     },
     [setSavedTab],
   )
@@ -259,6 +299,9 @@ export function ToposShell({
             todosLive={todosLive}
             initialFocus={focus}
             initialSelectedId={focusOrganId}
+            roomId={roomId}
+            onZoomRoom={handleZoomRoom}
+            onExitRoom={handleExitRoom}
             onFlipToOwnerTodos={handleFlipToOwnerTodos}
             onOpenAlmanac={() => setTab("almanac")}
             onOpenInFiles={openFilesAt}

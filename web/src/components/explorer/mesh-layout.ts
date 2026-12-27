@@ -110,6 +110,8 @@ export interface MeshLink {
   to: string
   kind: MeshLinkKind
   bend: number
+  /** True for configured device↔account topology (declared, not observed MCP attribution). */
+  declared?: boolean
   truths?: TruthCounts
   settled?: boolean
   edgeCount?: number
@@ -664,12 +666,12 @@ export function buildMeshGraph(
   let curY = acctStartY
   const links: MeshLink[] = []
   const linkKeys = new Set<string>()
-  const addLink = (from: string, to: string, kind: MeshLinkKind, bend = 0) => {
+  const addLink = (from: string, to: string, kind: MeshLinkKind, bend = 0, declared = false) => {
     if (from === to) return
     const key = `${from}->${to}:${kind}`
     if (linkKeys.has(key)) return
     linkKeys.add(key)
-    links.push({ id: key, from, to, kind, bend })
+    links.push({ id: key, from, to, kind, bend, ...(declared ? { declared: true } : {}) })
   }
 
   activeAccounts.forEach((item, idx) => {
@@ -754,7 +756,7 @@ export function buildMeshGraph(
       const target = lk.to === "mesh" ? meshNodeId : lk.to
       if (!nodeIdsNow.has(target)) return
       const bend = lk.kind === "pwa" ? -0.52 : (j - (dev.links.length - 1) / 2) * 0.08
-      addLink(dev.id, target, lk.kind, bend)
+      addLink(dev.id, target, lk.kind, bend, true)
     })
   })
 
