@@ -1,9 +1,10 @@
-// First-class Topos shell: direct access to Log's whole multithread space across three lenses:
-// Files (Finder-style room & artifact browser), Sheaf (live interactive thread-map with conversation stalks,
-// worker spurs, and Omega cross-branch truth states), and Explorer (Universe, Threads, Almanac, Tape).
+// First-class Topos shell: direct access to Log's whole multithread space across four lenses:
+// Topology (default: rooms as regions around Main, real cross-room arrows and overlaps, local chart φ of a region),
+// Timeline (#topos/timeline, formerly #topos/sheaf: live thread-map with conversation stalks, worker spurs and
+// delivery states), Files (Finder-style room & artifact browser), and Explorer (Universe, Threads, Almanac, Tape).
 // Remembers the user's last lens on #topos; preserves #artifacts (Files) and #explorer (Explorer).
 import { lazy, Suspense, useEffect, useState } from "react"
-import { Compass, FolderTree, Waypoints } from "lucide-react"
+import { Compass, FolderTree, Network, Waypoints } from "lucide-react"
 import { Modal } from "@/components/Modal"
 import { SystemIcon } from "@/components/systems"
 import { ArtifactsNav } from "@/components/nav/ArtifactsNav"
@@ -13,16 +14,19 @@ import type { Topic } from "@/lib/teach"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
+const ToposDiagram = lazy(() => import("@/components/explorer/ToposDiagram").then((m) => ({ default: m.ToposDiagram })))
 const SheafView = lazy(() => import("@/components/explorer/SheafView").then((m) => ({ default: m.SheafView })))
 const ExplorerLesson = lazy(() => import("@/components/teach/explorer"))
 
 const TABS: { id: ToposTab; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
+  { id: "topology", label: "Topology", Icon: Network, lesson: "explorer" },
+  { id: "timeline", label: "Timeline", Icon: Waypoints, lesson: "explorer" },
   { id: "files", label: "Files", Icon: FolderTree, lesson: "artifacts" },
-  { id: "sheaf", label: "Sheaf", Icon: Waypoints, lesson: "explorer" },
   { id: "explorer", label: "Explorer", Icon: Compass, lesson: "explorer" },
 ]
 
-const isTab = (v: string | undefined): v is ToposTab => v === "files" || v === "sheaf" || v === "explorer"
+const isTab = (v: string | undefined): v is ToposTab => v === "files" || v === "topology" || v === "timeline" || v === "explorer"
+const DEFAULT_TAB: ToposTab = "topology"
 
 export function ToposShell({
   initialTab,
@@ -32,13 +36,14 @@ export function ToposShell({
   onClose: () => void
 }) {
   const mobile = useMobile()
-  const [savedTab, setSavedTab] = useView<string>("topos.tab", "sheaf")
-  const fallback: ToposTab = isTab(savedTab) ? savedTab : "sheaf"
+  // "topos.lens" (not the old "topos.tab", whose remembered "sheaf" was just the previous default): Topology leads.
+  const [savedTab, setSavedTab] = useView<string>("topos.lens", DEFAULT_TAB)
+  const fallback: ToposTab = isTab(savedTab) ? savedTab : DEFAULT_TAB
   const [tab, setTab] = useState<ToposTab>(initialTab ?? fallback)
 
   useEffect(() => {
     if (initialTab) setTab(initialTab)
-    else setTab(isTab(savedTab) ? savedTab : "sheaf")
+    else setTab(isTab(savedTab) ? savedTab : DEFAULT_TAB)
   }, [initialTab, savedTab])
 
   const pick = (next: ToposTab) => {
@@ -46,7 +51,7 @@ export function ToposShell({
     setSavedTab(next)
   }
 
-  const active = TABS.find((t) => t.id === tab) ?? TABS[1]
+  const active = TABS.find((t) => t.id === tab) ?? TABS[0]
 
   const switcher = (
     <div
@@ -55,7 +60,7 @@ export function ToposShell({
       data-topos-tabs
       className={cn(
         "inline-flex items-center rounded-lg border bg-muted/40 p-0.5",
-        mobile && "grid w-full grid-cols-3",
+        mobile && "grid w-full grid-cols-4",
       )}
     >
       {TABS.map(({ id, label, Icon }) => {
@@ -97,8 +102,12 @@ export function ToposShell({
     >
       {tab === "files" ? (
         <ArtifactsNav onClose={onClose} embedded />
-      ) : tab === "sheaf" ? (
-        <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Sheaf…</div>}>
+      ) : tab === "topology" ? (
+        <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Topology…</div>}>
+          <ToposDiagram />
+        </Suspense>
+      ) : tab === "timeline" ? (
+        <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeline…</div>}>
           <SheafView />
         </Suspense>
       ) : (

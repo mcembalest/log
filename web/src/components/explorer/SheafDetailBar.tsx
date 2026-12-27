@@ -183,7 +183,7 @@ export function SheafDetailBar({
                 {toN?.title ?? `#${e.to}`}
               </button>
               <span className={cn("rounded px-1.5 py-0.5 font-mono text-[10px] font-medium", meta.badge)}>
-                Ω {meta.label}
+                {meta.label}
               </span>
               {e.applied && <span className="font-mono text-[11px] text-foreground/80">{e.applied}</span>}
               <span className="font-mono text-[10px] text-muted-foreground">{e.kind} · {fmtClock(e.at)}</span>
@@ -199,7 +199,7 @@ export function SheafDetailBar({
       })() : (
         <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
           <span>
-            <span className="font-medium text-foreground">Sheaf</span> — click any client, room, artifact, or worker to inspect or open it; hover or click a curve for its Ω truth state.
+            <span className="font-medium text-foreground">Timeline</span> — click any client, room, artifact, or worker to inspect or open it; hover or click a curve for its delivery state.
           </span>
           {data && (
             <span className="font-mono text-[11px] tabular-nums">

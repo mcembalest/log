@@ -22,7 +22,8 @@ type Entry = {
 }
 
 const SYSTEM_ENTRIES: Entry[] = [
-  { id: "sys:topos", group: "Systems", title: "Topos · Sheaf", hint: "Live thread-map, stalks, workers & Ω truth", modal: { kind: "topos", tab: "sheaf" } },
+  { id: "sys:topos", group: "Systems", title: "Topos · Topology", hint: "Rooms, threads & real cross-room arrows as a diagram", modal: { kind: "topos", tab: "topology" } },
+  { id: "sys:topos-timeline", group: "Systems", title: "Topos · Timeline", hint: "Live thread-map, stalks, workers & delivery", modal: { kind: "topos", tab: "timeline" } },
   { id: "sys:artifacts", group: "Systems", title: "Topos · Files", hint: "Browse all rooms and artifacts", modal: { kind: "topos", tab: "files" } },
   { id: "sys:explorer", group: "Systems", title: "Topos · Explorer", hint: "Universe, Threads, Almanac & Tape", modal: { kind: "topos", tab: "explorer" } },
   { id: "sys:todos", group: "Systems", title: "Todos", hint: "Open list & gates waiting on you", modal: { kind: "todos" } },

@@ -215,3 +215,77 @@ test("sheaf exposes real boundary clients from public grant metadata + MCP prove
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("sheaf overlaps: memory topics written by >=2 threads and cross-thread todo links, live topics only", () => {
+	const { dir, dbPath, db } = makeDb();
+	try {
+		const now = Date.now();
+		db.exec(`CREATE TABLE memory (id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT NOT NULL, text TEXT NOT NULL, cites TEXT NOT NULL DEFAULT '[]', at INTEGER NOT NULL, by TEXT NOT NULL, "commit" TEXT, deleted INTEGER NOT NULL DEFAULT 0)`);
+		const rooms = [
+			{ id: 10, title: "Research", home: 1 },
+			{ id: 20, title: "Ops", home: 1 },
+			{ id: 21, title: "Ops/Sub", home: 20 },
+		];
+		const items = [
+			{ id: 11, title: "Notes", home: 10 },
+			{ id: 22, title: "Deploy", home: 21 },
+		];
+		const mem = db.prepare(`INSERT INTO memory (topic, text, at, by, deleted) VALUES (?, 'x', ?, ?, ?)`);
+		mem.run("me/shared", now - 5000, "11", 0);
+		mem.run("me/shared", now - 4000, "22", 0);
+		mem.run("me/shared", now - 3000, "11", 0);
+		mem.run("me/solo", now - 3000, "11", 0); // one thread only: not an overlap
+		mem.run("me/solo", now - 2000, "11", 0);
+		mem.run("me/humans", now - 2000, "max", 0); // non-numeric writers ignored
+		mem.run("me/humans", now - 1000, "11", 0);
+		mem.run("me/gone", now - 2000, "10", 0); // newest version deleted: not live
+		mem.run("me/gone", now - 1500, "20", 0);
+		mem.run("me/gone", now - 1000, "20", 1);
+		mem.run("me/ghost", now - 1000, "11", 0); // unknown thread 999 ignored
+		mem.run("me/ghost", now - 900, "999", 0);
+
+		const todos = [
+			{ id: "a", text: "Ship deploy", status: "active", owner: 22 },
+			{ id: "b", text: "Wait for deploy before notes", status: "pending", owner: 11, waits: "a" },
+			{ id: "c", text: "Sub-step same owner", status: "pending", owner: 22, parent: "a" }, // same owner: not an overlap
+			{ id: "d", text: "Main parent", status: "active", owner: "main" },
+			{ id: "e", text: "Child under main", status: "active", owner: 10, parent: "d" },
+			{ id: "f", text: "Done link", status: "done", owner: 11, waits: "a" }, // done: skipped
+		];
+
+		const res = sheaf({ dbPath, rooms, items, todos, days: 7, root: 1 });
+		assert.ok(Array.isArray(res.overlaps));
+		const memOv = res.overlaps.filter((o) => o.kind === "memory");
+		assert.deepEqual(
+			memOv.map((o) => o.label),
+			["me/shared"],
+		);
+		assert.deepEqual(memOv[0].threads, [11, 22]);
+		assert.deepEqual(memOv[0].rooms, [10, 20]); // 22 -> 21 -> 20 (top-level room)
+		assert.equal(memOv[0].weight, 3);
+
+		const todoOv = res.overlaps.filter((o) => o.kind === "todo");
+		const byTodo = new Map(todoOv.map((o) => [o.todo, o]));
+		assert.equal(todoOv.length, 2);
+		assert.equal(byTodo.get("b")?.rel, "waits");
+		assert.deepEqual(byTodo.get("b")?.threads, [11, 22]);
+		assert.deepEqual(byTodo.get("b")?.rooms, [10, 20]);
+		assert.equal(byTodo.get("e")?.rel, "parent");
+		assert.deepEqual(byTodo.get("e")?.threads, [1, 10]);
+		assert.deepEqual(byTodo.get("e")?.rooms, [1, 10]);
+	} finally {
+		db.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("sheaf overlaps is an empty array when the memory table is absent", () => {
+	const { dir, dbPath, db } = makeDb();
+	try {
+		const res = sheaf({ dbPath, rooms: [], items: [], todos: [], days: 7, root: 1 });
+		assert.deepEqual(res.overlaps, []);
+	} finally {
+		db.close();
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

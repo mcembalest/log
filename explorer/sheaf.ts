@@ -1,7 +1,8 @@
 // GET /api/explorer/sheaf?days=N: live interactive data for the Topos Sheaf diagram (read-only from log.sqlite).
 // Base space X (Main -> nested rooms -> artifacts), conversation stalks/fibers (turns above/below axis),
 // temporary worker spurs (runs leaving a thread and returning), and cross-branch overlap curves with multi-valued
-// Omega truth states (incorporated | read | submitted | queued | unknown) computed strictly from SQLite records.
+// Omega truth states (incorporated | read | submitted | queued | unknown) computed strictly from SQLite records,
+// plus `overlaps`: real mereotopological connections across rooms (shared memory topics, cross-thread todo links).
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { readMcpClients } from "../server/mesh-stream.ts";
 
@@ -9,6 +10,7 @@ const DAY = 86_400_000;
 const MAX_TURNS_PER_NODE = 64;
 const MAX_EDGES = 140;
 const MAX_WORKERS = 180;
+const MAX_OVERLAPS = 80;
 
 export type SheafState = "running" | "gated" | "blocked" | "idle" | "muted";
 export type OmegaTruth = "incorporated" | "read" | "submitted" | "queued" | "unknown";
@@ -91,6 +93,26 @@ export interface SheafClient {
 	eventCount: number;
 }
 
+/** A real mereotopological connection cutting across rooms: a memory topic written by >=2 threads, or a cross-thread todo link. */
+export type MereoOverlapKind = "memory" | "todo";
+
+export interface MereoOverlap {
+	id: string;
+	kind: MereoOverlapKind;
+	/** Memory topic, or todo text. */
+	label: string;
+	/** Distinct known thread IDs taking part, ascending. */
+	threads: number[];
+	/** Distinct top-level rooms (children of root, or root itself) containing those threads, ascending. */
+	rooms: number[];
+	/** Memory rows written (memory) or 1 (todo). */
+	weight: number;
+	lastAt: number | null;
+	/** Todo link relation, when kind is "todo". */
+	rel?: "waits" | "parent";
+	todo?: string;
+}
+
 export interface SheafData {
 	since: number;
 	now: number;
@@ -100,6 +122,8 @@ export interface SheafData {
 	workers: SheafWorker[];
 	edges: SheafEdge[];
 	clients: SheafClient[];
+	/** Real cross-room overlaps (shared memory topics, cross-thread todo waits/parents). Always populated (possibly empty). */
+	overlaps: MereoOverlap[];
 	counts: {
 		states: Record<SheafState, number>;
 		truths: Record<OmegaTruth, number>;
@@ -118,6 +142,8 @@ type Todo = {
 	parked?: boolean;
 	pending?: unknown;
 	due?: string;
+	parent?: string;
+	waits?: string;
 };
 
 type QueuedLetter = {
@@ -234,6 +260,102 @@ const compressTurns = (list: SheafTurn[], since: number, now: number): SheafTurn
 	return [...byKey.values()]
 		.map((t) => ({ ...t, w: Number(Math.min(4, t.w).toFixed(2)) }))
 		.sort((a, b) => a.at - b.at);
+};
+
+type AllFn = (sql: string, ...args: SQLInputValue[]) => Record<string, unknown>[];
+
+// Real non-tree connections between threads, read-only and bounded: (a) memory topics live-written by >=2 distinct
+// numeric thread IDs; (b) open todos whose `waits` / `parent` link points at a todo owned by a different thread.
+export const mereoOverlaps = ({
+	all,
+	known,
+	seeds,
+	todos,
+	root,
+}: {
+	all: AllFn;
+	known: Set<number>;
+	seeds: Array<{ id: number; home: number | null }>;
+	todos: Todo[];
+	root: number;
+}): MereoOverlap[] => {
+	const homeOf = new Map(seeds.map((s) => [s.id, s.home]));
+	const topRoom = (id: number): number => {
+		let cur = id;
+		for (let hops = 0; hops < 16; hops++) {
+			const h = homeOf.get(cur);
+			if (h == null || h === root) return cur;
+			cur = h;
+		}
+		return cur;
+	};
+	const roomsOf = (threads: number[]) => [...new Set(threads.map(topRoom))].sort((a, b) => a - b);
+	const out: MereoOverlap[] = [];
+
+	const memCols = new Set(all(`PRAGMA table_info(memory)`).map((r) => String(r.name)));
+	if (memCols.has("topic") && memCols.has("by")) {
+		// Live topics only: skip deleted versions and topics whose newest version is a deletion.
+		const live = memCols.has("deleted")
+			? `WHERE deleted = 0 AND topic NOT IN (SELECT m.topic FROM memory m WHERE m.deleted = 1 AND m.id = (SELECT max(n.id) FROM memory n WHERE n.topic = m.topic))`
+			: "";
+		const byTopic = new Map<string, { threads: Set<number>; weight: number; lastAt: number }>();
+		for (const r of all(
+			`SELECT topic, by, count(*) AS n, max(at) AS last FROM memory ${live} GROUP BY topic, by`,
+		)) {
+			const by = String(r.by ?? "").trim();
+			if (!/^\d+$/.test(by)) continue;
+			const tid = Number(by);
+			if (!known.has(tid) || !r.topic) continue;
+			const topic = String(r.topic);
+			let agg = byTopic.get(topic);
+			if (!agg) byTopic.set(topic, (agg = { threads: new Set(), weight: 0, lastAt: 0 }));
+			agg.threads.add(tid);
+			agg.weight += Number(r.n ?? 0);
+			agg.lastAt = Math.max(agg.lastAt, Number(r.last ?? 0));
+		}
+		const mem: MereoOverlap[] = [];
+		for (const [topic, agg] of byTopic) {
+			if (agg.threads.size < 2) continue;
+			const threads = [...agg.threads].sort((a, b) => a - b);
+			mem.push({ id: `mem:${topic}`, kind: "memory", label: topic, threads, rooms: roomsOf(threads), weight: agg.weight, lastAt: agg.lastAt || null });
+		}
+		mem.sort((a, b) => b.threads.length - a.threads.length || (b.lastAt ?? 0) - (a.lastAt ?? 0) || a.label.localeCompare(b.label));
+		out.push(...mem.slice(0, MAX_OVERLAPS));
+	}
+
+	const ownerOf = (t: Todo): number => {
+		const n = typeof t.owner === "number" ? t.owner : Number(t.owner);
+		return Number.isInteger(n) && known.has(n) ? n : root;
+	};
+	const byId = new Map(todos.map((t) => [String(t.id), t]));
+	const todoOut: MereoOverlap[] = [];
+	for (const t of todos) {
+		if (t.status === "done") continue;
+		for (const rel of ["waits", "parent"] as const) {
+			const ref = t[rel];
+			if (!ref) continue;
+			const other = byId.get(String(ref));
+			if (!other) continue;
+			const a = ownerOf(t);
+			const b = ownerOf(other);
+			if (a === b) continue;
+			const threads = [a, b].sort((x, y) => x - y);
+			const text = String(t.text ?? "").replace(/\s+/g, " ").trim();
+			todoOut.push({
+				id: `todo:${t.id}:${rel}`,
+				kind: "todo",
+				label: text.length > 80 ? `${text.slice(0, 79)}…` : text || String(t.id),
+				threads,
+				rooms: roomsOf(threads),
+				weight: 1,
+				lastAt: null,
+				rel,
+				todo: String(t.id),
+			});
+		}
+	}
+	out.push(...todoOut.slice(0, MAX_OVERLAPS));
+	return out;
 };
 
 export const sheaf = ({
@@ -825,6 +947,8 @@ export const sheaf = ({
 			};
 		});
 
+		const overlaps = mereoOverlaps({ all, known, seeds, todos, root });
+
 		const truthCounts: Record<OmegaTruth, number> = { incorporated: 0, read: 0, submitted: 0, queued: 0, unknown: 0 };
 		for (const e of trimmedEdges) truthCounts[e.truth]++;
 
@@ -837,6 +961,7 @@ export const sheaf = ({
 			workers,
 			edges: trimmedEdges,
 			clients,
+			overlaps,
 			counts: {
 				states: stateCounts,
 				truths: truthCounts,
