@@ -5,10 +5,12 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:demo": "vite -c vite.demo.config.ts",
     "build": "bun check -b && rm -rf dist/assets && vite build && vite build -c vite.artifact.config.ts",
     "typecheck:tsc": "tsc -b",
     "lint": "eslint .",
     "preview": "vite preview",
+    "preview:loop": "bun scripts/preview-loop.ts",
     "build:demo": "vite build -c vite.demo.config.ts"
   },
   "dependencies": {
