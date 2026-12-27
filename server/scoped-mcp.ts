@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
@@ -11,8 +12,9 @@ import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { polling } from "./mcp-events.ts";
-import { mailbox, message, receipt, visibleMessage } from "./mcp-mail.ts";
+import { mailbox, message, messageWithAttachments, receipt, visibleAttachments, visibleMessage } from "./mcp-mail.ts";
 import { Artifact } from "../artifacts/docs.ts";
+import { AttachmentError } from "../artifacts/media.ts";
 import { resolveTitles } from "../usage/congestion.ts";
 
 type Item = { id: number; title?: string; home?: number | null };
@@ -23,10 +25,17 @@ const grant = z.strictObject({
 	sha256: z.string().regex(/^[a-f0-9]{64}$/),
 	threads: z.array(id).max(200),
 	send: z.array(id).max(200).default([]),
+	attach: z.array(id).max(200).default([]),
 	archived: z.boolean().default(false),
 	webhooks: webhookGrant.optional(),
 });
 type Grant = z.infer<typeof grant>;
+const STANDARD_MAX_BODY = 32_768;
+const ATTACH_MAX_BODY = 6 * 1024 * 1024;
+const hasAttachAuthority = (g: Grant) =>
+	process.env.LOG_MCP_FOLLOW_UP === "1" &&
+	process.env.LOG_MCP_ATTACH === "1" &&
+	g.attach.some(cid => g.send.includes(cid) && g.threads.includes(cid));
 const thread = z.strictObject({ thread: id });
 const page = z.int().min(1).max(40).default(20);
 
@@ -99,7 +108,9 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		const { items } = await conv.entries(opts, limit, undefined, c.ctx);
 		const rows = items.flatMap((e: any) => {
 			const row = visibleMessage(e);
-			return row ? [row] : [];
+			if (!row) return [];
+			const atts = visibleAttachments(e, cid);
+			return [atts.length ? { ...row, attachments: atts } : row];
 		});
 		return { rows, before: items.length === limit ? items.at(-1)?.id : undefined };
 	}
@@ -124,26 +135,70 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		});
 	// Only advertise writes when both the host and the authenticated app opt in.
 	if (process.env.LOG_MCP_FOLLOW_UP === "1" && principal.send.some(id => principal.threads.includes(id))) {
-		const dispatch = async (input: z.output<typeof message> | z.output<typeof receipt>) => {
+		const attachEnabled = hasAttachAuthority(principal);
+		const mediaDir = join(c.home, "media");
+		const dispatch = async (input: z.output<typeof message> | z.output<typeof messageWithAttachments> | z.output<typeof receipt>) => {
+			let targetAuthorized = false;
 			try {
 				const authorize = () => {
 					const g = auth();
 					if (g.app !== principal.app || !g.send.includes(input.thread) ||
 						!index(tree, g, db, false).has(input.thread)) throw Error();
 				};
+				const authorizeAttach = () => {
+					const g = auth();
+					if (!hasAttachAuthority(g) || g.app !== principal.app || !g.attach.includes(input.thread) ||
+						!g.send.includes(input.thread) || !index(tree, g, db, false).has(input.thread)) throw Error();
+				};
 				authorize();
+				if ("attachments" in input && input.attachments?.length) authorizeAttach();
+				targetAuthorized = true;
 				const conv = await c.harness.conversation(input.thread, c.ctx);
-				const result = await mailbox(conv, c.ctx, principal.app, input, authorize);
+				const authorizeSourceRead = (sourceThread: number) => {
+					const g = auth();
+					if (g.app !== principal.app || !index(tree, g, db, false).has(sourceThread)) throw Error();
+				};
+				const resolveHandle = async (sourceThread: number, entryId: number, sha256: string) => {
+					authorizeSourceRead(sourceThread);
+					const srcConv = await c.harness.conversation(sourceThread, c.ctx);
+					const page = await srcConv.entries({ minEntryId: entryId as any, maxEntryId: entryId as any }, 1, undefined, c.ctx);
+					const entry = page.items.find((e: any) => e.id === entryId);
+					const found = visibleAttachments(entry, sourceThread).find(att => att.sha256 === sha256);
+					if (!found) throw Error();
+					authorizeSourceRead(sourceThread);
+					const { uri: _uri, ...meta } = found;
+					return meta;
+				};
+				const result = await mailbox(
+					conv,
+					c.ctx,
+					principal.app,
+					input,
+					authorize,
+					attachEnabled ? { mediaDir, authorizeAttach, authorizeSourceRead, resolveHandle } : undefined,
+				);
 				authorize();
 				console.info("mcp", principal.app, "mail", input.thread, result.acceptance);
 				return { isError: result.acceptance === "conflict", structuredContent: result,
 					content: [{ type: "text" as const, text: JSON.stringify(result) }] };
-			} catch {
+			} catch (err) {
+				if (targetAuthorized && err instanceof AttachmentError) {
+					return {
+						isError: true,
+						structuredContent: { error: err.code },
+						content: [{ type: "text" as const, text: err.code }],
+					};
+				}
 				return { isError: true, content: [{ type: "text" as const, text: "Unavailable" }] };
 			}
 		};
-		server.registerTool("message_submit", { description: "Send an attributed follow-up. May trigger a model turn. Retry with the same nonce and payload.",
-			inputSchema: message, annotations: { readOnlyHint: false, idempotentHint: true } }, dispatch);
+		server.registerTool("message_submit", {
+			description: attachEnabled
+				? "Send an attributed follow-up (with optional bounded attachments). May trigger a model turn. Retry with the same nonce and payload."
+				: "Send an attributed follow-up. May trigger a model turn. Retry with the same nonce and payload.",
+			inputSchema: attachEnabled ? messageWithAttachments : message,
+			annotations: { readOnlyHint: false, idempotentHint: true },
+		}, dispatch);
 		server.registerTool("message_status", { description: "Check native delivery by your app's nonce. An answer does not certify review or task completion.",
 			inputSchema: receipt, annotations: { readOnlyHint: true } }, dispatch);
 	}
@@ -187,17 +242,21 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 			},
 		};
 	});
-	const mcpHandler = createMcpHandler(({ authInfo, era }) => {
-		const auth = authInfo?.extra?.auth as (() => Grant) | undefined;
-		if (!auth) throw Error("Unauthorized");
-		const g = auth();
-		const profile = hooks && g.webhooks?.profile;
-		const server = api(c, tree, db, auth, process.env.LOG_MCP_EVENTS === "1" && profile !== "openai" ? getEvents() : undefined);
-		if (hooks && profile && (era === "modern" || profile === "openai"))
-			registerWebhookControls(server, { app: g.app, sha256: g.sha256, profile }, hooks);
-		return server;
-	}, { legacy: "stateless", maxRequestBodySize: 32768 });
-	const nodeHandler = toNodeHandler(mcpHandler, { maxRequestBodySize: 32768 });
+	const buildHandlers = (maxRequestBodySize: number) => {
+		const mcp = createMcpHandler(({ authInfo, era }) => {
+			const auth = authInfo?.extra?.auth as (() => Grant) | undefined;
+			if (!auth) throw Error("Unauthorized");
+			const g = auth();
+			const profile = hooks && g.webhooks?.profile;
+			const server = api(c, tree, db, auth, process.env.LOG_MCP_EVENTS === "1" && profile !== "openai" ? getEvents() : undefined);
+			if (hooks && profile && (era === "modern" || profile === "openai"))
+				registerWebhookControls(server, { app: g.app, sha256: g.sha256, profile }, hooks);
+			return server;
+		}, { legacy: "stateless", maxRequestBodySize });
+		return { mcp, node: toNodeHandler(mcp, { maxRequestBodySize }) };
+	};
+	const standardHandlers = buildHandlers(STANDARD_MAX_BODY);
+	const attachHandlers = buildHandlers(ATTACH_MAX_BODY);
 	const http = createServer(async (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		if (req.headers.origin !== undefined || req.headers.host !== "127.0.0.1:" + req.socket.localPort)
@@ -226,7 +285,8 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 				scopes: [],
 				extra: { auth },
 			};
-			await nodeHandler(req, res);
+			const handler = hasAttachAuthority(principal) ? attachHandlers.node : standardHandlers.node;
+			await handler(req, res);
 		} catch {
 			if (!res.headersSent) res.writeHead(500);
 			res.end();
@@ -248,7 +308,10 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 		http.once("close", stop);
 		http.once("error", stop);
 	}
-	http.once("close", () => { void mcpHandler.close(); });
+	http.once("close", () => {
+		void standardHandlers.mcp.close();
+		void attachHandlers.mcp.close();
+	});
 	return http;
 }
 

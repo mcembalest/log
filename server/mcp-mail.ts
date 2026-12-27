@@ -1,11 +1,24 @@
 import { z } from "zod";
-import { thirdInput } from "../artifacts/docs.ts";
+import { thirdInput, type ThirdAttachment } from "../artifacts/docs.ts";
+import {
+	AttachmentError,
+	loadStoredAttachment,
+	MCP_ATTACHMENT_MIMES,
+	MCP_MAX_FILE,
+	MCP_MAX_TOTAL,
+	prepareInlineAttachment,
+	storePreparedAttachment,
+	type AttachmentMeta,
+	type PreparedAttachment,
+	type StoredAttachment,
+} from "../artifacts/media.ts";
 import { entryText } from "../memory/history.ts";
 import { checkSubmitted, scopedRequestId, submitOnce } from "./nonce.ts";
 import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, EntryId } from "@earendil-works/pi-durable";
 
 export type VisibleRole = "user" | "assistant" | "third_person";
+export type VisibleAttachment = AttachmentMeta & { uri: string };
 export type VisibleMessage = {
 	id: number;
 	at?: string;
@@ -15,25 +28,63 @@ export type VisibleMessage = {
 	by?: string;
 	via?: string;
 	text: string;
+	attachments?: VisibleAttachment[];
 };
+
+const safeAttachmentName = z.string().min(1).max(120)
+	.regex(/^[^\/\\\p{Cc}\p{Cf}]+$/u)
+	.refine(s => s === s.trim() && !s.startsWith("."));
+
+const storedMetaSchema = z.strictObject({
+	name: safeAttachmentName,
+	mimeType: z.enum(MCP_ATTACHMENT_MIMES),
+	bytes: z.int().positive().max(MCP_MAX_FILE),
+	sha256: z.string().regex(/^[a-f0-9]{64}$/),
+	sourceSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+});
+
+export const MEDIA_URI_RE = /^log:\/\/threads\/([1-9]\d*)\/entries\/([1-9]\d*)\/media\/([a-f0-9]{64})$/;
+
+export function mediaUri(thread: number, entryId: number, sha256: string): string {
+	return `log://threads/${thread}/entries/${entryId}/media/${sha256}`;
+}
+
+export function visibleAttachments(e: any, thread: number): VisibleAttachment[] {
+	if (!e || typeof e.id !== "number" || !Array.isArray(e.data?.attachments) || !e.data.attachments.length) return [];
+	const out: VisibleAttachment[] = [];
+	for (const raw of e.data.attachments) {
+		const parsed = storedMetaSchema.safeParse(raw);
+		if (!parsed.success) continue;
+		out.push({ ...parsed.data, uri: mediaUri(thread, e.id, parsed.data.sha256) });
+	}
+	return out;
+}
 
 export function visibleMessage(e: any): VisibleMessage | undefined {
 	if (!e || !["log.user", "pi.user", "pi.assistant", "log.third"].includes(e.kind)) return undefined;
 	const source = e.kind as VisibleMessage["source"];
 	const role: VisibleRole = source === "pi.assistant" ? "assistant" : source === "log.third" ? "third_person" : "user";
-	const modelRole = source === "pi.assistant" ? "assistant" : "user";
-	const model = (e.model ?? [])
-		.filter((m: any) => m?.role === modelRole)
-		.map((m: any) => ({
-			...m,
-			content: typeof m.content === "string"
-				? m.content
-				: (m.content ?? []).filter((x: any) => x?.type === "text"),
-		}));
-	let row = entryText({ ...e, model });
-	if (!row && source === "log.third" && typeof e.data?.text === "string" && e.data.text) {
+	const hasStoredAttachments = source === "log.third" && Array.isArray(e.data?.attachments) && e.data.attachments.length > 0;
+	let row: { id: number; at?: string; kind: string; via?: string; text: string } | undefined;
+	if (hasStoredAttachments && typeof e.data?.text === "string" && e.data.text) {
+		// Never read model text when log.third carries attachments: non-image files embed host paths in model content.
 		const at = Number.isFinite(e.data?.at) ? new Date(e.data.at).toISOString() : undefined;
 		row = { id: e.id, ...(at !== undefined && { at }), kind: source, text: e.data.text };
+	} else {
+		const modelRole = source === "pi.assistant" ? "assistant" : "user";
+		const model = (e.model ?? [])
+			.filter((m: any) => m?.role === modelRole)
+			.map((m: any) => ({
+				...m,
+				content: typeof m.content === "string"
+					? m.content
+					: (m.content ?? []).filter((x: any) => x?.type === "text"),
+			}));
+		row = entryText({ ...e, model });
+		if (!row && source === "log.third" && typeof e.data?.text === "string" && e.data.text) {
+			const at = Number.isFinite(e.data?.at) ? new Date(e.data.at).toISOString() : undefined;
+			row = { id: e.id, ...(at !== undefined && { at }), kind: source, text: e.data.text };
+		}
 	}
 	if (!row) return undefined;
 	const by = source === "log.third" && typeof e.data?.by === "string" && e.data.by ? e.data.by : undefined;
@@ -50,11 +101,37 @@ export function visibleMessage(e: any): VisibleMessage | undefined {
 }
 
 export const receipt = z.strictObject({ thread: z.int().positive(), nonce: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) });
-export const message = receipt.extend({
+const messageBase = receipt.extend({
 	kind: z.enum(["send", "request", "reply"]),
 	text: z.string().trim().min(1).max(4000),
 	replyTo: z.int().positive().optional(),
+});
+export const message = messageBase.refine(a => (a.kind === "reply") === (a.replyTo !== undefined));
+
+export const attachmentInput = z.discriminatedUnion("type", [
+	z.strictObject({
+		type: z.literal("inline"),
+		name: safeAttachmentName,
+		mimeType: z.enum(MCP_ATTACHMENT_MIMES),
+		data: z.string().min(4).max(Math.ceil(MCP_MAX_FILE / 3) * 4 + 4),
+	}),
+	z.strictObject({
+		type: z.literal("media"),
+		name: safeAttachmentName.optional(),
+		uri: z.string().max(200).regex(MEDIA_URI_RE),
+	}),
+]);
+
+export const messageWithAttachments = messageBase.extend({
+	attachments: z.array(attachmentInput).min(1).max(4).optional(),
 }).refine(a => (a.kind === "reply") === (a.replyTo !== undefined));
+
+export type MailboxAttachmentContext = {
+	mediaDir: string;
+	authorizeAttach: () => void;
+	authorizeSourceRead: (sourceThread: number) => void;
+	resolveHandle: (sourceThread: number, entryId: number, sha256: string) => Promise<AttachmentMeta>;
+};
 
 const MAX_REPLY_DEPTH = 6;
 const MAX_CONSECUTIVE_MCP = 6;
@@ -78,23 +155,103 @@ async function replyChainDepth(conv: Conversation, startId: number, ctx: Context
 	return depth;
 }
 
-export async function mailbox(conv: Conversation, ctx: Context, app: string,
-	input: z.output<typeof receipt> | z.output<typeof message>, authorize: () => void) {
+type PreparedItem =
+	| { mode: "inline"; prepared: PreparedAttachment }
+	| { mode: "media"; sourceThread: number; entryId: number; meta: AttachmentMeta; loaded: StoredAttachment };
+
+export async function mailbox(
+	conv: Conversation,
+	ctx: Context,
+	app: string,
+	input: z.output<typeof receipt> | z.output<typeof message> | z.output<typeof messageWithAttachments>,
+	authorize: () => void,
+	attachCtx?: MailboxAttachmentContext,
+) {
 	const a = receipt.parse({ thread: input.thread, nonce: input.nonce });
 	if (conv.id !== a.thread) throw Error();
 	const scope = "mcp";
 	const requestId = scopedRequestId(scope, app, a.nonce);
 	let acceptance;
 	if ("kind" in input) {
-		const a = message.parse(input);
-		if (a.replyTo) {
-			const page = await conv.entries({ minEntryId: a.replyTo as EntryId, maxEntryId: a.replyTo as EntryId }, 1, undefined, ctx);
-			if (!page.items.some(e => e.id === a.replyTo && visibleMessage(e) !== undefined)) throw Error();
-		}
+		const rawAttachments = "attachments" in input ? input.attachments : undefined;
+		const parsed = rawAttachments !== undefined ? messageWithAttachments.parse(input) : message.parse(input);
+		const basePayload = {
+			thread: parsed.thread,
+			nonce: parsed.nonce,
+			kind: parsed.kind,
+			text: parsed.text,
+			...(parsed.replyTo !== undefined && { replyTo: parsed.replyTo }),
+		};
+		const hasAttachments = Array.isArray(rawAttachments) && rawAttachments.length > 0;
+		// 1. Authorize target (including attach sub-capability) BEFORE decoding any attachment bytes.
 		authorize();
-		const prior = await checkSubmitted(conv, { scope, sender: app, nonce: a.nonce, payload: a, ctx });
+		if (hasAttachments) {
+			if (!attachCtx) throw Error();
+			attachCtx.authorizeAttach();
+		}
+		if (parsed.replyTo) {
+			const page = await conv.entries({ minEntryId: parsed.replyTo as EntryId, maxEntryId: parsed.replyTo as EntryId }, 1, undefined, ctx);
+			if (!page.items.some(e => e.id === parsed.replyTo && visibleMessage(e) !== undefined)) throw Error();
+		}
+		// 2. Validate inline items and resolve entry-scoped handles in memory (no media writes yet).
+		const preparedItems: PreparedItem[] = [];
+		if (hasAttachments && attachCtx) {
+			let totalBytes = 0;
+			for (const item of rawAttachments!) {
+				if (item.type === "inline") {
+					const prepared = prepareInlineAttachment(item);
+					totalBytes += prepared.bytes;
+					if (totalBytes > MCP_MAX_TOTAL) throw new AttachmentError("attachment_too_large");
+					preparedItems.push({ mode: "inline", prepared });
+				} else {
+					const m = MEDIA_URI_RE.exec(item.uri);
+					if (!m) throw Error();
+					const sourceThread = Number(m[1]);
+					const entryId = Number(m[2]);
+					const sha256 = m[3];
+					const meta = await attachCtx.resolveHandle(sourceThread, entryId, sha256);
+					const resolvedMeta: AttachmentMeta = {
+						name: item.name ?? meta.name,
+						mimeType: meta.mimeType,
+						bytes: meta.bytes,
+						sha256: meta.sha256,
+					};
+					const loaded = await loadStoredAttachment(attachCtx.mediaDir, resolvedMeta);
+					totalBytes += loaded.meta.bytes;
+					if (totalBytes > MCP_MAX_TOTAL) throw new AttachmentError("attachment_too_large");
+					preparedItems.push({ mode: "media", sourceThread, entryId, meta: loaded.meta, loaded });
+				}
+			}
+		}
+		// Canonical tiny idempotency payload (omits `attachments` key when absent for golden backward parity).
+		const idempotencyPayload = hasAttachments
+			? {
+				...basePayload,
+				attachments: preparedItems.map((p) =>
+					p.mode === "inline"
+						? { sha256: p.prepared.sourceSha256 ?? p.prepared.sha256, mimeType: p.prepared.mimeType, name: p.prepared.name }
+						: { sha256: p.meta.sha256, mimeType: p.meta.mimeType, name: p.meta.name },
+				),
+			}
+			: basePayload;
+
+		const reauthorizeAll = () => {
+			authorize();
+			if (hasAttachments && attachCtx) {
+				attachCtx.authorizeAttach();
+				for (const item of preparedItems) {
+					if (item.mode === "media") attachCtx.authorizeSourceRead(item.sourceThread);
+				}
+			}
+		};
+		reauthorizeAll();
+
+		// 3. Check idempotency BEFORE any disk writes or loop/rate mutations.
+		const prior = await checkSubmitted(conv, { scope, sender: app, nonce: parsed.nonce, payload: idempotencyPayload, ctx });
+		if (prior === "conflict") return { acceptance: "conflict" };
 		if (prior === "new") {
-			if (a.replyTo && await replyChainDepth(conv, a.replyTo, ctx) >= MAX_REPLY_DEPTH) throw Error("Reply loop limit reached");
+			// 4. Loop and rate limits.
+			if (parsed.replyTo && await replyChainDepth(conv, parsed.replyTo, ctx) >= MAX_REPLY_DEPTH) throw Error("Reply loop limit reached");
 			const recent = await conv.entries({ order: "descending" }, 32, undefined, ctx);
 			let consecutiveMcp = 0;
 			for (const entry of recent.items) {
@@ -110,12 +267,37 @@ export async function mailbox(conv: Conversation, ctx: Context, app: string,
 				typeof (e.data as any)?.by === "string" && String((e.data as any).by).startsWith(prefix) &&
 				Number.isFinite((e.data as any)?.at) && now - Number((e.data as any).at) < 60_000).length;
 			if (count >= MAX_APP_PER_MINUTE) throw Error("Follow-up rate limit reached");
+
+			// 5. Reauthorize target + handle sources before writing media.
+			reauthorizeAll();
+			if (hasAttachments && attachCtx) {
+				for (const item of preparedItems) {
+					if (item.mode === "media") await attachCtx.resolveHandle(item.sourceThread, item.entryId, item.meta.sha256);
+				}
+			}
+			const storedAttachments: ThirdAttachment[] | undefined = hasAttachments && attachCtx
+				? await Promise.all(
+					preparedItems.map(async (item) => {
+						const stored = item.mode === "inline"
+							? await storePreparedAttachment(attachCtx.mediaDir, item.prepared)
+							: item.loaded;
+						return { meta: stored.meta, image: stored.image, doc: stored.doc };
+					}),
+				)
+				: undefined;
+
+			// 6. Commit submission durably with final authorization recheck inside the commit transaction.
+			const by = "MCP app " + app + " / " + parsed.kind + (parsed.replyTo ? " to entry " + parsed.replyTo : "");
+			const result = await submitOnce(
+				conv,
+				{ ...thirdInput(parsed.text, by, Date.now(), storedAttachments), whenBusy: "followUp" },
+				{ scope, sender: app, nonce: parsed.nonce, payload: idempotencyPayload, ctx, authorize: reauthorizeAll },
+			);
+			if (result.status === "conflict") return { acceptance: "conflict" };
+			acceptance = result.status;
+		} else {
+			acceptance = "duplicate";
 		}
-		const by = "MCP app " + app + " / " + a.kind + (a.replyTo ? " to entry " + a.replyTo : "");
-		const result = await submitOnce(conv, { ...thirdInput(a.text, by), whenBusy: "followUp" },
-			{ scope, sender: app, nonce: a.nonce, payload: a, ctx, authorize });
-		if (result.status === "conflict") return { acceptance: "conflict" };
-		acceptance = result.status;
 	}
 	const row = await conv.commit(tx => tx.submissionByRequest(conv.id, requestId), ctx);
 	authorize();
