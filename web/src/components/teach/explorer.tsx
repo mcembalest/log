@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react"
 import { RefreshCw, Search, X } from "lucide-react"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useAtlas, useMoves, useShares } from "@/components/explorer/types"
+import { useExplorerThreads, useMoves, useShares } from "@/components/explorer/types"
 import { UniverseView } from "@/components/explorer/UniverseView"
 import { AlmanacView } from "@/components/explorer/AlmanacView"
 import { TapeView } from "@/components/explorer/TapeView"
@@ -36,9 +36,9 @@ export default function ExplorerLesson() {
   const span: Span = savedSpan === "1" || savedSpan === "30" ? savedSpan : "7"
   const days = Number(span)
 
-  const { data: atlas, loading: atlasLoading, failed } = useAtlas(days, nonce)
-  const { data: moves, loading: movesLoading } = useMoves(days, nonce)
-  const shares = useShares(nonce)
+  const { data: threadData, loading: threadsLoading, failed } = useExplorerThreads(days, nonce)
+  const { data: moves, loading: movesLoading } = useMoves(days, nonce, lens !== "threads")
+  const shares = useShares(nonce, lens === "threads")
 
   // Press "/" to focus Spotlight filter anywhere in Explorer.
   useEffect(() => {
@@ -58,7 +58,7 @@ export default function ExplorerLesson() {
     setLens("tape")
   }
 
-  const refreshing = atlasLoading || movesLoading
+  const refreshing = threadsLoading || movesLoading
 
   return (
     <Surface tab="explorer">
@@ -144,7 +144,7 @@ export default function ExplorerLesson() {
           <div className="rounded-lg border p-6 text-center text-sm text-muted-foreground">
             Couldn't load Explorer data.
           </div>
-        ) : !atlas ? (
+        ) : !threadData ? (
           <div className="flex flex-col gap-3">
             <Skeleton className="h-14 w-full rounded-lg bg-muted/40" />
             <Skeleton className="h-[460px] w-full rounded-lg bg-muted/40" />
@@ -153,7 +153,7 @@ export default function ExplorerLesson() {
           <>
             <Now />
             <CongestionQueues surface="explorer" compact nonce={nonce} />
-            <ThreadMap data={atlas} shares={shares} query={query} clearQuery={() => setQuery("")} onTape={jumpTape} />
+            <ThreadMap data={threadData} shares={shares} query={query} clearQuery={() => setQuery("")} onTape={jumpTape} />
             <details className="border-t pt-3" onToggle={e => setServicesOpen(e.currentTarget.open)}>
               <summary className="cursor-pointer text-sm">Your background services</summary>
               {servicesOpen && <LiveServices />}
@@ -161,7 +161,7 @@ export default function ExplorerLesson() {
           </>
         ) : lens === "universe" ? (
           <UniverseView
-            data={atlas}
+            data={threadData}
             moves={moves}
             query={query}
             topicFilter={topicFilter}
@@ -170,7 +170,7 @@ export default function ExplorerLesson() {
           />
         ) : lens === "almanac" ? (
           <AlmanacView
-            data={atlas}
+            data={threadData}
             moves={moves}
             query={query}
             topicFilter={topicFilter}
@@ -179,7 +179,7 @@ export default function ExplorerLesson() {
           />
         ) : (
           <TapeView
-            data={atlas}
+            data={threadData}
             moves={moves}
             query={query}
             focusThread={focusThread}

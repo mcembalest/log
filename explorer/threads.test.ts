@@ -4,10 +4,10 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { atlas } from "./atlas.ts";
+import { explorerThreads } from "./threads.ts";
 
 test("Explorer attributes both Worker formats to the requesting thread in the selected window", () => {
-	const dir = mkdtempSync(join(tmpdir(), "log-atlas-"));
+	const dir = mkdtempSync(join(tmpdir(), "log-threads-"));
 	const dbPath = join(dir, "fixture.sqlite");
 	const db = new DatabaseSync(dbPath);
 	try {
@@ -26,7 +26,7 @@ test("Explorer attributes both Worker formats to the requesting thread in the se
 		put.run("2", "run", 4, 0);
 		put.run("2", "turn", 8, Date.now());
 		put.run(null, "run", 16, Date.now());
-		const { threads } = atlas({ dbPath, rooms: [{ id: 2 }], items: [], todos: [] });
+		const { threads } = explorerThreads({ dbPath, rooms: [{ id: 2 }], items: [], todos: [] });
 		assert.equal(threads[1].asks, 1);
 		assert.deepEqual(threads.map(t => ({ n: t.jobs.n, usd: t.jobs.usd })), [{ n: 0, usd: 0 }, { n: 2, usd: 3 }]);
 		assert.equal(JSON.stringify(threads[1].jobs).includes('"name":"check"'), true);
@@ -37,7 +37,7 @@ test("Explorer attributes both Worker formats to the requesting thread in the se
 });
 
 test("Explorer keeps live wait keys, ignores retired keys, and preserves gate text and file paths", () => {
-	const dir = mkdtempSync(join(tmpdir(), "log-atlas-waits-"));
+	const dir = mkdtempSync(join(tmpdir(), "log-threads-waits-"));
 	const dbPath = join(dir, "fixture.sqlite");
 	const db = new DatabaseSync(dbPath);
 	try {
@@ -54,7 +54,7 @@ test("Explorer keeps live wait keys, ignores retired keys, and preserves gate te
 		putKey.run(2, "old-wait", "wait", 1);
 		putKey.run(2, "active-wait", "wait", 0);
 		putKey.run(2, "rule-note", "constraint", 0);
-		const { threads } = atlas({
+		const { threads } = explorerThreads({
 			dbPath,
 			rooms: [{ id: 2, title: "Writing", home: 1 }],
 			items: [{ id: 3, title: "Draft.md", home: 2, type: "markdown", path: "/Users/example/Artifacts/Writing/Draft.md" }],

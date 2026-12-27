@@ -1,8 +1,8 @@
-// GET /api/explorer/atlas?days=N: everything the user has in Log, by thread, and how the threads bear on one another, read
+// GET /api/explorer/threads?days=N: everything the user has in Log, by thread, and how the threads bear on one another, read
 // from what Log already keeps (no copy): rooms & artifacts, todos, standing & keys, memory (plus pins & size),
 // jobs, model calls (turns, cost, sparklines, codemode share, circadian hours, daily ledger) and mail.
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { atlasMailSource } from "./atlas-mail.ts";
+import { threadTraffic } from "./traffic.ts";
 import { uiPrefs } from "../server/installation.ts";
 import { bracketEntries, DAY_MS as DAY, globalTimeBounds, resolveWindowRange } from "./time-window.ts";
 
@@ -14,7 +14,7 @@ const localDay = (ts: number) => {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-export const atlas = ({
+export const explorerThreads = ({
 	dbPath,
 	rooms,
 	items,
@@ -93,8 +93,7 @@ export const atlas = ({
 		const width = Math.max(1, (now - since) / bins);
 		const cost = new Map<number, number>();
 		const spark = new Map<number, number[]>();
-		const lastAt = new Map<number, number>();
-		const turns = new Map<number, number>();
+		const traffic = threadTraffic(root, [root, ...rooms.map(r => r.id), ...items.map(i => i.id)]);
 		const toolsMap = new Map<number, number>();
 		const codemodeMap = new Map<number, number>();
 		const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, turns: 0 }));
@@ -121,9 +120,8 @@ export const atlas = ({
 			const id = Number(r.id);
 			const usd = Number(r.usd ?? 0);
 
-			turns.set(id, (turns.get(id) ?? 0) + 1);
+			traffic.assistant(id, ts);
 			if (usd > 0) cost.set(id, (cost.get(id) ?? 0) + usd);
-			if (ts > (lastAt.get(id) ?? 0)) lastAt.set(id, ts);
 
 			const b = Math.min(bins - 1, Math.max(0, Math.floor((ts - since) / width)));
 			const row = spark.get(id) ?? Array(bins).fill(0);
@@ -178,8 +176,6 @@ export const atlas = ({
 		});
 
 		// Mail & user messages in window.
-		const mail = new Map<string, number>();
-		const asked = new Map<number, number>();
 		for (const r of all(
 			`SELECT conversation_id AS cid,
 			        json_extract(record, '$.kind') AS kind,
@@ -192,16 +188,7 @@ export const atlas = ({
 		)) {
 			const at = Number(r.at ?? 0);
 			if (at < since || at > now) continue;
-			const cid = Number(r.cid);
-			if (r.kind === "log.user") {
-				asked.set(cid, (asked.get(cid) ?? 0) + 1);
-				continue;
-			}
-			const by = String(r.by ?? "");
-			const from = atlasMailSource(by, root);
-			if (from === undefined || from === cid) continue;
-			const k = `${from}>${cid}`;
-			mail.set(k, (mail.get(k) ?? 0) + 1);
+			traffic.input(Number(r.cid), r.kind, r.by);
 		}
 
 		const open = todos.filter((t) => t.status !== "done");
@@ -228,12 +215,10 @@ export const atlas = ({
 				waits: waits.get(t.id) ?? [],
 				jobs: jobs.get(t.id) ?? { n: 0, usd: 0, recent: [] },
 				usd: Number((cost.get(t.id) ?? 0).toFixed(2)),
-				turns: turns.get(t.id) ?? 0,
+				...traffic.threads.get(t.id)!,
 				tools: toolsMap.get(t.id) ?? 0,
 				codemode: codemodeMap.get(t.id) ?? 0,
-				lastAt: lastAt.get(t.id) ?? null,
 				spark: spark.get(t.id) ?? [],
-				said: asked.get(t.id) ?? 0,
 				knows: topics.filter((k) => k.threads.includes(t.id)).map((k) => k.topic),
 			};
 		});
@@ -241,12 +226,7 @@ export const atlas = ({
 		const known = new Set(threads.map((t) => t.id));
 		for (const t of threads) if (t.home !== null && !known.has(t.home)) t.home = root;
 
-		const edges = [...mail]
-			.map(([k, n]) => {
-				const [from, to] = k.split(">").map(Number);
-				return { from, to, n };
-			})
-			.filter((e) => known.has(e.from) && known.has(e.to));
+		const edges = [...traffic.edges.values()];
 
 		const knowledge = topics
 			.map((k) => ({ ...k, threads: k.threads.filter((id) => known.has(id)) }))

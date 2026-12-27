@@ -1,7 +1,7 @@
 import { createServer, request, type IncomingMessage } from "node:http";
 import { gatewayConfig, grantSnapshot, scope, SCOPES, usageScope, verifier, webhookScope, writeScope, type GatewayConfigInput, type GatewayScope, type IntrospectFetch } from "./mcp-resource-auth.ts";
 
-const reads = new Set(["thread_tree", "atlas", "history_search", "entry_read", "artifact_versions", "job_status"]);
+const reads = new Set(["thread_tree", "thread_activity", "atlas", "history_search", "entry_read", "artifact_versions", "job_status"]);
 const writes = new Set(["message_submit", "message_status"]);
 const webhookMethods = new Set(["events/subscribe", "events/unsubscribe"]);
 const methods = new Set(["initialize", "notifications/initialized", "server/discover", "ping", "tools/list", "tools/call", "events/list", "events/poll"]);

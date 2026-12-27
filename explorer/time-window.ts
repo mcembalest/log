@@ -1,6 +1,6 @@
 // Shared time-window parsing, two-sided SQLite entry bracketing, global time bounds,
 // adaptive SWR quantization, and activity density histograms for all Explorer views
-// (Topos Timeline / Sheaf, Atlas, Explorer, and future Usage/Records scrubbers).
+// (Topos Timeline / Sheaf, Explorer, and future Usage/Records scrubbers).
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
 export const DAY_MS = 86_400_000;

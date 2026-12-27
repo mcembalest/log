@@ -102,7 +102,8 @@ function showPage(page) {
 	aside.scrollTop = 0;
 }
 function route() {
-	const target = document.getElementById(location.hash.slice(1));
+	const id = location.hash.slice(1);
+	const target = document.getElementById(id === "explorer/atlas.ts" ? "explorer/threads.ts" : id);
 	const page = target?.closest("section") || pages[0];
 	showPage(page);
 	if (target && target !== page && page.contains(target)) target.scrollIntoView();

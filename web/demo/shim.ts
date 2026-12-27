@@ -242,7 +242,18 @@ export async function routeDemoRequest(method: string, u: URL, body?: Json): Pro
     const buckets = q.has("buckets") ? Number(q.get("buckets")) : 72
     return json(F.buildWindow(since, until, buckets))
   }
-  if (p === "/api/explorer/atlas" || p === "/api/explorer") {
+  if (p === "/api/explorer/threads" || p === "/api/explorer/atlas") {
+    const days = Number(q.get("days")) || 7
+    const s = F.buildSheaf()
+    const threads = s.nodes.map(({ id, title, home, room, turns, usd, lastAt }) => ({
+      id, title, home: id === 1 ? null : home ?? 1, room: id === 1 || room, usd, lastAt,
+      said: turns.filter(t => t.side === "in").length, turns: turns.filter(t => t.side === "out").length,
+      todos: [], asks: 0, keys: 0, jobs: { n: 0, usd: 0 }, spark: [], knows: [],
+    }))
+    return json({ days, since: s.now - days * 86400000, now: s.now, threads, topics: 0, knowledge: [],
+      edges: s.edges.map(({ from, to }) => ({ from, to, n: 1 })) })
+  }
+  if (p === "/api/explorer") {
     const s = F.buildSheaf()
     return json({ since: s.since, now: s.now, bounds: s.bounds, nodes: s.nodes, edges: s.edges, workers: s.workers })
   }

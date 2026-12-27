@@ -44,7 +44,7 @@ For a one-off build, run `bun run docs:build`. Commit the source edits and the r
 Keep this repository unmodified. Put personal configuration, plugins, and operational scripts in an external private instance folder (`LOG_INSTANCE`, default `$LOG_HOME/instance` = `~/.log-server/instance`; see [`docs/instances.md`](instances.md)):
 
 - `profile.json`: service and Keychain **names**, account identifiers, and short prompt preferences (`server/installation.ts`). Keep actual credentials in the system credential store.
-- `ui.json`: optional `{ "focusRooms": [...] }` served at runtime by `/api/config`, `/api/activity`, and `/api/explorer/atlas` so `web/dist` stays generic.
+- `ui.json`: optional `{ "focusRooms": [...] }` served at runtime by `/api/config`, `/api/activity`, and `/api/explorer/threads` so `web/dist` stays generic.
 - `plugins/personal.ts`: optional `createInstance(core)` entry registering personal plugins without editing the shared codebase.
 - `bun scripts/deploy.ts` snapshots Log and `$LOG_INSTANCE` together into immutable `<LOG_HOME>/releases/<id>` directories so rollbacks (`deploy.ts rollback` / `sh scripts/recover.sh`) restore both atomically.
 

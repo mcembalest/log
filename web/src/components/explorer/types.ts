@@ -2,11 +2,11 @@
 import { useEffect, useState } from "react"
 import { openModal } from "@/lib/modals"
 
-export type AtlasTodo = { id: string; text: string; status?: string; gate?: boolean | string }
+export type ExplorerTodo = { id: string; text: string; status?: string; gate?: boolean | string }
 
 export type ShareInfo = { id: number; title?: string; url?: string; live?: number; newest?: number; open?: number; notes?: number }
 
-export type AtlasThread = {
+export type ExplorerThread = {
   id: number
   title: string
   home: number | null
@@ -14,7 +14,7 @@ export type AtlasThread = {
   type?: string
   path?: string
   updatedAt?: number
-  todos: AtlasTodo[]
+  todos: ExplorerTodo[]
   asks: number
   keys: number
   waits?: string[]
@@ -29,7 +29,7 @@ export type AtlasThread = {
   knows: string[]
 }
 
-export type AtlasEdge = { from: number; to: number; n: number }
+export type ExplorerEdge = { from: number; to: number; n: number }
 
 export type KnowledgeItem = {
   topic: string
@@ -42,12 +42,12 @@ export type KnowledgeItem = {
 export type DayRow = { day: string; turns: number; usd: number }
 export type HourRow = { hour: number; turns: number }
 
-export type AtlasData = {
+export type ExplorerData = {
   since: number
   now?: number
   days: number
-  threads: AtlasThread[]
-  edges: AtlasEdge[]
+  threads: ExplorerThread[]
+  edges: ExplorerEdge[]
   topics: number
   knowledge: KnowledgeItem[]
   hourly?: HourRow[]
@@ -60,13 +60,14 @@ export type RawMove = { at: number; from: string | number; to: string | number; 
 export type MovesData = { since: number; now: number; nodes: MoveNode[]; moves: RawMove[]; woke: Record<string, number> }
 
 const DAY = 86_400_000
-const atlasCache = new Map<number, AtlasData>()
+const threadsCache = new Map<number, ExplorerData>()
 const movesCache = new Map<number, MovesData>()
 let sharesCache: Map<number, ShareInfo> | undefined
 
-export function useShares(nonce = 0) {
+export function useShares(nonce = 0, active = true) {
   const [shares, setShares] = useState<Map<number, ShareInfo>>(() => sharesCache ?? new Map())
   useEffect(() => {
+    if (!active) return
     let alive = true
     fetch("/api/shares")
       .then((r) => (r.ok ? r.json() : []))
@@ -81,35 +82,35 @@ export function useShares(nonce = 0) {
     return () => {
       alive = false
     }
-  }, [nonce])
+  }, [nonce, active])
   return shares
 }
 
 export const shortPath = (p?: string) => (p ? p.replace(/^\/(?:Users|home)\/[^/]+\//, "~/") : "")
 
-export function useAtlas(days: number, nonce = 0) {
-  const [data, setData] = useState<AtlasData | undefined>(() => atlasCache.get(days))
-  const [loading, setLoading] = useState(!atlasCache.has(days))
+export function useExplorerThreads(days: number, nonce = 0) {
+  const [data, setData] = useState<ExplorerData | undefined>(() => threadsCache.get(days))
+  const [loading, setLoading] = useState(!threadsCache.has(days))
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let alive = true
-    const cached = atlasCache.get(days)
-    if (cached) setData(cached)
+    const cached = threadsCache.get(days)
+    setData(cached)
     setLoading(!cached)
     setFailed(false)
-    fetch(`/api/explorer/atlas?days=${days}${nonce ? "&fresh=1" : ""}`)
+    fetch(`/api/explorer/threads?days=${days}${nonce ? "&fresh=1" : ""}`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-      .then((d: AtlasData) => {
+      .then((d: ExplorerData) => {
         if (!alive) return
-        atlasCache.set(days, d)
+        threadsCache.set(days, d)
         setData(d)
         setLoading(false)
       })
       .catch(() => {
         if (!alive) return
         setLoading(false)
-        if (!atlasCache.has(days)) setFailed(true)
+        if (!threadsCache.has(days)) setFailed(true)
       })
     return () => {
       alive = false
@@ -119,15 +120,16 @@ export function useAtlas(days: number, nonce = 0) {
   return { data, loading, failed }
 }
 
-export function useMoves(days: number, nonce = 0) {
+export function useMoves(days: number, nonce = 0, active = true) {
   const spanDays = Math.min(days, 7)
   const [data, setData] = useState<MovesData | undefined>(() => movesCache.get(spanDays))
   const [loading, setLoading] = useState(!movesCache.has(spanDays))
 
   useEffect(() => {
+    if (!active) return
     let alive = true
     const cached = movesCache.get(spanDays)
-    if (cached) setData(cached)
+    setData(cached)
     setLoading(!cached)
     const since = Date.now() - spanDays * DAY
     fetch(`/api/explorer?since=${since}${nonce ? "&fresh=1" : ""}`)
@@ -144,9 +146,9 @@ export function useMoves(days: number, nonce = 0) {
     return () => {
       alive = false
     }
-  }, [spanDays, nonce])
+  }, [spanDays, nonce, active])
 
-  return { data, loading }
+  return { data, loading: active && loading }
 }
 
 export const fmtUsd = (n: number) => (n >= 100 ? `$${Math.round(n)}` : n >= 1 ? `$${n.toFixed(2)}` : n > 0 ? `$${n.toFixed(2)}` : "$0")
@@ -187,8 +189,8 @@ export function openThread(id: number) {
   openModal({ kind: "artifact", id })
 }
 
-export function topRoomOf(t: AtlasThread, byId: Map<number, AtlasThread>): number {
-  let cur: AtlasThread | undefined = t
+export function topRoomOf(t: ExplorerThread, byId: Map<number, ExplorerThread>): number {
+  let cur: ExplorerThread | undefined = t
   let hops = 0
   while (cur && cur.home && cur.home !== 1 && hops < 12) {
     const parent = byId.get(cur.home)
@@ -199,7 +201,7 @@ export function topRoomOf(t: AtlasThread, byId: Map<number, AtlasThread>): numbe
   return cur ? cur.id : 1
 }
 
-export function matchesQuery(t: AtlasThread, q: string, roomTitle?: string): boolean {
+export function matchesQuery(t: ExplorerThread, q: string, roomTitle?: string): boolean {
   if (!q) return true
   const s = q.toLowerCase()
   if (t.title.toLowerCase().includes(s)) return true

@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { atlasMailSource } from "../explorer/atlas-mail.ts";
+import { threadTraffic } from "../explorer/traffic.ts";
 import { MCP_BY } from "./mcp-mail.ts";
 
 const counters = () => ({
@@ -34,31 +34,15 @@ export function usageSummary(db: DatabaseSync, root: number, threads: number[],
 	if (more) rows.pop();
 	const total = counters();
 	const groups = new Map(threads.map(id => [id, counters()]));
-	const nodes = new Map(threads.map(id => [id, { id, said: 0, turns: 0, lastAt: null as number | null }]));
-	const edges = new Map<string, { from: number; to: number; n: number }>();
+	const traffic = threadTraffic(root, threads);
 	const included = (at: unknown): at is number => typeof at === "number" && Number.isSafeInteger(at)
 		&& (!window || (at >= window.fromMs && at < window.toMs));
 	let entries = 0, undated = 0;
 	let earliestMs: number | null = null, latestMs: number | null = null;
 	for (const row of rows) {
-		// Explorer counts timestamped assistant rows as turns and log.user rows as said.
-		// Both mail endpoints must be authorized before an edge is created or counted.
 		const to = Number(row.thread);
-		const node = nodes.get(to)!;
-		if (row.role === "assistant" && included(row.modelAt)) {
-			node.turns++;
-			node.lastAt = Math.max(node.lastAt ?? row.modelAt, row.modelAt);
-		}
-		if (row.kind === "log.user" && included(row.dataAt)) node.said++;
-		if (row.kind === "log.third" && included(row.dataAt) && typeof row.author === "string") {
-			const from = atlasMailSource(row.author, root);
-			if (from !== undefined && from !== to && nodes.has(from)) {
-				const key = from + ">" + to;
-				const edge = edges.get(key) ?? { from, to, n: 0 };
-				edge.n++;
-				edges.set(key, edge);
-			}
-		}
+		if (row.role === "assistant" && included(row.modelAt)) traffic.assistant(to, row.modelAt);
+		if (included(row.dataAt)) traffic.input(to, row.kind, row.author);
 		if (typeof row.at === "number" && Number.isSafeInteger(row.at)) {
 			if (!included(row.at)) continue;
 			earliestMs = Math.min(earliestMs ?? row.at, row.at);
@@ -90,8 +74,8 @@ export function usageSummary(db: DatabaseSync, root: number, threads: number[],
 	}
 	return {
 		scanned: rows.length, entries, undated, earliestMs, latestMs, total,
-		atlas: { threads: [...nodes.values()], edges: [...edges.values()] },
-		threads: [...groups].map(([thread, counts]) => ({ thread, ...counts })),
+		edges: [...traffic.edges.values()],
+		threads: [...groups].map(([thread, counts]) => ({ thread, ...counts, ...traffic.threads.get(thread)! })),
 		...(more && { before: rows.at(-1)!.id }),
 	};
 }
