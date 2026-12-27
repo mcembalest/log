@@ -1,6 +1,6 @@
 // Compact congestion read model over active/undelivered runs (server/runs.ts ACTIVE_RUN_WHERE)
 // and queued inter-thread asks (log_state 'mail'), shared by Usage, Explorer, and owner-local signals.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { logHome } from "../server/places.ts";
@@ -80,6 +80,7 @@ export interface CongestionOptions {
 	deliveryStallMs?: number;
 	askStallMs?: number;
 	hasJobFile?: (id: string) => boolean;
+	readJobDelivery?: (id: string) => { exists: boolean; delivered?: boolean };
 }
 
 const OK = new Set(["DONE", "VERIFIED"]);
@@ -173,7 +174,22 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 	const home = opts.home ?? logHome();
 	const dbPath = opts.dbPath ?? join(home, "log.sqlite");
 	const jobsDir = join(opts.home ?? (opts.dbPath ? dirname(opts.dbPath) : home), "jobs");
-	const hasJobFile = opts.hasJobFile ?? ((id: string) => !/[\\/]|\.\./.test(id) && existsSync(join(jobsDir, `${id}.json`)));
+	const readJobDelivery =
+		opts.readJobDelivery ??
+		((id: string): { exists: boolean; delivered?: boolean } => {
+			if (opts.hasJobFile) return { exists: opts.hasJobFile(id), delivered: false };
+			if (/[\\/]|\.\./.test(id)) return { exists: false };
+			const p = join(jobsDir, `${id}.json`);
+			if (!existsSync(p)) return { exists: false };
+			try {
+				const j = JSON.parse(readFileSync(p, "utf8")) as { end?: unknown; told?: unknown; outcome?: unknown };
+				const delivered =
+					(typeof j.end === "number" && j.told === j.end) || j.outcome === "replaced";
+				return { exists: true, delivered };
+			} catch {
+				return { exists: true, delivered: false };
+			}
+		});
 	const th = { queueStallMs: opts.queueStallMs ?? 10 * 60_000, deliveryStallMs: opts.deliveryStallMs ?? 5 * 60_000, askStallMs: opts.askStallMs ?? 5 * 60_000 };
 	const ownerFilter = normFilter(opts.owner, root);
 	const empty = {
@@ -184,7 +200,7 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 			queued: 0, oldestQueuedMs: null as number | null, running: 0, oldestRunningMs: null as number | null,
 			awaitingDelivery: 0, oldestAwaitingDeliveryMs: null as number | null, failedAwaiting: 0,
 			askingOpen: 0, handoffAsks: 0, oldestHandoffAskMs: null as number | null,
-			missingBackingJobs: 0, passiveFeedbackPointers: 0,
+			missingBackingJobs: 0, staleRunIndexJobs: 0, passiveFeedbackPointers: 0,
 			topOwnerKey: null as string | null, topOwnerLabel: null as string | null, topOwnerSharePct: 0,
 			review: "unknown" as const,
 		},
@@ -200,6 +216,7 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 		const accOf = (ownerKey: string, ownerId: number | null, unowned: boolean) =>
 			byOwner.get(ownerKey) ?? byOwner.set(ownerKey, { ownerKey, ownerId, unowned, queued: [], running: [], awaitingDelivery: [], askingOpen: [], handoffAsks: [] }).get(ownerKey)!;
 		let missingBackingJobs = 0;
+		let staleRunIndexJobs = 0;
 
 		// 1. By default an uncapped metadata-only query over active/undelivered runs (never selects prompt/cmd/result).
 		if (bounded) db.exec("BEGIN");
@@ -264,9 +281,15 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 				} else if (end == null && outcome === "running") {
 					accOf(owner.ownerKey, owner.ownerId, owner.unowned).running.push({ ...base, stage: "running", since: startAt, ageMs: Math.max(0, now - startAt) });
 				} else if (end != null && told !== end) {
-					// Match workers/runner.ts sweepRuns: an undelivered row without its backing jobs/<id>.json cannot be delivered.
-					if (!hasJobFile(id)) {
+					// Match workers/runner.ts sweepRuns: missing backing files cannot be delivered, and files already
+					// marked told === end reflect a stale runs index rather than a stuck delivery.
+					const probe = readJobDelivery(id);
+					if (!probe.exists) {
 						missingBackingJobs++;
+						continue;
+					}
+					if (probe.delivered) {
+						staleRunIndexJobs++;
 						continue;
 					}
 					accOf(owner.ownerKey, owner.ownerId, owner.unowned).awaitingDelivery.push({ ...base, stage: "awaiting_delivery", since: end, ageMs: Math.max(0, now - end) });
@@ -321,10 +344,10 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 
 			for (const it of awaitingDelivery.items) {
 				if (it.outcomeClass === "failed") push(it, "awaiting_delivery", "failed awaiting delivery", `inspect \`rexcel log ${it.id}\` and resolve or retry`, "failed");
-				else if (it.outcomeClass === "asking") push(it, "awaiting_delivery", "asking awaiting delivery", `check \`rexcel status ${it.id}\` and reply with \`rexcel reply ${it.id} "..."\``, "asking");
+				else if (it.outcomeClass === "asking") push(it, "awaiting_delivery", "asking awaiting delivery", `reply with \`rexcel reply ${it.id} "..."\` or route to Todos gate${it.todo ? ` (todo:${it.todo})` : ""} if user input is needed`, "asking");
 				else if (it.deliveryAttempts >= 2 || it.ageMs >= th.deliveryStallMs) push(it, "awaiting_delivery", "stalled delivery", `inspect \`rexcel status ${it.id}\` and deliver/land its result`);
 			}
-			for (const it of askingOpen.items) push(it, "asking", "waiting on owner reply", `reply with \`rexcel reply ${it.id} "..."\``, "asking");
+			for (const it of askingOpen.items) push(it, "asking", "waiting on owner reply", `reply with \`rexcel reply ${it.id} "..."\` or route to Todos gate${it.todo ? ` (todo:${it.todo})` : ""} if user input is needed`, "asking");
 			for (const it of handoffAsks.items) if (it.ageMs >= th.askStallMs) push(it, "handoff_ask", "queued ask awaiting delivery", "open thread to read and answer pending ask", "asking");
 			for (const it of queued.items) {
 				if (it.blockedReason) push(it, "queued", it.blockedReason, `retry failed upstream or \`rexcel stop ${it.id}\``, "failed");
@@ -375,6 +398,7 @@ export const readCongestion = (opts: CongestionOptions = {}) => {
 				handoffAsks: owners.reduce((n, o) => n + o.handoffAsks.count, 0),
 				oldestHandoffAskMs: maxAge(owners.map((o) => o.handoffAsks.oldestWaitMs)),
 				missingBackingJobs,
+				staleRunIndexJobs,
 				passiveFeedbackPointers,
 				topOwnerKey: topByLoad && topByLoad.activeLoad > 0 ? topByLoad.ownerKey : null,
 				topOwnerLabel: topByLoad && topByLoad.activeLoad > 0 ? topByLoad.ownerLabel : null,

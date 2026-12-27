@@ -309,4 +309,32 @@ describe("usage/congestion read model (production schema)", () => {
 			fx.cleanup();
 		}
 	});
+
+	it("skips stale runs index rows already marked told on disk and routes asking blockers to Todos", () => {
+		const fx = makeProdHome();
+		const now = 1_800_000_000_000;
+		try {
+			const endAt = now - 3 * HOUR;
+			// Backing jobs/<id>.json already recorded told === end, while SQLite runs row stayed stale with told = null.
+			writeFileSync(
+				join(fx.home, "jobs", "run-stale-index.json"),
+				JSON.stringify({ id: "run-stale-index", runner: "structured", name: "already-told", from: "601", outcome: "DONE", set: endAt - 60_000, end: endAt, told: endAt, deliveryAttempts: 1 }),
+			);
+			putJobRun({ id: "run-stale-index", runner: "structured", name: "already-told", from: "601", outcome: "DONE", set: endAt - 60_000, end: endAt }, fx.home);
+
+			// Genuine asking run must point user-needing decisions to Todos.
+			fx.putBackedRun({ id: "run-asking-1", runner: "structured", name: "needs-decision", from: "602", todo: "ship-it", outcome: "asking", set: now - 10 * MIN, end: now - 10 * MIN, told: now - 10 * MIN });
+
+			const snap = readCongestion({ home: fx.home, now });
+			assert.equal(snap.summary.staleRunIndexJobs, 1);
+			assert.equal(snap.summary.awaitingDelivery, 0);
+			assert.equal(snap.summary.askingOpen, 1);
+			assert.equal(snap.summary.blockedOwners, 1);
+			assert.equal(snap.owners.length, 1);
+			assert.equal(snap.owners[0]?.ownerId, 602);
+			assert.match(snap.owners[0]?.oldestBlocker?.action ?? "", /Todos gate \(todo:ship-it\)/);
+		} finally {
+			fx.cleanup();
+		}
+	});
 });

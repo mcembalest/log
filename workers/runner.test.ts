@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { PERSONAL_CLAUDE_DIR } from "../harness/drivers.ts";
 import { append, stateDb } from "../server/state.ts";
-import { readRun } from "../server/runs.ts";
+import { readRun, unsettledRuns } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
 import { AP_KEY_ITEM, assertPinnedHost, claudeOpenCommand, CLAUDE_OPEN_SCRIPT, currentHostId, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 import { detectWorkerOrphans, pgidAlive } from "./process-tree.ts";
@@ -284,6 +284,23 @@ inHome("sweepRuns retries after acknowledgement loss and stops once told is pers
 		attempts.push(`attempt3:${rec.id}:${rec.outcome}`);
 	}, home);
 	assert.deepEqual(attempts, [`attempt1:${j.id}:stopped`, `attempt2:${j.id}:stopped`]);
+});
+
+inHome("sweepRuns self-heals stale SQLite runs rows when jobs/<id>.json already recorded told", async (home) => {
+	const store = openStore(home);
+	const now = Date.now();
+	const rec = { id: "run-self-heal-1", runner: "structured", kind: "shell", name: "healed", from: "1", outcome: "DONE", set: now - 5000, start: now - 4000, end: now - 1000, closed: now - 1000, events: [] };
+	// Simulate transient putJobRun miss: SQLite row stays without told while authoritative JSON file has told === end.
+	store.write(rec);
+	writeFileSync(join(home, "jobs", `${rec.id}.json`), JSON.stringify({ ...rec, told: rec.end, deliveryAttempts: 1 }));
+	assert.ok(unsettledRuns(home).includes(rec.id));
+
+	let delivered = 0;
+	await sweepRuns(async () => {
+		delivered++;
+	}, home);
+	assert.equal(delivered, 0);
+	assert.equal(unsettledRuns(home).includes(rec.id), false);
 });
 
 inHome("a busy CPU slot leaves quick work free, skips blocked work and releases on failure", async home => {

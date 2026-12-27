@@ -148,7 +148,7 @@ function Drilldown({ owner, stage, onStage }: { owner: OwnerRow; stage: DrillSta
                 {it.attempts > 1 && <span>{it.attempts} runs</span>}
                 {it.deliveryAttempts > 1 && <span>{it.deliveryAttempts} delivery tries</span>}
                 {it.heavy && <span>CPU slot</span>}
-                {it.todo && <span className="font-mono">todo:{it.todo}</span>}
+                {it.todo && <a href="#todos" className="font-mono underline decoration-border underline-offset-2 hover:text-foreground">todo:{it.todo}</a>}
                 {it.recordPath && <span className="font-mono">{it.recordPath}</span>}
                 {it.blockedReason && <span className="text-rose-700 dark:text-rose-300">{it.blockedReason}</span>}
               </div>
@@ -195,6 +195,11 @@ export function CongestionQueues({ surface, compact = false, nonce = 0, data: in
             </div>
           )}
           <span className="text-[11px] text-muted-foreground" title="No explicit owner acknowledgement field exists; approval is never inferred from told or closed." data-congestion-review-label>Review: unknown</span>
+          {s.blockedOwners > 0 && (
+            <a href="#todos" className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground underline decoration-border underline-offset-2 hover:text-foreground">
+              Needs you? Todos <ArrowUpRight className="size-3" />
+            </a>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="hidden text-[11px] text-muted-foreground tabular-nums sm:inline">
