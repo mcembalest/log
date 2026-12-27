@@ -141,11 +141,14 @@ const account = (provider: string, plan: string | undefined, authPath: string) =
 };
 
 // A Claude worker row's email and how, with what the org probe found: a mismatch is stated in both (and as `warning`)
-// so the principal sees it at once; a verified token shows its item and short org; unverified stays as it was.
+// so the principal sees it at once; verified, stale, inferred, and unverified/unknown orgs stay visibly distinct.
 export const orgBadge = (v: ReturnType<typeof checkWorkerOrg>, item: string, plain: string, how: string): { email: string; how: string; warning?: string } => {
 	if (v.state === "mismatch")
 		return { email: `Org mismatch · Keychain ${item} · org ${shortOrg(v.org)} · ${v.reason}`, how: `org mismatch · ${how}`, warning: `Keychain ${item} bills org ${shortOrg(v.org)}, the ${v.reason}` };
 	if (v.state === "verified") return { email: `Keychain ${item} · org ${shortOrg(v.org)}`, how };
+	if (v.state === "stale") return { email: `Keychain ${item} · org ${shortOrg(v.org)} (stale)`, how };
+	if (v.state === "inferred") return { email: `Keychain ${item} · org ${shortOrg(v.org)} (inferred)`, how };
+	if (v.org) return { email: `Keychain ${item} · org ${shortOrg(v.org)} (unverified)`, how };
 	return { email: plain, how };
 };
 

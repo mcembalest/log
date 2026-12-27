@@ -2313,15 +2313,15 @@ Keep these declarations independent of provider initialization and instance stat
 <article>
   <h2 id="harness/org-probe.ts"><a href="#harness/org-probe.ts">harness/org-probe.ts</a></h2>
   <p>Which Anthropic organization each worker sign-in (Keychain installation.claudeWork / claudePersonal, from
-<code>claude setup-token</code>) really bills, so the contact card can't call a token &quot;AP&quot; that is in fact the Personal org.</p><p>- probeOrgId: one non-billing request, GET /v1/models (lists models, runs none), reading only the
-  anthropic-organization-id response header. The token goes in the Authorization header and nowhere else: it is
-  never returned, logged or cached (only a SHA-256 fingerprint, to notice a replaced token).
+<code>claude setup-token</code>) really bills, so the contact card can't call a token &quot;AP&quot; that is in fact the Personal org.</p><p>- probeOrgId: one non-billing request, GET /v1/models (lists models, runs none), requiring HTTP 2xx success and
+  reading only the anthropic-organization-id response header. The token goes in the Authorization header and nowhere
+  else: it is never returned, logged or cached (only a SHA-256 fingerprint, to notice a replaced token).
 - warmWorkerOrgs: probes both items, cached in memory (an hour when it answered, five minutes after a failure);
-  silent when offline, signed out or refused.
-- workerOrgs: the cached orgs, synchronously, for drivers().
-- knownOrgs / checkWorkerOrg: pure. The orgs Claude Code's own sign-ins name (.claude.json oauthAccount), and the
-  verdict for one worker row: unverified, verified (distinct from the other account), or mismatch.</p>
-  <details><summary>Exports (12)</summary><code>ORG_HEADER</code> <code>MODELS_URL</code> <code>probeOrgId</code> <code>warmWorkerOrgs</code> <code>WorkerOrgs</code> <code>workerOrgs</code> <code>resetWorkerOrgs</code> <code>KnownOrg</code> <code>knownOrgs</code> <code>OrgVerdict</code> <code>shortOrg</code> <code>checkWorkerOrg</code></details>
+  silent when offline, signed out or refused. Failed or expired refreshes are marked stale, never verified.
+- workerOrgs: the cached org probes with freshness, synchronously, for drivers().
+- knownOrgs / checkWorkerOrg: pure. Requires HTTP 2xx freshness AND a positive match against a known expected org
+  for the account to return <code>verified</code>, distinguishing <code>stale</code>, <code>inferred</code>, <code>unknown</code>, <code>verified</code>, and <code>mismatch</code>.</p>
+  <details><summary>Exports (14)</summary><code>ORG_HEADER</code> <code>MODELS_URL</code> <code>probeOrgId</code> <code>warmWorkerOrgs</code> <code>WorkerOrgProbe</code> <code>WorkerOrgs</code> <code>workerOrgs</code> <code>resetWorkerOrgs</code> <code>OrgEvidenceSource</code> <code>KnownOrg</code> <code>knownOrgs</code> <code>OrgVerdict</code> <code>shortOrg</code> <code>checkWorkerOrg</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/org-probe.ts">View source ↗</a></article>
 <article>
   <h2 id="harness/refs.ts"><a href="#harness/refs.ts">harness/refs.ts</a></h2>
@@ -2993,7 +2993,7 @@ of the machine, not of one job. Read-only.</p><p>- Each API message is counted o
   sub, fast, tokens: { input, output, cacheRead, cacheWrite, cacheWrite1h }, cost (undefined when unpriced) }].
 - rebuildIndex({ root, index }): drop the index and parse the files that remain.
 - stamp(root): changes whenever any session file does (for caches).</p>
-  <details><summary>Exports (17)</summary><code>ROOT</code> <code>PERSONAL_ROOT</code> <code>readStats</code> <code>PRICES</code> <code>LONG_PROMPT</code> <code>LONG_PRICES</code> <code>price</code> <code>briefOf</code> <code>readSession</code> <code>SessionRoot</code> <code>machineRoots</code> <code>attribute</code> <code>sessionsSince</code> <code>jobSessionAccounts</code> <code>rebuildIndex</code> <code>claudeCodeCalls</code> <code>stamp</code></details>
+  <details><summary>Exports (19)</summary><code>ROOT</code> <code>PERSONAL_ROOT</code> <code>readStats</code> <code>PRICES</code> <code>LONG_PROMPT</code> <code>LONG_PRICES</code> <code>price</code> <code>briefOf</code> <code>readSession</code> <code>AccountProvenance</code> <code>SessionRoot</code> <code>machineRoots</code> <code>attributeWithProvenance</code> <code>attribute</code> <code>sessionsSince</code> <code>jobSessionAccounts</code> <code>rebuildIndex</code> <code>claudeCodeCalls</code> <code>stamp</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/claudecode.ts">View source ↗</a></article>
 <article>
   <h2 id="usage/compaction.ts"><a href="#usage/compaction.ts">usage/compaction.ts</a></h2>
@@ -3148,10 +3148,14 @@ A note left through a key link has {from: &lt;label&gt;, via: &quot;key&quot;} a
 <article>
   <h2 id="usage/fkit-promote.ts"><a href="#usage/fkit-promote.ts">usage/fkit-promote.ts</a></h2>
   <p>Periodic fkit promotion pass: ranks unpromoted bash/codemode clusters from <code>fk scripts --json</code>
-by recurrence x wall-time x token-cost, keeping measured metrics distinct from unknowns and
-enforcing per-cluster dedup, cooldown, cap and stop conditions so recurring checks never loop.
+by recurrence x wall-time x associated token-cost, keeping measured metrics distinct from
+associated parent-turn spend and unknowns, and enforcing per-cluster dedup, cooldown, cap,
+and material-evidence stop conditions so recurring checks never loop without new evidence.
+Note: associated parent-turn model spend is NOT proven avoidable savings (proving savings
+requires output-equivalent replay and net cost including validation), and shared-parent
+costs across clusters are not additive. Do not schedule selectPromotionAlerts automatically.
   bun usage/fkit-promote.ts [--input PATH | --stdin | --run-fk] [--min-count 3] [--limit 10] [--enrich] [--json]</p>
-  <details><summary>Exports (11)</summary><code>FkitClusterKind</code> <code>FkitScriptCluster</code> <code>PromotionCandidate</code> <code>PromotionHistoryEntry</code> <code>PromotionAlertSelection</code> <code>parseFkitScripts</code> <code>enrichClustersFromLog</code> <code>scorePromotionCandidate</code> <code>rankPromotionCandidates</code> <code>selectPromotionAlerts</code> <code>runFkScriptsJson</code></details>
+  <details><summary>Exports (12)</summary><code>FkitClusterKind</code> <code>FkitCostBasis</code> <code>FkitScriptCluster</code> <code>PromotionCandidate</code> <code>PromotionHistoryEntry</code> <code>PromotionAlertSelection</code> <code>parseFkitScripts</code> <code>enrichClustersFromLog</code> <code>scorePromotionCandidate</code> <code>rankPromotionCandidates</code> <code>selectPromotionAlerts</code> <code>runFkScriptsJson</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/fkit-promote.ts">View source ↗</a></article>
 <article>
   <h2 id="usage/flow.ts"><a href="#usage/flow.ts">usage/flow.ts</a></h2>

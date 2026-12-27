@@ -262,24 +262,55 @@ test("fkit-promote ranks unpromoted clusters by recurrence x wall-time x token-c
 	assert.ok(ranked[0].score > ranked[1].score);
 });
 
-test("fkit-promote enriches entryIds read-only from log.sqlite and telemetry.sqlite when metrics are absent", () => {
+test("fkit-promote enriches entryIds read-only from log.sqlite and telemetry.sqlite, deduplicates shared parent turns, and marks associated spend non-additive", () => {
 	const home = mkdtempSync(join(tmpdir(), "usage-fkit-enrich-"));
 	try {
 		const { db, tel } = seedDb(home);
+		// Single pi.assistant ($0.15, 150 tok) invoking two tool calls (call_1, call_2)
 		db.prepare("INSERT INTO entries VALUES (?, ?, ?)").run(
 			100,
 			55,
-			JSON.stringify({ kind: "pi.assistant", model: [{ role: "assistant", usage: { input: 500, output: 200, cost: { total: 0.15 } } }] }),
+			JSON.stringify({
+				kind: "pi.assistant",
+				model: [
+					{
+						role: "assistant",
+						content: [
+							{ type: "toolCall", id: "call_1", name: "bash" },
+							{ type: "toolCall", id: "call_2", name: "bash" },
+							{ type: "toolCall", id: "call_other", name: "codemode" },
+						],
+						usage: { input: 100, output: 50, cost: { total: 0.15 } },
+					},
+				],
+			}),
 		);
 		db.prepare("INSERT INTO entries VALUES (?, ?, ?)").run(
 			101,
 			55,
-			JSON.stringify({ kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "codemode" }] }),
+			JSON.stringify({ kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "bash", toolCallId: "call_1" }] }),
 		);
 		db.prepare("INSERT INTO entries VALUES (?, ?, ?)").run(
 			102,
+			55,
+			JSON.stringify({ kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "bash", toolCallId: "call_2" }] }),
+		);
+		// Second assistant turn ($0.25, 700 tok) on another thread, plus a tool-result referencing call_other from entry 100
+		db.prepare("INSERT INTO entries VALUES (?, ?, ?)").run(
+			103,
 			77,
 			JSON.stringify({ kind: "pi.assistant", usage: { input: 600, output: 100, cost: { total: 0.25 } } }),
+		);
+		db.prepare("INSERT INTO entries VALUES (?, ?, ?)").run(
+			104,
+			55,
+			JSON.stringify({ kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "codemode", toolCallId: "call_other" }] }),
+		);
+		// Tool-result with an unmatched toolCallId must NOT steal another assistant's cost
+		db.prepare("INSERT INTO entries VALUES (?, ?, ?)").run(
+			105,
+			55,
+			JSON.stringify({ kind: "pi.tool-result", model: [{ role: "toolResult", toolName: "bash", toolCallId: "call_missing" }] }),
 		);
 		tel.prepare("INSERT INTO telemetry_spans VALUES (?, ?, ?, ?, ?, ?, ?)").run(
 			"sp-1",
@@ -302,20 +333,52 @@ test("fkit-promote enriches entryIds read-only from log.sqlite and telemetry.sql
 		db.close();
 		tel.close();
 
-		const parsed = parseFkitScripts([
-			{ id: "c-enrich", kind: "codemode", skeleton: "fetch metrics", count: 4, entry_ids: [101, 102] },
-		]);
-		const enriched = enrichClustersFromLog(parsed, { home });
-		assert.equal(enriched[0].usd, 0.4);
-		assert.equal(enriched[0].tokens, 1400);
-		assert.equal(enriched[0].wallSecs, 10);
-		assert.deepEqual(enriched[0].threads, [55, 77]);
+		// Single pi.assistant ($0.15, 150 tok) + 2 pi.tool-result entries in the same cluster
+		// must NOT double-count as $0.30 / 300 tok.
+		const sameParentOnly = enrichClustersFromLog(
+			parseFkitScripts([{ id: "c-repro", kind: "bash", skeleton: "rg foo", count: 3, entry_ids: [101, 102] }]),
+			{ home },
+		);
+		assert.equal(sameParentOnly[0].usd, 0.15);
+		assert.equal(sameParentOnly[0].tokens, 150);
+		assert.equal(sameParentOnly[0].wallSecs, 10);
+		assert.deepEqual(sameParentOnly[0].parentEntryIds, [100]);
+		assert.equal(sameParentOnly[0].sharedParentCount, 0);
+		assert.equal(sameParentOnly[0].costBasis, "associated_turn");
+		const rankedRepro = rankPromotionCandidates(sameParentOnly, { minCount: 3 });
+		assert.equal(rankedRepro[0].usdStatus, "associated");
+
+		// Multi-cluster batch sharing parent 100: each cluster counts parent 100 once and flags sharedParentCount=1
+		// so downstream consumers know cross-cluster associated model costs are NOT additive.
+		const multi = enrichClustersFromLog(
+			parseFkitScripts([
+				{ id: "c-a", kind: "bash", skeleton: "rg foo", count: 4, entry_ids: [101, 102, 103] },
+				{ id: "c-b", kind: "codemode", skeleton: "fetch metrics", count: 3, entry_ids: [104] },
+				{ id: "c-missing", kind: "bash", skeleton: "orphan", count: 3, entry_ids: [105] },
+			]),
+			{ home },
+		);
+		const a = multi.find((c) => c.id === "c-a")!;
+		const b = multi.find((c) => c.id === "c-b")!;
+		const missing = multi.find((c) => c.id === "c-missing")!;
+		assert.equal(a.usd, 0.4); // 0.15 (deduped for 101+102) + 0.25 (103)
+		assert.equal(a.tokens, 850); // 150 + 700
+		assert.deepEqual(a.parentEntryIds, [100, 103]);
+		assert.equal(a.sharedParentCount, 1);
+		assert.deepEqual(a.threads, [55, 77]);
+		assert.equal(b.usd, 0.15);
+		assert.deepEqual(b.parentEntryIds, [100]);
+		assert.equal(b.sharedParentCount, 1);
+		assert.equal(missing.usd, null);
+		assert.equal(missing.tokens, null);
+		assert.equal(missing.costBasis, "unknown");
+		assert.deepEqual(missing.parentEntryIds, []);
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
 });
 
-test("selectPromotionAlerts enforces dedup, cooldown, new-evidence break, cap, and no-op stop condition", () => {
+test("selectPromotionAlerts enforces dedup, cooldown, material-evidence stop even after cooldown, and cap", () => {
 	const now = Date.parse("2027-02-20T12:00:00Z");
 	const candidates = rankPromotionCandidates(
 		parseFkitScripts([
@@ -343,7 +406,23 @@ test("selectPromotionAlerts enforces dedup, cooldown, new-evidence break, cap, a
 	assert.equal(pass3.reason, "no_new_evidence");
 	assert.equal(pass3.selected.length, 0);
 
-	// Fourth pass within cooldown where c1 doubled recurrence: breaks cooldown on material new evidence
+	// Day 8 (after 7-day cooldown) with unchanged fixture must still emit: false
+	const passDay8 = selectPromotionAlerts(candidates, pass2.nextHistory, { now: now + 8 * 86_400_000, maxPerRun: 2 });
+	assert.equal(passDay8.emit, false);
+	assert.equal(passDay8.reason, "no_new_evidence");
+	assert.equal(passDay8.selected.length, 0);
+	assert.ok(passDay8.suppressed.every((s) => s.reason === "no_new_evidence"));
+
+	// Day 8 with tiny sub-threshold drift (+1 count, +1s wall, +$0.01) still does not loop
+	const minorDrift = rankPromotionCandidates(
+		parseFkitScripts([{ id: "c1", kind: "bash", skeleton: "cmd 1", count: 11, threads: [1], wall_secs: 61, usd: 1.21 }]),
+		{ minCount: 3 },
+	);
+	const passDay8Minor = selectPromotionAlerts(minorDrift, pass2.nextHistory, { now: now + 8 * 86_400_000, maxPerRun: 2 });
+	assert.equal(passDay8Minor.emit, false);
+	assert.equal(passDay8Minor.reason, "no_new_evidence");
+
+	// Material new evidence (doubled recurrence) emits cleanly
 	const grown = rankPromotionCandidates(
 		parseFkitScripts([{ id: "c1", kind: "bash", skeleton: "cmd 1", count: 20, threads: [1], wall_secs: 120, usd: 2.4 }]),
 		{ minCount: 3 },

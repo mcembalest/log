@@ -45,6 +45,7 @@ export const readSignIn = (claudeJson = CLAUDE_JSON): ClaudeSignIn => {
 	return v;
 };
 
-// The account an interactive Claude Code config dir bills: its email's account, else AP (log's historical default).
-export const interactiveAccount = (claudeJson = CLAUDE_JSON, workDomain = installation.workDomain): ClaudeAccount =>
-	accountOfEmail(readSignIn(claudeJson).email, workDomain) ?? "ap";
+// The account an interactive Claude Code config dir currently signs in as: its email's account, or undefined when
+// unknown. Callers must treat this as current-signin inference (not a historical billing record) and never assume AP.
+export const interactiveAccount = (claudeJson = CLAUDE_JSON, workDomain = installation.workDomain): ClaudeAccount | undefined =>
+	accountOfEmail(readSignIn(claudeJson).email, workDomain);
