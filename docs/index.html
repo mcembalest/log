@@ -1075,7 +1075,7 @@ p.pilot-pins {
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
  <a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>137 settings</span></a>
- <a href="#module-reference">Module reference <span>112 modules</span></a>
+ <a href="#module-reference">Module reference <span>113 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#system-map">System map →</a></footer></section>
@@ -2144,8 +2144,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">112 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>4 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules · <code>usage/</code></span></a></div>
+ <p class="lead">113 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -3282,12 +3282,18 @@ section that changed, so a change re-sends this section alone.</p><p>  bun stand
  <a class="next" href="#mod-todos">Todos &amp; Gates →</a></footer></section>
 <section id="mod-todos" data-file="todos" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Todos &amp; Gates</h1>
- <p class="lead">4 modules · <code>todos/</code></p><article>
+ <p class="lead">5 modules · <code>todos/</code></p><article>
   <h2 id="todos/owners.ts"><a href="#todos/owners.ts">todos/owners.ts</a></h2>
   <p>Todos owned outside the organ threads: such a thread gets the todo tool back (rooms.ts NO_TODO took it) and, through
 sharedList.ownedBy, edits only its own items on the user's list, with no relay through the Todos thread.</p>
   <details><summary>Exports (1)</summary><code>ownersKeepTodos</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/owners.ts">View source ↗</a></article>
+<article>
+  <h2 id="todos/prs.ts"><a href="#todos/prs.ts">todos/prs.ts</a></h2>
+  <p>Canonical PR obligation model, pure reconciliation, and projection helpers for TodoItem.prs.
+Reuses the canonical Todos list (no parallel PR database, no per-turn polls, no automatic merges).</p>
+  <details><summary>Exports (30)</summary><code>TodoPrState</code> <code>TodoPrChecks</code> <code>TodoPrReviewStatus</code> <code>TodoPrReview</code> <code>TodoPrDeployGate</code> <code>TodoPr</code> <code>TodoPrInput</code> <code>PrObservation</code> <code>PrWhoseMove</code> <code>PrProjection</code> <code>PrActionKind</code> <code>PrAction</code> <code>ReconcilePrsOptions</code> <code>ReconcilePrsResult</code> <code>DEFAULT_PR_OVERDUE_MS</code> <code>normalizeRepo</code> <code>prKey</code> <code>shortSha</code> <code>sameHead</code> <code>prPhase</code> <code>prTransitionKey</code> <code>prOverdueKey</code> <code>isActivePrObligation</code> <code>prOverdueAt</code> <code>projectPr</code> <code>projectTodoPrs</code> <code>normalizeTodoPr</code> <code>normalizeTodoPrs</code> <code>extractTodoIdsFromPr</code> <code>reconcilePrs</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/prs.ts">View source ↗</a></article>
 <article>
   <h2 id="todos/todos.ts"><a href="#todos/todos.ts">todos/todos.ts</a></h2>
   <p>log's todo list: the Todos doc, the todo tool, GET /api/todos/&lt;id&gt; for a todo's modal in the view, and GET /api/todos

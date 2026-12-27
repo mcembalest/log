@@ -2,8 +2,34 @@
 // an AI. Pure: no React, so node can run it. <HoldupLine /> draws the model this returns.
 //   <label> · cel(<addr>) · <model> · <dur> · <doing> · <then/since>     (absent fields skipped)
 
-export type HoldupState = "failed" | "tap" | "blocked" | "restart" | "restarting" | "checking" | "running" | "waiting" | "idle"
+export type HoldupState = "failed" | "tap" | "blocked" | "restart" | "restarting" | "checking" | "running" | "pr" | "waiting" | "idle"
 export type HoldupTone = "brand" | "amber" | "destructive" | "muted"
+
+export type PrLive = {
+  repo: string
+  number: number
+  key: string
+  head: string
+  branch?: string
+  title?: string
+  url?: string
+  state: "open" | "draft" | "merged" | "closed"
+  mergeSha?: string
+  checks?: "pending" | "pass" | "fail" | "unknown"
+  review?: { status: string; reviewer?: string; reviewedHead?: string; requestedAt?: number }
+  mergeCriterion?: string
+  holdReason?: string
+  deadlineAt?: number
+  deployGate?: { status: "pending" | "satisfied"; summary: string; ref?: string; updatedAt?: number }
+  ownershipUnknown?: boolean
+  phase: string
+  whoseMove: string
+  actor?: string
+  nextAction: string
+  overdue: boolean
+  active: boolean
+  updatedAt?: number
+}
 
 // Each open item's live record, from GET /api/todos. An older server sends only the first fields (no `state`).
 export type Live = {
@@ -22,6 +48,7 @@ export type Live = {
   queuedCheck?: boolean
   waits?: string
   landed?: number | unknown[]
+  prs?: PrLive[]
 }
 
 export type HoldupModel = {
@@ -91,6 +118,26 @@ export function formatHoldup(live: Live | undefined, todo: HoldupTodo | undefine
       return { state, tone: "brand", label: "checking", cel, block: l?.block, parts: clean([l?.model, dur(l?.since ?? at), l?.doing, l?.builderDoneAt ? `builder done ${dur(l.builderDoneAt)}\u00A0ago` : undefined]) }
     case "running":
       return { state, tone: "brand", label: "running", cel, block: l?.block, parts: clean([l?.model, dur(l?.since ?? at), l?.doing, l?.queuedCheck ? "then checker" : undefined]) }
+    case "pr": {
+      const prs = l?.prs ?? []
+      const top = prs[0]
+      if (!top) return null
+      const tone: HoldupTone =
+        top.phase === "checks-fail"
+          ? "destructive"
+          : top.ownershipUnknown || top.overdue || top.phase === "review-stale" || top.phase === "ready-review" || top.phase === "changes-requested" || top.phase === "merged:deploy-gate-pending"
+            ? "amber"
+            : top.phase === "ready-merge"
+              ? "brand"
+              : "muted"
+      const extra = prs.length > 1 ? `+${prs.length - 1} more` : undefined
+      return {
+        state,
+        tone,
+        label: `PR #${top.number}`,
+        parts: clean([top.nextAction, top.overdue ? "overdue" : undefined, extra]),
+      }
+    }
     case "waiting": {
       const waits = l?.waits ?? todo?.waits
       return { state, tone: "muted", label: "waiting on", waits, parts: clean([at ? dur(at) : undefined]) }

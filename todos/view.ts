@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { MAIN, ORGANS } from "../server/organs.ts";
 import { dataRootOf, HARD_FLAGS, hardEnv, inWritable, stagedGitAsync } from "../workers/safegit.ts";
 import { taskTitle } from "../workers/sheet.ts";
-import { HOME, liveLines, type JobRecord, type StuckRecord, type TodoItem } from "./todos.ts";
+import { HOME, liveLines, projectTodoPrs, type JobRecord, type StuckRecord, type TodoItem } from "./todos.ts";
 
 export type ViewMessage = { id?: unknown; role?: string; at?: number; text?: string; cost?: number };
 type CommitInfo = {
@@ -249,6 +249,7 @@ export const todoView = ({ todos, messages, threadMessages = () => [], dbPath: _
 			.sort((x, y) => (y.start ?? 0) - (x.start ?? 0));
 		return {
 			todo: t,
+			prs: projectTodoPrs(t, now),
 			messages: said,
 			jobs: jobList,
 			commits: mine.slice(0, 30),
