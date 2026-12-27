@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountOfEmail, interactiveAccount } from "../harness/claude-account.ts";
-import { attribute, claudeCodeCalls, jobSessionAccounts, machineRoots, price, readSession } from "./claudecode.ts";
+import { attribute, attributeWithProvenance, claudeCodeCalls, jobSessionAccounts, machineRoots, price, readSession } from "./claudecode.ts";
 
 // A tool call between two model calls must not stop the reader.
 test("readSession: every call, past a tool_use", () => {
@@ -77,30 +77,37 @@ const machine = (signedInAs: string) => {
 	writeFileSync(join(personalRoot, "proj", "sess-personal.jsonl"), line("per-1", "2026-12-23T10:03:00.000Z"));
 	writeFileSync(join(home, "jobs", "run-1-a.json"), JSON.stringify({ id: "run-1-a", account: "ap", end: 1, progress: { sessionId: "sess-apjob" } }));
 	writeFileSync(join(home, "jobs", "run-1-b.json"), JSON.stringify({ id: "run-1-b", account: "personal", end: 1, progress: { sessionId: "sess-pjob" } }));
-	const calls = claudeCodeCalls({ root: machineRoots({ root, personalRoot, claudeJson, workDomain: WORK }) as unknown as string, index: home } as any) as Array<{ id: string; account?: string }>;
+	const calls = claudeCodeCalls({ root: machineRoots({ root, personalRoot, claudeJson, workDomain: WORK }) as unknown as string, index: home } as any) as Array<{ id: string; account?: string; accountSource?: string }>;
 	rmSync(base, { recursive: true, force: true });
-	return Object.fromEntries(calls.map((c) => [c.id, c.account ?? "ap"]));
+	return {
+		accounts: Object.fromEntries(calls.map((c) => [c.id, c.account ?? "ap"])),
+		sources: Object.fromEntries(calls.map((c) => [c.id, c.accountSource])),
+	};
 };
 
-test("claudeCodeCalls: ~/.claude signed in to Personal — AP job stays AP, interactive session is Personal", () => {
-	assert.deepEqual(machine("someone@personal.test"), { "int-1": "personal", "apjob-1": "ap", "pjob-1": "personal", "per-1": "personal" });
+test("claudeCodeCalls: ~/.claude signed in to Personal — AP job stays AP (job_record), interactive session is Personal (inferred_signin)", () => {
+	const r = machine("someone@personal.test");
+	assert.deepEqual(r.accounts, { "int-1": "personal", "apjob-1": "ap", "pjob-1": "personal", "per-1": "personal" });
+	assert.deepEqual(r.sources, { "int-1": "inferred_signin", "apjob-1": "job_record", "pjob-1": "job_record", "per-1": "pinned_dir" });
 });
 
-test("claudeCodeCalls: ~/.claude signed in to AP — interactive and AP job both AP", () => {
-	assert.deepEqual(machine("someone@work.test"), { "int-1": "ap", "apjob-1": "ap", "pjob-1": "personal", "per-1": "personal" });
+test("claudeCodeCalls: ~/.claude signed in to AP — interactive is inferred_signin (not job_record), AP job is job_record", () => {
+	const r = machine("someone@work.test");
+	assert.deepEqual(r.accounts, { "int-1": "ap", "apjob-1": "ap", "pjob-1": "personal", "per-1": "personal" });
+	assert.deepEqual(r.sources, { "int-1": "inferred_signin", "apjob-1": "job_record", "pjob-1": "job_record", "per-1": "pinned_dir" });
 });
 
-test("accountOfEmail / interactiveAccount: work domain is AP, other email Personal, missing falls back to AP", () => {
+test("accountOfEmail / interactiveAccount: work domain is AP, other email Personal, missing stays undefined (unknown)", () => {
 	assert.equal(accountOfEmail("A@Work.Test", WORK), "ap");
 	assert.equal(accountOfEmail("a@notwork.test", WORK), "personal");
 	assert.equal(accountOfEmail("a@evil-work.test", WORK), "personal");
 	assert.equal(accountOfEmail(undefined, WORK), undefined);
 	const dir = mkdtempSync(join(tmpdir(), "cc-ia-"));
 	try {
-		assert.equal(interactiveAccount(join(dir, "missing.json"), WORK), "ap");
+		assert.equal(interactiveAccount(join(dir, "missing.json"), WORK), undefined);
 		const p = join(dir, ".claude.json");
 		writeFileSync(p, "{not json");
-		assert.equal(interactiveAccount(p, WORK), "ap");
+		assert.equal(interactiveAccount(p, WORK), undefined);
 		writeFileSync(p, JSON.stringify({ oauthAccount: { emailAddress: "x@other.test" } }));
 		assert.equal(interactiveAccount(p, WORK), "personal");
 	} finally {
@@ -108,11 +115,14 @@ test("accountOfEmail / interactiveAccount: work domain is AP, other email Person
 	}
 });
 
-test("attribute: pinned folder wins, else job record, else folder default", () => {
+test("attribute / attributeWithProvenance: pinned_dir > job_record > inferred_signin > unknown", () => {
+	assert.deepEqual(attributeWithProvenance({ account: "personal", pinned: true }, "ap"), { account: "personal", source: "pinned_dir" });
+	assert.deepEqual(attributeWithProvenance({ account: "personal" }, "ap"), { account: "ap", source: "job_record" });
+	assert.deepEqual(attributeWithProvenance({ account: "ap" }, "personal"), { account: "personal", source: "job_record" });
+	assert.deepEqual(attributeWithProvenance({ account: "personal" }, undefined), { account: "personal", source: "inferred_signin" });
+	assert.deepEqual(attributeWithProvenance({}, undefined), { account: undefined, source: "unknown" });
 	assert.equal(attribute({ account: "personal", pinned: true }, "ap"), "personal");
 	assert.equal(attribute({ account: "personal" }, "ap"), "ap");
-	assert.equal(attribute({ account: "ap" }, "personal"), "personal");
-	assert.equal(attribute({ account: "personal" }, undefined), "personal");
 	assert.equal(attribute({}, undefined), undefined);
 });
 

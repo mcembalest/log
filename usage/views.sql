@@ -41,9 +41,9 @@ from jobs where at >= :from and at < :to order by at;
 -- @name jobs-cost  @rows jobs
 select round(sum(cost), 2) usd, count(*) jobs from jobs where at >= :from and at < :to;
 
--- cc: every Claude Code call in the window (workers, checkers, the user's own sessions), priced, with its job, session, account and token counts.
+-- cc: every Claude Code call in the window (workers, checkers, the user's own sessions), priced, with its job, session, account, provenance and token counts.
 -- @name cc
-select id, datetime(at/1000, 'unixepoch', 'localtime') at, model, job, cwd, session, account, in_tok, out_tok, round(cost, 4) cost from cc where at >= :from and at < :to order by at;
+select id, datetime(at/1000, 'unixepoch', 'localtime') at, model, job, cwd, session, account, account_source, in_tok, out_tok, round(cost, 4) cost from cc where at >= :from and at < :to order by at;
 
 -- pi-jobs: non-Claude-Code worker jobs (Gemini Helium/Neon via pi) in the window, which write no Claude Code transcript
 -- and so are absent from cc.

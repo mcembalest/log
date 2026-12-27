@@ -208,20 +208,32 @@ const jsonlUnder = (dir) => {
 	return out;
 };
 
+// Provenance of a Claude Code session's account attribution:
+// - pinned_dir: session lives in a pinned account directory (~/.claude-personal/projects).
+// - job_record: recorded explicitly on $LOG_HOME/jobs/run-*.json.
+// - inferred_signin: inferred from current ~/.claude.json email for untagged interactive sessions (NOT a billing record).
+// - unknown: no job record, no pinned directory, and no readable sign-in email.
+export type AccountProvenance = "pinned_dir" | "job_record" | "inferred_signin" | "unknown";
+
 // A scanned folder and whose account its sessions default to. `pinned`: every session in it is that account, whatever a
 // job record says (PERSONAL_ROOT is only ever written by the personal config dir).
 export interface SessionRoot {
 	dir: string;
 	account?: ClaudeAccount;
 	pinned?: boolean;
+	source?: AccountProvenance;
 }
 
-// The machine's two Claude Code folders. ~/.claude/projects holds interactive sessions, billed to whoever ~/.claude is
-// signed in as (its .claude.json email; AP when unknown), and every job's, which their records attribute (refresh).
-export const machineRoots = ({ root = ROOT, personalRoot = PERSONAL_ROOT, claudeJson = CLAUDE_JSON, workDomain = installation.workDomain } = {}): SessionRoot[] => [
-	{ dir: root, account: interactiveAccount(claudeJson, workDomain) },
-	{ dir: personalRoot, account: "personal", pinned: true },
-];
+// The machine's two Claude Code folders. ~/.claude/projects holds interactive sessions (inferred from current
+// ~/.claude.json email, or unknown when missing — never assumed AP as a billing record) and job transcripts (attributed
+// by their run-*.json record in refresh()).
+export const machineRoots = ({ root = ROOT, personalRoot = PERSONAL_ROOT, claudeJson = CLAUDE_JSON, workDomain = installation.workDomain } = {}): SessionRoot[] => {
+	const inferred = interactiveAccount(claudeJson, workDomain);
+	return [
+		{ dir: root, ...(inferred && { account: inferred, source: "inferred_signin" as const }) },
+		{ dir: personalRoot, account: "personal", pinned: true, source: "pinned_dir" },
+	];
+};
 
 const rootsFor = (root): SessionRoot[] => {
 	if (Array.isArray(root)) return root;
@@ -229,15 +241,26 @@ const rootsFor = (root): SessionRoot[] => {
 	return [{ dir: root, account: undefined }];
 };
 
-// Whose a session's calls are: a pinned folder's account, else its job record's, else its folder's default.
-export const attribute = (f: { account?: ClaudeAccount; pinned?: boolean }, jobAccount: ClaudeAccount | undefined): ClaudeAccount | undefined =>
-	f.pinned ? f.account : (jobAccount ?? f.account);
+// Whose a session's calls are, with provenance: pinned folder > job record > folder default (inferred) > unknown.
+export const attributeWithProvenance = (
+	f: { account?: ClaudeAccount; pinned?: boolean; source?: AccountProvenance },
+	jobAccount: ClaudeAccount | undefined,
+): { account: ClaudeAccount | undefined; source: AccountProvenance } => {
+	if (f.pinned && f.account) return { account: f.account, source: "pinned_dir" };
+	if (jobAccount) return { account: jobAccount, source: "job_record" };
+	if (f.account) return { account: f.account, source: f.source ?? "inferred_signin" };
+	return { account: undefined, source: "unknown" };
+};
 
-// Session files changed since `since`: [{ path, sub: [subagent files], account?, pinned? }].
+// Whose a session's calls are: a pinned folder's account, else its job record's, else its folder's default.
+export const attribute = (f: { account?: ClaudeAccount; pinned?: boolean; source?: AccountProvenance }, jobAccount: ClaudeAccount | undefined): ClaudeAccount | undefined =>
+	attributeWithProvenance(f, jobAccount).account;
+
+// Session files changed since `since`: [{ path, sub: [subagent files], account?, pinned?, source? }].
 // When scanning the real machine ROOT, also scans PERSONAL_ROOT (~/.claude-personal/projects).
 export const sessionsSince = (root = ROOT, since = 0) => {
 	const out = [];
-	for (const { dir, account, pinned } of rootsFor(root)) {
+	for (const { dir, account, pinned, source } of rootsFor(root)) {
 		let projects = [];
 		try {
 			projects = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory());
@@ -264,7 +287,8 @@ export const sessionsSince = (root = ROOT, since = 0) => {
 						return false;
 					}
 				};
-				if (changed(path) || sub.some(changed)) out.push({ path, sub, ...(account && { account }), ...(pinned && { pinned }) });
+				if (changed(path) || sub.some(changed))
+					out.push({ path, sub, ...(account && { account }), ...(pinned && { pinned }), ...(source && { source }) });
 			}
 		}
 	}
@@ -364,7 +388,7 @@ const refresh = (ix, root) => {
 			let rec = ix.files.get(path);
 			if (rec && rec.size === st.size && rec.mtime === st.mtimeMs) continue;
 			jobs ??= ix.home ? jobSessionAccounts(ix.home) : new Map();
-			const account = attribute(f, jobs.get(session));
+			const { account, source: accountSource } = attributeWithProvenance(f, jobs.get(session));
 			if (!rec || st.size < rec.offset) rec = { p: intern(path), size: 0, mtime: 0, offset: 0, session, sub, cwd: undefined, briefs: [] };
 			const s = { path, blocks: new Set(), prompts: [], calls: new Map(), tools: [], cwd: rec.cwd, lastUser: rec.lastUser, first: Infinity, last: 0 };
 			scan(path, rec, st.size, (line) => take(s, line));
@@ -392,7 +416,8 @@ const refresh = (ix, root) => {
 					brief: intern(briefAt(parent?.briefs ?? [], c.at)),
 					sub,
 					fast: !!x.speed && x.speed !== "standard",
-					...(account === "personal" && { account: "personal" }), // AP stays untagged, as consumers expect
+					...(account === "personal" && { account: "personal" }), // AP stays untagged for legacy readers; accountSource records provenance
+					accountSource,
 					// Model time in ms: from the user line it answers (start) to its last line (end); undefined when the scan began
 					// after that line or the wait spans a pause of over 30 min (the user away, a resumed session).
 					...(c.start && c.end - c.start >= 0 && c.end - c.start < 1_800_000 && { wait: c.end - c.start }),

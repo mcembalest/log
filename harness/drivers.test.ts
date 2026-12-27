@@ -65,7 +65,7 @@ test("workers and nightly include Claude (AP/Personal) and Gemini Helium/Neon (A
 	}
 });
 
-test("drivers surfaces verified short org tag and flags org mismatches on worker rows", () => {
+test("drivers surfaces verified vs unverified/stale org tags and flags org mismatches on worker rows", () => {
 	const dir = mkdtempSync(join(tmpdir(), "log-drivers-org-"));
 	try {
 		const authPath = join(dir, "auth.json");
@@ -75,7 +75,7 @@ test("drivers surfaces verified short org tag and flags org mismatches on worker
 		writeFileSync(claudeJson, JSON.stringify({ oauthAccount: { emailAddress: "personal@other.example", organizationUuid: "11111111-aaaa-bbbb-cccc-000000000001" } }));
 		writeFileSync(personalJson, JSON.stringify({ oauthAccount: { emailAddress: "personal@other.example", organizationUuid: "11111111-aaaa-bbbb-cccc-000000000001" } }));
 
-		// Distinct verified orgs: AP shows verified org tag, no warning.
+		// AP org has no known AP sign-in -> labeled (unverified), while Personal matches known personal sign-in -> verified.
 		const ok = drivers({
 			home: dir,
 			models: MODELS,
@@ -90,9 +90,28 @@ test("drivers surfaces verified short org tag and flags org mismatches on worker
 			workerOrgs: { ap: "22222222-aaaa-bbbb-cccc-000000000002", personal: "11111111-aaaa-bbbb-cccc-000000000001" },
 		});
 		const opusApOk = ok.workers.options.find((o) => o.id === "opus:ap");
-		assert.equal(opusApOk?.email, `Keychain ${installation.claudeWork} · org 22222222`);
+		const opusPersOk = ok.workers.options.find((o) => o.id === "opus:personal");
+		assert.equal(opusApOk?.email, `Keychain ${installation.claudeWork} · org 22222222 (unverified)`);
 		assert.equal(opusApOk?.how, "Claude plan · Claude Code");
 		assert.equal("warning" in (opusApOk ?? {}), false);
+		assert.equal(opusPersOk?.email, `Keychain ${installation.claudePersonal} · org 11111111`);
+
+		// Stale probe is labeled (stale), never verified
+		const staleRes = drivers({
+			home: dir,
+			models: MODELS,
+			model: "NeonApi",
+			neonPlan: "pro",
+			plans: ["pro", "key"],
+			authPath,
+			claudeJson,
+			personalClaudeJson: personalJson,
+			workerReady: { ap: true, personal: true },
+			geminiReady: { ap: true, personal: true },
+			workerOrgs: { personal: { org: "11111111-aaaa-bbbb-cccc-000000000001", fresh: false, verifiedAt: 1000 } },
+		});
+		const opusPersStale = staleRes.workers.options.find((o) => o.id === "opus:personal");
+		assert.equal(opusPersStale?.email, `Keychain ${installation.claudePersonal} · org 11111111 (stale)`);
 
 		// AP worker token actually belongs to Personal org: flagged in email, how, and warning.
 		const bad = drivers({
