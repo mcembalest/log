@@ -604,7 +604,7 @@ export function CodemodeModal({
 
                           {rightTab === "circuit" && (
                             <span className="hidden text-[10px] text-muted-foreground xl:inline">
-                              click a node to drill in · ctrl+scroll or pinch to zoom
+                              click a node to drill in, ctrl+scroll or pinch to zoom
                             </span>
                           )}
                         </div>

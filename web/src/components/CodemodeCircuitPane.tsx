@@ -198,8 +198,8 @@ export function CodemodeSubgraphView({
         onSelectReturn={sub.boundaryOutputs.some((p) => p.kind === "return") ? () => onDrill({ kind: "return" }) : undefined}
         onUnpackRegion={(r) => onDrill(subgraphTargetOf(r))}
         terminalLabels={{
-          top: names(sub.boundaryInputs) ? `in · ${names(sub.boundaryInputs)}` : "entry",
-          bottom: names(sub.boundaryOutputs) ? `out · ${names(sub.boundaryOutputs)}` : "exit",
+          top: names(sub.boundaryInputs) ? `in: ${names(sub.boundaryInputs)}` : "entry",
+          bottom: names(sub.boundaryOutputs) ? `out: ${names(sub.boundaryOutputs)}` : "exit",
         }}
       />
     </div>

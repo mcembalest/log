@@ -48,7 +48,7 @@ function structureCount(graph: JsDataflowGraph, layout: CircuitLayout): string {
     graph.joinCount ? `${graph.joinCount} ${graph.joinCount === 1 ? "join" : "joins"}` : "",
   ]
     .filter(Boolean)
-    .join(" · ")
+    .join(", ")
 }
 
 // ============================================================================

@@ -52,6 +52,7 @@ export function CircuitViewport({
   const innerRef = useRef<HTMLDivElement>(null)
   const pctRef = useRef<HTMLSpanElement>(null)
   const [size, setSize] = useState({ vw: 0, vh: 0 })
+  const [unpackOpen, setUnpackOpen] = useState(false)
   const hudInset = HUD_H
   const fitScale =
     size.vw > 0 && size.vh > 0 && contentW > 0 && contentH > 0
@@ -490,7 +491,7 @@ export function CircuitViewport({
           {regions.length > 0 && onUnpackRegion && (
             <>
               <span aria-hidden className="mx-0.5 h-4 w-px bg-border/70" />
-              <Popover>
+              <Popover open={unpackOpen} onOpenChange={setUnpackOpen}>
                 <PopoverTrigger asChild>
                   <button type="button" className="inline-flex h-7 items-center rounded-full px-2.5 text-foreground/85 transition-colors hover:text-foreground">
                     Unpack ({regions.length})
@@ -502,7 +503,10 @@ export function CircuitViewport({
                       <button
                         key={r.id}
                         type="button"
-                        onClick={() => onUnpackRegion(r)}
+                        onClick={() => {
+                          setUnpackOpen(false)
+                          onUnpackRegion(r)
+                        }}
                         className="flex w-full flex-col items-start gap-0.5 rounded-md px-2.5 py-2 text-left font-mono transition-colors hover:bg-muted/70"
                       >
                         <span className="flex w-full items-baseline gap-2">

@@ -189,16 +189,16 @@ export type CircuitRegionKind = "loop" | "compound" | "stage"
 export type CircuitRegion = {
   id: string
   kind: CircuitRegionKind
-  /** Short name, e.g. "Loop files", "SQL hits", "bash · 4 stages", "Stage 2" */
+  /** Short name, e.g. "Loop files", "SQL hits", "bash (4 stages)", "Stage 2" */
   title: string
-  /** Structural signature, e.g. "4 parallel · SQL + join" */
+  /** Structural signature, e.g. "4 parallel, SQL + join" */
   signature: string
   nodeIds: string[]
   focusNodeId?: string
   bounds: Rect
 }
 
-export const regionLabel = (r: CircuitRegion) => (r.signature ? `${r.title} · ${r.signature}` : r.title)
+export const regionLabel = (r: CircuitRegion) => (r.signature ? `${r.title} — ${r.signature}` : r.title)
 
 /** Stacked-modal target that unpacks a region into its own circuit layer. */
 export const subgraphTargetOf = (r: CircuitRegion) => ({
@@ -275,7 +275,7 @@ export function loopDeckRegion(deck: CircuitLayout["placedLoops"][number], graph
     id: `loop:${ln.id}`,
     kind: "loop",
     title: `Loop ${nodeName(ln)}`,
-    signature: bits.join(" · "),
+    signature: bits.join(", "),
     nodeIds: [...deck.memberIds],
     focusNodeId: ln.id,
     bounds: { x: deck.x, y: deck.y, w: deck.w, h: deck.h },
@@ -342,7 +342,7 @@ export function partitionCircuitRegions(graph: JsDataflowGraph, layout: CircuitL
         id: `sql:${n.id}`,
         kind: "compound",
         title: `SQL ${nodeName(n)}`,
-        signature: [`${ops} operators`, joins ? `${joins} ${joins === 1 ? "join" : "joins"}` : "", plan.engine].filter(Boolean).join(" · "),
+        signature: [`${ops} operators`, joins ? `${joins} ${joins === 1 ? "join" : "joins"}` : "", plan.engine].filter(Boolean).join(", "),
         nodeIds: [n.id],
         focusNodeId: n.id,
         bounds: frontRect(p),
@@ -353,7 +353,7 @@ export function partitionCircuitRegions(graph: JsDataflowGraph, layout: CircuitL
         id: `sys1:${n.id}`,
         kind: "compound",
         title: `Sys1 ${nodeName(n)}`,
-        signature: `${fan.heads.length} ${fan.heads.length === 1 ? "head" : "heads"} · ${fan.count} parallel`,
+        signature: `${fan.heads.length} ${fan.heads.length === 1 ? "head" : "heads"}, ${fan.count} parallel`,
         nodeIds: [n.id],
         focusNodeId: n.id,
         bounds: frontRect(p),
@@ -367,7 +367,7 @@ export function partitionCircuitRegions(graph: JsDataflowGraph, layout: CircuitL
     add({
       id: `stages:${g.parent.id}`,
       kind: "compound",
-      title: `${g.parent.toolName ?? g.parent.call?.name ?? "tool"} · ${stages.length} stages`,
+      title: `${g.parent.toolName ?? g.parent.call?.name ?? "tool"} (${stages.length} stages)`,
       signature: structuralTags(stages).join(" + "),
       nodeIds: g.ids,
       focusNodeId: g.parent.id,
@@ -401,7 +401,7 @@ export function partitionCircuitRegions(graph: JsDataflowGraph, layout: CircuitL
           id: `stage:${a}-${b}`,
           kind: "stage",
           title: `Stage ${i + 1}`,
-          signature: [par >= 2 ? `${par} parallel` : `${inStage.length} serial`, tags.join(" + ")].filter(Boolean).join(" · "),
+          signature: [par >= 2 ? `${par} parallel` : `${inStage.length} serial`, tags.join(" + ")].filter(Boolean).join(", "),
           nodeIds: inStage.map((p) => p.node.id),
           bounds: unionRect(inStage.map(frontRect)),
         })
