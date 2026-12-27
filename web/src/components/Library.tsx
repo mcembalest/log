@@ -56,6 +56,15 @@ function fromName(name: string) {
   return n ? { authors: cap(n[1]), title: cap(n[2].replace(/-/g, " ")) } : { title: cap(name.replace(/[-_]/g, " ")) }
 }
 
+const unbalancedParens = (s: string) => {
+  let depth = 0
+  for (const ch of s) {
+    if (ch === "(") depth++
+    else if (ch === ")" && depth > 0) depth--
+  }
+  return depth > 0
+}
+
 // README lines: - `reading/x.pdf` — Authors, "Title", … (or *Title*). Keyed by folder/stem.
 function fromReadme(text: string) {
   const found = new Map<string, { authors?: string; title?: string; note: string }>()
@@ -66,7 +75,7 @@ function fromReadme(text: string) {
     const desc = m[2]
     const t = /"([^"]+)"|\*([^*]+)\*/.exec(desc)
     const before = t ? desc.slice(0, t.index).replace(/[,\s]+$/, "") : ""
-    const ok = t && before.length < 200 && !before.includes("`") && !before.endsWith("(")
+    const ok = t && before.length < 200 && !before.includes("`") && !unbalancedParens(before)
     found.set(key, { authors: ok ? before : undefined, title: ok && t ? (t[1] ?? t[2]) : undefined, note: desc.split(/ \(|\. /)[0] })
   }
   return found

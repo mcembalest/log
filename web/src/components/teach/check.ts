@@ -48,13 +48,19 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../../../..");
 const HOME = homedir();
-const profileFile = join(ROOT, "installation/profile.json");
+const LOG_HOME = process.env.LOG_HOME || process.env.REXCEL_HOME || join(HOME, ".log-server");
+const INSTANCE_DIR = process.env.LOG_INSTANCE
+	? resolve(process.env.LOG_INSTANCE)
+	: existsSync(join(LOG_HOME, "instance"))
+		? join(LOG_HOME, "instance")
+		: join(ROOT, "installation");
+const profileFile = join(INSTANCE_DIR, "profile.json");
 const prefix: string = (existsSync(profileFile) && JSON.parse(readFileSync(profileFile,"utf8")).launchPrefix) || "local.log.";
 const TEACH = join(ROOT, "web/src/components/teach");
 const MAX = 15;
@@ -225,7 +231,7 @@ const each = (re, fn, among = TEXT) => {
 // ---- 2. Names exist ----
 
 const gitFiles = execFileSync("git", ["-C", ROOT, "ls-files"], { encoding: "utf8" }).split("\n").filter(Boolean);
-const DIRS = [join(HOME, ".log"), join(HOME, "Ref"), join(HOME, "Work"), join(HOME, "Code"), join(HOME, "Artifacts"), join(HOME, "Artifacts/Log"), ROOT, join(ROOT, "web"), join(ROOT, "web/src"), HOME];
+const DIRS = [LOG_HOME, INSTANCE_DIR, join(LOG_HOME, "library"), join(HOME, ".log"), join(HOME, "Ref"), join(HOME, "Work"), join(HOME, "Code"), join(HOME, "Artifacts"), join(HOME, "Artifacts/Log"), ROOT, join(ROOT, "web"), join(ROOT, "web/src"), HOME];
 const fileExists = (p) => {
 	if (p.startsWith("~")) return existsSync(tilde(p).replace(/\/$/, ""));
 	if (p.endsWith("/")) return DIRS.some((d) => existsSync(join(d, p)));
@@ -273,7 +279,8 @@ each(
 const kinds = (() => {
 	if (OFFLINE) return;
 	try {
-		const db = new DatabaseSync(join(HOME, ".rexcel/log.sqlite"), { readOnly: true });
+		const dbPath = existsSync(join(LOG_HOME, "log.sqlite")) ? join(LOG_HOME, "log.sqlite") : join(HOME, ".rexcel/log.sqlite");
+		const db = new DatabaseSync(dbPath, { readOnly: true });
 		const k = new Set([...db.prepare("SELECT DISTINCT json_extract(record,'$.kind') k FROM entries").all(), ...db.prepare("SELECT DISTINCT kind k FROM documents").all().map((r) => ({ k: r.k.startsWith('"') ? JSON.parse(r.k) : r.k }))].map((r) => r.k));
 		db.close();
 		return k;
@@ -389,7 +396,7 @@ try {
 	loaded = execFileSync("launchctl", ["list"], { encoding: "utf8" });
 } catch {}
 const isLoaded = (j) => loaded.split("\n").some((l) => l.split("\t")[2] === j);
-for (const j of jobs) if (isLoaded(j) && !logTsx.includes(j) && JOBS_NOT_DRAWN[j] === undefined) fail(`teach: launchd runs ${j}, but no picture or part names it`);
+for (const j of jobs) if (isLoaded(j) && !logTsx.includes(j) && !logTsx.includes(j.slice(prefix.length)) && JOBS_NOT_DRAWN[j] === undefined) fail(`teach: launchd runs ${j}, but no picture or part names it`);
 console.log(`picture: ${modules.size} modules, ${jobs.length} launchd jobs`);
 
 // ---- 6. Short surfaces, depth in part modals ----

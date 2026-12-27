@@ -9,14 +9,14 @@ export const MORE: Part[] = [
     name: "git commit",
     sub: "a thread commits its own change",
     lines: ["The thread that made a change commits it with explicit paths; the hook refuses a loose top-level file, a growing file over 1000 lines, a backstory comment, or a failing check."],
-    links: [{ file: "scripts/precommit.ts", sym: "BACKSTORY", does: "the hook's refusals" }, { commit: "5b8f298", subject: "the pre-commit hook" }],
+    links: [{ file: "scripts/precommit.ts", sym: "BACKSTORY", does: "the hook's refusals" }],
   },
   {
     id: "log/deploy",
     name: "deploy.ts",
     sub: "the commit goes live, or rolls back",
     lines: ["The deployment script stages a release, restarts the server and checks the running version. If verification fails, it attempts to restore the previous release.", "Uncommitted edits never go live."],
-    links: [{ file: "scripts/deploy.ts", sym: "finishPromotion", does: "health or roll back" }, { commit: "6e6df10", subject: "deploys with rollback" }],
+    links: [{ file: "scripts/deploy.ts", sym: "finishPromotion", does: "health or roll back" }],
   },
   {
     id: "log/watchdog",
@@ -32,21 +32,21 @@ export const MORE: Part[] = [
     name: "a share",
     sub: "a page others can read",
     lines: ["The user shares an artifact: a Cloudflare Pages project behind an email gate, with key links for readers; Sync publishes the version they pick, so readers see that one, not the newest."],
-    links: [{ file: "server/sharing.ts", sym: "sharing", does: "shares, keys, sync" }, { file: "share/publish.sh", does: "publishes a version" }],
+    links: [{ file: "server/integrations.ts", sym: "sharingSettings", does: "optional sharing plugin settings" }, { file: "server/optional.ts", sym: "shareLine", does: "active share summary line" }],
   },
   {
     id: "artifacts/reader-note",
     name: "a reader's note",
     sub: "on a block of the page",
     lines: ["A reader notes a block; the note waits in Cloudflare KV until log polls it, then reaches the artifact's thread as a [feedback] entry."],
-    links: [{ file: "share/functions/api/feedback.ts", sym: "onRequestPost", does: "takes the note" }, { file: "usage/feedback.ts", sym: "startFeedback", does: "delivers it" }],
+    links: [{ file: "usage/feedback.ts", sym: "line", does: "formats the note" }, { file: "usage/feedback.ts", sym: "startFeedback", does: "delivers it" }],
   },
   {
     id: "artifacts/resolve",
     name: "under its block",
     sub: "Resolve, Reopen",
     lines: ["In Log's view each note sits under the block it is about, following the block through rewrites, with Resolve and Reopen."],
-    links: [{ file: "web/src/components/DocNotes.tsx", sym: "DocNotes", does: "notes under blocks" }, { commit: "342e38e", subject: "notes follow a rewritten block" }],
+    links: [{ file: "web/src/components/DocNotes.tsx", sym: "DocNotes", does: "notes under blocks" }],
   },
 
   // ---- Usage ----

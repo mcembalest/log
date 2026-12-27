@@ -86,11 +86,16 @@ const fundingDetail = (p: PayerRow, cat: FundingCategory): string => {
   const fresh = p.authFreshness ? `auth ${p.authFreshness}` : "auth unknown"
   if (cat === "plan_included") {
     if (p.zeroCashGuaranteed) return `verified $0 cash · paid continuation off · ${fresh}`
-    return `cash unknown (${formatReason(p.holdReason)}) · paid continuation ${p.paidContinuation ?? "unknown"} · ${fresh}`
+    const reason = formatReason(p.holdReason)
+    const cont = `paid continuation ${p.paidContinuation ?? "unknown"}`
+    const cash = reason === cont ? "cash unknown" : `cash unknown (${reason})`
+    return `${cash} · ${cont} · ${fresh}`
   }
   if (cat === "credit_funded") {
     const bal = formatBalance(p.creditBalance)
-    const cash = p.zeroCashGuaranteed && p.netCashUsd === 0 ? "net cash $0 verified" : `net cash unknown (${formatReason(p.holdReason)})`
+    const reason = formatReason(p.holdReason)
+    const balRedundant = bal === "balance unknown" && (reason === "credit balance unknown" || reason === "balance unknown")
+    const cash = p.zeroCashGuaranteed && p.netCashUsd === 0 ? "net cash $0 verified" : balRedundant ? "net cash unknown" : `net cash unknown (${reason})`
     const reload = `auto-reload ${p.autoReload ?? "unknown"}`
     const cw = p.cacheWriteUsd === "unknown" ? " · cache write unknown" : ""
     return `${bal} · ${reload} · ${cash}${cw}`
@@ -99,7 +104,8 @@ const fundingDetail = (p: PayerRow, cat: FundingCategory): string => {
     if (p.netCashUsd === "unknown") return `${formatReason(p.holdReason)} · billed cash unknown`
     return `billed cash ${usd(p.netCashUsd ?? p.usd)}`
   }
-  return `${formatReason(p.holdReason)} · balance unknown · ${fresh}`
+  const reason = formatReason(p.holdReason)
+  return reason === "balance unknown" ? `balance unknown · ${fresh}` : `${reason} · balance unknown · ${fresh}`
 }
 
 function WhoBadge({ who, category, overageActive, zeroCashGuaranteed }: { who: string; category: FundingCategory; overageActive?: boolean; zeroCashGuaranteed?: boolean }) {
