@@ -647,12 +647,13 @@ export function attachEmbeddedSql(finalNodes: DataflowNode[], constStrings?: Map
 /**
  * How many times, and in what arrangement, one circuit element is instantiated:
  *   copy         wire-level broadcast spider Δ: 1 wire split into c (never a compute stack)
- *   parallel-1d  flush laminated sheets along one axis + ⊗ bracket (Promise.all / parallel map)
+ *   parallel-1d  side-by-side lanes along the width axis (Promise.all / parallel map body; never its scatter / gather)
  *   tensor-2d    rows × cols lattice (Promise.all over N items × classify with Q questions, nested 2D map)
  *   tensor-nd    stacked 2D lattice slabs receding in depth (3+ fan-out axes)
  *   sequential   spaced tiers with air gaps + k→k+1 relay ticks + optional outer feedback arc ↻ (loops)
  *   recursive    concentric nested frames (llm_query({ recursive: true }), self-calling helper)
- *   sparse       tapered stack of `total` ghost slots with only `active` lit & wired forward (Chow / filter m/N)
+ *   sparse       `total` side-by-side slots, only `active` lit & wired forward, a gate on entry (Chow / filter m/N)
+ * Width is space (parallel-1d, sparse); z-depth is time (sequential) and a tensor's 3rd+ axis.
  */
 export type MultiplicitySpec =
   | { kind: "copy"; copies: number }
@@ -821,6 +822,10 @@ export function inferMultiplicity(
     n.multiplicity = undefined
     const deg = outDeg.get(n.id) ?? 0
     n.copy = deg >= 2 ? { kind: "copy", copies: deg } : undefined
+
+    // scatter (1 -> N) and gather (N -> 1) are the boundary distributors around a parallel body, never repeated
+    // copies: the body nodes between them carry the parallel-1d width, so the pair keeps no compute multiplicity.
+    if (n.opClass === "scatter" || n.opClass === "gather") continue
 
     const h = hints.get(n.id) ?? {}
     if (n.kind === "loop") {

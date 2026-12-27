@@ -1,15 +1,20 @@
 // Sugiyama layered DAG layout with virtual dummy waypoints & 2-pass barycenter crossing minimization.
 import {
   BOX_H,
+  boundaryShape,
   depthStackSpec,
+  laneLabels,
+  multiplicityBandWidth,
   multiplicityGeometry,
   sqlCompoundHeight,
   sqlPreferredWidth,
   stackToMultiplicity,
   sys1CompoundHeight,
   sys1PreferredWidth,
+  TRAP_INSET,
   wireWidth,
   type DepthVariant,
+  type MultiplicityLane,
 } from "./circuit-geometry.ts"
 import type { MultiplicitySpec } from "./js-dataflow-runtime.ts"
 import type { CodemodeSummary } from "./js-dataflow-types.ts"
@@ -33,7 +38,7 @@ const MAX_W = 1280
 // ============================================================================
 
 type LayoutItem =
-  | { kind: "node"; id: string; node: DataflowNode; w: number; h: number; padR: number; padT: number; layer: number; srcIdx: number }
+  | { kind: "node"; id: string; node: DataflowNode; w: number; h: number; padR: number; padT: number; padB: number; layer: number; srcIdx: number }
   | { kind: "wp"; id: string; edgeKey: string; fromNodeId: string; toNodeId: string | "RETURN"; w: number; h: number; layer: number; srcIdx: number }
 
 export type PlacedNode = {
@@ -42,9 +47,13 @@ export type PlacedNode = {
   y: number
   w: number
   h: number
-  /** Extra right & top bounding-box margin reserved for 3D depth-stacked back plates */
+  /** Extra right & top bounding-box margin reserved for 3D depth-stacked back plates (sequential time, tensor slabs) */
   padR: number
   padT: number
+  /** Lane / slot tray reserved under the front box (parallel-1d and sparse multiplicity run along width) */
+  padB: number
+  /** Absolute lane / slot cards in that tray, left to right (wires fan out to their columns and fan in from them) */
+  lanes?: (MultiplicityLane & { cx: number })[]
   layer: number
   /** Spider anchor below the node if outDegree >= 2 */
   spiderY?: number
@@ -74,6 +83,8 @@ export type RoutedWire = {
   dashed?: boolean
   emerald?: boolean
   refinement?: boolean
+  /** One strand of a multi-strand fan-out / fan-in at a lane tray: lit (active lane) or ghost (gated-out sparse slot) */
+  strand?: "lit" | "ghost"
 }
 
 export function nodeDepthVariant(n: DataflowNode): DepthVariant {
@@ -88,7 +99,7 @@ function measureNode(
   maxRoom: number,
   spacious = false,
   loopHasEnclosure = false,
-): { w: number; h: number; padR: number; padT: number } {
+): { w: number; h: number; padR: number; padT: number; padB: number } {
   let w: number
   let h: number
   const sqlPlan = n.call?.sqlPlan ?? n.sqlPlan
@@ -126,10 +137,24 @@ function measureNode(
     }
   }
 
-  const geom = multiplicityGeometry(renderedMultiplicity(n, loopHasEnclosure), w, h, nodeDepthVariant(n))
+  // scatter / gather draw as trapezoids: pay back the slanted sides so their words keep the same room
+  if (boundaryShape(n.opClass)) w += 2 * TRAP_INSET
+  // Width axis: parallel lanes and sparse slots widen the node (narrow scatter -> wide body -> narrow gather)
+  const spec = renderedMultiplicity(n, loopHasEnclosure)
+  w = multiplicityBandWidth(spec, w, maxRoom)
+  const geom = multiplicityGeometry(spec, w, h, nodeDepthVariant(n))
   const padR = geom?.padR ?? 0
   const padT = geom?.padT ?? 0
-  return { w: w + padR, h: h + padT, padR, padT }
+  const padB = geom?.bandH ?? 0
+  return { w: w + padR, h: h + padT + padB, padR, padT, padB }
+}
+
+/** A placed node's lane / slot cards in absolute coordinates (undefined unless its multiplicity runs along width). */
+export function placedLanes(p: { node: DataflowNode; x: number; y: number; w: number; h: number; padR: number; padT: number; padB: number }, loopHasEnclosure = false) {
+  const spec = renderedMultiplicity(p.node, loopHasEnclosure)
+  if (spec?.kind !== "parallel-1d" && spec?.kind !== "sparse") return undefined
+  const geom = multiplicityGeometry(spec, p.w - p.padR, p.h - p.padT - p.padB, nodeDepthVariant(p.node), laneLabels(p.node.batchCalls))
+  return geom?.lanes?.map((l) => ({ ...l, x: p.x + l.x, y: p.y + p.padT + l.y, cx: p.x + l.x + l.w / 2 }))
 }
 
 /**
@@ -137,6 +162,8 @@ function measureNode(
  * sequential tiers are drawn by its Loop Deck enclosure instead).
  */
 export function renderedMultiplicity(n: DataflowNode, loopHasEnclosure = false): MultiplicitySpec | undefined {
+  // scatter / gather are 1 -> N and N -> 1 boundary distributors, never repeated copies
+  if (n.opClass === "scatter" || n.opClass === "gather") return undefined
   if (n.kind === "loop") return loopHasEnclosure ? undefined : stackToMultiplicity(n.stackDepth, "sequential")
   const m = n.multiplicity ?? stackToMultiplicity(n.stackDepth, n.stackMode ?? "sequential")
   return m?.kind === "copy" ? undefined : m
@@ -263,8 +290,8 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
 
   for (const n of nodes) {
     const L = layer.get(n.id) ?? 0
-    const { w, h, padR, padT } = measureNode(n, maxRoom, spacious, enclosedLoopIds.has(n.id))
-    const item: LayoutItem = { kind: "node", id: n.id, node: n, w, h, padR, padT, layer: L, srcIdx: srcIdxMap.get(n.id) ?? 0 }
+    const { w, h, padR, padT, padB } = measureNode(n, maxRoom, spacious, enclosedLoopIds.has(n.id))
+    const item: LayoutItem = { kind: "node", id: n.id, node: n, w, h, padR, padT, padB, layer: L, srcIdx: srcIdxMap.get(n.id) ?? 0 }
     layers[L].push(item)
     itemById.set(n.id, item)
   }
@@ -546,10 +573,12 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
         h: it.h,
         padR: it.padR,
         padT: it.padT,
+        padB: it.padB,
         layer: L,
         spiderY: hasSpider ? y + it.h + 11 : undefined,
         inPorts: [],
       }
+      if (it.padB > 0) pn.lanes = placedLanes(pn, enclosedLoopIds.has(it.id))
       placedNodes.push(pn)
       placedMap.set(it.id, pn)
     }
@@ -618,20 +647,39 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
 
   // 6. Route Wires: Entry fan-out, Internal Data/Control/Effect splines, Return fan-in
   const wires: RoutedWire[] = []
+  // Lane / slot columns a wire can address (the "... xN" ellipsis band stands for lanes, it isn't one)
+  const visibleLanes = (p: PlacedNode) => (p.lanes ?? []).filter((l) => !l.ellipsis)
+  const dataInDeg = (id: string) => (inEdgesByTarget.get(id) ?? []).filter((e) => e.kind !== "effect").length
 
   // Top entry wires from `script` terminal into root nodes (in-degree == 0)
   const roots = placedNodes.filter((p) => (parents.get(p.node.id)?.length ?? 0) === 0 && p.layer === 0)
   const rootGroups = new Set(roots.map((r) => r.node.parallelGroup).filter((g) => g !== undefined))
   const topParallelMark = roots.length > 1 && rootGroups.size === 1 ? `⊗ ×${roots.length}` : roots.length > 1 ? `⊗ ×${roots.length}` : undefined
 
+  const entryPath = (rx: number, ry: number) =>
+    Math.abs(rx - cx) < 1
+      ? `M${cx} ${TERM_Y}V${ry}`
+      : `M${cx} ${TERM_Y}C${cx} ${TERM_Y + TOP_FAN * 0.58} ${rx} ${ry - TOP_FAN * 0.58} ${rx} ${ry}`
   for (const r of roots) {
-    const rx = r.x + (r.w - r.padR) / 2
     const ry = r.y + r.padT
-    const d =
-      Math.abs(rx - cx) < 1
-        ? `M${cx} ${TERM_Y}V${ry}`
-        : `M${cx} ${TERM_Y}C${cx} ${TERM_Y + TOP_FAN * 0.58} ${rx} ${ry - TOP_FAN * 0.58} ${rx} ${ry}`
-    wires.push({ id: `entry_${r.node.id}`, from: "SCRIPT", to: r.node.id, d, kind: "entry", strokeW: 1.25 })
+    const lanes = visibleLanes(r)
+    if (lanes.length >= 2) {
+      // A root running along width: one strand from the script terminal to each lane's column
+      lanes.forEach((ln, i) =>
+        wires.push({
+          id: i ? `entry_${r.node.id}~${i}` : `entry_${r.node.id}`,
+          from: "SCRIPT",
+          to: r.node.id,
+          d: entryPath(ln.cx, ry),
+          kind: "entry",
+          strokeW: 1.1,
+          dashed: !ln.lit,
+          strand: ln.lit ? "lit" : "ghost",
+        }),
+      )
+      continue
+    }
+    wires.push({ id: `entry_${r.node.id}`, from: "SCRIPT", to: r.node.id, d: entryPath(r.x + (r.w - r.padR) / 2, ry), kind: "entry", strokeW: 1.25 })
   }
 
   // Helper to build a smooth multi-segment spline (straight vertical through waypoint channels!)
@@ -688,7 +736,7 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
     const lx = showLabel ? pts[0][0] + (pts[pts.length - 1][0] - pts[0][0]) * tLbl : undefined
     const ly = showLabel ? pts[0][1] + (pts[pts.length - 1][1] - pts[0][1]) * tLbl : undefined
 
-    wires.push({
+    const wire: RoutedWire = {
       id: e.id,
       from: e.from,
       to: e.to,
@@ -700,7 +748,43 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
       ly,
       dashed: e.refinement || e.kind === "effect" || e.kind === "control" || isRunning,
       refinement: e.refinement,
-    })
+    }
+
+    // Width-axis multiplicity: fan out into a lane tray's columns, fan in from its lit lanes, or zip lane k -> lane k
+    const srcLanes = e.kind !== "effect" && fp.spiderY === undefined ? visibleLanes(fp).filter((l) => l.lit) : []
+    const dstLanes = e.kind !== "effect" && (fp.node.opClass === "scatter" || fp.node.kind === "gate" || dataInDeg(tp.node.id) === 1) ? visibleLanes(tp) : []
+    const strands: { pts: [number, number][]; lit: boolean }[] = []
+    if (srcLanes.length >= 2 && dstLanes.length === srcLanes.length && chain.length === 2) {
+      srcLanes.forEach((sl, i) => strands.push({ pts: [[sl.cx, startY], [dstLanes[i].cx, endY]], lit: dstLanes[i].lit }))
+    } else if (dstLanes.length >= 2) {
+      const head = pts.slice(0, -1)
+      dstLanes.forEach((dl, i) => strands.push({ pts: [...(i ? [head[head.length - 1]] : head), [dl.cx, endY]], lit: dl.lit }))
+    } else if (srcLanes.length >= 2) {
+      const drop = pts.length > 2 && pts[1][0] === startX && pts[1][1] === srcLayerBot
+      const rest = pts.slice(drop ? 2 : 1)
+      srcLanes.forEach((sl, i) =>
+        strands.push({ pts: [[sl.cx, startY], ...(drop ? [[sl.cx, srcLayerBot] as [number, number]] : []), ...(i ? [rest[0]] : rest)], lit: true }),
+      )
+    }
+    if (!strands.length) {
+      wires.push(wire)
+      continue
+    }
+    strands.forEach((st, i) =>
+      wires.push({
+        ...wire,
+        id: i ? `${e.id}~${i}` : e.id,
+        d: routePoints(st.pts),
+        strokeW: Math.min(sw, 1.6),
+        // The strands themselves say "fan out": no mid-wire label crossing them
+        label: undefined,
+        lx: undefined,
+        ly: undefined,
+        // Solid for every lit lane (a scatter's control edge included), faint dashed only for a ghosted slot
+        dashed: !st.lit || !!e.refinement || isRunning,
+        strand: st.lit ? "lit" : "ghost",
+      }),
+    )
   }
 
   // Return collector wires -> bottom `return` terminal
@@ -753,6 +837,27 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
           ? `${rec.keys[0]} +${rec.keys.length - 1}`
           : undefined
     const lastPrev = pts[pts.length - 2]
+    // A lane tray returning directly: fan in from every lit lane's bottom into the first hop of the return wire
+    const retLanes = fp.spiderY === undefined ? visibleLanes(fp).filter((l) => l.lit) : []
+    if (retLanes.length >= 2) {
+      const drop = pts.length > 2 && pts[1][0] === startX && pts[1][1] === srcLayerBot
+      const rest = pts.slice(drop ? 2 : 1)
+      retLanes.slice(1).forEach((ln, i) =>
+        wires.push({
+          id: `ret_${rec.firstIdx}_${fromId}~${i + 1}`,
+          from: fromId,
+          to: "RETURN",
+          d: routePoints([[ln.cx, startY], ...(drop ? [[ln.cx, srcLayerBot] as [number, number]] : []), rest[0]]),
+          kind: "return",
+          strokeW: 1.2,
+          dashed: !!summary?.live,
+          emerald: !summary?.live && !!summary?.inBytes,
+          strand: "lit",
+        }),
+      )
+      pts[0] = [retLanes[0].cx, startY]
+      if (drop) pts[1] = [retLanes[0].cx, srcLayerBot]
+    }
     wires.push({
       id: `ret_${rec.firstIdx}_${fromId}`,
       from: fromId,

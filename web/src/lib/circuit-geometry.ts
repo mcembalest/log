@@ -101,18 +101,20 @@ export function plateIterationIndex(i: number, layers: number, count: number): n
 // ============================================================================
 // 7-Primitive Multiplicity Geometry
 // ============================================================================
-// Pure geometry (relative to the front box at 0,0,w,h; plates recede up-right with +dx right / +dy up) so layout,
-// renderers and tests agree. Each primitive owns an orthogonal set of marks, so it reads with zero text at schematic:
-//   copy         spider + prongs on the wire          parallel-1d  flush laminate + ⊗ bracket
-//   tensor-2d    rows × cols lattice                  tensor-nd    lattice slabs receding in depth
-//   sequential   spaced tiers + relay ticks (+ ↻ arc)  recursive    concentric nested frames
-//   sparse       tapered ghost slots + lit slots + ◇ gate
+// Pure geometry (relative to the front box at 0,0,w,h) so layout, renderers and tests agree. Multiplicity owns
+// orthogonal axes: WIDTH is space (parallel copies and sparse slots sit side by side in a lane tray under the box,
+// between a narrow scatter and a narrow gather), Z-DEPTH is time (sequential tiers recede up-right, +dx right / +dy
+// up) and a tensor's 3rd+ axis. Each primitive owns an orthogonal set of marks, so it reads with zero text at schematic:
+//   copy         spider + prongs on the wire          parallel-1d  side-by-side lanes in a tray (width)
+//   tensor-2d    rows x cols lattice                  tensor-nd    lattice slabs receding in depth
+//   sequential   spaced tiers + relay ticks (+ arc)    recursive    concentric nested frames
+//   sparse       side-by-side slots, m lit of N, the rest ghosted, a diamond gate on the entry (width)
 
 export type MultiplicityMark =
   | "spider"
   | "prongs"
-  | "laminate"
-  | "bracket"
+  | "lanes"
+  | "slots"
   | "lattice"
   | "slabs"
   | "tiers"
@@ -125,11 +127,26 @@ export type MultiplicityMark =
 
 export type GeomRect = { x: number; y: number; w: number; h: number }
 
+/** One lane (parallel-1d) or slot (sparse) card in the tray under the front box, relative to the box origin. */
+export type MultiplicityLane = GeomRect & {
+  /** 1-based copy index (the ellipsis band carries 0) */
+  k: number
+  label: string
+  /** Active lane: every parallel copy, only the m lit slots of a sparse m/N */
+  lit: boolean
+  /** The "... xN" band standing for the elided middle lanes of a wide parallel-1d */
+  ellipsis?: boolean
+}
+
 export type MultiplicityGeometry = {
   kind: MultiplicityKind
   padR: number
   padT: number
-  /** Back plates, nearest-first (index 1 = just behind the front box) */
+  /** Height of the lane / slot tray reserved under the front box (0 when none) */
+  bandH: number
+  /** Side-by-side lanes (parallel-1d) or slots (sparse) inside the tray, left to right */
+  lanes?: MultiplicityLane[]
+  /** Back plates, nearest-first (index 1 = just behind the front box); only depth primitives draw them */
   plates: { i: number; dx: number; dy: number; w: number; h: number; ghost?: boolean; lit?: boolean }[]
   /** Air gap between adjacent plates along the depth diagonal (0 = flush lamination) */
   airGap: number
@@ -140,7 +157,6 @@ export type MultiplicityGeometry = {
   children?: GeomRect[]
   relays: number
   feedback: boolean
-  bracket?: { x: number; y0: number; y1: number }
   gate?: { cx: number; cy: number; r: number }
   spider?: { prongs: number }
   /** Shape tag text (dropped at schematic LOD) */
@@ -153,6 +169,89 @@ const MAX_LATTICE = 6
 const MAX_SPARSE_SLOTS = 8
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v))
 
+// Lane tray geometry (width axis): shared by the layout's widths, the React renderers and the static docs.
+const LANE_GAP = 8
+const LANE_INSET = 6
+const LANE_MIN_W = 72
+const ELLIPSIS_W = 76
+const MAX_FULL_LANES = 4
+const SLOT_GAP = 6
+const SLOT_MIN_W = 24
+/** Lane / slot card height, the gap above it (under the box) and below it (the tray's floor) */
+export const LANE_DIMS = { LANE_H: 20, TOP_GAP: 5, BOT_GAP: 3, LANE_GAP, LANE_INSET, LANE_MIN_W, ELLIPSIS_W, SLOT_GAP, SLOT_MIN_W }
+const BAND_H = LANE_DIMS.TOP_GAP + LANE_DIMS.LANE_H + LANE_DIMS.BOT_GAP
+
+/** Lanes laid side by side across [inset, w - inset] with fixed gaps; `weights` stretch a cell (the ellipsis band). */
+function spreadLanes(w: number, h: number, weights: number[], gap: number): GeomRect[] {
+  const inner = Math.max(2 * weights.length, w - 2 * LANE_INSET - gap * (weights.length - 1))
+  const unit = inner / weights.reduce((a, b) => a + b, 0)
+  const y = h + LANE_DIMS.TOP_GAP
+  let x = LANE_INSET
+  return weights.map((wt) => {
+    const r = { x, y, w: Math.max(2, unit * wt), h: LANE_DIMS.LANE_H }
+    x += unit * wt + gap
+    return r
+  })
+}
+
+/** Width a parallel-1d node needs so its lanes sit side by side (the wide waist between scatter and gather). */
+export function parallelBandWidth(spec: MultiplicitySpec | undefined, baseW: number, maxRoom: number): number {
+  if (spec?.kind !== "parallel-1d" || spec.count < 2) return baseW
+  const full = spec.count <= MAX_FULL_LANES
+  const cells = full ? spec.count : 4
+  const need = 2 * LANE_INSET + (full ? spec.count * LANE_MIN_W : 3 * LANE_MIN_W + ELLIPSIS_W) + (cells - 1) * LANE_GAP
+  return Math.max(baseW, Math.min(maxRoom, Math.max(need, Math.round(baseW * 1.3))))
+}
+
+/** Width a sparse node needs for min(N, 8) side-by-side slots. */
+export function sparseBandWidth(spec: MultiplicitySpec | undefined, baseW: number, maxRoom: number): number {
+  if (spec?.kind !== "sparse") return baseW
+  const slots = Math.min(Math.max(2, spec.total), MAX_SPARSE_SLOTS)
+  const need = 2 * LANE_INSET + slots * SLOT_MIN_W + (slots - 1) * SLOT_GAP
+  return Math.max(baseW, Math.min(maxRoom, Math.max(need, Math.round(baseW * 1.3))))
+}
+
+/** The node width a multiplicity asks for along the width axis (parallel lanes, sparse slots); others keep baseW. */
+export const multiplicityBandWidth = (spec: MultiplicitySpec | undefined, baseW: number, maxRoom: number) =>
+  spec?.kind === "parallel-1d" ? parallelBandWidth(spec, baseW, maxRoom) : spec?.kind === "sparse" ? sparseBandWidth(spec, baseW, maxRoom) : baseW
+
+// ---- scatter / gather boundary shapes ----
+
+/** How far a scatter's top (or a gather's bottom) is pulled in from each side. */
+export const TRAP_INSET = 10
+
+/** scatter (1 -> N) widens downward, gather (N -> 1) narrows downward; other nodes keep their rectangle. */
+export const boundaryShape = (opClass?: string): "widen" | "narrow" | undefined =>
+  opClass === "scatter" ? "widen" : opClass === "gather" ? "narrow" : undefined
+
+/** Closed trapezoid outline for a scatter ("widen": narrow top, wide bottom) or gather ("narrow": wide top, narrow bottom). */
+export function trapezoidPath(shape: "widen" | "narrow", x: number, y: number, w: number, h: number, inset = TRAP_INSET): string {
+  const t = Math.min(inset, w * 0.2)
+  const f = (v: number) => String(Math.round(v * 100) / 100)
+  const [tl, tr, br, bl] = shape === "widen" ? [x + t, x + w - t, x + w, x] : [x, x + w, x + w - t, x + t]
+  return `M${f(tl)} ${f(y)} L${f(tr)} ${f(y)} L${f(br)} ${f(y + h)} L${f(bl)} ${f(y + h)} Z`
+}
+
+/** A short lane subtitle per call: a path's file name, else the first short string argument; undefined if none. */
+export function laneLabels(calls?: { args: string }[]): string[] | undefined {
+  if (!calls || calls.length < 2) return undefined
+  const out = calls.map((c) => {
+    let v: unknown
+    try {
+      v = JSON.parse(c.args)
+    } catch {
+      return ""
+    }
+    if (!v || typeof v !== "object") return ""
+    const o = v as Record<string, unknown>
+    const key = ["path", "file", "url", "query", "command", "prompt"].find((k) => typeof o[k] === "string")
+    const s = key ? String(o[key]) : (Object.values(o).find((x) => typeof x === "string") as string | undefined) ?? ""
+    const base = key === "path" || key === "file" || key === "url" ? (s.split(/[/\\]/).filter(Boolean).pop() ?? s) : s
+    return base.replace(/\s+/g, " ").trim()
+  })
+  return out.every((s) => s) ? out : undefined
+}
+
 /** Legacy depth-stack inputs (count + parallel/sequential idiom) expressed in the multiplicity grammar. */
 export function stackToMultiplicity(count?: number, mode: DepthMode = "sequential"): MultiplicitySpec | undefined {
   if (!count || count < 2) return undefined
@@ -164,41 +263,45 @@ export function multiplicityGeometry(
   w: number,
   h: number,
   variant: DepthVariant = "box",
+  /** Per-lane subtitles for a parallel-1d (one per copy, e.g. file names); `#k` otherwise */
+  labels?: string[],
 ): MultiplicityGeometry | undefined {
   if (!spec) return undefined
-  const base = { kind: spec.kind, plates: [], airGap: 0, truncated: false, relays: 0, feedback: false, tag: multiplicityTag(spec) }
+  const base = { kind: spec.kind, plates: [], bandH: 0, airGap: 0, truncated: false, relays: 0, feedback: false, tag: multiplicityTag(spec) }
 
   switch (spec.kind) {
     case "copy": {
       if (spec.copies < 2) return undefined
       return { ...base, padR: 0, padT: 0, spider: { prongs: Math.min(spec.copies, 5) }, marks: ["spider", "prongs"] }
     }
-    case "parallel-1d":
+    case "parallel-1d": {
+      // Width, never depth: N copies side by side in a tray under the box, zero z-plates
+      const n = spec.count
+      if (n < 2) return undefined
+      const full = n <= MAX_FULL_LANES
+      const rects = spreadLanes(w, h, full ? Array(n).fill(1) : [1, 1, ELLIPSIS_W / LANE_MIN_W, 1], LANE_GAP)
+      const lab = (k: number) => labels?.[k - 1] || `#${k}`
+      const lanes: MultiplicityLane[] = full
+        ? rects.map((r, i) => ({ ...r, k: i + 1, label: lab(i + 1), lit: true }))
+        : [
+            { ...rects[0], k: 1, label: lab(1), lit: true },
+            { ...rects[1], k: 2, label: lab(2), lit: true },
+            { ...rects[2], k: 0, label: `… ×${n}`, lit: false, ellipsis: true },
+            { ...rects[3], k: n, label: lab(n), lit: true },
+          ]
+      return { ...base, padR: 0, padT: 0, bandH: BAND_H, lanes, truncated: !full, marks: ["lanes"] }
+    }
     case "sequential": {
-      const parallel = spec.kind === "parallel-1d"
-      const n = parallel ? spec.count : spec.steps >= 2 ? spec.steps : 3
-      const ds = depthStackSpec(n, variant, parallel ? "parallel" : "sequential")
+      // Z-depth is time: spaced tiers receding up-right, k -> k+1 relays, optional outer feedback arc
+      const n = spec.steps >= 2 ? spec.steps : 3
+      const ds = depthStackSpec(n, variant, "sequential")
       if (ds.layers <= 1) return undefined
       const plates = []
       for (let i = 1; i < ds.layers; i++) {
         const gap = ds.truncated && i === ds.layers - 1 ? ds.extraGap : 0
         plates.push({ i, dx: i * ds.dx + gap, dy: i * ds.dy + gap, w, h })
       }
-      const span = (ds.layers - 1) * ds.dx + ds.extraGap
-      const feedback = !parallel && !!spec.feedback
-      if (parallel) {
-        return {
-          ...base,
-          padR: ds.padR,
-          padT: ds.padT,
-          plates,
-          truncated: ds.truncated,
-          // Flush lamination: the diagonal step is no larger than the plate stroke, so sheets touch
-          airGap: 0,
-          bracket: { x: w + span + 3, y0: -(ds.layers - 1) * ds.dy + 2, y1: h - 2 },
-          marks: ["laminate", "bracket"],
-        }
-      }
+      const feedback = !!spec.feedback
       return {
         ...base,
         padR: ds.padR + (feedback ? 10 : 0),
@@ -263,30 +366,30 @@ export function multiplicityGeometry(
       return { ...base, padR: Math.ceil(s + 10), padT: 12, frames, children, marks: ["frames"] }
     }
     case "sparse": {
+      // Width, never depth: min(N, 8) slots side by side, the m/N share lit, the rest dashed ghosts, a gate on entry
       const total = Math.max(2, spec.total)
       const slots = Math.min(total, MAX_SPARSE_SLOTS)
       const active = clamp(spec.active, 0, total)
-      // Lit slots keep the m/N ratio but never light every slot while m < N, and the front box is always lit
+      // Lit slots keep the m/N ratio but never light every slot while m < N
       const litN = active >= total ? slots : clamp(Math.round((active / total) * slots), 1, slots - 1)
-      const lit = new Set<number>([0])
-      for (let k = 1; k < litN; k++) lit.add(Math.round((k * (slots - 1)) / Math.max(1, litN - 1)))
-      const dx = 2.6
-      const dy = 2.4
-      const taper = Math.min(3, (w * 0.3) / slots)
-      const plates = []
-      for (let i = 1; i < slots; i++) {
-        plates.push({ i, dx: i * dx, dy: i * dy, w: w - i * taper, h: h - i * 1.2, ghost: !lit.has(i), lit: lit.has(i) })
-      }
-      const span = (slots - 1) * dx
+      const lit = new Set<number>()
+      for (let k = 0; k < litN; k++) lit.add(litN === 1 ? 0 : Math.round((k * (slots - 1)) / (litN - 1)))
+      const lanes: MultiplicityLane[] = spreadLanes(w, h, Array(slots).fill(1), SLOT_GAP).map((r, i) => ({
+        ...r,
+        k: i + 1,
+        label: `#${i + 1}`,
+        lit: lit.has(i),
+      }))
       return {
         ...base,
-        padR: Math.ceil(span + 16),
-        padT: Math.ceil((slots - 1) * dy + 12),
-        plates,
+        padR: 0,
+        padT: 0,
+        bandH: BAND_H,
+        lanes,
         truncated: total > MAX_SPARSE_SLOTS,
-        airGap: 0,
-        gate: { cx: w + span + 8, cy: h / 2, r: 4 },
-        marks: ["ghost", "lit", "gate"],
+        // The gate sits on the entry: its lower vertex touches the box's top edge, where the wire comes in
+        gate: { cx: w / 2, cy: -4.5, r: 4.5 },
+        marks: ["slots", "ghost", "lit", "gate"],
       }
     }
   }

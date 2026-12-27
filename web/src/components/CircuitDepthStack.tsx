@@ -1,9 +1,11 @@
 // Multiplicity primitives for Codemode wiring diagrams: the 7-primitive grammar (copy, parallel-1d, tensor-2d,
 // tensor-nd, sequential, recursive, sparse), each with orthogonal geometry that stays unmistakable with zero text.
-//   - parallel-1d (Promise.all / Sys1 fan-out): flush laminated sheets touching, closed by a ⊗ bracket.
-//   - sequential (for / while): spaced tiers with air gaps, stepped k -> k+1 relay ticks, optional ↻ feedback arc.
+// Width is space, z-depth is time:
+//   - parallel-1d (Promise.all / Sys1 fan-out): side-by-side lane cards in a tray under the box (#1 #2 ... #N).
+//   - sparse (Chow / filter m of N): side-by-side slots, m lit and N - m dashed ghosts, a diamond gate on the entry.
+//   - sequential (for / while): spaced tiers receding in depth, stepped k -> k+1 relay ticks, optional feedback arc.
 //   - tensor-2d / tensor-nd: rows × cols lattice bonded to the node, extra axes as slabs receding in depth.
-//   - recursive: concentric nested frames; sparse: tapered ghost slots with only m of N lit and gated forward.
+//   - recursive: concentric nested frames.
 //   - copy: wire-level Δ spider (CopySpiderMark), never a compute stack.
 // Color comes from circuit-styles.css via data-role / data-multiplicity (ink, accent, alert), not hue maps.
 import { useState } from "react"
@@ -28,12 +30,16 @@ import {
   type DepthVariant,
   type GeomRect,
   type MultiplicityGeometry,
+  type MultiplicityLane,
   type MultiplicityMark,
 } from "@/lib/circuit-geometry"
 
 // Pure geometry lives in lib/circuit-geometry.ts (Bun/Node importable, no React); re-exported so imports keep working.
 export { depthStackSpec, multiplicityGeometry, plateIterationIndex, stackToMultiplicity }
-export type { DepthMode, DepthPlateItem, DepthStackSpec, DepthVariant, GeomRect, MultiplicityGeometry, MultiplicityMark }
+export type { DepthMode, DepthPlateItem, DepthStackSpec, DepthVariant, GeomRect, MultiplicityGeometry, MultiplicityLane, MultiplicityMark }
+
+/** Truncate to n characters with a trailing ellipsis (local: CodemodeBox imports this module) */
+const clip = (s: string, n: number) => (s.length <= n ? s : `${s.slice(0, Math.max(1, n - 1))}…`)
 
 const VARIANT_ROLE: Record<DepthVariant, string> = { box: "structure", sys1: "sys1", sys2: "sys2", loop: "loop" }
 
@@ -107,6 +113,7 @@ export function CircuitDepthPlates({
   plateItems,
   highlighted,
   lod = "full",
+  laneLabels,
   onSelectIteration,
 }: {
   x: number
@@ -126,11 +133,13 @@ export function CircuitDepthPlates({
   plateItems?: DepthPlateItem[]
   highlighted?: boolean
   lod?: CircuitLod
+  /** Per-lane subtitles for a parallel-1d tray (file names, args); `#k` otherwise */
+  laneLabels?: string[]
   onSelectIteration?: (k: number) => void
 }) {
   const [hoveredPlate, setHoveredPlate] = useState<number | null>(null)
   const spec = multiplicity ?? stackToMultiplicity(count, mode)
-  const geom = multiplicityGeometry(spec, w, h, variant)
+  const geom = multiplicityGeometry(spec, w, h, variant, laneLabels)
   if (!spec || !geom || spec.kind === "copy") return null
   const n =
     spec.kind === "parallel-1d"
@@ -142,7 +151,8 @@ export function CircuitDepthPlates({
           : (count ?? 0)
   const isParallel = spec.kind === "parallel-1d"
   const full = lod === "full"
-  const showTag = lod !== "schematic" && !!geom.tag
+  // Width primitives read their count from the lanes themselves (and the box's own sig), so they draw no shape pill
+  const showTag = lod !== "schematic" && !!geom.tag && !geom.lanes
   const innerRx = Math.max(2, Math.min(rx, 5))
   const itemByK = new Map<number, DepthPlateItem>()
   for (const it of plateItems ?? []) itemByK.set(it.k, it)
@@ -288,22 +298,6 @@ export function CircuitDepthPlates({
         </g>
       )}
 
-      {/* parallel-1d: ⊗ bracket closing the flush laminate (simultaneous copies, no k -> k+1 causality) */}
-      {geom.bracket && (
-        <g pointerEvents="none" className={highlighted ? "cx-s-accent" : "cx-s-role"} strokeLinecap="round" fill="none">
-          <path
-            d={`M${x + geom.bracket.x - 3} ${y + geom.bracket.y0} H${x + geom.bracket.x} V${y + geom.bracket.y1} H${x + geom.bracket.x - 3}`}
-            strokeOpacity={0.7}
-            strokeWidth={1.1}
-          />
-          <circle cx={x + geom.bracket.x} cy={y + (geom.bracket.y0 + geom.bracket.y1) / 2} r={3} className="cx-f-surface" strokeWidth={1} />
-          <path
-            d={`M${x + geom.bracket.x - 2.1} ${y + (geom.bracket.y0 + geom.bracket.y1) / 2 - 2.1} l4.2 4.2 M${x + geom.bracket.x + 2.1} ${y + (geom.bracket.y0 + geom.bracket.y1) / 2 - 2.1} l-4.2 4.2`}
-            strokeWidth={0.9}
-          />
-        </g>
-      )}
-
       {/* tensor-2d / tensor-nd: explicit rows × cols lattice attached to the node, slabs receding for extra axes */}
       {geom.lattice && (
         <g pointerEvents="none">
@@ -358,34 +352,30 @@ export function CircuitDepthPlates({
         </g>
       )}
 
-      {/* sparse: lit slots wired forward through the ◇ gate into the front box */}
+      {/* parallel-1d lanes / sparse slots: side-by-side cards in the tray under the box (width, never depth) */}
+      {geom.lanes && (
+        <LaneTray
+          x={x}
+          y={y}
+          h={h}
+          lanes={geom.lanes}
+          sparse={spec.kind === "sparse"}
+          lod={lod}
+          highlighted={highlighted}
+          itemByK={itemByK}
+          total={n}
+          onSelectIteration={onSelectIteration}
+        />
+      )}
+
+      {/* sparse: diamond gate on the entry (top-center of the box), where m of N pass */}
       {geom.gate && (
-        <g pointerEvents="none">
-          {geom.plates
-            .filter((p) => p.lit)
-            .map((p) => (
-              <line
-                key={`lw_${p.i}`}
-                x1={x + p.dx + p.w - 1}
-                y1={y - p.dy + 4}
-                x2={x + geom.gate!.cx}
-                y2={y + geom.gate!.cy - geom.gate!.r}
-                className="cx-mark"
-                strokeWidth={0.9}
-                strokeOpacity={0.7}
-              />
-            ))}
-          <path
-            d={`M${x + geom.gate.cx - geom.gate.r - 1} ${y + geom.gate.cy} H${x + w + 1}`}
-            className="cx-mark"
-            strokeWidth={1.1}
-            strokeOpacity={0.8}
-          />
-          <path
-            d={`M${x + geom.gate.cx} ${y + geom.gate.cy - geom.gate.r} l${geom.gate.r} ${geom.gate.r} l${-geom.gate.r} ${geom.gate.r} l${-geom.gate.r} ${-geom.gate.r} Z`}
-            className="cx-mark-fill"
-          />
-        </g>
+        <path
+          pointerEvents="none"
+          d={`M${x + geom.gate.cx} ${y + geom.gate.cy - geom.gate.r} l${geom.gate.r} ${geom.gate.r} l${-geom.gate.r} ${geom.gate.r} l${-geom.gate.r} ${-geom.gate.r} Z`}
+          className="cx-gate"
+          strokeWidth={1}
+        />
       )}
 
       {showTag && (
@@ -403,6 +393,97 @@ export function CircuitDepthPlates({
           </text>
         </g>
       )}
+    </g>
+  )
+}
+
+/** The lane / slot cards of a width primitive, hung from the box's bottom edge by short comb ticks. */
+function LaneTray({
+  x,
+  y,
+  h,
+  lanes,
+  sparse,
+  lod,
+  highlighted,
+  itemByK,
+  total,
+  onSelectIteration,
+}: {
+  x: number
+  y: number
+  h: number
+  lanes: MultiplicityLane[]
+  sparse: boolean
+  lod: CircuitLod
+  highlighted?: boolean
+  itemByK: Map<number, DepthPlateItem>
+  total: number
+  onSelectIteration?: (k: number) => void
+}) {
+  const fs = lod === "full" ? 7.8 : 9
+  return (
+    <g data-lanes={sparse ? "slots" : "lanes"}>
+      {lanes.map((l, i) => {
+        const lx = x + l.x
+        const ly = y + l.y
+        const item = l.k ? itemByK.get(l.k) : undefined
+        const ghost = sparse && !l.lit
+        const interactive = !!onSelectIteration && !ghost && !l.ellipsis && l.k > 0
+        // Text only where it fits whole at this LOD: lane subtitles and the ellipsis count, never sparse slots
+        const budget = Math.floor((l.w - 6) / (fs * 0.62))
+        const text = lod !== "schematic" && !sparse && budget >= 2 ? clip(l.label, budget) : ""
+        return (
+          <g
+            key={`ln_${i}`}
+            className={cn(interactive && "cursor-pointer")}
+            onClick={
+              interactive
+                ? (e) => {
+                    e.stopPropagation()
+                    onSelectIteration(l.k)
+                  }
+                : undefined
+            }
+          >
+            <title>
+              {item?.tip ??
+                (l.ellipsis
+                  ? `${total} parallel copies, ${total - 3} elided`
+                  : ghost
+                    ? `Slot #${l.k} of ${total}: gated out`
+                    : sparse
+                      ? `Slot #${l.k} of ${total}: passed the gate`
+                      : `Parallel copy ${l.label} (#${l.k} of ${total})`)}
+            </title>
+            {!l.ellipsis && (
+              <line x1={lx + l.w / 2} x2={lx + l.w / 2} y1={y + h} y2={ly} className={ghost ? "cx-lane-comb cx-lane-comb-ghost" : "cx-lane-comb"} strokeWidth={1} />
+            )}
+            <rect
+              x={lx}
+              y={ly}
+              width={l.w}
+              height={l.h}
+              rx={3}
+              className={cn(
+                "cx-lane",
+                l.ellipsis && "cx-lane-ellipsis",
+                ghost && "cx-lane-ghost",
+                sparse && l.lit && "cx-lane-lit",
+                item?.status === "error" && "cx-lane-error",
+                (item?.status === "running" || item?.status === "parked") && "cx-lane-running",
+                highlighted && !ghost && "cx-lane-hot",
+              )}
+              strokeWidth={1}
+            />
+            {text && (
+              <text x={lx + l.w / 2} y={ly + l.h / 2 + fs * 0.36} textAnchor="middle" fontSize={fs} fontWeight={l.ellipsis ? 600 : 500} className={cn(l.ellipsis ? "cx-lane-ellipsis-text" : "cx-lane-text", "font-mono tabular-nums")}>
+                {text}
+              </text>
+            )}
+          </g>
+        )
+      })}
     </g>
   )
 }

@@ -334,7 +334,7 @@ export function partitionCircuitRegions(graph: JsDataflowGraph, layout: CircuitL
   // 2. Compound sub-circuits
   for (const p of layout.placedNodes) {
     const n = p.node
-    const bodyH = p.h - p.padT
+    const bodyH = p.h - p.padT - p.padB
     const plan = n.call?.sqlPlan ?? n.sqlPlan
     if (plan && bodyH > COMPOUND_MIN_H) {
       const { ops, joins } = sqlStats(plan)

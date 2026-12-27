@@ -154,8 +154,12 @@ const source = (path: string) => `<a class="source" href="${repo}/blob/main/${es
 const related = (...links: string[]) => `<ul class="related">${links.map((l) => `<li>${l}</li>`).join("")}</ul>`;
 // The figures each page draws, by id, so --check can prove every one is there once (verifyFigures).
 const teachFig = Object.fromEntries(TEACH_FIGURES.map((t) => [t.graph, t.id])) as Record<string, string>;
-const CIRCUIT_FIGS: { id: string; spec: (typeof CIRCUITS)[string] }[] = [];
-const circuitFig = (id: string, spec: (typeof CIRCUITS)[string]) => (CIRCUIT_FIGS.push({ id, spec }), circuitFigure(id, spec, repo));
+const CIRCUIT_FIGS: { id: string; spec: (typeof CIRCUITS)[string]; scheme?: "secondary" }[] = [];
+const circuitFig = (id: string, spec: (typeof CIRCUITS)[string], scheme?: "secondary") => {
+	const resolved = scheme ?? spec.scheme;
+	CIRCUIT_FIGS.push({ id, spec, scheme: resolved });
+	return circuitFigure(id, spec, repo, resolved);
+};
 const rowId = (group: string, name: string) => group + "-" + name.replace(/[^a-z0-9-]/gi, "-");
 const buildHtml = (): string => {
 	const groups = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
@@ -395,8 +399,9 @@ const buildHtml = (): string => {
  ${heading("codemode-replay", "Durable execution and replay")}
  ${circuitFig("fig-replay", CIRCUITS.replay)}
  ${source("harness/codemode.ts")}
+ <span id="codemode-live-wiring"></span>
  ${heading("codemode-pilot", "Parsed from a script")}
- ${(CIRCUIT_FIGS.push({ id: "pilot-codemode", spec: CIRCUITS.pilot }), codemodeFigure(repo))}
+ ${(CIRCUIT_FIGS.push({ id: "pilot-codemode", spec: CIRCUITS.pilot, scheme: "secondary" }), codemodeFigure(repo, "secondary"))}
  ${source("scripts/docs/pilot.ts")}
  ${related(`<a href="#cfg-codemode">${esc(GROUPS.codemode.label)}</a>`, `<a href="${repo}/blob/main/web/src/components/Codemode.tsx">Codemode.tsx</a>`)}`,
 		"scripts/docs/pilot.ts",
@@ -511,11 +516,11 @@ const buildHtml = (): string => {
 		)
 		.join("\n");
 	return `<!doctype html>
-<html lang="en"><head>
+<html lang="en" class="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log — Documentation</title><link rel="icon" href="${logo}">
 <style>${read("scripts/docs/style.css")}
-${read("web/src/components/circuit-styles.css")}</style><noscript><style>main section[hidden] { display: block; }</style></noscript></head>
+${read("web/src/components/circuit-styles.css")}</style><noscript><style>main section[hidden] { display: block; } .fig-views { display: none; }</style></noscript></head>
 <body>
 <header><div class="wrap">
 <button id="menu" aria-label="Toggle navigation" aria-expanded="false">☰</button>
@@ -719,7 +724,7 @@ const REQUIRED_ANCHORS = [
 	"introduction", "system-map", "quickstart", "architecture", "codemode", "activity", "models",
 	"view-room-artifact", "view-thread-worker", "view-pi-vs-durable", "view-mcp-rex-tailscale",
 	"codemode-context-boundary", "codemode-parallel", "codemode-sql", "codemode-system-one", "classify", "codemode-branch",
-	"codemode-recursive", "codemode-replay", "codemode-pilot", "pilot-whole", "pilot-codemode",
+	"codemode-recursive", "codemode-replay", "codemode-pilot", "codemode-live-wiring", "pilot-whole", "pilot-codemode",
 	...Object.keys(GROUPS).map((g) => "cfg-" + g),
 	...SUBSYSTEMS.map((s) => "mod-" + s.id),
 ];
