@@ -202,8 +202,11 @@ export function SheafDetailBar({
             <span className="font-medium text-foreground">Timeline</span> — click any client, room, artifact, or worker to inspect or open it; hover or click a curve for its delivery state.
           </span>
           {data && (
-            <span className="font-mono text-[11px] tabular-nums">
-              {data.clients?.length ? `${data.clients.length} clients · ` : ""}{visibleRows}/{data.nodes.length} nodes · {data.workers.length} workers · {data.edges.length} cross-branch edges
+            <span className="inline-flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
+              {placedClients && placedClients.length > 0 && <span>{placedClients.length} apps</span>}
+              <span>{visibleRows}/{data.nodes.length} threads</span>
+              <span>{data.workers.length} workers</span>
+              <span>{data.edges.length} edges</span>
             </span>
           )}
         </div>
