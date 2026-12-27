@@ -124,7 +124,11 @@ describe("mesh-layout", () => {
       counts: { nodes: 4, rooms: 2, edges: 2, workers: 0, gated: 0, running: 1, queued: 1, clients: 1 },
     }
 
-    const g = buildMeshGraph(snap, {}, sheaf)
+    // Default Organigram hides historical no-grant clients; opt-in surfaces all 4 boundary states.
+    const gDefault = buildMeshGraph(snap, {}, sheaf)
+    expect(gDefault.byId.get("legacy-client")).toBeUndefined()
+
+    const g = buildMeshGraph(snap, {}, sheaf, { includeHistorical: true })
     // 4 distinct boundary states
     expect(g.byId.get("client-rw")?.status).toBe("active")
     expect(g.byId.get("client-ro")?.status).toBe("readonly")

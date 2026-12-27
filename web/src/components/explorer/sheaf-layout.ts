@@ -346,8 +346,11 @@ export function buildSheafLayout(opts: {
   days: number
   mode?: SheafMode
   viewport?: { w: number; h: number }
+  /** When false (default), hide historical no-grant clients (e.g. renamed aliases) from the Timeline rail. */
+  includeHistorical?: boolean
 }) {
   const { data, byId, query, stateFilter, truthFilter, showAll, collapsed, days } = opts
+  const includeHistorical = opts.includeHistorical ?? false
   const mode: SheafMode = opts.mode ?? "fit"
   const fit = mode === "fit"
   const vpW = Math.max(320, Math.floor(opts.viewport?.w ?? 1120))
@@ -562,8 +565,9 @@ export function buildSheafLayout(opts: {
     clientMaxChars: vpW < 640 ? 9 : 14,
   }
 
-  // Place boundary clients on the outer left rail when present, strictly separating current grants from historical provenance.
+  // Place boundary clients on the outer left rail when present; hide retired/no-grant historical clients by default.
   const rawClients = (data.clients ?? []).filter((c) => {
+    if (!includeHistorical && c.status === "historical") return false
     if (!q) return true
     if (c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)) return true
     return [...c.threads, ...(c.historicalThreads ?? [])].some((tid) => {

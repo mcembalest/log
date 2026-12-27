@@ -353,6 +353,7 @@ export function buildMeshGraph(
   snapshot: MeshSnapshot | null,
   windowOrgans: Partial<Record<string, number>> = {},
   sheaf: SheafData | null = null,
+  opts: { includeHistorical?: boolean } = {},
 ): MeshGraph {
   const mergedOrgans: Record<string, number> = {}
   for (const [k, v] of Object.entries(windowOrgans)) {
@@ -667,35 +668,37 @@ export function buildMeshGraph(
     })
   }
 
-  // Append historical-only MCP clients from /api/explorer/sheaf (never implying current auth).
-  for (const sc of (sheaf?.clients ?? []) as SheafClient[]) {
-    if (sc.kind !== "mcp" || sc.status !== "historical") continue
-    if (claimedClients.has(sc.id) || activeAccounts.some((a) => a.node.id === sc.id)) continue
-    if (/duet/i.test(sc.id) || /duet/i.test(sc.label)) continue
-    const histThreads = sc.historicalThreads ?? sc.threads
-    const histLabel = histThreads.length > 0 ? `${histThreads.length} past ${histThreads.length === 1 ? "thread" : "threads"}` : "historical"
-    const inferred = inferClientBrand(sc.id, sc.label, "mcp")
-    activeAccounts.push({
-      node: {
-        id: sc.id,
-        label: clipText(inferred.brand ? inferred.productName : sc.label || sc.id, 20),
-        sub: "historical (no grant)",
-        role: `Historical MCP client (${histLabel}, no active grant)`,
-        zone: "external",
-        shape: "pill",
-        r: 22,
-        w: 170,
-        h: 40,
-        external: true,
-        brand: inferred.brand ?? undefined,
-        status: "historical",
-        scopeRead: histLabel,
-        scopeSend: "no active grant",
-        clientId: sc.id,
-      },
-      target: meshNodeId,
-      linkKind: "historical",
-    })
+  // Append historical-only MCP clients from /api/explorer/sheaf only when explicitly requested (hidden in default view).
+  if (opts.includeHistorical) {
+    for (const sc of (sheaf?.clients ?? []) as SheafClient[]) {
+      if (sc.kind !== "mcp" || sc.status !== "historical") continue
+      if (claimedClients.has(sc.id) || activeAccounts.some((a) => a.node.id === sc.id)) continue
+      if (/duet/i.test(sc.id) || /duet/i.test(sc.label)) continue
+      const histThreads = sc.historicalThreads ?? sc.threads
+      const histLabel = histThreads.length > 0 ? `${histThreads.length} past ${histThreads.length === 1 ? "thread" : "threads"}` : "historical"
+      const inferred = inferClientBrand(sc.id, sc.label, "mcp")
+      activeAccounts.push({
+        node: {
+          id: sc.id,
+          label: clipText(inferred.brand ? inferred.productName : sc.label || sc.id, 20),
+          sub: "historical (no grant)",
+          role: `Historical MCP client (${histLabel}, no active grant)`,
+          zone: "external",
+          shape: "pill",
+          r: 22,
+          w: 170,
+          h: 40,
+          external: true,
+          brand: inferred.brand ?? undefined,
+          status: "historical",
+          scopeRead: histLabel,
+          scopeSend: "no active grant",
+          clientId: sc.id,
+        },
+        target: meshNodeId,
+        linkKind: "historical",
+      })
+    }
   }
 
   // Ensure a Model Host anchor exists in generic mode (when no instance/mesh.json provided one).

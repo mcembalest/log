@@ -175,6 +175,57 @@ describe("buildSheafLayout fit-in-frame compression", () => {
     expect(layout.ticks.length).toBeLessThanOrEqual(3)
   })
 
+  test("hides historical no-grant MCP clients (e.g. retired aliases like duet-ap) from Timeline by default", () => {
+    const data = makeSyntheticSheaf(12, 2)
+    data.clients = [
+      ...(data.clients ?? []),
+      {
+        id: "duet-ap",
+        label: "duet-ap",
+        kind: "mcp",
+        status: "historical",
+        readOnly: true,
+        threads: [],
+        send: [],
+        historicalThreads: [1],
+        evidence: [{ thread: 1, count: 2, lastAt: data.now - 1000 }],
+        lastAt: data.now - 1000,
+        eventCount: 2,
+      },
+    ]
+    const byId = new Map(data.nodes.map((n) => [n.id, n]))
+    const layoutDefault = buildSheafLayout({
+      data,
+      byId,
+      query: "",
+      stateFilter: null,
+      truthFilter: null,
+      showAll: false,
+      collapsed: new Set(),
+      days: 1,
+      mode: "fit",
+      viewport: { w: 1200, h: 600 },
+    })
+    expect(layoutDefault.placedClients.some((pc) => pc.client.id === "duet-ap")).toBe(false)
+    expect(layoutDefault.placedClients.some((pc) => pc.client.status === "historical")).toBe(false)
+    expect(layoutDefault.placedClients.some((pc) => pc.client.id === "web")).toBe(true)
+
+    const layoutOptIn = buildSheafLayout({
+      data,
+      byId,
+      query: "",
+      stateFilter: null,
+      truthFilter: null,
+      showAll: false,
+      collapsed: new Set(),
+      days: 1,
+      mode: "fit",
+      viewport: { w: 1200, h: 600 },
+      includeHistorical: true,
+    })
+    expect(layoutOptIn.placedClients.some((pc) => pc.client.id === "duet-ap")).toBe(true)
+  })
+
   test("scroll mode preserves expanded vertical layout with all labels visible", () => {
     const data = makeSyntheticSheaf(46, 12)
     const byId = new Map(data.nodes.map((n) => [n.id, n]))
