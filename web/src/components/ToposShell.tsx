@@ -16,7 +16,7 @@ import type { Todo } from "@/components/TodoModal"
 import { ToFlipSwitch, type TodosToposFace } from "@/components/ToFlipWord"
 import { CANONICAL_ORGAN_NAMES } from "@/components/explorer/mesh-layout"
 import { useMobile } from "@/lib/mobile"
-import { navigateTop, type ToposFocus, type ToposTab } from "@/lib/modals"
+import { navigateTop, replaceTop, type ToposFocus, type ToposTab } from "@/lib/modals"
 import type { Topic } from "@/lib/teach"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
@@ -119,8 +119,11 @@ export function ToposShell({
     setRoomId(null)
     if (isLens(next)) setSavedTab(next)
     if (next !== "organigram") setFocus(undefined)
+    const targetTab = next === "almanac" ? "organigram" : next
     if (roomId != null) {
-      navigateTop({ kind: "topos", tab: next === "almanac" ? "organigram" : next })
+      navigateTop({ kind: "topos", tab: targetTab })
+    } else {
+      replaceTop({ kind: "topos", tab: targetTab })
     }
   }
 

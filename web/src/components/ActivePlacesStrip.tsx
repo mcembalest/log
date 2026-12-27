@@ -13,6 +13,8 @@ export { rankActivePlaces, resolvePlace, trailToMember, type PlaceKind, type Res
 export function ActivePlacesStrip({
   todos,
   onOpenFiles,
+  onSelectRoom,
+  activeRoomId,
   compact = false,
   showFilesButton = true,
   className,
@@ -20,6 +22,10 @@ export function ActivePlacesStrip({
   todos: readonly Todo[]
   /** Opens Files, optionally pre-drilled straight to a room or artifact id. */
   onOpenFiles: (focusId?: number) => void
+  /** Optional handler for room pills (e.g. Organigram zooms into #topos/room/<id> instead of leaving for Files). */
+  onSelectRoom?: (roomId: number) => void
+  /** Highlights the currently zoomed room pill when present. */
+  activeRoomId?: number | null
   /** Compact single-line ribbon mode (e.g. docked under the Organigram toolbar). */
   compact?: boolean
   showFilesButton?: boolean
@@ -61,24 +67,31 @@ export function ActivePlacesStrip({
       {ranked.rooms.length > 0 && (
         <>
           <span className="shrink-0 pl-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Rooms</span>
-          {ranked.rooms.map((r) => (
-            <button
-              key={`room-${r.id}`}
-              type="button"
-              data-place-room={r.id}
-              onClick={() => onOpenFiles(r.id)}
-              title={`Open ${r.title} room in Files`}
-              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 text-xs text-foreground transition-colors hover:border-foreground/40 hover:bg-muted"
-            >
-              <Folder className="size-3 shrink-0 text-muted-foreground" />
-              <span className="max-w-28 truncate">{r.title}</span>
-              {r.openTodos > 0 && (
-                <span className="rounded-sm bg-muted px-1 font-mono text-[10px] text-muted-foreground tabular-nums">
-                  {r.openTodos}
-                </span>
-              )}
-            </button>
-          ))}
+          {ranked.rooms.map((r) => {
+            const active = activeRoomId != null && activeRoomId === r.id
+            return (
+              <button
+                key={`room-${r.id}`}
+                type="button"
+                data-place-room={r.id}
+                aria-current={active ? "page" : undefined}
+                onClick={() => (onSelectRoom ? onSelectRoom(r.id) : onOpenFiles(r.id))}
+                title={onSelectRoom ? `Zoom into ${r.title} room` : `Open ${r.title} room in Files`}
+                className={cn(
+                  "inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs text-foreground transition-colors hover:border-foreground/40 hover:bg-muted",
+                  active ? "border-foreground/50 bg-muted font-medium" : "border-border/80 bg-background/80",
+                )}
+              >
+                <Folder className="size-3 shrink-0 text-muted-foreground" />
+                <span className="max-w-28 truncate">{r.title}</span>
+                {r.openTodos > 0 && (
+                  <span className="rounded-sm bg-muted px-1 font-mono text-[10px] text-muted-foreground tabular-nums">
+                    {r.openTodos}
+                  </span>
+                )}
+              </button>
+            )
+          })}
         </>
       )}
 

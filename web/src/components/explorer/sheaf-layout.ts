@@ -362,7 +362,8 @@ export function buildSheafLayout(opts: {
     )
   }
 
-  const matched = new Set<number>([data.root])
+  const layoutRoot = data.scope?.kind === "room" ? data.scope.roomId : data.root
+  const matched = new Set<number>([layoutRoot])
   const edgeMatchIds = new Set<number>()
   if (truthFilter) {
     for (const e of data.edges) {
@@ -464,7 +465,7 @@ export function buildSheafLayout(opts: {
     }
     for (const c of kids) walk(c.id, depth + 1)
   }
-  walk(data.root, 0)
+  walk(layoutRoot, 0)
 
   const TOP_PAD = fit ? 25 : 30
   const BOTTOM_PAD = fit ? 8 : 20
