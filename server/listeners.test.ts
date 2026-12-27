@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
-import { dailySource } from "./listeners.ts";
+import { dailySource, listenerRequestId, openListenerStore, startListeners, type ListenerDeliverMeta, type ListenerSource } from "./listeners.ts";
 
 const makeDb = () => {
 	const db = new DatabaseSync(":memory:");
@@ -108,5 +111,214 @@ describe("dailySource", () => {
 		assert.ok(ev);
 		const note = src.note(round, ev);
 		assert.match(note, /^\[event · daily round\] ∂team:/);
+	});
+});
+
+describe("startListeners durable pending-intent handoff", () => {
+	const makeSource = (batches: Array<{ ids: string[]; cursor: string }>): ListenerSource => {
+		let idx = 0;
+		return {
+			describe: () => "synthetic",
+			checkParams: (p) => p,
+			start: async () => "c0",
+			poll: async (_p, cursor) => batches[idx++] ?? { ids: [], cursor },
+			event: async (id) => ({ id, from: "mesh", subject: `req ${id}`, snippet: `body ${id}`, date: "2026-12-26" }),
+			body: async (id) => `payload:${id}`,
+			note: (l, ev, body) => `[event · listener ${l.name}] ${ev.id}: ${body ?? ""}`,
+			latest: async () => [],
+		};
+	};
+
+	const withStore = async (fn: (dbPath: string, home: string) => Promise<void>) => {
+		const home = mkdtempSync(join(tmpdir(), "log-listener-durable-"));
+		const dbPath = join(home, "log.sqlite");
+		try {
+			await fn(dbPath, home);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	};
+
+	it("(1) restart before submission delivers exactly one durable local handoff even after cursor advances", async () => {
+		await withStore(async (dbPath, home) => {
+			let t = 1_700_000_000_000;
+			const store1 = openListenerStore(dbPath, { home });
+			const lid = store1.add({ thread: 328368, name: "mesh-q", source: "synth", params: {}, action: "note", every: 3_600_000, cap: 20 }, t);
+			store1.setCursor(lid, "c0");
+
+			// Simulate crash right after staging intent + advancing cursor, before deliver() ever runs.
+			const expectedKey = listenerRequestId(lid, 328368, "evt-1");
+			store1.stage(lid, "evt-1", t, "[event · listener mesh-q] evt-1: payload:evt-1", expectedKey, "c1");
+			store1.setLastRun(lid, t);
+			assert.equal(store1.get(lid)?.cursor, "c1");
+			assert.equal(store1.pending(lid).length, 1);
+			store1.close();
+
+			// Restart with fresh store + scheduler only 5s later (well before every=1h) and empty source poll.
+			t += 5_000;
+			const store2 = openListenerStore(dbPath, { home });
+			const delivered: Array<{ thread: number; text: string; meta?: ListenerDeliverMeta }> = [];
+			const sched = startListeners({
+				store: store2,
+				sources: { synth: makeSource([{ ids: [], cursor: "c1" }]) },
+				deliver: async (thread, text, meta) => {
+					delivered.push({ thread, text, meta });
+					return { status: "placed" };
+				},
+				now: () => t,
+				log: () => {},
+				timer: false,
+			});
+			await sched.tick();
+			assert.equal(delivered.length, 1);
+			assert.equal(delivered[0].thread, 328368);
+			assert.equal(delivered[0].meta?.requestId, expectedKey);
+			assert.equal(store2.pending(lid).length, 0);
+			assert.equal(store2.stats(lid).fired, 1);
+
+			// Subsequent tick produces zero extra turns.
+			t += 3_600_000;
+			await sched.tick();
+			assert.equal(delivered.length, 1);
+			store2.close();
+		});
+	});
+
+	it("(2) restart after submission but before ack replays the same requestId for one idempotent local handoff", async () => {
+		await withStore(async (dbPath, home) => {
+			let t = 1_700_000_000_000;
+			// Simulates pi-durable's requestId-deduped submission table surviving across process restart.
+			const committedByReqId = new Map<string, { thread: number; text: string }>();
+			let committedTurns = 0;
+			const submitIdempotent = (thread: number, text: string, meta?: ListenerDeliverMeta) => {
+				const key = meta?.requestId ?? `${thread}:${text}`;
+				if (!committedByReqId.has(key)) {
+					committedByReqId.set(key, { thread, text });
+					committedTurns++;
+				}
+				return { id: key, status: "placed" };
+			};
+
+			// First run: stages intent, submits into pi-durable, then crashes before confirm() runs.
+			const store1 = openListenerStore(dbPath, { home });
+			const lid = store1.add({ thread: 328368, name: "mesh-q", source: "synth", params: {}, action: "note", every: 3_600_000, cap: 20 }, t);
+			store1.setCursor(lid, "c0");
+			const sched1 = startListeners({
+				store: store1,
+				sources: { synth: makeSource([{ ids: ["evt-2"], cursor: "c2" }]) },
+				deliver: async (thread, text, meta) => {
+					submitIdempotent(thread, text, meta);
+					// Simulate crash after submission, before store.confirm() runs: throw pending-like abort or leave unconfirmed.
+					const crash = new Error("process terminated before ack") as Error & { pending?: boolean };
+					crash.pending = true;
+					throw crash;
+				},
+				now: () => t,
+				log: () => {},
+				timer: false,
+			});
+			await sched1.tick();
+			assert.equal(committedTurns, 1);
+			assert.equal(store1.pending(lid).length, 1);
+			assert.equal(store1.stats(lid).fired, 0);
+			store1.close();
+
+			// Restart: replays the exact same requestId, hits dedupe -> still 1 committed turn, now acked.
+			t += 5_000;
+			const store2 = openListenerStore(dbPath, { home });
+			const replayedKeys: string[] = [];
+			const sched2 = startListeners({
+				store: store2,
+				sources: { synth: makeSource([{ ids: [], cursor: "c2" }]) },
+				deliver: async (thread, text, meta) => {
+					if (meta?.requestId) replayedKeys.push(meta.requestId);
+					return submitIdempotent(thread, text, meta);
+				},
+				now: () => t,
+				log: () => {},
+				timer: false,
+			});
+			await sched2.tick();
+			assert.deepEqual(replayedKeys, [listenerRequestId(lid, 328368, "evt-2")]);
+			assert.equal(committedTurns, 1);
+			assert.equal(store2.pending(lid).length, 0);
+			assert.equal(store2.stats(lid).fired, 1);
+			store2.close();
+		});
+	});
+
+	it("(3) empty polls produce zero turns and zero staged intents", async () => {
+		await withStore(async (dbPath, home) => {
+			let t = 1_700_000_000_000;
+			const store = openListenerStore(dbPath, { home });
+			const lid = store.add({ thread: 328368, name: "mesh-q", source: "synth", params: {}, action: "note", every: 60_000, cap: 20 }, t);
+			store.setCursor(lid, "c0");
+			let deliveries = 0;
+			const sched = startListeners({
+				store,
+				sources: { synth: makeSource([{ ids: [], cursor: "c0" }, { ids: [], cursor: "c1" }]) },
+				deliver: async () => {
+					deliveries++;
+				},
+				now: () => t,
+				log: () => {},
+				timer: false,
+			});
+			await sched.tick();
+			t += 60_000;
+			await sched.tick();
+			assert.equal(deliveries, 0);
+			assert.equal(store.stats(lid).seen, 0);
+			assert.equal(store.pending(lid).length, 0);
+			assert.equal(store.get(lid)?.cursor, "c1");
+			store.close();
+		});
+	});
+
+	it("(4) unsupported provider wakes stay durably pending for scheduled reader rather than faking once-only delivery", async () => {
+		await withStore(async (dbPath, home) => {
+			let t = 1_700_000_000_000;
+			const store = openListenerStore(dbPath, { home });
+			const lid = store.add({ thread: 328368, name: "mesh-q", source: "synth", params: {}, action: "note", every: 60_000, cap: 20 }, t);
+			store.setCursor(lid, "c0");
+			let wakeSupported = false;
+			let confirmedTurns = 0;
+			const sched = startListeners({
+				store,
+				sources: { synth: makeSource([{ ids: ["evt-unsupported"], cursor: "c1" }]) },
+				deliver: async () => {
+					if (!wakeSupported) return { status: "pending" };
+					confirmedTurns++;
+					return { status: "delivered" };
+				},
+				now: () => t,
+				log: () => {},
+				timer: false,
+			});
+
+			// Poll receives evt-unsupported; provider wake is unsupported -> stays pending (matched=2), NOT fired (matched=1) or failed (-1).
+			await sched.tick();
+			assert.equal(confirmedTurns, 0);
+			assert.equal(store.pending(lid).length, 1);
+			assert.equal(store.pending(lid)[0].event_id, "evt-unsupported");
+			assert.equal(store.pending(lid)[0].request_id, listenerRequestId(lid, 328368, "evt-unsupported"));
+			assert.equal(store.stats(lid).fired, 0);
+			assert.equal(store.stats(lid).pending, 1);
+			assert.equal(store.stats(lid).failed, 0);
+
+			// Pending intents are never pruned by age before the scheduled reader picks them up.
+			store.prune(t + 60 * 86_400_000);
+			assert.equal(store.pending(lid).length, 1);
+
+			// Once the scheduled reader / delivery path accepts it, it transitions cleanly to confirmed once.
+			wakeSupported = true;
+			t += 60_000;
+			await sched.tick();
+			assert.equal(confirmedTurns, 1);
+			assert.equal(store.pending(lid).length, 0);
+			assert.equal(store.stats(lid).fired, 1);
+			assert.equal(store.stats(lid).pending, 0);
+			store.close();
+		});
 	});
 });
