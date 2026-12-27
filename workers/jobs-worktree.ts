@@ -191,8 +191,8 @@ const dirtyPaths = (dir) => {
 // with a check that runs where its jobs run. A contained job's runs in its own Linux container (its code never runs on
 // the Mac; so not ~/Code/log's tsc, a darwin-only binary), an uncontained one's in its worktree. { cmd?, ok, out, why? }.
 const CHECK_MS = 180_000;
-export const landCheck = (repo, mainSha, job) => {
-	let cmd;
+export const landCheckCmd = (repo: string, mainSha: string): string | undefined => {
+	let cmd: string | undefined;
 	try {
 		cmd = JSON.parse(sgit(repo, ["show", `${mainSha}:package.json`]).out || "{}")?.scripts?.["land-check"];
 	} catch {}
@@ -200,15 +200,19 @@ export const landCheck = (repo, mainSha, job) => {
 		const sh = sgit(repo, ["show", `${mainSha}:land-check.sh`]);
 		if (sh.ok && sh.out.trim()) cmd = sh.out;
 	}
+	return cmd || undefined;
+};
+export const landCheck = (repo: string, mainSha: string, job: any, checkDir?: string): { cmd?: string; ok: boolean; out: string; why?: string } => {
+	const cmd = landCheckCmd(repo, mainSha);
 	if (!cmd) return { ok: true, out: "" };
 	const env = "PATH=node_modules/.bin:$PATH PYTHONDONTWRITEBYTECODE=1";
-	const wt = realOr(job.worktree);
+	const wt = realOr(checkDir ?? job.worktree);
 	let r;
 	if (job.contained) {
 		const name = job.contained.name;
 		if (spawnSync(CONTAINER, ["inspect", name], { timeout: 30_000 }).status !== 0)
-			return { cmd, ok: true, out: "", why: `check not run: container ${name} is gone` };
-		r = spawnSync(CONTAINER, ["exec", "--uid", String(process.getuid()), "--gid", String(process.getgid()), "-w", wt, name, "sh", "-c", `export ${env}; ${cmd}`], { encoding: "utf8", timeout: CHECK_MS });
+			return { cmd, ok: false, out: "", why: `check failed: required container ${name} is absent` };
+		r = spawnSync(CONTAINER, ["exec", "--uid", String(process.getuid()), "--gid", String(process.getgid()), "-w", realOr(job.worktree), name, "sh", "-c", `export ${env}; ${cmd}`], { encoding: "utf8", timeout: CHECK_MS });
 	} else r = spawnSync("sh", ["-c", `export ${env}; ${cmd}`], { cwd: wt, encoding: "utf8", timeout: CHECK_MS });
 	const out = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim().split("\n").slice(-30).join("\n");
 	if (r.error?.code === "ETIMEDOUT") return { cmd, ok: false, out, why: `the check ran over ${CHECK_MS / 1000} s` };
@@ -249,18 +253,8 @@ export const landJob = (store, job, at = Date.now()) => {
 		const onto = sgit(repo, ["symbolic-ref", "--short", "HEAD"]);
 		if (!onto.ok) return { ok: false, reason: `${tilde(repo)} has no branch checked out (detached HEAD)` };
 		const main = onto.out;
-		if (!noWt) {
-			const mainNow = refSha(repo, `refs/heads/${main}`);
-			const chk = mainNow ? landCheck(repo, mainNow, job) : { ok: true, out: "" };
-			checked = chk;
-			if (!chk.ok) return { ok: false, reason: `${chk.why} (${chk.cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept\n${chk.out}` };
-		}
-		// Nothing writes the job's git dir or worktree from here on.
-		if (own && job.contained) removeContainer(job);
-		// The branch is read at one tip, and main fast-forwards to the sha the rebase of that tip made, not to whatever the
-		// branch name says by then (a contained worker can write its branch).
-		const tip = own ? jobRef(own, `refs/heads/${branch}`) : refSha(repo, `refs/heads/${branch}`);
 		const mainSha = refSha(repo, `refs/heads/${main}`);
+		const tip = own ? jobRef(own, `refs/heads/${branch}`) : refSha(repo, `refs/heads/${branch}`);
 		if (!tip || !mainSha) return { ok: false, reason: `cannot read ${branch}${own ? ` in ${tilde(own)}` : ""} or ${main} in ${tilde(repo)}` };
 		const c = fresh(repo, own ? [mainSha] : [mainSha, tip], { bare: false, prefix: "rexcel-land-" });
 		try {
@@ -286,6 +280,37 @@ export const landJob = (store, job, at = Date.now()) => {
 				}
 				const rebased = refSha(c.dir, "HEAD");
 				if (!rebased) return { ok: false, reason: `rebasing ${branch} gave no commit; ${branch} is kept` };
+				// Validate the EXACT combined post-rebase candidate before touching main; retain branch on any failure.
+				const cmd = landCheckCmd(repo, mainSha);
+				if (cmd) {
+					if (job.contained) {
+						// Contained jobs must validate inside their required container; if base moved (rebased !== tip),
+						// the container worktree is stale relative to the combined candidate — fail closed.
+						if (rebased !== tip) {
+							checked = { cmd, ok: false, out: "", why: `base ${main} moved (${short(mainSha)}); contained job cannot validate rebased combined candidate` };
+							return { ok: false, reason: `${checked.why} (${cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept` };
+						}
+						const chk = landCheck(repo, mainSha, job);
+						checked = chk;
+						if (!chk.ok) return { ok: false, reason: `${chk.why} (${chk.cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept\n${chk.out}` };
+					} else {
+						const chk = landCheck(repo, mainSha, job, c.dir);
+						checked = chk;
+						if (!chk.ok) return { ok: false, reason: `${chk.why} (${chk.cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept\n${chk.out}` };
+					}
+				}
+				// Re-check that base did not move while validation ran; fail closed and retain branch if it did.
+				const mainAfterCheck = refSha(repo, `refs/heads/${main}`);
+				if (mainAfterCheck !== mainSha) {
+					return { ok: false, reason: `${main} moved during check (${short(mainSha)} -> ${short(mainAfterCheck ?? "")}); re-run land to validate combined candidate; ${branch} is kept` };
+				}
+				// Nothing writes the job's git dir or worktree from here on.
+				if (own && job.contained) removeContainer(job);
+				if (own) {
+					// Re-verify contained branch tip did not change before container stopped.
+					const tipAfter = jobRef(own, `refs/heads/${branch}`);
+					if (tipAfter !== tip) return { ok: false, reason: `${branch} changed during check (${short(tip)} -> ${short(tipAfter ?? "")}); ${branch} is kept` };
+				}
 				const touched = new Set(cg(["diff", "--no-ext-diff", "--name-only", "--no-renames", `${mainSha}..${rebased}`]).out.split("\n").filter(Boolean));
 				const both = dirtyPaths(repo).filter((p) => touched.has(p) || p === DIRTY_UNREADABLE);
 				if (both.length) return { ok: false, reason: `uncommitted changes in ${tilde(repo)} to ${both.join(", ")}, which the job changed; ${branch} is kept` };
