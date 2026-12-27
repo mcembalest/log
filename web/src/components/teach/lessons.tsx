@@ -45,7 +45,7 @@ export default function Lessons({ topic }: { topic: Topic }) {
     <div className="overflow-x-auto rounded-lg border bg-white p-1" tabIndex={0} aria-label="How threads work together">
       <picture>
         <source media="(max-width: 600px)" srcSet={phoneMapUrl} />
-        <img src={mapUrl} className="mx-auto w-full max-w-[760px]" alt="Human principals work through apps into Log, where requests, support, and context flow between threads over time" />
+        <img src={mapUrl} className="mx-auto w-full max-w-[760px]" alt="One human across devices and accounts accessing Log via browser web UI over Tailscale private mesh and opt-in scoped MCP, where Pi Durable defines thread histories and Rex defines the work multiplex" />
       </picture>
     </div>
     <figcaption className="mt-2 text-sm text-muted-foreground">Start at Main and organize work into rooms and artifacts. Every node carries its own conversation, messages cross branches, and temporary workers return results to the thread that asked.</figcaption>
