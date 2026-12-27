@@ -18,6 +18,7 @@ import {
 import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, Minus, Pause, Play, Plus, Table2 } from "lucide-react"
 import { ActivePlacesStrip } from "@/components/ActivePlacesStrip"
 import { openArtifact } from "@/components/ArtifactCard"
+import { BrandMark, BrandMarkSvg } from "@/components/BrandMarks"
 import {
   buildMeshGraph,
   layoutThoughtCards,
@@ -41,6 +42,8 @@ import {
 } from "@/components/explorer/OrganigramPanels"
 import { RoomLocalChart } from "@/components/explorer/RoomLocalChart"
 import { formatTruncationNotice, useSheaf } from "@/components/explorer/sheaf-layout"
+import { EDGE_GRAMMAR } from "@/components/explorer/visual-grammar"
+import { markerId, VisualGrammarDefs, VisualGrammarLegend } from "@/components/explorer/VisualGrammarSvg"
 import type { Live, Todo } from "@/components/TodoModal"
 import { TZ } from "@/lib/instance"
 import { projectObligations, type ObligationTone, type OwnerObligations } from "@/lib/obligations"
@@ -80,10 +83,12 @@ interface AnimPacket {
   dur: number
 }
 
+type VisualTone = "accent" | "alert" | "ink" | "request" | "support" | "scope"
+
 interface AnimRipple {
   x: number
   y: number
-  tone: "accent" | "alert" | "ink"
+  tone: VisualTone
   r: number
   maxR: number
   alpha: number
@@ -115,14 +120,22 @@ const fmtClock = (ms: number): string => {
   }
 }
 
-const kindTone = (kind: MeshPacketKind | "think"): "accent" | "alert" | "ink" => {
-  if (kind === "mcp" || kind === "think") return "accent"
-  if (kind === "ask" || kind === "worker") return "alert"
+const kindTone = (kind: MeshPacketKind | "think"): VisualTone => {
+  if (kind === "think") return "accent"
+  if (kind === "mcp") return "scope"
+  if (kind === "ask" || kind === "worker") return "request"
+  if (kind === "report") return "support"
   return "ink"
 }
 
-const toneVar = (tone: "accent" | "alert" | "ink"): string =>
-  tone === "accent" ? "var(--mesh-accent)" : tone === "alert" ? "var(--mesh-alert)" : "var(--mesh-ink)"
+const toneVar = (tone: VisualTone): string => {
+  if (tone === "accent") return "var(--mesh-accent)"
+  if (tone === "alert") return "var(--mesh-alert)"
+  if (tone === "request") return "var(--mesh-request)"
+  if (tone === "support") return "var(--mesh-support)"
+  if (tone === "scope") return "var(--mesh-scope)"
+  return "var(--mesh-ink)"
+}
 
 const estimateThoughtHeight = (headline: string, text: string, width: number): number => {
   const charsPerLine = Math.max(22, Math.floor((width - 22) / 6.7))
@@ -716,9 +729,21 @@ export function OrganigramView({
   const edgeVisible = (lk: MeshLink): { dim: boolean; emph: boolean } => {
     const focusHit = !focusId || lk.from === focusId || lk.to === focusId
     let filterHit = true
-    if (filter === "mcp") filterHit = lk.kind === "mcp" || lk.kind === "host" || lk.kind === "device" || lk.kind === "pwa" || lk.kind === "historical"
-    else if (filter === "mail") filterHit = lk.kind === "mail" || lk.kind === "worker"
-    else if (filter === "think") filterHit = false
+    if (filter === "mcp") {
+      filterHit =
+        lk.kind === "mcp" ||
+        lk.kind === "scoped-read" ||
+        lk.kind === "scoped-send" ||
+        lk.kind === "direct" ||
+        lk.kind === "host" ||
+        lk.kind === "device" ||
+        lk.kind === "pwa" ||
+        lk.kind === "historical"
+    } else if (filter === "mail") {
+      filterHit = lk.kind === "mail" || lk.kind === "worker"
+    } else if (filter === "think") {
+      filterHit = false
+    }
     return { dim: !focusHit || !filterHit, emph: Boolean(focusId && focusHit && filterHit) }
   }
 
@@ -978,6 +1003,41 @@ export function OrganigramView({
         />
       ) : (
         <>
+      {/* Multi-principal activity strip renders ONLY when >1 distinct human principals exist */}
+      {isCompactStage && graph.principals.length > 1 && (
+        <div
+          className="flex flex-wrap items-center gap-3 border-b border-border/60 bg-background/80 px-2.5 py-1.5 text-[11px]"
+          aria-label="Human principal activity"
+          data-principal-strip="horizontal"
+        >
+          <span className="font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground">Principals</span>
+          {graph.principals.map((pb) => (
+            <span
+              key={pb.principal.principalId ?? "unattributed"}
+              className="inline-flex items-center gap-1.5"
+              title={`${pb.principal.roleLabel}: ${pb.principal.observedCount} observed`}
+            >
+              <span className="font-medium text-foreground">{pb.principal.roleLabel}</span>
+              <svg width={Math.max(12, Math.round(pb.extent * 0.65))} height={12} aria-hidden="true">
+                {pb.hollow ? (
+                  <rect x={0.75} y={0.75} width={10.5} height={10.5} fill="none" stroke="var(--mesh-ink)" strokeWidth={1.5} />
+                ) : (
+                  <rect
+                    x={0}
+                    y={0}
+                    width={Math.max(3, Math.round(pb.extent * 0.65))}
+                    height={12}
+                    fill={pb.hatched ? "var(--mesh-muted)" : "var(--mesh-ink)"}
+                    fillOpacity={pb.hatched ? 0.5 : 0.88}
+                  />
+                )}
+              </svg>
+              <span className="font-mono text-[10px] text-muted-foreground">{pb.principal.observedCount}</span>
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* Compact 390px phone Membrane Boundary Strip (Devices x Accounts) */}
       {isCompactStage && membraneNodes.length > 0 && (
         <div className="mesh-membrane-strip" aria-label="Devices and accounts boundary" data-membrane-strip>
@@ -985,10 +1045,11 @@ export function OrganigramView({
             <button
               key={n.id}
               type="button"
-              className="mesh-membrane-chip"
+              className="mesh-membrane-chip inline-flex items-center gap-1.5"
               data-status={n.status}
               onClick={() => setSelectedId((prev) => (prev === n.id ? null : n.id))}
             >
+              {n.brand && <BrandMark name={n.brand} size={14} />}
               <span>{n.label}</span>
             </button>
           ))}
@@ -1014,6 +1075,7 @@ export function OrganigramView({
           role="img"
           aria-label="Log live organigram and membrane"
         >
+          <VisualGrammarDefs prefix="org-vg" />
           <g transform={`translate(${view.tx.toFixed(1)}, ${view.ty.toFixed(1)}) scale(${view.scale.toFixed(3)})`}>
             {/* Zones */}
             <g>
@@ -1023,11 +1085,76 @@ export function OrganigramView({
                 LOG ORGANIGRAM
               </text>
 
+              {/* Multi-principal rail renders ONLY when >1 distinct human principals exist */}
+              {!isCompactStage && graph.principals.length > 1 && (
+                <g data-principal-rail="vertical">
+                  <rect x={-110} y={54} width={108} height={256} rx={12} className="mesh-zone-fill" />
+                  <text x={-56} y={76} textAnchor="middle" className="mesh-zone-title">
+                    PRINCIPALS
+                  </text>
+                  <text x={-56} y={91} textAnchor="middle" className="mesh-rail-sub">
+                    OBSERVED
+                  </text>
+                  {(() => {
+                    let py = 108
+                    return graph.principals.map((pb) => {
+                      const barY = py + 12
+                      const barH = pb.hollow ? 12 : Math.min(82, pb.extent)
+                      py = barY + barH + 20
+                      const midY = barY + barH / 2
+                      return (
+                        <g key={pb.principal.principalId ?? "unattributed"}>
+                          <title>{`${pb.principal.roleLabel}: ${pb.principal.observedCount} observed events`}</title>
+                          <text x={-98} y={barY - 4} className="mesh-rail-sub">
+                            {pb.principal.roleLabel}
+                          </text>
+                          {pb.hollow ? (
+                            <rect
+                              x={-98}
+                              y={barY}
+                              width={12}
+                              height={12}
+                              fill="var(--mesh-surface)"
+                              stroke="var(--mesh-ink)"
+                              strokeWidth={1.5}
+                            />
+                          ) : (
+                            <rect
+                              x={-98}
+                              y={barY}
+                              width={12}
+                              height={barH}
+                              fill={pb.hatched ? "url(#org-vg-unattributed-hatch)" : "var(--mesh-ink)"}
+                              stroke={pb.hatched ? "var(--mesh-ink)" : "none"}
+                              strokeWidth={pb.hatched ? 1 : 0}
+                            />
+                          )}
+                          <text x={-80} y={barY + 10} className="mesh-node-sub">
+                            {pb.principal.observedCount}
+                          </text>
+                          {pb.principal.strands.map((st) => {
+                            const target = graph.byId.get(st.targetId)
+                            if (!target) return null
+                            return (
+                              <path
+                                key={`${pb.principal.principalId ?? "u"}-${st.targetId}`}
+                                d={`M -86 ${midY.toFixed(1)} C 40 ${midY.toFixed(1)} ${(target.x - 130).toFixed(1)} ${target.y.toFixed(1)} ${target.x.toFixed(1)} ${target.y.toFixed(1)}`}
+                                className="mesh-principal-strand"
+                              />
+                            )
+                          })}
+                        </g>
+                      )
+                    })
+                  })()}
+                </g>
+              )}
+
               {!isCompactStage && (
                 <>
                   <rect x={734} y={54} width={222} height={552} rx={12} className="mesh-zone-fill" />
                   <text x={845} y={76} textAnchor="middle" className="mesh-zone-title">
-                    ACCOUNTS
+                    APPS
                   </text>
                   {graph.accountsSplitY !== null && (
                     <>
@@ -1039,12 +1166,13 @@ export function OrganigramView({
                   )}
 
                   <rect x={1000} y={54} width={164} height={552} rx={12} className="mesh-zone-fill" />
-                  <text x={1082} y={76} textAnchor="middle" className="mesh-zone-title">
-                    DEVICES
-                  </text>
-                  <text x={1082} y={91} textAnchor="middle" className="mesh-rail-sub">
-                    DECLARED LINKS
-                  </text>
+                  <g>
+                    <title>Tailscale private mesh connecting devices and hosts</title>
+                    <BrandMarkSvg name="tailscale" x={1038} y={64} size={14} color="var(--mesh-muted)" />
+                    <text x={1090} y={75} textAnchor="middle" className="mesh-zone-title">
+                      DEVICES
+                    </text>
+                  </g>
                 </>
               )}
             </g>
@@ -1057,15 +1185,40 @@ export function OrganigramView({
                 if (!a || !b) return null
                 if (isCompactStage && (a.external || b.external)) return null
                 const state = edgeVisible(lk)
+                const mId = markerId("org-vg", lk.flowKind)
+                const grammar = EDGE_GRAMMAR[lk.flowKind]
                 return (
-                  <path
-                    key={lk.id}
-                    d={quadPath(a, b, lk.bend)}
-                    className="mesh-edge"
-                    data-kind={lk.kind}
-                    data-dim={state.dim}
-                    data-emph={state.emph}
-                  />
+                  <g key={lk.id}>
+                    <path
+                      d={quadPath(a, b, lk.bend)}
+                      className={`mesh-edge mesh-edge--${lk.flowKind}${lk.declared ? " mesh-edge--declared" : ""}`}
+                      data-kind={lk.kind}
+                      data-flow={lk.flowKind}
+                      data-declared={lk.declared ? "true" : undefined}
+                      data-dim={state.dim}
+                      data-emph={state.emph}
+                      markerEnd={mId ? `url(#${mId})` : undefined}
+                    />
+                    {lk.declared ? (
+                      <circle
+                        cx={a.x}
+                        cy={a.y}
+                        r={3}
+                        fill="var(--mesh-surface)"
+                        stroke="var(--mesh-muted)"
+                        strokeWidth={1.3}
+                        opacity={state.dim ? 0.15 : 0.65}
+                      />
+                    ) : grammar.startDot === "filled" ? (
+                      <circle
+                        cx={a.x}
+                        cy={a.y}
+                        r={2.8}
+                        fill={grammar.strokeVar}
+                        opacity={state.dim ? 0.15 : 0.88}
+                      />
+                    ) : null}
+                  </g>
                 )
               })}
               {showOverlaps &&
@@ -1157,12 +1310,32 @@ export function OrganigramView({
                         />
                         {n.zone === "hub" && <circle cx={n.x} cy={n.y} r={n.r + 4.5} className="mesh-node-ring" />}
                         <circle cx={n.x} cy={n.y} r={n.r} className="mesh-node-body" />
-                        <text x={n.x} y={n.y - (n.cid ? 3 : 0)} textAnchor="middle" dominantBaseline="central" className="mesh-node-label">
+                        {n.brand && (
+                          <BrandMarkSvg
+                            name={n.brand}
+                            x={n.x - 9}
+                            y={n.y - n.r + 5}
+                            size={18}
+                            color={n.brand === "rex" ? "var(--mesh-ink)" : undefined}
+                          />
+                        )}
+                        <text
+                          x={n.x}
+                          y={n.brand ? n.y + 4 : n.y - (n.cid ? 3 : 0)}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          className="mesh-node-label"
+                        >
                           {n.label}
                         </text>
                         {n.cid && (
-                          <text x={n.x} y={n.y + 11} textAnchor="middle" dominantBaseline="central" className="mesh-node-badge">
+                          <text x={n.x} y={n.brand ? n.y + 17 : n.y + 11} textAnchor="middle" dominantBaseline="central" className="mesh-node-badge">
                             {n.metrics && n.metrics.turns > 0 ? `${n.metrics.turns}t` : `#${n.cid}`}
+                          </text>
+                        )}
+                        {!n.cid && n.sub && (
+                          <text x={n.x} y={n.y + 16} textAnchor="middle" dominantBaseline="central" className="mesh-node-badge">
+                            {n.sub}
                           </text>
                         )}
                         {bucket && bucket.openCount > 0 && (
@@ -1196,12 +1369,44 @@ export function OrganigramView({
                           height={h}
                           rx={n.shape === "device" || n.shape === "room" ? 6 : h / 2}
                           className="mesh-node-body"
+                          style={n.configError ? { stroke: "var(--mesh-alert)", strokeWidth: 2 } : undefined}
                         />
-                        <text x={n.x} y={n.sub ? n.y - 6 : n.y} textAnchor="middle" dominantBaseline="central" className="mesh-node-label">
+                        {n.brand && (
+                          <BrandMarkSvg
+                            name={n.brand}
+                            x={n.x - w / 2 + 8}
+                            y={n.y - 8}
+                            size={16}
+                            color="var(--mesh-ink)"
+                          />
+                        )}
+                        {n.secondaryBrand && (
+                          <BrandMarkSvg
+                            name={n.secondaryBrand}
+                            x={n.x + w / 2 - 22}
+                            y={n.y - 7}
+                            size={14}
+                            mono
+                            color="var(--mesh-ink)"
+                          />
+                        )}
+                        <text
+                          x={n.brand && !n.secondaryBrand ? n.x + 9 : n.x}
+                          y={n.sub ? n.y - 6 : n.y}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          className="mesh-node-label"
+                        >
                           {n.label}
                         </text>
                         {n.sub && (
-                          <text x={n.x} y={n.y + 9} textAnchor="middle" dominantBaseline="central" className="mesh-node-sub">
+                          <text
+                            x={n.brand && !n.secondaryBrand ? n.x + 9 : n.x}
+                            y={n.y + 9}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            className="mesh-node-sub"
+                          >
                             {n.sub}
                           </text>
                         )}
@@ -1361,8 +1566,11 @@ export function OrganigramView({
         </>
       )}
 
-      {/* Expandable Live Wire Log footer */}
+      {/* Expandable Live Wire Log footer + Unified Visual Grammar Legend */}
       <footer className="mesh-footer">
+        <div className="border-b border-border/50 px-3.5 py-1.5">
+          <VisualGrammarLegend />
+        </div>
         <button
           type="button"
           className="mesh-wire-bar"

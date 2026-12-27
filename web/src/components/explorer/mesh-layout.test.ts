@@ -147,6 +147,74 @@ describe("mesh-layout", () => {
     expect(g.overlaps.length).toBe(1)
   })
 
+  test("separates read vs send MCP edges, flags send-without-read config errors, removes PWA/LogGPT/LogClaude display labels, and builds honest principal bars", () => {
+    const snap: MeshSnapshot = {
+      at: 1_700_000_000_000,
+      lastEntryId: 400,
+      organs: { log: 10, mesh: 90, ui: 20 },
+      clients: [
+        { id: "loggpt", threads: [1, 90], send: [90], readOnly: false },
+        { id: "log-claude", threads: [1, 90], send: [], readOnly: true },
+        { id: "broken-send", threads: [], send: [90], readOnly: false },
+      ],
+      events: [],
+    }
+    const sheaf: SheafData = {
+      since: 0,
+      now: 1_700_000_000_000,
+      days: 7,
+      root: 1,
+      nodes: [
+        { id: 1, title: "Main", home: null, room: true, state: "idle", turns: [], turnCount: 10, usd: 0.5, lastAt: 1, openTodos: 0, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+      ],
+      workers: [],
+      edges: [],
+      clients: [
+        { id: "log-web", label: "Log web", kind: "web", status: "connected", readOnly: false, threads: [1], send: [1], evidence: [], lastAt: 1, eventCount: 40 },
+        { id: "loggpt", label: "loggpt", kind: "mcp", status: "connected", readOnly: false, threads: [1, 90], send: [90], evidence: [], lastAt: 1, eventCount: 10 },
+      ],
+      counts: { nodes: 1, rooms: 1, edges: 0, workers: 0, gated: 0, running: 0, queued: 0, clients: 2 },
+    }
+    const g = buildMeshGraph(snap, {}, sheaf)
+
+    // Clean product names + brand marks; stored clientId stays stable; zero PWA/LogGPT/LogClaude display text.
+    const gpt = g.byId.get("loggpt")
+    expect(gpt?.label).toBe("ChatGPT")
+    expect(gpt?.brand).toBe("chatgpt")
+    expect(gpt?.clientId).toBe("loggpt")
+
+    const claude = g.byId.get("log-claude")
+    expect(claude?.label).toBe("Claude")
+    expect(claude?.brand).toBe("claude")
+
+    expect(g.byId.get("rexcel")?.label).toBe("Rex")
+    expect(g.byId.get("rexcel")?.brand).toBe("rex")
+    expect(g.byId.get("1")?.brand).toBe("log")
+
+    for (const n of g.nodes) {
+      expect(n.label).not.toMatch(/\bpwa\b|loggpt|logclaude/i)
+      expect(n.sub ?? "").not.toMatch(/\bpwa\b|loggpt|logclaude/i)
+    }
+
+    // Read and send are always two separate paths on active RW grant.
+    const gptRead = g.links.filter((l) => l.from === "loggpt" && l.flowKind === "scoped-read")
+    const gptSend = g.links.filter((l) => l.from === "loggpt" && l.flowKind === "scoped-send")
+    expect(gptRead.length).toBe(1)
+    expect(gptSend.length).toBe(1)
+
+    // Read-only grant gets scoped-read only (no scoped-send).
+    expect(g.links.filter((l) => l.from === "log-claude" && l.flowKind === "scoped-read").length).toBe(1)
+    expect(g.links.filter((l) => l.from === "log-claude" && l.flowKind === "scoped-send").length).toBe(0)
+
+    // Send without read flags a config error and emits NO active send edge.
+    const broken = g.byId.get("broken-send")
+    expect(broken?.configError).toBeTruthy()
+    expect(g.links.filter((l) => l.from === "broken-send" && l.flowKind === "scoped-send").length).toBe(0)
+
+    // Single-human Log omits invented multi-principal rails (e389587).
+    expect(g.principals.length).toBe(0)
+  })
+
   test("formats scope labels cleanly without middot chains", () => {
     expect(formatScope([1, 2], [2], false)).toEqual({ read: "read #1, #2", send: "send #2" })
     expect(formatScope([1, 2, 3, 4], [], true)).toEqual({ read: "read 4 threads", send: "read-only" })

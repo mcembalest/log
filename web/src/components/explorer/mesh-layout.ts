@@ -2,6 +2,13 @@
 // placement for the native Topos Mesh lens. Zero DOM or React imports so layout invariants are unit-testable.
 
 import type { MereoOverlap, OmegaTruth, SheafClient, SheafData, SheafNode } from "@/components/explorer/sheaf-layout"
+import {
+  classifyFlowKind,
+  inferClientBrand,
+  type BrandMarkName,
+  type EdgeKind,
+  type PrincipalBarLayout,
+} from "@/components/explorer/visual-grammar"
 
 export type MeshPacketKind = "mcp" | "ask" | "report" | "fyi" | "worker"
 
@@ -50,7 +57,7 @@ export interface MeshDeviceSpec {
   label: string
   sub?: string
   role?: string
-  links: { to: string; kind: "device" | "pwa" }[]
+  links: { to: string; kind: "device" | "pwa" | "direct" }[]
 }
 
 export interface MeshSnapshot {
@@ -67,7 +74,18 @@ export interface MeshSnapshot {
 export type MeshZone = "core" | "hub" | "organ" | "room" | "worker" | "external" | "host" | "unconnected" | "device"
 export type MeshShape = "circle" | "room" | "pill" | "device"
 export type MeshNodeStatus = "active" | "thinking" | "idle" | "readonly" | "historical" | "unconnected"
-export type MeshLinkKind = "mcp" | "host" | "device" | "pwa" | "mail" | "worker" | "historical" | "overlap"
+export type MeshLinkKind =
+  | "mcp"
+  | "scoped-read"
+  | "scoped-send"
+  | "host"
+  | "device"
+  | "pwa"
+  | "direct"
+  | "mail"
+  | "worker"
+  | "historical"
+  | "overlap"
 
 export type TruthCounts = Record<OmegaTruth, number>
 
@@ -100,7 +118,11 @@ export interface MeshNode {
   status: MeshNodeStatus
   scopeRead?: string
   scopeSend?: string
+  /** Set when send is configured without read (config error — no active send edge emitted). */
+  configError?: string
   clientId?: string
+  brand?: BrandMarkName
+  secondaryBrand?: BrandMarkName
   metrics?: MeshNodeMetrics
 }
 
@@ -109,6 +131,8 @@ export interface MeshLink {
   from: string
   to: string
   kind: MeshLinkKind
+  /** Unified visual grammar flow type (request, support, handoff, context, direct, scoped-read, scoped-send, unconnected, hierarchy). */
+  flowKind: EdgeKind
   bend: number
   /** True for configured device↔account topology (declared, not observed MCP attribution). */
   declared?: boolean
@@ -126,6 +150,7 @@ export interface MeshGraph {
   nodes: MeshNode[]
   links: MeshLink[]
   overlaps: MeshLink[]
+  principals: PrincipalBarLayout[]
   byId: Map<string, MeshNode>
   roomOf: Map<number, number>
   hasUnconnectedAccounts: boolean
@@ -302,11 +327,26 @@ const inferMeshThreadId = (
   return best
 }
 
-const prettyClientLabel = (id: string): { label: string; sub: string } => {
-  const lower = id.toLowerCase()
-  if (lower === "loggpt") return { label: "GPT", sub: `${id} :4749` }
-  if (lower === "log-claude") return { label: "Claude", sub: `${id} :4749` }
-  return { label: id, sub: ":4749" }
+const prettyClientLabel = (id: string): { label: string; sub: string; brand?: BrandMarkName; secondaryBrand?: BrandMarkName } => {
+  const inferred = inferClientBrand(id, undefined, "mcp")
+  return {
+    label: inferred.productName,
+    sub: ":4749",
+    brand: inferred.brand ?? undefined,
+    secondaryBrand: inferred.secondaryBrand,
+  }
+}
+
+const cleanDisplaySub = (raw?: string): string | undefined => {
+  if (!raw) return undefined
+  const stripped = raw
+    .replace(/\blog\s*pwa\b/gi, "Log web")
+    .replace(/\s*\/\s*pwa\b/gi, "")
+    .replace(/\bpwa\b/gi, "web")
+    .replace(/\bloggpt\b/gi, "MCP")
+    .replace(/\blog-?claude\b/gi, "MCP")
+    .trim()
+  return stripped || undefined
 }
 
 export function buildMeshGraph(
@@ -385,6 +425,7 @@ export function buildMeshGraph(
       r: 33,
       cid: 1,
       room: true,
+      brand: "log",
       status: "active",
       metrics: metricsOf(1),
     },
@@ -482,8 +523,9 @@ export function buildMeshGraph(
   const workersId = mergedOrgans.workers ? String(mergedOrgans.workers) : undefined
   nodes.push({
     id: "rexcel",
-    label: "Rexcel",
-    role: "Internal compute rail (containers and background jobs)",
+    label: "Rex",
+    sub: "workers",
+    role: "Internal compute rail (Rex containers and background workers)",
     vsm: "Compute",
     zone: "worker",
     shape: "circle",
@@ -491,12 +533,19 @@ export function buildMeshGraph(
     y: 404,
     r: 28,
     external: false,
+    brand: "rex",
     status: "idle",
   })
 
   // Build Accounts rail (x = 846): bind configured accounts against live mcp-grants clients,
   // append any unmatched live clients, and separate active vs unconnected accounts cleanly.
-  const activeAccounts: { node: Omit<MeshNode, "x" | "y">; target: string; linkKind: MeshLinkKind }[] = []
+  const activeAccounts: {
+    node: Omit<MeshNode, "x" | "y">
+    target: string
+    readTarget?: string
+    grant?: MeshClientGrant
+    linkKind: MeshLinkKind
+  }[] = []
   const unconnectedAccounts: { node: Omit<MeshNode, "x" | "y">; target?: string; linkKind?: MeshLinkKind }[] = []
   const claimedClients = new Set<string>()
 
@@ -505,13 +554,15 @@ export function buildMeshGraph(
       const grantKey = spec.clientId ?? spec.id
       const grant = clientById.get(grantKey)
       if (grant) claimedClients.add(grant.id)
+      const inferred = inferClientBrand(grantKey, spec.label, spec.kind)
+      const safeLabel = inferred.brand ? inferred.productName : spec.label.replace(/\bloggpt\b/gi, "ChatGPT").replace(/\blog-?claude\b/gi, "Claude")
 
       if (spec.kind === "host") {
         activeAccounts.push({
           node: {
             id: spec.id,
             label: clipText(spec.label, 20),
-            sub: clipText(spec.sub ?? "API host", 22),
+            sub: clipText(cleanDisplaySub(spec.sub) ?? "API host", 22),
             role: spec.role ?? `${spec.label} model host`,
             zone: "host",
             shape: "pill",
@@ -519,6 +570,7 @@ export function buildMeshGraph(
             w: 170,
             h: 42,
             external: true,
+            brand: inferred.brand ?? undefined,
             status: "active",
           },
           target: spec.target === "mesh" ? meshNodeId : (spec.target ?? "1"),
@@ -526,43 +578,50 @@ export function buildMeshGraph(
         })
       } else if (grant) {
         const scope = formatScope(grant.threads, grant.send, grant.readOnly)
+        const sendWithoutRead = grant.send.length > 0 && grant.threads.length === 0
         const target =
           spec.target === "mesh"
             ? meshNodeId
             : spec.target ?? (grant.send.includes(meshCid ?? -1) ? meshNodeId : String(grant.send[0] ?? grant.threads[0] ?? meshNodeId))
+        const readTarget = grant.threads.includes(1) ? "1" : target
         activeAccounts.push({
           node: {
             id: grant.id,
-            label: clipText(spec.label, 20),
-            sub: clipText(spec.sub ?? `${grant.id} :4749`, 22),
-            role: spec.role ?? `${spec.label} scoped MCP client`,
+            label: clipText(safeLabel, 20),
+            sub: sendWithoutRead ? "config error" : grant.readOnly ? "read-only" : undefined,
+            role: spec.role ?? `${safeLabel} scoped MCP client`,
             zone: "external",
             shape: "pill",
             r: 24,
             w: 170,
             h: 42,
             external: true,
+            brand: inferred.brand ?? undefined,
             status: grant.readOnly ? "readonly" : "active",
             scopeRead: scope.read,
-            scopeSend: scope.send,
+            scopeSend: sendWithoutRead ? "send without read (invalid)" : scope.send,
+            ...(sendWithoutRead ? { configError: "Send grant configured without read grant; send edge suppressed." } : {}),
             clientId: grant.id,
           },
           target,
+          readTarget,
+          grant,
           linkKind: "mcp",
         })
       } else {
         unconnectedAccounts.push({
           node: {
             id: spec.id,
-            label: clipText(spec.label, 20),
-            sub: clipText(spec.sub ?? "unconnected", 22),
-            role: spec.role ?? `${spec.label} (not connected)`,
+            label: clipText(safeLabel, 20),
+            sub: clipText(cleanDisplaySub(spec.sub) ?? "unconnected", 22),
+            role: spec.role ?? `${safeLabel} (not connected)`,
             zone: "unconnected",
             shape: "pill",
             r: 20,
             w: 170,
             h: 36,
             external: true,
+            brand: inferred.brand ?? undefined,
             status: "unconnected",
           },
         })
@@ -575,29 +634,35 @@ export function buildMeshGraph(
     if (claimedClients.has(grant.id)) continue
     const pretty = prettyClientLabel(grant.id)
     const scope = formatScope(grant.threads, grant.send, grant.readOnly)
+    const sendWithoutRead = grant.send.length > 0 && grant.threads.length === 0
     const target = grant.send.includes(meshCid ?? -1)
       ? meshNodeId
       : grant.send.length > 0
         ? String(grant.send[0])
         : meshNodeId
+    const readTarget = grant.threads.includes(1) ? "1" : target
     activeAccounts.push({
       node: {
         id: grant.id,
         label: clipText(pretty.label, 20),
-        sub: clipText(grant.readOnly ? "read-only" : pretty.sub, 22),
-        role: grant.readOnly ? `${grant.id} scoped MCP client (read-only)` : `${grant.id} scoped MCP client`,
+        sub: clipText(sendWithoutRead ? "config error" : grant.readOnly ? "read-only" : pretty.sub, 22),
+        role: grant.readOnly ? `${pretty.label} scoped MCP client (read-only)` : `${pretty.label} scoped MCP client`,
         zone: "external",
         shape: "pill",
         r: 24,
         w: 170,
         h: 42,
         external: true,
+        brand: pretty.brand,
         status: grant.readOnly ? "readonly" : "active",
         scopeRead: scope.read,
-        scopeSend: scope.send,
+        scopeSend: sendWithoutRead ? "send without read (invalid)" : scope.send,
+        ...(sendWithoutRead ? { configError: "Send grant configured without read grant; send edge suppressed." } : {}),
         clientId: grant.id,
       },
       target,
+      readTarget,
+      grant,
       linkKind: "mcp",
     })
   }
@@ -609,10 +674,11 @@ export function buildMeshGraph(
     if (/duet/i.test(sc.id) || /duet/i.test(sc.label)) continue
     const histThreads = sc.historicalThreads ?? sc.threads
     const histLabel = histThreads.length > 0 ? `${histThreads.length} past ${histThreads.length === 1 ? "thread" : "threads"}` : "historical"
+    const inferred = inferClientBrand(sc.id, sc.label, "mcp")
     activeAccounts.push({
       node: {
         id: sc.id,
-        label: clipText(sc.label || sc.id, 20),
+        label: clipText(inferred.brand ? inferred.productName : sc.label || sc.id, 20),
         sub: "historical (no grant)",
         role: `Historical MCP client (${histLabel}, no active grant)`,
         zone: "external",
@@ -621,6 +687,7 @@ export function buildMeshGraph(
         w: 170,
         h: 40,
         external: true,
+        brand: inferred.brand ?? undefined,
         status: "historical",
         scopeRead: histLabel,
         scopeSend: "no active grant",
@@ -666,18 +733,42 @@ export function buildMeshGraph(
   let curY = acctStartY
   const links: MeshLink[] = []
   const linkKeys = new Set<string>()
-  const addLink = (from: string, to: string, kind: MeshLinkKind, bend = 0, declared = false) => {
+  const addLink = (
+    from: string,
+    to: string,
+    kind: MeshLinkKind,
+    bend = 0,
+    declared = false,
+    flowOverride?: EdgeKind,
+  ) => {
     if (from === to) return
     const key = `${from}->${to}:${kind}`
     if (linkKeys.has(key)) return
     linkKeys.add(key)
-    links.push({ id: key, from, to, kind, bend, ...(declared ? { declared: true } : {}) })
+    const flowKind = flowOverride ?? classifyFlowKind(kind === "mail" ? "hierarchy" : kind)
+    links.push({ id: key, from, to, kind, flowKind, bend, ...(declared ? { declared: true } : {}) })
   }
 
   activeAccounts.forEach((item, idx) => {
     nodes.push({ ...item.node, x: acctX, y: curY })
     const bend = item.linkKind === "host" ? 0.22 : idx === 0 ? 0.14 : idx === 1 ? 0.04 : -0.08
-    addLink(item.node.id, item.target, item.linkKind, bend)
+    if (item.linkKind === "mcp" && item.grant) {
+      // Read and send are always two separate paths (never one double-headed arrow).
+      // If send is configured without read, emit NO active send edge.
+      const hasRead = item.grant.threads.length > 0
+      const hasSend = !item.grant.readOnly && item.grant.send.length > 0
+      if (hasRead) {
+        addLink(item.node.id, item.readTarget ?? item.target, "scoped-read", bend - 0.08, false, "scoped-read")
+        if (hasSend) {
+          addLink(item.node.id, item.target, "scoped-send", bend + 0.08, false, "scoped-send")
+        }
+      }
+    } else if (item.linkKind === "historical") {
+      // Historical clients have no active grant; do not draw an active gate edge.
+      addLink(item.node.id, item.target, "historical", bend, true, "unconnected")
+    } else {
+      addLink(item.node.id, item.target, item.linkKind, bend)
+    }
     curY += activeStep
   })
 
@@ -719,9 +810,9 @@ export function buildMeshGraph(
     {
       id: "dev-phone",
       label: "Phone",
-      sub: "Log PWA",
-      role: "Mobile client reaching Log and Mesh directly",
-      links: [{ to: "mesh", kind: "pwa" }],
+      sub: "Log web",
+      role: "Mobile browser reaching Log web UI directly",
+      links: [{ to: "mesh", kind: "direct" }],
     },
   ]
 
@@ -733,19 +824,21 @@ export function buildMeshGraph(
 
   const nodeIdsNow = new Set(nodes.map((n) => n.id))
   deviceSpecs.forEach((dev, i) => {
+    const isWebDev = dev.links.some((l) => l.kind === "pwa" || l.kind === "direct") || /web|pwa/i.test(dev.sub ?? "")
     nodes.push({
       id: dev.id,
       label: dev.label,
-      sub: dev.sub,
-      role: dev.role ?? dev.label,
+      sub: cleanDisplaySub(dev.sub)?.replace(/^iPhone\s+/i, "") ?? (isWebDev ? "web" : undefined),
+      role: (dev.role ?? dev.label).replace(/\bpwa\b/gi, "web UI"),
       zone: "device",
       shape: "device",
       x: devX,
       y: devYs[i] ?? 334,
       r: 24,
-      w: 118,
-      h: 46,
+      w: isWebDev ? 144 : 124,
+      h: 48,
       external: true,
+      ...(isWebDev ? { brand: "chrome" as BrandMarkName, secondaryBrand: "log" as BrandMarkName } : {}),
       status: "active",
     })
     nodeIdsNow.add(dev.id)
@@ -755,8 +848,9 @@ export function buildMeshGraph(
     dev.links.forEach((lk, j) => {
       const target = lk.to === "mesh" ? meshNodeId : lk.to
       if (!nodeIdsNow.has(target)) return
-      const bend = lk.kind === "pwa" ? -0.52 : (j - (dev.links.length - 1) / 2) * 0.08
-      addLink(dev.id, target, lk.kind, bend, true)
+      const isDirect = lk.kind === "pwa" || lk.kind === "direct"
+      const bend = isDirect ? -0.52 : (j - (dev.links.length - 1) / 2) * 0.08
+      addLink(dev.id, target, lk.kind, bend, true, isDirect ? "direct" : "hierarchy")
     })
   })
 
@@ -781,17 +875,22 @@ export function buildMeshGraph(
 
   const byId = new Map(nodes.map((n) => [n.id, n]))
 
-  // Attach honest TruthCounts (read != incorporated) from /api/explorer/sheaf edges onto matching intranet links.
+  // Attach honest TruthCounts (read != incorporated) & dominant observed flow kind from /api/explorer/sheaf edges.
   if (sheaf?.edges?.length) {
-    const pairTruths = new Map<string, { from: string; to: string; truths: TruthCounts; count: number }>()
+    const pairTruths = new Map<
+      string,
+      { from: string; to: string; truths: TruthCounts; count: number; kinds: Partial<Record<EdgeKind, number>> }
+    >()
     for (const e of sheaf.edges) {
       const fromId = byId.has(String(e.from)) ? String(e.from) : String(roomOf.get(e.from) ?? 1)
       const toId = byId.has(String(e.to)) ? String(e.to) : String(roomOf.get(e.to) ?? 1)
       if (fromId === toId || !byId.has(fromId) || !byId.has(toId)) continue
       const key = `${fromId}->${toId}`
-      const cur = pairTruths.get(key) ?? { from: fromId, to: toId, truths: emptyTruthCounts(), count: 0 }
+      const cur = pairTruths.get(key) ?? { from: fromId, to: toId, truths: emptyTruthCounts(), count: 0, kinds: {} }
       cur.truths[e.truth] = (cur.truths[e.truth] ?? 0) + 1
       cur.count += 1
+      const fk = classifyFlowKind(e.kind)
+      cur.kinds[fk] = (cur.kinds[fk] ?? 0) + 1
       pairTruths.set(key, cur)
     }
     for (const bundle of pairTruths.values()) {
@@ -808,6 +907,16 @@ export function buildMeshGraph(
         existing.truths = merged
         existing.edgeCount = (existing.edgeCount ?? 0) + bundle.count
         existing.settled = isBundleSettled(merged)
+        // Promote resting structural link to dominant observed flow kind when observed request/support/handoff exists.
+        if (existing.kind === "mail") {
+          const req = bundle.kinds.request ?? 0
+          const sup = bundle.kinds.support ?? 0
+          const hnd = bundle.kinds.handoff ?? 0
+          if (req > 0 && req >= sup && req >= hnd) existing.flowKind = "request"
+          else if (sup > 0 && sup >= hnd) existing.flowKind = "support"
+          else if (hnd > 0) existing.flowKind = "handoff"
+          else existing.flowKind = "context"
+        }
       }
     }
   }
@@ -833,11 +942,16 @@ export function buildMeshGraph(
       from: a,
       to: b,
       kind: "overlap",
+      flowKind: ov.kind === "todo" ? "request" : "context",
       bend: ov.kind === "todo" ? 0.18 : -0.18,
       overlapKind: ov.kind,
       overlapLabel: ov.label,
     })
   }
+
+  // Single-human Log does not split activity into invented multi-principal rails (e389587).
+  // Multi-principal bar layout (`layoutPrincipalBars`) stays opt-in for genuinely multi-principal views.
+  const principals: PrincipalBarLayout[] = []
 
   // Filter links so both endpoints always exist.
   const validLinks = links.filter((l) => byId.has(l.from) && byId.has(l.to))
@@ -849,6 +963,7 @@ export function buildMeshGraph(
     nodes,
     links: validLinks,
     overlaps,
+    principals,
     byId,
     roomOf,
     hasUnconnectedAccounts: unconnectedAccounts.length > 0,

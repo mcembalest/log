@@ -795,12 +795,12 @@ export const sheaf = ({
 			incidentThreads.add(e.to);
 		}
 
-		// 7b. Real boundary clients: built-in Log web / PWA + public grant metadata (never tokens/hashes) + observed MCP provenance.
+		// 7b. Real boundary clients: built-in Log web UI + public grant metadata (never tokens/hashes) + observed MCP provenance.
 		// Strictly separate CURRENT authorization (`threads`, `send`) from historical-only provenance (`historicalThreads`).
 		const clients: SheafClient[] = [
 			{
 				id: "log-web",
-				label: "Log web / PWA",
+				label: "Log web",
 				kind: "web",
 				status: "connected",
 				readOnly: false,

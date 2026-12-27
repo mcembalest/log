@@ -8,6 +8,7 @@ import { openArtifact } from "@/components/ArtifactCard"
 import { buildRoomChartLayout, type RoomChartNode, type RoomChartStub } from "@/components/explorer/room-chart-layout"
 import { formatTruncationNotice, useSheaf } from "@/components/explorer/sheaf-layout"
 import { quadPath } from "@/components/explorer/mesh-layout"
+import { markerId, VisualGrammarDefs } from "@/components/explorer/VisualGrammarSvg"
 import { closeAll } from "@/lib/modals"
 
 type Selection =
@@ -202,6 +203,7 @@ export function RoomLocalChart({
               role="img"
               aria-label={`${layout.title} room local topos`}
             >
+              <VisualGrammarDefs prefix="room-vg" />
               {/* Exterior rail headers */}
               {layout.stubs.some((s) => s.side === "left") && (
                 <text x={106} y={26} textAnchor="middle" className="mesh-zone-title">
@@ -262,17 +264,21 @@ export function RoomLocalChart({
               <g data-room-crossing-edges>
                 {layout.crossingBundles.map((b) => {
                   const emph = isEdgeHighlighted(b.fromId, b.toId)
+                  const flowKind = b.crossing === "in" ? "request" : "support"
+                  const mId = markerId("room-vg", flowKind)
                   return (
                     <path
                       key={b.id}
                       data-crossing-bundle={b.id}
                       data-crossing-count={b.count}
                       d={quadPath({ x: b.fromX, y: b.fromY }, { x: b.toX, y: b.toY }, b.bend)}
-                      className="mesh-edge"
+                      className={`mesh-edge mesh-edge--${flowKind}`}
                       data-kind={b.crossing === "in" ? "mcp" : "ask"}
+                      data-flow={flowKind}
                       data-dim={!emph}
                       data-emph={selectedId != null && emph}
                       strokeDasharray={b.settled ? undefined : "5 3"}
+                      markerEnd={mId ? `url(#${mId})` : undefined}
                     />
                   )
                 })}

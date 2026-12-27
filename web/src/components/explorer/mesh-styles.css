@@ -12,6 +12,11 @@
   --mesh-surface-2: var(--surface-2, var(--card, #f7f7f5));
   --mesh-ink: var(--fg, var(--foreground, #141414));
   --mesh-muted: var(--muted-foreground, var(--muted, #5c5c56));
+  --mesh-rule: #cdd2d5;
+  --mesh-rule-strong: #8a949b;
+  --mesh-request: #c04a22;
+  --mesh-support: #0d6e66;
+  --mesh-scope: #2b5c8f;
   --mesh-border: var(--border, color-mix(in oklab, var(--mesh-ink) 16%, transparent));
   --mesh-accent: var(--accent-ink, var(--circuit-accent, #007854));
   --mesh-alert: var(--alert, var(--circuit-alert, #c81e1e));
@@ -27,6 +32,14 @@
   --mesh-alert-soft: color-mix(in oklab, var(--mesh-alert) 10%, var(--mesh-surface));
   --mesh-card-bg: color-mix(in oklab, var(--mesh-surface-2) 94%, transparent);
   --mesh-shadow: 0 6px 20px color-mix(in oklab, var(--mesh-ink) 10%, transparent);
+}
+
+:where(.dark, [data-theme="dark"], .dark .log-mesh, [data-theme="dark"] .log-mesh) {
+  --mesh-rule: #364049;
+  --mesh-rule-strong: #6d7982;
+  --mesh-request: #f08a62;
+  --mesh-support: #55bdb1;
+  --mesh-scope: #7fb2e5;
 }
 
 :where(.dark .log-mesh, [data-theme="dark"] .log-mesh) {
@@ -238,71 +251,144 @@
 
 .mesh-edge {
   fill: none;
-  stroke: var(--mesh-border);
-  stroke-width: 1.25;
+  stroke: var(--mesh-rule-strong);
+  stroke-width: 1.5;
   stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
   transition: opacity 160ms ease, stroke-width 160ms ease;
 }
 
+.mesh-edge--request {
+  stroke: var(--mesh-request);
+  stroke-width: 2.5;
+  opacity: 0.88;
+}
+
+.mesh-edge--support {
+  stroke: var(--mesh-support);
+  stroke-width: 2.5;
+  opacity: 0.88;
+}
+
+.mesh-edge--handoff {
+  stroke: var(--mesh-ink);
+  stroke-width: 3.5;
+  opacity: 0.86;
+}
+
+.mesh-edge--context {
+  stroke: var(--mesh-ink);
+  stroke-width: 2;
+  opacity: 0.72;
+}
+
+.mesh-edge--direct,
+.mesh-edge[data-kind="direct"],
+.mesh-edge[data-kind="pwa"] {
+  stroke: var(--mesh-ink);
+  stroke-width: 2.25;
+  opacity: 0.84;
+}
+
+.mesh-edge--scoped-read,
+.mesh-edge[data-kind="scoped-read"] {
+  stroke: var(--mesh-scope);
+  stroke-width: 1.75;
+  stroke-dasharray: 4 3.5;
+  opacity: 0.82;
+}
+
+.mesh-edge--scoped-send,
+.mesh-edge[data-kind="scoped-send"],
 .mesh-edge[data-kind="mcp"] {
-  stroke: var(--mesh-accent);
-  stroke-width: 1.5;
-  opacity: 0.56;
+  stroke: var(--mesh-scope);
+  stroke-width: 2.25;
+  opacity: 0.88;
+}
+
+.mesh-edge--unconnected,
+.mesh-edge[data-kind="historical"] {
+  stroke: var(--mesh-muted);
+  stroke-width: 1.75;
+  stroke-dasharray: 2 5;
+  opacity: 0.62;
+}
+
+.mesh-edge--hierarchy,
+.mesh-edge[data-kind="hierarchy"],
+.mesh-edge[data-kind="mail"] {
+  stroke: var(--mesh-rule-strong);
+  stroke-width: 1.75;
+  opacity: 0.64;
 }
 
 .mesh-edge[data-kind="host"] {
   stroke: var(--mesh-ink);
-  stroke-width: 1.25;
-  stroke-dasharray: 4 3;
-  opacity: 0.46;
-}
-
-.mesh-edge[data-kind="pwa"] {
-  stroke: var(--mesh-accent);
-  stroke-width: 1.25;
-  stroke-dasharray: 3 4;
-  opacity: 0.44;
-}
-
-.mesh-edge[data-kind="device"] {
-  stroke: var(--mesh-muted);
-  stroke-width: 1.1;
-  opacity: 0.36;
-}
-
-.mesh-edge[data-kind="worker"] {
-  stroke: var(--mesh-muted);
-  stroke-width: 1.2;
+  stroke-width: 1.5;
   stroke-dasharray: 4 3;
   opacity: 0.54;
 }
 
-.mesh-edge[data-kind="historical"] {
+.mesh-edge[data-kind="device"] {
   stroke: var(--mesh-muted);
-  stroke-width: 1.1;
-  stroke-dasharray: 1 3.5;
-  opacity: 0.42;
+  stroke-width: 1.35;
+  opacity: 0.45;
+}
+
+.mesh-edge[data-kind="worker"] {
+  stroke: var(--mesh-request);
+  stroke-width: 1.85;
+  stroke-dasharray: 4 3;
+  opacity: 0.74;
+}
+
+.mesh-edge--declared,
+.mesh-edge[data-declared="true"] {
+  opacity: 0.45;
 }
 
 .mesh-edge[data-kind="overlap"] {
-  stroke: var(--mesh-accent);
+  stroke: var(--mesh-scope);
   stroke-width: 1.3;
   stroke-dasharray: 2 3;
   opacity: 0.58;
 }
 
 .mesh-edge[data-kind="overlap"][data-ov="todo"] {
-  stroke: var(--mesh-alert);
-  opacity: 0.54;
+  stroke: var(--mesh-request);
+  opacity: 0.64;
 }
 
 .mesh-edge[data-dim="true"] {
-  opacity: 0.12;
+  opacity: 0.15;
 }
 
 .mesh-edge[data-emph="true"] {
-  opacity: 0.92;
-  stroke-width: 1.9;
+  opacity: 0.96;
+  stroke-width: 2.6;
+}
+
+.mesh-principal-strand {
+  fill: none;
+  stroke: var(--mesh-muted);
+  stroke-width: 1.25;
+  opacity: 0.55;
+  vector-effect: non-scaling-stroke;
+}
+
+.mesh-pill[data-tone="request"] {
+  border-color: color-mix(in oklab, var(--mesh-request) 45%, var(--mesh-border));
+  color: var(--mesh-request);
+}
+
+.mesh-pill[data-tone="support"] {
+  border-color: color-mix(in oklab, var(--mesh-support) 45%, var(--mesh-border));
+  color: var(--mesh-support);
+}
+
+.mesh-pill[data-tone="scope"] {
+  border-color: color-mix(in oklab, var(--mesh-scope) 45%, var(--mesh-border));
+  color: var(--mesh-scope);
 }
 
 /* Nodes */
@@ -861,7 +947,11 @@
 }
 
 .mesh-card[data-kind="ask"] {
-  border-left: 2.5px solid var(--mesh-alert);
+  border-left: 2.5px solid var(--mesh-request);
+}
+
+.mesh-card[data-kind="report"] {
+  border-left: 2.5px solid var(--mesh-support);
 }
 
 .mesh-card-meta {
@@ -876,6 +966,9 @@
 
 .mesh-card-tag[data-tone="accent"] { color: var(--mesh-accent); }
 .mesh-card-tag[data-tone="alert"] { color: var(--mesh-alert); }
+.mesh-card-tag[data-tone="request"] { color: var(--mesh-request); }
+.mesh-card-tag[data-tone="support"] { color: var(--mesh-support); }
+.mesh-card-tag[data-tone="scope"] { color: var(--mesh-scope); }
 
 /* ----------------------------------------------------------- wire footer */
 
@@ -1021,8 +1114,13 @@
 
 @media (max-width: 680px) {
   .mesh-bar {
-    padding: 6px 10px;
-    gap: 6px;
+    padding: 5px 8px;
+    gap: 4px 6px;
+  }
+
+  .mesh-wire-bar,
+  .mesh-ins-head button {
+    min-height: 40px;
   }
 
   .mesh-stage {
@@ -1030,13 +1128,15 @@
   }
 
   .mesh-inspector {
+    position: fixed;
     top: auto;
     left: 8px;
     right: 8px;
     bottom: 8px;
     width: auto;
     max-width: none;
-    max-height: 76%;
+    max-height: 76vh;
+    z-index: 40;
   }
 
   .mesh-thought-card {
