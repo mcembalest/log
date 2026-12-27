@@ -73,6 +73,7 @@ import { drivers, notReady, signedIn, warmAccounts } from "./harness/drivers.ts"
 import { isThreadMuted } from "./server/activity.ts";
 import { conf, importOld } from "./server/config.ts";
 import { configRoutes } from "./server/config-api.ts";
+import { makeSidebarAiComplete } from "./server/sidebar-ai.ts";
 import { agyAdapter, NEON_KEY_PRICES, neonPlan, PLANS, writePlugin } from "./harness/agy.ts";
 import { quotaReport, recordQuota } from "./usage/quota.ts";
 import { createOverview } from "./usage/overview.ts";
@@ -802,6 +803,7 @@ const secretsView = secrets(home, {
 const workspaceTree = () => ({ root: root.id, rooms: artifacts.rooms(), artifacts: artifacts.list() });
 const configApi = configRoutes({
 	home, json, body, sender, watchers: listenerStore, tree: workspaceTree, threadTitle: (id) => (id === root.id ? "main" : artifacts.title(id)), currentModel: () => modelName(model),
+	sidebarAiComplete: makeSidebarAiComplete({ models, activeModel: () => model, isTripped: (p) => failover?.isTripped(p) ?? false }),
 	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath, workerReady: { ap: hasKey(AP_KEY_ITEM), personal: hasKey(PERSONAL_KEY_ITEM) }, geminiReady: { ap: hasKey(AP_GEMINI_KEY_ITEM), personal: hasKey(PERSONAL_GEMINI_KEY_ITEM) } })),
 	refuse: (set) => {
 		const m = set["threads.model"] === undefined ? undefined : resolveModelChoice(String(set["threads.model"]), { authPath, home });

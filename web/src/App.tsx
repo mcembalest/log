@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ChatArea, Dress, PlainToggle, Region, useRootId, useWear } from "@/components/Clothes"
-import { AppWindowMac, ChevronRight, Maximize2, Minimize2 } from "lucide-react"
+import { AppWindowMac, ChevronRight, Maximize2, Minimize2, PanelLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -16,11 +16,14 @@ import { configChanged } from "@/components/settings/config"
 import { eventsUrl } from "@/lib/push"
 import { artifactEvent } from "@/components/ArtifactCard"
 import { ModalStack } from "@/components/Modals"
-import { SYSTEMS } from "@/components/systems"
+import { SidebarIcon } from "@/components/SidebarIcon"
+import { SidebarModal } from "@/components/SidebarModal"
 import { ToFlipWord, type TodosToposFace } from "@/components/ToFlipWord"
 import { useMobile } from "@/lib/mobile"
 import { RawBar, RawLog, useRaw } from "@/components/RawView"
-import { type Modal, openModal, useModals } from "@/lib/modals"
+import { closeAll, LIBRARY, type Modal, openModal, parse as parseModalHash, useModals } from "@/lib/modals"
+import { activeSidebarId, type ActiveModalShape, type SidebarItem } from "@/lib/sidebar-config"
+import { useSidebar } from "@/lib/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { initialDraft, submit, Composer } from "@/components/Composer"
 import { Replies } from "@/components/Message"
@@ -272,49 +275,101 @@ function ExpandButton() {
 }
 
 const retry = () => void fetch("/api/retry", { method: "POST" })
-// The four surfaces in the sidebar and phone tab bar (components/systems), each opening its shell directly.
+// The configurable sidebar and phone tab bar (lib/sidebar), defaulting to the four canonical surfaces.
 // Todos (⟲ Topos) carries the number of gates waiting on the user and overdue items (/api/needs), or a ring of progress.
 const isToposModal = (top: Modal | undefined): boolean =>
   top?.kind === "topos" || top?.kind === "artifacts" || top?.kind === "artifact" || top?.kind === "explore"
 
-const surfaceOf = (top: Modal): (typeof SYSTEMS)[number]["name"] | undefined => {
-  switch (top.kind) {
-    case "topos":
-    case "artifacts":
-    case "artifact":
-    case "explore":
+const modalShapeOf = (entry: { hash: string; modal: Modal } | undefined): ActiveModalShape | undefined => {
+  if (!entry) return undefined
+  const m = entry.modal
+  return {
+    kind: m.kind,
+    hash: entry.hash,
+    ...("tab" in m && m.tab ? { tab: m.tab } : {}),
+    ...("focus" in m && m.focus ? { focus: m.focus } : {}),
+    ...("roomId" in m && m.roomId ? { roomId: m.roomId } : {}),
+    ...("id" in m && m.id !== undefined ? { id: m.id } : {}),
+    ...("path" in m && m.path ? { path: m.path } : {}),
+    ...("span" in m && m.span ? { span: m.span } : {}),
+    ...("topic" in m && m.topic ? { topic: m.topic } : {}),
+  }
+}
+
+const openSidebarItem = (item: SidebarItem) => {
+  const t = item.target
+  switch (t.kind) {
+    case "main":
+      closeAll()
+      return
     case "todos":
-    case "todo":
-      return "Todos"
+      openModal({ kind: "todos" })
+      return
+    case "topos":
+      openModal({ kind: "topos", tab: t.tab, focus: t.focus, roomId: t.roomId })
+      return
+    case "library":
+      openModal({ kind: "file", path: LIBRARY })
+      return
+    case "system":
+      openModal({ kind: "system", tab: t.tab })
+      return
+    case "usage":
+      openModal({ kind: "cost", span: t.span })
+      return
+    case "artifact":
+      openModal({ kind: "artifact", id: t.id })
+      return
     case "file":
+      openModal({ kind: "file", path: t.path })
+      return
+    case "hash": {
+      const m = parseModalHash(t.hash)
+      if (m) openModal(m)
+      return
+    }
+    case "url":
+      window.open(t.url, "_blank", "noopener,noreferrer")
+      return
+  }
+}
+
+const legacySystemName = (item: SidebarItem): string | undefined => {
+  switch (item.target.kind) {
+    case "todos":
+      return "Todos"
+    case "library":
       return "Library"
     case "system":
-    case "memory":
-    case "sheet":
-    case "secrets":
-      return "System"
-    case "cost":
-    case "q":
-      return "Usage"
-    case "teach":
-      return top.topic === "explorer" || top.topic === "artifacts" || top.topic === "todos" ? "Todos" : top.topic === "library" ? "Library" : top.topic === "usage" ? "Usage" : "System"
+      return !item.target.tab ? "System" : undefined
+    case "usage":
+      return !item.target.span ? "Usage" : undefined
     default:
       return undefined
   }
 }
-const lights = (top: Modal, x: (typeof SYSTEMS)[number]) => surfaceOf(top) === x.name
 
-function SystemButton({ name, todos, face }: { name: (typeof SYSTEMS)[number]["name"]; todos: Todo[]; face?: TodosToposFace }) {
-  const s = SYSTEMS.find((x) => x.name === name)!
+function SidebarNavButton({ item, todos, face }: { item: SidebarItem; todos: Todo[]; face?: TodosToposFace }) {
+  const isTodos = item.target.kind === "todos"
   // Overdue items (a due date passed) count with the gates, as /api/needs counts them.
-  const gates = name === "Todos" ? gatesOf(todos).length + overdueOf(todos).filter((t) => !gatesOf([t]).length).length : 0
+  const gates = isTodos ? gatesOf(todos).length + overdueOf(todos).filter((t) => !gatesOf([t]).length).length : 0
   const done = todos.filter((t) => t.status === "done").length
-  const working = name === "Todos" && !gates && todos.length > 0 && done < todos.length
-  const displayName = name === "Todos" ? (face === "topos" ? "Topos" : "Todos") : name
+  const working = isTodos && !gates && todos.length > 0 && done < todos.length
+  const displayName = isTodos && item.label === "Todos" ? (face === "topos" ? "Topos" : "Todos") : item.label
   const label = gates ? `${displayName}: ${gates} waiting on you` : working ? `${displayName}: ${done} of ${todos.length} done` : displayName
+  const sysName = legacySystemName(item)
   return (
-    <Button variant="ghost" size="icon" onClick={() => openModal(s.modal)} title={name === "Todos" ? `${label} (Todos ⟲ Topos)` : label} aria-label={label} data-system={name} className="relative shrink-0 rounded-full text-muted-foreground">
-      <s.Icon />
+    <Button
+      variant="ghost"
+      size="icon"
+      onClick={() => openSidebarItem(item)}
+      title={isTodos && item.label === "Todos" ? `${label} (Todos ⟲ Topos)` : label}
+      aria-label={label}
+      data-system={sysName}
+      data-sidebar-item={item.id}
+      className="relative shrink-0 rounded-full text-muted-foreground"
+    >
+      <SidebarIcon name={item.icon} />
       {gates > 0 && (
         <span className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-amber-500 px-1 text-[10px] leading-none font-semibold text-white tabular-nums ring-2 ring-background">
           {gates}
@@ -325,6 +380,26 @@ function SystemButton({ name, todos, face }: { name: (typeof SYSTEMS)[number]["n
           <Ring value={done / todos.length} />
         </span>
       )}
+    </Button>
+  )
+}
+
+function SidebarCustomizeButton({ onClick, compact }: { onClick: () => void; compact?: boolean }) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon"
+      onClick={onClick}
+      title="Customize sidebar"
+      aria-label="Customize sidebar"
+      data-sidebar-customize
+      className={cn(
+        "shrink-0 rounded-full text-muted-foreground/75 transition-colors hover:bg-muted hover:text-foreground",
+        compact ? "size-8" : "size-8",
+      )}
+    >
+      <PanelLeft className="size-3.5" />
     </Button>
   )
 }
@@ -419,7 +494,15 @@ export default function App() {
   const compact = mobile && short
   // the system whose window is on top lights up in the rail (with pages, the page beside it)
   const stack = useModals()
-  const top = stack.at(-1)?.modal
+  const topEntry = stack.at(-1)
+  const top = topEntry?.modal
+  const sidebar = useSidebar()
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const activeNavId = useMemo(
+    () => activeSidebarId(sidebar.visibleItems, modalShapeOf(topEntry)),
+    [sidebar.visibleItems, topEntry],
+  )
+  const todosFace: TodosToposFace = isToposModal(top) ? "topos" : "todos"
   const tabBar = mobile && !short
   const rail = !mobile
   const inWindow = useInWindow()
@@ -480,11 +563,14 @@ export default function App() {
             compact && "pt-[calc(env(safe-area-inset-top)+0.25rem)] pb-1",
           )}
         >
-          {/* The four surfaces (Todos ⟲ Topos, Library, System, Usage): labeled rail down the left on desktop,
-              four-tab bar under the composer on upright phones, and split around log on short landscape phones. */}
+          {/* Programmable navigation surfaces (default: Todos ⟲ Topos, Library, System, Usage): labeled rail down
+              the left on desktop, adaptive tab bar under the composer on upright phones, and compact header on short landscape phones. */}
           {!tabBar && !rail && (
-            <div className={cn("absolute top-[env(safe-area-inset-top)] bottom-0 left-2 flex items-center", inWindow && "bottom-auto left-20 h-10")}>
-              <SystemButton name="Todos" todos={todos} face={isToposModal(top) ? "topos" : "todos"} />
+            <div className={cn("absolute top-[env(safe-area-inset-top)] bottom-0 left-2 flex items-center gap-0.5", inWindow && "bottom-auto left-20 h-10")}>
+              {sidebar.visibleItems[0] && (
+                <SidebarNavButton item={sidebar.visibleItems[0]} todos={todos} face={todosFace} />
+              )}
+              <SidebarCustomizeButton compact onClick={() => setSidebarOpen(true)} />
             </div>
           )}
           <Contact connected={connected} compact={compact} busy={live.busy} step={live.busy ? currentStep(messages) : undefined} />
@@ -493,9 +579,9 @@ export default function App() {
           <div className={cn("absolute top-[env(safe-area-inset-top)] right-2 bottom-0 flex items-center", inWindow && "bottom-auto h-10")}>
             {!tabBar && !rail && (
               <>
-                <SystemButton name="Library" todos={todos} />
-                <SystemButton name="System" todos={todos} />
-                <SystemButton name="Usage" todos={todos} />
+                {sidebar.visibleItems.slice(1, 4).map((item) => (
+                  <SidebarNavButton key={item.id} item={item} todos={todos} face={todosFace} />
+                ))}
               </>
             )}
             <QuickJump todos={todos} />
@@ -507,16 +593,27 @@ export default function App() {
         </header>
         <div className="flex min-h-0 flex-1">
         {rail && (
-          <nav aria-label="Systems" className="flex w-19 shrink-0 flex-col items-center gap-3 border-r pt-4">
-            {SYSTEMS.map((x) => {
-              const face: TodosToposFace = isToposModal(top) ? "topos" : "todos"
-              return (
-                <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[11px] text-muted-foreground transition-colors data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
-                  <SystemButton name={x.name} todos={todos} face={face} />
-                  {x.name === "Todos" ? <ToFlipWord face={face} /> : x.name}
-                </div>
-              )
-            })}
+          <nav aria-label="Systems" data-sidebar-rail className="flex w-19 shrink-0 flex-col items-center border-r">
+            <div className="flex w-full flex-1 flex-col items-center gap-3 overflow-y-auto pt-4 pb-3">
+              {sidebar.visibleItems.map((item) => {
+                const isFlipTodos = item.target.kind === "todos" && item.label === "Todos"
+                return (
+                  <div
+                    key={item.id}
+                    data-on={activeNavId === item.id || undefined}
+                    className="flex w-full flex-col items-center px-1 text-center text-[11px] text-muted-foreground transition-colors data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground"
+                  >
+                    <SidebarNavButton item={item} todos={todos} face={todosFace} />
+                    <span className="max-w-full truncate">
+                      {isFlipTodos ? <ToFlipWord face={todosFace} /> : item.label}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="flex w-full shrink-0 justify-center border-t border-border/60 py-2.5">
+              <SidebarCustomizeButton onClick={() => setSidebarOpen(true)} />
+            </div>
           </nav>
         )}
         <div className="relative flex min-w-0 flex-1 flex-col">
@@ -548,16 +645,27 @@ export default function App() {
           {!rawOn && <Region where="bottom" />}
           <Composer input={input} busy={live.busy} replying={replying} onCancelReply={cancelReply} />
           {tabBar && (
-            <nav aria-label="Systems" className="mt-1 grid grid-cols-4 pb-[max(env(safe-area-inset-bottom),0.25rem)] group-has-[textarea:focus]/foot:hidden">
-              {SYSTEMS.map((x) => {
-                const face: TodosToposFace = isToposModal(top) ? "topos" : "todos"
-                return (
-                  <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[10px] leading-tight text-muted-foreground data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
-                    <SystemButton name={x.name} todos={todos} face={face} />
-                    <span>{x.name === "Todos" ? <ToFlipWord face={face} /> : x.name}</span>
-                  </div>
-                )
-              })}
+            <nav aria-label="Systems" data-sidebar-tabbar className="mt-1 flex items-center gap-1 pb-[max(env(safe-area-inset-bottom),0.25rem)] group-has-[textarea:focus]/foot:hidden">
+              <div className="flex min-w-0 flex-1 items-center overflow-x-auto">
+                {sidebar.visibleItems.map((item) => {
+                  const isFlipTodos = item.target.kind === "todos" && item.label === "Todos"
+                  return (
+                    <div
+                      key={item.id}
+                      data-on={activeNavId === item.id || undefined}
+                      className="flex min-w-14 flex-1 flex-col items-center px-0.5 text-[10px] leading-tight text-muted-foreground data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground"
+                    >
+                      <SidebarNavButton item={item} todos={todos} face={todosFace} />
+                      <span className="max-w-16 truncate">
+                        {isFlipTodos ? <ToFlipWord face={todosFace} /> : item.label}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="flex shrink-0 items-center border-l border-border/60 pl-1">
+                <SidebarCustomizeButton compact onClick={() => setSidebarOpen(true)} />
+              </div>
             </nav>
           )}
         </footer>
@@ -565,6 +673,7 @@ export default function App() {
         </div>
       </Dress>
       <InfoHost target={info} turns={turns} onClose={closeInfo} />
+      <SidebarModal open={sidebarOpen} onClose={() => setSidebarOpen(false)} />
     </Replies.Provider>
     {/* Outside Replies: an artifact's thread has its own Reply and Info. */}
     <ModalStack md={viewerMarkdown} todos={todos} send={submit} jump={t.jump} connected={connected} busy={live.busy} step={live.busy ? currentStep(messages) : undefined} />

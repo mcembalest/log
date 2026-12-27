@@ -20,6 +20,13 @@ import {
 	type VisualScheme,
 } from "../web/src/lib/visual-tokens.ts";
 import {
+	isDefaultSidebar,
+	normalizeSidebarItems,
+	parseSidebarConfig,
+	type SidebarItem,
+} from "../web/src/lib/sidebar-config.ts";
+import { runSidebarAi, type SidebarAiComplete } from "./sidebar-ai.ts";
+import {
 	applyConfig,
 	type ApplyOutcome,
 	type Ask,
@@ -57,6 +64,8 @@ type Options = {
 	// Private schemes from <instanceDir>/schemes.json (defaults to installation.ts); injectable for tests.
 	instanceSchemes?: readonly VisualScheme[];
 	instanceDefaultScheme?: string;
+	// Optional fast LLM completion callback for POST /api/sidebar/ai.
+	sidebarAiComplete?: SidebarAiComplete;
 };
 export type SyncStatus = {
 	desired: number;
@@ -351,6 +360,45 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			};
 			res.setHeader("cache-control", "no-store");
 			return o.json(req, res, payload), true;
+		}
+		if (url.pathname === "/api/sidebar" && req.method === "GET") {
+			const raw = conf("visual.sidebar", o.home);
+			const items = parseSidebarConfig(raw);
+			res.setHeader("cache-control", "no-store");
+			return o.json(req, res, {
+				generation: generations(o.home, 1)[0]?.n ?? 0,
+				items,
+				isDefault: isDefaultSidebar(items),
+				raw,
+			}), true;
+		}
+		if (url.pathname === "/api/sidebar/ai" && req.method === "POST") {
+			let payload: { prompt?: unknown; items?: unknown };
+			try {
+				payload = JSON.parse(await o.body(req)) as { prompt?: unknown; items?: unknown };
+			} catch (e) {
+				return fail(e instanceof Error ? e.message : String(e));
+			}
+			const prompt = typeof payload.prompt === "string" ? payload.prompt : "";
+			let current: SidebarItem[];
+			if (payload.items !== undefined) {
+				const norm = normalizeSidebarItems(payload.items);
+				if (!norm.items) return fail(norm.error ?? "invalid sidebar items");
+				current = norm.items;
+			} else {
+				current = parseSidebarConfig(conf("visual.sidebar", o.home));
+			}
+			const tree = o.tree?.();
+			const workspace = tree
+				? {
+					rooms: tree.rooms.filter((r) => r.home != null).map((r) => ({ id: r.id, title: r.title, kind: "room" as const })),
+					artifacts: tree.artifacts.map((a) => ({ id: a.id, title: a.title, kind: "artifact" as const })),
+				}
+				: undefined;
+			const outcome = await runSidebarAi({ prompt, items: current, workspace, complete: o.sidebarAiComplete });
+			if (!outcome.ok) return fail(outcome.error, 400);
+			res.setHeader("cache-control", "no-store");
+			return o.json(req, res, outcome), true;
 		}
 		if (url.pathname === "/api/config/file" && req.method === "GET") {
 			return o.json(req, res, exportConfig(o.home, { full: url.searchParams.get("all") === "1" })), true;
