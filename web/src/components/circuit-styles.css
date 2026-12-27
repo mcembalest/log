@@ -1,0 +1,231 @@
+/*
+ * Codemode circuit styling: ink first, two accents.
+ *
+ *   ink    (--fg / --muted / --border)  deterministic code, structure, SQL algebra, pure ops, copy spiders,
+ *                                        parallel / tensor lattices, baseline wires
+ *   accent (--accent)                    model intelligence (Sys1 / Sys2 / llm_query / recursive frames),
+ *                                        settled return, active hover / causal trace, live flow
+ *   alert  (--alert)                     side-effect writes, errors, Chow / sparse uncertainty gates
+ *
+ * Every circuit root carries `.log-circuit`; tokens resolve on that element, so Log = f(config) cascades in
+ * from any enclosing identity scope (`[data-visual-surface]`, `[data-scheme="..."]`, root tokens.css) and
+ * coexisting scopes on one page each recolor their own circuits. Portaled popovers carry `.log-circuit` too.
+ * The `cx-*` classes and role / multiplicity attributes are unscoped and unlayered: they are this file's own
+ * vocabulary, so they win over Tailwind utilities on the same element; hover states use the cx-hover-* rules.
+ *
+ * Roles:        [data-role="structure"|"model"|"sys1"|"sys2"|"sql"|"gate"|"write"|"error"|"return"|"loop"]
+ * Semantic LOD: [data-lod="schematic"|"compact"|"full"]
+ * Multiplicity: [data-multiplicity="copy"|"parallel-1d"|"tensor-2d"|"tensor-nd"|"sequential"|"recursive"|"sparse"]
+ */
+
+/* ---------------------------------------------------------------- tokens */
+
+/*
+ * Tokens resolve on every scope root, so each `.log-circuit`, `[data-scheme]` and `[data-visual-surface]`
+ * re-derives them from its own identity variables; `:root` supplies defaults for circuit parts that render
+ * outside a circuit root (e.g. tool boxes in the plain string diagram). All zero specificity, ordered below.
+ */
+:where(:root, .log-circuit, [data-scheme], [data-visual-surface]) {
+  /* Host app (shadcn) has no --fg / --surface; Log identity scopes define them. */
+  --circuit-ink: var(--fg, var(--foreground, #141414));
+  --circuit-muted: var(--muted-foreground, #6b6b6b);
+  --circuit-surface: var(--surface, var(--background, #ffffff));
+  --circuit-surface-2: var(--surface-2, color-mix(in oklab, var(--circuit-ink) 4%, var(--circuit-surface)));
+  --circuit-border: var(--border, color-mix(in oklab, var(--circuit-ink) 14%, transparent));
+  /* shadcn's --accent is a neutral hover grey, so outside an identity scope prefer --accent-ink, then our own. */
+  --circuit-accent: var(--accent-ink, #2b59d9);
+  --circuit-alert: var(--alert, #d62728);
+  --circuit-radius: var(--radius, 8px);
+  --circuit-hairline: var(--hairline, 1px);
+  --circuit-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  --circuit-font-body: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+  /* Inner sub-chips (operators, slots, badges) clamp the enclosure radius so tiny parts never turn into pills. */
+  --circuit-radius-inner: clamp(2px, calc(var(--circuit-radius) * 0.5), 5px);
+  --circuit-radius-chip: clamp(3px, calc(var(--circuit-radius) * 0.75), 7px);
+  --circuit-ink-soft: color-mix(in oklab, var(--circuit-ink) 4%, transparent);
+  --circuit-accent-soft: color-mix(in oklab, var(--circuit-accent) 8%, transparent);
+  --circuit-alert-soft: color-mix(in oklab, var(--circuit-alert) 8%, transparent);
+  --role: var(--circuit-ink);
+}
+
+:where(:root.dark, :root[data-theme="dark"], .dark .log-circuit, .log-circuit.dark, [data-theme="dark"] .log-circuit, .dark [data-scheme], .dark [data-visual-surface]) {
+  --circuit-accent: var(--accent-ink, #8aa8ff);
+  --circuit-alert: var(--alert, #ff6b6b);
+}
+
+/* Inside an explicit Log identity / scheme scope, --accent and --muted are the identity's own colors. */
+:where([data-visual-surface], [data-scheme], [data-visual-surface] .log-circuit, [data-scheme] .log-circuit) {
+  --circuit-muted: var(--muted, var(--muted-foreground, #6b6b6b));
+  --circuit-accent: var(--accent, var(--accent-ink, #2b59d9));
+}
+
+.log-circuit {
+  font-family: var(--circuit-font-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.log-circuit .font-mono,
+.cx-mono {
+  font-family: var(--circuit-font-mono);
+}
+
+/* ------------------------------------------------------------------ roles */
+
+[data-role="structure"],
+[data-role="sql"],
+[data-role="loop"] {
+  --role: var(--circuit-ink);
+}
+[data-role="model"],
+[data-role="sys1"],
+[data-role="sys2"],
+[data-role="return"] {
+  --role: var(--circuit-accent);
+}
+[data-role="gate"],
+[data-role="write"],
+[data-role="error"] {
+  --role: var(--circuit-alert);
+}
+
+/* ------------------------------------------------------- SVG paint classes */
+
+.cx-s-ink { stroke: var(--circuit-ink); }
+.cx-s-muted { stroke: var(--circuit-muted); }
+.cx-s-border { stroke: var(--circuit-border); }
+.cx-s-accent { stroke: var(--circuit-accent); }
+.cx-s-alert { stroke: var(--circuit-alert); }
+.cx-s-role { stroke: var(--role); }
+
+.cx-f-ink { fill: var(--circuit-ink); }
+.cx-f-muted { fill: var(--circuit-muted); }
+.cx-f-surface { fill: var(--circuit-surface); }
+.cx-f-surface-2 { fill: var(--circuit-surface-2); }
+.cx-f-accent { fill: var(--circuit-accent); }
+.cx-f-alert { fill: var(--circuit-alert); }
+.cx-f-role { fill: var(--role); }
+.cx-f-none { fill: none; }
+.cx-f-ink-soft { fill: var(--circuit-ink-soft); }
+.cx-f-accent-soft { fill: var(--circuit-accent-soft); }
+.cx-f-alert-soft { fill: var(--circuit-alert-soft); }
+.cx-f-role-soft { fill: color-mix(in oklab, var(--role) 7%, transparent); }
+
+/* `currentColor` carriers (SVG groups and HTML text alike). */
+.cx-c-ink { color: var(--circuit-ink); }
+.cx-c-muted { color: var(--circuit-muted); }
+.cx-c-accent { color: var(--circuit-accent); }
+.cx-c-alert { color: var(--circuit-alert); }
+.cx-c-role { color: var(--role); }
+
+/* ---------------------------------------------------------- HTML classes */
+
+.cx-bg-surface { background-color: var(--circuit-surface); }
+.cx-bg-surface-2 { background-color: var(--circuit-surface-2); }
+.cx-bg-accent-soft { background-color: var(--circuit-accent-soft); }
+.cx-bg-alert-soft { background-color: var(--circuit-alert-soft); }
+.cx-bg-ink-soft { background-color: var(--circuit-ink-soft); }
+.cx-bg-accent { background-color: var(--circuit-accent); }
+.cx-bg-alert { background-color: var(--circuit-alert); }
+.cx-bg-ink { background-color: var(--circuit-ink); }
+.cx-bd { border-color: var(--circuit-border); }
+.cx-bd-accent { border-color: color-mix(in oklab, var(--circuit-accent) 45%, transparent); }
+.cx-bd-alert { border-color: color-mix(in oklab, var(--circuit-alert) 45%, transparent); }
+.cx-bd-ink { border-color: color-mix(in oklab, var(--circuit-ink) 35%, transparent); }
+.cx-hover-accent:hover { color: var(--circuit-accent); }
+.group:hover .cx-hover-surface-2 { fill: var(--circuit-surface-2); }
+.group:hover .cx-hover-accent-soft { fill: var(--circuit-accent-soft); }
+.cx-hover-bg:hover { background-color: var(--circuit-surface-2); }
+.cx-radius { border-radius: var(--circuit-radius); }
+.cx-radius-inner { border-radius: var(--circuit-radius-inner); }
+.cx-hairline { border-width: var(--circuit-hairline); }
+
+/* Spatial annotation row: primary label left, tabular metric right, quiet secondary line below. */
+.cx-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75em;
+  min-width: 0;
+}
+.cx-row > .cx-primary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-row > .cx-metric {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: var(--circuit-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--circuit-muted);
+}
+.cx-metrics {
+  display: inline-flex;
+  gap: 0.9em;
+  font-family: var(--circuit-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.cx-secondary {
+  color: var(--circuit-muted);
+  font-size: 0.92em;
+}
+
+/* --------------------------------------------- geometry synced to tokens */
+
+/* SVG2 geometry properties: browsers that support CSS `rx` follow the identity radius; others keep the attribute. */
+.cx-node { rx: var(--circuit-radius); ry: var(--circuit-radius); }
+.cx-chip { rx: var(--circuit-radius-chip); ry: var(--circuit-radius-chip); }
+.cx-inner { rx: var(--circuit-radius-inner); ry: var(--circuit-radius-inner); }
+
+/* ----------------------------------------------------------- semantic LOD */
+
+/* Bird's-eye: drop micro-text but keep every multiplicity mark, thickened for legibility. */
+[data-lod="schematic"] .cx-micro,
+.log-circuit[data-lod="schematic"] .cx-micro { display: none; }
+[data-lod="compact"] .cx-full-only,
+.log-circuit[data-lod="compact"] .cx-full-only,
+[data-lod="schematic"] .cx-full-only,
+.log-circuit[data-lod="schematic"] .cx-full-only { display: none; }
+
+/* ------------------------------------------------------------ multiplicity */
+
+[data-multiplicity] { --mult: var(--role); }
+[data-multiplicity] .cx-plate {
+  fill: var(--circuit-surface);
+  stroke: var(--mult);
+}
+[data-multiplicity] .cx-lattice { stroke: var(--mult); fill: none; }
+[data-multiplicity] .cx-mark { stroke: var(--mult); fill: none; }
+[data-multiplicity] .cx-mark-fill { fill: var(--mult); }
+
+/* copy: wire-level Δ spider, always ink (structure, not compute) */
+[data-multiplicity="copy"] { --mult: var(--circuit-ink); }
+/* parallel / tensor lattices are structural ink unless they wrap a model kernel */
+[data-multiplicity="parallel-1d"]:not([data-role="model"], [data-role="sys1"], [data-role="sys2"]),
+[data-multiplicity="tensor-2d"]:not([data-role="model"], [data-role="sys1"], [data-role="sys2"]),
+[data-multiplicity="tensor-nd"]:not([data-role="model"], [data-role="sys1"], [data-role="sys2"]) {
+  --mult: var(--circuit-ink);
+}
+/* recursive frames are model intelligence */
+[data-multiplicity="recursive"] { --mult: var(--circuit-accent); }
+/* sparse: ghost slots stay quiet ink, lit slots + m/N gate carry the alert */
+[data-multiplicity="sparse"] { --mult: var(--circuit-alert); }
+[data-multiplicity="sparse"] .cx-ghost {
+  fill: none;
+  stroke: var(--circuit-muted);
+  stroke-dasharray: 2 2;
+  opacity: 0.55;
+}
+[data-multiplicity="sparse"] .cx-lit {
+  fill: var(--circuit-surface);
+  stroke: var(--circuit-alert);
+}
+[data-multiplicity="sequential"] .cx-relay { stroke: var(--mult); fill: none; }
+
+/* -------------------------------------------------------------- wires */
+
+.cx-wire { stroke: var(--circuit-ink); }
+.cx-wire[data-role="gate"] { stroke: var(--circuit-muted); }
+.cx-wire[data-role="model"] { stroke: var(--circuit-accent); }
+.cx-wire[data-role="return"] { stroke: var(--circuit-accent); }
+.cx-wire[data-active="true"] { stroke: var(--circuit-accent); }

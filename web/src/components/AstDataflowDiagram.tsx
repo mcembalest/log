@@ -9,7 +9,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { cn } from "cn"
 import { SqlCompoundBox, SqlScrollBody, sqlNeedsScroll } from "@/components/SqlWiring"
 import { CodemodeGwernCard, type GwernAnchor } from "@/components/CodemodeGwernCard"
-import { LoopDeckEnclosure } from "@/components/CircuitDepthStack"
+import { CircuitDepthPlates, CopySpiderMark, LoopDeckEnclosure } from "@/components/CircuitDepthStack"
 import { PureChip } from "@/components/CircuitPureChip"
 import {
   BOX_H,
@@ -21,7 +21,7 @@ import {
   type CodemodeSummary,
 } from "@/components/CodemodeBox"
 import type { DataflowNode, JsDataflowGraph } from "@/lib/js-dataflow"
-import { TERM_Y, layoutCircuit, type CircuitLayout } from "@/lib/dataflow-layout"
+import { TERM_Y, layoutCircuit, nodeDepthVariant, renderedMultiplicity, type CircuitLayout } from "@/lib/dataflow-layout"
 import {
   TOUCH_PICK_BELOW,
   lodForScale,
@@ -33,6 +33,7 @@ import {
   type CircuitRegion,
 } from "@/lib/circuit-subgraph"
 import { useMobile } from "@/lib/mobile"
+import "./circuit-styles.css"
 
 /** Inline mobile diagrams fit inside this height so chat never scrolls inside a circuit. */
 const MOBILE_INLINE_MAX_H = 310
@@ -271,12 +272,12 @@ export function AstDataflowDiagram({
 
   if (!layout) return null
 
-  const retKeysPart = graph.returnKeys.length > 1 ? `{${graph.returnKeys.length} keys}` : ""
-  const retLabel =
-    terminalLabels?.bottom ??
-    (summary?.live
-      ? "running…"
-      : ["return", retKeysPart, summary?.inBytes ? fmtBytes(summary.inBytes) : ""].filter(Boolean).join(" · "))
+  // Terminal labels stay single words; counts and sizes sit beside the terminal as right-hand tabular metrics
+  const retLabel = terminalLabels?.bottom ?? (summary?.live ? "running…" : "return")
+  const retMetrics =
+    terminalLabels?.bottom || summary?.live
+      ? []
+      : [graph.returnKeys.length > 1 ? `{${graph.returnKeys.length} keys}` : "", summary?.inBytes ? fmtBytes(summary.inBytes) : ""].filter(Boolean)
 
   const scrollSql = layout.placedNodes.filter((p) => {
     const plan = p.node.call?.sqlPlan ?? p.node.sqlPlan
@@ -299,8 +300,8 @@ export function AstDataflowDiagram({
   const dispW = Math.round(layout.wd * effScale)
   const dispH = Math.round(layout.height * effScale)
   const needsPan = !viewportMode && !mobileFit && dispW > width + 2
-  const topLabel =
-    terminalLabels?.top ?? (layout.topParallelMark ? `script · ${layout.topParallelMark}` : "script")
+  const topLabel = terminalLabels?.top ?? "script"
+  const topMetric = terminalLabels?.top ? "" : (layout.topParallelMark ?? "")
 
   // Mobile inline smart tap: a clear node opens directly, a loop deck unpacks, anything else opens the full circuit
   const onInlineTapCapture = smartTapInline
@@ -326,7 +327,7 @@ export function AstDataflowDiagram({
     : undefined
 
   return (
-    <div className="relative w-full min-w-0">
+    <div className="log-circuit relative w-full min-w-0" data-lod={lod}>
       {layout.needsScroll && zoom === 1 && !viewportMode && !mobileFit && (
         <div className="mb-0.5 flex items-center justify-end gap-1.5 font-mono text-[9px] text-muted-foreground/70">
           {!fitView && <span>↔ pan</span>}
@@ -401,17 +402,11 @@ export function AstDataflowDiagram({
                   <path
                     d={w.d}
                     stroke="currentColor"
+                    data-role={w.refinement ? "model" : w.kind === "return" ? "return" : w.kind === "control" ? "gate" : undefined}
                     className={cn(
                       "transition-opacity duration-150",
-                      hot
-                        ? "text-cyan-600 dark:text-cyan-400"
-                        : activeFlow || w.emerald
-                          ? "text-emerald-500"
-                          : w.refinement
-                            ? "text-indigo-600 dark:text-indigo-400"
-                            : w.kind === "control"
-                              ? "text-amber-600 dark:text-amber-400"
-                              : undefined,
+                      // Baseline wires are ink; the causal trace, live flow, settled return and Sys2 -> Sys1 refinement carry the accent
+                      hot || activeFlow || w.emerald || w.refinement ? "cx-c-accent" : w.kind === "control" ? "cx-c-muted" : "cx-c-ink",
                     )}
                     strokeOpacity={dim ? 0.12 : hot ? 0.85 : activeFlow ? 0.55 : w.refinement ? 0.78 : w.kind === "effect" ? 0.24 : w.emerald ? 0.72 : 0.42}
                     strokeWidth={(hot ? Math.max(1.9, w.strokeW + 0.5) : w.strokeW) * sb}
@@ -421,10 +416,7 @@ export function AstDataflowDiagram({
                     <path
                       d={w.d}
                       stroke="currentColor"
-                      className={cn(
-                        hot ? "text-cyan-500 dark:text-cyan-300 cm-wire-flow" : "text-emerald-500 dark:text-emerald-300",
-                        !hot && (fastFlow ? "cm-wire-flow-fast" : "cm-wire-flow"),
-                      )}
+                      className={cn("cx-c-accent", hot ? "cm-wire-flow" : fastFlow ? "cm-wire-flow-fast" : "cm-wire-flow")}
                       strokeOpacity={hot ? 0.95 : 0.9}
                       strokeWidth={Math.max(1.6, w.strokeW + 0.35) * sb}
                     />
@@ -442,22 +434,26 @@ export function AstDataflowDiagram({
               const botY = p.y + p.h
               const dim = activeSet !== null && !activeSet.has(p.node.id)
               if (p.spiderY !== undefined && deg >= 2) {
-                const tag = p.node.varName ? `${p.node.varName} · Δ×${deg}` : `Δ×${deg}`
+                // Wire-level copy spider Δ: variable name left of the split, copy count as a tabular metric to its right
+                const copies = p.node.copy?.copies ?? deg
                 return (
                   <g key={`sp_${p.node.id}`} style={{ opacity: dim ? 0.2 : 1, transition: "opacity 140ms ease" }}>
-                    <line
-                      x1={cxNode}
-                      y1={botY}
-                      x2={cxNode}
-                      y2={p.spiderY}
-                      stroke="currentColor"
-                      strokeOpacity={0.5}
-                      strokeWidth={wireWidth(p.node.call?.outputBytes) * sb}
+                    <CopySpiderMark
+                      cx={cxNode}
+                      y0={botY}
+                      y1={p.spiderY}
+                      copies={copies}
+                      strokeW={wireWidth(p.node.call?.outputBytes)}
+                      strokeBoost={sb}
                     />
-                    <circle cx={cxNode} cy={p.spiderY} r={3.3 * Math.min(sb, 1.8)} className="fill-foreground/85" />
+                    {full && p.node.varName && (
+                      <text x={cxNode - 7} y={p.spiderY + 2.8} textAnchor="end" fill="currentColor" fillOpacity={0.72} fontSize={8.2} fontWeight={600} className="font-mono">
+                        {p.node.varName}
+                      </text>
+                    )}
                     {full && (
-                      <text x={cxNode + 6.5} y={p.spiderY + 2.8} fill="currentColor" fillOpacity={0.72} fontSize={8.2} fontWeight={600} className="font-mono">
-                        {tag}
+                      <text x={cxNode + 7} y={p.spiderY + 2.8} fill="currentColor" fillOpacity={0.55} fontSize={8} className="font-mono tabular-nums">
+                        Δ×{copies}
                       </text>
                     )}
                   </g>
@@ -497,7 +493,7 @@ export function AstDataflowDiagram({
                     width={pw}
                     height={11}
                     rx={w.refinement ? 5.5 : 3}
-                    className={cn("fill-background/95", w.refinement ? "stroke-indigo-500/65 dark:stroke-indigo-400/65" : "stroke-border/70")}
+                    className={cn("cx-f-surface", w.refinement ? "cx-s-accent" : "cx-s-border")}
                     strokeWidth={0.75}
                   />
                   <text
@@ -508,12 +504,7 @@ export function AstDataflowDiagram({
                     fillOpacity={w.refinement ? 0.92 : 0.78}
                     fontSize={7.8}
                     fontWeight={w.kind === "control" || w.refinement ? 700 : 500}
-                    className={cn(
-                      "font-mono",
-                      w.refinement
-                        ? "fill-indigo-700 dark:fill-indigo-300"
-                        : w.kind === "control" && "fill-amber-700 dark:fill-amber-300",
-                    )}
+                    className={cn("font-mono", w.refinement ? "cx-f-accent" : w.kind === "control" ? "cx-f-muted" : "cx-f-ink")}
                   >
                     {w.label}
                   </text>
@@ -524,6 +515,11 @@ export function AstDataflowDiagram({
 
           {/* Terminals + global latency scale indicator */}
           <Terminal x={layout.cx} y={TERM_Y} label={topLabel} top bare={lod === "schematic"} />
+          {topMetric && full && (
+            <text x={layout.cx + 9} y={TERM_Y + 3} fill="currentColor" fillOpacity={0.5} fontSize={8.5} className="font-mono tabular-nums">
+              {topMetric}
+            </text>
+          )}
           {axisSpan > 1 && full && (
             <text
               x={layout.wd - 4}
@@ -545,8 +541,47 @@ export function AstDataflowDiagram({
             bare={lod === "schematic"}
             onClick={onSelectReturn}
           />
+          {retMetrics.length > 0 && full && (
+            <text
+              x={layout.cx + 9}
+              y={layout.retY + 3}
+              fillOpacity={0.6}
+              fontSize={8.5}
+              className={cn("font-mono tabular-nums", !summary?.live && summary?.inBytes ? "cx-f-accent" : "cx-f-ink")}
+            >
+              {retMetrics.map((m, i) => (
+                <tspan key={m} dx={i ? 8 : 0}>
+                  {m}
+                </tspan>
+              ))}
+            </text>
+          )}
 
           {/* Nodes: Tool / SQL / Sys1 boxes + Pure JS / Join / Gate / Loop chips */}
+          {/* Multiplicity geometry for pure / SQL nodes (tool boxes draw their own inside MorphismBox) */}
+          {layout.placedNodes.map((p) => {
+            if (p.node.kind === "loop" || (p.node.kind === "tool" && p.node.call)) return null
+            const m = renderedMultiplicity(p.node)
+            if (!m) return null
+            const dim = activeSet !== null && !activeSet.has(p.node.id)
+            return (
+              <g key={`mult_${p.node.id}`} style={{ opacity: dim ? 0.28 : 1, transition: "opacity 140ms ease" }}>
+                <CircuitDepthPlates
+                  x={p.x}
+                  y={p.y + p.padT}
+                  w={p.w - p.padR}
+                  h={p.h - p.padT}
+                  rx={p.node.sqlPlan ? 9 : 5}
+                  variant={nodeDepthVariant(p.node)}
+                  multiplicity={m}
+                  role={p.node.sqlPlan ? "sql" : p.node.kind === "gate" ? "gate" : "structure"}
+                  highlighted={hoveredId === p.node.id}
+                  lod={lod}
+                />
+              </g>
+            )
+          })}
+
           {layout.placedNodes.map((p) => {
             const dim = activeSet !== null && !activeSet.has(p.node.id)
             const hot = hoveredId === p.node.id
@@ -568,6 +603,7 @@ export function AstDataflowDiagram({
                   batchCalls={p.node.batchCalls}
                   stackCount={p.node.stackDepth}
                   stackMode={p.node.stackMode}
+                  multiplicity={renderedMultiplicity(p.node)}
                   dimmed={dim}
                   highlighted={hot}
                   suppressTitle={gwernEnabled}
@@ -582,7 +618,7 @@ export function AstDataflowDiagram({
             }
             if (p.node.sqlPlan && p.h - p.padT > BOX_H + 10) {
               const title = p.node.varName ? `${p.node.varName} = ${p.node.opLabel}` : p.node.opLabel
-              const meta = p.node.detail ? `${p.node.detail} · ast` : `${p.node.sqlPlan.engine} · ast`
+              const meta = p.node.detail ?? p.node.sqlPlan.engine
               return (
                 <g
                   key={p.node.id}

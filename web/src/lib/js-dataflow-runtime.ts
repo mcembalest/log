@@ -640,3 +640,261 @@ export function attachEmbeddedSql(finalNodes: DataflowNode[], constStrings?: Map
     }
   }
 }
+
+// ============================================================================
+// 7-Primitive Multiplicity Grammar
+// ============================================================================
+
+/**
+ * How many times, and in what arrangement, one circuit element is instantiated:
+ *   copy         wire-level broadcast spider Δ: 1 wire split into c (never a compute stack)
+ *   parallel-1d  flush laminated sheets along one axis + ⊗ bracket (Promise.all / parallel map)
+ *   tensor-2d    rows × cols lattice (Promise.all over N items × classify with Q questions, nested 2D map)
+ *   tensor-nd    stacked 2D lattice slabs receding in depth (3+ fan-out axes)
+ *   sequential   spaced tiers with air gaps + k→k+1 relay ticks + optional outer feedback arc ↻ (loops)
+ *   recursive    concentric nested frames (llm_query({ recursive: true }), self-calling helper)
+ *   sparse       tapered stack of `total` ghost slots with only `active` lit & wired forward (Chow / filter m/N)
+ */
+export type MultiplicitySpec =
+  | { kind: "copy"; copies: number }
+  | { kind: "parallel-1d"; count: number }
+  | { kind: "tensor-2d"; rows: number; cols: number; rowLabel?: string; colLabel?: string }
+  | { kind: "tensor-nd"; dims: number[]; dimLabels?: string[] }
+  | { kind: "sequential"; steps: number; feedback?: boolean }
+  | { kind: "recursive"; depth?: number; branching?: number }
+  | { kind: "sparse"; active: number; total: number; gateLabel?: string }
+
+export type MultiplicityKind = MultiplicitySpec["kind"]
+
+export const MULTIPLICITY_KINDS: readonly MultiplicityKind[] = [
+  "copy",
+  "parallel-1d",
+  "tensor-2d",
+  "tensor-nd",
+  "sequential",
+  "recursive",
+  "sparse",
+]
+
+/** Static (AST) evidence gathered while building the graph, keyed by node id. */
+export type MultiplicityHint = {
+  /** Promise.all(arr.map(...)) fan-out axes enclosing the node, outermost first (len undefined = not static) */
+  axes?: { len?: number; label?: string }[]
+  /** Static question count of a models.classify call */
+  questions?: number
+  questionsLabel?: string
+  /** llm_query({ recursive: true }) or a call routed through a self-calling helper */
+  recursive?: boolean
+  depth?: number
+  branching?: number
+  /** Static item count for a pure node (e.g. Promise.all(map) over a literal array) */
+  count?: number
+}
+
+/** Compact shape tag for a multiplicity (`×6`, `[4×3]`, `[2×3×4]`, `k=1→5`, `3/8`), or "" when nothing is known. */
+export function multiplicityTag(spec: MultiplicitySpec | undefined): string {
+  if (!spec) return ""
+  const d = (n: number) => (n > 0 ? String(n) : "n")
+  switch (spec.kind) {
+    case "copy":
+      return `Δ×${spec.copies}`
+    case "parallel-1d":
+      return `×${spec.count}`
+    case "tensor-2d":
+      return `[${d(spec.rows)}×${d(spec.cols)}]`
+    case "tensor-nd":
+      return `[${spec.dims.map(d).join("×")}]`
+    case "sequential":
+      return spec.steps >= 2 ? `k=1→${spec.steps}` : "k=1→K"
+    case "recursive":
+      return spec.depth ? `d=${spec.depth}` : "rec"
+    case "sparse":
+      return `${spec.active}/${spec.total}`
+  }
+}
+
+const isLiveCall = (c?: CodemodeCall) => c?.status === "running" || c?.status === "parked"
+
+/** Runtime instance count bound to a node (Sys1 fan-out, absorbed batch, or depth-stack). */
+function runtimeCount(n: DataflowNode): number | undefined {
+  if (n.call?.sys1Fanout) return n.call.sys1Fanout.count
+  if (n.batchCount && n.batchCount >= 1) return n.batchCount
+  if (n.stackDepth && n.stackDepth >= 2) return n.stackDepth
+  return n.call ? 1 : undefined
+}
+
+function runtimeQuestions(n: DataflowNode): number | undefined {
+  const fan = n.call?.sys1Fanout
+  if (fan && fan.heads.length) return fan.heads.length
+  if (n.call?.sys1) return Object.keys(n.call.sys1.questions).length
+  return undefined
+}
+
+const argNumber = (src: string, re: RegExp): number | undefined => {
+  const m = re.exec(src)
+  if (!m) return undefined
+  const v = Number(m[1])
+  return Number.isFinite(v) && v > 0 ? v : undefined
+}
+
+/**
+ * Infer each node's compute multiplicity (and wire-level copy spiders) from AST hints + runtime telemetry.
+ * Precedence for one node: recursive > sparse > tensor-nd > tensor-2d > parallel-1d | sequential.
+ * Compositions fall out of the graph: a loop deck is `sequential` while its body nodes keep their own primitive.
+ */
+export function inferMultiplicity(
+  nodes: DataflowNode[],
+  edges: DataflowEdge[],
+  returns: ReturnEntry[],
+  hints: Map<string, MultiplicityHint> = new Map(),
+) {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  const parentsOf = new Map<string, string[]>()
+  const outDeg = new Map<string, number>()
+  for (const e of edges) {
+    if (e.kind !== "effect") (parentsOf.get(e.to) ?? (parentsOf.set(e.to, []), parentsOf.get(e.to)!)).push(e.from)
+    if (e.kind === "data") outDeg.set(e.from, (outDeg.get(e.from) ?? 0) + 1)
+  }
+  for (const r of returns) outDeg.set(r.from, (outDeg.get(r.from) ?? 0) + 1)
+
+  /** Breadth-first ancestors (nearest first) through data/control wires. */
+  const ancestors = (id: string): DataflowNode[] => {
+    const seen = new Set([id])
+    const out: DataflowNode[] = []
+    let frontier = [id]
+    while (frontier.length) {
+      const next: string[] = []
+      for (const cur of frontier) {
+        for (const p of parentsOf.get(cur) ?? []) {
+          if (seen.has(p)) continue
+          seen.add(p)
+          const pn = byId.get(p)
+          if (pn) out.push(pn)
+          next.push(p)
+        }
+      }
+      frontier = next
+    }
+    return out
+  }
+
+  /** Population size N feeding a gate / filter: nearest loop count, fan-out count, or static item count. */
+  const populationAbove = (g: DataflowNode): number | undefined => {
+    for (const a of [g, ...ancestors(g.id)]) {
+      if (a !== g && a.kind === "loop" && (a.loopInfo?.iterations ?? 0) >= 2) return a.loopInfo!.iterations
+      if (a !== g && a.kind === "tool") {
+        const c = runtimeCount(a)
+        if (c && c >= 2) return c
+      }
+      const hc = hints.get(a.id)?.count
+      if (hc && hc >= 2) return hc
+    }
+    return undefined
+  }
+
+  const sparseFor = (n: DataflowNode, m: number | undefined): MultiplicitySpec | undefined => {
+    if (!m || m < 1 || isLiveCall(n.call)) return undefined
+    const anc = ancestors(n.id)
+    if (anc.some((a) => isLiveCall(a.call))) return undefined
+    // 1. Explicit gate / filter upstream: `if (conf < t)` Chow escalation, ternary branch, `.filter(...)` feeding a fan-out
+    const gate = anc.find((a) => a.kind === "gate" || a.opClass === "filter" || a.opClass === "chow")
+    if (gate) {
+      const total = populationAbove(gate)
+      if (total && m < total) {
+        const gateLabel = gate.opClass === "chow" ? "Chow" : gate.opClass === "filter" ? "filter" : gate.opLabel
+        return { kind: "sparse", active: m, total, gateLabel }
+      }
+      return undefined
+    }
+    // 2. Conditional escalation inside one Promise.all(map) kernel: a later stage fires on fewer items than an earlier one
+    const scatter = anc.find((a) => a.opClass === "scatter")
+    if (scatter && /\bif\s*\(|\?\s*await\b|&&\s*await\b|\.filter\(/.test(scatter.source)) {
+      for (const a of anc) {
+        if (a === scatter) break
+        const c = a.kind === "tool" ? runtimeCount(a) : undefined
+        if (c && c > m) return { kind: "sparse", active: m, total: c, gateLabel: "if" }
+      }
+    }
+    return undefined
+  }
+
+  for (const n of nodes) {
+    n.multiplicity = undefined
+    const deg = outDeg.get(n.id) ?? 0
+    n.copy = deg >= 2 ? { kind: "copy", copies: deg } : undefined
+
+    const h = hints.get(n.id) ?? {}
+    if (n.kind === "loop") {
+      const steps = n.loopInfo?.iterations ?? n.staticIterations ?? 0
+      n.multiplicity = { kind: "sequential", steps: steps >= 2 ? steps : 0, feedback: true }
+      continue
+    }
+
+    // Recursive frames
+    const src = `${n.source} ${n.call?.args ?? ""}`
+    const recursive = h.recursive || /["']?\brecursive["']?\s*:\s*true\b/.test(src)
+    if (recursive) {
+      const depth = h.depth ?? argNumber(src, /["']?\b(?:max_?depth|maxDepth|depth)["']?\s*:\s*(\d+)/i)
+      const branching = h.branching ?? argNumber(src, /["']?\b(?:branching|breadth|fan_?out)["']?\s*:\s*(\d+)/i)
+      n.multiplicity = { kind: "recursive", ...(depth ? { depth } : {}), ...(branching ? { branching } : {}) }
+      continue
+    }
+
+    const rtN = n.kind === "tool" ? runtimeCount(n) : undefined
+    const sparse = n.kind === "tool" ? sparseFor(n, rtN) : undefined
+    if (sparse) {
+      n.multiplicity = sparse
+      continue
+    }
+
+    const axes = h.axes ?? []
+    const isSys1 = n.kind === "tool" && (!!n.call?.sys1Fanout || !!n.call?.sys1 || /classify/i.test(n.toolName ?? ""))
+    const q = isSys1 ? (runtimeQuestions(n) ?? h.questions) : undefined
+    const parallel =
+      n.stackMode === "parallel" ||
+      axes.length > 0 ||
+      (n.parallelGroup !== undefined && (n.call?.sys1Fanout?.concurrency ?? 1) > 1)
+
+    // Resolve fan-out axis lengths: static literal lengths, then back-fill one unknown axis from the runtime total
+    const lens = axes.map((a) => a.len)
+    const total = rtN && rtN >= 2 ? rtN : undefined
+    const unknown = lens.filter((l) => !l).length
+    if (unknown === 1 && total) {
+      const known = lens.reduce<number>((p, l) => p * (l ?? 1), 1)
+      if (total % known === 0) lens[lens.indexOf(undefined)] = total / known
+    }
+    if (lens.length === 1 && !lens[0] && total) lens[0] = total
+    const dims = lens.map((l) => l ?? 0)
+    const labels = axes.map((a) => a.label ?? "")
+
+    if (q && q >= 2 && parallel && (total || dims.some((d) => d >= 2))) {
+      if (dims.length >= 2) {
+        n.multiplicity = { kind: "tensor-nd", dims: [...dims, q], dimLabels: [...labels, h.questionsLabel ?? "questions"] }
+      } else {
+        n.multiplicity = {
+          kind: "tensor-2d",
+          rows: dims[0] || total || 0,
+          cols: q,
+          rowLabel: labels[0] || undefined,
+          colLabel: h.questionsLabel ?? "questions",
+        }
+      }
+      continue
+    }
+    if (dims.length >= 3) {
+      n.multiplicity = { kind: "tensor-nd", dims, dimLabels: labels }
+      continue
+    }
+    if (dims.length === 2 && dims.every((d) => d !== 1)) {
+      n.multiplicity = { kind: "tensor-2d", rows: dims[0], cols: dims[1], rowLabel: labels[0] || undefined, colLabel: labels[1] || undefined }
+      continue
+    }
+    const count = n.stackDepth ?? (n.kind === "tool" ? undefined : (h.count ?? dims[0]))
+    if (count && count >= 2) {
+      n.multiplicity =
+        n.stackMode === "sequential" && n.kind === "tool"
+          ? { kind: "sequential", steps: count, feedback: false }
+          : { kind: "parallel-1d", count }
+    }
+  }
+}

@@ -33,8 +33,12 @@ import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "@/lib/
 import { subgraphTargetOf, type CircuitRegion } from "@/lib/circuit-subgraph"
 import { useMobile } from "@/lib/mobile"
 import { cn } from "@/lib/utils"
+import "./circuit-styles.css"
 
-function scriptTitleOf(code: string, calls?: CodemodeCall[], graph?: JsDataflowGraph): string {
+// Spatial annotation parts (never a middot chain): primary label left, tabular metrics right, quiet secondary below.
+type HeaderParts = { primary?: string; metrics: string[]; secondary?: string[]; errors?: number }
+
+function scriptTitleOf(code: string, calls?: CodemodeCall[], graph?: JsDataflowGraph): HeaderParts {
   const firstLine = code
     .split("\n")
     .map((l) => l.trim())
@@ -44,30 +48,64 @@ function scriptTitleOf(code: string, calls?: CodemodeCall[], graph?: JsDataflowG
       .replace(/^\/\/\s*/, "")
       .replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*/i, "")
       .trim()
-    if (cleaned.length >= 3) return cut(cleaned, 72)
+    if (cleaned.length >= 3) return { primary: cut(cleaned, 72), metrics: [] }
   }
-  const bits: string[] = []
-  if (calls?.length) bits.push(`${calls.length} ${calls.length === 1 ? "call" : "calls"}`)
-  if (graph?.pureNodeCount) bits.push(`${graph.pureNodeCount} ops`)
-  return bits.length ? `codemode · ${bits.join(" · ")}` : "codemode"
+  const metrics: string[] = []
+  if (calls?.length) metrics.push(`${calls.length} ${calls.length === 1 ? "call" : "calls"}`)
+  if (graph?.pureNodeCount) metrics.push(`${graph.pureNodeCount} ops`)
+  return { primary: "codemode", metrics }
 }
 
-function summaryLineOf(summary?: CodemodeSummary, calls?: CodemodeCall[], graph?: JsDataflowGraph): string {
-  const bits: string[] = []
-  if (calls) bits.push(`${calls.length} ${calls.length === 1 ? "call" : "calls"}`)
-  if (summary?.wallMs !== undefined) bits.push(fmtMs(summary.wallMs))
-  if (graph?.pureNodeCount) bits.push(`${graph.pureNodeCount} ops`)
+function summaryPartsOf(summary?: CodemodeSummary, calls?: CodemodeCall[], graph?: JsDataflowGraph): HeaderParts {
+  const metrics: string[] = []
+  const secondary: string[] = []
+  if (calls) metrics.push(`${calls.length} ${calls.length === 1 ? "call" : "calls"}`)
+  if (summary?.wallMs !== undefined) metrics.push(fmtMs(summary.wallMs))
+  if (graph?.pureNodeCount) metrics.push(`${graph.pureNodeCount} ops`)
   if (summary?.outBytes) {
-    bits.push(`${fmtBytes(summary.outBytes)} in code → ${fmtBytes(summary.inBytes)} to root`)
+    secondary.push(`${fmtBytes(summary.outBytes)} in code → ${fmtBytes(summary.inBytes)} to root`)
   } else if (summary?.inBytes) {
-    bits.push(`${fmtBytes(summary.inBytes)} to root`)
+    secondary.push(`${fmtBytes(summary.inBytes)} to root`)
   }
   if (summary) {
     const spend = computeStepSpend(summary, calls)
-    bits.push(`model ${fmtUsd(spend.modelCostUsd)} · machine ${fmtUsd(spend.machineCostUsd)}`)
+    secondary.push(`model ${fmtUsd(spend.modelCostUsd)}`, `machine ${fmtUsd(spend.machineCostUsd)}`)
   }
-  if (summary?.errors) bits.push(`${summary.errors} err`)
-  return bits.join(" · ")
+  return { metrics, secondary, errors: summary?.errors || undefined }
+}
+
+const hasParts = (p: HeaderParts) => !!(p.primary || p.metrics.length || p.secondary?.length || p.errors)
+
+// Renders HeaderParts inside a Modal title / sub (phrasing content only: the sub is a <p>).
+function HeaderLine({ parts }: { parts: HeaderParts }) {
+  const metrics =
+    parts.metrics.length > 0 || parts.errors ? (
+      <span className={cn("cx-metrics font-normal", parts.primary && "cx-metric")}>
+        {parts.metrics.map((m, i) => (
+          <span key={i}>{m}</span>
+        ))}
+        {!!parts.errors && <span className="cx-c-alert">{parts.errors} err</span>}
+      </span>
+    ) : null
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      {parts.primary ? (
+        <span className="cx-row">
+          <span className="cx-primary">{parts.primary}</span>
+          {metrics}
+        </span>
+      ) : (
+        metrics
+      )}
+      {parts.secondary && parts.secondary.length > 0 && (
+        <span className="cx-secondary cx-metrics flex-wrap">
+          {parts.secondary.map((m, i) => (
+            <span key={i}>{m}</span>
+          ))}
+        </span>
+      )}
+    </span>
+  )
 }
 
 function SpaciousCallsTable({
@@ -131,13 +169,13 @@ function SpaciousCallsTable({
                 <td className="px-3 py-2 tabular-nums text-muted-foreground">{idx + 1}</td>
                 <td className="px-3 py-2 whitespace-nowrap">
                   <div className="flex items-center gap-1.5">
-                    <span className={cn(bad ? "text-red-500" : eff === "model" ? "text-emerald-600 dark:text-emerald-400" : "text-foreground/75")}>
+                    <span className={cn(bad || eff === "write" ? "cx-c-alert" : eff === "model" ? "cx-c-accent" : "cx-c-muted")}>
                       {glyph}
                     </span>
                     <span className="font-semibold text-foreground">{c.name}</span>
                     <span className="rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{typeTag(c)}</span>
                     {matched?.varName && (
-                      <span className="text-[10.5px] text-emerald-700 dark:text-emerald-300">{matched.varName}</span>
+                      <span className="cx-c-ink text-[10.5px] font-medium">{matched.varName}</span>
                     )}
                   </div>
                 </td>
@@ -150,7 +188,7 @@ function SpaciousCallsTable({
                       <div
                         className={cn(
                           "h-full rounded-full",
-                          bad ? "bg-red-500" : eff === "model" ? "bg-emerald-500" : "bg-foreground/70",
+                          bad || eff === "write" ? "cx-bg-alert" : eff === "model" ? "cx-bg-accent" : "cx-bg-ink opacity-70",
                         )}
                         style={{ width: `${pct}%` }}
                       />
@@ -201,9 +239,15 @@ function SpaciousTimeline({
 
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-border/60 bg-background/60 p-3 font-mono text-xs">
-      <div className="mb-1 flex items-center justify-between text-[10.5px] text-muted-foreground tabular-nums">
-        <span>Execution waterfall ({sorted.length} calls · click any bar to inspect)</span>
-        <span>0 → {fmtMs(span)}</span>
+      <div className="mb-1 flex flex-col gap-0.5 text-[10.5px] text-muted-foreground">
+        <div className="cx-row">
+          <span className="cx-primary">Execution waterfall</span>
+          <span className="cx-metric cx-metrics">
+            <span>{sorted.length} calls</span>
+            <span>0 → {fmtMs(span)}</span>
+          </span>
+        </div>
+        <span className="cx-secondary">click any bar to inspect</span>
       </div>
       {sorted.map((c, idx) => {
         const eff = inferEffect(c)
@@ -226,7 +270,7 @@ function SpaciousTimeline({
             className="group grid grid-cols-[minmax(140px,260px)_1fr_92px] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/60 max-sm:grid-cols-[120px_1fr_64px]"
           >
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className={cn("shrink-0", bad ? "text-red-500" : eff === "model" ? "text-emerald-600 dark:text-emerald-400" : "text-foreground/75")}>
+              <span className={cn("shrink-0", bad || eff === "write" ? "cx-c-alert" : eff === "model" ? "cx-c-accent" : "cx-c-muted")}>
                 {glyph}
               </span>
               <span className="shrink-0 font-semibold text-foreground">{c.name}</span>
@@ -237,19 +281,26 @@ function SpaciousTimeline({
                 className={cn(
                   "absolute top-0.5 bottom-0.5 rounded-[3px] transition-opacity",
                   bad
-                    ? "bg-red-500/85"
+                    ? "cx-bg-alert"
                     : eff === "model"
-                      ? "bg-emerald-500/80"
+                      ? "cx-bg-accent opacity-85"
                       : eff === "write"
-                        ? "bg-foreground/75"
-                        : "border border-foreground/50 bg-background",
+                        ? "cx-bg-alert opacity-75"
+                        : "cx-bd-ink cx-bg-surface border",
                   running && "animate-pulse",
                 )}
                 style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
               />
             </div>
-            <div className="text-right text-[11px] tabular-nums text-muted-foreground">
-              {running ? "…" : [fmtMs(ms), c.outputBytes ? fmtBytes(c.outputBytes) : ""].filter(Boolean).join(" · ")}
+            <div className="flex justify-end text-[11px] tabular-nums text-muted-foreground">
+              {running ? (
+                "…"
+              ) : (
+                <span className="cx-metrics">
+                  {!!fmtMs(ms) && <span>{fmtMs(ms)}</span>}
+                  {!!c.outputBytes && <span>{fmtBytes(c.outputBytes)}</span>}
+                </span>
+              )}
             </div>
           </button>
         )
@@ -298,7 +349,7 @@ function DiagramCanvas({
         <SpaciousCallsTable calls={calls} summary={summary} graph={graph} onSelectCall={onSelectCall} />
       ) : (
         <div className="py-12 text-center font-mono text-xs text-muted-foreground">
-          Pure compute script · no tool calls or dataflow nodes detected.
+          Pure compute script — no tool calls or dataflow nodes detected.
         </div>
       )}
     </div>
@@ -411,8 +462,10 @@ export function CodemodeModal({
   const handleSelectReturn = () => push({ kind: "return" })
   const handleUnpackRegion = (region: CircuitRegion) => push(subgraphTargetOf(region))
 
-  const overviewTitle = scriptTitleOf(code, calls, graph)
-  const overviewSub = summaryLineOf(summary, calls, graph)
+  const overviewTitleParts = scriptTitleOf(code, calls, graph)
+  const overviewTitle = <HeaderLine parts={overviewTitleParts} />
+  const overviewSubParts = summaryPartsOf(summary, calls, graph)
+  const overviewSub = hasParts(overviewSubParts) ? <HeaderLine parts={overviewSubParts} /> : undefined
 
   return (
     <>
@@ -478,13 +531,14 @@ export function CodemodeModal({
               wide
               fill
               title={overviewTitle}
-              sub={overviewSub || undefined}
-              icon={<Braces className="size-4 text-emerald-600 dark:text-emerald-400" />}
+              sub={overviewSub}
+              icon={<Braces className="cx-c-ink size-4" />}
               back={onLayerBack}
               actions={layoutControls}
               under={mobileUnder}
               onClose={onLayerClose}
               data-modal="codemode"
+              className="log-circuit"
             >
               {payload === undefined && (
                 <div className="mx-auto w-full max-w-5xl p-6">
@@ -646,17 +700,22 @@ export function CodemodeModal({
                           <button
                             type="button"
                             onClick={handleSelectReturn}
-                            className="flex shrink-0 items-center justify-between gap-3 border-t border-border/50 bg-emerald-500/[0.04] px-4 py-2 text-left font-mono text-[11px] transition-colors hover:bg-emerald-500/[0.09]"
+                            className="cx-bg-accent-soft flex shrink-0 items-center justify-between gap-3 border-t border-border/50 px-4 py-2 text-left font-mono text-[11px] transition-[filter] hover:brightness-[0.97] dark:hover:brightness-125"
                           >
                             <span className="flex min-w-0 items-center gap-2">
-                              <span className="font-semibold text-emerald-700 dark:text-emerald-300">return</span>
+                              <span className="cx-c-accent font-semibold">return</span>
                               {graph && graph.returnKeys.length > 0 && (
                                 <span className="truncate text-muted-foreground">{`{ ${graph.returnKeys.join(", ")} }`}</span>
                               )}
                             </span>
-                            <span className="shrink-0 tabular-nums text-muted-foreground">
-                              {summary?.live ? "running…" : [summary?.inBytes ? fmtBytes(summary.inBytes) : "", result?.isError ? "error" : "inspect output →"].filter(Boolean).join(" · ")}
-                            </span>
+                            {summary?.live ? (
+                              <span className="cx-c-accent shrink-0 tabular-nums">running…</span>
+                            ) : (
+                              <span className="cx-metrics shrink-0 text-muted-foreground">
+                                {!!summary?.inBytes && <span>{fmtBytes(summary.inBytes)}</span>}
+                                {result?.isError ? <span className="cx-c-alert">error</span> : <span>inspect output →</span>}
+                              </span>
+                            )}
                           </button>
                         )}
                       </div>
@@ -675,9 +734,14 @@ export function CodemodeModal({
               key={`return-${depth}`}
               wide
               fill
-              title="return · script output"
-              sub={overviewSub || undefined}
-              icon={<Braces className="size-4 text-emerald-600 dark:text-emerald-400" />}
+              title={
+                <span className="cx-row">
+                  <span className="cx-primary">return</span>
+                  <span className="cx-secondary font-normal">script output</span>
+                </span>
+              }
+              sub={overviewSub}
+              icon={<Braces className="cx-c-accent size-4" />}
               back={onLayerBack}
               actions={
                 !hasOverviewBelow ? (
@@ -693,6 +757,7 @@ export function CodemodeModal({
               }
               onClose={onLayerClose}
               data-modal="codemode-return"
+              className="log-circuit"
             >
               <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-5 pt-5 pb-12 max-sm:px-3.5">
                 <ReturnPayloadView result={result} summary={summary} calls={calls} graph={graph} onDrill={push} />
@@ -718,8 +783,16 @@ export function CodemodeModal({
               wide
               fill
               title={layer.title}
-              sub={layer.subtitle || undefined}
-              icon={<Workflow className="size-4 text-emerald-600 dark:text-emerald-400" />}
+              sub={
+                layer.subtitle ? (
+                  <span className="cx-metrics flex-wrap">
+                    {layer.subtitle.split(/,\s+/).map((part, i) => (
+                      <span key={i}>{part}</span>
+                    ))}
+                  </span>
+                ) : undefined
+              }
+              icon={<Workflow className="cx-c-ink size-4" />}
               back={onLayerBack}
               actions={
                 !hasOverviewBelow ? (
@@ -735,6 +808,7 @@ export function CodemodeModal({
               }
               onClose={onLayerClose}
               data-modal="codemode-subgraph"
+              className="log-circuit"
             >
               {graph ? (
                 <CodemodeSubgraphView graph={graph} target={layer} summary={summary} onDrill={push} />
@@ -751,19 +825,31 @@ export function CodemodeModal({
         const node = layer.kind === "node" ? nodeById.get(layer.nodeId) : nodeByCallId.get(layer.callId)
         const call = layer.kind === "call" ? callById.get(layer.callId) : node?.call
         const hasOverviewBelow = stack.some((s, i) => i < depth && s.kind === "overview")
-        const nodeTitle = call
-          ? `${call.name}${node?.varName ? ` → ${node.varName}` : ""}`
-          : node
-            ? `${node.varName || node.opLabel}${node.varName && node.opLabel !== node.varName ? ` · ${node.opLabel}` : ""}`
-            : "Node"
-        const nodeSub = [
-          call ? typeTag(call) : node?.kind,
-          node?.line ? `L${node.line}` : "",
-          call?.durationMs !== undefined ? fmtMs(call.durationMs) : "",
-          call?.outputBytes ? fmtBytes(call.outputBytes) : "",
-        ]
-          .filter(Boolean)
-          .join(" · ")
+        const nodeTitle = call ? (
+          `${call.name}${node?.varName ? ` → ${node.varName}` : ""}`
+        ) : node ? (
+          node.varName && node.opLabel !== node.varName ? (
+            <span className="cx-row">
+              <span className="cx-primary">{node.varName}</span>
+              <span className="cx-secondary font-normal">{node.opLabel}</span>
+            </span>
+          ) : (
+            node.varName || node.opLabel
+          )
+        ) : (
+          "Node"
+        )
+        const nodeSubParts: HeaderParts = {
+          primary: (call ? typeTag(call) : node?.kind) || undefined,
+          metrics: [
+            node?.line ? `L${node.line}` : "",
+            call?.durationMs !== undefined ? fmtMs(call.durationMs) : "",
+            call?.outputBytes ? fmtBytes(call.outputBytes) : "",
+          ].filter(Boolean),
+        }
+        const nodeEff = call ? (call.status === "error" ? "error" : inferEffect(call)) : undefined
+        const nodeIconTone =
+          nodeEff === "error" || nodeEff === "write" ? "cx-c-alert" : nodeEff === "model" ? "cx-c-accent" : "cx-c-ink"
 
         return (
           <Modal
@@ -771,8 +857,8 @@ export function CodemodeModal({
             wide
             fill
             title={nodeTitle}
-            sub={nodeSub || undefined}
-            icon={<Braces className="size-4 text-emerald-600 dark:text-emerald-400" />}
+            sub={hasParts(nodeSubParts) ? <HeaderLine parts={nodeSubParts} /> : undefined}
+            icon={<Braces className={cn(nodeIconTone, "size-4")} />}
             back={onLayerBack}
             actions={
               !hasOverviewBelow ? (
@@ -788,6 +874,7 @@ export function CodemodeModal({
             }
             onClose={onLayerClose}
             data-modal="codemode-node"
+            className="log-circuit"
           >
             {payload === undefined ? (
               <div className="mx-auto w-full max-w-5xl p-6">
