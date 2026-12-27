@@ -64,6 +64,7 @@ export const TODO_INSTRUCTIONS =
 	"- parent: parent todo id; next: short next step; worker: worker cel name; waits: todo id this waits on (skips stall timer).\n" +
 	"- owner: thread id or 'main' (defaults to creator; tell the owner—never gate or set jobs for a todo you don't own).\n" +
 	"- gate: approval needed from the user; choices: e.g. ['Keep', 'Discard'] (each becomes a button); detail: markdown context (what is decided and why now, choices and where they lead, your pick, where to read more; kept until replaced).\n" +
+	"- Blocked user items (standing rule e395344): any blocked item that actually needs the user (from Usage, Workers, PRs, or any thread) must open a Todo gate (gate + choices + detail) on the owner's todo — or ask Todos to open/route one — never leave a user blocker stranded in another modal or thread.\n" +
 	"- outcome: one plain sentence when done/progressing (what was done and where, e.g. commit hash); who: 'max' | 'log'; due: YYYY-MM-DD; someday: true (folded under Quiet); priority: true (the user's tap only, preserve it).\n" +
 	"- Weekly review: reviewed: true (stamps time, skips next 7d); review: [ids] on weekly review gate (the user answers keep/someday/drop).\n" +
 	"- Cost gate ($100 auto-opened by server as 'Still worth it?' Keep going / Cap at $N / Stop): Keep going -> drop gate; Cap -> drop gate + cap: N (0 clears); Stop -> stop work and close with outcome.\n" +

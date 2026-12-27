@@ -320,7 +320,7 @@ export const liveLines = (
 		if (t.status === "done") continue;
 		// The latest one running (a builder rather than its checker waiting on it), else the latest.
 		const mine = jobs.filter((x) => x.todo === t.id || (t.worker && x.name === t.worker));
-		const j = mine.findLast((x) => !x.closed && x.outcome === "running") ?? mine.at(-1);
+		const j = mine.findLast((x) => !x.closed && (x.outcome === "asking" || x.outcome === "blocked" || x.outcome === "running")) ?? mine.at(-1);
 		const last = mine.at(-1);
 		const fresh = !!j && !j.closed && now - jobSeen(j) < STALE_MS;
 		const at = Math.max(lastSeen(t), j ? jobSeen(j) : 0);
@@ -336,7 +336,7 @@ export const liveLines = (
 			const fails = t.error?.attempts?.length ?? mine.filter(isFailedJob).length;
 			e = { ...base, state: "failed", why: t.error?.why ?? failedJob?.result, at: t.error?.at ?? failedJob?.end ?? (failedJob ? jobSeen(failedJob) : at), ...(fails > 1 && { tries: fails }), ...(failedJob && { cel: failedJob.addr, block: failedJob.block }) };
 		} else if (t.gate && !t.pending && !t.parked) e = { ...base, state: "tap", at: t.gateAt ?? lastSeen(t) };
-		else if (j && !j.closed && (stuck || j.outcome === "blocked")) e = { ...base, state: "blocked", live: true, why: stuck?.why ?? stuck?.text ?? j.result, at: stuck?.at ?? jobSeen(j) };
+		else if (j && !j.closed && (stuck || j.outcome === "blocked" || j.outcome === "asking")) e = { ...base, state: "blocked", live: true, why: stuck?.why ?? stuck?.text ?? j.result, at: stuck?.at ?? jobSeen(j) };
 		else if (pr && (!pr.todos || pr.todos.includes(t.id))) e = { ...base, state: "restart", since: pr.since, landed: pr.landed };
 		else if (j && !j.closed && j.outcome === "stopped") e = { ...base, state: "restarting", live: false, at: jobSeen(j) };
 		else if (fresh && isChecker(j)) {
