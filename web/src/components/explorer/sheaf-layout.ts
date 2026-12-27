@@ -1,5 +1,6 @@
 // Types, data hook, visual styling metadata, and pure layout geometry for the Topos Sheaf view.
 import { useEffect, useState } from "react"
+import { parseTimelineQuery, type TimeWindow } from "@/components/explorer/sheaf-query"
 import {
   buildFlexibleTimeMapper,
   classifyFlowKind,
@@ -266,8 +267,17 @@ export function formatTruncationNotice(truncation: SheafTruncation | undefined, 
   return null
 }
 
-export function useSheaf(days: number, nonce = 0, roomId?: number | null) {
-  const scopeKey = `${days}:${roomId != null ? roomId : "global"}`
+export function useSheaf(
+  days: number,
+  nonce = 0,
+  roomId?: number | null,
+  range?: TimeWindow | null,
+) {
+  const rangePart =
+    range && range.end > range.start
+      ? `w${Math.round(range.start / 15_000)}-${Math.round(range.end / 15_000)}`
+      : `d${days}`
+  const scopeKey = `${rangePart}:${roomId != null ? roomId : "global"}`
   const [data, setData] = useState<SheafData | undefined>(() => sheafCache.get(scopeKey))
   const [loading, setLoading] = useState(!sheafCache.has(scopeKey))
   const [failed, setFailed] = useState(false)
@@ -276,12 +286,17 @@ export function useSheaf(days: number, nonce = 0, roomId?: number | null) {
   useEffect(() => {
     let alive = true
     const cached = sheafCache.get(scopeKey)
-    setData(cached)
+    if (cached) setData(cached)
+    else if (!range) setData(undefined)
     setLoading(!cached)
     setFailed(false)
     setNotFound(false)
     const params = new URLSearchParams({ days: String(days) })
     if (roomId != null) params.set("room", String(roomId))
+    if (range && range.end > range.start) {
+      params.set("since", String(Math.round(range.start)))
+      params.set("until", String(Math.round(range.end)))
+    }
     if (nonce) params.set("fresh", "1")
     fetch(`/api/explorer/sheaf?${params.toString()}`)
       .then(async (r) => {
@@ -308,12 +323,12 @@ export function useSheaf(days: number, nonce = 0, roomId?: number | null) {
           setData(undefined)
           return
         }
-        if (!sheafCache.has(scopeKey)) setFailed(true)
+        if (!sheafCache.has(scopeKey) && !range) setFailed(true)
       })
     return () => {
       alive = false
     }
-  }, [days, nonce, roomId, scopeKey])
+  }, [days, nonce, roomId, range?.start, range?.end, scopeKey])
 
   return { data, loading, failed, notFound }
 }
@@ -346,16 +361,33 @@ export function buildSheafLayout(opts: {
   days: number
   mode?: SheafMode
   viewport?: { w: number; h: number }
+  /** Active brushed/zoomed time slice inside `[data.since, data.now]`. */
+  timeWindow?: TimeWindow | null
+  /** Continuous squeeze factor: 0 = uniform linear clock time, 1 = full flexible density time. */
+  warp?: number
   /** When false (default), hide historical no-grant clients (e.g. renamed aliases) from the Timeline rail. */
   includeHistorical?: boolean
 }) {
   const { data, byId, query, stateFilter, truthFilter, showAll, collapsed, days } = opts
   const includeHistorical = opts.includeHistorical ?? false
+  const warp = opts.warp ?? 1
+  const winStart = opts.timeWindow ? Math.max(data.since, Math.min(data.now - 1000, opts.timeWindow.start)) : data.since
+  const winEnd = opts.timeWindow ? Math.min(data.now, Math.max(winStart + 1000, opts.timeWindow.end)) : data.now
+  const isSliced = winStart > data.since + 5_000 || winEnd < data.now - 5_000
   const mode: SheafMode = opts.mode ?? "fit"
   const fit = mode === "fit"
   const vpW = Math.max(320, Math.floor(opts.viewport?.w ?? 1120))
   const vpH = Math.max(220, Math.floor(opts.viewport?.h ?? 620))
-  const q = query.trim().toLowerCase()
+  const parsedQuery = parseTimelineQuery(query)
+  const hasStructuredOrText =
+    parsedQuery.terms.length > 0 ||
+    parsedQuery.rooms.length > 0 ||
+    parsedQuery.apps.length > 0 ||
+    parsedQuery.kinds.length > 0 ||
+    parsedQuery.states.length > 0 ||
+    parsedQuery.truths.length > 0 ||
+    parsedQuery.has.length > 0
+  const q = parsedQuery.terms.join(" ")
   const childrenOf = new Map<number, SheafNode[]>()
   for (const n of data.nodes) {
     if (n.home == null) continue
@@ -378,30 +410,107 @@ export function buildSheafLayout(opts: {
 
   const layoutRoot = data.scope?.kind === "room" ? data.scope.roomId : data.root
   const matched = new Set<number>([layoutRoot])
+
+  // Filter edges & workers to the active time slice + structured query filters
+  const effectiveTruths = new Set<OmegaTruth>(parsedQuery.truths)
+  if (truthFilter) effectiveTruths.add(truthFilter)
+  const effectiveStates = new Set<SheafState>(parsedQuery.states)
+  if (stateFilter) effectiveStates.add(stateFilter)
+  const effectiveKinds = new Set<EdgeKind>(parsedQuery.kinds)
+
+  const windowEdges = data.edges.filter((e) => {
+    if (e.at < winStart || e.at > winEnd) return false
+    if (effectiveTruths.size > 0 && !effectiveTruths.has(e.truth)) return false
+    if (effectiveKinds.size > 0 && !effectiveKinds.has(classifyFlowKind(e.kind))) return false
+    return true
+  })
+
+  const windowWorkers = data.workers.filter((w) => w.started <= winEnd && (w.ended == null || w.ended >= winStart))
+
   const edgeMatchIds = new Set<number>()
-  if (truthFilter) {
-    for (const e of data.edges) {
-      if (e.truth === truthFilter) {
-        edgeMatchIds.add(e.from)
-        edgeMatchIds.add(e.to)
+  const edgeTextMatchIds = new Set<number>()
+  for (const e of windowEdges) {
+    edgeMatchIds.add(e.from)
+    edgeMatchIds.add(e.to)
+    if (parsedQuery.terms.length > 0 && e.preview) {
+      const low = e.preview.toLowerCase()
+      if (parsedQuery.terms.every((t) => low.includes(t))) {
+        edgeTextMatchIds.add(e.from)
+        edgeTextMatchIds.add(e.to)
       }
     }
   }
+
+  const workerThreadIds = new Set<number>()
+  const workerTextMatchIds = new Set<number>()
+  for (const w of windowWorkers) {
+    workerThreadIds.add(w.thread)
+    if (parsedQuery.terms.length > 0) {
+      const low = w.name.toLowerCase()
+      if (parsedQuery.terms.every((t) => low.includes(t))) workerTextMatchIds.add(w.thread)
+    }
+  }
+
   const clientMatchThreadIds = new Set<number>()
-  if (q && data.clients?.length) {
+  const appFilterActive = parsedQuery.apps.length > 0
+  const appMatchThreadIds = new Set<number>()
+  if (data.clients?.length) {
     for (const c of data.clients) {
-      if (c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)) {
+      if (!includeHistorical && c.status === "historical") continue
+      const inf = inferClientBrand(c.id, c.label, c.kind)
+      const hay = `${c.id} ${c.label} ${inf.productName} ${inf.brand ?? ""}`.toLowerCase()
+      if (q && parsedQuery.terms.every((t) => hay.includes(t))) {
         for (const tid of c.threads) clientMatchThreadIds.add(tid)
-        for (const tid of c.historicalThreads ?? []) clientMatchThreadIds.add(tid)
+      }
+      if (appFilterActive && parsedQuery.apps.some((a) => hay.includes(a))) {
+        for (const tid of c.threads) appMatchThreadIds.add(tid)
       }
     }
   }
+
+  const ancestorTitlesOf = (n: SheafNode): string => {
+    const parts: string[] = []
+    let cur: SheafNode | undefined = n
+    let hops = 0
+    while (cur && hops < 10) {
+      if (cur.room) parts.push(cur.title.toLowerCase())
+      cur = cur.home != null ? byId.get(cur.home) : undefined
+      hops++
+    }
+    return parts.join(" ")
+  }
+
+  const edgeFilterActive = effectiveTruths.size > 0 || effectiveKinds.size > 0 || parsedQuery.has.includes("edges")
+
   for (const n of data.nodes) {
-    const textOk = !q || n.title.toLowerCase().includes(q) || (n.path?.toLowerCase().includes(q) ?? false) || clientMatchThreadIds.has(n.id)
-    const stateOk = !stateFilter || n.state === stateFilter
-    const truthOk = !truthFilter || edgeMatchIds.has(n.id)
-    const activeOk = showAll || Boolean(q) || Boolean(stateFilter) || Boolean(truthFilter) || n.state !== "muted"
-    if (textOk && stateOk && truthOk && activeOk) {
+    const textHay = `${n.title} ${n.path ?? ""}`.toLowerCase()
+    const textOk =
+      parsedQuery.terms.length === 0 ||
+      parsedQuery.terms.every((t) => textHay.includes(t)) ||
+      clientMatchThreadIds.has(n.id) ||
+      edgeTextMatchIds.has(n.id) ||
+      workerTextMatchIds.has(n.id)
+    const roomOk =
+      parsedQuery.rooms.length === 0 ||
+      parsedQuery.rooms.some((r) => ancestorTitlesOf(n).includes(r))
+    const appOk = !appFilterActive || appMatchThreadIds.has(n.id)
+    const stateOk = effectiveStates.size === 0 || effectiveStates.has(n.state)
+    const edgeOk = !edgeFilterActive || edgeMatchIds.has(n.id)
+    const hasWorkersOk = !parsedQuery.has.includes("workers") || workerThreadIds.has(n.id)
+    const hasTodosOk = !parsedQuery.has.includes("todos") || n.openTodos > 0
+    const hasGatesOk = !parsedQuery.has.includes("gates") || n.gates > 0
+    const hasWindowActivity =
+      !isSliced ||
+      n.turns.some((t) => t.at >= winStart && t.at <= winEnd) ||
+      edgeMatchIds.has(n.id) ||
+      workerThreadIds.has(n.id)
+    const activeOk =
+      showAll ||
+      hasStructuredOrText ||
+      effectiveStates.size > 0 ||
+      edgeFilterActive ||
+      (n.state !== "muted" && hasWindowActivity)
+    if (textOk && roomOk && appOk && stateOk && edgeOk && hasWorkersOk && hasTodosOk && hasGatesOk && activeOk) {
       let cur: SheafNode | undefined = n
       let hops = 0
       while (cur && hops < 16) {
@@ -413,7 +522,7 @@ export function buildSheafLayout(opts: {
   }
 
   const workersByThread = new Map<number, SheafWorker[]>()
-  for (const w of data.workers) {
+  for (const w of windowWorkers) {
     let list = workersByThread.get(w.thread)
     if (!list) workersByThread.set(w.thread, (list = []))
     list.push(w)
@@ -424,9 +533,9 @@ export function buildSheafLayout(opts: {
     const recent = list.slice(-6)
     const laneEnd: number[] = []
     const placed: Array<SheafWorker & { lane: number }> = []
-    const pad = Math.max(60_000, (data.now - data.since) * 0.045)
+    const pad = Math.max(60_000, (winEnd - winStart) * 0.045)
     for (const w of recent) {
-      const end = w.ended ?? data.now
+      const end = Math.min(winEnd, w.ended ?? winEnd)
       let lane = laneEnd.findIndex((t) => t + pad <= w.started)
       if (lane === -1) lane = Math.min(2, laneEnd.length)
       laneEnd[lane] = Math.max(laneEnd[lane] ?? 0, end)
@@ -568,8 +677,11 @@ export function buildSheafLayout(opts: {
   // Place boundary clients on the outer left rail when present; hide retired/no-grant historical clients by default.
   const rawClients = (data.clients ?? []).filter((c) => {
     if (!includeHistorical && c.status === "historical") return false
+    const inf = inferClientBrand(c.id, c.label, c.kind)
+    const hay = `${c.id} ${c.label} ${inf.productName} ${inf.brand ?? ""}`.toLowerCase()
+    if (appFilterActive && !parsedQuery.apps.some((a) => hay.includes(a))) return false
     if (!q) return true
-    if (c.label.toLowerCase().includes(q) || c.id.toLowerCase().includes(q)) return true
+    if (parsedQuery.terms.every((t) => hay.includes(t))) return true
     return [...c.threads, ...(c.historicalThreads ?? [])].some((tid) => {
       const anc = visibleAncestor.get(tid)
       return anc != null && rowById.has(anc)
@@ -688,30 +800,31 @@ export function buildSheafLayout(opts: {
   const clientBottom = placedClients.length ? placedClients[placedClients.length - 1].y + 24 : 0
   const totalH = fit ? targetTotalH : Math.max(targetTotalH, clientBottom)
 
-  // Flexible monotone nonuniform time axis (Opus §1(b), §4):
-  // Later is never left of earlier; spacing compresses dead gaps and opens bursts without forcing equal clock steps.
-  const allTimes: number[] = [data.since, data.now]
+  // Flexible monotone time axis with continuous Linear (warp=0) <-> Flex (warp=1) squeeze over [winStart, winEnd].
+  const allTimes: number[] = [winStart, winEnd]
   let undatedCount = 0
   for (const r of rows) {
     if (r.node.lastAt == null && r.node.turns.length === 0) undatedCount++
-    for (const t of r.node.turns) allTimes.push(t.at)
+    for (const t of r.node.turns) {
+      if (t.at >= winStart && t.at <= winEnd) allTimes.push(t.at)
+    }
     for (const w of r.workers) {
-      allTimes.push(w.started)
-      if (w.ended != null) allTimes.push(w.ended)
+      if (w.started >= winStart && w.started <= winEnd) allTimes.push(w.started)
+      if (w.ended != null && w.ended >= winStart && w.ended <= winEnd) allTimes.push(w.ended)
     }
   }
-  for (const e of data.edges) allTimes.push(e.at)
+  for (const e of windowEdges) allTimes.push(e.at)
 
   const trackStart = TRACK_X0 + 12
   const trackEnd = Math.max(trackStart + 40, TRACK_X1 - 8)
   const trackW = TRACK_X1 - TRACK_X0
   const maxTicks = trackW < 240 ? 2 : trackW < 380 ? 3 : 5
-  const timeMapper = buildFlexibleTimeMapper(allTimes, trackStart, trackEnd, maxTicks)
-  const timeToX = (ts: number) => timeMapper.toPos(Math.max(data.since, Math.min(data.now, ts)))
+  const timeMapper = buildFlexibleTimeMapper(allTimes, trackStart, trackEnd, maxTicks, warp)
+  const timeToX = (ts: number) => timeMapper.toPos(Math.max(winStart, Math.min(winEnd, ts)))
+  const xToTime = (x: number) => timeMapper.toTime(Math.max(trackStart, Math.min(trackEnd, x)))
 
   const bundled = new Map<string, BundledEdge>()
-  for (const e of data.edges) {
-    if (truthFilter && e.truth !== truthFilter) continue
+  for (const e of windowEdges) {
     const fromV = visibleAncestor.get(e.from)
     const toV = visibleAncestor.get(e.to)
     if (fromV == null || toV == null || fromV === toV) continue
@@ -730,10 +843,11 @@ export function buildSheafLayout(opts: {
   }
   const visEdges = [...bundled.values()].sort((a, b) => a.edge.at - b.edge.at)
 
+  const winDays = (winEnd - winStart) / 86_400_000
   const ticks = timeMapper.ticks.map((tk, i) => ({
     ts: tk.at,
     x: tk.pos,
-    label: i === timeMapper.ticks.length - 1 && Math.abs(tk.at - data.now) < 60_000 ? "now" : fmtAxisTick(tk.at, days),
+    label: i === timeMapper.ticks.length - 1 && Math.abs(tk.at - data.now) < 60_000 ? "now" : fmtAxisTick(tk.at, winDays <= 1.2 ? 1 : days),
     elapsed: tk.elapsed,
   }))
 
@@ -756,7 +870,12 @@ export function buildSheafLayout(opts: {
     TRACK_X0,
     TRACK_X1,
     SVG_W,
+    winStart,
+    winEnd,
+    isSliced,
+    parsedQuery,
     timeToX,
+    xToTime,
     ticks,
     SPUR_STEP,
     metrics,

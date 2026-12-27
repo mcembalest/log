@@ -2,7 +2,15 @@
 // Left spine = threads (Main -> nested rooms as open squares -> artifacts as solid sheets, collapsible).
 // Right field = conversation stalks/fibers (turns above/below axis), temporary worker spurs (dashed out, solid return),
 // and cross-branch curves styled by delivery state (incorporated | read | submitted | queued).
-import { useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
+} from "react"
 import { ChevronDown, ChevronRight, RefreshCw, Search, X } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -21,6 +29,16 @@ import {
   type SheafState,
   type SheafWorker,
 } from "@/components/explorer/sheaf-layout"
+import {
+  computeActivityHistogram,
+  parseTimelineQuery,
+  removeQueryChip,
+  slideTimeWindow,
+  toggleQueryToken,
+  zoomTimeWindow,
+  type TimeWindow,
+} from "@/components/explorer/sheaf-query"
+import { TimeBrushBar } from "@/components/explorer/TimeBrushBar"
 import { cubicChevrons, EDGE_GRAMMAR } from "@/components/explorer/visual-grammar"
 import { VisualGrammarDefs, VisualGrammarLegend } from "@/components/explorer/VisualGrammarSvg"
 import "@/components/explorer/mesh-styles.css"
@@ -28,11 +46,20 @@ import { openModal } from "@/lib/modals"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
-type Span = "1" | "7" | "30"
+type Span = "1" | "7" | "30" | "90"
+
+const QUICK_FILTERS: { label: string; key: string; value: string }[] = [
+  { label: "Request", key: "kind", value: "request" },
+  { label: "Support", key: "kind", value: "support" },
+  { label: "Workers", key: "has", value: "workers" },
+  { label: "ChatGPT", key: "app", value: "chatgpt" },
+  { label: "Claude", key: "app", value: "claude" },
+]
 
 export function SheafView() {
   const [savedSpan, setSpan] = useView<string>("sheaf.days", "1")
   const [savedMode, setMode] = useView<string>("sheaf.mode", "fit")
+  const [savedWarp, setSavedWarp] = useView<number>("sheaf.warp", 1)
   const [showAll, setShowAll] = useState(false)
   const [stateFilter, setStateFilter] = useState<SheafState | null>(null)
   const [truthFilter, setTruthFilter] = useState<OmegaTruth | null>(null)
@@ -42,14 +69,108 @@ export function SheafView() {
   const [hovered, setHovered] = useState<SheafTarget>(null)
   const [pinned, setPinned] = useState<SheafTarget>(null)
   const [viewport, setViewport] = useState<{ w: number; h: number }>({ w: 1120, h: 620 })
+  const [timeWindow, setTimeWindow] = useState<TimeWindow | null>(null)
+  const [hydratedRange, setHydratedRange] = useState<TimeWindow | null>(null)
+  const [panning, setPanning] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const canvasRef = useRef<HTMLDivElement>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const hydrateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const panRef = useRef<{ pointerId: number; startX: number; orig: TimeWindow; trackPx: number } | null>(null)
 
-  const span: Span = savedSpan === "1" || savedSpan === "30" ? savedSpan : "7"
+  const span: Span = savedSpan === "1" || savedSpan === "30" || savedSpan === "90" ? savedSpan : "7"
   const mode: SheafMode = savedMode === "scroll" ? "scroll" : "fit"
+  const warp = typeof savedWarp === "number" && Number.isFinite(savedWarp) ? Math.max(0, Math.min(1, savedWarp)) : 1
   const fit = mode === "fit"
   const days = Number(span)
-  const { data, loading, failed } = useSheaf(days, nonce)
+
+  // Base span data drives the full-range activity histogram & instant 60fps in-memory slicing.
+  const { data: baseData, loading, failed } = useSheaf(days, nonce)
+  // Optional high-res background hydration when zoomed deep into a sub-window.
+  const { data: sliceData, loading: sliceLoading } = useSheaf(
+    days,
+    0,
+    null,
+    hydratedRange,
+  )
+
+  // Use hydrated high-res slice when its range covers the active brushed window; otherwise baseData at 60fps.
+  const data = useMemo(() => {
+    if (
+      hydratedRange &&
+      sliceData &&
+      timeWindow &&
+      Math.abs(sliceData.since - hydratedRange.start) <= 90_000 &&
+      Math.abs(sliceData.now - hydratedRange.end) <= 90_000 &&
+      timeWindow.start >= sliceData.since - 60_000 &&
+      timeWindow.end <= sliceData.now + 60_000
+    ) {
+      return sliceData
+    }
+    return baseData
+  }, [baseData, hydratedRange, sliceData, timeWindow])
+
+  const bounds = useMemo<TimeWindow | null>(
+    () => (baseData ? { start: baseData.since, end: baseData.now } : null),
+    [baseData],
+  )
+
+  const activeWindow = useMemo<TimeWindow | null>(() => {
+    if (!bounds) return null
+    if (!timeWindow) return bounds
+    const start = Math.max(bounds.start, Math.min(bounds.end - 60_000, timeWindow.start))
+    const end = Math.min(bounds.end, Math.max(start + 60_000, timeWindow.end))
+    return { start, end }
+  }, [bounds, timeWindow])
+
+  // Reset brushed window when switching outer span (24h / 7d / 30d / 90d).
+  useEffect(() => {
+    setTimeWindow(null)
+    setHydratedRange(null)
+  }, [span, nonce])
+
+  // Apply `last:<duration>` from the general query bar directly onto the brushed time window.
+  const parsedQuery = useMemo(() => parseTimelineQuery(query), [query])
+  useEffect(() => {
+    if (!bounds || !parsedQuery.lastMs) return
+    const dur = Math.min(bounds.end - bounds.start, Math.max(60_000, parsedQuery.lastMs))
+    const next = { start: Math.round(bounds.end - dur), end: bounds.end }
+    setTimeWindow(next)
+    if (dur < (bounds.end - bounds.start) * 0.65) {
+      setHydratedRange(next)
+    }
+  }, [bounds, parsedQuery.lastMs])
+
+  const scheduleHydrate = useCallback(
+    (next: TimeWindow) => {
+      if (hydrateTimerRef.current) clearTimeout(hydrateTimerRef.current)
+      if (!bounds) return
+      const fullSpan = Math.max(1, bounds.end - bounds.start)
+      const nextSpan = next.end - next.start
+      if (nextSpan >= fullSpan * 0.68) {
+        setHydratedRange(null)
+        return
+      }
+      hydrateTimerRef.current = setTimeout(() => {
+        setHydratedRange(next)
+      }, 260)
+    },
+    [bounds],
+  )
+
+  useEffect(() => {
+    return () => {
+      if (hydrateTimerRef.current) clearTimeout(hydrateTimerRef.current)
+    }
+  }, [])
+
+  const resetWindow = useCallback(() => {
+    if (hydrateTimerRef.current) clearTimeout(hydrateTimerRef.current)
+    setTimeWindow(null)
+    setHydratedRange(null)
+  }, [])
+
+  const histBins = useMemo(() => (baseData ? computeActivityHistogram(baseData, 72) : []), [baseData])
 
   useEffect(() => {
     const el = canvasRef.current
@@ -106,8 +227,99 @@ export function SheafView() {
   }
 
   const layout = useMemo(
-    () => (data ? buildSheafLayout({ data, byId, query, stateFilter, truthFilter, showAll, collapsed, days, mode, viewport }) : null),
-    [data, byId, query, stateFilter, truthFilter, showAll, collapsed, days, mode, viewport],
+    () =>
+      data
+        ? buildSheafLayout({
+            data,
+            byId,
+            query,
+            stateFilter,
+            truthFilter,
+            showAll,
+            collapsed,
+            days,
+            mode,
+            viewport,
+            timeWindow: activeWindow,
+            warp,
+          })
+        : null,
+    [data, byId, query, stateFilter, truthFilter, showAll, collapsed, days, mode, viewport, activeWindow, warp],
+  )
+
+  // Direct 60fps wheel zoom (anchored under cursor timestamp) + horizontal slide on the SVG timeline tracks.
+  const onSvgWheel = useCallback(
+    (e: ReactWheelEvent<SVGSVGElement>) => {
+      if (!layout || !bounds || !activeWindow || !svgRef.current) return
+      const rect = svgRef.current.getBoundingClientRect()
+      if (rect.width < 40) return
+      const svgX = ((e.clientX - rect.left) / rect.width) * layout.SVG_W
+      if (svgX < layout.TRACK_X0 - 10) return
+      e.preventDefault()
+
+      const winSpan = activeWindow.end - activeWindow.start
+      const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey
+      if (horizontal) {
+        const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
+        const trackPx = Math.max(80, (rect.width * (layout.TRACK_X1 - layout.TRACK_X0)) / layout.SVG_W)
+        const next = slideTimeWindow(activeWindow, (delta / trackPx) * winSpan, bounds)
+        setTimeWindow(next)
+        scheduleHydrate(next)
+      } else {
+        const anchorTime = layout.xToTime(svgX)
+        const factor = Math.exp(e.deltaY * 0.0022)
+        const next = zoomTimeWindow(activeWindow, anchorTime, factor, bounds)
+        setTimeWindow(next)
+        scheduleHydrate(next)
+      }
+    },
+    [activeWindow, bounds, layout, scheduleHydrate],
+  )
+
+  // Direct pointer-drag pan/slide on the timeline track background when zoomed.
+  const onSvgPointerDown = useCallback(
+    (e: ReactPointerEvent<SVGSVGElement>) => {
+      if (!layout || !bounds || !activeWindow || !svgRef.current) return
+      if (e.button !== 0) return
+      const rect = svgRef.current.getBoundingClientRect()
+      const svgX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * layout.SVG_W
+      if (svgX < layout.TRACK_X0) return
+      const trackPx = Math.max(80, (rect.width * (layout.TRACK_X1 - layout.TRACK_X0)) / layout.SVG_W)
+      svgRef.current.setPointerCapture(e.pointerId)
+      panRef.current = { pointerId: e.pointerId, startX: e.clientX, orig: { ...activeWindow }, trackPx }
+      setPanning(true)
+    },
+    [activeWindow, bounds, layout],
+  )
+
+  const onSvgPointerMove = useCallback(
+    (e: ReactPointerEvent<SVGSVGElement>) => {
+      const p = panRef.current
+      if (!p || p.pointerId !== e.pointerId || !bounds) return
+      const dx = e.clientX - p.startX
+      if (Math.abs(dx) < 3) return
+      const spanMs = p.orig.end - p.orig.start
+      // Drag right -> pull earlier history into view (natural panning)
+      const next = slideTimeWindow(p.orig, (-dx / p.trackPx) * spanMs, bounds)
+      setTimeWindow(next)
+    },
+    [bounds],
+  )
+
+  const onSvgPointerUp = useCallback(
+    (e: ReactPointerEvent<SVGSVGElement>) => {
+      const p = panRef.current
+      if (!p || p.pointerId !== e.pointerId) return
+      try {
+        svgRef.current?.releasePointerCapture(e.pointerId)
+      } catch {
+        // ignore
+      }
+      panRef.current = null
+      setPanning(false)
+      if (activeWindow) scheduleHydrate(activeWindow)
+    },
+    [activeWindow, scheduleHydrate],
   )
 
   const activeTarget = hovered ?? pinned
@@ -152,6 +364,7 @@ export function SheafView() {
             <ToggleGroupItem value="1">24h</ToggleGroupItem>
             <ToggleGroupItem value="7">7d</ToggleGroupItem>
             <ToggleGroupItem value="30">30d</ToggleGroupItem>
+            <ToggleGroupItem value="90">90d</ToggleGroupItem>
           </ToggleGroup>
 
           <ToggleGroup
@@ -195,7 +408,7 @@ export function SheafView() {
         </div>
 
         <div className="flex flex-1 items-center justify-end gap-1.5 sm:flex-initial">
-          <div className="relative flex-1 sm:w-52 sm:flex-initial">
+          <div className="relative flex-1 sm:w-64 sm:flex-initial">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
               ref={searchRef}
@@ -209,13 +422,14 @@ export function SheafView() {
                   else searchRef.current?.blur()
                 }
               }}
-              placeholder="Filter rooms or files (/)"
+              placeholder="Query: kind:request app:claude room:log (/)"
+              data-timeline-query-input
               className="h-7 w-full rounded-md border bg-background pr-7 pl-8 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-foreground/40"
             />
             {query && (
               <button
                 type="button"
-                aria-label="Clear filter"
+                aria-label="Clear query"
                 onClick={() => setQuery("")}
                 className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
               >
@@ -226,14 +440,72 @@ export function SheafView() {
           <button
             type="button"
             onClick={() => setNonce((n) => n + 1)}
-            title="Refresh live sheaf"
-            aria-label="Refresh live sheaf"
+            title="Refresh live timeline"
+            aria-label="Refresh live timeline"
             className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
           </button>
         </div>
       </div>
+
+      {/* General Query quick-filter chips + active parsed query tokens */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1 text-[11px] sm:px-5" data-timeline-query-bar>
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="mr-1 font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground">Query</span>
+          {QUICK_FILTERS.map((qf) => {
+            const on = parsedQuery.chips.some((c) => c.key === qf.key && c.value.toLowerCase() === qf.value)
+            return (
+              <button
+                key={`${qf.key}:${qf.value}`}
+                type="button"
+                data-query-preset={`${qf.key}:${qf.value}`}
+                onClick={() => setQuery((prev) => toggleQueryToken(prev, qf.key, qf.value))}
+                className={cn(
+                  "cursor-pointer rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
+                  on
+                    ? "border-foreground/50 bg-foreground text-background"
+                    : "border-border/70 bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+                )}
+              >
+                {qf.label}
+              </button>
+            )
+          })}
+          {parsedQuery.chips
+            .filter((ch) => !QUICK_FILTERS.some((qf) => qf.key === ch.key && qf.value === ch.value.toLowerCase()))
+            .map((ch) => (
+              <button
+                key={ch.raw}
+                type="button"
+                onClick={() => setQuery((prev) => removeQueryChip(prev, ch.raw))}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-foreground/40 bg-foreground/10 px-1.5 py-0.5 font-mono text-[10px] text-foreground"
+                title="Click to remove filter"
+              >
+                <span>{ch.key}:{ch.value}</span>
+                <X className="size-2.5" />
+              </button>
+            ))}
+        </div>
+        <span className="font-mono text-[10px] text-muted-foreground" data-flexible-time-note>
+          {warp <= 0.05 ? "time → linear clock" : "time → spacing not to scale"}
+        </span>
+      </div>
+
+      {/* Smooth 60fps interactive Time Brush Slider + Linear↔Flex squeeze control */}
+      {bounds && activeWindow && (
+        <TimeBrushBar
+          bounds={bounds}
+          window={activeWindow}
+          bins={histBins}
+          warp={warp}
+          hydrating={Boolean(hydratedRange && sliceLoading)}
+          onChange={(next) => setTimeWindow(next)}
+          onCommit={scheduleHydrate}
+          onWarpChange={(nextWarp) => setSavedWarp(Math.round(nextWarp * 100) / 100)}
+          onReset={resetWindow}
+        />
+      )}
 
       {/* Tufte legend & clickable state / delivery filters */}
       {data && (
@@ -306,47 +578,6 @@ export function SheafView() {
         </div>
       )}
 
-      {/* Flexible time scale notice (+ multi-principal bars ONLY when >1 distinct human principals exist) */}
-      {layout && (
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1 text-[11px] sm:px-4"
-          data-sheaf-axis-bar
-        >
-          <div className="flex flex-wrap items-center gap-3">
-            {layout.principals.length > 1 && (
-              <>
-                <span className="font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground">
-                  Principals
-                </span>
-                {layout.principals.map((pb) => {
-                  const barW = pb.hollow ? 12 : Math.max(3, Math.round(pb.extent * 0.72))
-                  return (
-                    <span
-                      key={pb.principal.principalId ?? "unattributed"}
-                      className="inline-flex items-center gap-1.5"
-                      title={`${pb.principal.roleLabel}: ${pb.principal.observedCount} observed events`}
-                    >
-                      <span className="font-medium text-foreground">{pb.principal.roleLabel}</span>
-                      <svg width={barW} height={12} aria-hidden="true">
-                        <rect x={0} y={0} width={barW} height={12} fill="var(--mesh-ink)" fillOpacity={0.9} />
-                      </svg>
-                    </span>
-                  )
-                })}
-              </>
-            )}
-            {layout.undatedCount > 0 && (
-              <span className="font-mono text-[10px] text-muted-foreground" data-undated-lane>
-                Undated {layout.undatedCount}
-              </span>
-            )}
-          </div>
-          <span className="font-mono text-[10px] text-muted-foreground" data-flexible-time-note>
-            time → spacing not to scale
-          </span>
-        </div>
-      )}
-
       {/* Interactive SVG Sheaf canvas */}
       <div
         ref={canvasRef}
@@ -368,12 +599,23 @@ export function SheafView() {
         ) : (
           <div className={cn(fit ? "h-full w-full" : "min-w-[760px] px-2 py-2 sm:px-4")}>
             <svg
+              ref={svgRef}
               viewBox={`0 0 ${layout.SVG_W} ${layout.totalH}`}
               preserveAspectRatio={fit ? "xMidYMid meet" : undefined}
-              className={cn("block select-none", fit ? "h-full w-full" : "h-auto w-full")}
+              className={cn(
+                "block select-none",
+                fit ? "h-full w-full" : "h-auto w-full",
+                panning ? "cursor-grabbing" : "",
+              )}
               role="img"
               aria-label="Topos Timeline: thread hierarchy, conversation stalks, Rex worker spurs, and typed request/support curves over flexible time"
               onClick={() => setPinned(null)}
+              onWheel={onSvgWheel}
+              onPointerDown={onSvgPointerDown}
+              onPointerMove={onSvgPointerMove}
+              onPointerUp={onSvgPointerUp}
+              onPointerCancel={onSvgPointerUp}
+              onDoubleClick={resetWindow}
             >
               <VisualGrammarDefs prefix="sheaf-vg" />
               {/* Flexible monotone time-axis ticks and vertical phase rules */}
@@ -676,7 +918,9 @@ export function SheafView() {
                         strokeWidth={teal ? (m.compact ? 1.65 : 2.15) : m.ultraDense ? 0.75 : 1.1}
                         strokeDasharray={muted ? "2 4" : undefined}
                       />
-                      {n.turns.map((t, idx) => {
+                      {n.turns
+                        .filter((t) => t.at >= layout.winStart && t.at <= layout.winEnd)
+                        .map((t, idx) => {
                         const x = layout.timeToX(t.at)
                         const len = t.side === "in" ? 3.5 + t.w * 3 : 5 + t.w * 4.5
                         const clampedLen = Math.min(len, Math.max(2.5, layout.TRACK_X1 - x))
