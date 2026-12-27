@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { organNamesFor, readOrgans } from "./organs.ts";
 
 export type MeshPacketKind = "mcp" | "ask" | "report" | "fyi" | "worker";
 
@@ -38,9 +39,37 @@ export interface MeshClientGrant {
 	readOnly: boolean;
 }
 
+export interface MeshAccountSpec {
+	id: string;
+	label: string;
+	sub?: string;
+	clientId?: string;
+	target?: string;
+	kind?: "mcp" | "host" | "unconnected";
+	role?: string;
+}
+
+export interface MeshDeviceLink {
+	to: string;
+	kind: "device" | "pwa";
+}
+
+export interface MeshDeviceSpec {
+	id: string;
+	label: string;
+	sub?: string;
+	role?: string;
+	links: MeshDeviceLink[];
+}
+
 export interface MeshSnapshot {
 	at: number;
 	lastEntryId: number;
+	organs: Record<string, number>;
+	organNames: Record<string, string>;
+	labels: Record<string, string>;
+	accounts?: MeshAccountSpec[];
+	devices?: MeshDeviceSpec[];
 	clients: MeshClientGrant[];
 	events: MeshEvent[];
 }
@@ -109,6 +138,82 @@ export const parseThirdSender = (
 				? "worker"
 				: "fyi";
 	return { from, kind };
+};
+
+// Optional private instance topology (<home>/instance/mesh.json), kept out of the public repo:
+// strictly sanitized public display metadata (accounts & devices); never reads or exposes tokens/secrets.
+const optText = (v: unknown, max = 120): string | undefined => {
+	if (typeof v !== "string") return undefined;
+	const s = v.replace(/\s+/g, " ").trim();
+	return s ? (s.length > max ? s.slice(0, max) : s) : undefined;
+};
+
+export const readInstanceMesh = (home: string): { accounts?: MeshAccountSpec[]; devices?: MeshDeviceSpec[] } => {
+	const file = join(home, "instance", "mesh.json");
+	if (!existsSync(file)) return {};
+	try {
+		const raw = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+		if (!raw || typeof raw !== "object") return {};
+		const accounts: MeshAccountSpec[] = [];
+		if (Array.isArray(raw.accounts)) {
+			for (const item of raw.accounts) {
+				if (!item || typeof item !== "object") continue;
+				const a = item as Record<string, unknown>;
+				const id = optText(a.id, 64);
+				const label = optText(a.label, 80);
+				if (!id || !label) continue;
+				const sub = optText(a.sub, 120);
+				const clientId = optText(a.clientId, 64);
+				const target = optText(a.target, 64);
+				const role = optText(a.role, 64);
+				const kind = a.kind === "mcp" || a.kind === "host" || a.kind === "unconnected" ? a.kind : undefined;
+				accounts.push({
+					id,
+					label,
+					...(sub ? { sub } : {}),
+					...(clientId ? { clientId } : {}),
+					...(target ? { target } : {}),
+					...(kind ? { kind } : {}),
+					...(role ? { role } : {}),
+				});
+			}
+		}
+		const devices: MeshDeviceSpec[] = [];
+		if (Array.isArray(raw.devices)) {
+			for (const item of raw.devices) {
+				if (!item || typeof item !== "object") continue;
+				const d = item as Record<string, unknown>;
+				const id = optText(d.id, 64);
+				const label = optText(d.label, 80);
+				if (!id || !label) continue;
+				const sub = optText(d.sub, 120);
+				const role = optText(d.role, 64);
+				const links: MeshDeviceLink[] = [];
+				if (Array.isArray(d.links)) {
+					for (const lk of d.links) {
+						if (!lk || typeof lk !== "object") continue;
+						const l = lk as Record<string, unknown>;
+						const to = optText(l.to, 64);
+						const kind = l.kind === "device" || l.kind === "pwa" ? l.kind : undefined;
+						if (to && kind) links.push({ to, kind });
+					}
+				}
+				devices.push({
+					id,
+					label,
+					...(sub ? { sub } : {}),
+					...(role ? { role } : {}),
+					links,
+				});
+			}
+		}
+		return {
+			...(accounts.length ? { accounts } : {}),
+			...(devices.length ? { devices } : {}),
+		};
+	} catch {
+		return {};
+	}
 };
 
 // Public-metadata-only read of mcp-grants.json: never reads or exposes tokens, hashes, or secrets.
@@ -249,9 +354,17 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 			}
 		}
 		if (maxId > lastEntryId) lastEntryId = maxId;
+		const organs = readOrgans(home);
+		const organNames = Object.fromEntries(Object.entries(organNamesFor(organs)).map(([id, name]) => [String(id), name]));
+		const inst = readInstanceMesh(home);
 		return {
 			at: Date.now(),
 			lastEntryId,
+			organs,
+			organNames,
+			labels: organNames,
+			...(inst.accounts ? { accounts: inst.accounts } : {}),
+			...(inst.devices ? { devices: inst.devices } : {}),
 			clients: readMcpClients(home),
 			events,
 		};

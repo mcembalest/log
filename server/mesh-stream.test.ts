@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
+import { change } from "./config.ts";
 import { createMeshStream, entryToMeshEvent, parseThinking, parseThirdSender, readMcpClients } from "./mesh-stream.ts";
 
 const makeTempHome = () => {
@@ -153,6 +154,57 @@ describe("mesh-stream", () => {
 			assert.equal(mesh.clientCount(), 0);
 			// Ignored entries return null cleanly
 			assert.equal(entryToMeshEvent({ id: 99, conversation_id: 1, record: "{not json" }), null);
+		} finally {
+			mesh.close();
+			cleanup();
+		}
+	});
+
+	it("exposes dynamic organs and organ thread labels in snapshot from config (no hardcoded IDs)", () => {
+		const { home, cleanup } = makeTempHome();
+		const mesh = createMeshStream({ home, pollMs: 60_000 });
+		try {
+			change(
+				{ set: { "organs.log": 101, "organs.ref": 102, "organs.mesh": 103, "organs.ui": 104, "organs.room": 105 } },
+				"test",
+				home,
+				"configure organs for mesh snapshot test",
+			);
+			const snap = mesh.snapshot();
+			assert.deepEqual(snap.organs, { log: 101, ref: 102, mesh: 103, ui: 104, room: 105 });
+			assert.equal(snap.organNames["1"], "main");
+			assert.equal(snap.organNames["101"], "Log");
+			assert.equal(snap.organNames["102"], "Library");
+			assert.equal(snap.organNames["103"], "Mesh");
+			assert.equal(snap.organNames["104"], "UI");
+			assert.equal(snap.organNames["105"], "Log room");
+			assert.deepEqual(snap.labels, snap.organNames);
+			assert.equal(snap.accounts, undefined);
+			assert.equal(snap.devices, undefined);
+
+			// Optional <home>/instance/mesh.json passes sanitized accounts & devices through without leaking unknown fields.
+			mkdirSync(join(home, "instance"), { recursive: true });
+			writeFileSync(
+				join(home, "instance", "mesh.json"),
+				JSON.stringify({
+					accounts: [
+						{ id: "acct-a", label: "Agent A", sub: "Work", clientId: "loggpt", target: "103", kind: "mcp", role: "advisor", token: "secret_never_leak" },
+						{ id: "acct-b", label: "Host", kind: "host" },
+					],
+					devices: [
+						{ id: "dev-1", label: "Phone", role: "mobile", links: [{ to: "1", kind: "pwa" }, { to: "bad", kind: "invalid" }] },
+					],
+				}),
+			);
+			const snap2 = mesh.snapshot();
+			assert.deepEqual(snap2.accounts, [
+				{ id: "acct-a", label: "Agent A", sub: "Work", clientId: "loggpt", target: "103", kind: "mcp", role: "advisor" },
+				{ id: "acct-b", label: "Host", kind: "host" },
+			]);
+			assert.deepEqual(snap2.devices, [
+				{ id: "dev-1", label: "Phone", role: "mobile", links: [{ to: "1", kind: "pwa" }] },
+			]);
+			assert.equal(JSON.stringify(snap2).includes("secret_never_leak"), false);
 		} finally {
 			mesh.close();
 			cleanup();

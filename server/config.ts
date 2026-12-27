@@ -212,6 +212,7 @@ export const SCHEMA = {
 	"organs.usage": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Usage organ", help: "Usage thread ID (0 = unset)." },
 	"organs.ui": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "UI organ", help: "UI thread ID (0 = unset)." },
 	"organs.memory": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Memory organ", help: "Memory thread ID (0 = unset)." },
+	"organs.mesh": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Mesh organ", help: "Mesh membrane thread ID (0 = unset)." },
 } as const satisfies Record<string, Field>;
 
 export type Path = keyof typeof SCHEMA;

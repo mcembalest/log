@@ -186,7 +186,7 @@ export const syncRooms = async (tx: any, ix: ArtifactIndexDoc): Promise<void> =>
 	}
 };
 
-// The todo tool is offered only in the main chat, the eight organ threads and the Log room (ORGAN_THREADS):
+// The todo tool is offered only in the main chat, the organ threads and the Log room (ORGAN_THREADS):
 // other threads flag, and lose it both as a tool and from the codemode listing. Set on
 // every thread at creation and, for older ones, at start.
 export const NO_TODO: AgentChange = { tools: { remove: [{ name: "todo" } as any] } };
