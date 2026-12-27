@@ -253,10 +253,12 @@ const buildHtml = (): string => {
 		.trim()
 		.split(/\n\n+/);
 	const alt = required(
-		diagram?.match(/^!\[(.+)\]\(web\/src\/components\/teach\/thread-map\.svg\)$/)?.[1],
+		diagram?.match(/^!\[(.+)\]\(web\/src\/components\/teach\/thread-map\.svg\)$/)?.[1]
+			?? diagram?.match(/<img\s+[^>]*alt="([^"]+)"[^>]*src="web\/src\/components\/teach\/thread-map\.svg"/)?.[1]
+			?? diagram?.match(/<img\s+[^>]*src="web\/src\/components\/teach\/thread-map\.svg"[^>]*alt="([^"]+)"/)?.[1],
 		"README thread map",
 	);
-	const map = `<figure><img alt="${esc(alt)}" src="${svg("web/src/components/teach/thread-map.svg")}"></figure>`;
+	const map = `<figure><picture><source media="(max-width: 600px)" srcset="${svg("web/src/components/teach/thread-map-phone.svg")}"><img alt="${esc(alt)}" src="${svg("web/src/components/teach/thread-map.svg")}"></picture></figure>`;
 	const threads = required(opening?.match(/^> (.+)$/)?.[1], "README opening quote");
 	const [rooms, codeIntro] = excerpts(readme, "How it works");
 	required(codeIntro, "README.md — second quote under ## How it works");
@@ -712,12 +714,22 @@ function quoteProblems(): string[] {
 	return out;
 }
 
-// README.md shows the thread map and the generated Code Mode map, by those exact paths, with no middot chains.
+// README.md shows the thread map (desktop + 390px phone) and the generated Code Mode map, by those exact paths, with no middot chains.
 function readmeProblems(): string[] {
 	const readme = read("README.md");
 	const out: string[] = [];
-	if (!readme.includes("(web/src/components/teach/thread-map.svg)")) out.push("README.md must render web/src/components/teach/thread-map.svg");
-	if (!existsSync(join(ROOT, "web/src/components/teach/thread-map.svg"))) out.push("web/src/components/teach/thread-map.svg is missing (README.md, docs/Log.md and lessons.tsx use it)");
+	if (!readme.includes("web/src/components/teach/thread-map.svg")) out.push("README.md must render web/src/components/teach/thread-map.svg");
+	if (!readme.includes("web/src/components/teach/thread-map-phone.svg")) out.push("README.md must render web/src/components/teach/thread-map-phone.svg for mobile");
+	for (const p of ["web/src/components/teach/thread-map.svg", "web/src/components/teach/thread-map-phone.svg"]) {
+		if (!existsSync(join(ROOT, p))) {
+			out.push(`${p} is missing (README.md, docs/Log.md and lessons.tsx use it)`);
+			continue;
+		}
+		const raw = read(p);
+		for (const retired of ["PWA", "LogGPT", "LogClaude"]) {
+			if (new RegExp(`\\b${retired}\\b`).test(raw)) out.push(`${p}: contains retired label "${retired}"`);
+		}
+	}
 	if (!readme.includes("(docs/codemode-map.svg)")) out.push("README.md must render the generated docs/codemode-map.svg");
 	if (readme.includes("·")) out.push("README.md must not use middot separator chains");
 	return out;

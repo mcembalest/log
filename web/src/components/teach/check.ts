@@ -586,7 +586,7 @@ let elkLoaded = false;
 		tab: Object.values(TAB_FILE),
 		drawing: ["Diagram.tsx", "kit.tsx", "Host.tsx", "PartModal.tsx", "lessons.tsx"],
 		pure: ["graphs.ts", "scene.ts"],
-		data: ["parts.ts", "parts-more.ts", "layout.json", "thread-map.svg"],
+		data: ["parts.ts", "parts-more.ts", "layout.json", "thread-map.svg", "thread-map-phone.svg"],
 		tool: ["check.ts", "layout.ts"],
 	};
 	const roleOf = new Map(Object.entries(ROLES).flatMap(([role, files]) => files.map((f) => [f, role])));
