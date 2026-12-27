@@ -46,7 +46,7 @@ export function hashOf(m: Modal): string {
     case "topos":
       if (m.roomId != null && Number.isInteger(m.roomId) && m.roomId > 0) return `#topos/room/${m.roomId}`
       if (m.focus === "membrane") return "#topos/mesh"
-      return m.tab && m.tab !== "organigram" ? `#topos/${m.tab}` : "#topos"
+      return m.tab ? `#topos/${m.tab}` : "#topos"
     case "artifact":
       return `#artifact/${m.id}`
     case "todos":

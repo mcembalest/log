@@ -959,6 +959,8 @@ export function OrganigramView({
         <ActivePlacesStrip
           todos={todos}
           onOpenFiles={onOpenInFiles}
+          onSelectRoom={onZoomRoom}
+          activeRoomId={roomId}
           compact
           showFilesButton={false}
         />
