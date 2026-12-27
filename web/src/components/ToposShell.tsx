@@ -1,131 +1,227 @@
-// First-class Topos shell: direct access to Log's whole multithread space across five lenses:
-// Topology (default: rooms as regions around Main, real cross-room arrows and overlaps, local chart φ of a region),
-// Mesh (#topos/mesh: live bird's-eye intranet membrane with SSE packets, Devices x Accounts, and streaming thought cards),
-// Timeline (#topos/timeline, formerly #topos/sheaf: live thread-map with conversation stalks, worker spurs and
-// delivery states), Files (Finder-style room & artifact browser), and Explorer (Universe, Threads, Almanac, Tape).
-// Remembers the user's last lens on #topos; preserves #artifacts (Files), #mesh (Mesh), and #explorer (Explorer).
-import { lazy, Suspense, useEffect, useState } from "react"
-import { Compass, FolderTree, Network, Radio, Waypoints } from "lucide-react"
+// Unified Todos ⟲ Topos shell: one surface with a playful π-rotation flip (`to[d ⟲ p]os`) between:
+// - `todos` face: fast, zero-friction commitment & gate queue (TodosBody; zero heavy-graph fetches until flipped)
+// - `topos` face: 3 orthogonal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps),
+//   Timeline (#topos/timeline, stalks & delivery curves), and Files (#topos/files, rooms & artifacts), plus an optional
+//   Almanac broadsheet drill-in. Preserves every existing hash route (#todos, #topos, #topos/mesh, #mesh, #artifacts, #explorer).
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { ArrowLeft, FolderTree, Network, Waypoints } from "lucide-react"
+import { useTodosLive } from "@/components/HoldupLine"
 import { Modal } from "@/components/Modal"
-import { SystemIcon } from "@/components/systems"
 import { ArtifactsNav } from "@/components/nav/ArtifactsNav"
+import { SystemIcon } from "@/components/systems"
+import { gatesOf, overdueOf, TodosBody, todosLiveKey } from "@/components/TodosList"
+import type { Todo } from "@/components/TodoModal"
+import { ToFlipSwitch, type TodosToposFace } from "@/components/ToFlipWord"
+import { CANONICAL_ORGAN_NAMES } from "@/components/explorer/mesh-layout"
 import { useMobile } from "@/lib/mobile"
-import type { ToposTab } from "@/lib/modals"
+import type { ToposFocus, ToposTab } from "@/lib/modals"
 import type { Topic } from "@/lib/teach"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
-const ToposDiagram = lazy(() => import("@/components/explorer/ToposDiagram").then((m) => ({ default: m.ToposDiagram })))
-const MeshView = lazy(() => import("@/components/explorer/MeshView").then((m) => ({ default: m.MeshView })))
+const OrganigramView = lazy(() => import("@/components/explorer/OrganigramView").then((m) => ({ default: m.OrganigramView })))
 const SheafView = lazy(() => import("@/components/explorer/SheafView").then((m) => ({ default: m.SheafView })))
 const ExplorerLesson = lazy(() => import("@/components/teach/explorer"))
 
-const TABS: { id: ToposTab; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
-  { id: "topology", label: "Topology", Icon: Network, lesson: "explorer" },
-  { id: "mesh", label: "Mesh", Icon: Radio, lesson: "explorer" },
+const TABS: { id: Exclude<ToposTab, "almanac">; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
+  { id: "organigram", label: "Organigram", Icon: Network, lesson: "explorer" },
   { id: "timeline", label: "Timeline", Icon: Waypoints, lesson: "explorer" },
   { id: "files", label: "Files", Icon: FolderTree, lesson: "artifacts" },
-  { id: "explorer", label: "Explorer", Icon: Compass, lesson: "explorer" },
 ]
 
-const isTab = (v: string | undefined): v is ToposTab =>
-  v === "files" || v === "topology" || v === "mesh" || v === "timeline" || v === "explorer"
-const DEFAULT_TAB: ToposTab = "topology"
+const isLens = (v: string | undefined): v is Exclude<ToposTab, "almanac"> =>
+  v === "organigram" || v === "timeline" || v === "files"
+
+const DEFAULT_TAB: Exclude<ToposTab, "almanac"> = "organigram"
+
+const buildOrganLabelMap = (): Map<number, string> => {
+  const map = new Map<number, string>([[1, "Main"]])
+  const organs = (globalThis as { __log?: { organs?: Partial<Record<string, number>> } }).__log?.organs ?? {}
+  for (const [role, id] of Object.entries(organs)) {
+    if (typeof id === "number" && Number.isInteger(id) && id > 0) {
+      map.set(id, CANONICAL_ORGAN_NAMES[role] ?? role[0].toUpperCase() + role.slice(1))
+    }
+  }
+  return map
+}
 
 export function ToposShell({
+  todos,
+  initialFace = "topos",
   initialTab,
+  initialFocus,
   onClose,
 }: {
+  todos: Todo[]
+  initialFace?: TodosToposFace
   initialTab?: ToposTab
+  initialFocus?: ToposFocus
   onClose: () => void
 }) {
   const mobile = useMobile()
-  // "topos.lens" (not the old "topos.tab", whose remembered "sheaf" was just the previous default): Topology leads.
-  const [savedTab, setSavedTab] = useView<string>("topos.lens", DEFAULT_TAB)
-  const fallback: ToposTab = isTab(savedTab) ? savedTab : DEFAULT_TAB
+  const [face, setFace] = useState<TodosToposFace>(initialFace)
+  const [savedTab, setSavedTab] = useView<string>("topos.lens.v2", DEFAULT_TAB)
+  const fallback: ToposTab = isLens(savedTab) ? savedTab : DEFAULT_TAB
   const [tab, setTab] = useState<ToposTab>(initialTab ?? fallback)
+  const [focus, setFocus] = useState<ToposFocus | undefined>(initialFocus)
+  const [focusOrganId, setFocusOrganId] = useState<string | null>(null)
+  const [ownerFilter, setOwnerFilter] = useState<{ id: number; label: string } | null>(null)
+
+  useEffect(() => {
+    setFace(initialFace)
+  }, [initialFace])
 
   useEffect(() => {
     if (initialTab) setTab(initialTab)
-    else setTab(isTab(savedTab) ? savedTab : DEFAULT_TAB)
+    else setTab(isLens(savedTab) ? savedTab : DEFAULT_TAB)
   }, [initialTab, savedTab])
 
-  const pick = (next: ToposTab) => {
+  useEffect(() => {
+    setFocus(initialFocus)
+  }, [initialFocus])
+
+  // Single shared /api/todos live projection across both faces (zero double-polling).
+  const liveKey = useMemo(() => todosLiveKey(todos), [todos])
+  const todosLive = useTodosLive(liveKey)
+
+  const organLabels = useMemo(() => buildOrganLabelMap(), [])
+  const ownerLabel = useCallback((ownerId: number) => organLabels.get(ownerId), [organLabels])
+
+  const gateCount = useMemo(
+    () => gatesOf(todos).length + overdueOf(todos).filter((t) => !gatesOf([t]).length).length,
+    [todos],
+  )
+
+  const pickTab = (next: ToposTab) => {
     setTab(next)
-    setSavedTab(next)
+    if (isLens(next)) setSavedTab(next)
+    if (next !== "organigram") setFocus(undefined)
   }
 
-  const active = TABS.find((t) => t.id === tab) ?? TABS[0]
+  const flipFace = () => {
+    setFace((prev) => {
+      const next: TodosToposFace = prev === "todos" ? "topos" : "todos"
+      if (next === "topos") setOwnerFilter(null)
+      return next
+    })
+  }
 
-  const switcher = (
-    <div
-      role="tablist"
-      aria-label="Topos lenses"
-      data-topos-tabs
-      className={cn(
-        "inline-flex items-center rounded-lg border bg-muted/40 p-0.5",
-        mobile && "grid w-full grid-cols-5",
-      )}
-    >
-      {TABS.map(({ id, label, Icon }) => {
-        const on = tab === id
-        return (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={on}
-            data-topos-tab-btn={id}
-            onClick={() => pick(id)}
-            className={cn(
-              "inline-flex cursor-pointer items-center justify-center rounded-md transition-colors",
-              mobile ? "h-8 gap-1 px-1 text-[11px]" : "h-7 gap-1.5 px-2.5 text-xs",
-              on ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            <Icon className={cn("shrink-0", mobile ? "size-3" : "size-3.5")} />
-            <span className="truncate">{label}</span>
-          </button>
-        )
-      })}
-    </div>
-  )
+  const handleOpenOwnerFromTodos = useCallback((ownerId: number) => {
+    setFocusOrganId(String(ownerId))
+    setFocus(undefined)
+    setTab("organigram")
+    setFace("topos")
+  }, [])
+
+  const handleFlipToOwnerTodos = useCallback((ownerId: number, label: string) => {
+    setOwnerFilter({ id: ownerId, label })
+    setFace("todos")
+  }, [])
+
+  const activeTabMeta = TABS.find((t) => t.id === tab) ?? TABS[0]
+  const lesson: Topic = face === "todos" ? "todos" : activeTabMeta.lesson
+
+  const switcher =
+    face === "topos" ? (
+      <div
+        role="tablist"
+        aria-label="Topos lenses"
+        data-topos-tabs
+        className={cn(
+          "inline-flex items-center rounded-lg border bg-muted/40 p-0.5",
+          mobile && "grid w-full grid-cols-3",
+        )}
+      >
+        {TABS.map(({ id, label, Icon }) => {
+          const on = tab === id || (tab === "almanac" && id === "organigram")
+          return (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              data-topos-tab-btn={id}
+              onClick={() => pickTab(id)}
+              className={cn(
+                "inline-flex cursor-pointer items-center justify-center rounded-md transition-colors",
+                mobile ? "h-8 gap-1.5 px-2 text-xs" : "h-7 gap-1.5 px-2.5 text-xs",
+                on ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Icon className="size-3.5 shrink-0" />
+              <span className="truncate">{label}</span>
+            </button>
+          )
+        })}
+      </div>
+    ) : undefined
+
+  const modalKind = face === "todos" ? "todos" : tab === "files" ? "artifacts" : "topos"
 
   return (
     <Modal
       wide
-      fill
-      title="Topos"
-      icon={<SystemIcon name="Topos" />}
-      lesson={active.lesson}
+      fill={face === "topos"}
+      title={<ToFlipSwitch face={face} onFlip={flipFace} gateCount={gateCount} />}
+      icon={<SystemIcon name={face === "todos" ? "Todos" : "Topos"} />}
+      lesson={lesson}
       actions={!mobile ? switcher : undefined}
-      under={mobile ? <div className="px-1 pb-1">{switcher}</div> : undefined}
+      under={mobile && switcher ? <div className="px-1 pb-1">{switcher}</div> : undefined}
       onClose={onClose}
-      data-modal={tab === "files" ? "artifacts" : "topos"}
-      data-topos-tab={tab}
+      data-modal={modalKind}
+      data-todos-topos-face={face}
+      data-topos-tab={face === "topos" ? tab : undefined}
     >
-      {tab === "files" ? (
+      {face === "todos" ? (
+        <div className="mx-auto w-full max-w-3xl">
+          <TodosBody
+            todos={todos}
+            live={todosLive}
+            ownerFilter={ownerFilter?.id ?? null}
+            ownerFilterLabel={ownerFilter?.label}
+            onClearOwnerFilter={ownerFilter ? () => setOwnerFilter(null) : undefined}
+            ownerLabel={ownerLabel}
+            onOpenOwner={handleOpenOwnerFromTodos}
+          />
+        </div>
+      ) : tab === "files" ? (
         <ArtifactsNav onClose={onClose} embedded />
-      ) : tab === "topology" ? (
-        <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Topology…</div>}>
-          <ToposDiagram />
-        </Suspense>
-      ) : tab === "mesh" ? (
-        <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Mesh…</div>}>
-          <MeshView />
-        </Suspense>
       ) : tab === "timeline" ? (
         <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeline…</div>}>
           <SheafView />
         </Suspense>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-6">
-          <div className="mx-auto w-full max-w-6xl">
-            <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Explorer…</div>}>
-              <ExplorerLesson />
-            </Suspense>
+      ) : tab === "almanac" ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="flex items-center gap-2 border-b px-4 py-2 text-xs">
+            <button
+              type="button"
+              onClick={() => pickTab("organigram")}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted"
+            >
+              <ArrowLeft className="size-3" />
+              <span>Organigram</span>
+            </button>
+            <span className="text-muted-foreground">Almanac &amp; Tape broadsheet</span>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-6">
+            <div className="mx-auto w-full max-w-6xl">
+              <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Almanac…</div>}>
+                <ExplorerLesson />
+              </Suspense>
+            </div>
           </div>
         </div>
+      ) : (
+        <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Organigram…</div>}>
+          <OrganigramView
+            todos={todos}
+            todosLive={todosLive}
+            initialFocus={focus}
+            initialSelectedId={focusOrganId}
+            onFlipToOwnerTodos={handleFlipToOwnerTodos}
+            onOpenAlmanac={() => setTab("almanac")}
+          />
+        </Suspense>
       )}
     </Modal>
   )

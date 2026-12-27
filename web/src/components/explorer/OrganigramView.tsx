@@ -1,6 +1,10 @@
-// Native Topos Mesh lens: live bird's-eye view of Log's membrane between external Devices x Accounts
-// and internal threads/organs. Connects directly to GET /api/mesh/snapshot and GET /api/mesh/stream (SSE)
-// via EventSource (zero iframe/postMessage bridge), with auto-expanding HTML streaming thought cards.
+// Unified Live Organigram for the Topos face of Todos ⟲ Topos:
+// - Outer Membrane (Mesh / VSM S4): Devices x Accounts across 4 honest boundary states (active r/w, read-only,
+//   historical no-grant, unconnected) wired directly to GET /api/mesh/snapshot + GET /api/mesh/stream (SSE).
+// - Interior Organigram: Main, Organs (with VSM roles & McCallum real counts from /api/explorer/sheaf), active
+//   project Rooms, and zoomable local chart φ recursion.
+// - Overlays (not redundant tabs): Live SSE traffic & auto-expanding streaming thought cards, Obligations
+//   (todos/gates/canonical PRs lit up on owning organs + Obligations x Organs matrix), and Overlaps (memory/todo).
 import {
   useCallback,
   useEffect,
@@ -11,7 +15,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react"
-import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, Minus, Pause, Play, Plus, X } from "lucide-react"
+import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, Minus, Pause, Play, Plus, Table2 } from "lucide-react"
 import {
   buildMeshGraph,
   layoutThoughtCards,
@@ -28,8 +32,16 @@ import {
   type Point,
   type ThoughtObstacle,
 } from "@/components/explorer/mesh-layout"
+import {
+  LocalChartView,
+  OrganigramMatrix,
+  OrganInspector,
+  type InspectorHistoryItem,
+} from "@/components/explorer/OrganigramPanels"
+import { useSheaf } from "@/components/explorer/sheaf-layout"
+import type { Live, Todo } from "@/components/TodoModal"
 import { TZ } from "@/lib/instance"
-import { closeAll, openModal } from "@/lib/modals"
+import { projectObligations, type ObligationTone, type OwnerObligations } from "@/lib/obligations"
 import { useVisualIdentity } from "@/lib/visual"
 import "@/components/explorer/mesh-styles.css"
 
@@ -45,17 +57,6 @@ interface ActiveThought {
   t: string
   live?: boolean
   updatedAt: number
-}
-
-interface HistoryItem {
-  id: string
-  dir: "in" | "out" | "think"
-  kind: MeshPacketKind | "think"
-  peer?: string
-  headline?: string
-  tool?: string
-  text: string
-  t: string
 }
 
 interface WireRow {
@@ -92,6 +93,7 @@ const THOUGHT_FADE_MS = 5_000
 const MAX_WIRE_ROWS = 80
 const MAX_HISTORY_PER_NODE = 24
 const SPEEDS: Speed[] = [0.5, 1, 2]
+const MOBILE_VB = { x: 24, y: 44, w: 652, h: 572 }
 
 const readWindowOrgans = (): Partial<Record<string, number>> => {
   const g = globalThis as { __log?: { organs?: Partial<Record<string, number>> } }
@@ -135,15 +137,24 @@ const activateKey = (fn: () => void) => (e: ReactKeyboardEvent) => {
   }
 }
 
-const openThreadId = (cid: number) => {
-  if (cid === 1) closeAll()
-  else openModal({ kind: "artifact", id: cid })
-}
-
-export function MeshView() {
-  // Ensure root visual tokens stylesheet (#log-visual-surface) is loaded and live.
+export function OrganigramView({
+  todos,
+  todosLive,
+  initialFocus,
+  initialSelectedId,
+  onFlipToOwnerTodos,
+  onOpenAlmanac,
+}: {
+  todos: Todo[]
+  todosLive: Record<string, Live>
+  initialFocus?: "membrane" | "obligations"
+  initialSelectedId?: string | null
+  onFlipToOwnerTodos: (ownerId: number, label: string) => void
+  onOpenAlmanac?: () => void
+}) {
   useVisualIdentity()
 
+  const { data: sheaf } = useSheaf(7, 0)
   const [snapshot, setSnapshot] = useState<MeshSnapshot | null>(null)
   const [conn, setConn] = useState<ConnState>("connecting")
   const [clock, setClock] = useState<string>(() => fmtClock(Date.now()))
@@ -151,7 +162,11 @@ export function MeshView() {
   const [playing, setPlaying] = useState(true)
   const [speed, setSpeed] = useState<Speed>(1)
   const [showThoughts, setShowThoughts] = useState(true)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [showObligations, setShowObligations] = useState(true)
+  const [showOverlaps, setShowOverlaps] = useState(false)
+  const [matrixOpen, setMatrixOpen] = useState(initialFocus === "obligations")
+  const [zoomRegionId, setZoomRegionId] = useState<number | null>(null)
+  const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [hoverPos, setHoverPos] = useState<Point | null>(null)
   const [wireOpen, setWireOpen] = useState(false)
@@ -161,13 +176,25 @@ export function MeshView() {
   const [historyVersion, setHistoryVersion] = useState(0)
   const [nowTick, setNowTick] = useState(() => Date.now())
 
-  // Stage geometry and pan/zoom state.
+  useEffect(() => {
+    if (initialSelectedId) setSelectedId(initialSelectedId)
+  }, [initialSelectedId])
+
+  useEffect(() => {
+    if (initialFocus === "membrane") {
+      setShowThoughts(true)
+      setFilter("all")
+    } else if (initialFocus === "obligations") {
+      setShowObligations(true)
+      setMatrixOpen(true)
+    }
+  }, [initialFocus])
+
   const stageRef = useRef<HTMLDivElement>(null)
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 1120, h: 600 })
   const [view, setView] = useState<{ tx: number; ty: number; scale: number }>({ tx: 0, ty: 0, scale: 1 })
   const [dragging, setDragging] = useState(false)
 
-  // Animation refs (zero React re-renders per frame).
   const packetsLayerRef = useRef<SVGGElement>(null)
   const ripplesLayerRef = useRef<SVGGElement>(null)
   const haloRefs = useRef<Map<string, SVGElement>>(new Map())
@@ -175,13 +202,12 @@ export function MeshView() {
   const ripplesRef = useRef<AnimRipple[]>([])
   const pktSeqRef = useRef(0)
   const seenEntryIdsRef = useRef<Set<number>>(new Set())
-  const historyRef = useRef<Map<string, HistoryItem[]>>(new Map())
+  const historyRef = useRef<Map<string, InspectorHistoryItem[]>>(new Map())
   const thoughtsRef = useRef<Record<string, ActiveThought>>({})
   const cardElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
   const cardHeightsRef = useRef<Map<string, number>>(new Map())
   const [cardHeightTick, setCardHeightTick] = useState(0)
 
-  // Refs mirroring live controls for the rAF and SSE callbacks.
   const playingRef = useRef(playing)
   playingRef.current = playing
   const speedRef = useRef(speed)
@@ -192,11 +218,25 @@ export function MeshView() {
   hoveredThoughtRef.current = hoveredThoughtId
 
   const windowOrgans = useMemo(() => readWindowOrgans(), [])
-  const graph = useMemo(() => buildMeshGraph(snapshot, windowOrgans), [snapshot, windowOrgans])
+  const graph = useMemo(() => buildMeshGraph(snapshot, windowOrgans, sheaf), [sheaf, snapshot, windowOrgans])
   const graphRef = useRef(graph)
   graphRef.current = graph
 
-  // Measure stage dimensions for exact world-to-screen thought card overlay alignment.
+  const obligations = useMemo(
+    () => projectObligations(todos, todosLive, { rootId: 1, roomOf: (id) => graph.roomOf.get(id) }),
+    [graph.roomOf, todos, todosLive],
+  )
+  const bucketFor = useCallback(
+    (cid?: number): OwnerObligations | undefined => {
+      if (!cid) return undefined
+      return obligations.byOwner[cid] ?? obligations.byRoom[cid]
+    },
+    [obligations.byOwner, obligations.byRoom],
+  )
+
+  const isCompactStage = stageSize.w < 680
+  const vb = isCompactStage ? MOBILE_VB : { x: 0, y: 0, w: VB_W, h: VB_H }
+
   useEffect(() => {
     const el = stageRef.current
     if (!el) return
@@ -214,21 +254,26 @@ export function MeshView() {
     return () => ro.disconnect()
   }, [])
 
-  // Keyboard Escape clears selection.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && selectedId) setSelectedId(null)
+      if (e.key !== "Escape") return
+      if (zoomRegionId !== null) setZoomRegionId(null)
+      else if (matrixOpen) setMatrixOpen(false)
+      else if (selectedId) setSelectedId(null)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [selectedId])
+  }, [matrixOpen, selectedId, zoomRegionId])
 
   const resolveEndpoint = useCallback((rawId: string): MeshNode | undefined => {
     const g = graphRef.current
     const direct = g.byId.get(rawId)
     if (direct) return direct
-    // Route unmapped internal numeric threads visually to Main so live traffic stays visible.
-    if (/^\d+$/.test(rawId)) return g.byId.get("1")
+    if (/^\d+$/.test(rawId)) {
+      const rm = g.roomOf.get(Number(rawId))
+      if (rm && g.byId.has(String(rm))) return g.byId.get(String(rm))
+      return g.byId.get("1")
+    }
     return undefined
   }, [])
 
@@ -239,11 +284,10 @@ export function MeshView() {
     return rawId
   }, [])
 
-  const pushHistory = useCallback((nodeId: string, item: HistoryItem) => {
+  const pushHistory = useCallback((nodeId: string, item: InspectorHistoryItem) => {
     const list = historyRef.current.get(nodeId) ?? []
-    if (list.length && list[0].id === item.id) {
-      list[0] = item
-    } else {
+    if (list.length && list[0].id === item.id) list[0] = item
+    else {
       list.unshift(item)
       if (list.length > MAX_HISTORY_PER_NODE) list.length = MAX_HISTORY_PER_NODE
     }
@@ -283,30 +327,25 @@ export function MeshView() {
             progress: 0,
             dur: 2200,
           })
-          ripplesRef.current.push({
-            x: a.x,
-            y: a.y,
-            tone: kindTone(ev.kind),
-            r: a.r,
-            maxR: a.r + 22,
-            alpha: 0.52,
-          })
+          ripplesRef.current.push({ x: a.x, y: a.y, tone: kindTone(ev.kind), r: a.r, maxR: a.r + 22, alpha: 0.52 })
         }
         const rowId = ev.entryId ? `e-${ev.entryId}` : `p-${ev.at}-${++pktSeqRef.current}`
         pushHistory(a?.id ?? fromId, { id: `${rowId}-out`, dir: "out", kind: ev.kind, peer: toId, text: ev.text, t: stamp })
         pushHistory(b?.id ?? toId, { id: `${rowId}-in`, dir: "in", kind: ev.kind, peer: fromId, text: ev.text, t: stamp })
         setHistoryVersion((v) => v + 1)
-        setWireRows((prev) => [
-          {
-            id: rowId,
-            t: stamp,
-            kind: ev.kind,
-            route: `${labelFor(fromId)} → ${labelFor(toId)}`,
-            text: ev.text,
-            nodeId: b?.id ?? a?.id ?? toId,
-          },
-          ...prev,
-        ].slice(0, MAX_WIRE_ROWS))
+        setWireRows((prev) =>
+          [
+            {
+              id: rowId,
+              t: stamp,
+              kind: ev.kind,
+              route: `${labelFor(fromId)} → ${labelFor(toId)}`,
+              text: ev.text,
+              nodeId: b?.id ?? a?.id ?? toId,
+            },
+            ...prev,
+          ].slice(0, MAX_WIRE_ROWS),
+        )
       } else if (ev.type === "think") {
         const rawNode = String(ev.node)
         const node = resolveEndpoint(rawNode)
@@ -326,14 +365,7 @@ export function MeshView() {
           thoughtsRef.current = { ...thoughtsRef.current, [targetId]: nextThought }
           setThoughts(thoughtsRef.current)
           if (animate) {
-            ripplesRef.current.push({
-              x: node.x,
-              y: node.y,
-              tone: "accent",
-              r: node.r,
-              maxR: node.r + 18,
-              alpha: 0.42,
-            })
+            ripplesRef.current.push({ x: node.x, y: node.y, tone: "accent", r: node.r, maxR: node.r + 18, alpha: 0.42 })
           }
         }
         const rowId = ev.entryId ? `e-${ev.entryId}` : `live-${targetId}`
@@ -347,19 +379,20 @@ export function MeshView() {
           t: stamp,
         })
         setHistoryVersion((v) => v + 1)
-        // Avoid spamming wire log with 250ms live deltas; record committed thinking entries or new headlines.
         if (!ev.live) {
-          setWireRows((prev) => [
-            {
-              id: rowId,
-              t: stamp,
-              kind: "think" as const,
-              route: labelFor(rawNode),
-              text: ev.headline ? `${ev.headline}: ${ev.text}` : ev.text,
-              nodeId: targetId,
-            },
-            ...prev,
-          ].slice(0, MAX_WIRE_ROWS))
+          setWireRows((prev) =>
+            [
+              {
+                id: rowId,
+                t: stamp,
+                kind: "think" as const,
+                route: labelFor(rawNode),
+                text: ev.headline ? `${ev.headline}: ${ev.text}` : ev.text,
+                nodeId: targetId,
+              },
+              ...prev,
+            ].slice(0, MAX_WIRE_ROWS),
+          )
         }
       }
     },
@@ -369,19 +402,16 @@ export function MeshView() {
   const hydrateSnapshot = useCallback(
     (snap: MeshSnapshot) => {
       setSnapshot(snap)
-      // Update graphRef immediately so initial snapshot events resolve against the fresh organ/client map.
-      graphRef.current = buildMeshGraph(snap, windowOrgans)
+      graphRef.current = buildMeshGraph(snap, windowOrgans, sheaf)
       const events = Array.isArray(snap.events) ? snap.events : []
       const recentStart = Math.max(0, events.length - 6)
       events.forEach((ev, idx) => {
-        const isTail = idx >= recentStart
-        ingestEvent(ev, { animate: isTail, seedThought: idx >= Math.max(0, events.length - 3) })
+        ingestEvent(ev, { animate: idx >= recentStart, seedThought: idx >= Math.max(0, events.length - 3) })
       })
     },
-    [ingestEvent, windowOrgans],
+    [ingestEvent, sheaf, windowOrgans],
   )
 
-  // Direct native EventSource stream + initial snapshot fetch fallback.
   useEffect(() => {
     let alive = true
     let receivedSnapshot = false
@@ -389,9 +419,7 @@ export function MeshView() {
 
     if (typeof EventSource !== "undefined") {
       es = new EventSource("/api/mesh/stream")
-      es.onopen = () => {
-        if (alive) setConn("live")
-      }
+      es.onopen = () => alive && setConn("live")
       es.onmessage = (msg) => {
         if (!alive) return
         try {
@@ -404,24 +432,17 @@ export function MeshView() {
             setConn("live")
             ingestEvent(payload.event as MeshEvent, { animate: true })
           }
-        } catch {
-          // Ignore malformed SSE frames.
-        }
+        } catch {}
       }
-      es.onerror = () => {
-        if (alive) setConn("offline")
-      }
+      es.onerror = () => alive && setConn("offline")
     }
 
-    // Fallback fetch if SSE takes more than a moment or is unavailable in a static preview.
     const fallbackTimer = window.setTimeout(() => {
       if (!alive || receivedSnapshot) return
       fetch("/api/mesh/snapshot", { cache: "no-store" })
         .then((r) => (r.ok ? r.json() : null))
         .then((data: MeshSnapshot | null) => {
-          if (alive && data && !receivedSnapshot) {
-            hydrateSnapshot(data)
-          }
+          if (alive && data && !receivedSnapshot) hydrateSnapshot(data)
         })
         .catch(() => {})
     }, 650)
@@ -433,7 +454,6 @@ export function MeshView() {
     }
   }, [hydrateSnapshot, ingestEvent])
 
-  // Periodic thought expiration & fade ticker (every 1s, never per-frame).
   useEffect(() => {
     const timer = window.setInterval(() => {
       const now = Date.now()
@@ -442,16 +462,12 @@ export function MeshView() {
       let changed = false
       const next: Record<string, ActiveThought> = {}
       for (const [id, th] of Object.entries(current)) {
-        const pinned = hoveredThoughtRef.current === id
-        if (pinned) {
+        if (hoveredThoughtRef.current === id) {
           next[id] = { ...th, updatedAt: now }
           continue
         }
-        if (now - th.updatedAt < THOUGHT_TTL_MS) {
-          next[id] = th
-        } else {
-          changed = true
-        }
+        if (now - th.updatedAt < THOUGHT_TTL_MS) next[id] = th
+        else changed = true
       }
       if (changed) {
         thoughtsRef.current = next
@@ -461,7 +477,7 @@ export function MeshView() {
     return () => window.clearInterval(timer)
   }, [])
 
-  // 60fps imperative SVG layer animation for packet trails, ripples, and thinking halos.
+  // 60fps imperative SVG packet/ripple/halo animation.
   useEffect(() => {
     let raf = 0
     let last = performance.now()
@@ -475,11 +491,10 @@ export function MeshView() {
       const pulse = reduced ? 0.5 : 0.5 + 0.5 * Math.sin(now / 420)
       const wallNow = Date.now()
 
-      // Pulse halos on thinking & membrane nodes.
       for (const n of graphRef.current.nodes) {
         const halo = haloRefs.current.get(n.id)
         if (!halo) continue
-        if (n.zone === "unconnected" || n.zone === "device") {
+        if (n.zone === "unconnected" || n.zone === "device" || n.status === "historical") {
           halo.setAttribute("opacity", "0")
           continue
         }
@@ -496,7 +511,6 @@ export function MeshView() {
         }
       }
 
-      // Update & draw packets.
       const pLayer = packetsLayerRef.current
       if (pLayer) {
         while (pLayer.firstChild) pLayer.removeChild(pLayer.firstChild)
@@ -505,14 +519,7 @@ export function MeshView() {
           const p = pkts[i]
           if (mult > 0) p.progress += (dt * mult) / p.dur
           if (p.progress >= 1) {
-            ripplesRef.current.push({
-              x: p.to.x,
-              y: p.to.y,
-              tone: kindTone(p.kind),
-              r: 22,
-              maxR: 48,
-              alpha: 0.65,
-            })
+            ripplesRef.current.push({ x: p.to.x, y: p.to.y, tone: kindTone(p.kind), r: 22, maxR: 48, alpha: 0.65 })
             pkts.splice(i, 1)
             continue
           }
@@ -522,9 +529,8 @@ export function MeshView() {
 
           const col = toneVar(kindTone(p.kind))
           const trailPts: string[] = []
-          const steps = 8
-          for (let s = 0; s <= steps; s++) {
-            const tt = Math.max(0, p.progress - (0.16 * s) / steps)
+          for (let s = 0; s <= 8; s++) {
+            const tt = Math.max(0, p.progress - (0.16 * s) / 8)
             const pt = quadPoint(p.from, p.to, p.ctrl, tt)
             trailPts.push(`${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
           }
@@ -547,7 +553,6 @@ export function MeshView() {
         }
       }
 
-      // Update & draw ripples.
       const rLayer = ripplesLayerRef.current
       if (rLayer) {
         while (rLayer.firstChild) rLayer.removeChild(rLayer.firstChild)
@@ -581,21 +586,21 @@ export function MeshView() {
     return () => cancelAnimationFrame(raf)
   }, [])
 
-  // Pan / zoom / touch-pinch handlers.
+  // Pan / zoom / pinch handlers.
   const pointersRef = useRef<Map<number, Point>>(new Map())
   const dragStartRef = useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null)
   const pinchStartRef = useRef<{ dist: number; scale: number; midX: number; midY: number; tx: number; ty: number } | null>(null)
 
-  const fitScale = Math.min(stageSize.w / VB_W, stageSize.h / VB_H) || 1
-  const stageOffX = (stageSize.w - VB_W * fitScale) / 2
-  const stageOffY = (stageSize.h - VB_H * fitScale) / 2
+  const fitScale = Math.min(stageSize.w / vb.w, stageSize.h / vb.h) || 1
+  const stageOffX = (stageSize.w - vb.w * fitScale) / 2
+  const stageOffY = (stageSize.h - vb.h * fitScale) / 2
 
   const worldToScreen = useCallback(
     (wx: number, wy: number): Point => ({
-      x: stageOffX + (wx * view.scale + view.tx) * fitScale,
-      y: stageOffY + (wy * view.scale + view.ty) * fitScale,
+      x: stageOffX + (wx * view.scale + view.tx - vb.x) * fitScale,
+      y: stageOffY + (wy * view.scale + view.ty - vb.y) * fitScale,
     }),
-    [fitScale, stageOffX, stageOffY, view.scale, view.tx, view.ty],
+    [fitScale, stageOffX, stageOffY, vb.x, vb.y, view.scale, view.tx, view.ty],
   )
 
   const zoomAt = useCallback(
@@ -604,29 +609,28 @@ export function MeshView() {
         const nextScale = Math.max(0.55, Math.min(2.8, prev.scale * factor))
         const sx = screenX ?? stageSize.w / 2
         const sy = screenY ?? stageSize.h / 2
-        const wx = ((sx - stageOffX) / fitScale - prev.tx) / prev.scale
-        const wy = ((sy - stageOffY) / fitScale - prev.ty) / prev.scale
+        const wx = ((sx - stageOffX) / fitScale + vb.x - prev.tx) / prev.scale
+        const wy = ((sy - stageOffY) / fitScale + vb.y - prev.ty) / prev.scale
         return {
           scale: nextScale,
-          tx: (sx - stageOffX) / fitScale - wx * nextScale,
-          ty: (sy - stageOffY) / fitScale - wy * nextScale,
+          tx: (sx - stageOffX) / fitScale + vb.x - wx * nextScale,
+          ty: (sy - stageOffY) / fitScale + vb.y - wy * nextScale,
         }
       })
     },
-    [fitScale, stageOffX, stageOffY, stageSize.h, stageSize.w],
+    [fitScale, stageOffX, stageOffY, stageSize.h, stageSize.w, vb.x, vb.y],
   )
 
   const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest(".mesh-inspector, .mesh-thought-card")) return
+    if ((e.target as HTMLElement).closest(".mesh-inspector, .mesh-thought-card, .mesh-matrix")) return
     e.preventDefault()
     const rect = stageRef.current?.getBoundingClientRect()
     if (!rect) return
-    const factor = e.deltaY < 0 ? 1.12 : 0.89
-    zoomAt(factor, e.clientX - rect.left, e.clientY - rect.top)
+    zoomAt(e.deltaY < 0 ? 1.12 : 0.89, e.clientX - rect.left, e.clientY - rect.top)
   }
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest(".mesh-inspector, .mesh-thought-card, .mesh-node")) return
+    if ((e.target as HTMLElement).closest(".mesh-inspector, .mesh-thought-card, .mesh-node, .mesh-matrix")) return
     e.currentTarget.setPointerCapture(e.pointerId)
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (pointersRef.current.size === 1) {
@@ -655,12 +659,12 @@ export function MeshView() {
       const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1
       const ps = pinchStartRef.current
       const nextScale = Math.max(0.55, Math.min(2.8, ps.scale * (dist / ps.dist)))
-      const wx = ((ps.midX - stageOffX) / fitScale - ps.tx) / ps.scale
-      const wy = ((ps.midY - stageOffY) / fitScale - ps.ty) / ps.scale
+      const wx = ((ps.midX - stageOffX) / fitScale + vb.x - ps.tx) / ps.scale
+      const wy = ((ps.midY - stageOffY) / fitScale + vb.y - ps.ty) / ps.scale
       setView({
         scale: nextScale,
-        tx: (ps.midX - stageOffX) / fitScale - wx * nextScale,
-        ty: (ps.midY - stageOffY) / fitScale - wy * nextScale,
+        tx: (ps.midX - stageOffX) / fitScale + vb.x - wx * nextScale,
+        ty: (ps.midY - stageOffY) / fitScale + vb.y - wy * nextScale,
       })
       return
     }
@@ -683,7 +687,6 @@ export function MeshView() {
     }
   }
 
-  // Focus dimming set when a node is selected or hovered.
   const focusId = selectedId ?? hoveredId
   const connectedSet = useMemo(() => {
     if (!focusId) return null
@@ -692,19 +695,24 @@ export function MeshView() {
       if (lk.from === focusId) set.add(lk.to)
       if (lk.to === focusId) set.add(lk.from)
     }
+    if (showOverlaps) {
+      for (const lk of graph.overlaps) {
+        if (lk.from === focusId) set.add(lk.to)
+        if (lk.to === focusId) set.add(lk.from)
+      }
+    }
     return set
-  }, [focusId, graph.links])
+  }, [focusId, graph.links, graph.overlaps, showOverlaps])
 
   const edgeVisible = (lk: MeshLink): { dim: boolean; emph: boolean } => {
     const focusHit = !focusId || lk.from === focusId || lk.to === focusId
     let filterHit = true
-    if (filter === "mcp") filterHit = lk.kind === "mcp" || lk.kind === "host" || lk.kind === "device" || lk.kind === "pwa"
+    if (filter === "mcp") filterHit = lk.kind === "mcp" || lk.kind === "host" || lk.kind === "device" || lk.kind === "pwa" || lk.kind === "historical"
     else if (filter === "mail") filterHit = lk.kind === "mail" || lk.kind === "worker"
     else if (filter === "think") filterHit = false
     return { dim: !focusHit || !filterHit, emph: Boolean(focusId && focusHit && filterHit) }
   }
 
-  // Re-measure mounted streaming thought cards whenever text grows or stage resizes so collision avoidance stays exact.
   useEffect(() => {
     let changed = false
     for (const [id, el] of cardElsRef.current.entries()) {
@@ -716,21 +724,16 @@ export function MeshView() {
       }
     }
     if (changed) setCardHeightTick((t) => t + 1)
-  }, [thoughts, stageSize.w, stageSize.h, showThoughts, filter, selectedId])
-
-  const isCompactStage = stageSize.w < 680
+  }, [thoughts, stageSize.w, stageSize.h, showThoughts, filter, selectedId, matrixOpen])
 
   const activeThoughtList = useMemo(() => {
-    if (!showThoughts || filter === "mcp" || filter === "mail" || selectedId) return []
+    if (!showThoughts || filter === "mcp" || filter === "mail" || selectedId || matrixOpen) return []
     return Object.values(thoughts)
       .filter((th) => graph.byId.has(th.nodeId))
       .sort((a, b) => Number(Boolean(b.live)) - Number(Boolean(a.live)) || b.updatedAt - a.updatedAt)
       .slice(0, 3)
-  }, [filter, graph.byId, selectedId, showThoughts, thoughts])
+  }, [filter, graph.byId, matrixOpen, selectedId, showThoughts, thoughts])
 
-  // Compute obstacle-aware, collision-free screen placements for desktop floating thought cards.
-  // On compact phone screens (<680px), cards dock into a dedicated auto-expanding tray below the SVG so the
-  // topology stays 100% visible and tappable.
   const placedThoughts = useMemo(() => {
     if (isCompactStage || !activeThoughtList.length) return []
     const maxCardW = 264
@@ -774,6 +777,31 @@ export function MeshView() {
     [],
   )
 
+  const membraneNodes = useMemo(
+    () => graph.nodes.filter((n) => n.zone === "external" || n.zone === "host" || n.zone === "unconnected" || n.zone === "device"),
+    [graph.nodes],
+  )
+
+  const matrixOrgans = useMemo(() => {
+    const out: { id: number; label: string; count: number; tone: ObligationTone }[] = []
+    const seen = new Set<number>()
+    for (const n of graph.nodes) {
+      if (!n.cid) continue
+      const b = bucketFor(n.cid)
+      if (b && b.openCount > 0) {
+        seen.add(n.cid)
+        out.push({ id: n.cid, label: n.label, count: b.openCount, tone: b.tone })
+      }
+    }
+    for (const b of Object.values(obligations.byOwner)) {
+      if (b.openCount <= 0 || seen.has(b.ownerId)) continue
+      seen.add(b.ownerId)
+      const label = snapshot?.organNames?.[String(b.ownerId)] ?? sheaf?.nodes.find((n) => n.id === b.ownerId)?.title ?? `#${b.ownerId}`
+      out.push({ id: b.ownerId, label, count: b.openCount, tone: b.tone })
+    }
+    return out.sort((a, b) => b.count - a.count)
+  }, [bucketFor, graph.nodes, obligations.byOwner, sheaf?.nodes, snapshot?.organNames])
+
   const selectedNode = selectedId ? graph.byId.get(selectedId) ?? null : null
   const hoveredNode = !selectedId && hoveredId ? graph.byId.get(hoveredId) ?? null : null
   const selectedHistory = useMemo(
@@ -781,18 +809,31 @@ export function MeshView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selectedId, historyVersion],
   )
-  const selectedThoughts = selectedHistory.filter((h) => h.dir === "think").slice(0, 6)
-  const selectedTraffic = selectedHistory.filter((h) => h.dir !== "think").slice(0, 12)
   const latestWire = wireRows[0]
 
+  // Zoomed local chart φ view when user drills into a room/organ.
+  if (zoomRegionId !== null && sheaf) {
+    return (
+      <div className="log-mesh" data-mesh-view data-organigram>
+        <LocalChartView
+          sheaf={sheaf}
+          regionId={zoomRegionId}
+          width={stageSize.w}
+          height={stageSize.h}
+          onBack={() => setZoomRegionId(null)}
+        />
+      </div>
+    )
+  }
+
   return (
-    <div className="log-mesh" data-mesh-view>
+    <div className="log-mesh" data-mesh-view data-organigram>
       {/* Compact toolbar */}
       <div className="mesh-bar">
         <div className="mesh-bar-group">
-          <span className="mesh-status" data-state={conn} data-mesh-conn={conn}>
+          <span className="mesh-status" data-state={conn} data-mesh-conn={conn} title="Browser SSE stream (UI observability)">
             <span className="mesh-dot" />
-            <span>{conn === "live" ? "Live" : conn === "connecting" ? "Connecting" : "Reconnecting"}</span>
+            <span>{conn === "live" ? "Live SSE" : conn === "connecting" ? "Connecting" : "Reconnecting"}</span>
           </span>
           <span className="mesh-clock">{clock}</span>
           <div className="mesh-seg" role="group" aria-label="Channel filter">
@@ -830,11 +871,44 @@ export function MeshView() {
           <button
             type="button"
             className="mesh-btn mesh-btn-outline"
+            data-active={showObligations}
+            onClick={() => setShowObligations((v) => !v)}
+            title="Light up open todos, gates, and PRs on owning organs"
+          >
+            Obligations{obligations.rows.length > 0 ? ` (${obligations.rows.length})` : ""}
+          </button>
+          <button
+            type="button"
+            className="mesh-btn mesh-btn-outline"
+            data-active={matrixOpen}
+            onClick={() => {
+              setSelectedId(null)
+              setMatrixOpen((v) => !v)
+            }}
+            title="Toggle Obligations × Organs matrix"
+            data-matrix-toggle
+          >
+            <Table2 className="size-3" />
+            <span>Matrix</span>
+          </button>
+          {graph.overlaps.length > 0 && (
+            <button
+              type="button"
+              className="mesh-btn mesh-btn-outline"
+              data-active={showOverlaps}
+              onClick={() => setShowOverlaps((v) => !v)}
+              title="Show memory and todo mereotopological bridges"
+            >
+              Overlaps
+            </button>
+          )}
+          <button
+            type="button"
+            className="mesh-btn mesh-btn-outline"
             onClick={() => setPlaying((p) => !p)}
             aria-label={playing ? "Pause motion" : "Play motion"}
           >
             {playing ? <Pause className="size-3" /> : <Play className="size-3" />}
-            <span>{playing ? "Pause" : "Play"}</span>
           </button>
           <button
             type="button"
@@ -861,10 +935,38 @@ export function MeshView() {
               <Plus className="size-3" />
             </button>
           </div>
+          {onOpenAlmanac && (
+            <button
+              type="button"
+              className="mesh-btn"
+              onClick={onOpenAlmanac}
+              title="Open Almanac & Tape broadsheet"
+            >
+              <span>Almanac</span>
+              <ArrowUpRight className="size-3" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Interactive SVG stage + HTML streaming thought overlay + inspector */}
+      {/* Compact 390px phone Membrane Boundary Strip (Devices x Accounts) */}
+      {isCompactStage && membraneNodes.length > 0 && (
+        <div className="mesh-membrane-strip" aria-label="Devices and accounts boundary" data-membrane-strip>
+          {membraneNodes.map((n) => (
+            <button
+              key={n.id}
+              type="button"
+              className="mesh-membrane-chip"
+              data-status={n.status}
+              onClick={() => setSelectedId((prev) => (prev === n.id ? null : n.id))}
+            >
+              <span>{n.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Interactive SVG Organigram stage */}
       <div
         ref={stageRef}
         className="mesh-stage"
@@ -878,10 +980,10 @@ export function MeshView() {
       >
         <svg
           className="mesh-svg"
-          viewBox={`0 0 ${VB_W} ${VB_H}`}
+          viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`}
           preserveAspectRatio="xMidYMid meet"
           role="img"
-          aria-label="Live Mesh intranet topology"
+          aria-label="Log live organigram and membrane"
         >
           <g transform={`translate(${view.tx.toFixed(1)}, ${view.ty.toFixed(1)}) scale(${view.scale.toFixed(3)})`}>
             {/* Zones */}
@@ -889,26 +991,30 @@ export function MeshView() {
               <ellipse cx={392} cy={334} rx={272} ry={236} className="mesh-zone-fill" />
               <ellipse cx={392} cy={334} rx={280} ry={244} className="mesh-zone-membrane" />
               <text x={392} y={76} textAnchor="middle" className="mesh-zone-title">
-                LOG INTRANET
+                LOG ORGANIGRAM
               </text>
 
-              <rect x={734} y={54} width={222} height={552} rx={12} className="mesh-zone-fill" />
-              <text x={845} y={76} textAnchor="middle" className="mesh-zone-title">
-                ACCOUNTS
-              </text>
-              {graph.accountsSplitY !== null && (
+              {!isCompactStage && (
                 <>
-                  <line x1={752} y1={graph.accountsSplitY} x2={938} y2={graph.accountsSplitY} className="mesh-rail-divider" />
-                  <text x={845} y={graph.accountsSplitY + 13} textAnchor="middle" className="mesh-rail-sub">
-                    UNCONNECTED
+                  <rect x={734} y={54} width={222} height={552} rx={12} className="mesh-zone-fill" />
+                  <text x={845} y={76} textAnchor="middle" className="mesh-zone-title">
+                    ACCOUNTS
+                  </text>
+                  {graph.accountsSplitY !== null && (
+                    <>
+                      <line x1={752} y1={graph.accountsSplitY} x2={938} y2={graph.accountsSplitY} className="mesh-rail-divider" />
+                      <text x={845} y={graph.accountsSplitY + 13} textAnchor="middle" className="mesh-rail-sub">
+                        UNCONNECTED
+                      </text>
+                    </>
+                  )}
+
+                  <rect x={1000} y={54} width={164} height={552} rx={12} className="mesh-zone-fill" />
+                  <text x={1082} y={76} textAnchor="middle" className="mesh-zone-title">
+                    DEVICES
                   </text>
                 </>
               )}
-
-              <rect x={1000} y={54} width={164} height={552} rx={12} className="mesh-zone-fill" />
-              <text x={1082} y={76} textAnchor="middle" className="mesh-zone-title">
-                DEVICES
-              </text>
             </g>
 
             {/* Static topology links */}
@@ -917,6 +1023,7 @@ export function MeshView() {
                 const a = graph.byId.get(lk.from)
                 const b = graph.byId.get(lk.to)
                 if (!a || !b) return null
+                if (isCompactStage && (a.external || b.external)) return null
                 const state = edgeVisible(lk)
                 return (
                   <path
@@ -929,19 +1036,35 @@ export function MeshView() {
                   />
                 )
               })}
+              {showOverlaps &&
+                graph.overlaps.map((lk) => {
+                  const a = graph.byId.get(lk.from)
+                  const b = graph.byId.get(lk.to)
+                  if (!a || !b) return null
+                  return (
+                    <path
+                      key={lk.id}
+                      d={quadPath(a, b, lk.bend)}
+                      className="mesh-edge"
+                      data-kind="overlap"
+                      data-ov={lk.overlapKind}
+                    />
+                  )
+                })}
             </g>
 
-            {/* Animated ripples and moving packet trails (driven by rAF) */}
             <g ref={ripplesLayerRef} />
             <g ref={packetsLayerRef} />
 
             {/* Nodes */}
             <g>
               {graph.nodes.map((n) => {
+                if (isCompactStage && n.external) return null
                 const dim = Boolean(connectedSet && !connectedSet.has(n.id))
                 const selected = selectedId === n.id
-                const w = n.w ?? 148
+                const w = n.w ?? 168
                 const h = n.h ?? 42
+                const bucket = showObligations ? bucketFor(n.cid) : undefined
                 return (
                   <g
                     key={n.id}
@@ -956,9 +1079,19 @@ export function MeshView() {
                     aria-label={`${n.label} ${n.role}`}
                     onClick={(e) => {
                       e.stopPropagation()
+                      setMatrixOpen(false)
                       setSelectedId((prev) => (prev === n.id ? null : n.id))
                     }}
-                    onKeyDown={activateKey(() => setSelectedId((prev) => (prev === n.id ? null : n.id)))}
+                    onDoubleClick={(e) => {
+                      e.stopPropagation()
+                      if (n.cid && (n.room || (n.metrics?.childCount ?? 0) > 0) && sheaf) {
+                        setZoomRegionId(n.cid)
+                      }
+                    }}
+                    onKeyDown={activateKey(() => {
+                      setMatrixOpen(false)
+                      setSelectedId((prev) => (prev === n.id ? null : n.id))
+                    })}
                     onMouseEnter={(e) => {
                       setHoveredId(n.id)
                       const rect = stageRef.current?.getBoundingClientRect()
@@ -988,13 +1121,21 @@ export function MeshView() {
                         />
                         {n.zone === "hub" && <circle cx={n.x} cy={n.y} r={n.r + 4.5} className="mesh-node-ring" />}
                         <circle cx={n.x} cy={n.y} r={n.r} className="mesh-node-body" />
-                        <text x={n.x} y={n.y - (n.cid ? 2 : 0)} textAnchor="middle" dominantBaseline="central" className="mesh-node-label">
+                        <text x={n.x} y={n.y - (n.cid ? 3 : 0)} textAnchor="middle" dominantBaseline="central" className="mesh-node-label">
                           {n.label}
                         </text>
                         {n.cid && (
-                          <text x={n.x} y={n.y + 12} textAnchor="middle" dominantBaseline="central" className="mesh-node-badge">
-                            #{n.cid}
+                          <text x={n.x} y={n.y + 11} textAnchor="middle" dominantBaseline="central" className="mesh-node-badge">
+                            {n.metrics && n.metrics.turns > 0 ? `${n.metrics.turns}t` : `#${n.cid}`}
                           </text>
+                        )}
+                        {bucket && bucket.openCount > 0 && (
+                          <g className="mesh-ob-pip" data-tone={bucket.tone} transform={`translate(${n.x + n.r * 0.72}, ${n.y - n.r * 0.72})`}>
+                            <circle r={9.5} className="mesh-ob-pip-bg" />
+                            <text textAnchor="middle" dominantBaseline="central" className="mesh-ob-pip-text">
+                              {bucket.openCount > 9 ? "9+" : bucket.openCount}
+                            </text>
+                          </g>
                         )}
                       </>
                     ) : (
@@ -1008,7 +1149,7 @@ export function MeshView() {
                           y={n.y - h / 2 - 4}
                           width={w + 8}
                           height={h + 8}
-                          rx={n.shape === "device" ? 8 : h / 2 + 4}
+                          rx={n.shape === "device" || n.shape === "room" ? 8 : h / 2 + 4}
                           opacity={0}
                           className="mesh-node-halo"
                         />
@@ -1017,7 +1158,7 @@ export function MeshView() {
                           y={n.y - h / 2}
                           width={w}
                           height={h}
-                          rx={n.shape === "device" ? 6 : h / 2}
+                          rx={n.shape === "device" || n.shape === "room" ? 6 : h / 2}
                           className="mesh-node-body"
                         />
                         <text x={n.x} y={n.sub ? n.y - 6 : n.y} textAnchor="middle" dominantBaseline="central" className="mesh-node-label">
@@ -1028,6 +1169,14 @@ export function MeshView() {
                             {n.sub}
                           </text>
                         )}
+                        {bucket && bucket.openCount > 0 && (
+                          <g className="mesh-ob-pip" data-tone={bucket.tone} transform={`translate(${n.x + w / 2 - 4}, ${n.y - h / 2 + 2})`}>
+                            <circle r={9} className="mesh-ob-pip-bg" />
+                            <text textAnchor="middle" dominantBaseline="central" className="mesh-ob-pip-text">
+                              {bucket.openCount > 9 ? "9+" : bucket.openCount}
+                            </text>
+                          </g>
+                        )}
                       </>
                     )}
                   </g>
@@ -1037,7 +1186,7 @@ export function MeshView() {
           </g>
         </svg>
 
-        {/* Auto-expanding HTML streaming thought cards + leader lines */}
+        {/* Desktop auto-expanding HTML streaming thought cards + leader lines */}
         {placedThoughts.length > 0 && (
           <div className="mesh-thoughts-layer" data-mesh-thoughts>
             <svg className="mesh-thought-leaders" aria-hidden="true">
@@ -1075,7 +1224,7 @@ export function MeshView() {
                 >
                   <div className="mesh-thought-head">
                     <span className="mesh-thought-node">{node.label}</span>
-                    {th.tool ? <span className="mesh-thought-tool">{th.tool}</span> : <span className="mesh-thought-tool">{th.t}</span>}
+                    <span className="mesh-thought-tool">{th.tool ?? th.t}</span>
                   </div>
                   {th.headline && <div className="mesh-thought-title">{th.headline}</div>}
                   <div className="mesh-thought-body">
@@ -1089,7 +1238,7 @@ export function MeshView() {
         )}
 
         {/* Hover tooltip */}
-        {hoveredNode && hoverPos && (
+        {hoveredNode && hoverPos && !isCompactStage && (
           <div
             className="mesh-tooltip"
             style={{
@@ -1099,7 +1248,7 @@ export function MeshView() {
           >
             <div className="mesh-tooltip-name">
               <span>{hoveredNode.label}</span>
-              {hoveredNode.cid && <span className="mesh-tooltip-id">#{hoveredNode.cid}</span>}
+              <span className="mesh-tooltip-id">{hoveredNode.vsm ?? (hoveredNode.cid ? `#${hoveredNode.cid}` : "")}</span>
             </div>
             <div className="mesh-tooltip-role">{hoveredNode.role}</div>
             {(hoveredNode.scopeRead || hoveredNode.scopeSend) && (
@@ -1111,98 +1260,37 @@ export function MeshView() {
           </div>
         )}
 
-        {/* Node Inspector drawer / mobile sheet */}
+        {/* Node Inspector */}
         {selectedNode && (
-          <aside className="mesh-inspector" aria-label={`${selectedNode.label} inspector`} data-mesh-inspector>
-            <div className="mesh-ins-head">
-              <div className="min-w-0">
-                <div className="mesh-ins-title">
-                  {selectedNode.label}
-                  {selectedNode.cid ? <span className="ml-1.5 font-mono text-xs text-muted-foreground">#{selectedNode.cid}</span> : null}
-                </div>
-                <div className="mesh-ins-sub">{selectedNode.role}</div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {selectedNode.cid && (
-                  <button
-                    type="button"
-                    className="mesh-btn mesh-btn-outline"
-                    onClick={() => openThreadId(selectedNode.cid!)}
-                    title="Open thread"
-                  >
-                    <span>Open</span>
-                    <ArrowUpRight className="size-3" />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="mesh-btn"
-                  onClick={() => setSelectedId(null)}
-                  aria-label="Close inspector"
-                >
-                  <X className="size-3.5" />
-                </button>
-              </div>
-            </div>
+          <OrganInspector
+            node={selectedNode}
+            bucket={bucketFor(selectedNode.cid)}
+            history={selectedHistory}
+            links={graph.links}
+            canZoom={Boolean(sheaf && selectedNode.cid && (selectedNode.room || (selectedNode.metrics?.childCount ?? 0) > 0))}
+            labelFor={labelFor}
+            onClose={() => setSelectedId(null)}
+            onZoomIn={(cid) => setZoomRegionId(cid)}
+            onFilterTodos={onFlipToOwnerTodos}
+          />
+        )}
 
-            {(selectedNode.scopeRead || selectedNode.scopeSend || selectedNode.zone === "unconnected") && (
-              <div className="mesh-ins-scopes">
-                {selectedNode.scopeRead && <span className="mesh-pill" data-tone="accent">{selectedNode.scopeRead}</span>}
-                {selectedNode.scopeSend && <span className="mesh-pill">{selectedNode.scopeSend}</span>}
-                {selectedNode.zone === "unconnected" && <span className="mesh-pill">unconnected</span>}
-              </div>
-            )}
-
-            <div className="mesh-ins-body">
-              {selectedThoughts.length > 0 && (
-                <div>
-                  <div className="mesh-sec-label">Thinking stream ({selectedThoughts.length})</div>
-                  <div className="flex flex-col gap-2">
-                    {selectedThoughts.map((th) => (
-                      <div key={th.id} className="mesh-card" data-kind="think">
-                        <div className="mesh-card-meta">
-                          <span className="mesh-card-tag" data-tone="accent">
-                            {th.headline || "Thinking"}
-                          </span>
-                          <span>{th.tool ? `${th.tool}  ${th.t}` : th.t}</span>
-                        </div>
-                        {th.text}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div>
-                <div className="mesh-sec-label">Mesh traffic ({selectedTraffic.length})</div>
-                {selectedTraffic.length > 0 ? (
-                  <div className="flex flex-col gap-2">
-                    {selectedTraffic.map((m) => (
-                      <div key={m.id} className="mesh-card" data-kind={m.kind}>
-                        <div className="mesh-card-meta">
-                          <span className="mesh-card-tag" data-tone={kindTone(m.kind)}>
-                            {m.kind.toUpperCase()} {m.dir === "out" ? `→ ${labelFor(m.peer ?? "")}` : `← ${labelFor(m.peer ?? "")}`}
-                          </span>
-                          <span>{m.t}</span>
-                        </div>
-                        {m.text}
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="mesh-card text-muted-foreground">
-                    {selectedNode.zone === "unconnected"
-                      ? "Not connected to Log."
-                      : "Quiet in the current stream window."}
-                  </div>
-                )}
-              </div>
-            </div>
-          </aside>
+        {/* Obligations × Organs Matrix drawer */}
+        {matrixOpen && !selectedNode && (
+          <OrganigramMatrix
+            rows={obligations.rows}
+            organs={matrixOrgans}
+            onSelectOrgan={(id) => {
+              setMatrixOpen(false)
+              setSelectedId(id)
+            }}
+            onFlipToOrganTodos={onFlipToOwnerTodos}
+            onClose={() => setMatrixOpen(false)}
+          />
         )}
       </div>
 
-      {/* Compact mobile auto-expanding live thinking tray (keeps SVG 100% visible & tappable on 390px) */}
+      {/* Compact mobile auto-expanding live thinking tray */}
       {isCompactStage && activeThoughtList.length > 0 && (
         <div className="mesh-mobile-thoughts" data-mesh-mobile-thoughts>
           {activeThoughtList.map((th) => {
@@ -1250,7 +1338,7 @@ export function MeshView() {
                 <span>{latestWire.text}</span>
               </>
             ) : (
-              "Select any thread, account, or device to inspect live scope and traffic"
+              "Select any organ, room, account, or device to inspect scope, obligations, and traffic"
             )}
           </span>
           <span className="mesh-wire-toggle">

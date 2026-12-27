@@ -2,10 +2,13 @@ import { describe, expect, test } from "bun:test"
 import {
   buildMeshGraph,
   formatScope,
+  formatTruthSummary,
+  isBundleSettled,
   layoutThoughtCards,
   type MeshSnapshot,
   type ThoughtCardInput,
 } from "./mesh-layout"
+import type { SheafData } from "./sheaf-layout"
 
 describe("mesh-layout", () => {
   test("canonicalizes organ names (Log never Core, Library, Mesh inferred from grants)", () => {
@@ -76,6 +79,69 @@ describe("mesh-layout", () => {
     expect(g.links.some((l) => l.from === "dev-phone" && l.to === "90" && l.kind === "pwa")).toBe(true)
     expect(g.hasUnconnectedAccounts).toBe(true)
     expect(g.accountsSplitY).not.toBeNull()
+  })
+
+  test("preserves 4 distinct membrane states, attaches rooms/metrics from sheaf, and keeps read != incorporated", () => {
+    const snap: MeshSnapshot = {
+      at: 1_700_000_000_000,
+      lastEntryId: 300,
+      organs: { log: 10, mesh: 90, ui: 20 },
+      clients: [
+        { id: "client-rw", threads: [1, 90], send: [90], readOnly: false },
+        { id: "client-ro", threads: [1], send: [], readOnly: true },
+      ],
+      accounts: [
+        { id: "client-rw", clientId: "client-rw", label: "Active RW", kind: "mcp", target: "mesh" },
+        { id: "acct-unconn", label: "Personal", kind: "unconnected" },
+      ],
+      events: [],
+    }
+    const sheaf: SheafData = {
+      since: 0,
+      now: 1_700_000_000_000,
+      days: 7,
+      root: 1,
+      nodes: [
+        { id: 1, title: "Main", home: null, room: true, state: "idle", turns: [], turnCount: 12, usd: 1, lastAt: 1, openTodos: 1, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+        { id: 10, title: "Log", home: 1, room: false, state: "running", turns: [], turnCount: 8, usd: 0.5, lastAt: 1, openTodos: 2, gates: 0, queuedMail: 1, runningWorkers: 1, waits: 0 },
+        { id: 500, title: "Research", home: 1, room: true, state: "idle", turns: [], turnCount: 5, usd: 0.2, lastAt: 1, openTodos: 1, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+        { id: 501, title: "Paper", home: 500, room: false, state: "idle", turns: [], turnCount: 2, usd: 0.1, lastAt: 1, openTodos: 0, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+      ],
+      workers: [],
+      edges: [
+        { id: "e1", from: 1, to: 10, at: 1, kind: "ask", truth: "read" },
+        { id: "e2", from: 1, to: 10, at: 2, kind: "report", truth: "incorporated" },
+      ],
+      clients: [
+        { id: "legacy-client", label: "Legacy App", kind: "mcp", status: "historical", readOnly: true, threads: [], send: [], historicalThreads: [1, 10], evidence: [], lastAt: 1, eventCount: 3 },
+      ],
+      overlaps: [
+        { id: "ov1", kind: "todo", label: "shared-todo", threads: [10, 501], rooms: [500], weight: 1, lastAt: 1 },
+      ],
+      counts: { nodes: 4, rooms: 2, edges: 2, workers: 0, gated: 0, running: 1, queued: 1, clients: 1 },
+    }
+
+    const g = buildMeshGraph(snap, {}, sheaf)
+    // 4 distinct boundary states
+    expect(g.byId.get("client-rw")?.status).toBe("active")
+    expect(g.byId.get("client-ro")?.status).toBe("readonly")
+    expect(g.byId.get("legacy-client")?.status).toBe("historical")
+    expect(g.byId.get("acct-unconn")?.status).toBe("unconnected")
+    // Interior project room & real metrics
+    expect(g.byId.get("500")?.zone).toBe("room")
+    expect(g.byId.get("500")?.metrics?.childCount).toBe(1)
+    expect(g.byId.get("10")?.metrics?.turns).toBe(8)
+    expect(g.roomOf.get(501)).toBe(500)
+    // Honest TruthCounts: read + incorporated is NOT settled
+    const mainToLog = g.links.find((l) => l.from === "1" && l.to === "10")
+    expect(mainToLog?.truths?.read).toBe(1)
+    expect(mainToLog?.truths?.incorporated).toBe(1)
+    expect(mainToLog?.settled).toBe(false)
+    expect(isBundleSettled({ incorporated: 2, read: 0, submitted: 0, queued: 0, unknown: 0 })).toBe(true)
+    expect(isBundleSettled({ incorporated: 1, read: 1, submitted: 0, queued: 0, unknown: 0 })).toBe(false)
+    expect(formatTruthSummary({ incorporated: 1, read: 1, submitted: 0, queued: 0, unknown: 0 })).toBe("1 incorporated, 1 read")
+    // Overlaps bridge
+    expect(g.overlaps.length).toBe(1)
   })
 
   test("formats scope labels cleanly without middot chains", () => {

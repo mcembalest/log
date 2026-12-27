@@ -277,6 +277,25 @@
   opacity: 0.54;
 }
 
+.mesh-edge[data-kind="historical"] {
+  stroke: var(--mesh-muted);
+  stroke-width: 1.1;
+  stroke-dasharray: 1 3.5;
+  opacity: 0.42;
+}
+
+.mesh-edge[data-kind="overlap"] {
+  stroke: var(--mesh-accent);
+  stroke-width: 1.3;
+  stroke-dasharray: 2 3;
+  opacity: 0.58;
+}
+
+.mesh-edge[data-kind="overlap"][data-ov="todo"] {
+  stroke: var(--mesh-alert);
+  opacity: 0.54;
+}
+
 .mesh-edge[data-dim="true"] {
   opacity: 0.12;
 }
@@ -331,6 +350,25 @@
 .mesh-node[data-zone="external"][data-status="readonly"] .mesh-node-body {
   stroke: var(--mesh-muted);
   stroke-dasharray: 4 2;
+}
+
+.mesh-node[data-zone="external"][data-status="historical"] .mesh-node-body {
+  fill: transparent;
+  stroke: var(--mesh-muted);
+  stroke-width: 1.15;
+  stroke-dasharray: 1.2 3.2;
+}
+
+.mesh-node[data-zone="external"][data-status="historical"] .mesh-node-label {
+  fill: var(--mesh-muted);
+  font-weight: 500;
+}
+
+.mesh-node[data-zone="room"] .mesh-node-body {
+  fill: var(--mesh-surface);
+  stroke: var(--mesh-ink);
+  stroke-width: 1.2;
+  stroke-dasharray: 5 2.5;
 }
 
 .mesh-node[data-zone="host"] .mesh-node-body {
@@ -406,6 +444,176 @@
   font-family: var(--mesh-font-mono);
   font-size: 8.2px;
   pointer-events: none;
+}
+
+/* Obligation & real-count pips on interior Organigram nodes */
+
+.mesh-ob-pip {
+  pointer-events: none;
+}
+
+.mesh-ob-pip-bg {
+  fill: var(--mesh-surface-2);
+  stroke: var(--mesh-ink);
+  stroke-width: 1.25;
+}
+
+.mesh-ob-pip[data-tone="brand"] .mesh-ob-pip-bg {
+  fill: var(--mesh-accent);
+  stroke: var(--mesh-surface);
+}
+
+.mesh-ob-pip[data-tone="amber"] .mesh-ob-pip-bg {
+  fill: #d97706;
+  stroke: var(--mesh-surface);
+}
+
+.mesh-ob-pip[data-tone="destructive"] .mesh-ob-pip-bg {
+  fill: var(--mesh-alert);
+  stroke: var(--mesh-surface);
+}
+
+.mesh-ob-pip-text {
+  fill: var(--mesh-surface);
+  font-family: var(--mesh-font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+}
+
+.mesh-ob-pip[data-tone="muted"] .mesh-ob-pip-text {
+  fill: var(--mesh-ink);
+}
+
+/* Compact 390px phone membrane boundary strip (Devices x Accounts) */
+
+.mesh-membrane-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 6px 10px;
+  border-bottom: var(--mesh-hairline) solid var(--mesh-border);
+  background: var(--mesh-surface-2);
+  flex-shrink: 0;
+}
+
+.mesh-membrane-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: var(--mesh-hairline) solid var(--mesh-border);
+  background: var(--mesh-surface);
+  color: var(--mesh-ink);
+  font: 500 10.5px/1.2 var(--mesh-font-mono);
+  cursor: pointer;
+}
+
+.mesh-membrane-chip[data-status="active"] {
+  border-color: var(--mesh-accent-border);
+  color: var(--mesh-accent);
+}
+
+.mesh-membrane-chip[data-status="readonly"] {
+  border-style: dashed;
+  color: var(--mesh-muted);
+}
+
+.mesh-membrane-chip[data-status="historical"] {
+  border-style: dotted;
+  color: var(--mesh-muted);
+}
+
+.mesh-membrane-chip[data-status="unconnected"] {
+  border-style: dashed;
+  opacity: 0.65;
+  color: var(--mesh-muted);
+}
+
+/* Obligations x Organs Matrix drawer */
+
+.mesh-matrix {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  max-height: 54%;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--mesh-radius);
+  border: var(--mesh-hairline) solid var(--mesh-border);
+  background: var(--mesh-card-bg);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--mesh-shadow);
+  overflow: hidden;
+}
+
+.mesh-matrix-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.mesh-matrix-table {
+  width: 100%;
+  border-collapse: collapse;
+  font: 400 11.5px/1.35 var(--mesh-font-body);
+}
+
+.mesh-matrix-table th,
+.mesh-matrix-table td {
+  padding: 6px 10px;
+  border-bottom: var(--mesh-hairline) solid color-mix(in oklab, var(--mesh-border) 65%, transparent);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.mesh-matrix-table th {
+  position: sticky;
+  top: 0;
+  background: var(--mesh-surface-2);
+  font: 600 10px/1.2 var(--mesh-font-mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mesh-muted);
+}
+
+.mesh-matrix-cell {
+  text-align: center !important;
+  font-family: var(--mesh-font-mono);
+  font-size: 11px;
+}
+
+/* Zoomed local chart (phi) bar */
+
+.mesh-zoom-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  border-bottom: var(--mesh-hairline) solid var(--mesh-border);
+  background: var(--mesh-surface-2);
+  font-size: 12px;
+}
+
+.mesh-pill[data-tone="alert"] {
+  border-color: color-mix(in oklab, var(--mesh-alert) 45%, var(--mesh-border));
+  background: var(--mesh-alert-soft);
+  color: var(--mesh-alert);
+}
+
+.mesh-pill[data-tone="amber"] {
+  border-color: color-mix(in oklab, #d97706 45%, var(--mesh-border));
+  background: color-mix(in oklab, #d97706 10%, var(--mesh-surface));
+  color: #b45309;
+}
+
+:where(.dark .mesh-pill[data-tone="amber"], [data-theme="dark"] .mesh-pill[data-tone="amber"]) {
+  color: #fbbf24;
 }
 
 /* ------------------------------------------- auto-expanding thought cards */
