@@ -77,6 +77,7 @@ export const liveHeightPx = (asked: number, viewport: number) => Math.min(Math.m
 // Injected ahead of every ```live block: Log's light/dark design tokens, clean `:where(...)` base styles the block
 // can override freely, the activation-gated `window.log` bridge (`send`, `open`, `expand`, `resize`, `theme`, `mobile`,
 // `onTheme`), link forwarding, auto-sizing, and a quiet inline error note if the block throws.
+import { MEDIA_OBSERVER_SCRIPT } from "./media-use.ts"
 import { DEFAULT_VISUAL_IDENTITY, renderVisualCss } from "./visual-tokens.ts"
 
 export function buildLiveBridge({
@@ -181,5 +182,6 @@ html{overscroll-behavior:auto}
 new ResizeObserver(() => parent.postMessage({ type: "log:resize", height: Math.ceil(document.documentElement.getBoundingClientRect().height), auto: true }, "*")).observe(document.documentElement);
 addEventListener("keydown", (e) => { if (e.key === "Escape") setTimeout(() => e.defaultPrevented || parent.postMessage({ type: "log:escape" }, "*")); });
 </script>
+${MEDIA_OBSERVER_SCRIPT}
 `
 }

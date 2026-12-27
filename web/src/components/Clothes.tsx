@@ -12,6 +12,7 @@ import { openArtifact, useArtifactCatalog, useRootRoomId } from "@/components/Ar
 import type { Todo } from "@/components/TodoModal"
 import { embedFetch } from "@/lib/embed"
 import { useView } from "@/lib/view"
+import { MEDIA_OBSERVER_SCRIPT } from "@/lib/media-use"
 import { cn } from "@/lib/utils"
 
 const WorkerCel = lazy(() => import("@/components/Sheet").then((m) => ({ default: m.WorkerCel })))
@@ -495,7 +496,7 @@ function Body({ thread, g, fill, now }: { thread: number; g: Garment; fill?: boo
       ) : "url" in g ? (
         <iframe title={g.title ?? g.id} src={g.url} allow="fullscreen" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads" className="block w-full border-0 bg-background" style={{ height: h ?? 480 }} />
       ) : "html" in g ? (
-        <HtmlFrame title={g.title ?? g.id} html={g.html} height={h} />
+        <HtmlFrame title={g.title ?? g.id} html={g.html} height={h} thread={thread} garmentId={g.id} />
       ) : "svg" in g ? (
         <iframe title={g.title ?? g.id} sandbox="" srcDoc={`<!doctype html><style>html,body{margin:0;height:100%}svg{width:100%;height:100%}</style>${g.svg}`} className="block w-full border-0 bg-transparent" style={{ height: h ?? 200 }} />
       ) : "markdown" in g ? (
@@ -559,6 +560,8 @@ function ArtifactBody({ id, version, type, height, bridgeMesh }: { id: number; v
       <iframe
         ref={frameRef}
         title={`artifact ${id}`}
+        data-use-where="artifact"
+        data-use-id={`artifact/${id}`}
         sandbox="allow-scripts"
         srcDoc={v}
         onLoad={() => {
@@ -585,14 +588,14 @@ function MarkdownBody({ source, height }: { source: string; height?: number }) {
 
 // Inline html: the thread's own type and ink by default (not the browser's serif), and, without a height, as tall
 // as its content (it posts its height; sandboxed, so only the height crosses). Links open in a new tab.
-function HtmlFrame({ title, html, height }: { title: string; html: string; height?: number | string }) {
+function HtmlFrame({ title, html, height, thread, garmentId }: { title: string; html: string; height?: number | string; thread: number; garmentId: string }) {
   const [box, setBox] = useState<HTMLDivElement | null>(null)
   const [ref, setRef] = useState<HTMLIFrameElement | null>(null)
   const [auto, setAuto] = useState(0)
   const base = useMemo(() => {
     if (!box) return null
     const cs = getComputedStyle(box)
-    return `<!doctype html><meta charset=utf-8><base target=_blank><style>html,body{margin:0;background:transparent}body{padding:8px 12px;font-family:${cs.fontFamily || "system-ui, sans-serif"};color:${cs.color || "inherit"};font-size:14px;line-height:1.45}</style><script>new ResizeObserver(()=>parent.postMessage({logFrame:document.documentElement.scrollHeight},"*")).observe(document.documentElement)</script>`
+    return `<!doctype html><meta charset=utf-8><base target=_blank><style>html,body{margin:0;background:transparent}body{padding:8px 12px;font-family:${cs.fontFamily || "system-ui, sans-serif"};color:${cs.color || "inherit"};font-size:14px;line-height:1.45}</style><script>new ResizeObserver(()=>parent.postMessage({logFrame:document.documentElement.scrollHeight},"*")).observe(document.documentElement)</script>${MEDIA_OBSERVER_SCRIPT}`
   }, [box])
   useEffect(() => {
     if (!ref || height !== undefined) return
@@ -602,7 +605,7 @@ function HtmlFrame({ title, html, height }: { title: string; html: string; heigh
   }, [ref, height])
   return (
     <div ref={setBox} className={cn("w-full", height === "100%" && "h-full flex-1")}>
-      {base && <iframe ref={setRef} title={title} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcDoc={base + html} className="block w-full border-0 bg-transparent" style={{ height: height ?? (auto || 48) }} />}
+      {base && <iframe ref={setRef} title={title} data-use-where="garment" data-use-id={`artifact/${thread}:${garmentId}`} sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" srcDoc={base + html} className="block w-full border-0 bg-transparent" style={{ height: height ?? (auto || 48) }} />}
     </div>
   )
 }

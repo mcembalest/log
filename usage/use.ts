@@ -11,8 +11,17 @@ type UseEvent = {
 	ev: string;
 	target?: string;
 	where?: string;
+	id?: string;
 	ms?: number;
 	seen?: string[];
+	media?: {
+		kind: "video" | "audio";
+		action: "play" | "pause" | "ended" | "seek" | "heartbeat";
+		pos?: number;
+		dur?: number;
+		rate?: number;
+		muted?: boolean;
+	};
 };
 
 const args = process.argv.slice(2);
@@ -103,5 +112,31 @@ if (!never.size) out.push("Every control seen on screen was tapped at least once
 for (const [where, ls] of [...never].sort((a, b) => Math.max(...b[1].map((x) => x[1])) - Math.max(...a[1].map((x) => x[1])))) {
 	ls.sort((a, b) => b[1] - a[1]);
 	out.push(`${where}: 0 taps for ${list(ls, 12)}`);
+}
+
+const mediaEvents = of("media");
+if (mediaEvents.length) {
+	const byTarget = new Map<string, { kind: string; plays: number; completes: number; ms: number; maxPct: number }>();
+	for (const e of mediaEvents) {
+		const target = e.target ?? "(media)";
+		const kind = e.media?.kind ?? "video";
+		const cur = byTarget.get(target) ?? { kind, plays: 0, completes: 0, ms: 0, maxPct: 0 };
+		if (e.media?.action === "play") cur.plays += 1;
+		if (e.media?.action === "ended") {
+			cur.completes += 1;
+			cur.maxPct = 100;
+		}
+		cur.ms += e.ms ?? 0;
+		if (e.media?.dur && e.media.dur > 0 && e.media.pos !== undefined) {
+			cur.maxPct = Math.max(cur.maxPct, Math.min(100, Math.round((100 * e.media.pos) / e.media.dur)));
+		}
+		byTarget.set(target, cur);
+	}
+	const totalMs = [...byTarget.values()].reduce((a, b) => a + b.ms, 0);
+	const totalPlays = [...byTarget.values()].reduce((a, b) => a + b.plays, 0);
+	out.push("", `## Media watched (${totalPlays} plays · ${dur(totalMs)} active playback across ${byTarget.size} items)`);
+	for (const [target, m] of [...byTarget].sort((a, b) => b[1].ms - a[1].ms || b[1].plays - a[1].plays).slice(0, 12)) {
+		out.push(`${m.kind.padEnd(6)} ${dur(m.ms).padStart(8)} · ${m.plays} plays · ${m.completes} done · max ${m.maxPct}%  ${target}`);
+	}
 }
 console.log(out.join("\n"));

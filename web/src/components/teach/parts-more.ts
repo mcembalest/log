@@ -156,8 +156,8 @@ export const MORE: Part[] = [
     id: "usage/use",
     name: "use",
     sub: "log_state",
-    lines: ["One line per open or tap, read by the Usage thread to see what the user uses; a control nobody uses can go."],
-    links: [{ file: "usage/use-api.ts", sym: "handleUse", does: "appends each event" }, { part: "ui/use" }],
+    lines: ["One line per open, tap, or media watch event (video/audio playback across FileViewer, garments, live blocks and artifacts), read by Usage to see what is used and watched."],
+    links: [{ file: "usage/use-api.ts", sym: "handleUse", does: "appends each event" }, { file: "web/src/lib/media-use.ts", sym: "normalizeMediaTarget", does: "normalizes media playback targets and observes embedded players" }, { part: "ui/use" }],
   },
   // ---- The background services ----
   {
