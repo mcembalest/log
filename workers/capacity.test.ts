@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -41,19 +41,73 @@ test("recognize direct and wrapped encodes without claiming probes, prompts or s
 	}
 });
 
-test("heavy workers get headroom, scale down under memory tightness, and preserve submitting thread", () => {
+test("computeCommand detects # heavy: headers on invoked fkit functions without claiming light or help calls", () => {
+	const root = mkdtempSync(join(tmpdir(), "cap-fkit-"));
+	const fnDir = join(root, "functions");
+	const binDir = join(root, "bin");
+	mkdirSync(fnDir, { recursive: true });
+	mkdirSync(binDir, { recursive: true });
+	const fkBin = join(root, "fk");
+	writeFileSync(fkBin, "#!/usr/bin/env bash\n");
+	chmodSync(fkBin, 0o755);
+	writeFileSync(join(fnDir, "bs-render.sh"), "#!/usr/bin/env bash\n# desc: render\n# heavy: true\necho render\n");
+	writeFileSync(join(fnDir, "video-proxy.sh"), "#!/usr/bin/env bash\n# desc: proxy\n# heavy: gpu\necho proxy\n");
+	writeFileSync(join(fnDir, "light-false.sh"), "#!/usr/bin/env bash\n# desc: explicit false\n# heavy: false\necho light\n");
+	writeFileSync(join(fnDir, "plain-fn.sh"), "#!/usr/bin/env bash\n# desc: plain\necho plain\n");
+	symlinkSync(fkBin, join(binDir, "bs-render"));
+	symlinkSync(fkBin, join(binDir, "video-proxy"));
+	try {
+		for (const command of [
+			"bs-render plan.json",
+			"video-proxy -o out.mp4 in.mov",
+			"fk bs-render plan.json",
+			"nice -n 5 env FOO=1 fk bs-render --fresh plan.json",
+			"sh -c 'cd /tmp && video-proxy in.mov'",
+			`${join(binDir, "bs-render")} plan.json`,
+			`${fkBin} bs-render plan.json`,
+			`${join(fnDir, "bs-render.sh")} plan.json`,
+		]) {
+			assert.ok(computeCommand(command, { fkitFunctionsDir: fnDir }), `expected heavy fkit: ${command}`);
+		}
+		for (const command of [
+			"bs-render -h",
+			"bs-render --help",
+			"fk bs-render -h",
+			"fk bs-render --help",
+			"fk log --fn bs-render",
+			"fk sig bs-render",
+			"fk why out.mp4",
+			"light-false in.mp4",
+			"fk light-false in.mp4",
+			"plain-fn in.csv",
+			"fk plain-fn in.csv",
+			"echo bs-render",
+			"echo 'fk bs-render plan.json'",
+		]) {
+			assert.ok(!computeCommand(command, { fkitFunctionsDir: fnDir }), `expected light fkit: ${command}`);
+		}
+		// Nonexistent fkit directory fails closed (returns false, never throws).
+		assert.equal(computeCommand("bs-render plan.json", { fkitFunctionsDir: join(root, "missing") }), false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("heavy workers get headroom, scale down under memory tightness, and preserve submitting thread and job id", () => {
 	assert.equal(threadBudget(8, 0), 4);
 	assert.equal(threadBudget(8, 5), 2);
 	assert.equal(threadBudget(1, 12), 1);
 	assert.equal(threadBudget(8, 0, 500, 512), 1);
 	assert.equal(threadBudget(8, 0, 800, 512), 2);
-	const base = { REXCEL_THREAD: "3", OMP_NUM_THREADS: "2" };
-	const env = shellEnvironment(base, { from: "4", heavy: true }, 3);
+	const base = { REXCEL_THREAD: "3", REXCEL_JOB: "stale-job", OMP_NUM_THREADS: "2" };
+	const env = shellEnvironment(base, { id: "run-9", from: "4", heavy: true }, 3);
 	assert.equal(env.REXCEL_THREAD, "4");
+	assert.equal(env.REXCEL_JOB, "run-9");
 	assert.equal(env.OMP_NUM_THREADS, "2");
 	assert.equal(env.OPENBLAS_NUM_THREADS, "3");
 	assert.equal(env.LOG_JOB_THREADS, "3");
 	assert.equal(base.REXCEL_THREAD, "3");
+	assert.equal(base.REXCEL_JOB, "stale-job");
 	assert.deepEqual(shellEnvironment(base, {}), { OMP_NUM_THREADS: "2" });
 });
 
@@ -121,10 +175,12 @@ test("readQuotaPressure reads local log_state and telemetry spans and clears aft
 	}
 });
 
-test("workerPath appends existing user tool directories without overriding caller PATH", () => {
+test("workerPath appends existing user tool directories including fkit without overriding caller PATH", () => {
 	const existing = new Set([
 		"/Users/tester/.bun/bin",
 		"/Users/tester/.local/bin",
+		"/Users/tester/Code/fkit/bin",
+		"/Users/tester/Code/fkit",
 		"/Users/tester/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS",
 		"/opt/homebrew/bin",
 	]);
@@ -139,10 +195,12 @@ test("workerPath appends existing user tool directories without overriding calle
 		"/opt/homebrew/bin",
 		"/Users/tester/.bun/bin",
 		"/Users/tester/.local/bin",
+		"/Users/tester/Code/fkit/bin",
+		"/Users/tester/Code/fkit",
 		"/Users/tester/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS",
 	]);
 
-	// Linux skips darwin-only dirs and nonexistent paths.
+	// Linux skips darwin-only dirs and nonexistent paths (including absent fkit).
 	const linuxOut = workerPath("/usr/bin", {
 		home: "/home/tester",
 		platform: "linux",

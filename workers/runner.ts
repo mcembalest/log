@@ -417,7 +417,9 @@ export const kickDependents = (home = logHome()) => {
 
 // What a job runs: its program, its environment, and what goes in on stdin.
 const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
-	const baseEnv: NodeJS.ProcessEnv = { ...process.env, PATH: workerPath(process.env.PATH), LOG_HOME: home, REXCEL_HOME: home };
+	const baseEnv: NodeJS.ProcessEnv = { ...process.env, PATH: workerPath(process.env.PATH), LOG_HOME: home, REXCEL_HOME: home, REXCEL_JOB: job.id };
+	if (job.from) baseEnv.REXCEL_THREAD = job.from;
+	else delete baseEnv.REXCEL_THREAD;
 	if (job.kind === "shell") {
 		const args = ["-c", job.cmd ?? ""];
 		const env = shellEnvironment(baseEnv, job);
