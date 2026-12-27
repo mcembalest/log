@@ -506,6 +506,26 @@ html[data-mobile] .mobile-sheet {
     font-weight: 600;
     line-height: 1;
 }
+/* Programmable sidebar modal: CSS-first scheme tokens (inherits active visual identity cleanly in light & dark). */
+.sidebar-accent-btn {
+    background: var(--circuit-accent, var(--foreground));
+    color: var(--circuit-surface, var(--background));
+}
+.sidebar-accent-btn:hover:not(:disabled) {
+    opacity: 0.9;
+}
+.sidebar-accent-chip[data-active] {
+    border-color: var(--circuit-accent, var(--foreground));
+    background: color-mix(in oklab, var(--circuit-accent, var(--foreground)) 14%, transparent);
+    color: var(--foreground);
+}
+.sidebar-accent-check {
+    color: var(--circuit-accent, var(--foreground));
+}
+.sidebar-proposal-banner {
+    border-color: color-mix(in oklab, var(--circuit-accent, var(--foreground)) 50%, transparent);
+    background: color-mix(in oklab, var(--circuit-accent, var(--foreground)) 10%, transparent);
+}
 @media (prefers-reduced-motion: reduce) {
     .trace-live::after, .trace-caret::after,
     .cm-wire-flow, .cm-wire-flow-fast, .cm-loop-flow, .cm-stream-bar { animation: none; }

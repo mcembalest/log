@@ -12,6 +12,7 @@ import { dirname, join } from "node:path";
 import { append, get, getDoc, stateDb } from "./state.ts";
 import { logHome } from "./home.ts";
 import { isSafeColorList, SAFE_COLOR_RE, SAFE_FONT_RE, SAFE_SCHEME_ID_RE, visualSchemesProblem } from "../web/src/lib/visual-tokens.ts";
+import { sidebarConfigProblem } from "../web/src/lib/sidebar-config.ts";
 
 type Base = { group: Group; label: string; help: string; applies?: "restart"; pick?: string };
 type Field =
@@ -65,6 +66,7 @@ export const SCHEMA = {
 
 	"visual.preset": { group: "visual", type: "text", default: "editorial", match: SAFE_SCHEME_ID_RE, label: "Active scheme", help: "Id of the active scheme: a built-in (editorial, studio, high-contrast), one from <instance>/schemes.json, or one in visual.schemes. Inherited by every artifact and live block." },
 	"visual.schemes": { group: "visual", type: "text", default: "", max: 32000, problem: visualSchemesProblem, label: "Custom schemes", help: "JSON array of custom schemes ({ id, label, base?, layout, radius, light: {...}, dark: {...}, fonts }) ranked ahead of the built-ins; each compiles to its own [data-scheme] scope." },
+	"visual.sidebar": { group: "visual", type: "text", default: "", max: 16000, problem: sidebarConfigProblem, label: "Sidebar buttons", help: "Declarative JSON array of sidebar navigation buttons (empty uses the default four surfaces)." },
 	"visual.layout": { group: "visual", type: "choice", default: "", options: { "": "Preset default", editorial: "Editorial (hairlines & direct labels)", compact: "Compact", gallery: "Gallery" }, label: "Arrangement style", help: "Default layout grammar for artifacts and live charts." },
 	"visual.density": { group: "visual", type: "choice", default: "", options: { "": "Preset default", comfortable: "Comfortable", compact: "Compact", spacious: "Spacious" }, label: "Chart & table density", help: "Rhythm and row spacing across artifacts and tables." },
 	"visual.radius": { group: "visual", type: "number", default: -1, min: -1, max: 10, step: 1, unit: "px", label: "Corner radius", help: "Corner rounding (0–10 px; -1 uses preset)." },

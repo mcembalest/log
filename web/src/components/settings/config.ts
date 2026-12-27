@@ -3,6 +3,7 @@
 import { useEffect, useSyncExternalStore } from "react"
 import { toast } from "sonner"
 import { visualChanged } from "@/lib/visual"
+import { sidebarChanged } from "@/lib/sidebar"
 
 type Common = { path: string; group: string; label: string; help: string; pick?: string; applies?: "restart"; waiting?: boolean; last?: { n: number; at: number; by: string } }
 export type Setting = Common &
@@ -64,14 +65,16 @@ const put = (c: Config) => {
   config = c
   subs.forEach((f) => f())
   visualChanged()
+  sidebarChanged()
 }
 const load = () =>
   fetch("/api/config")
     .then((r) => (r.ok ? r.json() : undefined))
     .then((c) => c && put(c), () => {})
-// The stream said something changed: refetch, and always refresh visual tokens for open artifacts/live blocks.
+// The stream said something changed: refetch, and always refresh visual tokens and sidebar for open views.
 export const configChanged = () => {
   visualChanged()
+  sidebarChanged()
   if (subs.size) void load()
 }
 

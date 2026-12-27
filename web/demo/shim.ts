@@ -2,6 +2,13 @@
 // with no server. Installed before the view's modules load (demo/main.ts). Fail-closed: unmocked /api/*, /media/*,
 // and any cross-origin requests are deterministically blocked and never reach the network.
 import * as F from "./fixture"
+import {
+  DEFAULT_SIDEBAR_ITEMS,
+  interpretSidebarCommand,
+  normalizeSidebarItems,
+  parseSidebarConfig,
+  type SidebarItem,
+} from "../src/lib/sidebar-config"
 
 type Json = Record<string, unknown> | unknown[]
 
@@ -214,6 +221,19 @@ export async function routeDemoRequest(method: string, u: URL, body?: Json): Pro
   let m: RegExpExecArray | null
 
   if (p === "/api/health") return json(F.health)
+  if (p === "/api/sidebar" && method === "GET") {
+    return json({ generation: 1, items: DEFAULT_SIDEBAR_ITEMS, isDefault: true, raw: "" })
+  }
+  if (p === "/api/sidebar/ai" && method === "POST") {
+    const payload = (body ?? {}) as { prompt?: string; items?: unknown }
+    const norm = payload.items !== undefined ? normalizeSidebarItems(payload.items) : undefined
+    const cur: SidebarItem[] = norm?.items ?? parseSidebarConfig("")
+    const res = interpretSidebarCommand(String(payload.prompt ?? ""), cur, {
+      rooms: F.rooms.map((r) => ({ id: r.id, title: r.title, kind: "room" as const })),
+      artifacts: F.artifacts.map((a) => ({ id: a.id, title: a.title, kind: "artifact" as const })),
+    })
+    return json({ ok: res.confidence !== "none", items: res.items, summary: res.summary || "Updated sidebar", changed: res.changed, source: "instant" })
+  }
   if (p === "/api/config") return method === "GET" ? json(F.config) : none(403)
   if (p === "/api/visual/tokens.json") return json(F.visualTokens)
   if (p === "/api/visual/tokens.css") return text(F.visualTokens.css, "text/css")

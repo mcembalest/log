@@ -1329,7 +1329,7 @@ return { draft, escalated };</code></pre></div><div class="fig-pane-diagram" dat
 <section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code>: 138 settings</p>
+ <p class="lead"><code>config.json</code>: 139 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -1365,6 +1365,12 @@ bun server/config.ts apply my.json</code></pre></div>
 <article>
    <h2 id="visual.schemes"><a href="#visual.schemes">visual.schemes</a></h2>
    <p>JSON array of custom schemes ({ id, label, base?, layout, radius, light: {...}, dark: {...}, fonts }) ranked ahead of the built-ins; each compiles to its own [data-scheme] scope.</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.sidebar"><a href="#visual.sidebar">visual.sidebar</a></h2>
+   <p>Declarative JSON array of sidebar navigation buttons (empty uses the default four surfaces).</p>
    <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
 
    </article>
@@ -2232,13 +2238,13 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">120 modules in 8 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>34 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
+ <p class="lead">121 modules in 8 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Server &amp; Config</h1>
- <p class="lead">34 modules in <code>server/</code></p><article>
+ <p class="lead">35 modules in <code>server/</code></p><article>
   <h2 id="server/activity.ts"><a href="#server/activity.ts">server/activity.ts</a></h2>
   <p>Global activity control: declarative room/thread muting (<code>activity.mutedRooms</code>, <code>activity.mutedThreads</code> in
 server/config.ts) plus the unified hierarchical snapshot of every scheduled watcher, plugin and nightly job.
@@ -2530,6 +2536,14 @@ server heard per caller per minute (hear(), kept in memory for a day). A sampler
 down, restarted, healthy or not) to $LOG_HOME/services.jsonl, so the explorer can draw a service's history.</p>
   <details><summary>Exports (5)</summary><code>EDGES</code> <code>hear</code> <code>services</code> <code>history</code> <code>sample</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/services.ts">View source ↗</a></article>
+<article>
+  <h2 id="server/sidebar-ai.ts"><a href="#server/sidebar-ai.ts">server/sidebar-ai.ts</a></h2>
+  <p>AI-powered sidebar programmer: translates a natural-language sidebar request into a validated
+declarative SidebarItem[] update without waking or talking to a conversation thread.
+Tier 1: instant deterministic interpreter for crisp commands (&lt;1ms, zero tokens).
+Tier 2: fast structured completion via Log's configured chat model for nuanced or multi-step requests.</p>
+  <details><summary>Exports (5)</summary><code>SidebarAiComplete</code> <code>makeSidebarAiComplete</code> <code>SidebarAiInput</code> <code>SidebarAiOutcome</code> <code>runSidebarAi</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/server/sidebar-ai.ts">View source ↗</a></article>
 <article>
   <h2 id="server/state.ts"><a href="#server/state.ts">server/state.ts</a></h2>
   <p>The state log keeps outside its conversations, in log.sqlite's
