@@ -110,7 +110,7 @@ select cast(substr(at, 12, 2) as integer) hour, cast(substr(at, 15, 2) as intege
 -- @name max-messages
 select id e, conversation_id thread, datetime(json_extract(record,'$.data.at')/1000, 'unixepoch', 'localtime') at,
   json_extract(record,'$.data.from') device, substr(json_extract(record,'$.data.text'), 1, 80) text
-from l.entries where json_extract(record,'$.kind') = 'log.user' and id > 2700
+from l.entries where id >= :min_id and json_extract(record,'$.kind') = 'log.user' and id > 2700
   and json_extract(record,'$.data.at') >= :from and json_extract(record,'$.data.at') < :to order by id;
 
 -- max-use: how the user used Log in the window: messages per thread, with the device they used most. Rows: max-messages.
@@ -186,7 +186,7 @@ select round(sum(cost), 2) usd, count(*) calls from (@thread-turns);
 select id e, datetime(json_extract(record,'$.data.at')/1000, 'unixepoch', 'localtime') at,
   case json_extract(record,'$.kind') when 'log.user' then 'User' when 'log.third' then coalesce(json_extract(record,'$.data.by'), 'tell') else 'event' end src,
   substr(json_extract(record,'$.data.text'), 1, 80) text
-from l.entries where conversation_id = :thread and json_extract(record,'$.kind') in ('log.user', 'log.third', 'log.event')
+from l.entries where conversation_id = :thread and id >= :min_id and json_extract(record,'$.kind') in ('log.user', 'log.third', 'log.event')
   and not (json_extract(record,'$.kind') = 'log.third' and json_extract(record,'$.data.by') = 'mail' and json_extract(record,'$.byTaskId') is not null)
   and json_extract(record,'$.data.at') >= :from and json_extract(record,'$.data.at') < :to order by id;
 
@@ -249,7 +249,7 @@ th as (select trace_id tr, json_extract(attributes, '$."conversation.id"') threa
 calls as (select json_extract(c.value, '$.id') call,
     substr(coalesce(json_extract(c.value, '$.arguments.command'), json_extract(c.value, '$.arguments.code'), json_extract(c.value, '$.arguments.action'), ''), 1, 120) what
   from l.entries e, json_each(json_extract(e.record, '$.model[0].content')) c
-  where json_extract(e.record, '$.kind') = 'pi.assistant' and e.id > 2700 and json_extract(e.record, '$.model[0].timestamp') >= :from - 3600000
+  where e.id >= :min_id_1d and json_extract(e.record, '$.kind') = 'pi.assistant' and e.id > 2700 and json_extract(e.record, '$.model[0].timestamp') >= :from - 3600000
     and json_extract(e.record, '$.model[0].timestamp') < :to and json_extract(c.value, '$.type') = 'toolCall')
 select * from (select sp.harness, th.thread, null job, datetime(sp.at/1000, 'unixepoch', 'localtime') at, sp.tool, round(sp.secs, 1) secs, sp.outcome, replace(calls.what, char(10), ' ⏎ ') what
 from sp left join th using (tr) left join calls using (call)
@@ -359,7 +359,7 @@ with ev as (
         when json_extract(record,'$.data.by') = 'mail' and json_extract(record,'$.byTaskId') is not null then null
         when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (flow)%' then 'machine'
         else 'talk' end end cause
-  from l.entries where json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700
+  from l.entries where id >= :min_id_7d and json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) >= :from - 7 * 86400000
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) < :to),
 t as (select *, max(case when cause is not null then id end) over (partition by c order by id) trig from ev),
@@ -407,7 +407,7 @@ select round(sum(usd_month), 2) usd_month, count(usd_month) priced, count(*) - c
 -- and until the first reply with text for him (answer_s; '·' doesn't count). ?thread= keeps one thread.
 -- @name max-waits
 with m as (select id, conversation_id c, json_extract(record,'$.data.at') at, substr(json_extract(record,'$.data.text'), 1, 80) text
-  from l.entries where json_extract(record,'$.kind') = 'log.user' and json_extract(record,'$.data.at') >= :from
+  from l.entries where id >= :min_id and json_extract(record,'$.kind') = 'log.user' and json_extract(record,'$.data.at') >= :from
     and json_extract(record,'$.data.at') < :to and (:thread is null or conversation_id = :thread))
 select m.id e, m.c thread, datetime(m.at/1000, 'unixepoch', 'localtime') at,
   round(((select json_extract(a.record,'$.model[0].timestamp') from l.entries a where a.conversation_id = m.c and a.id > m.id
@@ -433,7 +433,7 @@ select thread, count(*) calls, round(sum(cost), 2) usd from (@turn-shape) where 
 -- @name max-corrections
 select id e, conversation_id thread, datetime(json_extract(record,'$.data.at')/1000, 'unixepoch', 'localtime') at,
   substr(json_extract(record,'$.data.text'), 1, 200) text
-from l.entries where json_extract(record,'$.kind') = 'log.user' and json_extract(record,'$.data.at') >= :from and json_extract(record,'$.data.at') < :to
+from l.entries where id >= :min_id and json_extract(record,'$.kind') = 'log.user' and json_extract(record,'$.data.at') >= :from and json_extract(record,'$.data.at') < :to
   and (:thread is null or conversation_id = :thread)
   and (lower(json_extract(record,'$.data.text')) glob '*still *' or lower(json_extract(record,'$.data.text')) like '%i repeat%'
     or lower(json_extract(record,'$.data.text')) like '%i said%' or lower(json_extract(record,'$.data.text')) like '%once again%'
@@ -452,7 +452,7 @@ select e.id e, e.conversation_id thread, datetime(json_extract(e.record,'$.data.
   case when coalesce(json_extract(l.value,'$.kind'), json_extract(l.value,'$.data.kind')) = 'ask' then 6.25 end allowed_h,
   json_extract(l.value,'$.at') sent_ms
 from l.entries e, json_each(json_extract(e.record,'$.data.letters')) l
-where json_extract(e.record,'$.kind') = 'log.third' and json_extract(e.record,'$.data.by') = 'mail'
+where e.id >= :min_id and json_extract(e.record,'$.kind') = 'log.third' and json_extract(e.record,'$.data.by') = 'mail'
   and json_extract(e.record,'$.data.at') >= :from and json_extract(e.record,'$.data.at') < :to and (:thread is null or e.conversation_id = :thread)
 order by age_h desc;
 
@@ -489,7 +489,7 @@ with c as (select id, conversation_id thread, json_extract(record,'$.model[0].ti
     coalesce(json_extract(record,'$.model[0].usage.cacheRead'), 0) rd,
     coalesce(json_extract(record,'$.model[0].usage.cacheWrite'), 0) + coalesce(json_extract(record,'$.model[0].usage.input'), 0) wr,
     coalesce(json_extract(record,'$.model[0].usage.cost.cacheWrite'), 0) + coalesce(json_extract(record,'$.model[0].usage.cost.input'), 0) cw
-  from l.entries where json_extract(record,'$.kind') = 'pi.assistant' and id > 2700
+  from l.entries where id >= :min_id_1d and json_extract(record,'$.kind') = 'pi.assistant' and id > 2700
     and json_extract(record,'$.model[0].timestamp') >= :from - 3600000 and json_extract(record,'$.model[0].timestamp') < :to
     and json_extract(record,'$.model[0].usage.cost.total') is not null and (:thread is null or conversation_id = :thread)),
 p as (select *, lag(at) over w pat, lag(rd + wr) over w prev_cached, lag(id) over w pid from c window w as (partition by thread order by id))
@@ -524,7 +524,7 @@ with ev0 as (
         when json_extract(record,'$.data.text') like '[mail · waited over %' then 'sweep'
         when json_extract(record,'$.data.by') = 'mail' then 'mail' else 'talk' end end cause0,
     (select min(json_extract(x.value,'$.at')) from json_each(json_extract(record,'$.data.letters')) x) oldest
-  from l.entries where json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700
+  from l.entries where id >= :min_id_1d and json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) >= :from - 86400000
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) < :to
     and (:thread is null or conversation_id = :thread)),
@@ -646,7 +646,7 @@ with ev as (
     coalesce(json_extract(record,'$.data.steer'), 0) steer_flag,
     json_extract(record,'$.data.text') txt,
     json_extract(record,'$.model[0].stopReason') stop_reason
-  from l.entries where json_extract(record,'$.kind') in ('pi.assistant','pi.tool-result','log.user','log.third','log.event')
+  from l.entries where id >= :min_id_7d and json_extract(record,'$.kind') in ('pi.assistant','pi.tool-result','log.user','log.third','log.event')
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) >= :from - 7 * 86400000
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) < :to),
 ord as (
@@ -725,7 +725,7 @@ with raw as (
             or json_extract(v.value,'$.arguments.code') like '%tools.todo(%set%'
           ))
         )) else 0 end did_work
-  from l.entries where json_extract(record,'$.kind') in ('pi.assistant','pi.tool-result','log.user','log.third','log.event')
+  from l.entries where id >= :min_id_7d and json_extract(record,'$.kind') in ('pi.assistant','pi.tool-result','log.user','log.third','log.event')
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) >= :from - 7 * 86400000
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) < :to),
 ord as (

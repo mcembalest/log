@@ -24,7 +24,7 @@ const qRun = (args: string[], home?: string): Promise<CacheValue> =>
 export async function qCached(rawArgs: Array<string | null | undefined>, { day, to, home }: { day?: string | null; to?: string | null; home?: string }): Promise<CacheValue> {
 	const args = rawArgs.filter((a): a is string => typeof a === "string");
 	const today = new Date().toLocaleDateString("sv");
-	const key = args.slice(1).join("\0");
+	const key = `${home ?? ""}\0${args.slice(1).join("\0")}`;
 	const ver = ["usage/views.sql", "usage/view.ts"]
 		.map((f) => {
 			try {
