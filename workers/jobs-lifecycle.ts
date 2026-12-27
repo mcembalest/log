@@ -140,7 +140,7 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 	const note = () => {
 		const fresh = store.read(rec.id) ?? rec;
 		const text = [gone.length && `gone: ${gone.join(", ")}`, stayed.length && `stayed: ${stayed.join("; ")}`].filter(Boolean).join(" · ") || "nothing left";
-		fresh.cleaned = { ...(fresh.cleaned ?? {}), at, gone: [...(fresh.cleaned?.gone ?? []), ...gone], stayed, ...(rec.cleaned?.branchInRepo && { branchInRepo: true }), ...(rec.gitDirWas && { gitDirWas: rec.gitDirWas }) };
+		fresh.cleaned = { ...(fresh.cleaned ?? {}), at, gone: [...(fresh.cleaned?.gone ?? []), ...gone], stayed, ...(rec.cleaned?.branchInRepo && { branchInRepo: true }), ...(rec.cleaned?.noChanges && { noChanges: true }), ...(rec.gitDirWas && { gitDirWas: rec.gitDirWas }) };
 		if (rec.cleaned?.worktreeGone) fresh.cleaned.worktreeGone = true;
 		if (rec.gitDirWas) {
 			fresh.gitDirWas = rec.gitDirWas;
@@ -191,9 +191,18 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 		if (c.ok) gone.push(`container ${name}`);
 		if (n.ok) gone.push(`network ${name}`);
 	}
-	// Its worktree and git dir (FAILED and the like, a checker; a landed job's went with the land).
+	// Its worktree and git dir (FAILED and the like, a checker, or a DONE contained job with 0 commits & clean tree; a landed job's went with the land).
 	const wtGoes = !rec.landed && !!rec.worktree && !ok && !rec.data;
 	const ckGoes = !rec.landed && !!rec.worktree && checker && ok;
+	const noopDone =
+		!all &&
+		ok &&
+		!rec.data &&
+		!!rec.worktree &&
+		!!rec.gitDir &&
+		!!rec.base &&
+		existsSync(rec.gitDir) &&
+		jobRef(rec.gitDir, `refs/heads/${rec.branch}`) === rec.base;
 	// Under the repo's landing lock (withLock), so a `rexcel land` of this job never
 	// has its worktree or git dir taken mid-rebase; landed while this waited, they are the land's (gone with it).
 	const underLock = (fn) => {
@@ -202,7 +211,7 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 		if (r?.busy) stayed.push(`worktree${rec.gitDir ? " and git dir" : ""}: ${r.reason}`);
 		else if (r?.ok === false) fn(); // the lock can't be made there (no .git to hold it): no land can run there either
 	};
-	if (wtGoes || ckGoes)
+	if (wtGoes || ckGoes || noopDone)
 		underLock(() => {
 			const latest = store.read(rec.id);
 			if (latest?.landed) {
@@ -210,7 +219,7 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 				return;
 			}
 			if (rec.gitDir) {
-				const t = tidyOwn(rec, { keepDirty: !checker, keepBranch: !checker }); // a checker's: all of it, at its verdict
+				const t = tidyOwn(rec, { keepDirty: !checker, keepBranch: !checker, onlyIfMerged: noopDone }); // a checker's: all of it, at its verdict
 				gone.push(...[t.worktree === "removed" && `worktree ${tilde(rec.worktree)}`, t.gitDir === "removed" && `git dir ${tilde(rec.gitDir)}`].filter(Boolean));
 				if (t.worktree !== "removed") stayed.push(`worktree: ${t.worktree}`);
 				if (t.gitDir !== "removed") stayed.push(`git dir: ${t.gitDir}`);
@@ -220,6 +229,7 @@ export const cleanupJob = (store, job, { at = Date.now(), home = logHome(), proc
 					if (/^kept \(not merged\)/.test(t.branch)) rec.cleaned = { ...(rec.cleaned ?? {}), branchInRepo: true };
 				}
 				if (t.worktree === "removed") rec.cleaned = { ...(rec.cleaned ?? {}), worktreeGone: true };
+				if (noopDone && t.worktree === "removed" && t.gitDir === "removed") rec.cleaned = { ...(rec.cleaned ?? {}), noChanges: true };
 			} else if (existsSync(rec.worktree) || rec.repo) {
 				const dirty = existsSync(rec.worktree) && !checker ? dirtyWorktree(rec) : [];
 				if (dirty.length) stayed.push(`worktree ${tilde(rec.worktree)}: uncommitted changes (${dirty.slice(0, 3).join(", ")})`);
@@ -426,12 +436,13 @@ export const tidyWorktrees = (store, macrosText, now = Date.now()) => {
 // repo, as it stayed there), then the worktree and the git dir go by rmSync.
 // keepDirty (job-end cleanup): a worktree with uncommitted changes against its tip stays, and its git dir with it.
 // keepBranch false (a checker's): the branch isn't kept in the repo; it goes with the git dir.
-const tidyOwn = (j, { keepDirty = false, keepBranch = true } = {}) => {
+const tidyOwn = (j, { keepDirty = false, keepBranch = true, onlyIfMerged = false } = {}) => {
 	let branch = "gone";
 	let dirty = [];
 	const tip = existsSync(j.gitDir) ? jobRef(j.gitDir, `refs/heads/${j.branch}`) : null;
 	const main = mainBranch(j.repo);
 	const mainSha = main && refSha(j.repo, `refs/heads/${main}`);
+	if (onlyIfMerged && (!tip || !mainSha)) return { worktree: "kept: until it lands", gitDir: "kept with its worktree", branch: "not checked" };
 	if (tip && mainSha) {
 		const c = fresh(j.repo, [mainSha], { prefix: "rexcel-tidy-" });
 		try {
@@ -440,6 +451,7 @@ const tidyOwn = (j, { keepDirty = false, keepBranch = true } = {}) => {
 			else {
 				if (keepDirty && existsSync(j.worktree)) dirty = worktreeDirty(c.dir, j.worktree, tip) ?? ["(its files unreadable)"];
 				if (sgit(c.dir, ["merge-base", "--is-ancestor", tip, mainSha]).ok) branch = "deleted (merged)";
+				else if (onlyIfMerged) return { worktree: "kept: branch not merged into main", gitDir: "kept with its worktree", branch: "not merged" };
 				else if (!keepBranch) branch = "deleted (a checker's: never lands)";
 				else {
 					const fe = sgit(j.repo, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", c.dir, `${tip}:refs/heads/${j.branch}`]);
@@ -451,6 +463,7 @@ const tidyOwn = (j, { keepDirty = false, keepBranch = true } = {}) => {
 		}
 	}
 	if (dirty.length) return { worktree: `kept: uncommitted changes (${dirty.slice(0, 3).join(", ")})`, gitDir: "kept with its worktree", branch };
+	if (onlyIfMerged && branch !== "deleted (merged)") return { worktree: `kept: ${branch}`, gitDir: "kept with its worktree", branch };
 	const keep = branch.startsWith("not kept");
 	const wt = rmJobDir(j.worktree);
 	const gd = keep ? { ok: false, err: "kept: its branch couldn't be kept in the repo" } : rmJobDir(j.gitDir);

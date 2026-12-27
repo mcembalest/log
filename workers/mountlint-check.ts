@@ -203,6 +203,7 @@ const walk = async (kinds) => {
 const CODE = () => {
 	const out = [];
 	const add = (d, re) => {
+		if (!existsSync(join(R, d))) return;
 		for (const f of readdirSync(join(R, d))) if (re.test(f) && lstatSync(join(R, d, f)).isFile()) out.push(join(d, f));
 	};
 	add(".", /\.(ts|sh)$|^rexcel$/);
