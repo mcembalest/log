@@ -79,7 +79,8 @@ type JsonHelper = (req: IncomingMessage, res: ServerResponse, data: unknown) => 
 const POLL_MS = 750;
 const HEARTBEAT_MS = 25_000;
 const LIVE_THROTTLE_MS = 250;
-const MAX_TEXT = 240;
+const MAX_PACKET_TEXT = 800;
+const MAX_THINK_TEXT = 3200;
 
 const fmtTime = (ms: number): string => {
 	try {
@@ -94,22 +95,35 @@ const fmtTime = (ms: number): string => {
 	}
 };
 
-const clip = (s: string, max = MAX_TEXT): string => {
+const clipLine = (s: string, max: number): string => {
 	const clean = s.replace(/\s+/g, " ").trim();
 	return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+};
+
+// Preserve line breaks for live thinking and packet bodies (normalize CRLF and collapse 3+ blank lines only).
+// When keepTail is true (live thinking), truncate from the oldest prefix with a leading ellipsis so streaming cards
+// keep growing and always show the newest tail past 240 chars.
+const formatBody = (s: string, max: number, { keepTail = false }: { keepTail?: boolean } = {}): string => {
+	const clean = s
+		.replace(/\r\n?/g, "\n")
+		.replace(/[ \t]+\n/g, "\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+	if (clean.length <= max) return clean;
+	return keepTail ? `…${clean.slice(clean.length - (max - 1))}` : `${clean.slice(0, max - 1)}…`;
 };
 
 export const parseThinking = (raw: string): { headline: string; text: string } => {
 	const trimmed = raw.trim();
 	const bold = /^\*\*([^*]{2,90})\*\*\s*([\s\S]*)$/.exec(trimmed);
 	if (bold) {
-		const headline = clip(bold[1], 64);
-		const rest = clip(bold[2] || bold[1], MAX_TEXT);
+		const headline = clipLine(bold[1], 64);
+		const rest = formatBody(bold[2] || bold[1], MAX_THINK_TEXT, { keepTail: true });
 		return { headline, text: rest };
 	}
 	const firstLine = trimmed.split(/\r?\n/, 1)[0] ?? "";
-	const headline = clip(firstLine.replace(/^#+\s*/, "") || "Thinking", 64);
-	return { headline, text: clip(trimmed, MAX_TEXT) };
+	const headline = clipLine(firstLine.replace(/^#+\s*/, "") || "Thinking", 64);
+	return { headline, text: formatBody(trimmed, MAX_THINK_TEXT, { keepTail: true }) };
 };
 
 export const parseThirdSender = (
@@ -256,7 +270,7 @@ export const entryToMeshEvent = (row: { id: number; conversation_id: number; rec
 	}
 	if (rec?.kind === "log.third") {
 		const data = rec.data ?? {};
-		const text = typeof data.text === "string" ? clip(data.text) : "";
+		const text = typeof data.text === "string" ? formatBody(data.text, MAX_PACKET_TEXT) : "";
 		if (!text) return null;
 		const at = typeof data.at === "number" && data.at > 0 ? data.at : Date.now();
 		const { from, kind } = parseThirdSender(data.from, data.by, data.kind);
