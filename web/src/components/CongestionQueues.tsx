@@ -127,7 +127,14 @@ function Drilldown({ owner, stage, onStage }: { owner: OwnerRow; stage: DrillSta
             {b.deliveryAttempts > 1 && <span> · {b.deliveryAttempts} delivery tries</span>}
             {b.recordPath && <span className="ml-1 font-mono text-[11px]">· {b.recordPath}</span>}
           </div>
-          <div className="text-[11px] text-foreground"><span className="text-muted-foreground">Next: </span><span className="font-mono">{b.action}</span></div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-foreground">
+            <span><span className="text-muted-foreground">Next: </span><span className="font-mono">{b.action}</span></span>
+            {b.outcomeClass === "asking" && (
+              <a href="#todos" className="inline-flex shrink-0 items-center gap-0.5 font-medium text-amber-800 underline decoration-amber-500/50 underline-offset-2 hover:text-foreground dark:text-amber-300">
+                Open in Todos <ArrowUpRight className="size-3" />
+              </a>
+            )}
+          </div>
         </div>
       ) : !items.length ? (
         <div className="text-muted-foreground">No items in this stage.</div>
@@ -176,6 +183,7 @@ export function CongestionQueues({ surface, compact = false, nonce = 0, data: in
     )
   }
   const s = data.summary
+  const askingCount = data.owners.reduce((n, o) => n + o.askingOpen.count + o.awaitingDelivery.byOutcome.asking, 0)
   const toggle = (o: OwnerRow, stage?: DrillStage) => {
     const next: DrillStage = stage ?? (o.blockers.length ? "blocker" : o.awaitingDelivery.count ? "awaiting" : o.handoffAsks.count ? "asks" : o.queued.count ? "queued" : "running")
     setExpanded((cur) => (cur && cur.key === o.ownerKey && (!stage || cur.stage === next) ? null : { key: o.ownerKey, stage: next }))
@@ -189,15 +197,32 @@ export function CongestionQueues({ surface, compact = false, nonce = 0, data: in
             <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><CheckCircle2 className="size-3.5 text-emerald-500" /> All clear</span>
           ) : (
             <div className="flex flex-wrap items-center gap-1.5 text-xs tabular-nums">
-              {s.blockedOwners > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/12 px-2 py-0.5 font-medium text-rose-700 dark:text-rose-300" data-congestion-blocked-count><AlertTriangle className="size-3" /> {s.blockedOwners} blocked</span>}
+              {s.blockedOwners > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-rose-500/12 px-2 py-0.5 font-medium text-rose-700 dark:text-rose-300"
+                  title="Internal owner delivery or queue backlog — user-actionable blockers route to Todos."
+                  data-congestion-blocked-count
+                >
+                  <AlertTriangle className="size-3" /> {s.blockedOwners} internal backlog
+                </span>
+              )}
+              {askingCount > 0 && (
+                <a
+                  href="#todos"
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
+                  data-congestion-asking-link
+                >
+                  {askingCount} asking · Todos <ArrowUpRight className="size-3" />
+                </a>
+              )}
               {s.activeOwners > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/12 px-2 py-0.5 font-medium text-sky-700 dark:text-sky-300" data-congestion-active-count><span className="size-1.5 animate-pulse rounded-full bg-sky-500" /> {s.activeOwners} active</span>}
               {s.unownedActive > 0 && <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium text-amber-800 dark:text-amber-300">{s.unownedActive} unowned</span>}
             </div>
           )}
           <span className="text-[11px] text-muted-foreground" title="No explicit owner acknowledgement field exists; approval is never inferred from told or closed." data-congestion-review-label>Review: unknown</span>
-          {s.blockedOwners > 0 && (
+          {s.blockedOwners > 0 && askingCount === 0 && (
             <a href="#todos" className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground underline decoration-border underline-offset-2 hover:text-foreground">
-              Needs you? Todos <ArrowUpRight className="size-3" />
+              User blockers go to Todos <ArrowUpRight className="size-3" />
             </a>
           )}
         </div>
@@ -219,6 +244,7 @@ export function CongestionQueues({ surface, compact = false, nonce = 0, data: in
         <ul className="flex flex-col divide-y divide-border/50">
           {owners.map((o) => {
             const isOpen = expanded?.key === o.ownerKey
+            const ownerAsking = o.askingOpen.count + o.awaitingDelivery.byOutcome.asking
             const dTone = o.awaitingDelivery.byOutcome.failed > 0 ? "blocked" : o.awaitingDelivery.byOutcome.asking > 0 || o.blockers.some((b) => b.stage === "awaiting_delivery") ? "warn" : "neutral"
             return (
               <li key={o.ownerKey} className={cn("border-l-2 py-2 pl-2.5", o.state === "blocked" ? "border-l-rose-500" : "border-l-sky-500/70")} data-congestion-owner={o.ownerKey} data-congestion-state={o.state}>
@@ -228,9 +254,19 @@ export function CongestionQueues({ surface, compact = false, nonce = 0, data: in
                       {isOpen ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
                       <span className="truncate text-xs font-medium text-foreground">{o.ownerLabel}</span>
                       {o.unowned && <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">missing owner</span>}
-                      <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium", o.state === "blocked" ? "bg-rose-500/15 text-rose-700 dark:text-rose-300" : "bg-sky-500/12 text-sky-700 dark:text-sky-300")}>
-                        {o.state === "blocked" ? "Blocked" : "Active"}
-                      </span>
+                      {ownerAsking > 0 ? (
+                        <a
+                          href="#todos"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
+                        >
+                          Asking · Todos <ArrowUpRight className="size-2.5" />
+                        </a>
+                      ) : (
+                        <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium", o.state === "blocked" ? "bg-rose-500/15 text-rose-700 dark:text-rose-300" : "bg-sky-500/12 text-sky-700 dark:text-sky-300")}>
+                          {o.state === "blocked" ? "Internal backlog" : "Active"}
+                        </span>
+                      )}
                     </div>
                     <PipelineBar owner={o} maxTotal={maxTotal} />
                   </div>

@@ -114,7 +114,7 @@ function WhoBadge({ who, category, overageActive, zeroCashGuaranteed }: { who: s
     category === "plan_included"
       ? zeroCashGuaranteed
         ? "Plan · $0 cash"
-        : "Plan · hold"
+        : "Plan · unverified"
       : category === "net_cash" && overageActive
         ? "Overage"
         : meta.label
@@ -176,7 +176,7 @@ function ShadowRoutingStrip({ shadow }: { shadow: ShadowRoutingSnapshot }) {
         <div className="mt-2.5 flex flex-col gap-2.5 rounded-lg border bg-muted/20 p-3 text-meta">
           <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
             <span>
-              Passive dry-run over <code className="text-foreground">Log = f(config)</code> · zero live switching · zero paid probes
+              Passive dry-run over <code className="text-foreground">Log = f(config)</code> · zero live switching · zero paid probes · unverified statuses are informational, not blockers
             </span>
             <span>gate: {gateSummary}</span>
           </div>
@@ -195,7 +195,7 @@ function ShadowRoutingStrip({ shadow }: { shadow: ShadowRoutingSnapshot }) {
               <tbody className="divide-y">
                 {shadow.plans.map((pl) => {
                   const meta = FUNDING_META[pl.fundingCategory]
-                  const label = pl.fundingCategory === "plan_included" && !pl.zeroCashGuaranteed ? "Plan · hold" : meta.label
+                  const label = pl.fundingCategory === "plan_included" && !pl.zeroCashGuaranteed ? "Plan · unverified" : meta.label
                   const cls =
                     pl.fundingCategory === "plan_included" && !pl.zeroCashGuaranteed
                       ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
@@ -217,7 +217,7 @@ function ShadowRoutingStrip({ shadow }: { shadow: ShadowRoutingSnapshot }) {
                       <td className="py-1.5 text-muted-foreground">
                         {pl.decision === "allow_zero_cash"
                           ? `zero cash verified (${formatBalance(pl.creditBalance)})`
-                          : `hold: ${formatReason(pl.holdReason ?? pl.blockReason)}`}
+                          : `shadow unverified: ${formatReason(pl.holdReason ?? pl.blockReason)}`}
                       </td>
                     </tr>
                   )
