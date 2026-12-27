@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1150 604" width="1150" height="604" role="img" aria-labelledby="t d">
-  <title id="t">One human across devices and accounts accessing Log via browser web UI over Tailscale private mesh and opt-in scoped MCP, where Pi defines thread histories, Rex defines the work multiplex, todos sit on owning threads, and Topos projects the same whole</title>
-  <desc id="d">Minimal, nearly wordless landscape headline architecture of Log (only the MCP aperture carries visible text). On the left, a single human owner connects across laptop and phone devices into apps: a unified browser web UI pill (Chrome, Log, and a miniature Topos reflection of the exact same branching threads and obligation rings) enters Main directly through the wide browser doorway of the Mesh boundary contour (carrying the Tailscale 3x3 dot-grid mark). Delegated frontier AI apps (ChatGPT and Claude icons; delegated clients, never principals) reflect a multipath reality: they cross the Mesh boundary through a narrow opt-in scoped MCP aperture (labeled MCP) with separate read (dashed blue arrow with eye flowing out from Main) and send (solid blue arrow with paper-plane into one blue artifact) ports, and also merge via a dashed grey browser path into the Chrome-and-Log web UI pill, while an unconnected app dot stops short of the boundary. Inside the Mesh membrane on the right, one multithread Log system branches from Main into open-square rooms and solid-sheet artifacts, anchored by the unmodified official Earendil Pi mark (https://pi.dev/favicon.svg) and the Rex work multiplex (Rex product mark with three parallel forks returning to the active thread). Small obligation rings (todos: open active, waiting with pip, filled done) sit directly on their owning threads. Directed orange arrows show requests, teal open-head arrows show support returning, and thick dark chevron ribbons show context handoff across branches. Grants and topology shown are illustrative opt-in examples.</desc>
+  <title id="t">One human across devices accessing any Log thread via browser web UI over Tailscale private mesh (with Main carrying the highest volume) and explicitly authorized threads via opt-in scoped MCP, where Pi Durable owns thread histories, Rex executes the work multiplex, and Topos projects the same whole</title>
+  <desc id="d">Minimal, nearly wordless landscape headline architecture of Log (only the MCP aperture carries visible text). On the left, a single human owner connects across laptop, phone, and Mac mini through one compact device-to-app bus so any device can reach any entrypoint: the unified browser web UI pill (Chrome, Log, and a miniature Topos reflection of the branching threads) or delegated frontier AI apps (ChatGPT and Claude icons; delegated clients, never principals). Transport and application boundaries stay distinct on the Mesh membrane: the browser web UI crosses through the Tailscale 3x3 dot-grid network doorway and connects directly to all threads—with a heavier main trunk and denser strand showing Main's qualitatively higher direct conversation volume alongside lighter direct paths fanning to other rooms. Delegated AI apps carry an illustrative dashed grey browser-available path into the browser pill, and cross the Mesh boundary through one narrow opt-in scoped MCP application aperture seated on the membrane (without implying cloud apps sit on the tailnet). Inside the membrane, MCP connects selectively to explicitly authorized endpoints—not only Main and never blanket access—via dashed blue read paths (eye) from Main and an authorized blue room, and solid blue send paths (paper-plane) to authorized blue artifacts while ungranted threads remain untouched charcoal. An unconnected app dot stops short of the boundary. Inside the Mesh membrane on the right, room-and-artifact structure (grey) is distinct from runtime traffic: Pi Durable (unmodified official Earendil Pi mark, https://pi.dev/favicon.svg) owns thread histories, Rex executes parallel worker forks returning to the active thread, orange arrows show requests, teal open-head arrows show support returning to the requesting thread, and dark chevron ribbons show context handoff. Grants and topology shown are illustrative opt-in examples.</desc>
   <defs>
     <radialGradient id="log-face-hero" cx="0.5" cy="0.5" r="0.55">
       <stop offset="0" stop-color="#f6dcae"/>
@@ -17,6 +17,10 @@
     <g id="mark-phone">
       <rect x="5.5" y="2.5" width="9" height="15" rx="2" fill="#ffffff" stroke="#66707a" stroke-width="1.6"/>
       <line x1="8.5" y1="15" x2="11.5" y2="15" stroke="#66707a" stroke-width="1.4" stroke-linecap="round"/>
+    </g>
+    <g id="mark-mini">
+      <rect x="2" y="6.2" width="16" height="7.6" rx="2.4" fill="#ffffff" stroke="#66707a" stroke-width="1.6"/>
+      <circle cx="14.5" cy="10" r="1.15" fill="#66707a"/>
     </g>
     <g id="mark-tailscale">
       <circle cx="12" cy="12" r="12" fill="#ffffff"/>
@@ -99,83 +103,122 @@
   <!-- Mesh: permeable membrane enclosing the Log multithread field -->
   <rect x="330" y="10" width="808" height="584" rx="18" fill="#fafbfc" stroke="#b9c2c8" stroke-width="1.4" stroke-dasharray="6 5"/>
 
-  <!-- Left zone: Single Human -> Devices -> Apps (Browser/Topos + Delegated AI) -> Mesh openings -->
+  <!-- Left zone: Single Human -> Compact Device/Host Trio (Laptop, Phone, Mini) -> Device/App Bus -> Mesh openings -->
   <g id="left-zone">
     <!-- Single human owner -->
-    <g transform="translate(18 416) scale(1.65)"><use href="#mark-human"/></g>
-    <path d="M38 456V558" fill="none" stroke="#cdd2d5" stroke-width="1.5" stroke-dasharray="3 4"/>
+    <g transform="translate(14 412) scale(1.65)"><use href="#mark-human"/></g>
+    <path d="M34 452V558" fill="none" stroke="#cdd2d5" stroke-width="1.5" stroke-dasharray="3 4"/>
 
-    <!-- Human -> Laptop & Phone -> Browser & Delegated AI apps -->
-    <g fill="none" stroke="#8a949b" stroke-width="1.7">
-      <path d="M54 430C62 430 58 384 67 384"/>
-      <path d="M54 440C62 440 58 484 67 484"/>
-      <path d="M84 384H112"/>
-      <path d="M84 390C106 390 108 452 138 452"/>
-      <path d="M84 484C108 484 112 462 138 462"/>
-      <path d="M84 490C108 490 112 514 138 514"/>
+    <!-- Human -> Laptop, Phone, Mac mini -> compact shared vertical bus at x=104 (any device can choose any entrypoint, zero spaghetti) -->
+    <g fill="none" stroke="#8a949b" stroke-width="1.65" stroke-linecap="round">
+      <path d="M50 426C56 426 56 378 64 378"/>
+      <path d="M50 434H64"/>
+      <path d="M50 442C56 442 56 490 64 490"/>
+      <!-- Devices into bus x=104 -->
+      <path d="M84 378H104"/>
+      <path d="M84 434H104"/>
+      <path d="M84 490H104"/>
+      <!-- Shared device/app bus spine -->
+      <path d="M104 378V510"/>
+      <!-- Bus out to Browser Web UI pill (y=384), ChatGPT (y=458), Claude (y=510) -->
+      <path d="M104 384H120"/>
+      <path d="M104 458H146"/>
+      <path d="M104 510H146"/>
     </g>
-    <use href="#mark-laptop" x="66" y="374"/>
-    <use href="#mark-phone" x="66" y="474"/>
+    <g fill="#8a949b">
+      <circle cx="104" cy="384" r="2.3"/>
+      <circle cx="104" cy="434" r="2.3"/>
+      <circle cx="104" cy="458" r="2.3"/>
+      <circle cx="104" cy="490" r="2.3"/>
+    </g>
+    <use href="#mark-laptop" x="64" y="368"/>
+    <use href="#mark-phone" x="64" y="424"/>
+    <use href="#mark-mini" x="64" y="480"/>
 
-    <!-- Multipath: BOTH ChatGPT and Claude merge visibly at (186, 434) and enter the unified Chrome+Log+Topos pill -->
-    <g fill="none" stroke="#66707a" stroke-width="1.75" stroke-dasharray="3.5 3" stroke-opacity="0.85">
-      <path d="M170 450C178 446 186 440 186 434"/>
-      <path d="M170 502C188 492 186 456 186 434"/>
-      <path d="M186 434C186 422 162 422 160 411"/>
+    <!-- Illustrative browser-available multipath: ChatGPT & Claude can also enter the Browser Web UI pill -->
+    <g fill="none" stroke="#66707a" stroke-width="1.7" stroke-dasharray="3.5 3" stroke-opacity="0.82">
+      <path d="M178 450C188 446 194 440 194 434"/>
+      <path d="M178 502C196 492 194 456 194 434"/>
+      <path d="M194 434C194 422 170 422 168 411"/>
     </g>
-    <circle cx="186" cy="434" r="3" fill="#66707a"/>
-    <path d="M160 406l-4.5 8h9z" fill="#66707a"/>
+    <circle cx="194" cy="434" r="2.8" fill="#66707a"/>
+    <path d="M168 406l-4.5 8h9z" fill="#66707a"/>
 
     <!-- Unconnected app stops short of the Mesh membrane -->
-    <path d="M39 558H126" fill="none" stroke="#66707a" stroke-width="1.6" stroke-dasharray="2.5 5"/>
+    <path d="M35 558H126" fill="none" stroke="#66707a" stroke-width="1.6" stroke-dasharray="2.5 5"/>
     <circle cx="154" cy="558" r="5.5" fill="#ffffff" stroke="#66707a" stroke-width="2"/>
     <path d="M163 558H210" fill="none" stroke="#66707a" stroke-width="1.6" stroke-dasharray="2.5 5"/>
 
-    <!-- Unified Browser Web UI pill: Chrome + Log + Topos miniature reflection -> wide doorway through Mesh (Tailscale on membrane) -> Main -->
-    <rect x="112" y="362" width="124" height="44" rx="11" fill="#f7f8f9" stroke="#cdd2d5" stroke-width="1.35"/>
-    <g transform="translate(119 369) scale(1.25)"><use href="#mark-chrome"/></g>
-    <g transform="translate(154 369) scale(1.25)"><use href="#mark-log"/></g>
-    <use href="#mark-topos-mini" x="193" y="372"/>
-    <!-- Clear wide doorway opening on the Mesh membrane -->
+    <!-- Unified Browser Web UI pill: Chrome + Log + Topos miniature reflection -> Tailscale transport doorway on Mesh membrane (x=330) -->
+    <rect x="120" y="362" width="124" height="44" rx="11" fill="#f7f8f9" stroke="#cdd2d5" stroke-width="1.35"/>
+    <g transform="translate(127 369) scale(1.25)"><use href="#mark-chrome"/></g>
+    <g transform="translate(162 369) scale(1.25)"><use href="#mark-log"/></g>
+    <use href="#mark-topos-mini" x="201" y="372"/>
+    <!-- Clear wide doorway opening on the Mesh membrane (x=330) -->
     <rect x="326" y="370" width="8" height="28" fill="#ffffff"/>
-    <path d="M236 384H346" fill="none" stroke="#24303a" stroke-width="2.75"/>
-    <path d="M355 384l-12 -6v12z" fill="#24303a"/>
-    <!-- Tailscale seated directly on the Mesh boundary -->
+    <!-- Direct browser access to non-Main threads (lighter paths, exact post-transform endpoints) + heavy trunk to Main (357, 384) -->
+    <g fill="none" stroke="#24303a" stroke-width="1.35" stroke-opacity="0.46">
+      <path d="M342 378C346 216 366 100 438 100"/>
+      <path d="M342 381C382 356 438 292 520 292"/>
+    </g>
+    <g fill="#24303a" fill-opacity="0.52">
+      <path d="M444.5 100l-7.5 -3.6v7.2z"/>
+      <path d="M526.5 292l-7.5 -3.6v7.2z"/>
+    </g>
+    <path d="M244 384H345" fill="none" stroke="#24303a" stroke-width="4.2"/>
+    <path d="M357 384l-13.5 -6.8v13.6z" fill="#24303a"/>
+    <!-- Tailscale seated directly on the Mesh boundary (network transport for browser doorway) -->
     <g transform="translate(317 371) scale(1.08)">
       <use href="#mark-tailscale"/>
     </g>
 
-    <!-- ChatGPT & Claude -> narrow scoped MCP aperture on the Mesh boundary -->
-    <g transform="translate(140 442) scale(1.3)"><use href="#mark-chatgpt"/></g>
-    <path d="M174 458C198 458 202 472 222 472" fill="none" stroke="#2b5c8f" stroke-width="2.2"/>
-    <g transform="translate(140 496) scale(1.3)"><use href="#mark-claude"/></g>
-    <path d="M174 512C198 512 202 498 222 498" fill="none" stroke="#2b5c8f" stroke-width="2.2"/>
+    <!-- ChatGPT & Claude -> single narrow scoped MCP application aperture seated ON the Mesh membrane (x=330) -->
+    <g transform="translate(148 442) scale(1.3)"><use href="#mark-chatgpt"/></g>
+    <path d="M180 458C228 458 242 474 285 474" fill="none" stroke="#2b5c8f" stroke-width="2.2"/>
+    <g transform="translate(148 494) scale(1.3)"><use href="#mark-claude"/></g>
+    <path d="M180 510C228 510 242 494 285 494" fill="none" stroke="#2b5c8f" stroke-width="2.2"/>
 
-    <!-- Narrow MCP aperture on the Mesh boundary (the only visible text in the hero) -->
-    <rect x="222" y="454" width="90" height="62" rx="10" fill="#ffffff" stroke="#2b5c8f" stroke-width="2.25"/>
-    <text x="267" y="492" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#2b5c8f" letter-spacing="0.04em">MCP</text>
+    <!-- Single MCP boundary aperture straddling the Mesh membrane at x=330 (x=285..375, y=456..512) -->
+    <rect x="326" y="454" width="8" height="60" fill="#ffffff"/>
+    <rect x="285" y="456" width="90" height="56" rx="10" fill="#ffffff" stroke="#2b5c8f" stroke-width="2.25"/>
+    <text x="330" y="491" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="20" font-weight="700" fill="#2b5c8f" letter-spacing="0.04em">MCP</text>
 
-    <!-- Scoped READ (eye, dashed blue flowing OUT from Main to scoped MCP aperture) -->
-    <path d="M362 401C336 432 308 428 294 450" fill="none" stroke="#2b5c8f" stroke-width="2" stroke-dasharray="4.5 3.5"/>
-    <path d="M0 0L-9.5 -4.9V4.9Z" fill="#2b5c8f" transform="translate(292 454) rotate(123.6)"/>
-    <use href="#glyph-eye" x="316" y="422"/>
+    <!-- Scoped READ (eye, dashed blue inside membrane from exact authorized endpoints -> MCP aperture) -->
+    <!-- Read #1: exact Main bottom center (372, 399) -> exact MCP top edge (344, 456) -->
+    <path d="M372 399C372 426 344 426 344 448" fill="none" stroke="#fafbfc" stroke-width="5.5"/>
+    <path d="M372 399C372 426 344 426 344 448" fill="none" stroke="#2b5c8f" stroke-width="2" stroke-dasharray="4.5 3.5"/>
+    <path d="M344 456l-4.6 -9.5h9.2z" fill="#2b5c8f"/>
+    <use href="#glyph-eye" x="349" y="418"/>
 
-    <!-- Scoped SEND (paper-plane, solid blue flowing FROM scoped MCP aperture to one blue artifact) -->
-    <path d="M312 486C378 486 378 438 436 438" fill="none" stroke="#2b5c8f" stroke-width="2.5"/>
-    <path d="M445 438l-11 -5.5v11z" fill="#2b5c8f"/>
-    <use href="#glyph-send" x="358" y="460"/>
+    <!-- Read #2: exact authorized Blue Lower Room left edge (444.5, 522) -> exact MCP right edge (375, 488) -->
+    <path d="M444.5 522C416 522 408 488 383 488" fill="none" stroke="#fafbfc" stroke-width="5.5"/>
+    <path d="M444.5 522C416 522 408 488 383 488" fill="none" stroke="#2b5c8f" stroke-width="1.95" stroke-dasharray="4.5 3.5"/>
+    <path d="M375 488l9.5 -4.6v9.2z" fill="#2b5c8f"/>
+    <use href="#glyph-eye" x="401" y="496"/>
+
+    <!-- Scoped SEND (paper-plane, solid blue inside membrane from MCP right edge -> exact authorized endpoints) -->
+    <!-- Send #1: exact MCP right edge (375, 470) -> exact Blue Artifact #1 left edge (447, 430) -->
+    <path d="M375 470C410 470 410 430 439 430" fill="none" stroke="#fafbfc" stroke-width="5.5"/>
+    <path d="M375 470C410 470 410 430 439 430" fill="none" stroke="#2b5c8f" stroke-width="2.3"/>
+    <path d="M447 430l-10.5 -5v10z" fill="#2b5c8f"/>
+    <use href="#glyph-send" x="401" y="441"/>
+
+    <!-- Send #2: exact MCP right edge (375, 502) -> exact Blue Bottom Artifact left edge (529, 568) -->
+    <path d="M375 502C408 502 414 568 521 568" fill="none" stroke="#fafbfc" stroke-width="5.5"/>
+    <path d="M375 502C408 502 414 568 521 568" fill="none" stroke="#2b5c8f" stroke-width="2.1"/>
+    <path d="M529 568l-10.5 -5v10z" fill="#2b5c8f"/>
+    <use href="#glyph-send" x="434" y="544"/>
   </g>
 
-  <!-- Right zone: Multithread Log system (official Earendil Pi histories + Rex work multiplex + Todos on strands) -->
+  <!-- Right zone: Multithread Log system (official Earendil Pi histories + Rex work multiplex) -->
   <g transform="translate(328, 12)">
     <!-- Official unmodified Earendil Pi mark -->
     <g transform="translate(212 132)">
       <use href="#mark-pi-official"/>
     </g>
 
-    <!-- Thread strands -->
+    <!-- Thread strands (Main heavier for higher direct volume) -->
     <g stroke="#cdd2d5" stroke-width="1.5" fill="none">
-      <path d="M44 372H796"/>
       <path d="M208 44H796"/>
       <path d="M126 88H796"/>
       <path d="M290 234H796"/>
@@ -186,10 +229,15 @@
       <path d="M126 510H796"/>
       <path d="M208 556H796"/>
     </g>
-    <!-- Durable turn histories -->
+    <path d="M44 372H796" stroke="#66707a" stroke-width="2.6" fill="none"/>
+    <!-- Durable turn histories (Main denser & higher-contrast reflecting dominant direct volume) -->
+    <g fill="none" stroke-width="5.2">
+      <path stroke="#5d6770" d="M84 365h16M116 365h14M164 365h18M204 365h17M248 365h14M277 365h18M326 365h15M368 365h16M404 365h13M440 365h17M486 365h15M530 365h14M566 365h18M614 365h15M664 365h18M714 365h14M752 365h16M782 365h12"/>
+      <path stroke="#8f98a0" d="M88 379h34M132 379h56M198 379h44M252 379h48M310 379h46M366 379h32M408 379h48M466 379h52M528 379h30M568 379h54M632 379h44M686 379h46M742 379h48"/>
+    </g>
     <g fill="none" stroke-width="4.5">
-      <path stroke="#9aa1a6" d="M106 366h13M207 366h17M277 366h17M385 366h10M440 366h13M536 366h10M584 366h17M674 366h17M758 366h10M234 38h13M295 38h13M364 38h17M453 38h13M507 38h10M560 38h17M662 38h17M736 38h13M782 38h10M188 82h10M267 82h17M350 82h10M426 82h13M508 82h10M575 82h10M624 82h10M707 82h13M782 82h10M314 228h13M544 228h13M738 228h17M270 274h10M332 274h10M480 274h10M529 274h10M614 274h17M744 274h13M316 320h10M391 320h17M451 320h13M571 320h13M637 320h10M752 320h17M152 412h17M212 412h17M284 412h17M416 412h13M471 412h17M591 412h10M676 412h10M764 412h13M234 458h17M305 458h10M444 458h17M552 458h10M620 458h10M685 458h10M188 504h10M271 504h17M351 504h13M416 504h17M487 504h10M608 504h10M669 504h10M721 504h10M234 550h10M332 550h13M423 550h13M479 550h17M660 550h17M728 550h10M782 550h10"/>
-      <path stroke="#cbd0d3" d="M127 378h54M229 378h32M302 378h32M400 378h24M461 378h32M551 378h24M606 378h54M696 378h32M770 378h24M255 50h24M313 50h42M386 50h54M471 50h24M522 50h24M583 50h54M684 50h42M755 50h24M203 94h54M292 94h32M368 94h32M444 94h54M524 94h42M591 94h24M640 94h42M726 94h54M332 240h34M478 240h58M562 240h26M756 240h38M288 286h32M400 286h54M496 286h24M547 286h42M637 286h42M762 286h30M332 332h24M413 332h24M534 332h24M592 332h32M653 332h42M174 424h24M235 424h24M376 424h24M434 424h24M545 424h32M609 424h54M692 424h24M256 470h24M376 470h42M469 470h54M570 470h24M636 470h24M204 516h42M293 516h32M370 516h32M439 516h32M560 516h32M623 516h32M687 516h24M250 562h54M353 562h42M442 562h24M592 562h42M682 562h32M743 562h42"/>
+      <path stroke="#9aa1a6" d="M234 38h13M295 38h13M364 38h17M453 38h13M507 38h10M560 38h17M662 38h17M736 38h13M782 38h10M188 82h10M267 82h17M350 82h10M426 82h13M508 82h10M575 82h10M624 82h10M707 82h13M782 82h10M314 228h13M544 228h13M738 228h17M270 274h10M332 274h10M480 274h10M529 274h10M614 274h17M744 274h13M316 320h10M391 320h17M451 320h13M571 320h13M637 320h10M752 320h17M152 412h17M212 412h17M284 412h17M416 412h13M471 412h17M591 412h10M676 412h10M764 412h13M234 458h17M305 458h10M444 458h17M552 458h10M620 458h10M685 458h10M188 504h10M271 504h17M351 504h13M416 504h17M487 504h10M608 504h10M669 504h10M721 504h10M234 550h10M332 550h13M423 550h13M479 550h17M660 550h17M728 550h10M782 550h10"/>
+      <path stroke="#cbd0d3" d="M255 50h24M313 50h42M386 50h54M471 50h24M522 50h24M583 50h54M684 50h42M755 50h24M203 94h54M292 94h32M368 94h32M444 94h54M524 94h42M591 94h24M640 94h42M726 94h54M332 240h34M478 240h58M562 240h26M756 240h38M288 286h32M400 286h54M496 286h24M547 286h42M637 286h42M762 286h30M332 332h24M413 332h24M534 332h24M592 332h32M653 332h42M174 424h24M235 424h24M376 424h24M434 424h24M545 424h32M609 424h54M692 424h24M256 470h24M376 470h42M469 470h54M570 470h24M636 470h24M204 516h42M293 516h32M370 516h32M439 516h32M560 516h32M623 516h32M687 516h24M250 562h54M353 562h42M442 562h24M592 562h42M682 562h32M743 562h42"/>
     </g>
 
     <!-- Room / Artifact hierarchy -->
@@ -199,7 +247,7 @@
       <path d="M217.5 280C258.1 280 242.4 234 283 234"/>
       <path d="M135.5 88C174.6 88 159.4 280 198.5 280"/>
       <path d="M217.5 280C258.1 280 242.4 326 283 326"/>
-      <path d="M59 372C94 372 84 412 119 412"/>
+      <path d="M59 372C94 372 84 418 119 418"/>
       <path d="M135.5 510C176.1 510 160.4 464 201 464"/>
       <path d="M59 372C94.7 372 80.8 510 116.5 510"/>
       <path d="M135.5 510C176.1 510 160.4 556 201 556"/>
@@ -251,18 +299,6 @@
     <circle cx="700" cy="234" r="5.5" fill="#0d6e66"/>
     <path d="M792 464l-16 -8v16z" fill="#fafbfc" stroke="#0d6e66" stroke-width="2.75" stroke-linejoin="round"/>
 
-    <!-- Todos: selected obligations seated directly on owning thread strands (open active, gated pip, done checked) -->
-    <g id="todos-on-strands">
-      <!-- Active obligation on upper room strand -->
-      <circle cx="672" cy="88" r="6.8" fill="#ffffff" stroke="#c04a22" stroke-width="2.4"/>
-      <!-- Gated / waiting obligation on active backbone -->
-      <circle cx="722" cy="234" r="6.8" fill="#ffffff" stroke="#24303a" stroke-width="2.4"/>
-      <circle cx="722" cy="234" r="2.4" fill="#c04a22"/>
-      <!-- Completed obligation on lower artifact strand -->
-      <circle cx="660" cy="464" r="7" fill="#0d6e66"/>
-      <path d="M656.6 464.1L659.1 466.6L663.8 461.4" fill="none" stroke="#ffffff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-
     <!-- Thread Nodes: Main (nested square), Rooms (open squares), Artifacts (solid sheets) -->
     <rect x="29" y="357" width="30" height="30" fill="#ffffff" stroke="#24303a" stroke-width="3"/>
     <rect x="38" y="366" width="12" height="12" fill="#24303a"/>
@@ -273,7 +309,7 @@
     <path d="M283 316h9l6 6v14h-15z" fill="#24303a" stroke="#fafbfc" stroke-width="2.5" paint-order="stroke"/>
     <path d="M119 408h9l6 6v14h-15z" fill="#2b5c8f" stroke="#fafbfc" stroke-width="2.5" paint-order="stroke"/>
     <path d="M201 454h9l6 6v14h-15z" fill="#24303a" stroke="#fafbfc" stroke-width="2.5" paint-order="stroke"/>
-    <rect x="116.5" y="500.5" width="19" height="19" fill="#ffffff" stroke="#24303a" stroke-width="2.5"/>
-    <path d="M201 546h9l6 6v14h-15z" fill="#24303a" stroke="#fafbfc" stroke-width="2.5" paint-order="stroke"/>
+    <rect x="116.5" y="500.5" width="19" height="19" fill="#ffffff" stroke="#2b5c8f" stroke-width="2.5"/>
+    <path d="M201 546h9l6 6v14h-15z" fill="#2b5c8f" stroke="#fafbfc" stroke-width="2.5" paint-order="stroke"/>
   </g>
 </svg>
