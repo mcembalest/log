@@ -167,6 +167,10 @@ const NOT_DRAWN = {
 	"health.ts": "GET /api/health handler reporting live release, session status, capacity, orphans and event-loop delays: part of the HTTP server",
 	"claude-account.ts": "reads Claude Code's .claude.json email and org UUID (mtime-cached) so drivers and Usage attribute accounts with one rule: inside the harness",
 	"org-probe.ts": "non-billing GET /v1/models org-ID probe and mismatch check for worker Keychain tokens, cached for drivers(): inside the harness",
+	"visual-tokens.ts": "root visual identity compiler for /api/visual/tokens.{css,json}, live blocks, artifacts and System → Design Kit: shared tokens, not a mover",
+	"model-catalog.ts": "shared thread model aliases and worker model list (MODELS, WORKER_MODELS) for the harness and docs: declaration table, inside the harness",
+	"mesh-stream.ts": "live Mesh intranet snapshot and SSE stream (GET /api/mesh/snapshot, /api/mesh/stream) over log.sqlite and grant metadata: read-only seam",
+	"sql-plan.ts": "pure-TypeScript SQL clause to relational-algebra AST parser shared by harness/sql.ts and browser subcircuit diagrams: helper, inside codemode",
 };
 // launchd jobs no picture or part names on purpose.
 const JOBS_NOT_DRAWN = { [prefix + "rexcel"]: "runs once at login: opens Rex, the workbook and the menu bar app", [prefix + "log.watchdog"]: "outside Log on purpose: asks /api/health each minute and pushes to the user when Log is down" };
