@@ -64,6 +64,7 @@ import { claudeCodeCalls, ROOT as CLAUDE_ROOT } from "./claudecode.ts";
 import { createCostReader } from "./read-cost.ts";
 import { costItems } from "./cost-items.ts";
 import { readPiWorkerJobs } from "./pi-jobs.ts";
+import { compactMomentsReview, evaluateMomentsReview, readMomentsMeta } from "./moments-review.ts";
 import { conf } from "../server/config.ts";
 import { logHome } from "../server/places.ts";
 
@@ -465,7 +466,7 @@ const fillsOf = (all) => {
 };
 
 // windowDays: the days before a day whose median judges a shock (limits.usageWindowDays); read only when shocks are.
-export const dailyCost = ({ dbPath, telemetryPath, momentsPath, moments: momentRows, jobsDir, now = Date.now(), by = "day", from, to, withCalls = false, data, claudeRoot = CLAUDE_ROOT, claude, configHome = undefined, windowDays = undefined }) => {
+export const dailyCost = ({ dbPath, telemetryPath, momentsPath, moments: momentRows, momentsMeta, jobsDir, now = Date.now(), by = "day", from, to, withCalls = false, data, claudeRoot = CLAUDE_ROOT, claude, configHome = undefined, windowDays = undefined }: Record<string, any>) => {
 	const bucket = keyOf(by);
 	const windowed = from !== undefined || to !== undefined;
 	const lo = from ?? -Infinity;
@@ -598,11 +599,12 @@ export const dailyCost = ({ dbPath, telemetryPath, momentsPath, moments: momentR
 
 	// Shocks are judged per day over log's life; not for a window.
 	const shocks = [];
+	let dailyDays = days;
 	if (!windowed) {
-		const daily = by === "day" ? days : dailyCost({ by: "day", now, data: all, claude: [], windowDays: 0 }).days;
+		dailyDays = by === "day" ? days : dailyCost({ by: "day", now, data: all, claude: [], windowDays: 0 }).days;
 		const WINDOW_DAYS = windowDays ?? conf("limits.usageWindowDays", configHome ?? logHome());
-		daily.forEach((d, i) => {
-			const before = daily.slice(Math.max(0, i - WINDOW_DAYS), i).map((x) => x.total).filter((x) => x > 0);
+		dailyDays.forEach((d, i) => {
+			const before = dailyDays.slice(Math.max(0, i - WINDOW_DAYS), i).map((x) => x.total).filter((x) => x > 0);
 			if (!before.length || d.total < MIN_SHOCK) return;
 			const m = median(before);
 			if (d.total > SHOCK * m) shocks.push({ date: d.date, total: d.total, median: round(m), ratio: Math.round((d.total / m) * 10) / 10 });
@@ -634,6 +636,17 @@ export const dailyCost = ({ dbPath, telemetryPath, momentsPath, moments: momentR
 		if (windowed || at <= firstAt || at >= now) continue;
 		m.split = { before: side(calls.filter((c) => c.at < at), at - firstAt), after: side(calls.filter((c) => c.at >= at), now - at) };
 	}
+	const momentsReview = windowed
+		? undefined
+		: compactMomentsReview(
+			evaluateMomentsReview({
+				days: dailyDays,
+				shocks,
+				moments,
+				meta: momentsMeta ?? (momentsPath !== undefined ? {} : readMomentsMeta(configHome ?? logHome())),
+				now,
+			}),
+		);
 	const out = {
 		at: now,
 		by,
@@ -651,6 +664,7 @@ export const dailyCost = ({ dbPath, telemetryPath, momentsPath, moments: momentR
 		days,
 		shocks,
 		moments: windowed ? moments.filter((m) => m.at >= lo && m.at < hi) : moments,
+		...(momentsReview ? { momentsReview } : {}),
 	};
 	if (windowed) out.window = { from: lo, to: Math.min(hi, now) };
 	if (withCalls)

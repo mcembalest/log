@@ -6,6 +6,7 @@
 //                            [--daily]              the 06:00 run: store the 30 days, redraw the PNG, print {notes} as JSON
 // log.ts runs --daily once a day (which also runs usage/reactions.ts) and posts each note to the Usage thread (by: "Usage (flow)"), as backup.ts is run.
 import { react } from "./reactions.ts";
+import { checkMomentsReviewDaily, shocksFromDays } from "./moments-review.ts";
 import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -375,6 +376,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 			const { fired, afters } = react({ now, home });
 			if (fired.length || afters.length) notes.push(`Reactions: ${fired.length} fired (${[...new Set(fired.map((f) => f.rule))].join(", ") || "none"}), ${afters.length} re-measured. View: reactions.`);
 		} catch (e) { notes.push(`Reactions failed: ${e.message}`); }
+		try {
+			const dailyRows = Object.entries(d30.daily).map(([date, v]: [string, any]) => ({ date, total: v.cost ?? 0 }));
+			const { note } = checkMomentsReviewDaily({ days: dailyRows, shocks: shocksFromDays(dailyRows), home, now });
+			if (note) notes.push(note);
+		} catch (e) { notes.push(`Moments review check failed: ${e.message}`); }
 		console.log(JSON.stringify({ notes, png: pngDefault }));
 	} else if (has("--triggers")) {
 		const notes = triggers(data, now, pngDefault);
