@@ -283,9 +283,42 @@ export const prPhase = (pr: TodoPr): string => {
 	return "open-pending";
 };
 
+const normSha = (sha?: string): string => String(sha ?? "").trim().toLowerCase();
+
 export const prTransitionKey = (pr: TodoPr): string => {
 	const refSha = pr.state === "merged" && pr.mergeSha ? pr.mergeSha : pr.head;
-	return `${prKey(pr.repo, pr.number)}@${shortSha(refSha)}:${prPhase(pr)}`;
+	return `${prKey(pr.repo, pr.number)}@${normSha(refSha)}:${prPhase(pr)}`;
+};
+
+const parseTransitionKey = (key?: string): { prefix: string; sha: string; phase: string } | undefined => {
+	if (!key) return undefined;
+	const at = key.indexOf("@");
+	if (at <= 0) return undefined;
+	const colon = key.indexOf(":", at + 1);
+	if (colon <= at + 1) return undefined;
+	return {
+		prefix: key.slice(0, at).toLowerCase(),
+		sha: key.slice(at + 1, colon).toLowerCase(),
+		phase: key.slice(colon + 1),
+	};
+};
+
+// Matches two transition keys when repo#number and phase are identical and their SHAs refer to the same commit
+// (exact match, or an abbreviated SHA resolved to its full SHA — never collapsing two distinct full SHAs).
+export const sameTransitionKey = (a?: string, b?: string): boolean => {
+	if (!a || !b) return false;
+	if (a === b) return true;
+	const pa = parseTransitionKey(a);
+	const pb = parseTransitionKey(b);
+	if (!pa || !pb) return false;
+	return pa.prefix === pb.prefix && pa.phase === pb.phase && sameHead(pa.sha, pb.sha);
+};
+
+const hasMatchingTransitionKey = (known: ReadonlySet<string> | undefined, key: string): boolean => {
+	if (!known || !known.size) return false;
+	if (known.has(key)) return true;
+	for (const k of known) if (sameTransitionKey(k, key)) return true;
+	return false;
 };
 
 export const prOverdueKey = (pr: TodoPr): string => `${prTransitionKey(pr)}:overdue`;
@@ -471,9 +504,16 @@ export const normalizeTodoPr = (raw: TodoPrInput, prev: TodoPr | undefined, now:
 
 	const nextKey = prTransitionKey(built);
 	const prevKey = prev ? prTransitionKey(prev) : undefined;
-	const sameCycle = !!prev && prevKey === nextKey;
+	const sameCycle = !!prev && sameTransitionKey(prevKey, nextKey);
 
-	const notifiedKey = "notifiedKey" in raw ? trimOpt(raw.notifiedKey) : sameCycle ? prev.notifiedKey : undefined;
+	const notifiedKey =
+		"notifiedKey" in raw
+			? trimOpt(raw.notifiedKey)
+			: sameCycle && prev.notifiedKey
+				? sameTransitionKey(prev.notifiedKey, nextKey)
+					? nextKey
+					: prev.notifiedKey
+				: undefined;
 	const escalatedAt = "escalatedAt" in raw ? finitePos(raw.escalatedAt) : sameCycle ? prev.escalatedAt : undefined;
 	const updatedAt = "updatedAt" in raw ? (finitePos(raw.updatedAt) ?? now) : sameCycle ? (prev.updatedAt ?? now) : now;
 
@@ -636,10 +676,16 @@ const applyObservation = (obs: PrObservation, prev: TodoPr | undefined, now: num
 
 	const nextKey = prTransitionKey(built);
 	const prevKey = prev ? prTransitionKey(prev) : undefined;
-	const sameCycle = !!prev && prevKey === nextKey;
+	const sameCycle = !!prev && sameTransitionKey(prevKey, nextKey);
+	const upgradedNotifiedKey =
+		sameCycle && prev.notifiedKey
+			? sameTransitionKey(prev.notifiedKey, nextKey)
+				? nextKey
+				: prev.notifiedKey
+			: undefined;
 	return canonicalPr({
 		...built,
-		...(sameCycle && prev.notifiedKey ? { notifiedKey: prev.notifiedKey } : {}),
+		...(upgradedNotifiedKey ? { notifiedKey: upgradedNotifiedKey } : {}),
 		...(sameCycle && prev.escalatedAt ? { escalatedAt: prev.escalatedAt } : {}),
 		updatedAt: sameCycle ? (prev.updatedAt ?? now) : now,
 	});
@@ -731,8 +777,8 @@ export const reconcilePrs = (
 			const active = isActivePrObligation(pr);
 
 			if (trackTodo && (active || prevTracked)) {
-				const alreadyNotified = prevTracked?.notifiedKey === tKey;
-				if (active && !alreadyNotified && !opts.knownUnknownKeys?.has(tKey)) {
+				const alreadyNotified = sameTransitionKey(prevTracked?.notifiedKey, tKey);
+				if (active && !alreadyNotified && !hasMatchingTransitionKey(opts.knownUnknownKeys, tKey)) {
 					pr.notifiedKey = tKey;
 					emittedThisRun.add(key);
 					actions.push({
@@ -758,7 +804,7 @@ export const reconcilePrs = (
 					changed = true;
 				}
 			} else if (active) {
-				if (!opts.knownUnknownKeys?.has(tKey)) {
+				if (!hasMatchingTransitionKey(opts.knownUnknownKeys, tKey)) {
 					pr.notifiedKey = tKey;
 					actions.push({
 						key: tKey,
@@ -796,7 +842,7 @@ export const reconcilePrs = (
 		const proj = projectPr(mergedPr, now, overdueMs);
 
 		if (mergedPr.ownershipUnknown) {
-			if (isActivePrObligation(mergedPr) && prevPr?.notifiedKey !== tKey) {
+			if (isActivePrObligation(mergedPr) && !sameTransitionKey(prevPr?.notifiedKey, tKey)) {
 				mergedPr.notifiedKey = tKey;
 				emittedThisRun.add(key);
 				actions.push({
@@ -812,7 +858,7 @@ export const reconcilePrs = (
 					text: formatUnknownOwnerText(mergedPr),
 				});
 			}
-		} else if (ACTIONABLE_PHASES.has(phase) && (migratedFrom || prevPr?.notifiedKey !== tKey)) {
+		} else if (ACTIONABLE_PHASES.has(phase) && (migratedFrom || !sameTransitionKey(prevPr?.notifiedKey, tKey))) {
 			mergedPr.notifiedKey = tKey;
 			emittedThisRun.add(key);
 			actions.push({
