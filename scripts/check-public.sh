@@ -26,6 +26,7 @@ run_docs_web() {
 run_node_tests() {
 	bun run test:inventory
 	bun install --frozen-lockfile --ignore-scripts
+	(cd web && bun install --frozen-lockfile --ignore-scripts)
 	node_suites=()
 	while IFS= read -r f; do
 		[ -n "$f" ] && node_suites+=("$f")

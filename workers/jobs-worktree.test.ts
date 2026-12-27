@@ -32,6 +32,8 @@ function makeTestRepo(): { dir: string; repo: string; baseSha: string } {
 	const repo = join(dir, "repo");
 	execFileSync("mkdir", ["-p", repo]);
 	git(repo, ["init", "-b", "main"]);
+	git(repo, ["config", "user.name", "Test"]);
+	git(repo, ["config", "user.email", "test@example.com"]);
 	writeFileSync(join(repo, "a.txt"), "1\n");
 	writeFileSync(join(repo, "b.txt"), "1\n");
 	// Check invariant: a + b <= 3. Each branch changing 1->2 passes alone (3 <= 3),

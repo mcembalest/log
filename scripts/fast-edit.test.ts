@@ -1,6 +1,52 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, test } from "node:test";
-import { classifyFastTrack } from "./fast-edit.ts";
+import { readEvents } from "./devloop-trace.ts";
+import {
+	classifyFastTrack,
+	inspectWorktreeChanges,
+	MAX_UNTRACKED_BYTES,
+	runFastPreviewAndCheck,
+	startFastWorktree,
+	type RunCmdFn,
+} from "./fast-edit.ts";
+
+const git = (cwd: string, ...args: string[]): string =>
+	execFileSync("git", ["-C", cwd, ...args], {
+		encoding: "utf8",
+		env: {
+			...process.env,
+			GIT_AUTHOR_NAME: "Test",
+			GIT_AUTHOR_EMAIL: "test@example.com",
+			GIT_COMMITTER_NAME: "Test",
+			GIT_COMMITTER_EMAIL: "test@example.com",
+		},
+	}).trim();
+
+function makeTempRepoWithWorktree(slug = "sample"): { dir: string; repo: string; wt: string } {
+	const dir = mkdtempSync(join(tmpdir(), "fast-edit-test-"));
+	const repo = join(dir, "repo");
+	mkdirSync(join(repo, ".github", "workflows"), { recursive: true });
+	mkdirSync(join(repo, "server"), { recursive: true });
+	mkdirSync(join(repo, "scripts"), { recursive: true });
+	mkdirSync(join(repo, "web", "src", "components"), { recursive: true });
+	git(repo, "init", "-b", "main");
+	git(repo, "config", "user.name", "Test");
+	git(repo, "config", "user.email", "test@example.com");
+	writeFileSync(join(repo, "README.md"), "# Log\n");
+	writeFileSync(join(repo, ".github", "workflows", "public.yml"), "name: CI\n");
+	writeFileSync(join(repo, "server", "mcp-edge.ts"), "export const edge = 1;\n");
+	writeFileSync(join(repo, "scripts", "helper.ts"), "export const x = 1;\n");
+	writeFileSync(join(repo, "web", "src", "components", "App.tsx"), "export const App = () => null;\n");
+	git(repo, "add", ".");
+	git(repo, "commit", "-m", "base");
+
+	const started = startFastWorktree(repo, slug, { baseDir: dir });
+	return { dir, repo, wt: started.worktree };
+}
 
 describe("scripts/fast-edit.ts eligibility guard", () => {
 	test("fast-tracks tiny reversible docs/SVG/README edits", () => {
@@ -28,5 +74,230 @@ describe("scripts/fast-edit.ts eligibility guard", () => {
 			classifyFastTrack(["a.ts", "b.ts", "c.ts", "d.ts", "e.ts", "f.ts", "g.ts", "h.ts", "i.ts"], 9).eligible,
 			false,
 		);
+	});
+});
+
+describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck + startFastWorktree)", () => {
+	test("fail-closed: runFastPreviewAndCheck rejects protected edit BEFORE running preview or check", (t) => {
+		const { dir, repo, wt } = makeTempRepoWithWorktree("protected");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+		writeFileSync(join(wt, ".github", "workflows", "public.yml"), "name: CI\n# edit\n");
+		let ranCmd = false;
+		const runCmd: RunCmdFn = () => {
+			ranCmd = true;
+			return { status: 0, stdout: "", stderr: "" };
+		};
+		const traceFile = join(dir, "trace.jsonl");
+		const res = runFastPreviewAndCheck(wt, { repoRoot: repo, traceId: "t-prot", traceFile, runCmd });
+		assert.equal(res.ok, false);
+		assert.equal(res.eligible, false);
+		assert.match(res.error ?? "", /protected path/i);
+		assert.equal(ranCmd, false, "must fail closed before invoking any preview or check command");
+		assert.equal(readEvents(traceFile).length, 0, "ineligible edit must not emit trace stages");
+	});
+
+	test("diff-cap evasion: staged-only edit > 300 lines fails closed", (t) => {
+		const { dir, repo, wt } = makeTempRepoWithWorktree("staged-big");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+		const big = Array.from({ length: 320 }, (_, i) => `export const v${i} = ${i};`).join("\n") + "\n";
+		writeFileSync(join(wt, "scripts", "helper.ts"), big);
+		git(wt, "add", "scripts/helper.ts"); // staged only — unstaged `git diff` is empty!
+
+		let ranCmd = false;
+		const res = runFastPreviewAndCheck(wt, {
+			repoRoot: repo,
+			runCmd: () => {
+				ranCmd = true;
+				return { status: 0, stdout: "", stderr: "" };
+			},
+		});
+		assert.equal(res.ok, false);
+		assert.equal(res.eligible, false);
+		assert.ok(res.changedLines > 300, `expected > 300 changed lines, got ${res.changedLines}`);
+		assert.match(res.error ?? "", /diff too large/i);
+		assert.equal(ranCmd, false);
+	});
+
+	test("diff-cap evasion: untracked text > 300 lines, binary, and oversized untracked files fail closed", (t) => {
+		const { dir, repo, wt } = makeTempRepoWithWorktree("untracked");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+		// 1. Untracked > 300 lines
+		const big = Array.from({ length: 310 }, (_, i) => `line ${i}`).join("\n") + "\n";
+		writeFileSync(join(wt, "scripts", "new-big.ts"), big);
+		const rBig = runFastPreviewAndCheck(wt, { repoRoot: repo });
+		assert.equal(rBig.ok, false);
+		assert.equal(rBig.eligible, false);
+		assert.match(rBig.error ?? "", /diff too large/i);
+		rmSync(join(wt, "scripts", "new-big.ts"));
+
+		// 2. Untracked binary file (NUL byte)
+		writeFileSync(join(wt, "scripts", "blob.bin"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00, 0x01]));
+		const rBin = runFastPreviewAndCheck(wt, { repoRoot: repo });
+		assert.equal(rBin.ok, false);
+		assert.equal(rBin.eligible, false);
+		assert.match(rBin.error ?? "", /binary/i);
+		rmSync(join(wt, "scripts", "blob.bin"));
+
+		// 3. Oversized untracked file (> MAX_UNTRACKED_BYTES)
+		writeFileSync(join(wt, "scripts", "huge.txt"), "a".repeat(MAX_UNTRACKED_BYTES + 16));
+		const rHuge = runFastPreviewAndCheck(wt, { repoRoot: repo });
+		assert.equal(rHuge.ok, false);
+		assert.equal(rHuge.eligible, false);
+		assert.match(rHuge.error ?? "", /too large/i);
+	});
+
+	test("diff-cap evasion: tracked binary diff (staged or unstaged) fails closed", (t) => {
+		const { dir, repo, wt } = makeTempRepoWithWorktree("tracked-bin");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+		writeFileSync(join(wt, "scripts", "helper.ts"), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+		git(wt, "add", "scripts/helper.ts");
+		const res = runFastPreviewAndCheck(wt, { repoRoot: repo });
+		assert.equal(res.ok, false);
+		assert.equal(res.eligible, false);
+		assert.match(res.error ?? "", /binary/i);
+	});
+
+	test("rename protection: renaming FROM or TO a protected path inspects both sides and fails closed", (t) => {
+		// Case A: rename FROM protected path -> harmless path
+		const a = makeTempRepoWithWorktree("rename-from");
+		t.after(() => rmSync(a.dir, { recursive: true, force: true }));
+		git(a.wt, "mv", "server/mcp-edge.ts", "scripts/moved-edge.ts");
+		const resFrom = runFastPreviewAndCheck(a.wt, { repoRoot: a.repo });
+		assert.equal(resFrom.ok, false);
+		assert.equal(resFrom.eligible, false);
+		assert.ok(resFrom.files.includes("server/mcp-edge.ts"));
+		assert.ok(resFrom.files.includes("scripts/moved-edge.ts"));
+		assert.match(resFrom.error ?? "", /protected path/i);
+
+		// Case B: rename FROM harmless path -> protected path
+		const b = makeTempRepoWithWorktree("rename-to");
+		t.after(() => rmSync(b.dir, { recursive: true, force: true }));
+		git(b.wt, "mv", "scripts/helper.ts", "server/auth-bypass.ts");
+		const resTo = runFastPreviewAndCheck(b.wt, { repoRoot: b.repo });
+		assert.equal(resTo.ok, false);
+		assert.equal(resTo.eligible, false);
+		assert.ok(resTo.files.includes("server/auth-bypass.ts"));
+		assert.match(resTo.error ?? "", /protected path/i);
+	});
+
+	test("worktree verification: refuses arbitrary directory, symlink, wrong branch, main checkout, or subdirectory", (t) => {
+		const { dir, repo, wt } = makeTempRepoWithWorktree("verified");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+		// 1. Pre-existing arbitrary directory at wt-fast-bogus
+		const bogus = join(dir, "wt-fast-bogus");
+		mkdirSync(bogus, { recursive: true });
+		assert.throws(
+			() => startFastWorktree(repo, "bogus", { baseDir: dir }),
+			/refusing to reuse unverified path/i,
+		);
+
+		// 2. Pre-existing symlink at wt-fast-link
+		const link = join(dir, "wt-fast-link");
+		symlinkSync(wt, link);
+		assert.throws(
+			() => startFastWorktree(repo, "link", { baseDir: dir }),
+			/refusing to reuse unverified path/i,
+		);
+
+		// 3. Registered worktree on WRONG branch
+		const wrongWt = join(dir, "wt-fast-wrongbranch");
+		git(repo, "worktree", "add", "-b", "other/branch", wrongWt, "main");
+		assert.throws(
+			() => startFastWorktree(repo, "wrongbranch", { baseDir: dir }),
+			/branch mismatch/i,
+		);
+
+		// 4. Valid registered worktree on fast/verified reuses cleanly
+		const reused = startFastWorktree(repo, "verified", { baseDir: dir });
+		assert.equal(reused.reused, true);
+
+		// 5. runFastPreviewAndCheck refuses main checkout and worktree subdirectory
+		writeFileSync(join(repo, "scripts", "helper.ts"), "export const x = 2;\n");
+		const rMain = runFastPreviewAndCheck(repo, { repoRoot: repo });
+		assert.equal(rMain.ok, false);
+		assert.match(rMain.error ?? "", /main repository/i);
+
+		const rSub = runFastPreviewAndCheck(join(wt, "scripts"), { repoRoot: repo });
+		assert.equal(rSub.ok, false);
+		assert.match(rSub.error ?? "", /not the git worktree root/i);
+	});
+
+	test("honest timestamps: server/web diff-only run records file mtime for first_edit and emits NO preview stage", (t) => {
+		const { dir, repo, wt } = makeTempRepoWithWorktree("honest-server");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+		const target = join(wt, "scripts", "helper.ts");
+		writeFileSync(target, "export const x = 2;\n");
+		// Set file mtime to 5 minutes in the past to verify first_edit uses actual file mtime, not preview invocation time.
+		const pastMs = Math.floor((Date.now() - 300_000) / 1000) * 1000;
+		utimesSync(target, pastMs / 1000, pastMs / 1000);
+
+		const cmds: string[][] = [];
+		const runCmd: RunCmdFn = (cmd, args) => {
+			cmds.push([cmd, ...args]);
+			return { status: 0, stdout: "ok", stderr: "" };
+		};
+		const traceFile = join(dir, "trace.jsonl");
+		const res = runFastPreviewAndCheck(wt, { repoRoot: repo, traceId: "t-srv", traceFile, runCmd });
+		assert.equal(res.ok, true);
+		assert.equal(res.eligible, true);
+		assert.equal(res.kind, "server");
+		assert.equal(res.hasPreviewArtifact, false);
+		assert.equal(res.previewArtifact, null);
+		assert.equal(res.previewMs, null);
+		assert.equal(cmds.length, 1, "only focused check should run for server diff-only edit");
+
+		const events = readEvents(traceFile);
+		const firstEdit = events.find((e) => e.stage === "first_edit");
+		const preview = events.find((e) => e.stage === "preview");
+		const check = events.find((e) => e.stage === "check");
+		assert.ok(firstEdit, "first_edit should be recorded from actual file mtime");
+		assert.equal(firstEdit.ts, pastMs, "first_edit must record actual file mtime, not preview call time");
+		assert.equal(preview, undefined, "diff-only server/web run must NOT emit a fake preview timestamp");
+		assert.ok(check, "check stage should be recorded");
+		assert.equal(check.meta?.hasPreviewArtifact, false);
+	});
+
+	test("honest timestamps: docs run builds preview artifact and emits both preview and check stages", (t) => {
+		const { dir, repo, wt } = makeTempRepoWithWorktree("honest-docs");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+		const target = join(wt, "README.md");
+		writeFileSync(target, "# Log\nUpdated line.\n");
+		const pastMs = Math.floor((Date.now() - 120_000) / 1000) * 1000;
+		utimesSync(target, pastMs / 1000, pastMs / 1000);
+
+		const cmds: string[][] = [];
+		const runCmd: RunCmdFn = (cmd, args) => {
+			cmds.push([cmd, ...args]);
+			return { status: 0, stdout: "ok", stderr: "" };
+		};
+		const traceFile = join(dir, "trace.jsonl");
+		const res = runFastPreviewAndCheck(wt, { repoRoot: repo, traceId: "t-docs", traceFile, runCmd });
+		assert.equal(res.ok, true);
+		assert.equal(res.kind, "docs");
+		assert.equal(res.hasPreviewArtifact, true);
+		assert.ok(res.previewArtifact?.startsWith("file://"));
+		assert.equal(typeof res.previewMs, "number");
+		assert.equal(cmds.length, 2, "docs run builds preview artifact and runs docs:check");
+
+		const events = readEvents(traceFile);
+		const firstEdit = events.find((e) => e.stage === "first_edit");
+		const preview = events.find((e) => e.stage === "preview");
+		const check = events.find((e) => e.stage === "check");
+		assert.ok(firstEdit && firstEdit.ts === pastMs);
+		assert.ok(preview, "docs run with built artifact MUST emit preview stage");
+		assert.ok(check && check.meta?.hasPreviewArtifact === true);
+
+		// Sanity check inspectWorktreeChanges directly on staged+unstaged combo
+		const ins = inspectWorktreeChanges(wt);
+		assert.equal(ins.ok, true);
+		assert.deepEqual(ins.files, ["README.md"]);
+		assert.equal(ins.changedLines, 1);
 	});
 });
