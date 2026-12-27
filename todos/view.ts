@@ -1,9 +1,10 @@
 // Todo detail and HTTP routes: GET /api/todos (live holdup lines) and GET /api/todos/<id> (declared work, commits,
 // messages, and jobs for a todo modal).
 import { execFile } from "node:child_process";
-import { existsSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { MAIN, ORGANS } from "../server/organs.ts";
 import { dataRootOf, HARD_FLAGS, hardEnv, inWritable, stagedGitAsync } from "../workers/safegit.ts";
 import { taskTitle } from "../workers/sheet.ts";
@@ -27,28 +28,71 @@ export type TodoViewOptions = {
 	jobs?: () => JobRecord[];
 	stuck?: (block?: string) => StuckRecord | undefined;
 	home?: string;
+	repos?: () => string[];
 };
 
-// Every repo log works in: each git repo directly under ~/Code.
-const repos = (): string[] => {
-	const under = (dir: string): string[] => {
+const safeRealpath = (p: string): string => {
+	try {
+		return realpathSync(p);
+	} catch {
+		return resolve(p);
+	}
+};
+
+// Canonical git common-dir for a checkout under ~/Code: distinguishes normal checkouts (primary .git dir), linked
+// worktrees (.git file pointing at <main>/.git/worktrees/<name> whose commondir points back to <main>/.git), and
+// submodules (.git file whose gitdir has no commondir). Rank prefers real primary dirs (2) > symlinks (1) > worktrees (0).
+const gitCommonDir = (d: string): { key: string; rank: number } | null => {
+	const dotGit = join(d, ".git");
+	let st: ReturnType<typeof statSync>;
+	try {
+		st = statSync(dotGit);
+	} catch {
+		return null;
+	}
+	const symlink = (() => {
 		try {
-			return readdirSync(dir).sort().map((n) => `${dir}/${n}`);
+			return lstatSync(d).isSymbolicLink();
 		} catch {
-			return [];
+			return false;
 		}
-	};
-	// One entry per real repo: a symlinked name resolves to the repo it points at and is kept once.
-	const seen = new Set<string>();
-	return under(`${homedir()}/Code`)
-		.filter((d) => existsSync(`${d}/.git`))
-		.filter((d) => {
-			let real = d;
-			try {
-				real = realpathSync(d);
-			} catch {}
-			return !seen.has(real) && !!seen.add(real);
-		});
+	})();
+	if (st.isDirectory()) return { key: safeRealpath(dotGit), rank: symlink ? 1 : 2 };
+	if (!st.isFile()) return null;
+	try {
+		const m = readFileSync(dotGit, "utf8").match(/^gitdir:\s*(.+)$/m);
+		if (!m) return null;
+		const gitdir = resolve(d, m[1].trim());
+		const commonFile = join(gitdir, "commondir");
+		let common = gitdir;
+		try {
+			const rel = readFileSync(commonFile, "utf8").trim();
+			if (rel) common = resolve(gitdir, rel);
+		} catch {}
+		return { key: safeRealpath(common), rank: 0 };
+	} catch {
+		return null;
+	}
+};
+
+// Every repo log works in: each distinct git repository directly under codeDir (default ~/Code).
+// Symlinks and linked worktrees share a canonical common-dir and are scanned once, preferring the real primary checkout.
+export const discoverRepos = (codeDir = `${homedir()}/Code`): string[] => {
+	let names: string[];
+	try {
+		names = readdirSync(codeDir).sort();
+	} catch {
+		return [];
+	}
+	const picked = new Map<string, { dir: string; rank: number }>();
+	for (const n of names) {
+		const d = join(codeDir, n);
+		const info = gitCommonDir(d);
+		if (!info) continue;
+		const prev = picked.get(info.key);
+		if (!prev || info.rank > prev.rank) picked.set(info.key, { dir: d, rank: info.rank });
+	}
+	return [...picked.values()].map((x) => x.dir);
 };
 
 // Hardened (workers/safegit.ts HARD_FLAGS, hardEnv). On a data repo
@@ -106,21 +150,24 @@ const collapse = async (list: CommitInfo[]): Promise<CollapsedCommit[]> => {
 		g.push(c);
 	}
 	const mains = new Map<string, Promise<string>>();
-	const out: CollapsedCommit[] = [];
-	for (const g of groups.values()) {
-		const repo = g[0].repo.replace(/^~/, homedir());
+	const getMain = (repo: string) => {
 		let mainP = mains.get(repo);
 		if (!mainP) {
 			mainP = mainOf(repo);
 			mains.set(repo, mainP);
 		}
-		const main = await mainP;
-		const on = await Promise.all(g.map((c) => gitOk(repo, ["merge-base", "--is-ancestor", c.hash, main])));
-		const i = on.indexOf(true);
-		const keep = i >= 0 ? g[i] : g.reduce((a, b) => (b.at > a.at ? b : a));
-		out.push({ ...keep, copies: g.length, landed: i >= 0 });
-	}
-	return out;
+		return mainP;
+	};
+	return Promise.all(
+		[...groups.values()].map(async (g) => {
+			const repo = g[0].repo.replace(/^~/, homedir());
+			const main = await getMain(repo);
+			const on = await Promise.all(g.map((c) => gitOk(repo, ["merge-base", "--is-ancestor", c.hash, main])));
+			const i = on.indexOf(true);
+			const keep = i >= 0 ? g[i] : g.reduce((a, b) => (b.at > a.at ? b : a));
+			return { ...keep, copies: g.length, landed: i >= 0 };
+		}),
+	);
 };
 
 // The commits that name this todo in a Todo: trailer (several ids allowed, by comma or space), across every repo.
@@ -130,7 +177,7 @@ const declared = async (id: string, rs: string[]): Promise<CommitInfo[]> => {
 };
 
 // opts: { stuck: (block) => stuck record (optional), todos: () => items, messages: () => view messages, threadMessages: (id?) => (or a promise of) a thread's view messages (default: Todos thread), dbPath, jobs: () => job records (jobs.ts) }
-export const todoView = ({ todos, messages, threadMessages = () => [], dbPath: _dbPath, jobs = () => [], stuck, home: _home = HOME }: TodoViewOptions) => {
+export const todoView = ({ todos, messages, threadMessages = () => [], dbPath: _dbPath, jobs = () => [], stuck, home: _home = HOME, repos = discoverRepos }: TodoViewOptions) => {
 	// Work tied to the todo, not to the hours it was active: the assistant turns that answer its own [todo <id>] messages
 	// across main, Todos and its owner thread (up to the next user, event or third message) and its jobs' usage.cost. No tied work: no cost (not $0.00).
 	const tied = (streams: ViewMessage[][], tag: RegExp, id: string) => {

@@ -118,7 +118,7 @@ export const PARTS: Part[] = [
     sub: "how the main chat reaches the organs",
     lines: ["bash, read, edit and write; todo edits the user's list (a thread outside the organs, only the todos it owns); artifact makes, tells, flags and dresses; keys, standing, history and incident are script-only."],
     links: [
-      { file: "todos/todos.ts", sym: "todoTool", does: "the todo tool" }, { file: "todos/owners.ts", sym: "ownersKeepTodos", does: "a thread that owns a todo edits its own items, no relay" },
+      { file: "todos/tool.ts", sym: "todoTool", does: "the todo tool" }, { file: "todos/owners.ts", sym: "ownersKeepTodos", does: "a thread that owns a todo edits its own items, no relay" },
       { file: "artifacts/tool.ts", sym: "artifactTool", does: "the artifact tool" },
       { file: "memory/history.ts", sym: "historyTool", does: "searches a thread's own verbatim entries" },
       { file: "memory/incident.ts", sym: "incidentTool", does: "records a compaction incident as an entry" },
@@ -510,7 +510,7 @@ export const PARTS: Part[] = [
     id: "todos/cap",
     name: "at most 8 open gates",
     lines: ["A write past 8 open gates still stands; the tool's answer says it is over the cap and asks to fold new questions into an existing gate."],
-    links: [{ file: "todos/todos.ts", sym: "todoTool", does: "the over-cap note" }],
+    links: [{ file: "todos/tool.ts", sym: "todoTool", does: "the over-cap note" }],
   },
   {
     id: "todos/todo",
@@ -542,13 +542,13 @@ export const PARTS: Part[] = [
     name: "its writers",
     sub: "each owner writes its own",
     lines: ["Every owner thread, the main chat among them, adds and closes its own items on the user's one list.", "Todos maintains the shared list. Questions that need your answer stay attached to a todo until you respond."],
-    links: [{ file: "todos/todos.ts", sym: "sharedList", does: "the shared list" }, { file: "todos/owners.ts", sym: "ownersKeepTodos", does: "owners edit their own" }, { file: "todos/todos.ts", sym: "staleIds", does: "the refusal" }],
+    links: [{ file: "todos/todos.ts", sym: "sharedList", does: "the shared list" }, { file: "todos/owners.ts", sym: "ownersKeepTodos", does: "owners edit their own" }, { file: "todos/tool.ts", sym: "staleIds", does: "the refusal" }],
   },
   {
     id: "todos/tool",
     name: "the todo tool",
     lines: ["Patches or the whole list: text, status, next step, a gate with its choices and detail, an outcome, an owner; the server keeps the times."],
-    links: [{ file: "todos/todos.ts", sym: "todoTool", does: "the tool" }, { file: "todos/todos.ts", sym: "merge", does: "what each write carries over" }],
+    links: [{ file: "todos/tool.ts", sym: "todoTool", does: "the tool" }, { file: "todos/todos.ts", sym: "merge", does: "what each write carries over" }],
   },
   {
     id: "todos/rules",
@@ -631,7 +631,7 @@ export const PARTS: Part[] = [
     id: "todos/drop",
     name: "Drop",
     lines: ["drop takes an item off the list from any state, and everything it carried with it."],
-    links: [{ file: "specs/tla/TodoLifecycle.tla", sym: "Drop", does: "in the spec" }, { file: "todos/todos.ts", sym: "todoTool", does: "in the code" }],
+    links: [{ file: "specs/tla/TodoLifecycle.tla", sym: "Drop", does: "in the spec" }, { file: "todos/tool.ts", sym: "todoTool", does: "in the code" }],
   },
   {
     id: "todos/while-open",

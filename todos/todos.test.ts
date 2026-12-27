@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { ORGANS } from "../server/organs.ts";
 import {
+	discoverRepos,
 	droppedGates,
 	errorAfter,
 	expirePending,
@@ -501,5 +506,79 @@ test("todoTool.execute enforces owner-scoped writes and preserves omitted done i
 		assert.deepEqual(strayGates(cid(16694), [{ id: "x", gate: "Ask?" }]), []);
 		assert.deepEqual(strayGates(cid(999), [{ id: "x", gate: "Ask?" }, { id: "y", who: "max" }]), ["x", "y"]);
 	});
+});
+
+test("discoverRepos deduplicates linked worktrees and symlinks, preferring primary checkouts, and todoView lists each commit once", async () => {
+	const root = mkdtempSync(join(tmpdir(), "todos-repos-"));
+	const codeDir = join(root, "Code");
+	const externalPrimary = join(root, "external-primary");
+	mkdirSync(codeDir, { recursive: true });
+	mkdirSync(externalPrimary, { recursive: true });
+	const gitRun = (cwd: string, args: string[]) =>
+		execFileSync("git", ["-C", cwd, ...args], {
+			env: { ...process.env, GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "t@example.com", GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "t@example.com" },
+			stdio: "pipe",
+		});
+	try {
+		const mainRepo = join(codeDir, "main-repo");
+		mkdirSync(mainRepo);
+		gitRun(mainRepo, ["init", "-b", "main"]);
+		writeFileSync(join(mainRepo, "a.txt"), "hello\n");
+		gitRun(mainRepo, ["add", "a.txt"]);
+		gitRun(mainRepo, ["commit", "-m", "Landed work\n\nTodo: wt-dedup"]);
+
+		// Linked worktrees sorting both before and after main-repo.
+		const wtBefore = join(codeDir, "aaa-worktree");
+		const wtAfter = join(codeDir, "zzz-worktree");
+		gitRun(mainRepo, ["worktree", "add", "-b", "feat/before", wtBefore]);
+		gitRun(mainRepo, ["worktree", "add", "-b", "feat/after", wtAfter]);
+		writeFileSync(join(wtAfter, "b.txt"), "branch\n");
+		gitRun(wtAfter, ["add", "b.txt"]);
+		gitRun(wtAfter, ["commit", "-m", "Branch work\n\nTodo: wt-dedup"]);
+
+		// Symlink to main-repo.
+		symlinkSync(mainRepo, join(codeDir, "link-repo"));
+
+		// Standalone worktree whose primary repo lives outside codeDir.
+		gitRun(externalPrimary, ["init", "-b", "main"]);
+		writeFileSync(join(externalPrimary, "e.txt"), "ext\n");
+		gitRun(externalPrimary, ["add", "e.txt"]);
+		gitRun(externalPrimary, ["commit", "-m", "External"]);
+		const soloWt = join(codeDir, "solo-worktree");
+		gitRun(externalPrimary, ["worktree", "add", "-b", "feat/solo", soloWt]);
+
+		// Submodule-style .git file (no commondir file) stays distinct.
+		const subGitDir = join(root, "sub-gitdir");
+		mkdirSync(subGitDir);
+		const subRepo = join(codeDir, "sub-repo");
+		mkdirSync(subRepo);
+		writeFileSync(join(subRepo, ".git"), `gitdir: ${subGitDir}\n`);
+
+		// Non-git folder is ignored.
+		mkdirSync(join(codeDir, "plain-notes"));
+
+		const found = discoverRepos(codeDir);
+		assert.deepEqual(found.sort(), [mainRepo, soloWt, subRepo].sort());
+
+		// End-to-end todoView.detail: each commit appears once (never duplicated across sibling worktrees).
+		const view = todoView({
+			todos: () => [{ id: "wt-dedup", text: "Dedup worktree commits", status: "active", created: 1000, touched: 2000 }],
+			messages: () => [],
+			repos: () => discoverRepos(codeDir),
+		});
+		const detail = await view.detail("wt-dedup");
+		assert.ok(detail);
+		assert.equal(detail.commits.length, 2);
+		const landed = detail.commits.find((c) => c.subject === "Landed work");
+		const unlanded = detail.commits.find((c) => c.subject === "Branch work");
+		assert.ok(landed);
+		assert.ok(unlanded);
+		assert.equal(landed.repo, mainRepo);
+		assert.equal(landed.landed, true);
+		assert.equal(unlanded.repo, mainRepo);
+		assert.equal(unlanded.landed, false);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });
 
