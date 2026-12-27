@@ -7,6 +7,7 @@ export type SystemSidebarTab = "settings" | "memory" | "workers" | "design"
 
 export type SidebarTarget =
   | { kind: "main" }
+  | { kind: "files" }
   | { kind: "todos" }
   | { kind: "topos"; tab?: ToposSidebarTab; focus?: "membrane"; roomId?: number }
   | { kind: "library" }
@@ -91,7 +92,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     id: "files",
     label: "Files",
     icon: "files",
-    target: { kind: "topos", tab: "files" },
+    target: { kind: "files" },
     hint: "Live rooms, artifacts and threads",
     aliases: ["files", "artifacts", "folders", "rooms", "topos files"],
   },
@@ -181,6 +182,7 @@ const presetById = new Map<string, SidebarPreset>(SIDEBAR_PRESETS.map((p) => [p.
 
 export const DEFAULT_SIDEBAR_ITEMS: readonly SidebarItem[] = [
   { id: "todos", label: "Todos", icon: "todos", target: { kind: "todos" } },
+  { id: "files", label: "Files", icon: "files", target: { kind: "files" } },
   { id: "library", label: "Library", icon: "library", target: { kind: "library" } },
   { id: "system", label: "System", icon: "system", target: { kind: "system" } },
   { id: "usage", label: "Usage", icon: "usage", target: { kind: "usage" } },
@@ -232,6 +234,8 @@ export function normalizeSidebarTarget(raw: unknown): { target?: SidebarTarget; 
   switch (t.kind) {
     case "main":
       return { target: { kind: "main" } }
+    case "files":
+      return { target: { kind: "files" } }
     case "todos":
       return { target: { kind: "todos" } }
     case "library":
@@ -390,6 +394,8 @@ export function describeSidebarTarget(target: SidebarTarget): string {
   switch (target.kind) {
     case "main":
       return "Main conversation"
+    case "files":
+      return "#files"
     case "todos":
       return "Todos ⟲ Topos"
     case "topos":
@@ -451,6 +457,11 @@ function matchScore(target: SidebarTarget, top: ActiveModalShape): number {
   switch (target.kind) {
     case "main":
       return 0
+    case "files":
+      if (top.kind === "artifacts" || (top.kind === "topos" && top.tab === "files")) return 95
+      if (top.kind === "artifact") return 65
+      if (top.kind === "teach" && top.topic === "artifacts") return 45
+      return 0
     case "artifact":
       if (top.kind === "artifact" && top.id === target.id) return 100
       if (top.kind === "topos" && top.roomId === target.id) return 95
@@ -471,8 +482,8 @@ function matchScore(target: SidebarTarget, top: ActiveModalShape): number {
     }
     case "todos":
       if (top.kind === "todos" || top.kind === "todo") return 80
-      if (top.kind === "topos" || top.kind === "artifacts" || top.kind === "artifact" || top.kind === "explore") return 50
-      if (top.kind === "teach" && (top.topic === "explorer" || top.topic === "artifacts" || top.topic === "todos")) return 40
+      if ((top.kind === "topos" && top.tab !== "files") || top.kind === "explore") return 50
+      if (top.kind === "teach" && (top.topic === "explorer" || top.topic === "todos")) return 40
       return 0
     case "library":
       if (top.kind === "file") return 60
@@ -614,7 +625,7 @@ export function interpretSidebarCommand(
     const next = cloneSidebarItems(DEFAULT_SIDEBAR_ITEMS)
     return {
       items: next,
-      summary: "Reset sidebar to the default four surfaces",
+      summary: "Reset sidebar to the default surfaces",
       changed: serializeSidebarConfig(next) !== serializeSidebarConfig(current),
       confidence: "exact",
     }

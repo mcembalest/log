@@ -78,8 +78,9 @@ const SYSTEM_PROMPT = [
 	`- Each item: {"id": slug, "label": 1..${MAX_SIDEBAR_LABEL} chars, "icon": one of ${SIDEBAR_ICON_NAMES.join("|")}, "target": SidebarTarget, "hidden"?: true}.`,
 	`- Allowed SidebarTarget shapes:`,
 	`  {"kind":"main"} (Main chat)`,
+	`  {"kind":"files"} (Files: rooms, artifacts & live threads)`,
 	`  {"kind":"todos"} (Todos ⟲ Topos)`,
-	`  {"kind":"topos","tab"?: "organigram"|"timeline"|"files"|"almanac","focus"?: "membrane","roomId"?: positiveInt}`,
+	`  {"kind":"topos","tab"?: "organigram"|"timeline"|"almanac","focus"?: "membrane","roomId"?: positiveInt}`,
 	`  {"kind":"library"}`,
 	`  {"kind":"system","tab"?: "settings"|"memory"|"workers"|"design"}`,
 	`  {"kind":"usage","span"?: "workers"}`,
@@ -89,7 +90,7 @@ const SYSTEM_PROMPT = [
 	`  {"kind":"url","url": "https://..."}`,
 	`- Preserve existing items the user did not ask to remove or reorder.`,
 	`- Use short crisp labels (e.g. "Main chat", "Files", "Todos", "Memory"). Zero emojis.`,
-	`- If the user asks to reset or restore defaults, output the default four surfaces.`,
+	`- If the user asks to reset or restore defaults, output the default surfaces.`,
 ].join("\n");
 
 function extractJsonObject(text: string): unknown {

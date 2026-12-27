@@ -278,7 +278,7 @@ const retry = () => void fetch("/api/retry", { method: "POST" })
 // The configurable sidebar and phone tab bar (lib/sidebar), defaulting to the four canonical surfaces.
 // Todos (⟲ Topos) carries the number of gates waiting on the user and overdue items (/api/needs), or a ring of progress.
 const isToposModal = (top: Modal | undefined): boolean =>
-  top?.kind === "topos" || top?.kind === "artifacts" || top?.kind === "artifact" || top?.kind === "explore"
+  (top?.kind === "topos" && top.tab !== "files") || top?.kind === "explore"
 
 const modalShapeOf = (entry: { hash: string; modal: Modal } | undefined): ActiveModalShape | undefined => {
   if (!entry) return undefined
@@ -302,10 +302,17 @@ const openSidebarItem = (item: SidebarItem) => {
     case "main":
       closeAll()
       return
+    case "files":
+      openModal({ kind: "artifacts" })
+      return
     case "todos":
       openModal({ kind: "todos" })
       return
     case "topos":
+      if (t.tab === "files") {
+        openModal({ kind: "artifacts" })
+        return
+      }
       openModal({ kind: "topos", tab: t.tab, focus: t.focus, roomId: t.roomId })
       return
     case "library":

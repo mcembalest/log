@@ -1,22 +1,21 @@
 // Unified Todos ⟲ Topos shell: one surface with a playful π-rotation flip (`to[d ⟲ p]os`) between:
 // - `todos` face: fast, zero-friction commitment & gate queue (TodosBody; zero heavy-graph fetches until flipped)
-// - `topos` face: 3 orthogonal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps),
-//   Timeline (#topos/timeline, stalks & delivery curves), and Files (#topos/files, rooms & artifacts), plus an optional
-//   Almanac broadsheet drill-in. Preserves every existing hash route (#todos, #topos, #topos/mesh, #mesh, #artifacts, #explorer).
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+// - `topos` face: 2 structural/temporal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps)
+//   and Timeline (#topos/timeline, stalks & delivery curves), plus an optional Almanac broadsheet drill-in.
+//   Files lives directly on its own sidebar icon (#files / ArtifactsNav) rather than inside Topos.
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import { ArrowLeft, FolderTree, Network, Waypoints } from "lucide-react"
 import { ActivePlacesStrip, resolvePlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog } from "@/components/ArtifactCard"
 import { useTodosLive } from "@/components/HoldupLine"
 import { Modal } from "@/components/Modal"
-import { ArtifactsNav } from "@/components/nav/ArtifactsNav"
 import { SystemIcon } from "@/components/systems"
 import { gatesOf, overdueOf, TodosBody, todosLiveKey } from "@/components/TodosList"
 import type { Todo } from "@/components/TodoModal"
 import { ToFlipSwitch, type TodosToposFace } from "@/components/ToFlipWord"
 import { CANONICAL_ORGAN_NAMES } from "@/components/explorer/mesh-layout"
 import { useMobile } from "@/lib/mobile"
-import { navigateTop, replaceTop, type ToposFocus, type ToposTab } from "@/lib/modals"
+import { navigateTop, openModal, replaceTop, type ToposFocus, type ToposTab } from "@/lib/modals"
 import type { Topic } from "@/lib/teach"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
@@ -25,16 +24,15 @@ const OrganigramView = lazy(() => import("@/components/explorer/OrganigramView")
 const SheafView = lazy(() => import("@/components/explorer/SheafView").then((m) => ({ default: m.SheafView })))
 const ExplorerLesson = lazy(() => import("@/components/teach/explorer"))
 
-const TABS: { id: Exclude<ToposTab, "almanac">; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
+const TABS: { id: Exclude<ToposTab, "almanac" | "files">; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
   { id: "organigram", label: "Organigram", Icon: Network, lesson: "explorer" },
-  { id: "files", label: "Files", Icon: FolderTree, lesson: "artifacts" },
   { id: "timeline", label: "Timeline", Icon: Waypoints, lesson: "explorer" },
 ]
 
-const isLens = (v: string | undefined): v is Exclude<ToposTab, "almanac"> =>
-  v === "organigram" || v === "timeline" || v === "files"
+const isLens = (v: string | undefined): v is Exclude<ToposTab, "almanac" | "files"> =>
+  v === "organigram" || v === "timeline"
 
-const DEFAULT_TAB: Exclude<ToposTab, "almanac"> = "organigram"
+const DEFAULT_TAB: Exclude<ToposTab, "almanac" | "files"> = "organigram"
 
 const buildOrganLabelMap = (): Map<number, string> => {
   const map = new Map<number, string>([[1, "Main"]])
@@ -71,8 +69,6 @@ export function ToposShell({
   const [roomId, setRoomId] = useState<number | null>(initialRoomId ?? null)
   const [focusOrganId, setFocusOrganId] = useState<string | null>(null)
   const [ownerFilter, setOwnerFilter] = useState<{ id: number; label: string } | null>(null)
-  const [filesFocus, setFilesFocus] = useState<{ id: number; seq: number } | null>(null)
-  const focusSeqRef = useRef(0)
 
   const { list: catalogList, rooms: catalogRooms } = useArtifactCatalog()
 
@@ -90,7 +86,7 @@ export function ToposShell({
 
   useEffect(() => {
     if (initialRoomId != null) return
-    if (initialTab) setTab(initialTab)
+    if (initialTab && initialTab !== "files") setTab(initialTab)
     else setTab(isLens(savedTab) ? savedTab : DEFAULT_TAB)
   }, [initialTab, savedTab, initialRoomId])
 
@@ -169,21 +165,13 @@ export function ToposShell({
     navigateTop({ kind: "todos" })
   }, [])
 
-  const openFilesAt = useCallback(
-    (targetId?: number) => {
-      if (targetId != null && Number.isInteger(targetId) && targetId > 0) {
-        focusSeqRef.current += 1
-        setFilesFocus({ id: targetId, seq: focusSeqRef.current })
-      }
-      setRoomId(null)
-      setFocus(undefined)
-      setTab("files")
-      setSavedTab("files")
-      setFace("topos")
-      navigateTop({ kind: "topos", tab: "files" })
-    },
-    [setSavedTab],
-  )
+  const openFilesAt = useCallback((targetId?: number) => {
+    if (targetId != null && Number.isInteger(targetId) && targetId > 0) {
+      openModal({ kind: "artifacts", focusId: targetId })
+    } else {
+      openModal({ kind: "artifacts" })
+    }
+  }, [])
 
   const activeTabMeta = TABS.find((t) => t.id === tab) ?? TABS[0]
   const lesson: Topic = face === "todos" ? "todos" : activeTabMeta.lesson
@@ -196,7 +184,7 @@ export function ToposShell({
         data-topos-tabs
         className={cn(
           "inline-flex items-center rounded-lg border bg-muted/40 p-0.5",
-          mobile && "grid w-full grid-cols-3",
+          mobile && "grid w-full grid-cols-2",
         )}
       >
         {TABS.map(({ id, label, Icon }) => {
@@ -237,7 +225,7 @@ export function ToposShell({
       </button>
     ) : undefined
 
-  const modalKind = face === "todos" ? "todos" : tab === "files" ? "artifacts" : "topos"
+  const modalKind = face === "todos" ? "todos" : "topos"
 
   return (
     <Modal
@@ -268,8 +256,6 @@ export function ToposShell({
             onOpenInFiles={openFilesAt}
           />
         </div>
-      ) : tab === "files" ? (
-        <ArtifactsNav onClose={onClose} embedded focus={filesFocus} />
       ) : tab === "timeline" ? (
         <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeline…</div>}>
           <SheafView />

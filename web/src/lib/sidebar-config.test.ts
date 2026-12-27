@@ -25,9 +25,10 @@ const WORKSPACE: SidebarWorkspaceContext = {
 }
 
 describe("sidebar-config validation & serialization", () => {
-  test("empty string parses to the canonical four defaults and serializes back to empty", () => {
+  test("empty string parses to the canonical defaults (including Files) and serializes back to empty", () => {
     const items = parseSidebarConfig("")
     expect(items).toEqual(cloneSidebarItems(DEFAULT_SIDEBAR_ITEMS))
+    expect(items.map((i) => i.id)).toEqual(["todos", "files", "library", "system", "usage"])
     expect(isDefaultSidebar(items)).toBe(true)
     expect(serializeSidebarConfig(items)).toBe("")
     expect(sidebarConfigProblem("")).toBeUndefined()
@@ -36,8 +37,8 @@ describe("sidebar-config validation & serialization", () => {
   test("valid custom sidebar round-trips cleanly", () => {
     const custom: SidebarItem[] = [
       { id: "main", label: "Main chat", icon: "message", target: { kind: "main" } },
-      { id: "files", label: "Files", icon: "files", target: { kind: "topos", tab: "files" } },
-      ...cloneSidebarItems(DEFAULT_SIDEBAR_ITEMS),
+      { id: "files", label: "Files", icon: "files", target: { kind: "files" } },
+      ...cloneSidebarItems(DEFAULT_SIDEBAR_ITEMS).filter((i) => i.id !== "files"),
     ]
     const raw = serializeSidebarConfig(custom)
     expect(raw.length).toBeGreaterThan(0)
@@ -81,7 +82,7 @@ describe("sidebar-config validation & serialization", () => {
 describe("activeSidebarId most-specific-wins matching", () => {
   const items: SidebarItem[] = [
     { id: "main", label: "Main chat", icon: "message", target: { kind: "main" } },
-    { id: "files", label: "Files", icon: "files", target: { kind: "topos", tab: "files" } },
+    { id: "files", label: "Files", icon: "files", target: { kind: "files" } },
     { id: "todos", label: "Todos", icon: "todos", target: { kind: "todos" } },
     { id: "memory", label: "Memory", icon: "memory", target: { kind: "system", tab: "memory" } },
     { id: "system", label: "System", icon: "system", target: { kind: "system" } },
@@ -92,7 +93,8 @@ describe("activeSidebarId most-specific-wins matching", () => {
     expect(activeSidebarId(items, undefined)).toBe("main")
   })
 
-  test("prefers Files over Todos on #topos/files and artifact button on #artifact/25243", () => {
+  test("prefers Files on #files and legacy #topos/files, and artifact button on #artifact/25243", () => {
+    expect(activeSidebarId(items, { kind: "artifacts" })).toBe("files")
     expect(activeSidebarId(items, { kind: "topos", tab: "files" })).toBe("files")
     expect(activeSidebarId(items, { kind: "todos" })).toBe("todos")
     expect(activeSidebarId(items, { kind: "artifact", id: 25243 })).toBe("art-25243")

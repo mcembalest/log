@@ -25,7 +25,7 @@ const SYSTEM_ENTRIES: Entry[] = [
   { id: "sys:topos", group: "Systems", title: "Topos Organigram", hint: "Live organigram, Mesh membrane, obligations & rooms", modal: { kind: "topos", tab: "organigram" } },
   { id: "sys:topos-mesh", group: "Systems", title: "Topos Mesh", hint: "Live membrane, Devices × Accounts & SSE traffic", modal: { kind: "topos", tab: "organigram", focus: "membrane" } },
   { id: "sys:topos-timeline", group: "Systems", title: "Topos Timeline", hint: "Live thread-map, stalks, workers & delivery", modal: { kind: "topos", tab: "timeline" } },
-  { id: "sys:artifacts", group: "Systems", title: "Topos Files", hint: "Browse all rooms and artifacts", modal: { kind: "topos", tab: "files" } },
+  { id: "sys:artifacts", group: "Systems", title: "Files", hint: "Browse all rooms, artifacts and live threads", modal: { kind: "artifacts" } },
   { id: "sys:explorer", group: "Systems", title: "Topos Almanac", hint: "Broadsheet Almanac & Tape", modal: { kind: "topos", tab: "almanac" } },
   { id: "sys:todos", group: "Systems", title: "Todos", hint: "Open list & gates waiting on you", modal: { kind: "todos" } },
   { id: "sys:library", group: "Systems", title: "Library", hint: "Papers, books & long-term files", modal: { kind: "file", path: LIBRARY } },
