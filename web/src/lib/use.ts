@@ -19,15 +19,17 @@
 // Losing events is fine: they go every 5 s or when the view is hidden, by sendBeacon (fetch keepalive without it), and
 // nothing waits on them.
 import { modals, onModals, type Entry } from "@/lib/modals"
+import { normalizeMediaTarget, roundRate, roundSec, type MediaAction, type MediaKind, type MediaMeta } from "@/lib/media-use"
 
 export type UseEvent = {
   t: number
-  ev: "open" | "close" | "tap" | "notif" | "visible" | "hidden" | "seen"
-  target?: string // a modal (its hash without #: "todo/x", "artifact/12", "room/12", "cost"), or a tap's label
-  where?: string // a tap's or a seen list's place: the modal kind, "topbar", "chat", "composer", "menu", "other"
-  id?: string // the todo or artifact the tap or list was about
-  ms?: number // close: how long it was open and visible
+  ev: "open" | "close" | "tap" | "notif" | "visible" | "hidden" | "seen" | "media"
+  target?: string // a modal (its hash without #: "todo/x", "artifact/12", "room/12", "cost"), a tap's label, or a normalized media path
+  where?: string // a tap's, media player's, or seen list's place: the modal kind, "garment", "live", "topbar", "chat", "composer", "menu", "other"
+  id?: string // the todo or artifact/room the tap, media, or list was about
+  ms?: number // close: how long it was open and visible; media: active playback ms since last flush
   seen?: string[] // seen: the labels of the controls on screen
+  media?: MediaMeta // media: playback kind, action, position/duration seconds, playback rate, muted
 }
 
 const LABEL_MAX = 40
@@ -38,11 +40,18 @@ let queue: UseEvent[] = []
 let timer: number | undefined
 const rooms = new Set<number>() // artifact ids that are rooms (ArtifactView says so), recorded as room/<id>
 
+const resolveRoomRef = (v: string | undefined): string | undefined =>
+  v && rooms.size ? v.replace(/^artifact\/(\d+)(?=$|:)/, (s, n) => (rooms.has(Number(n)) ? `room/${n}` : s)) : v
+
 const flush = () => {
   clearTimeout(timer)
   timer = undefined
   if (!queue.length) return
-  const events = queue.map((e) => (e.target && rooms.size ? { ...e, target: e.target.replace(/^artifact\/(\d+)$/, (s, n) => (rooms.has(Number(n)) ? `room/${n}` : s)) } : e))
+  const events = queue.map((e) => {
+    const target = resolveRoomRef(e.target)
+    const id = resolveRoomRef(e.id)
+    return target !== e.target || id !== e.id ? { ...e, ...(target !== undefined && { target }), ...(id !== undefined && { id }) } : e
+  })
   queue = []
   const body = JSON.stringify({ events })
   try {
@@ -142,8 +151,141 @@ function seenMain() {
   }, 2500)
 }
 
+const MEDIA_ACTIONS = new Set<MediaAction>(["play", "pause", "ended", "seek", "heartbeat"])
+const MEDIA_HEARTBEAT_MS = 30_000
+const MEDIA_SEEK_DEBOUNCE_MS = 500
+
+function startMediaTracking() {
+  const state = new WeakMap<HTMLMediaElement, { since: number; seekAt: number }>()
+  const get = (el: HTMLMediaElement) => {
+    let s = state.get(el)
+    if (!s) {
+      s = { since: 0, seekAt: 0 }
+      state.set(el, s)
+    }
+    return s
+  }
+  const srcOf = (el: HTMLMediaElement) => el.currentSrc || el.getAttribute("src") || el.querySelector("source[src]")?.getAttribute("src") || ""
+  const mediaLabel = (el: HTMLMediaElement) => el.getAttribute("data-use-media") || el.getAttribute("aria-label") || el.getAttribute("title") || ""
+  const emitEl = (el: HTMLMediaElement, action: MediaAction, ms: number) => {
+    const kind: MediaKind = el.tagName === "AUDIO" ? "audio" : "video"
+    const pos = roundSec(el.currentTime)
+    const dur = roundSec(el.duration)
+    const rate = roundRate(el.playbackRate)
+    record({
+      ev: "media",
+      target: normalizeMediaTarget(srcOf(el), mediaLabel(el), kind),
+      where: whereOf(el),
+      id: idOf(el),
+      ms: Math.max(0, Math.round(ms)),
+      media: {
+        kind,
+        action,
+        ...(pos !== undefined && { pos }),
+        ...(dur !== undefined && { dur }),
+        ...(rate !== undefined && { rate }),
+        muted: Boolean(el.muted),
+      },
+    })
+  }
+  const flushEl = (el: HTMLMediaElement, action: MediaAction, keepPlaying: boolean) => {
+    const s = get(el)
+    const now = Date.now()
+    const ms = s.since ? Math.max(0, now - s.since) : 0
+    s.since = keepPlaying && !el.paused && !el.ended && document.visibilityState === "visible" ? now : 0
+    if (action === "heartbeat" && ms < 1000) return
+    emitEl(el, action, ms)
+  }
+  const isMedia = (t: EventTarget | null): t is HTMLMediaElement => t instanceof HTMLMediaElement
+  addEventListener(
+    "play",
+    (e) => {
+      if (!isMedia(e.target)) return
+      const s = get(e.target)
+      s.since = document.visibilityState === "visible" ? Date.now() : 0
+      emitEl(e.target, "play", 0)
+    },
+    true,
+  )
+  addEventListener(
+    "pause",
+    (e) => {
+      if (isMedia(e.target)) flushEl(e.target, "pause", false)
+    },
+    true,
+  )
+  addEventListener(
+    "ended",
+    (e) => {
+      if (isMedia(e.target)) flushEl(e.target, "ended", false)
+    },
+    true,
+  )
+  addEventListener(
+    "seeked",
+    (e) => {
+      if (!isMedia(e.target)) return
+      const s = get(e.target)
+      const now = Date.now()
+      if (now - s.seekAt < MEDIA_SEEK_DEBOUNCE_MS) return
+      s.seekAt = now
+      flushEl(e.target, "seek", !e.target.paused)
+    },
+    true,
+  )
+  const flushAll = (action: MediaAction, keepPlaying: boolean) => {
+    document.querySelectorAll<HTMLMediaElement>("video, audio").forEach((el) => {
+      if (state.get(el)?.since) flushEl(el, action, keepPlaying)
+    })
+  }
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") flushAll("heartbeat", true)
+  }, MEDIA_HEARTBEAT_MS)
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushAll("pause", false)
+    else
+      document.querySelectorAll<HTMLMediaElement>("video, audio").forEach((el) => {
+        if (!el.paused && !el.ended) get(el).since = Date.now()
+      })
+  })
+  addEventListener("pagehide", () => flushAll("pause", false))
+
+  // Sandboxed iframes (garments, chat live blocks, HTML/React artifacts) post `log:media` to parent.
+  window.addEventListener("message", (e: MessageEvent) => {
+    const d = e.data
+    if (!d || typeof d !== "object" || d.type !== "log:media") return
+    const kind: MediaKind = d.kind === "audio" ? "audio" : "video"
+    const action = typeof d.action === "string" && MEDIA_ACTIONS.has(d.action as MediaAction) ? (d.action as MediaAction) : null
+    if (!action) return
+    const frame = [...document.querySelectorAll<HTMLIFrameElement>("iframe")].find((f) => f.contentWindow === e.source)
+    if (!frame) return
+    const msNum = typeof d.ms === "number" && Number.isFinite(d.ms) && d.ms >= 0 ? Math.min(Math.round(d.ms), 7 * 86_400_000 - 1) : 0
+    const pos = roundSec(d.pos)
+    const dur = roundSec(d.dur)
+    const rate = roundRate(d.rate)
+    const where = frame.getAttribute("data-use-where")?.slice(0, 40) || whereOf(frame)
+    const id = frame.getAttribute("data-use-id")?.slice(0, 200) || idOf(frame)
+    record({
+      ev: "media",
+      target: normalizeMediaTarget(d.src, d.label || frame.getAttribute("title"), kind),
+      where,
+      id,
+      ms: msNum,
+      media: {
+        kind,
+        action,
+        ...(pos !== undefined && { pos }),
+        ...(dur !== undefined && { dur }),
+        ...(rate !== undefined && { rate }),
+        ...(typeof d.muted === "boolean" && { muted: d.muted }),
+      },
+    })
+  })
+}
+
 export function startUse() {
   if (navigator.webdriver) return
+  startMediaTracking()
   // Opened modals and how long each was open while visible.
   const open = new Map<number, { hash: string; since: number; ms: number }>()
   let visible = document.visibilityState === "visible"

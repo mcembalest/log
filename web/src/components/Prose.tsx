@@ -212,6 +212,7 @@ function LiveBlock({ html }: { html: string }) {
         <iframe
           ref={frame}
           title="live block"
+          data-use-where="live"
           sandbox="allow-scripts"
           srcDoc={srcDoc}
           // Never taller than its slot (lib/liveSend.ts liveHeight: what it asks, at most 60% of the view; its overflow

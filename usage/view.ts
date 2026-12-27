@@ -246,7 +246,7 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 if (import.meta.url === `file://${process.argv[1]}`) {
 	const a = process.argv.slice(2), opt = (f) => a.includes(f) ? a[a.indexOf(f) + 1] : undefined;
 	const isItemView = /^(artifact-cost|room-cost|artifact-parts)$/.test(a[0] ?? "");
-	const skipLedger = isItemView || /^(fkit-reuse|fkit-calls)$/.test(a[0] ?? "");
+	const skipLedger = isItemView || /^(fkit-reuse|fkit-calls|media-watches|media-watch-summary)$/.test(a[0] ?? "");
 	const itemId = opt("--thread");
 	let itemParts: unknown[] = [];
 	if (isItemView && itemId) {

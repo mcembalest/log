@@ -887,3 +887,53 @@ where at >= :from and at < :to
   and (:job is null or job = :job)
 group by fn, thread
 order by avoided_usd desc, avoided_secs desc, hits desc, calls desc;
+
+-- media-watches: individual video and audio playback events recorded in log_state "use" (ev = 'media') in the window.
+-- Supports optional :thread filter (matching room/<thread> or artifact/<thread> context ids).
+-- @name media-watches
+select
+  cast(json_extract(value, '$.t') as integer) t_ms,
+  datetime(json_extract(value, '$.t')/1000, 'unixepoch', 'localtime') at,
+  json_extract(value, '$.dev') dev,
+  coalesce(json_extract(value, '$.media.kind'), 'video') kind,
+  json_extract(value, '$.media.action') action,
+  json_extract(value, '$.target') target,
+  json_extract(value, '$.where') place,
+  json_extract(value, '$.id') context,
+  round(coalesce(json_extract(value, '$.ms'), 0) / 1000.0, 1) watched_s,
+  json_extract(value, '$.media.pos') pos_s,
+  json_extract(value, '$.media.dur') dur_s,
+  case when json_extract(value, '$.media.dur') > 0 and json_extract(value, '$.media.pos') is not null
+    then round(min(100.0, 100.0 * json_extract(value, '$.media.pos') / json_extract(value, '$.media.dur')), 1)
+    else null end pct,
+  json_extract(value, '$.media.rate') rate,
+  json_extract(value, '$.media.muted') muted
+from l.log_state
+where store = 'use'
+  and json_extract(value, '$.ev') = 'media'
+  and json_extract(value, '$.t') >= :from
+  and json_extract(value, '$.t') < :to
+  and (:thread is null
+    or json_extract(value, '$.id') = 'room/' || cast(:thread as integer)
+    or json_extract(value, '$.id') like 'room/' || cast(:thread as integer) || ':%'
+    or json_extract(value, '$.id') = 'artifact/' || cast(:thread as integer)
+    or json_extract(value, '$.id') like 'artifact/' || cast(:thread as integer) || ':%')
+order by t_ms desc;
+
+-- media-watch-summary: watched video/audio items in the window grouped by target, kind, and context (plays, completes,
+-- seeks, active watched seconds/minutes, max completion %, devices, and last watched timestamp). Rows: media-watches.
+-- @name media-watch-summary  @rows media-watches
+with m as (select * from (@media-watches))
+select target, kind, context,
+  sum(case when action = 'play' then 1 else 0 end) plays,
+  sum(case when action = 'ended' then 1 else 0 end) completes,
+  sum(case when action = 'seek' then 1 else 0 end) seeks,
+  round(sum(watched_s), 1) watched_s,
+  round(sum(watched_s) / 60.0, 2) watched_min,
+  round(max(dur_s), 1) dur_s,
+  round(max(case when action = 'ended' then 100.0 else pct end), 1) max_pct,
+  group_concat(distinct dev) devices,
+  max(at) last_at
+from m
+group by target, kind, context
+order by watched_s desc, plays desc, last_at desc;

@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { MEDIA_OBSERVER_SCRIPT } from "../web/src/lib/media-use.ts";
 
 // ---- Rendering: our own bundle, esbuild, Tailwind ----
 
@@ -58,7 +59,7 @@ const script = (s: string): string => JSON.stringify(s).replace(/</g, "\\u003c")
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: ${ORIGIN}; style-src 'unsafe-inline' ${ORIGIN}; img-src data: blob: ${ORIGIN}; font-src data: ${ORIGIN}; media-src data: blob:; worker-src blob:; connect-src 'none'">`;
 // Live root visual identity sync: loads /api/visual/tokens.css on initial paint and updates in-place on postMessage.
 const VISUAL_SYNC = `<link id="log-visual-tokens" rel="stylesheet" href="${ORIGIN}/api/visual/tokens.css"><style id="log-visual-live"></style><script>(()=>{const r=document.documentElement;addEventListener("message",(e)=>{const d=e.data;if(!d||typeof d!=="object")return;if(d.type==="log:visual"){if(typeof d.css==="string"){const s=document.getElementById("log-visual-live");if(s)s.textContent=d.css;}if(typeof d.layout==="string")r.dataset.visualLayout=d.layout;if(typeof d.density==="string")r.dataset.visualDensity=d.density;}else if(d.type==="log:theme"){r.classList.toggle("dark",!!d.dark);r.dataset.theme=d.dark?"dark":"light";}})})()</script>`;
-const BASE = `${CSP}<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${VISUAL_SYNC}<style>:where(html,body){min-height:100%}body{margin:0}</style>`;
+const BASE = `${CSP}<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${VISUAL_SYNC}${MEDIA_OBSERVER_SCRIPT}<style>:where(html,body){min-height:100%}body{margin:0}</style>`;
 // Errors show in the frame and go to the view (artifact:error), so a broken version says why.
 const ERRORS = `<script>(()=>{const show=(m)=>{parent.postMessage({type:"artifact:error",message:String(m)},"*");const p=document.createElement("pre");p.style.cssText="margin:0;padding:12px;color:#c00;white-space:pre-wrap;font:12px ui-monospace,monospace";p.textContent=String(m);document.body.prepend(p)};addEventListener("error",(e)=>show(e.error?.stack||e.message));addEventListener("unhandledrejection",(e)=>show(e.reason?.stack||e.reason))})()</script>`;
 

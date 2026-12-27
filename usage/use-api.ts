@@ -19,8 +19,29 @@ const LINE_MAX = 4096;
 const EVENTS_MAX = 200;
 const ROWS_MAX = 300_000; // past this, events are dropped (the reader only needs weeks)
 const DAY = 86_400_000;
-const EVS = new Set(["open", "close", "tap", "notif", "visible", "hidden", "seen"]);
+const EVS = new Set(["open", "close", "tap", "notif", "visible", "hidden", "seen", "media"]);
+const MEDIA_KINDS = new Set(["video", "audio"]);
+const MEDIA_ACTIONS = new Set(["play", "pause", "ended", "seek", "heartbeat"]);
 const str = (max: number) => (v: unknown): boolean => typeof v === "string" && v.length <= max;
+const mediaField = (v: unknown): boolean => {
+	if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+	const m = v as Record<string, unknown>;
+	if (typeof m.kind !== "string" || !MEDIA_KINDS.has(m.kind)) return false;
+	if (typeof m.action !== "string" || !MEDIA_ACTIONS.has(m.action)) return false;
+	for (const [k, x] of Object.entries(m)) {
+		if (k === "kind" || k === "action") continue;
+		if (k === "pos" || k === "dur") {
+			if (typeof x !== "number" || !Number.isFinite(x) || x < 0 || x > 7 * 86_400) return false;
+		} else if (k === "rate") {
+			if (typeof x !== "number" || !Number.isFinite(x) || x < 0.1 || x > 16) return false;
+		} else if (k === "muted") {
+			if (typeof x !== "boolean") return false;
+		} else {
+			return false;
+		}
+	}
+	return true;
+};
 const FIELDS: Record<string, (v: unknown) => boolean> = {
 	t: (v) => typeof v === "number" && Number.isInteger(v),
 	ev: (v) => typeof v === "string" && EVS.has(v),
@@ -29,6 +50,7 @@ const FIELDS: Record<string, (v: unknown) => boolean> = {
 	id: str(200),
 	ms: (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v < 7 * DAY,
 	seen: (v) => Array.isArray(v) && v.length <= 60 && v.every(str(40)),
+	media: mediaField,
 };
 
 export type UseEventLine = {
@@ -40,6 +62,14 @@ export type UseEventLine = {
 	id?: string;
 	ms?: number;
 	seen?: string[];
+	media?: {
+		kind: "video" | "audio";
+		action: "play" | "pause" | "ended" | "seek" | "heartbeat";
+		pos?: number;
+		dur?: number;
+		rate?: number;
+		muted?: boolean;
+	};
 };
 
 // The events as records to append, or undefined if any is malformed.
