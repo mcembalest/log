@@ -144,8 +144,8 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		sources: ["server/scoped-mcp.ts", "server/mcp-events.ts", "server/mcp-webhooks.ts", "server/organs.ts", "docs/scoped-mcp.md"],
 		anchor: "server/scoped-mcp.ts",
 		inputs: "Loopback POST 127.0.0.1:4749/mcp + per-client SHA-256 grants (0600)",
-		outputs: "Scoped reads, optional log.third follow-ups into a dedicated Mesh channel (LOG_MCP_FOLLOW_UP=1), event polls",
-		invariants: "Disabled by default; separate read/send thread ID allowlists; dedicated channel stays separate from organ design docs and fails closed without todo access (TODO_ORGAN_ROLES); 6-hop / 10 rpm cap; external apps are delegated clients, never principals",
+		outputs: "Scoped reads, optional scoped log.third follow-ups (LOG_MCP_FOLLOW_UP=1) on granted send ∩ read thread IDs, event polls",
+		invariants: "Disabled by default; separate read and send thread ID allowlists (send requires read; a dedicated Mesh channel can be configured apart from organ design docs); TODO_ORGAN_ROLES excludes membrane organs and MCP send threads from shared todo access; 6-hop / 10 rpm cap; external apps are delegated clients, never principals",
 		grounding: [
 			{ file: "server/scoped-mcp.ts", token: "LOG_MCP_FOLLOW_UP" },
 			{ file: "server/mcp-events.ts", token: "polling" },

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 680" width="1100" height="680" role="img" aria-labelledby="t d">
   <title id="t">Multi-client entrypoints into Main, rooms, artifacts, conversations, messages, workers</title>
-  <desc id="d">Multi device x multi account reality enters Log's multithread system across a clear boundary. Log web / PWA connects directly to Main. Delegated clients (LogGPT, LogClaude; declared device x account distinct from observed usage) cross a single opt-in scoped MCP boundary with separate read and send grants into a dedicated Mesh channel, while optional cloud connectors and Muse remain unconnected. Inside Log, Main sits at the root and branches into nested rooms, drawn as open squares, and artifacts, drawn as solid sheets. Every node carries its own conversation, a line running to the right. Messages cross from a conversation in one branch to a conversation in another. Three temporary workers leave a conversation on the execution rail and return their results to the commissioning thread.</desc>
+  <desc id="d">Multi device x multi account reality enters Log's multithread system across a clear boundary (example opt-in topology, not guaranteed grants on every installation). Log web / PWA connects directly to Main. Delegated clients (LogGPT, LogClaude; declared device x account distinct from observed usage) cross a single opt-in scoped MCP boundary with separate read and send grants (send requires read; shown routed to a dedicated Mesh channel as an example configured pattern), while optional cloud connectors and Muse remain unconnected. Inside Log, Main sits at the root and branches into nested rooms, drawn as open squares, and artifacts, drawn as solid sheets. Every node carries its own conversation, a line running to the right. Messages cross from a conversation in one branch to a conversation in another. Three temporary workers leave a conversation on the execution rail and return their results to the commissioning thread.</desc>
   <rect width="1100" height="680" fill="#ffffff"/>
   <!-- Progression strip -->
   <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14">
@@ -42,7 +42,7 @@
     <!-- Single opt-in scoped MCP gate sitting on the boundary -->
     <rect x="192" y="496" width="88" height="48" rx="8" fill="#ffffff" stroke="#2b5c8f" stroke-width="2"/>
     <text x="236" y="516" text-anchor="middle" font-size="12" font-weight="600" fill="#2b5c8f">scoped MCP</text>
-    <text x="236" y="532" text-anchor="middle" font-size="10.5" fill="#6b747b">opt-in</text>
+    <text x="236" y="532" text-anchor="middle" font-size="10" fill="#6b747b">opt-in example</text>
     <text x="236" y="560" text-anchor="middle" font-size="11" fill="#6b747b">read ≠ send</text>
 
     <!-- Scoped read (dashed blue) -> Main (read-only grant, separate from send) -->
