@@ -2,7 +2,7 @@
 // that organ whose hits show their path, and its groups as Collapsible headers of the same rows. Each organ keeps its
 // own pieces inside (rooms and tiles, In mind and Pin, the Annotated tab).
 import { type ReactNode } from "react"
-import { ArrowUpDown, Brain, ChevronLeft, ChevronRight, Search, Shapes } from "lucide-react"
+import { ArrowUpDown, Brain, ChevronLeft, ChevronRight, FolderOpen, Search } from "lucide-react"
 import { Modal } from "@/components/Modal"
 import { SystemIcon } from "@/components/systems"
 import { iconToneBg, type IconTone } from "@/components/FileIcon"
@@ -20,7 +20,7 @@ import { Split } from "@/components/nav/Thread"
 
 export type Organ = "artifacts" | "memory" | "library"
 const ORGANS: { organ: Organ; title: string; icon: ReactNode; modal: ModalKind }[] = [
-  { organ: "artifacts", title: "Topos", icon: <Shapes className="size-4" />, modal: { kind: "topos", tab: "files" } },
+  { organ: "artifacts", title: "Files", icon: <FolderOpen className="size-4" />, modal: { kind: "artifacts" } },
   { organ: "memory", title: "Memory", icon: <Brain className="size-4" />, modal: { kind: "system", tab: "memory" } },
   { organ: "library", title: "Library", icon: <SystemIcon name="Library" />, modal: { kind: "file", path: LIBRARY } },
 ]

@@ -18,7 +18,7 @@ export type Modal =
   | { kind: "topos"; tab?: ToposTab; focus?: ToposFocus; roomId?: number }
   | { kind: "sheet"; cel?: CelTarget }
   | { kind: "file"; path: string; line?: number; owner?: number } // ~/Ref is the Library; owner: beside that thread (#doc)
-  | { kind: "artifacts" }
+  | { kind: "artifacts"; focusId?: number }
   | { kind: "artifact"; id: number }
   | { kind: "todos" }
   | { kind: "todo"; id: string }
@@ -47,6 +47,8 @@ export function hashOf(m: Modal): string {
       if (m.roomId != null && Number.isInteger(m.roomId) && m.roomId > 0) return `#topos/room/${m.roomId}`
       if (m.focus === "membrane") return "#topos/mesh"
       return m.tab ? `#topos/${m.tab}` : "#topos"
+    case "artifacts":
+      return m.focusId ? `#files/${m.focusId}` : "#files"
     case "artifact":
       return `#artifact/${m.id}`
     case "todos":
@@ -118,6 +120,11 @@ export function parse(hash: string): Modal | undefined {
         : arg === "settings" || arg === "memory" || arg === "workers" || arg === "design"
           ? { kind: "system", tab: arg }
           : undefined
+    case "files": {
+      if (!arg) return { kind: "artifacts" }
+      if (/^\d+$/.test(arg)) return { kind: "artifacts", focusId: Number(arg) }
+      return undefined
+    }
     case "artifacts":
     case "memory":
     case "secrets":
@@ -168,8 +175,8 @@ const stateOf = (): State | undefined => {
 }
 
 const sameToposShell = (a: Modal, b: Modal): boolean =>
-  (a.kind === "topos" || a.kind === "todos" || a.kind === "artifacts") &&
-  (b.kind === "topos" || b.kind === "todos" || b.kind === "artifacts")
+  ((a.kind === "topos" && a.tab !== "files") || a.kind === "todos") &&
+  ((b.kind === "topos" && b.tab !== "files") || b.kind === "todos")
 
 // The entries for these hashes, keeping each one that stays where it was (so it isn't remounted).
 function show(hashes: string[]) {

@@ -11,6 +11,7 @@ import { navOn, threadOf, todoOwners, todoThreadOn } from "@/components/nav/flag
 import { refollow } from "@/components/ArtifactCard"
 import { SystemModal } from "@/components/SystemModal"
 import { ToposShell } from "@/components/ToposShell"
+import { ArtifactsNav } from "@/components/nav/ArtifactsNav"
 import { Lesson } from "@/components/teach/Host"
 import { type Todo, TodoModal, TodoPin } from "@/components/TodoModal"
 import { closeEntry, type Entry, LIBRARY, useModals } from "@/lib/modals"
@@ -75,6 +76,7 @@ function One({ e, md, todos, send, jump, connected, busy, step }: Props & { e: E
   const m = e.modal
   switch (m.kind) {
     case "topos":
+      if (m.tab === "files") return <ArtifactsNav onClose={close} />
       return <ToposShell todos={todos} initialFace="topos" initialTab={m.tab} initialFocus={m.focus} initialRoomId={m.roomId} onClose={close} />
     case "sheet":
       return <SystemModal initialTab="workers" cel={m.cel} connected={connected} busy={busy} step={step} md={md} send={send} onClose={close} />
@@ -83,7 +85,7 @@ function One({ e, md, todos, send, jump, connected, busy, step }: Props & { e: E
       if (navOn && m.path === LIBRARY && !m.line) return <LibraryNav onClose={close} />
       return <FileModal path={m.path} line={m.line} md={md} jump={jump} onClose={close} />
     case "artifacts":
-      return <ToposShell todos={todos} initialFace="topos" initialTab="files" onClose={close} />
+      return <ArtifactsNav onClose={close} focus={m.focusId ? { id: m.focusId, seq: e.key } : null} />
     case "artifact":
       return <ArtifactView id={m.id} onClose={close} />
     case "todos":

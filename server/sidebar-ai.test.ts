@@ -133,7 +133,7 @@ test("configRoutes serves /api/sidebar, previews via /api/sidebar/ai, persists v
 
 		const g0 = JSON.parse((await runRoute(route, "GET", "/api/sidebar")).text);
 		assert.equal(g0.isDefault, true);
-		assert.deepEqual(g0.items.map((i: { id: string }) => i.id), ["todos", "library", "system", "usage"]);
+		assert.deepEqual(g0.items.map((i: { id: string }) => i.id), ["todos", "files", "library", "system", "usage"]);
 
 		// AI preview proposes without mutating persisted config
 		const aiRes = await runRoute(route, "POST", "/api/sidebar/ai", {
