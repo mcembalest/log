@@ -1,7 +1,6 @@
 // How Log works' tab bodies, one lazy chunk: each tab's pictures and words (lib/teach has their labels).
 import { type Tab, type Topic } from "@/lib/teach"
 import mapUrl from "./thread-map.svg"
-import phoneMapUrl from "./thread-map-phone.svg"
 import ExplorerLesson from "./explorer"
 import LogLesson from "./log"
 import LibraryLesson from "./ref"
@@ -42,11 +41,8 @@ export default function Lessons({ topic }: { topic: Topic }) {
   const Lesson = BODIES[topic]
   if (topic === "explorer") return <Lesson />
   const picture = <figure>
-    <div className="overflow-x-auto rounded-lg border bg-white p-1" tabIndex={0} aria-label="How threads work together">
-      <picture>
-        <source media="(max-width: 600px)" srcSet={phoneMapUrl} />
-        <img src={mapUrl} className="mx-auto w-full max-w-[760px]" alt="One human across devices and accounts accessing Log via browser web UI over Tailscale private mesh and opt-in scoped MCP, where Pi Durable defines thread histories and Rex defines the work multiplex" />
-      </picture>
+    <div className="overflow-hidden rounded-lg border bg-white p-1" tabIndex={0} aria-label="How threads work together">
+      <img src={mapUrl} className="mx-auto block h-auto w-full max-w-[760px]" alt="One human across devices and accounts accessing Log via browser web UI over Tailscale private mesh and opt-in scoped MCP, where Pi defines thread histories, Rex defines the work multiplex, todos sit on owning threads, and Topos projects the same whole" />
     </div>
     <figcaption className="mt-2 text-sm text-muted-foreground">Start at Main and organize work into rooms and artifacts. Every node carries its own conversation, messages cross branches, and temporary workers return results to the thread that asked.</figcaption>
   </figure>
