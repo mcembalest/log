@@ -20,7 +20,6 @@ import { COMPACT_AT, CONTEXT_LIMIT } from "../usage/cost.ts";
 import { readFileSync, realpathSync, statSync, watch, type FSWatcher } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
-import { homedir } from "node:os";
 import { basename, dirname, extname, join, normalize } from "node:path";
 import { locate, serveFile } from "../ref/files.ts";
 import { artifactPdf, fileName as pdfName } from "./pdf.ts";
@@ -38,7 +37,7 @@ import { deleteIn, flagEnv, flagNotes, flagUp, httpWriter, idOf, migrateRooms, n
 import { Artifact, ArtifactIndex, thirdInput, type ArtifactDoc, type ArtifactEntry, type ArtifactVersion, type ArtifactWriter, type RoomEntry } from "./docs.ts";
 import { inRepo, outsideWriter, RECHECK } from "./writers.ts";
 import { droppedNotes, notesGuard, restoreNotes } from "./notes.ts";
-import { fileInfo, ingestSoon, OUTSIDE, setIngestSoon } from "./filebacked.ts";
+import { fileInfo, findArtifactByPath, ingestSoon, OUTSIDE, setIngestSoon } from "./filebacked.ts";
 import { createIn, touch, updateIn } from "./tool.ts";
 import { onMailChange, pendingMail } from "../harness/mail.ts";
 
@@ -205,9 +204,15 @@ export const startArtifacts = async ({
 	};
 	const folders = new Map<string, FSWatcher>();
 	const follow = (): void => {
-		for (const { path } of index) {
-			if (!path || folders.has(dirname(path))) continue;
-			const folder = dirname(path);
+		const needed = new Set(index.filter((i) => i.path).map((i) => dirname(i.path!)));
+		for (const [folder, watcher] of folders) {
+			if (!needed.has(folder)) {
+				watcher.close();
+				folders.delete(folder);
+			}
+		}
+		for (const folder of needed) {
+			if (folders.has(folder)) continue;
 			try {
 				folders.set(
 					folder,
@@ -473,7 +478,7 @@ export const startArtifacts = async ({
 			const a = JSON.parse((await body(req)) || "{}");
 			try {
 				const t = Number(a.thread) || root.id;
-				const change = a.clear ? { clothes: { garments: [] } } : a.take ? { take: a.take } : a.put ? { put: a.put } : {};
+				const change = a.clear ? { clothes: { garments: [] } } : a.take ? { take: a.take } : a.put ? { put: a.put } : a.layout !== undefined ? { layout: a.layout } : {};
 				return json(req, res, told(t, await root.commit((tx: any) => dress(tx, t, change), ctx))), true;
 			} catch (e) {
 				return res.writeHead(400, { "content-type": "text/plain" }).end(errMsg(e)), true;
@@ -511,8 +516,7 @@ export const startArtifacts = async ({
 		if (p === "/api/artifacts/by-path" && req.method === "GET") {
 			const raw = String(url.searchParams.get("path") ?? "").trim();
 			if (!raw) return res.writeHead(400, { "content-type": "application/json" }).end('{"error":"missing path"}'), true;
-			const target = normalize(raw.startsWith("~/") ? join(homedir(), raw.slice(2)) : raw);
-			const item = index.find((i) => i.path && normalize(i.path) === target);
+			const item = findArtifactByPath(index, raw);
 			if (!item) return res.writeHead(404, { "content-type": "application/json" }).end('{"error":"no artifact for path"}'), true;
 			return json(req, res, { id: item.id, thread_id: item.id, title: item.title, type: item.type, version: item.version, path: item.path, home: item.home }), true;
 		}
