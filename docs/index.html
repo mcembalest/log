@@ -974,7 +974,7 @@ return { draft, escalated };</code></pre><p class="fig-pins"><a href="https://gi
  <a href="#codemode">Code Mode<span>Circuits parsed from scripts</span></a>
  <a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>137 settings</span></a>
- <a href="#module-reference">Module reference <span>113 modules</span></a>
+ <a href="#module-reference">Module reference <span>114 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#system-map">System map →</a></footer></section>
@@ -2079,13 +2079,13 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">113 modules in 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules in <code>usage/</code></span></a></div>
+ <p class="lead">114 modules in 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>34 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules in <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Server &amp; Config</h1>
- <p class="lead">33 modules in <code>server/</code></p><article>
+ <p class="lead">34 modules in <code>server/</code></p><article>
   <h2 id="server/activity.ts"><a href="#server/activity.ts">server/activity.ts</a></h2>
   <p>Global activity control: declarative room/thread muting (<code>activity.mutedRooms</code>, <code>activity.mutedThreads</code> in
 server/config.ts) plus the unified hierarchical snapshot of every scheduled watcher, plugin and nightly job.
@@ -2219,7 +2219,7 @@ to watch, and what each new event does. Built so far: source software, action no
   an exit code, and three in a row tell the thread once. The note carries files, diffstat and the report path, and asks the thread
   to decide (nothing / todo / tell) and to check for cruft a new upstream feature could replace.</p><p>The tool (log.ts wraps listenerOp in defineTool as LISTENER_TOOL, a script-only tool like standing):
 add / list / remove / pause / resume / test, on the calling thread's own listeners only, at most 10 per thread.</p>
-  <details><summary>Exports (30)</summary><code>ListenerParams</code> <code>ListenerRow</code> <code>Listener</code> <code>ListenerStats</code> <code>PendingListenerIntent</code> <code>ListenerDeliverMeta</code> <code>listenerRequestId</code> <code>ListenerEvent</code> <code>ListenerRef</code> <code>ListenerSource</code> <code>ListenerStore</code> <code>TICK_MS</code> <code>maxPerThread</code> <code>TEST_N</code> <code>retryBusy</code> <code>openListenerStore</code> <code>SoftwareUpdateResult</code> <code>updateSoftware</code> <code>softwareReport</code> <code>RexState</code> <code>RexCheckResult</code> <code>rexCheck</code> <code>softwareSource</code> <code>dailySource</code> <code>parseEvery</code> <code>parseCap</code> <code>startListeners</code> <code>LISTENER_TOOL</code> <code>ListenerOpArgs</code> <code>listenerOp</code></details>
+  <details><summary>Exports (31)</summary><code>ListenerParams</code> <code>ListenerRow</code> <code>Listener</code> <code>ListenerStats</code> <code>PendingListenerIntent</code> <code>ListenerDeliverMeta</code> <code>listenerRequestId</code> <code>isPendingDelivery</code> <code>ListenerEvent</code> <code>ListenerRef</code> <code>ListenerSource</code> <code>ListenerStore</code> <code>TICK_MS</code> <code>maxPerThread</code> <code>TEST_N</code> <code>retryBusy</code> <code>openListenerStore</code> <code>SoftwareUpdateResult</code> <code>updateSoftware</code> <code>softwareReport</code> <code>RexState</code> <code>RexCheckResult</code> <code>rexCheck</code> <code>softwareSource</code> <code>dailySource</code> <code>parseEvery</code> <code>parseCap</code> <code>startListeners</code> <code>LISTENER_TOOL</code> <code>ListenerOpArgs</code> <code>listenerOp</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/listeners.ts">View source ↗</a></article>
 <article>
   <h2 id="server/mcp-edge.ts"><a href="#server/mcp-edge.ts">server/mcp-edge.ts</a></h2>
@@ -2314,6 +2314,14 @@ Pi Durable <code>Extension</code>s (tools, hooks, namespaces, prompt sections) v
 LOG_PLUGINS: unset, &quot;&quot;, &quot;all&quot; or &quot;*&quot; enable every registered plugin; &quot;none&quot;, &quot;0&quot; or &quot;off&quot; none; &quot;a,b&quot; only those named.</p>
   <details><summary>Exports (9)</summary><code>PluginFilter</code> <code>PluginHelpers</code> <code>PluginRouteHandler</code> <code>PluginSetupContext</code> <code>PluginSetupResult</code> <code>LogPlugin</code> <code>PluginStatus</code> <code>parsePluginFilter</code> <code>createPluginRegistry</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/plugins.ts">View source ↗</a></article>
+<article>
+  <h2 id="server/pr-reconcile.ts"><a href="#server/pr-reconcile.ts">server/pr-reconcile.ts</a></h2>
+  <p>Lifecycle &amp; worker-receipt PR reconciliation wired to Todos' canonical reconcilePrs() seam
+and listeners.ts's durable pending-intent journal (listener_runs, listener = 0).
+Strictly read-only on GitHub, TTL-cached, zero new periodic watchers, zero auto-merge,
+and every routine handoff uses whenBusy: &quot;followUp&quot; (never &quot;steer&quot;).</p>
+  <details><summary>Exports (23)</summary><code>PR_INTENT_LISTENER_ID</code> <code>JobPrReceipt</code> <code>ParsedJobPrHint</code> <code>GhPrCheckNode</code> <code>GhPrReviewNode</code> <code>GhPrCommitNode</code> <code>GhPrPayload</code> <code>ExecCommand</code> <code>repoSlugFromRemote</code> <code>gitOriginRepoSlug</code> <code>parsePrHintsFromJob</code> <code>mapGhChecks</code> <code>mapGhReview</code> <code>mapGhPrJson</code> <code>GithubPrReader</code> <code>createGithubPrReader</code> <code>prTargetThread</code> <code>encodePrIntentNote</code> <code>decodePrIntentNote</code> <code>stagePrActions</code> <code>deliverPendingPrIntents</code> <code>PrReconciler</code> <code>createPrReconciler</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/server/pr-reconcile.ts">View source ↗</a></article>
 <article>
   <h2 id="server/push.ts"><a href="#server/push.ts">server/push.ts</a></h2>
   <p>Web Push for log's Home Screen app, with node:crypto only: a VAPID ES256 JWT (RFC 8292) and aes128gcm payload
