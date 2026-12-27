@@ -813,10 +813,10 @@ startListeners({
 	store: listenerStore,
 	sources: listenerSources,
 	shouldSkip: (l) => isThreadMuted(l.thread, workspaceTree(), home).muted,
-	deliver: async (thread, text) => {
+	deliver: async (thread, text, meta) => {
 		const conv = await harness.conversation(thread, ctx).catch(() => undefined);
 		if (!conv) throw new Error(`thread ${thread} is gone`);
-		return conv.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx);
+		return conv.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp", ...(meta?.requestId ? { requestId: meta.requestId } : {}) }, ctx);
 	},
 });
 

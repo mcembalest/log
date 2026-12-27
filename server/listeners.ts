@@ -57,10 +57,27 @@ export interface Listener extends Omit<ListenerRow, "params"> {
 export interface ListenerStats {
 	seen: number;
 	fired: number | null;
+	pending: number | null;
 	failed: number | null;
 	last: number | null;
 	cost: number | null;
 }
+export interface PendingListenerIntent {
+	listener: number;
+	event_id: string;
+	at: number;
+	note: string | null;
+	request_id: string | null;
+}
+export interface ListenerDeliverMeta {
+	requestId: string;
+	listenerId: number;
+	eventId: string;
+}
+export const listenerRequestId = (listenerId: number, thread: number, eventId: string): string =>
+	`listener:${listenerId}:${thread}:${eventId}`;
+const isPendingDelivery = (res: unknown): boolean =>
+	Boolean(res && typeof res === "object" && ((res as { status?: unknown }).status === "pending" || (res as { pending?: unknown }).pending === true));
 export interface ListenerEvent {
 	id: string;
 	from: string;
@@ -127,8 +144,11 @@ export const openListenerStore = (dbPath: string, { busyTimeout = 5000, home = l
 	CREATE TABLE IF NOT EXISTS listener_runs (
 		listener INTEGER NOT NULL, event_id TEXT NOT NULL, at INTEGER NOT NULL, matched INTEGER NOT NULL,
 		cost REAL NOT NULL DEFAULT 0, PRIMARY KEY (listener, event_id));`);
-	// Older tables have no last_run.
+	// Older tables have no last_run or pending-intent columns.
 	if (!db.prepare("PRAGMA table_info(listeners)").all().some((c) => c.name === "last_run")) db.exec("ALTER TABLE listeners ADD COLUMN last_run INTEGER");
+	const runCols = new Set(db.prepare("PRAGMA table_info(listener_runs)").all().map((c) => String(c.name)));
+	if (!runCols.has("note")) db.exec("ALTER TABLE listener_runs ADD COLUMN note TEXT");
+	if (!runCols.has("request_id")) db.exec("ALTER TABLE listener_runs ADD COLUMN request_id TEXT");
 	if (busyTimeout !== 5000) db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
 	const row = (r: ListenerRow | undefined): Listener | undefined => r && { ...r, params: JSON.parse(r.params) as ListenerParams };
 	const q = {
@@ -144,10 +164,14 @@ export const openListenerStore = (dbPath: string, { busyTimeout = 5000, home = l
 		lastRun: db.prepare("UPDATE listeners SET last_run = ? WHERE id = ?"),
 		seen: db.prepare("SELECT 1 FROM listener_runs WHERE listener = ? AND event_id = ?"),
 		run: db.prepare("INSERT INTO listener_runs (listener, event_id, at, matched, cost) VALUES (?, ?, ?, ?, ?)"),
+		stage: db.prepare("INSERT OR IGNORE INTO listener_runs (listener, event_id, at, matched, cost, note, request_id) VALUES (?, ?, ?, 2, 0, ?, ?)"),
+		pending: db.prepare("SELECT listener, event_id, at, note, request_id FROM listener_runs WHERE listener = ? AND matched = 2 ORDER BY at ASC, event_id ASC"),
+		confirm: db.prepare("UPDATE listener_runs SET matched = 1, note = NULL WHERE listener = ? AND event_id = ?"),
+		fail: db.prepare("UPDATE listener_runs SET matched = -1, note = NULL WHERE listener = ? AND event_id = ?"),
 		mark: db.prepare("UPDATE listener_runs SET matched = ? WHERE listener = ? AND event_id = ?"),
-		fired: db.prepare("SELECT count(*) AS n FROM listener_runs WHERE listener = ? AND matched = 1 AND at >= ?"),
-		stats: db.prepare("SELECT count(*) AS seen, sum(matched = 1) AS fired, sum(matched = -1) AS failed, max(CASE WHEN matched = 1 THEN at END) AS last, sum(cost) AS cost FROM listener_runs WHERE listener = ?"),
-		prune: db.prepare("DELETE FROM listener_runs WHERE at < ?"),
+		fired: db.prepare("SELECT count(*) AS n FROM listener_runs WHERE listener = ? AND matched IN (1, 2) AND at >= ?"),
+		stats: db.prepare("SELECT count(*) AS seen, sum(matched = 1) AS fired, sum(matched = 2) AS pending, sum(matched = -1) AS failed, max(CASE WHEN matched = 1 THEN at END) AS last, sum(cost) AS cost FROM listener_runs WHERE listener = ?"),
+		prune: db.prepare("DELETE FROM listener_runs WHERE matched != 2 AND at < ?"),
 	};
 	const tx = <T>(fn: () => T): T => {
 		db.exec("BEGIN IMMEDIATE");
@@ -187,9 +211,19 @@ export const openListenerStore = (dbPath: string, { busyTimeout = 5000, home = l
 				q.run.run(id, String(eid), at, matched, 0);
 				if (cursor !== undefined) q.cursor.run(String(cursor), id);
 			}),
+		// Atomically persist pending delivery intent (matched = 2) with its rendered note and deterministic request_id
+		// before advancing cursor, so a restart before submit or before ack recovers idempotently.
+		stage: (id: number, eid: string, at: number, note: string, requestId: string, cursor?: string) =>
+			tx(() => {
+				q.stage.run(id, String(eid), at, note, requestId);
+				if (cursor !== undefined) q.cursor.run(String(cursor), id);
+			}),
+		pending: (id: number): PendingListenerIntent[] => q.pending.all(id) as unknown as PendingListenerIntent[],
+		confirm: (id: number, eid: string) => q.confirm.run(id, String(eid)),
+		fail: (id: number, eid: string) => q.fail.run(id, String(eid)),
 		mark: (id: number, eid: string, matched: number) => q.mark.run(matched, id, String(eid)),
 		firedSince: (id: number, t: number): number => Number((q.fired.get(id, t) as { n: number } | undefined)?.n ?? 0),
-		stats: (id: number): ListenerStats => (q.stats.get(id) as ListenerStats | undefined) ?? { seen: 0, fired: 0, failed: 0, last: null, cost: 0 },
+		stats: (id: number): ListenerStats => (q.stats.get(id) as ListenerStats | undefined) ?? { seen: 0, fired: 0, pending: 0, failed: 0, last: null, cost: 0 },
 		prune: (now: number) => q.prune.run(now - keepRunsMs(home)),
 		close: () => db.close(),
 	};
@@ -767,7 +801,7 @@ export const startListeners = ({
 }: {
 	store: ListenerStore;
 	sources: Record<string, ListenerSource>;
-	deliver: (thread: number, text: string) => Promise<unknown>;
+	deliver: (thread: number, text: string, meta?: ListenerDeliverMeta) => Promise<unknown>;
 	shouldSkip?: (l: Listener) => boolean;
 	now?: () => number;
 	every?: number;
@@ -775,10 +809,35 @@ export const startListeners = ({
 	timer?: boolean;
 }) => {
 	const failing = new Map<number, number>(); // listener id -> consecutive poll failures (sources with failTell)
+	const recovered = new Set<number>(); // listeners whose persisted pending intents were drained after startup
 	let busy = false;
+	const deliverStaged = async (l: Listener, eventId: string, noteText: string, requestId: string): Promise<"delivered" | "pending" | "failed"> => {
+		try {
+			const res = await deliver(l.thread, noteText, { requestId, listenerId: l.id, eventId });
+			if (isPendingDelivery(res)) return "pending";
+			await retryBusy(() => store.confirm(l.id, eventId));
+			return "delivered";
+		} catch (e: unknown) {
+			if ((e as { pending?: unknown } | null)?.pending === true) return "pending";
+			await retryBusy(() => store.fail(l.id, eventId));
+			log(`log: listener ${l.id}: note for ${eventId} not delivered (${errMessage(e)})`);
+			return "failed";
+		}
+	};
+	const drainPending = async (l: Listener): Promise<number> => {
+		const queued = await retryBusy(() => store.pending(l.id));
+		let fired = 0;
+		for (const item of queued) {
+			const reqId = item.request_id || listenerRequestId(l.id, l.thread, item.event_id);
+			const outcome = await deliverStaged(l, item.event_id, item.note ?? "", reqId);
+			if (outcome === "delivered") fired++;
+		}
+		return fired;
+	};
 	const pollOne = async (l: Listener): Promise<void> => {
 		const src = sources[l.source];
 		if (!src) return log(`log: listener ${l.id}: no source ${l.source}`);
+		await drainPending(l);
 		if (!l.cursor) {
 			const cur = await src.start(l.params, l);
 			await retryBusy(() => store.setCursor(l.id, cur));
@@ -790,7 +849,7 @@ export const startListeners = ({
 		for (const id of ids) if (!(await retryBusy(() => store.seen(l.id, id)))) fresh.push(id);
 		const evs: Array<ListenerEvent | undefined> = [];
 		for (const id of fresh) evs.push(await src.event(id));
-		let fired = 0, skipped = 0;
+		let fired = 0, skipped = 0, deferred = 0;
 		for (const [i, id] of fresh.entries()) {
 			const at = now();
 			const lastOne = i === fresh.length - 1 ? cursor : undefined;
@@ -807,17 +866,15 @@ export const startListeners = ({
 				return;
 			}
 			const body = await src.body(id);
-			await retryBusy(() => store.record(l.id, id, 1, at, lastOne));
-			try {
-				await deliver(l.thread, src.note(l, ev, body));
-				fired++;
-			} catch (e: unknown) {
-				await retryBusy(() => store.mark(l.id, id, -1));
-				log(`log: listener ${l.id}: note for ${id} not delivered (${errMessage(e)})`);
-			}
+			const noteText = src.note(l, ev, body);
+			const requestId = listenerRequestId(l.id, l.thread, id);
+			await retryBusy(() => store.stage(l.id, id, at, noteText, requestId, lastOne));
+			const outcome = await deliverStaged(l, id, noteText, requestId);
+			if (outcome === "delivered") fired++;
+			else if (outcome === "pending") deferred++;
 		}
 		if (!fresh.length && cursor !== l.cursor) await retryBusy(() => store.setCursor(l.id, cursor));
-		if (fresh.length) log(`log: listener ${l.id}: ${fresh.length} new, ${fired} fired, ${skipped} skipped`);
+		if (fresh.length) log(`log: listener ${l.id}: ${fresh.length} new, ${fired} fired, ${deferred} pending, ${skipped} skipped`);
 	};
 	const tick = async (): Promise<void> => {
 		if (busy) return;
@@ -826,7 +883,16 @@ export const startListeners = ({
 			const t = now();
 			await retryBusy(() => store.prune(t));
 			for (const l of await retryBusy(() => store.all(log))) {
-				if (l.paused || shouldSkip?.(l) || (l.last_run != null && t - l.last_run < l.every)) continue;
+				if (l.paused || shouldSkip?.(l)) continue;
+				const due = l.last_run == null || t - l.last_run >= l.every;
+				if (!due) {
+					if (!recovered.has(l.id)) {
+						recovered.add(l.id);
+						if ((await retryBusy(() => store.pending(l.id))).length > 0) await drainPending(l);
+					}
+					continue;
+				}
+				recovered.add(l.id);
 				await retryBusy(() => store.setLastRun(l.id, t)).then(() => pollOne(l)).then(
 					() => failing.delete(l.id),
 					async (e: unknown) => {
