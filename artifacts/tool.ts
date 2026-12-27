@@ -18,7 +18,7 @@ import {
 	type ArtifactWriter,
 } from "./docs.ts";
 import { applyEdits, askingMessage, deleteIn, flagNotes, flagUp, idOf, isRoom, listText, maxAsked, mustChange, nameOf, noTodo, resolveTargetInfo, roomActIn, roomArg, roomCreateIn, roomOf, syncRooms, thingOf, version, withTodoLines } from "./rooms.ts";
-import { BINARY, fileInfo, ingestSoon, OUTSIDE, writable, writeThrough } from "./filebacked.ts";
+import { BINARY, canonicalPath, fileInfo, ingestSoon, OUTSIDE, writable, writeThrough } from "./filebacked.ts";
 import { droppedNotes, notesGuard, type DroppedNotes } from "./notes.ts";
 import { post } from "../harness/mail.ts";
 import { checkRefs, refsLine } from "../harness/refs.ts";
@@ -154,13 +154,13 @@ export const updateIn = async (tx: any, id: number | string, { source, edits, me
 	if (path !== undefined && String(path).trim()) {
 		let to = String(path).trim().replace(/^~(?=\/|$)/, homedir());
 		if (!isAbsolute(to)) throw new Error(`${path}: give an absolute path (or ~/...)`);
-		to = normalize(to);
+		to = canonicalPath(normalize(to));
 		const exists = async (p: string) => existsSync(p);
 		const text = async (p: string) => readFileSync(p, "utf8");
 		const canWrite = async (p: string) => writable(p);
 		if (!doc.path) {
 			if (BINARY.test(to)) throw new Error(`${to} is a binary file name; an artifact's file is text`);
-			const open = ix.items.find((i) => i.path === to);
+			const open = ix.items.find((i) => i.path && (normalize(i.path) === to || canonicalPath(i.path) === to));
 			if (open) throw new Error(`${to} is already artifact ${open.id}`);
 			// A retried commit finds the file already written with the newest source: that's the attach.
 			const there = await exists(to);
@@ -175,6 +175,9 @@ export const updateIn = async (tx: any, id: number | string, { source, edits, me
 			await configure(tx, id as ConversationId, { instructions: instructions(id, String(title ?? "").trim() || doc.title, to) });
 			moved = true;
 		} else if (to !== doc.path) {
+			if (BINARY.test(to)) throw new Error(`${to} is a binary file name; an artifact's file is text`);
+			const open = ix.items.find((i) => i.id !== id && i.path && (normalize(i.path) === to || canonicalPath(i.path) === to));
+			if (open) throw new Error(`${to} is already artifact ${open.id}`);
 			// The same file under another name (a symlinked dir): only re-path; renaming, writing or deleting would lose it.
 			const alias = existsSync(doc.path) && existsSync(to) && realpathSync(doc.path) === realpathSync(to);
 			// A retried commit finds the file already at `to` (the rename ran, the commit didn't land): that's the move.
@@ -187,7 +190,7 @@ export const updateIn = async (tx: any, id: number | string, { source, edits, me
 			}
 			doc.path = to;
 			doc.readOnly = !(await canWrite(to));
-			touch(await tx.doc(ArtifactIndex), id, { path: to, readOnly: doc.readOnly });
+			touch(ix, id, { path: to, readOnly: doc.readOnly });
 			await configure(tx, id as ConversationId, { instructions: instructions(id, String(title ?? "").trim() || doc.title, to) });
 			moved = true;
 		}
@@ -343,9 +346,9 @@ export const artifactTool = defineTool({
 				const what = args.cel ? { cel: args.cel } : args.view ? { view: args.view } : { artifact: args.id };
 				const id = args.cel ? `cel:${String(args.cel).replace(/^cel\(|\)$/g, "")}` : args.view ? `view:${args.view}` : `artifact:${Number(String(args.id ?? "").replace(/^a/, ""))}`;
 				change = args.off === true ? { take: id } : { put: { where: "top", ...what, ...(args.title && { title: args.title }), ...(args.height && { height: args.height }) } };
-			} else change = args.clothes ? { clothes: args.clothes } : args.put ? { put: args.put } : args.take ? { take: args.take } : args.layout ? { layout: args.layout } : {};
+			} else change = args.clothes ? { clothes: args.clothes } : args.put ? { put: args.put } : args.take ? { take: args.take } : args.layout !== undefined ? { layout: args.layout } : {};
 			const c = await api.commit((tx) => dress(tx, who, change), context);
-			if (args.action === "panel" || args.clothes || args.put || args.take) told(who, c);
+			if (args.action === "panel" || args.clothes || args.put || args.take || args.layout !== undefined) told(who, c);
 			return { output: [{ type: "text", text: `${who === as ? "Your" : `Thread ${who}'s`} view wears: ${describe(c)}.` }] };
 		}
 		if (args.action === "list") {

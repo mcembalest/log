@@ -1,6 +1,6 @@
 import { accessSync, chmodSync, constants, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, extname, isAbsolute, join } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, normalize } from "node:path";
 
 // ---- File-backed artifacts ----
 // An artifact can be a file: each version is written to it (temp file + rename, keeping its mode), and a change made
@@ -52,6 +52,37 @@ export const writeThrough = (path: string, source: string) => {
 		} catch {}
 		throw new Error(`couldn't write ${path}: ${e instanceof Error ? e.message : String(e)}`);
 	}
+};
+// Resolve symlinks along the deepest existing ancestor so a not-yet-created file under a symlinked
+// folder (e.g. /tmp/... -> /private/tmp/... or ~/Ref/... -> ~/.log-server/library/...) gets the
+// same canonical path as fileInfo()'s realpathSync().
+export const canonicalPath = (raw: string): string => {
+	const expanded = normalize(raw.trim().replace(/^~(?=\/|$)/, homedir()));
+	if (!isAbsolute(expanded)) return expanded;
+	const tail: string[] = [];
+	let cur = expanded;
+	while (true) {
+		try {
+			const real = realpathSync(cur);
+			return tail.length ? join(real, ...tail.reverse()) : real;
+		} catch {
+			const parent = dirname(cur);
+			if (parent === cur) return expanded;
+			tail.push(basename(cur));
+			cur = parent;
+		}
+	}
+};
+export const findArtifactByPath = <T extends { path?: string }>(items: readonly T[], raw: string): T | undefined => {
+	const trimmed = raw.trim();
+	if (!trimmed) return undefined;
+	const expanded = normalize(trimmed.replace(/^~(?=\/|$)/, homedir()));
+	const canon = canonicalPath(expanded);
+	return items.find((i) => {
+		if (!i.path) return false;
+		const norm = normalize(i.path);
+		return norm === expanded || norm === canon || canonicalPath(norm) === canon;
+	});
 };
 // Set by startArtifacts: read a file's outside change in now (a conflict found it before the watcher did).
 export let ingestSoon: (path: string) => void = () => {};
