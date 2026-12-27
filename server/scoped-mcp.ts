@@ -14,6 +14,11 @@ import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { polling } from "./mcp-events.ts";
 import { usageSummary } from "./mcp-usage.ts";
 import { mailbox, message, messageWithAttachments, receipt, visibleAttachments, visibleMessage } from "./mcp-mail.ts";
+import {
+	allowsId, hasScope, idScope, intersects, isWildcard, listJobs, listLibrary,
+	readArtifact, readConfig, readLibraryFile, readMemoryList, readMemoryTopic,
+	readStanding, readTodos, runObserve, searchMemoryTopics, searchThreads,
+} from "./mcp-observe.ts";
 import { Artifact } from "../artifacts/docs.ts";
 import { AttachmentError } from "../artifacts/media.ts";
 import { resolveTitles } from "../usage/congestion.ts";
@@ -21,42 +26,52 @@ import { resolveTitles } from "../usage/congestion.ts";
 type Item = { id: number; title?: string; home?: number | null };
 type Tree = () => { root: number; rooms: Item[]; artifacts: Item[] };
 const id = z.int().positive();
+const scope = idScope(id);
 const grant = z.strictObject({
 	app: z.string().regex(/^[a-z0-9_-]{1,64}$/),
 	sha256: z.string().regex(/^[a-f0-9]{64}$/),
-	threads: z.array(id).max(200),
-	send: z.array(id).max(200).default([]),
-	usage: z.array(id).max(200).default([]),
-	attach: z.array(id).max(200).default([]),
+	threads: scope,
+	send: scope.default([]),
+	usage: scope.default([]),
+	attach: scope.default([]),
+	observe: z.boolean().default(false),
+	control: z.boolean().default(false),
 	archived: z.boolean().default(false),
 	webhooks: webhookGrant.optional(),
 });
 type Grant = z.infer<typeof grant>;
 const STANDARD_MAX_BODY = 32_768;
 const ATTACH_MAX_BODY = 6 * 1024 * 1024;
+const hasObservability = (g: Grant) => isWildcard(g.threads) || g.observe;
 const hasAttachAuthority = (g: Grant) =>
 	process.env.LOG_MCP_FOLLOW_UP === "1" &&
 	process.env.LOG_MCP_ATTACH === "1" &&
-	g.attach.some(cid => g.send.includes(cid) && g.threads.includes(cid));
+	intersects(g.attach, g.send) &&
+	intersects(g.attach, g.threads);
 const thread = z.strictObject({ thread: id });
 const page = z.int().min(1).max(40).default(20);
 
 function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 	const { root, rooms, artifacts } = tree();
-	const allowed = new Set(g.threads);
+	const allowed: Set<number> | null = g.threads === "*" ? null : new Set(g.threads);
+	const permits = (cid: number) => allowed === null || allowed.has(cid);
 	const result = new Map<number, { id: number; title: string; kind: string; parent?: number }>();
 	function add(item: Item, kind: string) {
-		if (!allowed.has(item.id)) return;
+		if (!permits(item.id)) return;
 		const parent = item.home ?? root;
 		result.set(item.id, { id: item.id, title: (item.title ?? "").slice(0, 160), kind,
-			...(kind !== "archived" && item.id !== root && allowed.has(parent) && { parent }) });
+			...(kind !== "archived" && item.id !== root && permits(parent) && { parent }) });
 	}
 	add({ id: root, title: "Main" }, "room");
 	for (const room of rooms) add(room, "room");
 	for (const artifact of artifacts) add(artifact, "artifact");
 	if (archived && g.archived) {
-		const titles = resolveTitles(db, allowed, root);
-		for (const cid of allowed) {
+		const extraIds: Set<number> = allowed === null
+			? new Set((db.prepare("SELECT DISTINCT conversation_id FROM entries").all() as Array<{ conversation_id: number }>)
+				.map(r => Number(r.conversation_id)).filter(cid => Number.isSafeInteger(cid) && cid > 0 && !result.has(cid)))
+			: allowed;
+		const titles = resolveTitles(db, extraIds, root);
+		for (const cid of extraIds) {
 			if (!result.has(cid) && db.prepare("SELECT 1 FROM entries WHERE conversation_id=? LIMIT 1").get(cid))
 				add({ id: cid, title: titles.get(cid) }, "archived");
 		}
@@ -88,15 +103,15 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		});
 	}
 	const archive = { archived: z.boolean().default(false) };
-	read("thread_tree", "Explicitly granted conversations only. Archived threads require opt-in.", z.strictObject(archive),
+	read("thread_tree", "Granted conversations (supports wildcard '*' grants). Archived threads require opt-in.", z.strictObject(archive),
 		async (_, items) => ({ threads: [...items.values()] }));
-	if (principal.usage.length) read("usage_summary",
+	if (hasScope(principal.usage)) read("usage_summary",
 		"Usage per granted thread and traffic between them. Mail edges require both endpoints. Up to 500 owned entries newest first. Optional window is [fromMs, toMs) in Unix milliseconds. Repeat with before until absent, even for empty pages. MCP attribution is recorded provenance. Assistant calls are not turns. Token and cost reports may be partial. Recorded USD is not an invoice.",
 		z.strictObject({
 			thread: id.optional(), before: id.optional(), ...archive,
 			window: z.strictObject({ fromMs: z.int().nonnegative(), toMs: id }).optional(),
 		}), async (a, items, g) => {
-			const allowed = [...items.keys()].filter(cid => g.usage.includes(cid) && (!a.thread || cid === a.thread));
+			const allowed = [...items.keys()].filter(cid => allowsId(g.usage, cid) && (!a.thread || cid === a.thread));
 			return usageSummary(db, tree().root, allowed, a);
 		});
 	// Older clients may still call the former name. Only advertise the current tool.
@@ -149,8 +164,44 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			}
 			return { thread: a.thread, matches, before: matches.length === a.limit ? matches.at(-1)?.id : before };
 		});
+	if (hasObservability(principal)) {
+		const checkObs = (g: Grant) => { if (!hasObservability(g)) throw Error(); };
+		read("artifact_read", "Read a granted artifact's metadata, version list, and bounded source.", thread.extend({ version: id.optional() }),
+			async (a, items, g) => { checkObs(g); if (items.get(a.thread)?.kind !== "artifact") throw Error(); return readArtifact(c, a.thread, a.version); });
+		read("threads_search", "Search visible messages across all granted threads, authorize-before-SQL, newest first." + note,
+			z.strictObject({ ...archive, before: id.optional(), query: z.string().min(1).max(128), role: z.enum(["assistant", "user", "third_person"]).optional(), limit: page }),
+			async (a, items, g) => { checkObs(g); return searchThreads(db, [...items.keys()], a); });
+		read("observe", "Read-only Log health, release, congestion, thread, worker, and orphan snapshot.",
+			z.strictObject({
+				threads: z.union([z.boolean(), z.array(id).max(4)]).optional(),
+				workers: z.union([z.boolean(), z.array(z.string().max(64)).max(4)]).optional(),
+				release: z.boolean().optional(), congestion: z.boolean().optional(), orphans: z.boolean().optional(),
+			}), async (a, _, g) => { checkObs(g); return runObserve(c.home, c.dir, a); });
+		read("todos_list", "Read Log's canonical todo list (open items, revision, gates, PRs; optional done items).",
+			z.strictObject({ done: z.boolean().default(false) }),
+			async (a, _, g) => { checkObs(g); return readTodos(c, tree().root, a.done); });
+		read("memory_list", "List live long-term memory topics with version metadata.", z.strictObject({}),
+			async (_, __, g) => { checkObs(g); return readMemoryList(db); });
+		read("memory_read", "Read a live long-term memory topic by name.", z.strictObject({ topic: z.string().min(1).max(160) }),
+			async (a, _, g) => { checkObs(g); return readMemoryTopic(db, a.topic); });
+		read("memory_search", "Search live long-term memory topics.", z.strictObject({ query: z.string().min(1).max(128), limit: page }),
+			async (a, _, g) => { checkObs(g); return searchMemoryTopics(db, a.query, a.limit); });
+		read("standing_list", "List live standing asks across Log or for one thread.", z.strictObject({ thread: id.optional() }),
+			async (a, _, g) => { checkObs(g); return readStanding(db, a.thread); });
+		read("config_read", "Read non-secret Log configuration generation and settings.", z.strictObject({ full: z.boolean().default(false) }),
+			async (a, _, g) => { checkObs(g); return readConfig(c.home, a.full); });
+		read("library_list", "List files and directories inside Log's Library (read-only).",
+			z.strictObject({ path: z.string().max(256).default(""), limit: z.int().min(1).max(200).default(100) }),
+			async (a, _, g) => { checkObs(g); return listLibrary(c.home, a.path, a.limit); });
+		read("library_read", "Read a bounded text file inside Log's Library (read-only, symlink-safe).",
+			z.strictObject({ path: z.string().min(1).max(256) }),
+			async (a, _, g) => { checkObs(g); return readLibraryFile(c.home, a.path); });
+		read("jobs_list", "List recent worker jobs across Log (metadata only, no raw commands/secrets).",
+			z.strictObject({ thread: id.optional(), status: z.string().max(32).optional(), limit: z.int().min(1).max(50).default(25) }),
+			async (a, _, g) => { checkObs(g); return listJobs(db, a); });
+	}
 	// Only advertise writes when both the host and the authenticated app opt in.
-	if (process.env.LOG_MCP_FOLLOW_UP === "1" && principal.send.some(id => principal.threads.includes(id))) {
+	if (process.env.LOG_MCP_FOLLOW_UP === "1" && intersects(principal.send, principal.threads)) {
 		const attachEnabled = hasAttachAuthority(principal);
 		const mediaDir = join(c.home, "media");
 		const dispatch = async (input: z.output<typeof message> | z.output<typeof messageWithAttachments> | z.output<typeof receipt>) => {
@@ -158,13 +209,13 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			try {
 				const authorize = () => {
 					const g = auth();
-					if (g.app !== principal.app || !g.send.includes(input.thread) ||
+					if (g.app !== principal.app || !allowsId(g.send, input.thread) ||
 						!index(tree, g, db, false).has(input.thread)) throw Error();
 				};
 				const authorizeAttach = () => {
 					const g = auth();
-					if (!hasAttachAuthority(g) || g.app !== principal.app || !g.attach.includes(input.thread) ||
-						!g.send.includes(input.thread) || !index(tree, g, db, false).has(input.thread)) throw Error();
+					if (!hasAttachAuthority(g) || g.app !== principal.app || !allowsId(g.attach, input.thread) ||
+						!allowsId(g.send, input.thread) || !index(tree, g, db, false).has(input.thread)) throw Error();
 				};
 				authorize();
 				if ("attachments" in input && input.attachments?.length) authorizeAttach();
