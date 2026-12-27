@@ -72,3 +72,29 @@ test("events align with visible messages: include log.third, skip empty-text tur
 		rmSync(dir, { recursive: true });
 	}
 });
+
+test("artifact.version_created base checkpoint emits latest version timestamp instead of v1", () => {
+	const dir = mkdtempSync(tmpdir() + "/log-events-ckpt-");
+	const db = new DatabaseSync(dir + "/test.sqlite");
+	try {
+		const t1 = Date.UTC(2026, 11, 25, 12, 0, 0);
+		const t2 = Date.UTC(2026, 11, 25, 12, 1, 0);
+		const t21 = Date.UTC(2026, 11, 25, 12, 21, 0);
+		db.exec(`CREATE TABLE entries(id,conversation_id,commit_seq,record);
+			CREATE TABLE documents(id,owner_id,scope_kind,kind);
+			CREATE TABLE document_revisions(document_id,seq,kind,content,version);
+			INSERT INTO documents VALUES(9,2,'conversation','rexcel.artifact');
+			INSERT INTO document_revisions VALUES
+				(9,5,'base','{"version":1,"versions":[{"n":1,"at":${t1}}]}',1),
+				(9,6,'delta','[["s",["version"],2],["p",["versions"],1,0,[{"n":2,"at":${t2}}]]]',1),
+				(9,25,'base','{"version":21,"versions":[{"n":1,"at":${t1}},{"n":2,"at":${t2}},{"n":21,"at":${t21}}]}',1);`);
+		const arts = replay(db, "artifact.version_created", 2, "artifact.version_created/2/0/0", 10);
+		assert.deepEqual(arts.events.map(e => e.data.version), [1, 2, 21]);
+		assert.equal(arts.events[0].timestamp, new Date(t1).toISOString());
+		assert.equal(arts.events[1].timestamp, new Date(t2).toISOString());
+		assert.equal(arts.events[2].timestamp, new Date(t21).toISOString());
+	} finally {
+		db.close();
+		rmSync(dir, { recursive: true });
+	}
+});

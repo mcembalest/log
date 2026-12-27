@@ -129,7 +129,7 @@ export const createIn = async (tx: any, { title, type, source, language, message
 	await syncRooms(tx, index);
 	return { id: thread.id as number, title, type, version: 1, ...fileFields, home };
 };
-// base: the version the change was made from; a file-backed artifact refuses a change made from an older one.
+// base: the version the change was made from; any artifact refuses a change made from an older one before side effects.
 // asked: the user's own message asked the artifact's own thread for this change (the tool sets it); no notes flag then, since
 // they asked for the edit and watches the artifact beside its thread.
 export const updateIn = async (tx: any, id: number | string, { source, edits, message, by, writer, base, title, path, as, asked }: UpdateInOpts): Promise<UpdateInResult> => {
@@ -147,33 +147,31 @@ export const updateIn = async (tx: any, id: number | string, { source, edits, me
 	}
 	const doc: ArtifactDoc = await tx.doc(Artifact, id);
 	if (!doc.version) throw new Error(`no artifact ${id}`);
-	// A move: a file-backed artifact's file goes to a new path (renamed on disk; folders made). No new version.
-	// On an artifact with no file yet, the same call makes it file-backed in place (same id, thread, room, versions):
-	// the newest version's source is written to a new file there, and from then on it's like any file-backed artifact.
-	let moved = false;
-	if (path !== undefined && String(path).trim()) {
-		let to = String(path).trim().replace(/^~(?=\/|$)/, homedir());
+	const conflict = (why: string) => new Error(`conflict: ${why}; nothing was written. Read the artifact (artifact read) and make the change again on the newest version.`);
+	// Pre-side-effect version CAS across both in-memory and file-backed artifacts for every mutation (source, edits, title, path).
+	if (base !== undefined && Number(base) !== doc.version) throw conflict(`this change was made from v${base}, but the newest is v${doc.version}`);
+	const rawPath = path !== undefined ? String(path).trim() : "";
+	const name = String(title ?? "").trim();
+	const hasContent = typeof source === "string" || Array.isArray(edits);
+	if (!hasContent && !name && !rawPath) throw new Error("update needs source, edits, title or path");
+	// Validate path move/attach preconditions before any disk or doc side effect.
+	type PathPlan =
+		| { kind: "none" }
+		| { kind: "attach"; to: string; there: boolean }
+		| { kind: "move"; to: string; skipDisk: boolean };
+	let pathPlan: PathPlan = { kind: "none" };
+	if (rawPath) {
+		let to = rawPath.replace(/^~(?=\/|$)/, homedir());
 		if (!isAbsolute(to)) throw new Error(`${path}: give an absolute path (or ~/...)`);
 		to = canonicalPath(normalize(to));
-		const exists = async (p: string) => existsSync(p);
-		const text = async (p: string) => readFileSync(p, "utf8");
-		const canWrite = async (p: string) => writable(p);
 		if (!doc.path) {
 			if (BINARY.test(to)) throw new Error(`${to} is a binary file name; an artifact's file is text`);
 			const open = ix.items.find((i) => i.path && (normalize(i.path) === to || canonicalPath(i.path) === to));
 			if (open) throw new Error(`${to} is already artifact ${open.id}`);
 			// A retried commit finds the file already written with the newest source: that's the attach.
-			const there = await exists(to);
-			if (there && (await text(to)) !== doc.source) throw new Error(`${to} already exists; nothing was written`);
-			if (!there) {
-				mkdirSync(dirname(to), { recursive: true });
-				writeFileSync(to, doc.source);
-			}
-			doc.path = to;
-			doc.readOnly = !(await canWrite(to));
-			touch(ix, id, { path: to, readOnly: doc.readOnly });
-			await configure(tx, id as ConversationId, { instructions: instructions(id, String(title ?? "").trim() || doc.title, to) });
-			moved = true;
+			const there = existsSync(to);
+			if (there && readFileSync(to, "utf8") !== doc.source) throw new Error(`${to} already exists; nothing was written`);
+			pathPlan = { kind: "attach", to, there };
 		} else if (to !== doc.path) {
 			if (BINARY.test(to)) throw new Error(`${to} is a binary file name; an artifact's file is text`);
 			const open = ix.items.find((i) => i.id !== id && i.path && (normalize(i.path) === to || canonicalPath(i.path) === to));
@@ -181,59 +179,83 @@ export const updateIn = async (tx: any, id: number | string, { source, edits, me
 			// The same file under another name (a symlinked dir): only re-path; renaming, writing or deleting would lose it.
 			const alias = existsSync(doc.path) && existsSync(to) && realpathSync(doc.path) === realpathSync(to);
 			// A retried commit finds the file already at `to` (the rename ran, the commit didn't land): that's the move.
-			const done = !(await exists(doc.path)) && (await exists(to)) && (await text(to)) === doc.source;
-			if (!done && !alias) {
-				if (await exists(to)) throw new Error(`${to} already exists; nothing was moved`);
-				mkdirSync(dirname(to), { recursive: true });
-				if (existsSync(doc.path)) renameSync(doc.path, to);
-				else writeFileSync(to, doc.source);
-			}
-			doc.path = to;
-			doc.readOnly = !(await canWrite(to));
-			touch(ix, id, { path: to, readOnly: doc.readOnly });
-			await configure(tx, id as ConversationId, { instructions: instructions(id, String(title ?? "").trim() || doc.title, to) });
-			moved = true;
+			const done = !existsSync(doc.path) && existsSync(to) && readFileSync(to, "utf8") === doc.source;
+			if (!done && !alias && existsSync(to)) throw new Error(`${to} already exists; nothing was moved`);
+			pathPlan = { kind: "move", to, skipDisk: done || alias };
 		}
 	}
+	// Validate content & disk state before any move, rename, or write side effect.
+	let next: string | undefined;
+	if (hasContent) {
+		if (doc.path) {
+			const diskPath = pathPlan.kind === "move" && pathPlan.skipDisk && !existsSync(doc.path) ? pathPlan.to : doc.path;
+			if (doc.readOnly || !writable(diskPath)) throw new Error(`read-only: ${diskPath} can't be written by log's server, so artifact ${id} can't change`);
+			let disk: string;
+			try {
+				disk = readFileSync(diskPath, "utf8");
+			} catch (e) {
+				throw new Error(`couldn't read ${diskPath}: ${e instanceof Error ? e.message : String(e)}`);
+			}
+			if (disk !== doc.source) {
+				ingestSoon(diskPath);
+				throw conflict(`${diskPath} changed on disk since v${doc.version} (it becomes a new version, "${OUTSIDE}")`);
+			}
+			// A whole new source over an outside edit it may not have seen.
+			if (typeof source === "string" && base === undefined && doc.versions.at(-1)?.message === OUTSIDE)
+				throw conflict(`v${doc.version} was ${OUTSIDE}; pass base: ${doc.version} once you have read it`);
+		} else if (pathPlan.kind === "attach" && pathPlan.there && !writable(pathPlan.to)) {
+			throw new Error(`read-only: ${pathPlan.to} can't be written by log's server, so artifact ${id} can't change`);
+		}
+		next = typeof source === "string" ? source : applyEdits(doc.source, edits ?? []);
+	}
+	// A move: a file-backed artifact's file goes to a new path (renamed on disk; folders made). No new version.
+	// On an artifact with no file yet, the same call makes it file-backed in place (same id, thread, room, versions):
+	// the newest version's source is written to a new file there, and from then on it's like any file-backed artifact.
+	let moved = false;
+	if (pathPlan.kind === "attach") {
+		if (!pathPlan.there) {
+			mkdirSync(dirname(pathPlan.to), { recursive: true });
+			writeFileSync(pathPlan.to, doc.source);
+		}
+		doc.path = pathPlan.to;
+		doc.readOnly = !writable(pathPlan.to);
+		touch(ix, id, { path: pathPlan.to, readOnly: doc.readOnly });
+		await configure(tx, id as ConversationId, { instructions: instructions(id, name || doc.title, pathPlan.to) });
+		moved = true;
+	} else if (pathPlan.kind === "move") {
+		if (!pathPlan.skipDisk) {
+			mkdirSync(dirname(pathPlan.to), { recursive: true });
+			if (existsSync(doc.path!)) renameSync(doc.path!, pathPlan.to);
+			else writeFileSync(pathPlan.to, doc.source);
+		}
+		doc.path = pathPlan.to;
+		doc.readOnly = !writable(pathPlan.to);
+		touch(ix, id, { path: pathPlan.to, readOnly: doc.readOnly });
+		await configure(tx, id as ConversationId, { instructions: instructions(id, name || doc.title, pathPlan.to) });
+		moved = true;
+	}
 	// A rename: the title in the doc, the index, and the thread's instructions. No new version.
-	const name = String(title ?? "").trim();
 	if (name && name !== doc.title) {
 		doc.title = name;
 		touch(ix, id, { title: name });
 		await configure(tx, id as ConversationId, { instructions: instructions(id, name, doc.path) });
 		await syncRooms(tx, ix);
 	}
-	if (typeof source !== "string" && !Array.isArray(edits)) {
-		if (name || moved) return { id, title: doc.title, type: doc.type, version: doc.version, same: true, ...(name && { renamed: true }), ...(moved && { path: doc.path }) };
+	if (!hasContent) {
+		if (name || moved || rawPath) return { id, title: doc.title, type: doc.type, version: doc.version, same: true, ...(name && { renamed: true }), ...(moved && { path: doc.path }) };
 		throw new Error("update needs source, edits, title or path");
 	}
-	let disk: string;
-	if (doc.path) {
-		if (doc.readOnly || !writable(doc.path)) throw new Error(`read-only: ${doc.path} can't be written by log's server, so artifact ${id} can't change`);
-		try {
-			disk = readFileSync(doc.path, "utf8");
-		} catch (e) {
-			throw new Error(`couldn't read ${doc.path}: ${e instanceof Error ? e.message : String(e)}`);
-		}
-		const conflict = (why: string) => new Error(`conflict: ${why}; nothing was written. Read the artifact (artifact read) and make the change again on the newest version.`);
-		if (disk !== doc.source) {
-			ingestSoon(doc.path);
-			throw conflict(`${doc.path} changed on disk since v${doc.version} (it becomes a new version, "${OUTSIDE}")`);
-		}
-		if (base !== undefined && Number(base) !== doc.version) throw conflict(`this change was made from v${base}, but the newest is v${doc.version}`);
-		// A whole new source over an outside edit it may not have seen.
-		if (typeof source === "string" && base === undefined && doc.versions.at(-1)?.message === OUTSIDE)
-			throw conflict(`v${doc.version} was ${OUTSIDE}; pass base: ${doc.version} once you have read it`);
-	}
-	const next = typeof source === "string" ? source : applyEdits(doc.source, edits ?? []);
-	if (next === doc.source) return { id, title: doc.title, type: doc.type, version: doc.version, same: true };
+	if (next === doc.source) return { id, title: doc.title, type: doc.type, version: doc.version, same: true, ...(name && { renamed: true }), ...(moved && { path: doc.path }) };
 	// Written before the commit lands: a failed write fails the commit, and a commit that failed after it shows up as
 	// an outside edit, so the file and the versions never disagree for long.
-	if (doc.path) writeThrough(doc.path, next);
+	if (doc.path) {
+		if (doc.readOnly || !writable(doc.path)) throw new Error(`read-only: ${doc.path} can't be written by log's server, so artifact ${id} can't change`);
+		writeThrough(doc.path, next!);
+	}
 	// The user's notes: checked for every writer but the user's own web edits; flagged by the caller once the commit lands.
 	const ownAsk = asked && writer?.kind === "thread" && idOf(writer.id) === idOf(id);
-	const dropped = doc.type === "markdown" && writer?.kind !== "max" && !ownAsk ? droppedNotes(doc.source, next, notesGuard(doc.versions)) : undefined;
-	const n = version(doc, next, message ?? "", by, writer);
+	const dropped = doc.type === "markdown" && writer?.kind !== "max" && !ownAsk ? droppedNotes(doc.source, next!, notesGuard(doc.versions)) : undefined;
+	const n = version(doc, next!, message ?? "", by, writer);
 	touch(await tx.doc(ArtifactIndex), id, { version: n });
 	return { id, title: doc.title, type: doc.type, version: n, ...(dropped && { dropped, writer }) };
 };
@@ -245,7 +267,7 @@ export const ARTIFACT_INSTRUCTIONS =
 	"Types: react (TSX default export; may import react, lucide-react, @xyflow/react, elkjs, @log/ui, @/design-kit, @/components/ui/<name>, cn from @/lib/utils; Tailwind works), " +
 	"html (whole page; Tailwind works), markdown, svg, code. No network.\n" +
 	"Visual schemes: artifacts inherit Log's primary root visual scheme automatically via tokens (--surface, --surface-2, --fg, --muted, --border, --accent, --accent-ink, --alert, --viz-1..7). Opt any figure/section into another registered scheme (e.g. secondary) with data-scheme=\"secondary\", or opt a whole artifact in via frontmatter `scheme: secondary` (markdown), `// @scheme: secondary` (react), `<html data-scheme=\"secondary\">` or `<meta name=\"log:scheme\" content=\"secondary\">` (html), or `<svg data-scheme=\"secondary\">` (svg).\n" +
-	"File-backed: create {path} opens a text file (same path opens same artifact; binaries refused; read-only if server can't write); each version writes to the file, outside edits become versions, and stale updates refuse unless base matches.\n" +
+	"File-backed & CAS: create {path} opens a text file (same path opens same artifact; binaries refused; read-only if server can't write); each version writes to the file, outside edits become versions, and passing base enforces pre-side-effect version CAS on every artifact (both in-memory and file-backed) across source, edits, title, and path updates.\n" +
 	"Rooms: a room is a thread holding artifacts/rooms (main chat is outermost). Every thing has one home room. Home room may update/move/retitle/delete; anyone may read/tell. delete {id} on a room moves members up.\n" +
 	"Tell & Flag: tell queues as follow-up if the target is busy (no mid-turn steer) or mails for next wake if idle; pass now: true to wake an idle thread, or steer: true only for explicit urgent mid-turn corrections; give kind (ask|report|fyi) and verifiable refs [commit:<hash>[@<repo>], entry:<id>, todo:<id>, path:<file>]. flag {text} goes to main chat (or todo owner if todo named).\n" +
 	"Clothes: shape the whole window (thread, artifact, split). wear {clothes: {garments, theme?, css?, layout?}} replaces outfit; wear {put: garment} adds/replaces by id; wear {take: id} removes; wear {layout} sets layout only; wear {} reads.\n" +
@@ -290,7 +312,7 @@ export const artifactTool = defineTool({
 			room: { type: "string", description: "create/room: the home of the new thing; move: the new home; list: which room (default: your own)" },
 			title: { type: "string", description: "create: a short name; update: a new name" },
 			path: { type: "string", description: "create: open this file as the artifact (absolute or ~/...); update: move the artifact's file there, or give a file-less artifact its file there (written with the newest version)" },
-			base: { type: "number", description: "update: the version this change was made from (file-backed artifacts check it)" },
+			base: { type: "number", description: "update: the version this change was made from (checked before any mutation on both in-memory and file-backed artifacts)" },
 			type: { anyOf: TYPES.map((s) => ({ type: "string", const: s })), description: "create: react | html | markdown | svg | code" },
 			language: { type: "string", description: "create, type code: its language (ts, py, ...)" },
 			source: { type: "string", description: "create: the source; update: the whole new source" },

@@ -497,7 +497,7 @@ export const startArtifacts = async ({
 				}
 				if (a.action === "rename") {
 					if (!String(a.title ?? "").trim()) throw new Error("rename needs a title");
-					return json(req, res, await root.commit((tx: any) => updateIn(tx, id, { title: a.title }), ctx)), true;
+					return json(req, res, await root.commit((tx: any) => updateIn(tx, id, { title: a.title, ...(a.base !== undefined && { base: a.base }) }), ctx)), true;
 				}
 				if (a.action === "delete") {
 					const gone = await root.commit((tx: any) => deleteIn(tx, id), ctx);
@@ -510,7 +510,8 @@ export const startArtifacts = async ({
 				if (a.action === "move") return json(req, res, { said: await root.commit((tx: any) => roomActIn(tx, "move", { id, room: a.room }), ctx) }), true;
 				throw new Error(`no room action ${a.action}`);
 			} catch (e) {
-				return res.writeHead(400, { "content-type": "text/plain" }).end(errMsg(e)), true;
+				const msg = errMsg(e);
+				return res.writeHead(/^conflict/.test(msg) ? 409 : 400, { "content-type": "text/plain" }).end(msg), true;
 			}
 		}
 		if (p === "/api/artifacts/by-path" && req.method === "GET") {

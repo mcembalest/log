@@ -75,7 +75,7 @@ export const Artifact = defineDoc<ArtifactDoc>({
 	fork: "current",
 	initial: () => ({ title: "", type: "html", source: "", version: 0, versions: [] }),
 	// A base every 20 changes bounds replay; each change is one version.
-	checkpointWhen: ({ deltasSinceBase }: any) => deltasSinceBase >= 20,
+	checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 20,
 });
 
 // Every artifact, newest last, for the list and the chat's cards (a card finds its artifact by the call that made it).
@@ -84,7 +84,7 @@ export const ArtifactIndex = defineDoc<ArtifactIndexDoc>({
 	version: 1,
 	scope: "session",
 	initial: () => ({ items: [] }),
-	checkpointWhen: ({ deltasSinceBase }: any) => deltasSinceBase >= 50,
+	checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
 
 // Third person: a message dropped into a thread by someone other than the user (first person) and the thread itself
