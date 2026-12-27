@@ -15,6 +15,7 @@
 //
 // Usage:
 //   bun run docs:dev                    watch sources and reload the local preview
+//   bun run docs:build --preview        validate and print a private, standalone snapshot URL as JSON
 //   bun scripts/build-docs.ts           generate docs/index.html and docs/codemode-map.svg
 //   bun scripts/build-docs.ts --check   exit 1 if an output is out of date or any invariant fails: the build is
 //                                       deterministic and reads nothing private; every quote in README.md and
@@ -23,8 +24,15 @@
 //                                       no middot chains outside the verbatim quotes; every figure draws its whole
 //                                       graph or script with its evidence and keeps 11px words at 320px (verifyFigures)
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const started = new Date();
+const preview = process.argv.includes("--preview");
+const check = process.argv.includes("--check");
+if (preview && check) throw new Error("Choose either --preview or --check");
 const ROOT = resolve(import.meta.dirname, "..");
 // No private data: the docs come from a clean checkout alone. Before any module loads, every home the code knows
 // (HOME, LOG_HOME, REXCEL_HOME, LOG_INSTANCE) points at a folder that doesn't exist, so a read of log.sqlite, an
@@ -667,7 +675,6 @@ function proseProvenance(text: string, passages: readonly CanonicalPassage[] = C
 
 const html = buildHtml().replace(/[ \t]+$/gm, "");
 const mapSvg = codemodeMapSvg();
-const check = process.argv.includes("--check");
 // Keep deep links valid as the schema, modules and guide content change.
 const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
 const targets = new Set<string>();
@@ -811,7 +818,7 @@ function privateReads(): string[] {
 	return out;
 }
 
-if (check) {
+if (check || preview) {
 	const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 	const again = buildHtml().replace(/[ \t]+$/gm, "");
 	const problems = [
@@ -829,13 +836,22 @@ if (check) {
 	];
 	for (const p of problems) console.error(`docs check: ${p}`);
 	if (problems.length) process.exitCode = 1;
-	else
+	else if (preview) {
+		// Snapshot the exact bytes we validated. Never touch the checkout or reuse an earlier preview.
+		const dir = mkdtempSync(join(tmpdir(), "log-docs-"));
+		const page = join(dir, "index.html");
+		writeFileSync(join(dir, "codemode-map.svg"), mapSvg);
+		writeFileSync(page, html);
+		console.log(JSON.stringify({
+			started, ready: new Date(), url: pathToFileURL(page).href, sha256: sha(html),
+		}));
+	} else
 		console.log(
 			`docs check: deterministic (sha256 ${sha(html).slice(0, 12)}), no private reads, quotes faithful, ${REQUIRED_ANCHORS.length} anchors, ` +
 				`${TEACH_FIGURES.length} teach and ${CIRCUIT_FIGS.length} circuit figures verified`,
 		);
 }
-for (const out of outputs) {
+if (!preview) for (const out of outputs) {
 	const rel = relative(ROOT, out.path);
 	const current = existsSync(out.path) ? readFileSync(out.path, "utf8") : "";
 	if (current === out.content) {
