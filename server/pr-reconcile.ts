@@ -8,8 +8,10 @@ import {
 	DEFAULT_PR_OVERDUE_MS,
 	normalizeRepo,
 	prKey,
+	prTransitionKey,
 	reconcilePrs,
 	type PrAction,
+	type PrActionKind,
 	type PrObservation,
 	type ReconcilePrsOptions,
 	type TodoItem,
@@ -294,7 +296,9 @@ export const createGithubPrReader = ({
 	exec?: ExecCommand;
 	log?: (s: string) => void;
 } = {}): GithubPrReader => {
-	const cache = new Map<string, { at: number; obs: PrObservation[] }>();
+	// Cache tracks only last successful fetch timestamp per repo (throttle only).
+	// Never caches or replays stale observations on TTL hits or failed refreshes so newer worker/manual/merge state can never be reverted.
+	const lastFetchedAt = new Map<string, number>();
 
 	const fetchOne = async (repo: string, number: number): Promise<PrObservation | undefined> => {
 		const norm = normalizeRepo(repo);
@@ -320,18 +324,9 @@ export const createGithubPrReader = ({
 		const seenKeys = new Set<string>();
 
 		for (const repo of uniqueRepos) {
-			const hit = cache.get(repo);
-			const fresh = hit && t - hit.at < (force ? minForceMs : ttlMs);
-			if (fresh) {
-				for (const o of hit.obs) {
-					const k = prKey(o.repo, o.number);
-					if (!seenKeys.has(k)) {
-						seenKeys.add(k);
-						out.push(o);
-					}
-				}
-				continue;
-			}
+			const prevAt = lastFetchedAt.get(repo);
+			const fresh = prevAt !== undefined && t - prevAt < (force ? minForceMs : ttlMs);
+			if (fresh) continue;
 			try {
 				const { stdout } = await exec(
 					"gh",
@@ -347,7 +342,7 @@ export const createGithubPrReader = ({
 					const closed = await fetchOne(repo, m.number);
 					if (closed) mapped.push(closed);
 				}
-				cache.set(repo, { at: t, obs: mapped });
+				lastFetchedAt.set(repo, t);
 				for (const o of mapped) {
 					const k = prKey(o.repo, o.number);
 					if (!seenKeys.has(k)) {
@@ -357,15 +352,6 @@ export const createGithubPrReader = ({
 				}
 			} catch (e) {
 				log(`log: pr-reconcile gh pr list ${repo} skipped (${e instanceof Error ? e.message : String(e)})`);
-				if (hit) {
-					for (const o of hit.obs) {
-						const k = prKey(o.repo, o.number);
-						if (!seenKeys.has(k)) {
-							seenKeys.add(k);
-							out.push(o);
-						}
-					}
-				}
 			}
 		}
 		return out;
@@ -386,24 +372,59 @@ export const prIntentEventId = (action: Pick<PrAction, "repo" | "number" | "head
 	return action.kind === "overdue" ? `${base}:overdue` : base;
 };
 
-const toKnownShortKeys = (eventIds: ReadonlySet<string>): Set<string> => {
+const PR_KEY_USES_FULL_SHA = prTransitionKey({
+	repo: "a/b",
+	number: 1,
+	head: "0123456789abcdef",
+	state: "open",
+}).includes("0123456789abcdef");
+
+const toKnownUnknownKeys = (eventIds: ReadonlySet<string>): Set<string> => {
 	const out = new Set<string>(eventIds);
-	for (const id of eventIds) {
-		const m = /^([^#]+#\d+)@([0-9a-f]{8,40})(:.*)$/i.exec(id);
-		if (m) out.add(`${m[1]}@${m[2].slice(0, 7).toLowerCase()}${m[3]}`);
+	if (!PR_KEY_USES_FULL_SHA) {
+		for (const id of eventIds) {
+			const m = /^([^#]+#\d+)@([0-9a-f]{8,40})(:.*)$/i.exec(id);
+			if (m) out.add(`${m[1]}@${m[2].slice(0, 7).toLowerCase()}${m[3]}`);
+		}
 	}
 	return out;
 };
 
-export const encodePrIntentNote = (target: number, text: string): string =>
-	JSON.stringify({ target, text });
+export interface PrIntentNoteMeta {
+	todoId?: string;
+	prKey?: string;
+	transitionKey?: string;
+	kind?: PrActionKind;
+}
 
-export const decodePrIntentNote = (raw: string | null, fallbackTarget: number): { target: number; text: string } => {
+export const encodePrIntentNote = (target: number, text: string, meta?: PrIntentNoteMeta): string =>
+	JSON.stringify({
+		target,
+		text,
+		...(meta?.todoId ? { todoId: meta.todoId } : {}),
+		...(meta?.prKey ? { prKey: meta.prKey } : {}),
+		...(meta?.transitionKey ? { transitionKey: meta.transitionKey } : {}),
+		...(meta?.kind ? { kind: meta.kind } : {}),
+	});
+
+export const decodePrIntentNote = (
+	raw: string | null,
+	fallbackTarget: number,
+): { target: number; text: string } & PrIntentNoteMeta => {
 	if (!raw) return { target: fallbackTarget, text: "" };
 	try {
-		const parsed = JSON.parse(raw) as { target?: unknown; text?: unknown };
+		const parsed = JSON.parse(raw) as Record<string, unknown>;
 		if (typeof parsed.target === "number" && typeof parsed.text === "string") {
-			return { target: parsed.target, text: parsed.text };
+			return {
+				target: parsed.target,
+				text: parsed.text,
+				...(typeof parsed.todoId === "string" ? { todoId: parsed.todoId } : {}),
+				...(typeof parsed.prKey === "string" ? { prKey: parsed.prKey } : {}),
+				...(typeof parsed.transitionKey === "string" ? { transitionKey: parsed.transitionKey } : {}),
+				...(parsed.kind === "handoff" || parsed.kind === "overdue" || parsed.kind === "unknown-owner"
+					? { kind: parsed.kind }
+					: {}),
+			};
 		}
 	} catch {}
 	return { target: fallbackTarget, text: raw };
@@ -422,11 +443,51 @@ export const stagePrActions = async (
 		const already = await retryBusy(() => store.seen(PR_INTENT_LISTENER_ID, eventId));
 		if (already) continue;
 		const reqId = listenerRequestId(PR_INTENT_LISTENER_ID, target, eventId);
-		const note = encodePrIntentNote(target, `[event · pr] ${a.text}`);
+		const note = encodePrIntentNote(target, `[event · pr] ${a.text}`, {
+			todoId: a.todoId,
+			prKey: prKey(a.repo, a.number),
+			transitionKey: a.key,
+			kind: a.kind,
+		});
 		await retryBusy(() => store.stage(PR_INTENT_LISTENER_ID, eventId, now, note, reqId));
 		staged++;
 	}
 	return staged;
+};
+
+// Reconcile any leftover two-phase prepared intents (matched = 3) from a prior crash:
+// - If Todos committed the corresponding notifiedKey / escalatedAt, promote 3 -> 2 for durable delivery.
+// - Otherwise (crash before commit or aborted CAS), cancel/delete the prepared row so zero stale delivery occurs.
+export const reconcilePreparedPrIntents = async (
+	store: ListenerStore,
+	rootId: number,
+	readTodos: () => TodoItem[],
+): Promise<{ promoted: number; cancelled: number }> => {
+	const prepared = await retryBusy(() => store.prepared(PR_INTENT_LISTENER_ID));
+	if (!prepared.length) return { promoted: 0, cancelled: 0 };
+	const items = readTodos();
+	const byId = new Map(items.map((t) => [t.id, t]));
+	let promoted = 0;
+	let cancelled = 0;
+	for (const item of prepared) {
+		const decoded = decodePrIntentNote(item.note, rootId);
+		const todo = decoded.todoId ? byId.get(decoded.todoId) : undefined;
+		const pr = todo?.prs?.find((p) => prKey(p.repo, p.number) === decoded.prKey);
+		const committed = Boolean(
+			pr &&
+				(decoded.kind === "overdue"
+					? pr.escalatedAt != null
+					: decoded.transitionKey !== undefined && pr.notifiedKey === decoded.transitionKey),
+		);
+		if (committed) {
+			await retryBusy(() => store.promote(PR_INTENT_LISTENER_ID, item.event_id));
+			promoted++;
+		} else {
+			await retryBusy(() => store.cancel(PR_INTENT_LISTENER_ID, item.event_id));
+			cancelled++;
+		}
+	}
+	return { promoted, cancelled };
 };
 
 export const deliverPendingPrIntents = async (
@@ -504,41 +565,118 @@ export const createPrReconciler = ({
 }): PrReconciler => {
 	let busy = false;
 
+	const MAX_CAS_ATTEMPTS = 4;
+
 	const applyAndDeliver = async (observations: readonly PrObservation[]): Promise<{ changed: boolean; actions: PrAction[] }> => {
 		const t = now();
-		const knownUnknownKeys = toKnownShortKeys(await retryBusy(() => store.knownEvents(PR_INTENT_LISTENER_ID)));
+		// Resolve any leftover prepared intents from an earlier crash before reconciling new transitions.
+		await reconcilePreparedPrIntents(store, rootId, readTodos);
+		const knownUnknownKeys = toKnownUnknownKeys(await retryBusy(() => store.knownEvents(PR_INTENT_LISTENER_ID)));
 		const opts: ReconcilePrsOptions = {
 			now: t,
 			overdueMs,
 			knownUnknownKeys,
 			...(triageTarget !== undefined ? { triageTarget } : {}),
 		};
-		// Stage durable pending intents (keyed by full SHA + transition) BEFORE committing notifiedKey/escalatedAt
-		// into Todos so a crash between todo commit and delivery can never lose the handoff.
-		const preview = reconcilePrs(readTodos(), observations, opts);
-		if (preview.actions.length) {
-			await stagePrActions(store, preview.actions, rootId, t);
-		}
-		let actions: PrAction[] = [];
+
+		let snapshot = readTodos();
+		let committedActions: PrAction[] = [];
 		let changed = false;
-		await commitTodos((current) => {
-			const r = reconcilePrs(current, observations, opts);
-			actions = r.actions;
-			changed = r.changed;
-			const prevMap = new Map(current.map((item) => [item.id, JSON.stringify(item)]));
-			const changedIds = r.changed
-				? r.items.filter((item) => prevMap.get(item.id) !== JSON.stringify(item)).map((item) => item.id)
-				: [];
-			return { items: r.items, changed: r.changed, changedIds };
-		});
-		if (actions.length) {
-			await stagePrActions(store, actions, rootId, t);
+
+		for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
+			// Phase 1: Preview against current snapshot and prepare todo-linked intents (matched = 3, NOT deliverable yet)
+			// bound to the exact expected (eventId, targetThread, text).
+			const preview = reconcilePrs(snapshot, observations, opts);
+			const preparedMap = new Map<string, { target: number; text: string; newlyPrepared: boolean }>();
+			for (const a of preview.actions) {
+				if (!a.todoId) continue;
+				const eventId = prIntentEventId(a);
+				const target = prTargetThread(a.target, rootId);
+				const text = `[event · pr] ${a.text}`;
+				const reqId = listenerRequestId(PR_INTENT_LISTENER_ID, target, eventId);
+				const note = encodePrIntentNote(target, text, {
+					todoId: a.todoId,
+					prKey: prKey(a.repo, a.number),
+					transitionKey: a.key,
+					kind: a.kind,
+				});
+				const newlyPrepared = await retryBusy(() => store.prepare(PR_INTENT_LISTENER_ID, eventId, t, note, reqId));
+				preparedMap.set(eventId, { target, text, newlyPrepared });
+			}
+
+			// Phase 2: CAS-guarded commit into Todos. If any todo-linked action's owner/target, text, or eventId
+			// diverged from Phase 1's prepared intent (e.g. owner reassigned concurrently), abort commit without
+			// consuming notifiedKey/escalatedAt, cancel the stale prepared rows, and retry against the fresh snapshot.
+			let casMismatch = false;
+			let attemptActions: PrAction[] = [];
+			let attemptChanged = false;
+			let latestSnapshot = snapshot;
+
+			await commitTodos((current) => {
+				latestSnapshot = current;
+				const r = reconcilePrs(current, observations, opts);
+				for (const a of r.actions) {
+					if (!a.todoId) continue;
+					const eventId = prIntentEventId(a);
+					const expected = preparedMap.get(eventId);
+					const target = prTargetThread(a.target, rootId);
+					const text = `[event · pr] ${a.text}`;
+					if (!expected || expected.target !== target || expected.text !== text) {
+						casMismatch = true;
+						return { items: current, changed: false, changedIds: [] };
+					}
+				}
+				attemptActions = r.actions;
+				attemptChanged = r.changed;
+				const prevMap = new Map(current.map((item) => [item.id, JSON.stringify(item)]));
+				const changedIds = r.changed
+					? r.items.filter((item) => prevMap.get(item.id) !== JSON.stringify(item)).map((item) => item.id)
+					: [];
+				return { items: r.items, changed: r.changed, changedIds };
+			});
+
+			if (casMismatch) {
+				for (const [eventId, info] of preparedMap) {
+					if (info.newlyPrepared) await retryBusy(() => store.cancel(PR_INTENT_LISTENER_ID, eventId));
+				}
+				snapshot = latestSnapshot;
+				continue;
+			}
+
+			// Phase 3: Commit succeeded — promote committed todo-linked intents (3 -> 2), cancel any unused preview rows,
+			// and stage unlinked (non-Todo-mutating) unknown-owner actions directly at matched = 2.
+			const committedLinkedIds = new Set<string>();
+			const unlinkedActions: PrAction[] = [];
+			for (const a of attemptActions) {
+				if (a.todoId) {
+					const eventId = prIntentEventId(a);
+					committedLinkedIds.add(eventId);
+					await retryBusy(() => store.promote(PR_INTENT_LISTENER_ID, eventId));
+				} else {
+					unlinkedActions.push(a);
+				}
+			}
+			for (const [eventId, info] of preparedMap) {
+				if (info.newlyPrepared && !committedLinkedIds.has(eventId)) {
+					await retryBusy(() => store.cancel(PR_INTENT_LISTENER_ID, eventId));
+				}
+			}
+			if (unlinkedActions.length) {
+				await stagePrActions(store, unlinkedActions, rootId, t);
+			}
+			committedActions = attemptActions;
+			changed = attemptChanged;
+			break;
 		}
+
 		await deliverPendingPrIntents(store, rootId, deliver, log);
-		return { changed, actions };
+		return { changed, actions: committedActions };
 	};
 
-	const drainPending = () => deliverPendingPrIntents(store, rootId, deliver, log);
+	const drainPending = async () => {
+		await reconcilePreparedPrIntents(store, rootId, readTodos);
+		return deliverPendingPrIntents(store, rootId, deliver, log);
+	};
 
 	const onJobDone = async (job: JobPrReceipt): Promise<{ changed: boolean; actions: PrAction[] }> => {
 		if (job.outcome && job.outcome !== "DONE") return { changed: false, actions: [] };
