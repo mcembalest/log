@@ -37,6 +37,9 @@ export interface MeshClientGrant {
 	threads: number[];
 	send: number[];
 	readOnly: boolean;
+	tier?: "scoped" | "principal-admin";
+	allThreads?: boolean;
+	allSend?: boolean;
 }
 
 export interface MeshAccountSpec {
@@ -251,9 +254,20 @@ export const readMcpClients = (home: string): MeshClientGrant[] => {
 			const r = row as Record<string, unknown>;
 			const id = String(r.principal ?? r.app ?? r.client ?? r.name ?? r.id ?? "").trim();
 			if (!id) continue;
+			const tier = r.tier === "principal-admin" ? "principal-admin" : "scoped";
+			const allThreads = tier === "principal-admin" || r.threads === "*";
+			const allSend = tier === "principal-admin" || r.send === "*";
 			const threads = Array.isArray(r.threads) ? r.threads.map(Number).filter(Number.isInteger) : [];
 			const send = Array.isArray(r.send) ? r.send.map(Number).filter(Number.isInteger) : [];
-			out.push({ id, threads, send, readOnly: send.length === 0 });
+			out.push({
+				id,
+				threads,
+				send,
+				readOnly: !allSend && send.length === 0,
+				...(tier === "principal-admin" ? { tier } : {}),
+				...(allThreads ? { allThreads: true } : {}),
+				...(allSend ? { allSend: true } : {}),
+			});
 		}
 		return out;
 	} catch {

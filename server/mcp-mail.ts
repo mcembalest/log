@@ -166,6 +166,7 @@ export async function mailbox(
 	input: z.output<typeof receipt> | z.output<typeof message> | z.output<typeof messageWithAttachments>,
 	authorize: () => void,
 	attachCtx?: MailboxAttachmentContext,
+	opts?: { whenBusy?: "followUp" | "steer" },
 ) {
 	const a = receipt.parse({ thread: input.thread, nonce: input.nonce });
 	if (conv.id !== a.thread) throw Error();
@@ -290,7 +291,7 @@ export async function mailbox(
 			const by = "MCP app " + app + " / " + parsed.kind + (parsed.replyTo ? " to entry " + parsed.replyTo : "");
 			const result = await submitOnce(
 				conv,
-				{ ...thirdInput(parsed.text, by, Date.now(), storedAttachments), whenBusy: "followUp" },
+				{ ...thirdInput(parsed.text, by, Date.now(), storedAttachments), whenBusy: opts?.whenBusy ?? "followUp" },
 				{ scope, sender: app, nonce: parsed.nonce, payload: idempotencyPayload, ctx, authorize: reauthorizeAll },
 			);
 			if (result.status === "conflict") return { acceptance: "conflict" };

@@ -850,9 +850,13 @@ export const sheaf = ({
 						.map(([thread, v]) => ({ thread, count: v.count, lastAt: v.lastAt, ...(v.preview ? { preview: v.preview } : {}) }))
 						.sort((a, b) => b.lastAt - a.lastAt)
 				: [];
-			const grantedThreads = [...new Set(g.threads.filter((tid) => known.has(tid)))];
+			const grantedThreads = g.allThreads
+				? [...known]
+				: [...new Set(g.threads.filter((tid) => known.has(tid)))];
 			const readSet = new Set(grantedThreads);
-			const grantedSend = [...new Set(g.send.filter((tid) => readSet.has(tid)))];
+			const grantedSend = g.allSend
+				? [...readSet]
+				: [...new Set(g.send.filter((tid) => readSet.has(tid)))];
 			const historicalThreads = evidence.map((e) => e.thread).filter((tid) => !readSet.has(tid));
 			const currentEvidenceCount = evidence.filter((e) => readSet.has(e.thread)).reduce((sum, e) => sum + e.count, 0);
 			const eventCount = evidence.reduce((sum, e) => sum + e.count, 0);
@@ -862,8 +866,8 @@ export const sheaf = ({
 				id: g.id,
 				label: g.id,
 				kind: "mcp",
-				status: grantedThreads.length === 0 ? "historical" : currentEvidenceCount > 0 ? "connected" : "scoped",
-				readOnly: grantedSend.length === 0,
+				status: (!g.allThreads && grantedThreads.length === 0) ? "historical" : currentEvidenceCount > 0 ? "connected" : "scoped",
+				readOnly: g.readOnly && grantedSend.length === 0,
 				threads: grantedThreads,
 				send: grantedSend,
 				historicalThreads,
