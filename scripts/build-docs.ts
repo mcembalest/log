@@ -395,6 +395,7 @@ const buildHtml = (): string => {
  ${heading("codemode-replay", "Durable execution and replay")}
  ${circuitFig("fig-replay", CIRCUITS.replay)}
  ${source("harness/codemode.ts")}
+ <span id="codemode-live-wiring"></span>
  ${heading("codemode-pilot", "Parsed from a script")}
  ${(CIRCUIT_FIGS.push({ id: "pilot-codemode", spec: CIRCUITS.pilot }), codemodeFigure(repo))}
  ${source("scripts/docs/pilot.ts")}
@@ -515,7 +516,7 @@ const buildHtml = (): string => {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log — Documentation</title><link rel="icon" href="${logo}">
 <style>${read("scripts/docs/style.css")}
-${read("web/src/components/circuit-styles.css")}</style><noscript><style>main section[hidden] { display: block; }</style></noscript></head>
+${read("web/src/components/circuit-styles.css")}</style><noscript><style>main section[hidden] { display: block; } .fig-views { display: none; }</style></noscript></head>
 <body>
 <header><div class="wrap">
 <button id="menu" aria-label="Toggle navigation" aria-expanded="false">☰</button>
@@ -719,7 +720,7 @@ const REQUIRED_ANCHORS = [
 	"introduction", "system-map", "quickstart", "architecture", "codemode", "activity", "models",
 	"view-room-artifact", "view-thread-worker", "view-pi-vs-durable", "view-mcp-rex-tailscale",
 	"codemode-context-boundary", "codemode-parallel", "codemode-sql", "codemode-system-one", "classify", "codemode-branch",
-	"codemode-recursive", "codemode-replay", "codemode-pilot", "pilot-whole", "pilot-codemode",
+	"codemode-recursive", "codemode-replay", "codemode-pilot", "codemode-live-wiring", "pilot-whole", "pilot-codemode",
 	...Object.keys(GROUPS).map((g) => "cfg-" + g),
 	...SUBSYSTEMS.map((s) => "mod-" + s.id),
 ];

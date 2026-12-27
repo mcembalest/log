@@ -28,7 +28,7 @@ import {
 } from "../../web/src/components/teach/scene.ts";
 import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "../../web/src/lib/js-dataflow.ts";
 import { layoutCircuit, nodeDepthVariant, renderedMultiplicity, type CircuitLayout } from "../../web/src/lib/dataflow-layout.ts";
-import { measurePlan, multiplicityGeometry, SQL_DIMS, SYS1_DIMS, sys1HeadGrid } from "../../web/src/lib/circuit-geometry.ts";
+import { boundaryShape, laneLabels, measurePlan, multiplicityGeometry, SQL_DIMS, SYS1_DIMS, sys1HeadGrid, TRAP_INSET, trapezoidPath } from "../../web/src/lib/circuit-geometry.ts";
 import { multiplicityTag } from "../../web/src/lib/js-dataflow-runtime.ts";
 import type { CodemodeCall, Sys1Fanout } from "../../web/src/lib/js-dataflow-types.ts";
 import type { SqlPlan, SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
@@ -45,14 +45,28 @@ export const noMiddot = (s: string) => s.replace(/\s*·\s*/g, ", ");
 export const NARROW_VIEWPORT = 320;
 export const frameAt = (viewport: number) => Math.floor(viewport * 0.91) - 2;
 
-const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: string, legiblePx: number, details: string, caption?: string) =>
-	`<figure class="fig" id="${id}" data-fig="${kind}" data-legible-px="${legiblePx}">` +
-	// The wide drawing only where its smallest word is at least 11px; the ladder everywhere else.
-	`<style>@container (min-width: ${legiblePx}px) { #${id} .fig-wide { display: block; } #${id} .fig-narrow { display: none; } }</style>` +
-	`<div class="fig-wide">${wide}</div><div class="fig-narrow">${narrow}</div>` +
-	details +
-	(caption ? `<figcaption>${esc(caption)}</figcaption>` : "") +
-	`</figure>`;
+// A Code Mode figure also shows its script: a header bar of Both | Diagram | Code toggles (client.js flips data-mode),
+// the source left of the diagram in Both on a wide screen, stacked on a narrow one, each alone at full width otherwise.
+export type FigureCode = { label: string; source: string };
+export const FIGURE_VIEWS = ["both", "diagram", "code"] as const;
+
+const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: string, legiblePx: number, details: string, caption?: string, code?: FigureCode) => {
+	// The wide drawing only where its smallest word is at least 11px (measured on its own pane); the ladder elsewhere.
+	const drawing = `<div class="fig-wide">${wide}</div><div class="fig-narrow">${narrow}</div>`;
+	const body = code
+		? `<div class="fig-bar"><span class="fig-bar-label">${esc(code.label)}</span><div class="fig-views" role="group" aria-label="Show">` +
+			FIGURE_VIEWS.map((v) => `<button type="button" data-view="${v}" aria-pressed="${v === "both"}">${v[0].toUpperCase()}${v.slice(1)}</button>`).join("") +
+			`</div></div><div class="fig-split"><div class="fig-pane-code" data-pane="code"><pre><code>${esc(code.source)}</code></pre></div><div class="fig-pane-diagram" data-pane="diagram">${drawing}</div></div>`
+		: drawing;
+	return (
+		`<figure class="fig" id="${id}" data-fig="${kind}" data-legible-px="${legiblePx}"${code ? ' data-mode="both"' : ""}>` +
+		`<style>@container (min-width: ${legiblePx}px) { #${id} .fig-wide { display: block; } #${id} .fig-narrow { display: none; } }</style>` +
+		body +
+		details +
+		(caption ? `<figcaption>${esc(caption)}</figcaption>` : "") +
+		`</figure>`
+	);
+};
 
 const repoLink = (repo: string, pin: string) => {
 	const [file, sym] = pin.split(/[#:]/);
@@ -313,13 +327,19 @@ const pathPoints = (d: string): [number, number][] => {
 
 function nodeSvg(p: CircuitLayout["placedNodes"][number], loopHasEnclosure: boolean): string {
 	const n = p.node;
-	const { x, y, w, h } = p;
+	// The front box: depth pads (padR, padT: sequential tiers, tensor slabs) sit up-right of it, the width tray
+	// (padB: parallel lanes, sparse slots) under it, exactly as the app's renderers read a placed node.
+	const x = p.x;
+	const y = p.y + p.padT;
+	const w = p.w - p.padR;
+	const h = p.h - p.padT - p.padB;
 	const r = role(n);
 	const spec = renderedMultiplicity(n, loopHasEnclosure);
-	const geom = multiplicityGeometry(spec, w, h, nodeDepthVariant(n));
+	const geom = multiplicityGeometry(spec, w, h, nodeDepthVariant(n), laneLabels(n.batchCalls));
+	const shape = boundaryShape(n.opClass);
 	const out: string[] = [];
 	out.push(
-		`<g data-node="${esc(n.id)}" data-kind="${n.kind}" data-role="${r}" data-effect="${effectOf(n)}" data-line="${n.line}"${spec ? ` data-multiplicity="${spec.kind}"` : ""}${statusOf(n) ? ` data-status="${statusOf(n)}"` : ""}>`,
+		`<g data-node="${esc(n.id)}" data-kind="${n.kind}" data-role="${r}" data-effect="${effectOf(n)}" data-line="${n.line}"${spec ? ` data-multiplicity="${spec.kind}"` : ""}${shape ? ` data-shape="${shape === "widen" ? "scatter" : "gather"}"` : ""}${statusOf(n) ? ` data-status="${statusOf(n)}"` : ""}>`,
 	);
 	if (geom) {
 		for (const pl of [...geom.plates].reverse()) {
@@ -334,12 +354,6 @@ function nodeSvg(p: CircuitLayout["placedNodes"][number], loopHasEnclosure: bool
 			for (let i = 1; i < L.rows; i++) lines.push(`M${n2(x + L.x)},${n2(y + L.y + i * L.cell)} H${n2(x + L.x + L.w)}`);
 			for (let i = 1; i < L.cols; i++) lines.push(`M${n2(x + L.x + i * L.cell)},${n2(y + L.y)} V${n2(y + L.y + L.h)}`);
 			if (lines.length) out.push(`<path d="${lines.join(" ")}" class="cx-lattice" stroke-width="0.6"/>`);
-		}
-		if (geom.bracket) {
-			const b = geom.bracket;
-			const mid = y + (b.y0 + b.y1) / 2;
-			out.push(`<path d="M${n2(x + b.x - 3)},${n2(y + b.y0)} H${n2(x + b.x)} V${n2(y + b.y1)} H${n2(x + b.x - 3)}" class="cx-mark" stroke-width="1.1"/>`);
-			out.push(`<circle cx="${n2(x + b.x)}" cy="${n2(mid)}" r="3" class="cx-mark cx-f-surface" stroke-width="1"/>`);
 		}
 		if (spec?.kind === "sequential")
 			geom.plates.forEach((pl, i) => {
@@ -356,14 +370,31 @@ function nodeSvg(p: CircuitLayout["placedNodes"][number], loopHasEnclosure: bool
 			const fx = x + w + last.dx + 4;
 			out.push(`<path d="M${n2(fx)},${n2(y + h - 6)} C${n2(fx + 10)},${n2(y + h - 6)} ${n2(fx + 10)},${n2(y - last.dy + 6)} ${n2(fx)},${n2(y - last.dy + 6)}" class="cx-relay" stroke-width="1.2" stroke-dasharray="3 2"/>`);
 		}
-		if (geom.gate) {
-			const { cx, cy, r: gr } = geom.gate;
-			out.push(`<path d="M${n2(x + cx)},${n2(y + cy - gr - 1)} L${n2(x + cx + gr + 1)},${n2(y + cy)} L${n2(x + cx)},${n2(y + cy + gr + 1)} L${n2(x + cx - gr - 1)},${n2(y + cy)} Z" class="cx-mark-fill"/>`);
-		}
 		for (const f of geom.frames ?? []) out.push(`<rect x="${n2(x + f.x)}" y="${n2(y + f.y)}" width="${n2(f.w)}" height="${n2(f.h)}" rx="2" class="cx-mark" stroke-width="0.9"/>`);
+		// Width primitives: side-by-side lane / slot cards hung under the box (text only where a word fits whole)
+		for (const l of geom.lanes ?? []) {
+			const lx = x + l.x;
+			const ly = y + l.y;
+			const ghost = spec?.kind === "sparse" && !l.lit;
+			if (!l.ellipsis) out.push(`<path d="M${n2(lx + l.w / 2)},${n2(y + h)} V${n2(ly)}" class="cx-lane-comb${ghost ? " cx-lane-comb-ghost" : ""}" stroke-width="1"/>`);
+			const cls = ["cx-lane", l.ellipsis && "cx-lane-ellipsis", ghost && "cx-lane-ghost", spec?.kind === "sparse" && l.lit && "cx-lane-lit"].filter(Boolean).join(" ");
+			out.push(`<rect x="${n2(lx)}" y="${n2(ly)}" width="${n2(l.w)}" height="${n2(l.h)}" rx="3" class="${cls}" stroke-width="1" data-lane="${l.ellipsis ? "ellipsis" : l.k}"${spec?.kind === "sparse" ? ` data-lit="${l.lit}"` : ""}/>`);
+			const word = spec?.kind === "sparse" ? "" : fit(l.label, l.w + 6);
+			if (word && !(word.endsWith("…") && word.length < 3))
+				out.push(`<text x="${n2(lx + l.w / 2)}" y="${n2(ly + l.h / 2 + FONT * 0.35)}" font-size="${FONT}" text-anchor="middle" class="${l.ellipsis ? "cx-lane-ellipsis-text" : "cx-lane-text"} cx-mono">${esc(word)}</text>`);
+		}
 	}
-	out.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="8" class="cx-f-surface"/>`);
-	out.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="${n.kind === "tool" ? 1.4 : 1}"${n.kind === "loop" ? ' stroke-dasharray="4 3"' : ""}/>`);
+	if (shape) {
+		out.push(`<path d="${trapezoidPath(shape, x, y, w, h, TRAP_INSET)}" class="cx-f-surface"/>`);
+		out.push(`<path d="${trapezoidPath(shape, x, y, w, h, TRAP_INSET)}" class="cx-trap cx-s-role" stroke-width="1.3"/>`);
+	} else {
+		out.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="8" class="cx-f-surface"/>`);
+		out.push(`<rect x="${n2(x)}" y="${n2(y)}" width="${n2(w)}" height="${n2(h)}" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="${n.kind === "tool" ? 1.4 : 1}"${n.kind === "loop" ? ' stroke-dasharray="4 3"' : ""}/>`);
+	}
+	if (geom?.gate) {
+		const { cx, cy, r: gr } = geom.gate;
+		out.push(`<path d="M${n2(x + cx)},${n2(y + cy - gr)} L${n2(x + cx + gr)},${n2(y + cy)} L${n2(x + cx)},${n2(y + cy + gr)} L${n2(x + cx - gr)},${n2(y + cy)} Z" class="cx-gate" stroke-width="1"/>`);
+	}
 	const tag = multiplicityTag(spec);
 	const sqlPlan = n.call?.sqlPlan ?? n.sqlPlan;
 	const fan = n.call?.sys1Fanout;
@@ -377,9 +408,11 @@ function nodeSvg(p: CircuitLayout["placedNodes"][number], loopHasEnclosure: bool
 		else if (tag) lines.push(tag);
 		if (statusOf(n)) lines.push(n.call?.error ? "interrupted" : (statusOf(n) as string));
 		const room = Math.max(1, Math.floor((h - 8) / 16));
+		// A trapezoid's words keep to its narrow side
+		const tw = shape ? w - 2 * TRAP_INSET : w;
 		lines.slice(0, room).forEach((t, i) => {
 			const ty = y + (room === 1 ? h / 2 + FONT * 0.35 : 18 + i * 16);
-			out.push(`<text x="${n2(x + w / 2)}" y="${n2(ty)}" font-size="${FONT}" text-anchor="middle" class="${i ? (statusOf(n) && i === lines.length - 1 ? "cx-f-role cx-mono" : "cx-f-muted cx-mono") : "cx-f-ink"}"${i ? "" : ' font-weight="600"'}>${esc(fit(t, w))}</text>`);
+			out.push(`<text x="${n2(x + w / 2)}" y="${n2(ty)}" font-size="${FONT}" text-anchor="middle" class="${i ? (statusOf(n) && i === lines.length - 1 ? "cx-f-role cx-mono" : "cx-f-muted cx-mono") : "cx-f-ink"}"${i ? "" : ' font-weight="600"'}>${esc(fit(t, tw))}</text>`);
 		});
 	}
 	out.push(`</g>`);
@@ -480,7 +513,7 @@ export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix:
 	const id = safeId(idPrefix);
 	const xs: number[] = [];
 	const ys: number[] = [];
-	for (const p of L.placedNodes) xs.push(p.x, p.x + p.w + p.padR + 16), ys.push(p.y - p.padT - 4, p.y + p.h);
+	for (const p of L.placedNodes) xs.push(p.x, p.x + p.w + 16), ys.push(p.y - 4, p.y + p.h);
 	for (const lp of L.placedLoops) xs.push(lp.x, lp.x + lp.w), ys.push(lp.y, lp.y + lp.h);
 	for (const wr of L.wires) for (const [px, py] of pathPoints(wr.d)) xs.push(px), ys.push(py);
 	ys.push(L.retY + 18);
@@ -496,7 +529,7 @@ export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix:
 	const size = opts.standalone ? ` width="${vbW}" height="${vbH}"` : ` style="max-width: ${Math.round(vbW * 1.2)}px"`;
 	out.push(
 		`<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="log-circuit fig-circuit" viewBox="${x0} ${y0} ${vbW} ${vbH}"${size} role="img" aria-labelledby="${id}-title" data-vbw="${vbW}" data-min-font="${FONT}" data-legible-px="${legibleWidth(vbW, FONT)}">`,
-		`<title id="${id}-title">${esc(`Code Mode circuit of a ${opts.label}: ${g.nodes.length} nodes and ${L.wires.length} wires, parsed by js-dataflow.ts and laid out by dataflow-layout.ts`)}</title>`,
+		`<title id="${id}-title">${esc(`Code Mode circuit of a ${opts.label}: ${g.nodes.length} nodes and ${new Set(L.wires.map((w) => w.id.split("~")[0])).size} wires, parsed by js-dataflow.ts and laid out by dataflow-layout.ts`)}</title>`,
 	);
 	if (opts.standalone) {
 		out.push(`<style>${opts.standalone}</style>`, `<rect x="${x0}" y="${y0}" width="${vbW}" height="${vbH}" rx="12" class="cx-f-surface cx-s-border" stroke-width="1"/>`);
@@ -511,7 +544,7 @@ export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix:
 		const from = byId.get(wr.from);
 		const r = wr.kind === "return" ? "return" : wr.kind === "effect" || wr.kind === "control" ? "gate" : from && (role(from) === "sys1" || role(from) === "sys2") ? "model" : "structure";
 		out.push(
-			`<g data-wire="${esc(wr.id)}" data-from="${esc(wr.from)}" data-to="${esc(wr.to)}" data-kind="${wr.kind}"><path d="${esc(wr.d)}" class="cx-wire" data-role="${r}" fill="none" stroke-width="${n2(wr.strokeW)}"${wr.kind === "effect" || wr.dashed ? ' stroke-dasharray="3 3"' : ""}${wr.kind === "effect" ? ' stroke-opacity="0.5"' : ""}/>` +
+			`<g data-wire="${esc(wr.id)}" data-from="${esc(wr.from)}" data-to="${esc(wr.to)}" data-kind="${wr.kind}"${wr.strand ? ` data-strand="${wr.strand}"` : ""}><path d="${esc(wr.d)}" class="cx-wire" data-role="${wr.strand === "ghost" ? "gate" : wr.strand ? (r === "gate" ? "structure" : r) : r}" fill="none" stroke-width="${n2(wr.strokeW)}"${wr.kind === "effect" || wr.dashed ? ' stroke-dasharray="3 3"' : ""}${wr.kind === "effect" || wr.strand === "ghost" ? ` stroke-opacity="${wr.strand === "ghost" ? "0.35" : "0.5"}"` : ""}/>` +
 				(wr.label && wr.lx !== undefined && wr.ly !== undefined
 					? `<text x="${n2(wr.lx)}" y="${n2(wr.ly)}" font-size="${FONT}" class="cx-f-muted cx-mono fig-halo">${esc(noMiddot(wr.label))}</text>`
 					: "") +
@@ -565,11 +598,10 @@ export function circuitFigure(figId: string, spec: CircuitSpec, repo: string): s
 		.map((e) => `<li data-wire="${esc(e.id)}"><code>${esc(e.from)}</code> → <code>${esc(e.to)}</code> <span>${esc(e.kind)}${e.label ? `: ${esc(noMiddot(e.label))}` : ""}</span></li>`)
 		.join("");
 	const details =
-		`<details class="fig-details"><summary>Nodes, wires and source (${g.nodes.length} nodes, ${g.edges.length} wires)</summary>` +
+		`<details class="fig-details"><summary>Nodes and wires (${g.nodes.length} nodes, ${g.edges.length} wires)</summary>` +
 		`<h3>Nodes</h3><ol class="fig-list">${nodes}</ol><h3>Wires</h3><ul class="fig-list">${wires}</ul>` +
-		`<h3>Source</h3><pre><code>${esc(spec.script)}</code></pre>` +
 		`<p class="fig-pins">${repoLink(repo, "web/src/lib/js-dataflow.ts#buildJsDataflow")} ${repoLink(repo, "web/src/lib/dataflow-layout.ts#layoutCircuit")} ${repoLink(repo, "web/src/lib/circuit-geometry.ts#multiplicityGeometry")}</p></details>`;
-	return figure(figId, "circuit", svg, narrow, legibleWidth(vbW, minFont), details, spec.caption);
+	return figure(figId, "circuit", svg, narrow, legibleWidth(vbW, minFont), details, spec.caption, { label: spec.label, source: spec.script });
 }
 
 export const codemodeFigure = (repo: string) => circuitFigure("pilot-codemode", CIRCUITS.pilot, repo);
@@ -639,6 +671,11 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 	const errors: string[] = [];
 	if (!/@media \(max-width: 760px\) \{\s*\.wrap \{\s*width: 91%;/.test(styleCss)) errors.push("style.css no longer makes .wrap 91% wide under 760px: update frameAt in scripts/docs/pilot.ts");
 	if (!/figure \{[^}]*border: 1px solid/.test(styleCss)) errors.push("style.css figure border is no longer 1px: update frameAt in scripts/docs/pilot.ts");
+	// The diagram pane measures its own width for the 11px rule, Both goes side by side only from 780px, the code wraps
+	if (!/\.fig-pane-diagram \{[^}]*container-type: inline-size;/.test(styleCss)) errors.push("style.css: .fig-pane-diagram is no longer a size container (the 11px rule would measure the whole figure)");
+	if (!/@media \(min-width: 780px\) \{\s*\.fig\[data-mode="both"\] \.fig-split \{/.test(styleCss)) errors.push("style.css: Both no longer stacks below 780px");
+	if (!/\.fig-pane-code pre \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/.test(styleCss)) errors.push("style.css: the code pane no longer wraps (it would scroll sideways at 320px)");
+	for (const m of ["diagram", "code"]) if (!styleCss.includes(`.fig[data-mode="${m}"]`)) errors.push(`style.css: no ${m}-only rule`);
 	const planned = [...plan.teach.map((t) => t.id), ...plan.circuits.map((c) => c.id)];
 	const found = figureIds(html);
 	for (const id of found) if (!planned.includes(id)) errors.push(`figure ${id}: not in the plan (TEACH_FIGURES or the circuits build-docs.ts places)`);
@@ -691,6 +728,12 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 		const effects = new Set(attrAll(wide ?? "", "data-effect"));
 		for (const k of c.spec.expect.effects ?? []) if (!effects.has(k)) errors.push(`figure ${c.id}: no ${k} effect drawn`);
 		if (svgsIn(fig).length !== 2) errors.push(`figure ${c.id}: expected a wide drawing and a ladder`);
+		// The script itself, inline beside its diagram (a link to GitHub isn't showing the code), behind Both | Diagram | Code
+		if (!fig.includes(' data-mode="both"')) errors.push(`figure ${c.id}: no data-mode="both" default`);
+		for (const v of FIGURE_VIEWS) if (!new RegExp(`<button type="button" data-view="${v}" aria-pressed="${v === "both"}">`).test(fig)) errors.push(`figure ${c.id}: no ${v} toggle`);
+		const pane = /<div class="fig-pane-code" data-pane="code"><pre><code>([\s\S]*?)<\/code><\/pre><\/div>/.exec(fig)?.[1];
+		if (pane !== esc(c.spec.script)) errors.push(`figure ${c.id}: its script isn't shown inline in the code pane`);
+		if (!/<div class="fig-pane-diagram" data-pane="diagram"><div class="fig-wide">/.test(fig)) errors.push(`figure ${c.id}: no diagram pane`);
 		const cap = Number(/max-width: (\d+)px/.exec(wide ?? "")?.[1]);
 		const legible = Number(/data-legible-px="(\d+)"/.exec(fig)?.[1]);
 		if (!(cap >= legible)) errors.push(`figure ${c.id}: its wide drawing is capped at ${cap}px, under its legible ${legible}px`);

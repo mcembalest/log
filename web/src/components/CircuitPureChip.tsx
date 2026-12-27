@@ -6,9 +6,11 @@ import { cn } from "cn"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { CircuitDepthPlates } from "@/components/CircuitDepthStack"
 import { cut } from "@/components/CodemodeBox"
+import { boundaryShape, TRAP_INSET, trapezoidPath } from "@/lib/circuit-geometry"
 import { lodStrokeBoost, type CircuitLod } from "@/lib/circuit-subgraph"
+import { multiplicityTag } from "@/lib/js-dataflow-runtime"
 import type { DataflowNode } from "@/lib/js-dataflow"
-import type { PlacedNode } from "@/lib/dataflow-layout"
+import { renderedMultiplicity, type PlacedNode } from "@/lib/dataflow-layout"
 
 // Ink-first grammar: deterministic pure / join / loop chips render in monochrome ink;
 // gates (chow / branch / diff) take the alert role. All paint flows through circuit-styles.css.
@@ -91,10 +93,16 @@ export function PureChip({
   onSelect?: (node: DataflowNode, iterIndex?: number) => void
 }) {
   const { node, inPorts } = placed
-  const x = placed.x
+  // Front box: the lane tray (padB) under a parallel / sparse chip is drawn by CircuitDepthPlates
+  const bx = placed.x
   const y = placed.y + placed.padT
-  const w = placed.w - placed.padR
-  const h = placed.h - placed.padT
+  const bw = placed.w - placed.padR
+  const h = placed.h - placed.padT - placed.padB
+  // scatter widens (narrow top), gather narrows (narrow bottom): content sits inside the trapezoid's narrow side
+  const shape = boundaryShape(node.opClass)
+  const inset = shape ? Math.min(TRAP_INSET, bw * 0.2) : 0
+  const x = bx + inset
+  const w = bw - 2 * inset
   const role = pureRole(node)
   const isGate = node.kind === "gate"
   const isJoin = node.kind === "join"
@@ -113,7 +121,9 @@ export function PureChip({
         ? `×${lp.total} ${lp.ratePerSec}/s`
         : `×${lp.total}`
     : ""
-  const rightTag = full ? loopTag || (node.varName ? node.opLabel : "") : ""
+  const m = renderedMultiplicity(node)
+  const widthTag = m?.kind === "parallel-1d" || m?.kind === "sparse" ? multiplicityTag(m) : ""
+  const rightTag = full ? loopTag || widthTag || (node.varName ? node.opLabel : "") : ""
   const badgeW = Math.max(17, node.sym.length * 6.0 + 7)
   const rightBudget = Math.max(6, Math.min(18, Math.floor((w - badgeW - title.length * 5.8 - 14) / 4.7)))
   const shortRight = rightTag ? cut(rightTag, rightBudget) : ""
@@ -193,22 +203,33 @@ export function PureChip({
         />
       )}
       {standaloneDepth >= 2 && <rect x={x + 0.75} y={y + 0.75} width={w - 1.5} height={h - 1.5} rx={5} className="cx-f-surface" />}
-      <rect
-        x={x + 0.75}
-        y={y + 0.75}
-        width={w - 1.5}
-        height={h - 1.5}
-        rx={isGate ? 9 : isJoin ? 6 : 5}
-        className={cn(
-          role === "gate" ? "cx-f-alert-soft" : "cx-f-ink-soft",
-          highlighted ? "cx-s-accent" : "cx-s-role",
-          node.kind === "loop" && (live || highlighted) && "cm-loop-flow",
-          "transition-colors cx-hover-soft",
-        )}
-        strokeOpacity={highlighted ? 1 : isJoin || isGate ? 0.65 : 0.32}
-        strokeWidth={(highlighted ? 1.85 : isJoin || isGate ? 1.3 : 1.0) * sb}
-        strokeDasharray={node.kind === "loop" ? `${4 * sb} ${2.5 * sb}` : undefined}
-      />
+      {shape ? (
+        <path
+          d={trapezoidPath(shape, bx + 0.75, y + 0.75, bw - 1.5, h - 1.5, inset)}
+          data-shape={shape === "widen" ? "scatter" : "gather"}
+          strokeLinejoin="round"
+          className={cn("cx-trap", highlighted ? "cx-s-accent" : "cx-s-role", "transition-colors cx-hover-soft")}
+          strokeOpacity={highlighted ? 1 : 0.7}
+          strokeWidth={(highlighted ? 1.85 : 1.3) * sb}
+        />
+      ) : (
+        <rect
+          x={x + 0.75}
+          y={y + 0.75}
+          width={w - 1.5}
+          height={h - 1.5}
+          rx={isGate ? 9 : isJoin ? 6 : 5}
+          className={cn(
+            role === "gate" ? "cx-f-alert-soft" : "cx-f-ink-soft",
+            highlighted ? "cx-s-accent" : "cx-s-role",
+            node.kind === "loop" && (live || highlighted) && "cm-loop-flow",
+            "transition-colors cx-hover-soft",
+          )}
+          strokeOpacity={highlighted ? 1 : isJoin || isGate ? 0.65 : 0.32}
+          strokeWidth={(highlighted ? 1.85 : isJoin || isGate ? 1.3 : 1.0) * sb}
+          strokeDasharray={node.kind === "loop" ? `${4 * sb} ${2.5 * sb}` : undefined}
+        />
+      )}
       {/* Distinct top input port pins on multi-input join / diff / gate nodes */}
       {(isJoin || isGate) &&
         inPorts.length >= 2 &&

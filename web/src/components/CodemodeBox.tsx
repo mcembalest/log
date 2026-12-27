@@ -6,7 +6,8 @@ import { SqlCompoundBox, sqlNeedsScroll } from "@/components/SqlWiring"
 import { Sys1FanoutBox } from "@/components/Sys1Wiring"
 import { CircuitDepthPlates, type DepthMode, type DepthPlateItem, type MultiplicitySpec } from "@/components/CircuitDepthStack"
 import { lodStrokeBoost, type CircuitLod } from "@/lib/circuit-subgraph"
-import { BOX_H, wireWidth } from "@/lib/circuit-geometry"
+import { BOX_H, laneLabels, wireWidth } from "@/lib/circuit-geometry"
+import { multiplicityTag } from "@/lib/js-dataflow-runtime"
 import type { CodemodeCall, CodemodeResultPayload, CodemodeSummary, EffectClass, Sys2CallInfo, ToolPayload } from "@/lib/js-dataflow-types"
 import "./circuit-styles.css"
 
@@ -259,7 +260,10 @@ export function MorphismBox({
   const tgt = liveSnippet
     ? `…${liveSnippet.slice(-48)}`
     : call.sys2?.promptPreview || targetOf(call.args, call.subject)
-  const sig = batchCount && batchCount > 1 ? `⊗ ×${batchCount}` : typeTag(call)
+  // Width primitives (parallel lanes, sparse slots) name their shape in the box's own sig: ×N or m/N
+  const widthKind = multiplicity?.kind === "parallel-1d" || multiplicity?.kind === "sparse"
+  const sig = widthKind ? multiplicityTag(multiplicity) : batchCount && batchCount > 1 ? `⊗ ×${batchCount}` : typeTag(call)
+  const lanes = widthKind ? laneLabels(batchCalls) : undefined
   const tip = [call.name, sig, tgt, fmtMs(ms), bytes ? fmtBytes(bytes) : "", call.status !== "ok" ? call.status : ""].filter(Boolean).join("\n")
   // Ink for deterministic tools, accent for model intelligence, alert for side-effect writes and errors
   const role = bad ? "error" : call.sys1Fanout || call.sys1 ? "sys1" : call.sys2 ? "sys2" : eff === "model" ? "model" : eff === "write" ? "write" : "structure"
@@ -356,6 +360,7 @@ export function MorphismBox({
             plateItems={plateItems}
             highlighted={highlighted}
             lod={lod}
+            laneLabels={lanes}
             onSelectIteration={onSelectIteration}
           />
         )}
@@ -403,6 +408,7 @@ export function MorphismBox({
             running={running}
             plateItems={plateItems}
             highlighted={highlighted}
+            laneLabels={lanes}
             onSelectIteration={onSelectIteration}
           />
         )}
@@ -471,6 +477,7 @@ export function MorphismBox({
           running={running}
           plateItems={plateItems}
           highlighted={highlighted}
+          laneLabels={lanes}
           onSelectIteration={onSelectIteration}
         />
       )}

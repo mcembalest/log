@@ -20,6 +20,7 @@ import {
   wireWidth,
   type CodemodeSummary,
 } from "@/components/CodemodeBox"
+import { laneLabels } from "@/lib/circuit-geometry"
 import type { DataflowNode, JsDataflowGraph } from "@/lib/js-dataflow"
 import { TERM_Y, layoutCircuit, nodeDepthVariant, renderedMultiplicity, type CircuitLayout } from "@/lib/dataflow-layout"
 import {
@@ -281,7 +282,7 @@ export function AstDataflowDiagram({
 
   const scrollSql = layout.placedNodes.filter((p) => {
     const plan = p.node.call?.sqlPlan ?? p.node.sqlPlan
-    return !!plan && p.h - p.padT > BOX_H + 10 && sqlNeedsScroll(plan, p.w - p.padR)
+    return !!plan && p.h - p.padT - p.padB > BOX_H + 10 && sqlNeedsScroll(plan, p.w - p.padR)
   })
   const enclosedLoopSet = new Set(layout.placedLoops.map((lp) => lp.loopNode.id))
 
@@ -397,8 +398,10 @@ export function AstDataflowDiagram({
                 summary?.live === true &&
                 (runningIds.has(w.from) || runningIds.has(w.to) || (w.from === "SCRIPT" && runningIds.size > 0))
               const fastFlow = activeFlow && (w.emerald || w.strokeW >= 2.1)
+              // A gated-out sparse slot's strand stays a faint dashed ghost unless it is on the hovered trace
+              const ghost = w.strand === "ghost"
               return (
-                <g key={w.id}>
+                <g key={w.id} data-strand={w.strand}>
                   <path
                     d={w.d}
                     stroke="currentColor"
@@ -406,13 +409,13 @@ export function AstDataflowDiagram({
                     className={cn(
                       "transition-opacity duration-150",
                       // Baseline wires are ink; the causal trace, live flow, settled return and Sys2 -> Sys1 refinement carry the accent
-                      hot || activeFlow || w.emerald || w.refinement ? "cx-c-accent" : w.kind === "control" ? "cx-c-muted" : "cx-c-ink",
+                      hot || activeFlow || w.emerald || w.refinement ? "cx-c-accent" : w.kind === "control" && w.strand !== "lit" ? "cx-c-muted" : "cx-c-ink",
                     )}
-                    strokeOpacity={dim ? 0.12 : hot ? 0.85 : activeFlow ? 0.55 : w.refinement ? 0.78 : w.kind === "effect" ? 0.24 : w.emerald ? 0.72 : 0.42}
+                    strokeOpacity={dim ? 0.12 : hot ? (ghost ? 0.4 : 0.85) : ghost ? 0.2 : activeFlow ? 0.55 : w.refinement ? 0.78 : w.kind === "effect" ? 0.24 : w.emerald ? 0.72 : 0.42}
                     strokeWidth={(hot ? Math.max(1.9, w.strokeW + 0.5) : w.strokeW) * sb}
                     strokeDasharray={w.dashed ? `${3 * sb} ${3 * sb}` : undefined}
                   />
-                  {(activeFlow || hot) && (
+                  {(activeFlow || hot) && !ghost && (
                     <path
                       d={w.d}
                       stroke="currentColor"
@@ -570,13 +573,14 @@ export function AstDataflowDiagram({
                   x={p.x}
                   y={p.y + p.padT}
                   w={p.w - p.padR}
-                  h={p.h - p.padT}
+                  h={p.h - p.padT - p.padB}
                   rx={p.node.sqlPlan ? 9 : 5}
                   variant={nodeDepthVariant(p.node)}
                   multiplicity={m}
                   role={p.node.sqlPlan ? "sql" : p.node.kind === "gate" ? "gate" : "structure"}
                   highlighted={hoveredId === p.node.id}
                   lod={lod}
+                  laneLabels={laneLabels(p.node.batchCalls)}
                 />
               </g>
             )
@@ -595,7 +599,7 @@ export function AstDataflowDiagram({
                   x={p.x}
                   y={p.y + p.padT}
                   w={p.w - p.padR}
-                  h={p.h - p.padT}
+                  h={p.h - p.padT - p.padB}
                   axisSpan={axisSpan}
                   batchCount={p.node.batchCount}
                   batchBytes={p.node.batchBytes}
@@ -616,7 +620,7 @@ export function AstDataflowDiagram({
                 />
               )
             }
-            if (p.node.sqlPlan && p.h - p.padT > BOX_H + 10) {
+            if (p.node.sqlPlan && p.h - p.padT - p.padB > BOX_H + 10) {
               const title = p.node.varName ? `${p.node.varName} = ${p.node.opLabel}` : p.node.opLabel
               const meta = p.node.detail ?? p.node.sqlPlan.engine
               return (
@@ -631,7 +635,7 @@ export function AstDataflowDiagram({
                     x={p.x}
                     y={p.y + p.padT}
                     w={p.w - p.padR}
-                    h={p.h - p.padT}
+                    h={p.h - p.padT - p.padB}
                     title={title}
                     meta={meta}
                     barFrac={0}

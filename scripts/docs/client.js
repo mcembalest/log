@@ -187,3 +187,13 @@ for (const btn of document.querySelectorAll("[data-copy]")) {
 		setTimeout(() => (btn.textContent = "Copy"), 1600);
 	};
 }
+// Code Mode figures: Both | Diagram | Code. The figure's data-mode picks the panes (style.css), aria-pressed the button.
+for (const fig of document.querySelectorAll("figure[data-mode]")) {
+	const buttons = [...fig.querySelectorAll(".fig-views button")];
+	for (const btn of buttons) {
+		btn.onclick = () => {
+			fig.dataset.mode = btn.dataset.view;
+			for (const b of buttons) b.setAttribute("aria-pressed", String(b === btn));
+		};
+	}
+}

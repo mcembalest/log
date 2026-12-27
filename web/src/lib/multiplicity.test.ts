@@ -1,7 +1,15 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import type { CodemodeCall } from "@/components/CodemodeBox"
-import { multiplicityGeometry, stackToMultiplicity, type MultiplicityGeometry } from "@/components/CircuitDepthStack"
+import {
+  LANE_DIMS,
+  laneLabels,
+  multiplicityGeometry,
+  parallelBandWidth,
+  sparseBandWidth,
+  stackToMultiplicity,
+  type MultiplicityGeometry,
+} from "@/lib/circuit-geometry"
 import { lodForScale } from "@/lib/circuit-subgraph"
 import { layoutCircuit, renderedMultiplicity } from "@/lib/dataflow-layout"
 import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "@/lib/js-dataflow"
@@ -32,6 +40,16 @@ const toolNode = (g: JsDataflowGraph, re: RegExp): DataflowNode => {
   return n
 }
 
+/** x of a routed path's last point (its M / C / V commands, as dataflow-layout writes them) */
+const endX = (d: string) => {
+  let x = 0
+  for (const m of d.matchAll(/([MCV])([^MCV]+)/g)) {
+    const v = m[2].trim().split(/[\s,]+/).map(Number)
+    if (m[1] !== "V") x = v[v.length - 2]
+  }
+  return x
+}
+
 // ---------------------------------------------------------------------------- inference
 
 test("copy: an output fanning out to >= 2 consumers becomes a wire-level Δ spider, never a compute stack", () => {
@@ -57,6 +75,15 @@ return docs;
   const calls = [1, 2, 3].map((i) => mkCall(i, "read", `{"path":"${"abc"[i - 1]}.md"}`, { start: 0, end: 10 }))
   const g = buildJsDataflow(code, calls)
   assert.deepEqual(toolNode(g, /^read$/).multiplicity, { kind: "parallel-1d", count: 3 })
+  // scatter (1 -> N) and gather (N -> 1) are boundary distributors, never repeated copies of the body
+  const scatter = g.nodes.find((n) => n.opClass === "scatter")
+  const gather = g.nodes.find((n) => n.opClass === "gather")
+  assert.ok(scatter && gather, "Promise.all(map) over a tool emits scatter and gather")
+  for (const b of [scatter, gather]) {
+    assert.equal(b.multiplicity, undefined, `${b.opLabel} carries no compute multiplicity`)
+    assert.ok(!b.stackDepth, `${b.opLabel} carries no stack depth`)
+    assert.equal(renderedMultiplicity(b), undefined)
+  }
   // Static-only (no telemetry yet): the pure Promise.all(map) chip still reads as a 1-D fan-out
   const s = buildJsDataflow(`
 const xs = [1, 2, 3, 4];
@@ -251,19 +278,53 @@ test("geometry: every primitive has an orthogonal, text-free mark signature", ()
   assert.ok(!geomOf("tensor-2d").marks.includes("slabs") && geomOf("tensor-nd").marks.includes("slabs"))
 })
 
-test("geometry: parallel laminates flush, sequential tiers keep air gaps and relays", () => {
-  const par = geomOf("parallel-1d")
-  const seq = geomOf("sequential")
-  assert.equal(par.airGap, 0)
-  assert.ok(par.bracket, "⊗ bracket")
+test("geometry: width is space (parallel lanes, sparse slots), z-depth is time (sequential tiers)", () => {
+  // parallel-1d: zero z-plates, count side-by-side lanes in a tray under the box
+  const par = multiplicityGeometry({ kind: "parallel-1d", count: 3 }, 260, H, "box", ["a.md", "b.md", "c.md"])!
+  assert.deepEqual(par.marks, ["lanes"])
+  assert.equal(par.plates.length, 0, "no z-depth plates")
+  assert.equal(par.padR, 0)
+  assert.equal(par.padT, 0)
   assert.equal(par.relays, 0)
-  for (let i = 1; i < par.plates.length; i++) {
-    const step = Math.hypot(par.plates[i].dx - par.plates[i - 1].dx, par.plates[i].dy - par.plates[i - 1].dy)
-    assert.ok(step <= 3.5, "touching sheets")
+  assert.ok(par.bandH >= LANE_DIMS.LANE_H, "a tray under the box")
+  assert.equal(par.lanes!.length, 3)
+  assert.deepEqual(par.lanes!.map((l) => l.label), ["a.md", "b.md", "c.md"])
+  for (let i = 1; i < par.lanes!.length; i++) {
+    const a = par.lanes![i - 1]
+    const b = par.lanes![i]
+    assert.equal(a.y, b.y, "lanes share one row")
+    const gap = b.x - (a.x + a.w)
+    assert.ok(gap >= 8 && gap <= 10, `comfortable gap (${gap})`)
   }
+  for (const l of par.lanes!) {
+    assert.ok(l.x >= 0 && l.x + l.w <= 260, "inside the node width")
+    assert.ok(l.y >= H && l.y + l.h <= H + par.bandH, "inside the tray")
+    assert.ok(l.lit)
+  }
+  assert.deepEqual(multiplicityGeometry({ kind: "parallel-1d", count: 3 }, 260, H)!.lanes!.map((l) => l.label), ["#1", "#2", "#3"])
+  // Wide fan-outs: #1, #2, an ellipsis band, #N
+  const wide = multiplicityGeometry({ kind: "parallel-1d", count: 12 }, 320, H)!
+  assert.deepEqual(wide.lanes!.map((l) => l.label), ["#1", "#2", "… ×12", "#12"])
+  assert.ok(wide.lanes![2].ellipsis && !wide.lanes![2].lit)
+  assert.ok(wide.lanes![2].w > wide.lanes![0].w, "the ellipsis band is the widest cell")
+  assert.ok(wide.truncated)
+  // Width helpers: parallel / sparse widen a node, nothing else does, and maxRoom caps them
+  assert.ok(parallelBandWidth({ kind: "parallel-1d", count: 3 }, 168, 900) > 168)
+  assert.ok(parallelBandWidth({ kind: "parallel-1d", count: 12 }, 168, 900) > parallelBandWidth({ kind: "parallel-1d", count: 3 }, 168, 900))
+  assert.equal(parallelBandWidth({ kind: "parallel-1d", count: 12 }, 168, 200), 200)
+  assert.equal(parallelBandWidth({ kind: "sequential", steps: 4 }, 168, 900), 168)
+  assert.ok(sparseBandWidth({ kind: "sparse", active: 3, total: 8 }, 168, 900) > 168)
+  assert.equal(sparseBandWidth({ kind: "copy", copies: 2 }, 168, 900), 168)
+  assert.deepEqual(laneLabels([{ args: '{"path":"logs/a.jsonl"}' }, { args: '{"path":"logs/b.jsonl"}' }]), ["a.jsonl", "b.jsonl"])
+  assert.equal(laneLabels([{ args: "{}" }]), undefined)
+
+  // sequential keeps spaced z-depth tiers with relays and the feedback arc
+  const seq = geomOf("sequential")
+  assert.ok(seq.plates.length >= 2 && seq.padR > 0 && seq.padT > 0, "z-depth tiers")
   assert.ok(seq.airGap >= 5, "visible air gap between tiers")
   assert.equal(seq.relays, seq.plates.length, "one k→k+1 relay per tier step")
   assert.ok(seq.feedback && seq.marks.includes("feedback"))
+  assert.equal(seq.bandH, 0, "time never takes the width tray")
   assert.ok(!multiplicityGeometry({ kind: "sequential", steps: 4 }, W, H)!.feedback)
   // Legacy stack inputs map onto the grammar
   assert.deepEqual(stackToMultiplicity(6, "parallel"), { kind: "parallel-1d", count: 6 })
@@ -293,16 +354,21 @@ test("geometry: tensor lattices, recursive frames and sparse slots", () => {
   assert.equal(rec.children!.length, 2, "branching child frames inside the innermost frame")
 
   const sp = geomOf("sparse")
-  const ghosts = sp.plates.filter((p) => p.ghost).length
-  const lit = sp.plates.filter((p) => p.lit).length + 1 // front box is lit
-  assert.equal(sp.plates.length + 1, 8, "total slots")
-  assert.ok(lit >= 1 && lit < 8 && ghosts > 0, "only active slots lit")
-  assert.equal(lit, 3)
-  for (let i = 1; i < sp.plates.length; i++) assert.ok(sp.plates[i].w < sp.plates[i - 1].w, "tapered stack")
-  assert.ok(sp.gate, "◇ gate")
+  assert.deepEqual(sp.marks, ["slots", "ghost", "lit", "gate"])
+  assert.equal(sp.plates.length, 0, "no z-depth plates")
+  assert.equal(sp.padR, 0)
+  assert.equal(sp.padT, 0)
+  assert.equal(sp.lanes!.length, 8, "min(N, 8) side-by-side slots")
+  const lit = sp.lanes!.filter((l) => l.lit).length
+  assert.equal(lit, 3, "m of N lit")
+  assert.ok(sp.lanes!.some((l) => !l.lit), "the rest ghosted")
+  for (let i = 1; i < sp.lanes!.length; i++) assert.ok(sp.lanes![i].x > sp.lanes![i - 1].x + sp.lanes![i - 1].w, "side by side, no overlap")
+  assert.ok(sp.gate && sp.gate.cy <= 0 + sp.gate.r && Math.abs(sp.gate.cx - W / 2) < 1, "diamond gate on the entry")
   // m/N ratio is preserved under slot clamping, and m < N never lights every slot
   const many = multiplicityGeometry({ kind: "sparse", active: 99, total: 100 }, W, H)!
-  assert.ok(many.plates.some((p) => p.ghost))
+  assert.ok(many.lanes!.some((l) => !l.lit))
+  assert.ok(many.truncated)
+  assert.ok(multiplicityGeometry({ kind: "sparse", active: 4, total: 4 }, W, H)!.lanes!.every((l) => l.lit))
 })
 
 test("schematic LOD invariants: marks survive with zero text and keep legible size", () => {
@@ -312,7 +378,10 @@ test("schematic LOD invariants: marks survive with zero text and keep legible si
     const g: MultiplicityGeometry = geomOf(k)
     // The shape tag is the only text a primitive owns; it is a label, never load-bearing geometry
     assert.ok(g.marks.every((m) => !/\d/.test(m)))
-    if (k !== "copy") assert.ok(g.padR > 0 && g.padT > 0, `${k} reserves layout room`)
+    if (k === "parallel-1d" || k === "sparse") {
+      assert.ok(g.bandH > 0 && g.padR === 0 && g.padT === 0, `${k} reserves a width tray, never depth`)
+      assert.ok(g.lanes!.every((l) => l.w > 0 && l.h >= 12), `${k} lanes stay resolvable`)
+    } else if (k !== "copy") assert.ok(g.padR > 0 && g.padT > 0, `${k} reserves layout room`)
     if (g.lattice) assert.ok(g.lattice.cell >= 3.5, "lattice cells stay resolvable")
     if (g.frames) {
       const f = g.frames
@@ -325,4 +394,73 @@ test("schematic LOD invariants: marks survive with zero text and keep legible si
     const g = multiplicityGeometry(SPECS[k], 40, 20)
     assert.ok(g && g.marks.length > 0)
   }
+})
+
+test("layout: scatter -> parallel lanes -> gather is a narrow / wide / narrow hourglass wired strand by strand", () => {
+  const code = `
+const paths = ["logs/a.jsonl", "logs/b.jsonl", "logs/c.jsonl"];
+const files = await Promise.all(paths.map((p) => tools.read({ path: p })));
+const count = files.reduce((n, f) => n + f.length, 0);
+return { count };
+`
+  const calls = [1, 2, 3].map((i) => mkCall(i, "read", `{"path":"logs/${"abc"[i - 1]}.jsonl"}`, { start: 0, end: 10 }))
+  const g = buildJsDataflow(code, calls)
+  const L = layoutCircuit(g, 900)
+  const sc = L.placedNodes.find((p) => p.node.opClass === "scatter")!
+  const ga = L.placedNodes.find((p) => p.node.opClass === "gather")!
+  const rd = L.placedNodes.find((p) => p.node.toolName === "read")!
+  assert.ok(sc && ga && rd)
+  assert.ok(rd.w > sc.w && rd.w > ga.w, "the parallel body is wider than its scatter and gather")
+  assert.equal(rd.padR, 0)
+  assert.equal(rd.padT, 0)
+  assert.ok(rd.padB > 0, "lane tray under the box")
+  assert.equal(sc.padB, 0)
+  assert.deepEqual(rd.lanes!.map((l) => l.label), ["a.jsonl", "b.jsonl", "c.jsonl"])
+  for (const l of rd.lanes!) assert.ok(l.x >= rd.x && l.x + l.w <= rd.x + rd.w && l.y + l.h <= rd.y + rd.h, "lanes inside the footprint")
+  // Fan-out: one strand from the scatter to each lane column; fan-in: one strand from each lane to the gather
+  const out = L.wires.filter((w) => w.from === sc.node.id && w.to === rd.node.id)
+  const inn = L.wires.filter((w) => w.from === rd.node.id && w.to === ga.node.id)
+  assert.equal(out.length, 3)
+  assert.equal(inn.length, 3)
+  assert.ok(out.every((w) => w.strand === "lit") && inn.every((w) => w.strand === "lit"))
+  const ends = out.map((w) => endX(w.d))
+  rd.lanes!.forEach((l, i) => assert.ok(Math.abs(ends[i] - l.cx) < 0.2, "each strand lands on its lane's column"))
+  const starts = inn.map((w) => Number(/^M([-\d.]+)/.exec(w.d)![1]))
+  rd.lanes!.forEach((l, i) => assert.ok(Math.abs(starts[i] - l.cx) < 0.2, "each fan-in strand leaves its lane's bottom"))
+})
+
+test("layout: sparse slots fan out lit strands and faint ghost strands; loops keep z-depth", () => {
+  const filter = `
+const items = ["a", "b", "c", "d", "e", "f"];
+const scored = await Promise.all(items.map((it) => models.classify(m, { state: it, questions: { q: { type: "bool" } } })));
+const hard = scored.filter((s) => s.conf < 0.5);
+const deep = await Promise.all(hard.map((h) => tools.llm_query({ prompt: h })));
+return deep;
+`
+  const fcalls = [
+    ...[1, 2, 3, 4, 5, 6].map((i) => mkSys1(i, { q: { type: "bool" } })),
+    ...[20, 21].map((i) => mkCall(i, "llm_query", `{"prompt":"${i}"}`, { start: 200, end: 210 })),
+  ]
+  const L = layoutCircuit(buildJsDataflow(filter, fcalls), 900)
+  const sp = L.placedNodes.find((p) => p.node.multiplicity?.kind === "sparse")!
+  assert.ok(sp.lanes && sp.lanes.length === 6)
+  assert.equal(sp.lanes.filter((l) => l.lit).length, 2)
+  const into = L.wires.filter((w) => w.to === sp.node.id && w.strand)
+  assert.equal(into.length, 6, "a strand per slot")
+  assert.equal(into.filter((w) => w.strand === "ghost").length, 4)
+  assert.ok(into.filter((w) => w.strand === "ghost").every((w) => w.dashed), "ghost strands are dashed")
+
+  const loop = `
+const acc = [];
+for (let i = 0; i < 5; i++) {
+  const r = await tools.bash({ command: "echo " + i });
+  acc.push(r);
+}
+return acc;
+`
+  const calls = [1, 2, 3, 4, 5].map((i) => mkCall(i, "bash", `{"command":"echo ${i}"}`, { start: i * 100, end: i * 100 + 10 }))
+  const LL = layoutCircuit(buildJsDataflow(loop, calls), 900)
+  const bash = LL.placedNodes.find((p) => p.node.toolName === "bash")!
+  assert.equal(bash.padB, 0, "sequential time never takes the width tray")
+  assert.ok(bash.padR > 0 && bash.padT > 0, "sequential keeps receding z-depth tiers")
 })

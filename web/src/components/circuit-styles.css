@@ -16,6 +16,7 @@
  * Roles:        [data-role="structure"|"model"|"sys1"|"sys2"|"sql"|"gate"|"write"|"error"|"return"|"loop"]
  * Semantic LOD: [data-lod="schematic"|"compact"|"full"]
  * Multiplicity: [data-multiplicity="copy"|"parallel-1d"|"tensor-2d"|"tensor-nd"|"sequential"|"recursive"|"sparse"]
+ *               width is space (parallel lanes, sparse slots), z-depth is time (sequential tiers, tensor slabs)
  */
 
 /* ---------------------------------------------------------------- tokens */
@@ -219,6 +220,52 @@
   stroke: var(--circuit-alert);
 }
 [data-multiplicity="sequential"] .cx-relay { stroke: var(--mult); fill: none; }
+
+/* Width is space, z-depth is time. parallel-1d lanes and sparse slots are side-by-side cards in a tray under the
+   box (the ellipsis band stands for elided lanes); sequential keeps its receding tiers. */
+[data-multiplicity] .cx-lane {
+  fill: var(--circuit-surface);
+  stroke: var(--mult);
+  stroke-opacity: 0.72;
+}
+[data-multiplicity] .cx-lane-text { fill: var(--circuit-ink); }
+[data-multiplicity] .cx-lane-ellipsis {
+  fill: var(--circuit-surface-2);
+  stroke: var(--circuit-border);
+  stroke-opacity: 1;
+  stroke-dasharray: 3 2;
+}
+[data-multiplicity] .cx-lane-ellipsis-text { fill: var(--circuit-muted); }
+[data-multiplicity] .cx-lane-comb { stroke: var(--mult); stroke-opacity: 0.45; }
+[data-multiplicity] .cx-lane-comb-ghost {
+  stroke: var(--circuit-muted);
+  stroke-opacity: 0.3;
+  stroke-dasharray: 2 2;
+}
+[data-multiplicity] .cx-lane-ghost {
+  fill: none;
+  stroke: var(--circuit-muted);
+  stroke-opacity: 0.6;
+  stroke-dasharray: 2 2;
+}
+[data-multiplicity] .cx-lane-lit {
+  fill: color-mix(in oklab, var(--circuit-alert) 10%, var(--circuit-surface));
+  stroke: var(--circuit-alert);
+  stroke-opacity: 0.9;
+}
+[data-multiplicity] .cx-lane-error {
+  fill: var(--circuit-alert-soft);
+  stroke: var(--circuit-alert);
+}
+[data-multiplicity] .cx-lane-running,
+[data-multiplicity] .cx-lane-hot { stroke: var(--circuit-accent); stroke-opacity: 0.95; }
+/* sparse: the diamond gate on the entry, haloed by the surface so wires pass behind it cleanly */
+[data-multiplicity] .cx-gate { fill: var(--mult); stroke: var(--circuit-surface); }
+[data-lod="schematic"] .cx-lane,
+.log-circuit[data-lod="schematic"] .cx-lane { stroke-width: 1.5; }
+
+/* scatter (1 -> N) widens, gather (N -> 1) narrows: boundary trapezoids, structural ink */
+.cx-trap { fill: var(--circuit-ink-soft); stroke-linejoin: round; }
 
 /* -------------------------------------------------------------- wires */
 
