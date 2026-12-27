@@ -229,6 +229,7 @@ export const landJob = (store, job, at = Date.now()) => {
 		return { ok: false, reason: why.replace(/^not landed: /, "") };
 	}
 	const own = job.gitDir;
+	if (job.cleaned?.noChanges) return { ok: true, commit: job.base, onto: mainBranch(job.repo) ?? "main", count: 0, already: true };
 	// A job cleaned up unlanded (FAILED, stopped...) has no worktree or git dir left; its branch was
 	// kept in the repo (cleaned.branchInRepo), and lands from there like any branch in the repo.
 	const noWt = !!job.cleaned?.worktreeGone && !existsSync(job.worktree);
