@@ -24,7 +24,9 @@ Update the directly imported Pi packages together and commit the lockfile. Log c
 
 ## Edit the docs
 
-From the repository root, run `bun run docs:dev` and open [the preview](http://127.0.0.1:4173/#codemode). Bun alone is enough for the preview. To use another port, set `DOCS_PORT`. Saving a source rebuilds the page and keeps your place. If a build fails, the preview shows the error over the last working page. Fix the source and save again.
+For immediate review, run `bun run docs:build --preview` in your worktree. Open the returned `file:` URL or attach its `index.html` privately. Each run validates the current sources and saves a separate snapshot in a temporary directory. The JSON receipt includes start and ready times and the page’s SHA-256. Tracked files stay untouched.
+
+For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1:4173/#codemode). Bun alone is enough for the preview. To use another port, set `DOCS_PORT`. Saving a source rebuilds the page and keeps your place. If a build fails, the preview shows the error over the last working page. Fix the source and save again.
 
 | To change | Edit |
 | --- | --- |

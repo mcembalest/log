@@ -1,0 +1,34 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+test("docs preview returns distinct verified snapshots without writing tracked outputs", (t) => {
+	const cwd = resolve(import.meta.dirname, "../..");
+	const dir = mkdtempSync(join(tmpdir(), "log preview "));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const run = (...args) => spawnSync("bun", ["scripts/build-docs.ts", "--preview", ...args], {
+		cwd, encoding: "utf8", env: { ...process.env, TMPDIR: dir },
+	});
+	const tracked = () => ["index.html", "codemode-map.svg"].map(name => readFileSync(join(cwd, "docs", name)));
+	const original = tracked();
+	function snapshot() {
+		const result = run();
+		assert.equal(result.status, 0, result.stderr);
+		const { url, sha256, started, ready } = JSON.parse(result.stdout);
+		assert.ok(Date.parse(ready) >= Date.parse(started));
+		assert.ok(fileURLToPath(url).startsWith(join(dir, "log-docs-")));
+		const page = readFileSync(new URL(url));
+		assert.equal(createHash("sha256").update(page).digest("hex"), sha256);
+		return url;
+	}
+	assert.notEqual(snapshot(), snapshot());
+	const conflict = run("--check");
+	assert.notEqual(conflict.status, 0);
+	assert.equal(conflict.stdout, "");
+	assert.deepEqual(tracked(), original);
+});
