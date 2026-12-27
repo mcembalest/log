@@ -82,7 +82,7 @@ import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
 import { authPath, credentials, modelName, MODELS, piAdapters } from "./harness/models.ts";
 import { bashCap, codemodeMaxOutputTokens, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe, sys1Description } from "./harness/codemode.ts";
-import { harnessText, latentText, memoryText, preambleText, rexcelText, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
+import { harnessText, latentText, memoryText, preambleText, rexcelText, threadShellEnv, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, initialTurns, recent, text, toMessage } from "./server/messages.ts";
 import { startFlow } from "./usage/daily-flow.ts";
@@ -306,16 +306,19 @@ const signals = createSignalBroker({ home, harness: () => harness, ctx });
 for (const e of [artifactExtension, signals.extension(), codemodeMeter(createCodemodeMeterStore(dbPath), createSys1ResultStore(dbPath), createSys2ResultStore(dbPath))]) registry.install(e);
 registry.install(harnesses.extension());
 
-// One environment per thread; its shell's REXCEL_THREAD=<conversation id> makes `rexcel run` route job notes back here.
+// One environment per thread: REXCEL_THREAD routes `rexcel run` notes back here, LOG_THREAD attributes fkit calls,
+// and exists-gated fkit PATH entries expose `fk` and linked functions when fkit is installed.
 const envs = new Map();
 const envFor = ({ conversationId } = {}) => {
 	const key = String(conversationId ?? "");
-	if (!envs.has(key))
+	if (!envs.has(key)) {
+		const shellEnv = threadShellEnv({ conversationId: key || undefined });
 		envs.set(key, new NodeExecutionEnv({
 			cwd: process.cwd(),
 			...(process.platform === "darwin" && { shellPath: `${dir}/harness/background-shell.sh` }),
-			...(key && { shellEnv: { REXCEL_THREAD: key } }),
+			...(Object.keys(shellEnv).length && { shellEnv }),
 		}));
+	}
 	return envs.get(key);
 };
 const storage = await openNodeSqliteStorage(dbPath);

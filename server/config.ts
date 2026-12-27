@@ -198,6 +198,7 @@ export const SCHEMA = {
 	"places.log": { group: "places", type: "text", default: "Code/log", match: REL_PATH, applies: "restart", label: "Log codebase", help: "Relative to ~: this repository." },
 	"places.code": { group: "places", type: "text", default: "Code", match: REL_PATH, applies: "restart", label: "Code folder", help: "Relative to ~: repos indexed for backups and viewer." },
 	"places.workers": { group: "places", type: "text", default: "Workers", match: REL_PATH, applies: "restart", label: "Workers folder", help: "Relative to ~: scratch experiments and tools." },
+	"places.fkit": { group: "places", type: "text", default: "Code/fkit", match: REL_PATH, applies: "restart", label: "fkit folder", help: "Optional relative to ~: typed shell function toolkit (used only if present on disk)." },
 
 	"organs.room": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Log room", help: "Room thread holding the organ memos (0 = unset)." },
 	"organs.log": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Log organ", help: "Design memo thread ID (0 = unset)." },

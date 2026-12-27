@@ -49,6 +49,7 @@ import { basename, join } from "node:path";
 import { createProvider } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { ZERO } from "./harness.ts";
+import { threadShellEnv } from "./prompt.ts";
 import { extractToolOutput, CUT_MARKS, DEFAULT_PROMPT_MAX, RESUME_MAX, buildPrompt, bytes, contentText, resumePoint, strictSchema, systemDigests, systemOf, systemUpdate } from "./acp-prompt.ts";
 export { extractToolOutput, CUT_MARKS, DEFAULT_PROMPT_MAX, RESUME_MAX, buildPrompt, renderMessage, resumePoint, strictSchema, systemDigests, systemOf, systemUpdate } from "./acp-prompt.ts";
 
@@ -552,7 +553,7 @@ export const createAcpAdapter = (
 	};
 
 	const spawnConn = (thread: string, dir: string, run: any) => {
-		const childEnv: NodeJS.ProcessEnv = { ...env, LOG_MCP_THREAD: String(thread), LOG_MCP_HARNESS: harnessId };
+		const childEnv: NodeJS.ProcessEnv = { ...env, ...threadShellEnv({ conversationId: thread, baseEnv: env }), LOG_MCP_THREAD: String(thread), LOG_MCP_HARNESS: harnessId };
 		delete childEnv.LOG_MCP_TURN;
 		if (preset.legacyEnv) {
 			childEnv.LOG_AGY_THREAD = String(thread);

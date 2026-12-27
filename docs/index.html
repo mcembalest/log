@@ -749,7 +749,7 @@ blockquote.lead {
  <a href="#architecture">Architecture</a>
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
  <a href="#models">Models and workers</a>
- <a href="#config-reference">Configuration <span>133 settings</span></a>
+ <a href="#config-reference">Configuration <span>134 settings</span></a>
  <a href="#module-reference">Module reference <span>108 modules</span></a>
  </div>
  <footer>
@@ -906,7 +906,7 @@ return { s1: s1.answers.keep.choice, s2: s2.text, model: s2.model };</code></pre
 <section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code> · 133 settings</p>
+ <p class="lead"><code>config.json</code> · 134 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -1717,6 +1717,12 @@ bun server/config.ts apply my.json</code></pre></div>
    <div class="meta">Type <code>text</code> Default <code>&quot;Workers&quot;</code> · Restart required</div>
 
    </article>
+<article>
+   <h2 id="places.fkit"><a href="#places.fkit">places.fkit</a></h2>
+   <p>Optional relative to ~: typed shell function toolkit (used only if present on disk).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;Code/fkit&quot;</code> · Restart required</div>
+
+   </article>
  <footer><a href="#cfg-system">← System</a>
  <a class="next" href="#cfg-organs">Organ threads →</a></footer></section>
 <section id="cfg-organs" data-file="server/config.ts" hidden>
@@ -2003,7 +2009,7 @@ an alias here rather than a symlink on disk. Paths are relative to $HOME.
   aliases  old paths (relative to $HOME) that still name it
   root     the file viewer may open files under it (files.ts)
   backup   the key of its bundle in backup.ts when it is a git repo it bundles (the key stays [a-z]+: prune groups by it)</p>
-  <details><summary>Exports (15)</summary><code>PlaceDef</code> <code>PlaceKey</code> <code>resolveLibraryRel</code> <code>PLACES</code> <code>tilde</code> <code>placed</code> <code>resolvePlaceAlias</code> <code>placePath</code> <code>roots</code> <code>repos</code> <code>LABELS</code> <code>LabelKind</code> <code>loadedLabel</code> <code>celCwd</code> <code>worktreeRoot</code></details>
+  <details><summary>Exports (17)</summary><code>PlaceDef</code> <code>PlaceKey</code> <code>resolveLibraryRel</code> <code>PLACES</code> <code>tilde</code> <code>placed</code> <code>resolvePlaceAlias</code> <code>placePath</code> <code>fkitRoot</code> <code>fkitPathEntries</code> <code>roots</code> <code>repos</code> <code>LABELS</code> <code>LabelKind</code> <code>loadedLabel</code> <code>celCwd</code> <code>worktreeRoot</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/places.ts">View source ↗</a></article>
 <article>
   <h2 id="server/plugins.ts"><a href="#server/plugins.ts">server/plugins.ts</a></h2>
