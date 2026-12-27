@@ -14,9 +14,13 @@ export type FkitClusterKind = "bash" | "codemode" | "cc" | "unknown";
 export type FkitScriptCluster = {
 	id: string;
 	kind: FkitClusterKind;
+	source: string | null;
 	skeleton: string;
+	sig: string | null;
 	count: number;
+	distinct: number | null;
 	threads: number[];
+	threadCount: number;
 	entryIds: number[];
 	toolUseIds: string[];
 	wallSecs: number | null;
@@ -24,11 +28,11 @@ export type FkitScriptCluster = {
 	tokens: number | null;
 	promoted: boolean;
 	fn: string | null;
+	sampleId: string | null;
 	example: string | null;
 };
 
 export type PromotionCandidate = FkitScriptCluster & {
-	threadCount: number;
 	wallStatus: "measured" | "unknown";
 	usdStatus: "measured" | "unknown";
 	score: number;
@@ -61,8 +65,8 @@ const hashSkeleton = (kind: string, skeleton: string): string =>
 
 const normalizeKind = (raw: unknown): FkitClusterKind => {
 	const s = String(raw ?? "").trim().toLowerCase();
-	if (s === "bash" || s === "shell" || s === "sh") return "bash";
-	if (s === "codemode" || s === "js" || s === "ts") return "codemode";
+	if (s === "bash" || s === "shell" || s === "sh" || s === "log-bash" || s === "log-codemode-bash") return "bash";
+	if (s === "codemode" || s === "js" || s === "ts" || s === "log-codemode") return "codemode";
 	if (s === "cc" || s === "claude-code" || s === "claude_code") return "cc";
 	return "unknown";
 };
@@ -88,13 +92,16 @@ const parseStringList = (raw: unknown): string[] => {
 
 export function parseFkitScripts(input: unknown): FkitScriptCluster[] {
 	const parsed = typeof input === "string" ? JSON.parse(input) : input;
+	const obj = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
 	const items: unknown[] = Array.isArray(parsed)
 		? parsed
-		: Array.isArray((parsed as { clusters?: unknown[] } | null)?.clusters)
-			? (parsed as { clusters: unknown[] }).clusters
-			: Array.isArray((parsed as { scripts?: unknown[] } | null)?.scripts)
-				? (parsed as { scripts: unknown[] }).scripts
-				: [];
+		: Array.isArray(obj?.patterns)
+			? obj.patterns
+			: Array.isArray(obj?.clusters)
+				? obj.clusters
+				: Array.isArray(obj?.scripts)
+					? obj.scripts
+					: [];
 
 	const byId = new Map<string, FkitScriptCluster>();
 	for (const raw of items) {
@@ -102,15 +109,25 @@ export function parseFkitScripts(input: unknown): FkitScriptCluster[] {
 		const r = raw as Record<string, unknown>;
 		const skeleton = String(r.skeleton ?? r.pattern ?? r.signature ?? r.command ?? "").trim();
 		if (!skeleton) continue;
-		const kind = normalizeKind(r.kind ?? r.tool ?? r.source);
+		const source = typeof r.source === "string" && r.source.trim() ? r.source.trim() : null;
+		const kind = normalizeKind(r.kind ?? r.tool ?? source);
+		const sig = typeof r.sig === "string" && r.sig.trim() ? r.sig.trim() : null;
 		const id = typeof (r.id ?? r.hash) === "string" && String(r.id ?? r.hash).trim()
 			? String(r.id ?? r.hash).trim()
-			: hashSkeleton(kind, skeleton);
+			: hashSkeleton(`${kind}:${source ?? ""}`, skeleton);
 		const entryIds = parseIntList(r.entry_ids ?? r.entryIds ?? r.entries);
 		const toolUseIds = parseStringList(r.tool_use_ids ?? r.toolUseIds);
-		const threads = parseIntList(r.threads ?? (r.thread != null ? [r.thread] : []));
+		const threads = Array.isArray(r.threads)
+			? parseIntList(r.threads)
+			: r.thread != null
+				? parseIntList([r.thread])
+				: [];
+		const threadCountRaw = !Array.isArray(r.threads) ? num(r.threads ?? r.thread_count ?? r.threadCount) : null;
+		const threadCount = Math.max(threads.length, Math.max(0, Math.round(threadCountRaw ?? 0)));
 		const countRaw = num(r.count ?? r.runs ?? r.recurrence ?? r.n);
 		const count = Math.max(0, Math.round(countRaw ?? (entryIds.length || toolUseIds.length || 0)));
+		const distinctRaw = num(r.distinct);
+		const distinct = distinctRaw !== null ? Math.max(0, Math.round(distinctRaw)) : null;
 		const wallSecs = num(r.wall_secs ?? r.wallSecs ?? r.total_seconds ?? r.seconds ?? r.wall_s);
 		const usd = num(r.usd ?? r.token_cost ?? r.tokenCost ?? r.cost_usd ?? r.costUsd);
 		const inTok = num(r.input_tokens ?? r.inputTokens);
@@ -118,8 +135,11 @@ export function parseFkitScripts(input: unknown): FkitScriptCluster[] {
 		const tokens = num(r.tokens ?? r.total_tokens ?? r.totalTokens) ?? (inTok !== null || outTok !== null ? (inTok ?? 0) + (outTok ?? 0) : null);
 		const fn = typeof r.fn === "string" && r.fn.trim() ? r.fn.trim() : null;
 		const promoted = r.promoted === true || r.promoted === 1 || fn !== null;
-		const example = typeof (r.example ?? r.sample) === "string" && String(r.example ?? r.sample).trim()
-			? String(r.example ?? r.sample).trim()
+		const sampleId = typeof (r.sample_id ?? r.sampleId) === "string" && String(r.sample_id ?? r.sampleId).trim()
+			? String(r.sample_id ?? r.sampleId).trim()
+			: null;
+		const example = typeof (r.sample_cmd ?? r.example ?? r.sample) === "string" && String(r.sample_cmd ?? r.example ?? r.sample).trim()
+			? String(r.sample_cmd ?? r.example ?? r.sample).trim()
 			: null;
 
 		const prev = byId.get(id);
@@ -127,9 +147,13 @@ export function parseFkitScripts(input: unknown): FkitScriptCluster[] {
 			byId.set(id, {
 				id,
 				kind,
+				source,
 				skeleton,
+				sig,
 				count,
+				distinct,
 				threads,
+				threadCount,
 				entryIds,
 				toolUseIds,
 				wallSecs: wallSecs !== null ? Math.max(0, wallSecs) : null,
@@ -137,11 +161,14 @@ export function parseFkitScripts(input: unknown): FkitScriptCluster[] {
 				tokens: tokens !== null ? Math.max(0, tokens) : null,
 				promoted,
 				fn,
+				sampleId,
 				example,
 			});
 		} else {
 			prev.count += count;
+			if (distinct !== null) prev.distinct = (prev.distinct ?? 0) + distinct;
 			prev.threads = [...new Set([...prev.threads, ...threads])].sort((a, b) => a - b);
+			prev.threadCount = Math.max(prev.threads.length, prev.threadCount, threadCount);
 			prev.entryIds = [...new Set([...prev.entryIds, ...entryIds])].sort((a, b) => a - b);
 			prev.toolUseIds = [...new Set([...prev.toolUseIds, ...toolUseIds])];
 			if (wallSecs !== null) prev.wallSecs = (prev.wallSecs ?? 0) + Math.max(0, wallSecs);
@@ -149,6 +176,7 @@ export function parseFkitScripts(input: unknown): FkitScriptCluster[] {
 			if (tokens !== null) prev.tokens = (prev.tokens ?? 0) + Math.max(0, tokens);
 			prev.promoted = prev.promoted || promoted;
 			prev.fn = prev.fn ?? fn;
+			prev.sampleId = prev.sampleId ?? sampleId;
 			prev.example = prev.example ?? example;
 		}
 	}
@@ -267,12 +295,13 @@ export function enrichClustersFromLog(
 			}
 			if (wallSeen) wallSecs = Math.round(wallSum * 100) / 100;
 		}
-		return { ...c, threads: [...threads].sort((a, b) => a - b), wallSecs, usd, tokens };
+		const sortedThreads = [...threads].sort((a, b) => a - b);
+		return { ...c, threads: sortedThreads, threadCount: Math.max(c.threadCount, sortedThreads.length), wallSecs, usd, tokens };
 	});
 }
 
 export function scorePromotionCandidate(c: FkitScriptCluster): PromotionCandidate {
-	const threadCount = c.threads.length;
+	const threadCount = Math.max(c.threadCount, c.threads.length);
 	const wall = c.wallSecs !== null ? Math.max(0, c.wallSecs) : 0;
 	const usd = c.usd !== null ? Math.max(0, c.usd) : 0;
 	const spreadBoost = 1 + 0.15 * Math.max(0, threadCount - 1);
@@ -361,7 +390,7 @@ export function selectPromotionAlerts(
 	};
 }
 
-export function runFkScriptsJson({ fkBin = "fk", args = ["scripts", "--json"] }: { fkBin?: string; args?: string[] } = {}): FkitScriptCluster[] {
+export function runFkScriptsJson({ fkBin = process.env.FK_BIN || "fk", args = ["scripts", "--json"] }: { fkBin?: string; args?: string[] } = {}): FkitScriptCluster[] {
 	const out = execFileSync(fkBin, args, { encoding: "utf8", timeout: 30_000, maxBuffer: 32 << 20 });
 	return parseFkitScripts(out);
 }

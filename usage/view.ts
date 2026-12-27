@@ -26,7 +26,9 @@ type FkitCallRaw = {
 	status?: number;
 	seconds?: number;
 	usd?: number;
-	reused?: boolean | number;
+	reused?: boolean | number | string | null;
+	reused_seconds?: number;
+	reused_usd?: number;
 	avoided_seconds?: number;
 	saved_seconds?: number;
 	avoided_usd?: number;
@@ -95,13 +97,13 @@ export const readFkitCalls = (filePath = process.env.FK_CALLS || join(homedir(),
 		if (!r || typeof r !== "object" || typeof r.fn !== "string" || !r.fn) continue;
 		const at = parseFkitAt(r);
 		if (at === null) continue;
-		const reused = r.reused === true || r.reused === 1 ? 1 : 0;
+		const reused = r.reused === true || r.reused === 1 || (typeof r.reused === "string" && r.reused.trim().length > 0) ? 1 : 0;
 		const status = Number.isFinite(Number(r.status)) ? Number(r.status) : 0;
 		const seconds = Math.max(0, numOrNull(r.seconds) ?? 0);
 		const usd = Math.max(0, numOrNull(r.usd) ?? 0);
 		const key = typeof r.key === "string" && r.key ? r.key : null;
-		const explicitAvoidedSecs = numOrNull(r.avoided_seconds ?? r.saved_seconds);
-		const explicitAvoidedUsd = numOrNull(r.avoided_usd ?? r.saved_usd);
+		const explicitAvoidedSecs = numOrNull(r.reused_seconds ?? r.avoided_seconds ?? r.saved_seconds);
+		const explicitAvoidedUsd = numOrNull(r.reused_usd ?? r.avoided_usd ?? r.saved_usd);
 		const threadNum = numOrNull(r.thread);
 		const thread = threadNum !== null && Number.isInteger(threadNum) && threadNum > 0 ? threadNum : null;
 		const job = typeof r.job === "string" && r.job ? r.job : null;
