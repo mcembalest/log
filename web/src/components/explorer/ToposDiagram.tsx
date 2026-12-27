@@ -11,8 +11,12 @@ import { useSheaf } from "@/components/explorer/sheaf-layout"
 import {
   curvePath,
   defaultSelection,
+  emptyTruths,
+  formatTruths,
   layoutTopos,
+  morphismLabel,
   polylinePath,
+  TRUTH_ORDER,
   veeHead,
   type Crossing,
   type Curve,
@@ -57,6 +61,12 @@ const activate = (fn: () => void) => (e: ReactKeyboardEvent) => {
   }
 }
 
+const sameInspect = (a: Inspect | null, b: Inspect | null): boolean => {
+  if (!a || !b || a.kind !== b.kind) return false
+  if (a.kind === "port" && b.kind === "port") return a.region === b.region
+  return "id" in a && "id" in b && a.id === b.id
+}
+
 /** Weight curves gently by traffic so main channels read visually without text annotations. */
 const flowWidth = (count: number) => Math.min(1.85, 1.0 + Math.log2(Math.max(1, count)) * 0.2)
 const flowOpacity = (count: number) => Math.min(0.86, 0.48 + Math.log2(Math.max(1, count)) * 0.09)
@@ -74,31 +84,33 @@ function Halos({ crossings, id, width = 6.5 }: { crossings: Crossing[]; id: stri
   )
 }
 
-/** Hairline arrow with an open TeX vee head; dashed body when pending. */
+/** Hairline arrow with an open TeX vee head; dashed body when unsettled or mixed. */
 function Arrow({
   curve,
   pending,
   opacity = 1,
   width = STROKE,
   head = 6,
+  color = INK,
 }: {
   curve: Curve
   pending?: boolean
   opacity?: number
   width?: number
   head?: number
+  color?: string
 }) {
   return (
     <g opacity={opacity} style={{ transition: EASE }}>
       <path
         d={curvePath(curve)}
         fill="none"
-        stroke={INK}
+        stroke={color}
         strokeWidth={width}
         strokeDasharray={pending ? DASH : undefined}
         strokeLinecap="round"
       />
-      <path d={veeHead(curve, head)} fill="none" stroke={INK} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
+      <path d={veeHead(curve, head)} fill="none" stroke={color} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />
     </g>
   )
 }
@@ -147,10 +159,30 @@ export function ToposDiagram() {
   const [grid, setGrid] = useView<boolean>("topos.grid", true)
   const [showLabels, setShowLabels] = useView<boolean>("topos.labels", false)
   const [picked, setPicked] = useState<number | null>(null)
-  const [inspect, setInspect] = useState<Inspect | null>(null)
+  const [hovered, setHovered] = useState<Inspect | null>(null)
+  const [pinned, setPinned] = useState<Inspect | null>(null)
+  const inspect = hovered ?? pinned
   const [nonce, setNonce] = useState(0)
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
   const wrapRef = useRef<HTMLDivElement>(null)
+
+  const clearInspect = () => {
+    setHovered(null)
+    setPinned(null)
+  }
+  const togglePin = (target: Inspect) => {
+    setPinned((cur) => {
+      const off = sameInspect(cur, target)
+      if (off) setHovered(null)
+      return off ? null : target
+    })
+  }
+  const hoverProps = (target: Inspect) => ({
+    onMouseEnter: () => setHovered(target),
+    onMouseLeave: () => setHovered((cur) => (sameInspect(cur, target) ? null : cur)),
+    onFocus: () => setHovered(target),
+    onBlur: () => setHovered((cur) => (sameInspect(cur, target) ? null : cur)),
+  })
 
   const span: Span = savedSpan === "1" || savedSpan === "30" ? savedSpan : "7"
   const scope: ToposScope = savedScope === "all" ? "all" : "active"
@@ -196,6 +228,8 @@ export function ToposDiagram() {
     } else if (e.key === "g" || e.key === "G") {
       e.preventDefault()
       setGrid(!grid)
+    } else if (e.key === "Escape") {
+      clearInspect()
     }
   }
 
@@ -264,7 +298,7 @@ export function ToposDiagram() {
       const m = activeMorphismObj
       return {
         head: `${titleOf.get(m.from) ?? m.from} → ${titleOf.get(m.to) ?? m.to}`,
-        body: `${m.label} · ${m.settled ? "settled" : "pending"}`,
+        body: `${m.label} · ${formatTruths(m.truths, m.count)}`,
         hint: null,
       }
     }
@@ -282,8 +316,10 @@ export function ToposDiagram() {
       const p = L.chart.ports.find((x) => x.region === inspect.region)
       if (!p) return null
       const total = p.arrows.reduce((s, a) => s + a.count, 0)
+      const portTruths = emptyTruths()
+      for (const a of p.arrows) for (const k of TRUTH_ORDER) portTruths[k] += a.truths[k]
       const parts = [
-        total ? `${total} morphism${total === 1 ? "" : "s"}` : "",
+        total ? `${total} morphism${total === 1 ? "" : "s"} (${formatTruths(portTruths, total)})` : "",
         p.overlaps ? `${p.overlaps} shared overlap${p.overlaps === 1 ? "" : "s"}` : "",
       ].filter(Boolean)
       return {
@@ -312,7 +348,7 @@ export function ToposDiagram() {
       const a = activeChartArrowObj
       return {
         head: `${titleOf.get(a.from) ?? a.from} → ${titleOf.get(a.to) ?? a.to}`,
-        body: `${a.kind}${a.count > 1 ? ` ×${a.count}` : ""} · ${a.settled ? "settled" : "pending"}`,
+        body: `${morphismLabel(a.kind, a.count)} · ${formatTruths(a.truths, a.count)}`,
         hint: null,
       }
     }
@@ -332,7 +368,11 @@ export function ToposDiagram() {
           size="sm"
           spacing={0}
           value={span}
-          onValueChange={(v) => v && setSpan(v as Span)}
+          onValueChange={(v) => {
+            if (!v) return
+            setSpan(v as Span)
+            clearInspect()
+          }}
           className="[&_button]:h-7 [&_button]:px-2.5 [&_button]:font-mono [&_button]:text-[11px]"
           data-topos-span
         >
@@ -350,6 +390,7 @@ export function ToposDiagram() {
             if (!v) return
             setScope(v)
             setPicked(null)
+            clearInspect()
           }}
           className="[&_button]:h-7 [&_button]:px-2.5 [&_button]:text-[11.5px]"
           data-topos-scope
@@ -424,7 +465,7 @@ export function ToposDiagram() {
         ref={wrapRef}
         className="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
         data-topos-canvas
-        onMouseLeave={() => setInspect(null)}
+        onMouseLeave={() => setHovered(null)}
       >
         {failed ? (
           <div className="py-16 text-center text-xs text-muted-foreground">Couldn’t load the topology.</div>
@@ -440,6 +481,7 @@ export function ToposDiagram() {
             role="group"
             aria-label="Topology of Log's threads: rooms as regions around Main, cross-room morphisms, and a local chart of the selected region"
             tabIndex={-1}
+            onClick={() => clearInspect()}
             onKeyDown={onSvgKey}
             className="block select-none outline-none"
             style={{ textRendering: "geometricPrecision" }}
@@ -489,13 +531,20 @@ export function ToposDiagram() {
                   aria-label={`${r.title}: ${r.threads} thread${r.threads === 1 ? "" : "s"}`}
                   data-topos-region={r.id}
                   className="group cursor-pointer outline-none"
-                  onClick={() => setPicked(r.id)}
-                  onDoubleClick={() => openThreadId(r.id, root)}
-                  onKeyDown={activate(() => setPicked(r.id))}
-                  onMouseEnter={() => setInspect({ kind: "region", id: r.id })}
-                  onMouseLeave={() => setInspect((cur) => (cur?.kind === "region" && cur.id === r.id ? null : cur))}
-                  onFocus={() => setInspect({ kind: "region", id: r.id })}
-                  onBlur={() => setInspect((cur) => (cur?.kind === "region" && cur.id === r.id ? null : cur))}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setPinned(null)
+                    setPicked(r.id)
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation()
+                    openThreadId(r.id, root)
+                  }}
+                  onKeyDown={activate(() => {
+                    setPinned(null)
+                    setPicked(r.id)
+                  })}
+                  {...hoverProps({ kind: "region", id: r.id })}
                   opacity={hi ? 1 : 0.28}
                   style={{ transition: EASE }}
                 >
@@ -531,38 +580,50 @@ export function ToposDiagram() {
               )
             })}
 
-            {/* Dotted overlap contacts: whisper-quiet at rest, crisp on hover */}
+            {/* Dotted overlap contacts: whisper-quiet at rest, crisp on hover, tap, or keyboard focus */}
             {L.global.contacts.map((c) => {
+              const target: Inspect = { kind: "contact", id: c.id }
               const direct = hoverContact === c.id
               const byRegion = hoverRegion != null && (c.a === hoverRegion || c.b === hoverRegion)
               const active = direct || byRegion
               const op = active ? 0.92 : globalFocus ? 0.06 : 0.28
+              const aTitle = titleOf.get(c.a) ?? String(c.a)
+              const bTitle = titleOf.get(c.b) ?? String(c.b)
               return (
                 <g
                   key={c.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={sameInspect(pinned, target)}
+                  aria-label={`${aTitle} and ${bTitle} overlap: ${c.memory + c.todo} shared`}
                   data-topos-contact={c.id}
-                  className="cursor-pointer"
-                  onMouseEnter={() => setInspect({ kind: "contact", id: c.id })}
-                  onMouseLeave={() => setInspect((cur) => (cur?.kind === "contact" && cur.id === c.id ? null : cur))}
+                  className="cursor-pointer outline-none"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    togglePin(target)
+                  }}
+                  onKeyDown={activate(() => togglePin(target))}
+                  {...hoverProps(target)}
                 >
                   {active && <Halos crossings={L.global.crossings} id={c.id} width={5.5} />}
                   <path
                     d={curvePath(c.curve)}
                     fill="none"
-                    stroke={INK}
+                    stroke={direct ? WARM : INK}
                     strokeOpacity={op}
                     strokeWidth={active ? 1.85 : 1.35}
                     strokeDasharray={DOTS}
                     strokeLinecap="round"
                     style={{ transition: EASE }}
                   />
-                  <path d={curvePath(c.curve)} fill="none" stroke="transparent" strokeWidth={12} />
+                  <path d={curvePath(c.curve)} fill="none" stroke="transparent" strokeWidth={16} />
                 </g>
               )
             })}
 
-            {/* Cross-room morphisms: weight encodes traffic; serif labels hidden by default until hover/Annotations */}
+            {/* Cross-room morphisms: weight encodes traffic; labels & truth breakdown reveal on hover, tap, or focus */}
             {L.global.morphisms.map((m) => {
+              const target: Inspect = { kind: "morphism", id: m.id }
               const l = glabel.get(m.id)
               const direct = hoverMorphism === m.id
               const byRegion = hoverRegion != null && (m.from === hoverRegion || m.to === hoverRegion)
@@ -570,17 +631,34 @@ export function ToposDiagram() {
               const op = active ? 0.96 : globalFocus ? 0.08 : flowOpacity(m.count)
               const w = active ? Math.max(1.35, flowWidth(m.count)) : flowWidth(m.count)
               const revealLabel = showLabels || active
+              const fromTitle = titleOf.get(m.from) ?? String(m.from)
+              const toTitle = titleOf.get(m.to) ?? String(m.to)
               return (
                 <g
                   key={m.id}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={sameInspect(pinned, target)}
+                  aria-label={`${fromTitle} to ${toTitle}: ${m.label}, ${formatTruths(m.truths, m.count)}`}
                   data-topos-morphism={m.id}
-                  className="cursor-pointer"
-                  onMouseEnter={() => setInspect({ kind: "morphism", id: m.id })}
-                  onMouseLeave={() => setInspect((cur) => (cur?.kind === "morphism" && cur.id === m.id ? null : cur))}
+                  className="cursor-pointer outline-none"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    togglePin(target)
+                  }}
+                  onKeyDown={activate(() => togglePin(target))}
+                  {...hoverProps(target)}
                 >
                   {(!globalFocus || active) && <Halos crossings={L.global.crossings} id={m.id} />}
-                  <Arrow curve={m.curve} pending={!m.settled} opacity={op} width={w} head={active ? 6.5 : 5.5} />
-                  <path d={curvePath(m.curve)} fill="none" stroke="transparent" strokeWidth={12} />
+                  <Arrow
+                    curve={m.curve}
+                    pending={!m.settled}
+                    opacity={op}
+                    width={w}
+                    head={active ? 6.5 : 5.5}
+                    color={direct ? WARM : INK}
+                  />
+                  <path d={curvePath(m.curve)} fill="none" stroke="transparent" strokeWidth={16} />
                   {l && revealLabel && <Label l={l} serif size={10.5} opacity={active ? 1 : 0.85} />}
                 </g>
               )
@@ -722,12 +800,16 @@ export function ToposDiagram() {
                         tabIndex={0}
                         aria-label={`Boundary with ${p.title}: chart it`}
                         className="group cursor-pointer outline-none"
-                        onClick={() => setPicked(p.region)}
-                        onKeyDown={activate(() => setPicked(p.region))}
-                        onMouseEnter={() => setInspect({ kind: "port", region: p.region })}
-                        onMouseLeave={() => setInspect((cur) => (cur?.kind === "port" && cur.region === p.region ? null : cur))}
-                        onFocus={() => setInspect({ kind: "port", region: p.region })}
-                        onBlur={() => setInspect((cur) => (cur?.kind === "port" && cur.region === p.region ? null : cur))}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setPinned(null)
+                          setPicked(p.region)
+                        }}
+                        onKeyDown={activate(() => {
+                          setPinned(null)
+                          setPicked(p.region)
+                        })}
+                        {...hoverProps({ kind: "port", region: p.region })}
                       >
                         <circle cx={p.x} cy={p.y} r={11} fill="transparent" className="group-hover:fill-foreground/5" />
                         <circle
@@ -747,8 +829,9 @@ export function ToposDiagram() {
                   )
                 })}
 
-                {/* Internal commutative arrows: clean ink geometry; serif labels appear on hover/Annotations */}
+                {/* Internal commutative arrows: clean ink geometry; breakdown reveals on hover, tap, or focus */}
                 {L.chart.arrows.map((a) => {
+                  const target: Inspect = { kind: "chartArrow", id: a.id }
                   const l = clabel.get(a.id)
                   const direct = hoverChartArrow === a.id
                   const byPoint = hoverPoint != null && (a.from === hoverPoint || a.to === hoverPoint)
@@ -756,12 +839,23 @@ export function ToposDiagram() {
                   const dim = chartFocus && !active
                   const op = active ? 0.96 : dim ? 0.1 : flowOpacity(a.count)
                   const revealLabel = showLabels || active
+                  const fromTitle = titleOf.get(a.from) ?? String(a.from)
+                  const toTitle = titleOf.get(a.to) ?? String(a.to)
                   return (
                     <g
                       key={a.id}
-                      className="cursor-pointer"
-                      onMouseEnter={() => setInspect({ kind: "chartArrow", id: a.id })}
-                      onMouseLeave={() => setInspect((cur) => (cur?.kind === "chartArrow" && cur.id === a.id ? null : cur))}
+                      role="button"
+                      tabIndex={0}
+                      aria-pressed={sameInspect(pinned, target)}
+                      aria-label={`${fromTitle} to ${toTitle}: ${morphismLabel(a.kind, a.count)}, ${formatTruths(a.truths, a.count)}`}
+                      data-topos-chart-arrow={a.id}
+                      className="cursor-pointer outline-none"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        togglePin(target)
+                      }}
+                      onKeyDown={activate(() => togglePin(target))}
+                      {...hoverProps(target)}
                     >
                       {!dim && <Halos crossings={L.chart!.crossings} id={a.id} width={6} />}
                       <Arrow
@@ -770,8 +864,9 @@ export function ToposDiagram() {
                         opacity={op}
                         width={active ? Math.max(1.3, flowWidth(a.count)) : flowWidth(a.count)}
                         head={active ? 6 : 5.2}
+                        color={direct ? WARM : INK}
                       />
-                      <path d={curvePath(a.curve)} fill="none" stroke="transparent" strokeWidth={11} />
+                      <path d={curvePath(a.curve)} fill="none" stroke="transparent" strokeWidth={14} />
                       {l && revealLabel && <Label l={l} serif size={9.5} opacity={active ? 1 : 0.82} />}
                     </g>
                   )
@@ -796,12 +891,12 @@ export function ToposDiagram() {
                       aria-label={`Open ${p.title}`}
                       data-topos-point={p.id}
                       className="group cursor-pointer outline-none"
-                      onClick={open}
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        open()
+                      }}
                       onKeyDown={activate(open)}
-                      onMouseEnter={() => setInspect({ kind: "point", id: p.id })}
-                      onMouseLeave={() => setInspect((cur) => (cur?.kind === "point" && cur.id === p.id ? null : cur))}
-                      onFocus={() => setInspect({ kind: "point", id: p.id })}
-                      onBlur={() => setInspect((cur) => (cur?.kind === "point" && cur.id === p.id ? null : cur))}
+                      {...hoverProps({ kind: "point", id: p.id })}
                       opacity={isConnected ? 1 : 0.28}
                       style={{ transition: EASE }}
                     >
@@ -848,9 +943,9 @@ export function ToposDiagram() {
           )}
         >
           {pill && (
-            <div className="inline-flex max-w-full items-center gap-2 rounded-full bg-background/85 px-3.5 py-1.5 text-xs shadow-sm ring-1 ring-foreground/10 backdrop-blur-md">
-              <span className="truncate font-medium text-foreground">{pill.head}</span>
-              {pill.body && <span className="truncate text-muted-foreground">{pill.body}</span>}
+            <div className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-0.5 rounded-2xl bg-background/85 px-3.5 py-1.5 text-xs shadow-sm ring-1 ring-foreground/10 backdrop-blur-md sm:flex-nowrap sm:rounded-full">
+              <span className="max-w-full truncate font-medium text-foreground">{pill.head}</span>
+              {pill.body && <span className="max-w-full text-muted-foreground sm:truncate">{pill.body}</span>}
               {pill.hint && (
                 <span className="hidden shrink-0 items-center gap-0.5 text-[11px] text-muted-foreground/80 sm:inline-flex">
                   <span>·</span>
@@ -876,8 +971,8 @@ function LegendKey() {
   )
   return (
     <div className="flex flex-col gap-1.5 text-[11px] text-muted-foreground" data-topos-legend>
-      <div className="flex items-center gap-2">{sample()}<span>Settled morphism (weight = volume)</span></div>
-      <div className="flex items-center gap-2">{sample(DASH)}<span>Pending morphism</span></div>
+      <div className="flex items-center gap-2">{sample()}<span>All incorporated (weight = volume)</span></div>
+      <div className="flex items-center gap-2">{sample(DASH)}<span>Unsettled / mixed (read, queued, …)</span></div>
       <div className="flex items-center gap-2">{sample(DOTS, false, 1.5)}<span>Shared memory or todo overlap</span></div>
     </div>
   )
