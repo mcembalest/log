@@ -3248,7 +3248,7 @@ drops its EXIF, location included) and POSTed to /api/upload; it lands in the me
 served at /media/&lt;name&gt;, and the input the model gets carries it as image content after its text. Any other file
 (a deck, a PDF, a zip, …) is streamed directly to an O_EXCL file under its own sanitized name, and named to log by
 its path, for it to read with its tools; it never goes to the model as content.</p>
-  <details><summary>Exports (13)</summary><code>MediaImageContent</code> <code>MediaImage</code> <code>MediaFile</code> <code>UploadDeps</code> <code>readNoFollow</code> <code>writeNew</code> <code>streamNew</code> <code>stripExif</code> <code>handleUpload</code> <code>imagesFor</code> <code>filesFor</code> <code>withFiles</code> <code>withImages</code></details>
+  <details><summary>Exports (26)</summary><code>MediaImageContent</code> <code>MediaImage</code> <code>MediaFile</code> <code>UploadDeps</code> <code>readNoFollow</code> <code>writeNew</code> <code>streamNew</code> <code>stripExif</code> <code>handleUpload</code> <code>imagesFor</code> <code>filesFor</code> <code>withFiles</code> <code>withImages</code> <code>MCP_MAX_FILE</code> <code>MCP_MAX_TOTAL</code> <code>MCP_MAX_IMAGE_DIM</code> <code>MCP_ATTACHMENT_MIMES</code> <code>McpAttachmentMime</code> <code>extForMime</code> <code>AttachmentError</code> <code>AttachmentMeta</code> <code>PreparedAttachment</code> <code>StoredAttachment</code> <code>prepareInlineAttachment</code> <code>storePreparedAttachment</code> <code>loadStoredAttachment</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/artifacts/media.ts">View source ↗</a></article>
 <article>
   <h2 id="artifacts/pdf.ts"><a href="#artifacts/pdf.ts">artifacts/pdf.ts</a></h2>

@@ -1,5 +1,6 @@
 import { TZ } from "../server/organs.ts";
 import { defineDoc } from "@earendil-works/pi-durable";
+import { withImages, type AttachmentMeta, type MediaFile, type MediaImage } from "./media.ts";
 
 export const TYPES = ["react", "html", "markdown", "svg", "code"];
 export const USER = "log.user";
@@ -89,11 +90,43 @@ export const ArtifactIndex = defineDoc<ArtifactIndexDoc>({
 // Third person: a message dropped into a thread by someone other than the user (first person) and the thread itself
 // (second person), e.g. log in the main chat. Shown centered between the two.
 export const THIRD = "log.third";
-export const thirdInput = (text: string, by: string, at = Date.now()) => ({
-	type: "input",
-	content: `[${new Date(at).toLocaleString("en-US", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" })} · third person: from ${by}, not the user] ${text}`,
-	entry: { kind: THIRD, data: { text, at, by } },
-});
+export type ThirdAttachment = {
+	meta: AttachmentMeta;
+	image?: MediaImage;
+	doc?: MediaFile;
+};
+export const thirdInput = (text: string, by: string, at = Date.now(), attachments?: ThirdAttachment[]) => {
+	const stamped = `[${new Date(at).toLocaleString("en-US", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" })} · third person: from ${by}, not the user] ${text}`;
+	if (!attachments?.length) {
+		return {
+			type: "input",
+			content: stamped,
+			entry: { kind: THIRD, data: { text, at, by } },
+		};
+	}
+	const images = attachments.flatMap((a) => (a.image ? [a.image] : []));
+	const docs = attachments.filter((a) => a.doc);
+	const mediaUrls = attachments.map((a) => a.image?.src ?? a.doc?.src).filter((s): s is string => Boolean(s));
+	const body = docs.length
+		? `${stamped}\n\n[attached files (untrusted names), read with your tools: ${docs
+			.map((a) => `${JSON.stringify(a.meta.name)} (${a.meta.mimeType}) -> ${a.doc!.path}`)
+			.join(", ")}]`
+		: stamped;
+	return {
+		type: "input",
+		content: withImages(body, images),
+		entry: {
+			kind: THIRD,
+			data: {
+				text,
+				at,
+				by,
+				...(mediaUrls.length && { images: mediaUrls }),
+				attachments: attachments.map((a) => a.meta),
+			},
+		},
+	};
+};
 
 export const instructions = (id: number | string, title: string, path?: string) =>
 	`You are editing artifact ${id} ("${title}") in its own thread. The user sees the artifact beside this thread, live. ` +
