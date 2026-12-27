@@ -12,9 +12,21 @@ import { logHome, tilde } from "./places.ts";
 
 export const MAIN = 1;
 export const ROLES = ["log", "workers", "todos", "artifacts", "ref", "usage", "ui", "memory", "mesh", "room"] as const;
-// Membrane organs (e.g. mesh) are first-class organs for status/labels/flow, but sit at the external MCP boundary:
-// fail-closed — excluded from shared todo write access (HAS_TODO / sharedList.threads) and actively stripped via NO_TODO.
-export const MEMBRANE_ROLES = new Set<string>(["mesh"]);
+export type OrganRole = (typeof ROLES)[number];
+// Explicit allowlist of organ roles granted shared todo write access (HAS_TODO / sharedList.threads).
+// Any new organ added to ROLES starts with zero auto-granted tools by default (fail-closed) unless explicitly added here;
+// non-allowlisted organs (e.g. mesh) and MCP send-allowlisted threads stay excluded and actively stripped via NO_TODO.
+export const TODO_ORGAN_ROLES = new Set<OrganRole>([
+	"log",
+	"workers",
+	"todos",
+	"artifacts",
+	"ref",
+	"usage",
+	"ui",
+	"memory",
+	"room",
+]);
 export const readOrgans = (home = logHome()): Record<string, number> => {
 	bootstrapConfig(home);
 	const out: Record<string, number> = {};
@@ -59,9 +71,8 @@ export const readMcpSendThreads = (home = logHome()): Set<number> => {
 };
 export const membraneThreadsFor = (organs: Record<string, number>, mcpSend?: ReadonlySet<number>): Set<number> => {
 	const out = new Set<number>();
-	for (const r of MEMBRANE_ROLES) {
-		const id = organs[r];
-		if (Number.isInteger(id) && id > 0 && id !== MAIN) out.add(id);
+	for (const [r, id] of Object.entries(organs)) {
+		if (!TODO_ORGAN_ROLES.has(r as OrganRole) && Number.isInteger(id) && id > 0 && id !== MAIN) out.add(id);
 	}
 	if (mcpSend) for (const id of mcpSend) if (Number.isInteger(id) && id > 0 && id !== MAIN) out.add(id);
 	return out;
@@ -69,9 +80,9 @@ export const membraneThreadsFor = (organs: Record<string, number>, mcpSend?: Rea
 export const todoOrganThreadsFor = (organs: Record<string, number>, blocked?: ReadonlySet<number>): Set<number> => {
 	const excluded = blocked ?? membraneThreadsFor(organs);
 	const out = new Set<number>();
-	for (const r of ROLES) {
+	for (const r of TODO_ORGAN_ROLES) {
 		const id = organs[r];
-		if (id !== undefined && !excluded.has(id)) out.add(id);
+		if (id !== undefined && Number.isInteger(id) && id > 0 && !excluded.has(id)) out.add(id);
 	}
 	return out;
 };
