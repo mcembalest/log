@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import { sameOrigin, tokenFile } from "../server/origin.ts";
-import { ORGAN_THREADS } from "../usage/cost-items.ts";
+import { MEMBRANE_THREADS, TODO_ORGAN_THREADS } from "../server/organs.ts";
 import { namedTodos, ownerId, todoLine, type TodoItem } from "../todos/todos.ts";
 import { configure, defineDoc, type AgentChange, type ConversationId } from "@earendil-works/pi-durable";
 import {
@@ -186,16 +186,19 @@ export const syncRooms = async (tx: any, ix: ArtifactIndexDoc): Promise<void> =>
 	}
 };
 
-// The todo tool is offered only in the main chat, the organ threads and the Log room (ORGAN_THREADS):
-// other threads flag, and lose it both as a tool and from the codemode listing. Set on
-// every thread at creation and, for older ones, at start.
+// The todo tool is offered only in the main chat, internal organ threads, and the Log room (TODO_ORGAN_THREADS):
+// membrane organs (organs.mesh) and MCP send-allowlisted threads are explicitly excluded fail-closed and stripped via NO_TODO.
 export const NO_TODO: AgentChange = { tools: { remove: [{ name: "todo" } as any] } };
-export const HAS_TODO = ORGAN_THREADS;
+export const HAS_TODO = TODO_ORGAN_THREADS;
 export const noTodo = (id: number): AgentChange => (HAS_TODO.has(id) ? {} : NO_TODO);
 
 // Old indexes: the main chat becomes the outermost room, and every artifact without a home is homed there. The cut
 // references and second owners (`refs`, `owners`) are stripped. Idempotent; run at every start.
-export const migrateRooms = async (tx: any, rootId: number): Promise<void> => {
+export const migrateRooms = async (
+	tx: any,
+	rootId: number,
+	{ hasTodo = HAS_TODO, membrane = MEMBRANE_THREADS }: { hasTodo?: ReadonlySet<number>; membrane?: ReadonlySet<number> } = {},
+): Promise<void> => {
 	const ix: ArtifactIndexDoc = await tx.doc(ArtifactIndex);
 	ix.rooms ??= [];
 	ix.root = rootId;
@@ -207,10 +210,12 @@ export const migrateRooms = async (tx: any, rootId: number): Promise<void> => {
 		if (t.id === rootId) continue;
 		const fresh = t.home === undefined && !cut;
 		if (t.home === undefined || !roomOf(ix, t.home)) t.home = rootId;
-		if (fresh && !HAS_TODO.has(t.id)) await configure(tx, t.id as ConversationId, NO_TODO);
+		if (fresh && !hasTodo.has(t.id)) await configure(tx, t.id as ConversationId, NO_TODO);
 	}
 	await syncRooms(tx, ix);
-	for (const id of ORGAN_THREADS) if (id === rootId || roomOf(ix, id) || ix.items.some((t) => t.id === id)) await restoreTodo(tx, id);
+	for (const id of hasTodo) if (id === rootId || roomOf(ix, id) || ix.items.some((t) => t.id === id)) await restoreTodo(tx, id);
+	// Fail-closed: actively strip the todo tool from membrane / MCP-send threads on every startup (idempotent).
+	for (const id of membrane) if (id !== rootId && (roomOf(ix, id) || ix.items.some((t) => t.id === id))) await configure(tx, id as ConversationId, NO_TODO);
 };
 
 // Organ threads may have the tool removed in their stored config; `tools: null` clears the stored filter back to the

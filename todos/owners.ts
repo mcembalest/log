@@ -3,7 +3,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, Tx } from "@earendil-works/pi-durable";
 import { restoreTodo } from "../artifacts/rooms.ts";
-import { ORGAN_THREADS } from "../usage/cost-items.ts";
+import { MEMBRANE_THREADS, ORGAN_THREADS } from "../server/organs.ts";
 import { ownerId, sharedList, type TodoItem } from "./todos.ts";
 
 export const ownersKeepTodos = ({
@@ -16,10 +16,15 @@ export const ownersKeepTodos = ({
 	todos: () => TodoItem[];
 }) => {
 	const ownerOf = (t: TodoItem) => Number(ownerId(t.owner, root.id));
-	sharedList.ownedBy = (id) => new Set(todos().filter((t) => t.status !== "done" && ownerOf(t) === Number(id)).map((t) => t.id));
+	sharedList.ownedBy = (id) =>
+		MEMBRANE_THREADS.has(Number(id))
+			? new Set()
+			: new Set(todos().filter((t) => t.status !== "done" && ownerOf(t) === Number(id)).map((t) => t.id));
 	const given = new Set<number>();
 	return (list: TodoItem[]) => {
-		const ids = [...new Set(list.filter((t) => t.status !== "done" && t.owner != null).map(ownerOf))].filter((id) => id && id !== root.id && !ORGAN_THREADS.has(id) && !given.has(id));
+		const ids = [...new Set(list.filter((t) => t.status !== "done" && t.owner != null).map(ownerOf))].filter(
+			(id) => id && id !== root.id && !ORGAN_THREADS.has(id) && !MEMBRANE_THREADS.has(id) && !given.has(id),
+		);
 		if (!ids.length) return;
 		for (const id of ids) given.add(id);
 		root.commit(async (tx: Tx) => { for (const id of ids) await restoreTodo(tx, id); }, ctx).catch((e: unknown) => console.log(`log: todo tool for owners ${ids.join(", ")}: ${e instanceof Error ? e.message : e}`));

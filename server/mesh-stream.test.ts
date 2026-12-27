@@ -8,6 +8,13 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 import { change } from "./config.ts";
 import { createMeshStream, entryToMeshEvent, parseThinking, parseThirdSender, readMcpClients } from "./mesh-stream.ts";
+import {
+	ROLES,
+	membraneThreadsFor,
+	organNamesFor,
+	readMcpSendThreads,
+	todoOrganThreadsFor,
+} from "./organs.ts";
 
 const makeTempHome = () => {
 	const home = mkdtempSync(join(tmpdir(), "log-mesh-stream-"));
@@ -287,6 +294,107 @@ describe("mesh-stream", () => {
 			assert.equal(mesh.clientCount(), 0);
 		} finally {
 			mesh.close();
+			cleanup();
+		}
+	});
+
+	it("preserves line breaks, grows live thinking past 240 chars, and keeps the newest tail past 3200 chars", () => {
+		// Multi-line preservation & growth well past 240 chars.
+		const multiLine =
+			"**Checking boundary**\n\nLine 1: inspecting mesh-stream\nLine 2: " +
+			"a".repeat(300) +
+			"\nLine 3: trailing detail after 300 chars";
+		const parsed = parseThinking(multiLine);
+		assert.equal(parsed.headline, "Checking boundary");
+		assert.ok(parsed.text.includes("\nLine 2: "), "preserves single line breaks");
+		assert.ok(parsed.text.includes("\nLine 3: trailing detail after 300 chars"), "does not clip at 240 chars");
+		assert.ok(parsed.text.length > 350);
+
+		// Past 3200 chars: keeps newest tail with leading ellipsis rather than freezing on oldest 240 chars.
+		const longThought = "**Deep stream**\n\nOLD_START_MARKER\n" + "x".repeat(3500) + "\nNEWEST_TAIL_MARKER";
+		const tailed = parseThinking(longThought);
+		assert.equal(tailed.headline, "Deep stream");
+		assert.ok(tailed.text.startsWith("…"));
+		assert.ok(tailed.text.endsWith("NEWEST_TAIL_MARKER"));
+		assert.equal(tailed.text.includes("OLD_START_MARKER"), false);
+
+		// Multi-line packets also preserve line breaks.
+		const pkt = entryToMeshEvent({
+			id: 50,
+			conversation_id: 17437,
+			record: JSON.stringify({
+				kind: "log.third",
+				data: { from: 328368, by: 'artifact 328368 "Mesh"', kind: "ask", text: "Point 1\nPoint 2\n\nPoint 3", at: 1798390000000 },
+			}),
+		});
+		assert.equal(pkt?.type, "packet");
+		assert.equal(pkt?.text, "Point 1\nPoint 2\n\nPoint 3");
+
+		// Live pushThinking streams growing text past 240 chars rather than freezing.
+		const { home, cleanup } = makeTempHome();
+		const mesh = createMeshStream({ home, pollMs: 60_000 });
+		try {
+			const req = new EventEmitter() as IncomingMessage;
+			req.method = "GET";
+			const frames: any[] = [];
+			const res = {
+				writeHead: () => res,
+				write: (chunk: string) => {
+					const m = /^data:\s*(.+)\n\n$/.exec(chunk);
+					if (m) frames.push(JSON.parse(m[1]));
+					return true;
+				},
+			} as unknown as ServerResponse;
+			mesh.handle(req, res, new URL("http://localhost:4747/api/mesh/stream"), { json: () => {} });
+
+			const first = "**Growing**\n\n" + "p".repeat(260) + "\nSTAGE_ONE";
+			const second = first + "\n" + "q".repeat(120) + "\nSTAGE_TWO";
+			mesh.pushThinking(17437, first, true);
+			mesh.pushThinking(17437, second, true);
+			const liveEvents = frames.filter((f) => f.type === "mesh:event" && f.event.live);
+			assert.equal(liveEvents.length, 2);
+			assert.ok(liveEvents[0].event.text.includes("STAGE_ONE"));
+			assert.ok(liveEvents[1].event.text.includes("STAGE_TWO"));
+			assert.ok(liveEvents[1].event.text.length > liveEvents[0].event.text.length);
+			req.emit("close");
+		} finally {
+			mesh.close();
+			cleanup();
+		}
+	});
+
+	it("keeps organs.mesh in ORGAN_THREADS/ORGAN_NAMES while excluding mesh and MCP send-allowlisted threads from todo access", () => {
+		const { home, cleanup } = makeTempHome();
+		try {
+			writeFileSync(
+				join(home, "mcp-grants.json"),
+				JSON.stringify([
+					{ app: "loggpt", threads: [1, 328368], send: [328368] },
+					{ app: "ext-bridge", threads: [1, 555], send: [555] },
+				]),
+			);
+			const organs = { log: 17437, todos: 16694, ui: 25243, mesh: 328368, room: 16670 };
+			const organThreads = new Set(ROLES.map((r) => organs[r as keyof typeof organs]).filter((id) => id !== undefined));
+			const organNames = organNamesFor(organs);
+			const mcpSend = readMcpSendThreads(home);
+			const membrane = membraneThreadsFor(organs, mcpSend);
+			const hasTodo = todoOrganThreadsFor(organs, membrane);
+
+			// Mesh stays a first-class organ in ORGAN_THREADS & ORGAN_NAMES.
+			assert.equal(organThreads.has(328368), true);
+			assert.equal(organNames[328368], "Mesh");
+
+			// Fail-closed boundary: mesh and any MCP send-allowlisted thread are in MEMBRANE_THREADS and excluded from HAS_TODO / sharedList.
+			assert.equal(membrane.has(328368), true);
+			assert.equal(membrane.has(555), true);
+			assert.equal(membrane.has(1), false);
+			assert.equal(hasTodo.has(328368), false);
+			assert.equal(hasTodo.has(555), false);
+			assert.equal(hasTodo.has(17437), true);
+			assert.equal(hasTodo.has(16694), true);
+			assert.equal(hasTodo.has(25243), true);
+			assert.equal(hasTodo.has(16670), true);
+		} finally {
 			cleanup();
 		}
 	});

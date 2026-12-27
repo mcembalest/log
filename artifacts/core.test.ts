@@ -7,7 +7,8 @@ import { Clothes, dress, garment, onClothes, outfit, prune } from "./clothes.ts"
 import { Artifact, ArtifactIndex, type ArtifactDoc, type ArtifactIndexDoc } from "./docs.ts";
 import { canonicalPath, fileInfo, findArtifactByPath, OUTSIDE } from "./filebacked.ts";
 import { droppedNotes, notesGuard, notesOf, restoreNotes } from "./notes.ts";
-import { applyEdits, deleteIn, homePath, mustChange, Room, roomActIn, roomCreateIn } from "./rooms.ts";
+import { applyEdits, deleteIn, homePath, migrateRooms, mustChange, Room, roomActIn, roomCreateIn } from "./rooms.ts";
+import { membraneThreadsFor, todoOrganThreadsFor } from "../server/organs.ts";
 import { artifactTool, createIn, updateIn } from "./tool.ts";
 
 // Minimal in-memory transaction stub matching pi-durable's tx shape for pure unit tests.
@@ -257,4 +258,38 @@ test("file-backed artifacts: symlink canonicalization, by-path lookup, move guar
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("migrateRooms restores todo only for internal organs and actively applies NO_TODO to existing membrane/mesh threads", async () => {
+	const { tx } = makeFakeTx({
+		rooms: [
+			{ id: 1, title: "Main chat", home: null, at: 1, updatedAt: 1 },
+			{ id: 16670, title: "Log room", home: 1, at: 1, updatedAt: 1 },
+		],
+		items: [
+			{ id: 17437, title: "Log", type: "markdown", version: 1, home: 16670, at: 1, updatedAt: 1 },
+			{ id: 328368, title: "Mesh", type: "markdown", version: 1, home: 16670, at: 1, updatedAt: 1 },
+		],
+	});
+	// Track AgentConfig writes issued by pi-durable configure().
+	const seen = new Map<number, any>();
+	const origDoc = tx.doc.bind(tx);
+	tx.doc = async (def: any, id?: number) => {
+		const d = await origDoc(def, id);
+		if (id !== undefined && def !== ArtifactIndex && def !== Artifact && def !== Room && def !== Clothes) seen.set(id, d);
+		return d;
+	};
+
+	const organs = { log: 17437, mesh: 328368, room: 16670 };
+	const membrane = membraneThreadsFor(organs, new Set([328368]));
+	const hasTodo = todoOrganThreadsFor(organs, membrane);
+
+	await migrateRooms(tx, 1, { hasTodo, membrane });
+
+	// Internal organs (Log, Log room) have todo restored (tools cleared back to host default).
+	assert.equal(seen.get(17437)?.tools, undefined);
+	assert.equal(seen.get(16670)?.tools, undefined);
+	// Existing Mesh thread has NO_TODO actively applied (fail-closed: strips any prior restoreTodo from #78).
+	const meshTools = seen.get(328368)?.tools;
+	assert.deepEqual(meshTools?.remove, ["todo"]);
 });

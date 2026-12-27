@@ -5,11 +5,16 @@
 //   ui         the view, diagrams, explorer   memory    memory topics                mesh    membrane (external <-> threads)
 //   room       the organs' room (organization)
 // TZ: the instance's time zone, for day boundaries and stamps: LOG_TZ, else config system.tz, else the machine's.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { bootstrapConfig, conf } from "./config.ts";
 import { logHome, tilde } from "./places.ts";
 
 export const MAIN = 1;
 export const ROLES = ["log", "workers", "todos", "artifacts", "ref", "usage", "ui", "memory", "mesh", "room"] as const;
+// Membrane organs (e.g. mesh) are first-class organs for status/labels/flow, but sit at the external MCP boundary:
+// fail-closed — excluded from shared todo write access (HAS_TODO / sharedList.threads) and actively stripped via NO_TODO.
+export const MEMBRANE_ROLES = new Set<string>(["mesh"]);
 export const readOrgans = (home = logHome()): Record<string, number> => {
 	bootstrapConfig(home);
 	const out: Record<string, number> = {};
@@ -26,8 +31,54 @@ export const organNamesFor = (organs: Record<string, number>): Record<number, st
 		ROLES.filter((r) => organs[r]).map((r) => [organs[r], ROLE_LABELS[r] ?? r[0].toUpperCase() + r.slice(1)]),
 	),
 });
+// Non-main thread IDs listed in any external MCP client's send allowlist (<home>/mcp-grants.json).
+export const readMcpSendThreads = (home = logHome()): Set<number> => {
+	const out = new Set<number>();
+	const file = join(home, "mcp-grants.json");
+	if (!existsSync(file)) return out;
+	try {
+		const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+		const rows: unknown[] = Array.isArray(parsed)
+			? parsed
+			: parsed && typeof parsed === "object" && Array.isArray((parsed as { grants?: unknown }).grants)
+				? (parsed as { grants: unknown[] }).grants
+				: parsed && typeof parsed === "object"
+					? Object.values(parsed as Record<string, unknown>)
+					: [];
+		for (const row of rows) {
+			if (!row || typeof row !== "object") continue;
+			const send = (row as { send?: unknown }).send;
+			if (!Array.isArray(send)) continue;
+			for (const id of send) {
+				const n = Number(id);
+				if (Number.isInteger(n) && n > 0 && n !== MAIN) out.add(n);
+			}
+		}
+	} catch {}
+	return out;
+};
+export const membraneThreadsFor = (organs: Record<string, number>, mcpSend?: ReadonlySet<number>): Set<number> => {
+	const out = new Set<number>();
+	for (const r of MEMBRANE_ROLES) {
+		const id = organs[r];
+		if (Number.isInteger(id) && id > 0 && id !== MAIN) out.add(id);
+	}
+	if (mcpSend) for (const id of mcpSend) if (Number.isInteger(id) && id > 0 && id !== MAIN) out.add(id);
+	return out;
+};
+export const todoOrganThreadsFor = (organs: Record<string, number>, blocked?: ReadonlySet<number>): Set<number> => {
+	const excluded = blocked ?? membraneThreadsFor(organs);
+	const out = new Set<number>();
+	for (const r of ROLES) {
+		const id = organs[r];
+		if (id !== undefined && !excluded.has(id)) out.add(id);
+	}
+	return out;
+};
 export const ORGANS = readOrgans(logHome());
 export const ORGAN_THREADS = new Set(ROLES.map((r) => ORGANS[r]).filter((id) => id !== undefined));
+export const MEMBRANE_THREADS = membraneThreadsFor(ORGANS, readMcpSendThreads(logHome()));
+export const TODO_ORGAN_THREADS = todoOrganThreadsFor(ORGANS, MEMBRANE_THREADS);
 // Each organ thread's name, by id (the main chat too), for reports.
 export const ORGAN_NAMES: Record<number, string> = organNamesFor(ORGANS);
 export const TZ = process.env.LOG_TZ || conf("system.tz") || Intl.DateTimeFormat().resolvedOptions().timeZone;

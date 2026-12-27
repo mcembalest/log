@@ -51,8 +51,8 @@ import { handleOtel, handleUse } from "./usage/use-api.ts";
 import { handleView } from "./server/view.ts";
 import { costHistory } from "./usage/costhistory.ts";
 import { claudeCodeCalls } from "./usage/claudecode.ts";
-import { costGates, ORGAN_THREADS, WORKERS_THREAD } from "./usage/cost-items.ts";
-import { MAIN, ORGANS } from "./server/organs.ts";
+import { costGates, WORKERS_THREAD } from "./usage/cost-items.ts";
+import { MAIN, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
 import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, PENDING_MS, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoTool, todoView, withError, withPending, withPriority } from "./todos/todos.ts";
 import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
@@ -818,7 +818,7 @@ const whyView = handleWhy(home);
 // The Todos memo thread (in the Log room) keeps the user's one list and gets the daily todo notes.
 const TODOS_THREAD = ORGANS.todos ?? MAIN;
 sharedList.root = root.id;
-for (const id of ORGAN_THREADS) sharedList.threads.add(id); // the organ threads and the Log room write the same shared list
+for (const id of TODO_ORGAN_THREADS) sharedList.threads.add(id); // internal organ threads and the Log room share the list (membrane/mesh excluded)
 sharedList.ids = () => new Set(todos.map((t) => t.id));
 // The user's word on todo `id` (draft: its input), to the Todos thread with the todo as it stands. mark: it shows on the todo
 // at once (pending, todos.ts), so every open view sees the tap landed; the Todos thread's next todo write clears it
