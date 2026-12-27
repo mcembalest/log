@@ -1,0 +1,798 @@
+// Fast-track local edit loop for tiny reversible changes with unambiguous source.
+// Eliminates multi-minute queue/ceremony overhead while keeping every safety gate intact:
+//   1. Creates or safely reuses a verified isolated git worktree in ~100ms (never touches main).
+//   2. Inspects staged + unstaged + untracked + both sides of renames; rejects binary, ambiguous,
+//      unbounded, protected, or oversized edits fail-closed BEFORE running any preview or check.
+//   3. Runs exact focused local preview + check and emits honest timestamps via `scripts/devloop-trace.ts`
+//      (file mtime for `first_edit`; `preview` only when an actual preview artifact is built).
+//
+//   bun scripts/fast-edit.ts start <slug> [--trace-id ID] [--request-ts MS]
+//   bun scripts/fast-edit.ts preview <worktree-dir> [--trace-id ID] [--first-edit-ts MS]
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { matchesDocsInput } from "./docs/inputs.ts";
+import { formatSummaryLine, readEvents, recordStage, summarizeTrace } from "./devloop-trace.ts";
+
+const ROOT = resolve(import.meta.dirname, "..");
+
+export const MAX_FAST_FILES = 8;
+export const MAX_FAST_LINES = 300;
+export const MAX_UNTRACKED_BYTES = 256 * 1024;
+
+const PROTECTED_PATTERNS = [
+	/^\.github\/workflows\//,
+	/^package\.json$/,
+	/^web\/package\.json$/,
+	/^bun\.lock$/,
+	/^web\/bun\.lock$/,
+	/^server\/(mcp-edge|mcp-gateway|scoped-mcp|secrets|auth)/,
+	/^edge\//,
+	/^scripts\/deploy\.ts$/,
+];
+
+export interface FastTrackEligibility {
+	eligible: boolean;
+	kind: "docs" | "web" | "server" | "mixed";
+	reason?: string;
+}
+
+export function classifyFastTrack(files: string[], changedLines: number): FastTrackEligibility {
+	if (files.length === 0) return { eligible: false, kind: "mixed", reason: "no changed files" };
+	if (files.length > MAX_FAST_FILES) {
+		return { eligible: false, kind: "mixed", reason: `too many files (${files.length} > ${MAX_FAST_FILES})` };
+	}
+	if (changedLines > MAX_FAST_LINES) {
+		return { eligible: false, kind: "mixed", reason: `diff too large (${changedLines} > ${MAX_FAST_LINES} lines)` };
+	}
+	for (const f of files) {
+		if (PROTECTED_PATTERNS.some((re) => re.test(f))) {
+			return { eligible: false, kind: "mixed", reason: `protected path requires full review: ${f}` };
+		}
+	}
+	const docsOnly = files.every((f) => f === "docs/index.html" || f === "docs/codemode-map.svg" || matchesDocsInput(f));
+	if (docsOnly) return { eligible: true, kind: "docs" };
+	const webOnly = files.every((f) => f.startsWith("web/"));
+	if (webOnly) return { eligible: true, kind: "web" };
+	const serverOnly = files.every((f) => !f.startsWith("web/"));
+	if (serverOnly) return { eligible: true, kind: "server" };
+	return { eligible: true, kind: "mixed" };
+}
+
+export interface WorktreeEntry {
+	path: string;
+	realPath: string;
+	head?: string;
+	branch?: string;
+	detached?: boolean;
+	bare?: boolean;
+}
+
+export interface WorktreeInspection {
+	ok: boolean;
+	files: string[];
+	changedLines: number;
+	earliestEditMtimeMs?: number;
+	diffStat: string;
+	error?: string;
+}
+
+export interface CmdResult {
+	status: number | null;
+	stdout: string;
+	stderr: string;
+}
+
+export type RunCmdFn = (cmd: string, args: string[], cwd: string) => CmdResult;
+
+export interface PreviewOptions {
+	traceId?: string;
+	traceFile?: string;
+	firstEditTs?: number;
+	repoRoot?: string;
+	expectedBranch?: string;
+	runCmd?: RunCmdFn;
+}
+
+export interface PreviewResult {
+	ok: boolean;
+	eligible: boolean;
+	kind: FastTrackEligibility["kind"];
+	files: string[];
+	changedLines: number;
+	hasPreviewArtifact: boolean;
+	previewArtifact: string | null;
+	previewMs: number | null;
+	checkMs: number;
+	diffStat: string;
+	previewHint: string;
+	error?: string;
+}
+
+const defaultRunCmd: RunCmdFn = (cmd, args, cwd) => {
+	const r = spawnSync(cmd, args, { cwd, encoding: "utf8" });
+	return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+};
+
+const gitRaw = (cwd: string, ...args: string[]): string =>
+	execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+
+const git = (cwd: string, ...args: string[]): string => gitRaw(cwd, ...args).trim();
+
+const safeRealpath = (p: string): string | null => {
+	try {
+		return realpathSync(p);
+	} catch {
+		return null;
+	}
+};
+
+export function listRegisteredWorktrees(repoRoot: string): WorktreeEntry[] {
+	const out = gitRaw(repoRoot, "worktree", "list", "--porcelain");
+	const entries: WorktreeEntry[] = [];
+	let cur: Partial<WorktreeEntry> | null = null;
+	for (const line of out.split("\n")) {
+		if (line.startsWith("worktree ")) {
+			if (cur?.path) entries.push(cur as WorktreeEntry);
+			const p = line.slice("worktree ".length);
+			cur = { path: p, realPath: safeRealpath(p) ?? resolve(p) };
+		} else if (!cur) {
+			continue;
+		} else if (line.startsWith("HEAD ")) {
+			cur.head = line.slice("HEAD ".length).trim();
+		} else if (line.startsWith("branch ")) {
+			cur.branch = line.slice("branch ".length).trim();
+		} else if (line === "detached") {
+			cur.detached = true;
+		} else if (line === "bare") {
+			cur.bare = true;
+		}
+	}
+	if (cur?.path) entries.push(cur as WorktreeEntry);
+	return entries;
+}
+
+export function verifyIsolatedWorktree(
+	worktreeDir: string,
+	opts?: { repoRoot?: string; expectedBranch?: string },
+): { ok: true; realWorktree: string; branch: string } | { ok: false; error: string } {
+	let lst;
+	try {
+		lst = lstatSync(worktreeDir);
+	} catch {
+		return { ok: false, error: `worktree path does not exist: ${worktreeDir}` };
+	}
+	if (lst.isSymbolicLink() || !lst.isDirectory()) {
+		return { ok: false, error: `worktree path must be a real directory (not a symlink or file): ${worktreeDir}` };
+	}
+	const realWorktree = safeRealpath(worktreeDir);
+	if (!realWorktree) return { ok: false, error: `cannot resolve worktree path: ${worktreeDir}` };
+
+	let topLevel: string;
+	let gitDir: string;
+	let gitCommonDir: string;
+	let branchRef: string;
+	try {
+		topLevel = git(realWorktree, "rev-parse", "--show-toplevel");
+		gitDir = git(realWorktree, "rev-parse", "--path-format=absolute", "--git-dir");
+		gitCommonDir = git(realWorktree, "rev-parse", "--path-format=absolute", "--git-common-dir");
+		branchRef = git(realWorktree, "symbolic-ref", "-q", "HEAD");
+	} catch {
+		return { ok: false, error: `not a valid git worktree with an attached branch: ${worktreeDir}` };
+	}
+
+	const realTop = safeRealpath(topLevel);
+	if (!realTop || realTop !== realWorktree) {
+		return { ok: false, error: `path is not the git worktree root (root is ${topLevel}): ${worktreeDir}` };
+	}
+	const realGitDir = safeRealpath(gitDir);
+	const realCommonDir = safeRealpath(gitCommonDir);
+	if (!realGitDir || !realCommonDir || realGitDir === realCommonDir) {
+		return { ok: false, error: `refusing to run fast-edit on main repository checkout: ${worktreeDir}` };
+	}
+
+	if (opts?.expectedBranch) {
+		const wantRef = opts.expectedBranch.startsWith("refs/heads/")
+			? opts.expectedBranch
+			: `refs/heads/${opts.expectedBranch}`;
+		if (branchRef !== wantRef) {
+			return { ok: false, error: `worktree branch mismatch: expected ${wantRef}, got ${branchRef}` };
+		}
+	}
+
+	if (opts?.repoRoot) {
+		const realRepoRoot = safeRealpath(opts.repoRoot);
+		if (!realRepoRoot) return { ok: false, error: `invalid repoRoot: ${opts.repoRoot}` };
+		if (realWorktree === realRepoRoot) {
+			return { ok: false, error: `refusing to reuse main repository root as worktree: ${worktreeDir}` };
+		}
+		let repoCommonDir: string;
+		try {
+			repoCommonDir = git(realRepoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir");
+		} catch {
+			return { ok: false, error: `repoRoot is not a valid git repository: ${opts.repoRoot}` };
+		}
+		const realRepoCommon = safeRealpath(repoCommonDir);
+		if (!realRepoCommon || realRepoCommon !== realCommonDir) {
+			return { ok: false, error: `worktree belongs to a different git repository: ${worktreeDir}` };
+		}
+		const registered = listRegisteredWorktrees(realRepoRoot);
+		const match = registered.find((w) => w.realPath === realWorktree);
+		if (!match) {
+			return { ok: false, error: `directory is not a registered git worktree of ${realRepoRoot}: ${worktreeDir}` };
+		}
+		if (match.detached || match.bare || match.branch !== branchRef) {
+			return {
+				ok: false,
+				error: `registered worktree state mismatch (branch=${match.branch ?? "detached"}): ${worktreeDir}`,
+			};
+		}
+	}
+
+	return { ok: true, realWorktree, branch: branchRef };
+}
+
+export function startFastWorktree(
+	repoRoot: string,
+	slug: string,
+	opts?: { baseDir?: string; baseRef?: string; traceId?: string; traceFile?: string; requestTs?: number },
+): { worktree: string; branch: string; reused: boolean; setupMs: number } {
+	if (!slug || !/^[a-z0-9._-]+$/i.test(slug)) {
+		throw new Error(`Invalid fast-edit slug: ${slug}`);
+	}
+	if (opts?.traceId && opts.requestTs !== undefined) {
+		recordStage(opts.traceId, "request", { ts: opts.requestTs, label: slug, file: opts.traceFile });
+	}
+	const t0 = performance.now();
+	const branch = `fast/${slug}`;
+	const expectedRef = `refs/heads/${branch}`;
+	const baseDir = opts?.baseDir ?? "/tmp";
+	const wt = join(baseDir, `wt-fast-${slug}`);
+
+	let pathExists = false;
+	try {
+		lstatSync(wt);
+		pathExists = true;
+	} catch {
+		pathExists = false;
+	}
+
+	let reused = false;
+	if (pathExists) {
+		const verified = verifyIsolatedWorktree(wt, { repoRoot, expectedBranch: expectedRef });
+		if (!verified.ok) {
+			throw new Error(`refusing to reuse unverified path ${wt}: ${verified.error}`);
+		}
+		reused = true;
+	} else {
+		const registered = listRegisteredWorktrees(repoRoot);
+		const branchInUse = registered.find((w) => w.branch === expectedRef);
+		if (branchInUse) {
+			throw new Error(`branch ${branch} is already checked out at ${branchInUse.path}`);
+		}
+		execFileSync("git", ["-C", repoRoot, "worktree", "add", "-b", branch, wt, opts?.baseRef ?? "main"], {
+			stdio: "pipe",
+		});
+		const verified = verifyIsolatedWorktree(wt, { repoRoot, expectedBranch: expectedRef });
+		if (!verified.ok) {
+			throw new Error(`newly created worktree failed verification: ${verified.error}`);
+		}
+	}
+
+	// Reuse existing root/web node_modules via symlink when lockfiles match (saves 2-5s per worktree).
+	for (const sub of ["", "web"]) {
+		const srcNm = join(repoRoot, sub, "node_modules");
+		const dstNm = join(wt, sub, "node_modules");
+		const srcLock = join(repoRoot, sub, "bun.lock");
+		const dstLock = join(wt, sub, "bun.lock");
+		if (
+			existsSync(srcNm) &&
+			!existsSync(dstNm) &&
+			existsSync(srcLock) &&
+			existsSync(dstLock) &&
+			readFileSync(srcLock).equals(readFileSync(dstLock))
+		) {
+			symlinkSync(srcNm, dstNm);
+		}
+	}
+
+	const setupMs = Math.round(performance.now() - t0);
+	if (opts?.traceId) {
+		recordStage(opts.traceId, "admit", {
+			label: slug,
+			file: opts.traceFile,
+			meta: { worktree: wt, branch, reused, setupMs },
+		});
+	}
+	return { worktree: wt, branch, reused, setupMs };
+}
+
+function parseNumstatZ(raw: string): { lines: number; binaryPaths: string[]; paths: string[]; error?: string } {
+	const tokens = raw.split("\0");
+	let i = 0;
+	let lines = 0;
+	const binaryPaths: string[] = [];
+	const paths: string[] = [];
+
+	while (i < tokens.length) {
+		const tok = tokens[i++];
+		if (!tok) continue;
+		const parts = tok.split("\t");
+		if (parts.length < 3) {
+			return { lines, binaryPaths, paths, error: `ambiguous git numstat entry: ${tok}` };
+		}
+		const [addedRaw, deletedRaw, pathPart] = parts;
+		let entryPaths: string[];
+		if (pathPart === "") {
+			// Rename/copy format under `git diff --numstat -z`: "<added>\t<deleted>\t\0<old>\0<new>\0"
+			const oldPath = tokens[i++];
+			const newPath = tokens[i++];
+			if (!oldPath || !newPath) {
+				return { lines, binaryPaths, paths, error: "ambiguous rename entry in git numstat" };
+			}
+			entryPaths = [oldPath, newPath];
+		} else {
+			entryPaths = [pathPart];
+		}
+		paths.push(...entryPaths);
+		if (addedRaw === "-" || deletedRaw === "-") {
+			binaryPaths.push(entryPaths.join(" -> "));
+			continue;
+		}
+		const added = Number(addedRaw);
+		const deleted = Number(deletedRaw);
+		if (!Number.isFinite(added) || !Number.isFinite(deleted) || added < 0 || deleted < 0) {
+			return { lines, binaryPaths, paths, error: `unbounded/non-numeric git numstat for ${entryPaths.join(" -> ")}` };
+		}
+		lines += added + deleted;
+	}
+	return { lines, binaryPaths, paths };
+}
+
+function countLinesInTextBuffer(buf: Buffer): number {
+	if (buf.length === 0) return 0;
+	let newlines = 0;
+	for (let i = 0; i < buf.length; i++) {
+		if (buf[i] === 0x0a) newlines++;
+	}
+	return buf[buf.length - 1] === 0x0a ? newlines : newlines + 1;
+}
+
+export function inspectWorktreeChanges(worktreeDir: string): WorktreeInspection {
+	// Require a valid HEAD commit so diffing against HEAD is unambiguous.
+	try {
+		git(worktreeDir, "rev-parse", "--verify", "HEAD");
+	} catch {
+		return { ok: false, files: [], changedLines: 0, diffStat: "", error: "ambiguous git state: HEAD does not exist" };
+	}
+
+	const statusRaw = gitRaw(worktreeDir, "status", "--porcelain=v1", "-z", "-uall");
+	const tokens = statusRaw.split("\0");
+	const touched = new Set<string>();
+	const untracked: string[] = [];
+	const existingCandidatePaths = new Set<string>();
+
+	let i = 0;
+	while (i < tokens.length) {
+		const entry = tokens[i++];
+		if (!entry) continue;
+		if (entry.length < 4 || entry[2] !== " ") {
+			return { ok: false, files: [], changedLines: 0, diffStat: "", error: `ambiguous git status entry: ${entry}` };
+		}
+		const x = entry[0];
+		const y = entry[1];
+		const path1 = entry.slice(3);
+
+		// Reject merge conflicts or unmerged paths.
+		if (x === "U" || y === "U" || (x === "A" && y === "A") || (x === "D" && y === "D")) {
+			return {
+				ok: false,
+				files: [],
+				changedLines: 0,
+				diffStat: "",
+				error: `ambiguous/conflicted git status (${x}${y}) on ${path1}`,
+			};
+		}
+		// Reject typechanges (e.g. file <-> symlink).
+		if (x === "T" || y === "T") {
+			return {
+				ok: false,
+				files: [],
+				changedLines: 0,
+				diffStat: "",
+				error: `typechange requires full review: ${path1}`,
+			};
+		}
+
+		if (x === "?" && y === "?") {
+			// Skip untracked symlinked node_modules if not ignored (defensive), otherwise inspect strictly.
+			if (path1 === "node_modules" || path1 === "web/node_modules") {
+				try {
+					if (lstatSync(join(worktreeDir, path1)).isSymbolicLink()) continue;
+				} catch {
+					// fall through
+				}
+			}
+			touched.add(path1);
+			untracked.push(path1);
+			existingCandidatePaths.add(path1);
+			continue;
+		}
+
+		if (x === "R" || x === "C" || y === "R" || y === "C") {
+			const origPath = tokens[i++];
+			if (!origPath) {
+				return {
+					ok: false,
+					files: [],
+					changedLines: 0,
+					diffStat: "",
+					error: `ambiguous rename/copy status entry for ${path1}`,
+				};
+			}
+			touched.add(origPath);
+			touched.add(path1);
+			existingCandidatePaths.add(path1);
+			continue;
+		}
+
+		touched.add(path1);
+		if (y !== "D" && !(x === "D" && y === " ")) {
+			existingCandidatePaths.add(path1);
+		}
+	}
+
+	// Reject submodule (160000) or symlink (120000) diffs against HEAD.
+	const rawDiff = gitRaw(worktreeDir, "diff", "--raw", "-z", "HEAD");
+	const rawTokens = rawDiff.split("\0");
+	for (let k = 0; k < rawTokens.length; k++) {
+		const meta = rawTokens[k];
+		if (!meta || !meta.startsWith(":")) continue;
+		const fields = meta.slice(1).split(" ");
+		const oldMode = fields[0];
+		const newMode = fields[1];
+		const statusCode = fields[4] ?? "";
+		const p1 = rawTokens[++k];
+		const p2 = statusCode.startsWith("R") || statusCode.startsWith("C") ? rawTokens[++k] : undefined;
+		if (p1) touched.add(p1);
+		if (p2) touched.add(p2);
+		if (oldMode === "160000" || newMode === "160000") {
+			return {
+				ok: false,
+				files: [...touched].sort(),
+				changedLines: 0,
+				diffStat: "",
+				error: `submodule change requires full review: ${p1 ?? "unknown"}`,
+			};
+		}
+		if (oldMode === "120000" || newMode === "120000") {
+			return {
+				ok: false,
+				files: [...touched].sort(),
+				changedLines: 0,
+				diffStat: "",
+				error: `symlink change requires full review: ${p1 ?? "unknown"}`,
+			};
+		}
+	}
+
+	// Inspect staged, unstaged, combined HEAD, and any branch commits ahead of main so no edit evades the cap.
+	let baseRef = "HEAD";
+	try {
+		const mainSha = git(worktreeDir, "rev-parse", "--verify", "main");
+		const mb = git(worktreeDir, "merge-base", mainSha, "HEAD");
+		if (mb) baseRef = mb;
+	} catch {
+		baseRef = "HEAD";
+	}
+	const baseNumstat = parseNumstatZ(gitRaw(worktreeDir, "diff", "--numstat", "-z", baseRef));
+	const headNumstat = baseRef === "HEAD" ? baseNumstat : parseNumstatZ(gitRaw(worktreeDir, "diff", "--numstat", "-z", "HEAD"));
+	const stagedNumstat = parseNumstatZ(gitRaw(worktreeDir, "diff", "--cached", "--numstat", "-z"));
+	const unstagedNumstat = parseNumstatZ(gitRaw(worktreeDir, "diff", "--numstat", "-z"));
+
+	for (const ns of [baseNumstat, headNumstat, stagedNumstat, unstagedNumstat]) {
+		for (const p of ns.paths) touched.add(p);
+		if (ns.error) {
+			return { ok: false, files: [...touched].sort(), changedLines: 0, diffStat: "", error: ns.error };
+		}
+		if (ns.binaryPaths.length > 0) {
+			return {
+				ok: false,
+				files: [...touched].sort(),
+				changedLines: 0,
+				diffStat: "",
+				error: `binary diff requires full review: ${ns.binaryPaths.join(", ")}`,
+			};
+		}
+	}
+
+	// Inspect every untracked file: reject non-regular files, oversized files, and binary files; count lines.
+	let untrackedLines = 0;
+	for (const rel of untracked) {
+		const full = join(worktreeDir, rel);
+		let lst;
+		try {
+			lst = lstatSync(full);
+		} catch {
+			return {
+				ok: false,
+				files: [...touched].sort(),
+				changedLines: 0,
+				diffStat: "",
+				error: `unreadable untracked file: ${rel}`,
+			};
+		}
+		if (lst.isSymbolicLink() || !lst.isFile()) {
+			return {
+				ok: false,
+				files: [...touched].sort(),
+				changedLines: 0,
+				diffStat: "",
+				error: `non-regular untracked entry requires full review: ${rel}`,
+			};
+		}
+		if (lst.size > MAX_UNTRACKED_BYTES) {
+			return {
+				ok: false,
+				files: [...touched].sort(),
+				changedLines: 0,
+				diffStat: "",
+				error: `untracked file too large (${lst.size} > ${MAX_UNTRACKED_BYTES} bytes): ${rel}`,
+			};
+		}
+		const buf = readFileSync(full);
+		if (buf.includes(0)) {
+			return {
+				ok: false,
+				files: [...touched].sort(),
+				changedLines: 0,
+				diffStat: "",
+				error: `binary untracked file requires full review: ${rel}`,
+			};
+		}
+		untrackedLines += countLinesInTextBuffer(buf);
+	}
+
+	// Compute honest earliest edit timestamp from existing changed/untracked files on disk.
+	let earliestEditMtimeMs: number | undefined;
+	for (const rel of existingCandidatePaths) {
+		try {
+			const st = statSync(join(worktreeDir, rel));
+			if (st.isFile()) {
+				const mtime = Math.round(st.mtimeMs);
+				if (earliestEditMtimeMs === undefined || mtime < earliestEditMtimeMs) {
+					earliestEditMtimeMs = mtime;
+				}
+			}
+		} catch {
+			// Deleted or transient file: skip.
+		}
+	}
+
+	const trackedLines = Math.max(baseNumstat.lines, headNumstat.lines, stagedNumstat.lines + unstagedNumstat.lines);
+	const changedLines = trackedLines + untrackedLines;
+	const files = [...touched].sort();
+	const headStat = git(worktreeDir, "diff", "--stat", "HEAD");
+	const untrackedSummary = untracked.length > 0 ? `untracked (${untracked.length}): ${untracked.join(", ")}` : "";
+	const diffStat = [headStat, untrackedSummary].filter(Boolean).join("\n");
+
+	return { ok: true, files, changedLines, earliestEditMtimeMs, diffStat };
+}
+
+export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOptions): PreviewResult {
+	const runCmd = opts?.runCmd ?? defaultRunCmd;
+
+	const wtCheck = verifyIsolatedWorktree(worktreeDir, {
+		repoRoot: opts?.repoRoot,
+		expectedBranch: opts?.expectedBranch,
+	});
+	if (!wtCheck.ok) {
+		return {
+			ok: false,
+			eligible: false,
+			kind: "mixed",
+			files: [],
+			changedLines: 0,
+			hasPreviewArtifact: false,
+			previewArtifact: null,
+			previewMs: null,
+			checkMs: 0,
+			diffStat: "",
+			previewHint: "",
+			error: wtCheck.error,
+		};
+	}
+
+	const inspected = inspectWorktreeChanges(wtCheck.realWorktree);
+	if (!inspected.ok) {
+		return {
+			ok: false,
+			eligible: false,
+			kind: "mixed",
+			files: inspected.files,
+			changedLines: inspected.changedLines,
+			hasPreviewArtifact: false,
+			previewArtifact: null,
+			previewMs: null,
+			checkMs: 0,
+			diffStat: inspected.diffStat,
+			previewHint: "",
+			error: inspected.error ?? "worktree inspection failed",
+		};
+	}
+
+	const cls = classifyFastTrack(inspected.files, inspected.changedLines);
+	// FAIL CLOSED before running any preview build or check command whenever ineligible.
+	if (!cls.eligible) {
+		return {
+			ok: false,
+			eligible: false,
+			kind: cls.kind,
+			files: inspected.files,
+			changedLines: inspected.changedLines,
+			hasPreviewArtifact: false,
+			previewArtifact: null,
+			previewMs: null,
+			checkMs: 0,
+			diffStat: inspected.diffStat,
+			previewHint: "",
+			error: cls.reason ?? "ineligible for fast-track",
+		};
+	}
+
+	// Honest `first_edit` timestamp: use caller-provided save timestamp or actual earliest file mtime on disk.
+	const editTs = opts?.firstEditTs ?? inspected.earliestEditMtimeMs;
+	if (opts?.traceId && editTs !== undefined) {
+		recordStage(opts.traceId, "first_edit", {
+			ts: editTs,
+			file: opts.traceFile,
+			meta: {
+				source: opts.firstEditTs !== undefined ? "explicit" : "file_mtime",
+				files: inspected.files.length,
+				changedLines: inspected.changedLines,
+			},
+		});
+	}
+
+	let hasPreviewArtifact = false;
+	let previewArtifact: string | null = null;
+	let previewMs: number | null = null;
+	let previewHint = `diff-only check in ${wtCheck.realWorktree} (no preview artifact generated)`;
+
+	if (cls.kind === "docs") {
+		const tp = performance.now();
+		const r = runCmd(process.execPath, ["scripts/build-docs.ts"], wtCheck.realWorktree);
+		previewMs = Math.round(performance.now() - tp);
+		if (r.status !== 0) {
+			return {
+				ok: false,
+				eligible: true,
+				kind: cls.kind,
+				files: inspected.files,
+				changedLines: inspected.changedLines,
+				hasPreviewArtifact: false,
+				previewArtifact: null,
+				previewMs,
+				checkMs: 0,
+				diffStat: inspected.diffStat,
+				previewHint,
+				error: (r.stderr || r.stdout || "docs build failed").trim(),
+			};
+		}
+		hasPreviewArtifact = true;
+		previewArtifact = `file://${join(wtCheck.realWorktree, "docs/index.html")}`;
+		previewHint = `${previewArtifact} (or http://127.0.0.1:4173/ via bun run docs:dev)`;
+		if (opts?.traceId) {
+			recordStage(opts.traceId, "preview", {
+				file: opts.traceFile,
+				meta: { kind: cls.kind, previewMs, artifact: previewArtifact },
+			});
+		}
+	}
+
+	const tc = performance.now();
+	let checkCmd: [string, string[], string];
+	if (cls.kind === "docs") {
+		checkCmd = [process.execPath, ["run", "docs:check"], wtCheck.realWorktree];
+	} else if (cls.kind === "web") {
+		checkCmd = [process.execPath, ["test", "src"], join(wtCheck.realWorktree, "web")];
+	} else {
+		checkCmd = [process.execPath, ["run", "check"], wtCheck.realWorktree];
+	}
+	const c = runCmd(checkCmd[0], checkCmd[1], checkCmd[2]);
+	const checkMs = Math.round(performance.now() - tc);
+	if (opts?.traceId) {
+		recordStage(opts.traceId, "check", {
+			file: opts.traceFile,
+			meta: { ok: c.status === 0, checkMs, kind: cls.kind, hasPreviewArtifact },
+		});
+	}
+	if (c.status !== 0) {
+		return {
+			ok: false,
+			eligible: true,
+			kind: cls.kind,
+			files: inspected.files,
+			changedLines: inspected.changedLines,
+			hasPreviewArtifact,
+			previewArtifact,
+			previewMs,
+			checkMs,
+			diffStat: inspected.diffStat,
+			previewHint,
+			error: (c.stderr || c.stdout || "focused check failed").trim(),
+		};
+	}
+
+	return {
+		ok: true,
+		eligible: true,
+		kind: cls.kind,
+		files: inspected.files,
+		changedLines: inspected.changedLines,
+		hasPreviewArtifact,
+		previewArtifact,
+		previewMs,
+		checkMs,
+		diffStat: inspected.diffStat,
+		previewHint,
+	};
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+	const args = process.argv.slice(2);
+	const cmd = args[0];
+	const getFlag = (name: string): string | undefined => {
+		const i = args.indexOf(name);
+		return i >= 0 ? args[i + 1] : undefined;
+	};
+	const traceId = getFlag("--trace-id");
+
+	if (cmd === "start") {
+		const slug = args[1];
+		if (!slug || !/^[a-z0-9._-]+$/i.test(slug)) {
+			console.error("Usage: bun scripts/fast-edit.ts start <slug> [--trace-id ID] [--request-ts MS]");
+			process.exit(2);
+		}
+		const reqTsRaw = getFlag("--request-ts");
+		const requestTs = reqTsRaw !== undefined ? Number(reqTsRaw) : undefined;
+		try {
+			const res = startFastWorktree(ROOT, slug, { traceId, requestTs });
+			console.log(`fast-edit: ${res.reused ? "reused" : "ready"} ${res.worktree} (${res.branch}) in ${res.setupMs}ms`);
+			process.exit(0);
+		} catch (err) {
+			console.error(`fast-edit start failed: ${err instanceof Error ? err.message : String(err)}`);
+			process.exit(1);
+		}
+	}
+
+	if (cmd === "preview") {
+		const wt = args[1];
+		if (!wt || !existsSync(wt)) {
+			console.error("Usage: bun scripts/fast-edit.ts preview <worktree-dir> [--trace-id ID] [--first-edit-ts MS]");
+			process.exit(2);
+		}
+		const firstEditRaw = getFlag("--first-edit-ts");
+		const firstEditTs = firstEditRaw !== undefined ? Number(firstEditRaw) : undefined;
+		const res = runFastPreviewAndCheck(wt, { traceId, firstEditTs, repoRoot: ROOT });
+		if (!res.ok) {
+			console.error(`fast-edit preview failed (${res.kind}, eligible=${res.eligible}): ${res.error}`);
+			process.exit(1);
+		}
+		const previewPart = res.hasPreviewArtifact ? `preview=${res.previewMs}ms` : "preview=none";
+		console.log(
+			`fast-edit: ok (${res.kind}, ${res.files.length} files, ${res.changedLines} lines, ${previewPart}, check=${res.checkMs}ms)`,
+		);
+		console.log(`preview: ${res.previewHint}`);
+		if (res.diffStat) console.log(res.diffStat);
+		if (traceId) {
+			console.log(formatSummaryLine(summarizeTrace(readEvents(), traceId)));
+		}
+		process.exit(0);
+	}
+
+	console.error("Usage: bun scripts/fast-edit.ts <start|preview> ...");
+	process.exit(2);
+}

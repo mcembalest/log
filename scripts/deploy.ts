@@ -480,17 +480,49 @@ const snapshotInstance = (stage: string, p: DeployPaths, explicitInstanceDir?: s
 	return undefined;
 };
 
+export interface StageTimings {
+	snapshotMs: number;
+	compileMs: number;
+	totalMs: number;
+}
+
+export interface DeployTimings {
+	snapshotMs?: number;
+	compileMs?: number;
+	rehearsalMs?: number;
+	canaryMs?: number;
+	drainMs?: number;
+	swapRestartVerifyMs?: number;
+	rollbackMs?: number;
+	totalMs: number;
+}
+
+export const formatTimings = (t: DeployTimings): string => {
+	const parts: string[] = [];
+	if (t.snapshotMs !== undefined) parts.push(`snapshot=${t.snapshotMs}ms`);
+	if (t.compileMs !== undefined) parts.push(`compile=${t.compileMs}ms`);
+	if (t.rehearsalMs !== undefined) parts.push(`rehearsal=${t.rehearsalMs}ms`);
+	if (t.canaryMs !== undefined) parts.push(`canary=${t.canaryMs}ms`);
+	if (t.drainMs !== undefined) parts.push(`drain=${t.drainMs}ms`);
+	if (t.swapRestartVerifyMs !== undefined) parts.push(`swap=${t.swapRestartVerifyMs}ms`);
+	if (t.rollbackMs !== undefined) parts.push(`rollback=${t.rollbackMs}ms`);
+	parts.push(`total=${t.totalMs}ms`);
+	return `timings: ${parts.join(" ")}`;
+};
+
 export const stageCandidate = (
 	p: DeployPaths,
 	rev = "HEAD",
 	opts?: { instanceDir?: string },
-): { dir: string; manifest: ReleaseManifest } => {
+): { dir: string; manifest: ReleaseManifest; timings: StageTimings } => {
+	const tTotal = performance.now();
 	const sha = git(p.repo, "rev-parse", `${rev}^{commit}`);
 	const releaseId = makeReleaseId(sha);
 	mkdirSync(p.releases, { recursive: true });
 	const stage = join(p.releases, `.staging-${releaseId}-${process.pid}`);
 	const finalDir = join(p.releases, releaseId);
 	try {
+		const tSnap = performance.now();
 		extractCommit(p.repo, sha, stage);
 		const patches = collectPatches(stage);
 		const rootDepsHash = computeDepsHash(stage, patches);
@@ -514,16 +546,19 @@ export const stageCandidate = (
 			rootDepsHash,
 			webDepsHash,
 		};
+		const instanceSha = snapshotInstance(stage, p, opts?.instanceDir);
+		const snapshotMs = Math.round(performance.now() - tSnap);
 
+		const tCompile = performance.now();
 		const client = verifyAndBuildClient(stage);
 		checkServerCandidate(stage);
-		const instanceSha = snapshotInstance(stage, p, opts?.instanceDir);
 
 		const schema = checkDbSchema(p.home);
 		if (!schema.ok) throw new Error(`schema compatibility failed: ${schema.error}`);
 
 		const settings = validateSettingsForCandidate(stage, p.home);
 		if (!settings.ok) throw new Error(`settings generation ${settings.generation} incompatible: ${settings.error}`);
+		const compileMs = Math.round(performance.now() - tCompile);
 
 		const manifest: ReleaseManifest = {
 			releaseId,
@@ -538,7 +573,12 @@ export const stageCandidate = (
 		};
 		writeFileSync(join(stage, "release.json"), JSON.stringify(manifest, null, 2) + "\n");
 		renameSync(stage, finalDir);
-		return { dir: finalDir, manifest };
+		const timings: StageTimings = {
+			snapshotMs,
+			compileMs,
+			totalMs: Math.round(performance.now() - tTotal),
+		};
+		return { dir: finalDir, manifest, timings };
 	} catch (e) {
 		rmSync(stage, { recursive: true, force: true });
 		throw e;
@@ -587,6 +627,7 @@ export interface PromoteOutcome {
 	recoveredReleaseId?: string | null;
 	recovered?: boolean;
 	reason?: string;
+	timings?: DeployTimings;
 }
 
 const currentLiveDir = (p: DeployPaths): string | null => {
@@ -618,6 +659,7 @@ export interface PromoteOptions {
 	canaryBehaviorCheck?: BehaviorCheck;
 	rollbackBehaviorCheck?: BehaviorCheck;
 	ignoreSubmissionIds?: number[];
+	priorTimings?: Partial<DeployTimings>;
 }
 
 const reportDrain = (p: DeployPaths, d: Awaited<ReturnType<typeof drainActiveWork>>, what: string): void => {
@@ -752,6 +794,20 @@ export const finishPromotion = async (
 	prevReleaseId: string,
 	opts?: PromoteOptions,
 ): Promise<PromoteOutcome> => {
+	const tFinish = performance.now();
+	const prior = opts?.priorTimings ?? {};
+	const buildTimings = (extra: Partial<DeployTimings>): DeployTimings => {
+		const merged: Partial<DeployTimings> = { ...prior, ...extra };
+		const sum =
+			(merged.snapshotMs ?? 0) +
+			(merged.compileMs ?? 0) +
+			(merged.rehearsalMs ?? 0) +
+			(merged.canaryMs ?? 0) +
+			(merged.drainMs ?? 0) +
+			(merged.swapRestartVerifyMs ?? 0) +
+			(merged.rollbackMs ?? 0);
+		return { ...merged, totalMs: Math.max(sum, Math.round(performance.now() - tFinish)) };
+	};
 	try {
 		const targetDir = join(p.releases, releaseId);
 		const manifest = readReleaseManifest(targetDir);
@@ -768,25 +824,31 @@ export const finishPromotion = async (
 		}
 
 		// Give active conversation turns a polite grace period before touching live or restarting.
+		let drainMs = 0;
 		if (!opts?.skipDrain) {
+			const tDrain = performance.now();
 			const drained = await drainActiveWork(p.home, {
 				timeoutMs: opts?.drainTimeoutMs,
 				ignoreSubmissionIds: opts?.ignoreSubmissionIds,
 				strictDrain: opts?.strictDrain,
 			});
+			drainMs = Math.round(performance.now() - tDrain);
 			if (!drained.ok) {
-				say(p, `${manifest.shortSha} refused before swap: ${drained.reason}`);
+				const timings = buildTimings({ drainMs });
+				say(p, `${manifest.shortSha} refused before swap: ${drained.reason} · ${formatTimings(timings)}`);
 				return {
 					ok: false,
 					releaseId: manifest.releaseId,
 					sha: manifest.sha,
 					rolledBack: false,
 					reason: drained.reason,
+					timings,
 				};
 			}
 			reportDrain(p, drained, manifest.shortSha);
 		}
 
+		const tSwap = performance.now();
 		if (priorDir && priorManifest && prevReleaseId !== releaseId) {
 			atomicSymlink(priorDir, p.prev);
 		}
@@ -803,22 +865,27 @@ export const finishPromotion = async (
 				behaviorCheck: opts?.behaviorCheck,
 			});
 			if (verified.ok) {
+				const swapRestartVerifyMs = Math.round(performance.now() - tSwap);
+				const timings = buildTimings({ drainMs, swapRestartVerifyMs });
 				writeFileSync(p.good, manifest.sha + "\n");
 				writeFileSync(p.goodRelease, manifest.releaseId + "\n");
 				say(
 					p,
 					`${manifest.shortSha} (${manifest.releaseId}) is live on :${port}` +
 						`${manifest.instanceSha ? ` · instance ${short(manifest.instanceSha)}` : ""}` +
-						`${manifest.upstreamSha ? ` · upstream ${short(manifest.upstreamSha)}` : ""}`,
+						`${manifest.upstreamSha ? ` · upstream ${short(manifest.upstreamSha)}` : ""}` +
+						` · ${formatTimings(timings)}`,
 				);
 				retainReleases(p, { keep: opts?.keepReleases });
-				return { ok: true, releaseId: manifest.releaseId, sha: manifest.sha, rolledBack: false };
+				return { ok: true, releaseId: manifest.releaseId, sha: manifest.sha, rolledBack: false, timings };
 			}
 			failReason = verified.reason;
 		}
+		const swapRestartVerifyMs = Math.round(performance.now() - tSwap);
 
 		// Promotion failed: roll back atomically to the prior complete release and require it to recover.
 		if (priorDir && priorManifest && prevReleaseId !== releaseId) {
+			const tRb = performance.now();
 			atomicSymlink(priorDir, p.live);
 			const rbRestart = runRestart(p);
 			let rbReason: string | undefined = rbRestart.ok ? undefined : rbRestart.error;
@@ -828,9 +895,11 @@ export const finishPromotion = async (
 					behaviorCheck: opts?.rollbackBehaviorCheck ?? opts?.behaviorCheck,
 				});
 				if (rbVerified.ok) {
+					const rollbackMs = Math.round(performance.now() - tRb);
+					const timings = buildTimings({ drainMs, swapRestartVerifyMs, rollbackMs });
 					writeFileSync(p.good, priorManifest.sha + "\n");
 					writeFileSync(p.goodRelease, priorManifest.releaseId + "\n");
-					say(p, `${manifest.shortSha} failed (${failReason}); rolled back and recovered complete release ${priorManifest.releaseId}`);
+					say(p, `${manifest.shortSha} failed (${failReason}); rolled back and recovered complete release ${priorManifest.releaseId} · ${formatTimings(timings)}`);
 					return {
 						ok: false,
 						releaseId: manifest.releaseId,
@@ -839,11 +908,14 @@ export const finishPromotion = async (
 						recoveredReleaseId: priorManifest.releaseId,
 						recovered: true,
 						reason: failReason,
+						timings,
 					};
 				}
 				rbReason = rbVerified.reason;
 			}
-			say(p, `${manifest.shortSha} failed (${failReason}); rollback to ${priorManifest.releaseId} also failed (${rbReason})`);
+			const rollbackMs = Math.round(performance.now() - tRb);
+			const timings = buildTimings({ drainMs, swapRestartVerifyMs, rollbackMs });
+			say(p, `${manifest.shortSha} failed (${failReason}); rollback to ${priorManifest.releaseId} also failed (${rbReason}) · ${formatTimings(timings)}`);
 			return {
 				ok: false,
 				releaseId: manifest.releaseId,
@@ -852,10 +924,12 @@ export const finishPromotion = async (
 				recoveredReleaseId: priorManifest.releaseId,
 				recovered: false,
 				reason: `${failReason}; rollback failed: ${rbReason}`,
+				timings,
 			};
 		}
 
-		say(p, `${manifest.shortSha} failed (${failReason}); no prior complete release to roll back to`);
+		const timings = buildTimings({ drainMs, swapRestartVerifyMs });
+		say(p, `${manifest.shortSha} failed (${failReason}); no prior complete release to roll back to · ${formatTimings(timings)}`);
 		return {
 			ok: false,
 			releaseId: manifest.releaseId,
@@ -863,6 +937,7 @@ export const finishPromotion = async (
 			rolledBack: false,
 			recovered: false,
 			reason: failReason,
+			timings,
 		};
 	} finally {
 		releaseLock(p, process.pid);
@@ -878,30 +953,49 @@ export const promoteSync = async (
 	const lock = acquireLock(p, { pid: process.pid, releaseId: "staging", sha, mode: "promote" });
 	if (!lock.ok) throw new Error(lock.reason);
 
-	let staged: { dir: string; manifest: ReleaseManifest };
+	let staged: { dir: string; manifest: ReleaseManifest; timings: StageTimings };
+	let rehearsalMs: number | undefined;
+	let canaryMs: number | undefined;
 	try {
 		staged = stageCandidate(p, sha, { instanceDir: opts?.instanceDir });
 		writeLockOwner(p, { pid: process.pid, releaseId: staged.manifest.releaseId, sha, startedAt: Date.now(), mode: "promote" });
 		if (!opts?.skipRebuildRehearsal) {
+			const tReh = performance.now();
 			const reh = rehearseInstallationRebuild(p, sha, {
 				timeoutMs: opts?.rebuildTimeoutMs,
 				upstreamRepo: opts?.upstreamRepo,
 			});
+			rehearsalMs = Math.round(performance.now() - tReh);
 			if (!reh.ok) {
-				say(p, `${short(sha)} refused: ${reh.reason}`);
+				const timings: DeployTimings = {
+					snapshotMs: staged.timings.snapshotMs,
+					compileMs: staged.timings.compileMs,
+					rehearsalMs,
+					totalMs: staged.timings.totalMs + rehearsalMs,
+				};
+				say(p, `${short(sha)} refused: ${reh.reason} · ${formatTimings(timings)}`);
 				releaseLock(p, process.pid);
-				return { ok: false, releaseId: staged.manifest.releaseId, sha, rolledBack: false, reason: reh.reason };
+				return { ok: false, releaseId: staged.manifest.releaseId, sha, rolledBack: false, reason: reh.reason, timings };
 			}
 		}
 		if (!opts?.skipCanary) {
+			const tCan = performance.now();
 			const canary = await runCanary(staged.dir, staged.manifest, p, {
 				timeoutMs: opts?.canaryTimeoutMs ?? opts?.timeoutMs,
 				behaviorCheck: opts?.canaryBehaviorCheck ?? opts?.behaviorCheck,
 			});
+			canaryMs = Math.round(performance.now() - tCan);
 			if (!canary.ok) {
-				say(p, `${short(sha)} refused: ${canary.reason}`);
+				const timings: DeployTimings = {
+					snapshotMs: staged.timings.snapshotMs,
+					compileMs: staged.timings.compileMs,
+					...(rehearsalMs !== undefined && { rehearsalMs }),
+					canaryMs,
+					totalMs: staged.timings.totalMs + (rehearsalMs ?? 0) + canaryMs,
+				};
+				say(p, `${short(sha)} refused: ${canary.reason} · ${formatTimings(timings)}`);
 				releaseLock(p, process.pid);
-				return { ok: false, releaseId: staged.manifest.releaseId, sha, rolledBack: false, reason: canary.reason };
+				return { ok: false, releaseId: staged.manifest.releaseId, sha, rolledBack: false, reason: canary.reason, timings };
 			}
 		}
 	} catch (e) {
@@ -911,14 +1005,23 @@ export const promoteSync = async (
 	const curDir = currentLiveDir(p);
 	const curManifest = curDir ? readReleaseManifest(curDir) : null;
 	const prevReleaseId = curManifest?.releaseId ?? (existsSync(p.goodRelease) ? readFileSync(p.goodRelease, "utf8").trim() : "");
-	return finishPromotion(p, staged.manifest.releaseId, prevReleaseId, opts);
+	return finishPromotion(p, staged.manifest.releaseId, prevReleaseId, {
+		...opts,
+		priorTimings: {
+			snapshotMs: staged.timings.snapshotMs,
+			compileMs: staged.timings.compileMs,
+			...(rehearsalMs !== undefined && { rehearsalMs }),
+			...(canaryMs !== undefined && { canaryMs }),
+		},
+	});
 };
 
 export const rollbackTo = async (
 	p: DeployPaths,
 	explicitReleaseId?: string,
 	opts?: { timeoutMs?: number; drainTimeoutMs?: number; skipDrain?: boolean; strictDrain?: boolean; behaviorCheck?: BehaviorCheck },
-): Promise<{ ok: boolean; releaseId?: string; reason?: string }> => {
+): Promise<{ ok: boolean; releaseId?: string; reason?: string; timings?: DeployTimings }> => {
+	const tTotal = performance.now();
 	let targetDir: string | null = null;
 	if (explicitReleaseId) {
 		const d = existsSync(explicitReleaseId) ? realpathSync(explicitReleaseId) : join(p.releases, explicitReleaseId);
@@ -933,32 +1036,218 @@ export const rollbackTo = async (
 	const lock = acquireLock(p, { pid: process.pid, releaseId: manifest.releaseId, sha: manifest.sha, mode: "rollback" });
 	if (!lock.ok) return { ok: false, reason: lock.reason };
 	try {
+		let drainMs = 0;
 		if (!opts?.skipDrain) {
+			const tDrain = performance.now();
 			const drained = await drainActiveWork(p.home, { timeoutMs: opts?.drainTimeoutMs, strictDrain: opts?.strictDrain });
-			if (!drained.ok) return { ok: false, releaseId: manifest.releaseId, reason: drained.reason };
+			drainMs = Math.round(performance.now() - tDrain);
+			if (!drained.ok) {
+				return {
+					ok: false,
+					releaseId: manifest.releaseId,
+					reason: drained.reason,
+					timings: { drainMs, totalMs: Math.round(performance.now() - tTotal) },
+				};
+			}
 			reportDrain(p, drained, `rollback ${manifest.shortSha}`);
 		}
+		const tRb = performance.now();
 		const port = resolveConfiguredPort(p.home);
 		const priorHealth = await probeHealthOnce(port);
 		const priorPid = priorHealth?.status === 200 && typeof priorHealth.body?.pid === "number" ? priorHealth.body.pid : undefined;
 		const priorReleaseId = priorHealth?.body?.release?.id ?? null;
 		atomicSymlink(targetDir, p.live);
 		const restarted = runRestart(p);
-		if (!restarted.ok) return { ok: false, releaseId: manifest.releaseId, reason: restarted.error };
+		if (!restarted.ok) {
+			return {
+				ok: false,
+				releaseId: manifest.releaseId,
+				reason: restarted.error,
+				timings: { drainMs, rollbackMs: Math.round(performance.now() - tRb), totalMs: Math.round(performance.now() - tTotal) },
+			};
+		}
 		const verified = await verifyLiveRelease(manifest, port, {
 			timeoutMs: opts?.timeoutMs,
 			priorPid,
 			priorReleaseId,
 			behaviorCheck: opts?.behaviorCheck,
 		});
-		if (!verified.ok) return { ok: false, releaseId: manifest.releaseId, reason: verified.reason };
+		const rollbackMs = Math.round(performance.now() - tRb);
+		const timings: DeployTimings = { drainMs, rollbackMs, totalMs: Math.round(performance.now() - tTotal) };
+		if (!verified.ok) return { ok: false, releaseId: manifest.releaseId, reason: verified.reason, timings };
 		writeFileSync(p.good, manifest.sha + "\n");
 		writeFileSync(p.goodRelease, manifest.releaseId + "\n");
-		say(p, `rollback: recovered complete release ${manifest.releaseId} (${manifest.shortSha}) on :${port}`);
-		return { ok: true, releaseId: manifest.releaseId };
+		say(p, `rollback: recovered complete release ${manifest.releaseId} (${manifest.shortSha}) on :${port} · ${formatTimings(timings)}`);
+		return { ok: true, releaseId: manifest.releaseId, timings };
 	} finally {
 		releaseLock(p, process.pid);
 	}
+};
+
+// ---- Exact-commit GitHub Pages verification (preserves Jekyll URLs) ----
+
+export interface PagesBuildInfo {
+	status: string;
+	commit: string | null;
+}
+
+export interface PagesCheckOutcome {
+	ok: boolean;
+	sha: string;
+	expectedSha256: string;
+	liveSha256?: string;
+	pagesBuildCommit?: string | null;
+	pagesBuildStatus?: string;
+	url: string;
+	durationMs: number;
+	reason?: string;
+}
+
+export const verifyPagesCommit = async (opts: {
+	repoDir: string;
+	rev?: string;
+	docPath?: string;
+	url?: string;
+	repoSlug?: string;
+	fetchPage?: (url: string) => Promise<{ status: number; body: Buffer }>;
+	fetchPagesBuild?: (repoSlug: string) => Promise<PagesBuildInfo>;
+}): Promise<PagesCheckOutcome> => {
+	const t0 = performance.now();
+	const rev = opts.rev ?? "HEAD";
+	const docPath = opts.docPath ?? "docs/index.html";
+	const url = opts.url ?? "https://mcembalest.github.io/log/";
+	const repoSlug = opts.repoSlug ?? "mcembalest/log";
+	const sha = git(opts.repoDir, "rev-parse", `${rev}^{commit}`);
+
+	const blob = spawnSync("git", [...HARD_GIT, "-C", opts.repoDir, "show", `${sha}:${docPath}`], {
+		env: { ...process.env, GIT_ATTR_NOSYSTEM: "1", GIT_CONFIG_NOSYSTEM: "1" },
+		maxBuffer: 1 << 26,
+	});
+	if (blob.status !== 0 || blob.error) {
+		return {
+			ok: false,
+			sha,
+			expectedSha256: "",
+			url,
+			durationMs: Math.round(performance.now() - t0),
+			reason: `cannot read ${docPath} at ${short(sha)}: ${String(blob.error ?? blob.stderr?.toString("utf8") ?? "").trim()}`,
+		};
+	}
+	const expectedSha256 = createHash("sha256").update(blob.stdout).digest("hex");
+
+	let build: PagesBuildInfo;
+	try {
+		if (opts.fetchPagesBuild) {
+			build = await opts.fetchPagesBuild(repoSlug);
+		} else {
+			const gh = spawnSync("gh", ["api", `repos/${repoSlug}/pages/builds/latest`], { encoding: "utf8" });
+			if (gh.status !== 0 || gh.error) {
+				throw new Error(String(gh.error ?? gh.stderr ?? gh.stdout).trim() || `gh api exited ${gh.status}`);
+			}
+			const parsed = JSON.parse(gh.stdout) as { status?: unknown; commit?: unknown };
+			build = {
+				status: typeof parsed.status === "string" ? parsed.status : "unknown",
+				commit: typeof parsed.commit === "string" ? parsed.commit : null,
+			};
+		}
+	} catch (e: unknown) {
+		return {
+			ok: false,
+			sha,
+			expectedSha256,
+			url,
+			durationMs: Math.round(performance.now() - t0),
+			reason: `failed to query GitHub Pages latest build: ${e instanceof Error ? e.message : String(e)}`,
+		};
+	}
+
+	if (build.status !== "built") {
+		return {
+			ok: false,
+			sha,
+			expectedSha256,
+			pagesBuildCommit: build.commit,
+			pagesBuildStatus: build.status,
+			url,
+			durationMs: Math.round(performance.now() - t0),
+			reason: `GitHub Pages latest build status is '${build.status}' (expected 'built')`,
+		};
+	}
+	if (build.commit !== sha) {
+		return {
+			ok: false,
+			sha,
+			expectedSha256,
+			pagesBuildCommit: build.commit,
+			pagesBuildStatus: build.status,
+			url,
+			durationMs: Math.round(performance.now() - t0),
+			reason: `GitHub Pages built commit ${build.commit ? short(build.commit) : "none"} does not match target ${short(sha)}`,
+		};
+	}
+
+	let page: { status: number; body: Buffer };
+	try {
+		if (opts.fetchPage) {
+			page = await opts.fetchPage(url);
+		} else {
+			const sep = url.includes("?") ? "&" : "?";
+			const res = await fetch(`${url}${sep}sha=${sha.slice(0, 12)}&t=${Date.now()}`, {
+				headers: { "Cache-Control": "no-cache" },
+			});
+			const buf = Buffer.from(await res.arrayBuffer());
+			page = { status: res.status, body: buf };
+		}
+	} catch (e: unknown) {
+		return {
+			ok: false,
+			sha,
+			expectedSha256,
+			pagesBuildCommit: build.commit,
+			pagesBuildStatus: build.status,
+			url,
+			durationMs: Math.round(performance.now() - t0),
+			reason: `failed to fetch ${url}: ${e instanceof Error ? e.message : String(e)}`,
+		};
+	}
+
+	if (page.status !== 200) {
+		return {
+			ok: false,
+			sha,
+			expectedSha256,
+			pagesBuildCommit: build.commit,
+			pagesBuildStatus: build.status,
+			url,
+			durationMs: Math.round(performance.now() - t0),
+			reason: `Pages URL ${url} returned HTTP ${page.status}`,
+		};
+	}
+	const liveSha256 = createHash("sha256").update(page.body).digest("hex");
+	if (liveSha256 !== expectedSha256) {
+		return {
+			ok: false,
+			sha,
+			expectedSha256,
+			liveSha256,
+			pagesBuildCommit: build.commit,
+			pagesBuildStatus: build.status,
+			url,
+			durationMs: Math.round(performance.now() - t0),
+			reason: `Pages digest mismatch at ${short(sha)}: expected ${expectedSha256.slice(0, 12)}, live ${liveSha256.slice(0, 12)}`,
+		};
+	}
+
+	return {
+		ok: true,
+		sha,
+		expectedSha256,
+		liveSha256,
+		pagesBuildCommit: build.commit,
+		pagesBuildStatus: build.status,
+		url,
+		durationMs: Math.round(performance.now() - t0),
+	};
 };
 
 // ---- CLI ----
@@ -971,8 +1260,32 @@ if (import.meta.main) {
 	const [cmd, a2, a3] = pos;
 
 	if (cmd === "--finish") {
-		const res = await finishPromotion(p, a2 ?? "", a3 ?? "", { delayMs: Number(process.env.LOG_FINISH_DELAY_MS ?? 2000) });
+		let priorTimings: Partial<DeployTimings> | undefined;
+		if (process.env.LOG_DEPLOY_STAGE_TIMINGS) {
+			try {
+				priorTimings = JSON.parse(process.env.LOG_DEPLOY_STAGE_TIMINGS) as Partial<DeployTimings>;
+			} catch {}
+		}
+		const res = await finishPromotion(p, a2 ?? "", a3 ?? "", {
+			delayMs: Number(process.env.LOG_FINISH_DELAY_MS ?? 2000),
+			priorTimings,
+		});
 		process.exit(res.ok ? 0 : 1);
+	}
+
+	if (cmd === "pages-check") {
+		const urlIdx = args.indexOf("--url");
+		const repoIdx = args.indexOf("--repo");
+		const url = urlIdx >= 0 ? args[urlIdx + 1] : undefined;
+		const repoSlug = repoIdx >= 0 ? args[repoIdx + 1] : undefined;
+		const rev = pos.slice(1).find((x) => !x.startsWith("--") && x !== url && x !== repoSlug) ?? "HEAD";
+		const res = await verifyPagesCommit({ repoDir: p.repo, rev, url, repoSlug });
+		if (!res.ok) {
+			console.error(`pages-check failed (${short(res.sha)}): ${res.reason}`);
+			process.exit(1);
+		}
+		console.log(`pages-check: ok (${short(res.sha)}) sha256=${res.liveSha256} (${res.durationMs}ms)`);
+		process.exit(0);
 	}
 
 	if (cmd === "status") {
@@ -993,8 +1306,8 @@ if (import.meta.main) {
 
 	if (cmd === "stage") {
 		try {
-			const { dir, manifest } = stageCandidate(p, a2 ?? "HEAD");
-			console.log(`staged ${manifest.releaseId} (${manifest.shortSha}) at ${dir}`);
+			const { dir, manifest, timings } = stageCandidate(p, a2 ?? "HEAD");
+			console.log(`staged ${manifest.releaseId} (${manifest.shortSha}) at ${dir} · ${formatTimings(timings)}`);
 			process.exit(0);
 		} catch (e: unknown) {
 			console.error(`deploy stage failed: ${e instanceof Error ? e.message : String(e)}`);
@@ -1008,7 +1321,7 @@ if (import.meta.main) {
 			console.error(`rollback failed: ${res.reason}`);
 			process.exit(1);
 		}
-		console.log(`rollback: ${res.releaseId} is live`);
+		console.log(`rollback: ${res.releaseId} is live${res.timings ? ` · ${formatTimings(res.timings)}` : ""}`);
 		process.exit(0);
 	}
 
@@ -1020,7 +1333,7 @@ if (import.meta.main) {
 				console.error(`deploy: ${short(res.sha)} failed (${res.reason})${res.rolledBack ? `; rolled back to ${res.recoveredReleaseId} (recovered=${res.recovered})` : ""}`);
 				process.exit(1);
 			}
-			console.log(`deploy: ${res.releaseId} (${short(res.sha)}) is live`);
+			console.log(`deploy: ${res.releaseId} (${short(res.sha)}) is live${res.timings ? ` · ${formatTimings(res.timings)}` : ""}`);
 			process.exit(0);
 		} catch (e: unknown) {
 			console.error(`deploy refused: ${e instanceof Error ? e.message : String(e)}`);
@@ -1035,12 +1348,18 @@ if (import.meta.main) {
 		console.error(`deploy refused: ${lock.reason}`);
 		process.exit(2);
 	}
-	let staged: { dir: string; manifest: ReleaseManifest };
+	let staged: { dir: string; manifest: ReleaseManifest; timings: StageTimings };
+	let rehearsalMs: number;
+	let canaryMs: number;
 	try {
 		staged = stageCandidate(p, sha);
+		const tReh = performance.now();
 		const reh = rehearseInstallationRebuild(p, sha);
+		rehearsalMs = Math.round(performance.now() - tReh);
 		if (!reh.ok) throw new Error(reh.reason);
+		const tCan = performance.now();
 		const canary = await runCanary(staged.dir, staged.manifest, p);
+		canaryMs = Math.round(performance.now() - tCan);
 		if (!canary.ok) throw new Error(canary.reason);
 	} catch (e: unknown) {
 		releaseLock(p, process.pid);
@@ -1050,11 +1369,22 @@ if (import.meta.main) {
 	const curDir = currentLiveDir(p);
 	const curManifest = curDir ? readReleaseManifest(curDir) : null;
 	const prevReleaseId = curManifest?.releaseId ?? (existsSync(p.goodRelease) ? readFileSync(p.goodRelease, "utf8").trim() : "");
+	const stageTimings: Partial<DeployTimings> = {
+		snapshotMs: staged.timings.snapshotMs,
+		compileMs: staged.timings.compileMs,
+		rehearsalMs,
+		canaryMs,
+	};
 	try {
 		const child = spawn(BUN, [fileURLToPath(import.meta.url), "--finish", staged.manifest.releaseId, prevReleaseId], {
 			detached: true,
 			stdio: "ignore",
-			env: { ...process.env, LOG_HOME: p.home, LOG_REPO: p.repo },
+			env: {
+				...process.env,
+				LOG_HOME: p.home,
+				LOG_REPO: p.repo,
+				LOG_DEPLOY_STAGE_TIMINGS: JSON.stringify(stageTimings),
+			},
 		});
 		if (!child.pid) throw new Error("failed to spawn detached promoter");
 		// Hand off lock ownership immediately to the live detached promoter PID (zero gap).
@@ -1065,6 +1395,6 @@ if (import.meta.main) {
 		console.error(`deploy: could not launch promoter: ${e instanceof Error ? e.message : String(e)}`);
 		process.exit(1);
 	}
-	console.log(`deploy: ${staged.manifest.releaseId} (${staged.manifest.shortSha}) staged and verified; restarting in 2 s. Outcome: tail -1 ${p.logFile}`);
+	console.log(`deploy: ${staged.manifest.releaseId} (${staged.manifest.shortSha}) staged and verified (${formatTimings({ ...stageTimings, totalMs: staged.timings.totalMs + rehearsalMs + canaryMs })}); restarting in 2 s. Outcome: tail -1 ${p.logFile}`);
 	process.exit(0);
 }
