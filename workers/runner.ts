@@ -23,7 +23,7 @@ import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerSe
 import { GEMINI_4_HELIUM } from "../harness/google-decisions.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
 import { hasSecretSync, readSecretSync } from "../server/secrets.ts";
-import { claimPublish, claimWaiting, listRuns, markRunStale, peekRunSteers, queueRunSteer, readRun, registerWaiting, runStaleState, supersedeLane, takeRunSteers, unsettledRuns, waitingRuns } from "../server/runs.ts";
+import { claimPublish, claimWaiting, listRuns, markRunStale, peekRunSteers, putJobRun, queueRunSteer, readRun, registerWaiting, runStaleState, supersedeLane, takeRunSteers, unsettledRuns, waitingRuns } from "../server/runs.ts";
 import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
 import { containerOf, trustWorktree } from "./jobs-shared.ts";
 import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
@@ -1026,7 +1026,14 @@ export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home
 			event(job, "recovered", why);
 			settle(store, job, "FAILED", why, home);
 		}
-		if (!job.end || job.told === job.end) continue;
+		if (job.end && job.told === job.end) {
+			// Self-heal stale SQLite runs rows when jobs/<id>.json already recorded delivery.
+			try {
+				putJobRun(job, home);
+			} catch {}
+			continue;
+		}
+		if (!job.end) continue;
 		try {
 			await tell(job);
 			const fresh = store.read(id);
