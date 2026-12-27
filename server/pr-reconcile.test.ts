@@ -12,6 +12,7 @@ import {
 	createPrReconciler,
 	mapGhPrJson,
 	parsePrHintsFromJob,
+	prIntentEventId,
 	repoSlugFromRemote,
 	stagePrActions,
 	type ExecCommand,
@@ -149,17 +150,24 @@ describe("pr-reconcile lifecycle, durability, caching, and bounded escalation", 
 				todoId: "scoped-mcp",
 				repo: "mcembalest/log",
 				number: 31,
-				head: "131777c",
+				head: "131777c397316bf767270f5670b365f8bb8de063",
 				phase: "ready",
 				kind: "handoff" as const,
 				delivery: "followUp" as const,
 				text: "[todo scoped-mcp] PR mcembalest/log#31 (131777c) [ready]",
 			};
+			const fullEventId = prIntentEventId(action);
+			assert.equal(fullEventId, "mcembalest/log#31@131777c397316bf767270f5670b365f8bb8de063:ready");
+
+			// Two distinct full SHAs sharing the same 7-char prefix get distinct durable intent keys.
+			const sibling = { ...action, head: "131777c000000000000000000000000000000000" };
+			assert.notEqual(prIntentEventId(sibling), fullEventId);
 
 			// Simulate crash right after atomic staging (before deliver).
 			assert.equal(await stagePrActions(store, [action], 1, t), 1);
 			assert.equal(await stagePrActions(store, [action], 1, t + 1000), 0); // idempotent
 			assert.equal(store.pending(PR_INTENT_LISTENER_ID).length, 1);
+			assert.equal(store.pending(PR_INTENT_LISTENER_ID)[0].event_id, fullEventId);
 
 			let accept = false;
 			const seenReqIds: string[] = [];
@@ -187,9 +195,103 @@ describe("pr-reconcile lifecycle, durability, caching, and bounded escalation", 
 			assert.equal(d2.delivered, 1);
 			assert.equal(store.pending(PR_INTENT_LISTENER_ID).length, 0);
 			assert.deepEqual(seenReqIds, [
-				listenerRequestId(PR_INTENT_LISTENER_ID, 17437, action.key),
-				listenerRequestId(PR_INTENT_LISTENER_ID, 17437, action.key),
+				listenerRequestId(PR_INTENT_LISTENER_ID, 17437, fullEventId),
+				listenerRequestId(PR_INTENT_LISTENER_ID, 17437, fullEventId),
 			]);
+			store.close();
+		});
+	});
+
+	it("stages full-SHA pending intent BEFORE committing Todos so a crash between todo commit and delivery never loses handoff", async () => {
+		await withStore(async (dbPath, home) => {
+			const t = 1_798_388_000_000;
+			const fullSha = "131777c397316bf767270f5670b365f8bb8de063";
+			const store = openListenerStore(dbPath, { home });
+			let items: TodoItem[] = [{ id: "scoped-mcp", text: "Scoped MCP", status: "active", owner: 17437 }];
+			let stagedAtCommitTime = 0;
+
+			// Simulate crash immediately after commitTodos succeeds (before deliver is ever reached).
+			const crashingRec = createPrReconciler({
+				store,
+				rootId: 1,
+				readTodos: () => items,
+				commitTodos: async (fn) => {
+					stagedAtCommitTime = store.pending(PR_INTENT_LISTENER_ID).length;
+					const r = fn(items);
+					if (r.changed) items = r.items;
+					throw new Error("simulated crash right after Todos commit before delivery");
+				},
+				deliver: async () => {
+					throw new Error("should not be reached before crash");
+				},
+				now: () => t,
+				log: () => {},
+			});
+
+			await assert.rejects(
+				() =>
+					crashingRec.reconcile({
+						observations: [
+							{
+								repo: "mcembalest/log",
+								number: 31,
+								head: fullSha,
+								state: "open",
+								checks: "pass",
+								todoId: "scoped-mcp",
+								source: "github",
+							},
+						],
+					}),
+				/simulated crash/,
+			);
+
+			// Intent was ALREADY durably staged with full SHA BEFORE commitTodos mutated notifiedKey!
+			assert.equal(stagedAtCommitTime, 1);
+			assert.ok(items[0].prs?.[0].notifiedKey);
+			assert.equal(store.pending(PR_INTENT_LISTENER_ID).length, 1);
+			assert.ok(store.pending(PR_INTENT_LISTENER_ID)[0].event_id.includes(fullSha));
+
+			// Restarted server drains the pending intent once and delivers the handoff even though Todos already committed notifiedKey.
+			const delivered: Array<{ thread: number; text: string; reqId: string }> = [];
+			const recoveredRec = createPrReconciler({
+				store,
+				rootId: 1,
+				readTodos: () => items,
+				commitTodos: async (fn) => {
+					const r = fn(items);
+					if (r.changed) items = r.items;
+				},
+				deliver: async (thread, text, meta) => {
+					delivered.push({ thread, text, reqId: meta.requestId });
+					return { status: "delivered" };
+				},
+				now: () => t + 5_000,
+				log: () => {},
+			});
+
+			const drained = await recoveredRec.drainPending();
+			assert.equal(drained.delivered, 1);
+			assert.equal(delivered.length, 1);
+			assert.equal(delivered[0].thread, 17437);
+			assert.ok(delivered[0].reqId.includes(fullSha));
+			assert.equal(store.pending(PR_INTENT_LISTENER_ID).length, 0);
+
+			// Re-running reconcile with the same observation emits zero duplicates.
+			await recoveredRec.reconcile({
+				observations: [
+					{
+						repo: "mcembalest/log",
+						number: 31,
+						head: fullSha,
+						state: "open",
+						checks: "pass",
+						todoId: "scoped-mcp",
+						source: "github",
+					},
+				],
+			});
+			assert.equal(delivered.length, 1);
 			store.close();
 		});
 	});

@@ -379,6 +379,22 @@ export const createGithubPrReader = ({
 export const prTargetThread = (target: TodoOwner, rootId: number): number =>
 	target === "main" ? rootId : target;
 
+// Key durable pending intents by full SHA + transition (never truncated shortSha) so two distinct full SHAs
+// sharing a 7-char prefix cannot collide and replay across crashes stays exact.
+export const prIntentEventId = (action: Pick<PrAction, "repo" | "number" | "head" | "phase" | "kind">): string => {
+	const base = `${normalizeRepo(action.repo).toLowerCase()}#${action.number}@${action.head.trim().toLowerCase()}:${action.phase}`;
+	return action.kind === "overdue" ? `${base}:overdue` : base;
+};
+
+const toKnownShortKeys = (eventIds: ReadonlySet<string>): Set<string> => {
+	const out = new Set<string>(eventIds);
+	for (const id of eventIds) {
+		const m = /^([^#]+#\d+)@([0-9a-f]{8,40})(:.*)$/i.exec(id);
+		if (m) out.add(`${m[1]}@${m[2].slice(0, 7).toLowerCase()}${m[3]}`);
+	}
+	return out;
+};
+
 export const encodePrIntentNote = (target: number, text: string): string =>
 	JSON.stringify({ target, text });
 
@@ -402,11 +418,12 @@ export const stagePrActions = async (
 	let staged = 0;
 	for (const a of actions) {
 		const target = prTargetThread(a.target, rootId);
-		const already = await retryBusy(() => store.seen(PR_INTENT_LISTENER_ID, a.key));
+		const eventId = prIntentEventId(a);
+		const already = await retryBusy(() => store.seen(PR_INTENT_LISTENER_ID, eventId));
 		if (already) continue;
-		const reqId = listenerRequestId(PR_INTENT_LISTENER_ID, target, a.key);
+		const reqId = listenerRequestId(PR_INTENT_LISTENER_ID, target, eventId);
 		const note = encodePrIntentNote(target, `[event · pr] ${a.text}`);
-		await retryBusy(() => store.stage(PR_INTENT_LISTENER_ID, a.key, now, note, reqId));
+		await retryBusy(() => store.stage(PR_INTENT_LISTENER_ID, eventId, now, note, reqId));
 		staged++;
 	}
 	return staged;
@@ -489,13 +506,19 @@ export const createPrReconciler = ({
 
 	const applyAndDeliver = async (observations: readonly PrObservation[]): Promise<{ changed: boolean; actions: PrAction[] }> => {
 		const t = now();
-		const knownUnknownKeys = await retryBusy(() => store.knownEvents(PR_INTENT_LISTENER_ID));
+		const knownUnknownKeys = toKnownShortKeys(await retryBusy(() => store.knownEvents(PR_INTENT_LISTENER_ID)));
 		const opts: ReconcilePrsOptions = {
 			now: t,
 			overdueMs,
 			knownUnknownKeys,
 			...(triageTarget !== undefined ? { triageTarget } : {}),
 		};
+		// Stage durable pending intents (keyed by full SHA + transition) BEFORE committing notifiedKey/escalatedAt
+		// into Todos so a crash between todo commit and delivery can never lose the handoff.
+		const preview = reconcilePrs(readTodos(), observations, opts);
+		if (preview.actions.length) {
+			await stagePrActions(store, preview.actions, rootId, t);
+		}
 		let actions: PrAction[] = [];
 		let changed = false;
 		await commitTodos((current) => {
