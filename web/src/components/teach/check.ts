@@ -71,7 +71,9 @@ const ORIGIN = process.env.LOG_ORIGIN ?? "http://localhost:4747"; // read-only G
 // words" date from the old Where it runs picture: each is now a thing in a part modal, or deliberately left out).
 const NOT_DRAWN = {
 	"atlas.ts": "the explorer's data (everything by thread): it feeds the explorer tab, which is the picture",
-	"sheaf.ts": "the Topos data (thread hierarchy, conversation stalks, worker spurs, delivery edges, cross-room overlaps): the Topology and Timeline lenses are the picture",
+	"sheaf.ts": "the Topos data (thread hierarchy, conversation stalks, worker spurs, delivery edges, cross-room overlaps, pre-cap room subsites): the Organigram, Room Zoom and Timeline lenses are the picture",
+	"sheaf-scope.ts": "pure room-subsite restriction and boundary-stub projection for Topos room zoom: part of sheaf.ts",
+	"artifact-scheme.ts": "shared zero-dep visual scheme declaration and frontmatter helper for artifacts: a library, like htmlSchema.ts, not a mover",
 	"http.ts": "the explorer's routes: plumbing, not a mover",
 	"home.ts": "resolves Log's home directory (~/.log or $LOG_HOME): plumbing, not a mover",
 	"mail.ts": "tells as mail: held in log_state until the thread wakes; drawn with the tell line in the Log part's words",

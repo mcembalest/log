@@ -75,6 +75,11 @@ const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 		title: "Usage & Telemetry",
 		dir: "usage",
 	},
+	{
+		id: "explorer",
+		title: "Explorer & Topos",
+		dir: "explorer",
+	},
 ];
 
 const EXCLUDE_FILES = new Set([

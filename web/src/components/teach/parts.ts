@@ -116,9 +116,13 @@ export const PARTS: Part[] = [
     id: "log/tools",
     name: "tools",
     sub: "how the main chat reaches the organs",
-    lines: ["bash, read, edit and write; todo edits the user's list (a thread outside the organs, only the todos it owns); artifact makes, tells, flags and dresses; keys, standing, history and incident are script-only."],
+    lines: [
+      "bash, read, edit and write; artifact makes, tells, flags and dresses; keys, standing, history and incident are script-only.",
+      "todo edits the user's list only for explicitly allowlisted organs (TODO_ORGAN_ROLES) or a thread's own todos; new organs and membrane threads start without it.",
+    ],
     links: [
       { file: "todos/tool.ts", sym: "todoTool", does: "the todo tool" }, { file: "todos/owners.ts", sym: "ownersKeepTodos", does: "a thread that owns a todo edits its own items, no relay" },
+      { file: "server/organs.ts", sym: "TODO_ORGAN_ROLES", does: "explicit organ allowlist for shared todo access" },
       { file: "artifacts/tool.ts", sym: "artifactTool", does: "the artifact tool" },
       { file: "memory/history.ts", sym: "historyTool", does: "searches a thread's own verbatim entries" },
       { file: "memory/incident.ts", sym: "incidentTool", does: "records a compaction incident as an entry" },
@@ -487,6 +491,7 @@ export const PARTS: Part[] = [
       { file: "web/src/components/HoldupLine.tsx", sym: "HoldupLine", does: "the line" },
       { file: "web/src/lib/holdup.ts", sym: "HoldupState", does: "its states" },
       { file: "todos/prs.ts", sym: "reconcilePrs", does: "canonical PR obligations on TodoItem.prs and pure reconciliation" },
+      { file: "server/pr-reconcile.ts", sym: "createPrReconciler", does: "full-SHA PR observation and durable owner follow-ups" },
     ],
   },
   {
@@ -886,8 +891,17 @@ export const PARTS: Part[] = [
   {
     id: "ui/bar",
     name: "the sidebar",
-    lines: ["Five surfaces — Topos (Files, Sheaf, Explorer), Todos, Library, System (Settings, Memory, Workers, Design Kit) and Usage: one icon and one shell each."],
-    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the four surfaces (Todos ⟲ Topos, Library, System, Usage)" }],
+    lines: [
+      "Four surfaces: Todos ⟲ Topos, Library, System (Settings, Memory, Workers, Design Kit) and Usage.",
+      "Todos flips into Topos (Organigram, Files, Timeline) with URL room zoom, an active-places strip and direct Files paths; legacy #todos, #mesh, #artifacts and #explorer routes stay live.",
+    ],
+    links: [
+      { file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the four surfaces (Todos ⟲ Topos, Library, System, Usage)" },
+      { file: "web/src/components/ToposShell.tsx", sym: "ToposShell", does: "Todos and Topos faces, Organigram, Files and Timeline" },
+      { file: "web/src/components/ActivePlacesStrip.tsx", sym: "ActivePlacesStrip", does: "one-click jump to active rooms and threads" },
+      { file: "web/src/components/explorer/RoomLocalChart.tsx", sym: "RoomLocalChart", does: "room zoom, breadcrumbs, crossing stubs and cutoff notices" },
+      { file: "web/src/lib/modals.ts", sym: "parse", does: "hash routes (#topos, room zoom) and legacy aliases" },
+    ],
   },
   {
     id: "ui/modal",
