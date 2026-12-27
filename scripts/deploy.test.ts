@@ -724,6 +724,9 @@ describe("release reliability (disposable harness)", () => {
 			const snap = readActiveWork(fx.home);
 			assert.equal(snap.activeSubmissions.length, 1);
 			assert.equal(snap.activeJobs.length, 1);
+			const subsOnly = readActiveWork(fx.home, { includeJobs: false });
+			assert.equal(subsOnly.activeSubmissions.length, 1);
+			assert.equal(subsOnly.activeJobs.length, 0);
 
 			// Polite grace expiry proceeds (pi-durable resumes the turn) and reports, but never waits on, the job.
 			const polite = await drainActiveWork(fx.home, { timeoutMs: 300 });

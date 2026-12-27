@@ -105,28 +105,13 @@ export interface ActiveWorkSnapshot {
 	activeJobs: { id: string; name: string; pid?: number }[];
 }
 
-export const readActiveWork = (home: string, opts?: { ignoreSubmissionIds?: number[] }): ActiveWorkSnapshot => {
-	const ignore = new Set(opts?.ignoreSubmissionIds ?? []);
-	const activeSubmissions: ActiveWorkSnapshot["activeSubmissions"] = [];
+const readActiveJobs = (home: string): ActiveWorkSnapshot["activeJobs"] => {
 	const jobsById = new Map<string, { id: string; name: string; pid?: number }>();
 	const dbPath = join(home, "log.sqlite");
 	if (existsSync(dbPath)) {
 		let db: DatabaseSync | undefined;
 		try {
 			db = new DatabaseSync(dbPath, { readOnly: true, timeout: 500 });
-			const hasSubs = db
-				.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'submissions'")
-				.get();
-			if (hasSubs) {
-				const rows = db
-					.prepare("SELECT id, conversation_id, status FROM submissions WHERE status IN ('queued', 'placed') ORDER BY id")
-					.all() as { id: number; conversation_id: number; status: string }[];
-				for (const r of rows) {
-					if (!ignore.has(r.id)) {
-						activeSubmissions.push({ id: r.id, conversationId: r.conversation_id, status: r.status });
-					}
-				}
-			}
 			const hasRuns = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'runs'").get();
 			if (hasRuns) {
 				const rows = db
@@ -160,7 +145,9 @@ export const readActiveWork = (home: string, opts?: { ignoreSubmissionIds?: numb
 			for (const entry of readdirSync(jobsDir)) {
 				if (!entry.endsWith(".json")) continue;
 				try {
-					const raw = JSON.parse(readFileSync(join(jobsDir, entry), "utf8")) as {
+					const rawText = readFileSync(join(jobsDir, entry), "utf8");
+					if (!rawText.includes('"running"')) continue;
+					const raw = JSON.parse(rawText) as {
 						id?: string;
 						name?: string;
 						outcome?: string;
@@ -177,7 +164,43 @@ export const readActiveWork = (home: string, opts?: { ignoreSubmissionIds?: numb
 			}
 		} catch {}
 	}
-	return { activeSubmissions, activeJobs: [...jobsById.values()] };
+	return [...jobsById.values()];
+};
+
+export const readActiveWork = (
+	home: string,
+	opts?: { ignoreSubmissionIds?: number[]; includeJobs?: boolean },
+): ActiveWorkSnapshot => {
+	const ignore = new Set(opts?.ignoreSubmissionIds ?? []);
+	const activeSubmissions: ActiveWorkSnapshot["activeSubmissions"] = [];
+	const dbPath = join(home, "log.sqlite");
+	if (existsSync(dbPath)) {
+		let db: DatabaseSync | undefined;
+		try {
+			db = new DatabaseSync(dbPath, { readOnly: true, timeout: 500 });
+			const hasSubs = db
+				.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'submissions'")
+				.get();
+			if (hasSubs) {
+				const rows = db
+					.prepare("SELECT id, conversation_id, status FROM submissions WHERE status IN ('queued', 'placed') ORDER BY id")
+					.all() as { id: number; conversation_id: number; status: string }[];
+				for (const r of rows) {
+					if (!ignore.has(r.id)) {
+						activeSubmissions.push({ id: r.id, conversationId: r.conversation_id, status: r.status });
+					}
+				}
+			}
+		} catch {
+			// Best-effort read if DB schema is minimal or transiently busy.
+		} finally {
+			try {
+				db?.close();
+			} catch {}
+		}
+	}
+	const activeJobs = opts?.includeJobs === false ? [] : readActiveJobs(home);
+	return { activeSubmissions, activeJobs };
 };
 
 // A deploy policy setting from the home's active config generation, or its schema default: config.ts's conf() for the
@@ -231,19 +254,22 @@ export const drainActiveWork = async (
 	const strict = opts?.strictDrain === true;
 	const start = Date.now();
 	const deadline = start + timeoutMs;
-	const read = () => readActiveWork(home, { ignoreSubmissionIds: opts?.ignoreSubmissionIds });
+	const read = () => readActiveWork(home, { ignoreSubmissionIds: opts?.ignoreSubmissionIds, includeJobs: strict });
+	const withJobs = (s: ActiveWorkSnapshot): ActiveWorkSnapshot =>
+		strict ? s : { activeSubmissions: s.activeSubmissions, activeJobs: readActiveJobs(home) };
 	const busy = (s: ActiveWorkSnapshot) => s.activeSubmissions.length > 0 || (strict && s.activeJobs.length > 0);
 	let snap = read();
 	while (busy(snap)) {
 		if (Date.now() >= deadline) {
 			if (!strict) {
+				const reported = withJobs(snap);
 				return {
 					ok: true,
 					waitedMs: Date.now() - start,
 					graceExpired: true,
-					pendingSubmissions: snap.activeSubmissions.length,
-					activeJobs: snap.activeJobs.length,
-					detail: describeWork(snap),
+					pendingSubmissions: reported.activeSubmissions.length,
+					activeJobs: reported.activeJobs.length,
+					detail: describeWork(reported),
 				};
 			}
 			return {
@@ -256,13 +282,14 @@ export const drainActiveWork = async (
 		await new Promise((r) => setTimeout(r, pollMs));
 		snap = read();
 	}
+	const reported = withJobs(snap);
 	return {
 		ok: true,
 		waitedMs: Date.now() - start,
 		graceExpired: false,
 		pendingSubmissions: 0,
-		activeJobs: snap.activeJobs.length,
-		...(snap.activeJobs.length > 0 && { detail: describeWork(snap) }),
+		activeJobs: reported.activeJobs.length,
+		...(reported.activeJobs.length > 0 && { detail: describeWork(reported) }),
 	};
 };
 
