@@ -165,6 +165,8 @@ const NOT_DRAWN = {
 	"account-routing.ts": "pure account-aware routing registry, validator, dry-run planner and shadow evidence gate (docs/account-routing.md): inside the harness",
 	"observe.ts": "fixed metadata projections (congestion, orphans) for native Code Mode observation tools: read-only seam",
 	"health.ts": "GET /api/health handler reporting live release, session status, capacity, orphans and event-loop delays: part of the HTTP server",
+	"claude-account.ts": "reads Claude Code's .claude.json email and org UUID (mtime-cached) so drivers and Usage attribute accounts with one rule: inside the harness",
+	"org-probe.ts": "non-billing GET /v1/models org-ID probe and mismatch check for worker Keychain tokens, cached for drivers(): inside the harness",
 };
 // launchd jobs no picture or part names on purpose.
 const JOBS_NOT_DRAWN = { [prefix + "rexcel"]: "runs once at login: opens Rex, the workbook and the menu bar app", [prefix + "log.watchdog"]: "outside Log on purpose: asks /api/health each minute and pushes to the user when Log is down" };

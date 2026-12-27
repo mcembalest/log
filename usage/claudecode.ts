@@ -31,6 +31,8 @@
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { CLAUDE_JSON, interactiveAccount, type ClaudeAccount } from "../harness/claude-account.ts";
+import { installation } from "../server/installation.ts";
 import { logHome } from "../server/places.ts";
 import { clear, entries, setMany } from "../server/state.ts";
 
@@ -206,17 +208,36 @@ const jsonlUnder = (dir) => {
 	return out;
 };
 
-const rootsFor = (root) => {
+// A scanned folder and whose account its sessions default to. `pinned`: every session in it is that account, whatever a
+// job record says (PERSONAL_ROOT is only ever written by the personal config dir).
+export interface SessionRoot {
+	dir: string;
+	account?: ClaudeAccount;
+	pinned?: boolean;
+}
+
+// The machine's two Claude Code folders. ~/.claude/projects holds interactive sessions, billed to whoever ~/.claude is
+// signed in as (its .claude.json email; AP when unknown), and every job's, which their records attribute (refresh).
+export const machineRoots = ({ root = ROOT, personalRoot = PERSONAL_ROOT, claudeJson = CLAUDE_JSON, workDomain = installation.workDomain } = {}): SessionRoot[] => [
+	{ dir: root, account: interactiveAccount(claudeJson, workDomain) },
+	{ dir: personalRoot, account: "personal", pinned: true },
+];
+
+const rootsFor = (root): SessionRoot[] => {
 	if (Array.isArray(root)) return root;
-	if (root === ROOT) return [{ dir: ROOT, account: "ap" }, { dir: PERSONAL_ROOT, account: "personal" }];
+	if (root === ROOT) return machineRoots();
 	return [{ dir: root, account: undefined }];
 };
 
-// Session files changed since `since`: [{ path, sub: [subagent files], account? }].
+// Whose a session's calls are: a pinned folder's account, else its job record's, else its folder's default.
+export const attribute = (f: { account?: ClaudeAccount; pinned?: boolean }, jobAccount: ClaudeAccount | undefined): ClaudeAccount | undefined =>
+	f.pinned ? f.account : (jobAccount ?? f.account);
+
+// Session files changed since `since`: [{ path, sub: [subagent files], account?, pinned? }].
 // When scanning the real machine ROOT, also scans PERSONAL_ROOT (~/.claude-personal/projects).
 export const sessionsSince = (root = ROOT, since = 0) => {
 	const out = [];
-	for (const { dir, account } of rootsFor(root)) {
+	for (const { dir, account, pinned } of rootsFor(root)) {
 		let projects = [];
 		try {
 			projects = readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory());
@@ -243,7 +264,7 @@ export const sessionsSince = (root = ROOT, since = 0) => {
 						return false;
 					}
 				};
-				if (changed(path) || sub.some(changed)) out.push({ path, sub, ...(account && { account }) });
+				if (changed(path) || sub.some(changed)) out.push({ path, sub, ...(account && { account }), ...(pinned && { pinned }) });
 			}
 		}
 	}
@@ -294,28 +315,34 @@ const flush = (ix, rows) => {
 	}
 };
 
-// Sessions of jobs the personal plan paid for: a contained job writes its transcript under ~/.claude whoever pays, so
-// only its record ($LOG_HOME/jobs/run-*.json) says. A record is read again until it names its session.
+// Whose plan paid for each job's session: a job writes its transcript under ~/.claude whoever pays (contained jobs, and
+// uncontained AP jobs on their Keychain token), so only its record ($LOG_HOME/jobs/run-*.json) says. Both accounts are
+// kept, so an AP job is AP even when ~/.claude itself is signed in to Personal. A record is read again until it names
+// its session.
 const jobPayers = new Map<string, { session?: string; account?: string; done: boolean }>();
-const personalJobSessions = (home: string) => {
-	const out = new Set<string>();
+export const jobSessionAccounts = (home: string): Map<string, ClaudeAccount> => {
+	const out = new Map<string, ClaudeAccount>();
+	let files: string[] = [];
 	try {
-		for (const f of readdirSync(join(home, "jobs"))) {
-			if (!f.startsWith("run-") || !f.endsWith(".json")) continue;
-			const path = join(home, "jobs", f);
-			let r = jobPayers.get(path);
-			if (!r) {
-				try {
-					const j = JSON.parse(readFileSync(path, "utf8"));
-					r = { session: j.progress?.sessionId, account: j.account, done: Boolean(j.end) };
-				} catch {
-					continue;
-				}
-				if (r.session || r.done) jobPayers.set(path, r);
+		files = readdirSync(join(home, "jobs"));
+	} catch {
+		return out;
+	}
+	for (const f of files) {
+		if (!f.startsWith("run-") || !f.endsWith(".json")) continue;
+		const path = join(home, "jobs", f);
+		let r = jobPayers.get(path);
+		if (!r) {
+			try {
+				const j = JSON.parse(readFileSync(path, "utf8"));
+				r = { session: j.progress?.sessionId, account: j.account, done: Boolean(j.end) };
+			} catch {
+				continue;
 			}
-			if (r.session && r.account === "personal") out.add(r.session);
+			if (r.session || r.done) jobPayers.set(path, r);
 		}
-	} catch {}
+		if (r.session && (r.account === "ap" || r.account === "personal")) out.set(r.session, r.account);
+	}
 	return out;
 };
 
@@ -323,7 +350,7 @@ const personalJobSessions = (home: string) => {
 // subagents, whose calls take their parent's folder and briefs.
 const refresh = (ix, root) => {
 	const rows = [];
-	let personal: Set<string> | undefined; // read only when a file has something new
+	let jobs: Map<string, ClaudeAccount> | undefined; // read only when a file has something new
 	for (const f of sessionsSince(root, 0)) {
 		const session = intern(basename(f.path, ".jsonl"));
 		for (const path of [f.path, ...f.sub]) {
@@ -336,7 +363,8 @@ const refresh = (ix, root) => {
 			}
 			let rec = ix.files.get(path);
 			if (rec && rec.size === st.size && rec.mtime === st.mtimeMs) continue;
-			personal ??= ix.home ? personalJobSessions(ix.home) : new Set();
+			jobs ??= ix.home ? jobSessionAccounts(ix.home) : new Map();
+			const account = attribute(f, jobs.get(session));
 			if (!rec || st.size < rec.offset) rec = { p: intern(path), size: 0, mtime: 0, offset: 0, session, sub, cwd: undefined, briefs: [] };
 			const s = { path, blocks: new Set(), prompts: [], calls: new Map(), tools: [], cwd: rec.cwd, lastUser: rec.lastUser, first: Infinity, last: 0 };
 			scan(path, rec, st.size, (line) => take(s, line));
@@ -364,7 +392,7 @@ const refresh = (ix, root) => {
 					brief: intern(briefAt(parent?.briefs ?? [], c.at)),
 					sub,
 					fast: !!x.speed && x.speed !== "standard",
-					...((f.account === "personal" || personal.has(session)) && { account: "personal" }),
+					...(account === "personal" && { account: "personal" }), // AP stays untagged, as consumers expect
 					// Model time in ms: from the user line it answers (start) to its last line (end); undefined when the scan began
 					// after that line or the wait spans a pause of over 30 min (the user away, a resumed session).
 					...(c.start && c.end - c.start >= 0 && c.end - c.start < 1_800_000 && { wait: c.end - c.start }),
