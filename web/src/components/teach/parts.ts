@@ -882,7 +882,7 @@ export const PARTS: Part[] = [
     id: "ui/bar",
     name: "the sidebar",
     lines: ["Five surfaces — Topos (Files, Sheaf, Explorer), Todos, Library, System (Settings, Memory, Workers, Design Kit) and Usage: one icon and one shell each."],
-    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the five surfaces" }],
+    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the four surfaces (Todos ⟲ Topos, Library, System, Usage)" }],
   },
   {
     id: "ui/modal",

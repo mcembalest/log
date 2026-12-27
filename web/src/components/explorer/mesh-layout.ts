@@ -1,6 +1,8 @@
 // Pure layout, organ resolution, client-grant binding, Bezier routing, and collision-free thought-card
 // placement for the native Topos Mesh lens. Zero DOM or React imports so layout invariants are unit-testable.
 
+import type { MereoOverlap, OmegaTruth, SheafClient, SheafData, SheafNode } from "@/components/explorer/sheaf-layout"
+
 export type MeshPacketKind = "mcp" | "ask" | "report" | "fyi" | "worker"
 
 export type MeshEvent =
@@ -62,16 +64,29 @@ export interface MeshSnapshot {
   devices?: MeshDeviceSpec[]
 }
 
-export type MeshZone = "core" | "hub" | "organ" | "worker" | "external" | "host" | "unconnected" | "device"
-export type MeshShape = "circle" | "pill" | "device"
-export type MeshNodeStatus = "active" | "thinking" | "idle" | "readonly" | "unconnected"
-export type MeshLinkKind = "mcp" | "host" | "device" | "pwa" | "mail" | "worker"
+export type MeshZone = "core" | "hub" | "organ" | "room" | "worker" | "external" | "host" | "unconnected" | "device"
+export type MeshShape = "circle" | "room" | "pill" | "device"
+export type MeshNodeStatus = "active" | "thinking" | "idle" | "readonly" | "historical" | "unconnected"
+export type MeshLinkKind = "mcp" | "host" | "device" | "pwa" | "mail" | "worker" | "historical" | "overlap"
+
+export type TruthCounts = Record<OmegaTruth, number>
+
+export interface MeshNodeMetrics {
+  turns: number
+  usd: number
+  runningWorkers: number
+  queuedMail: number
+  childCount: number
+  openTodos: number
+  gates: number
+}
 
 export interface MeshNode {
   id: string
   label: string
   sub?: string
   role: string
+  vsm?: string
   zone: MeshZone
   shape: MeshShape
   x: number
@@ -80,11 +95,13 @@ export interface MeshNode {
   w?: number
   h?: number
   cid?: number
+  room?: boolean
   external?: boolean
   status: MeshNodeStatus
   scopeRead?: string
   scopeSend?: string
   clientId?: string
+  metrics?: MeshNodeMetrics
 }
 
 export interface MeshLink {
@@ -93,6 +110,11 @@ export interface MeshLink {
   to: string
   kind: MeshLinkKind
   bend: number
+  truths?: TruthCounts
+  settled?: boolean
+  edgeCount?: number
+  overlapLabel?: string
+  overlapKind?: "memory" | "todo"
 }
 
 export interface MeshGraph {
@@ -101,7 +123,9 @@ export interface MeshGraph {
   meshNodeId: string
   nodes: MeshNode[]
   links: MeshLink[]
+  overlaps: MeshLink[]
   byId: Map<string, MeshNode>
+  roomOf: Map<number, number>
   hasUnconnectedAccounts: boolean
   accountsSplitY: number | null
 }
@@ -169,6 +193,47 @@ const ORGAN_DESCRIPTIONS: Record<string, string> = {
   usage: "Billing, quotas, and balancing",
   memory: "Durable topics and recall",
   room: "Organs room",
+}
+
+const ORGAN_VSM: Record<string, string> = {
+  main: "S5 Policy",
+  mesh: "S4 Membrane",
+  log: "S3 Control",
+  ui: "S1 Surface",
+  todos: "S3* Obligations",
+  workers: "S1 Compute",
+  artifacts: "S2 Rooms",
+  ref: "Sources",
+  usage: "S3* Audit",
+  memory: "Memory",
+}
+
+const ROOM_SLOTS: { x: number; y: number }[] = [
+  { x: 108, y: 178 },
+  { x: 96, y: 288 },
+  { x: 112, y: 520 },
+  { x: 604, y: 556 },
+]
+
+export const emptyTruthCounts = (): TruthCounts => ({
+  incorporated: 0,
+  read: 0,
+  submitted: 0,
+  queued: 0,
+  unknown: 0,
+})
+
+export const isBundleSettled = (t: TruthCounts): boolean =>
+  t.incorporated > 0 && t.read === 0 && t.submitted === 0 && t.queued === 0 && t.unknown === 0
+
+export const formatTruthSummary = (t: TruthCounts): string => {
+  const parts: string[] = []
+  if (t.incorporated) parts.push(`${t.incorporated} incorporated`)
+  if (t.read) parts.push(`${t.read} read`)
+  if (t.submitted) parts.push(`${t.submitted} submitted`)
+  if (t.queued) parts.push(`${t.queued} queued`)
+  if (t.unknown) parts.push(`${t.unknown} unknown`)
+  return parts.join(", ")
 }
 
 const ORGAN_SLOTS: Record<string, { x: number; y: number; r: number }> = {
@@ -245,6 +310,7 @@ const prettyClientLabel = (id: string): { label: string; sub: string } => {
 export function buildMeshGraph(
   snapshot: MeshSnapshot | null,
   windowOrgans: Partial<Record<string, number>> = {},
+  sheaf: SheafData | null = null,
 ): MeshGraph {
   const mergedOrgans: Record<string, number> = {}
   for (const [k, v] of Object.entries(windowOrgans)) {
@@ -257,6 +323,49 @@ export function buildMeshGraph(
   const organNames = snapshot?.organNames ?? {}
   const clients = snapshot?.clients ?? []
   const clientById = new Map<string, MeshClientGrant>(clients.map((c) => [c.id, c]))
+  const sheafById = new Map<number, SheafNode>((sheaf?.nodes ?? []).map((n) => [n.id, n]))
+  const childCounts = new Map<number, number>()
+  const roomOf = new Map<number, number>()
+  for (const sn of sheaf?.nodes ?? []) {
+    if (sn.home !== null) childCounts.set(sn.home, (childCounts.get(sn.home) ?? 0) + 1)
+  }
+  // Map every thread to its enclosing top-level room (or itself if it is an organ / top-level thread).
+  const organIdSet = new Set<number>(Object.values(mergedOrgans))
+  for (const sn of sheaf?.nodes ?? []) {
+    if (sn.id === 1 || organIdSet.has(sn.id)) {
+      roomOf.set(sn.id, sn.id)
+      continue
+    }
+    let cur: SheafNode | undefined = sn
+    let topRoom = sn.room ? sn.id : 1
+    for (let d = 0; d < 8 && cur; d++) {
+      if (cur.room && cur.home === 1) {
+        topRoom = cur.id
+        break
+      }
+      if (cur.home && organIdSet.has(cur.home)) {
+        topRoom = cur.home
+        break
+      }
+      cur = cur.home !== null ? sheafById.get(cur.home) : undefined
+    }
+    roomOf.set(sn.id, topRoom)
+  }
+
+  const metricsOf = (cid?: number): MeshNodeMetrics | undefined => {
+    if (!cid) return undefined
+    const sn = sheafById.get(cid)
+    if (!sn) return undefined
+    return {
+      turns: sn.turnCount,
+      usd: sn.usd,
+      runningWorkers: sn.runningWorkers,
+      queuedMail: sn.queuedMail,
+      childCount: childCounts.get(cid) ?? 0,
+      openTodos: sn.openTodos,
+      gates: sn.gates,
+    }
+  }
 
   const meshCid = inferMeshThreadId(mergedOrgans, clients)
   const meshNodeId = meshCid ? String(meshCid) : "mesh"
@@ -266,18 +375,22 @@ export function buildMeshGraph(
       id: "1",
       label: "Main",
       role: "Root orchestrator",
+      vsm: ORGAN_VSM.main,
       zone: "core",
       shape: "circle",
       x: INTRANET_CX,
       y: INTRANET_CY,
       r: 33,
       cid: 1,
+      room: true,
       status: "active",
+      metrics: metricsOf(1),
     },
     {
       id: meshNodeId,
       label: normalizeOrganLabel("mesh", organNames[meshNodeId]),
       role: ORGAN_DESCRIPTIONS.mesh,
+      vsm: ORGAN_VSM.mesh,
       zone: "hub",
       shape: "circle",
       x: 626,
@@ -285,6 +398,7 @@ export function buildMeshGraph(
       r: 32,
       ...(meshCid ? { cid: meshCid } : {}),
       status: "active",
+      metrics: metricsOf(meshCid),
     },
   ]
 
@@ -304,34 +418,77 @@ export function buildMeshGraph(
     const slot = ORGAN_SLOTS[roleKey] ?? {
       x: INTRANET_CX + Math.cos((extraIdx++ * Math.PI) / 4 - 0.6) * 185,
       y: INTRANET_CY + Math.sin((extraIdx * Math.PI) / 4 - 0.6) * 165,
-      r: 21,
+      r: 28,
     }
     nodes.push({
       id,
       label: normalizeOrganLabel(roleKey, organNames[id]),
       role: ORGAN_DESCRIPTIONS[roleKey] ?? `${normalizeOrganLabel(roleKey)} organ`,
+      vsm: ORGAN_VSM[roleKey],
       zone: "organ",
       shape: "circle",
       x: slot.x,
       y: slot.y,
       r: slot.r,
       cid,
+      room: sheafById.get(cid)?.room ?? false,
       status: "idle",
+      metrics: metricsOf(cid),
     })
   }
 
-  // Execution substrate node.
+  // Place up to 4 active non-organ top-level Rooms from /api/explorer/sheaf into the Organigram interior.
+  const orgRoomId = mergedOrgans.room
+  const extraRooms = (sheaf?.nodes ?? [])
+    .filter(
+      (n) =>
+        n.room &&
+        n.home === 1 &&
+        n.id !== orgRoomId &&
+        !placedIds.has(String(n.id)) &&
+        (n.turnCount > 0 || n.openTodos > 0 || (childCounts.get(n.id) ?? 0) > 0),
+    )
+    .sort((a, b) => b.openTodos * 6 + b.turnCount - (a.openTodos * 6 + a.turnCount))
+    .slice(0, ROOM_SLOTS.length)
+
+  extraRooms.forEach((rm, idx) => {
+    const id = String(rm.id)
+    placedIds.add(id)
+    const slot = ROOM_SLOTS[idx]
+    const kids = childCounts.get(rm.id) ?? 0
+    nodes.push({
+      id,
+      label: clipText(rm.title || `Room ${rm.id}`, 13),
+      sub: kids > 0 ? `${kids} ${kids === 1 ? "thread" : "threads"}` : undefined,
+      role: `Project room (${kids} direct ${kids === 1 ? "thread" : "threads"})`,
+      vsm: "Room",
+      zone: "room",
+      shape: "room",
+      x: slot.x,
+      y: slot.y,
+      r: 26,
+      w: 102,
+      h: 40,
+      cid: rm.id,
+      room: true,
+      status: rm.state === "running" ? "active" : "idle",
+      metrics: metricsOf(rm.id),
+    })
+  })
+
+  // Execution substrate node (strictly internal compute rail, never an external account).
   const workersId = mergedOrgans.workers ? String(mergedOrgans.workers) : undefined
   nodes.push({
     id: "rexcel",
     label: "Rexcel",
-    role: "Containers and background jobs",
+    role: "Internal compute rail (containers and background jobs)",
+    vsm: "Compute",
     zone: "worker",
     shape: "circle",
     x: 80,
     y: 404,
     r: 28,
-    external: true,
+    external: false,
     status: "idle",
   })
 
@@ -440,6 +597,35 @@ export function buildMeshGraph(
       },
       target,
       linkKind: "mcp",
+    })
+  }
+
+  // Append historical-only MCP clients from /api/explorer/sheaf (never implying current auth).
+  for (const sc of (sheaf?.clients ?? []) as SheafClient[]) {
+    if (sc.kind !== "mcp" || sc.status !== "historical") continue
+    if (claimedClients.has(sc.id) || activeAccounts.some((a) => a.node.id === sc.id)) continue
+    if (/duet/i.test(sc.id) || /duet/i.test(sc.label)) continue
+    const histThreads = sc.historicalThreads ?? sc.threads
+    const histLabel = histThreads.length > 0 ? `${histThreads.length} past ${histThreads.length === 1 ? "thread" : "threads"}` : "historical"
+    activeAccounts.push({
+      node: {
+        id: sc.id,
+        label: clipText(sc.label || sc.id, 20),
+        sub: "historical (no grant)",
+        role: `Historical MCP client (${histLabel}, no active grant)`,
+        zone: "external",
+        shape: "pill",
+        r: 22,
+        w: 170,
+        h: 40,
+        external: true,
+        status: "historical",
+        scopeRead: histLabel,
+        scopeSend: "no active grant",
+        clientId: sc.id,
+      },
+      target: meshNodeId,
+      linkKind: "historical",
     })
   }
 
@@ -572,12 +758,12 @@ export function buildMeshGraph(
     })
   })
 
-  // Internal Log intranet links.
+  // Internal Log intranet links (plus room links).
   addLink("1", meshNodeId, "mail", 0)
   const logId = mergedOrgans.log ? String(mergedOrgans.log) : undefined
   const uiId = mergedOrgans.ui ? String(mergedOrgans.ui) : undefined
   for (const n of nodes) {
-    if (n.zone === "organ") addLink("1", n.id, "mail", 0)
+    if (n.zone === "organ" || n.zone === "room") addLink("1", n.id, "mail", 0)
   }
   if (logId && nodeIdsNow.has(logId)) {
     addLink(meshNodeId, logId, "mail", 0.08)
@@ -592,6 +778,65 @@ export function buildMeshGraph(
   }
 
   const byId = new Map(nodes.map((n) => [n.id, n]))
+
+  // Attach honest TruthCounts (read != incorporated) from /api/explorer/sheaf edges onto matching intranet links.
+  if (sheaf?.edges?.length) {
+    const pairTruths = new Map<string, { from: string; to: string; truths: TruthCounts; count: number }>()
+    for (const e of sheaf.edges) {
+      const fromId = byId.has(String(e.from)) ? String(e.from) : String(roomOf.get(e.from) ?? 1)
+      const toId = byId.has(String(e.to)) ? String(e.to) : String(roomOf.get(e.to) ?? 1)
+      if (fromId === toId || !byId.has(fromId) || !byId.has(toId)) continue
+      const key = `${fromId}->${toId}`
+      const cur = pairTruths.get(key) ?? { from: fromId, to: toId, truths: emptyTruthCounts(), count: 0 }
+      cur.truths[e.truth] = (cur.truths[e.truth] ?? 0) + 1
+      cur.count += 1
+      pairTruths.set(key, cur)
+    }
+    for (const bundle of pairTruths.values()) {
+      const existing = links.find(
+        (l) => (l.from === bundle.from && l.to === bundle.to) || (l.from === bundle.to && l.to === bundle.from),
+      )
+      if (existing) {
+        const merged = existing.truths ?? emptyTruthCounts()
+        merged.incorporated += bundle.truths.incorporated
+        merged.read += bundle.truths.read
+        merged.submitted += bundle.truths.submitted
+        merged.queued += bundle.truths.queued
+        merged.unknown += bundle.truths.unknown
+        existing.truths = merged
+        existing.edgeCount = (existing.edgeCount ?? 0) + bundle.count
+        existing.settled = isBundleSettled(merged)
+      }
+    }
+  }
+
+  // Real memory & todo mereotopological bridges across visible interior nodes (for Overlaps overlay).
+  const overlaps: MeshLink[] = []
+  const seenOverlap = new Set<string>()
+  for (const ov of (sheaf?.overlaps ?? []) as MereoOverlap[]) {
+    const endpoints = Array.from(
+      new Set(
+        [...ov.threads, ...ov.rooms]
+          .map((id) => (byId.has(String(id)) ? String(id) : String(roomOf.get(id) ?? "")))
+          .filter((id) => id && byId.has(id)),
+      ),
+    )
+    if (endpoints.length < 2) continue
+    const [a, b] = endpoints[0] < endpoints[1] ? [endpoints[0], endpoints[1]] : [endpoints[1], endpoints[0]]
+    const key = `ov:${ov.kind}:${a}-${b}`
+    if (seenOverlap.has(key)) continue
+    seenOverlap.add(key)
+    overlaps.push({
+      id: key,
+      from: a,
+      to: b,
+      kind: "overlap",
+      bend: ov.kind === "todo" ? 0.18 : -0.18,
+      overlapKind: ov.kind,
+      overlapLabel: ov.label,
+    })
+  }
+
   // Filter links so both endpoints always exist.
   const validLinks = links.filter((l) => byId.has(l.from) && byId.has(l.to))
 
@@ -601,7 +846,9 @@ export function buildMeshGraph(
     meshNodeId,
     nodes,
     links: validLinks,
+    overlaps,
     byId,
+    roomOf,
     hasUnconnectedAccounts: unconnectedAccounts.length > 0,
     accountsSplitY,
   }
@@ -725,7 +972,7 @@ export function layoutThoughtCards(
       }
 
       const dist = Math.hypot(x + w / 2 - c.anchorX, y + h / 2 - c.anchorY)
-      const score = cardPenalty * 60 + nodePenalty * 25 + dist
+      const score = cardPenalty * 90 + nodePenalty * 85 + dist
       if (score < bestScore) {
         bestScore = score
         bestX = x

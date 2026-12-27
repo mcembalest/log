@@ -438,7 +438,76 @@ html[data-mobile] .mobile-sheet {
 .cm-stream-bar {
     animation: cm-stream-bar 1.15s ease-in-out infinite;
 }
+
+/* Todos ⟲ Topos typographic π-rotation: spin lowercase `d` 180deg around its bowl center -> `p`. */
+.toflip {
+    display: inline-flex;
+    align-items: baseline;
+    line-height: 1.15;
+}
+.toflip-axis {
+    display: inline-block;
+    position: relative;
+}
+.toflip-glyph {
+    display: inline-block;
+    transform-origin: 50% 60%;
+    transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1), color 200ms ease;
+    will-change: transform;
+}
+.toflip[data-face="topos"] .toflip-glyph {
+    transform: rotate(180deg);
+}
+.toflip-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 3px 9px 3px 8px;
+    border-radius: var(--radius, 8px);
+    border: var(--hairline, 1px) solid var(--border);
+    background: var(--surface-2, var(--muted));
+    color: var(--fg, var(--foreground));
+    cursor: pointer;
+    transition: border-color 160ms ease, background-color 160ms ease;
+}
+.toflip-btn:hover {
+    border-color: var(--accent-ink, var(--circuit-accent, var(--foreground)));
+}
+.toflip-btn:hover .toflip-glyph {
+    color: var(--accent-ink, var(--circuit-accent, var(--foreground)));
+}
+.toflip-cue {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding-left: 7px;
+    border-left: var(--hairline, 1px) solid var(--border);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted-foreground, var(--muted));
+}
+.toflip-cue-icon {
+    transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.toflip-btn[data-face="topos"] .toflip-cue-icon {
+    transform: rotate(180deg);
+}
+.toflip-cue-badge {
+    display: inline-grid;
+    place-items: center;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--alert, #c81e1e);
+    color: #ffffff;
+    font-size: 9.5px;
+    font-weight: 600;
+    line-height: 1;
+}
 @media (prefers-reduced-motion: reduce) {
     .trace-live::after, .trace-caret::after,
     .cm-wire-flow, .cm-wire-flow-fast, .cm-loop-flow, .cm-stream-bar { animation: none; }
+    .toflip-glyph, .toflip-cue-icon { transition: none; }
 }

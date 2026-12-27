@@ -1,6 +1,5 @@
-// The five top-level surfaces in the sidebar and phone tab bar (lib/modals):
-// - Topos: multithread space across Files (rooms & artifacts), live Sheaf, and Explorer.
-// - Todos: direct list of plans and decisions waiting on you.
+// The four canonical top-level surfaces in the sidebar and phone tab bar (lib/modals):
+// - Todos (⟲ Topos): fast commitment & gate queue that flips by π radians into Log's live Organigram, Timeline & Files.
 // - Library: long-term disk files and reading materials in ~/Ref.
 // - System: settings, global memory & context, workers and the Design Kit.
 // - Usage: cost, allocation and plan usage.
@@ -8,8 +7,7 @@ import { BookOpen, Coins, ListTodo, SlidersHorizontal, Waypoints } from "lucide-
 import { LIBRARY, type Modal } from "@/lib/modals"
 
 export const SYSTEMS = [
-  { name: "Topos", Icon: Waypoints, modal: { kind: "topos" }, hint: "Rooms, artifacts, live Sheaf and Explorer" },
-  { name: "Todos", Icon: ListTodo, modal: { kind: "todos" }, hint: "Plans and decisions waiting on you" },
+  { name: "Todos", Icon: ListTodo, modal: { kind: "todos" }, hint: "Commitments, gates, and Topos live organigram" },
   { name: "Library", Icon: BookOpen, modal: { kind: "file", path: LIBRARY }, hint: "Papers, books, software docs and long-term files" },
   { name: "System", Icon: SlidersHorizontal, modal: { kind: "system" }, hint: "Settings, global memory & context, workers and Design Kit" },
   { name: "Usage", Icon: Coins, modal: { kind: "cost" }, hint: "Cost, allocation and plan usage" },
@@ -17,7 +15,8 @@ export const SYSTEMS = [
 
 export type System = (typeof SYSTEMS)[number]["name"]
 export const system = (name: System) => SYSTEMS.find((s) => s.name === name)!
-export function SystemIcon({ name }: { name: System }) {
+export function SystemIcon({ name }: { name: System | "Topos" }) {
+  if (name === "Topos") return <Waypoints className="size-4" />
   const { Icon } = system(name)
   return <Icon className="size-4" />
 }

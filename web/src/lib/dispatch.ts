@@ -45,7 +45,7 @@ export function whereOf(m: Modal | undefined): Where {
     }
     case "topos":
       if (m.tab === "files") return OWNERS.artifacts
-      if (m.tab === "explorer") return OWNERS.explore
+      if (m.tab === "almanac") return OWNERS.explore
       return OWNERS.topos
     case "todos":
       return OWNERS.todos

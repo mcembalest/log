@@ -17,6 +17,7 @@ import { eventsUrl } from "@/lib/push"
 import { artifactEvent } from "@/components/ArtifactCard"
 import { ModalStack } from "@/components/Modals"
 import { SYSTEMS } from "@/components/systems"
+import { ToFlipWord, type TodosToposFace } from "@/components/ToFlipWord"
 import { useMobile } from "@/lib/mobile"
 import { RawBar, RawLog, useRaw } from "@/components/RawView"
 import { type Modal, openModal, useModals } from "@/lib/modals"
@@ -271,15 +272,17 @@ function ExpandButton() {
 }
 
 const retry = () => void fetch("/api/retry", { method: "POST" })
-// The five surfaces in the sidebar and phone tab bar (components/systems), each opening its shell directly.
-// Todos carries the number of gates waiting on the user and overdue items (/api/needs), or a ring of progress.
+// The four surfaces in the sidebar and phone tab bar (components/systems), each opening its shell directly.
+// Todos (⟲ Topos) carries the number of gates waiting on the user and overdue items (/api/needs), or a ring of progress.
+const isToposModal = (top: Modal | undefined): boolean =>
+  top?.kind === "topos" || top?.kind === "artifacts" || top?.kind === "artifact" || top?.kind === "explore"
+
 const surfaceOf = (top: Modal): (typeof SYSTEMS)[number]["name"] | undefined => {
   switch (top.kind) {
     case "topos":
     case "artifacts":
     case "artifact":
     case "explore":
-      return "Topos"
     case "todos":
     case "todo":
       return "Todos"
@@ -294,22 +297,23 @@ const surfaceOf = (top: Modal): (typeof SYSTEMS)[number]["name"] | undefined => 
     case "q":
       return "Usage"
     case "teach":
-      return top.topic === "explorer" || top.topic === "artifacts" ? "Topos" : top.topic === "todos" ? "Todos" : top.topic === "library" ? "Library" : top.topic === "usage" ? "Usage" : "System"
+      return top.topic === "explorer" || top.topic === "artifacts" || top.topic === "todos" ? "Todos" : top.topic === "library" ? "Library" : top.topic === "usage" ? "Usage" : "System"
     default:
       return undefined
   }
 }
 const lights = (top: Modal, x: (typeof SYSTEMS)[number]) => surfaceOf(top) === x.name
 
-function SystemButton({ name, todos }: { name: (typeof SYSTEMS)[number]["name"]; todos: Todo[] }) {
+function SystemButton({ name, todos, face }: { name: (typeof SYSTEMS)[number]["name"]; todos: Todo[]; face?: TodosToposFace }) {
   const s = SYSTEMS.find((x) => x.name === name)!
   // Overdue items (a due date passed) count with the gates, as /api/needs counts them.
   const gates = name === "Todos" ? gatesOf(todos).length + overdueOf(todos).filter((t) => !gatesOf([t]).length).length : 0
   const done = todos.filter((t) => t.status === "done").length
   const working = name === "Todos" && !gates && todos.length > 0 && done < todos.length
-  const label = gates ? `${name}: ${gates} waiting on you` : working ? `${name}: ${done} of ${todos.length} done` : name
+  const displayName = name === "Todos" ? (face === "topos" ? "Topos" : "Todos") : name
+  const label = gates ? `${displayName}: ${gates} waiting on you` : working ? `${displayName}: ${done} of ${todos.length} done` : displayName
   return (
-    <Button variant="ghost" size="icon" onClick={() => openModal(s.modal)} title={label} aria-label={label} data-system={name} className="relative shrink-0 rounded-full text-muted-foreground">
+    <Button variant="ghost" size="icon" onClick={() => openModal(s.modal)} title={name === "Todos" ? `${label} (Todos ⟲ Topos)` : label} aria-label={label} data-system={name} className="relative shrink-0 rounded-full text-muted-foreground">
       <s.Icon />
       {gates > 0 && (
         <span className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-amber-500 px-1 text-[10px] leading-none font-semibold text-white tabular-nums ring-2 ring-background">
@@ -476,12 +480,11 @@ export default function App() {
             compact && "pt-[calc(env(safe-area-inset-top)+0.25rem)] pb-1",
           )}
         >
-          {/* The five surfaces (Topos, Todos, Library, System, Usage): labeled rail down the left on desktop,
-              five-tab bar under the composer on upright phones, and split around log on short landscape phones. */}
+          {/* The four surfaces (Todos ⟲ Topos, Library, System, Usage): labeled rail down the left on desktop,
+              four-tab bar under the composer on upright phones, and split around log on short landscape phones. */}
           {!tabBar && !rail && (
             <div className={cn("absolute top-[env(safe-area-inset-top)] bottom-0 left-2 flex items-center", inWindow && "bottom-auto left-20 h-10")}>
-              <SystemButton name="Topos" todos={todos} />
-              <SystemButton name="Todos" todos={todos} />
+              <SystemButton name="Todos" todos={todos} face={isToposModal(top) ? "topos" : "todos"} />
             </div>
           )}
           <Contact connected={connected} compact={compact} busy={live.busy} step={live.busy ? currentStep(messages) : undefined} />
@@ -505,12 +508,15 @@ export default function App() {
         <div className="flex min-h-0 flex-1">
         {rail && (
           <nav aria-label="Systems" className="flex w-19 shrink-0 flex-col items-center gap-3 border-r pt-4">
-            {SYSTEMS.map((x) => (
-              <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[11px] text-muted-foreground transition-colors data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
-                <SystemButton name={x.name} todos={todos} />
-                {x.name}
-              </div>
-            ))}
+            {SYSTEMS.map((x) => {
+              const face: TodosToposFace = isToposModal(top) ? "topos" : "todos"
+              return (
+                <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[11px] text-muted-foreground transition-colors data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
+                  <SystemButton name={x.name} todos={todos} face={face} />
+                  {x.name === "Todos" ? <ToFlipWord face={face} /> : x.name}
+                </div>
+              )
+            })}
           </nav>
         )}
         <div className="relative flex min-w-0 flex-1 flex-col">
@@ -542,13 +548,16 @@ export default function App() {
           {!rawOn && <Region where="bottom" />}
           <Composer input={input} busy={live.busy} replying={replying} onCancelReply={cancelReply} />
           {tabBar && (
-            <nav aria-label="Systems" className="mt-1 grid grid-cols-5 pb-[max(env(safe-area-inset-bottom),0.25rem)] group-has-[textarea:focus]/foot:hidden">
-              {SYSTEMS.map((x) => (
-                <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[10px] leading-tight text-muted-foreground data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
-                  <SystemButton name={x.name} todos={todos} />
-                  <span>{x.name}</span>
-                </div>
-              ))}
+            <nav aria-label="Systems" className="mt-1 grid grid-cols-4 pb-[max(env(safe-area-inset-bottom),0.25rem)] group-has-[textarea:focus]/foot:hidden">
+              {SYSTEMS.map((x) => {
+                const face: TodosToposFace = isToposModal(top) ? "topos" : "todos"
+                return (
+                  <div key={x.name} data-on={(top && lights(top, x)) || undefined} className="flex flex-col items-center text-[10px] leading-tight text-muted-foreground data-on:font-medium data-on:text-foreground [&[data-on]_button]:bg-muted [&[data-on]_button]:text-foreground">
+                    <SystemButton name={x.name} todos={todos} face={face} />
+                    <span>{x.name === "Todos" ? <ToFlipWord face={face} /> : x.name}</span>
+                  </div>
+                )
+              })}
             </nav>
           )}
         </footer>

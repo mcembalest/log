@@ -10,11 +10,12 @@ import type { CelTarget } from "@/lib/cels"
 import { FOLDED, LESSONS, type Topic } from "@/lib/teach"
 import { REF } from "@/lib/instance"
 
-export type ToposTab = "files" | "topology" | "mesh" | "timeline" | "explorer"
+export type ToposTab = "organigram" | "timeline" | "files" | "almanac"
+export type ToposFocus = "membrane" | "obligations"
 export type SystemTab = "settings" | "memory" | "workers" | "design"
 
 export type Modal =
-  | { kind: "topos"; tab?: ToposTab }
+  | { kind: "topos"; tab?: ToposTab; focus?: ToposFocus }
   | { kind: "sheet"; cel?: CelTarget }
   | { kind: "file"; path: string; line?: number; owner?: number } // ~/Ref is the Library; owner: beside that thread (#doc)
   | { kind: "artifacts" }
@@ -43,7 +44,8 @@ export function hashOf(m: Modal): string {
       if (m.owner) return `#doc/${encodeURIComponent(`${m.owner}/${m.path}`)}`
       return m.path === LIBRARY && !m.line ? "#library" : `#file/${encodeURIComponent(m.line ? `${m.path}:${m.line}` : m.path)}`
     case "topos":
-      return m.tab ? `#topos/${m.tab}` : "#topos"
+      if (m.focus === "membrane") return "#topos/mesh"
+      return m.tab && m.tab !== "organigram" ? `#topos/${m.tab}` : "#topos"
     case "artifact":
       return `#artifact/${m.id}`
     case "todos":
@@ -87,21 +89,21 @@ export function parse(hash: string): Modal | undefined {
       return line ? { kind: "file", path: arg.slice(0, line.index), line: Number(line[1]) } : { kind: "file", path: arg }
     }
     case "topos":
-      return !arg
-        ? { kind: "topos" }
-        : arg === "files" || arg === "topology" || arg === "mesh" || arg === "timeline" || arg === "explorer"
-          ? { kind: "topos", tab: arg }
-          : arg === "sheaf" // the old name of the Timeline lens: keep links and saved hashes working
-            ? { kind: "topos", tab: "timeline" }
-            : undefined
+      if (!arg) return { kind: "topos" }
+      if (arg === "organigram" || arg === "topology") return { kind: "topos", tab: "organigram" }
+      if (arg === "mesh") return { kind: "topos", tab: "organigram", focus: "membrane" }
+      if (arg === "timeline" || arg === "sheaf") return { kind: "topos", tab: "timeline" }
+      if (arg === "files") return { kind: "topos", tab: "files" }
+      if (arg === "explorer" || arg === "almanac") return { kind: "topos", tab: "organigram" }
+      return undefined
     case "mesh":
-      return arg ? undefined : { kind: "topos", tab: "mesh" }
+      return arg ? undefined : { kind: "topos", tab: "organigram", focus: "membrane" }
     case "cost":
       return !arg ? { kind: "cost" } : arg === "workers" ? { kind: "cost", span: "workers" } : undefined
     case "todos":
       if (!arg || arg === "plan") return { kind: "todos" }
       if (arg === "rooms") return { kind: "topos", tab: "files" }
-      if (arg === "explorer") return { kind: "topos", tab: "explorer" }
+      if (arg === "explorer") return { kind: "topos", tab: "organigram" }
       return undefined
     case "system":
       return !arg
@@ -131,7 +133,7 @@ export function parse(hash: string): Modal | undefined {
     case "about":
       return { kind: "teach", topic: "log" }
     case "explorer":
-      return arg ? undefined : { kind: "topos", tab: "explorer" }
+      return arg ? undefined : { kind: "topos", tab: "organigram" }
     case "teach": {
       const part = arg && /^([a-z]+)\/[a-z0-9-]+$/.exec(arg)
       // An old part link (#teach/rex/land) opens the same slug under the tab it moved to.
