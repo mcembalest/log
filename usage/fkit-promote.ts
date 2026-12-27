@@ -95,10 +95,10 @@ export function parseFkitScripts(input: unknown): FkitScriptCluster[] {
 	const obj = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
 	const items: unknown[] = Array.isArray(parsed)
 		? parsed
-		: Array.isArray(obj?.patterns)
-			? obj.patterns
-			: Array.isArray(obj?.clusters)
-				? obj.clusters
+		: Array.isArray(obj?.clusters)
+			? obj.clusters
+			: Array.isArray(obj?.patterns)
+				? obj.patterns
 				: Array.isArray(obj?.scripts)
 					? obj.scripts
 					: [];
@@ -204,13 +204,28 @@ export function enrichClustersFromLog(
 			const db = new DatabaseSync(logPath, { readOnly: true });
 			try {
 				const q = db.prepare(
-					`SELECT id, conversation_id thread,
-						json_extract(record, '$.usage.cost.total') usd,
-						json_extract(record, '$.usage.input') in_tok,
-						json_extract(record, '$.usage.output') out_tok,
-						json_extract(record, '$.usage.cacheRead') cr_tok,
-						json_extract(record, '$.usage.cacheWrite') cw_tok
-					FROM entries WHERE id IN (${allIds.map(() => "?").join(",")})`,
+					`WITH req AS (
+						SELECT id, conversation_id, json_extract(record, '$.kind') kind, record
+						FROM entries WHERE id IN (${allIds.map(() => "?").join(",")})
+					),
+					resolved AS (
+						SELECT req.id orig_id, req.conversation_id thread,
+							CASE WHEN req.kind = 'pi.tool-result' THEN (
+								SELECT a.record FROM entries a
+								WHERE a.conversation_id = req.conversation_id
+									AND a.id < req.id
+									AND json_extract(a.record, '$.kind') = 'pi.assistant'
+								ORDER BY a.id DESC LIMIT 1
+							) ELSE req.record END rec
+						FROM req
+					)
+					SELECT orig_id id, thread,
+						coalesce(json_extract(rec, '$.model[0].usage.cost.total'), json_extract(rec, '$.usage.cost.total')) usd,
+						coalesce(json_extract(rec, '$.model[0].usage.input'), json_extract(rec, '$.usage.input')) in_tok,
+						coalesce(json_extract(rec, '$.model[0].usage.output'), json_extract(rec, '$.usage.output')) out_tok,
+						coalesce(json_extract(rec, '$.model[0].usage.cacheRead'), json_extract(rec, '$.usage.cacheRead')) cr_tok,
+						coalesce(json_extract(rec, '$.model[0].usage.cacheWrite'), json_extract(rec, '$.usage.cacheWrite')) cw_tok
+					FROM resolved`,
 				);
 				for (const r of q.all(...allIds) as Array<Record<string, unknown>>) {
 					const id = Number(r.id);
