@@ -2238,8 +2238,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">121 modules in 8 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
+ <p class="lead">122 modules in 8 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -3441,7 +3441,7 @@ messages, and jobs for a todo modal).</p>
  <a class="next" href="#mod-usage">Usage &amp; Telemetry →</a></footer></section>
 <section id="mod-usage" data-file="usage" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Usage &amp; Telemetry</h1>
- <p class="lead">22 modules in <code>usage/</code></p><article>
+ <p class="lead">23 modules in <code>usage/</code></p><article>
   <h2 id="usage/claudecode.ts"><a href="#usage/claudecode.ts">usage/claudecode.ts</a></h2>
   <p>What Claude Code costs on this machine, read from its own session logs: ~/.claude/projects/&lt;project&gt;/&lt;session&gt;.jsonl
 and &lt;session&gt;/subagents/**/*.jsonl. Every Claude Code session counts, the user's own and the workers', so this is the spend
@@ -3650,13 +3650,22 @@ log.ts runs --daily once a day (which also runs usage/reactions.ts) and posts ea
   <details><summary>Exports (6)</summary><code>MediaWatchItem</code> <code>MediaWatchOverview</code> <code>FkitReuseItem</code> <code>FkitReuseOverview</code> <code>summarizeMediaWatch</code> <code>summarizeFkitReuse</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/health-extras.ts">View source ↗</a></article>
 <article>
+  <h2 id="usage/moments-review.ts"><a href="#usage/moments-review.ts">usage/moments-review.ts</a></h2>
+  <p>Daily and weekly freshness review for the Lifetime timeline's named moments.
+Pure evaluator + log_state (&quot;moments-meta&quot;) tracking so Usage detects unlabelled
+spend jumps and weekly consolidation windows without looping identical reminders.</p>
+  <details><summary>Exports (18)</summary><code>shocksFromDays</code> <code>MomentEntry</code> <code>DayTotal</code> <code>ShockDay</code> <code>MomentsReviewMeta</code> <code>MomentsReviewStatus</code> <code>CrowdedWeek</code> <code>MomentsReviewSummary</code> <code>CompactMomentsReview</code> <code>evaluateMomentsReview</code> <code>compactMomentsReview</code> <code>readMomentsMeta</code> <code>markMomentsReviewed</code> <code>recordMomentsSignal</code> <code>formatMomentsReviewNote</code> <code>checkMomentsReviewDaily</code> <code>ReviewDayPacket</code> <code>buildReviewPacket</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/moments-review.ts">View source ↗</a></article>
+<article>
   <h2 id="usage/moments.ts"><a href="#usage/moments.ts">usage/moments.ts</a></h2>
   <p>The Lifetime chart's moments are records (log_state store &quot;moments&quot;, one per date; costhistory.ts reads them), so the
 Usage thread edits them here, not in a file. Usage:
-  node usage/moments.ts add &lt;date&gt; &lt;title&gt; [--kind life|build|tool|shock] [--note &lt;text&gt;]   (refuses a date that is there)
-  node usage/moments.ts set &lt;date&gt; &lt;title&gt; [--kind ...] [--note ...]                        (add or replace)
-  node usage/moments.ts rm &lt;date&gt;
-  node usage/moments.ts list
+  bun usage/moments.ts add &lt;date&gt; &lt;title&gt; [--kind life|build|tool|shock] [--note &lt;text&gt;]   (refuses a date that is there)
+  bun usage/moments.ts set &lt;date&gt; &lt;title&gt; [--kind ...] [--note ...]                        (add or replace)
+  bun usage/moments.ts rm &lt;date&gt;
+  bun usage/moments.ts list
+  bun usage/moments.ts review [--days 14] [--json]                                         (daily/weekly freshness packet)
+  bun usage/moments.ts reviewed [--weekly]                                                 (stamp daily or weekly review)
 &lt;date&gt; is ISO (YYYY-MM-DD, or with a time: YYYY-MM-02T20:50) and is the record's key. LOG_HOME picks the home.</p>
 
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/moments.ts">View source ↗</a></article>

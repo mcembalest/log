@@ -76,6 +76,16 @@ type Moment = {
   split?: { before: Side; after: Side }
 }
 type Shock = { date: string; total: number; median: number; ratio: number }
+type MomentsReview = {
+  status: "fresh" | "daily-due" | "weekly-due" | "stale"
+  latestMoment: string | null
+  daysSinceMoment: number | null
+  unlabelledShockCount: number
+  lastDailyReview: string | null
+  lastWeeklyReview: string | null
+  dailyDue: boolean
+  weeklyDue: boolean
+}
 type CostData = {
   at: number
   by: "day" | "hour"
@@ -89,6 +99,7 @@ type CostData = {
   days: Bucket[]
   shocks: Shock[]
   moments: Moment[]
+  momentsReview?: MomentsReview
 }
 type Scale = "week" | "day" | "hour"
 type View = { key: string; start: number; end: number; b: Bucket }
@@ -332,6 +343,7 @@ function Explorer({ open }: { open: boolean }) {
         )}
         <Moments
           moments={moments}
+          review={data.momentsReview}
           chosen={chosen}
           split={split}
           onChoose={(i) => setMoment((m) => (m === i ? undefined : i))}
@@ -910,23 +922,56 @@ function Parts({ view, scale, shock }: { view: View; scale: Scale; shock?: Shock
   )
 }
 
+function formatReviewStamp(review?: MomentsReview): { text: string; tone: string } | null {
+  if (!review) return null
+  if (review.unlabelledShockCount > 0) {
+    const n = review.unlabelledShockCount
+    return {
+      text: `${n} unlabelled spike${n === 1 ? "" : "s"} · review due`,
+      tone: review.status === "stale" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground",
+    }
+  }
+  if (review.dailyDue) {
+    return {
+      text: review.daysSinceMoment !== null ? `Latest ${review.daysSinceMoment}d ago · daily review due` : "Daily review due",
+      tone: review.status === "stale" ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground",
+    }
+  }
+  if (review.weeklyDue) {
+    return {
+      text: review.lastWeeklyReview ? `Weekly review due (last ${fmtDay(dayStart(review.lastWeeklyReview))})` : "Weekly review due",
+      tone: "text-muted-foreground",
+    }
+  }
+  if (review.lastDailyReview) {
+    return { text: `Reviewed ${fmtDay(dayStart(review.lastDailyReview))}`, tone: "text-muted-foreground" }
+  }
+  return null
+}
+
 function Moments({
   moments,
+  review,
   chosen,
   split,
   onChoose,
   onSplit,
 }: {
   moments: (Moment & { at: number })[]
+  review?: MomentsReview
   chosen?: Moment
   split?: Moment
   onChoose: (i: number) => void
   onSplit: (m: Moment & { at: number }) => void
 }) {
   if (!moments.length) return <section className="text-sm text-muted-foreground">No moments yet: the Usage thread keeps them (usage/moments.ts).</section>
+  const stamp = formatReviewStamp(review)
   return (
     <section className="flex flex-col gap-1">
-      <div className="px-1 text-meta tracking-wide text-muted-foreground uppercase">Moments</div>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+        <span className="text-meta tracking-wide text-muted-foreground uppercase">Moments</span>
+        {stamp && <span className={cn("text-meta tabular-nums", stamp.tone)}>{stamp.text}</span>}
+      </div>
       <ol className="flex flex-col">
         {moments.map((m, i) => {
           const k = kindOf(m)
