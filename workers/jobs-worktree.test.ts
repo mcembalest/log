@@ -19,6 +19,21 @@ const git = (cwd: string, args: string[]) =>
 		},
 	}).trim();
 
+function withTestGitIdentity(t: test.TestContext): void {
+	const keys = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] as const;
+	const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+	process.env.GIT_AUTHOR_NAME = "Test";
+	process.env.GIT_AUTHOR_EMAIL = "test@example.com";
+	process.env.GIT_COMMITTER_NAME = "Test";
+	process.env.GIT_COMMITTER_EMAIL = "test@example.com";
+	t.after(() => {
+		for (const k of keys) {
+			if (prev[k] === undefined) delete process.env[k];
+			else process.env[k] = prev[k];
+		}
+	});
+}
+
 function makeStore() {
 	const recs = new Map<string, any>();
 	return {
@@ -50,6 +65,7 @@ function makeTestRepo(): { dir: string; repo: string; baseSha: string } {
 }
 
 test("Fixture 1: two independently green branches whose merge breaks fail closed post-rebase and retain branch", (t) => {
+	withTestGitIdentity(t);
 	const { dir, repo, baseSha } = makeTestRepo();
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -85,6 +101,7 @@ test("Fixture 1: two independently green branches whose merge breaks fail closed
 });
 
 test("Fixture 2: absent required container fails closed (never ok: true) and retains branch", (t) => {
+	withTestGitIdentity(t);
 	const { dir, repo, baseSha } = makeTestRepo();
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -117,6 +134,7 @@ test("Fixture 2: absent required container fails closed (never ok: true) and ret
 });
 
 test("Fixture 3: stale base on contained job fails closed when main moved (cannot validate combined candidate)", (t) => {
+	withTestGitIdentity(t);
 	const { dir, repo, baseSha } = makeTestRepo();
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 
