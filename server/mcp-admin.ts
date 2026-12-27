@@ -9,10 +9,11 @@ import { createIn, updateIn } from "../artifacts/tool.ts";
 import { deleteTopic, ensureMemory, memoryDb, writeTopic } from "../memory/memtable.ts";
 import { Todos, merge, type TodoInput, type TodoItem, type TodosDoc } from "../todos/todos.ts";
 import { staleIds } from "../todos/tool.ts";
-import { change, conf, latestGeneration } from "./config.ts";
+import { change, conf, latestGeneration, SCHEMA } from "./config.ts";
 import type { PluginSetupContext } from "./plugins.ts";
 
 const SECRET_KEY_RE = /token|secret|password|apikey|api_key|bearer|credential/i;
+const ALLOWED_CONFIG_KEYS = new Set(Object.keys(SCHEMA).filter((k) => !SECRET_KEY_RE.test(k)));
 const JOB_ID_RE = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}$/;
 const id = z.int().positive();
 const idScope = z.union([z.literal("*"), z.array(id).max(200)]);
@@ -198,7 +199,7 @@ export function adminConfigSet(
 ) {
 	if (args.set) {
 		for (const k of Object.keys(args.set)) {
-			if (SECRET_KEY_RE.test(k)) throw Error("Forbidden secret config key");
+			if (!ALLOWED_CONFIG_KEYS.has(k) || SECRET_KEY_RE.test(k)) throw Error("Forbidden or unknown config key");
 		}
 	}
 	if (!args.set && args.to === undefined) throw Error("config_set requires set or to");
