@@ -973,7 +973,7 @@ return { draft, escalated };</code></pre><p class="fig-pins"><a href="https://gi
  <a href="#architecture">Architecture</a>
  <a href="#codemode">Code Mode<span>Circuits parsed from scripts</span></a>
  <a href="#models">Models and workers</a>
- <a href="#config-reference">Configuration <span>137 settings</span></a>
+ <a href="#config-reference">Configuration <span>138 settings</span></a>
  <a href="#module-reference">Module reference <span>114 modules</span></a>
  </div>
  <footer>
@@ -1182,7 +1182,7 @@ return { draft, escalated };</code></pre><p class="fig-pins"><a href="https://gi
 <section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code>: 137 settings</p>
+ <p class="lead"><code>config.json</code>: 138 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -2075,6 +2075,12 @@ bun server/config.ts apply my.json</code></pre></div>
    <div class="meta">Type <code>number</code> Default <code>0</code> <strong>Restart required</strong></div>
 
    </article>
+<article>
+   <h2 id="organs.mesh"><a href="#organs.mesh">organs.mesh</a></h2>
+   <p>Mesh membrane thread ID (0 = unset).</p>
+   <div class="meta">Type <code>number</code> Default <code>0</code> <strong>Restart required</strong></div>
+
+   </article>
  <footer><a href="#cfg-places">← Folders</a>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
@@ -2234,7 +2240,7 @@ synthetic-only disposable-bearer canary mode with per-principal TTL and instant 
   <p>Live Mesh intranet stream: GET /api/mesh/snapshot and GET /api/mesh/stream (SSE).
 Read-only view over log.sqlite + public grant metadata (client names &amp; thread ids only; never tokens or hashes)
 plus live streaming thinking deltas forwarded from Main and open artifact threads.</p>
-  <details><summary>Exports (9)</summary><code>MeshPacketKind</code> <code>MeshEvent</code> <code>MeshClientGrant</code> <code>MeshSnapshot</code> <code>parseThinking</code> <code>parseThirdSender</code> <code>readMcpClients</code> <code>entryToMeshEvent</code> <code>createMeshStream</code></details>
+  <details><summary>Exports (13)</summary><code>MeshPacketKind</code> <code>MeshEvent</code> <code>MeshClientGrant</code> <code>MeshAccountSpec</code> <code>MeshDeviceLink</code> <code>MeshDeviceSpec</code> <code>MeshSnapshot</code> <code>parseThinking</code> <code>parseThirdSender</code> <code>readInstanceMesh</code> <code>readMcpClients</code> <code>entryToMeshEvent</code> <code>createMeshStream</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/mesh-stream.ts">View source ↗</a></article>
 <article>
   <h2 id="server/night.ts"><a href="#server/night.ts">server/night.ts</a></h2>
@@ -2268,9 +2274,10 @@ document written in the same commit validates payload equality on retries (409 o
 with 0 / unset is undefined, and what would go to it goes to the main chat (MAIN) or nowhere, as each caller says.
   log        the design memo's thread       workers   job notes and the sheet      todos   the shared list, gate answers
   artifacts  artifacts and rooms            ref       the library                  usage   cost and flow
-  ui         the view, diagrams, explorer   memory    memory topics                room    the organs' room (organization)
+  ui         the view, diagrams, explorer   memory    memory topics                mesh    membrane (external &lt;-&gt; threads)
+  room       the organs' room (organization)
 TZ: the instance's time zone, for day boundaries and stamps: LOG_TZ, else config system.tz, else the machine's.</p>
-  <details><summary>Exports (9)</summary><code>MAIN</code> <code>ROLES</code> <code>ORGANS</code> <code>ORGAN_THREADS</code> <code>ORGAN_NAMES</code> <code>TZ</code> <code>localDay</code> <code>dayStartMs</code> <code>instanceScript</code></details>
+  <details><summary>Exports (11)</summary><code>MAIN</code> <code>ROLES</code> <code>readOrgans</code> <code>organNamesFor</code> <code>ORGANS</code> <code>ORGAN_THREADS</code> <code>ORGAN_NAMES</code> <code>TZ</code> <code>localDay</code> <code>dayStartMs</code> <code>instanceScript</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/organs.ts">View source ↗</a></article>
 <article>
   <h2 id="server/origin.ts"><a href="#server/origin.ts">server/origin.ts</a></h2>
