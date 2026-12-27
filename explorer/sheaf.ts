@@ -5,132 +5,60 @@
 // plus `overlaps`: real mereotopological connections across rooms (shared memory topics, cross-thread todo links).
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { readMcpClients } from "../server/mesh-stream.ts";
+import {
+	ancestorsOf,
+	buildBoundaryStubs,
+	classifyCrossing,
+	restrictClients,
+	restrictSheaf,
+	SheafRoomNotFoundError,
+	subsiteOf,
+	type MereoOverlap,
+	type MereoOverlapKind,
+	type OmegaTruth,
+	type SheafAncestor,
+	type SheafBoundaryStub,
+	type SheafClient,
+	type SheafClientEvidence,
+	type SheafClientKind,
+	type SheafClientStatus,
+	type SheafData,
+	type SheafEdge,
+	type SheafNode,
+	type SheafScope,
+	type SheafState,
+	type SheafTruncation,
+	type SheafTurn,
+	type SheafWorker,
+} from "./sheaf-scope.ts";
+export {
+	restrictSheaf,
+	SheafRoomNotFoundError,
+	subsiteOf,
+	type MereoOverlap,
+	type MereoOverlapKind,
+	type OmegaTruth,
+	type SheafAncestor,
+	type SheafBoundaryStub,
+	type SheafClient,
+	type SheafClientEvidence,
+	type SheafClientKind,
+	type SheafClientStatus,
+	type SheafData,
+	type SheafEdge,
+	type SheafNode,
+	type SheafScope,
+	type SheafState,
+	type SheafTruncation,
+	type SheafTurn,
+	type SheafWorker,
+};
 
 const DAY = 86_400_000;
 const MAX_TURNS_PER_NODE = 64;
 const MAX_EDGES = 140;
 const MAX_WORKERS = 180;
 const MAX_OVERLAPS = 80;
-
-export type SheafState = "running" | "gated" | "blocked" | "idle" | "muted";
-export type OmegaTruth = "incorporated" | "read" | "submitted" | "queued" | "unknown";
-
-export interface SheafTurn {
-	at: number;
-	side: "in" | "out";
-	w: number;
-}
-
-export interface SheafWorker {
-	id: string;
-	thread: number;
-	name: string;
-	cel?: string;
-	status: string;
-	started: number;
-	ended: number | null;
-	cost: number;
-}
-
-export interface SheafEdge {
-	id: string;
-	from: number;
-	to: number;
-	at: number;
-	kind: string;
-	truth: OmegaTruth;
-	applied?: string | null;
-	bbId?: number | null;
-	refsOk?: number;
-	refsBad?: number;
-	preview?: string;
-}
-
-export interface SheafNode {
-	id: number;
-	title: string;
-	home: number | null;
-	room: boolean;
-	type?: string;
-	path?: string;
-	state: SheafState;
-	stateReason?: string;
-	turns: SheafTurn[];
-	turnCount: number;
-	usd: number;
-	lastAt: number | null;
-	openTodos: number;
-	gates: number;
-	queuedMail: number;
-	runningWorkers: number;
-	waits: number;
-}
-
-export type SheafClientKind = "web" | "mcp";
-export type SheafClientStatus = "connected" | "scoped" | "historical";
-
-export interface SheafClientEvidence {
-	thread: number;
-	count: number;
-	lastAt: number;
-	preview?: string;
-}
-
-export interface SheafClient {
-	id: string;
-	label: string;
-	kind: SheafClientKind;
-	status: SheafClientStatus;
-	readOnly: boolean;
-	/** Currently authorized read grant thread IDs (strictly current grant; never unioned with historical provenance). */
-	threads: number[];
-	/** Currently authorized send grant thread IDs, intersected with current read grant `threads`. */
-	send: number[];
-	/** Threads with prior observed MCP activity in window that are NOT in current `threads` (revoked/narrowed). */
-	historicalThreads: number[];
-	evidence: SheafClientEvidence[];
-	lastAt: number | null;
-	eventCount: number;
-}
-
-/** A real mereotopological connection cutting across rooms: a memory topic written by >=2 threads, or a cross-thread todo link. */
-export type MereoOverlapKind = "memory" | "todo";
-
-export interface MereoOverlap {
-	id: string;
-	kind: MereoOverlapKind;
-	/** Memory topic, or todo text. */
-	label: string;
-	/** Distinct known thread IDs taking part, ascending. */
-	threads: number[];
-	/** Distinct top-level rooms (children of root, or root itself) containing those threads, ascending. */
-	rooms: number[];
-	/** Memory rows written (memory) or 1 (todo). */
-	weight: number;
-	lastAt: number | null;
-	/** Todo link relation, when kind is "todo". */
-	rel?: "waits" | "parent";
-	todo?: string;
-}
-
-export interface SheafData {
-	since: number;
-	now: number;
-	days: number;
-	root: number;
-	nodes: SheafNode[];
-	workers: SheafWorker[];
-	edges: SheafEdge[];
-	clients: SheafClient[];
-	/** Real cross-room overlaps (shared memory topics, cross-thread todo waits/parents). Always populated (possibly empty). */
-	overlaps: MereoOverlap[];
-	counts: {
-		states: Record<SheafState, number>;
-		truths: Record<OmegaTruth, number>;
-		activeWorkers: number;
-		clients: number;
-	};
-}
 
 type Item = { id: number; title?: string; type?: string; home?: number | null; path?: string; updatedAt?: number };
 type Todo = {
@@ -266,19 +194,21 @@ type AllFn = (sql: string, ...args: SQLInputValue[]) => Record<string, unknown>[
 
 // Real non-tree connections between threads, read-only and bounded: (a) memory topics live-written by >=2 distinct
 // numeric thread IDs; (b) open todos whose `waits` / `parent` link points at a todo owned by a different thread.
-export const mereoOverlaps = ({
+const mereoOverlapsWithMeta = ({
 	all,
 	known,
 	seeds,
 	todos,
 	root,
+	subsite,
 }: {
 	all: AllFn;
 	known: Set<number>;
 	seeds: Array<{ id: number; home: number | null }>;
 	todos: Todo[];
 	root: number;
-}): MereoOverlap[] => {
+	subsite?: ReadonlySet<number> | null;
+}): { overlaps: MereoOverlap[]; cut: boolean } => {
 	const homeOf = new Map(seeds.map((s) => [s.id, s.home]));
 	const topRoom = (id: number): number => {
 		let cur = id;
@@ -291,17 +221,15 @@ export const mereoOverlaps = ({
 	};
 	const roomsOf = (threads: number[]) => [...new Set(threads.map(topRoom))].sort((a, b) => a - b);
 	const out: MereoOverlap[] = [];
+	let cut = false;
 
 	const memCols = new Set(all(`PRAGMA table_info(memory)`).map((r) => String(r.name)));
 	if (memCols.has("topic") && memCols.has("by")) {
-		// Live topics only: skip deleted versions and topics whose newest version is a deletion.
 		const live = memCols.has("deleted")
 			? `WHERE deleted = 0 AND topic NOT IN (SELECT m.topic FROM memory m WHERE m.deleted = 1 AND m.id = (SELECT max(n.id) FROM memory n WHERE n.topic = m.topic))`
 			: "";
 		const byTopic = new Map<string, { threads: Set<number>; weight: number; lastAt: number }>();
-		for (const r of all(
-			`SELECT topic, by, count(*) AS n, max(at) AS last FROM memory ${live} GROUP BY topic, by`,
-		)) {
+		for (const r of all(`SELECT topic, by, count(*) AS n, max(at) AS last FROM memory ${live} GROUP BY topic, by`)) {
 			const by = String(r.by ?? "").trim();
 			if (!/^\d+$/.test(by)) continue;
 			const tid = Number(by);
@@ -317,9 +245,11 @@ export const mereoOverlaps = ({
 		for (const [topic, agg] of byTopic) {
 			if (agg.threads.size < 2) continue;
 			const threads = [...agg.threads].sort((a, b) => a - b);
+			if (subsite && !threads.some((tid) => subsite.has(tid))) continue;
 			mem.push({ id: `mem:${topic}`, kind: "memory", label: topic, threads, rooms: roomsOf(threads), weight: agg.weight, lastAt: agg.lastAt || null });
 		}
 		mem.sort((a, b) => b.threads.length - a.threads.length || (b.lastAt ?? 0) - (a.lastAt ?? 0) || a.label.localeCompare(b.label));
+		if (mem.length > MAX_OVERLAPS) cut = true;
 		out.push(...mem.slice(0, MAX_OVERLAPS));
 	}
 
@@ -340,6 +270,7 @@ export const mereoOverlaps = ({
 			const b = ownerOf(other);
 			if (a === b) continue;
 			const threads = [a, b].sort((x, y) => x - y);
+			if (subsite && !threads.some((tid) => subsite.has(tid))) continue;
 			const text = String(t.text ?? "").replace(/\s+/g, " ").trim();
 			todoOut.push({
 				id: `todo:${t.id}:${rel}`,
@@ -354,9 +285,19 @@ export const mereoOverlaps = ({
 			});
 		}
 	}
+	if (todoOut.length > MAX_OVERLAPS) cut = true;
 	out.push(...todoOut.slice(0, MAX_OVERLAPS));
-	return out;
+	return { overlaps: out, cut };
 };
+
+export const mereoOverlaps = (args: {
+	all: AllFn;
+	known: Set<number>;
+	seeds: Array<{ id: number; home: number | null }>;
+	todos: Todo[];
+	root: number;
+	subsite?: ReadonlySet<number> | null;
+}): MereoOverlap[] => mereoOverlapsWithMeta(args).overlaps;
 
 export const sheaf = ({
 	dbPath,
@@ -366,6 +307,7 @@ export const sheaf = ({
 	todos,
 	days = 7,
 	root = 1,
+	room,
 }: {
 	dbPath: string;
 	home?: string;
@@ -374,10 +316,30 @@ export const sheaf = ({
 	todos: Todo[];
 	days?: number;
 	root?: number;
+	room?: number;
 }): SheafData => {
 	const now = Date.now();
 	const since = now - days * DAY;
 	const today = localToday(now);
+	const isRoom = new Set(rooms.map((r) => r.id));
+	const seeds: Array<{ id: number; title: string; home: number | null; room: boolean; type?: string; path?: string }> = [
+		{ id: root, title: "Main", home: null, room: true },
+		...rooms.filter((r) => r.id !== root).map((r) => ({ id: r.id, title: r.title ?? `#${r.id}`, home: r.home ?? root, room: true })),
+		...items.map((a) => ({ id: a.id, title: a.title ?? `#${a.id}`, home: a.home ?? root, room: false, type: a.type, path: a.path })),
+	];
+	const known = new Set(seeds.map((s) => s.id));
+	for (const s of seeds) if (s.home !== null && !known.has(s.home)) s.home = root;
+	const seedsById = new Map(seeds.map((s) => [s.id, s]));
+
+	let subsite: Set<number> | null = null;
+	if (room !== undefined) {
+		if (!Number.isInteger(room)) throw new SheafRoomNotFoundError(room);
+		subsite = subsiteOf(seeds, room);
+		if (!subsite) throw new SheafRoomNotFoundError(room);
+	}
+	const subsiteIds = subsite ? [...subsite].sort((a, b) => a - b) : [];
+	const subsitePh = subsiteIds.map(() => "?").join(",");
+
 	const db = new DatabaseSync(dbPath, { readOnly: true });
 
 	try {
@@ -389,15 +351,6 @@ export const sheaf = ({
 				throw e;
 			}
 		};
-
-		const isRoom = new Set(rooms.map((r) => r.id));
-		const seeds: Array<{ id: number; title: string; home: number | null; room: boolean; type?: string; path?: string }> = [
-			{ id: root, title: "Main", home: null, room: true },
-			...rooms.filter((r) => r.id !== root).map((r) => ({ id: r.id, title: r.title ?? `#${r.id}`, home: r.home ?? root, room: true })),
-			...items.map((a) => ({ id: a.id, title: a.title ?? `#${a.id}`, home: a.home ?? root, room: false, type: a.type, path: a.path })),
-		];
-		const known = new Set(seeds.map((s) => s.id));
-		for (const s of seeds) if (s.home !== null && !known.has(s.home)) s.home = root;
 
 		const firstId = findFirstId(db, since);
 
@@ -446,23 +399,38 @@ export const sheaf = ({
 			}
 		}
 
-		// 4. Workers (runs leaving a thread and returning)
+		// 4. Workers (runs leaving a thread and returning) — pre-filtered by subsite in SQL before LIMIT
 		const workers: SheafWorker[] = [];
 		const runningWorkersByThread = new Map<number, number>();
 		const workerCountByThread = new Map<number, number>();
-		for (const r of all(
-			`SELECT id, thread, status, started, ended, coalesce(cost, 0) AS cost,
-			        json_extract(record, '$.name') AS name,
-			        json_extract(record, '$.cel') AS cel
-			 FROM runs
-			 WHERE kind IN ('job', 'run') AND thread IS NOT NULL
-			   AND (started >= ? OR ended IS NULL OR lower(coalesce(status, '')) IN ('running', 'queued'))
-			 ORDER BY started DESC LIMIT ?`,
-			since,
-			MAX_WORKERS,
-		)) {
+		const rawWorkerRows = subsite
+			? all(
+					`SELECT id, thread, status, started, ended, coalesce(cost, 0) AS cost,
+					        json_extract(record, '$.name') AS name,
+					        json_extract(record, '$.cel') AS cel
+					 FROM runs
+					 WHERE kind IN ('job', 'run') AND thread IS NOT NULL AND CAST(thread AS INTEGER) IN (${subsitePh})
+					   AND (started >= ? OR ended IS NULL OR lower(coalesce(status, '')) IN ('running', 'queued'))
+					 ORDER BY started DESC LIMIT ?`,
+					...subsiteIds,
+					since,
+					MAX_WORKERS + 1,
+				)
+			: all(
+					`SELECT id, thread, status, started, ended, coalesce(cost, 0) AS cost,
+					        json_extract(record, '$.name') AS name,
+					        json_extract(record, '$.cel') AS cel
+					 FROM runs
+					 WHERE kind IN ('job', 'run') AND thread IS NOT NULL
+					   AND (started >= ? OR ended IS NULL OR lower(coalesce(status, '')) IN ('running', 'queued'))
+					 ORDER BY started DESC LIMIT ?`,
+					since,
+					MAX_WORKERS + 1,
+				);
+		const workersCut = rawWorkerRows.length > MAX_WORKERS;
+		for (const r of workersCut ? rawWorkerRows.slice(0, MAX_WORKERS) : rawWorkerRows) {
 			const thread = Number(r.thread);
-			if (!known.has(thread)) continue;
+			if (!known.has(thread) || (subsite && !subsite.has(thread))) continue;
 			const status = String(r.status ?? "unknown").toLowerCase();
 			const started = Number(r.started ?? now);
 			const ended = r.ended != null ? Number(r.ended) : null;
@@ -669,20 +637,34 @@ export const sheaf = ({
 			);
 		};
 
-		// 7. Cross-branch edges with Omega multi-valued truth states
+		// 7. Cross-branch edges with Omega multi-valued truth states — pre-filtered by subsite in SQL before LIMIT
 		const edges: SheafEdge[] = [];
 		const seenEdgeKey = new Set<string>();
 		const seenBb = new Set<number>();
 		const matchedEntryIds = new Set<number>();
 
-		const bbRows = all(
-			`SELECT id, from_thread, to_thread, kind, substr(text, 1, 160) AS text, refs, status, created_at
-			 FROM blackboard
-			 WHERE to_thread IS NOT NULL AND (created_at >= ? OR status IN ('open', 'plugged', 'woken', 'submitted'))
-			 ORDER BY created_at DESC LIMIT ?`,
-			since,
-			MAX_EDGES,
-		);
+		const rawBbRows = subsite
+			? all(
+					`SELECT id, from_thread, to_thread, kind, substr(text, 1, 160) AS text, refs, status, created_at
+					 FROM blackboard
+					 WHERE to_thread IS NOT NULL AND (from_thread IN (${subsitePh}) OR to_thread IN (${subsitePh}))
+					   AND (created_at >= ? OR status IN ('open', 'plugged', 'woken', 'submitted'))
+					 ORDER BY created_at DESC LIMIT ?`,
+					...subsiteIds,
+					...subsiteIds,
+					since,
+					MAX_EDGES + 1,
+				)
+			: all(
+					`SELECT id, from_thread, to_thread, kind, substr(text, 1, 160) AS text, refs, status, created_at
+					 FROM blackboard
+					 WHERE to_thread IS NOT NULL AND (created_at >= ? OR status IN ('open', 'plugged', 'woken', 'submitted'))
+					 ORDER BY created_at DESC LIMIT ?`,
+					since,
+					MAX_EDGES + 1,
+				);
+		const bbCut = rawBbRows.length > MAX_EDGES;
+		const bbRows = bbCut ? rawBbRows.slice(0, MAX_EDGES) : rawBbRows;
 
 		for (const bb of bbRows) {
 			const bbId = Number(bb.id);
@@ -695,6 +677,7 @@ export const sheaf = ({
 			const rawFrom = Number(bb.from_thread ?? 0);
 			const from = rawFrom > 0 && known.has(rawFrom) ? rawFrom : delivered?.from ?? null;
 			if (from == null || !known.has(from) || from === to) continue;
+			if (subsite && !subsite.has(from) && !subsite.has(to)) continue;
 
 			const refCounts = countRefs(safeJson<unknown>(bb.refs ? String(bb.refs) : null, []));
 			const bbStatus = String(bb.status ?? "");
@@ -721,6 +704,7 @@ export const sheaf = ({
 
 			const dedupKey = `${from}>${to}:${Math.floor(createdAt / 2500)}`;
 			seenEdgeKey.add(dedupKey);
+			const crossing = subsite ? classifyCrossing(from, to, subsite) : undefined;
 			edges.push({
 				id: `bb:${bbId}`,
 				from,
@@ -733,6 +717,7 @@ export const sheaf = ({
 				refsOk: refCounts.ok,
 				refsBad: refCounts.bad,
 				preview: cleanPreview(bb.text),
+				...(crossing ? { crossing } : {}),
 			});
 		}
 
@@ -741,11 +726,13 @@ export const sheaf = ({
 			if (typeof letter.bbId === "number" && seenBb.has(letter.bbId)) continue;
 			const from = (typeof letter.data?.from === "number" && known.has(letter.data.from) ? letter.data.from : null) ?? senderFromBy(letter.by, root);
 			if (from == null || !known.has(from) || from === to) continue;
+			if (subsite && !subsite.has(from) && !subsite.has(to)) continue;
 			const at = Number(letter.at ?? letter.data?.at ?? now);
 			const dedupKey = `${from}>${to}:${Math.floor(at / 2500)}`;
 			if (seenEdgeKey.has(dedupKey)) continue;
 			seenEdgeKey.add(dedupKey);
 			const refCounts = countRefs(letter.data?.refs);
+			const crossing = subsite ? classifyCrossing(from, to, subsite) : undefined;
 			edges.push({
 				id: `q:${letter.id ?? `${from}-${to}-${at}`}`,
 				from,
@@ -758,6 +745,7 @@ export const sheaf = ({
 				refsOk: refCounts.ok,
 				refsBad: refCounts.bad,
 				preview: cleanPreview(letter.data?.text ?? letter.text),
+				...(crossing ? { crossing } : {}),
 			});
 		}
 
@@ -766,6 +754,7 @@ export const sheaf = ({
 			for (const d of dList) {
 				if (matchedEntryIds.has(d.id)) continue;
 				if (d.from == null || !known.has(d.from) || d.from === to) continue;
+				if (subsite && !subsite.has(d.from) && !subsite.has(to)) continue;
 				const dedupKey = `${d.from}>${to}:${Math.floor(d.at / 2500)}`;
 				if (seenEdgeKey.has(dedupKey)) continue;
 				seenEdgeKey.add(dedupKey);
@@ -777,6 +766,7 @@ export const sheaf = ({
 					applied = appliedAfter(to, d.id, d.at);
 					truth = applied ? "incorporated" : "read";
 				}
+				const crossing = subsite ? classifyCrossing(d.from, to, subsite) : undefined;
 				edges.push({
 					id: `e:${d.id}`,
 					from: d.from,
@@ -789,12 +779,15 @@ export const sheaf = ({
 					refsOk: d.refsOk,
 					refsBad: d.refsBad,
 					preview: d.preview,
+					...(crossing ? { crossing } : {}),
 				});
 			}
 		}
 
 		edges.sort((a, b) => a.at - b.at);
+		const edgesCut = bbCut || edges.length > MAX_EDGES;
 		const trimmedEdges = edges.length > MAX_EDGES ? edges.slice(-MAX_EDGES) : edges;
+		const boundaryStubs = subsite ? buildBoundaryStubs(trimmedEdges, subsite, seedsById, root) : [];
 
 		const incidentThreads = new Set<number>();
 		for (const e of trimmedEdges) {
@@ -893,8 +886,10 @@ export const sheaf = ({
 			if (isGate || isOverdue) gateCount.set(owner, (gateCount.get(owner) ?? 0) + 1);
 		}
 
+		const scopedClients = subsite ? restrictClients(clients, subsite) : clients;
+		const activeSeeds = subsite ? seeds.filter((s) => subsite.has(s.id)) : seeds;
 		const stateCounts: Record<SheafState, number> = { running: 0, gated: 0, blocked: 0, idle: 0, muted: 0 };
-		const nodes: SheafNode[] = seeds.map((s) => {
+		const nodes: SheafNode[] = activeSeeds.map((s) => {
 			const turns = compressTurns(
 				(rawTurns.get(s.id) ?? []).sort((a, b) => a.at - b.at),
 				since,
@@ -947,26 +942,43 @@ export const sheaf = ({
 			};
 		});
 
-		const overlaps = mereoOverlaps({ all, known, seeds, todos, root });
+		const { overlaps, cut: overlapsCut } = mereoOverlapsWithMeta({ all, known, seeds, todos, root, subsite });
 
 		const truthCounts: Record<OmegaTruth, number> = { incorporated: 0, read: 0, submitted: 0, queued: 0, unknown: 0 };
 		for (const e of trimmedEdges) truthCounts[e.truth]++;
+
+		const scope: SheafScope =
+			subsite && room !== undefined
+				? { kind: "room", roomId: room, title: seedsById.get(room)!.title, ancestors: ancestorsOf(seeds, room), nodeCount: nodes.length }
+				: { kind: "global" };
 
 		return {
 			since,
 			now,
 			days,
 			root,
+			scope,
+			truncation: {
+				edgesCut,
+				edgeLimit: MAX_EDGES,
+				oldestEdgeAt: trimmedEdges.length ? trimmedEdges[0].at : null,
+				workersCut,
+				workerLimit: MAX_WORKERS,
+				oldestWorkerAt: workers.length ? workers[0].started : null,
+				overlapsCut,
+				overlapLimit: MAX_OVERLAPS,
+			},
 			nodes,
 			workers,
 			edges: trimmedEdges,
-			clients,
+			boundaryStubs,
+			clients: scopedClients,
 			overlaps,
 			counts: {
 				states: stateCounts,
 				truths: truthCounts,
 				activeWorkers: workers.filter((w) => w.ended === null && (w.status === "running" || w.status === "queued" || w.status === "active")).length,
-				clients: clients.length,
+				clients: scopedClients.length,
 			},
 		};
 	} finally {
