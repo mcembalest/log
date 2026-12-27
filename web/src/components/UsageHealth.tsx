@@ -11,6 +11,20 @@ import { Skeleton } from "@/components/ui/skeleton"
 
 const pct = (x: number) => `${Math.round(x * 100)}%`
 const fmtDate = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+const fmtDur = (sec: number) => {
+  if (sec < 60) return `${sec.toFixed(sec < 10 ? 1 : 0)}s`
+  const m = Math.floor(sec / 60)
+  const s = Math.round(sec % 60)
+  if (m < 60) return s ? `${m}m ${s}s` : `${m}m`
+  const h = Math.floor(m / 60)
+  const rm = m % 60
+  return rm ? `${h}h ${rm}m` : `${h}h`
+}
+const shortTarget = (t: string) => {
+  const clean = t.replace(/^file:/, "").replace(/^\/media\//, "")
+  const parts = clean.split("/").filter(Boolean)
+  return parts.length > 2 ? parts.slice(-2).join("/") : clean || t
+}
 const shortDay = (ymd: string) => {
   const [, m, d] = ymd.split("-")
   return m && d ? `${Number(m)}/${Number(d)}` : ymd
@@ -34,6 +48,8 @@ export function UsageHealth({ overview }: { overview?: Overview | null }) {
   const h = data.health
   const a = h.anatomy
   const b = h.balance
+  const media = h.media
+  const fkit = h.fkit
   const totalAnatomy = a.cacheWriteColdUsd + a.cacheWriteBustUsd + a.cacheWriteTurnUsd + a.cacheReadUsd + a.outputUsd + a.inputUsd
   const totalCw = a.cacheWriteColdUsd + a.cacheWriteBustUsd + a.cacheWriteTurnUsd
   const maxThreadUsd = Math.max(...h.threads.map((t) => t.usd), 0.01)
@@ -350,6 +366,92 @@ export function UsageHealth({ overview }: { overview?: Overview | null }) {
           ))}
         </ul>
       </section>
+
+      {/* Media watching · 7-day video & audio playback (media-watch-summary) */}
+      {media && (
+        <section className="flex flex-col gap-2.5 border-t pt-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h3 className="text-meta font-medium tracking-wide text-muted-foreground uppercase">Media watching · 7-day playback</h3>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {media.plays > 0 || media.watchedSec > 0
+                ? `${fmtDur(media.watchedSec)} watched · ${media.plays} plays · ${media.completes} completed · ${media.seeks} seeks`
+                : "Tracks Log video & audio players (/api/q/media-watch-summary)"}
+            </span>
+          </div>
+          {!media.items.length ? (
+            <div className="text-xs text-muted-foreground">No video or audio playback recorded in the last 7 days yet.</div>
+          ) : (
+            <ul className="flex flex-col divide-y text-xs tabular-nums">
+              {media.items.map((item) => {
+                const maxPct = item.maxPct ?? 0
+                return (
+                  <li
+                    key={`${item.kind}:${item.target}:${item.context ?? ""}`}
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 py-2 sm:grid-cols-[minmax(0,1.7fr)_3.5rem_3.5rem_4.5rem_minmax(5rem,1fr)_3.5rem]"
+                  >
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{item.kind}</span>
+                      <span className="truncate font-medium" title={item.target}>
+                        {shortTarget(item.target)}
+                      </span>
+                    </div>
+                    <span className="hidden text-right text-muted-foreground sm:inline">{item.plays}p</span>
+                    <span className="hidden text-right text-muted-foreground sm:inline">{item.seeks}s</span>
+                    <span className="text-right font-medium">{fmtDur(item.watchedSec)}</span>
+                    <span className="hidden h-1.5 overflow-hidden rounded-full bg-muted sm:block">
+                      <span className="block h-full rounded-full bg-viz-model" style={{ width: `${Math.min(100, Math.max(0, maxPct))}%` }} />
+                    </span>
+                    <span className="hidden text-right text-muted-foreground sm:inline">{item.maxPct !== null ? `${Math.round(item.maxPct)}%` : "—"}</span>
+                    <span className="col-span-2 text-meta text-muted-foreground sm:hidden">
+                      {item.plays} play{item.plays === 1 ? "" : "s"} · {item.completes} done · {item.seeks} seek{item.seeks === 1 ? "" : "s"}
+                      {item.maxPct !== null ? ` · max ${Math.round(item.maxPct)}%` : ""}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {/* fkit reuse · 7-day script cache hits & avoided time/cost (fkit-reuse) */}
+      {fkit && (
+        <section className="flex flex-col gap-2.5 border-t pt-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h3 className="text-meta font-medium tracking-wide text-muted-foreground uppercase">fkit reuse · 7-day script cache</h3>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {fkit.calls > 0
+                ? `${fkit.calls} calls · ${pct(fkit.hitRate)} hit (${fkit.hits}) · ${fmtDur(fkit.avoidedSec)} avoided${fkit.avoidedUsd > 0 ? ` · ${cents(fkit.avoidedUsd)}` : ""} · ${fkit.measuredAvoidedHits} measured / ${fkit.estimatedAvoidedHits} est.`
+                : "No fkit calls recorded in the last 7 days (/api/q/fkit-reuse)"}
+            </span>
+          </div>
+          {fkit.items.length > 0 && (
+            <ul className="flex flex-col divide-y text-xs tabular-nums">
+              {fkit.items.map((item) => (
+                <li
+                  key={item.fn}
+                  className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-0.5 py-2 sm:grid-cols-[minmax(0,1.6fr)_3.5rem_4.5rem_4.5rem_minmax(5rem,1fr)_4.5rem]"
+                >
+                  <span className="truncate font-mono font-medium">{item.fn}</span>
+                  <span className="hidden text-right text-muted-foreground sm:inline">{item.calls}</span>
+                  <span className="hidden text-right text-muted-foreground sm:inline">
+                    {item.hits} ({pct(item.hitRate)})
+                  </span>
+                  <span className="text-right font-medium">{item.avoidedSec > 0 ? fmtDur(item.avoidedSec) : "—"}</span>
+                  <span className="hidden h-1.5 overflow-hidden rounded-full bg-muted sm:block">
+                    <span className="block h-full rounded-full bg-viz-tool" style={{ width: `${Math.min(100, item.hitRate * 100)}%` }} />
+                  </span>
+                  <span className="hidden text-right text-muted-foreground sm:inline">{item.avoidedUsd > 0 ? cents(item.avoidedUsd) : fmtDur(item.wallSec)}</span>
+                  <span className="col-span-2 text-meta text-muted-foreground sm:hidden">
+                    {item.calls} calls · {item.hits} hit{item.hits === 1 ? "" : "s"} ({pct(item.hitRate)}) · wall {fmtDur(item.wallSec)}
+                    {item.avoidedUsd > 0 ? ` · avoided ${cents(item.avoidedUsd)}` : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {/* Automated Reactions ledger (usage/reactions.ts) */}
       <section className="flex flex-col gap-2 border-t pt-5">

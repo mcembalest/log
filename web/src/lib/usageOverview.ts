@@ -266,6 +266,55 @@ export type TrafficBalance = {
   history: BalanceHistoryDay[]
 }
 
+export type MediaWatchItem = {
+  target: string
+  kind: "video" | "audio"
+  context: string | null
+  plays: number
+  completes: number
+  seeks: number
+  watchedSec: number
+  durSec: number | null
+  maxPct: number | null
+  lastAt: number
+}
+
+export type MediaWatchOverview = {
+  events: number
+  plays: number
+  completes: number
+  seeks: number
+  watchedSec: number
+  uniqueTargets: number
+  items: MediaWatchItem[]
+}
+
+export type FkitReuseItem = {
+  fn: string
+  calls: number
+  hits: number
+  misses: number
+  hitRate: number
+  wallSec: number
+  avoidedSec: number
+  avoidedUsd: number
+  measuredAvoidedHits: number
+  estimatedAvoidedHits: number
+}
+
+export type FkitReuseOverview = {
+  calls: number
+  hits: number
+  misses: number
+  hitRate: number
+  wallSec: number
+  avoidedSec: number
+  avoidedUsd: number
+  measuredAvoidedHits: number
+  estimatedAvoidedHits: number
+  items: FkitReuseItem[]
+}
+
 export type Overview = {
   at: number
   day: string
@@ -314,6 +363,8 @@ export type Overview = {
     }
     threads: ThreadRow[]
     balance?: TrafficBalance
+    media?: MediaWatchOverview
+    fkit?: FkitReuseOverview
     decisions: {
       recall: { runs: number; filtered: number; poolTotal: number; keptTotal: number; avgClsMs: number; cost: number }
       mail: { total: number; deferred: number; delivered: number; cost: number }
