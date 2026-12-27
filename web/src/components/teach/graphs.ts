@@ -42,7 +42,7 @@ export type GEdge = {
   loop?: boolean // a lifecycle's back edge: one U, on the main path's left
   tail?: boolean // its label sits by its source, taking no row of its own
   aside?: boolean // a side path off the main path: it leaves and rejoins the main path on the left
-  ev?: EdgeEvidence[] // typed evidence (check.ts resolves every pin at HEAD); an edge without it keeps its // ev: comment
+  ev?: EdgeEvidence[] // typed evidence: check.ts requires it on every edge and resolves every pin at HEAD
 }
 // An edge's evidence, typed: what kind of relation the line draws (rel), where in the repo it is (pin, file#symbol),
 // and how sure (level): declared in code, derived from code by reading it, or tested (witness: the test's
@@ -168,20 +168,17 @@ const ref: Graph = {
     { id: "log", name: "log · workers", part: "library/log", p: 4 },
   ],
   edges: [
-    // ev: ~/Code/scan/scan.swift:annotated (writes annotated*.pdf beside the scanned paper)
-    { from: "scan", to: "files", label: "scans", part: "library/scans", trip: 1 },
-    // ev: log.ts:preamble (fetch a source when the work needs it, into ~/Ref)
-    { from: "log", to: "files", label: "sources", part: "library/log", trip: 2 },
-    // ev: scripts/ref-catalog.ts:records (set and rm change one ref-catalog record)
-    { from: "log", to: "catalog", label: "sets", part: "library/sets", trip: 3 },
-    // ev: scripts/ref-catalog.ts:render
-    { from: "catalog", to: "readme", label: "renders", dotted: true, part: "library/renders", trip: 4 },
-    // ev: ref/files.ts:handleFiles serves GET /api/dir; web/src/components/Library.tsx:fromReadme reads ~/Ref
-    { from: "files", to: "view", label: "opens", part: "library/files", trip: 5 },
-    // ev: web/src/components/Library.tsx:SECTIONS; use taps: open library 41
-    { from: "view", to: "max", label: "a page", part: "library/view", trip: 6 },
-    // ev: ref/reading.ts:handleReading
-    { from: "view", to: "reading", label: "keeps", both: true, part: "library/place", trip: 7 },
+    // Scan.app writes its annotated PDFs into ~/Ref; log serves the folder and reads a scan's name back from its -annotated twin.
+    { from: "scan", to: "files", label: "scans", part: "library/scans", trip: 1, ev: [{ rel: "data", pin: "ref/files.ts#handleFiles", level: "tested", witness: "ref/files.test.ts#handleFiles" }, { rel: "data", pin: "ref/provenance.ts#stripExt", level: "derived" }] },
+    // A thread fetches a source into ~/Ref when the work needs it.
+    { from: "log", to: "files", label: "sources", part: "library/log", trip: 2, ev: [{ rel: "call", pin: "log.ts#preamble", level: "declared" }, { rel: "data", pin: "ref/files.ts#handleFiles", level: "tested", witness: "ref/files.test.ts#handleFiles" }] },
+    // set and rm change one ref-catalog record.
+    { from: "log", to: "catalog", label: "sets", part: "library/sets", trip: 3, ev: [{ rel: "effect", pin: "scripts/ref-catalog.ts#records", level: "declared" }] },
+    { from: "catalog", to: "readme", label: "renders", dotted: true, part: "library/renders", trip: 4, ev: [{ rel: "data", pin: "scripts/ref-catalog.ts#render", level: "declared" }] },
+    // GET /api/dir serves ~/Ref; the Library reads its README.
+    { from: "files", to: "view", label: "opens", part: "library/files", trip: 5, ev: [{ rel: "transport", pin: "ref/files.ts#handleFiles", level: "tested", witness: "ref/files.test.ts#handleFiles" }, { rel: "data", pin: "web/src/components/Library.tsx#fromReadme", level: "declared" }] },
+    { from: "view", to: "max", label: "a page", part: "library/view", trip: 6, ev: [{ rel: "data", pin: "web/src/components/Library.tsx#SECTIONS", level: "declared" }] },
+    { from: "view", to: "reading", label: "keeps", both: true, part: "library/place", trip: 7, ev: [{ rel: "data", pin: "ref/reading.ts#handleReading", level: "declared" }] },
   ],
 }
 
@@ -213,36 +210,33 @@ const memory: Graph = {
     { id: "m-entries", name: "recent entries", part: "memory/compaction", p: 3 },
   ],
   edges: [
-    // ev: memory/memory.ts:pinnedSection (log.ts section "pinned")
-    { from: "memory", to: "m-topics", trip: 1 },
-    // ev: memory/memory.ts:pinnedSection reads pins (memory/pins.ts:pinRows)
-    { from: "pins", to: "m-topics", part: "memory/pins-arrow", trip: 1 },
-    // ev: memory/standing.ts:standingSection (log.ts section "standing")
-    { from: "standing", to: "m-asks", trip: 2 },
-    // ev: harness/compaction.ts:compactionText (the compaction, an entry in entries)
-    { from: "entries", to: "m-compaction", trip: 3 },
-    // ev: log.ts:compactionText (pi's context: the entries after the last compaction)
-    { from: "entries", to: "m-entries", trip: 4 },
-    // ev: every thread's turn writes its entries to log.sqlite: log.ts:commit
-    { from: "thread", to: "entries", part: "memory/facts", trip: 5 },
-    // ev: memory/memtable.ts:memoryTool (tools.memory writes a topic row)
-    { from: "thread", to: "memory", part: "memory/facts", trip: 5 },
-    // ev: memory/standing.ts:standingTool (tools.standing records an ask)
-    { from: "thread", to: "standing", part: "memory/standing", trip: 5 },
-    // ev: memory/keys.ts:keysTool (tools.keys writes a key)
-    { from: "thread", to: "keys", part: "memory/keys", trip: 5 },
-    // ev: memory/recall.ts:openRecall indexes unpinned topics by paragraph; log.ts:recalled adds them to the user's message
-    { from: "memory", to: "m-recall", part: "memory/recall", trip: 4 },
-    // ev: memory/recall.ts:openRecall indexes the user's own log.user entries from before the thread's last compaction
-    { from: "entries", to: "m-recall", part: "memory/recall", trip: 4 },
-    // ev: use taps: open memory 18
-    { from: "max", to: "view", part: "memory/max", trip: 6 },
-    // ev: memory/memory.ts:handleMemory
-    { from: "view", to: "memory", part: "memory/edits", trip: 7 },
-    // ev: memory/pins.ts:addPin, memory/memory.ts:handleMemory
-    { from: "view", to: "pins", part: "memory/pins-arrow", trip: 7 },
-    // ev: web/src/components/MemoryModal.tsx:PREFIX (Correct the context sends "[memory] correct the context: " to the thread)
-    { from: "max", to: "thread", part: "memory/max", trip: 8 },
+    // log.ts section "pinned".
+    { from: "memory", to: "m-topics", trip: 1, ev: [{ rel: "data", pin: "memory/memory.ts#pinnedSection", level: "declared" }, { rel: "data", pin: "log.ts#pinnedSection", level: "derived" }] },
+    { from: "pins", to: "m-topics", part: "memory/pins-arrow", trip: 1, ev: [{ rel: "data", pin: "memory/memory.ts#pinnedSection", level: "declared" }, { rel: "data", pin: "memory/pins.ts#pinRows", level: "tested", witness: "memory/pins.test.ts#pinRows" }] },
+    // log.ts section "standing".
+    { from: "standing", to: "m-asks", trip: 2, ev: [{ rel: "data", pin: "memory/standing.ts#standingSection", level: "declared" }] },
+    // The compaction is an entry in entries.
+    { from: "entries", to: "m-compaction", trip: 3, ev: [{ rel: "data", pin: "harness/compaction.ts#compactionText", level: "tested", witness: "harness/compaction.test.ts#compactionText" }] },
+    // pi's context: the entries after the last compaction.
+    { from: "entries", to: "m-entries", trip: 4, ev: [{ rel: "data", pin: "log.ts#compactionText", level: "derived" }] },
+    // Every thread's turn writes its entries to log.sqlite.
+    { from: "thread", to: "entries", part: "memory/facts", trip: 5, ev: [{ rel: "effect", pin: "log.ts#commit", level: "declared" }] },
+    // tools.memory writes a topic row.
+    { from: "thread", to: "memory", part: "memory/facts", trip: 5, ev: [{ rel: "effect", pin: "memory/memtable.ts#memoryTool", level: "tested", witness: "memory/structured.test.ts#memoryTool" }] },
+    // tools.standing records an ask.
+    { from: "thread", to: "standing", part: "memory/standing", trip: 5, ev: [{ rel: "effect", pin: "memory/standing.ts#standingTool", level: "tested", witness: "memory/structured.test.ts#standingTool" }] },
+    // tools.keys writes a key.
+    { from: "thread", to: "keys", part: "memory/keys", trip: 5, ev: [{ rel: "effect", pin: "memory/keys.ts#keysTool", level: "tested", witness: "memory/structured.test.ts#keysTool" }] },
+    // Recall indexes unpinned topics by paragraph; log.ts adds them to the user's message.
+    { from: "memory", to: "m-recall", part: "memory/recall", trip: 4, ev: [{ rel: "data", pin: "memory/recall.ts#openRecall", level: "tested", witness: "memory/recall.test.ts#openRecall" }, { rel: "data", pin: "log.ts#recalled", level: "derived" }] },
+    // Recall indexes the user's own entries from before the thread's last compaction.
+    { from: "entries", to: "m-recall", part: "memory/recall", trip: 4, ev: [{ rel: "data", pin: "memory/recall.ts#openRecall", level: "tested", witness: "memory/recall.test.ts#openRecall" }] },
+    // The Memory window.
+    { from: "max", to: "view", part: "memory/max", trip: 6, ev: [{ rel: "call", pin: "web/src/components/MemoryModal.tsx#MemoryModal", level: "declared" }, { rel: "data", pin: "web/src/components/MemoryModal.tsx#useMemory", level: "declared" }] },
+    { from: "view", to: "memory", part: "memory/edits", trip: 7, ev: [{ rel: "effect", pin: "memory/memory.ts#handleMemory", level: "declared" }] },
+    { from: "view", to: "pins", part: "memory/pins-arrow", trip: 7, ev: [{ rel: "effect", pin: "memory/pins.ts#addPin", level: "tested", witness: "memory/pins.test.ts#addPin" }, { rel: "transport", pin: "memory/memory.ts#handleMemory", level: "declared" }] },
+    // Correct the context sends "[memory] correct the context: " to the thread.
+    { from: "max", to: "thread", part: "memory/max", trip: 8, ev: [{ rel: "data", pin: "web/src/components/MemoryModal.tsx#PREFIX", level: "declared" }] },
   ],
 }
 
@@ -261,16 +255,14 @@ const todos: Graph = {
     { id: "commits", name: "commits", part: "todos/commits", p: 4 },
   ],
   edges: [
-    // ev: todos/todos.ts:todoTool, todos/owners.ts:ownersKeepTodos; todo writes: log 40, main 28, UI 28, room 17, Todos 16, Workers 14, Usage 12
-    { from: "owner", to: "doc", label: "adds · closes", both: true, part: "todos/tool", trip: 1 },
-    // ev: todos/todos.ts:gateConfig
-    { from: "doc", to: "view", label: "a gate", part: "todos/gate", trip: 2 },
-    // ev: server/push.ts:gatePushes; use taps: open todos 253, "Todos: n waiting on you" 165
-    { from: "view", to: "max", label: "pushed", part: "todos/gate", trip: 3 },
-    // ev: log.ts:todoWord sends a tap to the owner, the Todos thread only for main's; [todo] taps: owners 8, Todos 7; open todos 12-17: 15 of 21 owned by threads
-    { from: "max", to: "owner", label: "taps", part: "todos/tap", trip: 4 },
-    // ev: todos/todos.ts:declared (Todo: trailers, threads' and workers' commits)
-    { from: "commits", to: "doc", label: "Todo: <id>", mono: true, part: "todos/commits", trip: 5 },
+    // The owner adds and closes its todos with the todo tool.
+    { from: "owner", to: "doc", label: "adds · closes", both: true, part: "todos/tool", trip: 1, ev: [{ rel: "call", pin: "todos/todos.ts#todoTool", level: "tested", witness: "todos/todos.test.ts#todoTool" }, { rel: "control", pin: "todos/owners.ts#ownersKeepTodos", level: "declared" }] },
+    { from: "doc", to: "view", label: "a gate", part: "todos/gate", trip: 2, ev: [{ rel: "data", pin: "todos/todos.ts#gateConfig", level: "tested", witness: "todos/todos.test.ts#gateConfig" }] },
+    { from: "view", to: "max", label: "pushed", part: "todos/gate", trip: 3, ev: [{ rel: "transport", pin: "server/push.ts#gatePushes", level: "declared" }] },
+    // A tap goes to the owner, the Todos thread only for main's.
+    { from: "max", to: "owner", label: "taps", part: "todos/tap", trip: 4, ev: [{ rel: "control", pin: "log.ts#todoWord", level: "declared" }] },
+    // Todo: trailers on threads' and workers' commits.
+    { from: "commits", to: "doc", label: "Todo: <id>", mono: true, part: "todos/commits", trip: 5, ev: [{ rel: "data", pin: "todos/todos.ts#declared", level: "declared" }] },
   ],
 }
 
@@ -292,14 +284,12 @@ const todoLife: Graph = {
   ],
   edges: [
     // Add puts it on the list (pending, or straight to active); Drop takes it off from any state: one line, both ways.
-    // ev: specs/tla/TodoLifecycle.tla:Add, specs/tla/TodoLifecycle.tla:Drop
-    { from: "none", to: "list", label: `${act("Add", "todo")} · ${act("Drop", "todo")}`, mono: true, both: true, straight: true, part: "todos/add", trip: 1 },
-    // ev: specs/tla/TodoLifecycle.tla:Write
-    { from: "pending", to: "active", label: act("Write", "todo"), mono: true, both: true, straight: true, part: "todos/write", trip: 2 },
-    // ev: specs/tla/TodoLifecycle.tla:Write
-    { from: "active", to: "done", label: act("Write", "todo"), mono: true, straight: true, part: "todos/write", trip: 3 },
-    // ev: specs/tla/TodoLifecycle.tla:Write (reopens a done one)
-    { from: "done", to: "pending", label: act("Write", "todo"), mono: true, loop: true, part: "todos/write", trip: 4 },
+    // Add puts it on the list (pending, or straight to active); Drop takes it off from any state: one line, both ways.
+    { from: "none", to: "list", label: `${act("Add", "todo")} · ${act("Drop", "todo")}`, mono: true, both: true, straight: true, part: "todos/add", trip: 1, ev: [{ rel: "control", pin: "specs/tla/TodoLifecycle.tla#Add", level: "declared" }, { rel: "control", pin: "specs/tla/TodoLifecycle.tla#Drop", level: "declared" }] },
+    { from: "pending", to: "active", label: act("Write", "todo"), mono: true, both: true, straight: true, part: "todos/write", trip: 2, ev: [{ rel: "control", pin: "specs/tla/TodoLifecycle.tla#Write", level: "declared" }] },
+    { from: "active", to: "done", label: act("Write", "todo"), mono: true, straight: true, part: "todos/write", trip: 3, ev: [{ rel: "control", pin: "specs/tla/TodoLifecycle.tla#Write", level: "declared" }] },
+    // Write reopens a done one.
+    { from: "done", to: "pending", label: act("Write", "todo"), mono: true, loop: true, part: "todos/write", trip: 4, ev: [{ rel: "control", pin: "specs/tla/TodoLifecycle.tla#Write", level: "declared" }] },
   ],
 }
 
@@ -320,20 +310,15 @@ const artifacts: Graph = {
     { id: "file", name: "~/Artifacts", mono: true, size: SIZE.small, part: "artifacts/files", p: 4 },
   ],
   edges: [
-    // ev: the user's log.user messages in artifact threads
-    { from: "max", to: "thread", label: "talks", part: "artifacts/max", trip: 1 },
-    // ev: artifacts/rooms.ts:version
-    { from: "thread", to: "artifact", label: "a version", part: "artifacts/versions", trip: 2 },
-    // ev: artifacts/docs.ts:ArtifactIndex
-    { from: "artifact", to: "versions", label: "keeps", part: "artifacts/doc", trip: 3 },
-    // ev: artifacts/filebacked.ts:writeThrough, artifacts/filebacked.ts:fileInfo
-    { from: "versions", to: "file", label: "a file", dotted: true, both: true, part: "artifacts/file-backed", trip: 4 },
-    // ev: artifacts/rooms.ts:flagUp
-    { from: "artifact", to: "room", label: "flags", part: "artifacts/tell", trip: 5 },
-    // ev: artifacts/rooms.ts:roomOf (every room's home climbs to the main chat)
-    { from: "room", to: "main", label: "home", part: "artifacts/view", trip: 6 },
-    // ev: artifacts/rooms.ts:roomOf
-    { from: "room2", to: "main", part: "artifacts/view" },
+    // The user's words reach the artifact's thread as its input.
+    { from: "max", to: "thread", label: "talks", part: "artifacts/max", trip: 1, ev: [{ rel: "data", pin: "server/inputs.ts#userInput", level: "tested", witness: "harness/parallel-intents.test.ts#userInput" }] },
+    { from: "thread", to: "artifact", label: "a version", part: "artifacts/versions", trip: 2, ev: [{ rel: "effect", pin: "artifacts/rooms.ts#version", level: "declared" }] },
+    { from: "artifact", to: "versions", label: "keeps", part: "artifacts/doc", trip: 3, ev: [{ rel: "data", pin: "artifacts/docs.ts#ArtifactIndex", level: "tested", witness: "artifacts/core.test.ts#ArtifactIndex" }] },
+    { from: "versions", to: "file", label: "a file", dotted: true, both: true, part: "artifacts/file-backed", trip: 4, ev: [{ rel: "effect", pin: "artifacts/filebacked.ts#writeThrough", level: "declared" }, { rel: "data", pin: "artifacts/filebacked.ts#fileInfo", level: "tested", witness: "artifacts/core.test.ts#fileInfo" }] },
+    { from: "artifact", to: "room", label: "flags", part: "artifacts/tell", trip: 5, ev: [{ rel: "control", pin: "artifacts/rooms.ts#flagUp", level: "declared" }] },
+    // Every room's home climbs to the main chat.
+    { from: "room", to: "main", label: "home", part: "artifacts/view", trip: 6, ev: [{ rel: "containment", pin: "artifacts/rooms.ts#roomOf", level: "declared" }] },
+    { from: "room2", to: "main", part: "artifacts/view", ev: [{ rel: "containment", pin: "artifacts/rooms.ts#roomOf", level: "declared" }] },
   ],
 }
 
@@ -353,20 +338,15 @@ const workers: Graph = {
     { id: "main", name: "main", mono: true, size: SIZE.small, part: "workers/land", p: 5 },
   ],
   edges: [
-    // ev: workers/runner.ts:startRun
-    { from: "asker", to: "program", label: "runs a job", straight: true, part: "workers/set", trip: 2 },
-    // ev: workers/runner.ts:execRun
-    { from: "program", to: "agent", label: "the prompt", straight: true, part: "workers/program", trip: 3 },
-    // ev: workers/runner.ts:execRun
-    { from: "program", to: "jobs", label: "writes", part: "workers/jobs", trip: 4 },
-    // ev: workers/runner.ts:sweepRuns
-    { from: "log", to: "jobs", label: "reads", part: "workers/log", trip: 5 },
-    // ev: log.ts:tellJob (a note goes to the thread that set the job)
-    { from: "log", to: "asker", label: "how it ended", part: "workers/notes", trip: 5 },
-    // ev: workers/jobs-worktree.ts:makeWorktree (the job works on its branch job/<id>)
-    { from: "agent", to: "branch", label: "commits", straight: true, part: "workers/branch", trip: 6 },
-    // ev: workers/jobs-worktree.ts:landJob
-    { from: "branch", to: "main", label: "lands", straight: true, part: "workers/land", trip: 7 },
+    { from: "asker", to: "program", label: "runs a job", straight: true, part: "workers/set", trip: 2, ev: [{ rel: "call", pin: "workers/runner.ts#startRun", level: "declared" }] },
+    { from: "program", to: "agent", label: "the prompt", straight: true, part: "workers/program", trip: 3, ev: [{ rel: "call", pin: "workers/runner.ts#execRun", level: "declared" }] },
+    { from: "program", to: "jobs", label: "writes", part: "workers/jobs", trip: 4, ev: [{ rel: "effect", pin: "workers/runner.ts#execRun", level: "declared" }] },
+    { from: "log", to: "jobs", label: "reads", part: "workers/log", trip: 5, ev: [{ rel: "data", pin: "workers/runner.ts#sweepRuns", level: "declared" }] },
+    // A note goes to the thread that set the job.
+    { from: "log", to: "asker", label: "how it ended", part: "workers/notes", trip: 5, ev: [{ rel: "transport", pin: "log.ts#tellJob", level: "declared" }] },
+    // The job works on its branch job/<id>.
+    { from: "agent", to: "branch", label: "commits", straight: true, part: "workers/branch", trip: 6, ev: [{ rel: "effect", pin: "workers/jobs-worktree.ts#makeWorktree", level: "tested", witness: "workers/jobs-lifecycle.test.ts#makeWorktree" }] },
+    { from: "branch", to: "main", label: "lands", straight: true, part: "workers/land", trip: 7, ev: [{ rel: "effect", pin: "workers/jobs-worktree.ts#landJob", level: "tested", witness: "workers/jobs-lifecycle.test.ts#landJob" }] },
   ],
 }
 
@@ -384,18 +364,12 @@ const jobLife: Graph = {
     { id: "landed", name: "landed", mono: true, part: "workers/land", p: 2 },
   ],
   edges: [
-    // ev: workers/runner.ts:kickDependents
-    { from: "waiting", to: "queued", label: "the others are DONE", straight: true, part: "workers/wait", trip: 1 },
-    // ev: workers/runner.ts:execRun
-    { from: "queued", to: "running", label: "its window opens", straight: true, part: "workers/start", trip: 2 },
-    // ev: workers/runner.ts:settle
-    { from: "running", to: "result", label: "its last line", straight: true, part: "workers/end", trip: 3 },
-    // ev: workers/runner.ts:extractVerdict
-    { from: "running", to: "asking", label: "ASK:", mono: true, aside: true, part: "workers/ask" },
-    // ev: workers/runner.ts:replyRun
-    { from: "asking", to: "queued", label: "a reply", loop: true, part: "workers/ask" },
-    // ev: workers/jobs-worktree.ts:landJob
-    { from: "result", to: "landed", label: "rexcel land", mono: true, straight: true, part: "workers/land", trip: 4 },
+    { from: "waiting", to: "queued", label: "the others are DONE", straight: true, part: "workers/wait", trip: 1, ev: [{ rel: "control", pin: "workers/runner.ts#kickDependents", level: "tested", witness: "workers/runner.test.ts#kickDependents" }] },
+    { from: "queued", to: "running", label: "its window opens", straight: true, part: "workers/start", trip: 2, ev: [{ rel: "control", pin: "workers/runner.ts#execRun", level: "declared" }] },
+    { from: "running", to: "result", label: "its last line", straight: true, part: "workers/end", trip: 3, ev: [{ rel: "control", pin: "workers/runner.ts#settle", level: "declared" }] },
+    { from: "running", to: "asking", label: "ASK:", mono: true, aside: true, part: "workers/ask", ev: [{ rel: "control", pin: "workers/runner.ts#extractVerdict", level: "tested", witness: "workers/runner.test.ts#extractVerdict" }] },
+    { from: "asking", to: "queued", label: "a reply", loop: true, part: "workers/ask", ev: [{ rel: "control", pin: "workers/runner.ts#replyRun", level: "tested", witness: "workers/runner.test.ts#replyRun" }] },
+    { from: "result", to: "landed", label: "rexcel land", mono: true, straight: true, part: "workers/land", trip: 4, ev: [{ rel: "control", pin: "workers/jobs-worktree.ts#landJob", level: "tested", witness: "workers/jobs-lifecycle.test.ts#landJob" }] },
   ],
 }
 
@@ -419,24 +393,20 @@ const usage: Graph = {
     { id: "claude", name: "Claude Code", part: "usage/claude-code", p: 3 },
   ],
   edges: [
-    // ev: usage/costhistory.ts:readAll (each pi.assistant entry carries its call's usage)
-    { from: "thread", to: "entries", label: "an entry", part: "usage/each-call", trip: 1 },
-    // ev: usage/telemetry.ts:openTelemetry (pi.ai.request spans in telemetry.sqlite)
-    { from: "thread", to: "telemetry", label: "a span", part: "usage/each-call", trip: 1 },
-    // ev: usage/claudecode.ts:claudeCodeCalls (log_state cc-call)
-    { from: "claude", to: "cc", label: "indexed", part: "usage/claude-code", trip: 2 },
-    // ev: usage/otel.ts:handleOtel (Claude Code's OTLP logs export, appended to log_state cc-otel)
-    { from: "claude", to: "otel", label: "OTLP", part: "usage/cc-otel", trip: 2 },
-    // ev: usage/costhistory.ts:dailyCost reads entries (usage/costhistory.ts:readAll)
-    { from: "entries", to: "view", part: "usage/thread-reads", trip: 4 },
-    // ev: usage/costhistory.ts:dailyCost reads telemetry.sqlite (telemetryPath)
-    { from: "telemetry", to: "view", part: "usage/thread-reads", trip: 4 },
-    // ev: usage/costhistory.ts:dailyCost reads Claude Code's calls (claudeCodeCalls)
-    { from: "cc", to: "view", part: "usage/thread-reads", trip: 4 },
-    // ev: usage/views.sql laptops (log_state cc-otel); web/src/components/CostToday.tsx:useLaptops
-    { from: "otel", to: "view", part: "usage/thread-reads", trip: 4 },
-    // ev: web/src/components/CostExplorer.tsx:CostModal; use taps: open cost 19
-    { from: "view", to: "max", label: "shows", part: "usage/view", trip: 5 },
+    // Each pi.assistant entry carries its call's usage.
+    { from: "thread", to: "entries", label: "an entry", part: "usage/each-call", trip: 1, ev: [{ rel: "effect", pin: "usage/costhistory.ts#readAll", level: "derived" }] },
+    // pi.ai.request spans in telemetry.sqlite.
+    { from: "thread", to: "telemetry", label: "a span", part: "usage/each-call", trip: 1, ev: [{ rel: "effect", pin: "usage/telemetry.ts#openTelemetry", level: "declared" }] },
+    // log_state cc-call.
+    { from: "claude", to: "cc", label: "indexed", part: "usage/claude-code", trip: 2, ev: [{ rel: "data", pin: "usage/claudecode.ts#claudeCodeCalls", level: "tested", witness: "usage/claudecode.test.ts#claudeCodeCalls" }] },
+    // Claude Code's OTLP logs export, appended to log_state cc-otel.
+    { from: "claude", to: "otel", label: "OTLP", part: "usage/cc-otel", trip: 2, ev: [{ rel: "transport", pin: "usage/otel.ts#handleOtel", level: "declared" }] },
+    { from: "entries", to: "view", part: "usage/thread-reads", trip: 4, ev: [{ rel: "data", pin: "usage/costhistory.ts#dailyCost", level: "tested", witness: "usage/accounting.test.ts#dailyCost" }, { rel: "data", pin: "usage/costhistory.ts#readAll", level: "declared" }] },
+    { from: "telemetry", to: "view", part: "usage/thread-reads", trip: 4, ev: [{ rel: "data", pin: "usage/costhistory.ts#dailyCost", level: "tested", witness: "usage/accounting.test.ts#dailyCost" }, { rel: "data", pin: "usage/costhistory.ts#telemetryPath", level: "declared" }] },
+    { from: "cc", to: "view", part: "usage/thread-reads", trip: 4, ev: [{ rel: "data", pin: "usage/costhistory.ts#dailyCost", level: "tested", witness: "usage/accounting.test.ts#dailyCost" }, { rel: "data", pin: "usage/claudecode.ts#claudeCodeCalls", level: "tested", witness: "usage/claudecode.test.ts#claudeCodeCalls" }] },
+    // The laptops' cc-otel rows (usage/views.sql laptops).
+    { from: "otel", to: "view", part: "usage/thread-reads", trip: 4, ev: [{ rel: "data", pin: "web/src/components/CostToday.tsx#useLaptops", level: "declared" }] },
+    { from: "view", to: "max", label: "shows", part: "usage/view", trip: 5, ev: [{ rel: "data", pin: "web/src/components/CostExplorer.tsx#CostModal", level: "declared" }] },
   ],
 }
 
@@ -460,14 +430,12 @@ const ui: Graph = {
     { id: "drawer", name: "Drawer", sees: true, size: SIZE.small, part: "ui/modal", in: "phone" },
   ],
   edges: [
-    // ev: log.ts:todoWord (the tap reaches the asking thread through the Todos thread); the user writes to the UI thread directly rarely, if ever
-    { from: "max", to: "thread", label: "yes, on a gate", straight: true, part: "todos/gate", trip: 1 },
-    // ev: log.ts#rexcel (threads edit, test and commit their own work); the UI thread's own commits
-    { from: "thread", to: "web", label: "commits", straight: true, part: "ui/web", trip: 2 },
-    // ev: web/src/components/Modal.tsx:Dialog
-    { from: "web", to: "mac", part: "ui/web", trip: 4 },
-    // ev: web/src/components/Modal.tsx:Drawer; web/src/lib/mobile.ts:useMobile
-    { from: "web", to: "phone", label: "builds", tail: true, part: "ui/web", trip: 4 },
+    // The tap reaches the asking thread through the Todos thread.
+    { from: "max", to: "thread", label: "yes, on a gate", straight: true, part: "todos/gate", trip: 1, ev: [{ rel: "control", pin: "log.ts#todoWord", level: "declared" }] },
+    // Threads edit, test and commit their own work.
+    { from: "thread", to: "web", label: "commits", straight: true, part: "ui/web", trip: 2, ev: [{ rel: "call", pin: "log.ts#rexcel", level: "derived" }] },
+    { from: "web", to: "mac", part: "ui/web", trip: 4, ev: [{ rel: "data", pin: "web/src/components/Modal.tsx#Dialog", level: "declared" }] },
+    { from: "web", to: "phone", label: "builds", tail: true, part: "ui/web", trip: 4, ev: [{ rel: "data", pin: "web/src/components/Modal.tsx#Drawer", level: "declared" }, { rel: "control", pin: "web/src/lib/mobile.ts#useMobile", level: "declared" }] },
   ],
 }
 
@@ -489,21 +457,18 @@ const message: Graph = {
     { id: "version", name: "a new version", sub: ["~/Artifacts"], size: SIZE.small, part: "artifacts/versions", p: 5 },
   ],
   edges: [
-    // ev: server/inputs.ts:userInput (every view posts the user's words to /api/send; a nonce drops a repeat: server/nonce.ts:submitOnce)
-    { from: "max", to: "send", label: "sends", straight: true, part: "log/talks", trip: 1 },
-    // ev: log.ts:recalled wraps the message with memory/recall.ts:openRecall's nearest topics and past messages
-    { from: "send", to: "recall", label: "adds what was said before", straight: true, part: "memory/recall", trip: 2 },
-    // ev: todos/todos.ts:ownerOf ([todo id] goes to the todo's owner thread); log.ts:recalled feeds the turn
-    { from: "recall", to: "turn", label: "to its thread or todo owner", straight: true, part: "todos/tap", trip: 3 },
-    // ev: log.ts:todoWord marks a [todo id] pending and sends it to the owner (todos/todos.ts:ownerId), the Todos thread only for main's
-    // ev: harness/codemode.ts:replaySafe
-    { from: "turn", to: "tools", part: "log/tools", trip: 4 },
-    // ev: harness/mail.ts:post (a tell waits in the mailbox until the receiver wakes, or wakes it when marked now)
-    { from: "turn", to: "mail", label: "mail", part: "artifacts/tell", trip: 4 },
-    // ev: log.ts:onAnswer
-    { from: "turn", to: "view", straight: true, part: "ui/thread", trip: 5 },
-    // ev: artifacts/tool.ts:artifactTool (update makes a version, written through to its file: artifacts/filebacked.ts:writeThrough)
-    { from: "tools", to: "version", part: "artifacts/versions", trip: 5 },
+    // Every view posts the user's words to /api/send; a nonce drops a repeat.
+    { from: "max", to: "send", label: "sends", straight: true, part: "log/talks", trip: 1, ev: [{ rel: "data", pin: "server/inputs.ts#userInput", level: "tested", witness: "harness/parallel-intents.test.ts#userInput" }, { rel: "control", pin: "server/nonce.ts#submitOnce", level: "tested", witness: "server/nonce.test.ts#submitOnce" }] },
+    // log.ts wraps the message with recall's nearest topics and past messages.
+    { from: "send", to: "recall", label: "adds what was said before", straight: true, part: "memory/recall", trip: 2, ev: [{ rel: "data", pin: "log.ts#recalled", level: "declared" }, { rel: "data", pin: "memory/recall.ts#openRecall", level: "tested", witness: "memory/recall.test.ts#openRecall" }] },
+    // [todo id] goes to the todo's owner thread, the Todos thread only for main's; recall feeds the turn.
+    { from: "recall", to: "turn", label: "to its thread or todo owner", straight: true, part: "todos/tap", trip: 3, ev: [{ rel: "control", pin: "todos/todos.ts#ownerOf", level: "declared" }, { rel: "control", pin: "log.ts#todoWord", level: "declared" }, { rel: "data", pin: "log.ts#recalled", level: "derived" }] },
+    { from: "turn", to: "tools", part: "log/tools", trip: 4, ev: [{ rel: "call", pin: "harness/codemode.ts#replaySafe", level: "tested", witness: "harness/codemode.test.ts#replaySafe" }] },
+    // A tell waits in the mailbox until the receiver wakes, or wakes it when marked now.
+    { from: "turn", to: "mail", label: "mail", part: "artifacts/tell", trip: 4, ev: [{ rel: "transport", pin: "harness/mail.ts#post", level: "declared" }] },
+    { from: "turn", to: "view", straight: true, part: "ui/thread", trip: 5, ev: [{ rel: "transport", pin: "log.ts#onAnswer", level: "declared" }] },
+    // update makes a version, written through to its file.
+    { from: "tools", to: "version", part: "artifacts/versions", trip: 5, ev: [{ rel: "effect", pin: "artifacts/tool.ts#artifactTool", level: "tested", witness: "artifacts/core.test.ts#artifactTool" }, { rel: "effect", pin: "artifacts/filebacked.ts#writeThrough", level: "declared" }] },
   ],
 }
 
@@ -521,18 +486,12 @@ const job: Graph = {
     { id: "land", name: "rexcel land", mono: true, part: "workers/land", p: 5 },
   ],
   edges: [
-    // ev: workers/runner.ts:startRun
-    { from: "thread", to: "set", label: "writes a prompt", straight: true, part: "workers/set", trip: 1 },
-    // ev: workers/runner.ts:launch
-    { from: "set", to: "program", label: "starts", straight: true, part: "workers/program", trip: 2 },
-    // ev: workers/runner.ts:execRun
-    { from: "program", to: "agent", label: "runs", straight: true, part: "workers/agent", trip: 3 },
-    // ev: workers/runner.ts:settle
-    { from: "agent", to: "record", label: "records", dotted: true, part: "workers/jobs", trip: 4 },
-    // ev: workers/runner.ts:sweepRuns
-    { from: "agent", to: "note", label: "reports", part: "workers/notes", trip: 4 },
-    // ev: workers/jobs-worktree.ts:landJob
-    { from: "note", to: "land", label: "the thread lands it", part: "workers/land", trip: 5 },
+    { from: "thread", to: "set", label: "writes a prompt", straight: true, part: "workers/set", trip: 1, ev: [{ rel: "call", pin: "workers/runner.ts#startRun", level: "declared" }] },
+    { from: "set", to: "program", label: "starts", straight: true, part: "workers/program", trip: 2, ev: [{ rel: "call", pin: "workers/runner.ts#launch", level: "declared" }] },
+    { from: "program", to: "agent", label: "runs", straight: true, part: "workers/agent", trip: 3, ev: [{ rel: "call", pin: "workers/runner.ts#execRun", level: "declared" }] },
+    { from: "agent", to: "record", label: "records", dotted: true, part: "workers/jobs", trip: 4, ev: [{ rel: "effect", pin: "workers/runner.ts#settle", level: "declared" }] },
+    { from: "agent", to: "note", label: "reports", part: "workers/notes", trip: 4, ev: [{ rel: "data", pin: "workers/runner.ts#sweepRuns", level: "declared" }] },
+    { from: "note", to: "land", label: "the thread lands it", part: "workers/land", trip: 5, ev: [{ rel: "effect", pin: "workers/jobs-worktree.ts#landJob", level: "tested", witness: "workers/jobs-lifecycle.test.ts#landJob" }] },
   ],
 }
 
@@ -549,20 +508,16 @@ const fact: Graph = {
     { id: "recall", name: "his next message", view: true, part: "memory/recall", p: 3 },
   ],
   edges: [
-    // ev: memory/standing.ts:verbatim (a standing ask must quote the user's message word for word)
-    { from: "max", to: "thread", label: "says", straight: true, part: "memory/max", trip: 1 },
-    // ev: memory/standing.ts:standingTool
-    { from: "thread", to: "standing", label: "his words", part: "memory/standing", trip: 2 },
-    // ev: memory/memtable.ts:openMemory (every version kept, each citing its entries)
-    { from: "thread", to: "memory", label: "writes, citing him", part: "memory/table", trip: 2 },
-    // ev: memory/standing.ts:standingSection
-    { from: "standing", to: "prompt", part: "memory/standing", trip: 3 },
-    // ev: memory/memory.ts:pinnedSection
-    { from: "memory", to: "prompt", label: "core, pinned", part: "memory/pinned", trip: 3 },
-    // ev: memory/recall.ts:openRecall
-    { from: "memory", to: "recall", label: "rides along", part: "memory/recall", trip: 3 },
-    // ev: memory/memtable.ts:writeTopic (his save in the Memory window is a by: max version)
-    { from: "max", to: "memory", label: "edits", dotted: true, part: "memory/max", trip: 4 },
+    // A standing ask must quote the user's message word for word.
+    { from: "max", to: "thread", label: "says", straight: true, part: "memory/max", trip: 1, ev: [{ rel: "data", pin: "memory/standing.ts#verbatim", level: "declared" }] },
+    { from: "thread", to: "standing", label: "his words", part: "memory/standing", trip: 2, ev: [{ rel: "effect", pin: "memory/standing.ts#standingTool", level: "tested", witness: "memory/structured.test.ts#standingTool" }] },
+    // Every version kept, each citing its entries.
+    { from: "thread", to: "memory", label: "writes, citing him", part: "memory/table", trip: 2, ev: [{ rel: "effect", pin: "memory/memtable.ts#openMemory", level: "declared" }] },
+    { from: "standing", to: "prompt", part: "memory/standing", trip: 3, ev: [{ rel: "data", pin: "memory/standing.ts#standingSection", level: "declared" }] },
+    { from: "memory", to: "prompt", label: "core, pinned", part: "memory/pinned", trip: 3, ev: [{ rel: "data", pin: "memory/memory.ts#pinnedSection", level: "declared" }] },
+    { from: "memory", to: "recall", label: "rides along", part: "memory/recall", trip: 3, ev: [{ rel: "data", pin: "memory/recall.ts#openRecall", level: "tested", witness: "memory/recall.test.ts#openRecall" }] },
+    // A save in the Memory window is a by: max version.
+    { from: "max", to: "memory", label: "edits", dotted: true, part: "memory/max", trip: 4, ev: [{ rel: "effect", pin: "memory/memtable.ts#writeTopic", level: "declared" }] },
   ],
 }
 
@@ -580,19 +535,15 @@ const change: Graph = {
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "log/max", p: 6 },
   ],
   edges: [
-    // ev: scripts/precommit.ts:BACKSTORY (the hook checks at the commit: types, size, loose files, backstory)
-    { from: "thread", to: "commit", label: "edits", straight: true, part: "log/commit", trip: 1 },
-    // ev: scripts/deploy.ts:check
-    { from: "commit", to: "deploy", straight: true, part: "log/deploy", trip: 2 },
-    // ev: scripts/deploy.ts:finish (health within 45 s, or back to live-good)
-    { from: "deploy", to: "live", label: "healthy in 45 s, else rolls back", straight: true, part: "log/deploy", trip: 3 },
-    // ev: server/watchdog.ts:push
-    { from: "live", to: "watch", label: "every minute", straight: true, part: "log/watchdog", trip: 4 },
-    // ev: server/watchdog.ts:push (after two misses)
-    // ev: server/watchdog.ts:push (the beat to deadman/, each minute)
-    { from: "watch", to: "deadman", label: "beats", straight: true, part: "log/watchdog", trip: 5 },
-    // ev: deadman/worker.ts:LATE
-    { from: "deadman", to: "max", label: "15 min silent", dotted: true, part: "log/watchdog", trip: 6 },
+    // The hook checks at the commit: types, size, loose files, backstory.
+    { from: "thread", to: "commit", label: "edits", straight: true, part: "log/commit", trip: 1, ev: [{ rel: "control", pin: "scripts/precommit.ts#BACKSTORY", level: "declared" }] },
+    { from: "commit", to: "deploy", straight: true, part: "log/deploy", trip: 2, ev: [{ rel: "call", pin: "scripts/deploy.ts#check", level: "declared" }] },
+    // Health within 45 s, or back to live-good.
+    { from: "deploy", to: "live", label: "healthy in 45 s, else rolls back", straight: true, part: "log/deploy", trip: 3, ev: [{ rel: "control", pin: "scripts/deploy.ts#finish", level: "declared" }] },
+    { from: "live", to: "watch", label: "every minute", straight: true, part: "log/watchdog", trip: 4, ev: [{ rel: "data", pin: "server/health.ts#serveHealth", level: "tested", witness: "server/health.test.ts#serveHealth" }, { rel: "call", pin: "server/watchdog.ts#push", level: "declared" }] },
+    // The beat to deadman/, each minute; after two misses it pushes.
+    { from: "watch", to: "deadman", label: "beats", straight: true, part: "log/watchdog", trip: 5, ev: [{ rel: "transport", pin: "server/watchdog.ts#deadman", level: "declared" }, { rel: "transport", pin: "deadman/worker.ts#beat", level: "declared" }] },
+    { from: "deadman", to: "max", label: "15 min silent", dotted: true, part: "log/watchdog", trip: 6, ev: [{ rel: "control", pin: "deadman/worker.ts#LATE", level: "declared" }] },
   ],
 }
 
@@ -609,16 +560,16 @@ const note: Graph = {
     { id: "block", name: "under its block", view: true, part: "artifacts/resolve", p: 4 },
   ],
   edges: [
-    // ev: server/integrations.ts:sharingSettings (shares, syncs via optional sharing plugin)
-    { from: "max", to: "share", label: "shares, syncs", straight: true, part: "artifacts/share", trip: 1 },
-    // ev: server/optional.ts:shareLine (a key link for each reader)
-    { from: "share", to: "reader", label: "reads", straight: true, part: "artifacts/share", trip: 2 },
-    // ev: usage/feedback.ts:line (KV note: queue + shown: copy)
-    { from: "reader", to: "kv", label: "a note", straight: true, part: "artifacts/reader-note", trip: 3 },
-    // ev: usage/feedback.ts:startFeedback (polls the queue, mails a copy)
-    { from: "kv", to: "thread", label: "a copy", part: "artifacts/reader-note", trip: 4 },
-    // ev: web/src/components/DocNotes.tsx:DocNotes (GET /api/share/<id>/notes)
-    { from: "kv", to: "block", label: "to resolve", part: "artifacts/resolve", trip: 4 },
+    // Shares and syncs go through the optional sharing plugin.
+    { from: "max", to: "share", label: "shares, syncs", straight: true, part: "artifacts/share", trip: 1, ev: [{ rel: "control", pin: "server/integrations.ts#sharingSettings", level: "declared" }] },
+    // A key link for each reader.
+    { from: "share", to: "reader", label: "reads", straight: true, part: "artifacts/share", trip: 2, ev: [{ rel: "data", pin: "server/optional.ts#shareLine", level: "declared" }] },
+    // KV note: the queue, and a shown copy.
+    { from: "reader", to: "kv", label: "a note", straight: true, part: "artifacts/reader-note", trip: 3, ev: [{ rel: "transport", pin: "usage/feedback.ts#line", level: "derived" }] },
+    // Polls the queue and mails a copy.
+    { from: "kv", to: "thread", label: "a copy", part: "artifacts/reader-note", trip: 4, ev: [{ rel: "transport", pin: "usage/feedback.ts#startFeedback", level: "declared" }] },
+    // GET /api/share/<id>/notes.
+    { from: "kv", to: "block", label: "to resolve", part: "artifacts/resolve", trip: 4, ev: [{ rel: "data", pin: "web/src/components/DocNotes.tsx#DocNotes", level: "declared" }] },
   ],
 }
 
@@ -636,12 +587,12 @@ const servicesIn: Graph = {
     { id: "embed", name: "embed origin", sub: [":4748"], mono: true, part: "services/embed", p: 2 },
   ],
   edges: [
-    // ev: server/origin.ts#webOrigins (clients reach the server locally or via an optional private proxy)
-    { from: "max", to: "tailnet", label: "opens", straight: true, part: "services/tailnet", trip: 1 },
-    // ev: server/origin.ts#webOrigins (/ -> 127.0.0.1:4747)
-    { from: "tailnet", to: "log.server", label: "/", mono: true, straight: true, part: "services/tailnet", trip: 2 },
-    // ev: server/origin.ts#embedServe (isolated embed origin on :4748 for untrusted artifact frames and media)
-    { from: "tailnet", to: "embed", label: "frames", mono: true, part: "services/embed", trip: 2 },
+    // Clients reach the server locally or via an optional private proxy.
+    { from: "max", to: "tailnet", label: "opens", straight: true, part: "services/tailnet", trip: 1, ev: [{ rel: "transport", pin: "server/origin.ts#webOrigins", level: "declared" }] },
+    // / to 127.0.0.1:4747.
+    { from: "tailnet", to: "log.server", label: "/", mono: true, straight: true, part: "services/tailnet", trip: 2, ev: [{ rel: "transport", pin: "server/origin.ts#webOrigins", level: "declared" }] },
+    // The isolated embed origin on :4748, for untrusted artifact frames and media.
+    { from: "tailnet", to: "embed", label: "frames", mono: true, part: "services/embed", trip: 2, ev: [{ rel: "transport", pin: "server/origin.ts#embedServe", level: "declared" }] },
   ],
 }
 
@@ -656,12 +607,11 @@ const servicesUp: Graph = {
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "log/max", p: 2 },
   ],
   edges: [
-    // ev: server/watchdog.ts (GET /api/health each minute)
-    { from: "log.watchdog", to: "log.server", label: "health", part: "log/watchdog", trip: 1 },
-    // ev: server/watchdog.ts (POST beat to deadman/ each minute)
-    { from: "log.watchdog", to: "deadman", label: "beats", part: "log/watchdog", trip: 1 },
-    // ev: deadman/worker.ts:LATE
-    { from: "deadman", to: "max", label: "15 min silent", dotted: true, part: "log/watchdog", trip: 2 },
+    // GET /api/health each minute.
+    { from: "log.watchdog", to: "log.server", label: "health", part: "log/watchdog", trip: 1, ev: [{ rel: "data", pin: "server/health.ts#serveHealth", level: "tested", witness: "server/health.test.ts#serveHealth" }, { rel: "control", pin: "server/watchdog.ts#misses", level: "derived" }] },
+    // POST a beat to deadman/ each minute.
+    { from: "log.watchdog", to: "deadman", label: "beats", part: "log/watchdog", trip: 1, ev: [{ rel: "transport", pin: "server/watchdog.ts#deadman", level: "declared" }, { rel: "transport", pin: "deadman/worker.ts#beat", level: "declared" }] },
+    { from: "deadman", to: "max", label: "15 min silent", dotted: true, part: "log/watchdog", trip: 2, ev: [{ rel: "control", pin: "deadman/worker.ts#LATE", level: "declared" }] },
   ],
 }
 

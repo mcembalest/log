@@ -1,0 +1,201 @@
+// The #system-map capabilities table: what Log can do, implemented or proposed, each row's sources and the tokens that
+// ground it in live code. build-docs.ts renders it (renderSystemMapTable) and --check proves every source and grounding
+// token still exists, both badges stay, external apps stay delegated clients (never principals), and no middot chains.
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export type CapabilityStatus = "implemented" | "proposed";
+export interface GroundingCheck {
+	file: string;
+	token: string;
+}
+export interface CapabilitySpec {
+	id: string;
+	name: string;
+	status: CapabilityStatus;
+	mode: "default" | "opt-in" | "design";
+	sources: string[];
+	anchor?: string;
+	inputs: string;
+	outputs: string;
+	invariants: string;
+	grounding?: GroundingCheck[];
+}
+
+const REPO = "https://github.com/mcembalest/log";
+const esc = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+export const CAPABILITIES: readonly CapabilitySpec[] = [
+	{
+		id: "server-http",
+		name: "Server, HTTP & SSE",
+		status: "implemented",
+		mode: "default",
+		sources: ["log.ts", "server/http.ts", "server/config.ts", "server/health.ts"],
+		anchor: "mod-server",
+		inputs: "HTTP /api/*, config.json, Keychain secrets",
+		outputs: "SSE streams, static web bundle, /api/health",
+		invariants: "Loopback :4747; secrets stay in Keychain and out of logs/repo",
+		grounding: [
+			{ file: "server/config.ts", token: "export const SCHEMA" },
+			{ file: "server/health.ts", token: "orphans" },
+		],
+	},
+	{
+		id: "rooms-artifacts",
+		name: "Rooms & Artifacts",
+		status: "implemented",
+		mode: "default",
+		sources: ["artifacts/rooms.ts", "artifacts/artifacts.ts", "artifacts/filebacked.ts"],
+		anchor: "mod-artifacts",
+		inputs: "artifact tool calls, disk file-watch events",
+		outputs: "Versioned ArtifactDoc, sandboxed runtime frame, temp+rename writes",
+		invariants: "One home room per artifact; references cross rooms; server never commits git",
+		grounding: [
+			{ file: "artifacts/filebacked.ts", token: "export const OUTSIDE" },
+			{ file: "artifacts/artifacts.ts", token: "ArtifactDoc" },
+		],
+	},
+	{
+		id: "durable-harness",
+		name: "Durable Thread Harness (Pi Durable + ACP)",
+		status: "implemented",
+		mode: "default",
+		sources: ["harness/harness.ts", "harness/models.ts", "harness/acp.ts", "harness/view.ts", "harness/compaction.ts"],
+		anchor: "mod-harness",
+		inputs: "User messages, third-person mail, listeners, pinned memory/standing/keys",
+		outputs: "Append-only log.sqlite entries, compacted context views, provider turns",
+		invariants: "log.sqlite is source of truth; context is a view; provider-neutral via HarnessAdapter",
+		grounding: [
+			{ file: "harness/harness.ts", token: "export interface HarnessAdapter" },
+			{ file: "harness/acp.ts", token: "export const ACP_CAPABILITIES" },
+		],
+	},
+	{
+		id: "codemode",
+		name: "Code Mode & Typed Sub-calls",
+		status: "implemented",
+		mode: "default",
+		sources: ["harness/codemode.ts", "harness/llm-query.ts", "harness/sql.ts"],
+		anchor: "codemode",
+		inputs: "JavaScript snippet, tool calls, DuckDB SQL, models.classify / complete",
+		outputs: "Capped summary return, durable execution journal",
+		invariants: "Intermediate tool output stays out of thread context; replay skips interrupted writes",
+		grounding: [
+			{ file: "harness/codemode.ts", token: "codemode" },
+			{ file: "harness/llm-query.ts", token: "llm_query" },
+		],
+	},
+	{
+		id: "workers-rex",
+		name: "Workers, Rex & Containment",
+		status: "implemented",
+		mode: "default",
+		sources: ["workers/jobs.ts", "workers/runner.ts", "workers/jobs-worktree.ts", "workers/jobs-lifecycle.ts", "workers/sheet.ts"],
+		anchor: "mod-workers",
+		inputs: "rexcel run formulas, --cwd, --after, --uncontained",
+		outputs: "Job records, isolated git worktrees, Apple containers, ASK:/DONE callbacks",
+		invariants: "Contained in worktree by default; --uncontained explicit; owner lands & verifies",
+		grounding: [
+			{ file: "workers/runner.ts", token: "execRun" },
+			{ file: "workers/jobs.ts", token: "landJob" },
+		],
+	},
+	{
+		id: "memory-todos",
+		name: "Memory, Standing, Keys & Todos",
+		status: "implemented",
+		mode: "default",
+		sources: ["memory/memory.ts", "memory/standing.ts", "memory/keys.ts", "todos/todos.ts", "specs/tla/TodoLifecycle.tla"],
+		anchor: "mod-memory",
+		inputs: "Cited memory writes, verbatim standing asks, CAS todo patches",
+		outputs: "SQLite tables, budgeted prompt pins, todo gates & ownership",
+		invariants: "CAS base revision guards todos; standing holds verbatim user words across compaction",
+		grounding: [
+			{ file: "todos/todos.ts", token: "TodoItem" },
+			{ file: "specs/tla/TodoLifecycle.tla", token: "MODULE TodoLifecycle" },
+		],
+	},
+	{
+		id: "scoped-mcp",
+		name: "Scoped Local MCP Listener",
+		status: "implemented",
+		mode: "opt-in",
+		sources: ["server/scoped-mcp.ts", "server/mcp-events.ts", "server/mcp-webhooks.ts", "docs/scoped-mcp.md"],
+		anchor: "server/scoped-mcp.ts",
+		inputs: "Loopback POST 127.0.0.1:4749/mcp + per-client SHA-256 grants (0600)",
+		outputs: "Scoped reads, optional log.third follow-ups (LOG_MCP_FOLLOW_UP=1), event polls",
+		invariants: "Disabled by default; explicit thread ID allowlist; 6-hop / 10 rpm cap; external apps are delegated clients, never principals",
+		grounding: [
+			{ file: "server/scoped-mcp.ts", token: "LOG_MCP_FOLLOW_UP" },
+			{ file: "server/mcp-events.ts", token: "polling" },
+		],
+	},
+	{
+		id: "mcp-gateway-tsnet",
+		name: "OAuth 2.1 RS Gateway & Isolated tsnet :443 Edge",
+		status: "implemented",
+		mode: "opt-in",
+		sources: ["server/mcp-gateway.ts", "server/mcp-edge.ts", "edge/tsnet-mcp/config.go", "edge/tsnet-mcp/handler.go", "docs/mcp-tsnet-edge.md"],
+		anchor: "server/mcp-gateway.ts",
+		inputs: "HTTPS :443 (/mcp + /.well-known/oauth-protected-resource) -> 127.0.0.1:4750",
+		outputs: "Validated JWT/introspected delegated client calls forwarded to 127.0.0.1:4749/mcp",
+		invariants: "Off by default; deny-all path/method allowlist; strips browser/proxy headers; rejects :4747/:4748",
+		grounding: [
+			{ file: "server/mcp-gateway.ts", token: "oauth-protected-resource" },
+			{ file: "edge/tsnet-mcp/config.go", token: "4747" },
+			{ file: "edge/tsnet-mcp/handler.go", token: "PathWellKnownMCP" },
+		],
+	},
+	{
+		id: "cloud-mcp-edge",
+		name: "Public Cloud Remote MCP Connector",
+		status: "proposed",
+		mode: "design",
+		sources: ["docs/mcp-gateway.md", "docs/mcp-tsnet-edge.md"],
+		inputs: "Operator-approved managed OAuth issuer + authorized external HTTPS tunnel",
+		outputs: "Remote delegated client sessions bound to human principal sub",
+		invariants: "Not enabled by default; requires explicit operator approval; never proxies UI (:4747) or ACP",
+	},
+	{
+		id: "compiled-workflows",
+		name: "Compiled Workflows (Model -> Code)",
+		status: "proposed",
+		mode: "design",
+		sources: ["harness/codemode.ts", "harness/llm-query.ts"],
+		inputs: "Repeated multi-step Code Mode scripts and calibrated System One checks",
+		outputs: "Deterministic local workflows promoted from proven thread scripts",
+		invariants: "Design-stage; threads currently execute ad-hoc scripts inside QuickJS Code Mode",
+	},
+];
+
+// Every source file exists and every grounding token is in its file, so a row can't outlive the code it describes.
+export function verifyCapabilities(root: string): string[] {
+	const errors: string[] = [];
+	for (const cap of CAPABILITIES) {
+		for (const src of cap.sources) if (!existsSync(join(root, src))) errors.push(`capability ${cap.id}: source ${src} doesn't exist`);
+		for (const g of cap.grounding ?? []) {
+			const abs = join(root, g.file);
+			if (!existsSync(abs)) errors.push(`capability ${cap.id}: grounding file ${g.file} doesn't exist`);
+			else if (!readFileSync(abs, "utf8").includes(g.token)) errors.push(`capability ${cap.id}: "${g.token}" not found in ${g.file}`);
+		}
+	}
+	if (!CAPABILITIES.some((c) => c.status === "implemented") || !CAPABILITIES.some((c) => c.status === "proposed")) errors.push("capabilities: the table needs both implemented and proposed rows");
+	return errors;
+}
+
+export function renderSystemMapTable(anchors?: ReadonlySet<string>): string {
+	const rows = CAPABILITIES.map((cap) => {
+		const badge =
+			cap.status === "implemented"
+				? `<span class="status-tag status-impl">implemented${cap.mode === "opt-in" ? " (opt-in)" : ""}</span>`
+				: `<span class="status-tag status-prop">proposed</span>`;
+		const links = cap.sources.map((src) => `<a href="${REPO}/blob/main/${esc(src)}"><code>${esc(src)}</code></a>`).join(" ");
+		const titleCell =
+			cap.anchor && (!anchors || anchors.has(cap.anchor))
+				? `<a href="#${esc(cap.anchor)}"><strong>${esc(cap.name)}</strong></a>`
+				: `<strong>${esc(cap.name)}</strong>`;
+		return `<tr id="cap-${esc(cap.id)}"><td><div class="cap-head">${titleCell} ${badge}</div><div class="cap-sources">${links}</div></td><td><div class="cap-io"><span class="cap-k">In</span> ${esc(cap.inputs)}</div><div class="cap-io"><span class="cap-k">Out</span> ${esc(cap.outputs)}</div></td><td>${esc(cap.invariants)}</td></tr>`;
+	}).join("\n");
+	return `<div class="table-scroll"><table class="system-map" data-group="capability"><thead><tr><th>Capability &amp; source</th><th>Inputs / Outputs</th><th>Invariants</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}

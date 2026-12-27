@@ -1,51 +1,162 @@
-<svg xmlns="http://www.w3.org/2000/svg" class="wire-circuit" viewBox="0 0 680 454" width="680" height="454" role="img" aria-label="A thread sends JavaScript into a sandbox; nested tool results join inside code, and only the compact return crosses back into the thread context.">
-<title>A thread sends JavaScript into a sandbox; nested tool results join inside code, and only the compact return crosses back into the thread context.</title>
-<style>
-:root {
-	--bg: #fffefa;
-	--ink: #24221e;
-	--muted: #69665f;
-	--panel: #f8f7f2;
-	--line: #e2dfd6;
-	--wire-read: #137b9a;
-	--wire-model: #087c5c;
-	--wire-pure: #684db2;
-	--wire-write: #a34e24;
-	--wire-neutral: #77736b;
+<svg xmlns="http://www.w3.org/2000/svg" id="codemode-map" class="log-circuit fig-circuit" viewBox="193 -10 644 1352" width="644" height="1352" role="img" aria-labelledby="codemode-map-title" data-vbw="644" data-min-font="13" data-legible-px="545"><title id="codemode-map-title">Code Mode circuit of a synthetic triage script: 16 nodes and 21 wires, parsed by js-dataflow.ts and laid out by dataflow-layout.ts</title><style>:where(:root) {
+  --circuit-ink: var(--fg, var(--foreground, #141414));
+  --circuit-muted: var(--muted-foreground, #6b6b6b);
+  --circuit-surface: var(--surface, var(--background, #ffffff));
+  --circuit-surface-2: var(--surface-2, color-mix(in oklab, var(--circuit-ink) 4%, var(--circuit-surface)));
+  --circuit-border: var(--border, color-mix(in oklab, var(--circuit-ink) 14%, transparent));
+  --circuit-accent: var(--accent-ink, #2b59d9);
+  --circuit-alert: var(--alert, #d62728);
+  --circuit-radius: var(--radius, 8px);
+  --circuit-hairline: var(--hairline, 1px);
+  --circuit-font-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  --circuit-font-body: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
 }
-@media (prefers-color-scheme: dark) {
-	:root {
-		--bg: #191917;
-		--ink: #efede6;
-		--muted: #b4b0a7;
-		--panel: #22221f;
-		--line: #413f37;
-		--wire-read: #6dd4ea;
-		--wire-model: #63d3ad;
-		--wire-pure: #b9a5ff;
-		--wire-write: #f2ac7e;
-		--wire-neutral: #b4b0a7;
-	}
+:where(:root.dark, :root[data-theme="dark"]) {
+  --circuit-accent: var(--accent-ink, #8aa8ff);
+  --circuit-alert: var(--alert, #ff6b6b);
 }
-.wire-circuit { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
-.wire-bg { fill: var(--panel); stroke: var(--line); stroke-width: 1; }
-.wire-read { --wire: var(--wire-read); }
-.wire-model { --wire: var(--wire-model); }
-.wire-pure { --wire: var(--wire-pure); }
-.wire-write { --wire: var(--wire-write); }
-.wire-neutral { --wire: var(--wire-neutral); }
-.wire-box { fill: var(--bg); stroke: var(--wire); stroke-width: 1.5; }
-.wire-node { fill: var(--ink); font-size: 15px; font-weight: 600; text-anchor: middle; }
-.wire-detail { fill: var(--muted); font-size: 12px; text-anchor: middle; }
-.wire-label-bg { fill: var(--panel); opacity: 0.94; }
-.wire-edge-label { fill: var(--muted); font-size: 11px; text-anchor: middle; }
-.wire-line { stroke: var(--wire); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; fill: none; }
-.wire-port, .wire-arrow { fill: var(--wire); }
-.wire-input { fill: var(--bg); stroke: var(--wire); stroke-width: 1.5; }
-.wire-dashed { stroke-dasharray: 5 5; }
-.wire-boundary { fill: none; stroke: var(--wire-neutral); stroke-dasharray: 6 5; stroke-width: 1.25; }
-.wire-boundary-label { fill: var(--muted); font-size: 11px; letter-spacing: 0.6px; }
-</style>
-<rect class="wire-bg" x="0.5" y="0.5" width="679" height="453" rx="12"/>
-<rect class="wire-boundary" x="26" y="86" width="628" height="260" rx="12"/><text class="wire-boundary-label" x="38" y="106">OUTSIDE THREAD CONTEXT</text><g class="wire-neutral"><rect class="wire-box" x="220" y="18" width="240" height="52" rx="7"/><text class="wire-node" x="340" y="38">Thread model</text><text class="wire-detail" x="340" y="56">writes JavaScript</text></g><g class="wire-pure"><rect class="wire-box" x="246" y="108" width="188" height="52" rx="7"/><text class="wire-node" x="340" y="128">codemode</text><text class="wire-detail" x="340" y="146">QuickJS sandbox</text></g><g class="wire-read"><rect class="wire-box" x="60" y="191" width="174" height="52" rx="7"/><text class="wire-node" x="147" y="211">tools.read</text><text class="wire-detail" x="147" y="229">file content</text></g><g class="wire-read"><rect class="wire-box" x="253" y="191" width="174" height="52" rx="7"/><text class="wire-node" x="340" y="211">tools.sql</text><text class="wire-detail" x="340" y="229">rows</text></g><g class="wire-write"><rect class="wire-box" x="446" y="191" width="174" height="52" rx="7"/><text class="wire-node" x="533" y="211">tools.bash</text><text class="wire-detail" x="533" y="229">command output</text></g><g class="wire-pure"><rect class="wire-box" x="220" y="278" width="240" height="52" rx="7"/><text class="wire-node" x="340" y="298">filter / map / reduce</text><text class="wire-detail" x="340" y="316">full results stay in code</text></g><g class="wire-neutral"><rect class="wire-box" x="210" y="384" width="260" height="52" rx="7"/><text class="wire-node" x="340" y="404">return { summary }</text><text class="wire-detail" x="340" y="422">capped output to thread model</text></g><g class="wire-neutral"><path class="wire-line" d="M340 70 L340 89 L340 89 L340 108"/><path class="wire-arrow" d="M340 101 L336.5 95 L343.5 95 Z"/><circle class="wire-port" cx="340" cy="70" r="3"/><circle class="wire-input" cx="340" cy="108" r="3"/></g><g class="wire-read"><path class="wire-line" d="M296 160 L296 175.5 L147 175.5 L147 191"/><path class="wire-arrow" d="M147 184 L143.5 178 L150.5 178 Z"/><circle class="wire-port" cx="296" cy="160" r="3"/><circle class="wire-input" cx="147" cy="191" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 160 L340 175.5 L340 175.5 L340 191"/><path class="wire-arrow" d="M340 184 L336.5 178 L343.5 178 Z"/><circle class="wire-port" cx="340" cy="160" r="3"/><circle class="wire-input" cx="340" cy="191" r="3"/></g><g class="wire-write"><path class="wire-line" d="M384 160 L384 175.5 L533 175.5 L533 191"/><path class="wire-arrow" d="M533 184 L529.5 178 L536.5 178 Z"/><circle class="wire-port" cx="384" cy="160" r="3"/><circle class="wire-input" cx="533" cy="191" r="3"/></g><g class="wire-read"><path class="wire-line" d="M147 243 L147 260.5 L268 260.5 L268 278"/><path class="wire-arrow" d="M268 271 L264.5 265 L271.5 265 Z"/><circle class="wire-port" cx="147" cy="243" r="3"/><circle class="wire-input" cx="268" cy="278" r="3"/></g><g class="wire-read"><path class="wire-line" d="M340 243 L340 260.5 L340 260.5 L340 278"/><path class="wire-arrow" d="M340 271 L336.5 265 L343.5 265 Z"/><circle class="wire-port" cx="340" cy="243" r="3"/><circle class="wire-input" cx="340" cy="278" r="3"/></g><g class="wire-write"><path class="wire-line" d="M533 243 L533 260.5 L412 260.5 L412 278"/><path class="wire-arrow" d="M412 271 L408.5 265 L415.5 265 Z"/><circle class="wire-port" cx="533" cy="243" r="3"/><circle class="wire-input" cx="412" cy="278" r="3"/></g><g class="wire-pure"><path class="wire-line" d="M340 330 L340 357 L340 357 L340 384"/><path class="wire-arrow" d="M340 377 L336.5 371 L343.5 371 Z"/><circle class="wire-port" cx="340" cy="330" r="3"/><circle class="wire-input" cx="340" cy="384" r="3"/></g>
-</svg>
+:where(:root, [data-scheme], [data-visual-surface], .log-circuit) {
+  --circuit-radius-inner: clamp(2px, calc(var(--circuit-radius) * 0.5), 5px);
+  --circuit-radius-chip: clamp(3px, calc(var(--circuit-radius) * 0.75), 7px);
+  --circuit-ink-soft: color-mix(in oklab, var(--circuit-ink) 4%, transparent);
+  --circuit-accent-soft: color-mix(in oklab, var(--circuit-accent) 8%, transparent);
+  --circuit-alert-soft: color-mix(in oklab, var(--circuit-alert) 8%, transparent);
+  --role: var(--circuit-ink);
+}
+.log-circuit {
+  font-family: var(--circuit-font-body);
+  font-variant-numeric: tabular-nums;
+}
+.log-circuit .font-mono,
+.cx-mono {
+  font-family: var(--circuit-font-mono);
+}
+[data-role="structure"],
+[data-role="sql"],
+[data-role="loop"] {
+  --role: var(--circuit-ink);
+}
+[data-role="model"],
+[data-role="sys1"],
+[data-role="sys2"],
+[data-role="return"] {
+  --role: var(--circuit-accent);
+}
+[data-role="gate"],
+[data-role="write"],
+[data-role="error"] {
+  --role: var(--circuit-alert);
+}
+.cx-s-ink { stroke: var(--circuit-ink); }
+.cx-s-muted { stroke: var(--circuit-muted); }
+.cx-s-border { stroke: var(--circuit-border); }
+.cx-s-accent { stroke: var(--circuit-accent); }
+.cx-s-alert { stroke: var(--circuit-alert); }
+.cx-s-role { stroke: var(--role); }
+.cx-f-ink { fill: var(--circuit-ink); }
+.cx-f-muted { fill: var(--circuit-muted); }
+.cx-f-surface { fill: var(--circuit-surface); }
+.cx-f-surface-2 { fill: var(--circuit-surface-2); }
+.cx-f-accent { fill: var(--circuit-accent); }
+.cx-f-alert { fill: var(--circuit-alert); }
+.cx-f-role { fill: var(--role); }
+.cx-f-none { fill: none; }
+.cx-f-ink-soft { fill: var(--circuit-ink-soft); }
+.cx-f-accent-soft { fill: var(--circuit-accent-soft); }
+.cx-f-alert-soft { fill: var(--circuit-alert-soft); }
+.cx-f-role-soft { fill: color-mix(in oklab, var(--role) 7%, transparent); }
+.cx-c-ink { color: var(--circuit-ink); }
+.cx-c-muted { color: var(--circuit-muted); }
+.cx-c-accent { color: var(--circuit-accent); }
+.cx-c-alert { color: var(--circuit-alert); }
+.cx-c-role { color: var(--role); }
+.cx-bg-surface { background-color: var(--circuit-surface); }
+.cx-bg-surface-2 { background-color: var(--circuit-surface-2); }
+.cx-bg-accent-soft { background-color: var(--circuit-accent-soft); }
+.cx-bg-alert-soft { background-color: var(--circuit-alert-soft); }
+.cx-bg-ink-soft { background-color: var(--circuit-ink-soft); }
+.cx-bg-accent { background-color: var(--circuit-accent); }
+.cx-bg-alert { background-color: var(--circuit-alert); }
+.cx-bg-ink { background-color: var(--circuit-ink); }
+.cx-bd { border-color: var(--circuit-border); }
+.cx-bd-accent { border-color: color-mix(in oklab, var(--circuit-accent) 45%, transparent); }
+.cx-bd-alert { border-color: color-mix(in oklab, var(--circuit-alert) 45%, transparent); }
+.cx-bd-ink { border-color: color-mix(in oklab, var(--circuit-ink) 35%, transparent); }
+.cx-hover-accent:hover { color: var(--circuit-accent); }
+.group:hover .cx-hover-surface-2 { fill: var(--circuit-surface-2); }
+.group:hover .cx-hover-accent-soft { fill: var(--circuit-accent-soft); }
+.cx-hover-bg:hover { background-color: var(--circuit-surface-2); }
+.cx-radius { border-radius: var(--circuit-radius); }
+.cx-radius-inner { border-radius: var(--circuit-radius-inner); }
+.cx-hairline { border-width: var(--circuit-hairline); }
+.cx-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.75em;
+  min-width: 0;
+}
+.cx-row > .cx-primary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cx-row > .cx-metric {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: var(--circuit-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--circuit-muted);
+}
+.cx-metrics {
+  display: inline-flex;
+  gap: 0.9em;
+  font-family: var(--circuit-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.cx-secondary {
+  color: var(--circuit-muted);
+  font-size: 0.92em;
+}
+.cx-node { rx: var(--circuit-radius); ry: var(--circuit-radius); }
+.cx-chip { rx: var(--circuit-radius-chip); ry: var(--circuit-radius-chip); }
+.cx-inner { rx: var(--circuit-radius-inner); ry: var(--circuit-radius-inner); }
+[data-lod="schematic"] .cx-micro,
+.log-circuit[data-lod="schematic"] .cx-micro { display: none; }
+[data-lod="compact"] .cx-full-only,
+.log-circuit[data-lod="compact"] .cx-full-only,
+[data-lod="schematic"] .cx-full-only,
+.log-circuit[data-lod="schematic"] .cx-full-only { display: none; }
+[data-multiplicity] { --mult: var(--role); }
+[data-multiplicity] .cx-plate {
+  fill: var(--circuit-surface);
+  stroke: var(--mult);
+}
+[data-multiplicity] .cx-lattice { stroke: var(--mult); fill: none; }
+[data-multiplicity] .cx-mark { stroke: var(--mult); fill: none; }
+[data-multiplicity] .cx-mark-fill { fill: var(--mult); }
+[data-multiplicity="copy"] { --mult: var(--circuit-ink); }
+[data-multiplicity="parallel-1d"]:not([data-role="model"], [data-role="sys1"], [data-role="sys2"]),
+[data-multiplicity="tensor-2d"]:not([data-role="model"], [data-role="sys1"], [data-role="sys2"]),
+[data-multiplicity="tensor-nd"]:not([data-role="model"], [data-role="sys1"], [data-role="sys2"]) {
+  --mult: var(--circuit-ink);
+}
+[data-multiplicity="recursive"] { --mult: var(--circuit-accent); }
+[data-multiplicity="sparse"] { --mult: var(--circuit-alert); }
+[data-multiplicity="sparse"] .cx-ghost {
+  fill: none;
+  stroke: var(--circuit-muted);
+  stroke-dasharray: 2 2;
+  opacity: 0.55;
+}
+[data-multiplicity="sparse"] .cx-lit {
+  fill: var(--circuit-surface);
+  stroke: var(--circuit-alert);
+}
+[data-multiplicity="sequential"] .cx-relay { stroke: var(--mult); fill: none; }
+.cx-wire { stroke: var(--circuit-ink); }
+.cx-wire[data-role="gate"] { stroke: var(--circuit-muted); }
+.cx-wire[data-role="model"] { stroke: var(--circuit-accent); }
+.cx-wire[data-role="return"] { stroke: var(--circuit-accent); }
+.cx-wire[data-active="true"] { stroke: var(--circuit-accent); }
+:root{--fg:#1f2328;--muted-foreground:#59636e;--surface:#ffffff;--surface-2:#f6f8fa;--border:#d1d9e0;--accent-ink:#0969da;--alert:#cf222e;color:#1f2328}@media (prefers-color-scheme: dark){:root{--fg:#f0f6fc;--muted-foreground:#9198a1;--surface:#0d1117;--surface-2:#151b23;--border:#3d444d;--accent-ink:#4493f8;--alert:#f85149;color:#f0f6fc}}.fig-halo{stroke:var(--circuit-surface);stroke-width:4;stroke-linejoin:round;paint-order:stroke}</style><rect x="193" y="-10" width="644" height="1352" rx="12" class="cx-f-surface cx-s-border" stroke-width="1"/><rect x="197" y="14" width="636" height="1292" rx="10" class="cx-f-none cx-s-muted" stroke-width="1" stroke-dasharray="6 5" data-boundary="context"/><text x="827" y="7" font-size="13" text-anchor="end" class="cx-f-muted cx-mono">outside the thread’s context</text><g data-loop="loop_9" data-role="loop" data-multiplicity="sequential"><rect x="387.3" y="793" width="230" height="163" rx="10" class="cx-f-none cx-s-role" stroke-width="1" stroke-dasharray="5 4"/></g><g data-wire="entry_op_1" data-from="SCRIPT" data-to="op_1" data-kind="entry"><path d="M414 20C414 33.92 407.5 46.08 407.5 60" class="cx-wire" data-role="structure" fill="none" stroke-width="1.25"/></g><g data-wire="e_1" data-from="op_1" data-to="tool_2" data-kind="control"><path d="M407.5 94.0V144.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1.35" stroke-dasharray="3 3"/><text x="407.5" y="119" font-size="13" class="cx-f-muted cx-mono fig-halo">⊗</text></g><g data-wire="e_2" data-from="tool_2" data-to="join_3" data-kind="data"><path d="M407.5 194.0C407.5 211.7 414.0 210.3 414.0 228.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.78"/></g><g data-wire="e_3" data-from="join_3" data-to="op_4" data-kind="data"><path d="M414.0 266.0C414.0 283.7 486.6 282.3 486.6 300.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_4" data-from="op_4" data-to="op_5" data-kind="data"><path d="M486.6 334.0V368.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_5" data-from="join_3" data-to="tool_6" data-kind="effect"><path d="M414.0 266.0V298.0V336.0V366.0V404.0C414.0 426.9 342.1 425.1 342.1 448.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1" stroke-dasharray="3 3" stroke-opacity="0.5"/></g><g data-wire="e_6" data-from="op_5" data-to="tool_6" data-kind="control"><path d="M486.6 402.0C486.6 425.9 534.5 424.1 534.5 448.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1.35" stroke-dasharray="3 3"/><text x="519.21" y="433.28" font-size="13" class="cx-f-muted cx-mono fig-halo">⊗</text></g><g data-wire="e_7" data-from="tool_6" data-to="join_7" data-kind="data"><path d="M438.3 594.0C438.3 611.7 450.3 610.3 450.3 628.0" class="cx-wire" data-role="model" fill="none" stroke-width="1.96"/></g><g data-wire="e_8" data-from="join_7" data-to="op_8" data-kind="data"><path d="M450.3 677.0V700.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_9" data-from="op_8" data-to="loop_9" data-kind="data"><path d="M450.3 745.0C450.3 775.2 541.3 772.8 541.3 803.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_10" data-from="loop_9" data-to="tool_10" data-kind="control"><path d="M541.3 839.0C541.3 868.6 516.3 866.4 516.3 896.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1.35" stroke-dasharray="3 3"/><text x="524.3" y="877.76" font-size="13" class="cx-f-muted cx-mono fig-halo">↻</text></g><g data-wire="e_11" data-from="op_8" data-to="tool_10" data-kind="data"><path d="M450.3 745.0V801.0V841.0C450.3 869.6 446.3 867.4 446.3 896.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_12" data-from="tool_10" data-to="join_11" data-kind="data"><path d="M481.3 946.0C481.3 963.7 495.8 962.3 495.8 980.0" class="cx-wire" data-role="model" fill="none" stroke-width="1.78"/></g><g data-wire="e_13" data-from="join_11" data-to="tool_12" data-kind="data"><path d="M495.8 1029.0C495.8 1041.0 594.8 1040.0 594.8 1052.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_14" data-from="join_7" data-to="op_13" data-kind="data"><path d="M450.3 677.0C450.3 689.0 577.8 688.0 577.8 700.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_15" data-from="op_13" data-to="op_14" data-kind="data"><path d="M577.8 734.0C577.8 769.9 749.3 767.1 749.3 803.0" class="cx-wire" data-role="structure" fill="none" stroke-width="1.35"/></g><g data-wire="e_16" data-from="tool_12" data-to="tool_15" data-kind="effect"><path d="M594.8 1102.0C594.8 1132.2 622.5 1129.8 622.5 1160.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1" stroke-dasharray="3 3" stroke-opacity="0.5"/></g><g data-wire="e_17" data-from="op_14" data-to="tool_15" data-kind="control"><path d="M749.3 837.0V871.0V948.0V978.0V1020.0V1050.0V1104.0C749.3 1133.1 692.5 1130.9 692.5 1160.0" class="cx-wire" data-role="gate" fill="none" stroke-width="1.35" stroke-dasharray="3 3"/><text x="710.71" y="1056.64" font-size="13" class="cx-f-muted cx-mono fig-halo">⊗</text></g><g data-wire="e_18" data-from="tool_15" data-to="join_16" data-kind="data"><path d="M657.5 1210.0C657.5 1227.7 672.0 1226.3 672.0 1244.0" class="cx-wire" data-role="model" fill="none" stroke-width="1.69"/></g><g data-wire="ret_0_join_11" data-from="join_11" data-to="RETURN" data-kind="return"><path d="M495.8 1029.0V1050.0V1104.0V1134.0V1212.0V1242.0V1284.0C495.8 1299.6 414.0 1298.4 414.0 1314.0" class="cx-wire" data-role="return" fill="none" stroke-width="1.35"/></g><g data-wire="ret_1_join_16" data-from="join_16" data-to="RETURN" data-kind="return"><path d="M672.0 1282.0C672.0 1298.6 414.0 1297.4 414.0 1314.0" class="cx-wire" data-role="return" fill="none" stroke-width="1.35"/></g><g data-node="op_1" data-kind="transform" data-role="structure" data-effect="pure" data-line="2" data-multiplicity="parallel-1d"><rect x="355.1" y="40.8" width="125.8" height="48.8" rx="7" class="cx-plate" stroke-width="1"/><rect x="353.1" y="42.7" width="125.8" height="48.8" rx="7" class="cx-plate" stroke-width="1"/><path d="M481.5,42.2 H484.5 V92 H481.5" class="cx-mark" stroke-width="1.1"/><circle cx="484.5" cy="67.1" r="3" class="cx-mark cx-f-surface" stroke-width="1"/><rect x="350.5" y="44" width="127" height="50" rx="8" class="cx-f-surface"/><rect x="350.5" y="44" width="127" height="50" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="414" y="62" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">scatter</text><text x="414" y="78" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">×3</text></g><g data-node="tool_2" data-kind="tool" data-role="structure" data-effect="read" data-line="2" data-multiplicity="parallel-1d"><rect x="328.1" y="124.8" width="179.8" height="64.8" rx="7" class="cx-plate" stroke-width="1"/><rect x="326.1" y="126.7" width="179.8" height="64.8" rx="7" class="cx-plate" stroke-width="1"/><path d="M508.5,126.2 H511.5 V192 H508.5" class="cx-mark" stroke-width="1.1"/><circle cx="511.5" cy="159.1" r="3" class="cx-mark cx-f-surface" stroke-width="1"/><rect x="323.5" y="128" width="181" height="66" rx="8" class="cx-f-surface"/><rect x="323.5" y="128" width="181" height="66" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="414" y="146" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">read</text><text x="414" y="162" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">×3</text></g><g data-node="join_3" data-kind="join" data-role="structure" data-effect="pure" data-line="2"><rect x="351" y="228" width="126" height="38" rx="8" class="cx-f-surface"/><rect x="351" y="228" width="126" height="38" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="414" y="251.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">gather</text></g><g data-node="op_4" data-kind="transform" data-role="structure" data-effect="pure" data-line="3"><rect x="429" y="300" width="115.2" height="34" rx="8" class="cx-f-surface"/><rect x="429" y="300" width="115.2" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="486.6" y="321.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">flatMap</text></g><g data-node="op_5" data-kind="transform" data-role="structure" data-effect="pure" data-line="5"><rect x="429.6" y="368" width="114" height="34" rx="8" class="cx-f-surface"/><rect x="429.6" y="368" width="114" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="486.6" y="389.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">scatter</text></g><g data-node="tool_6" data-kind="tool" data-role="sys1" data-effect="model" data-line="5" data-multiplicity="tensor-2d"><rect x="696.3" y="491" width="16" height="48" rx="2" class="cx-plate" stroke-width="0.9"/><path d="M696.3,499 H712.3 M696.3,507 H712.3 M696.3,515 H712.3 M696.3,523 H712.3 M696.3,531 H712.3 M704.3,491 V539" class="cx-lattice" stroke-width="0.6"/><rect x="207.3" y="436" width="486" height="158" rx="8" class="cx-f-surface"/><rect x="207.3" y="436" width="486" height="158" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="219.3" y="457" font-size="13" class="cx-f-ink" font-weight="600">models.classify</text><text x="681.3" y="457" font-size="13" text-anchor="end" class="cx-f-muted cx-mono">Sys1 [6×2]</text><line x1="215.3" y1="470" x2="685.3" y2="470" class="cx-s-border" stroke-width="1"/><path d="M450.3 472C450.3 481.9 332.8 479.9 332.8 488" class="cx-wire" data-role="model" fill="none" stroke-width="1.15"/><path d="M332.8 542C332.8 551 450.3 577.9 450.3 586" class="cx-wire" data-role="model" fill="none" stroke-width="1.15"/><rect x="219.3" y="488" width="227" height="54" rx="6" class="cx-f-surface cx-s-role" stroke-width="1"/><text x="332.8" y="510" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">urgent</text><text x="332.8" y="530" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">bool</text><path d="M450.3 472C450.3 481.9 567.8 479.9 567.8 488" class="cx-wire" data-role="model" fill="none" stroke-width="1.15"/><path d="M567.8 542C567.8 551 450.3 577.9 450.3 586" class="cx-wire" data-role="model" fill="none" stroke-width="1.15"/><rect x="454.3" y="488" width="227" height="54" rx="6" class="cx-f-surface cx-s-role" stroke-width="1"/><text x="567.8" y="510" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">topic</text><text x="567.8" y="530" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">bug / idea / chore</text></g><g data-node="join_7" data-kind="join" data-role="structure" data-effect="pure" data-line="5"><rect x="387.3" y="628" width="126" height="38" rx="8" class="cx-f-surface"/><rect x="387.3" y="628" width="126" height="38" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="450.3" y="651.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">gather</text></g><g data-node="op_8" data-kind="transform" data-role="structure" data-effect="pure" data-line="6"><rect x="389.85" y="700" width="120.9" height="34" rx="8" class="cx-f-surface"/><rect x="389.85" y="700" width="120.9" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="450.3" y="721.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">map→join</text></g><g data-node="op_13" data-kind="transform" data-role="structure" data-effect="pure" data-line="11"><rect x="520.75" y="700" width="114" height="34" rx="8" class="cx-f-surface"/><rect x="520.75" y="700" width="114" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="577.75" y="721.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">filter</text></g><g data-node="loop_9" data-kind="loop" data-role="loop" data-effect="pure" data-line="7"><rect x="475.3" y="803" width="132" height="36" rx="8" class="cx-f-surface"/><rect x="475.3" y="803" width="132" height="36" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1" stroke-dasharray="4 3"/><text x="541.3" y="825.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">loop</text></g><g data-node="op_14" data-kind="transform" data-role="structure" data-effect="pure" data-line="12"><rect x="692.3" y="803" width="114" height="34" rx="8" class="cx-f-surface"/><rect x="692.3" y="803" width="114" height="34" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="749.3" y="824.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">scatter</text></g><g data-node="tool_10" data-kind="tool" data-role="sys2" data-effect="model" data-line="8" data-multiplicity="sequential"><rect x="408.7" y="863.2" width="195.8" height="71.8" rx="7" class="cx-plate" stroke-width="1"/><rect x="403.3" y="868.4" width="195.8" height="71.8" rx="7" class="cx-plate" stroke-width="1"/><path d="M599.7,885.8 C607.2,885.8 607.2,897 595.3,897" class="cx-relay" stroke-width="1.1"/><path d="M605.1,880.6 C612.6,880.6 612.6,891.8 600.7,891.8" class="cx-relay" stroke-width="1.1"/><rect x="397.3" y="873" width="197" height="73" rx="8" class="cx-f-surface"/><rect x="397.3" y="873" width="197" height="73" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="495.8" y="891" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">llm_query</text><text x="495.8" y="907" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">k=1→3</text></g><g data-node="join_11" data-kind="join" data-role="structure" data-effect="pure" data-line="7"><rect x="432.8" y="980" width="126" height="38" rx="8" class="cx-f-surface"/><rect x="432.8" y="980" width="126" height="38" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="495.8" y="1003.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">gather</text></g><g data-node="tool_12" data-kind="tool" data-role="write" data-effect="write" data-line="10"><rect x="510.8" y="1052" width="168" height="50" rx="8" class="cx-f-surface"/><rect x="510.8" y="1052" width="168" height="50" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="594.8" y="1070" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">write</text></g><g data-node="tool_15" data-kind="tool" data-role="sys2" data-effect="model" data-line="12" data-multiplicity="sparse"><rect x="587.15" y="1124.6" width="180.8" height="66.8" rx="7" class="cx-lit" stroke-width="1"/><rect x="584.55" y="1127" width="183.8" height="68" rx="7" class="cx-ghost" stroke-width="1"/><rect x="581.95" y="1129.4" width="186.8" height="69.2" rx="7" class="cx-ghost" stroke-width="1"/><rect x="579.35" y="1131.8" width="189.8" height="70.4" rx="7" class="cx-ghost" stroke-width="1"/><rect x="576.75" y="1134.2" width="192.8" height="71.6" rx="7" class="cx-ghost" stroke-width="1"/><path d="M791.55,1168 L796.55,1173 L791.55,1178 L786.55,1173 Z" class="cx-mark-fill"/><rect x="573.55" y="1136" width="197" height="74" rx="8" class="cx-f-surface"/><rect x="573.55" y="1136" width="197" height="74" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1.4"/><text x="672.05" y="1154" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">llm_query</text><text x="672.05" y="1170" font-size="13" text-anchor="middle" class="cx-f-muted cx-mono">2/6</text></g><g data-node="join_16" data-kind="join" data-role="structure" data-effect="pure" data-line="12"><rect x="605.9" y="1244" width="132.3" height="38" rx="8" class="cx-f-surface"/><rect x="605.9" y="1244" width="132.3" height="38" rx="8" class="cx-f-role-soft cx-s-role" stroke-width="1"/><text x="672.05" y="1267.55" font-size="13" text-anchor="middle" class="cx-f-ink" font-weight="600">gather</text></g><text x="201" y="6" font-size="13" class="cx-f-muted cx-mono">script</text><g data-return="draft escalated" data-role="return"><path d="M201,1314 H829" class="cx-s-role" stroke-width="1.4"/><text x="201" y="1330" font-size="13" class="cx-f-role cx-mono">return { draft, escalated }</text></g></svg>

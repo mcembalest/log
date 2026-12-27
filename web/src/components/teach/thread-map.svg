@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 680" width="1100" height="680" role="img" aria-labelledby="t d">
   <title id="t">Multi-client entrypoints into Main, rooms, artifacts, conversations, messages, workers</title>
-  <desc id="d">Multi device x multi account reality enters through a multi-client boundary (Log web / PWA, GPT / LogGPT, Claude / Duet, Muse) into Log's multithread system. Solid lines show connected local web and scoped MCP clients; dashed lines show staged or unconnected clients. Inside Log, Main sits at the root and branches into nested rooms, drawn as open squares, and artifacts, drawn as solid sheets. Every node carries its own conversation, a line running to the right. Messages cross from a conversation in one branch to a conversation in another. Three temporary workers leave a conversation on the execution rail and return their results to the commissioning thread.</desc>
+  <desc id="d">Multi device x multi account reality enters through a multi-client boundary (Log web / PWA, GPT / LogGPT, Claude / MCP, Muse) into Log's multithread system. Solid lines show connected local web and scoped MCP clients; dashed lines show staged or unconnected clients. Inside Log, Main sits at the root and branches into nested rooms, drawn as open squares, and artifacts, drawn as solid sheets. Every node carries its own conversation, a line running to the right. Messages cross from a conversation in one branch to a conversation in another. Three temporary workers leave a conversation on the execution rail and return their results to the commissioning thread.</desc>
   <rect width="1100" height="680" fill="#ffffff"/>
   <!-- Progression strip -->
   <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14">
@@ -26,11 +26,11 @@
     <path d="M288 412l-11 -5.5v11z" fill="#24303a"/>
     <rect x="194.5" y="406.5" width="11" height="11" rx="2" fill="#24303a"/>
     <text x="184" y="418" text-anchor="end" fill="#24303a" font-weight="600">Log web / PWA</text>
-    <!-- Claude / Duet (staged / read-only or proposed) -->
-    <path d="M206 492C260 492 268 550 368 550" fill="none" stroke="#6b747b" stroke-width="2" stroke-dasharray="5 5"/>
-    <path d="M364 545.5l9 4.5-9 4.5" fill="none" stroke="#6b747b" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
-    <circle cx="200" cy="492" r="5" fill="#ffffff" stroke="#6b747b" stroke-width="2"/>
-    <text x="184" y="498" text-anchor="end" fill="#6b747b">Claude / Duet</text>
+    <!-- Claude / MCP (connected local scoped MCP) -->
+    <path d="M206 492C260 492 268 550 368 550" fill="none" stroke="#2b5c8f" stroke-width="2.1"/>
+    <path d="M375 550l-11 -5.5v11z" fill="#2b5c8f"/>
+    <circle cx="200" cy="492" r="5.5" fill="#2b5c8f"/>
+    <text x="184" y="498" text-anchor="end" fill="#24303a">Claude / MCP</text>
     <!-- Muse (proposed / unconnected) -->
     <path d="M206 562H240" fill="none" stroke="#6b747b" stroke-width="2" stroke-dasharray="4.5 4.5"/>
     <circle cx="200" cy="562" r="5" fill="#ffffff" stroke="#6b747b" stroke-width="2"/>
