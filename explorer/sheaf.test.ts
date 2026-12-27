@@ -405,9 +405,9 @@ test("room-scoped sheaf filters in SQL before MAX_EDGES/MAX_WORKERS caps, report
 		]);
 
 		// 3) Functoriality: restrict(parent) ∘ restrict(child) == sheaf({ room: child }) for nested room 21 ⊆ 20.
-		const childDirect = sheaf({ dbPath, rooms, items, todos: [], days: 7, root: 1, room: 21 });
+		const childDirect = sheaf({ dbPath, rooms, items, todos: [], since: roomRes.since, until: roomRes.now, root: 1, room: 21 });
 		const childComposed = restrictSheaf(roomRes, 21);
-		assert.deepEqual({ ...childComposed, now: 0, since: 0 }, { ...childDirect, now: 0, since: 0 });
+		assert.deepEqual({ ...childComposed, now: 0, since: 0, days: 0 }, { ...childDirect, now: 0, since: 0, days: 0 });
 		assert.deepEqual(childDirect.scope, {
 			kind: "room",
 			roomId: 21,

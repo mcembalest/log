@@ -4,7 +4,8 @@
 // while refreshing asynchronously behind the scenes (?fresh=1 bypasses).
 import { explorer, explorerNode } from "./api.ts";
 import { atlas } from "./atlas.ts";
-import { sheaf, SheafRoomNotFoundError } from "./sheaf.ts";
+import { sheaf, SheafRoomNotFoundError, subsiteOf } from "./sheaf.ts";
+import { parseTimeWindow, queryTimeWindow, TimeWindowError } from "./time-window.ts";
 import { services } from "../server/services.ts";
 import { uiStudio } from "../server/ui-studio.ts";
 export { hear } from "../server/services.ts";
@@ -23,7 +24,9 @@ type Ctx = {
 
 type CacheEntry = { at: number; value: unknown; refreshing?: Promise<void> };
 const cache = new Map<string, CacheEntry>();
+const inflight = new Map<string, Promise<unknown>>();
 const STALE_MAX = 5 * 60_000;
+const CACHE_LIMIT = 48;
 
 const swr = async <T>(key: string, ttlMs: number, fresh: boolean, compute: () => Promise<T> | T): Promise<{ value: T; state: "hit" | "stale" | "miss"; ms: number }> => {
 	const t0 = performance.now();
@@ -44,9 +47,22 @@ const swr = async <T>(key: string, ttlMs: number, fresh: boolean, compute: () =>
 		}
 		return { value: hit.value as T, state: "stale", ms: performance.now() - t0 };
 	}
-	const value = await compute();
+	// Coalesce concurrent cache misses sharing the same quantized key so rapid scrubbing/zooming runs one SQLite scan.
+	const existing = !fresh ? inflight.get(key) : undefined;
+	if (existing) {
+		const value = (await existing) as T;
+		return { value, state: "hit", ms: performance.now() - t0 };
+	}
+	const run = Promise.resolve().then(compute);
+	if (!fresh) inflight.set(key, run);
+	let value: T;
+	try {
+		value = await run;
+	} finally {
+		if (inflight.get(key) === run) inflight.delete(key);
+	}
 	cache.set(key, { at: Date.now(), value });
-	if (cache.size > 32) {
+	if (cache.size > CACHE_LIMIT) {
 		const oldest = [...cache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
 		if (oldest) cache.delete(oldest[0]);
 	}
@@ -54,6 +70,14 @@ const swr = async <T>(key: string, ttlMs: number, fresh: boolean, compute: () =>
 };
 
 const bad = (res: any, why: string) => (res.writeHead(400, { "content-type": "text/plain" }).end(why), true);
+
+const parseRoom = (url: URL): { ok: true; room?: number } | { ok: false; error: string } => {
+	const rawRoom = url.searchParams.get("room");
+	if (rawRoom === null || rawRoom === "") return { ok: true, room: undefined };
+	const parsed = Number(rawRoom);
+	if (!Number.isInteger(parsed) || parsed <= 0) return { ok: false, error: "room: a positive room id" };
+	return { ok: true, room: parsed };
+};
 
 export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 	if (req.method === "GET" && url.pathname === "/api/services") return c.json(req, res, await services(c.home)), true;
@@ -66,11 +90,23 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 	const p = url.pathname;
 	const fresh = url.searchParams.get("fresh") === "1";
 	if (p === "/api/explorer") {
-		const rawSince = Number(url.searchParams.get("since") ?? NaN);
-		// Bucket since to 60s so slightly varying client timestamps share the SWR entry.
-		const key = Number.isFinite(rawSince) ? `exp:${Math.round(rawSince / 60_000)}` : "exp:day";
+		let win;
+		try {
+			win = parseTimeWindow(url.searchParams, { defaultDays: 1, allowOpenUntil: true });
+		} catch (e: unknown) {
+			if (e instanceof TimeWindowError) return bad(res, e.message);
+			throw e;
+		}
+		const key = `exp:${win.cacheKey}`;
 		const { value, state, ms } = await swr(key, 15_000, fresh, () =>
-			explorer({ dbPath: c.dbPath, rooms: c.rooms(), items: c.items(), since: rawSince, decisions: c.decisions() }),
+			explorer({
+				dbPath: c.dbPath,
+				rooms: c.rooms(),
+				items: c.items(),
+				since: win.since,
+				...(win.explicit ? { until: win.until } : {}),
+				decisions: c.decisions(),
+			}),
 		);
 		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
 		return c.json(req, res, value), true;
@@ -81,41 +117,78 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 		const openTodos = (await c.openTodos(id).catch(() => [])) as any[];
 		return c.json(req, res, explorerNode({ dbPath: c.dbPath, id, todos: openTodos as any })), true;
 	}
+	if (p === "/api/explorer/window") {
+		const roomParsed = parseRoom(url);
+		if (!roomParsed.ok) return bad(res, roomParsed.error);
+		let win;
+		try {
+			win = parseTimeWindow(url.searchParams, { defaultDays: 7 });
+		} catch (e: unknown) {
+			if (e instanceof TimeWindowError) return bad(res, e.message);
+			throw e;
+		}
+		const room = roomParsed.room;
+		let threads: Set<number> | undefined;
+		if (room !== undefined) {
+			const seeds = [
+				{ id: c.root, home: null as number | null },
+				...c.rooms().filter((r: any) => r.id !== c.root).map((r: any) => ({ id: r.id, home: r.home ?? c.root })),
+				...c.items().map((a: any) => ({ id: a.id, home: a.home ?? c.root })),
+			];
+			const sub = subsiteOf(seeds, room);
+			if (!sub) {
+				res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "unknown_room", roomId: room }));
+				return true;
+			}
+			threads = sub;
+		}
+		const key = room !== undefined ? `win:${win.cacheKey}:r${room}` : `win:${win.cacheKey}`;
+		const { value, state, ms } = await swr(key, 15_000, fresh, () =>
+			queryTimeWindow({
+				dbPath: c.dbPath,
+				days: win.days,
+				buckets: win.buckets,
+				...(win.explicit ? { since: win.since, until: win.until } : {}),
+				...(threads ? { threads } : {}),
+			}),
+		);
+		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
+		return c.json(req, res, value), true;
+	}
 	if (p === "/api/explorer/atlas") {
-		const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days") ?? 7) || 7));
-		const { value, state, ms } = await swr(`atlas:${days}`, 20_000, fresh, async () =>
-			atlas({ dbPath: c.dbPath, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), days, root: c.root }),
+		let win;
+		try {
+			win = parseTimeWindow(url.searchParams, { defaultDays: 7 });
+		} catch (e: unknown) {
+			if (e instanceof TimeWindowError) return bad(res, e.message);
+			throw e;
+		}
+		const { value, state, ms } = await swr(`atlas:${win.cacheKey}`, 20_000, fresh, async () =>
+			atlas({
+				dbPath: c.dbPath,
+				rooms: c.rooms(),
+				items: c.items(),
+				todos: await c.allTodos().catch(() => []),
+				days: win.days,
+				root: c.root,
+				...(win.explicit ? { since: win.since, until: win.until } : {}),
+			}),
 		);
 		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
 		return c.json(req, res, value), true;
 	}
 	if (p === "/api/explorer/sheaf") {
-		const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days") ?? 7) || 7));
-		const rawRoom = url.searchParams.get("room");
-		let room: number | undefined;
-		if (rawRoom !== null && rawRoom !== "") {
-			const parsed = Number(rawRoom);
-			if (!Number.isInteger(parsed) || parsed <= 0) return bad(res, "room: a positive room id");
-			room = parsed;
+		const roomParsed = parseRoom(url);
+		if (!roomParsed.ok) return bad(res, roomParsed.error);
+		const room = roomParsed.room;
+		let win;
+		try {
+			win = parseTimeWindow(url.searchParams, { defaultDays: 7 });
+		} catch (e: unknown) {
+			if (e instanceof TimeWindowError) return bad(res, e.message);
+			throw e;
 		}
-		const rawSince = url.searchParams.get("since");
-		const rawUntil = url.searchParams.get("until");
-		let since: number | undefined;
-		let until: number | undefined;
-		if ((rawSince !== null && rawSince !== "") || (rawUntil !== null && rawUntil !== "")) {
-			const s = Number(rawSince ?? NaN);
-			const u = Number(rawUntil ?? NaN);
-			if (!Number.isFinite(s) || !Number.isFinite(u) || s <= 0 || u <= s) {
-				return bad(res, "since/until: valid epoch ms with since < until");
-			}
-			since = Math.round(s);
-			until = Math.round(u);
-		}
-		const rangeKey =
-			since !== undefined && until !== undefined
-				? `w${Math.round(since / 15_000)}-${Math.round(until / 15_000)}`
-				: `d${days}`;
-		const key = room !== undefined ? `sheaf:${rangeKey}:r${room}` : `sheaf:${rangeKey}`;
+		const key = room !== undefined ? `sheaf:${win.cacheKey}:r${room}` : `sheaf:${win.cacheKey}`;
 		try {
 			const { value, state, ms } = await swr(key, 15_000, fresh, async () =>
 				sheaf({
@@ -124,10 +197,11 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 					rooms: c.rooms(),
 					items: c.items(),
 					todos: await c.allTodos().catch(() => []),
-					days,
+					days: win.days,
 					root: c.root,
 					room,
-					...(since !== undefined && until !== undefined ? { since, until } : {}),
+					buckets: win.buckets,
+					...(win.explicit ? { since: win.since, until: win.until } : {}),
 				}),
 			);
 			res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);

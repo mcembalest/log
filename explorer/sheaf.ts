@@ -6,6 +6,14 @@
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { readMcpClients } from "../server/mesh-stream.ts";
 import {
+	bracketEntries,
+	buildActivityHistogram,
+	DEFAULT_BUCKETS,
+	globalTimeBounds,
+	resolveWindowRange,
+	type ActivityEvent,
+} from "./time-window.ts";
+import {
 	ancestorsOf,
 	buildBoundaryStubs,
 	classifyCrossing,
@@ -150,25 +158,6 @@ const countRefs = (raw: unknown): { ok: number; bad: number } => {
 	return { ok, bad };
 };
 
-const findFirstId = (db: DatabaseSync, since: number) => {
-	const bounds = db.prepare(`SELECT min(id) AS lo, max(id) AS hi FROM entries`).get() as { lo?: number; hi?: number } | undefined;
-	let lo = Number(bounds?.lo ?? 1);
-	let hi = Number(bounds?.hi ?? 0);
-	if (!hi || lo > hi) return Number.MAX_SAFE_INTEGER;
-	const probe = db.prepare(
-		`SELECT id, coalesce(json_extract(record, '$.data.at'), json_extract(record, '$.model[0].timestamp')) AS ts
-		 FROM entries WHERE id >= ? AND coalesce(json_extract(record, '$.data.at'), json_extract(record, '$.model[0].timestamp')) IS NOT NULL
-		 ORDER BY id ASC LIMIT 1`,
-	);
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		const row = probe.get(mid) as { id?: number; ts?: number } | undefined;
-		if (!row || Number(row.ts ?? 0) >= since) hi = mid;
-		else lo = Math.max(mid + 1, Number(row.id) + 1);
-	}
-	return Math.max(1, lo - 1500);
-};
-
 // Keep stalk traces legible and bounded: preserve density across the window without thousands of overlapping ticks.
 const compressTurns = (list: SheafTurn[], since: number, now: number): SheafTurn[] => {
 	if (list.length <= MAX_TURNS_PER_NODE) return list;
@@ -310,6 +299,7 @@ export const sheaf = ({
 	room,
 	since: sinceArg,
 	until: untilArg,
+	buckets = DEFAULT_BUCKETS,
 }: {
 	dbPath: string;
 	home?: string;
@@ -321,19 +311,10 @@ export const sheaf = ({
 	room?: number;
 	since?: number;
 	until?: number;
+	buckets?: number;
 }): SheafData => {
-	const wallNow = Date.now();
-	const hasExplicitRange =
-		typeof sinceArg === "number" &&
-		typeof untilArg === "number" &&
-		Number.isFinite(sinceArg) &&
-		Number.isFinite(untilArg) &&
-		untilArg > sinceArg;
-	const now = hasExplicitRange ? Math.min(wallNow, Math.round(untilArg)) : wallNow;
-	const since = hasExplicitRange
-		? Math.max(now - 90 * DAY, Math.min(now - 60_000, Math.round(sinceArg)))
-		: now - days * DAY;
-	const effectiveDays = hasExplicitRange ? Math.max(1 / 24, Number(((now - since) / DAY).toFixed(3))) : days;
+	const range = resolveWindowRange({ since: sinceArg, until: untilArg, days });
+	const { since, now, days: effectiveDays, explicit: hasExplicitRange, lod } = range;
 	const today = localToday(now);
 	const isRoom = new Set(rooms.map((r) => r.id));
 	const seeds: Array<{ id: number; title: string; home: number | null; room: boolean; type?: string; path?: string }> = [
@@ -366,8 +347,8 @@ export const sheaf = ({
 			}
 		};
 
-		const firstId = findFirstId(db, since);
-		const lastId = hasExplicitRange ? findFirstId(db, now + 60_000) : Number.MAX_SAFE_INTEGER;
+		const bounds = globalTimeBounds(db, now);
+		const { firstId, lastId } = bracketEntries(db, since, now, { explicitUntil: hasExplicitRange });
 
 		// 1. Live active submissions (running / placed / queued) + done answers for truth resolution
 		const activeSubs = new Set<number>();
@@ -997,11 +978,22 @@ export const sheaf = ({
 				? { kind: "room", roomId: room, title: seedsById.get(room)!.title, ancestors: ancestorsOf(seeds, room), nodeCount: nodes.length }
 				: { kind: "global" };
 
+		const histogramEvents: ActivityEvent[] = [];
+		for (const n of nodes) {
+			for (const t of n.turns) histogramEvents.push({ at: t.at, kind: "turn" });
+		}
+		for (const e of trimmedEdges) histogramEvents.push({ at: e.at, kind: "edge" });
+		for (const w of workers) histogramEvents.push({ at: w.started, kind: "worker" });
+		const histogram = buildActivityHistogram(histogramEvents, since, now, buckets);
+
 		return {
 			since,
 			now,
 			days: effectiveDays,
 			root,
+			bounds,
+			histogram,
+			lod,
 			scope,
 			truncation: {
 				edgesCut,

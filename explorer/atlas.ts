@@ -3,8 +3,7 @@
 // jobs, model calls (turns, cost, sparklines, codemode share, circadian hours, daily ledger) and mail.
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { uiPrefs } from "../server/installation.ts";
-
-const DAY = 86_400_000;
+import { bracketEntries, DAY_MS as DAY, globalTimeBounds, resolveWindowRange } from "./time-window.ts";
 
 type Item = { id: number; title?: string; type?: string; home?: number | null; path?: string; updatedAt?: number };
 type Todo = { id: string; text: string; status?: string; owner?: number | string; gate?: string };
@@ -14,29 +13,27 @@ const localDay = (ts: number) => {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-// Binary-search the first entry id whose timestamp >= since (~18 lookups instead of a full-table JSON scan).
-const findFirstId = (db: DatabaseSync, since: number) => {
-	const bounds = db.prepare(`SELECT min(id) AS lo, max(id) AS hi FROM entries`).get() as { lo?: number; hi?: number } | undefined;
-	let lo = Number(bounds?.lo ?? 1);
-	let hi = Number(bounds?.hi ?? 0);
-	if (!hi || lo > hi) return Number.MAX_SAFE_INTEGER;
-	const probe = db.prepare(
-		`SELECT id, coalesce(json_extract(record, '$.data.at'), json_extract(record, '$.model[0].timestamp')) AS ts
-		 FROM entries WHERE id >= ? AND coalesce(json_extract(record, '$.data.at'), json_extract(record, '$.model[0].timestamp')) IS NOT NULL
-		 ORDER BY id ASC LIMIT 1`,
-	);
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		const row = probe.get(mid) as { id?: number; ts?: number } | undefined;
-		if (!row || Number(row.ts ?? 0) >= since) hi = mid;
-		else lo = Math.max(mid + 1, Number(row.id) + 1);
-	}
-	return Math.max(1, lo - 1500);
-};
-
-export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbPath: string; rooms: Item[]; items: Item[]; todos: Todo[]; days?: number; root?: number }) => {
-	const now = Date.now();
-	const since = now - days * DAY;
+export const atlas = ({
+	dbPath,
+	rooms,
+	items,
+	todos,
+	days = 7,
+	root = 1,
+	since: sinceArg,
+	until: untilArg,
+}: {
+	dbPath: string;
+	rooms: Item[];
+	items: Item[];
+	todos: Todo[];
+	days?: number;
+	root?: number;
+	since?: number;
+	until?: number;
+}) => {
+	const range = resolveWindowRange({ since: sinceArg, until: untilArg, days });
+	const { since, now, days: effectiveDays, explicit: hasExplicitRange, lod } = range;
 	const db = new DatabaseSync(dbPath, { readOnly: true });
 	try {
 		const all = (sql: string, ...a: SQLInputValue[]) => {
@@ -47,7 +44,8 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 				throw e;
 			}
 		};
-		const firstId = findFirstId(db, since);
+		const bounds = globalTimeBounds(db, now);
+		const { firstId, lastId } = bracketEntries(db, since, now, { explicitUntil: hasExplicitRange });
 
 		const asks = new Map(all(`SELECT cid AS id, count(*) AS n FROM standing WHERE state = 'live'
 			AND id IN (SELECT max(id) FROM standing WHERE history = 0 GROUP BY cid, key) GROUP BY cid`).map((r) => [Number(r.id), Number(r.n)]));
@@ -77,8 +75,8 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 		const jobs = new Map<number, JobGroup>();
 		for (const row of all(
 			`SELECT thread, cost, status, json_extract(record, '$.name') AS name
-			 FROM runs WHERE kind IN ('job', 'run') AND started >= ? AND thread IS NOT NULL
-			 ORDER BY started DESC, id DESC`, since,
+			 FROM runs WHERE kind IN ('job', 'run') AND started >= ? AND started <= ? AND thread IS NOT NULL
+			 ORDER BY started DESC, id DESC`, since, now,
 		)) {
 			const id = Number(row.thread);
 			const group: JobGroup = jobs.get(id) ?? { n: 0, usd: 0, recent: [] };
@@ -90,7 +88,7 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 		for (const group of jobs.values()) group.usd = Number(group.usd.toFixed(2));
 
 		// Single pass over assistant entries in the window: cost, turns, sparklines, codemode share, circadian hours, daily book.
-		const bins = days <= 1 ? 24 : days <= 7 ? days * 4 : Math.min(days, 30);
+		const bins = effectiveDays <= 1 ? 24 : effectiveDays <= 7 ? Math.max(4, Math.round(effectiveDays * 4)) : Math.min(Math.round(effectiveDays), 30);
 		const width = Math.max(1, (now - since) / bins);
 		const cost = new Map<number, number>();
 		const spark = new Map<number, number[]>();
@@ -113,11 +111,12 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 			        coalesce(json_extract(record, '$.model[0].usage.cost.total'), 0) AS usd,
 			        json_extract(record, '$.model[0].content') AS content
 			 FROM entries
-			 WHERE id >= ? AND json_extract(record, '$.model[0].role') = 'assistant'`,
+			 WHERE id >= ? AND id <= ? AND json_extract(record, '$.model[0].role') = 'assistant'`,
 			firstId,
+			lastId,
 		)) {
 			const ts = Number(r.ts ?? 0);
-			if (ts < since) continue;
+			if (ts < since || ts > now) continue;
 			const id = Number(r.id);
 			const usd = Number(r.usd ?? 0);
 
@@ -186,10 +185,12 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 			        json_extract(record, '$.data.at') AS at,
 			        json_extract(record, '$.data.by') AS by
 			 FROM entries
-			 WHERE id >= ? AND json_extract(record, '$.kind') IN ('log.third', 'log.user')`,
+			 WHERE id >= ? AND id <= ? AND json_extract(record, '$.kind') IN ('log.third', 'log.user')`,
 			firstId,
+			lastId,
 		)) {
-			if (Number(r.at ?? 0) < since) continue;
+			const at = Number(r.at ?? 0);
+			if (at < since || at > now) continue;
 			const cid = Number(r.cid);
 			if (r.kind === "log.user") {
 				asked.set(cid, (asked.get(cid) ?? 0) + 1);
@@ -254,7 +255,7 @@ export const atlas = ({ dbPath, rooms, items, todos, days = 7, root = 1 }: { dbP
 			.sort((a, b) => a.day.localeCompare(b.day))
 			.map((d) => ({ ...d, usd: Number(d.usd.toFixed(2)) }));
 
-		return { since, now, days, threads, edges, topics: topics.length, knowledge, hourly, daily, focusRooms: [...uiPrefs.focusRooms] };
+		return { since, now, days: effectiveDays, bounds, lod, threads, edges, topics: topics.length, knowledge, hourly, daily, focusRooms: [...uiPrefs.focusRooms] };
 	} finally {
 		db.close();
 	}

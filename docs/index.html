@@ -1137,7 +1137,7 @@ return { draft, escalated };</code></pre></div><div class="fig-pane-diagram" dat
  <a href="#codemode">Code Mode<span>Circuits parsed from scripts</span></a>
  <a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>138 settings</span></a>
- <a href="#module-reference">Module reference <span>119 modules</span></a>
+ <a href="#module-reference">Module reference <span>120 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#system-map">System map →</a></footer></section>
@@ -2250,8 +2250,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">119 modules in 8 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>34 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>5 modules in <code>explorer/</code></span></a></div>
+ <p class="lead">120 modules in 8 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>34 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>22 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -3766,7 +3766,7 @@ bun usage/view.ts &lt;name&gt; [--rows] [--day YYYY-MM-DD, default today] [--thr
  <a class="next" href="#mod-explorer">Explorer &amp; Topos →</a></footer></section>
 <section id="mod-explorer" data-file="explorer" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Explorer &amp; Topos</h1>
- <p class="lead">5 modules in <code>explorer/</code></p><article>
+ <p class="lead">6 modules in <code>explorer/</code></p><article>
   <h2 id="explorer/api.ts"><a href="#explorer/api.ts">explorer/api.ts</a></h2>
   <p>GET /api/explorer?since=ms: Log's inner movements, read-only from log.sqlite, for the explorer view (UI).
 nodes: the user, every thread (artifact or room) and the stores, each {id, name, kind: mind|thing, home, top}; top is the
@@ -3807,6 +3807,13 @@ Omega truth states (incorporated | read | submitted | queued | unknown) computed
 plus <code>overlaps</code>: real mereotopological connections across rooms (shared memory topics, cross-thread todo links).</p>
   <details><summary>Exports (2)</summary><code>mereoOverlaps</code> <code>sheaf</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/explorer/sheaf.ts">View source ↗</a></article>
+<article>
+  <h2 id="explorer/time-window.ts"><a href="#explorer/time-window.ts">explorer/time-window.ts</a></h2>
+  <p>Shared time-window parsing, two-sided SQLite entry bracketing, global time bounds,
+adaptive SWR quantization, and activity density histograms for all Explorer views
+(Topos Timeline / Sheaf, Atlas, Explorer, and future Usage/Records scrubbers).</p>
+  <details><summary>Exports (21)</summary><code>DAY_MS</code> <code>HOUR_MS</code> <code>DEFAULT_BUCKETS</code> <code>MAX_BUCKETS</code> <code>TimeBounds</code> <code>TimeWindowLod</code> <code>ActivityBucket</code> <code>TimeWindowSpec</code> <code>TimeWindowSummary</code> <code>TimeWindowError</code> <code>lodForSpan</code> <code>quantizeStepMs</code> <code>ParseTimeWindowOpts</code> <code>parseTimeWindow</code> <code>resolveWindowRange</code> <code>findFirstId</code> <code>bracketEntries</code> <code>globalTimeBounds</code> <code>ActivityEvent</code> <code>buildActivityHistogram</code> <code>queryTimeWindow</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/explorer/time-window.ts">View source ↗</a></article>
  <footer><a href="#mod-usage">← Usage &amp; Telemetry</a>
  </footer></section></main><aside></aside></div>
 <dialog aria-label="Search documentation"><input autofocus type="search" aria-label="Search docs" placeholder="Search guides, settings, models, exports…"><div id="results"></div></dialog>
