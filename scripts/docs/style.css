@@ -2,24 +2,49 @@
 	box-sizing: border-box;
 }
 :root {
-	--bg: #fffefa;
-	--ink: #24221e;
-	--muted: #69665f;
-	--panel: #f8f7f2;
-	--line: #e2dfd6;
-	--accent: #a34216;
-	--tint: #fceada;
+	--bg: #f7f7f5;
+	--ink: #000000;
+	--muted: #3f403a;
+	--panel: #eff0e4;
+	--line: #bebfb0;
+	--accent: #007854;
+	--tint: #dff2ea;
+	--alert: #d62728;
 	--gap: clamp(30px, 4.6vw, 76px);
 	color-scheme: light;
 }
 :root.dark {
-	--bg: #191917;
-	--ink: #efede6;
-	--muted: #b4b0a7;
-	--panel: #22221f;
-	--line: #413f37;
-	--accent: #ffac76;
-	--tint: #432d22;
+	--bg: #103228;
+	--ink: #ffffff;
+	--muted: #bebfb0;
+	--panel: #174135;
+	--line: rgba(220, 247, 234, 0.23);
+	--accent: #25faa1;
+	--tint: rgba(37, 250, 161, 0.14);
+	--alert: #ff6b6b;
+	color-scheme: dark;
+}
+/* Secondary high-contrast red/blue scheme for selected figures that benefit from crisp two-accent separation. */
+[data-scheme="secondary"] {
+	--bg: #ffffff;
+	--ink: #0a0a0a;
+	--muted: #525252;
+	--panel: #f5f5f5;
+	--line: #d4d4d4;
+	--accent: #1f5fd6;
+	--tint: #e8f0fe;
+	--alert: #d62728;
+	color-scheme: light;
+}
+:root.dark [data-scheme="secondary"] {
+	--bg: #0a0a0a;
+	--ink: #f5f5f5;
+	--muted: #a0a0a0;
+	--panel: #141414;
+	--line: #2a2a2a;
+	--accent: #66a3ff;
+	--tint: rgba(102, 163, 255, 0.16);
+	--alert: #ff5a5a;
 	color-scheme: dark;
 }
 body {
@@ -326,20 +351,21 @@ code {
 }
 .snippet {
 	margin: 18px 0;
-	background: #252421;
-	color: #fff4df;
+	background: #0b241d;
+	color: #f0faf5;
+	border: 1px solid rgba(220, 247, 234, 0.22);
 	border-radius: 11px;
 	overflow: hidden;
 }
 .snippet > div {
 	padding: 8px 17px;
-	border-bottom: 1px solid #484741;
-	color: #dedad0;
+	border-bottom: 1px solid rgba(220, 247, 234, 0.18);
+	color: #bebfb0;
 	font-size: 13px;
 	justify-content: space-between;
 }
 .snippet button {
-	border: 1px solid #65635b;
+	border: 1px solid rgba(220, 247, 234, 0.3);
 	border-radius: 5px;
 }
 pre {
@@ -378,7 +404,7 @@ dialog {
 	box-shadow: 0 20px 80px #0003;
 }
 dialog::backdrop {
-	background: #18150f66;
+	background: #08191499;
 }
 dialog input {
 	width: 100%;
@@ -562,13 +588,11 @@ blockquote.lead {
    and --alert (currentColor without them); the Code Mode circuit uses circuit-styles.css's own tokens. */
 .fig {
 	container-type: inline-size;
+	background: var(--bg);
+	color: var(--ink);
 	--fg: var(--ink);
 	--border: var(--line);
 	--surface: var(--bg);
-	--alert: #b3261e;
-}
-:root.dark .fig {
-	--alert: #ff8a80;
 }
 .fig svg {
 	display: block;

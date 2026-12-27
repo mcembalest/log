@@ -50,7 +50,9 @@ export const frameAt = (viewport: number) => Math.floor(viewport * 0.91) - 2;
 export type FigureCode = { label: string; source: string };
 export const FIGURE_VIEWS = ["both", "diagram", "code"] as const;
 
-const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: string, legiblePx: number, details: string, caption?: string, code?: FigureCode) => {
+export type FigureScheme = "secondary";
+
+const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: string, legiblePx: number, details: string, caption?: string, code?: FigureCode, scheme?: FigureScheme) => {
 	// The wide drawing only where its smallest word is at least 11px (measured on its own pane); the ladder elsewhere.
 	const drawing = `<div class="fig-wide">${wide}</div><div class="fig-narrow">${narrow}</div>`;
 	const body = code
@@ -59,7 +61,7 @@ const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: str
 			`</div></div><div class="fig-split"><div class="fig-pane-code" data-pane="code"><pre><code>${esc(code.source)}</code></pre></div><div class="fig-pane-diagram" data-pane="diagram">${drawing}</div></div>`
 		: drawing;
 	return (
-		`<figure class="fig" id="${id}" data-fig="${kind}" data-legible-px="${legiblePx}"${code ? ' data-mode="both"' : ""}>` +
+		`<figure class="fig" id="${id}" data-fig="${kind}" data-legible-px="${legiblePx}"${code ? ' data-mode="both"' : ""}${scheme ? ` data-scheme="${scheme}"` : ""}>` +
 		`<style>@container (min-width: ${legiblePx}px) { #${id} .fig-wide { display: block; } #${id} .fig-narrow { display: none; } }</style>` +
 		body +
 		details +
@@ -177,7 +179,7 @@ export const CODEMODE_CALLS: CodemodeCall[] = [
 	...[40, 41].map((i) => call(i, "llm_query", { prompt: `item ${i - 39}` }, { effect: "model", start: 400, end: 430 })),
 ];
 
-export type CircuitSpec = { script: string; calls: CodemodeCall[]; caption: string; label: string; expect: { tools: string[]; multiplicity?: string[]; effects?: string[] } };
+export type CircuitSpec = { script: string; calls: CodemodeCall[]; caption: string; label: string; scheme?: FigureScheme; expect: { tools: string[]; multiplicity?: string[]; effects?: string[] } };
 
 // The Code Mode guide's circuits, one per section (build-docs.ts places each under its heading). Every caption says
 // what the parsed circuit shows; --check proves each script still parses and draws what its caption claims (expect).
@@ -213,6 +215,7 @@ return { top };`,
 	},
 	sys1: {
 		label: "System One typed questions",
+		scheme: "secondary",
 		script: `const items = await tools.read({ path: "inbox.json" }).then(JSON.parse);
 const qs = { urgent: { type: "bool" }, topic: { type: "choice", labels: ["bug", "idea", "chore"] }, effort: { type: "score" } };
 const answers = await Promise.all(items.map((it) => models.classify(m, { state: it, questions: qs })));
@@ -227,6 +230,7 @@ return { ranked };`,
 	},
 	branch: {
 		label: "escalate only uncertain cases",
+		scheme: "secondary",
 		script: `const items = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const out = [];
 for (const it of items) {
@@ -250,6 +254,7 @@ return { plan };`,
 	},
 	replay: {
 		label: "durable execution and replay",
+		scheme: "secondary",
 		script: `const a = await tools.read({ path: "notes/a.md" });
 const b = await tools.read({ path: "notes/b.md" });
 await tools.write({ path: "notes/merged.md", content: a + b });
@@ -581,7 +586,7 @@ export function circuitLadder(g: JsDataflowGraph, L: CircuitLayout, figId: strin
 // A SQL call's relational plan, root first, one operator a line (the parser's own labels, middots as commas).
 const planLines = (p: SqlPlanNode, depth = 0): string[] => [`${"  ".repeat(depth)}${p.sym} ${noMiddot(p.label)}`, ...p.children.flatMap((c) => planLines(c, depth + 1))];
 
-export function circuitFigure(figId: string, spec: CircuitSpec, repo: string): string {
+export function circuitFigure(figId: string, spec: CircuitSpec, repo: string, scheme?: FigureScheme): string {
 	const { g, L } = circuitGraph(spec);
 	const { svg, vbW, minFont } = renderCircuitSvg(g, L, `${figId}-svg`, { label: spec.label });
 	const narrow = renderLadderSvg(circuitLadder(g, L, figId, spec.label), { idPrefix: `${figId}-ladder` });
@@ -601,17 +606,17 @@ export function circuitFigure(figId: string, spec: CircuitSpec, repo: string): s
 		`<details class="fig-details"><summary>Nodes and wires (${g.nodes.length} nodes, ${g.edges.length} wires)</summary>` +
 		`<h3>Nodes</h3><ol class="fig-list">${nodes}</ol><h3>Wires</h3><ul class="fig-list">${wires}</ul>` +
 		`<p class="fig-pins">${repoLink(repo, "web/src/lib/js-dataflow.ts#buildJsDataflow")} ${repoLink(repo, "web/src/lib/dataflow-layout.ts#layoutCircuit")} ${repoLink(repo, "web/src/lib/circuit-geometry.ts#multiplicityGeometry")}</p></details>`;
-	return figure(figId, "circuit", svg, narrow, legibleWidth(vbW, minFont), details, spec.caption, { label: spec.label, source: spec.script });
+	return figure(figId, "circuit", svg, narrow, legibleWidth(vbW, minFont), details, spec.caption, { label: spec.label, source: spec.script }, scheme ?? spec.scheme);
 }
 
-export const codemodeFigure = (repo: string) => circuitFigure("pilot-codemode", CIRCUITS.pilot, repo);
+export const codemodeFigure = (repo: string, scheme?: FigureScheme) => circuitFigure("pilot-codemode", CIRCUITS.pilot, repo, scheme);
 
 // docs/codemode-map.svg: README.md's Code Mode picture, CODEMODE_FIXTURE's circuit drawn exactly as the docs draw it,
-// standalone. circuit-styles.css itself is inlined, under GitHub-safe tokens that follow the reader's light or dark
-// scheme (an <img> SVG sees prefers-color-scheme, not the page's classes).
+// standalone. circuit-styles.css itself is inlined, under the docs' primary green light/dark tokens
+// (an <img> SVG sees prefers-color-scheme, not the page's classes).
 const STANDALONE_TOKENS =
-	`:root{--fg:#1f2328;--muted-foreground:#59636e;--surface:#ffffff;--surface-2:#f6f8fa;--border:#d1d9e0;--accent-ink:#0969da;--alert:#cf222e;color:#1f2328}` +
-	`@media (prefers-color-scheme: dark){:root{--fg:#f0f6fc;--muted-foreground:#9198a1;--surface:#0d1117;--surface-2:#151b23;--border:#3d444d;--accent-ink:#4493f8;--alert:#f85149;color:#f0f6fc}}` +
+	`:root{--fg:#000000;--muted-foreground:#3f403a;--surface:#f7f7f5;--surface-2:#eff0e4;--border:#bebfb0;--accent-ink:#007854;--alert:#d62728;color:#000000}` +
+	`@media (prefers-color-scheme: dark){:root{--fg:#ffffff;--muted-foreground:#bebfb0;--surface:#103228;--surface-2:#174135;--border:rgba(220,247,234,0.23);--accent-ink:#25faa1;--alert:#ff6b6b;color:#ffffff}}` +
 	`.fig-halo{stroke:var(--circuit-surface);stroke-width:4;stroke-linejoin:round;paint-order:stroke}`;
 
 export function codemodeMapSvg(): string {
@@ -661,7 +666,7 @@ export function fontFloor(html: string, viewport = NARROW_VIEWPORT): { svg: stri
 	return out;
 }
 
-export type FigurePlan = { teach: readonly { id: string; graph: string }[]; circuits: readonly { id: string; spec: CircuitSpec }[] };
+export type FigurePlan = { teach: readonly { id: string; graph: string }[]; circuits: readonly { id: string; spec: CircuitSpec; scheme?: FigureScheme }[] };
 
 // What --check proves about the figures, from the built HTML: every planned figure there once, every node of its canonical
 // graph or parsed script drawn and listed, every typed evidence pin shown, every line's glyph true to the edge (— for a
@@ -676,6 +681,10 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 	if (!/@media \(min-width: 780px\) \{\s*\.fig\[data-mode="both"\] \.fig-split \{/.test(styleCss)) errors.push("style.css: Both no longer stacks below 780px");
 	if (!/\.fig-pane-code pre \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/.test(styleCss)) errors.push("style.css: the code pane no longer wraps (it would scroll sideways at 320px)");
 	for (const m of ["diagram", "code"]) if (!styleCss.includes(`.fig[data-mode="${m}"]`)) errors.push(`style.css: no ${m}-only rule`);
+	// Visual identity: primary green globally (dark green default), secondary high-contrast red/blue on opted-in figures.
+	for (const tok of ["#103228", "#25faa1", "#f7f7f5", "#007854", '[data-scheme="secondary"]', "#0a0a0a", "#66a3ff", "#ff5a5a"])
+		if (!styleCss.includes(tok)) errors.push(`style.css: missing visual scheme token ${tok}`);
+	if (!html.includes('<html lang="en" class="dark">')) errors.push('docs/index.html: dark green primary should be the default on <html>');
 	const planned = [...plan.teach.map((t) => t.id), ...plan.circuits.map((c) => c.id)];
 	const found = figureIds(html);
 	for (const id of found) if (!planned.includes(id)) errors.push(`figure ${id}: not in the plan (TEACH_FIGURES or the circuits build-docs.ts places)`);
@@ -734,10 +743,15 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 		const pane = /<div class="fig-pane-code" data-pane="code"><pre><code>([\s\S]*?)<\/code><\/pre><\/div>/.exec(fig)?.[1];
 		if (pane !== esc(c.spec.script)) errors.push(`figure ${c.id}: its script isn't shown inline in the code pane`);
 		if (!/<div class="fig-pane-diagram" data-pane="diagram"><div class="fig-wide">/.test(fig)) errors.push(`figure ${c.id}: no diagram pane`);
+		const wantSecondary = (c.scheme ?? c.spec.scheme) === "secondary";
+		const hasSecondary = fig.includes(' data-scheme="secondary"');
+		if (wantSecondary !== hasSecondary) errors.push(`figure ${c.id}: expected ${wantSecondary ? 'data-scheme="secondary"' : "primary scheme"}`);
 		const cap = Number(/max-width: (\d+)px/.exec(wide ?? "")?.[1]);
 		const legible = Number(/data-legible-px="(\d+)"/.exec(fig)?.[1]);
 		if (!(cap >= legible)) errors.push(`figure ${c.id}: its wide drawing is capped at ${cap}px, under its legible ${legible}px`);
 	}
+	if (!plan.circuits.some((c) => (c.scheme ?? c.spec.scheme) === "secondary")) errors.push("figures: expected at least one circuit on the secondary red/blue scheme");
+	if (!plan.circuits.some((c) => !(c.scheme ?? c.spec.scheme))) errors.push("figures: expected at least one circuit on the primary green scheme");
 	const sql = plan.circuits.find((c) => c.spec === CIRCUITS.sql);
 	if (sql && !figureHtml(html, sql.id)?.includes("data-plan=")) errors.push(`figure ${sql.id}: the SQL call's relational plan isn't listed`);
 	const replay = plan.circuits.find((c) => c.spec === CIRCUITS.replay);

@@ -8,11 +8,7 @@ const modal = $("dialog"),
 	results = $("#results");
 const root = document.documentElement;
 try {
-	root.classList.toggle(
-		"dark",
-		(localStorage.getItem("log-docs-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light")) ===
-			"dark",
-	);
+	root.classList.toggle("dark", (localStorage.getItem("log-docs-theme") || "dark") === "dark");
 } catch {}
 $("#theme").onclick = () => {
 	const dark = root.classList.toggle("dark");
