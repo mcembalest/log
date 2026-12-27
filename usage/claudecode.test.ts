@@ -1,9 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeCodeCalls, price, readSession } from "./claudecode.ts";
+import { accountOfEmail, interactiveAccount } from "../harness/claude-account.ts";
+import { attribute, claudeCodeCalls, jobSessionAccounts, machineRoots, price, readSession } from "./claudecode.ts";
 
 // A tool call between two model calls must not stop the reader.
 test("readSession: every call, past a tool_use", () => {
@@ -55,4 +56,79 @@ test("claudeCodeCalls: scans AP and personal roots and tags personal calls", () 
 	assert.equal(byId["ap-1"].account, undefined);
 	assert.equal(byId["per-1"].account, "personal");
 	assert.ok(Math.abs((byId["per-1"].cost ?? 0) - 0.024) < 1e-9);
+});
+
+// A machine fixture: ~/.claude/projects (interactive + an AP job), ~/.claude-personal/projects, ~/.claude.json and
+// $LOG_HOME/jobs, with the work domain injected so no real address is involved.
+const WORK = "work.test";
+const machine = (signedInAs: string) => {
+	const base = mkdtempSync(join(tmpdir(), "cc-attr-"));
+	const root = join(base, "claude", "projects");
+	const personalRoot = join(base, "claude-personal", "projects");
+	const home = join(base, "log-home");
+	const claudeJson = join(base, ".claude.json");
+	for (const d of [join(root, "proj"), join(personalRoot, "proj"), join(home, "jobs")]) mkdirSync(d, { recursive: true });
+	writeFileSync(claudeJson, JSON.stringify({ oauthAccount: { emailAddress: signedInAs, organizationUuid: "org-fixture" } }));
+	const line = (id: string, ts: string) =>
+		JSON.stringify({ type: "assistant", timestamp: ts, cwd: "/tmp/w", message: { id, model: "claude-opus-5-6", usage: { input_tokens: 10, output_tokens: 10 }, content: [] } }) + "\n";
+	writeFileSync(join(root, "proj", "sess-interactive.jsonl"), line("int-1", "2026-12-23T10:00:00.000Z"));
+	writeFileSync(join(root, "proj", "sess-apjob.jsonl"), line("apjob-1", "2026-12-23T10:01:00.000Z"));
+	writeFileSync(join(root, "proj", "sess-pjob.jsonl"), line("pjob-1", "2026-12-23T10:02:00.000Z"));
+	writeFileSync(join(personalRoot, "proj", "sess-personal.jsonl"), line("per-1", "2026-12-23T10:03:00.000Z"));
+	writeFileSync(join(home, "jobs", "run-1-a.json"), JSON.stringify({ id: "run-1-a", account: "ap", end: 1, progress: { sessionId: "sess-apjob" } }));
+	writeFileSync(join(home, "jobs", "run-1-b.json"), JSON.stringify({ id: "run-1-b", account: "personal", end: 1, progress: { sessionId: "sess-pjob" } }));
+	const calls = claudeCodeCalls({ root: machineRoots({ root, personalRoot, claudeJson, workDomain: WORK }) as unknown as string, index: home } as any) as Array<{ id: string; account?: string }>;
+	rmSync(base, { recursive: true, force: true });
+	return Object.fromEntries(calls.map((c) => [c.id, c.account ?? "ap"]));
+};
+
+test("claudeCodeCalls: ~/.claude signed in to Personal — AP job stays AP, interactive session is Personal", () => {
+	assert.deepEqual(machine("someone@personal.test"), { "int-1": "personal", "apjob-1": "ap", "pjob-1": "personal", "per-1": "personal" });
+});
+
+test("claudeCodeCalls: ~/.claude signed in to AP — interactive and AP job both AP", () => {
+	assert.deepEqual(machine("someone@work.test"), { "int-1": "ap", "apjob-1": "ap", "pjob-1": "personal", "per-1": "personal" });
+});
+
+test("accountOfEmail / interactiveAccount: work domain is AP, other email Personal, missing falls back to AP", () => {
+	assert.equal(accountOfEmail("A@Work.Test", WORK), "ap");
+	assert.equal(accountOfEmail("a@notwork.test", WORK), "personal");
+	assert.equal(accountOfEmail("a@evil-work.test", WORK), "personal");
+	assert.equal(accountOfEmail(undefined, WORK), undefined);
+	const dir = mkdtempSync(join(tmpdir(), "cc-ia-"));
+	try {
+		assert.equal(interactiveAccount(join(dir, "missing.json"), WORK), "ap");
+		const p = join(dir, ".claude.json");
+		writeFileSync(p, "{not json");
+		assert.equal(interactiveAccount(p, WORK), "ap");
+		writeFileSync(p, JSON.stringify({ oauthAccount: { emailAddress: "x@other.test" } }));
+		assert.equal(interactiveAccount(p, WORK), "personal");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("attribute: pinned folder wins, else job record, else folder default", () => {
+	assert.equal(attribute({ account: "personal", pinned: true }, "ap"), "personal");
+	assert.equal(attribute({ account: "personal" }, "ap"), "ap");
+	assert.equal(attribute({ account: "ap" }, "personal"), "personal");
+	assert.equal(attribute({ account: "personal" }, undefined), "personal");
+	assert.equal(attribute({}, undefined), undefined);
+});
+
+test("jobSessionAccounts: maps both AP and Personal job sessions; skips sessionless and unknown accounts", () => {
+	const home = mkdtempSync(join(tmpdir(), "cc-jobs-"));
+	try {
+		mkdirSync(join(home, "jobs"));
+		writeFileSync(join(home, "jobs", "run-x-1.json"), JSON.stringify({ account: "ap", progress: { sessionId: "s-ap" } }));
+		writeFileSync(join(home, "jobs", "run-x-2.json"), JSON.stringify({ account: "personal", progress: { sessionId: "s-p" } }));
+		writeFileSync(join(home, "jobs", "run-x-3.json"), JSON.stringify({ account: "ap" }));
+		writeFileSync(join(home, "jobs", "run-x-4.json"), JSON.stringify({ account: "other", progress: { sessionId: "s-o" } }));
+		writeFileSync(join(home, "jobs", "run-x-5.json"), "{broken");
+		writeFileSync(join(home, "jobs", "notes.json"), JSON.stringify({ account: "ap", progress: { sessionId: "s-n" } }));
+		assert.deepEqual(Object.fromEntries(jobSessionAccounts(home)), { "s-ap": "ap", "s-p": "personal" });
+		assert.equal(jobSessionAccounts(join(home, "missing")).size, 0);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
 });

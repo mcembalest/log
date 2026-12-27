@@ -750,7 +750,7 @@ blockquote.lead {
  <a href="#codemode">Code Mode<span>Wiring diagrams and examples</span></a>
  <a href="#models">Models and workers</a>
  <a href="#config-reference">Configuration <span>134 settings</span></a>
- <a href="#module-reference">Module reference <span>108 modules</span></a>
+ <a href="#module-reference">Module reference <span>110 modules</span></a>
  </div>
  <footer>
  <a class="next" href="#system-map">System map →</a></footer></section>
@@ -1785,8 +1785,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">108 modules · 7 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>20 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>21 modules · <code>usage/</code></span></a></div>
+ <p class="lead">110 modules · 7 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>33 modules · <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules · <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules · <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules · <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules · <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>3 modules · <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>21 modules · <code>usage/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -2130,7 +2130,7 @@ same Web Push subscriptions the server keeps, then once more when Log answers ag
  <a class="next" href="#mod-harness">Harness &amp; Models →</a></footer></section>
 <section id="mod-harness" data-file="harness" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Harness &amp; Models</h1>
- <p class="lead">20 modules · <code>harness/</code></p><article>
+ <p class="lead">22 modules · <code>harness/</code></p><article>
   <h2 id="harness/account-routing.ts"><a href="#harness/account-routing.ts">harness/account-routing.ts</a></h2>
   <p>Account-aware routing: a declarative registry over six orthogonal axes (account, payer, model, harness, compute
 host, data domain), a deterministic validator, a no-spend dry-run planner, an entitlement-aware failover-chain
@@ -2200,6 +2200,14 @@ only Antigravity's preset:</p><p>- Effort: the config's threads.neonEffort (low,
   <details><summary>Exports (30)</summary><code>AGY</code> <code>PROMPT_MAX</code> <code>NEON_ID</code> <code>NEON</code> <code>EFFORTS</code> <code>DEFAULT_EFFORT</code> <code>NEON_TOOLS</code> <code>agyDir</code> <code>threadDir</code> <code>PLANS</code> <code>DEFAULT_PLAN</code> <code>neonPlan</code> <code>planChanged</code> <code>neonEffort</code> <code>agyBin</code> <code>pluginFiles</code> <code>writePlugin</code> <code>NEON_KEY_PRICES</code> <code>usageOfAcp</code> <code>usageOf</code> <code>parseReset</code> <code>isExhaustion</code> <code>recordExhausted</code> <code>agyPreset</code> <code>agyAdapter</code> <code>agyProvider</code> <code>agyHooks</code> <code>renderMessage</code> <code>buildPrompt</code> <code>resumePoint</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/agy.ts">View source ↗</a></article>
 <article>
+  <h2 id="harness/claude-account.ts"><a href="#harness/claude-account.ts">harness/claude-account.ts</a></h2>
+  <p>Whose Claude account a sign-in is, read from Claude Code's own .claude.json (oauthAccount.emailAddress and
+organizationUuid). One rule for everything that attributes or labels Claude Code spend: an email at
+installation.workDomain is AP, any other email is Personal, no email is unknown (callers pick their fallback).
+Pure helpers plus one mtime-cached file read; no network, no Keychain.</p>
+  <details><summary>Exports (6)</summary><code>ClaudeAccount</code> <code>CLAUDE_JSON</code> <code>accountOfEmail</code> <code>ClaudeSignIn</code> <code>readSignIn</code> <code>interactiveAccount</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/claude-account.ts">View source ↗</a></article>
+<article>
   <h2 id="harness/context.ts"><a href="#harness/context.ts">harness/context.ts</a></h2>
   <p>What fills a thread's context, for the Context modal: GET /api/context (the main chat) and
 GET /api/artifacts/&lt;id&gt;/context (a thread). Read-only.
@@ -2215,7 +2223,7 @@ GET /api/artifacts/&lt;id&gt;/context (a thread). Read-only.
 nightly jobs run on. Each option is one model, whose account pays (AP or Personal, with the email), and how (plan or
 key, through which harness), read here and sent to the UI as finished phrases with the settings it stands for (<code>set</code>,
 server/config.ts), which choosing it changes together.</p>
-  <details><summary>Exports (13)</summary><code>PERSONAL_CLAUDE_DIR</code> <code>PERSONAL_CLAUDE_JSON</code> <code>WORKER_MODELS</code> <code>WORKER_HARNESS</code> <code>isGeminiWorkerModel</code> <code>geminiWorkerModelId</code> <code>workerSelection</code> <code>piPayer</code> <code>signedIn</code> <code>claudeCodePayer</code> <code>warmAccounts</code> <code>drivers</code> <code>notReady</code></details>
+  <details><summary>Exports (14)</summary><code>PERSONAL_CLAUDE_DIR</code> <code>PERSONAL_CLAUDE_JSON</code> <code>WORKER_MODELS</code> <code>WORKER_HARNESS</code> <code>isGeminiWorkerModel</code> <code>geminiWorkerModelId</code> <code>workerSelection</code> <code>piPayer</code> <code>signedIn</code> <code>claudeCodePayer</code> <code>warmAccounts</code> <code>orgBadge</code> <code>drivers</code> <code>notReady</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/drivers.ts">View source ↗</a></article>
 <article>
   <h2 id="harness/failover.ts"><a href="#harness/failover.ts">harness/failover.ts</a></h2>
@@ -2302,6 +2310,19 @@ Protocol: MCP over stdio, one JSON-RPC message per line.</p>
 Keep these declarations independent of provider initialization and instance state.</p>
   <details><summary>Exports (4)</summary><code>NEON</code> <code>ModelRef</code> <code>MODELS</code> <code>WORKER_MODELS</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/model-catalog.ts">View source ↗</a></article>
+<article>
+  <h2 id="harness/org-probe.ts"><a href="#harness/org-probe.ts">harness/org-probe.ts</a></h2>
+  <p>Which Anthropic organization each worker sign-in (Keychain installation.claudeWork / claudePersonal, from
+<code>claude setup-token</code>) really bills, so the contact card can't call a token &quot;AP&quot; that is in fact the Personal org.</p><p>- probeOrgId: one non-billing request, GET /v1/models (lists models, runs none), reading only the
+  anthropic-organization-id response header. The token goes in the Authorization header and nowhere else: it is
+  never returned, logged or cached (only a SHA-256 fingerprint, to notice a replaced token).
+- warmWorkerOrgs: probes both items, cached in memory (an hour when it answered, five minutes after a failure);
+  silent when offline, signed out or refused.
+- workerOrgs: the cached orgs, synchronously, for drivers().
+- knownOrgs / checkWorkerOrg: pure. The orgs Claude Code's own sign-ins name (.claude.json oauthAccount), and the
+  verdict for one worker row: unverified, verified (distinct from the other account), or mismatch.</p>
+  <details><summary>Exports (12)</summary><code>ORG_HEADER</code> <code>MODELS_URL</code> <code>probeOrgId</code> <code>warmWorkerOrgs</code> <code>WorkerOrgs</code> <code>workerOrgs</code> <code>resetWorkerOrgs</code> <code>KnownOrg</code> <code>knownOrgs</code> <code>OrgVerdict</code> <code>shortOrg</code> <code>checkWorkerOrg</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/org-probe.ts">View source ↗</a></article>
 <article>
   <h2 id="harness/refs.ts"><a href="#harness/refs.ts">harness/refs.ts</a></h2>
   <p>A message between threads carries checks, not claims (docs/threads.md): each ref names something the receiver could
@@ -2519,7 +2540,7 @@ exit code.</p><p>  startRun   writes the record (&lt;home&gt;/jobs/ID.json, and 
   execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.
   sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.</p><p>A job settles DONE, VERIFIED, FAILED, stopped, or &quot;asking&quot;: its last line was ASK:, the record stays open, and
 replyRun resumes the same conversation with the answer.</p>
-  <details><summary>Exports (30)</summary><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>PI_MODELS_JSON</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>currentHostId</code> <code>assertPinnedHost</code> <code>makeRunId</code> <code>extractVerdict</code> <code>DepCheck</code> <code>depState</code> <code>launchCommand</code> <code>waitingReason</code> <code>kickDependents</code> <code>Osc7501State</code> <code>Osc7501Options</code> <code>formatOsc7501</code> <code>execRun</code> <code>hasKey</code> <code>startRun</code> <code>replyRun</code> <code>openRun</code> <code>waitRun</code> <code>stopRun</code> <code>sweepRuns</code> <code>schedulerMetrics</code> <code>startSweep</code></details>
+  <details><summary>Exports (32)</summary><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>PI_MODELS_JSON</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>currentHostId</code> <code>assertPinnedHost</code> <code>makeRunId</code> <code>extractVerdict</code> <code>DepCheck</code> <code>depState</code> <code>launchCommand</code> <code>waitingReason</code> <code>kickDependents</code> <code>Osc7501State</code> <code>Osc7501Options</code> <code>formatOsc7501</code> <code>execRun</code> <code>hasKey</code> <code>startRun</code> <code>replyRun</code> <code>openRun</code> <code>CLAUDE_OPEN_SCRIPT</code> <code>claudeOpenCommand</code> <code>waitRun</code> <code>stopRun</code> <code>sweepRuns</code> <code>schedulerMetrics</code> <code>startSweep</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/workers/runner.ts">View source ↗</a></article>
 <article>
   <h2 id="workers/safegit.ts"><a href="#workers/safegit.ts">workers/safegit.ts</a></h2>
@@ -2967,7 +2988,7 @@ of the machine, not of one job. Read-only.</p><p>- Each API message is counted o
   sub, fast, tokens: { input, output, cacheRead, cacheWrite, cacheWrite1h }, cost (undefined when unpriced) }].
 - rebuildIndex({ root, index }): drop the index and parse the files that remain.
 - stamp(root): changes whenever any session file does (for caches).</p>
-  <details><summary>Exports (13)</summary><code>ROOT</code> <code>PERSONAL_ROOT</code> <code>readStats</code> <code>PRICES</code> <code>LONG_PROMPT</code> <code>LONG_PRICES</code> <code>price</code> <code>briefOf</code> <code>readSession</code> <code>sessionsSince</code> <code>rebuildIndex</code> <code>claudeCodeCalls</code> <code>stamp</code></details>
+  <details><summary>Exports (17)</summary><code>ROOT</code> <code>PERSONAL_ROOT</code> <code>readStats</code> <code>PRICES</code> <code>LONG_PROMPT</code> <code>LONG_PRICES</code> <code>price</code> <code>briefOf</code> <code>readSession</code> <code>SessionRoot</code> <code>machineRoots</code> <code>attribute</code> <code>sessionsSince</code> <code>jobSessionAccounts</code> <code>rebuildIndex</code> <code>claudeCodeCalls</code> <code>stamp</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/usage/claudecode.ts">View source ↗</a></article>
 <article>
   <h2 id="usage/compaction.ts"><a href="#usage/compaction.ts">usage/compaction.ts</a></h2>

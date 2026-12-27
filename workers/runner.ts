@@ -929,8 +929,19 @@ export const openRun = (id: string, home = logHome(), opts?: { host?: string }) 
 		]);
 	}
 	trustWorktree(job.cwd, personal ? join(PERSONAL_CLAUDE_DIR, ".claude.json") : undefined);
-	return openWindow(`${job.name} (open)`, job.cwd, ["env", ...(personal ? [`CLAUDE_CONFIG_DIR=${PERSONAL_CLAUDE_DIR}`] : []), "claude", "--no-chrome", "--resume", job.progress.sessionId]);
+	return openWindow(`${job.name} (open)`, job.cwd, claudeOpenCommand(job.account, job.progress.sessionId));
 };
+
+// The command that resumes a Claude job's conversation interactively, on the plan that paid for it. Personal: its own
+// config dir. AP: the job's Keychain token, read by the window's own shell into CLAUDE_CODE_OAUTH_TOKEN, so the secret
+// is never in argv or on disk and the conversation doesn't fall through to whoever ~/.claude is signed in as. With no
+// token (not set up), plain claude, as before.
+export const CLAUDE_OPEN_SCRIPT =
+	't="$(security find-generic-password -s "$1" -w 2>/dev/null)"; if [ -n "$t" ]; then export CLAUDE_CODE_OAUTH_TOKEN="$t"; fi; unset t; exec "$2" --no-chrome --resume "$3"';
+export const claudeOpenCommand = (account: RunRecord["account"], sessionId: string, bin = "claude"): string[] =>
+	account === "personal"
+		? ["env", `CLAUDE_CONFIG_DIR=${PERSONAL_CLAUDE_DIR}`, bin, "--no-chrome", "--resume", sessionId]
+		: ["sh", "-c", CLAUDE_OPEN_SCRIPT, "_", AP_KEY_ITEM, bin, sessionId];
 
 export const waitRun = async (id: string, home = logHome(), opts?: { timeoutMs?: number }): Promise<RunRecord> => {
 	const store = openStore(home);

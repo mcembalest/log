@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { PERSONAL_CLAUDE_DIR } from "../harness/drivers.ts";
 import { append, stateDb } from "../server/state.ts";
 import { readRun } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
-import { assertPinnedHost, currentHostId, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { AP_KEY_ITEM, assertPinnedHost, claudeOpenCommand, CLAUDE_OPEN_SCRIPT, currentHostId, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 import { detectWorkerOrphans, pgidAlive } from "./process-tree.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
@@ -1159,3 +1161,53 @@ echo "end:$1" >> "${join(home, "fkit.log")}"
 });
 
 
+
+// rexcel open of an AP job: the window's shell reads the job's Keychain token into CLAUDE_CODE_OAUTH_TOKEN itself, so
+// the resumed conversation bills AP (not whoever ~/.claude is signed in as) and the secret never reaches argv.
+test("claudeOpenCommand: personal resumes in its own config dir; AP reads its Keychain token inside sh -c", () => {
+	assert.deepEqual(claudeOpenCommand("personal", "sess-p"), ["env", `CLAUDE_CONFIG_DIR=${PERSONAL_CLAUDE_DIR}`, "claude", "--no-chrome", "--resume", "sess-p"]);
+	const ap = claudeOpenCommand("ap", "sess-a");
+	assert.deepEqual(ap, ["sh", "-c", CLAUDE_OPEN_SCRIPT, "_", AP_KEY_ITEM, "claude", "sess-a"]);
+	assert.deepEqual(claudeOpenCommand(undefined, "sess-u"), ap.map((a) => (a === "sess-a" ? "sess-u" : a)), "a job without an account is AP");
+	assert.ok(!ap.some((a) => a.includes("CLAUDE_CONFIG_DIR")), "AP never points at the personal config dir");
+	assert.match(CLAUDE_OPEN_SCRIPT, /security find-generic-password -s "\$1" -w/);
+	assert.match(CLAUDE_OPEN_SCRIPT, /exec "\$2" --no-chrome --resume "\$3"/);
+});
+
+const runOpenScript = (token: string | null) => {
+	const dir = mkdtempSync(join(tmpdir(), "open-claude-"));
+	try {
+		const bin = join(dir, "bin");
+		mkdirSync(bin);
+		const out = join(dir, "out");
+		// A fake Keychain that knows only AP_KEY_ITEM, and a fake claude that records its env token and argv.
+		writeFileSync(join(bin, "security"), token === null ? "#!/bin/sh\nexit 44\n" : `#!/bin/sh\n[ "$1 $2 $3 $4" = "find-generic-password -s ${AP_KEY_ITEM} -w" ] && printf '%s\\n' '${token}'\n`);
+		writeFileSync(join(bin, "fake-claude"), `#!/bin/sh\nprintf 'token=%s\\nset=%s\\nargs=%s\\n' "$CLAUDE_CODE_OAUTH_TOKEN" "\${CLAUDE_CODE_OAUTH_TOKEN+yes}" "$*" > "${out}"\n`);
+		chmodSync(join(bin, "security"), 0o755);
+		chmodSync(join(bin, "fake-claude"), 0o755);
+		const [cmd, ...args] = claudeOpenCommand("ap", "sess-42", join(bin, "fake-claude"));
+		const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:/usr/bin:/bin` };
+		delete env.CLAUDE_CODE_OAUTH_TOKEN;
+		const r = spawnSync(cmd, args, { env, encoding: "utf8" });
+		assert.equal(r.status, 0, r.stderr);
+		return { argv: [cmd, ...args], out: readFileSync(out, "utf8"), stdout: r.stdout + r.stderr };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+};
+
+test("claudeOpenCommand AP: token reaches claude's env only, never argv or output", () => {
+	const r = runOpenScript("sk-ant-oat-fixture-secret");
+	assert.match(r.out, /^token=sk-ant-oat-fixture-secret$/m);
+	assert.match(r.out, /^args=--no-chrome --resume sess-42$/m);
+	assert.ok(!r.argv.join(" ").includes("fixture-secret"));
+	assert.ok(!r.stdout.includes("fixture-secret"));
+});
+
+test("claudeOpenCommand AP: no Keychain token falls back to plain claude, with no empty token set", () => {
+	for (const token of [null, ""]) {
+		const r = runOpenScript(token);
+		assert.match(r.out, /^set=$/m, "CLAUDE_CODE_OAUTH_TOKEN stays unset");
+		assert.match(r.out, /^args=--no-chrome --resume sess-42$/m);
+	}
+});

@@ -10,6 +10,8 @@ import { conf, type Path } from "../server/config.ts";
 
 import { ANTHROPIC_PERSONAL_KEY, anthropicAccount, GOOGLE_KEY_ITEM, googleApiKey, type AnthropicAccount } from "./models.ts";
 import { LOCAL_PROVIDER_ID, readLocalConfig } from "./local.ts";
+import { accountOfEmail, readSignIn } from "./claude-account.ts";
+import { checkWorkerOrg, knownOrgs, shortOrg, warmWorkerOrgs, workerOrgs as cachedWorkerOrgs, type WorkerOrgs } from "./org-probe.ts";
 
 export const PERSONAL_CLAUDE_DIR = join(homedir(), ".claude-personal");
 export const PERSONAL_CLAUDE_JSON = join(PERSONAL_CLAUDE_DIR, ".claude.json");
@@ -84,7 +86,10 @@ export const claudeCodePayer = (claudeJson = `${homedir()}/.claude.json`) => {
 //   Claude Code (workers)   ~/.claude.json oauthAccount.emailAddress.
 const KEY_OWNERS: Record<string, string> = { [installation.geminiWork]: "AP", [installation.geminiPersonal]: "Personal" };
 const fetched = new Map<string, string>();
-const who = (email?: string) => (!email ? "" : email.toLowerCase().endsWith("@" + installation.workDomain.toLowerCase()) ? "AP" : "Personal");
+const who = (email?: string) => {
+	const a = accountOfEmail(email);
+	return a === "ap" ? "AP" : a === "personal" ? "Personal" : "";
+};
 const tail = (p: string, n = 200_000) => {
 	try {
 		const t = readFileSync(p, "utf8");
@@ -101,10 +106,13 @@ const jwtEmail = (t?: string) => {
 		return undefined;
 	}
 };
-export const warmAccounts = async (authPath: string) => {
+// Also probes which org each worker Keychain token bills (org-probe.ts), so drivers() can flag a mismatch; `probe`
+// injects its Keychain reader and fetch for tests.
+export const warmAccounts = async (authPath: string, probe?: Parameters<typeof warmWorkerOrgs>[0]) => {
 	const auth = readJson(authPath);
-	await Promise.all(
-		(["anthropic", ANTHROPIC_PERSONAL_KEY] as const).map(async (slot) => {
+	await Promise.all([
+		warmWorkerOrgs(probe).catch(() => {}),
+		...(["anthropic", ANTHROPIC_PERSONAL_KEY] as const).map(async (slot) => {
 			const a = auth[slot];
 			if (a?.type !== "oauth") return;
 			try {
@@ -113,7 +121,7 @@ export const warmAccounts = async (authPath: string) => {
 				if (email) fetched.set(slot, email);
 			} catch {}
 		}),
-	);
+	]);
 };
 const agyEmail = () => [...tail(join(homedir(), ".agy-personal/.gemini/antigravity-cli/cli.log")).matchAll(/authenticated successfully as (\S+)/g)].pop()?.[1];
 const keyItem = () => tail(join(homedir(), ".local/bin/agy-key"), 4000).match(/find-generic-password -s (\S+) -w/)?.[1] ?? "";
@@ -132,6 +140,15 @@ const account = (provider: string, plan: string | undefined, authPath: string) =
 	return { who: KEY_OWNERS[item] ?? "", email: item ? `Keychain ${item}` : "" };
 };
 
+// A Claude worker row's email and how, with what the org probe found: a mismatch is stated in both (and as `warning`)
+// so the principal sees it at once; a verified token shows its item and short org; unverified stays as it was.
+export const orgBadge = (v: ReturnType<typeof checkWorkerOrg>, item: string, plain: string, how: string): { email: string; how: string; warning?: string } => {
+	if (v.state === "mismatch")
+		return { email: `Org mismatch · Keychain ${item} · org ${shortOrg(v.org)} · ${v.reason}`, how: `org mismatch · ${how}`, warning: `Keychain ${item} bills org ${shortOrg(v.org)}, the ${v.reason}` };
+	if (v.state === "verified") return { email: `Keychain ${item} · org ${shortOrg(v.org)}`, how };
+	return { email: plain, how };
+};
+
 interface ThreadDriverOption {
 	id: string;
 	model: string;
@@ -146,7 +163,8 @@ interface ThreadDriverOption {
 }
 
 // models: log.ts MODELS; current: the thread model's alias and the Neon plan; authPath: pi's auth.json.
-export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson, workerReady, geminiReady }: {
+// workerOrgs: the orgs the worker Keychain tokens bill (default: what warmAccounts last probed; never fetched here).
+export const drivers = ({ home, models, model, neonPlan, plans, authPath, claudeJson, personalClaudeJson, workerReady, geminiReady, workerOrgs }: {
 	home?: string;
 	models: Record<string, { provider: string; modelId: string }>;
 	model: string;
@@ -154,6 +172,8 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 	plans: readonly string[];
 	authPath: string;
 	claudeJson?: string;
+	personalClaudeJson?: string;
+	workerOrgs?: WorkerOrgs;
 	workerReady?: { ap: boolean; personal: boolean };
 	geminiReady?: { ap: boolean; personal: boolean };
 }) => {
@@ -193,7 +213,10 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 	const cur = threads.find((o) => o.model === model && (!o.plan || o.plan === neonPlan) && (!o.account || o.account === activeAnthropic));
 	const ccEmail = readJson(claudeJson ?? `${homedir()}/.claude.json`).oauthAccount?.emailAddress;
 	const ccIsAp = who(ccEmail) === "AP";
-	const pcc = readJson(PERSONAL_CLAUDE_JSON).oauthAccount;
+	const pcc = readJson(personalClaudeJson ?? PERSONAL_CLAUDE_JSON).oauthAccount;
+	const orgs = workerOrgs ?? cachedWorkerOrgs();
+	const known = knownOrgs([readSignIn(claudeJson ?? `${homedir()}/.claude.json`), { ...readSignIn(personalClaudeJson ?? PERSONAL_CLAUDE_JSON), fallback: "personal" }]);
+	const orgCheck = { ap: checkWorkerOrg("ap", orgs, known), personal: checkWorkerOrg("personal", orgs, known) };
 	const pccEmail = pcc?.emailAddress ?? "";
 	const apReady = workerReady ? workerReady.ap : true;
 	const personalReady = workerReady ? workerReady.personal : !!pcc;
@@ -219,16 +242,15 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 					};
 				}
 				const ready = isAp ? apReady : personalReady;
+				const how = ready ? "Claude plan · Claude Code" : "Claude plan · sign in needed";
+				const plain = isAp ? (ccIsAp ? (ccEmail ?? "") : `Keychain ${installation.claudeWork}`) : pccEmail || `Keychain ${installation.claudePersonal}`;
 				return {
 					id: `${w.id}:${acct}`,
 					set: { [`${group}.model`]: w.id, [`${group}.account`]: acct },
 					quota: isAp ? "claude" : "claude-personal",
 					label: w.name,
 					who: isAp ? "AP" : "Personal",
-					email: isAp
-						? ccIsAp ? (ccEmail ?? "") : `Keychain ${installation.claudeWork}`
-						: pccEmail || `Keychain ${installation.claudePersonal}`,
-					how: ready ? "Claude plan · Claude Code" : "Claude plan · sign in needed",
+					...orgBadge(orgCheck[acct], isAp ? installation.claudeWork : installation.claudePersonal, plain, how),
 					ready,
 				};
 			});

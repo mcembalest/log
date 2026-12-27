@@ -74,8 +74,8 @@ export function ModelPick({ row, plans }: { row: Pick; plans?: Plans }) {
         </SelectContent>
       </Select>
       {current && detail(current, plans) && (
-        <span className="text-(length:--text-meta) text-muted-foreground" title={current.email}>
-          {detail(current, plans)}
+        <span className={cn("text-(length:--text-meta)", current.warning ? "text-amber-700 dark:text-amber-400" : "text-muted-foreground")} title={current.email}>
+          {current.warning ?? detail(current, plans)}
         </span>
       )}
       {row.instead && (

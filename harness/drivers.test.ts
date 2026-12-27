@@ -64,3 +64,74 @@ test("workers and nightly include Claude (AP/Personal) and Gemini Helium/Neon (A
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("drivers surfaces verified short org tag and flags org mismatches on worker rows", () => {
+	const dir = mkdtempSync(join(tmpdir(), "log-drivers-org-"));
+	try {
+		const authPath = join(dir, "auth.json");
+		const claudeJson = join(dir, "claude.json");
+		const personalJson = join(dir, "personal-claude.json");
+		writeFileSync(authPath, JSON.stringify({ anthropic: { type: "oauth" } }));
+		writeFileSync(claudeJson, JSON.stringify({ oauthAccount: { emailAddress: "personal@other.example", organizationUuid: "11111111-aaaa-bbbb-cccc-000000000001" } }));
+		writeFileSync(personalJson, JSON.stringify({ oauthAccount: { emailAddress: "personal@other.example", organizationUuid: "11111111-aaaa-bbbb-cccc-000000000001" } }));
+
+		// Distinct verified orgs: AP shows verified org tag, no warning.
+		const ok = drivers({
+			home: dir,
+			models: MODELS,
+			model: "NeonApi",
+			neonPlan: "pro",
+			plans: ["pro", "key"],
+			authPath,
+			claudeJson,
+			personalClaudeJson: personalJson,
+			workerReady: { ap: true, personal: true },
+			geminiReady: { ap: true, personal: true },
+			workerOrgs: { ap: "22222222-aaaa-bbbb-cccc-000000000002", personal: "11111111-aaaa-bbbb-cccc-000000000001" },
+		});
+		const opusApOk = ok.workers.options.find((o) => o.id === "opus:ap");
+		assert.equal(opusApOk?.email, `Keychain ${installation.claudeWork} · org 22222222`);
+		assert.equal(opusApOk?.how, "Claude plan · Claude Code");
+		assert.equal("warning" in (opusApOk ?? {}), false);
+
+		// AP worker token actually belongs to Personal org: flagged in email, how, and warning.
+		const bad = drivers({
+			home: dir,
+			models: MODELS,
+			model: "NeonApi",
+			neonPlan: "pro",
+			plans: ["pro", "key"],
+			authPath,
+			claudeJson,
+			personalClaudeJson: personalJson,
+			workerReady: { ap: true, personal: true },
+			geminiReady: { ap: true, personal: true },
+			workerOrgs: { ap: "11111111-aaaa-bbbb-cccc-000000000001" },
+		});
+		const opusApBad = bad.workers.options.find((o) => o.id === "opus:ap") as { email?: string; how?: string; warning?: string } | undefined;
+		assert.match(opusApBad?.email ?? "", /^Org mismatch · Keychain .* · org 11111111 · same org as the Personal Claude sign-in$/);
+		assert.match(opusApBad?.how ?? "", /^org mismatch · /);
+		assert.match(opusApBad?.warning ?? "", /bills org 11111111/);
+
+		// Both worker tokens bill the same org even without .claude.json orgs: both rows flagged.
+		const shared = drivers({
+			home: dir,
+			models: MODELS,
+			model: "NeonApi",
+			neonPlan: "pro",
+			plans: ["pro", "key"],
+			authPath,
+			claudeJson: join(dir, "missing.json"),
+			personalClaudeJson: join(dir, "missing-p.json"),
+			workerReady: { ap: true, personal: true },
+			geminiReady: { ap: true, personal: true },
+			workerOrgs: { ap: "33333333-aaaa-bbbb-cccc-000000000003", personal: "33333333-aaaa-bbbb-cccc-000000000003" },
+		});
+		const sharedAp = shared.workers.options.find((o) => o.id === "opus:ap") as { warning?: string } | undefined;
+		const sharedPersonal = shared.workers.options.find((o) => o.id === "opus:personal") as { warning?: string } | undefined;
+		assert.match(sharedAp?.warning ?? "", new RegExp(installation.claudePersonal));
+		assert.match(sharedPersonal?.warning ?? "", new RegExp(installation.claudeWork));
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

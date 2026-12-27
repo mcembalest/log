@@ -44,7 +44,7 @@ export type ActivitySnapshot = {
   nightly: { on: boolean; time: string; model: string; account: string; jobs: string[] }
   tree: ActivityNode[]
 }
-export type PickOption = { id: string; label: string; set: Record<string, unknown>; plan?: string; account?: "ap" | "personal"; quota?: string; who?: string; email?: string; how?: string; ready?: boolean }
+export type PickOption = { id: string; label: string; set: Record<string, unknown>; plan?: string; account?: "ap" | "personal"; quota?: string; who?: string; email?: string; how?: string; warning?: string; ready?: boolean }
 export type Pick = { label: string; current: string; options: PickOption[]; unlisted?: string; instead?: { label: string; model: string } }
 export type Config = {
   file?: string
