@@ -46,10 +46,10 @@ export const PARTS: Part[] = [
     id: "log/talks",
     name: "talks · reads · taps",
     sub: "The user and the main chat",
-    lines: ["A message goes in as POST /api/send and becomes a log.user entry; every entry log commits comes back to every open view over /api/events.", "A tap on a gate's choice goes to the todo's owner as [todo <id>]; a voice memo (POST /api/voice or the recorder's drop box) is transcribed and goes in as their message."],
+    lines: ["A message goes in as POST /api/send and becomes a log.user entry; every entry log commits comes back to every open view over /api/events.", "A tap on a gate's choice goes to the todo's owner as [todo <id>]; a voice memo (via the optional voice plugin) is transcribed and goes in as their message."],
     links: [
       { file: "server/inputs.ts", sym: "userInput", does: "The user's message and its log.user entry" },
-      { file: "server/voice.ts", sym: "startVoice", does: "a voice memo, transcribed, as their message" },
+      { file: "server/integrations.ts", sym: "voiceSettings", does: "optional voice plugin settings" },
       { file: "log.ts", sym: "todoWord", does: "a tap on a gate, to the Todos thread" },
       { part: "log/entries" },
     ],
@@ -183,15 +183,15 @@ export const PARTS: Part[] = [
     sub: "daily: local, and restic on R2",
     lines: ["Each day a snapshot of log.sqlite (memory included) and code bundles go to backups/ (newest 3 stay); restic then sends ~/Artifacts, ~/Ref, media/, the bundles and a slim database copy to R2, encrypted.", "The slim copy keeps the thread history, not tool results, system prompts or runtime tables; the full database stays local. restic keeps 14 days, 8 weeks and 12 months."],
     links: [
-      { file: "server/backup.ts", sym: "backup", does: "the daily backup" },
-      { file: "server/backup.ts", sym: "BACKUP_DIR", does: "where the local dailies go" },
+      { file: "server/integrations.ts", sym: "backupSettings", does: "daily backup settings" },
+      { file: "server/optional.ts", sym: "BACKUP_DIR", does: "where the local dailies go" },
     ],
   },
   {
     id: "log/process",
     name: "where it runs",
     sub: "one Bun process, the last good commit",
-    lines: ["One Bun process serves the app, the harness and the timers from ~/.log/live, the active release.", "A watchdog checks it every minute and pushes the user; a dead-man on Cloudflare pushes them if the mini itself goes quiet."],
+    lines: ["One Bun process serves the app, the harness and the timers from ~/.log-server/live, the active release.", "A watchdog checks it every minute and pushes the user; a dead-man on Cloudflare pushes them if the mini itself goes quiet."],
     links: [
       { file: "server/release.ts", sym: "releaseIdentity", does: "the release reported by the running server" },
       { file: "log.ts", sym: "SERVER_LABEL", does: "the server's launchd job" },
@@ -207,7 +207,8 @@ export const PARTS: Part[] = [
     lines: ["Tweets, sharing and its feedback, reading, scan, the night routine and voice load as plugins; core log runs without them. LOG_PLUGINS picks which load."],
     links: [
       { file: "server/plugins.ts", sym: "createPluginRegistry", does: "the plugin seam" },
-      { file: "plugins/personal.ts", sym: "personalPlugins", does: "The user's organs" },
+      { file: "server/optional.ts", sym: "loadOptionalModules", does: "loads optional instance plugins" },
+      { file: "docs/instances.md", sym: "External plugin seam (`createInstance`)", does: "private instance layout" },
     ],
   },
 
@@ -287,7 +288,6 @@ export const PARTS: Part[] = [
     links: [
       { file: "scripts/ref-catalog.ts", sym: "STORE", does: "the store" },
       { file: "scripts/ref-catalog.ts", sym: "records", does: "the records, in order" },
-      { commit: "f1d6128", subject: "ref-catalog: ~/Ref/README.md becomes a view of log_state records" },
     ],
   },
   {
@@ -391,7 +391,6 @@ export const PARTS: Part[] = [
       { file: "harness/compaction.ts", sym: "compactionHook", does: "every compaction, with no model call" },
       { file: "harness/compaction.ts", sym: "compactionText", does: "the fixed text" },
       { file: "usage/cost.ts", sym: "COMPACT_AT", does: "where it starts" },
-      { commit: "4dcc6ec", subject: "lossless compaction in every thread" },
     ],
   },
   {
@@ -423,7 +422,6 @@ export const PARTS: Part[] = [
     links: [
       { file: "memory/recall.ts", sym: "openRecall", does: "the index and the search" },
       { file: "log.ts", sym: "recalled", does: "adds it to the user's message" },
-      { commit: "974b6df", subject: "Recall" },
     ],
   },
   {
@@ -441,7 +439,6 @@ export const PARTS: Part[] = [
     links: [
       { file: "memory/pins.ts", sym: "pinPaths", does: "the pinned paths, in order" },
       { file: "memory/memory.ts", sym: "PIN_CAP", does: "the budget" },
-      { commit: "bc1e5cb", subject: "memory records: pins and restic state into log.sqlite" },
     ],
   },
   {
@@ -567,7 +564,7 @@ export const PARTS: Part[] = [
     name: "the night routine",
     sub: "night.ts, at 23:30",
     lines: ["Once a night the server sets a fixed routine as ordinary jobs, each on its own todo: vet the code and these pictures, and vet the memos. No card, no ticks."],
-    links: [{ file: "server/night.ts", sym: "ROUTINE", does: "the two jobs" }, { file: "server/config.ts", sym: "SCHEMA", does: "nightly.time, on, model and account" }, { file: "NIGHT.md", does: "what may run unattended" }],
+    links: [{ file: "server/night.ts", sym: "ROUTINE", does: "the two jobs" }, { file: "server/config.ts", sym: "SCHEMA", does: "nightly.time, on, model and account" }, { file: "docs/instances.md", sym: "State and instance directories", does: "instance ops and policy files" }],
   },
   {
     id: "todos/err",
@@ -838,7 +835,7 @@ export const PARTS: Part[] = [
   {
     id: "workers/jobs",
     name: "jobs/<id>.json",
-    sub: "~/.log/jobs/, one record per job",
+    sub: "~/.log-server/jobs/, one record per job",
     lines: ["Prompt, todo, worktree, timing, outcome, tokens and cost, each also a row of runs in log.sqlite: the one thing a job leaves behind."],
     links: [{ file: "workers/jobs-store.ts", sym: "openStore", does: "the record store" }, { file: "server/runs.ts", sym: "putJobRun", does: "its row of runs" }],
   },

@@ -534,7 +534,7 @@ const change: Graph = {
     { id: "thread", name: "a thread", size: SIZE.big, part: "log/durable", p: 0 },
     { id: "commit", name: "git commit", sub: ["precommit.ts"], mono: true, part: "log/commit", p: 1 },
     { id: "deploy", name: "deploy.ts", mono: true, part: "log/deploy", p: 2 },
-    { id: "live", name: "~/.log/live", mono: true, part: "log/process", p: 3 },
+    { id: "live", name: "~/.log-server/live", mono: true, part: "log/process", p: 3 },
     { id: "watch", name: "watchdog", sub: ["2 misses: push"], mono: true, size: SIZE.small, part: "log/watchdog", p: 4 },
     { id: "deadman", name: "dead-man", sub: ["Cloudflare"], size: SIZE.small, part: "log/watchdog", p: 5 },
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "log/max", p: 6 },
@@ -569,11 +569,11 @@ const note: Graph = {
     { id: "block", name: "under its block", view: true, part: "artifacts/resolve", p: 4 },
   ],
   edges: [
-    // ev: server/sharing.ts:sharing
+    // ev: server/integrations.ts:sharingSettings (shares, syncs via optional sharing plugin)
     { from: "max", to: "share", label: "shares, syncs", straight: true, part: "artifacts/share", trip: 1 },
-    // ev: server/sharing.ts:newKey (a key link for each reader)
+    // ev: server/optional.ts:shareLine (a key link for each reader)
     { from: "share", to: "reader", label: "reads", straight: true, part: "artifacts/share", trip: 2 },
-    // ev: share/functions/api/feedback.ts:onRequestPost (KV note: queue + shown: copy)
+    // ev: usage/feedback.ts:line (KV note: queue + shown: copy)
     { from: "reader", to: "kv", label: "a note", straight: true, part: "artifacts/reader-note", trip: 3 },
     // ev: usage/feedback.ts:startFeedback (polls the queue, mails a copy)
     { from: "kv", to: "thread", label: "a copy", part: "artifacts/reader-note", trip: 4 },

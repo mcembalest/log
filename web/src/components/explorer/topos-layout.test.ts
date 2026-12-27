@@ -4,9 +4,12 @@ import {
   ACTIVE_MAX,
   boxesOverlap,
   buildStructure,
+  bundleSettled,
   defaultSelection,
   ellipseExit,
+  emptyTruths,
   findCrossings,
+  formatTruths,
   labelBox,
   layoutTopos,
   placeLabels,
@@ -147,17 +150,45 @@ describe("topos-layout global canvas", () => {
     }
   }
 
-  test("morphisms bundle per region pair; settled vs pending; internal edges excluded", () => {
-    const L = layoutTopos({ data: synthetic(5), scope: "all", selected: null, width: 1100, height: 600 })
+  test("morphisms bundle per region pair; settled only when all incorporated; read and mixed stay unsettled", () => {
+    const d = synthetic(5)
+    // Add mixed directed bundles: 1 read + 1 queued + 1 unknown (100->120) and 1 incorporated + 1 queued (100->110)
+    d.edges.push(edge("mix-r", 102, 122, "read", "ask"))
+    d.edges.push(edge("mix-q", 102, 122, "queued", "ask"))
+    d.edges.push(edge("mix-u", 102, 122, "unknown", "tell"))
+    d.edges.push(edge("mix-q2", 102, 113, "queued", "ask"))
+    // Add a purely incorporated multi-edge bundle (120->130 already has e2=incorporated; add another incorporated)
+    d.edges.push(edge("inc2", 122, 133, "incorporated", "report"))
+    const L = layoutTopos({ data: d, scope: "all", selected: null, width: 1100, height: 600 })
     const ids = L.global.morphisms.map((m) => m.id)
     expect(ids).toContain("m:100>110")
     expect(ids).toContain("m:1>120")
     expect(ids).toContain("m:1>100") // thread 2 (in Main) -> 102 (in room 100)
     expect(ids.some((id) => id === "m:100>100")).toBe(false)
     const m01 = L.global.morphisms.find((m) => m.id === "m:100>110")!
-    expect(m01.settled).toBe(true)
+    expect(m01.count).toBe(2)
+    expect(m01.settled).toBe(false) // 1 incorporated + 1 queued is NOT wholly settled
+    expect(m01.truths).toEqual({ ...emptyTruths(), incorporated: 1, queued: 1 })
+    expect(formatTruths(m01.truths, m01.count)).toBe("1 incorporated, 1 queued")
+
+    const m02 = L.global.morphisms.find((m) => m.id === "m:100>120")!
+    expect(m02.count).toBe(3)
+    expect(m02.settled).toBe(false)
+    expect(m02.truths).toEqual({ ...emptyTruths(), read: 1, queued: 1, unknown: 1 })
+    expect(formatTruths(m02.truths, m02.count)).toBe("1 read, 1 queued, 1 unknown")
+
+    const mReadOnly = L.global.morphisms.find((m) => m.id === "m:1>120")!
+    expect(mReadOnly.settled).toBe(false) // read != task completion
+    expect(formatTruths(mReadOnly.truths, mReadOnly.count)).toBe("read")
+
+    const mAllInc = L.global.morphisms.find((m) => m.id === "m:120>130")!
+    expect(mAllInc.count).toBe(2)
+    expect(mAllInc.settled).toBe(true)
+    expect(formatTruths(mAllInc.truths, mAllInc.count)).toBe("2 incorporated")
+
     const m12 = L.global.morphisms.find((m) => m.id === "m:110>120")!
     expect(m12.settled).toBe(false) // queued only -> dashed
+    expect(bundleSettled(emptyTruths(), 0)).toBe(false)
     expect(L.chart).toBeNull()
     expect(L.phi).toBeNull()
   })
@@ -221,8 +252,12 @@ describe("topos-layout labels & geometry helpers", () => {
 })
 
 describe("topos-layout local chart φ", () => {
-  test("chart of U: U's own thread + direct children, internal arrows, boundary ports", () => {
-    const L = layoutTopos({ data: synthetic(5), scope: "all", selected: 100, width: 1100, height: 600 })
+  test("chart of U: U's own thread + direct children, internal arrows, boundary ports, mixed truth aggregation", () => {
+    const d = synthetic(5)
+    // Make internal arrow 101->102 mixed (1 read from x3 + 1 queued) and port 110 out mixed (1 incorporated + 1 unknown)
+    d.edges.push(edge("x3q", 103, 102, "queued", "ask"))
+    d.edges.push(edge("e0u", 102, 113, "unknown", "ask"))
+    const L = layoutTopos({ data: d, scope: "all", selected: 100, width: 1100, height: 600 })
     const ch = L.chart!
     expect(ch.u).toBe(100)
     expect(ch.points.map((p) => p.id).sort((a, b) => a - b)).toEqual([100, 101, 102])
@@ -231,9 +266,14 @@ describe("topos-layout local chart φ", () => {
     const arrowIds = ch.arrows.map((a) => a.id).sort()
     expect(arrowIds).toEqual(["ca:101>102", "ca:102>101"])
     expect(ch.arrows.find((a) => a.id === "ca:102>101")!.settled).toBe(false)
-    // boundary: out to 110 (e0 from 102), in from Main (thread 2 -> 102), overlap with 130
+    const mixedInner = ch.arrows.find((a) => a.id === "ca:101>102")!
+    expect(mixedInner.settled).toBe(false)
+    expect(mixedInner.truths).toEqual({ ...emptyTruths(), read: 1, queued: 1 })
+    // boundary: out to 110 (e0 incorporated + e0u unknown), in from Main (thread 2 -> 102), overlap with 130
     const ports = new Map(ch.ports.map((p) => [p.region, p]))
     expect(ports.get(110)?.arrows.map((a) => a.dir)).toEqual(["out"])
+    expect(ports.get(110)?.arrows[0].settled).toBe(false)
+    expect(ports.get(110)?.arrows[0].truths).toEqual({ ...emptyTruths(), incorporated: 1, unknown: 1 })
     expect(ports.get(1)?.arrows.map((a) => a.dir)).toEqual(["in"])
     expect(ports.get(130)?.overlaps).toBe(1)
     expect(L.phi).not.toBeNull()

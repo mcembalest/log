@@ -5,12 +5,31 @@
 //   Global canvas: Main is the hub; top-level rooms are open regions around it (parthood P: a region contains its
 //   sub-rooms, drawn nested). Connection C: real non-tree overlaps (memory topics written by >=2 threads, cross-thread
 //   todo links) drawn as undirected dotted contacts, and directed cross-room morphisms aggregated from SheafData.edges
-//   (solid = settled: read/incorporated; dashed = pending: submitted/queued/unknown).
+//   (solid = all incorporated; dashed = unsettled or mixed: read/submitted/queued/unknown).
 //   Local chart φ: the selected region U projected to a flat coordinate plane showing U's own thread, its direct
 //   threads and sub-rooms, the internal arrows among them, and boundary contacts with regions outside U.
-import type { MereoOverlap, SheafData, SheafEdge, SheafNode } from "./sheaf-layout"
+import type { MereoOverlap, OmegaTruth, SheafData, SheafNode } from "./sheaf-layout"
 
 export type ToposScope = "active" | "all"
+export type TruthCounts = Record<OmegaTruth, number>
+
+export const TRUTH_ORDER: readonly OmegaTruth[] = ["incorporated", "read", "submitted", "queued", "unknown"]
+
+export const emptyTruths = (): TruthCounts => ({ incorporated: 0, read: 0, submitted: 0, queued: 0, unknown: 0 })
+
+const addTruth = (truths: TruthCounts, truth: OmegaTruth) => {
+  if (truth in truths) truths[truth]++
+  else truths.unknown++
+}
+
+/** Wholly settled only when non-empty and every edge is incorporated (`read` alone is not task completion). */
+export const bundleSettled = (truths: TruthCounts, count: number): boolean => count > 0 && truths.incorporated === count
+
+/** Compact per-state breakdown for inspector pills and accessible labels. */
+export const formatTruths = (truths: TruthCounts, count: number): string => {
+  const parts = TRUTH_ORDER.filter((k) => truths[k] > 0).map((k) => (count === 1 ? k : `${truths[k]} ${k}`))
+  return parts.length ? parts.join(", ") : "unknown"
+}
 
 export interface Pt {
   x: number
@@ -60,8 +79,10 @@ export interface Morphism {
   from: number
   to: number
   count: number
-  /** At least one settled (read / incorporated) edge in the bundle. */
+  /** True only when every edge in the bundle is incorporated (read alone is not settled). */
   settled: boolean
+  /** Exact per-truth counts across the bundle. */
+  truths: TruthCounts
   /** Dominant edge kind (ask / tell / report / fyi …). */
   kind: string
   label: string
@@ -126,6 +147,7 @@ export interface ChartArrow {
   to: number
   count: number
   settled: boolean
+  truths: TruthCounts
   kind: string
   curve: Curve
   labelAt: Pt
@@ -140,7 +162,7 @@ export interface ChartPort {
   y: number
   side: "top" | "right" | "bottom" | "left"
   /** Directed morphisms crossing the boundary through this port. */
-  arrows: Array<{ id: string; inner: number; dir: "in" | "out"; count: number; settled: boolean; curve: Curve }>
+  arrows: Array<{ id: string; inner: number; dir: "in" | "out"; count: number; settled: boolean; truths: TruthCounts; curve: Curve }>
   /** Shared memory topics / todo links with that region. */
   overlaps: number
 }
@@ -535,8 +557,6 @@ export const placeRegions = (
   throw new Error("unreachable")
 }
 
-const edgeSettled = (e: SheafEdge) => e.truth === "incorporated" || e.truth === "read"
-
 const dominantKind = (kinds: Map<string, number>) => [...kinds.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] ?? "tell"
 
 /** Curve between two ellipses with symmetric bend (bidirectional pairs bend apart; `bend` in px, signed). */
@@ -605,7 +625,7 @@ export const layoutGlobal = (data: SheafData, s: Structure, scope: ToposScope, b
   const regionById = new Map<number, Region>([[main.id, main], ...regions.map((r) => [r.id, r] as [number, Region])])
 
   // Directed morphisms between visible regions, bundled per ordered pair.
-  const bundles = new Map<string, { from: number; to: number; count: number; settled: boolean; kinds: Map<string, number> }>()
+  const bundles = new Map<string, { from: number; to: number; count: number; truths: TruthCounts; kinds: Map<string, number> }>()
   for (const e of data.edges) {
     const a = s.topOf.get(e.from)
     const b = s.topOf.get(e.to)
@@ -613,9 +633,9 @@ export const layoutGlobal = (data: SheafData, s: Structure, scope: ToposScope, b
     if (!regionById.has(a) || !regionById.has(b)) continue
     const key = `${a}>${b}`
     let bu = bundles.get(key)
-    if (!bu) bundles.set(key, (bu = { from: a, to: b, count: 0, settled: false, kinds: new Map() }))
+    if (!bu) bundles.set(key, (bu = { from: a, to: b, count: 0, truths: emptyTruths(), kinds: new Map() }))
     bu.count++
-    if (edgeSettled(e)) bu.settled = true
+    addTruth(bu.truths, e.truth)
     bu.kinds.set(e.kind, (bu.kinds.get(e.kind) ?? 0) + 1)
   }
   const morphisms: Morphism[] = [...bundles.values()]
@@ -633,7 +653,8 @@ export const layoutGlobal = (data: SheafData, s: Structure, scope: ToposScope, b
         from: bu.from,
         to: bu.to,
         count: bu.count,
-        settled: bu.settled,
+        settled: bundleSettled(bu.truths, bu.count),
+        truths: bu.truths,
         kind,
         label: morphismLabel(kind, bu.count),
         curve,
@@ -780,8 +801,8 @@ export const layoutChart = (data: SheafData, s: Structure, u: number, box: Box, 
   const R = 4.5
 
   // Internal arrows among points; boundary arrows from points to ports.
-  const inner = new Map<string, { from: number; to: number; count: number; settled: boolean; kinds: Map<string, number> }>()
-  const portAgg = new Map<number, { arrows: Map<string, { inner: number; dir: "in" | "out"; count: number; settled: boolean }>; overlaps: number }>()
+  const inner = new Map<string, { from: number; to: number; count: number; truths: TruthCounts; kinds: Map<string, number> }>()
+  const portAgg = new Map<number, { arrows: Map<string, { inner: number; dir: "in" | "out"; count: number; truths: TruthCounts }>; overlaps: number }>()
   const portOf = (outsideId: number) => {
     const region = s.topOf.get(outsideId) ?? s.root
     let p = portAgg.get(region)
@@ -797,9 +818,9 @@ export const layoutChart = (data: SheafData, s: Structure, u: number, box: Box, 
       if (a == null || b == null || a === b) continue
       const key = `${a}>${b}`
       let bu = inner.get(key)
-      if (!bu) inner.set(key, (bu = { from: a, to: b, count: 0, settled: false, kinds: new Map() }))
+      if (!bu) inner.set(key, (bu = { from: a, to: b, count: 0, truths: emptyTruths(), kinds: new Map() }))
       bu.count++
-      if (edgeSettled(e)) bu.settled = true
+      addTruth(bu.truths, e.truth)
       bu.kinds.set(e.kind, (bu.kinds.get(e.kind) ?? 0) + 1)
     } else if (fin || tin) {
       const innerId = repOf(fin ? e.from : e.to)
@@ -807,9 +828,9 @@ export const layoutChart = (data: SheafData, s: Structure, u: number, box: Box, 
       const p = portOf(fin ? e.to : e.from)
       const dir: "in" | "out" = fin ? "out" : "in"
       const key = `${innerId}:${dir}`
-      const a = p.arrows.get(key) ?? { inner: innerId, dir, count: 0, settled: false }
+      const a = p.arrows.get(key) ?? { inner: innerId, dir, count: 0, truths: emptyTruths() }
       a.count++
-      if (edgeSettled(e)) a.settled = true
+      addTruth(a.truths, e.truth)
       p.arrows.set(key, a)
     }
   }
@@ -883,7 +904,15 @@ export const layoutChart = (data: SheafData, s: Structure, u: number, box: Box, 
         const nearPt = towardPt(pt, c, R + ARROW_GAP)
         const nearPort = towardPt(P, c, 3)
         const curve = a.dir === "in" ? { p0: nearPort, c, p1: nearPt } : { p0: nearPt, c, p1: nearPort }
-        port.arrows.push({ id: `pa:${region}:${key}`, inner: a.inner, dir: a.dir, count: a.count, settled: a.settled, curve })
+        port.arrows.push({
+          id: `pa:${region}:${key}`,
+          inner: a.inner,
+          dir: a.dir,
+          count: a.count,
+          settled: bundleSettled(a.truths, a.count),
+          truths: a.truths,
+          curve,
+        })
       }
       ports.push(port)
     })
@@ -899,7 +928,17 @@ export const layoutChart = (data: SheafData, s: Structure, u: number, box: Box, 
       const bend = reverse ? clamp(dist * 0.18, 8, 28) : clamp(dist * 0.1, 5, 18)
       const curve = curveBetween({ cx: A.x, cy: A.y, rx: R, ry: R }, { cx: B.x, cy: B.y, rx: R, ry: R }, bend, ARROW_GAP, ARROW_GAP + 1)
       const kind = dominantKind(bu.kinds)
-      return { id: `ca:${bu.from}>${bu.to}`, from: bu.from, to: bu.to, count: bu.count, settled: bu.settled, kind, curve, labelAt: bezierAt(curve, 0.5) }
+      return {
+        id: `ca:${bu.from}>${bu.to}`,
+        from: bu.from,
+        to: bu.to,
+        count: bu.count,
+        settled: bundleSettled(bu.truths, bu.count),
+        truths: bu.truths,
+        kind,
+        curve,
+        labelAt: bezierAt(curve, 0.5),
+      }
     })
 
   // Internal commutative arrows bridge each other with crisp halos; boundary port rays stay whisper-light
