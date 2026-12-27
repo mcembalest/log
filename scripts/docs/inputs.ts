@@ -1,0 +1,41 @@
+// Canonical registry of every input directory/pattern that feeds `scripts/build-docs.ts`,
+// `scripts/docs/pilot.ts`, and `scripts/docs/capabilities.ts`.
+// Never match generated outputs (`docs/index.html`, `docs/codemode-map.svg`), `node_modules`, or user state.
+
+export interface WatchSpec {
+	dir: string;
+	filter: RegExp;
+}
+
+export const WATCH_SPECS: readonly WatchSpec[] = [
+	{ dir: ".", filter: /^(README\.md|log\.ts)$/ },
+	{ dir: "server", filter: /\.(ts|mjs)$/ },
+	{ dir: "harness", filter: /\.(ts|mjs)$/ },
+	{ dir: "workers", filter: /\.(ts|mjs)$/ },
+	{ dir: "artifacts", filter: /\.(ts|mjs)$/ },
+	{ dir: "memory", filter: /\.(ts|mjs)$/ },
+	{ dir: "todos", filter: /\.(ts|mjs)$/ },
+	{ dir: "usage", filter: /\.(ts|mjs)$/ },
+	{ dir: "explorer", filter: /\.(ts|mjs)$/ },
+	{ dir: "docs", filter: /\.md$/ },
+	{ dir: "scripts", filter: /^build-docs\.ts$/ },
+	{ dir: "scripts/docs", filter: /\.(ts|js|css)$/ },
+	{ dir: "specs/tla", filter: /\.tla$/ },
+	{ dir: "edge/tsnet-mcp", filter: /\.go$/ },
+	{ dir: "web/public", filter: /^log\.svg$/ },
+	{ dir: "web/src/components/teach", filter: /^(thread-map(?:-phone)?\.svg|graphs\.ts|scene\.ts|layout\.json)$/ },
+	{ dir: "web/src/components", filter: /^(circuit-styles\.css|ToposShell\.tsx|Codemode\.tsx)$/ },
+	{ dir: "web/src/components/explorer", filter: /^(?!.*\.test\.ts$).*\.(ts|tsx)$/ },
+	{ dir: "web/src/lib", filter: /^(?![\w-]+\.test\.ts$)[\w-]+\.ts$/ },
+];
+
+export function matchesDocsInput(relPath: string): boolean {
+	const clean = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+	const slash = clean.lastIndexOf("/");
+	const dir = slash === -1 ? "." : clean.slice(0, slash);
+	const base = slash === -1 ? clean : clean.slice(slash + 1);
+	for (const spec of WATCH_SPECS) {
+		if (spec.dir === dir && spec.filter.test(base)) return true;
+	}
+	return false;
+}

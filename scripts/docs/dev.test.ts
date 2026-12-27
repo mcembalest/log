@@ -1,0 +1,76 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { describe, test } from "node:test";
+import { CAPABILITIES } from "./capabilities.ts";
+import { matchesDocsInput } from "./inputs.ts";
+
+const ROOT = resolve(import.meta.dirname, "../..");
+
+describe("scripts/docs/dev.mjs build-input watcher", () => {
+	test("watches every capability source and ground file referenced by docs", () => {
+		const missed: string[] = [];
+		for (const cap of CAPABILITIES) {
+			for (const src of cap.sources) {
+				if (!matchesDocsInput(src)) missed.push(`${cap.id} source: ${src}`);
+			}
+			for (const g of cap.grounding ?? []) {
+				if (!matchesDocsInput(g.file)) missed.push(`${cap.id} ground: ${g.file}`);
+			}
+		}
+		assert.deepEqual(missed, [], `watcher misses build inputs: ${missed.join(", ")}`);
+	});
+
+	test("watches phone SVG, Explorer sources, subsystem modules, and prose docs", () => {
+		const requiredInputs = [
+			"README.md",
+			"log.ts",
+			"docs/Log.md",
+			"docs/scoped-mcp.md",
+			"explorer/sheaf.ts",
+			"explorer/sheaf-scope.ts",
+			"web/src/components/teach/thread-map.svg",
+			"web/src/components/teach/thread-map-phone.svg",
+			"web/src/components/teach/graphs.ts",
+			"web/src/components/teach/scene.ts",
+			"web/src/components/teach/layout.json",
+			"web/src/components/ToposShell.tsx",
+			"web/src/components/explorer/RoomLocalChart.tsx",
+			"web/src/components/circuit-styles.css",
+			"web/src/lib/js-dataflow.ts",
+			"scripts/build-docs.ts",
+			"scripts/docs/pilot.ts",
+			"scripts/docs/capabilities.ts",
+			"scripts/docs/style.css",
+			"scripts/docs/client.js",
+			"specs/tla/TodoLifecycle.tla",
+			"edge/tsnet-mcp/handler.go",
+		];
+		for (const file of requiredInputs) {
+			assert.equal(matchesDocsInput(file), true, `expected watcher to include ${file}`);
+		}
+	});
+
+	test("watches every SUBSYSTEMS dir declared in scripts/build-docs.ts", () => {
+		const buildSrc = readFileSync(join(ROOT, "scripts/build-docs.ts"), "utf8");
+		const dirs = [...buildSrc.matchAll(/dir:\s*"([a-z0-9_-]+)"/g)].map((m) => m[1]);
+		assert.ok(dirs.length >= 8, `expected >= 8 subsystem dirs, found ${dirs.length}`);
+		for (const dir of dirs) {
+			assert.equal(matchesDocsInput(`${dir}/sample.ts`), true, `watcher missing subsystem dir ${dir}/`);
+		}
+	});
+
+	test("never watches generated outputs or test files that could cause loops", () => {
+		const ignored = [
+			"docs/index.html",
+			"docs/codemode-map.svg",
+			"web/src/lib/js-dataflow.test.ts",
+			"web/src/components/explorer/mesh-layout.test.ts",
+			"node_modules/pkg/index.ts",
+			"package.json",
+		];
+		for (const file of ignored) {
+			assert.equal(matchesDocsInput(file), false, `expected watcher to ignore ${file}`);
+		}
+	});
+});

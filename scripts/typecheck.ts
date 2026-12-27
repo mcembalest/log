@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), "..")); // Node too: land checks run in the job container
 const DEBT = join(root, "scripts/type-debt.json");
 const tsc = spawnSync(join(root, "node_modules/.bin/tsc"), ["-p", "."], { cwd: root, env: { ...process.env, PWD: root }, encoding: "utf8", maxBuffer: 1 << 28 });
-const out = tsc.stdout + tsc.stderr;
+const out = (tsc.stdout ?? "") + (tsc.stderr ?? "");
 const now: Record<string, number> = {};
 const loose: string[] = [];
 for (const l of out.split("\n")) {

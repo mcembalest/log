@@ -15,6 +15,7 @@ import {
 	deployPaths,
 	conf as deployConf,
 	drainActiveWork,
+	formatTimings,
 	promoteSync,
 	readActiveWork,
 	rehearseInstallationRebuild,
@@ -22,6 +23,7 @@ import {
 	rollbackTo,
 	runCanary,
 	stageCandidate,
+	verifyPagesCommit,
 	type DeployPaths,
 } from "./deploy.ts";
 
@@ -1024,5 +1026,86 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 		assert.equal(behRb.ok, true);
 		assert.equal(behRb.ver, "v1");
 		assert.equal(behRb.instVer, "inst-v1");
+
+		// 6. Stage timing instrumentation is populated on promotion and rollback and recorded in live-deploy.log.
+		assert.ok(r1.timings && r1.timings.snapshotMs! >= 0 && r1.timings.compileMs! >= 0 && r1.timings.canaryMs! >= 0 && r1.timings.swapRestartVerifyMs! >= 0);
+		assert.ok(rLiveReg.timings && rLiveReg.timings.rollbackMs! >= 0);
+		assert.ok(rb.timings && rb.timings.rollbackMs! >= 0);
+		assert.match(formatTimings(r1.timings!), /^timings: snapshot=\d+ms compile=\d+ms .*total=\d+ms$/);
+		const deployLog = readFileSync(fx.paths.logFile, "utf8");
+		assert.match(deployLog, /timings: snapshot=\d+ms compile=\d+ms/);
+		assert.match(deployLog, /rollback=\d+ms/);
+	});
+
+	test("verifyPagesCommit validates exact commit SHA, Pages build status, and public byte digest (fail closed)", async () => {
+		const repoDir = mkdtempSync(join(tmpdir(), "pages-check-"));
+		try {
+			git(repoDir, "init", "-q");
+			mkdirSync(join(repoDir, "docs"), { recursive: true });
+			const htmlV1 = "<!doctype html><title>Log v1</title><body>v1</body>\n";
+			writeFileSync(join(repoDir, "docs/index.html"), htmlV1);
+			git(repoDir, "add", "docs/index.html");
+			git(repoDir, "commit", "-q", "-m", "v1");
+			const sha1 = git(repoDir, "rev-parse", "HEAD");
+
+			const htmlV2 = "<!doctype html><title>Log v2</title><body>v2</body>\n";
+			writeFileSync(join(repoDir, "docs/index.html"), htmlV2);
+			git(repoDir, "add", "docs/index.html");
+			git(repoDir, "commit", "-q", "-m", "v2");
+			const sha2 = git(repoDir, "rev-parse", "HEAD");
+
+			// Exact commit built + byte-identical response passes.
+			const okRes = await verifyPagesCommit({
+				repoDir,
+				rev: sha2,
+				fetchPagesBuild: async () => ({ status: "built", commit: sha2 }),
+				fetchPage: async () => ({ status: 200, body: Buffer.from(htmlV2) }),
+			});
+			assert.equal(okRes.ok, true);
+			assert.equal(okRes.sha, sha2);
+			assert.equal(okRes.liveSha256, okRes.expectedSha256);
+
+			// Stale Pages build commit fails closed even if bytes match.
+			const staleCommit = await verifyPagesCommit({
+				repoDir,
+				rev: sha2,
+				fetchPagesBuild: async () => ({ status: "built", commit: sha1 }),
+				fetchPage: async () => ({ status: 200, body: Buffer.from(htmlV2) }),
+			});
+			assert.equal(staleCommit.ok, false);
+			assert.match(staleCommit.reason ?? "", /does not match target/);
+
+			// Non-built Pages status fails closed.
+			const building = await verifyPagesCommit({
+				repoDir,
+				rev: sha2,
+				fetchPagesBuild: async () => ({ status: "building", commit: sha2 }),
+				fetchPage: async () => ({ status: 200, body: Buffer.from(htmlV2) }),
+			});
+			assert.equal(building.ok, false);
+			assert.match(building.reason ?? "", /expected 'built'/);
+
+			// Public digest mismatch fails closed.
+			const mismatch = await verifyPagesCommit({
+				repoDir,
+				rev: sha2,
+				fetchPagesBuild: async () => ({ status: "built", commit: sha2 }),
+				fetchPage: async () => ({ status: 200, body: Buffer.from(htmlV1) }),
+			});
+			assert.equal(mismatch.ok, false);
+			assert.match(mismatch.reason ?? "", /digest mismatch/);
+
+			// Non-200 HTTP response fails closed.
+			const http503 = await verifyPagesCommit({
+				repoDir,
+				rev: sha2,
+				fetchPagesBuild: async () => ({ status: "built", commit: sha2 }),
+				fetchPage: async () => ({ status: 503, body: Buffer.from("unavailable") }),
+			});
+			assert.equal(http503.ok, false);
+			assert.match(http503.reason ?? "", /HTTP 503/);
+		} finally {
+			rmSync(repoDir, { recursive: true, force: true });
+		}
 	});
 });

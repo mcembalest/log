@@ -9,7 +9,7 @@ concurrency:
   group: public-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  check:
+  docs-web:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -23,4 +23,62 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.5'
-      - run: bash scripts/check-public.sh
+      - run: bash scripts/check-public.sh docs-web
+
+  node-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.0'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - run: bash scripts/check-public.sh node-tests
+
+  bun-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26.13.0'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - run: bash scripts/check-public.sh bun-tests
+
+  check:
+    name: check
+    needs: [docs-web, node-tests, bun-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require explicit success from every parallel job (fail closed)
+        env:
+          DOCS_WEB: ${{ needs.docs-web.result }}
+          NODE_TESTS: ${{ needs.node-tests.result }}
+          BUN_TESTS: ${{ needs.bun-tests.result }}
+        run: |
+          set -eu
+          fail=0
+          for pair in "docs-web:$DOCS_WEB" "node-tests:$NODE_TESTS" "bun-tests:$BUN_TESTS"; do
+            name="${pair%%:*}"
+            res="${pair#*:}"
+            echo "job $name: ${res:-missing}"
+            if [ "$res" != "success" ]; then
+              echo "::error::Required job '$name' did not succeed (result='${res:-missing}')"
+              fail=1
+            fi
+          done
+          exit "$fail"
