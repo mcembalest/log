@@ -4,7 +4,10 @@ Log is a multithread system for personal work.
 
 > Threads are an important abstraction where I as the owner mentally factor my work into threads, rooms, etc. The threads must be able to communicate and must be focused and oriented on their own goals.
 
-![Main, rooms, artifacts, conversations, messages, workers](web/src/components/teach/thread-map.svg)
+<picture>
+  <source media="(max-width: 600px)" srcset="web/src/components/teach/thread-map-phone.svg">
+  <img alt="Human principals work through apps into Log, where requests, support, and context flow between threads over time" src="web/src/components/teach/thread-map.svg">
+</picture>
 
 ## How it works
 

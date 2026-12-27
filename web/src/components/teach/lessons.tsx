@@ -1,6 +1,7 @@
 // How Log works' tab bodies, one lazy chunk: each tab's pictures and words (lib/teach has their labels).
 import { type Tab, type Topic } from "@/lib/teach"
 import mapUrl from "./thread-map.svg"
+import phoneMapUrl from "./thread-map-phone.svg"
 import ExplorerLesson from "./explorer"
 import LogLesson from "./log"
 import LibraryLesson from "./ref"
@@ -42,7 +43,10 @@ export default function Lessons({ topic }: { topic: Topic }) {
   if (topic === "explorer") return <Lesson />
   const picture = <figure>
     <div className="overflow-x-auto rounded-lg border bg-white p-1" tabIndex={0} aria-label="How threads work together">
-      <img src={mapUrl} className="mx-auto w-full max-w-[760px]" alt="Main sits at the root of nested rooms and artifacts, each carrying its own conversation. Messages cross branches, and temporary workers branch from a conversation and return their results to it." />
+      <picture>
+        <source media="(max-width: 600px)" srcSet={phoneMapUrl} />
+        <img src={mapUrl} className="mx-auto w-full max-w-[760px]" alt="Human principals work through apps into Log, where requests, support, and context flow between threads over time" />
+      </picture>
     </div>
     <figcaption className="mt-2 text-sm text-muted-foreground">Start at Main and organize work into rooms and artifacts. Every node carries its own conversation, messages cross branches, and temporary workers return results to the thread that asked.</figcaption>
   </figure>
