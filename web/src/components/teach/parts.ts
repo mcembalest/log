@@ -144,6 +144,7 @@ export const PARTS: Part[] = [
     links: [
       { file: "server/activity.ts", sym: "isThreadMuted", does: "scheduled activity and inherited room mutes" },
       { file: "server/listeners.ts", sym: "startListeners", does: "the tick and its delivery" },
+      { file: "server/pr-reconcile.ts", sym: "createPrReconciler", does: "worker and read-only GitHub PR reconciliation into durable follow-up handoffs" },
     ],
   },
   {
@@ -482,7 +483,11 @@ export const PARTS: Part[] = [
     name: "the holdup line",
     sub: "what a todo waits on, now",
     lines: ["One line, worded from the server's records, never by a model: running in which cel, blocked, checking or waiting."],
-    links: [{ file: "web/src/components/HoldupLine.tsx", sym: "HoldupLine", does: "the line" }, { file: "web/src/lib/holdup.ts", sym: "HoldupState", does: "its states" }],
+    links: [
+      { file: "web/src/components/HoldupLine.tsx", sym: "HoldupLine", does: "the line" },
+      { file: "web/src/lib/holdup.ts", sym: "HoldupState", does: "its states" },
+      { file: "todos/prs.ts", sym: "reconcilePrs", does: "canonical PR obligations on TodoItem.prs and pure reconciliation" },
+    ],
   },
   {
     id: "todos/star",
