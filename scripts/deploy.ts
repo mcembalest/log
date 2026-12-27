@@ -670,7 +670,9 @@ export const retainReleases = (
 	const fresh = (path: string): boolean => {
 		try {
 			const name = path.slice(path.lastIndexOf("/") + 1);
-			return now - lstatSync(path).mtimeMs < (name.startsWith(".") ? Math.max(graceMs, 86_400_000) : graceMs);
+			const limit = name.startsWith(".") ? Math.max(graceMs, 86_400_000) : graceMs;
+			if (limit <= 0) return false;
+			return now - lstatSync(path).mtimeMs < limit;
 		} catch {
 			return true;
 		}

@@ -295,10 +295,12 @@ export const entryToMeshEvent = (row: { id: number; conversation_id: number; rec
 
 export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; rootId?: number; pollMs?: number }) => {
 	let db: DatabaseSync | undefined;
-	const clients = new Set<ServerResponse>();
+	// Map each active SSE subscriber to its own last delivered entry watermark so snapshot() or a new subscriber
+	// can never advance the broadcast poller past an existing subscriber's cursor (nor duplicate entries to a new one).
+	const clients = new Map<ServerResponse, number>();
 	let pollTimer: ReturnType<typeof setInterval> | undefined;
 	let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
-	let lastEntryId = 0;
+	let pollCursor: number | null = null;
 	const liveThrottle = new Map<number, { at: number; lastLen: number }>();
 
 	const getDb = (): DatabaseSync | undefined => {
@@ -313,23 +315,37 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 		return db;
 	};
 
-	const broadcast = (payload: unknown): void => {
+	const dropClient = (res: ServerResponse): void => {
+		clients.delete(res);
+		if (!clients.size) {
+			stopTimers();
+			pollCursor = null;
+		}
+	};
+
+	const broadcast = (payload: unknown, entryId?: number): void => {
 		if (!clients.size) return;
 		const frame = `data: ${JSON.stringify(payload)}\n\n`;
-		for (const res of clients) {
+		for (const [res, seenId] of clients) {
+			if (entryId !== undefined && seenId >= entryId) continue;
 			try {
 				res.write(frame);
+				if (entryId !== undefined) clients.set(res, entryId);
 			} catch {
 				clients.delete(res);
 			}
 		}
-		if (!clients.size) stopTimers();
+		if (!clients.size) {
+			stopTimers();
+			pollCursor = null;
+		}
 	};
 
+	// Pure read-only snapshot: computes its own maxId watermark without ever mutating the SSE poller's pollCursor.
 	const snapshot = (limit = 32): MeshSnapshot => {
 		const conn = getDb();
 		const events: MeshEvent[] = [];
-		let maxId = lastEntryId;
+		let maxId = 0;
 		if (conn) {
 			try {
 				const maxRow = conn.prepare("SELECT MAX(id) AS id FROM entries").get() as { id?: number } | undefined;
@@ -353,13 +369,12 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 				// Return partial snapshot if sqlite is momentarily unavailable.
 			}
 		}
-		if (maxId > lastEntryId) lastEntryId = maxId;
 		const organs = readOrgans(home);
 		const organNames = Object.fromEntries(Object.entries(organNamesFor(organs)).map(([id, name]) => [String(id), name]));
 		const inst = readInstanceMesh(home);
 		return {
 			at: Date.now(),
-			lastEntryId,
+			lastEntryId: maxId,
 			organs,
 			organNames,
 			labels: organNames,
@@ -371,9 +386,14 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 	};
 
 	const poll = (): void => {
-		if (!clients.size) return stopTimers();
+		if (!clients.size) {
+			stopTimers();
+			pollCursor = null;
+			return;
+		}
 		const conn = getDb();
 		if (!conn) return;
+		const cursor = pollCursor ?? 0;
 		try {
 			const rows = conn
 				.prepare(
@@ -384,14 +404,14 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 					 ORDER BY id ASC
 					 LIMIT 64`,
 				)
-				.all(lastEntryId) as Array<{ id: number; conversation_id: number; record: string }>;
+				.all(cursor) as Array<{ id: number; conversation_id: number; record: string }>;
 			for (const row of rows) {
-				if (row.id > lastEntryId) lastEntryId = row.id;
+				if (pollCursor === null || row.id > pollCursor) pollCursor = row.id;
 				const ev = entryToMeshEvent(row);
-				if (ev) broadcast({ type: "mesh:event", event: ev });
+				if (ev) broadcast({ type: "mesh:event", event: ev }, row.id);
 			}
 		} catch {
-			// Ignore transient SQLite busy errors; next tick resumes from lastEntryId.
+			// Ignore transient SQLite busy errors; next tick resumes from pollCursor.
 		}
 	};
 
@@ -402,14 +422,17 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 		}
 		if (!heartbeatTimer) {
 			heartbeatTimer = setInterval(() => {
-				for (const res of clients) {
+				for (const res of clients.keys()) {
 					try {
 						res.write(": keepalive\n\n");
 					} catch {
 						clients.delete(res);
 					}
 				}
-				if (!clients.size) stopTimers();
+				if (!clients.size) {
+					stopTimers();
+					pollCursor = null;
+				}
 			}, HEARTBEAT_MS);
 			heartbeatTimer.unref?.();
 		}
@@ -461,12 +484,11 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 			});
 			const snap = snapshot();
 			res.write(`data: ${JSON.stringify({ type: "mesh:snapshot", ...snap })}\n\n`);
-			clients.add(res);
+			const wasEmpty = clients.size === 0;
+			clients.set(res, snap.lastEntryId);
+			if (wasEmpty) pollCursor = snap.lastEntryId;
 			startTimers();
-			req.on("close", () => {
-				clients.delete(res);
-				if (!clients.size) stopTimers();
-			});
+			req.on("close", () => dropClient(res));
 			return true;
 		}
 		return false;
@@ -475,6 +497,7 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 	const close = (): void => {
 		stopTimers();
 		clients.clear();
+		pollCursor = null;
 		try {
 			db?.close();
 		} catch {}

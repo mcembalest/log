@@ -210,4 +210,84 @@ describe("mesh-stream", () => {
 			cleanup();
 		}
 	});
+
+	it("keeps per-subscriber watermarks separate from broadcast pollCursor so concurrent snapshot() or new SSE clients never drop or duplicate packets", () => {
+		const { home, db, cleanup } = makeTempHome();
+		const mesh = createMeshStream({ home, pollMs: 60_000 });
+		try {
+			const insert = db.prepare("INSERT INTO entries (id, conversation_id, commit_seq, record) VALUES (?, ?, ?, ?)");
+			const packet = (id: number, text: string) =>
+				insert.run(
+					id,
+					17437,
+					id,
+					JSON.stringify({
+						kind: "log.third",
+						data: { from: 328368, by: 'artifact 328368 "Mesh"', kind: "ask", text, at: 1798390000000 + id * 1000 },
+					}),
+				);
+			const connectSse = () => {
+				const req = new EventEmitter() as IncomingMessage;
+				req.method = "GET";
+				const frames: any[] = [];
+				const res = {
+					writeHead: () => res,
+					write: (chunk: string) => {
+						const m = /^data:\s*(.+)\n\n$/.exec(chunk);
+						if (m) frames.push(JSON.parse(m[1]));
+						return true;
+					},
+				} as unknown as ServerResponse;
+				assert.equal(mesh.handle(req, res, new URL("http://localhost:4747/api/mesh/stream"), { json: () => {} }), true);
+				return { req, frames };
+			};
+
+			// Seed initial entry 10 and connect Client 1.
+			packet(10, "baseline-10");
+			const c1 = connectSse();
+			assert.equal(c1.frames.length, 1);
+			assert.equal(c1.frames[0].type, "mesh:snapshot");
+			assert.equal(c1.frames[0].lastEntryId, 10);
+
+			// Entry 11 arrives BEFORE poll(), followed by an intervening GET /api/mesh/snapshot AND a new Client 2 subscribing.
+			packet(11, "critical-11");
+			const midSnap = mesh.snapshot();
+			assert.equal(midSnap.lastEntryId, 11);
+
+			const c2 = connectSse();
+			assert.equal(c2.frames.length, 1);
+			assert.equal(c2.frames[0].type, "mesh:snapshot");
+			assert.equal(c2.frames[0].lastEntryId, 11);
+			assert.deepEqual(
+				c2.frames[0].events.map((e: any) => e.entryId),
+				[10, 11],
+			);
+
+			// Poll runs: Client 1 MUST receive entry 11 (not skipped by snapshot/c2), and Client 2 MUST NOT get a duplicate entry 11.
+			mesh.poll();
+			const c1EventsAfter11 = c1.frames.filter((f) => f.type === "mesh:event").map((f) => f.event.entryId);
+			const c2EventsAfter11 = c2.frames.filter((f) => f.type === "mesh:event").map((f) => f.event.entryId);
+			assert.deepEqual(c1EventsAfter11, [11]);
+			assert.deepEqual(c2EventsAfter11, []);
+
+			// Subsequent entry 12 arrives: BOTH clients receive entry 12 exactly once.
+			packet(12, "followup-12");
+			mesh.poll();
+			assert.deepEqual(
+				c1.frames.filter((f) => f.type === "mesh:event").map((f) => f.event.entryId),
+				[11, 12],
+			);
+			assert.deepEqual(
+				c2.frames.filter((f) => f.type === "mesh:event").map((f) => f.event.entryId),
+				[12],
+			);
+
+			c1.req.emit("close");
+			c2.req.emit("close");
+			assert.equal(mesh.clientCount(), 0);
+		} finally {
+			mesh.close();
+			cleanup();
+		}
+	});
 });
