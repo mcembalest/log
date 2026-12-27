@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(max-width: 600px)" srcset="../web/src/components/teach/thread-map-phone.svg">
-  <img alt="Human principals work through apps into Log, where requests, support, and context flow between threads over time" src="../web/src/components/teach/thread-map.svg">
+  <img alt="One human across devices and accounts accessing Log via browser web UI over Tailscale private mesh and opt-in scoped MCP, where Pi Durable defines thread histories and Rex defines the work multiplex" src="../web/src/components/teach/thread-map.svg">
 </picture>
 
 ## Principles
