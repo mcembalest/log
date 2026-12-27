@@ -222,30 +222,27 @@ const buildHtml = (): string => {
 		if (matches.length > 1) throw new Error("Duplicate heading in " + source + " — ## " + name);
 		return required(matches[0]?.slice(name.length), source + " — ## " + name);
 	}
-	// Only explicitly quoted lines can become narrative text. Never import the
-	// rest of a Markdown section as a fallback when a passage is missing.
-	function excerpts(md: string, name: string) {
+	// Only verified author prose paragraphs from README.md and docs/Log.md become narrative text.
+	// Provenance stays hidden in data-passage attributes and build-time checks — never quote boxes or "abridged excerpt" stamps.
+	function paragraphs(md: string, name: string) {
 		const lines = section(md, name)
-			.split("\n")
-			.filter((line) => line.startsWith("> "))
-			.map((line) => line.slice(2));
-		if (!lines.length) throw new Error("Expected a > quote in " + (md === design ? "docs/Log.md" : "README.md") + " under ## " + name);
+			.trim()
+			.split(/\n\n+/)
+			.map((p) => p.trim())
+			.filter((p) => p && !p.startsWith("<") && !p.startsWith("![") && !p.startsWith("- ") && !p.startsWith("|") && !p.startsWith("```") && !p.startsWith("["));
+		if (!lines.length) throw new Error("Expected prose paragraph in " + (md === design ? "docs/Log.md" : "README.md") + " under ## " + name);
 		return lines;
 	}
-	const quote = (text: string, lead = false) => {
-		const raw = required(text, "author excerpt");
-		const abridged = raw.startsWith("…") || raw.endsWith("…");
-		const attrs = [
-			lead ? 'class="lead"' : "",
-			abridged ? 'data-abridged="true" aria-label="Abridged author excerpt"' : "",
-		]
-			.filter(Boolean)
-			.join(" ");
-		return `<blockquote${attrs ? " " + attrs : ""}>${esc(raw)}</blockquote>`;
+	const prose = (text: string, lead = false) => {
+		const raw = required(text, "author prose");
+		const { passage: p } = proseProvenance(raw);
+		const cls = lead ? "lead prose" : "prose";
+		const attr = p ? ` data-passage="${esc(p.id)}"` : "";
+		return `<p class="${cls}"${attr}>${esc(raw)}</p>`;
 	};
 	const passage = (name: string) =>
-		excerpts(design, name)
-			.map((text) => quote(text))
+		paragraphs(design, name)
+			.map((text) => prose(text))
 			.join("\n");
 	const [intro, opening, diagram] = readme
 		.split(/^## /m)[0]
@@ -258,12 +255,17 @@ const buildHtml = (): string => {
 			?? diagram?.match(/<img\s+[^>]*src="web\/src\/components\/teach\/thread-map\.svg"[^>]*alt="([^"]+)"/)?.[1],
 		"README thread map",
 	);
-	const map = `<figure><picture><source media="(max-width: 600px)" srcset="${svg("web/src/components/teach/thread-map-phone.svg")}"><img alt="${esc(alt)}" src="${svg("web/src/components/teach/thread-map.svg")}"></picture></figure>`;
-	const threads = required(opening?.match(/^> (.+)$/)?.[1], "README opening quote");
-	const [rooms, codeIntro] = excerpts(readme, "How it works");
-	required(codeIntro, "README.md — second quote under ## How it works");
-	const [threadIntro, workerIntro] = excerpts(design, "Models and workers");
-	required(workerIntro, "docs/Log.md — second quote under ## Models and workers");
+	const map = `<figure class="hero-figure"><img alt="${esc(alt)}" src="${svg("web/src/components/teach/thread-map.svg")}"></figure>`;
+	const threads = required(opening, "README opening prose");
+	const [rooms, codeIntro] = paragraphs(readme, "How it works");
+	required(codeIntro, "README.md — second paragraph under ## How it works");
+	const [roomsPrinciples, roomsOuter, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
+	const [harnessTension, proactiveGoal, hiddenDetail] = paragraphs(design, "Work and decisions");
+	required(harnessTension, "docs/Log.md — harness tension under ## Work and decisions");
+	required(proactiveGoal, "docs/Log.md — proactive goal under ## Work and decisions");
+	required(hiddenDetail, "docs/Log.md — hidden detail under ## Work and decisions");
+	const deepFig = (summary: string, inner: string, id?: string) =>
+		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
 	const linked = (line: string) => esc(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
@@ -296,22 +298,11 @@ const buildHtml = (): string => {
 		"Introduction",
 		`
  <p class="lead">${esc(required(intro, "README introduction"))}</p>
- ${quote(threads)}
+ ${prose(threads)}
  ${map}
  ${heading("workspace", "How it works")}
- ${quote(rooms)}
- ${quote(codeIntro)}
- ${circuitFig("fig-intro", CIRCUITS.pilot)}
- ${heading("explore", "Explore the docs")}
- <div class="links">
- <a href="#system-map">System map</a>
- <a href="#quickstart">Quickstart</a>
- <a href="#architecture">Architecture</a>
- <a href="#codemode">Code Mode<span>Circuits parsed from scripts</span></a>
- <a href="#models">Models and workers</a>
- <a href="#config-reference">Configuration <span>${entries.length} settings</span></a>
- <a href="#module-reference">Module reference <span>${count} modules</span></a>
- </div>`,
+ ${prose(rooms)}
+ ${prose(codeIntro)}`,
 		"README.md",
 	);
 	page(
@@ -321,13 +312,7 @@ const buildHtml = (): string => {
 		`
  ${wholeFigure(repo)}
  ${renderSystemMapTable(knownAnchors)}
- ${source("scripts/docs/capabilities.ts")}
- <div class="links">
- <a href="#view-thread-worker">Thread ↔ Worker</a>
- <a href="#view-pi-vs-durable">Pi vs Pi Durable</a>
- <a href="#view-room-artifact">Room ↔ Artifact</a>
- <a href="#view-mcp-rex-tailscale">MCP / Rex / Tailscale</a>
- </div>`,
+ ${source("scripts/docs/capabilities.ts")}`,
 		"scripts/docs/capabilities.ts",
 	);
 	page(
@@ -341,7 +326,14 @@ const buildHtml = (): string => {
  ${heading("open", "Open Log")}
  <p>${linked(quick.split("\n").at(-1)!)}</p>
  ${heading("runtime", "Running your own")}
- <table><tbody>${runtime}</tbody></table>${source("docs/Log.md")}`,
+ <table><tbody>${runtime}</tbody></table>
+ ${deepFig(
+		"Reaching the server and keeping it up (MCP, Rex, Tailscale)",
+		`<span id="view-mcp-rex-tailscale"></span>` +
+			teachFigure(teachFig["services-in"], "services-in", repo, "Localhost or private proxy to log.server, with sandboxed embed frames.") +
+			teachFigure(teachFig["services-up"], "services-up", repo, "Watchdog checks /api/health and beats to an optional dead-man worker."),
+	)}
+ ${source("docs/Log.md")}`,
 		"README.md",
 	);
 	page(
@@ -349,28 +341,25 @@ const buildHtml = (): string => {
 		"architecture",
 		"Architecture",
 		`
- ${map}
+ ${prose(roomsPrinciples, true)}
  ${heading("rooms", "Rooms and threads")}
- ${passage("Rooms and threads")}
- ${heading("view-room-artifact", "Room ↔ Artifact")}
- ${teachFigure(teachFig.artifacts, "artifacts", repo, "An artifact’s thread writes its versions; its home is one room, whose home is the main chat, and a flag climbs that tree a room at a time.")}
+ ${prose(roomsOuter)}
+ ${prose(roomsSingle)}
+ <span id="view-room-artifact"></span>
+ ${teachFigure(teachFig.artifacts, "artifacts", repo, "One home room per artifact; references and flags cross the room tree.")}
  ${heading("thread-map", "How threads work together")}
- ${passage("How threads work together")}
- ${heading("view-thread-worker", "Thread ↔ Worker")}
- ${teachFigure(teachFig.workers, "workers", repo, "A thread runs a job: runner.ts gives Claude the prompt and writes the record, Claude commits to job/<id>, and the thread lands it on main.")}
- ${teachFigure(teachFig.job, "job", repo, "The same job as a journey, top to bottom: written, started, run contained, recorded, reported back as a note, landed.")}
- ${heading("history", "History and context")}
- ${passage("History and context")}
- ${heading("view-pi-vs-durable", "Pi vs Pi Durable")}
- ${teachFigure(teachFig.memory, "memory", repo, "What a thread has in mind each turn, and where it comes from: rows of log.sqlite, written back by the thread and corrected from the Memory window.")}
- ${teachFigure(teachFig.message, "message", repo, "A message as a durable turn: the server takes it, recall adds what was said before, the thread’s turn runs its tools and mail, and the answer streams back.")}
- ${heading("view-mcp-rex-tailscale", "MCP / Rex / Tailscale")}
- ${teachFigure(teachFig["services-in"], "services-in", repo, "Reaching the server: locally or over an optional private proxy to log.server, while artifact frames load from the isolated embed origin.")}
- ${teachFigure(teachFig["services-up"], "services-up", repo, "Keeping it up: the watchdog asks /api/health every minute and beats to an optional dead-man worker, which alerts the user after 15 silent minutes.")}
- ${heading("principles", "Principles")}
- ${passage("Principles")}
- ${heading("decisions", "Who decides")}
- ${passage("Who decides")}
+ ${prose(roomsMail)}
+ <span id="view-thread-worker"></span>
+ ${teachFigure(teachFig.workers, "workers", repo, "Threads dispatch contained jobs and land verified commits on main.")}
+ ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "Written, started, contained, recorded, reported back, landed."))}
+ ${heading("history", "History and memory")}
+ ${passage("History and memory")}
+ <span id="view-pi-vs-durable"></span>
+ ${teachFigure(teachFig.message, "message", repo, "Durable turn execution: recall, tools, mail, and streamed reply over log.sqlite.")}
+ ${deepFig("What enters a turn from log.sqlite", teachFigure(teachFig.memory, "memory", repo, "Rows of log.sqlite assembled into each turn and updated by the thread."))}
+ ${heading("decisions", "Work and decisions")}
+ ${prose(harnessTension)}
+ ${prose(hiddenDetail)}
  ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
 		"docs/Log.md",
 	);
@@ -379,37 +368,31 @@ const buildHtml = (): string => {
 		"codemode",
 		"Code Mode",
 		`
- ${quote(codeIntro, true)}
+ ${prose(codeIntro, true)}
  ${passage("Code Mode")}
  ${heading("codemode-context-boundary", "The context boundary")}
  ${circuitFig("fig-boundary", CIRCUITS.boundary)}
- ${source("harness/codemode.ts")}
  ${heading("codemode-parallel", "Scatter, gather and reduce")}
  ${circuitFig("fig-parallel", CIRCUITS.parallel)}
- ${source("web/src/lib/js-dataflow.ts")}
- ${heading("codemode-sql", "SQL inside JavaScript")}
- ${circuitFig("fig-sql", CIRCUITS.sql)}
- ${source("harness/sql.ts")}
- ${heading("codemode-system-one", "System One: typed questions")}
- ${circuitFig("fig-sys1", CIRCUITS.sys1)}
- ${source("harness/codemode.ts")}
- ${heading("classify", "models.classify & models.complete")}
- ${circuitFig("fig-classify", classifySpec(example))}
- ${block(exampleFile, example)}
- ${source(exampleFile)}
  ${heading("codemode-branch", "Escalate only uncertain cases")}
  ${circuitFig("fig-branch", CIRCUITS.branch)}
- ${source("harness/llm-query.ts")}
- ${heading("codemode-recursive", "Recursive sub-calls")}
- ${circuitFig("fig-recursive", CIRCUITS.recursive)}
- ${source("harness/llm-query.ts")}
  ${heading("codemode-replay", "Durable execution and replay")}
  ${circuitFig("fig-replay", CIRCUITS.replay)}
+ ${deepFig(
+		"More circuits: SQL, System One, recursive sub-calls, and parsed example",
+		`<h3 id="codemode-sql">SQL inside JavaScript</h3>` +
+			circuitFig("fig-sql", CIRCUITS.sql) +
+			`<h3 id="codemode-system-one">System One: typed questions</h3>` +
+			circuitFig("fig-sys1", CIRCUITS.sys1) +
+			`<h3 id="classify">models.classify &amp; models.complete</h3>` +
+			circuitFig("fig-classify", classifySpec(example)) +
+			block(exampleFile, example) +
+			`<h3 id="codemode-recursive">Recursive sub-calls</h3>` +
+			circuitFig("fig-recursive", CIRCUITS.recursive) +
+			`<span id="codemode-live-wiring"></span><h3 id="codemode-pilot">Parsed from a script</h3>` +
+			(CIRCUIT_FIGS.push({ id: "pilot-codemode", spec: CIRCUITS.pilot, scheme: "secondary" }), codemodeFigure(repo, "secondary")),
+	)}
  ${source("harness/codemode.ts")}
- <span id="codemode-live-wiring"></span>
- ${heading("codemode-pilot", "Parsed from a script")}
- ${(CIRCUIT_FIGS.push({ id: "pilot-codemode", spec: CIRCUITS.pilot, scheme: "secondary" }), codemodeFigure(repo, "secondary"))}
- ${source("scripts/docs/pilot.ts")}
  ${related(`<a href="#cfg-codemode">${esc(GROUPS.codemode.label)}</a>`, `<a href="${repo}/blob/main/web/src/components/Codemode.tsx">Codemode.tsx</a>`)}`,
 		"scripts/docs/pilot.ts",
 	);
@@ -418,12 +401,12 @@ const buildHtml = (): string => {
 		"activity",
 		"Activity and plugins",
 		`
- ${quote(excerpts(design, "Activity and plugins")[0], true)}
+ ${prose(proactiveGoal, true)}
  ${heading("mute", "Global activity")}
- ${esc(sanitizeDoc(GROUPS.activity.help))}
+ <p class="prose">${esc(sanitizeDoc(GROUPS.activity.help))}</p>
  ${related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>')}
  ${heading("plugins", "Plugins")}
- <p><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
+ <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
  <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>`,
 		"server/activity.ts",
 	);
@@ -432,12 +415,11 @@ const buildHtml = (): string => {
 		"models",
 		"Models and workers",
 		`
- ${quote(threadIntro, true)}
+ ${prose(harnessTension, true)}
  ${heading("thread-models", "Thread models")}
  ${related(`<a href="#threads.model">${esc(sanitizeDoc(GROUPS.threads.help))}</a>`, `<a href="#cfg-backup">${esc(GROUPS.backup.label)}</a>`)}
  <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
  ${heading("worker-models", "Worker and nightly models")}
- ${quote(workerIntro)}
  ${related(`<a href="#cfg-workers">${esc(GROUPS.workers.label)}</a>`, `<a href="#cfg-nightly">${esc(GROUPS.nightly.label)}</a>`)}
  <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>
  ${source("harness/drivers.ts")}`,
@@ -542,30 +524,11 @@ ${read("web/src/components/circuit-styles.css")}</style><noscript><style>main se
 `;
 };
 
-const html = buildHtml().replace(/[ \t]+$/gm, "");
-const mapSvg = codemodeMapSvg();
-const check = process.argv.includes("--check");
-// Keep deep links valid as the schema, modules and guide content change.
-const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
-const targets = new Set<string>();
-for (const id of ids) {
-	if (targets.has(id)) throw new Error("Duplicate docs anchor: #" + id);
-	targets.add(id);
-}
-for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
-	if (!targets.has(id)) throw new Error("Missing docs anchor: " + id);
-}
-const outputs: { path: string; content: string }[] = [
-	{ path: CODEMODE_SVG_OUT, content: mapSvg },
-	{ path: OUT, content: html },
-];
-
 // ---- --check: every invariant the docs keep, here rather than in a separate test file ----
 
-// Quote provenance: every "> " line in README.md and docs/Log.md is the user's own words, an exact contiguous excerpt of
-// one canonical passage, each passage quoted at most once. An excerpt marks what it trims with … at that end, keeps
-// every substantive qualifier (modality, conditions) and a question stays a question. Omission is allowed; paraphrase,
-// reordering and silent trims are not. Never edit a quote to pass: fix the excerpt from its passage.
+// Hidden provenance: every narrative paragraph in README.md and docs/Log.md is the user's own words, an exact
+// contiguous word sequence of one canonical passage, each passage used at most once, keeping every substantive
+// qualifier and keeping questions as questions. Omission is allowed; paraphrase, reordering and visible quote chrome are not.
 interface CanonicalPassage {
 	id: string;
 	original: string;
@@ -660,75 +623,135 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["Often", "would prefer"],
 	},
 ];
-// The passage a quote faithfully excerpts, or why it doesn't.
-function quoteProvenance(quote: string, passages: readonly CanonicalPassage[] = CANONICAL_PUBLIC_PASSAGES): { passage?: CanonicalPassage; error?: string } {
-	const hasLeading = quote.startsWith("…");
-	const hasTrailing = quote.endsWith("…");
-	const core = quote.replace(/^…/, "").replace(/…$/, "");
-	if (!core) return { error: "quote must not be empty" };
-	const matches = passages.filter((p) => p.original.includes(core));
+// Hidden provenance check: every narrative paragraph in README.md and docs/Log.md must be an exact contiguous
+// word sequence of a canonical passage (allowing only sentence-initial capitalization and optional terminal period).
+// Paraphrase, reordering, dropped qualifiers, and visible quote/ellipsis chrome are rejected.
+function proseProvenance(text: string, passages: readonly CanonicalPassage[] = CANONICAL_PUBLIC_PASSAGES): { passage?: CanonicalPassage; error?: string } {
+	const raw = text.trim();
+	if (!raw) return { error: "prose paragraph must not be empty" };
+	if (raw.startsWith("…") || raw.endsWith("…")) return { error: `prose paragraph must not carry editorial ellipses: ${raw}` };
+	// Allow sentence-initial capitalization (first char only) and optional added terminal period for subtractive cuts.
+	const coreNoPeriod = raw.endsWith(".") ? raw.slice(0, -1) : raw;
+	const candidates = [
+		raw,
+		coreNoPeriod,
+		raw[0].toLowerCase() + raw.slice(1),
+		coreNoPeriod[0].toLowerCase() + coreNoPeriod.slice(1),
+	];
+	const matches = passages.filter((p) => candidates.some((c) => c.length > 0 && p.original.includes(c)));
 	if (matches.length !== 1)
 		return {
 			error: matches.length
-				? `quote ambiguously matches multiple canonical passages (${matches.map((m) => m.id).join(", ")}): ${core}`
-				: `quote is not an exact contiguous substring of any canonical passage: ${core}`,
+				? `prose ambiguously matches multiple canonical passages (${matches.map((m) => m.id).join(", ")}): ${raw}`
+				: `prose is not an exact contiguous substring of any canonical passage: ${raw}`,
 		};
 	const passage = matches[0];
-	const start = passage.original.indexOf(core);
-	const trimmedStart = start > 0;
-	const trimmedEnd = start + core.length < passage.original.length;
-	if (hasLeading !== trimmedStart) return { error: `quote (${passage.id}) leading ellipsis mismatch (trimmedStart=${trimmedStart}): ${quote}` };
-	if (hasTrailing !== trimmedEnd) return { error: `quote (${passage.id}) trailing ellipsis mismatch (trimmedEnd=${trimmedEnd}): ${quote}` };
-	for (const q of passage.requiredQualifiers ?? []) if (!core.includes(q)) return { error: `abridged quote (${passage.id}) dropped substantive qualifier "${q}": ${quote}` };
-	if (passage.isQuestion && !core.endsWith("?")) return { error: `abridged question (${passage.id}) must remain a question instead of converting into an imperative: ${quote}` };
+	const matched = candidates.find((c) => c.length > 0 && passage.original.includes(c))!;
+	// Ensure cut aligns on word boundaries (never mid-word slicing).
+	const idx = passage.original.indexOf(matched);
+	const beforeChar = idx > 0 ? passage.original[idx - 1] : " ";
+	const afterChar = idx + matched.length < passage.original.length ? passage.original[idx + matched.length] : " ";
+	if (/[A-Za-z0-9]/.test(beforeChar) || /[A-Za-z0-9]/.test(afterChar)) {
+		return { error: `prose (${passage.id}) slices mid-word: ${raw}` };
+	}
+	for (const q of passage.requiredQualifiers ?? []) {
+		if (!matched.toLowerCase().includes(q.toLowerCase())) {
+			return { error: `prose (${passage.id}) dropped substantive qualifier "${q}": ${raw}` };
+		}
+	}
+	if (passage.isQuestion && !matched.endsWith("?")) {
+		return { error: `prose question (${passage.id}) must remain a question instead of converting into an imperative: ${raw}` };
+	}
 	return { passage };
 }
+
+const html = buildHtml().replace(/[ \t]+$/gm, "");
+const mapSvg = codemodeMapSvg();
+const check = process.argv.includes("--check");
+// Keep deep links valid as the schema, modules and guide content change.
+const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+const targets = new Set<string>();
+for (const id of ids) {
+	if (targets.has(id)) throw new Error("Duplicate docs anchor: #" + id);
+	targets.add(id);
+}
+for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
+	if (!targets.has(id)) throw new Error("Missing docs anchor: " + id);
+}
+const outputs: { path: string; content: string }[] = [
+	{ path: CODEMODE_SVG_OUT, content: mapSvg },
+	{ path: OUT, content: html },
+];
+
 function quoteProblems(): string[] {
 	const out: string[] = [];
-	const quotes = ["README.md", "docs/Log.md"].flatMap((f) =>
-		read(f)
-			.replace(/\r\n/g, "\n")
-			.split("\n")
-			.filter((line) => line.startsWith("> "))
-			.map((line) => ({ f, q: line.slice(2).trim() })),
-	);
-	if (!quotes.length) out.push("README.md and docs/Log.md: no canonical quote left");
+	const extractAuthorProse = (file: string, sections: string[]): { f: string; q: string }[] => {
+		const md = read(file).replace(/\r\n/g, "\n");
+		const res: { f: string; q: string }[] = [];
+		if (file === "README.md") {
+			const top = md.split(/^## /m)[0].replace(/^# Log\s+/, "").trim().split(/\n\n+/);
+			if (top[1]) res.push({ f: file, q: top[1].trim() });
+		}
+		for (const name of sections) {
+			const part = md.split(/^## /m).find((s) => s.startsWith(name + "\n"));
+			if (!part) continue;
+			for (const p of part.slice(name.length).trim().split(/\n\n+/)) {
+				const t = p.trim();
+				if (!t || t.startsWith("<") || t.startsWith("![") || t.startsWith("- ") || t.startsWith("|") || t.startsWith("```") || t.startsWith("[")) continue;
+				res.push({ f: file, q: t });
+			}
+		}
+		return res;
+	};
+	const items = [
+		...extractAuthorProse("README.md", ["How it works"]),
+		...extractAuthorProse("docs/Log.md", ["Rooms and threads", "History and memory", "Code Mode", "Work and decisions"]),
+	];
+	if (!items.length) out.push("README.md and docs/Log.md: no canonical author prose left");
+	// Reject visible blockquote / abridged excerpt chrome across docs sources and output.
+	for (const f of ["README.md", "docs/Log.md"]) {
+		if (/^> /m.test(read(f))) out.push(`${f}: remove > blockquote chrome; arrange author prose as ordinary paragraphs`);
+	}
+	if (html.includes("<blockquote") || html.includes("abridged excerpt") || html.includes("data-abridged")) {
+		out.push("docs/index.html: remove blockquote and abridged-excerpt chrome");
+	}
 	const seen = new Map<string, string>();
-	for (const { f, q } of quotes) {
-		const { passage, error } = quoteProvenance(q);
+	for (const { f, q } of items) {
+		const { passage, error } = proseProvenance(q);
 		if (error) out.push(`${f}: ${error}`);
 		if (!passage) continue;
-		if (seen.has(passage.id)) out.push(`${f}: canonical passage "${passage.id}" is quoted more than once across README.md and docs/Log.md`);
+		if (seen.has(passage.id)) out.push(`${f}: canonical passage "${passage.id}" is used more than once across README.md and docs/Log.md`);
 		seen.set(passage.id, f);
 	}
 	if (seen.has("mail-drop-question")) out.push("the redundant question excerpt mail-drop-question should stay omitted");
-	// The guard itself: it must reject a paraphrase, an unmarked trim, a dropped qualifier and a question made an order.
+	if (seen.has("harmony-rexcel-artifacts-todos")) out.push("harmony-rexcel-artifacts-todos should stay omitted");
+	// Self-test the provenance guard against paraphrases, ellipses, dropped qualifiers, and questions turned imperative.
 	const rejects: [string, RegExp][] = [
-		["…drop a message into the artifact thread…", /dropped substantive qualifier|must remain a question/],
-		["…all organs would be designed with ‘orient, select, coordinate, adapt, record’…", /dropped substantive qualifier "Ideally"/],
-		["rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread", /leading ellipsis mismatch/],
+		["Drop a message into the artifact thread.", /dropped substantive qualifier|must remain a question/],
+		["All organs would be designed with ‘orient, select, coordinate, adapt, record’.", /dropped substantive qualifier "Ideally"/],
+		["…rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread", /must not carry editorial ellipses/],
 		["Context should be short-term active working memory", /not an exact contiguous substring/],
 	];
-	for (const [q, want] of rejects) if (!want.test(quoteProvenance(q).error ?? "")) out.push(`quote guard: accepted or misjudged ${JSON.stringify(q)} (want ${want})`);
-	if (quoteProvenance(CANONICAL_PUBLIC_PASSAGES[0].original).error) out.push("quote guard: rejected a whole canonical passage");
+	for (const [q, want] of rejects) if (!want.test(proseProvenance(q).error ?? "")) out.push(`prose guard: accepted or misjudged ${JSON.stringify(q)} (want ${want})`);
+	if (proseProvenance(CANONICAL_PUBLIC_PASSAGES[0].original).error) out.push("prose guard: rejected a whole canonical passage");
 	return out;
 }
 
-// README.md shows the thread map (desktop + 390px phone) and the generated Code Mode map, by those exact paths, with no middot chains.
+// README.md uses the SAME landscape thread-map.svg across all viewports (no portrait phone swap) and pairs docs/codemode-map.svg.
 function readmeProblems(): string[] {
 	const readme = read("README.md");
 	const out: string[] = [];
 	if (!readme.includes("web/src/components/teach/thread-map.svg")) out.push("README.md must render web/src/components/teach/thread-map.svg");
-	if (!readme.includes("web/src/components/teach/thread-map-phone.svg")) out.push("README.md must render web/src/components/teach/thread-map-phone.svg for mobile");
-	for (const p of ["web/src/components/teach/thread-map.svg", "web/src/components/teach/thread-map-phone.svg"]) {
-		if (!existsSync(join(ROOT, p))) {
-			out.push(`${p} is missing (README.md, docs/Log.md and lessons.tsx use it)`);
-			continue;
-		}
-		const raw = read(p);
+	if (readme.includes("thread-map-phone.svg")) out.push("README.md must use the landscape thread-map.svg on all viewports (no portrait phone swap)");
+	const heroPath = "web/src/components/teach/thread-map.svg";
+	if (!existsSync(join(ROOT, heroPath))) {
+		out.push(`${heroPath} is missing`);
+	} else {
+		const raw = read(heroPath);
 		for (const retired of ["PWA", "LogGPT", "LogClaude"]) {
-			if (new RegExp(`\\b${retired}\\b`).test(raw)) out.push(`${p}: contains retired label "${retired}"`);
+			if (new RegExp(`\\b${retired}\\b`).test(raw)) out.push(`${heroPath}: contains retired label "${retired}"`);
 		}
+		if (!raw.includes("M420 280H280V140H0V0H420V280Z")) out.push(`${heroPath}: must use the official unmodified Earendil Pi mark`);
 	}
 	if (!readme.includes("(docs/codemode-map.svg)")) out.push("README.md must render the generated docs/codemode-map.svg");
 	if (readme.includes("·")) out.push("README.md must not use middot separator chains");

@@ -502,23 +502,56 @@ tr:target {
 h2:target a {
 	color: var(--accent);
 }
-blockquote {
-	margin: 1.3em 0;
-	padding-left: 1em;
-	border-left: 2px solid var(--accent);
+.prose {
+	max-width: 65ch;
+	margin: 1.15em 0;
+	line-height: 1.72;
+	color: var(--ink);
 }
-blockquote[data-abridged="true"]::after {
-	content: "abridged excerpt";
-	display: block;
-	margin-top: 4px;
-	font-size: 11px;
-	letter-spacing: 0.04em;
-	text-transform: uppercase;
+.lead.prose {
 	color: var(--muted);
 }
-blockquote.lead {
-	border: 0;
+.hero-figure {
+	margin: 24px 0 32px;
 	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: #ffffff;
+	overflow: hidden;
+}
+.hero-figure img {
+	display: block;
+	width: 100%;
+	height: auto;
+	max-width: 100%;
+}
+.deep-figure {
+	margin: 18px 0 24px;
+	border-top: 1px solid var(--line);
+	padding-top: 12px;
+}
+.deep-figure > summary {
+	font-size: 14px;
+	font-weight: 550;
+	color: var(--muted);
+	list-style: none;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.deep-figure > summary::-webkit-details-marker {
+	display: none;
+}
+.deep-figure > summary::before {
+	content: "▸";
+	font-size: 12px;
+	color: var(--accent);
+}
+.deep-figure[open] > summary::before {
+	content: "▾";
+}
+.deep-figure > summary:hover {
+	color: var(--ink);
 }
 .table-scroll {
 	overflow-x: auto;
