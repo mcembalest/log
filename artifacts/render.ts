@@ -2,6 +2,7 @@ import { readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
+import { parseArtifactScheme } from "../web/src/lib/artifact-scheme.ts";
 import { MEDIA_OBSERVER_SCRIPT } from "../web/src/lib/media-use.ts";
 
 // ---- Rendering: our own bundle, esbuild, Tailwind ----
@@ -58,8 +59,12 @@ const script = (s: string): string => JSON.stringify(s).replace(/</g, "\\u003c")
 // No network: scripts, styles, images, fonts and media come from the page itself or our bundle; fetch and the like go nowhere.
 const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob: ${ORIGIN}; style-src 'unsafe-inline' ${ORIGIN}; img-src data: blob: ${ORIGIN}; font-src data: ${ORIGIN}; media-src data: blob: ${ORIGIN}; worker-src blob:; connect-src 'none'">`;
 // Live root visual identity sync: loads /api/visual/tokens.css on initial paint and updates in-place on postMessage.
-const VISUAL_SYNC = `<link id="log-visual-tokens" rel="stylesheet" href="${ORIGIN}/api/visual/tokens.css"><style id="log-visual-live"></style><script>(()=>{const r=document.documentElement;addEventListener("message",(e)=>{const d=e.data;if(!d||typeof d!=="object")return;if(d.type==="log:visual"){if(typeof d.css==="string"){const s=document.getElementById("log-visual-live");if(s)s.textContent=d.css;}if(typeof d.layout==="string")r.dataset.visualLayout=d.layout;if(typeof d.density==="string")r.dataset.visualDensity=d.density;}else if(d.type==="log:theme"){r.classList.toggle("dark",!!d.dark);r.dataset.theme=d.dark?"dark":"light";}})})()</script>`;
-const BASE = `${CSP}<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${VISUAL_SYNC}${MEDIA_OBSERVER_SCRIPT}<style>:where(html,body){min-height:100%}body{margin:0}</style>`;
+// Emitted after compiled Tailwind/index.css so root visual tokens and [data-scheme] scopes win over default shadcn
+// variables while still allowing author styles in <head> or inline Tailwind classes to override cleanly.
+const VISUAL_SYNC = `<link id="log-visual-tokens" rel="stylesheet" href="${ORIGIN}/api/visual/tokens.css"><style id="log-visual-live"></style><script>(()=>{const r=document.documentElement;addEventListener("message",(e)=>{const d=e.data;if(!d||typeof d!=="object")return;if(d.type==="log:visual"){if(typeof d.css==="string"){const s=document.getElementById("log-visual-live");if(s)s.textContent=d.css;}if(typeof d.layout==="string")r.dataset.visualLayout=d.layout;if(typeof d.density==="string")r.dataset.visualDensity=d.density;if(typeof d.scheme==="string"&&/^[a-z0-9][a-z0-9-]{0,47}$/.test(d.scheme))r.dataset.activeScheme=d.scheme;}else if(d.type==="log:theme"){r.classList.toggle("dark",!!d.dark);r.dataset.theme=d.dark?"dark":"light";}})})()</script>`;
+const BASE_HEAD = `${CSP}<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">`;
+const BASE_TAIL = `${VISUAL_SYNC}${MEDIA_OBSERVER_SCRIPT}<style>:where(html,body){min-height:100%}body{margin:0}</style>`;
+const BASE = `${BASE_HEAD}${BASE_TAIL}`;
 // Errors show in the frame and go to the view (artifact:error), so a broken version says why.
 const ERRORS = `<script>(()=>{const show=(m)=>{parent.postMessage({type:"artifact:error",message:String(m)},"*");const p=document.createElement("pre");p.style.cssText="margin:0;padding:12px;color:#c00;white-space:pre-wrap;font:12px ui-monospace,monospace";p.textContent=String(m);document.body.prepend(p)};addEventListener("error",(e)=>show(e.error?.stack||e.message));addEventListener("unhandledrejection",(e)=>show(e.reason?.stack||e.reason))})()</script>`;
 
@@ -124,7 +129,10 @@ export const makeRenderer = (dir: string) => {
 				"tw-animate-css": join(web(dir), "tw-animate-css", "dist", "tw-animate.css"),
 				"shadcn/tailwind.css": join(web(dir), "shadcn", "dist", "tailwind.css"),
 			};
-			themed = await compile(await readFile(join(src, "index.css"), "utf8"), {
+			// Lower top-level :root and .dark token blocks to zero specificity so /api/visual/tokens.css
+			// (:where(:root), :where([data-scheme])) and live log:visual updates override shadcn defaults cleanly.
+			const indexCss = (await readFile(join(src, "index.css"), "utf8")).replace(/^(:root|\.dark)\s*\{/gm, ":where($1) {");
+			themed = await compile(indexCss, {
 				base: src,
 				loadStylesheet: async (id) => {
 					const path = files[id];
@@ -158,7 +166,9 @@ export const makeRenderer = (dir: string) => {
 			}
 			const flow = /["']@xyflow\/react["']|["']reactflow["']/.test(source) ? `<link rel="stylesheet" href="${ORIGIN}/artifact-runtime/xyflow.css">` : "";
 			const dark = USES_UI.test(source) ? DARK : "";
-			return `<!doctype html><html><head>${BASE}${dark}${importMap()}${flow}<style>${await css(source, "tsx")}</style>${ERRORS}</head><body><div id="root"></div><script type="module">
+			const scheme = parseArtifactScheme("react", source);
+			const htmlOpen = scheme ? `<html data-scheme="${scheme}">` : "<html>";
+			return `<!doctype html>${htmlOpen}<head>${BASE_HEAD}${dark}${importMap()}${flow}<style>${await css(source, "tsx")}</style>${BASE_TAIL}${ERRORS}</head><body><div id="root"></div><script type="module">
 const url = URL.createObjectURL(new Blob([${script(code)}], { type: "text/javascript" }));
 const [{ createElement }, { createRoot }, m] = await Promise.all([import("react"), import("react-dom/client"), import(url)]);
 if (typeof m.default !== "function") throw new Error("The artifact has no default export (a React component).");
@@ -166,11 +176,23 @@ createRoot(document.getElementById("root")).render(createElement(m.default));
 </script></body></html>`;
 		}
 		if (type === "html") {
-			const head = `${BASE}${importMap()}<style>${await css(source, "html")}</style>${ERRORS}`;
-			return /<head[^>]*>/i.test(source) ? source.replace(/<head[^>]*>/i, (h) => h + head) : `<!doctype html><html><head>${head}</head><body>${source}</body></html>`;
+			const scheme = parseArtifactScheme("html", source);
+			const head = `${BASE_HEAD}${importMap()}<style>${await css(source, "html")}</style>${BASE_TAIL}${ERRORS}`;
+			if (/<head[^>]*>/i.test(source)) {
+				let doc = source.replace(/<head[^>]*>/i, (h) => h + head);
+				if (scheme && /<html\b[^>]*>/i.test(doc) && !/<html\b[^>]*\bdata-scheme\s*=/i.test(doc)) {
+					doc = doc.replace(/<html\b([^>]*)>/i, `<html$1 data-scheme="${scheme}">`);
+				}
+				return doc;
+			}
+			const htmlOpen = scheme ? `<html data-scheme="${scheme}">` : "<html>";
+			return `<!doctype html>${htmlOpen}<head>${head}</head><body>${source}</body></html>`;
 		}
-		if (type === "svg")
-			return `<!doctype html><html><head>${BASE}<style>body{display:grid;place-items:center;min-height:100vh}svg{max-width:100%;height:auto}</style></head><body>${source}</body></html>`;
+		if (type === "svg") {
+			const scheme = parseArtifactScheme("svg", source);
+			const htmlOpen = scheme ? `<html data-scheme="${scheme}">` : "<html>";
+			return `<!doctype html>${htmlOpen}<head>${BASE_HEAD}${BASE_TAIL}<style>body{display:grid;place-items:center;min-height:100vh}svg{max-width:100%;height:auto}</style></head><body>${source}</body></html>`;
+		}
 		return undefined; // markdown and code render in the view itself
 	};
 	return { frame };

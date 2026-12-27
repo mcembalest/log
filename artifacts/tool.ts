@@ -242,8 +242,9 @@ const ACTIONS = ["create", "update", "read", "delete", "tell", "room", "move", "
 
 // Detailed reference kept out of every turn's direct tool schema; loaded on demand via pi-durable 1.10 api("log_artifacts").
 export const ARTIFACT_INSTRUCTIONS =
-	"Types: react (TSX default export; may import react, lucide-react, @xyflow/react, elkjs, @/components/ui/<name>, cn from @/lib/utils; Tailwind works), " +
+	"Types: react (TSX default export; may import react, lucide-react, @xyflow/react, elkjs, @log/ui, @/design-kit, @/components/ui/<name>, cn from @/lib/utils; Tailwind works), " +
 	"html (whole page; Tailwind works), markdown, svg, code. No network.\n" +
+	"Visual schemes: artifacts inherit Log's primary root visual scheme automatically via tokens (--surface, --surface-2, --fg, --muted, --border, --accent, --accent-ink, --alert, --viz-1..7). Opt any figure/section into another registered scheme (e.g. secondary) with data-scheme=\"secondary\", or opt a whole artifact in via frontmatter `scheme: secondary` (markdown), `// @scheme: secondary` (react), `<html data-scheme=\"secondary\">` or `<meta name=\"log:scheme\" content=\"secondary\">` (html), or `<svg data-scheme=\"secondary\">` (svg).\n" +
 	"File-backed: create {path} opens a text file (same path opens same artifact; binaries refused; read-only if server can't write); each version writes to the file, outside edits become versions, and stale updates refuse unless base matches.\n" +
 	"Rooms: a room is a thread holding artifacts/rooms (main chat is outermost). Every thing has one home room. Home room may update/move/retitle/delete; anyone may read/tell. delete {id} on a room moves members up.\n" +
 	"Tell & Flag: tell queues as follow-up if the target is busy (no mid-turn steer) or mails for next wake if idle; pass now: true to wake an idle thread, or steer: true only for explicit urgent mid-turn corrections; give kind (ask|report|fyi) and verifiable refs [commit:<hash>[@<repo>], entry:<id>, todo:<id>, path:<file>]. flag {text} goes to main chat (or todo owner if todo named).\n" +

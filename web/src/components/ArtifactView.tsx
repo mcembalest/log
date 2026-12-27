@@ -17,6 +17,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Ellipsis, ExternalLink, Maximiz
 import { Modal } from "@/components/Modal";
 import { CheckOutput, useCheck } from "@/components/ArtifactCheck";
 import { VisualArtifactFrame } from "@/components/VisualFrame";
+import { parseArtifactScheme, stripMarkdownFrontmatter } from "@/lib/artifact-scheme";
 import { useVisualIdentity } from "@/lib/visual";
 import { FindBar, FindLayer, type FindMarks } from "@/components/FindBar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -1347,21 +1348,26 @@ const Panel = memo(function Panel({ artifact }: { artifact: ArtifactMeta }) {
           <Code text={current.source} name={fileName(artifact)} />
         ) : inView ? (
           <div
-            ref={setDocEl}
-            data-artifact-doc
             data-visual-surface=""
+            data-scheme={parseArtifactScheme(artifact.type, current.source)}
             data-visual-layout={visual.identity.layout}
             data-visual-density={visual.identity.density}
-            className={cn(
-              "mx-auto max-w-3xl px-5 py-5 text-chat leading-relaxed",
-              viewerMarkdown.className,
-              "[&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_hr]:my-4",
-            )}
+            className="min-h-full w-full"
           >
-            <Markdown components={mdComponents} remarkPlugins={viewerMarkdown.plugins} rehypePlugins={viewerMarkdown.rehype} remarkRehypeOptions={viewerMarkdown.remarkRehype}>
-              {current.source.replace(/^---\n[\s\S]*?\n---\n/, "")}
-            </Markdown>
-            {artifact.type === "markdown" && <DocNotes doc={docEl} notes={docNotes.notes} set={docNotes.set} remove={docNotes.remove} source={current.source} />}
+            <div
+              ref={setDocEl}
+              data-artifact-doc
+              className={cn(
+                "mx-auto max-w-3xl px-5 py-5 text-chat leading-relaxed",
+                viewerMarkdown.className,
+                "[&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_hr]:my-4",
+              )}
+            >
+              <Markdown components={mdComponents} remarkPlugins={viewerMarkdown.plugins} rehypePlugins={viewerMarkdown.rehype} remarkRehypeOptions={viewerMarkdown.remarkRehype}>
+                {stripMarkdownFrontmatter(current.source)}
+              </Markdown>
+              {artifact.type === "markdown" && <DocNotes doc={docEl} notes={docNotes.notes} set={docNotes.set} remove={docNotes.remove} source={current.source} />}
+            </div>
           </div>
         ) : frame ? (
           <VisualArtifactFrame key={`${artifact.id}:${n}`} dataArtifactFrame title={artifact.title} srcDoc={frame} className="absolute inset-0 size-full border-0 bg-background" />
@@ -1439,7 +1445,7 @@ function FileEmbed({ path, title }: { path: string; title?: string }) {
         <span className="block p-3 text-sm text-destructive">{error}</span>
       ) : frame ? (
         // No allow-same-origin, as for an artifact: an opaque origin with no access to log.
-        <iframe title={title || path} sandbox="allow-scripts" srcDoc={frame} className="absolute inset-0 size-full border-0" />
+        <VisualArtifactFrame title={title || path} srcDoc={frame} className="absolute inset-0 size-full border-0" />
       ) : null}
       <Button
         variant="outline"

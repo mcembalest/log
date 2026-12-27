@@ -4,6 +4,7 @@
 // attributes, and URLs keep the default protocols (http, https, mailto, tel; relative paths such as /media/… pass).
 // Plain JS in a .ts file, so node runs it with its types stripped (as web/src/lib/tweet.ts).
 import { defaultSchema } from "rehype-sanitize"
+import { SAFE_SCHEME_ID_RE } from "./visual-tokens.ts"
 
 const layout = ["figure", "figcaption", "mark"] // div, span, details, summary, sub, sup, img, br are in the default
 
@@ -76,7 +77,17 @@ export const htmlSchema = {
 	tagNames: [...new Set([...(defaultSchema.tagNames ?? []), ...layout, "div", "span", "details", "summary", "sub", "sup", "img", "br", "video", "source"])],
 	attributes: {
 		...defaultSchema.attributes,
-		"*": [...(defaultSchema.attributes?.["*"] ?? []), "style", "className", "class"],
+		"*": [
+			...(defaultSchema.attributes?.["*"] ?? []),
+			"style",
+			"className",
+			"class",
+			// Visual scheme and semantic note opt-in inside markdown artifacts (`<figure data-scheme="secondary">`, etc.).
+			["dataScheme", SAFE_SCHEME_ID_RE],
+			["dataTheme", "light", "dark"],
+			"dataAiNote",
+			"dataAlert",
+		],
 		// An artifact can carry a playable video (e.g. a cut in /media); no autoplay.
 		video: ["src", "poster", "controls", "preload", "playsInline", "loop", "muted", "width", "height"],
 		source: ["src", "type"],
