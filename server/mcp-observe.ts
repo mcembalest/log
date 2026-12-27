@@ -10,6 +10,7 @@ import { visibleMessage } from "./mcp-mail.ts";
 import { observe } from "./observe.ts";
 import { placePath } from "./places.ts";
 import type { PluginSetupContext } from "./plugins.ts";
+import { run as runUsageView } from "../usage/view.ts";
 
 export type IdScope = "*" | number[];
 
@@ -238,4 +239,35 @@ export function searchThreads(
 
 export function runObserve(home: string, dir: string | undefined, input: Record<string, unknown>) {
 	return observe(input, { home, ...(dir ? { repo: dir } : {}) });
+}
+
+const nyDay = (ms: number) => new Intl.DateTimeFormat("en-CA", {
+	timeZone: "America/New_York",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+}).format(new Date(ms));
+
+export function readUsageOverview(home: string, { days = 7 }: { days?: number } = {}) {
+	const now = Date.now();
+	const spanDays = Math.min(90, Math.max(1, Math.trunc(days)));
+	const from = nyDay(now - (spanDays - 1) * 86_400_000);
+	const to = nyDay(now);
+	const safeView = (name: string) => {
+		try {
+			return runUsageView(name, { home, jobsHome: home, params: { from, to, days: spanDays } });
+		} catch {
+			return null;
+		}
+	};
+	return {
+		generatedAt: new Date(now).toISOString(),
+		days: spanDays,
+		window: { from, to, timezone: "America/New_York" },
+		costByDay: safeView("cost-by-day"),
+		bottleneckBalance: safeView("bottleneck-balance"),
+		userMessages: safeView("max-messages"),
+		jobOutcomes: safeView("job-outcomes"),
+		accountingNote: "API list-price equivalent; payer/entitlement unverified unless backed by explicit provider evidence.",
+	};
 }

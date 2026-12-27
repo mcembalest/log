@@ -6,9 +6,11 @@ Create mcp-grants.json in the Log home with mode 0600. Store an array of objects
 
 Use thread_tree to find granted IDs, thread_activity for local counts, job_status for recent worker state, artifact_versions for revision metadata, artifact_read for bounded artifact source, and threads_search for authorize-before-SQL search across granted threads. Set archived on supported tools to include unlisted conversations if granted. Use history_search with query and optionally role (user, assistant, or third_person), then pass before back until absent. entry_read returns up to 8000 characters. Third-person entries (source log.third, including thread mail and attributed MCP follow-ups) carry role third_person, thirdPerson: true, and optional by provenance; they are never reported as role user. Entry roles describe storage provenance and do not authenticate a human author.
 
-## Wildcard grants and full observability
+## Two-tier model: principal-admin vs scoped grants
 
-Clients granted `"threads": "*"` (or `"observe": true`) also expose read-only observability tools: `observe`, `todos_list`, `memory_list`, `memory_read`, `memory_search`, `standing_list`, `config_read` (non-secret settings only), `library_list`, `library_read` (symlink-safe and bounded), and `jobs_list`. Narrow per-ID grants stay fail-closed and do not see global observability tools. Deletions, secrets/credentials, spending, and public ingress remain gated and separate.
+- **`tier: "principal-admin"`** is for the owner's own local/tailnet clients: dynamically grants wildcard `"*"` across all live threads, rooms, artifacts, and ungated full Log spend (`usage_overview` + `usage_summary`), plus full observability (`observe`, `artifact_read`, `threads_search`, `todos_list`, `memory_*`, `standing_list`, `config_read`, `library_*`, `jobs_list`) and attributed reversible controls (`message_submit` with optional `steer`, `todo_update` with soft-archive, pre-side-effect base-CAS `artifact_update`, `artifact_create`, `room_create`, versioned `memory_write`/`memory_archive`, generation-backed `config_set`/`room_mute`, `job_control`, and non-secret `grants_list`/`grants_set`).
+- **Locked hygiene boundaries:** raw Keychain secrets and token digests are never exposed over MCP; mutations default to soft-delete/archive and versioned reversibility; public OAuth/Funnel ingress (`server/mcp-gateway.ts`) stays decoupled and never exposes `principal-admin` control tools.
+- **`tier: "scoped"` (default)** keeps the per-ID grant engine intact for non-owner principals and narrowed probes. Clients with `"threads": "*"` or `"observe": true` receive read-only observability without admin control tools.
 
 ## Usage by thread
 

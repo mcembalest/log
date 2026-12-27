@@ -17,8 +17,13 @@ import { mailbox, message, messageWithAttachments, receipt, visibleAttachments, 
 import {
 	allowsId, hasScope, idScope, intersects, isWildcard, listJobs, listLibrary,
 	readArtifact, readConfig, readLibraryFile, readMemoryList, readMemoryTopic,
-	readStanding, readTodos, runObserve, searchMemoryTopics, searchThreads,
+	readStanding, readTodos, readUsageOverview, runObserve, searchMemoryTopics, searchThreads,
 } from "./mcp-observe.ts";
+import {
+	adminArtifactCreate, adminArtifactUpdate, adminConfigSet, adminGrantsList, adminGrantsSet,
+	adminGrantsSetSchema, adminJobControl, adminMemoryArchive, adminMemoryWrite, adminRoomCreate,
+	adminRoomMute, adminTodoPatch, adminTodoUpdate,
+} from "./mcp-admin.ts";
 import { Artifact } from "../artifacts/docs.ts";
 import { AttachmentError } from "../artifacts/media.ts";
 import { resolveTitles } from "../usage/congestion.ts";
@@ -30,7 +35,8 @@ const scope = idScope(id);
 const grant = z.strictObject({
 	app: z.string().regex(/^[a-z0-9_-]{1,64}$/),
 	sha256: z.string().regex(/^[a-f0-9]{64}$/),
-	threads: scope,
+	tier: z.enum(["scoped", "principal-admin"]).default("scoped"),
+	threads: scope.default([]),
 	send: scope.default([]),
 	usage: scope.default([]),
 	attach: scope.default([]),
@@ -38,13 +44,17 @@ const grant = z.strictObject({
 	control: z.boolean().default(false),
 	archived: z.boolean().default(false),
 	webhooks: webhookGrant.optional(),
-});
+}).refine(g => g.tier === "principal-admin" || g.threads === "*" || g.threads.length >= 0);
 type Grant = z.infer<typeof grant>;
+const normalizeGrant = (g: Grant): Grant => g.tier === "principal-admin"
+	? { ...g, threads: "*", send: "*", usage: "*", attach: "*", observe: true, control: true, archived: true }
+	: g;
 const STANDARD_MAX_BODY = 32_768;
 const ATTACH_MAX_BODY = 6 * 1024 * 1024;
-const hasObservability = (g: Grant) => isWildcard(g.threads) || g.observe;
+const isPrincipalAdmin = (g: Grant) => g.tier === "principal-admin";
+const hasObservability = (g: Grant) => isPrincipalAdmin(g) || isWildcard(g.threads) || g.observe;
 const hasAttachAuthority = (g: Grant) =>
-	process.env.LOG_MCP_FOLLOW_UP === "1" &&
+	(isPrincipalAdmin(g) || process.env.LOG_MCP_FOLLOW_UP === "1") &&
 	process.env.LOG_MCP_ATTACH === "1" &&
 	intersects(g.attach, g.send) &&
 	intersects(g.attach, g.threads);
@@ -164,6 +174,14 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			}
 			return { thread: a.thread, matches, before: matches.length === a.limit ? matches.at(-1)?.id : before };
 		});
+	if (hasObservability(principal) || isWildcard(principal.usage)) {
+		read("usage_overview", "Canonical full-instance Log spend and usage overview (cost by day, thread balance, user messages, job outcomes). API list-price equivalent; spend visibility is ungated for principal-admin/wildcard clients.",
+			z.strictObject({ days: z.int().min(1).max(90).default(7) }),
+			async (a, _, g) => {
+				if (!hasObservability(g) && !isWildcard(g.usage)) throw Error();
+				return readUsageOverview(c.home, a);
+			});
+	}
 	if (hasObservability(principal)) {
 		const checkObs = (g: Grant) => { if (!hasObservability(g)) throw Error(); };
 		read("artifact_read", "Read a granted artifact's metadata, version list, and bounded source.", thread.extend({ version: id.optional() }),
@@ -200,11 +218,86 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			z.strictObject({ thread: id.optional(), status: z.string().max(32).optional(), limit: z.int().min(1).max(50).default(25) }),
 			async (a, _, g) => { checkObs(g); return listJobs(db, a); });
 	}
-	// Only advertise writes when both the host and the authenticated app opt in.
-	if (process.env.LOG_MCP_FOLLOW_UP === "1" && intersects(principal.send, principal.threads)) {
+	// Principal-admin attributed reversible control/admin surface (local/tailnet only; never registered on public gateway).
+	if (isPrincipalAdmin(principal)) {
+		function adminTool<S extends z.ZodObject>(name: string, description: string, inputSchema: S,
+			run: (a: z.output<S>, g: Grant) => Promise<Record<string, unknown>> | Record<string, unknown>,
+			opts?: { readOnlyHint?: boolean }) {
+			server.registerTool(name, {
+				description,
+				inputSchema: inputSchema as z.ZodObject,
+				annotations: { readOnlyHint: opts?.readOnlyHint ?? false },
+			}, async (args) => {
+				try {
+					const g = auth();
+					if (g.app !== principal.app || !isPrincipalAdmin(g)) throw Error("Unauthorized");
+					const data = await run(args as z.output<S>, g);
+					const after = auth();
+					if (after.app !== g.app || !isPrincipalAdmin(after)) throw Error("Unauthorized");
+					console.info("mcp", g.app, "admin", name, "ok");
+					return { content: [{ type: "text" as const, text: JSON.stringify(data) }], structuredContent: data };
+				} catch (err) {
+					const msg = err instanceof Error && /^conflict:/i.test(err.message) ? err.message : "Unavailable";
+					console.warn("mcp", "admin", name, msg === "Unavailable" ? "unavailable" : "conflict");
+					return { isError: true, content: [{ type: "text" as const, text: msg }] };
+				}
+			});
+		}
+		adminTool("todo_update", "Attributed, CAS-checked reversible todo update (patch/append/soft-archive; no hard drop).",
+			z.strictObject({ set: z.array(adminTodoPatch).max(40).optional(), archive: z.array(z.string().min(1).max(80)).max(40).optional(), base: z.int().nonnegative().optional() }),
+			(a, g) => adminTodoUpdate(c, tree().root, g.app, a));
+		adminTool("artifact_create", "Create an attributed artifact in Log.",
+			z.strictObject({
+				title: z.string().min(1).max(160),
+				type: z.enum(["react", "html", "markdown", "svg", "code"]),
+				source: z.string().max(262_144),
+				room: id.optional(),
+				language: z.string().max(32).optional(),
+			}),
+			(a, g) => adminArtifactCreate(c, tree().root, g.app, a));
+		adminTool("artifact_update", "Attributed, pre-side-effect base-CAS artifact update (creates a new revertible version).",
+			z.strictObject({
+				id,
+				base: id,
+				source: z.string().max(262_144).optional(),
+				edits: z.array(z.strictObject({ oldText: z.string().min(1), newText: z.string() })).max(40).optional(),
+				title: z.string().min(1).max(160).optional(),
+			}),
+			(a, g) => adminArtifactUpdate(c, tree().root, g.app, a));
+		adminTool("room_create", "Create a new room in Log.",
+			z.strictObject({ title: z.string().min(1).max(160), room: id.optional() }),
+			(a, g) => adminRoomCreate(c, tree().root, g.app, a));
+		adminTool("memory_write", "Write a new attributed version of a long-term memory topic (append-only, revertible).",
+			z.strictObject({ topic: z.string().min(1).max(160), text: z.string().max(262_144), cites: z.array(id).min(1).max(40) }),
+			(a, g) => adminMemoryWrite(c.home, g.app, a, (c as any).mcpMemoryDb));
+		adminTool("memory_archive", "Soft-archive a long-term memory topic (appends deleted version; history stays revertible).",
+			z.strictObject({ topic: z.string().min(1).max(160), cites: z.array(id).max(40).optional() }),
+			(a, g) => adminMemoryArchive(c.home, g.app, a, (c as any).mcpMemoryDb));
+		adminTool("config_set", "Generation-backed reversible Log settings change or rollback (non-secret settings only).",
+			z.strictObject({ set: z.record(z.string(), z.unknown()).optional(), to: z.int().nonnegative().optional(), why: z.string().max(240).optional() }),
+			(a, g) => adminConfigSet(c.home, g.app, a));
+		adminTool("room_mute", "Reversibly mute or unmute a room or thread via generation-backed config.",
+			z.strictObject({ room: id.optional(), thread: id.optional(), muted: z.boolean(), why: z.string().max(240).optional() }),
+			(a, g) => adminRoomMute(c.home, g.app, a));
+		adminTool("job_control", "Attributed worker job control (stop or reply; no shell execution or secrets).",
+			z.strictObject({ id: z.string().min(1).max(64), action: z.enum(["stop", "reply"]), text: z.string().max(2000).optional() }),
+			(a, g) => adminJobControl(g.app, a, (c as any).mcpJobRunner));
+		adminTool("grants_list", "List configured MCP client grants and effective tiers (redacts all hashes/tokens).",
+			z.strictObject({}),
+			() => adminGrantsList(c.home),
+			{ readOnlyHint: true });
+		adminTool("grants_set", "Update non-secret MCP client grant scopes/tier or soft-revoke (preserves digests, mode 0600).",
+			adminGrantsSetSchema,
+			(a, g) => adminGrantsSet(c.home, g.app, a));
+	}
+	// Only advertise writes when both the host (or principal-admin) and the authenticated app opt in.
+	if ((isPrincipalAdmin(principal) || process.env.LOG_MCP_FOLLOW_UP === "1") && intersects(principal.send, principal.threads)) {
 		const attachEnabled = hasAttachAuthority(principal);
 		const mediaDir = join(c.home, "media");
-		const dispatch = async (input: z.output<typeof message> | z.output<typeof messageWithAttachments> | z.output<typeof receipt>) => {
+		const messageInput = isPrincipalAdmin(principal)
+			? (attachEnabled ? messageWithAttachments : message).extend({ steer: z.boolean().default(false) })
+			: (attachEnabled ? messageWithAttachments : message);
+		const dispatch = async (input: (z.output<typeof message> | z.output<typeof messageWithAttachments> | z.output<typeof receipt>) & { steer?: boolean }) => {
 			let targetAuthorized = false;
 			try {
 				const authorize = () => {
@@ -236,13 +329,16 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 					const { uri: _uri, ...meta } = found;
 					return meta;
 				};
+				const { steer, ...mailInput } = input;
+				const whenBusy = steer && isPrincipalAdmin(auth()) ? "steer" : "followUp";
 				const result = await mailbox(
 					conv,
 					c.ctx,
 					principal.app,
-					input,
+					mailInput,
 					authorize,
 					attachEnabled ? { mediaDir, authorizeAttach, authorizeSourceRead, resolveHandle } : undefined,
+					{ whenBusy },
 				);
 				authorize();
 				console.info("mcp", principal.app, "mail", input.thread, result.acceptance);
@@ -263,7 +359,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			description: attachEnabled
 				? "Send an attributed follow-up (with optional bounded attachments). May trigger a model turn. Retry with the same nonce and payload."
 				: "Send an attributed follow-up. May trigger a model turn. Retry with the same nonce and payload.",
-			inputSchema: attachEnabled ? messageWithAttachments : message,
+			inputSchema: messageInput,
 			annotations: { readOnlyHint: false, idempotentHint: true },
 		}, dispatch);
 		server.registerTool("message_status", { description: "Check native delivery by your app's nonce. An answer does not certify review or task completion.",
@@ -279,7 +375,7 @@ function digestMatch(hex: string, expected: Buffer) {
 
 export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, sender?: WebhookSender) {
 	const grants = () => {
-		const all = z.array(grant).parse(JSON.parse(readFileSync(c.home + "/mcp-grants.json", "utf8")));
+		const all = z.array(grant).parse(JSON.parse(readFileSync(c.home + "/mcp-grants.json", "utf8"))).map(normalizeGrant);
 		if (new Set(all.map(g => g.app)).size !== all.length || new Set(all.map(g => g.sha256)).size !== all.length) throw Error();
 		return all;
 	};
