@@ -41,9 +41,9 @@ from jobs where at >= :from and at < :to order by at;
 -- @name jobs-cost  @rows jobs
 select round(sum(cost), 2) usd, count(*) jobs from jobs where at >= :from and at < :to;
 
--- cc: every Claude Code call in the window (workers, checkers, the user's own sessions), priced, with its job when it ran in one.
+-- cc: every Claude Code call in the window (workers, checkers, the user's own sessions), priced, with its job, session, account and token counts.
 -- @name cc
-select id, datetime(at/1000, 'unixepoch', 'localtime') at, model, job, cwd, round(cost, 4) cost from cc where at >= :from and at < :to order by at;
+select id, datetime(at/1000, 'unixepoch', 'localtime') at, model, job, cwd, session, account, in_tok, out_tok, round(cost, 4) cost from cc where at >= :from and at < :to order by at;
 
 -- pi-jobs: non-Claude-Code worker jobs (Gemini Helium/Neon via pi) in the window, which write no Claude Code transcript
 -- and so are absent from cc.
@@ -851,3 +851,39 @@ select tt.day, count(*) turns, round(sum(tt.usd), 2) usd,
   round(100.0 * coalesce(th.third_turns, 0) / nullif(sum(tt.cause = 'talk'), 0), 1) top_third_share_pct
 from tt left join top_hub th on th.day = tt.day and th.rn = 1 left join st on st.day = tt.day
 group by tt.day order by tt.day;
+
+-- fkit-calls: individual fkit function calls from ~/.local/state/fkit/calls.jsonl in the window, with reuse status,
+-- wall seconds, direct USD, and avoided wall seconds / USD (preserving whether avoided savings are measured or fn-avg estimated).
+-- @name fkit-calls
+select id, datetime(at/1000, 'unixepoch', 'localtime') at, fn, thread, job, caller, reused, status,
+  round(seconds, 2) seconds, round(usd, 6) usd,
+  round(avoided_seconds, 2) avoided_seconds, round(avoided_usd, 6) avoided_usd,
+  avoided_source, claude_session, cwd
+from fkit_calls
+where at >= :from and at < :to
+  and (:thread is null or thread = :thread)
+  and (:job is null or job = :job)
+order by at desc, id desc;
+
+-- fkit-reuse: fkit cache hits, avoided wall-seconds/hours, and avoided USD grouped by function and thread in the window.
+-- Separates measured avoided hits (explicit, exact key match, or copied from original call) from fn-average estimates.
+-- Rows: fkit-calls.
+-- @name fkit-reuse  @rows fkit-calls
+select fn, thread,
+  count(*) calls,
+  sum(reused) hits,
+  sum(case when reused = 0 then 1 else 0 end) misses,
+  round(100.0 * sum(reused) / nullif(count(*), 0), 1) hit_rate_pct,
+  round(sum(case when reused = 0 then seconds else 0 end), 2) wall_secs,
+  round(sum(avoided_seconds), 2) avoided_secs,
+  round(sum(avoided_seconds) / 3600.0, 4) avoided_hours,
+  round(sum(case when reused = 0 then usd else 0 end), 4) usd,
+  round(sum(avoided_usd), 4) avoided_usd,
+  sum(case when reused = 1 and avoided_source in ('explicit', 'key', 'row') then 1 else 0 end) measured_avoided_hits,
+  sum(case when reused = 1 and avoided_source = 'fn_avg' then 1 else 0 end) estimated_avoided_hits
+from fkit_calls
+where at >= :from and at < :to
+  and (:thread is null or thread = :thread)
+  and (:job is null or job = :job)
+group by fn, thread
+order by avoided_usd desc, avoided_secs desc, hits desc, calls desc;
