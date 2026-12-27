@@ -1,7 +1,7 @@
 // The Todos list (direct #todos modal): grouped by whose move it is (Your move, with Parked folded
 // in it; Log's move with each item's live holdup line; Someday folded; done folded into Done today and a Logbook).
 import { useEffect, useState } from "react"
-import { Info, Star, User } from "lucide-react"
+import { ArrowUpRight, Info, Star, User, X } from "lucide-react"
 import { CostAlert } from "@/components/CostAlert"
 import { Fold } from "@/components/Fold"
 import { HoldupLine, useTodosLive } from "@/components/HoldupLine"
@@ -13,6 +13,7 @@ import { Item } from "@/components/ui/item"
 import { groupTodos, simpleGroups } from "@/lib/briefing"
 import { compactDur } from "@/lib/holdup"
 import { useMobile } from "@/lib/mobile"
+import { ownerIdOf } from "@/lib/obligations"
 import { useTodoCosts } from "@/lib/todoCost"
 import { cn } from "@/lib/utils"
 
@@ -56,18 +57,32 @@ function You() {
   )
 }
 
-type RowProps = { t: Todo; todos: Todo[]; mobile: boolean; now: number; live: Record<string, Live>; costs: Record<string, number>; waiting?: boolean; faint?: boolean }
+type RowProps = {
+  t: Todo
+  todos: Todo[]
+  mobile: boolean
+  now: number
+  live: Record<string, Live>
+  costs: Record<string, number>
+  rootId: number
+  ownerLabel?: (ownerId: number) => string | undefined
+  onOpenOwner?: (ownerId: number) => void
+  waiting?: boolean
+  faint?: boolean
+}
 
 // One row of the list: its mark, text and chips, and one line under it (a gate's question or its retry, the live line,
 // what it waits on, or the next step). A todo with parts says "1 of 2 parts" in a chip; the parts live in its modal
 // (done parts hide; the parent is never marked done).
 // No cost pill on a row (UI.md §Rules 7 v16), except ! at $100+, an alert, at its right end.
-function Row({ t, todos, mobile, now, live, costs, waiting, faint }: RowProps) {
+function Row({ t, todos, mobile, now, live, costs, rootId, ownerLabel, onOpenOwner, waiting, faint }: RowProps) {
   const parts = todos.filter((c) => c.parent === t.id)
   const openParts = parts.filter(open)
   const mine = waiting && !t.gate && t.who === "max"
   const partOf = waiting && t.parent && todos.some((x) => x.id === t.parent) ? t.parent : undefined
   const choice = t.choices?.[0] ?? "Approve"
+  const oid = ownerIdOf(t.owner, rootId)
+  const ownerName = ownerLabel?.(oid)
   const line = waiting && t.gate && !t.pending && t.retry ? (
     <span data-retry className={cn("text-note", t.parked ? "text-muted-foreground" : "text-amber-700 dark:text-amber-400")}>
       Asked {t.retry.n} {t.retry.n === 1 ? "time" : "times"} · last time: {t.retry.why} · this tap: {choice} tries again
@@ -84,8 +99,8 @@ function Row({ t, todos, mobile, now, live, costs, waiting, faint }: RowProps) {
     </span>
   )
   return (
-    <div className="flex flex-col">
-      <Item asChild className={cn("flex-nowrap items-start gap-2.5 rounded-xl border-0 px-2 py-1.5 text-note! leading-snug transition-none hover:bg-muted", mobile && "py-2 text-chat!")}>
+    <div className="flex items-start gap-1">
+      <Item asChild className={cn("min-w-0 flex-1 flex-nowrap items-start gap-2.5 rounded-xl border-0 px-2 py-1.5 text-note! leading-snug transition-none hover:bg-muted", mobile && "py-2 text-chat!")}>
       <button onClick={() => openTodo(t.id)} data-todo={t.id} className="text-left">
         <span className={mobile ? "pt-0.5" : "pt-px"}>{mine ? <You /> : <TodoMark t={t} />}</span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -107,6 +122,21 @@ function Row({ t, todos, mobile, now, live, costs, waiting, faint }: RowProps) {
         <CostAlert cost={costs[t.id]} item={{ kind: "todo", id: t.id }} className="mt-0.5 shrink-0" />
       </button>
       </Item>
+      {ownerName && onOpenOwner && (
+        <button
+          type="button"
+          data-todo-owner={oid}
+          title={`View ${ownerName} in Topos`}
+          onClick={() => onOpenOwner(oid)}
+          className={cn(
+            "mt-1.5 mr-1 inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded-full border border-border/80 px-2 py-0.5 text-meta text-muted-foreground transition-colors hover:border-foreground/30 hover:bg-muted hover:text-foreground",
+            mobile && "mt-2 max-w-24",
+          )}
+        >
+          <span className="truncate">{ownerName}</span>
+          <ArrowUpRight className="size-2.5 shrink-0 opacity-65" />
+        </button>
+      )}
     </div>
   )
 }
@@ -145,20 +175,53 @@ function Group({ label, n, card, group, children }: { label: string; n: number; 
   )
 }
 
-// The list body (rendered inside TodosShell): whose move it is (Your move, with Parked folded in
-// it; Log's move; Someday folded), then Done today and the Logbook, folded.
-export function TodosBody({ todos }: { todos: Todo[] }) {
+export type TodosBodyProps = {
+  todos: Todo[]
+  /** Optional shared live map from a parent shell (avoids double-polling GET /api/todos across faces). */
+  live?: Record<string, Live>
+  /** Optional single-owner filter (e.g. flipped from an organ/thread in Topos). */
+  ownerFilter?: number | null
+  /** Optional set of owner thread ids (e.g. filtering to a whole room's subtree). */
+  ownerFilterIds?: ReadonlySet<number> | null
+  ownerFilterLabel?: string
+  onClearOwnerFilter?: () => void
+  /** Root conversation id for `"main"` ownership mapping (default 1). */
+  rootId?: number
+  /** Resolves an owner thread id to a compact display label for row owner chips. */
+  ownerLabel?: (ownerId: number) => string | undefined
+  /** Jumps from a todo row's owner chip to that organ/room/thread on Topos. */
+  onOpenOwner?: (ownerId: number) => void
+}
+
+export const todosLiveKey = (todos: readonly Todo[]): string =>
+  JSON.stringify(
+    todos.map((t) => [
+      t.id,
+      t.status,
+      t.worker,
+      t.prs?.map((p) => `${p.repo}#${p.number}@${p.head}:${p.state}:${p.checks ?? ""}:${p.review?.status ?? ""}:${p.deployGate?.status ?? ""}`),
+    ]),
+  )
+
+function TodosBodyInner(props: TodosBodyProps & { live: Record<string, Live> }) {
+  const { todos, live, ownerFilter, ownerFilterIds, ownerFilterLabel, onClearOwnerFilter, rootId = 1, ownerLabel, onOpenOwner } = props
   const mobile = useMobile()
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30000)
     return () => clearInterval(t)
   }, [])
-  const live = useTodosLive(JSON.stringify(todos.map((t) => [t.id, t.status, t.worker, t.prs?.map((p) => `${p.repo}#${p.number}@${p.head}:${p.state}:${p.checks ?? ""}:${p.review?.status ?? ""}:${p.deployGate?.status ?? ""}`)])))
-  const g = groupTodos(todos, now, live)
+  const hasFilter = ownerFilter != null || (ownerFilterIds != null && ownerFilterIds.size > 0)
+  const scopedTodos = hasFilter
+    ? todos.filter((t) => {
+        const oid = ownerIdOf(t.owner, rootId)
+        return ownerFilterIds ? ownerFilterIds.has(oid) : oid === ownerFilter
+      })
+    : todos
+  const g = groupTodos(scopedTodos, now, live)
   const costs = useTodoCosts()
-  const p = { todos, mobile, now, live, costs }
-  const s = simpleGroups(g, todos, now, live)
+  const p = { todos: scopedTodos, mobile, now, live, costs, rootId, ownerLabel, onOpenOwner }
+  const s = simpleGroups(g, scopedTodos, now, live)
   const folded = (
     <>
       {(g.doneToday.length > 0 || g.logbook.length > 0) && (
@@ -167,7 +230,7 @@ export function TodosBody({ todos }: { todos: Todo[] }) {
             <Fold id="todos:done-today" trigger="text-meta font-medium tracking-wide uppercase" label={<>Done today · {g.doneToday.length}</>}>
               <div className="-mx-1 mt-1.5 flex flex-col">
                 {g.doneToday.map((t) => (
-                  <DoneRow key={t.id} t={t} todos={todos} />
+                  <DoneRow key={t.id} t={t} todos={scopedTodos} />
                 ))}
               </div>
             </Fold>
@@ -179,7 +242,7 @@ export function TodosBody({ todos }: { todos: Todo[] }) {
                   <Fold key={day} id={`todos:logbook:${day}`} trigger="text-note" label={`${dayName(day)} · ${ts.length}`}>
                     <div className="-mx-1 mt-1 flex flex-col">
                       {ts.map((t) => (
-                        <DoneRow key={t.id} t={t} todos={todos} />
+                        <DoneRow key={t.id} t={t} todos={scopedTodos} />
                       ))}
                     </div>
                   </Fold>
@@ -193,6 +256,23 @@ export function TodosBody({ todos }: { todos: Todo[] }) {
   )
   return (
     <div className="flex flex-col gap-5 px-3 pt-3 pb-5">
+      {hasFilter && (
+        <div data-todos-owner-filter className="flex items-center justify-between gap-2 rounded-lg border bg-muted/40 px-2.5 py-1.5 text-xs">
+          <span className="truncate text-muted-foreground">
+            Showing obligations for <strong className="font-medium text-foreground">{ownerFilterLabel ?? (ownerFilter != null ? ownerLabel?.(ownerFilter) ?? `#${ownerFilter}` : "selection")}</strong>
+          </span>
+          {onClearOwnerFilter && (
+            <button
+              type="button"
+              onClick={onClearOwnerFilter}
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="size-3" />
+              <span>All</span>
+            </button>
+          )}
+        </div>
+      )}
       <Group label="Your move" n={s.today.length + s.wait.length + s.parked.length} card="amber" group="mine">
         {s.today.length > 0 && s.wait.length > 0 && <div data-half="today" className="px-2 pt-1 text-meta font-medium tracking-wide text-amber-700 uppercase dark:text-amber-400">Today</div>}
         {s.today.map((t) => (
@@ -227,9 +307,25 @@ export function TodosBody({ todos }: { todos: Todo[] }) {
         </Fold>
       )}
       {folded}
-      {!todos.length && <div className="py-8 text-center text-note text-muted-foreground">No todos. log writes its plan here when a task has steps.</div>}
+      {!scopedTodos.length && (
+        <div className="py-8 text-center text-note text-muted-foreground">
+          {hasFilter ? "No todos for this owner." : "No todos. log writes its plan here when a task has steps."}
+        </div>
+      )}
     </div>
   )
+}
+
+function TodosBodyPolled(props: TodosBodyProps) {
+  const live = useTodosLive(todosLiveKey(props.todos))
+  return <TodosBodyInner {...props} live={live} />
+}
+
+// The list body (rendered inside TodosModal or the unified Todos ⟲ Topos shell): whose move it is
+// (Your move, with Parked folded in it; Log's move; Someday folded), then Done today and the Logbook, folded.
+export function TodosBody(props: TodosBodyProps) {
+  if (props.live) return <TodosBodyInner {...props} live={props.live} />
+  return <TodosBodyPolled {...props} />
 }
 
 export function TodosModal({ todos, onClose }: { todos: Todo[]; onClose: () => void }) {
