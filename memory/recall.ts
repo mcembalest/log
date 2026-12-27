@@ -18,8 +18,17 @@ import { pinPaths, pinPathsFor } from "./pins.ts";
 
 const PORT = 8092;
 const LLAMA = "/opt/homebrew/bin/llama-server";
-const MODEL = `${homedir()}/.cache/huggingface/hub/models--nomic-ai--nomic-embed-text-v1.5-GGUF/snapshots/0188c9bf409793f810680a5a431e7b899c46104c/nomic-embed-text-v1.5.Q8_0.gguf`;
-const ARGS = ["-m", MODEL, "--embedding", "--pooling", "mean", "-np", "1", "-c", "2048", "-b", "2048", "-ub", "2048", "--port", String(PORT), "--host", "127.0.0.1"];
+const MODEL_FILE = "nomic-embed-text-v1.5.Q8_0.gguf";
+const HF_MODEL = `${homedir()}/.cache/huggingface/hub/models--nomic-ai--nomic-embed-text-v1.5-GGUF/snapshots/0188c9bf409793f810680a5a431e7b899c46104c/${MODEL_FILE}`;
+const llamaArgs = (model: string): string[] => ["-m", model, "--embedding", "--pooling", "mean", "-np", "1", "-c", "2048", "-b", "2048", "-ub", "2048", "--port", String(PORT), "--host", "127.0.0.1"];
+
+// Prefer a durable copy inside <home>/models so HF cache sweeps cannot break auto-recall.
+export const resolveModelPath = (home: string, exists: (p: string) => boolean = existsSync): string | undefined => {
+	const durable = `${home}/models/${MODEL_FILE}`;
+	if (exists(durable)) return durable;
+	if (exists(HF_MODEL)) return HF_MODEL;
+	return undefined;
+};
 const RECALL_MS = 2500;
 const IDLE = 30 * 60e3; // the server (about 250 MB) stops after 30 idle minutes; it starts again in about 0.2 s
 const MIN_SCORE: Record<RecallKind, number> = { memory: 0.66, max: 0.72 }; // cosine floors when decision filter isn't used
@@ -39,23 +48,27 @@ type ScoredVec = VecEntry & { s: number; p?: number };
 type ClassifyFn = (ctx: ClassifierContext, timeoutMs?: number) => Promise<ClassifierResult | undefined>;
 type ContentPart = { type: string; text?: string; [k: string]: unknown };
 
+type ServerStatus = { ok: true } | { ok: false; reason: "embedding model missing" | "embedding server down" };
+type EmbedFn = (texts: string[]) => Promise<Float32Array[]>;
+
 const url = `http://127.0.0.1:${PORT}`;
 const healthy = (): Promise<boolean> => fetch(`${url}/health`, { signal: AbortSignal.timeout(300) }).then((r) => r.ok, () => false);
 let idleTimer: ReturnType<typeof setTimeout> | undefined;
-let starting: Promise<boolean> | undefined;
-const server = async (): Promise<boolean> => {
+let starting: Promise<ServerStatus> | undefined;
+const server = async (home: string): Promise<ServerStatus> => {
 	clearTimeout(idleTimer);
 	idleTimer = setTimeout(() => spawn("pkill", ["-f", `llama-server.*--port ${PORT}`]), IDLE);
 	idleTimer.unref();
-	if (await healthy()) return true;
-	starting ??= (async () => {
-		if (!existsSync(MODEL)) return false;
-		spawn(LLAMA, ARGS, { detached: true, stdio: "ignore" }).unref();
+	if (await healthy()) return { ok: true };
+	starting ??= (async (): Promise<ServerStatus> => {
+		const model = resolveModelPath(home);
+		if (!model) return { ok: false, reason: "embedding model missing" };
+		spawn(LLAMA, llamaArgs(model), { detached: true, stdio: "ignore" }).unref();
 		for (let i = 0; i < 50; i++) {
-			if (await healthy()) return true;
+			if (await healthy()) return { ok: true };
 			await new Promise((ok) => setTimeout(ok, 100));
 		}
-		return false;
+		return { ok: false, reason: "embedding server down" };
 	})().finally(() => (starting = undefined));
 	return starting;
 };
@@ -160,11 +173,17 @@ export function openRecall({
 	home,
 	classify = undefined,
 	scopesOf = undefined,
+	ensureServer = () => server(home),
+	embedTexts = embed,
+	autoIndex = true,
 }: {
 	dbPath: string;
 	home: string;
 	classify?: ClassifyFn | undefined;
 	scopesOf?: ((cid: number) => Promise<string[]>) | undefined;
+	ensureServer?: () => Promise<ServerStatus>;
+	embedTexts?: EmbedFn;
+	autoIndex?: boolean;
 }) {
 	const store = new DatabaseSync(`${home}/recall.sqlite`);
 	store.exec(`CREATE TABLE IF NOT EXISTS vecs (key TEXT PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL, thread INTEGER, at INTEGER, text TEXT NOT NULL, v BLOB NOT NULL)`);
@@ -183,7 +202,7 @@ export function openRecall({
 	const add = async (items: Array<{ key: string; kind: RecallKind; ref: string; thread?: number | null; at?: number | null; text: string }>, prefix: string): Promise<void> => {
 		for (let i = 0; i < items.length; i += 32) {
 			const batch = items.slice(i, i + 32);
-			const vs = await embed(batch.map((x) => prefix + x.text.slice(0, 1500)));
+			const vs = await embedTexts(batch.map((x) => prefix + x.text.slice(0, 1500)));
 			batch.forEach((x, j) => {
 				put.run(x.key, x.kind, x.ref, x.thread ?? null, x.at ?? null, x.text, Buffer.from(vs[j].buffer));
 				mem.set(x.key, { key: x.key, kind: x.kind, ref: x.ref, thread: x.thread ?? null, at: x.at ?? null, text: x.text, v: vs[j] });
@@ -198,7 +217,8 @@ export function openRecall({
 	let refreshing: Promise<void> | undefined;
 	const refresh = (): Promise<void> => (refreshing ??= update().finally(() => (refreshing = undefined)));
 	const update = async (): Promise<void> => {
-		if (!(await server())) throw new Error("embedding server down");
+		const srv = await ensureServer();
+		if (!srv.ok) throw new Error(srv.reason);
 		const top = Number((log.prepare("SELECT max(id) m FROM memory").get() as { m?: number | null } | undefined)?.m ?? 0);
 		const pins = pinPaths(home).join("|");
 		if (`${top}|${pins}` !== lastMemory) {
@@ -252,7 +272,7 @@ export function openRecall({
 
 	const search = async (text: string, thread: number, { pool = false }: { pool?: boolean } = {}): Promise<ScoredVec[]> => {
 		await refresh();
-		const [q] = await embed(["search_query: " + text.slice(0, 2000)]);
+		const [q] = await embedTexts(["search_query: " + text.slice(0, 2000)]);
 		const since = lastCompaction(thread); // what this thread still holds verbatim is not recalled
 		const threadScopes = scopesOf ? await scopesOf(Number(thread)).catch(() => []) : [];
 		const threadPinned = new Set(pinPathsFor(threadScopes, home).map((p) => p.replace(/\.md$/, "")));
@@ -351,10 +371,20 @@ export function openRecall({
 		try {
 			const res = await Promise.race([
 				(async () => {
-					if (!(await server())) return { hits: [] as ScoredVec[], pool: 0, filtered: false, clsMs: 0, cost: 0 as number, clsSkipped: undefined as string | undefined };
+					const srv = await ensureServer();
+					if (!srv.ok) return { hits: [] as ScoredVec[], pool: 0, filtered: false, clsMs: 0, cost: 0 as number, error: srv.reason };
 					const pool = await search(queryText, thread, { pool: Boolean(classify) && Date.now() >= clsCooldownUntil });
 					const f = await filterHits(queryText, pool);
-					return { hits: f.hits, pool: pool.length, filtered: f.filtered, clsMs: f.clsMs, ...(f.clsSkipped ? { clsSkipped: f.clsSkipped } : {}), cost: f.cost };
+					return {
+						hits: f.hits,
+						pool: pool.length,
+						filtered: f.filtered,
+						clsMs: f.clsMs,
+						...(f.anyP !== undefined ? { anyP: +f.anyP.toFixed(3) } : {}),
+						...(f.companionBlocked ? { companionBlocked: true } : {}),
+						...(f.clsSkipped ? { clsSkipped: f.clsSkipped } : {}),
+						cost: f.cost,
+					};
 				})(),
 				new Promise<null>((ok) => setTimeout(() => ok(null), RECALL_MS)),
 			]);
@@ -363,11 +393,14 @@ export function openRecall({
 				hits = [];
 			} else {
 				hits = res.hits;
+				if ("error" in res && res.error) error = res.error;
 				meta = {
 					pool: res.pool,
 					filtered: res.filtered,
 					clsMs: res.clsMs,
-					...(res.clsSkipped ? { clsSkipped: res.clsSkipped } : {}),
+					...("anyP" in res && res.anyP !== undefined ? { anyP: res.anyP } : {}),
+					...("companionBlocked" in res && res.companionBlocked ? { companionBlocked: true } : {}),
+					...("clsSkipped" in res && res.clsSkipped ? { clsSkipped: res.clsSkipped } : {}),
 					...(res.cost ? { cost: +res.cost.toFixed(6) } : {}),
 				};
 			}
@@ -394,7 +427,9 @@ export function openRecall({
 		return `\n\n<recall>\nAuto-recall (verify source before relying):\n${lines.join("\n")}\n</recall>`;
 	};
 	// A first index in the background, so the first recall doesn't wait for it.
-	setTimeout(() => refresh().catch((e: unknown) => console.log("log: recall index", e instanceof Error ? e.message : String(e))), 5000).unref?.();
+	if (autoIndex) {
+		setTimeout(() => refresh().catch((e: unknown) => console.log("log: recall index", e instanceof Error ? e.message : String(e))), 5000).unref?.();
+	}
 	return { recall, search, refresh };
 }
 
