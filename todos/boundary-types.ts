@@ -103,10 +103,12 @@ export type BoundarySheafInput = {
 	}>;
 	workers?: ReadonlyArray<{
 		id: string;
-		from: number;
+		from?: number;
+		thread?: number;
 		started: number;
 		ended: number | null;
 		status: string;
+		name?: string;
 		label?: string;
 		todo?: string;
 		commit?: string;
@@ -362,11 +364,13 @@ export const buildPlaceIndex = (input: GlobalBoundaryInput, now: number): PlaceI
 		}
 	}
 	for (const w of input.sheaf?.workers ?? []) {
+		const owner = w.from ?? w.thread;
+		if (typeof owner !== "number") continue;
 		if (w.ended === null && (w.status === "running" || w.status === "queued" || w.status === "active")) {
-			activeWorkers.set(w.from, (activeWorkers.get(w.from) ?? 0) + 1);
+			activeWorkers.set(owner, (activeWorkers.get(owner) ?? 0) + 1);
 		}
 		const ts = w.ended ?? w.started;
-		if (ts > (lastAt.get(w.from) ?? 0)) lastAt.set(w.from, ts);
+		if (ts > (lastAt.get(owner) ?? 0)) lastAt.set(owner, ts);
 	}
 	for (const th of input.observe?.threads ?? []) {
 		if (th.title && !titles.has(th.id)) titles.set(th.id, th.title);

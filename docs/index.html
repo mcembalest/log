@@ -2232,8 +2232,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">127 modules in 8 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>9 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
+ <p class="lead">128 modules in 8 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>10 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -3393,11 +3393,17 @@ section that changed, so a change re-sends this section alone.</p><p>  bun stand
  <a class="next" href="#mod-todos">Todos &amp; Gates →</a></footer></section>
 <section id="mod-todos" data-file="todos" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Todos &amp; Gates</h1>
- <p class="lead">9 modules in <code>todos/</code></p><article>
+ <p class="lead">10 modules in <code>todos/</code></p><article>
   <h2 id="todos/boundary-actions.ts"><a href="#todos/boundary-actions.ts">todos/boundary-actions.ts</a></h2>
   <p>Direct-manipulation state transitions for the #todos fractal Kanban inner boundary.</p>
   <details><summary>Exports (1)</summary><code>applyBoundaryAction</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/boundary-actions.ts">View source ↗</a></article>
+<article>
+  <h2 id="todos/boundary-http.ts"><a href="#todos/boundary-http.ts">todos/boundary-http.ts</a></h2>
+  <p>Thin HTTP route wiring for the #todos fractal Kanban inner boundary (Slice 1 + Slice 2).
+Composes existing canonical TodosDoc + liveLines + observe + sheaf with zero duplicate stores.</p>
+  <details><summary>Exports (7)</summary><code>BoundaryRoomSource</code> <code>BoundaryArtifactSource</code> <code>BoundaryCommitResult</code> <code>BoundaryHttpOptions</code> <code>parseBoundaryAction</code> <code>applyBoundaryCommitOnDoc</code> <code>boundaryView</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/boundary-http.ts">View source ↗</a></article>
 <article>
   <h2 id="todos/boundary-room.ts"><a href="#todos/boundary-room.ts">todos/boundary-room.ts</a></h2>
   <p>Slice 2: Fractal Room Kanban projection (shipped | your_review | queued | pruned) scoped to a room subsite.</p>
