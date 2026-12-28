@@ -39,7 +39,13 @@ export function SheafDetailBar({
   openWorker: (w: SheafWorker) => void
 }) {
   return (
-    <div className="shrink-0 border-t bg-muted/25 px-3 py-1.5 text-xs sm:px-5" data-sheaf-detail>
+    <div
+      className={cn(
+        "shrink-0 border-t bg-muted/25 px-3 py-1.5 text-xs sm:px-5",
+        !activeTarget && "hidden sm:block",
+      )}
+      data-sheaf-detail
+    >
       {activeTarget?.kind === "client" ? (() => {
         const c = clientById.get(activeTarget.id)
         if (!c) return null
