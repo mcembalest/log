@@ -128,9 +128,13 @@ export function ToposShell({
     setFace(next)
     if (next === "topos") {
       setOwnerFilter(null)
+      const targetTab = tab === "almanac" ? "organigram" : tab
+      replaceTop({ kind: "topos", tab: targetTab })
     } else if (roomId != null) {
       setRoomId(null)
       navigateTop({ kind: "todos" })
+    } else {
+      replaceTop({ kind: "todos" })
     }
   }
 
@@ -156,6 +160,7 @@ export function ToposShell({
     setFocus(undefined)
     setTab("organigram")
     setFace("topos")
+    navigateTop({ kind: "topos", tab: "organigram" })
   }, [])
 
   const handleFlipToOwnerTodos = useCallback((ownerId: number, label: string) => {

@@ -353,6 +353,7 @@ function SidebarNavButton({
   const done = todos.filter((t) => t.status === "done").length
   const working = isTodos && !gates && todos.length > 0 && done < todos.length
   const displayName = isTodos && item.label === "Todos" ? (face === "topos" ? "Topos" : "Todos") : item.label
+  const iconName = isTodos && item.icon === "todos" && face === "topos" ? "topos" : item.icon
   const label = gates ? `${displayName}: ${gates} waiting on you` : working ? `${displayName}: ${done} of ${todos.length} done` : displayName
   const sysName = legacySystemName(item)
   return (
@@ -366,7 +367,7 @@ function SidebarNavButton({
       data-sidebar-item={item.id}
       className="relative shrink-0 rounded-full text-muted-foreground"
     >
-      <SidebarIcon name={item.icon} />
+      <SidebarIcon name={iconName} />
       {gates > 0 && (
         <span className="absolute -top-0.5 -right-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-amber-500 px-1 text-[10px] leading-none font-semibold text-white tabular-nums ring-2 ring-background">
           {gates}
@@ -517,13 +518,13 @@ export default function App() {
       const m = sidebarTargetModal(t)
       if (!m) return
       // Re-tapping the already-open root surface toggles cleanly back to main chat.
-      if (!wasSidebarOpen && topEntry?.hash === hashOf(m)) {
+      if (!wasSidebarOpen && (topEntry?.hash === hashOf(m) || (t.kind === "todos" && isToposModal(top) && activeNavId === item.id))) {
         closeAll()
         return
       }
       openModal(m)
     },
-    [sidebarOpen, topEntry?.hash],
+    [sidebarOpen, topEntry?.hash, top, activeNavId],
   )
   const todosFace: TodosToposFace = isToposModal(top) ? "topos" : "todos"
   const tabBar = mobile && !short
