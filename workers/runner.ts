@@ -29,6 +29,7 @@ import { containerOf, trustWorktree } from "./jobs-shared.ts";
 import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
 import { dataCwd, dataFormula, landData, makeDataJob, makeWorktree, worktreeFormula } from "./jobs-worktree.ts";
 import { pgidAlive, reapProcessGroup, reapProcessGroupSync, verifyOwnedProcessGroup } from "./process-tree.ts";
+import { watchJobEvents, type JobEventsWatcher } from "./rex-events.ts";
 import { computeSchedulerMetrics, discardStaged, findReusableCheckpoint, oneLine, parseStreamLine, publishFile, validateCheckpoint, type CheckpointSpec, type PublishSpec, type SchedulerMetrics, type StreamEvent } from "./scheduler.ts";
 import { ownerCongestionSignal } from "../usage/congestion.ts";
 export { parseStreamLine };
@@ -37,6 +38,7 @@ export type { CheckpointSpec, PublishSpec, SchedulerMetrics, StreamEvent };
 const SELF = fileURLToPath(import.meta.url);
 const REX_SESSION = "jobs";
 const TICK_MS = 3_000;
+const CONNECTED_TICK_MS = 15_000;
 const START_MS = 60_000; // a queued job whose window never ran it is failed after this
 const RULES = "You are running unattended as a job: nobody sees questions as you go. End your last message with one line: DONE: and the result, FAILED: and why, or ASK: and the question if you need an answer before you can go on. If you open or update a PR, include its URL, head SHA, CI status, and Todo: <id> in DONE: (done building is not done integrating).";
 const AP_KEY_ITEM = installation.claudeWork; // a job's AP sign-in (container and Mac, decoupled from interactive ~/.claude)
@@ -314,16 +316,17 @@ const settle = (store: Store, job: RunRecord, outcome: string, result: string, h
 };
 
 // The window a job runs in. LOG_RUN_LAUNCH=direct (the tests) runs the same program with no Rex.
-const openWindow = (label: string, cwd: string, cmd: string[]) => {
+const openWindow = (label: string, cwd: string, cmd: string[], opts?: { direct?: boolean }) => {
 	const rexEnv = { ...process.env, PATH: workerPath(process.env.PATH) };
 	const rex = (args: string[]) => execFileSync("rex", args, { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"], env: rexEnv }).trim();
 	const name = label.replace(/[^\w .-]+/g, " ").trim().slice(0, 40) || "job";
-	const inSession = () => rex(["window", "new", "-s", REX_SESSION, name, "--focus=false", "--cwd", cwd, "--", ...cmd]);
+	const shellFlag = opts?.direct ? ["--shell=none"] : [];
+	const inSession = () => rex(["window", "new", "-s", REX_SESSION, name, "--focus=false", ...shellFlag, "--cwd", cwd, "--", ...cmd]);
 	try {
 		return inSession();
 	} catch (e: any) {
 		if (!/not found/.test(String(e?.stderr ?? e))) throw e;
-		return rex(["new", REX_SESSION, "--window", name, "--cwd", cwd, "--", ...cmd]);
+		return rex(["new", REX_SESSION, "--window", name, ...shellFlag, "--cwd", cwd, "--", ...cmd]);
 	}
 };
 // A contained job's own copy of what it works on, made when it starts, so one that waited sees what landed meanwhile.
@@ -357,7 +360,7 @@ const launch = (store: Store, job: RunRecord, home: string) => {
 		if (process.env.LOG_RUN_LAUNCH === "direct") {
 			spawn(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore", env: { ...process.env, LOG_HOME: home, REXCEL_HOME: home } }).unref();
 		} else {
-			openWindow(job.name, job.cwd, launchCommand(job.id, home));
+			openWindow(job.name, job.cwd, launchCommand(job.id, home), { direct: true });
 		}
 	} catch (e: any) {
 		settle(store, job, "FAILED", `it didn't start: ${oneLine(e?.stderr || e?.message || e)}`, home);
@@ -529,11 +532,12 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 			for (const sig of signals) process.off(sig, stop);
 			process.off("SIGUSR1", onSteer);
 			say(`${outcome}: ${result}`);
+			const settled = settle(store, job, outcome, result, home);
 			if (outcome === "DONE" || outcome === "VERIFIED") emitRexStatus({ state: "done", title: job.name, msg: result });
 			else if (outcome === "FAILED") emitRexStatus({ state: "error", title: job.name, msg: result });
 			else if (outcome === "asking") emitRexStatus({ state: "done", title: job.name, msg: `ASK: ${result}` });
 			else emitRexStatus({ state: "clear" });
-			done(settle(store, job, outcome, result, home));
+			done(settled);
 		};
 		const reapGroup = async (pgid: number, why: string) => {
 			const r = await reapProcessGroup(pgid);
@@ -1057,14 +1061,67 @@ export const sweepRuns = async (tell: (job: RunRecord) => Promise<unknown>, home
 };
 
 export const schedulerMetrics = (home = logHome(), now = Date.now()): SchedulerMetrics => computeSchedulerMetrics(openStore(home).all(), now);
-export const startSweep = (tell: (job: RunRecord) => Promise<unknown>, home = logHome()) => {
+export type StartSweepOptions = {
+	events?: boolean;
+	fallbackTickMs?: number;
+	connectedTickMs?: number;
+	watchEvents?: (onWake: () => void) => JobEventsWatcher;
+	sweep?: (tell: (job: RunRecord) => Promise<unknown>, home: string) => Promise<void>;
+};
+
+export const startSweep = (tell: (job: RunRecord) => Promise<unknown>, home = logHome(), opts: StartSweepOptions = {}) => {
+	const fallbackMs = opts.fallbackTickMs ?? TICK_MS;
+	const connectedMs = opts.connectedTickMs ?? CONNECTED_TICK_MS;
+	const doSweep = opts.sweep ?? sweepRuns;
+	let stopped = false;
 	let busy = false;
-	return setInterval(async () => {
-		if (busy) return;
+	let pending = false;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const run = async () => {
+		if (stopped) return;
+		if (busy) {
+			pending = true;
+			return;
+		}
 		busy = true;
-		await sweepRuns(tell, home).catch((e) => console.log("log: jobs sweep failed", e?.message ?? e));
-		busy = false;
-	}, TICK_MS).unref();
+		try {
+			do {
+				pending = false;
+				await doSweep(tell, home).catch((e) => console.log("log: jobs sweep failed", e?.message ?? e));
+			} while (pending && !stopped);
+		} finally {
+			busy = false;
+		}
+	};
+
+	const useEvents = opts.events ?? process.env.LOG_RUN_LAUNCH !== "direct";
+	const watcher: JobEventsWatcher | undefined = useEvents
+		? (opts.watchEvents ?? ((onWake) => watchJobEvents(onWake, { session: REX_SESSION })))(() => void run())
+		: undefined;
+
+	const scheduleNext = () => {
+		if (stopped) return;
+		const delay = watcher?.connected() ? connectedMs : fallbackMs;
+		timer = setTimeout(() => {
+			timer = undefined;
+			void run().finally(scheduleNext);
+		}, delay);
+		timer.unref?.();
+	};
+	scheduleNext();
+
+	return {
+		stop: () => {
+			if (stopped) return;
+			stopped = true;
+			if (timer) {
+				clearTimeout(timer);
+				timer = undefined;
+			}
+			watcher?.close();
+		},
+	};
 };
 
 if (import.meta.main) {

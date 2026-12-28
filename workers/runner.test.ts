@@ -4,11 +4,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { PERSONAL_CLAUDE_DIR } from "../harness/drivers.ts";
 import { append, stateDb } from "../server/state.ts";
 import { readRun, unsettledRuns } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
-import { AP_KEY_ITEM, assertPinnedHost, claudeOpenCommand, CLAUDE_OPEN_SCRIPT, currentHostId, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { isJobWakeEvent, watchJobEvents, type JobEventsSpawn } from "./rex-events.ts";
+import { AP_KEY_ITEM, assertPinnedHost, claudeOpenCommand, CLAUDE_OPEN_SCRIPT, currentHostId, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, startSweep, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 import { detectWorkerOrphans, pgidAlive } from "./process-tree.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
@@ -1226,5 +1229,143 @@ test("claudeOpenCommand AP: no Keychain token falls back to plain claude, with n
 		const r = runOpenScript(token);
 		assert.match(r.out, /^set=$/m, "CLAUDE_CODE_OAUTH_TOKEN stays unset");
 		assert.match(r.out, /^args=--no-chrome --resume sess-42$/m);
+	}
+});
+
+test("isJobWakeEvent: matches Rex 1.1.0 terminal/exit/close envelopes and ignores noisy events", () => {
+	const wrap = (event: unknown) => JSON.stringify({ type: "session_event", payload: { session_id: "session:test", event } });
+	assert.equal(isJobWakeEvent(wrap({ type: "block_event", payload: { block_id: "block:1", name: "child_exited", payload: { exit_code: 0 } } })), true);
+	assert.equal(isJobWakeEvent(wrap({ type: "block_closed", payload: { block_id: "block:1", reason: "exit" } })), true);
+	assert.equal(isJobWakeEvent(wrap({ type: "window_closed", payload: { window_id: "window:1" } })), true);
+	for (const state of ["done", "error", "blocked"]) {
+		assert.equal(
+			isJobWakeEvent(wrap({ type: "block_event", payload: { block_id: "block:1", name: "program_status_changed", payload: { id: "", record: { state }, reason: "report" } } })),
+			true,
+			`state=${state} should wake`,
+		);
+	}
+	assert.equal(
+		isJobWakeEvent(wrap({ type: "block_event", payload: { block_id: "block:1", name: "program_status_changed", payload: { id: "", record: { state: "working" }, reason: "report" } } })),
+		false,
+	);
+	assert.equal(isJobWakeEvent(wrap({ type: "block_event", payload: { block_id: "block:1", name: "process_changed", payload: {} } })), false);
+	assert.equal(isJobWakeEvent(wrap({ type: "client_connected", payload: {} })), false);
+	assert.equal(isJobWakeEvent(JSON.stringify({ type: "client_joined", payload: {} })), false);
+	assert.equal(isJobWakeEvent("not json"), false);
+	assert.equal(isJobWakeEvent(""), false);
+});
+
+test("watchJobEvents: buffers split chunks, reconnects on exit, and kills child on close", async () => {
+	type FakeProc = EventEmitter & { stdout: PassThrough; killed: boolean; kill: () => boolean; unref: () => void };
+	const procs: FakeProc[] = [];
+	const calls: { cmd: string; args: string[] }[] = [];
+	const spawnFn: JobEventsSpawn = (cmd, args) => {
+		calls.push({ cmd, args });
+		const proc = Object.assign(new EventEmitter(), {
+			stdout: new PassThrough(),
+			killed: false,
+			kill() {
+				proc.killed = true;
+				proc.emit("exit", null, "SIGTERM");
+				return true;
+			},
+			unref() {},
+		});
+		procs.push(proc);
+		return proc as any;
+	};
+
+	let wakes = 0;
+	const watcher = watchJobEvents(() => { wakes++; }, {
+		session: "jobs",
+		spawnFn,
+		initialBackoffMs: 25,
+		maxBackoffMs: 80,
+		connectedGraceMs: 500,
+	});
+	try {
+		assert.equal(procs.length, 1);
+		assert.deepEqual(calls[0], { cmd: "rex", args: ["events", "-s", "jobs", "--json", "--autostart=false"] });
+		assert.equal(watcher.connected(), false);
+
+		const noisy = JSON.stringify({ type: "session_event", payload: { event: { type: "client_connected" } } });
+		const exitEv = JSON.stringify({ type: "session_event", payload: { event: { type: "block_event", payload: { name: "child_exited", payload: { exit_code: 0 } } } } });
+		procs[0].stdout.write(`${noisy}\n${exitEv.slice(0, 20)}`);
+		await new Promise((r) => setTimeout(r, 10));
+		assert.equal(watcher.connected(), true);
+		assert.equal(wakes, 0);
+
+		procs[0].stdout.write(`${exitEv.slice(20)}\n`);
+		await new Promise((r) => setTimeout(r, 10));
+		assert.equal(wakes, 1);
+
+		// Simulate disconnect -> reconnects after backoff.
+		procs[0].emit("exit", 1, null);
+		assert.equal(watcher.connected(), false);
+		await new Promise((r) => setTimeout(r, 50));
+		assert.equal(procs.length, 2);
+
+		watcher.close();
+		assert.equal(procs[1].killed, true);
+		assert.equal(watcher.connected(), false);
+		await new Promise((r) => setTimeout(r, 60));
+		assert.equal(procs.length, 2, "no reconnect after close");
+	} finally {
+		watcher.close();
+	}
+});
+
+test("startSweep: coalesces concurrent wake events without overlap and closes watcher on stop", async () => {
+	let triggerWake: (() => void) | undefined;
+	let closed = false;
+	let active = 0;
+	let maxActive = 0;
+	let sweeps = 0;
+	let resolveFirstStarted!: () => void;
+	let releaseFirst!: () => void;
+	const firstStarted = new Promise<void>((resolve) => { resolveFirstStarted = resolve; });
+	const handle = startSweep(
+		async () => {},
+		"/tmp/unused-home",
+		{
+			events: true,
+			fallbackTickMs: 60_000,
+			connectedTickMs: 60_000,
+			watchEvents: (onWake) => {
+				triggerWake = onWake;
+				return { close: () => { closed = true; }, connected: () => true };
+			},
+			sweep: async () => {
+				sweeps++;
+				active++;
+				maxActive = Math.max(maxActive, active);
+				if (sweeps === 1) {
+					resolveFirstStarted();
+					await new Promise<void>((r) => { releaseFirst = r; });
+				}
+				active--;
+			},
+		},
+	);
+
+	try {
+		triggerWake!();
+		await firstStarted;
+		// Fire 3 wakes while sweep #1 is still in flight -> must coalesce into exactly 1 follow-up sweep (#2).
+		triggerWake!();
+		triggerWake!();
+		triggerWake!();
+		releaseFirst();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.equal(sweeps, 2);
+		assert.equal(maxActive, 1);
+
+		handle.stop();
+		assert.equal(closed, true);
+		triggerWake!();
+		await new Promise((r) => setTimeout(r, 20));
+		assert.equal(sweeps, 2, "wakes after stop are ignored");
+	} finally {
+		handle.stop();
 	}
 });
