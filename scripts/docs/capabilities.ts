@@ -49,7 +49,7 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		sources: ["artifacts/rooms.ts", "artifacts/artifacts.ts", "artifacts/filebacked.ts"],
 		anchor: "mod-artifacts",
 		inputs: "artifact tool calls, disk file-watch events",
-		outputs: "Versioned ArtifactDoc, sandboxed runtime frame, temp+rename writes",
+		outputs: "Recursive directory-like rooms with dedicated threads, file-backed artifacts with dedicated threads, sandboxed runtime frames",
 		invariants: "One home room per artifact; references cross rooms; server never commits git",
 		grounding: [
 			{ file: "artifacts/filebacked.ts", token: "export const OUTSIDE" },
@@ -64,8 +64,8 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		sources: ["harness/harness.ts", "harness/models.ts", "harness/acp.ts", "harness/view.ts", "harness/compaction.ts"],
 		anchor: "mod-harness",
 		inputs: "User messages, third-person mail, listeners, pinned memory/standing/keys",
-		outputs: "Append-only log.sqlite entries, compacted context views, provider turns",
-		invariants: "log.sqlite is source of truth; context is a view; provider-neutral via HarnessAdapter",
+		outputs: "Pi Durable append-only log.sqlite thread histories, compacted context views, provider turns",
+		invariants: "Pi Durable defines thread histories in log.sqlite; context is a view; provider-neutral via HarnessAdapter",
 		grounding: [
 			{ file: "harness/harness.ts", token: "export interface HarnessAdapter" },
 			{ file: "harness/acp.ts", token: "export const ACP_CAPABILITIES" },
@@ -95,7 +95,7 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		anchor: "mod-workers",
 		inputs: "rexcel run formulas, --cwd, --after, --uncontained",
 		outputs: "Job records, isolated git worktrees, Apple containers, ASK:/DONE callbacks",
-		invariants: "Contained in worktree by default; --uncontained explicit; owner lands & verifies",
+		invariants: "Rex defines the work multiplex operationally below threads; contained in worktree by default; --uncontained explicit; owner lands & verifies",
 		grounding: [
 			{ file: "workers/runner.ts", token: "execRun" },
 			{ file: "workers/jobs.ts", token: "landJob" },
@@ -144,8 +144,8 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		sources: ["server/scoped-mcp.ts", "server/mcp-events.ts", "server/mcp-webhooks.ts", "server/organs.ts", "docs/scoped-mcp.md"],
 		anchor: "server/scoped-mcp.ts",
 		inputs: "Loopback POST 127.0.0.1:4749/mcp + per-client SHA-256 grants (0600)",
-		outputs: "Scoped reads, optional scoped log.third follow-ups (LOG_MCP_FOLLOW_UP=1) on granted send ∩ read thread IDs, event polls",
-		invariants: "Disabled by default; separate read and send thread ID allowlists (send requires read; a dedicated Mesh channel can be configured apart from organ design docs); TODO_ORGAN_ROLES excludes membrane organs and MCP send threads from shared todo access; 6-hop / 10 rpm cap; external apps are delegated clients, never principals",
+		outputs: "Authorized programmatic MCP access to threads and tools, optional log.third follow-ups (LOG_MCP_FOLLOW_UP=1), event polls",
+		invariants: "Interface separate from web (:4747/:4748) and disabled by default; travels over localhost or a separately authorized private transport; separate read and send allowlists; TODO_ORGAN_ROLES excludes membrane organs and MCP send threads from shared todo access; 6-hop / 10 rpm cap; external apps are delegated clients, never principals",
 		grounding: [
 			{ file: "server/scoped-mcp.ts", token: "LOG_MCP_FOLLOW_UP" },
 			{ file: "server/mcp-events.ts", token: "polling" },
@@ -159,9 +159,9 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		mode: "opt-in",
 		sources: ["server/mcp-gateway.ts", "server/mcp-edge.ts", "edge/tsnet-mcp/config.go", "edge/tsnet-mcp/handler.go", "docs/mcp-tsnet-edge.md"],
 		anchor: "server/mcp-gateway.ts",
-		inputs: "HTTPS :443 (/mcp + /.well-known/oauth-protected-resource) -> 127.0.0.1:4750",
+		inputs: "Private network transport (dedicated tsnet :443 node or approved tunnel) -> 127.0.0.1:4750",
 		outputs: "Validated JWT/introspected delegated client calls forwarded to 127.0.0.1:4749/mcp",
-		invariants: "Off by default; deny-all path/method allowlist; strips browser/proxy headers; rejects :4747/:4748",
+		invariants: "Off by default; Tailscale gives private network access without public Funnel or touching :4747/:4748; deny-all path/method allowlist; strips browser/proxy headers; rejects :4747/:4748",
 		grounding: [
 			{ file: "server/mcp-gateway.ts", token: "oauth-protected-resource" },
 			{ file: "edge/tsnet-mcp/config.go", token: "4747" },
@@ -175,8 +175,8 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		mode: "design",
 		sources: ["docs/mcp-gateway.md", "docs/mcp-tsnet-edge.md"],
 		inputs: "Operator-approved managed OAuth issuer + authorized external HTTPS tunnel",
-		outputs: "Remote delegated client sessions bound to human principal sub",
-		invariants: "Not enabled by default; requires explicit operator approval; never proxies UI (:4747) or ACP",
+		outputs: "Vendor-cloud delegated client sessions bound to human principal sub",
+		invariants: "Not enabled by default; private tailnet browser reachability does not establish vendor-cloud access; requires explicit operator approval; never proxies UI (:4747) or ACP",
 	},
 	{
 		id: "compiled-workflows",

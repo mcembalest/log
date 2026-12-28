@@ -275,12 +275,22 @@ const buildHtml = (): string => {
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
+	const substrate = section(readme, "Interfaces and substrate")
+		.trim()
+		.split(/\n\n+/)
+		.map((p) => `<p>${esc(p.trim())}</p>`)
+		.join("\n");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
 	const linked = (line: string) => esc(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
-	const runtime = section(design, "Running your own")
+	const runtimeSection = section(design, "Running your own");
+	const runtimeLead = runtimeSection
 		.split("\n")
-		.slice(2)
+		.map((l) => l.trim())
+		.find((l) => l && !l.startsWith("|"));
+	const runtime = runtimeSection
+		.split("\n")
 		.filter((row) => row.startsWith("|"))
+		.slice(2)
 		.map((row) => {
 			const [, name, value] = row.split("|");
 			const links = inline(noMiddot(value.trim())).replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, label, path) => {
@@ -310,7 +320,9 @@ const buildHtml = (): string => {
  ${map}
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
- ${prose(codeIntro)}`,
+ ${prose(codeIntro)}
+ ${heading("interfaces-substrate", "Interfaces and substrate")}
+ ${substrate}`,
 		"README.md",
 	);
 	page(
@@ -334,11 +346,12 @@ const buildHtml = (): string => {
  ${heading("open", "Open Log")}
  <p>${linked(quick.split("\n").at(-1)!)}</p>
  ${heading("runtime", "Running your own")}
+ ${runtimeLead ? `<p>${esc(runtimeLead)}</p>` : ""}
  <table><tbody>${runtime}</tbody></table>
  ${deepFig(
-		"Reaching the server and keeping it up (MCP, Rex, Tailscale)",
+		"Reaching the web server and keeping it up",
 		`<span id="view-mcp-rex-tailscale"></span>` +
-			teachFigure(teachFig["services-in"], "services-in", repo, "Localhost or private proxy to log.server, with sandboxed embed frames.") +
+			teachFigure(teachFig["services-in"], "services-in", repo, "Localhost or private Tailscale Serve to log.server (:4747), with sandboxed embed frames (:4748).") +
 			teachFigure(teachFig["services-up"], "services-up", repo, "Watchdog checks /api/health and beats to an optional dead-man worker."),
 	)}
  ${source("docs/Log.md")}`,

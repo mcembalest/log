@@ -1,6 +1,6 @@
 # Separate `tsnet` `:443` edge for scoped MCP
 
-Optional, isolated Go `:443` edge wrapper in [`edge/tsnet-mcp/`](../edge/tsnet-mcp/). Log does not start it, standard Bun Log installs do not require Go, and running it never touches an existing host `tailscale serve` configuration, Funnel, or Log's `:4747` UI/API.
+Optional, isolated Go `:443` private network transport in [`edge/tsnet-mcp/`](../edge/tsnet-mcp/). Log does not start it, standard Bun Log installs do not require Go, and running it never touches an existing host `tailscale serve` configuration, Funnel, or Log's `:4747` UI / `:4748` embed ports. It serves tailnet-enrolled MCP clients over a dedicated private `tsnet` node; vendor-cloud clients outside the tailnet still require an operator-approved external HTTPS transport into the [OAuth gateway](mcp-gateway.md).
 
 ## Topology
 
