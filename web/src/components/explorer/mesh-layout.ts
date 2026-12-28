@@ -100,6 +100,7 @@ export type MeshLinkKind =
   | "worker"
   | "historical"
   | "overlap"
+  | "observed"
 
 export type TruthCounts = Record<OmegaTruth, number>
 
@@ -164,6 +165,8 @@ export interface MeshGraph {
   nodes: MeshNode[]
   links: MeshLink[]
   overlaps: MeshLink[]
+  /** Per-thread observed client activity from sheaf.clients[].evidence, kept strictly separate from declared/authorized links. */
+  observedTraffic: MeshLink[]
   principals: PrincipalBarLayout[]
   byId: Map<string, MeshNode>
   roomOf: Map<number, number>
@@ -589,7 +592,8 @@ export function buildMeshGraph(
   const activeAccounts: {
     node: Omit<MeshNode, "x" | "y">
     target: string
-    readTarget?: string
+    readTargets?: string[]
+    sendTargets?: string[]
     grant?: MeshClientGrant
     linkKind: MeshLinkKind
     declared?: boolean
@@ -625,27 +629,54 @@ export function buildMeshGraph(
   const unconnectedAccounts: { node: Omit<MeshNode, "x" | "y">; target?: string; linkKind?: MeshLinkKind }[] = []
   const claimedClients = new Set<string>()
 
-  const resolveMcpGrant = (grant: MeshClientGrant, specTarget?: string) => {
+  const interiorIds = new Set<string>(nodes.map((n) => n.id))
+  const resolveScopedTargets = (tids: number[]): string[] => {
+    const out: string[] = []
+    const seen = new Set<string>()
+    for (const tid of tids) {
+      const direct = String(tid)
+      let mapped: string | undefined
+      if (interiorIds.has(direct)) {
+        mapped = direct
+      } else {
+        const rm = roomOf.get(tid)
+        if (rm != null && interiorIds.has(String(rm))) mapped = String(rm)
+      }
+      if (mapped && !seen.has(mapped)) {
+        seen.add(mapped)
+        out.push(mapped)
+      }
+    }
+    // If a narrow grant spans >6 distinct visible interior targets or targets only non-visible sub-threads,
+    // route cleanly to the whole-Log enclosure portal rather than guessing one exclusive organ (e.g. Mesh).
+    if (out.length === 0 || out.length > 6) return [LOG_ENCLOSURE_ID]
+    return out
+  }
+
+  const resolveMcpGrant = (grant: MeshClientGrant) => {
     const scope = formatScope(grant.threads, grant.send, grant.readOnly, {
       allThreads: grant.allThreads,
       allSend: grant.allSend,
     })
     const hasRead = Boolean(grant.allThreads) || grant.threads.length > 0
     const sendWithoutRead = !hasRead && (grant.send.length > 0 || Boolean(grant.allSend))
-    const target = grant.allSend
-      ? LOG_ENCLOSURE_ID
-      : specTarget === "mesh"
-        ? grant.allThreads
-          ? LOG_ENCLOSURE_ID
-          : meshNodeId
-        : specTarget ??
-          (grant.send.includes(meshCid ?? -1)
-            ? meshNodeId
-            : grant.allThreads
-              ? LOG_ENCLOSURE_ID
-              : String(grant.send[0] ?? grant.threads[0] ?? meshNodeId))
-    const readTarget = grant.allThreads ? LOG_ENCLOSURE_ID : grant.threads.includes(1) ? "1" : target
-    return { scope, sendWithoutRead, target, readTarget }
+    const readTargets = !hasRead
+      ? []
+      : grant.allThreads
+        ? [LOG_ENCLOSURE_ID]
+        : resolveScopedTargets(grant.threads)
+    const readSet = new Set(grant.threads)
+    const effectiveSendThreads = grant.allThreads
+      ? grant.send
+      : grant.send.filter((tid) => readSet.has(tid))
+    const hasSend = !grant.readOnly && hasRead && (Boolean(grant.allSend) || effectiveSendThreads.length > 0)
+    const sendTargets = !hasSend
+      ? []
+      : grant.allSend
+        ? [LOG_ENCLOSURE_ID]
+        : resolveScopedTargets(effectiveSendThreads)
+    const target = sendTargets[0] ?? readTargets[0] ?? LOG_ENCLOSURE_ID
+    return { scope, sendWithoutRead, target, readTargets, sendTargets }
   }
 
   if (snapshot?.accounts?.length) {
@@ -676,7 +707,7 @@ export function buildMeshGraph(
           linkKind: "host",
         })
       } else if (grant) {
-        const { scope, sendWithoutRead, target, readTarget } = resolveMcpGrant(grant, spec.target)
+        const { scope, sendWithoutRead, target, readTargets, sendTargets } = resolveMcpGrant(grant)
         const sc = sheafClientsById.get(grant.id)
         activeAccounts.push({
           node: {
@@ -698,7 +729,8 @@ export function buildMeshGraph(
             clientId: grant.id,
           },
           target,
-          readTarget,
+          readTargets,
+          sendTargets,
           grant,
           linkKind: "mcp",
           ...(sc && sc.eventCount > 0 ? { edgeCount: sc.eventCount } : {}),
@@ -728,7 +760,7 @@ export function buildMeshGraph(
   for (const grant of clients) {
     if (claimedClients.has(grant.id)) continue
     const pretty = prettyClientLabel(grant.id)
-    const { scope, sendWithoutRead, target, readTarget } = resolveMcpGrant(grant)
+    const { scope, sendWithoutRead, target, readTargets, sendTargets } = resolveMcpGrant(grant)
     const sc = sheafClientsById.get(grant.id)
     activeAccounts.push({
       node: {
@@ -757,7 +789,8 @@ export function buildMeshGraph(
         clientId: grant.id,
       },
       target,
-      readTarget,
+      readTargets,
+      sendTargets,
       grant,
       linkKind: "mcp",
       ...(sc && sc.eventCount > 0 ? { edgeCount: sc.eventCount } : {}),
@@ -862,24 +895,19 @@ export function buildMeshGraph(
     nodes.push({ ...item.node, x: acctX, y: curY })
     const bend = item.linkKind === "host" ? 0.22 : item.linkKind === "direct" ? -0.1 : idx === 1 ? 0.02 : 0.04
     if (item.linkKind === "mcp" && item.grant) {
-      // Read and send are always two separate paths (never one double-headed arrow).
+      // Read and send are always separate paths (never one double-headed arrow).
+      // Wildcard grants route to LOG_ENCLOSURE_ID; narrow multi-thread grants emit every exact scoped endpoint.
       // If send is configured without read, emit NO active send edge.
-      const hasRead = Boolean(item.grant.allThreads) || item.grant.threads.length > 0
-      const hasSend = !item.grant.readOnly && hasRead && (Boolean(item.grant.allSend) || item.grant.send.length > 0)
-      if (hasRead) {
-        addLink(
-          item.node.id,
-          item.readTarget ?? item.target,
-          "scoped-read",
-          bend - 0.06,
-          false,
-          "scoped-read",
-          item.edgeCount,
-        )
-        if (hasSend) {
-          addLink(item.node.id, item.target, "scoped-send", bend + 0.06, false, "scoped-send", item.edgeCount)
-        }
-      }
+      const readList = item.readTargets ?? []
+      const sendList = item.sendTargets ?? []
+      readList.forEach((rt, rIdx) => {
+        const offset = (rIdx - (readList.length - 1) / 2) * 0.05
+        addLink(item.node.id, rt, "scoped-read", bend - 0.06 + offset, false, "scoped-read", item.edgeCount)
+      })
+      sendList.forEach((st, sIdx) => {
+        const offset = (sIdx - (sendList.length - 1) / 2) * 0.05
+        addLink(item.node.id, st, "scoped-send", bend + 0.06 + offset, false, "scoped-send", item.edgeCount)
+      })
     } else if (item.linkKind === "historical") {
       // Historical clients have no active grant; do not draw an active gate edge.
       addLink(item.node.id, item.target, "historical", bend, true, "unconnected")
@@ -1104,6 +1132,39 @@ export function buildMeshGraph(
     })
   }
 
+  // Separate per-thread observed client activity overlay from sheaf.clients[].evidence.
+  // Strictly isolated from declared device links and authorization edges; never infers per-device attribution.
+  const observedTraffic: MeshLink[] = []
+  for (const sc of (sheaf?.clients ?? []) as SheafClient[]) {
+    const clientNodeId = sc.kind === "web" ? LOG_WEB_ID : sc.id
+    if (!byId.has(clientNodeId) || !sc.evidence?.length) continue
+    const perTarget = new Map<string, number>()
+    for (const ev of sc.evidence) {
+      if (ev.count <= 0) continue
+      const targetId = byId.has(String(ev.thread))
+        ? String(ev.thread)
+        : (() => {
+            const rm = roomOf.get(ev.thread)
+            return rm != null && byId.has(String(rm)) ? String(rm) : "1"
+          })()
+      if (!byId.has(targetId) || targetId === clientNodeId) continue
+      perTarget.set(targetId, (perTarget.get(targetId) ?? 0) + ev.count)
+    }
+    const entries = [...perTarget.entries()].sort((a, b) => b[1] - a[1])
+    entries.forEach(([targetId, count], i) => {
+      observedTraffic.push({
+        id: `obs:${clientNodeId}->${targetId}`,
+        from: clientNodeId,
+        to: targetId,
+        kind: "observed",
+        flowKind: sc.kind === "web" ? "direct" : "scoped-send",
+        bend: (i - (entries.length - 1) / 2) * 0.07,
+        declared: false,
+        edgeCount: count,
+      })
+    })
+  }
+
   // Single-human Log does not split activity into invented multi-principal rails (e389587).
   // Multi-principal bar layout (`layoutPrincipalBars`) stays opt-in for genuinely multi-principal views.
   const principals: PrincipalBarLayout[] = []
@@ -1118,12 +1179,36 @@ export function buildMeshGraph(
     nodes,
     links: validLinks,
     overlaps,
+    observedTraffic,
     principals,
     byId,
     roomOf,
     hasUnconnectedAccounts: unconnectedAccounts.length > 0,
     accountsSplitY,
   }
+}
+
+/** Shared invariant audit for boundary topology graphs so Organigram and Timeline stay semantically aligned. */
+export function auditBoundaryInvariants(graph: MeshGraph): string[] {
+  const issues: string[] = []
+  for (const lk of graph.links) {
+    const src = graph.byId.get(lk.from)
+    if (src?.zone === "device") {
+      if (lk.declared !== true) issues.push(`device link ${lk.id} must be declared=true`)
+      if (lk.kind === "direct" && (lk.to === graph.meshNodeId || lk.to === "1")) {
+        issues.push(`device direct link ${lk.id} must target ${LOG_WEB_ID}, not ${lk.to}`)
+      }
+    }
+    if (lk.from === LOG_WEB_ID && lk.kind === "direct" && lk.to !== LOG_ENCLOSURE_ID) {
+      issues.push(`log-web direct link ${lk.id} must target ${LOG_ENCLOSURE_ID}, not ${lk.to}`)
+    }
+  }
+  for (const obs of graph.observedTraffic) {
+    const src = graph.byId.get(obs.from)
+    if (src?.zone === "device") issues.push(`observedTraffic ${obs.id} must never attribute traffic to a device`)
+    if (obs.declared === true) issues.push(`observedTraffic ${obs.id} must have declared=false`)
+  }
+  return issues
 }
 
 export function quadControl(a: Point, b: Point, bend = 0.16): Point {

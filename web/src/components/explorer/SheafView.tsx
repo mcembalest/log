@@ -769,22 +769,24 @@ export function SheafView() {
                           }
 
                           // Active MCP grant: render separate scoped-read (dashed) and scoped-send (solid) paths.
+                          // For broad/all-threads grants, emphasize threads with observed evidence and keep untouched authorized threads quiet until focused.
+                          const hasEvidence = Boolean(ce.evidence && ce.evidence.count > 0)
                           const dRead = `M ${x1} ${y1 - (ce.canSend ? 2.5 : 0)} C ${cx1} ${y1 - (ce.canSend ? 2.5 : 0)}, ${cx2} ${y2 - (ce.canSend ? 2.2 : 0)}, ${x2} ${y2 - (ce.canSend ? 2.2 : 0)}`
                           const dSend = `M ${x1} ${y1 + 2.5} C ${cx1} ${y1 + 2.5}, ${cx2} ${y2 + 2.2}, ${x2} ${y2 + 2.2}`
-                          const readOpacity = edgeHighlight ? 0.92 : broadScope ? 0.16 : 0.72
-                          const sendOpacity = edgeHighlight ? 0.98 : 0.88
+                          const readOpacity = edgeHighlight ? 0.92 : broadScope ? (hasEvidence ? 0.62 : 0.1) : 0.72
+                          const sendOpacity = edgeHighlight ? 0.98 : broadScope ? (hasEvidence ? 0.85 : 0.14) : 0.88
                           return (
                             <g key={`ce-${c.id}-${ce.targetRow.node.id}`}>
                               <path
                                 d={dRead}
                                 fill="none"
                                 stroke="var(--mesh-scope)"
-                                strokeWidth={edgeHighlight ? 1.85 : broadScope ? 0.95 : 1.5}
+                                strokeWidth={edgeHighlight ? 1.85 : broadScope && !hasEvidence ? 0.85 : 1.5}
                                 strokeDasharray="4 3.5"
                                 strokeOpacity={readOpacity}
                                 vectorEffect="non-scaling-stroke"
                               />
-                              {(!broadScope || edgeHighlight) && (
+                              {(!broadScope || hasEvidence || edgeHighlight) && (
                                 <path
                                   d={`M ${x2 + 1} ${y2 - (ce.canSend ? 2.2 : 0)} L ${x2 - 3.6} ${y2 - (ce.canSend ? 2.2 : 0) - 2.1} V ${y2 - (ce.canSend ? 2.2 : 0) + 2.1} Z`}
                                   fill="var(--mesh-scope)"
@@ -797,15 +799,17 @@ export function SheafView() {
                                     d={dSend}
                                     fill="none"
                                     stroke="var(--mesh-scope)"
-                                    strokeWidth={edgeHighlight ? 2.4 : 2.1}
+                                    strokeWidth={edgeHighlight ? 2.4 : broadScope && !hasEvidence ? 0.95 : 2.1}
                                     strokeOpacity={sendOpacity}
                                     vectorEffect="non-scaling-stroke"
                                   />
-                                  <path
-                                    d={`M ${x2 + 1.5} ${y2 + 2.2} L ${x2 - 4.2} ${y2 + 2.2 - 2.6} V ${y2 + 2.2 + 2.6} Z`}
-                                    fill="var(--mesh-scope)"
-                                    fillOpacity={sendOpacity}
-                                  />
+                                  {(!broadScope || hasEvidence || edgeHighlight) && (
+                                    <path
+                                      d={`M ${x2 + 1.5} ${y2 + 2.2} L ${x2 - 4.2} ${y2 + 2.2 - 2.6} V ${y2 + 2.2 + 2.6} Z`}
+                                      fill="var(--mesh-scope)"
+                                      fillOpacity={sendOpacity}
+                                    />
+                                  )}
                                 </>
                               )}
                             </g>

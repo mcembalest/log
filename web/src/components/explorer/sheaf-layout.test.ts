@@ -245,4 +245,64 @@ describe("buildSheafLayout fit-in-frame compression", () => {
     expect(layout.totalH).toBeGreaterThan(1200)
     expect(layout.rows.every((r) => r.showLabel)).toBe(true)
   })
+
+  test("anchors broad-scope web & all-threads MCP clients near the top of scroll mode and preserves per-thread observed evidence", () => {
+    const data = makeSyntheticSheaf(46, 12)
+    const allIds = data.nodes.map((n) => n.id)
+    data.clients = [
+      {
+        id: "log-web",
+        label: "Log web",
+        kind: "web",
+        status: "connected",
+        readOnly: false,
+        threads: allIds,
+        send: allIds,
+        evidence: [
+          { thread: 1, count: 10, lastAt: data.now - 1000 },
+          { thread: allIds[2], count: 4, lastAt: data.now - 2000 },
+        ],
+        lastAt: data.now - 1000,
+        eventCount: 14,
+      },
+      {
+        id: "loggpt",
+        label: "loggpt",
+        kind: "mcp",
+        status: "connected",
+        readOnly: false,
+        threads: allIds,
+        send: allIds,
+        evidence: [{ thread: allIds[3], count: 5, lastAt: data.now - 1500 }],
+        lastAt: data.now - 1500,
+        eventCount: 5,
+      },
+    ]
+    const byId = new Map(data.nodes.map((n) => [n.id, n]))
+    const layout = buildSheafLayout({
+      data,
+      byId,
+      query: "",
+      stateFilter: null,
+      truthFilter: null,
+      showAll: true,
+      collapsed: new Set(),
+      days: 1,
+      mode: "scroll",
+      viewport: { w: 1364, h: 660 },
+    })
+
+    // Broad-scope clients stay visible at the top of the viewport instead of averaging 46 rows off-screen.
+    for (const pc of layout.placedClients) {
+      expect(pc.y).toBeLessThan(180)
+    }
+    const webPc = layout.placedClients.find((pc) => pc.client.id === "log-web")!
+    const mcpPc = layout.placedClients.find((pc) => pc.client.id === "loggpt")!
+    expect(webPc.edges.length).toBe(allIds.length)
+    expect(webPc.edges.filter((e) => e.evidence).map((e) => e.targetId).sort((a, b) => a - b)).toEqual(
+      [1, allIds[2]].sort((a, b) => a - b),
+    )
+    expect(mcpPc.edges.length).toBe(allIds.length)
+    expect(mcpPc.edges.filter((e) => e.evidence).map((e) => e.targetId)).toEqual([allIds[3]])
+  })
 })

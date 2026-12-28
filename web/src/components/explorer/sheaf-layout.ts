@@ -812,9 +812,16 @@ export function buildSheafLayout(opts: {
     }
 
     const edges = [...edgeByRow.values()].sort((a, b) => a.targetRow.y - b.targetRow.y)
-    const idealY = edges.length
-      ? edges.reduce((s, e) => s + e.targetRow.y, 0) / edges.length
-      : (rootRow?.y ?? TOP_PAD + 20)
+    // Anchor broad-scope clients (Log web, all-threads MCP) near the top of the spine instead of averaging 50+ rows off-screen.
+    const observedEdges = edges.filter((e) => Boolean(e.evidence && e.evidence.count > 0))
+    const idealY =
+      edges.length > 8
+        ? (rootRow?.y ?? TOP_PAD + 20)
+        : observedEdges.length > 0
+          ? observedEdges.reduce((s, e) => s + e.targetRow.y, 0) / observedEdges.length
+          : edges.length
+            ? edges.reduce((s, e) => s + e.targetRow.y, 0) / edges.length
+            : (rootRow?.y ?? TOP_PAD + 20)
     return { client, edges, hiddenTargets, idealY }
   })
   preClients.sort(
