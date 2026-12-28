@@ -8,6 +8,7 @@ import {
   presetSlicesForSpan,
   removeQueryChip,
   selectActivityHistogram,
+  sheafSpanDurationMs,
   slideTimeWindow,
   toggleQueryToken,
   zoomTimeWindow,
@@ -144,7 +145,9 @@ describe("sheaf-query: smooth zoom, slide, and warp invariants", () => {
     expect(picked[0].turns).toBe(420)
   })
 
-  it("parses sheaf spans including all and chooses fitting trailing presets per span", () => {
+  it("parses sheaf spans including 1h, 7h, and all and chooses fitting trailing presets per span", () => {
+    expect(parseSheafSpan("1h")).toBe("1h")
+    expect(parseSheafSpan("7h")).toBe("7h")
     expect(parseSheafSpan("1")).toBe("1")
     expect(parseSheafSpan("7")).toBe("7")
     expect(parseSheafSpan("30")).toBe("30")
@@ -153,9 +156,15 @@ describe("sheaf-query: smooth zoom, slide, and warp invariants", () => {
     expect(parseSheafSpan("bogus")).toBe("1")
     expect(parseSheafSpan(undefined)).toBe("1")
 
+    expect(sheafSpanDurationMs("1h")).toBe(3_600_000)
+    expect(sheafSpanDurationMs("7h")).toBe(7 * 3_600_000)
+    expect(sheafSpanDurationMs("1")).toBeNull()
+    expect(sheafSpanDurationMs("all")).toBeNull()
+
     expect(presetSlicesForSpan(86_400_000).map((p) => p.label)).toEqual(["30m", "2h", "6h"])
     expect(presetSlicesForSpan(7 * 86_400_000).map((p) => p.label)).toEqual(["2h", "6h", "24h"])
     expect(presetSlicesForSpan(60 * 86_400_000).map((p) => p.label)).toEqual(["6h", "24h", "7d"])
-    expect(presetSlicesForSpan(3_600_000).map((p) => p.label)).toEqual(["30m"])
+    expect(presetSlicesForSpan(7 * 3_600_000).map((p) => p.label)).toEqual(["30m", "2h", "6h"])
+    expect(presetSlicesForSpan(3_600_000).map((p) => p.label)).toEqual(["10m", "30m"])
   })
 })

@@ -3,7 +3,7 @@
 import type { EdgeKind } from "@/components/explorer/visual-grammar"
 import type { OmegaTruth, SheafData, SheafState } from "@/components/explorer/sheaf-layout"
 
-export type SheafSpan = "1" | "7" | "30" | "90" | "all"
+export type SheafSpan = "1h" | "7h" | "1" | "7" | "30" | "90" | "all"
 
 export interface TimeWindow {
   start: number
@@ -18,8 +18,15 @@ export interface TimeBounds {
 export type TimeWindowLod = "fine" | "medium" | "coarse"
 
 export function parseSheafSpan(raw: string | undefined): SheafSpan {
-  if (raw === "1" || raw === "7" || raw === "30" || raw === "90" || raw === "all") return raw
+  if (raw === "1h" || raw === "7h" || raw === "1" || raw === "7" || raw === "30" || raw === "90" || raw === "all") return raw
   return "1"
+}
+
+/** Duration in ms for sub-day spans ("1h", "7h"), or null for day-based / full-history spans. */
+export function sheafSpanDurationMs(span: SheafSpan): number | null {
+  if (span === "1h") return 3_600_000
+  if (span === "7h") return 7 * 3_600_000
+  return null
 }
 
 export type QueryHasFlag = "workers" | "edges" | "todos" | "gates"
@@ -240,6 +247,7 @@ export interface ActivityBin {
 }
 
 const ALL_PRESET_SLICES: { label: string; ms: number }[] = [
+  { label: "10m", ms: 10 * 60_000 },
   { label: "30m", ms: 30 * 60_000 },
   { label: "2h", ms: 2 * 3_600_000 },
   { label: "6h", ms: 6 * 3_600_000 },
