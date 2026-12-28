@@ -260,12 +260,12 @@ export const memory = {
 }
 
 export const dirs: Record<string, string[]> = {
-  "~/Ref": ["guide.md"],
+  "~/.log-server/library": ["guide.md"],
   memory: ["summary.md"],
 }
 
 export const files: Record<string, string> = {
-  "~/Ref/guide.md": "# Reference Guide\n\nDeterministic demo fixture content.",
+  "~/.log-server/library/guide.md": "# Library Guide\n\nDeterministic demo fixture content.",
   "memory/summary.md": "# Memory Summary\n\nDemo mode uses local deterministic fixtures with fail-closed boundaries.",
 }
 

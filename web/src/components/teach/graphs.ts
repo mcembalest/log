@@ -156,26 +156,26 @@ const log: Graph = {
 const ref: Graph = {
   id: "ref",
   label:
-    "Scan.app scans into ~/Ref; log and workers add sources to it and set ref-catalog records, which render ~/Ref's README.md. Library, the reader, opens ~/Ref and shows the user a page, and keeps their place in reading.",
+    "Scan.app scans into ~/.log-server/library; log and workers add sources to it and set ref-catalog records, which render its README.md. Library, the reader, opens ~/.log-server/library and shows the user a page, and keeps their place in reading.",
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "library/max", p: 0 },
     { id: "view", name: "Library", sees: true, size: SIZE.big, part: "library/view", p: 1 },
     { id: "reading", name: "reading", mono: true, size: SIZE.small, part: "library/reading", p: 1 },
-    { id: "files", name: "~/Ref", sub: ["reading/ software/ hardware/"], mono: true, size: SIZE.big, part: "library/files", p: 2 },
+    { id: "files", name: "~/.log-server/library", sub: ["reading/ software/ hardware/"], mono: true, size: SIZE.big, part: "library/files", p: 2 },
     { id: "readme", name: "README.md", view: true, mono: true, size: SIZE.small, part: "library/readme", p: 2 },
     { id: "catalog", name: "ref-catalog", mono: true, size: SIZE.small, part: "library/catalog", p: 3 },
     { id: "scan", name: "Scan.app", part: "library/scan", p: 4 },
     { id: "log", name: "log · workers", part: "library/log", p: 4 },
   ],
   edges: [
-    // Scan.app writes its annotated PDFs into ~/Ref; log serves the folder and reads a scan's name back from its -annotated twin.
+    // Scan.app writes its annotated PDFs into ~/.log-server/library; log serves the folder and reads a scan's name back from its -annotated twin.
     { from: "scan", to: "files", label: "scans", part: "library/scans", trip: 1, ev: [{ rel: "data", pin: "ref/files.ts#handleFiles", level: "tested", witness: "ref/files.test.ts#handleFiles" }, { rel: "data", pin: "ref/provenance.ts#stripExt", level: "derived" }] },
-    // A thread fetches a source into ~/Ref when the work needs it.
+    // A thread fetches a source into ~/.log-server/library when the work needs it.
     { from: "log", to: "files", label: "sources", part: "library/log", trip: 2, ev: [{ rel: "call", pin: "log.ts#preamble", level: "declared" }, { rel: "data", pin: "ref/files.ts#handleFiles", level: "tested", witness: "ref/files.test.ts#handleFiles" }] },
     // set and rm change one ref-catalog record.
     { from: "log", to: "catalog", label: "sets", part: "library/sets", trip: 3, ev: [{ rel: "effect", pin: "scripts/ref-catalog.ts#records", level: "declared" }] },
     { from: "catalog", to: "readme", label: "renders", dotted: true, part: "library/renders", trip: 4, ev: [{ rel: "data", pin: "scripts/ref-catalog.ts#render", level: "declared" }] },
-    // GET /api/dir serves ~/Ref; the Library reads its README.
+    // GET /api/dir serves ~/.log-server/library; the Library reads its README.
     { from: "files", to: "view", label: "opens", part: "library/files", trip: 5, ev: [{ rel: "transport", pin: "ref/files.ts#handleFiles", level: "tested", witness: "ref/files.test.ts#handleFiles" }, { rel: "data", pin: "web/src/components/Library.tsx#fromReadme", level: "declared" }] },
     { from: "view", to: "max", label: "a page", part: "library/view", trip: 6, ev: [{ rel: "data", pin: "web/src/components/Library.tsx#SECTIONS", level: "declared" }] },
     { from: "view", to: "reading", label: "keeps", both: true, part: "library/place", trip: 7, ev: [{ rel: "data", pin: "ref/reading.ts#handleReading", level: "declared" }] },
