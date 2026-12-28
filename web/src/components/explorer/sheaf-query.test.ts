@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test"
 import {
+  classifyTimelineWheel,
   computeActivityHistogram,
   MIN_WINDOW_SPAN_MS,
   parseDurationMs,
@@ -166,5 +167,18 @@ describe("sheaf-query: smooth zoom, slide, and warp invariants", () => {
     expect(presetSlicesForSpan(60 * 86_400_000).map((p) => p.label)).toEqual(["6h", "24h", "7d"])
     expect(presetSlicesForSpan(7 * 3_600_000).map((p) => p.label)).toEqual(["30m", "2h", "6h"])
     expect(presetSlicesForSpan(3_600_000).map((p) => p.label)).toEqual(["10m", "30m"])
+  })
+
+  it("preserves native vertical wheel scroll in scroll mode while supporting pinch/ctrl zoom and horizontal pan", () => {
+    // Plain vertical wheel over tracks in Scroll mode MUST NOT be hijacked.
+    expect(classifyTimelineWheel({ fit: false, deltaX: 0, deltaY: 120, shiftKey: false, ctrlKey: false, metaKey: false })).toBe("scroll")
+    // Pinch / Ctrl+wheel / Meta+wheel zooms time in Scroll mode.
+    expect(classifyTimelineWheel({ fit: false, deltaX: 0, deltaY: -40, shiftKey: false, ctrlKey: true, metaKey: false })).toBe("zoom")
+    expect(classifyTimelineWheel({ fit: false, deltaX: 0, deltaY: -40, shiftKey: false, ctrlKey: false, metaKey: true })).toBe("zoom")
+    // Horizontal wheel / Shift+wheel pans time in Scroll mode.
+    expect(classifyTimelineWheel({ fit: false, deltaX: 80, deltaY: 10, shiftKey: false, ctrlKey: false, metaKey: false })).toBe("pan")
+    expect(classifyTimelineWheel({ fit: false, deltaX: 0, deltaY: 80, shiftKey: true, ctrlKey: false, metaKey: false })).toBe("pan")
+    // Fit mode (no vertical scrollbar) still zooms time on plain vertical wheel.
+    expect(classifyTimelineWheel({ fit: true, deltaX: 0, deltaY: -100, shiftKey: false, ctrlKey: false, metaKey: false })).toBe("zoom")
   })
 })
