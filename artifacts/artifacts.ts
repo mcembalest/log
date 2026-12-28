@@ -24,7 +24,7 @@ import { basename, dirname, extname, join, normalize } from "node:path";
 import { locate, serveFile } from "../ref/files.ts";
 import { artifactPdf, fileName as pdfName } from "./pdf.ts";
 import { heldDataDirs } from "../workers/jobs.ts";
-import { interrupt } from "../server/steer.ts";
+import { steerQueued } from "../server/steer.ts";
 import { checkSubmitted, senderScope, submitOnce } from "../server/nonce.ts";
 import { Todos } from "../todos/todos.ts";
 import { LiveDoc } from "@earendil-works/pi-durable";
@@ -722,8 +722,8 @@ export const startArtifacts = async ({
 			return true;
 		}
 		if (what === "steer" && req.method === "POST") {
-			// {id}: a queued follow-up joins the running work after its current tool round, which is cut short (as
-			// log's /api/steer does; a streaming answer isn't cut here, the steer waits for it).
+			// {id}: promote a queued follow-up to steer (or leave an already-queued steer in place) and cut the
+			// current tool round short (a streaming answer isn't cut here, the steer waits for it).
 			const { id: item, nonce } = JSON.parse((await body(req)) || "{}");
 			const numId = typeof id === "number" ? id : undefined;
 			const t = numId !== undefined && known(numId) ? await thread(numId).catch(() => undefined) : undefined;
@@ -732,14 +732,22 @@ export const startArtifacts = async ({
 			const seenSub = await checkSubmitted(t.conv, idemp);
 			if (seenSub === "conflict") return release(numId!), res.writeHead(409).end(), true;
 			if (seenSub === "duplicate") return release(numId!), res.writeHead(204).end(), true;
-			const queued = t.value && (t.value.docs["pi.inbox"]?.items ?? []).find((i: any) => i.id === item && i.mode === "followUp");
-			if (!queued) return release(numId!), res.writeHead(404).end(), true;
-			if ((await harness.abortSubmission(item, ctx, numId)) === "aborted") {
-				const sub = await submitOnce(t.conv, { type: "input", content: queued.content, entry: queued.entry, whenBusy: "steer" }, idemp);
-				if (sub.status === "conflict") return release(numId!), res.writeHead(409).end(), true;
-				await interrupt(harness, await harness.snapshot(LiveDoc, numId, ctx).catch(() => undefined), () => false, ctx);
-			}
+			const queued = t.value && (t.value.docs["pi.inbox"]?.items ?? []).find((i: any) => i.id === item);
+			const outcome = await steerQueued({
+				item: queued,
+				harness,
+				conversationId: numId!,
+				ctx,
+				resubmit: async (q) => {
+					const sub = await submitOnce(t.conv, { type: "input", content: q.content, entry: q.entry, whenBusy: "steer" }, idemp);
+					return sub.status === "conflict" ? "conflict" : "ok";
+				},
+				getLive: () => harness.snapshot(LiveDoc, numId, ctx).catch(() => undefined),
+				cut: () => false,
+			});
 			release(numId!);
+			if (outcome === "not_found") return res.writeHead(404).end(), true;
+			if (outcome === "conflict") return res.writeHead(409).end(), true;
 			res.writeHead(204).end();
 			return true;
 		}

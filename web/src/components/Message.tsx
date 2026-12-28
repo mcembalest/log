@@ -380,7 +380,6 @@ const steerLog = (id: string | number) =>
 export function QueuedBubble({ item, onSteer = steerLog }: { item: Queued; onSteer?: (id: string | number) => void }) {
   const [asked, setAsked] = useState(false)
   const mobile = useMobile()
-  const steering = item.mode === "steer" || asked
   const steer = () => {
     setAsked(true)
     onSteer(item.id)
@@ -394,14 +393,14 @@ export function QueuedBubble({ item, onSteer = steerLog }: { item: Queued; onSte
         <Prose text={item.text} mine />
       </div>}
       <div className={cn("flex items-center gap-1.5 pr-1 text-meta text-muted-foreground/70", mobile && "text-note text-muted-foreground")}>
-        {steering ? (
+        {asked ? (
           <span className="animate-pulse">Steering…</span>
         ) : (
           <>
-            <span>Queued</span>
+            <span>{item.mode === "steer" ? "Next step" : "Queued"}</span>
             <span aria-hidden>·</span>
             <button onClick={steer} className={cn("font-medium text-brand-text transition-opacity hover:opacity-70", mobile && "-my-3 min-h-11 px-2")}>
-              Steer
+              {item.mode === "steer" ? "Steer now" : "Steer"}
             </button>
           </>
         )}

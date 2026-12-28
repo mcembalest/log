@@ -9,7 +9,7 @@ import { createRegistry, defineExtension, defineTool, Harness, InboxDoc, LiveDoc
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { userInput } from "../server/inputs.ts";
 import { submitOnce } from "../server/nonce.ts";
-import { cuttable, interrupt } from "../server/steer.ts";
+import { cuttable, interrupt, steerQueued } from "../server/steer.ts";
 
 const TEST_MODEL = {
 	id: "mock-1",
@@ -508,6 +508,143 @@ test("in-flight steer interrupting a running tool via interrupt() survives immed
 			assert.equal(toolRuns, 1);
 		} finally {
 			await s2.h.close(ctx);
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("steerQueued interrupts immediately for already-queued mode:'steer' userInput without abort/resubmit", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "log-steer-queued-"));
+	const dbPath = join(dir, "test.sqlite");
+	let toolAborted = false;
+	let markToolStarted!: () => void;
+	const toolStarted = new Promise<void>((resolve) => {
+		markToolStarted = resolve;
+	});
+
+	try {
+		const models: any = createModels({});
+		models.getModel = (provider: string, id: string) =>
+			provider === TEST_MODEL.provider && id === TEST_MODEL.id ? TEST_MODEL : undefined;
+		models.streamSimple = (_model: any, context: any) => {
+			const messages = context.messages ?? [];
+			const hasSteer = flattenText(messages).includes("cut step now");
+			const hasAssistant = messages.some((m: any) => m.role === "assistant");
+			const msg = !hasAssistant
+				? mkAssistant([{ type: "toolCall", id: "c_slow", name: "slow_step", arguments: {} }], "toolUse")
+				: mkAssistant(
+						[{ type: "text", text: hasSteer ? "ACK: placed mode:steer immediately after interrupt" : "unexpected: missed steer" }],
+						"stop",
+					);
+			return {
+				async *[Symbol.asyncIterator]() {
+					yield { type: "done", reason: msg.stopReason, message: msg };
+				},
+				result: async () => msg,
+			};
+		};
+		models.completeSimple = async () => mkAssistant([{ type: "text", text: "summary" }], "stop");
+		const cut = cuttable(models);
+		const registry = createRegistry();
+		registry.install(
+			defineExtension({
+				name: "slow-step-test",
+				tools: [
+					defineTool({
+						name: "slow_step",
+						description: "waits until aborted",
+						parameters: { type: "object", properties: {} } as any,
+						execute: async (_args: any, _api: any, callCtx: any) => {
+							markToolStarted();
+							const sig: AbortSignal | undefined = callCtx?.abortSignal;
+							await new Promise<void>((resolve) => {
+								if (sig?.aborted) {
+									toolAborted = true;
+									return resolve();
+								}
+								const t = setTimeout(resolve, 15_000);
+								sig?.addEventListener(
+									"abort",
+									() => {
+										toolAborted = true;
+										clearTimeout(t);
+										resolve();
+									},
+									{ once: true },
+								);
+							});
+							return { content: [{ type: "text", text: "aborted slow_step" }], isError: true };
+						},
+					}),
+				],
+			}),
+		);
+
+		const h = await Harness.open(await openNodeSqliteStorage(dbPath), { models, registry }, ctx);
+		h.resume();
+		try {
+			const root = await h.root(ctx);
+			await root.configure({ model: { provider: TEST_MODEL.provider, modelId: TEST_MODEL.id } }, ctx);
+
+			await root.submit(userInput("run slow step"), ctx);
+			await toolStarted;
+			await until(async () => {
+				const live = await h.snapshot(LiveDoc, root.id, ctx);
+				return (live?.tools ?? []).some((t: any) => t.status !== "done");
+			});
+
+			// userInput defaults to whenBusy: "steer" — previously steer() checked mode !== "followUp" and silently no-oped.
+			await root.submit(userInput("cut step now"), ctx);
+			await until(async () => ((await h.snapshot(InboxDoc, root.id, ctx))?.items ?? []).length > 0);
+			const inboxItem = ((await h.snapshot(InboxDoc, root.id, ctx))?.items ?? [])[0];
+			assert.equal(inboxItem.mode, "steer");
+
+			assert.equal(
+				await steerQueued({
+					item: undefined,
+					harness: h,
+					conversationId: root.id,
+					ctx,
+					resubmit: async () => "ok",
+					getLive: () => h.snapshot(LiveDoc, root.id, ctx),
+					cut,
+				}),
+				"not_found",
+			);
+
+			let resubmitCalls = 0;
+			const outcome = await steerQueued({
+				item: inboxItem,
+				harness: h,
+				conversationId: root.id,
+				ctx,
+				resubmit: async () => {
+					resubmitCalls++;
+					return "ok";
+				},
+				getLive: () => h.snapshot(LiveDoc, root.id, ctx),
+				cut,
+			});
+			assert.equal(outcome, "interrupted");
+			assert.equal(resubmitCalls, 0);
+			assert.equal(toolAborted, true);
+
+			await until(async () => {
+				const live = await h.snapshot(LiveDoc, root.id, ctx);
+				const inbox = (await h.snapshot(InboxDoc, root.id, ctx))?.items ?? [];
+				const entries = await allEntries(root);
+				return (
+					live?.run === undefined &&
+					inbox.length === 0 &&
+					entries.some((e) => e.kind === "pi.assistant" && JSON.stringify(e.model).includes("ACK: placed mode:steer immediately after interrupt"))
+				);
+			});
+
+			const entries = await allEntries(root);
+			assert.equal(entries.filter((e) => e.kind === "log.user" && e.data?.text === "cut step now").length, 1);
+		} finally {
+			await h.close(ctx);
 		}
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

@@ -35,7 +35,7 @@ import { openRecall, withRecall } from "./memory/recall.ts";
 import { dispatchFeedback } from "./server/dispatch.ts";
 import { senderScope, submitOnce } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
-import { cuttable, interrupt } from "./server/steer.ts";
+import { cuttable, steerQueued } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
 import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
@@ -570,16 +570,23 @@ function onAnswer(entry) {
 	tellUser(line, "failed");
 }
 
-// Turn a queued follow-up into a steer: withdraw it, submit it again as a steer, and interrupt the run's current step
-// (a running tool call, or the answer streaming) so the steer is placed now rather than after the tool round.
+// Act on a Steer click: promote a queued follow-up to steer (or keep an already-queued steer in place),
+// then interrupt the run's current step (a running tool call or streaming answer) so it places immediately.
 const steer = async (id) => {
 	const item = inbox(viewValue).find((i) => i.id === id);
-	if (item?.mode !== "followUp") return;
-	if ((await harness.abortSubmission(id, ctx, root.id)) !== "aborted") return; // placed meanwhile
-	// Keeps the original send time; an item queued before inputs were stamped is stamped now.
-	const input = item.entry ? { type: "input", content: item.content, entry: item.entry } : userInput(text(item));
-	await root.submit({ ...input, whenBusy: "steer" }, ctx);
-	await interrupt(harness, liveValue, cut, ctx);
+	await steerQueued({
+		item,
+		harness,
+		conversationId: root.id,
+		ctx,
+		resubmit: (queued) => {
+			// Keeps the original send time; an item queued before inputs were stamped is stamped now.
+			const input = queued.entry ? { type: "input", content: queued.content, entry: queued.entry } : userInput(text(queued));
+			return root.submit({ ...input, whenBusy: "steer" }, ctx);
+		},
+		getLive: () => liveValue,
+		cut,
+	});
 };
 
 // Stop aborts only the current run, not the conversation: root.abort() would also withdraw the queued inputs, and
