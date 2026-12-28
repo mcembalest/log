@@ -147,7 +147,7 @@ const AdmissionWindow = defineDocFamily<{ times: number[] }, null>({
 
 async function guardAdmission(tx: Tx, conv: Conversation, app: string) {
 	const inbox = await tx.doc(InboxDoc, conv.id);
-	const recent = await tx.scanEntries({ conversationId: conv.id, order: "descending" }, 32);
+	const query = { conversationId: conv.id, order: "descending" as const };
 	const window = await tx.doc(AdmissionWindow, conv.id, app, null);
 	const now = Date.now();
 	const fresh = (at: number) => Number.isFinite(at) && now - at < 60_000;
@@ -160,12 +160,18 @@ async function guardAdmission(tx: Tx, conv: Conversation, app: string) {
 		if (sender) {
 			if (!interrupted) consecutive++;
 			if (sender[1] === app && fresh(entry.data.at)) prior.push(entry.data.at);
-		} else if (!queued && visibleMessage(entry)) interrupted = true;
+		} else if (!queued && entry.kind !== "log.third" && visibleMessage(entry)) interrupted = true;
 	}
 	// Queued work reserves capacity. Only a placed intervening message resets the loop.
 	for (const item of inbox.items) count(item.entry, true);
-	for (const entry of recent.items) count(entry, false);
-	if (consecutive >= MAX_CONSECUTIVE_MCP) throw Error("MCP loop limit reached");
+	// A page of invisible tool activity cannot reset a consecutive-message run.
+	let page = await tx.scanEntries(query, 32);
+	while (true) {
+		for (const entry of page.items) count(entry, false);
+		if (consecutive >= MAX_CONSECUTIVE_MCP) throw Error("MCP loop limit reached");
+		if (interrupted || !page.next) break;
+		page = await tx.scanEntries(query, 32, page.next);
+	}
 	// Seed from existing history on upgrade, without double counting later placements.
 	if (!window.times.length) times.push(...prior);
 	if (times.length >= MAX_APP_PER_MINUTE) throw Error("Follow-up rate limit reached");

@@ -205,6 +205,10 @@ test("concurrent MCP admission counts native inbox items, deduplicates before li
 		await h.close(ctx);
 		h = await openHarness(path);
 		root = await h.root(ctx);
+		// Invisible tool activity cannot reset the loop, even across a scan page.
+		await root.commit(async tx => {
+			for (let i = 0; i < 35; i++) await tx.appendEntry(root.id, { kind: "log.internal", data: {} });
+		}, ctx);
 		await assert.rejects(send("overflow"), /MCP loop limit/);
 		assert.equal((await send("first")).acceptance, "duplicate");
 		assert.equal((await mailbox(root, ctx, "a", input, () => {}, undefined, { whenBusy: "steer" })).acceptance, "conflict");
