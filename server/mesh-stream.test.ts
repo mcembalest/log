@@ -199,7 +199,7 @@ describe("mesh-stream", () => {
 						{ id: "acct-b", label: "Host", kind: "host" },
 					],
 					devices: [
-						{ id: "dev-1", label: "Phone", role: "mobile", links: [{ to: "1", kind: "pwa" }, { to: "bad", kind: "invalid" }] },
+						{ id: "dev-1", label: "Phone", role: "mobile", links: [{ to: "log-web", kind: "direct" }, { to: "1", kind: "pwa" }, { to: "bad", kind: "invalid" }] },
 					],
 				}),
 			);
@@ -209,7 +209,7 @@ describe("mesh-stream", () => {
 				{ id: "acct-b", label: "Host", kind: "host" },
 			]);
 			assert.deepEqual(snap2.devices, [
-				{ id: "dev-1", label: "Phone", role: "mobile", links: [{ to: "1", kind: "pwa" }] },
+				{ id: "dev-1", label: "Phone", role: "mobile", links: [{ to: "log-web", kind: "direct" }, { to: "1", kind: "pwa" }] },
 			]);
 			assert.equal(JSON.stringify(snap2).includes("secret_never_leak"), false);
 		} finally {

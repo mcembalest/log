@@ -460,8 +460,7 @@ export const sheaf = ({
 		const deliveredByThread = new Map<number, DeliveredInfo[]>();
 		const assistantSeqByThread = new Map<number, number[]>();
 		// Real local web & delegated MCP boundary provenance (only observed records in window)
-		let webUserTurns = 0;
-		let lastWebAt: number | null = null;
+		const webEvidence = new Map<number, { count: number; lastAt: number; preview?: string }>();
 		const mcpEvidence = new Map<string, Map<number, { count: number; lastAt: number; preview?: string }>>();
 		// Verifiable downstream writes per thread: { entryId, at, label }
 		const writesByThread = new Map<number, Array<{ entryId: number; at: number; label: string }>>();
@@ -539,8 +538,17 @@ export const sheaf = ({
 				if (ts > (lastAtMap.get(cid) ?? 0)) lastAtMap.set(cid, ts);
 
 				if (kind === "log.user") {
-					webUserTurns++;
-					if (lastWebAt === null || ts > lastWebAt) lastWebAt = ts;
+					const prev = webEvidence.get(cid);
+					const preview = cleanPreview(r.data_text);
+					if (!prev) {
+						webEvidence.set(cid, { count: 1, lastAt: ts, ...(preview ? { preview } : {}) });
+					} else {
+						prev.count++;
+						if (ts >= prev.lastAt) {
+							prev.lastAt = ts;
+							if (preview) prev.preview = preview;
+						}
+					}
 				}
 
 				if (kind === "log.third") {
@@ -822,7 +830,14 @@ export const sheaf = ({
 		}
 
 		// 7b. Real boundary clients: built-in Log web UI + public grant metadata (never tokens/hashes) + observed MCP provenance.
-		// Strictly separate CURRENT authorization (`threads`, `send`) from historical-only provenance (`historicalThreads`).
+		// Strictly separate CURRENT authorization (`threads`, `send`) from observed per-thread activity (`evidence`) and historical-only provenance (`historicalThreads`).
+		const allKnownThreads = [...known];
+		const webEvidenceList: SheafClientEvidence[] = [...webEvidence.entries()]
+			.filter(([tid]) => known.has(tid))
+			.map(([thread, v]) => ({ thread, count: v.count, lastAt: v.lastAt, ...(v.preview ? { preview: v.preview } : {}) }))
+			.sort((a, b) => b.lastAt - a.lastAt);
+		const webUserTurns = webEvidenceList.reduce((sum, ev) => sum + ev.count, 0);
+		const lastWebAt = webEvidenceList.length ? Math.max(...webEvidenceList.map((ev) => ev.lastAt)) : null;
 		const clients: SheafClient[] = [
 			{
 				id: "log-web",
@@ -830,10 +845,10 @@ export const sheaf = ({
 				kind: "web",
 				status: "connected",
 				readOnly: false,
-				threads: [root],
-				send: [root],
+				threads: allKnownThreads,
+				send: allKnownThreads,
 				historicalThreads: [],
-				evidence: webUserTurns > 0 && lastWebAt !== null ? [{ thread: root, count: webUserTurns, lastAt: lastWebAt }] : [],
+				evidence: webEvidenceList,
 				lastAt: lastWebAt,
 				eventCount: webUserTurns,
 			},

@@ -40,6 +40,9 @@ export interface MeshClientGrant {
   threads: number[]
   send: number[]
   readOnly: boolean
+  tier?: "scoped" | "principal-admin"
+  allThreads?: boolean
+  allSend?: boolean
 }
 
 export interface MeshAccountSpec {
@@ -71,8 +74,19 @@ export interface MeshSnapshot {
   devices?: MeshDeviceSpec[]
 }
 
-export type MeshZone = "core" | "hub" | "organ" | "room" | "worker" | "external" | "host" | "unconnected" | "device"
-export type MeshShape = "circle" | "room" | "pill" | "device"
+export type MeshZone =
+  | "core"
+  | "hub"
+  | "enclosure"
+  | "organ"
+  | "room"
+  | "worker"
+  | "web"
+  | "external"
+  | "host"
+  | "unconnected"
+  | "device"
+export type MeshShape = "circle" | "portal" | "room" | "pill" | "device"
 export type MeshNodeStatus = "active" | "thinking" | "idle" | "readonly" | "historical" | "unconnected"
 export type MeshLinkKind =
   | "mcp"
@@ -195,6 +209,9 @@ export const VB_W = 1180
 export const VB_H = 660
 export const INTRANET_CX = 408
 export const INTRANET_CY = 334
+export const LOG_WEB_ID = "log-web"
+export const LOG_ENCLOSURE_ID = "log-enclosure"
+export const LOG_ENCLOSURE_ANCHOR: Point = { x: 629, y: 204 }
 
 export const CANONICAL_ORGAN_NAMES: Record<string, string> = {
   log: "Log",
@@ -286,19 +303,29 @@ const normalizeOrganLabel = (roleKey: string, rawName?: string): string => {
   return rawName.trim()
 }
 
-export const formatScope = (threads: number[], send: number[], readOnly: boolean): { read: string; send: string } => {
-  const read =
-    threads.length === 0
+export const formatScope = (
+  threads: number[],
+  send: number[],
+  readOnly: boolean,
+  opts?: { allThreads?: boolean; allSend?: boolean },
+): { read: string; send: string } => {
+  const hasAllThreads = Boolean(opts?.allThreads)
+  const hasAllSend = Boolean(opts?.allSend)
+  const read = hasAllThreads
+    ? "all threads"
+    : threads.length === 0
       ? "no read threads"
       : threads.length <= 3
         ? `read ${threads.map((t) => `#${t}`).join(", ")}`
         : `read ${threads.length} threads`
   const sendLabel =
-    readOnly || send.length === 0
+    readOnly || (!hasAllSend && send.length === 0)
       ? "read-only"
-      : send.length <= 3
-        ? `send ${send.map((t) => `#${t}`).join(", ")}`
-        : `send ${send.length} threads`
+      : hasAllSend
+        ? "all threads"
+        : send.length <= 3
+          ? `send ${send.map((t) => `#${t}`).join(", ")}`
+          : `send ${send.length} threads`
   return { read, send: sendLabel }
 }
 
@@ -444,6 +471,20 @@ export function buildMeshGraph(
       status: "active",
       metrics: metricsOf(meshCid),
     },
+    {
+      id: LOG_ENCLOSURE_ID,
+      label: "Log",
+      sub: "all threads",
+      role: "Whole Log enclosure (all rooms and threads)",
+      zone: "enclosure",
+      shape: "portal",
+      x: LOG_ENCLOSURE_ANCHOR.x,
+      y: LOG_ENCLOSURE_ANCHOR.y,
+      r: 17,
+      external: false,
+      brand: "log",
+      status: "active",
+    },
   ]
 
   // Place internal organs around Main.
@@ -538,17 +579,74 @@ export function buildMeshGraph(
     status: "idle",
   })
 
-  // Build Accounts rail (x = 846): bind configured accounts against live mcp-grants clients,
-  // append any unmatched live clients, and separate active vs unconnected accounts cleanly.
+  // Build Accounts rail (x = 846): built-in Log web UI (reaching whole Log enclosure) +
+  // configured accounts bound against live mcp-grants clients + unmatched live clients.
+  const sheafClientsById = new Map<string, SheafClient>((sheaf?.clients ?? []).map((c) => [c.id, c]))
+  const sheafWebClient = sheafClientsById.get(LOG_WEB_ID) ?? (sheaf?.clients ?? []).find((c) => c.kind === "web")
+  const observedWebTurns = sheafWebClient?.eventCount ?? 0
+  const observedWebThreads = sheafWebClient?.evidence?.length ?? 0
+
   const activeAccounts: {
     node: Omit<MeshNode, "x" | "y">
     target: string
     readTarget?: string
     grant?: MeshClientGrant
     linkKind: MeshLinkKind
-  }[] = []
+    declared?: boolean
+    edgeCount?: number
+  }[] = [
+    {
+      node: {
+        id: LOG_WEB_ID,
+        label: "Log web",
+        sub: "all threads",
+        role:
+          observedWebTurns > 0
+            ? `Browser web UI reaching all Log threads (${observedWebTurns} observed turns across ${observedWebThreads} ${observedWebThreads === 1 ? "thread" : "threads"})`
+            : "Browser web UI reaching all Log threads directly over Tailscale",
+        zone: "web",
+        shape: "pill",
+        r: 24,
+        w: 170,
+        h: 42,
+        external: true,
+        brand: "chrome",
+        secondaryBrand: "log",
+        status: "active",
+        scopeRead: "all threads",
+        scopeSend: "all threads",
+      },
+      target: LOG_ENCLOSURE_ID,
+      linkKind: "direct",
+      declared: observedWebTurns === 0,
+      ...(observedWebTurns > 0 ? { edgeCount: observedWebTurns } : {}),
+    },
+  ]
   const unconnectedAccounts: { node: Omit<MeshNode, "x" | "y">; target?: string; linkKind?: MeshLinkKind }[] = []
   const claimedClients = new Set<string>()
+
+  const resolveMcpGrant = (grant: MeshClientGrant, specTarget?: string) => {
+    const scope = formatScope(grant.threads, grant.send, grant.readOnly, {
+      allThreads: grant.allThreads,
+      allSend: grant.allSend,
+    })
+    const hasRead = Boolean(grant.allThreads) || grant.threads.length > 0
+    const sendWithoutRead = !hasRead && (grant.send.length > 0 || Boolean(grant.allSend))
+    const target = grant.allSend
+      ? LOG_ENCLOSURE_ID
+      : specTarget === "mesh"
+        ? grant.allThreads
+          ? LOG_ENCLOSURE_ID
+          : meshNodeId
+        : specTarget ??
+          (grant.send.includes(meshCid ?? -1)
+            ? meshNodeId
+            : grant.allThreads
+              ? LOG_ENCLOSURE_ID
+              : String(grant.send[0] ?? grant.threads[0] ?? meshNodeId))
+    const readTarget = grant.allThreads ? LOG_ENCLOSURE_ID : grant.threads.includes(1) ? "1" : target
+    return { scope, sendWithoutRead, target, readTarget }
+  }
 
   if (snapshot?.accounts?.length) {
     for (const spec of snapshot.accounts) {
@@ -578,19 +676,14 @@ export function buildMeshGraph(
           linkKind: "host",
         })
       } else if (grant) {
-        const scope = formatScope(grant.threads, grant.send, grant.readOnly)
-        const sendWithoutRead = grant.send.length > 0 && grant.threads.length === 0
-        const target =
-          spec.target === "mesh"
-            ? meshNodeId
-            : spec.target ?? (grant.send.includes(meshCid ?? -1) ? meshNodeId : String(grant.send[0] ?? grant.threads[0] ?? meshNodeId))
-        const readTarget = grant.threads.includes(1) ? "1" : target
+        const { scope, sendWithoutRead, target, readTarget } = resolveMcpGrant(grant, spec.target)
+        const sc = sheafClientsById.get(grant.id)
         activeAccounts.push({
           node: {
             id: grant.id,
             label: clipText(safeLabel, 20),
-            sub: sendWithoutRead ? "config error" : grant.readOnly ? "read-only" : undefined,
-            role: spec.role ?? `${safeLabel} scoped MCP client`,
+            sub: sendWithoutRead ? "config error" : grant.readOnly ? "read-only" : grant.allThreads ? "all threads" : undefined,
+            role: spec.role ?? (grant.allThreads ? `${safeLabel} MCP client (all threads)` : `${safeLabel} scoped MCP client`),
             zone: "external",
             shape: "pill",
             r: 24,
@@ -608,6 +701,7 @@ export function buildMeshGraph(
           readTarget,
           grant,
           linkKind: "mcp",
+          ...(sc && sc.eventCount > 0 ? { edgeCount: sc.eventCount } : {}),
         })
       } else {
         unconnectedAccounts.push({
@@ -634,20 +728,21 @@ export function buildMeshGraph(
   for (const grant of clients) {
     if (claimedClients.has(grant.id)) continue
     const pretty = prettyClientLabel(grant.id)
-    const scope = formatScope(grant.threads, grant.send, grant.readOnly)
-    const sendWithoutRead = grant.send.length > 0 && grant.threads.length === 0
-    const target = grant.send.includes(meshCid ?? -1)
-      ? meshNodeId
-      : grant.send.length > 0
-        ? String(grant.send[0])
-        : meshNodeId
-    const readTarget = grant.threads.includes(1) ? "1" : target
+    const { scope, sendWithoutRead, target, readTarget } = resolveMcpGrant(grant)
+    const sc = sheafClientsById.get(grant.id)
     activeAccounts.push({
       node: {
         id: grant.id,
         label: clipText(pretty.label, 20),
-        sub: clipText(sendWithoutRead ? "config error" : grant.readOnly ? "read-only" : pretty.sub, 22),
-        role: grant.readOnly ? `${pretty.label} scoped MCP client (read-only)` : `${pretty.label} scoped MCP client`,
+        sub: clipText(
+          sendWithoutRead ? "config error" : grant.readOnly ? "read-only" : grant.allThreads ? "all threads" : pretty.sub,
+          22,
+        ),
+        role: grant.readOnly
+          ? `${pretty.label} scoped MCP client (read-only)`
+          : grant.allThreads
+            ? `${pretty.label} MCP client (all threads)`
+            : `${pretty.label} scoped MCP client`,
         zone: "external",
         shape: "pill",
         r: 24,
@@ -665,6 +760,7 @@ export function buildMeshGraph(
       readTarget,
       grant,
       linkKind: "mcp",
+      ...(sc && sc.eventCount > 0 ? { edgeCount: sc.eventCount } : {}),
     })
   }
 
@@ -724,9 +820,9 @@ export function buildMeshGraph(
 
   // Lay out accounts vertically inside [96, 588] with clean breathing room.
   const acctX = 846
-  const activeStep = activeAccounts.length > 4 ? 54 : 64
-  const unconnStep = unconnectedAccounts.length > 4 ? 46 : 54
-  const splitGap = activeAccounts.length > 0 && unconnectedAccounts.length > 0 ? 34 : 0
+  const activeStep = activeAccounts.length > 4 ? 54 : 60
+  const unconnStep = unconnectedAccounts.length > 4 ? 46 : 50
+  const splitGap = activeAccounts.length > 0 && unconnectedAccounts.length > 0 ? 32 : 0
   const totalAcctH =
     Math.max(0, activeAccounts.length - 1) * activeStep +
     splitGap +
@@ -743,34 +839,60 @@ export function buildMeshGraph(
     bend = 0,
     declared = false,
     flowOverride?: EdgeKind,
+    edgeCount?: number,
   ) => {
     if (from === to) return
     const key = `${from}->${to}:${kind}`
     if (linkKeys.has(key)) return
     linkKeys.add(key)
     const flowKind = flowOverride ?? classifyFlowKind(kind === "mail" ? "hierarchy" : kind)
-    links.push({ id: key, from, to, kind, flowKind, bend, ...(declared ? { declared: true } : {}) })
+    links.push({
+      id: key,
+      from,
+      to,
+      kind,
+      flowKind,
+      bend,
+      ...(declared ? { declared: true } : {}),
+      ...(edgeCount != null && edgeCount > 0 ? { edgeCount } : {}),
+    })
   }
 
   activeAccounts.forEach((item, idx) => {
     nodes.push({ ...item.node, x: acctX, y: curY })
-    const bend = item.linkKind === "host" ? 0.22 : idx === 0 ? 0.14 : idx === 1 ? 0.04 : -0.08
+    const bend = item.linkKind === "host" ? 0.22 : item.linkKind === "direct" ? -0.1 : idx === 1 ? 0.02 : 0.04
     if (item.linkKind === "mcp" && item.grant) {
       // Read and send are always two separate paths (never one double-headed arrow).
       // If send is configured without read, emit NO active send edge.
-      const hasRead = item.grant.threads.length > 0
-      const hasSend = !item.grant.readOnly && item.grant.send.length > 0
+      const hasRead = Boolean(item.grant.allThreads) || item.grant.threads.length > 0
+      const hasSend = !item.grant.readOnly && hasRead && (Boolean(item.grant.allSend) || item.grant.send.length > 0)
       if (hasRead) {
-        addLink(item.node.id, item.readTarget ?? item.target, "scoped-read", bend - 0.08, false, "scoped-read")
+        addLink(
+          item.node.id,
+          item.readTarget ?? item.target,
+          "scoped-read",
+          bend - 0.06,
+          false,
+          "scoped-read",
+          item.edgeCount,
+        )
         if (hasSend) {
-          addLink(item.node.id, item.target, "scoped-send", bend + 0.08, false, "scoped-send")
+          addLink(item.node.id, item.target, "scoped-send", bend + 0.06, false, "scoped-send", item.edgeCount)
         }
       }
     } else if (item.linkKind === "historical") {
       // Historical clients have no active grant; do not draw an active gate edge.
       addLink(item.node.id, item.target, "historical", bend, true, "unconnected")
     } else {
-      addLink(item.node.id, item.target, item.linkKind, bend)
+      addLink(
+        item.node.id,
+        item.target,
+        item.linkKind,
+        bend,
+        Boolean(item.declared),
+        item.linkKind === "direct" ? "direct" : undefined,
+        item.edgeCount,
+      )
     }
     curY += activeStep
   })
@@ -797,8 +919,9 @@ export function buildMeshGraph(
       id: "dev-host",
       label: "Host",
       sub: ":4747 / :4749",
-      role: "Always-on Log server and MCP gateway",
+      role: "Always-on Log server, web UI, and MCP host",
       links: [
+        { to: LOG_WEB_ID, kind: "direct" as const },
         ...activeMcpIds.map((to) => ({ to, kind: "device" as const })),
         ...(hostId ? [{ to: hostId, kind: "device" as const }] : []),
       ],
@@ -807,17 +930,36 @@ export function buildMeshGraph(
       id: "dev-laptop",
       label: "Laptop",
       sub: "Workstation",
-      role: "Tailnet workstation connected to active accounts",
-      links: activeMcpIds.map((to) => ({ to, kind: "device" as const })),
+      role: "Tailnet workstation reaching Log web UI and apps",
+      links: [
+        { to: LOG_WEB_ID, kind: "direct" as const },
+        ...activeMcpIds.map((to) => ({ to, kind: "device" as const })),
+      ],
     },
     {
       id: "dev-phone",
       label: "Phone",
       sub: "Log web",
       role: "Mobile browser reaching Log web UI directly",
-      links: [{ to: "mesh", kind: "direct" }],
+      links: [{ to: LOG_WEB_ID, kind: "direct" }],
     },
   ]
+
+  const LEGACY_ENCLOSURE_TARGETS = new Set(["mesh", "log", "log-web", "log-enclosure", "enclosure", "1"])
+  const normalizeDeviceLink = (
+    lk: { to: string; kind: "device" | "pwa" | "direct" },
+  ): { to: string; kind: "device" | "direct" } => {
+    if (lk.kind === "pwa" || lk.kind === "direct") {
+      const target =
+        lk.to === meshNodeId || LEGACY_ENCLOSURE_TARGETS.has(lk.to.toLowerCase()) ? LOG_WEB_ID : lk.to
+      return { to: target, kind: "direct" }
+    }
+    return { to: lk.to === "mesh" ? meshNodeId : lk.to, kind: "device" }
+  }
+  const cleanDeviceRole = (raw: string): string =>
+    raw
+      .replace(/reaching\s+mesh(?:\s+and\s+log)?\s+via\s+(?:pwa|web(?:\s+ui)?)/gi, "reaching Log web UI directly")
+      .replace(/\bpwa\b/gi, "web UI")
 
   const deviceSpecs = snapshot?.devices?.length ? snapshot.devices : defaultDevices
   const devYs =
@@ -826,34 +968,44 @@ export function buildMeshGraph(
       : deviceSpecs.map((_, i) => Math.round(160 + (i * 360) / Math.max(1, deviceSpecs.length - 1)))
 
   const nodeIdsNow = new Set(nodes.map((n) => n.id))
+  const devYById = new Map<string, number>()
   deviceSpecs.forEach((dev, i) => {
     const isWebDev = dev.links.some((l) => l.kind === "pwa" || l.kind === "direct") || /web|pwa/i.test(dev.sub ?? "")
+    const y = devYs[i] ?? 334
+    devYById.set(dev.id, y)
     nodes.push({
       id: dev.id,
       label: dev.label,
-      sub: cleanDisplaySub(dev.sub)?.replace(/^iPhone\s+/i, "") ?? (isWebDev ? "web" : undefined),
-      role: (dev.role ?? dev.label).replace(/\bpwa\b/gi, "web UI"),
+      sub: cleanDisplaySub(dev.sub)?.replace(/^iPhone\s+/i, "") ?? (isWebDev ? "Log web" : undefined),
+      role: cleanDeviceRole(dev.role ?? dev.label),
       zone: "device",
       shape: "device",
       x: devX,
-      y: devYs[i] ?? 334,
+      y,
       r: 24,
-      w: isWebDev ? 144 : 124,
+      w: 132,
       h: 48,
       external: true,
-      ...(isWebDev ? { brand: "chrome" as BrandMarkName, secondaryBrand: "log" as BrandMarkName } : {}),
       status: "active",
     })
     nodeIdsNow.add(dev.id)
   })
 
+  const logWebY = nodes.find((n) => n.id === LOG_WEB_ID)?.y ?? acctStartY
   deviceSpecs.forEach((dev) => {
+    const devY = devYById.get(dev.id) ?? 334
     dev.links.forEach((lk, j) => {
-      const target = lk.to === "mesh" ? meshNodeId : lk.to
-      if (!nodeIdsNow.has(target)) return
-      const isDirect = lk.kind === "pwa" || lk.kind === "direct"
-      const bend = isDirect ? -0.52 : (j - (dev.links.length - 1) / 2) * 0.08
-      addLink(dev.id, target, lk.kind, bend, true, isDirect ? "direct" : "hierarchy")
+      const norm = normalizeDeviceLink(lk)
+      if (!nodeIdsNow.has(norm.to)) return
+      const isDirect = norm.kind === "direct"
+      const bend = isDirect
+        ? devY > logWebY + 120
+          ? 0.15
+          : devY > logWebY + 20
+            ? 0.06
+            : -0.05
+        : (j - (dev.links.length - 1) / 2) * 0.07
+      addLink(dev.id, norm.to, norm.kind, bend, true, isDirect ? "direct" : "hierarchy")
     })
   })
 

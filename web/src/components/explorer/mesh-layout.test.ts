@@ -5,6 +5,8 @@ import {
   formatTruthSummary,
   isBundleSettled,
   layoutThoughtCards,
+  LOG_ENCLOSURE_ID,
+  LOG_WEB_ID,
   type MeshSnapshot,
   type ThoughtCardInput,
 } from "./mesh-layout"
@@ -50,7 +52,12 @@ describe("mesh-layout", () => {
       ],
       devices: [
         { id: "dev-host", label: "Host", links: [{ to: "client-gpt", kind: "device" }, { to: "acct-host", kind: "device" }] },
-        { id: "dev-phone", label: "Phone", links: [{ to: "mesh", kind: "pwa" }] },
+        {
+          id: "dev-phone",
+          label: "Phone",
+          role: "iPhone reaching Mesh and Log via PWA",
+          links: [{ to: "mesh", kind: "pwa" }],
+        },
       ],
       events: [],
     }
@@ -75,13 +82,100 @@ describe("mesh-layout", () => {
     expect(extra?.scopeRead).toBe("read 5 threads")
     expect(extra?.scopeSend).toBe("read-only")
 
-    // Device links carry declared=true (never misrepresented as observed per-device MCP attribution).
-    const devLinks = g.links.filter((l) => l.kind === "device" || l.kind === "pwa")
+    // Device links carry declared=true; legacy configured "mesh" phone PWA link normalizes to Log web UI -> Log enclosure.
+    const devLinks = g.links.filter((l) => l.from.startsWith("dev-"))
     expect(devLinks.length).toBeGreaterThanOrEqual(3)
     expect(devLinks.every((l) => l.declared === true)).toBe(true)
-    expect(g.links.some((l) => l.from === "dev-phone" && l.to === "90" && l.kind === "pwa" && l.declared === true)).toBe(true)
+    expect(
+      g.links.some((l) => l.from === "dev-phone" && l.to === LOG_WEB_ID && l.kind === "direct" && l.flowKind === "direct" && l.declared === true),
+    ).toBe(true)
+    expect(g.links.some((l) => l.from === "dev-phone" && (l.to === "90" || l.to === "1"))).toBe(false)
+    expect(g.byId.get("dev-phone")?.role).not.toMatch(/mesh|pwa/i)
+    // Log web reaches the whole Log enclosure portal, never the Mesh design organ or Main-only gateway.
+    expect(g.byId.get(LOG_WEB_ID)?.zone).toBe("web")
+    expect(g.byId.get(LOG_ENCLOSURE_ID)?.zone).toBe("enclosure")
+    expect(
+      g.links.some((l) => l.from === LOG_WEB_ID && l.to === LOG_ENCLOSURE_ID && l.kind === "direct" && l.declared === true),
+    ).toBe(true)
+    expect(g.links.some((l) => l.from === LOG_WEB_ID && (l.to === "90" || l.to === "1"))).toBe(false)
     expect(g.hasUnconnectedAccounts).toBe(true)
     expect(g.accountsSplitY).not.toBeNull()
+  })
+
+  test("routes default devices through Log web UI to whole Log enclosure, preserves declared vs observed, and handles all-threads MCP grants", () => {
+    const snap: MeshSnapshot = {
+      at: 1_700_000_000_000,
+      lastEntryId: 250,
+      organs: { log: 10, mesh: 90, ui: 20 },
+      clients: [
+        { id: "loggpt", threads: [], send: [], readOnly: false, tier: "principal-admin", allThreads: true, allSend: true },
+        { id: "scoped-ro", threads: [1, 90], send: [], readOnly: true },
+      ],
+      events: [],
+    }
+    const sheafWithWeb: SheafData = {
+      since: 0,
+      now: 1_700_000_000_000,
+      days: 7,
+      root: 1,
+      nodes: [
+        { id: 1, title: "Main", home: null, room: true, state: "idle", turns: [], turnCount: 5, usd: 0.2, lastAt: 1, openTodos: 0, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+        { id: 10, title: "Log", home: 1, room: false, state: "idle", turns: [], turnCount: 2, usd: 0.1, lastAt: 1, openTodos: 0, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+        { id: 90, title: "Mesh", home: 1, room: false, state: "idle", turns: [], turnCount: 1, usd: 0.1, lastAt: 1, openTodos: 0, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+      ],
+      workers: [],
+      edges: [],
+      clients: [
+        {
+          id: "log-web",
+          label: "Log web",
+          kind: "web",
+          status: "connected",
+          readOnly: false,
+          threads: [1, 10, 90],
+          send: [1, 10, 90],
+          evidence: [{ thread: 1, count: 14, lastAt: 1_700_000_000_000 }],
+          lastAt: 1_700_000_000_000,
+          eventCount: 14,
+        },
+      ],
+      counts: { states: { running: 0, gated: 0, blocked: 0, idle: 3, muted: 0 }, truths: { incorporated: 0, read: 0, submitted: 0, queued: 0, unknown: 0 }, activeWorkers: 0, clients: 1 },
+    }
+
+    // Without observed web turns: log-web -> log-enclosure is declared=true.
+    const gDeclared = buildMeshGraph(snap)
+    for (const devId of ["dev-host", "dev-laptop", "dev-phone"]) {
+      expect(
+        gDeclared.links.some((l) => l.from === devId && l.to === LOG_WEB_ID && l.kind === "direct" && l.declared === true),
+      ).toBe(true)
+      expect(gDeclared.links.some((l) => l.from === devId && l.to === "90")).toBe(false)
+    }
+    const webEdgeDeclared = gDeclared.links.find((l) => l.from === LOG_WEB_ID && l.to === LOG_ENCLOSURE_ID)
+    expect(webEdgeDeclared?.declared).toBe(true)
+
+    // With observed web turns from sheaf: log-web -> log-enclosure becomes observed (declared not true), while device links remain declared.
+    const gObserved = buildMeshGraph(snap, {}, sheafWithWeb)
+    const webEdgeObs = gObserved.links.find((l) => l.from === LOG_WEB_ID && l.to === LOG_ENCLOSURE_ID)
+    expect(webEdgeObs?.declared).toBeUndefined()
+    expect(webEdgeObs?.edgeCount).toBe(14)
+    expect(gObserved.links.filter((l) => l.from.startsWith("dev-")).every((l) => l.declared === true)).toBe(true)
+
+    // All-threads MCP grant gets both read & send edges targeting the whole Log enclosure, not dropped as empty threads[].
+    const gpt = gObserved.byId.get("loggpt")
+    expect(gpt?.scopeRead).toBe("all threads")
+    expect(gpt?.scopeSend).toBe("all threads")
+    expect(gpt?.configError).toBeUndefined()
+    expect(
+      gObserved.links.some((l) => l.from === "loggpt" && l.to === LOG_ENCLOSURE_ID && l.kind === "scoped-read"),
+    ).toBe(true)
+    expect(
+      gObserved.links.some((l) => l.from === "loggpt" && l.to === LOG_ENCLOSURE_ID && l.kind === "scoped-send"),
+    ).toBe(true)
+
+    // Explicitly scoped client stays strictly scoped (zero access broadening).
+    expect(gObserved.links.some((l) => l.from === "scoped-ro" && l.to === "1" && l.kind === "scoped-read")).toBe(true)
+    expect(gObserved.links.some((l) => l.from === "scoped-ro" && l.to === LOG_ENCLOSURE_ID)).toBe(false)
+    expect(gObserved.links.some((l) => l.from === "scoped-ro" && l.kind === "scoped-send")).toBe(false)
   })
 
   test("preserves 4 distinct membrane states, attaches rooms/metrics from sheaf, and keeps read != incorporated", () => {

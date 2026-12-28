@@ -22,6 +22,8 @@ import { BrandMark, BrandMarkSvg } from "@/components/BrandMarks"
 import {
   buildMeshGraph,
   layoutThoughtCards,
+  LOG_ENCLOSURE_ID,
+  LOG_WEB_ID,
   quadControl,
   quadPath,
   quadPoint,
@@ -516,7 +518,7 @@ export function OrganigramView({
       for (const n of graphRef.current.nodes) {
         const halo = haloRefs.current.get(n.id)
         if (!halo) continue
-        if (n.zone === "unconnected" || n.zone === "device" || n.status === "historical") {
+        if (n.zone === "unconnected" || n.zone === "device" || n.zone === "enclosure" || n.status === "historical") {
           halo.setAttribute("opacity", "0")
           continue
         }
@@ -717,6 +719,11 @@ export function OrganigramView({
       if (lk.from === focusId) set.add(lk.to)
       if (lk.to === focusId) set.add(lk.from)
     }
+    // When focusing a device with a direct web path, also highlight the whole enclosure portal via Log web.
+    const focusedNode = graph.byId.get(focusId)
+    if (focusedNode?.zone === "device" && set.has(LOG_WEB_ID)) {
+      set.add(LOG_ENCLOSURE_ID)
+    }
     if (showOverlaps) {
       for (const lk of graph.overlaps) {
         if (lk.from === focusId) set.add(lk.to)
@@ -724,10 +731,16 @@ export function OrganigramView({
       }
     }
     return set
-  }, [focusId, graph.links, graph.overlaps, showOverlaps])
+  }, [focusId, graph.byId, graph.links, graph.overlaps, showOverlaps])
 
   const edgeVisible = (lk: MeshLink): { dim: boolean; emph: boolean } => {
-    const focusHit = !focusId || lk.from === focusId || lk.to === focusId
+    const focusedDeviceDirect =
+      Boolean(focusId) &&
+      graph.byId.get(focusId!)?.zone === "device" &&
+      Boolean(connectedSet?.has(LOG_WEB_ID)) &&
+      lk.from === LOG_WEB_ID &&
+      lk.to === LOG_ENCLOSURE_ID
+    const focusHit = !focusId || lk.from === focusId || lk.to === focusId || focusedDeviceDirect
     let filterHit = true
     if (filter === "mcp") {
       filterHit =
@@ -773,8 +786,8 @@ export function OrganigramView({
     const maxCardW = 264
     const obstacles: ThoughtObstacle[] = graph.nodes.map((n) => {
       const p = worldToScreen(n.x, n.y)
-      const rx = (n.shape === "circle" ? n.r : (n.w ?? 168) / 2) * view.scale * fitScale + 8
-      const ry = (n.shape === "circle" ? n.r : (n.h ?? 42) / 2) * view.scale * fitScale + 8
+      const rx = (n.shape === "circle" || n.shape === "portal" ? n.r : (n.w ?? 168) / 2) * view.scale * fitScale + 8
+      const ry = (n.shape === "circle" || n.shape === "portal" ? n.r : (n.h ?? 42) / 2) * view.scale * fitScale + 8
       return { x: p.x, y: p.y, rx, ry }
     })
     const inputs = activeThoughtList.map((th) => {
@@ -812,7 +825,15 @@ export function OrganigramView({
   )
 
   const membraneNodes = useMemo(
-    () => graph.nodes.filter((n) => n.zone === "external" || n.zone === "host" || n.zone === "unconnected" || n.zone === "device"),
+    () =>
+      graph.nodes.filter(
+        (n) =>
+          n.zone === "web" ||
+          n.zone === "external" ||
+          n.zone === "host" ||
+          n.zone === "unconnected" ||
+          n.zone === "device",
+      ),
     [graph.nodes],
   )
 
@@ -1295,7 +1316,33 @@ export function OrganigramView({
                       setHoverPos(null)
                     }}
                   >
-                    {n.shape === "circle" ? (
+                    {n.shape === "portal" ? (
+                      <>
+                        <circle
+                          ref={(el) => {
+                            if (el) haloRefs.current.set(n.id, el)
+                            else haloRefs.current.delete(n.id)
+                          }}
+                          cx={n.x}
+                          cy={n.y}
+                          r={n.r + 5}
+                          opacity={0}
+                          className="mesh-node-halo"
+                        />
+                        <circle cx={n.x} cy={n.y} r={n.r + 3.5} className="mesh-node-ring" />
+                        <circle cx={n.x} cy={n.y} r={n.r} className="mesh-node-body" />
+                        {n.brand && <BrandMarkSvg name={n.brand} x={n.x - 8} y={n.y - 8} size={16} />}
+                        <text
+                          x={n.x}
+                          y={n.y + n.r + 11}
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          className="mesh-node-badge"
+                        >
+                          {n.sub ?? n.label}
+                        </text>
+                      </>
+                    ) : n.shape === "circle" ? (
                       <>
                         <circle
                           ref={(el) => {

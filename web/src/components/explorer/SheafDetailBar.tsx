@@ -48,12 +48,20 @@ export function SheafDetailBar({
         const historicalIds = c.historicalThreads ?? []
         const scopeBadge =
           c.kind === "web"
-            ? "local web"
+            ? "Log web UI"
             : c.status === "historical"
-              ? "historical · no active grant"
+              ? "historical, no active grant"
               : c.readOnly
                 ? "MCP read-only"
                 : "MCP read + send"
+        const prioritizedThreads =
+          c.kind === "web"
+            ? [
+                ...c.evidence.map((ev) => ev.thread),
+                ...(data?.root != null && c.threads.includes(data.root) ? [data.root] : []),
+                ...c.threads,
+              ].filter((tid, i, arr) => arr.indexOf(tid) === i)
+            : c.threads
         return (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -68,17 +76,27 @@ export function SheafDetailBar({
               >
                 {scopeBadge}
               </span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-                {c.threads.length > 0 ? `${c.threads.length} granted` : "0 granted"}
-                {historicalIds.length > 0 ? ` · ${historicalIds.length} historical` : ""}
-                {c.eventCount > 0 ? ` · ${c.eventCount} ${c.kind === "web" ? "turns" : "MCP msgs"}` : " · no msgs in window"}
-                {c.lastAt ? ` · ${fmtRel(c.lastAt, data?.now)}` : ""}
-                {pc && pc.hiddenTargets > 0 ? ` · +${pc.hiddenTargets} muted` : ""}
+              <span className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
+                <span>
+                  {c.kind === "web"
+                    ? `all threads (${c.threads.length})`
+                    : c.threads.length > 0
+                      ? `${c.threads.length} granted`
+                      : "0 granted"}
+                </span>
+                {historicalIds.length > 0 && <span>{historicalIds.length} historical</span>}
+                <span>
+                  {c.eventCount > 0
+                    ? `${c.eventCount} ${c.kind === "web" ? "observed turns" : "MCP msgs"}`
+                    : "no activity in window"}
+                </span>
+                {c.lastAt && <span>{fmtRel(c.lastAt, data?.now)}</span>}
+                {pc && pc.hiddenTargets > 0 && <span>+{pc.hiddenTargets} muted</span>}
               </span>
               {latestEv?.preview && <span className="max-w-sm truncate text-muted-foreground">{latestEv.preview}</span>}
             </div>
             <div className="flex flex-wrap items-center gap-1">
-              {c.threads.slice(0, 4).map((tid) => {
+              {prioritizedThreads.slice(0, 4).map((tid) => {
                 const tn = byId.get(tid)
                 const canSend = c.kind === "web" || c.send.includes(tid)
                 return (
