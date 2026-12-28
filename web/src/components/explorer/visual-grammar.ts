@@ -341,34 +341,22 @@ export function buildFlexibleTimeMapper(
     return unique[lo] + frac * (unique[hi] - unique[lo])
   }
 
-  // Pick up to `maxTicks` visually well-spaced ticks including start and end.
-  const count = Math.min(Math.max(2, maxTicks), unique.length)
-  const chosenIndices: number[] = [0]
-  if (count > 2) {
-    for (let k = 1; k < count - 1; k++) {
-      const targetPos = rangeStart + (span * k) / (count - 1)
-      let bestIdx = 1
-      let bestDist = Infinity
-      for (let i = 1; i < unique.length - 1; i++) {
-        const d = Math.abs(scaled[i] - targetPos)
-        if (d < bestDist) {
-          bestDist = d
-          bestIdx = i
-        }
-      }
-      if (!chosenIndices.includes(bestIdx)) chosenIndices.push(bestIdx)
-    }
-  }
-  chosenIndices.push(unique.length - 1)
-  chosenIndices.sort((a, b) => a - b)
-
+  // Place up to `maxTicks` evenly spaced ticks using `toTime(pos)` so vertical gridlines stay
+  // rock-steady and timestamps glide continuously as warp drags between Linear (0) and Flex (1).
+  const count = Math.min(Math.max(2, maxTicks), Math.max(2, unique.length))
   const totalMs = tMax - tMin
-  const ticks: FlexibleTimeTick[] = chosenIndices.map((idx, i) => ({
-    at: unique[idx],
-    pos: scaled[idx],
-    label: fmtShortStamp(unique[idx], totalMs),
-    elapsed: i > 0 ? fmtElapsed(unique[idx] - unique[chosenIndices[i - 1]]) : null,
-  }))
+  const ticks: FlexibleTimeTick[] = []
+  for (let k = 0; k < count; k++) {
+    const pos = k === 0 ? rangeStart : k === count - 1 ? rangeEnd : rangeStart + (span * k) / (count - 1)
+    const at = k === 0 ? tMin : k === count - 1 ? tMax : Math.round(toTime(pos))
+    const prevAt = k > 0 ? ticks[k - 1].at : at
+    ticks.push({
+      at,
+      pos,
+      label: fmtShortStamp(at, totalMs),
+      elapsed: k > 0 ? fmtElapsed(at - prevAt) : null,
+    })
+  }
 
   return {
     toPos,

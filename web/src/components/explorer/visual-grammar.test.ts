@@ -33,6 +33,32 @@ describe("visual-grammar: flexibleTimeScale & buildFlexibleTimeMapper", () => {
     expect(p1 - p0).toBeGreaterThan(24)
   })
 
+  it("keeps tick positions steady and timestamps smooth across continuous Linear<->Flex warp over large idle gaps", () => {
+    const t0 = 1_700_000_000_000
+    // Two dense bursts separated by an 8-hour idle gap.
+    const times = [
+      t0,
+      t0 + 60_000,
+      t0 + 120_000,
+      t0 + 8 * 3_600_000,
+      t0 + 8 * 3_600_000 + 60_000,
+      t0 + 8 * 3_600_000 + 120_000,
+    ]
+    let prevPos: number[] | null = null
+    for (let step = 0; step <= 10; step++) {
+      const warp = step / 10
+      const m = buildFlexibleTimeMapper(times, 200, 1000, 5, warp)
+      expect(m.ticks.length).toBe(5)
+      const positions = m.ticks.map((tk) => tk.pos)
+      // Tick positions stay strictly pinned (zero sideways snapping across the 8h idle gap).
+      if (prevPos) expect(positions).toEqual(prevPos)
+      prevPos = positions
+      for (let i = 1; i < m.ticks.length; i++) {
+        expect(m.ticks[i].at).toBeGreaterThanOrEqual(m.ticks[i - 1].at)
+      }
+    }
+  })
+
   it("maps simultaneous timestamps identically and interpolates monotonically within viewport", () => {
     const t0 = 1_700_000_000_000
     const times = [t0, t0, t0 + 60_000, t0 + 120_000, t0 + 48 * 3_600_000]
