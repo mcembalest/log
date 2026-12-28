@@ -1,6 +1,6 @@
 // The composer (text, attachments, reply, stop) and the draft that survives a reload (log.draft). Moved out of App.tsx.
-import { postOnce } from "@/lib/send"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { postOnce, type DraftRestore, type SendFn, type SendMode } from "@/lib/send"
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react"
 import { ArrowUp, Paperclip, Square, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -53,8 +53,12 @@ function excerpt(s: string) {
   return line.length > 120 ? `${line.slice(0, 119).trimEnd()}…` : line
 }
 
-export const submit = (text: string, replyTo?: number, images?: string[]) =>
-  postOnce("/api/send", { text, replyTo, images })
+export type ComposerHandle = {
+  restore: (d: DraftRestore) => void
+}
+
+export const submit: SendFn = (text, replyTo, images, whenBusy) =>
+  postOnce("/api/send", { text, replyTo, images, ...(whenBusy ? { whenBusy } : {}) })
 // Stops log's current run. What it had said stays, and queued messages stay queued.
 export const stop = () => fetch("/api/stop", { method: "POST" })
 const stopLog = stop
@@ -73,6 +77,7 @@ const uploaded = (url: string): Attachment => ({ key: ++attachmentKey, name: dis
 // onSend/onStop: another conversation's (an artifact's thread); draft: the key its draft is kept under (draftKey).
 export function Composer({
   input,
+  composer,
   busy,
   replying,
   onCancelReply,
@@ -81,16 +86,46 @@ export function Composer({
   draft,
 }: {
   input: React.RefObject<HTMLTextAreaElement | null>
+  composer?: React.RefObject<ComposerHandle | null>
   busy: boolean
   replying?: Message
   onCancelReply: () => void
-  onSend?: typeof submit
+  onSend?: SendFn
   onStop?: () => void
   draft?: string
 }) {
   const [initial] = useState(() => (draft ? readDraft(draft) : onSend ? {} : initialDraft))
   const [text, setText] = useState(initial.text ?? "")
   const [attachments, setAttachments] = useState<Attachment[]>(() => (initial.images ?? []).map(uploaded))
+  const [whenBusy, setWhenBusy] = useState<SendMode>("steer")
+  useEffect(() => {
+    if (!busy) setWhenBusy("steer")
+  }, [busy])
+  useImperativeHandle(
+    composer,
+    () => ({
+      restore: ({ text: restored, images, mode }) => {
+        if (restored) {
+          setText((cur) => (cur.trim() ? `${restored}\n\n${cur}` : restored))
+        }
+        if (images?.length) {
+          setAttachments((cur) => {
+            const seen = new Set(cur.map((a) => a.url).filter(Boolean))
+            const added = images.filter((u) => !seen.has(u)).map(uploaded)
+            return added.length ? [...cur, ...added].slice(0, 10) : cur
+          })
+        }
+        if (mode && busy) setWhenBusy(mode)
+        requestAnimationFrame(() => {
+          const el = input.current
+          if (!el) return
+          el.focus()
+          el.setSelectionRange(el.value.length, el.value.length)
+        })
+      },
+    }),
+    [busy, input],
+  )
   const urls = attachments.flatMap((a) => (a.url ? [a.url] : [])).join("\n")
   useEffect(() => {
     const now = { text, replyTo: replying, images: urls ? urls.split("\n") : [] }
@@ -188,7 +223,7 @@ export function Composer({
   }, [mobile, attach, input])
   const hasContent = !!text.trim() || attachments.length > 0
   const failed = attachments.some((a) => a.error)
-  const send = async () => {
+  const send = async (overrideMode?: SendMode) => {
     if (!hasContent || sending || failed) return
     input.current?.focus() // in the tap itself, so a phone keyboard stays up
     let images: string[] = []
@@ -202,7 +237,8 @@ export function Composer({
         setSending(false)
       }
     }
-    const sent = (onSend ?? submit)(text, replying?.id, images.length ? images : undefined)
+    const mode: SendMode | undefined = busy ? (overrideMode ?? whenBusy) : undefined
+    const sent = (onSend ?? submit)(text, replying?.id, images.length ? images : undefined, mode)
     onCancelReply()
     setText("")
     attachments.forEach((a) => URL.revokeObjectURL(a.preview))
@@ -214,6 +250,7 @@ export function Composer({
     toast.error("Not sent", { description: "Can't reach log. Your message is back in the bar; tap Send to try again." })
   }
   const stopMode = busy && !hasContent
+  const sendLabel = !busy ? "Send" : whenBusy === "followUp" ? "Queue after reply" : "Steer next step"
   return (
     <div
       className={cn(
@@ -221,6 +258,60 @@ export function Composer({
         dragging && "border-brand/60 ring-3 ring-brand/20",
       )}
     >
+      {busy && (
+        <div
+          data-busy-mode-bar
+          className="flex animate-in items-center justify-between gap-2 px-1.5 pt-0.5 pb-0.5 fade-in"
+        >
+          <div
+            role="radiogroup"
+            aria-label="Send mode while busy"
+            className="inline-flex shrink-0 items-center rounded-full border border-border/80 bg-muted/65 p-0.5"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={whenBusy === "steer"}
+              data-send-mode="steer"
+              onClick={() => setWhenBusy("steer")}
+              className={cn(
+                "rounded-full font-medium transition-colors",
+                mobile ? "min-h-8 px-3 text-xs" : "h-6 px-2.5 text-meta",
+                whenBusy === "steer"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Steer
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={whenBusy === "followUp"}
+              data-send-mode="followUp"
+              onClick={() => setWhenBusy("followUp")}
+              className={cn(
+                "rounded-full font-medium transition-colors",
+                mobile ? "min-h-8 px-3 text-xs" : "h-6 px-2.5 text-meta",
+                whenBusy === "followUp"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              After reply
+            </button>
+          </div>
+          <span className="min-w-0 truncate text-meta text-muted-foreground">
+            {mobile
+              ? whenBusy === "steer"
+                ? "Places after current step"
+                : "Waits until reply finishes"
+              : whenBusy === "steer"
+                ? "Alt+Enter waits for reply"
+                : "Alt+Enter steers next step"}
+          </span>
+        </div>
+      )}
       {replying && (
         <div className="flex animate-in items-start gap-2 rounded-2xl bg-muted/70 py-1.5 pr-1 pl-3 fade-in slide-in-from-bottom-1">
           <div className="min-w-0 flex-1 border-l-2 border-brand pl-2">
@@ -319,7 +410,8 @@ export function Composer({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && !mobile) {
               e.preventDefault()
-              send()
+              if (busy && e.altKey) void send(whenBusy === "steer" ? "followUp" : "steer")
+              else void send()
             }
             // Esc cancels a reply, else stops log, unless an open card or overlay takes it; when idle it falls through to the panel.
             if (e.key === "Escape" && (replying || busy) && !overlay()) {
@@ -370,9 +462,9 @@ export function Composer({
             size="icon"
             className={cn("size-8 shrink-0 rounded-full bg-brand hover:bg-brand/90", mobile && "size-11")}
             disabled={sending || (!busy && !hasContent) || (hasContent && failed)}
-            title={stopMode ? (mobile ? "Stop" : "Stop (Esc)") : failed ? "Remove the image that failed" : undefined}
-            aria-label={stopMode ? "Stop" : "Send"}
-            onClick={stopMode ? stop : send}
+            title={stopMode ? (mobile ? "Stop" : "Stop (Esc)") : failed ? "Remove the image that failed" : sendLabel}
+            aria-label={stopMode ? "Stop" : sendLabel}
+            onClick={stopMode ? stop : () => void send()}
           >
             {stopMode ? (
               <Square className={cn("fill-current", mobile ? "size-3.5" : "size-3")} />

@@ -12,6 +12,7 @@ import { ArtifactCards } from "@/components/ArtifactCard"
 import { useMobile } from "@/lib/mobile"
 import { setRaw } from "@/components/RawView"
 import type { Queued, Message } from "@/lib/chat-types"
+import type { QueueActions } from "@/lib/send"
 import { widthOf, measure, Bubble, TurnCost, MessageBubble, QueuedBubble } from "@/components/Message"
 import { Prose } from "@/components/Prose"
 import { TraceTurn, useThinking } from "@/components/Trace"
@@ -555,7 +556,21 @@ export function Pending({ live, turns }: { live: { busy: boolean; text: string; 
 
 // What a transcript shows inside its content: Show earlier, the last `shown` turns, the answer streaming in, and
 // what waits in the queue. retry/onSteer: the conversation's own.
-export const Transcript = memo(function Transcript({ t, live, queue, retry, onSteer }: { t: ReturnType<typeof useTranscript>; live: { busy: boolean; text: string; thinking?: string }; queue: Queued[]; retry: () => void; onSteer?: (id: string | number) => void }) {
+export const Transcript = memo(function Transcript({
+  t,
+  live,
+  queue,
+  retry,
+  onSteer,
+  queueActions,
+}: {
+  t: ReturnType<typeof useTranscript>
+  live: { busy: boolean; text: string; thinking?: string }
+  queue: Queued[]
+  retry: () => void
+  onSteer?: (id: string | number) => void
+  queueActions?: QueueActions
+}) {
   const mobile = useMobile()
   const { turns, shown } = t
   const pending = live.busy && <Pending live={live} turns={turns} />
@@ -574,6 +589,8 @@ export const Transcript = memo(function Transcript({ t, live, queue, retry, onSt
     )
   const last = items.at(-1)
   const folded = !!last && "key" in last
+  const userQueued = queue.filter((q) => !q.event && !q.by)
+  let userQueueIdx = 0
   return (
     <>
       {t.hasEarlier && (
@@ -614,7 +631,13 @@ export const Transcript = memo(function Transcript({ t, live, queue, retry, onSt
           </div>
         ) : (
           <div key={q.id} data-ephemeral>
-            <QueuedBubble item={q} onSteer={onSteer} />
+            <QueuedBubble
+              item={q}
+              index={userQueueIdx++}
+              total={userQueued.length}
+              actions={queueActions}
+              onSteer={onSteer}
+            />
           </div>
         ),
       )}

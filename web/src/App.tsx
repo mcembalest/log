@@ -25,7 +25,8 @@ import { closeAll, hashOf, LIBRARY, type Modal, openModal, parse as parseModalHa
 import { activeSidebarId, type ActiveModalShape, type SidebarItem } from "@/lib/sidebar-config"
 import { useSidebar } from "@/lib/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { initialDraft, submit, Composer } from "@/components/Composer"
+import { initialDraft, submit, Composer, type ComposerHandle } from "@/components/Composer"
+import { useThreadQueue } from "@/lib/useQueue"
 import { Replies } from "@/components/Message"
 import { viewerMarkdown } from "@/components/Prose"
 import { InfoHost } from "@/components/InfoModal"
@@ -531,11 +532,17 @@ export default function App() {
   const rail = !mobile
   const inWindow = useInWindow()
   const input = useRef<HTMLTextAreaElement>(null)
+  const composerRef = useRef<ComposerHandle>(null)
   const t = useTranscript({ messages, live, queue, more, earlier })
   const rawOn = useRaw()
   const { main, content, turns } = t
   const [replying, setReplying] = useState<Message | undefined>(initialDraft.replyTo)
   const cancelReply = useCallback(() => setReplying(undefined), [])
+  const { queueActions } = useThreadQueue({
+    messages,
+    setReplying,
+    composer: composerRef,
+  })
   // Focus in the same gesture, so a phone's keyboard comes up.
   const [info, setInfo] = useState<{ id: number; steps?: boolean }>()
   const replies = useMemo(
@@ -652,7 +659,7 @@ export default function App() {
           className={cn("flex-1 overflow-y-auto [overflow-anchor:none]", mobile && "touch-pan-x touch-pan-y overscroll-contain", rawOn && "hidden")}
         >
           <div ref={content} className={cn(column, "flex flex-col gap-2 py-4", !wear.plain && wear.outfit?.garments.some((g) => g.where === "float") && "pb-14")}>
-            <Transcript t={t} live={live} queue={queue} retry={retry} />
+            <Transcript t={t} live={live} queue={queue} retry={retry} queueActions={queueActions} />
           </div>
         </main>
         </ChatArea>
@@ -667,7 +674,13 @@ export default function App() {
         >
           <NewMessagePill t={t} />
           {!rawOn && <Region where="bottom" />}
-          <Composer input={input} busy={live.busy} replying={replying} onCancelReply={cancelReply} />
+          <Composer
+            input={input}
+            composer={composerRef}
+            busy={live.busy}
+            replying={replying}
+            onCancelReply={cancelReply}
+          />
         </footer>
         </div>
         </div>
