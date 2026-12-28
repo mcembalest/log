@@ -1,3 +1,4 @@
+import { TZ, dayStartMs } from "../server/organs.ts";
 import { execFile } from "node:child_process";
 import { statSync } from "node:fs";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ type CacheValue = Record<string, unknown> & { error?: string };
 type CacheEntry = { v?: CacheValue; at?: number; ver?: string; p?: Promise<CacheValue> };
 
 const dir = join(import.meta.dirname, "..");
+const dayFormat = new Intl.DateTimeFormat("en-CA", { timeZone: TZ });
 const qCache = new Map<string, CacheEntry>();
 // /api/q results, cached until views.sql / view.ts change: a past day (or a window ending before today) for an hour, anything
 // touching today for 60 s; a stale hit answers at once and refreshes behind, and identical calls share one child.
@@ -23,9 +25,9 @@ const qRun = (args: string[], home?: string): Promise<CacheValue> =>
 
 export async function qCached(rawArgs: Array<string | null | undefined>, { day, to, home }: { day?: string | null; to?: string | null; home?: string }): Promise<CacheValue> {
 	const args = rawArgs.filter((a): a is string => typeof a === "string");
-	const today = new Date().toLocaleDateString("sv");
-	const key = `${home ?? ""}\0${args.slice(1).join("\0")}`;
-	const ver = ["usage/views.sql", "usage/view.ts"]
+	const today = dayFormat.format(Date.now());
+	const key = `${home ?? ""}\0${day || today}\0${args.slice(1).join("\0")}`;
+	const ver = ["usage/views.sql", "usage/view.ts", "usage/entry-window.ts"]
 		.map((f) => {
 			try {
 				return statSync(join(dir, f)).mtimeMs;
@@ -34,7 +36,7 @@ export async function qCached(rawArgs: Array<string | null | undefined>, { day, 
 			}
 		})
 		.join();
-	const past = day ? day < today : to ? (/^\d+$/.test(to) ? Number(to) <= new Date(today + "T00:00").getTime() : to < today) : false;
+	const past = to ? (/^\d+$/.test(to) ? Number(to) <= dayStartMs(today) : to <= today) : !args.includes("--from") && Boolean(day && day < today);
 	const hit = qCache.get(key);
 	const fresh = Boolean(hit?.v && hit.ver === ver && hit.at !== undefined && Date.now() - hit.at < (past ? 3_600_000 : 60_000));
 	const load = (): Promise<CacheValue> => {

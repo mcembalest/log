@@ -17,7 +17,7 @@ with ev as (
         when json_extract(record,'$.data.by') = 'mail' and json_extract(record,'$.byTaskId') is not null then null
         when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (flow)%' then 'machine'
         else 'talk' end end cause
-  from l.entries where json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700),
+  from l.entries where json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event')),
 t as (select *, max(case when cause is not null then id end) over (partition by c order by id) trig from ev)
 select t.id e, t.c thread, datetime(t.at/1000, 'unixepoch', 'localtime') at, round(t.cost, 4) cost,
   coalesce(e2.cause, 'machine') cause, t.trig cause_entry
@@ -110,7 +110,7 @@ select cast(substr(at, 12, 2) as integer) hour, cast(substr(at, 15, 2) as intege
 -- @name max-messages
 select id e, conversation_id thread, datetime(json_extract(record,'$.data.at')/1000, 'unixepoch', 'localtime') at,
   json_extract(record,'$.data.from') device, substr(json_extract(record,'$.data.text'), 1, 80) text
-from l.entries where id >= :min_id and json_extract(record,'$.kind') = 'log.user' and id > 2700
+from l.entries where id >= :min_id and json_extract(record,'$.kind') = 'log.user'
   and json_extract(record,'$.data.at') >= :from and json_extract(record,'$.data.at') < :to order by id;
 
 -- max-use: how the user used Log in the window: messages per thread, with the device they used most. Rows: max-messages.
@@ -249,7 +249,7 @@ th as (select trace_id tr, json_extract(attributes, '$."conversation.id"') threa
 calls as (select json_extract(c.value, '$.id') call,
     substr(coalesce(json_extract(c.value, '$.arguments.command'), json_extract(c.value, '$.arguments.code'), json_extract(c.value, '$.arguments.action'), ''), 1, 120) what
   from l.entries e, json_each(json_extract(e.record, '$.model[0].content')) c
-  where e.id >= :min_id_1d and json_extract(e.record, '$.kind') = 'pi.assistant' and e.id > 2700 and json_extract(e.record, '$.model[0].timestamp') >= :from - 3600000
+  where e.id >= :min_id_1d and json_extract(e.record, '$.kind') = 'pi.assistant' and json_extract(e.record, '$.model[0].timestamp') >= :from - 3600000
     and json_extract(e.record, '$.model[0].timestamp') < :to and json_extract(c.value, '$.type') = 'toolCall')
 select * from (select sp.harness, th.thread, null job, datetime(sp.at/1000, 'unixepoch', 'localtime') at, sp.tool, round(sp.secs, 1) secs, sp.outcome, replace(calls.what, char(10), ' ⏎ ') what
 from sp left join th using (tr) left join calls using (call)
@@ -359,7 +359,7 @@ with ev as (
         when json_extract(record,'$.data.by') = 'mail' and json_extract(record,'$.byTaskId') is not null then null
         when json_extract(record,'$.data.by') like 'Rexcel%' or json_extract(record,'$.data.by') like 'Usage (flow)%' then 'machine'
         else 'talk' end end cause
-  from l.entries where id >= :min_id_7d and json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700
+  from l.entries where id >= :min_id_7d and json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event')
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) >= :from - 7 * 86400000
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) < :to),
 t as (select *, max(case when cause is not null then id end) over (partition by c order by id) trig from ev),
@@ -489,7 +489,7 @@ with c as (select id, conversation_id thread, json_extract(record,'$.model[0].ti
     coalesce(json_extract(record,'$.model[0].usage.cacheRead'), 0) rd,
     coalesce(json_extract(record,'$.model[0].usage.cacheWrite'), 0) + coalesce(json_extract(record,'$.model[0].usage.input'), 0) wr,
     coalesce(json_extract(record,'$.model[0].usage.cost.cacheWrite'), 0) + coalesce(json_extract(record,'$.model[0].usage.cost.input'), 0) cw
-  from l.entries where id >= :min_id_1d and json_extract(record,'$.kind') = 'pi.assistant' and id > 2700
+  from l.entries where id >= :min_id_1d and json_extract(record,'$.kind') = 'pi.assistant'
     and json_extract(record,'$.model[0].timestamp') >= :from - 3600000 and json_extract(record,'$.model[0].timestamp') < :to
     and json_extract(record,'$.model[0].usage.cost.total') is not null and (:thread is null or conversation_id = :thread)),
 p as (select *, lag(at) over w pat, lag(rd + wr) over w prev_cached, lag(id) over w pid from c window w as (partition by thread order by id))
@@ -524,7 +524,7 @@ with ev0 as (
         when json_extract(record,'$.data.text') like '[mail · waited over %' then 'sweep'
         when json_extract(record,'$.data.by') = 'mail' then 'mail' else 'talk' end end cause0,
     (select min(json_extract(x.value,'$.at')) from json_each(json_extract(record,'$.data.letters')) x) oldest
-  from l.entries where id >= :min_id_1d and json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event') and id > 2700
+  from l.entries where id >= :min_id_1d and json_extract(record,'$.kind') in ('pi.assistant','log.user','log.third','log.event')
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) >= :from - 86400000
     and coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) < :to
     and (:thread is null or conversation_id = :thread)),
@@ -945,6 +945,8 @@ from m
 group by target, kind, context
 order by watched_s desc, plays desc, last_at desc;
 
+-- Proxy only: tool argument text can match comments or strings, miss aliases and include failed calls.
+-- "turns" counts assistant entries. A mixed call contributes to both native and shell counts.
 -- poll-calls: individual polling/observation toolCall items (bash or codemode) in pi.assistant entries in the window,
 -- classified into native (tools.observe, tools.sql) vs shell (sqlite3, /api/health|congestion, rexcel jobs|status|log,
 -- read-only git -C). Supports optional :thread filter.
@@ -974,7 +976,7 @@ flagged as (
     case when body like '%git -C%' and (body like '% rev-parse%' or body like '% status%' or body like '% log %' or body like '% log') then 1 else 0 end shell_git_read
   from raw
 )
-select e, thread,
+select e, thread, 'tool_argument_text_proxy' measurement,
   datetime(ts/1000, 'unixepoch', 'localtime') at,
   date(ts/1000, 'unixepoch', 'localtime') day,
   tool,
@@ -1016,7 +1018,7 @@ p as (
   from (@poll-calls)
   group by thread
 )
-select t.thread, t.turns,
+select t.thread, t.turns, 'tool_argument_text_proxy' measurement,
   coalesce(p.native_calls, 0) native_calls,
   coalesce(p.shell_polls, 0) shell_polls,
   coalesce(p.mixed_calls, 0) mixed_calls,
@@ -1059,7 +1061,7 @@ p as (
   from (@poll-calls)
   group by day
 )
-select t.day, t.turns,
+select t.day, t.turns, 'tool_argument_text_proxy' measurement,
   coalesce(p.native_calls, 0) native_calls,
   coalesce(p.shell_polls, 0) shell_polls,
   coalesce(p.mixed_calls, 0) mixed_calls,
