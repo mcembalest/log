@@ -43,9 +43,9 @@ function onEscape(e: KeyboardEvent) {
   }
 }
 
-// Pages (on by default; ?preview=pages:0 keeps dialogs on this device): on a desktop a window that isn't compact takes the main area beside the rail, under the
-// header, instead of laying a dialog over the chat; the chat stays mounted underneath, the stack and Back work as
-// before, and compact ones (Info, Share, Secrets) stay dialogs over it. A phone keeps its drawers.
+// Pages (on by default; ?preview=pages:0 keeps dialogs/drawers on this device): a window that isn't compact takes
+// #log-pages beside the desktop rail or above the persistent mobile bottom tab bar, over the chat; the chat stays
+// mounted underneath, the stack and Back work as before, and compact sheets (Info, Share, Secrets) stay dialogs/drawers.
 const pagesOn = previewDefaultOn("pages")
 const PlainTitle = ({ className, children }: { className?: string; children: ReactNode }) => <h2 className={className}>{children}</h2>
 const PlainSub = ({ className, children }: { className?: string; children: ReactNode }) => <p className={className}>{children}</p>
@@ -91,9 +91,15 @@ function Page({ wide, onClose, className, children, ...rest }: { wide?: boolean;
   )
 }
 
+export function modalPresentation(pagesEnabled: boolean, mobile: boolean, compact?: boolean): "page" | "drawer" | "dialog" {
+  if (pagesEnabled && !compact) return "page"
+  return mobile ? "drawer" : "dialog"
+}
+
 export function Modal({ title, sub, icon, back, actions, lesson, under, wide, fill, compact, onClose, children, className, ...rest }: ModalProps) {
   const mobile = useMobile()
-  const page = pagesOn && !mobile && !compact
+  const presentation = modalPresentation(pagesOn, mobile, compact)
+  const page = presentation === "page"
   const Title = page ? PlainTitle : mobile ? DrawerTitle : DialogTitle
   const Description = page ? PlainSub : mobile ? DrawerDescription : DialogDescription
   const btn = cn("shrink-0 rounded-full text-muted-foreground", mobile && "size-10")
@@ -120,7 +126,13 @@ export function Modal({ title, sub, icon, back, actions, lesson, under, wide, fi
     </header>
   )
   const body = (
-    <div data-modal-body className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain", mobile && "pb-[env(safe-area-inset-bottom)]")}>
+    <div
+      data-modal-body
+      className={cn(
+        "flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
+        mobile && (page ? "pb-[var(--page-safe-bottom,env(safe-area-inset-bottom))]" : "pb-[env(safe-area-inset-bottom)]"),
+      )}
+    >
       {children}
     </div>
   )

@@ -126,7 +126,7 @@ export function OwnerThread({ owner, path, prefill, lastId, head }: { owner: num
               <Transcript t={t} live={live} queue={queue} retry={onRetry} onSteer={onSteer} />
             </div>
           </div>
-          <div className={cn("relative px-3 pb-3", mobile && "pb-[max(env(safe-area-inset-bottom),0.75rem)]")}>
+          <div className={cn("relative px-3 pb-3", mobile && "pb-[max(var(--page-safe-bottom,env(safe-area-inset-bottom)),0.75rem)]")}>
             <NewMessagePill t={t} />
             <Composer input={input} busy={live.busy} replying={replying} onCancelReply={cancelReply} onSend={onSend} onStop={onStop} draft={draft} />
           </div>

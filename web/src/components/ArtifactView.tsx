@@ -372,7 +372,7 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
           <div
             className={cn(
               "relative px-3 pb-3",
-              mobile && "pb-[max(env(safe-area-inset-bottom),0.75rem)]",
+              mobile && "pb-[max(var(--page-safe-bottom,env(safe-area-inset-bottom)),0.75rem)]",
             )}
           >
             <NewMessagePill t={t} />

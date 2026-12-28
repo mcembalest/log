@@ -41,6 +41,7 @@ import {
   type SidebarTarget,
 } from "@/lib/sidebar-config"
 import { requestSidebarAi, rollbackSidebar, saveSidebar, useSidebar } from "@/lib/sidebar"
+import { useMobile } from "@/lib/mobile"
 import { cn } from "@/lib/utils"
 
 type ProposalBanner = {
@@ -57,6 +58,7 @@ const EXAMPLE_PROMPTS = [
 ] as const
 
 export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const mobile = useMobile()
   const live = useSidebar()
   const { list: artifacts, rooms } = useArtifactCatalog()
 
@@ -314,13 +316,13 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
 
   return (
     <Modal
-      compact
+      compact={!mobile}
       title="Sidebar"
       sub="Customize buttons directly or describe what you want."
       icon={<PanelLeft className="size-4" />}
       onClose={onClose}
       data-modal="sidebar-editor"
-      className="sm:max-w-xl"
+      className={cn(!mobile && "sm:max-w-xl")}
     >
       <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 pt-3.5 pb-4">
