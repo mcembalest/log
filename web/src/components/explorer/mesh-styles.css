@@ -427,6 +427,18 @@
   stroke-width: 1.85;
 }
 
+.mesh-node[data-zone="web"] .mesh-node-body {
+  fill: var(--mesh-surface-2);
+  stroke: var(--mesh-ink);
+  stroke-width: 1.6;
+}
+
+.mesh-node[data-zone="enclosure"] .mesh-node-body {
+  fill: var(--mesh-surface);
+  stroke: var(--mesh-ink);
+  stroke-width: 1.6;
+}
+
 .mesh-node[data-zone="external"] .mesh-node-body {
   fill: var(--mesh-surface-2);
   stroke: var(--mesh-accent);
@@ -507,6 +519,7 @@
 
 .mesh-node[data-zone="core"] .mesh-node-label,
 .mesh-node[data-zone="hub"] .mesh-node-label,
+.mesh-node[data-zone="web"] .mesh-node-label,
 .mesh-node[data-zone="external"] .mesh-node-label,
 .mesh-node[data-zone="host"] .mesh-node-label,
 .mesh-node[data-zone="device"] .mesh-node-label {

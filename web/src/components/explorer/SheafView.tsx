@@ -722,18 +722,28 @@ export function SheafView() {
                           const edgeHighlight = isClientFocused || focusNodeId === ce.targetRow.node.id
 
                           if (isWeb) {
+                            const hasEvidence = Boolean(ce.evidence && ce.evidence.count > 0)
                             const d = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`
+                            const strokeW = edgeHighlight ? 2.4 : hasEvidence ? 1.85 : broadScope ? 0.9 : 1.5
+                            const strokeOp = edgeHighlight ? 0.96 : hasEvidence ? 0.8 : broadScope ? 0.14 : 0.55
                             return (
                               <g key={`ce-${c.id}-${ce.targetRow.node.id}`}>
                                 <path
                                   d={d}
                                   fill="none"
                                   stroke="var(--mesh-ink)"
-                                  strokeWidth={edgeHighlight ? 2.4 : 2}
-                                  strokeOpacity={edgeHighlight ? 0.96 : 0.82}
+                                  strokeWidth={strokeW}
+                                  strokeOpacity={strokeOp}
+                                  strokeDasharray={hasEvidence ? undefined : "3 3"}
                                   vectorEffect="non-scaling-stroke"
                                 />
-                                <path d={`M ${x2 + 1.5} ${y2} L ${x2 - 4.5} ${y2 - 2.8} V ${y2 + 2.8} Z`} fill="var(--mesh-ink)" />
+                                {(!broadScope || hasEvidence || edgeHighlight) && (
+                                  <path
+                                    d={`M ${x2 + 1.5} ${y2} L ${x2 - 4.5} ${y2 - 2.8} V ${y2 + 2.8} Z`}
+                                    fill="var(--mesh-ink)"
+                                    opacity={strokeOp}
+                                  />
+                                )}
                               </g>
                             )
                           }

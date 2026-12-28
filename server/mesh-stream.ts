@@ -54,7 +54,7 @@ export interface MeshAccountSpec {
 
 export interface MeshDeviceLink {
 	to: string;
-	kind: "device" | "pwa";
+	kind: "device" | "pwa" | "direct";
 }
 
 export interface MeshDeviceSpec {
@@ -211,7 +211,7 @@ export const readInstanceMesh = (home: string): { accounts?: MeshAccountSpec[]; 
 						if (!lk || typeof lk !== "object") continue;
 						const l = lk as Record<string, unknown>;
 						const to = optText(l.to, 64);
-						const kind = l.kind === "device" || l.kind === "pwa" ? l.kind : undefined;
+						const kind = l.kind === "device" || l.kind === "pwa" || l.kind === "direct" ? l.kind : undefined;
 						if (to && kind) links.push({ to, kind });
 					}
 				}

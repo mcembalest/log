@@ -133,6 +133,7 @@ test("sheaf exposes real boundary clients from public grant metadata + MCP prove
 
 		const insEntry = db.prepare(`INSERT INTO entries (id, conversation_id, commit_seq, record) VALUES (?, ?, ?, ?)`);
 		insEntry.run(1, 1, 1, JSON.stringify({ kind: "log.user", data: { at: now - 120_000, text: "Hello from web" } }));
+		insEntry.run(5, 11, 5, JSON.stringify({ kind: "log.user", data: { at: now - 20_000, text: "Direct web reply in artifact thread" } }));
 		insEntry.run(
 			2,
 			11,
@@ -166,9 +167,28 @@ test("sheaf exposes real boundary clients from public grant metadata + MCP prove
 		const web = byClient.get("log-web");
 		assert.equal(web?.kind, "web");
 		assert.equal(web?.status, "connected");
-		assert.equal(web?.eventCount, 1);
-		assert.deepEqual(web?.threads, [1]);
+		assert.equal(web?.readOnly, false);
+		assert.equal(web?.eventCount, 2);
+		// Actual web authorization covers the whole Log enclosure (all known threads), not Main-only.
+		assert.deepEqual([...(web?.threads ?? [])].sort((a, b) => a - b), [1, 10, 11, 12]);
+		assert.deepEqual([...(web?.send ?? [])].sort((a, b) => a - b), [1, 10, 11, 12]);
 		assert.deepEqual(web?.historicalThreads, []);
+		// Observed web evidence stays strictly per-thread (never fabricates activity on untouched thread 10 or muted thread 12).
+		assert.deepEqual(
+			web?.evidence.map((ev) => ({ thread: ev.thread, count: ev.count })),
+			[
+				{ thread: 11, count: 1 },
+				{ thread: 1, count: 1 },
+			],
+		);
+
+		// Room-scoped restriction narrows both web authorization and observed evidence to the subsite.
+		const roomScoped = restrictSheaf(res, 10);
+		const webInRoom = roomScoped.clients.find((c) => c.id === "log-web");
+		assert.deepEqual([...(webInRoom?.threads ?? [])].sort((a, b) => a - b), [10, 11, 12]);
+		assert.deepEqual([...(webInRoom?.send ?? [])].sort((a, b) => a - b), [10, 11, 12]);
+		assert.deepEqual(webInRoom?.evidence.map((ev) => ev.thread), [11]);
+		assert.equal(webInRoom?.eventCount, 1);
 
 		const rw = byClient.get("client-rw");
 		assert.equal(rw?.kind, "mcp");
