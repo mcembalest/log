@@ -716,8 +716,17 @@ export function OrganigramView({
     if (!focusId) return null
     const set = new Set<string>([focusId])
     for (const lk of graph.links) {
-      if (lk.from === focusId) set.add(lk.to)
+      if (lk.from === focusId) {
+        if (lk.scopeMode === "bundled-finite" && lk.bundledTargets?.length) {
+          for (const tid of lk.bundledTargets) set.add(tid)
+        } else {
+          set.add(lk.to)
+        }
+      }
       if (lk.to === focusId) set.add(lk.from)
+      if (lk.scopeMode === "bundled-finite" && lk.bundledTargets?.includes(focusId)) {
+        set.add(lk.from)
+      }
     }
     // When focusing a device with a direct web path, also highlight the whole enclosure portal via Log web.
     const focusedNode = graph.byId.get(focusId)
@@ -1200,48 +1209,123 @@ export function OrganigramView({
 
             {/* Static topology links */}
             <g>
-              {graph.links.map((lk) => {
-                const a = graph.byId.get(lk.from)
-                const b = graph.byId.get(lk.to)
-                if (!a || !b) return null
-                if (isCompactStage && (a.external || b.external)) return null
-                const state = edgeVisible(lk)
-                const mId = markerId("org-vg", lk.flowKind)
-                const grammar = EDGE_GRAMMAR[lk.flowKind]
-                return (
-                  <g key={lk.id}>
-                    <path
-                      d={quadPath(a, b, lk.bend)}
-                      className={`mesh-edge mesh-edge--${lk.flowKind}${lk.declared ? " mesh-edge--declared" : ""}`}
-                      data-kind={lk.kind}
-                      data-flow={lk.flowKind}
-                      data-declared={lk.declared ? "true" : undefined}
-                      data-dim={state.dim}
-                      data-emph={state.emph}
-                      markerEnd={mId ? `url(#${mId})` : undefined}
-                    />
-                    {lk.declared ? (
-                      <circle
-                        cx={a.x}
-                        cy={a.y}
-                        r={3}
-                        fill="var(--mesh-surface)"
-                        stroke="var(--mesh-muted)"
-                        strokeWidth={1.3}
-                        opacity={state.dim ? 0.15 : 0.65}
-                      />
-                    ) : grammar.startDot === "filled" ? (
-                      <circle
-                        cx={a.x}
-                        cy={a.y}
-                        r={2.8}
-                        fill={grammar.strokeVar}
-                        opacity={state.dim ? 0.15 : 0.88}
-                      />
-                    ) : null}
-                  </g>
-                )
-              })}
+              {(() => {
+                const labeledFiniteSources = new Set<string>()
+                return graph.links.map((lk) => {
+                  const a = graph.byId.get(lk.from)
+                  const b = graph.byId.get(lk.to)
+                  if (!a || !b) return null
+                  if (isCompactStage && (a.external || b.external)) return null
+                  const state = edgeVisible(lk)
+                  const mId = markerId("org-vg", lk.flowKind)
+                  const grammar = EDGE_GRAMMAR[lk.flowKind]
+                  const expandFinite =
+                    !isCompactStage &&
+                    lk.scopeMode === "bundled-finite" &&
+                    Boolean(lk.bundledTargets?.length) &&
+                    Boolean(focusId) &&
+                    (lk.from === focusId || lk.bundledTargets!.includes(focusId!))
+                  if (expandFinite) {
+                    const targets = lk.bundledTargets!
+                      .filter((tid) => lk.from === focusId || tid === focusId)
+                      .map((tid) => graph.byId.get(tid))
+                      .filter((n): n is MeshNode => Boolean(n))
+                    return (
+                      <g key={lk.id} data-scope-mode="bundled-finite-expanded" data-bundled-count={lk.bundledCount}>
+                        {targets.map((tb, idx) => {
+                          const offset = (idx - (targets.length - 1) / 2) * 0.045
+                          return (
+                            <path
+                              key={`${lk.id}->${tb.id}`}
+                              d={quadPath(a, tb, lk.bend + offset)}
+                              className={`mesh-edge mesh-edge--${lk.flowKind}`}
+                              data-kind={lk.kind}
+                              data-flow={lk.flowKind}
+                              data-scope-mode="bundled-finite-expanded"
+                              data-dim={false}
+                              data-emph={true}
+                              markerEnd={mId ? `url(#${mId})` : undefined}
+                            >
+                              <title>{`Permitted ${lk.kind === "scoped-read" ? "read" : "send"} endpoint (${lk.bundledCount} scoped total)`}</title>
+                            </path>
+                          )
+                        })}
+                      </g>
+                    )
+                  }
+                  const showFinitePill =
+                    !isCompactStage &&
+                    lk.scopeMode === "bundled-finite" &&
+                    Boolean(lk.bundledCount) &&
+                    !state.dim &&
+                    !labeledFiniteSources.has(lk.from)
+                  if (showFinitePill) labeledFiniteSources.add(lk.from)
+                  const mid = showFinitePill ? quadPoint(a, b, quadControl(a, b, lk.bend), 0.52) : null
+                  return (
+                    <g key={lk.id}>
+                      <path
+                        d={quadPath(a, b, lk.bend)}
+                        className={`mesh-edge mesh-edge--${lk.flowKind}${lk.declared ? " mesh-edge--declared" : ""}`}
+                        data-kind={lk.kind}
+                        data-flow={lk.flowKind}
+                        data-scope-mode={lk.scopeMode}
+                        data-bundled-count={lk.bundledCount}
+                        data-declared={lk.declared ? "true" : undefined}
+                        data-dim={state.dim}
+                        data-emph={state.emph}
+                        markerEnd={mId ? `url(#${mId})` : undefined}
+                      >
+                        {lk.scopeMode === "bundled-finite" && lk.bundledCount ? (
+                          <title>{`Finite scope (${lk.bundledCount} permitted ${lk.bundledCount === 1 ? "thread" : "threads"} — bundled on overview, not all threads)`}</title>
+                        ) : null}
+                      </path>
+                      {showFinitePill && mid && (
+                        <g data-finite-scope-badge={lk.from} pointerEvents="none">
+                          <rect
+                            x={mid.x - 30}
+                            y={mid.y - 8}
+                            width={60}
+                            height={16}
+                            rx={8}
+                            fill="var(--mesh-surface)"
+                            stroke="var(--mesh-scope, #2b5c8f)"
+                            strokeWidth={1}
+                          />
+                          <text
+                            x={mid.x}
+                            y={mid.y + 3}
+                            textAnchor="middle"
+                            fontSize={8.5}
+                            fontFamily="var(--font-mono)"
+                            fill="var(--mesh-ink)"
+                          >
+                            {`${lk.bundledCount} scoped`}
+                          </text>
+                        </g>
+                      )}
+                      {lk.declared ? (
+                        <circle
+                          cx={a.x}
+                          cy={a.y}
+                          r={3}
+                          fill="var(--mesh-surface)"
+                          stroke="var(--mesh-muted)"
+                          strokeWidth={1.3}
+                          opacity={state.dim ? 0.15 : 0.65}
+                        />
+                      ) : grammar.startDot === "filled" ? (
+                        <circle
+                          cx={a.x}
+                          cy={a.y}
+                          r={2.8}
+                          fill={grammar.strokeVar}
+                          opacity={state.dim ? 0.15 : 0.88}
+                        />
+                      ) : null}
+                    </g>
+                  )
+                })
+              })()}
               {/* Separate per-thread observed client traffic overlay on client focus (strictly separate from declared/authorized links) */}
               {!isCompactStage &&
                 focusId &&
