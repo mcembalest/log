@@ -3,9 +3,23 @@
 import type { EdgeKind } from "@/components/explorer/visual-grammar"
 import type { OmegaTruth, SheafData, SheafState } from "@/components/explorer/sheaf-layout"
 
+export type SheafSpan = "1" | "7" | "30" | "90" | "all"
+
 export interface TimeWindow {
   start: number
   end: number
+}
+
+export interface TimeBounds {
+  minAt: number
+  maxAt: number
+}
+
+export type TimeWindowLod = "fine" | "medium" | "coarse"
+
+export function parseSheafSpan(raw: string | undefined): SheafSpan {
+  if (raw === "1" || raw === "7" || raw === "30" || raw === "90" || raw === "all") return raw
+  return "1"
 }
 
 export type QueryHasFlag = "workers" | "edges" | "todos" | "gates"
@@ -223,6 +237,27 @@ export interface ActivityBin {
   edges: number
   workers: number
   total: number
+}
+
+const ALL_PRESET_SLICES: { label: string; ms: number }[] = [
+  { label: "30m", ms: 30 * 60_000 },
+  { label: "2h", ms: 2 * 3_600_000 },
+  { label: "6h", ms: 6 * 3_600_000 },
+  { label: "24h", ms: 24 * 3_600_000 },
+  { label: "7d", ms: 7 * 86_400_000 },
+]
+
+/** Pick up to 3 useful trailing zoom presets that fit inside the current outer span. */
+export function presetSlicesForSpan(totalSpanMs: number): { label: string; ms: number }[] {
+  const fitting = ALL_PRESET_SLICES.filter((p) => p.ms < totalSpanMs * 0.9)
+  return fitting.length <= 3 ? fitting : fitting.slice(-3)
+}
+
+/** Prefer the uncapped server SQLite histogram when present; fall back to client computation. */
+export function selectActivityHistogram(data: SheafData | null | undefined, binCount = 72): ActivityBin[] {
+  if (!data) return []
+  if (Array.isArray(data.histogram) && data.histogram.length > 0) return data.histogram
+  return computeActivityHistogram(data, binCount)
 }
 
 /**
