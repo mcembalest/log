@@ -1,6 +1,6 @@
 # Log
 
-<img alt="One human across devices entering Log through either the browser web UI over Tailscale (ts.net) or delegated ChatGPT and Claude clients via authorized scoped MCP; inside Log, Pi Durable owns the central Main chat and nested rooms containing artifact threads paired with honed document version sequences, while Rex executes parallel and chained-dependency workers across threads alongside typed request, support, and handoff mail" src="../web/src/components/teach/thread-map.svg">
+<img alt="One human across devices reaching Log through the web UI or authorized MCP clients; inside Log, Pi Durable defines chronological thread histories across Main, recursive directory-like rooms, and file-backed artifact threads paired with honed document versions while Rex runs parallel and chained workers operationally below threads alongside typed cross-thread mail" src="../web/src/components/teach/thread-map.svg">
 
 ## Rooms and threads
 
@@ -32,14 +32,17 @@ Often i would prefer a bunch of ready-but-hidden-by-default extra detail and exp
 
 ## Running your own
 
+Tailscale gives private network access. MCP gives authorized programmatic access to threads and tools. Pi Durable defines the thread histories. Rex defines the work multiplex.
+
 | | |
 | --- | --- |
-| Server | `bun log.ts`, [localhost:4747](http://localhost:4747) |
-| Web | `cd web && bun run build` |
-| State | `LOG_HOME`, `log.sqlite`, `organs.json` |
+| Web UI | `bun log.ts` on loopback [localhost:4747](http://localhost:4747) (isolated embed `:4748`), optional private Tailscale Serve |
+| Programmatic MCP | Optional loopback `:4749/mcp` ([Scoped MCP](scoped-mcp.md)), optional private gateway and edge ([Gateway](mcp-gateway.md), [tsnet edge](mcp-tsnet-edge.md)) |
+| Web bundle | `cd web && bun run build` |
+| Histories and state | Pi Durable in `LOG_HOME` (`log.sqlite` for Main, recursive rooms with dedicated threads, and file-backed artifacts with dedicated threads), `organs.json` |
 | Time zone | `LOG_TZ` |
 | Configuration | [config.json](../server/config.ts), [Keychain](../server/secrets.ts) |
-| Workers | Rex, Apple containers |
+| Workers | Rex work multiplex operationally below threads, Apple containers by default |
 | Installation | [Quickstart](../README.md#quickstart), [Instances](instances.md) |
 
 ## Sources
