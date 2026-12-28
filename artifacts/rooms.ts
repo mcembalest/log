@@ -448,7 +448,7 @@ export const version = (doc: ArtifactDoc, source: string, message: string, by?: 
 	const n = doc.version + 1;
 	doc.source = source;
 	doc.version = n;
-	doc.versions.push({ n, at: Date.now(), message, by, writer, source });
+	doc.versions.push({ n, at: Date.now(), message, ...(by !== undefined && { by }), writer, source });
 	return n;
 };
 
