@@ -63,3 +63,52 @@ test("contextView stays full-view after a normal user turn (lean: false, no full
 	assert.equal(out.lean, false);
 	assert.equal("fullEstimated" in out, false);
 });
+
+test("contextView preserves full readable text up to 16k chars, head+tail with metadata beyond 16k, and lists collapsed rest items", async () => {
+	const t0 = 1_700_000_000_000;
+	const mediumReply = `HEAD-MED ${"m".repeat(5_000)} TAIL-MED`;
+	const hugeOutput = `HEAD-HUGE ${"h".repeat(25_000)} TAIL-HUGE`;
+	const smallReplies = Array.from({ length: 65 }, (_, i) => ({
+		role: "assistant",
+		timestamp: t0 + (i + 3) * 1000,
+		stopReason: "stop",
+		content: [{ type: "text", text: `reply-${i}: ${"a".repeat(20 + i)}` }],
+	}));
+	const messages: any[] = [
+		{ role: "system", content: "", timestamp: t0, sections: { preamble: "You are Log." } },
+		{ role: "user", timestamp: t0 + 1000, content: [{ type: "text", text: "inspect context" }] },
+		{ role: "assistant", timestamp: t0 + 2000, stopReason: "stop", content: [{ type: "text", text: mediumReply }] },
+		{ role: "toolResult", timestamp: t0 + 2500, toolCallId: "c1", toolName: "codemode", content: [{ type: "text", text: hugeOutput }] },
+		...smallReplies,
+	];
+	const conv = {
+		id: 267519,
+		context: async () => ({ messages, head: { id: 99 } }),
+		agent: async () => ({ model: { id: "gemini-4-neon" }, tools: [] }),
+		entries: async () => ({
+			items: [{ kind: "pi.assistant", at: t0 + 70_000, model: [{ timestamp: t0 + 70_000, usage: { input: 10_000, cacheRead: 0, cacheWrite: 0 } }] }],
+		}),
+	};
+
+	const out = await contextView(conv, {}, { compactAt: 400_000, limit: 1_000_000 });
+	const saidPart = out.parts.find((p: any) => p.key === "said");
+	assert.ok(saidPart, "expected said part");
+	const medItem = saidPart.items.find((it: any) => it.text?.startsWith("HEAD-MED"));
+	assert.ok(medItem, "expected medium reply item");
+	assert.equal(medItem.text, mediumReply, "medium reply (~5k chars) must not be truncated");
+	assert.equal(medItem.truncated, undefined);
+
+	const restItem = saidPart.items.find((it: any) => it.rest);
+	assert.ok(restItem, "expected collapsed smaller-ones tile");
+	assert.equal(restItem.label, "7 smaller ones");
+	assert.ok(restItem.text?.includes("reply-0:"), "collapsed rest tile should list its constituent items");
+
+	const resPart = out.parts.find((p: any) => p.key === "results: codemode");
+	assert.ok(resPart, "expected codemode toolResult part");
+	const hugeItem = resPart.items[0];
+	assert.equal(hugeItem.truncated, true);
+	assert.equal(hugeItem.fullChars, hugeOutput.length);
+	assert.ok(hugeItem.text.startsWith("HEAD-HUGE"), "huge item keeps head");
+	assert.ok(hugeItem.text.endsWith("TAIL-HUGE"), "huge item keeps tail");
+	assert.ok(hugeItem.text.includes("chars omitted"), "huge item marks omission explicitly");
+});

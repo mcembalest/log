@@ -1,6 +1,6 @@
 // Live context telemetry engine & Tufte visualizations shared across the unified Memory & Context organ.
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowUpRight, ChevronDown, ChevronRight, FileCode2, PinOff, ScrollText } from "lucide-react"
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, Copy, FileCode2, Maximize2, Minimize2, PinOff, ScrollText, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { openFile } from "@/lib/files"
 import { cn } from "@/lib/utils"
@@ -9,6 +9,8 @@ export type ContextItem = {
   label: string
   tokens: number
   text?: string
+  fullChars?: number
+  truncated?: boolean
   rest?: boolean
   source?: { kind: "memory"; topic: string } | { kind: "standing"; key: string } | { kind: "key"; name: string }
 }
@@ -243,7 +245,57 @@ function squarify<T>(items: T[], size: (t: T) => number, r: Rect): (Rect & { ite
 const sourceLabel = (s?: ContextItem["source"]) =>
   !s ? null : s.kind === "memory" ? `Memory topic · ${s.topic}` : s.kind === "standing" ? `Standing ask · ${s.key}` : `Key · ${s.name}`
 
-// ---- Token Map (Treemap + Live Side Inspector with direct Memory actions) ----
+const isCodePart = (p: ContextPart) => p.group === "tools" || p.group === "results" || p.key === "calls"
+
+export function formatReadableBlock(text: string): { formatted: string; isFormatted: boolean } {
+  const trimmed = text.trim()
+  if (!trimmed) return { formatted: text, isFormatted: false }
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try {
+      return { formatted: JSON.stringify(JSON.parse(trimmed), null, 2), isFormatted: true }
+    } catch {
+      // keep raw
+    }
+  }
+  const outIdx = text.indexOf("\nOutput:\n")
+  if (outIdx !== -1) {
+    const afterOut = outIdx + "\nOutput:\n".length
+    const rest = text.slice(afterOut)
+    const jsonMatch = /(?:^|\n)([\[{][\s\S]*)$/.exec(rest)
+    if (jsonMatch) {
+      const candidate = jsonMatch[1].trim()
+      if ((candidate.startsWith("{") && candidate.endsWith("}")) || (candidate.startsWith("[") && candidate.endsWith("]"))) {
+        try {
+          const parsed = JSON.parse(candidate)
+          const prefix = text.slice(0, afterOut + jsonMatch.index).trimEnd()
+          return { formatted: `${prefix}\n\n${JSON.stringify(parsed, null, 2)}`, isFormatted: true }
+        } catch {
+          // keep raw
+        }
+      }
+    }
+  }
+  return { formatted: text, isFormatted: false }
+}
+
+const fmtChars = (n: number) => `${n.toLocaleString("en-US")} chars`
+
+type TileRef = { partKey: string; itemIdx: number; label: string }
+
+function resolveTile(d: ContextData, ref: TileRef | null): { part: ContextPart; item: ContextItem; itemIdx: number } | null {
+  if (!ref) return null
+  const part = d.parts.find((p) => p.key === ref.partKey)
+  if (!part) return null
+  const items = part.items?.length ? part.items : [{ label: part.label, tokens: part.tokens, text: part.text ?? part.sample }]
+  const byIdx = items[ref.itemIdx]
+  if (byIdx && byIdx.label === ref.label) return { part, item: byIdx, itemIdx: ref.itemIdx }
+  const foundIdx = items.findIndex((it) => it.label === ref.label)
+  if (foundIdx !== -1) return { part, item: items[foundIdx], itemIdx: foundIdx }
+  if (byIdx) return { part, item: byIdx, itemIdx: ref.itemIdx }
+  return null
+}
+
+// ---- Token Map (Treemap + Spacious Live Side Inspector prioritizing human readability) ----
 export function ContextTreemap({
   d,
   pinnedSet,
@@ -263,8 +315,11 @@ export function ContextTreemap({
   focusPartKey?: string | null
   query?: string
 }) {
-  const [sel, setSel] = useState<{ part: ContextPart; item: ContextItem } | null>(null)
-  const [hov, setHov] = useState<{ part: ContextPart; item: ContextItem } | null>(null)
+  const [selRef, setSelRef] = useState<TileRef | null>(null)
+  const [hovRef, setHovRef] = useState<TileRef | null>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [showRaw, setShowRaw] = useState(false)
+  const [copied, setCopied] = useState(false)
   const [W, setW] = useState(0)
 
   // If caller jumps to a specific section (e.g. clicking "standing" chip in Overview), pre-select its top tile.
@@ -273,7 +328,7 @@ export function ContextTreemap({
     const p = d.parts.find((x) => x.key === focusPartKey)
     if (!p) return
     const first = p.items?.[0] ?? { label: p.label, tokens: p.tokens, text: p.text ?? p.sample }
-    setSel({ part: p, item: first })
+    setSelRef({ partKey: p.key, itemIdx: 0, label: first.label })
   }, [focusPartKey, d.parts])
 
   const ref = useCallback((el: HTMLDivElement | null) => {
@@ -283,160 +338,346 @@ export function ContextTreemap({
     setW(Math.round(el.clientWidth))
   }, [])
 
-  const H = Math.max(320, Math.min(540, Math.round(W < 520 ? W * 1.05 : W * 0.62)))
+  const H = Math.max(420, Math.min(620, Math.round(W < 480 ? W * 0.98 : Math.max(480, W * 0.78))))
   const parts = useMemo(() => d.parts.filter((p) => p.tokens > 0), [d.parts])
   const blocks = useMemo(() => (W > 0 ? squarify(parts, (p) => p.tokens, { x: 0, y: 0, w: W, h: H }) : []), [parts, W, H])
-  const active = sel ?? hov
 
-  const selTopic = sel?.item.source?.kind === "memory" ? sel.item.source.topic : undefined
-  const selPinned = selTopic ? pinnedSet?.has(selTopic) : false
+  const sel = useMemo(() => resolveTile(d, selRef), [d, selRef])
+  const hov = useMemo(() => resolveTile(d, hovRef), [d, hovRef])
+  // Hover always previews immediately; clicking pins a tile so moving the pointer into the inspector keeps it open.
+  const active = hov ?? sel
+  const isHoverPreview = !!hov && (!sel || hov.part.key !== sel.part.key || hov.itemIdx !== sel.itemIdx)
+  const isLocked = !!sel && !isHoverPreview
+
+  const activeTopic = active?.item.source?.kind === "memory" ? active.item.source.topic : undefined
+  const activePinned = activeTopic ? pinnedSet?.has(activeTopic) : false
   const qNorm = query?.trim().toLowerCase() || ""
   const tileHit = (part: ContextPart, item: ContextItem) =>
     !qNorm || `${part.label} ${item.label} ${item.text ?? ""}`.toLowerCase().includes(qNorm)
 
+  const readable = useMemo(() => formatReadableBlock(active?.item.text ?? ""), [active?.item.text])
+  const bodyText = showRaw || !readable.isFormatted ? (active?.item.text ?? "") : readable.formatted
+  const charCount = active?.item.fullChars ?? active?.item.text?.length ?? 0
+
+  const copyActive = () => {
+    if (!active?.item.text) return
+    navigator.clipboard?.writeText(active.item.text).then(
+      () => {
+        setCopied(true)
+        setTimeout(() => setCopied(false), 1400)
+      },
+      () => {},
+    )
+  }
+
   return (
-    <div className="flex flex-col gap-3" data-context-treemap>
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <span>Every tile's area is its share of the {fmtTok(d.now)} live tokens. Click any tile to inspect or act.</span>
-        {hov && (
-          <span className="truncate font-mono text-[11px] text-foreground tabular-nums">
-            {hov.part.label} · {hov.item.label.slice(0, 42)} · {fmtTok(hov.item.tokens)} ({((100 * hov.item.tokens) / Math.max(1, d.now)).toFixed(1)}%)
+    <div className="flex flex-col gap-2.5" data-context-treemap>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <span className="min-w-0">
+          Area = share of {fmtTok(d.now)} live tokens. Hover to read; click to lock, double-click to expand.
+        </span>
+        {active && (
+          <span className="min-w-0 flex-1 truncate text-right font-mono text-[11px] text-foreground tabular-nums">
+            <span className="text-muted-foreground">{active.part.label} · </span>
+            {active.item.label}
+            <span className="text-muted-foreground">
+              {" "}
+              · {fmtTok(active.item.tokens)} ({((100 * active.item.tokens) / Math.max(1, d.now)).toFixed(1)}%)
+            </span>
           </span>
         )}
       </div>
 
-      <div className="grid gap-4 @5xl/nav:grid-cols-[minmax(0,1fr)_340px]">
-        <div ref={ref} className="min-w-0">
+      <div
+        className={cn(
+          "grid gap-3",
+          expanded ? "grid-cols-1" : "@3xl/nav:grid-cols-[minmax(0,1fr)_minmax(380px,48%)] @6xl/nav:grid-cols-[minmax(0,1fr)_minmax(500px,50%)]",
+        )}
+      >
+        <div ref={ref} className={cn("min-w-0", expanded && "hidden")}>
           {W > 0 && (
-            <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block rounded-lg border border-border/80 bg-background">
+            <div
+              className="relative overflow-hidden rounded-lg border border-border/80 bg-background select-none"
+              style={{ width: W, height: H }}
+              data-context-map-canvas
+            >
               {blocks.map((b) => {
                 const g = CONTEXT_GROUPS.find((x) => x.id === b.item.group)!
                 const items = b.item.items?.length ? b.item.items : [{ label: b.item.label, tokens: b.item.tokens, text: b.item.text ?? b.item.sample }]
-                const pad = b.w > 54 && b.h > 36 ? 17 : 0
-                const tiles = squarify(items, (t) => t.tokens, { x: b.x + 1, y: b.y + pad + 1, w: b.w - 2, h: b.h - pad - 2 })
+                const pad = b.w > 56 && b.h > 38 ? 20 : 0
+                const tiles = squarify(
+                  items.map((item, itemIdx) => ({ item, itemIdx })),
+                  (x) => x.item.tokens,
+                  { x: b.x + 1, y: b.y + pad + 1, w: b.w - 2, h: b.h - pad - 2 },
+                )
                 return (
-                  <g key={b.item.key}>
-                    {tiles.map((t, i) => {
-                      const isSel = sel?.part.key === b.item.key && sel.item.label === t.item.label
-                      const isHov = hov?.part.key === b.item.key && hov.item.label === t.item.label
-                      const hit = tileHit(b.item, t.item)
-                      return (
-                        <g
-                          key={i}
-                          className="cursor-pointer"
-                          onMouseEnter={() => setHov({ part: b.item, item: t.item })}
-                          onMouseLeave={() => setHov((cur) => (cur?.part.key === b.item.key && cur.item.label === t.item.label ? null : cur))}
-                          onClick={() => setSel({ part: b.item, item: t.item })}
-                        >
-                          <rect
-                            x={t.x}
-                            y={t.y}
-                            width={Math.max(0, t.w - 0.8)}
-                            height={Math.max(0, t.h - 0.8)}
-                            rx={1.5}
-                            fill={g.stroke}
-                            fillOpacity={!hit ? 0.05 : isSel ? 0.62 : isHov ? 0.44 : qNorm ? 0.42 : t.item.rest ? 0.1 : 0.24}
-                            stroke="var(--background)"
-                            strokeWidth={isSel ? 1.5 : 0.9}
-                          />
-                          {t.w > 64 && t.h > 19 && (
-                            <text x={t.x + 5} y={t.y + 13} fontSize={10.5} className="pointer-events-none fill-foreground" opacity={!hit ? 0.22 : isSel || isHov ? 0.98 : 0.82}>
-                              {t.item.label.slice(0, Math.max(4, Math.floor((t.w - 8) / 6.3)))}
-                            </text>
-                          )}
-                        </g>
-                      )
-                    })}
-                    <rect
-                      x={b.x}
-                      y={b.y}
-                      width={b.w}
-                      height={b.h}
-                      fill="none"
-                      stroke="var(--border)"
-                      strokeWidth={1.1}
-                      className="pointer-events-none"
+                  <div key={b.item.key}>
+                    <div
+                      className="pointer-events-none absolute border border-border/75"
+                      style={{ left: b.x, top: b.y, width: b.w, height: b.h }}
                     />
                     {pad > 0 && (
-                      <text x={b.x + 5} y={b.y + 12.5} fontSize={11} fontWeight={600} className="pointer-events-none fill-foreground">
-                        {`${b.item.label} ${fmtTok(b.item.tokens)}`.slice(0, Math.max(4, Math.floor((b.w - 8) / 6.5)))}
-                      </text>
+                      <div
+                        className="pointer-events-none absolute flex items-center justify-between gap-1.5 overflow-hidden px-1.5 text-[11px] leading-none"
+                        style={{ left: b.x + 1, top: b.y + 1, width: Math.max(0, b.w - 2), height: pad - 1 }}
+                      >
+                        <span className="min-w-0 truncate font-semibold text-foreground/95">{b.item.label}</span>
+                        <span className="shrink-0 font-mono text-[10px] font-medium text-muted-foreground tabular-nums">{fmtTok(b.item.tokens)}</span>
+                      </div>
                     )}
-                  </g>
+                    {tiles.map((t) => {
+                      const { item, itemIdx } = t.item
+                      const isSel = sel?.part.key === b.item.key && sel.itemIdx === itemIdx
+                      const isHov = hov?.part.key === b.item.key && hov.itemIdx === itemIdx
+                      const hit = tileHit(b.item, item)
+                      const alpha = !hit ? 5 : isSel ? 52 : isHov ? 40 : qNorm ? 36 : item.rest ? 11 : 22
+                      const tw = Math.max(0, t.w - 1)
+                      const th = Math.max(0, t.h - 1)
+                      const showLabel = tw >= 44 && th >= 20
+                      const showTok = tw >= 96 && th >= 20
+                      const snippetLines = tw >= 104 && th >= 52 && item.text ? Math.min(8, Math.max(1, Math.floor((th - 26) / 14))) : 0
+                      const labelLines = snippetLines > 0 ? 1 : th >= 36 && tw >= 52 ? Math.min(4, Math.max(1, Math.floor((th - 6) / 14))) : 1
+                      const tileRef: TileRef = { partKey: b.item.key, itemIdx, label: item.label }
+                      return (
+                        <button
+                          key={itemIdx}
+                          type="button"
+                          data-context-tile
+                          aria-label={`${b.item.label}: ${item.label} (${fmtTok(item.tokens)} tokens)`}
+                          onMouseEnter={() => setHovRef(tileRef)}
+                          onMouseLeave={() =>
+                            setHovRef((cur) => (cur?.partKey === b.item.key && cur.itemIdx === itemIdx ? null : cur))
+                          }
+                          onFocus={() => setHovRef(tileRef)}
+                          onBlur={() =>
+                            setHovRef((cur) => (cur?.partKey === b.item.key && cur.itemIdx === itemIdx ? null : cur))
+                          }
+                          onClick={() => setSelRef(tileRef)}
+                          onDoubleClick={() => {
+                            setSelRef(tileRef)
+                            setExpanded(true)
+                          }}
+                          style={{
+                            left: t.x,
+                            top: t.y,
+                            width: tw,
+                            height: th,
+                            backgroundColor: `color-mix(in srgb, ${g.stroke} ${alpha}%, var(--background))`,
+                          }}
+                          className={cn(
+                            "absolute flex cursor-pointer flex-col justify-start overflow-hidden rounded-[2px] border text-left transition-[background-color,border-color] duration-75 focus-visible:z-20 focus-visible:outline-2 focus-visible:outline-foreground",
+                            isSel
+                              ? "z-10 border-foreground/85 ring-1 ring-foreground/45"
+                              : isHov
+                                ? "z-10 border-foreground/55"
+                                : "border-background/90",
+                            !hit && "opacity-35",
+                          )}
+                        >
+                          {showLabel && (
+                            <div className="flex w-full items-start justify-between gap-1 px-1.5 pt-1 leading-[1.28]">
+                              <span
+                                className={cn("min-w-0 text-[11px] font-medium break-words text-foreground", labelLines === 1 && "truncate")}
+                                style={
+                                  labelLines > 1
+                                    ? {
+                                        display: "-webkit-box",
+                                        WebkitLineClamp: labelLines,
+                                        WebkitBoxOrient: "vertical",
+                                        overflow: "hidden",
+                                      }
+                                    : undefined
+                                }
+                              >
+                                {item.label}
+                              </span>
+                              {showTok && (
+                                <span className="shrink-0 font-mono text-[10px] text-foreground/70 tabular-nums">{fmtTok(item.tokens)}</span>
+                              )}
+                            </div>
+                          )}
+                          {snippetLines > 0 && item.text && (
+                            <div
+                              className="px-1.5 pt-0.5 text-[10.5px] leading-[1.32] break-words text-foreground/72"
+                              style={{
+                                display: "-webkit-box",
+                                WebkitLineClamp: snippetLines,
+                                WebkitBoxOrient: "vertical",
+                                overflow: "hidden",
+                              }}
+                            >
+                              {item.text.slice(0, 600)}
+                            </div>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
                 )
               })}
-            </svg>
+            </div>
           )}
         </div>
 
-        {/* Live Inspector panel */}
-        <aside className="flex min-h-44 flex-col gap-2.5 rounded-lg border border-border/80 bg-muted/15 p-3.5 text-xs">
+        {/* Spacious Live Inspector panel — fills full height beside the treemap with zero dead margin */}
+        <aside
+          data-context-inspector
+          style={!expanded && H > 0 ? ({ "--ctx-map-h": `${H}px` } as React.CSSProperties) : undefined}
+          className={cn(
+            "flex min-w-0 flex-col gap-2.5 rounded-lg border border-border/80 bg-muted/15 p-3.5 text-xs",
+            expanded ? "min-h-[65dvh] max-h-[78dvh]" : "min-h-[380px] max-h-[75dvh] @3xl/nav:h-[var(--ctx-map-h)] @3xl/nav:max-h-none",
+          )}
+        >
           {active ? (
             <>
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">{active.part.label}</div>
-                  <div className="mt-0.5 text-sm font-semibold leading-snug break-words text-foreground">{active.item.label}</div>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-medium tracking-wide text-muted-foreground uppercase">
+                    <span>{active.part.label}</span>
+                    {isLocked ? (
+                      <span className="rounded bg-foreground/10 px-1.5 py-px text-[10px] font-medium tracking-normal text-foreground normal-case">
+                        Locked
+                      </span>
+                    ) : (
+                      <span className="rounded bg-muted px-1.5 py-px text-[10px] font-normal tracking-normal text-muted-foreground normal-case">
+                        Hover preview · click tile to lock
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 text-[13.5px] leading-snug font-semibold break-words text-foreground">{active.item.label}</div>
                 </div>
-                <div className="shrink-0 text-right tabular-nums">
-                  <div className="text-sm font-semibold text-foreground">{fmtTok(active.item.tokens)}</div>
-                  <div className="text-[10.5px] text-muted-foreground">{((100 * active.item.tokens) / Math.max(1, d.now)).toFixed(1)}%</div>
+                <div className="flex shrink-0 items-start gap-2">
+                  <div className="text-right tabular-nums">
+                    <div className="text-sm font-semibold text-foreground">{fmtTok(active.item.tokens)} tok</div>
+                    <div className="text-[10.5px] text-muted-foreground">
+                      {((100 * active.item.tokens) / Math.max(1, d.now)).toFixed(1)}% · {fmtChars(charCount)}
+                    </div>
+                  </div>
                 </div>
               </div>
 
-              {sourceLabel(active.item.source) && (
-                <div className="text-[11px] text-muted-foreground">{sourceLabel(active.item.source)}</div>
-              )}
-
-              {/* Direct actions for selected tile */}
-              {sel && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                  {selTopic && onOpenTopic && (
-                    <Button size="xs" variant="secondary" onClick={() => onOpenTopic(selTopic)} className="h-7 gap-1 text-xs">
+              {/* Metadata & quick reading controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {sourceLabel(active.item.source) && (
+                    <span className="rounded border border-border/70 bg-background/70 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                      {sourceLabel(active.item.source)}
+                    </span>
+                  )}
+                  {activeTopic && onOpenTopic && (
+                    <Button size="xs" variant="secondary" onClick={() => onOpenTopic(activeTopic)} className="h-6.5 gap-1 text-[11px]">
                       Open topic
                       <ArrowUpRight className="size-3" />
                     </Button>
                   )}
-                  {selTopic && onPin && (
+                  {activeTopic && onPin && (
                     <Button
                       size="xs"
                       variant="outline"
                       disabled={busy}
-                      onClick={() => onPin(selTopic, !selPinned)}
-                      className="h-7 gap-1 text-xs"
+                      onClick={() => onPin(activeTopic, !activePinned)}
+                      className="h-6.5 gap-1 text-[11px]"
                     >
                       <PinOff className="size-3" />
-                      {selPinned ? "Unpin" : "Pin"}
+                      {activePinned ? "Unpin" : "Pin"}
                     </Button>
                   )}
-                  {sel.part.key === "summary" && onOpenSummary && (
-                    <Button size="xs" variant="secondary" onClick={onOpenSummary} className="h-7 gap-1 text-xs">
+                  {active.part.key === "summary" && onOpenSummary && (
+                    <Button size="xs" variant="secondary" onClick={onOpenSummary} className="h-6.5 gap-1 text-[11px]">
                       <ScrollText className="size-3" />
                       Inspect &amp; correct…
                     </Button>
                   )}
-                  {sel.part.group === "rules" && !selTopic && (
-                    <Button size="xs" variant="outline" onClick={() => openFile("~/Code/log/harness/prompt.ts")} className="h-7 gap-1 text-xs">
+                  {active.part.group === "rules" && !activeTopic && (
+                    <Button size="xs" variant="outline" onClick={() => openFile("~/Code/log/harness/prompt.ts")} className="h-6.5 gap-1 text-[11px]">
                       <FileCode2 className="size-3" />
                       prompt.ts
                     </Button>
                   )}
                 </div>
-              )}
 
-              {active.item.text ? (
-                <pre className="mt-1 max-h-80 min-h-0 flex-1 overflow-auto rounded-md border bg-background p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground/85">
-                  {active.item.text}
-                </pre>
+                <div className="flex items-center gap-1">
+                  {readable.isFormatted && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setShowRaw((v) => !v)}
+                      className="h-6.5 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                      title={showRaw ? "Pretty-print JSON" : "Show raw text"}
+                    >
+                      {showRaw ? "Pretty" : "Raw"}
+                    </Button>
+                  )}
+                  {active.item.text && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={copyActive}
+                      className="h-6.5 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                      title="Copy block text"
+                    >
+                      {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
+                      {copied ? "Copied" : "Copy"}
+                    </Button>
+                  )}
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      if (!sel && active) setSelRef({ partKey: active.part.key, itemIdx: active.itemIdx, label: active.item.label })
+                      setExpanded((e) => !e)
+                    }}
+                    className="h-6.5 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                    title={expanded ? "Return to split view" : "Expand reader to full width"}
+                    data-context-expand
+                  >
+                    {expanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
+                    {expanded ? "Split" : "Expand"}
+                  </Button>
+                  {sel && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => {
+                        setSelRef(null)
+                        setExpanded(false)
+                      }}
+                      className="h-6.5 w-6.5 p-0 text-muted-foreground hover:text-foreground"
+                      title="Clear locked selection"
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+
+              {bodyText ? (
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border/80 bg-background">
+                  <pre
+                    className={cn(
+                      "min-h-0 flex-1 overflow-auto p-3.5 whitespace-pre-wrap break-words text-foreground/95",
+                      isCodePart(active.part)
+                        ? "font-mono text-[12px] leading-[1.55]"
+                        : "font-sans text-[13px] leading-[1.6]",
+                    )}
+                  >
+                    {bodyText}
+                  </pre>
+                  {active.item.truncated && active.item.fullChars && (
+                    <div className="border-t border-border/70 bg-muted/30 px-3 py-1.5 text-[11px] text-muted-foreground tabular-nums">
+                      Trimmed for live preview: showing head + tail (~16,000 of {fmtChars(active.item.fullChars)}).
+                    </div>
+                  )}
+                </div>
               ) : (
-                <p className="text-muted-foreground">Aggregate tile — click a larger tile to read its text.</p>
+                <p className="text-muted-foreground">No text recorded for this tile.</p>
               )}
             </>
           ) : (
             <div className="my-auto flex flex-col gap-1.5 py-6 text-center text-muted-foreground">
-              <div className="font-medium text-foreground/80">Inspect any token block</div>
-              <p className="text-[11px] leading-relaxed">
-                Hover to preview or click any tile to inspect its exact text, open its Memory topic, unpin heavy rules, or correct the compaction summary.
+              <div className="text-sm font-medium text-foreground/85">Inspect any context block</div>
+              <p className="mx-auto max-w-sm text-xs leading-relaxed">
+                Hover any tile to read its content here immediately. Click a tile to lock it for scrolling, copying, or expanding to full width.
               </p>
             </div>
           )}
@@ -467,6 +708,7 @@ export function ContextBreakdown({
   query?: string
 }) {
   const [openKey, setOpenKey] = useState<string | null>(null)
+  const [openItemKey, setOpenItemKey] = useState<string | null>(null)
   const maxPart = Math.max(1, ...d.parts.map((p) => p.tokens))
   const qNorm = query?.trim().toLowerCase() || ""
 
@@ -538,36 +780,65 @@ export function ContextBreakdown({
                               </Button>
                             )}
                           </div>
-                          {p.items && p.items.length > 1 && p.key === "rule:pinned" ? (
+                          {p.items && p.items.length > 1 ? (
                             <div className="flex flex-col gap-1">
                               {p.items.map((it, i) => {
                                 const topic = it.source?.kind === "memory" ? it.source.topic : undefined
                                 const isPinned = topic ? pinnedSet?.has(topic) : false
+                                const ik = `${p.key}:${i}`
+                                const itemOpen = openItemKey === ik
+                                const formatted = itemOpen && it.text ? formatReadableBlock(it.text).formatted : ""
                                 return (
-                                  <div key={i} className="flex items-center justify-between gap-2 rounded-md border bg-muted/20 px-2.5 py-1.5 text-xs">
-                                    <span className="min-w-0 flex-1 truncate font-medium">{it.label}</span>
-                                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{fmtTok(it.tokens)}</span>
-                                    {topic && onOpenTopic && (
-                                      <button onClick={() => onOpenTopic(topic)} className="cursor-pointer text-[11px] text-brand-text hover:underline">
-                                        Open
-                                      </button>
-                                    )}
-                                    {topic && onPin && (
+                                  <div key={i} className="rounded-md border bg-muted/20">
+                                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
                                       <button
-                                        disabled={busy}
-                                        onClick={() => onPin(topic, !isPinned)}
-                                        className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                                        type="button"
+                                        onClick={() => setOpenItemKey(itemOpen ? null : ik)}
+                                        className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left"
                                       >
-                                        {isPinned ? "Unpin" : "Pin"}
+                                        {itemOpen ? <ChevronDown className="size-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3 shrink-0 text-muted-foreground" />}
+                                        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{it.label}</span>
                                       </button>
+                                      <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">{fmtTok(it.tokens)}</span>
+                                      {topic && onOpenTopic && (
+                                        <button onClick={() => onOpenTopic(topic)} className="cursor-pointer text-[11px] text-brand-text hover:underline">
+                                          Open
+                                        </button>
+                                      )}
+                                      {topic && onPin && (
+                                        <button
+                                          disabled={busy}
+                                          onClick={() => onPin(topic, !isPinned)}
+                                          className="cursor-pointer text-[11px] text-muted-foreground hover:text-foreground"
+                                        >
+                                          {isPinned ? "Unpin" : "Pin"}
+                                        </button>
+                                      )}
+                                    </div>
+                                    {itemOpen && formatted && (
+                                      <pre
+                                        className={cn(
+                                          "max-h-[55vh] overflow-auto border-t bg-background p-3 whitespace-pre-wrap break-words text-foreground/95",
+                                          isCodePart(p) ? "font-mono text-[12px] leading-[1.55]" : "font-sans text-[13px] leading-[1.6]",
+                                        )}
+                                      >
+                                        {formatted}
+                                      </pre>
                                     )}
                                   </div>
                                 )
                               })}
                             </div>
                           ) : (
-                            <pre className="max-h-72 overflow-auto rounded-md border bg-muted/40 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground/85">
-                              {p.text ?? (p.sample ? `…newest item tail:\n\n${p.sample}` : p.items?.map((x) => `${x.label} (${fmtTok(x.tokens)})`).join("\n") ?? "")}
+                            <pre
+                              className={cn(
+                                "max-h-[55vh] overflow-auto rounded-md border bg-muted/40 p-3 whitespace-pre-wrap break-words text-foreground/95",
+                                isCodePart(p) ? "font-mono text-[12px] leading-[1.55]" : "font-sans text-[13px] leading-[1.6]",
+                              )}
+                            >
+                              {formatReadableBlock(
+                                p.text ?? p.items?.[0]?.text ?? (p.sample ? `…newest item tail:\n\n${p.sample}` : ""),
+                              ).formatted}
                             </pre>
                           )}
                         </div>
