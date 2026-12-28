@@ -155,3 +155,85 @@ test("readUsageOverview includes today (exclusive to fix), filters costByDay to 
 		"days=2 costByDay must exclude fiveDaysAgo and include yesterday + today",
 	);
 });
+
+test("poll-calls, poll-ratio, and poll-ratio-by-day classify native observe/sql vs shell polls accurately", (t) => {
+	const home = makeTempHome(t);
+	const db = new DatabaseSync(join(home, "log.sqlite"));
+	const d1 = "2026-12-26";
+	const d2 = "2026-12-27";
+	const t1 = dayStartMs(d1) + 3_600_000;
+	const t2 = dayStartMs(d2) + 3_600_000;
+	const ins = db.prepare("INSERT INTO entries (id, conversation_id, record) VALUES (?, ?, ?)");
+	const asst = (ts: number, content: unknown[]) =>
+		JSON.stringify({ kind: "pi.assistant", model: [{ timestamp: ts, content, usage: { cost: { total: 0.05 } } }] });
+
+	// Thread 1 on d1: 4 turns -> 1 native observe, 1 mixed (tools.sql + rexcel status), 1 shell sqlite3, 1 non-poll edit.
+	ins.run(3001, 1, asst(t1, [{ type: "toolCall", name: "codemode", arguments: { code: "return await tools.observe({ workers: true });" } }]));
+	ins.run(3002, 1, asst(t1 + 1000, [{ type: "toolCall", name: "codemode", arguments: { code: "await tools.sql({ db: 'log', query: 'select 1' }); await tools.bash({ command: 'rexcel status j1' });" } }]));
+	ins.run(3003, 1, asst(t1 + 2000, [{ type: "toolCall", name: "bash", arguments: { command: "sqlite3 -readonly ~/.log-server/log.sqlite 'select 1'" } }]));
+	ins.run(3004, 1, asst(t1 + 3000, [{ type: "toolCall", name: "edit", arguments: { path: "a.ts" } }, { type: "toolCall", name: "bash", arguments: { command: "git -C ~/Code/log commit -m 'x'" } }]));
+
+	// Thread 17437 on d2: 2 turns -> 1 shell curl /api/health + read-only git -C status, 1 native tools.observe.
+	ins.run(3005, 17437, asst(t2, [{ type: "toolCall", name: "bash", arguments: { command: "curl -s localhost:4747/api/health && git -C ~/Code/log status -sb" } }]));
+	ins.run(3006, 17437, asst(t2 + 1000, [{ type: "toolCall", name: "codemode", arguments: { code: "return await tools.observe({ release: true });" } }]));
+
+	// Thread 25243 on d2: 1 turn with no polling calls (must still appear in turns).
+	ins.run(3007, 25243, asst(t2 + 2000, [{ type: "text", text: "done" }]));
+	db.close();
+
+	const params = { from: d1, to: "2026-12-28" };
+	const calls = run("poll-calls", { home, params }) as Array<Record<string, unknown>>;
+	assert.equal(calls.length, 5);
+	assert.deepEqual(
+		calls.map((r) => [r.e, r.mode]),
+		[
+			[3006, "native"],
+			[3005, "shell"],
+			[3003, "shell"],
+			[3002, "mixed"],
+			[3001, "native"],
+		],
+	);
+
+	const ratio = run("poll-ratio", { home, params }) as Array<Record<string, unknown>>;
+	assert.equal(ratio.length, 3);
+	const r1 = ratio.find((r) => r.thread === 1)!;
+	assert.equal(r1.turns, 4);
+	assert.equal(r1.native_calls, 2);
+	assert.equal(r1.shell_polls, 2);
+	assert.equal(r1.mixed_calls, 1);
+	assert.equal(r1.shell_polls_per_turn, 0.5);
+	assert.equal(r1.native_per_turn, 0.5);
+	assert.equal(r1.native_share_pct, 50);
+	assert.equal(r1.observe_n, 1);
+	assert.equal(r1.sql_n, 1);
+	assert.equal(r1.sqlite3_n, 1);
+	assert.equal(r1.rexcel_n, 1);
+
+	const rLog = ratio.find((r) => r.thread === 17437)!;
+	assert.equal(rLog.turns, 2);
+	assert.equal(rLog.native_calls, 1);
+	assert.equal(rLog.shell_polls, 1);
+	assert.equal(rLog.api_n, 1);
+	assert.equal(rLog.git_read_n, 1);
+
+	const rUi = ratio.find((r) => r.thread === 25243)!;
+	assert.equal(rUi.turns, 1);
+	assert.equal(rUi.native_calls, 0);
+	assert.equal(rUi.shell_polls, 0);
+	assert.equal(rUi.native_share_pct, null);
+
+	const byDay = run("poll-ratio-by-day", { home, params }) as Array<Record<string, unknown>>;
+	assert.deepEqual(
+		byDay.map((r) => ({ day: r.day, turns: r.turns, native: r.native_calls, shell: r.shell_polls })),
+		[
+			{ day: d1, turns: 4, native: 2, shell: 2 },
+			{ day: d2, turns: 3, native: 1, shell: 1 },
+		],
+	);
+
+	// Optional :thread filter narrows poll-calls and poll-ratio cleanly.
+	const filtered = run("poll-ratio", { home, params: { ...params, thread: "17437" } }) as Array<Record<string, unknown>>;
+	assert.equal(filtered.length, 1);
+	assert.equal(filtered[0].thread, 17437);
+});
