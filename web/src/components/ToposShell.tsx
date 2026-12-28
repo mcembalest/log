@@ -5,12 +5,13 @@
 //   Files lives directly on its own sidebar icon (#files / ArtifactsNav) rather than inside Topos.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import { ArrowLeft, FolderTree, Network, Waypoints } from "lucide-react"
-import { ActivePlacesStrip, resolvePlace } from "@/components/ActivePlacesStrip"
+import { resolvePlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog } from "@/components/ArtifactCard"
 import { useTodosLive } from "@/components/HoldupLine"
 import { Modal } from "@/components/Modal"
 import { SystemIcon } from "@/components/systems"
-import { gatesOf, overdueOf, TodosBody, todosLiveKey } from "@/components/TodosList"
+import { gatesOf, overdueOf, todosLiveKey } from "@/components/TodosList"
+import { TodosBoundaryBoard } from "@/components/todos/TodosBoundaryBoard"
 import type { Todo } from "@/components/TodoModal"
 import { ToFlipSwitch, type TodosToposFace } from "@/components/ToFlipWord"
 import { CANONICAL_ORGAN_NAMES } from "@/components/explorer/mesh-layout"
@@ -47,17 +48,21 @@ const buildOrganLabelMap = (): Map<number, string> => {
 
 export function ToposShell({
   todos,
+  send,
   initialFace = "topos",
   initialTab,
   initialFocus,
   initialRoomId,
+  initialTodosRoomId,
   onClose,
 }: {
   todos: Todo[]
+  send?: (text: string) => Promise<unknown>
   initialFace?: TodosToposFace
   initialTab?: ToposTab
   initialFocus?: ToposFocus
   initialRoomId?: number
+  initialTodosRoomId?: number
   onClose: () => void
 }) {
   const mobile = useMobile()
@@ -67,7 +72,7 @@ export function ToposShell({
   const [tab, setTab] = useState<ToposTab>(initialRoomId ? "organigram" : (initialTab ?? fallback))
   const [focus, setFocus] = useState<ToposFocus | undefined>(initialFocus)
   const [roomId, setRoomId] = useState<number | null>(initialRoomId ?? null)
-  const [focusOrganId, setFocusOrganId] = useState<string | null>(null)
+  const [todosRoomId, setTodosRoomId] = useState<number | null>(initialTodosRoomId ?? null)
   const [ownerFilter, setOwnerFilter] = useState<{ id: number; label: string } | null>(null)
 
   const { list: catalogList, rooms: catalogRooms } = useArtifactCatalog()
@@ -75,6 +80,10 @@ export function ToposShell({
   useEffect(() => {
     setFace(initialFace)
   }, [initialFace])
+
+  useEffect(() => {
+    setTodosRoomId(initialTodosRoomId ?? null)
+  }, [initialTodosRoomId])
 
   useEffect(() => {
     setRoomId(initialRoomId ?? null)
@@ -99,7 +108,6 @@ export function ToposShell({
   const todosLive = useTodosLive(liveKey)
 
   const organLabels = useMemo(() => buildOrganLabelMap(), [])
-  const ownerLabel = useCallback((ownerId: number) => organLabels.get(ownerId), [organLabels])
   const ownerPlace = useCallback(
     (ownerId: number) => resolvePlace(ownerId, catalogList, catalogRooms, organLabels.get(ownerId)),
     [catalogList, catalogRooms, organLabels],
@@ -128,15 +136,35 @@ export function ToposShell({
     setFace(next)
     if (next === "topos") {
       setOwnerFilter(null)
-      const targetTab = tab === "almanac" ? "organigram" : tab
-      replaceTop({ kind: "topos", tab: targetTab })
+      if (todosRoomId != null) {
+        setRoomId(todosRoomId)
+        setTab("organigram")
+        replaceTop({ kind: "topos", tab: "organigram", roomId: todosRoomId })
+      } else {
+        const targetTab = tab === "almanac" ? "organigram" : tab
+        replaceTop({ kind: "topos", tab: targetTab })
+      }
     } else if (roomId != null) {
+      setTodosRoomId(roomId)
       setRoomId(null)
-      navigateTop({ kind: "todos" })
+      navigateTop({ kind: "todos", roomId })
     } else {
-      replaceTop({ kind: "todos" })
+      replaceTop({ kind: "todos", ...(todosRoomId != null ? { roomId: todosRoomId } : {}) })
     }
   }
+
+  const handleZoomTodosRoom = useCallback((nextRoomId: number) => {
+    setTodosRoomId(nextRoomId)
+    setOwnerFilter(null)
+    setFace("todos")
+    navigateTop({ kind: "todos", roomId: nextRoomId })
+  }, [])
+
+  const handleExitTodosRoom = useCallback(() => {
+    setTodosRoomId(null)
+    setFace("todos")
+    navigateTop({ kind: "todos" })
+  }, [])
 
   const handleZoomRoom = useCallback((nextRoomId: number) => {
     setRoomId(nextRoomId)
@@ -148,15 +176,6 @@ export function ToposShell({
 
   const handleExitRoom = useCallback(() => {
     setRoomId(null)
-    setFocus(undefined)
-    setTab("organigram")
-    setFace("topos")
-    navigateTop({ kind: "topos", tab: "organigram" })
-  }, [])
-
-  const handleOpenOwnerFromTodos = useCallback((ownerId: number) => {
-    setRoomId(null)
-    setFocusOrganId(String(ownerId))
     setFocus(undefined)
     setTab("organigram")
     setFace("topos")
@@ -217,7 +236,7 @@ export function ToposShell({
     ) : undefined
 
   const todosFilesBtn =
-    face === "todos" ? (
+    face === "todos" && todosRoomId == null ? (
       <button
         type="button"
         data-todos-open-files
@@ -247,18 +266,20 @@ export function ToposShell({
       data-topos-tab={face === "topos" ? tab : undefined}
     >
       {face === "todos" ? (
-        <div className="mx-auto w-full max-w-3xl">
-          <ActivePlacesStrip todos={todos} onOpenFiles={openFilesAt} showFilesButton={false} />
-          <TodosBody
+        <div className="mx-auto w-full max-w-[1440px]">
+          <TodosBoundaryBoard
             todos={todos}
             live={todosLive}
+            roomId={todosRoomId}
             ownerFilter={ownerFilter?.id ?? null}
             ownerFilterLabel={ownerFilter?.label}
             onClearOwnerFilter={ownerFilter ? () => setOwnerFilter(null) : undefined}
-            ownerLabel={ownerLabel}
             ownerPlace={ownerPlace}
-            onOpenOwner={handleOpenOwnerFromTodos}
+            onZoomRoom={handleZoomTodosRoom}
+            onExitRoom={handleExitTodosRoom}
+            onOpenToposRoom={handleZoomRoom}
             onOpenInFiles={openFilesAt}
+            send={send}
           />
         </div>
       ) : tab === "timeline" ? (
@@ -292,7 +313,6 @@ export function ToposShell({
             todos={todos}
             todosLive={todosLive}
             initialFocus={focus}
-            initialSelectedId={focusOrganId}
             roomId={roomId}
             onZoomRoom={handleZoomRoom}
             onExitRoom={handleExitRoom}

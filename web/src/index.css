@@ -526,6 +526,225 @@ html[data-mobile] .mobile-sheet {
     border-color: color-mix(in oklab, var(--circuit-accent, var(--foreground)) 50%, transparent);
     background: color-mix(in oklab, var(--circuit-accent, var(--foreground)) 10%, transparent);
 }
+
+/* Fractal Kanban Inner Boundary (#todos): CSS-factored tokens inheriting active root visual scheme (light & dark). */
+.kb-shell {
+    --kb-accent: var(--accent-ink, var(--circuit-accent, var(--foreground)));
+    --kb-accent-fg: #ffffff;
+    --kb-blue: var(--color-brand-text, #1d4ed8);
+    --kb-red: var(--destructive, #c81e1e);
+    --kb-lane-bg: color-mix(in oklab, var(--surface-2, var(--muted)) 72%, var(--background));
+    --kb-card-bg: var(--surface, var(--card));
+    --kb-card-hover: color-mix(in oklab, var(--surface-2, var(--muted)) 45%, var(--card));
+}
+.dark .kb-shell {
+    --kb-accent: var(--circuit-accent, var(--foreground));
+    --kb-accent-fg: var(--circuit-surface, var(--background));
+}
+.kb-input,
+.kb-select {
+    border: 1px solid var(--border);
+    background: var(--kb-card-bg);
+    color: var(--foreground);
+}
+.kb-input:focus,
+.kb-select:focus {
+    border-color: var(--kb-accent);
+}
+.kb-room-header {
+    border-bottom: 1px solid var(--border);
+}
+.kb-lane {
+    border: 1px solid var(--border);
+    background: var(--kb-lane-bg);
+}
+.kb-lane-head {
+    border-bottom: 1px solid color-mix(in oklab, var(--border) 75%, transparent);
+}
+.kb-card {
+    border: 1px solid var(--border);
+    background: var(--kb-card-bg);
+}
+.kb-card:hover {
+    border-color: color-mix(in oklab, var(--kb-accent) 45%, var(--border));
+    background: var(--kb-card-hover);
+}
+.kb-card-gate {
+    border-left: 3px solid var(--kb-accent);
+}
+.kb-card-pinned {
+    border-color: color-mix(in oklab, var(--kb-accent) 55%, var(--border));
+}
+.kb-pin-icon {
+    color: var(--kb-accent);
+}
+.kb-details {
+    border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+    background: var(--kb-lane-bg);
+}
+.kb-empty {
+    border: 1px dashed color-mix(in oklab, var(--border) 85%, transparent);
+}
+.kb-dot-accent {
+    background: var(--kb-accent);
+}
+.kb-dot-green {
+    background: var(--kb-accent);
+}
+.kb-dot-blue {
+    background: var(--kb-blue);
+}
+.kb-dot-muted {
+    background: var(--muted-foreground);
+}
+.kb-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--foreground) 8%, transparent);
+    color: var(--muted-foreground);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 10.5px;
+    font-weight: 600;
+}
+.kb-chip {
+    padding: 1px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    line-height: 1.45;
+}
+.kb-chip-neutral {
+    background: color-mix(in oklab, var(--surface-2, var(--muted)) 55%, transparent);
+    color: var(--muted-foreground);
+}
+.kb-chip-accent {
+    border-color: color-mix(in oklab, var(--kb-accent) 48%, transparent);
+    background: color-mix(in oklab, var(--kb-accent) 13%, transparent);
+    color: var(--foreground);
+}
+.kb-chip-blue {
+    border-color: color-mix(in oklab, var(--kb-blue) 45%, transparent);
+    background: color-mix(in oklab, var(--kb-blue) 12%, transparent);
+    color: var(--kb-blue);
+}
+.kb-chip-red {
+    border-color: color-mix(in oklab, var(--kb-red) 48%, transparent);
+    background: color-mix(in oklab, var(--kb-red) 12%, transparent);
+    color: var(--kb-red);
+}
+.kb-chip-room {
+    border-color: color-mix(in oklab, var(--kb-accent) 42%, var(--border));
+    background: color-mix(in oklab, var(--kb-accent) 10%, transparent);
+    color: var(--foreground);
+}
+.kb-chip-room:hover {
+    border-color: var(--kb-accent);
+    background: color-mix(in oklab, var(--kb-accent) 18%, transparent);
+}
+.kb-room-pill {
+    border: 1px solid var(--border);
+    background: var(--kb-card-bg);
+    color: var(--foreground);
+}
+.kb-room-pill:hover {
+    border-color: var(--kb-accent);
+    background: color-mix(in oklab, var(--kb-accent) 10%, var(--kb-card-bg));
+}
+.kb-btn-primary {
+    border: 1px solid var(--kb-accent);
+    background: var(--kb-accent);
+    color: var(--kb-accent-fg);
+}
+.kb-btn-primary:hover:not(:disabled) {
+    opacity: 0.9;
+}
+.kb-btn-blue {
+    border: 1px solid color-mix(in oklab, var(--kb-blue) 55%, transparent);
+    background: color-mix(in oklab, var(--kb-blue) 14%, transparent);
+    color: var(--kb-blue);
+}
+.kb-btn-blue:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--kb-blue) 22%, transparent);
+}
+.kb-btn-red {
+    border: 1px solid color-mix(in oklab, var(--kb-red) 55%, transparent);
+    background: color-mix(in oklab, var(--kb-red) 12%, transparent);
+    color: var(--kb-red);
+}
+.kb-btn-red:hover:not(:disabled) {
+    background: color-mix(in oklab, var(--kb-red) 20%, transparent);
+}
+.kb-btn-ghost {
+    border: 1px solid var(--border);
+    background: var(--kb-card-bg);
+    color: var(--foreground);
+}
+.kb-btn-ghost:hover:not(:disabled) {
+    border-color: color-mix(in oklab, var(--kb-accent) 50%, var(--border));
+    background: var(--kb-card-hover);
+}
+.kb-icon-btn {
+    border: 1px solid var(--border);
+    background: var(--kb-card-bg);
+    color: var(--muted-foreground);
+}
+.kb-icon-btn:hover:not(:disabled) {
+    border-color: color-mix(in oklab, var(--kb-accent) 50%, var(--border));
+    color: var(--foreground);
+}
+.kb-icon-btn-on {
+    border-color: var(--kb-accent);
+    background: color-mix(in oklab, var(--kb-accent) 14%, transparent);
+    color: var(--kb-accent);
+}
+.kb-act {
+    border: 1px solid transparent;
+    color: var(--muted-foreground);
+}
+.kb-act:hover:not(:disabled) {
+    border-color: var(--border);
+    background: var(--kb-lane-bg);
+    color: var(--foreground);
+}
+.kb-act-accent {
+    color: var(--foreground);
+    border-color: color-mix(in oklab, var(--kb-accent) 42%, transparent);
+    background: color-mix(in oklab, var(--kb-accent) 10%, transparent);
+}
+.kb-act-accent:hover:not(:disabled) {
+    border-color: var(--kb-accent);
+    background: color-mix(in oklab, var(--kb-accent) 18%, transparent);
+}
+.kb-act-on {
+    color: var(--kb-accent);
+}
+.kb-act-red:hover:not(:disabled) {
+    border-color: color-mix(in oklab, var(--kb-red) 45%, transparent);
+    background: color-mix(in oklab, var(--kb-red) 10%, transparent);
+    color: var(--kb-red);
+}
+.kb-link {
+    color: var(--kb-blue);
+}
+.kb-link:hover {
+    text-decoration: underline;
+}
+.kb-mobile-tabs {
+    border: 1px solid var(--border);
+    background: var(--kb-lane-bg);
+}
+.kb-mobile-tab {
+    color: var(--muted-foreground);
+}
+.kb-mobile-tab-on {
+    background: var(--kb-card-bg);
+    color: var(--foreground);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
 @media (prefers-reduced-motion: reduce) {
     .trace-live::after, .trace-caret::after,
     .cm-wire-flow, .cm-wire-flow-fast, .cm-loop-flow, .cm-stream-bar { animation: none; }

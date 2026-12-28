@@ -20,7 +20,7 @@ export type Modal =
   | { kind: "file"; path: string; line?: number; owner?: number } // ~/Ref is the Library; owner: beside that thread (#doc)
   | { kind: "artifacts"; focusId?: number }
   | { kind: "artifact"; id: number }
-  | { kind: "todos" }
+  | { kind: "todos"; roomId?: number }
   | { kind: "todo"; id: string }
   | { kind: "system"; tab?: SystemTab }
   | { kind: "teach"; topic: Topic }
@@ -52,7 +52,7 @@ export function hashOf(m: Modal): string {
     case "artifact":
       return `#artifact/${m.id}`
     case "todos":
-      return "#todos"
+      return m.roomId != null && Number.isInteger(m.roomId) && m.roomId > 0 ? `#todos/room/${m.roomId}` : "#todos"
     case "todo":
       return `#todo/${encodeURIComponent(m.id)}`
     case "system":
@@ -109,11 +109,17 @@ export function parse(hash: string): Modal | undefined {
       return arg ? undefined : { kind: "topos", tab: "organigram", focus: "membrane" }
     case "cost":
       return !arg ? { kind: "cost" } : arg === "workers" ? { kind: "cost", span: "workers" } : undefined
-    case "todos":
+    case "todos": {
       if (!arg || arg === "plan") return { kind: "todos" }
+      const roomMatch = /^room\/(\d+)$/.exec(arg)
+      if (roomMatch) {
+        const roomId = Number(roomMatch[1])
+        return Number.isSafeInteger(roomId) && roomId > 0 ? { kind: "todos", roomId } : undefined
+      }
       if (arg === "rooms") return { kind: "topos", tab: "files" }
       if (arg === "explorer") return { kind: "topos", tab: "organigram" }
       return undefined
+    }
     case "system":
       return !arg
         ? { kind: "system" }
