@@ -39,3 +39,9 @@ When `<instance>/plugins/personal.ts` (or `<instance>/index.ts`) exports `create
 5. Drains active conversations and worker jobs, swaps `<LOG_HOME>/live` atomically, restarts the service, and rolls back automatically if verification fails.
 
 If Log itself is down, `sh scripts/recover.sh` restores `<LOG_HOME>/live-prev` (core + web + snapshotted instance together) using only POSIX shell and `curl`.
+
+### Offline recovery drill
+
+Run `node --test scripts/recovery.test.ts` with Node 24+ and the installed root dependencies. The drill uses disposable homes, an empty model registry and a fixed synthetic fixture. It accepts no backup or destination paths. It snapshots SQLite with committed WAL data, removes the fixture home, then checks database integrity, the original Pi submission receipt, retry and conflict behavior, attachment bytes, and agreement between a job file and its run. Missing or changed members and an existing destination must fail. The Node test inventory includes this drill.
+
+This tests state recovery independently of release rollback. The fixture pauses side-file writes during capture and keeps expected hashes in memory. It does not exercise a private backup plugin, remote retention, decryption or production recovery times. Before claiming recoverability, the installation owner must also rehearse a real recovery point in isolation with trusted manifest verification, matching core and instance revisions, and all outbound work disabled. Record backup age and time to verified service, including any unreconciled jobs or callbacks.
