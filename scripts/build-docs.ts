@@ -759,6 +759,7 @@ function readmeProblems(): string[] {
 			if (new RegExp(`\\b${retired}\\b`).test(raw)) out.push(`${heroPath}: contains retired label "${retired}"`);
 		}
 		if (!raw.includes("M420 280H280V140H0V0H420V280Z")) out.push(`${heroPath}: must use the official unmodified Earendil Pi mark`);
+		if (!raw.includes("https://www.superlogical.com/Icon@2x.webp") || !raw.includes("<image href=\"data:image/webp;base64,")) out.push(`${heroPath}: must use the official Superlogical Rex icon`);
 	}
 	if (!readme.includes("(docs/codemode-map.svg)")) out.push("README.md must render the generated docs/codemode-map.svg");
 	if (readme.includes("·")) out.push("README.md must not use middot separator chains");
