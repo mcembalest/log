@@ -4,7 +4,7 @@ Log is a multithread system for personal work.
 
 Threads are an important abstraction where I as the owner mentally factor my work into threads, rooms, etc. The threads must be able to communicate and must be focused and oriented on their own goals.
 
-<img alt="One human across devices entering Log through either the browser web UI over Tailscale (ts.net) or delegated ChatGPT and Claude clients via authorized scoped MCP; inside Log, Pi Durable owns miniature vertical chronological conversations across Main, rooms, and artifact threads while Rex executes parallel workers and cross-thread requests, support, and handoffs connect them" src="web/src/components/teach/thread-map.svg">
+<img alt="One human across devices entering Log through either the browser web UI over Tailscale (ts.net) or delegated ChatGPT and Claude clients via authorized scoped MCP; inside Log, Pi Durable owns the central Main chat and nested rooms containing artifact threads paired with honed document version sequences, while Rex executes parallel and chained-dependency workers across threads alongside typed request, support, and handoff mail" src="web/src/components/teach/thread-map.svg">
 
 ## How it works
 
