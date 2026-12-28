@@ -47,6 +47,7 @@ export function TimeBrushBar({
   onChange,
   onCommit,
   onWarpChange,
+  onWarpCommit,
   onReset,
 }: {
   bounds: TimeWindow
@@ -58,6 +59,7 @@ export function TimeBrushBar({
   onChange: (next: TimeWindow) => void
   onCommit?: (next: TimeWindow) => void
   onWarpChange: (nextWarp: number) => void
+  onWarpCommit?: (nextWarp: number) => void
   onReset: () => void
 }) {
   const trackRef = useRef<HTMLDivElement>(null)
@@ -181,7 +183,7 @@ export function TimeBrushBar({
     onCommit?.(next)
   }
 
-  const warpLabel = warp <= 0.05 ? "Linear" : warp >= 0.95 ? "Flex" : `Flex ${Math.round(warp * 100)}%`
+  const warpPct = Math.round(Math.max(0, Math.min(1, warp)) * 100)
 
   return (
     <div
@@ -245,13 +247,16 @@ export function TimeBrushBar({
           </div>
         </div>
 
-        {/* Continuous Linear ↔ Flex squeeze slider */}
-        <div className="flex items-center gap-1.5" data-time-warp-control>
+        {/* Continuous Linear ↔ Flex squeeze slider (fixed-width labels so the range track never shifts under the pointer) */}
+        <div className="flex shrink-0 items-center gap-1.5" data-time-warp-control>
           <button
             type="button"
-            onClick={() => onWarpChange(0)}
+            onClick={() => {
+              onWarpChange(0)
+              onWarpCommit?.(0)
+            }}
             className={cn(
-              "cursor-pointer font-mono text-[10px] transition-colors",
+              "shrink-0 cursor-pointer font-mono text-[10px] transition-colors",
               warp <= 0.05 ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
             title="Uniform clock scale"
@@ -263,23 +268,35 @@ export function TimeBrushBar({
             min={0}
             max={100}
             step={1}
-            value={Math.round(warp * 100)}
+            value={warpPct}
             onChange={(e) => onWarpChange(Number(e.target.value) / 100)}
+            onPointerUp={(e) => onWarpCommit?.(Number(e.currentTarget.value) / 100)}
+            onKeyUp={(e) => onWarpCommit?.(Number(e.currentTarget.value) / 100)}
+            onBlur={(e) => onWarpCommit?.(Number(e.currentTarget.value) / 100)}
             aria-label="Time squeeze between Linear clock and Flexible density scale"
             data-time-warp-slider
-            className="h-1.5 w-20 cursor-pointer accent-foreground sm:w-24"
+            className="h-1.5 w-20 shrink-0 cursor-pointer accent-foreground sm:w-24"
           />
           <button
             type="button"
-            onClick={() => onWarpChange(1)}
+            onClick={() => {
+              onWarpChange(1)
+              onWarpCommit?.(1)
+            }}
             className={cn(
-              "cursor-pointer font-mono text-[10px] transition-colors",
+              "shrink-0 cursor-pointer font-mono text-[10px] transition-colors",
               warp >= 0.95 ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
             title="Compress idle gaps, expand active bursts"
           >
-            {warp > 0.05 && warp < 0.95 ? warpLabel : "Flex"}
+            Flex
           </button>
+          <span
+            className="w-8 shrink-0 text-right font-mono text-[10px] tabular-nums text-muted-foreground"
+            data-time-warp-pct
+          >
+            {warpPct}%
+          </span>
         </div>
       </div>
 

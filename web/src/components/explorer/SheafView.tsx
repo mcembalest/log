@@ -63,6 +63,12 @@ export function SheafView() {
   const [savedSpan, setSpan] = useView<string>("sheaf.days", "1")
   const [savedMode, setMode] = useView<string>("sheaf.mode", "scroll")
   const [savedWarp, setSavedWarp] = useView<number>("sheaf.warp", 1)
+  const initialWarp =
+    typeof savedWarp === "number" && Number.isFinite(savedWarp) ? Math.max(0, Math.min(1, savedWarp)) : 1
+  const [liveWarp, setLiveWarp] = useState<number>(initialWarp)
+  const warpDraggingRef = useRef(false)
+  const warpRafRef = useRef<number | null>(null)
+  const pendingWarpRef = useRef<number>(initialWarp)
   const [showAll, setShowAll] = useState(false)
   const [stateFilter, setStateFilter] = useState<SheafState | null>(null)
   const [truthFilter, setTruthFilter] = useState<OmegaTruth | null>(null)
@@ -83,8 +89,42 @@ export function SheafView() {
 
   const span: SheafSpan = parseSheafSpan(savedSpan)
   const mode: SheafMode = savedMode === "fit" ? "fit" : "scroll"
-  const warp = typeof savedWarp === "number" && Number.isFinite(savedWarp) ? Math.max(0, Math.min(1, savedWarp)) : 1
+  const warp = liveWarp
   const fit = mode === "fit"
+
+  // Sync persisted warp from server/other devices only when not actively dragging the slider.
+  useEffect(() => {
+    if (warpDraggingRef.current) return
+    const next = typeof savedWarp === "number" && Number.isFinite(savedWarp) ? Math.max(0, Math.min(1, savedWarp)) : 1
+    setLiveWarp(next)
+  }, [savedWarp])
+
+  useEffect(() => () => { if (warpRafRef.current != null) cancelAnimationFrame(warpRafRef.current) }, [])
+
+  const handleWarpChange = useCallback((nextWarp: number) => {
+    const clamped = Math.max(0, Math.min(1, Math.round(nextWarp * 100) / 100))
+    warpDraggingRef.current = true
+    pendingWarpRef.current = clamped
+    if (warpRafRef.current != null) return
+    warpRafRef.current = requestAnimationFrame(() => {
+      warpRafRef.current = null
+      setLiveWarp(pendingWarpRef.current)
+    })
+  }, [])
+
+  const handleWarpCommit = useCallback(
+    (nextWarp: number) => {
+      if (warpRafRef.current != null) {
+        cancelAnimationFrame(warpRafRef.current)
+        warpRafRef.current = null
+      }
+      const clamped = Math.max(0, Math.min(1, Math.round(nextWarp * 100) / 100))
+      warpDraggingRef.current = false
+      setLiveWarp(clamped)
+      setSavedWarp(clamped)
+    },
+    [setSavedWarp],
+  )
   const subDayMs = sheafSpanDurationMs(span)
   const days = span === "all" ? 90 : subDayMs != null ? 1 : Number(span)
 
@@ -514,7 +554,8 @@ export function SheafView() {
           hydrating={Boolean(hydratedRange && sliceLoading)}
           onChange={(next) => setTimeWindow(next)}
           onCommit={scheduleHydrate}
-          onWarpChange={(nextWarp) => setSavedWarp(Math.round(nextWarp * 100) / 100)}
+          onWarpChange={handleWarpChange}
+          onWarpCommit={handleWarpCommit}
           onReset={resetWindow}
         />
       )}
