@@ -35,6 +35,7 @@ import {
   parseTimelineQuery,
   removeQueryChip,
   selectActivityHistogram,
+  sheafSpanDurationMs,
   slideTimeWindow,
   toggleQueryToken,
   zoomTimeWindow,
@@ -83,15 +84,22 @@ export function SheafView() {
   const mode: SheafMode = savedMode === "scroll" ? "scroll" : "fit"
   const warp = typeof savedWarp === "number" && Number.isFinite(savedWarp) ? Math.max(0, Math.min(1, savedWarp)) : 1
   const fit = mode === "fit"
-  const days = span === "all" ? 90 : Number(span)
+  const subDayMs = sheafSpanDurationMs(span)
+  const days = span === "all" ? 90 : subDayMs != null ? 1 : Number(span)
 
   const { bounds: globalBounds, loading: boundsLoading, failed: boundsFailed } = useExplorerBounds(nonce, null, span === "all")
+  const subDayRange = useMemo<TimeWindow | null>(() => {
+    if (subDayMs == null) return null
+    const end = Math.round(Date.now() / 15_000) * 15_000
+    return { start: end - subDayMs, end }
+  }, [subDayMs, nonce])
   const allRange = useMemo<TimeWindow | null>(
     () => (span === "all" && globalBounds && globalBounds.maxAt > globalBounds.minAt ? { start: globalBounds.minAt, end: globalBounds.maxAt } : null),
     [span, globalBounds],
   )
+  const baseRange = subDayRange ?? allRange
   const baseEnabled = span !== "all" || Boolean(allRange) || boundsFailed
-  const { data: baseData, loading: baseLoading, failed } = useSheaf(days, nonce, null, allRange, baseEnabled)
+  const { data: baseData, loading: baseLoading, failed } = useSheaf(days, nonce, null, baseRange, baseEnabled)
   const { data: sliceData, loading: sliceLoading } = useSheaf(days, 0, null, hydratedRange, Boolean(hydratedRange), true)
   const loading = baseLoading || (span === "all" && boundsLoading && !baseData)
 
@@ -108,8 +116,8 @@ export function SheafView() {
 
   const bounds = useMemo<TimeWindow | null>(() => {
     if (baseData) return { start: baseData.since, end: baseData.now }
-    return allRange
-  }, [baseData, allRange])
+    return baseRange
+  }, [baseData, baseRange])
 
   const activeWindow = useMemo<TimeWindow | null>(() => {
     if (!bounds) return null
@@ -350,6 +358,8 @@ export function SheafView() {
             className="[&_button]:h-7 [&_button]:px-2.5 [&_button]:font-mono [&_button]:text-xs"
             data-sheaf-span
           >
+            <ToggleGroupItem value="1h">1h</ToggleGroupItem>
+            <ToggleGroupItem value="7h">7h</ToggleGroupItem>
             <ToggleGroupItem value="1">24h</ToggleGroupItem>
             <ToggleGroupItem value="7">7d</ToggleGroupItem>
             <ToggleGroupItem value="30">30d</ToggleGroupItem>
