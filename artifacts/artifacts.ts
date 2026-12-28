@@ -24,10 +24,10 @@ import { basename, dirname, extname, join, normalize } from "node:path";
 import { locate, serveFile } from "../ref/files.ts";
 import { artifactPdf, fileName as pdfName } from "./pdf.ts";
 import { heldDataDirs } from "../workers/jobs.ts";
-import { steerQueued } from "../server/steer.ts";
+import { cancelQueued, findQueuedItem, queueSignature, steerQueued, switchQueuedMode } from "../server/steer.ts";
 import { checkSubmitted, senderScope, submitOnce } from "../server/nonce.ts";
 import { Todos } from "../todos/todos.ts";
-import { LiveDoc } from "@earendil-works/pi-durable";
+import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { stagedGitAsync } from "../workers/safegit.ts";
 import { logHome, placePath } from "../server/places.ts";
 import { Clothes, dress, onClothes, prune, told } from "./clothes.ts";
@@ -58,6 +58,7 @@ interface ThreadState {
 	moreEntries: boolean;
 	live: { busy: boolean; text: string; thinking: string };
 	queue: any[];
+	queueSig: string;
 	value: any;
 	tools: Map<string, { call?: number; result?: number }>;
 	doc: ArtifactDoc | undefined;
@@ -77,11 +78,13 @@ interface HandleHelpers {
 // ---- The server side ----
 
 export const startArtifacts = async ({
-	harness, root, ctx, dir, home, toMessage, queueOf, input, onStop, leanSections, onLive,
+	harness, root, ctx, dir, home, toMessage, queueOf, input, onStop, leanSections, onLive, cut, deliverMail,
 }: {
 	harness: any; root: any; ctx: any; dir: string; home: string; toMessage: any; queueOf: any; input: any; onStop: any;
 	leanSections?: (cid: number) => Promise<Record<string, string | null>> | Record<string, string | null>;
 	onLive?: (id: number, live: { busy: boolean; text: string; thinking: string }) => void;
+	cut?: (id: number) => Promise<boolean> | boolean;
+	deliverMail?: (id: number) => Promise<number>;
 }) => {
 	const renderer = makeRenderer(dir);
 	flagEnv.ctx = ctx;
@@ -277,7 +280,7 @@ export const startArtifacts = async ({
 		if (t) return t.ready;
 		const conv = await harness.conversation(id, ctx);
 		if (!conv || !known(id) || id === root.id) return undefined;
-		t = { id, conv, messages: [], lastEntry: 0, oldest: Infinity, moreEntries: false, live: { busy: false, text: "", thinking: "" }, queue: [], value: undefined, tools: new Map(), doc: undefined, runTask: undefined, stops: [], idle: undefined };
+		t = { id, conv, messages: [], lastEntry: 0, oldest: Infinity, moreEntries: false, live: { busy: false, text: "", thinking: "" }, queue: [], queueSig: "", value: undefined, tools: new Map(), doc: undefined, runTask: undefined, stops: [], idle: undefined };
 		threads.set(id, t);
 		const send = (event: unknown) => {
 			for (const c of clients) if (c.open === id) write(c.res, event);
@@ -344,7 +347,11 @@ export const startArtifacts = async ({
 				}
 				t.value = value;
 				const queue = queueOf(value);
-				if (JSON.stringify(queue) !== JSON.stringify(t.queue)) send({ type: "artifact:queue", id, queue });
+				const nextSig = queueSignature(queue);
+				if (nextSig !== t.queueSig) {
+					t.queueSig = nextSig;
+					send({ type: "artifact:queue", id, queue });
+				}
 				t.queue = queue;
 			};
 			await update(view.value);
@@ -554,7 +561,7 @@ export const startArtifacts = async ({
 			res.writeHead(204).end();
 			return true;
 		}
-		const m = p.match(/^\/api\/artifacts\/([^/]+)(?:\/(\w+))?$/);
+		const m = p.match(/^\/api\/artifacts\/([^/]+)(?:\/([\w-]+(?:\/[\w-]+)?))?$/);
 		if (!m) return false;
 		const [, raw, what] = m;
 		const id = idOf(decodeURIComponent(raw))!;
@@ -703,53 +710,122 @@ export const startArtifacts = async ({
 			return json(req, res, { messages: slice.messages, more: slice.more || t.moreEntries, pendingMail: pendingMail(numId!, home) }), true;
 		}
 		if (what === "send" && req.method === "POST") {
-			// {text, images?, replyTo?, via?}: replyTo is a message id in this thread; via "card" from a live block (log.ts userInput).
+			// {text, images?, replyTo?, via?, whenBusy?}: replyTo is a message id in this thread; via "card" from a live block;
+			// whenBusy defaults to "steer" (pass "followUp" to wait until the current answer ends).
 			const numId = typeof id === "number" ? id : undefined;
-			const t = numId !== undefined && known(numId) ? await thread(numId).catch(() => undefined) : undefined;
-			if (!t) return res.writeHead(404).end(), true;
+			if (numId === undefined || !known(numId) || numId === root.id) return res.writeHead(404).end(), true;
 			const sent = JSON.parse((await body(req)) || "{}");
-			const draft = await input(req, sent, t.messages, numId);
-			if (!draft) return res.writeHead(204).end(), true;
-			const sub = await submitOnce(t.conv, draft, {
+			const open = threads.get(numId);
+			let conv: any;
+			let threadMessages: any[] = [];
+			let hydrated = false;
+			if (open) {
+				const ready = await open.ready;
+				conv = ready?.conv;
+				threadMessages = ready?.messages ?? [];
+			} else if (sent.replyTo != null) {
+				const t = await thread(numId).catch(() => undefined);
+				if (!t) return res.writeHead(404).end(), true;
+				conv = t.conv;
+				threadMessages = t.messages;
+				hydrated = true;
+			} else {
+				conv = await harness.conversation(numId, ctx).catch(() => undefined);
+			}
+			if (!conv) return res.writeHead(404).end(), true;
+			const draft = await input(req, sent, threadMessages, numId);
+			if (!draft) {
+				if (hydrated) release(numId);
+				return res.writeHead(204).end(), true;
+			}
+			const whenBusy = sent.whenBusy === "followUp" ? "followUp" : "steer";
+			const sub = await submitOnce(conv, draft, {
 				scope: "artifact-send",
 				sender: senderScope(req),
 				nonce: sent.nonce,
-				payload: { text: sent.text ?? "", replyTo: sent.replyTo ?? null, images: sent.images ?? [], via: sent.via ?? null },
+				payload: { text: sent.text ?? "", replyTo: sent.replyTo ?? null, images: sent.images ?? [], via: sent.via ?? null, ...(whenBusy !== "steer" && { whenBusy }) },
 				ctx,
 			});
-			release(numId!);
+			if (hydrated) release(numId);
 			res.writeHead(sub.status === "conflict" ? 409 : 204).end();
 			return true;
 		}
 		if (what === "steer" && req.method === "POST") {
-			// {id}: promote a queued follow-up to steer (or leave an already-queued steer in place) and cut the
-			// current tool round short (a streaming answer isn't cut here, the steer waits for it).
+			// {id, nonce?}: promote a queued follow-up to steer (or leave an already-queued steer in place) and cut the
+			// current tool round or streaming answer for this conversation only. Reads InboxDoc directly when cold.
 			const { id: item, nonce } = JSON.parse((await body(req)) || "{}");
+			if (item === undefined || item === null || item === "") return res.writeHead(400, { "content-type": "application/json" }).end('{"error":"missing id"}'), true;
 			const numId = typeof id === "number" ? id : undefined;
-			const t = numId !== undefined && known(numId) ? await thread(numId).catch(() => undefined) : undefined;
-			if (!t) return res.writeHead(404).end(), true;
+			if (numId === undefined || !known(numId) || numId === root.id) return res.writeHead(404).end(), true;
+			const conv = threads.get(numId)?.conv ?? (await harness.conversation(numId, ctx).catch(() => undefined));
+			if (!conv) return res.writeHead(404).end(), true;
 			const idemp = { scope: "artifact-steer", sender: senderScope(req), nonce, payload: { item }, ctx };
-			const seenSub = await checkSubmitted(t.conv, idemp);
-			if (seenSub === "conflict") return release(numId!), res.writeHead(409).end(), true;
-			if (seenSub === "duplicate") return release(numId!), res.writeHead(204).end(), true;
-			const queued = t.value && (t.value.docs["pi.inbox"]?.items ?? []).find((i: any) => i.id === item);
+			const seenSub = await checkSubmitted(conv, idemp);
+			if (seenSub === "conflict") return res.writeHead(409).end(), true;
+			if (seenSub === "duplicate") return res.writeHead(204).end(), true;
+			const inboxDoc = await harness.snapshot(InboxDoc, numId, ctx).catch(() => undefined);
+			const queued = findQueuedItem(inboxDoc, item);
 			const outcome = await steerQueued({
 				item: queued,
 				harness,
-				conversationId: numId!,
+				conversationId: numId,
 				ctx,
 				resubmit: async (q) => {
-					const sub = await submitOnce(t.conv, { type: "input", content: q.content, entry: q.entry, whenBusy: "steer" }, idemp);
+					const sub = await submitOnce(conv, { type: "input", content: q.content, entry: q.entry, whenBusy: "steer" }, idemp);
 					return sub.status === "conflict" ? "conflict" : "ok";
 				},
 				getLive: () => harness.snapshot(LiveDoc, numId, ctx).catch(() => undefined),
-				cut: () => false,
+				cut: () => (cut ? cut(numId) : false),
 			});
-			release(numId!);
 			if (outcome === "not_found") return res.writeHead(404).end(), true;
 			if (outcome === "conflict") return res.writeHead(409).end(), true;
 			res.writeHead(204).end();
 			return true;
+		}
+		if (what === "queue/cancel" && req.method === "POST") {
+			const { id: item } = JSON.parse((await body(req)) || "{}");
+			if (item === undefined || item === null || item === "") return res.writeHead(400, { "content-type": "application/json" }).end('{"error":"missing id"}'), true;
+			const numId = typeof id === "number" ? id : undefined;
+			if (numId === undefined || !known(numId) || numId === root.id) return res.writeHead(404).end(), true;
+			const out = await cancelQueued({ itemId: item, harness, conversationId: numId, ctx });
+			if (out.status !== "cancelled") return res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ ok: false, error: out.status })), true;
+			return json(req, res, { ok: true, ...out.item }), true;
+		}
+		if (what === "queue/mode" && req.method === "POST") {
+			const { id: item, mode, nonce } = JSON.parse((await body(req)) || "{}");
+			if (item === undefined || item === null || item === "" || (mode !== "steer" && mode !== "followUp")) {
+				return res.writeHead(400, { "content-type": "application/json" }).end('{"error":"invalid id or mode"}'), true;
+			}
+			const numId = typeof id === "number" ? id : undefined;
+			if (numId === undefined || !known(numId) || numId === root.id) return res.writeHead(404).end(), true;
+			const conv = threads.get(numId)?.conv ?? (await harness.conversation(numId, ctx).catch(() => undefined));
+			if (!conv) return res.writeHead(404).end(), true;
+			const idemp = { scope: "artifact-queue-mode", sender: senderScope(req), nonce, payload: { item, mode }, ctx };
+			const seenSub = await checkSubmitted(conv, idemp);
+			if (seenSub === "conflict") return res.writeHead(409, { "content-type": "application/json" }).end('{"ok":false,"error":"conflict"}'), true;
+			if (seenSub === "duplicate") return json(req, res, { ok: true, id: item, mode, duplicate: true }), true;
+			const out = await switchQueuedMode({
+				itemId: item,
+				mode,
+				harness,
+				conversationId: numId,
+				ctx,
+				resubmit: async (q, nextMode) => {
+					const sub = await submitOnce(conv, { type: "input", content: q.content, entry: q.entry, whenBusy: nextMode }, idemp);
+					return sub.status === "conflict" ? "conflict" : "ok";
+				},
+			});
+			if (out.status === "not_found" || out.status === "already_placed") {
+				return res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ ok: false, error: out.status })), true;
+			}
+			if (out.status === "conflict") return res.writeHead(409, { "content-type": "application/json" }).end('{"ok":false,"error":"conflict"}'), true;
+			return json(req, res, { ok: true, id: out.id, mode: out.mode, ...(out.status === "unchanged" && { unchanged: true }) }), true;
+		}
+		if (what === "mail/deliver" && req.method === "POST") {
+			const numId = typeof id === "number" ? id : undefined;
+			if (numId === undefined || !known(numId) || numId === root.id || !deliverMail) return res.writeHead(404).end(), true;
+			const delivered = await deliverMail(numId);
+			return json(req, res, { ok: true, delivered, pendingMail: pendingMail(numId, home) }), true;
 		}
 		if (what === "retry" && req.method === "POST") {
 			const conv = known(id) && id !== root.id && (await harness.conversation(id, ctx));

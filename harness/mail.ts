@@ -45,6 +45,41 @@ export type PendingMailItem = {
 	plugged: boolean;
 };
 
+const isBusyErr = (e: any): boolean =>
+	e?.code === "ERR_SQLITE_ERROR" && (e?.errcode === 5 || e?.errcode === 6 || /database is locked/i.test(String(e?.message ?? "")));
+
+// Non-blocking SQLite write transaction for async callers sharing log.sqlite with pi-durable's async commits:
+// setting busy_timeout=0 prevents blocking the JS event loop while an in-process chord transaction yields across awaits.
+const runTxAsync = async <T>(home: string | undefined, fn: (db: any) => T, deadlineMs = 5_000): Promise<T> => {
+	const db = stateDb(home);
+	const deadline = Date.now() + deadlineMs;
+	let delay = 2;
+	while (true) {
+		db.exec("PRAGMA busy_timeout = 0");
+		try {
+			db.exec("BEGIN IMMEDIATE");
+		} catch (e) {
+			db.exec("PRAGMA busy_timeout = 5000");
+			if (!isBusyErr(e) || Date.now() >= deadline) throw e;
+			await new Promise((r) => setTimeout(r, delay));
+			delay = Math.min(25, delay * 2);
+			continue;
+		}
+		try {
+			const out = fn(db);
+			db.exec("COMMIT");
+			return out;
+		} catch (e) {
+			try {
+				db.exec("ROLLBACK");
+			} catch {}
+			throw e;
+		} finally {
+			db.exec("PRAGMA busy_timeout = 5000");
+		}
+	}
+};
+
 const runTx = <T>(home: string | undefined, fn: (db: any) => T): T => {
 	const db = stateDb(home);
 	db.exec("BEGIN IMMEDIATE");
@@ -158,7 +193,7 @@ const reserve = (key: string, batchId: string, now: number, batch: any[], home?:
 	return true;
 };
 
-const failedWake = (key: string, at: number, home?: string) => runTx(home, () => {
+const failedWake = (key: string, at: number, home?: string) => runTxAsync(home, () => {
 	const row = wakeOf(key, home);
 	if (!row || row.at !== at || !row.batchId) return;
 	const failures = Math.min(6, row.failures + 1);
@@ -169,8 +204,8 @@ const failedWake = (key: string, at: number, home?: string) => runTx(home, () =>
 // crashed before ack), reuses that exact batchId + slice so retries send the identical pi-durable requestId even if
 // new letters arrived meanwhile. In canary ask mode, a previously stamped passive-only batch never delays newly
 // arriving unstamped asks: unstamped letters claim a fresh batchId while the passive batch keeps its sticky ID.
-const claimBatch = (cid: number | string, home?: string, askAt?: number): { batchId: string; batch: any[] } | null =>
-	runTx(home, (db) => {
+const claimBatch = (cid: number | string, home?: string, askAt?: number): Promise<{ batchId: string; batch: any[] } | null> =>
+	runTxAsync(home, (db) => {
 		const key = String(cid);
 		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
 		const box: any[] = row ? JSON.parse(row.value) : [];
@@ -218,8 +253,8 @@ const claimBatch = (cid: number | string, home?: string, askAt?: number): { batc
 
 // Atomically removes the confirmed batch from log_state and updates its blackboard rows in one SQLite transaction,
 // leaving any concurrently-arrived letters (without this batchId) untouched.
-const ackBatch = (cid: number | string, batchId: string, batch: any[], home?: string, now = Date.now()) => {
-	const changed = runTx(home, (db) => {
+const ackBatch = async (cid: number | string, batchId: string, batch: any[], home?: string, now = Date.now()) => {
+	const changed = await runTxAsync(home, (db) => {
 		const key = String(cid);
 		const row = db.prepare("SELECT value FROM log_state WHERE store = ? AND key = ?").get(STORE, key) as { value: string } | undefined;
 		const box: any[] = row ? JSON.parse(row.value) : [];
@@ -278,16 +313,16 @@ export const flushMailbox = async ({
 	const run = (async () => {
 		if (prev) await prev.catch(() => {});
 		while (true) {
-			const claimed = claimBatch(cid, home, askAt);
+			const claimed = await claimBatch(cid, home, askAt);
 			if (!claimed || !claimed.batch.length) break;
 			const requestId = `mail:${claimed.batchId}`;
 			try {
 				await deliver(cid, format(claimed.batch), claimed.batch, requestId);
 			} catch (error) {
-				if (askAt !== undefined) failedWake(String(cid), askAt, home);
+				if (askAt !== undefined) await failedWake(String(cid), askAt, home);
 				throw error;
 			}
-			ackBatch(cid, claimed.batchId, claimed.batch, home);
+			await ackBatch(cid, claimed.batchId, claimed.batch, home);
 			delivered += claimed.batch.length;
 			if (askAt !== undefined) break; // arrivals during submit wait for the hook or next sweep
 		}
@@ -504,5 +539,6 @@ export const mailer = ({ conversation, kind, home, ctx, classify = undefined, as
 		await Promise.all(tasks);
 	};
 	const tick = () => sweep().catch((e) => console.log("log: mail sweep failed", e?.message ?? e));
-	return { hook: mailHook({ home, deliver }), sweep, start: () => setInterval(tick, enabled ? minute : 10 * minute).unref() };
+	const deliverNow = (cid: number | string) => flushMailbox({ cid, home, deliver });
+	return { hook: mailHook({ home, deliver }), sweep, deliverNow, start: () => setInterval(tick, enabled ? minute : 10 * minute).unref() };
 };

@@ -26,8 +26,12 @@ const stamp = (at: number): string => {
 // thread wrote, so the model reads them marked "(via a card) " and the entry keeps data.via, for the standing ledger and
 // the compaction's verbatim block to tell apart from his typing.
 const VIA_CARD = "(via a card) ";
+export type BusyMode = "steer" | "followUp";
+export const normalizeWhenBusy = (raw: unknown): BusyMode => (raw === "followUp" ? "followUp" : "steer");
+
 // The user's word never waits behind a long turn: a busy thread takes it after the current tool call (a steer), not after
-// its whole answer. The Steer button still cuts the running step itself.
+// its whole answer. Callers may pass whenBusy: "followUp" explicitly to wait until the current answer ends.
+// The Steer button still cuts the running step itself.
 export const userInput = (
 	input: string,
 	from?: string,
@@ -36,9 +40,10 @@ export const userInput = (
 	images: MediaImage[] = [],
 	docs: MediaFile[] = [],
 	via?: string,
+	whenBusy: BusyMode = "steer",
 ) => ({
 	type: "input" as const,
-	whenBusy: "steer" as const,
+	whenBusy,
 	content: withImages(
 		withFiles(
 			`[${stamp(at)}${from ? ` · ${from}` : ""}] ${replyTo ? `(replying to ${replyTo.author}: ${JSON.stringify(replyTo.excerpt)}) ` : ""}${via === "card" ? VIA_CARD : ""}${input}`,
