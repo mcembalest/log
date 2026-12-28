@@ -19,6 +19,7 @@ import {
   projectLocalSystemBoundary,
   quickAddBoundaryItem,
   triageBoundaryCard,
+  type BoundaryAck,
   type BoundaryCard,
   type BoundaryLaneId,
   type QuickAddPayload,
@@ -335,16 +336,16 @@ export function TodosBoundaryBoard({
   )
 
   const handleGateChoice = useCallback(
-    async (card: BoundaryCard, choice: string): Promise<boolean> => {
+    async (card: BoundaryCard, choice: string): Promise<BoundaryAck> => {
       const res = await answerBoundaryGate(card, choice, send)
       if (!res.ok) {
         if (res.uncertain) void loadBoundary(undefined, true)
         toast.error(res.uncertain ? "Save unconfirmed. Check the board before retrying." : "Could not send choice")
-        return false
+        return res
       }
       if (res.via !== "chat" && res.dispatched !== true) toast.warning("Choice saved. Delivery unconfirmed.")
       void loadBoundary(undefined, true)
-      return true
+      return res
     },
     [send, loadBoundary],
   )
