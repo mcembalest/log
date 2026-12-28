@@ -43,8 +43,13 @@ test("bounded snapshot agrees with congestion, job metadata and last visible act
 	const f = fixture();
 	try {
 		const out = observe({ threads: [2], workers: ["sample"], congestion: true }, f);
-		const canonical = readCongestion(f).summary;
-		for (const [k, v] of Object.entries(out.congestion)) assert.equal(v, (canonical as any)[k]);
+		const canonical = readCongestion(f);
+		for (const [k, v] of Object.entries(out.congestion)) {
+			if (k === "blockedIds" || k === "askIds") continue;
+			assert.equal(v, (canonical.summary as any)[k]);
+		}
+		assert.deepEqual(out.congestion.blockedIds, [2]);
+		assert.deepEqual(out.congestion.askIds, [2]);
 		assert.deepEqual(out.threads, [{ id: 2, title: "Engineering", state: "placed", mail: 2, oldestAskMs: 400000,
 			lastVisibleAt: new Date(now - 5000).toISOString() }]);
 		assert.deepEqual(out.workers[0], { id: "sample", owner: 2, model: "test", account: "ap", outcome: "running", ageMs: 3000,
@@ -54,7 +59,36 @@ test("bounded snapshot agrees with congestion, job metadata and last visible act
 		assert.doesNotMatch(JSON.stringify(out), new RegExp(secret));
 		assert.throws(() => observe({ workers: ["../sample"] }, f));
 		assert.throws(() => observe({ sql: "select 1" }, f));
-		assert.throws(() => observe({ threads: [1,2,3,4,5] }, f));
+		assert.throws(() => observe({ threads: [1,2,3,4,5,6,7,8,9] }, f));
+	} finally { f.cleanup(); }
+});
+
+test("default snapshot prioritizes blocked/active threads and running/failed workers without spurious partial", () => {
+	const f = fixture();
+	try {
+		// Add newer idle preview threads (high IDs) and several newer DONE/FAILED jobs after the running job.
+		f.db.exec("INSERT INTO conversations VALUES (100),(101),(102),(103),(104),(105);");
+		f.db.exec("INSERT INTO submissions VALUES (2,1,'done');");
+		for (let i = 1; i <= 5; i++) {
+			const id = `done-${i}`;
+			const j = { id, runner: "structured", from: 1, model: "test", account: "ap", outcome: "DONE", set: now - 1000 + i * 10, end: now - 500 + i * 10, told: now - 500 + i * 10 };
+			putJobRun(j, f.home);
+			writeFileSync(join(f.home, "jobs", `${id}.json`), JSON.stringify(j));
+		}
+		const failJob = { id: "recent-fail", runner: "structured", from: 1, model: "test", account: "ap", outcome: "FAILED", set: now - 900, end: now - 800, told: now - 800 };
+		putJobRun(failJob, f.home);
+		writeFileSync(join(f.home, "jobs", "recent-fail.json"), JSON.stringify(failJob));
+
+		const out = observe({}, { ...f, orphans: { workersRoot: join(f.home, "no-workers"), skipCache: true } });
+		assert.deepEqual(out.partial, []);
+		assert.equal(out.threads[0].id, 2, "blocked/placed thread surfaces first over newer idle preview conversations");
+		assert.equal(out.threads[1].id, 1, "recently active thread surfaces ahead of idle high-id conversations");
+		assert.equal(out.workers[0].id, "sample", "running worker surfaces first even after newer DONE runs");
+		assert.equal(out.workers[1].id, "recent-fail", "recent FAILED worker surfaces ahead of DONE runs");
+		assert.equal(out.workers.length, 6);
+		assert.deepEqual(out.congestion.blockedIds, [2]);
+		assert.deepEqual(out.congestion.askIds, [2]);
+		assert.ok(Buffer.byteLength(JSON.stringify(out)) <= 4096);
 	} finally { f.cleanup(); }
 });
 
@@ -77,7 +111,8 @@ test("missing, oversized, malformed and archived inputs are bounded and marked p
 		const out = observe({ threads: [1,2,3,4], workers: ["job1","job2","job3","job4"], release: true, congestion: true }, f);
 		assert.ok(out.partial.includes("mail"));
 		assert.ok(out.partial.includes("congestion"));
-		assert.ok(Buffer.byteLength(JSON.stringify(out)) <= 1800);
+		assert.ok(!out.partial.includes("restart"), "1500 DONE runs should not mark restart partial");
+		assert.ok(Buffer.byteLength(JSON.stringify(out)) <= 4096);
 		assert.doesNotMatch(JSON.stringify(out), new RegExp(secret));
 	} finally { f.cleanup(); }
 });
@@ -175,7 +210,7 @@ test("observe exposes bounded read-only worker orphan detection without creating
 		assert.equal(out.orphans.count, 6);
 		assert.equal(out.orphans.orphans.length, 4);
 		assert.ok(out.partial.includes("orphans"));
-		assert.ok(Buffer.byteLength(JSON.stringify(out)) <= 1800);
+		assert.ok(Buffer.byteLength(JSON.stringify(out)) <= 4096);
 		assert.doesNotMatch(JSON.stringify(out), new RegExp(secret));
 
 		const allOut = observe({}, {
@@ -183,7 +218,7 @@ test("observe exposes bounded read-only worker orphan detection without creating
 			orphans: { workersRoot, minAgeMs: 600_000, uid: 501, processes, launchdPids: new Set(), skipCache: true },
 		});
 		assert.equal(allOut.orphans.count, 6);
-		assert.ok(Buffer.byteLength(JSON.stringify(allOut)) <= 1800);
+		assert.ok(Buffer.byteLength(JSON.stringify(allOut)) <= 4096);
 		assert.doesNotMatch(JSON.stringify(allOut), new RegExp(secret));
 	} finally {
 		f.cleanup();

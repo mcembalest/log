@@ -9,10 +9,16 @@ import { detectWorkerOrphans, type DetectOrphansOptions } from "../workers/proce
 import { logHome, placePath, worktreeRoot } from "./places.ts";
 import { visibleMessage } from "./mcp-mail.ts";
 
+const MAX_EXPLICIT_IDS = 8;
+const DEFAULT_THREADS = 6;
+const DEFAULT_WORKERS = 6;
+const MAX_CONGESTION_IDS = 8;
+const MAX_BYTES = 4000;
+
 const jobId = z.string().regex(/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,63}$/);
 const args = z.strictObject({
-	threads: z.union([z.boolean(), z.array(z.number().int().positive()).max(4)]).optional(),
-	workers: z.union([z.boolean(), z.array(jobId).max(4)]).optional(),
+	threads: z.union([z.boolean(), z.array(z.number().int().positive()).max(MAX_EXPLICIT_IDS)]).optional(),
+	workers: z.union([z.boolean(), z.array(jobId).max(MAX_EXPLICIT_IDS)]).optional(),
 	release: z.boolean().optional(), congestion: z.boolean().optional(), orphans: z.boolean().optional(),
 });
 const sha = (v: unknown) => typeof v === "string" && /^[a-f0-9]{7,64}$/i.test(v) ? v : null;
@@ -44,8 +50,11 @@ function thread(db: DatabaseSync, id: number, now: number, note: Note) {
 		// Same owner/kind convention as Usage resolveTitles, only the latest bounded base.
 		const doc = read(`SELECT id FROM documents WHERE scope_kind='conversation' AND owner_id=?
 			AND kind IN ('"rexcel.artifact"', '"rexcel.room"', 'rexcel.artifact', 'rexcel.room') ORDER BY id DESC LIMIT 1`, id);
-		if (doc) title = label(decode(read(`SELECT ${cap("content")} AS body FROM document_revisions
-			WHERE document_id=? AND kind='base' ORDER BY seq DESC LIMIT 1`, Number(doc.id))?.body)?.title);
+		if (doc) {
+			const rev = read(`SELECT CASE WHEN json_valid(content) THEN json_extract(content, '$.title') END AS title
+				FROM document_revisions WHERE document_id=? AND kind='base' ORDER BY seq DESC LIMIT 1`, Number(doc.id));
+			title = label(rev?.title);
+		}
 	} catch { note("title"); }
 	let mail: number | null = null, oldestAskMs: number | null = null, lastVisibleAt: string | null = null;
 	try {
@@ -116,13 +125,67 @@ function release(home: string, repo: string, db: DatabaseSync | undefined, now: 
 		if (db) {
 			submissions = db.prepare("SELECT id FROM submissions WHERE status IN ('queued','placed') LIMIT 101").all().length;
 			if (submissions > 100) note("submissions");
-			const rows = db.prepare("SELECT status FROM runs ORDER BY rowid DESC LIMIT 513").all();
-			if (rows.length > 512) note("restart");
-			running = rows.slice(0, 512).filter(r => r.status === "running").length;
+			const runningRows = db.prepare("SELECT id FROM runs WHERE status = 'running' LIMIT 101").all();
+			if (runningRows.length > 100) note("restart");
+			running = Math.min(runningRows.length, 100);
 		}
 	} catch { note("restart"); }
 	return { head, publishedKnown, dirty: status === null ? null : !!status, staged, live: sha(live?.sha),
 		instance: sha(live?.instanceSha), restartCandidates: { submissions, running, verified: false } };
+}
+
+function defaultThreadIds(db: DatabaseSync, attentionIds: number[], note: Note): number[] {
+	const existing = new Set(db.prepare("SELECT id FROM conversations").all().map(r => Number(r.id)));
+	const priority: number[] = [];
+	const seen = new Set<number>();
+	const push = (id: number, target: number[]) => {
+		if (!Number.isInteger(id) || id <= 0 || seen.has(id) || !existing.has(id)) return;
+		seen.add(id);
+		target.push(id);
+	};
+	for (const id of attentionIds) push(id, priority);
+	try {
+		for (const r of db.prepare("SELECT conversation_id AS id FROM submissions WHERE status IN ('placed','queued') ORDER BY id DESC LIMIT 16").all()) {
+			push(Number(r.id), priority);
+		}
+	} catch {}
+	if (priority.length > DEFAULT_THREADS) note("threads");
+	const rest: number[] = [];
+	try {
+		for (const r of db.prepare("SELECT conversation_id AS id, MAX(id) AS last_id FROM submissions GROUP BY conversation_id ORDER BY last_id DESC LIMIT 16").all()) {
+			push(Number(r.id), rest);
+		}
+	} catch {}
+	if (priority.length + rest.length < DEFAULT_THREADS) {
+		for (const r of db.prepare("SELECT id FROM conversations ORDER BY id DESC LIMIT 16").all()) {
+			push(Number(r.id), rest);
+		}
+	}
+	return [...priority, ...rest].slice(0, DEFAULT_THREADS);
+}
+
+function defaultWorkerIds(db: DatabaseSync, note: Note): string[] {
+	const rows = db.prepare(`
+		WITH recent AS (
+			SELECT rowid AS rid, id, status FROM runs
+			WHERE status IN ('running', 'waiting', 'queued', 'asking')
+			UNION
+			SELECT rowid AS rid, id, status FROM (
+				SELECT rowid, id, status FROM runs ORDER BY rowid DESC LIMIT 12
+			)
+		)
+		SELECT id,
+			CASE
+				WHEN status IN ('running', 'waiting', 'queued', 'asking') THEN 0
+				WHEN status IN ('FAILED', 'error', 'timed out', 'lease expired') THEN 1
+				ELSE 2
+			END AS prio
+		FROM recent
+		ORDER BY prio ASC, rid DESC
+		LIMIT ?
+	`).all(DEFAULT_WORKERS + 1) as Array<{ id: string; prio: number }>;
+	if (rows.length > DEFAULT_WORKERS && Number(rows[DEFAULT_WORKERS].prio) <= 1) note("workers");
+	return rows.slice(0, DEFAULT_WORKERS).map(r => String(r.id));
 }
 
 export function observe(
@@ -146,14 +209,32 @@ export function observe(
 		const read = (key: string, fn: () => unknown) => {
 			try { out[key] = fn(); } catch { note(key); out[key] = null; }
 		};
+		let congestionCache: ReturnType<typeof readCongestion> | null | undefined;
+		const getCongestion = (reportPartial: boolean) => {
+			if (congestionCache !== undefined) return congestionCache;
+			if (!db || !db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('runs','log_state')").get()) {
+				if (reportPartial) note("congestion");
+				congestionCache = null;
+				return null;
+			}
+			congestionCache = readCongestion({ home, now, onPartial: reportPartial ? () => note("congestion") : () => {} });
+			return congestionCache;
+		};
 		if (all || q.threads) read("threads", () => {
-			const ids = Array.isArray(q.threads) ? q.threads : db!.prepare("SELECT id FROM conversations ORDER BY id DESC LIMIT 3").all().map(r => Number(r.id));
-			if (!Array.isArray(q.threads) && ids.length > 2) { note("threads"); ids.length = 2; }
+			const ids = Array.isArray(q.threads) ? q.threads : (() => {
+				const c = getCongestion(all || Boolean(q.congestion));
+				const attention = c
+					? c.owners
+						.filter(o => o.state === "blocked" || o.handoffAsks.count > 0 || o.askingOpen.count > 0)
+						.map(o => o.ownerId)
+						.filter((id): id is number => typeof id === "number" && id > 0)
+					: [];
+				return defaultThreadIds(db!, attention, note);
+			})();
 			return ids.map(id => thread(db!, id, now, note));
 		});
 		if (all || q.workers) read("workers", () => {
-			const ids = Array.isArray(q.workers) ? q.workers : db!.prepare("SELECT id FROM runs ORDER BY rowid DESC LIMIT 3").all().map(r => String(r.id));
-			if (!Array.isArray(q.workers) && ids.length > 2) { note("workers"); ids.length = 2; }
+			const ids = Array.isArray(q.workers) ? q.workers : defaultWorkerIds(db!, note);
 			return ids.map(id => {
 				try { return worker(db!, id, home, now, note); }
 				catch { note("worker"); return { id, source: "unknown" }; }
@@ -161,14 +242,15 @@ export function observe(
 		});
 		if (all || q.release) read("release", () => release(home, repo, db, now, note));
 		if (all || q.congestion) read("congestion", () => {
-			if (!db) return null;
-			if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('runs','log_state')").get()) {
-				note("congestion");
-				return null;
-			}
-			const s = readCongestion({ home, now, onPartial: () => note("congestion") }).summary;
+			const c = getCongestion(true);
+			if (!c) return null;
+			const s = c.summary;
+			const blockedAll = c.owners.filter(o => o.state === "blocked").map(o => o.ownerId ?? o.ownerKey);
+			const askAll = c.owners.filter(o => o.handoffAsks.count > 0 || o.askingOpen.count > 0).map(o => o.ownerId ?? o.ownerKey);
+			if (blockedAll.length > MAX_CONGESTION_IDS || askAll.length > MAX_CONGESTION_IDS) note("congestion");
 			return { blockedOwners: s.blockedOwners, running: s.running, queued: s.queued, awaitingDelivery: s.awaitingDelivery,
-				askingOpen: s.askingOpen, handoffAsks: s.handoffAsks, oldestHandoffAskMs: s.oldestHandoffAskMs, review: s.review };
+				askingOpen: s.askingOpen, handoffAsks: s.handoffAsks, oldestHandoffAskMs: s.oldestHandoffAskMs, review: s.review,
+				blockedIds: blockedAll.slice(0, MAX_CONGESTION_IDS), askIds: askAll.slice(0, MAX_CONGESTION_IDS) };
 		});
 		if (all || q.orphans) read("orphans", () => {
 			const r = detectWorkerOrphans(home, { maxItems: 4, ...orphanOpts });
@@ -178,12 +260,12 @@ export function observe(
 	} finally { db?.close(); }
 	out.partial = [...notes];
 	for (const key of ["workers", "threads"]) {
-		while (out[key]?.length && Buffer.byteLength(JSON.stringify(out)) > 1780) {
+		while (out[key]?.length && Buffer.byteLength(JSON.stringify(out)) > MAX_BYTES) {
 			out[key].pop();
 			if (!out.partial.includes(key)) out.partial.push(key);
 		}
 	}
-	while (out.orphans?.orphans?.length && Buffer.byteLength(JSON.stringify(out)) > 1780) {
+	while (out.orphans?.orphans?.length && Buffer.byteLength(JSON.stringify(out)) > MAX_BYTES) {
 		out.orphans.orphans.pop();
 		if (!out.partial.includes("orphans")) out.partial.push("orphans");
 	}
