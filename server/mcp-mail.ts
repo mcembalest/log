@@ -13,7 +13,7 @@ import {
 	type StoredAttachment,
 } from "../artifacts/media.ts";
 import { entryText } from "../memory/history.ts";
-import { checkSubmitted, scopedRequestId, submitOnce } from "./nonce.ts";
+import { checkSubmitted, inputReceipt, scopedRequestId, submitOnce } from "./nonce.ts";
 import type { Context } from "@earendil-works/chord/context";
 import { defineDocFamily, InboxDoc, type Conversation, type EntryId, type Tx } from "@earendil-works/pi-durable";
 
@@ -320,9 +320,9 @@ export async function mailbox(
 			acceptance = "duplicate";
 		}
 	}
-	const row = await conv.commit(tx => tx.submissionByRequest(conv.id, requestId), ctx);
 	authorize();
-	if (row?.type !== "input") throw Error();
-	return { thread: conv.id, submissionId: row.id, acceptance: acceptance ?? "accepted",
-		delivery: row.status, entry: row.entry, answer: row.answer, review: "unknown", completion: "unknown" };
+	const current = await inputReceipt(conv, requestId, ctx);
+	authorize();
+	return { submissionId: current.submissionId, acceptance: acceptance ?? "accepted", thread: current.thread,
+		delivery: current.delivery, entry: current.entry, answer: current.answer, review: current.review, completion: current.completion };
 }

@@ -126,3 +126,12 @@ export const submitOnce = async (conv: Conversation, draft: any, opts: Idempoten
 		return { status: "submitted" };
 	}, opts.ctx);
 };
+
+// Reconcile against Pi's committed input, never a cached HTTP acknowledgement.
+// Project identifiers only. An answer does not prove review or task completion.
+export async function inputReceipt(conv: Conversation, requestId: string, ctx: Context) {
+	const row = await conv.commit(tx => tx.submissionByRequest(conv.id, requestId), ctx);
+	if (row?.type !== "input") throw Error("Input receipt unavailable");
+	return { thread: conv.id, submissionId: row.id, delivery: row.status, entry: row.entry,
+		answer: row.answer, review: "unknown" as const, completion: "unknown" as const };
+}

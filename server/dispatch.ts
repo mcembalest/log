@@ -5,7 +5,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { thirdInput } from "../artifacts/docs.ts";
 import { randomUUID } from "node:crypto";
 import { stateDb } from "./state.ts";
-import { payloadHash, scopedRequestId, validNonce, submitOnce } from "./nonce.ts";
+import { inputReceipt, payloadHash, scopedRequestId, validNonce, submitOnce } from "./nonce.ts";
 
 type Feedback = {
 	to: number; text: string; screen: string; title?: string; item?: string;
@@ -27,6 +27,8 @@ export async function dispatchFeedback(r: Feedback, { root, room, ctx, sender, t
 	const owner = name && (main ? root : await find(to));
 	if (!owner || typeof r.screen !== "string") return { status: 400, error: `no thread ${r.to}` } as const;
 
+	const nonce = validNonce(r.nonce);
+	if (r.nonce !== undefined && !nonce) return { status: 400, error: "invalid nonce" } as const;
 	const at = Number(r.at) || Date.now();
 	const screen = r.screen === "an artifact" ? `artifact ${to} "${name}"` : r.title && r.title !== r.screen ? `${r.screen}, ${r.title}` : r.screen;
 	const on = `${screen}${r.item && r.screen !== "an artifact" ? ` (${r.item})` : ""}${r.tab ? `, tab ${r.tab}` : ""}`;
@@ -39,16 +41,23 @@ export async function dispatchFeedback(r: Feedback, { root, room, ctx, sender, t
 			{ scope, sender, nonce: r.nonce, payload, ctx });
 	const sub = await send(owner, "feedback", `From the user, on ${on}: ${text}${where}`);
 	if (sub.status === "conflict") return { status: 409, error: "nonce reused with different payload" } as const;
+	const reconcile = (dest: Conversation, scope: string) =>
+		nonce ? inputReceipt(dest, scopedRequestId(scope, sender, nonce), ctx) : undefined;
+	const ownerReceipt = await reconcile(owner, "feedback");
+	const value = { to, name, ...(ownerReceipt && { ownerReceipt }) };
 	// Project only after owner admission. Retrying with the same nonce repairs a missing
 	// pointer and never changes its original timestamp or submits a second input.
 	if (passive && !main && to !== room) {
-		const nonce = validNonce(r.nonce);
 		const key = payloadHash([room, to, nonce ? scopedRequestId("feedback", sender, nonce) : randomUUID()]);
 		stateDb(home).prepare("INSERT OR IGNORE INTO log_state (store, key, value, at) VALUES (?, ?, ?, ?)")
 			.run("feedback-index", key, JSON.stringify({ room, to, at }), Date.now());
-		return { status: 200, value: { to, name, indexed: room } } as const;
+		return { status: 200, value: { ...value, indexed: room } } as const;
 	}
-	const copy = !main && to !== room && await find(room);
-	if (copy) await send(copy, "feedback-copy", `Copy: the user on ${on} → ${name} (${to}): ${text.replace(/\s+/g, " ").slice(0, 160)}`);
-	return { status: 200, value: { to, name, ...(copy && { copy: room }) } } as const;
+	if (main || to === room) return { status: 200, value } as const;
+	const copy = await find(room);
+	if (!copy) return { status: 200, value: { ...value, copyStatus: "unavailable" } } as const;
+	const result = await send(copy, "feedback-copy", `Copy: the user on ${on} → ${name} (${to}): ${text.replace(/\s+/g, " ").slice(0, 160)}`);
+	if (result.status === "conflict") return { status: 409, error: "copy nonce reused with different payload" } as const;
+	const copyReceipt = await reconcile(copy, "feedback-copy");
+	return { status: 200, value: { ...value, copy: room, copyStatus: result.status, ...(copyReceipt && { copyReceipt }) } } as const;
 }
