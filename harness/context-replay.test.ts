@@ -39,8 +39,12 @@ test("automatic context removes proven duplicate boilerplate while preserving ev
 
 	// Verbatim SQLite history spec lives once (in memoryText), not duplicated in harnessText.
 	assert.doesNotMatch(harness, /sqlite3 -readonly/);
-	assert.match(mem, /sqlite3 -readonly; table entries, JSON in record/);
-	assert.match(mem, /tools\.history searches it/);
+	assert.match(harness, /tools\.observe\(\)/);
+	assert.match(harness, /tools\.sql\(\{ db: 'log', query \}\)/);
+	assert.match(rex, /tools\.observe\(\{ workers: true \}\)/);
+	assert.match(mem, /tools\.sql\(\{ db: 'log', query \}\)/);
+	assert.match(mem, /table entries, JSON in record/);
+	assert.match(mem, /tools\.history/);
 	assert.match(mem, /narrowest scope/);
 
 	// Todo-owned rules live in todo tool schema, not repeated in harnessText / rexcelText.

@@ -54,7 +54,7 @@ export const rexcelText = () => placed(
 	"you land it with `rexcel land JOB`), or on the Mac with --uncontained, which jobs that use rex, rexcel, the log server, launchd, the Keychain, " +
 	"the local account or the live web build need. Options include --model haiku|sonnet|opus, --name, --todo ID. " +
 	`Results return to this thread by default (--from THREAD overrides). Unowned jobs go to ${ORGANS.workers ? `the Workers thread (artifact ${ORGANS.workers})` : "the main chat"}. ` +
-	"Check `rexcel jobs` before launching, `rexcel status JOB` for blockers, `rexcel log JOB` for output. " +
+	"Check `tools.observe({ workers: true })` before launching (or `rexcel jobs`), `rexcel status JOB` for blockers, `rexcel log JOB` for output. " +
 	"Use `rexcel stop JOB` to cancel or `rexcel reply JOB 'text'` to continue an agent conversation. " +
 	"The Rex session `rexcel` holds the user's own terminals: never type into them. " +
 	"The owner verifies the result before reporting success. Give independent jobs a clear outcome and shared constraints.");
@@ -92,15 +92,15 @@ export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LA
 	(installation.development || "Develop shared features in this repository. Keep personal integrations and data in the local installation. Test the change, coordinate authorized deployments and verify the running revision before reporting success.") + " " +
 	"PR open or CI green is not done integrating: track open PRs on their canonical Todo (`owner`, `head`, `reviewer`/`holdReason`, separate `deployGate`); source merge does not clear deploy/pre-remote gates, and never guess external PR ownership. " +
 	`Started in ${process.cwd()}. ` +
-	`Codemode is the suggested interface for multi-step tools, SQL, loops, MCP servers and other models: compose the steps in one script and keep intermediate results out of context until a judgment needs you. For a single call (\`tell\`, \`artifact\`, \`todo\`, \`read\`, \`edit\`, \`bash\`), call the tool directly.` +
+	`Codemode is the suggested interface for multi-step tools, SQL, loops, MCP servers and other models: compose the steps in one script and keep intermediate results out of context until a judgment needs you. Prefer \`tools.observe()\` for live state (threads, workers, release/git SHA, congestion, orphans) over shell polling (\`curl /api/health\`, \`rexcel jobs\`, read-only \`git\`), and \`tools.sql({ db: 'log', query })\` over \`sqlite3\`. For a single call (\`tell\`, \`artifact\`, \`todo\`, \`read\`, \`edit\`, \`bash\`), call the tool directly.` +
 	fkitHint(fkit ?? Boolean(fkitRoot())));
 
 export const memoryText = (dbPath: string) => placed(
 	"Long-term memory is the `memory` table in log.sqlite (tools.memory: list, read, search, write with cites). " +
 	"Check relevant memory before relying on older conversation. When the user states a durable preference, goal, deadline, " +
 	"interest, decision, or fact about themselves, update the smallest relevant topic once and cite their entry. Keep project guidance and corrections at their narrowest scope (thread, room, or topic). A third-party suggestion is not a standing ask. " +
-	`The full verbatim history is ${dbPath} (sqlite3 -readonly; table entries, JSON in record; the user's messages are kind log.user ` +
-	"with data.text/at/from; compaction markers are kind pi.compaction; tools.history searches it). Look things up there rather than guessing. " +
+	`The full verbatim history is ${dbPath} (query via \`tools.sql({ db: 'log', query })\` or \`tools.history\`; table entries, JSON in record; the user's messages are kind log.user ` +
+	"with data.text/at/from; compaction markers are kind pi.compaction; shell fallback: sqlite3 -readonly). Look things up there rather than guessing. " +
 	"A message starting `[memory] correct the context: ` is the user correcting what you hold in context from the Memory modal: fix the right topic with tools.memory (cite their message), " +
 	"and if a pin is needed, from the source root use `node memory/pins.ts add <topic> --room <id>` for a project. Reserve global pins for guidance needed everywhere. " +
 	"If, after a compaction, you notice you asked the user something already answered, redid finished work, or broke a standing ask, record it with tools.incident({ what, entries }) citing the entry ids involved.");
