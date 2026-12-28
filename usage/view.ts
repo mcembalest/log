@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { entryFloor, nextDayStart } from "./entry-window.ts";
 import { price } from "./claudecode.ts";
 import { readJobs, inherit } from "./cost-items.ts";
 import { isPiWorkerJob } from "./pi-jobs.ts";
@@ -152,41 +153,12 @@ export const readFkitCalls = (filePath = process.env.FK_CALLS || join(homedir(),
 	});
 };
 
-// Safe lower bound on l.entries.id for a time cutoff: binary-searches the INTEGER PRIMARY KEY B-tree with a 24h
-// safety buffer for concurrent-call timestamp skew, and falls back to 0 on small DBs (<4,000 id span) or non-monotonic starts.
-const ENTRY_SCAN_MARGIN_MS = 86_400_000;
-const MIN_BINARY_SEARCH_SPAN = 4_000;
-
-export const minEntryIdForTime = (db: DatabaseSync, targetMs: number, marginMs = ENTRY_SCAN_MARGIN_MS): number => {
+// Keep the existing lookback for context. Correctness no longer depends on it.
+export const minEntryIdForTime = (db: DatabaseSync, targetMs: number, marginMs = 86_400_000): number => {
 	if (!Number.isFinite(targetMs) || targetMs <= marginMs) return 0;
-	const bounds = db.prepare("SELECT min(id) lo, max(id) hi FROM l.entries").get() as { lo?: number | null; hi?: number | null } | undefined;
-	const lo0 = bounds?.lo ?? null;
-	const hi0 = bounds?.hi ?? null;
-	if (lo0 === null || hi0 === null || hi0 - lo0 < MIN_BINARY_SEARCH_SPAN) return 0;
-	const cutoff = targetMs - marginMs;
-	const probe = db.prepare(
-		"SELECT id, coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) ts FROM l.entries WHERE id >= ? AND coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at')) IS NOT NULL ORDER BY id LIMIT 1",
-	);
-	const first = probe.get(lo0) as { id?: number; ts?: number | null } | undefined;
-	if (!first || typeof first.ts !== "number" || first.ts >= cutoff) return 0;
-	let lo = lo0;
-	let hi = hi0;
-	let ans = hi0 + 1;
-	while (lo <= hi) {
-		const mid = Math.floor((lo + hi) / 2);
-		const row = probe.get(mid) as { id?: number; ts?: number | null } | undefined;
-		if (!row || typeof row.ts !== "number" || typeof row.id !== "number") {
-			hi = mid - 1;
-			continue;
-		}
-		if (row.ts >= cutoff) {
-			ans = Math.min(ans, row.id);
-			hi = mid - 1;
-		} else {
-			lo = Math.max(mid + 1, row.id + 1);
-		}
-	}
-	return ans > hi0 ? hi0 + 1 : Math.max(0, ans);
+	const bounds = db.prepare("SELECT (SELECT min(id) FROM l.entries) lo, (SELECT max(id) FROM l.entries) hi").get() as { lo: number; hi: number };
+	if (bounds.hi - bounds.lo < 4_000) return 0;
+	return entryFloor(db, targetMs - Math.max(0, marginMs), "l");
 };
 
 // params: thread, todo, job (ids), from/to (ms; override the day). Views read them as :thread, :todo, :job, :from, :to.
@@ -208,8 +180,13 @@ export const run = (name: string, { day = undefined as string | undefined, rows 
 	try {
 		db.exec(`ATTACH 'file:${home}/log.sqlite?mode=ro' AS l`);
 		// from/to: ms, or a local day (YYYY-MM-DD; to is exclusive, so a week is from=Mon&to=next Mon).
-		const at = (x) => (/^\d{4}-\d\d-\d\d$/.test(x ?? "") ? dayStartMs(x) : Number(x) || undefined);
-		const from = at(params.from) ?? dayStartMs(day), to = at(params.to) ?? (params.from ? Date.now() : from + 86_400_000);
+		const at = (x: string | number | undefined) => {
+			if (x === undefined || x === "") return undefined;
+			if (typeof x === "string" && /^\d{4}-\d\d-\d\d$/.test(x)) return dayStartMs(x);
+			return Number.isFinite(Number(x)) ? Number(x) : undefined;
+		};
+		const from = at(params.from) ?? dayStartMs(day), to = at(params.to) ?? (params.from !== undefined ? Date.now() : nextDayStart(from));
+		db.exec("BEGIN"); // floor and the window query share one SQLite snapshot
 		const runOf = new Map(); // session -> the job that ran in it (jobs with no worktree of their own to name them)
 		if (needsJobs) {
 			db.exec("CREATE TABLE jobs (id TEXT, at INTEGER, ended INTEGER, thread INTEGER, todo TEXT, brief TEXT, model TEXT, outcome TEXT, cost REAL, started INTEGER, sessions TEXT, account TEXT, harness TEXT)");

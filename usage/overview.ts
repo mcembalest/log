@@ -1,11 +1,12 @@
 // Fast, unified Usage overview & 7-day Health rollup (GET /api/usage/overview?day=YYYY-MM-DD).
-// Binary-searches entries(id) for the window start so a single read-only SQLite pass finishes in ~80 ms (cached 15 s),
+// Read-only event-time windows (cached 15 s),
 // surfacing AP/Personal payer attribution, stacked hourly composition, cache anatomy, Decisions API ROI, thread context
 // health, and Reactions history.
 import { existsSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { WorkspaceTree } from "../server/activity.ts";
 import { dayStartMs, localDay } from "../server/organs.ts";
+import { entryFloor, nextDayStart } from "./entry-window.ts";
 import { price } from "./claudecode.ts";
 import { summarizeFkitReuse, summarizeMediaWatch } from "./health-extras.ts";
 import { readPiWorkerJobs } from "./pi-jobs.ts";
@@ -61,25 +62,6 @@ const threadTitles = (db: DatabaseSync): Map<number, string> => {
 		for (const r of rows) if (r.thread !== 1 && typeof r.title === "string" && r.title) m.set(Number(r.thread), r.title);
 	} catch {}
 	return m;
-};
-
-// Binary-search entries(id) for the first id near targetMs (returns an id slightly before targetMs so nothing is missed).
-const findStartId = (db: DatabaseSync, targetMs: number): number => {
-	const bounds: any = db.prepare("SELECT min(id) lo, max(id) hi FROM entries").get();
-	if (!bounds?.lo || !bounds?.hi) return 0;
-	let lo = Number(bounds.lo);
-	let hi = Number(bounds.hi);
-	const tsAt = db.prepare(
-		"SELECT coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at'), json_extract(record,'$.at')) ts FROM entries WHERE id >= ? AND coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at'), json_extract(record,'$.at')) IS NOT NULL LIMIT 1",
-	);
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		const r: any = tsAt.get(mid);
-		const ts = Number(r?.ts ?? 0);
-		if (!ts || ts < targetMs) lo = mid + 1;
-		else hi = mid;
-	}
-	return Math.max(0, lo - 500);
 };
 
 const anthropicModelLabel = (model: string) => {
@@ -689,8 +671,8 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 		const todayStr = localDay(now);
 		const day = /^\d{4}-\d{2}-\d{2}$/.test(dayStr) ? dayStr : todayStr;
 		const from = dayStartMs(day);
-		const to = from + DAY_MS;
-		const prevFrom = from - DAY_MS;
+		const to = nextDayStart(from);
+		const prevFrom = dayStartMs(localDay(from - 1));
 		const weekFrom = now - WEEK_MS;
 		const isToday = day === todayStr;
 
@@ -700,10 +682,11 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 			const accountAt = anthropicAccountLookup(db);
 			const quota = getQuota(isToday ? from : undefined);
 
-			// Single fast indexed SQL pass covering both 7-day health window and selected day + yesterday.
+			db.exec("BEGIN"); // floor and entries must see the same snapshot
 			const earliest = Math.min(prevFrom, weekFrom);
 			const latest = Math.max(to, now + 1000);
-			const startId = findStartId(db, earliest);
+			// Retain preceding trigger context without relying on it for membership.
+			const startId = Math.max(0, entryFloor(db, earliest) - 500);
 			const scanned = queryEntriesSince(db, startId, earliest, latest, weekFrom, now, titles);
 			const allCalls = classifyCalls(scanned.calls);
 			const balance = scanned.balance;
@@ -748,7 +731,7 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 				return next;
 			};
 
-			const hourly = Array.from({ length: 24 }, (_, h) => ({
+			const hourly = Array.from({ length: Math.ceil((to - from) / HOUR_MS) }, (_, h) => ({
 				hour: h,
 				start: from + h * HOUR_MS,
 				anthropic: 0,
@@ -780,7 +763,7 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 				addTok(p.tokens, c);
 				addTok(allTok, c);
 
-				const h = Math.max(0, Math.min(23, Math.floor((c.ts - from) / HOUR_MS)));
+				const h = Math.max(0, Math.min(hourly.length - 1, Math.floor((c.ts - from) / HOUR_MS)));
 				const hb = hourly[h];
 				hb.calls++;
 				hb.tokens += c.input + c.cacheRead + c.cacheWrite + c.output;
@@ -815,7 +798,7 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 				p.cacheWriteUnknown = true;
 				addTok(p.tokens, c.tokens);
 				addTok(allTok, c.tokens);
-				const hb = hourly[Math.max(0, Math.min(23, Math.floor((c.ts - from) / HOUR_MS)))];
+				const hb = hourly[Math.max(0, Math.min(hourly.length - 1, Math.floor((c.ts - from) / HOUR_MS)))];
 				hb.calls++;
 				hb.tokens += c.tokens.input + c.tokens.cacheRead + c.tokens.cacheWrite + c.tokens.output;
 				hb.io += c.cost;
@@ -842,7 +825,7 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 					p.cacheWriteUnknown = true;
 					addTok(p.tokens, c.tokens);
 					addTok(allTok, c.tokens);
-					const h = Math.max(0, Math.min(23, Math.floor((c.ts - from) / HOUR_MS)));
+					const h = Math.max(0, Math.min(hourly.length - 1, Math.floor((c.ts - from) / HOUR_MS)));
 					const hb = hourly[h];
 					hb.calls++;
 					hb.claudeCode += c.cost;
@@ -882,7 +865,7 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 				p.cacheWriteUnknown = true;
 				addTok(p.tokens, j.tokens);
 				addTok(allTok, j.tokens);
-				const h = Math.max(0, Math.min(23, Math.floor((j.at - from) / HOUR_MS)));
+				const h = Math.max(0, Math.min(hourly.length - 1, Math.floor((j.at - from) / HOUR_MS)));
 				const hb = hourly[h];
 				hb.calls += j.calls;
 				hb.geminiApi += j.cost;

@@ -5,6 +5,7 @@
 //                            [--triggers [--dry]]   print the tripped notes (--dry: write nothing)
 //                            [--daily]              the 06:00 run: store the 30 days, redraw the PNG, print {notes} as JSON
 // log.ts runs --daily once a day (which also runs usage/reactions.ts) and posts each note to the Usage thread (by: "Usage (flow)"), as backup.ts is run.
+import { entryFloor, nextDayStart } from "./entry-window.ts";
 import { react } from "./reactions.ts";
 import { checkMomentsReviewDaily, shocksFromDays } from "./moments-review.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -39,22 +40,6 @@ const median = (xs) => {
 	return s.length ? (s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : 0;
 };
 
-// Binary-search entries(id) for the first id near targetMs (after 2700), with a 500-row safety margin.
-const findStartId = (db: DatabaseSync, targetMs: number): number => {
-	const bounds = db.prepare("SELECT min(id) lo, max(id) hi FROM entries WHERE id > 2700").get() as { lo?: number; hi?: number } | undefined;
-	if (!bounds?.lo || !bounds?.hi) return 2701;
-	let lo = Number(bounds.lo), hi = Number(bounds.hi);
-	const tsAt = db.prepare(
-		"SELECT coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at'), json_extract(record,'$.at')) ts FROM entries WHERE id >= ? AND coalesce(json_extract(record,'$.model[0].timestamp'), json_extract(record,'$.data.at'), json_extract(record,'$.at')) IS NOT NULL LIMIT 1",
-	);
-	while (lo < hi) {
-		const mid = (lo + hi) >>> 1;
-		const ts = Number((tsAt.get(mid) as { ts?: number } | undefined)?.ts ?? 0);
-		if (!ts || ts < targetMs) lo = mid + 1;
-		else hi = mid;
-	}
-	return Math.max(2701, lo - 500);
-};
 const triggerOf = (k: string, meta: string | null, mailFrom?: string | null) =>
 	k === "log.user" ? { cls: "max", src: "User" }
 	: k === "log.event" ? { cls: "machine", src: "clocks", wake: /^\[event · daily round\]/.test(meta ?? "") }
@@ -72,13 +57,14 @@ export const read = (home, from, to) => {
 	const calls = []; // { t, c, cost }          each model call
 	const acc: Record<number, number> = {};
 	const workedAcc: Record<number, boolean> = {};
-	const startId = findStartId(db, from - 3 * DAY);
+	db.exec("BEGIN");
+	const startId = entryFloor(db, from - 3 * DAY);
 	const prior = db.prepare(
 		`SELECT json_extract(record, '$.kind') k,
 		        CASE json_extract(record, '$.kind') WHEN 'log.third' THEN json_extract(record, '$.data.by') WHEN 'log.event' THEN json_extract(record, '$.data.text') END meta,
 		        CASE json_extract(record, '$.kind') WHEN 'log.third' THEN json_extract(record, '$.data.letters[0].by') END mailFrom
 		 FROM entries
-		 WHERE conversation_id = ? AND id < ? AND id > 2700
+		 WHERE conversation_id = ? AND id < ?
 		   AND json_extract(record, '$.kind') IN ('log.user', 'log.third', 'log.event')
 		   AND NOT (json_extract(record, '$.kind') = 'log.third' AND json_extract(record, '$.data.by') = 'mail' AND json_extract(record, '$.byTaskId') IS NOT NULL)
 		 ORDER BY id DESC LIMIT 1`,
@@ -353,22 +339,23 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	const now = Date.now();
 	const days = Number(opt("--days") ?? 30);
 	const daily = has("--daily");
-	const to = dayStart(now) + DAY;
+	const to = nextDayStart(dayStart(now));
+	const firstDay = (n: number) => dayStart(to - (n - 0.5) * DAY);
 	const span = Math.max(days, daily ? 30 : 0, has("--triggers") || daily ? 21 : 0);
-	const data = read(home, to - span * DAY, to);
-	const F = { ...summarize(data, to - days * DAY, to, days), to: ymd(to - DAY) };
+	const data = read(home, firstDay(span), to);
+	const F = { ...summarize(data, firstDay(days), to, days), to: ymd(to - 1) };
 	const pngDefault = `${home}/media/log-flow-30d.png`;
 	const doDraw = has("--svg") || has("--png") || daily;
 	let s;
 	if (doDraw) {
-		const F30 = days === 30 ? F : { ...summarize(data, to - 30 * DAY, to, 30), to: ymd(to - DAY) };
+		const F30 = days === 30 ? F : { ...summarize(data, firstDay(30), to, 30), to: ymd(to - 1) };
 		s = await drawSvg(daily ? F30 : F);
 		if (has("--svg") && !daily) writeFileSync(opt("--svg") ?? `${here}/flow.svg`, s.svg);
 		if (has("--png") && !daily) { const f = opt("--png") ?? `${here}/flow.png`; drawPng(s, f); console.log(`png ${f} ${s.W * 2}x${s.H * 2}`); }
 		if (daily) { mkdirSync(`${home}/media`, { recursive: true }); drawPng(s, pngDefault); }
 	}
 	if (daily) {
-		const d30 = days === 30 ? F : { ...summarize(data, to - 30 * DAY, to, 30), to: ymd(to - DAY) };
+		const d30 = days === 30 ? F : { ...summarize(data, firstDay(30), to, 30), to: ymd(to - 1) };
 		set("flow", ymd(now), d30, home);
 		// Reactions (usage/reactions.ts): owners get their mail directly; this thread hears only how many fired.
 		const notes = triggers(data, now, pngDefault);

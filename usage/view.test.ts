@@ -6,6 +6,9 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { readUsageOverview } from "../server/mcp-observe.ts";
 import { dayStartMs, localDay } from "../server/organs.ts";
+import { createOverview } from "./overview.ts";
+import { read as readFlow } from "./flow.ts";
+import { qCached } from "./qcache.ts";
 import { minEntryIdForTime, run } from "./view.ts";
 
 function makeTempHome(t: test.TestContext): string {
@@ -14,7 +17,7 @@ function makeTempHome(t: test.TestContext): string {
 	const db = new DatabaseSync(join(dir, "log.sqlite"));
 	db.exec(`
 		CREATE TABLE entries (id INTEGER PRIMARY KEY, conversation_id INTEGER, record TEXT);
-		CREATE TABLE log_state (store TEXT, key TEXT, value TEXT, PRIMARY KEY (store, key));
+		CREATE TABLE log_state (store TEXT, key TEXT, value TEXT, at INTEGER, PRIMARY KEY (store, key));
 		CREATE TABLE documents (id INTEGER PRIMARY KEY, kind TEXT, retired_at INTEGER);
 		CREATE TABLE document_revisions (document_id INTEGER, seq INTEGER, content TEXT);
 	`);
@@ -236,4 +239,48 @@ test("poll-calls, poll-ratio, and poll-ratio-by-day classify native observe/sql 
 	const filtered = run("poll-ratio", { home, params: { ...params, thread: "17437" } }) as Array<Record<string, unknown>>;
 	assert.equal(filtered.length, 1);
 	assert.equal(filtered[0].thread, 17437);
+});
+
+test("event time decides membership across views, cached API, flow and overview despite extreme ID skew", async (t) => {
+	const home = makeTempHome(t);
+	const db = new DatabaseSync(join(home, "log.sqlite"));
+	const day = "2026-11-01", from = dayStartMs(day), to = dayStartMs("2026-11-02");
+	const ins = db.prepare("INSERT INTO entries VALUES (?, 7, ?)");
+	const call = (timestamp: number) => JSON.stringify({
+		kind: "pi.assistant",
+		model: [{ timestamp, provider: "google", model: "gemini-4-neon", usage: { input: 10, cost: { total: 1 } },
+			content: [{ type: "toolCall", name: "codemode", arguments: { code: "// tools.observe() in a comment" } }] }],
+	});
+	db.exec("BEGIN");
+	ins.run(1, JSON.stringify({ kind: "log.user", data: { at: from, text: "start" } }));
+	ins.run(2, call(from));
+	const old = JSON.stringify({ kind: "log.event", data: { at: from - 90 * 86_400_000 } });
+	for (let i = 3; i < 6000; i++) ins.run(i, old);
+	ins.run(6000, call(to));
+	ins.run(6001, call(to - 1));
+	ins.run(6002, call(from - 1));
+	db.exec("COMMIT");
+	db.close();
+
+	assert.deepEqual(run("max-messages", { home, day }).map((r) => r.e), [1]);
+	assert.deepEqual(run("poll-calls", { home, day }).map((r) => r.e), [6001, 2]);
+	for (const view of ["poll-calls", "poll-ratio", "poll-ratio-by-day"]) {
+		const rows = run(view, { home, day });
+		assert.ok(rows.length && rows.every((r) => r.measurement === "tool_argument_text_proxy"));
+	}
+	const flow = readFlow(home, from, to);
+	assert.equal(flow.msgs.length, 1);
+	assert.equal(flow.calls.length, 2);
+	const overview = createOverview({ home, getQuota: () => ({}) });
+	const value = overview(day);
+	assert.equal(value.to, to);
+	assert.equal(value.summary.calls, 2);
+	assert.equal(value.summary.totalUsd, 2);
+	assert.equal(overview(day), value);
+	const args = [join(import.meta.dirname, "view.ts"), "poll-ratio", "--api", "--no-api", "--day", day, "--rows"];
+	const result = await qCached(args, { home, day });
+	assert.equal(result.error, undefined);
+	assert.equal((result.value as any[])[0].turns, 2);
+	assert.equal((result.rows as any[]).length, 2);
+	assert.equal(await qCached(args, { home, day }), result);
 });

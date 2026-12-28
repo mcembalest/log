@@ -3714,7 +3714,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=, OTEL_RESOURCE_ATTRIBUTES=host.name=&lt;laptop name
 <article>
   <h2 id="usage/overview.ts"><a href="#usage/overview.ts">usage/overview.ts</a></h2>
   <p>Fast, unified Usage overview &amp; 7-day Health rollup (GET /api/usage/overview?day=YYYY-MM-DD).
-Binary-searches entries(id) for the window start so a single read-only SQLite pass finishes in ~80 ms (cached 15 s),
+Read-only event-time windows (cached 15 s),
 surfacing AP/Personal payer attribution, stacked hourly composition, cache anatomy, Decisions API ROI, thread context
 health, and Reactions history.</p>
   <details><summary>Exports (1)</summary><code>createOverview</code></details>
