@@ -265,3 +265,36 @@ test("normalizeSystemBoundary & normalizeRoomBoundary match todos/boundary.ts Gl
   assert.equal(rm.room.memberCount, 7)
   assert.equal(rm.room.activeWorkers, 2)
 })
+
+test("Todos distinguishes saved from dispatched and never repeats ambiguous writes through chat", async () => {
+  const { quickAddBoundaryItem, answerBoundaryGate, triageBoundaryCard } = await import("./todos-boundary.ts")
+  const before = globalThis.fetch
+  let chats = 0
+  const chat = async () => { chats++; return new Response(null, { status: 204 }) }
+  const add = () => quickAddBoundaryItem({ text: "hello", target: { roomId: 7 } }, chat)
+  const card = { id: "todo:t", todoId: "t" } as import("./todos-boundary.ts").BoundaryCard
+  const respond = (fn: () => Promise<Response>) => { globalThis.fetch = fn as typeof fetch }
+  try {
+    respond(async () => Response.json({ ok: true, dispatched: false }))
+    for (const ack of [await add(), await answerBoundaryGate(card, "Yes", chat), await triageBoundaryCard(card, "start", chat)]) {
+      assert.equal(ack.ok, true)
+      assert.equal(ack.dispatched, false)
+    }
+    respond(async () => Response.json({ ok: true, dispatched: true }))
+    assert.equal((await add()).dispatched, true)
+    respond(async () => { throw Error("ack lost") })
+    assert.equal((await add()).uncertain, true)
+    assert.equal((await answerBoundaryGate(card, "Yes", chat)).ok, false)
+    assert.equal((await triageBoundaryCard(card, "start", chat)).ok, false)
+    respond(async () => new Response("unexpected HTML", { status: 200 }))
+    assert.equal((await add()).uncertain, true)
+    respond(async () => new Response(null, { status: 503 }))
+    assert.equal((await add()).ok, false)
+    assert.equal(chats, 0)
+    respond(async () => new Response(null, { status: 404 }))
+    assert.equal((await add()).via, "chat")
+    assert.equal(chats, 1)
+    assert.equal((await answerBoundaryGate(card, "Yes", async () => { throw Error("lost") })).ok, false)
+    assert.equal((await triageBoundaryCard(card, "start", async () => undefined)).ok, false)
+  } finally { globalThis.fetch = before }
+})

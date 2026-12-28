@@ -320,14 +320,14 @@ export function TodosBoundaryBoard({
     async (payload: QuickAddPayload): Promise<boolean> => {
       const res = await quickAddBoundaryItem(payload, send)
       if (!res.ok) {
-        toast.error("Could not add item")
+        if (res.uncertain) void loadBoundary(undefined, true)
+        toast.error(res.uncertain ? "Save unconfirmed. Check the board before retrying." : "Could not add item")
         return false
       }
-      toast.success(
-        payload.target === "personal"
-          ? "Added to Your Move"
-          : "Dispatched to room",
-      )
+      if (res.via === "chat") toast.success("Sent to chat")
+      else if (payload.target === "personal") toast.success("Added to Your Move")
+      else if (res.dispatched === true) toast.success("Dispatched to room")
+      else toast.warning("Task saved. Room dispatch unconfirmed.")
       void loadBoundary(undefined, true)
       return true
     },
@@ -338,9 +338,11 @@ export function TodosBoundaryBoard({
     async (card: BoundaryCard, choice: string): Promise<boolean> => {
       const res = await answerBoundaryGate(card, choice, send)
       if (!res.ok) {
-        toast.error("Could not send choice")
+        if (res.uncertain) void loadBoundary(undefined, true)
+        toast.error(res.uncertain ? "Save unconfirmed. Check the board before retrying." : "Could not send choice")
         return false
       }
+      if (res.via !== "chat" && res.dispatched !== true) toast.warning("Choice saved. Delivery unconfirmed.")
       void loadBoundary(undefined, true)
       return true
     },
@@ -377,10 +379,12 @@ export function TodosBoundaryBoard({
 
       const res = await triageBoundaryCard(card, action, send)
       if (!res.ok) {
-        toast.error("Action failed")
+        if (res.uncertain) void loadBoundary(undefined, true)
+        toast.error(res.uncertain ? "Save unconfirmed. Check the board before retrying." : "Action failed")
         setOpt(emptyOptimistic())
         return false
       }
+      if (action === "start" && res.via !== "chat" && res.dispatched !== true) toast.warning("Task saved. Start notification unconfirmed.")
       void loadBoundary(undefined, true)
       return true
     },

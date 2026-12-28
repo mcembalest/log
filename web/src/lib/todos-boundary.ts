@@ -915,25 +915,38 @@ export async function fetchRoomBoundary(roomId: number, signal?: AbortSignal, fr
 }
 
 // Unified POST /api/todos/boundary/action helper (aligned with todos/boundary.ts BoundaryAction).
-async function postBoundaryAction(body: Record<string, unknown>): Promise<"ok" | "missing" | "error"> {
+type BoundaryAck = { ok: boolean; dispatched?: boolean; uncertain?: boolean; via?: "api" | "chat" }
+
+// A missing route permits the legacy flow. A lost response may follow a committed write.
+async function postBoundaryAction(body: Record<string, unknown>): Promise<BoundaryAck | "missing"> {
   try {
     const res = await fetch("/api/todos/boundary/action", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
+      redirect: "error",
     })
-    if (res.ok) return "ok"
     if (res.status === 404 || res.status === 405) return "missing"
-    return "error"
+    if (!res.ok) return { ok: false, uncertain: res.status >= 500 }
+    const ack = await res.json()
+    if (ack?.ok !== true) return { ok: false, uncertain: ack?.ok !== false }
+    return { ok: true, ...(typeof ack.dispatched === "boolean" && { dispatched: ack.dispatched }) }
   } catch {
-    return "missing"
+    return { ok: false, uncertain: true }
   }
+}
+
+async function chatAck(send: (text: string) => Promise<unknown>, text: string): Promise<BoundaryAck> {
+  const result = await send(text).catch(() => undefined)
+  return result instanceof Response
+    ? { via: "chat", ok: result.ok, uncertain: result.status >= 500 }
+    : { via: "chat", ok: false, uncertain: true }
 }
 
 export async function quickAddBoundaryItem(
   payload: QuickAddPayload,
   sendFallback?: (text: string) => Promise<unknown>,
-): Promise<{ ok: boolean; via: "api" | "chat" }> {
+): Promise<BoundaryAck & { via: "api" | "chat" }> {
   const actionBody: Record<string, unknown> = {
     action: "quick_add",
     text: payload.text,
@@ -945,8 +958,7 @@ export async function quickAddBoundaryItem(
   }
 
   const r1 = await postBoundaryAction(actionBody)
-  if (r1 === "ok") return { ok: true, via: "api" }
-  if (r1 === "error") return { ok: false, via: "api" }
+  if (r1 !== "missing") return { ...r1, via: "api" }
 
   if (!sendFallback) return { ok: false, via: "chat" }
   const targetNote =
@@ -955,15 +967,14 @@ export async function quickAddBoundaryItem(
       : "roomId" in payload.target
         ? `room ${payload.target.roomId}`
         : `thread ${payload.target.ownerId}`
-  const r = await sendFallback(`[todo quick-add (${targetNote})] ${payload.text}`).catch(() => undefined)
-  return { ok: !(r instanceof Response) || r.ok, via: "chat" }
+  return { ...await chatAck(sendFallback, `[todo quick-add (${targetNote})] ${payload.text}`), via: "chat" }
 }
 
 export async function triageBoundaryCard(
   card: BoundaryCard,
   action: TriageAction,
   sendFallback?: (text: string) => Promise<unknown>,
-): Promise<{ ok: boolean }> {
+): Promise<BoundaryAck> {
   const id = card.todoId ?? card.id
   const mappedAction = action === "restore" || action === "unquiet" ? "reopen" : action
 
@@ -973,8 +984,7 @@ export async function triageBoundaryCard(
       : { action: mappedAction, id }
 
   const r1 = await postBoundaryAction(body)
-  if (r1 === "ok") return { ok: true }
-  if (r1 === "error") return { ok: false }
+  if (r1 !== "missing") return r1
 
   // Fallback for Pin/Unpin: existing POST /api/todos/:id/priority route.
   if (card.todoId && (action === "pin" || action === "unpin")) {
@@ -985,8 +995,9 @@ export async function triageBoundaryCard(
         body: JSON.stringify({ priority: action === "pin" }),
       })
       if (res.ok) return { ok: true }
+      if (res.status !== 404 && res.status !== 405) return { ok: false, uncertain: res.status >= 500 }
     } catch {
-      return { ok: false }
+      return { ok: false, uncertain: true }
     }
   }
 
@@ -1003,8 +1014,7 @@ export async function triageBoundaryCard(
       dismiss_review: "Reviewed — dismiss from review",
       start: "Start this next",
     }
-    const r = await sendFallback(`[todo ${card.todoId}] ${phrases[action]}`).catch(() => undefined)
-    return { ok: !(r instanceof Response) || r.ok }
+    return chatAck(sendFallback, `[todo ${card.todoId}] ${phrases[action]}`)
   }
 
   return { ok: false }
@@ -1014,16 +1024,14 @@ export async function answerBoundaryGate(
   card: BoundaryCard,
   choice: string,
   sendFallback?: (text: string) => Promise<unknown>,
-): Promise<{ ok: boolean }> {
+): Promise<BoundaryAck> {
   const id = card.todoId ?? card.id
 
   const r1 = await postBoundaryAction({ action: "gate_answer", id, choice })
-  if (r1 === "ok") return { ok: true }
-  if (r1 === "error") return { ok: false }
+  if (r1 !== "missing") return r1
 
   if (sendFallback && card.todoId) {
-    const r = await sendFallback(`[todo ${card.todoId}] ${choice}`).catch(() => undefined)
-    return { ok: !(r instanceof Response) || r.ok }
+    return chatAck(sendFallback, `[todo ${card.todoId}] ${choice}`)
   }
 
   return { ok: false }
