@@ -15,7 +15,7 @@ import {
 import { entryText } from "../memory/history.ts";
 import { checkSubmitted, scopedRequestId, submitOnce } from "./nonce.ts";
 import type { Context } from "@earendil-works/chord/context";
-import type { Conversation, EntryId } from "@earendil-works/pi-durable";
+import { defineDocFamily, InboxDoc, type Conversation, type EntryId, type Tx } from "@earendil-works/pi-durable";
 
 export type VisibleRole = "user" | "assistant" | "third_person";
 export type VisibleAttachment = AttachmentMeta & { uri: string };
@@ -138,6 +138,40 @@ const MAX_CONSECUTIVE_MCP = 6;
 const MAX_APP_PER_MINUTE = 10;
 export const MCP_BY = /^MCP app ([a-z0-9_-]{1,64}) \/ (?:send|request|reply(?: to entry (\d+))?)$/;
 
+// One bounded admission window per app and thread, on the same commit line as the inbox.
+const AdmissionWindow = defineDocFamily<{ times: number[] }, null>({
+	kind: "log.mcpAdmissions", version: 1, family: true,
+	scope: "conversation", history: "latest", fork: "initial",
+	initial: () => ({ times: [] }), checkpointWhen: () => true,
+});
+
+async function guardAdmission(tx: Tx, conv: Conversation, app: string) {
+	const inbox = await tx.doc(InboxDoc, conv.id);
+	const recent = await tx.scanEntries({ conversationId: conv.id, order: "descending" }, 32);
+	const window = await tx.doc(AdmissionWindow, conv.id, app, null);
+	const now = Date.now();
+	const fresh = (at: number) => Number.isFinite(at) && now - at < 60_000;
+	const times = window.times.filter(fresh);
+	const prior: number[] = [];
+	let consecutive = 0;
+	let interrupted = false;
+	function count(entry: any, queued: boolean) {
+		const sender = entry?.kind === "log.third" && MCP_BY.exec(entry.data?.by ?? "");
+		if (sender) {
+			if (!interrupted) consecutive++;
+			if (sender[1] === app && fresh(entry.data.at)) prior.push(entry.data.at);
+		} else if (!queued && visibleMessage(entry)) interrupted = true;
+	}
+	// Queued work reserves capacity. Only a placed intervening message resets the loop.
+	for (const item of inbox.items) count(item.entry, true);
+	for (const entry of recent.items) count(entry, false);
+	if (consecutive >= MAX_CONSECUTIVE_MCP) throw Error("MCP loop limit reached");
+	// Seed from existing history on upgrade, without double counting later placements.
+	if (!window.times.length) times.push(...prior);
+	if (times.length >= MAX_APP_PER_MINUTE) throw Error("Follow-up rate limit reached");
+	window.times = [...times, now];
+}
+
 async function replyChainDepth(conv: Conversation, startId: number, ctx: Context): Promise<number> {
 	let cur: number | undefined = startId;
 	let depth = 0;
@@ -180,6 +214,7 @@ export async function mailbox(
 			thread: parsed.thread,
 			nonce: parsed.nonce,
 			kind: parsed.kind,
+			...(opts?.whenBusy === "steer" && { steer: true }),
 			text: parsed.text,
 			...(parsed.replyTo !== undefined && { replyTo: parsed.replyTo }),
 		};
@@ -251,24 +286,8 @@ export async function mailbox(
 		const prior = await checkSubmitted(conv, { scope, sender: app, nonce: parsed.nonce, payload: idempotencyPayload, ctx });
 		if (prior === "conflict") return { acceptance: "conflict" };
 		if (prior === "new") {
-			// 4. Loop and rate limits.
+			// 4. Reply chains are immutable. Mutable limits are checked atomically below.
 			if (parsed.replyTo && await replyChainDepth(conv, parsed.replyTo, ctx) >= MAX_REPLY_DEPTH) throw Error("Reply loop limit reached");
-			const recent = await conv.entries({ order: "descending" }, 32, undefined, ctx);
-			let consecutiveMcp = 0;
-			for (const entry of recent.items) {
-				const vis = visibleMessage(entry);
-				if (!vis) continue;
-				if (vis.source === "log.third" && MCP_BY.test(vis.by ?? "")) consecutiveMcp++;
-				else break;
-			}
-			if (consecutiveMcp >= MAX_CONSECUTIVE_MCP) throw Error("MCP loop limit reached");
-			const now = Date.now();
-			const prefix = "MCP app " + app + " / ";
-			const count = recent.items.filter(e => e.kind === "log.third" &&
-				typeof (e.data as any)?.by === "string" && String((e.data as any).by).startsWith(prefix) &&
-				Number.isFinite((e.data as any)?.at) && now - Number((e.data as any).at) < 60_000).length;
-			if (count >= MAX_APP_PER_MINUTE) throw Error("Follow-up rate limit reached");
-
 			// 5. Reauthorize target + handle sources before writing media.
 			reauthorizeAll();
 			if (hasAttachments && attachCtx) {
@@ -292,7 +311,8 @@ export async function mailbox(
 			const result = await submitOnce(
 				conv,
 				{ ...thirdInput(parsed.text, by, Date.now(), storedAttachments), whenBusy: opts?.whenBusy ?? "followUp" },
-				{ scope, sender: app, nonce: parsed.nonce, payload: idempotencyPayload, ctx, authorize: reauthorizeAll },
+				{ scope, sender: app, nonce: parsed.nonce, payload: idempotencyPayload, ctx, authorize: reauthorizeAll,
+					beforeAdmit: tx => guardAdmission(tx, conv, app) },
 			);
 			if (result.status === "conflict") return { acceptance: "conflict" };
 			acceptance = result.status;

@@ -187,3 +187,54 @@ test("eviction and restart preserve nonce binding, including concurrent retries"
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("concurrent MCP admission counts native inbox items, deduplicates before limits and survives restart", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "mcp-race-"));
+	const path = join(dir, "db");
+	const ctx = BACKGROUND_CONTEXT;
+	let h = await openHarness(path);
+	try {
+		let root = await h.root(ctx);
+		const input = { thread: root.id, kind: "request" as const, text: "hello", nonce: "first" };
+		const send = (nonce: string, app = "a") => mailbox(root, ctx, app, { ...input, nonce }, () => {});
+		const retries = await Promise.all([send("first"), send("first")]);
+		assert.equal(retries[0].submissionId, retries[1].submissionId);
+		const burst = await Promise.allSettled(Array.from({ length: 8 }, (_, i) => send(String(i), i % 2 ? "a" : "b")));
+		assert.equal(burst.filter(r => r.status === "fulfilled").length, 5);
+		for (const r of burst) if (r.status === "rejected") assert.match(r.reason.message, /MCP loop limit/);
+		await h.close(ctx);
+		h = await openHarness(path);
+		root = await h.root(ctx);
+		await assert.rejects(send("overflow"), /MCP loop limit/);
+		assert.equal((await send("first")).acceptance, "duplicate");
+		assert.equal((await mailbox(root, ctx, "a", input, () => {}, undefined, { whenBusy: "steer" })).acceptance, "conflict");
+		await assert.rejects(mailbox(root, ctx, "a", { thread: root.id, nonce: "overflow" }, () => {}));
+	} finally {
+		await h.close(ctx);
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("MCP admission window survives noisy history, duplicate retry and aborted authorization", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "mcp-window-"));
+	const ctx = BACKGROUND_CONTEXT;
+	const h = await openHarness(join(dir, "db"));
+	try {
+		const root = await h.root(ctx);
+		const send = (nonce: string, authorize = () => {}) =>
+			mailbox(root, ctx, "a", { thread: root.id, nonce, kind: "send", text: "test" }, authorize);
+		let checks = 0;
+		await assert.rejects(send("0", () => { if (++checks === 4) throw Error("revoked"); }), /revoked/);
+		for (let i = 0; i < 10; i++) {
+			assert.equal((await send(String(i))).acceptance, "submitted");
+			await root.commit(async tx => {
+				for (let j = 0; j < 5; j++) await tx.appendEntry(root.id, { kind: "log.user", data: { text: "break" }, model: [{ role: "user", content: "break", timestamp: Date.now() }] });
+			}, ctx);
+		}
+		assert.equal((await send("0")).acceptance, "duplicate");
+		await assert.rejects(send("11"), /rate limit/);
+	} finally {
+		await h.close(ctx);
+		rmSync(dir, { recursive: true, force: true });
+	}
+});

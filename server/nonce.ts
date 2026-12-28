@@ -67,6 +67,7 @@ export const payloadHash = (payload: unknown): string => sha(stableJson(payload)
 export type IdempotencyOpts = {
 	scope: string;
 	authorize?: () => void;
+	beforeAdmit?: (tx: Tx) => Promise<void>;
 	sender?: string;
 	nonce?: unknown;
 	payload: unknown;
@@ -96,6 +97,7 @@ export const checkSubmitted = async (conv: Conversation, opts: IdempotencyOpts):
 export const submitOnce = async (conv: Conversation, draft: any, opts: IdempotencyOpts): Promise<SubmitOnceResult> => {
 	const key = validNonce(opts.nonce);
 	if (!key) {
+		if (opts.beforeAdmit) throw Error("Admission guard requires a nonce");
 		opts.authorize?.();
 		await conv.submit(draft, opts.ctx);
 		return { status: "submitted" };
@@ -110,6 +112,7 @@ export const submitOnce = async (conv: Conversation, draft: any, opts: Idempoten
 			return { status: await retryStatus(tx, conv, requestId, prev, hash) };
 		}
 		if (prev !== undefined && prev !== hash) return { status: "conflict" };
+		if (opts.beforeAdmit) await opts.beforeAdmit(tx);
 		opts.authorize?.();
 		await conv.admit(tx, { ...draft, requestId });
 		doc.hashes[requestId] = hash;
