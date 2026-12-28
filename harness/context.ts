@@ -43,6 +43,22 @@ const sentences = (text: unknown) => {
 	}
 	return out.filter((s) => s.trim());
 };
+const ITEM_TEXT_MAX = 16_000;
+const ITEM_HEAD_CHARS = 12_000;
+const ITEM_TAIL_CHARS = 4_000;
+const SAMPLE_MAX = 4_000;
+const LABEL_MAX = 140;
+
+const previewText = (raw: string): { text: string; fullChars?: number; truncated?: boolean } => {
+	if (raw.length <= ITEM_TEXT_MAX) return { text: raw };
+	const omitted = raw.length - ITEM_HEAD_CHARS - ITEM_TAIL_CHARS;
+	return {
+		text: `${raw.slice(0, ITEM_HEAD_CHARS)}\n\n… [${omitted.toLocaleString("en-US")} chars omitted] …\n\n${raw.slice(-ITEM_TAIL_CHARS)}`,
+		fullChars: raw.length,
+		truncated: true,
+	};
+};
+
 export const sectionItems = (name: string, text: unknown) => {
 	const body = String(text).replace(/^<[\w-]+>\n?|\n?<\/[\w-]+>\s*$/g, "");
 	if (name === "pinned" || name === "pinned-changes") {
@@ -51,29 +67,30 @@ export const sectionItems = (name: string, text: unknown) => {
 			const m = /^(?:### |--- )(\S+?)(?:\.md)?\s*$/m.exec(b.split("\n")[0]);
 			if (m) topic = m[1];
 			const bold = /\*\*(.+?)\*\*/.exec(b);
-			return { label: clip(bold ? `${topic ? `${topic}: ` : ""}${bold[1].replace(/:$/, "")}` : plain(b.split("\n").find((l) => l.trim()) ?? ""), 80), tokens: tok(b), text: b, source: topic ? { kind: "memory", topic } : undefined };
+			return { label: clip(bold ? `${topic ? `${topic}: ` : ""}${bold[1].replace(/:$/, "")}` : plain(b.split("\n").find((l) => l.trim()) ?? ""), LABEL_MAX), tokens: tok(b), text: b, source: topic ? { kind: "memory", topic } : undefined };
 		});
 	}
 	if (name === "standing")
 		return blocks(body, /^- \[/).map((b) => {
 			const m = /^- \[([^\s·\]]+)[^\]]*· ([^\]·]+)\]/.exec(b);
-			return m ? { label: clip(m[2], 60), tokens: tok(b), text: b, source: { kind: "standing", key: m[1] } } : { label: "How the ledger works", tokens: tok(b), text: b };
+			return m ? { label: clip(m[2], LABEL_MAX), tokens: tok(b), text: b, source: { kind: "standing", key: m[1] } } : { label: "How the ledger works", tokens: tok(b), text: b };
 		});
 	if (name === "keys")
 		return blocks(body, /^- \[/).map((b) => {
 			const m = /^- \[[^\]]*\] ([^:]+):/.exec(b);
-			return m ? { label: clip(m[1], 60), tokens: tok(b), text: b, source: { kind: "key", name: m[1] } } : { label: "How keys work", tokens: tok(b), text: b };
+			return m ? { label: clip(m[1], LABEL_MAX), tokens: tok(b), text: b, source: { kind: "key", name: m[1] } } : { label: "How keys work", tokens: tok(b), text: b };
 		});
 	if (name === "codemode")
-		return blocks(body, /^### /).map((b) => ({ label: clip(plain(b.split("\n")[0]) || "codemode", 60), tokens: tok(b), text: b }));
-	return sentences(body).map((s) => ({ label: clip(plain(s), 80), tokens: tok(s), text: s }));
+		return blocks(body, /^### /).map((b) => ({ label: clip(plain(b.split("\n")[0]) || "codemode", LABEL_MAX), tokens: tok(b), text: b }));
+	return sentences(body).map((s) => ({ label: clip(plain(s), LABEL_MAX), tokens: tok(s), text: s }));
 };
 const ITEMS_MAX = 60; // per part: the heaviest, then one line for the rest
 const capItems = (items: any[]) => {
 	if (items.length <= ITEMS_MAX) return items;
 	const sorted = [...items].sort((a, b) => b.tokens - a.tokens);
 	const rest = sorted.slice(ITEMS_MAX - 1);
-	return [...sorted.slice(0, ITEMS_MAX - 1), { label: `${rest.length} smaller ones`, tokens: rest.reduce((s, x) => s + x.tokens, 0), rest: true }];
+	const restText = rest.map((x, i) => `${i + 1}. [${x.tokens} tok] ${x.label}`).join("\n");
+	return [...sorted.slice(0, ITEMS_MAX - 1), { label: `${rest.length} smaller ones`, tokens: rest.reduce((s, x) => s + x.tokens, 0), rest: true, text: restText }];
 };
 
 const callWhat = (a: Record<string, any> = {}) => String(a.command ?? a.path ?? a.code ?? a.query ?? a.text ?? JSON.stringify(a)).split("\n").find((l) => l.trim() && !/^\s*\/\//.test(l)) ?? "";
@@ -113,9 +130,10 @@ export const contextView = async (
 	const sections = new Map<string, unknown>(); // name -> text, the newest value wins (only changes are re-sent)
 	const groups = new Map<string, any>(); // name -> {tokens, n, last}
 	const add = (key: string, text: unknown, group = "conversation", label?: string) => {
+		const raw = String(text ?? "");
 		const g = groups.get(key) ?? { key, group, label: LABEL[key] ?? key, tokens: 0, n: 0, last: "", items: [] };
-		g.tokens += tok(text), g.n++, (g.last = String(text ?? "").slice(-1200));
-		g.items.push({ label: clip(label ?? text, 80), tokens: tok(text), text: String(text ?? "").slice(0, 1500) });
+		g.tokens += tok(raw), g.n++, (g.last = raw.slice(-SAMPLE_MAX));
+		g.items.push({ label: clip(label ?? raw, LABEL_MAX), tokens: tok(raw), ...previewText(raw) });
 		groups.set(key, g);
 	};
 	for (const m of view.messages) {
