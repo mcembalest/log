@@ -27,9 +27,11 @@ import {
   ContextSummaryStrip,
   ContextTreemap,
   fmtTok,
+  nextFocusRequest,
   useContextData,
   type ContextData,
   type ContextGroupId,
+  type FocusRequest,
 } from "@/components/ContextPanels"
 import { MemoryIcon, memorySpec } from "@/components/FileIcon"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -78,7 +80,7 @@ export function MemoryNav({
   const activeUrl = scope === "thread" ? contextUrl : "/api/context"
   const { data: ctx, error: ctxErr, refresh: refreshCtx } = useContextData(activeUrl)
   const [tab, setTab] = useState<MemoryTab>(initialTab)
-  const [focusPartKey, setFocusPartKey] = useState<string | null>(null)
+  const [focus, setFocus] = useState<FocusRequest | null>(null)
   const [highlightGroup, setHighlightGroup] = useState<ContextGroupId | null>(null)
   const [view, setView] = useState<Part>()
   const [busy, setBusy] = useState(false)
@@ -122,7 +124,7 @@ export function MemoryNav({
   const open = (p: Part) => (VIEWS.has(p.id) ? setView(p) : p.path && openTopic(p.path))
 
   const jumpToPart = (partKey: string) => {
-    setFocusPartKey(partKey)
+    setFocus((f) => nextFocusRequest(f, partKey))
     setTab("map")
   }
 
@@ -263,7 +265,8 @@ export function MemoryNav({
               onPin={onPin}
               onOpenTopic={openTopic}
               onOpenSummary={openSummary}
-              focusPartKey={focusPartKey}
+              focusPartKey={focus?.partKey ?? null}
+              focusNonce={focus?.nonce}
               query={q}
             />
           ) : (

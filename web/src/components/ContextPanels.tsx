@@ -1,5 +1,5 @@
 // Live context telemetry engine & Tufte visualizations shared across the unified Memory & Context organ.
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowUpRight, Check, ChevronDown, ChevronRight, Copy, FileCode2, Maximize2, Minimize2, PinOff, ScrollText, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { openFile } from "@/lib/files"
@@ -280,20 +280,96 @@ export function formatReadableBlock(text: string): { formatted: string; isFormat
 
 const fmtChars = (n: number) => `${n.toLocaleString("en-US")} chars`
 
-type TileRef = { partKey: string; itemIdx: number; label: string }
+const partItems = (p: ContextPart): ContextItem[] =>
+  p.items?.length ? p.items : [{ label: p.label, tokens: p.tokens, text: p.text ?? p.sample }]
 
-function resolveTile(d: ContextData, ref: TileRef | null): { part: ContextPart; item: ContextItem; itemIdx: number } | null {
+const sourceKey = (s?: ContextItem["source"]): string | null =>
+  !s ? null : s.kind === "memory" ? `memory:${s.topic}` : s.kind === "standing" ? `standing:${s.key}` : `key:${s.name}`
+
+// Deterministic FNV-1a fingerprint of a block's text (plus length), so identical labels with different text stay distinct.
+function textFingerprint(text: string | undefined): string {
+  const s = text ?? ""
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return `${s.length}:${(h >>> 0).toString(36)}`
+}
+
+// Stable identity for a selected tile: source identity when present, else label + text fingerprint + occurrence.
+// itemIdx is only the index at selection time — it is never used to resolve the tile after a refresh.
+export type TileRef = {
+  partKey: string
+  itemIdx: number
+  label: string
+  source: string | null
+  sourceLabel: string | null
+  fp: string
+  occ: number
+  rest: boolean
+}
+
+const tileKey = (r: TileRef) => `${r.partKey}\u0000${r.source ?? ""}\u0000${r.label}\u0000${r.fp}\u0000${r.occ}\u0000${r.rest ? 1 : 0}`
+
+// Refs for every block of a part, fingerprinted once per snapshot (parts are fresh objects on each refresh).
+const partRefCache = new WeakMap<ContextPart, TileRef[]>()
+function partTileRefs(part: ContextPart): TileRef[] {
+  const cached = partRefCache.get(part)
+  if (cached) return cached
+  const seen = new Map<string, number>()
+  const refs = partItems(part).map((item, itemIdx) => {
+    const ref: TileRef = {
+      partKey: part.key,
+      itemIdx,
+      label: item.label,
+      source: sourceKey(item.source),
+      sourceLabel: sourceLabel(item.source),
+      fp: textFingerprint(item.text),
+      occ: 0,
+      rest: !!item.rest,
+    }
+    const k = tileKey(ref)
+    ref.occ = seen.get(k) ?? 0
+    seen.set(k, ref.occ + 1)
+    return ref
+  })
+  partRefCache.set(part, refs)
+  return refs
+}
+
+export const makeTileRef = (part: ContextPart, itemIdx: number): TileRef => partTileRefs(part)[itemIdx]
+const sameTile = (a: TileRef | null, b: TileRef) => !!a && tileKey(a) === tileKey(b)
+
+export function resolveTile(d: ContextData, ref: TileRef | null): { part: ContextPart; item: ContextItem; itemIdx: number } | null {
   if (!ref) return null
   const part = d.parts.find((p) => p.key === ref.partKey)
   if (!part) return null
-  const items = part.items?.length ? part.items : [{ label: part.label, tokens: part.tokens, text: part.text ?? part.sample }]
-  const byIdx = items[ref.itemIdx]
-  if (byIdx && byIdx.label === ref.label) return { part, item: byIdx, itemIdx: ref.itemIdx }
-  const foundIdx = items.findIndex((it) => it.label === ref.label)
-  if (foundIdx !== -1) return { part, item: items[foundIdx], itemIdx: foundIdx }
-  if (byIdx) return { part, item: byIdx, itemIdx: ref.itemIdx }
+  const items = partItems(part)
+  const refs = partTileRefs(part)
+  // Candidates share the exact source identity (or are all source-less) and the rest-bucket flag; never cross it.
+  const cands = refs.filter((r) => r.source === ref.source && r.rest === ref.rest).map((r) => r.itemIdx)
+  const hit = (i: number | undefined) => (i === undefined ? null : { part, item: items[i], itemIdx: i })
+  // 1. Exact block: same label, same text, same occurrence among identical blocks.
+  const exact = cands.find((i) => refs[i].label === ref.label && refs[i].fp === ref.fp && refs[i].occ === ref.occ)
+  if (exact !== undefined) return hit(exact)
+  if (ref.source) {
+    // 2. Same source, text changed in place: accept a unique label, or the source's only block.
+    const sameLabel = cands.filter((i) => refs[i].label === ref.label)
+    if (sameLabel.length === 1) return hit(sameLabel[0])
+    if (cands.length === 1) return hit(cands[0])
+    return null
+  }
+  // 3. Source-less blocks are labelled by their own content and re-sorted by weight each refresh, so only two
+  // identities survive a text change: the part's single capped rest bucket, and a part shown as one whole block.
+  if (ref.rest && cands.length === 1) return hit(cands[0])
+  if (!part.items?.length && cands.length === 1 && refs[cands[0]].label === ref.label) return hit(cands[0])
   return null
 }
+
+// A Token Map jump request; the nonce makes each jump distinct, so jumping to the same part twice re-focuses it.
+export type FocusRequest = { partKey: string; nonce: number }
+export const nextFocusRequest = (prev: FocusRequest | null, partKey: string): FocusRequest => ({ partKey, nonce: (prev?.nonce ?? 0) + 1 })
 
 // ---- Token Map (Treemap + Spacious Live Side Inspector prioritizing human readability) ----
 export function ContextTreemap({
@@ -304,6 +380,7 @@ export function ContextTreemap({
   onOpenTopic,
   onOpenSummary,
   focusPartKey,
+  focusNonce,
   query,
 }: {
   d: ContextData
@@ -313,6 +390,8 @@ export function ContextTreemap({
   onOpenTopic?: (topic: string) => void
   onOpenSummary?: () => void
   focusPartKey?: string | null
+  /** Bump to re-apply the same focusPartKey (e.g. jumping to the same section twice). */
+  focusNonce?: number
   query?: string
 }) {
   const [selRef, setSelRef] = useState<TileRef | null>(null)
@@ -322,14 +401,18 @@ export function ContextTreemap({
   const [copied, setCopied] = useState(false)
   const [W, setW] = useState(0)
 
-  // If caller jumps to a specific section (e.g. clicking "standing" chip in Overview), pre-select its top tile.
+  // If caller jumps to a specific section (e.g. clicking "standing" chip in Overview), pre-select its top tile —
+  // once per focus request, so a live refresh of d.parts never overrides a tile the user locked afterwards.
+  const appliedFocus = useRef<string | null>(null)
   useEffect(() => {
     if (!focusPartKey) return
+    const token = `${focusPartKey}\u0000${focusNonce ?? 0}`
+    if (appliedFocus.current === token) return
     const p = d.parts.find((x) => x.key === focusPartKey)
     if (!p) return
-    const first = p.items?.[0] ?? { label: p.label, tokens: p.tokens, text: p.text ?? p.sample }
-    setSelRef({ partKey: p.key, itemIdx: 0, label: first.label })
-  }, [focusPartKey, d.parts])
+    appliedFocus.current = token
+    setSelRef(makeTileRef(p, 0))
+  }, [focusPartKey, focusNonce, d.parts])
 
   const ref = useCallback((el: HTMLDivElement | null) => {
     if (!el) return
@@ -348,6 +431,8 @@ export function ContextTreemap({
   const active = hov ?? sel
   const isHoverPreview = !!hov && (!sel || hov.part.key !== sel.part.key || hov.itemIdx !== sel.itemIdx)
   const isLocked = !!sel && !isHoverPreview
+  // The locked block left live context: say so explicitly instead of retargeting a neighbor.
+  const unavailable = !active && selRef ? selRef : null
 
   const activeTopic = active?.item.source?.kind === "memory" ? active.item.source.topic : undefined
   const activePinned = activeTopic ? pinnedSet?.has(activeTopic) : false
@@ -403,7 +488,7 @@ export function ContextTreemap({
             >
               {blocks.map((b) => {
                 const g = CONTEXT_GROUPS.find((x) => x.id === b.item.group)!
-                const items = b.item.items?.length ? b.item.items : [{ label: b.item.label, tokens: b.item.tokens, text: b.item.text ?? b.item.sample }]
+                const items = partItems(b.item)
                 const pad = b.w > 56 && b.h > 38 ? 20 : 0
                 const tiles = squarify(
                   items.map((item, itemIdx) => ({ item, itemIdx })),
@@ -437,21 +522,17 @@ export function ContextTreemap({
                       const showTok = tw >= 96 && th >= 20
                       const snippetLines = tw >= 104 && th >= 52 && item.text ? Math.min(8, Math.max(1, Math.floor((th - 26) / 14))) : 0
                       const labelLines = snippetLines > 0 ? 1 : th >= 36 && tw >= 52 ? Math.min(4, Math.max(1, Math.floor((th - 6) / 14))) : 1
-                      const tileRef: TileRef = { partKey: b.item.key, itemIdx, label: item.label }
+                      const tileRef = makeTileRef(b.item, itemIdx)
                       return (
                         <button
-                          key={itemIdx}
+                          key={tileKey(tileRef)}
                           type="button"
                           data-context-tile
                           aria-label={`${b.item.label}: ${item.label} (${fmtTok(item.tokens)} tokens)`}
                           onMouseEnter={() => setHovRef(tileRef)}
-                          onMouseLeave={() =>
-                            setHovRef((cur) => (cur?.partKey === b.item.key && cur.itemIdx === itemIdx ? null : cur))
-                          }
+                          onMouseLeave={() => setHovRef((cur) => (sameTile(cur, tileRef) ? null : cur))}
                           onFocus={() => setHovRef(tileRef)}
-                          onBlur={() =>
-                            setHovRef((cur) => (cur?.partKey === b.item.key && cur.itemIdx === itemIdx ? null : cur))
-                          }
+                          onBlur={() => setHovRef((cur) => (sameTile(cur, tileRef) ? null : cur))}
                           onClick={() => setSelRef(tileRef)}
                           onDoubleClick={() => {
                             setSelRef(tileRef)
@@ -624,7 +705,7 @@ export function ContextTreemap({
                     size="xs"
                     variant="ghost"
                     onClick={() => {
-                      if (!sel && active) setSelRef({ partKey: active.part.key, itemIdx: active.itemIdx, label: active.item.label })
+                      if (!sel && active) setSelRef(makeTileRef(active.part, active.itemIdx))
                       setExpanded((e) => !e)
                     }}
                     className="h-6.5 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
@@ -634,7 +715,7 @@ export function ContextTreemap({
                     {expanded ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
                     {expanded ? "Split" : "Expand"}
                   </Button>
-                  {sel && (
+                  {selRef && (
                     <Button
                       size="xs"
                       variant="ghost"
@@ -673,6 +754,27 @@ export function ContextTreemap({
                 <p className="text-muted-foreground">No text recorded for this tile.</p>
               )}
             </>
+          ) : unavailable ? (
+            <div className="my-auto flex flex-col items-center gap-2 py-6 text-center text-muted-foreground" data-context-unavailable>
+              <div className="text-sm font-medium text-foreground/85">Locked block is no longer in live context</div>
+              <p className="mx-auto max-w-sm text-xs leading-relaxed">
+                <span className="font-medium text-foreground">{unavailable.label}</span>
+                {unavailable.sourceLabel && <span> ({unavailable.sourceLabel})</span>} was dropped or changed on the last refresh.
+              </p>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  setSelRef(null)
+                  setExpanded(false)
+                }}
+                className="h-6.5 gap-1 text-[11px]"
+                data-context-clear
+              >
+                <X className="size-3" />
+                Clear selection
+              </Button>
+            </div>
           ) : (
             <div className="my-auto flex flex-col gap-1.5 py-6 text-center text-muted-foreground">
               <div className="text-sm font-medium text-foreground/85">Inspect any context block</div>
@@ -785,11 +887,11 @@ export function ContextBreakdown({
                               {p.items.map((it, i) => {
                                 const topic = it.source?.kind === "memory" ? it.source.topic : undefined
                                 const isPinned = topic ? pinnedSet?.has(topic) : false
-                                const ik = `${p.key}:${i}`
+                                const ik = tileKey(makeTileRef(p, i))
                                 const itemOpen = openItemKey === ik
                                 const formatted = itemOpen && it.text ? formatReadableBlock(it.text).formatted : ""
                                 return (
-                                  <div key={i} className="rounded-md border bg-muted/20">
+                                  <div key={ik} className="rounded-md border bg-muted/20">
                                     <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
                                       <button
                                         type="button"
