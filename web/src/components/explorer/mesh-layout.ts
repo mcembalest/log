@@ -141,6 +141,8 @@ export interface MeshNode {
   metrics?: MeshNodeMetrics
 }
 
+export type MeshScopeMode = "exact" | "bundled-finite" | "wildcard"
+
 export interface MeshLink {
   id: string
   from: string
@@ -151,6 +153,12 @@ export interface MeshLink {
   bend: number
   /** True for configured device↔account topology (declared, not observed MCP attribution). */
   declared?: boolean
+  /** Distinguishes exact scoped edges, finite grants bundled to the enclosure on overview, and true wildcard grants. */
+  scopeMode?: MeshScopeMode
+  /** Exact permitted thread count when `scopeMode === "bundled-finite"`. */
+  bundledCount?: number
+  /** Exact visible interior node IDs revealed when focusing a `bundled-finite` link. */
+  bundledTargets?: string[]
   truths?: TruthCounts
   settled?: boolean
   edgeCount?: number
@@ -594,6 +602,12 @@ export function buildMeshGraph(
     target: string
     readTargets?: string[]
     sendTargets?: string[]
+    readScopeMode?: MeshScopeMode
+    sendScopeMode?: MeshScopeMode
+    readBundledCount?: number
+    sendBundledCount?: number
+    readBundledTargets?: string[]
+    sendBundledTargets?: string[]
     grant?: MeshClientGrant
     linkKind: MeshLinkKind
     declared?: boolean
@@ -630,7 +644,13 @@ export function buildMeshGraph(
   const claimedClients = new Set<string>()
 
   const interiorIds = new Set<string>(nodes.map((n) => n.id))
-  const resolveScopedTargets = (tids: number[]): string[] => {
+  type ScopedTargetResolution = {
+    targets: string[]
+    scopeMode?: MeshScopeMode
+    bundledCount?: number
+    bundledTargets?: string[]
+  }
+  const resolveScopedTargets = (tids: number[]): ScopedTargetResolution => {
     const out: string[] = []
     const seen = new Set<string>()
     for (const tid of tids) {
@@ -647,10 +667,17 @@ export function buildMeshGraph(
         out.push(mapped)
       }
     }
-    // If a narrow grant spans >6 distinct visible interior targets or targets only non-visible sub-threads,
-    // route cleanly to the whole-Log enclosure portal rather than guessing one exclusive organ (e.g. Mesh).
-    if (out.length === 0 || out.length > 6) return [LOG_ENCLOSURE_ID]
-    return out
+    // If a finite grant spans >6 visible interior targets or only non-visible sub-threads,
+    // bundle on overview to LOG_ENCLOSURE_ID while tagging `bundled-finite` + preserving exact visible targets for focus.
+    if (out.length === 0 || out.length > 6) {
+      return {
+        targets: [LOG_ENCLOSURE_ID],
+        scopeMode: "bundled-finite",
+        bundledCount: tids.length,
+        bundledTargets: out,
+      }
+    }
+    return { targets: out, scopeMode: "exact" }
   }
 
   const resolveMcpGrant = (grant: MeshClientGrant) => {
@@ -660,23 +687,41 @@ export function buildMeshGraph(
     })
     const hasRead = Boolean(grant.allThreads) || grant.threads.length > 0
     const sendWithoutRead = !hasRead && (grant.send.length > 0 || Boolean(grant.allSend))
-    const readTargets = !hasRead
-      ? []
+    const readRes: ScopedTargetResolution = !hasRead
+      ? { targets: [] }
       : grant.allThreads
-        ? [LOG_ENCLOSURE_ID]
+        ? { targets: [LOG_ENCLOSURE_ID], scopeMode: "wildcard" }
         : resolveScopedTargets(grant.threads)
     const readSet = new Set(grant.threads)
     const effectiveSendThreads = grant.allThreads
       ? grant.send
       : grant.send.filter((tid) => readSet.has(tid))
     const hasSend = !grant.readOnly && hasRead && (Boolean(grant.allSend) || effectiveSendThreads.length > 0)
-    const sendTargets = !hasSend
-      ? []
+    const sendRes: ScopedTargetResolution = !hasSend
+      ? { targets: [] }
       : grant.allSend
-        ? [LOG_ENCLOSURE_ID]
+        ? { targets: [LOG_ENCLOSURE_ID], scopeMode: "wildcard" }
         : resolveScopedTargets(effectiveSendThreads)
-    const target = sendTargets[0] ?? readTargets[0] ?? LOG_ENCLOSURE_ID
-    return { scope, sendWithoutRead, target, readTargets, sendTargets }
+    const target = sendRes.targets[0] ?? readRes.targets[0] ?? LOG_ENCLOSURE_ID
+    const finiteBundled = readRes.scopeMode === "bundled-finite" || sendRes.scopeMode === "bundled-finite"
+    const finiteSummary =
+      finiteBundled && !grant.allThreads
+        ? `${grant.threads.length} ${grant.threads.length === 1 ? "thread" : "threads"}`
+        : undefined
+    return {
+      scope,
+      sendWithoutRead,
+      target,
+      readTargets: readRes.targets,
+      sendTargets: sendRes.targets,
+      readScopeMode: readRes.scopeMode,
+      sendScopeMode: sendRes.scopeMode,
+      readBundledCount: readRes.bundledCount,
+      sendBundledCount: sendRes.bundledCount,
+      readBundledTargets: readRes.bundledTargets,
+      sendBundledTargets: sendRes.bundledTargets,
+      finiteSummary,
+    }
   }
 
   if (snapshot?.accounts?.length) {
@@ -707,13 +752,34 @@ export function buildMeshGraph(
           linkKind: "host",
         })
       } else if (grant) {
-        const { scope, sendWithoutRead, target, readTargets, sendTargets } = resolveMcpGrant(grant)
+        const {
+          scope,
+          sendWithoutRead,
+          target,
+          readTargets,
+          sendTargets,
+          readScopeMode,
+          sendScopeMode,
+          readBundledCount,
+          sendBundledCount,
+          readBundledTargets,
+          sendBundledTargets,
+          finiteSummary,
+        } = resolveMcpGrant(grant)
         const sc = sheafClientsById.get(grant.id)
         activeAccounts.push({
           node: {
             id: grant.id,
             label: clipText(safeLabel, 20),
-            sub: sendWithoutRead ? "config error" : grant.readOnly ? "read-only" : grant.allThreads ? "all threads" : undefined,
+            sub: sendWithoutRead
+              ? "config error"
+              : grant.readOnly
+                ? finiteSummary
+                  ? `${finiteSummary} (ro)`
+                  : "read-only"
+                : grant.allThreads
+                  ? "all threads"
+                  : finiteSummary,
             role: spec.role ?? (grant.allThreads ? `${safeLabel} MCP client (all threads)` : `${safeLabel} scoped MCP client`),
             zone: "external",
             shape: "pill",
@@ -731,6 +797,12 @@ export function buildMeshGraph(
           target,
           readTargets,
           sendTargets,
+          readScopeMode,
+          sendScopeMode,
+          readBundledCount,
+          sendBundledCount,
+          readBundledTargets,
+          sendBundledTargets,
           grant,
           linkKind: "mcp",
           ...(sc && sc.eventCount > 0 ? { edgeCount: sc.eventCount } : {}),
@@ -760,14 +832,35 @@ export function buildMeshGraph(
   for (const grant of clients) {
     if (claimedClients.has(grant.id)) continue
     const pretty = prettyClientLabel(grant.id)
-    const { scope, sendWithoutRead, target, readTargets, sendTargets } = resolveMcpGrant(grant)
+    const {
+      scope,
+      sendWithoutRead,
+      target,
+      readTargets,
+      sendTargets,
+      readScopeMode,
+      sendScopeMode,
+      readBundledCount,
+      sendBundledCount,
+      readBundledTargets,
+      sendBundledTargets,
+      finiteSummary,
+    } = resolveMcpGrant(grant)
     const sc = sheafClientsById.get(grant.id)
     activeAccounts.push({
       node: {
         id: grant.id,
         label: clipText(pretty.label, 20),
         sub: clipText(
-          sendWithoutRead ? "config error" : grant.readOnly ? "read-only" : grant.allThreads ? "all threads" : pretty.sub,
+          sendWithoutRead
+            ? "config error"
+            : grant.readOnly
+              ? finiteSummary
+                ? `${finiteSummary} (ro)`
+                : "read-only"
+              : grant.allThreads
+                ? "all threads"
+                : finiteSummary ?? pretty.sub,
           22,
         ),
         role: grant.readOnly
@@ -791,6 +884,12 @@ export function buildMeshGraph(
       target,
       readTargets,
       sendTargets,
+      readScopeMode,
+      sendScopeMode,
+      readBundledCount,
+      sendBundledCount,
+      readBundledTargets,
+      sendBundledTargets,
       grant,
       linkKind: "mcp",
       ...(sc && sc.eventCount > 0 ? { edgeCount: sc.eventCount } : {}),
@@ -873,6 +972,7 @@ export function buildMeshGraph(
     declared = false,
     flowOverride?: EdgeKind,
     edgeCount?: number,
+    scopeMeta?: { scopeMode?: MeshScopeMode; bundledCount?: number; bundledTargets?: string[] },
   ) => {
     if (from === to) return
     const key = `${from}->${to}:${kind}`
@@ -888,6 +988,9 @@ export function buildMeshGraph(
       bend,
       ...(declared ? { declared: true } : {}),
       ...(edgeCount != null && edgeCount > 0 ? { edgeCount } : {}),
+      ...(scopeMeta?.scopeMode ? { scopeMode: scopeMeta.scopeMode } : {}),
+      ...(scopeMeta?.bundledCount != null ? { bundledCount: scopeMeta.bundledCount } : {}),
+      ...(scopeMeta?.bundledTargets !== undefined ? { bundledTargets: scopeMeta.bundledTargets } : {}),
     })
   }
 
@@ -896,17 +999,27 @@ export function buildMeshGraph(
     const bend = item.linkKind === "host" ? 0.22 : item.linkKind === "direct" ? -0.1 : idx === 1 ? 0.02 : 0.04
     if (item.linkKind === "mcp" && item.grant) {
       // Read and send are always separate paths (never one double-headed arrow).
-      // Wildcard grants route to LOG_ENCLOSURE_ID; narrow multi-thread grants emit every exact scoped endpoint.
-      // If send is configured without read, emit NO active send edge.
+      // Wildcard grants carry scopeMode="wildcard"; bundled finite grants carry scopeMode="bundled-finite"
+      // with bundledCount + exact visible bundledTargets for focus expansion.
       const readList = item.readTargets ?? []
       const sendList = item.sendTargets ?? []
       readList.forEach((rt, rIdx) => {
         const offset = (rIdx - (readList.length - 1) / 2) * 0.05
-        addLink(item.node.id, rt, "scoped-read", bend - 0.06 + offset, false, "scoped-read", item.edgeCount)
+        addLink(item.node.id, rt, "scoped-read", bend - 0.06 + offset, false, "scoped-read", item.edgeCount, {
+          scopeMode: item.readScopeMode,
+          ...(item.readScopeMode === "bundled-finite"
+            ? { bundledCount: item.readBundledCount, bundledTargets: item.readBundledTargets }
+            : {}),
+        })
       })
       sendList.forEach((st, sIdx) => {
         const offset = (sIdx - (sendList.length - 1) / 2) * 0.05
-        addLink(item.node.id, st, "scoped-send", bend + 0.06 + offset, false, "scoped-send", item.edgeCount)
+        addLink(item.node.id, st, "scoped-send", bend + 0.06 + offset, false, "scoped-send", item.edgeCount, {
+          scopeMode: item.sendScopeMode,
+          ...(item.sendScopeMode === "bundled-finite"
+            ? { bundledCount: item.sendBundledCount, bundledTargets: item.sendBundledTargets }
+            : {}),
+        })
       })
     } else if (item.linkKind === "historical") {
       // Historical clients have no active grant; do not draw an active gate edge.
@@ -1201,6 +1314,23 @@ export function auditBoundaryInvariants(graph: MeshGraph): string[] {
     }
     if (lk.from === LOG_WEB_ID && lk.kind === "direct" && lk.to !== LOG_ENCLOSURE_ID) {
       issues.push(`log-web direct link ${lk.id} must target ${LOG_ENCLOSURE_ID}, not ${lk.to}`)
+    }
+    if ((lk.kind === "scoped-read" || lk.kind === "scoped-send") && lk.to === LOG_ENCLOSURE_ID) {
+      if (lk.scopeMode !== "wildcard" && lk.scopeMode !== "bundled-finite") {
+        issues.push(`portal link ${lk.id} must explicitly set scopeMode=wildcard|bundled-finite`)
+      }
+      const dirScope = lk.kind === "scoped-read" ? src?.scopeRead : src?.scopeSend
+      if (lk.scopeMode === "bundled-finite") {
+        if (!lk.bundledCount || lk.bundledCount <= 0) {
+          issues.push(`bundled-finite link ${lk.id} must carry positive bundledCount`)
+        }
+        if (dirScope === "all threads") {
+          issues.push(`bundled-finite link ${lk.id} contradicts all-threads scope on ${lk.from}`)
+        }
+      }
+      if (lk.scopeMode === "wildcard" && dirScope && dirScope !== "all threads") {
+        issues.push(`wildcard link ${lk.id} contradicts finite scope "${dirScope}" on ${lk.from}`)
+      }
     }
   }
   for (const obs of graph.observedTraffic) {

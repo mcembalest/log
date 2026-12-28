@@ -395,6 +395,81 @@ describe("mesh-layout", () => {
     expect(g.principals.length).toBe(0)
   })
 
+  test("keeps finite-seven and hidden-finite bundles visibly distinct from wildcard and web grants on LOG_ENCLOSURE_ID", () => {
+    const snap: MeshSnapshot = {
+      at: 1_700_000_000_000,
+      lastEntryId: 100,
+      organs: {
+        log: 10,
+        ui: 20,
+        todos: 30,
+        workers: 40,
+        artifacts: 50,
+        memory: 60,
+        ref: 70,
+        usage: 80,
+        mesh: 90,
+      },
+      clients: [
+        // 7 visible interior targets (excludes 70, 80, 90) -> bundles on overview, expands to exact 7 on focus
+        { id: "finite-seven", threads: [1, 10, 20, 30, 40, 50, 60], send: [1, 10, 20, 30, 40, 50, 60], readOnly: false },
+        // 2 non-visible sub-thread targets -> bundles on overview, never wildcard
+        { id: "finite-hidden", threads: [9991, 9992], send: [], readOnly: true },
+        // True wildcard client -> all threads
+        { id: "wildcard-client", threads: [], send: [], readOnly: false, allThreads: true, allSend: true },
+      ],
+      events: [],
+    }
+    const g = buildMeshGraph(snap, {}, null)
+
+    expect(auditBoundaryInvariants(g)).toEqual([])
+
+    const f7Node = g.byId.get("finite-seven")
+    expect(f7Node?.sub).toBe("7 threads")
+    expect(f7Node?.scopeRead).toBe("read 7 threads")
+    expect(f7Node?.scopeSend).toBe("send 7 threads")
+    const f7Read = g.links.find((l) => l.from === "finite-seven" && l.kind === "scoped-read")
+    const f7Send = g.links.find((l) => l.from === "finite-seven" && l.kind === "scoped-send")
+    expect(f7Read?.to).toBe(LOG_ENCLOSURE_ID)
+    expect(f7Read?.scopeMode).toBe("bundled-finite")
+    expect(f7Read?.bundledCount).toBe(7)
+    expect([...(f7Read?.bundledTargets ?? [])].sort()).toEqual(["1", "10", "20", "30", "40", "50", "60"])
+    expect(f7Read?.bundledTargets).not.toContain("70")
+    expect(f7Read?.bundledTargets).not.toContain("80")
+    expect(f7Read?.bundledTargets).not.toContain("90")
+    expect(f7Send?.scopeMode).toBe("bundled-finite")
+    expect(f7Send?.bundledCount).toBe(7)
+
+    const fhNode = g.byId.get("finite-hidden")
+    expect(fhNode?.sub).toBe("2 threads (ro)")
+    const fhRead = g.links.find((l) => l.from === "finite-hidden" && l.kind === "scoped-read")
+    expect(fhRead?.to).toBe(LOG_ENCLOSURE_ID)
+    expect(fhRead?.scopeMode).toBe("bundled-finite")
+    expect(fhRead?.bundledCount).toBe(2)
+    expect(fhRead?.bundledTargets).toEqual([])
+    expect(g.links.find((l) => l.from === "finite-hidden" && l.kind === "scoped-send")).toBeUndefined()
+
+    const wcNode = g.byId.get("wildcard-client")
+    expect(wcNode?.sub).toBe("all threads")
+    const wcRead = g.links.find((l) => l.from === "wildcard-client" && l.kind === "scoped-read")
+    const wcSend = g.links.find((l) => l.from === "wildcard-client" && l.kind === "scoped-send")
+    expect(wcRead?.to).toBe(LOG_ENCLOSURE_ID)
+    expect(wcRead?.scopeMode).toBe("wildcard")
+    expect(wcRead?.bundledTargets).toBeUndefined()
+    expect(wcSend?.scopeMode).toBe("wildcard")
+
+    const webLink = g.links.find((l) => l.from === LOG_WEB_ID && l.kind === "direct")
+    expect(webLink?.to).toBe(LOG_ENCLOSURE_ID)
+    expect(g.byId.get(LOG_WEB_ID)?.sub).toBe("all threads")
+
+    // Tampering a finite-bundled link into wildcard is caught by auditBoundaryInvariants.
+    const tampered = {
+      ...g,
+      links: g.links.map((l) => (l.from === "finite-seven" && l.kind === "scoped-read" ? { ...l, scopeMode: "wildcard" as const } : l)),
+    }
+    expect(auditBoundaryInvariants(tampered).some((m) => m.includes("contradicts finite scope"))).toBe(true)
+  })
+
   test("formats scope labels cleanly without middot chains", () => {
     expect(formatScope([1, 2], [2], false)).toEqual({ read: "read #1, #2", send: "send #2" })
     expect(formatScope([1, 2, 3, 4], [], true)).toEqual({ read: "read 4 threads", send: "read-only" })
