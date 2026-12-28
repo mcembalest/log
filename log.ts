@@ -12,7 +12,7 @@ import { extname, join, normalize } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { createRegistry, defineExtension, defineTool, Harness, LiveDoc, section } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, defineTool, Harness, InboxDoc, LiveDoc, section } from "@earendil-works/pi-durable";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
@@ -24,7 +24,7 @@ import { compactionHook, compactionText, handoffTool, threadTodos } from "./harn
 import { createFailoverController, resolveModelChoice } from "./harness/failover.ts";
 import { createSignalBroker } from "./harness/signals.ts";
 import { viewHook } from "./harness/view.ts";
-import { mailer } from "./harness/mail.ts";
+import { mailer, pendingMail } from "./harness/mail.ts";
 import { incidentTool } from "./memory/incident.ts";
 import { standingForPrompt, standingSection, standingTool } from "./memory/standing.ts";
 import { keysSection, keysTool, openKeys } from "./memory/keys.ts";
@@ -35,9 +35,9 @@ import { observe } from "./server/observe.ts";
 import { createMeshStream } from "./server/mesh-stream.ts";
 import { openRecall, withRecall } from "./memory/recall.ts";
 import { dispatchFeedback } from "./server/dispatch.ts";
-import { senderScope, submitOnce } from "./server/nonce.ts";
+import { checkSubmitted, senderScope, submitOnce } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
-import { cuttable, steerQueued } from "./server/steer.ts";
+import { cancelQueued, conversationCutter, cuttable, findQueuedItem, queueSignature, steerQueued, switchQueuedMode } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
 import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
@@ -88,7 +88,7 @@ import { makeDecisionClassifier } from "./harness/google-decisions.ts";
 import { authPath, credentials, modelName, MODELS, piAdapters } from "./harness/models.ts";
 import { bashCap, codemodeMaxOutputTokens, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe, sys1Description } from "./harness/codemode.ts";
 import { frozenSection, harnessText, latentText, memoryText, preambleText, rexcelText, threadShellEnv, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
-import { EVENT, excerpt, sender, USER, userInput } from "./server/inputs.ts";
+import { EVENT, excerpt, normalizeWhenBusy, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, initialTurns, recent, text, toMessage } from "./server/messages.ts";
 import { startFlow } from "./usage/daily-flow.ts";
 import { body, buildId, json, readBuilt, send, TYPES } from "./server/http.ts";
@@ -268,7 +268,7 @@ try {
 	console.log(`log: agy plugin not written: ${e.message}`);
 }
 recordQuota(models); // Anthropic rate-limit headers onto each request span (quota.ts); before cuttable, so compaction calls count
-const cut = cuttable(models); // lets a steer cut the answer streaming now (steer.ts)
+const cutSession = cuttable(models); // lets a steer cut only that conversation's streaming answer (steer.ts)
 const registry = createRegistry();
 const images = await createNodePiImages(), llmQuery = createLlmQuery({ isTripped: (p) => failover?.isTripped(p) ?? false });
 for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }), maxOutputTokens: codemodeMaxOutputTokens(), maxConcurrentModelCalls: codemodeModelConcurrency(), globals: [llmQuery.global] }), sys1Description, llmQuery.extension()]) registry.install(e);
@@ -371,6 +371,7 @@ const settings = { compaction, stream };
 var tel = await openTelemetry(`${home}/telemetry.sqlite`, { capabilitiesOf: (p) => harnesses.capabilitiesOf(p), billingOf: (x) => harnesses.billingOf(x), logDbPath: dbPath });
 export const harness = await Harness.open(storage, { models, registry, settings, env: envFor, telemetry: tel.telemetry }, ctx);
 harnessRef = harness;
+const cut = conversationCutter(harness, cutSession, ctx);
 neonRunning = async (thread) => (await harness.snapshot(LiveDoc, Number(thread), ctx))?.run !== undefined;
 // The Session's failure, the moment it happens (pi-durable: `failed` rejects then), and a 5 s look at it besides.
 harness.failed.catch((e) => heal("session failed", e));
@@ -464,6 +465,7 @@ let lastEntry = 0; // the newest entry folded in
 const toolEntries = new Map(); // tool call id -> { call, result } entry ids
 let lastUsage; // the newest answer's usage, unless a compaction came after it (the startup check below)
 let queue = [];
+let queueSig = "";
 let live = { busy: false, text: "", thinking: "" };
 let restarting = false; // /api/restart is exiting
 // Web Push to the Home Screen app, for each new gate (push.ts).
@@ -527,7 +529,11 @@ const update = async (value) => {
 		lastActivity = Date.now();
 	}
 	const nextQueue = queueOf(value);
-	if (JSON.stringify(nextQueue) !== JSON.stringify(queue)) broadcast({ type: "queue", queue: nextQueue });
+	const nextSig = queueSignature(nextQueue);
+	if (nextSig !== queueSig) {
+		queueSig = nextSig;
+		broadcast({ type: "queue", queue: nextQueue });
+	}
 	queue = nextQueue;
 };
 let viewReady = false; // past the history read: entries from here on are new
@@ -575,20 +581,26 @@ function onAnswer(entry) {
 
 // Act on a Steer click: promote a queued follow-up to steer (or keep an already-queued steer in place),
 // then interrupt the run's current step (a running tool call or streaming answer) so it places immediately.
-const steer = async (id) => {
-	const item = inbox(viewValue).find((i) => i.id === id);
-	await steerQueued({
+const steerMain = async (req, itemId, nonce) => {
+	const idemp = { scope: "steer", sender: senderScope(req), nonce, payload: { item: itemId }, ctx };
+	const seen = await checkSubmitted(root, idemp);
+	if (seen === "conflict") return "conflict";
+	if (seen === "duplicate") return "duplicate";
+	const inboxDoc = await harness.snapshot(InboxDoc, root.id, ctx).catch(() => undefined);
+	const item = findQueuedItem(inboxDoc, itemId);
+	return steerQueued({
 		item,
 		harness,
 		conversationId: root.id,
 		ctx,
-		resubmit: (queued) => {
+		resubmit: async (queued) => {
 			// Keeps the original send time; an item queued before inputs were stamped is stamped now.
 			const input = queued.entry ? { type: "input", content: queued.content, entry: queued.entry } : userInput(text(queued));
-			return root.submit({ ...input, whenBusy: "steer" }, ctx);
+			const sub = await submitOnce(root, { ...input, whenBusy: "steer" }, idemp);
+			return sub.status === "conflict" ? "conflict" : "ok";
 		},
-		getLive: () => liveValue,
-		cut,
+		getLive: () => harness.snapshot(LiveDoc, root.id, ctx).catch(() => liveValue),
+		cut: () => cut(root.id),
 	});
 };
 
@@ -648,14 +660,15 @@ let refTrace; // GET /api/mentions and GET /api/ref/provenance, made on first us
 // Artifacts' list, threads, frames and bundle (artifacts.ts); a thread's input is stamped like log's, its reply
 // resolved within the thread's own messages, and its queue shaped like log's.
 export const artifacts = await startArtifacts({
-	harness, root, ctx, dir, home, toMessage, queueOf, leanSections: liveSections,
+	harness, root, ctx, dir, home, toMessage, queueOf, leanSections: liveSections, cut,
+	deliverMail: (id) => mail.deliverNow(id),
 	onStop: (id) => harnesses.stop(id),
 	onLive: (id, next) => meshStream.pushThinking(id, next.thinking, next.busy),
-	input: async (req, { text: raw, images: srcs, replyTo, via }, thread = [], id) => {
+	input: async (req, { text: raw, images: srcs, replyTo, via, whenBusy }, thread = [], id) => {
 		const t = typeof raw === "string" ? raw.trim() : "";
 		const images = await imagesFor(srcs, media);
 		const docs = await filesFor(srcs, media);
-		return recalled(t || images.length || docs.length ? userInput(t, await sender(req), Date.now(), replyTarget(replyTo, thread), images, docs, via === "card" ? "card" : undefined) : undefined, id);
+		return recalled(t || images.length || docs.length ? userInput(t, await sender(req), Date.now(), replyTarget(replyTo, thread), images, docs, via === "card" ? "card" : undefined, normalizeWhenBusy(whenBusy)) : undefined, id);
 	},
 });
 
@@ -1050,15 +1063,16 @@ const serve = async (req, res) => {
 	if (url.pathname === "/api/send" && req.method === "POST") {
 		// With dryRun it answers the input it would submit (images as their size), and submits nothing.
 		// via "card": from a live block, after the user's click in it (App.tsx LiveBlock); marked for the model and kept on the
-		// entry (userInput).
-		const { text: raw, replyTo, images: srcs, dryRun, nonce, via: how } = JSON.parse(await body(req));
+		// entry (userInput). whenBusy defaults to "steer" (8c0bdaa); pass "followUp" to wait until the current answer ends.
+		const { text: raw, replyTo, images: srcs, dryRun, nonce, via: how, whenBusy: rawBusy } = JSON.parse(await body(req));
 		const via = how === "card" ? "card" : undefined;
+		const whenBusy = normalizeWhenBusy(rawBusy);
 		const input = typeof raw === "string" ? raw.trim() : "";
 		const images = await imagesFor(srcs, media);
 		const docs = await filesFor(srcs, media);
 		if (!input && !images.length && !docs.length) return res.writeHead(204).end();
-		const idemp = { scope: "send", sender: senderScope(req), nonce, payload: { text: input, replyTo: replyTo ?? null, images: srcs ?? [], via: via ?? null } };
-		const draft = await recalled(userInput(input, await sender(req), Date.now(), replyTarget(replyTo), images, docs, via), root.id);
+		const idemp = { scope: "send", sender: senderScope(req), nonce, payload: { text: input, replyTo: replyTo ?? null, images: srcs ?? [], via: via ?? null, ...(whenBusy !== "steer" && { whenBusy }) } };
+		const draft = await recalled(userInput(input, await sender(req), Date.now(), replyTarget(replyTo), images, docs, via, whenBusy), root.id);
 		if (dryRun) {
 			const content = typeof draft.content === "string" ? draft.content : draft.content.map((c) => (c.type === "image" ? { type: "image", mimeType: c.mimeType, bytes: c.data.length } : c));
 			return json(req, res, { content, entry: draft.entry });
@@ -1080,10 +1094,51 @@ const serve = async (req, res) => {
 	}
 	if (await configApi(req, res, url)) return; // every setting (server/config.ts), the contact card's
 	if (url.pathname === "/api/steer" && req.method === "POST") {
-		const { id } = JSON.parse(await body(req));
-		await steer(id);
+		const { id, nonce } = JSON.parse((await body(req)) || "{}");
+		if (id === undefined || id === null || id === "") return void res.writeHead(400, { "content-type": "application/json" }).end('{"error":"missing id"}');
+		const outcome = await steerMain(req, id, nonce);
+		if (outcome === "not_found") return void res.writeHead(404).end();
+		if (outcome === "conflict") return void res.writeHead(409).end();
 		res.writeHead(204).end();
 		return;
+	}
+	if (url.pathname === "/api/queue/cancel" && req.method === "POST") {
+		const { id } = JSON.parse((await body(req)) || "{}");
+		if (id === undefined || id === null || id === "") return void res.writeHead(400, { "content-type": "application/json" }).end('{"error":"missing id"}');
+		const out = await cancelQueued({ itemId: id, harness, conversationId: root.id, ctx });
+		if (out.status !== "cancelled") return void res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ ok: false, error: out.status }));
+		return json(req, res, { ok: true, ...out.item });
+	}
+	if (url.pathname === "/api/queue/mode" && req.method === "POST") {
+		const { id, mode, nonce } = JSON.parse((await body(req)) || "{}");
+		if (id === undefined || id === null || id === "" || (mode !== "steer" && mode !== "followUp")) {
+			return void res.writeHead(400, { "content-type": "application/json" }).end('{"error":"invalid id or mode"}');
+		}
+		const idemp = { scope: "queue-mode", sender: senderScope(req), nonce, payload: { item: id, mode }, ctx };
+		const seen = await checkSubmitted(root, idemp);
+		if (seen === "conflict") return void res.writeHead(409, { "content-type": "application/json" }).end('{"ok":false,"error":"conflict"}');
+		if (seen === "duplicate") return json(req, res, { ok: true, id, mode, duplicate: true });
+		const out = await switchQueuedMode({
+			itemId: id,
+			mode,
+			harness,
+			conversationId: root.id,
+			ctx,
+			resubmit: async (queued, nextMode) => {
+				const input = queued.entry ? { type: "input", content: queued.content, entry: queued.entry } : userInput(text(queued));
+				const sub = await submitOnce(root, { ...input, whenBusy: nextMode }, idemp);
+				return sub.status === "conflict" ? "conflict" : "ok";
+			},
+		});
+		if (out.status === "not_found" || out.status === "already_placed") {
+			return void res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ ok: false, error: out.status }));
+		}
+		if (out.status === "conflict") return void res.writeHead(409, { "content-type": "application/json" }).end('{"ok":false,"error":"conflict"}');
+		return json(req, res, { ok: true, id: out.id, mode: out.mode, ...(out.status === "unchanged" && { unchanged: true }) });
+	}
+	if (url.pathname === "/api/mail/deliver" && req.method === "POST") {
+		const delivered = await mail.deliverNow(root.id);
+		return json(req, res, { ok: true, delivered, pendingMail: pendingMail(root.id, home) });
 	}
 	if (url.pathname === "/api/compact" && req.method === "POST") {
 		// Answers once the compaction has started; it is placed when log is next idle. If one is already going, its

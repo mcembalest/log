@@ -9,7 +9,7 @@ import { createRegistry, defineExtension, defineTool, Harness, InboxDoc, LiveDoc
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { userInput } from "../server/inputs.ts";
 import { submitOnce } from "../server/nonce.ts";
-import { cuttable, interrupt, steerQueued } from "../server/steer.ts";
+import { conversationCutter, cuttable, interrupt, steerQueued } from "../server/steer.ts";
 
 const TEST_MODEL = {
 	id: "mock-1",
@@ -114,7 +114,7 @@ test("in-flight steer during active tool call survives server restart with singl
 				};
 			};
 			models.completeSimple = async () => mkAssistant([{ type: "text", text: "summary" }], "stop");
-			const cut = cuttable(models);
+			const cutSession = cuttable(models);
 			const registry = createRegistry();
 			registry.install(
 				defineExtension({
@@ -150,10 +150,11 @@ test("in-flight steer during active tool call survives server restart with singl
 			const h = await Harness.open(await openNodeSqliteStorage(dbPath), { models, registry }, ctx);
 			h.resume();
 			const root = await h.root(ctx);
+			const cut = conversationCutter(h, cutSession, ctx);
 			if (phase === "before") {
 				await root.configure({ model: { provider: TEST_MODEL.provider, modelId: TEST_MODEL.id } }, ctx);
 			}
-			return { h, root, cut, calls };
+			return { h, root, cut: () => cut(root.id), calls };
 		};
 
 		// Phase 1: Goal A enters slow_work, then an in-flight steer B is submitted before restart.
@@ -283,14 +284,15 @@ test("follow-up promoted to steer during streaming generation survives restart a
 				};
 			};
 			models.completeSimple = async () => mkAssistant([{ type: "text", text: "summary" }], "stop");
-			const cut = cuttable(models);
+			const cutSession = cuttable(models);
 			const h = await Harness.open(await openNodeSqliteStorage(dbPath), { models, registry: createRegistry() }, ctx);
 			h.resume();
 			const root = await h.root(ctx);
+			const cut = conversationCutter(h, cutSession, ctx);
 			if (phase === "before") {
 				await root.configure({ model: { provider: TEST_MODEL.provider, modelId: TEST_MODEL.id } }, ctx);
 			}
-			return { h, root, cut };
+			return { h, root, cut: () => cut(root.id) };
 		};
 
 		// Phase 1: Turn A starts streaming; a followUp is queued and promoted to steer via cut()+interrupt().
@@ -415,7 +417,7 @@ test("in-flight steer interrupting a running tool via interrupt() survives immed
 				};
 			};
 			models.completeSimple = async () => mkAssistant([{ type: "text", text: "summary" }], "stop");
-			const cut = cuttable(models);
+			const cutSession = cuttable(models);
 			const registry = createRegistry();
 			registry.install(
 				defineExtension({
@@ -455,10 +457,11 @@ test("in-flight steer interrupting a running tool via interrupt() survives immed
 			const h = await Harness.open(await openNodeSqliteStorage(dbPath), { models, registry }, ctx);
 			h.resume();
 			const root = await h.root(ctx);
+			const cut = conversationCutter(h, cutSession, ctx);
 			if (phase === "before") {
 				await root.configure({ model: { provider: TEST_MODEL.provider, modelId: TEST_MODEL.id } }, ctx);
 			}
-			return { h, root, cut };
+			return { h, root, cut: () => cut(root.id) };
 		};
 
 		const s1 = await makeHarness("before");
@@ -545,7 +548,7 @@ test("steerQueued interrupts immediately for already-queued mode:'steer' userInp
 			};
 		};
 		models.completeSimple = async () => mkAssistant([{ type: "text", text: "summary" }], "stop");
-		const cut = cuttable(models);
+		const cutSession = cuttable(models);
 		const registry = createRegistry();
 		registry.install(
 			defineExtension({
@@ -583,6 +586,7 @@ test("steerQueued interrupts immediately for already-queued mode:'steer' userInp
 
 		const h = await Harness.open(await openNodeSqliteStorage(dbPath), { models, registry }, ctx);
 		h.resume();
+		const cut = conversationCutter(h, cutSession, ctx);
 		try {
 			const root = await h.root(ctx);
 			await root.configure({ model: { provider: TEST_MODEL.provider, modelId: TEST_MODEL.id } }, ctx);
@@ -608,7 +612,7 @@ test("steerQueued interrupts immediately for already-queued mode:'steer' userInp
 					ctx,
 					resubmit: async () => "ok",
 					getLive: () => h.snapshot(LiveDoc, root.id, ctx),
-					cut,
+					cut: () => cut(root.id),
 				}),
 				"not_found",
 			);
@@ -624,7 +628,7 @@ test("steerQueued interrupts immediately for already-queued mode:'steer' userInp
 					return "ok";
 				},
 				getLive: () => h.snapshot(LiveDoc, root.id, ctx),
-				cut,
+				cut: () => cut(root.id),
 			});
 			assert.equal(outcome, "interrupted");
 			assert.equal(resubmitCalls, 0);

@@ -2556,12 +2556,12 @@ conversation, several are read and written synchronously before the Session open
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/state.ts">View source ↗</a></article>
 <article>
   <h2 id="server/steer.ts"><a href="#server/steer.ts">server/steer.ts</a></h2>
-  <p>Steering at once. Pi Durable places a steer only after the current tool round, and aborting the run's generation
-task ends the run, so log interrupts just the step in progress instead:
+  <p>Steering &amp; queue control. Pi Durable places a steer only after the current tool round, and aborting the run's
+generation task ends the run, so log interrupts just the step in progress instead:
 - a running tool call is aborted as its own task; the model sees an aborted result and the round ends at once;
 - a streaming answer is cut: the stream ends early and is handed back as a finished answer of what had streamed
   (text only), so the run's final boundary places the steer and the next run starts with it.</p>
-  <details><summary>Exports (4)</summary><code>cuttable</code> <code>interrupt</code> <code>SteerQueuedResult</code> <code>steerQueued</code></details>
+  <details><summary>Exports (15)</summary><code>CutBySession</code> <code>CutConversation</code> <code>cuttable</code> <code>conversationCutter</code> <code>interrupt</code> <code>SteerQueuedResult</code> <code>steerQueued</code> <code>queueSignature</code> <code>findQueuedItem</code> <code>RecalledQueuedItem</code> <code>recallQueuedItem</code> <code>CancelQueuedResult</code> <code>cancelQueued</code> <code>SwitchQueuedModeResult</code> <code>switchQueuedMode</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/steer.ts">View source ↗</a></article>
 <article>
   <h2 id="server/tailnet.ts"><a href="#server/tailnet.ts">server/tailnet.ts</a></h2>

@@ -1,20 +1,38 @@
-// Steering at once. Pi Durable places a steer only after the current tool round, and aborting the run's generation
-// task ends the run, so log interrupts just the step in progress instead:
+// Steering & queue control. Pi Durable places a steer only after the current tool round, and aborting the run's
+// generation task ends the run, so log interrupts just the step in progress instead:
 // - a running tool call is aborted as its own task; the model sees an aborted result and the round ends at once;
 // - a streaming answer is cut: the stream ends early and is handed back as a finished answer of what had streamed
 //   (text only), so the run's final boundary places the steer and the next run starts with it.
+import { InboxDoc, ProviderDoc } from "@earendil-works/pi-durable";
+import type { BusyMode } from "./inputs.ts";
 
-// Wrap models.streamSimple so the current generation can be cut. Pi's completeSimple (compaction summaries) also goes
-// through streamSimple, so it is pointed at the unwrapped one: a steer must never cut a summary. Returns cut().
-export const cuttable = (models: any): (() => boolean) => {
-	const streams = new Set<AbortController>();
+export type CutBySession = (sessionId: string | undefined) => boolean;
+export type CutConversation = (conversationId: number) => Promise<boolean>;
+
+// Wrap models.streamSimple so a single conversation's current generation can be cut without touching other threads or
+// non-conversation model calls (such as tools.llm_query, which pass no sessionId). Pi's completeSimple (compaction
+// summaries) is pointed at the unwrapped streamSimple so a steer never cuts a summary.
+// Returns cut(sessionId), which fails closed (aborts nothing) when sessionId is missing.
+export const cuttable = (models: any): CutBySession => {
+	const streams = new Map<string, Set<AbortController>>();
 	const streamSimple = models.streamSimple.bind(models);
-	models.completeSimple = (model: any, context: any, options?: any) => streamSimple(model, context, options).result(); // summaries are never cut (a cut would truncate one)
+	models.completeSimple = (model: any, context: any, options?: any) => streamSimple(model, context, options).result();
 	models.streamSimple = (model: any, context: any, options?: any) => {
+		const sid = typeof options?.sessionId === "string" && options.sessionId ? options.sessionId : undefined;
+		if (!sid) return streamSimple(model, context, options);
 		const cut = new AbortController();
 		const signal = options?.signal ? AbortSignal.any([options.signal, cut.signal]) : cut.signal;
 		const events = streamSimple(model, context, { ...options, signal });
-		streams.add(cut);
+		let set = streams.get(sid);
+		if (!set) {
+			set = new Set();
+			streams.set(sid, set);
+		}
+		set.add(cut);
+		const cleanup = () => {
+			set!.delete(cut);
+			if (set!.size === 0) streams.delete(sid);
+		};
 		return {
 			[Symbol.asyncIterator]: () => events[Symbol.asyncIterator](),
 			result: async () => {
@@ -25,26 +43,52 @@ export const cuttable = (models: any): (() => boolean) => {
 					const { errorMessage: _errorMessage, ...rest } = message;
 					return { ...rest, stopReason: "stop", content: message.content.filter((c: any) => c.type === "text") };
 				} finally {
-					streams.delete(cut);
+					cleanup();
 				}
 			},
 		};
 	};
-	return () => {
-		for (const cut of streams) cut.abort();
-		return streams.size > 0;
+	return (sessionId: string | undefined): boolean => {
+		if (!sessionId) return false;
+		const set = streams.get(sessionId);
+		if (!set || set.size === 0) return false;
+		for (const cut of [...set]) cut.abort();
+		return true;
+	};
+};
+
+// Resolve conversationId -> pi.provider sessionId (cached once observed; forks get a new conversationId) and cut only
+// that conversation's active stream(s). Fails closed when the conversation has no persisted provider session yet.
+export const conversationCutter = (
+	harness: any,
+	cutSession: CutBySession,
+	ctx: any,
+): CutConversation => {
+	const sessions = new Map<number, string>();
+	return async (conversationId: number): Promise<boolean> => {
+		let sid = sessions.get(conversationId);
+		if (!sid) {
+			sid = (await harness.snapshot(ProviderDoc, conversationId, ctx).catch(() => undefined))?.sessionId;
+			if (sid) sessions.set(conversationId, sid);
+		}
+		return cutSession(sid);
 	};
 };
 
 // Interrupt the current step of the run in `live` (the pi.live doc): abort its running tool calls, or cut its
 // generation. Returns what it interrupted.
-export const interrupt = async (harness: any, live: any, cut: () => boolean, ctx: any): Promise<"tools" | "generation" | undefined> => {
+export const interrupt = async (
+	harness: any,
+	live: any,
+	cut: () => boolean | Promise<boolean>,
+	ctx: any,
+): Promise<"tools" | "generation" | undefined> => {
 	const tools = (live?.tools ?? []).filter((slot: any) => slot.taskId !== undefined && slot.status !== "done");
 	if (tools.length > 0) {
 		await Promise.all(tools.map((slot: any) => harness.abortTask(slot.taskId, ctx)));
 		return "tools";
 	}
-	if (live?.run !== undefined && cut()) return "generation";
+	if (live?.run !== undefined && (await cut())) return "generation";
 	return undefined;
 };
 
@@ -61,7 +105,7 @@ export const steerQueued = async (opts: {
 	ctx: any;
 	resubmit: (item: any) => Promise<"conflict" | unknown>;
 	getLive: () => Promise<any> | any;
-	cut: () => boolean;
+	cut: () => boolean | Promise<boolean>;
 }): Promise<SteerQueuedResult> => {
 	const { item, harness, conversationId, ctx, resubmit, getLive, cut } = opts;
 	if (!item || (item.mode !== "followUp" && item.mode !== "steer")) return "not_found";
@@ -71,4 +115,95 @@ export const steerQueued = async (opts: {
 	}
 	await interrupt(harness, await getLive(), cut, ctx);
 	return "interrupted";
+};
+
+// Lightweight structural signature for diffing a conversation's queue on watch ticks without serializing full bodies.
+export const queueSignature = (
+	items: ReadonlyArray<{ id: number | string; mode?: string; text?: string; replyTo?: unknown; images?: unknown[] }>,
+): string =>
+	items
+		.map(
+			(q) =>
+				`${q.id}:${q.mode ?? ""}:${typeof q.text === "string" ? q.text.length : 0}:${Array.isArray(q.images) ? q.images.length : 0}:${q.replyTo ? 1 : 0}`,
+		)
+		.join("|");
+
+export const findQueuedItem = (inbox: { items?: any[] } | undefined, itemId: number | string): any | undefined =>
+	(inbox?.items ?? []).find(
+		(i: any) => (i.mode === "steer" || i.mode === "followUp") && (i.id === itemId || String(i.id) === String(itemId)),
+	);
+
+const rawText = (item: any): string =>
+	typeof item?.content === "string"
+		? item.content
+		: (item?.content ?? []).flatMap((c: any) => (c?.type === "text" ? [String(c.text ?? "")] : [])).join("");
+
+export type RecalledQueuedItem = {
+	id: number | string;
+	mode: BusyMode;
+	text: string;
+	replyTo?: any;
+	images?: string[];
+	event?: boolean;
+	by?: string;
+};
+
+export const recallQueuedItem = (item: any): RecalledQueuedItem => {
+	const kind = item?.entry?.kind;
+	const data = kind === "log.user" || kind === "log.event" || kind === "log.third" ? item.entry.data : undefined;
+	return {
+		id: item.id,
+		mode: item.mode === "followUp" ? "followUp" : "steer",
+		text: data && typeof data.text === "string" ? data.text : rawText(item),
+		...(data?.replyTo && { replyTo: data.replyTo }),
+		...(Array.isArray(data?.images) && data.images.length ? { images: data.images } : {}),
+		...(kind === "log.event" && { event: true }),
+		...(kind === "log.third" && data?.by && { by: data.by }),
+	};
+};
+
+export type CancelQueuedResult =
+	| { status: "cancelled"; item: RecalledQueuedItem }
+	| { status: "not_found" }
+	| { status: "already_placed" };
+
+// Withdraw a queued item directly from InboxDoc without hydrating a full transcript watch.
+export const cancelQueued = async (opts: {
+	itemId: number | string;
+	harness: any;
+	conversationId: number;
+	ctx: any;
+}): Promise<CancelQueuedResult> => {
+	const { itemId, harness, conversationId, ctx } = opts;
+	const inbox = await harness.snapshot(InboxDoc, conversationId, ctx).catch(() => undefined);
+	const item = findQueuedItem(inbox, itemId);
+	if (!item) return { status: "not_found" };
+	if ((await harness.abortSubmission(item.id, ctx, conversationId)) !== "aborted") return { status: "already_placed" };
+	return { status: "cancelled", item: recallQueuedItem(item) };
+};
+
+export type SwitchQueuedModeResult =
+	| { status: "switched"; id: number | string; mode: BusyMode }
+	| { status: "unchanged"; id: number | string; mode: BusyMode }
+	| { status: "not_found" }
+	| { status: "already_placed" }
+	| { status: "conflict" };
+
+// Switch a queued item between "steer" and "followUp" without interrupting the running generation or tool round.
+export const switchQueuedMode = async (opts: {
+	itemId: number | string;
+	mode: BusyMode;
+	harness: any;
+	conversationId: number;
+	ctx: any;
+	resubmit: (item: any, mode: BusyMode) => Promise<"conflict" | unknown>;
+}): Promise<SwitchQueuedModeResult> => {
+	const { itemId, mode, harness, conversationId, ctx, resubmit } = opts;
+	const inbox = await harness.snapshot(InboxDoc, conversationId, ctx).catch(() => undefined);
+	const item = findQueuedItem(inbox, itemId);
+	if (!item) return { status: "not_found" };
+	if (item.mode === mode) return { status: "unchanged", id: item.id, mode };
+	if ((await harness.abortSubmission(item.id, ctx, conversationId)) !== "aborted") return { status: "already_placed" };
+	if ((await resubmit(item, mode)) === "conflict") return { status: "conflict" };
+	return { status: "switched", id: item.id, mode };
 };
