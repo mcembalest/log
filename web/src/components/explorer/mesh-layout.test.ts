@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  auditBoundaryInvariants,
   buildMeshGraph,
   formatScope,
   formatTruthSummary,
@@ -174,8 +175,89 @@ describe("mesh-layout", () => {
 
     // Explicitly scoped client stays strictly scoped (zero access broadening).
     expect(gObserved.links.some((l) => l.from === "scoped-ro" && l.to === "1" && l.kind === "scoped-read")).toBe(true)
+    expect(gObserved.links.some((l) => l.from === "scoped-ro" && l.to === "90" && l.kind === "scoped-read")).toBe(true)
     expect(gObserved.links.some((l) => l.from === "scoped-ro" && l.to === LOG_ENCLOSURE_ID)).toBe(false)
     expect(gObserved.links.some((l) => l.from === "scoped-ro" && l.kind === "scoped-send")).toBe(false)
+    expect(auditBoundaryInvariants(gObserved)).toEqual([])
+  })
+
+  test("preserves all exact endpoints for multi-thread narrow grants and isolates per-thread observed traffic overlay", () => {
+    const snap: MeshSnapshot = {
+      at: 1_700_000_000_000,
+      lastEntryId: 260,
+      organs: { log: 10, ui: 20, mesh: 90 },
+      clients: [
+        // Multi-thread narrow grant: must emit exact endpoints for all granted read/send targets (never collapse to one exclusive organ).
+        { id: "narrow-multi", threads: [1, 10, 90], send: [10, 90], readOnly: false },
+        // Wildcard grant: routes to whole Log enclosure portal.
+        { id: "wild-admin", threads: [], send: [], readOnly: false, allThreads: true, allSend: true },
+      ],
+      events: [],
+    }
+    const sheaf: SheafData = {
+      since: 0,
+      now: 1_700_000_000_000,
+      days: 7,
+      root: 1,
+      nodes: [
+        { id: 1, title: "Main", home: null, room: true, state: "idle", turns: [], turnCount: 5, usd: 0.2, lastAt: 1, openTodos: 0, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+        { id: 10, title: "Log", home: 1, room: false, state: "idle", turns: [], turnCount: 4, usd: 0.1, lastAt: 1, openTodos: 0, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+        { id: 20, title: "UI", home: 1, room: false, state: "idle", turns: [], turnCount: 3, usd: 0.1, lastAt: 1, openTodos: 0, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+        { id: 90, title: "Mesh", home: 1, room: false, state: "idle", turns: [], turnCount: 1, usd: 0.1, lastAt: 1, openTodos: 0, gates: 0, queuedMail: 0, runningWorkers: 0, waits: 0 },
+      ],
+      workers: [],
+      edges: [],
+      clients: [
+        {
+          id: "log-web",
+          label: "Log web",
+          kind: "web",
+          status: "connected",
+          readOnly: false,
+          threads: [1, 10, 20, 90],
+          send: [1, 10, 20, 90],
+          evidence: [
+            { thread: 1, count: 9, lastAt: 1_700_000_000_000 },
+            { thread: 20, count: 3, lastAt: 1_700_000_000_000 },
+          ],
+          lastAt: 1_700_000_000_000,
+          eventCount: 12,
+        },
+        {
+          id: "wild-admin",
+          label: "wild-admin",
+          kind: "mcp",
+          status: "connected",
+          readOnly: false,
+          threads: [1, 10, 20, 90],
+          send: [1, 10, 20, 90],
+          evidence: [{ thread: 10, count: 6, lastAt: 1_700_000_000_000 }],
+          lastAt: 1_700_000_000_000,
+          eventCount: 6,
+        },
+      ],
+      counts: { states: { running: 0, gated: 0, blocked: 0, idle: 4, muted: 0 }, truths: { incorporated: 0, read: 0, submitted: 0, queued: 0, unknown: 0 }, activeWorkers: 0, clients: 2 },
+    }
+
+    const g = buildMeshGraph(snap, {}, sheaf)
+    expect(auditBoundaryInvariants(g)).toEqual([])
+
+    const narrowReads = g.links.filter((l) => l.from === "narrow-multi" && l.kind === "scoped-read").map((l) => l.to).sort()
+    const narrowSends = g.links.filter((l) => l.from === "narrow-multi" && l.kind === "scoped-send").map((l) => l.to).sort()
+    expect(narrowReads).toEqual(["1", "10", "90"])
+    expect(narrowSends).toEqual(["10", "90"])
+
+    expect(g.links.filter((l) => l.from === "wild-admin" && l.kind === "scoped-read").map((l) => l.to)).toEqual([LOG_ENCLOSURE_ID])
+    expect(g.links.filter((l) => l.from === "wild-admin" && l.kind === "scoped-send").map((l) => l.to)).toEqual([LOG_ENCLOSURE_ID])
+
+    // Per-thread observed traffic lives strictly in observedTraffic (separate from authorization links, never attributed to devices).
+    expect(g.observedTraffic.map((o) => `${o.from}->${o.to}:${o.edgeCount}`).sort()).toEqual([
+      `${LOG_WEB_ID}->1:9`,
+      `${LOG_WEB_ID}->20:3`,
+      "wild-admin->10:6",
+    ])
+    expect(g.observedTraffic.every((o) => o.declared === false && o.kind === "observed")).toBe(true)
+    expect(g.observedTraffic.some((o) => o.from.startsWith("dev-"))).toBe(false)
   })
 
   test("preserves 4 distinct membrane states, attaches rooms/metrics from sheaf, and keeps read != incorporated", () => {
@@ -294,14 +376,14 @@ describe("mesh-layout", () => {
       expect(n.sub ?? "").not.toMatch(/\bpwa\b|loggpt|logclaude/i)
     }
 
-    // Read and send are always two separate paths on active RW grant.
-    const gptRead = g.links.filter((l) => l.from === "loggpt" && l.flowKind === "scoped-read")
-    const gptSend = g.links.filter((l) => l.from === "loggpt" && l.flowKind === "scoped-send")
-    expect(gptRead.length).toBe(1)
-    expect(gptSend.length).toBe(1)
+    // Read and send are always separate paths emitting every exact granted endpoint on narrow grants.
+    const gptRead = g.links.filter((l) => l.from === "loggpt" && l.flowKind === "scoped-read").map((l) => l.to).sort()
+    const gptSend = g.links.filter((l) => l.from === "loggpt" && l.flowKind === "scoped-send").map((l) => l.to).sort()
+    expect(gptRead).toEqual(["1", "90"])
+    expect(gptSend).toEqual(["90"])
 
-    // Read-only grant gets scoped-read only (no scoped-send).
-    expect(g.links.filter((l) => l.from === "log-claude" && l.flowKind === "scoped-read").length).toBe(1)
+    // Read-only grant gets scoped-read for all granted threads only (no scoped-send).
+    expect(g.links.filter((l) => l.from === "log-claude" && l.flowKind === "scoped-read").map((l) => l.to).sort()).toEqual(["1", "90"])
     expect(g.links.filter((l) => l.from === "log-claude" && l.flowKind === "scoped-send").length).toBe(0)
 
     // Send without read flags a config error and emits NO active send edge.

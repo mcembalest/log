@@ -1242,6 +1242,28 @@ export function OrganigramView({
                   </g>
                 )
               })}
+              {/* Separate per-thread observed client traffic overlay on client focus (strictly separate from declared/authorized links) */}
+              {!isCompactStage &&
+                focusId &&
+                graph.observedTraffic
+                  .filter((lk) => lk.from === focusId || lk.to === focusId)
+                  .map((lk) => {
+                    const a = graph.byId.get(lk.from)
+                    const b = graph.byId.get(lk.to)
+                    if (!a || !b) return null
+                    return (
+                      <path
+                        key={lk.id}
+                        d={quadPath(a, b, lk.bend)}
+                        className="mesh-edge mesh-edge--observed"
+                        data-kind="observed"
+                        data-flow={lk.flowKind}
+                        data-count={lk.edgeCount}
+                      >
+                        <title>{`${lk.edgeCount ?? 0} observed in window`}</title>
+                      </path>
+                    )
+                  })}
               {showOverlaps &&
                 graph.overlaps.map((lk) => {
                   const a = graph.byId.get(lk.from)
