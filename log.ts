@@ -725,7 +725,7 @@ setTimeout(() => {
 	prReconciler?.reconcile({ includeGithub: true }).catch((e) => console.log("log: pr reconcile (startup) failed", e));
 }, 5_000).unref();
 
-startSweep(async (job) => {
+const jobsSweep = startSweep(async (job) => {
 	await tellJob(job);
 	if (job.outcome === "DONE") {
 		landRoutine(job, home);
@@ -1255,6 +1255,7 @@ for (const signal of ["SIGTERM", "SIGINT"])
 		if (exiting) return;
 		exiting = true;
 		console.log(`log: ${signal}, flushing telemetry before exit`);
+		jobsSweep.stop();
 		endRun(home, signal);
 		Promise.race([Promise.all([plugins.stop().catch(() => {}), tel.telemetry.flush().catch(() => {})]), new Promise((r) => setTimeout(r, 2000))]).finally(() => process.exit(0));
 	});

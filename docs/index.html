@@ -2238,8 +2238,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">122 modules in 8 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>17 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
+ <p class="lead">123 modules in 8 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -2850,7 +2850,7 @@ The config's threads.trim turns it off.</p>
  <a class="next" href="#mod-workers">Workers &amp; Containment →</a></footer></section>
 <section id="mod-workers" data-file="workers" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Workers &amp; Containment</h1>
- <p class="lead">17 modules in <code>workers/</code></p><article>
+ <p class="lead">18 modules in <code>workers/</code></p><article>
   <h2 id="workers/capacity.ts"><a href="#workers/capacity.ts">workers/capacity.ts</a></h2>
   <p>A budget is advisory. The shared CPU slot itself is enforced by claimWaiting.
 Admission pressure also accounts for free memory, disk space, and local provider quota state.
@@ -2994,6 +2994,12 @@ under the configured workers directory. Never kills processes during observation
   <details><summary>Exports (19)</summary><code>DEFAULT_REAP_GRACE_MS</code> <code>DEFAULT_ORPHAN_MIN_AGE_MS</code> <code>ReapOptions</code> <code>ReapResult</code> <code>GroupMember</code> <code>OsProcess</code> <code>WorkerOrphan</code> <code>OrphanReport</code> <code>DetectOrphansOptions</code> <code>pgidAlive</code> <code>reapProcessGroup</code> <code>reapProcessGroupSync</code> <code>listProcessGroup</code> <code>verifyOwnedProcessGroup</code> <code>parseEtimeMs</code> <code>parsePsOutput</code> <code>parseLaunchctlList</code> <code>parseLsofCwd</code> <code>detectWorkerOrphans</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/workers/process-tree.ts">View source ↗</a></article>
 <article>
+  <h2 id="workers/rex-events.ts"><a href="#workers/rex-events.ts">workers/rex-events.ts</a></h2>
+  <p>Event-driven Rex jobs-session watcher: wakes sweepRuns immediately on child exit, block/window close, or terminal
+OSC 7501 status instead of waiting for the fallback poll tick.</p>
+  <details><summary>Exports (5)</summary><code>isJobWakeEvent</code> <code>JobEventsSpawn</code> <code>WatchJobEventsOptions</code> <code>JobEventsWatcher</code> <code>watchJobEvents</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/workers/rex-events.ts">View source ↗</a></article>
+<article>
   <h2 id="workers/rex-theme.ts"><a href="#workers/rex-theme.ts">workers/rex-theme.ts</a></h2>
   <p>Live Rex terminal theming by cel state via com.superlogical.terminal.set_theme.
 Applies subtle background + cursor tints on working/blocked/failed, and resets to
@@ -3010,7 +3016,7 @@ exit code.</p><p>  startRun   writes the record (&lt;home&gt;/jobs/ID.json, and 
   execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.
   sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.</p><p>A job settles DONE, VERIFIED, FAILED, stopped, or &quot;asking&quot;: its last line was ASK:, the record stays open, and
 replyRun resumes the same conversation with the answer.</p>
-  <details><summary>Exports (32)</summary><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>PI_MODELS_JSON</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>currentHostId</code> <code>assertPinnedHost</code> <code>makeRunId</code> <code>extractVerdict</code> <code>DepCheck</code> <code>depState</code> <code>launchCommand</code> <code>waitingReason</code> <code>kickDependents</code> <code>Osc7501State</code> <code>Osc7501Options</code> <code>formatOsc7501</code> <code>execRun</code> <code>hasKey</code> <code>startRun</code> <code>replyRun</code> <code>openRun</code> <code>CLAUDE_OPEN_SCRIPT</code> <code>claudeOpenCommand</code> <code>waitRun</code> <code>stopRun</code> <code>sweepRuns</code> <code>schedulerMetrics</code> <code>startSweep</code></details>
+  <details><summary>Exports (33)</summary><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>PI_MODELS_JSON</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>currentHostId</code> <code>assertPinnedHost</code> <code>makeRunId</code> <code>extractVerdict</code> <code>DepCheck</code> <code>depState</code> <code>launchCommand</code> <code>waitingReason</code> <code>kickDependents</code> <code>Osc7501State</code> <code>Osc7501Options</code> <code>formatOsc7501</code> <code>execRun</code> <code>hasKey</code> <code>startRun</code> <code>replyRun</code> <code>openRun</code> <code>CLAUDE_OPEN_SCRIPT</code> <code>claudeOpenCommand</code> <code>waitRun</code> <code>stopRun</code> <code>sweepRuns</code> <code>schedulerMetrics</code> <code>StartSweepOptions</code> <code>startSweep</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/workers/runner.ts">View source ↗</a></article>
 <article>
   <h2 id="workers/safegit.ts"><a href="#workers/safegit.ts">workers/safegit.ts</a></h2>
