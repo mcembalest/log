@@ -27,7 +27,7 @@ const subscribe = target.extend({
 });
 type RecordState = Destination & Owner & {
 	thread: number; name: z.output<typeof target>["name"]; cursor: string; expires: number;
-	minTime?: number; failures: number; truncated: boolean;
+	minTime?: number; failures: number;
 	pending?: { id: string; body: string; next: string };
 };
 type Allow = (owner: Owner, thread: number, url: string) => boolean;
@@ -84,8 +84,8 @@ export function webhooks(path: string, source: DatabaseSync, allow: Allow, send:
 		let cursor = same?.cursor ?? input.data.cursor ?? null;
 		let truncated = false;
 		try {
-			const start = replay(source, name, thread, cursor, 1);
-			if (cursor === null) cursor = start.cursor;
+			const start = replay(source, name, thread, cursor, 1, { excludeApp: owner.app, stopAtGap: true });
+			if (cursor === null || start.truncated) cursor = start.cursor;
 			truncated = !!start.truncated;
 		} catch { throw invalid(); }
 		const cacheKey = hash(owner.app, owner.sha256, url);
@@ -102,13 +102,14 @@ export function webhooks(path: string, source: DatabaseSync, allow: Allow, send:
 		}
 		if (!permitted(owner, thread, url)) throw denied();
 		const live = current(id);
-		if (live && live.sha256 === owner.sha256 && live.profile === owner.profile) cursor = live.cursor;
+		if (live && live.sha256 === owner.sha256 && live.profile === owner.profile &&
+			(live.pending || live.cursor !== same?.cursor)) cursor = live.cursor;
 		db.prepare("DELETE FROM subscriptions WHERE expires<=?").run(now());
 		if (!live && Number(db.prepare("SELECT count(*) AS n FROM subscriptions").get()?.n) >= 256)
 			throw new EventsError("resourceExhausted", "Subscription limit");
 		const expires = now() + Math.max(1000, Math.min(ttl, ttlMs ?? ttl));
 		const state: RecordState = {
-			...owner, id, name, thread, url, secret, cursor, expires, truncated, failures: 0,
+			...owner, id, name, thread, url, secret, cursor, expires, failures: 0,
 			...(same && live && { pending: live.pending, previous: live.secret === secret ? live.previous : { secret: live.secret, until: now() + 60000 } }),
 			...(maxAgeMs !== undefined && { minTime: now() - maxAgeMs }),
 		};
@@ -119,23 +120,20 @@ export function webhooks(path: string, source: DatabaseSync, allow: Allow, send:
 
 	function prepare(s: RecordState) {
 		for (let scanned = 0; scanned < 100; scanned++) {
-			const page = replay(source, s.name, s.thread, s.cursor, 1);
-			if (page.truncated && !s.truncated) {
-				s.truncated = true;
+			const page = replay(source, s.name, s.thread, s.cursor, 1, { excludeApp: s.app, stopAtGap: true });
+			if (page.truncated) {
+				const cursor = page.cursor;
 				if (s.profile === "standard") {
-					const cursor = replay(source, s.name, s.thread, null, 1).cursor;
 					s.pending = { id: "msg_gap_" + randomUUID(), body: JSON.stringify({ type: "gap", cursor }), next: cursor };
 					return;
 				}
+				// The OpenAI draft has no gap control. Resume from the same safe anchor.
+				s.cursor = cursor;
+				continue;
 			}
 			const e = page.events[0];
 			if (!e) return;
-			// Do not wake the app on its own attributed follow-ups.
-			const by = s.name === "message.created" && source.prepare(
-				"SELECT json_extract(record,'$.data.by') AS sender FROM entries WHERE id=? AND conversation_id=? AND json_extract(record,'$.kind')='log.third'"
-			).get(e.data.entityId, s.thread)?.sender;
-			if ((typeof by === "string" && by.startsWith("MCP app " + s.app + " / ")) ||
-				(s.minTime !== undefined && e.timestamp && Date.parse(e.timestamp) < s.minTime)) {
+			if (s.minTime !== undefined && e.timestamp && Date.parse(e.timestamp) < s.minTime) {
 				s.cursor = e.eventId;
 				continue;
 			}
@@ -172,7 +170,6 @@ export function webhooks(path: string, source: DatabaseSync, allow: Allow, send:
 			if ((status >= 200 && status < 300) || status === 410 || status === 413) {
 				s.cursor = next;
 				delete s.pending;
-				s.truncated = false;
 				s.failures = 0;
 				save(now());
 			} else {

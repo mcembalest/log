@@ -2408,7 +2408,7 @@ The morning list of landed commits (Todos) carries one line per job from nightRe
   <p>Persistent send-once idempotency via pi-durable's native <code>requestId</code> (committed atomically with submission).
 Scope + sender identity prevents cross-endpoint / cross-sender collisions, and a conversation-scoped RequestIndex
 document written in the same commit validates payload equality on retries (409 on reuse with a different payload).</p>
-  <details><summary>Exports (9)</summary><code>RequestIndex</code> <code>validNonce</code> <code>senderScope</code> <code>scopedRequestId</code> <code>payloadHash</code> <code>IdempotencyOpts</code> <code>SubmitOnceResult</code> <code>checkSubmitted</code> <code>submitOnce</code></details>
+  <details><summary>Exports (10)</summary><code>RequestIndex</code> <code>validNonce</code> <code>senderScope</code> <code>scopedRequestId</code> <code>payloadHash</code> <code>IdempotencyOpts</code> <code>SubmitOnceResult</code> <code>checkSubmitted</code> <code>submitOnce</code> <code>inputReceipt</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/nonce.ts">View source ↗</a></article>
 <article>
   <h2 id="server/observe.ts"><a href="#server/observe.ts">server/observe.ts</a></h2>

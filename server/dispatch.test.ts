@@ -93,7 +93,10 @@ test("passive dispatch repairs a missing pointer without relaying or replaying f
 				{ home, indexMode: conf("threads.feedbackIndex", home) === "passive" ? "passive" : "copy", root, room: root.id, ctx, sender,
 					title: () => "Usage", find: async id => { assert.equal(id, owner.id); return owner; } });
 			const pointers = () => entries("feedback-index", home);
-			assert.deepEqual(await send(), { status: 200, value: { to: owner.id, name: "Usage", indexed: root.id } });
+			const saved = await send();
+			assert.equal(saved.status, 200);
+			assert.ok(saved.value.ownerReceipt?.submissionId);
+			assert.ok("indexed" in saved.value && saved.value.indexed === root.id);
 			const original = pointers();
 			assert.deepEqual(original.map(([, v]) => v), [{ room: root.id, to: owner.id, at: 1 }]);
 			del("feedback-index", original[0][0], home);
@@ -115,4 +118,44 @@ test("passive dispatch repairs a missing pointer without relaying or replaying f
 			assert.equal(conf("threads.feedbackIndex", home), "copy");
 		} finally { await h.close(ctx); }
 	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("lost coordinator acknowledgement reconciles both native receipts after restart without re-admission", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "feedback-restart-"));
+	const ctx = BACKGROUND_CONTEXT;
+	const open = async () => Harness.open(await openNodeSqliteStorage(join(dir, "log.sqlite")),
+		{ models: createModels({}), registry: createRegistry() }, ctx);
+	let h = await open();
+	try {
+		let root = await h.root(ctx);
+		const { id } = await root.commit(tx => tx.createConversation({ ownership: { kind: "ownerless" } }), ctx);
+		const request = { to: id, screen: "Usage", text: "private note", nonce: "lost" };
+		let available = false;
+		const dispatch = () => dispatchFeedback(request, { root, room: root.id, ctx, title: () => "Usage",
+			find: async dest => dest === id ? h.conversation(id, ctx) : available ? root : undefined });
+		const first = await dispatch();
+		assert.equal(first.status, 200);
+		assert.ok("copyStatus" in first.value && first.value.copyStatus === "unavailable");
+		assert.ok(first.value.ownerReceipt?.submissionId);
+		available = true;
+		const lost = await dispatch();
+		assert.equal(lost.status, 200);
+		assert.ok("copyReceipt" in lost.value && lost.value.copyReceipt?.submissionId);
+		await h.close(ctx);
+		h = await open();
+		root = await h.root(ctx);
+		const retry = await dispatch();
+		assert.equal(retry.status, 200);
+		assert.equal(retry.value.ownerReceipt?.submissionId, first.value.ownerReceipt.submissionId);
+		assert.ok("copyReceipt" in retry.value);
+		assert.equal(retry.value.copyReceipt?.submissionId, lost.value.copyReceipt.submissionId);
+		assert.equal(retry.value.copyStatus, "duplicate");
+		assert.equal(retry.value.ownerReceipt?.review, "unknown");
+		assert.doesNotMatch(JSON.stringify(retry), /private note|nonce|lost/);
+		for (const conv of [root, (await h.conversation(id, ctx))!]) {
+			const placed = (await conv.entries({}, 50, undefined, ctx)).items.filter(e => e.kind === "log.third");
+			const queued = (await h.snapshot(InboxDoc, conv.id, ctx))?.items.filter(i => i.entry?.kind === "log.third") ?? [];
+			assert.equal(placed.length + queued.length, 1);
+		}
+	} finally { await h.close(ctx); rmSync(dir, { recursive: true, force: true }); }
 });

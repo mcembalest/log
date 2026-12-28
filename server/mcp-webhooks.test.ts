@@ -123,3 +123,31 @@ test("a leased delivery survives concurrent ticks, key rotation, a gap and termi
 	await hooks.tick();
 	assert.equal(posts.length, 3);
 });
+
+for (const profile of ["standard", "openai"] as const) test(profile + " resumes after a deleted cursor without skipping survivors at the same commit", async t => {
+	const dir = mkdtempSync(tmpdir() + "/hooks-gap-");
+	const file = dir + "/private.sqlite";
+	const db = new DatabaseSync(":memory:");
+	db.exec(`CREATE TABLE entries(id,conversation_id,commit_seq,record);
+		INSERT INTO entries VALUES(1,1,1,'{"kind":"log.user"}'),(2,1,2,'{"kind":"log.user"}')`);
+	const owner: Owner = { app: "test", profile, sha256: "test" };
+	const posts: any[] = [];
+	const open = () => webhooks(file, db, () => true, async req => {
+		const body = JSON.parse(req.body);
+		if (body.type === "verification") return { status: 200, body: req.body };
+		posts.push(body);
+		return { status: 200, body: "" };
+	});
+	let hooks = open();
+	t.after(() => { hooks.close(); db.close(); rmSync(dir, { recursive: true }); });
+	await hooks.control(owner, { name: "message.created", arguments: { thread: 1 }, delivery: { mode: "webhook",
+		url: "https://receiver.example/test", secret: "whsec_" + randomBytes(32).toString("base64") } });
+	db.exec(`DELETE FROM entries WHERE id=2;
+		INSERT INTO entries VALUES(3,1,2,'{"kind":"log.user"}'),(4,1,3,'{"kind":"log.user"}')`);
+	await hooks.tick();
+	hooks.close();
+	hooks = open();
+	await hooks.tick();
+	await hooks.tick();
+	assert.deepEqual(posts.map(p => p.type ?? p.data.entityId), profile === "standard" ? ["gap", 3, 4] : [3, 4]);
+});

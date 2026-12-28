@@ -7,7 +7,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, Harness, InboxDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { checkSubmitted, submitOnce } from "./nonce.ts";
+import { checkSubmitted, RequestIndex, scopedRequestId, submitOnce } from "./nonce.ts";
 
 const openHarness = async (dbPath: string) =>
 	Harness.open(await openNodeSqliteStorage(dbPath), { models: createModels({}), registry: createRegistry() }, BACKGROUND_CONTEXT);
@@ -143,6 +143,100 @@ test("MCP follow-ups retain native IDs across restart and isolate principals", a
 		assert.equal(retry.acceptance, "duplicate");
 		assert.equal((await mailbox(root, ctx, "a", { ...a, text: "changed" }, ok)).acceptance, "conflict");
 		assert.notEqual((await mailbox(root, ctx, "b", a, ok)).submissionId, first.submissionId);
+	} finally {
+		await h.close(ctx);
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("eviction and restart preserve nonce binding, including concurrent retries", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "nonce-evict-"));
+	const db = join(dir, "db");
+	const ctx = BACKGROUND_CONTEXT;
+	const opts = { scope: "mcp", sender: "app", nonce: "first", payload: { text: "a" }, ctx };
+	const changed = { ...opts, payload: { text: "b" } };
+	let h = await openHarness(db);
+	try {
+		let root = await h.root(ctx);
+		await submitOnce(root, draftOf("a"), opts);
+		// Fill the remaining hot slots without scheduling hundreds of turns.
+		await root.commit(async tx => {
+			const { hashes } = await tx.doc(RequestIndex, root.id);
+			for (let i = 1; i < 512; i++) hashes["padding-" + i] = "padding";
+		}, ctx);
+		await submitOnce(root, draftOf("next"), { ...opts, nonce: "next", payload: "next" });
+		const key = scopedRequestId(opts.scope, opts.sender, opts.nonce);
+		assert.equal((await h.snapshot(RequestIndex, root.id, ctx))?.hashes[key], undefined);
+		await h.close(ctx);
+		h = await openHarness(db);
+		root = await h.root(ctx);
+		assert.equal(await checkSubmitted(root, changed), "conflict");
+		assert.equal(await checkSubmitted(root, opts), "duplicate");
+		const results = await Promise.all([opts, changed].map(o => submitOnce(root, draftOf(o.payload.text), o)));
+		assert.deepEqual(results.map(r => r.status), ["duplicate", "conflict"]);
+		// A legacy request whose digest was already lost cannot be verified.
+		await root.commit(async tx => {
+			delete (await tx.doc(RequestIndex, root.id)).hashes[scopedRequestId(opts.scope, opts.sender, "next")];
+		}, ctx);
+		const unknown = { ...opts, nonce: "next" };
+		assert.equal(await checkSubmitted(root, unknown), "conflict");
+		assert.equal((await submitOnce(root, draftOf("a"), unknown)).status, "conflict");
+		assert.equal(await countInputs(h, root), 2);
+	} finally {
+		await h.close(ctx);
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("concurrent MCP admission counts native inbox items, deduplicates before limits and survives restart", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "mcp-race-"));
+	const path = join(dir, "db");
+	const ctx = BACKGROUND_CONTEXT;
+	let h = await openHarness(path);
+	try {
+		let root = await h.root(ctx);
+		const input = { thread: root.id, kind: "request" as const, text: "hello", nonce: "first" };
+		const send = (nonce: string, app = "a") => mailbox(root, ctx, app, { ...input, nonce }, () => {});
+		const retries = await Promise.all([send("first"), send("first")]);
+		assert.equal(retries[0].submissionId, retries[1].submissionId);
+		const burst = await Promise.allSettled(Array.from({ length: 8 }, (_, i) => send(String(i), i % 2 ? "a" : "b")));
+		assert.equal(burst.filter(r => r.status === "fulfilled").length, 5);
+		for (const r of burst) if (r.status === "rejected") assert.match(r.reason.message, /MCP loop limit/);
+		await h.close(ctx);
+		h = await openHarness(path);
+		root = await h.root(ctx);
+		// Invisible tool activity cannot reset the loop, even across a scan page.
+		await root.commit(async tx => {
+			for (let i = 0; i < 35; i++) await tx.appendEntry(root.id, { kind: "log.internal", data: {} });
+		}, ctx);
+		await assert.rejects(send("overflow"), /MCP loop limit/);
+		assert.equal((await send("first")).acceptance, "duplicate");
+		assert.equal((await mailbox(root, ctx, "a", input, () => {}, undefined, { whenBusy: "steer" })).acceptance, "conflict");
+		await assert.rejects(mailbox(root, ctx, "a", { thread: root.id, nonce: "overflow" }, () => {}));
+	} finally {
+		await h.close(ctx);
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("MCP admission window survives noisy history, duplicate retry and aborted authorization", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "mcp-window-"));
+	const ctx = BACKGROUND_CONTEXT;
+	const h = await openHarness(join(dir, "db"));
+	try {
+		const root = await h.root(ctx);
+		const send = (nonce: string, authorize = () => {}) =>
+			mailbox(root, ctx, "a", { thread: root.id, nonce, kind: "send", text: "test" }, authorize);
+		let checks = 0;
+		await assert.rejects(send("0", () => { if (++checks === 4) throw Error("revoked"); }), /revoked/);
+		for (let i = 0; i < 10; i++) {
+			assert.equal((await send(String(i))).acceptance, "submitted");
+			await root.commit(async tx => {
+				for (let j = 0; j < 5; j++) await tx.appendEntry(root.id, { kind: "log.user", data: { text: "break" }, model: [{ role: "user", content: "break", timestamp: Date.now() }] });
+			}, ctx);
+		}
+		assert.equal((await send("0")).acceptance, "duplicate");
+		await assert.rejects(send("11"), /rate limit/);
 	} finally {
 		await h.close(ctx);
 		rmSync(dir, { recursive: true, force: true });

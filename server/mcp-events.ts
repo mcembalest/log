@@ -51,7 +51,7 @@ function isoTimestamp(raw: number | string | null | undefined): string | undefin
 	return undefined;
 }
 
-export function replay(db: DatabaseSync, name: Name, thread: number, cursor: string | null, limit: number, opts?: { excludeApp?: string }) {
+export function replay(db: DatabaseSync, name: Name, thread: number, cursor: string | null, limit: number, opts?: { excludeApp?: string; stopAtGap?: boolean }) {
 	const prefix = name + "/" + thread + "/";
 	const marker = (row: Row) => prefix + row.seq + "/" + row.entity;
 	const selfPrefix = name === "message.created" && opts?.excludeApp ? "MCP app " + opts.excludeApp + " / " : undefined;
@@ -74,6 +74,13 @@ export function replay(db: DatabaseSync, name: Name, thread: number, cursor: str
 		.all(...baseArgs, seq, entity, bound + 2) as Row[];
 	const found = rows.length > 0 && marker(rows[0]) === cursor;
 	if (found) rows.shift();
+	// A restored database may end before the supplied cursor. Anchor a reset
+	// strictly before the missing marker, never past a surviving successor.
+	if (!found && seq !== 0 && (!rows.length || opts?.stopAtGap)) {
+		const before = db.prepare(query + " AND (seq,entity)<(?,?) ORDER BY seq DESC,entity DESC LIMIT 1")
+			.get(...baseArgs, seq, entity) as Row | undefined;
+		return { events: [], cursor: before ? marker(before) : prefix + "0/0", truncated: true, hasMore: rows.length > 0 };
+	}
 	const events = rows.slice(0, bound).map(row => {
 		const timestamp = isoTimestamp(row.at);
 		return {

@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Context } from "@earendil-works/chord/context";
-import { defineDoc, type Conversation } from "@earendil-works/pi-durable";
+import { defineDoc, defineDocFamily, type Conversation, type Tx } from "@earendil-works/pi-durable";
 
 const MAX_NONCE = 64;
 const MAX_HASHES = 512;
@@ -18,6 +18,25 @@ export const RequestIndex = defineDoc<{ hashes: Record<string, string> }>({
 	initial: () => ({ hashes: {} }),
 	checkpointWhen: (_value, _ops, info) => info.deltasSinceBase >= 50,
 });
+
+// Keep the hot index bounded. Retain only a digest per displaced native request,
+// with the same conversation and fork semantics as the index.
+const ArchivedHash = defineDocFamily<{ hash: string }, null>({
+	kind: "log.requestHash",
+	version: 1,
+	family: true,
+	scope: "conversation",
+	history: "latest",
+	fork: "initial",
+	initial: () => ({ hash: "" }),
+	checkpointWhen: () => true,
+});
+
+async function retryStatus(tx: Tx, conv: Conversation, key: string, hot: string | undefined, hash: string) {
+	// Pre-upgrade evictions cannot prove equality. Never acknowledge an unknown payload.
+	const previous = hot ?? (await tx.doc(ArchivedHash, conv.id, key, null)).hash;
+	return previous === hash ? "duplicate" as const : "conflict" as const;
+}
 
 const stableJson = (v: unknown): string => {
 	if (v === null || typeof v !== "object") return JSON.stringify(v);
@@ -48,6 +67,7 @@ export const payloadHash = (payload: unknown): string => sha(stableJson(payload)
 export type IdempotencyOpts = {
 	scope: string;
 	authorize?: () => void;
+	beforeAdmit?: (tx: Tx) => Promise<void>;
 	sender?: string;
 	nonce?: unknown;
 	payload: unknown;
@@ -67,7 +87,7 @@ export const checkSubmitted = async (conv: Conversation, opts: IdempotencyOpts):
 		if (existing === undefined) return "new";
 		const doc = await tx.doc(RequestIndex, conv.id);
 		const prev = doc.hashes[requestId];
-		return prev !== undefined && prev !== hash ? "conflict" : "duplicate";
+		return retryStatus(tx, conv, requestId, prev, hash);
 	}, opts.ctx);
 };
 
@@ -77,6 +97,7 @@ export const checkSubmitted = async (conv: Conversation, opts: IdempotencyOpts):
 export const submitOnce = async (conv: Conversation, draft: any, opts: IdempotencyOpts): Promise<SubmitOnceResult> => {
 	const key = validNonce(opts.nonce);
 	if (!key) {
+		if (opts.beforeAdmit) throw Error("Admission guard requires a nonce");
 		opts.authorize?.();
 		await conv.submit(draft, opts.ctx);
 		return { status: "submitted" };
@@ -88,16 +109,29 @@ export const submitOnce = async (conv: Conversation, draft: any, opts: Idempoten
 		const doc = await tx.doc(RequestIndex, conv.id);
 		const prev = doc.hashes[requestId];
 		if (existing !== undefined) {
-			return prev !== undefined && prev !== hash ? { status: "conflict" } : { status: "duplicate" };
+			return { status: await retryStatus(tx, conv, requestId, prev, hash) };
 		}
 		if (prev !== undefined && prev !== hash) return { status: "conflict" };
+		if (opts.beforeAdmit) await opts.beforeAdmit(tx);
 		opts.authorize?.();
 		await conv.admit(tx, { ...draft, requestId });
 		doc.hashes[requestId] = hash;
 		const keys = Object.keys(doc.hashes);
 		if (keys.length > MAX_HASHES) {
-			for (const old of keys.slice(0, keys.length - MAX_HASHES)) delete doc.hashes[old];
+			for (const old of keys.slice(0, keys.length - MAX_HASHES)) {
+				(await tx.doc(ArchivedHash, conv.id, old, null)).hash = doc.hashes[old]!;
+				delete doc.hashes[old];
+			}
 		}
 		return { status: "submitted" };
 	}, opts.ctx);
 };
+
+// Reconcile against Pi's committed input, never a cached HTTP acknowledgement.
+// Project identifiers only. An answer does not prove review or task completion.
+export async function inputReceipt(conv: Conversation, requestId: string, ctx: Context) {
+	const row = await conv.commit(tx => tx.submissionByRequest(conv.id, requestId), ctx);
+	if (row?.type !== "input") throw Error("Input receipt unavailable");
+	return { thread: conv.id, submissionId: row.id, delivery: row.status, entry: row.entry,
+		answer: row.answer, review: "unknown" as const, completion: "unknown" as const };
+}
