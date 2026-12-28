@@ -892,15 +892,17 @@ export const PARTS: Part[] = [
     id: "ui/bar",
     name: "the sidebar",
     lines: [
-      "Four surfaces: Todos ⟲ Topos, Library, System (Settings, Memory, Workers, Design Kit) and Usage.",
-      "Todos flips into Topos (Organigram, Files, Timeline) with URL room zoom, an active-places strip and direct Files paths; legacy #todos, #mesh, #artifacts and #explorer routes stay live.",
+      "Five default surfaces: Todos ⟲ Topos, Files, Library, System (Settings, Memory, Workers, Design Kit) and Usage, plus a programmable sidebar editor (GUI + AI modal).",
+      "Todos flips into Topos (Organigram and Timeline) with URL room zoom and an active-places strip, while Files opens standalone from its own sidebar icon; legacy #todos, #mesh, #artifacts and #explorer routes stay live.",
     ],
     links: [
-      { file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the four surfaces (Todos ⟲ Topos, Library, System, Usage)" },
-      { file: "web/src/components/ToposShell.tsx", sym: "ToposShell", does: "Todos and Topos faces, Organigram, Files and Timeline" },
+      { file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the core surface icons (Todos ⟲ Topos, Library, System, Usage)" },
+      { file: "web/src/lib/sidebar-config.ts", sym: "SIDEBAR_PRESETS", does: "programmable sidebar items, defaults (incl. standalone Files) and presets" },
+      { file: "server/sidebar-ai.ts", sym: "runSidebarAi", does: "natural-language sidebar customization backed by visual.sidebar" },
+      { file: "web/src/components/ToposShell.tsx", sym: "ToposShell", does: "Todos and Topos faces (Organigram and Timeline)" },
       { file: "web/src/components/ActivePlacesStrip.tsx", sym: "ActivePlacesStrip", does: "one-click jump to active rooms and threads" },
       { file: "web/src/components/explorer/RoomLocalChart.tsx", sym: "RoomLocalChart", does: "room zoom, breadcrumbs, crossing stubs and cutoff notices" },
-      { file: "web/src/lib/modals.ts", sym: "parse", does: "hash routes (#topos, room zoom) and legacy aliases" },
+      { file: "web/src/lib/modals.ts", sym: "parse", does: "hash routes (#topos, #artifacts, room zoom) and legacy aliases" },
     ],
   },
   {

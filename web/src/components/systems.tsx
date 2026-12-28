@@ -1,6 +1,6 @@
-// The four canonical top-level surfaces in the sidebar and phone tab bar (lib/modals):
-// - Todos (⟲ Topos): fast commitment & gate queue that flips by π radians into Log's live Organigram, Timeline & Files.
-// - Library: long-term disk files and reading materials in ~/Ref.
+// Core top-level surfaces in the sidebar and phone tab bar (lib/modals; customizable via visual.sidebar):
+// - Todos (⟲ Topos): fast commitment & gate queue that flips by π radians into Log's live Organigram & Timeline.
+// - Library: long-term disk files and reading materials in ~/.log-server/library (Files opens standalone via #artifacts).
 // - System: settings, global memory & context, workers and the Design Kit.
 // - Usage: cost, allocation and plan usage.
 import { BookOpen, Coins, ListTodo, SlidersHorizontal, Waypoints } from "lucide-react"

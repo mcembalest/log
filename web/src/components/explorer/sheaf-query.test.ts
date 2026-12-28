@@ -3,8 +3,11 @@ import {
   computeActivityHistogram,
   MIN_WINDOW_SPAN_MS,
   parseDurationMs,
+  parseSheafSpan,
   parseTimelineQuery,
+  presetSlicesForSpan,
   removeQueryChip,
+  selectActivityHistogram,
   slideTimeWindow,
   toggleQueryToken,
   zoomTimeWindow,
@@ -126,5 +129,33 @@ describe("sheaf-query: smooth zoom, slide, and warp invariants", () => {
     expect(bins.reduce((s, b) => s + b.turns, 0)).toBe(1)
     expect(bins.reduce((s, b) => s + b.edges, 0)).toBe(1)
     expect(bins.reduce((s, b) => s + b.workers, 0)).toBe(1)
+
+    // selectActivityHistogram falls back to client computation when server omits histogram
+    expect(selectActivityHistogram(data, 24).length).toBe(24)
+    expect(selectActivityHistogram({ ...data, histogram: [] }, 24).length).toBe(24)
+
+    // selectActivityHistogram prefers uncapped server histogram verbatim when present
+    const serverHistogram = [
+      { start: bounds.start, end: bounds.start + 12 * 3_600_000, turns: 420, edges: 19, workers: 8, total: 447 },
+      { start: bounds.start + 12 * 3_600_000, end: bounds.end, turns: 310, edges: 11, workers: 5, total: 326 },
+    ]
+    const picked = selectActivityHistogram({ ...data, histogram: serverHistogram }, 72)
+    expect(picked).toBe(serverHistogram)
+    expect(picked[0].turns).toBe(420)
+  })
+
+  it("parses sheaf spans including all and chooses fitting trailing presets per span", () => {
+    expect(parseSheafSpan("1")).toBe("1")
+    expect(parseSheafSpan("7")).toBe("7")
+    expect(parseSheafSpan("30")).toBe("30")
+    expect(parseSheafSpan("90")).toBe("90")
+    expect(parseSheafSpan("all")).toBe("all")
+    expect(parseSheafSpan("bogus")).toBe("1")
+    expect(parseSheafSpan(undefined)).toBe("1")
+
+    expect(presetSlicesForSpan(86_400_000).map((p) => p.label)).toEqual(["30m", "2h", "6h"])
+    expect(presetSlicesForSpan(7 * 86_400_000).map((p) => p.label)).toEqual(["2h", "6h", "24h"])
+    expect(presetSlicesForSpan(60 * 86_400_000).map((p) => p.label)).toEqual(["6h", "24h", "7d"])
+    expect(presetSlicesForSpan(3_600_000).map((p) => p.label)).toEqual(["30m"])
   })
 })

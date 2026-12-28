@@ -1,6 +1,12 @@
 // Types, data hook, visual styling metadata, and pure layout geometry for the Topos Sheaf view.
 import { useEffect, useState } from "react"
-import { parseTimelineQuery, type TimeWindow } from "@/components/explorer/sheaf-query"
+import {
+  parseTimelineQuery,
+  type ActivityBin,
+  type TimeBounds,
+  type TimeWindow,
+  type TimeWindowLod,
+} from "@/components/explorer/sheaf-query"
 import {
   buildFlexibleTimeMapper,
   classifyFlowKind,
@@ -123,6 +129,9 @@ export type SheafData = {
   now: number
   days: number
   root: number
+  bounds?: TimeBounds
+  lod?: TimeWindowLod
+  histogram?: ActivityBin[]
   scope?: SheafScope
   truncation?: SheafTruncation
   nodes: SheafNode[]
@@ -245,6 +254,50 @@ export const TRUTH_META: Record<
 }
 
 const sheafCache = new Map<string, SheafData>()
+const boundsCache = new Map<string, TimeBounds>()
+
+export function useExplorerBounds(nonce = 0, roomId?: number | null, enabled = true) {
+  const key = roomId != null ? String(roomId) : "global"
+  const [bounds, setBounds] = useState<TimeBounds | undefined>(() => boundsCache.get(key))
+  const [loading, setLoading] = useState(() => enabled && !boundsCache.has(key))
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    const cached = boundsCache.get(key)
+    if (cached) setBounds(cached)
+    if (!enabled || (cached && !nonce)) {
+      setLoading(false)
+      setFailed(false)
+      return
+    }
+    let alive = true
+    setLoading(!cached)
+    setFailed(false)
+    const params = new URLSearchParams({ days: "7", buckets: "1" })
+    if (roomId != null) params.set("room", String(roomId))
+    if (nonce) params.set("fresh", "1")
+    fetch(`/api/explorer/window?${params.toString()}`)
+      .then((r) => (r.ok ? (r.json() as Promise<{ bounds?: TimeBounds }>) : Promise.reject(new Error(String(r.status)))))
+      .then((d) => {
+        if (!alive) return
+        if (d.bounds && d.bounds.maxAt > d.bounds.minAt) {
+          boundsCache.set(key, d.bounds)
+          setBounds(d.bounds)
+        }
+        setLoading(false)
+      })
+      .catch(() => {
+        if (!alive) return
+        setLoading(false)
+        if (!boundsCache.has(key)) setFailed(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [enabled, key, nonce, roomId])
+
+  return { bounds, loading, failed }
+}
 
 export function formatCutoffTime(ms: number | null | undefined, now = Date.now()): string | null {
   if (typeof ms !== "number" || !Number.isFinite(ms)) return null
@@ -272,30 +325,41 @@ export function useSheaf(
   nonce = 0,
   roomId?: number | null,
   range?: TimeWindow | null,
+  enabled = true,
+  keepPrevious = false,
 ) {
   const rangePart =
     range && range.end > range.start
       ? `w${Math.round(range.start / 15_000)}-${Math.round(range.end / 15_000)}`
       : `d${days}`
-  const scopeKey = `${rangePart}:${roomId != null ? roomId : "global"}`
-  const [data, setData] = useState<SheafData | undefined>(() => sheafCache.get(scopeKey))
-  const [loading, setLoading] = useState(!sheafCache.has(scopeKey))
+  const roomKey = roomId != null ? String(roomId) : "global"
+  const scopeKey = `${rangePart}:${roomKey}`
+  const [data, setData] = useState<SheafData | undefined>(() => (enabled ? sheafCache.get(scopeKey) : undefined))
+  const [loading, setLoading] = useState(() => enabled && !sheafCache.has(scopeKey))
   const [failed, setFailed] = useState(false)
   const [notFound, setNotFound] = useState(false)
 
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false)
+      setFailed(false)
+      setNotFound(false)
+      return
+    }
     let alive = true
     const cached = sheafCache.get(scopeKey)
     if (cached) setData(cached)
-    else if (!range) setData(undefined)
+    else if (!keepPrevious) setData(undefined)
     setLoading(!cached)
     setFailed(false)
     setNotFound(false)
-    const params = new URLSearchParams({ days: String(days) })
+    const params = new URLSearchParams()
     if (roomId != null) params.set("room", String(roomId))
     if (range && range.end > range.start) {
       params.set("since", String(Math.round(range.start)))
       params.set("until", String(Math.round(range.end)))
+    } else {
+      params.set("days", String(days))
     }
     if (nonce) params.set("fresh", "1")
     fetch(`/api/explorer/sheaf?${params.toString()}`)
@@ -311,6 +375,7 @@ export function useSheaf(
       .then((d: SheafData) => {
         if (!alive) return
         sheafCache.set(scopeKey, d)
+        if (d.bounds && d.bounds.maxAt > d.bounds.minAt) boundsCache.set(roomKey, d.bounds)
         setData(d)
         setLoading(false)
       })
@@ -323,12 +388,12 @@ export function useSheaf(
           setData(undefined)
           return
         }
-        if (!sheafCache.has(scopeKey) && !range) setFailed(true)
+        if (!sheafCache.has(scopeKey)) setFailed(true)
       })
     return () => {
       alive = false
     }
-  }, [days, nonce, roomId, range?.start, range?.end, scopeKey])
+  }, [days, enabled, nonce, roomId, roomKey, range?.start, range?.end, scopeKey])
 
   return { data, loading, failed, notFound }
 }

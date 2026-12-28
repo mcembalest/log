@@ -22,6 +22,7 @@ import {
   STATE_META,
   trunc,
   TRUTH_META,
+  useExplorerBounds,
   useSheaf,
   type OmegaTruth,
   type SheafClient,
@@ -30,12 +31,14 @@ import {
   type SheafWorker,
 } from "@/components/explorer/sheaf-layout"
 import {
-  computeActivityHistogram,
+  parseSheafSpan,
   parseTimelineQuery,
   removeQueryChip,
+  selectActivityHistogram,
   slideTimeWindow,
   toggleQueryToken,
   zoomTimeWindow,
+  type SheafSpan,
   type TimeWindow,
 } from "@/components/explorer/sheaf-query"
 import { TimeBrushBar } from "@/components/explorer/TimeBrushBar"
@@ -45,8 +48,6 @@ import "@/components/explorer/mesh-styles.css"
 import { openModal } from "@/lib/modals"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
-
-type Span = "1" | "7" | "30" | "90"
 
 const QUICK_FILTERS: { label: string; key: string; value: string }[] = [
   { label: "Request", key: "kind", value: "request" },
@@ -78,42 +79,37 @@ export function SheafView() {
   const hydrateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const panRef = useRef<{ pointerId: number; startX: number; orig: TimeWindow; trackPx: number } | null>(null)
 
-  const span: Span = savedSpan === "1" || savedSpan === "30" || savedSpan === "90" ? savedSpan : "7"
+  const span: SheafSpan = parseSheafSpan(savedSpan)
   const mode: SheafMode = savedMode === "scroll" ? "scroll" : "fit"
   const warp = typeof savedWarp === "number" && Number.isFinite(savedWarp) ? Math.max(0, Math.min(1, savedWarp)) : 1
   const fit = mode === "fit"
-  const days = Number(span)
+  const days = span === "all" ? 90 : Number(span)
 
-  // Base span data drives the full-range activity histogram & instant 60fps in-memory slicing.
-  const { data: baseData, loading, failed } = useSheaf(days, nonce)
-  // Optional high-res background hydration when zoomed deep into a sub-window.
-  const { data: sliceData, loading: sliceLoading } = useSheaf(
-    days,
-    0,
-    null,
-    hydratedRange,
+  const { bounds: globalBounds, loading: boundsLoading, failed: boundsFailed } = useExplorerBounds(nonce, null, span === "all")
+  const allRange = useMemo<TimeWindow | null>(
+    () => (span === "all" && globalBounds && globalBounds.maxAt > globalBounds.minAt ? { start: globalBounds.minAt, end: globalBounds.maxAt } : null),
+    [span, globalBounds],
   )
+  const baseEnabled = span !== "all" || Boolean(allRange) || boundsFailed
+  const { data: baseData, loading: baseLoading, failed } = useSheaf(days, nonce, null, allRange, baseEnabled)
+  const { data: sliceData, loading: sliceLoading } = useSheaf(days, 0, null, hydratedRange, Boolean(hydratedRange), true)
+  const loading = baseLoading || (span === "all" && boundsLoading && !baseData)
 
-  // Use hydrated high-res slice when its range covers the active brushed window; otherwise baseData at 60fps.
   const data = useMemo(() => {
     if (
-      hydratedRange &&
-      sliceData &&
-      timeWindow &&
+      hydratedRange && sliceData && timeWindow &&
       Math.abs(sliceData.since - hydratedRange.start) <= 90_000 &&
       Math.abs(sliceData.now - hydratedRange.end) <= 90_000 &&
       timeWindow.start >= sliceData.since - 60_000 &&
       timeWindow.end <= sliceData.now + 60_000
-    ) {
-      return sliceData
-    }
+    ) return sliceData
     return baseData
   }, [baseData, hydratedRange, sliceData, timeWindow])
 
-  const bounds = useMemo<TimeWindow | null>(
-    () => (baseData ? { start: baseData.since, end: baseData.now } : null),
-    [baseData],
-  )
+  const bounds = useMemo<TimeWindow | null>(() => {
+    if (baseData) return { start: baseData.since, end: baseData.now }
+    return allRange
+  }, [baseData, allRange])
 
   const activeWindow = useMemo<TimeWindow | null>(() => {
     if (!bounds) return null
@@ -123,22 +119,18 @@ export function SheafView() {
     return { start, end }
   }, [bounds, timeWindow])
 
-  // Reset brushed window when switching outer span (24h / 7d / 30d / 90d).
   useEffect(() => {
     setTimeWindow(null)
     setHydratedRange(null)
   }, [span, nonce])
 
-  // Apply `last:<duration>` from the general query bar directly onto the brushed time window.
   const parsedQuery = useMemo(() => parseTimelineQuery(query), [query])
   useEffect(() => {
     if (!bounds || !parsedQuery.lastMs) return
     const dur = Math.min(bounds.end - bounds.start, Math.max(60_000, parsedQuery.lastMs))
     const next = { start: Math.round(bounds.end - dur), end: bounds.end }
     setTimeWindow(next)
-    if (dur < (bounds.end - bounds.start) * 0.65) {
-      setHydratedRange(next)
-    }
+    if (dur < (bounds.end - bounds.start) * 0.65) setHydratedRange(next)
   }, [bounds, parsedQuery.lastMs])
 
   const scheduleHydrate = useCallback(
@@ -146,23 +138,16 @@ export function SheafView() {
       if (hydrateTimerRef.current) clearTimeout(hydrateTimerRef.current)
       if (!bounds) return
       const fullSpan = Math.max(1, bounds.end - bounds.start)
-      const nextSpan = next.end - next.start
-      if (nextSpan >= fullSpan * 0.68) {
+      if (next.end - next.start >= fullSpan * 0.68) {
         setHydratedRange(null)
         return
       }
-      hydrateTimerRef.current = setTimeout(() => {
-        setHydratedRange(next)
-      }, 260)
+      hydrateTimerRef.current = setTimeout(() => setHydratedRange(next), 260)
     },
     [bounds],
   )
 
-  useEffect(() => {
-    return () => {
-      if (hydrateTimerRef.current) clearTimeout(hydrateTimerRef.current)
-    }
-  }, [])
+  useEffect(() => () => { if (hydrateTimerRef.current) clearTimeout(hydrateTimerRef.current) }, [])
 
   const resetWindow = useCallback(() => {
     if (hydrateTimerRef.current) clearTimeout(hydrateTimerRef.current)
@@ -170,7 +155,11 @@ export function SheafView() {
     setHydratedRange(null)
   }, [])
 
-  const histBins = useMemo(() => (baseData ? computeActivityHistogram(baseData, 72) : []), [baseData])
+  const histBins = useMemo(() => selectActivityHistogram(baseData, 72), [baseData])
+  const effectiveDays = useMemo(
+    () => (activeWindow ? Math.max(1, Math.round((activeWindow.end - activeWindow.start) / 86_400_000)) : days),
+    [activeWindow, days],
+  )
 
   useEffect(() => {
     const el = canvasRef.current
@@ -237,14 +226,14 @@ export function SheafView() {
             truthFilter,
             showAll,
             collapsed,
-            days,
+            days: effectiveDays,
             mode,
             viewport,
             timeWindow: activeWindow,
             warp,
           })
         : null,
-    [data, byId, query, stateFilter, truthFilter, showAll, collapsed, days, mode, viewport, activeWindow, warp],
+    [data, byId, query, stateFilter, truthFilter, showAll, collapsed, effectiveDays, mode, viewport, activeWindow, warp],
   )
 
   // Direct 60fps wheel zoom (anchored under cursor timestamp) + horizontal slide on the SVG timeline tracks.
@@ -357,7 +346,7 @@ export function SheafView() {
             size="sm"
             spacing={0}
             value={span}
-            onValueChange={(v) => v && setSpan(v as Span)}
+            onValueChange={(v) => v && setSpan(v as SheafSpan)}
             className="[&_button]:h-7 [&_button]:px-2.5 [&_button]:font-mono [&_button]:text-xs"
             data-sheaf-span
           >
@@ -365,6 +354,7 @@ export function SheafView() {
             <ToggleGroupItem value="7">7d</ToggleGroupItem>
             <ToggleGroupItem value="30">30d</ToggleGroupItem>
             <ToggleGroupItem value="90">90d</ToggleGroupItem>
+            <ToggleGroupItem value="all">All</ToggleGroupItem>
           </ToggleGroup>
 
           <ToggleGroup
@@ -499,6 +489,7 @@ export function SheafView() {
           window={activeWindow}
           bins={histBins}
           warp={warp}
+          lod={data?.lod}
           hydrating={Boolean(hydratedRange && sliceLoading)}
           onChange={(next) => setTimeWindow(next)}
           onCommit={scheduleHydrate}

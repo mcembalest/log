@@ -5,10 +5,12 @@ import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent, 
 import { RotateCcw } from "lucide-react"
 import {
   MIN_WINDOW_SPAN_MS,
+  presetSlicesForSpan,
   slideTimeWindow,
   zoomTimeWindow,
   type ActivityBin,
   type TimeWindow,
+  type TimeWindowLod,
 } from "@/components/explorer/sheaf-query"
 import { fmtElapsed } from "@/components/explorer/visual-grammar"
 import { cn } from "@/lib/utils"
@@ -29,20 +31,18 @@ function fmtStamp(ms: number, totalSpanMs: number): string {
   if (totalSpanMs <= 36 * 3_600_000) {
     return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
   }
+  if (totalSpanMs > 14 * 86_400_000) {
+    return d.toLocaleDateString([], { month: "short", day: "numeric" })
+  }
   return `${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
 }
-
-const PRESET_SLICES: { label: string; ms: number }[] = [
-  { label: "30m", ms: 30 * 60_000 },
-  { label: "2h", ms: 2 * 3_600_000 },
-  { label: "6h", ms: 6 * 3_600_000 },
-]
 
 export function TimeBrushBar({
   bounds,
   window: win,
   bins,
   warp,
+  lod,
   hydrating = false,
   onChange,
   onCommit,
@@ -53,6 +53,7 @@ export function TimeBrushBar({
   window: TimeWindow
   bins: ActivityBin[]
   warp: number
+  lod?: TimeWindowLod
   hydrating?: boolean
   onChange: (next: TimeWindow) => void
   onCommit?: (next: TimeWindow) => void
@@ -196,13 +197,22 @@ export function TimeBrushBar({
           <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
             {fmtElapsed(winSpan)}
           </span>
+          {lod && (
+            <span
+              className="rounded border border-border/70 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground"
+              data-time-lod={lod}
+              title={`Server detail level: ${lod}`}
+            >
+              {lod}
+            </span>
+          )}
           {hydrating && (
             <span className="font-mono text-[10px] text-muted-foreground animate-pulse" data-time-hydrating>
               refining…
             </span>
           )}
           <div className="ml-1 flex items-center gap-1">
-            {PRESET_SLICES.filter((p) => p.ms < totalSpan * 0.9).map((p) => {
+            {presetSlicesForSpan(totalSpan).map((p) => {
               const active = Math.abs(winSpan - p.ms) < p.ms * 0.08 && Math.abs(win.end - bounds.end) < 90_000
               return (
                 <button
