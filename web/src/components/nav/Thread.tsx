@@ -5,8 +5,9 @@
 // its latest mention, and, when asked, a composer that starts with the file's path.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Message } from "@/lib/chat-types"
-import { Composer, draftKey, readDraft } from "@/components/Composer"
+import { Composer, draftKey, readDraft, type ComposerHandle } from "@/components/Composer"
 import { InfoHost } from "@/components/InfoModal"
+import { PendingMailStrip } from "@/components/PendingMailStrip"
 import { NewMessagePill, Transcript, useTranscript } from "@/components/Transcript"
 import { Replies } from "@/components/Message"
 import { Sender } from "@/components/Prose"
@@ -14,6 +15,8 @@ import { useArtifacts } from "@/components/ArtifactCard"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useMobile } from "@/lib/mobile"
 import { stripLibraryPrefix } from "@/lib/reading"
+import { postOnce } from "@/lib/send"
+import { useThreadQueue } from "@/lib/useQueue"
 import { cn } from "@/lib/utils"
 
 export function Split({ thread, label, children }: { thread: ReactNode; label: string; children: ReactNode }) {
@@ -57,9 +60,10 @@ const names = (path: string) => {
 export function OwnerThread({ owner, path, prefill, lastId, head }: { owner: number; path?: string; prefill?: boolean; lastId?: number; head?: ReactNode }) {
   const { thread, list, rooms } = useArtifacts()
   const mobile = useMobile()
-  const { messages, live, queue } = thread
+  const { messages, live, queue, pendingMail } = thread
   const t = useTranscript({ messages, live, queue })
   const input = useRef<HTMLTextAreaElement>(null)
+  const composerRef = useRef<ComposerHandle>(null)
   // A file's draft is its own (per file in this thread), started with its path when asked: once, before the Composer
   // below reads it, so whatever is typed survives a reload.
   const draft = path ? `${draftKey(owner)}.${path}` : draftKey(owner)
@@ -101,19 +105,13 @@ export function OwnerThread({ owner, path, prefill, lastId, head }: { owner: num
     jumped.current = true
     if (mention !== undefined) setTimeout(() => jump(mention), 120)
   }, [messages.length, mention, jump])
-  const post = useCallback(
-    (what: string, body?: object) =>
-      fetch(`/api/artifacts/${owner}/${what}`, {
-        method: "POST",
-        ...(body && { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
-      }),
-    [owner],
-  )
-  const onSend = useCallback((text: string, replyTo?: number, images?: string[]) => post("send", { text, replyTo, images }), [post])
-  const onRetry = useCallback(() => void post("retry"), [post])
-  const onStop = useCallback(() => void post("stop"), [post])
-  const onSteer = useCallback((item: string | number) => void post("steer", { id: item }), [post])
-  const sendHere = useCallback((text: string, via: "card") => post("send", { text, via }), [post])
+  const { onSend, onStop, onRetry, queueActions, onDeliverMail } = useThreadQueue({
+    artifactId: owner,
+    messages,
+    setReplying,
+    composer: composerRef,
+  })
+  const sendHere = useCallback((text: string, via: "card") => postOnce(`/api/artifacts/${owner}/send`, { text, via }), [owner])
   const who = (rooms.find((r) => r.id === owner) ?? list.find((i) => i.id === owner))?.title ?? `thread ${owner}`
   return (
     <Replies.Provider value={replies}>
@@ -122,13 +120,23 @@ export function OwnerThread({ owner, path, prefill, lastId, head }: { owner: num
           <div className="flex min-h-9 items-center border-b px-3 py-1 text-xs text-muted-foreground">{head ?? <span className="truncate">{who}'s thread</span>}</div>
           <div ref={t.main} onScroll={t.onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]">
             <div ref={t.content} className="flex flex-col gap-2 px-3 py-4">
-              {!t.turns.length && !live.busy && !queue.length && <div className="py-8 text-center text-sm text-muted-foreground">Nothing here yet.</div>}
-              <Transcript t={t} live={live} queue={queue} retry={onRetry} onSteer={onSteer} />
+              {!t.turns.length && !live.busy && !queue.length && !pendingMail.length && <div className="py-8 text-center text-sm text-muted-foreground">Nothing here yet.</div>}
+              <Transcript t={t} live={live} queue={queue} retry={onRetry} queueActions={queueActions} />
+              <PendingMailStrip mail={pendingMail} busy={live.busy} onDeliver={onDeliverMail} />
             </div>
           </div>
           <div className={cn("relative px-3 pb-3", mobile && "pb-[max(var(--page-safe-bottom,env(safe-area-inset-bottom)),0.75rem)]")}>
             <NewMessagePill t={t} />
-            <Composer input={input} busy={live.busy} replying={replying} onCancelReply={cancelReply} onSend={onSend} onStop={onStop} draft={draft} />
+            <Composer
+              input={input}
+              composer={composerRef}
+              busy={live.busy}
+              replying={replying}
+              onCancelReply={cancelReply}
+              onSend={onSend}
+              onStop={onStop}
+              draft={draft}
+            />
           </div>
         </div>
         <InfoHost target={info} turns={t.turns} onClose={() => setInfo(undefined)} />

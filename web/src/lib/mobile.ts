@@ -15,5 +15,6 @@ export function useMobile() {
       return () => mobileQuery?.removeEventListener("change", onChange)
     },
     () => !!mobileQuery?.matches,
+    () => false,
   )
 }

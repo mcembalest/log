@@ -11,8 +11,10 @@ import { openFile } from "@/lib/files"
 import { displayName, formatSize, isImageUrl } from "@/lib/images"
 import { Progress } from "@/components/ui/progress"
 import { useMobile } from "@/lib/mobile"
+import { postQueueAction, threadEndpoints, type QueueActionResult, type QueueActions, type SendMode } from "@/lib/send"
 import type { ReplyTo, Queued, Message } from "@/lib/chat-types"
 import { hasLive, hasWide, Prose } from "@/components/Prose"
+import { toast } from "sonner"
 
 // How wide a bubble may grow. Plain text keeps a readable measure: 78% of the column, and never past about 90
 // characters on a wide window. "roomy" (a table, code or an image in it, on a desktop) may grow to the whole column to
@@ -374,35 +376,169 @@ function Pictures({ srcs: all, mine, queued }: { srcs: string[]; mine?: boolean;
   )
 }
 
-const steerLog = (id: string | number) =>
-  void fetch("/api/steer", { method: "POST", body: JSON.stringify({ id }), headers: { "content-type": "application/json" } })
-// onSteer: another conversation's (an artifact's thread).
-export function QueuedBubble({ item, onSteer = steerLog }: { item: Queued; onSteer?: (id: string | number) => void }) {
-  const [asked, setAsked] = useState(false)
+const steerLog = (id: string | number): Promise<QueueActionResult> =>
+  postQueueAction(threadEndpoints().steer, { id })
+
+const PENDING_LABEL = {
+  steer: "Steering…",
+  mode: "Updating…",
+  edit: "Opening…",
+  cancel: "Canceling…",
+} as const
+
+// Queued user message waiting to enter the conversation. Works identically on Main and every artifact/room thread.
+export function QueuedBubble({
+  item,
+  index,
+  total,
+  actions,
+  onSteer,
+}: {
+  item: Queued
+  index?: number
+  total?: number
+  actions?: QueueActions
+  onSteer?: (id: string | number) => void | Promise<QueueActionResult | void>
+}) {
+  const [pending, setPending] = useState<keyof typeof PENDING_LABEL | null>(null)
+  const mounted = useRef(true)
   const mobile = useMobile()
-  const steer = () => {
-    setAsked(true)
-    onSteer(item.id)
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    setPending(null)
+  }, [item.id, item.mode])
+
+  const run = async (kind: keyof typeof PENDING_LABEL, fn: () => Promise<QueueActionResult | void> | void) => {
+    if (pending) return
+    setPending(kind)
+    try {
+      const res = await fn()
+      if (!res || res.ok) return
+      if (res.reason === "already_placed") {
+        toast("Already sent", { description: "That message already entered the conversation." })
+      } else {
+        toast.error("Couldn't update queue", { description: res.message || "Couldn't reach log. Try again." })
+      }
+    } catch (e) {
+      const msg = e instanceof Error && e.message ? e.message : "Couldn't reach log. Try again."
+      toast.error("Couldn't update queue", { description: msg })
+    } finally {
+      if (mounted.current) setPending(null)
+    }
   }
+
+  const doSteer = () =>
+    void run("steer", () => (actions ? actions.steer(item.id) : onSteer ? onSteer(item.id) : steerLog(item.id)))
+  const nextMode: SendMode = item.mode === "steer" ? "followUp" : "steer"
+  const doMode = actions?.setMode ? () => void run("mode", () => actions.setMode!(item.id, nextMode)) : undefined
+  const doEdit = actions?.edit ? () => void run("edit", () => actions.edit!(item)) : undefined
+  const doCancel = actions?.cancel ? () => void run("cancel", () => actions.cancel!(item.id)) : undefined
+
+  const ordered = total !== undefined && total > 1 && index !== undefined
+  const statusLabel = item.mode === "steer" ? "Steer next" : "After reply"
+  const actionBtn = cn(
+    "rounded-full border border-border/80 bg-background font-medium text-foreground/85 transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50",
+    mobile ? "min-h-9 px-2.5 text-xs" : "h-6 px-2 text-meta",
+  )
+
   return (
-    <div className="flex animate-in flex-col items-end gap-1 fade-in slide-in-from-bottom-1">
+    <div className="flex animate-in flex-col items-end gap-1 fade-in slide-in-from-bottom-1" data-queued-item={String(item.id)}>
       {item.replyTo && <Quote reply={item.replyTo} />}
       {!!item.images?.length && <Pictures srcs={item.images} mine queued />}
       {/* Not sent yet: a faded bubble. In light mode pale blue with dark blue text (links too), so it stays readable. */}
-      {item.text.trim() && <div className={cn(measure, "rounded-bubble rounded-br-md bg-brand/15 px-3.5 py-2 text-chat leading-snug break-words text-brand-ink dark:bg-brand/45 dark:text-white [&_a]:text-brand-ink! [&_a]:decoration-brand-ink/50! dark:[&_a]:text-white! dark:[&_a]:decoration-white/60!")}>
-        <Prose text={item.text} mine />
-      </div>}
-      <div className={cn("flex items-center gap-1.5 pr-1 text-meta text-muted-foreground/70", mobile && "text-note text-muted-foreground")}>
-        {asked ? (
-          <span className="animate-pulse">Steering…</span>
+      {item.text.trim() && (
+        <div className={cn(measure, "rounded-bubble rounded-br-md bg-brand/15 px-3.5 py-2 text-chat leading-snug break-words text-brand-ink dark:bg-brand/45 dark:text-white [&_a]:text-brand-ink! [&_a]:decoration-brand-ink/50! dark:[&_a]:text-white! dark:[&_a]:decoration-white/60!")}>
+          <Prose text={item.text} mine />
+        </div>
+      )}
+      <div
+        data-queued-controls
+        data-queued-mode={item.mode}
+        className={cn(
+          "flex max-w-full pr-0.5",
+          mobile ? "flex-col items-end gap-1 text-xs" : "flex-wrap items-center justify-end gap-1.5 text-meta",
+        )}
+      >
+        <span
+          data-queued-status
+          className={cn(
+            "inline-flex items-center gap-1.5 px-1 font-medium",
+            item.mode === "steer" ? "text-brand-text" : "text-muted-foreground",
+          )}
+        >
+          <span
+            aria-hidden
+            className={cn(
+              "size-1.5 rounded-full",
+              item.mode === "steer" ? "bg-brand" : "bg-muted-foreground/60",
+            )}
+          />
+          {ordered && <span className="font-mono tabular-nums opacity-80">#{index + 1}</span>}
+          <span>{statusLabel}</span>
+        </span>
+        {pending ? (
+          <span data-queued-pending className="animate-pulse px-1 text-muted-foreground">
+            {PENDING_LABEL[pending]}
+          </span>
         ) : (
-          <>
-            <span>{item.mode === "steer" ? "Next step" : "Queued"}</span>
-            <span aria-hidden>·</span>
-            <button onClick={steer} className={cn("font-medium text-brand-text transition-opacity hover:opacity-70", mobile && "-my-3 min-h-11 px-2")}>
-              {item.mode === "steer" ? "Steer now" : "Steer"}
+          <div className="flex max-w-full flex-wrap items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={doSteer}
+              data-queued-action="steer"
+              title="Interrupt current step and place this message now"
+              className={cn(
+                "rounded-full border border-brand/35 bg-background font-medium text-brand-text transition-colors hover:bg-brand/10 disabled:pointer-events-none disabled:opacity-50",
+                mobile ? "min-h-9 px-2.5 text-xs" : "h-6 px-2.5 text-meta",
+              )}
+            >
+              Steer now
             </button>
-          </>
+            {doMode && (
+              <button
+                type="button"
+                onClick={doMode}
+                data-queued-action="mode"
+                title={item.mode === "steer" ? "Wait until the current reply finishes" : "Place after the current step without interrupting"}
+                className={actionBtn}
+              >
+                {item.mode === "steer" ? "After reply" : "Next step"}
+              </button>
+            )}
+            {doEdit && (
+              <button
+                type="button"
+                onClick={doEdit}
+                data-queued-action="edit"
+                title="Withdraw back into composer to edit"
+                className={actionBtn}
+              >
+                Edit
+              </button>
+            )}
+            {doCancel && (
+              <button
+                type="button"
+                onClick={doCancel}
+                data-queued-action="cancel"
+                aria-label="Cancel queued message"
+                title="Withdraw queued message"
+                className={cn(
+                  actionBtn,
+                  "text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive",
+                )}
+              >
+                Cancel
+              </button>
+            )}
+          </div>
         )}
       </div>
     </div>

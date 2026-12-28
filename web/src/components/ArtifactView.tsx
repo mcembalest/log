@@ -24,13 +24,15 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { createPortal } from "react-dom";
 import Markdown from "react-markdown";
 import { toast } from "sonner";
-import { Composer, draftKey, readDraft } from "@/components/Composer";
+import { Composer, draftKey, readDraft, type ComposerHandle } from "@/components/Composer";
 import { InfoHost } from "@/components/InfoModal";
+import { PendingMailStrip } from "@/components/PendingMailStrip";
 import { Replies } from "@/components/Message";
 import { Sender, viewerMarkdown } from "@/components/Prose";
 import { NewMessagePill, Transcript, useTranscript } from "@/components/Transcript";
 import { currentStep, Offline, StepLine, UpdatePill, useConnected } from "@/components/ChatChrome";
 import { useMobile } from "@/lib/mobile";
+import { useThreadQueue } from "@/lib/useQueue";
 import type { Message } from "@/lib/chat-types";
 import {
   closeAll,
@@ -40,7 +42,6 @@ import {
   isRoom,
   membersOf,
   openArtifact,
-  type PendingMail,
   RoomTree,
   typeIcon,
   useArtifactCatalog,
@@ -259,44 +260,6 @@ function RoomPanel({ id }: { id: number }) {
   );
 }
 
-function PendingMailStrip({ mail }: { mail: PendingMail[] }) {
-  const [open, setOpen] = useState(false)
-  if (!mail.length) return null
-  const plugged = mail.some((m) => m.plugged)
-  return (
-    <div className="mt-2 rounded-md border border-border/70 bg-muted/35 text-xs" data-pending-mail>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-muted-foreground hover:text-foreground"
-      >
-        <span className="truncate font-mono text-[11px]">
-          {mail.length} queued {mail.length === 1 ? "mail" : "mails"} · unread · {plugged ? "plugged until next wake" : "waits for next wake"}
-        </span>
-        <ChevronRight className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-      </button>
-      {open && (
-        <div className="divide-y divide-border/50 border-t border-border/50">
-          {mail.map((m, idx) => (
-            <div key={m.id || idx} className="space-y-1 px-2.5 py-2">
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                <span className="font-medium text-foreground/85">{m.by}</span>
-                {m.kind && <span className="rounded bg-muted px-1 py-0.5 font-mono text-[10px]">{m.kind}</span>}
-                {m.at > 0 && (
-                  <span className="font-mono text-[10px]">
-                    {new Date(m.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
-                  </span>
-                )}
-              </div>
-              <p className="whitespace-pre-wrap break-words text-foreground/85">{m.text}</p>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
 function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode }) {
   const thread = useArtifactThread()
   const mobile = useMobile()
@@ -307,6 +270,7 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
   const wear = useWear(id)
   const connected = useConnected()
   const input = useRef<HTMLTextAreaElement>(null)
+  const composerRef = useRef<ComposerHandle>(null)
   const draft = draftKey(id)
   const [replying, setReplying] = useState<Message | undefined>(() => readDraft(draft).replyTo)
   const cancelReply = useCallback(() => setReplying(undefined), [])
@@ -322,26 +286,14 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
     }),
     [t.jump],
   )
-  const post = useCallback(
-    (what: string, body?: object) =>
-      // Send and steer ride over one flaky try, as the main chat's do (the nonce keeps a retry from doubling).
-      what === "send" || what === "steer"
-        ? postOnce(`/api/artifacts/${id}/${what}`, body ?? {})
-        : fetch(`/api/artifacts/${id}/${what}`, {
-            method: "POST",
-            ...(body && { body: JSON.stringify(body), headers: { "content-type": "application/json" } }),
-          }),
-    [id],
-  )
-  const onSend = useCallback(
-    (text: string, replyTo?: number, images?: string[]) => post("send", { text, replyTo, images }),
-    [post],
-  )
-  const onRetry = useCallback(() => void post("retry"), [post])
-  const onStop = useCallback(() => void post("stop"), [post])
-  const onSteer = useCallback((item: string | number) => void post("steer", { id: item }), [post])
+  const { onSend, onStop, onRetry, queueActions, onDeliverMail } = useThreadQueue({
+    artifactId: id,
+    messages,
+    setReplying,
+    composer: composerRef,
+  })
   // A live block (a Qcard) in this thread sends its answer here, not to the main chat.
-  const sendHere = useCallback((text: string, via: "card") => post("send", { text, via }), [post])
+  const sendHere = useCallback((text: string, via: "card") => postOnce(`/api/artifacts/${id}/send`, { text, via }), [id])
   return (
     <Replies.Provider value={replies}>
       <Sender.Provider value={sendHere}>
@@ -364,8 +316,8 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
                     : "Ask for a change; each one is a new version."}
                 </div>
               )}
-              <Transcript t={t} live={live} queue={queue} retry={onRetry} onSteer={onSteer} />
-              <PendingMailStrip mail={pendingMail} />
+              <Transcript t={t} live={live} queue={queue} retry={onRetry} queueActions={queueActions} />
+              <PendingMailStrip mail={pendingMail} busy={live.busy} onDeliver={onDeliverMail} />
             </div>
           </div>
           </ChatArea>
@@ -383,6 +335,7 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
             {!rawOn && <Region where="bottom" className="px-0 pb-2" />}
             <Composer
               input={input}
+              composer={composerRef}
               busy={live.busy}
               replying={replying}
               onCancelReply={cancelReply}
