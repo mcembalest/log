@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { createModels } from "@earendil-works/pi-ai/models";
+import { createRegistry, Harness } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { replay } from "../server/mcp-events.ts";
 import { Clothes, dress, garment, onClothes, outfit, prune } from "./clothes.ts";
 import { Artifact, ArtifactIndex, type ArtifactDoc, type ArtifactIndexDoc } from "./docs.ts";
 import { canonicalPath, fileInfo, findArtifactByPath, OUTSIDE } from "./filebacked.ts";
@@ -379,4 +385,80 @@ test("Artifact and ArtifactIndex checkpointWhen inspect third-argument Checkpoin
 	assert.equal(ArtifactIndex.definition.checkpointWhen(fakeIndex, [], { deltasSinceBase: 49 }), false);
 	assert.equal(ArtifactIndex.definition.checkpointWhen(fakeIndex, [], { deltasSinceBase: 50 }), true);
 	assert.equal(ArtifactIndex.definition.checkpointWhen({ ...(fakeIndex as any), deltasSinceBase: 999 }, [], { deltasSinceBase: 5 }), false);
+});
+
+test("real pi-durable metadata-only base checkpoint does not emit duplicate artifact.version_created events", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "artifact-ckpt-dedup-"));
+	const dbPath = join(dir, "log.sqlite");
+	const h = await Harness.open(
+		await openNodeSqliteStorage(dbPath),
+		{ models: createModels({}), registry: createRegistry() },
+		BACKGROUND_CONTEXT,
+	);
+	let db: DatabaseSync | undefined;
+	try {
+		const root = await h.root(BACKGROUND_CONTEXT);
+		await root.commit(async (tx: any) => {
+			const ix = (await tx.doc(ArtifactIndex)) as ArtifactIndexDoc;
+			const now = Date.now();
+			ix.root = root.id;
+			ix.rooms = [{ id: root.id, title: "Main chat", home: null, at: now, updatedAt: now }];
+		}, BACKGROUND_CONTEXT);
+		const created = await root.commit(
+			(tx: any) => createIn(tx, { title: "Checkpointed", type: "markdown", source: "v1\n", from: root.id, as: root.id }),
+			BACKGROUND_CONTEXT,
+		);
+		// 20 version updates (v2..v21) -> 20 deltas stored since v1 base (deltasSinceBase === 20).
+		for (let v = 2; v <= 21; v++) {
+			await root.commit(
+				(tx: any) => updateIn(tx, created.id, { source: `v${v}\n`, base: v - 1, as: root.id }),
+				BACKGROUND_CONTEXT,
+			);
+		}
+		// Next commit is a metadata-only rename (version stays 21), triggering a real pi-durable base checkpoint.
+		const renamed = await root.commit(
+			(tx: any) => updateIn(tx, created.id, { title: "Checkpointed (renamed)", base: 21, as: root.id }),
+			BACKGROUND_CONTEXT,
+		);
+		assert.equal(renamed.version, 21);
+		assert.equal(renamed.renamed, true);
+
+		db = new DatabaseSync(dbPath, { readOnly: true });
+		const baseRevs = db
+			.prepare(
+				`SELECT r.seq, r.kind, json_extract(r.content, '$.version') AS version
+				 FROM documents d JOIN document_revisions r ON r.document_id = d.id
+				 WHERE d.scope_kind = 'conversation' AND d.owner_id = ?
+				   AND d.kind IN ('rexcel.artifact', '"rexcel.artifact"') AND r.kind = 'base'
+				 ORDER BY r.seq`,
+			)
+			.all(created.id) as { seq: number; kind: string; version: number }[];
+		assert.deepEqual(
+			baseRevs.map((r) => r.version),
+			[1, 21],
+			"expected a real pi-durable base checkpoint at v21 on the metadata-only rename",
+		);
+
+		const beforeV22 = replay(db, "artifact.version_created", created.id, `artifact.version_created/${created.id}/0/0`, 50);
+		assert.deepEqual(
+			beforeV22.events.map((e) => e.data.version),
+			Array.from({ length: 21 }, (_, i) => i + 1),
+		);
+
+		const tail = replay(db, "artifact.version_created", created.id, null, 10);
+		assert.equal(tail.cursor, beforeV22.cursor);
+
+		// A subsequent real version (v22) replays cleanly from the tail cursor.
+		await root.commit(
+			(tx: any) => updateIn(tx, created.id, { source: "v22\n", base: 21, as: root.id }),
+			BACKGROUND_CONTEXT,
+		);
+		const next = replay(db, "artifact.version_created", created.id, tail.cursor, 10);
+		assert.equal(next.truncated, false);
+		assert.deepEqual(next.events.map((e) => e.data.version), [22]);
+	} finally {
+		db?.close();
+		await h.close(BACKGROUND_CONTEXT);
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

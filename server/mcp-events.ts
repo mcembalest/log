@@ -17,17 +17,23 @@ const sources = {
 				))
 			))
 		)`,
-	"artifact.version_created": `SELECT r.seq, d.id AS entity,
-		CASE WHEN r.kind='base' THEN json_extract(r.content,'$.version')
-		ELSE (SELECT json_extract(value,'$[2]') FROM json_each(r.content)
-			WHERE json_extract(value,'$[0]')='s' AND json_extract(value,'$[1]')='["version"]' ORDER BY key DESC LIMIT 1)
-		END AS version,
-		CASE WHEN r.kind='base' THEN coalesce(json_extract(r.content,'$.versions[#-1].at'), json_extract(r.content,'$.updatedAt'), json_extract(r.content,'$.at'))
-		ELSE (SELECT json_extract(value,'$[4][#-1].at') FROM json_each(r.content)
-			WHERE json_extract(value,'$[0]')='p' AND json_extract(value,'$[1]')='["versions"]' ORDER BY key DESC LIMIT 1)
-		END AS at
-		FROM documents d JOIN document_revisions r ON r.document_id=d.id
-		WHERE d.scope_kind='conversation' AND d.owner_id=? AND d.kind IN ('rexcel.artifact','"rexcel.artifact"')`,
+	"artifact.version_created": `SELECT seq, entity, version, at FROM (
+		SELECT seq, entity, version, at,
+			MAX(version) OVER (PARTITION BY entity ORDER BY seq ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS prev_version
+		FROM (
+			SELECT r.seq, d.id AS entity,
+				CASE WHEN r.kind='base' THEN json_extract(r.content,'$.version')
+				ELSE (SELECT json_extract(value,'$[2]') FROM json_each(r.content)
+					WHERE json_extract(value,'$[0]')='s' AND json_extract(value,'$[1]')='["version"]' ORDER BY key DESC LIMIT 1)
+				END AS version,
+				CASE WHEN r.kind='base' THEN coalesce(json_extract(r.content,'$.versions[#-1].at'), json_extract(r.content,'$.updatedAt'), json_extract(r.content,'$.at'))
+				ELSE (SELECT json_extract(value,'$[4][#-1].at') FROM json_each(r.content)
+					WHERE json_extract(value,'$[0]')='p' AND json_extract(value,'$[1]')='["versions"]' ORDER BY key DESC LIMIT 1)
+				END AS at
+			FROM documents d JOIN document_revisions r ON r.document_id=d.id
+			WHERE d.scope_kind='conversation' AND d.owner_id=? AND d.kind IN ('rexcel.artifact','"rexcel.artifact"')
+		)
+	) WHERE version > 0 AND (prev_version IS NULL OR version > prev_version)`,
 };
 export const descriptions: Record<Name, string> = {
 	"message.created": "Visible user, third-person, and textual assistant messages committed to a granted thread.",
