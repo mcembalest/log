@@ -272,22 +272,33 @@ test("liveLines computes holdup states and precedence accurately", () => {
 	const items: TodoItem[] = [
 		{ id: "t-fail", text: "Failed", status: "active", error: { why: "crashed", at: now - 5000 } },
 		{ id: "t-tap", text: "Gated", status: "pending", gate: "Approve?", gateAt: now - 4000 },
-		{ id: "t-ask", text: "Asking worker", status: "active", worker: "w-ask" },
+		{ id: "t-ask-user", text: "Asking user explicitly", status: "active", worker: "w-ask-user" },
+		{ id: "t-ask-owner", text: "Asking owner internally", status: "active", who: "log", worker: "w-ask-owner" },
+		{ id: "t-blocked-raw", text: "Blocked without user recipient", status: "active", who: "log", worker: "w-blocked-raw" },
 		{ id: "t-run", text: "Running", status: "active", worker: "w-run" },
 		{ id: "t-wait", text: "Waiting", status: "pending", waits: "t-run" },
 		{ id: "t-idle", text: "Idle", status: "active", touched: now - 10_000 },
 		{ id: "t-quiet", text: "Quiet pending", status: "pending", touched: now - 10_000 },
 	];
 	const jobs: JobRecord[] = [
-		{ id: "j-ask", todo: "t-ask", name: "w-ask", addr: "1.3", outcome: "asking", result: "Need account choice?", start: now - 30_000, events: [{ at: now - 500 }] },
+		{ id: "j-ask-user", todo: "t-ask-user", name: "w-ask-user", addr: "1.3", outcome: "asking", recipient: "user", result: "Need account choice?", start: now - 30_000, events: [{ at: now - 500 }] },
+		{ id: "j-ask-owner", todo: "t-ask-owner", name: "w-ask-owner", from: "16103", addr: "1.4", outcome: "asking", result: "Which test fixture to reuse?", start: now - 30_000, events: [{ at: now - 500 }] },
+		{ id: "j-blocked-raw", todo: "t-blocked-raw", name: "w-blocked-raw", from: "17437", addr: "1.5", outcome: "blocked", result: "Waiting on owner retry", start: now - 40 * 60_000, events: [{ at: now - 40 * 60_000 }] },
 		{ id: "j-run", todo: "t-run", name: "w-run", addr: "1.2", outcome: "running", model: "claude-opus-4-6", start: now - 60_000, events: [{ at: now - 1000 }] },
 	];
 	const live = liveLines(items, jobs, now);
 	assert.equal(live["t-fail"]?.state, "failed");
 	assert.equal(live["t-tap"]?.state, "tap");
-	assert.equal(live["t-ask"]?.state, "blocked");
-	assert.equal(live["t-ask"]?.live, true);
-	assert.equal(live["t-ask"]?.why, "Need account choice?");
+	assert.equal(live["t-ask-user"]?.state, "blocked");
+	assert.equal(live["t-ask-user"]?.recipient, "user");
+	assert.equal(live["t-ask-user"]?.live, true);
+	assert.equal(live["t-ask-user"]?.why, "Need account choice?");
+	assert.equal(live["t-ask-owner"]?.state, "running");
+	assert.equal(live["t-ask-owner"]?.recipient, "owner");
+	assert.equal(live["t-ask-owner"]?.live, true);
+	assert.equal(live["t-blocked-raw"]?.state, "idle");
+	assert.equal(live["t-blocked-raw"]?.recipient, "owner");
+	assert.equal(live["t-blocked-raw"]?.live, false);
 	assert.equal(live["t-run"]?.state, "running");
 	assert.equal(live["t-run"]?.live, true);
 	assert.equal(live["t-wait"]?.state, "waiting");
@@ -297,10 +308,10 @@ test("liveLines computes holdup states and precedence accurately", () => {
 	assert.equal(live["t-quiet"], undefined);
 });
 
-test("briefing groupTodos folds idle someday+active items into Someday while surfacing running/starred/gated ones", async () => {
+test("briefing groupTodos folds idle someday+active items into Someday and promotes only user-targeted blockers, gates, or who:max", async () => {
 	const modPath = "../web/src/lib/briefing.ts";
 	const { groupTodos, simpleGroups, briefing } = (await import(modPath)) as {
-		groupTodos: (todos: TodoItem[], now?: number, live?: Record<string, { live?: boolean; at?: number }>) => {
+		groupTodos: (todos: TodoItem[], now?: number, live?: Record<string, { live?: boolean; at?: number; state?: string; recipient?: "user" | "owner" }>) => {
 			mine: TodoItem[];
 			later: TodoItem[];
 			someday: TodoItem[];
@@ -309,23 +320,27 @@ test("briefing groupTodos folds idle someday+active items into Someday while sur
 			g: ReturnType<typeof groupTodos>,
 			todos: TodoItem[],
 			now?: number,
-			live?: Record<string, { live?: boolean; at?: number }>,
+			live?: Record<string, { live?: boolean; at?: number; state?: string; recipient?: "user" | "owner" }>,
 		) => { log: TodoItem[]; someday: TodoItem[]; today: TodoItem[]; wait: TodoItem[]; parked: TodoItem[] };
-		briefing: (todos: TodoItem[], now?: number, live?: Record<string, { live: boolean }>) => { parts: unknown[]; empty: string };
+		briefing: (todos: TodoItem[], now?: number, live?: Record<string, { live?: boolean; state?: string; recipient?: "user" | "owner" }>) => { parts: unknown[]; empty: string };
 	};
 	const now = Date.parse("2026-12-25T12:00:00Z");
 	const todos: TodoItem[] = [
 		{ id: "someday-active-idle", text: "Parked active item", status: "active", someday: true, touched: now - 86_400_000 },
 		{ id: "someday-active-running", text: "Parked item running now", status: "active", someday: true, worker: "w1", touched: now - 1000 },
 		{ id: "someday-starred", text: "Starred item", status: "active", someday: true, priority: true, touched: now - 1000 },
-		{ id: "someday-gated", text: "Gated someday", status: "pending", someday: true, gate: "Pick?", gateAt: now - 1000 },
-		{ id: "blocked-worker", text: "Blocked asking worker", status: "active", who: "log", worker: "w2", touched: now - 1000 },
+		{ id: "someday-gated", text: "Gated someday", status: "pending", someday: true, gate: "Pick?", choices: ["A", "B"], detail: "Choose A or B", gateAt: now - 1000 },
+		{ id: "internal-asking", text: "Internal asking worker", status: "active", who: "log", worker: "w2", touched: now - 1000 },
+		{ id: "user-blocked-worker", text: "User-targeted blocked worker", status: "active", who: "log", worker: "w3", touched: now - 1000 },
+		{ id: "max-direct", text: "Directly Max-owned item", status: "pending", who: "max", touched: now - 1000 },
 		{ id: "normal-active", text: "Active work", status: "active", touched: now - 1000 },
 	];
 	const live = {
 		"someday-active-idle": { live: false, at: now - 86_400_000 },
 		"someday-active-running": { live: true, at: now - 1000, state: "running" },
-		"blocked-worker": { live: true, at: now - 500, state: "blocked" },
+		// Raw blocked state without recipient:"user" stays in Log's move.
+		"internal-asking": { live: true, at: now - 500, state: "blocked", recipient: "owner" as const },
+		"user-blocked-worker": { live: true, at: now - 500, state: "blocked", recipient: "user" as const },
 	};
 	const g = groupTodos(todos, now, live);
 	const s = simpleGroups(g, todos, now, live);
@@ -336,15 +351,15 @@ test("briefing groupTodos folds idle someday+active items into Someday while sur
 	);
 	assert.deepEqual(
 		s.log.map((t) => t.id).sort(),
-		["normal-active", "someday-active-running", "someday-starred"],
+		["internal-asking", "normal-active", "someday-active-running", "someday-starred"],
 	);
 	assert.deepEqual(
 		g.mine.map((t) => t.id).sort(),
-		["blocked-worker", "someday-gated"],
+		["max-direct", "someday-gated", "user-blocked-worker"],
 	);
 	assert.deepEqual(
 		s.today.map((t) => t.id),
-		["blocked-worker"],
+		["user-blocked-worker"],
 	);
 	const b = briefing(todos, now, live);
 	assert.ok(b.parts.length >= 1);

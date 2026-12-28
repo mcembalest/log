@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Live } from "../web/src/lib/holdup.ts";
+import { buildShadowRoutingSnapshot } from "../usage/shadow-routing.ts";
 import { liveLines, type TodoItem } from "./todos.ts";
 
 const modPath = "../web/src/lib/obligations.ts";
@@ -13,8 +17,8 @@ const loadObligations = () =>
 			live?: Record<string, Live>,
 			opts?: { now?: number; rootId?: number; roomOf?: (id: number) => number | undefined; includeSomeday?: boolean },
 		) => {
-			rows: Array<{ id: string; tone: string; overdue: boolean; prs: Array<Record<string, unknown>> }>;
-			byOwner: Record<number, { openCount: number; somedayCount: number; yourMoveCount: number; gateCount: number; overdueCount: number; failedCount: number; prCount: number; prHoldCount: number; deployGateCount: number; unknownOwnerPrCount: number; tone: string; rows: Array<{ id: string; yourMove: boolean; bucket: string; prs: Array<Record<string, unknown>> }> }>;
+			rows: Array<{ id: string; tone: string; overdue: boolean; yourMove: boolean; gated: boolean; bucket: string; prs: Array<Record<string, unknown>> }>;
+			byOwner: Record<number, { openCount: number; somedayCount: number; yourMoveCount: number; gateCount: number; overdueCount: number; failedCount: number; prCount: number; prHoldCount: number; deployGateCount: number; unknownOwnerPrCount: number; tone: string; rows: Array<{ id: string; yourMove: boolean; gated: boolean; bucket: string; prs: Array<Record<string, unknown>> }> }>;
 			byRoom: Record<number, { openCount: number; somedayCount: number; gateCount: number; failedCount: number; tone: string }>;
 			totals: { somedayCount: number; prCount: number; deployGateCount: number; unknownOwnerPrCount: number };
 		};
@@ -263,25 +267,133 @@ test("projectObligations surfaces canonical PR holds, post-merge deployGate, and
 	assert.deepEqual(extractPrHolds(satisfied, undefined, now), []);
 });
 
-test("projectObligations promotes live blocked/asking worker items (including children) into Your move / today", async () => {
+test("mixed blocker routing: internal worker asks stay with owner, unresolved user gates reach Max, shadow payer unknowns stay non-blocking, and direct Max todos are preserved", async () => {
 	const { projectObligations } = await loadObligations();
 	const now = Date.parse("2026-12-27T18:00:00Z");
-	const items: TodoItem[] = [
-		{ id: "parent-work", text: "Parent", status: "active", owner: 17437, touched: now - 60_000 },
-		{ id: "child-asking", text: "Child asking user", status: "active", parent: "parent-work", who: "log", owner: 16103, touched: now - 30_000 },
-	];
-	const live = liveLines(
-		items,
-		[{ id: "j-ask-1", todo: "child-asking", name: "ask-job", outcome: "asking", result: "Approve paid billing?", start: now - 20_000, events: [{ at: now - 1000 }] }],
-		now,
-	) as Record<string, Live>;
-	assert.equal(live["child-asking"]?.state, "blocked");
-	const proj = projectObligations(items, live, { now });
-	const usage = proj.byOwner[16103];
-	assert.ok(usage);
-	assert.equal(usage.yourMoveCount, 1);
-	assert.equal(usage.tone, "amber");
-	assert.equal(usage.rows[0].id, "child-asking");
-	assert.equal(usage.rows[0].yourMove, true);
-	assert.equal(usage.rows[0].bucket, "today");
+
+	// Real passive shadow-routing snapshot with unverified payer policies / unknown budget stays strictly informational.
+	const shadowHome = mkdtempSync(join(tmpdir(), "todos-shadow-unknown-"));
+	try {
+		const shadow = buildShadowRoutingSnapshot({ home: shadowHome, now });
+		assert.equal(shadow.mode, "shadow");
+		assert.equal(shadow.liveSwitchingEnabled, false);
+		assert.equal(shadow.liveProbesEnabled, false);
+		const unknownPlans = shadow.plans.filter(
+			(p) =>
+				p.holdReason === "paid_continuation_unknown" ||
+				p.holdReason === "credit_balance_unknown" ||
+				p.holdReason === "billing_unverified" ||
+				p.holdReason === "no_personal_candidate_work_only" ||
+				p.paidContinuation === "unknown" ||
+				p.creditBalance.status === "unknown",
+		);
+		assert.ok(unknownPlans.length > 0, "expected real shadow payer unknown statuses in dry-run snapshot");
+
+		const items: TodoItem[] = [
+			{ id: "parent-work", text: "Parent workstream", status: "active", who: "log", owner: 17437, touched: now - 60_000 },
+			// (1) Internal worker question (no user gate, no user recipient) stays with owner 16103.
+			{ id: "child-internal-ask", text: "Child internal worker question", status: "active", parent: "parent-work", who: "log", owner: 16103, worker: "ask-internal", touched: now - 30_000 },
+			// (2a) Explicit unresolved user gate with choices + detail on a who:log child reaches Max.
+			{
+				id: "child-user-gate",
+				text: "Approve paid billing continuation?",
+				status: "active",
+				parent: "parent-work",
+				who: "log",
+				owner: 17437,
+				worker: "ask-gated",
+				gate: "Approve paid continuation?",
+				choices: ["Keep shadow", "Enable paid"],
+				detail: "Shadow dry-run shows unknown balance; pick whether to keep shadow-only or enable paid.",
+				gateAt: now - 15_000,
+				touched: now - 15_000,
+			},
+			// (2b) Explicit user recipient metadata on an open asking worker also reaches Max -> today.
+			{ id: "child-recipient-user", text: "Worker explicitly asking user", status: "active", parent: "parent-work", who: "log", owner: 25243, worker: "ask-user", touched: now - 10_000 },
+			// (3) Passive shadow payer unknown tracking todo (no gate, who:log) stays non-blocking.
+			{
+				id: "shadow-payer-unknown",
+				text: `Observe shadow payer statuses (${unknownPlans.map((p) => p.holdReason ?? p.creditBalance.status).slice(0, 2).join(", ")})`,
+				status: "active",
+				who: "log",
+				owner: 16103,
+				touched: now - 20_000,
+			},
+			// (4) Directly Max-owned todos (non-someday preserved in Your move; someday stays quiet).
+			{ id: "max-direct", text: "Direct user action item", status: "pending", who: "max", owner: "main", touched: now - 40_000 },
+			{ id: "max-someday", text: "Deferred user idea", status: "pending", who: "max", someday: true, owner: "main", touched: now - 50_000 },
+		];
+
+		const live = liveLines(
+			items,
+			[
+				{ id: "j-internal", todo: "child-internal-ask", name: "ask-internal", from: "16103", outcome: "asking", result: "Which congestion fixture should I update?", start: now - 20_000, events: [{ at: now - 1000 }] },
+				{ id: "j-gated", todo: "child-user-gate", name: "ask-gated", from: "17437", outcome: "asking", result: "Waiting on user decision", start: now - 45 * 60_000, events: [{ at: now - 45 * 60_000 }] },
+				{ id: "j-user", todo: "child-recipient-user", name: "ask-user", from: "25243", outcome: "asking", recipient: "user", result: "Pick sidebar icon set?", start: now - 12_000, events: [{ at: now - 1000 }] },
+			],
+			now,
+		) as Record<string, Live>;
+
+		// Verify liveLines states & recipient derivation (never raw outcome alone).
+		assert.notEqual(live["child-internal-ask"]?.state, "blocked");
+		assert.equal(live["child-internal-ask"]?.recipient, "owner");
+		assert.equal(live["child-user-gate"]?.state, "tap");
+		assert.equal(live["child-user-gate"]?.live, true);
+		assert.equal(live["child-recipient-user"]?.state, "blocked");
+		assert.equal(live["child-recipient-user"]?.recipient, "user");
+		assert.notEqual(live["shadow-payer-unknown"]?.state, "blocked");
+
+		const proj = projectObligations(items, live, { now, rootId: 1 });
+
+		// (1) & (3): Usage (16103) holds internal worker ask + shadow payer unknown — ZERO items in Your move or gated!
+		const usage = proj.byOwner[16103];
+		assert.ok(usage);
+		assert.equal(usage.yourMoveCount, 0);
+		assert.equal(usage.gateCount, 0);
+		assert.equal(usage.tone, "brand");
+		const internalRow = usage.rows.find((r) => r.id === "child-internal-ask");
+		const shadowRow = usage.rows.find((r) => r.id === "shadow-payer-unknown");
+		assert.ok(internalRow);
+		assert.equal(internalRow.yourMove, false);
+		assert.equal(internalRow.gated, false);
+		assert.equal(internalRow.bucket, "log");
+		assert.ok(shadowRow);
+		assert.equal(shadowRow.yourMove, false);
+		assert.equal(shadowRow.gated, false);
+		assert.equal(shadowRow.bucket, "log");
+
+		// (2a): Explicit unresolved user gate reaches Max -> today (with waiting worker).
+		const logOwner = proj.byOwner[17437];
+		assert.ok(logOwner);
+		assert.equal(logOwner.yourMoveCount, 1);
+		assert.equal(logOwner.gateCount, 1);
+		assert.equal(logOwner.tone, "amber");
+		const gateRow = logOwner.rows.find((r) => r.id === "child-user-gate");
+		assert.ok(gateRow);
+		assert.equal(gateRow.yourMove, true);
+		assert.equal(gateRow.gated, true);
+		assert.equal(gateRow.bucket, "today");
+
+		// (2b): Explicit recipient:"user" worker reaches Max -> today.
+		const uiOwner = proj.byOwner[25243];
+		assert.ok(uiOwner);
+		assert.equal(uiOwner.yourMoveCount, 1);
+		assert.equal(uiOwner.tone, "amber");
+		assert.equal(uiOwner.rows[0].id, "child-recipient-user");
+		assert.equal(uiOwner.rows[0].yourMove, true);
+		assert.equal(uiOwner.rows[0].bucket, "today");
+
+		// (4): Directly Max-owned todo is preserved in Your move; someday Max todo stays quiet.
+		const mainOwner = proj.byOwner[1];
+		assert.ok(mainOwner);
+		assert.equal(mainOwner.yourMoveCount, 1);
+		assert.equal(mainOwner.somedayCount, 1);
+		assert.equal(mainOwner.tone, "amber");
+		assert.deepEqual(
+			mainOwner.rows.map((r) => ({ id: r.id, yourMove: r.yourMove, gated: r.gated, bucket: r.bucket })),
+			[{ id: "max-direct", yourMove: true, gated: false, bucket: "wait" }],
+		);
+	} finally {
+		rmSync(shadowHome, { recursive: true, force: true });
+	}
 });

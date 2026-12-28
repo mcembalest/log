@@ -98,14 +98,17 @@ export type TodosDoc = {
 	rev?: number;
 	revs?: Record<string, number>;
 };
+export type BlockedRecipient = "user" | "max" | "owner" | "log" | string;
 export type JobRecord = {
 	id?: string;
 	name?: string;
 	todo?: string;
+	from?: string;
 	addr?: string;
 	block?: string;
 	brief?: string;
 	outcome?: string;
+	recipient?: BlockedRecipient;
 	result?: string;
 	verdict?: unknown;
 	model?: string;
@@ -120,7 +123,7 @@ export type JobRecord = {
 	stuck?: StuckRecord;
 	usage?: { cost?: number };
 };
-export type StuckRecord = { why?: string; text?: string; at?: number };
+export type StuckRecord = { why?: string; text?: string; at?: number; recipient?: BlockedRecipient };
 export type PendingRestart = { since?: number; landed?: unknown; todos?: string[] };
 export type LiveLine = {
 	live: boolean;
@@ -131,6 +134,7 @@ export type LiveLine = {
 	block?: string;
 	doing?: string;
 	outcome?: string;
+	recipient?: "user" | "owner";
 	why?: string;
 	tries?: number;
 	model?: string;
@@ -303,6 +307,13 @@ export const shortModel = (m: unknown): string | undefined => {
 };
 const isChecker = (j: JobRecord): boolean => !!j.checks || j.role === "checker" || /^CHECK-/i.test(j.name ?? "");
 const isFailedJob = (j: JobRecord): boolean => j.outcome === "FAILED" || j.outcome === "#CYCLE";
+const isUserRecipient = (v: unknown): boolean => {
+	if (typeof v !== "string") return false;
+	const s = v.trim().toLowerCase();
+	return s === "user" || s === "max";
+};
+const recipientOf = (j: JobRecord | undefined, stuck?: StuckRecord): "user" | "owner" =>
+	isUserRecipient(stuck?.recipient ?? j?.recipient) ? "user" : "owner";
 // opts: { stuck?: (block) => stuck record, pendingRestart?: { since, landed, todos? } }. Each entry keeps the old fields
 // (live, cel, block, doing, outcome, at, since) and adds the holdup's: `state` (first match wins: failed, tap, blocked,
 // restart, restarting, checking, running, waiting, idle) and what that state reads from the records (why, tries, model,
@@ -316,27 +327,38 @@ export const liveLines = (
 ): Record<string, LiveLine> => {
 	const out: Record<string, LiveLine> = {};
 	const pr = opts.pendingRestart;
+	const isAskingOrBlocked = (x: JobRecord, st?: StuckRecord): boolean =>
+		!x.closed && (Boolean(st) || x.outcome === "blocked" || x.outcome === "asking");
+	const isUserBlocked = (x: JobRecord): boolean => {
+		const st = x.stuck ?? opts.stuck?.(x.block);
+		return isAskingOrBlocked(x, st) && recipientOf(x, st) === "user";
+	};
 	for (const t of items) {
 		if (t.status === "done") continue;
-		// The latest one running (a builder rather than its checker waiting on it), else the latest.
+		// Prefer an open user-targeted blocker, then an open running/asking/blocked job, else the latest.
 		const mine = jobs.filter((x) => x.todo === t.id || (t.worker && x.name === t.worker));
-		const j = mine.findLast((x) => !x.closed && (x.outcome === "asking" || x.outcome === "blocked" || x.outcome === "running")) ?? mine.at(-1);
+		const j =
+			mine.findLast(isUserBlocked) ??
+			mine.findLast((x) => !x.closed && (x.outcome === "running" || x.outcome === "asking" || x.outcome === "blocked")) ??
+			mine.at(-1);
 		const last = mine.at(-1);
 		const fresh = !!j && !j.closed && now - jobSeen(j) < STALE_MS;
 		const at = Math.max(lastSeen(t), j ? jobSeen(j) : 0);
+		const stuck = j && !j.closed ? (j.stuck ?? opts.stuck?.(j.block)) : undefined;
+		const askingOrBlocked = !!j && isAskingOrBlocked(j, stuck);
+		const recipient = askingOrBlocked ? recipientOf(j, stuck) : undefined;
 		const base = fresh
-			? { live: true, cel: j.addr, block: j.block, doing: (j.brief && title(j.brief)) || j.name, outcome: j.outcome, at: jobSeen(j), since: j.start ?? j.set }
-			: { live: false, at, ...(j && { cel: j.addr, block: j.block, outcome: j.outcome }) };
+			? { live: true, cel: j.addr, block: j.block, doing: (j.brief && title(j.brief)) || j.name, outcome: j.outcome, at: jobSeen(j), since: j.start ?? j.set, ...(recipient && { recipient }) }
+			: { live: false, at, ...(j && { cel: j.addr, block: j.block, outcome: j.outcome }), ...(recipient && { recipient }) };
 		const model = shortModel(j?.model);
 		const failedJob = last && isFailedJob(last) && !(fresh && !isFailedJob(j)) ? last : undefined;
-		const stuck = j && !j.closed ? (j.stuck ?? opts.stuck?.(j.block)) : undefined;
 		const activePrs = projectTodoPrs(t, now).filter((p) => p.active);
 		let e: LiveLine;
 		if (t.error || failedJob) {
 			const fails = t.error?.attempts?.length ?? mine.filter(isFailedJob).length;
 			e = { ...base, state: "failed", why: t.error?.why ?? failedJob?.result, at: t.error?.at ?? failedJob?.end ?? (failedJob ? jobSeen(failedJob) : at), ...(fails > 1 && { tries: fails }), ...(failedJob && { cel: failedJob.addr, block: failedJob.block }) };
-		} else if (t.gate && !t.pending && !t.parked) e = { ...base, state: "tap", at: t.gateAt ?? lastSeen(t) };
-		else if (j && !j.closed && (stuck || j.outcome === "blocked" || j.outcome === "asking")) e = { ...base, state: "blocked", live: true, why: stuck?.why ?? stuck?.text ?? j.result, at: stuck?.at ?? jobSeen(j) };
+		} else if (t.gate && !t.pending && !t.parked) e = { ...base, ...(askingOrBlocked && { live: true }), state: "tap", at: t.gateAt ?? lastSeen(t) };
+		else if (askingOrBlocked && recipient === "user") e = { ...base, state: "blocked", live: true, recipient: "user", why: stuck?.why ?? stuck?.text ?? j.result, at: stuck?.at ?? jobSeen(j) };
 		else if (pr && (!pr.todos || pr.todos.includes(t.id))) e = { ...base, state: "restart", since: pr.since, landed: pr.landed };
 		else if (j && !j.closed && j.outcome === "stopped") e = { ...base, state: "restarting", live: false, at: jobSeen(j) };
 		else if (fresh && isChecker(j)) {

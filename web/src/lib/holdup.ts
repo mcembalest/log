@@ -38,6 +38,7 @@ export type Live = {
   block?: string
   doing?: string
   outcome?: string
+  recipient?: "user" | "owner"
   at: number
   since?: number
   state?: HoldupState
