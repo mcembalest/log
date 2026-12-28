@@ -390,7 +390,7 @@ const diffstat = (stat: DiffStatItem[]): string => {
 export const softwareReport = (tool: string, r: SoftwareUpdateResult, at: number, home = logHome()): string => {
 	const lines = r.diff.split("\n");
 	const DIFF_LINES = conf("limits.listenerDiffLines", home);
-	const L = [`# ${tool} docs · ${dayOf(at)}`, "", `Refreshed by ${tilde("ref")}/software/${tool}/update.sh; the folder now holds the new copy. ${diffstat(r.stat)}.`, ""];
+	const L = [`# ${tool} docs · ${dayOf(at)}`, "", `Refreshed by ${tilde("library")}/software/${tool}/update.sh; the folder now holds the new copy. ${diffstat(r.stat)}.`, ""];
 	for (const status of ["added", "removed", "changed"] as const) {
 		const list = r.files.filter((f) => f.status === status);
 		if (list.length)

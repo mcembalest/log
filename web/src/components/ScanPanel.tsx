@@ -198,7 +198,7 @@ const GROUPS: { id: string; title: string; blurb: string; rows: Row[] }[] = [
         key: "saveDir",
         title: "Save folder",
         line: "Where saves go. Empty means the folder you last saved to.",
-        detail: "In ~/Ref/reading a scan goes to <name>/annotated.pdf beside the clean copy; anywhere else it is <name>.pdf.",
+        detail: "In ~/.log-server/library/reading a scan goes to <name>/annotated.pdf beside the clean copy; anywhere else it is <name>.pdf.",
         placeholder: "last-used folder",
       },
       {

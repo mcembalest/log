@@ -178,15 +178,15 @@ export const PARTS: Part[] = [
   {
     id: "log/files",
     name: "your files",
-    sub: "~/Artifacts, ~/Ref",
-    lines: ["What people write as documents stays in ordinary files, readable without Log running: memos in ~/Artifacts, reading in ~/Ref.", "Durable facts and state that code writes live in log.sqlite."],
+    sub: "~/Artifacts, ~/.log-server/library",
+    lines: ["What people write as documents stays in ordinary files, readable without Log running: memos in ~/Artifacts, reading in ~/.log-server/library.", "Durable facts and state that code writes live in log.sqlite."],
     links: [{ part: "memory/table" }, { part: "artifacts/files" }, { part: "library/files" }, { file: "server/state.ts", sym: "stateDb", does: "where code-written state goes" }],
   },
   {
     id: "log/backup",
     name: "backups",
     sub: "daily: local, and restic on R2",
-    lines: ["Each day a snapshot of log.sqlite (memory included) and code bundles go to backups/ (newest 3 stay); restic then sends ~/Artifacts, ~/Ref, media/, the bundles and a slim database copy to R2, encrypted.", "The slim copy keeps the thread history, not tool results, system prompts or runtime tables; the full database stays local. restic keeps 14 days, 8 weeks and 12 months."],
+    lines: ["Each day a snapshot of log.sqlite (memory included) and code bundles go to backups/ (newest 3 stay); restic then sends ~/Artifacts, ~/.log-server/library, media/, the bundles and a slim database copy to R2, encrypted.", "The slim copy keeps the thread history, not tool results, system prompts or runtime tables; the full database stays local. restic keeps 14 days, 8 weeks and 12 months."],
     links: [
       { file: "server/integrations.ts", sym: "backupSettings", does: "daily backup settings" },
       { file: "server/optional.ts", sym: "BACKUP_DIR", does: "where the local dailies go" },
@@ -222,7 +222,7 @@ export const PARTS: Part[] = [
     id: "library/view",
     name: "Library",
     sub: "the sidebar's book",
-    lines: ["~/Ref as a library: Reading, Research by topic, Docs and Hardware, with titles and authors from the names and the README."],
+    lines: ["~/.log-server/library as a library: Reading, Research by topic, Docs and Hardware, with titles and authors from the names and the README."],
     links: [{ part: "library/item" }, { part: "library/mentions" },
       { file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "Library in the sidebar" },
       { file: "web/src/components/Library.tsx", sym: "SECTIONS", does: "its sections" },
@@ -234,7 +234,7 @@ export const PARTS: Part[] = [
     name: "an item",
     sub: "its text, its Annotated scan",
     lines: ["A paper or book opens in the file viewer, a PDF by range so page 1 comes first; the user's pen-marked scan of it is its Annotated tab."],
-    links: [{ file: "ref/files.ts", sym: "handleFiles", does: "serves ~/Ref read-only, refusing secrets" }, { part: "library/scan" }, { part: "library/place" }],
+    links: [{ file: "ref/files.ts", sym: "handleFiles", does: "serves ~/.log-server/library read-only, refusing secrets" }, { part: "library/scan" }, { part: "library/place" }],
   },
   {
     id: "library/mentions",
@@ -258,20 +258,20 @@ export const PARTS: Part[] = [
     name: "hardware/",
     sub: "the scanner's notes",
     lines: ["The overhead scanner: a camera and its foot pedal, and how Scan.app reads them."],
-    links: [{ file: "~/Ref/hardware/czur-shine-1300/README.md", does: "the scanner's notes" }],
+    links: [{ file: "~/.log-server/library/hardware/czur-shine-1300/README.md", does: "the scanner's notes" }],
   },
   {
     id: "library/log",
     name: "log, workers",
     sub: "add sources, keep the catalog",
     lines: ["They fetch the closest, most reputable copy when the work needs it, a .txt beside each PDF to search; the catalog entry is set with ref-catalog.ts, never by hand."],
-    links: [{ part: "library/sets" }, { part: "library/free-copies" }, { file: "log.ts", sym: "preamble", does: "the prompt points log at ~/Ref/README.md" }],
+    links: [{ part: "library/sets" }, { part: "library/free-copies" }, { file: "log.ts", sym: "preamble", does: "the prompt points log at ~/.log-server/library/README.md" }],
   },
   {
     id: "library/free-copies",
     name: "legal free copies only",
     lines: ["A book or paper with no legal free copy gets a catalog entry marked (no file), often noting it can be scanned."],
-    links: [{ file: "memory/memtable.ts", sym: "readTopic", does: "The user's rule: the memory topic projects/ref" }],
+    links: [{ file: "memory/memtable.ts", sym: "readTopic", does: "The user's rule: the memory topic projects/library" }],
   },
   {
     id: "library/max",
@@ -283,7 +283,7 @@ export const PARTS: Part[] = [
   {
     id: "library/scans",
     name: "writes scans",
-    lines: ["Scan.app writes annotated.pdf beside the paper it marks up, in ~/Ref/reading/."],
+    lines: ["Scan.app writes annotated.pdf beside the paper it marks up, in ~/.log-server/library/reading/."],
     links: [{ part: "library/scan" }],
   },
   {
@@ -303,7 +303,7 @@ export const PARTS: Part[] = [
   },
   {
     id: "library/files",
-    name: "~/Ref",
+    name: "~/.log-server/library",
     sub: "The user's own files",
     lines: ["reading/ in one flat folder named author-year-title, software/ with each tool's docs and its update.sh, hardware/, and images/."],
     links: [{ part: "library/readme" }, { part: "library/hardware" }, { part: "log/files" }],
@@ -322,7 +322,7 @@ export const PARTS: Part[] = [
   {
     id: "library/renders",
     name: "renders",
-    lines: ["ref-catalog.ts render writes ~/Ref/README.md from the records, in their order."],
+    lines: ["ref-catalog.ts render writes ~/.log-server/library/README.md from the records, in their order."],
     links: [{ file: "scripts/ref-catalog.ts", sym: "render", does: "the render" }, { part: "library/readme" }],
   },
   {

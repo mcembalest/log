@@ -191,12 +191,12 @@ function openThread(id: number | null) {
 // ---- Pure route table (fail-closed on any unmocked path) ----
 const fileMeta = (path: string) => {
   const name = path.split("/").pop() ?? path
-  if (F.dirs[path]) return { path, name, root: "~/Ref", size: 0, mtime: F.NOW - 864e5, kind: "dir" }
+  if (F.dirs[path]) return { path, name, root: "~/.log-server/library", size: 0, mtime: F.NOW - 864e5, kind: "dir" }
   if (F.files[path] === undefined) return undefined
   return {
     path,
     name,
-    root: path.startsWith("~/Ref") ? "~/Ref" : "memory",
+    root: path.startsWith("~/.log-server/library") || path.startsWith("~/Ref") ? "~/.log-server/library" : "memory",
     size: new Blob([F.files[path]]).size,
     mtime: F.NOW - 864e5,
     kind: "markdown",
