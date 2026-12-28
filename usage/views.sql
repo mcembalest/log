@@ -944,3 +944,133 @@ select target, kind, context,
 from m
 group by target, kind, context
 order by watched_s desc, plays desc, last_at desc;
+
+-- poll-calls: individual polling/observation toolCall items (bash or codemode) in pi.assistant entries in the window,
+-- classified into native (tools.observe, tools.sql) vs shell (sqlite3, /api/health|congestion, rexcel jobs|status|log,
+-- read-only git -C). Supports optional :thread filter.
+-- @name poll-calls
+with raw as (
+  select e.id e, e.conversation_id thread,
+    json_extract(e.record, '$.model[0].timestamp') ts,
+    json_extract(c.value, '$.name') tool,
+    coalesce(json_extract(c.value, '$.arguments.command'), json_extract(c.value, '$.arguments.code'), '') body
+  from l.entries e, json_each(json_extract(e.record, '$.model[0].content')) c
+  where e.id >= :min_id
+    and json_extract(e.record, '$.kind') = 'pi.assistant'
+    and json_extract(e.record, '$.model[0].timestamp') >= :from
+    and json_extract(e.record, '$.model[0].timestamp') < :to
+    and (:thread is null or e.conversation_id = :thread)
+    and json_type(e.record, '$.model[0].content') = 'array'
+    and json_extract(c.value, '$.type') = 'toolCall'
+    and json_extract(c.value, '$.name') in ('bash', 'codemode')
+),
+flagged as (
+  select e, thread, ts, tool, body,
+    case when tool = 'codemode' and body like '%tools.observe%' then 1 else 0 end native_observe,
+    case when tool = 'codemode' and body like '%tools.sql%' then 1 else 0 end native_sql,
+    case when body like '%sqlite3%' then 1 else 0 end shell_sqlite3,
+    case when body like '%/api/health%' or body like '%/api/congestion%' or body like '%/api/usage/congestion%' then 1 else 0 end shell_api,
+    case when body like '%rexcel jobs%' or body like '%rexcel status%' or body like '%rexcel log%' then 1 else 0 end shell_rexcel,
+    case when body like '%git -C%' and (body like '% rev-parse%' or body like '% status%' or body like '% log %' or body like '% log') then 1 else 0 end shell_git_read
+  from raw
+)
+select e, thread,
+  datetime(ts/1000, 'unixepoch', 'localtime') at,
+  date(ts/1000, 'unixepoch', 'localtime') day,
+  tool,
+  case
+    when (native_observe = 1 or native_sql = 1) and (shell_sqlite3 = 1 or shell_api = 1 or shell_rexcel = 1 or shell_git_read = 1) then 'mixed'
+    when native_observe = 1 or native_sql = 1 then 'native'
+    else 'shell'
+  end mode,
+  native_observe, native_sql, shell_sqlite3, shell_api, shell_rexcel, shell_git_read,
+  substr(trim(replace(replace(body, char(10), ' '), char(9), ' ')), 1, 140) preview
+from flagged
+where native_observe = 1 or native_sql = 1 or shell_sqlite3 = 1 or shell_api = 1 or shell_rexcel = 1 or shell_git_read = 1
+order by e desc;
+
+-- poll-ratio: per-thread shell-poll vs native tools.observe/tools.sql adoption and polls-per-turn in the window.
+-- Rows: poll-calls.
+-- @name poll-ratio  @rows poll-calls
+with turns as (
+  select conversation_id thread, count(*) turns
+  from l.entries
+  where id >= :min_id
+    and json_extract(record, '$.kind') = 'pi.assistant'
+    and json_extract(record, '$.model[0].timestamp') >= :from
+    and json_extract(record, '$.model[0].timestamp') < :to
+    and (:thread is null or conversation_id = :thread)
+  group by conversation_id
+),
+p as (
+  select thread,
+    sum(case when native_observe = 1 or native_sql = 1 then 1 else 0 end) native_calls,
+    sum(case when shell_sqlite3 = 1 or shell_api = 1 or shell_rexcel = 1 or shell_git_read = 1 then 1 else 0 end) shell_polls,
+    sum(case when mode = 'mixed' then 1 else 0 end) mixed_calls,
+    sum(native_observe) observe_n,
+    sum(native_sql) sql_n,
+    sum(shell_sqlite3) sqlite3_n,
+    sum(shell_api) api_n,
+    sum(shell_rexcel) rexcel_n,
+    sum(shell_git_read) git_read_n
+  from (@poll-calls)
+  group by thread
+)
+select t.thread, t.turns,
+  coalesce(p.native_calls, 0) native_calls,
+  coalesce(p.shell_polls, 0) shell_polls,
+  coalesce(p.mixed_calls, 0) mixed_calls,
+  round(1.0 * coalesce(p.shell_polls, 0) / nullif(t.turns, 0), 3) shell_polls_per_turn,
+  round(1.0 * coalesce(p.native_calls, 0) / nullif(t.turns, 0), 3) native_per_turn,
+  round(100.0 * coalesce(p.native_calls, 0) / nullif(coalesce(p.native_calls, 0) + coalesce(p.shell_polls, 0), 0), 1) native_share_pct,
+  coalesce(p.observe_n, 0) observe_n,
+  coalesce(p.sql_n, 0) sql_n,
+  coalesce(p.sqlite3_n, 0) sqlite3_n,
+  coalesce(p.api_n, 0) api_n,
+  coalesce(p.rexcel_n, 0) rexcel_n,
+  coalesce(p.git_read_n, 0) git_read_n
+from turns t left join p on p.thread = t.thread
+order by shell_polls desc, native_calls desc, t.turns desc;
+
+-- poll-ratio-by-day: daily shell-poll vs native tools.observe/tools.sql adoption and polls-per-turn in the window.
+-- Rows: poll-calls.
+-- @name poll-ratio-by-day  @rows poll-calls
+with turns as (
+  select date(json_extract(record, '$.model[0].timestamp')/1000, 'unixepoch', 'localtime') day, count(*) turns
+  from l.entries
+  where id >= :min_id
+    and json_extract(record, '$.kind') = 'pi.assistant'
+    and json_extract(record, '$.model[0].timestamp') >= :from
+    and json_extract(record, '$.model[0].timestamp') < :to
+    and (:thread is null or conversation_id = :thread)
+  group by day
+),
+p as (
+  select day,
+    sum(case when native_observe = 1 or native_sql = 1 then 1 else 0 end) native_calls,
+    sum(case when shell_sqlite3 = 1 or shell_api = 1 or shell_rexcel = 1 or shell_git_read = 1 then 1 else 0 end) shell_polls,
+    sum(case when mode = 'mixed' then 1 else 0 end) mixed_calls,
+    sum(native_observe) observe_n,
+    sum(native_sql) sql_n,
+    sum(shell_sqlite3) sqlite3_n,
+    sum(shell_api) api_n,
+    sum(shell_rexcel) rexcel_n,
+    sum(shell_git_read) git_read_n
+  from (@poll-calls)
+  group by day
+)
+select t.day, t.turns,
+  coalesce(p.native_calls, 0) native_calls,
+  coalesce(p.shell_polls, 0) shell_polls,
+  coalesce(p.mixed_calls, 0) mixed_calls,
+  round(1.0 * coalesce(p.shell_polls, 0) / nullif(t.turns, 0), 3) shell_polls_per_turn,
+  round(1.0 * coalesce(p.native_calls, 0) / nullif(t.turns, 0), 3) native_per_turn,
+  round(100.0 * coalesce(p.native_calls, 0) / nullif(coalesce(p.native_calls, 0) + coalesce(p.shell_polls, 0), 0), 1) native_share_pct,
+  coalesce(p.observe_n, 0) observe_n,
+  coalesce(p.sql_n, 0) sql_n,
+  coalesce(p.sqlite3_n, 0) sqlite3_n,
+  coalesce(p.api_n, 0) api_n,
+  coalesce(p.rexcel_n, 0) rexcel_n,
+  coalesce(p.git_read_n, 0) git_read_n
+from turns t left join p on p.day = t.day
+order by t.day;
