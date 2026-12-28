@@ -135,8 +135,8 @@ export const SCHEMA = {
 
 	"codemode.maxOutputTokens": { group: "codemode", type: "number", default: 4_000, min: 500, max: 32_000, step: 500, unit: "tokens", applies: "restart", label: "Script return cap", help: "Default max tokens one codemode script returns to its parent model." },
 	"codemode.modelConcurrency": { group: "codemode", type: "number", default: 16, min: 1, max: 24, applies: "restart", label: "System One parallelism", help: "The user concurrent classify / image-generation calls inside one script." },
-	"codemode.llmMaxUsd": { group: "codemode", type: "number", default: 2, min: 0.05, max: 25, step: 0.5, unit: "dollars", label: "Sub-call spend cap", help: "The user dollars one codemode script may spend on llm_query / models.complete." },
-	"codemode.llmMaxCalls": { group: "codemode", type: "number", default: 32, min: 1, max: 128, unit: "calls", label: "Sub-call count cap", help: "The user System Two sub-calls allowed in one codemode script." },
+	"codemode.llmMaxUsd": { group: "codemode", type: "number", default: 5, min: 0.05, max: 25, step: 0.5, unit: "dollars", label: "Sub-call spend cap", help: "The user dollars one codemode script may spend on llm_query / models.complete." },
+	"codemode.llmMaxCalls": { group: "codemode", type: "number", default: 64, min: 1, max: 256, unit: "calls", label: "Sub-call count cap", help: "The user System Two sub-calls allowed in one codemode script." },
 	"codemode.llmConcurrency": { group: "codemode", type: "number", default: 8, min: 1, max: 16, label: "Sub-call parallelism", help: "The user concurrent System Two sub-calls per script." },
 	"codemode.llmMaxTokens": { group: "codemode", type: "number", default: 2048, min: 256, max: 16_384, step: 256, unit: "tokens", label: "Default sub-call output", help: "Default max output tokens for an llm_query call that doesn't specify one." },
 	"codemode.recursiveTurns": { group: "codemode", type: "number", default: 8, min: 1, max: 24, unit: "turns", label: "Recursive child turns", help: "Default max turns for a recursive llm_query child." },

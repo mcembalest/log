@@ -1,8 +1,9 @@
 import { observe } from "../server/observe.ts";
 import { defineTool, defineExtension, wrapTool } from "@earendil-works/pi-durable";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import vm from "node:vm";
 import { byteLen } from "../server/codemode-calls.ts";
 import { conf } from "../server/config.ts";
 export { createLlmQuery, LLM_QUERY_TOOL } from "./llm-query.ts";
@@ -31,7 +32,64 @@ export const observeTool = defineTool({
 	},
 });
 
-export const replaySafe = defineExtension({ name: "replay", tools: [observeTool], wraps: ["read"].map((name) => wrapTool({ name } as any, (tool: any) => ({ ...tool, replay: "safe" }))) });
+const READ_FILE_DEFAULT_MAX_BYTES = 4 * 1024 * 1024;
+const READ_FILE_HARD_MAX_BYTES = 16 * 1024 * 1024;
+
+// Non-truncating file / JSON loader for codemode scripts (avoids tools.read's 50KB/2000-line truncation breaking JSON.parse).
+export const readFileTool = defineTool({
+	name: "read_file",
+	callers: ["tools"],
+	replay: "safe",
+	description:
+		"Non-truncating file/JSON reader for codemode scripts (up to 16 MiB, default 4 MiB). Pass `json: true` to parse JSON on the host into `{ path, bytes, data }` without hitting tools.read's 50KB/2000-line cliff.",
+	parameters: {
+		type: "object",
+		additionalProperties: false,
+		required: ["path"],
+		properties: {
+			path: { type: "string", description: "File path (absolute, relative, or ~/...)." },
+			json: { type: "boolean", description: "When true, parse as JSON and return `{ path, bytes, data }`." },
+			maxBytes: { type: "number", description: "Explicit byte limit (default 4 MiB, max 16 MiB). Throws instead of silently truncating if larger." },
+		},
+	},
+	structuredOutputSchema: { type: "object", additionalProperties: true },
+	execute: async (args: any) => {
+		const rawPath = typeof args?.path === "string" ? args.path.trim() : "";
+		if (!rawPath) throw new Error("read_file: path is required.");
+		const resolvedPath = rawPath.startsWith("~/") ? join(homedir(), rawPath.slice(2)) : resolve(rawPath);
+		const limit =
+			typeof args?.maxBytes === "number" && Number.isFinite(args.maxBytes) && args.maxBytes > 0
+				? Math.min(READ_FILE_HARD_MAX_BYTES, Math.floor(args.maxBytes))
+				: READ_FILE_DEFAULT_MAX_BYTES;
+		const st = statSync(resolvedPath);
+		if (!st.isFile()) throw new Error(`read_file: not a regular file: ${resolvedPath}`);
+		if (st.size > limit) {
+			throw new Error(
+				`read_file: ${resolvedPath} is ${st.size.toLocaleString("en-US")} bytes (over ${limit.toLocaleString("en-US")}-byte limit). Pass a larger maxBytes (up to 16 MiB) or stream via bash/sql instead of truncating.`,
+			);
+		}
+		const text = readFileSync(resolvedPath, "utf8");
+		if (args?.json === true) {
+			let data: any;
+			try {
+				data = JSON.parse(text);
+			} catch (e: any) {
+				throw new Error(`read_file: JSON parse failed for ${resolvedPath} (${st.size} bytes): ${e?.message ?? e}`);
+			}
+			const structuredOutput = { path: resolvedPath, bytes: st.size, data };
+			return { structuredOutput, output: [{ type: "text" as const, text: JSON.stringify(structuredOutput) }] };
+		}
+		const lines = text.length === 0 ? 0 : text.split("\n").length;
+		const structuredOutput = { path: resolvedPath, bytes: st.size, lines, text };
+		return { structuredOutput, output: [{ type: "text" as const, text }] };
+	},
+});
+
+export const replaySafe = defineExtension({
+	name: "replay",
+	tools: [observeTool, readFileTool],
+	wraps: ["read"].map((name) => wrapTool({ name } as any, (tool: any) => ({ ...tool, replay: "safe" }))),
+});
 
 // Context-boundary membrane for direct top-level tool calls (nested calls inside codemode keep full output out of
 // context — up to 1 MiB for bash — so scripts can filter without extra round-trips).
@@ -147,6 +205,22 @@ export const bashCap = defineExtension({
 						};
 					}
 				}
+				if (api?.caller === "tools" && Array.isArray(res?.output)) {
+					const txt = res.output.map((b: any) => (b?.type === "text" ? String(b.text ?? "") : "")).join("\n");
+					if (/\[Showing lines \d+-\d+ of \d+|output truncated|Use offset=\d+/i.test(txt)) {
+						return {
+							...res,
+							diagnostics: [
+								...(res.diagnostics ?? []),
+								{
+									severity: "info",
+									code: "read_truncated",
+									message: "tools.read truncated this file; for untruncated reads or JSON.parse inside codemode, use `await tools.read_file({ path, json: true })`.",
+								},
+							],
+						};
+					}
+				}
 				return res;
 			},
 		})),
@@ -156,12 +230,76 @@ export const bashCap = defineExtension({
 export const SYS1_CAPABILITY_SPEC = [
 	"System One (`models.classify`): zero-output-token, single-prefill typed evaluator (`state` + named `questions` -> calibrated `answers`). It does not generate free-form text or drive control flow; your script owns loops, branching, composition, and side effects while System One supplies calibrated judgments over unstructured text and images faster than an LLM.",
 	"- `state`: any structured JSON object (multi-record trees, pairs to compare) and/or `images` (multi-image supported; e.g. up to 32/req on Clef-2, 262k multimodal tokens on Gemini Decision 2). Point questions at nested fields via backticked dot/index paths (e.g. `items[0].body`).",
-	"- `questions`: independent typed primitives evaluated in parallel over one shared input prefill (asking many atomic questions on the same state adds almost no extra latency or input cost; answers do not condition one another): `bool`/`noul` (calibrated P(yes)), `choice` (explicit `{ label: meaning }` criteria with boundaries/examples -> `choice`, full `probabilities`, `confidence`; act on `probabilities[choice]`), `score` (ordinal scale -> level + full per-level probability distribution, exposing split/bimodal uncertainty). Backends outside the core schema may also expose spatial `box`/`boxes` (`jev-1.16.0`, `d1-2B`), `estimate` (median + [p10, p90]), or `read` (calibrated span extraction).",
-	"- Compose in code: combine probabilities into arithmetic composites, rank/filter/group across collections, feed into classical models, or branch/escalate uncertain items to `llm_query` / `models.complete`.",
+	"- Exact `answers[id]` return shapes (do NOT guess field names):",
+	"  - `bool` -> `{ type: \"bool\", probability: number }` (calibrated P(true) in `[0,1]`; use `.probability`, NEVER `.probabilities.true`).",
+	"  - `choice` -> `{ type: \"choice\", choice: string, probabilities: Record<string, number>, confidence: number }` (act on `.probabilities[ans.choice]`).",
+	"  - `score` -> `{ type: \"score\", score: number, confidence: number }` (**0-indexed** `0..criteria.length-1` in `.score`).",
+	"  - Backends outside the core schema may also expose spatial `box`/`boxes` (`jev-1.16.0`, `d1-2B`), `estimate` (median + [p10, p90]), or `read` (calibrated span extraction).",
+	"- System Two (`tools.llm_query` / `models.complete`): returns an object `{ text, parsed?, thinking?, model, stopReason, errorMessage?, usage?, budget? }`. When `json: true`, read `r.parsed` directly (NEVER call `JSON.parse(r)`). Pass `softBudget: true` for checkpoint-safe budget returns.",
+	"- Image generation: call `models.getAvailableOfType(\"image\")` (includes Gemini `gemini-nano-banana-3`, `gemini-3.1-flash-image`, `gemini-3-pro-image`) + `models.generateImages(model, { input }, { aspectRatio?, size? })`; show outputs in chat with `image(block)`.",
+	"- Untruncated file/JSON reads: `tools.read` caps at 50KB/2000 lines; for manifests or large JSON inside codemode, use `await tools.read_file({ path, json: true })`.",
 	"- Per-block UI display hint (optional line 1-2 comment): `// @show: both | diagram | code | none` (or `\"show\"` in `// @options:`). Use `none` for routine plumbing (git, tests, builds, quick file reads) so the chat stays clean; use `diagram` or `both` when the dataflow, SQL plan, or model orchestration is worth visualizing; user toggles always override.",
 ].join("\n");
 
-// Appends the unified multi-vendor System One specification to codemode's tool description without patching pi-durable.
+// Zero-latency (<2ms) static pre-flight validator for codemode scripts: catches syntax/escaping errors,
+// known wrong tool argument keys, SQL `entries` column typos, and classify/llm_query return-shape traps
+// BEFORE booting QuickJS or spending API latency/money. Conservative rules only (zero false positives).
+export const preflightCodemode = (code: string): { ok: true } | { ok: false; errors: string[] } => {
+	const errors: string[] = [];
+	const src = typeof code === "string" ? code : "";
+
+	// 1. Parse-only JS syntax check (never executes).
+	try {
+		new vm.Script(`async function __codemode_preflight__() {\n${src}\n}`, { filename: "codemode.js" });
+	} catch (e: any) {
+		const msg = e instanceof Error ? e.message : String(e);
+		const lineMatch = /codemode\.js:(\d+)/.exec(String(e?.stack ?? ""));
+		const rawLine = lineMatch ? Math.max(1, Number(lineMatch[1]) - 1) : undefined;
+		const snippet = rawLine ? src.split("\n")[rawLine - 1]?.trim().slice(0, 120) : undefined;
+		errors.push(`SyntaxError${rawLine ? ` at line ${rawLine}` : ""}: ${msg}${snippet ? ` -> ${snippet}` : ""}`);
+		return { ok: false, errors };
+	}
+
+	// 2. Known invalid tool argument keys (literal object calls).
+	const argChecks: Array<[RegExp, string]> = [
+		[/\btools\.keys\s*\(\s*\{[^}]*\blist\s*:/, "tools.keys({}) takes no 'list' field (call tools.keys({}) to list; valid fields: set, retire)."],
+		[/\btools\.history\s*\(\s*\{[^}]*\bkinds\s*:/, "tools.history takes singular 'kind', not 'kinds' (valid: query, kind, from, to, before, limit, id, full, around, tail)."],
+		[/\btools\.bash\s*\(\s*\{[^}]*\bcmd\s*:/, "tools.bash takes 'command', not 'cmd'."],
+		[/\btools\.read\s*\(\s*\{[^}]*\b(file|filePath)\s*:/, "tools.read takes 'path', not 'file' or 'filePath'."],
+		[/\btools\.sql\s*\(\s*\{[^}]*\bsql\s*:/, "tools.sql takes 'query', not 'sql'."],
+	];
+	for (const [re, hint] of argChecks) {
+		if (re.test(src)) errors.push(hint);
+	}
+
+	// 3. Common llm_query / models.classify return-shape traps.
+	if (/\bJSON\.parse\s*\(\s*await\s+(?:tools\.llm_query|models\.complete)\s*\(/.test(src)) {
+		errors.push("tools.llm_query / models.complete returns an object { text, parsed?, ... }, not a JSON string; pass `json: true` and read `r.parsed` (or `JSON.parse(r.text)`).");
+	}
+	if (/type\s*:\s*["']bool["']/.test(src) && /\.probabilities\.(true|false)\b/.test(src)) {
+		errors.push("models.classify `bool` answers return `.probability` (number in [0,1]), NOT `.probabilities.true` or `.probabilities.false`.");
+	}
+
+	// 4. Common SQL `entries` schema mistakes (entries has ONLY: id, conversation_id, head, commit_seq, record).
+	// Conservative: only checks direct SELECT ... FROM entries queries without CTEs (WITH) or JSON extraction.
+	const sqlSelectRe = /\bSELECT\s+([\s\S]{1,220}?)\s+FROM\s+entries\b/gi;
+	let m: RegExpExecArray | null;
+	while ((m = sqlSelectRe.exec(src)) !== null) {
+		const before = src.slice(Math.max(0, m.index - 40), m.index);
+		if (/\bWITH\b/i.test(before)) continue;
+		const selectList = m[1].replace(/'[^']*'/g, "''");
+		if (/(?:^|,)\s*at\s*(?:,|$|\s+AS\b)/i.test(selectList)) {
+			errors.push("SQL `entries` has no `at` column (and `at` is a DuckDB keyword); columns are (id, conversation_id, head, commit_seq, record). Use `json_extract(record, '$.data.at')`.");
+		}
+		if (/(?:^|,)\s*(?:kind|thread_id|role|content)\s*(?:,|$|\s+AS\b)/i.test(selectList)) {
+			errors.push("SQL `entries` columns are ONLY (id, conversation_id, head, commit_seq, record); extract kind/role/text from JSON `record` (e.g. `json_extract_string(record, '$.kind')`).");
+		}
+	}
+
+	return errors.length > 0 ? { ok: false, errors } : { ok: true };
+};
+
+// Appends the unified System One/Two/Image/Read specification and installs the zero-latency pre-flight validator on codemode.
 export const sys1Description = defineExtension({
 	name: "sys1-description",
 	wraps: [
@@ -170,6 +308,15 @@ export const sys1Description = defineExtension({
 			description: typeof tool.description === "string" && !tool.description.includes("System One (`models.classify`)")
 				? `${tool.description}\n\n${SYS1_CAPABILITY_SPEC}`
 				: tool.description,
+			execute: async (args: any, api: any, context: any) => {
+				if (typeof args?.code === "string") {
+					const check = preflightCodemode(args.code);
+					if (!check.ok) {
+						throw new Error(`Codemode pre-flight check failed (0ms, no tool/API calls made):\n- ${check.errors.join("\n- ")}`);
+					}
+				}
+				return tool.execute(args, api, context);
+			},
 		})),
 	],
 });

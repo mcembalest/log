@@ -39,6 +39,20 @@ export const GEMINI_4_HELIUM = {
 	cost: { input: 1.5, output: 7.5, cacheRead: 0.075, cacheWrite: 0 },
 	contextWindow: 1_048_576,
 	maxTokens: 65_536,
+	thinkingLevelMap: {
+		off: null,
+		minimal: "minimal" as const,
+		low: "low" as const,
+		medium: "medium" as const,
+		high: "high" as const,
+		xhigh: "xhigh" as const,
+		max: null,
+	},
+	compat: {
+		thinkingConfig: "level" as const,
+		requiresToolCallId: true,
+		supportsStrictMode: true,
+	},
 };
 
 const boolInstructions = (q: Extract<ClassifierQuestion, { type: "bool" }>) => {
