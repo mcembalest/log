@@ -13,7 +13,7 @@ import { Clothes, dress, garment, onClothes, outfit, prune } from "./clothes.ts"
 import { Artifact, ArtifactIndex, type ArtifactDoc, type ArtifactIndexDoc } from "./docs.ts";
 import { canonicalPath, fileInfo, findArtifactByPath, OUTSIDE } from "./filebacked.ts";
 import { droppedNotes, notesGuard, notesOf, restoreNotes } from "./notes.ts";
-import { applyEdits, deleteIn, homePath, migrateRooms, mustChange, Room, roomActIn, roomCreateIn } from "./rooms.ts";
+import { applyEdits, deleteIn, homePath, migrateRooms, mustChange, Room, roomActIn, roomCreateIn, roomLiveContext } from "./rooms.ts";
 import { membraneThreadsFor, todoOrganThreadsFor } from "../server/organs.ts";
 import { artifactTool, createIn, updateIn } from "./tool.ts";
 
@@ -461,4 +461,61 @@ test("real pi-durable metadata-only base checkpoint does not emit duplicate arti
 		await h.close(BACKGROUND_CONTEXT);
 		rmSync(dir, { recursive: true, force: true });
 	}
+});
+
+test("syncRooms updates Room members without re-configuring room instructions, while room rename/move and roomLiveContext refresh instructions", async () => {
+	const { tx, index } = makeFakeTx();
+	const agentDocs = new Map<number, any>();
+	let instWrites = 0;
+	const origDoc = tx.doc.bind(tx);
+	tx.doc = async (def: any, id?: number) => {
+		const d = await origDoc(def, id);
+		if (id !== undefined && def !== ArtifactIndex && def !== Artifact && def !== Room && def !== Clothes) {
+			if (!agentDocs.has(id)) {
+				let current = d.instructions;
+				Object.defineProperty(d, "instructions", {
+					enumerable: true,
+					configurable: true,
+					get: () => current,
+					set: (v: any) => {
+						current = v;
+						instWrites++;
+					},
+				});
+				agentDocs.set(id, d);
+			}
+		}
+		return d;
+	};
+
+	const room = await roomCreateIn(tx, { title: "Research", room: 1, as: 1 });
+	const writesAfterCreate = instWrites;
+	assert.ok(writesAfterCreate >= 1, "room creation sets initial instructions");
+	assert.match(agentDocs.get(room.id)?.instructions ?? "", /You are the thread of room/);
+
+	// Creating a child artifact inside the room updates Room doc members immediately WITHOUT mutating instructions.
+	const art = await createIn(tx, { title: "Draft", type: "markdown", source: "hello", room: room.id, as: room.id });
+	const roomDoc = await tx.doc(Room, room.id);
+	assert.equal(roomDoc.members.some((m: any) => m.id === art.id), true, "Room doc mirrors new child immediately");
+	assert.equal(instWrites, writesAfterCreate + 1, "only the new artifact's own instructions are configured; room instructions stay frozen");
+	assert.doesNotMatch(agentDocs.get(room.id)?.instructions ?? "", /Draft/, "room's warm instructions were not rewritten on child create");
+
+	// roomLiveContext exposes the updated instructions (with the new child) for cold-gap / lean-wake refresh.
+	const fakeHarness = { snapshot: async () => index };
+	const live = await roomLiveContext(fakeHarness, {}, room.id);
+	assert.deepEqual(live.scopes, ["room:1", `room:${room.id}`]);
+	assert.match(live.instructions ?? "", /artifact \d+ "Draft"/);
+
+	// Root room and non-room artifact threads do not emit room instructions in roomLiveContext.
+	const artLive = await roomLiveContext(fakeHarness, {}, art.id);
+	assert.equal(artLive.instructions, undefined);
+	const rootLive = await roomLiveContext(fakeHarness, {}, 1);
+	assert.equal(rootLive.instructions, undefined);
+
+	// Moving the room itself DOES re-configure instructions (identity changed).
+	const parent2 = await roomCreateIn(tx, { title: "Archive", room: 1, as: 1 });
+	const writesBeforeMove = instWrites;
+	await roomActIn(tx, "move", { id: room.id, room: parent2.id, as: 1 });
+	assert.equal(instWrites, writesBeforeMove + 1, "moving a room updates its instructions");
+	assert.match(agentDocs.get(room.id)?.instructions ?? "", /Archive/);
 });

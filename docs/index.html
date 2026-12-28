@@ -1329,7 +1329,7 @@ return { draft, escalated };</code></pre></div><div class="fig-pane-diagram" dat
 <section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code>: 139 settings</p>
+ <p class="lead"><code>config.json</code>: 138 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -1932,12 +1932,6 @@ bun server/config.ts apply my.json</code></pre></div>
    <h2 id="memory.standingCapTokens"><a href="#memory.standingCapTokens">memory.standingCapTokens</a></h2>
    <p>Estimated tokens of a thread's standing asks shown; older ones past it are named, not shown.</p>
    <div class="meta">Type <code>number</code> Default <code>6000</code></div>
-
-   </article>
-<article>
-   <h2 id="memory.deltaCapTokens"><a href="#memory.deltaCapTokens">memory.deltaCapTokens</a></h2>
-   <p>Estimated tokens a pinned-files diff may take before the pinned section is re-sent whole instead.</p>
-   <div class="meta">Type <code>number</code> Default <code>3000</code></div>
 
    </article>
  <footer><a href="#cfg-limits">← Limits and alerts</a>

@@ -67,7 +67,7 @@ import { startArtifacts } from "./artifacts/artifacts.ts";
 import { ownersKeepTodos } from "./todos/owners.ts";
 import { Artifact, THIRD, thirdInput } from "./artifacts/docs.ts";
 import { artifactExtension } from "./artifacts/tool.ts";
-import { roomScopes } from "./artifacts/rooms.ts";
+import { roomLiveContext, roomScopes } from "./artifacts/rooms.ts";
 import { configureOrigins, embedOrigin, ensureToken, frontDoor, readOriginsFile, rendersAsPage, tailnetOrigin, toEmbed, tokenFile, webOrigins } from "./server/origin.ts";
 import { drivers, notReady, signedIn, warmAccounts } from "./harness/drivers.ts";
 import { isThreadMuted } from "./server/activity.ts";
@@ -84,7 +84,7 @@ import { createHarnessRegistry } from "./harness/harness.ts";
 import { makeDecisionClassifier } from "./harness/google-decisions.ts";
 import { authPath, credentials, modelName, MODELS, piAdapters } from "./harness/models.ts";
 import { bashCap, codemodeMaxOutputTokens, codemodeMeter, codemodeModelConcurrency, createLlmQuery, replaySafe, sys1Description } from "./harness/codemode.ts";
-import { harnessText, latentText, memoryText, preambleText, rexcelText, threadShellEnv, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
+import { frozenSection, harnessText, latentText, memoryText, preambleText, rexcelText, threadShellEnv, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, initialTurns, recent, text, toMessage } from "./server/messages.ts";
 import { startFlow } from "./usage/daily-flow.ts";
@@ -269,7 +269,28 @@ const cut = cuttable(models); // lets a steer cut the answer streaming now (stee
 const registry = createRegistry();
 const images = await createNodePiImages(), llmQuery = createLlmQuery({ isTripped: (p) => failover?.isTripped(p) ?? false });
 for (const e of [createCodingTools({ images }), createFitImagesExtension(images), replaySafe, bashCap, createCodemodeExtension({ sandbox: new CodemodeSandbox({ memoryLimitBytes: 256 << 20 }), maxOutputTokens: codemodeMaxOutputTokens(), maxConcurrentModelCalls: codemodeModelConcurrency(), globals: [llmQuery.global] }), sys1Description, llmQuery.extension()]) registry.install(e);
-const scopes = (cid: number) => roomScopes(harness, ctx, cid), liveSections = async (cid: number) => { const p = await pinnedSection(await scopes(cid)); return { ...(p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : {}), standing: `<standing>\n${standingSection(home, cid)}\n</standing>`, keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>` }; };
+const scopes = (cid: number) => roomScopes(harness, ctx, cid);
+const liveSections = async (cid: number): Promise<Record<string, string | null>> => {
+	const [{ scopes: s, instructions }, conv] = await Promise.all([
+		roomLiveContext(harness, ctx, cid),
+		harness.conversation(cid as typeof root.id, ctx).catch(() => undefined),
+	]);
+	const [p, agent] = await Promise.all([
+		pinnedSection(s),
+		conv?.agent(ctx).catch(() => undefined),
+	]);
+	return {
+		preamble: preambleText(),
+		rexcel: rexcelText(),
+		...(agent ? { harness: `<harness>\n${harnessText({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL: SERVER_LABEL ?? "" })}\n</harness>` } : {}),
+		memory: `<memory>\n${memoryText(dbPath)}\n</memory>`,
+		latent: latentText(),
+		...(p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : {}),
+		standing: `<standing>\n${standingSection(home, cid)}\n</standing>`,
+		keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>`,
+		...(instructions ? { instructions: `<instructions>\n${instructions}\n</instructions>` } : {}),
+	};
+};
 registry.install(defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],
 		tools: [todoTool, handoffTool(), historyTool({ harness: () => harness }), standingTool({ harness: () => harness, home }), keysTool({ db: keysDb }), memoryTool({ db: memDb }), incidentTool({ harness: () => harness }), listenerTool, sqlTool({ defaultDb: dbPath, recordPlan: createSqlPlanStore(dbPath) }), tracepressTool()],
@@ -289,13 +310,21 @@ registry.install(defineExtension({
 			mail.hook, // tells wait in a mailbox until a natural wake or policy sweep (harness/mail.ts)
 		],
 		sections: [
-			section("preamble", preambleText, { tag: false }),
-			section("rexcel", rexcelText, { tag: false }),
-			section("harness", ({ agent }) => harnessText({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL })),
-			section("memory", () => memoryText(dbPath)),
+			// Static & live sections freeze while warm so deploys, pin edits, and room updates never rewrite
+			// system_instruction at byte 0 mid-epoch; cold gaps, lean wakes (liveSections), and compactions refresh them.
+			section("preamble", (input) => frozenSection({ name: "preamble", shown: input.shown, fresh: freshPrompt(dbPath, input.conversationId), tag: false, compute: preambleText }), { tag: false }),
+			section("rexcel", (input) => frozenSection({ name: "rexcel", shown: input.shown, fresh: freshPrompt(dbPath, input.conversationId), tag: false, compute: rexcelText }), { tag: false }),
+			section("harness", (input) => frozenSection({
+				name: "harness",
+				shown: input.shown,
+				fresh: freshPrompt(dbPath, input.conversationId),
+				compute: () => harnessText({ agent: input.agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL }),
+				keep: (existing) => { const d = harnesses.describe(input.agent.model).trimEnd(); return !d || existing.includes(d); },
+			})),
+			section("memory", (input) => frozenSection({ name: "memory", shown: input.shown, fresh: freshPrompt(dbPath, input.conversationId), compute: () => memoryText(dbPath) })),
 			// Latent: notes, drop-ins and a reply of exactly `·` fold out of the user's view (web/src/App.tsx foldLatent).
-			section("latent", latentText, { tag: false }),
-			// Pinned memory topics (global + room-scoped ancestors) in full as of the last compaction, then short diff (pinSections).
+			section("latent", (input) => frozenSection({ name: "latent", shown: input.shown, fresh: freshPrompt(dbPath, input.conversationId), tag: false, compute: latentText }), { tag: false }),
+			// Pinned memory topics (global + room-scoped ancestors): frozen while warm; refreshed at cold gaps, lean wakes, and compactions.
 			section("pinned", async (input) => pinSections({ shown: input.shown, current: await pinnedSection(await scopes(input.conversationId)), fresh: freshPrompt(dbPath, input.conversationId) }).pinned),
 			section("pinned-changes", async (input) => pinSections({ shown: input.shown, current: await pinnedSection(await scopes(input.conversationId)), fresh: freshPrompt(dbPath, input.conversationId) }).changes, { tag: false }),
 			// Standing asks (standing.ts): frozen between compactions so mid-epoch writes don't bust Gemini's KV cache.

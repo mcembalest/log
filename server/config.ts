@@ -163,7 +163,6 @@ export const SCHEMA = {
 	"memory.recallClassifyFailLimit": { group: "memory", type: "number", default: 2, min: 1, max: 20, unit: "failures", label: "Recall classifier failures", help: "Failures in a row before recall stops asking the classifier for a while." },
 	"memory.recallCooldownMin": { group: "memory", type: "number", default: 15, min: 1, max: 1_440, unit: "minutes", label: "Recall classifier pause", help: "How long recall skips the classifier after it keeps failing." },
 	"memory.standingCapTokens": { group: "memory", type: "number", default: 6_000, min: 500, max: 50_000, step: 500, unit: "tokens", label: "Standing asks shown", help: "Estimated tokens of a thread's standing asks shown; older ones past it are named, not shown." },
-	"memory.deltaCapTokens": { group: "memory", type: "number", default: 3_000, min: 200, max: 50_000, step: 100, unit: "tokens", label: "Pinned diff cap", help: "Estimated tokens a pinned-files diff may take before the pinned section is re-sent whole instead." },
 
 	"local.url": { group: "local", type: "text", default: "", match: /^https?:\/\/\S+$/, label: "Address", help: "An OpenAI-style endpoint, such as llama.cpp's http://127.0.0.1:8080/v1." },
 	"local.model": { group: "local", type: "text", default: "", label: "Model id", help: "The name the endpoint knows it by." },

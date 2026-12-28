@@ -71,6 +71,13 @@ export const roomScopes = async (harness: any, ctx: any, cid: number): Promise<s
 	const ix = await harness?.snapshot(ArtifactIndex, ctx).catch(() => undefined);
 	return ix ? homePath(ix, cid).map((t) => `room:${t.id}`) : [];
 };
+export const roomLiveContext = async (harness: any, ctx: any, cid: number): Promise<{ scopes: string[]; instructions?: string }> => {
+	const ix = await harness?.snapshot(ArtifactIndex, ctx).catch(() => undefined);
+	if (!ix) return { scopes: [] };
+	const scopes = homePath(ix, cid).map((t) => `room:${t.id}`);
+	const instructions = cid !== ix.root && isRoom(ix, cid) ? roomInstructions(ix, cid) : undefined;
+	return { scopes, ...(instructions ? { instructions } : {}) };
+};
 // Where a conversation acts from: a room in itself, an artifact's thread in its home, anything else in the main chat.
 const roomFor = (ix: ArtifactIndexView, conv: number | string | undefined): number | undefined =>
 	isRoom(ix, conv) ? (conv as number) : (itemOf(ix, conv)?.home ?? ix.root);
@@ -160,7 +167,7 @@ const memberLines = (ix: ArtifactIndexView, roomId: number): string =>
 		.map((m) => `- ${m.kind} ${m.id} "${m.title}"${m.type ? ` (${m.type})` : ""}`)
 		.join("\n") || "(nothing yet)";
 
-const roomInstructions = (ix: ArtifactIndexView, id: number): string => {
+export const roomInstructions = (ix: ArtifactIndexView, id: number): string => {
 	const r = roomOf(ix, id);
 	return (
 		`You are the thread of room ${id} ("${r?.title ?? ""}") in log, the user's workspace. A room holds artifacts and other rooms, ` +
@@ -175,14 +182,17 @@ const roomInstructions = (ix: ArtifactIndexView, id: number): string => {
 	);
 };
 
-// Each room's Room doc and thread instructions, from the index; only rooms whose members changed are written.
+// Each room's Room doc mirrors its members immediately; thread instructions are only re-configured when the room's
+// own title or home changes so adding or editing child artifacts does not bust the room's warm KV cache. Cold gaps
+// and lean wakes refresh room instructions via viewHook liveSections.
 export const syncRooms = async (tx: any, ix: ArtifactIndexDoc): Promise<void> => {
 	for (const r of ix.rooms ?? []) {
 		const doc = await tx.doc(Room, r.id);
 		const next: RoomDoc = { title: r.title, home: r.home ?? null, members: members(ix, r.id) };
 		if (JSON.stringify({ title: doc.title, home: doc.home, members: doc.members }) === JSON.stringify(next)) continue;
+		const identityChanged = doc.title !== next.title || doc.home !== next.home;
 		Object.assign(doc, next);
-		if (r.id !== ix.root) await configure(tx, r.id as ConversationId, { instructions: roomInstructions(ix, r.id) });
+		if (r.id !== ix.root && identityChanged) await configure(tx, r.id as ConversationId, { instructions: roomInstructions(ix, r.id) });
 	}
 };
 

@@ -132,3 +132,30 @@ export const TODOS_ROLE =
 	"Tell the main chat only what is worth it, case by case, with artifact tell {id: 1, text}; the main chat decides what to do " +
 	`with it, including whether to tell the user. Workers' [job] notes go to the Workers thread (${ORGANS.workers ?? MAIN}). ` +
 	"A message marked (via a card) is a live block's text after their click, not their typing.)";
+
+// Freeze a prompt section while a conversation is warm so deploys or config wording edits do not rewrite
+// system_instruction at byte 0 and bust the KV cache. Cold gaps, lean wakes (viewHook liveSections), and compactions
+// (fresh === true) refresh from compute(). Pass keep() to allow deliberate mid-epoch updates (e.g. a model switch).
+export const frozenSection = ({
+	name,
+	shown = {},
+	fresh = false,
+	tag = true,
+	compute,
+	keep = () => true,
+}: {
+	name: string;
+	shown?: Record<string, string | undefined>;
+	fresh?: boolean;
+	tag?: boolean;
+	compute: () => string;
+	keep?: (existing: string) => boolean;
+}): string => {
+	const existing = shown[name];
+	if (!fresh && existing !== undefined && keep(existing)) {
+		return tag && existing.startsWith(`<${name}>\n`) && existing.endsWith(`\n</${name}>`)
+			? existing.slice(name.length + 3, -(name.length + 4))
+			: existing;
+	}
+	return compute();
+};

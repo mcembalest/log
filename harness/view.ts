@@ -46,12 +46,46 @@ const stripRecall = (content: any): any => {
 export const leanOn = (): boolean => conf("threads.lean");
 // Routine wakes: direct `[event · …]` / `[mail · …]`, thirdInput-wrapped `[job · …]`, or `Copy: ` feedback copies (server/dispatch.ts).
 const ROUTINE = /^(?:\[[^\]]* · third person: [^\]]*\]\s*)?(?:\[(event|job|mail) · |Copy:\s)/;
+// Standalone `(fyi)` / `(report)` tells run lean when the full-view cache is cold (or right after a lean wake) so they
+// do not reload 200-450k uncached tokens just to reply `·`, while warm full-view sessions keep their cheap cache hit.
+const ROUTINE_TELL = /^\[[^\]]* · third person: [^\]]*\]\s*\((?:fyi|report)\)\s/;
 const textOf = (c: any): string => (typeof c === "string" ? c : (c ?? []).map((p: any) => (p.type === "text" ? p.text : "")).join(""));
 const NOTE = "(Routine wake: your transcript is out of view to save cost; your rules, todos, standing asks and keys are above, and tools.history reads anything earlier. If this needs real work, read what you need first.)\n\n";
 // The run's messages from its routine trigger on, or undefined when the run was not started by one. Mail steered into a
-// routine run keeps it lean (12-15: the daily round's own mailbox delivery flipped this thread's wake to the full 256k
-// view, $2.06); the user joining it, or a note steered into a run they started, gets the full view.
+// routine run keeps it lean; the user joining it, or a note steered into a run they started, gets the full view.
 const MAIL = /^(\d+ messages from other threads|\[[^\]]* · third person: )/;
+
+const coldGapMs = () => conf("threads.coldGapMin") * 60_000;
+
+const scanTurns = (messages: readonly any[], endInclusive: number, gapMs: number) => {
+	let lastFullAsstTs: number | undefined;
+	let lastAsstStop: string | undefined;
+	let inRoutine = false;
+	let prevTurnRoutine = false;
+	let cut = -1;
+	const end = Math.min(endInclusive, messages.length - 1);
+	for (let i = 0; i <= end; i++) {
+		const m = messages[i];
+		if (m.role === "user") {
+			const t = textOf(m.content).trimStart();
+			if (lastAsstStop !== "toolUse") {
+				const cold: boolean = prevTurnRoutine || lastFullAsstTs === undefined || (typeof m.timestamp === "number" && m.timestamp - lastFullAsstTs > gapMs);
+				inRoutine = ROUTINE.test(t) || (cold && ROUTINE_TELL.test(t));
+				if (!inRoutine && lastFullAsstTs !== undefined && typeof m.timestamp === "number" && m.timestamp - lastFullAsstTs > gapMs) {
+					cut = i;
+				}
+			} else if (inRoutine && !ROUTINE.test(t) && !MAIL.test(t)) {
+				inRoutine = false;
+			}
+		} else if (m.role === "assistant") {
+			lastAsstStop = m.stopReason;
+			if (m.stopReason !== "toolUse") prevTurnRoutine = inRoutine;
+			if (!inRoutine && typeof m.timestamp === "number") lastFullAsstTs = m.timestamp;
+		}
+	}
+	return { cut, lastFullAsstTs, prevTurnRoutine };
+};
+
 // Index of the routine trigger that started the current (or, with includeCompleted, the latest finished) turn,
 // or -1 if that turn is not a lean wake.
 export const leanStart = (messages: readonly any[], { includeCompleted = false }: { includeCompleted?: boolean } = {}) => {
@@ -65,7 +99,16 @@ export const leanStart = (messages: readonly any[], { includeCompleted = false }
 		if (m.role === "assistant" && m.stopReason !== "toolUse") break; // the previous run's last answer
 		if (m.role === "user") start = i;
 	}
-	if (start < 0 || !ROUTINE.test(textOf(messages[start].content).trimStart())) return -1;
+	if (start < 0) return -1;
+	const startText = textOf(messages[start].content).trimStart();
+	if (!ROUTINE.test(startText)) {
+		if (!ROUTINE_TELL.test(startText)) return -1;
+		const gapMs = coldGapMs();
+		const { lastFullAsstTs, prevTurnRoutine } = scanTurns(messages, start - 1, gapMs);
+		const ts = messages[start]?.timestamp;
+		const cold = prevTurnRoutine || lastFullAsstTs === undefined || (typeof ts === "number" && ts - lastFullAsstTs > gapMs);
+		if (!cold) return -1;
+	}
 	for (let j = start + 1; j < messages.length; j++) {
 		const t = textOf(messages[j].content).trimStart();
 		if (messages[j].role === "user" && !ROUTINE.test(t) && !MAIL.test(t)) return -1;
@@ -92,7 +135,6 @@ const ARG_MAX = 600; // characters: fallback arg clip for any boundary-straddlin
 export const KEEP = 12_000; // default tokens kept verbatim before a cold gap
 export const COLD_GAP_MS = 60 * 60_000; // default cold gap (1 hour)
 const keepTokens = () => conf("threads.trimKeep");
-const coldGapMs = () => conf("threads.coldGapMin") * 60_000;
 
 // Every "Updated system prompt section" since the last compaction stays in the transcript; folding them into one
 // leading system message removes duplicate toolsAdded/section snapshots with zero warm cache busts (cold-gap only).
@@ -115,30 +157,9 @@ export const currentTurnStart = (messages: readonly any[]) => {
 
 // The index of the latest full-view turn that started after > COLD_GAP_MS idle (when the cache was already cold),
 // or -1 if no cold gap has occurred since the last compaction. Routine lean wakes do not touch the full-view cache,
-// so they do not reset lastAsstTs; mid-turn steers (after stopReason === "toolUse") never advance the cut.
-export const coldLimit = (messages: readonly any[], limit = currentTurnStart(messages)) => {
-	const gapMs = coldGapMs();
-	let lastAsstTs: number | undefined;
-	let lastAsstStop: string | undefined;
-	let inRoutine = false;
-	let cut = -1;
-	const end = Math.min(limit, messages.length - 1);
-	for (let i = 0; i <= end; i++) {
-		const m = messages[i];
-		if (m.role === "user") {
-			if (lastAsstStop !== "toolUse") {
-				inRoutine = ROUTINE.test(textOf(m.content).trimStart());
-				if (!inRoutine && lastAsstTs !== undefined && typeof m.timestamp === "number" && m.timestamp - lastAsstTs > gapMs) {
-					cut = i;
-				}
-			}
-		} else if (m.role === "assistant") {
-			lastAsstStop = m.stopReason;
-			if (!inRoutine && typeof m.timestamp === "number") lastAsstTs = m.timestamp;
-		}
-	}
-	return cut;
-};
+// so they do not reset lastFullAsstTs; mid-turn steers (after stopReason === "toolUse") never advance the cut.
+export const coldLimit = (messages: readonly any[], limit = currentTurnStart(messages)) =>
+	scanTurns(messages, limit, coldGapMs()).cut;
 
 const sizeOf = (m: any) => tok(m.role === "toolResult" ? resultText(m.content) : typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""));
 // The first message sent whole: walk back from the latest cold gap `cut` keeping at most threads.trimKeep tokens of pre-cut raw
@@ -202,7 +223,15 @@ export const buildView = (
 	extraSections?: Record<string, string | null>,
 ): any[] => {
 	const start = boundary(messages);
-	if (start <= 0) return messages as any[];
+	if (start <= 0) {
+		const cut = coldLimit(messages);
+		if (cut <= 0 || !extraSections || !Object.keys(extraSections).length) return messages as any[];
+		return [
+			...foldSystem(messages.slice(0, cut), extraSections),
+			...messages.slice(0, cut).filter((m) => m.role !== "system"),
+			...messages.slice(cut),
+		];
+	}
 	// Pair toolCalls and toolResults strictly before `start`; any rare boundary-straddling pair stays intact.
 	const preCalls = new Set<string>();
 	const preResults = new Set<string>();
@@ -351,10 +380,11 @@ export const viewHook = ({ leanSections }: { leanSections?: (cid: number) => Pro
 			if (!viewOn()) return undefined;
 			try {
 				const start = boundary(messages);
+				const cut = start > 0 ? start : coldLimit(messages);
 				let extra: Record<string, string | null> | undefined;
-				if (start > 0 && leanSections) {
-					const m: any = messages[start];
-					const key = `${start}:${m?.timestamp ?? ""}`;
+				if (cut > 0 && leanSections) {
+					const m: any = messages[cut];
+					const key = `${start}:${cut}:${m?.timestamp ?? ""}`;
 					let snap = fullSnap.get(cid);
 					if (!snap || snap.key !== key) {
 						snap = { key, extra: await leanSections(cid) };
