@@ -237,6 +237,28 @@ export function slideTimeWindow(win: TimeWindow, deltaMs: number, bounds: TimeWi
   return { start: Math.round(start), end: Math.round(end) }
 }
 
+export type TimelineWheelAction = "scroll" | "pan" | "zoom"
+
+/**
+ * Decide how a wheel gesture over the Timeline track behaves:
+ * - In scroll mode, plain vertical wheel ALWAYS scrolls vertically (never hijacked).
+ * - Pinch / Ctrl+wheel / Meta+wheel zooms time in both Fit and Scroll modes.
+ * - Horizontal wheel / Shift+wheel pans time in both Fit and Scroll modes.
+ * - In Fit mode (no vertical scrollbar), plain vertical wheel zooms time smoothly.
+ */
+export function classifyTimelineWheel(e: {
+  fit: boolean
+  deltaX: number
+  deltaY: number
+  shiftKey: boolean
+  ctrlKey: boolean
+  metaKey: boolean
+}): TimelineWheelAction {
+  if (e.ctrlKey || e.metaKey) return "zoom"
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey) return "pan"
+  return e.fit ? "zoom" : "scroll"
+}
+
 export interface ActivityBin {
   start: number
   end: number

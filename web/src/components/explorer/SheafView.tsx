@@ -31,6 +31,7 @@ import {
   type SheafWorker,
 } from "@/components/explorer/sheaf-layout"
 import {
+  classifyTimelineWheel,
   parseSheafSpan,
   parseTimelineQuery,
   removeQueryChip,
@@ -60,7 +61,7 @@ const QUICK_FILTERS: { label: string; key: string; value: string }[] = [
 
 export function SheafView() {
   const [savedSpan, setSpan] = useView<string>("sheaf.days", "1")
-  const [savedMode, setMode] = useView<string>("sheaf.mode", "fit")
+  const [savedMode, setMode] = useView<string>("sheaf.mode", "scroll")
   const [savedWarp, setSavedWarp] = useView<number>("sheaf.warp", 1)
   const [showAll, setShowAll] = useState(false)
   const [stateFilter, setStateFilter] = useState<SheafState | null>(null)
@@ -81,7 +82,7 @@ export function SheafView() {
   const panRef = useRef<{ pointerId: number; startX: number; orig: TimeWindow; trackPx: number } | null>(null)
 
   const span: SheafSpan = parseSheafSpan(savedSpan)
-  const mode: SheafMode = savedMode === "scroll" ? "scroll" : "fit"
+  const mode: SheafMode = savedMode === "fit" ? "fit" : "scroll"
   const warp = typeof savedWarp === "number" && Number.isFinite(savedWarp) ? Math.max(0, Math.min(1, savedWarp)) : 1
   const fit = mode === "fit"
   const subDayMs = sheafSpanDurationMs(span)
@@ -252,11 +253,21 @@ export function SheafView() {
       if (rect.width < 40) return
       const svgX = ((e.clientX - rect.left) / rect.width) * layout.SVG_W
       if (svgX < layout.TRACK_X0 - 10) return
+
+      const action = classifyTimelineWheel({
+        fit,
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        shiftKey: e.shiftKey,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+      })
+      // Plain vertical wheel in Scroll mode must scroll the thread list natively.
+      if (action === "scroll") return
       e.preventDefault()
 
       const winSpan = activeWindow.end - activeWindow.start
-      const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.shiftKey
-      if (horizontal) {
+      if (action === "pan") {
         const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY
         const trackPx = Math.max(80, (rect.width * (layout.TRACK_X1 - layout.TRACK_X0)) / layout.SVG_W)
         const next = slideTimeWindow(activeWindow, (delta / trackPx) * winSpan, bounds)
@@ -270,14 +281,14 @@ export function SheafView() {
         scheduleHydrate(next)
       }
     },
-    [activeWindow, bounds, layout, scheduleHydrate],
+    [activeWindow, bounds, fit, layout, scheduleHydrate],
   )
 
-  // Direct pointer-drag pan/slide on the timeline track background when zoomed.
+  // Direct pointer-drag pan/slide on the timeline track background (mouse only so touch vertical scroll stays native).
   const onSvgPointerDown = useCallback(
     (e: ReactPointerEvent<SVGSVGElement>) => {
       if (!layout || !bounds || !activeWindow || !svgRef.current) return
-      if (e.button !== 0) return
+      if (e.pointerType !== "mouse" || e.button !== 0) return
       const rect = svgRef.current.getBoundingClientRect()
       const svgX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * layout.SVG_W
       if (svgX < layout.TRACK_X0) return
@@ -598,14 +609,53 @@ export function SheafView() {
         ) : layout.rows.length === 0 ? (
           <div className="p-10 text-center text-sm text-muted-foreground">No threads match that filter.</div>
         ) : (
-          <div className={cn(fit ? "h-full w-full" : "min-w-[760px] px-2 py-2 sm:px-4")}>
+          <div className={cn(fit ? "h-full w-full" : "min-w-[760px] px-2 pb-2 sm:px-4")}>
+            {!fit && (
+              <div
+                className="sticky top-0 z-10 border-b border-border/50 bg-background/95 pt-1.5 backdrop-blur-xs"
+                data-sheaf-sticky-axis
+              >
+                <svg viewBox={`0 0 ${layout.SVG_W} 26`} className="block h-auto w-full select-none" aria-hidden="true">
+                  {layout.ticks.map((tk, i) => (
+                    <g key={i}>
+                      <text
+                        x={tk.x}
+                        y={11}
+                        textAnchor={i === 0 ? "start" : i === layout.ticks.length - 1 ? "end" : "middle"}
+                        className="fill-muted-foreground font-mono text-[9.5px]"
+                      >
+                        {tk.label}
+                      </text>
+                      {tk.elapsed && layout.SVG_W >= 640 && (
+                        <text
+                          x={(tk.x + layout.ticks[i - 1].x) / 2}
+                          y={21}
+                          textAnchor="middle"
+                          className="fill-muted-foreground/75 font-mono text-[8.5px]"
+                        >
+                          {tk.elapsed}
+                        </text>
+                      )}
+                    </g>
+                  ))}
+                  {layout.hasClients && (
+                    <text x={8} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
+                      apps
+                    </text>
+                  )}
+                  <text x={layout.NODE_X0 - 6} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
+                    threads
+                  </text>
+                </svg>
+              </div>
+            )}
             <svg
               ref={svgRef}
               viewBox={`0 0 ${layout.SVG_W} ${layout.totalH}`}
               preserveAspectRatio={fit ? "xMidYMid meet" : undefined}
               className={cn(
                 "block select-none",
-                fit ? "h-full w-full" : "h-auto w-full",
+                fit ? "h-full w-full" : "h-auto w-full touch-pan-y",
                 panning ? "cursor-grabbing" : "",
               )}
               role="img"
@@ -625,41 +675,47 @@ export function SheafView() {
                   <g key={i}>
                     <line
                       x1={tk.x}
-                      y1={layout.metrics.topPad - 2}
+                      y1={fit ? layout.metrics.topPad - 2 : 0}
                       x2={tk.x}
                       y2={layout.totalH - 6}
                       stroke="var(--mesh-rule)"
                       strokeOpacity={i === layout.ticks.length - 1 ? 0.85 : 0.5}
                       strokeWidth={0.85}
                     />
-                    <text
-                      x={tk.x}
-                      y={11}
-                      textAnchor={i === 0 ? "start" : i === layout.ticks.length - 1 ? "end" : "middle"}
-                      className="fill-muted-foreground font-mono text-[9.5px]"
-                    >
-                      {tk.label}
-                    </text>
-                    {tk.elapsed && layout.SVG_W >= 640 && (
-                      <text
-                        x={(tk.x + layout.ticks[i - 1].x) / 2}
-                        y={21}
-                        textAnchor="middle"
-                        className="fill-muted-foreground/75 font-mono text-[8.5px]"
-                      >
-                        {tk.elapsed}
-                      </text>
+                    {fit && (
+                      <>
+                        <text
+                          x={tk.x}
+                          y={11}
+                          textAnchor={i === 0 ? "start" : i === layout.ticks.length - 1 ? "end" : "middle"}
+                          className="fill-muted-foreground font-mono text-[9.5px]"
+                        >
+                          {tk.label}
+                        </text>
+                        {tk.elapsed && layout.SVG_W >= 640 && (
+                          <text
+                            x={(tk.x + layout.ticks[i - 1].x) / 2}
+                            y={21}
+                            textAnchor="middle"
+                            className="fill-muted-foreground/75 font-mono text-[8.5px]"
+                          >
+                            {tk.elapsed}
+                          </text>
+                        )}
+                      </>
                     )}
                   </g>
                 ))}
                 {layout.hasClients && (
                   <>
-                    <text x={8} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
-                      apps
-                    </text>
+                    {fit && (
+                      <text x={8} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
+                        apps
+                      </text>
+                    )}
                     <line
                       x1={layout.BOUNDARY_X}
-                      y1={layout.metrics.topPad - 2}
+                      y1={fit ? layout.metrics.topPad - 2 : 0}
                       x2={layout.BOUNDARY_X}
                       y2={layout.totalH - 6}
                       stroke="var(--mesh-rule-strong)"
@@ -668,9 +724,11 @@ export function SheafView() {
                     />
                   </>
                 )}
-                <text x={layout.NODE_X0 - 6} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
-                  threads
-                </text>
+                {fit && (
+                  <text x={layout.NODE_X0 - 6} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
+                    threads
+                  </text>
+                )}
               </g>
 
               {/* Layer 0b: Single human glyph + boundary apps (Chrome/Log web UI + scoped MCP grants, read != send) */}
