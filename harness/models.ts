@@ -209,6 +209,7 @@ import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { typesafeProvider } from "@earendil-works/pi-ai/providers/typesafe";
 import { GEMINI_4_HELIUM, GEMINI_DECISION_2, googleDecisionsApi } from "./google-decisions.ts";
+import { GEMINI_IMAGE_MODELS, GOOGLE_IMAGES_API, googleImagesApi } from "./google-images.ts";
 import { DEFAULT_PI_AI_CAPABILITIES, piAiAdapter } from "./harness.ts";
 import { createLocalAdapter, LOCAL_PROVIDER_ID, readLocalConfig } from "./local.ts";
 // Gemini 3+ rejects a function call it did not sign (another model's, e.g. Opus's before a switch to Neon): "Function
@@ -235,17 +236,19 @@ export const piAdapters = (home?: string): any[] => {
 	const baseModels = google.getAllModels?.() ?? [];
 	const hasHelium = baseModels.some((m: any) => m.id === GEMINI_4_HELIUM.id);
 	const hasDecision = baseModels.some((m: any) => m.id === GEMINI_DECISION_2.id);
+	const extraImages = GEMINI_IMAGE_MODELS.filter((im) => !baseModels.some((m: any) => m.id === im.id && m.type === "image"));
 	const googleWithExtras = createProvider({
 		id: google.id,
 		name: google.name,
 		baseUrl: google.baseUrl,
 		auth: google.auth,
-		models: [...baseModels, ...(hasHelium ? [] : [GEMINI_4_HELIUM]), ...(hasDecision ? [] : [GEMINI_DECISION_2])],
+		models: [...baseModels, ...(hasHelium ? [] : [GEMINI_4_HELIUM]), ...(hasDecision ? [] : [GEMINI_DECISION_2]), ...extraImages],
 		api: {
 			stream: (model: any, context: any, options: any = {}) => google.stream(model, signForeignCalls(model, context), options),
 			streamSimple: (model: any, context: any, options: any = {}) =>
 				innerSimple(model, signForeignCalls(model, context), options?.reasoning ? options : { ...options, reasoning: home ? neonEffort(home) : DEFAULT_EFFORT }),
 		},
+		images: { [GOOGLE_IMAGES_API]: googleImagesApi },
 		classifiers: { "google-decisions": googleDecisionsApi },
 	});
 	const tsBase = typesafeProvider();

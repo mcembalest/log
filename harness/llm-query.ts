@@ -16,8 +16,9 @@ import { conf } from "../server/config.ts";
 export const LLM_QUERY_TOOL = "llm_query";
 export const LLM_QUERY_CONCURRENCY_DEFAULT = 8;
 export const LLM_QUERY_CONCURRENCY_MAX = 16;
-export const LLM_QUERY_MAX_CALLS_DEFAULT = 32;
-export const LLM_QUERY_MAX_USD_DEFAULT = 2.0;
+export const LLM_QUERY_MAX_CALLS_DEFAULT = 64;
+export const LLM_QUERY_MAX_CALLS_CAP = 256;
+export const LLM_QUERY_MAX_USD_DEFAULT = 5.0;
 export const LLM_QUERY_MAX_TOKENS_DEFAULT = 2048;
 export const LLM_QUERY_MAX_TOKENS_CAP = 16_384;
 export const LLM_QUERY_RECURSIVE_TURNS_DEFAULT = 8;
@@ -37,8 +38,28 @@ export type LiveSys2Stream = {
 /** In-memory live streaming telemetry for in-flight `llm_query` / `models.complete` sub-calls. */
 export const liveSys2Streams = new Map<string, LiveSys2Stream>();
 
-const REASONING_LEVELS = new Set(["minimal", "low", "medium", "high", "xhigh"]);
+const REASONING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
+const REASONING_LEVELS = new Set<string>(["off", "none", "minimal", "low", "medium", "high", "xhigh"]);
 const PREFERRED_FALLBACK_ORDER = ["Fable", "Opus", "NeonApi", "GPT", "Local"] as const;
+
+const EXTRA_MODEL_ALIASES: Record<string, { provider: string; id: string }> = {
+	neon: { provider: "google", id: "gemini-4-neon" },
+	"gemini-neon": { provider: "google", id: "gemini-4-neon" },
+	helium: { provider: "google", id: "gemini-4-helium" },
+	"gemini-helium": { provider: "google", id: "gemini-4-helium" },
+	"gemini-4-helium": { provider: "google", id: "gemini-4-helium" },
+	"claude-opus": { provider: "anthropic", id: "claude-opus-5-6" },
+	"opus-5-6": { provider: "anthropic", id: "claude-opus-5-6" },
+	"opus-5.6": { provider: "anthropic", id: "claude-opus-5-6" },
+	sonnet: { provider: "anthropic", id: "claude-sonnet-5-6" },
+	"claude-sonnet": { provider: "anthropic", id: "claude-sonnet-5-6" },
+	"sonnet-5-6": { provider: "anthropic", id: "claude-sonnet-5-6" },
+	"sonnet-5.6": { provider: "anthropic", id: "claude-sonnet-5-6" },
+	haiku: { provider: "anthropic", id: "claude-haiku-5-5" },
+	"claude-haiku": { provider: "anthropic", id: "claude-haiku-5-5" },
+	"haiku-5-5": { provider: "anthropic", id: "claude-haiku-5-5" },
+	"haiku-5.5": { provider: "anthropic", id: "claude-haiku-5-5" },
+};
 
 const envInt = (raw: string | undefined, fallback: number, min: number, max: number): number => {
 	const n = raw !== undefined && raw.trim() !== "" ? Number(raw) : fallback;
@@ -54,7 +75,7 @@ export const llmQueryConcurrency = (raw = process.env.LOG_LLM_QUERY_CONCURRENCY)
 	envInt(raw, conf("codemode.llmConcurrency"), 1, LLM_QUERY_CONCURRENCY_MAX);
 
 export const llmQueryMaxCalls = (raw = process.env.LOG_LLM_QUERY_MAX_CALLS): number =>
-	envInt(raw, conf("codemode.llmMaxCalls"), 1, 128);
+	envInt(raw, conf("codemode.llmMaxCalls"), 1, LLM_QUERY_MAX_CALLS_CAP);
 
 export const llmQueryMaxUsd = (raw = process.env.LOG_LLM_QUERY_MAX_USD): number =>
 	envFloat(raw, conf("codemode.llmMaxUsd"), 0.05, 25);
@@ -72,13 +93,14 @@ const LlmQueryParams = obj(
 		model: opt(
 			unknown({
 				description:
-					"Chat model: alias ('Opus', 'Fable', 'NeonApi', 'GPT', 'Local'), 'provider/id', bare id, or { provider, id } from models.getAvailableOfType('chat'). Defaults to thread's active model (skipping tripped providers).",
+					"Chat model: alias ('Opus', 'Sonnet', 'Haiku', 'Fable', 'Neon', 'NeonApi', 'Helium', 'GPT', 'Local'), 'provider/id', bare id, or { provider, id }. Defaults to thread's active model (skipping tripped providers).",
 			}),
 		),
-		reasoning: opt(str({ description: "Reasoning effort: minimal | low | medium | high | xhigh." })),
-		maxTokens: opt(num({ description: `The user output tokens (default ${LLM_QUERY_MAX_TOKENS_DEFAULT}, cap ${LLM_QUERY_MAX_TOKENS_CAP}).` })),
+		reasoning: opt(str({ description: "Reasoning effort: off | minimal | low | medium | high | xhigh (clamped safely to each model's minimum supported level, e.g. 'low' on gemini-4-neon)." })),
+		maxTokens: opt(num({ description: `Max output tokens (default ${LLM_QUERY_MAX_TOKENS_DEFAULT}, cap ${LLM_QUERY_MAX_TOKENS_CAP}; Gemini reasoning models automatically receive thinking-token headroom).` })),
 		temperature: opt(num({ description: "Sampling temperature (0..2)." })),
-		json: opt(bool({ description: "When true, strip optional code fences and parse JSON into `parsed`." })),
+		json: opt(bool({ description: "When true, requests raw JSON, parses it into `result.parsed` (do NOT call JSON.parse(result) — result is already an object), and auto-retries once if thinking starved output." })),
+		softBudget: opt(bool({ description: "When true, return { stopReason: 'budget_exceeded', budgetExceeded: true, budget } instead of throwing when script call/USD budget is reached so completed results can be checkpointed." })),
 		images: opt(arr(ImageBlockSchema, { description: "Optional image blocks ({ type: 'image', data, mimeType })." })),
 		recursive: opt(
 			bool({
@@ -103,6 +125,17 @@ const LlmQueryOutput = obj(
 		model: str(),
 		stopReason: str(),
 		maxTokens: opt(num()),
+		budgetExceeded: opt(bool()),
+		budget: opt(
+			obj({
+				calls: num(),
+				remainingCalls: num(),
+				callLimit: num(),
+				usd: num(),
+				remainingUsd: num(),
+				usdLimit: num(),
+			}),
+		),
 		recursive: opt(bool()),
 		depth: opt(num()),
 		turns: opt(num()),
@@ -173,13 +206,111 @@ const extractReplyText = (msg: AssistantMessage): string =>
 
 export const parseJsonReply = (raw: string): { ok: true; value: JsonValue } | { ok: false; error: string } => {
 	const trimmed = raw.trim();
-	const fenced = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
-	const body = (fenced ? fenced[1] : trimmed).trim();
+	if (!trimmed) return { ok: false, error: "empty reply" };
+	const tryParse = (s: string): { ok: true; value: JsonValue } | undefined => {
+		try {
+			return { ok: true, value: JSON.parse(s) as JsonValue };
+		} catch {
+			return undefined;
+		}
+	};
+	// 1. Direct JSON
+	const direct = tryParse(trimmed);
+	if (direct) return direct;
+	// 2. Full-string markdown fence
+	const fullFenced = /^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i.exec(trimmed);
+	if (fullFenced) {
+		const hit = tryParse(fullFenced[1].trim());
+		if (hit) return hit;
+	}
+	// 3. Embedded ```json ... ``` fence inside brief prose
+	const innerFence = /```(?:json)?\s*\n([\s\S]*?)\n```/i.exec(trimmed);
+	if (innerFence) {
+		const hit = tryParse(innerFence[1].trim());
+		if (hit) return hit;
+	}
+	// 4. First balanced top-level JSON object/array span when wrapped in prose
+	const firstObj = trimmed.indexOf("{");
+	const firstArr = trimmed.indexOf("[");
+	const start = firstObj === -1 ? firstArr : firstArr === -1 ? firstObj : Math.min(firstObj, firstArr);
+	if (start >= 0) {
+		const closeChar = trimmed[start] === "{" ? "}" : "]";
+		const end = trimmed.lastIndexOf(closeChar);
+		if (end > start) {
+			const hit = tryParse(trimmed.slice(start, end + 1));
+			if (hit) return hit;
+		}
+	}
 	try {
-		return { ok: true, value: JSON.parse(body) as JsonValue };
+		return { ok: true, value: JSON.parse(trimmed) as JsonValue };
 	} catch (e) {
 		return { ok: false, error: e instanceof Error ? e.message : String(e) };
 	}
+};
+
+export const resolveReasoningForModel = (
+	requested: string | undefined,
+	model: any,
+	opts: { json?: boolean; maxTokens?: number } = {},
+): SimpleStreamOptions["reasoning"] => {
+	const norm = typeof requested === "string" ? requested.trim().toLowerCase() : undefined;
+	const valid = norm && REASONING_LEVELS.has(norm) ? (norm === "none" ? "off" : norm) : undefined;
+	const levelMap: Record<string, string | null | undefined> | undefined = model?.thinkingLevelMap;
+	const lowestSupported = (): SimpleStreamOptions["reasoning"] => {
+		if (levelMap) {
+			for (const lvl of ["minimal", "low", "medium", "high"] as const) {
+				if (levelMap[lvl] !== null && levelMap[lvl] !== undefined) return lvl;
+			}
+		}
+		// Google Gemini 4 Neon rejects minimal/off; default safely to "low".
+		if (model?.provider === "google" && /neon/i.test(String(model?.id ?? ""))) return "low";
+		return "minimal";
+	};
+
+	if (valid === "off") {
+		if (levelMap) {
+			if (levelMap.off === null || levelMap.off === undefined) return lowestSupported();
+			return undefined;
+		}
+		// Google Gemini 3+/4 reasoning models reject thinkingBudget:0; clamp safely instead of crashing.
+		if (model?.provider === "google" && model?.reasoning) return lowestSupported();
+		return undefined;
+	}
+
+	if (valid) {
+		if (levelMap && (levelMap[valid] === null || levelMap[valid] === undefined)) {
+			const startIdx = Math.max(0, REASONING_ORDER.indexOf(valid as any));
+			for (let i = startIdx; i < REASONING_ORDER.length; i++) {
+				const cand = REASONING_ORDER[i];
+				if (cand !== "off" && levelMap[cand] !== null && levelMap[cand] !== undefined) {
+					return cand as SimpleStreamOptions["reasoning"];
+				}
+			}
+			return lowestSupported();
+		}
+		return valid as SimpleStreamOptions["reasoning"];
+	}
+
+	// Default when caller did not specify reasoning: keep Google sub-calls light so models.ts neonEffort ("high")
+	// doesn't burn thousands of thinking tokens on short extraction / JSON calls.
+	if (model?.provider === "google" && model?.reasoning) {
+		if (opts.json || (opts.maxTokens !== undefined && opts.maxTokens <= 1024)) return lowestSupported();
+		return levelMap?.low !== null ? "low" : lowestSupported();
+	}
+	return undefined;
+};
+
+export const effectiveMaxTokensForModel = (
+	requested: number,
+	model: any,
+	reasoning: SimpleStreamOptions["reasoning"],
+): number => {
+	const modelCap = typeof model?.maxTokens === "number" && model.maxTokens > 0 ? Math.min(LLM_QUERY_MAX_TOKENS_CAP, model.maxTokens) : LLM_QUERY_MAX_TOKENS_CAP;
+	if (model?.provider === "google" && model?.reasoning && reasoning) {
+		const headroom = reasoning === "minimal" || reasoning === "low" ? 2048 : 4096;
+		return Math.min(modelCap, Math.max(requested, requested + headroom));
+	}
+	return Math.min(modelCap, requested);
 };
 
 const lookupAlias = (spec: string): { provider: string; id: string } | undefined => {
@@ -188,6 +319,7 @@ const lookupAlias = (spec: string): { provider: string; id: string } | undefined
 		const loc = localModelRef();
 		return loc ? { provider: loc.provider, id: loc.modelId } : undefined;
 	}
+	if (EXTRA_MODEL_ALIASES[low]) return EXTRA_MODEL_ALIASES[low];
 	for (const [k, v] of Object.entries(MODELS)) {
 		if (k.toLowerCase() === low && v.provider !== "agy") {
 			return { provider: v.provider, id: v.modelId };
@@ -236,11 +368,16 @@ export const resolveChatModel = async (
 				const slash = trimmed.indexOf("/");
 				provider = trimmed.slice(0, slash);
 				id = trimmed.slice(slash + 1);
+				// Normalize common version-dot typos like anthropic/claude-opus-5.6 -> claude-opus-5-6
+				if (!models.getModelOfType("chat", provider, id)) {
+					const dashed = id.replace(/(\d)\.(\d)/g, "$1-$2");
+					if (models.getModelOfType("chat", provider, dashed)) id = dashed;
+				}
 			} else {
-				const match =
-					healthy.find((m) => m.id === trimmed) ??
-					available.find((m) => m.id === trimmed) ??
-					models.getModelsOfType("chat").find((m) => m.id === trimmed);
+				const dashed = trimmed.replace(/(\d)\.(\d)/g, "$1-$2");
+				const byId = (list: readonly Model<Api>[]) =>
+					list.find((m) => m.id === trimmed) ?? list.find((m) => m.id === dashed);
+				const match = byId(healthy) ?? byId(available) ?? byId(models.getModelsOfType("chat"));
 				if (match) {
 					provider = match.provider;
 					id = match.id;
@@ -351,7 +488,7 @@ export const normalizeModelsCompleteArgs = (rawArgs: unknown): JsonObject => {
 				}
 			}
 		}
-		for (const k of ["reasoning", "maxTokens", "temperature", "json", "recursive", "maxTurns"] as const) {
+		for (const k of ["reasoning", "maxTokens", "temperature", "json", "softBudget", "recursive", "maxTurns"] as const) {
 			if (mergedOpts[k] === undefined && objIn[k] !== undefined) mergedOpts[k] = objIn[k];
 		}
 	}
@@ -370,6 +507,7 @@ export const normalizeModelsCompleteArgs = (rawArgs: unknown): JsonObject => {
 	if (typeof mergedOpts.maxTokens === "number") out.maxTokens = mergedOpts.maxTokens;
 	if (typeof mergedOpts.temperature === "number") out.temperature = mergedOpts.temperature;
 	if (typeof mergedOpts.json === "boolean") out.json = mergedOpts.json;
+	if (typeof mergedOpts.softBudget === "boolean") out.softBudget = mergedOpts.softBudget;
 	if (typeof mergedOpts.recursive === "boolean") out.recursive = mergedOpts.recursive;
 	if (typeof mergedOpts.maxTurns === "number") out.maxTurns = mergedOpts.maxTurns;
 	return out;
@@ -476,7 +614,7 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 	const tool = defineTool({
 		name: LLM_QUERY_TOOL,
 		description:
-			"Fresh-context System Two chat completion inside codemode (metered into pi.usage, concurrency + per-script budget guarded, failover-aware). Use for synthesis, extraction, or deep reasoning on chunks filtered out of context.",
+			"Fresh-context System Two chat completion inside codemode (metered into pi.usage, concurrency + per-script budget guarded, failover-aware). Returns an object `{ text, parsed?, thinking?, model, stopReason, errorMessage?, usage?, budget? }`: when `json: true`, read `r.parsed` directly (NEVER call `JSON.parse(r)` — `r` is already an object). Pass `softBudget: true` to get `{ stopReason: 'budget_exceeded', budgetExceeded: true, budget }` instead of throwing at the cap.",
 		parameters: LlmQueryParams,
 		structuredOutputSchema: LlmQueryOutput,
 		callers: ["tools"],
@@ -506,11 +644,29 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 			budget.touchedAt = now;
 			const callLimit = maxCalls();
 			const usdLimit = maxUsd();
+			const budgetSnapshot = () => ({
+				calls: budget.calls,
+				remainingCalls: Math.max(0, callLimit - budget.calls),
+				callLimit,
+				usd: Math.round(budget.usd * 1e5) / 1e5,
+				remainingUsd: Math.max(0, Math.round((usdLimit - budget.usd) * 1e5) / 1e5),
+				usdLimit,
+			});
 			if (budget.calls >= callLimit) {
-				throw new Error(`llm_query: script call budget exceeded (${budget.calls}/${callLimit} calls).`);
+				const errText = `llm_query: script call budget exceeded (${budget.calls}/${callLimit} calls). Save partial results with store() and continue in a follow-up script.`;
+				if (args.softBudget) {
+					const out = { text: "", model: "budget", stopReason: "budget_exceeded", budgetExceeded: true, budget: budgetSnapshot(), errorMessage: errText };
+					return { structuredOutput: out, output: [{ type: "text", text: JSON.stringify(out) }], isError: true };
+				}
+				throw new Error(errText);
 			}
 			if (budget.usd >= usdLimit) {
-				throw new Error(`llm_query: script spend budget exceeded ($${budget.usd.toFixed(3)}/$${usdLimit.toFixed(2)}).`);
+				const errText = `llm_query: script spend budget exceeded ($${budget.usd.toFixed(3)}/$${usdLimit.toFixed(2)}). Save partial results with store() and continue in a follow-up script.`;
+				if (args.softBudget) {
+					const out = { text: "", model: "budget", stopReason: "budget_exceeded", budgetExceeded: true, budget: budgetSnapshot(), errorMessage: errText };
+					return { structuredOutput: out, output: [{ type: "text", text: JSON.stringify(out) }], isError: true };
+				}
+				throw new Error(errText);
 			}
 			budget.calls++;
 			budgets.set(key, budget);
@@ -526,14 +682,12 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 				signal: context.abortSignal,
 			});
 
-			const maxTokens =
+			const requestedMaxTokens =
 				typeof args.maxTokens === "number" && Number.isFinite(args.maxTokens)
 					? Math.max(1, Math.min(LLM_QUERY_MAX_TOKENS_CAP, Math.floor(args.maxTokens)))
 					: conf("codemode.llmMaxTokens");
-			const reasoning =
-				typeof args.reasoning === "string" && REASONING_LEVELS.has(args.reasoning)
-					? (args.reasoning as SimpleStreamOptions["reasoning"])
-					: undefined;
+			const reasoning = resolveReasoningForModel(args.reasoning, resolved, { json: args.json === true, maxTokens: requestedMaxTokens });
+			const maxTokens = effectiveMaxTokensForModel(requestedMaxTokens, resolved, reasoning);
 			const temperature =
 				typeof args.temperature === "number" && Number.isFinite(args.temperature)
 					? Math.max(0, Math.min(2, args.temperature))
@@ -568,23 +722,28 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 				Array.isArray(args.images) && args.images.length > 0
 					? [{ type: "text" as const, text: prompt }, ...args.images.map((i) => ({ type: "image" as const, data: i.data, mimeType: i.mimeType }))]
 					: prompt;
+			const jsonGuard = args.json && !/\bjson\b/i.test(args.system ?? "")
+				? "Return ONLY valid JSON with no markdown fences or extra commentary."
+				: "";
+			const systemPrompt = [args.system?.trim(), jsonGuard].filter(Boolean).join("\n\n");
 			const modelContext: ModelContext = {
-				...(args.system ? { systemPrompt: args.system } : {}),
+				...(systemPrompt ? { systemPrompt } : {}),
 				messages: [{ role: "user", content: userContent, timestamp: now }],
 				...(recursiveTools ? { tools: recursiveTools } : {}),
 			};
 
 			const liveKey = api.callId || `task:${api.taskId}`;
 			const streamModelLabel = `${resolved.provider}/${resolved.id}`;
-			const streamOpts = {
-				maxTokens,
-				...(reasoning !== undefined ? { reasoning } : {}),
+			const buildStreamOpts = (tokCap: number, effReasoning: SimpleStreamOptions["reasoning"]) => ({
+				maxTokens: tokCap,
+				...(effReasoning !== undefined ? { reasoning: effReasoning } : {}),
 				...(temperature !== undefined ? { temperature } : {}),
 				...(context.abortSignal !== undefined ? { signal: context.abortSignal } : {}),
 				telemetry: context.telemetry,
-			};
+			});
 
-			const runOneModelTurn = async (): Promise<AssistantMessage> => {
+			const runOneModelTurn = async (tokCap = maxTokens, effReasoning = reasoning): Promise<AssistantMessage> => {
+				const streamOpts = buildStreamOpts(tokCap, effReasoning);
 				// Release semaphore immediately after the LLM turn so child codemode/llm_query calls never deadlock at any depth.
 				await sem.acquire(context.abortSignal);
 				try {
@@ -700,9 +859,35 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 				modelContext.messages.push(...results);
 			}
 
+			// Auto-retry once if thinking tokens starved a json:true reply into empty or truncated output.
+			let replyText = extractReplyText(msg);
+			let thinkingText = thinkingParts.join("\n").trim();
+			if (
+				args.json &&
+				!isRecursive &&
+				msg.stopReason !== "error" &&
+				msg.stopReason !== "aborted" &&
+				budget.calls < callLimit &&
+				budget.usd < usdLimit &&
+				((!replyText && thinkingText.length > 0) || (msg.stopReason === "length" && !parseJsonReply(replyText).ok))
+			) {
+				budget.calls++;
+				const retryReasoning = resolveReasoningForModel("off", resolved, { json: true });
+				const retryTokens = Math.min(LLM_QUERY_MAX_TOKENS_CAP, Math.max(maxTokens * 2, 4096));
+				msg = await runOneModelTurn(retryTokens, retryReasoning);
+				totalUsage = addUsage(totalUsage, msg.usage);
+				budget.usd += msg.usage?.cost?.total ?? 0;
+				budget.touchedAt = api.now();
+				replyText = extractReplyText(msg);
+				for (const b of msg.content ?? []) {
+					if ((b as any)?.type === "thinking" && typeof (b as any)?.thinking === "string") {
+						thinkingParts.push((b as any).thinking);
+					}
+				}
+				thinkingText = thinkingParts.join("\n").trim();
+			}
+
 			const costUsd = totalUsage?.cost?.total ?? 0;
-			const replyText = extractReplyText(msg);
-			const thinkingText = thinkingParts.join("\n").trim();
 			const modelLabel = `${resolved.provider}/${resolved.id}`;
 			const usageSummary = totalUsage
 				? {
@@ -732,6 +917,7 @@ export const createLlmQuery = (options: LlmQueryOptions = {}) => {
 				model: modelLabel,
 				stopReason: msg.stopReason,
 				maxTokens,
+				budget: budgetSnapshot(),
 				...(isRecursive ? { recursive: true, depth, turns, codemodeCalls } : {}),
 				...(errorMessage !== undefined ? { errorMessage } : {}),
 				...(usageSummary !== undefined ? { usage: usageSummary } : {}),

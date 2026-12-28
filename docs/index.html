@@ -1777,13 +1777,13 @@ bun server/config.ts apply my.json</code></pre></div>
 <article>
    <h2 id="codemode.llmMaxUsd"><a href="#codemode.llmMaxUsd">codemode.llmMaxUsd</a></h2>
    <p>The user dollars one codemode script may spend on llm_query / models.complete.</p>
-   <div class="meta">Type <code>number</code> Default <code>2</code></div>
+   <div class="meta">Type <code>number</code> Default <code>5</code></div>
 
    </article>
 <article>
    <h2 id="codemode.llmMaxCalls"><a href="#codemode.llmMaxCalls">codemode.llmMaxCalls</a></h2>
    <p>The user System Two sub-calls allowed in one codemode script.</p>
-   <div class="meta">Type <code>number</code> Default <code>32</code></div>
+   <div class="meta">Type <code>number</code> Default <code>64</code></div>
 
    </article>
 <article>
@@ -2236,13 +2236,13 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">128 modules in 8 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>10 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
+ <p class="lead">130 modules in 8 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>36 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>23 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>10 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Server &amp; Config</h1>
- <p class="lead">35 modules in <code>server/</code></p><article>
+ <p class="lead">36 modules in <code>server/</code></p><article>
   <h2 id="server/activity.ts"><a href="#server/activity.ts">server/activity.ts</a></h2>
   <p>Global activity control: declarative room/thread muting (<code>activity.mutedRooms</code>, <code>activity.mutedThreads</code> in
 server/config.ts) plus the unified hierarchical snapshot of every scheduled watcher, plugin and nightly job.
@@ -2572,6 +2572,13 @@ the state changes. Nothing when Running. Never runs <code>down</code>. cli: REXC
   <details><summary>Exports (2)</summary><code>CLI</code> <code>startTailnet</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/server/tailnet.ts">View source ↗</a></article>
 <article>
+  <h2 id="server/tool-image.ts"><a href="#server/tool-image.ts">server/tool-image.ts</a></h2>
+  <p>Read-only image byte extractor for toolResult image blocks (<code>GET /api/tool-image/:entryId/:index</code>).
+Serves decoded raster bytes from log.sqlite entries so chat views can render tool-read &amp; codemode-generated
+images live during working/thinking without pushing megabytes of base64 through SSE or /api/messages.</p>
+  <details><summary>Exports (1)</summary><code>readToolImage</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/server/tool-image.ts">View source ↗</a></article>
+<article>
   <h2 id="server/ui-studio.ts"><a href="#server/ui-studio.ts">server/ui-studio.ts</a></h2>
   <p>GET /api/ui/studio: live snapshot for the UI Organ Studio — every dressed thread's clothes &amp; palette,
 the newest visual sweep contact sheet, live deploy hash, and UI's open todos. Read-only, &lt;5 ms.</p>
@@ -2598,7 +2605,7 @@ same Web Push subscriptions the server keeps, then once more when Log answers ag
  <a class="next" href="#mod-harness">Harness &amp; Models →</a></footer></section>
 <section id="mod-harness" data-file="harness" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Harness &amp; Models</h1>
- <p class="lead">22 modules in <code>harness/</code></p><article>
+ <p class="lead">23 modules in <code>harness/</code></p><article>
   <h2 id="harness/account-routing.ts"><a href="#harness/account-routing.ts">harness/account-routing.ts</a></h2>
   <p>Account-aware routing: a declarative registry over six orthogonal axes (account, payer, model, harness, compute
 host, data domain), a deterministic validator, a no-spend dry-run planner, an entitlement-aware failover-chain
@@ -2709,6 +2716,14 @@ Pricing: $0.10 / 1M input tokens, $0 output tokens. Implements pi-ai's ProviderC
   <details><summary>Exports (4)</summary><code>GEMINI_DECISION_2</code> <code>GEMINI_4_HELIUM</code> <code>googleDecisionsApi</code> <code>makeDecisionClassifier</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/google-decisions.ts">View source ↗</a></article>
 <article>
+  <h2 id="harness/google-images.ts"><a href="#harness/google-images.ts">harness/google-images.ts</a></h2>
+  <p>Google Gemini native image-generation provider for pi-ai (<code>POST /v1beta/models/&lt;id&gt;:generateContent</code>).
+Registers Nano Banana 3 (<code>gemini-nano-banana-3</code>), Gemini 3.1 Flash Image (<code>gemini-3.1-flash-image</code>), and
+Gemini 3 Pro Image (<code>gemini-3-pro-image</code>) so <code>models.getAvailableOfType(&quot;image&quot;)</code> and <code>models.generateImages(...)</code>
+work natively inside codemode without raw Python/curl wrappers.</p>
+  <details><summary>Exports (5)</summary><code>GOOGLE_IMAGES_API</code> <code>GEMINI_IMAGE_MODELS</code> <code>buildGeminiImagePayload</code> <code>parseGeminiImageResponse</code> <code>googleImagesApi</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/google-images.ts">View source ↗</a></article>
+<article>
   <h2 id="harness/handoff.ts"><a href="#harness/handoff.ts">harness/handoff.ts</a></h2>
   <p>Model-only context handoff (pi-durable 1.10 ResetEntry / control.handoff, modeled on Pi Roam plugins/context/handoff.ts).
 Direct and model-only (<code>callers: [&quot;model&quot;]</code>): scripts never call it, and the model calls it only when the user asks to
@@ -2741,7 +2756,7 @@ Gives scripts single-step Dual-RLM: bulk System One sweeps (<code>models.classif
 fresh-context System Two synthesis/extraction (<code>llm_query</code> / <code>models.complete</code>) that stays out of the outer
 thread's context window, meters tokens + USD into Pi Durable's <code>pi.usage</code>, enforces concurrency + per-script
 spend budgets, and skips halted providers (failover-aware).</p>
-  <details><summary>Exports (19)</summary><code>LLM_QUERY_TOOL</code> <code>LLM_QUERY_CONCURRENCY_DEFAULT</code> <code>LLM_QUERY_CONCURRENCY_MAX</code> <code>LLM_QUERY_MAX_CALLS_DEFAULT</code> <code>LLM_QUERY_MAX_USD_DEFAULT</code> <code>LLM_QUERY_MAX_TOKENS_DEFAULT</code> <code>LLM_QUERY_MAX_TOKENS_CAP</code> <code>LLM_QUERY_RECURSIVE_TURNS_DEFAULT</code> <code>LLM_QUERY_RECURSIVE_TURNS_CAP</code> <code>LiveSys2Stream</code> <code>liveSys2Streams</code> <code>llmQueryConcurrency</code> <code>llmQueryMaxCalls</code> <code>llmQueryMaxUsd</code> <code>LlmQueryOptions</code> <code>parseJsonReply</code> <code>resolveChatModel</code> <code>normalizeModelsCompleteArgs</code> <code>createLlmQuery</code></details>
+  <details><summary>Exports (22)</summary><code>LLM_QUERY_TOOL</code> <code>LLM_QUERY_CONCURRENCY_DEFAULT</code> <code>LLM_QUERY_CONCURRENCY_MAX</code> <code>LLM_QUERY_MAX_CALLS_DEFAULT</code> <code>LLM_QUERY_MAX_CALLS_CAP</code> <code>LLM_QUERY_MAX_USD_DEFAULT</code> <code>LLM_QUERY_MAX_TOKENS_DEFAULT</code> <code>LLM_QUERY_MAX_TOKENS_CAP</code> <code>LLM_QUERY_RECURSIVE_TURNS_DEFAULT</code> <code>LLM_QUERY_RECURSIVE_TURNS_CAP</code> <code>LiveSys2Stream</code> <code>liveSys2Streams</code> <code>llmQueryConcurrency</code> <code>llmQueryMaxCalls</code> <code>llmQueryMaxUsd</code> <code>LlmQueryOptions</code> <code>parseJsonReply</code> <code>resolveReasoningForModel</code> <code>effectiveMaxTokensForModel</code> <code>resolveChatModel</code> <code>normalizeModelsCompleteArgs</code> <code>createLlmQuery</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/harness/llm-query.ts">View source ↗</a></article>
 <article>
   <h2 id="harness/local.ts"><a href="#harness/local.ts">harness/local.ts</a></h2>

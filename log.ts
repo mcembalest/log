@@ -90,6 +90,7 @@ import { bashCap, codemodeMaxOutputTokens, codemodeMeter, codemodeModelConcurren
 import { frozenSection, harnessText, latentText, memoryText, preambleText, rexcelText, threadShellEnv, OWNER_ROLE, TODOS_ROLE, WORKERS_ROLE } from "./harness/prompt.ts";
 import { EVENT, excerpt, normalizeWhenBusy, sender, USER, userInput } from "./server/inputs.ts";
 import { COMPACTION, liveThinking, initialTurns, recent, text, toMessage } from "./server/messages.ts";
+import { readToolImage } from "./server/tool-image.ts";
 import { startFlow } from "./usage/daily-flow.ts";
 import { body, buildId, json, readBuilt, send, TYPES } from "./server/http.ts";
 import { serveHealth } from "./server/health.ts";
@@ -1208,6 +1209,18 @@ const serve = async (req, res) => {
 		return;
 	}
 	if (await secretsView(req, res, url, { json })) return;
+	if (url.pathname.startsWith("/api/tool-image/")) {
+		const m = /^\/api\/tool-image\/(\d+)\/(\d+)$/.exec(url.pathname);
+		if (!m) return void res.writeHead(404).end();
+		const img = readToolImage(dbPath, Number(m[1]), Number(m[2]));
+		if (!img) return void res.writeHead(404).end();
+		res.writeHead(200, {
+			"content-type": img.mimeType,
+			"x-content-type-options": "nosniff",
+			"cache-control": "public, max-age=31536000, immutable",
+		}).end(img.data);
+		return;
+	}
 	if (url.pathname.startsWith("/api/tool/")) {
 		const call = await toolCall(decodeURIComponent(url.pathname.slice("/api/tool/".length)));
 		if (!call) return res.writeHead(404).end();

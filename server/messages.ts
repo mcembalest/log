@@ -29,6 +29,14 @@ const failure = (raw: unknown): string => {
 		return s.split("\n")[0].slice(0, 200) || "the model call failed";
 	}
 };
+export type ToolImageRef = {
+	callId: string;
+	toolName: string;
+	index: number;
+	src: string;
+	mimeType: string;
+};
+
 export const toMessage = (entry: any) => {
 	const message = entry.model?.[0];
 	const i = entry.id;
@@ -42,6 +50,18 @@ export const toMessage = (entry: any) => {
 		return { id: i, role: "user", text: entry.data.text, at: entry.data.at, from: entry.data.from, ...(entry.data.via && { via: entry.data.via }), replyTo: entry.data.replyTo, images: entry.data.images };
 	if (message?.role === "user") return { id: i, role: "user", text: text(message) };
 	if (message?.role === "toolResult" && ABORTED_TOOL.test(text(message))) return { id: i, role: "assistant", text: "", tools: [], stopped: true };
+	if (message?.role === "toolResult") {
+		const imgs = (message.content ?? []).filter((c: any) => c?.type === "image" && typeof c.data === "string" && typeof c.mimeType === "string");
+		if (imgs.length === 0) return undefined;
+		const toolImages: ToolImageRef[] = imgs.map((img: any, index: number) => ({
+			callId: String(message.toolCallId ?? ""),
+			toolName: String(message.toolName ?? ""),
+			index,
+			src: `/api/tool-image/${i}/${index}`,
+			mimeType: String(img.mimeType || "image/png"),
+		}));
+		return { id: i, role: "assistant", text: "", tools: [], toolImages, at: message.timestamp ?? entry.at };
+	}
 	if (message?.role !== "assistant") return undefined;
 	const tools = (message.content ?? [])
 		.filter((c: any) => c.type === "toolCall")
