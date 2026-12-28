@@ -30,6 +30,8 @@ import { standingForPrompt, standingSection, standingTool } from "./memory/stand
 import { keysSection, keysTool, openKeys } from "./memory/keys.ts";
 import { memoryDb, memoryTool, readTopic, stringOf } from "./memory/memtable.ts";
 import { handleExplorer, hear } from "./explorer/http.ts";
+import { sheaf } from "./explorer/sheaf.ts";
+import { observe } from "./server/observe.ts";
 import { createMeshStream } from "./server/mesh-stream.ts";
 import { openRecall, withRecall } from "./memory/recall.ts";
 import { dispatchFeedback } from "./server/dispatch.ts";
@@ -54,6 +56,7 @@ import { claudeCodeCalls } from "./usage/claudecode.ts";
 import { costGates, WORKERS_THREAD } from "./usage/cost-items.ts";
 import { MAIN, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
 import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, PENDING_MS, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoTool, todoView, withError, withPending, withPriority } from "./todos/todos.ts";
+import { applyBoundaryCommitOnDoc, boundaryView, type BoundaryCommitResult } from "./todos/boundary-http.ts";
 import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
 import { createPluginRegistry } from "./server/plugins.ts";
@@ -622,6 +625,8 @@ const todoSnap = await harness.snapshot(Todos, root.id, ctx);
 // Todos are served as the Todos document holds them.
 const served = (items) => items;
 let todos = served(todoSnap?.items ?? []);
+let dismissedReviews: Record<string, number> | undefined = todoSnap?.dismissedReviews;
+let invalidateBoundary: (() => void) | undefined;
 const keepTodos = ownersKeepTodos({ root, ctx, todos: () => todos });
 keepTodos(todos);
 push.todos(todos);
@@ -632,6 +637,8 @@ todoWatch.start(async (call) => {
 	if (JSON.stringify(next) !== JSON.stringify(todos)) broadcast({ type: "todos", todos: next });
 	push.todos(next);
 	todos = next;
+	dismissedReviews = call.value?.dismissedReviews;
+	invalidateBoundary?.();
 	keepTodos(next);
 });
 harness.resume();
@@ -884,6 +891,43 @@ const todoWord = async (id, said, draft, { mark = true, note, idempotency }: any
 	if (!idempotency) await conv.submit(next, ctx);
 	return true;
 };
+const todoBoundary = boundaryView({
+	root: root.id,
+	todos: () => todos,
+	dismissedReviews: () => dismissedReviews,
+	jobs: () => jobStore.all(),
+	rooms: () => artifacts.rooms(),
+	artifacts: () => artifacts.list(),
+	observe: (now) => observe({ threads: true, workers: true }, { home, now }),
+	sheaf: ({ days, room }) => sheaf({ dbPath, home, rooms: artifacts.rooms(), items: artifacts.list(), todos, days, root: root.id, ...(room !== undefined ? { room } : {}) }),
+	commitAction: async (action, now): Promise<BoundaryCommitResult> => {
+		let out: BoundaryCommitResult | undefined;
+		await root.commit(async (tx) => {
+			const doc = await tx.doc(Todos, root.id);
+			out = applyBoundaryCommitOnDoc(doc, action, now, root.id);
+		}, ctx);
+		return out ?? { ok: false, error: "commit did not execute", doc: { items: todos }, changed: false };
+	},
+	dispatch: async (d, { req, item }) => {
+		const from = await sender(req);
+		if (d.kind === "gate_answer") {
+			const draft = await recalled(userInput(`[todo ${d.todoId}] ${d.text}`, from, Date.now()), root.id);
+			return (await todoWord(d.todoId, d.text, draft, { mark: false })) === true;
+		}
+		const target = (ownerId(d.target, root.id) ?? root.id) as typeof root.id;
+		const conv = await harness.conversation(target, ctx).catch(() => undefined);
+		if (!conv) return false;
+		if (d.kind === "room_dispatch") {
+			const draft = await recalled(userInput(`[todo ${d.todoId}] ${d.text}`, from, Date.now()), target);
+			await conv.submit({ ...draft, whenBusy: "followUp" }, ctx);
+			return true;
+		}
+		const note = `The user started todo ${d.todoId} ("${d.text}") from the #todos boundary.${item ? `\n${todoLine(item)}` : ""}`;
+		await conv.submit({ ...(thirdInput(note, "The user (Todos boundary)") as Record<string, unknown>), type: "input", whenBusy: "followUp" } as any, ctx);
+		return true;
+	},
+});
+invalidateBoundary = todoBoundary.invalidate;
 const plugins = createPluginRegistry()
 	.registerAll(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree)] : [])
 	.registerAll(personalPlugins)
@@ -1166,6 +1210,7 @@ const serve = async (req, res) => {
 		}
 		return json(req, res, { id, priority: !!item.priority, someday: !!item.someday, notified });
 	}
+	if (url.pathname === "/api/todos/boundary" || url.pathname.startsWith("/api/todos/boundary/")) if (await todoBoundary.handle(req, res, url, { json, body })) return;
 	if (url.pathname === "/api/todos" || url.pathname.startsWith("/api/todos/")) if (await todoDetail.handle(req, res, url, { json })) return;
 	if (url.pathname.startsWith("/api/cost/")) if (await costView.handle(req, res, url, { json })) return;
 	if (jobsView(req, res, url)) return;
