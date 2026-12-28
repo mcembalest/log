@@ -77,7 +77,7 @@ function One({ e, md, todos, send, jump, connected, busy, step }: Props & { e: E
   switch (m.kind) {
     case "topos":
       if (m.tab === "files") return <ArtifactsNav onClose={close} />
-      return <ToposShell todos={todos} initialFace="topos" initialTab={m.tab} initialFocus={m.focus} initialRoomId={m.roomId} onClose={close} />
+      return <ToposShell todos={todos} send={send} initialFace="topos" initialTab={m.tab} initialFocus={m.focus} initialRoomId={m.roomId} onClose={close} />
     case "sheet":
       return <SystemModal initialTab="workers" cel={m.cel} connected={connected} busy={busy} step={step} md={md} send={send} onClose={close} />
     case "file":
@@ -89,7 +89,7 @@ function One({ e, md, todos, send, jump, connected, busy, step }: Props & { e: E
     case "artifact":
       return <ArtifactView id={m.id} onClose={close} />
     case "todos":
-      return <ToposShell todos={todos} initialFace="todos" onClose={close} />
+      return <ToposShell todos={todos} send={send} initialFace="todos" initialTodosRoomId={m.roomId} onClose={close} />
     case "todo": {
       const owner = todoThreadOn ? todoOwners.get(m.id) : undefined
       if (owner) return <ArtifactView id={owner} onClose={close} pin={<TodoPin id={m.id} todos={todos} md={md} send={send} jump={jump} />} />
