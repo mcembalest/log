@@ -1,5 +1,5 @@
 // Compact graphical per-owner congestion queues shared by Usage and Explorer (GET /api/usage/congestion).
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useId, useMemo, useState } from "react"
 import { AlertTriangle, ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight, Clock } from "lucide-react"
 import { openThread } from "@/components/explorer/types"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -74,10 +74,10 @@ function PipelineBar({ owner, maxTotal }: { owner: OwnerRow; maxTotal: number })
   )
 }
 
-function Chip({ label, count, ageMs, tone, active, onClick }: { label: string; count: number; ageMs: number | null; tone: "neutral" | "running" | "warn" | "blocked" | "ask"; active?: boolean; onClick: () => void }) {
+function Chip({ label, stage, count, ageMs, tone, active, onClick }: { label: string; stage: DrillStage; count: number; ageMs: number | null; tone: "neutral" | "running" | "warn" | "blocked" | "ask"; active?: boolean; onClick: () => void }) {
   const styles = { neutral: "border-border bg-muted/50 text-foreground hover:bg-muted", running: "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300", warn: "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300", blocked: "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300", ask: "border-violet-500/40 bg-violet-500/10 text-violet-700 dark:text-violet-300" }
   return (
-    <button type="button" onClick={(e) => { e.stopPropagation(); onClick() }} className={cn("inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors", active && "ring-1 ring-foreground/40", count === 0 ? "border-border/50 text-muted-foreground/70 hover:text-foreground" : styles[tone])}>
+    <button type="button" aria-pressed={!!active} data-congestion-stage={stage} onClick={onClick} className={cn("inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring", active && "ring-1 ring-foreground/40", count === 0 ? "border-border/50 text-muted-foreground/70 hover:text-foreground" : styles[tone])}>
       <span className="font-medium">{label}</span><span>{count}</span>{count > 0 && ageMs != null && <span className="text-[10px] opacity-80">· {fmtAge(ageMs)}</span>}
     </button>
   )
@@ -167,7 +167,94 @@ function Drilldown({ owner, stage, onStage }: { owner: OwnerRow; stage: DrillSta
   )
 }
 
+export function OwnerQueueRow({
+  owner: o,
+  maxTotal,
+  isOpen,
+  expandedStage,
+  drilldownId,
+  onToggle,
+  onStage,
+}: {
+  owner: OwnerRow
+  maxTotal: number
+  isOpen: boolean
+  expandedStage: DrillStage | null
+  drilldownId: string
+  onToggle: (o: OwnerRow, stage?: DrillStage) => void
+  onStage: (s: DrillStage) => void
+}) {
+  const ownerAsking = o.askingOpen.count + o.awaitingDelivery.byOutcome.asking
+  const askingStage: DrillStage = o.askingOpen.count ? "asking" : "awaiting"
+  const dTone = o.awaitingDelivery.byOutcome.failed > 0 ? "blocked" : o.awaitingDelivery.byOutcome.asking > 0 || o.blockers.some((b) => b.stage === "awaiting_delivery") ? "warn" : "neutral"
+  return (
+    <li className={cn("border-l-2 py-2 pl-2.5", o.state === "blocked" ? "border-l-rose-500" : "border-l-sky-500/70")} data-congestion-owner={o.ownerKey} data-congestion-state={o.state}>
+      <div className="flex flex-col gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              aria-controls={drilldownId}
+              onClick={() => onToggle(o)}
+              data-congestion-toggle={o.ownerKey}
+              className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded text-left hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              {isOpen ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" aria-hidden /> : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />}
+              <span className="truncate text-xs font-medium text-foreground">{o.ownerLabel}</span>
+              {o.unowned && <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">missing owner</span>}
+              {ownerAsking === 0 && (
+                <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium", o.state === "blocked" ? "bg-rose-500/15 text-rose-700 dark:text-rose-300" : "bg-sky-500/12 text-sky-700 dark:text-sky-300")}>
+                  {o.state === "blocked" ? "Internal backlog" : "Active"}
+                </span>
+              )}
+            </button>
+            {ownerAsking > 0 && (
+              <a
+                href="#todos"
+                data-congestion-owner-asking-link={o.ownerKey}
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring dark:text-amber-300"
+              >
+                Asking · Todos <ArrowUpRight className="size-2.5" aria-hidden />
+              </a>
+            )}
+          </div>
+          <PipelineBar owner={o} maxTotal={maxTotal} />
+        </div>
+        <div className="flex flex-wrap items-center gap-1 pl-5">
+          <Chip label="Q" stage="queued" count={o.queued.count} ageMs={o.queued.oldestWaitMs} tone={o.blockers.some((b) => b.stage === "queued") ? "blocked" : "neutral"} active={isOpen && expandedStage === "queued"} onClick={() => onToggle(o, "queued")} />
+          <ArrowRight className="size-3 shrink-0 text-muted-foreground/50" aria-hidden />
+          <Chip label="R" stage="running" count={o.running.count} ageMs={o.running.oldestWaitMs} tone="running" active={isOpen && expandedStage === "running"} onClick={() => onToggle(o, "running")} />
+          <ArrowRight className="size-3 shrink-0 text-muted-foreground/50" aria-hidden />
+          <Chip label="Awaiting" stage="awaiting" count={o.awaitingDelivery.count} ageMs={o.awaitingDelivery.oldestWaitMs} tone={dTone} active={isOpen && expandedStage === "awaiting"} onClick={() => onToggle(o, "awaiting")} />
+          {o.awaitingDelivery.byOutcome.failed > 0 && <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 tabular-nums dark:text-rose-300">{o.awaitingDelivery.byOutcome.failed} failed</span>}
+          {ownerAsking > 0 && (
+            <button type="button" aria-pressed={isOpen && expandedStage === askingStage} data-congestion-stage="asking" onClick={() => onToggle(o, askingStage)} className="cursor-pointer rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 tabular-nums hover:bg-amber-500/25 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring dark:text-amber-300">
+              {ownerAsking} asking{o.askingOpen.oldestWaitMs != null ? ` · ${fmtAge(o.askingOpen.oldestWaitMs)}` : ""}
+            </button>
+          )}
+          {o.awaitingDelivery.byOutcome.success > 0 && <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 text-[10px] text-emerald-700 tabular-nums dark:text-emerald-300">{o.awaitingDelivery.byOutcome.success} ok</span>}
+          {o.handoffAsks.count > 0 && <Chip label="Asks" stage="asks" count={o.handoffAsks.count} ageMs={o.handoffAsks.oldestWaitMs} tone="ask" active={isOpen && expandedStage === "asks"} onClick={() => onToggle(o, "asks")} />}
+          <span className="ml-auto text-[10px] text-muted-foreground">Review: unknown</span>
+        </div>
+        {o.oldestBlocker && !isOpen && (
+          <button
+            type="button"
+            onClick={() => onToggle(o, "blocker")}
+            data-congestion-blocker-toggle={o.ownerKey}
+            className="block w-full cursor-pointer truncate pl-5 text-left text-[11px] text-rose-700/90 hover:underline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring dark:text-rose-300/90"
+          >
+            Oldest blocker: <span className="font-mono">{o.oldestBlocker.id}</span> ({o.oldestBlocker.reason}, {fmtAge(o.oldestBlocker.ageMs)}) — <span className="text-muted-foreground">{o.oldestBlocker.action}</span>
+          </button>
+        )}
+      </div>
+      {isOpen && expandedStage && <div id={drilldownId} className="pl-5"><Drilldown owner={o} stage={expandedStage} onStage={onStage} /></div>}
+    </li>
+  )
+}
+
 export function CongestionQueues({ surface, compact = false, nonce = 0, data: injected }: { surface: "usage" | "explorer" | "workers"; compact?: boolean; nonce?: number; data?: CongestionSnapshot | null }) {
+  const uid = useId()
   const fetched = useCongestion(nonce, injected === undefined)
   const data = injected !== undefined ? injected : fetched
   const [filter, setFilter] = useState<"all" | "blocked">("all")
@@ -244,56 +331,18 @@ export function CongestionQueues({ surface, compact = false, nonce = 0, data: in
         <ul className="flex flex-col divide-y divide-border/50">
           {owners.map((o) => {
             const isOpen = expanded?.key === o.ownerKey
-            const ownerAsking = o.askingOpen.count + o.awaitingDelivery.byOutcome.asking
-            const dTone = o.awaitingDelivery.byOutcome.failed > 0 ? "blocked" : o.awaitingDelivery.byOutcome.asking > 0 || o.blockers.some((b) => b.stage === "awaiting_delivery") ? "warn" : "neutral"
+            const drilldownId = `${uid}-${o.ownerKey.replace(/[^a-zA-Z0-9_-]/g, "-")}`
             return (
-              <li key={o.ownerKey} className={cn("border-l-2 py-2 pl-2.5", o.state === "blocked" ? "border-l-rose-500" : "border-l-sky-500/70")} data-congestion-owner={o.ownerKey} data-congestion-state={o.state}>
-                <div role="button" tabIndex={0} onClick={() => toggle(o)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(o) } }} className="flex cursor-pointer flex-col gap-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      {isOpen ? <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />}
-                      <span className="truncate text-xs font-medium text-foreground">{o.ownerLabel}</span>
-                      {o.unowned && <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-300">missing owner</span>}
-                      {ownerAsking > 0 ? (
-                        <a
-                          href="#todos"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
-                        >
-                          Asking · Todos <ArrowUpRight className="size-2.5" />
-                        </a>
-                      ) : (
-                        <span className={cn("shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium", o.state === "blocked" ? "bg-rose-500/15 text-rose-700 dark:text-rose-300" : "bg-sky-500/12 text-sky-700 dark:text-sky-300")}>
-                          {o.state === "blocked" ? "Internal backlog" : "Active"}
-                        </span>
-                      )}
-                    </div>
-                    <PipelineBar owner={o} maxTotal={maxTotal} />
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1 pl-5">
-                    <Chip label="Q" count={o.queued.count} ageMs={o.queued.oldestWaitMs} tone={o.blockers.some((b) => b.stage === "queued") ? "blocked" : "neutral"} active={isOpen && expanded?.stage === "queued"} onClick={() => toggle(o, "queued")} />
-                    <ArrowRight className="size-3 shrink-0 text-muted-foreground/50" aria-hidden />
-                    <Chip label="R" count={o.running.count} ageMs={o.running.oldestWaitMs} tone="running" active={isOpen && expanded?.stage === "running"} onClick={() => toggle(o, "running")} />
-                    <ArrowRight className="size-3 shrink-0 text-muted-foreground/50" aria-hidden />
-                    <Chip label="Awaiting" count={o.awaitingDelivery.count} ageMs={o.awaitingDelivery.oldestWaitMs} tone={dTone} active={isOpen && expanded?.stage === "awaiting"} onClick={() => toggle(o, "awaiting")} />
-                    {o.awaitingDelivery.byOutcome.failed > 0 && <span className="rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 tabular-nums dark:text-rose-300">{o.awaitingDelivery.byOutcome.failed} failed</span>}
-                    {o.awaitingDelivery.byOutcome.asking + o.askingOpen.count > 0 && (
-                      <button type="button" onClick={(e) => { e.stopPropagation(); toggle(o, o.askingOpen.count ? "asking" : "awaiting") }} className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 tabular-nums dark:text-amber-300">
-                        {o.awaitingDelivery.byOutcome.asking + o.askingOpen.count} asking{o.askingOpen.oldestWaitMs != null ? ` · ${fmtAge(o.askingOpen.oldestWaitMs)}` : ""}
-                      </button>
-                    )}
-                    {o.awaitingDelivery.byOutcome.success > 0 && <span className="rounded bg-emerald-500/12 px-1.5 py-0.5 text-[10px] text-emerald-700 tabular-nums dark:text-emerald-300">{o.awaitingDelivery.byOutcome.success} ok</span>}
-                    {o.handoffAsks.count > 0 && <Chip label="Asks" count={o.handoffAsks.count} ageMs={o.handoffAsks.oldestWaitMs} tone="ask" active={isOpen && expanded?.stage === "asks"} onClick={() => toggle(o, "asks")} />}
-                    <span className="ml-auto text-[10px] text-muted-foreground">Review: unknown</span>
-                  </div>
-                  {o.oldestBlocker && !isOpen && (
-                    <div className="truncate pl-5 text-[11px] text-rose-700/90 dark:text-rose-300/90">
-                      Oldest blocker: <span className="font-mono">{o.oldestBlocker.id}</span> ({o.oldestBlocker.reason}, {fmtAge(o.oldestBlocker.ageMs)}) — <span className="text-muted-foreground">{o.oldestBlocker.action}</span>
-                    </div>
-                  )}
-                </div>
-                {isOpen && <div className="pl-5"><Drilldown owner={o} stage={expanded.stage} onStage={(s) => setExpanded({ key: o.ownerKey, stage: s })} /></div>}
-              </li>
+              <OwnerQueueRow
+                key={o.ownerKey}
+                owner={o}
+                maxTotal={maxTotal}
+                isOpen={isOpen}
+                expandedStage={isOpen ? expanded.stage : null}
+                drilldownId={drilldownId}
+                onToggle={toggle}
+                onStage={(s) => setExpanded({ key: o.ownerKey, stage: s })}
+              />
             )
           })}
         </ul>
