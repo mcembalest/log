@@ -1,6 +1,6 @@
 # Log
 
-<img alt="One human across devices accessing any Log thread via browser web UI over Tailscale private mesh (with Main carrying the highest volume) and explicitly authorized threads via opt-in scoped MCP, where Pi Durable owns thread histories, Rex executes the work multiplex, and Topos projects the same whole" src="../web/src/components/teach/thread-map.svg">
+<img alt="One human across devices entering Log through either the browser web UI over Tailscale (ts.net) or delegated ChatGPT and Claude clients via authorized scoped MCP; inside Log, Pi Durable owns miniature vertical chronological conversations across Main, rooms, and artifact threads while Rex executes parallel workers and cross-thread requests, support, and handoffs connect them" src="../web/src/components/teach/thread-map.svg">
 
 ## Rooms and threads
 
