@@ -187,21 +187,23 @@ export function TimeBrushBar({
 
   return (
     <div
-      className="flex flex-col gap-1.5 border-b border-border/70 bg-muted/20 px-3 py-1.5 sm:px-4"
+      className={cn(
+        "flex flex-col gap-1 border-b border-border/70 bg-muted/20 px-2.5 py-1 sm:gap-1.5 sm:px-4 sm:py-1.5",
+      )}
       data-time-brush-bar
     >
       {/* Top micro-row: active window readout + quick slice buttons + Linear↔Flex squeeze slider */}
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px]">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-mono text-[10.5px] font-medium tabular-nums text-foreground" data-time-window-label>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] sm:gap-x-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-1.5">
+          <span className="font-mono text-[10px] font-medium tabular-nums text-foreground sm:text-[10.5px]" data-time-window-label>
             {fmtStamp(win.start, totalSpan)} → {Math.abs(win.end - bounds.end) < 60_000 ? "now" : fmtStamp(win.end, totalSpan)}
           </span>
-          <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+          <span className="rounded bg-muted px-1 py-0.5 font-mono text-[9.5px] tabular-nums text-muted-foreground sm:px-1.5 sm:text-[10px]">
             {fmtElapsed(winSpan)}
           </span>
           {lod && (
             <span
-              className="rounded border border-border/70 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground"
+              className="hidden rounded border border-border/70 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground sm:inline-flex"
               data-time-lod={lod}
               title={`Server detail level: ${lod}`}
             >
@@ -213,7 +215,7 @@ export function TimeBrushBar({
               refining…
             </span>
           )}
-          <div className="ml-1 flex items-center gap-1">
+          <div className="ml-1 hidden items-center gap-1 sm:flex">
             {presetSlicesForSpan(totalSpan).map((p) => {
               const active = Math.abs(winSpan - p.ms) < p.ms * 0.08 && Math.abs(win.end - bounds.end) < 90_000
               return (
@@ -232,23 +234,23 @@ export function TimeBrushBar({
                 </button>
               )
             })}
-            {isZoomed && (
-              <button
-                type="button"
-                onClick={onReset}
-                data-time-reset
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-muted"
-                title="Reset to full window (double-click brush)"
-              >
-                <RotateCcw className="size-2.5" />
-                <span>Full</span>
-              </button>
-            )}
           </div>
+          {isZoomed && (
+            <button
+              type="button"
+              onClick={onReset}
+              data-time-reset
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-muted"
+              title="Reset to full window (double-click brush)"
+            >
+              <RotateCcw className="size-2.5" />
+              <span>Full</span>
+            </button>
+          )}
         </div>
 
         {/* Continuous Linear ↔ Flex squeeze slider (fixed-width labels so the range track never shifts under the pointer) */}
-        <div className="flex shrink-0 items-center gap-1.5" data-time-warp-control>
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5" data-time-warp-control>
           <button
             type="button"
             onClick={() => {
@@ -275,7 +277,7 @@ export function TimeBrushBar({
             onBlur={(e) => onWarpCommit?.(Number(e.currentTarget.value) / 100)}
             aria-label="Time squeeze between Linear clock and Flexible density scale"
             data-time-warp-slider
-            className="h-1.5 w-20 shrink-0 cursor-pointer accent-foreground sm:w-24"
+            className="h-1.5 w-14 shrink-0 cursor-pointer accent-foreground sm:w-24"
           />
           <button
             type="button"
@@ -292,7 +294,7 @@ export function TimeBrushBar({
             Flex
           </button>
           <span
-            className="w-8 shrink-0 text-right font-mono text-[10px] tabular-nums text-muted-foreground"
+            className="hidden w-8 shrink-0 text-right font-mono text-[10px] tabular-nums text-muted-foreground sm:inline"
             data-time-warp-pct
           >
             {warpPct}%
@@ -343,7 +345,7 @@ export function TimeBrushBar({
           }
         }}
         className={cn(
-          "relative h-8 w-full touch-none select-none overflow-hidden rounded-md border border-border/80 bg-background/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/50",
+          "relative h-6 w-full touch-none select-none overflow-hidden rounded-md border border-border/80 bg-background/90 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-foreground/50 sm:h-8",
           dragging === "move" ? "cursor-grabbing" : dragging ? "cursor-ew-resize" : "cursor-crosshair",
         )}
       >

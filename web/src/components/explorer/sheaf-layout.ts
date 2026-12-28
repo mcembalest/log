@@ -655,10 +655,11 @@ export function buildSheafLayout(opts: {
   }
   walk(layoutRoot, 0)
 
-  const TOP_PAD = fit ? 25 : 30
-  const BOTTOM_PAD = fit ? 8 : 20
-  let baseRowH = 30
-  let SPUR_STEP = 11
+  const isMobile = vpW < 640
+  const TOP_PAD = fit ? 25 : isMobile ? 16 : 30
+  const BOTTOM_PAD = fit ? 8 : isMobile ? 14 : 20
+  let baseRowH = isMobile ? 25 : 30
+  let SPUR_STEP = isMobile ? 9 : 11
   let curY = TOP_PAD
 
   if (fit) {
@@ -753,20 +754,22 @@ export function buildSheafLayout(opts: {
     })
   })
   const hasClients = rawClients.length > 0
-  const narrow = fit && vpW < 640
-  const SVG_W = fit ? Math.max(360, vpW) : Math.max(hasClients ? 1040 : 920, vpW - 16)
-  const CLIENT_X = narrow ? 62 : 104
-  const BOUNDARY_X = narrow ? 74 : 122
-  const STEP_X = narrow ? 10 : SVG_W >= 1000 ? 18 : 15
-  const NODE_X0 = hasClients ? (narrow ? 88 : 144) : narrow ? 18 : 24
+  const narrow = isMobile
+  const SVG_W = narrow ? Math.max(360, Math.round(vpW)) : fit ? Math.max(360, vpW) : Math.max(hasClients ? 1040 : 920, vpW - 16)
+  const CLIENT_X = narrow ? 16 : 104
+  const BOUNDARY_X = narrow ? 30 : 122
+  const STEP_X = narrow ? 8 : SVG_W >= 1000 ? 18 : 15
+  const NODE_X0 = hasClients ? (narrow ? 42 : 144) : narrow ? 14 : 24
   const spineRoom = narrow
     ? hasClients
-      ? 116
-      : 138
+      ? 104
+      : 124
     : clamp(190, Math.round(SVG_W * 0.21), 270)
-  const spineEnd = NODE_X0 + Math.min(maxDepth, 5) * STEP_X + (narrow ? 86 : 142)
-  const TRACK_X0 = Math.min(Math.round(SVG_W * (narrow ? 0.56 : 0.42)), Math.max(NODE_X0 + spineRoom, spineEnd))
-  const TRACK_X1 = SVG_W - (narrow ? 10 : 18)
+  const spineEnd = NODE_X0 + Math.min(maxDepth, 5) * STEP_X + (narrow ? 68 : 142)
+  const TRACK_X0 = narrow
+    ? Math.min(Math.round(SVG_W * 0.46), Math.max(NODE_X0 + spineRoom, spineEnd))
+    : Math.min(Math.round(SVG_W * 0.42), Math.max(NODE_X0 + spineRoom, spineEnd))
+  const TRACK_X1 = SVG_W - (narrow ? 8 : 18)
 
   const rootRow = rowById.get(data.root)
   const statusRank: Record<SheafClientStatus, number> = { connected: 0, scoped: 1, historical: 2 }
@@ -887,10 +890,10 @@ export function buildSheafLayout(opts: {
   }
   for (const e of windowEdges) allTimes.push(e.at)
 
-  const trackStart = TRACK_X0 + 12
-  const trackEnd = Math.max(trackStart + 40, TRACK_X1 - 8)
+  const trackStart = TRACK_X0 + (narrow ? 8 : 12)
+  const trackEnd = Math.max(trackStart + 40, TRACK_X1 - (narrow ? 4 : 8))
   const trackW = TRACK_X1 - TRACK_X0
-  const maxTicks = trackW < 240 ? 2 : trackW < 380 ? 3 : 5
+  const maxTicks = trackW < 170 ? 2 : trackW < 340 ? 3 : 5
   const timeMapper = buildFlexibleTimeMapper(allTimes, trackStart, trackEnd, maxTicks, warp)
   const timeToX = (ts: number) => timeMapper.toPos(Math.max(winStart, Math.min(winEnd, ts)))
   const xToTime = (x: number) => timeMapper.toTime(Math.max(trackStart, Math.min(trackEnd, x)))

@@ -305,4 +305,42 @@ describe("buildSheafLayout fit-in-frame compression", () => {
     expect(mcpPc.edges.length).toBe(allIds.length)
     expect(mcpPc.edges.filter((e) => e.evidence).map((e) => e.targetId)).toEqual([allIds[3]])
   })
+
+  test("mobile scroll viewport fits SVG width and keeps timeline tracks on-screen", () => {
+    const data = makeSyntheticSheaf(28, 6)
+    data.clients = [
+      {
+        id: "log-web",
+        label: "Log web",
+        kind: "web",
+        status: "connected",
+        readOnly: false,
+        threads: [1, 2],
+        send: [1, 2],
+        evidence: [{ thread: 1, count: 4, lastAt: data.now - 1000 }],
+        lastAt: data.now - 1000,
+        eventCount: 4,
+      },
+    ]
+    const byId = new Map(data.nodes.map((n) => [n.id, n]))
+    const layout = buildSheafLayout({
+      data,
+      byId,
+      query: "",
+      stateFilter: null,
+      truthFilter: null,
+      showAll: false,
+      collapsed: new Set(),
+      days: 1,
+      mode: "scroll",
+      viewport: { w: 382, h: 520 },
+    })
+
+    expect(layout.SVG_W).toBeLessThanOrEqual(382)
+    expect(layout.TRACK_X0).toBeLessThan(layout.SVG_W * 0.5)
+    expect(layout.TRACK_X1).toBeLessThanOrEqual(layout.SVG_W)
+    expect(layout.TRACK_X1 - layout.TRACK_X0).toBeGreaterThanOrEqual(180)
+    expect(layout.ticks.length).toBeGreaterThanOrEqual(2)
+    expect(layout.rows.every((r) => r.showLabel)).toBe(true)
+  })
 })

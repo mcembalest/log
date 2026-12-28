@@ -11,7 +11,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react"
-import { ChevronDown, ChevronRight, RefreshCw, Search, X } from "lucide-react"
+import { ChevronDown, ChevronRight, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BrandMarkSvg } from "@/components/BrandMarks"
@@ -74,6 +74,7 @@ export function SheafView() {
   const [truthFilter, setTruthFilter] = useState<OmegaTruth | null>(null)
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set())
   const [query, setQuery] = useState("")
+  const [mobileControlsOpen, setMobileControlsOpen] = useState(false)
   const [nonce, setNonce] = useState(0)
   const [hovered, setHovered] = useState<SheafTarget>(null)
   const [pinned, setPinned] = useState<SheafTarget>(null)
@@ -391,74 +392,129 @@ export function SheafView() {
     openModal({ kind: "sheet", cel: w.cel ? { label: w.cel } : { worker: w.name } })
   }
 
+  const activeMobileFilterCount =
+    (query.trim() ? 1 : 0) +
+    (stateFilter ? 1 : 0) +
+    (truthFilter ? 1 : 0) +
+    (showAll ? 1 : 0) +
+    (mode === "fit" ? 1 : 0)
+
   return (
     <div
       className="flex min-h-0 flex-1 flex-col [--sheaf-inc:#c04a22] [--sheaf-read:#475569] [--sheaf-sub:#0284c7] [--sheaf-que:#d97706] [--sheaf-unk:#94a3b8] [--sheaf-teal:#0d6e66] [--sheaf-client:#2b5c8f] [--sheaf-ink:#24303a] [--sheaf-axis:#cbd5e1] dark:[--sheaf-inc:#ea7043] dark:[--sheaf-read:#94a3b8] dark:[--sheaf-sub:#38bdf8] dark:[--sheaf-que:#f59e0b] dark:[--sheaf-unk:#64748b] dark:[--sheaf-teal:#2dd4bf] dark:[--sheaf-client:#60a5fa] dark:[--sheaf-ink:#e2e8f0] dark:[--sheaf-axis:#334155]"
       data-sheaf
     >
-      {/* Top control bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 sm:px-5">
-        <div className="flex flex-wrap items-center gap-2">
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={span}
-            onValueChange={(v) => v && setSpan(v as SheafSpan)}
-            className="[&_button]:h-7 [&_button]:px-2.5 [&_button]:font-mono [&_button]:text-xs"
-            data-sheaf-span
-          >
-            <ToggleGroupItem value="1h">1h</ToggleGroupItem>
-            <ToggleGroupItem value="7h">7h</ToggleGroupItem>
-            <ToggleGroupItem value="1">24h</ToggleGroupItem>
-            <ToggleGroupItem value="7">7d</ToggleGroupItem>
-            <ToggleGroupItem value="30">30d</ToggleGroupItem>
-            <ToggleGroupItem value="90">90d</ToggleGroupItem>
-            <ToggleGroupItem value="all">All</ToggleGroupItem>
-          </ToggleGroup>
+      {/* Top control bar — single compact row on mobile, full bar on desktop */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1 sm:gap-2 sm:px-5 sm:py-1.5">
+        <div className="flex w-full min-w-0 items-center justify-between gap-1.5 sm:w-auto sm:flex-initial sm:justify-start sm:gap-2">
+          <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={span}
+              onValueChange={(v) => v && setSpan(v as SheafSpan)}
+              className="flex-nowrap [&_button]:h-7 [&_button]:px-2 [&_button]:font-mono [&_button]:text-[11px] sm:[&_button]:px-2.5 sm:[&_button]:text-xs"
+              data-sheaf-span
+            >
+              <ToggleGroupItem value="1h">1h</ToggleGroupItem>
+              <ToggleGroupItem value="7h">7h</ToggleGroupItem>
+              <ToggleGroupItem value="1">24h</ToggleGroupItem>
+              <ToggleGroupItem value="7">7d</ToggleGroupItem>
+              <ToggleGroupItem value="30">30d</ToggleGroupItem>
+              <ToggleGroupItem value="90">90d</ToggleGroupItem>
+              <ToggleGroupItem value="all">All</ToggleGroupItem>
+            </ToggleGroup>
+          </div>
 
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={showAll ? "all" : "active"}
-            onValueChange={(v) => v && setShowAll(v === "all")}
-            className="[&_button]:h-7 [&_button]:px-2.5 [&_button]:text-xs"
-            data-sheaf-scope
-          >
-            <ToggleGroupItem value="active">Active</ToggleGroupItem>
-            <ToggleGroupItem value="all">All{data ? ` (${data.nodes.length})` : ""}</ToggleGroupItem>
-          </ToggleGroup>
-
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={mode}
-            onValueChange={(v) => v && setMode(v as SheafMode)}
-            className="[&_button]:h-7 [&_button]:px-2.5 [&_button]:text-xs"
-            data-sheaf-mode
-          >
-            <ToggleGroupItem value="fit">Fit</ToggleGroupItem>
-            <ToggleGroupItem value="scroll">Scroll</ToggleGroupItem>
-          </ToggleGroup>
-
-          {foldableRoomIds.length > 0 && (
+          {/* Mobile-only compact Filters toggle + Refresh */}
+          <div className="flex shrink-0 items-center gap-1 sm:hidden">
             <button
               type="button"
-              onClick={toggleFoldAll}
-              className="h-7 cursor-pointer rounded-md border px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
-              data-sheaf-fold
+              onClick={() => setMobileControlsOpen((v) => !v)}
+              aria-expanded={mobileControlsOpen}
+              data-sheaf-mobile-filters
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors",
+                mobileControlsOpen || activeMobileFilterCount > 0
+                  ? "border-foreground/50 bg-foreground text-background"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground",
+              )}
             >
-              {allFolded ? "Unfold" : "Fold"}
+              <SlidersHorizontal className="size-3" />
+              <span>Filters</span>
+              {activeMobileFilterCount > 0 && (
+                <span className="rounded-full bg-background/20 px-1 font-mono text-[10px] tabular-nums">
+                  {activeMobileFilterCount}
+                </span>
+              )}
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setNonce((n) => n + 1)}
+              title="Refresh live timeline"
+              aria-label="Refresh live timeline"
+              className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-1 items-center justify-end gap-1.5 sm:flex-initial">
+        {/* Secondary view controls: always shown on desktop, drops cleanly below row 1 inside Filters drawer on mobile */}
+        <div
+          className={cn(
+            "w-full flex-wrap items-center gap-1.5 pt-0.5 sm:mr-auto sm:w-auto sm:gap-2 sm:pt-0",
+            mobileControlsOpen ? "flex" : "hidden sm:flex",
+          )}
+        >
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={showAll ? "all" : "active"}
+              onValueChange={(v) => v && setShowAll(v === "all")}
+              className="[&_button]:h-7 [&_button]:px-2.5 [&_button]:text-xs"
+              data-sheaf-scope
+            >
+              <ToggleGroupItem value="active">Active</ToggleGroupItem>
+              <ToggleGroupItem value="all">All{data ? ` (${data.nodes.length})` : ""}</ToggleGroupItem>
+            </ToggleGroup>
+
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={mode}
+              onValueChange={(v) => v && setMode(v as SheafMode)}
+              className="[&_button]:h-7 [&_button]:px-2.5 [&_button]:text-xs"
+              data-sheaf-mode
+            >
+              <ToggleGroupItem value="fit">Fit</ToggleGroupItem>
+              <ToggleGroupItem value="scroll">Scroll</ToggleGroupItem>
+            </ToggleGroup>
+
+            {foldableRoomIds.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleFoldAll}
+                className="h-7 cursor-pointer rounded-md border px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                data-sheaf-fold
+              >
+                {allFolded ? "Unfold" : "Fold"}
+              </button>
+            )}
+          </div>
+
+        <div
+          className={cn(
+            "w-full items-center justify-end gap-1.5 sm:w-auto sm:flex-initial",
+            mobileControlsOpen ? "flex" : "hidden sm:flex",
+          )}
+        >
           <div className="relative flex-1 sm:w-64 sm:flex-initial">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
@@ -493,7 +549,7 @@ export function SheafView() {
             onClick={() => setNonce((n) => n + 1)}
             title="Refresh live timeline"
             aria-label="Refresh live timeline"
-            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="hidden size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground sm:flex"
           >
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
           </button>
@@ -501,7 +557,13 @@ export function SheafView() {
       </div>
 
       {/* General Query quick-filter chips + active parsed query tokens */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1 text-[11px] sm:px-5" data-timeline-query-bar>
+      <div
+        className={cn(
+          "flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1 text-[11px] sm:px-5",
+          mobileControlsOpen ? "flex" : "hidden sm:flex",
+        )}
+        data-timeline-query-bar
+      >
         <div className="flex flex-wrap items-center gap-1">
           <span className="mr-1 font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground">Query</span>
           {QUICK_FILTERS.map((qf) => {
@@ -562,7 +624,12 @@ export function SheafView() {
 
       {/* Tufte legend & clickable state / delivery filters */}
       {data && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b bg-muted/20 px-3 py-1.5 text-[11px] sm:px-5">
+        <div
+          className={cn(
+            "flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b bg-muted/20 px-3 py-1.5 text-[11px] sm:px-5",
+            mobileControlsOpen ? "flex" : "hidden sm:flex",
+          )}
+        >
           <div className="flex flex-wrap items-center gap-1">
             <span className="mr-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Nodes</span>
             {(["running", "gated", "blocked", "idle", "muted"] as SheafState[]).map((st) => {
@@ -650,13 +717,13 @@ export function SheafView() {
         ) : layout.rows.length === 0 ? (
           <div className="p-10 text-center text-sm text-muted-foreground">No threads match that filter.</div>
         ) : (
-          <div className={cn(fit ? "h-full w-full" : "min-w-[760px] px-2 pb-2 sm:px-4")}>
+          <div className={cn(fit ? "h-full w-full" : "w-full px-1 pb-2 sm:min-w-[760px] sm:px-4")}>
             {!fit && (
               <div
-                className="sticky top-0 z-10 border-b border-border/50 bg-background/95 pt-1.5 backdrop-blur-xs"
+                className="sticky top-0 z-10 border-b border-border/50 bg-background/95 pt-1 backdrop-blur-xs sm:pt-1.5"
                 data-sheaf-sticky-axis
               >
-                <svg viewBox={`0 0 ${layout.SVG_W} 26`} className="block h-auto w-full select-none" aria-hidden="true">
+                <svg viewBox={`0 0 ${layout.SVG_W} ${layout.SVG_W < 640 ? 18 : 26}`} className="block h-auto w-full select-none" aria-hidden="true">
                   {layout.ticks.map((tk, i) => (
                     <g key={i}>
                       <text
@@ -679,12 +746,12 @@ export function SheafView() {
                       )}
                     </g>
                   ))}
-                  {layout.hasClients && (
+                  {layout.hasClients && layout.SVG_W >= 640 && (
                     <text x={8} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
                       apps
                     </text>
                   )}
-                  <text x={layout.NODE_X0 - 6} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
+                  <text x={layout.NODE_X0 - 4} y={11} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
                     threads
                   </text>
                 </svg>
@@ -749,7 +816,7 @@ export function SheafView() {
                 ))}
                 {layout.hasClients && (
                   <>
-                    {fit && (
+                    {fit && layout.SVG_W >= 640 && (
                       <text x={8} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
                         apps
                       </text>
@@ -834,7 +901,7 @@ export function SheafView() {
                             const hasEvidence = Boolean(ce.evidence && ce.evidence.count > 0)
                             const d = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`
                             const strokeW = edgeHighlight ? 2.4 : hasEvidence ? 1.85 : broadScope ? 0.9 : 1.5
-                            const strokeOp = edgeHighlight ? 0.96 : hasEvidence ? 0.8 : broadScope ? 0.14 : 0.55
+                            const strokeOp = edgeHighlight ? 0.96 : hasEvidence ? 0.8 : broadScope ? (layout.SVG_W < 640 ? 0.05 : 0.14) : 0.55
                             return (
                               <g key={`ce-${c.id}-${ce.targetRow.node.id}`}>
                                 <path
@@ -882,8 +949,8 @@ export function SheafView() {
                           const hasEvidence = Boolean(ce.evidence && ce.evidence.count > 0)
                           const dRead = `M ${x1} ${y1 - (ce.canSend ? 2.5 : 0)} C ${cx1} ${y1 - (ce.canSend ? 2.5 : 0)}, ${cx2} ${y2 - (ce.canSend ? 2.2 : 0)}, ${x2} ${y2 - (ce.canSend ? 2.2 : 0)}`
                           const dSend = `M ${x1} ${y1 + 2.5} C ${cx1} ${y1 + 2.5}, ${cx2} ${y2 + 2.2}, ${x2} ${y2 + 2.2}`
-                          const readOpacity = edgeHighlight ? 0.92 : broadScope ? (hasEvidence ? 0.62 : 0.1) : 0.72
-                          const sendOpacity = edgeHighlight ? 0.98 : broadScope ? (hasEvidence ? 0.85 : 0.14) : 0.88
+                          const readOpacity = edgeHighlight ? 0.92 : broadScope ? (hasEvidence ? 0.62 : layout.SVG_W < 640 ? 0.035 : 0.1) : 0.72
+                          const sendOpacity = edgeHighlight ? 0.98 : broadScope ? (hasEvidence ? 0.85 : layout.SVG_W < 640 ? 0.05 : 0.14) : 0.88
                           return (
                             <g key={`ce-${c.id}-${ce.targetRow.node.id}`}>
                               <path
@@ -930,12 +997,12 @@ export function SheafView() {
                             <title>{pc.displayLabel}</title>
                             <BrandMarkSvg
                               name={pc.brand}
-                              x={layout.CLIENT_X - 10}
-                              y={pc.y - 9}
-                              size={18}
+                              x={layout.CLIENT_X - (layout.SVG_W < 640 ? 8 : 10)}
+                              y={pc.y - (layout.SVG_W < 640 ? 8 : 9)}
+                              size={layout.SVG_W < 640 ? 16 : 18}
                               color={isHistorical ? "var(--mesh-muted)" : "var(--mesh-ink)"}
                             />
-                            {pc.secondaryBrand && !layout.metrics.compact && (
+                            {pc.secondaryBrand && !layout.metrics.compact && layout.SVG_W >= 640 && (
                               <BrandMarkSvg
                                 name={pc.secondaryBrand}
                                 x={layout.CLIENT_X - 30}
@@ -956,18 +1023,20 @@ export function SheafView() {
                               stroke={isHistorical ? "var(--mesh-muted)" : "var(--mesh-scope)"}
                               strokeWidth={1.6}
                             />
-                            <text
-                              x={layout.CLIENT_X - 8}
-                              y={pc.y + 3}
-                              textAnchor="end"
-                              fontSize={layout.metrics.compact ? 9.5 : 10.5}
-                              className={cn(
-                                isWeb ? "font-semibold" : "font-medium",
-                                isClientFocused ? "fill-foreground underline" : isHistorical ? "fill-muted-foreground italic" : "fill-foreground/90",
-                              )}
-                            >
-                              {trunc(pc.displayLabel, layout.metrics.clientMaxChars)}
-                            </text>
+                            {layout.SVG_W >= 640 && (
+                              <text
+                                x={layout.CLIENT_X - 8}
+                                y={pc.y + 3}
+                                textAnchor="end"
+                                fontSize={layout.metrics.compact ? 9.5 : 10.5}
+                                className={cn(
+                                  isWeb ? "font-semibold" : "font-medium",
+                                  isClientFocused ? "fill-foreground underline" : isHistorical ? "fill-muted-foreground italic" : "fill-foreground/90",
+                                )}
+                              >
+                                {trunc(pc.displayLabel, layout.metrics.clientMaxChars)}
+                              </text>
+                            )}
                           </>
                         )}
                       </g>
@@ -1462,7 +1531,12 @@ export function SheafView() {
         )}
       </div>
 
-      <div className="border-t border-border/60 bg-background/90 px-3 py-1.5 sm:px-4">
+      <div
+        className={cn(
+          "border-t border-border/60 bg-background/90 px-3 py-1.5 sm:px-4",
+          mobileControlsOpen ? "block" : "hidden sm:block",
+        )}
+      >
         <VisualGrammarLegend items={["direct", "read", "send", "unconnected", "request", "support", "handoff"]} />
       </div>
 
