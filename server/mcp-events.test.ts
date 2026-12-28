@@ -148,3 +148,19 @@ test("artifact.version_created deduplicates metadata-only base checkpoints while
 		rmSync(dir, { recursive: true });
 	}
 });
+
+test("a missing tail cursor cannot wedge future polling after restore", () => {
+	const db = new DatabaseSync(":memory:");
+	try {
+		db.exec(`CREATE TABLE entries(id,conversation_id,commit_seq,record);
+			INSERT INTO entries VALUES(1,2,1,'{"kind":"log.user"}')`);
+		const read = (cursor: string) => replay(db, "message.created", 2, cursor, 1);
+		const reset = read("message.created/2/999/999");
+		assert.equal(reset.truncated, true);
+		assert.equal(reset.cursor, "message.created/2/1/1");
+		db.exec(`INSERT INTO entries VALUES(2,2,2,'{"kind":"log.user"}')`);
+		assert.equal(read(reset.cursor).events[0]?.data.entityId, 2);
+		db.exec("DELETE FROM entries");
+		assert.equal(read(reset.cursor).cursor, "message.created/2/0/0");
+	} finally { db.close(); }
+});
