@@ -42,7 +42,7 @@ const formatPrTags = (t: TodoItem): string => {
 // (all = true shows every item as the whole list). Dropped ids (changed but gone) are named in one line.
 const renderList = (items: TodoItem[], changed: string[], all?: boolean): string => {
 	const mark: Record<TodoStatus, string> = { pending: "[ ]", active: "[>]", done: "[x]" };
-	const line = (t: TodoItem) => `${mark[t.status]} ${t.id}. ${t.text}${t.who === "max" ? " (the user's)" : ""}${t.due ? ` (due ${t.due})` : ""}${t.priority ? " (priority)" : ""}${t.someday ? " (someday)" : ""}${t.cap ? ` (cap $${t.cap})` : ""}${t.waits ? ` (waits on ${t.waits})` : ""}${t.retry ? ` (try ${t.retry.n}: ${t.retry.why})` : ""}${formatPrTags(t)}${t.gate ? ` (gate: ${t.gate}${t.choices ? `: ${t.choices.join(" / ")}` : ""})` : ""}`;
+	const line = (t: TodoItem) => `${mark[t.status]} ${t.id}. ${t.text}${t.disposition === "wont_do" ? " (won't do)" : ""}${t.who === "max" ? " (the user's)" : ""}${t.due ? ` (due ${t.due})` : ""}${t.priority ? " (priority)" : ""}${t.boundary === "pinned" ? " (pinned)" : t.boundary === "interior" ? " (interior)" : ""}${t.someday ? " (someday)" : ""}${t.cap ? ` (cap $${t.cap})` : ""}${t.waits ? ` (waits on ${t.waits})` : ""}${t.retry ? ` (try ${t.retry.n}: ${t.retry.why})` : ""}${formatPrTags(t)}${t.gate ? ` (gate: ${t.gate}${t.choices ? `: ${t.choices.join(" / ")}` : ""})` : ""}`;
 	if (all) return items.map(line).join("\n") || "Todo list cleared.";
 	const ids = new Set(changed);
 	const byId = new Map(items.map((t) => [t.id, t]));
@@ -65,7 +65,7 @@ export const TODO_INSTRUCTIONS =
 	"- owner: thread id or 'main' (defaults to creator; tell the owner—never gate or set jobs for a todo you don't own).\n" +
 	"- gate: approval needed from the user; choices: e.g. ['Keep', 'Discard'] (each becomes a button); detail: markdown context (what is decided and why now, choices and where they lead, your pick, where to read more; kept until replaced).\n" +
 	"- Blocked user items (standing rule e395344): any blocked item that actually needs the user (from Usage, Workers, PRs, or any thread) must open a Todo gate (gate + choices + detail) on the owner's todo — or ask Todos to open/route one — never leave a user blocker stranded in another modal or thread.\n" +
-	"- outcome: one plain sentence when done/progressing (what was done and where, e.g. commit hash); who: 'max' | 'log'; due: YYYY-MM-DD; someday: true (folded under Quiet); priority: true (the user's tap only, preserve it).\n" +
+	"- outcome: one plain sentence when done/progressing (what was done and where, e.g. commit hash); who: 'max' | 'log'; due: YYYY-MM-DD; someday: true (folded under Quiet); priority: true (the user's tap only, preserve it); disposition: 'done' | 'wont_do' (on done items); boundary: 'pinned' | 'interior' (user boundary override; null clears).\n" +
 	"- Weekly review: reviewed: true (stamps time, skips next 7d); review: [ids] on weekly review gate (the user answers keep/someday/drop).\n" +
 	"- Cost gate ($100 auto-opened by server as 'Still worth it?' Keep going / Cap at $N / Stop): Keep going -> drop gate; Cap -> drop gate + cap: N (0 clears); Stop -> stop work and close with outcome.\n" +
 	"- retry: { n, why } only after a refused/failed/spent approval (retry: null clears stale); #ERR worker items should become a gate like ['Retry', 'Rewrite the brief', 'Drop'].\n" +
@@ -273,8 +273,11 @@ export const todoTool = defineTool({
 					const { id: _id, ...fields } = p;
 					const item: Record<string, unknown> = { ...(byId.get(id) ?? {}), ...fields, id };
 					for (const k of Object.keys(item)) if (item[k] === null) delete item[k];
-					// Explicit prs: null must reach merge() as null rather than undefined (which carries prev.prs).
+					// Explicit null for carried fields must reach merge() as null rather than undefined (which carries prev).
 					if (fields.prs === null) item.prs = null;
+					if (fields.disposition === null) item.disposition = null;
+					if (fields.boundary === null) item.boundary = null;
+					if (fields.reviewDismissedAt === null) item.reviewDismissedAt = null;
 					// Clearing a gate in patch mode drops the old gate's detail (matching merge's whole-list rule) unless a new detail was explicitly sent.
 					if ((fields.gate === null || fields.gate === "") && !("detail" in fields)) delete item.detail;
 					if (!byId.has(id) && (!String(item.text ?? "").trim() || !item.status)) return void (bad = id);

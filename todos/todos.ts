@@ -27,6 +27,8 @@ import { defineDoc, type ConversationId } from "@earendil-works/pi-durable";
 import { normalizeTodoPrs, projectTodoPrs, shortSha, type PrProjection, type TodoPr, type TodoPrInput } from "./prs.ts";
 
 export type TodoStatus = "pending" | "active" | "done";
+export type TodoDisposition = "done" | "wont_do";
+export type TodoBoundary = "pinned" | "interior";
 export type TodoWho = "max" | "log";
 export type TodoOwner = "main" | number;
 export type TodoSpan = [number, number | null];
@@ -37,6 +39,9 @@ export type TodoItem = {
 	id: string;
 	text: string;
 	status: TodoStatus;
+	disposition?: TodoDisposition;
+	boundary?: TodoBoundary;
+	reviewDismissedAt?: number;
 	parent?: string;
 	next?: string;
 	worker?: string;
@@ -72,6 +77,9 @@ export type TodoInput = {
 	id?: string | number;
 	text: string;
 	status: TodoStatus;
+	disposition?: TodoDisposition | null;
+	boundary?: TodoBoundary | null;
+	reviewDismissedAt?: number | null;
 	parent?: string | null;
 	next?: string | null;
 	worker?: string | null;
@@ -97,6 +105,7 @@ export type TodosDoc = {
 	items: TodoItem[];
 	rev?: number;
 	revs?: Record<string, number>;
+	dismissedReviews?: Record<string, number>;
 };
 export type BlockedRecipient = "user" | "max" | "owner" | "log" | string;
 export type JobRecord = {
@@ -190,17 +199,49 @@ export const merge = (old: TodoItem[], incoming: TodoInput[], now = Date.now(), 
 		if (typeof t.who === "string" && WHO.includes(t.who)) item.who = t.who as TodoWho;
 		const due = String(t.due ?? "").trim().slice(0, 10);
 		if (DUE.test(due)) item.due = due;
+		// Boundary override: "pinned" forces onto the active boundary (wins over someday); "interior" quiets off the boundary
+		// into the collapsed interior (clears priority). Only kept while open; null clears back to automatic projection.
+		const boundary: TodoBoundary | undefined =
+			t.status === "done"
+				? undefined
+				: t.boundary === "pinned" || t.boundary === "interior"
+					? t.boundary
+					: t.boundary === null
+						? undefined
+						: prev?.boundary;
 		// Someday: kept on the list, folded under Quiet, off the weekly review's "keep" pile.
 		// Priority (a star user taps in the modal): kept while open; starred items are never parked, so priority wins over someday.
 		// Omitted, it is carried from prev (the model rewriting the list must not drop the user's star); false clears; an explicit someday without priority parks it.
-		const star = t.priority === true || (t.priority === undefined && prev?.priority === true && t.someday !== true);
+		const star =
+			t.boundary !== "interior" &&
+			(t.priority === true || (t.priority === undefined && prev?.priority === true && t.someday !== true));
 		if (star && t.status !== "done") item.priority = true;
-		else if (t.someday === true && t.status !== "done") item.someday = true;
+		else if (t.someday === true && t.status !== "done" && boundary !== "pinned") item.someday = true;
+		if (boundary && !(boundary === "interior" && t.priority === true)) item.boundary = boundary;
 		// The weekly review gate: the ids it asks keep / someday / drop about, one toggle each.
 		const review = Array.isArray(t.review) ? t.review.map((r) => String(r).trim()).filter(Boolean) : [];
 		if (item.gate && review.length) item.review = review;
 		item.created = prev?.created ?? now;
-		if (t.status === "done") item.done = prev?.status === "done" && prev.done ? prev.done : now;
+		if (t.status === "done") {
+			item.done = prev?.status === "done" && prev.done ? prev.done : now;
+			const disp: TodoDisposition | undefined =
+				t.disposition === "done" || t.disposition === "wont_do"
+					? t.disposition
+					: t.disposition === null
+						? undefined
+						: prev?.status === "done"
+							? prev.disposition
+							: undefined;
+			if (disp) item.disposition = disp;
+		}
+		// Review dismissal timestamp (not in SHOWN so dismissing a review card never bumps touched).
+		const reviewDismissedAt =
+			t.reviewDismissedAt === null
+				? undefined
+				: typeof t.reviewDismissedAt === "number" && Number.isFinite(t.reviewDismissedAt) && t.reviewDismissedAt > 0
+					? t.reviewDismissedAt
+					: prev?.reviewDismissedAt;
+		if (reviewDismissedAt) item.reviewDismissedAt = reviewDismissedAt;
 		// Owner: kept like the other carried fields; a new item defaults to the thread that wrote it.
 		const owner = ownerOf(t.owner) ?? ownerOf(prev?.owner) ?? (prev ? undefined : ownerOf(creator));
 		if (owner !== undefined) item.owner = owner;
@@ -517,7 +558,7 @@ export const strayCopy = (conversationId: ConversationId, items: readonly { id?:
 export const strayGates = (conversationId: ConversationId, items: readonly Record<string, unknown>[] | undefined): string[] =>
 	!privatePlan(conversationId) ? [] : (items ?? []).filter((t) => String(t?.gate ?? "").trim() || t?.who === "max").map((t) => String(t?.id ?? t?.text ?? ""));
 
-const SHOWN: readonly (keyof TodoItem)[] = ["owner", "text", "status", "parent", "next", "worker", "gate", "choices", "outcome", "detail", "who", "due", "someday", "priority", "review", "reviewed", "cap", "waits", "retry", "prs"];
+const SHOWN: readonly (keyof TodoItem)[] = ["owner", "text", "status", "disposition", "boundary", "parent", "next", "worker", "gate", "choices", "outcome", "detail", "who", "due", "someday", "priority", "review", "reviewed", "cap", "waits", "retry", "prs"];
 export const same = (a: TodoItem | undefined, b: TodoItem | undefined): boolean =>
 	(!a && !b) || (!!a && !!b && SHOWN.every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null)));
 
@@ -554,5 +595,32 @@ export {
 	type TodoPrReviewStatus,
 	type TodoPrState,
 } from "./prs.ts";
+export {
+	applyBoundaryAction,
+	DEFAULT_MOTION_DECAY_MS,
+	DEFAULT_REVIEW_WINDOW_MS,
+	projectGlobalBoundary,
+	projectRoomBoundary,
+	type ApplyBoundaryActionResult,
+	type BoundaryAction,
+	type BoundaryArtifactInput,
+	type BoundaryCard,
+	type BoundaryCardAction,
+	type BoundaryCardKind,
+	type BoundaryCommitInput,
+	type BoundaryDispatch,
+	type BoundaryLane,
+	type BoundaryObserveInput,
+	type BoundaryRoomInput,
+	type BoundaryRoomSummary,
+	type BoundarySheafInput,
+	type GlobalBoundaryInput,
+	type GlobalBoundarySnapshot,
+	type InteriorReason,
+	type RoomBoundaryInput,
+	type RoomBoundaryLane,
+	type RoomBoundarySnapshot,
+	type RoomCard,
+} from "./boundary.ts";
 export { droppedGates, staleIds, TODO_INSTRUCTIONS, todoNamespace, todoTool } from "./tool.ts";
 export { discoverRepos, todoView, type TodoViewOptions, type ViewMessage } from "./view.ts";

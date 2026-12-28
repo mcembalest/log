@@ -2232,8 +2232,8 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference →</a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">123 modules in 8 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>5 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
+ <p class="lead">127 modules in 8 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>35 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>22 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>9 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
  <footer><a href="#cfg-organs">← Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config →</a></footer></section>
 <section id="mod-server" data-file="server" hidden>
@@ -3393,7 +3393,31 @@ section that changed, so a change re-sends this section alone.</p><p>  bun stand
  <a class="next" href="#mod-todos">Todos &amp; Gates →</a></footer></section>
 <section id="mod-todos" data-file="todos" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Todos &amp; Gates</h1>
- <p class="lead">5 modules in <code>todos/</code></p><article>
+ <p class="lead">9 modules in <code>todos/</code></p><article>
+  <h2 id="todos/boundary-actions.ts"><a href="#todos/boundary-actions.ts">todos/boundary-actions.ts</a></h2>
+  <p>Direct-manipulation state transitions for the #todos fractal Kanban inner boundary.</p>
+  <details><summary>Exports (1)</summary><code>applyBoundaryAction</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/boundary-actions.ts">View source ↗</a></article>
+<article>
+  <h2 id="todos/boundary-room.ts"><a href="#todos/boundary-room.ts">todos/boundary-room.ts</a></h2>
+  <p>Slice 2: Fractal Room Kanban projection (shipped | your_review | queued | pruned) scoped to a room subsite.</p>
+  <details><summary>Exports (1)</summary><code>projectRoomBoundary</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/boundary-room.ts">View source ↗</a></article>
+<article>
+  <h2 id="todos/boundary-types.ts"><a href="#todos/boundary-types.ts">todos/boundary-types.ts</a></h2>
+  <p>Fractal Kanban Inner Boundary projection &amp; direct-manipulation reducer for #todos.
+Pure, zero-I/O composition over canonical TodosDoc + liveLines + observe + sheaf + workspace rooms/artifacts.
+Slice 1: Global Inner Boundary (your_move | in_motion | ready_for_review | interior).
+Slice 2: Fractal Room Kanban (shipped | your_review | queued | pruned) scoped to a room subsite.</p>
+  <details><summary>Exports (41)</summary><code>DEFAULT_MOTION_DECAY_MS</code> <code>DEFAULT_REVIEW_WINDOW_MS</code> <code>DISMISSED_REVIEW_TTL_MS</code> <code>MAX_SYNTHETIC_DELIVERABLES</code> <code>MAX_ROOM_SHIPPED</code> <code>DUE_RE</code> <code>DELIVERABLE_EXT_RE</code> <code>BoundaryLane</code> <code>RoomBoundaryLane</code> <code>BoundaryCardKind</code> <code>InteriorReason</code> <code>BoundaryCardAction</code> <code>BoundaryRoomInput</code> <code>BoundaryArtifactInput</code> <code>BoundaryObserveInput</code> <code>BoundarySheafInput</code> <code>BoundaryCommitInput</code> <code>BoundaryGateInfo</code> <code>BoundaryMotionInfo</code> <code>BoundaryReviewInfo</code> <code>BoundaryCard</code> <code>BoundaryRoomSummary</code> <code>GlobalBoundarySnapshot</code> <code>RoomCard</code> <code>RoomBoundarySnapshot</code> <code>GlobalBoundaryInput</code> <code>RoomBoundaryInput</code> <code>BoundaryAction</code> <code>BoundaryDispatch</code> <code>ApplyBoundaryActionResult</code> <code>PlaceIndex</code> <code>buildPlaceIndex</code> <code>enclosingRoomOf</code> <code>ancestorsOfRoom</code> <code>subsiteOfRoom</code> <code>dayIso</code> <code>isUserBlocked</code> <code>hasReadyReviewSignal</code> <code>extractCommitHint</code> <code>formatMotionLabel</code> <code>buildGateInfo</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/boundary-types.ts">View source ↗</a></article>
+<article>
+  <h2 id="todos/boundary.ts"><a href="#todos/boundary.ts">todos/boundary.ts</a></h2>
+  <p>Slice 1: Global Inner Boundary projection (your_move | in_motion | ready_for_review | interior) for #todos.
+Pure, zero-I/O composition over canonical TodosDoc + liveLines + observe + sheaf + workspace rooms/artifacts.</p>
+  <details><summary>Exports (1)</summary><code>projectGlobalBoundary</code></details>
+  <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/boundary.ts">View source ↗</a></article>
+<article>
   <h2 id="todos/owners.ts"><a href="#todos/owners.ts">todos/owners.ts</a></h2>
   <p>Todos owned outside the organ threads: such a thread gets the todo tool back (rooms.ts NO_TODO took it) and, through
 sharedList.ownedBy, edits only its own items on the user's list, with no relay through the Todos thread.</p>
@@ -3424,7 +3448,7 @@ keep/someday/drop asker.</p><p>The user's tap, shown at once: <code>pending</cod
 status, next and text are unchanged, and drops it once any of them changes. Left PENDING_MS (30 min) with no change,
 it turns into <code>unhandled</code> (same shape, expirePending), so a stuck thread shows; that lasts until the item changes or he
 taps again. A gate with pending no longer waits on the user: out of openGates, gateCount and /api/needs.</p>
-  <details><summary>Exports (46)</summary><code>TodoStatus</code> <code>TodoWho</code> <code>TodoOwner</code> <code>TodoSpan</code> <code>TodoRetry</code> <code>TodoPending</code> <code>TodoError</code> <code>TodoItem</code> <code>TodoInput</code> <code>TodoPatch</code> <code>TodosDoc</code> <code>BlockedRecipient</code> <code>JobRecord</code> <code>StuckRecord</code> <code>PendingRestart</code> <code>LiveLine</code> <code>Todos</code> <code>ownerOf</code> <code>ownerId</code> <code>merge</code> <code>namedTodos</code> <code>todoLine</code> <code>lastSeen</code> <code>localDay</code> <code>overdueOf</code> <code>STALE_MS</code> <code>shortModel</code> <code>liveLines</code> <code>PENDING_MS</code> <code>withPending</code> <code>withPriority</code> <code>expirePending</code> <code>HOME</code> <code>gateConfig</code> <code>openGates</code> <code>gateCount</code> <code>withError</code> <code>errorAfter</code> <code>sweepGates</code> <code>closedPerDay</code> <code>sharedList</code> <code>listOwner</code> <code>privatePlan</code> <code>strayCopy</code> <code>strayGates</code> <code>same</code></details>
+  <details><summary>Exports (48)</summary><code>TodoStatus</code> <code>TodoDisposition</code> <code>TodoBoundary</code> <code>TodoWho</code> <code>TodoOwner</code> <code>TodoSpan</code> <code>TodoRetry</code> <code>TodoPending</code> <code>TodoError</code> <code>TodoItem</code> <code>TodoInput</code> <code>TodoPatch</code> <code>TodosDoc</code> <code>BlockedRecipient</code> <code>JobRecord</code> <code>StuckRecord</code> <code>PendingRestart</code> <code>LiveLine</code> <code>Todos</code> <code>ownerOf</code> <code>ownerId</code> <code>merge</code> <code>namedTodos</code> <code>todoLine</code> <code>lastSeen</code> <code>localDay</code> <code>overdueOf</code> <code>STALE_MS</code> <code>shortModel</code> <code>liveLines</code> <code>PENDING_MS</code> <code>withPending</code> <code>withPriority</code> <code>expirePending</code> <code>HOME</code> <code>gateConfig</code> <code>openGates</code> <code>gateCount</code> <code>withError</code> <code>errorAfter</code> <code>sweepGates</code> <code>closedPerDay</code> <code>sharedList</code> <code>listOwner</code> <code>privatePlan</code> <code>strayCopy</code> <code>strayGates</code> <code>same</code></details>
   <a class="source" href="https://github.com/mcembalest/log/blob/main/todos/todos.ts">View source ↗</a></article>
 <article>
   <h2 id="todos/tool.ts"><a href="#todos/tool.ts">todos/tool.ts</a></h2>
