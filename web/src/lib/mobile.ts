@@ -3,8 +3,10 @@
 // touch screen or a narrow window.
 import { useSyncExternalStore } from "react"
 
-export const inApp = !!(window as { webkit?: { messageHandlers?: { log?: unknown } } }).webkit?.messageHandlers?.log
-const mobileQuery = inApp ? undefined : window.matchMedia("(pointer: coarse), (max-width: 640px)")
+export const inApp = typeof window !== "undefined" && !!(window as { webkit?: { messageHandlers?: { log?: unknown } } }).webkit?.messageHandlers?.log
+const mobileQuery = inApp || typeof window === "undefined" || typeof window.matchMedia !== "function"
+  ? undefined
+  : window.matchMedia("(pointer: coarse), (max-width: 640px)")
 
 export function useMobile() {
   return useSyncExternalStore(
