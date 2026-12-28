@@ -47,3 +47,28 @@ export const interrupt = async (harness: any, live: any, cut: () => boolean, ctx
 	if (live?.run !== undefined && cut()) return "generation";
 	return undefined;
 };
+
+export type SteerQueuedResult = "interrupted" | "placed_meanwhile" | "not_found" | "conflict";
+
+// Act on a user's Steer click for an inbox item:
+// - if queued as "followUp": withdraw it, resubmit as "steer", and interrupt the current step;
+// - if already queued as "steer" (the default for userInput since 8c0bdaa): leave the queued
+//   submission untouched and interrupt the current step so Pi Durable places it immediately.
+export const steerQueued = async (opts: {
+	item: { id: number | string; mode?: string; content?: unknown; entry?: unknown } | undefined;
+	harness: any;
+	conversationId: number;
+	ctx: any;
+	resubmit: (item: any) => Promise<"conflict" | unknown>;
+	getLive: () => Promise<any> | any;
+	cut: () => boolean;
+}): Promise<SteerQueuedResult> => {
+	const { item, harness, conversationId, ctx, resubmit, getLive, cut } = opts;
+	if (!item || (item.mode !== "followUp" && item.mode !== "steer")) return "not_found";
+	if (item.mode === "followUp") {
+		if ((await harness.abortSubmission(item.id, ctx, conversationId)) !== "aborted") return "placed_meanwhile";
+		if ((await resubmit(item)) === "conflict") return "conflict";
+	}
+	await interrupt(harness, await getLive(), cut, ctx);
+	return "interrupted";
+};
