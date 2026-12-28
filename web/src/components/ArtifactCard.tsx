@@ -117,11 +117,11 @@ const subAll = sub(allListeners)
 const subCatalog = sub(catalogListeners)
 const subMeta = sub(metaListeners)
 const subThread = sub(threadListeners)
-export const useArtifacts = () => useSyncExternalStore(subAll, () => state)
-export const useArtifactCatalog = () => useSyncExternalStore(subCatalog, () => catalog)
-export const useRootRoomId = () => useSyncExternalStore(subCatalog, () => catalog.rooms.find((r) => r.home == null)?.id)
-export const useArtifactMeta = () => useSyncExternalStore(subMeta, () => meta)
-export const useArtifactThread = () => useSyncExternalStore(subThread, () => thread)
+export const useArtifacts = () => useSyncExternalStore(subAll, () => state, () => state)
+export const useArtifactCatalog = () => useSyncExternalStore(subCatalog, () => catalog, () => catalog)
+export const useRootRoomId = () => useSyncExternalStore(subCatalog, () => catalog.rooms.find((r) => r.home == null)?.id, () => undefined)
+export const useArtifactMeta = () => useSyncExternalStore(subMeta, () => meta, () => meta)
+export const useArtifactThread = () => useSyncExternalStore(subThread, () => thread, () => thread)
 
 // Artifact events come on log's own events stream (App's useLog hands them here), one stream per tab. The server
 // keys what this view has open by its view id; each list event says what it thinks is open, and a stream that

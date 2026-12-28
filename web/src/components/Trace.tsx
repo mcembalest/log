@@ -13,6 +13,7 @@ import { ToolModal } from "@/components/InfoModal"
 import { ArtifactCards } from "@/components/ArtifactCard"
 import { MessageBubble, widthOf } from "@/components/Message"
 import { Prose } from "@/components/Prose"
+import { ToolImages, type ToolImageEntry } from "@/components/ToolImages"
 import type { Message, Part, Tool } from "@/lib/chat-types"
 
 const KEY = "thinking"
@@ -39,30 +40,63 @@ export function ThinkingToggle({ className }: { className?: string }) {
 const partsOf = (m: Message): Part[] => m.parts ?? [...(m.text.trim() ? [{ k: "text" as const, text: m.text }] : []), ...(m.tools ?? []).map((_, i) => ({ k: "tool" as const, i }))]
 
 // Runs: consecutive thoughts and actions share one spine; a reply breaks it.
-type Item = { m: Message; p: Part; key: string }
+type TracePart = Part | { k: "images"; entries: ToolImageEntry[] }
+type Item = { m: Message; p: TracePart; key: string }
 type Run = { kind: "trace"; items: Item[] } | { kind: "text"; item: Item }
-const runsOf = (messages: Message[]): Run[] => {
+
+const indexTurnToolImages = (messages: Message[]) => {
+  const toolById = new Map<string, Tool>()
+  for (const m of messages) {
+    for (const t of m.tools ?? []) if (t.id) toolById.set(t.id, t)
+  }
+  const byCall = new Map<string, ToolImageEntry[]>()
+  const orphansByMsg = new Map<number, ToolImageEntry[]>()
+  for (const m of messages) {
+    if (!m.toolImages?.length) continue
+    for (const img of m.toolImages) {
+      const tool = img.callId ? toolById.get(img.callId) : undefined
+      if (tool && img.callId) {
+        const list = byCall.get(img.callId)
+        if (list) list.push({ image: img, tool })
+        else byCall.set(img.callId, [{ image: img, tool }])
+      } else {
+        const list = orphansByMsg.get(m.id)
+        if (list) list.push({ image: img })
+        else orphansByMsg.set(m.id, [{ image: img }])
+      }
+    }
+  }
+  return { byCall, orphansByMsg }
+}
+
+const runsOf = (messages: Message[], orphansByMsg: Map<number, ToolImageEntry[]>): Run[] => {
   const runs: Run[] = []
-  for (const m of messages)
-    partsOf(m).forEach((p, j) => {
+  for (const m of messages) {
+    const parts: TracePart[] = [...partsOf(m)]
+    const orphans = orphansByMsg.get(m.id)
+    if (orphans?.length) parts.push({ k: "images", entries: orphans })
+    parts.forEach((p, j) => {
       const item = { m, p, key: `${m.id}:${j}` }
       const last = runs.at(-1)
       if (p.k === "text") runs.push({ kind: "text", item })
       else if (last?.kind === "trace") last.items.push(item)
       else runs.push({ kind: "trace", items: [item] })
     })
+  }
   return runs
 }
 
 // live: the thought streaming now; done: its answer has begun, so it no longer streams.
 export const TraceTurn = memo(function TraceTurn({ messages, live, done }: { messages: Message[]; live?: string; done?: boolean }) {
   const mobile = useMobile()
-  const runs = runsOf(messages)
+  const { byCall, orphansByMsg } = indexTurnToolImages(messages)
+  const runs = runsOf(messages, orphansByMsg)
   const firstText = new Set<number>()
   const liveThought = live?.trim() ? <Thought text={live} live={!done} /> : null
   const lastIsTrace = runs.at(-1)?.kind === "trace"
   // An artifact card shows once, at the last step that touched it (ArtifactCards' later).
   const all = messages.flatMap((m) => m.tools ?? [])
+  const [inspectStep, setInspectStep] = useState<string | null>(null)
   return (
     <>
       {runs.map((r, i) => {
@@ -85,9 +119,16 @@ export const TraceTurn = memo(function TraceTurn({ messages, live, done }: { mes
             {r.items.map(({ m, p, key }) =>
               p.k === "think" ? (
                 <Thought key={key} text={p.text} />
+              ) : p.k === "images" ? (
+                <div key={key} className="relative min-w-0 py-0.5">
+                  <span className="absolute top-0 -left-5">
+                    <Node kind="act" />
+                  </span>
+                  <ToolImages entries={p.entries} onOpenStep={(id) => setInspectStep(id)} />
+                </div>
               ) : p.k === "tool" && m.tools?.[p.i] ? (
                 <Fragment key={key}>
-                  <Action tool={m.tools[p.i]} />
+                  <Action tool={m.tools[p.i]} images={m.tools[p.i].id ? byCall.get(m.tools[p.i].id!) : undefined} />
                   <ArtifactCards tools={[m.tools[p.i]]} later={all.slice(all.indexOf(m.tools[p.i]) + 1)} />
                 </Fragment>
               ) : null,
@@ -97,6 +138,7 @@ export const TraceTurn = memo(function TraceTurn({ messages, live, done }: { mes
         )
       })}
       {!lastIsTrace && liveThought && <Spine live={!done}>{liveThought}</Spine>}
+      {inspectStep && <ToolModal id={inspectStep} onClose={() => setInspectStep(null)} />}
     </>
   )
 })
@@ -197,8 +239,8 @@ const ICONS: Record<string, typeof Terminal> = {
 }
 
 // An action: its tool and what it was given, in one line; tap for the call and its result. A script also shows its
-// code and the wiring of its calls.
-const Action = memo(function Action({ tool }: { tool: Tool }) {
+// code and the wiring of its calls, and any images the step read or created render inline right below it.
+const Action = memo(function Action({ tool, images }: { tool: Tool; images?: ToolImageEntry[] }) {
   const [shown, setShown] = useState(false)
   const Icon = ICONS[tool.name] ?? Wrench
   const code = tool.name === "codemode"
@@ -229,6 +271,13 @@ const Action = memo(function Action({ tool }: { tool: Tool }) {
         <div className="mt-1 w-full rounded-lg border border-emerald-500/20 bg-emerald-500/[0.03] px-3 pt-1">
           <CodemodeStep id={tool.id} />
         </div>
+      )}
+      {!!images?.length && (
+        <ToolImages
+          entries={images}
+          className="mt-1.5"
+          onOpenStep={tool.id ? () => setShown(true) : undefined}
+        />
       )}
       {shown && tool.id && <ToolModal id={tool.id} onClose={() => setShown(false)} />}
     </div>
