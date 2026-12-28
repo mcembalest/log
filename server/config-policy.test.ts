@@ -23,7 +23,6 @@ const OLD: Partial<Record<Path, number>> = {
 	"memory.recallClassifyFailLimit": 2,
 	"memory.recallCooldownMin": 15,
 	"memory.standingCapTokens": 6_000,
-	"memory.deltaCapTokens": 3_000,
 };
 
 const withHome = (fn: (home: string) => void) => {

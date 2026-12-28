@@ -20,7 +20,6 @@ import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { addPin, pinPaths, pinPathsFor, removePin } from "./pins.ts";
 import { logHome, placed } from "../server/places.ts";
-import { conf } from "../server/config.ts";
 import { hasRows, liveTopics, memoryDb, readTopic, recent, stringOf, topicOf, writeTopic } from "./memtable.ts";
 
 const home = homedir();
@@ -109,19 +108,12 @@ export const pinnedSection = async (scopes?: readonly string[]): Promise<string 
 	return parts.join("\n\n");
 };
 
-// ---- Pin deltas ----
+// ---- Pin freezing ----
 //
-// pi-durable re-sends a section whole when it changes, so every change to a pinned topic used to re-send all ~12k tokens
-// of "pinned" to every warm thread. Instead each conversation's "pinned" stays byte-identical to what it last sent (the
-// copy in effect in its transcript, which pi-durable hands sections as `shown`, so it survives a restart), and
-// "pinned-changes" carries a short diff of the pins since then. When the prompt is written whole anyway (a new
-// conversation, or the first request after a compaction), "pinned" moves up to the current pins and the diff empties.
-// A diff over memory.deltaCapTokens tokens refreshes "pinned" instead (one full re-send).
-//
-// "pinned-changes" is never omitted once shown, only emptied (""; an empty section adds no text): pi-durable appends a
-// new section at the end, so adding it ahead of a later one (a thread's instructions) would re-send every section.
-// It is added only where pinned is the last section shown; elsewhere (threads from before this) pins re-send whole as
-// before, until the next compaction writes the prompt with it.
+// Updating any system section mid-epoch collapses into system_instruction at byte 0 and invalidates the entire KV
+// cache. Each conversation keeps its "pinned" (and any already-shown "pinned-changes") frozen while warm; cold gaps,
+// lean wakes (viewHook liveSections), and compactions (fresh === true) refresh "pinned" to current and clear
+// "pinned-changes".
 const CHANGES = "pinned-changes";
 const CONTEXT = 2;
 
@@ -199,21 +191,12 @@ export const pinSections = ({
 	fresh?: boolean;
 }): { pinned: string | undefined; changes: string | undefined } => {
 	const has = Object.hasOwn(shown, CHANGES);
-	const empty = has || fresh ? "" : undefined;
 	const frozen = untag(shown.pinned, "pinned");
+	if (!fresh && frozen !== undefined) return { pinned: frozen, changes: has ? shown[CHANGES] : undefined };
 	// null: the memory table has no rows yet (before the import): keep what this thread was shown.
-	if (current === null) return { pinned: frozen, changes: frozen === undefined ? undefined : empty };
+	if (current === null) return { pinned: frozen, changes: undefined };
 	if (current === undefined) return { pinned: undefined, changes: undefined };
-	if (fresh || frozen === undefined) return { pinned: current, changes: "" };
-	if (frozen === current) return { pinned: frozen, changes: empty };
-	// A new section goes last: only add one where "pinned" is the last section shown.
-	if (!has && Object.keys(shown).at(-1) !== "pinned") return { pinned: current, changes: undefined };
-	const diff = pinDiff(frozen, current);
-	const text =
-		`<${CHANGES}>\nYour pinned files changed after the pinned section above was written; it is refreshed at the next compaction. ` +
-		`Where they differ, these changes are newer and win (unified diff per file: - was pinned, + is pinned now):\n${diff}\n</${CHANGES}>`;
-	if (tokens(text) > conf("memory.deltaCapTokens")) return { pinned: current, changes: empty };
-	return { pinned: frozen, changes: text };
+	return { pinned: current, changes: "" };
 };
 
 // The first request after a compaction (or a reset): the conversation's newest head marker has no pi.system entry after

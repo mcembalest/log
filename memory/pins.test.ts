@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { addPin, pinPaths, pinPathsFor, pinRows, removePin } from "./pins.ts";
+import { pinSections } from "./memory.ts";
 import { selectDiverse } from "./recall.ts";
 import { homePath } from "../artifacts/rooms.ts";
 
@@ -73,5 +74,31 @@ describe("room-scoped pins & recall diversity", () => {
 		]);
 		assert.equal(picked.length, 2);
 		assert.match(picked[1].text, /^Measured/);
+	});
+
+	it("pinSections freezes pinned and existing pinned-changes while warm, refreshing on fresh prompt", () => {
+		// Initial prompt writes current pins and empty pinned-changes.
+		assert.deepEqual(pinSections({ shown: {}, current: "pin-v1", fresh: false }), { pinned: "pin-v1", changes: "" });
+
+		// Warm prompt with changed pins stays byte-identical (no mid-epoch pinned-changes diff emitted).
+		assert.deepEqual(
+			pinSections({ shown: { pinned: "<pinned>\npin-v1\n</pinned>", "pinned-changes": "" }, current: "pin-v2", fresh: false }),
+			{ pinned: "pin-v1", changes: "" },
+		);
+		assert.deepEqual(
+			pinSections({ shown: { pinned: "<pinned>\npin-v1\n</pinned>" }, current: "pin-v2", fresh: false }),
+			{ pinned: "pin-v1", changes: undefined },
+		);
+		// Existing legacy pinned-changes stays untouched until compaction/cold-gap clears it.
+		assert.deepEqual(
+			pinSections({ shown: { pinned: "<pinned>\npin-v1\n</pinned>", "pinned-changes": "old-diff" }, current: "pin-v2", fresh: false }),
+			{ pinned: "pin-v1", changes: "old-diff" },
+		);
+
+		// Fresh prompt (after compaction) refreshes pinned to current and clears pinned-changes.
+		assert.deepEqual(
+			pinSections({ shown: { pinned: "<pinned>\npin-v1\n</pinned>", "pinned-changes": "old-diff" }, current: "pin-v2", fresh: true }),
+			{ pinned: "pin-v2", changes: "" },
+		);
 	});
 });

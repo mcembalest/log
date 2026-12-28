@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { boundary, buildView, COLD_GAP_MS, coldLimit, currentTurnStart, KEEP, leanView, viewHook } from "./view.ts";
+import { frozenSection } from "./prompt.ts";
 
 const MIN = 60_000;
 const pad = (tokens: number) => "x".repeat(tokens * 4);
@@ -333,4 +334,107 @@ test("Copy: feedback-copy wakes run lean and do not reset the full-view cold gap
 	msgs.push(asst("stop", "·", t0 + 47 * MIN));
 	msgs.push(usr("hi again", t0 + 76 * MIN));
 	assert.equal(coldLimit(msgs), 7);
+});
+
+test("cold or post-lean (report)/(fyi) tells run lean while warm full-view tells and (ask) tells keep full view", () => {
+	const t0 = 1_700_000_000_000;
+	const report = '[Dec 27, 2026 at 6:42 PM · third person: from artifact 17437 "Log", not the user] (report) PR merged';
+	const fyi = '[Dec 27, 2026 at 6:43 PM · third person: from artifact 17437 "Log", not the user] (fyi) deploy note';
+	const ask = '[Dec 27, 2026 at 6:44 PM · third person: from artifact 17437 "Log", not the user] (ask) please check';
+	const job = "[Dec 27, 2026 at 6:40 PM · third person: from Rexcel jobs, not the user] [job · 18:40:00 · check] done: DONE";
+
+	// Warm full-view: (report) and (fyi) stay full-view (cheap warm cache hit).
+	const warmBase: any[] = [
+		sys({ keys: "k1" }, t0),
+		usr("turn 1", t0 + 1 * MIN),
+		asst("stop", "ok1", t0 + 2 * MIN),
+	];
+	assert.equal(leanView([...warmBase, usr(report, t0 + 20 * MIN)]), undefined);
+	assert.equal(leanView([...warmBase, usr(fyi, t0 + 20 * MIN)]), undefined);
+
+	// Cold full-view (>1h idle): (report) and (fyi) run lean and do not reset the cold gap clock; (ask) stays full-view.
+	const coldReport = [...warmBase, usr(report, t0 + 2 * MIN + COLD_GAP_MS + 5 * MIN)];
+	assert.ok(leanView(coldReport), "cold (report) should run lean");
+	assert.ok(leanView([...warmBase, usr(fyi, t0 + 2 * MIN + COLD_GAP_MS + 5 * MIN)]), "cold (fyi) should run lean");
+	assert.equal(leanView([...warmBase, usr(ask, t0 + 2 * MIN + COLD_GAP_MS + 5 * MIN)]), undefined, "(ask) keeps full view");
+
+	// Cold (report) does not reset the full-view cold gap clock for a subsequent user turn.
+	const afterColdReport = [
+		...coldReport,
+		asst("stop", "·", t0 + 2 * MIN + COLD_GAP_MS + 6 * MIN),
+		usr("user back", t0 + 2 * MIN + COLD_GAP_MS + 10 * MIN),
+	];
+	assert.equal(coldLimit(afterColdReport), 5);
+
+	// Immediately after a lean wake (even if last full-view was <1h ago): (report)/(fyi) stay lean; (ask) keeps full view.
+	const postLeanBase = [...warmBase, usr(job, t0 + 10 * MIN), asst("stop", "·", t0 + 11 * MIN)];
+	assert.ok(leanView([...postLeanBase, usr(report, t0 + 12 * MIN)]), "post-lean (report) stays lean");
+	assert.ok(leanView([...postLeanBase, usr(fyi, t0 + 12 * MIN)]), "post-lean (fyi) stays lean");
+	assert.equal(leanView([...postLeanBase, usr(ask, t0 + 12 * MIN)]), undefined, "post-lean (ask) keeps full view");
+
+	// First turn in a conversation (no prior full-view turn): (report) runs lean.
+	assert.ok(leanView([sys({ keys: "k1" }, t0), usr(report, t0 + 1 * MIN)]));
+});
+
+test("short cold-gap threads still refresh snapshotted liveSections once and hold prefix across warm follow-ups", async () => {
+	const t0 = 1_700_000_000_000;
+	let harnessVal = "<harness>\nv2\n</harness>";
+	let calls = 0;
+	const h = viewHook({
+		leanSections: () => {
+			calls++;
+			return { harness: harnessVal, pinned: "<pinned>\nnew-pin\n</pinned>", "pinned-changes": null };
+		},
+	});
+	const api = { conversationId: "267519", entries: async () => ({ items: [] }) } as any;
+	const msgs: any[] = [
+		sys({ harness: "<harness>\nv1\n</harness>", pinned: "<pinned>\nold-pin\n</pinned>", "pinned-changes": "old-diff" }, t0),
+		usr("short turn", t0 + 1 * MIN),
+		asst("stop", "ok", t0 + 2 * MIN),
+		usr("back after cold gap", t0 + 2 * MIN + COLD_GAP_MS + 5 * MIN),
+	];
+	assert.equal(boundary(msgs), -1, "short conversation stays below trimKeep");
+	const r1 = (await (h.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 1);
+	assert.equal(r1.messages[0].sections.harness, "<harness>\nv2\n</harness>");
+	assert.equal(r1.messages[0].sections.pinned, "<pinned>\nnew-pin\n</pinned>");
+	assert.equal("pinned-changes" in r1.messages[0].sections, false);
+
+	// Warm follow-up reuses the exact snapshot without calling liveSections again.
+	harnessVal = "<harness>\nv3\n</harness>";
+	msgs.push(asst("stop", "ok2", t0 + 2 * MIN + COLD_GAP_MS + 6 * MIN), usr("warm follow-up", t0 + 2 * MIN + COLD_GAP_MS + 8 * MIN));
+	const r2 = (await (h.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 1);
+	assert.deepEqual(r2.messages.slice(0, r1.messages.length), r1.messages);
+});
+
+test("frozenSection holds shown text while warm and refreshes on fresh or keep() false", () => {
+	// Tagged section frozen while warm
+	assert.equal(
+		frozenSection({ name: "harness", shown: { harness: "<harness>\nold text\n</harness>" }, fresh: false, compute: () => "new text" }),
+		"old text",
+	);
+	// Untagged section frozen while warm
+	assert.equal(
+		frozenSection({ name: "preamble", shown: { preamble: "old preamble" }, fresh: false, tag: false, compute: () => "new preamble" }),
+		"old preamble",
+	);
+	// Refreshes when fresh === true (compaction / reset)
+	assert.equal(
+		frozenSection({ name: "harness", shown: { harness: "<harness>\nold text\n</harness>" }, fresh: true, compute: () => "new text" }),
+		"new text",
+	);
+	// Refreshes when keep() returns false (e.g. model switch)
+	assert.equal(
+		frozenSection({
+			name: "harness",
+			shown: { harness: "<harness>\nModel: Gemini 4 Neon\n</harness>" },
+			fresh: false,
+			compute: () => "Model: Opus",
+			keep: (s) => s.includes("Model: Opus"),
+		}),
+		"Model: Opus",
+	);
+	// Computes when not yet shown
+	assert.equal(frozenSection({ name: "harness", shown: {}, fresh: false, compute: () => "initial" }), "initial");
 });
