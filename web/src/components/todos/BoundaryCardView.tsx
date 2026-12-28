@@ -3,11 +3,13 @@
 // All interactive controls are clean siblings (zero nested buttons/links).
 import { useState } from "react"
 import {
+  AlertCircle,
   ArrowUpRight,
   Ban,
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
   EyeOff,
   Folder,
   FolderTree,
@@ -19,7 +21,16 @@ import {
 import { openArtifact } from "@/components/ArtifactCard"
 import { openTodo } from "@/components/TodoModal"
 import { openFile } from "@/lib/files"
-import type { BoundaryCard, BoundaryMetricTone, ServerCardAction, TriageAction } from "@/lib/todos-boundary"
+import {
+  gateLocalStateFromAck,
+  resolveGatePendingView,
+  type BoundaryAck,
+  type BoundaryCard,
+  type BoundaryMetricTone,
+  type GateChoiceLocalState,
+  type ServerCardAction,
+  type TriageAction,
+} from "@/lib/todos-boundary"
 import { cn } from "@/lib/utils"
 
 const DESTRUCTIVE_CHOICE_RE = /^(drop|reject|no|cancel|stop|delete|dismiss|won'?t do|skip)/i
@@ -55,16 +66,16 @@ export function BoundaryCardView({
 }: {
   card: BoundaryCard
   mode: "system" | "room"
-  onGateChoice: (card: BoundaryCard, choice: string) => Promise<boolean>
+  onGateChoice: (card: BoundaryCard, choice: string) => Promise<BoundaryAck>
   onTriage: (card: BoundaryCard, action: TriageAction) => Promise<boolean>
   onZoomRoom?: (roomId: number) => void
   onOpenInFiles?: (targetId: number) => void
 }) {
   const [expanded, setExpanded] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
-  const [localChoice, setLocalChoice] = useState<string | null>(null)
+  const [localGate, setLocalGate] = useState<GateChoiceLocalState | null>(null)
 
-  const pendingChoice = localChoice ?? card.gate?.pending?.text
+  const gateView = resolveGatePendingView(localGate, card.gate?.pending)
   const hasDetails = Boolean(card.details || card.gate?.retry || card.pr || card.todoId || card.roomSummary || card.reviewPath || card.commit)
   const isInterior = card.lane === "interior" || card.lane === "pruned"
   const isReview = card.lane === "ready_for_review" || card.lane === "your_review"
@@ -73,12 +84,12 @@ export function BoundaryCardView({
   const canDo = (a: ServerCardAction) => !card.allowedActions || card.allowedActions.includes(a)
 
   const runGate = async (choice: string) => {
-    if (busyAction || pendingChoice) return
+    if (busyAction || gateView) return
     setBusyAction(`gate:${choice}`)
-    setLocalChoice(choice)
-    const ok = await onGateChoice(card, choice)
+    setLocalGate({ status: "submitting", choice })
+    const ack = await onGateChoice(card, choice)
     setBusyAction(null)
-    if (!ok) setLocalChoice(null)
+    setLocalGate(gateLocalStateFromAck(choice, ack))
   }
 
   const runTriage = async (action: TriageAction) => {
@@ -104,7 +115,7 @@ export function BoundaryCardView({
       data-kb-priority={card.priority ? "true" : undefined}
       className={cn(
         "kb-card group flex flex-col gap-2 rounded-lg p-2.5 transition-colors",
-        card.gate && !pendingChoice && "kb-card-gate",
+        card.gate && !gateView && "kb-card-gate",
         card.priority && "kb-card-pinned",
       )}
     >
@@ -189,13 +200,25 @@ export function BoundaryCardView({
       {/* Inline gate choices directly on the card (no forced nested modal) */}
       {card.gate && (
         <div className="flex flex-col gap-1.5 pl-5" data-kb-gate-box={card.id}>
-          {pendingChoice ? (
+          {gateView ? (
             <div
               data-kb-gate-pending
-              className="kb-chip kb-chip-accent inline-flex w-fit items-center gap-1.5 px-2 py-1 text-[11px] font-medium"
+              data-kb-gate-state={gateView.state}
+              className={cn(
+                "kb-chip inline-flex w-fit items-center gap-1.5 px-2 py-1 text-[11px] font-medium",
+                chipToneClass(gateView.tone),
+              )}
             >
-              <LoaderCircle className="size-3 animate-spin" />
-              <span>Sent: {pendingChoice}</span>
+              {gateView.spinning ? (
+                <LoaderCircle className="size-3 animate-spin" />
+              ) : gateView.state === "dispatched" ? (
+                <Check className="size-3" />
+              ) : gateView.state === "uncertain" ? (
+                <AlertCircle className="size-3" />
+              ) : (
+                <Clock className="size-3" />
+              )}
+              <span>{gateView.label}</span>
             </div>
           ) : (
             <div className="flex flex-wrap items-center gap-1.5">

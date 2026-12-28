@@ -21,15 +21,117 @@ export type BoundaryMetric = {
   tone?: BoundaryMetricTone
 }
 
+export type BoundaryGatePendingStatus = "dispatched" | "delivered" | "saved" | "unconfirmed" | "failed"
+
+export type BoundaryGatePending = {
+  text: string
+  at: number
+  dispatched?: boolean
+  status?: BoundaryGatePendingStatus
+  receiptId?: string
+  deliveredAt?: number
+}
+
 export type BoundaryGate = {
   question: string
   choices: string[]
   detail?: string
   gateAt?: number
-  pending?: { text: string; at: number }
+  pending?: BoundaryGatePending
   retry?: { n: number; why: string }
   costGate?: boolean
   parked?: boolean
+}
+
+export type BoundaryAck = { ok: boolean; dispatched?: boolean; uncertain?: boolean; via?: "api" | "chat" }
+
+export type GateChoiceLocalState =
+  | { status: "submitting"; choice: string }
+  | { status: "dispatched"; choice: string }
+  | { status: "saved_unconfirmed"; choice: string }
+  | { status: "uncertain"; choice: string }
+
+export type GatePendingPresentation = {
+  state: "submitting" | "dispatched" | "saved_unconfirmed" | "uncertain"
+  choice: string
+  label: string
+  spinning: boolean
+  tone: "accent" | "blue" | "red" | "neutral"
+}
+
+export function gateLocalStateFromAck(choice: string, ack: BoundaryAck): GateChoiceLocalState | null {
+  if (ack.ok) {
+    return ack.dispatched === true || ack.via === "chat"
+      ? { status: "dispatched", choice }
+      : { status: "saved_unconfirmed", choice }
+  }
+  return ack.uncertain ? { status: "uncertain", choice } : null
+}
+
+function isPersistedPendingConfirmed(p: BoundaryGatePending): boolean {
+  return p.dispatched === true || p.status === "dispatched" || p.status === "delivered" || p.deliveredAt != null
+}
+
+export function resolveGatePendingView(
+  local: GateChoiceLocalState | null,
+  persisted?: BoundaryGatePending,
+): GatePendingPresentation | null {
+  if (local?.status === "submitting") {
+    return {
+      state: "submitting",
+      choice: local.choice,
+      label: `Saving: ${local.choice}`,
+      spinning: true,
+      tone: "blue",
+    }
+  }
+  if (persisted?.text) {
+    const confirmed =
+      isPersistedPendingConfirmed(persisted) ||
+      (local?.status === "dispatched" && local.choice === persisted.text)
+    if (confirmed) {
+      return {
+        state: "dispatched",
+        choice: persisted.text,
+        label: `Sent: ${persisted.text}`,
+        spinning: false,
+        tone: "accent",
+      }
+    }
+    return {
+      state: "saved_unconfirmed",
+      choice: persisted.text,
+      label: `Saved: ${persisted.text} — delivery unconfirmed`,
+      spinning: false,
+      tone: "neutral",
+    }
+  }
+  if (!local) return null
+  if (local.status === "dispatched") {
+    return {
+      state: "dispatched",
+      choice: local.choice,
+      label: `Sent: ${local.choice}`,
+      spinning: false,
+      tone: "accent",
+    }
+  }
+  if (local.status === "saved_unconfirmed") {
+    return {
+      state: "saved_unconfirmed",
+      choice: local.choice,
+      label: `Saved: ${local.choice} — delivery unconfirmed`,
+      spinning: false,
+      tone: "neutral",
+    }
+  }
+  return {
+    state: "uncertain",
+    choice: local.choice,
+    label: `Unconfirmed: ${local.choice} — check board before retrying`,
+    spinning: false,
+    tone: "red",
+  }
 }
 
 export type BoundaryPrRef = {
@@ -292,7 +394,20 @@ function normalizeCard(
       gateAt: num(gateRaw.gateAt),
       pending:
         pendingRaw && str(pendingRaw.text)
-          ? { text: str(pendingRaw.text)!, at: num(pendingRaw.at) ?? now }
+          ? {
+              text: str(pendingRaw.text)!,
+              at: num(pendingRaw.at) ?? now,
+              ...(typeof pendingRaw.dispatched === "boolean" ? { dispatched: pendingRaw.dispatched } : {}),
+              ...(pendingRaw.status === "dispatched" ||
+              pendingRaw.status === "delivered" ||
+              pendingRaw.status === "saved" ||
+              pendingRaw.status === "unconfirmed" ||
+              pendingRaw.status === "failed"
+                ? { status: pendingRaw.status }
+                : {}),
+              ...(str(pendingRaw.receiptId) ? { receiptId: str(pendingRaw.receiptId)! } : {}),
+              ...(num(pendingRaw.deliveredAt) != null ? { deliveredAt: num(pendingRaw.deliveredAt)! } : {}),
+            }
           : undefined,
       retry:
         retryRaw && num(retryRaw.n) != null && str(retryRaw.why)
@@ -915,7 +1030,6 @@ export async function fetchRoomBoundary(roomId: number, signal?: AbortSignal, fr
 }
 
 // Unified POST /api/todos/boundary/action helper (aligned with todos/boundary.ts BoundaryAction).
-type BoundaryAck = { ok: boolean; dispatched?: boolean; uncertain?: boolean; via?: "api" | "chat" }
 
 // A missing route permits the legacy flow. A lost response may follow a committed write.
 async function postBoundaryAction(body: Record<string, unknown>): Promise<BoundaryAck | "missing"> {

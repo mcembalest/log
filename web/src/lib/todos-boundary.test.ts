@@ -298,3 +298,148 @@ test("Todos distinguishes saved from dispatched and never repeats ambiguous writ
     assert.equal((await triageBoundaryCard(card, "start", async () => undefined)).ok, false)
   } finally { globalThis.fetch = before }
 })
+
+test("BoundaryCardView & gate receipt presentation stay truthful on saved+dispatch-failed, ambiguous transport, and unconfirmed persisted pending", async () => {
+  const {
+    answerBoundaryGate,
+    gateLocalStateFromAck,
+    normalizeSystemBoundary,
+    resolveGatePendingView,
+  } = await import("./todos-boundary.ts")
+  const { createElement } = await import("react")
+  const { renderToStaticMarkup } = await import("react-dom/server")
+  const { BoundaryCardView } = await import("../components/todos/BoundaryCardView.tsx")
+
+  const card = {
+    id: "todo:g1",
+    todoId: "g1",
+    kind: "gate" as const,
+    lane: "your_move" as const,
+    title: "Gate test",
+    gate: { question: "Approve?", choices: ["Approve", "Defer"] },
+  }
+  const before = globalThis.fetch
+  const respond = (fn: () => Promise<Response>) => { globalThis.fetch = fn as typeof fetch }
+
+  try {
+    // 1. Saved + dispatch throw/failed: HTTP 200 { ok: true, dispatched: false } -> NEVER "Sent:", NO spinner.
+    respond(async () => Response.json({ ok: true, changed: true, dispatched: false }))
+    const savedAck = await answerBoundaryGate(card, "Approve")
+    const savedLocal = gateLocalStateFromAck("Approve", savedAck)
+    assert.deepEqual(savedLocal, { status: "saved_unconfirmed", choice: "Approve" })
+    const savedView = resolveGatePendingView(savedLocal)
+    assert.equal(savedView?.state, "saved_unconfirmed")
+    assert.equal(savedView?.spinning, false)
+    assert.ok(savedView?.label.includes("Saved: Approve"))
+    assert.ok(savedView?.label.includes("delivery unconfirmed"))
+    assert.ok(!savedView?.label.startsWith("Sent:"))
+    // Persisted pending without delivery receipt after reload stays "Saved ... delivery unconfirmed".
+    const reloadedView = resolveGatePendingView(savedLocal, { text: "Approve", at: NOW })
+    assert.equal(reloadedView?.state, "saved_unconfirmed")
+    assert.ok(!reloadedView?.label.startsWith("Sent:"))
+
+    // 2. Ambiguous transport (lost response / network throw): NEVER "Sent:", NO spinner, prompts check before retry.
+    respond(async () => { throw Error("connection reset after write") })
+    const ambigAck = await answerBoundaryGate(card, "Approve")
+    const ambigLocal = gateLocalStateFromAck("Approve", ambigAck)
+    assert.deepEqual(ambigLocal, { status: "uncertain", choice: "Approve" })
+    const ambigView = resolveGatePendingView(ambigLocal)
+    assert.equal(ambigView?.state, "uncertain")
+    assert.equal(ambigView?.spinning, false)
+    assert.ok(ambigView?.label.includes("Unconfirmed: Approve"))
+    assert.ok(!ambigView?.label.startsWith("Sent:"))
+    // If reload later finds the write was saved without dispatch receipt, settles to saved_unconfirmed (still not Sent).
+    const ambigReloaded = resolveGatePendingView(ambigLocal, { text: "Approve", at: NOW })
+    assert.equal(ambigReloaded?.state, "saved_unconfirmed")
+
+    // 3. Hard 400 rejection clears local state back to choice buttons.
+    respond(async () => new Response(null, { status: 400 }))
+    const rejAck = await answerBoundaryGate(card, "Approve")
+    assert.equal(gateLocalStateFromAck("Approve", rejAck), null)
+
+    // 4. Confirmed dispatch or canonical durable receipt renders "Sent: Approve" without fake spinner.
+    respond(async () => Response.json({ ok: true, dispatched: true }))
+    const okAck = await answerBoundaryGate(card, "Approve")
+    const okLocal = gateLocalStateFromAck("Approve", okAck)
+    assert.deepEqual(okLocal, { status: "dispatched", choice: "Approve" })
+    const okView = resolveGatePendingView(okLocal, { text: "Approve", at: NOW })
+    assert.equal(okView?.state, "dispatched")
+    assert.equal(okView?.label, "Sent: Approve")
+    assert.equal(okView?.spinning, false)
+
+    // 5. Normalization preserves optional durable receipt fields from server payload.
+    const norm = normalizeSystemBoundary({
+      version: 1,
+      at: NOW,
+      lanes: {
+        your_move: [
+          {
+            id: "todo:r1",
+            todoId: "r1",
+            kind: "todo",
+            lane: "your_move",
+            title: "Receipt test",
+            gate: {
+              text: "Proceed?",
+              choices: ["Approve", "No"],
+              pending: { text: "Approve", at: NOW, dispatched: false, status: "saved" },
+            },
+            updatedAt: NOW,
+          },
+          {
+            id: "todo:r2",
+            todoId: "r2",
+            kind: "todo",
+            lane: "your_move",
+            title: "Confirmed receipt test",
+            gate: {
+              text: "Proceed?",
+              choices: ["Approve", "No"],
+              pending: { text: "Approve", at: NOW, dispatched: true, status: "delivered", deliveredAt: NOW },
+            },
+            updatedAt: NOW,
+          },
+        ],
+        in_motion: [],
+        ready_for_review: [],
+        interior: [],
+      },
+      rooms: [],
+    })
+    assert.ok(norm)
+    const unconfirmedCard = norm.lanes.your_move[0]
+    const confirmedCard = norm.lanes.your_move[1]
+    assert.equal(unconfirmedCard.gate?.pending?.dispatched, false)
+    assert.equal(confirmedCard.gate?.pending?.deliveredAt, NOW)
+
+    // 6. Rendered BoundaryCardView HTML: unconfirmed persisted pending never renders "Sent:" or animate-spin.
+    const noopGate = async () => ({ ok: true })
+    const noopTriage = async () => true
+    const htmlUnconfirmed = renderToStaticMarkup(
+      createElement(BoundaryCardView, { card: unconfirmedCard, mode: "system", onGateChoice: noopGate, onTriage: noopTriage }),
+    )
+    assert.ok(htmlUnconfirmed.includes('data-kb-gate-state="saved_unconfirmed"'))
+    assert.ok(htmlUnconfirmed.includes("Saved: Approve — delivery unconfirmed"))
+    assert.ok(!htmlUnconfirmed.includes("Sent:"))
+    assert.ok(!htmlUnconfirmed.includes("animate-spin"))
+
+    const htmlLegacyPending = renderToStaticMarkup(
+      createElement(BoundaryCardView, {
+        card: { ...card, gate: { question: "Approve?", choices: ["Approve", "Defer"], pending: { text: "Approve", at: NOW } } },
+        mode: "system",
+        onGateChoice: noopGate,
+        onTriage: noopTriage,
+      }),
+    )
+    assert.ok(htmlLegacyPending.includes('data-kb-gate-state="saved_unconfirmed"'))
+    assert.ok(!htmlLegacyPending.includes("Sent:"))
+    assert.ok(!htmlLegacyPending.includes("animate-spin"))
+
+    const htmlConfirmed = renderToStaticMarkup(
+      createElement(BoundaryCardView, { card: confirmedCard, mode: "system", onGateChoice: noopGate, onTriage: noopTriage }),
+    )
+    assert.ok(htmlConfirmed.includes('data-kb-gate-state="dispatched"'))
+    assert.ok(htmlConfirmed.includes("Sent: Approve"))
+    assert.ok(!htmlConfirmed.includes("animate-spin"))
+  } finally { globalThis.fetch = before }
+})
