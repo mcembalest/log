@@ -11,10 +11,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { ArtifactCards } from "@/components/ArtifactCard"
 import { useMobile } from "@/lib/mobile"
 import { setRaw } from "@/components/RawView"
-import type { Queued, Message } from "@/lib/chat-types"
+import type { Queued, Message, Tool } from "@/lib/chat-types"
 import type { QueueActions } from "@/lib/send"
 import { widthOf, measure, Bubble, TurnCost, MessageBubble, QueuedBubble } from "@/components/Message"
 import { Prose } from "@/components/Prose"
+import { ToolModal } from "@/components/InfoModal"
+import { ToolImages, type ToolImageEntry } from "@/components/ToolImages"
 import { TraceTurn, useThinking } from "@/components/Trace"
 
 // Scrolls to a message's bubble and lights it up for a moment (useTranscript's jump finds it, within its transcript).
@@ -119,6 +121,34 @@ export function LatentRun({ fold, children }: { fold: Fold; children: React.Reac
   )
 }
 
+// Group consecutive toolImages messages in non-trace mode into clean inline strips between text bubbles.
+type PlainTurnBlock =
+  | { kind: "message"; m: Message; index: number }
+  | { kind: "images"; key: string; entries: ToolImageEntry[] }
+
+function plainTurnBlocks(messages: Message[]): PlainTurnBlock[] {
+  const toolById = new Map<string, Tool>()
+  for (const m of messages) {
+    for (const t of m.tools ?? []) if (t.id) toolById.set(t.id, t)
+  }
+  const out: PlainTurnBlock[] = []
+  messages.forEach((m, index) => {
+    const hasText = !!m.text.trim()
+    const hasArtifact = !!m.tools?.some((t) => t.artifact)
+    if (hasText || hasArtifact) out.push({ kind: "message", m, index })
+    if (m.toolImages?.length) {
+      const entries: ToolImageEntry[] = m.toolImages.map((image) => ({
+        image,
+        tool: image.callId ? toolById.get(image.callId) : undefined,
+      }))
+      const prev = out.at(-1)
+      if (prev?.kind === "images") prev.entries.push(...entries)
+      else out.push({ kind: "images", key: `imgs:${m.id}`, entries })
+    }
+  })
+  return out
+}
+
 // A turn's tool calls live only in its messages' Info (right-click or long-press, or the hover Info button).
 // Memoized, with the turns themselves, so a streamed update re-renders only the turn it lands in.
 // retry: given on the newest turn only, so a failed reply there gets a Retry button (older failures just say so).
@@ -129,22 +159,33 @@ export const AssistantTurn = memo(function AssistantTurn({ messages, tail, retry
   // The turn's model calls, summed: shown only in a bubble's menu (UI.md §Rules 7: pills where you go looking).
   const cost = messages.reduce((s, m) => s + (m.cost ?? 0), 0)
   const trace = useThinking()
+  const [inspectStep, setInspectStep] = useState<string | null>(null)
+  const plainBlocks = useMemo(() => (trace ? [] : plainTurnBlocks(messages)), [trace, messages])
   return (
     <TurnCost.Provider value={tail ? undefined : cost}>
     <div className="flex flex-col gap-1">
-      {trace ? <TraceTurn messages={messages} /> : messages.map((m, i) => (
-        <Fragment key={m.id}>
-          {m.text.trim() && (
-            <div data-log={m.id}>
-              <MessageBubble message={m} wide={widthOf(m.text, mobile)}>
-                <Prose text={m.text} />
-              </MessageBubble>
-            </div>
-          )}
-          {/* An artifact it made or changed: a card that opens it, with its thread. */}
-          <ArtifactCards tools={m.tools} later={messages.slice(i + 1).flatMap((n) => n.tools ?? [])} />
-        </Fragment>
-      ))}
+      {trace ? <TraceTurn messages={messages} /> : plainBlocks.map((b) =>
+        b.kind === "images" ? (
+          <ToolImages
+            key={b.key}
+            entries={b.entries}
+            className="my-0.5 pl-1"
+            onOpenStep={(id) => setInspectStep(id)}
+          />
+        ) : (
+          <Fragment key={b.m.id}>
+            {b.m.text.trim() && (
+              <div data-log={b.m.id}>
+                <MessageBubble message={b.m} wide={widthOf(b.m.text, mobile)}>
+                  <Prose text={b.m.text} />
+                </MessageBubble>
+              </div>
+            )}
+            {/* An artifact it made or changed: a card that opens it, with its thread. */}
+            <ArtifactCards tools={b.m.tools} later={messages.slice(b.index + 1).flatMap((n) => n.tools ?? [])} />
+          </Fragment>
+        ),
+      )}
       {tail}
       {stopped && (
         <div className={cn("pl-2 text-meta text-muted-foreground/45", mobile && "text-note text-muted-foreground/75")}>Stopped</div>
@@ -160,6 +201,7 @@ export const AssistantTurn = memo(function AssistantTurn({ messages, tail, retry
         </div>
       )}
     </div>
+    {inspectStep && <ToolModal id={inspectStep} onClose={() => setInspectStep(null)} />}
     </TurnCost.Provider>
   )
 })

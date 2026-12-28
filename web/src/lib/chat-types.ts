@@ -31,6 +31,15 @@ export type Queued = {
 
 export type Part = { k: "think"; text: string } | { k: "text"; text: string } | { k: "tool"; i: number }
 
+export type ToolImage = {
+  callId?: string
+  toolName?: string
+  index: number
+  src: string
+  mimeType?: string
+  label?: string
+}
+
 export type Message = {
   id: number
   role: "user" | "assistant" | "event" | "third"
@@ -39,6 +48,7 @@ export type Message = {
   from?: string
   by?: string
   tools?: Tool[]
+  toolImages?: ToolImage[]
   stopped?: boolean
   error?: string
   replyTo?: ReplyTo
