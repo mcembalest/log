@@ -1,4 +1,4 @@
-// 4D Timewire history view inside Topos → Timeline (#topos/timeline).
+// 4D Timetube history view inside Topos (#topos/timetube).
 // Renders Log's full history as a braided fiber-optic cable on live data from GET /api/explorer/timewire:
 // Main chat is the core fiber, top-level rooms are outer wire bundles, threads are phyllotaxis fibers,
 // AI worker jobs form the outer amber shield, and cross-talk arcs bridge active fibers on the cut face.
@@ -9,7 +9,6 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
 } from "react"
 import { ArrowUpRight, Info, Pause, Play, RefreshCw, RotateCcw, Shield, ShieldOff } from "lucide-react"
 import { openArtifact } from "@/components/ArtifactCard"
@@ -90,7 +89,7 @@ function useTimewireData(nonce: number) {
   return { data, loading, error }
 }
 
-export function TimewireView({ modeSwitch }: { modeSwitch?: ReactNode }) {
+export function TimetubeView() {
   const [nonce, setNonce] = useState(0)
   const { data, loading, error } = useTimewireData(nonce)
 
@@ -429,15 +428,14 @@ export function TimewireView({ modeSwitch }: { modeSwitch?: ReactNode }) {
     typeof document !== "undefined" && document.documentElement.classList.contains("dark")
 
   const ariaSummary = data
-    ? `Log as a cable, cut open at ${dayLabel}: ${dayUser} messages from Max, ${dayJobs} AI worker jobs in the shield, ${dayThreads} active threads.`
-    : "Timewire cable visualization of Log history"
+    ? `Timetube: Log as a braided cable, cut open at ${dayLabel}: ${dayUser} messages from Max, ${dayJobs} AI worker jobs in the shield, ${dayThreads} active threads.`
+    : "Timetube braided cable visualization of Log history"
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-timewire>
-      {/* Top control strip matching SheafView toolbar height */}
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-timetube>
+      {/* Top control strip matching Timeweave toolbar height */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1 sm:gap-2 sm:px-5 sm:py-1.5">
         <div className="flex min-w-0 items-center gap-2">
-          {modeSwitch}
           <ToggleGroup
             type="single"
             variant="outline"
@@ -512,7 +510,7 @@ export function TimewireView({ modeSwitch }: { modeSwitch?: ReactNode }) {
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-3">
           {error && (
             <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              Could not load Timewire history: {error}
+              Could not load Timetube history: {error}
             </div>
           )}
 

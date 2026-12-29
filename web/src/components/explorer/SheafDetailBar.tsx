@@ -223,7 +223,7 @@ export function SheafDetailBar({
       })() : (
         <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
           <span>
-            <span className="font-medium text-foreground">Timeline</span> — select a client, folder, file or worker to inspect it. Select a curve to check delivery.
+            <span className="font-medium text-foreground">Timeweave</span> — select a client, folder, file or worker to inspect it. Select a curve to check delivery.
           </span>
           {data && (
             <span className="inline-flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">

@@ -1,4 +1,4 @@
-// Topos Timeline lens (formerly "Sheaf"): brings web/src/components/teach/thread-map.svg to life on live Log data.
+// Topos Timeweave lens (formerly "Timeline" / "Sheaf"): brings web/src/components/teach/thread-map.svg to life on live Log data.
 // Left spine = threads (Main -> nested rooms as open squares -> artifacts as solid sheets, collapsible).
 // Right field = conversation stalks/fibers (turns above/below axis), temporary worker spurs (dashed out, solid return),
 // and cross-branch curves styled by delivery state (incorporated | read | submitted | queued).
@@ -9,7 +9,6 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type ReactNode,
   type WheelEvent as ReactWheelEvent,
 } from "react"
 import { ChevronDown, ChevronRight, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react"
@@ -60,7 +59,7 @@ const QUICK_FILTERS: { label: string; key: string; value: string }[] = [
   { label: "Claude", key: "app", value: "claude" },
 ]
 
-export function SheafView({ leadingSlot }: { leadingSlot?: ReactNode } = {}) {
+export function SheafView() {
   const [savedSpan, setSpan] = useView<string>("sheaf.days", "1")
   const [savedMode, setMode] = useView<string>("sheaf.mode", "scroll")
   const [savedWarp, setSavedWarp] = useView<number>("sheaf.warp", 1)
@@ -408,8 +407,7 @@ export function SheafView({ leadingSlot }: { leadingSlot?: ReactNode } = {}) {
       {/* Top control bar — single compact row on mobile, full bar on desktop */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1 sm:gap-2 sm:px-5 sm:py-1.5">
         <div className="flex w-full min-w-0 items-center justify-between gap-1.5 sm:w-auto sm:flex-initial sm:justify-start sm:gap-2">
-          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {leadingSlot}
+          <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <ToggleGroup
               type="single"
               variant="outline"
@@ -455,8 +453,8 @@ export function SheafView({ leadingSlot }: { leadingSlot?: ReactNode } = {}) {
             <button
               type="button"
               onClick={() => setNonce((n) => n + 1)}
-              title="Refresh live timeline"
-              aria-label="Refresh live timeline"
+              title="Refresh live Timeweave"
+              aria-label="Refresh live Timeweave"
               className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
@@ -549,8 +547,8 @@ export function SheafView({ leadingSlot }: { leadingSlot?: ReactNode } = {}) {
           <button
             type="button"
             onClick={() => setNonce((n) => n + 1)}
-            title="Refresh live timeline"
-            aria-label="Refresh live timeline"
+            title="Refresh live Timeweave"
+            aria-label="Refresh live Timeweave"
             className="hidden size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground sm:flex"
           >
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
@@ -769,7 +767,7 @@ export function SheafView({ leadingSlot }: { leadingSlot?: ReactNode } = {}) {
                 panning ? "cursor-grabbing" : "",
               )}
               role="img"
-              aria-label="Topos Timeline: thread hierarchy, conversation stalks, Rex worker spurs, and typed request/support curves over flexible time"
+              aria-label="Topos Timeweave: thread hierarchy, conversation stalks, Rex worker spurs, and typed request/support curves over flexible time"
               onClick={() => setPinned(null)}
               onWheel={onSvgWheel}
               onPointerDown={onSvgPointerDown}

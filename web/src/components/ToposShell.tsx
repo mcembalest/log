@@ -1,10 +1,10 @@
 // Unified Todos ⟲ Topos shell: one surface with a playful π-rotation flip (`to[d ⟲ p]os`) between:
 // - `todos` face: fast, zero-friction commitment & gate queue (TodosBody; zero heavy-graph fetches until flipped)
-// - `topos` face: 2 structural/temporal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps)
-//   and Timeline (#topos/timeline, stalks & delivery curves), plus an optional Almanac broadsheet drill-in.
-//   Files lives directly on its own sidebar icon (#files / ArtifactsNav) rather than inside Topos.
+// - `topos` face: 3 structural/temporal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps),
+//   Timeweave (#topos/timeweave, stalks & delivery curves), and Timetube (#topos/timetube, 4D braided cable history),
+//   plus an optional Almanac broadsheet drill-in. Files lives directly on its own sidebar icon (#files / ArtifactsNav).
 import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowLeft, FolderTree, LayoutGrid, MessageSquare, Network, Waypoints } from "lucide-react"
+import { ArrowLeft, Cable, FolderTree, LayoutGrid, MessageSquare, Network, Waypoints } from "lucide-react"
 import { resolvePlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog, useArtifactThread } from "@/components/ArtifactCard"
 import { useTodosLive } from "@/components/HoldupLine"
@@ -25,18 +25,29 @@ import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
 const OrganigramView = lazy(() => import("@/components/explorer/OrganigramView").then((m) => ({ default: m.OrganigramView })))
-const TimelineWorkspace = lazy(() => import("@/components/explorer/TimelineWorkspace").then((m) => ({ default: m.TimelineWorkspace })))
+const SheafView = lazy(() => import("@/components/explorer/SheafView").then((m) => ({ default: m.SheafView })))
+const TimetubeView = lazy(() => import("@/components/explorer/TimetubeView").then((m) => ({ default: m.TimetubeView })))
 const ExplorerLesson = lazy(() => import("@/components/teach/explorer"))
 
-const TABS: { id: Exclude<ToposTab, "almanac" | "files">; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
+type ToposLens = Exclude<ToposTab, "almanac" | "files">
+
+const TABS: { id: ToposLens; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
   { id: "organigram", label: "Organigram", Icon: Network, lesson: "explorer" },
-  { id: "timeline", label: "Timeline", Icon: Waypoints, lesson: "explorer" },
+  { id: "timeweave", label: "Timeweave", Icon: Waypoints, lesson: "explorer" },
+  { id: "timetube", label: "Timetube", Icon: Cable, lesson: "explorer" },
 ]
 
-const isLens = (v: string | undefined): v is Exclude<ToposTab, "almanac" | "files"> =>
-  v === "organigram" || v === "timeline"
+const normalizeLens = (v: string | undefined): ToposLens | undefined => {
+  if (v === "organigram" || v === "timeweave" || v === "timetube") return v
+  if (v === "timeline" || v === "sheaf") return "timeweave"
+  if (v === "timewire") return "timetube"
+  return undefined
+}
 
-const DEFAULT_TAB: Exclude<ToposTab, "almanac" | "files"> = "organigram"
+const isLens = (v: string | undefined): v is ToposLens =>
+  v === "organigram" || v === "timeweave" || v === "timetube"
+
+const DEFAULT_TAB: ToposLens = "organigram"
 
 const buildOrganLabelMap = (): Map<number, string> => {
   const map = new Map<number, string>([[1, "Main"]])
@@ -73,7 +84,7 @@ export function ToposShell({
   const layoutVars = useMemo(() => logLayoutCssVars(layout), [layout])
   const [face, setFace] = useState<TodosToposFace>(initialFace)
   const [savedTab, setSavedTab] = useView<string>("topos.lens.v2", DEFAULT_TAB)
-  const fallback: ToposTab = isLens(savedTab) ? savedTab : DEFAULT_TAB
+  const fallback: ToposTab = normalizeLens(savedTab) ?? DEFAULT_TAB
   const [tab, setTab] = useState<ToposTab>(initialRoomId ? "organigram" : (initialTab ?? fallback))
   const [focus, setFocus] = useState<ToposFocus | undefined>(initialFocus)
   const [roomId, setRoomId] = useState<number | null>(initialRoomId ?? null)
@@ -117,7 +128,7 @@ export function ToposShell({
   useEffect(() => {
     if (initialRoomId != null) return
     if (initialTab && initialTab !== "files") setTab(initialTab)
-    else setTab(isLens(savedTab) ? savedTab : DEFAULT_TAB)
+    else setTab(normalizeLens(savedTab) ?? DEFAULT_TAB)
   }, [initialTab, savedTab, initialRoomId])
 
   useEffect(() => {
@@ -247,7 +258,7 @@ export function ToposShell({
         data-topos-tabs
         className={cn(
           "inline-flex items-center rounded-lg border bg-muted/40 p-0.5",
-          mobile && (hasTodosThread ? "grid w-full grid-cols-3" : "grid w-full grid-cols-2"),
+          mobile && (hasTodosThread ? "grid w-full grid-cols-4" : "grid w-full grid-cols-3"),
         )}
       >
         {TABS.map(({ id, label, Icon }) => {
@@ -265,11 +276,11 @@ export function ToposShell({
               }}
               className={cn(
                 "inline-flex cursor-pointer items-center justify-center rounded-md transition-colors",
-                mobile ? "h-8 gap-1.5 px-2 text-xs" : "h-7 gap-1.5 px-2.5 text-xs",
+                mobile ? "h-8 gap-1 px-1.5 text-[11px]" : "h-7 gap-1.5 px-2.5 text-xs",
                 on ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <Icon className="size-3.5 shrink-0" />
+              <Icon className={cn(mobile ? "size-3" : "size-3.5", "shrink-0")} />
               <span className="truncate">{label}</span>
             </button>
           )
@@ -282,11 +293,11 @@ export function ToposShell({
             data-todos-mobile-tab="thread"
             onClick={() => setMobileThreadOpen(true)}
             className={cn(
-              "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-colors",
+              "inline-flex h-8 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 text-[11px] transition-colors",
               mobileThreadOpen ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
             )}
           >
-            <MessageSquare className="size-3.5 shrink-0" />
+            <MessageSquare className="size-3 shrink-0" />
             <span className="truncate">Thread</span>
             {todosThreadBusy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />}
           </button>
@@ -383,9 +394,13 @@ export function ToposShell({
           />
         </div>
       </div>
-    ) : tab === "timeline" ? (
-      <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeline…</div>}>
-        <TimelineWorkspace initialMode={focus === "timewire" ? "timewire" : undefined} />
+    ) : tab === "timeweave" ? (
+      <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeweave…</div>}>
+        <SheafView />
+      </Suspense>
+    ) : tab === "timetube" ? (
+      <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timetube…</div>}>
+        <TimetubeView />
       </Suspense>
     ) : tab === "almanac" ? (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -413,7 +428,7 @@ export function ToposShell({
         <OrganigramView
           todos={todos}
           todosLive={todosLive}
-          initialFocus={focus === "membrane" || focus === "obligations" ? focus : undefined}
+          initialFocus={focus}
           roomId={roomId}
           onZoomRoom={handleZoomRoom}
           onZoomTodosRoom={handleZoomTodosRoom}
