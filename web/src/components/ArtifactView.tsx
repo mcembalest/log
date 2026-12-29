@@ -11,6 +11,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from "react";
 import { Check, ChevronLeft, ChevronRight, Copy, Ellipsis, ExternalLink, Maximize2, Minimize2, RefreshCw, Search, Share2, X } from "lucide-react";
@@ -18,6 +19,7 @@ import { Modal } from "@/components/Modal";
 import { CheckOutput, useCheck } from "@/components/ArtifactCheck";
 import { VisualArtifactFrame } from "@/components/VisualFrame";
 import { parseArtifactScheme, stripMarkdownFrontmatter } from "@/lib/artifact-scheme";
+import { useLogLayoutCssVars } from "@/lib/use-log-layout";
 import { useVisualIdentity } from "@/lib/visual";
 import { FindBar, FindLayer, type FindMarks } from "@/components/FindBar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -1005,6 +1007,7 @@ const Panel = memo(function Panel({ artifact }: { artifact: ArtifactMeta }) {
   const mobile = useMobile();
   const [mode, setMode] = useState<"preview" | "code">("preview");
   const visual = useVisualIdentity();
+  const layoutVars = useLogLayoutCssVars();
   // The newest version, unless the user went back to an older one; a new version brings them to it.
   const [picked, setPicked] = useState<number>();
   useEffect(() => setPicked(undefined), [artifact.version]);
@@ -1301,6 +1304,7 @@ const Panel = memo(function Panel({ artifact }: { artifact: ArtifactMeta }) {
           <Code text={current.source} name={fileName(artifact)} />
         ) : inView ? (
           <div
+            style={layoutVars as CSSProperties}
             data-visual-surface=""
             data-scheme={parseArtifactScheme(artifact.type, current.source)}
             data-visual-layout={visual.identity.layout}
@@ -1311,7 +1315,7 @@ const Panel = memo(function Panel({ artifact }: { artifact: ArtifactMeta }) {
               ref={setDocEl}
               data-artifact-doc
               className={cn(
-                "mx-auto max-w-3xl px-5 py-5 text-chat leading-relaxed",
+                "mx-auto max-w-3xl px-[var(--log-artifact-pad-x,20px)] py-5 text-chat leading-relaxed",
                 viewerMarkdown.className,
                 "[&_h1]:text-2xl [&_h1]:font-semibold [&_h2]:mt-6 [&_h2]:text-xl [&_h2]:font-semibold [&_h3]:mt-4 [&_h3]:font-semibold [&_blockquote]:border-l-2 [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground [&_hr]:my-4",
               )}

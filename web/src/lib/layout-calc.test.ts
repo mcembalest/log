@@ -11,10 +11,13 @@ import {
   LOG_GEOMETRY_DEFAULTS,
   LOG_LAYOUT_IR,
   logLayoutCssVars,
+  logLayoutFrameCss,
+  logLayoutSnapshot,
   optimizeProps,
   proveInvariant,
   type Box,
 } from "@/lib/layout-calc"
+import { buildLiveBridge, liveHeight } from "@/lib/liveSend"
 
 const CONTINUOUS_VIEWPORT_BOX: Box = {
   W: [360, 2560],
@@ -357,6 +360,18 @@ describe("Calculus of Interfaces — chat column, Modal bounds and ToposShell ge
       "--log-page-narrow-w": "768px",
       "--log-almanac-max-w": "1152px",
       "--log-almanac-px": "24px",
+      "--log-content-w": "2484px",
+      "--log-content-h": "1548px",
+      "--log-files-col-w": "192px",
+      "--log-files-rail-max-w": "1092.96px",
+      "--log-artifact-thread-w": "560px",
+      "--log-artifact-pad-x": "32px",
+      "--log-artifact-tile-w": "84px",
+      "--log-live-max-h": "960px",
+      "--log-live-inner-w": "1504px",
+      "--log-live-cols": "3",
+      "--log-live-col-w": "493.33px",
+      "--log-lane-gap": "12px",
     })
     expect(logLayoutCssVars(evalLogLayout({ W: 390, H: 844 }))).toEqual({
       "--log-chat-px": "16px",
@@ -367,6 +382,123 @@ describe("Calculus of Interfaces — chat column, Modal bounds and ToposShell ge
       "--log-page-narrow-w": "390px",
       "--log-almanac-max-w": "366px",
       "--log-almanac-px": "12px",
+      "--log-content-w": "390px",
+      "--log-content-h": "736px",
+      "--log-files-col-w": "192px",
+      "--log-files-rail-max-w": "0px",
+      "--log-artifact-thread-w": "0px",
+      "--log-artifact-pad-x": "12px",
+      "--log-artifact-tile-w": "84px",
+      "--log-live-max-h": "506.4px",
+      "--log-live-inner-w": "358px",
+      "--log-live-cols": "1",
+      "--log-live-col-w": "358px",
+      "--log-lane-gap": "12px",
     })
+  })
+})
+
+const ARTIFACT_LIVE_INVARIANTS = [
+  "filesWorkspaceSlack",
+  "filesRailOverflowSlack",
+  "artifactThreadSlack",
+  "artifactDocSlack",
+  "artifactSplitOverflowSlack",
+  "artifactOverflowSlack",
+  "liveVerticalSlack",
+  "liveMinHeightSlack",
+  "liveOverflowSlack",
+  "liveColSlack",
+] as const
+
+describe("Calculus of Interfaces — Artifacts & Live Block geometry", () => {
+  test("proves every Artifacts & Live Block invariant across the continuous 3D viewport box", () => {
+    for (const maxLanes of [3, 4] as const) {
+      const box: Box = { ...CONTINUOUS_VIEWPORT_BOX, maxLanes: [maxLanes, maxLanes], laneGap: [12, 12] }
+      for (const inv of ARTIFACT_LIVE_INVARIANTS) {
+        const proof = proveInvariant(LOG_LAYOUT_IR, box, inv)
+        expect({ inv, status: proof.status }).toEqual({ inv, status: "proven" })
+      }
+    }
+  })
+
+  test("proves every Artifacts & Live Block invariant across the continuous 9D visual.geometry.* box", () => {
+    const fullBox: Box = {
+      W: [360, 2560],
+      H: [480, 1600],
+      scale: [0.85, 1.2],
+      maxLanes: [4, 4],
+      minLaneW: [180, 260],
+      laneGap: [0, 24],
+      maxBoardW: [960, 2000],
+      maxChatW: [960, 2000],
+      railW: [48, 120],
+    }
+    for (const inv of ARTIFACT_LIVE_INVARIANTS) {
+      const proof = proveInvariant(LOG_LAYOUT_IR, fullBox, inv)
+      expect({ inv, status: proof.status }).toEqual({ inv, status: "proven" })
+    }
+  })
+
+  test("artifactPadX is continuous in W (no breakpoint jumps) and clamps to [12, 32]", () => {
+    const env = { W: 800, H: 900, scale: 1, maxLanes: 3, minLaneW: 240, laneGap: 12 }
+    const disc = findDiscontinuities(LOG_LAYOUT_IR, env, "W", [650, 2400], "artifactPadX")
+    expect(disc.filter((d) => d.kind === "jump")).toEqual([])
+    for (let W = 360; W <= 2560; W += 7) {
+      const pad = evalExact(LOG_LAYOUT_IR, { ...env, W }).artifactPadX
+      expect(pad).toBeGreaterThanOrEqual(12)
+      expect(pad).toBeLessThanOrEqual(32)
+    }
+    const slope = evalDual(LOG_LAYOUT_IR, { ...env, W: 800 }, "W")
+    expect(slope.artifactPadX[1]).toBeCloseTo(0.03, 10)
+  })
+
+  test("narrow desktop protects Files workspace >= 360px and ArtifactView split panes >= 240/320px", () => {
+    const narrow = evalLogLayout({ W: 700, H: 800, scale: 1.1 })
+    expect(narrow.contentW).toBeCloseTo(624, 9)
+    expect(narrow.filesRailMaxW).toBeCloseTo(264, 9) // 624 - 360 (tighter than 44% = 274.56)
+    expect(narrow.contentW - narrow.filesRailMaxW).toBeCloseTo(360, 9)
+    expect(narrow.filesColW).toBeCloseTo(192 * 1.1, 6)
+    expect(narrow.artifactTileW).toBeCloseTo(84 * 1.1, 6)
+    expect(narrow.artifactThreadW).toBeCloseTo(0.38 * 700 * 0.96, 6)
+    expect(narrow.artifactThreadW).toBeGreaterThanOrEqual(240)
+    expect(narrow.artifactDocW).toBeGreaterThanOrEqual(320)
+    expect(narrow.artifactThreadShare).toBeCloseTo(0.38, 3)
+
+    const studio = evalLogLayout({ W: 2560, H: 1440 })
+    expect(studio.artifactThreadW).toBeCloseTo(560, 9)
+    expect(studio.artifactThreadShare).toBeCloseTo(560 / 1680, 3)
+  })
+
+  test("sandboxed frame bridge propagates compiled --log-* CSS vars, snapshot, and liveMaxH", () => {
+    const phone = evalLogLayout({ W: 390, H: 844, density: "compact" })
+    const frameCss = logLayoutFrameCss(phone)
+    const snap = logLayoutSnapshot(phone)
+    expect(frameCss).toContain(":where(:root){")
+    expect(frameCss).toContain("--log-artifact-pad-x:12px")
+    expect(frameCss).toContain("--log-live-cols:1")
+    expect(frameCss).toContain("--log-lane-gap:8px")
+    expect(snap).toEqual({
+      mobile: true,
+      scale: 1,
+      contentW: 390,
+      contentH: 736,
+      chatInnerW: 358,
+      chatPadX: 16,
+      artifactPadX: 12,
+      artifactInnerW: 366,
+      liveMaxH: 506.4,
+      liveCols: 1,
+      liveColW: 358,
+      laneGap: 8,
+    })
+
+    const bridge = buildLiveBridge({ dark: true, mobile: true, layoutCss: frameCss, geometry: snap })
+    expect(bridge).toContain('<style id="log-layout-vars">')
+    expect(bridge).toContain("--log-live-max-h:506.4px")
+    expect(bridge).toContain("get layout()")
+    expect(bridge).toContain("onLayout:")
+    expect(bridge).toContain('"liveMaxH":506.4')
+    expect(liveHeight(800, true, phone.liveMaxH)).toBe("min(800px, 506.4px)")
   })
 })

@@ -3,8 +3,9 @@
 // (lib/modals; components/ArtifactView: its thread beside it). A room opens the same way (its thread beside its
 // members): rooms are folders, the main chat the outermost one, and the list shows the whole tree as tiles.
 import { useMobile } from "@/lib/mobile"
+import { useLogLayoutCssVars } from "@/lib/use-log-layout"
 import { clothesEvent, type Outfit } from "@/components/Clothes"
-import { createContext, useContext, useState, useSyncExternalStore } from "react"
+import { createContext, useContext, useState, useSyncExternalStore, type CSSProperties } from "react"
 import { ChevronRight, Code2, Ellipsis, FileCode2, FileText, FolderInput, FolderPlus, Image, MessageSquareShare, PanelsTopLeft, Pencil, Trash2 } from "lucide-react"
 import { ARTIFACT_META, ArtifactIcon, FormatTag, IconBox, RoomIcon } from "@/components/FileIcon"
 import { toast } from "sonner"
@@ -438,8 +439,13 @@ function Tile({ m }: { m: Member }) {
 }
 
 export function TileGrid({ members }: { members: Member[] }) {
+  const layoutVars = useLogLayoutCssVars()
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(5.25rem,1fr))] gap-1" data-tiles>
+    <div
+      style={layoutVars as CSSProperties}
+      className="grid grid-cols-[repeat(auto-fill,minmax(var(--log-artifact-tile-w,5.25rem),1fr))] gap-1"
+      data-tiles
+    >
       {members.map((m) => (
         <MemberTile key={m.item.id} m={m} />
       ))}

@@ -1,4 +1,4 @@
-// Compiled Log Shell, chat column, Modal bounds, ToposShell and TodosBoundaryBoard geometry (UI = f(config, W, H, scale)).
+// Compiled Log Shell, chat column, Modal bounds, ToposShell, Artifacts, Live Blocks, and TodosBoundaryBoard geometry (UI = f(config, W, H, scale)).
 // Every continuous visual.geometry.* parameter (minLaneW, laneGap, maxBoardW, maxChatW, railW)
 // is a first-class IR input so evalExact, evalDual, evalInterval, proveInvariant, and optimizeProps
 // operate natively over the full continuous config space.
@@ -7,8 +7,8 @@ import {
   densityDefaultLaneGap,
   type VisualDensity,
   type VisualGeometry,
-} from "@/lib/visual-tokens"
-import { evalExact, LayoutBuilder, type LayoutProgram, type NodeId } from "@/lib/layout-calc-core"
+} from "./visual-tokens.ts"
+import { evalExact, LayoutBuilder, type LayoutProgram, type NodeId } from "./layout-calc-core.ts"
 
 export const LOG_GEOMETRY_DEFAULTS = {
   mobileMaxW: 640,
@@ -44,6 +44,24 @@ export const LOG_GEOMETRY_DEFAULTS = {
   almanacPadMobile: 12,
   almanacPadDesktop: 24,
   almanacMaxW: 1152,
+  filesColWBase: 192,
+  filesColMinW: 144,
+  filesColMaxW: 320,
+  filesRailMaxRatio: 0.44,
+  filesMinWorkspaceW: 360,
+  artifactThreadRatio: 0.38,
+  artifactThreadMinW: 240,
+  artifactThreadMaxW: 560,
+  artifactDocMinW: 320,
+  artifactPadMin: 12,
+  artifactPadMax: 32,
+  artifactPadSlope: 0.03,
+  artifactMaxW: 768,
+  artifactTileWBase: 84,
+  artifactTileMinW: 72,
+  artifactTileMaxW: 128,
+  liveMaxHRatio: 0.6,
+  liveMinMaxH: 240,
 } as const
 
 export function densityLaneGap(density: VisualDensity): number {
@@ -89,6 +107,26 @@ export type LogLayoutOutput =
   | "almanacInnerW"
   | "toposBodySlack"
   | "almanacOverflowSlack"
+  | "filesColW"
+  | "filesRailMaxW"
+  | "filesWorkspaceSlack"
+  | "filesRailOverflowSlack"
+  | "artifactThreadW"
+  | "artifactDocW"
+  | "artifactThreadSlack"
+  | "artifactDocSlack"
+  | "artifactSplitOverflowSlack"
+  | "artifactPadX"
+  | "artifactInnerW"
+  | "artifactOverflowSlack"
+  | "artifactTileW"
+  | "liveMaxH"
+  | "liveVerticalSlack"
+  | "liveMinHeightSlack"
+  | "liveCols"
+  | "liveColW"
+  | "liveOverflowSlack"
+  | "liveColSlack"
 
 function buildLogLayoutIR(legacyFixedBreakpoints: boolean): LayoutProgram<LogLayoutOutput> {
   const b = new LayoutBuilder()
@@ -223,6 +261,83 @@ function buildLogLayoutIR(legacyFixedBreakpoints: boolean): LayoutProgram<LogLay
   const mobileTabW = b.lin([[0.25, W]], -LOG_GEOMETRY_DEFAULTS.mobileTabPadTotal / 4, "mobileTabW")
   const mobileNavW = b.lin([[0.2, W]], -LOG_GEOMETRY_DEFAULTS.mobileNavPadTotal / 5, "mobileNavW")
 
+  // Artifacts & Files surface geometry (ArtifactsColumns, ArtifactView, Liquid, RoomTree)
+  const filesColRaw = b.scale(D.filesColWBase, scale, 0, "filesColRaw")
+  const filesColW = b.max(b.min(filesColRaw, b.const(D.filesColMaxW)), b.const(D.filesColMinW), "filesColW")
+  const filesRailProp = b.scale(D.filesRailMaxRatio, contentW, 0, "filesRailProp")
+  const filesRailBudget = b.lin([[1, contentW]], -D.filesMinWorkspaceW, "filesRailBudget")
+  const filesRailCap = b.max(b.min(filesRailProp, filesRailBudget), b.const(0), "filesRailCap")
+  const filesRailMaxW = b.mul(isDesktop, filesRailCap, "filesRailMaxW")
+  const filesWorkspaceSlack = b.mul(
+    isDesktop,
+    b.lin([[1, contentW], [-1, filesRailMaxW]], -D.filesMinWorkspaceW),
+    "filesWorkspaceSlack",
+  )
+  const filesRailOverflowSlack = b.sub(contentW, filesRailMaxW, "filesRailOverflowSlack")
+
+  // Standalone artifact split pane (Liquid inside Modal wide)
+  const artifactThreadRaw = b.scale(D.artifactThreadRatio, modalWideW, 0, "artifactThreadRaw")
+  const artifactThreadClamped = b.max(
+    b.min(artifactThreadRaw, b.const(D.artifactThreadMaxW)),
+    b.const(D.artifactThreadMinW),
+    "artifactThreadClamped",
+  )
+  const artifactThreadW = b.mul(isDesktop, artifactThreadClamped, "artifactThreadW")
+  const artifactDocW = b.sub(modalWideW, artifactThreadW, "artifactDocW")
+  const artifactThreadSlack = b.mul(
+    isDesktop,
+    b.lin([[1, artifactThreadW]], -D.artifactThreadMinW),
+    "artifactThreadSlack",
+  )
+  const artifactDocSlack = b.lin([[1, artifactDocW]], -D.artifactDocMinW, "artifactDocSlack")
+  const artifactSplitOverflowSlack = b.lin(
+    [[1, modalWideW], [-1, artifactThreadW], [-1, artifactDocW]],
+    0,
+    "artifactSplitOverflowSlack",
+  )
+
+  // Artifact document measure, continuous padding, and RoomTree tile sizing
+  const artifactPadRamp = b.scale(D.artifactPadSlope, contentW, 0, "artifactPadRamp")
+  const artifactPadX = b.max(b.min(artifactPadRamp, b.const(D.artifactPadMax)), b.const(D.artifactPadMin), "artifactPadX")
+  const artifactAvail = b.lin([[1, contentW], [-2, artifactPadX]], 0, "artifactAvail")
+  const artifactInnerW = b.min(artifactAvail, b.const(D.artifactMaxW), "artifactInnerW")
+  const artifactOverflowSlack = b.lin(
+    [[1, contentW], [-1, artifactInnerW], [-2, artifactPadX]],
+    0,
+    "artifactOverflowSlack",
+  )
+  const artifactTileRaw = b.scale(D.artifactTileWBase, scale, 0, "artifactTileRaw")
+  const artifactTileW = b.max(b.min(artifactTileRaw, b.const(D.artifactTileMaxW)), b.const(D.artifactTileMinW), "artifactTileW")
+
+  // Sandboxed chat live blocks & embedded artifact responsive grids (derived from chatInnerW, scale, laneGap)
+  const liveMaxH = b.min(b.scale(D.liveMaxHRatio, H, 0), contentH, "liveMaxH")
+  const liveVerticalSlack = b.sub(contentH, liveMaxH, "liveVerticalSlack")
+  const liveMinHeightSlack = b.lin([[1, liveMaxH]], -D.liveMinMaxH, "liveMinHeightSlack")
+
+  const liveFit2 = b.step(b.lin([[1, chatInnerW], [-2, reqLaneW], [-1, laneGap]], 0), "liveCols>=2")
+  const liveFit3 = b.step(b.lin([[1, chatInnerW], [-3, reqLaneW], [-2, laneGap]], 0), "liveCols>=3")
+  const ld2 = liveFit2
+  const ld3 = b.mul(ld2, liveFit3)
+  const le1 = b.lin([[-1, ld2]], 1, "liveE1")
+  const le2 = b.mul(ld2, b.lin([[-1, ld3]], 1), "liveE2")
+  const le3 = ld3
+  const liveCols = b.lin([[1, le1], [2, le2], [3, le3]], 0, "liveCols")
+  const lw1 = chatInnerW
+  const lw2 = b.lin([[0.5, chatInnerW], [-0.5, laneGap]], 0)
+  const lw3 = b.lin([[1 / 3, chatInnerW], [-2 / 3, laneGap]], 0)
+  const liveColW = b.lin([[1, b.mul(le1, lw1)], [1, b.mul(le2, lw2)], [1, b.mul(le3, lw3)]], 0, "liveColW")
+  const liveSpan = b.lin(
+    [
+      [1, b.mul(le1, lw1)],
+      [1, b.mul(le2, b.lin([[2, lw2], [1, laneGap]], 0))],
+      [1, b.mul(le3, b.lin([[3, lw3], [2, laneGap]], 0))],
+    ],
+    0,
+    "liveSpan",
+  )
+  const liveOverflowSlack = b.sub(chatInnerW, liveSpan, "liveOverflowSlack")
+  const liveColSlack = b.sub(liveColW, reqLaneW, "liveColSlack")
+
   return b.build({
     isMobile,
     isShort,
@@ -262,6 +377,26 @@ function buildLogLayoutIR(legacyFixedBreakpoints: boolean): LayoutProgram<LogLay
     almanacInnerW,
     toposBodySlack,
     almanacOverflowSlack,
+    filesColW,
+    filesRailMaxW,
+    filesWorkspaceSlack,
+    filesRailOverflowSlack,
+    artifactThreadW,
+    artifactDocW,
+    artifactThreadSlack,
+    artifactDocSlack,
+    artifactSplitOverflowSlack,
+    artifactPadX,
+    artifactInnerW,
+    artifactOverflowSlack,
+    artifactTileW,
+    liveMaxH,
+    liveVerticalSlack,
+    liveMinHeightSlack,
+    liveCols,
+    liveColW,
+    liveOverflowSlack,
+    liveColSlack,
   })
 }
 
@@ -282,6 +417,7 @@ export function evalLogLayout(opts: {
   railW?: number
 }) {
   const g = opts.geometry
+  const scale = opts.scale ?? 1
   const laneGap = opts.laneGap ?? g?.laneGap ?? densityLaneGap(opts.density ?? "comfortable")
   const minLaneW = opts.minLaneW ?? g?.minLaneW ?? LOG_GEOMETRY_DEFAULTS.minLaneW
   const maxBoardW = opts.maxBoardW ?? g?.maxBoardW ?? LOG_GEOMETRY_DEFAULTS.maxBoardW
@@ -290,7 +426,7 @@ export function evalLogLayout(opts: {
   const raw = evalExact(LOG_LAYOUT_IR, {
     W: opts.W,
     H: opts.H,
-    scale: opts.scale ?? 1,
+    scale,
     maxLanes: opts.showFourthLane ? 4 : 3,
     minLaneW,
     laneGap,
@@ -298,10 +434,17 @@ export function evalLogLayout(opts: {
     maxChatW,
     railW,
   })
+  const artifactThreadShare =
+    raw.modalWideW > 0 && raw.isMobile === 0
+      ? Math.min(0.85, Math.max(0.15, Math.round((raw.artifactThreadW / raw.modalWideW) * 1000) / 1000))
+      : LOG_GEOMETRY_DEFAULTS.artifactThreadRatio
   return {
     ...raw,
     cols: Math.max(1, Math.min(4, Math.round(raw.cols))) as 1 | 2 | 3 | 4,
+    liveCols: Math.max(1, Math.min(3, Math.round(raw.liveCols))) as 1 | 2 | 3,
     laneGap,
+    scale,
+    artifactThreadShare,
   }
 }
 
@@ -316,14 +459,46 @@ export type LogLayoutCssVars = {
   "--log-page-narrow-w": string
   "--log-almanac-max-w": string
   "--log-almanac-px": string
+  "--log-content-w": string
+  "--log-content-h": string
+  "--log-files-col-w": string
+  "--log-files-rail-max-w": string
+  "--log-artifact-thread-w": string
+  "--log-artifact-pad-x": string
+  "--log-artifact-tile-w": string
+  "--log-live-max-h": string
+  "--log-live-inner-w": string
+  "--log-live-cols": string
+  "--log-live-col-w": string
+  "--log-lane-gap": string
 }
 
 const px = (v: number) => `${Math.round(v * 100) / 100}px`
+const round2 = (v: number) => Math.round(v * 100) / 100
 
 export function logLayoutCssVars(
   layout: Pick<
     LogLayout,
-    "chatPadX" | "modalWideW" | "modalWideH" | "modalNarrowW" | "modalNarrowH" | "pageNarrowW" | "almanacInnerW" | "almanacPadX"
+    | "chatPadX"
+    | "modalWideW"
+    | "modalWideH"
+    | "modalNarrowW"
+    | "modalNarrowH"
+    | "pageNarrowW"
+    | "almanacInnerW"
+    | "almanacPadX"
+    | "contentW"
+    | "contentH"
+    | "filesColW"
+    | "filesRailMaxW"
+    | "artifactThreadW"
+    | "artifactPadX"
+    | "artifactTileW"
+    | "liveMaxH"
+    | "chatInnerW"
+    | "liveCols"
+    | "liveColW"
+    | "laneGap"
   >,
 ): LogLayoutCssVars {
   return {
@@ -335,5 +510,83 @@ export function logLayoutCssVars(
     "--log-page-narrow-w": px(layout.pageNarrowW),
     "--log-almanac-max-w": px(layout.almanacInnerW),
     "--log-almanac-px": px(layout.almanacPadX),
+    "--log-content-w": px(layout.contentW),
+    "--log-content-h": px(layout.contentH),
+    "--log-files-col-w": px(layout.filesColW),
+    "--log-files-rail-max-w": px(layout.filesRailMaxW),
+    "--log-artifact-thread-w": px(layout.artifactThreadW),
+    "--log-artifact-pad-x": px(layout.artifactPadX),
+    "--log-artifact-tile-w": px(layout.artifactTileW),
+    "--log-live-max-h": px(layout.liveMaxH),
+    "--log-live-inner-w": px(layout.chatInnerW),
+    "--log-live-cols": String(layout.liveCols),
+    "--log-live-col-w": px(layout.liveColW),
+    "--log-lane-gap": px(layout.laneGap),
   }
+}
+
+export type LogLayoutSnapshot = {
+  mobile: boolean
+  scale: number
+  contentW: number
+  contentH: number
+  chatInnerW: number
+  chatPadX: number
+  artifactPadX: number
+  artifactInnerW: number
+  liveMaxH: number
+  liveCols: 1 | 2 | 3
+  liveColW: number
+  laneGap: number
+}
+
+export function logLayoutSnapshot(
+  layout: Pick<
+    LogLayout,
+    | "isMobile"
+    | "scale"
+    | "contentW"
+    | "contentH"
+    | "chatInnerW"
+    | "chatPadX"
+    | "artifactPadX"
+    | "artifactInnerW"
+    | "liveMaxH"
+    | "liveCols"
+    | "liveColW"
+    | "laneGap"
+  >,
+): LogLayoutSnapshot {
+  return {
+    mobile: layout.isMobile === 1,
+    scale: round2(layout.scale),
+    contentW: round2(layout.contentW),
+    contentH: round2(layout.contentH),
+    chatInnerW: round2(layout.chatInnerW),
+    chatPadX: round2(layout.chatPadX),
+    artifactPadX: round2(layout.artifactPadX),
+    artifactInnerW: round2(layout.artifactInnerW),
+    liveMaxH: round2(layout.liveMaxH),
+    liveCols: layout.liveCols,
+    liveColW: round2(layout.liveColW),
+    laneGap: round2(layout.laneGap),
+  }
+}
+
+/** Zero-specificity `:where(:root)` stylesheet for sandboxed artifact and live block iframes. */
+export function logLayoutFrameCss(layout: Parameters<typeof logLayoutCssVars>[0]): string {
+  const vars = logLayoutCssVars(layout)
+  const decls = [
+    `--log-chat-px:${vars["--log-chat-px"]}`,
+    `--log-content-w:${vars["--log-content-w"]}`,
+    `--log-content-h:${vars["--log-content-h"]}`,
+    `--log-artifact-pad-x:${vars["--log-artifact-pad-x"]}`,
+    `--log-artifact-tile-w:${vars["--log-artifact-tile-w"]}`,
+    `--log-live-max-h:${vars["--log-live-max-h"]}`,
+    `--log-live-inner-w:${vars["--log-live-inner-w"]}`,
+    `--log-live-cols:${vars["--log-live-cols"]}`,
+    `--log-live-col-w:${vars["--log-live-col-w"]}`,
+    `--log-lane-gap:${vars["--log-lane-gap"]}`,
+  ]
+  return `:where(:root){${decls.join(";")}}`
 }

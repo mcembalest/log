@@ -24,6 +24,7 @@ import { Num } from "@/components/Num"
 import { Button } from "@/components/ui/button"
 import { usd } from "@/lib/cost"
 import { openFile } from "@/lib/files"
+import { useLogLayout } from "@/lib/use-log-layout"
 import { useMobile } from "@/lib/mobile"
 import { costIn, useThreadCosts } from "@/lib/threadCost"
 import { useView } from "@/lib/view"
@@ -32,7 +33,6 @@ import { trailToMember } from "@/components/ActivePlacesStrip"
 
 const InlineArtifactBody = lazy(() => import("@/components/ArtifactView").then((m) => ({ default: m.InlineArtifactBody })))
 
-const DEFAULT_WIDTH = 192
 const MIN_WIDTH = 144
 const MAX_WIDTH = 320
 
@@ -70,6 +70,8 @@ export function ArtifactsColumns({
   const costs = useThreadCosts()
   const week = costs.week
   const mobile = useMobile()
+  const layout = useLogLayout()
+  const defaultWidth = Math.round(layout.filesColW)
   const root = rootOf(rooms)
   const rootRoom = useMemo(() => rooms.find((r) => r.home == null), [rooms])
 
@@ -245,12 +247,12 @@ export function ArtifactsColumns({
     return () => window.removeEventListener("keydown", onKey)
   }, [mobile, pending, path, columns, selected, selectAt, jumpToDepth])
 
-  // Resize a column by dragging its right border; double-click resets to DEFAULT_WIDTH.
+  // Resize a column by dragging its right border; double-click hands width back to the compiled layout IR (`filesColW`).
   const startResize = useCallback(
     (colIdx: number, e: React.PointerEvent) => {
       e.preventDefault()
       const startX = e.clientX
-      const startW = widths[colIdx] ?? DEFAULT_WIDTH
+      const startW = widths[colIdx] ?? defaultWidth
       const onMove = (ev: PointerEvent) => {
         const w = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, startW + (ev.clientX - startX)))
         setWidths((prev) => ({ ...prev, [colIdx]: w }))
@@ -262,7 +264,7 @@ export function ArtifactsColumns({
       window.addEventListener("pointermove", onMove)
       window.addEventListener("pointerup", onUp)
     },
-    [widths],
+    [widths, defaultWidth],
   )
 
   const trail = useMemo(() => {
@@ -398,15 +400,16 @@ export function ArtifactsColumns({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-artifacts-columns="desktop">
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Miller-column browser rail (horizontally scrollable when deep, capped so workspace stays wide) */}
+        {/* Left Miller-column browser rail (horizontally scrollable when deep, capped by compiled filesRailMaxW so workspace stays >= 360px) */}
         {sidebarOpen && (
           <div
             ref={stripRef}
             data-col-rail
-            className="flex h-full min-h-0 max-w-[44%] shrink-0 overflow-x-auto overflow-y-hidden border-r border-border/80 bg-background select-none"
+            style={{ maxWidth: `${Math.round(layout.filesRailMaxW)}px` }}
+            className="flex h-full min-h-0 shrink-0 overflow-x-auto overflow-y-hidden border-r border-border/80 bg-background select-none"
           >
             {columns.map((col, colIdx) => {
-              const w = widths[colIdx] ?? DEFAULT_WIDTH
+              const w = widths[colIdx] ?? defaultWidth
               const pickedId = path[colIdx]
               const isActiveCol = colIdx === path.length - 1
               return (
@@ -543,7 +546,13 @@ export function ArtifactsColumns({
                   {/* Column right-edge resize handle */}
                   <div
                     onPointerDown={(e) => startResize(colIdx, e)}
-                    onDoubleClick={() => setWidths((prev) => ({ ...prev, [colIdx]: DEFAULT_WIDTH }))}
+                    onDoubleClick={() =>
+                      setWidths((prev) => {
+                        const next = { ...prev }
+                        delete next[colIdx]
+                        return next
+                      })
+                    }
                     title="Drag to resize · Double-click to reset"
                     className="absolute top-0 -right-[3px] z-10 h-full w-[5px] cursor-col-resize hover:bg-brand/40 active:bg-brand/60"
                   />
