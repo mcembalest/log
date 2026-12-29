@@ -1289,3 +1289,11 @@ export function quadPath(a: Point, b: Point, bend = 0): string {
   const c = quadControl(a, b, bend)
   return `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${c.x.toFixed(1)} ${c.y.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`
 }
+
+/** The graph with one node under the pointer. `graph` is cached between renders, so its own node is never moved. */
+export function withHeldNode<G extends Pick<MeshGraph, "nodes" | "byId">>(graph: G, id: string, at: { x: number; y: number }): G {
+  const node = graph.byId.get(id)
+  if (!node) return graph
+  const held = { ...node, x: at.x, y: at.y }
+  return { ...graph, nodes: graph.nodes.map((n) => (n === node ? held : n)), byId: new Map(graph.byId).set(id, held) }
+}

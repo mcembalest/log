@@ -8,10 +8,21 @@ import {
   LOG_ENCLOSURE_ID,
   LOG_WEB_ID,
   type MeshSnapshot,
+  withHeldNode,
 } from "./mesh-layout"
 import type { SheafData } from "./sheaf-layout"
 
 describe("mesh-layout", () => {
+  test("a node in hand moves in a copy, so a drag dropped in its own slot springs back", () => {
+    const g = buildMeshGraph({ at: 1, lastEntryId: 1, organs: { log: 10, ui: 20 }, clients: [], events: [] })
+    const rest = { ...g.byId.get("10")! }
+    const held = withHeldNode(g, "10", { x: rest.x + 40, y: rest.y - 7 })
+    expect([held.byId.get("10")?.x, held.nodes.find((n) => n.id === "10")?.y]).toEqual([rest.x + 40, rest.y - 7])
+    expect(g.byId.get("10")).toEqual(rest)
+    expect(g.nodes.find((n) => n.id === "10")).toEqual(rest)
+    expect(withHeldNode(g, "nope", { x: 0, y: 0 })).toBe(g)
+  })
+
   test("canonicalizes organ names (Log never Core, Library, Mesh inferred from grants)", () => {
     const snap: MeshSnapshot = {
       at: 1_700_000_000_000,

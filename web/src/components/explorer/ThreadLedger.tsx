@@ -1,9 +1,11 @@
 // The thread ledger, a drawer over the Organigram: every active thread in one sortable table, or who sent mail to whom.
-import { useMemo, useState } from "react"
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
 import { X } from "lucide-react"
 import { Num } from "@/components/Num"
 import { fmtCount, fmtRel, fmtUsd, openThread, useExplorerThreads } from "@/components/explorer/types"
-import { ledgerRows, messageGrid, spendOf, threadName, type LedgerSort } from "@/lib/thread-ledger"
+import { d } from "@/lib/declarative-drag"
+import { ledgerRows, messageGrid, movedTo, spendOf, threadName, withPlacedOrder, type LedgerSort, type MessageGrid } from "@/lib/thread-ledger"
+import { useDeclarativeDrag } from "@/lib/use-declarative-drag"
 import { useView } from "@/lib/view"
 
 const SPANS = [1, 7, 30] as const
@@ -23,6 +25,101 @@ export function Spark({ values, className }: { values: number[]; className?: str
     <svg viewBox="0 0 100 16" preserveAspectRatio="none" className={className} aria-hidden>
       <polyline points={points} fill="none" stroke="var(--mesh-scope)" strokeWidth={1.25} vectorEffect="non-scaling-stroke" />
     </svg>
+  )
+}
+
+// Sender × receiver. Drag a thread's name to re-sort by hand: its row and column move together (d.closest over the slots).
+function MailGrid({ grid, name, onPick }: { grid: MessageGrid; name: (id: number) => string; onPick: (id: number) => void }) {
+  const [placed, setPlaced] = useView<number[]>("topos.ledger.order", [])
+  const drag = useDeclarativeDrag<number[], number>()
+  const body = useRef<HTMLTableSectionElement>(null)
+  const justDragged = useRef(false)
+  const rest = useMemo(() => withPlacedOrder(grid.ids, Array.isArray(placed) ? placed : []), [grid, placed])
+  const ids = drag.session?.frame.previewState ?? rest
+  const held = drag.session?.meta
+
+  const startDrag = (e: ReactPointerEvent, id: number) => {
+    const rows = [...(body.current?.rows ?? [])]
+    const from = rest.indexOf(id)
+    if (e.button !== 0 || from < 0 || rows.length !== rest.length) return
+    // Slots are measured against the table body, so scrolling mid-drag keeps them true.
+    const top = () => body.current?.getBoundingClientRect().top ?? 0
+    const anchors = rows.map((row) => ({ x: 0, y: row.offsetTop - rows[0].offsetTop + row.offsetHeight / 2 }))
+    drag.startDrag({
+      event: e,
+      meta: id,
+      originAnchor: anchors[from],
+      toSpace: (p) => ({ x: 0, y: p.y - top() }),
+      spec: d.closest<number[]>(
+        anchors.map((anchor, slot) => ({ id: String(slot), anchor, state: movedTo(rest, id, slot) })),
+        { stickyPx: 4, initialId: String(from) },
+      ),
+      onCommit: (next) => {
+        justDragged.current = true
+        window.setTimeout(() => (justDragged.current = false), 0)
+        if (next.join() !== rest.join()) setPlaced(next)
+      },
+    })
+  }
+
+  return (
+    <>
+      <table className="mesh-matrix-table mesh-mail-grid" data-dragging={held != null || undefined}>
+        <thead>
+          <tr>
+            <th>From / to</th>
+            {ids.map((id) => (
+              <th key={id} scope="col" title={name(id)} data-held={id === held || undefined}>
+                <span>{name(id)}</span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody ref={body}>
+          {ids.map((from) => (
+            <tr key={from} data-mail-row={from} data-held={from === held || undefined}>
+              <th scope="row">
+                <button
+                  type="button"
+                  title={`${name(from)}: drag to reorder`}
+                  aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown"
+                  onPointerDown={(e) => startDrag(e, from)}
+                  onClick={() => {
+                    if (!justDragged.current) onPick(from)
+                  }}
+                  onKeyDown={(e) => {
+                    if (!e.shiftKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return
+                    e.preventDefault()
+                    setPlaced(movedTo(rest, from, rest.indexOf(from) + (e.key === "ArrowUp" ? -1 : 1)))
+                  }}
+                >
+                  {name(from)}
+                </button>
+              </th>
+              {ids.map((to) => {
+                const n = grid.count(from, to)
+                return (
+                  <td
+                    key={to}
+                    data-self={from === to || undefined}
+                    data-held={to === held || undefined}
+                    title={n ? `${name(from)} → ${name(to)}: ${n}` : undefined}
+                    style={n ? { background: `color-mix(in oklab, var(--mesh-accent) ${Math.round(8 + 42 * Math.sqrt(n / grid.max))}%, transparent)` } : undefined}
+                  >
+                    {n || ""}
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rest.join() !== grid.ids.join() && (
+        <button type="button" className="mesh-btn mesh-btn-outline mesh-mail-reset" onClick={() => setPlaced([])}>
+          Group by who talks most
+        </button>
+      )}
+    </>
   )
 }
 
@@ -90,44 +187,9 @@ export function ThreadLedger({ onSelect, onClose }: { onSelect: (id: number) => 
           ) : (
             <>
               <p className="mesh-ledger-note">
-                Each row is a sender, each column a receiver. {grid.shown} of {grid.total} messages are between these {grid.ids.length} threads.
+                Each row is a sender, each column a receiver. {grid.shown} of {grid.total} messages are between these {grid.ids.length} threads. Drag a name to reorder.
               </p>
-              <table className="mesh-matrix-table mesh-mail-grid">
-                <thead>
-                  <tr>
-                    <th>From / to</th>
-                    {grid.ids.map((id) => (
-                      <th key={id} scope="col" title={name(id)}>
-                        <span>{name(id)}</span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {grid.ids.map((from) => (
-                    <tr key={from}>
-                      <th scope="row">
-                        <button type="button" onClick={() => pick(from)} title={name(from)}>
-                          {name(from)}
-                        </button>
-                      </th>
-                      {grid.ids.map((to) => {
-                        const n = grid.count(from, to)
-                        return (
-                          <td
-                            key={to}
-                            data-self={from === to || undefined}
-                            title={n ? `${name(from)} → ${name(to)}: ${n}` : undefined}
-                            style={n ? { background: `color-mix(in oklab, var(--mesh-accent) ${Math.round(8 + 42 * Math.sqrt(n / grid.max))}%, transparent)` } : undefined}
-                          >
-                            {n || ""}
-                          </td>
-                        )
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <MailGrid grid={grid} name={name} onPick={pick} />
             </>
           )
         ) : rows.length === 0 ? (

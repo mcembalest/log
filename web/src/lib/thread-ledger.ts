@@ -97,6 +97,23 @@ export function messageGrid(edges: readonly ExplorerEdge[], limit = 14): Message
   return { ids, count, max: Math.max(1, ...ids.flatMap((a) => ids.map((b) => count(a, b)))), shown: sum(inGrid), total: sum(real) }
 }
 
+/** The grid's own order with a hand-made one laid over it: placed threads keep their order, new ones follow the neighbor they'd have had. */
+export function withPlacedOrder(ids: readonly number[], placed: readonly number[]): number[] {
+  const out = placed.filter((id, i) => ids.includes(id) && placed.indexOf(id) === i)
+  ids.forEach((id, i) => {
+    if (out.includes(id)) return
+    out.splice(i === 0 ? 0 : out.indexOf(ids[i - 1]) + 1, 0, id)
+  })
+  return out
+}
+
+/** The same list with one item moved to a slot. */
+export function movedTo(ids: readonly number[], id: number, slot: number): number[] {
+  const rest = ids.filter((x) => x !== id)
+  rest.splice(Math.max(0, Math.min(rest.length, slot)), 0, id)
+  return rest
+}
+
 export type OpenLoop = { id: number; name: string; crumb: string; notes: number; behind: number; waits: string[]; lastAt: number }
 
 /** Threads holding something the Todos board does not show: reader notes, edits not yet published, background waits. */

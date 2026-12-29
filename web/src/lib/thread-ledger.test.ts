@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { ExplorerData, ExplorerThread } from "@/components/explorer/types"
-import { crumbOf, ledgerRows, messageGrid, openLoops, partnersOf } from "./thread-ledger"
+import { crumbOf, ledgerRows, messageGrid, movedTo, openLoops, partnersOf, withPlacedOrder } from "./thread-ledger"
 
 const thread = (id: number, home: number | null, more: Partial<ExplorerThread> = {}): ExplorerThread => ({
   id, title: `t${id}`, home, room: false, todos: [], asks: 0, keys: 0, jobs: { n: 0, usd: 0 }, usd: 0, turns: 0, lastAt: null, spark: [], said: 0, knows: [], ...more,
@@ -36,6 +36,14 @@ describe("thread ledger", () => {
     expect(Math.abs(g.ids.indexOf(2) - g.ids.indexOf(3))).toBe(1)
     expect([g.count(1, 4), g.count(4, 1), g.max, g.shown, g.total]).toEqual([10, 8, 10, 34, 35])
     expect(messageGrid([]).ids).toEqual([])
+  })
+
+  test("a hand-made order holds as threads come and go", () => {
+    expect(movedTo([1, 2, 3, 4], 4, 1)).toEqual([1, 4, 2, 3])
+    expect(movedTo([1, 2, 3], 1, 9)).toEqual([2, 3, 1])
+    expect(withPlacedOrder([1, 2, 3], [])).toEqual([1, 2, 3])
+    expect(withPlacedOrder([1, 2, 3, 5], [3, 9, 1, 2])).toEqual([3, 5, 1, 2])
+    expect(withPlacedOrder([7, 1, 2], [2, 1, 2])).toEqual([7, 2, 1])
   })
 
   test("open loops: notes first, then unpublished edits, then waits; nothing else", () => {

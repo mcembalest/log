@@ -1310,7 +1310,20 @@
   color: var(--mesh-ink);
 }
 .mesh-mail-grid tbody th button {
-  cursor: pointer;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.mesh-mail-grid[data-dragging],
+.mesh-mail-grid[data-dragging] button {
+  cursor: grabbing;
+}
+.mesh-mail-grid :is(th, td)[data-held],
+.mesh-mail-grid tr[data-held] > :is(th, td) {
+  box-shadow: inset 0 0 0 999px var(--mesh-accent-soft);
+}
+.mesh-mail-reset {
+  margin: 0 12px 12px;
 }
 .mesh-mail-grid td {
   width: 34px;

@@ -27,6 +27,7 @@ import { openArtifact } from "@/components/ArtifactCard"
 import { BrandMark, BrandMarkSvg } from "@/components/BrandMarks"
 import {
   buildMeshGraph,
+  withHeldNode,
   LOG_ENCLOSURE_ID,
   LOG_WEB_ID,
   quadControl,
@@ -287,17 +288,14 @@ export function OrganigramView({
   )
   const stageOptsRef = useRef(stage)
   stageOptsRef.current = stage
-  const graph = useMemo(() => buildMeshGraph(snapshot, windowOrgans, sheaf, { stage }), [sheaf, snapshot, stage, windowOrgans])
+  const restGraph = useMemo(() => buildMeshGraph(snapshot, windowOrgans, sheaf, { stage }), [sheaf, snapshot, stage, windowOrgans])
   // The organ in hand follows the pointer; its lines follow it, and the rest of the ring previews the drop.
   const heldId = morph?.meta.kind === "organ" ? morph.meta.id : null
+  const graph = heldId && morph ? withHeldNode(restGraph, heldId, morph.pointer) : restGraph
   const held = heldId ? graph.byId.get(heldId) : undefined
   const heldSlot = held?.organKey
     ? ringPoint(graph.geometry, graph.shape.organs, graph.organOrder.indexOf(held.organKey), "organ")
     : null
-  if (held && morph) {
-    held.x = morph.pointer.x
-    held.y = morph.pointer.y
-  }
   const graphRef = useRef(graph)
   graphRef.current = graph
 
