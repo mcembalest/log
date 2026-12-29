@@ -34,23 +34,22 @@ message_submit takes thread, nonce (1–64 letters, digits, hyphens or underscor
 
 ## Direct worker jobs
 
-A principal-admin app can start a worker without asking a thread to do it. Direct worker access follows the owner tier. By default the named `log` workspace is the configured Log checkout, either account can be named explicitly, and up to two jobs per app can be in flight. Scoped clients do not receive these tools. The host can override this policy in an existing grant; `grants_set` cannot add a workspace.
+A principal-admin app can start a worker without asking a thread to do it. Direct worker access follows the owner tier. By default the named `log` workspace is the configured Log checkout, either account can be named explicitly, and there is no cap on jobs in flight. Scoped clients do not receive these tools. The host can override this policy in an existing grant; `grants_set` cannot add a workspace.
 
     "jobs": {
       "workspaces": { "log": "/path/to/repo" },
-      "accounts": ["ap"],
-      "maxActive": 2
+      "accounts": ["ap"]
     }
 
-A workspace is the top of a git repository, and callers only see its name. `accounts` is the payer allowlist for an explicit override. A change to `workers.account` does not change it. `maxActive` caps the app's jobs in flight, from 1 to 8.
+A workspace is the top of a git repository, and callers only see its name. `accounts` is the payer allowlist for an explicit override. A change to `workers.account` does not change it. Add `maxActive` only to cap the app's jobs in flight.
 
-`job_submit` takes nonce, thread, todo, base (the revision `todos_list` returned), workspace, task, model, account and optionally host, after (existing job IDs to wait for) and notify. The todo must be open, unchanged since base, free of a pending decision and owned by that thread. The task is instructions for a contained agent in its own worktree. There is no field for a command or a path, and a task that contains a credential or a host path is refused. Its commits stay on the job's branch until someone lands them.
+`job_submit` takes nonce, workspace, task, model and account. Optional: thread, todo, base (the revision `todos_list` returned), parallel, host, after (existing job IDs to wait for) and notify. A job needs no thread or todo. A named todo needs its thread and base, and must be open, unchanged since base, free of a pending decision and owned by that thread. The task is instructions for a contained agent in its own worktree. There is no field for a command or a path, and a task that contains a credential or a host path is refused. Its commits stay on the job's branch until someone lands them.
 
 The usual worker rules decide when it starts: upstream jobs, memory, disk, model quota and the signed-in account. The model and account are always the ones named, never a fallback. A job registers before the call returns, so a restart doesn't lose it.
 
-Retry a lost reply with the same nonce and arguments to get the same job. The same nonce with other arguments is a conflict, and so is a second job for a todo that already has one in flight, unless it waits for that job. Refusals read `denied: reason` or `conflict: reason`.
+Retry a lost reply with the same nonce and arguments to get the same job. The same nonce with other arguments is a conflict, and so is a second job for a todo that already has one in flight, unless it waits for that job or sets `parallel`. Refusals read `denied: reason` or `conflict: reason`.
 
-`notify` says whether the job's end starts a turn in its thread. It is part of what the nonce names, so changing it is a conflict.
+`notify` says whether the job's end starts a turn in its thread, so `wake` and `waiter` need a thread. It is part of what the nonce names, so changing it is a conflict.
 
 - `passive` (default): no model runs, however the job ends. A job that failed or is asking waits for you to look.
 - `wake`: the thread gets the result and runs a turn.

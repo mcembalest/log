@@ -112,18 +112,19 @@ export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit
 /** What a direct submission (server/mcp-jobs.ts) must hold when it registers. Checked in the registering transaction, so
  * two requests at once can't both pass. */
 export interface AdmitGuard {
-	/** No other job of this todo may be in flight, except the ones this job waits for. */
-	todo: string;
+	/** When set, no other job of this todo may be in flight, except the ones this job waits for. */
+	todo?: string;
 	except: string[];
-	/** The submitting app, and how many jobs it may have in flight. */
+	/** The submitting app, and how many jobs it may have in flight. No number, no cap. */
 	via: string;
-	maxActive: number;
+	maxActive?: number;
 }
 const IN_FLIGHT = "kind = 'run' AND status IN ('waiting','queued','running','asking')";
 const checkAdmit = (d: ReturnType<typeof stateDb>, g: AdmitGuard) => {
-	const busy = (d.prepare(`SELECT id FROM runs WHERE ${IN_FLIGHT} AND todo = ? ORDER BY started`).all(g.todo) as { id: string }[])
+	const busy = g.todo === undefined ? undefined : (d.prepare(`SELECT id FROM runs WHERE ${IN_FLIGHT} AND todo = ? ORDER BY started`).all(g.todo) as { id: string }[])
 		.find((r) => !g.except.includes(r.id));
 	if (busy) throw new Error(`conflict: todo ${g.todo} already has job ${busy.id}`);
+	if (g.maxActive === undefined) return;
 	const { n } = d.prepare(`SELECT count(*) AS n FROM runs WHERE ${IN_FLIGHT} AND json_extract(record, '$.via') = ?`).get(g.via) as { n: number };
 	if (n >= g.maxActive) throw new Error(`conflict: ${n} of this app's jobs are in flight (limit ${g.maxActive})`);
 };
