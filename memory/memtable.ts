@@ -153,6 +153,14 @@ const citesOf = (db: DatabaseSync, cites: unknown): number[] => {
 	return [...new Set(ids)];
 };
 
+const writeListeners = new Set<(topic: string, version: number) => void>();
+export const onTopicWrite = (fn: (topic: string, version: number) => void): (() => void) => {
+	writeListeners.add(fn);
+	return () => {
+		writeListeners.delete(fn);
+	};
+};
+
 // Append a version. by: a thread id, "max" or "import". A write with no cites is refused unless by is "max" or
 // "import" (a delete may go without: its history stays). base (optional): the version id the writer read (null for a new topic); a different live version is a
 // conflict ({ conflict, version }). Returns { version, topic } or { conflict: true, version }.
@@ -175,7 +183,13 @@ export const writeTopic = (
 	const r = db
 		.prepare(`INSERT INTO memory (topic, text, cites, at, by, "commit", deleted) VALUES (?, ?, ?, ?, ?, ?, ?)`)
 		.run(topic, deleted ? "" : (text ?? ""), JSON.stringify(ids), at, String(by), commit, deleted ? 1 : 0);
-	return { version: Number(r.lastInsertRowid), topic };
+	const version = Number(r.lastInsertRowid);
+	for (const fn of writeListeners) {
+		try {
+			fn(topic, version);
+		} catch {}
+	}
+	return { version, topic };
 };
 export const deleteTopic = (db: DatabaseSync, { topic, cites, by, at }: { topic: unknown; cites?: unknown; by: string | number; at?: number }): WriteTopicResult =>
 	writeTopic(db, { topic, cites, by, at, deleted: true });
