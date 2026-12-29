@@ -25,5 +25,5 @@
 	"workers/jobs.ts": 32,
 	"workers/mountlint-check.ts": 52,
 	"workers/safegit.ts": 340,
-	"workers/sheet.ts": 105
+	"workers/sheet.ts": 45
 }
