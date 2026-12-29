@@ -520,3 +520,259 @@ export function axisTickDays(days: string[], cutE: number, win: number): number[
 export function formatMomentLabel(m: TimewireMoment): string {
   return `${formatIsoDay(m.date)}: ${m.label.toLowerCase()}`
 }
+
+/** Undirected daily base-pair bond between two rendered fibers, preserving directional counts. */
+export type DayBond = {
+  /** Canonical lower thread id. */
+  a: number
+  /** Canonical higher thread id. */
+  b: number
+  day: number
+  /** Messages sent from `a` to `b` on `day`. */
+  ab: number
+  /** Messages sent from `b` to `a` on `day`. */
+  ba: number
+  total: number
+}
+
+/** Aggregate directed thread-to-thread links per day into undirected base-pair bonds sorted strongest-first. */
+export function buildBondsByDay(
+  links: TimewireLink[],
+  fiberById: Map<number, PlacedFiber>,
+): Map<number, DayBond[]> {
+  const byDay = new Map<number, Map<string, DayBond>>()
+  for (const l of links) {
+    if (l.fromKind !== "thread" || typeof l.from !== "number") continue
+    if (l.from === l.to || l.count <= 0) continue
+    if (!fiberById.has(l.from) || !fiberById.has(l.to)) continue
+    const a = Math.min(l.from, l.to)
+    const b = Math.max(l.from, l.to)
+    const key = `${a}:${b}`
+    let dayMap = byDay.get(l.day)
+    if (!dayMap) {
+      dayMap = new Map()
+      byDay.set(l.day, dayMap)
+    }
+    let bond = dayMap.get(key)
+    if (!bond) {
+      bond = { a, b, day: l.day, ab: 0, ba: 0, total: 0 }
+      dayMap.set(key, bond)
+    }
+    if (l.from === a) bond.ab += l.count
+    else bond.ba += l.count
+    bond.total += l.count
+  }
+
+  const result = new Map<number, DayBond[]>()
+  for (const [day, map] of byDay) {
+    const arr = [...map.values()].sort((x, y) => y.total - x.total || x.a - y.a || x.b - y.b)
+    result.set(day, arr)
+  }
+  return result
+}
+
+export type StrandPartnerSummary = {
+  partner: PlacedFiber
+  total: number
+  sent: number
+  received: number
+  activeDays: number
+  firstDay: number
+  lastDay: number
+  peakDay: number
+  peakCount: number
+}
+
+export type StrandDailyInteraction = {
+  day: number
+  activity: number
+  sent: number
+  received: number
+  total: number
+  partnerCount: number
+}
+
+export type StrandDayPartner = {
+  partner: PlacedFiber
+  sent: number
+  received: number
+  total: number
+}
+
+export type StrandAnalysis = {
+  fiber: PlacedFiber
+  partner: PlacedFiber | null
+  partners: StrandPartnerSummary[]
+  partnerIds: Set<number>
+  daily: StrandDailyInteraction[]
+  totalSent: number
+  totalReceived: number
+  activeInteractionDays: number
+  peakInteractionDay: number | null
+  peakInteractionCount: number
+  byDayPartners: Map<number, StrandDayPartner[]>
+}
+
+/** Pure analytical summary of a strand's DNA interactions over time (optionally narrowed to one partner). */
+export function computeStrandAnalysis(
+  fiberId: number,
+  geom: CableGeometry,
+  links: TimewireLink[],
+  totalDays: number,
+  partnerId: number | null = null,
+): StrandAnalysis | null {
+  const fiber = geom.fiberById.get(fiberId)
+  if (!fiber) return null
+  const partner = partnerId != null && partnerId !== fiberId ? (geom.fiberById.get(partnerId) ?? null) : null
+  const D = Math.max(1, totalDays)
+
+  const partnerStats = new Map<
+    number,
+    {
+      partner: PlacedFiber
+      sent: number
+      received: number
+      total: number
+      byDay: Map<number, { sent: number; received: number }>
+    }
+  >()
+  const byDayPartners = new Map<number, Map<number, { partner: PlacedFiber; sent: number; received: number }>>()
+
+  for (const l of links) {
+    if (l.fromKind !== "thread" || typeof l.from !== "number") continue
+    if (l.from === l.to || l.count <= 0) continue
+    if (l.from !== fiberId && l.to !== fiberId) continue
+    const otherId = l.from === fiberId ? l.to : l.from
+    const other = geom.fiberById.get(otherId)
+    if (!other) continue
+    const isSent = l.from === fiberId
+
+    let ps = partnerStats.get(otherId)
+    if (!ps) {
+      ps = { partner: other, sent: 0, received: 0, total: 0, byDay: new Map() }
+      partnerStats.set(otherId, ps)
+    }
+    if (isSent) ps.sent += l.count
+    else ps.received += l.count
+    ps.total += l.count
+    const pDay = ps.byDay.get(l.day) ?? { sent: 0, received: 0 }
+    if (isSent) pDay.sent += l.count
+    else pDay.received += l.count
+    ps.byDay.set(l.day, pDay)
+
+    let dm = byDayPartners.get(l.day)
+    if (!dm) {
+      dm = new Map()
+      byDayPartners.set(l.day, dm)
+    }
+    const entry = dm.get(otherId) ?? { partner: other, sent: 0, received: 0 }
+    if (isSent) entry.sent += l.count
+    else entry.received += l.count
+    dm.set(otherId, entry)
+  }
+
+  const partners: StrandPartnerSummary[] = [...partnerStats.values()]
+    .map((ps) => {
+      let firstDay = D
+      let lastDay = 0
+      let peakDay = 0
+      let peakCount = 0
+      for (const [day, v] of ps.byDay) {
+        const t = v.sent + v.received
+        if (day < firstDay) firstDay = day
+        if (day > lastDay) lastDay = day
+        if (t > peakCount || (t === peakCount && day > peakDay)) {
+          peakCount = t
+          peakDay = day
+        }
+      }
+      return {
+        partner: ps.partner,
+        total: ps.total,
+        sent: ps.sent,
+        received: ps.received,
+        activeDays: ps.byDay.size,
+        firstDay: ps.byDay.size > 0 ? firstDay : fiber.thread.firstDay,
+        lastDay: ps.byDay.size > 0 ? lastDay : fiber.thread.lastDay,
+        peakDay,
+        peakCount,
+      }
+    })
+    .sort((a, b) => b.total - a.total || b.activeDays - a.activeDays || a.partner.thread.id - b.partner.thread.id)
+
+  const partnerIds = new Set<number>(partners.map((p) => p.partner.thread.id))
+  const byDaySorted = new Map<number, StrandDayPartner[]>()
+  for (const [day, dm] of byDayPartners) {
+    byDaySorted.set(
+      day,
+      [...dm.values()]
+        .map((e) => ({ ...e, total: e.sent + e.received }))
+        .sort((a, b) => b.total - a.total || a.partner.thread.id - b.partner.thread.id),
+    )
+  }
+
+  const daily: StrandDailyInteraction[] = []
+  let totalSent = 0
+  let totalReceived = 0
+  let activeInteractionDays = 0
+  let peakInteractionDay: number | null = null
+  let peakInteractionCount = 0
+
+  for (let d = 0; d < D; d++) {
+    const activity = rawCountAt(fiber.thread, d)
+    const entries = byDaySorted.get(d) ?? []
+    const scoped = partner ? entries.filter((e) => e.partner.thread.id === partner.thread.id) : entries
+    let sent = 0
+    let received = 0
+    for (const e of scoped) {
+      sent += e.sent
+      received += e.received
+    }
+    const total = sent + received
+    totalSent += sent
+    totalReceived += received
+    if (total > 0) {
+      activeInteractionDays++
+      if (total > peakInteractionCount || (total === peakInteractionCount && (peakInteractionDay == null || d > peakInteractionDay))) {
+        peakInteractionCount = total
+        peakInteractionDay = d
+      }
+    }
+    daily.push({
+      day: d,
+      activity,
+      sent,
+      received,
+      total,
+      partnerCount: scoped.length,
+    })
+  }
+
+  return {
+    fiber,
+    partner,
+    partners,
+    partnerIds,
+    daily,
+    totalSent,
+    totalReceived,
+    activeInteractionDays,
+    peakInteractionDay,
+    peakInteractionCount,
+    byDayPartners: byDaySorted,
+  }
+}
+
+/** Antiparallel 3D double-helix coordinates (y, z) for a focused DNA strand pair (slot 0 vs slot 1). */
+export function doubleHelixPosition(
+  slot: 0 | 1,
+  d: number,
+  lay: number,
+  radius = 0.34,
+  roll = 0,
+): [number, number] {
+  // Smooth helical twist along time; even at lay=0 keep a gentle ladder separation.
+  const omega = 0.22 + lay * 0.55
+  const angle = roll + d * omega + (slot === 1 ? Math.PI : 0)
+  return [radius * Math.cos(angle), radius * Math.sin(angle)]
+}
