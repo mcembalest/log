@@ -345,6 +345,11 @@ describe(".github/workflows/public.yml", () => {
 			for (const step of work) assert.ok(step.includes(rest), step);
 			assert.ok(work[3].includes(`run: bash scripts/check-public.sh ${job}\n`));
 		}
+		// Every shard from 1 to the total runs, so no suite is left out.
+		const shards = [...jobs["node-tests"].match(/^ {8}shard: \[(.+)\]$/m)![1].matchAll(/'(\d+)\/(\d+)'/g)].map((m) => [Number(m[1]), Number(m[2])]);
+		assert.deepEqual(shards, shards.map((_, i) => [i + 1, shards.length]));
+		assert.ok(shards.length > 0 && jobs["node-tests"].includes("NODE_TEST_SHARD: ${{ matrix.shard }}\n"));
+		assert.match(readFileSync(join(ROOT, "scripts/check-public.sh"), "utf8"), /--test-shard=\$NODE_TEST_SHARD/);
 		for (const mode of ["docs-prose", "docs-diagram-asset", "full", "", "surprise"]) {
 			const run = spawnSync("bash", ["-c", `bash() { echo "$*"; }\n${script(steps("docs-web").at(-1)!)}`], { encoding: "utf8", env: { ...process.env, MODE: mode } });
 			assert.equal(run.stdout.trim(), `scripts/check-public.sh ${mode.startsWith("docs-") ? mode : "docs-web"}`);
