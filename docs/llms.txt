@@ -1,6 +1,6 @@
 # Log
 
-> Log is a multithread system.
+> Log is a multithread system for working with AI across devices and accounts.
 
 ## Overview
 

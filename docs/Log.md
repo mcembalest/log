@@ -1,36 +1,52 @@
 # Log
 
-<img alt="One human across personal devices reaching Log through the web UI over a private network or through authorized MCP clients; inside Log, chronological thread histories branch from Main into recursive directory-like rooms and file-backed artifact threads paired with honed artifact snapshots, connected by typed mail, while Rex runs single, parallel and dependent workers in a shared layer below the threads and returns each result to the thread that asked" src="../web/src/components/teach/thread-map.svg">
+<img alt="One person, multiple devices and AI clients reaching Log through the web and MCP. Main chat branches into nested rooms and artifact threads, with shared worker sessions underneath and results returning to their threads." src="../web/src/components/teach/thread-map.svg">
+
+## Connecting accounts and devices
+
+The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host.
+
+Models and harnesses determine how agents run; accounts and payers determine what access and billing are available. Automatic recovery checks the authorized route before switching.
+
+With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions.
 
 ## Rooms and threads
 
 Main chat is the outer room. All other rooms are inside it.
 
-An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.
+Artifacts live in rooms as files live in folders; rooms are recursive. An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.
 
-Third-person mail is when Log reaches into an artifact thread and drops a message from itself.
+Threads can send messages to each other. A message can wake a thread or wait for its next turn.
 
 ## History and memory
 
-Solid history, liquid agent. Log accumulates context on disk.
+Log accumulates context on disk. The history persists independently of the agent working with it: solid history, liquid agent.
 
-Active context is short-term working memory; Memory is long-term memory and file curation on disk. Log’s historical capture is passive and accurate; organizing the stuff we care about on disk is more active and selective.
+Active context is short-term working memory; Memory is long-term memory and file curation on disk. Historical capture is passive and accurate; organizing what matters on disk is more active and selective.
+
+The library keeps reference material available to the threads that need it.
 
 ## Code Mode
 
-Code Mode treats code as possible actions: connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.
+Code Mode makes code the connective tissue between an agent's thoughts. It keeps processing out of context until a model needs to make the next judgment itself.
 
-Code Mode keeps processing out of context until a model needs to make the next judgment itself. If it already knows the known unknowns, it can express them in code. Each step in a sequence of actions, whether from a model or a machine or both, can scale its speed, spend and sophistication.
+A sequence of actions can involve a model, a machine, or both. Each step can scale in speed, spend and sophistication.
 
 ## Work and decisions
 
-A thread harness aims to be efficient yet observant and recollective. These goals are in tension: stay cost-conscious while investing where returns compound.
+Todos track the work and decisions associated with threads. Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement.
 
-Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement.
+## Workers and the multiplexer
+
+A thread can delegate work without losing focus on its own goals. The multiplexer runs work across available machines, with results recorded against the originating work.
+
+Workers can run in parallel or wait for the results of other workers. Their model, account and execution host can be chosen separately.
 
 ## Configuration and extensions
 
 Log = f(config). A design system driven by centralized config includes colors, fonts, and ways of arranging things spatially.
+
+Configuration defines how an instance runs, independently of its stored history. Plugins extend what Log can do; configuration determines which extensions are enabled.
 
 ## Running your own
 
