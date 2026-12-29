@@ -126,6 +126,7 @@ export function BoundaryCardView({
     artifactId: card.artifactId,
     roomId: canZoom ? card.roomId : undefined,
     roomTitle: card.roomTitle,
+    inRoomId: mode === "room" ? card.roomId : undefined,
     pr: card.pr,
     reviewPath: card.reviewPath,
     todoId: card.todoId,

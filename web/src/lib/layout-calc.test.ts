@@ -178,4 +178,66 @@ describe("Calculus of Interfaces — softened sigmoid & gradient descent", () =>
     )
     expect(env.laneGap).toBeCloseTo(12, 2)
   })
+
+  test("visual.geometry.* continuous config inputs differentiate cleanly and stay proven across configured ranges", () => {
+    // Past maxBoardW cap at W=2000: ∂laneWidth/∂maxBoardW = 1/4 in 4-col mode
+    const dBoard = evalDual(
+      LOG_LAYOUT_IR,
+      { W: 2000, H: 900, scale: 1, maxLanes: 4, minLaneW: 240, laneGap: 12, maxBoardW: 1440, railW: 76 },
+      "maxBoardW",
+    )
+    expect(dBoard.cols[0]).toBe(4)
+    expect(dBoard.laneWidth[1]).toBeCloseTo(0.25, 10)
+
+    // Uncapped desktop at W=1300: widening railW reduces laneWidth by -1/4
+    const dRail = evalDual(
+      LOG_LAYOUT_IR,
+      { W: 1300, H: 900, scale: 1, maxLanes: 4, minLaneW: 240, laneGap: 12, maxBoardW: 1440, railW: 76 },
+      "railW",
+    )
+    expect(dRail.cols[0]).toBe(4)
+    expect(dRail.laneWidth[1]).toBeCloseTo(-0.25, 10)
+
+    // Wide chat at W=2200: ∂chatInnerW/∂maxChatW = 1
+    const dChat = evalDual(
+      LOG_LAYOUT_IR,
+      { W: 2200, H: 900, scale: 1, maxLanes: 3, maxChatW: 1600, railW: 76 },
+      "maxChatW",
+    )
+    expect(dChat.chatInnerW[1]).toBeCloseTo(1, 10)
+
+    // evalLogLayout honors geometry overrides cleanly (including flush laneGap=0)
+    const custom = evalLogLayout({
+      W: 1800,
+      H: 900,
+      scale: 1,
+      showFourthLane: true,
+      geometry: { minLaneW: 200, laneGap: 0, maxBoardW: 1600, maxChatW: 1400, railW: 96 },
+    })
+    expect(custom.railW).toBe(96)
+    expect(custom.laneGap).toBe(0)
+    expect(custom.boardInnerW).toBe(1600)
+    expect(custom.cols).toBe(4)
+    expect(custom.laneWidth).toBeCloseTo(400, 6)
+
+    // Interval proofs hold across continuous 9D visual.geometry.* parameter ranges
+    const fullBox: Box = {
+      W: [360, 2560],
+      H: [480, 1600],
+      scale: [0.85, 1.2],
+      maxLanes: [4, 4],
+      minLaneW: [180, 260],
+      laneGap: [0, 24],
+      maxBoardW: [960, 2000],
+      maxChatW: [960, 2000],
+      railW: [48, 120],
+    }
+    expect(proveInvariant(LOG_LAYOUT_IR, fullBox, "overflowSlack").status).toBe("proven")
+    expect(proveInvariant(LOG_LAYOUT_IR, fullBox, "laneSlack").status).toBe("proven")
+
+    // On desktop W >= 641, wider minLaneW up to 320px at 1.2x scale is also proven squeeze-free
+    const desktopBox: Box = { ...fullBox, W: [641, 2560], minLaneW: [200, 320] }
+    expect(proveInvariant(LOG_LAYOUT_IR, desktopBox, "overflowSlack").status).toBe("proven")
+    expect(proveInvariant(LOG_LAYOUT_IR, desktopBox, "laneSlack").status).toBe("proven")
+  })
 })

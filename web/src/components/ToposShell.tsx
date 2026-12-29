@@ -266,7 +266,7 @@ export function ToposShell({
       data-topos-tab={face === "topos" ? tab : undefined}
     >
       {face === "todos" ? (
-        <div className="mx-auto w-full max-w-[1440px]">
+        <div className="mx-auto w-full max-w-[var(--visual-max-board-w,1440px)]">
           <TodosBoundaryBoard
             todos={todos}
             live={todosLive}

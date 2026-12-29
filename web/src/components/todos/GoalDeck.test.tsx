@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
-import { GoalDeck } from "@/components/todos/GoalDeck"
+import { buildFallbackLinks, GoalDeck } from "@/components/todos/GoalDeck"
 import {
   advanceBoundaryTarget,
   filterCardsByScope,
@@ -209,5 +209,42 @@ describe("GoalDeck UI", () => {
     expect(html).toContain("Austria Plan")
     expect(html).toContain("PR #171")
     expect(html).not.toContain("·")
+  })
+
+  test("buildFallbackLinks deduplicates server links with hash against fallback targets and drops self-room board pill", () => {
+    const deduped = buildFallbackLinks({
+      links: [
+        { kind: "thread", label: "Codemode", targetId: 267519, hash: "#artifact/267519" },
+        { kind: "artifact", label: "Paper Draft", targetId: 391001, hash: "#artifact/391001" },
+        { kind: "room_todos", label: "Codemode board", targetId: 267519, hash: "#todos/room/267519" },
+        { kind: "room_topos", label: "Codemode map", targetId: 267519, hash: "#topos/room/267519" },
+      ],
+      ownerId: 267519,
+      ownerLabel: "Codemode",
+      artifactId: 391001,
+      artifactTitle: "Paper Draft",
+      roomId: 267519,
+      roomTitle: "Codemode",
+    })
+    expect(deduped.filter((l) => l.kind === "thread")).toHaveLength(1)
+    expect(deduped.filter((l) => l.kind === "artifact")).toHaveLength(1)
+    expect(deduped.filter((l) => l.kind === "room_todos")).toHaveLength(1)
+    expect(deduped.filter((l) => l.kind === "room_topos")).toHaveLength(1)
+
+    const insideRoom = buildFallbackLinks({
+      links: [
+        { kind: "thread", label: "Graceland", targetId: 289677, hash: "#artifact/289677" },
+        { kind: "room_todos", label: "Graceland board", targetId: 289677, hash: "#todos/room/289677" },
+        { kind: "room_topos", label: "Graceland map", targetId: 289677, hash: "#topos/room/289677" },
+      ],
+      ownerId: 289677,
+      ownerLabel: "Graceland",
+      roomId: 289677,
+      roomTitle: "Graceland",
+      inRoomId: 289677,
+    })
+    expect(insideRoom.filter((l) => l.kind === "room_todos")).toHaveLength(0)
+    expect(insideRoom.filter((l) => l.kind === "thread")).toHaveLength(1)
+    expect(insideRoom.filter((l) => l.kind === "room_topos")).toHaveLength(1)
   })
 })
