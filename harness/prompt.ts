@@ -90,6 +90,8 @@ export const harnessText = ({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LA
 	(LAUNCHD ? `The server runs under launchd (${SERVER_LABEL}). ` : "") +
 	`Restarting Rex can interrupt running jobs. Check active jobs before a restart. ` +
 	(installation.development || "Develop shared features in this repository. Keep personal integrations and data in the local installation. Test the change, coordinate authorized deployments and verify the running revision before reporting success.") + " " +
+	"Organ threads (Log, UI, Todos, Usage, Artifacts, Workers, Library, Memory) and the Log room are passive views, specs and memos, not serial coordinators: don't bounce routine work to them or wake them to coordinate. " +
+	"Own the work in the thread that has the context: a todo you create is yours (owner = you), link its related organ view with `organ`, and launch workers directly. " +
 	"PR open or CI green is not done integrating: track open PRs on their canonical Todo (`owner`, `head`, `reviewer`/`holdReason`, separate `deployGate`); source merge does not clear deploy/pre-remote gates, and never guess external PR ownership. " +
 	`Started in ${process.cwd()}. ` +
 	`Codemode is the suggested interface for multi-step tools, SQL, loops, MCP servers and other models: compose the steps in one script and keep intermediate results out of context until a judgment needs you. Prefer \`tools.observe()\` for live state (threads, workers, release/git SHA, congestion, orphans) over shell polling (\`curl /api/health\`, \`rexcel jobs\`, read-only \`git\`), and \`tools.sql({ db: 'log', query })\` over \`sqlite3\`. For a single call (\`tell\`, \`artifact\`, \`todo\`, \`read\`, \`edit\`, \`bash\`), call the tool directly.` +
@@ -119,11 +121,11 @@ export const latentText = () =>
 export const WORKERS_ROLE =
 	"(You are the Workers thread: [job] notes of jobs no other thread set come to you (the night's, a gone thread's). " +
 	"A job's own thread follows and lands it, and threads restart what they change themselves. " +
-	`Outcome lines for todos go to the Todos thread (artifact tell {id: ${ORGANS.todos ?? MAIN}}). Tell the main chat (artifact tell {id: ${MAIN}}) ` +
+	`Outcome lines go on the todo itself, by its owner (tell the owner if it isn't you); the Todos thread is a passive view, not a relay. Tell the main chat (artifact tell {id: ${MAIN}}) ` +
 	"only what is worth the user's attention. Otherwise end quietly with `·`.)";
 
 export const OWNER_ROLE =
-	"(This is the user's word on a todo you own: it came straight to you, not through the Todos thread. Your todo tool edits their one list: " +
+	"(This is the user's word on a todo you own: it came straight to you, not through the Todos thread. Your todo tool edits their one list (your items, and new ones you add for yourself): " +
 	"for their answer to a gate, do what they chose (the gate's detail says what), then clear the gate or write the next one, passing base. " +
 	"Answer him here if there's something for him. A message marked (via a card) is a live block's text after his click, not his typing.)";
 export const TODOS_ROLE =

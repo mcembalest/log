@@ -42,7 +42,7 @@ const formatPrTags = (t: TodoItem): string => {
 // (all = true shows every item as the whole list). Dropped ids (changed but gone) are named in one line.
 const renderList = (items: TodoItem[], changed: string[], all?: boolean): string => {
 	const mark: Record<TodoStatus, string> = { pending: "[ ]", active: "[>]", done: "[x]" };
-	const line = (t: TodoItem) => `${mark[t.status]} ${t.id}. ${t.text}${t.disposition === "wont_do" ? " (won't do)" : ""}${t.who === "max" ? " (the user's)" : ""}${t.due ? ` (due ${t.due})` : ""}${t.priority ? " (priority)" : ""}${t.boundary === "pinned" ? " (pinned)" : t.boundary === "interior" ? " (interior)" : ""}${t.someday ? " (someday)" : ""}${t.cap ? ` (cap $${t.cap})` : ""}${t.waits ? ` (waits on ${t.waits})` : ""}${t.retry ? ` (try ${t.retry.n}: ${t.retry.why})` : ""}${formatPrTags(t)}${t.gate ? ` (gate: ${t.gate}${t.choices ? `: ${t.choices.join(" / ")}` : ""})` : ""}`;
+	const line = (t: TodoItem) => `${mark[t.status]} ${t.id}. ${t.text}${t.disposition === "wont_do" ? " (won't do)" : ""}${t.who === "max" ? " (the user's)" : ""}${t.organ != null ? ` (organ ${t.organ})` : ""}${t.due ? ` (due ${t.due})` : ""}${t.priority ? " (priority)" : ""}${t.boundary === "pinned" ? " (pinned)" : t.boundary === "interior" ? " (interior)" : ""}${t.someday ? " (someday)" : ""}${t.cap ? ` (cap $${t.cap})` : ""}${t.waits ? ` (waits on ${t.waits})` : ""}${t.retry ? ` (try ${t.retry.n}: ${t.retry.why})` : ""}${formatPrTags(t)}${t.gate ? ` (gate: ${t.gate}${t.choices ? `: ${t.choices.join(" / ")}` : ""})` : ""}`;
 	if (all) return items.map(line).join("\n") || "Todo list cleared.";
 	const ids = new Set(changed);
 	const byId = new Map(items.map((t) => [t.id, t]));
@@ -62,9 +62,11 @@ const renderList = (items: TodoItem[], changed: string[], all?: boolean): string
 export const TODO_INSTRUCTIONS =
 	"Optional per-item fields:\n" +
 	"- parent: parent todo id; next: short next step; worker: worker cel name; waits: todo id this waits on (skips stall timer).\n" +
-	"- owner: thread id or 'main' (defaults to creator; tell the owner—never gate or set jobs for a todo you don't own).\n" +
+	"- owner: thread id or 'main' (defaults to creator; tell the owner—never gate or set jobs for a todo you don't own). Own routine work yourself: owner = you, and launch workers directly.\n" +
+	"- organ: the related organ view (thread id or role, e.g. 'ui', 'usage'; null clears). A passive link so that view shows the todo; it never makes the organ thread the owner or coordinator. Organ threads (Log, UI, Todos, Usage, Artifacts, Workers, Library, Memory) and the Log room are views/specs/memos: don't bounce work to them.\n" +
+	"- A thread that owns todos on the user's list may add its own: set: [{id: <new id>, text, status, organ?}] (owner is always the caller).\n" +
 	"- gate: approval needed from the user; choices: e.g. ['Keep', 'Discard'] (each becomes a button); detail: markdown context (what is decided and why now, choices and where they lead, your pick, where to read more; kept until replaced).\n" +
-	"- Blocked user items (standing rule e395344): any blocked item that actually needs the user (from Usage, Workers, PRs, or any thread) must open a Todo gate (gate + choices + detail) on the owner's todo — or ask Todos to open/route one — never leave a user blocker stranded in another modal or thread.\n" +
+	"- Blocked user items (standing rule e395344): any blocked item that actually needs the user (from Usage, Workers, PRs, or any thread) must open a Todo gate (gate + choices + detail) on the owner's todo (your own, created if needed) — never leave a user blocker stranded in another modal or thread.\n" +
 	"- outcome: one plain sentence when done/progressing (what was done and where, e.g. commit hash); who: 'max' | 'log'; due: YYYY-MM-DD; someday: true (folded under Quiet); priority: true (the user's tap only, preserve it); disposition: 'done' | 'wont_do' (on done items); boundary: 'pinned' | 'interior' (user boundary override; null clears).\n" +
 	"- Weekly review: reviewed: true (stamps time, skips next 7d); review: [ids] on weekly review gate (the user answers keep/someday/drop).\n" +
 	"- Cost gate ($100 auto-opened by server as 'Still worth it?' Keep going / Cap at $N / Stop): Keep going -> drop gate; Cap -> drop gate + cap: N (0 clears); Stop -> stop work and close with outcome.\n" +
@@ -122,7 +124,7 @@ export const todoTool = defineTool({
 	description:
 		"Read or patch the todo list shown at the top of Log (use for 3+ step work). Bare call lists open items + done count (done: true shows all). " +
 		"Prefer patches: set: [{id, ...fields}] (null removes a field; unknown id appends with text+status) and drop: [ids]; pass base revision to avoid races. " +
-		"Key fields: status (pending|active|done), next, owner, gate, choices, detail (with every gate), outcome, who (max|log), due (YYYY-MM-DD), parent, waits, someday. " +
+		"Key fields: status (pending|active|done), next, owner (default you: own routine work and launch workers directly), organ (related passive organ view, never the owner), gate, choices, detail (with every gate), outcome, who (max|log), due (YYYY-MM-DD), parent, waits, someday. " +
 		"Commits for a todo end with trailer 'Todo: <id>'. For full field/cost-gate/review/retry rules, call describeNamespace('log_todos') in codemode.",
 	parameters: {
 		type: "object",
@@ -162,6 +164,7 @@ export const todoTool = defineTool({
 						priority: { type: "boolean", description: "true: the user starred this as high priority (floats to Today / top of Log's move; cleared when done)" },
 						reviewed: { type: "boolean", description: "true: the weekly review covered it just now" },
 						review: { type: "array", items: { type: "string" }, description: "On the weekly review gate: the ids it asks keep / someday / drop about" },
+						organ: { anyOf: [{ type: "string" }, { type: "number" }, { type: "null" }], description: "The related organ view (thread id or role like \"ui\"): a passive link, never the owner or coordinator; null clears" },
 						owner: { type: "string", description: "The thread that answers for this todo: a thread id, or \"main\" for the main chat. Defaults to the thread that creates it. Tell the owner; don't gate or set jobs for a todo you don't own." },
 						cap: { type: "number", description: "Dollars: after the user's \"Cap at $N\" on a cost gate, N; 0 clears it" },
 						prs: {
@@ -222,10 +225,18 @@ export const todoTool = defineTool({
 		// Any other thread that owns todos on the user's list edits those, and only those, in place (set / drop by id).
 		const owner = privatePlan(api.conversationId) && sharedList.ownedBy(api.conversationId);
 		if (owner) {
+			// A new id (not on the user's list) with text and status is a todo this thread creates for itself.
+			const shared = sharedList.ids();
+			const fresh = new Set((args.set ?? []).filter((t) => t && !shared.has(String(t.id ?? "")) && String(t.text ?? "").trim() && t.status).map((t) => String(t.id)));
 			const named = [...(args.set ?? []).map((t) => String(t?.id ?? "")), ...(args.drop ?? []).map(String)];
-			const not = named.filter((id) => !owner.has(id));
+			const not = named.filter((id) => !owner.has(id) && !(fresh.has(id) && !(args.drop ?? []).map(String).includes(id)));
 			if (args.items != null || not.length)
-				return { output: [{ type: "text", text: `Refused: this thread changes only the todos it owns on the user's list (${[...owner].join(", ") || "none"}), by set or drop. ${not.length ? `${not.join(", ")} ${not.length > 1 ? "aren't" : "isn't"} yours: tell the owner, or ask Todos (${ORGANS.todos ?? MAIN}) for a new one.` : "Send set: [{id, ...fields}]."}` }] };
+				return { output: [{ type: "text", text: `Refused: this thread changes only the todos it owns on the user's list (${[...owner].join(", ") || "none"}), by set or drop. ${not.length ? `${not.join(", ")} ${not.length > 1 ? "aren't" : "isn't"} yours: tell the owner, or add your own with a new id (set: [{id, text, status, organ?}]).` : "Send set: [{id, ...fields}]."}` }] };
+			const caller = Number(api.conversationId);
+			const elsewhere = (args.set ?? []).filter((t) => fresh.has(String(t.id)) && t.owner != null && String(t.owner) !== String(caller));
+			if (elsewhere.length)
+				return { output: [{ type: "text", text: `Refused: a todo this thread adds is its own (${elsewhere.map((t) => String(t.id)).join(", ")}): drop owner, or tell that thread to add it. Link a related organ view with organ.` }] };
+			args.set = (args.set ?? []).map((t) => (fresh.has(String(t.id)) ? { ...t, owner: caller } : t));
 		}
 		const listOf = (): ConversationId => (owner && sharedList.root !== undefined ? sharedList.root : listOwner(api.conversationId));
 		if (args.items == null && !patch) {
@@ -246,11 +257,11 @@ export const todoTool = defineTool({
 		const stray = owner ? [] : strayCopy(api.conversationId, touchedItems);
 		if (stray.length >= 3)
 			return {
-				output: [{ type: "text", text: `Refused: this thread's todo tool keeps only its own plan, not the user's list (${stray.slice(0, 5).join(", ")}${stray.length > 5 ? ", ..." : ""} are on the user's list). To change the user's list, tell the Todos thread: artifact tell {id: ${ORGANS.todos ?? MAIN}, text}.` }],
+				output: [{ type: "text", text: `Refused: this thread's todo tool keeps only its own plan, not the user's list (${stray.slice(0, 5).join(", ")}${stray.length > 5 ? ", ..." : ""} are on the user's list). To change the user's list, tell the todo's owner or the main chat (artifact tell {id: ${MAIN}, text}); the Todos thread (${ORGANS.todos ?? MAIN}) is a passive view.` }],
 			};
 		if (!owner && strayGates(api.conversationId, touchedItems).length)
 			return {
-				output: [{ type: "text", text: `Refused: gates and the user's moves go on the user's list, which this thread can't write. Tell the Todos thread: artifact tell {id: ${ORGANS.todos ?? MAIN}, text}, with the gate, choices and detail, and it adds it.` }],
+				output: [{ type: "text", text: `Refused: gates and the user's moves go on the user's list, which this thread can't write. Put the gate on a todo you own, or tell the main chat (artifact tell {id: ${MAIN}, text}) with the gate, choices and detail; the Todos thread (${ORGANS.todos ?? MAIN}) is a passive view.` }],
 			};
 		let items: TodoItem[] = [];
 		let changed: string[] = [];
@@ -259,6 +270,7 @@ export const todoTool = defineTool({
 		let stale: string[] = [];
 		let gone: TodoItem[] = [];
 		let bad: string | undefined;
+		let taken: string | undefined;
 		await api.commit(async (tx) => {
 			const doc = await tx.doc(Todos, listOf());
 			const old: TodoItem[] = doc.items ?? [];
@@ -279,10 +291,13 @@ export const todoTool = defineTool({
 					if (fields.disposition === null) item.disposition = null;
 					if (fields.boundary === null) item.boundary = null;
 					if (fields.scope === null) item.scope = null;
+					if (fields.organ === null) item.organ = null;
 					if (fields.reviewDismissedAt === null) item.reviewDismissedAt = null;
 					// Clearing a gate in patch mode drops the old gate's detail (matching merge's whole-list rule) unless a new detail was explicitly sent.
 					if ((fields.gate === null || fields.gate === "") && !("detail" in fields)) delete item.detail;
 					if (!byId.has(id) && (!String(item.text ?? "").trim() || !item.status)) return void (bad = id);
+					// An owner thread's new id that turned out to be taken (someone else's item) is refused, not merged.
+					if (owner && byId.has(id) && !owner.has(id)) return void (taken = id);
 					built.push(item as TodoInput);
 				}
 				const done = new Map(merge(old, built, Date.now(), api.conversationId).map((t) => [t.id, t]));
@@ -310,6 +325,7 @@ export const todoTool = defineTool({
 			doc.rev = rev;
 			doc.revs = revs;
 		}, context);
+		if (taken) return { output: [{ type: "text", text: `Refused: ${taken} is already on the user's list and isn't yours; pick a new id.` }] };
 		if (bad) return { output: [{ type: "text", text: `Refused: ${bad} is not on the list; a new item needs text and status.` }] };
 		if (stale.length)
 			return {

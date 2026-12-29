@@ -1345,6 +1345,7 @@ const serve = async (req, res) => {
 		const result = await dispatchFeedback(JSON.parse((await body(req)) || "{}"), {
 			root, room: ORGANS.room ?? MAIN, ctx, sender: senderScope(req),
 			home, indexMode: conf("threads.feedbackIndex", home) === "passive" ? "passive" : "copy",
+			organs: ORGAN_THREADS, organMode: conf("threads.organFeedback", home) === "direct" ? "direct" : "main",
 			title: (id) => artifacts.title(id),
 			find: (id) => harness.conversation(id as typeof root.id, ctx).catch(() => undefined),
 		});
