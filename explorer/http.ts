@@ -5,6 +5,7 @@
 import { explorer, explorerNode } from "./api.ts";
 import { explorerThreads } from "./threads.ts";
 import { sheaf, SheafRoomNotFoundError, subsiteOf } from "./sheaf.ts";
+import { timewire } from "./timewire.ts";
 import { parseTimeWindow, queryTimeWindow, TimeWindowError } from "./time-window.ts";
 import { services } from "../server/services.ts";
 import { uiStudio } from "../server/ui-studio.ts";
@@ -204,6 +205,32 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 					room,
 					buckets: win.buckets,
 					...(win.explicit ? { since: win.since, until: win.until } : {}),
+				}),
+			);
+			res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
+			return c.json(req, res, value), true;
+		} catch (e: unknown) {
+			if (e instanceof SheafRoomNotFoundError) {
+				res.writeHead(404, { "content-type": "application/json" }).end(JSON.stringify({ error: "unknown_room", roomId: e.roomId }));
+				return true;
+			}
+			throw e;
+		}
+	}
+	if (p === "/api/explorer/timewire") {
+		const roomParsed = parseRoom(url);
+		if (!roomParsed.ok) return bad(res, roomParsed.error);
+		const room = roomParsed.room;
+		const key = room !== undefined ? `timewire:r${room}` : "timewire:all";
+		try {
+			const { value, state, ms } = await swr(key, 15_000, fresh, () =>
+				timewire({
+					dbPath: c.dbPath,
+					home: c.home,
+					rooms: c.rooms(),
+					items: c.items(),
+					root: c.root,
+					room,
 				}),
 			);
 			res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
