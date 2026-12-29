@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { classifyChanges, classifyRange, parseRawDiff, type ChangeEntry } from "./change-scope.ts";
@@ -92,6 +92,18 @@ describe("change scope policy", () => {
 		for (const raw of ["garbage\0", ":100644 100644 a b M\0", ":100644 100644 aa bb M\0README.md", ":100644 100644 aa bb m\0README.md\0"]) assert.throws(() => parseRawDiff(Buffer.from(raw)));
 	});
 });
+
+type Ran = { status: number | null; stdout: string; stderr: string };
+const run = (cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) =>
+	new Promise<Ran>((resolve, reject) => {
+		const child = spawn(cmd, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+		let stdout = "";
+		let stderr = "";
+		child.stdout.setEncoding("utf8").on("data", (s) => (stdout += s));
+		child.stderr.setEncoding("utf8").on("data", (s) => (stderr += s));
+		child.on("error", reject);
+		child.on("close", (status) => resolve({ status, stdout, stderr }));
+	});
 
 /** A repo holding this checkout's tracked and new files, committed on main, with full history. */
 function repoCopy(): { dir: string; repo: string; base: string } {
@@ -197,61 +209,101 @@ describe("change scope over real git history", () => {
 		assert.match(classifyRange(shallow, base, moved).reason, /shallow/);
 	});
 
-	test("check-public.sh auto lands real docs edits on the fast path and everything else on the full one", (t) => {
+	// Every case runs the real script in its own copy of the repo, so the cases run at the same time.
+	test("check-public.sh auto lands real docs edits on the fast path and everything else on the full one", { concurrency: Math.min(4, availableParallelism()) }, async (t) => {
 		const { dir, repo, base } = repoCopy();
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
 		// Reuse the locked compiler in this throwaway checkout. Installs and web builds here are stubs.
 		symlinkSync(join(ROOT, "web/node_modules"), join(repo, "web/node_modules"), "dir");
 		const bin = join(dir, "bin");
-		const log = join(dir, "steps.log");
 		mkdirSync(bin);
 		const realBun = execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim();
 		writeFileSync(
 			join(bin, "bun"),
-			`#!/bin/sh\necho "$(basename "$PWD"): $*" >> '${log}'\ncase "$*" in\n\tinstall*|"run build"|"run check") exit 0 ;;\n\t"test scripts/docs/"|"run docs:check"|"run test:inventory"|scripts/*) exec '${realBun}' "$@" ;;\n\ttest*) exit 0 ;;\n\t*) exec '${realBun}' "$@" ;;\nesac\n`,
+			`#!/bin/sh\necho "$(basename "$PWD"): $*" >> "$STEPS_LOG"\ncase "$*" in\n\tinstall*|"run build"|"run check") exit 0 ;;\n\t"test scripts/docs/"|"run docs:check"|"run test:inventory"|scripts/*) exec '${realBun}' "$@" ;;\n\ttest*) exit 0 ;;\n\t*) exec '${realBun}' "$@" ;;\nesac\n`,
 		);
-		for (const stub of ["node", "python3"]) writeFileSync(join(bin, stub), `#!/bin/sh\necho "${stub}: $*" >> '${log}'\n`);
+		for (const stub of ["node", "python3"]) writeFileSync(join(bin, stub), `#!/bin/sh\necho "${stub}: $*" >> "$STEPS_LOG"\n`);
 		for (const f of ["bun", "node", "python3"]) chmodSync(join(bin, f), 0o755);
-		const auto = (...refs: string[]) => {
-			writeFileSync(log, "");
-			// node:test marks its children; the nested suite must run as its own.
-			const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, NODE_TEST_CONTEXT: undefined };
-			const r = spawnSync("bash", ["scripts/check-public.sh", "auto", ...refs], { cwd: repo, encoding: "utf8", env });
-			return { ...r, steps: readFileSync(log, "utf8") };
+
+		type Case = { repo: string; build: () => Promise<Ran>; auto: (...refs: string[]) => Promise<Ran & { steps: string }> };
+		const cases: Promise<void>[] = [];
+		const scenario = (name: string, body: (c: Case) => Promise<void>) => {
+			cases.push(
+				t.test(name, async () => {
+					const own = mkdtempSync(join(dir, "case-"));
+					const copy = join(own, "repo");
+					const log = join(own, "steps.log");
+					cpSync(repo, copy, { recursive: true, verbatimSymlinks: true });
+					// node:test marks its children; the nested suite must run as its own.
+					const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, STEPS_LOG: log, NODE_TEST_CONTEXT: undefined };
+					await body({
+						repo: copy,
+						build: async () => {
+							const r = await run(realBun, ["scripts/build-docs.ts"], copy, process.env);
+							assert.equal(r.status, 0, r.stdout + r.stderr);
+							return r;
+						},
+						auto: async (...refs) => {
+							writeFileSync(log, "");
+							const r = await run("bash", ["scripts/check-public.sh", "auto", ...refs], copy, env);
+							return { ...r, steps: readFileSync(log, "utf8") };
+						},
+					});
+				}),
+			);
 		};
 		const HEAVY = /test-concurrency|check-startup|run check\b/;
-
 		// Edits anchor on structure the docs build requires, never on wording: docs-only changes skip this suite in CI.
-		replaceIn(repo, "README.md", '<img alt="', '<img alt="Synthetic fixture: ');
-		execFileSync(realBun, ["scripts/build-docs.ts"], { cwd: repo, stdio: "ignore" });
-		const proseHead = commit(repo);
-		const prose = auto(base, "HEAD");
-		assert.equal(prose.status, 0, prose.stdout + prose.stderr);
-		assert.match(prose.stdout, /Landing receipt: result=ok scope=docs-prose files=2 /);
-		assert.ok(prose.stdout.includes(`head=${proseHead}`));
-		assert.match(prose.steps, /run docs:check[^]*run test:inventory[^]*test scripts\/docs\//);
-		assert.doesNotMatch(prose.steps, HEAVY);
-		assert.doesNotMatch(prose.steps, /install|run build/);
+		const proseEdit = (at: string) => replaceIn(at, "README.md", '<img alt="', '<img alt="Synthetic fixture: ');
+		const templateEdit = (at: string) => replaceIn(at, TEMPLATE, "</text>", "s</text>");
 
-		replaceIn(repo, TEMPLATE, "</text>", "s</text>");
-		const stale = (commit(repo), auto(base));
-		assert.notEqual(stale.status, 0, "a template edit without its generated files must fail docs:check");
-		assert.doesNotMatch(stale.stdout, /Landing receipt/);
-		execFileSync(realBun, ["scripts/build-docs.ts"], { cwd: repo, stdio: "ignore" });
-		commit(repo);
-		const diagram = auto(base);
-		assert.equal(diagram.status, 0, diagram.stdout + diagram.stderr);
-		assert.match(diagram.stdout, /Landing receipt: result=ok scope=docs-diagram-asset /);
-		assert.match(diagram.steps, /web: install --frozen-lockfile --ignore-scripts\nweb: run build/);
-		assert.doesNotMatch(diagram.steps, HEAVY);
-
-		for (const refs of [["no-such-ref"], [ZERO], ["HEAD"]]) {
-			const r = auto(...refs);
-			assert.match(r.stdout, /scope=full /, refs[0]);
-			assert.match(r.steps, HEAVY);
-		}
-		writeFileSync(join(repo, "stray.txt"), "x");
-		assert.match(auto(base).stdout, /scope=full [^]*uncommitted/);
+		scenario("prose: the fast path", async ({ repo, build, auto }) => {
+			proseEdit(repo);
+			await build();
+			const proseHead = commit(repo);
+			const prose = await auto(base, "HEAD");
+			assert.equal(prose.status, 0, prose.stdout + prose.stderr);
+			assert.match(prose.stdout, /Landing receipt: result=ok scope=docs-prose files=2 /);
+			assert.ok(prose.stdout.includes(`head=${proseHead}`));
+			assert.match(prose.steps, /run docs:check[^]*run test:inventory[^]*test scripts\/docs\//);
+			assert.doesNotMatch(prose.steps, HEAVY);
+			assert.doesNotMatch(prose.steps, /install|run build/);
+		});
+		scenario("diagram: the fast path plus a web build", async ({ repo, build, auto }) => {
+			proseEdit(repo);
+			templateEdit(repo);
+			await build();
+			commit(repo);
+			const diagram = await auto(base);
+			assert.equal(diagram.status, 0, diagram.stdout + diagram.stderr);
+			assert.match(diagram.stdout, /Landing receipt: result=ok scope=docs-diagram-asset /);
+			assert.match(diagram.steps, /web: install --frozen-lockfile --ignore-scripts\nweb: run build/);
+			assert.doesNotMatch(diagram.steps, HEAVY);
+		});
+		scenario("a template edit without its generated files fails", async ({ repo, build, auto }) => {
+			proseEdit(repo);
+			await build();
+			templateEdit(repo);
+			commit(repo);
+			const stale = await auto(base);
+			assert.notEqual(stale.status, 0, "a template edit without its generated files must fail docs:check");
+			assert.match(stale.stdout + stale.stderr, /is out of date/);
+			assert.doesNotMatch(stale.stdout, /Landing receipt/);
+		});
+		for (const ref of ["no-such-ref", ZERO, "HEAD"])
+			scenario(`full: base ${ref}`, async ({ auto }) => {
+				const r = await auto(ref);
+				assert.match(r.stdout, /scope=full /, ref);
+				assert.match(r.steps, HEAVY);
+			});
+		scenario("full: uncommitted files", async ({ repo, build, auto }) => {
+			proseEdit(repo);
+			await build();
+			commit(repo);
+			writeFileSync(join(repo, "stray.txt"), "x");
+			assert.match((await auto(base)).stdout, /scope=full [^]*uncommitted/);
+		});
+		await Promise.all(cases);
 	});
 });
 
@@ -293,6 +345,11 @@ describe(".github/workflows/public.yml", () => {
 			for (const step of work) assert.ok(step.includes(rest), step);
 			assert.ok(work[3].includes(`run: bash scripts/check-public.sh ${job}\n`));
 		}
+		// Every shard from 1 to the total runs, so no suite is left out.
+		const shards = [...jobs["node-tests"].match(/^ {8}shard: \[(.+)\]$/m)![1].matchAll(/'(\d+)\/(\d+)'/g)].map((m) => [Number(m[1]), Number(m[2])]);
+		assert.deepEqual(shards, shards.map((_, i) => [i + 1, shards.length]));
+		assert.ok(shards.length > 0 && jobs["node-tests"].includes("NODE_TEST_SHARD: ${{ matrix.shard }}\n"));
+		assert.match(readFileSync(join(ROOT, "scripts/check-public.sh"), "utf8"), /--test-shard=\$NODE_TEST_SHARD/);
 		for (const mode of ["docs-prose", "docs-diagram-asset", "full", "", "surprise"]) {
 			const run = spawnSync("bash", ["-c", `bash() { echo "$*"; }\n${script(steps("docs-web").at(-1)!)}`], { encoding: "utf8", env: { ...process.env, MODE: mode } });
 			assert.equal(run.stdout.trim(), `scripts/check-public.sh ${mode.startsWith("docs-") ? mode : "docs-web"}`);

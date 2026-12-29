@@ -42,7 +42,8 @@ run_node_tests() {
 	while IFS= read -r f; do
 		[ -n "$f" ] && node_suites+=("$f")
 	done < <(bun scripts/test-inventory.ts --list node)
-	node --test --test-concurrency=2 "${node_suites[@]}"
+	# CI sets NODE_TEST_SHARD (1/2, 2/2) to split the suites across runners; unset runs them all.
+	node --test --test-concurrency=2 ${NODE_TEST_SHARD:+"--test-shard=$NODE_TEST_SHARD"} "${node_suites[@]}"
 }
 
 run_bun_tests() {
