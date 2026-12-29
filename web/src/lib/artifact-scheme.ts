@@ -1,5 +1,5 @@
 // Shared zero-dep artifact scheme declaration & Markdown frontmatter helper.
-// Single source of truth for server (`artifacts/render.ts`, `artifacts/pdf.ts`) and web
+// Single source of truth for server (`files/render.ts`, `files/pdf.ts`) and web
 // (`ArtifactView.tsx`, `ArtifactPreview.tsx`, `Clothes.tsx`).
 //
 // Artifacts inherit Log's primary root visual scheme by default (via `/api/visual/tokens.css` and

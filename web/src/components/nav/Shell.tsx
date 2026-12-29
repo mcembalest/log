@@ -1,6 +1,7 @@
 // The parts Artifacts, Memory and Library each build their own page from: the organ's title and icon, one search box over
 // that organ whose hits show their path, and its groups as Collapsible headers of the same rows. Each organ keeps its
 // own pieces inside (rooms and tiles, In mind and Pin, the Annotated tab).
+import { names } from "@/lib/vocabulary"
 import { type ReactNode } from "react"
 import { ArrowUpDown, Brain, ChevronLeft, ChevronRight, FolderOpen, Search } from "lucide-react"
 import { Modal } from "@/components/Modal"
@@ -20,9 +21,9 @@ import { Split } from "@/components/nav/Thread"
 
 export type Organ = "artifacts" | "memory" | "library"
 const ORGANS: { organ: Organ; title: string; icon: ReactNode; modal: ModalKind }[] = [
-  { organ: "artifacts", title: "Files", icon: <FolderOpen className="size-4" />, modal: { kind: "artifacts" } },
+  { organ: "artifacts", title: names.files, icon: <FolderOpen className="size-4" />, modal: { kind: "artifacts" } },
   { organ: "memory", title: "Memory", icon: <Brain className="size-4" />, modal: { kind: "system", tab: "memory" } },
-  { organ: "library", title: "Library", icon: <SystemIcon name="Library" />, modal: { kind: "file", path: LIBRARY } },
+  { organ: "library", title: names.library, icon: <SystemIcon name="Library" />, modal: { kind: "file", path: LIBRARY } },
 ]
 
 export function NavShell({

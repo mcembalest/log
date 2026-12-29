@@ -323,7 +323,7 @@ test("a pre-upgrade feedback pointer still blocks replay to the room", async () 
 	const ctx = BACKGROUND_CONTEXT;
 	const { set } = await import("./state.ts");
 	const { payloadHash, scopedRequestId, submitOnce } = await import("./nonce.ts");
-	const { thirdInput } = await import("../artifacts/docs.ts");
+	const { thirdInput } = await import("../files/docs.ts");
 	const h = await Harness.open(await openNodeSqliteStorage(join(home, "log.sqlite")),
 		{ models: createModels({}), registry: createRegistry() }, ctx);
 	try {

@@ -111,7 +111,7 @@ const NOT_DRAWN = {
 	"cost-items.ts": "one cost per job, todo, artifact and room for the cost pills, and the $100 alert: read from the jobs and telemetry.sqlite",
 	"claudecode.ts": "reads Claude Code's own logs for a job's tokens: part of jobs.ts",
 	"media.ts": "uploads: drawn as media/",
-	"files.ts": "the file viewer: in the words",
+	"files.ts": "library/files.ts is the viewer, files/files.ts runs file and folder threads",
 	"reading.ts": "drawn as log_state reading",
 	"pdftail.ts": "the reader's page index: in the words",
 	"rexhealth.ts": "waits for the Rex server; no state of its own",
@@ -120,7 +120,6 @@ const NOT_DRAWN = {
 	"api.ts": "explorer/api.ts, /api/explorer: read-only movements from log.sqlite, drawn by the explorer tab itself",
 	"memtable.ts": "drawn as the memory table in log.sqlite",
 	"todos.ts": "drawn as the Todos document",
-	"artifacts.ts": "drawn as the artifact and room threads",
 	"notes.ts": "The user's notes above ## Agent notes in a markdown artifact, and the flag when a version drops them: part of the artifact threads",
 	"writers.ts": "who wrote a file-backed artifact's outside edit (a job's transcript or a commit of it), for its version's writer: part of the artifact threads",
 	"render.ts": "an artifact's frame: its React/TSX compiled with esbuild and its Tailwind classes, from our own bundle: part of the artifact threads",
@@ -183,6 +182,7 @@ const NOT_DRAWN = {
 	"health.ts": "GET /api/health handler reporting live release, session status, capacity, orphans and event-loop delays: part of the HTTP server",
 	"claude-account.ts": "reads Claude Code's .claude.json email and org UUID (mtime-cached) so drivers and Usage attribute accounts with one rule: inside the harness",
 	"org-probe.ts": "non-billing GET /v1/models org-ID probe and mismatch check for worker Keychain tokens, cached for drivers(): inside the harness",
+	"vocabulary.ts": "public labels and source paths used by the docs, settings and navigation",
 	"visual-tokens.ts": "root visual identity compiler for /api/visual/tokens.{css,json}, live blocks, artifacts and System → Design Kit: shared tokens, not a mover",
 	"model-catalog.ts": "shared thread model aliases and worker model list (MODELS, WORKER_MODELS) for the harness and docs: declaration table, inside the harness",
 	"mesh-stream.ts": "live Mesh intranet snapshot and SSE stream (GET /api/mesh/snapshot, /api/mesh/stream) over log.sqlite and grant metadata: read-only seam",
@@ -311,7 +311,7 @@ each(/(?<![\w./-])((?:log|pi)\.[a-z][\w-]*)\b(?!\.)/g, (m, f) => {
 	if (kinds && !kinds.has(m[1])) fail(`${f}: names entry or document kind ${m[1]}, not in log.sqlite (${[...kinds].join(" ")})`);
 });
 // API routes, against the server's code.
-const serverCode = gitFiles.filter((g) => /^((workers|server|harness|memory|artifacts|ref|todos|usage)\/)?[^/]+\.(mjs|ts)$/.test(g)).map((g) => { try { return committed(join(ROOT, g)); } catch { return ""; } }).join("\n");
+const serverCode = gitFiles.filter((g) => /^((workers|server|harness|memory|files|library|todos|usage)\/)?[^/]+\.(mjs|ts)$/.test(g)).map((g) => { try { return committed(join(ROOT, g)); } catch { return ""; } }).join("\n");
 each(/\/api\/[\w/-]*\w/g, (m, f) => {
 	names++;
 	if (!serverCode.includes(m[0])) fail(`${f}: names ${m[0]}, which no server file serves`);

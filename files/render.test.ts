@@ -8,7 +8,7 @@ import { makeRenderer } from "./render.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
-describe("artifacts/render @log/ui support", () => {
+describe("files/render @log/ui support", () => {
 	test("maps @log/ui into the importmap, enables dark-mode listener, and compiles design-kit classes", async () => {
 		const { frame } = makeRenderer(ROOT);
 		const src = `

@@ -43,12 +43,19 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 		assert.equal((page.toString().match(/<figure class="hero-figure" data-diagram="codemode-map"/g) ?? []).length, 1);
 		const text = page.toString("utf8");
 		const modules = new Map([...text.matchAll(/<script type="application\/json" data-module="([^"]+)">([^<]*)<\/script>/g)].map(m => [m[1], JSON.parse(m[2])]));
+		const aliases = JSON.parse(text.match(/<script type="application\/json" id="module-aliases">([^<]*)<\/script>/)[1]);
+		assert.equal(aliases["artifacts/rooms.ts"], "files/folders.ts");
+		assert.equal(aliases["explorer/atlas.ts"], "explorer/threads.ts");
+		for (const [old, current] of Object.entries(aliases)) {
+			assert.ok(current.startsWith("mod-") ? text.includes(`<section id="${current}"`) : modules.has(current), old);
+			assert.ok(!modules.has(old), old);
+		}
 		for (const [path, [entries, imports, reexports]] of modules) {
 			assert.ok(text.includes('href="#' + path + '"'), path);
 			for (const edge of [...imports, ...reexports]) assert.ok(modules.has(edge), path + " -> " + edge);
 			for (const entry of entries) if (entry[7]) assert.ok(modules.has(entry[7]), entry[7]);
 		}
-		for (const path of ["log.ts", "usage/audit/lib.ts", "web/src/App.tsx", "web/artifact-runtime/ui.ts", "web/src/design-kit/PanelHeader.tsx"]) assert.ok(modules.has(path), path);
+		for (const path of ["log.ts", "usage/audit/lib.ts", "web/src/App.tsx", "web/file-runtime/ui.ts", "web/src/design-kit/PanelHeader.tsx"]) assert.ok(modules.has(path), path);
 		assert.ok(modules.get("web/src/design-kit/PanelHeader.tsx")[0].some(([name,,,,kind,,members]) =>
 			name === "PanelHeader" && kind === "component" && members.some(([prop]) => prop === "title")));
 		assert.ok(![...modules.keys()].some(path => path.startsWith("instance/") || path.includes(".test.")));

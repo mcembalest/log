@@ -923,7 +923,7 @@ export default function FileViewer({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {/* A text file opens as an artifact: its own thread to edit it, each version written back (artifacts.ts). */}
+      {/* A text file opens as an artifact: its own thread to edit it, each version written back (files/files.ts). */}
       {offerArtifact && meta && (["markdown", "code", "text", "json", "csv", "tsv"].includes(meta.kind) || /\.svg$/i.test(meta.path)) && (
         <Button variant="ghost" size="icon" onClick={() => asArtifact(meta.path)} title="Open as Log file" aria-label="Open as Log file" data-open-artifact className={icon}>
           <SquarePen />

@@ -105,7 +105,7 @@ const applyDelta = (doc, ops) => {
 	return doc;
 };
 
-// The artifact index (artifacts.ts's ArtifactIndex: items, rooms, root) and every todo list (todos.ts), from log.sqlite.
+// The artifact index (files/files.ts's ArtifactIndex: items, rooms, root) and every todo list (todos.ts), from log.sqlite.
 export const readLog = (dbPath) => {
 	const out: { items: { id: number; path?: string }[]; rooms: { id: number; path?: string }[]; root: number; todos: { id: string; text: string; parent?: string }[] } = { items: [], rooms: [], root: 1, todos: [] };
 	let db;

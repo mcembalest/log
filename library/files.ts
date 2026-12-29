@@ -5,7 +5,7 @@ import { constants, createReadStream, type Stats } from "node:fs";
 import { lstat, open, readdir, readFile, realpath, stat, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute, join, resolve, sep } from "node:path";
-import { cachedPdfTail } from "../artifacts/pdftail.ts";
+import { cachedPdfTail } from "../files/pdftail.ts";
 import { COMPRESSIBLE } from "../server/http.ts";
 import { resolvePlaceAlias, roots as placeRoots } from "../server/places.ts";
 

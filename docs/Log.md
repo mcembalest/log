@@ -102,7 +102,7 @@ Configuration defines how an instance runs, independently of its stored history.
 
 ## Sources
 
-- [Folders](../artifacts/rooms.ts), [Versioned files](../artifacts/artifacts.ts), [Disk-backed files](../artifacts/filebacked.ts)
+- [Folders](../files/folders.ts), [Versioned files](../files/files.ts), [Disk-backed files](../files/filebacked.ts)
 - [Mail](../harness/mail.ts), [Listeners](../server/listeners.ts), [Workers](../workers/runner.ts)
 - [History](../memory/history.ts), [Context](../harness/view.ts), [Compaction](../harness/compaction.ts), [Memory](../memory/)
 - [Code Mode](../harness/codemode.ts), [Sub-calls](../harness/llm-query.ts)

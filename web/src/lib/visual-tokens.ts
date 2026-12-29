@@ -1,6 +1,6 @@
 // Shared zero-dep root visual identity compiler for Log = f(config).
 // Single source of truth for server (`GET /api/visual/tokens.css`, `GET /api/visual/tokens.json`),
-// chat `live` blocks (`liveSend.ts`), sandboxed HTML/React/SVG artifacts (`artifacts/render.ts`),
+// chat `live` blocks (`liveSend.ts`), sandboxed HTML/React/SVG artifacts (`files/render.ts`),
 // Markdown artifacts (`ArtifactView.tsx`), host components (`visual.ts`), and `System → Design Kit`
 // (`VisualIdentityStudio.tsx`).
 //

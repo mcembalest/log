@@ -7,13 +7,13 @@ import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, Harness, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { startArtifacts } from "../artifacts/artifacts.ts";
-import { migrateRooms } from "../artifacts/rooms.ts";
-import { createIn } from "../artifacts/tool.ts";
+import { startArtifacts } from "../files/files.ts";
+import { migrateRooms } from "../files/folders.ts";
+import { createIn } from "../files/tool.ts";
 import { mailer, pendingMail, post } from "../harness/mail.ts";
 import { normalizeWhenBusy, userInput } from "./inputs.ts";
 import { toMessage } from "./messages.ts";
-import { thirdInput } from "../artifacts/docs.ts";
+import { thirdInput } from "../files/docs.ts";
 import { checkSubmitted, inputReceipt, scopedRequestId, submitOnce } from "./nonce.ts";
 import {
 	cancelQueued,

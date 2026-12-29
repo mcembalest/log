@@ -35,7 +35,7 @@ test("offline recovery: WAL, Pi receipt, attachment and worker state survive los
 	}
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const { mailbox } = await import("../server/mcp-mail.ts");
-	const { prepareInlineAttachment, extForMime, loadStoredAttachment } = await import("../artifacts/media.ts");
+	const { prepareInlineAttachment, extForMime, loadStoredAttachment } = await import("../files/media.ts");
 	const { stateDb, setDoc, getDoc } = await import("../server/state.ts");
 	const { openStore } = await import("../workers/jobs-store.ts");
 	const { readRun } = await import("../server/runs.ts");

@@ -1,5 +1,5 @@
-import { THIRD } from "../artifacts/docs.ts";
-import { artifactStep, tellStep } from "../artifacts/tool.ts";
+import { THIRD } from "../files/docs.ts";
+import { artifactStep, tellStep } from "../files/tool.ts";
 import { EVENT, USER } from "./inputs.ts";
 import { conf } from "./config.ts";
 

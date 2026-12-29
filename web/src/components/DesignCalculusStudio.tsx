@@ -2,6 +2,7 @@
 // Combines direct-manipulation inverse rendering (`InverseRenderMiniature`) with a composable
 // differentiable objective engine: live weight sliders, custom target terms, real viewport telemetry
 // from GET /api/config/evidence, animated gradient flow (`Flow ∇L`), and hybrid evolutionary search.
+import { names } from "@/lib/vocabulary"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Activity, ChevronDown, ChevronRight, GitBranch, Play, Plus, Sliders, X } from "lucide-react"
 import { InverseRenderMiniature } from "@/components/InverseRenderMiniature"
@@ -34,7 +35,7 @@ const FOCUS_OPTIONS: readonly { id: FocusSurface; label: string }[] = [
   { id: "balanced", label: "Balanced" },
   { id: "chat", label: "Chat" },
   { id: "board", label: "Board" },
-  { id: "artifacts", label: "Files" },
+  { id: "artifacts", label: names.files },
 ]
 
 const WEIGHT_CONTROLS: readonly { key: keyof ObjectiveWeights; label: string }[] = [

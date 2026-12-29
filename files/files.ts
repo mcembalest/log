@@ -21,7 +21,7 @@ import { readFileSync, realpathSync, statSync, watch, type FSWatcher } from "nod
 import { readFile, stat } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { basename, dirname, extname, join, normalize } from "node:path";
-import { locate, serveFile } from "../ref/files.ts";
+import { locate, serveFile } from "../library/files.ts";
 import { artifactPdf, fileName as pdfName } from "./pdf.ts";
 import { heldDataDirs } from "../workers/jobs.ts";
 import { cancelQueued, findQueuedItem, heldEntry, queueSignature, steerQueued, switchQueuedMode } from "../server/steer.ts";
@@ -33,7 +33,7 @@ import { logHome, placePath } from "../server/places.ts";
 import { Clothes, dress, onClothes, prune, told } from "./clothes.ts";
 import { del as stateDel, entries as stateEntries } from "../server/state.ts";
 import { makeRenderer } from "./render.ts";
-import { deleteIn, flagEnv, flagNotes, flagUp, httpWriter, idOf, migrateRooms, nameOf, roomActIn, roomCreateIn, version, writerText } from "./rooms.ts";
+import { deleteIn, flagEnv, flagNotes, flagUp, httpWriter, idOf, migrateRooms, nameOf, roomActIn, roomCreateIn, version, writerText } from "./folders.ts";
 import { Artifact, ArtifactIndex, thirdInput, type ArtifactDoc, type ArtifactEntry, type ArtifactVersion, type ArtifactWriter, type RoomEntry } from "./docs.ts";
 import { inRepo, outsideWriter, RECHECK } from "./writers.ts";
 import { droppedNotes, notesGuard, restoreNotes } from "./notes.ts";
@@ -612,7 +612,7 @@ export const startArtifacts = async ({
 		}
 		if (what === "pdf" && (req.method === "GET" || req.method === "HEAD")) {
 			// The newest markdown version as a PDF, printed on demand (pdf.ts); ?short=1 stops at the `## Agent notes` line,
-			// ?download=1 makes it an attachment. Served through ref/files.ts serveFile for HEAD, 206 ranges, ETag/304 & streaming.
+			// ?download=1 makes it an attachment. Served through library/files.ts serveFile for HEAD, 206 ranges, ETag/304 & streaming.
 			const doc = await docOf(id);
 			if (!doc) return res.writeHead(404).end(), true;
 			if (doc.type !== "markdown") return res.writeHead(415, { "content-type": "text/plain" }).end("only markdown artifacts print to PDF"), true;

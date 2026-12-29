@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
-import { withFiles, withImages, type MediaFile, type MediaImage } from "../artifacts/media.ts";
+import { withFiles, withImages, type MediaFile, type MediaImage } from "../files/media.ts";
 import { CLI as TAILSCALE } from "./tailnet.ts";
 
 // Each input is stamped with its local send time and sending device for the model ("[Fri 2030-01-04 11:36 EDT · iPhone]
