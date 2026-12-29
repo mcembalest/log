@@ -12,6 +12,7 @@ import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { polling } from "./mcp-events.ts";
+import { threadState, treeInput, treeOutput } from "./mcp-thread-state.ts";
 import { usageSummary } from "./mcp-usage.ts";
 import { mailbox, message, messageWithAttachments, receipt, visibleAttachments, visibleMessage } from "./mcp-mail.ts";
 import {
@@ -98,11 +99,13 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 	const extensions: ReturnType<typeof polling>[] = events ? [events] : [];
 	const server = new McpServer({ name: "log", version: "1.0.0" }, { extensions });
 	function read<S extends z.ZodObject>(name: string, description: string, inputSchema: S,
-		run: (a: z.output<S>, items: ReturnType<typeof index>, grant: Grant) => Promise<Record<string, unknown>>) {
-		server.registerTool(name, { description, inputSchema: inputSchema as z.ZodObject, annotations: { readOnlyHint: true } }, async (args) => {
+		run: (a: z.output<S>, items: ReturnType<typeof index>, grant: Grant) => Promise<Record<string, unknown>>,
+		options?: { outputSchema: z.ZodObject; authorize: (a: z.output<S>, g: Grant) => void }) {
+		server.registerTool(name, { description, inputSchema: inputSchema as z.ZodObject, ...(options && { outputSchema: options.outputSchema }), annotations: { readOnlyHint: true } }, async (args) => {
 			try {
 				const g = auth();
 				const a = args as z.output<S> & { thread?: number; archived?: boolean };
+				options?.authorize(a, g);
 				const items = index(tree, g, db, !!a.archived);
 				if (a.thread && !items.has(a.thread)) throw Error();
 				const data = await run(a, items, g);
@@ -117,8 +120,16 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		});
 	}
 	const archive = { archived: z.boolean().default(false) };
-	read("thread_tree", "Granted conversations (supports wildcard '*' grants). Archived threads require opt-in.", z.strictObject(archive),
-		async (_, items) => ({ threads: [...items.values()] }));
+	read("thread_tree", "Granted conversations. Archived requires opt-in. For live threads use projection=state with observe access. Optional threads filter, limit up to 200, repeat after=sample.nextAfter. Independent Pi live and inbox samples, durable entry watermark, up to two reported runs (open first, no liveness guarantee). todos=true adds persisted Web obligations for principal-admin only. The first unfiltered principal-admin state page includes unthreaded directJobs. Missing groups are empty unless unavailable or todosRevision is null.",
+		treeInput, async (a, items, g) => a.projection ? threadState(c, db, items, tree().root, a, isPrincipalAdmin(g)) : { threads: [...items.values()] },
+		{ outputSchema: treeOutput, authorize(a, g) {
+			if (!a.projection) {
+				if (a.threads || a.limit || a.after || a.todos !== undefined) throw Error();
+				return;
+			}
+			if (a.archived || !hasThreadObserve(g) || !hasScope(g.threads) || (a.todos && !isPrincipalAdmin(g)) ||
+				a.threads?.some(cid => !allowsId(g.threads, cid))) throw Error();
+		} });
 	if (hasScope(principal.usage)) read("usage_summary",
 		"Usage per granted thread and traffic between them. Mail edges require both endpoints. Up to 500 owned entries newest first. Optional window is [fromMs, toMs) in Unix milliseconds. Repeat with before until absent, even for empty pages. MCP attribution is recorded provenance. Assistant calls are not turns. Token and cost reports may be partial. Recorded USD is not an invoice.",
 		z.strictObject({
