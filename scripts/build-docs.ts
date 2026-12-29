@@ -12,17 +12,19 @@
 //                         teach/scene.ts for #system-map and the #architecture viewpoints, and synthetic Code Mode
 //                         scripts through the real web/src/lib/js-dataflow.ts for #introduction, #codemode and
 //                         docs/codemode-map.svg (README.md's picture)
+//   - docs/llms.txt:      `scripts/docs/llms.ts` (README.md's first sentence and an allowlist of public markdown)
 //
 // Usage:
 //   bun run docs:dev                    watch sources and reload the local preview
 //   bun run docs:build --preview        validate and print a private, standalone snapshot URL as JSON
-//   bun scripts/build-docs.ts           generate docs/index.html and docs/codemode-map.svg
+//   bun scripts/build-docs.ts           generate docs/index.html, docs/codemode-map.svg and docs/llms.txt
 //   bun scripts/build-docs.ts --check   exit 1 if an output is out of date or any invariant fails: the build is
 //                                       deterministic and reads nothing private; every quote in README.md and
 //                                       docs/Log.md is a faithful excerpt of a canonical passage; README.md pairs its
 //                                       two pictures; every required anchor is there; #system-map keeps its vocabulary;
 //                                       no middot chains outside the verbatim quotes; every figure draws its whole
-//                                       graph or script with its evidence and keeps 11px words at 320px (verifyFigures)
+//                                       graph or script with its evidence and keeps 11px words at 320px (verifyFigures);
+//                                       docs/llms.txt keeps its format, allowlist and privacy rules (llmsProblems)
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -44,8 +46,11 @@ const { GROUPS, PLUGIN_OPTIONS, SCHEMA } = await import("../server/config.ts");
 const { MODELS, WORKER_MODELS } = await import("../harness/model-catalog.ts");
 const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import("./docs/capabilities.ts");
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
+const { llmsProblems, renderLlms } = await import("./docs/llms.ts");
+const { GENERATED_DOCS } = await import("./docs/inputs.ts");
 const OUT = join(ROOT, "docs", "index.html");
 const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
+const LLMS_OUT = join(ROOT, "docs", "llms.txt");
 
 const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 	{
@@ -529,6 +534,7 @@ const buildHtml = (): string => {
 <html lang="en" class="dark"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log — Documentation</title><link rel="icon" href="${logo}">
+<link rel="describedby" type="text/markdown" href="llms.txt">
 <style>${read("scripts/docs/style.css")}
 ${read("web/src/components/circuit-styles.css")}</style><noscript><style>main section[hidden] { display: block; } .fig-views { display: none; }</style></noscript></head>
 <body>
@@ -688,6 +694,7 @@ function proseProvenance(text: string, passages: readonly CanonicalPassage[] = C
 
 const html = buildHtml().replace(/[ \t]+$/gm, "");
 const mapSvg = codemodeMapSvg();
+const llms = renderLlms(read("README.md"));
 // Keep deep links valid as the schema, modules and guide content change.
 const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
 const targets = new Set<string>();
@@ -700,6 +707,7 @@ for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
 }
 const outputs: { path: string; content: string }[] = [
 	{ path: CODEMODE_SVG_OUT, content: mapSvg },
+	{ path: LLMS_OUT, content: llms },
 	{ path: OUT, content: html },
 ];
 
@@ -828,6 +836,7 @@ function privateReads(): string[] {
 	};
 	visit(join(ROOT, "scripts/docs/pilot.ts"));
 	if (seen.size < 8) out.push(`scripts/docs/pilot.ts: only ${seen.size} modules followed; expected the teach scene and the js-dataflow pipeline`);
+	visit(join(ROOT, "scripts/docs/llms.ts"));
 	visit(join(ROOT, "scripts/docs/capabilities.ts"), false);
 	return out;
 }
@@ -838,6 +847,8 @@ if (check || preview) {
 	const problems = [
 		...(sha(again) === sha(html) ? [] : ["docs/index.html: two builds differ (a clock, randomness or a private read crept in)"]),
 		...(codemodeMapSvg() === mapSvg ? [] : ["docs/codemode-map.svg: two builds differ"]),
+		...(outputs.map((o) => relative(ROOT, o.path)).sort().join() === [...GENERATED_DOCS].sort().join() ? [] : ["scripts/docs/inputs.ts: GENERATED_DOCS must list every file this build writes"]),
+		...llmsProblems(llms, (file) => (existsSync(join(ROOT, file)) ? read(file) : undefined)),
 		...(existsSync(NO_HOME) ? [`${relative(ROOT, NO_HOME)} exists: something tried to write a home folder during the docs build`] : []),
 		...privateReads(),
 		...quoteProblems(),
@@ -855,6 +866,7 @@ if (check || preview) {
 		const dir = mkdtempSync(join(tmpdir(), "log-docs-"));
 		const page = join(dir, "index.html");
 		writeFileSync(join(dir, "codemode-map.svg"), mapSvg);
+		writeFileSync(join(dir, "llms.txt"), llms);
 		writeFileSync(page, html);
 		console.log(JSON.stringify({
 			started, ready: new Date(), url: pathToFileURL(page).href, sha256: sha(html),

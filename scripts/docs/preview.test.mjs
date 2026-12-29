@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { GENERATED_DOCS } from "./inputs.ts";
 
 test("docs preview returns distinct verified snapshots without writing tracked outputs", (t) => {
 	const cwd = resolve(import.meta.dirname, "../..");
@@ -14,7 +15,7 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 	const run = (...args) => spawnSync("bun", ["scripts/build-docs.ts", "--preview", ...args], {
 		cwd, encoding: "utf8", env: { ...process.env, TMPDIR: dir },
 	});
-	const tracked = () => ["index.html", "codemode-map.svg"].map(name => readFileSync(join(cwd, "docs", name)));
+	const tracked = () => GENERATED_DOCS.map(file => readFileSync(join(cwd, file)));
 	const original = tracked();
 	function snapshot() {
 		const result = run();
@@ -24,6 +25,7 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 		assert.ok(fileURLToPath(url).startsWith(join(dir, "log-docs-")));
 		const page = readFileSync(new URL(url));
 		assert.equal(createHash("sha256").update(page).digest("hex"), sha256);
+		assert.deepEqual(readFileSync(new URL("llms.txt", url)), readFileSync(join(cwd, "docs/llms.txt")));
 		return url;
 	}
 	assert.notEqual(snapshot(), snapshot());

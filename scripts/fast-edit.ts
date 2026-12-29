@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { matchesDocsInput } from "./docs/inputs.ts";
+import { GENERATED_DOCS, matchesDocsInput } from "./docs/inputs.ts";
 import { formatSummaryLine, readEvents, recordStage, summarizeTrace } from "./devloop-trace.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -51,7 +51,7 @@ export function classifyFastTrack(files: string[], changedLines: number): FastTr
 			return { eligible: false, kind: "mixed", reason: `protected path requires full review: ${f}` };
 		}
 	}
-	const docsOnly = files.every((f) => f === "docs/index.html" || f === "docs/codemode-map.svg" || matchesDocsInput(f));
+	const docsOnly = files.every((f) => GENERATED_DOCS.includes(f) || matchesDocsInput(f));
 	if (docsOnly) return { eligible: true, kind: "docs" };
 	const webOnly = files.every((f) => f.startsWith("web/"));
 	if (webOnly) return { eligible: true, kind: "web" };

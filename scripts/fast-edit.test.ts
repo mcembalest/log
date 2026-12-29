@@ -53,6 +53,7 @@ describe("scripts/fast-edit.ts eligibility guard", () => {
 		const r = classifyFastTrack(["web/src/components/teach/thread-map.svg", "docs/index.html"], 18);
 		assert.equal(r.eligible, true);
 		assert.equal(r.kind, "docs");
+		assert.equal(classifyFastTrack(["README.md", "docs/index.html", "docs/llms.txt"], 6).kind, "docs");
 	});
 
 	test("fast-tracks tiny reversible web UI edits", () => {

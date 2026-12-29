@@ -1,0 +1,23 @@
+# Log
+
+> Log is a multithread system for personal work.
+
+## Overview
+
+- [README](https://raw.githubusercontent.com/mcembalest/log/main/README.md): What Log is, how it works, its interfaces and the quickstart
+- [System design](https://mcembalest.github.io/log/Log.md): Rooms and threads, history and memory, Code Mode, work and decisions, and running your own
+- [Private instances and releases](https://mcembalest.github.io/log/instances.md): State and instance folders, the external plugin seam, isolated releases, rollback and the recovery drill
+- [Contributing](https://mcembalest.github.io/log/CONTRIBUTING.md): Where a change belongs, the checks to run, dependency updates and editing the docs
+
+## MCP
+
+- [Scoped MCP](https://mcembalest.github.io/log/scoped-mcp.md): The local listener, disabled by default: grants, tools, usage by thread, follow-ups, event polling and webhooks
+- [OAuth gateway](https://mcembalest.github.io/log/mcp-gateway.md): Optional loopback process that verifies OAuth access tokens and maps each client to a local grant
+- [tsnet edge](https://mcembalest.github.io/log/mcp-tsnet-edge.md): Optional, isolated Go private network transport with a deny-all allowlist
+- [Synthetic canary](https://mcembalest.github.io/log/mcp-synthetic-canary.md): Fail-closed edge proxy and a local canary harness that uses only synthetic data
+
+## Operations
+
+- [Observe from Code Mode](https://mcembalest.github.io/log/observe.md): Compact local snapshots of threads, workers, congestion and release state
+- [Passive feedback index](https://mcembalest.github.io/log/passive-feedback.md): Record screen feedback as an owner pointer instead of a coordinator follow-up
+- [Queued asks by owner](https://mcembalest.github.io/log/ask-canary.md): Shadow and canary trial of queued ask delivery, with its limits, recovery and rollback
