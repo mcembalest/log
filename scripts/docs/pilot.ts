@@ -32,6 +32,7 @@ import { boundaryShape, laneLabels, multiplicityGeometry, SQL_DIMS, SYS1_DIMS, T
 import { multiplicityTag } from "../../web/src/lib/js-dataflow-runtime.ts";
 import type { CodemodeCall, Sys1Fanout } from "../../web/src/lib/js-dataflow-types.ts";
 import type { SqlPlan, SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
+import { OVERVIEW_LAYOUT, overviewLayout } from "./inputs.ts";
 import { codemodeMapProblems, drawCodemodeMap, type MapView } from "./codemode-map.ts";
 import { placeSqlPlan, placeSys1Heads, role } from "./placement.ts";
 import { codeLines, highlightJs } from "./highlight.ts";
@@ -561,7 +562,9 @@ export function codemodeMapSvg(headline: string, profile: PublicationProfile = P
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/\n\s*\n+/g, "\n")
 		.trim();
-	return drawCodemodeMap(headline, `${css}\n${standaloneTokens(profile)}`, profile, view);
+	const layout = overviewLayout(readFileSync(join(ROOT, OVERVIEW_LAYOUT), "utf8"));
+	if (!layout) throw new Error(`${OVERVIEW_LAYOUT}: expected integer scalePercent (38–45) and turnGap (44–55)`);
+	return drawCodemodeMap(headline, `${css}\n${standaloneTokens(profile)}`, layout, profile, view);
 }
 
 // ---- Verification (build-docs.ts --check) ----

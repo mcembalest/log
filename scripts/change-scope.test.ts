@@ -4,7 +4,8 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rm
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { classifyChanges, classifyRange, parseRawDiff, type ChangeEntry } from "./change-scope.ts";
+import { OVERVIEW_LAYOUT } from "./docs/inputs.ts";
+import { classifyChanges, classifyRange, classifyWorktree, parseRawDiff, type ChangeEntry } from "./change-scope.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const TEMPLATE = "web/src/components/teach/thread-map.template.svg";
@@ -141,6 +142,23 @@ describe("change scope over real git history", () => {
 		};
 		const append = (file: string, text: string | Buffer = "\nMore.\n") => writeFileSync(join(repo, file), Buffer.concat([readFileSync(join(repo, file)), Buffer.from(text)]));
 
+		const layout = (source: string) => writeFileSync(join(repo, OVERVIEW_LAYOUT), source);
+		const valid = () => layout('{"turnGap":48,"scalePercent":42}\n');
+		assert.equal(scopeOf(OVERVIEW_LAYOUT), "full", "no candidate bytes");
+		assert.equal(after(() => {
+			valid();
+			assert.equal(classifyWorktree(repo, base).mode, "docs-prose");
+			append("docs/thread-overview.svg", "\n");
+		}).mode, "docs-prose");
+		assert.equal(after(() => { valid(); append(TEMPLATE, "<!-- note -->"); }).mode, "docs-diagram-asset");
+		for (const path of ["scripts/docs/codemode-map.ts", ".github/workflows/public.yml", "server/config.ts"])
+			assert.equal(after(() => { valid(); append(path); }).mode, "full");
+		for (const text of ["{", '{"scalePercent":42,"turnGap":48,"markup":"<script/>"}']) {
+			assert.equal(after(() => {
+				layout(text);
+				assert.equal(classifyWorktree(repo, base).mode, "full");
+			}).mode, "full");
+		}
 		const prose = after(() => append("docs/observe.md"));
 		assert.deepEqual([prose.mode, prose.files], ["docs-prose", ["docs/observe.md"]]);
 		assert.equal(after(() => append(TEMPLATE, "<!-- note -->\n")).mode, "docs-diagram-asset");

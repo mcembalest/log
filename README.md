@@ -5,17 +5,20 @@ Log is a multithread system for working with AI across devices and accounts.
 <img alt="One person, multiple devices and AI clients reaching Log through the web and MCP. Main chat branches into nested folders and file threads, with shared worker sessions underneath and results returning to their threads." src="web/src/components/teach/thread-map.svg">
 
 ## Quickstart
-Requires [Bun](https://bun.sh).
+
+Already running Log? Connect to its private network and open the host’s HTTPS address. You only install Log once.
+
+For a new host, install [Git](https://git-scm.com/downloads) and [Bun](https://bun.sh/).
 
 ```sh
 git clone https://github.com/mcembalest/log.git
 cd log
-bun install
-(cd web && bun install && bun run build)
-bun log.ts
+bun scripts/host.ts install
+bun scripts/host.ts configure
+bun scripts/host.ts run
 ```
 
-Open [localhost:4747](http://localhost:4747).
+Open the address printed by the host. [Connect a model account](https://mcembalest.github.io/log/#connect-a-model-account) for replies and [connect your other devices](https://mcembalest.github.io/log/#set-up-private-access).
 
 ## How it works
 

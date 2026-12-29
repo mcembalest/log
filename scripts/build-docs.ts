@@ -295,7 +295,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
-	const linked = (line: string) => esc(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
+	const linked = (line: string) => inline(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
+	const steps = (source: string) => source.split(/\n\n+/).map(part => {
+		const code = /^`{3}(sh|json)\n([^]*?)\n`{3}$/.exec(part.trim());
+		return code ? block(code[1] === "sh" ? "Terminal" : "JSON", code[2]) : `<p>${linked(part.trim())}</p>`;
+	}).join("\n");
 	const runtimeSection = section(design, "Running your own");
 	const runtimeLead = runtimeSection
 		.split("\n")
@@ -345,10 +349,10 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <p class="lead prose">${esc(required(intro, "README introduction"))}${threads}</p>
  ${map}
  ${heading("quickstart", "Quickstart")}
- <p>${linked(quick.split("\n")[0])}</p>
+ ${steps(quick.split("```sh")[0].trim())}
  <span id="install"></span>
  ${block("Terminal", setup)}
- <p id="open">${linked(quick.split("\n").at(-1)!)}</p>
+ <p id="open">${linked(quick.split("```").at(-1)!.trim())}</p>
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
  ${prose(workerLead)}
@@ -363,7 +367,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
 		`
  ${prose(access, true)}
  ${heading("runtime", "Connecting devices")}
- <p>Start Log on the host where its histories are stored. See the <a href="#quickstart">quickstart</a> and <a href="${repo}/blob/main/docs/instances.md">instance setup</a>.</p>
+ <p>Start Log on the host where its histories are stored. See the <a href="#quickstart">quickstart</a>.</p>
+ ${heading("connect-a-model-account", "Connect a model account")}
+ ${steps(section(design, "Connect a model account"))}
+ ${heading("set-up-private-access", "Set up private access")}
+ ${steps(section(design, "Set up private access"))}
  ${deepFig(
 		"Network and service diagrams",
 		`<span id="view-mcp-rex-tailscale"></span>` +

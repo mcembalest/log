@@ -27,6 +27,7 @@ import { layoutCircuit, nodeDepthVariant, renderedMultiplicity, type CircuitLayo
 import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "../../web/src/lib/js-dataflow.ts";
 import type { CodemodeCall } from "../../web/src/lib/js-dataflow-types.ts";
 import { placeSqlPlan, placeSys1Heads, role } from "./placement.ts";
+import type { OverviewLayout } from "./inputs.ts";
 import { headlineTokens, PROFILE, type PublicationProfile } from "./theme.ts";
 
 // The profile being drawn: drawCodemodeMap sets it, and draws in one synchronous pass.
@@ -668,7 +669,7 @@ const tab = (x: number, y: number, w: number, h: number, r: number, fill: string
 export type MapView = "full" | "overview" | "detail";
 
 /** style: circuit-styles.css under the headline's colors, inlined for standalone images. */
-export function drawCodemodeMap(headline: string, style: string, profile: PublicationProfile = PROFILE, view: MapView = "full"): string {
+export function drawCodemodeMap(headline: string, style: string, layout: OverviewLayout, profile: PublicationProfile = PROFILE, view: MapView = "full"): string {
 	T = headlineTokens(profile);
 	const compact = view === "overview";
 	const W = compact ? 982 : LAYOUT.W;
@@ -698,7 +699,7 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 		const body = compact ? Math.max(pic.h + 16, [136, 140, 161][i]) : Math.max(lines.length * CODE_LH + 14, pic.h + 16);
 		if (compact) {
 			// In the system overview, a circuit is one occasional block in a conversation.
-			const scale = 0.43;
+			const scale = layout.scalePercent / 100;
 			const w = (diagW - 2 * picPad) * scale;
 			const h = body;
 			const x = cx + 14;
@@ -715,7 +716,7 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 				`<g data-action="file"><rect x="${ax}" y="${ay}" width="70" height="23" rx="5" fill="${c("surface")}" stroke="${c("windowLine")}"/><path d="M${ax + 8} ${ay + 6}h7l3 3v8h-10Z" fill="none" stroke="${c("muted")}" stroke-width="1.1"/>${ICONS.lines(34, 1).draw(ax + 26, ay + 12)}</g>`,
 				`<path d="M${cx} ${n1(y + 43)}H${n1(mid)}V${n1(top)}" stroke="${c("edge")}" stroke-width="1" fill="none"/>`,
 				`<rect x="${x - 5}" y="${top - 5}" width="${n1(w + 10)}" height="${n1(pic.h * scale + 10)}" rx="6" fill="${c("surface")}" stroke="${c("windowLine")}"/>`,
-				`<g data-pane="diagram"><g data-compact-circuit="0.43" transform="translate(${x} ${top}) scale(${scale})">${pic.draw(0, 0)}</g></g>`,
+				`<g data-pane="diagram"><g data-compact-circuit="${scale}" transform="translate(${x} ${top}) scale(${scale})">${pic.draw(0, 0)}</g></g>`,
 				`<path d="M${n1(mid)} ${n1(bottom)}V${n1(replyY - 7)}q0 7 -7 7H${replyX + 1}" stroke="${c("return")}" stroke-width="1.3" fill="none"/>`, arrowLeft(replyX - 7, replyY, c("return")),
 				`<g data-dialogue="user">${turn(cx, y + h - 21, true, 75, 15)}</g>`,
 				pictures(step.id, [ICONS.version(step.version), ICONS.lines(58)], replyX - 8, replyY - BUBBLE_H / 2, false), "</g>"];
@@ -723,7 +724,7 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 			const spot = pic.spots.get("artifact");
 			if (!spot) throw new Error(`codemode-map.ts: ${step.id} has no file update`);
 			blocks.push({ y, h, spot: { x: x + spot.x * scale, y: top + spot.y * scale, w: spot.w * scale, h: spot.h * scale } });
-			y += h + (i < THREAD.steps.length - 1 ? TURN : 17 + BUBBLE_H / 2 + 10);
+			y += h + (i < THREAD.steps.length - 1 ? layout.turnGap : 17 + BUBBLE_H / 2 + 10);
 			return;
 		}
 		const bar = compact ? 0 : HEAD_H;

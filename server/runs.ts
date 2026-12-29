@@ -31,6 +31,11 @@ const db = (home: string) => {
 	return d;
 };
 
+// Health and job_status require the schema even before the first worker sweep.
+export function ensureRuns(home: string) {
+	db(home);
+}
+
 // Opt in once, before serving job polls. Separate Rex processes also write runs, including
 // direct SQL claims and replacements. Capture only the status edge in the writer's transaction.
 // The triggers persist across listener downtime. No backfill from mutable current state.

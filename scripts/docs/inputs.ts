@@ -17,6 +17,27 @@ export const DIAGRAM_ASSETS: readonly string[] = [
 	"web/src/components/teach/thread-map.svg",
 ];
 
+/** One docs-only input. The classifier and the renderer use the same closed numeric schema. */
+export const OVERVIEW_LAYOUT = "docs/thread-overview.layout.json";
+export type OverviewLayout = { scalePercent: number; turnGap: number };
+
+export function overviewLayout(source: string): OverviewLayout | undefined {
+	if (source.length > 256) return;
+	try {
+		const value = JSON.parse(source);
+		// Round-trip plain integers only. Reject duplicate keys, escapes and alternate numeric spellings.
+		if (!value || JSON.stringify(value) !== source.replace(/[ \t\r\n]/g, "")) return;
+		if (Object.keys(value).sort().join(",") !== "scalePercent,turnGap") return;
+		const { scalePercent, turnGap } = value;
+		// Leave space for the neighboring message, the version wire and the next turn.
+		if (!Number.isInteger(scalePercent) || scalePercent < 38 || scalePercent > 45) return;
+		if (!Number.isInteger(turnGap) || turnGap < 44 || turnGap > 55) return;
+		return { scalePercent, turnGap };
+	} catch {
+		return;
+	}
+}
+
 /** Public markdown: README.md and the files directly in docs/. No app code imports or reads these. */
 export const isPublicMarkdown = (path: string): boolean => /^(?:README|docs\/[A-Za-z0-9][\w.-]*)\.md$/.test(path);
 
@@ -34,7 +55,7 @@ export const WATCH_SPECS: readonly WatchSpec[] = [
 	{ dir: ".", filter: /^(README\.md|log\.ts)$/ },
 	...moduleRoots.map(dir => ({ dir, filter: production, recursive: true })),
 	{ dir: "web", filter: /^(package\.json|bun\.lock)$/ },
-	{ dir: "docs", filter: /\.md$/ },
+	{ dir: "docs", filter: /(?:\.md|^thread-overview\.layout\.json)$/ },
 	{ dir: "scripts", filter: /^build-docs\.ts$/ },
 	{ dir: "scripts/docs", filter: /^(?!.*\.test\.).*\.(ts|js|mjs|css)$/ },
 	{ dir: "specs/tla", filter: /\.tla$/ },
