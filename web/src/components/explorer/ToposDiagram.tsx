@@ -285,7 +285,7 @@ export function ToposDiagram() {
       const shared = contacts.reduce((s, c) => s + c.memory + c.todo, 0)
       const parts = [
         `${r.threads} thread${r.threads === 1 ? "" : "s"}`,
-        r.subRoomCount ? `${r.subRoomCount} sub-room${r.subRoomCount === 1 ? "" : "s"}` : "",
+        r.subRoomCount ? `${r.subRoomCount} subfolder${r.subRoomCount === 1 ? "" : "s"}` : "",
         shared ? `${shared} shared overlap${shared === 1 ? "" : "s"}` : "",
       ].filter(Boolean)
       return {
@@ -336,7 +336,7 @@ export function ToposDiagram() {
       const parts = [
         p.state,
         internal ? `${internal} internal` : "",
-        external ? `${external} cross-room` : "",
+        external ? `${external} cross-folder` : "",
       ].filter(Boolean)
       return {
         head: p.title,
@@ -442,7 +442,7 @@ export function ToposDiagram() {
                 <span>
                   {L
                     ? L.global.hiddenRooms > 0
-                      ? `+${L.global.hiddenRooms} quiet room${L.global.hiddenRooms === 1 ? "" : "s"} in All`
+                      ? `+${L.global.hiddenRooms} quiet folder${L.global.hiddenRooms === 1 ? "" : "s"} in All`
                       : `${L.global.regions.length + 1} regions`
                     : ""}
                 </span>
@@ -479,7 +479,7 @@ export function ToposDiagram() {
             height={L.h}
             viewBox={`0 0 ${L.w} ${L.h}`}
             role="group"
-            aria-label="Topology of Log's threads: rooms as regions around Main, cross-room morphisms, and a local chart of the selected region"
+            aria-label="Log threads grouped into folders around Main, with connections between folders and a detail view of the selected folder"
             tabIndex={-1}
             onClick={() => clearInspect()}
             onKeyDown={onSvgKey}

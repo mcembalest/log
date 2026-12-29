@@ -211,6 +211,17 @@ describe("GoalDeck UI", () => {
     expect(html).not.toContain("·")
   })
 
+  test("file and folder defaults keep stable targets and preserve existing titles", () => {
+    const ids = { artifactId: 201, roomId: 100 }
+    expect(buildFallbackLinks(ids)).toEqual([
+      { kind: "artifact", label: "File", targetId: 201 },
+      { kind: "room_todos", label: "Folder", targetId: 100 },
+      { kind: "room_topos", label: "Topos", targetId: 100, hash: "#topos/room/100" },
+    ])
+    const links = buildFallbackLinks({ ...ids, artifactTitle: "Room notes", roomTitle: "Artifact lab" })
+    expect(links.map(link => link.label)).toEqual(["Room notes", "Artifact lab", "Topos"])
+  })
+
   test("buildFallbackLinks deduplicates server links with hash against fallback targets and drops self-room board pill", () => {
     const deduped = buildFallbackLinks({
       links: [

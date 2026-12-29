@@ -385,7 +385,7 @@ export function projectLocalRoomBoundary(
         kind: "shipped",
         lane: "shipped",
         title: sanitizeCardTitle(art.title),
-        summary: art.type ? `Artifact (${art.type})` : "Room artifact",
+        summary: art.type ? `File (${art.type})` : "Log file",
         metrics: art.type ? [{ label: "Type", value: art.type, tone: "neutral" }] : undefined,
         zoomable: false,
       })
@@ -404,7 +404,7 @@ export function projectLocalRoomBoundary(
     generatedAt: now,
     room: {
       id: roomId,
-      title: room?.title ?? `Room ${roomId}`,
+      title: room?.title ?? `Folder ${roomId}`,
       ancestors: [],
       memberCount,
       toposHash: `#topos/room/${roomId}`,

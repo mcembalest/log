@@ -22,10 +22,10 @@ type Entry = {
 }
 
 const SYSTEM_ENTRIES: Entry[] = [
-  { id: "sys:topos", group: "Systems", title: "Topos Organigram", hint: "Live organigram, Mesh membrane, obligations & rooms", modal: { kind: "topos", tab: "organigram" } },
+  { id: "sys:topos", group: "Systems", title: "Topos Organigram", hint: "Live organigram, Mesh membrane, obligations & folders", modal: { kind: "topos", tab: "organigram" } },
   { id: "sys:topos-mesh", group: "Systems", title: "Topos Mesh", hint: "Live membrane, Devices × Accounts & SSE traffic", modal: { kind: "topos", tab: "organigram", focus: "membrane" } },
   { id: "sys:topos-timeline", group: "Systems", title: "Topos Timeline", hint: "Live thread-map, stalks, workers & delivery", modal: { kind: "topos", tab: "timeline" } },
-  { id: "sys:artifacts", group: "Systems", title: "Files", hint: "Browse all rooms, artifacts and live threads", modal: { kind: "artifacts" } },
+  { id: "sys:artifacts", group: "Systems", title: "Files", hint: "Browse folders, files and their threads", modal: { kind: "artifacts" } },
   { id: "sys:explorer", group: "Systems", title: "Topos Almanac", hint: "Broadsheet Almanac & Tape", modal: { kind: "topos", tab: "almanac" } },
   { id: "sys:todos", group: "Systems", title: "Todos", hint: "Open list & gates waiting on you", modal: { kind: "todos" } },
   { id: "sys:library", group: "Systems", title: "Library", hint: "Papers, books & long-term files", modal: { kind: "file", path: LIBRARY } },
@@ -118,7 +118,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
     const artEntries: Entry[] = artifacts.slice(0, 120).map((a) => ({
       id: `art:${a.id}`,
       group: "Artifacts",
-      title: a.title || `Artifact ${a.id}`,
+      title: a.title || `File ${a.id}`,
       hint: `${a.type || "doc"} · #${a.id}`,
       modal: { kind: "artifact", id: a.id },
     }))
@@ -128,7 +128,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
     const terms = needle.split(/\s+/)
     return all
       .filter((e) => {
-        const hay = `${e.title} ${e.hint ?? ""} ${e.group}`.toLowerCase()
+        const hay = `${e.title} ${e.hint ?? ""} ${e.group} ${e.group === "Artifacts" ? "files" : ""}`.toLowerCase()
         return terms.every((t) => hay.includes(t))
       })
       .slice(0, 26)
@@ -183,7 +183,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                       pick(items[idx])
                     }
                   }}
-                  placeholder="Jump to system, cel/:port, Library file, artifact, or todo…"
+                  placeholder="Jump to a system, worker, Library source, Log file, folder or todo…"
                   className="w-full bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                 />
                 <button type="button" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-muted">
@@ -203,7 +203,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                       ) : item.group === "Todos" ? (
                         <CheckSquare className="size-4 shrink-0 text-amber-600 dark:text-amber-400" />
                       ) : item.group === "Artifacts" ? (
-                        item.hint?.startsWith("room") ? (
+                        item.id.startsWith("room:") ? (
                           <RoomIcon archive={item.title === "Archive"} />
                         ) : (
                           <ArtifactIcon type={(item.hint as ArtifactType) || "markdown"} />

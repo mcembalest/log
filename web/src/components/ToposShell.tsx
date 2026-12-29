@@ -303,7 +303,7 @@ export function ToposShell({
             type="button"
             data-todos-open-files
             onClick={() => openFilesAt()}
-            title="Jump straight to Files (rooms, artifacts, and live threads)"
+            title="Browse folders, files and threads in Files"
             className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-border/90 bg-muted/40 px-2.5 text-xs font-medium text-foreground transition-colors hover:border-foreground/40 hover:bg-muted"
           >
             <FolderTree className="size-3.5 shrink-0" />

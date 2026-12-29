@@ -67,7 +67,7 @@ export const ago = (t: number) => {
 export function Preview({ m }: { m: Member }) {
   const { list, rooms } = useArtifactCatalog()
   const count = m.kind === "room" ? membersOf(list, rooms, m.item.id).length : 0
-  const sub = m.kind === "room" ? `room · ${count} ${count === 1 ? "item" : "items"}` : `${m.item.type} · v${m.item.version}`
+  const sub = m.kind === "room" ? `folder · ${count} ${count === 1 ? "item" : "items"}` : `${m.item.type} · v${m.item.version}`
   const home = rooms.find((r) => r.id === m.item.home)
   const where = home && (home.home == null ? "main chat" : home.title)
   const week = costIn(m.item.id, useThreadCosts().week, list, rooms)
@@ -145,7 +145,7 @@ export function ArtifactPeek({ m }: { m: Extract<Member, { kind: "artifact" }> }
 export function RoomPeek({ id, onPick }: { id: number; onPick?: (m: Member) => void }) {
   const { list, rooms } = useArtifactCatalog()
   const members = membersOf(list, rooms, id)
-  if (!members.length) return <div className="p-3 text-xs text-muted-foreground">Empty room.</div>
+  if (!members.length) return <div className="p-3 text-xs text-muted-foreground">Empty folder.</div>
   return (
     <div className="grid grid-cols-4 gap-1 p-2">
       {members.slice(0, 8).map((x) => {

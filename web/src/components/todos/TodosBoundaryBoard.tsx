@@ -239,8 +239,8 @@ export function TodosBoundaryBoard({
       }
       if (res.via === "chat") toast.success("Sent to chat")
       else if (payload.target === "personal") toast.success("Added to Your Move")
-      else if (res.dispatched === true) toast.success("Dispatched to room")
-      else toast.warning("Task saved. Room dispatch unconfirmed.")
+      else if (res.dispatched === true) toast.success("Sent to folder thread")
+      else toast.warning("Task saved. Delivery to the folder thread is unconfirmed.")
       void loadBoundary(undefined, true)
       return true
     },
@@ -555,7 +555,7 @@ export function TodosBoundaryBoard({
           <div className="flex flex-col gap-2.5">
             <div
               role="tablist"
-              aria-label="Room Kanban lanes"
+              aria-label="Folder board lanes"
               data-kb-mobile-tabs="room"
               className="kb-mobile-tabs grid w-full grid-cols-4 gap-1 rounded-lg p-1"
             >
@@ -765,12 +765,12 @@ export function TodosBoundaryBoard({
         {/* Fractal room zoom ribbon */}
         {quickRooms.length > 0 && (
           <nav
-            aria-label="Zoom into room board"
+            aria-label="Open folder board"
             data-kb-room-ribbon
             className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain px-0.5 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <span className="shrink-0 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
-              Rooms
+              Folders
             </span>
             {quickRooms.map((r) => (
               <button

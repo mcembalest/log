@@ -533,7 +533,7 @@ export function UniverseView({ data, moves, query, topicFilter, onTopicFilter, o
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-sm font-semibold">{selectedThread.title}</span>
                     {selectedThread.room && (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground uppercase">room</span>
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground uppercase">folder</span>
                     )}
                   </div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground">

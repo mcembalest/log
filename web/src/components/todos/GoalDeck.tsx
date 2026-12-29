@@ -144,10 +144,10 @@ export function buildFallbackLinks(opts: {
     add({ kind: "thread", label: opts.ownerLabel ?? (opts.ownerId === 1 ? "Main" : "Thread"), targetId: opts.ownerId })
   }
   if (opts.artifactId != null && opts.artifactId !== opts.ownerId) {
-    add({ kind: "artifact", label: opts.artifactTitle ?? "Artifact", targetId: opts.artifactId })
+    add({ kind: "artifact", label: opts.artifactTitle ?? "File", targetId: opts.artifactId })
   }
   if (opts.roomId != null) {
-    add({ kind: "room_todos", label: opts.roomTitle ?? "Room", targetId: opts.roomId })
+    add({ kind: "room_todos", label: opts.roomTitle ?? "Folder", targetId: opts.roomId })
     add({ kind: "room_topos", label: "Topos", targetId: opts.roomId, hash: `#topos/room/${opts.roomId}` })
   }
   if (opts.pr?.url) {

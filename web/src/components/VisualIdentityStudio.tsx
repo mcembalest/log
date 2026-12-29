@@ -647,10 +647,10 @@ export function VisualIdentityStudio() {
                 </span>
               </div>
               <h3 style={{ margin: "2px 0 2px", fontSize: "1.18em", lineHeight: 1.2 }}>
-                Artifact &amp; Chart Visual Consistency
+                File &amp; Chart Visual Consistency
               </h3>
               <p style={{ margin: 0, fontSize: "0.84em", color: "var(--muted)" }}>
-                Every HTML, React, SVG, Markdown artifact and chat live block inherits these tokens automatically.
+                HTML, React, SVG and Markdown files in Log share these styles with live blocks in chat.
               </p>
             </div>
 
@@ -771,7 +771,7 @@ export function VisualIdentityStudio() {
               Root config (<code>visual.*</code>), private <code>schemes.json</code>, and <code>visual.schemes</code>
             </span>
             <span>Overrides</span>
-            <span>Per-room Clothes or explicit artifact CSS may still override selectively</span>
+            <span>Per-folder Clothes or explicit file CSS may still override selectively</span>
           </div>
         </div>
       </div>

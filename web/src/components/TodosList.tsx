@@ -142,7 +142,7 @@ function Row({ t, todos, mobile, now, live, costs, rootId, ownerLabel, ownerPlac
               data-todo-open-place={oid}
               title={
                 place?.kind === "room"
-                  ? `Open ${ownerName} room in Files`
+                  ? `Open ${ownerName} folder in Files`
                   : place?.roomLabel
                     ? `Open ${ownerName} thread (${place.roomLabel})`
                     : `Open ${ownerName} thread`

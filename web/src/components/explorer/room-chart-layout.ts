@@ -72,7 +72,7 @@ export function buildRoomChartLayout(data: SheafData, roomId: number): RoomChart
   const title =
     (data.scope?.kind === "room" && data.scope.roomId === roomId ? data.scope.title : undefined) ??
     roomNode?.title ??
-    `Room #${roomId}`
+    `Folder #${roomId}`
 
   // Partition direct children of `roomId` into sub-rooms and threads, and compute descendant rollups.
   const directSubrooms: SheafNode[] = []
@@ -207,7 +207,7 @@ export function buildRoomChartLayout(data: SheafData, roomId: number): RoomChart
       const rm = directSubrooms[i]
       const nd: RoomChartNode = {
         id: rm.id,
-        title: clip(rm.title || `Room #${rm.id}`, 18),
+        title: clip(rm.title || `Folder #${rm.id}`, 18),
         kind: "subroom",
         x: startX + col * (cardW + 18),
         y: cursorY + row * 68,

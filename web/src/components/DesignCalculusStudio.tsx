@@ -33,7 +33,7 @@ const FOCUS_OPTIONS: readonly { id: FocusSurface; label: string }[] = [
   { id: "balanced", label: "Balanced" },
   { id: "chat", label: "Chat" },
   { id: "board", label: "Board" },
-  { id: "artifacts", label: "Artifacts" },
+  { id: "artifacts", label: "Files" },
 ]
 
 const WEIGHT_CONTROLS: readonly { key: keyof ObjectiveWeights; label: string }[] = [
@@ -50,7 +50,7 @@ const CUSTOM_METRICS: readonly { id: CustomObjectiveMetric; label: string; defTa
   { id: "railW", label: "Rail width", defTarget: 68, unit: "px" },
   { id: "cols", label: "Board cols", defTarget: 4, unit: "" },
   { id: "boardInnerW", label: "Board width", defTarget: 1440, unit: "px" },
-  { id: "artifactDocW", label: "Artifact doc", defTarget: 760, unit: "px" },
+  { id: "artifactDocW", label: "File doc", defTarget: 760, unit: "px" },
 ]
 
 function LossSparkline({ values }: { values: readonly number[] }) {

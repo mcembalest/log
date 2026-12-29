@@ -159,7 +159,7 @@ export function SheafDetailBar({
               onClick={() => openThread(n.id)}
               className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
             >
-              Open {n.room ? "room" : "thread"}
+              Open {n.room ? "folder" : "thread"}
               <ArrowUpRight className="size-3" />
             </button>
           </div>
@@ -223,7 +223,7 @@ export function SheafDetailBar({
       })() : (
         <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
           <span>
-            <span className="font-medium text-foreground">Timeline</span> — click any client, room, artifact, or worker to inspect or open it; hover or click a curve for its delivery state.
+            <span className="font-medium text-foreground">Timeline</span> — select a client, folder, file or worker to inspect it. Select a curve to check delivery.
           </span>
           {data && (
             <span className="inline-flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">

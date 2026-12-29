@@ -86,7 +86,7 @@ export default function ArtifactView({ id, onClose, pin }: { id: number; onClose
   const item = list.find((i) => i.id === id);
   const room = isRoom(rooms, id) ? rooms.find((r) => r.id === id) : undefined;
   if (room) markRoom(id); // usage events record it as room/<id> (lib/use.ts)
-  const title = artifact?.title ?? item?.title ?? room?.title ?? "Artifact";
+  const title = artifact?.title ?? item?.title ?? room?.title ?? "Log file";
   // Its exact cost, this week and lifetime (one figure when they agree): its thread, plus everything homed in it for a room.
   // The pill before the dollars marks the week, as its preview does (UI.md §Rules 7).
   const costs = useThreadCosts();
@@ -143,7 +143,7 @@ function ArtifactBody({ id, pin }: { id: number; pin?: ReactNode }) {
   const rawTab = pin ? pinTab : kept;
   const tab = rawTab ? (!stage && rawTab === "stage" ? "artifact" : rawTab) : stage ? "stage" : "artifact";
   const setTab = pin ? setPinTab : setKept;
-  if (missing) return <div className="flex min-h-0 flex-1 flex-col"><div className="m-auto text-sm text-muted-foreground">No such artifact.</div></div>;
+  if (missing) return <div className="flex min-h-0 flex-1 flex-col"><div className="m-auto text-sm text-muted-foreground">File or folder unavailable.</div></div>;
   const threadPane = <Thread key={id} id={id} room={!!room} pin={pin} />;
   const docPanel = room ? <RoomWear thread={id}><RoomPanel id={id} /></RoomWear> : artifact ? <Panel artifact={artifact} /> : <div className="m-auto text-sm text-muted-foreground">Loading…</div>;
   if (mobile)
@@ -153,7 +153,7 @@ function ArtifactBody({ id, pin }: { id: number; pin?: ReactNode }) {
           <TabsList className="mx-auto my-1.5">
             {stage && <TabsTrigger value="stage">{stage.title ?? "Studio"}</TabsTrigger>}
             <TabsTrigger value="thread">Thread</TabsTrigger>
-            <TabsTrigger value="artifact">{room ? "Room" : stage ? "Memo" : "Artifact"}</TabsTrigger>
+            <TabsTrigger value="artifact">{room ? "Folder" : stage ? "Memo" : "File"}</TabsTrigger>
           </TabsList>
           {stage && <TabsContent value="stage" className="flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden"><StageBody thread={id} garment={stage} /></TabsContent>}
           <TabsContent value="thread" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">{threadPane}</TabsContent>
@@ -180,7 +180,7 @@ export function InlineArtifactBody({ id, mode = "split" }: { id: number; mode?: 
     );
   }
   if (missing) {
-    return <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">No such artifact.</div>;
+    return <div className="flex min-h-0 flex-1 items-center justify-center text-sm text-muted-foreground">File or folder unavailable.</div>;
   }
   const threadPane = <Thread key={id} id={id} room={!!room} />;
   if (room) {
@@ -193,7 +193,7 @@ export function InlineArtifactBody({ id, mode = "split" }: { id: number; mode?: 
     }
     return <RoomWear thread={id}>{threadPane}</RoomWear>;
   }
-  const docPanel = artifact ? <Panel key={id} artifact={artifact} /> : <div className="m-auto text-xs text-muted-foreground">Loading artifact…</div>;
+  const docPanel = artifact ? <Panel key={id} artifact={artifact} /> : <div className="m-auto text-xs text-muted-foreground">Loading file…</div>;
   const panel = stage ? <StagePane thread={id} garment={stage}>{docPanel}</StagePane> : docPanel;
   if (mode === "thread") return <div className="flex min-h-0 min-w-0 flex-1 flex-col">{threadPane}</div>;
   if (mode === "artifact") return <div className="flex min-h-0 min-w-0 flex-1 flex-col">{panel}</div>;
@@ -256,7 +256,7 @@ function RoomPanel({ id }: { id: number }) {
         {n} {n === 1 ? "item" : "items"}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
-        <RoomTree room={id} empty="Nothing here yet. Ask the room's thread to make something, or move something in." />
+        <RoomTree room={id} empty="This folder is empty. Ask its thread to create a file or move one here." />
       </div>
     </div>
   );
@@ -314,7 +314,7 @@ function Thread({ id, room, pin }: { id: number; room?: boolean; pin?: ReactNode
               {!t.turns.length && !live.busy && !queue.length && !pendingMail.length && (
                 <div className="py-8 text-center text-sm text-muted-foreground">
                   {room
-                    ? "Talk to this room; its thread knows what it holds."
+                    ? "Ask about the files in this folder."
                     : "Ask for a change; each one is a new version."}
                 </div>
               )}
@@ -429,8 +429,8 @@ function SyncLive({ id, version }: { id: number; version: number }) {
         className={cn("min-w-0 truncate text-xs tabular-nums text-muted-foreground underline-offset-2 hover:underline", behind && "text-foreground")}
         title={
           share.live
-            ? `Open ${share.url} · the artifact is at v${version}${behind ? ", not yet pushed" : ""}`
-            : `Open ${share.url} · not published yet · the artifact is at v${version}`
+            ? `Open ${share.url} · the file is at v${version}${behind ? ", not yet pushed" : ""}`
+            : `Open ${share.url} · not published yet · the file is at v${version}`
         }
       >
         {done
@@ -906,12 +906,12 @@ function ShareButton({ artifact }: { artifact: ArtifactMeta }) {
                     )}
                     <span className="text-xs text-muted-foreground tabular-nums">
                       {rec.live ? `Live: v${rec.live.version}, ${clock(rec.live.at)}` : "Not live yet"}
-                      {behind && rec.live ? ` · the artifact is at v${artifact.version}` : ""}
+                      {behind && rec.live ? ` · the file is at v${artifact.version}` : ""}
                     </span>
                   </div>
                 ) : (
                   <>
-                    <p className="text-sm text-muted-foreground">A private web page of this artifact. Only the people below can open it, after an emailed one-time code.</p>
+                    <p className="text-sm text-muted-foreground">Share a private web page for this file. Only the people below can open it with an emailed code.</p>
                     <NameField id={artifact.id} value={name} onChange={setName} disabled={busy} />
                   </>
                 )}

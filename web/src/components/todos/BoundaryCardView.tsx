@@ -210,11 +210,11 @@ export function BoundaryCardView({
               type="button"
               onClick={() => onZoomRoom?.(card.roomId!)}
               data-kb-zoom-room={card.roomId}
-              title={`Zoom into ${card.roomTitle ?? "room"} Kanban`}
+              title={`Zoom into ${card.roomTitle ?? "folder"} Kanban`}
               className="kb-chip kb-chip-room inline-flex cursor-pointer items-center gap-1 text-[11px] font-medium transition-colors"
             >
               <Folder className="size-2.5 shrink-0" />
-              <span className="max-w-28 truncate">{card.roomTitle ?? `Room ${card.roomId}`}</span>
+              <span className="max-w-28 truncate">{card.roomTitle ?? `Folder ${card.roomId}`}</span>
             </button>
           )}
           {!canZoom && card.ownerTitle && card.ownerTitle !== card.roomTitle && (
@@ -500,7 +500,7 @@ export function BoundaryCardView({
             onClick={() => onZoomRoom?.(card.roomId!)}
             data-kb-zoom-btn={card.roomId}
             className="kb-act inline-flex h-6 cursor-pointer items-center gap-1 rounded px-1.5 text-[11px] font-medium transition-colors"
-            title={`Zoom into ${card.roomTitle ?? "room"} board`}
+            title={`Zoom into ${card.roomTitle ?? "folder"} board`}
           >
             <span>Board</span>
             <ChevronRight className="size-3" />

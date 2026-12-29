@@ -275,7 +275,7 @@ function All({ c, go }: { c: Config; go: (page: string) => void }) {
 
 const PAGES: Record<string, { label: string; help?: string }> = {
   all: { label: "All settings" },
-  activity: { label: "Global activity", help: "Room and thread schedules, plugins, and nightly routine — all versioned in config.json." },
+  activity: { label: "Global activity", help: "Folder and thread schedules, plugins, and nightly routine — all versioned in config.json." },
   history: { label: "Changes", help: "Each one kept. Going back adds a new one, so nothing is lost." },
   watchers: { label: "What threads watch", help: "Each belongs to its thread; off, that thread isn't woken for it." },
   screen: { label: "This screen" },
@@ -340,7 +340,7 @@ export function CardBody({ connected, busy, step, short, inSystem }: Props) {
             label="Global activity"
             value={
               c.activity
-                ? `${c.activity.activeWatchers} active · ${c.activity.mutedRooms.length} rooms muted · ${c.activity.plugins.filter((p) => p.on).length}/${c.activity.plugins.length} plugins`
+                ? `${c.activity.activeWatchers} active · ${c.activity.mutedRooms.length} folders muted · ${c.activity.plugins.filter((p) => p.on).length}/${c.activity.plugins.length} plugins`
                 : `${c.watchers.filter((w) => w.on).length} watchers on`
             }
             onClick={() => setTrail(["activity"])}

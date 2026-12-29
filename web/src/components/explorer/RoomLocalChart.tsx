@@ -74,7 +74,7 @@ export function RoomLocalChart({
     <div className="flex min-h-0 flex-1 flex-col" data-local-chart={roomId} data-room-zoom={roomId}>
       {/* Breadcrumb + direct 1-click room actions + honest truncation badge */}
       <div className="mesh-zoom-bar flex-wrap gap-2" data-room-breadcrumb>
-        <nav aria-label="Room scope breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1">
+        <nav aria-label="Folder scope breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1">
           <button
             type="button"
             className="mesh-btn mesh-btn-outline"
@@ -127,7 +127,7 @@ export function RoomLocalChart({
               data-truncation-badge
               className="mesh-pill"
               data-tone="amber"
-              title={`Server capped room query at ${data?.truncation?.edgeLimit ?? 140} edges / ${data?.truncation?.workerLimit ?? 180} workers`}
+              title={`Server capped folder query at ${data?.truncation?.edgeLimit ?? 140} edges / ${data?.truncation?.workerLimit ?? 180} workers`}
             >
               {truncationNotice}
             </span>
@@ -136,8 +136,8 @@ export function RoomLocalChart({
             type="button"
             className="mesh-btn mesh-btn-outline"
             onClick={() => setNonce((n) => n + 1)}
-            title="Refresh room sheaf"
-            aria-label="Refresh room sheaf"
+            title="Refresh folder activity"
+            aria-label="Refresh folder activity"
           >
             <RefreshCw className="size-3" />
           </button>
@@ -146,19 +146,19 @@ export function RoomLocalChart({
               type="button"
               className="mesh-btn mesh-btn-outline"
               onClick={() => onZoomTodosRoom(roomId)}
-              title="Open this room's Goals & Kanban board"
+              title="Open this folder's Goals & Kanban board"
               data-room-open-goals={roomId}
             >
               <ListTodo className="size-3" />
-              <span>{totalOpenTodos > 0 ? `Room Goals (${totalOpenTodos})` : "Room Goals"}</span>
+              <span>{totalOpenTodos > 0 ? `Folder Goals (${totalOpenTodos})` : "Folder Goals"}</span>
             </button>
           ) : (
             totalOpenTodos > 0 && (
               <button
                 type="button"
                 className="mesh-btn mesh-btn-outline"
-                onClick={() => onFlipToOwnerTodos(roomId, layout?.title ?? `Room #${roomId}`)}
-                title="View open todos for this room"
+                onClick={() => onFlipToOwnerTodos(roomId, layout?.title ?? `Folder #${roomId}`)}
+                title="View open todos for this folder"
               >
                 <ListTodo className="size-3" />
                 <span>{totalOpenTodos}</span>
@@ -170,7 +170,7 @@ export function RoomLocalChart({
               type="button"
               className="mesh-btn mesh-btn-outline"
               onClick={() => openArtifact(primaryArtifact.id)}
-              title={`Open primary artifact ${primaryArtifact.title}`}
+              title={`Open primary file ${primaryArtifact.title}`}
               data-room-open-artifact={primaryArtifact.id}
             >
               <FileText className="size-3" />
@@ -182,7 +182,7 @@ export function RoomLocalChart({
               type="button"
               className="mesh-btn mesh-btn-outline"
               onClick={() => onOpenInFiles(roomId)}
-              title="Open this room in Files"
+              title="Open this folder in Files"
               data-room-open-files={roomId}
             >
               <FolderTree className="size-3" />
@@ -193,7 +193,7 @@ export function RoomLocalChart({
             type="button"
             className="mesh-btn mesh-btn-outline"
             onClick={() => openThreadOrMain(roomId)}
-            title="Open room thread"
+            title="Open folder thread"
             data-room-open-thread={roomId}
           >
             <span>Open thread</span>
@@ -205,9 +205,9 @@ export function RoomLocalChart({
       {/* Main room chart stage */}
       {notFound ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center" data-room-not-found>
-          <div className="text-sm font-medium text-foreground">Room #{roomId} not found</div>
+          <div className="text-sm font-medium text-foreground">Folder #{roomId} not found</div>
           <div className="max-w-sm text-xs text-muted-foreground">
-            This ID is not an active room in Log&apos;s room tree. Return to the full Organigram or jump via Files above.
+            This folder is unavailable. Return to the full Organigram or choose another folder in Files.
           </div>
           <button type="button" className="mesh-btn mesh-btn-outline" onClick={onExitRoom}>
             <ArrowLeft className="size-3" />
@@ -216,14 +216,14 @@ export function RoomLocalChart({
         </div>
       ) : failed && !layout ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
-          <div className="text-xs text-muted-foreground">Could not load room subsite #{roomId}.</div>
+          <div className="text-xs text-muted-foreground">Could not load folder #{roomId}.</div>
           <button type="button" className="mesh-btn mesh-btn-outline" onClick={() => setNonce((n) => n + 1)}>
             Retry
           </button>
         </div>
       ) : loading && !layout ? (
         <div className="flex flex-1 items-center justify-center p-8 text-xs text-muted-foreground">
-          Loading room subsite #{roomId}…
+          Loading folder #{roomId}…
         </div>
       ) : layout ? (
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -236,7 +236,7 @@ export function RoomLocalChart({
               preserveAspectRatio="xMidYMid meet"
               className="mx-auto block h-full max-h-[680px] w-full"
               role="img"
-              aria-label={`${layout.title} room local topos`}
+              aria-label={`${layout.title} folder activity`}
             >
               <VisualGrammarDefs prefix="room-vg" />
               {/* Exterior rail headers */}
@@ -335,7 +335,7 @@ export function RoomLocalChart({
                         data-selected={isSel}
                         tabIndex={0}
                         role="button"
-                        aria-label={`Zoom into child room ${nd.title}`}
+                        aria-label={`Zoom into child folder ${nd.title}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           setSelection(null)
@@ -354,7 +354,7 @@ export function RoomLocalChart({
                           {nd.title}
                         </text>
                         <text x={nd.x} y={nd.y + 10} textAnchor="middle" dominantBaseline="central" className="mesh-node-sub">
-                          {nd.descendantCount > 0 ? `${nd.descendantCount} inside  zoom →` : "sub-room  zoom →"}
+                          {nd.descendantCount > 0 ? `${nd.descendantCount} inside  zoom →` : "open subfolder →"}
                         </text>
                         {nd.openTodos > 0 && (
                           <g className="mesh-ob-pip" data-tone="brand" transform={`translate(${nd.x + w / 2 - 4}, ${nd.y - h / 2 + 2})`}>
@@ -480,7 +480,7 @@ export function RoomLocalChart({
                     {selection.node.kind === "subroom" && (
                       <button type="button" className="mesh-btn mesh-btn-outline" onClick={() => onZoomRoom(selection.node.id)}>
                         <Layers className="size-3" />
-                        <span>Zoom room</span>
+                        <span>Open folder</span>
                       </button>
                     )}
                     {onOpenInFiles && (

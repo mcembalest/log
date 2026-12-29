@@ -44,7 +44,7 @@ function ReportForm({ card }: { card: () => Element | null | undefined }) {
       }}
     >
       <p className="text-xs text-muted-foreground">
-        Goes to {where.to === MAIN ? "the main thread" : where.screen === "an artifact" ? "this artifact's thread" : `the ${where.screen} thread`}, with where you are.
+        Goes to {where.to === MAIN ? "the main thread" : where.screen === "an artifact" ? "this thread" : `the ${where.screen} thread`}, with where you are.
       </p>
       <Textarea
         autoFocus

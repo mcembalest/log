@@ -529,7 +529,7 @@ export function SheafView() {
                   else searchRef.current?.blur()
                 }
               }}
-              placeholder="Query: kind:request app:claude room:log (/)"
+              placeholder="Query: kind:request app:claude in:log (/)"
               data-timeline-query-input
               className="h-7 w-full rounded-md border bg-background pr-7 pl-8 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-foreground/40"
             />

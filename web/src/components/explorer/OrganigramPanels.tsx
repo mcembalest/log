@@ -129,7 +129,7 @@ export function OrganInspector({
               type="button"
               className="mesh-btn mesh-btn-outline"
               onClick={() => onZoomIn(node.cid!)}
-              title="Zoom into room local topos"
+              title="Explore this folder"
               data-zoom-phi
             >
               <Layers className="size-3" />
@@ -195,11 +195,11 @@ export function OrganInspector({
               type="button"
               className="mesh-btn mesh-btn-outline"
               onClick={() => onZoomTodosRoom(node.cid!)}
-              title={`Open ${node.label} Room Goals & Kanban`}
+              title={`Open ${node.label} Folder Goals & Kanban`}
               data-inspector-jump="room-todos"
             >
               <ListTodo className="size-3" />
-              <span>Room Goals</span>
+              <span>Folder Goals</span>
             </button>
           ) : (
             <button
@@ -308,7 +308,7 @@ export function OrganInspector({
                     else openArtifact(child.id)
                   }}
                   className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-background/80 px-2 py-1 text-xs text-foreground transition-colors hover:border-foreground/45 hover:bg-muted"
-                  title={child.kind === "room" ? `Open ${child.title} room in Files` : `Open ${child.title}`}
+                  title={child.kind === "room" ? `Open ${child.title} folder in Files` : `Open ${child.title}`}
                 >
                   {child.kind === "room" ? <Folder className="size-3 shrink-0 opacity-75" /> : <FileText className="size-3 shrink-0 opacity-75" />}
                   <span className="max-w-36 truncate">{child.title}</span>
