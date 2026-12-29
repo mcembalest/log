@@ -101,6 +101,22 @@ function linkIcon(kind: BoundaryJumpLinkKind) {
   }
 }
 
+function semanticLinkKey(link: BoundaryJumpLink): string {
+  switch (link.kind) {
+    case "thread":
+    case "artifact":
+    case "room_todos":
+    case "room_topos":
+      return `${link.kind}:${link.targetId ?? link.hash ?? link.label}`
+    case "todo":
+      return `todo:${link.todoId ?? link.hash ?? link.label}`
+    case "pr":
+      return `pr:${link.url ?? link.label}`
+    case "deliverable":
+      return `deliverable:${link.targetId ?? link.path ?? link.hash ?? link.label}`
+  }
+}
+
 export function buildFallbackLinks(opts: {
   links?: readonly BoundaryJumpLink[]
   ownerId?: number
@@ -109,6 +125,7 @@ export function buildFallbackLinks(opts: {
   artifactTitle?: string
   roomId?: number
   roomTitle?: string
+  inRoomId?: number
   pr?: { number: number; url?: string }
   reviewPath?: string
   todoId?: string
@@ -116,7 +133,8 @@ export function buildFallbackLinks(opts: {
   const out: BoundaryJumpLink[] = []
   const seen = new Set<string>()
   const add = (link: BoundaryJumpLink) => {
-    const key = `${link.kind}:${link.targetId ?? ""}:${link.todoId ?? ""}:${link.url ?? ""}:${link.path ?? ""}:${link.hash ?? ""}`
+    if (opts.inRoomId != null && link.kind === "room_todos" && link.targetId === opts.inRoomId) return
+    const key = semanticLinkKey(link)
     if (seen.has(key)) return
     seen.add(key)
     out.push(link)
@@ -139,6 +157,15 @@ export function buildFallbackLinks(opts: {
     add({ kind: "deliverable", label: "Deliverable", path: opts.reviewPath })
   }
   return out
+}
+
+function outcomeDuplicatesTitle(title: string, outcome: string | undefined): boolean {
+  if (!outcome) return true
+  const norm = (s: string) => s.trim().replace(/(?:\.{3}|…)+$/, "").trim().toLowerCase()
+  const t = norm(title)
+  const o = norm(outcome)
+  if (!o) return true
+  return o === t || (t.length >= 24 && o.startsWith(t)) || (o.length >= 24 && t.startsWith(o))
 }
 
 export function JumpLinkStrip({
@@ -270,6 +297,7 @@ export function GoalCardView({
   onPark,
   handlers,
   compact = false,
+  inRoomId,
 }: {
   goal: BoundaryGoal
   now: number
@@ -279,6 +307,7 @@ export function GoalCardView({
   onPark?: (goal: BoundaryGoal) => Promise<boolean>
   handlers: JumpHandlers
   compact?: boolean
+  inRoomId?: number
 }) {
   const [advState, setAdvState] = useState<AdvanceLocalState | null>(null)
   const [busyTriage, setBusyTriage] = useState<string | null>(null)
@@ -296,10 +325,11 @@ export function GoalCardView({
         artifactTitle: goal.primaryArtifactTitle,
         roomId: goal.roomId,
         roomTitle: goal.roomTitle,
+        inRoomId,
         pr: goal.prs?.[0],
         todoId: goal.primaryTodoId,
       }),
-    [goal],
+    [goal, inRoomId],
   )
 
   const runAdvance = async () => {
@@ -389,8 +419,8 @@ export function GoalCardView({
         )}
       </div>
 
-      {/* Outcome */}
-      {!compact && goal.outcome && goal.outcome !== goal.title && (
+      {/* Outcome (suppressed when identical to title) */}
+      {!compact && !outcomeDuplicatesTitle(goal.title, goal.outcome) && (
         <p className="line-clamp-2 text-xs leading-relaxed text-foreground/85">{goal.outcome}</p>
       )}
 
@@ -589,10 +619,11 @@ export function GoalDeck({
         H: vpH,
         scale: visual.identity.scale,
         density: visual.identity.density,
+        geometry: visual.identity.geometry,
         showFourthLane: false,
-        minLaneW: 320,
+        minLaneW: Math.max(320, visual.identity.geometry.minLaneW),
       }),
-    [vpW, vpH, visual.identity.scale, visual.identity.density],
+    [vpW, vpH, visual.identity.scale, visual.identity.density, visual.identity.geometry],
   )
 
   if (!goals.length) return null
@@ -657,12 +688,14 @@ export function RoomGoalBanner({
   onAdvance,
   onGateChoice,
   handlers,
+  inRoomId,
 }: {
   goal: BoundaryGoal
   now: number
   onAdvance: (goal: BoundaryGoal) => Promise<AdvanceAck>
   onGateChoice: (goal: BoundaryGoal, choice: string) => Promise<BoundaryAck>
   handlers: JumpHandlers
+  inRoomId?: number
 }) {
   return (
     <div data-kb-room-goal={goal.id}>
@@ -673,6 +706,7 @@ export function RoomGoalBanner({
         onGateChoice={onGateChoice}
         handlers={handlers}
         compact
+        inRoomId={inRoomId ?? goal.roomId}
       />
     </div>
   )

@@ -406,8 +406,8 @@ function SidebarCustomizeButton({ onClick, compact, active }: { onClick: () => v
 }
 
 // The transcript's and composer's column: nearly the whole window, with side margins that grow with it, capped at
-// 1600px (max-w-400) so a very wide display doesn't stretch it absurdly. A phone keeps 16px.
-export const column = "mx-auto w-full max-w-400 px-4 sm:px-6 lg:px-10 xl:px-12"
+// Main chat column width is driven by --visual-max-chat-w (default 1600px) so root visual.geometry.maxChatW flows straight into DOM geometry.
+export const column = "mx-auto w-full max-w-[var(--visual-max-chat-w,1600px)] px-4 sm:px-6 lg:px-10 xl:px-12"
 
 function Ring({ value }: { value: number }) {
   const c = 2 * Math.PI * 6
@@ -623,7 +623,7 @@ export default function App() {
         </header>
         <div className="flex min-h-0 flex-1">
         {rail && (
-          <nav aria-label="Systems" data-sidebar-rail className="flex w-19 shrink-0 flex-col items-center border-r">
+          <nav aria-label="Systems" data-sidebar-rail className="flex w-[var(--visual-rail-w,76px)] shrink-0 flex-col items-center border-r">
             <div className="flex w-full flex-1 flex-col items-center gap-3 overflow-y-auto pt-4 pb-3">
               {sidebar.visibleItems.map((item) => {
                 const isFlipTodos = item.target.kind === "todos" && item.label === "Todos"

@@ -398,14 +398,21 @@ export function TodosBoundaryBoard({
     [onZoomRoom, onOpenToposRoom, onOpenInFiles],
   )
 
-  // Quick-zoom room pills surfaced from server room summaries + active boundary cards.
+  // Quick-zoom room pills surfaced from server room summaries + active boundary cards, filtered by scope.
   const quickRooms = useMemo(() => {
+    const matchesScope = (scope?: "goal" | "system") => {
+      if (scopeFilter === "all") return true
+      if (scopeFilter === "system") return scope === "system"
+      return scope !== "system"
+    }
     const counts = new Map<number, { id: number; title: string; active: number }>()
     for (const r of activeSystem.rooms) {
+      if (!matchesScope(r.scope)) continue
       counts.set(r.id, { id: r.id, title: r.title, active: r.activeCount })
     }
     for (const lane of [activeSystem.lanes.your_move, activeSystem.lanes.in_motion, activeSystem.lanes.ready_for_review]) {
       for (const c of lane) {
+        if (!matchesScope(c.scope)) continue
         if (c.roomId && c.roomTitle) {
           const cur = counts.get(c.roomId) ?? { id: c.roomId, title: c.roomTitle, active: 0 }
           if (activeSystem.source === "local") cur.active++
@@ -416,7 +423,7 @@ export function TodosBoundaryBoard({
     return [...counts.values()]
       .sort((a, b) => b.active - a.active || a.title.localeCompare(b.title))
       .slice(0, 8)
-  }, [activeSystem])
+  }, [activeSystem, scopeFilter])
 
   // ---------- SLICE 2: ROOM KANBAN ----------
   const boardLayout = useMemo(
@@ -426,9 +433,10 @@ export function TodosBoundaryBoard({
         H: vpH,
         scale: visual.identity.scale,
         density: visual.identity.density,
+        geometry: visual.identity.geometry,
         showFourthLane,
       }),
-    [vpW, vpH, visual.identity.scale, visual.identity.density, showFourthLane],
+    [vpW, vpH, visual.identity.scale, visual.identity.density, visual.identity.geometry, showFourthLane],
   )
   const desktopGridStyle = useMemo(
     () => ({
@@ -540,6 +548,7 @@ export function TodosBoundaryBoard({
             onAdvance={handleAdvanceGoal}
             onGateChoice={handleGoalGateChoice}
             handlers={jumpHandlers}
+            inRoomId={activeRoom.room.id}
           />
         )}
 
