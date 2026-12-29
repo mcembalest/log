@@ -186,7 +186,7 @@ const circuitFig = (id: string, spec: (typeof CIRCUITS)[string], scheme?: "secon
 	return circuitFigure(id, spec, repo, resolved);
 };
 const rowId = (group: string, name: string) => group + "-" + name.replace(/[^a-z0-9-]/gi, "-");
-const buildHtml = (): string => {
+const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const groups = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
 	const entries = Object.entries(SCHEMA);
 	const systems = SUBSYSTEMS.map((s) => ({ ...s, modules: collectModules(s.dir) }));
@@ -275,7 +275,15 @@ const buildHtml = (): string => {
 			?? diagram?.match(/<img\s+[^>]*src="web\/src\/components\/teach\/thread-map\.svg"[^>]*alt="([^"]+)"/)?.[1],
 		"README thread map",
 	);
-	const map = `<figure class="hero-figure"><img alt="${esc(alt)}" src="${svg(headlineSvg())}"></figure>`;
+	const map = `<figure class="hero-figure"><img alt="${esc(alt)}" src="${svg(threadMapSvg)}"></figure>`;
+	const codemodeAlt = required(
+		readme.match(/^!\[(.+)\]\(docs\/codemode-map\.svg\)$/m)?.[1],
+		"README codemode map",
+	);
+	const mapVb = mapSvg.match(/viewBox="0 0 (\d+) (\d+)"/);
+	const mapDims = mapVb ? ` width="${mapVb[1]}" height="${mapVb[2]}"` : "";
+	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
+	const codemodeMapRef = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="codemode-map.svg"${mapDims}></figure>`;
 	const threads = required(opening, "README opening prose");
 	const [rooms, codeIntro] = paragraphs(readme, "How it works");
 	required(codeIntro, "README.md — second paragraph under ## How it works");
@@ -333,6 +341,7 @@ const buildHtml = (): string => {
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
  ${prose(codeIntro)}
+ ${codemodeMap}
  ${heading("interfaces-substrate", "Interfaces and substrate")}
  ${substrate}`,
 		"README.md",
@@ -402,6 +411,7 @@ const buildHtml = (): string => {
 		"Code Mode",
 		`
  ${prose(codeIntro, true)}
+ ${codemodeMapRef}
  ${passage("Code Mode")}
  ${heading("codemode-context-boundary", "The context boundary")}
  ${circuitFig("fig-boundary", CIRCUITS.boundary)}
@@ -699,10 +709,10 @@ function proseProvenance(text: string, passages: readonly CanonicalPassage[] = C
 	return { passage };
 }
 
-const html = buildHtml().replace(/[ \t]+$/gm, "");
-const llms = renderLlms(read("README.md"));
 const threadMapSvg = headlineSvg();
 const mapSvg = codemodeMapSvg(threadMapSvg);
+const html = buildHtml(threadMapSvg, mapSvg).replace(/[ \t]+$/gm, "");
+const llms = renderLlms(read("README.md"));
 // Keep deep links valid as the schema, modules and guide content change.
 const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
 const targets = new Set<string>();
@@ -848,11 +858,14 @@ function privateReads(): string[] {
 
 if (check || preview) {
 	const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-	const again = buildHtml().replace(/[ \t]+$/gm, "");
+	const againThreadMap = headlineSvg();
+	const againMap = codemodeMapSvg(againThreadMap);
+	const again = buildHtml(againThreadMap, againMap).replace(/[ \t]+$/gm, "");
 	const problems = [
 		...(sha(again) === sha(html) ? [] : ["docs/index.html: two builds differ (a clock, randomness or a private read crept in)"]),
-		...(codemodeMapSvg(headlineSvg()) === mapSvg ? [] : ["docs/codemode-map.svg: two builds differ"]),
-		...(headlineSvg() === threadMapSvg ? [] : [`${HEADLINE}: two builds differ`]),
+		...(againMap === mapSvg ? [] : ["docs/codemode-map.svg: two builds differ"]),
+		...(againThreadMap === threadMapSvg ? [] : [`${HEADLINE}: two builds differ`]),
+		...(html.includes(svg(mapSvg)) ? [] : ["docs/index.html: must embed the generated docs/codemode-map.svg"]),
 		...(outputs.map((o) => relative(ROOT, o.path)).sort().join() === [...GENERATED_DOCS].sort().join() ? [] : ["scripts/docs/inputs.ts: GENERATED_DOCS must list every file this build writes"]),
 		...llmsProblems(llms, (file) => (existsSync(join(ROOT, file)) ? read(file) : undefined)),
 		...(existsSync(NO_HOME) ? [`${relative(ROOT, NO_HOME)} exists: something tried to write a home folder during the docs build`] : []),

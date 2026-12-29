@@ -33,7 +33,10 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 		// The generated pictures sit beside the page, and the page embeds the same diagram.
 		const diagram = readFileSync(new URL("thread-map.svg", url));
 		assert.ok(page.includes(diagram.toString("base64")));
-		assert.ok(readFileSync(new URL("codemode-map.svg", url)).length);
+		const codemodeMap = readFileSync(new URL("codemode-map.svg", url));
+		assert.ok(codemodeMap.length);
+		assert.ok(page.includes(codemodeMap.toString("base64")));
+		assert.ok(page.includes('src="codemode-map.svg"'));
 		return url;
 	}
 	assert.notEqual(snapshot(), snapshot());

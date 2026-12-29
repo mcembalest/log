@@ -88,6 +88,12 @@ function startDevServer() {
 			publish();
 			return;
 		}
+		if (path === "/codemode-map.svg") {
+			const file = resolve(root, "docs/codemode-map.svg");
+			if (!existsSync(file)) return res.writeHead(404).end();
+			res.writeHead(200, { "Content-Type": "image/svg+xml; charset=utf-8" }).end(readFileSync(file));
+			return;
+		}
 		if (path !== "/" && path !== "/index.html") return res.writeHead(404).end();
 		const preview = `<script>
 		(() => {
