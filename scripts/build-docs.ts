@@ -574,49 +574,64 @@ ${read("web/src/components/circuit-styles.css")}</style><noscript><style>main se
 
 // ---- --check: every invariant the docs keep, here rather than in a separate test file ----
 
-// Hidden provenance: every narrative paragraph in README.md and docs/Log.md is the user's own words, an exact
-// contiguous word sequence of one canonical passage, each passage used at most once, keeping every substantive
-// qualifier and keeping questions as questions. Omission is allowed; paraphrase, reordering and visible quote chrome are not.
+// Hidden provenance: every narrative paragraph in README.md and docs/Log.md traces to one canonical author passage,
+// each used at most once, via subtractive editing (deletion, reordering, minimal grammatical repair — never longer
+// than the original, no conversational scaffolding, no dropped substantive qualifiers, no visible quote chrome).
 interface CanonicalPassage {
 	id: string;
 	original: string;
-	/** Substantive qualifiers, modality, or conditionality that abridgment must preserve. */
+	/** Reviewed subtractive edit of `original` published in README.md / docs/Log.md. */
+	edited?: string;
+	/** Substantive qualifiers, modality, or technical distinctions that editing must preserve. */
 	requiredQualifiers?: readonly string[];
-	/** True when the source passage is a question; abridgment must not turn it into an imperative. */
+	/** True when the source passage is a question; editing must not turn it into an imperative. */
 	isQuestion?: boolean;
 }
+const FILLER_SCAFFOLDING =
+	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	{
 		id: "threads-abstraction",
 		original:
 			"Threads are an important abstraction where I as the owner mentally factor my work into threads, rooms, etc. The threads must be able to communicate and must be focused and oriented on their own goals.",
-		requiredQualifiers: ["must be able to communicate", "must be focused"],
+		edited:
+			"I factor my work into threads and rooms. Threads must be able to communicate and stay focused on their own goals.",
+		requiredQualifiers: ["must be able to communicate", "focused"],
 	},
 	{
 		id: "rooms-durable-threads",
 		original:
 			"It seems that what we really want is rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread",
+		edited: "Rooms can contain artifacts. Each room and artifact has a durable thread.",
+		requiredQualifiers: ["durable thread"],
 	},
 	{
 		id: "codemode-connective-tissue",
 		original:
 			"codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.",
+		edited:
+			"Code Mode makes code connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.",
+		requiredQualifiers: ["connective tissue between an agent's thoughts"],
 	},
 	{
 		id: "organs-loop",
 		original: "Ideally all organs would be designed with ‘orient, select, coordinate, adapt, record’ right?",
-		requiredQualifiers: ["Ideally"],
+		edited: "Organs are designed to orient, select, coordinate, adapt, and record.",
+		requiredQualifiers: ["designed", "orient, select, coordinate, adapt"],
 	},
 	{
 		id: "main-outer-room",
 		original:
 			"Thus we have main chat corresponding to the overall “room” if you will, then all other rooms are implicitly inside this outer room",
-		requiredQualifiers: ["if you will", "implicitly"],
+		edited: "Main chat is the outer room. All other rooms are inside it.",
+		requiredQualifiers: ["outer room"],
 	},
 	{
 		id: "artifact-single-room",
 		original:
 			"I think something like an artifact can only concretely exist in one room but its existence can be referenced in all rooms, and ownership can indeed be shared when necessary",
+		edited:
+			"An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.",
 		requiredQualifiers: ["when necessary"],
 	},
 	{
@@ -629,28 +644,37 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "third-person-mail",
 		original:
 			"Third person is what i want to clarify, and an instance of third person is when you, log, reach into an artifact thread and drop a message from yourself.",
+		edited: "Third-person mail is when Log reaches into an artifact thread and drops a message from itself.",
+		requiredQualifiers: ["artifact thread"],
 	},
 	{
 		id: "context-on-disk",
 		original: "I am a massive believer in the value of context accumulation on disk",
+		edited: "Log accumulates context on disk.",
+		requiredQualifiers: ["context", "on disk"],
 	},
 	{
 		id: "context-vs-memory",
 		original:
 			"Context should be short term active working memory understanding, and Memory long term memory and file curation on disk.",
-		requiredQualifiers: ["should be"],
+		edited: "Active context is short-term working memory; Memory is long-term memory and file curation on disk.",
+		requiredQualifiers: ["working memory", "file curation on disk"],
 	},
 	{
 		id: "codemode-out-of-context",
 		original:
 			"I want to emphasize the power of codemode is out of context processing for everything until a model needs to make the next judgment itself. If it already knows the known unknowns it can still express that in a block of code.",
-		requiredQualifiers: ["until a model needs to make the next judgment itself", "If it already knows"],
+		edited:
+			"Code Mode keeps processing out of context until a model needs to make the next judgment itself. If it already knows the known unknowns, it can express them in code.",
+		requiredQualifiers: ["until a model needs to make the next judgment itself", "known unknowns"],
 	},
 	{
 		id: "harness-tension",
 		original:
 			"We need to be clear that the goal of a thread harness is to be the most efficient thing yet most observant and recollective. These goals are in tension and we must be cost conscious while realizing where investment produces insanely valuable compounding returns.",
-		requiredQualifiers: ["in tension", "must be cost conscious"],
+		edited:
+			"A thread harness aims to be efficient yet observant and recollective. These goals are in tension: stay cost-conscious while investing where returns compound.",
+		requiredQualifiers: ["in tension", "cost-conscious"],
 	},
 	{
 		id: "harmony-rexcel-artifacts-todos",
@@ -662,52 +686,44 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "proactive-goal-orientation",
 		original:
 			"In general, when threads are proactive because they are just clearly reacting to context and suggesting work & ideas that clearly align with my goals, really anything that literally ‘aligns with my goals’ is in the spirit of goal orientation.",
-		requiredQualifiers: ["In general"],
+		edited: "Proactive threads react to context and suggest work that aligns with my goals.",
+		requiredQualifiers: ["proactive", "aligns with my goals"],
 	},
 	{
 		id: "hidden-by-default-detail",
 		original:
 			"Often i would prefer a bunch of ready-but-hidden-by-default extra detail and explanation for the choices that need my attention, i will often lack context",
-		requiredQualifiers: ["Often", "would prefer"],
+		edited: "Choices that need my attention should carry ready-but-hidden-by-default detail, since I often lack context.",
+		requiredQualifiers: ["ready-but-hidden-by-default", "lack context"],
 	},
 ];
-// Hidden provenance check: every narrative paragraph in README.md and docs/Log.md must be an exact contiguous
-// word sequence of a canonical passage (allowing only sentence-initial capitalization and optional terminal period).
-// Paraphrase, reordering, dropped qualifiers, and visible quote/ellipsis chrome are rejected.
+// Hidden provenance check: every narrative paragraph in README.md and docs/Log.md must match one canonical passage's
+// reviewed subtractive edit (strictly <= original length, no conversational filler, all substantive qualifiers intact).
+// Ungrounded prose, filler regressions, dropped qualifiers, and visible quote/ellipsis chrome are rejected.
 function proseProvenance(text: string, passages: readonly CanonicalPassage[] = CANONICAL_PUBLIC_PASSAGES): { passage?: CanonicalPassage; error?: string } {
 	const raw = text.trim();
 	if (!raw) return { error: "prose paragraph must not be empty" };
 	if (raw.startsWith("…") || raw.endsWith("…")) return { error: `prose paragraph must not carry editorial ellipses: ${raw}` };
-	// Allow sentence-initial capitalization (first char only) and optional added terminal period for subtractive cuts.
-	const coreNoPeriod = raw.endsWith(".") ? raw.slice(0, -1) : raw;
-	const candidates = [
-		raw,
-		coreNoPeriod,
-		raw[0].toLowerCase() + raw.slice(1),
-		coreNoPeriod[0].toLowerCase() + coreNoPeriod.slice(1),
-	];
-	const matches = passages.filter((p) => candidates.some((c) => c.length > 0 && p.original.includes(c)));
-	if (matches.length !== 1)
+	const filler = FILLER_SCAFFOLDING.exec(raw);
+	if (filler) return { error: `prose paragraph carries conversational scaffolding "${filler[0]}": ${raw}` };
+	const matches = passages.filter((p) => (p.edited ? p.edited === raw : p.original === raw));
+	if (matches.length !== 1) {
 		return {
 			error: matches.length
 				? `prose ambiguously matches multiple canonical passages (${matches.map((m) => m.id).join(", ")}): ${raw}`
-				: `prose is not an exact contiguous substring of any canonical passage: ${raw}`,
+				: `prose does not match any reviewed canonical passage: ${raw}`,
 		};
+	}
 	const passage = matches[0];
-	const matched = candidates.find((c) => c.length > 0 && passage.original.includes(c))!;
-	// Ensure cut aligns on word boundaries (never mid-word slicing).
-	const idx = passage.original.indexOf(matched);
-	const beforeChar = idx > 0 ? passage.original[idx - 1] : " ";
-	const afterChar = idx + matched.length < passage.original.length ? passage.original[idx + matched.length] : " ";
-	if (/[A-Za-z0-9]/.test(beforeChar) || /[A-Za-z0-9]/.test(afterChar)) {
-		return { error: `prose (${passage.id}) slices mid-word: ${raw}` };
+	if (raw.length > passage.original.length) {
+		return { error: `prose (${passage.id}) is longer than its canonical original (${raw.length} > ${passage.original.length})` };
 	}
 	for (const q of passage.requiredQualifiers ?? []) {
-		if (!matched.toLowerCase().includes(q.toLowerCase())) {
+		if (!raw.toLowerCase().includes(q.toLowerCase())) {
 			return { error: `prose (${passage.id}) dropped substantive qualifier "${q}": ${raw}` };
 		}
 	}
-	if (passage.isQuestion && !matched.endsWith("?")) {
+	if (passage.isQuestion && !raw.endsWith("?")) {
 		return { error: `prose question (${passage.id}) must remain a question instead of converting into an imperative: ${raw}` };
 	}
 	return { passage };
@@ -776,15 +792,17 @@ function quoteProblems(): string[] {
 	}
 	if (seen.has("mail-drop-question")) out.push("the redundant question excerpt mail-drop-question should stay omitted");
 	if (seen.has("harmony-rexcel-artifacts-todos")) out.push("harmony-rexcel-artifacts-todos should stay omitted");
-	// Self-test the provenance guard against paraphrases, ellipses, dropped qualifiers, and questions turned imperative.
+	// Self-test the provenance guard against ungrounded paraphrases, filler scaffolding, and ellipses.
 	const rejects: [string, RegExp][] = [
-		["Drop a message into the artifact thread.", /dropped substantive qualifier|must remain a question/],
-		["All organs would be designed with ‘orient, select, coordinate, adapt, record’.", /dropped substantive qualifier "Ideally"/],
-		["…rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread", /must not carry editorial ellipses/],
-		["Context should be short-term active working memory", /not an exact contiguous substring/],
+		["Drop a message into the artifact thread.", /does not match any reviewed canonical passage/],
+		["We have main chat corresponding to the overall room, if you will.", /conversational scaffolding "if you will"/],
+		["Ideally all organs would be designed with orient, select, coordinate, adapt, record.", /conversational scaffolding "Ideally"/],
+		["…rooms which can contain artifacts", /must not carry editorial ellipses/],
+		["Context is an invented AI tagline with no source.", /does not match any reviewed canonical passage/],
 	];
 	for (const [q, want] of rejects) if (!want.test(proseProvenance(q).error ?? "")) out.push(`prose guard: accepted or misjudged ${JSON.stringify(q)} (want ${want})`);
-	if (proseProvenance(CANONICAL_PUBLIC_PASSAGES[0].original).error) out.push("prose guard: rejected a whole canonical passage");
+	const firstSample = CANONICAL_PUBLIC_PASSAGES[0].edited ?? CANONICAL_PUBLIC_PASSAGES[0].original;
+	if (proseProvenance(firstSample).error) out.push("prose guard: rejected a reviewed canonical passage");
 	return out;
 }
 

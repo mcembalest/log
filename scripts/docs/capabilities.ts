@@ -64,8 +64,8 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		sources: ["harness/harness.ts", "harness/models.ts", "harness/acp.ts", "harness/view.ts", "harness/compaction.ts"],
 		anchor: "mod-harness",
 		inputs: "User messages, third-person mail, listeners, pinned memory/standing/keys",
-		outputs: "Pi Durable append-only log.sqlite thread histories, compacted context views, provider turns",
-		invariants: "Pi Durable defines thread histories in log.sqlite; context is a view; provider-neutral via HarnessAdapter",
+		outputs: "Pi Durable append-only log.sqlite multithread history, compacted context views, provider turns",
+		invariants: "Pi Durable defines multithread history in log.sqlite; context is a view; provider-neutral via HarnessAdapter",
 		grounding: [
 			{ file: "harness/harness.ts", token: "export interface HarnessAdapter" },
 			{ file: "harness/acp.ts", token: "export const ACP_CAPABILITIES" },
@@ -95,7 +95,7 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		anchor: "mod-workers",
 		inputs: "rexcel run formulas, --cwd, --after, --uncontained",
 		outputs: "Job records, isolated git worktrees, Apple containers, ASK:/DONE callbacks",
-		invariants: "Rex defines the work multiplex operationally below threads; contained in worktree by default; --uncontained explicit; owner lands & verifies",
+		invariants: "Rex defines the multiplexer below threads; contained in worktree by default; --uncontained explicit; owner lands & verifies",
 		grounding: [
 			{ file: "workers/runner.ts", token: "execRun" },
 			{ file: "workers/jobs.ts", token: "landJob" },

@@ -4,37 +4,37 @@
 
 ## Rooms and threads
 
-Ideally all organs would be designed with ‘orient, select, coordinate, adapt, record’.
+Organs are designed to orient, select, coordinate, adapt, and record.
 
-We have main chat corresponding to the overall “room” if you will, then all other rooms are implicitly inside this outer room.
+Main chat is the outer room. All other rooms are inside it.
 
-An artifact can only concretely exist in one room but its existence can be referenced in all rooms, and ownership can indeed be shared when necessary.
+An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.
 
-An instance of third person is when you, log, reach into an artifact thread and drop a message from yourself.
+Third-person mail is when Log reaches into an artifact thread and drops a message from itself.
 
 ## History and memory
 
-I am a massive believer in the value of context accumulation on disk.
+Log accumulates context on disk.
 
-Context should be short term active working memory understanding, and Memory long term memory and file curation on disk.
+Active context is short-term working memory; Memory is long-term memory and file curation on disk.
 
 ## Code Mode
 
-Codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.
+Code Mode makes code connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.
 
-The power of codemode is out of context processing for everything until a model needs to make the next judgment itself. If it already knows the known unknowns it can still express that in a block of code.
+Code Mode keeps processing out of context until a model needs to make the next judgment itself. If it already knows the known unknowns, it can express them in code.
 
 ## Work and decisions
 
-The goal of a thread harness is to be the most efficient thing yet most observant and recollective. These goals are in tension and we must be cost conscious while realizing where investment produces insanely valuable compounding returns.
+A thread harness aims to be efficient yet observant and recollective. These goals are in tension: stay cost-conscious while investing where returns compound.
 
-In general, when threads are proactive because they are just clearly reacting to context and suggesting work & ideas that clearly align with my goals, really anything that literally ‘aligns with my goals’ is in the spirit of goal orientation.
+Proactive threads react to context and suggest work that aligns with my goals.
 
-Often i would prefer a bunch of ready-but-hidden-by-default extra detail and explanation for the choices that need my attention, i will often lack context.
+Choices that need my attention should carry ready-but-hidden-by-default detail, since I often lack context.
 
 ## Running your own
 
-Tailscale gives private network access. MCP gives authorized programmatic access to threads and tools. Pi Durable defines the thread histories. Rex defines the work multiplex.
+Tailscale gives private network access. MCP gives authorized programmatic access to threads and tools. Pi Durable defines multithread history. Rex defines the multiplexer.
 
 | | |
 | --- | --- |
@@ -44,7 +44,7 @@ Tailscale gives private network access. MCP gives authorized programmatic access
 | Histories and state | Pi Durable in `LOG_HOME` (`log.sqlite` for Main, recursive rooms with dedicated threads, and file-backed artifacts with dedicated threads), `organs.json` |
 | Time zone | `LOG_TZ` |
 | Configuration | [config.json](../server/config.ts), [Keychain](../server/secrets.ts) |
-| Workers | Rex work multiplex operationally below threads, Apple containers by default |
+| Workers | Rex multiplexer below threads, Apple containers by default |
 | Installation | [Quickstart](../README.md#quickstart), [Instances](instances.md) |
 
 ## Sources
