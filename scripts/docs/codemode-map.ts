@@ -63,7 +63,7 @@ const questions = Object.fromEntries(HEADS.map((h) => [h, { type: "bool" as cons
 const readAll = (dir: string, n: number) => wave(10, n, "read", (i) => ({ path: `${dir}/${i}` }), () => ({ effect: "read" }));
 
 // What the scripts assume: the log database's entries and conversations; a docs folder under git; load("set") is what an
-// earlier script stored, some records, a classifier and its three yes-or-no questions (HEADS); the worker's id is one
+// earlier script stored, records each with its classifier and three yes-or-no questions (HEADS); the worker's id is one
 // `rexcel run` printed. Every call is one Log has, with arguments it takes: tools.sql, bash, read, tell and llm_query,
 // and models.classify. How deep a recursive call goes is up to its children, so it has no argument for it.
 const SQL = `select c.id, count(*) as n from entries e join
@@ -110,20 +110,20 @@ const [files, logs] = await Promise.all([
 		},
 		{
 			id: "classify",
-			script: `const { rows, m, questions } = load("set");
-const seen = await Promise.all(rows.map(async (state) => {
+			script: `const seen = await Promise.all(load("set").map(async ({ m, state, questions }) => {
   const { answers } = await models.classify(m, { state, questions });
   return { state, answers };
 }));
 const unsure = seen.filter((s) => Object.values(s.answers).some((a) => Math.abs(a.probability - 0.5) < 0.2));
-const second = await Promise.all(unsure.map((s) => tools.llm_query({ prompt: JSON.stringify(s) })));
-await tools.bash({ command: "rexcel reply ${RUN} 'these first'" });
-return { second, scores: seen.map((s) => s.answers) };`,
-			shown: `const seen = … rows.map(…
+const [second] = await Promise.all([
+  Promise.all(unsure.map((s) => tools.llm_query({ prompt: JSON.stringify(s) }))),
+  tools.bash({ command: "rexcel reply ${RUN} 'these first'" })]);
+return { seen, second };`,
+			shown: `const seen = … load("set").map(…
   models.classify(m, { state, questions }) …
 const unsure = seen.filter(…);
-… tools.llm_query({ prompt: … }) …
-await tools.bash({ … "rexcel reply …" });`,
+  … tools.llm_query({ prompt: … }) …,
+  tools.bash({ … "rexcel reply …" })]);`,
 			calls: [
 				...wave(10, RECORDS, "models.classify", (i) => ({ item: i }), (i) => ({
 					effect: "model",
@@ -157,9 +157,8 @@ return parsed;`,
 			children: [
 				{
 					script: `const parts = await Promise.all(paths.map((path) => tools.read({ path })));
-const { text } = await tools.llm_query({ prompt: parts.join() });
-return text;`,
-					calls: [...readAll("parts", 16), call(90, "llm_query", {}, { effect: "model" })],
+return parts;`,
+					calls: readAll("parts", 16),
 				},
 				{
 					script: `const { text } = await tools.llm_query({ prompt: part, recursive: true });
@@ -167,28 +166,15 @@ return text;`,
 					calls: [call(1, "llm_query", { recursive: true }, { effect: "model" })],
 					children: [
 						{
-							script: `const file = await tools.read({ path: "a.md" });
-const { text } = await tools.llm_query({ prompt: file });
+							script: `const { text } = await tools.llm_query({ prompt: part });
 return text;`,
-							calls: [call(1, "read", { path: "a.md" }, { effect: "read" }), call(2, "llm_query", {}, { effect: "model" })],
+							calls: [call(1, "llm_query", {}, { effect: "model" })],
 						},
 						{
 							script: `const [a, b] = await Promise.all([tools.read({ path: "a.md" }), tools.read({ path: "b.md" })]);
-const gap = a.split("\\n").filter((s) => !b.includes(s));
-return gap;`,
+return { a, b };`,
 							calls: [call(1, "read", { path: "a.md" }, { effect: "read" }), call(2, "read", { path: "b.md" }, { effect: "read" })],
 						},
-					],
-				},
-				{
-					script: `let note = await tools.read({ path: "c.md" });
-for (let i = 0; i < 3; i++) {
-  note = (await tools.llm_query({ prompt: note })).text;
-}
-return note;`,
-					calls: [
-						call(1, "read", { path: "c.md" }, { effect: "read" }),
-						...[2, 3, 4].map((i) => call(i, "llm_query", { prompt: `${i}` }, { effect: "model" })),
 					],
 				},
 			],
@@ -209,31 +195,32 @@ export const parseStep = (s: ThreadScript): JsDataflowGraph => buildJsDataflow(s
 
 // Every size the picture is drawn at. W wide; the Room thread, Main chat and the rail share it.
 export const LAYOUT = {
-	W: 1440,
+	W: 1400,
 	EDGE: 16,
 	INSET_W: 190,
 	ROOM_W: 142,
 	MAIN_X: 222,
 	RAIL_W: 226,
 	/** The code's share of a block. */
-	CODE: 0.33,
+	CODE: 0.44,
 	/** A circuit's rows: the nodes' scale, and how much closer than that they sit. The last one's way out needs more for its curve. */
-	ROW: 0.345,
-	ROW_GAP: 0.4,
+	ROW: 0.31,
+	ROW_GAP: 0.36,
 	/** Between a block, what it returned, and the next block. */
-	CHIP_GAP: 7,
-	STEP_GAP: 15,
+	CHIP_GAP: 6,
+	STEP_GAP: 13,
 };
 
 type Style = { sy: number; font: number; stroke: number; frameGap: number };
 // Depth 0 is a block's own circuit, 1 and 2 the scripts its recursive call's children run.
 const STYLES: Style[] = [
-	{ sy: LAYOUT.ROW, font: 10.4, stroke: 1, frameGap: 7 },
-	{ sy: LAYOUT.ROW * 0.94, font: 9.4, stroke: 0.85, frameGap: 6 },
-	{ sy: LAYOUT.ROW * 0.9, font: 8.8, stroke: 0.75, frameGap: 5 },
+	{ sy: LAYOUT.ROW, font: 9.8, stroke: 1, frameGap: 7 },
+	{ sy: LAYOUT.ROW * 0.94, font: 9.1, stroke: 0.85, frameGap: 6 },
+	{ sy: LAYOUT.ROW * 0.9, font: 8.6, stroke: 0.75, frameGap: 5 },
 ];
 const MAX_SX = 1.05;
-const HEAD_ROOM = 35;
+const HEAD_ROOM = 33;
+const SQL_FONT = 8.6;
 
 /** port: the x its script starts at and returns from. */
 type Picture = { w: number; h: number; port: number; draw: (x: number, y: number) => string };
@@ -245,6 +232,11 @@ const word = (s: string, x: number, y: number, size: number, fill: string, extra
 const fitMono = (s: string, w: number, size: number) => {
 	const max = Math.floor((w - 6) / (size * 0.61));
 	return s.length <= max ? s : max < 4 ? "" : `${s.slice(0, max - 1)}…`;
+};
+/** A word that must be drawn whole. */
+const whole = (s: string, fits: boolean) => {
+	if (!fits) throw new Error(`codemode-map.ts: no room for the label ${s}; make LAYOUT's rows or its circuits larger`);
+	return s;
 };
 const label = (n: DataflowNode) => (n.kind === "tool" ? (n.toolName ?? n.opLabel) : n.opLabel).replace(/\s*·\s*/g, ", ");
 
@@ -280,7 +272,7 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 			stretches.push({ from: heads[0].y + heads[0].h + SYS1_DIMS.FAN_H, to: f.y + f.h - 8, px: 3 });
 		}
 	// A query's operators hold a line of text each
-	for (const p of L.placedNodes) if (p.node.call?.sqlPlan ?? p.node.sqlPlan) stretches.push({ from: p.y, to: p.y + p.h, px: p.h * st.sy * 1.13 });
+	for (const p of L.placedNodes) if (p.node.call?.sqlPlan ?? p.node.sqlPlan) stretches.push({ from: p.y, to: p.y + p.h, px: p.h * st.sy * 1.18 });
 	stretches.sort((a, b) => a.from - b.from);
 
 	const xs: number[] = [];
@@ -293,17 +285,17 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 	const top = 20; // TERM_Y: where the entry wires start
 	const covers = L.placedNodes.map((p) => [p.y, p.y + p.h] as const);
 	const cuts = [...new Set([top, L.retY, ...covers.flat(), ...stretches.flatMap((s) => [s.from, s.to])])].filter((y) => y >= top).sort((a, b) => a - b);
+	// A script that is one recursive call is all box: its wires run down the middle, and need no room to turn
+	const solo = kids.length > 0 && L.placedNodes.length === 1;
 	const last = Math.max(...covers.map(([, b]) => b));
 	const spans = cuts.slice(1).map((to, i) => {
 		const from = cuts[i];
 		const mid = (from + to) / 2;
 		const s = stretches.find((k) => mid > k.from && mid < k.to);
-		return { from, to, k: s ? s.px / (s.to - s.from) : covers.some(([a, b]) => mid > a && mid < b) ? st.sy : st.sy * (from >= last ? Math.max(0.6, LAYOUT.ROW_GAP) : LAYOUT.ROW_GAP) };
+		return { from, to, k: s ? s.px / (s.to - s.from) : covers.some(([a, b]) => mid > a && mid < b) ? st.sy : st.sy * (solo ? 0.15 : from >= last ? Math.max(0.6, LAYOUT.ROW_GAP) : LAYOUT.ROW_GAP) };
 	});
 	const mapY = (y: number) => (y < top ? (y - top) * st.sy : spans.reduce((sum, s) => sum + Math.max(0, Math.min(y, s.to) - s.from) * s.k, 0));
 	const h = mapY(L.retY);
-	// A script that is one recursive call is all box: its wires run down the middle
-	const solo = kids.length > 0 && L.placedNodes.length === 1;
 	const port = solo ? w / 2 : w / 2 + (L.cx - (x0 + x1) / 2) * sx;
 
 	const draw = (ox: number, oy: number): string => {
@@ -425,12 +417,13 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 				for (const e of wires) o.push(`<path d="${mapPath(`M${e.x1} ${e.y1}C${e.x1} ${e.y1 + 10} ${e.x2} ${e.y2 - 10} ${e.x2} ${e.y2}`)}" class="cx-wire" data-role="structure" fill="none" stroke-width="${st.stroke}"/>`);
 				for (const op of ops) {
 					o.push(box(op.x, op.y, op.w, op.h, `rx="3" class="cx-f-surface cx-s-role" stroke-width="${st.stroke * 0.8}"`));
-					const text = fitMono(depth ? op.node.sym : `${op.node.sym} ${op.node.label.replace(/\s*·\s*/g, ", ")}`, op.w * sx, st.font - 1);
-					if (text) o.push(word(text, X(op.x + op.w / 2), (Y(op.y) + Y(op.y + op.h)) / 2 + st.font * 0.32, st.font - 1, c("ink"), `text-anchor="middle" ${mono}`));
+					const full = depth ? op.node.sym : `${op.node.sym} ${op.node.label.replace(/\s*·\s*/g, ", ")}`;
+					const text = whole(full, full.length * SQL_FONT * 0.61 + 6 <= op.w * sx);
+					o.push(word(text, X(op.x + op.w / 2), (Y(op.y) + Y(op.y + op.h)) / 2 + st.font * 0.27, SQL_FONT, c("ink"), `text-anchor="middle" ${mono}`));
 				}
 			} else if (fan) {
 				const at = placeSys1Heads(fan.heads.length, f.x, f.y, f.w, f.h);
-				o.push(word(label(n), left + 8, upper + st.font + 3, st.font, c("return"), 'font-weight="600"'));
+				o.push(word(label(n), left + 8, upper + st.font + 1.4, st.font, c("return"), 'font-weight="600"'));
 				fan.heads.forEach((hd, q) => {
 					const b = at.heads[q];
 					const hx = b.x + b.w / 2;
@@ -446,14 +439,14 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 					const paint: Record<"yes" | "no" | "unsure", string[]> = { yes: [], no: [], unsure: [] };
 					items.forEach((it, i) => {
 						const pr = it.sys1.answers?.[hd.id]?.probability ?? 0;
-						paint[pr > 0.25 && pr < 0.75 ? "unsure" : pr >= 0.5 ? "yes" : "no"].push(`M${n1(left0 + (i % cols) * pitch)} ${n1(Y(b.y) + 18.5 + Math.floor(i / cols) * 6.4)}h0`);
+						paint[pr > 0.25 && pr < 0.75 ? "unsure" : pr >= 0.5 ? "yes" : "no"].push(`M${n1(left0 + (i % cols) * pitch)} ${n1(Y(b.y) + 17.4 + Math.floor(i / cols) * 5.8)}h0`);
 					});
 					for (const [k, cls, sw] of [["no", "cx-s-border", 3.4], ["yes", "cx-s-accent", 3.8], ["unsure", "cx-s-alert", 5]] as const)
 						if (paint[k].length) o.push(`<path d="${paint[k].join("")}" class="${cls}" data-answers="${k}" stroke-width="${sw}" stroke-linecap="round"${k === "no" ? ' stroke-opacity="0.45"' : ""}/>`);
 				});
 			} else {
-				const text = fitMono(label(n), right - left - (shape ? 8 : 0), st.font);
-				if (text && lower - upper >= st.font + 1) o.push(word(text, mid, (upper + lower) / 2 + st.font * 0.34, st.font, /^sys/.test(r) ? c("return") : c("ink"), `text-anchor="middle"${n.kind === "tool" ? ' font-weight="600"' : ""}`));
+				const text = whole(label(n), label(n).length * st.font * 0.56 + 6 <= right - left - (shape ? 8 : 0) && lower - upper >= st.font + 0.6);
+				o.push(word(text, mid, (upper + lower) / 2 + st.font * 0.34, st.font, /^sys/.test(r) ? c("return") : c("ink"), `text-anchor="middle"${n.kind === "tool" ? ' font-weight="600"' : ""}`));
 			}
 			o.push("</g>");
 			return o.join("");
@@ -464,8 +457,8 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 
 // ---- Code ----
 
-const CODE_FONT = 10.4;
-const CODE_LH = 16;
+const CODE_FONT = 12;
+const CODE_LH = 19;
 // At SF Mono's 0.645em, what the code pane holds
 const MAX_LINE = 44;
 const TOKEN = /(`[^`]*`|"[^"]*"|'[^']*')|\b(const|let|await|return|for|true|false)\b|\b((?:tools|models)\.\w+)/g;
@@ -715,11 +708,12 @@ export function drawCodemodeMap(headline: string, style: string): string {
 		if (step.id === "recurse") done = arrival("job", ICONS.worker);
 		const pic = circuitPicture(step, diagW - 2 * picPad, 0, step.id);
 		const lines = step.shown.split("\n");
-		const body = Math.max(lines.length * CODE_LH + 12, pic.h + 7);
+		const body = Math.max(lines.length * CODE_LH + 14, pic.h + 10);
 		const h = HEAD_H + body;
 		const picY = y + HEAD_H + (body - pic.h) / 2;
-		const codeY = y + HEAD_H + 18;
-		lines.forEach((_, i) => lineY.set(`${step.id}:${i}`, codeY + i * CODE_LH - 3.6));
+		// The lines sit level with the circuit beside them
+		const codeY = y + HEAD_H + (body - lines.length * CODE_LH) / 2 + 14;
+		lines.forEach((_, i) => lineY.set(`${step.id}:${i}`, codeY + i * CODE_LH - 4));
 		const o = [`<g data-step="${step.id}" data-block="both">`];
 		o.push(dot(cx, y - 8, c("request")), `<path d="M${cx} ${n1(y - 8)}V${n1(y)}" stroke="${c("request")}" stroke-width="1.6"/>`);
 		o.push(`<rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="${c("surface")}"/>`);
