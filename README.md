@@ -4,8 +4,6 @@ Log is a multithread system.
 
 I factor my work into threads and rooms. Threads must be able to communicate and stay focused on their own goals.
 
-Log should live primarily as a design rather than as a codebase.
-
 <img alt="One human across personal devices reaching Log through the web UI over a private network or through authorized MCP clients; inside Log, chronological thread histories branch from Main into recursive directory-like rooms and file-backed artifact threads paired with honed artifact snapshots, connected by typed mail, while Rex runs single, parallel and dependent workers in a shared layer below the threads and returns each result to the thread that asked" src="web/src/components/teach/thread-map.svg">
 
 ## How it works
