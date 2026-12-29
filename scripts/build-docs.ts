@@ -644,7 +644,7 @@ interface CanonicalPassage {
 const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
-	{ id: "file-development", editorial: true, original: "A Log file can live entirely in Log or be linked to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread." },
+	{ id: "file-development", editorial: true, original: "A file’s location and its thread are independent. Log can store a file’s contents in its database or link the file to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread." },
 	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point. Folders contain files and other folders." },
 	{ id: "access", editorial: true, original: "The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host." },
 	{ id: "accounts", editorial: true, original: "Models and harnesses determine how agents run; accounts and payers determine what access and billing are available. Automatic recovery checks the authorized route before switching." },

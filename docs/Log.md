@@ -16,7 +16,7 @@ Main chat sits at the root of the folder tree.
 
 Folders are recursive. A file lives in one folder and can be referenced from other folders.
 
-A Log file can live entirely in Log or be linked to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread.
+A file’s location and its thread are independent. Log can store a file’s contents in its database or link the file to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread.
 
 Threads can send messages to each other. A message can wake a thread or wait for its next turn.
 
