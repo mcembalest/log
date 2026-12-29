@@ -285,8 +285,10 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
 	const codemodeMapRef = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="codemode-map.svg"${mapDims}></figure>`;
 	const threads = required(opening, "README opening prose");
-	const [rooms, codeIntro] = paragraphs(readme, "How it works");
-	required(codeIntro, "README.md — second paragraph under ## How it works");
+	const [rooms] = paragraphs(readme, "How it works");
+	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
+	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
+	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
 	const [roomsPrinciples, roomsOuter, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
 	const [harnessTension, proactiveGoal, hiddenDetail] = paragraphs(design, "Work and decisions");
 	required(harnessTension, "docs/Log.md — harness tension under ## Work and decisions");
@@ -340,7 +342,6 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  ${map}
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
- ${prose(codeIntro)}
  ${codemodeMap}
  ${heading("interfaces-substrate", "Interfaces and substrate")}
  ${substrate}`,
@@ -412,7 +413,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		`
  ${prose(codeIntro, true)}
  ${codemodeMapRef}
- ${passage("Code Mode")}
+ ${codeBody.map((text) => prose(text)).join("\n")}
  ${heading("codemode-context-boundary", "The context boundary")}
  ${circuitFig("fig-boundary", CIRCUITS.boundary)}
  ${heading("codemode-parallel", "Scatter, gather and reduce")}

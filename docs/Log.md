@@ -20,6 +20,8 @@ Context should be short term active working memory understanding, and Memory lon
 
 ## Code Mode
 
+Codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.
+
 The power of codemode is out of context processing for everything until a model needs to make the next judgment itself. If it already knows the known unknowns it can still express that in a block of code.
 
 ## Work and decisions
