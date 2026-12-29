@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compile } from "@earendil-works/pi-schema";
 import { keysTool, openKeys } from "./keys.ts";
-import { memoryDb, memoryTool } from "./memtable.ts";
+import { deleteTopic, memoryDb, memoryTool, onTopicWrite, writeTopic } from "./memtable.ts";
 import { standingTool } from "./standing.ts";
 
 test("keysTool emits schema-valid structuredOutput and outcome-aware subject", async () => {
@@ -84,6 +84,45 @@ test("standingTool list emits schema-valid structuredOutput", async () => {
 		assert.deepEqual(res.structuredOutput.asks, []);
 		assert.deepEqual(tool.subject({ list: true }, { structuredOutput: res.structuredOutput }), { action: "list", count: 0 });
 	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("onTopicWrite fires on committed writes and deletes, skips conflicts, isolates throws, and unsubscribes", () => {
+	const dir = mkdtempSync(join(tmpdir(), "log-mem-hook-"));
+	const events: Array<{ topic: string; version: number }> = [];
+	const offThrow = onTopicWrite(() => {
+		throw new Error("boom");
+	});
+	const off = onTopicWrite((topic, version) => {
+		events.push({ topic, version });
+	});
+	try {
+		const db = memoryDb(dir);
+		const w1 = writeTopic(db, { topic: "goals/index", text: "- **Austrian citizenship**", by: "max" });
+		assert.equal(w1.conflict, undefined);
+		assert.equal(events.length, 1);
+		assert.deepEqual(events[0], { topic: "goals/index", version: w1.version });
+
+		// Base-version conflict must NOT emit
+		const conflict = writeTopic(db, { topic: "goals/index", text: "stale", by: "max", base: 9999 });
+		assert.equal(conflict.conflict, true);
+		assert.equal(events.length, 1);
+
+		// Delete delegates to writeTopic and emits
+		const del = deleteTopic(db, { topic: "goals/index", by: "max" });
+		assert.equal(del.conflict, undefined);
+		assert.equal(events.length, 2);
+		assert.deepEqual(events[1], { topic: "goals/index", version: del.version });
+
+		// Unsubscribed listener receives no further events
+		off();
+		const w2 = writeTopic(db, { topic: "goals/index", text: "recreated", by: "max" });
+		assert.equal(w2.conflict, undefined);
+		assert.equal(events.length, 2);
+	} finally {
+		off();
+		offThrow();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });

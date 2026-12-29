@@ -28,7 +28,7 @@ import { mailer, pendingMail } from "./harness/mail.ts";
 import { incidentTool } from "./memory/incident.ts";
 import { standingForPrompt, standingSection, standingTool } from "./memory/standing.ts";
 import { keysSection, keysTool, openKeys } from "./memory/keys.ts";
-import { memoryDb, memoryTool, readTopic, stringOf } from "./memory/memtable.ts";
+import { memoryDb, memoryTool, onTopicWrite, readTopic, stringOf } from "./memory/memtable.ts";
 import { handleExplorer, hear } from "./explorer/http.ts";
 import { sheaf } from "./explorer/sheaf.ts";
 import { observe } from "./server/observe.ts";
@@ -54,7 +54,7 @@ import { handleView } from "./server/view.ts";
 import { costHistory } from "./usage/costhistory.ts";
 import { claudeCodeCalls } from "./usage/claudecode.ts";
 import { costGates, WORKERS_THREAD } from "./usage/cost-items.ts";
-import { MAIN, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
+import { MAIN, ORGAN_THREADS, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
 import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, PENDING_MS, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoTool, todoView, withError, withPending, withPriority } from "./todos/todos.ts";
 import { applyBoundaryCommitOnDoc, boundaryView, type BoundaryCommitResult } from "./todos/boundary-http.ts";
 import { startPush } from "./server/push.ts";
@@ -912,6 +912,9 @@ const todoBoundary = boundaryView({
 	jobs: () => jobStore.all(),
 	rooms: () => artifacts.rooms(),
 	artifacts: () => artifacts.list(),
+	goalsMarkdown: () => stringOf(readTopic(memDb, "goals/index")?.text ?? ""),
+	systemRoomIds: () => (ORGANS.room ? [ORGANS.room] : []),
+	systemOwnerIds: () => [...ORGAN_THREADS],
 	observe: (now) => observe({ threads: true, workers: true }, { home, now }),
 	sheaf: ({ days, room }) => sheaf({ dbPath, home, rooms: artifacts.rooms(), items: artifacts.list(), todos, days, root: root.id, ...(room !== undefined ? { room } : {}) }),
 	commitAction: async (action, now): Promise<BoundaryCommitResult> => {
@@ -925,23 +928,35 @@ const todoBoundary = boundaryView({
 	dispatch: async (d, { req, item }) => {
 		const from = await sender(req);
 		if (d.kind === "gate_answer") {
+			if (!d.todoId) return false;
 			const draft = await recalled(userInput(`[todo ${d.todoId}] ${d.text}`, from, Date.now()), root.id);
 			return (await todoWord(d.todoId, d.text, draft, { mark: false })) === true;
 		}
 		const target = (ownerId(d.target, root.id) ?? root.id) as typeof root.id;
 		const conv = await harness.conversation(target, ctx).catch(() => undefined);
 		if (!conv) return false;
-		if (d.kind === "room_dispatch") {
-			const draft = await recalled(userInput(`[todo ${d.todoId}] ${d.text}`, from, Date.now()), target);
+		if (d.kind === "advance") {
+			const tag = d.todoId ? `[todo ${d.todoId}]` : d.goalId ? `[goal ${d.goalId}]` : d.roomId ? `[room ${d.roomId}]` : "[goal]";
+			const body = item ? `${tag} ${d.text}\n${todoLine(item)}` : `${tag} ${d.text}`;
+			const draft = await recalled(userInput(body, from, Date.now()), target);
 			await conv.submit({ ...draft, whenBusy: "followUp" }, ctx);
 			return true;
 		}
-		const note = `The user started todo ${d.todoId} ("${d.text}") from the #todos boundary.${item ? `\n${todoLine(item)}` : ""}`;
+		if (d.kind === "room_dispatch") {
+			const prefix = d.todoId ? `[todo ${d.todoId}] ` : "";
+			const draft = await recalled(userInput(`${prefix}${d.text}`, from, Date.now()), target);
+			await conv.submit({ ...draft, whenBusy: "followUp" }, ctx);
+			return true;
+		}
+		const note = `The user started todo ${d.todoId ?? ""} ("${d.text}") from the #todos boundary.${item ? `\n${todoLine(item)}` : ""}`;
 		await conv.submit({ ...(thirdInput(note, "The user (Todos boundary)") as Record<string, unknown>), type: "input", whenBusy: "followUp" } as any, ctx);
 		return true;
 	},
 });
 invalidateBoundary = todoBoundary.invalidate;
+onTopicWrite((topic) => {
+	if (topic === "goals/index") invalidateBoundary?.();
+});
 const plugins = createPluginRegistry()
 	.registerAll(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree)] : [])
 	.registerAll(personalPlugins)
