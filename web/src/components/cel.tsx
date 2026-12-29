@@ -656,7 +656,7 @@ export function Cel({ block, info, feed, onBack, onExpand, embedded, height }: {
   const [copied, setCopied] = useState(false)
   const copyLink = () => {
     if (!info?.label) return
-    navigator.clipboard?.writeText(`${location.origin}/#sheet/${encodeURIComponent(info.label)}`).then(() => (setCopied(true), void setTimeout(() => setCopied(false), 1200)), noop)
+    navigator.clipboard?.writeText(`${location.origin}/#plex/${encodeURIComponent(info.label)}`).then(() => (setCopied(true), void setTimeout(() => setCopied(false), 1200)), noop)
   }
   const [sentAt, setSentAt] = useState(0)
   const [text, setText] = useState("")

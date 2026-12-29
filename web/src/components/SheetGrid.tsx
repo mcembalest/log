@@ -205,7 +205,7 @@ export function SheetGrid({
 
   const copyRef = () => {
     if (!activeRow) return
-    navigator.clipboard?.writeText(`#sheet/${activeRow.info.label}`).catch(() => {})
+    navigator.clipboard?.writeText(`#plex/${activeRow.info.label}`).catch(() => {})
     setCopied(true)
     setTimeout(() => setCopied(false), 1200)
   }
@@ -286,7 +286,7 @@ export function SheetGrid({
             <button
               type="button"
               onClick={copyRef}
-              title={activeRow ? `Copy #sheet/${activeRow.info.label}` : "No cel selected"}
+              title={activeRow ? `Copy #plex/${activeRow.info.label}` : "No cel selected"}
               className="flex min-w-[68px] shrink-0 items-center justify-between gap-1.5 border-r border-border/70 px-2.5 py-1.5 font-mono text-xs hover:bg-muted/60 sm:min-w-[88px] sm:py-2"
             >
               {editing ? (

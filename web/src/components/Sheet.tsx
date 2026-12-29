@@ -536,7 +536,7 @@ export default function SheetViewer({ target, onClose, embedded }: { target: She
   const costs = useCosts(sheet)
   const live = useTodosLive("sheet")
   const feedAlone = useFeeds(alone ? [alone] : [])
-  // A cel asked for by link (#sheet/<address or worker>) is picked once the sheet is in.
+  // A cel asked for by link (#plex/<address or worker>; the legacy #sheet/<...> too) is picked once the sheet is in.
   const want = target.cel
   const wanted = useMemo(() => {
     if (!want || !sheet) return undefined

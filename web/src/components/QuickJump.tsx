@@ -32,7 +32,7 @@ const SYSTEM_ENTRIES: Entry[] = [
   { id: "sys:library", group: "Systems", title: "Library", hint: "Papers, books & long-term files", modal: { kind: "file", path: LIBRARY } },
   { id: "sys:settings", group: "Systems", title: "System · Settings", hint: "Config, schedules, plugins & server", modal: { kind: "system", tab: "settings" } },
   { id: "sys:memory", group: "Systems", title: "System · Memory & Context", hint: "Pinned topics & global context", modal: { kind: "system", tab: "memory" } },
-  { id: "sys:workers", group: "Systems", title: "System · Workers", hint: "Rexcel cels & background runs", modal: { kind: "system", tab: "workers" } },
+  { id: "sys:workers", group: "Systems", title: "Plex · Workers & Terminals", hint: "Rexcel cels, jobs & Rex terminals", modal: { kind: "plex" } },
   { id: "sys:design", group: "Systems", title: "System · Design Kit", hint: "Tokens, primitives & thread wardrobe", modal: { kind: "system", tab: "design" } },
   { id: "sys:usage", group: "Systems", title: "Usage & Plans", hint: "Cost, allocation & billing clarity", modal: { kind: "cost" } },
   { id: "sys:secrets", group: "Systems", title: "Secrets", hint: "Keychain list", modal: { kind: "secrets" } },
@@ -86,7 +86,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
         group: "Cels",
         title: `cel ${addr} · ${label.slice(0, 56)}`,
         hint: `${c.state || "idle"}${ports}`,
-        modal: { kind: "sheet", cel: { label: addr } },
+        modal: { kind: "plex", cel: { label: addr } },
       }
     })
     const refEntries: Entry[] = refFiles.slice(0, 40).map((f) => ({

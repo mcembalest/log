@@ -80,7 +80,7 @@ test("runSidebarAi resolves crisp commands instantaneously without calling the L
 	if (res.ok) {
 		assert.equal(res.source, "instant");
 		assert.equal(res.changed, true);
-		assert.deepEqual(res.items.map((i) => i.id), ["main", "files", "todos", "library", "system", "usage"]);
+		assert.deepEqual(res.items.map((i) => i.id), ["main", "files", "todos", "plex", "library", "system", "usage"]);
 	}
 	assert.equal(called, 0);
 });
@@ -133,7 +133,7 @@ test("configRoutes serves /api/sidebar, previews via /api/sidebar/ai, persists v
 
 		const g0 = JSON.parse((await runRoute(route, "GET", "/api/sidebar")).text);
 		assert.equal(g0.isDefault, true);
-		assert.deepEqual(g0.items.map((i: { id: string }) => i.id), ["todos", "files", "library", "system", "usage"]);
+		assert.deepEqual(g0.items.map((i: { id: string }) => i.id), ["todos", "files", "plex", "library", "system", "usage"]);
 
 		// AI preview proposes without mutating persisted config
 		const aiRes = await runRoute(route, "POST", "/api/sidebar/ai", {
@@ -142,7 +142,7 @@ test("configRoutes serves /api/sidebar, previews via /api/sidebar/ai, persists v
 		assert.equal(aiRes.status, 200);
 		const proposal = JSON.parse(aiRes.text);
 		assert.equal(proposal.ok, true);
-		assert.deepEqual(proposal.items.map((i: { id: string }) => i.id), ["main", "files", "todos", "library", "system", "usage"]);
+		assert.deepEqual(proposal.items.map((i: { id: string }) => i.id), ["main", "files", "todos", "plex", "library", "system", "usage"]);
 		assert.equal(JSON.parse((await runRoute(route, "GET", "/api/sidebar")).text).isDefault, true);
 
 		// Persist declaratively via POST /api/config
@@ -154,7 +154,7 @@ test("configRoutes serves /api/sidebar, previews via /api/sidebar/ai, persists v
 
 		const g1 = JSON.parse((await runRoute(route, "GET", "/api/sidebar")).text);
 		assert.equal(g1.isDefault, false);
-		assert.deepEqual(g1.items.map((i: { id: string }) => i.id), ["main", "files", "todos", "library", "system", "usage"]);
+		assert.deepEqual(g1.items.map((i: { id: string }) => i.id), ["main", "files", "todos", "plex", "library", "system", "usage"]);
 		assert.ok(JSON.parse(readFileSync(configFile(home), "utf8"))["visual.sidebar"]);
 
 		// Reject invalid visual.sidebar

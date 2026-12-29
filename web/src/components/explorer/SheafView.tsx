@@ -452,7 +452,7 @@ export function SheafView({
   }, [focusClientId, layout])
 
   const openWorker = (w: SheafWorker) => {
-    openModal({ kind: "sheet", cel: w.cel ? { label: w.cel } : { worker: w.name } })
+    openModal({ kind: "plex", cel: w.cel ? { label: w.cel } : { worker: w.name } })
   }
 
   const pinThread = useCallback((id: number | null) => setPinned(id != null ? { kind: "node", id } : null), [])
