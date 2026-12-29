@@ -9,6 +9,7 @@ import {
   Command,
   Eye,
   EyeOff,
+  GripVertical,
   Loader2,
   PanelLeft,
   Plus,
@@ -22,6 +23,8 @@ import { useArtifactCatalog } from "@/components/ArtifactCard"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { d, type Rect, type SpeculativeCandidate } from "@/lib/declarative-drag"
+import { useDeclarativeDrag } from "@/lib/use-declarative-drag"
 import {
   cloneSidebarItems,
   DEFAULT_SIDEBAR_ITEMS,
@@ -77,6 +80,8 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
   const [customTarget, setCustomTarget] = useState("")
   const [customError, setCustomError] = useState<string | null>(null)
   const aiInputRef = useRef<HTMLInputElement>(null)
+  const rowRefs = useRef<Record<string, HTMLDivElement | null>>({})
+  const reorderDrag = useDeclarativeDrag<SidebarItem[], { item: SidebarItem; originRect: Rect }>()
 
   // Sync draft when modal opens or live config updates externally (e.g. Undo toast or another device).
   useEffect(() => {
@@ -87,12 +92,48 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
     setCustomError(null)
   }, [open, live.generation, live.items])
 
+  const displayDraft = reorderDrag.session ? reorderDrag.session.frame.previewState : draft
   const dirty = useMemo(
     () => serializeSidebarConfig(draft) !== serializeSidebarConfig(live.items),
     [draft, live.items],
   )
-  const visibleDraft = useMemo(() => draft.filter((i) => !i.hidden), [draft])
+  const visibleDraft = useMemo(() => displayDraft.filter((i) => !i.hidden), [displayDraft])
   const draftIsDefault = useMemo(() => isDefaultSidebar(draft), [draft])
+
+  // Declarative Dragging (D2): enumerate all N reordered SidebarItem[] states and let d.closest().withFloating()
+  // rearrange siblings live while the dragged item tracks the pointer.
+  const startRowDrag = (item: SidebarItem, idx: number, e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 || draft.length < 2) return
+    e.preventDefault()
+    const candidates: SpeculativeCandidate<SidebarItem[]>[] = []
+    let originRect: Rect | null = null
+    for (let targetIdx = 0; targetIdx < draft.length; targetIdx++) {
+      const el = rowRefs.current[draft[targetIdx].id]
+      if (!el) continue
+      const r = el.getBoundingClientRect()
+      const rect: Rect = { x: r.left, y: r.top, width: r.width, height: r.height }
+      if (targetIdx === idx) originRect = rect
+      const next = cloneSidebarItems(draft)
+      const [moved] = next.splice(idx, 1)
+      next.splice(targetIdx, 0, moved)
+      candidates.push({
+        id: String(targetIdx),
+        state: next,
+        anchor: { x: rect.x + rect.width * 0.5, y: rect.y + rect.height * 0.5 },
+        label: `Position ${targetIdx + 1}`,
+      })
+    }
+    if (!originRect || candidates.length < 2) return
+    const spec = d.closest(candidates, { stickyPx: 4, initialId: String(idx) }).withFloating()
+    reorderDrag.startDrag({
+      event: e,
+      meta: { item, originRect },
+      originAnchor: { x: originRect.x, y: originRect.y },
+      spec,
+      thresholdPx: 3,
+      onCommit: (nextOrder) => setDraft(nextOrder),
+    })
+  }
 
   const workspaceHits = useMemo(() => {
     const q = wsQuery.trim().toLowerCase()
@@ -579,17 +620,32 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
           )}
 
           <div className="flex flex-col divide-y divide-border/70 rounded-lg border border-border bg-background" data-sidebar-items>
-            {draft.map((item, idx) => {
+            {displayDraft.map((item, idx) => {
               const lastVisible = !item.hidden && visibleDraft.length <= 1
+              const isDraggedRow = reorderDrag.session?.meta.item.id === item.id
               return (
                 <div
                   key={item.id}
+                  ref={(el) => {
+                    rowRefs.current[item.id] = el
+                  }}
                   data-sidebar-row={item.id}
                   className={cn(
-                    "flex items-center gap-1.5 px-2 py-1.5",
+                    "flex items-center gap-1.5 px-2 py-1.5 transition-colors",
                     item.hidden && "bg-muted/30 opacity-65",
+                    isDraggedRow && "bg-brand/10 opacity-45",
                   )}
                 >
+                  <button
+                    type="button"
+                    data-sidebar-drag-handle={item.id}
+                    onPointerDown={(e) => startRowDrag(item, idx, e)}
+                    title="Drag to reorder"
+                    aria-label={`Drag ${item.label} to reorder`}
+                    className="inline-flex size-6 shrink-0 cursor-grab touch-none items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground active:cursor-grabbing"
+                  >
+                    <GripVertical className="size-3.5" />
+                  </button>
                   <Popover>
                     <PopoverTrigger asChild>
                       <Button
@@ -752,6 +808,28 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
           </div>
         </footer>
       </div>
+      {reorderDrag.session && reorderDrag.session.frame.floatingOffset && (
+        <div
+          data-sidebar-floating-row={reorderDrag.session.meta.item.id}
+          style={{
+            position: "fixed",
+            left: reorderDrag.session.meta.originRect.x,
+            top: reorderDrag.session.meta.originRect.y,
+            width: reorderDrag.session.meta.originRect.width,
+            transform: `translate3d(0px, ${reorderDrag.session.frame.floatingOffset.y.toFixed(1)}px, 0) scale(1.01)`,
+            zIndex: 70,
+            pointerEvents: "none",
+          }}
+          className="flex items-center gap-2 rounded-md border border-brand/70 bg-background/95 px-2.5 py-1.5 text-xs font-medium shadow-lg backdrop-blur-xs"
+        >
+          <GripVertical className="size-3.5 text-brand" />
+          <SidebarIcon name={reorderDrag.session.meta.item.icon} className="size-3.5 shrink-0" />
+          <span className="truncate text-foreground">{reorderDrag.session.meta.item.label}</span>
+          <span className="ml-auto font-mono text-[10px] text-muted-foreground">
+            {reorderDrag.session.frame.activeLabel}
+          </span>
+        </div>
+      )}
     </Modal>
   )
 }
