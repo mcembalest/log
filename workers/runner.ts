@@ -9,6 +9,7 @@
 //
 // A job settles DONE, VERIFIED, FAILED, stopped, or "asking": its last line was ASK:, the record stays open, and
 // replyRun resumes the same conversation with the answer.
+import { parseNotify, type JobNotify } from "./job-notify.ts";
 import { admissionBlockers, computeCommand, hostCapacity, shellEnvironment, workerPath } from "./capacity.ts";
 import { installation } from "../server/installation.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -97,6 +98,7 @@ export interface RunRecord {
 	formula?: string;
 	model?: string;
 	from?: string;
+	notify?: JobNotify; // how its settle reaches the owner (job-notify.ts); absent = wake
 	todo?: string;
 	parent?: string;
 	dependsOn?: string[];
@@ -164,6 +166,7 @@ export interface StartRunOptions {
 	parent?: string;
 	todo?: string;
 	from?: string;
+	notify?: JobNotify;
 	allow?: string[];
 	uncontained?: boolean;
 	home?: string;
@@ -789,6 +792,7 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		...(kind === "agent" ? { prompt: text, formula: `> ${text}`, model: opts.model ?? worker.model, account: opts.account ?? worker.account } : { cmd: text, formula: text }),
 		...(opts.brief && { brief: resolve(opts.brief) }),
 		...(opts.from && { from: String(opts.from) }),
+		...(opts.notify && { notify: parseNotify(opts.notify) }),
 		...(opts.todo && { todo: opts.todo }),
 		...(opts.parent && { parent: opts.parent }),
 		...(kind === "shell" && (opts.heavy ?? computeCommand(text)) && { heavy: true }),
@@ -1132,7 +1136,7 @@ if (import.meta.main) {
 			home: { type: "string" }, name: { type: "string" }, cwd: { type: "string" }, model: { type: "string" }, todo: { type: "string" }, from: { type: "string" },
 			heavy: { type: "boolean" }, light: { type: "boolean" }, key: { type: "string" }, lane: { type: "string" }, supersedes: { type: "string" },
 			checkpoint: { type: "string" }, input: { type: "string", multiple: true }, "publish-from": { type: "string" }, "publish-to": { type: "string" },
-			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, host: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
+			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, host: { type: "string" }, notify: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
 		},
 	});
 	const home = f.home ?? logHome();
@@ -1179,6 +1183,7 @@ if (import.meta.main) {
 				model: f.model,
 				todo: f.todo,
 				from: owner,
+				notify: parseNotify(f.notify),
 				heavy: f.light ? false : f.heavy,
 				requestKey: f.key,
 				lane: f.lane,
