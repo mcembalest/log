@@ -50,7 +50,7 @@ function makeTempRepoWithWorktree(slug = "sample"): { dir: string; repo: string;
 
 describe("scripts/fast-edit.ts eligibility guard", () => {
 	test("fast-tracks tiny reversible docs/SVG/README edits", () => {
-		const r = classifyFastTrack(["web/src/components/teach/thread-map.svg", "docs/index.html"], 18);
+		const r = classifyFastTrack(["web/src/components/teach/thread-map.template.svg", "web/src/components/teach/thread-map.svg", "docs/index.html"], 18);
 		assert.equal(r.eligible, true);
 		assert.equal(r.kind, "docs");
 		assert.equal(classifyFastTrack(["README.md", "docs/index.html", "docs/llms.txt"], 6).kind, "docs");

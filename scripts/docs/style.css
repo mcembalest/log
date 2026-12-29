@@ -1,61 +1,15 @@
 * {
 	box-sizing: border-box;
 }
+/* Colors and font stacks come from scripts/docs/theme.ts, which build-docs.ts compiles ahead of this file. */
 :root {
-	--bg: #f7f7f5;
-	--ink: #000000;
-	--muted: #3f403a;
-	--panel: #eff0e4;
-	--line: #bebfb0;
-	--accent: #007854;
-	--tint: #dff2ea;
-	--alert: #d62728;
 	--gap: clamp(30px, 4.6vw, 76px);
-	color-scheme: light;
-}
-:root.dark {
-	--bg: #103228;
-	--ink: #ffffff;
-	--muted: #bebfb0;
-	--panel: #174135;
-	--line: rgba(220, 247, 234, 0.23);
-	--accent: #25faa1;
-	--tint: rgba(37, 250, 161, 0.14);
-	--alert: #ff6b6b;
-	color-scheme: dark;
-}
-/* Secondary high-contrast red/blue scheme for selected figures that benefit from crisp two-accent separation. */
-[data-scheme="secondary"] {
-	--bg: #ffffff;
-	--ink: #0a0a0a;
-	--muted: #525252;
-	--panel: #f5f5f5;
-	--line: #d4d4d4;
-	--accent: #1f5fd6;
-	--tint: #e8f0fe;
-	--alert: #d62728;
-	color-scheme: light;
-}
-:root.dark [data-scheme="secondary"] {
-	--bg: #0a0a0a;
-	--ink: #f5f5f5;
-	--muted: #a0a0a0;
-	--panel: #141414;
-	--line: #2a2a2a;
-	--accent: #66a3ff;
-	--tint: rgba(102, 163, 255, 0.16);
-	--alert: #ff5a5a;
-	color-scheme: dark;
 }
 body {
 	margin: 0;
 	color: var(--ink);
 	background: var(--bg);
-	font:
-		16px/1.68 -apple-system,
-		BlinkMacSystemFont,
-		"Segoe UI",
-		sans-serif;
+	font: 16px/1.68 var(--font-text);
 	overflow-wrap: anywhere;
 }
 a {
@@ -123,7 +77,7 @@ h2 a {
 	gap: 9px;
 }
 .brand span {
-	font: 500 15px system-ui;
+	font: 500 15px var(--font-label);
 	color: var(--muted);
 	letter-spacing: 0;
 	border-left: 1px solid var(--line);
@@ -143,7 +97,7 @@ h2 a {
 }
 kbd {
 	margin-left: auto;
-	font: 12px system-ui;
+	font: 12px var(--font-label);
 	border: 1px solid var(--line);
 	border-radius: 5px;
 	padding: 1px 5px;
@@ -330,9 +284,7 @@ article {
 	padding: 25px 0;
 }
 article h2 {
-	font:
-		600 18px/1.5 ui-monospace,
-		monospace;
+	font: 600 18px/1.5 var(--font-code);
 	margin: 0;
 }
 details,
@@ -342,9 +294,7 @@ details,
 	margin: 12px 0;
 }
 code {
-	font:
-		0.88em/1.6 ui-monospace,
-		monospace;
+	font: 0.88em/1.6 var(--font-code);
 	border-radius: 5px;
 	padding: 2px 5px;
 	background: var(--panel);

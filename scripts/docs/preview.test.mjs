@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -15,7 +15,11 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 	const run = (...args) => spawnSync("bun", ["scripts/build-docs.ts", "--preview", ...args], {
 		cwd, encoding: "utf8", env: { ...process.env, TMPDIR: dir },
 	});
-	const tracked = () => GENERATED_DOCS.map(file => readFileSync(join(cwd, file)));
+	const tracked = () => GENERATED_DOCS.map(name => {
+		const file = join(cwd, name);
+		// The time too: a rewrite with the same bytes is still a write.
+		return { bytes: readFileSync(file), written: statSync(file).mtimeMs };
+	});
 	const original = tracked();
 	function snapshot() {
 		const result = run();
@@ -26,6 +30,10 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 		const page = readFileSync(new URL(url));
 		assert.equal(createHash("sha256").update(page).digest("hex"), sha256);
 		assert.deepEqual(readFileSync(new URL("llms.txt", url)), readFileSync(join(cwd, "docs/llms.txt")));
+		// The generated pictures sit beside the page, and the page embeds the same diagram.
+		const diagram = readFileSync(new URL("thread-map.svg", url));
+		assert.ok(page.includes(diagram.toString("base64")));
+		assert.ok(readFileSync(new URL("codemode-map.svg", url)).length);
 		return url;
 	}
 	assert.notEqual(snapshot(), snapshot());
