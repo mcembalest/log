@@ -10,7 +10,7 @@ import type { CelTarget } from "@/lib/cels"
 import { FOLDED, LESSONS, type Topic } from "@/lib/teach"
 import { REF } from "@/lib/instance"
 
-export type ToposTab = "organigram" | "timeweave" | "timetube" | "files" | "almanac"
+export type ToposTab = "organigram" | "timeweave" | "timewire" | "files" | "almanac"
 export type ToposFocus = "membrane" | "obligations"
 export type SystemTab = "settings" | "memory" | "workers" | "design"
 
@@ -101,7 +101,7 @@ export function parse(hash: string): Modal | undefined {
       if (arg === "organigram" || arg === "topology") return { kind: "topos", tab: "organigram" }
       if (arg === "mesh") return { kind: "topos", tab: "organigram", focus: "membrane" }
       if (arg === "timeweave" || arg === "timeline" || arg === "sheaf") return { kind: "topos", tab: "timeweave" }
-      if (arg === "timetube" || arg === "timewire") return { kind: "topos", tab: "timetube" }
+      if (arg === "timewire" || arg === "timetube") return { kind: "topos", tab: "timewire" }
       if (arg === "files") return { kind: "topos", tab: "files" }
       if (arg === "explorer" || arg === "almanac") return { kind: "topos", tab: "organigram" }
       return undefined

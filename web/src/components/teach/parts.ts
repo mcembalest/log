@@ -904,13 +904,13 @@ export const PARTS: Part[] = [
     name: "the sidebar",
     lines: [
       "Five default surfaces: Todos ⟲ Topos, Files, Library, System (Settings, Memory, Workers, Design Kit) and Usage, plus a programmable sidebar editor (GUI + AI modal).",
-      "Switch between Todos and Topos (Organigram, Timeweave, and Timetube) to see the same folder in context. Open Files directly from the sidebar.",
+      "Switch between Todos and Topos (Organigram, Timeweave, and Timewire) to see the same folder in context. Open Files directly from the sidebar.",
     ],
     links: [
       { file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the core surface icons (Todos ⟲ Topos, Library, System, Usage)" },
       { file: "web/src/lib/sidebar-config.ts", sym: "SIDEBAR_PRESETS", does: "programmable sidebar items, defaults (incl. standalone Files) and presets" },
       { file: "server/sidebar-ai.ts", sym: "runSidebarAi", does: "natural-language sidebar customization backed by visual.sidebar" },
-      { file: "web/src/components/ToposShell.tsx", sym: "ToposShell", does: "Todos and Topos faces (Organigram, Timeweave, and Timetube)" },
+      { file: "web/src/components/ToposShell.tsx", sym: "ToposShell", does: "Todos and Topos faces (Organigram, Timeweave, and Timewire)" },
       { file: "web/src/components/ActivePlacesStrip.tsx", sym: "ActivePlacesStrip", does: "one-click jump to active folders and threads" },
       { file: "web/src/components/explorer/RoomLocalChart.tsx", sym: "RoomLocalChart", does: "folder zoom, breadcrumbs, crossing stubs and cutoff notices" },
       { file: "web/src/lib/modals.ts", sym: "parse", does: "folder navigation and existing links such as #topos and #artifacts" },

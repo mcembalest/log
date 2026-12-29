@@ -2,7 +2,7 @@
 // active-item matching, and a fast deterministic NL command interpreter.
 // Zero DOM, React, or Node imports so server/config.ts, server/sidebar-ai.ts, and web/src share one truth.
 
-export type ToposSidebarTab = "organigram" | "timeweave" | "timetube" | "timeline" | "files" | "almanac"
+export type ToposSidebarTab = "organigram" | "timeweave" | "timewire" | "timetube" | "timeline" | "files" | "almanac"
 export type SystemSidebarTab = "settings" | "memory" | "workers" | "design"
 
 export type SidebarTarget =
@@ -76,7 +76,7 @@ export const MAX_SIDEBAR_LABEL = 24
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const SAFE_HASH_RE = /^#[a-z][a-z0-9/_:?=&.%~+-]{0,200}$/i
 const ICON_SET = new Set<string>(SIDEBAR_ICON_NAMES)
-const TOPOS_TABS = new Set<string>(["organigram", "timeweave", "timetube", "timeline", "files", "almanac"])
+const TOPOS_TABS = new Set<string>(["organigram", "timeweave", "timewire", "timetube", "timeline", "files", "almanac"])
 const SYSTEM_TABS = new Set<string>(["settings", "memory", "workers", "design"])
 
 export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
@@ -121,12 +121,12 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     aliases: ["timeweave", "timeline", "sheaf", "history map", "time"],
   },
   {
-    id: "timetube",
-    label: "Timetube",
+    id: "timewire",
+    label: "Timewire",
     icon: "layers",
-    target: { kind: "topos", tab: "timetube" },
+    target: { kind: "topos", tab: "timewire" },
     hint: "4D braided cable of Log's full history",
-    aliases: ["timetube", "timewire", "cable", "4d"],
+    aliases: ["timewire", "timetube", "cable", "4d"],
   },
   {
     id: "mesh",

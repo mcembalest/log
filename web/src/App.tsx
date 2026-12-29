@@ -312,7 +312,12 @@ function sidebarTargetModal(t: SidebarItem["target"], rememberedTodosTopos?: Mod
     case "topos":
       return t.tab === "files"
         ? { kind: "artifacts" }
-        : { kind: "topos", tab: t.tab === "timeline" ? "timeweave" : t.tab, focus: t.focus, roomId: t.roomId }
+        : {
+            kind: "topos",
+            tab: t.tab === "timeline" ? "timeweave" : t.tab === "timetube" ? "timewire" : t.tab,
+            focus: t.focus,
+            roomId: t.roomId,
+          }
     case "library":
       return { kind: "file", path: LIBRARY }
     case "system":

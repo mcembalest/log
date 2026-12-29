@@ -1,7 +1,7 @@
 // Unified Todos ⟲ Topos shell: one surface with a playful π-rotation flip (`to[d ⟲ p]os`) between:
 // - `todos` face: fast, zero-friction commitment & gate queue (TodosBody; zero heavy-graph fetches until flipped)
 // - `topos` face: 3 structural/temporal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps),
-//   Timeweave (#topos/timeweave, stalks & delivery curves), and Timetube (#topos/timetube, 4D braided cable history),
+//   Timeweave (#topos/timeweave, stalks & delivery curves), and Timewire (#topos/timewire, 4D braided cable history),
 //   plus an optional Almanac broadsheet drill-in. Files lives directly on its own sidebar icon (#files / ArtifactsNav).
 import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import { ArrowLeft, Cable, FolderTree, LayoutGrid, MessageSquare, Network, Waypoints } from "lucide-react"
@@ -16,6 +16,7 @@ import { TodosThreadPane } from "@/components/todos/TodosThreadPane"
 import type { Todo } from "@/components/TodoModal"
 import { ToFlipSwitch, type TodosToposFace } from "@/components/ToFlipWord"
 import { CANONICAL_ORGAN_NAMES } from "@/components/explorer/mesh-layout"
+import type { SharedTimeFocus } from "@/components/explorer/TimewireView"
 import { MAIN, organ } from "@/lib/instance"
 import { useMobile } from "@/lib/mobile"
 import { logLayoutCssVars, useLogLayout } from "@/lib/use-log-layout"
@@ -26,7 +27,7 @@ import { cn } from "@/lib/utils"
 
 const OrganigramView = lazy(() => import("@/components/explorer/OrganigramView").then((m) => ({ default: m.OrganigramView })))
 const SheafView = lazy(() => import("@/components/explorer/SheafView").then((m) => ({ default: m.SheafView })))
-const TimetubeView = lazy(() => import("@/components/explorer/TimetubeView").then((m) => ({ default: m.TimetubeView })))
+const TimewireView = lazy(() => import("@/components/explorer/TimewireView").then((m) => ({ default: m.TimewireView })))
 const ExplorerLesson = lazy(() => import("@/components/teach/explorer"))
 
 type ToposLens = Exclude<ToposTab, "almanac" | "files">
@@ -34,18 +35,18 @@ type ToposLens = Exclude<ToposTab, "almanac" | "files">
 const TABS: { id: ToposLens; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
   { id: "organigram", label: "Organigram", Icon: Network, lesson: "explorer" },
   { id: "timeweave", label: "Timeweave", Icon: Waypoints, lesson: "explorer" },
-  { id: "timetube", label: "Timetube", Icon: Cable, lesson: "explorer" },
+  { id: "timewire", label: "Timewire", Icon: Cable, lesson: "explorer" },
 ]
 
 const normalizeLens = (v: string | undefined): ToposLens | undefined => {
-  if (v === "organigram" || v === "timeweave" || v === "timetube") return v
+  if (v === "organigram" || v === "timeweave" || v === "timewire") return v
   if (v === "timeline" || v === "sheaf") return "timeweave"
-  if (v === "timewire") return "timetube"
+  if (v === "timetube") return "timewire"
   return undefined
 }
 
 const isLens = (v: string | undefined): v is ToposLens =>
-  v === "organigram" || v === "timeweave" || v === "timetube"
+  v === "organigram" || v === "timeweave" || v === "timewire"
 
 const DEFAULT_TAB: ToposLens = "organigram"
 
@@ -93,6 +94,15 @@ export function ToposShell({
   const [threadOpen, setThreadOpen] = useView<boolean>("todos.thread.open", true)
   const [mobileThreadOpen, setMobileThreadOpen] = useState(false)
   const [threadRefreshTick, setThreadRefreshTick] = useState(0)
+  const [sharedTimeFocus, setSharedTimeFocus] = useState<SharedTimeFocus>({})
+  const updateSharedTimeFocus = useCallback((patch: Partial<SharedTimeFocus>) => {
+    setSharedTimeFocus((prev) => {
+      const nextDay = patch.dayIso !== undefined ? patch.dayIso : prev.dayIso
+      const nextThread = patch.threadId !== undefined ? patch.threadId : prev.threadId
+      if (nextDay === prev.dayIso && nextThread === prev.threadId) return prev
+      return { dayIso: nextDay, threadId: nextThread }
+    })
+  }, [])
 
   const { list: catalogList, rooms: catalogRooms, open: streamingId } = useArtifactCatalog()
   const streamingThread = useArtifactThread()
@@ -396,11 +406,11 @@ export function ToposShell({
       </div>
     ) : tab === "timeweave" ? (
       <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeweave…</div>}>
-        <SheafView />
+        <SheafView sharedFocus={sharedTimeFocus} onFocusChange={updateSharedTimeFocus} />
       </Suspense>
-    ) : tab === "timetube" ? (
-      <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timetube…</div>}>
-        <TimetubeView />
+    ) : tab === "timewire" ? (
+      <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timewire…</div>}>
+        <TimewireView sharedFocus={sharedTimeFocus} onFocusChange={updateSharedTimeFocus} />
       </Suspense>
     ) : tab === "almanac" ? (
       <div className="flex min-h-0 flex-1 flex-col">
