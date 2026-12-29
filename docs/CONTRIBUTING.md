@@ -30,9 +30,11 @@ Update the directly imported Pi packages together and commit the lockfile. Log c
 
 ## Edit the docs
 
+The module reference uses the stable compiler and React declarations pinned in `web/bun.lock`. Install them once with `(cd web && bun install --frozen-lockfile --ignore-scripts)` before using the docs commands. The public checks prepare this dependency on a clean checkout. Stage new production modules with Git before generating the reference. Edits to existing tracked sources are picked up directly.
+
 For immediate review, run `bun run docs:build --preview` in your worktree. Open the returned `file:` URL or attach its `index.html` privately. Each run validates the current sources and saves a separate snapshot in a temporary directory. The JSON receipt includes start and ready times and the page’s SHA-256. Tracked files stay untouched.
 
-For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1:4173/#codemode). Bun alone is enough for the preview. To use another port, set `DOCS_PORT`. Saving a source rebuilds the page and keeps your place. If a build fails, the preview shows the error over the last working page. Fix the source and save again.
+For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1:4173/#codemode). To use another port, set `DOCS_PORT`. Saving a source rebuilds the page and keeps your place. If a build fails, the preview shows the error over the last working page. Fix the source and save again.
 
 | To change | Edit |
 | --- | --- |
@@ -46,7 +48,7 @@ For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1
 | Colors and fonts, for the page and its pictures | [theme.ts](../scripts/docs/theme.ts). One public scheme colors all of them; the pictures mix their colors from it. |
 | Code colors and icons | [highlight.ts](../scripts/docs/highlight.ts) (the colors are read from index.css) and [icons.ts](../scripts/docs/icons.ts) (Lucide) |
 | The headline diagram | [thread-map.template.svg](../web/src/components/teach/thread-map.template.svg), which the build compiles to `thread-map.svg` |
-| Settings, models and modules | [Config schema](../server/config.ts), [model catalog](../harness/model-catalog.ts), or the module’s leading comments and exports |
+| Settings, models and modules | [Config schema](../server/config.ts), [model catalog](../harness/model-catalog.ts), or the module’s declarations and JSDoc. [The compiler pass](../scripts/docs/module-reference.ts) builds the reference without executing the modules |
 
 For a one-off build, run `bun run docs:build`. Commit the source edits and the generated files it reports (`docs/index.html`, `docs/codemode-map.svg`, `docs/llms.txt` and `thread-map.svg`) together. Run `bun run docs:check` with Bun and Node 24+ to check the generated files, quotes, anchors, figures and scripts without starting Log or installing packages.
 

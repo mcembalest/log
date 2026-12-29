@@ -59,10 +59,10 @@ function startDevServer() {
 
 	let timer;
 	let lastTrigger = "change";
-	function observe(directory, filter) {
+	function observe(directory, filter, recursive = false) {
 		const abs = resolve(root, directory);
 		if (!existsSync(abs)) return;
-		watch(abs, (_, name) => {
+		watch(abs, { recursive }, (_, name) => {
 			if (name && !filter.test(name)) return;
 			lastTrigger = name ? `${directory === "." ? "" : `${directory}/`}${name}` : directory;
 			clearTimeout(timer);
@@ -70,7 +70,7 @@ function startDevServer() {
 		});
 	}
 
-	for (const spec of WATCH_SPECS) observe(spec.dir, spec.filter);
+	for (const spec of WATCH_SPECS) observe(spec.dir, spec.filter, spec.recursive);
 	rebuild("initial");
 
 	const server = createServer((req, res) => {

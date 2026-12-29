@@ -969,3 +969,21 @@ p.fig-pins {
 		font-size: 12px;
 	}
 }
+
+/* Source reference. Long paths and type expressions wrap within the reading column. */
+.module-list { display: grid; gap: 0; margin: 1rem 0; }
+.module-list a { display: grid; min-height: 44px; padding: 10px 0; border-bottom: 1px solid var(--line); align-content: center; }
+.module-list code, .module-path { padding: 0; background: transparent; font-size: 13px; }
+.module-list span, .module-path, .module-note, .module-kind { color: var(--muted); font: 12px/1.6 var(--font-text); }
+.module-list a:hover { background: var(--wash); }
+.module-trail { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.module-trail a, .module-member > a, .module-view h3 a { display: inline-flex; align-items: center; min-height: 44px; }
+.module-view h1 { margin: 4px 0; }
+.module-view article { padding: 10px 0 18px; }
+.module-view h3 { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: center; margin: 0; font: 600 15px/1.4 var(--font-code); }
+.module-view summary { padding: 12px 0; min-height: 44px; }
+.module-signature { display: block; padding: 12px; font: 13px/1.65 var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
+.module-member { padding: 0 0 12px 12px; border-left: 2px solid var(--line); }
+.module-view p { margin: 10px 0 0; color: var(--ink); }
+.module-view article:target, .module-member:target { background: var(--wash); }
+.module-view [id] { scroll-margin-top: 76px; }

@@ -30,7 +30,114 @@ function link(label, id) {
 	a.textContent = label;
 	return a;
 }
-// Build once on first search. Deep links (including model rows) exist in the HTML.
+// Each module is an inert JSON record in the standalone document. Keep just one
+// rendered page, even after following a long chain of imports and re-exports.
+const records = new Map([...document.querySelectorAll("script[data-module]")].map(n => [n.dataset.module, n]));
+const view = document.createElement("section");
+view.dataset.nav = "api-reference";
+view.hidden = true;
+$("main").append(view);
+pages.push(view);
+const element = (tag, text, css) => {
+	const node = document.createElement(tag);
+	if (text) node.textContent = text;
+	if (css) node.className = css;
+	return node;
+};
+const symbolId = (path, name) => path + "::" + name;
+function renderModule(path) {
+	if (view.dataset.file === path) return;
+	const [entries, imports, reexports] = JSON.parse(records.get(path).textContent);
+	const system = document.getElementById(path).closest("section");
+	const crumbs = element("div", "", "module-trail");
+	crumbs.append(link("Modules", "module-reference"), " / ", link(system.querySelector("h1").textContent, system.id));
+	view.replaceChildren(crumbs, element("h1", path.slice(path.lastIndexOf("/") + 1)), element("code", path, "module-path"));
+	view.dataset.file = path;
+	view.className = "module-view";
+	visiblePage = undefined;
+	const seen = new Set();
+	function heading(text, suffix) {
+		const h = element("h2", text);
+		h.id = path + ":" + suffix;
+		view.append(h);
+	}
+	function anchor(node, name, text) {
+		const id = symbolId(path, name);
+		if (!seen.has(id)) node.id = id;
+		seen.add(id);
+		return link(text, id);
+	}
+	function describe(box, [name, signature, note, inferred], owner) {
+		if (owner) box.append(anchor(box, owner + "." + name, name));
+		const sig = element("code", signature, "module-signature");
+		box.append(sig);
+		if (inferred) box.append(element("small", "Includes inferred types", "module-note"));
+		if (note) box.append(element("p", note));
+	}
+	const external = entries.filter(e => e[5]);
+	const internal = entries.filter(e => !e[5]);
+	if (!external.length) view.append(element("p", "No named exports. See internal declarations or module dependencies."));
+	for (const [title, key, group] of [
+		["Exported components", "components", external.filter(e => e[4] === "component")],
+		["Exported API", "exports", external.filter(e => e[4] !== "component")],
+		["Internal declarations", "internal", internal],
+	]) {
+		if (!group.length) continue;
+		heading(title, key);
+		const parent = key === "internal" ? element("details") : view;
+		if (parent !== view) {
+			parent.open = group.length < 12;
+			parent.append(element("summary", group.length + " internal declarations"));
+			view.append(parent);
+		}
+		for (const entry of group) {
+			const [name, , , , kind, , members, target] = entry;
+			const box = element("article");
+			const label = element("h3");
+			label.append(anchor(box, name, name), element("small", kind, "module-kind"));
+			box.append(label);
+			describe(box, entry);
+			if (target) box.append(link(target, target));
+			if (members?.length) {
+				const list = element("details");
+				list.open = members.length <= 8;
+				list.append(element("summary", (kind === "component" ? "Props" : "Members") + " (" + members.length + ")"));
+				for (const member of members) {
+					const item = element("div", "", "module-member");
+					describe(item, member, name);
+					list.append(item);
+				}
+				box.append(list);
+			}
+			parent.append(box);
+		}
+	}
+	for (const [label, key, files] of [["Re-exports", "reexports", reexports], ["Imports", "imports", imports]]) {
+		if (!files.length) continue;
+		heading(label, key);
+		const list = element("div", "", "module-list");
+		for (const file of files) list.append(link(file, file));
+		view.append(list);
+	}
+	const footer = element("footer");
+	const source = link("View source", "");
+	source.href = "https://github.com/mcembalest/log/blob/main/" + path;
+	footer.append(link("All modules", "module-reference"), source);
+	view.append(footer);
+}
+function indexModules(add) {
+	for (const [path, record] of records) {
+		add(path, path, "Module", "");
+		const [entries] = JSON.parse(record.textContent);
+		for (const [name, , , , kind, exported, members] of entries) {
+			const group = path + " / " + (exported ? "Exported " : "Internal ") + kind;
+			add(symbolId(path, name), name, group, "");
+			for (const [member] of members || []) add(symbolId(path, name + "." + member), member, path + " / " + name, "");
+		}
+	}
+}
+
+// Build the guide index independently from the symbol index.
 let index;
 function buildIndex() {
 	const entries = [];
@@ -39,6 +146,7 @@ function buildIndex() {
 		entries.push({ id, title, group, key, haystack: [key, group, text].join(" ").toLowerCase() });
 	}
 	for (const page of pages) {
+		if (page === view) continue;
 		const title = page.querySelector("h1").textContent;
 		add(page.id, title, page.querySelector(".eyebrow").textContent, page.querySelector(".lead")?.textContent);
 		for (const h of page.querySelectorAll("h2")) {
@@ -52,7 +160,7 @@ function buildIndex() {
 			add(row.id, (row.cells[0].querySelector("a, code") ?? row.cells[0]).textContent, title, [...row.cells].map((c) => c.textContent).join(" "));
 		}
 	}
-	return entries;
+	return { entries, add };
 }
 let visiblePage, outline = [], activeLink, frame;
 function updateOutline() {
@@ -103,8 +211,13 @@ function showPage(page) {
 	aside.scrollTop = 0;
 }
 function route() {
-	const id = location.hash.slice(1);
-	const target = document.getElementById(id === "explorer/atlas.ts" ? "explorer/threads.ts" : id);
+	let id = location.hash.slice(1);
+	try { id = decodeURIComponent(id); } catch {}
+	if (id === "explorer/atlas.ts") id = "explorer/threads.ts";
+	const path = id.split(":")[0];
+	if (records.has(path)) renderModule(path);
+	const target = records.has(path) ? (id === path ? view : document.getElementById(id) || view) : document.getElementById(id);
+	for (let n = target; n; n = n.parentElement) if (n.tagName === "DETAILS") n.open = true;
 	const page = target?.closest("section") || pages[0];
 	showPage(page);
 	if (target && target !== page && page.contains(target)) target.scrollIntoView();
@@ -122,7 +235,11 @@ function search() {
 	const terms = q.split(/\s+/);
 	results.replaceChildren();
 	index ??= buildIndex();
-	const matches = q ? index.filter((item) => terms.every((term) => item.haystack.includes(term))) : index;
+	if (q && !index.modules) {
+		indexModules(index.add);
+		index.modules = true;
+	}
+	const matches = q ? index.entries.filter((item) => terms.every((term) => item.haystack.includes(term))) : index.entries;
 	const score = (item) => item.key === q ? 0 : item.key.startsWith(q) ? 1 : item.key.includes(q) ? 2 : 3;
 	if (q) matches.sort((a, b) => score(a) - score(b));
 	for (const item of matches.slice(0, q ? 60 : 8)) {
@@ -131,8 +248,9 @@ function search() {
 		context.textContent = item.group;
 		a.prepend(context);
 		a.onclick = () => {
-			const exportsList = document.getElementById(item.id).closest("article")?.querySelector("details");
+			const exportsList = document.getElementById(item.id)?.closest("article")?.querySelector("details");
 			if (exportsList && q && exportsList.textContent.toLowerCase().includes(q)) exportsList.open = true;
+			if (a.hash === location.hash) route();
 			modal.close();
 		};
 		results.append(a);
