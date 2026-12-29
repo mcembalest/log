@@ -495,7 +495,7 @@
   </g>
   <g transform="translate(1122 231)">
     <use href="#cm-mark-pi-official" transform="scale(.83)"/>
-    <text x="34" y="10" font-size="12" font-weight="650" fill="#24303a">Thread histories</text>
+    <text x="34" y="10" font-size="12" font-weight="650" fill="#24303a">Multithread history</text>
     <text x="34" y="24" font-size="10.5" fill="#66707a">Pi Durable</text>
     <path d="M60 32V61" stroke="#c2ccd6" stroke-width="1.5"/>
     <rect x="64" y="33" width="27" height="6" rx="2" fill="#d7e3ef" stroke="#abc1d8" stroke-width=".7"/>
@@ -504,7 +504,7 @@
   </g>
   <g transform="translate(1122 754)">
     <use href="#cm-mark-rex" transform="scale(.9)"/>
-    <text x="34" y="10" font-size="12" font-weight="650" fill="#24303a">Work multiplex</text>
+    <text x="34" y="10" font-size="12" font-weight="650" fill="#24303a">Multiplexer</text>
     <text x="34" y="24" font-size="10.5" fill="#66707a">Rex</text>
     <path d="M2 42H15" stroke="#c04a22" stroke-width="1.5"/>
     <rect x="15" y="35" width="89" height="14" rx="4" fill="#ffffff" stroke="#24303a" stroke-width="1.05" stroke-dasharray="3 2.5"/>
@@ -582,7 +582,7 @@
 <g data-worker="other" opacity="0.55"><rect x="983" y="976" width="167" height="20" rx="6" fill="#ffffff" stroke="#24303a" stroke-width="1.05" stroke-dasharray="4 3"/><path d="M995 986H1126" stroke="#8a949b" stroke-width="1.2" stroke-linecap="round"/><circle cx="1138" cy="986" r="3" fill="#ffffff" stroke="#0d6e66" stroke-width="1.2"/></g>
 </g>
 <use href="#cm-mark-rex" x="0" y="0" transform="translate(20 964) scale(0.92)"/>
-<text x="48" y="979" font-size="11.5" fill="#24303a" font-weight="600">Work multiplex</text>
+<text x="48" y="979" font-size="11.5" fill="#24303a" font-weight="600">Multiplexer</text>
 <g data-wires="between">
 <path d="M234 366.2H176Q169 366.2 169 373.2V979Q169 986 176 986H279" fill="none" stroke="#fcfaf7" stroke-width="5"/><path data-message="job" d="M234 366.2H176Q169 366.2 169 373.2V979Q169 986 176 986H279" fill="none" stroke="#c04a22" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M234 581.3H186Q179 581.3 179 588.3V957Q179 964 186 964H371Q378 964 378 971V973" fill="none" stroke="#fcfaf7" stroke-width="5"/><path data-message="steer" d="M234 581.3H186Q179 581.3 179 588.3V957Q179 964 186 964H371Q378 964 378 971V973" fill="none" stroke="#c04a22" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="5 4"/>

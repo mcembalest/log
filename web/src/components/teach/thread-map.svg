@@ -290,7 +290,7 @@
   </g>
   <g transform="translate(1122 231)">
     <use href="#mark-pi-official" transform="scale(.83)"/>
-    <text x="34" y="10" font-size="12" font-weight="650" fill="#24303a">Thread histories</text>
+    <text x="34" y="10" font-size="12" font-weight="650" fill="#24303a">Multithread history</text>
     <text x="34" y="24" font-size="10.5" fill="#66707a">Pi Durable</text>
     <path d="M60 32V61" stroke="#c2ccd6" stroke-width="1.5"/>
     <rect x="64" y="33" width="27" height="6" rx="2" fill="#d7e3ef" stroke="#abc1d8" stroke-width=".7"/>
@@ -299,7 +299,7 @@
   </g>
   <g transform="translate(1122 754)">
     <use href="#mark-rex" transform="scale(.9)"/>
-    <text x="34" y="10" font-size="12" font-weight="650" fill="#24303a">Work multiplex</text>
+    <text x="34" y="10" font-size="12" font-weight="650" fill="#24303a">Multiplexer</text>
     <text x="34" y="24" font-size="10.5" fill="#66707a">Rex</text>
     <path d="M2 42H15" stroke="#c04a22" stroke-width="1.5"/>
     <rect x="15" y="35" width="89" height="14" rx="4" fill="#ffffff" stroke="#24303a" stroke-width="1.05" stroke-dasharray="3 2.5"/>

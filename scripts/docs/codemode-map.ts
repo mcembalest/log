@@ -816,7 +816,7 @@ export function drawCodemodeMap(headline: string, style: string): string {
 	const pitch = (right - 24 + 26 - others) / 3;
 	for (let i = 0; i < 3; i++) worker(Math.round(others + i * pitch), Math.round(pitch - 26), false);
 	out.push("</g>");
-	out.push(`<use href="#cm-mark-rex" x="0" y="0" transform="translate(${ROOM.x + 4} ${n1(layer.y + 18)}) scale(0.92)"/>`, word("Work multiplex", ROOM.x + 32, layer.y + 33, 11.5, c("ink"), 'font-weight="600"'));
+	out.push(`<use href="#cm-mark-rex" x="0" y="0" transform="translate(${ROOM.x + 4} ${n1(layer.y + 18)}) scale(0.92)"/>`, word("Multiplexer", ROOM.x + 32, layer.y + 33, 11.5, c("ink"), 'font-weight="600"'));
 
 	// 4. The wires between them, each at its moment
 	const wires: string[] = [`<g data-wires="between">`];
