@@ -83,7 +83,7 @@ const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 	},
 	{
 		id: "artifacts",
-		title: "Artifacts & Rooms",
+		title: "Files and folders",
 		dir: "artifacts",
 	},
 	{
@@ -283,7 +283,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
-	const [roomsOuter, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
+	const [roomsOuter, roomsSingle, fileDevelopment, roomsMail] = paragraphs(design, "Folders and threads");
 	const goalProse = paragraphs(design, "Work and decisions");
 	const [access, accounts, permissions] = paragraphs(design, "Connecting accounts and devices");
 	const [historyLead, workingMemory, library] = paragraphs(design, "History and memory");
@@ -392,11 +392,12 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		`
  ${heading("main-chat", "Main chat")}
  ${prose(roomsOuter)}
- ${heading("rooms", "Threads and rooms")}
+ ${heading("rooms", "Threads and folders")}
  ${prose(roomsSingle)}
  <span id="view-room-artifact"></span>
- ${heading("files-artifacts", "Files and artifact development")}
- ${teachFigure(teachFig.artifacts, "artifacts", repo, "An artifact can be developed in its thread and referenced from other rooms.")}
+ ${heading("files-artifacts", "Files and their development")}
+ ${prose(fileDevelopment)}
+ ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file can be developed in its thread and referenced from other folders.")}
  ${heading("thread-map", "Communication between threads")}
  ${prose(roomsMail)}
  <span id="activity"></span>
@@ -508,6 +509,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"MCP tools",
 		`
  <p class="lead">${mcpTools.size} tools from SDK discovery under synthetic grants</p>
+ <p>Existing tool and route identifiers retain <code>room</code> for folders and <code>artifact</code> for versioned Log files; these names remain stable for clients.</p>
  <p>Availability depends on the authenticated grant and enabled features. These input schemas are emitted by <code>tools/list</code>; additional authorization and cross-field validation run on the server. Result schemas appear only where declared.</p>
  ${related(`<a href="${repo}/blob/main/docs/scoped-mcp.md">Setup, permissions and events</a>`)}
  ${mcpReference}
@@ -642,7 +644,8 @@ interface CanonicalPassage {
 const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
-	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point. Rooms can contain artifacts and other rooms." },
+	{ id: "file-development", editorial: true, original: "A Log file can live entirely in Log or be linked to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread." },
+	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point. Folders contain files and other folders." },
 	{ id: "access", editorial: true, original: "The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host." },
 	{ id: "accounts", editorial: true, original: "Models and harnesses determine how agents run; accounts and payers determine what access and billing are available. Automatic recovery checks the authorized route before switching." },
 	{ id: "permissions", editorial: true, original: "With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions." },
@@ -688,14 +691,14 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "rooms-durable-threads",
 		original:
 			"It seems that what we really want is rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread",
-		edited: "Each room and artifact has a durable thread.",
+		edited: "Each folder and each file developed in Log has a durable thread.",
 		requiredQualifiers: ["durable thread"],
 	},
 	{
 		id: "artifacts-as-dirs",
 		original: "artifacts live in rooms as files live in dirs, rooms are recursive as dirs are",
-		edited: "Artifacts live in rooms as files live in folders; rooms are recursive.",
-		requiredQualifiers: ["files live in folders", "recursive"],
+		edited: "Folders are recursive.",
+		requiredQualifiers: ["recursive"],
 	},
 	{
 		id: "codemode-connective-tissue",
@@ -708,16 +711,16 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "main-outer-room",
 		original:
 			"Thus we have main chat corresponding to the overall “room” if you will, then all other rooms are implicitly inside this outer room",
-		edited: "Main chat is the outer room. All other rooms are inside it.",
-		requiredQualifiers: ["outer room"],
+		edited: "Main chat sits at the root of the folder tree.",
+		requiredQualifiers: ["root of the folder tree"],
 	},
 	{
 		id: "artifact-single-room",
 		original:
 			"I think something like an artifact can only concretely exist in one room but its existence can be referenced in all rooms, and ownership can indeed be shared when necessary",
 		edited:
-			"An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.",
-		requiredQualifiers: ["when necessary"],
+			"A file lives in one folder and can be referenced from other folders.",
+		requiredQualifiers: ["one folder", "referenced from other folders"],
 	},
 	{
 		id: "context-on-disk",
@@ -834,7 +837,7 @@ function quoteProblems(): string[] {
 	};
 	const items = [
 		...extractAuthorProse("README.md", ["How it works", "Primitives"]),
-		...extractAuthorProse("docs/Log.md", ["Connecting accounts and devices", "Rooms and threads", "History and memory", "Code Mode", "Work and decisions", "Workers and the multiplexer", "Configuration and extensions"]),
+		...extractAuthorProse("docs/Log.md", ["Connecting accounts and devices", "Folders and threads", "History and memory", "Code Mode", "Work and decisions", "Workers and the multiplexer", "Configuration and extensions"]),
 	];
 	const aiBoilerplate =
 		/\b(?:not competing networks|gives private network access|gives authorized programmatic access|owns the experience of working across threads|interfaces and substrate)\b/i;

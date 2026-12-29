@@ -1,6 +1,6 @@
 # Log
 
-<img alt="One person, multiple devices and AI clients reaching Log through the web and MCP. Main chat branches into nested rooms and artifact threads, with shared worker sessions underneath and results returning to their threads." src="../web/src/components/teach/thread-map.svg">
+<img alt="One person, multiple devices and AI clients reaching Log through the web and MCP. Main chat branches into nested folders and file threads, with shared worker sessions underneath and results returning to their threads." src="../web/src/components/teach/thread-map.svg">
 
 ## Connecting accounts and devices
 
@@ -10,11 +10,13 @@ Models and harnesses determine how agents run; accounts and payers determine wha
 
 With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions.
 
-## Rooms and threads
+## Folders and threads
 
-Main chat is the outer room. All other rooms are inside it.
+Main chat sits at the root of the folder tree.
 
-Artifacts live in rooms as files live in folders; rooms are recursive. An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.
+Folders are recursive. A file lives in one folder and can be referenced from other folders.
+
+A Log file can live entirely in Log or be linked to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread.
 
 Threads can send messages to each other. A message can wake a thread or wait for its next turn.
 
@@ -55,7 +57,7 @@ Configuration defines how an instance runs, independently of its stored history.
 | Web UI | `bun log.ts` on loopback [localhost:4747](http://localhost:4747) (isolated embed `:4748`), optional private Tailscale Serve |
 | Programmatic MCP | Optional loopback `:4749/mcp` ([Scoped MCP](scoped-mcp.md)), optional private gateway and edge ([Gateway](mcp-gateway.md), [tsnet edge](mcp-tsnet-edge.md)) |
 | Web bundle | `cd web && bun run build` |
-| Histories and state | Pi Durable in `LOG_HOME` (`log.sqlite` for Main, recursive rooms with dedicated threads, and file-backed artifacts with dedicated threads), `organs.json` |
+| Histories and state | Pi Durable in `LOG_HOME` (`log.sqlite` for Main, nested folders and versioned files with dedicated threads), `organs.json` |
 | Time zone | `LOG_TZ` |
 | Configuration | [config.json](../server/config.ts), [Keychain](../server/secrets.ts) |
 | Workers | Rex multiplexer, Apple containers by default |
@@ -63,7 +65,7 @@ Configuration defines how an instance runs, independently of its stored history.
 
 ## Sources
 
-- [Rooms](../artifacts/rooms.ts), [Artifacts](../artifacts/artifacts.ts), [Files](../artifacts/filebacked.ts)
+- [Folders](../artifacts/rooms.ts), [Versioned files](../artifacts/artifacts.ts), [Disk-backed files](../artifacts/filebacked.ts)
 - [Mail](../harness/mail.ts), [Listeners](../server/listeners.ts), [Workers](../workers/runner.ts)
 - [History](../memory/history.ts), [Context](../harness/view.ts), [Compaction](../harness/compaction.ts), [Memory](../memory/)
 - [Code Mode](../harness/codemode.ts), [Sub-calls](../harness/llm-query.ts)
