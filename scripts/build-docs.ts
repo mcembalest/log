@@ -267,11 +267,13 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		paragraphs(design, name)
 			.map((text) => prose(text))
 			.join("\n");
-	const [intro, opening, diagram] = readme
+	const [intro, ...openingAndDiagram] = readme
 		.split(/^## /m)[0]
 		.replace(/^# Log\s+/, "")
 		.trim()
 		.split(/\n\n+/);
+	const diagram = openingAndDiagram.pop();
+	const opening = openingAndDiagram;
 	const alt = required(
 		diagram?.match(/^!\[(.+)\]\(web\/src\/components\/teach\/thread-map\.svg\)$/)?.[1]
 			?? diagram?.match(/<img\s+[^>]*alt="([^"]+)"[^>]*src="web\/src\/components\/teach\/thread-map\.svg"/)?.[1]
@@ -287,14 +289,15 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const mapDims = mapVb ? ` width="${mapVb[1]}" height="${mapVb[2]}"` : "";
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
 	const codemodeMapRef = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="codemode-map.svg"${mapDims}></figure>`;
-	const threads = required(opening, "README opening prose");
+	const threads = opening.map((text) => prose(text)).join("\n");
+	required(threads, "README opening prose");
 	const [rooms] = paragraphs(readme, "How it works");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
 	const [roomsIntro, roomsPrinciples, roomsOuter, roomsFilesystem, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
-	const [harnessTension, proactiveGoal, hiddenDetail] = paragraphs(design, "Work and decisions");
-	const [configDesign, pluginMindset] = paragraphs(design, "Configuration and extensions");
+	const [harnessTension, proactiveGoal, hiddenDetail, ...goalProse] = paragraphs(design, "Work and decisions");
+	const [configDesign, pluginMindset, ...designProse] = paragraphs(design, "Configuration and extensions");
 	required(roomsIntro, "docs/Log.md — opening paragraph under ## Rooms and threads");
 	required(roomsFilesystem, "docs/Log.md — filesystem paragraph under ## Rooms and threads");
 	required(harnessTension, "docs/Log.md — harness tension under ## Work and decisions");
@@ -346,7 +349,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"Introduction",
 		`
  <p class="lead">${esc(required(intro, "README introduction"))}</p>
- ${prose(threads)}
+ ${threads}
  ${map}
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
@@ -413,6 +416,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  ${heading("decisions", "Work and decisions")}
  ${prose(harnessTension)}
  ${prose(hiddenDetail)}
+ ${goalProse.map((text) => prose(text)).join("\n")}
  ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
 		"docs/Log.md",
 	);
@@ -461,6 +465,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  ${related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>')}
  ${heading("plugins", "Plugins")}
  ${prose(pluginMindset)}
+ ${designProse.map((text) => prose(text)).join("\n")}
  <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
  <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>`,
 		"server/activity.ts",
@@ -599,6 +604,48 @@ interface CanonicalPassage {
 const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
+	{
+		id: "design-not-codebase",
+		original: "My real goal is for Log to live primarily as a design than as a codebase",
+		edited: "Log should live primarily as a design rather than as a codebase.",
+		requiredQualifiers: ["primarily as a design", "codebase"],
+	},
+	{
+		id: "history-selectivity",
+		original: "which is more of a passive and accurate historical capture, because organizing the stuff we care about on disk is something more active and selective",
+		edited: "Log’s historical capture is passive and accurate; organizing the stuff we care about on disk is more active and selective.",
+		requiredQualifiers: ["passive and accurate", "active and selective"],
+	},
+	{
+		id: "sophistication-per-step",
+		original: "Each step in a sequence of actions, whether from a model or a machine or both, can scale its speed spend and sophistication - plus the sequence can scale such steps on the outside in the root sequence, and recursively inside any subcall",
+		edited: "Each step in a sequence of actions, whether from a model or a machine or both, can scale its speed, spend and sophistication.",
+		requiredQualifiers: ["model or a machine or both", "speed, spend and sophistication"],
+	},
+	{
+		id: "goal-orientation",
+		original: "it should help the AI itself in every thread realize that despite its training, it is best being constantly steered and reoriented towards the user’s goals and not towads maximizing engagement. Also, the user’s goals are not always well expressed, and the models can really often just run away and be harmfully cluttering and not helpfully proactive, so goal orientation early and often is just basic sense",
+		edited: "Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement. Goal orientation early and often.",
+		requiredQualifiers: ["user’s goals", "not towards maximizing engagement", "Goal orientation early and often"],
+	},
+	{
+		id: "liquid-look-and-feel",
+		original: "liquid UI: look and feel must never calcify",
+		edited: "Look and feel must never calcify.",
+		requiredQualifiers: ["never calcify"],
+	},
+	{
+		id: "design-config",
+		original: "completely unify a design system driven by our centralized config. This includes colors and fonts, etc. And it also includes ways of arranging things spatially.",
+		edited: "A design system driven by centralized config includes colors, fonts, and ways of arranging things spatially.",
+		requiredQualifiers: ["centralized config", "ways of arranging things spatially"],
+	},
+	{
+		id: "progressive-discovery",
+		original: "less is more when it comes to text and annotations shown by default, remember principle of progressive discovery",
+		edited: "Less is more when it comes to text and annotations shown by default: progressive discovery.",
+		requiredQualifiers: ["text and annotations shown by default", "progressive discovery"],
+	},
 	{
 		id: "threads-abstraction",
 		original:
@@ -794,7 +841,7 @@ function quoteProblems(): string[] {
 		const res: { f: string; q: string }[] = [];
 		if (file === "README.md") {
 			const top = md.split(/^## /m)[0].replace(/^# Log\s+/, "").trim().split(/\n\n+/);
-			if (top[1]) res.push({ f: file, q: top[1].trim() });
+			for (const p of top.slice(1, -1)) res.push({ f: file, q: p.trim() });
 		}
 		for (const name of sections) {
 			const part = md.split(/^## /m).find((s) => s.startsWith(name + "\n"));
