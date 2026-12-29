@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { hashOf, parse } from "../../lib/modals"
 import { buildRoomChartLayout } from "./room-chart-layout"
-import { buildSheafLayout, formatTruncationNotice, type SheafData, type SheafNode } from "./sheaf-layout"
+import { formatTruncationNotice, type SheafData, type SheafNode } from "./sheaf-layout"
 
 const makeNode = (overrides: Partial<SheafNode> & { id: number; title: string }): SheafNode => ({
   home: 1,
@@ -188,44 +188,5 @@ describe("formatTruncationNotice", () => {
     expect(parse("#topos/organigram")).toEqual({ kind: "topos", tab: "organigram" })
     expect(hashOf({ kind: "topos" })).toBe("#topos")
     expect(parse("#topos")).toEqual({ kind: "topos" })
-  })
-
-  test("buildSheafLayout roots at scope.roomId when sheaf payload is room-scoped", () => {
-    const now = Date.UTC(2026, 11, 27, 18, 0, 0)
-    const nodes: SheafNode[] = [
-      makeNode({ id: 16670, title: "Log room", room: true, home: 1, state: "idle" }),
-      makeNode({ id: 25243, title: "UI", home: 16670, state: "running", turnCount: 5, lastAt: now - 1000 }),
-    ]
-    const data: SheafData = {
-      now,
-      since: now - 86_400_000,
-      days: 1,
-      root: 1,
-      scope: {
-        kind: "room",
-        roomId: 16670,
-        title: "Log room",
-        ancestors: [
-          { id: 1, title: "Main" },
-          { id: 16670, title: "Log room" },
-        ],
-        nodeCount: 2,
-      },
-      nodes,
-      edges: [],
-      workers: [],
-      counts: { running: 1, gated: 0, blocked: 0, idle: 1, muted: 0, edges: 0, workers: 0 },
-    }
-    const layout = buildSheafLayout({
-      data,
-      byId: new Map(nodes.map((n) => [n.id, n])),
-      query: "",
-      stateFilter: null,
-      truthFilter: null,
-      showAll: true,
-      collapsed: new Set(),
-      days: 1,
-    })
-    expect(layout.rows.map((r) => r.node.id)).toEqual([16670, 25243])
   })
 })

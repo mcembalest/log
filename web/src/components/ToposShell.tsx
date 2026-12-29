@@ -1,7 +1,7 @@
 // Unified Todos ⟲ Topos shell: one surface with a playful π-rotation flip (`to[d ⟲ p]os`) between:
 // - `todos` face: fast, zero-friction commitment & gate queue (TodosBody; zero heavy-graph fetches until flipped)
 // - `topos` face: 3 structural/temporal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps),
-//   Timeweave (#topos/timeweave, stalks & delivery curves), and Timewire (#topos/timewire, 4D braided cable history),
+//   Timeweave (#topos/timeweave, threads against time at every zoom), and Timewire (#topos/timewire, 4D braided cable history),
 //   The Organigram also holds the thread ledger (#topos/threads). Files lives directly on its own sidebar icon (#files / ArtifactsNav).
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import { Cable, FolderTree, LayoutGrid, MessageSquare, Network, Waypoints } from "lucide-react"
@@ -25,7 +25,7 @@ import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
 const OrganigramView = lazy(() => import("@/components/explorer/OrganigramView").then((m) => ({ default: m.OrganigramView })))
-const SheafView = lazy(() => import("@/components/explorer/SheafView").then((m) => ({ default: m.SheafView })))
+const TimeweaveView = lazy(() => import("@/components/explorer/TimeweaveView").then((m) => ({ default: m.TimeweaveView })))
 const TimewireView = lazy(() => import("@/components/explorer/TimewireView").then((m) => ({ default: m.TimewireView })))
 
 type ToposLens = Exclude<ToposTab, "files">
@@ -405,7 +405,7 @@ export function ToposShell({
       </div>
     ) : tab === "timeweave" ? (
       <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeweave…</div>}>
-        <SheafView sharedFocus={sharedTimeFocus} onFocusChange={updateSharedTimeFocus} />
+        <TimeweaveView sharedFocus={sharedTimeFocus} onFocusChange={updateSharedTimeFocus} />
       </Suspense>
     ) : tab === "timewire" ? (
       <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timewire…</div>}>

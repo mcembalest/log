@@ -1,4 +1,4 @@
-// Shared loader for GET /api/explorer/timewire: Timewire and the daily Timeweave read the same short-lived cache.
+// Loader for GET /api/explorer/timewire with a short-lived cache, so switching lenses is instant.
 import { useEffect, useState } from "react"
 import type { TimewireData } from "@/components/explorer/timewire-model"
 

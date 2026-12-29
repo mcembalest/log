@@ -6,6 +6,7 @@ import { explorer, explorerNode } from "./api.ts";
 import { explorerThreads } from "./threads.ts";
 import { sheaf, SheafRoomNotFoundError, subsiteOf } from "./sheaf.ts";
 import { timewire } from "./timewire.ts";
+import { MAX_MINUTES_MS, weave, weaveMinutes, weavePreview } from "./weave.ts";
 import { parseTimeWindow, queryTimeWindow, TimeWindowError } from "./time-window.ts";
 import { services } from "../server/services.ts";
 import { uiStudio } from "../server/ui-studio.ts";
@@ -216,6 +217,27 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 			}
 			throw e;
 		}
+	}
+	if (p === "/api/explorer/weave") {
+		const { value, state, ms } = await swr("weave", 15_000, fresh, async () =>
+			weave({ dbPath: c.dbPath, rooms: c.rooms(), items: c.items(), todos: await c.allTodos().catch(() => []), root: c.root }),
+		);
+		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
+		return c.json(req, res, value), true;
+	}
+	if (p === "/api/explorer/weave/preview") {
+		const text = await weavePreview({ dbPath: c.dbPath, id: url.searchParams.get("id") ?? "", root: c.root });
+		if (text === null) return res.writeHead(404, { "content-type": "text/plain" }).end("no such message"), true;
+		return c.json(req, res, { text }), true;
+	}
+	if (p === "/api/explorer/weave/minutes") {
+		const since = Number(url.searchParams.get("since") || NaN);
+		const until = Number(url.searchParams.get("until") || NaN);
+		if (!Number.isSafeInteger(since) || !Number.isSafeInteger(until) || since < 0 || until <= since) return bad(res, "since, until: epoch milliseconds, since before until");
+		if (until - since > MAX_MINUTES_MS) return bad(res, "since, until: at most 8 days by the minute");
+		const { value, state, ms } = await swr(`weave:minutes:${since}:${until}`, 15_000, fresh, () => weaveMinutes({ dbPath: c.dbPath, since, until, root: c.root }));
+		res.setHeader?.("Server-Timing", `cache;desc="${state}";dur=${ms.toFixed(1)}`);
+		return c.json(req, res, value), true;
 	}
 	if (p === "/api/explorer/timetube" || p === "/api/explorer/timewire") {
 		const roomParsed = parseRoom(url);

@@ -3,6 +3,7 @@
 // past days are never re-scanned and warm/incremental requests answer in <5 ms.
 import { DatabaseSync } from "node:sqlite";
 import { readOrgans, TZ } from "../server/organs.ts";
+import { writersOf } from "./event-index.ts";
 import { SheafRoomNotFoundError, subsiteOf } from "./sheaf-scope.ts";
 
 export type TimewireRoom = {
@@ -103,9 +104,6 @@ const KIND_INDEX: Record<string, number> = {
 	"log.third": 3,
 	"log.event": 4,
 };
-const ART_BY_RE = /^(?:artifact|room)\s+(\d+)/;
-const MCP_BY_RE = /^MCP app\s+([^\s/]+)/i;
-const MAIL_HEADER_RE = /third person: from (?:(?:artifact|room) (\d+)|(log \(main chat\))|MCP app ([^\s/,\]]+))/g;
 
 type CachedRun = { day: string; threadId: number | null; kindIdx: 0 | 1 | 2 };
 type RunsCacheEntry = { count: number; maxAt: number; maxStarted: number; rows: CachedRun[] };
@@ -225,40 +223,9 @@ const mergeEntries = (state: RollupState, rows: EntryRow[], root: number, tz: st
 		if (!prevLast || d > prevLast) state.lastDay[cid] = d;
 
 		if (kindIdx === 3) {
-			if (typeof r.from_id === "number" && Number.isInteger(r.from_id) && r.from_id > 0) {
-				if (r.from_id !== r.conversation_id) addLink(bucket, `t:${r.from_id}->${r.conversation_id}`);
-				continue;
-			}
-			const by = typeof r.by_str === "string" ? r.by_str : "";
-			if (!by) continue;
-			const mArt = ART_BY_RE.exec(by);
-			if (mArt) {
-				const from = Number(mArt[1]);
-				if (from > 0 && from !== r.conversation_id) addLink(bucket, `t:${from}->${r.conversation_id}`);
-				continue;
-			}
-			if (by.startsWith("log (main chat)")) {
-				if (root !== r.conversation_id) addLink(bucket, `t:${root}->${r.conversation_id}`);
-				continue;
-			}
-			const mMcp = MCP_BY_RE.exec(by);
-			if (mMcp) {
-				addLink(bucket, `c:${mMcp[1]}->${r.conversation_id}`);
-				continue;
-			}
-			if (by === "mail" && typeof r.mail_txt === "string") {
-				MAIL_HEADER_RE.lastIndex = 0;
-				let m: RegExpExecArray | null;
-				while ((m = MAIL_HEADER_RE.exec(r.mail_txt)) !== null) {
-					if (m[1]) {
-						const from = Number(m[1]);
-						if (from > 0 && from !== r.conversation_id) addLink(bucket, `t:${from}->${r.conversation_id}`);
-					} else if (m[2]) {
-						if (root !== r.conversation_id) addLink(bucket, `t:${root}->${r.conversation_id}`);
-					} else if (m[3]) {
-						addLink(bucket, `c:${m[3]}->${r.conversation_id}`);
-					}
-				}
+			for (const w of writersOf(r.from_id, r.by_str, r.mail_txt, root)) {
+				if ("app" in w) addLink(bucket, `c:${w.app}->${r.conversation_id}`);
+				else if (w.thread !== r.conversation_id) addLink(bucket, `t:${w.thread}->${r.conversation_id}`);
 			}
 		}
 	}
