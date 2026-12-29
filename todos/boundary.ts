@@ -1,5 +1,6 @@
 // Slice 1: Global Inner Boundary projection (your_move | in_motion | ready_for_review | interior) for #todos.
 // Pure, zero-I/O composition over canonical TodosDoc + liveLines + observe + sheaf + workspace rooms/artifacts.
+import { projectTodoLane } from "./boundary-lane.ts";
 import { projectTodoPrs } from "./prs.ts";
 import { lastSeen, ownerId, type TodoItem } from "./todos.ts";
 import { projectGoals } from "./boundary-goals.ts";
@@ -104,7 +105,12 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 		const { oid, rid, ownerLabel, roomTitle, scope } = ownerMeta(t);
 		const line = live[t.id];
 		const allPrs = projectTodoPrs(t, now);
-		const activePrs = allPrs.filter((p) => p.active);
+		const dedicatedActive = hasDedicatedOwnerMotion(oid, idx, openByOwner);
+		const lane = projectTodoLane(t, {
+			now, line, prs: allPrs, dedicatedActive, decayMs, reviewWindowMs,
+			hasOpenParent: Boolean(t.parent && byId.get(t.parent)?.status !== "done"),
+		});
+		if (!lane) continue;
 		const updatedAt = Math.max(lastSeen(t), line?.at ?? 0);
 		const lastRealMoveAt = updatedAt > 0 ? updatedAt : null;
 		const links = buildCardLinks({
@@ -117,21 +123,22 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			rootId: idx.rootId,
 		});
 
+		const card = { id: `todo:${t.id}`, kind: "todo" as const, lane, scope, title: t.text };
+		const owner = {
+			todoId: t.id,
+			...(rid !== undefined ? { roomId: rid, roomTitle } : {}),
+			ownerId: oid,
+			ownerLabel,
+			status: t.status,
+		};
+
 		// ---- Done items ----
 		if (t.status === "done") {
-			if (t.disposition === "wont_do") {
+			if (lane === "interior") {
 				interior.push({
-					id: `todo:${t.id}`,
-					kind: "todo",
-					lane: "interior",
-					scope,
-					title: t.text,
+					...card,
 					...(t.outcome ? { subtitle: t.outcome } : {}),
-					todoId: t.id,
-					...(rid !== undefined ? { roomId: rid, roomTitle } : {}),
-					ownerId: oid,
-					ownerLabel,
-					status: "done",
+					...owner,
 					disposition: "wont_do",
 					interiorReason: "wont_do",
 					lastRealMoveAt,
@@ -142,51 +149,34 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 				continue;
 			}
 			const doneAt = t.done ?? t.touched ?? 0;
-			const freshDone = doneAt > 0 && now - doneAt <= reviewWindowMs;
-			const notDismissed = !(t.reviewDismissedAt && t.reviewDismissedAt >= doneAt);
-			const hasDeliverable = Boolean(t.outcome?.trim()) || allPrs.some((p) => p.state === "merged");
-			if (freshDone && notDismissed && hasDeliverable) {
-				const mergedPr = allPrs.find((p) => p.state === "merged");
-				const summary = t.outcome?.trim() || (mergedPr ? `Merged PR #${mergedPr.number}` : "Completed");
-				const commit = mergedPr?.mergeSha ?? extractCommitHint(t.outcome);
-				ready_for_review.push({
-					id: `todo:${t.id}`,
-					kind: "todo",
-					lane: "ready_for_review",
-					scope,
-					title: t.text,
-					subtitle: summary,
-					todoId: t.id,
-					...(rid !== undefined ? { roomId: rid, roomTitle } : {}),
-					ownerId: oid,
-					ownerLabel,
-					status: "done",
-					disposition: "done",
-					review: {
-						kind: "done_todo",
-						summary,
-						at: doneAt,
-						...(commit ? { commit } : {}),
-					},
-					lastRealMoveAt: doneAt,
-					links,
-					actions: ["dismiss_review", "open", ...(rid && rid !== idx.rootId ? (["zoom_room"] as const) : [])],
-					updatedAt: doneAt,
-				});
-			}
+			const mergedPr = allPrs.find((p) => p.state === "merged");
+			const summary = t.outcome?.trim() || (mergedPr ? `Merged PR #${mergedPr.number}` : "Completed");
+			const commit = mergedPr?.mergeSha ?? extractCommitHint(t.outcome);
+			ready_for_review.push({
+				...card,
+				subtitle: summary,
+				...owner,
+				disposition: "done",
+				review: {
+					kind: "done_todo",
+					summary,
+					at: doneAt,
+					...(commit ? { commit } : {}),
+				},
+				lastRealMoveAt: doneAt,
+				links,
+				actions: ["dismiss_review", "open", ...(rid && rid !== idx.rootId ? (["zoom_room"] as const) : [])],
+				updatedAt: doneAt,
+			});
 			continue;
 		}
 
 		// ---- Open items ----
-		const hasOpenParent = Boolean(t.parent && byId.get(t.parent)?.status !== "done");
-		const unparkedGate = Boolean(t.gate && !t.parked && !t.pending);
-		const parkedGate = Boolean(t.gate && t.parked && !t.pending);
-		const userBlocked = isUserBlocked(line);
-		const explicitUserTask = t.who === "max" && !t.someday && t.boundary !== "interior";
 		const overdue = Boolean(t.due && t.due < today);
-
-		// 1. YOUR MOVE: open decision gates, user-blocked workers, explicit user tasks, parked gates (unless quieted).
-		if (unparkedGate || userBlocked || explicitUserTask || (parkedGate && t.boundary !== "interior")) {
+		if (lane === "your_move") {
+			const unparkedGate = Boolean(t.gate && !t.parked && !t.pending);
+			const parkedGate = Boolean(t.gate && t.parked && !t.pending);
+			const userBlocked = isUserBlocked(line);
 			if (unparkedGate) openGateCount++;
 			const gate = buildGateInfo(t);
 			const actions: BoundaryCardAction[] = [];
@@ -194,17 +184,9 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			actions.push("done", "wont_do", "quiet", "open");
 			if (rid && rid !== idx.rootId) actions.push("zoom_room");
 			your_move.push({
-				id: `todo:${t.id}`,
-				kind: "todo",
-				lane: "your_move",
-				scope,
-				title: t.text,
+				...card,
 				...(t.next && !gate ? { subtitle: t.next } : {}),
-				todoId: t.id,
-				...(rid !== undefined ? { roomId: rid, roomTitle } : {}),
-				ownerId: oid,
-				ownerLabel,
-				status: t.status,
+				...owner,
 				...(t.boundary ? { boundary: t.boundary } : {}),
 				...(t.priority ? { priority: true } : {}),
 				...(t.due ? { due: t.due } : {}),
@@ -231,31 +213,13 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			continue;
 		}
 
-		// Fold passive child sub-epics under their open parent on the global boundary unless they have live motion or pin.
-		const hasLiveWorker = Boolean(line?.live);
-		const hasActivePr = activePrs.length > 0;
-		const isPinned = t.boundary === "pinned" || Boolean(t.priority);
-		if (hasOpenParent && !hasLiveWorker && !hasActivePr && !t.pending && !isPinned) {
-			continue;
-		}
-
-		// 2. READY FOR REVIEW (open deliverable explicitly ready for Max's eyes/feedback, e.g. bitb-s1).
-		const reviewAt = Math.max(t.touched ?? 0, t.created ?? 0);
-		const reviewNotDismissed = !(t.reviewDismissedAt && t.reviewDismissedAt >= reviewAt);
-		if (t.boundary !== "interior" && reviewNotDismissed && hasReadyReviewSignal(t, activePrs)) {
+		if (lane === "ready_for_review") {
+			const reviewAt = Math.max(t.touched ?? 0, t.created ?? 0);
 			const summary = t.next || t.outcome || t.text;
 			ready_for_review.push({
-				id: `todo:${t.id}`,
-				kind: "todo",
-				lane: "ready_for_review",
-				scope,
-				title: t.text,
+				...card,
 				subtitle: summary,
-				todoId: t.id,
-				...(rid !== undefined ? { roomId: rid, roomTitle } : {}),
-				ownerId: oid,
-				ownerLabel,
-				status: t.status,
+				...owner,
 				...(t.boundary ? { boundary: t.boundary } : {}),
 				...(t.priority ? { priority: true } : {}),
 				review: {
@@ -271,17 +235,12 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			continue;
 		}
 
-		// 3. IN MOTION: ONLY todo-scoped evidence — live worker for THIS todo, open PR/deploy gate, pending user tap,
-		// explicit pin/star, fresh todo touch within decayMs, or a dedicated single-todo project room/thread.
-		// Never mark untouched todos "in motion" just because Main or a shared organ thread is busy elsewhere.
-		const dedicatedActive = hasDedicatedOwnerMotion(oid, idx, openByOwner);
-		const dedicatedTurns = dedicatedActive ? (idx.activeTurns.get(oid) ?? 0) : 0;
-		const dedicatedWorkers = dedicatedActive ? (idx.activeWorkers.get(oid) ?? 0) : 0;
-		const recentTouch = (t.touched ?? 0) >= now - decayMs;
-		const recentLine = Boolean(line?.live) || (typeof line?.at === "number" && line.at >= now - decayMs && line.state !== "idle");
-		const freshActiveMotion = t.status === "active" && !t.someday && (recentTouch || recentLine || dedicatedActive);
-
-		if (t.boundary !== "interior" && (hasLiveWorker || hasActivePr || Boolean(t.pending) || isPinned || freshActiveMotion)) {
+		if (lane === "in_motion") {
+			const hasLiveWorker = Boolean(line?.live);
+			const activePrs = allPrs.filter((p) => p.active);
+			const hasActivePr = activePrs.length > 0;
+			const dedicatedTurns = dedicatedActive ? (idx.activeTurns.get(oid) ?? 0) : 0;
+			const dedicatedWorkers = dedicatedActive ? (idx.activeWorkers.get(oid) ?? 0) : 0;
 			if (rid !== undefined) roomsWithMotionTodo.add(rid);
 			const motionAt = Math.max(
 				t.pending?.at ?? 0,
@@ -308,17 +267,9 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			];
 			if (rid && rid !== idx.rootId) actions.push("zoom_room");
 			in_motion.push({
-				id: `todo:${t.id}`,
-				kind: "todo",
-				lane: "in_motion",
-				scope,
-				title: t.text,
+				...card,
 				subtitle: label,
-				todoId: t.id,
-				...(rid !== undefined ? { roomId: rid, roomTitle } : {}),
-				ownerId: oid,
-				ownerLabel,
-				status: t.status,
+				...owner,
 				...(t.boundary ? { boundary: t.boundary } : {}),
 				...(t.priority ? { priority: true } : {}),
 				...(t.due ? { due: t.due } : {}),
@@ -340,21 +291,12 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			continue;
 		}
 
-		// 4. INTERIOR (collapsed off the boundary by default).
 		const interiorReason: InteriorReason =
 			t.boundary === "interior" ? "quieted" : t.someday ? "someday" : "quiet";
 		interior.push({
-			id: `todo:${t.id}`,
-			kind: "todo",
-			lane: "interior",
-			scope,
-			title: t.text,
+			...card,
 			...(t.next ? { subtitle: t.next } : {}),
-			todoId: t.id,
-			...(rid !== undefined ? { roomId: rid, roomTitle } : {}),
-			ownerId: oid,
-			ownerLabel,
-			status: t.status,
+			...owner,
 			...(t.boundary ? { boundary: t.boundary } : {}),
 			...(t.someday ? { someday: true } : {}),
 			...(t.due ? { due: t.due } : {}),

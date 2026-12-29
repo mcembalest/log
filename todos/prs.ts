@@ -4,44 +4,10 @@ import { conf } from "../server/config.ts";
 import { ORGANS } from "../server/organs.ts";
 import type { TodoItem, TodoOwner } from "./todos.ts";
 
-export type TodoPrState = "open" | "draft" | "merged" | "closed";
-export type TodoPrChecks = "pending" | "pass" | "fail" | "unknown";
-export type TodoPrReviewStatus = "none" | "pending" | "approved" | "changes_requested" | "stale";
-
-export type TodoPrReview = {
-	status: TodoPrReviewStatus;
-	reviewer?: string;
-	reviewedHead?: string;
-	requestedAt?: number;
-};
-
-export type TodoPrDeployGate = {
-	status: "pending" | "satisfied";
-	summary: string;
-	ref?: string;
-	updatedAt?: number;
-};
-
-export type TodoPr = {
-	repo: string;
-	number: number;
-	head: string;
-	branch?: string;
-	title?: string;
-	url?: string;
-	state: TodoPrState;
-	mergeSha?: string;
-	checks?: TodoPrChecks;
-	review?: TodoPrReview;
-	mergeCriterion?: string;
-	holdReason?: string;
-	deadlineAt?: number;
-	deployGate?: TodoPrDeployGate;
-	ownershipUnknown?: true;
-	notifiedKey?: string;
-	escalatedAt?: number;
-	updatedAt?: number;
-};
+import { isActivePrObligation, prPhase } from "./pr-phase.ts";
+import type { TodoPrState, TodoPrChecks, TodoPrReviewStatus, TodoPrReview, TodoPrDeployGate, TodoPr } from "./pr-phase.ts";
+export { isActivePrObligation, prPhase };
+export type { TodoPrState, TodoPrChecks, TodoPrReviewStatus, TodoPrReview, TodoPrDeployGate, TodoPr };
 
 export type TodoPrInput = {
 	repo: string;
@@ -266,25 +232,6 @@ const normalizeDeployGate = (raw: TodoPrInput["deployGate"] | TodoPrDeployGate |
 	};
 };
 
-export const prPhase = (pr: TodoPr): string => {
-	if (pr.ownershipUnknown) {
-		if (pr.state === "merged") return "merged:unknown-owner";
-		if (pr.state === "closed") return "closed:unknown-owner";
-		return "unknown-owner";
-	}
-	if (pr.state === "merged") return pr.deployGate?.status === "pending" ? "merged:deploy-gate-pending" : "merged";
-	if (pr.state === "closed") return pr.deployGate?.status === "pending" ? "closed:deploy-gate-pending" : "closed";
-	if (pr.holdReason) return "held";
-	if (pr.state === "draft") return "draft";
-	if (pr.checks === "fail") return "checks-fail";
-	if (pr.review?.status === "changes_requested") return "changes-requested";
-	if (pr.review?.status === "stale") return "review-stale";
-	if (pr.review?.status === "approved" && pr.checks === "pass") return "ready-merge";
-	if (pr.checks === "pass" && (pr.review?.status === "pending" || pr.review?.reviewer || pr.mergeCriterion)) return "ready-review";
-	if (pr.checks === "pass") return "green-open";
-	return "open-pending";
-};
-
 const normSha = (sha?: string): string => String(sha ?? "").trim().toLowerCase();
 
 export const prTransitionKey = (pr: TodoPr): string => {
@@ -324,9 +271,6 @@ const hasMatchingTransitionKey = (known: ReadonlySet<string> | undefined, key: s
 };
 
 export const prOverdueKey = (pr: TodoPr): string => `${prTransitionKey(pr)}:overdue`;
-
-export const isActivePrObligation = (pr: TodoPr): boolean =>
-	pr.state === "open" || pr.state === "draft" || pr.deployGate?.status === "pending";
 
 // Actionable phases that warrant emitting a single queued followUp receipt on transition.
 const ACTIONABLE_PHASES = new Set<string>([

@@ -18,7 +18,7 @@ export * from "./todos-goals.ts"
 export type CatalogArtifactLike = { id: number; title: string; room?: number | null; type?: string; updatedAt?: number }
 export type CatalogRoomLike = { id: number; title: string; room?: number | null; updatedAt?: number }
 
-export type SystemLaneId = "your_move" | "in_motion" | "ready_for_review" | "interior"
+export type SystemLaneId = import("../../../todos/boundary-lane.ts").BoundaryLane
 export type RoomLaneId = "shipped" | "your_review" | "queued" | "pruned"
 export type BoundaryLaneId = SystemLaneId | RoomLaneId
 

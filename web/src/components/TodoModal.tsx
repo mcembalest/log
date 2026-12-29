@@ -41,54 +41,21 @@ import { toast } from "sonner"
 
 const WorkerCel = lazy(() => import("@/components/Sheet").then((m) => ({ default: m.WorkerCel })))
 
-export type TodoPr = {
-  repo: string
-  number: number
-  head: string
-  branch?: string
-  title?: string
-  url?: string
-  state: "open" | "draft" | "merged" | "closed"
-  mergeSha?: string
-  checks?: "pending" | "pass" | "fail" | "unknown"
-  review?: { status: string; reviewer?: string; reviewedHead?: string; requestedAt?: number }
-  mergeCriterion?: string
-  holdReason?: string
-  deadlineAt?: number
-  deployGate?: { status: "pending" | "satisfied"; summary: string; ref?: string; updatedAt?: number }
-  ownershipUnknown?: boolean
-  notifiedKey?: string
-  escalatedAt?: number
-  updatedAt?: number
-}
+import type { ReadablePr as TodoPr } from "../../../todos/pr-phase.ts"
+import type { LaneTodo } from "../../../todos/boundary-lane.ts"
+export type { TodoPr }
 
-export type Todo = {
-  id: string
-  text: string
-  status: "pending" | "active" | "done"
-  parent?: string
-  next?: string
+export type Todo = LaneTodo & {
   worker?: string
-  gate?: string
   choices?: string[]
-  outcome?: string
   detail?: string // a gate's why and options, markdown, behind a tap
   spans?: [number, number | null][]
   gateAt?: number // when the gate opened (server-held)
-  parked?: boolean // a gate left longer than parkDays: listed apart, out of the counts
   error?: { why: string; at: number; attempts: { at: number; cel: string; result: "ok" | "fail"; why: string }[] } // #ERR
-  pending?: Tap // the user's word, sent and not yet acted on by the Todos thread
   unhandled?: Tap // a pending tap left 30 min with no change
-  // all optional, so an older server's list still reads
-  who?: "max" | "log" // whose move it is; an open gate is the user's anyway
   due?: string // YYYY-MM-DD
-  someday?: boolean // kept, folded under Quiet
-  priority?: boolean // the user's star (modal header): floats to Today / the top of Log's move; server clears it when done
   reviewed?: number // when the weekly review last covered it
   review?: string[] // on the weekly review gate: the ids it asks keep / someday / drop about
-  created?: number
-  done?: number
-  touched?: number // when it last changed (server-held)
   // The "Still worth it?" gate the server opens at $100 (once) and at a cap
   costAlertAt?: number // when the $100 gate opened (server-held; never twice)
   costGate?: boolean // this gate is the cost gate
@@ -98,7 +65,7 @@ export type Todo = {
   retry?: { why: string; n: number } // a gate that re-requests after a failed land or job (the server may add it; may be absent)
   prs?: TodoPr[] // canonical PR obligations keyed by repo#number
 }
-type Tap = { text: string; at: number }
+type Tap = NonNullable<Todo["pending"]>
 type Message = { id: number; role: "user" | "assistant"; at?: number; text: string; thread?: number }
 type Commit = { repo: string; hash: string; at: number; subject: string; files: string[]; copies?: number; landed?: boolean }
 type Job = { id: string; cel?: string; brief?: string; start?: number; end?: number; outcome?: string; result?: string; verdict?: { outcome?: string; result?: string } }
