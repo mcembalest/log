@@ -221,7 +221,7 @@ describe("change scope over real git history", () => {
 		const HEAVY = /test-concurrency|check-startup|run check\b/;
 
 		// Edits anchor on structure the docs build requires, never on wording: docs-only changes skip this suite in CI.
-		replaceIn(repo, "README.md", "\n## Quickstart\n", "\nA synthetic sentence.\n\n## Quickstart\n");
+		replaceIn(repo, "README.md", '<img alt="', '<img alt="Synthetic fixture: ');
 		execFileSync(realBun, ["scripts/build-docs.ts"], { cwd: repo, stdio: "ignore" });
 		const proseHead = commit(repo);
 		const prose = auto(base, "HEAD");

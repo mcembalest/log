@@ -1,6 +1,6 @@
 # Log
 
-Log is a multithread system for personal work.
+Log is a multithread system.
 
 I factor my work into threads and rooms. Threads must be able to communicate and stay focused on their own goals.
 
@@ -18,11 +18,15 @@ Rooms can contain artifacts. Each room and artifact has a durable thread.
 - [System design](docs/Log.md)
 - [Scoped MCP](docs/scoped-mcp.md)
 
-## Interfaces and substrate
+## Primitives
 
-Tailscale gives private network access. MCP gives authorized programmatic access to threads and tools. Pi Durable defines multithread history. Rex defines the multiplexer.
+- **Multithread history** (currently Pi Durable)
+- **Code as possible actions** (currently Code Mode)
+- **Multiplexer** (currently Rex)
+- **Linked devices** (currently Tailscale)
+- **Liquid UI**
 
-Web and MCP are interfaces, not competing networks. Authenticated MCP runs over localhost or a private network transport. Artifacts live in rooms as files live in directories; rooms are recursive as directories are, and workers run below threads.
+Artifacts live in rooms as files live in directories; rooms are recursive.
 
 ## Quickstart
 

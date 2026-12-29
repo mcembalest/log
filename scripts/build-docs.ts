@@ -308,11 +308,19 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
-	const substrate = section(readme, "Interfaces and substrate")
-		.trim()
-		.split(/\n\n+/)
-		.map((p) => `<p>${esc(p.trim())}</p>`)
+	const primitivesRaw = section(readme, "Primitives").trim();
+	const primitiveItems = primitivesRaw
+		.split("\n")
+		.map((l) => l.trim())
+		.filter((l) => l.startsWith("- "))
+		.map((l) =>
+			esc(l.slice(2)).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"),
+		);
+	const primitivesList = primitiveItems.length ? `<ul>${primitiveItems.map((i) => `<li>${i}</li>`).join("")}</ul>` : "";
+	const primitivesProse = paragraphs(readme, "Primitives")
+		.map((p) => prose(p))
 		.join("\n");
+	const primitivesHtml = [primitivesList, primitivesProse].filter(Boolean).join("\n");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
 	const linked = (line: string) => esc(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
 	const runtimeSection = section(design, "Running your own");
@@ -354,8 +362,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
  ${codemodeMap}
- ${heading("interfaces-substrate", "Interfaces and substrate")}
- ${substrate}`,
+ ${heading("primitives", "Primitives")}
+ ${primitivesHtml}`,
 		"README.md",
 	);
 	page(
@@ -662,18 +670,23 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["durable thread"],
 	},
 	{
+		id: "artifacts-as-dirs",
+		original: "artifacts live in rooms as files live in dirs, rooms are recursive as dirs are",
+		edited: "Artifacts live in rooms as files live in directories; rooms are recursive.",
+		requiredQualifiers: ["files live in directories", "recursive"],
+	},
+	{
 		id: "multi-device-reality",
 		original: "Multi device x multi account reality into a multi thread system for linked devices",
-		edited: "Log turns a multi-device, multi-account reality into a multithread system.",
+		edited: "Multi-device, multi-account reality into a multithread system.",
 		requiredQualifiers: ["multi-device", "multithread system"],
 	},
 	{
 		id: "filesystem-explorer",
 		original:
-			"artifacts live in rooms as files live in dirs, rooms are recursive as dirs are; the whole multithread system (threads, rooms, artifacts) as a filesystem, or as an interactive mereotopological explorer",
-		edited:
-			"Artifacts live in rooms as files live in directories; rooms nest recursively. The whole multithread system works as a filesystem or an interactive mereotopological explorer.",
-		requiredQualifiers: ["recursive", "mereotopological explorer"],
+			"the whole multithread system (threads, rooms, artifacts) as a filesystem, or as an interactive mereotopological explorer",
+		edited: "The whole multithread system as a filesystem or interactive mereotopological explorer.",
+		requiredQualifiers: ["filesystem", "mereotopological explorer"],
 	},
 	{
 		id: "codemode-connective-tissue",
@@ -776,8 +789,8 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	},
 	{
 		id: "plugin-liquid-ui",
-		original: "Follow a plugin mindset paired with a Liquid UI across interfaces and extensions",
-		edited: "Log follows a plugin mindset with a Liquid UI.",
+		original: "incorporating plugin mindset and log = f(config) mindset; Liquid UI",
+		edited: "Plugin mindset and Liquid UI.",
 		requiredQualifiers: ["plugin mindset", "Liquid UI"],
 	},
 ];
@@ -855,9 +868,15 @@ function quoteProblems(): string[] {
 		return res;
 	};
 	const items = [
-		...extractAuthorProse("README.md", ["How it works"]),
+		...extractAuthorProse("README.md", ["How it works", "Primitives"]),
 		...extractAuthorProse("docs/Log.md", ["Rooms and threads", "History and memory", "Code Mode", "Work and decisions", "Configuration and extensions"]),
 	];
+	const aiBoilerplate =
+		/\b(?:not competing networks|gives private network access|gives authorized programmatic access|owns the experience of working across threads|interfaces and substrate)\b/i;
+	for (const f of ["README.md", "docs/Log.md", "docs/scoped-mcp.md", "docs/mcp-gateway.md", "docs/CONTRIBUTING.md"]) {
+		const hit = aiBoilerplate.exec(read(f));
+		if (hit) out.push(`${f}: contains removed AI-authored boilerplate "${hit[0]}"`);
+	}
 	if (!items.length) out.push("README.md and docs/Log.md: no canonical author prose left");
 	// Reject visible blockquote / abridged excerpt chrome across docs sources and output.
 	for (const f of ["README.md", "docs/Log.md"]) {

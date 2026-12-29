@@ -1,7 +1,5 @@
 # Where a change belongs
 
-Log owns the experience of working across threads. Main carries intent, rooms and artifacts keep context, and Workers execute jobs and bring evidence back.
-
 | Change | Home |
 | --- | --- |
 | Thread routing, context selection, memory, work scheduling, UI | Log, in this repository |
