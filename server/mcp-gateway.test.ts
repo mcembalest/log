@@ -103,6 +103,8 @@ test("OAuth discovery and read-only transport through the real scoped Log listen
 		assert.equal((await call(alpha, "/mcp", tree, headers)).status, 403);
 	assert.equal((await call(alpha, "/mcp", "x".repeat(33000))).status, 413);
 	assert.equal((await call(alpha, "/mcp", [tree])).status, 403);
+	for (const name of ["thread_state", "thread_control"])
+		assert.equal((await call(alpha, "/mcp", rpc("tools/call", { name, arguments: { thread: 2 } }))).status, 403);
 	for (const request of [rpc("tools/call", { name: "message_submit" }), rpc("events/subscribe"), rpc("resources/read")])
 		assert.equal((await call(alpha, "/mcp", request)).status, 403);
 	const result = async (token: string, body: object, headers = {}) => {
