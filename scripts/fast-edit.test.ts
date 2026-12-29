@@ -402,6 +402,8 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		const src = resolve(import.meta.dirname);
 		for (const f of ["fast-edit.ts", "change-scope.ts", "devloop-trace.ts", "docs/inputs.ts"]) cpSync(join(src, f), join(repo, "scripts", f));
 		cpSync(join(src, "../server/home.ts"), join(repo, "server/home.ts"));
+		mkdirSync(join(repo, "web/src/lib"), { recursive: true });
+		cpSync(join(src, "../web/src/lib/vocabulary.ts"), join(repo, "web/src/lib/vocabulary.ts"));
 		writeFileSync(join(repo, "package.json"), '{"scripts":{"check":"echo focused-check-ran >&2; exit 1"}}\n');
 		git(repo, "add", ".");
 		git(repo, "commit", "-m", "tools");
