@@ -79,17 +79,6 @@ export function InverseRenderMiniature({
     [activeVp.W, activeVp.H, identity.scale, identity.geometry],
   )
 
-  const clientToSvg = useCallback((client: Point): Point => {
-    const svg = svgRef.current
-    if (!svg) return client
-    const r = svg.getBoundingClientRect()
-    if (r.width <= 0 || r.height <= 0) return client
-    return {
-      x: ((client.x - r.left) / r.width) * SVG_W,
-      y: ((client.y - r.top) / r.height) * SVG_H,
-    }
-  }, [])
-
   const sx = FRAME_W / activeVp.W
   const toSvgX = useCallback((worldX: number) => PAD_X + worldX * sx, [sx])
 
@@ -97,6 +86,17 @@ export function InverseRenderMiniature({
     (handle: HandleKey, e: React.PointerEvent) => {
       e.preventDefault()
       e.stopPropagation()
+      const svgEl = svgRef.current
+      if (!svgEl) return
+      // Freeze the SVG bounding rect for the duration of the drag so live-morphing the host sidebar/modal
+      // never shifts the pointer coordinate frame mid-drag.
+      const frozenRect = svgEl.getBoundingClientRect()
+      if (frozenRect.width <= 0 || frozenRect.height <= 0) return
+      const frozenToSvg = (client: Point): Point => ({
+        x: ((client.x - frozenRect.left) / frozenRect.width) * SVG_W,
+        y: ((client.y - frozenRect.top) / frozenRect.height) * SVG_H,
+      })
+
       const W = activeVp.W
       const H = activeVp.H
       const baseGeom = identity.geometry
@@ -106,6 +106,9 @@ export function InverseRenderMiniature({
         evalExact(LOG_LAYOUT_IR, { W, H, scale: baseScale, maxLanes: 4, ...g })
       const dualAt = (g: VisualGeometry, wrt: HandleKey) =>
         evalSmoothDual(LOG_LAYOUT_IR, { W, H, scale: baseScale, maxLanes: 4, ...g }, wrt, 2)
+
+      const baseEv = evalAt(baseGeom)
+      const boardLeft0 = baseEv.railW + (baseEv.contentW - baseEv.boardInnerW) * 0.5
 
       const makeAnchor = (g: VisualGeometry): Point => {
         const ev = evalAt(g)
@@ -117,28 +120,38 @@ export function InverseRenderMiniature({
         if (handle === "maxBoardW") {
           return { x: toSvgX(contentX + ev.contentW * 0.5 + ev.boardInnerW * 0.5), y: PAD_Y + 86 }
         }
-        const boardLeft = contentX + (ev.contentW - ev.boardInnerW) * 0.5
-        return { x: toSvgX(boardLeft + ev.laneWidth), y: PAD_Y + 86 }
+        // minLaneW: direct threshold handle at boardLeft + minLaneW * scale so dragging crosses 4↔3↔2↔1 wraps smoothly
+        return { x: toSvgX(boardLeft0 + g.minLaneW * baseScale), y: PAD_Y + 86 }
       }
 
       const makeGrad = (g: VisualGeometry): Point => {
         const du = dualAt(g, handle)
         if (handle === "railW") return { x: du.railW[1] * sx, y: 0 }
         if (handle === "maxChatW") {
-          return { x: (du.railW[1] + 0.5 * du.contentW[1] + 0.5 * du.chatInnerW[1]) * sx, y: 0 }
+          const dWorld = du.railW[1] + 0.5 * du.contentW[1] + 0.5 * du.chatInnerW[1]
+          // Outside the viewport ceiling plateau chatInnerW is capped; supply the active slope (0.5) so pulling left un-clamps cleanly.
+          return { x: (Math.abs(dWorld) > 0.05 ? dWorld : 0.5) * sx, y: 0 }
         }
         if (handle === "maxBoardW") {
-          return { x: (du.railW[1] + 0.5 * du.contentW[1] + 0.5 * du.boardInnerW[1]) * sx, y: 0 }
+          const dWorld = du.railW[1] + 0.5 * du.contentW[1] + 0.5 * du.boardInnerW[1]
+          return { x: (Math.abs(dWorld) > 0.05 ? dWorld : 0.5) * sx, y: 0 }
         }
-        const dWorld = du.railW[1] + 0.5 * (du.contentW[1] - du.boardInnerW[1]) + du.laneWidth[1]
-        const slope = Math.abs(dWorld) > 0.05 ? dWorld : baseScale
-        return { x: slope * sx, y: 0 }
+        return { x: baseScale * sx, y: 0 }
       }
 
-      const origin = makeAnchor(baseGeom)
+      // If maxChatW or maxBoardW starts above the viewport's active cap (plateau), start the inverse solver at
+      // the active visible width so dragging left immediately narrows the column without a dead zone.
+      let initialVal = baseGeom[handle]
+      if (handle === "maxChatW" && baseGeom.maxChatW > baseEv.chatInnerW + 20) {
+        initialVal = Math.max(BOUNDS_MAP.maxChatW[0], Math.round(baseEv.chatInnerW / 40) * 40)
+      } else if (handle === "maxBoardW" && baseGeom.maxBoardW > baseEv.boardInnerW + 20) {
+        initialVal = Math.max(BOUNDS_MAP.maxBoardW[0], Math.round(baseEv.boardInnerW / 40) * 40)
+      }
+
+      const origin = makeAnchor({ ...baseGeom, [handle]: initialVal })
       const varySpec = d
         .vary<Partial<VisualGeometry>, { v: number }>({
-          initial: { v: baseGeom[handle] },
+          initial: { v: initialVal },
           bounds: { v: BOUNDS_MAP[handle] },
           step: { v: STEP_MAP[handle] },
           anchor: (p) => makeAnchor({ ...baseGeom, [handle]: p.v }),
@@ -155,11 +168,11 @@ export function InverseRenderMiniature({
         meta: { handle, label: HANDLE_LABELS[handle] },
         originAnchor: origin,
         spec: varySpec,
-        toSpace: clientToSvg,
+        toSpace: frozenToSvg,
         thresholdPx: 0,
       })
     },
-    [activeVp.W, activeVp.H, identity.geometry, identity.scale, sx, toSvgX, clientToSvg, drag, onPatchLive],
+    [activeVp.W, activeVp.H, identity.geometry, identity.scale, sx, toSvgX, drag, onPatchLive],
   )
 
   const isMobileVp = currentLayout.isMobile
@@ -172,6 +185,7 @@ export function InverseRenderMiniature({
   const boardXpx = contentXpx + (contentWpx - boardWpx) * 0.5
   const cols = Math.max(1, Math.min(4, Math.round(currentLayout.cols)))
   const laneWpx = Math.max(8, currentLayout.laneWidth * sx)
+  const minLaneXpx = boardXpx + Math.min(boardWpx - 4, identity.geometry.minLaneW * identity.scale * sx)
   const gapPx = Math.max(1, currentLayout.laneGap * sx)
   const activeHandle = drag.session?.meta.handle ?? null
 
@@ -389,7 +403,7 @@ export function InverseRenderMiniature({
               )
             })}
 
-            {!isMobileVp && cols >= 2 && (
+            {!isMobileVp && (
               <g
                 role="slider"
                 aria-label="Drag min lane width"
@@ -397,17 +411,18 @@ export function InverseRenderMiniature({
                 onPointerDown={(e) => startHandleDrag("minLaneW", e)}
                 className="cursor-ew-resize"
               >
-                <rect x={boardXpx + laneWpx - 7} y={PAD_Y + 54} width={14} height={FRAME_H - 66} fill="transparent" />
+                <rect x={minLaneXpx - 7} y={PAD_Y + 54} width={14} height={FRAME_H - 66} fill="transparent" />
                 <line
-                  x1={boardXpx + laneWpx}
+                  x1={minLaneXpx}
                   y1={PAD_Y + 58}
-                  x2={boardXpx + laneWpx}
+                  x2={minLaneXpx}
                   y2={PAD_Y + FRAME_H - 16}
                   strokeWidth={activeHandle === "minLaneW" ? 3 : 2}
-                  className={activeHandle === "minLaneW" ? "stroke-brand" : "stroke-foreground/60 hover:stroke-brand"}
+                  strokeDasharray={activeHandle === "minLaneW" ? undefined : "3 2"}
+                  className={activeHandle === "minLaneW" ? "stroke-brand" : "stroke-foreground/65 hover:stroke-brand"}
                 />
                 <circle
-                  cx={boardXpx + laneWpx}
+                  cx={minLaneXpx}
                   cy={PAD_Y + 84}
                   r={activeHandle === "minLaneW" ? 4.5 : 3.2}
                   className={activeHandle === "minLaneW" ? "fill-brand stroke-background" : "fill-foreground stroke-background"}

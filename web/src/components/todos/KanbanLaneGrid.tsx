@@ -32,7 +32,7 @@ type DragMeta = {
   readonly originRect: Rect
 }
 
-const INTERACTIVE_SELECTOR = "button, a, input, textarea, select, [role='button'], [data-no-drag]"
+const INTERACTIVE_SELECTOR = "a, input, textarea, select, [data-no-drag], button:not([data-kb-card-toggle])"
 
 export function KanbanLaneGrid<Id extends KanbanLaneId>({
   mode,
@@ -58,6 +58,7 @@ export function KanbanLaneGrid<Id extends KanbanLaneId>({
   onOpenInFiles?: (targetId?: number) => void
 }) {
   const laneRefs = useRef<Record<string, HTMLElement | null>>({})
+  const suppressClickUntilRef = useRef<number>(0)
   const drag = useDeclarativeDrag<KanbanDropState, DragMeta>()
 
   const measureLaneRects = useCallback((): LaneAnchorMap => {
@@ -101,9 +102,13 @@ export function KanbanLaneGrid<Id extends KanbanLaneId>({
         spec,
         thresholdPx: 6,
         onCommit: (dropState) => {
+          suppressClickUntilRef.current = Date.now() + 250
           if (dropState.action) {
             void onTriage(card, dropState.action)
           }
+        },
+        onCancel: () => {
+          suppressClickUntilRef.current = Date.now() + 250
         },
       })
     },
@@ -185,6 +190,12 @@ export function KanbanLaneGrid<Id extends KanbanLaneId>({
                         key={card.id}
                         data-d2-draggable-card={card.id}
                         onPointerDown={(e) => handleCardPointerDown(card, e)}
+                        onClickCapture={(e) => {
+                          if (Date.now() < suppressClickUntilRef.current) {
+                            e.preventDefault()
+                            e.stopPropagation()
+                          }
+                        }}
                         className={cn(
                           "cursor-grab select-none active:cursor-grabbing",
                           isDragged && "opacity-35 ring-1 ring-dashed ring-border rounded-lg",
