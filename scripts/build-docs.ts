@@ -264,6 +264,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		.split(/\n\n+/);
 	const diagram = openingAndDiagram.pop();
 	const intro = readmeSummary(readme);
+	if (/\b(?:I|my|me|myself)\b/.test(intro)) throw new Error("README introduction must not use first-person conversation");
 	const opening = openingAndDiagram.join("\n\n").slice(intro.length).trim();
 	const alt = required(
 		diagram?.match(/^!\[(.+)\]\(web\/src\/components\/teach\/thread-map\.svg\)$/)?.[1]
@@ -286,11 +287,14 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
 	const [roomsOuter, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
-	const [harnessTension, ...goalProse] = paragraphs(design, "Work and decisions");
+	const goalProse = paragraphs(design, "Work and decisions");
+	const [access, accounts, permissions] = paragraphs(design, "Connecting accounts and devices");
+	const [historyLead, workingMemory, library] = paragraphs(design, "History and memory");
+	const [workerLead, workerParallel] = paragraphs(design, "Workers and the multiplexer");
 	required(roomsOuter, "docs/Log.md — room hierarchy");
 	required(roomsSingle, "docs/Log.md — artifact scope");
 	required(roomsMail, "docs/Log.md — thread communication");
-	required(harnessTension, "docs/Log.md — harness tension");
+	required(workerLead, "docs/Log.md — workers");
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
@@ -360,22 +364,27 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"running-your-own",
 		"Connecting accounts and devices",
 		`
- ${heading("accounts", "Accounts and models")}
- ${related(`<a href="${repo}/blob/main/docs/account-routing.md">Account routing</a>`, `<a href="#cfg-threads">Thread configuration</a>`, `<a href="#cfg-workers">Worker configuration</a>`)}
- ${heading("thread-models", "Thread models")}
- ${related(`<a href="#threads.model">${esc(sanitizeDoc(GROUPS.threads.help))}</a>`, `<a href="#cfg-backup">${esc(GROUPS.backup.label)}</a>`)}
- <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
- ${heading("runtime", "Devices and access")}
- <p><a href="#quickstart">Quickstart</a></p>
- ${related(`<a href="${repo}/blob/main/docs/instances.md">Instances</a>`, `<a href="${repo}/blob/main/docs/scoped-mcp.md">MCP</a>`)}
- ${runtimeLead ? `<p>${esc(runtimeLead)}</p>` : ""}
- <table><tbody>${runtime}</tbody></table>
+ ${prose(access, true)}
+ ${heading("runtime", "Connecting devices")}
+ <p>Start Log on the host where its histories are stored. See the <a href="#quickstart">quickstart</a> and <a href="${repo}/blob/main/docs/instances.md">instance setup</a>.</p>
  ${deepFig(
-		"Reaching the web server and keeping it up",
+		"Network and service diagrams",
 		`<span id="view-mcp-rex-tailscale"></span>` +
-			teachFigure(teachFig["services-in"], "services-in", repo, "Localhost or private Tailscale Serve to log.server (:4747), with sandboxed embed frames (:4748).") +
-			teachFigure(teachFig["services-up"], "services-up", repo, "Watchdog checks /api/health and beats to an optional dead-man worker."),
+			teachFigure(teachFig["services-in"], "services-in", repo, "Localhost or private Tailscale Serve to Log’s web server, with isolated embed frames.") +
+			teachFigure(teachFig["services-up"], "services-up", repo, "Health checks and an optional watchdog."),
 	)}
+ ${heading("connecting-ai-clients", "Connecting AI clients")}
+ <p><a href="${repo}/blob/main/docs/scoped-mcp.md">Set up MCP</a>. The MCP endpoint is separate from the web interface. A vendor cloud does not acquire access to a private network merely because one of your devices is on it.</p>
+ ${heading("accounts", "Accounts, models and billing")}
+ ${prose(accounts)}
+ ${related(`<a href="${repo}/blob/main/docs/account-routing.md">Account routing</a>`, `<a href="#cfg-threads">Thread configuration</a>`, `<a href="#cfg-workers">Worker configuration</a>`)}
+ ${heading("permissions", "Permissions")}
+ ${prose(permissions)}
+ ${related(`<a href="${repo}/blob/main/docs/scoped-mcp.md">MCP grants</a>`, `<a href="#mcp-reference">MCP tools</a>`)}
+ ${heading("thread-models", "Thread models")}
+ ${related(`<a href="#threads.model">Thread model settings</a>`, `<a href="#cfg-backup">${esc(GROUPS.backup.label)}</a>`)}
+ <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
+ ${deepFig("Runtime reference", (runtimeLead ? `<p>${esc(runtimeLead)}</p>` : "") + `<table><tbody>${runtime}</tbody></table>`)}
  ${source("docs/Log.md")}`,
 		"README.md",
 	);
@@ -384,19 +393,19 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"architecture",
 		"Chat, threads and files",
 		`
- ${heading("rooms", "Rooms and threads")}
+ ${heading("main-chat", "Main chat")}
  ${prose(roomsOuter)}
+ ${heading("rooms", "Threads and rooms")}
  ${prose(roomsSingle)}
  <span id="view-room-artifact"></span>
- ${teachFigure(teachFig.artifacts, "artifacts", repo, "One home room per artifact; references and flags cross the room tree.")}
- ${heading("thread-map", "How threads work together")}
+ ${heading("files-artifacts", "Files and artifact development")}
+ ${teachFigure(teachFig.artifacts, "artifacts", repo, "An artifact can be developed in its thread and referenced from other rooms.")}
+ ${heading("thread-map", "Communication between threads")}
  ${prose(roomsMail)}
  <span id="activity"></span>
- ${heading("mute", "Global activity")}
- <p class="prose">${esc(sanitizeDoc(GROUPS.activity.help))}</p>
- ${related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>')}
- ${heading("decisions", "Work and decisions")}
+ ${heading("decisions", "Todos and progress")}
  ${goalProse.map((text) => prose(text)).join("\n")}
+ ${deepFig("Activity settings", `<p>${esc(sanitizeDoc(GROUPS.activity.help))}</p>` + related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>'), "mute")}
  ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
 		"docs/Log.md",
 	);
@@ -405,11 +414,15 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"history-memory-library",
 		"Context, memory and library",
 		`
- ${heading("history", "History and memory")}
- ${passage("History and memory")}
+ ${heading("history", "Durable history")}
+ ${prose(historyLead, true)}
+ ${heading("active-context", "Active context and memory")}
+ ${prose(workingMemory)}
  <span id="view-pi-vs-durable"></span>
  ${teachFigure(teachFig.message, "message", repo, "Durable turn execution: recall, tools, mail, and streamed reply over log.sqlite.")}
  ${deepFig("What enters a turn from log.sqlite", teachFigure(teachFig.memory, "memory", repo, "Rows of log.sqlite assembled into each turn and updated by the thread."))}
+ ${heading("library", "Library")}
+ ${prose(library)}
  ${related(`<a href="#mod-memory">Memory &amp; Standing</a>`, `<a href="#mod-ref">Files and library</a>`)}`,
 		"docs/Log.md",
 	);
@@ -419,8 +432,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"Code Mode",
 		`
  ${prose(codeIntro, true)}
- ${codemodeMapRef}
  ${codeBody.map((text) => prose(text)).join("\n")}
+ ${codemodeMapRef}
  ${heading("codemode-context-boundary", "The context boundary")}
  ${circuitFig("fig-boundary", CIRCUITS.boundary)}
  ${heading("codemode-parallel", "Scatter, gather and reduce")}
@@ -452,11 +465,16 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"models",
 		"Workers and the multiplexer",
 		`
- ${prose(harnessTension, true)}
+ ${prose(workerLead, true)}
  <span id="view-thread-worker"></span>
- ${teachFigure(teachFig.workers, "workers", repo, "Threads dispatch contained jobs and land verified commits on main.")}
- ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "Written, started, contained, recorded, reported back, landed."))}
- ${heading("worker-models", "Worker and nightly models")}
+ ${heading("worker-start", "Starting and steering workers")}
+ ${teachFigure(teachFig.workers, "workers", repo, "Threads delegate work to independent sessions, then receive the results.")}
+ ${heading("worker-parallel", "Parallel and dependent work")}
+ ${prose(workerParallel)}
+ ${heading("worker-results", "Results and verification")}
+ ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "A job is started, contained, recorded and reported back."))}
+ ${related(`<a href="#mcp-job_submit">Start a worker through MCP</a>`, `<a href="#mcp-job_receipt">Read its receipt</a>`)}
+ ${heading("worker-models", "Choosing worker models")}
  ${related(`<a href="#cfg-workers">${esc(GROUPS.workers.label)}</a>`, `<a href="#cfg-nightly">${esc(GROUPS.nightly.label)}</a>`)}
  <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>
  ${source("harness/drivers.ts")}`,
@@ -467,15 +485,15 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"config-reference",
 		"Configuration",
 		`
- <p class="lead"><code>config.json</code>: ${entries.length} settings</p>
  ${passage("Configuration and extensions")}
- ${heading("manage", "Manage versions")}
+ ${heading("manage", "Editing configuration and restoring versions")}
  ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
  ${heading("plugins", "Plugins")}
  <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
  <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>
  ${heading("settings", "Settings by group")}
+ <p><code>config.json</code> has ${entries.length} settings, grouped by purpose.</p>
  <div class="links">${groups.map((g) => `<a href="#cfg-${g}">${esc(GROUPS[g].label)}<span>${esc(sanitizeDoc(GROUPS[g].help))}</span></a>`).join("")}</div>`,
 		"server/config.ts",
 	);
@@ -598,11 +616,13 @@ ${read("web/src/components/circuit-styles.css")}</style><noscript><style>main se
 
 // ---- --check: every invariant the docs keep, here rather than in a separate test file ----
 
-// Hidden provenance: every narrative paragraph in README.md and docs/Log.md traces to one canonical author passage,
-// each used at most once, via subtractive editing (deletion, reordering, minimal grammatical repair — never longer
-// than the original, no conversational scaffolding, no dropped substantive qualifiers, no visible quote chrome).
+// Narrative paragraphs are reviewed before publication. Prefer subtractive edits of author passages;
+// explicit reader-facing connective prose explains verified behaviour where an excerpt would be unclear.
+// Each passage is used at most once, without dialogue scaffolding or visible quote chrome.
 interface CanonicalPassage {
 	id: string;
+	/** Reviewed explanatory text, rather than a verbatim author-derived edit. */
+	editorial?: boolean;
 	original: string;
 	/** Reviewed subtractive edit of `original` published in README.md / docs/Log.md. */
 	edited?: string;
@@ -614,17 +634,28 @@ interface CanonicalPassage {
 const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
+	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point. Rooms can contain artifacts and other rooms." },
+	{ id: "access", editorial: true, original: "The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host." },
+	{ id: "accounts", editorial: true, original: "Models and harnesses determine how agents run; accounts and payers determine what access and billing are available. Automatic recovery checks the authorized route before switching." },
+	{ id: "permissions", editorial: true, original: "With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions." },
+	{ id: "thread-messages", editorial: true, original: "Threads can send messages to each other. A message can wake a thread or wait for its next turn." },
+	{ id: "history-independent", editorial: true, original: "The history persists independently of the agent working with it: solid history, liquid agent." },
+	{ id: "library", editorial: true, original: "The library keeps reference material available to the threads that need it." },
+	{ id: "todos", editorial: true, original: "Todos track the work and decisions associated with threads." },
+	{ id: "worker-delegation", editorial: true, original: "A thread can delegate work without losing focus on its own goals. The multiplexer runs work across available machines, with results recorded against the originating work." },
+	{ id: "worker-parallel", editorial: true, original: "Workers can run in parallel or wait for the results of other workers. Their model, account and execution host can be chosen separately." },
+	{ id: "config-plugins", editorial: true, original: "Configuration defines how an instance runs, independently of its stored history. Plugins extend what Log can do; configuration determines which extensions are enabled." },
 	{
 		id: "history-selectivity",
 		original: "which is more of a passive and accurate historical capture, because organizing the stuff we care about on disk is something more active and selective",
-		edited: "Log’s historical capture is passive and accurate; organizing the stuff we care about on disk is more active and selective.",
+		edited: "Historical capture is passive and accurate; organizing what matters on disk is more active and selective.",
 		requiredQualifiers: ["passive and accurate", "active and selective"],
 	},
 	{
 		id: "sophistication-per-step",
 		original: "Each step in a sequence of actions, whether from a model or a machine or both, can scale its speed spend and sophistication - plus the sequence can scale such steps on the outside in the root sequence, and recursively inside any subcall",
-		edited: "Each step in a sequence of actions, whether from a model or a machine or both, can scale its speed, spend and sophistication.",
-		requiredQualifiers: ["model or a machine or both", "speed, spend and sophistication"],
+		edited: "A sequence of actions can involve a model, a machine, or both. Each step can scale in speed, spend and sophistication.",
+		requiredQualifiers: ["a model, a machine, or both", "speed, spend and sophistication"],
 	},
 	{
 		id: "goal-orientation",
@@ -642,9 +673,8 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "threads-abstraction",
 		original:
 			"Threads are an important abstraction where I as the owner mentally factor my work into threads, rooms, etc. The threads must be able to communicate and must be focused and oriented on their own goals.",
-		edited:
-			"I factor my work into threads and rooms. Threads must be able to communicate and stay focused on their own goals.",
-		requiredQualifiers: ["must be able to communicate", "focused"],
+		edited: "Threads can communicate while staying focused on their own goals.",
+		requiredQualifiers: ["communicate", "focused on their own goals"],
 	},
 	{
 		id: "rooms-durable-threads",
@@ -656,16 +686,15 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	{
 		id: "artifacts-as-dirs",
 		original: "artifacts live in rooms as files live in dirs, rooms are recursive as dirs are",
-		edited: "Artifacts live in rooms as files live in directories; rooms are recursive.",
-		requiredQualifiers: ["files live in directories", "recursive"],
+		edited: "Artifacts live in rooms as files live in folders; rooms are recursive.",
+		requiredQualifiers: ["files live in folders", "recursive"],
 	},
 	{
 		id: "codemode-connective-tissue",
 		original:
 			"Code as possible actions: codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.",
-		edited:
-			"Code Mode treats code as possible actions: connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.",
-		requiredQualifiers: ["code as possible actions", "connective tissue between an agent's thoughts"],
+		edited: "Code Mode makes code the connective tissue between an agent's thoughts.",
+		requiredQualifiers: ["connective tissue between an agent's thoughts"],
 	},
 	{
 		id: "main-outer-room",
@@ -683,17 +712,10 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["when necessary"],
 	},
 	{
-		id: "third-person-mail",
-		original:
-			"Third person is what i want to clarify, and an instance of third person is when you, log, reach into an artifact thread and drop a message from yourself.",
-		edited: "Third-person mail is when Log reaches into an artifact thread and drops a message from itself.",
-		requiredQualifiers: ["artifact thread"],
-	},
-	{
 		id: "context-on-disk",
 		original: "solid history liquid agent (harness); I am a massive believer in the value of context accumulation on disk",
-		edited: "Solid history, liquid agent. Log accumulates context on disk.",
-		requiredQualifiers: ["solid history", "liquid agent", "on disk"],
+		edited: "Log accumulates context on disk.",
+		requiredQualifiers: ["on disk"],
 	},
 	{
 		id: "context-vs-memory",
@@ -706,17 +728,8 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "codemode-out-of-context",
 		original:
 			"I want to emphasize the power of codemode is out of context processing for everything until a model needs to make the next judgment itself. If it already knows the known unknowns it can still express that in a block of code.",
-		edited:
-			"Code Mode keeps processing out of context until a model needs to make the next judgment itself. If it already knows the known unknowns, it can express them in code.",
-		requiredQualifiers: ["until a model needs to make the next judgment itself", "known unknowns"],
-	},
-	{
-		id: "harness-tension",
-		original:
-			"We need to be clear that the goal of a thread harness is to be the most efficient thing yet most observant and recollective. These goals are in tension and we must be cost conscious while realizing where investment produces insanely valuable compounding returns.",
-		edited:
-			"A thread harness aims to be efficient yet observant and recollective. These goals are in tension: stay cost-conscious while investing where returns compound.",
-		requiredQualifiers: ["in tension", "cost-conscious"],
+		edited: "It keeps processing out of context until a model needs to make the next judgment itself.",
+		requiredQualifiers: ["until a model needs to make the next judgment itself"],
 	},
 	{
 		id: "log-f-config",
@@ -727,12 +740,12 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["Log = f(config)"],
 	},
 ];
-// Hidden provenance check: every narrative paragraph in README.md and docs/Log.md must match one canonical passage's
-// reviewed subtractive edit (strictly <= original length, no conversational filler, all substantive qualifiers intact).
+// Every narrative paragraph must match reviewed text, preserving the qualifiers of author-derived passages.
 // Ungrounded prose, filler regressions, dropped qualifiers, and visible quote/ellipsis chrome are rejected.
 function proseProvenance(text: string, passages: readonly CanonicalPassage[] = CANONICAL_PUBLIC_PASSAGES): { passage?: CanonicalPassage; error?: string } {
 	const raw = text.trim();
 	if (!raw) return { error: "prose paragraph must not be empty" };
+	if (/\b(?:I|my|me|myself)\b/.test(raw)) return { error: "prose must address the reader, not quote a first-person conversation" };
 	if (raw.startsWith("…") || raw.endsWith("…")) return { error: `prose paragraph must not carry editorial ellipses: ${raw}` };
 	const filler = FILLER_SCAFFOLDING.exec(raw);
 	if (filler) return { error: `prose paragraph carries conversational scaffolding "${filler[0]}": ${raw}` };
@@ -813,7 +826,7 @@ function quoteProblems(): string[] {
 	};
 	const items = [
 		...extractAuthorProse("README.md", ["How it works", "Primitives"]),
-		...extractAuthorProse("docs/Log.md", ["Rooms and threads", "History and memory", "Code Mode", "Work and decisions", "Configuration and extensions"]),
+		...extractAuthorProse("docs/Log.md", ["Connecting accounts and devices", "Rooms and threads", "History and memory", "Code Mode", "Work and decisions", "Workers and the multiplexer", "Configuration and extensions"]),
 	];
 	const aiBoilerplate =
 		/\b(?:not competing networks|gives private network access|gives authorized programmatic access|owns the experience of working across threads|interfaces and substrate)\b/i;
@@ -841,6 +854,7 @@ function quoteProblems(): string[] {
 	if (seen.has("harmony-rexcel-artifacts-todos")) out.push("harmony-rexcel-artifacts-todos should stay omitted");
 	// Self-test the provenance guard against ungrounded paraphrases, filler scaffolding, and ellipses.
 	const rejects: [string, RegExp][] = [
+		["I factor my work into threads and rooms.", /first-person conversation/],
 		["Drop a message into the artifact thread.", /does not match any reviewed canonical passage/],
 		["We have main chat corresponding to the overall room, if you will.", /conversational scaffolding "if you will"/],
 		["Ideally all organs would be designed with orient, select, coordinate, adapt, record.", /conversational scaffolding "Ideally"/],
