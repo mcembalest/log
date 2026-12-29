@@ -20,7 +20,6 @@ import { toplevel } from "../workers/jobs-lifecycle.ts";
 import { dataCwd } from "../workers/jobs-worktree.ts";
 import { JOB_NOTIFY } from "../workers/job-notify.ts";
 import { kickSoon, startRun, waitingReason, type RunRecord } from "../workers/runner.ts";
-import { conf } from "./config.ts";
 import { findKeyedRun, readRun } from "./runs.ts";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -30,8 +29,8 @@ const nonce = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 
 export const jobsGrant = z.strictObject({
 	workspaces: z.record(z.string().regex(NAME), z.string().max(512).refine(isAbsolute)),
-	/** Accounts the app may charge. Left out: only the one in the workers.account setting. */
-	accounts: z.array(account).min(1).optional(),
+	/** Explicit, stable payer allowlist; a later preference change cannot expand authorization. */
+	accounts: z.array(account).min(1),
 	/** This app's jobs in flight at once. */
 	maxActive: z.int().min(1).max(8).default(2),
 });
@@ -173,8 +172,7 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 	if (raced) return raced;
 	if (!live(a.thread)) deny("unknown_thread");
 	const item = checkTodo(doc, a, ctx.root);
-	const allowed = jobs.accounts ?? [conf("workers.account", ctx.home) === "personal" ? "personal" : "ap"];
-	if (!allowed.includes(a.account)) deny("account_not_allowed");
+	if (!jobs.accounts.includes(a.account)) deny("account_not_allowed");
 	const cwd = workspacePath(jobs, a.workspace);
 	const via = viaOf(ctx.app);
 	// Waiting on a job tells you how it ended, so it must be this app's or this thread's.

@@ -3303,8 +3303,7 @@ Disk is also sensed as a trend (burn rate and time to exhaustion) so callers can
             and the receipt marks an end that needs attention. The sender has to look.
   &quot;waiter&quot;  a parked await_signal({kind:&quot;job&quot;}) is the notice; wake the owner only if it had none parked.
 Every path signals the job's parked waiters. When the owner's own waiter took the news its script resumes, so it gets
-no second turn, whatever the intent. Another thread's waiter doesn't count for an owner.</p><p>A retry of the same settle (the sweep retries until this succeeds) reuses the receipt, or the wake's requestId. One
-gap: a crash after the waiter resumed but before its receipt was written ends in a wake. Twice is better than never.</p>
+no second turn, whatever the intent. Another thread's waiter doesn't count for an owner.</p><p>A retry of the same settle reuses durable waiter delivery evidence, the receipt, or the wake's requestId.</p>
   <details><summary>Exports (8)</summary><code>JobNotify</code> <code>JOB_NOTIFY</code> <code>parseNotify</code> <code>JobNoticeJob</code> <code>planJobNotice</code> <code>recordJobReceipt</code> <code>JobNoticeDeps</code> <code>noticeJob</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/workers/job-notify.ts">View source</a></article>
 <article>

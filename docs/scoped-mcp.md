@@ -42,7 +42,7 @@ A principal-admin app can start a worker without asking a thread to do it. Off b
       "maxActive": 2
     }
 
-A workspace is the top of a git repository, and callers only see its name. `accounts` lists who the app may charge. Without it, only the account in `workers.account` is allowed. `maxActive` caps the app's jobs in flight, from 1 to 8.
+A workspace is the top of a git repository, and callers only see its name. `accounts` is the required payer allowlist. A change to `workers.account` does not change this grant. `maxActive` caps the app's jobs in flight, from 1 to 8.
 
 `job_submit` takes nonce, thread, todo, base (the revision `todos_list` returned), workspace, task, model, account and optionally host, after (job IDs to wait for, from this app or this thread) and notify. The todo must be open, unchanged since base, free of a pending decision and owned by that thread. The task is instructions for a contained agent in its own worktree. There is no field for a command or a path, and a task that contains a credential or a host path is refused. Its commits stay on the job's branch until someone lands them.
 

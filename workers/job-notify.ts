@@ -6,8 +6,7 @@
 // Every path signals the job's parked waiters. When the owner's own waiter took the news its script resumes, so it gets
 // no second turn, whatever the intent. Another thread's waiter doesn't count for an owner.
 //
-// A retry of the same settle (the sweep retries until this succeeds) reuses the receipt, or the wake's requestId. One
-// gap: a crash after the waiter resumed but before its receipt was written ends in a wake. Twice is better than never.
+// A retry of the same settle reuses durable waiter delivery evidence, the receipt, or the wake's requestId.
 import { publish, query } from "../server/blackboard.ts";
 
 export type JobNotify = "wake" | "passive" | "waiter";
@@ -58,19 +57,18 @@ export type JobNoticeDeps = {
 	deliverJob: (id: string, p: { cel: string; outcome: string; result: string; at: number }) => Promise<{ results: { conversationId: number; result: string }[] }>;
 	/** Starts the owner's turn. False when there is nobody it may wake: the receipt stands in. */
 	wake: (text: string, requestId: string) => Promise<unknown>;
+	clearJobDeliveries?: (id: string, at: number) => void;
 };
 
 // Signals the parked waiters, then either wakes or leaves a receipt. Safe to run again for the same settle.
 export const noticeJob = async (job: JobNoticeJob, deps: JobNoticeDeps): Promise<"wake" | "receipt"> => {
 	const line = `[job · ${new Date(job.end ?? Date.now()).toTimeString().slice(0, 5)} · ${job.name}${job.todo ? ` · todo ${job.todo}` : ""}] ${job.outcome}: ${job.result}`;
-	const { results } = await deps.deliverJob(job.id, { cel: job.name, outcome: job.outcome, result: line, at: Date.now() }).catch((e) => {
-		// With no wake to fall back on, a waiter would sit until its timeout. Let the sweep try again.
-		if (job.notify === "passive") throw e;
-		return { results: [] };
-	});
-	if (receiptRow(job, deps.home)) return "receipt";
+	const at = job.end ?? 0;
+	const { results } = await deps.deliverJob(job.id, { cel: job.name, outcome: job.outcome, result: line, at });
+	const finish = (outcome: "wake" | "receipt") => { deps.clearJobDeliveries?.(job.id, at); return outcome; };
+	if (receiptRow(job, deps.home)) return finish("receipt");
 	const resumed = results.some((r) => (r.result === "delivered" || r.result === "duplicate") && (!job.from || r.conversationId === Number(job.from)));
-	if (planJobNotice(job, { resumed, quiet: deps.quiet }) === "wake" && (await deps.wake(line, `job:${receiptKey(job)}`)) !== false) return "wake";
+	if (planJobNotice(job, { resumed, quiet: deps.quiet }) === "wake" && (await deps.wake(line, `job:${receiptKey(job)}`)) !== false) return finish("wake");
 	recordJobReceipt(job, line, deps.home);
-	return "receipt";
+	return finish("receipt");
 };

@@ -108,6 +108,8 @@ test("a failed wake or signal is retried; nobody to wake leaves a receipt", asyn
 	const s = rig(t, { signalFails: true });
 	await assert.rejects(noticeJob(job({ notify: "passive" }), s.deps), "a parked waiter would otherwise sit until its timeout");
 	assert.equal(s.rows().length, 0);
+	await assert.rejects(noticeJob(job(), s.deps), "a partially delivered owner waiter must not get a second turn");
+	s.state.signalFails = false;
 	assert.equal(await noticeJob(job(), s.deps), "wake");
 
 	const gone = rig(t, { wake: () => false });

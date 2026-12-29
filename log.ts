@@ -739,7 +739,8 @@ const tellJob = async (job) => {
 	await noticeJob(job, {
 		home,
 		quiet: quietNight(job),
-		deliverJob: (id, p) => signals.deliverJob(id, p),
+		deliverJob: (id, p) => signals.deliverJob(id, p, true),
+		clearJobDeliveries: signals.clearJobDeliveries,
 		wake: async (line, requestId) => {
 			const own = job.from && (Number(job.from) === root.id ? root : await find(job.from));
 			if (!own && job.via) return false; // submitted over MCP for a thread that is gone: a receipt, never another thread's turn

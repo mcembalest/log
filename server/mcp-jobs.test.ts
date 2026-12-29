@@ -51,9 +51,9 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"'"$(cat "$
 	const grant = (jobsGrant: unknown) => writeFileSync(file, JSON.stringify([
 		{ app: "direct", sha256: sha(admin), tier: "principal-admin", ...(jobsGrant ? { jobs: jobsGrant } : {}) },
 		{ app: "plain", sha256: sha(plain), tier: "principal-admin" },
-		{ app: "scoped", sha256: sha(scoped), threads: "*", jobs: { workspaces: { log: repo } } },
+		{ app: "scoped", sha256: sha(scoped), threads: "*", jobs: { workspaces: { log: repo }, accounts: ["ap"] } },
 	]), { mode: 0o600 });
-	const full = { workspaces: { log: repo, gone: join(home, "gone"), sub: bin }, ...jobs };
+	const full = { workspaces: { log: repo, gone: join(home, "gone"), sub: bin }, accounts: ["ap"], ...jobs };
 	grant(jobs && full);
 
 	const todos: TodosDoc = {
@@ -123,7 +123,7 @@ const settle = (home: string) => {
 	const wakes: { id: string; requestId: string }[] = [];
 	const signalled: string[] = [];
 	const broker = createSignalBroker({ home, ctx: {}, harness: () => ({ signal: async (task) => (signalled.push(String(task)), "delivered" as const) }) });
-	const tell = (job: RunRecord) => noticeJob(job, { home, quiet: false, deliverJob: broker.deliverJob, wake: async (_t, requestId) => void wakes.push({ id: job.id, requestId }) });
+	const tell = (job: RunRecord) => noticeJob(job, { home, quiet: false, deliverJob: (id, p) => broker.deliverJob(id, p, true), clearJobDeliveries: broker.clearJobDeliveries, wake: async (_t, requestId) => void wakes.push({ id: job.id, requestId }) });
 	const park = (id: string, conversationId: number, taskId = "t1") =>
 		set("signal_waiters", `job:${id}:${taskId}`, { taskId, conversationId, kind: "job", id, key: `job:${id}`, createdAt: 1 }, home, 1);
 	return { wakes, signalled, park, sweep: () => sweepRuns(tell, home), receipts: () => query({ topic: "job" }, home) };
