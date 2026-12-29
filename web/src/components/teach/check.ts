@@ -91,6 +91,7 @@ const NOT_DRAWN = {
 	"incident.ts": "the incident tool: one entry in log.sqlite per compaction incident",
 	"acp-prompt.ts": "the prompt text of an ACP harness: part of acp.ts, named in the harness part",
 	"google-decisions.ts": "the Decisions API classifier (gemini-decision-2, 0 output tokens): a model call inside the harness's box",
+	"google-images.ts": "native Gemini image-generation provider (nano-banana-3, 3.1-flash-image, 3-pro-image): a model call inside the harness's box",
 	"overview.ts": "GET /api/usage/overview, the Usage view's Today cockpit and Health data: the Usage view is the picture",
 	"ui-studio.ts": "GET /api/ui/studio, the UI Studio's live snapshot (clothes, contact sheet, deploy hash): the UI Studio is the picture",
 	"remark-latex.ts": "KaTeX math in markdown, shared by the viewer, the PDF and shared pages: a library, like htmlSchema.ts, not a mover",
@@ -175,6 +176,7 @@ const NOT_DRAWN = {
 	"mcp-usage.ts": "scoped MCP usage and spend summary projection over granted threads: part of scoped-mcp.ts",
 	"mcp-observe.ts": "principal-admin boundary enforcement and scope filtering for global MCP observability tools: part of scoped-mcp.ts",
 	"mcp-admin.ts": "reversible principal-admin mutations (todos, artifacts, rooms, memory) over scoped MCP: part of scoped-mcp.ts",
+	"mcp-jobs.ts": "direct worker job admission and receipts over scoped MCP (job_submit, job_receipt): part of scoped-mcp.ts",
 	"account-routing.ts": "pure account-aware routing registry, validator, dry-run planner and shadow evidence gate (docs/account-routing.md): inside the harness",
 	"observe.ts": "fixed metadata projections (congestion, orphans) for native Code Mode observation tools: read-only seam",
 	"health.ts": "GET /api/health handler reporting live release, session status, capacity, orphans and event-loop delays: part of the HTTP server",
@@ -185,6 +187,11 @@ const NOT_DRAWN = {
 	"mesh-stream.ts": "live Mesh intranet snapshot and SSE stream (GET /api/mesh/snapshot, /api/mesh/stream) over log.sqlite and grant metadata: read-only seam",
 	"health-extras.ts": "7-day Media watching and fkit reuse rollups for GET /api/usage/overview: part of overview.ts, which the Usage view draws",
 	"sql-plan.ts": "pure-TypeScript SQL clause to relational-algebra AST parser shared by harness/sql.ts and browser subcircuit diagrams: helper, inside codemode",
+	"boundary-types.ts": "pure types and card/scope helpers for Global Inner Boundary and Goal Deck: part of todos/boundary.ts",
+	"boundary-actions.ts": "reversible boundary action dispatcher (advance, done, park, snooze): part of todos/boundary.ts",
+	"boundary-room.ts": "fractal room-level boundary projection for Room Kanban boards: part of todos/boundary.ts",
+	"boundary-http.ts": "HTTP routes (/api/todos/boundary, /api/rooms/:id/boundary, /api/todos/boundary/action): part of todos/boundary.ts",
+	"entry-window.ts": "entry-ID floor helper for time-window SQLite scans: helper, inside Usage",
 };
 // launchd jobs no picture or part names on purpose.
 const JOBS_NOT_DRAWN = { [prefix + "rexcel"]: "runs once at login: opens Rex, the workbook and the menu bar app", [prefix + "log.watchdog"]: "outside Log on purpose: asks /api/health each minute and pushes to the user when Log is down" };

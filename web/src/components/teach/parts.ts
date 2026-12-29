@@ -109,6 +109,7 @@ export const PARTS: Part[] = [
       { file: "harness/drivers.ts", sym: "drivers", does: "the contact card's Threads, Workers and Nightly rows: model + harness + payer" },
       { file: "server/config.ts", sym: "SCHEMA", does: "one versioned config for every setting, with generations and rollback" },
       { file: "server/config-api.ts", sym: "configRoutes", does: "GET/POST /api/config and /api/watchers for the contact card" },
+      { file: "server/config-evidence.ts", sym: "buildConfigEvidence", does: "unified policy read model and cybernetic viewport/usage evidence hook" },
       { part: "usage/billing" },
     ],
   },
@@ -476,6 +477,8 @@ export const PARTS: Part[] = [
     lines: ["Your move holds the gates and what only the user can do; Log's move, what log or a worker is on, each with its holdup line.", "Someday folds away; done items fold into Done today and the Logbook."],
     links: [
       { part: "todos/todo" },
+      { file: "todos/boundary.ts", sym: "projectGlobalBoundary", does: "Global Inner Boundary projection for #todos" },
+      { file: "todos/boundary-goals.ts", sym: "projectGoals", does: "Goal Deck projection over memory goals, rooms and todos" },
       { file: "web/src/components/TodosList.tsx", sym: "TodosBody", does: "the list" },
       { file: "web/src/components/TodosList.tsx", sym: "TodosModal", does: "the Todos surface" },
       { part: "todos/holdup" },
@@ -853,14 +856,22 @@ export const PARTS: Part[] = [
     id: "workers/log",
     name: "log",
     sub: "reads the records",
-    lines: ["Looks at the open records every 3 seconds: tells a job's thread how it ended, once; starts the jobs that waited for it; closes one whose program died."],
-    links: [{ file: "workers/runner.ts", sym: "sweepRuns", does: "the look" }],
+    lines: ["Watches Rex job events and sweeps open records: settles a job once, starts jobs that waited for it, and closes any whose program died."],
+    links: [
+      { file: "workers/runner.ts", sym: "sweepRuns", does: "the sweep" },
+      { file: "workers/rex-events.ts", sym: "watchJobEvents", does: "event-driven Rex watcher that wakes sweepRuns immediately on exit or status" },
+    ],
   },
   {
     id: "workers/notes",
     name: "job notes",
-    lines: ["One note when a job is DONE, FAILED or asking, to the thread that ran it, else to the Workers thread."],
-    links: [{ file: "log.ts", sym: "tellJob", does: "where a note goes" }, { part: "workers/thread" }, { part: "log/bus" }],
+    lines: ["One settlement per finished job: wakes the owner, leaves a passive receipt, or resumes a parked waiter."],
+    links: [
+      { file: "log.ts", sym: "tellJob", does: "where a note goes" },
+      { file: "workers/job-notify.ts", sym: "noticeJob", does: "sender-controlled job settlement (wake, passive receipt, or parked waiter)" },
+      { part: "workers/thread" },
+      { part: "log/bus" },
+    ],
   },
   {
     id: "workers/wait",
@@ -903,6 +914,7 @@ export const PARTS: Part[] = [
       { file: "web/src/components/ActivePlacesStrip.tsx", sym: "ActivePlacesStrip", does: "one-click jump to active rooms and threads" },
       { file: "web/src/components/explorer/RoomLocalChart.tsx", sym: "RoomLocalChart", does: "room zoom, breadcrumbs, crossing stubs and cutoff notices" },
       { file: "web/src/lib/modals.ts", sym: "parse", does: "hash routes (#topos, #artifacts, room zoom) and legacy aliases" },
+      { file: "server/tool-image.ts", sym: "readToolImage", does: "serves decoded tool-read and generated image bytes inline during turns" },
     ],
   },
   {
