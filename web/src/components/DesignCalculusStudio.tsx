@@ -176,8 +176,8 @@ export function DesignCalculusStudio({
     const totalMs = 420
     const startTs = performance.now()
     const tick = (now: number) => {
-      const t = Math.min(1, (now - startTs) / totalMs)
-      const idx = Math.min(traj.length - 1, Math.floor(t * (traj.length - 1)))
+      const t = Math.max(0, Math.min(1, (now - startTs) / totalMs))
+      const idx = Math.max(0, Math.min(traj.length - 1, Math.floor(t * (traj.length - 1))))
       if (t < 1) {
         const morphed = applyParamsToIdentity(identity, traj[idx].params)
         onPatchLive({
@@ -494,7 +494,7 @@ export function DesignCalculusStudio({
         )}
 
         {evolved.length > 0 && (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-evolved-variants>
+          <div className="grid grid-cols-2 gap-2" data-evolved-variants>
             {evolved.map((v) => {
               const selected = selectedVariantId === v.id
               return (
