@@ -1,4 +1,4 @@
-// Compiled Log Shell + TodosBoundaryBoard Geometry (UI = f(config, W, H, scale)).
+// Compiled Log Shell, chat column, Modal bounds, ToposShell and TodosBoundaryBoard geometry (UI = f(config, W, H, scale)).
 // Every continuous visual.geometry.* parameter (minLaneW, laneGap, maxBoardW, maxChatW, railW)
 // is a first-class IR input so evalExact, evalDual, evalInterval, proveInvariant, and optimizeProps
 // operate natively over the full continuous config space.
@@ -23,6 +23,27 @@ export const LOG_GEOMETRY_DEFAULTS = {
   laneGap: DEFAULT_VISUAL_GEOMETRY.laneGap,
   mobileTabPadTotal: 52,
   mobileNavPadTotal: 16,
+  chatPadMin: 16,
+  chatPadMax: 48,
+  chatPadSlope: 0.04,
+  chatPadBias: -4,
+  minChatMeasure: 280,
+  modalWideMaxW: 1680,
+  modalWideMaxH: 1100,
+  modalWideVw: 0.96,
+  modalWideDvh: 0.92,
+  modalNarrowMaxW: 720,
+  modalNarrowMaxH: 860,
+  modalNarrowVw: 0.94,
+  modalNarrowDvh: 0.9,
+  pageNarrowMaxW: 768,
+  minModalReadableW: 320,
+  toposModalHeaderH: 52,
+  toposMobileSwitcherH: 40,
+  minToposBodyH: 240,
+  almanacPadMobile: 12,
+  almanacPadDesktop: 24,
+  almanacMaxW: 1152,
 } as const
 
 export function densityLaneGap(density: VisualDensity): number {
@@ -47,6 +68,27 @@ export type LogLayoutOutput =
   | "laneSlack"
   | "mobileTabW"
   | "mobileNavW"
+  | "chatPadX"
+  | "chatColW"
+  | "chatMeasureSlack"
+  | "chatOverflowSlack"
+  | "modalWideW"
+  | "modalWideH"
+  | "modalNarrowW"
+  | "modalNarrowH"
+  | "pageNarrowW"
+  | "modalWideOverflowSlack"
+  | "modalWideVerticalSlack"
+  | "modalNarrowOverflowSlack"
+  | "modalNarrowVerticalSlack"
+  | "pageNarrowOverflowSlack"
+  | "modalInnerReadableSlack"
+  | "toposHeaderH"
+  | "toposBodyH"
+  | "almanacPadX"
+  | "almanacInnerW"
+  | "toposBodySlack"
+  | "almanacOverflowSlack"
 
 function buildLogLayoutIR(legacyFixedBreakpoints: boolean): LayoutProgram<LogLayoutOutput> {
   const b = new LayoutBuilder()
@@ -74,13 +116,36 @@ function buildLogLayoutIR(legacyFixedBreakpoints: boolean): LayoutProgram<LogLay
   const contentW = b.sub(W, railW, "contentW")
   const contentH = b.lin([[1, H], [-1, headerH], [-1, tabBarH]], 0, "contentH")
 
-  // Main chat column (App.tsx:410 --visual-max-chat-w, px-4 sm:px-6 lg:px-10 xl:px-12)
-  const sm = b.step(b.lin([[1, W]], -640), "sm>=640")
-  const lg = b.step(b.lin([[1, W]], -1024), "lg>=1024")
-  const xl = b.step(b.lin([[1, W]], -1280), "xl>=1280")
-  const chatPadX = b.lin([[8, sm], [16, lg], [8, xl]], 16, "chatPadX")
+  // Main chat column (App.tsx `column`): continuous side padding clamp(16, 0.04·contentW − 4, 48) drives --log-chat-px
+  const D = LOG_GEOMETRY_DEFAULTS
+  const chatPadRamp = b.lin([[D.chatPadSlope, contentW]], D.chatPadBias, "chatPadRamp")
+  const chatPadX = b.max(b.min(chatPadRamp, b.const(D.chatPadMax)), b.const(D.chatPadMin), "chatPadX")
   const chatColW = b.min(contentW, maxChatW, "chatColW")
   const chatInnerW = b.lin([[1, chatColW], [-2, chatPadX]], 0, "chatInnerW")
+  const chatMeasureSlack = b.lin([[1, chatInnerW]], -D.minChatMeasure, "chatMeasureSlack")
+  const chatOverflowSlack = b.lin([[1, W], [-1, railW], [-1, chatColW]], 0, "chatOverflowSlack")
+
+  // Modal.tsx desktop Dialog (wide / narrow) and Page (narrow) bounds
+  const modalWideW = b.min(b.scale(D.modalWideVw, W), b.const(D.modalWideMaxW), "modalWideW")
+  const modalWideH = b.min(b.scale(D.modalWideDvh, H), b.const(D.modalWideMaxH), "modalWideH")
+  const modalNarrowW = b.min(b.scale(D.modalNarrowVw, W), b.const(D.modalNarrowMaxW), "modalNarrowW")
+  const modalNarrowH = b.min(b.scale(D.modalNarrowDvh, H), b.const(D.modalNarrowMaxH), "modalNarrowH")
+  const pageNarrowW = b.min(contentW, b.const(D.pageNarrowMaxW), "pageNarrowW")
+  const modalWideOverflowSlack = b.sub(W, modalWideW, "modalWideOverflowSlack")
+  const modalWideVerticalSlack = b.sub(H, modalWideH, "modalWideVerticalSlack")
+  const modalNarrowOverflowSlack = b.sub(W, modalNarrowW, "modalNarrowOverflowSlack")
+  const modalNarrowVerticalSlack = b.sub(H, modalNarrowH, "modalNarrowVerticalSlack")
+  const pageNarrowOverflowSlack = b.sub(contentW, pageNarrowW, "pageNarrowOverflowSlack")
+  const modalInnerReadableSlack = b.lin([[1, modalNarrowW]], -D.minModalReadableW, "modalInnerReadableSlack")
+
+  // ToposShell.tsx: page header (+ mobile lens switcher row), body, and Almanac broadsheet wrapper
+  const toposHeaderH = b.lin([[D.toposMobileSwitcherH, isMobile]], D.toposModalHeaderH, "toposHeaderH")
+  const toposBodyH = b.sub(contentH, toposHeaderH, "toposBodyH")
+  const toposBodySlack = b.lin([[1, toposBodyH]], -D.minToposBodyH, "toposBodySlack")
+  const almanacPadX = b.lin([[D.almanacPadMobile - D.almanacPadDesktop, isMobile]], D.almanacPadDesktop, "almanacPadX")
+  const almanacAvail = b.lin([[1, contentW], [-2, almanacPadX]], 0, "almanacAvail")
+  const almanacInnerW = b.min(almanacAvail, b.const(D.almanacMaxW), "almanacInnerW")
+  const almanacOverflowSlack = b.lin([[1, contentW], [-1, almanacInnerW], [-2, almanacPadX]], 0, "almanacOverflowSlack")
 
   // TodosBoundaryBoard container (ToposShell.tsx:269 --visual-max-board-w, px-4 / sm:px-6)
   const boardPadX = b.lin([[8, isDesktop]], 16, "boardPadX")
@@ -100,6 +165,7 @@ function buildLogLayoutIR(legacyFixedBreakpoints: boolean): LayoutProgram<LogLay
   if (legacyFixedBreakpoints) {
     // Legacy Tailwind breakpoints: showFourthLane ? md:grid-cols-2 xl:grid-cols-4 : md:grid-cols-3
     const md = b.step(b.lin([[1, W]], -768), "legacyMd>=768")
+    const xl = b.step(b.lin([[1, W]], -1280), "legacyXl>=1280")
     const notFourth = b.lin([[-1, allowFourth]], 1)
     const dMd = b.mul(isDesktop, md)
     const dXl = b.mul(isDesktop, xl)
@@ -175,6 +241,27 @@ function buildLogLayoutIR(legacyFixedBreakpoints: boolean): LayoutProgram<LogLay
     laneSlack,
     mobileTabW,
     mobileNavW,
+    chatPadX,
+    chatColW,
+    chatMeasureSlack,
+    chatOverflowSlack,
+    modalWideW,
+    modalWideH,
+    modalNarrowW,
+    modalNarrowH,
+    pageNarrowW,
+    modalWideOverflowSlack,
+    modalWideVerticalSlack,
+    modalNarrowOverflowSlack,
+    modalNarrowVerticalSlack,
+    pageNarrowOverflowSlack,
+    modalInnerReadableSlack,
+    toposHeaderH,
+    toposBodyH,
+    almanacPadX,
+    almanacInnerW,
+    toposBodySlack,
+    almanacOverflowSlack,
   })
 }
 
@@ -215,5 +302,38 @@ export function evalLogLayout(opts: {
     ...raw,
     cols: Math.max(1, Math.min(4, Math.round(raw.cols))) as 1 | 2 | 3 | 4,
     laneGap,
+  }
+}
+
+export type LogLayout = ReturnType<typeof evalLogLayout>
+
+export type LogLayoutCssVars = {
+  "--log-chat-px": string
+  "--log-modal-wide-w": string
+  "--log-modal-wide-h": string
+  "--log-modal-narrow-w": string
+  "--log-modal-narrow-h": string
+  "--log-page-narrow-w": string
+  "--log-almanac-max-w": string
+  "--log-almanac-px": string
+}
+
+const px = (v: number) => `${Math.round(v * 100) / 100}px`
+
+export function logLayoutCssVars(
+  layout: Pick<
+    LogLayout,
+    "chatPadX" | "modalWideW" | "modalWideH" | "modalNarrowW" | "modalNarrowH" | "pageNarrowW" | "almanacInnerW" | "almanacPadX"
+  >,
+): LogLayoutCssVars {
+  return {
+    "--log-chat-px": px(layout.chatPadX),
+    "--log-modal-wide-w": px(layout.modalWideW),
+    "--log-modal-wide-h": px(layout.modalWideH),
+    "--log-modal-narrow-w": px(layout.modalNarrowW),
+    "--log-modal-narrow-h": px(layout.modalNarrowH),
+    "--log-page-narrow-w": px(layout.pageNarrowW),
+    "--log-almanac-max-w": px(layout.almanacInnerW),
+    "--log-almanac-px": px(layout.almanacPadX),
   }
 }

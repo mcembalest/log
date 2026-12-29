@@ -23,8 +23,8 @@ import {
 import { openArtifact } from "@/components/ArtifactCard"
 import { openTodo } from "@/components/TodoModal"
 import { openFile } from "@/lib/files"
-import { evalLogLayout } from "@/lib/layout-calc"
-import { useMobile, useViewportSize } from "@/lib/mobile"
+import { useMobile } from "@/lib/mobile"
+import { useLogLayout } from "@/lib/use-log-layout"
 import { closeAll, openModal } from "@/lib/modals"
 import {
   formatLastMove,
@@ -605,26 +605,13 @@ export function GoalDeck({
   handlers: JumpHandlers
 }) {
   const [showParked, setShowParked] = useState(false)
-  const [vpW, vpH] = useViewportSize()
   const visual = useVisualIdentity()
 
   const active = useMemo(() => goals.filter((g) => g.status !== "someday"), [goals])
   const parked = useMemo(() => goals.filter((g) => g.status === "someday"), [goals])
   const visible = showParked ? goals : active
 
-  const gridLayout = useMemo(
-    () =>
-      evalLogLayout({
-        W: vpW,
-        H: vpH,
-        scale: visual.identity.scale,
-        density: visual.identity.density,
-        geometry: visual.identity.geometry,
-        showFourthLane: false,
-        minLaneW: Math.max(320, visual.identity.geometry.minLaneW),
-      }),
-    [vpW, vpH, visual.identity.scale, visual.identity.density, visual.identity.geometry],
-  )
+  const gridLayout = useLogLayout({ showFourthLane: false, minLaneW: Math.max(320, visual.identity.geometry.minLaneW) })
 
   if (!goals.length) return null
 

@@ -18,28 +18,3 @@ export function useMobile() {
     () => false,
   )
 }
-
-type Viewport = readonly [number, number]
-const SERVER_VIEWPORT: Viewport = [1280, 800]
-let cachedViewport: Viewport =
-  typeof window === "undefined" ? SERVER_VIEWPORT : [window.innerWidth, window.innerHeight]
-
-const readViewport = (): Viewport => {
-  if (typeof window === "undefined") return SERVER_VIEWPORT
-  const w = window.innerWidth
-  const h = window.innerHeight
-  if (cachedViewport[0] !== w || cachedViewport[1] !== h) cachedViewport = [w, h]
-  return cachedViewport
-}
-
-export function useViewportSize(): Viewport {
-  return useSyncExternalStore(
-    (onChange) => {
-      if (typeof window === "undefined") return () => {}
-      window.addEventListener("resize", onChange)
-      return () => window.removeEventListener("resize", onChange)
-    },
-    readViewport,
-    () => SERVER_VIEWPORT,
-  )
-}

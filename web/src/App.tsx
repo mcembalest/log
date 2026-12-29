@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { ChatArea, Dress, PlainToggle, Region, useRootId, useWear } from "@/components/Clothes"
 import { AppWindowMac, ChevronRight, Maximize2, Minimize2, PanelLeft } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -20,6 +20,7 @@ import { SidebarIcon } from "@/components/SidebarIcon"
 import { SidebarModal } from "@/components/SidebarModal"
 import { ToFlipWord, type TodosToposFace } from "@/components/ToFlipWord"
 import { useMobile } from "@/lib/mobile"
+import { useLogLayoutCssVars } from "@/lib/use-log-layout"
 import { RawBar, RawLog, useRaw } from "@/components/RawView"
 import { closeAll, hashOf, LIBRARY, type Modal, openModal, parse as parseModalHash, useModals } from "@/lib/modals"
 import { activeSidebarId, type ActiveModalShape, type SidebarItem } from "@/lib/sidebar-config"
@@ -405,9 +406,9 @@ function SidebarCustomizeButton({ onClick, compact, active }: { onClick: () => v
   )
 }
 
-// The transcript's and composer's column: nearly the whole window, with side margins that grow with it, capped at
-// Main chat column width is driven by --visual-max-chat-w (default 1600px) so root visual.geometry.maxChatW flows straight into DOM geometry.
-export const column = "mx-auto w-full max-w-[var(--visual-max-chat-w,1600px)] px-4 sm:px-6 lg:px-10 xl:px-12"
+// The transcript's and composer's column: nearly the whole window, capped at --visual-max-chat-w (visual.geometry.maxChatW),
+// with side margins compiled continuously from the content width (log-layout-ir chatPadX -> --log-chat-px).
+export const column = "mx-auto w-full max-w-[var(--visual-max-chat-w,1600px)] px-[var(--log-chat-px,16px)]"
 
 function Ring({ value }: { value: number }) {
   const c = 2 * Math.PI * 6
@@ -490,6 +491,7 @@ function Contact({ connected, compact, busy, step }: { connected: boolean; compa
 export default function App() {
   const { messages, more, earlier, live, connected, todos, queue } = useLog()
   const mobile = useMobile()
+  const layoutVars = useLogLayoutCssVars()
   useKeyboard(mobile)
   const short = useShort()
   const compact = mobile && short
@@ -621,7 +623,7 @@ export default function App() {
             {!mobile && !inWindow && <ExpandButton />}
           </div>
         </header>
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1" style={layoutVars as CSSProperties}>
         {rail && (
           <nav aria-label="Systems" data-sidebar-rail className="flex w-[var(--visual-rail-w,76px)] shrink-0 flex-col items-center border-r">
             <div className="flex w-full flex-1 flex-col items-center gap-3 overflow-y-auto pt-4 pb-3">
