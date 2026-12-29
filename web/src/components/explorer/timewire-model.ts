@@ -1,7 +1,7 @@
 // Pure 4D Timewire cable geometry, room grouping, projection, and color math (zero DOM/React deps).
 // Matches GET /api/explorer/timewire (explorer/timewire.ts): Main at the core, real top-level rooms
 // as outer wire bundles twisting along time, threads as phyllotaxis fibers inside their room bundle,
-// AI worker jobs as the outer braided shield, and cross-talk arcs on the cut cross-section.
+// AI worker jobs as the gold braided shield, shell jobs as a faint grey braid outside it, and cross-talk arcs on the cut cross-section.
 
 export type TimewireRoom = {
   id: number
@@ -156,6 +156,20 @@ export const OTHER_HUE_DARK: Rgb = [156, 160, 152]
 export const OTHER_HUE_LIGHT: Rgb = [124, 126, 120]
 export const SHIELD_COLOR_DARK = "#F5AE3D"
 export const SHIELD_COLOR_LIGHT = "#C97B12"
+/** Shell jobs: a faint neutral braid that must never read as the gold AI-worker shield. */
+export const SHELL_SHIELD_COLOR_DARK = "#B4BBB6"
+export const SHELL_SHIELD_COLOR_LIGHT = "#747A76"
+
+/** Shield counts for one day. AI worker jobs and shell jobs are never summed together. */
+export function shieldJobsAt(daily: Pick<TimewireDaily, "runsAgent" | "runsShell">, day: number): { agent: number; shell: number } {
+  return { agent: daily.runsAgent[day] ?? 0, shell: daily.runsShell[day] ?? 0 }
+}
+
+/** Plain-language job counts, e.g. "1 AI worker job (gold shield) and 3 shell jobs (faint grey shield)". */
+export function shieldJobsSummary(jobs: { agent: number; shell: number }): string {
+  const noun = (n: number) => (n === 1 ? "job" : "jobs")
+  return `${jobs.agent} AI worker ${noun(jobs.agent)} (gold shield) and ${jobs.shell} shell ${noun(jobs.shell)} (faint grey shield)`
+}
 
 /** Second strand when both strands share a room, and the partner color before one is chosen. */
 export const sameRoomPartnerRgb = (dark: boolean): Rgb => (dark ? [94, 212, 232] : [26, 128, 168])
@@ -460,6 +474,8 @@ export function fitCamera(
   pitchDeg: number,
   win: number,
   totalDays: number,
+  /** Outer cable radius per day; lets the whole-cable view fit a cable that is thick in the middle. */
+  radiusAt?: (day: number) => number,
 ): CameraFit {
   const cy = Math.cos((yawDeg * TAU) / 360)
   const sy = Math.sin((yawDeg * TAU) / 360)
@@ -475,12 +491,16 @@ export function fitCamera(
   let minY = Infinity
   let maxY = -Infinity
 
-  for (const [qx, r] of [
+  const rings: Array<[number, number]> = [
     [-len, r0],
     [len, 0.72],
-  ] as const) {
-    for (let i = 0; i < 12; i++) {
-      const a = (i * TAU) / 12
+  ]
+  if (whole && radiusAt) {
+    for (let i = 0; i <= 24; i++) rings.push([((i / 24) * 2 - 1) * len, radiusAt((i / 24) * D)])
+  }
+  for (const [qx, r] of rings) {
+    for (let i = 0; i < 24; i++) {
+      const a = (i * TAU) / 24
       const p = rawProject(qx, r * Math.cos(a), r * Math.sin(a), cy, sy, cp, sp)
       if (p[0] < minX) minX = p[0]
       if (p[0] > maxX) maxX = p[0]
@@ -500,6 +520,116 @@ export function fitCamera(
 export function projectPoint(X: number, y: number, z: number, cam: CameraFit): [number, number, number, number] {
   const p = rawProject(X, y, z, cam.cy, cam.sy, cam.cp, cam.sp)
   return [p[0] * cam.scale + cam.ox, p[1] * cam.scale + cam.oy, p[2], p[3] * cam.scale]
+}
+
+/** Screen points around the cable's circumference at axial position `X`. */
+export function projectRing(X: number, radius: number, cam: CameraFit, segments = 32): Array<[number, number]> {
+  return Array.from({ length: segments }, (_, i) => {
+    const a = (i * TAU) / segments
+    const p = projectPoint(X, radius * Math.cos(a), radius * Math.sin(a), cam)
+    return [p[0], p[1]]
+  })
+}
+
+/**
+ * Lowest screen Y the cable covers in each pixel column (-Infinity where it covers none), from consecutive rings.
+ * A label is wider than one day, so clearing only its own ring would still put it over neighbouring days.
+ */
+export function cableLowerEnvelope(rings: Array<Array<[number, number]>>, width: number): number[] {
+  const env = new Array<number>(Math.max(1, Math.ceil(width))).fill(-Infinity)
+  const cover = (p: [number, number], q: [number, number]) => {
+    const [l, r] = p[0] <= q[0] ? [p, q] : [q, p]
+    const from = Math.max(0, Math.floor(l[0]))
+    const to = Math.min(env.length - 1, Math.floor(r[0]))
+    for (let c = from; c <= to; c++) {
+      const t0 = r[0] > l[0] ? Math.max(0, Math.min(1, (c - l[0]) / (r[0] - l[0]))) : 0
+      const t1 = r[0] > l[0] ? Math.max(0, Math.min(1, (c + 1 - l[0]) / (r[0] - l[0]))) : 1
+      const y = Math.max(l[1] + (r[1] - l[1]) * t0, l[1] + (r[1] - l[1]) * t1)
+      if (y > env[c]) env[c] = y
+    }
+  }
+  rings.forEach((ring, i) => {
+    const prev = rings[i - 1]
+    ring.forEach((p, j) => {
+      cover(p, ring[(j + 1) % ring.length])
+      if (prev) cover(prev[j], p)
+    })
+  })
+  return env
+}
+
+function envelopeMax(env: number[], x0: number, x1: number): number {
+  let y = -Infinity
+  const to = Math.min(env.length - 1, Math.floor(x1))
+  for (let c = Math.max(0, Math.floor(x0)); c <= to; c++) if (env[c] > y) y = env[c]
+  return y
+}
+
+/** [left, top, right, bottom] in canvas pixels. */
+export type LabelBox = [number, number, number, number]
+
+export type AxisLabelInput = { day: number; text: string; width: number; ring: Array<[number, number]> }
+export type AxisLabel = { day: number; text: string; x: number; y: number; box: LabelBox; tick: { x0: number; y0: number; x1: number; y1: number } }
+
+const AXIS_LABEL_HEIGHT = 15
+
+/** Whether a tick runs through a box (ticks are short, so sampling along them is enough). */
+function tickHitsBox(tick: AxisLabel["tick"], box: LabelBox): boolean {
+  for (let i = 0; i <= 24; i++) {
+    const x = tick.x0 + ((tick.x1 - tick.x0) * i) / 24
+    const y = tick.y0 + ((tick.y1 - tick.y0) * i) / 24
+    if (x > box[0] - 1 && x < box[2] + 1 && y > box[1] - 1 && y < box[3] + 1) return true
+  }
+  return false
+}
+
+/**
+ * Put each date below everything the cable draws under that label, joined to its day by a short tick.
+ * Shifts sideways to dodge `occupied` boxes and earlier dates; drops a date that has no clean spot.
+ */
+export function placeAxisLabels(
+  inputs: AxisLabelInput[],
+  env: number[],
+  width: number,
+  height: number,
+  occupied: LabelBox[] = [],
+  gap = 6,
+): AxisLabel[] {
+  const used = [...occupied]
+  const placed: AxisLabel[] = []
+  for (const { day, text, width: tw, ring } of inputs) {
+    const bottom = ring.reduce((a, b) => (b[1] > a[1] ? b : a))
+    const half = tw / 2 + 4
+    if (width < half * 2 + 4) continue
+    const ax = Math.max(4, Math.min(width - 4, bottom[0]))
+    const tickTop = Math.max(bottom[1], envelopeMax(env, ax, ax)) + 1
+    const shift = half - 4
+    const best = [0, -1, 1, -2, 2, -3, 3, -4, 4]
+      .map((n) => {
+        const dx = n * shift
+        const x = Math.max(half + 2, Math.min(width - half - 2, ax + dx))
+        // Never above the tick's start, so a slanted tick can't cut back up through the cable.
+        const top = Math.max(tickTop - 1, envelopeMax(env, x - half - 2, x + half + 2)) + gap
+        const box: LabelBox = [x - half, top, x + half, top + AXIS_LABEL_HEIGHT]
+        const tick = { x0: ax, y0: tickTop, x1: Math.max(box[0] + 4, Math.min(box[2] - 4, ax)), y1: top }
+        return { x, box, tick, cost: top - tickTop + Math.abs(dx) * 0.5 }
+      })
+      .filter(({ box }) => box[3] <= height - 1)
+      .filter(({ box }) => !used.some((u) => box[0] < u[2] + 4 && box[2] + 4 > u[0] && box[1] < u[3] + 2 && box[3] + 2 > u[1]))
+      .filter(({ box, tick }) => !used.some((u) => tickHitsBox(tick, u)) && !placed.some((p) => tickHitsBox(p.tick, box)))
+      .sort((a, b) => a.cost - b.cost)[0]
+    if (!best) continue
+    used.push(best.box)
+    placed.push({
+      day,
+      text,
+      x: best.x,
+      y: best.box[1] + AXIS_LABEL_HEIGHT / 2,
+      box: best.box,
+      tick: best.tick,
+    })
+  }
+  return placed
 }
 
 /** Pick clean axis date ticks along the cable without hardcoded day numbers. */
