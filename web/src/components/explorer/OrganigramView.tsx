@@ -7,6 +7,8 @@
 //   (todos/gates/canonical PRs lit up on owning organs + Obligations x Organs matrix), and Overlaps (memory/todo).
 // - Layout: compiled from config by lib/organigram-layout. Drag an organ to reorder the ring, or the ring to resize it;
 //   both preview live and save to `visual.organigram`.
+import { ThreadLedger } from "@/components/explorer/ThreadLedger"
+import type { ToposFocus } from "@/lib/modals"
 import {
   useCallback,
   useEffect,
@@ -19,12 +21,13 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react"
-import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, Minus, MoreHorizontal, Plus } from "lucide-react"
+import { ChevronDown, ChevronUp, Maximize2, Minus, MoreHorizontal, Plus } from "lucide-react"
 import { ActivePlacesStrip } from "@/components/ActivePlacesStrip"
 import { openArtifact } from "@/components/ArtifactCard"
 import { BrandMark, BrandMarkSvg } from "@/components/BrandMarks"
 import {
   buildMeshGraph,
+  withHeldNode,
   LOG_ENCLOSURE_ID,
   LOG_WEB_ID,
   quadControl,
@@ -193,19 +196,19 @@ export function OrganigramView({
   onZoomTodosRoom,
   onExitRoom,
   onFlipToOwnerTodos,
-  onOpenAlmanac,
+  onThreadsOpen,
   onOpenInFiles,
 }: {
   todos: Todo[]
   todosLive: Record<string, Live>
-  initialFocus?: "membrane" | "obligations"
+  initialFocus?: ToposFocus
   initialSelectedId?: string | null
   roomId?: number | null
   onZoomRoom?: (roomId: number) => void
   onZoomTodosRoom?: (roomId: number) => void
   onExitRoom?: () => void
   onFlipToOwnerTodos: (ownerId: number, label: string) => void
-  onOpenAlmanac?: () => void
+  onThreadsOpen?: (open: boolean) => void
   onOpenInFiles?: (targetId?: number) => void
 }) {
   const visual = useVisualIdentity()
@@ -221,6 +224,7 @@ export function OrganigramView({
   const [showObligations, setShowObligations] = useState(true)
   const [showOverlaps, setShowOverlaps] = useState(false)
   const [matrixOpen, setMatrixOpen] = useState(initialFocus === "obligations")
+  const threadsOpen = initialFocus === "threads"
   const [selectedId, setSelectedId] = useState<string | null>(initialSelectedId ?? null)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const [hoverPos, setHoverPos] = useState<Point | null>(null)
@@ -284,17 +288,14 @@ export function OrganigramView({
   )
   const stageOptsRef = useRef(stage)
   stageOptsRef.current = stage
-  const graph = useMemo(() => buildMeshGraph(snapshot, windowOrgans, sheaf, { stage }), [sheaf, snapshot, stage, windowOrgans])
+  const restGraph = useMemo(() => buildMeshGraph(snapshot, windowOrgans, sheaf, { stage }), [sheaf, snapshot, stage, windowOrgans])
   // The organ in hand follows the pointer; its lines follow it, and the rest of the ring previews the drop.
   const heldId = morph?.meta.kind === "organ" ? morph.meta.id : null
+  const graph = heldId && morph ? withHeldNode(restGraph, heldId, morph.pointer) : restGraph
   const held = heldId ? graph.byId.get(heldId) : undefined
   const heldSlot = held?.organKey
     ? ringPoint(graph.geometry, graph.shape.organs, graph.organOrder.indexOf(held.organKey), "organ")
     : null
-  if (held && morph) {
-    held.x = morph.pointer.x
-    held.y = morph.pointer.y
-  }
   const graphRef = useRef(graph)
   graphRef.current = graph
 
@@ -334,12 +335,13 @@ export function OrganigramView({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return
       if (roomId != null) onExitRoom?.()
+      else if (threadsOpen) onThreadsOpen?.(false)
       else if (matrixOpen) setMatrixOpen(false)
       else if (selectedId) setSelectedId(null)
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [matrixOpen, onExitRoom, roomId, selectedId])
+  }, [matrixOpen, onExitRoom, onThreadsOpen, roomId, selectedId, threadsOpen])
 
   const resolveEndpoint = useCallback((rawId: string): MeshNode | undefined => {
     const g = graphRef.current
@@ -973,6 +975,23 @@ export function OrganigramView({
           ))}
         </div>
         <span className="flex-1" />
+        {onThreadsOpen && (
+          <button
+            type="button"
+            className="mesh-btn mesh-btn-outline"
+            data-active={threadsOpen}
+            aria-pressed={threadsOpen}
+            onClick={() => {
+              setSelectedId(null)
+              setMatrixOpen(false)
+              onThreadsOpen(!threadsOpen)
+            }}
+            title="Every active thread: turns, spend, and who talks to whom"
+            data-threads-toggle
+          >
+            Threads
+          </button>
+        )}
         <button
           type="button"
           className="mesh-btn mesh-btn-outline"
@@ -980,6 +999,7 @@ export function OrganigramView({
           aria-pressed={matrixOpen}
           onClick={() => {
             setSelectedId(null)
+            if (threadsOpen) onThreadsOpen?.(false)
             setMatrixOpen((v) => !v)
           }}
           title="Open todos by organ"
@@ -1040,12 +1060,6 @@ export function OrganigramView({
             >
               Reset layout
             </DropdownMenuItem>
-            {onOpenAlmanac && (
-              <DropdownMenuItem onSelect={onOpenAlmanac}>
-                Almanac
-                <ArrowUpRight className="ml-auto size-3" />
-              </DropdownMenuItem>
-            )}
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
@@ -1639,7 +1653,19 @@ export function OrganigramView({
         )}
 
         {/* Obligations × Organs Matrix drawer */}
-        {matrixOpen && !selectedNode && (
+        {threadsOpen && !selectedNode && (
+          <ThreadLedger
+            onSelect={(id) => {
+              const node = graph.nodes.find((n) => n.cid === id)
+              if (!node) return false
+              onThreadsOpen?.(false)
+              setSelectedId(node.id)
+              return true
+            }}
+            onClose={() => onThreadsOpen?.(false)}
+          />
+        )}
+        {matrixOpen && !threadsOpen && !selectedNode && (
           <OrganigramMatrix
             rows={obligations.rows}
             organs={matrixOrgans}

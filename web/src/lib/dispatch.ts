@@ -30,7 +30,7 @@ export const OWNERS = {
   system: { screen: "System", to: organ("room") },
   teach: { screen: "How log works", to: organ("ui") },
   part: { screen: "How log works", to: organ("ui") },
-  explore: { screen: "Log explorer", to: organ("ui") },
+  explore: { screen: "A thread's sheet", to: organ("ui") },
   q: { screen: "Records behind a number", to: organ("usage") },
   secrets: { screen: "Give log a secret", to: MAIN },
 } as const satisfies Record<Exclude<Modal["kind"], "artifact">, { screen: string; to: number }>
@@ -48,7 +48,6 @@ export function whereOf(m: Modal | undefined): Where {
     }
     case "topos":
       if (m.tab === "files") return OWNERS.artifacts
-      if (m.tab === "almanac") return OWNERS.explore
       return OWNERS.topos
     case "todos":
       return OWNERS.todos

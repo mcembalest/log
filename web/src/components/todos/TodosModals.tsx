@@ -2,8 +2,11 @@
 // - QuickAddModal: fast focused add/dispatch without permanent form chrome
 // - GoalsOverviewModal: full GoalDeck on demand (status, stalled fronts, Advance now)
 // - RoomsPickerModal: 1-click room Kanban zoom + Topos / Files jumps
+// - ResumeModal: threads holding what the board does not show (reader notes, unpublished edits, background waits)
 // - InteriorModal: quieted / someday / pruned backlog with 1-tap Restore & inspect
 import { ChevronRight, Folder, FolderTree, Network, RotateCcw } from "lucide-react"
+import { fmtRel, openThread, useExplorerThreads, useShares } from "@/components/explorer/types"
+import { openLoops } from "@/lib/thread-ledger"
 import { GoalDeck, type JumpHandlers } from "@/components/todos/GoalDeck"
 import { QuickAddBar } from "@/components/todos/QuickAddBar"
 import { TodosModalFrame } from "@/components/todos/TodosModalFrame"
@@ -125,6 +128,72 @@ export type QuickRoomItem = {
   id: number
   title: string
   active: number
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+function ResumeList({ onClose }: { onClose: () => void }) {
+  const { data, failed } = useExplorerThreads(7)
+  const { shares, loading, failed: sharesFailed } = useShares()
+  if (failed) return <p className="py-8 text-center text-xs text-muted-foreground">Couldn't load your threads. Close this and try again.</p>
+  if (!data || loading) return <p className="py-8 text-center text-xs text-muted-foreground">Loading threads…</p>
+  const loops = openLoops(data, shares)
+  return (
+    <>
+      {sharesFailed && <p className="pb-2 text-xs text-muted-foreground">Couldn't load your shared pages, so reader notes and unpublished edits are missing here.</p>}
+      {loops.length === 0 ? (
+        <p className="py-8 text-center text-xs text-muted-foreground">Nothing is waiting in any thread.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-border/50">
+          {loops.map((l) => {
+            const facts = [
+              l.notes ? plural(l.notes, "reader note") : "",
+              l.behind ? `${plural(l.behind, "version")} not published` : "",
+              l.waits.length ? `waiting on ${l.waits.slice(0, 3).join(", ")}${l.waits.length > 3 ? ` and ${l.waits.length - 3} more` : ""}` : "",
+            ].filter(Boolean)
+            return (
+              <li key={l.id}>
+                <button
+                  type="button"
+                  data-resume-thread={l.id}
+                  onClick={() => {
+                    onClose()
+                    openThread(l.id)
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/60"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline gap-2">
+                      <span className="truncate text-note font-medium text-foreground">{l.name}</span>
+                      {l.crumb && <span className="truncate text-meta text-muted-foreground">{l.crumb}</span>}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">{facts.join(" · ")}</span>
+                  </span>
+                  <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{fmtRel(l.lastAt || null, data.now)}</span>
+                  <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/70" />
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </>
+  )
+}
+
+export function ResumeModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return (
+    <TodosModalFrame
+      open={open}
+      onClose={onClose}
+      title="Where to resume"
+      subtitle="Threads holding reader notes, unpublished edits or background waits"
+      size="md"
+      testId="resume"
+    >
+      {open && <ResumeList onClose={onClose} />}
+    </TodosModalFrame>
+  )
 }
 
 export function RoomsPickerModal({

@@ -10,8 +10,8 @@ import type { CelTarget } from "@/lib/cels"
 import { FOLDED, LESSONS, type Topic } from "@/lib/teach"
 import { REF } from "@/lib/instance"
 
-export type ToposTab = "organigram" | "timeweave" | "timewire" | "files" | "almanac"
-export type ToposFocus = "membrane" | "obligations"
+export type ToposTab = "organigram" | "timeweave" | "timewire" | "files"
+export type ToposFocus = "membrane" | "obligations" | "threads"
 export type SystemTab = "settings" | "memory" | "workers" | "design"
 
 export type Modal =
@@ -46,6 +46,7 @@ export function hashOf(m: Modal): string {
     case "topos":
       if (m.roomId != null && Number.isInteger(m.roomId) && m.roomId > 0) return `#topos/room/${m.roomId}`
       if (m.focus === "membrane") return "#topos/mesh"
+      if (m.focus === "threads") return "#topos/threads"
       return m.tab ? `#topos/${m.tab}` : "#topos"
     case "artifacts":
       return m.focusId ? `#files/${m.focusId}` : "#files"
@@ -103,7 +104,8 @@ export function parse(hash: string): Modal | undefined {
       if (arg === "timeweave" || arg === "timeline" || arg === "sheaf") return { kind: "topos", tab: "timeweave" }
       if (arg === "timewire" || arg === "timetube") return { kind: "topos", tab: "timewire" }
       if (arg === "files") return { kind: "topos", tab: "files" }
-      if (arg === "explorer" || arg === "almanac") return { kind: "topos", tab: "organigram" }
+      if (arg === "explorer") return { kind: "topos", tab: "organigram" }
+      if (arg === "threads" || arg === "almanac") return { kind: "topos", tab: "organigram", focus: "threads" }
       return undefined
     }
     case "mesh":
@@ -156,6 +158,8 @@ export function parse(hash: string): Modal | undefined {
     case "explorer":
       return arg ? undefined : { kind: "topos", tab: "organigram" }
     case "teach": {
+      // Explorer left How Log works; its thread table lives in Topos.
+      if (arg === "explorer") return { kind: "topos", tab: "organigram", focus: "threads" }
       const part = arg && /^([a-z]+)\/[a-z0-9-]+$/.exec(arg)
       // An old part link (#teach/rex/land) opens the same slug under the tab it moved to.
       if (part) return LESSONS.some((l) => l.topic === part[1]) ? { kind: "part", id: arg! } : FOLDED[part[1]] ? { kind: "part", id: `${FOLDED[part[1]]}/${arg!.split("/")[1]}` } : undefined

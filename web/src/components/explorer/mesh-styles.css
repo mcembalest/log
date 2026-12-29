@@ -1204,3 +1204,186 @@
     transition: none !important;
   }
 }
+
+/* Thread ledger: the drawer that replaced Explorer's tables. */
+.mesh-ledger {
+  max-height: 74%;
+}
+.mesh-ledger-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: var(--mesh-hairline) solid var(--mesh-border);
+}
+.mesh-ledger-find {
+  flex: 1 1 160px;
+  min-width: 0;
+  max-width: 280px;
+  height: 28px;
+  padding: 0 10px;
+  border: var(--mesh-hairline) solid var(--mesh-border);
+  border-radius: var(--mesh-radius);
+  background: var(--mesh-surface-2);
+  color: var(--mesh-ink);
+  font: 400 var(--text-xs)/1 var(--mesh-font-body);
+}
+.mesh-ledger-find:focus-visible {
+  outline: 2px solid var(--mesh-accent);
+  outline-offset: -1px;
+}
+.mesh-ledger-note {
+  padding: 10px 12px;
+  font: 400 var(--text-xs)/1.4 var(--mesh-font-body);
+  color: var(--mesh-muted);
+}
+.mesh-ledger-table :is(th, td):not(:first-child) {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mesh-ledger-table th button {
+  cursor: pointer;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+.mesh-ledger-table th button[data-active="true"] {
+  color: var(--mesh-ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.mesh-ledger-table tbody tr:hover {
+  background: var(--mesh-ink-soft);
+}
+.mesh-ledger-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  cursor: pointer;
+  text-align: left;
+  font-weight: 500;
+  color: var(--mesh-ink);
+}
+.mesh-ledger-crumb {
+  font-size: var(--text-meta);
+  font-weight: 400;
+  color: var(--mesh-muted);
+}
+.mesh-ledger-spark {
+  display: inline-block;
+  width: 96px;
+  height: 16px;
+}
+.mesh-mail-grid {
+  width: auto;
+  margin: 0 12px 12px;
+}
+.mesh-mail-grid thead th {
+  height: 104px;
+  padding: 0 2px 6px;
+  vertical-align: bottom;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.mesh-mail-grid thead th > span {
+  display: inline-block;
+  max-height: 96px;
+  overflow: hidden;
+  writing-mode: vertical-rl;
+  transform: rotate(180deg);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mesh-mail-grid tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  max-width: 180px;
+  padding: 0 10px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--mesh-ink);
+}
+.mesh-mail-grid tbody th button {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.mesh-mail-grid[data-dragging],
+.mesh-mail-grid[data-dragging] button {
+  cursor: grabbing;
+}
+.mesh-mail-grid :is(th, td)[data-held],
+.mesh-mail-grid tr[data-held] > :is(th, td) {
+  box-shadow: inset 0 0 0 999px var(--mesh-accent-soft);
+}
+.mesh-mail-reset {
+  margin: 0 12px 12px;
+}
+.mesh-mail-grid td {
+  width: 34px;
+  min-width: 34px;
+  height: 28px;
+  padding: 0;
+  text-align: center;
+  font: 500 var(--text-meta)/1 var(--mesh-font-mono);
+}
+.mesh-mail-grid td[data-self] {
+  background: var(--mesh-ink-soft);
+}
+
+/* The inspector's week. */
+.mesh-week {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.mesh-week dt,
+.mesh-week-note,
+.mesh-week-mail th,
+.mesh-week-knows {
+  font: 400 var(--text-meta)/1.4 var(--mesh-font-body);
+  color: var(--mesh-muted);
+}
+.mesh-week dd:not(.mesh-week-note) {
+  font: 600 var(--text-chat)/1.3 var(--mesh-font-body);
+  font-variant-numeric: tabular-nums;
+}
+.mesh-week-spark {
+  width: 100%;
+  height: 20px;
+  margin: 6px 0;
+}
+.mesh-week-mail {
+  width: 100%;
+  font: 400 var(--text-xs)/1.7 var(--mesh-font-body);
+  font-variant-numeric: tabular-nums;
+}
+.mesh-week-mail :is(th, td) {
+  text-align: right;
+}
+.mesh-week-mail :is(th, td):first-child {
+  text-align: left;
+}
+.mesh-week-mail button {
+  cursor: pointer;
+  text-align: left;
+}
+.mesh-week-mail button:hover {
+  text-decoration: underline;
+}
+
+@media (max-width: 767px) {
+  .mesh-ledger {
+    inset: 8px;
+    max-height: none;
+  }
+  .mesh-ledger .mesh-wide {
+    display: none;
+  }
+}

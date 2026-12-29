@@ -2,9 +2,9 @@
 // - `todos` face: fast, zero-friction commitment & gate queue (TodosBody; zero heavy-graph fetches until flipped)
 // - `topos` face: 3 structural/temporal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps),
 //   Timeweave (#topos/timeweave, stalks & delivery curves), and Timewire (#topos/timewire, 4D braided cable history),
-//   plus an optional Almanac broadsheet drill-in. Files lives directly on its own sidebar icon (#files / ArtifactsNav).
-import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowLeft, Cable, FolderTree, LayoutGrid, MessageSquare, Network, Waypoints } from "lucide-react"
+//   The Organigram also holds the thread ledger (#topos/threads). Files lives directly on its own sidebar icon (#files / ArtifactsNav).
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { Cable, FolderTree, LayoutGrid, MessageSquare, Network, Waypoints } from "lucide-react"
 import { resolvePlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog, useArtifactThread } from "@/components/ArtifactCard"
 import { useTodosLive } from "@/components/HoldupLine"
@@ -19,7 +19,6 @@ import { CANONICAL_ORGAN_NAMES } from "@/components/explorer/mesh-layout"
 import type { SharedTimeFocus } from "@/components/explorer/TimewireView"
 import { MAIN, organ } from "@/lib/instance"
 import { useMobile } from "@/lib/mobile"
-import { logLayoutCssVars, useLogLayout } from "@/lib/use-log-layout"
 import { navigateTop, openModal, replaceTop, useModals, type ToposFocus, type ToposTab } from "@/lib/modals"
 import type { Topic } from "@/lib/teach"
 import { useView } from "@/lib/view"
@@ -28,14 +27,13 @@ import { cn } from "@/lib/utils"
 const OrganigramView = lazy(() => import("@/components/explorer/OrganigramView").then((m) => ({ default: m.OrganigramView })))
 const SheafView = lazy(() => import("@/components/explorer/SheafView").then((m) => ({ default: m.SheafView })))
 const TimewireView = lazy(() => import("@/components/explorer/TimewireView").then((m) => ({ default: m.TimewireView })))
-const ExplorerLesson = lazy(() => import("@/components/teach/explorer"))
 
-type ToposLens = Exclude<ToposTab, "almanac" | "files">
+type ToposLens = Exclude<ToposTab, "files">
 
 const TABS: { id: ToposLens; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
-  { id: "organigram", label: "Organigram", Icon: Network, lesson: "explorer" },
-  { id: "timeweave", label: "Timeweave", Icon: Waypoints, lesson: "explorer" },
-  { id: "timewire", label: "Timewire", Icon: Cable, lesson: "explorer" },
+  { id: "organigram", label: "Organigram", Icon: Network, lesson: "log" },
+  { id: "timeweave", label: "Timeweave", Icon: Waypoints, lesson: "log" },
+  { id: "timewire", label: "Timewire", Icon: Cable, lesson: "log" },
 ]
 
 const normalizeLens = (v: string | undefined): ToposLens | undefined => {
@@ -81,8 +79,6 @@ export function ToposShell({
   onClose: () => void
 }) {
   const mobile = useMobile()
-  const layout = useLogLayout()
-  const layoutVars = useMemo(() => logLayoutCssVars(layout), [layout])
   const [face, setFace] = useState<TodosToposFace>(initialFace)
   const [savedTab, setSavedTab] = useView<string>("topos.lens.v2", DEFAULT_TAB)
   const fallback: ToposTab = normalizeLens(savedTab) ?? DEFAULT_TAB
@@ -162,11 +158,10 @@ export function ToposShell({
     setRoomId(null)
     if (isLens(next)) setSavedTab(next)
     if (next !== "organigram") setFocus(undefined)
-    const targetTab = next === "almanac" ? "organigram" : next
     if (roomId != null) {
-      navigateTop({ kind: "topos", tab: targetTab })
+      navigateTop({ kind: "topos", tab: next })
     } else {
-      replaceTop({ kind: "topos", tab: targetTab })
+      replaceTop({ kind: "topos", tab: next })
     }
   }
 
@@ -180,8 +175,7 @@ export function ToposShell({
         setTab("organigram")
         replaceTop({ kind: "topos", tab: "organigram", roomId: todosRoomId })
       } else {
-        const targetTab = tab === "almanac" ? "organigram" : tab
-        replaceTop({ kind: "topos", tab: targetTab })
+        replaceTop({ kind: "topos", tab })
       }
     } else if (roomId != null) {
       setTodosRoomId(roomId)
@@ -219,6 +213,11 @@ export function ToposShell({
     setTab("organigram")
     setFace("topos")
     navigateTop({ kind: "topos", tab: "organigram" })
+  }, [])
+
+  const handleThreadsOpen = useCallback((open: boolean) => {
+    setFocus(open ? "threads" : undefined)
+    replaceTop({ kind: "topos", tab: "organigram", ...(open ? { focus: "threads" as const } : {}) })
   }, [])
 
   const handleFlipToOwnerTodos = useCallback((ownerId: number, label: string) => {
@@ -272,7 +271,7 @@ export function ToposShell({
         )}
       >
         {TABS.map(({ id, label, Icon }) => {
-          const on = (!mobile || !mobileThreadOpen) && (tab === id || (tab === "almanac" && id === "organigram"))
+          const on = (!mobile || !mobileThreadOpen) && tab === id
           return (
             <button
               key={id}
@@ -412,27 +411,6 @@ export function ToposShell({
       <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timewire…</div>}>
         <TimewireView sharedFocus={sharedTimeFocus} onFocusChange={updateSharedTimeFocus} />
       </Suspense>
-    ) : tab === "almanac" ? (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center gap-2 border-b px-4 py-2 text-xs">
-          <button
-            type="button"
-            onClick={() => pickTab("organigram")}
-            className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted"
-          >
-            <ArrowLeft className="size-3" />
-            <span>Organigram</span>
-          </button>
-          <span className="text-muted-foreground">Almanac &amp; Tape broadsheet</span>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[var(--log-almanac-px,12px)] py-4" style={layoutVars as CSSProperties}>
-          <div className="mx-auto w-full max-w-[var(--log-almanac-max-w,1152px)]">
-            <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Almanac…</div>}>
-              <ExplorerLesson />
-            </Suspense>
-          </div>
-        </div>
-      </div>
     ) : (
       <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Organigram…</div>}>
         <OrganigramView
@@ -444,7 +422,7 @@ export function ToposShell({
           onZoomTodosRoom={handleZoomTodosRoom}
           onExitRoom={handleExitRoom}
           onFlipToOwnerTodos={handleFlipToOwnerTodos}
-          onOpenAlmanac={() => setTab("almanac")}
+          onThreadsOpen={handleThreadsOpen}
           onOpenInFiles={openFilesAt}
         />
       </Suspense>

@@ -9,7 +9,7 @@ const SURFACES: { name: string; label: string; hash: string }[] = [
 	{ name: "main", label: "Main", hash: "" },
 	{ name: "topos", label: "Topos", hash: "#topos" },
 	{ name: "artifacts", label: "Files", hash: "#topos/files" },
-	{ name: "explorer", label: "Explorer", hash: "#topos/explorer" },
+	{ name: "threads", label: "Threads", hash: "#topos/threads" },
 	{ name: "todos", label: "Todos", hash: "#todos" },
 	{ name: "library", label: "Library", hash: "#library" },
 	{ name: "system", label: "System", hash: "#system" },

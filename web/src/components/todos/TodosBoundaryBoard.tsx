@@ -3,7 +3,7 @@
 // - Slice 2 (Fractal Room Zoom): clicking any room card/pill zooms into that room's 4-lane Kanban
 //   (Shipped & Synced | Your Review | Queued Options | collapsed Pruned / Won't Do) with breadcrumb & #topos/room/<id> jump.
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowLeft, ChevronRight, Compass, Folder, FolderTree, Inbox, Network, Plus, RefreshCw, X } from "lucide-react"
+import { ArrowLeft, ChevronRight, Compass, Folder, FolderTree, History, Inbox, Network, Plus, RefreshCw, X } from "lucide-react"
 import { toast } from "sonner"
 import type { ResolvedPlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog } from "@/components/ArtifactCard"
@@ -16,6 +16,7 @@ import {
   GoalsOverviewModal,
   InteriorModal,
   QuickAddModal,
+  ResumeModal,
   RoomsPickerModal,
 } from "@/components/todos/TodosModals"
 import { badgeItemsOf } from "@/components/TodosList"
@@ -100,7 +101,7 @@ export function TodosBoundaryBoard({
   const [opt, setOpt] = useState<OptimisticState>(emptyOptimistic)
   const [inspectedCardId, setInspectedCardId] = useState<string | null>(null)
   const [activeModal, setActiveModal] = useState<
-    null | "quick_add" | "goals" | "rooms" | "interior" | "room_goal"
+    null | "quick_add" | "goals" | "rooms" | "interior" | "resume" | "room_goal"
   >(null)
 
   // Calm relative-time ticker.
@@ -758,6 +759,17 @@ export function TodosBoundaryBoard({
 
           <button
             type="button"
+            onClick={() => setActiveModal("resume")}
+            data-kb-open-resume
+            title="Threads with reader notes, unpublished edits or background waits"
+            className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+          >
+            <History className="size-3.5 opacity-75" />
+            <span>Resume</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveModal("interior")}
             data-kb-toggle-interior
             title="View tucked-away Interior & Someday items"
@@ -866,6 +878,7 @@ export function TodosBoundaryBoard({
         onPark={(g) => handleGoalTriage(g, "quiet")}
         handlers={jumpHandlers}
       />
+      <ResumeModal open={activeModal === "resume"} onClose={() => setActiveModal(null)} />
       <RoomsPickerModal
         open={activeModal === "rooms"}
         onClose={() => setActiveModal(null)}

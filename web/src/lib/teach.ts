@@ -4,7 +4,6 @@
 // (lib/modals), or by the link /#teach/<topic> (/#about is the Log tab). Kept tiny: it is in the main bundle, the
 // tabs' bodies are a lazy chunk. The labels live here so the tab bar shows at once.
 export const LESSONS = [
-  { topic: "explorer", short: "Explorer", title: "Log explorer", description: "Your folders, thread activity, messages, jobs and services." },
   { topic: "log", short: "Log", title: "Log", description: "The whole: the user, the main chat, four organs, the message bus and Workers, with UI and Usage across all, all kept in log.sqlite." },
   { topic: "library", short: "Library", title: "Library", description: "What the work reads and cites: the user's files in ~/.log-server/library, the catalog records the README is drawn from, and their place in each thing." },
   { topic: "memory", short: "Memory", title: "Memory", description: "What log knows and what it has in mind: the memory table, every thread's verbatim history, its standing asks and its keys." },
