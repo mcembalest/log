@@ -13,7 +13,7 @@
 //   - Figures:            `scripts/docs/pilot.ts`: How Log works' graphs (web/src/components/teach/graphs.ts) through
 //                         teach/scene.ts for #system-map and the #architecture viewpoints, and synthetic Code Mode
 //                         scripts through the real web/src/lib/js-dataflow.ts for #introduction, #codemode and
-//                         docs/codemode-map.svg (README.md's picture)
+//                         docs/codemode-map.svg (Code Mode guide)
 //   - docs/llms.txt:      `scripts/docs/llms.ts` (README.md's first sentence and an allowlist of public markdown)
 //
 // Usage:
@@ -270,16 +270,12 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"README thread map",
 	);
 	const map = `<figure class="hero-figure"><img alt="${esc(alt)}" src="${svg(threadMapSvg)}"></figure>`;
-	const codemodeAlt = required(
-		readme.match(/^!\[(.+)\]\(docs\/codemode-map\.svg\)$/m)?.[1],
-		"README codemode map",
-	);
+	const codemodeAlt = "A thread uses successive code and circuit blocks to develop a file.";
 	const mapVb = mapSvg.match(/viewBox="0 0 (\d+) (\d+)"/);
 	const mapDims = mapVb ? ` width="${mapVb[1]}" height="${mapVb[2]}"` : "";
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
-	const codemodeMapRef = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="codemode-map.svg"${mapDims}></figure>`;
 	const threads = opening ? " " + authorParts(opening).map(passageSpan).join(" ") : "";
-	const [rooms] = paragraphs(readme, "How it works");
+	const [rooms, workerLead] = paragraphs(readme, "How it works");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
@@ -287,11 +283,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const goalProse = paragraphs(design, "Work and decisions");
 	const [access, accounts, permissions] = paragraphs(design, "Connecting accounts and devices");
 	const [historyLead, workingMemory, library] = paragraphs(design, "History and memory");
-	const [workerLead, workerParallel] = paragraphs(design, "Workers and the multiplexer");
+	const [workerParallel] = paragraphs(design, "Workers and the multiplexer");
 	required(roomsOuter, "docs/Log.md — room hierarchy");
 	required(roomsSingle, "docs/Log.md — artifact scope");
 	required(roomsMail, "docs/Log.md — thread communication");
-	required(workerLead, "docs/Log.md — workers");
+	required(workerLead, "README.md — workers");
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
@@ -352,7 +348,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  <p id="open">${linked(quick.split("\n").at(-1)!)}</p>
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
- ${codemodeMap}
+ ${prose(workerLead)}
  <span id="primitives"></span>`,
 		"README.md",
 	);
@@ -431,7 +427,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		`
  ${prose(codeIntro, true)}
  ${codeBody.map((text) => prose(text)).join("\n")}
- ${codemodeMapRef}
+ ${codemodeMap}
  ${heading("codemode-context-boundary", "The context boundary")}
  ${circuitFig("fig-boundary", CIRCUITS.boundary)}
  ${heading("codemode-parallel", "Scatter, gather and reduce")}
@@ -645,7 +641,8 @@ const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	{ id: "file-development", editorial: true, original: "A file’s location and its thread are independent. Log can store a file’s contents in its database or link the file to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread." },
-	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point. Folders contain files and other folders." },
+	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point." },
+	{ id: "worker-model-harness-plan", original: "Workers are different from threads though, and both are driven by a model + harness (eg claude code va agy vs pi) + plan (eg pro vs api key), these selections need to be done intelligently and cleanly and compactly", edited: "Workers are different from threads, and both are driven by a model + harness + plan.", requiredQualifiers: ["different from threads", "model + harness + plan"] },
 	{ id: "access", editorial: true, original: "The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host." },
 	{ id: "accounts", editorial: true, original: "Models and harnesses determine how agents run; accounts and payers determine what access and billing are available. Automatic recovery checks the authorized route before switching." },
 	{ id: "permissions", editorial: true, original: "With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions." },
@@ -878,7 +875,7 @@ function quoteProblems(): string[] {
 	return out;
 }
 
-// README.md uses the SAME landscape thread-map.svg across all viewports (no portrait phone swap) and pairs docs/codemode-map.svg.
+// README.md uses the SAME landscape thread-map.svg across all viewports (no portrait phone swap).
 function readmeProblems(): string[] {
 	const readme = read("README.md");
 	const out: string[] = [];
@@ -889,7 +886,7 @@ function readmeProblems(): string[] {
 	}
 	if (!threadMapSvg.includes("M420 280H280V140H0V0H420V280Z")) out.push(`${HEADLINE}: must use the official unmodified Earendil Pi mark`);
 	if (!threadMapSvg.includes("https://www.superlogical.com/Icon@2x.webp") || !threadMapSvg.includes("<image href=\"data:image/webp;base64,")) out.push(`${HEADLINE}: must use the official Superlogical Rex icon`);
-	if (!readme.includes("(docs/codemode-map.svg)")) out.push("README.md must render the generated docs/codemode-map.svg");
+	if (readme.includes("codemode-map.svg")) out.push("README.md must not render Code Mode imagery");
 	if (readme.includes("·")) out.push("README.md must not use middot separator chains");
 	return out;
 }
@@ -962,6 +959,7 @@ if (check || preview) {
 		...(againMap === mapSvg ? [] : ["docs/codemode-map.svg: two builds differ"]),
 		...(againThreadMap === threadMapSvg ? [] : [`${HEADLINE}: two builds differ`]),
 		...(html.includes(svg(mapSvg)) ? [] : ["docs/index.html: must embed the generated docs/codemode-map.svg"]),
+		...((html.match(/<figure class="hero-figure" data-diagram="codemode-map"/g) ?? []).length === 1 ? [] : ["Code Mode diagram must appear once"]),
 		...(outputs.map((o) => relative(ROOT, o.path)).sort().join() === [...GENERATED_DOCS].sort().join() ? [] : ["scripts/docs/inputs.ts: GENERATED_DOCS must list every file this build writes"]),
 		...llmsProblems(llms, (file) => (existsSync(join(ROOT, file)) ? read(file) : undefined)),
 		...(existsSync(NO_HOME) ? [`${relative(ROOT, NO_HOME)} exists: something tried to write a home folder during the docs build`] : []),

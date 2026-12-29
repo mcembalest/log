@@ -41,7 +41,7 @@ For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1
 | Intro, setup commands and opening prose | [README.md](../README.md) |
 | Guide prose and runtime table | [docs/Log.md](Log.md). Arrange author prose as ordinary paragraphs under its existing heading (no `> ` blockquote chrome). |
 | Code Mode circuits and the docs’ figures | [pilot.ts](../scripts/docs/pilot.ts) (synthetic scripts, drawn by the app’s parser; the teach graphs come from [graphs.ts](../web/src/components/teach/graphs.ts)) |
-| The README’s second picture, a room and an artifact made in it, up close | [codemode-map.ts](../scripts/docs/codemode-map.ts) (its scripts, versions and wires; the small diagram in its corner is the headline itself) |
+| The Code Mode guide’s thread, up close | [codemode-map.ts](../scripts/docs/codemode-map.ts) (its scripts, versions and wires; the small diagram in its corner is the headline itself) |
 | Page order, headings, captions and links | [build-docs.ts](../scripts/build-docs.ts) |
 | [llms.txt](llms.txt) file list and descriptions | [llms.ts](../scripts/docs/llms.ts) (an explicit allowlist of public markdown) |
 | Search, navigation and styling | [client.js](../scripts/docs/client.js) and [style.css](../scripts/docs/style.css) |
