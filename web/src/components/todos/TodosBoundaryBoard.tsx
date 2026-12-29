@@ -7,10 +7,12 @@ import { ArrowLeft, ChevronRight, Eye, EyeOff, Folder, FolderTree, Network, Refr
 import { toast } from "sonner"
 import type { ResolvedPlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog } from "@/components/ArtifactCard"
+import { BadgeDecisionStrip } from "@/components/todos/BadgeDecisionStrip"
 import { BoundaryCardView } from "@/components/todos/BoundaryCardView"
 import { GoalDeck, RoomGoalBanner } from "@/components/todos/GoalDeck"
 import { KanbanLaneGrid } from "@/components/todos/KanbanLaneGrid"
 import { QuickAddBar } from "@/components/todos/QuickAddBar"
+import { badgeItemsOf } from "@/components/TodosList"
 import type { Live, Todo } from "@/components/TodoModal"
 import { useMobile } from "@/lib/mobile"
 import { useLogLayout } from "@/lib/use-log-layout"
@@ -640,6 +642,7 @@ export function TodosBoundaryBoard({
   // ---------- SLICE 1: SYSTEM BOUNDARY KANBAN ----------
   const visibleDesktopLanes = showFourthLane ? SYSTEM_LANES : SYSTEM_LANES.slice(0, 3)
   const activeMobileSpec = SYSTEM_LANES.find((l) => l.id === mobileSystemLane) ?? SYSTEM_LANES[0]
+  const badgeItems = useMemo(() => badgeItemsOf(todos, now), [todos, now])
 
   return (
     <div
@@ -647,6 +650,9 @@ export function TodosBoundaryBoard({
       data-todos-source={activeSystem.source}
       className={cn("kb-shell flex w-full min-w-0 flex-col gap-3", mobile && "pb-16")}
     >
+      {/* Top decision callout: exact 1:1 match with the amber sidebar badge */}
+      {badgeItems.length > 0 && <BadgeDecisionStrip items={badgeItems} onGateChoice={handleGateChoice} />}
+
       {/* Top toolbar: quick-add + Interior toggle + refresh */}
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center gap-2">
