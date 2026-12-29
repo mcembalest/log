@@ -44,6 +44,58 @@ type TracePart = Part | { k: "images"; entries: ToolImageEntry[] }
 type Item = { m: Message; p: TracePart; key: string }
 type Run = { kind: "trace"; items: Item[] } | { kind: "text"; item: Item }
 
+type SpineEntry =
+  | { kind: "item"; item: Item }
+  | { kind: "image-sequence"; key: string; tools: Tool[]; entries: ToolImageEntry[] }
+
+// Coalesce consecutive image-reading tool steps (and orphan toolImages) on a trace spine into one
+// horizontal wrapping thumbnail row so multi-image sequences stay compact instead of stacking vertically.
+export function coalesceTraceImageRuns(items: Item[], byCall: Map<string, ToolImageEntry[]>): SpineEntry[] {
+  const out: SpineEntry[] = []
+  let seqKey = ""
+  let seqTools: Tool[] = []
+  let seqEntries: ToolImageEntry[] = []
+  let seqItems: Item[] = []
+
+  const flush = () => {
+    if (!seqItems.length) return
+    if (seqItems.length === 1) {
+      out.push({ kind: "item", item: seqItems[0] })
+    } else {
+      out.push({ kind: "image-sequence", key: seqKey, tools: seqTools, entries: seqEntries })
+    }
+    seqKey = ""
+    seqTools = []
+    seqEntries = []
+    seqItems = []
+  }
+
+  for (const item of items) {
+    const { m, p, key } = item
+    if (p.k === "images" && p.entries.length > 0) {
+      if (!seqItems.length) seqKey = key
+      seqItems.push(item)
+      seqEntries.push(...p.entries)
+      continue
+    }
+    if (p.k === "tool") {
+      const tool = m.tools?.[p.i]
+      const imgs = tool?.id ? byCall.get(tool.id) : undefined
+      if (tool && tool.name !== "codemode" && !tool.artifact && imgs?.length) {
+        if (!seqItems.length) seqKey = key
+        seqItems.push(item)
+        seqTools.push(tool)
+        seqEntries.push(...imgs)
+        continue
+      }
+    }
+    flush()
+    out.push({ kind: "item", item })
+  }
+  flush()
+  return out
+}
+
 const indexTurnToolImages = (messages: Message[]) => {
   const toolById = new Map<string, Tool>()
   for (const m of messages) {
@@ -114,10 +166,44 @@ export const TraceTurn = memo(function TraceTurn({ messages, live, done }: { mes
           )
         }
         const end = i === runs.length - 1
+        const spineEntries = coalesceTraceImageRuns(r.items, byCall)
         return (
           <Spine key={r.items[0].key} live={end && !!live && !done}>
-            {r.items.map(({ m, p, key }) =>
-              p.k === "think" ? (
+            {spineEntries.map((entry) => {
+              if (entry.kind === "image-sequence") {
+                const toolNames = new Set(entry.tools.map((t) => t.name))
+                const badgeName = toolNames.size === 1 ? entry.tools[0].name : "images"
+                const Icon = ICONS[badgeName] ?? FileText
+                const firstId = entry.tools[0]?.id
+                return (
+                  <div key={entry.key} className="relative min-w-0 py-0.5" data-trace-image-sequence={entry.entries.length}>
+                    <span className="absolute top-0 -left-5">
+                      <Node kind="act" />
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!firstId}
+                      onClick={() => firstId && setInspectStep(firstId)}
+                      className="flex max-w-full min-w-0 items-center gap-2 rounded-md py-0.5 text-left text-xs transition-colors enabled:hover:text-foreground"
+                    >
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand/8 px-2 py-px font-mono text-[11px] font-medium text-brand-text">
+                        <Icon className="size-3" />
+                        {badgeName}
+                      </span>
+                      <span className="truncate font-mono text-muted-foreground">
+                        {entry.entries.length} images
+                      </span>
+                    </button>
+                    <ToolImages
+                      entries={entry.entries}
+                      className="mt-1.5"
+                      onOpenStep={(id) => setInspectStep(id)}
+                    />
+                  </div>
+                )
+              }
+              const { m, p, key } = entry.item
+              return p.k === "think" ? (
                 <Thought key={key} text={p.text} />
               ) : p.k === "images" ? (
                 <div key={key} className="relative min-w-0 py-0.5">
@@ -131,8 +217,8 @@ export const TraceTurn = memo(function TraceTurn({ messages, live, done }: { mes
                   <Action tool={m.tools[p.i]} images={m.tools[p.i].id ? byCall.get(m.tools[p.i].id!) : undefined} />
                   <ArtifactCards tools={[m.tools[p.i]]} later={all.slice(all.indexOf(m.tools[p.i]) + 1)} />
                 </Fragment>
-              ) : null,
-            )}
+              ) : null
+            })}
             {end && liveThought}
           </Spine>
         )

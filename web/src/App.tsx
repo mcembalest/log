@@ -92,7 +92,10 @@ function useLog() {
     // while the Mac sleeps, say); then start over every few seconds until log answers again.
     const connect = () => {
       source = new EventSource(eventsUrl())
-      source.onopen = () => setConnected(true)
+      source.onopen = () => {
+        setConnected(true)
+        window.dispatchEvent(new Event("log:sse-open"))
+      }
       source.onerror = () => {
         setConnected(false)
         if (source.readyState === EventSource.CLOSED) retry = window.setTimeout(connect, 3000)
@@ -109,6 +112,7 @@ function useLog() {
         // Missed a rebuild while asleep: flag UpdatePill without dropping the fresh transcript state.
         const own = ownBuild()
         if (event.build && own && !own.endsWith(event.build)) requestReload(event.build)
+        window.dispatchEvent(new Event("log:sse-open"))
         setMessages(event.messages)
         setMore(event.more ?? false)
         // A reset after the transcript shrinks carries only messages; keep the rest.

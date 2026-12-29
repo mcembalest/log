@@ -1268,9 +1268,9 @@ const serve = async (req, res) => {
 	if (await secretsView(req, res, url, { json })) return;
 	if (url.pathname.startsWith("/api/tool-image/")) {
 		const m = /^\/api\/tool-image\/(\d+)\/(\d+)$/.exec(url.pathname);
-		if (!m) return void res.writeHead(404).end();
+		if (!m) return void res.writeHead(404, { "cache-control": "no-store" }).end();
 		const img = readToolImage(dbPath, Number(m[1]), Number(m[2]));
-		if (!img) return void res.writeHead(404).end();
+		if (!img) return void res.writeHead(404, { "cache-control": "no-store" }).end();
 		res.writeHead(200, {
 			"content-type": img.mimeType,
 			"x-content-type-options": "nosniff",
