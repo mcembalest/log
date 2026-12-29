@@ -22,12 +22,12 @@ export function SheafLegendBar({
   return (
     <div
       className={cn(
-        "flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b bg-muted/20 px-3 py-1.5 text-[11px] sm:px-5",
+        "flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b bg-muted/20 px-3 py-1.5 text-meta sm:px-5",
         open ? "flex" : "hidden sm:flex",
       )}
     >
       <div className="flex flex-wrap items-center gap-1">
-        <span className="mr-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Nodes</span>
+        <span className="mr-1 font-mono text-meta tracking-wider text-muted-foreground uppercase">Nodes</span>
         {(["running", "gated", "blocked", "idle", "muted"] as SheafState[]).map((st) => {
           const n = data.counts.states[st]
           if (st === "muted" && !showAll && stateFilter !== "muted") return null
@@ -44,14 +44,14 @@ export function SheafLegendBar({
             >
               <span className={cn("size-2 rounded-full", on ? "bg-background" : STATE_META[st].dot)} />
               <span>{STATE_META[st].label}</span>
-              <span className="font-mono text-[10px] tabular-nums opacity-75">{n}</span>
+              <span className="font-mono text-meta tabular-nums opacity-75">{n}</span>
             </button>
           )
         })}
       </div>
 
       <div className="flex flex-wrap items-center gap-1">
-        <span className="mr-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">delivery</span>
+        <span className="mr-1 font-mono text-meta tracking-wider text-muted-foreground uppercase">delivery</span>
         {(["incorporated", "read", "submitted", "queued"] as OmegaTruth[]).map((tr) => {
           const n = data.counts.truths[tr]
           const on = truthFilter === tr
@@ -86,7 +86,7 @@ export function SheafLegendBar({
                 )}
               </svg>
               <span>{meta.label}</span>
-              <span className="font-mono text-[10px] tabular-nums opacity-75">{n}</span>
+              <span className="font-mono text-meta tabular-nums opacity-75">{n}</span>
             </button>
           )
         })}

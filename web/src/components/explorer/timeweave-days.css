@@ -12,8 +12,8 @@
 .tw-days [data-room-hue] { --room: var(--room-light); }
 .dark .tw-days [data-room-hue] { --room: var(--room-dark); }
 .tw-days svg { display: block; user-select: none; -webkit-user-select: none; }
-.tw-days text { font-size: 10.5px; fill: var(--tw-ink); }
-.tw-days text.soft { font-size: 10px; fill: var(--tw-soft); }
+.tw-days text { font-size: var(--text-meta); fill: var(--tw-ink); }
+.tw-days text.soft { font-size: var(--text-meta); fill: var(--tw-soft); }
 .tw-days text.strong { font-weight: 600; }
 .tw-days text.halo { font-weight: 600; paint-order: stroke; stroke: var(--tw-surface); stroke-width: 3.5px; stroke-linejoin: round; }
 .tw-days .axis { stroke: var(--tw-axis); stroke-width: 1; fill: none; }

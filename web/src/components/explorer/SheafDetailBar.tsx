@@ -74,15 +74,15 @@ export function SheafDetailBar({
               <span className="font-medium text-foreground">{c.label}</span>
               <span
                 className={cn(
-                  "rounded px-1.5 py-0.5 font-mono text-[10px] font-medium",
+                  "rounded px-1.5 py-0.5 font-mono text-meta font-medium",
                   c.status === "historical"
                     ? "bg-muted text-muted-foreground"
-                    : "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+                    : "bg-(--mesh-accent-soft) text-(--mesh-support)",
                 )}
               >
                 {scopeBadge}
               </span>
-              <span className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span className="flex flex-wrap items-center gap-2 font-mono text-meta text-muted-foreground tabular-nums">
                 <span>
                   {c.kind === "web"
                     ? `all threads (${c.threads.length})`
@@ -110,10 +110,10 @@ export function SheafDetailBar({
                     key={`cur-${tid}`}
                     type="button"
                     onClick={() => openThread(tid)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-meta font-medium text-foreground hover:bg-muted"
                   >
                     <span>{tn?.title ?? `#${tid}`}</span>
-                    {c.kind === "mcp" && <span className="font-mono text-[9.5px] text-muted-foreground">{canSend ? "rw" : "r"}</span>}
+                    {c.kind === "mcp" && <span className="font-mono text-meta text-muted-foreground">{canSend ? "rw" : "r"}</span>}
                     <ArrowUpRight className="size-3" />
                   </button>
                 )
@@ -125,10 +125,10 @@ export function SheafDetailBar({
                     key={`hist-${tid}`}
                     type="button"
                     onClick={() => openThread(tid)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed bg-background/60 px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-dashed bg-background/60 px-2 py-0.5 text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     <span>{tn?.title ?? `#${tid}`}</span>
-                    <span className="font-mono text-[9.5px]">past</span>
+                    <span className="font-mono text-meta">past</span>
                     <ArrowUpRight className="size-3" />
                   </button>
                 )
@@ -146,18 +146,18 @@ export function SheafDetailBar({
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="font-medium text-foreground">{n.title}</span>
               {parent && <span className="text-muted-foreground">in {parent.title}</span>}
-              <span className={cn("rounded px-1.5 py-0.5 font-mono text-[10px] font-medium", STATE_META[n.state].badge)}>
+              <span className={cn("rounded px-1.5 py-0.5 font-mono text-meta font-medium", STATE_META[n.state].badge)}>
                 {n.state}
                 {n.stateReason ? ` · ${n.stateReason}` : ""}
               </span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-meta text-muted-foreground tabular-nums">
                 {n.turnCount} turns · {fmtUsd(n.usd)} · {inc} edges{n.openTodos ? ` · ${n.openTodos} open todos` : ""} · {fmtRel(n.lastAt, data?.now)}
               </span>
             </div>
             <button
               type="button"
               onClick={() => openThread(n.id)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-meta font-medium text-foreground hover:bg-muted"
             >
               Open {n.room ? "folder" : "thread"}
               <ArrowUpRight className="size-3" />
@@ -173,10 +173,10 @@ export function SheafDetailBar({
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               <span className="font-medium text-foreground">{w.name}</span>
               {owner && <span className="text-muted-foreground">from {owner.title}</span>}
-              <span className="rounded bg-teal-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-teal-700 dark:text-teal-300">
+              <span className="rounded bg-(--mesh-accent-soft) px-1.5 py-0.5 font-mono text-meta font-medium text-(--mesh-accent)">
                 {w.status}
               </span>
-              <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+              <span className="font-mono text-meta text-muted-foreground tabular-nums">
                 {dur} · {fmtUsd(w.cost)}
                 {w.cel ? ` · cel ${w.cel}` : ""}
               </span>
@@ -184,7 +184,7 @@ export function SheafDetailBar({
             <button
               type="button"
               onClick={() => openWorker(w)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md border bg-background px-2 py-0.5 text-meta font-medium text-foreground hover:bg-muted"
             >
               Open worker
               <ArrowUpRight className="size-3" />
@@ -206,13 +206,13 @@ export function SheafDetailBar({
               <button type="button" onClick={() => openThread(e.to)} className="cursor-pointer font-medium text-foreground hover:underline">
                 {toN?.title ?? `#${e.to}`}
               </button>
-              <span className={cn("rounded px-1.5 py-0.5 font-mono text-[10px] font-medium", meta.badge)}>
+              <span className={cn("rounded px-1.5 py-0.5 font-mono text-meta font-medium", meta.badge)}>
                 {meta.label}
               </span>
-              {e.applied && <span className="font-mono text-[11px] text-foreground/80">{e.applied}</span>}
-              <span className="font-mono text-[10px] text-muted-foreground">{e.kind} · {fmtClock(e.at)}</span>
+              {e.applied && <span className="font-mono text-meta text-foreground/80">{e.applied}</span>}
+              <span className="font-mono text-meta text-muted-foreground">{e.kind} · {fmtClock(e.at)}</span>
               {Boolean(e.refsOk || e.refsBad) && (
-                <span className="font-mono text-[10px] text-muted-foreground">
+                <span className="font-mono text-meta text-muted-foreground">
                   {e.refsOk ? `✓${e.refsOk}` : ""}{e.refsBad ? ` ✗${e.refsBad}` : ""}
                 </span>
               )}
@@ -226,7 +226,7 @@ export function SheafDetailBar({
             <span className="font-medium text-foreground">Timeweave</span> — select a client, folder, file or worker to inspect it. Select a curve to check delivery.
           </span>
           {data && (
-            <span className="inline-flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums">
+            <span className="inline-flex flex-wrap items-center gap-3 font-mono text-meta tabular-nums">
               {placedClients && placedClients.length > 0 && <span>{placedClients.length} apps</span>}
               <span>{visibleRows}/{data.nodes.length} threads</span>
               <span>{data.workers.length} workers</span>

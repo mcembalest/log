@@ -243,7 +243,7 @@ export function VisualGrammarLegend({
   const list = items ? SWATCHES.filter((s) => items.includes(s.id)) : SWATCHES
   return (
     <div
-      className={`flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted-foreground ${className}`}
+      className={`flex flex-wrap items-center gap-x-3.5 gap-y-1 text-meta text-muted-foreground ${className}`}
       data-visual-grammar-legend
     >
       {list.map((s) => (

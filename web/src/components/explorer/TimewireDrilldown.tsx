@@ -81,7 +81,7 @@ export function TimewireDrilldown({
           <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
             <span className="inline-block size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorA }} />
             <span className="truncate">{fiber.thread.title}</span>
-            {groupA && <span className="shrink-0 text-[11px] font-normal text-muted-foreground">{groupA}</span>}
+            {groupA && <span className="shrink-0 text-meta font-normal text-muted-foreground">{groupA}</span>}
           </span>
 
           {partner ? (
@@ -90,19 +90,19 @@ export function TimewireDrilldown({
               <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-foreground">
                 <span className="inline-block size-2.5 shrink-0 rounded-full" style={{ backgroundColor: colorB }} />
                 <span className="truncate">{partner.thread.title}</span>
-                {groupB && <span className="shrink-0 text-[11px] font-normal text-muted-foreground">{groupB}</span>}
+                {groupB && <span className="shrink-0 text-meta font-normal text-muted-foreground">{groupB}</span>}
               </span>
               <button
                 type="button"
                 onClick={() => onSelectPartner(null)}
-                className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="cursor-pointer rounded px-1.5 py-0.5 text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="Show all partners of this strand"
               >
                 All partners
               </button>
             </>
           ) : (
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-meta text-muted-foreground">
               {partners.length} interacting {partners.length === 1 ? "strand" : "strands"}
             </span>
           )}
@@ -116,7 +116,7 @@ export function TimewireDrilldown({
               aria-pressed={helixMode}
               data-timewire-helix-toggle
               className={cn(
-                "inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-[11px] font-medium transition-colors",
+                "inline-flex h-6 cursor-pointer items-center gap-1 rounded border px-2 text-meta font-medium transition-colors",
                 helixMode
                   ? "border-foreground/50 bg-foreground text-background"
                   : "border-border bg-background text-foreground hover:bg-muted",
@@ -133,7 +133,7 @@ export function TimewireDrilldown({
                 onToggleHelix(true)
               }}
               data-timewire-quick-helix
-              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 text-[11px] font-medium text-foreground hover:bg-muted"
+              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-border bg-background px-2 text-meta font-medium text-foreground hover:bg-muted"
             >
               <Dna className="size-3" />
               <span className="max-w-[140px] truncate">Helix with {topPartner.thread.title}</span>
@@ -144,7 +144,7 @@ export function TimewireDrilldown({
             type="button"
             onClick={() => onOpenThread(fiber.thread.id)}
             data-timewire-open-thread
-            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-border px-2 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded border border-border px-2 text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
             title={`Leave Topos and open ${fiber.thread.title}`}
           >
             <span>Open thread</span>
@@ -164,7 +164,7 @@ export function TimewireDrilldown({
 
       {/* Summary metrics + interactive DNA base-pair timeline */}
       <div className="mt-2 flex flex-col gap-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-meta text-muted-foreground">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 tabular-nums">
             <span>
               <strong className="font-medium text-foreground">{totalSent}</strong> sent
@@ -183,7 +183,7 @@ export function TimewireDrilldown({
             <button
               type="button"
               onClick={() => onJumpDay(peakInteractionDay)}
-              className="cursor-pointer rounded border border-border/80 px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="cursor-pointer rounded border border-border/80 px-1.5 py-0.5 text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               Peak: {formatIsoDay(days[peakInteractionDay])}
             </button>
@@ -269,7 +269,7 @@ export function TimewireDrilldown({
               )
             })()}
           </svg>
-          <div className="mt-0.5 flex items-center justify-between text-[10px] text-muted-foreground">
+          <div className="mt-0.5 flex items-center justify-between text-meta text-muted-foreground">
             <span>{formatIsoDay(days[0])}</span>
             <span>Up: sent · Down: received · Click chart to scrub</span>
             <span>{formatIsoDay(days[days.length - 1])}</span>
@@ -281,12 +281,12 @@ export function TimewireDrilldown({
       <div className="mt-2.5 grid grid-cols-1 gap-3 border-t border-border/60 pt-2.5 sm:grid-cols-2">
         {/* Ranked partners */}
         <div className="min-w-0">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+          <div className="mb-1.5 flex items-center justify-between text-meta font-medium text-muted-foreground">
             <span>Interacting strands</span>
             <span className="font-normal">Click to pair</span>
           </div>
           {partners.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">No recorded cross-talk links for this strand yet.</p>
+            <p className="text-meta text-muted-foreground">No recorded cross-talk links for this strand yet.</p>
           ) : (
             <div className="flex max-h-36 flex-col gap-0.5 overflow-y-auto pr-0.5" data-timewire-partners>
               {partners.slice(0, 12).map((p) => {
@@ -309,7 +309,7 @@ export function TimewireDrilldown({
                       <span className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: pColor }} />
                       <span className="truncate">{p.partner.thread.title}</span>
                     </span>
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                    <span className="shrink-0 font-mono text-meta text-muted-foreground tabular-nums">
                       {p.sent}↑ {p.received}↓ · {p.activeDays}d
                     </span>
                   </button>
@@ -321,12 +321,12 @@ export function TimewireDrilldown({
 
         {/* Cut-day interaction breakdown */}
         <div className="min-w-0">
-          <div className="mb-1.5 flex items-center justify-between text-[11px] font-medium text-muted-foreground">
+          <div className="mb-1.5 flex items-center justify-between text-meta font-medium text-muted-foreground">
             <span>Bonds on {dayLabel}</span>
             <span className="font-normal">{visibleCutPartners.length} active</span>
           </div>
           {visibleCutPartners.length === 0 ? (
-            <div className="flex flex-col gap-1.5 text-[11px] text-muted-foreground">
+            <div className="flex flex-col gap-1.5 text-meta text-muted-foreground">
               <span>No cross-talk on {dayLabel}.</span>
               {peakInteractionDay != null && peakInteractionDay !== activeDay && (
                 <button
@@ -357,7 +357,7 @@ export function TimewireDrilldown({
                       <span className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: pColor }} />
                       <span className="truncate">{entry.partner.thread.title}</span>
                     </button>
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                    <span className="shrink-0 font-mono text-meta text-muted-foreground tabular-nums">
                       {entry.sent > 0 && `→${entry.sent}`}
                       {entry.sent > 0 && entry.received > 0 && " "}
                       {entry.received > 0 && `←${entry.received}`}
@@ -365,7 +365,7 @@ export function TimewireDrilldown({
                     <button
                       type="button"
                       onClick={() => onSelectStrand(entry.partner)}
-                      className="shrink-0 cursor-pointer rounded px-1 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                      className="shrink-0 cursor-pointer rounded px-1 text-meta text-muted-foreground hover:bg-muted hover:text-foreground"
                       title={`Refocus analysis on ${entry.partner.thread.title}`}
                     >
                       Focus

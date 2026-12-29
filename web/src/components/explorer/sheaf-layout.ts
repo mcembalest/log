@@ -202,9 +202,9 @@ export type PlacedClient = {
 export type BundledEdge = { edge: SheafEdge; flowKind: EdgeKind; fromRow: FlatRow; toRow: FlatRow; count: number }
 
 export const STATE_META: Record<SheafState, { label: string; dot: string; badge: string }> = {
-  running: { label: "running", dot: "bg-teal-600 dark:bg-teal-400", badge: "bg-teal-500/12 text-teal-700 dark:text-teal-300" },
-  gated: { label: "gated", dot: "bg-amber-500", badge: "bg-amber-500/15 text-amber-700 dark:text-amber-300" },
-  blocked: { label: "blocked", dot: "bg-sky-500", badge: "bg-sky-500/12 text-sky-700 dark:text-sky-300" },
+  running: { label: "running", dot: "bg-(--mesh-support)", badge: "bg-(--mesh-accent-soft) text-(--mesh-support)" },
+  gated: { label: "gated", dot: "bg-(--mesh-alert)", badge: "bg-(--mesh-alert-soft) text-(--mesh-request)" },
+  blocked: { label: "blocked", dot: "bg-(--mesh-scope)", badge: "bg-(--mesh-ink-soft) text-(--mesh-scope)" },
   idle: { label: "idle", dot: "bg-foreground/60", badge: "bg-muted text-foreground/80" },
   muted: { label: "muted", dot: "border border-muted-foreground/50 bg-transparent", badge: "bg-muted/60 text-muted-foreground" },
 }
@@ -218,14 +218,14 @@ export const TRUTH_META: Record<
     desc: "read + verified downstream write",
     stroke: "var(--sheaf-inc)",
     filledHead: true,
-    badge: "bg-orange-500/15 text-orange-800 dark:text-orange-300",
+    badge: "bg-(--mesh-accent-soft) text-(--mesh-accent)",
   },
   read: {
     label: "read",
     desc: "answered, no verified write yet",
     stroke: "var(--sheaf-read)",
     filledHead: false,
-    badge: "bg-slate-500/12 text-slate-700 dark:text-slate-300",
+    badge: "bg-(--mesh-ink-soft) text-(--mesh-scope)",
   },
   submitted: {
     label: "submitted",
@@ -233,7 +233,7 @@ export const TRUTH_META: Record<
     stroke: "var(--sheaf-sub)",
     dash: "5 3",
     filledHead: false,
-    badge: "bg-sky-500/12 text-sky-700 dark:text-sky-300",
+    badge: "bg-muted text-foreground/80",
   },
   queued: {
     label: "queued",
@@ -241,7 +241,7 @@ export const TRUTH_META: Record<
     stroke: "var(--sheaf-que)",
     dash: "2 3",
     capDot: true,
-    badge: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+    badge: "bg-(--mesh-alert-soft) text-(--mesh-request)",
   },
   unknown: {
     label: "unknown",

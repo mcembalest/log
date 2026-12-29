@@ -39,17 +39,17 @@ export function TimeweaveQueryBar({
   onClearRoom: () => void
 }) {
   const chipClass =
-    "inline-flex cursor-pointer items-center gap-1 rounded border border-foreground/40 bg-foreground/10 px-1.5 py-0.5 font-mono text-[10px] text-foreground"
+    "inline-flex cursor-pointer items-center gap-1 rounded border border-foreground/40 bg-foreground/10 px-1.5 py-0.5 font-mono text-meta text-foreground"
   return (
     <div
       className={cn(
-        "flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1 text-[11px] sm:px-5",
+        "flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1 text-meta sm:px-5",
         open ? "flex" : "hidden sm:flex",
       )}
       data-timeline-query-bar
     >
       <div className="flex flex-wrap items-center gap-1">
-        <span className="mr-1 font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground">Query</span>
+        <span className="mr-1 font-mono text-meta uppercase tracking-wider text-muted-foreground">Query</span>
         {roomScope && (
           <button type="button" onClick={onClearRoom} className={chipClass} title="Show every room" data-room-scope>
             <span>room {roomScope}</span>
@@ -70,7 +70,7 @@ export function TimeweaveQueryBar({
               title={dim ? DIM_TITLE : undefined}
               onClick={() => setQuery(toggleQueryToken(query, qf.key, qf.value))}
               className={cn(
-                "cursor-pointer rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
+                "cursor-pointer rounded border px-1.5 py-0.5 font-mono text-meta transition-colors",
                 on
                   ? "border-foreground/50 bg-foreground text-background"
                   : "border-border/70 bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
@@ -101,7 +101,7 @@ export function TimeweaveQueryBar({
             )
           })}
       </div>
-      <span className="font-mono text-[10px] text-muted-foreground" data-flexible-time-note>
+      <span className="font-mono text-meta text-muted-foreground" data-flexible-time-note>
         {daily ? "daily counts, height is the square root" : warp <= 0.05 ? "time → linear clock" : "time → spacing not to scale"}
       </span>
     </div>

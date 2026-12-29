@@ -113,7 +113,7 @@ export function RoomLocalChart({
               )
             })}
           {layout && (
-            <span className="ml-1.5 font-mono text-[11px] text-muted-foreground">
+            <span className="ml-1.5 font-mono text-meta text-muted-foreground">
               {data?.scope?.kind === "room" ? `${data.scope.nodeCount} nodes` : `${layout.nodes.length} nodes`}
               {layout.stubs.length > 0 ? `  ${layout.stubs.length} external` : ""}
               {layout.uniqueCrossingEdgeCount > 0 ? `  ${layout.uniqueCrossingEdgeCount} crossing` : ""}
@@ -468,7 +468,7 @@ export function RoomLocalChart({
                 <>
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="truncate font-medium text-foreground">{selection.node.title}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">#{selection.node.id}</span>
+                    <span className="font-mono text-meta text-muted-foreground">#{selection.node.id}</span>
                     {selection.node.turns > 0 && (
                       <span className="mesh-pill">{selection.node.turns} turns</span>
                     )}
@@ -503,7 +503,7 @@ export function RoomLocalChart({
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="mesh-pill">external stub</span>
                     <span className="truncate font-medium text-foreground">{selection.stub.stub.title}</span>
-                    <span className="font-mono text-[11px] text-muted-foreground">
+                    <span className="font-mono text-meta text-muted-foreground">
                       {fmtStubDirection(selection.stub.stub.inCount, selection.stub.stub.outCount)}
                     </span>
                     {selection.stub.stub.roomTitle && selection.stub.stub.roomId !== selection.stub.stub.id && (

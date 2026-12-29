@@ -554,7 +554,7 @@ export function TimewireView({
               setSlice(next)
               animateSliceTo(next === "whole" ? D : Math.min(D, Number(next)))
             }}
-            className="[&_button]:h-7 [&_button]:px-2 [&_button]:text-[11px] sm:[&_button]:px-2.5 sm:[&_button]:text-xs"
+            className="[&_button]:h-7 [&_button]:px-2 [&_button]:text-meta sm:[&_button]:px-2.5 sm:[&_button]:text-xs"
             data-timewire-slice
           >
             <ToggleGroupItem value="whole">Whole cable</ToggleGroupItem>
@@ -579,7 +579,7 @@ export function TimewireView({
             aria-pressed={bondsOn}
             data-timewire-bonds
             className={cn(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors sm:px-2.5 sm:text-xs",
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-meta font-medium transition-colors sm:px-2.5 sm:text-xs",
               bondsOn
                 ? "border-foreground/40 bg-muted/60 text-foreground"
                 : "border-border text-muted-foreground hover:text-foreground",
@@ -600,7 +600,7 @@ export function TimewireView({
             aria-pressed={shieldOn}
             data-timewire-shield
             className={cn(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors sm:px-2.5 sm:text-xs",
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-meta font-medium transition-colors sm:px-2.5 sm:text-xs",
               shieldOn
                 ? "border-foreground/40 bg-muted/60 text-foreground"
                 : "border-border text-muted-foreground hover:text-foreground",
@@ -686,7 +686,7 @@ export function TimewireView({
                   </span>
                 </div>
 
-                <p className="flex items-start gap-1.5 text-[11px] leading-snug text-muted-foreground" data-timewire-missing-note>
+                <p className="flex items-start gap-1.5 text-meta leading-snug text-muted-foreground" data-timewire-missing-note>
                   <Info className="mt-0.5 size-3 shrink-0 opacity-75" />
                   <span>
                     Cross-talk rungs recover links back to Nov 8 and are uniform from Dec 25 onward — earlier gaps reflect
@@ -722,7 +722,7 @@ export function TimewireView({
                       {geom.fiberById.get(hoveredBond.a)?.thread.title ?? `#${hoveredBond.a}`} ⇄{" "}
                       {geom.fiberById.get(hoveredBond.b)?.thread.title ?? `#${hoveredBond.b}`}
                     </span>
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                    <span className="shrink-0 font-mono text-meta text-muted-foreground tabular-nums">
                       {hoveredBond.total} on {formatIsoDay(data.days[hoveredBond.day])}
                     </span>
                   </div>
@@ -736,9 +736,9 @@ export function TimewireView({
                   >
                     <span className="truncate font-medium">{activeFiber.thread.title}</span>
                     {activeFiberGroup && (
-                      <span className="shrink-0 text-[11px] text-muted-foreground">{activeFiberGroup}</span>
+                      <span className="shrink-0 text-meta text-muted-foreground">{activeFiberGroup}</span>
                     )}
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                    <span className="shrink-0 font-mono text-meta text-muted-foreground tabular-nums">
                       {activeFiberCount} on {dayLabel}
                     </span>
                   </button>
@@ -781,19 +781,19 @@ export function TimewireView({
                 data-timewire-stats
               >
                 <div>
-                  <span className="block text-[11px] text-muted-foreground">Day</span>
+                  <span className="block text-meta text-muted-foreground">Day</span>
                   <strong className="block truncate text-lg font-medium tabular-nums">{dayLabel}</strong>
                 </div>
                 <div>
-                  <span className="block text-[11px] text-muted-foreground">Your messages</span>
+                  <span className="block text-meta text-muted-foreground">Your messages</span>
                   <strong className="block truncate text-lg font-medium tabular-nums">{dayUser}</strong>
                 </div>
                 <div>
-                  <span className="block text-[11px] text-muted-foreground">AI worker jobs</span>
+                  <span className="block text-meta text-muted-foreground">AI worker jobs</span>
                   <strong className="block truncate text-lg font-medium tabular-nums">{dayJobs}</strong>
                 </div>
                 <div>
-                  <span className="block text-[11px] text-muted-foreground">Active threads</span>
+                  <span className="block text-meta text-muted-foreground">Active threads</span>
                   <strong className="block truncate text-lg font-medium tabular-nums">
                     {dayThreads}
                     {dayCrossTalk > 0 && (
@@ -804,7 +804,7 @@ export function TimewireView({
                   </strong>
                 </div>
                 <div className="col-span-2 sm:col-span-1">
-                  <span className="block text-[11px] text-muted-foreground">Strand</span>
+                  <span className="block text-meta text-muted-foreground">Strand</span>
                   {activeFiber ? (
                     <button
                       type="button"
@@ -847,7 +847,7 @@ export function TimewireView({
                   className="h-6 min-w-0 flex-1 accent-foreground"
                   data-timewire-scrub
                 />
-                <span className="w-14 shrink-0 text-right font-mono text-[11px] tabular-nums">{dayLabel}</span>
+                <span className="w-14 shrink-0 text-right font-mono text-meta tabular-nums">{dayLabel}</span>
               </div>
 
               {/* Live-morphing geometry & camera sliders (Twist, Turn, Tilt) */}
@@ -869,7 +869,7 @@ export function TimewireView({
                     className="h-6 min-w-0 flex-1 accent-foreground"
                     data-timewire-twist
                   />
-                  <span className="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums">{layPct}%</span>
+                  <span className="w-8 shrink-0 text-right font-mono text-meta tabular-nums">{layPct}%</span>
                 </label>
 
                 <label className="flex items-center gap-2">
@@ -889,7 +889,7 @@ export function TimewireView({
                     className="h-6 min-w-0 flex-1 accent-foreground"
                     data-timewire-turn
                   />
-                  <span className="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums">{yawDeg}°</span>
+                  <span className="w-8 shrink-0 text-right font-mono text-meta tabular-nums">{yawDeg}°</span>
                 </label>
 
                 <label className="flex items-center gap-2">
@@ -909,14 +909,14 @@ export function TimewireView({
                     className="h-6 min-w-0 flex-1 accent-foreground"
                     data-timewire-tilt
                   />
-                  <span className="w-8 shrink-0 text-right font-mono text-[11px] tabular-nums">{pitchDeg}°</span>
+                  <span className="w-8 shrink-0 text-right font-mono text-meta tabular-nums">{pitchDeg}°</span>
                 </label>
               </div>
 
               {/* Server-derived jump moments (zero hardcoded dates) */}
               {moments.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs" data-timewire-milestones>
-                  <span className="mr-1 text-[11px] text-muted-foreground">Moments</span>
+                  <span className="mr-1 text-meta text-muted-foreground">Moments</span>
                   {moments.map((m) => (
                     <button
                       key={`${m.id}-${m.day}`}
@@ -924,7 +924,7 @@ export function TimewireView({
                       onClick={() => jumpToDay(m.day)}
                       aria-pressed={activeDay === m.day}
                       className={cn(
-                        "cursor-pointer rounded-md border px-2 py-1 text-[11px] transition-colors",
+                        "cursor-pointer rounded-md border px-2 py-1 text-meta transition-colors",
                         activeDay === m.day
                           ? "border-foreground/50 bg-muted font-medium text-foreground"
                           : "border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground",
@@ -936,7 +936,7 @@ export function TimewireView({
                 </div>
               )}
 
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-meta text-muted-foreground">
                 Showing {geom.fibers.length} busiest threads of {data.threads.length} across {data.days.length} days ({formatIsoDay(data.days[0])} – {formatIsoDay(data.days[data.days.length - 1])}). Drag to orbit; click any strand or base-pair rung to drill into its interactions in place.
               </p>
             </>
