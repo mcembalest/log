@@ -236,6 +236,9 @@ const boundQuery = (qClean: string, cap: number) => {
 	return `SELECT * FROM (${qClean}) _q LIMIT ${cap + 1}`;
 };
 
+export const tempDirStmt = (dir: string) =>
+	`SET temp_directory = '${dir.replace(/'/g, "''")}';`;
+
 export const sqlTool = ({
 	defaultDb,
 	recordPlan,
@@ -290,7 +293,7 @@ export const sqlTool = ({
 			const jsFiles = new Map<string, string>();
 			const t0 = Date.now();
 			try {
-				const setup: string[] = [];
+				const setup: string[] = [tempDirStmt(dir)];
 				if (db) {
 					setup.push(attachStmt("logdb", db, defaultDb));
 					setup.push("USE logdb;");

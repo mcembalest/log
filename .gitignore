@@ -9,3 +9,4 @@ share/.wrangler/
 share/out/
 
 /installation/
+.tmp/
