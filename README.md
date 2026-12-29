@@ -23,8 +23,6 @@ Main chat is the starting point. Each folder and each file developed in Log has 
 
 Workers are different from threads, and both are driven by a model + harness + plan. A thread can delegate work without losing focus on its own goals. The multiplexer runs work across available machines, with results recorded against the originating work.
 
-![A folder containing other folders and a file thread. Code and diagrams show successive circuits developing four increasingly elaborate versions of the file.](docs/codemode-map.svg)
-
 - [Documentation](https://mcembalest.github.io/log/)
 - [System design](docs/Log.md)
 - [MCP](docs/scoped-mcp.md)
