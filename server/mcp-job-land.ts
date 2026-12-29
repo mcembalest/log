@@ -1,5 +1,5 @@
 // job_land: an owner app lands a finished direct worker job's branch over MCP, so no thread takes a turn to run
-// `rexcel land` (docs/scoped-mcp.md). Only a direct MCP agent job (via "mcp:") that ended DONE.
+// `rexcel land` (docs/scoped-mcp.md). Direct MCP jobs and contained native jobs (check only) that ended DONE.
 //
 //   check  the default. What a land would do: branch, commits, files, the repo's check, conflicts with main. Changes
 //          nothing.
@@ -20,10 +20,10 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { landJob } from "../workers/jobs-worktree.ts";
+import { branchOf, landJob } from "../workers/jobs-worktree.ts";
 import { openStore } from "../workers/jobs-store.ts";
-import { drop, git as sgit } from "../workers/safegit.ts";
-import { redact } from "./mcp-jobs.ts";
+import { drop, git as sgit, jobGitDir } from "../workers/safegit.ts";
+import { directJobOrigin, redact } from "./mcp-jobs.ts";
 import { repoSlugFromRemote, type JobPrReceipt } from "./pr-reconcile.ts";
 
 const execFileAsync = promisify(execFile);
@@ -149,12 +149,17 @@ export function landMcpJob(ctx: JobLandContext, a: JobLandInput): Promise<Record
 async function landOne(ctx: JobLandContext, a: JobLandInput): Promise<Record<string, unknown>> {
 	const store = openStore(ctx.home);
 	const job = store.read(a.id);
-	// Like job_receipt: any owner app may land any direct MCP agent job by its ID; nothing else is visible.
-	if (!job || job.runner !== "structured" || job.kind !== "agent" || !String(job.via ?? "").startsWith("mcp:")) return deny("unknown_job");
+	const origin = job && directJobOrigin(job, a.id);
+	if (!origin) return deny("unknown_job");
 	if (job.end === undefined || job.outcome !== "DONE") return deny("job_not_done");
 	if (job.data || !job.repo || !job.branch) return deny("job_has_no_branch");
-	const remotes = remotesOf(job.repo);
 	const mode = a.mode ?? "check";
+	if (origin === "thread") {
+		if (mode !== "check") return deny("native_check_only");
+		// Never fall back to the host repository's branch for a native contained job.
+		if (job.branch !== branchOf(a.id) || job.gitDir !== jobGitDir(ctx.home, a.id)) return deny("unknown_job");
+	}
+	const remotes = remotesOf(job.repo);
 	const base = { id: job.id, mode, branch: job.branch };
 	if (job.pr) return { ...base, replayed: true, pr: prOf(job.pr) };
 	if (job.landed) return { ...base, replayed: true, landed: { commit: job.landed.commit, onto: job.landed.onto, commits: job.landed.count ?? 0 } };

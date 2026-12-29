@@ -321,7 +321,7 @@ export const sys1Description = defineExtension({
 
 // Records the out-of-context output size of every nested codemode tool call (`api.caller === "tools"`)
 // so the Context-Boundary Execution Strip shows exact out -> in byte compression even after pi-durable prunes temp docs.
-const METERED_TOOLS = ["read", "write", "edit", "bash", "history", "memory", "standing", "keys", "todo", "artifact", "sql", "tracepress", "llm_query", "pi.codemode.models.classify"];
+const METERED_TOOLS = ["read", "write", "edit", "bash", "history", "memory", "standing", "keys", "todo", "job_submit", "artifact", "sql", "tracepress", "llm_query", "pi.codemode.models.classify"];
 export const codemodeMeter = (
 	record: (nestedCallId: string, outBytes: number) => void,
 	recordSys1?: (nestedCallId: string, result: unknown) => void,

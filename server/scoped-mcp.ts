@@ -316,7 +316,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		adminTool("job_control", "Attributed worker job control (stop or reply; no shell execution or secrets).",
 			z.strictObject({ id: z.string().min(1).max(64), action: z.enum(["stop", "reply"]), text: z.string().max(2000).optional() }),
 			(a, g) => adminJobControl(g.app, a, (c as any).mcpJobRunner));
-		adminTool("job_receipt", "Read a direct worker job by ID, or one this app submitted by nonce: its state (admitted, queued, running, asking or completed), outcome, times, and what the agent reported (unverified). Starts no turn.",
+		adminTool("job_receipt", "Read a direct MCP or contained native thread job by exact ID, or one this app submitted by nonce: its state (admitted, queued, running, asking or completed), outcome, times, and what the agent reported (unverified). Starts no turn.",
 			jobReceiptInput, (a, g) => {
 				if (!g.jobs) throw Error("Unauthorized");
 				return readReceipt(c.home, g.app, a);
@@ -343,7 +343,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 				}, a);
 			});
 		adminTool("job_land",
-			"Land a direct worker job that ended DONE, with no thread turn. mode check (the default) reports its branch, commits, files, the repo's check and any conflict with main, and changes nothing. mode pr publishes to the repo's GitHub remote, which may be public: it pushes the branch rebased onto main and opens a pull request, returning its URL; it never merges or deploys. It refuses a repo check that did not pass unless unverified is true. mode land fast-forwards main, only in a repo with no remote. A second call returns the same pull request.",
+			"Inspect a finished direct job (DONE). Contained native thread jobs support check only. For direct MCP jobs, mode check (the default) reports its branch, commits, files, the repo's check and any conflict with main, and changes nothing. mode pr publishes to the repo's GitHub remote, which may be public: it pushes the branch rebased onto main and opens a pull request, returning its URL; it never merges or deploys. It refuses a repo check that did not pass unless unverified is true. mode land fast-forwards main, only in a repo with no remote. A second call returns the same pull request.",
 			jobLandInput, (a, g) => {
 				const authorize = () => {
 					const now = auth();

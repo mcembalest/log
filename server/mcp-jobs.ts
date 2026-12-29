@@ -1,5 +1,5 @@
-// Direct worker jobs over MCP: job_submit admits one agent job, job_receipt reads one. No thread turn to
-// start one, and none when it ends unless the caller asked (notify).
+// Direct contained workers for native threads and MCP apps. No additional thread turn to
+// start a job. The caller selects how it reports completion (notify).
 //
 // Nothing here schedules or launches. startRun (workers/runner.ts) checks the host, the model's sign-in and who pays,
 // and registers the job in log.sqlite's runs; the runner's own admission starts it when its upstream jobs, memory, disk
@@ -17,6 +17,7 @@ import { WORKER_MODELS } from "../harness/model-catalog.ts";
 import { isGeminiWorkerModel } from "../harness/drivers.ts";
 import type { TodoItem, TodosDoc } from "../todos/todos.ts";
 import { toplevel } from "../workers/jobs-lifecycle.ts";
+import { containerName } from "../workers/jobs-shared.ts";
 import { dataCwd } from "../workers/jobs-worktree.ts";
 import { JOB_NOTIFY } from "../workers/job-notify.ts";
 import { kickSoon, startRun, waitingReason, type RunRecord } from "../workers/runner.ts";
@@ -37,11 +38,13 @@ export const jobsGrant = z.strictObject({
 });
 export type JobsGrant = z.infer<typeof jobsGrant>;
 
+export const logWorkspace = () => process.env.LOG_REPO ?? placePath("log");
+
 /** The owner's capabilities follow the owner tier, not the client name or a second opt-in.
  * The workspace is an installation-owned named place, never a caller-supplied path.
  * Payer choice remains explicit per job; the runner checks credentials, limits and containment. */
 export function ownerJobsGrant(): JobsGrant {
-	return { workspaces: { log: process.env.LOG_REPO ?? placePath("log") }, accounts: ["ap", "personal"] };
+	return { workspaces: { log: logWorkspace() }, accounts: ["ap", "personal"] };
 }
 
 export const jobSubmit = z.strictObject({
@@ -87,7 +90,8 @@ export const redact = (s: string): string =>
 
 const viaOf = (app: string): string => `mcp:${app}`;
 /** One key per app and nonce, whichever thread it names. */
-export const jobKey = (app: string, n: string): string => `mcp.${app}.${createHash("sha256").update(n).digest("hex").slice(0, 32)}`;
+export const jobKey = (app: string, n: string): string => requestKey(`mcp.${app}`, n);
+const requestKey = (scope: string, n: string) => `${scope}.${createHash("sha256").update(n).digest("hex").slice(0, 32)}`;
 const digestOf = (a: JobSubmit): string =>
 	createHash("sha256").update(JSON.stringify([a.thread, a.todo, a.workspace, a.task, a.model, a.account, a.host?.toLowerCase() ?? null, [...new Set(a.after ?? [])].sort(), a.notify, ...(a.parallel ? ["parallel"] : [])])).digest("hex");
 
@@ -131,12 +135,11 @@ export function receiptOf(job: RunRecord, home: string, extra: { replayed?: bool
 }
 export type JobReceipt = ReturnType<typeof receiptOf>;
 
-export interface JobContext {
+export type JobContext = ({ app: string; nativeThread?: never } | { nativeThread: number; app?: never }) & {
 	home: string;
-	app: string;
 	root: number;
-	/** The app's current grant and live threads. Read again after every wait, so a revocation always wins. */
-	authorize: () => { jobs: JobsGrant; live: (thread: number) => boolean };
+	/** The caller's current grant and live threads. Read again after every wait, so a revocation always wins. */
+	authorize: () => { jobs: JobsGrant; live: (thread: number) => boolean; checkAdmission?: () => void };
 	todos: () => Promise<Partial<TodosDoc> | undefined>;
 	start?: typeof startRun;
 	kick?: typeof kickSoon;
@@ -165,31 +168,38 @@ function workspacePath(grant: JobsGrant, name: string): string {
 	return path;
 }
 
-const keyed = (ctx: JobContext, a: JobSubmit): JobReceipt | undefined => {
-	const prior = findKeyedRun(jobKey(ctx.app, a.nonce), ctx.home) as RunRecord | undefined;
+const keyed = (ctx: JobContext, a: JobSubmit, key: string): JobReceipt | undefined => {
+	const prior = findKeyedRun(key, ctx.home) as RunRecord | undefined;
 	if (!prior) return undefined;
+	if (ctx.nativeThread !== undefined && directJobOrigin(prior, prior.id) !== "thread") return deny("unknown_job");
 	if (prior.requestDigest !== digestOf(a)) throw new Error(`conflict: nonce already names different work (${prior.id})`);
 	return receiptOf(prior, ctx.home, { replayed: true, nonce: a.nonce });
 };
 
 export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobReceipt> {
-	ctx.authorize();
+	const initial = ctx.authorize();
+	const native = ctx.nativeThread !== undefined;
+	if (native && (ctx.nativeThread !== a.thread || !a.todo || a.base === undefined)) deny("invalid_thread_job");
+	const key = native ? requestKey(`thread.${ctx.nativeThread}`, a.nonce) : jobKey(ctx.app, a.nonce);
+	const via = native ? `thread:${ctx.nativeThread}` : viaOf(ctx.app);
+	const source = native ? "Log" : `MCP app ${ctx.app}`;
 	// A retry gets its first receipt back, even once the todo has moved on.
-	const again = keyed(ctx, a);
+	const again = keyed(ctx, a, key);
 	if (again) return again;
+	initial.checkAdmission?.();
 	if (SECRET.test(a.task)) deny("task_has_a_secret");
 	if (HOST_PATH.test(a.task)) deny("task_has_a_host_path");
 	const { todo, base } = a;
 	const doc = todo === undefined ? undefined : await ctx.todos();
 	// No waits from here to the registration.
-	const { jobs, live } = ctx.authorize();
-	const raced = keyed(ctx, a);
+	const { jobs, live, checkAdmission } = ctx.authorize();
+	const raced = keyed(ctx, a, key);
 	if (raced) return raced;
+	checkAdmission?.();
 	if (a.thread !== undefined && !live(a.thread)) deny("unknown_thread");
 	const item = todo === undefined || base === undefined ? undefined : checkTodo(doc, { ...a, todo, base }, ctx.root);
 	if (!jobs.accounts.includes(a.account)) deny("account_not_allowed");
 	const cwd = workspacePath(jobs, a.workspace);
-	const via = viaOf(ctx.app);
 	// Owner clients can coordinate existing jobs throughout Log.
 	for (const id of a.after ?? []) {
 		const up = readRun(id, ctx.home)?.record as RunRecord | undefined;
@@ -202,7 +212,7 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 			cwd,
 			kind: "agent",
 			// The first line says whose words these are, and keeps a task from opening with a slash command.
-			prompt: `[Task from MCP app ${ctx.app}, not the user.${todo === undefined ? "" : ` Todo: ${todo}.`}${a.thread === undefined ? "" : ` Thread: ${a.thread}.`}]\n${a.task}`,
+			prompt: `[Task from ${source}, not the user.${todo === undefined ? "" : ` Todo: ${todo}.`}${a.thread === undefined ? "" : ` Thread: ${a.thread}.`}]\n${a.task}`,
 			name: (item?.text ?? a.task).replace(/\s+/g, " ").slice(0, 40),
 			model: a.model,
 			account: a.account,
@@ -211,7 +221,7 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 			notify: a.notify,
 			...(a.host && { host: a.host }),
 			...(a.after?.length && { dependsOn: a.after }),
-			requestKey: jobKey(ctx.app, a.nonce),
+			requestKey: key,
 			requestDigest: digestOf(a),
 			via,
 			workspace: a.workspace,
@@ -230,11 +240,24 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 	return receiptOf(job, ctx.home, { replayed: false, nonce: a.nonce });
 }
 
+// The nonce namespace, origin and owner must agree. A thread tag alone does not make a direct job.
+export function directJobOrigin(job: RunRecord, id: string): "mcp" | "thread" | undefined {
+	if (job.runner !== "structured" || job.kind !== "agent" || typeof job.via !== "string") return;
+	if (job.via.startsWith("mcp:")) return job.requestKey?.startsWith("thread.") ? undefined : "mcp";
+	const from = job.from;
+	if (job.id !== id || !JOB_ID.test(id) || typeof from !== "string" || !/^[1-9]\d*$/.test(from) ||
+		!Number.isSafeInteger(Number(from)) || job.via !== `thread:${from}`) return;
+	if (job.workspace !== "log" || typeof job.todo !== "string" || !job.todo || job.data || job.cmd !== undefined || job.contained?.name !== containerName(id) ||
+		!job.contained?.image || typeof job.requestKey !== "string" || typeof job.requestDigest !== "string" ||
+		!/^[a-f0-9]{64}$/.test(job.requestDigest)) return;
+	const key = /^thread\.(\d+)\.[a-f0-9]{32}$/.exec(job.requestKey);
+	if (key?.[1] === from) return "thread";
+}
+
 export function readReceipt(home: string, app: string, a: z.output<typeof jobReceiptInput>): JobReceipt {
 	const job = (a.nonce !== undefined ? findKeyedRun(jobKey(app, a.nonce), home) : readRun(a.id!, home)?.record) as RunRecord | undefined;
-	// An owner can follow any direct MCP agent job by its ID; nonces still belong to the submitting app.
-	// Reject shell jobs and unrecognized/forged records.
-	if (!job || job.runner !== "structured" || job.kind !== "agent" || !job.via?.startsWith("mcp:") ||
+	// Only exact IDs cross origin boundaries. A nonce still belongs to the submitting app.
+	if (!job || !directJobOrigin(job, a.id ?? job.id) ||
 		(a.nonce !== undefined && job.via !== viaOf(app))) return deny("unknown_job");
 	return receiptOf(job, home, { ...(a.nonce && { nonce: a.nonce }) });
 }
