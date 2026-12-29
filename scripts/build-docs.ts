@@ -5,7 +5,7 @@
 // Every reference section is derived directly from live code so the docs never drift:
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
 //   - Models & Workers:   `harness/model-catalog.ts` (MODELS, WORKER_MODELS)
-//   - Module Reference:   leading docstrings (`// ...`) and exported symbols across the core directories
+//   - Source index:       file paths across the documented source directories; no inferred API from comments
 //   - Thread diagram:     `web/src/components/teach/thread-map.svg`, compiled from thread-map.template.svg
 //   - Colors and fonts:   `scripts/docs/theme.ts`, for the page and both generated pictures; code colors from
 //                         web/src/index.css (`scripts/docs/highlight.ts`); icons from `scripts/docs/icons.ts`
@@ -45,10 +45,14 @@ const ROOT = resolve(import.meta.dirname, "..");
 const NO_HOME = join(ROOT, "docs", ".no-private-home");
 for (const k of ["HOME", "LOG_HOME", "REXCEL_HOME", "LOG_INSTANCE"]) process.env[k] = NO_HOME;
 const { GROUPS, PLUGIN_OPTIONS, SCHEMA } = await import("../server/config.ts");
+const { mcpToolReference } = await import("../server/scoped-mcp.ts");
+const mcpProfiles = await mcpToolReference();
+const { codemodeReference } = await import("./docs/codemode-reference.ts");
+const nativeTools = codemodeReference();
 const { MODELS, WORKER_MODELS } = await import("../harness/model-catalog.ts");
 const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import("./docs/capabilities.ts");
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
-const { llmsProblems, renderLlms } = await import("./docs/llms.ts");
+const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
 const { GENERATED_DOCS } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
 const { icon, iconCss } = await import("./docs/icons.ts");
@@ -100,6 +104,11 @@ const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 		title: "Explorer & Topos",
 		dir: "explorer",
 	},
+	{
+		id: "ref",
+		title: "Files & Library",
+		dir: "ref",
+	},
 ];
 
 const EXCLUDE_FILES = new Set([
@@ -130,40 +139,17 @@ const sanitizeDoc = (raw: string): string => {
 		.replace(/\s+·\s+/g, ", ");
 };
 
-interface ModuleDoc {
-	path: string;
-	doc: string;
-	exports: string[];
-}
-
-const extractModule = (absPath: string): ModuleDoc | undefined => {
-	const rel = relative(ROOT, absPath);
-	if (EXCLUDE_FILES.has(rel) || rel.endsWith(".test.ts") || rel.endsWith(".test.mjs")) return undefined;
-	const src = readFileSync(absPath, "utf8");
-	// Read just the leading comment block before scanning for exports.
-	const docLines: string[] = [];
-	for (const match of src.matchAll(/^.*$/gm)) {
-		const line = match[0];
-		if (match.index === 0 && line.startsWith("#!")) continue;
-		if (line.startsWith("//")) docLines.push(line.replace(/^\/\/\s?/, ""));
-		else if (docLines.length || line.trim()) break;
-	}
-	const doc = sanitizeDoc(docLines.join("\n").trim());
-	if (!doc) return undefined;
-	const exports = [
-		...src.matchAll(/^export\s+(?:async\s+)?(?:const|function|class|type|interface)\s+([A-Za-z0-9_]+)/gm),
-	].map((m) => m[1]);
-	return { path: rel, doc, exports: [...new Set(exports)] };
-};
+interface ModuleDoc { path: string }
 
 const collectModules = (dir: string): ModuleDoc[] => {
 	const full = join(ROOT, dir);
 	if (!existsSync(full)) return [];
-	return readdirSync(full)
-		.filter((f) => /\.(ts|mjs)$/.test(f) && !f.endsWith(".test.ts"))
+	return readdirSync(full, { withFileTypes: true })
+		.filter((f) => f.isFile() && /\.(ts|mjs)$/.test(f.name) && !/\.test\.(ts|mjs)$/.test(f.name))
+		.map((f) => dir + "/" + f.name)
+		.filter((path) => !EXCLUDE_FILES.has(path))
 		.sort()
-		.map((f) => extractModule(join(full, f)))
-		.filter((x): x is ModuleDoc => Boolean(x));
+		.map((path) => ({ path }));
 };
 
 const repo = "https://github.com/mcembalest/log";
@@ -198,6 +184,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"introduction",
 		"system-map",
 		"quickstart",
+		"running-your-own",
+		"history-memory-library",
+		"api-reference",
+		"mcp-reference",
+		"codemode-reference",
 		"architecture",
 		"codemode",
 		"activity",
@@ -256,24 +247,24 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		if (!lines.length) throw new Error("Expected prose paragraph in " + (md === design ? "docs/Log.md" : "README.md") + " under ## " + name);
 		return lines;
 	}
-	const prose = (text: string, lead = false) => {
-		const raw = required(text, "author prose");
+	const passageSpan = (raw: string) => {
 		const { passage: p } = proseProvenance(raw);
-		const cls = lead ? "lead prose" : "prose";
-		const attr = p ? ` data-passage="${esc(p.id)}"` : "";
-		return `<p class="${cls}"${attr}>${esc(raw)}</p>`;
+		return p ? `<span data-passage="${esc(p.id)}">${esc(raw)}</span>` : esc(raw);
 	};
+	const prose = (text: string, lead = false) =>
+		`<p class="${lead ? "lead prose" : "prose"}">${authorParts(required(text, "author prose")).map(passageSpan).join(" ")}</p>`;
 	const passage = (name: string) =>
 		paragraphs(design, name)
 			.map((text) => prose(text))
 			.join("\n");
-	const [intro, ...openingAndDiagram] = readme
+	const openingAndDiagram = readme
 		.split(/^## /m)[0]
 		.replace(/^# Log\s+/, "")
 		.trim()
 		.split(/\n\n+/);
 	const diagram = openingAndDiagram.pop();
-	const opening = openingAndDiagram;
+	const intro = readmeSummary(readme);
+	const opening = openingAndDiagram.join("\n\n").slice(intro.length).trim();
 	const alt = required(
 		diagram?.match(/^!\[(.+)\]\(web\/src\/components\/teach\/thread-map\.svg\)$/)?.[1]
 			?? diagram?.match(/<img\s+[^>]*alt="([^"]+)"[^>]*src="web\/src\/components\/teach\/thread-map\.svg"/)?.[1]
@@ -289,38 +280,20 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const mapDims = mapVb ? ` width="${mapVb[1]}" height="${mapVb[2]}"` : "";
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
 	const codemodeMapRef = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="codemode-map.svg"${mapDims}></figure>`;
-	const threads = opening.map((text) => prose(text)).join("\n");
-	required(threads, "README opening prose");
+	const threads = authorParts(required(opening, "README opening prose")).map(passageSpan).join(" ");
 	const [rooms] = paragraphs(readme, "How it works");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
-	const [roomsIntro, roomsPrinciples, roomsOuter, roomsFilesystem, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
-	const [harnessTension, proactiveGoal, hiddenDetail, ...goalProse] = paragraphs(design, "Work and decisions");
-	const [configDesign, pluginMindset, ...designProse] = paragraphs(design, "Configuration and extensions");
-	required(roomsIntro, "docs/Log.md — opening paragraph under ## Rooms and threads");
-	required(roomsFilesystem, "docs/Log.md — filesystem paragraph under ## Rooms and threads");
-	required(harnessTension, "docs/Log.md — harness tension under ## Work and decisions");
-	required(proactiveGoal, "docs/Log.md — proactive goal under ## Work and decisions");
-	required(hiddenDetail, "docs/Log.md — hidden detail under ## Work and decisions");
-	required(configDesign, "docs/Log.md — config design under ## Configuration and extensions");
-	required(pluginMindset, "docs/Log.md — plugin mindset under ## Configuration and extensions");
+	const [roomsOuter, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
+	const [harnessTension, ...goalProse] = paragraphs(design, "Work and decisions");
+	required(roomsOuter, "docs/Log.md — room hierarchy");
+	required(roomsSingle, "docs/Log.md — artifact scope");
+	required(roomsMail, "docs/Log.md — thread communication");
+	required(harnessTension, "docs/Log.md — harness tension");
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
-	const primitivesRaw = section(readme, "Primitives").trim();
-	const primitiveItems = primitivesRaw
-		.split("\n")
-		.map((l) => l.trim())
-		.filter((l) => l.startsWith("- "))
-		.map((l) =>
-			esc(l.slice(2)).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"),
-		);
-	const primitivesList = primitiveItems.length ? `<ul>${primitiveItems.map((i) => `<li>${i}</li>`).join("")}</ul>` : "";
-	const primitivesProse = paragraphs(readme, "Primitives")
-		.map((p) => prose(p))
-		.join("\n");
-	const primitivesHtml = [primitivesList, primitivesProse].filter(Boolean).join("\n");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
 	const linked = (line: string) => esc(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
 	const runtimeSection = section(design, "Running your own");
@@ -350,43 +323,51 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		)?.[1],
 		"Code Mode test",
 	).replace(/^\t\t/gm, "");
+
+	const mcpTools = new Map<string, Map<string, { tool: (typeof mcpProfiles)[number]["tools"][number]; profiles: string[] }>>();
+	for (const profile of mcpProfiles) for (const tool of profile.tools) {
+		const variants = mcpTools.get(tool.name) ?? new Map();
+		const key = JSON.stringify(tool);
+		const variant = variants.get(key) ?? { tool, profiles: [] };
+		variant.profiles.push(profile.label);
+		variants.set(key, variant); mcpTools.set(tool.name, variants);
+	}
+	const mcpReference = [...mcpTools].sort(([a], [b]) => a.localeCompare(b, "en")).map(([name, variants]) =>
+		`<article>${heading("mcp-" + name, name)}${[...variants.values()].map(({tool, profiles}, i) =>
+			`<p>${esc(tool.description ?? "")}</p><p class="meta">${esc(profiles.join(", "))}${tool.annotations?.readOnlyHint === true ? " — Read-only" : ""}</p><details><summary>Input schema</summary>${block("JSON Schema", JSON.stringify(tool.inputSchema, null, 2))}</details>${tool.outputSchema ? `<details><summary>Result schema</summary>${block("JSON Schema", JSON.stringify(tool.outputSchema, null, 2))}</details>` : ""}`
+		).join("")}</article>`).join("");
 	const count = systems.reduce((sum, s) => sum + s.modules.length, 0);
 	page(
 		start,
 		"introduction",
 		"Introduction",
 		`
- <p class="lead">${esc(required(intro, "README introduction"))}</p>
- ${threads}
+ <p class="lead prose">${esc(required(intro, "README introduction"))} ${threads}</p>
  ${map}
+ ${heading("quickstart", "Quickstart")}
+ <p>${linked(quick.split("\n")[0])}</p>
+ <span id="install"></span>
+ ${block("Terminal", setup)}
+ <p id="open">${linked(quick.split("\n").at(-1)!)}</p>
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
  ${codemodeMap}
- ${heading("primitives", "Primitives")}
- ${primitivesHtml}`,
+ <span id="primitives"></span>`,
 		"README.md",
 	);
 	page(
 		start,
-		"system-map",
-		"System map",
+		"running-your-own",
+		"Connecting accounts and devices",
 		`
- ${wholeFigure(repo)}
- ${renderSystemMapTable(knownAnchors)}
- ${source("scripts/docs/capabilities.ts")}`,
-		"scripts/docs/capabilities.ts",
-	);
-	page(
-		start,
-		"quickstart",
-		"Quickstart",
-		`
- <p class="lead">${linked(quick.split("\n")[0])}</p>
- ${heading("install", "Install and run")}
- ${block("Terminal", setup)}
- ${heading("open", "Open Log")}
- <p>${linked(quick.split("\n").at(-1)!)}</p>
- ${heading("runtime", "Running your own")}
+ ${heading("accounts", "Accounts and models")}
+ ${related(`<a href="${repo}/blob/main/docs/account-routing.md">Account routing</a>`, `<a href="#cfg-threads">Thread configuration</a>`, `<a href="#cfg-workers">Worker configuration</a>`)}
+ ${heading("thread-models", "Thread models")}
+ ${related(`<a href="#threads.model">${esc(sanitizeDoc(GROUPS.threads.help))}</a>`, `<a href="#cfg-backup">${esc(GROUPS.backup.label)}</a>`)}
+ <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
+ ${heading("runtime", "Devices and access")}
+ <p><a href="#quickstart">Quickstart</a></p>
+ ${related(`<a href="${repo}/blob/main/docs/instances.md">Instances</a>`, `<a href="${repo}/blob/main/docs/scoped-mcp.md">MCP</a>`)}
  ${runtimeLead ? `<p>${esc(runtimeLead)}</p>` : ""}
  <table><tbody>${runtime}</tbody></table>
  ${deepFig(
@@ -401,31 +382,35 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	page(
 		guides,
 		"architecture",
-		"Architecture",
+		"Chat, threads and files",
 		`
- ${prose(roomsIntro, true)}
- ${prose(roomsPrinciples)}
  ${heading("rooms", "Rooms and threads")}
  ${prose(roomsOuter)}
- ${prose(roomsFilesystem)}
  ${prose(roomsSingle)}
  <span id="view-room-artifact"></span>
  ${teachFigure(teachFig.artifacts, "artifacts", repo, "One home room per artifact; references and flags cross the room tree.")}
  ${heading("thread-map", "How threads work together")}
  ${prose(roomsMail)}
- <span id="view-thread-worker"></span>
- ${teachFigure(teachFig.workers, "workers", repo, "Threads dispatch contained jobs and land verified commits on main.")}
- ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "Written, started, contained, recorded, reported back, landed."))}
+ <span id="activity"></span>
+ ${heading("mute", "Global activity")}
+ <p class="prose">${esc(sanitizeDoc(GROUPS.activity.help))}</p>
+ ${related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>')}
+ ${heading("decisions", "Work and decisions")}
+ ${goalProse.map((text) => prose(text)).join("\n")}
+ ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
+		"docs/Log.md",
+	);
+	page(
+		guides,
+		"history-memory-library",
+		"Context, memory and library",
+		`
  ${heading("history", "History and memory")}
  ${passage("History and memory")}
  <span id="view-pi-vs-durable"></span>
  ${teachFigure(teachFig.message, "message", repo, "Durable turn execution: recall, tools, mail, and streamed reply over log.sqlite.")}
  ${deepFig("What enters a turn from log.sqlite", teachFigure(teachFig.memory, "memory", repo, "Rows of log.sqlite assembled into each turn and updated by the thread."))}
- ${heading("decisions", "Work and decisions")}
- ${prose(harnessTension)}
- ${prose(hiddenDetail)}
- ${goalProse.map((text) => prose(text)).join("\n")}
- ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
+ ${related(`<a href="#mod-memory">Memory &amp; Standing</a>`, `<a href="#mod-ref">Files and library</a>`)}`,
 		"docs/Log.md",
 	);
 	page(
@@ -464,29 +449,13 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	);
 	page(
 		guides,
-		"activity",
-		"Activity and plugins",
-		`
- ${prose(proactiveGoal, true)}
- ${heading("mute", "Global activity")}
- <p class="prose">${esc(sanitizeDoc(GROUPS.activity.help))}</p>
- ${related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>')}
- ${heading("plugins", "Plugins")}
- ${prose(pluginMindset)}
- ${designProse.map((text) => prose(text)).join("\n")}
- <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
- <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>`,
-		"server/activity.ts",
-	);
-	page(
-		guides,
 		"models",
-		"Models and workers",
+		"Workers and the multiplexer",
 		`
  ${prose(harnessTension, true)}
- ${heading("thread-models", "Thread models")}
- ${related(`<a href="#threads.model">${esc(sanitizeDoc(GROUPS.threads.help))}</a>`, `<a href="#cfg-backup">${esc(GROUPS.backup.label)}</a>`)}
- <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
+ <span id="view-thread-worker"></span>
+ ${teachFigure(teachFig.workers, "workers", repo, "Threads dispatch contained jobs and land verified commits on main.")}
+ ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "Written, started, contained, recorded, reported back, landed."))}
  ${heading("worker-models", "Worker and nightly models")}
  ${related(`<a href="#cfg-workers">${esc(GROUPS.workers.label)}</a>`, `<a href="#cfg-nightly">${esc(GROUPS.nightly.label)}</a>`)}
  <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>
@@ -496,16 +465,60 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	page(
 		config,
 		"config-reference",
-		"Configuration reference",
+		"Configuration",
 		`
  <p class="lead"><code>config.json</code>: ${entries.length} settings</p>
- ${prose(configDesign)}
+ ${passage("Configuration and extensions")}
  ${heading("manage", "Manage versions")}
  ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
+ ${heading("plugins", "Plugins")}
+ <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
+ <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>
  ${heading("settings", "Settings by group")}
  <div class="links">${groups.map((g) => `<a href="#cfg-${g}">${esc(GROUPS[g].label)}<span>${esc(sanitizeDoc(GROUPS[g].help))}</span></a>`).join("")}</div>`,
 		"server/config.ts",
+	);
+	page(
+		modules,
+		"api-reference",
+		"API Reference",
+		`
+ <div class="links"><a href="#mcp-reference">MCP tools</a><a href="#codemode-reference">Native thread and Code Mode tools</a><a href="${repo}/blob/main/docs/scoped-mcp.md">MCP setup and events</a><a href="#system-map">System map</a><a href="${repo}/blob/main/log.ts">HTTP handlers (source)</a><a href="#settings">Configuration schema</a><a href="#module-reference">Source modules</a><a href="${repo}/blob/main/docs/mcp-gateway.md">MCP gateway</a><a href="${repo}/blob/main/docs/mcp-tsnet-edge.md">MCP tsnet edge</a></div>`,
+		"docs/scoped-mcp.md",
+	);
+	page(
+		modules,
+		"mcp-reference",
+		"MCP tools",
+		`
+ <p class="lead">${mcpTools.size} tools from SDK discovery under synthetic grants</p>
+ <p>Availability depends on the authenticated grant and enabled features. These input schemas are emitted by <code>tools/list</code>; additional authorization and cross-field validation run on the server. Result schemas appear only where declared.</p>
+ ${related(`<a href="${repo}/blob/main/docs/scoped-mcp.md">Setup, permissions and events</a>`)}
+ ${mcpReference}
+ ${source("server/scoped-mcp.ts")}`,
+		"server/scoped-mcp.ts",
+	);
+	page(
+		modules,
+		"codemode-reference",
+		"Native thread and Code Mode tools",
+		`
+ <p class="lead">${nativeTools.length} built-in tool definitions</p>
+ <p>Defined by Log and Pi Durable; a thread's available tools vary with its harness, policy, and installed plugins. These are native tool schemas, not MCP or HTTP endpoints.</p>
+ ${related(`<a href="#codemode">Code Mode</a>`, `<a href="${repo}/blob/main/harness/core-tools.ts">Core tools</a>`)}
+ ${nativeTools.map(t => `<article>${heading("native-" + t.name, t.name)}${t.description ? `<p>${inline(noMiddot(t.description))}</p>` : ""}${t.callers ? `<p class="meta">${esc(t.callers.join(", "))}</p>` : ""}<details><summary>Input schema</summary>${block("JSON Schema", JSON.stringify(t.parameters, null, 2))}</details>${t.structuredOutputSchema ? `<details><summary>Result schema</summary>${block("JSON Schema", JSON.stringify(t.structuredOutputSchema, null, 2))}</details>` : ""}</article>`).join("")}`,
+		"harness/core-tools.ts",
+	);
+	page(
+		modules,
+		"system-map",
+		"System map",
+		`
+ ${wholeFigure(repo)}
+ ${renderSystemMapTable(knownAnchors)}
+ ${source("scripts/docs/capabilities.ts")}`,
+		"scripts/docs/capabilities.ts",
 	);
 	for (const g of groups) {
 		page(
@@ -520,13 +533,12 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
    ${heading(key, key)}
    <p>${inline(sanitizeDoc(f.help))}</p>
    <div class="meta">Type <code>${esc(f.type)}</code> Default <code>${esc(JSON.stringify(f.default))}</code>${"applies" in f && f.applies === "restart" ? " <strong>Restart required</strong>" : ""}</div>
-   ${
-			"options" in f
-				? `<div class="meta">Options ${Object.keys(f.options)
-						.map((o) => `<code>${esc(o)}</code>`)
-						.join(" ")}</div>`
-				: ""
-		}
+   ${"min" in f ? `<div class="meta">Range <code>${f.min}</code> to <code>${f.max}</code>${"unit" in f && f.unit ? ` <code>${esc(f.unit)}</code>` : ""}${"step" in f && f.step !== undefined ? ` (UI step <code>${f.step}</code>)` : ""}</div>` : ""}
+   ${f.type === "text" ? `<div class="meta">Maximum length <code>${"max" in f && f.max ? f.max : 500}</code>${"match" in f && f.match ? ` Pattern (non-empty) <code>${esc(String(f.match))}</code>` : ""}${"problem" in f ? ` <a href="${repo}/blob/main/server/config.ts">Custom validation</a>` : ""}</div>` : ""}
+   ${"options" in f ? `<dl class="meta">${Object.entries(f.options).map(([key, label]) => `<dt><code>${esc(key)}</code></dt><dd>${esc(String(label))}</dd>`).join("")}</dl>` : ""}
+   ${f.type === "list" ? `<div class="meta">${"ordered" in f && f.ordered ? "Ordered" : "Schema order"}; unique choices</div>` : ""}
+   ${f.type === "ids" ? '<div class="meta">Positive integer IDs; deduplicated and sorted</div>' : ""}
+   ${f.type === "time" ? '<div class="meta">24-hour time <code>HH:MM</code></div>' : ""}
    </article>`,
 					)
 					.join("\n"),
@@ -536,8 +548,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	page(
 		modules,
 		"module-reference",
-		"Module reference",
-		`<p class="lead">${count} modules in ${systems.length} subsystems</p>
+		"Source index",
+		`<p class="lead">${count} source files in ${systems.length} subsystems</p>
  <div class="links">${systems.map((s) => `<a href="#mod-${s.id}">${esc(s.title)}<span>${s.modules.length} modules in <code>${esc(s.dir)}/</code></span></a>`).join("")}</div>`,
 	);
 	for (const s of systems) {
@@ -545,28 +557,18 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 			modules,
 			"mod-" + s.id,
 			s.title,
-			`<p class="lead">${s.modules.length} modules in <code>${esc(s.dir)}/</code></p>` +
-				s.modules
-					.map(
-						(m) => `<article>
-  ${heading(m.path, m.path)}
-  <p>${inline(m.doc).replace(/\n\n+/g, "</p><p>")}</p>
-  ${m.exports.length ? `<details><summary>Exports (${m.exports.length})</summary>${m.exports.map((e) => `<code>${esc(e)}</code>`).join(" ")}</details>` : ""}
-  ${source(m.path)}</article>`,
-					)
-					.join("\n"),
+			`<p class="lead">${s.modules.length} source files in <code>${esc(s.dir)}/</code></p>
+ <table data-group="source"><thead><tr><th>File</th><th>Source</th></tr></thead><tbody>${s.modules.map((m) => `<tr id="${esc(m.path)}"><td><code>${esc(m.path)}</code></td><td>${source(m.path)}</td></tr>`).join("")}</tbody></table>`,
 			s.dir,
 		);
 	}
-	const nav = pages
-		.map(
-			(p, i) =>
-				`${pages[i - 1]?.group !== p.group ? `<strong>${p.group}</strong>` : ""}<a href="#${p.id}">${esc(p.title)}</a>`,
-		)
+	const chapters = new Set(["introduction", "running-your-own", "architecture", "history-memory-library", "codemode", "models", "config-reference", "api-reference"]);
+	const nav = pages.filter((p) => chapters.has(p.id))
+		.map((p) => `<a href="#${p.id}">${esc(p.title)}</a>`)
 		.join("\n");
 	const bodies = pages
 		.map(
-			(p, i) => `<section id="${p.id}" data-file="${p.file}"${i ? " hidden" : ""}>
+			(p, i) => `<section id="${p.id}" data-file="${p.file}" data-nav="${chapters.has(p.id) ? p.id : p.id.startsWith("cfg-") ? "config-reference" : "api-reference"}"${i ? " hidden" : ""}>
  <div class="eyebrow">${p.group}</div><h1 tabindex="-1">${esc(p.title)}</h1>
  ${p.body}
  <footer>${i ? `<a href="#${pages[i - 1].id}">${icon("arrow-left")}${esc(pages[i - 1].title)}</a>` : ""}
@@ -613,12 +615,6 @@ const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	{
-		id: "design-not-codebase",
-		original: "My real goal is for Log to live primarily as a design than as a codebase",
-		edited: "Log should live primarily as a design rather than as a codebase.",
-		requiredQualifiers: ["primarily as a design", "codebase"],
-	},
-	{
 		id: "history-selectivity",
 		original: "which is more of a passive and accurate historical capture, because organizing the stuff we care about on disk is something more active and selective",
 		edited: "Log’s historical capture is passive and accurate; organizing the stuff we care about on disk is more active and selective.",
@@ -633,26 +629,14 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	{
 		id: "goal-orientation",
 		original: "it should help the AI itself in every thread realize that despite its training, it is best being constantly steered and reoriented towards the user’s goals and not towads maximizing engagement. Also, the user’s goals are not always well expressed, and the models can really often just run away and be harmfully cluttering and not helpfully proactive, so goal orientation early and often is just basic sense",
-		edited: "Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement. Goal orientation early and often.",
-		requiredQualifiers: ["user’s goals", "not towards maximizing engagement", "Goal orientation early and often"],
-	},
-	{
-		id: "liquid-look-and-feel",
-		original: "liquid UI: look and feel must never calcify",
-		edited: "Look and feel must never calcify.",
-		requiredQualifiers: ["never calcify"],
+		edited: "Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement.",
+		requiredQualifiers: ["user’s goals", "not towards maximizing engagement"],
 	},
 	{
 		id: "design-config",
 		original: "completely unify a design system driven by our centralized config. This includes colors and fonts, etc. And it also includes ways of arranging things spatially.",
 		edited: "A design system driven by centralized config includes colors, fonts, and ways of arranging things spatially.",
 		requiredQualifiers: ["centralized config", "ways of arranging things spatially"],
-	},
-	{
-		id: "progressive-discovery",
-		original: "less is more when it comes to text and annotations shown by default, remember principle of progressive discovery",
-		edited: "Less is more when it comes to text and annotations shown by default: progressive discovery.",
-		requiredQualifiers: ["text and annotations shown by default", "progressive discovery"],
 	},
 	{
 		id: "threads-abstraction",
@@ -666,7 +650,7 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "rooms-durable-threads",
 		original:
 			"It seems that what we really want is rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread",
-		edited: "Rooms can contain artifacts. Each room and artifact has a durable thread.",
+		edited: "Each room and artifact has a durable thread.",
 		requiredQualifiers: ["durable thread"],
 	},
 	{
@@ -676,31 +660,12 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["files live in directories", "recursive"],
 	},
 	{
-		id: "multi-device-reality",
-		original: "Multi device x multi account reality into a multi thread system for linked devices",
-		edited: "Multi-device, multi-account reality into a multithread system.",
-		requiredQualifiers: ["multi-device", "multithread system"],
-	},
-	{
-		id: "filesystem-explorer",
-		original:
-			"the whole multithread system (threads, rooms, artifacts) as a filesystem, or as an interactive mereotopological explorer",
-		edited: "The whole multithread system as a filesystem or interactive mereotopological explorer.",
-		requiredQualifiers: ["filesystem", "mereotopological explorer"],
-	},
-	{
 		id: "codemode-connective-tissue",
 		original:
 			"Code as possible actions: codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.",
 		edited:
 			"Code Mode treats code as possible actions: connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.",
 		requiredQualifiers: ["code as possible actions", "connective tissue between an agent's thoughts"],
-	},
-	{
-		id: "organs-loop",
-		original: "Ideally all organs would be designed with ‘orient, select, coordinate, adapt, record’ right?",
-		edited: "Organs are designed to orient, select, coordinate, adapt, and record.",
-		requiredQualifiers: ["designed", "orient, select, coordinate, adapt"],
 	},
 	{
 		id: "main-outer-room",
@@ -716,12 +681,6 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		edited:
 			"An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.",
 		requiredQualifiers: ["when necessary"],
-	},
-	{
-		id: "mail-drop-question",
-		original: "Are you able to drop a message into the artifact thread with these updates?",
-		requiredQualifiers: ["Are you able to"],
-		isQuestion: true,
 	},
 	{
 		id: "third-person-mail",
@@ -760,38 +719,12 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["in tension", "cost-conscious"],
 	},
 	{
-		id: "harmony-rexcel-artifacts-todos",
-		original:
-			"Yeah so a very productive harmony should exist between rexcel as a worker substrate, artifacts as my products, and todos as the important high level tracking system, scheduling and overnight work should obviously exist in the interplay between these systems.",
-		requiredQualifiers: ["should exist", "should obviously exist"],
-	},
-	{
-		id: "proactive-goal-orientation",
-		original:
-			"In general, when threads are proactive because they are just clearly reacting to context and suggesting work & ideas that clearly align with my goals, really anything that literally ‘aligns with my goals’ is in the spirit of goal orientation.",
-		edited: "Proactive threads react to context and suggest work that aligns with my goals.",
-		requiredQualifiers: ["proactive", "aligns with my goals"],
-	},
-	{
-		id: "hidden-by-default-detail",
-		original:
-			"Often i would prefer a bunch of ready-but-hidden-by-default extra detail and explanation for the choices that need my attention, i will often lack context",
-		edited: "Choices that need my attention should carry ready-but-hidden-by-default detail, since I often lack context.",
-		requiredQualifiers: ["ready-but-hidden-by-default", "lack context"],
-	},
-	{
 		id: "log-f-config",
 		original:
 			"Log = f(config); Proper and clean nixification should reveal all of this: arbitrary rigid rules, hardcoded constants, overfittings; the general shape of Log works regardless since we are making a nice general design",
 		edited:
-			"Log = f(config). Proper, clean nixification reveals arbitrary rigid rules, hardcoded constants, and overfittings; the general shape of Log works regardless.",
-		requiredQualifiers: ["Log = f(config)", "nixification", "general shape of Log"],
-	},
-	{
-		id: "plugin-liquid-ui",
-		original: "incorporating plugin mindset and log = f(config) mindset; Liquid UI",
-		edited: "Plugin mindset and Liquid UI.",
-		requiredQualifiers: ["plugin mindset", "Liquid UI"],
+			"Log = f(config).",
+		requiredQualifiers: ["Log = f(config)"],
 	},
 ];
 // Hidden provenance check: every narrative paragraph in README.md and docs/Log.md must match one canonical passage's
@@ -826,6 +759,16 @@ function proseProvenance(text: string, passages: readonly CanonicalPassage[] = C
 	return { passage };
 }
 
+function authorParts(text: string): string[] {
+	const raw = text.trim();
+	if (proseProvenance(raw).passage) return [raw];
+	for (const p of CANONICAL_PUBLIC_PASSAGES) {
+		const prefix = (p.edited ?? p.original).trim();
+		if (raw.startsWith(prefix + " ")) return [prefix, ...authorParts(raw.slice(prefix.length+1))];
+	}
+	return [raw];
+}
+
 const threadMapSvg = headlineSvg();
 const mapSvg = codemodeMapSvg(threadMapSvg);
 const html = buildHtml(threadMapSvg, mapSvg).replace(/[ \t]+$/gm, "");
@@ -854,7 +797,8 @@ function quoteProblems(): string[] {
 		const res: { f: string; q: string }[] = [];
 		if (file === "README.md") {
 			const top = md.split(/^## /m)[0].replace(/^# Log\s+/, "").trim().split(/\n\n+/);
-			for (const p of top.slice(1, -1)) res.push({ f: file, q: p.trim() });
+			const rest = top.slice(0, -1).join("\n\n").slice(readmeSummary(md).length).trim();
+			for (const q of authorParts(rest)) if (q) res.push({ f: file, q });
 		}
 		for (const name of sections) {
 			const part = md.split(/^## /m).find((s) => s.startsWith(name + "\n"));
@@ -862,7 +806,7 @@ function quoteProblems(): string[] {
 			for (const p of part.slice(name.length).trim().split(/\n\n+/)) {
 				const t = p.trim();
 				if (!t || t.startsWith("<") || t.startsWith("![") || t.startsWith("- ") || t.startsWith("|") || t.startsWith("```") || t.startsWith("[")) continue;
-				res.push({ f: file, q: t });
+				for (const q of authorParts(t)) res.push({ f: file, q });
 			}
 		}
 		return res;

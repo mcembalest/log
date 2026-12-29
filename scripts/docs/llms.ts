@@ -20,7 +20,7 @@ export const LLMS_SECTIONS: readonly { title: string; entries: readonly LlmsEntr
 	{
 		title: "Overview",
 		entries: [
-			{ source: "README.md", title: "README", note: "What Log is, how it works, its primitives and the quickstart" },
+			{ source: "README.md", title: "README", note: "What Log is, how it works and the quickstart" },
 			{ source: "docs/Log.md", title: "System design", note: "Rooms and threads, history and memory, Code Mode, work and decisions, and running your own" },
 			{ source: "docs/instances.md", title: "Private instances and releases", note: "State and instance folders, the external plugin seam, isolated releases, rollback and the recovery drill" },
 			{ source: "docs/CONTRIBUTING.md", title: "Contributing", note: "Where a change belongs, the checks to run, dependency updates and editing the docs" },

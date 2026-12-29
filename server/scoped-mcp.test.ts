@@ -9,7 +9,7 @@ import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createRegistry, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { listener } from "./scoped-mcp.ts";
+import { listener, mcpToolReference } from "./scoped-mcp.ts";
 
 test("loopback MCP authenticates, scopes and rechecks after asynchronous reads", async t => {
 	const home = mkdtempSync(tmpdir() + "/log-mcp-");
@@ -75,7 +75,10 @@ test("loopback MCP authenticates, scopes and rechecks after asynchronous reads",
 	await rpc("events/poll", { _meta, name: "message.created", arguments: { thread: 3 } }, true);
 	await rpc("events/poll", { _meta: { ..._meta, "io.modelcontextprotocol/clientCapabilities": {} },
 		name: "message.created", arguments: { thread: 2 } }, true);
-	assert.equal((await rpc("tools/list", {})).tools.length, 6);
+	const baselineTools = (await rpc("tools/list", {})).tools;
+	assert.equal(baselineTools.length, 6);
+	const documented = (await mcpToolReference()).find(p => p.id === "scoped-read")!.tools;
+	assert.deepEqual(baselineTools.sort((a: any,b: any) => a.name.localeCompare(b.name, "en")), documented);
 	const call = (name: string, args: object) => rpc("tools/call", { name, arguments: args });
 	assert.deepEqual((await call("thread_tree", {})).structuredContent.threads, [{ id: 2, title: "", kind: "room" }, { id: 8, title: "", kind: "artifact" }]);
 	assert.equal((await call("thread_tree", { archived: true })).structuredContent.threads.at(-1).id, 7);
@@ -443,4 +446,21 @@ test("HTTP status conformance, maxAgeMs filtering, and history_search before=1",
 	const searchRaw = await searchRes.text();
 	const search = JSON.parse(searchRaw.match(/^data: (.*)$/m)?.[1] ?? searchRaw).result;
 	assert.deepEqual(search.structuredContent.matches, []);
+});
+
+
+test("reference discovery records the actual conditional owner and scoped contracts, without installation state", async () => {
+	const profiles = await mcpToolReference();
+	assert.deepEqual(profiles, await mcpToolReference());
+	const tool = (profile: string, name: string) => profiles.find(p => p.id === profile)!.tools.find(t => t.name === name);
+	assert.equal(tool("scoped-read", "job_submit"), undefined);
+	assert.equal(tool("scoped-attach", "job_submit"), undefined);
+	assert.equal(tool("scoped-read", "message_submit"), undefined);
+	const job = tool("owner","job_submit")!;
+	assert.ok((job.inputSchema.required as string[]).includes("account"));
+	assert.equal((job.inputSchema.properties as any).notify.default, "passive");
+	assert.equal((tool("owner","message_submit")!.inputSchema.properties as any).attachments, undefined);
+	assert.ok((tool("owner-attach","message_submit")!.inputSchema.properties as any).attachments);
+	assert.equal((tool("scoped-send","message_submit")!.inputSchema.properties as any).steer, undefined);
+	assert.ok((tool("owner","message_submit")!.inputSchema.properties as any).steer);
 });

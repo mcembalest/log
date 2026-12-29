@@ -78,7 +78,7 @@ function showPage(page) {
 	const title = page.querySelector("h1");
 	document.title = title.textContent + " · Log Docs";
 	for (const a of nav.querySelectorAll("a")) {
-		if (a.hash === "#" + page.id) {
+		if (a.hash === "#" + (page.dataset.nav || page.id)) {
 			a.setAttribute("aria-current", "page");
 			if (a.offsetTop < nav.scrollTop || a.offsetTop + 40 > nav.scrollTop + nav.clientHeight)
 				nav.scrollTop = a.offsetTop - 100;
