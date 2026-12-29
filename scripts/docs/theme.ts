@@ -74,8 +74,8 @@ export const PROFILE: PublicationProfile = {
 				providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
 			},
 			dark: {
-				surface: "#103228",
-				surface2: "#0B251D",
+				surface: "#0B251D",
+				surface2: "#103228",
 				fg: "#FFFFFF",
 				muted: "#BEBFB0",
 				border: "rgba(220,247,234,0.23)",
