@@ -11,9 +11,8 @@ import { BoundaryCardView } from "@/components/todos/BoundaryCardView"
 import { GoalDeck, RoomGoalBanner } from "@/components/todos/GoalDeck"
 import { QuickAddBar } from "@/components/todos/QuickAddBar"
 import type { Live, Todo } from "@/components/TodoModal"
-import { useMobile, useViewportSize } from "@/lib/mobile"
-import { evalLogLayout } from "@/lib/layout-calc"
-import { useVisualIdentity } from "@/lib/visual"
+import { useMobile } from "@/lib/mobile"
+import { useLogLayout } from "@/lib/use-log-layout"
 import {
   advanceBoundaryTarget,
   answerBoundaryGate,
@@ -78,8 +77,6 @@ export function TodosBoundaryBoard({
   send,
 }: TodosBoundaryBoardProps) {
   const mobile = useMobile()
-  const [vpW, vpH] = useViewportSize()
-  const visual = useVisualIdentity()
   const { list: catalogList, rooms: catalogRooms } = useArtifactCatalog()
 
   const [now, setNow] = useState(() => Date.now())
@@ -426,18 +423,7 @@ export function TodosBoundaryBoard({
   }, [activeSystem, scopeFilter])
 
   // ---------- SLICE 2: ROOM KANBAN ----------
-  const boardLayout = useMemo(
-    () =>
-      evalLogLayout({
-        W: vpW,
-        H: vpH,
-        scale: visual.identity.scale,
-        density: visual.identity.density,
-        geometry: visual.identity.geometry,
-        showFourthLane,
-      }),
-    [vpW, vpH, visual.identity.scale, visual.identity.density, visual.identity.geometry, showFourthLane],
-  )
+  const boardLayout = useLogLayout({ showFourthLane })
   const desktopGridStyle = useMemo(
     () => ({
       gridTemplateColumns: `repeat(${boardLayout.cols}, minmax(0, 1fr))`,

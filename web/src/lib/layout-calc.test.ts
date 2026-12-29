@@ -10,6 +10,7 @@ import {
   LEGACY_TODOS_IR,
   LOG_GEOMETRY_DEFAULTS,
   LOG_LAYOUT_IR,
+  logLayoutCssVars,
   optimizeProps,
   proveInvariant,
   type Box,
@@ -239,5 +240,133 @@ describe("Calculus of Interfaces — softened sigmoid & gradient descent", () =>
     const desktopBox: Box = { ...fullBox, W: [641, 2560], minLaneW: [200, 320] }
     expect(proveInvariant(LOG_LAYOUT_IR, desktopBox, "overflowSlack").status).toBe("proven")
     expect(proveInvariant(LOG_LAYOUT_IR, desktopBox, "laneSlack").status).toBe("proven")
+  })
+})
+
+const SHELL_INVARIANTS = [
+  "chatMeasureSlack",
+  "chatOverflowSlack",
+  "modalWideOverflowSlack",
+  "modalWideVerticalSlack",
+  "modalNarrowOverflowSlack",
+  "modalNarrowVerticalSlack",
+  "pageNarrowOverflowSlack",
+  "modalInnerReadableSlack",
+  "toposBodySlack",
+  "almanacOverflowSlack",
+] as const
+
+describe("Calculus of Interfaces — chat column, Modal bounds and ToposShell geometry", () => {
+  test("proves every shell invariant across the continuous 3D box W∈[360,2560] × H∈[480,1600] × scale∈[0.85,1.2]", () => {
+    for (const maxLanes of [3, 4] as const) {
+      const box: Box = { ...CONTINUOUS_VIEWPORT_BOX, maxLanes: [maxLanes, maxLanes], laneGap: [12, 12] }
+      for (const inv of SHELL_INVARIANTS) {
+        const proof = proveInvariant(LOG_LAYOUT_IR, box, inv)
+        expect({ inv, status: proof.status }).toEqual({ inv, status: "proven" })
+      }
+    }
+  })
+
+  test("proves every shell invariant across the continuous 9D visual.geometry.* box", () => {
+    const fullBox: Box = {
+      W: [360, 2560],
+      H: [480, 1600],
+      scale: [0.85, 1.2],
+      maxLanes: [4, 4],
+      minLaneW: [180, 260],
+      laneGap: [0, 24],
+      maxBoardW: [960, 2000],
+      maxChatW: [960, 2000],
+      railW: [48, 120],
+    }
+    for (const inv of SHELL_INVARIANTS) {
+      const proof = proveInvariant(LOG_LAYOUT_IR, fullBox, inv)
+      expect({ inv, status: proof.status }).toEqual({ inv, status: "proven" })
+    }
+  })
+
+  test("chat padding is continuous in W (no breakpoint jumps) and clamps to [16, 48]", () => {
+    const env = { W: 1000, H: 900, scale: 1, maxLanes: 3, minLaneW: 240, laneGap: 12 }
+    const disc = findDiscontinuities(LOG_LAYOUT_IR, env, "W", [700, 2400], "chatPadX")
+    expect(disc.filter((d) => d.kind === "jump")).toEqual([])
+    for (let W = 360; W <= 2560; W += 7) {
+      const pad = evalExact(LOG_LAYOUT_IR, { ...env, W }).chatPadX
+      expect(pad).toBeGreaterThanOrEqual(16)
+      expect(pad).toBeLessThanOrEqual(48)
+    }
+    const slope = evalDual(LOG_LAYOUT_IR, { ...env, W: 1000 }, "W")
+    expect(slope.chatPadX[1]).toBeCloseTo(0.04, 10)
+  })
+
+  test("exact chat, modal and topos outputs", () => {
+    const phone = evalLogLayout({ W: 390, H: 844 })
+    expect(phone.railW).toBeCloseTo(0, 9)
+    expect(phone.chatPadX).toBeCloseTo(16, 9)
+    expect(phone.chatColW).toBeCloseTo(390, 9)
+    expect(phone.chatInnerW).toBeCloseTo(358, 9)
+    expect(phone.chatMeasureSlack).toBeCloseTo(78, 9)
+    expect(phone.chatOverflowSlack).toBeCloseTo(0, 9)
+    expect(phone.modalWideW).toBeCloseTo(374.4, 6)
+    expect(phone.modalWideH).toBeCloseTo(776.48, 6)
+    expect(phone.modalNarrowW).toBeCloseTo(366.6, 6)
+    expect(phone.modalNarrowH).toBeCloseTo(759.6, 6)
+    expect(phone.pageNarrowW).toBeCloseTo(390, 9)
+    expect(phone.toposHeaderH).toBeCloseTo(92, 9)
+    expect(phone.toposBodyH).toBeCloseTo(844 - 52 - 56 - 92, 9)
+    expect(phone.almanacPadX).toBeCloseTo(12, 9)
+    expect(phone.almanacInnerW).toBeCloseTo(366, 9)
+    expect(phone.almanacOverflowSlack).toBeCloseTo(0, 9)
+
+    const laptop = evalLogLayout({ W: 1280, H: 800 })
+    expect(laptop.contentW).toBeCloseTo(1204, 9)
+    expect(laptop.chatPadX).toBeCloseTo(0.04 * 1204 - 4, 6)
+    expect(laptop.chatColW).toBeCloseTo(1204, 9)
+    expect(laptop.chatInnerW).toBeCloseTo(1204 - 2 * (0.04 * 1204 - 4), 6)
+    expect(laptop.modalWideW).toBeCloseTo(1228.8, 6)
+    expect(laptop.modalWideH).toBeCloseTo(736, 9)
+    expect(laptop.modalNarrowW).toBeCloseTo(720, 9)
+    expect(laptop.modalNarrowH).toBeCloseTo(720, 9)
+    expect(laptop.pageNarrowW).toBeCloseTo(768, 9)
+    expect(laptop.pageNarrowOverflowSlack).toBeCloseTo(1204 - 768, 9)
+    expect(laptop.modalInnerReadableSlack).toBeCloseTo(400, 9)
+    expect(laptop.toposHeaderH).toBeCloseTo(52, 9)
+    expect(laptop.toposBodyH).toBeCloseTo(800 - 52 - 52, 9)
+    expect(laptop.toposBodySlack).toBeCloseTo(800 - 52 - 52 - 240, 9)
+    expect(laptop.almanacPadX).toBeCloseTo(24, 9)
+    expect(laptop.almanacInnerW).toBeCloseTo(1152, 9)
+
+    const wide = evalLogLayout({ W: 2560, H: 1600 })
+    expect(wide.chatPadX).toBeCloseTo(48, 9)
+    expect(wide.chatColW).toBeCloseTo(1600, 9)
+    expect(wide.chatInnerW).toBeCloseTo(1504, 9)
+    expect(wide.chatOverflowSlack).toBeCloseTo(2560 - 76 - 1600, 9)
+    expect(wide.modalWideW).toBeCloseTo(1680, 9)
+    expect(wide.modalWideH).toBeCloseTo(1100, 9)
+    expect(wide.modalNarrowH).toBeCloseTo(860, 9)
+    expect(wide.modalWideVerticalSlack).toBeCloseTo(500, 9)
+    expect(wide.almanacOverflowSlack).toBeCloseTo(2484 - 1152 - 48, 9)
+  })
+
+  test("logLayoutCssVars emits the compiled geometry as px custom properties", () => {
+    expect(logLayoutCssVars(evalLogLayout({ W: 2560, H: 1600 }))).toEqual({
+      "--log-chat-px": "48px",
+      "--log-modal-wide-w": "1680px",
+      "--log-modal-wide-h": "1100px",
+      "--log-modal-narrow-w": "720px",
+      "--log-modal-narrow-h": "860px",
+      "--log-page-narrow-w": "768px",
+      "--log-almanac-max-w": "1152px",
+      "--log-almanac-px": "24px",
+    })
+    expect(logLayoutCssVars(evalLogLayout({ W: 390, H: 844 }))).toEqual({
+      "--log-chat-px": "16px",
+      "--log-modal-wide-w": "374.4px",
+      "--log-modal-wide-h": "776.48px",
+      "--log-modal-narrow-w": "366.6px",
+      "--log-modal-narrow-h": "759.6px",
+      "--log-page-narrow-w": "390px",
+      "--log-almanac-max-w": "366px",
+      "--log-almanac-px": "12px",
+    })
   })
 })

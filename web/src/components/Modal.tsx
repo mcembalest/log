@@ -7,7 +7,7 @@
 // Esc closes the top modal only (Radix layers them), unless something inside wants it: a text field (Esc leaves the
 // field; the next Esc closes), a cel's terminal under control, an expanded live block or anything marked data-esc
 // (an artifact's full-screen preview). Close, a click outside and a swipe down close it too.
-import { type ComponentProps, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { type ComponentProps, type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { ChevronLeft, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { Drawer, DrawerContent, DrawerDescription, DrawerTitle } from "@/components/ui/drawer"
 import { DispatchHeader } from "@/components/Dispatch"
 import { useMobile } from "@/lib/mobile"
+import { useLogLayoutCssVars } from "@/lib/use-log-layout"
 import { previewDefaultOn } from "@/lib/preview"
 import type { Topic } from "@/lib/teach"
 import { cn } from "@/lib/utils"
@@ -50,7 +51,8 @@ const pagesOn = previewDefaultOn("pages")
 const PlainTitle = ({ className, children }: { className?: string; children: ReactNode }) => <h2 className={className}>{children}</h2>
 const PlainSub = ({ className, children }: { className?: string; children: ReactNode }) => <p className={className}>{children}</p>
 
-function Page({ wide, onClose, className, children, ...rest }: { wide?: boolean; onClose: () => void; className?: string; children: ReactNode } & Omit<ComponentProps<"section">, "children">) {
+function Page({ wide, onClose, className, style, children, ...rest }: { wide?: boolean; onClose: () => void; className?: string; children: ReactNode } & Omit<ComponentProps<"section">, "children">) {
+  const layoutVars = useLogLayoutCssVars()
   const [root, setRoot] = useState<HTMLElement | null>(null)
   useLayoutEffect(() => setRoot(document.getElementById("log-pages")), [])
   const ref = useRef<HTMLElement>(null)
@@ -83,9 +85,10 @@ function Page({ wide, onClose, className, children, ...rest }: { wide?: boolean;
       data-page
       // a transform makes the page the frame for fixed children (a reader's margin), as a Dialog's is
       className={cn("pointer-events-auto absolute inset-0 flex flex-col bg-background outline-none [transform:translateZ(0)] animate-in fade-in-0 duration-150", className)}
+      style={{ ...(layoutVars as CSSProperties), ...style }}
       {...rest}
     >
-      <div className={cn("flex min-h-0 w-full flex-1 flex-col", !wide && "mx-auto max-w-3xl")}>{children}</div>
+      <div className={cn("flex min-h-0 w-full flex-1 flex-col", !wide && "mx-auto max-w-[var(--log-page-narrow-w,768px)]")}>{children}</div>
     </section>,
     root,
   )
@@ -98,6 +101,7 @@ export function modalPresentation(pagesEnabled: boolean, mobile: boolean, compac
 
 export function Modal({ title, sub, icon, back, actions, lesson, under, wide, fill, compact, onClose, children, className, ...rest }: ModalProps) {
   const mobile = useMobile()
+  const layoutVars = useLogLayoutCssVars()
   const presentation = modalPresentation(pagesOn, mobile, compact)
   const page = presentation === "page"
   const Title = page ? PlainTitle : mobile ? DrawerTitle : DialogTitle
@@ -187,10 +191,13 @@ export function Modal({ title, sub, icon, back, actions, lesson, under, wide, fi
         onEscapeKeyDown={onEscape}
         className={cn(
           "flex max-w-none flex-col gap-0 overflow-hidden rounded-2xl bg-background p-0 outline-none sm:max-w-none",
-          wide ? "h-[min(1100px,92dvh)] w-[min(1680px,96vw)]" : "max-h-[min(860px,90dvh)] w-[min(720px,94vw)]",
+          wide
+            ? "h-[var(--log-modal-wide-h,min(1100px,92dvh))] w-[var(--log-modal-wide-w,min(1680px,96vw))]"
+            : "max-h-[var(--log-modal-narrow-h,min(860px,90dvh))] w-[var(--log-modal-narrow-w,min(720px,94vw))]",
           className,
         )}
         {...rest}
+        style={{ ...(layoutVars as CSSProperties), ...rest.style }}
       >
         {header}
         {body}

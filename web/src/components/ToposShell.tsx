@@ -3,7 +3,7 @@
 // - `topos` face: 2 structural/temporal lenses — Organigram (unified Live Organigram + Mesh membrane + Obligations + Overlaps)
 //   and Timeline (#topos/timeline, stalks & delivery curves), plus an optional Almanac broadsheet drill-in.
 //   Files lives directly on its own sidebar icon (#files / ArtifactsNav) rather than inside Topos.
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
+import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react"
 import { ArrowLeft, FolderTree, Network, Waypoints } from "lucide-react"
 import { resolvePlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog } from "@/components/ArtifactCard"
@@ -16,6 +16,7 @@ import type { Todo } from "@/components/TodoModal"
 import { ToFlipSwitch, type TodosToposFace } from "@/components/ToFlipWord"
 import { CANONICAL_ORGAN_NAMES } from "@/components/explorer/mesh-layout"
 import { useMobile } from "@/lib/mobile"
+import { logLayoutCssVars, useLogLayout } from "@/lib/use-log-layout"
 import { navigateTop, openModal, replaceTop, type ToposFocus, type ToposTab } from "@/lib/modals"
 import type { Topic } from "@/lib/teach"
 import { useView } from "@/lib/view"
@@ -66,6 +67,8 @@ export function ToposShell({
   onClose: () => void
 }) {
   const mobile = useMobile()
+  const layout = useLogLayout()
+  const layoutVars = useMemo(() => logLayoutCssVars(layout), [layout])
   const [face, setFace] = useState<TodosToposFace>(initialFace)
   const [savedTab, setSavedTab] = useView<string>("topos.lens.v2", DEFAULT_TAB)
   const fallback: ToposTab = isLens(savedTab) ? savedTab : DEFAULT_TAB
@@ -299,8 +302,8 @@ export function ToposShell({
             </button>
             <span className="text-muted-foreground">Almanac &amp; Tape broadsheet</span>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 sm:px-6">
-            <div className="mx-auto w-full max-w-6xl">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[var(--log-almanac-px,12px)] py-4" style={layoutVars as CSSProperties}>
+            <div className="mx-auto w-full max-w-[var(--log-almanac-max-w,1152px)]">
               <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Almanac…</div>}>
                 <ExplorerLesson />
               </Suspense>
