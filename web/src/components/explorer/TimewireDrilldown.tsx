@@ -4,6 +4,8 @@ import { ArrowLeftRight, ArrowUpRight, Dna, X } from "lucide-react"
 import {
   formatIsoDay,
   groupHueRgb,
+  noPartnerRgb,
+  sameRoomPartnerRgb,
   type CableGeometry,
   type PlacedFiber,
   type StrandAnalysis,
@@ -47,13 +49,9 @@ export function TimewireDrilldown({
   const colorA = rgbCss(fiber, geom, isDark)
   const colorB = partner
     ? partner.groupIndex === fiber.groupIndex
-      ? isDark
-        ? "rgb(94,212,232)"
-        : "rgb(26,128,168)"
+      ? `rgb(${sameRoomPartnerRgb(isDark).join(",")})`
       : rgbCss(partner, geom, isDark)
-    : isDark
-      ? "rgb(148,184,232)"
-      : "rgb(56,108,184)"
+    : `rgb(${noPartnerRgb(isDark).join(",")})`
 
   const groupA = geom.groups[fiber.groupIndex]?.title
   const groupB = partner ? geom.groups[partner.groupIndex]?.title : undefined

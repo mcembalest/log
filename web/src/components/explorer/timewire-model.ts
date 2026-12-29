@@ -157,6 +157,10 @@ export const OTHER_HUE_LIGHT: Rgb = [124, 126, 120]
 export const SHIELD_COLOR_DARK = "#F5AE3D"
 export const SHIELD_COLOR_LIGHT = "#C97B12"
 
+/** Second strand when both strands share a room, and the partner color before one is chosen. */
+export const sameRoomPartnerRgb = (dark: boolean): Rgb => (dark ? [94, 212, 232] : [26, 128, 168])
+export const noPartnerRgb = (dark: boolean): Rgb => (dark ? [148, 184, 232] : [56, 108, 184])
+
 export function groupHueRgb(group: TimewireGroup, index: number, dark: boolean): Rgb {
   if (group.kind === "core" || index === 0) return dark ? [238, 240, 234] : [32, 34, 33]
   if (group.kind === "other") return dark ? OTHER_HUE_DARK : OTHER_HUE_LIGHT
