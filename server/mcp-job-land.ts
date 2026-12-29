@@ -72,7 +72,10 @@ export const ghPublish = async (r: PrRequest, exec: Run = run): Promise<{ url: s
 	if (!at) await exec("git", ["-C", r.dir, "-c", "core.hooksPath=/dev/null", "push", "-q", "--no-verify", `--force-with-lease=${ref}:`, r.remote, `${r.head}:${ref}`], 300_000);
 	const out = await exec("gh", ["pr", "create", "--repo", r.repo, "--head", r.branch, "--base", r.base, "--title", r.title, "--body", r.body], 60_000);
 	const m = out.match(PR_URL);
-	return m ? { url: m[0], number: Number(m[1]) } : deny("publish_failed");
+	if (!m) return deny("publish_failed");
+	// The branch can move between the push and the PR: only a PR at exactly this head and base is recorded.
+	const made: Found = JSON.parse(await exec("gh", ["pr", "view", m[1], "--repo", r.repo, "--json", "url,number,headRefOid,baseRefName"], 60_000));
+	return made.headRefOid === r.head && made.baseRefName === r.base ? { url: m[0], number: Number(m[1]) } : deny("remote_pr_differs");
 };
 
 /** Server-wide follow-up, set once by log.ts: a new PR goes to the PR reconciler, which links it to its todo. */

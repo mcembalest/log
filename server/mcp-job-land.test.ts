@@ -153,12 +153,13 @@ test("pr needs a passing repo check or unverified, a grant that still stands, an
 test("ghPublish creates or matches the exact branch and PR, never overwrites one", async () => {
 	const req: PrRequest = { repo: "acme/widgets", remote: "REMOTE", dir: "/d", head: "a".repeat(40), branch: `job/${ID}`, base: "main", title: "t", body: "b" };
 	const other = "b".repeat(40);
-	const rigged = (prs: object[], at = "") => {
+	const rigged = (prs: object[], at = "", made = req.head) => {
 		const calls: string[][] = [];
 		return { calls, run: async (cmd: string, args: string[]) => {
 			calls.push([cmd, ...args]);
 			if (args[1] === "list") return JSON.stringify(prs);
 			if (args.includes("ls-remote")) return at && `${at}\trefs/heads/${req.branch}\n`;
+			if (args[1] === "view") return JSON.stringify({ headRefOid: made, baseRefName: "main" });
 			return args[1] === "create" ? "https://github.com/acme/widgets/pull/9\n" : "";
 		} };
 	};
@@ -170,6 +171,7 @@ test("ghPublish creates or matches the exact branch and PR, never overwrites one
 	const half = rigged([], req.head); // pushed before, PR never opened
 	assert.equal((await ghPublish(req, half.run)).number, 9);
 	assert.equal(pushed(half.calls), undefined);
+	await assert.rejects(ghPublish(req, rigged([], "", other).run), { message: "denied: remote_pr_differs" }, "the branch moved while the PR was opened");
 	const pr = { url: "https://github.com/acme/widgets/pull/4", number: 4, headRefOid: req.head, baseRefName: "main" };
 	assert.equal((await ghPublish(req, rigged([pr]).run)).number, 4);
 	for (const [prs, at, code] of [[[{ ...pr, headRefOid: other }], "", "remote_pr_differs"], [[{ ...pr, baseRefName: "dev" }], "", "remote_pr_differs"], [[], other, "remote_branch_differs"]] as const) {
