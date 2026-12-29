@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
-import { boundary, buildView, COLD_GAP_MS, coldLimit, currentTurnStart, KEEP, leanView, viewHook } from "./view.ts";
+import { boundary, buildView, COLD_GAP_MS, coldLimit, currentTurnStart, KEEP, leanView, viewHook, type ViewSnapRecord, type ViewSnapStore } from "./view.ts";
 import { frozenSection } from "./prompt.ts";
+import { pinnedLivePatch } from "../memory/memory.ts";
 
 const MIN = 60_000;
 const pad = (tokens: number) => "x".repeat(tokens * 4);
@@ -212,11 +213,11 @@ test("thirdInput-wrapped [job · …] wakes run lean and do not reset the cold g
 	assert.ok(lean);
 	assert.equal(lean.length, 2);
 
-	// Regular third-person tells are NOT routine triggers on their own.
-	assert.equal(leanView([...msgs.slice(0, -1), usr(tellMsg, t0 + 46 * MIN)]), undefined);
+	// Regular third-person tells while warm (< COLD_GAP_MS) are NOT routine triggers on their own.
+	assert.equal(leanView([...msgs.slice(0, -1), usr(tellMsg, t0 + 20 * MIN)]), undefined);
 
 	// Job wake during idle does not reset full-view cold gap clock.
-	msgs.push(asst("stop", "·", t0 + 47 * MIN), usr("hi again", t0 + 76 * MIN));
+	msgs.push(asst("stop", "·", t0 + 47 * MIN), usr("hi again", t0 + 6 * MIN + COLD_GAP_MS + 10 * MIN));
 	assert.equal(coldLimit(msgs), 7);
 	assert.ok(boundary(msgs) > 0);
 });
@@ -437,4 +438,162 @@ test("frozenSection holds shown text while warm and refreshes on fresh or keep()
 	);
 	// Computes when not yet shown
 	assert.equal(frozenSection({ name: "harness", shown: {}, fresh: false, compute: () => "initial" }), "initial");
+});
+
+test("viewHook persists snapshots across simulated server restart and intervening lean wakes", async () => {
+	const t0 = 1_700_000_000_000;
+	const backing = new Map<number, ViewSnapRecord>();
+	const store: ViewSnapStore = {
+		get: (cid) => backing.get(cid),
+		set: (cid, v) => { backing.set(cid, structuredClone(v)); },
+		del: (cid) => { backing.delete(cid); },
+	};
+	let keysVal = "<keys>\nk1\n</keys>";
+	let calls = 0;
+	const makeHook = () => viewHook({
+		leanSections: () => {
+			calls++;
+			return { pinned: "<pinned>\np1\n</pinned>", "pinned-changes": null, keys: keysVal };
+		},
+		store,
+	});
+	const api = { conversationId: "25243", entries: async () => ({ items: [] }) } as any;
+	const msgs: any[] = [
+		sys({ keys: "old", pinned: "ancient" }, t0),
+		usr(pad(15_000), t0 + 1 * MIN),
+		asst("stop", "ok1", t0 + 2 * MIN),
+		usr("back after cold gap", t0 + 2 * MIN + COLD_GAP_MS + 5 * MIN),
+	];
+
+	// First server instance takes full snapshot at cold gap.
+	const h1 = makeHook();
+	const r1 = (await (h1.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 1);
+	assert.equal(r1.messages[0].sections.keys, "<keys>\nk1\n</keys>");
+
+	// Mid-session keys mutation + intervening lean wake.
+	keysVal = "<keys>\nk2\n</keys>";
+	msgs.push(
+		asst("stop", "ok2", t0 + 2 * MIN + COLD_GAP_MS + 6 * MIN),
+		usr("[job · 19:05 · check] done", t0 + 2 * MIN + COLD_GAP_MS + 7 * MIN),
+	);
+	const rLean = (await (h1.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 2, "lean wake takes its own fresh snapshot");
+	assert.equal(rLean.messages[0].sections.keys, "<keys>\nk2\n</keys>");
+	msgs.push(
+		asst("stop", "·", t0 + 2 * MIN + COLD_GAP_MS + 8 * MIN),
+		usr("warm follow-up after deploy", t0 + 2 * MIN + COLD_GAP_MS + 10 * MIN),
+	);
+
+	// Simulated server restart: brand-new viewHook instance shares only persisted store.
+	const h2 = makeHook();
+	const r2 = (await (h2.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 2, "restart must reuse persisted full snapshot without calling leanSections");
+	assert.equal(r2.messages[0].sections.keys, "<keys>\nk1\n</keys>");
+	assert.deepEqual(r2.messages[0], r1.messages[0], "leading system message stays byte-identical across restart");
+
+	// Next cold gap advances cut and refreshes to k2 cleanly.
+	msgs.push(
+		asst("stop", "ok3", t0 + 2 * MIN + COLD_GAP_MS + 11 * MIN),
+		usr("after second cold gap", t0 + 2 * MIN + 2 * COLD_GAP_MS + 20 * MIN),
+	);
+	const r3 = (await (h2.handlers as any).beforeRequest({ messages: msgs }, api, {})) as any;
+	assert.equal(calls, 3);
+	assert.equal(r3.messages[0].sections.keys, "<keys>\nk2\n</keys>");
+});
+
+test("buildView collapses completed routine-turn tool chains/images while keeping full-view prefixes byte-identical", () => {
+	const t0 = 1_700_000_000_000;
+	const imgResult = (id: string, ts: number) => ({
+		role: "toolResult",
+		toolCallId: id,
+		toolName: "read",
+		content: [{ type: "image", data: "A".repeat(200_000), mimeType: "image/png" }],
+		timestamp: ts,
+	});
+	const base: any[] = [
+		sys({ keys: "k1" }, t0),
+		usr("full turn 1", t0 + 1 * MIN),
+		asst("toolUse", "", t0 + 1 * MIN + 5_000, "full_c1"),
+		tres("full_c1", "full result 1", t0 + 1 * MIN + 10_000),
+		asst("stop", "full answer 1", t0 + 2 * MIN),
+	];
+	const v1 = buildView(base);
+
+	// Completed routine lean turn with giant PNG toolResult + thinking, followed by full turn 2.
+	const withLean: any[] = [
+		...base,
+		usr("[job · 19:40 · render] DONE", t0 + 5 * MIN),
+		{
+			role: "assistant",
+			stopReason: "toolUse",
+			content: [
+				{ type: "thinking", thinking: "inspecting screenshots" },
+				{ type: "toolCall", id: "lean_c1", name: "read", arguments: { path: "shot.png" } },
+			],
+			timestamp: t0 + 5 * MIN + 5_000,
+		},
+		imgResult("lean_c1", t0 + 5 * MIN + 10_000),
+		asst("stop", "checked screenshot ok", t0 + 6 * MIN),
+		usr("full turn 2", t0 + 8 * MIN),
+	];
+	const v2 = buildView(withLean, (id) => (id === "lean_c1" ? 426126 : undefined));
+
+	// Prior full-view prefix stays byte-identical (0 warm cache bust).
+	assert.deepEqual(v2.slice(0, v1.length), v1);
+	// Giant image toolResult and thinking from completed lean turn are collapsed; trigger and final reply stay verbatim.
+	assert.equal(v2.some((m: any) => m.role === "toolResult" && m.toolCallId === "lean_c1"), false);
+	const serialized = JSON.stringify(v2);
+	assert.ok(serialized.includes("[earlier tools: 1 (read; e426126), tools.history reads them]"));
+	assert.ok(serialized.includes("checked screenshot ok"));
+	assert.equal(serialized.includes("inspecting screenshots"), false);
+	assert.equal(serialized.includes("A".repeat(1000)), false);
+
+	// Subsequent full turn 3 keeps v2 prefix byte-identical.
+	const withNext = [...withLean, asst("stop", "full answer 2", t0 + 9 * MIN), usr("full turn 3", t0 + 10 * MIN)];
+	const v3 = buildView(withNext, (id) => (id === "lean_c1" ? 426126 : undefined));
+	assert.deepEqual(v3.slice(0, v2.length), v2);
+
+	// An escalated routine turn (user joined mid-tool-loop) is NOT collapsed.
+	const escalated: any[] = [
+		...base,
+		usr("[job · 19:50 · build] DONE", t0 + 12 * MIN),
+		asst("toolUse", "", t0 + 12 * MIN + 5_000, "esc_c1"),
+		tres("esc_c1", "escalated tool output", t0 + 12 * MIN + 10_000),
+		usr("wait stop and explain that output", t0 + 12 * MIN + 12_000),
+		asst("stop", "here is the explanation", t0 + 13 * MIN),
+		usr("next turn", t0 + 14 * MIN),
+	];
+	const vEsc = buildView(escalated);
+	assert.ok(vEsc.some((m: any) => m.role === "toolResult" && m.toolCallId === "esc_c1"));
+});
+
+test("pinnedLivePatch clears obsolete pins on initialized-empty (undefined) and preserves them before import (null)", () => {
+	const t0 = 1_700_000_000_000;
+	assert.deepEqual(pinnedLivePatch(null), {}, "before import: omit keys");
+	assert.deepEqual(pinnedLivePatch(undefined), { pinned: null, "pinned-changes": null }, "initialized-empty: clear both");
+	assert.deepEqual(pinnedLivePatch("core"), { pinned: "<pinned>\ncore\n</pinned>", "pinned-changes": null });
+
+	const msgs: any[] = [
+		sys({ pinned: "<pinned>\nold-room-pin\n</pinned>", "pinned-changes": "old-diff", keys: "k1" }, t0),
+		usr("turn 1", t0 + 1 * MIN),
+		asst("stop", "ok", t0 + 2 * MIN),
+		usr("back after cold gap", t0 + 2 * MIN + COLD_GAP_MS + 5 * MIN),
+	];
+	// Cold gap with last pin removed (undefined) clears both pinned and pinned-changes.
+	const vCleared = buildView(msgs, undefined, pinnedLivePatch(undefined));
+	assert.equal("pinned" in vCleared[0].sections, false);
+	assert.equal("pinned-changes" in vCleared[0].sections, false);
+	// Cold gap before import (null) preserves existing pinned and pinned-changes.
+	const vPreImport = buildView(msgs, undefined, pinnedLivePatch(null));
+	assert.equal(vPreImport[0].sections.pinned, "<pinned>\nold-room-pin\n</pinned>");
+	assert.equal(vPreImport[0].sections["pinned-changes"], "old-diff");
+	// Lean wake with last pin removed (undefined) also clears both keys.
+	const leanMsgs = [
+		sys({ pinned: "<pinned>\nold-room-pin\n</pinned>", "pinned-changes": "old-diff", keys: "k1" }, t0),
+		usr("[event · daily round] check", t0 + 1 * MIN),
+	];
+	const vLeanCleared = leanView(leanMsgs, pinnedLivePatch(undefined))!;
+	assert.equal("pinned" in vLeanCleared[0].sections, false);
+	assert.equal("pinned-changes" in vLeanCleared[0].sections, false);
 });

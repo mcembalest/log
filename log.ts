@@ -43,7 +43,8 @@ import { noticeJob } from "./workers/job-notify.ts";
 import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./ref/files.ts";
-import { freshPrompt, handleMemory, pinnedSection, pinSections } from "./memory/memory.ts";
+import { freshPrompt, handleMemory, pinnedLivePatch, pinnedSection, pinSections } from "./memory/memory.ts";
+import { del as stateDel, get as stateGet, set as stateSet } from "./server/state.ts";
 import { makeRefTrace } from "./ref/provenance.ts";
 import { filesFor, handleUpload, imagesFor } from "./artifacts/media.ts";
 import { startSheet } from "./workers/sheet.ts";
@@ -290,7 +291,7 @@ const liveSections = async (cid: number): Promise<Record<string, string | null>>
 		...(agent ? { harness: `<harness>\n${harnessText({ agent, harnesses, dbPath, PORT, LAUNCHD, SERVER_LABEL: SERVER_LABEL ?? "" })}\n</harness>` } : {}),
 		memory: `<memory>\n${memoryText(dbPath)}\n</memory>`,
 		latent: latentText(),
-		...(p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : {}),
+		...pinnedLivePatch(p),
 		standing: `<standing>\n${standingSection(home, cid)}\n</standing>`,
 		keys: `<keys>\n${keysSection(keysDb, cid, { live: true })}\n</keys>`,
 		...(instructions ? { instructions: `<instructions>\n${instructions}\n</instructions>` } : {}),
@@ -311,7 +312,15 @@ registry.install(defineExtension({
 				midTurn: (cid) => harnesses.midTurn(cid),
 			}),
 			// Each call reads a view of the record (harness/view.ts): append-only while warm, collapsed across cold gaps.
-			viewHook({ leanSections: liveSections }),
+			// Snapshots persist in log_state "view-snap" so deploys/restarts never re-evaluate live sections mid-session.
+			viewHook({
+				leanSections: liveSections,
+				store: {
+					get: (cid) => stateGet("view-snap", String(cid), undefined, home),
+					set: (cid, v) => stateSet("view-snap", String(cid), v, home),
+					del: (cid) => stateDel("view-snap", String(cid), home),
+				},
+			}),
 			mail.hook, // tells wait in a mailbox until a natural wake or policy sweep (harness/mail.ts)
 		],
 		sections: [

@@ -1917,7 +1917,7 @@ bun server/config.ts apply my.json</code></pre></div>
 <article>
    <h2 id="threads.coldGapMin"><a href="#threads.coldGapMin">threads.coldGapMin</a></h2>
    <p>Idle minutes before the trim boundary advances (protects warm prompt caches).</p>
-   <div class="meta">Type <code>number</code> Default <code>60</code></div>
+   <div class="meta">Type <code>number</code> Default <code>30</code></div>
 
    </article>
 <article>
@@ -3281,7 +3281,7 @@ stays verbatim (log.sqlite) and only the view changes:
 Each request rebuilds it deterministically from the persisted message timestamps alone, so the cached prefix
 survives turns, steers, letters and server restarts.
 The config's threads.trim turns it off.</p>
-  <details><summary>Exports (12)</summary><code>leanOn</code> <code>leanStart</code> <code>leanView</code> <code>viewOn</code> <code>STUB_MIN</code> <code>KEEP</code> <code>COLD_GAP_MS</code> <code>currentTurnStart</code> <code>coldLimit</code> <code>boundary</code> <code>buildView</code> <code>viewHook</code></details>
+  <details><summary>Exports (15)</summary><code>leanOn</code> <code>leanStart</code> <code>leanView</code> <code>viewOn</code> <code>STUB_MIN</code> <code>KEEP</code> <code>COLD_GAP_MS</code> <code>currentTurnStart</code> <code>coldLimit</code> <code>boundary</code> <code>buildView</code> <code>ViewSnap</code> <code>ViewSnapRecord</code> <code>ViewSnapStore</code> <code>viewHook</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/harness/view.ts">View source</a></article>
  <footer><a href="#mod-server"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Server &amp; Config</a>
  <a class="next" href="#mod-workers">Workers &amp; Containment<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
@@ -3781,7 +3781,7 @@ Long-term memory is rows of log.sqlite's <code>memory</code> table (memtable.ts)
                             a topic (&quot;me/x&quot;, &quot;memory:me/x&quot; or &quot;me/x.md&quot;), stored as &quot;&lt;topic&gt;.md&quot;.
 Pins: rows of <code>pins</code> (a topic plus &quot;.md&quot;, position). pinnedSection() is log.ts's &quot;pinned&quot; prompt section: read when
 the section is rendered (before every model request), so a pin is in mind next turn.</p>
-  <details><summary>Exports (11)</summary><code>PIN_CAP</code> <code>readPins</code> <code>PinnedFile</code> <code>SkippedPin</code> <code>PinnedResult</code> <code>pinned</code> <code>pinnedSection</code> <code>pinDiff</code> <code>pinSections</code> <code>freshPrompt</code> <code>handleMemory</code></details>
+  <details><summary>Exports (12)</summary><code>PIN_CAP</code> <code>readPins</code> <code>PinnedFile</code> <code>SkippedPin</code> <code>PinnedResult</code> <code>pinned</code> <code>pinnedSection</code> <code>pinnedLivePatch</code> <code>pinDiff</code> <code>pinSections</code> <code>freshPrompt</code> <code>handleMemory</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/memory/memory.ts">View source</a></article>
 <article>
   <h2 id="memory/memtable.ts"><a href="#memory/memtable.ts">memory/memtable.ts</a></h2>
