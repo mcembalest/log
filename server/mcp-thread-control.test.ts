@@ -12,6 +12,8 @@ import { createRegistry, Harness, InboxDoc, LiveDoc } from "@earendil-works/pi-d
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { threadControl, threadState } from "./mcp-thread-control.ts";
 import { listener } from "./scoped-mcp.ts";
+import { thirdInput } from "../artifacts/docs.ts";
+import { promoteAged } from "./steer.ts";
 import { userInput } from "./inputs.ts";
 
 const allow = () => {};
@@ -260,5 +262,38 @@ test("queue pages are bounded and cannot advance past an intervening edit", asyn
 		command: { action: "cancel", submissionId: last.queue[0].submissionId } });
 	await assert.rejects(threadState(host, next, allow), /stale/);
 	await assert.rejects(threadState(host, { thread, offset: 50 }, allow), /stale/);
+	assert.equal(calls(), 1);
+});
+
+test("explicit MCP followUp holds aged third-party mail even when its mode is unchanged", async t => {
+	const { host, file, read, write, calls } = await fixture(t);
+	const thread = file.id;
+	await file.submit(userInput("busy"), ctx);
+	await until(() => calls() === 1);
+	const now = Date.now();
+	const mail = (text: string, whenBusy: "followUp" | "steer") => file.submit({
+		...thirdInput(text, "MCP app sender / send", now - 600_000), type: "input", whenBusy,
+	}, ctx);
+	const switched = await mail("switch", "steer");
+	const same = await mail("hold", "followUp");
+	const routine = await mail("ordinary", "followUp");
+	const hold = (submissionId: number, revision: string, nonce: string) => write({
+		thread, revision, nonce, command: { action: "mode", submissionId, mode: "followUp" },
+	});
+	await hold(switched.id, (await read(thread)).revision, "switch");
+	const before = await read(thread);
+	const first = await hold(same.id, before.revision, "hold");
+	const held = await read(thread);
+	const promoted = await promoteAged({ ...host, conversations: [thread], now, afterMs: 120_000 });
+	assert.deepEqual(promoted.map(p => p.id), [routine.id]);
+	assert.equal(first.status, "changed");
+	assert.notEqual(held.revision, before.revision);
+	assert.deepEqual(await hold(same.id, before.revision, "hold"), { ...first, duplicate: true });
+	const after = await read(thread);
+	assert.deepEqual(after.queue.map(q => [q.submissionId, q.mode, q.held]), [
+		[switched.id, "followUp", true], [same.id, "followUp", true], [routine.id, "steer", false],
+	]);
+	assert.equal((await hold(same.id, after.revision, "already-held")).status, "unchanged");
+	assert.equal((await read(thread)).revision, after.revision);
 	assert.equal(calls(), 1);
 });

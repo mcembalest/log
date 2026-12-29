@@ -7,7 +7,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { z } from "zod";
 import { scopedRequestId } from "./nonce.ts";
-import { findQueuedItem } from "./steer.ts";
+import { findQueuedItem, heldEntry } from "./steer.ts";
 
 const id = z.int().positive();
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
@@ -41,6 +41,7 @@ const Edits = defineDoc<{ count: number }>({
 	fork: "initial", initial: () => ({ count: 0 }), checkpointWhen: () => true,
 });
 const digest = (v: unknown) => createHash("sha256").update(JSON.stringify(v)).digest("hex");
+const isHeld = (data: unknown) => !!data && typeof data === "object" && "held" in data && data.held === true;
 function stale(): never { throw Error("conflict: stale target; read thread_state again"); }
 
 // No message, partial generation, provider error, tool output, or credential enters a state or receipt.
@@ -56,6 +57,7 @@ function view(thread: number, live: Readonly<LiveState>, inbox: Readonly<InboxSt
 	const failed = failure ? { taskId: failure.taskId, reason: failure.reason, firstEntryId: failure.first ?? null } : null;
 	const queue = inbox.items.map(item => ({
 		submissionId: item.id, mode: item.mode, editable: item.mode !== "write",
+		held: item.mode === "followUp" && isHeld(item.entry?.data),
 		source: item.mode === "write" ? "write" : item.entry?.kind === "log.event" ? "event" :
 			item.entry?.kind === "log.third" ? "third_party" : item.entry?.kind === "log.user" ? "user" : "input",
 	}));
@@ -143,7 +145,10 @@ export async function threadControl(host: Host, input: Command, app: string, aut
 			} else {
 				// The placement mode lives only in InboxDoc. Keep the original submission, nonce and media.
 				result.mode = command.mode;
-				if (item.mode !== command.mode) {
+				// Choosing followUp explicitly holds even routine mail already in that mode.
+				const hold = command.mode === "followUp" && item.entry && !isHeld(item.entry.data);
+				if (item.mode !== command.mode || hold) {
+					if (hold) item.entry = heldEntry(item.entry, command.mode);
 					item.mode = command.mode;
 					result.status = "changed";
 				}
