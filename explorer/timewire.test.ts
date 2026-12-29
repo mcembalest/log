@@ -279,11 +279,18 @@ test("timewire supports ?room=<id> subsite scoping and HTTP handler routes + err
 			return { handled, status, bodyText, jsonVal, headers };
 		};
 
-		const ok = await callHttp("/api/explorer/timewire?fresh=1");
+		const ok = await callHttp("/api/explorer/timetube?fresh=1");
 		assert.equal(ok.handled, true);
 		assert.equal(ok.status, 200);
 		assert.ok(ok.headers["server-timing"]?.includes('cache;desc="miss"'));
 		assert.equal((ok.jsonVal as { threads: unknown[] }).threads.length, 4);
+
+		// Legacy /api/explorer/timewire alias shares the same cached rollup
+		const aliasHit = await callHttp("/api/explorer/timewire");
+		assert.equal(aliasHit.handled, true);
+		assert.equal(aliasHit.status, 200);
+		assert.ok(aliasHit.headers["server-timing"]?.includes('cache;desc="hit"'));
+		assert.equal((aliasHit.jsonVal as { threads: unknown[] }).threads.length, 4);
 
 		const badRoom = await callHttp("/api/explorer/timewire?room=abc");
 		assert.equal(badRoom.status, 400);
