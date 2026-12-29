@@ -181,7 +181,7 @@ test("a retry never starts a second job, at once or later, and other arguments c
 	assert.deepEqual([late.id, late.replayed, late.state], [id, true, "completed"]);
 	assert.equal((await r.call("job_submit", ask({ notify: "passive" }))).id, id, "the default and the word are one request");
 	assert.equal(starts(r.home), 1);
-	for (const other of [{ task: "Something else" }, { model: "sonnet" }, { thread: 1 }, { todo: "two" }, { after: [id] }, { account: "personal" }, { notify: "wake" }, { notify: "waiter" }])
+	for (const other of [{ task: "Something else" }, { model: "sonnet" }, { thread: 1 }, { todo: "two" }, { after: [id] }, { account: "personal" }, { notify: "wake" }, { notify: "waiter" }, { notify: "fail" }])
 		assert.match((await r.call("job_submit", ask(other))).error, /^conflict: nonce already names different work/, JSON.stringify(other));
 	assert.equal(listRuns(r.home).length, 1);
 });
@@ -302,7 +302,7 @@ test("an owner has no cap, and needs no thread or todo", async (t) => {
 	assert.notEqual(two.id, one.id);
 
 	// Half a todo, or a wake with nobody to wake, is refused.
-	for (const bad of [{ todo: "two" }, { todo: "two", thread: 2 }, { notify: "wake" }])
+	for (const bad of [{ todo: "two" }, { todo: "two", thread: 2 }, { notify: "wake" }, { notify: "fail" }])
 		assert.equal((await r.call("job_submit", { ...free, nonce: "bad", ...bad }, r.plain)).ok, false, JSON.stringify(bad));
 	assert.equal(r.turns(), 0);
 });
@@ -475,6 +475,28 @@ test("a passive job never wakes anyone, through asking, a reply, a stop and a re
 	assert.equal(listRuns(r.home).length, 1);
 });
 
+test("a fail job wakes its thread when it asks, and only leaves a receipt when it is done", async (t) => {
+	const r = await rig(t);
+	const n = settle(r.home);
+	writeFileSync(join(r.home, "say"), "ASK: Which branch?");
+	const { id, notify } = await r.call("job_submit", ask({ notify: "fail" }));
+	assert.equal(notify, "fail");
+	await waitRun(id, r.home, { timeoutMs: 10_000 });
+	await n.sweep();
+	await n.sweep();
+	assert.equal(n.wakes.filter((w) => w.id === id).length, 1, "asking needs attention");
+	assert.equal(n.receipts().length, 0);
+
+	writeFileSync(join(r.home, "say"), "DONE: used main");
+	replyRun(id, "main", r.home);
+	await waitRun(id, r.home, { timeoutMs: 10_000 });
+	n.wakes.length = 0;
+	await n.sweep();
+	await n.sweep();
+	assert.deepEqual(n.wakes, []);
+	assert.deepEqual(n.receipts().map((x) => x.payload), [{ outcome: "DONE", notify: "fail", needsAttention: false }]);
+});
+
 test("wake wakes once, and a script parked in the thread takes the place of the turn", async (t) => {
 	const r = await rig(t);
 	const n = settle(r.home);
@@ -494,6 +516,9 @@ test("wake wakes once, and a script parked in the thread takes the place of the 
 	assert.deepEqual(await run("w4", "ship", "waiter", 2), { wakes: 0, signals: 1, receipts: 1 });
 	assert.deepEqual(await run("w5", "ship", "waiter"), { wakes: 1, signals: 0, receipts: 0 });
 	assert.deepEqual(await run("w6", "ship", "passive", 9), { wakes: 0, signals: 1, receipts: 1 });
+	// fail: a DONE job leaves only its receipt, even with no script parked.
+	assert.deepEqual(await run("w7", "ship", "fail"), { wakes: 0, signals: 0, receipts: 1 });
+	assert.deepEqual(await run("w8", "ship", "fail", 9), { wakes: 0, signals: 1, receipts: 1 });
 });
 
 test("owner receipts work across apps by ID but nonces and shell jobs retain their boundaries", async (t) => {
