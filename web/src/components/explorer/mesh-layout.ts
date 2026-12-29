@@ -1,6 +1,16 @@
-// Pure layout, organ resolution, client-grant binding, Bezier routing, and collision-free thought-card
-// placement for the native Topos Mesh lens. Zero DOM or React imports so layout invariants are unit-testable.
+// Organ resolution, client-grant binding and Bezier routing for the Organigram; positions come compiled from
+// lib/organigram-layout. Zero DOM or React imports so layout invariants are unit-testable.
 
+import {
+  DEFAULT_ORGANIGRAM_STAGE,
+  evalOrganigram,
+  openFolderSlots,
+  orderOrgans,
+  ringPoint,
+  type OrganigramGeometry,
+  type OrganigramShape,
+  type OrganigramStage,
+} from "@/lib/organigram-layout"
 import type { MereoOverlap, OmegaTruth, SheafClient, SheafData, SheafNode } from "@/components/explorer/sheaf-layout"
 import {
   classifyFlowKind,
@@ -139,6 +149,8 @@ export interface MeshNode {
   brand?: BrandMarkName
   secondaryBrand?: BrandMarkName
   metrics?: MeshNodeMetrics
+  /** Role key of an organ on the ring; dragging reorders these. */
+  organKey?: string
 }
 
 export type MeshScopeMode = "exact" | "bundled-finite" | "wildcard"
@@ -180,6 +192,10 @@ export interface MeshGraph {
   roomOf: Map<number, number>
   hasUnconnectedAccounts: boolean
   accountsSplitY: number | null
+  /** The compiled geometry every position above came from. */
+  geometry: OrganigramGeometry
+  shape: OrganigramShape
+  organOrder: string[]
 }
 
 export interface Point {
@@ -187,42 +203,8 @@ export interface Point {
   y: number
 }
 
-export interface ThoughtObstacle {
-  x: number
-  y: number
-  rx: number
-  ry: number
-}
-
-export interface ThoughtCardInput {
-  id: string
-  anchorX: number
-  anchorY: number
-  anchorR: number
-  width: number
-  height: number
-  zone: MeshZone
-}
-
-export interface PlacedThoughtCard {
-  id: string
-  x: number
-  y: number
-  width: number
-  height: number
-  lineX1: number
-  lineY1: number
-  lineX2: number
-  lineY2: number
-}
-
-export const VB_W = 1180
-export const VB_H = 660
-export const INTRANET_CX = 408
-export const INTRANET_CY = 334
 export const LOG_WEB_ID = "log-web"
 export const LOG_ENCLOSURE_ID = "log-enclosure"
-export const LOG_ENCLOSURE_ANCHOR: Point = { x: 629, y: 204 }
 
 export const CANONICAL_ORGAN_NAMES: Record<string, string> = {
   log: "Log",
@@ -263,13 +245,6 @@ const ORGAN_VSM: Record<string, string> = {
   memory: "Memory",
 }
 
-const ROOM_SLOTS: { x: number; y: number }[] = [
-  { x: 108, y: 178 },
-  { x: 96, y: 288 },
-  { x: 112, y: 520 },
-  { x: 604, y: 556 },
-]
-
 export const emptyTruthCounts = (): TruthCounts => ({
   incorporated: 0,
   read: 0,
@@ -291,20 +266,10 @@ export const formatTruthSummary = (t: TruthCounts): string => {
   return parts.join(", ")
 }
 
-const ORGAN_SLOTS: Record<string, { x: number; y: number; r: number }> = {
-  memory: { x: 406, y: 138, r: 28 },
-  log: { x: 526, y: 178, r: 29 },
-  ui: { x: 286, y: 178, r: 28 },
-  todos: { x: 196, y: 274, r: 28 },
-  workers: { x: 202, y: 404, r: 29 },
-  artifacts: { x: 300, y: 500, r: 29 },
-  ref: { x: 424, y: 522, r: 28 },
-  usage: { x: 534, y: 486, r: 28 },
-}
-
 const clipText = (s: string, max: number): string => (s.length > max ? `${s.slice(0, max - 1)}…` : s)
 
-const RING_ORDER = ["memory", "log", "ui", "todos", "workers", "artifacts", "ref", "usage"] as const
+/** Nodes are created without a position; the compiled layout places them all at the end of buildMeshGraph. */
+const UNPLACED = { x: 0, y: 0, r: 0 } as const
 
 const normalizeOrganLabel = (roleKey: string, rawName?: string): string => {
   const canonical = CANONICAL_ORGAN_NAMES[roleKey]
@@ -391,7 +356,7 @@ export function buildMeshGraph(
   snapshot: MeshSnapshot | null,
   windowOrgans: Partial<Record<string, number>> = {},
   sheaf: SheafData | null = null,
-  opts: { includeHistorical?: boolean } = {},
+  opts: { includeHistorical?: boolean; stage?: OrganigramStage } = {},
 ): MeshGraph {
   const mergedOrgans: Record<string, number> = {}
   for (const [k, v] of Object.entries(windowOrgans)) {
@@ -459,9 +424,7 @@ export function buildMeshGraph(
       vsm: ORGAN_VSM.main,
       zone: "core",
       shape: "circle",
-      x: INTRANET_CX,
-      y: INTRANET_CY,
-      r: 33,
+      ...UNPLACED,
       cid: 1,
       room: true,
       brand: "log",
@@ -475,9 +438,8 @@ export function buildMeshGraph(
       vsm: ORGAN_VSM.mesh,
       zone: "hub",
       shape: "circle",
-      x: 626,
-      y: INTRANET_CY,
-      r: 32,
+      ...UNPLACED,
+      organKey: "mesh",
       ...(meshCid ? { cid: meshCid } : {}),
       status: "active",
       metrics: metricsOf(meshCid),
@@ -489,9 +451,7 @@ export function buildMeshGraph(
       role: "All Log folders and threads",
       zone: "enclosure",
       shape: "portal",
-      x: LOG_ENCLOSURE_ANCHOR.x,
-      y: LOG_ENCLOSURE_ANCHOR.y,
-      r: 17,
+      ...UNPLACED,
       external: false,
       brand: "log",
       status: "active",
@@ -500,22 +460,12 @@ export function buildMeshGraph(
 
   // Place internal organs around Main.
   const placedIds = new Set<string>(["1", meshNodeId])
-  const ringRoles: string[] = [...RING_ORDER]
-  for (const key of Object.keys(mergedOrgans)) {
-    if (key !== "mesh" && key !== "room" && !ringRoles.includes(key)) ringRoles.push(key)
-  }
-
-  let extraIdx = 0
+  const ringRoles = orderOrgans(Object.keys(mergedOrgans).filter((k) => k !== "mesh" && k !== "room"))
   for (const roleKey of ringRoles) {
     const cid = mergedOrgans[roleKey]
     if (!cid || cid === 1 || placedIds.has(String(cid))) continue
     const id = String(cid)
     placedIds.add(id)
-    const slot = ORGAN_SLOTS[roleKey] ?? {
-      x: INTRANET_CX + Math.cos((extraIdx++ * Math.PI) / 4 - 0.6) * 185,
-      y: INTRANET_CY + Math.sin((extraIdx * Math.PI) / 4 - 0.6) * 165,
-      r: 28,
-    }
     nodes.push({
       id,
       label: normalizeOrganLabel(roleKey, organNames[id]),
@@ -523,9 +473,8 @@ export function buildMeshGraph(
       vsm: ORGAN_VSM[roleKey],
       zone: "organ",
       shape: "circle",
-      x: slot.x,
-      y: slot.y,
-      r: slot.r,
+      ...UNPLACED,
+      organKey: roleKey,
       cid,
       room: sheafById.get(cid)?.room ?? false,
       status: "idle",
@@ -533,8 +482,16 @@ export function buildMeshGraph(
     })
   }
 
-  // Place up to 4 active non-organ top-level Rooms from /api/explorer/sheaf into the Organigram interior.
+  // Active non-organ top-level folders from /api/explorer/sheaf fill the free gaps of the outer ring, busiest first.
   const orgRoomId = mergedOrgans.room
+  const stage = opts.stage ?? DEFAULT_ORGANIGRAM_STAGE
+  const organOrder = orderOrgans(nodes.flatMap((n) => n.organKey ?? []), stage.config?.order)
+  // Rex hangs off Workers, on the side of Log when the two are neighbours.
+  const workersSlot = Math.max(0, organOrder.indexOf("workers"))
+  const rexSlot = workersSlot + (organOrder[(workersSlot + 1) % organOrder.length] === "log" ? 0.5 : -0.5)
+  // The ring does not depend on what the rails hold, so folder places are known before the apps are.
+  const ring = evalOrganigram({ organs: organOrder.length, apps: 1, idleApps: 0, devices: 1 }, stage)
+  const folderSlots = openFolderSlots(ring, organOrder.length, [rexSlot])
   const extraRooms = (sheaf?.nodes ?? [])
     .filter(
       (n) =>
@@ -545,12 +502,11 @@ export function buildMeshGraph(
         (n.turnCount > 0 || n.openTodos > 0 || (childCounts.get(n.id) ?? 0) > 0),
     )
     .sort((a, b) => b.openTodos * 6 + b.turnCount - (a.openTodos * 6 + a.turnCount))
-    .slice(0, ROOM_SLOTS.length)
+    .slice(0, folderSlots.length)
 
-  extraRooms.forEach((rm, idx) => {
+  extraRooms.forEach((rm) => {
     const id = String(rm.id)
     placedIds.add(id)
-    const slot = ROOM_SLOTS[idx]
     const kids = childCounts.get(rm.id) ?? 0
     nodes.push({
       id,
@@ -560,11 +516,7 @@ export function buildMeshGraph(
       vsm: "Folder",
       zone: "room",
       shape: "room",
-      x: slot.x,
-      y: slot.y,
-      r: 26,
-      w: 102,
-      h: 40,
+      ...UNPLACED,
       cid: rm.id,
       room: true,
       status: rm.state === "running" ? "active" : "idle",
@@ -582,9 +534,7 @@ export function buildMeshGraph(
     vsm: "Compute",
     zone: "worker",
     shape: "circle",
-    x: 80,
-    y: 404,
-    r: 28,
+    ...UNPLACED,
     external: false,
     brand: "rex",
     status: "idle",
@@ -624,9 +574,7 @@ export function buildMeshGraph(
             : "Browser web UI reaching all Log threads directly over Tailscale",
         zone: "web",
         shape: "pill",
-        r: 24,
-        w: 170,
-        h: 42,
+        r: 0,
         external: true,
         brand: "chrome",
         secondaryBrand: "log",
@@ -741,9 +689,7 @@ export function buildMeshGraph(
             role: spec.role ?? `${spec.label} model host`,
             zone: "host",
             shape: "pill",
-            r: 24,
-            w: 170,
-            h: 42,
+            r: 0,
             external: true,
             brand: inferred.brand ?? undefined,
             status: "active",
@@ -783,9 +729,7 @@ export function buildMeshGraph(
             role: spec.role ?? (grant.allThreads ? `${safeLabel} MCP client (all threads)` : `${safeLabel} scoped MCP client`),
             zone: "external",
             shape: "pill",
-            r: 24,
-            w: 170,
-            h: 42,
+            r: 0,
             external: true,
             brand: inferred.brand ?? undefined,
             status: grant.readOnly ? "readonly" : "active",
@@ -816,9 +760,7 @@ export function buildMeshGraph(
             role: spec.role ?? `${safeLabel} (not connected)`,
             zone: "unconnected",
             shape: "pill",
-            r: 20,
-            w: 170,
-            h: 36,
+            r: 0,
             external: true,
             brand: inferred.brand ?? undefined,
             status: "unconnected",
@@ -870,9 +812,7 @@ export function buildMeshGraph(
             : `${pretty.label} scoped MCP client`,
         zone: "external",
         shape: "pill",
-        r: 24,
-        w: 170,
-        h: 42,
+        r: 0,
         external: true,
         brand: pretty.brand,
         status: grant.readOnly ? "readonly" : "active",
@@ -913,9 +853,7 @@ export function buildMeshGraph(
           role: `Historical MCP client (${histLabel}, no active grant)`,
           zone: "external",
           shape: "pill",
-          r: 22,
-          w: 170,
-          h: 40,
+          r: 0,
           external: true,
           brand: inferred.brand ?? undefined,
           status: "historical",
@@ -939,9 +877,7 @@ export function buildMeshGraph(
         role: "Configured thread and System One model API",
         zone: "host",
         shape: "pill",
-        r: 24,
-        w: 170,
-        h: 42,
+        r: 0,
         external: true,
         status: "active",
       },
@@ -951,17 +887,6 @@ export function buildMeshGraph(
   }
 
   // Lay out accounts vertically inside [96, 588] with clean breathing room.
-  const acctX = 846
-  const activeStep = activeAccounts.length > 4 ? 54 : 60
-  const unconnStep = unconnectedAccounts.length > 4 ? 46 : 50
-  const splitGap = activeAccounts.length > 0 && unconnectedAccounts.length > 0 ? 32 : 0
-  const totalAcctH =
-    Math.max(0, activeAccounts.length - 1) * activeStep +
-    splitGap +
-    Math.max(0, unconnectedAccounts.length - 1) * unconnStep
-  const acctStartY = Math.max(96, Math.round((VB_H - totalAcctH) / 2))
-
-  let curY = acctStartY
   const links: MeshLink[] = []
   const linkKeys = new Set<string>()
   const addLink = (
@@ -995,7 +920,7 @@ export function buildMeshGraph(
   }
 
   activeAccounts.forEach((item, idx) => {
-    nodes.push({ ...item.node, x: acctX, y: curY })
+    nodes.push({ ...item.node, ...UNPLACED })
     const bend = item.linkKind === "host" ? 0.22 : item.linkKind === "direct" ? -0.1 : idx === 1 ? 0.02 : 0.04
     if (item.linkKind === "mcp" && item.grant) {
       // Read and send are always separate paths (never one double-headed arrow).
@@ -1035,23 +960,11 @@ export function buildMeshGraph(
         item.edgeCount,
       )
     }
-    curY += activeStep
   })
 
-  let accountsSplitY: number | null = null
-  if (unconnectedAccounts.length > 0) {
-    if (activeAccounts.length > 0) {
-      accountsSplitY = curY - activeStep / 2 + splitGap / 2
-      curY += splitGap
-    }
-    unconnectedAccounts.forEach((item) => {
-      nodes.push({ ...item.node, x: acctX, y: curY })
-      curY += unconnStep
-    })
-  }
+  unconnectedAccounts.forEach((item) => nodes.push({ ...item.node, ...UNPLACED }))
 
-  // Devices rail (x = 1082).
-  const devX = 1082
+  // Devices rail.
   const activeMcpIds = activeAccounts.filter((a) => a.node.zone === "external" && a.node.status === "active").map((a) => a.node.id)
   const hostId = activeAccounts.find((a) => a.node.zone === "host")?.node.id
 
@@ -1103,17 +1016,10 @@ export function buildMeshGraph(
       .replace(/\bpwa\b/gi, "web UI")
 
   const deviceSpecs = snapshot?.devices?.length ? snapshot.devices : defaultDevices
-  const devYs =
-    deviceSpecs.length === 3
-      ? [180, 334, 520]
-      : deviceSpecs.map((_, i) => Math.round(160 + (i * 360) / Math.max(1, deviceSpecs.length - 1)))
 
   const nodeIdsNow = new Set(nodes.map((n) => n.id))
-  const devYById = new Map<string, number>()
-  deviceSpecs.forEach((dev, i) => {
+  deviceSpecs.forEach((dev) => {
     const isWebDev = dev.links.some((l) => l.kind === "pwa" || l.kind === "direct") || /web|pwa/i.test(dev.sub ?? "")
-    const y = devYs[i] ?? 334
-    devYById.set(dev.id, y)
     nodes.push({
       id: dev.id,
       label: dev.label,
@@ -1121,30 +1027,20 @@ export function buildMeshGraph(
       role: cleanDeviceRole(dev.role ?? dev.label),
       zone: "device",
       shape: "device",
-      x: devX,
-      y,
-      r: 24,
-      w: 132,
-      h: 48,
+      ...UNPLACED,
       external: true,
       status: "active",
     })
     nodeIdsNow.add(dev.id)
   })
 
-  const logWebY = nodes.find((n) => n.id === LOG_WEB_ID)?.y ?? acctStartY
-  deviceSpecs.forEach((dev) => {
-    const devY = devYById.get(dev.id) ?? 334
+  deviceSpecs.forEach((dev, i) => {
     dev.links.forEach((lk, j) => {
       const norm = normalizeDeviceLink(lk)
       if (!nodeIdsNow.has(norm.to)) return
       const isDirect = norm.kind === "direct"
       const bend = isDirect
-        ? devY > logWebY + 120
-          ? 0.15
-          : devY > logWebY + 20
-            ? 0.06
-            : -0.05
+        ? i * 0.06
         : (j - (dev.links.length - 1) / 2) * 0.07
       addLink(dev.id, norm.to, norm.kind, bend, true, isDirect ? "direct" : "hierarchy")
     })
@@ -1159,7 +1055,7 @@ export function buildMeshGraph(
   }
   if (logId && nodeIdsNow.has(logId)) {
     addLink(meshNodeId, logId, "mail", 0.08)
-    if (uiId && nodeIdsNow.has(uiId)) addLink(uiId, logId, "mail", -0.06)
+    if (uiId && nodeIdsNow.has(uiId)) addLink(uiId, logId, "mail", -0.12)
     if (workersId && nodeIdsNow.has(workersId)) addLink(logId, workersId, "mail", 0.06)
     addLink(logId, "rexcel", "worker", -0.14)
   }
@@ -1170,6 +1066,34 @@ export function buildMeshGraph(
   }
 
   const byId = new Map(nodes.map((n) => [n.id, n]))
+
+  // Every position is compiled from the stage, the config and what is on it.
+  const shape: OrganigramShape = {
+    organs: organOrder.length,
+    apps: activeAccounts.length,
+    idleApps: unconnectedAccounts.length,
+    devices: deviceSpecs.length,
+  }
+  const g = evalOrganigram(shape, stage)
+  const place = (id: string, at: Partial<MeshNode>) => Object.assign(byId.get(id)!, at)
+  const folder = { r: g.roomHH, w: g.roomHW * 2, h: g.roomHH * 2 }
+  place("1", { x: g.cx, y: g.cy, r: g.coreR })
+  for (const n of nodes) {
+    if (n.organKey) place(n.id, { ...ringPoint(g, shape.organs, organOrder.indexOf(n.organKey), "organ"), r: g.organR })
+  }
+  extraRooms.forEach((rm, i) => place(String(rm.id), { ...ringPoint(g, shape.organs, folderSlots[i], "outer"), ...folder }))
+  place("rexcel", { ...ringPoint(g, shape.organs, rexSlot, "outer"), r: g.organR * 0.9 })
+  place(LOG_ENCLOSURE_ID, { x: g.portalX, y: g.cy, r: g.portalR })
+  activeAccounts.forEach((a, i) =>
+    place(a.node.id, { x: g.appX, y: g.appTop + i * g.appStep, r: g.appHH, w: g.appHW * 2, h: g.appHH * 2 }),
+  )
+  unconnectedAccounts.forEach((a, i) =>
+    place(a.node.id, { x: g.appX, y: g.idleTop + i * g.idleStep, r: g.idleHH, w: g.appHW * 2, h: g.idleHH * 2 }),
+  )
+  deviceSpecs.forEach((dev, i) =>
+    place(dev.id, { x: g.devX, y: g.devTop + i * g.devStep, r: g.devHH, w: g.devHW * 2, h: g.devHH * 2 }),
+  )
+  const accountsSplitY = unconnectedAccounts.length ? g.idleTop - g.idleStep / 2 - 12 : null
 
   // Attach honest TruthCounts (read != incorporated) & dominant observed flow kind from /api/explorer/sheaf edges.
   if (sheaf?.edges?.length) {
@@ -1286,8 +1210,11 @@ export function buildMeshGraph(
   const validLinks = links.filter((l) => byId.has(l.from) && byId.has(l.to))
 
   return {
-    width: VB_W,
-    height: VB_H,
+    width: stage.w,
+    height: stage.h,
+    geometry: g,
+    shape,
+    organOrder,
     meshNodeId,
     nodes,
     links: validLinks,
@@ -1361,165 +1288,4 @@ export function quadPath(a: Point, b: Point, bend = 0): string {
   if (Math.abs(bend) < 0.001) return `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} L ${b.x.toFixed(1)} ${b.y.toFixed(1)}`
   const c = quadControl(a, b, bend)
   return `M ${a.x.toFixed(1)} ${a.y.toFixed(1)} Q ${c.x.toFixed(1)} ${c.y.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}`
-}
-
-const rectOverlapArea = (
-  ax: number,
-  ay: number,
-  aw: number,
-  ah: number,
-  bx: number,
-  by: number,
-  bw: number,
-  bh: number,
-): number => {
-  const ox = Math.min(ax + aw, bx + bw) - Math.max(ax, bx)
-  const oy = Math.min(ay + ah, by + bh) - Math.max(ay, by)
-  return ox > 0 && oy > 0 ? ox * oy : 0
-}
-
-/**
- * Deterministic obstacle-aware, collision-free placement for auto-expanding HTML streaming thought cards in
- * stage coordinates. Evaluates perimeter candidate slots around each anchor node so cards land in open canvas
- * margin (avoiding organ/account nodes), then separates any remaining card-to-card overlaps cleanly.
- */
-export function layoutThoughtCards(
-  cards: ThoughtCardInput[],
-  stageW: number,
-  stageH: number,
-  pad = 12,
-  obstacles: ThoughtObstacle[] = [],
-): PlacedThoughtCard[] {
-  if (!cards.length || stageW < 120 || stageH < 120) return []
-  const gap = 10
-  const placed: (ThoughtCardInput & { x: number; y: number; width: number; height: number })[] = []
-  // Place left-to-right so left-ring nodes claim left margin and right-ring nodes claim right/center gutters without crossing leaders.
-  const ordered = [...cards].sort((a, b) => a.anchorX - b.anchorX || a.anchorY - b.anchorY)
-
-  for (const c of ordered) {
-    const w = Math.min(c.width, Math.max(150, stageW - pad * 2))
-    const h = Math.min(c.height, Math.max(54, stageH - pad * 2))
-    const margin = Math.max(20, c.anchorR + 18)
-
-    // Candidate slots: immediate cardinal/diagonal offsets around the anchor plus clean stage-edge margins.
-    const rawCandidates: Point[] = [
-      { x: c.anchorX - w - margin, y: c.anchorY - h / 2 },
-      { x: c.anchorX - w - margin, y: c.anchorY - h },
-      { x: c.anchorX - w - margin, y: c.anchorY },
-      { x: c.anchorX + margin, y: c.anchorY - h / 2 },
-      { x: c.anchorX + margin, y: c.anchorY - h },
-      { x: c.anchorX + margin, y: c.anchorY },
-      { x: c.anchorX - w / 2, y: c.anchorY - h - margin },
-      { x: c.anchorX - w / 2, y: c.anchorY + margin },
-      // Perimeter open-margin anchors (left rail, top/bottom center-right gutters between Intranet and Accounts)
-      { x: pad, y: pad },
-      { x: pad, y: Math.max(pad, c.anchorY - h / 2) },
-      { x: pad, y: stageH - h - pad },
-      { x: stageW * 0.52 - w / 2, y: pad },
-      { x: stageW * 0.52 - w / 2, y: stageH - h - pad },
-      { x: stageW * 0.36 - w / 2, y: stageH - h - pad },
-    ]
-
-    let bestX = pad
-    let bestY = pad
-    let bestScore = Number.POSITIVE_INFINITY
-
-    for (const cand of rawCandidates) {
-      const x = Math.max(pad, Math.min(stageW - w - pad, cand.x))
-      const y = Math.max(pad, Math.min(stageH - h - pad, cand.y))
-
-      // Heavy penalty for overlapping any graph node obstacle.
-      let nodePenalty = 0
-      for (const ob of obstacles) {
-        nodePenalty += rectOverlapArea(
-          x - 6,
-          y - 6,
-          w + 12,
-          h + 12,
-          ob.x - ob.rx,
-          ob.y - ob.ry,
-          ob.rx * 2,
-          ob.ry * 2,
-        )
-      }
-
-      // Very heavy penalty for overlapping already-placed cards.
-      let cardPenalty = 0
-      for (const prev of placed) {
-        cardPenalty += rectOverlapArea(
-          x - gap,
-          y - gap,
-          w + gap * 2,
-          h + gap * 2,
-          prev.x,
-          prev.y,
-          prev.width,
-          prev.height,
-        )
-      }
-
-      const dist = Math.hypot(x + w / 2 - c.anchorX, y + h / 2 - c.anchorY)
-      const score = cardPenalty * 90 + nodePenalty * 85 + dist
-      if (score < bestScore) {
-        bestScore = score
-        bestX = x
-        bestY = y
-      }
-    }
-
-    placed.push({ ...c, x: bestX, y: bestY, width: w, height: h })
-  }
-
-  // Final iterative AABB separation pass in case tight viewports caused minor card touches.
-  for (let pass = 0; pass < 16; pass++) {
-    let moved = false
-    for (let i = 0; i < placed.length; i++) {
-      for (let j = i + 1; j < placed.length; j++) {
-        const a = placed[i]
-        const b = placed[j]
-        const ox = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) + gap
-        const oy = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) + gap
-        if (ox > 0 && oy > 0) {
-          moved = true
-          if (oy <= ox) {
-            const dir = a.y + a.height / 2 <= b.y + b.height / 2 ? -1 : 1
-            const shift = oy / 2
-            a.y += dir * shift
-            b.y -= dir * shift
-          } else {
-            const dir = a.x + a.width / 2 <= b.x + b.width / 2 ? -1 : 1
-            const shift = ox / 2
-            a.x += dir * shift
-            b.x -= dir * shift
-          }
-          a.x = Math.max(pad, Math.min(stageW - a.width - pad, a.x))
-          a.y = Math.max(pad, Math.min(stageH - a.height - pad, a.y))
-          b.x = Math.max(pad, Math.min(stageW - b.width - pad, b.x))
-          b.y = Math.max(pad, Math.min(stageH - b.height - pad, b.y))
-        }
-      }
-    }
-    if (!moved) break
-  }
-
-  return placed.map((b) => {
-    const cxBox = b.x + b.width / 2
-    const cyBox = b.y + b.height / 2
-    const clampedX = Math.max(b.x, Math.min(b.x + b.width, b.anchorX))
-    const clampedY = Math.max(b.y, Math.min(b.y + b.height, b.anchorY))
-    const dx = cxBox - b.anchorX
-    const dy = cyBox - b.anchorY
-    const dist = Math.hypot(dx, dy) || 1
-    return {
-      id: b.id,
-      x: Math.round(b.x),
-      y: Math.round(b.y),
-      width: Math.round(b.width),
-      height: Math.round(b.height),
-      lineX1: b.anchorX + (dx / dist) * b.anchorR,
-      lineY1: b.anchorY + (dy / dist) * b.anchorR,
-      lineX2: clampedX,
-      lineY2: clampedY,
-    }
-  })
 }
