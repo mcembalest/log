@@ -237,21 +237,23 @@ function StackedHourChart({
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs tabular-nums">
         <div className="min-h-5 text-muted-foreground" data-reading>
           {shown ? (
-            <>
+            <span className="inline-flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
               <span>
                 {fmtHour(shown.start)}–{fmtHour(shown.start + HOUR)}
               </span>
-              {" · "}
               <span className="font-medium text-foreground">{metric === "tokens" ? `${tokens(shown.tokens)} tokens` : usd(hourTotal(shown))}</span>
               {metric === "usd" && hourTotal(shown) > 0 && (
-                <span className="ml-2 text-muted-foreground">
+                <span className="inline-flex flex-wrap items-baseline gap-x-2 text-muted-foreground">
                   {series
                     .filter((s) => (shown as any)[s.key] > 0.005)
-                    .map((s) => `${s.short} ${usd((shown as any)[s.key])}`)
-                    .join(" · ")}
+                    .map((s) => (
+                      <span key={s.key}>
+                        {s.short} {usd((shown as any)[s.key])}
+                      </span>
+                    ))}
                 </span>
               )}
-            </>
+            </span>
           ) : (
             "Hover or tap an hour to inspect its minutes."
           )}
@@ -345,7 +347,7 @@ function DayThreads({ threads, dayKey }: { threads: ThreadRow[]; dayKey: string 
     <section className="flex flex-col gap-2" aria-label="Busiest threads today">
       <div className="flex items-baseline justify-between gap-3">
         <h3 className="text-meta font-medium tracking-wide text-muted-foreground uppercase">Top threads</h3>
-        <span className="text-meta text-muted-foreground">Avg context · cache hit · cold / busts</span>
+        <span className="text-meta text-muted-foreground">Avg context / cache hit / cold & busts</span>
       </div>
       <ul className="flex flex-col divide-y text-xs tabular-nums">
         {top.map((t) => (
@@ -364,7 +366,7 @@ function DayThreads({ threads, dayKey }: { threads: ThreadRow[]; dayKey: string 
             <span className="hidden text-right text-muted-foreground sm:inline">{Math.round(t.cacheHitRate * 100)}%</span>
             <span className="hidden text-right sm:inline">
               <span className="text-muted-foreground">{cents(t.coldUsd)}</span>
-              {t.busts > 0 && <span className="ml-1 font-medium text-rose-500">· {t.busts}b</span>}
+              {t.busts > 0 && <span className="ml-1.5 font-medium text-rose-500">{t.busts}b</span>}
             </span>
             <span className="hidden h-1.5 overflow-hidden rounded-full bg-muted sm:block">
               <span className="block h-full rounded-full bg-viz-model" style={{ width: `${(t.usd / maxUsd) * 100}%` }} />
@@ -374,9 +376,17 @@ function DayThreads({ threads, dayKey }: { threads: ThreadRow[]; dayKey: string 
                 {cents(t.usd)}
               </Num>
             </span>
-            <span className="col-span-2 text-meta text-muted-foreground sm:hidden">
-              {t.calls} call{t.calls === 1 ? "" : "s"} · {tokens(t.avgContext)} ctx · {Math.round(t.cacheHitRate * 100)}% hit
-              {t.busts > 0 ? ` · ${t.busts} bust${t.busts === 1 ? "" : "s"}` : ""}
+            <span className="col-span-2 flex flex-wrap items-baseline gap-x-2.5 text-meta text-muted-foreground sm:hidden">
+              <span>
+                {t.calls} call{t.calls === 1 ? "" : "s"}
+              </span>
+              <span>{tokens(t.avgContext)} ctx</span>
+              <span>{Math.round(t.cacheHitRate * 100)}% hit</span>
+              {t.busts > 0 && (
+                <span className="font-medium text-rose-500">
+                  {t.busts} bust{t.busts === 1 ? "" : "s"}
+                </span>
+              )}
             </span>
           </li>
         ))}
@@ -453,7 +463,7 @@ export function CostToday() {
                   </Num>
                 </span>
                 {s!.funding ? (
-                  <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums" data-funding-summary>
+                  <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums" data-funding-summary>
                     {s!.funding.creditFundedValuationUsd > 0 && (
                       <span>
                         <span className="font-medium text-foreground">≈{cents(s!.funding.creditFundedValuationUsd)}</span> credit-funded val.
@@ -471,23 +481,22 @@ export function CostToday() {
                     )}
                     {s!.funding.unknownValuationUsd > 0 && <span>{cents(s!.funding.unknownValuationUsd)} unverified</span>}
                     <span>
-                      · net cash{" "}
+                      net cash{" "}
                       <span className={cn("font-medium", s!.funding.netCashUsd === "unknown" ? "text-amber-600 dark:text-amber-400" : "text-foreground")}>
                         {s!.funding.netCashUsd === "unknown" ? "unknown" : cents(s!.funding.netCashUsd)}
                       </span>
                       {s!.funding.netCashUsd === "unknown" && s!.funding.knownNetCashUsd > 0 ? ` (${cents(s!.funding.knownNetCashUsd)} known)` : ""}
-                      {s!.funding.unknownBalanceCount > 0 ? " · balance unknown" : ""}
                     </span>
+                    {s!.funding.unknownBalanceCount > 0 && <span>balance unknown</span>}
                   </span>
                 ) : (
-                  <span className="text-xs text-muted-foreground tabular-nums">
+                  <span className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
                     {s!.meteredUsd > 0 && (
-                      <>
+                      <span>
                         <span className="font-medium text-foreground">{cents(s!.meteredUsd)}</span> metered API
-                        {s!.planEquivUsd > 0 ? " · " : ""}
-                      </>
+                      </span>
                     )}
-                    {s!.planEquivUsd > 0 && <>≈{cents(s!.planEquivUsd)} plan equiv</>}
+                    {s!.planEquivUsd > 0 && <span>≈{cents(s!.planEquivUsd)} plan equiv</span>}
                   </span>
                 )}
               </div>
@@ -500,21 +509,18 @@ export function CostToday() {
                     </span>
                   )}
                 </span>
-                <span>·</span>
                 <span>
-                  <span className="font-medium text-foreground">{Math.round(s!.cacheHitRate * 100)}%</span> cache hit · {s!.calls.toLocaleString()} calls
+                  <span className="font-medium text-foreground">{Math.round(s!.cacheHitRate * 100)}%</span> cache hit
                 </span>
+                <span>{s!.calls.toLocaleString()} calls</span>
                 {s!.laptops.usd > 0 && (
-                  <>
-                    <span>·</span>
-                    <span data-laptops>
-                      laptops{" "}
-                      <Num q="laptops" day={dayKey}>
-                        {cents(s!.laptops.usd)}
-                      </Num>
-                      {laptopParts.length > 0 ? ` (${laptopParts.join(", ")})` : ""}
-                    </span>
-                  </>
+                  <span data-laptops>
+                    laptops{" "}
+                    <Num q="laptops" day={dayKey}>
+                      {cents(s!.laptops.usd)}
+                    </Num>
+                    {laptopParts.length > 0 ? ` (${laptopParts.join(", ")})` : ""}
+                  </span>
                 )}
               </div>
             </div>
@@ -687,9 +693,10 @@ function Reading({ text, b, hint, metric }: { text: string; b?: Bucket; hint: st
   return (
     <div className="min-h-5 text-xs text-muted-foreground tabular-nums" data-reading>
       {b ? (
-        <>
-          {text} · <span className="font-medium text-foreground">{metric === "tokens" ? `${tokens(overallTokens(b))} tokens` : usd(overall(b))}</span>
-        </>
+        <span className="inline-flex flex-wrap items-baseline gap-x-2">
+          <span>{text}</span>
+          <span className="font-medium text-foreground">{metric === "tokens" ? `${tokens(overallTokens(b))} tokens` : usd(overall(b))}</span>
+        </span>
       ) : (
         hint
       )}
