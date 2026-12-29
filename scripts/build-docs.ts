@@ -113,6 +113,7 @@ const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 	},
 	{ id: "deadman", title: "Watchdog", dir: "deadman" },
 	{ id: "web", title: "Web interface", dir: "web/src" },
+	{ id: "artifact-runtime", title: "Artifact runtime", dir: "web/artifact-runtime" },
 ];
 
 const esc = (s: string): string =>
@@ -566,7 +567,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		`<p class="lead">${count} modules across ${systems.length} subsystems. Search by file, component, declaration or member.</p>
  <div class="links">${systems.map(s => `<a href="#mod-${s.id}">${esc(s.title)}<span>${s.modules.length} modules in <code>${esc(s.dir)}/</code></span></a>`).join("")}</div>
  <h2 id="module-coverage">Coverage</h2>
- <p>The reference includes <a href="#log.ts">log.ts</a> and tracked TypeScript, TSX and MJS in the directories above, including nested folders. It excludes tests, fixtures, stories, declarations, build output, dependencies and the two Teach build helpers. Scripts, specifications, private installations and other languages are outside this reference.</p>
+ <p>The reference includes <a href="#log.ts">log.ts</a> and tracked TypeScript, TSX and MJS in the directories above, including nested folders. It excludes tests, fixtures, stories, declarations, build output, dependencies and the two Teach build helpers. Scripts, demos, Vite configuration, specifications, private installations and other languages are outside this reference.</p>
  <p>TypeScript 5.8.3 reads top-level declarations and local links. Inferred signatures use project sources, standard libraries and React types. External package types may be unresolved. An ellipsis marks an abbreviated type. Descriptions come from short JSDoc comments. Private fields and implementation bodies are omitted.</p>`,
 	);
 	for (const s of systems) {
@@ -574,7 +575,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 			`<p class="lead"><a href="#module-reference">Module reference</a> / ${s.modules.length} files</p>
  <div class="module-list">${s.modules.map(m => {
 				const exposed = m.declarations.filter(d => d.exported);
-				const examples = [...new Set(exposed.map(d => d.name))].slice(0, 4);
+				const examples = [...new Set(exposed.map(d => d.name === "*" ? d.target ?? d.signature : d.name))].slice(0, 4);
 				return `<a id="${m.path}" href="#${m.path}"><code>${m.path}</code><span>${examples.length ? examples.map(esc).join(", ") : "Internal module"}${exposed.length > examples.length ? " …" : ""}</span></a>`;
 			}).join("")}</div>`, s.dir);
 	}

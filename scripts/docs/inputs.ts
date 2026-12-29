@@ -26,7 +26,7 @@ export interface WatchSpec {
 }
 
 // Keep the public production roots and the watcher in lockstep.
-export const moduleRoots = ["server", "harness", "workers", "artifacts", "memory", "todos", "usage", "explorer", "ref", "deadman", "web/src"];
+export const moduleRoots = ["server", "harness", "workers", "artifacts", "memory", "todos", "usage", "explorer", "ref", "deadman", "web/src", "web/artifact-runtime"];
 const production = /^(?!.*(?:^|\/)\.)(?!.*(?:^|\/)(?:__tests__|tests?|__fixtures__|fixtures|node_modules|dist|build)\/)(?!.*\.(?:test|spec|stories|d)\.)(?!components\/teach\/(?:check|layout)\.ts$)[A-Za-z0-9_./-]+\.(?:tsx?|mjs)$/;
 export const isModule = (path: string) => path === "log.ts" || moduleRoots.some(dir => path.startsWith(dir + "/") && production.test(path.slice(dir.length + 1)));
 export const WATCH_SPECS: readonly WatchSpec[] = [

@@ -135,7 +135,12 @@ export function compileReference(files: Map<string, string>): ModuleRef[] {
 		const declarations: Declaration[] = [];
 		const imports = new Set<string>(), reexports = new Set<string>();
 		const module = checker.getSymbolAtLocation(sf);
-		const exported = new Set(module ? checker.getExportsOfModule(module).filter(s => !(s.flags & ts.SymbolFlags.Alias) || checker.getAliasedSymbol(s).name === s.name).map(s => s.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(s) : s) : []);
+		const exported = new Set<ts.Symbol>();
+		if (module) for (const symbol of checker.getExportsOfModule(module)) {
+			const local = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+			// A renamed export exposes the alias, not the local binding's original name.
+			if (local.name === symbol.name) exported.add(local);
+		}
 		for (const st of sf.statements) {
 			const note = comment(st);
 			const add = (name: string, kind: string, data: Partial<Declaration>, id?: ts.Node) => {
@@ -147,6 +152,8 @@ export function compileReference(files: Map<string, string>): ModuleRef[] {
 				const spec = st.moduleSpecifier;
 				const dest = spec && ts.isStringLiteral(spec) ? resolve(spec.text, sf.fileName) : undefined;
 				const target = dest?.startsWith("/src/") ? dest.slice(5) : undefined;
+				const from = spec && ts.isStringLiteral(spec) && /^[@a-zA-Z0-9._/-]{1,120}$/.test(spec.text) && !spec.text.startsWith("/") ?
+					' from "' + spec.text + '"' : "";
 				if (target) (ts.isImportDeclaration(st) ? imports : reexports).add(target);
 				if (ts.isExportDeclaration(st)) {
 					const clause = st.exportClause;
@@ -158,14 +165,14 @@ export function compileReference(files: Map<string, string>): ModuleRef[] {
 						const name = el.name.text;
 						const original = el.propertyName?.text ?? name;
 						if (!safeName(original)) continue;
-						add(name, spec ? "re-export" : "alias", { exported: true, signature: "export " + (st.isTypeOnly || el.isTypeOnly ? "type " : "") + "{ " + original + (name === original ? "" : " as " + name) + " }", target });
+						add(name, spec ? "re-export" : "alias", { exported: true, signature: "export " + (st.isTypeOnly || el.isTypeOnly ? "type " : "") + "{ " + original + (name === original ? "" : " as " + name) + " }" + from, target });
 					}
 					else if (spec) {
 						const symbol = target && checker.getSymbolAtLocation(spec);
 						const members = symbol && !clause ? checker.getExportsOfModule(symbol)
 							.filter(s => s.name !== "default" && safeName(s.name))
 							.map(s => ({ name: s.name, signature: "export { " + s.name + " }" })) : [];
-						add(clause?.name.text ?? "*", "re-export", { exported: true, signature: "export " + (clause ? syntax(clause) : "*"), target, ...(members.length && { members }) });
+						add(clause?.name.text ?? "*", "re-export", { exported: true, signature: "export " + (clause ? syntax(clause) : "*") + from, target, ...(members.length && { members }) });
 					}
 				}
 				continue;

@@ -45,7 +45,7 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 			for (const edge of [...imports, ...reexports]) assert.ok(modules.has(edge), path + " -> " + edge);
 			for (const entry of entries) if (entry[7]) assert.ok(modules.has(entry[7]), entry[7]);
 		}
-		for (const path of ["log.ts", "usage/audit/lib.ts", "web/src/App.tsx", "web/src/design-kit/PanelHeader.tsx"]) assert.ok(modules.has(path), path);
+		for (const path of ["log.ts", "usage/audit/lib.ts", "web/src/App.tsx", "web/artifact-runtime/ui.ts", "web/src/design-kit/PanelHeader.tsx"]) assert.ok(modules.has(path), path);
 		assert.ok(modules.get("web/src/design-kit/PanelHeader.tsx")[0].some(([name,,,,kind,,members]) =>
 			name === "PanelHeader" && kind === "component" && members.some(([prop]) => prop === "title")));
 		assert.ok(![...modules.keys()].some(path => path.startsWith("instance/") || path.includes(".test.")));
