@@ -129,6 +129,7 @@ html{overscroll-behavior:auto}
 :where(body){margin:0;background:transparent;color:var(--fg)}
 :where(svg){max-width:100%;height:auto}
 :where(button,input,select){font:inherit;color:inherit}
+:where([data-drag],[data-interactive]){touch-action:none;user-select:none;-webkit-user-select:none}
 .log-live-err{margin:8px 0 0;padding:6px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--viz-2) 35%,transparent);background:color-mix(in srgb,var(--viz-2) 10%,transparent);color:var(--fg);font:12px/1.35 var(--font-mono)}
 </style>
 <script>
@@ -154,6 +155,8 @@ html{overscroll-behavior:auto}
   const act = () => !!(navigator.userActivation && navigator.userActivation.isActive);
   const touch = (e) => e.isTrusted && parent.postMessage({ type: "log:touch" }, "*");
   addEventListener("pointerdown", touch, true);
+  addEventListener("pointerup", touch, true);
+  addEventListener("click", touch, true);
   addEventListener("keydown", touch, true);
   addEventListener("message", (e) => {
     const m = e.data;
@@ -191,11 +194,102 @@ html{overscroll-behavior:auto}
     e.preventDefault();
     parent.postMessage({ type: "log:open", href, act: act() }, "*");
   }, false);
+  let colorProbe = null;
+  const resolveColor = (tokenOrCss, fallback = [128, 128, 128]) => {
+    const raw = typeof tokenOrCss === "string" ? tokenOrCss.trim() : "";
+    const css = raw.startsWith("--") ? getComputedStyle(root).getPropertyValue(raw).trim() : raw;
+    let rgb = fallback;
+    if (css) {
+      if (!colorProbe) {
+        const c = document.createElement("canvas");
+        c.width = 1; c.height = 1;
+        colorProbe = c.getContext("2d", { willReadFrequently: true });
+      }
+      if (colorProbe) {
+        try {
+          colorProbe.clearRect(0, 0, 1, 1);
+          colorProbe.fillStyle = "#000";
+          colorProbe.fillStyle = css;
+          colorProbe.fillRect(0, 0, 1, 1);
+          const d = colorProbe.getImageData(0, 0, 1, 1).data;
+          rgb = [d[0], d[1], d[2]];
+        } catch {}
+      }
+    }
+    const hex = "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
+    return { css: css || hex, rgb, hex };
+  };
+  const onResizeEl = (el, fn) => {
+    if (!el || typeof fn !== "function") return () => {};
+    const notify = () => {
+      const rect = el.getBoundingClientRect();
+      const w = rect.width || el.clientWidth || 0;
+      const h = rect.height || el.clientHeight || 0;
+      if (w < 1 || h < 1) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      if (el.tagName === "CANVAS") {
+        const pw = Math.round(w * dpr), ph = Math.round(h * dpr);
+        if (el.width !== pw || el.height !== ph) { el.width = pw; el.height = ph; }
+        const ctx = el.getContext && el.getContext("2d");
+        if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      try { fn({ w, h, dpr }); } catch {}
+    };
+    const ro = new ResizeObserver(notify);
+    ro.observe(el);
+    notify();
+    return () => ro.disconnect();
+  };
+  const attachDrag = (el, handlers = {}) => {
+    if (!el) return () => {};
+    el.style.touchAction = "none";
+    let state = null;
+    const pt = (e) => {
+      const rect = el.getBoundingClientRect();
+      const x = e.clientX - rect.left, y = e.clientY - rect.top;
+      const nx = rect.width > 0 ? Math.max(0, Math.min(1, x / rect.width)) : 0;
+      const ny = rect.height > 0 ? Math.max(0, Math.min(1, y / rect.height)) : 0;
+      return { x, y, nx, ny, rect, pointerType: e.pointerType || "mouse", event: e };
+    };
+    const down = (e) => {
+      if (e.button && e.button !== 0) return;
+      try { el.setPointerCapture(e.pointerId); } catch {}
+      const p = pt(e);
+      state = { id: e.pointerId, x0: p.x, y0: p.y, moved: false };
+      if (handlers.onStart) handlers.onStart({ ...p, dx: 0, dy: 0, moved: false });
+    };
+    const move = (e) => {
+      if (!state || e.pointerId !== state.id) return;
+      const p = pt(e);
+      const dx = p.x - state.x0, dy = p.y - state.y0;
+      if (Math.hypot(dx, dy) >= 4) state.moved = true;
+      if (handlers.onMove) handlers.onMove({ ...p, dx, dy, moved: state.moved });
+    };
+    const up = (e) => {
+      if (!state || e.pointerId !== state.id) return;
+      try { el.releasePointerCapture(e.pointerId); } catch {}
+      const p = pt(e);
+      const dx = p.x - state.x0, dy = p.y - state.y0, moved = state.moved;
+      state = null;
+      if (handlers.onEnd) handlers.onEnd({ ...p, dx, dy, moved });
+    };
+    el.addEventListener("pointerdown", down);
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    return () => {
+      el.removeEventListener("pointerdown", down);
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+  };
   window.log = {
     get theme() { return theme; },
     get mobile() { return isMobile; },
     get scheme() { return root.dataset.activeScheme; },
     get layout() { return layoutSnap; },
+    get reducedMotion() { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); },
     onTheme: (fn) => {
       if (typeof fn !== "function") return () => {};
       listeners.add(fn);
@@ -208,6 +302,9 @@ html{overscroll-behavior:auto}
       if (layoutSnap) { try { fn(layoutSnap); } catch {} }
       return () => layoutListeners.delete(fn);
     },
+    color: resolveColor,
+    onResize: onResizeEl,
+    drag: attachDrag,
     send: (text) => parent.postMessage({ type: "log:send", text: String(text), act: act() }, "*"),
     open: (href) => parent.postMessage({ type: "log:open", href: String(href), act: act() }, "*"),
     expand: (on = true) => parent.postMessage({ type: "log:expand", on: !!on, act: act() }, "*"),

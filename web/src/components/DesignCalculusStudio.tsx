@@ -3,8 +3,9 @@
 // differentiable objective engine: live weight sliders, custom target terms, real viewport telemetry
 // from GET /api/config/evidence, animated gradient flow (`Flow ∇L`), and hybrid evolutionary search.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Activity, GitBranch, Play, Plus, Sliders, X } from "lucide-react"
+import { Activity, ChevronDown, ChevronRight, GitBranch, Play, Plus, Sliders, X } from "lucide-react"
 import { InverseRenderMiniature } from "@/components/InverseRenderMiniature"
+import { PhaseManifold } from "@/components/PhaseManifold"
 import { evalLogLayout } from "@/lib/layout-calc"
 import {
   CANONICAL_DEVICES,
@@ -130,6 +131,7 @@ export function DesignCalculusStudio({
   const [spec, setSpec] = useState<ObjectiveSpec>(DEFAULT_OBJECTIVE_SPEC)
   const [useEvidence, setUseEvidence] = useState(false)
   const [evidence, setEvidence] = useState<ConfigEvidenceLite | null>(null)
+  const [showWeights, setShowWeights] = useState(false)
   const [showCustomForm, setShowCustomForm] = useState(false)
   const [customMetric, setCustomMetric] = useState<CustomObjectiveMetric>("chatInnerW")
   const [customTargetVal, setCustomTargetVal] = useState<number>(920)
@@ -265,6 +267,14 @@ export function DesignCalculusStudio({
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border/70 bg-background/50 p-3" data-calculus-studio>
+      <PhaseManifold
+        identity={identity}
+        spec={spec}
+        devices={activeDevices}
+        externalTrajectory={flowResult?.trajectory}
+        onPatchLive={onPatchLive}
+      />
+
       <InverseRenderMiniature
         identity={identity}
         liveViewport={liveViewport}
@@ -325,73 +335,87 @@ export function DesignCalculusStudio({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1">
-          {OBJECTIVE_RECIPES.map((r) => (
-            <button
-              key={r.id}
-              type="button"
-              title={r.summary}
-              onClick={() => selectRecipe(r.id)}
-              data-objective-recipe={r.id}
-              className={cn(
-                "rounded border px-2 py-0.5 text-[11px] transition-colors",
-                recipeId === r.id
-                  ? "border-foreground bg-foreground text-background"
-                  : "border-border/70 text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {r.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center gap-1">
+            {OBJECTIVE_RECIPES.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                title={r.summary}
+                onClick={() => selectRecipe(r.id)}
+                data-objective-recipe={r.id}
+                className={cn(
+                  "rounded border px-2 py-0.5 text-[11px] transition-colors",
+                  recipeId === r.id
+                    ? "border-foreground bg-foreground text-background"
+                    : "border-border/70 text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowWeights((v) => !v)}
+            aria-expanded={showWeights}
+            data-toggle-objective-weights
+            className="inline-flex cursor-pointer items-center gap-1 rounded border border-border/70 px-2 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {showWeights ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+            <span>Tune weights</span>
+          </button>
         </div>
 
-        <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
-          {WEIGHT_CONTROLS.map((wc) => {
-            const val = spec.weights[wc.key]
-            return (
-              <label key={wc.key} className="flex flex-col gap-0.5">
-                <span className="flex items-center justify-between text-[11px]">
-                  <span className="text-muted-foreground">{wc.label}</span>
-                  <span className="font-mono text-[10px] text-foreground tabular-nums">{val.toFixed(1)}×</span>
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={2}
-                  step={0.1}
-                  value={val}
-                  data-objective-weight={wc.key}
-                  onChange={(e) => updateWeight(wc.key, Number(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer accent-foreground"
-                />
-              </label>
-            )
-          })}
+        {showWeights && (
+          <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 rounded-md border border-border/50 bg-muted/20 p-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {WEIGHT_CONTROLS.map((wc) => {
+              const val = spec.weights[wc.key]
+              return (
+                <label key={wc.key} className="flex flex-col gap-0.5">
+                  <span className="flex items-center justify-between text-[11px]">
+                    <span className="text-muted-foreground">{wc.label}</span>
+                    <span className="font-mono text-[10px] text-foreground tabular-nums">{val.toFixed(1)}×</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={2}
+                    step={0.1}
+                    value={val}
+                    data-objective-weight={wc.key}
+                    onChange={(e) => updateWeight(wc.key, Number(e.target.value))}
+                    className="h-1.5 w-full cursor-pointer accent-foreground"
+                  />
+                </label>
+              )
+            })}
 
-          <div className="flex flex-col justify-between gap-1">
-            <span className="text-[11px] text-muted-foreground">Focus surface</span>
-            <div className="flex flex-wrap gap-1">
-              {FOCUS_OPTIONS.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => {
-                    setRecipeId("custom")
-                    setSpec((prev) => ({ ...prev, focusSurface: f.id }))
-                  }}
-                  className={cn(
-                    "rounded border px-1.5 py-0.5 text-[10px] transition-colors",
-                    spec.focusSurface === f.id
-                      ? "border-foreground bg-foreground text-background"
-                      : "border-border/70 text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {f.label}
-                </button>
-              ))}
+            <div className="flex flex-col justify-between gap-1">
+              <span className="text-[11px] text-muted-foreground">Focus surface</span>
+              <div className="flex flex-wrap gap-1">
+                {FOCUS_OPTIONS.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      setRecipeId("custom")
+                      setSpec((prev) => ({ ...prev, focusSurface: f.id }))
+                    }}
+                    className={cn(
+                      "rounded border px-1.5 py-0.5 text-[10px] transition-colors",
+                      spec.focusSurface === f.id
+                        ? "border-foreground bg-foreground text-background"
+                        : "border-border/70 text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-1.5">
           {spec.customTargets.map((ct) => (

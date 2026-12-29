@@ -55,4 +55,12 @@ test("buildLiveBridge injects light/dark design tokens, live theme sync, and err
 	assert.match(light, /type: "log:send"/);
 	assert.match(light, /type: "log:open"/);
 	assert.match(light, /type: "log:expand"/);
+	// Ephemeral interactive instrument helpers: touch-safe drag, DPI canvas resize, CSS color probe, and pointerup touch refresh.
+	assert.match(light, /touch-action:none/);
+	assert.match(light, /addEventListener\("pointerup", touch, true\)/);
+	assert.match(light, /addEventListener\("click", touch, true\)/);
+	assert.match(light, /color: resolveColor/);
+	assert.match(light, /onResize: onResizeEl/);
+	assert.match(light, /drag: attachDrag/);
+	assert.match(light, /get reducedMotion\(\)/);
 });

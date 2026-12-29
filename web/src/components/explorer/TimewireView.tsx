@@ -604,7 +604,7 @@ export function TimewireView({
                   onPointerCancel={onPointerCancel}
                   onPointerLeave={onPointerLeave}
                   className={cn(
-                    "block h-[min(420px,96vw)] w-full select-none touch-pan-y sm:h-[min(480px,54vh)]",
+                    "block h-[min(320px,82vw)] w-full select-none touch-pan-y sm:h-[min(460px,52vh)]",
                     hoveredFiber ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
                   )}
                 />
