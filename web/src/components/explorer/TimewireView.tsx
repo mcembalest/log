@@ -10,19 +10,28 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react"
-import { ArrowUpRight, Info, Pause, Play, RefreshCw, RotateCcw, Shield, ShieldOff } from "lucide-react"
+import { Dna, Info, Pause, Play, RefreshCw, RotateCcw, Shield, ShieldOff } from "lucide-react"
 import { openArtifact } from "@/components/ArtifactCard"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { drawTimewireCanvas, type DayLinkEntry, type HitPoint } from "@/components/explorer/timewire-canvas"
 import {
+  drawTimewireCanvas,
+  type BondHitPoint,
+  type DayLinkEntry,
+  type HitPoint,
+} from "@/components/explorer/timewire-canvas"
+import { TimewireDrilldown } from "@/components/explorer/TimewireDrilldown"
+import {
+  buildBondsByDay,
   buildCableGeometry,
+  computeStrandAnalysis,
   formatIsoDay,
   formatMomentLabel,
   groupHueRgb,
   rawCountAt,
   SHIELD_COLOR_DARK,
   SHIELD_COLOR_LIGHT,
+  type DayBond,
   type PlacedFiber,
   type TimewireData,
   type TimewireLink,
@@ -118,12 +127,16 @@ export function TimewireView({
   const pitchRef = useRef<number>(16)
   const layRef = useRef<number>(0.6)
   const shieldRef = useRef<boolean>(true)
+  const bondsRef = useRef<boolean>(true)
+  const helixRef = useRef<boolean>(false)
   const winRef = useRef<number>(D)
   const winTargetRef = useRef<number>(D)
   const hoveredRef = useRef<PlacedFiber | null>(null)
   const pinnedRef = useRef<PlacedFiber | null>(null)
+  const partnerRef = useRef<PlacedFiber | null>(null)
   const isolatedGroupRef = useRef<number | null>(null)
   const hitPointsRef = useRef<HitPoint[]>([])
+  const bondHitsRef = useRef<BondHitPoint[]>([])
   const initializedRef = useRef<boolean>(false)
   const dragRef = useRef<{
     pointerId: number
@@ -140,9 +153,13 @@ export function TimewireView({
   const [yawDeg, setYawDeg] = useState<number>(48)
   const [pitchDeg, setPitchDeg] = useState<number>(16)
   const [shieldOn, setShieldOn] = useState<boolean>(true)
+  const [bondsOn, setBondsOn] = useState<boolean>(true)
+  const [helixMode, setHelixMode] = useState<boolean>(false)
   const [slice, setSlice] = useState<SlicePreset>("whole")
   const [hoveredFiber, setHoveredFiber] = useState<PlacedFiber | null>(null)
+  const [hoveredBond, setHoveredBond] = useState<DayBond | null>(null)
   const [pinnedFiber, setPinnedFiber] = useState<PlacedFiber | null>(null)
+  const [partnerFiber, setPartnerFiber] = useState<PlacedFiber | null>(null)
   const [isolatedGroup, setIsolatedGroup] = useState<number | null>(null)
   const [themeTick, setThemeTick] = useState<number>(0)
 
@@ -219,28 +236,69 @@ export function TimewireView({
     return map
   }, [data, geom])
 
+  const bondsByDay = useMemo(() => {
+    if (!data || !geom) return new Map<number, DayBond[]>()
+    return buildBondsByDay(data.links as TimewireLink[], geom.fiberById)
+  }, [data, geom])
+
+  const strandAnalysis = useMemo(() => {
+    if (!data || !geom || !pinnedFiber) return null
+    return computeStrandAnalysis(
+      pinnedFiber.thread.id,
+      geom,
+      data.links as TimewireLink[],
+      data.days.length,
+      partnerFiber?.thread.id ?? null,
+    )
+  }, [data, geom, pinnedFiber, partnerFiber])
+
+  const hoverPartnerIds = useMemo(() => {
+    if (!data || !geom) return null
+    const focus = pinnedFiber ?? hoveredFiber
+    if (!focus) return null
+    if (strandAnalysis && focus.thread.id === strandAnalysis.fiber.thread.id) return strandAnalysis.partnerIds
+    const set = new Set<number>()
+    for (const l of data.links as TimewireLink[]) {
+      if (l.fromKind !== "thread" || typeof l.from !== "number" || l.from === l.to) continue
+      if (l.from === focus.thread.id && geom.fiberById.has(l.to)) set.add(l.to)
+      else if (l.to === focus.thread.id && geom.fiberById.has(l.from)) set.add(l.from)
+    }
+    return set
+  }, [data, geom, pinnedFiber, hoveredFiber, strandAnalysis])
+
+  const hoverPartnerIdsRef = useRef<Set<number> | null>(null)
+  hoverPartnerIdsRef.current = hoverPartnerIds
+
   const drawFrame = useCallback(() => {
     const canvas = canvasRef.current
     if (!canvas || !data || !geom) return
-    hitPointsRef.current = drawTimewireCanvas({
+    const result = drawTimewireCanvas({
       canvas,
       data,
       geom,
       linksByDay,
+      bondsByDay,
       cutT: cutRef.current,
       win: winRef.current,
       yawDeg: yawRef.current,
       pitchDeg: pitchRef.current,
       lay: layRef.current,
       shield: shieldRef.current,
-      hovered: hoveredRef.current ?? pinnedRef.current,
+      bonds: bondsRef.current,
+      helixMode: helixRef.current,
+      hovered: hoveredRef.current,
+      selected: pinnedRef.current,
+      partner: partnerRef.current,
+      partnerIds: hoverPartnerIdsRef.current,
       isolatedGroup: isolatedGroupRef.current,
     })
-  }, [data, geom, linksByDay])
+    hitPointsRef.current = result.fibers
+    bondHitsRef.current = result.bonds
+  }, [data, geom, linksByDay, bondsByDay])
 
   useEffect(() => {
     drawFrame()
-  }, [drawFrame, themeTick])
+  }, [drawFrame, themeTick, pinnedFiber, partnerFiber, helixMode, bondsOn, hoverPartnerIds])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -325,6 +383,40 @@ export function TimewireView({
     return best
   }
 
+  const pickBondHit = (clientX: number, clientY: number): DayBond | null => {
+    const canvas = canvasRef.current
+    if (!canvas) return null
+    const rect = canvas.getBoundingClientRect()
+    const mx = clientX - rect.left
+    const my = clientY - rect.top
+    let bestZ = -Infinity
+    let best: DayBond | null = null
+    for (const pt of bondHitsRef.current) {
+      if (pt.z > bestZ && Math.hypot(pt.x - mx, pt.y - my) < pt.radius) {
+        bestZ = pt.z
+        best = pt.bond
+      }
+    }
+    return best
+  }
+
+  const selectStrandForAnalysis = useCallback(
+    (fiber: PlacedFiber | null, partner: PlacedFiber | null = null, nextHelix = false) => {
+      pinnedRef.current = fiber
+      partnerRef.current = partner
+      helixRef.current = !!(fiber && partner && nextHelix)
+      setPinnedFiber(fiber)
+      setPartnerFiber(partner)
+      setHelixMode(helixRef.current)
+      onFocusChange?.({
+        threadId: fiber?.thread.id ?? null,
+        dayIso: data?.days[Math.min(maxDay, Math.floor(cutRef.current))] ?? null,
+      })
+      if (!playRef.current) drawFrame()
+    },
+    [data, maxDay, onFocusChange, drawFrame],
+  )
+
   const onPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     if (e.button !== 0) return
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -361,6 +453,10 @@ export function TimewireView({
       setHoveredFiber(hit)
       if (!playRef.current) drawFrame()
     }
+    const bHit = hit ? null : pickBondHit(e.clientX, e.clientY)
+    setHoveredBond((prev) =>
+      prev && bHit && prev.a === bHit.a && prev.b === bHit.b && prev.day === bHit.day ? prev : bHit,
+    )
   }
 
   const onPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -375,15 +471,40 @@ export function TimewireView({
     if (!drag.moved) {
       const hit = pickHit(e.clientX, e.clientY)
       if (hit) {
-        pinnedRef.current = hit
-        setPinnedFiber(hit)
-        onFocusChange?.({ threadId: hit.thread.id, dayIso: data?.days[Math.min(maxDay, Math.floor(cutRef.current))] ?? null })
-        openThreadOrMain(hit.thread.id, data?.root ?? MAIN)
-      } else if (pinnedRef.current) {
-        pinnedRef.current = null
-        setPinnedFiber(null)
-        onFocusChange?.({ threadId: null })
-        if (!playRef.current) drawFrame()
+        // Click drills down on analysis in place — never transports away to artifacts.
+        const cur = pinnedRef.current
+        const curPartner = partnerRef.current
+        if (!cur) {
+          selectStrandForAnalysis(hit, null, false)
+        } else if (cur.thread.id === hit.thread.id) {
+          if (curPartner) selectStrandForAnalysis(cur, null, false)
+          else selectStrandForAnalysis(null, null, false)
+        } else if (curPartner && curPartner.thread.id === hit.thread.id) {
+          selectStrandForAnalysis(cur, null, false)
+        } else if (strandAnalysis?.partnerIds.has(hit.thread.id)) {
+          // Clicking an interacting partner locks the DNA pair in place.
+          selectStrandForAnalysis(cur, hit, helixRef.current)
+        } else {
+          selectStrandForAnalysis(hit, null, false)
+        }
+        return
+      }
+      // Clicking a DNA base-pair rung directly drills into that pair on that day.
+      const bondHit = pickBondHit(e.clientX, e.clientY)
+      if (bondHit && geom) {
+        const fa = geom.fiberById.get(bondHit.a)
+        const fb = geom.fiberById.get(bondHit.b)
+        if (fa && fb) {
+          playRef.current = false
+          setPlaying(false)
+          cutRef.current = Math.max(0, Math.min(maxDay, bondHit.day)) + 0.9
+          setCutDay(Math.max(0, Math.min(maxDay, bondHit.day)))
+          selectStrandForAnalysis(fa, fb, helixRef.current)
+          return
+        }
+      }
+      if (pinnedRef.current) {
+        selectStrandForAnalysis(null, null, false)
       }
     }
   }
@@ -398,6 +519,7 @@ export function TimewireView({
       setHoveredFiber(null)
       if (!playRef.current) drawFrame()
     }
+    setHoveredBond(null)
   }
 
   const togglePlay = () => {
@@ -492,6 +614,27 @@ export function TimewireView({
           <button
             type="button"
             onClick={() => {
+              const next = !bondsRef.current
+              bondsRef.current = next
+              setBondsOn(next)
+              if (!playRef.current) drawFrame()
+            }}
+            aria-pressed={bondsOn}
+            data-timewire-bonds
+            className={cn(
+              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-[11px] font-medium transition-colors sm:px-2.5 sm:text-xs",
+              bondsOn
+                ? "border-foreground/40 bg-muted/60 text-foreground"
+                : "border-border text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <Dna className="size-3.5 shrink-0" />
+            <span>{bondsOn ? "DNA bonds" : "Bonds off"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               const next = !shieldRef.current
               shieldRef.current = next
               setShieldOn(next)
@@ -580,18 +723,22 @@ export function TimewireView({
                     />
                     <span>AI worker jobs (shield)</span>
                   </span>
+                  <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
+                    <Dna className="size-3 shrink-0 opacity-80" />
+                    <span>Base-pair rungs (cross-talk over time; twin = bidirectional)</span>
+                  </span>
                 </div>
 
                 <p className="flex items-start gap-1.5 text-[11px] leading-snug text-muted-foreground" data-timewire-missing-note>
                   <Info className="mt-0.5 size-3 shrink-0 opacity-75" />
                   <span>
-                    Sender IDs exist uniformly on messages from Dec 25 onward — pre-Dec-25 days with missing or sparse
-                    cross-talk arcs reflect missing sender metadata, not absence of messaging.
+                    Cross-talk rungs recover links back to Nov 8 and are uniform from Dec 25 onward — earlier gaps reflect
+                    missing sender metadata, not absence of messaging.
                   </span>
                 </p>
               </div>
 
-              {/* 3D braided cable canvas */}
+              {/* 3D braided cable / DNA double-helix canvas */}
               <div className="relative w-full">
                 <canvas
                   ref={canvasRef}
@@ -605,15 +752,30 @@ export function TimewireView({
                   onPointerLeave={onPointerLeave}
                   className={cn(
                     "block h-[min(320px,82vw)] w-full select-none touch-pan-y sm:h-[min(460px,52vh)]",
-                    hoveredFiber ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
+                    hoveredFiber || hoveredBond ? "cursor-pointer" : "cursor-grab active:cursor-grabbing",
                   )}
                 />
-                {activeFiber && (
+                {hoveredBond && !hoveredFiber ? (
+                  <div
+                    className="pointer-events-none absolute top-2 right-2 inline-flex max-w-[min(320px,88%)] items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground shadow-xs backdrop-blur-xs"
+                    data-timewire-bond-pill
+                  >
+                    <Dna className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="truncate font-medium">
+                      {geom.fiberById.get(hoveredBond.a)?.thread.title ?? `#${hoveredBond.a}`} ⇄{" "}
+                      {geom.fiberById.get(hoveredBond.b)?.thread.title ?? `#${hoveredBond.b}`}
+                    </span>
+                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                      {hoveredBond.total} on {formatIsoDay(data.days[hoveredBond.day])}
+                    </span>
+                  </div>
+                ) : activeFiber ? (
                   <button
                     type="button"
-                    onClick={() => openThreadOrMain(activeFiber.thread.id, data.root)}
-                    className="absolute top-2 right-2 inline-flex max-w-[min(280px,85%)] cursor-pointer items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground shadow-xs backdrop-blur-xs hover:bg-muted"
+                    onClick={() => selectStrandForAnalysis(activeFiber, partnerFiber, helixMode)}
+                    className="absolute top-2 right-2 inline-flex max-w-[min(300px,88%)] cursor-pointer items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground shadow-xs backdrop-blur-xs hover:bg-muted"
                     data-timewire-hover-pill
+                    title="Inspect this strand's DNA interactions"
                   >
                     <span className="truncate font-medium">{activeFiber.thread.title}</span>
                     {activeFiberGroup && (
@@ -622,10 +784,39 @@ export function TimewireView({
                     <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
                       {activeFiberCount} on {dayLabel}
                     </span>
-                    <ArrowUpRight className="size-3 shrink-0 text-muted-foreground" />
                   </button>
-                )}
+                ) : null}
               </div>
+
+              {/* In-place analytical drill-down when a strand or DNA pair is selected */}
+              {strandAnalysis && (
+                <TimewireDrilldown
+                  analysis={strandAnalysis}
+                  geom={geom}
+                  days={data.days}
+                  activeDay={activeDay}
+                  isDark={isDark}
+                  helixMode={helixMode}
+                  onToggleHelix={(next) => {
+                    helixRef.current = next
+                    setHelixMode(next)
+                    if (!playRef.current) drawFrame()
+                  }}
+                  onSelectPartner={(p) => {
+                    partnerRef.current = p
+                    setPartnerFiber(p)
+                    if (!p) {
+                      helixRef.current = false
+                      setHelixMode(false)
+                    }
+                    if (!playRef.current) drawFrame()
+                  }}
+                  onSelectStrand={(f) => selectStrandForAnalysis(f, null, false)}
+                  onJumpDay={jumpToDay}
+                  onClear={() => selectStrandForAnalysis(null, null, false)}
+                  onOpenThread={(id) => openThreadOrMain(id, data.root)}
+                />
+              )}
 
               {/* Tufte hairline typographic readout (no boxed stat cards) */}
               <div
@@ -656,19 +847,19 @@ export function TimewireView({
                   </strong>
                 </div>
                 <div className="col-span-2 sm:col-span-1">
-                  <span className="block text-[11px] text-muted-foreground">Fiber</span>
+                  <span className="block text-[11px] text-muted-foreground">Strand</span>
                   {activeFiber ? (
                     <button
                       type="button"
-                      onClick={() => openThreadOrMain(activeFiber.thread.id, data.root)}
+                      onClick={() => selectStrandForAnalysis(activeFiber, partnerFiber, helixMode)}
                       className="inline-flex max-w-full cursor-pointer items-center gap-1 text-left text-lg font-medium text-foreground hover:underline"
+                      title="Inspect strand interactions in place"
                     >
                       <span className="truncate">{activeFiber.thread.title}</span>
-                      <ArrowUpRight className="size-3.5 shrink-0 text-muted-foreground" />
                     </button>
                   ) : (
                     <strong className="block truncate text-sm font-normal leading-7 text-muted-foreground">
-                      Point or click one
+                      Click strand or bond
                     </strong>
                   )}
                 </div>
@@ -789,7 +980,7 @@ export function TimewireView({
               )}
 
               <p className="text-[11px] text-muted-foreground">
-                Showing {geom.fibers.length} busiest threads of {data.threads.length} across {data.days.length} days ({formatIsoDay(data.days[0])} – {formatIsoDay(data.days[data.days.length - 1])}). Drag the cable to orbit; click any fiber to open its thread.
+                Showing {geom.fibers.length} busiest threads of {data.threads.length} across {data.days.length} days ({formatIsoDay(data.days[0])} – {formatIsoDay(data.days[data.days.length - 1])}). Drag to orbit; click any strand or base-pair rung to drill into its interactions in place.
               </p>
             </>
           ) : (

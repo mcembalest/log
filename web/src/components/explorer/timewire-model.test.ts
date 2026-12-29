@@ -2,9 +2,12 @@ import { describe, expect, it } from "bun:test"
 import {
   activityAt,
   axisTickDays,
+  buildBondsByDay,
   buildCableGeometry,
   buildGroupShades,
   cableRadiusScale,
+  computeStrandAnalysis,
+  doubleHelixPosition,
   fiberPosition,
   fitCamera,
   formatIsoDay,
@@ -219,5 +222,51 @@ describe("timewire-model", () => {
     expect(lightShades[0].q.length).toBe(6)
     expect(axisTickDays(data.days, 11.9, 12)[0]).toBe(0)
     expect(axisTickDays(data.days, 11.9, 3)).toEqual([9])
+  })
+
+  it("aggregates directed links into bidirectional DNA base-pair bonds sorted strongest-first", () => {
+    const data = sampleData()
+    data.links.push({ from: 102, fromKind: "thread", to: 101, day: 10, count: 3 })
+    const geom = buildCableGeometry(data)
+    const bonds = buildBondsByDay(data.links, geom.fiberById)
+    expect(bonds.has(11)).toBe(false) // MCP link ignored
+    const day10 = bonds.get(10)!
+    expect(day10.length).toBe(2)
+    expect(day10[0]).toEqual({ a: 101, b: 102, day: 10, ab: 6, ba: 3, total: 9 })
+    expect(day10[1]).toEqual({ a: 1, b: 101, day: 10, ab: 4, ba: 0, total: 4 })
+  })
+
+  it("computes strand interaction analysis and narrows cleanly to a locked DNA pair", () => {
+    const data = sampleData()
+    data.links.push({ from: 102, fromKind: "thread", to: 101, day: 10, count: 3 })
+    data.links.push({ from: 101, fromKind: "thread", to: 102, day: 8, count: 2 })
+    const geom = buildCableGeometry(data)
+
+    const solo = computeStrandAnalysis(101, geom, data.links, data.days.length)
+    expect(solo).not.toBeNull()
+    expect(solo!.partners.map((p) => p.partner.thread.id)).toEqual([102, 1])
+    expect(solo!.totalSent).toBe(8)
+    expect(solo!.totalReceived).toBe(7)
+    expect(solo!.activeInteractionDays).toBe(2)
+    expect(solo!.peakInteractionDay).toBe(10)
+    expect(solo!.partnerIds.has(102)).toBe(true)
+    expect(solo!.partnerIds.has(1)).toBe(true)
+
+    const pair = computeStrandAnalysis(101, geom, data.links, data.days.length, 102)
+    expect(pair!.partner?.thread.id).toBe(102)
+    expect(pair!.totalSent).toBe(8)
+    expect(pair!.totalReceived).toBe(3)
+    expect(pair!.daily[10]).toMatchObject({ sent: 6, received: 3, total: 9 })
+    expect(pair!.daily[8]).toMatchObject({ sent: 2, received: 0, total: 2 })
+  })
+
+  it("places antiparallel double-helix strands opposite each other at exact radius", () => {
+    for (const d of [0, 3.5, 14, 42]) {
+      const a = doubleHelixPosition(0, d, 0.6, 0.36)
+      const b = doubleHelixPosition(1, d, 0.6, 0.36)
+      expect(a[0] + b[0]).toBeCloseTo(0, 6)
+      expect(a[1] + b[1]).toBeCloseTo(0, 6)
+      expect(Math.hypot(a[0], a[1])).toBeCloseTo(0.36, 6)
+    }
   })
 })

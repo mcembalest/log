@@ -1,4 +1,4 @@
-// Canvas 2D renderer for the 4D Timewire braided cable.
+// Canvas 2D renderer for the 4D Timewire braided cable + DNA base-pair interaction rungs.
 // Kept separate from TimewireView.tsx so animation/state plumbing stays small and legible.
 import {
   activityAt,
@@ -6,6 +6,7 @@ import {
   buildGroupShades,
   cableRadiusScale,
   dayToX,
+  doubleHelixPosition,
   fiberPosition,
   fitCamera,
   formatIsoDay,
@@ -16,6 +17,8 @@ import {
   smoothActivityAt,
   TAU,
   type CableGeometry,
+  type DayBond,
+  type GroupShades,
   type PlacedFiber,
   type Rgb,
   type TimewireData,
@@ -29,6 +32,19 @@ export type HitPoint = {
   radius: number
 }
 
+export type BondHitPoint = {
+  x: number
+  y: number
+  z: number
+  bond: DayBond
+  radius: number
+}
+
+export type TimewireHitResult = {
+  fibers: HitPoint[]
+  bonds: BondHitPoint[]
+}
+
 export type DayLinkEntry = { from: number; to: number; count: number }
 
 export type TimewireDrawArgs = {
@@ -36,13 +52,19 @@ export type TimewireDrawArgs = {
   data: TimewireData
   geom: CableGeometry
   linksByDay: Map<number, DayLinkEntry[]>
+  bondsByDay: Map<number, DayBond[]>
   cutT: number
   win: number
   yawDeg: number
   pitchDeg: number
   lay: number
   shield: boolean
+  bonds: boolean
+  helixMode: boolean
   hovered: PlacedFiber | null
+  selected: PlacedFiber | null
+  partner: PlacedFiber | null
+  partnerIds: Set<number> | null
   isolatedGroup: number | null
 }
 
@@ -75,14 +97,316 @@ export function resolveCssRgb(color: string, fallback: Rgb): Rgb {
   }
 }
 
-export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
-  const { canvas, data, geom, linksByDay, cutT, yawDeg, pitchDeg, lay, shield, hovered: hov, isolatedGroup: isoGroup } = args
+/** Draw one two-tone complementary DNA base-pair rung between projected points `pa` and `pb`. */
+function drawBasePairRung(
+  ctx: CanvasRenderingContext2D,
+  pa: [number, number, number, number],
+  pb: [number, number, number, number],
+  colA: string,
+  colB: string,
+  beadColor: string,
+  width: number,
+  alpha: number,
+  direction: "ab" | "ba" | "both",
+) {
+  const mx = (pa[0] + pb[0]) / 2
+  const my = (pa[1] + pb[1]) / 2
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.lineCap = "round"
+
+  // Half 1: strand A -> midpoint
+  ctx.strokeStyle = colA
+  ctx.lineWidth = width
+  ctx.beginPath()
+  ctx.moveTo(pa[0], pa[1])
+  ctx.lineTo(mx, my)
+  ctx.stroke()
+
+  // Half 2: midpoint -> strand B
+  ctx.strokeStyle = colB
+  ctx.beginPath()
+  ctx.moveTo(mx, my)
+  ctx.lineTo(pb[0], pb[1])
+  ctx.stroke()
+
+  // Hydrogen-bond joint bead at midpoint (slightly biased toward receiver when directional)
+  const bias = direction === "ab" ? 0.14 : direction === "ba" ? -0.14 : 0
+  const bx = mx + (pb[0] - pa[0]) * bias
+  const by = my + (pb[1] - pa[1]) * bias
+  ctx.fillStyle = beadColor
+  ctx.beginPath()
+  ctx.arc(bx, by, Math.max(1.35, width * 0.72), 0, TAU)
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawDoubleHelixPair(args: {
+  ctx: CanvasRenderingContext2D
+  W: number
+  H: number
+  data: TimewireData
+  geom: CableGeometry
+  bondsByDay: Map<number, DayBond[]>
+  shades: GroupShades[]
+  bgRgb: Rgb
+  ink: string
+  sub: string
+  dark: boolean
+  cutT: number
+  win: number
+  yawDeg: number
+  pitchDeg: number
+  lay: number
+  fiberA: PlacedFiber
+  fiberB: PlacedFiber
+}): TimewireHitResult {
+  const {
+    ctx,
+    W,
+    H,
+    data,
+    geom,
+    bondsByDay,
+    shades,
+    bgRgb,
+    ink,
+    sub,
+    dark,
+    cutT,
+    yawDeg,
+    pitchDeg,
+    lay,
+    fiberA,
+    fiberB,
+  } = args
+
+  const totalDays = Math.max(1, data.days.length)
+  const win = Math.min(totalDays, Math.max(1, args.win))
+  const e = Math.max(0.02, Math.min(cutT, totalDays - 0.02))
+  const dIdx = Math.max(0, Math.min(totalDays - 1, Math.floor(e)))
+  const step = win < 8 ? 0.1 : win < 30 ? 0.18 : 0.3
+  const s0 = win >= totalDays - 0.5 ? 0 : Math.max(0, Math.ceil((e - win) / step) * step)
+
+  const cam = fitCamera(W, H, yawDeg, pitchDeg, win, totalDays)
+  const X = (day: number) => dayToX(day, cutT, win, totalDays)
+  const P = (xPos: number, y: number, z: number) => projectPoint(xPos, y, z, cam)
+
+  const shadeA = shades[Math.max(0, Math.min(shades.length - 1, fiberA.groupIndex))]
+  let shadeB = shades[Math.max(0, Math.min(shades.length - 1, fiberB.groupIndex))]
+  // If both strands are from the same room bundle, give strand B a contrasting luminous hue
+  // so the two DNA backbones and complementary base pairs remain unmistakable.
+  if (fiberA.groupIndex === fiberB.groupIndex) {
+    const altRgb: Rgb = dark ? [94, 212, 232] : [26, 128, 168]
+    shadeB = {
+      rgb: altRgb,
+      q: [0.66, 0.5, 0.34, 0.18, 0.06, 0].map((m) => mixRgb(altRgb, bgRgb, m)),
+      e: mixRgb(altRgb, [0, 0, 0], dark ? 0.72 : 0.42),
+      h: mixRgb(altRgb, [255, 255, 255], 0.5),
+    }
+  }
+
+  const pairRadius = 0.36
+  const maxTD = geom.maxRenderedDaily
+  const queue: Array<[number, () => void]> = []
+  const fiberHits: HitPoint[] = []
+  const bondHits: BondHitPoint[] = []
+  const idLow = Math.min(fiberA.thread.id, fiberB.thread.id)
+  const idHigh = Math.max(fiberA.thread.id, fiberB.thread.id)
+  const aIsLow = fiberA.thread.id === idLow
+
+  // Subtle central helical axis
+  ctx.save()
+  ctx.strokeStyle = sub
+  ctx.globalAlpha = 0.22
+  ctx.lineWidth = 1
+  ctx.setLineDash([3, 5])
+  ctx.beginPath()
+  const ax0 = P(X(s0), 0, 0)
+  const ax1 = P(X(e), 0, 0)
+  ctx.moveTo(ax0[0], ax0[1])
+  ctx.lineTo(ax1[0], ax1[1])
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.restore()
+
+  // Two antiparallel helical backbones
+  const pairEntries: Array<{ fiber: PlacedFiber; slot: 0 | 1; shade: GroupShades }> = [
+    { fiber: fiberA, slot: 0, shade: shadeA },
+    { fiber: fiberB, slot: 1, shade: shadeB },
+  ]
+
+  for (const { fiber, slot, shade } of pairEntries) {
+    const startDay = Math.max(fiber.thread.firstDay, s0)
+    if (startDay > e) continue
+    let prev: [number, number, number, number] | null = null
+    const startStep = Math.round(startDay / step)
+    for (let i = startStep; i * step < e; i++) {
+      const d0 = i * step
+      const d1 = Math.min(e, d0 + step)
+      if (!prev) {
+        const o0 = doubleHelixPosition(slot, d0, lay, pairRadius)
+        prev = P(X(d0), o0[0], o0[1])
+      }
+      const o1 = doubleHelixPosition(slot, d1, lay, pairRadius)
+      const next = P(X(d1), o1[0], o1[1])
+      const v = smoothActivityAt(fiber.thread, d0 + step / 2, maxTD)
+      const u = prev
+      const wd = Math.max(2.4, 0.042 * (0.48 + 0.82 * Math.sqrt(v)) * ((u[3] + next[3]) / 2))
+      queue.push([
+        (u[2] + next[2]) / 2,
+        () => {
+          ctx.globalAlpha = 1
+          ctx.beginPath()
+          ctx.moveTo(u[0], u[1])
+          ctx.lineTo(next[0], next[1])
+          ctx.lineCap = "round"
+          ctx.strokeStyle = shade.e
+          ctx.lineWidth = wd + 1.8
+          ctx.stroke()
+
+          ctx.beginPath()
+          ctx.moveTo(u[0], u[1])
+          ctx.lineTo(next[0], next[1])
+          ctx.strokeStyle = shade.q[v > 0.01 ? Math.min(5, 2 + Math.floor(v * 5)) : 2]
+          ctx.lineWidth = wd
+          ctx.stroke()
+
+          if (wd > 3.2) {
+            ctx.beginPath()
+            ctx.moveTo(u[0], u[1] - wd * 0.22)
+            ctx.lineTo(next[0], next[1] - wd * 0.22)
+            ctx.strokeStyle = shade.h
+            ctx.globalAlpha = 0.52
+            ctx.lineWidth = wd * 0.22
+            ctx.stroke()
+          }
+        },
+      ])
+      fiberHits.push({ x: next[0], y: next[1], z: next[2], fiber, radius: Math.max(8, wd / 2 + 4) })
+      prev = next
+    }
+  }
+
+  // DNA base-pair rungs for every visible day where A & B interacted
+  const dStart = Math.max(0, Math.floor(s0))
+  for (let d = dStart; d <= dIdx; d++) {
+    const bonds = bondsByDay.get(d)
+    if (!bonds) continue
+    const bond = bonds.find((b) => b.a === idLow && b.b === idHigh)
+    if (!bond) continue
+
+    const sentAB = aIsLow ? bond.ab : bond.ba
+    const sentBA = aIsLow ? bond.ba : bond.ab
+    const isCutDay = d === dIdx
+
+    const pushRung = (tDay: number, count: number, dir: "ab" | "ba") => {
+      if (tDay < s0 || tDay > e) return
+      const oA = doubleHelixPosition(0, tDay, lay, pairRadius)
+      const oB = doubleHelixPosition(1, tDay, lay, pairRadius)
+      const pA = P(X(tDay), oA[0], oA[1])
+      const pB = P(X(tDay), oB[0], oB[1])
+      const zMid = (pA[2] + pB[2]) / 2
+      const rw = Math.max(1.6, Math.min(5.2, 1.35 + Math.sqrt(count) * 0.72))
+      const alpha = isCutDay ? 1 : 0.88
+      queue.push([
+        zMid,
+        () => {
+          drawBasePairRung(ctx, pA, pB, shadeA.q[5], shadeB.q[5], isCutDay ? ink : shadeA.h, rw, alpha, dir)
+        },
+      ])
+      bondHits.push({
+        x: (pA[0] + pB[0]) / 2,
+        y: (pA[1] + pB[1]) / 2,
+        z: zMid,
+        bond,
+        radius: Math.max(9, rw + 6),
+      })
+    }
+
+    const baseT = Math.min(e - 0.02, d + 0.5)
+    if (sentAB > 0 && sentBA > 0) {
+      // Bidirectional day: twin complementary hydrogen-bond rungs!
+      pushRung(Math.max(s0, baseT - 0.16), sentAB, "ab")
+      pushRung(Math.min(e, baseT + 0.16), sentBA, "ba")
+    } else if (sentAB > 0) {
+      pushRung(baseT, sentAB, "ab")
+    } else if (sentBA > 0) {
+      pushRung(baseT, sentBA, "ba")
+    }
+  }
+
+  queue.sort((a, b) => a[0] - b[0])
+  for (const item of queue) item[1]()
+
+  // End caps + crisp strand labels at the cut point `e`
+  ctx.globalAlpha = 1
+  const pillBg = `rgba(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]},0.88)`
+  for (const { fiber, slot, shade } of pairEntries) {
+    if (fiber.thread.firstDay > e) continue
+    const o = doubleHelixPosition(slot, e, lay, pairRadius)
+    const pt = P(X(e), o[0], o[1])
+    ctx.fillStyle = shade.q[5]
+    ctx.strokeStyle = ink
+    ctx.lineWidth = 1.6
+    ctx.beginPath()
+    ctx.arc(pt[0], pt[1], 5.5, 0, TAU)
+    ctx.fill()
+    ctx.stroke()
+
+    const label = fiber.thread.title
+    const tw = ctx.measureText(label).width
+    const lx = Math.max(tw / 2 + 6, Math.min(W - tw / 2 - 6, pt[0] + (slot === 0 ? 12 + tw / 2 : -12 - tw / 2)))
+    const ly = Math.max(12, Math.min(H - 22, pt[1]))
+    ctx.fillStyle = pillBg
+    ctx.fillRect(lx - tw / 2 - 4, ly - 9, tw + 8, 18)
+    ctx.fillStyle = shade.q[5]
+    ctx.textAlign = "center"
+    ctx.textBaseline = "middle"
+    ctx.fillText(label, lx, ly)
+    fiberHits.push({ x: pt[0], y: pt[1], z: 99, fiber, radius: 12 })
+  }
+
+  // Axis date ticks
+  ctx.fillStyle = sub
+  ctx.textAlign = "center"
+  ctx.textBaseline = "middle"
+  const ticks = axisTickDays(data.days, e, win)
+  for (const m of ticks) {
+    if (m > e - 1 && m > 0) continue
+    const p = P(X(Math.max(m, s0)), -0.58, 0)
+    ctx.fillText(formatIsoDay(data.days[m]), Math.max(28, Math.min(W - 28, p[0])), Math.min(H - 10, p[1]))
+  }
+
+  return { fibers: fiberHits, bonds: bondHits }
+}
+
+export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
+  const {
+    canvas,
+    data,
+    geom,
+    linksByDay,
+    bondsByDay,
+    cutT,
+    yawDeg,
+    pitchDeg,
+    lay,
+    shield,
+    bonds,
+    helixMode,
+    hovered: hov,
+    selected: sel,
+    partner,
+    partnerIds,
+    isolatedGroup: isoGroup,
+  } = args
   const ctx = canvas.getContext("2d")
-  if (!ctx) return []
+  if (!ctx) return { fibers: [], bonds: [] }
 
   const W = canvas.clientWidth
   const H = canvas.clientHeight
-  if (W < 8 || H < 8) return []
+  if (W < 8 || H < 8) return { fibers: [], bonds: [] }
 
   const dpr = Math.min(2, window.devicePixelRatio || 1)
   const pw = Math.round(W * dpr)
@@ -118,6 +442,30 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
   ctx.font = `12px ${fontSans}`
   ctx.lineJoin = "round"
 
+  // Pure antiparallel Double-Helix view when a DNA pair is focused in helix mode.
+  if (helixMode && sel && partner) {
+    return drawDoubleHelixPair({
+      ctx,
+      W,
+      H,
+      data,
+      geom,
+      bondsByDay,
+      shades,
+      bgRgb,
+      ink,
+      sub,
+      dark,
+      cutT,
+      win: args.win,
+      yawDeg,
+      pitchDeg,
+      lay,
+      fiberA: sel,
+      fiberB: partner,
+    })
+  }
+
   const totalDays = Math.max(1, data.days.length)
   const win = Math.min(totalDays, Math.max(1, args.win))
   const e = Math.max(0.02, Math.min(cutT, totalDays - 0.02))
@@ -141,7 +489,8 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
   }
 
   const queue: Array<[number, () => void]> = []
-  const hits: HitPoint[] = []
+  const fiberHits: HitPoint[] = []
+  const bondHits: BondHitPoint[] = []
   const step = win < 8 ? 0.125 : win < 30 ? 0.25 : 0.5
   const s0 = win >= totalDays - 0.5 ? 0 : Math.max(0, Math.ceil((e - win) / step) * step)
 
@@ -164,10 +513,29 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
   const kCount = Math.ceil(totalDays / step) + 2
   for (let i = 0; i <= kCount; i++) Ks[i] = K(i * step)
 
-  const isFiberDimmed = (f: PlacedFiber): boolean => {
-    if (hov) return hov.thread.id !== f.thread.id
-    if (isoGroup !== null) return f.groupIndex !== isoGroup
-    return false
+  const focusFiber = sel ?? hov
+  const pairActive = !!(sel && partner)
+
+  const fiberAlpha = (f: PlacedFiber): number => {
+    const id = f.thread.id
+    if (pairActive) {
+      if (id === sel!.thread.id || id === partner!.thread.id) return 1
+      if (hov && id === hov.thread.id) return 0.65
+      return 0.08
+    }
+    if (sel) {
+      if (id === sel.thread.id) return 1
+      if (hov && id === hov.thread.id) return 0.95
+      if (partnerIds?.has(id)) return 0.72
+      return 0.09
+    }
+    if (hov) {
+      if (id === hov.thread.id) return 1
+      if (partnerIds?.has(id)) return 0.62
+      return 0.12
+    }
+    if (isoGroup !== null) return f.groupIndex === isoGroup ? 1 : 0.14
+    return 1
   }
 
   const fRad = geom.fiberRadius
@@ -177,6 +545,8 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
     const s = fiber.thread
     if (s.firstDay > e) continue
     const c0 = shades[Math.max(0, Math.min(shades.length - 1, fiber.groupIndex))]
+    const fAlpha = fiberAlpha(fiber)
+    const isDim = fAlpha < 0.35
     let prev: [number, number, number, number] | null = null
     const startStep = Math.round(Math.max(s.firstDay, s0) / step)
     for (let i = startStep; i * step < e; i++) {
@@ -199,11 +569,10 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
           (fiber.groupIndex ? k0 : 0.6 + 0.4 * k0) *
           ((u[3] + next[3]) / 2),
       )
-      const dim = isFiberDimmed(fiber)
       queue.push([
         (u[2] + next[2]) / 2,
         () => {
-          ctx.globalAlpha = dim ? 0.14 : 1
+          ctx.globalAlpha = fAlpha
           const len = Math.hypot(next[0] - u[0], next[1] - u[1]) || 1
           const ex = ((next[0] - u[0]) / len) * 0.8
           const ey = ((next[1] - u[1]) / len) * 0.8
@@ -223,19 +592,98 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
           ctx.strokeStyle = c0.q[fiber.groupIndex ? (v > 0.01 ? Math.min(5, 1 + Math.floor(v * 7)) : 0) : 5]
           ctx.lineWidth = wd
           ctx.stroke()
-          if (wd > 3 && !dim) {
+          if (wd > 3 && !isDim) {
             ctx.beginPath()
             ctx.moveTo(u[0] - ex, u[1] - ey - wd * 0.24)
             ctx.lineTo(next[0] + ex, next[1] + ey - wd * 0.24)
             ctx.strokeStyle = c0.h
-            ctx.globalAlpha = 0.55
+            ctx.globalAlpha = 0.55 * fAlpha
             ctx.lineWidth = wd * 0.2
             ctx.stroke()
           }
         },
       ])
-      hits.push({ x: next[0], y: next[1], z: next[2], fiber, radius: Math.max(5, wd / 2 + 2) })
+      fiberHits.push({ x: next[0], y: next[1], z: next[2], fiber, radius: Math.max(5, wd / 2 + 2) })
       prev = next
+    }
+  }
+
+  // DNA-style 3D base-pair rungs connecting interacting strands over time across [s0, e].
+  if (bonds) {
+    const dStart = Math.max(0, Math.floor(s0))
+    const overviewCap = win < 10 ? 22 : win < 24 ? 14 : 9
+    for (let d = dStart; d <= dIdx; d++) {
+      const dayBonds = bondsByDay.get(d)
+      if (!dayBonds || dayBonds.length === 0) continue
+
+      let drawn = 0
+      for (const bond of dayBonds) {
+        const fa = geom.fiberById.get(bond.a)
+        const fb = geom.fiberById.get(bond.b)
+        if (!fa || !fb) continue
+        if (fa.thread.firstDay > d + 0.5 || fb.thread.firstDay > d + 0.5) continue
+
+        let isFocused = false
+        if (pairActive) {
+          const matchesPair =
+            (bond.a === sel!.thread.id && bond.b === partner!.thread.id) ||
+            (bond.b === sel!.thread.id && bond.a === partner!.thread.id)
+          if (!matchesPair) continue
+          isFocused = true
+        } else if (focusFiber) {
+          const touches = bond.a === focusFiber.thread.id || bond.b === focusFiber.thread.id
+          if (!touches) continue
+          isFocused = true
+        } else if (isoGroup !== null) {
+          const touches = fa.groupIndex === isoGroup || fb.groupIndex === isoGroup
+          if (!touches) continue
+          isFocused = true
+        } else {
+          if (drawn >= overviewCap) break
+        }
+        drawn++
+
+        const shA = shades[Math.max(0, Math.min(shades.length - 1, fa.groupIndex))]
+        const shB = shades[Math.max(0, Math.min(shades.length - 1, fb.groupIndex))]
+        const baseT = Math.min(e - 0.02, d + 0.5)
+        const isCut = d === dIdx
+
+        const pushCableRung = (tDay: number, count: number, dir: "ab" | "ba") => {
+          if (tDay < s0 || tDay > e) return
+          const k = K(tDay)
+          const oA = fiberPosition(fa, geom.bundles, tDay, k, lay, roll)
+          const oB = fiberPosition(fb, geom.bundles, tDay, k, lay, roll)
+          const pA = P(X(tDay), oA[0], oA[1])
+          const pB = P(X(tDay), oB[0], oB[1])
+          const zMid = (pA[2] + pB[2]) / 2
+          const rw = isFocused
+            ? Math.max(1.3, Math.min(3.8, 1.05 + Math.sqrt(count) * 0.52))
+            : Math.max(0.85, Math.min(2.4, 0.7 + Math.sqrt(count) * 0.34))
+          const alpha = isFocused ? (isCut ? 0.96 : 0.82) : isCut ? 0.75 : 0.52
+          queue.push([
+            zMid,
+            () => {
+              drawBasePairRung(ctx, pA, pB, shA.q[5], shB.q[5], isFocused ? ink : shA.h, rw, alpha, dir)
+            },
+          ])
+          bondHits.push({
+            x: (pA[0] + pB[0]) / 2,
+            y: (pA[1] + pB[1]) / 2,
+            z: zMid,
+            bond,
+            radius: Math.max(7, rw + 4),
+          })
+        }
+
+        if (bond.ab > 0 && bond.ba > 0) {
+          pushCableRung(Math.max(s0, baseT - 0.14), bond.ab, "ab")
+          pushCableRung(Math.min(e, baseT + 0.14), bond.ba, "ba")
+        } else if (bond.ab > 0) {
+          pushCableRung(baseT, bond.ab, "ab")
+        } else if (bond.ba > 0) {
+          pushCableRung(baseT, bond.ba, "ba")
+        }
+      }
     }
   }
 
@@ -245,7 +693,7 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
     let prev: [number, number, number, number] | null = null
     const startStep = Math.round(Math.max(w.firstBorn, s0) / step)
     const sleeveDim =
-      (hov && hov.groupIndex !== w.groupIndex) || (isoGroup !== null && isoGroup !== w.groupIndex)
+      !!focusFiber || (isoGroup !== null && isoGroup !== w.groupIndex)
     for (let i = startStep; i * step < e; i++) {
       const at = (day: number) => {
         const an = w.a + roll + lay * day * 0.17
@@ -259,7 +707,7 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
       queue.push([
         (u[2] + next[2]) / 2 - w.r,
         () => {
-          ctx.globalAlpha = sleeveDim ? 0.03 : 0.13
+          ctx.globalAlpha = sleeveDim ? 0.03 : 0.12
           ctx.lineCap = "butt"
           ctx.strokeStyle = c0.q[5]
           ctx.lineWidth = wd
@@ -292,7 +740,7 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
         queue.push([
           (p0[2] + p1[2]) / 2,
           () => {
-            ctx.globalAlpha = hov || isoGroup !== null ? 0.12 : 0.85
+            ctx.globalAlpha = focusFiber || isoGroup !== null ? 0.1 : 0.82
             ctx.strokeStyle = shieldHex
             ctx.lineCap = "round"
             ctx.lineWidth = Math.max(0.8, 0.0085 * p0[3])
@@ -348,7 +796,8 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
     if (w.groupIndex > 0) {
       const c0 = shades[w.groupIndex]
       const dim =
-        (hov && hov.groupIndex !== w.groupIndex) || (isoGroup !== null && isoGroup !== w.groupIndex)
+        (focusFiber && focusFiber.groupIndex !== w.groupIndex) ||
+        (isoGroup !== null && isoGroup !== w.groupIndex)
       ctx.globalAlpha = dim ? 0.25 : 1
       circ(e, y, z, (w.r + 0.012) * kCut)
       ctx.fillStyle = mixRgb(c0.rgb, bgRgb, 0.84)
@@ -369,20 +818,20 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
     const o = fiberPosition(fiber, geom.bundles, e, kCut, lay, roll)
     const v = activityAt(s, e, maxTD)
     const r = fiber.groupIndex ? fRad * 0.92 * kCut : 0.1 * (0.6 + 0.4 * kCut)
-    const dim = isFiberDimmed(fiber)
-    const isActive = hov?.thread.id === s.id
+    const fAlpha = fiberAlpha(fiber)
+    const isSelected = sel?.thread.id === s.id || partner?.thread.id === s.id || hov?.thread.id === s.id
     circ(e, o[0], o[1], r * (0.34 + 0.66 * Math.sqrt(v)))
-    ctx.globalAlpha = dim ? 0.28 : 1
+    ctx.globalAlpha = Math.max(0.22, fAlpha)
     ctx.fillStyle = c0.q[v > 0 ? Math.min(5, 2 + Math.floor(v * 6)) : 1]
     ctx.fill()
-    if (v > 0 || isActive) {
-      ctx.strokeStyle = isActive ? ink : c0.e
-      ctx.lineWidth = isActive ? 2.1 : 0.8
+    if (v > 0 || isSelected) {
+      ctx.strokeStyle = isSelected ? ink : c0.e
+      ctx.lineWidth = isSelected ? 2.1 : 0.8
       ctx.stroke()
     }
     const fp = P(X(e), o[0], o[1])
     facePos.set(s.id, fp)
-    hits.push({ x: fp[0], y: fp[1], z: 99, fiber, radius: Math.max(6, r * 2 * fp[3]) })
+    fiberHits.push({ x: fp[0], y: fp[1], z: 99, fiber, radius: Math.max(6, r * 2 * fp[3]) })
   }
 
   const dayLinks = linksByDay.get(dIdx)
@@ -394,14 +843,16 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
       if (!pa || !pb) continue
       const fa = geom.fiberById.get(l.from)
       const fb = geom.fiberById.get(l.to)
-      const linkDim =
-        (hov && hov.thread.id !== l.from && hov.thread.id !== l.to) ||
-        (isoGroup !== null && fa?.groupIndex !== isoGroup && fb?.groupIndex !== isoGroup)
+      const linkDim = pairActive
+        ? !((l.from === sel!.thread.id && l.to === partner!.thread.id) ||
+            (l.to === sel!.thread.id && l.from === partner!.thread.id))
+        : (focusFiber && focusFiber.thread.id !== l.from && focusFiber.thread.id !== l.to) ||
+          (isoGroup !== null && fa?.groupIndex !== isoGroup && fb?.groupIndex !== isoGroup)
       const mx = (pa[0] + pb[0]) / 2
       const my = (pa[1] + pb[1]) / 2
-      ctx.globalAlpha = linkDim ? 0.08 : 0.78
+      ctx.globalAlpha = linkDim ? 0.08 : 0.82
       ctx.strokeStyle = ink
-      ctx.lineWidth = 0.6 + Math.sqrt(l.count) * 0.4
+      ctx.lineWidth = 0.7 + Math.sqrt(l.count) * 0.45
       ctx.beginPath()
       ctx.moveTo(pa[0], pa[1])
       ctx.quadraticCurveTo(mx + (center[0] - mx) * 0.55, my + (center[1] - my) * 0.55, pb[0], pb[1])
@@ -446,5 +897,5 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): HitPoint[] {
     ctx.fillText(formatIsoDay(data.days[m]), Math.max(28, Math.min(W - 28, p[0])), Math.min(H - 10, p[1]))
   }
 
-  return hits
+  return { fibers: fiberHits, bonds: bondHits }
 }
