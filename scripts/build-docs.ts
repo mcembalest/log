@@ -615,12 +615,6 @@ const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	{
-		id: "design-not-codebase",
-		original: "My real goal is for Log to live primarily as a design than as a codebase",
-		edited: "Log should live primarily as a design rather than as a codebase.",
-		requiredQualifiers: ["primarily as a design", "codebase"],
-	},
-	{
 		id: "history-selectivity",
 		original: "which is more of a passive and accurate historical capture, because organizing the stuff we care about on disk is something more active and selective",
 		edited: "Log’s historical capture is passive and accurate; organizing the stuff we care about on disk is more active and selective.",
@@ -639,22 +633,10 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["user’s goals", "not towards maximizing engagement"],
 	},
 	{
-		id: "liquid-look-and-feel",
-		original: "liquid UI: look and feel must never calcify",
-		edited: "Look and feel must never calcify.",
-		requiredQualifiers: ["never calcify"],
-	},
-	{
 		id: "design-config",
 		original: "completely unify a design system driven by our centralized config. This includes colors and fonts, etc. And it also includes ways of arranging things spatially.",
 		edited: "A design system driven by centralized config includes colors, fonts, and ways of arranging things spatially.",
 		requiredQualifiers: ["centralized config", "ways of arranging things spatially"],
-	},
-	{
-		id: "progressive-discovery",
-		original: "less is more when it comes to text and annotations shown by default, remember principle of progressive discovery",
-		edited: "Less is more when it comes to text and annotations shown by default: progressive discovery.",
-		requiredQualifiers: ["text and annotations shown by default", "progressive discovery"],
 	},
 	{
 		id: "threads-abstraction",
@@ -678,31 +660,12 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["files live in directories", "recursive"],
 	},
 	{
-		id: "multi-device-reality",
-		original: "Multi device x multi account reality into a multi thread system for linked devices",
-		edited: "Multi-device, multi-account reality into a multithread system.",
-		requiredQualifiers: ["multi-device", "multithread system"],
-	},
-	{
-		id: "filesystem-explorer",
-		original:
-			"the whole multithread system (threads, rooms, artifacts) as a filesystem, or as an interactive mereotopological explorer",
-		edited: "The whole multithread system as a filesystem or interactive mereotopological explorer.",
-		requiredQualifiers: ["filesystem", "mereotopological explorer"],
-	},
-	{
 		id: "codemode-connective-tissue",
 		original:
 			"Code as possible actions: codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.",
 		edited:
 			"Code Mode treats code as possible actions: connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.",
 		requiredQualifiers: ["code as possible actions", "connective tissue between an agent's thoughts"],
-	},
-	{
-		id: "organs-loop",
-		original: "Ideally all organs would be designed with ‘orient, select, coordinate, adapt, record’ right?",
-		edited: "Organs are designed to orient, select, coordinate, adapt, and record.",
-		requiredQualifiers: ["designed", "orient, select, coordinate, adapt"],
 	},
 	{
 		id: "main-outer-room",
@@ -718,12 +681,6 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		edited:
 			"An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.",
 		requiredQualifiers: ["when necessary"],
-	},
-	{
-		id: "mail-drop-question",
-		original: "Are you able to drop a message into the artifact thread with these updates?",
-		requiredQualifiers: ["Are you able to"],
-		isQuestion: true,
 	},
 	{
 		id: "third-person-mail",
@@ -762,38 +719,12 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["in tension", "cost-conscious"],
 	},
 	{
-		id: "harmony-rexcel-artifacts-todos",
-		original:
-			"Yeah so a very productive harmony should exist between rexcel as a worker substrate, artifacts as my products, and todos as the important high level tracking system, scheduling and overnight work should obviously exist in the interplay between these systems.",
-		requiredQualifiers: ["should exist", "should obviously exist"],
-	},
-	{
-		id: "proactive-goal-orientation",
-		original:
-			"In general, when threads are proactive because they are just clearly reacting to context and suggesting work & ideas that clearly align with my goals, really anything that literally ‘aligns with my goals’ is in the spirit of goal orientation.",
-		edited: "Proactive threads react to context and suggest work that aligns with my goals.",
-		requiredQualifiers: ["proactive", "aligns with my goals"],
-	},
-	{
-		id: "hidden-by-default-detail",
-		original:
-			"Often i would prefer a bunch of ready-but-hidden-by-default extra detail and explanation for the choices that need my attention, i will often lack context",
-		edited: "Choices that need my attention should carry ready-but-hidden-by-default detail, since I often lack context.",
-		requiredQualifiers: ["ready-but-hidden-by-default", "lack context"],
-	},
-	{
 		id: "log-f-config",
 		original:
 			"Log = f(config); Proper and clean nixification should reveal all of this: arbitrary rigid rules, hardcoded constants, overfittings; the general shape of Log works regardless since we are making a nice general design",
 		edited:
 			"Log = f(config).",
 		requiredQualifiers: ["Log = f(config)"],
-	},
-	{
-		id: "plugin-liquid-ui",
-		original: "incorporating plugin mindset and log = f(config) mindset; Liquid UI",
-		edited: "Plugin mindset and Liquid UI.",
-		requiredQualifiers: ["plugin mindset", "Liquid UI"],
 	},
 ];
 // Hidden provenance check: every narrative paragraph in README.md and docs/Log.md must match one canonical passage's
