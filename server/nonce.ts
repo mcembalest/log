@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { Context } from "@earendil-works/chord/context";
-import { defineDoc, defineDocFamily, type Conversation, type Tx } from "@earendil-works/pi-durable";
+import { defineDoc, defineDocFamily, type Conversation, type ConversationId, type Tx } from "@earendil-works/pi-durable";
 
 const MAX_NONCE = 64;
 const MAX_HASHES = 512;
@@ -32,9 +32,9 @@ const ArchivedHash = defineDocFamily<{ hash: string }, null>({
 	checkpointWhen: () => true,
 });
 
-async function retryStatus(tx: Tx, conv: Conversation, key: string, hot: string | undefined, hash: string) {
+async function retryStatus(tx: Tx, id: ConversationId, key: string, hot: string | undefined, hash: string) {
 	// Pre-upgrade evictions cannot prove equality. Never acknowledge an unknown payload.
-	const previous = hot ?? (await tx.doc(ArchivedHash, conv.id, key, null)).hash;
+	const previous = hot ?? (await tx.doc(ArchivedHash, id, key, null)).hash;
 	return previous === hash ? "duplicate" as const : "conflict" as const;
 }
 
@@ -74,7 +74,7 @@ export type IdempotencyOpts = {
 	ctx: Context;
 };
 
-export type SubmitOnceResult = { status: "submitted" | "duplicate" | "conflict" };
+export type SubmitOnceResult = { status: "submitted" | "duplicate" | "conflict"; replayedIn?: ConversationId };
 
 // Checks whether a requestId was already committed without admitting anything (useful before side effects like abort).
 export const checkSubmitted = async (conv: Conversation, opts: IdempotencyOpts): Promise<"new" | "duplicate" | "conflict"> => {
@@ -87,14 +87,14 @@ export const checkSubmitted = async (conv: Conversation, opts: IdempotencyOpts):
 		if (existing === undefined) return "new";
 		const doc = await tx.doc(RequestIndex, conv.id);
 		const prev = doc.hashes[requestId];
-		return retryStatus(tx, conv, requestId, prev, hash);
+		return retryStatus(tx, conv.id, requestId, prev, hash);
 	}, opts.ctx);
 };
 
 // Durably admits `draft` once per (conversation, scope, sender, nonce) in a single pi-durable commit.
 // Nothing is remembered before commit: interrupted attempts retry cleanly; post-commit retries (even across restarts)
 // deduplicate cleanly; reusing a nonce with a different payload returns `{ status: "conflict" }`.
-export const submitOnce = async (conv: Conversation, draft: any, opts: IdempotencyOpts): Promise<SubmitOnceResult> => {
+export const submitOnce = async (conv: Conversation, draft: any, opts: IdempotencyOpts & { alternate?: ConversationId }): Promise<SubmitOnceResult> => {
 	const key = validNonce(opts.nonce);
 	if (!key) {
 		if (opts.beforeAdmit) throw Error("Admission guard requires a nonce");
@@ -106,10 +106,20 @@ export const submitOnce = async (conv: Conversation, draft: any, opts: Idempoten
 	const hash = payloadHash(opts.payload);
 	return conv.commit(async (tx) => {
 		const existing = await tx.submissionByRequest(conv.id, requestId);
+		// A server-routed input may have been committed to either destination. Inspect both
+		// in the admission transaction. If older code sent both, keep the first.
+		if (opts.alternate !== undefined && opts.alternate !== conv.id) {
+			const other = await tx.submissionByRequest(opts.alternate, requestId);
+			if (other && (!existing || other.id < existing.id)) {
+				const previous = (await tx.doc(RequestIndex, opts.alternate)).hashes[requestId];
+				const status = await retryStatus(tx, opts.alternate, requestId, previous, hash);
+				return { status, replayedIn: opts.alternate };
+			}
+		}
 		const doc = await tx.doc(RequestIndex, conv.id);
 		const prev = doc.hashes[requestId];
 		if (existing !== undefined) {
-			return { status: await retryStatus(tx, conv, requestId, prev, hash) };
+			return { status: await retryStatus(tx, conv.id, requestId, prev, hash) };
 		}
 		if (prev !== undefined && prev !== hash) return { status: "conflict" };
 		if (opts.beforeAdmit) await opts.beforeAdmit(tx);
@@ -130,8 +140,12 @@ export const submitOnce = async (conv: Conversation, draft: any, opts: Idempoten
 // Reconcile against Pi's committed input, never a cached HTTP acknowledgement.
 // Project identifiers only. An answer does not prove review or task completion.
 export async function inputReceipt(conv: Conversation, requestId: string, ctx: Context) {
-	const row = await conv.commit(tx => tx.submissionByRequest(conv.id, requestId), ctx);
+	return conv.commit(tx => inputReceiptIn(tx, conv.id, requestId), ctx);
+}
+
+export async function inputReceiptIn(tx: Tx, thread: ConversationId, requestId: string) {
+	const row = await tx.submissionByRequest(thread, requestId);
 	if (row?.type !== "input") throw Error("Input receipt unavailable");
-	return { thread: conv.id, submissionId: row.id, delivery: row.status, entry: row.entry,
+	return { thread, submissionId: row.id, delivery: row.status, entry: row.entry,
 		answer: row.answer, review: "unknown" as const, completion: "unknown" as const };
 }
