@@ -187,20 +187,32 @@ export function artifactEvent(ev: ArtifactEvent) {
   else if (ev.type === "artifact:missing") setThread((t) => ({ ...t, missing: true }))
 }
 
-// Inline selection inside Topos · Files: drives the live pi-durable stream whenever no standalone artifact/doc/todo
-// modal is stacked above it. Switching restores any warm-cached snapshot synchronously while SSE refreshes live.
-let inlineOpen: number | undefined
-export function setInlineArtifact(id: number | undefined) {
-  if (inlineOpen === id) return
-  inlineOpen = id
+// Inline selection inside workspace shells (Topos · Files, Todos thread): drives the live pi-durable stream whenever
+// no standalone artifact/doc/todo modal is stacked above it. Keyed by source so stacked shells (#files + #todos)
+// never stomp on each other when opening or closing; the most recently claimed source wins.
+const inlineOwners = new Map<string, number>()
+const currentInlineOpen = (): number | undefined => {
+  let last: number | undefined
+  for (const v of inlineOwners.values()) last = v
+  return last
+}
+export function setInlineArtifact(id: number | undefined, source = "default") {
+  const prev = currentInlineOpen()
+  if (id == null) {
+    inlineOwners.delete(source)
+  } else {
+    inlineOwners.delete(source)
+    inlineOwners.set(source, id)
+  }
+  if (currentInlineOpen() === prev) return
   follow(true)
 }
 
-// The open artifact is the topmost one on the modal stack (or the inline selection in Topos · Files); the server is
+// The open artifact is the topmost one on the modal stack (or the active inline shell stream); the server is
 // told, and streams its thread. A doc (Memory/Library file in the nav shell) streams its organ's owner thread.
 const follow = (coalesce = false) => {
   const top = [...modals()].reverse().find((e) => threadOf(e.modal) !== undefined)?.modal
-  const open = (top && threadOf(top)) ?? inlineOpen
+  const open = (top && threadOf(top)) ?? currentInlineOpen()
   if (open === state.open) return
   saveWarm(state.open, thread)
   catalog = { ...catalog, open }
