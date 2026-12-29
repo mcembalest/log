@@ -8,7 +8,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { GENERATED_DOCS } from "./inputs.ts";
 
-test("docs preview returns distinct verified snapshots without writing tracked outputs", (t) => {
+// Two cold snapshots each type-check public declarations twice for determinism.
+test("docs preview returns distinct verified snapshots without writing tracked outputs", { timeout: 120_000 }, (t) => {
 	const cwd = resolve(import.meta.dirname, "../..");
 	const dir = mkdtempSync(join(tmpdir(), "log preview "));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -37,9 +38,22 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 		assert.ok(codemodeMap.length);
 		assert.ok(page.includes(codemodeMap.toString("base64")));
 		assert.ok(page.includes('src="codemode-map.svg"'));
-		return url;
+		const text = page.toString("utf8");
+		const modules = new Map([...text.matchAll(/<script type="application\/json" data-module="([^"]+)">([^<]*)<\/script>/g)].map(m => [m[1], JSON.parse(m[2])]));
+		for (const [path, [entries, imports, reexports]] of modules) {
+			assert.ok(text.includes('href="#' + path + '"'), path);
+			for (const edge of [...imports, ...reexports]) assert.ok(modules.has(edge), path + " -> " + edge);
+			for (const entry of entries) if (entry[7]) assert.ok(modules.has(entry[7]), entry[7]);
+		}
+		for (const path of ["log.ts", "usage/audit/lib.ts", "web/src/App.tsx", "web/src/design-kit/PanelHeader.tsx"]) assert.ok(modules.has(path), path);
+		assert.ok(modules.get("web/src/design-kit/PanelHeader.tsx")[0].some(([name,,,,kind,,members]) =>
+			name === "PanelHeader" && kind === "component" && members.some(([prop]) => prop === "title")));
+		assert.ok(![...modules.keys()].some(path => path.startsWith("instance/") || path.includes(".test.")));
+		return { url, sha256 };
 	}
-	assert.notEqual(snapshot(), snapshot());
+	const first = snapshot(), second = snapshot();
+	assert.notEqual(first.url, second.url);
+	assert.equal(first.sha256, second.sha256);
 	const conflict = run("--check");
 	assert.notEqual(conflict.status, 0);
 	assert.equal(conflict.stdout, "");
