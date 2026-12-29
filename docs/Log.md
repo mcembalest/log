@@ -10,6 +10,45 @@ Models and harnesses determine how agents run; accounts and payers determine wha
 
 With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions.
 
+## Connect a model account
+
+From the Log checkout on the host, sign in with the account you want to use. Stop the foreground host first.
+
+```sh
+bun scripts/login.ts anthropic
+```
+
+For ChatGPT instead:
+
+```sh
+bun scripts/login.ts openai
+```
+
+Restart with `bun scripts/host.ts run`. New hosts start with Opus; select an available model and account under System, Settings, Threads, Model and account. A model reply confirms model access.
+
+## Set up private access
+
+Install [Tailscale](https://tailscale.com/download) on the host and the devices that should reach it. Join the same tailnet and enable [MagicDNS and HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates). DNS names appear in public certificate transparency logs; choose a non-sensitive hostname.
+
+Before setting up Serve, restrict TCP 443 and 8443 on the host to trusted devices and operators. Anyone authorized to reach the web interface can read and act in Log. Confirm both ports are unused in `tailscale serve status` and `tailscale funnel status`. Use private Serve, not Funnel.
+
+```sh
+tailscale serve --bg --https=443 http://127.0.0.1:4747
+tailscale serve --bg --https=8443 http://127.0.0.1:4748
+tailscale serve status
+```
+
+Use the DNS name printed by Serve in `origins.json` inside Log’s state folder (by default `~/.log-server`). Preserve existing entries. The separate preview origin isolates active file content.
+
+```json
+{
+  "web": ["https://log.example.ts.net"],
+  "embed": "https://log.example.ts.net:8443"
+}
+```
+
+Restart Log and open its HTTPS address from any authorized device. Verify a preview opens. The client needs neither Bun nor model credentials. For optional host supervision, run `bun scripts/host.ts service` and review its printed activation instructions.
+
 ## Folders and threads
 
 Main chat sits at the root of the folder tree.
@@ -52,7 +91,7 @@ Configuration defines how an instance runs, independently of its stored history.
 
 | | |
 | --- | --- |
-| Web UI | `bun log.ts` on loopback [localhost:4747](http://localhost:4747) (isolated embed `:4748`), optional private Tailscale Serve |
+| Web UI | `bun scripts/host.ts run` prints the local UI address; optional private Tailscale Serve, isolated preview port |
 | Programmatic MCP | Optional loopback `:4749/mcp` ([Scoped MCP](scoped-mcp.md)), optional private gateway and edge ([Gateway](mcp-gateway.md), [tsnet edge](mcp-tsnet-edge.md)) |
 | Web bundle | `cd web && bun run build` |
 | Histories and state | Pi Durable in `LOG_HOME` (`log.sqlite` for Main, nested folders and versioned files with dedicated threads), `organs.json` |

@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { change } from "../server/config.ts";
+import { set } from "../server/state.ts";
+import { startFlow } from "./daily-flow.ts";
 import { dayStartMs, localDay } from "../server/organs.ts";
 import { read, triggers } from "./flow.ts";
 
@@ -23,6 +27,22 @@ const setupFlowHome = () => {
 		},
 	};
 };
+
+test("daily flow needs an explicit Usage thread before running or scheduling work", () => {
+	const { dir: home, cleanup } = setupFlowHome();
+	try {
+		// A completed report prevents a real render in the enabled case, regardless of local time.
+		set("flow", localDay(), {}, home);
+		const opts = { dir: home, home, harness: { conversation: async () => assert.fail("unexpected wake") }, ctx };
+		assert.equal(startFlow(opts), undefined);
+		change({ set: { "organs.usage": 7 } }, "test", home);
+		const timer = startFlow(opts);
+		assert.ok(timer);
+		clearInterval(timer);
+	} finally {
+		cleanup();
+	}
+});
 
 test("flow.read + triggers: folded daily wakes with real work are not flagged as found nothing", () => {
 	const { dir, db, cleanup } = setupFlowHome();
