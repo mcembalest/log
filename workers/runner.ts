@@ -326,18 +326,50 @@ const settle = (store: Store, job: RunRecord, outcome: string, result: string, h
 	return job;
 };
 
-// The window a job runs in. LOG_RUN_LAUNCH=direct (the tests) runs the same program with no Rex.
-const openWindow = (label: string, cwd: string, cmd: string[], opts?: { direct?: boolean }) => {
+const rexExec = (args: string[]) => {
 	const rexEnv = { ...process.env, PATH: workerPath(process.env.PATH) };
-	const rex = (args: string[]) => execFileSync("rex", args, { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"], env: rexEnv }).trim();
-	const name = label.replace(/[^\w .-]+/g, " ").trim().slice(0, 40) || "job";
+	return execFileSync("rex", args, { encoding: "utf8", timeout: 15_000, stdio: ["ignore", "pipe", "pipe"], env: rexEnv }).trim();
+};
+const cleanRexLabel = (label: string) => label.replace(/[^\w .-]+/g, " ").trim().slice(0, 40) || "job";
+
+export const detachedBlockRequest = (
+	label: string,
+	cwd: string,
+	cmd: string[],
+	opts?: { idempotencyKey?: string },
+) => ({
+	flavor: "com.superlogical.terminal.shell",
+	label: cleanRexLabel(label),
+	...(opts?.idempotencyKey ? { idempotency_key: opts.idempotencyKey.slice(0, 128) } : {}),
+	options: {
+		shell: "none",
+		login: false,
+		cwd,
+		exit: { on_completion: true, quick_exit_threshold_ms: 0 },
+		command: cmd,
+	},
+});
+
+// The window an agent job runs in. LOG_RUN_LAUNCH=direct (the tests) runs the same program with no Rex.
+const openWindow = (label: string, cwd: string, cmd: string[], opts?: { direct?: boolean }) => {
+	const name = cleanRexLabel(label);
 	const shellFlag = opts?.direct ? ["--shell=none"] : [];
-	const inSession = () => rex(["window", "new", "-s", REX_SESSION, name, "--focus=false", ...shellFlag, "--cwd", cwd, "--", ...cmd]);
+	const inSession = () => rexExec(["window", "new", "-s", REX_SESSION, name, "--focus=false", ...shellFlag, "--cwd", cwd, "--", ...cmd]);
 	try {
 		return inSession();
 	} catch (e: any) {
 		if (!/not found/.test(String(e?.stderr ?? e))) throw e;
-		return rex(["new", REX_SESSION, "--window", name, ...shellFlag, "--cwd", cwd, "--", ...cmd]);
+		return rexExec(["new", REX_SESSION, "--window", name, ...shellFlag, "--cwd", cwd, "--", ...cmd]);
+	}
+};
+// Detached block for shell jobs: zero window churn, same rex events / OSC 7501 / capture lifecycle.
+const openDetachedBlock = (label: string, cwd: string, cmd: string[], opts?: { idempotencyKey?: string }) => {
+	const req = detachedBlockRequest(label, cwd, cmd, opts);
+	try {
+		return rexExec(["api", "call", "-s", REX_SESSION, "session.new_block", JSON.stringify(req)]);
+	} catch (e: any) {
+		if (!/not found/.test(String(e?.stderr ?? e))) throw e;
+		return openWindow(label, cwd, cmd, { direct: true });
 	}
 };
 // A contained job's own copy of what it works on, made when it starts, so one that waited sees what landed meanwhile.
@@ -370,6 +402,8 @@ const launch = (store: Store, job: RunRecord, home: string) => {
 		store.write(job);
 		if (process.env.LOG_RUN_LAUNCH === "direct") {
 			spawn(cmd[0], cmd.slice(1), { detached: true, stdio: "ignore", env: { ...process.env, LOG_HOME: home, REXCEL_HOME: home } }).unref();
+		} else if (job.kind === "shell") {
+			openDetachedBlock(job.name, job.cwd, launchCommand(job.id, home), { idempotencyKey: `${job.id}:run-${job.runs.length}` });
 		} else {
 			openWindow(job.name, job.cwd, launchCommand(job.id, home), { direct: true });
 		}
@@ -634,7 +668,8 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 		}
 
 		const start = Date.now();
-		Object.assign(job, { outcome: "running", start, queueMs: Math.max(0, start - job.set), pid: process.pid, block: process.env.REX_BLOCK });
+		const queueMs = job.queueMs ?? Math.max(0, start - job.set);
+		Object.assign(job, { outcome: "running", start, queueMs, pid: process.pid, block: process.env.REX_BLOCK });
 		job.runs.push({ start });
 		event(job, "working");
 		store.write(job);
