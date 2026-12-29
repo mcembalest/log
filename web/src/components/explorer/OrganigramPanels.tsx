@@ -119,7 +119,7 @@ export function OrganInspector({
             {node.secondaryBrand && <BrandMark name={node.secondaryBrand} size={16} mono />}
             <span>{node.label}</span>
             {node.cid ? <span className="ml-1 font-mono text-xs text-muted-foreground">#{node.cid}</span> : null}
-            {node.vsm ? <span className="ml-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">{node.vsm}</span> : null}
+            {node.vsm ? <span className="ml-1.5 font-mono text-meta uppercase tracking-wider text-muted-foreground">{node.vsm}</span> : null}
           </div>
           <div className="mesh-ins-sub">{node.role}</div>
         </div>
@@ -242,21 +242,21 @@ export function OrganInspector({
 
       {/* Separate Read / Send scope rows (read != send) + config error surfacing */}
       {(node.scopeRead || node.scopeSend || node.configError) && (
-        <div className="flex flex-col gap-1.5 border-b border-border/70 bg-muted/30 px-3 py-2 text-[11px]" data-inspector-grants>
+        <div className="flex flex-col gap-1.5 border-b border-border/70 bg-muted/30 px-3 py-2 text-meta" data-inspector-grants>
           {node.configError && (
-            <div className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 font-mono text-[10.5px] text-destructive" data-config-error>
+            <div className="rounded border border-destructive/40 bg-destructive/10 px-2 py-1 font-mono text-meta text-destructive" data-config-error>
               Config error: {node.configError}
             </div>
           )}
           {node.scopeRead && (
             <div className="flex items-center justify-between gap-2" data-grant-row="read">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Read grant</span>
+              <span className="font-mono text-meta uppercase tracking-wider text-muted-foreground">Read grant</span>
               <span className="mesh-pill" data-tone="scope">{node.scopeRead}</span>
             </div>
           )}
           {node.scopeSend && (
             <div className="flex items-center justify-between gap-2" data-grant-row="send">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Send grant</span>
+              <span className="font-mono text-meta uppercase tracking-wider text-muted-foreground">Send grant</span>
               <span className="mesh-pill" data-tone={node.configError ? "alert" : node.status === "active" ? "scope" : undefined}>
                 {node.scopeSend}
               </span>
@@ -264,8 +264,8 @@ export function OrganInspector({
           )}
           {node.clientId && (
             <div className="flex items-center justify-between gap-2">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Grant ID</span>
-              <span className="font-mono text-[10.5px] text-muted-foreground">{node.clientId}</span>
+              <span className="font-mono text-meta uppercase tracking-wider text-muted-foreground">Grant ID</span>
+              <span className="font-mono text-meta text-muted-foreground">{node.clientId}</span>
             </div>
           )}
         </div>
@@ -347,7 +347,7 @@ export function OrganInspector({
         {declaredLinks.length > 0 && (
           <div data-declared-links>
             <div className="mesh-sec-label">Declared device links ({declaredLinks.length})</div>
-            <div className="mb-1.5 text-[11px] text-muted-foreground">
+            <div className="mb-1.5 text-meta text-muted-foreground">
               Declared in mesh config — MCP traffic is attributed by grant app name, not originating device.
             </div>
             <div className="flex flex-col gap-1.5">
@@ -378,7 +378,7 @@ export function OrganInspector({
                       <span>{labelFor(peer)}</span>
                       <span>{lk.settled ? "settled" : "open"}</span>
                     </div>
-                    <div className="font-mono text-[11px] text-muted-foreground">{formatTruthSummary(lk.truths!)}</div>
+                    <div className="font-mono text-meta text-muted-foreground">{formatTruthSummary(lk.truths!)}</div>
                   </div>
                 )
               })}
@@ -489,11 +489,11 @@ export function OrganigramMatrix({
                     onClick={() => openTodo(r.id)}
                     className="cursor-pointer text-left hover:underline"
                   >
-                    <span className="mr-1.5 font-mono text-[10.5px] text-muted-foreground">{r.id}</span>
+                    <span className="mr-1.5 font-mono text-meta text-muted-foreground">{r.id}</span>
                     <span>{r.text}</span>
                   </button>
                 </td>
-                <td className="whitespace-nowrap font-mono text-[10.5px] text-muted-foreground">{rowStateLabel(r)}</td>
+                <td className="whitespace-nowrap font-mono text-meta text-muted-foreground">{rowStateLabel(r)}</td>
                 {organs.map((o) => {
                   const hit = r.ownerId === o.id || r.roomId === o.id
                   return (

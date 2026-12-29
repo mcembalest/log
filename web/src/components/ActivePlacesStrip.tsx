@@ -44,7 +44,7 @@ export function ActivePlacesStrip({
       aria-label="Active places fast jump"
       data-active-places-strip={compact ? "compact" : "full"}
       className={cn(
-        "flex w-full min-w-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        "flex w-full min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
         compact
           ? "border-b border-border/80 bg-muted/20 px-3 py-1.5"
           : "mb-4 border-b border-border/70 pb-3",
@@ -66,7 +66,7 @@ export function ActivePlacesStrip({
 
       {ranked.rooms.length > 0 && (
         <>
-          <span className="shrink-0 pl-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Folders</span>
+          <span className="shrink-0 pl-1 font-mono text-meta tracking-wider text-muted-foreground uppercase">Folders</span>
           {ranked.rooms.map((r) => {
             const active = activeRoomId != null && activeRoomId === r.id
             return (
@@ -85,7 +85,7 @@ export function ActivePlacesStrip({
                 <Folder className="size-3 shrink-0 text-muted-foreground" />
                 <span className="max-w-28 truncate">{r.title}</span>
                 {r.openTodos > 0 && (
-                  <span className="rounded-sm bg-muted px-1 font-mono text-[10px] text-muted-foreground tabular-nums">
+                  <span className="rounded-sm bg-muted px-1 font-mono text-meta text-muted-foreground tabular-nums">
                     {r.openTodos}
                   </span>
                 )}
@@ -97,7 +97,7 @@ export function ActivePlacesStrip({
 
       {ranked.artifacts.length > 0 && (
         <>
-          <span className="shrink-0 pl-1.5 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Active</span>
+          <span className="shrink-0 pl-1.5 font-mono text-meta tracking-wider text-muted-foreground uppercase">Active</span>
           {ranked.artifacts.map((a) => (
             <button
               key={`art-${a.id}`}

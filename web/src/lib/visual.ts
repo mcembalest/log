@@ -4,7 +4,9 @@
 // [data-scheme="<id>"] scope with its rank alias. Interactive sliders call setVisualPreview() for 60fps zero-reload
 // morphing of the running Log UI before atomic Save to config.json or 1-tap Revert.
 import { useEffect, useSyncExternalStore } from "react"
+import { toast } from "sonner"
 import { logLayoutFrameCss, logLayoutSnapshot, type LogLayout } from "@/lib/log-layout-ir"
+import { parseOrganigramConfig, serializeOrganigramConfig, type OrganigramConfig } from "@/lib/organigram-layout"
 import {
   BUILTIN_SCHEMES,
   DEFAULT_VISUAL_IDENTITY,
@@ -37,6 +39,8 @@ export type VisualSnapshot = {
   /** The ordered scheme registry (custom first, then built-ins); index = rank. */
   schemes: VisualScheme[]
   activeSchemeId: string
+  /** Saved ring order and proportions of Topos → Organigram (`visual.organigram`). */
+  organigram: OrganigramConfig
   css: string
   surfaceCss: string
   hostCss: string
@@ -104,6 +108,7 @@ let committedSnapshot: VisualSnapshot = {
   previewing: false,
   schemes: [...BUILTIN_SCHEMES],
   activeSchemeId: DEFAULT_VISUAL_IDENTITY.preset,
+  organigram: {},
   ...build(DEFAULT_VISUAL_IDENTITY, [...BUILTIN_SCHEMES]),
   ready: false,
 }
@@ -189,6 +194,7 @@ type TokensPayload = {
   identity?: VisualIdentity
   schemes?: VisualScheme[]
   activeSchemeId?: string
+  organigram?: string
   css?: string
   surfaceCss?: string
   hostCss?: string
@@ -212,6 +218,7 @@ export const loadVisualIdentity = () => {
           previewing: false,
           schemes,
           activeSchemeId: typeof d.activeSchemeId === "string" ? d.activeSchemeId : d.identity.preset,
+          organigram: parseOrganigramConfig(d.organigram),
           css: typeof d.css === "string" ? d.css : local.css,
           surfaceCss: typeof d.surfaceCss === "string" ? d.surfaceCss : local.surfaceCss,
           hostCss: typeof d.hostCss === "string" ? d.hostCss : local.hostCss,
@@ -224,6 +231,28 @@ export const loadVisualIdentity = () => {
     .finally(() => {
       loading = false
     })
+}
+
+/** Saves a dragged Organigram layout to config.json, showing it at once and putting the old one back if that fails. */
+export async function saveOrganigram(next: OrganigramConfig, note = "Organigram layout saved"): Promise<void> {
+  const prev = committedSnapshot.organigram
+  const show = (organigram: OrganigramConfig) => {
+    committedSnapshot = { ...committedSnapshot, organigram }
+    recomputeAndNotify()
+  }
+  show(next)
+  const r = await fetch("/api/config", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ set: { "visual.organigram": serializeOrganigramConfig(next) || null }, why: "organigram dragged" }),
+  }).catch(() => undefined)
+  if (!r?.ok) {
+    show(prev)
+    const d = await r?.json().catch(() => undefined)
+    toast.error(d?.error ?? "Not saved: Log didn't answer")
+    return
+  }
+  toast(note, { action: { label: "Undo", onClick: () => void saveOrganigram(prev, "Organigram layout restored") } })
 }
 
 export const visualChanged = () => {

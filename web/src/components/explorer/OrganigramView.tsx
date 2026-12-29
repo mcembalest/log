@@ -5,37 +5,37 @@
 //   project Rooms, and zoomable local chart φ recursion.
 // - Overlays (not redundant tabs): Live SSE traffic & auto-expanding streaming thought cards, Obligations
 //   (todos/gates/canonical PRs lit up on owning organs + Obligations x Organs matrix), and Overlaps (memory/todo).
+// - Layout: compiled from config by lib/organigram-layout. Drag an organ to reorder the ring, or the ring to resize it;
+//   both preview live and save to `visual.organigram`.
 import {
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ComponentProps,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from "react"
-import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, Minus, Pause, Play, Plus, Table2 } from "lucide-react"
+import { ArrowUpRight, ChevronDown, ChevronUp, Maximize2, Minus, MoreHorizontal, Plus } from "lucide-react"
 import { ActivePlacesStrip } from "@/components/ActivePlacesStrip"
 import { openArtifact } from "@/components/ArtifactCard"
 import { BrandMark, BrandMarkSvg } from "@/components/BrandMarks"
 import {
   buildMeshGraph,
-  layoutThoughtCards,
   LOG_ENCLOSURE_ID,
   LOG_WEB_ID,
   quadControl,
   quadPath,
   quadPoint,
-  VB_H,
-  VB_W,
   type MeshEvent,
   type MeshLink,
   type MeshNode,
   type MeshPacketKind,
   type MeshSnapshot,
   type Point,
-  type ThoughtObstacle,
 } from "@/components/explorer/mesh-layout"
 import {
   OrganigramMatrix,
@@ -47,9 +47,35 @@ import { formatTruncationNotice, useSheaf } from "@/components/explorer/sheaf-la
 import { EDGE_GRAMMAR } from "@/components/explorer/visual-grammar"
 import { markerId, VisualGrammarDefs, VisualGrammarLegend } from "@/components/explorer/VisualGrammarSvg"
 import type { Live, Todo } from "@/components/TodoModal"
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { d } from "@/lib/declarative-drag"
 import { TZ } from "@/lib/instance"
 import { projectObligations, type ObligationTone, type OwnerObligations } from "@/lib/obligations"
-import { useVisualIdentity } from "@/lib/visual"
+import {
+  folderClearance,
+  MIN_FOLDER_CLEARANCE,
+  ORGANIGRAM_BOUNDS,
+  ORGANIGRAM_DEFAULTS,
+  ORGANIGRAM_PROOF_BOX,
+  RAILS_MIN_W,
+  ringAt,
+  ringGeometry,
+  ringPoint,
+  swapOrgans,
+  type OrganigramConfig,
+  type OrganigramStage,
+} from "@/lib/organigram-layout"
+import { useDeclarativeDrag } from "@/lib/use-declarative-drag"
+import { saveOrganigram, useVisualIdentity } from "@/lib/visual"
 import "@/components/explorer/mesh-styles.css"
 
 type ChannelFilter = "all" | "mcp" | "mail" | "think"
@@ -102,7 +128,17 @@ const THOUGHT_FADE_MS = 5_000
 const MAX_WIRE_ROWS = 80
 const MAX_HISTORY_PER_NODE = 24
 const SPEEDS: Speed[] = [0.5, 1, 2]
-const MOBILE_VB = { x: 24, y: 44, w: 652, h: 572 }
+/** A phone hides the rails, so it only explains the lines it draws. */
+const COMPACT_LEGEND: ComponentProps<typeof VisualGrammarLegend>["items"] = ["request", "support", "handoff"]
+const fmtCount = (n: number): string => (n < 1000 ? String(n) : `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`)
+const fitLabel = (label: string, px: number): string => {
+  const max = Math.max(4, Math.floor(px / 6.6))
+  return label.length > max ? `${label.replace(/…$/, "").slice(0, max - 1).trimEnd()}…` : label
+}
+/** Mail lines thicken with the messages they carried in the window. */
+const mailWidth = (count = 0): number => 1.25 + Math.min(3, Math.log2(1 + count) * 0.45)
+
+type DragMeta = { kind: "organ"; id: string } | { kind: "ring" }
 
 const readWindowOrgans = (): Partial<Record<string, number>> => {
   const g = globalThis as { __log?: { organs?: Partial<Record<string, number>> } }
@@ -139,13 +175,6 @@ const toneVar = (tone: VisualTone): string => {
   return "var(--mesh-ink)"
 }
 
-const estimateThoughtHeight = (headline: string, text: string, width: number): number => {
-  const charsPerLine = Math.max(22, Math.floor((width - 22) / 6.7))
-  const lines = text.split(/\r?\n/).reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / charsPerLine)), 0)
-  const headLines = headline ? Math.max(1, Math.ceil(headline.length / Math.max(20, charsPerLine - 2))) : 0
-  return Math.min(280, Math.max(66, 36 + headLines * 16 + lines * 16.5))
-}
-
 const activateKey = (fn: () => void) => (e: ReactKeyboardEvent) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault()
@@ -179,7 +208,7 @@ export function OrganigramView({
   onOpenAlmanac?: () => void
   onOpenInFiles?: (targetId?: number) => void
 }) {
-  useVisualIdentity()
+  const visual = useVisualIdentity()
 
   const { data: sheaf } = useSheaf(7, 0)
   const [snapshot, setSnapshot] = useState<MeshSnapshot | null>(null)
@@ -230,9 +259,6 @@ export function OrganigramView({
   const seenEntryIdsRef = useRef<Set<number>>(new Set())
   const historyRef = useRef<Map<string, InspectorHistoryItem[]>>(new Map())
   const thoughtsRef = useRef<Record<string, ActiveThought>>({})
-  const cardElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
-  const cardHeightsRef = useRef<Map<string, number>>(new Map())
-  const [cardHeightTick, setCardHeightTick] = useState(0)
 
   const playingRef = useRef(playing)
   playingRef.current = playing
@@ -244,7 +270,31 @@ export function OrganigramView({
   hoveredThoughtRef.current = hoveredThoughtId
 
   const windowOrgans = useMemo(() => readWindowOrgans(), [])
-  const graph = useMemo(() => buildMeshGraph(snapshot, windowOrgans, sheaf), [sheaf, snapshot, windowOrgans])
+  const drag = useDeclarativeDrag<OrganigramConfig, DragMeta>()
+  const morph = drag.session
+  const config = morph?.frame.previewState ?? visual.organigram
+  const stage = useMemo<OrganigramStage>(
+    () => ({
+      w: Math.max(ORGANIGRAM_PROOF_BOX.W[0], stageSize.w),
+      h: Math.max(ORGANIGRAM_PROOF_BOX.H[0], stageSize.h),
+      scale: visual.identity.scale,
+      config,
+    }),
+    [config, stageSize.h, stageSize.w, visual.identity.scale],
+  )
+  const stageOptsRef = useRef(stage)
+  stageOptsRef.current = stage
+  const graph = useMemo(() => buildMeshGraph(snapshot, windowOrgans, sheaf, { stage }), [sheaf, snapshot, stage, windowOrgans])
+  // The organ in hand follows the pointer; its lines follow it, and the rest of the ring previews the drop.
+  const heldId = morph?.meta.kind === "organ" ? morph.meta.id : null
+  const held = heldId ? graph.byId.get(heldId) : undefined
+  const heldSlot = held?.organKey
+    ? ringPoint(graph.geometry, graph.shape.organs, graph.organOrder.indexOf(held.organKey), "organ")
+    : null
+  if (held && morph) {
+    held.x = morph.pointer.x
+    held.y = morph.pointer.y
+  }
   const graphRef = useRef(graph)
   graphRef.current = graph
 
@@ -260,8 +310,8 @@ export function OrganigramView({
     [obligations.byOwner, obligations.byRoom],
   )
 
-  const isCompactStage = stageSize.w < 680
-  const vb = isCompactStage ? MOBILE_VB : { x: 0, y: 0, w: VB_W, h: VB_H }
+  const isCompactStage = stageSize.w < RAILS_MIN_W
+  const vb = { x: 0, y: 0, w: stage.w, h: stage.h }
 
   useEffect(() => {
     const el = stageRef.current
@@ -428,7 +478,7 @@ export function OrganigramView({
   const hydrateSnapshot = useCallback(
     (snap: MeshSnapshot) => {
       setSnapshot(snap)
-      graphRef.current = buildMeshGraph(snap, windowOrgans, sheaf)
+      graphRef.current = buildMeshGraph(snap, windowOrgans, sheaf, { stage: stageOptsRef.current })
       const events = Array.isArray(snap.events) ? snap.events : []
       const recentStart = Math.max(0, events.length - 6)
       events.forEach((ev, idx) => {
@@ -621,14 +671,6 @@ export function OrganigramView({
   const stageOffX = (stageSize.w - vb.w * fitScale) / 2
   const stageOffY = (stageSize.h - vb.h * fitScale) / 2
 
-  const worldToScreen = useCallback(
-    (wx: number, wy: number): Point => ({
-      x: stageOffX + (wx * view.scale + view.tx - vb.x) * fitScale,
-      y: stageOffY + (wy * view.scale + view.ty - vb.y) * fitScale,
-    }),
-    [fitScale, stageOffX, stageOffY, vb.x, vb.y, view.scale, view.tx, view.ty],
-  )
-
   const zoomAt = useCallback(
     (factor: number, screenX?: number, screenY?: number) => {
       setView((prev) => {
@@ -648,7 +690,7 @@ export function OrganigramView({
   )
 
   const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest(".mesh-inspector, .mesh-thought-card, .mesh-matrix")) return
+    if ((e.target as HTMLElement).closest(".mesh-inspector, .mesh-matrix")) return
     e.preventDefault()
     const rect = stageRef.current?.getBoundingClientRect()
     if (!rect) return
@@ -656,7 +698,7 @@ export function OrganigramView({
   }
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest(".mesh-inspector, .mesh-thought-card, .mesh-node, .mesh-matrix")) return
+    if ((e.target as HTMLElement).closest(".mesh-inspector, .mesh-node, .mesh-ring-handle, .mesh-matrix")) return
     e.currentTarget.setPointerCapture(e.pointerId)
     pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (pointersRef.current.size === 1) {
@@ -713,7 +755,80 @@ export function OrganigramView({
     }
   }
 
-  const focusId = selectedId ?? hoveredId
+  // Declarative dragging: each drag states the layouts it can reach, and the pointer picks or solves for one.
+  const justDraggedRef = useRef(false)
+  const toStage = useCallback(
+    (client: Point): Point => {
+      const rect = stageRef.current?.getBoundingClientRect()
+      return {
+        x: ((client.x - (rect?.left ?? 0) - stageOffX) / fitScale + vb.x - view.tx) / view.scale,
+        y: ((client.y - (rect?.top ?? 0) - stageOffY) / fitScale + vb.y - view.ty) / view.scale,
+      }
+    },
+    [fitScale, stageOffX, stageOffY, vb.x, vb.y, view.scale, view.tx, view.ty],
+  )
+  const commitLayout = (next: OrganigramConfig) => {
+    justDraggedRef.current = true
+    window.setTimeout(() => (justDraggedRef.current = false), 0)
+    if (JSON.stringify(next) !== JSON.stringify(visual.organigram)) void saveOrganigram(next)
+  }
+  const startOrganDrag = (e: ReactPointerEvent, n: MeshNode) => {
+    const from = graph.organOrder.indexOf(n.organKey ?? "")
+    if (from < 0 || e.button !== 0) return
+    drag.startDrag({
+      event: e,
+      meta: { kind: "organ", id: n.id },
+      originAnchor: { x: n.x, y: n.y },
+      toSpace: toStage,
+      spec: d.closest<OrganigramConfig>(
+        graph.organOrder.map((key, slot) => ({
+          id: key,
+          anchor: ringPoint(graph.geometry, graph.shape.organs, slot, "organ"),
+          state: slot === from ? visual.organigram : { ...visual.organigram, order: swapOrgans(graph.organOrder, from, slot) },
+        })),
+        { stickyPx: 10, initialId: n.organKey },
+      ),
+      onCommit: commitLayout,
+    })
+  }
+  const spread = config.spread ?? ORGANIGRAM_DEFAULTS.spread
+  const startRingDrag = (e: ReactPointerEvent) => {
+    if (e.button !== 0) return
+    const spread = graph.geometry.ringX / graph.geometry.outerX
+    const p = toStage({ x: e.clientX, y: e.clientY })
+    const g = graph.geometry
+    const angle = Math.atan2((p.y - g.cy) / g.ringY, (p.x - g.cx) / g.ringX)
+    const at = (s: number) => ringAt(graph.shape, { ...stage, config: { ...visual.organigram, spread: s } }, angle)
+    const evalExactAt = (s: number) => ringGeometry(graph.shape, { ...stage, config: { ...visual.organigram, spread: s } })
+    drag.startDrag({
+      event: e,
+      meta: { kind: "ring" },
+      originAnchor: at(spread).point,
+      toSpace: toStage,
+      spec: d.vary<OrganigramConfig, { spread: number }>({
+        initial: { spread },
+        bounds: { spread: ORGANIGRAM_BOUNDS.spread },
+        step: { spread: 0.01 },
+        anchor: (q) => at(q.spread).point,
+        constraint: (q) => folderClearance(evalExactAt(q.spread), graph.shape.organs) >= MIN_FOLDER_CLEARANCE,
+        grad: (q) => ({ spread: at(q.spread).perSpread }),
+        toState: (q) => ({ ...visual.organigram, spread: Number(q.spread.toFixed(2)) }),
+      }),
+      onCommit: commitLayout,
+    })
+  }
+  const nudgeSpread = (by: number) => {
+    const [lo, hi] = ORGANIGRAM_BOUNDS.spread
+    commitLayout({ ...visual.organigram, spread: Number(Math.min(hi, Math.max(lo, spread + by)).toFixed(2)) })
+  }
+  const nudgeOrgan = (n: MeshNode, by: 1 | -1) => {
+    const len = graph.organOrder.length
+    const from = graph.organOrder.indexOf(n.organKey ?? "")
+    if (from >= 0) commitLayout({ ...visual.organigram, order: swapOrgans(graph.organOrder, from, (from + by + len) % len) })
+  }
+  const layoutChanged = Object.keys(visual.organigram).length > 0
+
+  const focusId = heldId ?? selectedId ?? hoveredId
   const connectedSet = useMemo(() => {
     if (!focusId) return null
     const set = new Set<string>([focusId])
@@ -771,69 +886,13 @@ export function OrganigramView({
     return { dim: !focusHit || !filterHit, emph: Boolean(focusId && focusHit && filterHit) }
   }
 
-  useEffect(() => {
-    let changed = false
-    for (const [id, el] of cardElsRef.current.entries()) {
-      const h = Math.ceil(el.getBoundingClientRect().height)
-      const prev = cardHeightsRef.current.get(id)
-      if (h > 20 && (prev === undefined || Math.abs(prev - h) > 2)) {
-        cardHeightsRef.current.set(id, h)
-        changed = true
-      }
-    }
-    if (changed) setCardHeightTick((t) => t + 1)
-  }, [thoughts, stageSize.w, stageSize.h, showThoughts, filter, selectedId, matrixOpen])
-
   const activeThoughtList = useMemo(() => {
-    if (!showThoughts || filter === "mcp" || filter === "mail" || selectedId || matrixOpen) return []
+    if (!showThoughts || filter === "mcp" || filter === "mail") return []
     return Object.values(thoughts)
       .filter((th) => graph.byId.has(th.nodeId))
       .sort((a, b) => Number(Boolean(b.live)) - Number(Boolean(a.live)) || b.updatedAt - a.updatedAt)
       .slice(0, 3)
-  }, [filter, graph.byId, matrixOpen, selectedId, showThoughts, thoughts])
-
-  const placedThoughts = useMemo(() => {
-    if (isCompactStage || !activeThoughtList.length) return []
-    const maxCardW = 264
-    const obstacles: ThoughtObstacle[] = graph.nodes.map((n) => {
-      const p = worldToScreen(n.x, n.y)
-      const rx = (n.shape === "circle" || n.shape === "portal" ? n.r : (n.w ?? 168) / 2) * view.scale * fitScale + 8
-      const ry = (n.shape === "circle" || n.shape === "portal" ? n.r : (n.h ?? 42) / 2) * view.scale * fitScale + 8
-      return { x: p.x, y: p.y, rx, ry }
-    })
-    const inputs = activeThoughtList.map((th) => {
-      const n = graph.byId.get(th.nodeId)!
-      const pos = worldToScreen(n.x, n.y)
-      const measuredH = cardHeightsRef.current.get(th.nodeId)
-      return {
-        id: th.nodeId,
-        anchorX: pos.x,
-        anchorY: pos.y,
-        anchorR: n.r * view.scale * fitScale,
-        width: maxCardW,
-        height: measuredH ?? estimateThoughtHeight(th.headline, th.text, maxCardW),
-        zone: n.zone,
-      }
-    })
-    return layoutThoughtCards(inputs, stageSize.w, stageSize.h, 12, obstacles)
-  }, [activeThoughtList, cardHeightTick, fitScale, graph.byId, graph.nodes, isCompactStage, stageSize.h, stageSize.w, view.scale, worldToScreen])
-
-  const measureThoughtCard = useCallback(
-    (nodeId: string) => (el: HTMLDivElement | null) => {
-      if (!el) {
-        cardElsRef.current.delete(nodeId)
-        return
-      }
-      cardElsRef.current.set(nodeId, el)
-      const h = Math.ceil(el.getBoundingClientRect().height)
-      const prev = cardHeightsRef.current.get(nodeId)
-      if (h > 20 && (prev === undefined || Math.abs(prev - h) > 2)) {
-        cardHeightsRef.current.set(nodeId, h)
-        setCardHeightTick((t) => t + 1)
-      }
-    },
-    [],
-  )
+  }, [filter, graph.byId, showThoughts, thoughts])
 
   const membraneNodes = useMemo(
     () =>
@@ -879,136 +938,116 @@ export function OrganigramView({
   const globalTruncationNotice = formatTruncationNotice(sheaf?.truncation, sheaf?.now)
 
   return (
-    <div className="log-mesh" data-mesh-view data-organigram>
-      {/* Compact toolbar */}
+    <div className="log-mesh" data-mesh-view data-organigram data-compact={isCompactStage || undefined}>
+      {/* One row: what is live, what to look at, and everything else behind the menu */}
       <div className="mesh-bar">
-        <div className="mesh-bar-group">
-          <span className="mesh-status" data-state={conn} data-mesh-conn={conn} title="Browser SSE stream (UI observability)">
-            <span className="mesh-dot" />
-            <span>{conn === "live" ? "Live SSE" : conn === "connecting" ? "Connecting" : "Reconnecting"}</span>
-          </span>
+        <span
+          className="mesh-status"
+          data-state={conn}
+          data-mesh-conn={conn}
+          title={conn === "live" ? "Updates arrive as they happen" : "Waiting for the live connection"}
+        >
+          <span className="mesh-dot" />
+          <span>{conn === "live" ? "Live" : conn === "connecting" ? "Connecting" : "Reconnecting"}</span>
           <span className="mesh-clock">{clock}</span>
-          {roomId == null && globalTruncationNotice && (
-            <span
-              data-truncation-badge
-              className="mesh-pill"
-              data-tone="amber"
-              title="The seven-day view is limited. Open a folder to see its full activity."
-            >
-              {globalTruncationNotice}
-            </span>
-          )}
-          <div className="mesh-seg" role="group" aria-label="Channel filter">
-            {(
-              [
-                ["all", "All"],
-                ["mcp", "MCP"],
-                ["mail", "Mail"],
-                ["think", "Thinking"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                className="mesh-btn"
-                data-active={filter === id}
-                onClick={() => setFilter(id)}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="mesh-bar-group">
-          <button
-            type="button"
-            className="mesh-btn mesh-btn-outline"
-            data-active={showThoughts}
-            onClick={() => setShowThoughts((v) => !v)}
-            title="Toggle live streaming thought boxes"
-          >
-            Thoughts
-          </button>
-          <button
-            type="button"
-            className="mesh-btn mesh-btn-outline"
-            data-active={showObligations}
-            onClick={() => setShowObligations((v) => !v)}
-            title="Light up open todos, gates, and PRs on owning organs"
-          >
-            Obligations{obligations.rows.length > 0 ? ` (${obligations.rows.length})` : ""}
-          </button>
-          <button
-            type="button"
-            className="mesh-btn mesh-btn-outline"
-            data-active={matrixOpen}
-            onClick={() => {
-              setSelectedId(null)
-              setMatrixOpen((v) => !v)
-            }}
-            title="Toggle Obligations × Organs matrix"
-            data-matrix-toggle
-          >
-            <Table2 className="size-3" />
-            <span>Matrix</span>
-          </button>
-          {graph.overlaps.length > 0 && (
+        </span>
+        <div className="mesh-seg" role="group" aria-label="Show traffic">
+          {(
+            [
+              ["all", "All"],
+              ["mcp", "MCP"],
+              ["mail", "Mail"],
+              ["think", "Thinking"],
+            ] as const
+          ).map(([id, label]) => (
             <button
-              type="button"
-              className="mesh-btn mesh-btn-outline"
-              data-active={showOverlaps}
-              onClick={() => setShowOverlaps((v) => !v)}
-              title="Show memory and todo mereotopological bridges"
-            >
-              Overlaps
-            </button>
-          )}
-          <button
-            type="button"
-            className="mesh-btn mesh-btn-outline"
-            onClick={() => setPlaying((p) => !p)}
-            aria-label={playing ? "Pause motion" : "Play motion"}
-          >
-            {playing ? <Pause className="size-3" /> : <Play className="size-3" />}
-          </button>
-          <button
-            type="button"
-            className="mesh-btn mesh-btn-outline mesh-btn-mono"
-            onClick={() => setSpeed((s) => SPEEDS[(SPEEDS.indexOf(s) + 1) % SPEEDS.length])}
-            title="Playback speed"
-          >
-            {speed}×
-          </button>
-          <div className="mesh-seg" role="group" aria-label="Zoom">
-            <button type="button" className="mesh-btn" onClick={() => zoomAt(0.84)} aria-label="Zoom out">
-              <Minus className="size-3" />
-            </button>
-            <button
+              key={id}
               type="button"
               className="mesh-btn"
-              onClick={() => setView({ tx: 0, ty: 0, scale: 1 })}
-              aria-label="Reset zoom"
-              title="Fit view"
+              data-active={filter === id}
+              aria-pressed={filter === id}
+              onClick={() => setFilter(id)}
             >
-              <Maximize2 className="size-3" />
+              {label}
             </button>
-            <button type="button" className="mesh-btn" onClick={() => zoomAt(1.18)} aria-label="Zoom in">
-              <Plus className="size-3" />
-            </button>
-          </div>
-          {onOpenAlmanac && (
-            <button
-              type="button"
-              className="mesh-btn"
-              onClick={onOpenAlmanac}
-              title="Open Almanac & Tape broadsheet"
-            >
-              <span>Almanac</span>
-              <ArrowUpRight className="size-3" />
-            </button>
-          )}
+          ))}
         </div>
+        <span className="flex-1" />
+        <button
+          type="button"
+          className="mesh-btn mesh-btn-outline"
+          data-active={matrixOpen}
+          aria-pressed={matrixOpen}
+          onClick={() => {
+            setSelectedId(null)
+            setMatrixOpen((v) => !v)
+          }}
+          title="Open todos by organ"
+          data-matrix-toggle
+        >
+          Todos{obligations.rows.length > 0 ? ` ${obligations.rows.length}` : ""}
+        </button>
+        <div className="mesh-seg mesh-zoom" role="group" aria-label="Zoom">
+          <button type="button" className="mesh-btn" onClick={() => zoomAt(0.84)} aria-label="Zoom out">
+            <Minus className="size-3" />
+          </button>
+          <button
+            type="button"
+            className="mesh-btn"
+            onClick={() => setView({ tx: 0, ty: 0, scale: 1 })}
+            aria-label="Fit view"
+            title="Fit view"
+          >
+            <Maximize2 className="size-3" />
+          </button>
+          <button type="button" className="mesh-btn" onClick={() => zoomAt(1.18)} aria-label="Zoom in">
+            <Plus className="size-3" />
+          </button>
+        </div>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="mesh-btn mesh-btn-outline" aria-label="Organigram options" data-organigram-menu>
+              <MoreHorizontal className="size-3.5" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-52">
+            <DropdownMenuCheckboxItem checked={showThoughts} onCheckedChange={setShowThoughts}>
+              Thoughts
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem checked={showObligations} onCheckedChange={setShowObligations}>
+              Todo counts
+            </DropdownMenuCheckboxItem>
+            {graph.overlaps.length > 0 && (
+              <DropdownMenuCheckboxItem checked={showOverlaps} onCheckedChange={setShowOverlaps}>
+                Shared memory and todos
+              </DropdownMenuCheckboxItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem checked={playing} onCheckedChange={setPlaying}>
+              Motion
+            </DropdownMenuCheckboxItem>
+            <DropdownMenuRadioGroup value={String(speed)} onValueChange={(v) => setSpeed(Number(v) as Speed)}>
+              {SPEEDS.map((v) => (
+                <DropdownMenuRadioItem key={v} value={String(v)} disabled={!playing}>
+                  {v}× speed
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={!layoutChanged}
+              onSelect={() => void saveOrganigram({}, "Organigram layout reset")}
+            >
+              Reset layout
+            </DropdownMenuItem>
+            {onOpenAlmanac && (
+              <DropdownMenuItem onSelect={onOpenAlmanac}>
+                Almanac
+                <ArrowUpRight className="ml-auto size-3" />
+              </DropdownMenuItem>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
 
       {/* Persistent compact Active Places fast-jump ribbon so the Organigram never traps navigation */}
@@ -1037,13 +1076,13 @@ export function OrganigramView({
       ) : (
         <>
       {/* Multi-principal activity strip renders ONLY when >1 distinct human principals exist */}
-      {isCompactStage && graph.principals.length > 1 && (
+      {graph.principals.length > 1 && (
         <div
-          className="flex flex-wrap items-center gap-3 border-b border-border/60 bg-background/80 px-2.5 py-1.5 text-[11px]"
+          className="flex flex-wrap items-center gap-3 border-b border-border/60 bg-background/80 px-2.5 py-1.5 text-meta"
           aria-label="Human principal activity"
           data-principal-strip="horizontal"
         >
-          <span className="font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground">Principals</span>
+          <span className="font-mono text-meta uppercase tracking-wider text-muted-foreground">Principals</span>
           {graph.principals.map((pb) => (
             <span
               key={pb.principal.principalId ?? "unattributed"}
@@ -1065,7 +1104,7 @@ export function OrganigramView({
                   />
                 )}
               </svg>
-              <span className="font-mono text-[10px] text-muted-foreground">{pb.principal.observedCount}</span>
+              <span className="font-mono text-meta text-muted-foreground">{pb.principal.observedCount}</span>
             </span>
           ))}
         </div>
@@ -1094,6 +1133,7 @@ export function OrganigramView({
         ref={stageRef}
         className="mesh-stage"
         data-dragging={dragging}
+        data-morphing={morph ? "true" : undefined}
         onWheel={onWheel}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -1112,100 +1152,58 @@ export function OrganigramView({
           <g transform={`translate(${view.tx.toFixed(1)}, ${view.ty.toFixed(1)}) scale(${view.scale.toFixed(3)})`}>
             {/* Zones */}
             <g>
-              <ellipse cx={392} cy={334} rx={272} ry={236} className="mesh-zone-fill" />
-              <ellipse cx={392} cy={334} rx={280} ry={244} className="mesh-zone-membrane" />
-              <text x={392} y={76} textAnchor="middle" className="mesh-zone-title">
-                LOG ORGANIGRAM
-              </text>
-
-              {/* Multi-principal rail renders ONLY when >1 distinct human principals exist */}
-              {!isCompactStage && graph.principals.length > 1 && (
-                <g data-principal-rail="vertical">
-                  <rect x={-110} y={54} width={108} height={256} rx={12} className="mesh-zone-fill" />
-                  <text x={-56} y={76} textAnchor="middle" className="mesh-zone-title">
-                    PRINCIPALS
-                  </text>
-                  <text x={-56} y={91} textAnchor="middle" className="mesh-rail-sub">
-                    OBSERVED
-                  </text>
-                  {(() => {
-                    let py = 108
-                    return graph.principals.map((pb) => {
-                      const barY = py + 12
-                      const barH = pb.hollow ? 12 : Math.min(82, pb.extent)
-                      py = barY + barH + 20
-                      const midY = barY + barH / 2
-                      return (
-                        <g key={pb.principal.principalId ?? "unattributed"}>
-                          <title>{`${pb.principal.roleLabel}: ${pb.principal.observedCount} observed events`}</title>
-                          <text x={-98} y={barY - 4} className="mesh-rail-sub">
-                            {pb.principal.roleLabel}
-                          </text>
-                          {pb.hollow ? (
-                            <rect
-                              x={-98}
-                              y={barY}
-                              width={12}
-                              height={12}
-                              fill="var(--mesh-surface)"
-                              stroke="var(--mesh-ink)"
-                              strokeWidth={1.5}
-                            />
-                          ) : (
-                            <rect
-                              x={-98}
-                              y={barY}
-                              width={12}
-                              height={barH}
-                              fill={pb.hatched ? "url(#org-vg-unattributed-hatch)" : "var(--mesh-ink)"}
-                              stroke={pb.hatched ? "var(--mesh-ink)" : "none"}
-                              strokeWidth={pb.hatched ? 1 : 0}
-                            />
-                          )}
-                          <text x={-80} y={barY + 10} className="mesh-node-sub">
-                            {pb.principal.observedCount}
-                          </text>
-                          {pb.principal.strands.map((st) => {
-                            const target = graph.byId.get(st.targetId)
-                            if (!target) return null
-                            return (
-                              <path
-                                key={`${pb.principal.principalId ?? "u"}-${st.targetId}`}
-                                d={`M -86 ${midY.toFixed(1)} C 40 ${midY.toFixed(1)} ${(target.x - 130).toFixed(1)} ${target.y.toFixed(1)} ${target.x.toFixed(1)} ${target.y.toFixed(1)}`}
-                                className="mesh-principal-strand"
-                              />
-                            )
-                          })}
-                        </g>
-                      )
-                    })
-                  })()}
-                </g>
-              )}
+              <ellipse
+                cx={graph.geometry.cx}
+                cy={graph.geometry.cy}
+                rx={graph.geometry.ringX}
+                ry={graph.geometry.ringY}
+                className="mesh-ring-handle"
+                data-ring-handle
+                role="slider"
+                tabIndex={0}
+                aria-label="Ring size"
+                aria-valuemin={ORGANIGRAM_BOUNDS.spread[0]}
+                aria-valuemax={ORGANIGRAM_BOUNDS.spread[1]}
+                aria-valuenow={spread}
+                onPointerDown={startRingDrag}
+                onKeyDown={(e) => {
+                  const by = e.key === "ArrowUp" || e.key === "ArrowRight" ? 0.02 : e.key === "ArrowDown" || e.key === "ArrowLeft" ? -0.02 : 0
+                  if (!by) return
+                  e.preventDefault()
+                  nudgeSpread(by)
+                }}
+              >
+                <title>Drag to resize the ring</title>
+              </ellipse>
+              <ellipse
+                cx={graph.geometry.cx}
+                cy={graph.geometry.cy}
+                rx={graph.geometry.ringX}
+                ry={graph.geometry.ringY}
+                className="mesh-ring"
+              />
+              {heldSlot && <circle cx={heldSlot.x} cy={heldSlot.y} r={graph.geometry.organR + 4} className="mesh-slot" />}
 
               {!isCompactStage && (
                 <>
-                  <rect x={734} y={54} width={222} height={552} rx={12} className="mesh-zone-fill" />
-                  <text x={845} y={76} textAnchor="middle" className="mesh-zone-title">
-                    APPS
-                  </text>
-                  {graph.accountsSplitY !== null && (
-                    <>
-                      <line x1={752} y1={graph.accountsSplitY} x2={938} y2={graph.accountsSplitY} className="mesh-rail-divider" />
-                      <text x={845} y={graph.accountsSplitY + 13} textAnchor="middle" className="mesh-rail-sub">
-                        UNCONNECTED
+                  {(
+                    [
+                      ["Apps", graph.geometry.appX, graph.geometry.appHW],
+                      ["Devices", graph.geometry.devX, graph.geometry.devHW],
+                    ] as const
+                  ).map(([title, x, hw]) => (
+                    <g key={title}>
+                      <rect x={x - hw - 10} y={14} width={hw * 2 + 20} height={stage.h - 28} rx={12} className="mesh-zone-fill" />
+                      <text x={x} y={34} textAnchor="middle" className="mesh-zone-title">
+                        {title}
                       </text>
-                    </>
-                  )}
-
-                  <rect x={1000} y={54} width={164} height={552} rx={12} className="mesh-zone-fill" />
-                  <g>
-                    <title>Tailscale private mesh connecting devices and hosts</title>
-                    <BrandMarkSvg name="tailscale" x={1038} y={64} size={14} color="var(--mesh-muted)" />
-                    <text x={1090} y={75} textAnchor="middle" className="mesh-zone-title">
-                      DEVICES
+                    </g>
+                  ))}
+                  {graph.accountsSplitY !== null && (
+                    <text x={graph.geometry.appX} y={graph.accountsSplitY} textAnchor="middle" className="mesh-rail-sub">
+                      Not connected
                     </text>
-                  </g>
+                  )}
                 </>
               )}
             </g>
@@ -1268,6 +1266,8 @@ export function OrganigramView({
                     <g key={lk.id}>
                       <path
                         d={quadPath(a, b, lk.bend)}
+                        style={lk.kind === "mail" ? ({ "--edge-w": mailWidth(lk.edgeCount) } as CSSProperties) : undefined}
+                        data-live={morph && (morph.meta.kind === "ring" || lk.from === heldId || lk.to === heldId) ? "true" : undefined}
                         className={`mesh-edge mesh-edge--${lk.flowKind}${lk.declared ? " mesh-edge--declared" : ""}`}
                         data-kind={lk.kind}
                         data-flow={lk.flowKind}
@@ -1285,22 +1285,20 @@ export function OrganigramView({
                       {showFinitePill && mid && (
                         <g data-finite-scope-badge={lk.from} pointerEvents="none">
                           <rect
-                            x={mid.x - 30}
+                            x={mid.x - 36}
                             y={mid.y - 8}
-                            width={60}
-                            height={16}
+                            width={72}
+                            height={18}
                             rx={8}
                             fill="var(--mesh-surface)"
-                            stroke="var(--mesh-scope, #2b5c8f)"
+                            stroke="var(--mesh-scope)"
                             strokeWidth={1}
                           />
                           <text
                             x={mid.x}
                             y={mid.y + 3}
                             textAnchor="middle"
-                            fontSize={8.5}
-                            fontFamily="var(--font-mono)"
-                            fill="var(--mesh-ink)"
+                            className="mesh-node-badge"
                           >
                             {`${lk.bundledCount} scoped`}
                           </text>
@@ -1379,6 +1377,8 @@ export function OrganigramView({
                 const selected = selectedId === n.id
                 const w = n.w ?? 168
                 const h = n.h ?? 42
+                const roomy = n.r >= 28
+                const showSub = Boolean(n.sub) && h >= 32
                 const bucket = showObligations ? bucketFor(n.cid) : undefined
                 return (
                   <g
@@ -1389,11 +1389,15 @@ export function OrganigramView({
                     data-status={n.status}
                     data-dim={dim}
                     data-selected={selected}
+                    data-draggable={n.organKey ? "true" : undefined}
+                    data-live={morph && (morph.meta.kind === "ring" || n.id === heldId) ? "true" : undefined}
+                    style={{ transform: `translate(${n.x.toFixed(1)}px, ${n.y.toFixed(1)}px)` }}
                     tabIndex={0}
                     role="button"
                     aria-label={`${n.label} ${n.role}`}
                     onClick={(e) => {
                       e.stopPropagation()
+                      if (justDraggedRef.current) return
                       setMatrixOpen(false)
                       setSelectedId((prev) => (prev === n.id ? null : n.id))
                     }}
@@ -1407,10 +1411,18 @@ export function OrganigramView({
                         openArtifact(n.cid)
                       }
                     }}
-                    onKeyDown={activateKey(() => {
-                      setMatrixOpen(false)
-                      setSelectedId((prev) => (prev === n.id ? null : n.id))
-                    })}
+                    onPointerDown={n.organKey ? (e) => startOrganDrag(e, n) : undefined}
+                    onKeyDown={(e) => {
+                      if (n.organKey && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+                        e.preventDefault()
+                        nudgeOrgan(n, e.key === "ArrowLeft" ? 1 : -1)
+                        return
+                      }
+                      activateKey(() => {
+                        setMatrixOpen(false)
+                        setSelectedId((prev) => (prev === n.id ? null : n.id))
+                      })(e)
+                    }}
                     onMouseEnter={(e) => {
                       setHoveredId(n.id)
                       const rect = stageRef.current?.getBoundingClientRect()
@@ -1432,18 +1444,18 @@ export function OrganigramView({
                             if (el) haloRefs.current.set(n.id, el)
                             else haloRefs.current.delete(n.id)
                           }}
-                          cx={n.x}
-                          cy={n.y}
+                          cx={0}
+                          cy={0}
                           r={n.r + 5}
                           opacity={0}
                           className="mesh-node-halo"
                         />
-                        <circle cx={n.x} cy={n.y} r={n.r + 3.5} className="mesh-node-ring" />
-                        <circle cx={n.x} cy={n.y} r={n.r} className="mesh-node-body" />
-                        {n.brand && <BrandMarkSvg name={n.brand} x={n.x - 8} y={n.y - 8} size={16} />}
+                        <circle cx={0} cy={0} r={n.r + 3.5} className="mesh-node-ring" />
+                        <circle cx={0} cy={0} r={n.r} className="mesh-node-body" />
+                        {n.brand && <BrandMarkSvg name={n.brand} x={-8} y={-8} size={16} />}
                         <text
-                          x={n.x}
-                          y={n.y + n.r + 11}
+                          x={0}
+                          y={n.r + 11}
                           textAnchor="middle"
                           dominantBaseline="central"
                           className="mesh-node-badge"
@@ -1458,44 +1470,44 @@ export function OrganigramView({
                             if (el) haloRefs.current.set(n.id, el)
                             else haloRefs.current.delete(n.id)
                           }}
-                          cx={n.x}
-                          cy={n.y}
+                          cx={0}
+                          cy={0}
                           r={n.r + 6}
                           opacity={0}
                           className="mesh-node-halo"
                         />
-                        {n.zone === "hub" && <circle cx={n.x} cy={n.y} r={n.r + 4.5} className="mesh-node-ring" />}
-                        <circle cx={n.x} cy={n.y} r={n.r} className="mesh-node-body" />
-                        {n.brand && (
+                        {n.zone === "hub" && <circle cx={0} cy={0} r={n.r + 4.5} className="mesh-node-ring" />}
+                        <circle cx={0} cy={0} r={n.r} className="mesh-node-body" />
+                        {n.brand && roomy && (
                           <BrandMarkSvg
                             name={n.brand}
-                            x={n.x - 9}
-                            y={n.y - n.r + 5}
+                            x={-9}
+                            y={-n.r + 5}
                             size={18}
                             color={n.brand === "rex" ? "var(--mesh-ink)" : undefined}
                           />
                         )}
                         <text
-                          x={n.x}
-                          y={n.brand ? n.y + 4 : n.y - (n.cid ? 3 : 0)}
+                          x={0}
+                          y={n.brand && roomy ? 4 : roomy && n.cid ? -4 : 0}
                           textAnchor="middle"
                           dominantBaseline="central"
                           className="mesh-node-label"
                         >
                           {n.label}
                         </text>
-                        {n.cid && (
-                          <text x={n.x} y={n.brand ? n.y + 17 : n.y + 11} textAnchor="middle" dominantBaseline="central" className="mesh-node-badge">
-                            {n.metrics && n.metrics.turns > 0 ? `${n.metrics.turns}t` : `#${n.cid}`}
+                        {n.cid && roomy && (
+                          <text x={0} y={n.brand ? 18 : 11} textAnchor="middle" dominantBaseline="central" className="mesh-node-badge">
+                            {n.metrics && n.metrics.turns > 0 ? `${fmtCount(n.metrics.turns)} turns` : `#${n.cid}`}
                           </text>
                         )}
-                        {!n.cid && n.sub && (
-                          <text x={n.x} y={n.y + 16} textAnchor="middle" dominantBaseline="central" className="mesh-node-badge">
+                        {!n.cid && n.sub && roomy && (
+                          <text x={0} y={16} textAnchor="middle" dominantBaseline="central" className="mesh-node-badge">
                             {n.sub}
                           </text>
                         )}
                         {bucket && bucket.openCount > 0 && (
-                          <g className="mesh-ob-pip" data-tone={bucket.tone} transform={`translate(${n.x + n.r * 0.72}, ${n.y - n.r * 0.72})`}>
+                          <g className="mesh-ob-pip" data-tone={bucket.tone} transform={`translate(${n.r * 0.72}, ${-n.r * 0.72})`}>
                             <circle r={9.5} className="mesh-ob-pip-bg" />
                             <text textAnchor="middle" dominantBaseline="central" className="mesh-ob-pip-text">
                               {bucket.openCount > 9 ? "9+" : bucket.openCount}
@@ -1510,8 +1522,8 @@ export function OrganigramView({
                             if (el) haloRefs.current.set(n.id, el)
                             else haloRefs.current.delete(n.id)
                           }}
-                          x={n.x - w / 2 - 4}
-                          y={n.y - h / 2 - 4}
+                          x={-w / 2 - 4}
+                          y={-h / 2 - 4}
                           width={w + 8}
                           height={h + 8}
                           rx={n.shape === "device" || n.shape === "room" ? 8 : h / 2 + 4}
@@ -1519,8 +1531,8 @@ export function OrganigramView({
                           className="mesh-node-halo"
                         />
                         <rect
-                          x={n.x - w / 2}
-                          y={n.y - h / 2}
+                          x={-w / 2}
+                          y={-h / 2}
                           width={w}
                           height={h}
                           rx={n.shape === "device" || n.shape === "room" ? 6 : h / 2}
@@ -1530,8 +1542,8 @@ export function OrganigramView({
                         {n.brand && (
                           <BrandMarkSvg
                             name={n.brand}
-                            x={n.x - w / 2 + 8}
-                            y={n.y - 8}
+                            x={-w / 2 + 8}
+                            y={-8}
                             size={16}
                             color="var(--mesh-ink)"
                           />
@@ -1539,35 +1551,35 @@ export function OrganigramView({
                         {n.secondaryBrand && (
                           <BrandMarkSvg
                             name={n.secondaryBrand}
-                            x={n.x + w / 2 - 22}
-                            y={n.y - 7}
+                            x={w / 2 - 22}
+                            y={-7}
                             size={14}
                             mono
                             color="var(--mesh-ink)"
                           />
                         )}
                         <text
-                          x={n.brand && !n.secondaryBrand ? n.x + 9 : n.x}
-                          y={n.sub ? n.y - 6 : n.y}
+                          x={n.brand && !n.secondaryBrand ? 9 : 0}
+                          y={showSub ? -6 : 0}
                           textAnchor="middle"
                           dominantBaseline="central"
                           className="mesh-node-label"
                         >
-                          {n.label}
+                          {fitLabel(n.label, w - (n.brand ? 40 : 12))}
                         </text>
-                        {n.sub && (
+                        {showSub && n.sub && (
                           <text
-                            x={n.brand && !n.secondaryBrand ? n.x + 9 : n.x}
-                            y={n.y + 9}
+                            x={n.brand && !n.secondaryBrand ? 9 : 0}
+                            y={9}
                             textAnchor="middle"
                             dominantBaseline="central"
                             className="mesh-node-sub"
                           >
-                            {n.sub}
+                            {fitLabel(n.sub, w - (n.brand ? 30 : 8))}
                           </text>
                         )}
                         {bucket && bucket.openCount > 0 && (
-                          <g className="mesh-ob-pip" data-tone={bucket.tone} transform={`translate(${n.x + w / 2 - 4}, ${n.y - h / 2 + 2})`}>
+                          <g className="mesh-ob-pip" data-tone={bucket.tone} transform={`translate(${w / 2 - 4}, ${-h / 2 + 2})`}>
                             <circle r={9} className="mesh-ob-pip-bg" />
                             <text textAnchor="middle" dominantBaseline="central" className="mesh-ob-pip-text">
                               {bucket.openCount > 9 ? "9+" : bucket.openCount}
@@ -1583,59 +1595,8 @@ export function OrganigramView({
           </g>
         </svg>
 
-        {/* Desktop auto-expanding HTML streaming thought cards + leader lines */}
-        {placedThoughts.length > 0 && (
-          <div className="mesh-thoughts-layer" data-mesh-thoughts>
-            <svg className="mesh-thought-leaders" aria-hidden="true">
-              {placedThoughts.map((card) => (
-                <line
-                  key={`leader-${card.id}`}
-                  x1={card.lineX1}
-                  y1={card.lineY1}
-                  x2={card.lineX2}
-                  y2={card.lineY2}
-                  className="mesh-thought-leader"
-                />
-              ))}
-            </svg>
-            {placedThoughts.map((card) => {
-              const th = thoughts[card.id]
-              const node = graph.byId.get(card.id)
-              if (!th || !node) return null
-              const age = Math.max(0, nowTick - th.updatedAt)
-              const fading = hoveredThoughtId !== card.id && age > THOUGHT_TTL_MS - THOUGHT_FADE_MS
-              const opacity = fading ? Math.max(0.15, 1 - (age - (THOUGHT_TTL_MS - THOUGHT_FADE_MS)) / THOUGHT_FADE_MS) : 1
-              return (
-                <div
-                  key={card.id}
-                  ref={measureThoughtCard(card.id)}
-                  className="mesh-thought-card"
-                  data-thought-node={card.id}
-                  style={{ left: card.x, top: card.y, width: card.width, opacity }}
-                  onMouseEnter={() => setHoveredThoughtId(card.id)}
-                  onMouseLeave={() => setHoveredThoughtId((prev) => (prev === card.id ? null : prev))}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setSelectedId(card.id)
-                  }}
-                >
-                  <div className="mesh-thought-head">
-                    <span className="mesh-thought-node">{node.label}</span>
-                    <span className="mesh-thought-tool">{th.tool ?? th.t}</span>
-                  </div>
-                  {th.headline && <div className="mesh-thought-title">{th.headline}</div>}
-                  <div className="mesh-thought-body">
-                    {th.text}
-                    {th.live && <span className="mesh-cursor" aria-hidden="true" />}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        )}
-
         {/* Hover tooltip */}
-        {hoveredNode && hoverPos && !isCompactStage && (
+        {hoveredNode && hoverPos && !morph && !isCompactStage && (
           <div
             className="mesh-tooltip"
             style={{
@@ -1692,22 +1653,32 @@ export function OrganigramView({
         )}
       </div>
 
-      {/* Compact mobile auto-expanding live thinking tray */}
-      {isCompactStage && activeThoughtList.length > 0 && (
-        <div className="mesh-mobile-thoughts" data-mesh-mobile-thoughts>
+      {/* Who is thinking, beside the map and never over it */}
+      {showThoughts && filter !== "mcp" && filter !== "mail" && (
+        <div className="mesh-dock" data-mesh-thoughts>
+          {activeThoughtList.length === 0 && <span className="mesh-dock-empty">No thread is thinking right now.</span>}
           {activeThoughtList.map((th) => {
-            const node = graph.byId.get(th.nodeId)
-            if (!node) return null
+            const age = nowTick - th.updatedAt
+            const fading = hoveredThoughtId !== th.nodeId && age > THOUGHT_TTL_MS - THOUGHT_FADE_MS
             return (
               <button
                 key={th.nodeId}
                 type="button"
-                className="mesh-mobile-thought-card"
+                className="mesh-thought-card"
                 data-thought-node={th.nodeId}
+                style={fading ? { opacity: Math.max(0.15, (THOUGHT_TTL_MS - age) / THOUGHT_FADE_MS) } : undefined}
+                onMouseEnter={() => {
+                  setHoveredThoughtId(th.nodeId)
+                  setHoveredId(th.nodeId)
+                }}
+                onMouseLeave={() => {
+                  setHoveredThoughtId((prev) => (prev === th.nodeId ? null : prev))
+                  setHoveredId((prev) => (prev === th.nodeId ? null : prev))
+                }}
                 onClick={() => setSelectedId(th.nodeId)}
               >
                 <div className="mesh-thought-head">
-                  <span className="mesh-thought-node">{node.label}</span>
+                  <span className="mesh-thought-node">{graph.byId.get(th.nodeId)?.label}</span>
                   <span className="mesh-thought-tool">{th.tool ?? th.t}</span>
                 </div>
                 {th.headline && <div className="mesh-thought-title">{th.headline}</div>}
@@ -1725,8 +1696,17 @@ export function OrganigramView({
 
       {/* Expandable Live Wire Log footer + Unified Visual Grammar Legend */}
       <footer className="mesh-footer">
-        <div className="border-b border-border/50 px-3.5 py-1.5">
-          <VisualGrammarLegend />
+        <div className="flex flex-wrap items-center justify-between gap-x-3.5 gap-y-1 border-b border-border/50 px-3.5 py-1.5">
+          <VisualGrammarLegend items={isCompactStage ? COMPACT_LEGEND : undefined} />
+          {roomId == null && globalTruncationNotice && (
+            <span
+              data-truncation-badge
+              className="text-meta text-muted-foreground"
+              title="The seven-day view is limited. Open a folder to see its full activity."
+            >
+              {globalTruncationNotice}
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -1745,7 +1725,7 @@ export function OrganigramView({
                 <span>{latestWire.text}</span>
               </>
             ) : (
-              "Select any organ, folder, account, or device to inspect scope, obligations, and traffic"
+              "Select anything on the map to see what it can reach and what it did"
             )}
           </span>
           <span className="mesh-wire-toggle">
@@ -1757,7 +1737,7 @@ export function OrganigramView({
         {wireOpen && (
           <div className="mesh-wire-log" data-mesh-wire-log>
             {wireRows.length === 0 ? (
-              <div className="px-4 py-3 text-xs text-muted-foreground">Waiting for live events on /api/mesh/stream…</div>
+              <div className="px-4 py-3 text-xs text-muted-foreground">Nothing has happened yet.</div>
             ) : (
               wireRows.map((row) => (
                 <button
@@ -1770,7 +1750,7 @@ export function OrganigramView({
                   <span className="mesh-wire-kind" data-tone={kindTone(row.kind)}>
                     {row.kind}
                   </span>
-                  <span className="truncate font-mono text-[11px]">{row.route}</span>
+                  <span className="truncate font-mono text-meta">{row.route}</span>
                   <span className="mesh-wire-msg">{row.text}</span>
                 </button>
               ))
