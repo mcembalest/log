@@ -481,7 +481,7 @@ export function SheafView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col [--sheaf-inc:#c04a22] [--sheaf-read:#475569] [--sheaf-sub:#0284c7] [--sheaf-que:#d97706] [--sheaf-unk:#94a3b8] [--sheaf-teal:#0d6e66] [--sheaf-client:#2b5c8f] [--sheaf-ink:#24303a] [--sheaf-axis:#cbd5e1] dark:[--sheaf-inc:#ea7043] dark:[--sheaf-read:#94a3b8] dark:[--sheaf-sub:#38bdf8] dark:[--sheaf-que:#f59e0b] dark:[--sheaf-unk:#64748b] dark:[--sheaf-teal:#2dd4bf] dark:[--sheaf-client:#60a5fa] dark:[--sheaf-ink:#e2e8f0] dark:[--sheaf-axis:#334155]"
+      className="flex min-h-0 flex-1 flex-col [--sheaf-inc:var(--mesh-accent)] [--sheaf-read:var(--mesh-scope)] [--sheaf-sub:var(--mesh-muted)] [--sheaf-que:var(--mesh-request)] [--sheaf-unk:var(--mesh-rule-strong)] [--sheaf-teal:var(--mesh-support)] [--sheaf-client:var(--mesh-scope)] [--sheaf-ink:var(--mesh-ink)] [--sheaf-axis:var(--mesh-rule)]"
       data-sheaf
     >
       {/* Top control bar — single compact row on mobile, full bar on desktop */}
@@ -495,7 +495,7 @@ export function SheafView({
               spacing={0}
               value={span}
               onValueChange={(v) => v && setSpan(v as SheafSpan)}
-              className="flex-nowrap [&_button]:h-7 [&_button]:px-2 [&_button]:font-mono [&_button]:text-[11px] sm:[&_button]:px-2.5 sm:[&_button]:text-xs"
+              className="flex-nowrap [&_button]:h-7 [&_button]:px-2 [&_button]:font-mono [&_button]:text-meta sm:[&_button]:px-2.5 sm:[&_button]:text-xs"
               data-sheaf-span
             >
               <ToggleGroupItem value="1h">1h</ToggleGroupItem>
@@ -516,7 +516,7 @@ export function SheafView({
               aria-expanded={mobileControlsOpen}
               data-sheaf-mobile-filters
               className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors",
+                "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-meta font-medium transition-colors",
                 mobileControlsOpen || activeMobileFilterCount > 0
                   ? "border-foreground/50 bg-foreground text-background"
                   : "border-border bg-background text-muted-foreground hover:text-foreground",
@@ -525,7 +525,7 @@ export function SheafView({
               <SlidersHorizontal className="size-3" />
               <span>Filters</span>
               {activeMobileFilterCount > 0 && (
-                <span className="rounded-full bg-background/20 px-1 font-mono text-[10px] tabular-nums">
+                <span className="rounded-full bg-background/20 px-1 font-mono text-meta tabular-nums">
                   {activeMobileFilterCount}
                 </span>
               )}
@@ -728,7 +728,7 @@ export function SheafView({
                         x={tk.x}
                         y={11}
                         textAnchor={i === 0 ? "start" : i === layout.ticks.length - 1 ? "end" : "middle"}
-                        className="fill-muted-foreground font-mono text-[9.5px]"
+                        className="fill-muted-foreground font-mono text-meta"
                       >
                         {tk.label}
                       </text>
@@ -737,7 +737,7 @@ export function SheafView({
                           x={(tk.x + layout.ticks[i - 1].x) / 2}
                           y={21}
                           textAnchor="middle"
-                          className="fill-muted-foreground/75 font-mono text-[8.5px]"
+                          className="fill-muted-foreground/75 font-mono text-meta"
                         >
                           {tk.elapsed}
                         </text>
@@ -745,11 +745,11 @@ export function SheafView({
                     </g>
                   ))}
                   {layout.hasClients && layout.SVG_W >= 640 && (
-                    <text x={8} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
+                    <text x={8} y={13} className="fill-muted-foreground font-mono text-meta tracking-wider uppercase">
                       apps
                     </text>
                   )}
-                  <text x={layout.NODE_X0 - 4} y={11} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
+                  <text x={layout.NODE_X0 - 4} y={11} className="fill-muted-foreground font-mono text-meta tracking-wider uppercase">
                     threads
                   </text>
                 </svg>
@@ -794,7 +794,7 @@ export function SheafView({
                           x={tk.x}
                           y={11}
                           textAnchor={i === 0 ? "start" : i === layout.ticks.length - 1 ? "end" : "middle"}
-                          className="fill-muted-foreground font-mono text-[9.5px]"
+                          className="fill-muted-foreground font-mono text-meta"
                         >
                           {tk.label}
                         </text>
@@ -803,7 +803,7 @@ export function SheafView({
                             x={(tk.x + layout.ticks[i - 1].x) / 2}
                             y={21}
                             textAnchor="middle"
-                            className="fill-muted-foreground/75 font-mono text-[8.5px]"
+                            className="fill-muted-foreground/75 font-mono text-meta"
                           >
                             {tk.elapsed}
                           </text>
@@ -815,7 +815,7 @@ export function SheafView({
                 {layout.hasClients && (
                   <>
                     {fit && layout.SVG_W >= 640 && (
-                      <text x={8} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
+                      <text x={8} y={13} className="fill-muted-foreground font-mono text-meta tracking-wider uppercase">
                         apps
                       </text>
                     )}
@@ -831,7 +831,7 @@ export function SheafView({
                   </>
                 )}
                 {fit && (
-                  <text x={layout.NODE_X0 - 6} y={13} className="fill-muted-foreground font-mono text-[9.5px] tracking-wider uppercase">
+                  <text x={layout.NODE_X0 - 6} y={13} className="fill-muted-foreground font-mono text-meta tracking-wider uppercase">
                     threads
                   </text>
                 )}
@@ -1312,7 +1312,7 @@ export function SheafView({
                         />
                       )}
                       {count > 1 && (exact || incident) && (
-                        <text x={(x1 + x2) / 2 + 5} y={(y1 + y2) / 2} className="fill-foreground font-mono text-[9px] font-semibold">
+                        <text x={(x1 + x2) / 2 + 5} y={(y1 + y2) / 2} className="fill-foreground font-mono text-meta font-semibold">
                           ×{count}
                         </text>
                       )}
@@ -1339,7 +1339,7 @@ export function SheafView({
                   const labelX = nx + glyphHalf + (m.compact ? 4.5 : 6.5)
                   const charW = m.fontSize * 0.56
                   const maxChars = Math.max(7, Math.floor((layout.TRACK_X0 - labelX - (r.hiddenChildren > 0 ? 22 : 8)) / charW))
-                  const strokeColor = isRunning ? "var(--sheaf-teal)" : isGated ? "#d97706" : "var(--sheaf-ink)"
+                  const strokeColor = isRunning ? "var(--sheaf-teal)" : isGated ? "var(--mesh-alert)" : "var(--sheaf-ink)"
                   const hitH = Math.max(r.rowH, 8)
 
                   return (
@@ -1459,7 +1459,7 @@ export function SheafView({
                             cx={nx + glyphHalf + 0.8}
                             cy={r.y - glyphHalf + 0.5}
                             r={m.compact ? 1.8 : 2.8}
-                            fill={isGated ? "#f59e0b" : "#0284c7"}
+                            fill={isGated ? "var(--mesh-alert)" : "var(--mesh-scope)"}
                             stroke="var(--background)"
                             strokeWidth={0.9}
                           />
@@ -1518,7 +1518,7 @@ export function SheafView({
                       stroke="var(--sheaf-teal)"
                       strokeWidth={1}
                     />
-                    <text x={labelX} y={fr.y + 3.2} fontSize={10} className="fill-foreground font-medium">
+                    <text x={labelX} y={fr.y + 3.2} fontSize={11} className="fill-foreground font-medium">
                       {text}
                     </text>
                   </g>

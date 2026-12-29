@@ -14,6 +14,7 @@ import {
   projectPoint,
   SHIELD_COLOR_DARK,
   SHIELD_COLOR_LIGHT,
+  sameRoomPartnerRgb,
   smoothActivityAt,
   TAU,
   type CableGeometry,
@@ -197,7 +198,7 @@ function drawDoubleHelixPair(args: {
   // If both strands are from the same room bundle, give strand B a contrasting luminous hue
   // so the two DNA backbones and complementary base pairs remain unmistakable.
   if (fiberA.groupIndex === fiberB.groupIndex) {
-    const altRgb: Rgb = dark ? [94, 212, 232] : [26, 128, 168]
+    const altRgb = sameRoomPartnerRgb(dark)
     shadeB = {
       rgb: altRgb,
       q: [0.66, 0.5, 0.34, 0.18, 0.06, 0].map((m) => mixRgb(altRgb, bgRgb, m)),
@@ -766,10 +767,10 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
   const Rcut = 0.665 * kCut
   ctx.globalAlpha = 1
   circ(e, 0, 0, Rcut + 0.03)
-  ctx.fillStyle = mixRgb([136, 135, 128], bgRgb, dark ? 0.58 : 0.42)
+  ctx.fillStyle = mixRgb(subRgb, bgRgb, dark ? 0.58 : 0.42)
   ctx.fill()
   circ(e, 0, 0, Rcut + 0.008)
-  ctx.fillStyle = mixRgb(bgRgb, [136, 135, 128], 0.09)
+  ctx.fillStyle = mixRgb(bgRgb, subRgb, 0.09)
   ctx.fill()
 
   if (shield) {

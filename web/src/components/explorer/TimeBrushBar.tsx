@@ -196,17 +196,17 @@ export function TimeBrushBar({
       data-time-brush-bar
     >
       {/* Top micro-row: active window readout + quick slice buttons + Linear↔Flex squeeze slider */}
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] sm:gap-x-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-meta sm:gap-x-3">
         <div className="flex min-w-0 flex-wrap items-center gap-1 sm:gap-1.5">
-          <span className="font-mono text-[10px] font-medium tabular-nums text-foreground sm:text-[10.5px]" data-time-window-label>
+          <span className="font-mono text-meta font-medium tabular-nums text-foreground sm:text-meta" data-time-window-label>
             {fmtStamp(win.start, totalSpan)} → {Math.abs(win.end - bounds.end) < 60_000 ? "now" : fmtStamp(win.end, totalSpan)}
           </span>
-          <span className="rounded bg-muted px-1 py-0.5 font-mono text-[9.5px] tabular-nums text-muted-foreground sm:px-1.5 sm:text-[10px]">
+          <span className="rounded bg-muted px-1 py-0.5 font-mono text-meta tabular-nums text-muted-foreground sm:px-1.5 sm:text-meta">
             {fmtElapsed(winSpan)}
           </span>
           {lod && (
             <span
-              className="hidden rounded border border-border/70 px-1.5 py-0.5 font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground sm:inline-flex"
+              className="hidden rounded border border-border/70 px-1.5 py-0.5 font-mono text-meta uppercase tracking-wider text-muted-foreground sm:inline-flex"
               data-time-lod={lod}
               title={`Server detail level: ${lod}`}
             >
@@ -214,7 +214,7 @@ export function TimeBrushBar({
             </span>
           )}
           {hydrating && (
-            <span className="font-mono text-[10px] text-muted-foreground animate-pulse" data-time-hydrating>
+            <span className="font-mono text-meta text-muted-foreground animate-pulse" data-time-hydrating>
               refining…
             </span>
           )}
@@ -227,7 +227,7 @@ export function TimeBrushBar({
                   type="button"
                   onClick={() => applyTrailingPreset(p.ms)}
                   className={cn(
-                    "cursor-pointer rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
+                    "cursor-pointer rounded border px-1.5 py-0.5 font-mono text-meta transition-colors",
                     active
                       ? "border-foreground/45 bg-foreground/10 font-medium text-foreground"
                       : "border-transparent text-muted-foreground hover:border-border hover:bg-background hover:text-foreground",
@@ -243,7 +243,7 @@ export function TimeBrushBar({
               type="button"
               onClick={onReset}
               data-time-reset
-              className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[10px] text-foreground hover:bg-muted"
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-border bg-background px-1.5 py-0.5 font-mono text-meta text-foreground hover:bg-muted"
               title="Reset to full window (double-click brush)"
             >
               <RotateCcw className="size-2.5" />
@@ -261,7 +261,7 @@ export function TimeBrushBar({
               onWarpCommit?.(0)
             }}
             className={cn(
-              "shrink-0 cursor-pointer font-mono text-[10px] transition-colors",
+              "shrink-0 cursor-pointer font-mono text-meta transition-colors",
               warp <= 0.05 ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
             title="Uniform clock scale"
@@ -289,7 +289,7 @@ export function TimeBrushBar({
               onWarpCommit?.(1)
             }}
             className={cn(
-              "shrink-0 cursor-pointer font-mono text-[10px] transition-colors",
+              "shrink-0 cursor-pointer font-mono text-meta transition-colors",
               warp >= 0.95 ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
             )}
             title="Compress idle gaps, expand active bursts"
@@ -297,7 +297,7 @@ export function TimeBrushBar({
             Flex
           </button>
           <span
-            className="hidden w-8 shrink-0 text-right font-mono text-[10px] tabular-nums text-muted-foreground sm:inline"
+            className="hidden w-8 shrink-0 text-right font-mono text-meta tabular-nums text-muted-foreground sm:inline"
             data-time-warp-pct
           >
             {warpPct}%
