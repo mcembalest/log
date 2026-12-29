@@ -108,6 +108,13 @@ export const pinnedSection = async (scopes?: readonly string[]): Promise<string 
 	return parts.join("\n\n");
 };
 
+// Live-section patch for cold-gap and lean-wake refreshes:
+// - null (before memory import): omit keys so previously shown pins remain intact.
+// - undefined (initialized, zero pins in scope): null both keys so obsolete pins and diffs clear.
+// - string (non-empty pins): replace pinned and clear pinned-changes.
+export const pinnedLivePatch = (p: string | null | undefined): Record<string, string | null> =>
+	p === null ? {} : p ? { pinned: `<pinned>\n${p}\n</pinned>`, "pinned-changes": null } : { pinned: null, "pinned-changes": null };
+
 // ---- Pin freezing ----
 //
 // Updating any system section mid-epoch collapses into system_instruction at byte 0 and invalidates the entire KV
