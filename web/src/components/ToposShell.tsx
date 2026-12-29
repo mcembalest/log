@@ -25,7 +25,7 @@ import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
 const OrganigramView = lazy(() => import("@/components/explorer/OrganigramView").then((m) => ({ default: m.OrganigramView })))
-const SheafView = lazy(() => import("@/components/explorer/SheafView").then((m) => ({ default: m.SheafView })))
+const TimelineWorkspace = lazy(() => import("@/components/explorer/TimelineWorkspace").then((m) => ({ default: m.TimelineWorkspace })))
 const ExplorerLesson = lazy(() => import("@/components/teach/explorer"))
 
 const TABS: { id: Exclude<ToposTab, "almanac" | "files">; label: string; Icon: typeof Waypoints; lesson: Topic }[] = [
@@ -385,7 +385,7 @@ export function ToposShell({
       </div>
     ) : tab === "timeline" ? (
       <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeline…</div>}>
-        <SheafView />
+        <TimelineWorkspace initialMode={focus === "timewire" ? "timewire" : undefined} />
       </Suspense>
     ) : tab === "almanac" ? (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -413,7 +413,7 @@ export function ToposShell({
         <OrganigramView
           todos={todos}
           todosLive={todosLive}
-          initialFocus={focus}
+          initialFocus={focus === "membrane" || focus === "obligations" ? focus : undefined}
           roomId={roomId}
           onZoomRoom={handleZoomRoom}
           onZoomTodosRoom={handleZoomTodosRoom}

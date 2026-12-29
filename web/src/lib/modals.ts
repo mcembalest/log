@@ -11,7 +11,7 @@ import { FOLDED, LESSONS, type Topic } from "@/lib/teach"
 import { REF } from "@/lib/instance"
 
 export type ToposTab = "organigram" | "timeline" | "files" | "almanac"
-export type ToposFocus = "membrane" | "obligations"
+export type ToposFocus = "membrane" | "obligations" | "timewire"
 export type SystemTab = "settings" | "memory" | "workers" | "design"
 
 export type Modal =
@@ -46,6 +46,7 @@ export function hashOf(m: Modal): string {
     case "topos":
       if (m.roomId != null && Number.isInteger(m.roomId) && m.roomId > 0) return `#topos/room/${m.roomId}`
       if (m.focus === "membrane") return "#topos/mesh"
+      if (m.focus === "timewire") return "#topos/timewire"
       return m.tab ? `#topos/${m.tab}` : "#topos"
     case "artifacts":
       return m.focusId ? `#files/${m.focusId}` : "#files"
@@ -101,6 +102,7 @@ export function parse(hash: string): Modal | undefined {
       if (arg === "organigram" || arg === "topology") return { kind: "topos", tab: "organigram" }
       if (arg === "mesh") return { kind: "topos", tab: "organigram", focus: "membrane" }
       if (arg === "timeline" || arg === "sheaf") return { kind: "topos", tab: "timeline" }
+      if (arg === "timewire") return { kind: "topos", tab: "timeline", focus: "timewire" }
       if (arg === "files") return { kind: "topos", tab: "files" }
       if (arg === "explorer" || arg === "almanac") return { kind: "topos", tab: "organigram" }
       return undefined

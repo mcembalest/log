@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type WheelEvent as ReactWheelEvent,
 } from "react"
 import { ChevronDown, ChevronRight, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react"
@@ -59,7 +60,7 @@ const QUICK_FILTERS: { label: string; key: string; value: string }[] = [
   { label: "Claude", key: "app", value: "claude" },
 ]
 
-export function SheafView() {
+export function SheafView({ leadingSlot }: { leadingSlot?: ReactNode } = {}) {
   const [savedSpan, setSpan] = useView<string>("sheaf.days", "1")
   const [savedMode, setMode] = useView<string>("sheaf.mode", "scroll")
   const [savedWarp, setSavedWarp] = useView<number>("sheaf.warp", 1)
@@ -407,7 +408,8 @@ export function SheafView() {
       {/* Top control bar — single compact row on mobile, full bar on desktop */}
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b px-2.5 py-1 sm:gap-2 sm:px-5 sm:py-1.5">
         <div className="flex w-full min-w-0 items-center justify-between gap-1.5 sm:w-auto sm:flex-initial sm:justify-start sm:gap-2">
-          <div className="min-w-0 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {leadingSlot}
             <ToggleGroup
               type="single"
               variant="outline"
