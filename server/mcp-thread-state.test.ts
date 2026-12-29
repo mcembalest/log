@@ -175,10 +175,12 @@ test("only an unfiltered first owner state page includes direct unthreaded MCP a
 });
 
 test("state fits 200 ordinary Pi threads, pages pathological titles, reads no histories and schedules no work", async t => {
-	const home = homeFor(t);
+	const home = mkdtempSync(join(tmpdir(), "log-tree-"));
 	const file = join(home, "log.sqlite");
 	const h = await Harness.open(await openNodeSqliteStorage(file), { models: createModels({}), registry: createRegistry() }, ctx);
-	t.after(async () => { await h.close(ctx); });
+	t.after(async () => {
+		try { await h.close(ctx); } finally { rmSync(home, { recursive: true, force: true }); }
+	});
 	const root = await h.root(ctx);
 	const rooms: { id: number; title: string }[] = [];
 	for (let i = 0; i < 199; i++) {
