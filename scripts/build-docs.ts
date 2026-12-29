@@ -6,7 +6,8 @@
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
 //   - Models & Workers:   `harness/model-catalog.ts` (MODELS, WORKER_MODELS)
 //   - Module Reference:   leading docstrings (`// ...`) and exported symbols across the core directories
-//   - Thread diagram:     `web/src/components/teach/thread-map.svg`
+//   - Thread diagram:     `web/src/components/teach/thread-map.svg`, compiled from thread-map.template.svg
+//   - Colors and fonts:   `scripts/docs/theme.ts`, for the page and both generated pictures
 //   - Capabilities:       `scripts/docs/capabilities.ts` (the #system-map table, each row grounded in live code)
 //   - Figures:            `scripts/docs/pilot.ts`: How Log works' graphs (web/src/components/teach/graphs.ts) through
 //                         teach/scene.ts for #system-map and the #architecture viewpoints, and synthetic Code Mode
@@ -17,7 +18,7 @@
 // Usage:
 //   bun run docs:dev                    watch sources and reload the local preview
 //   bun run docs:build --preview        validate and print a private, standalone snapshot URL as JSON
-//   bun scripts/build-docs.ts           generate docs/index.html, docs/codemode-map.svg and docs/llms.txt
+//   bun scripts/build-docs.ts           generate docs/index.html, docs/codemode-map.svg, docs/llms.txt and teach/thread-map.svg
 //   bun scripts/build-docs.ts --check   exit 1 if an output is out of date or any invariant fails: the build is
 //                                       deterministic and reads nothing private; every quote in README.md and
 //                                       docs/Log.md is a faithful excerpt of a canonical passage; README.md pairs its
@@ -48,9 +49,12 @@ const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import(
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
 const { llmsProblems, renderLlms } = await import("./docs/llms.ts");
 const { GENERATED_DOCS } = await import("./docs/inputs.ts");
+const { compileHeadlineSvg, docsThemeCss } = await import("./docs/theme.ts");
 const OUT = join(ROOT, "docs", "index.html");
 const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
 const LLMS_OUT = join(ROOT, "docs", "llms.txt");
+const HEADLINE = "web/src/components/teach/thread-map.svg";
+const HEADLINE_TEMPLATE = "web/src/components/teach/thread-map.template.svg";
 
 const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 	{
@@ -161,8 +165,11 @@ const collectModules = (dir: string): ModuleDoc[] => {
 
 const repo = "https://github.com/mcembalest/log";
 const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
-const svg = (file: string) => "data:image/svg+xml;base64," + readFileSync(join(ROOT, file)).toString("base64");
-const logo = svg("web/public/log.svg");
+const svg = (source: string) => "data:image/svg+xml;base64," + Buffer.from(source).toString("base64");
+const logo = svg(read("web/public/log.svg"));
+// Both compiled in memory, so a preview shows them without writing the checkout.
+const headlineSvg = () => compileHeadlineSvg(read(HEADLINE_TEMPLATE));
+const docsCss = () => docsThemeCss() + read("scripts/docs/style.css");
 const inline = (text: string) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
 const block = (label: string, code: string) =>
 	`<div class="snippet"><div>${label}<button type="button" data-copy>Copy</button></div><pre><code>${esc(code.trim())}</code></pre></div>`;
@@ -268,7 +275,7 @@ const buildHtml = (): string => {
 			?? diagram?.match(/<img\s+[^>]*src="web\/src\/components\/teach\/thread-map\.svg"[^>]*alt="([^"]+)"/)?.[1],
 		"README thread map",
 	);
-	const map = `<figure class="hero-figure"><img alt="${esc(alt)}" src="${svg("web/src/components/teach/thread-map.svg")}"></figure>`;
+	const map = `<figure class="hero-figure"><img alt="${esc(alt)}" src="${svg(headlineSvg())}"></figure>`;
 	const threads = required(opening, "README opening prose");
 	const [rooms, codeIntro] = paragraphs(readme, "How it works");
 	required(codeIntro, "README.md — second paragraph under ## How it works");
@@ -535,7 +542,7 @@ const buildHtml = (): string => {
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Log — Documentation</title><link rel="icon" href="${logo}">
 <link rel="describedby" type="text/markdown" href="llms.txt">
-<style>${read("scripts/docs/style.css")}
+<style>${docsCss()}
 ${read("web/src/components/circuit-styles.css")}</style><noscript><style>main section[hidden] { display: block; } .fig-views { display: none; }</style></noscript></head>
 <body>
 <header><div class="wrap">
@@ -695,6 +702,7 @@ function proseProvenance(text: string, passages: readonly CanonicalPassage[] = C
 const html = buildHtml().replace(/[ \t]+$/gm, "");
 const mapSvg = codemodeMapSvg();
 const llms = renderLlms(read("README.md"));
+const threadMapSvg = headlineSvg();
 // Keep deep links valid as the schema, modules and guide content change.
 const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
 const targets = new Set<string>();
@@ -706,6 +714,7 @@ for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
 	if (!targets.has(id)) throw new Error("Missing docs anchor: " + id);
 }
 const outputs: { path: string; content: string }[] = [
+	{ path: join(ROOT, HEADLINE), content: threadMapSvg },
 	{ path: CODEMODE_SVG_OUT, content: mapSvg },
 	{ path: LLMS_OUT, content: llms },
 	{ path: OUT, content: html },
@@ -771,17 +780,11 @@ function readmeProblems(): string[] {
 	const out: string[] = [];
 	if (!readme.includes("web/src/components/teach/thread-map.svg")) out.push("README.md must render web/src/components/teach/thread-map.svg");
 	if (readme.includes("thread-map-phone.svg")) out.push("README.md must use the landscape thread-map.svg on all viewports (no portrait phone swap)");
-	const heroPath = "web/src/components/teach/thread-map.svg";
-	if (!existsSync(join(ROOT, heroPath))) {
-		out.push(`${heroPath} is missing`);
-	} else {
-		const raw = read(heroPath);
-		for (const retired of ["PWA", "LogGPT", "LogClaude"]) {
-			if (new RegExp(`\\b${retired}\\b`).test(raw)) out.push(`${heroPath}: contains retired label "${retired}"`);
-		}
-		if (!raw.includes("M420 280H280V140H0V0H420V280Z")) out.push(`${heroPath}: must use the official unmodified Earendil Pi mark`);
-		if (!raw.includes("https://www.superlogical.com/Icon@2x.webp") || !raw.includes("<image href=\"data:image/webp;base64,")) out.push(`${heroPath}: must use the official Superlogical Rex icon`);
+	for (const retired of ["PWA", "LogGPT", "LogClaude"]) {
+		if (new RegExp(`\\b${retired}\\b`).test(threadMapSvg)) out.push(`${HEADLINE}: contains retired label "${retired}"`);
 	}
+	if (!threadMapSvg.includes("M420 280H280V140H0V0H420V280Z")) out.push(`${HEADLINE}: must use the official unmodified Earendil Pi mark`);
+	if (!threadMapSvg.includes("https://www.superlogical.com/Icon@2x.webp") || !threadMapSvg.includes("<image href=\"data:image/webp;base64,")) out.push(`${HEADLINE}: must use the official Superlogical Rex icon`);
 	if (!readme.includes("(docs/codemode-map.svg)")) out.push("README.md must render the generated docs/codemode-map.svg");
 	if (readme.includes("·")) out.push("README.md must not use middot separator chains");
 	return out;
@@ -837,6 +840,8 @@ function privateReads(): string[] {
 	visit(join(ROOT, "scripts/docs/pilot.ts"));
 	if (seen.size < 8) out.push(`scripts/docs/pilot.ts: only ${seen.size} modules followed; expected the teach scene and the js-dataflow pipeline`);
 	visit(join(ROOT, "scripts/docs/llms.ts"));
+	visit(join(ROOT, "scripts/docs/theme.ts"));
+	if (!seen.has(join(ROOT, "web/src/lib/visual-tokens.ts"))) out.push("scripts/docs/theme.ts: no longer compiles through web/src/lib/visual-tokens.ts");
 	visit(join(ROOT, "scripts/docs/capabilities.ts"), false);
 	return out;
 }
@@ -847,6 +852,7 @@ if (check || preview) {
 	const problems = [
 		...(sha(again) === sha(html) ? [] : ["docs/index.html: two builds differ (a clock, randomness or a private read crept in)"]),
 		...(codemodeMapSvg() === mapSvg ? [] : ["docs/codemode-map.svg: two builds differ"]),
+		...(headlineSvg() === threadMapSvg ? [] : [`${HEADLINE}: two builds differ`]),
 		...(outputs.map((o) => relative(ROOT, o.path)).sort().join() === [...GENERATED_DOCS].sort().join() ? [] : ["scripts/docs/inputs.ts: GENERATED_DOCS must list every file this build writes"]),
 		...llmsProblems(llms, (file) => (existsSync(join(ROOT, file)) ? read(file) : undefined)),
 		...(existsSync(NO_HOME) ? [`${relative(ROOT, NO_HOME)} exists: something tried to write a home folder during the docs build`] : []),
@@ -857,7 +863,7 @@ if (check || preview) {
 		...systemMapProblems(),
 		...middotProblems(),
 		...verifyCapabilities(ROOT),
-		...verifyFigures(html, read("scripts/docs/style.css"), { teach: TEACH_FIGURES, circuits: CIRCUIT_FIGS }, mapSvg),
+		...verifyFigures(html, docsCss(), { teach: TEACH_FIGURES, circuits: CIRCUIT_FIGS }, mapSvg),
 	];
 	for (const p of problems) console.error(`docs check: ${p}`);
 	if (problems.length) process.exitCode = 1;
@@ -867,6 +873,7 @@ if (check || preview) {
 		const page = join(dir, "index.html");
 		writeFileSync(join(dir, "codemode-map.svg"), mapSvg);
 		writeFileSync(join(dir, "llms.txt"), llms);
+		writeFileSync(join(dir, "thread-map.svg"), threadMapSvg);
 		writeFileSync(page, html);
 		console.log(JSON.stringify({
 			started, ready: new Date(), url: pathToFileURL(page).href, sha256: sha(html),

@@ -2,8 +2,13 @@
 // `scripts/docs/pilot.ts`, and `scripts/docs/capabilities.ts`.
 // Never match GENERATED_DOCS, `node_modules`, or user state.
 
-// Every file `scripts/build-docs.ts` writes. Watching one would rebuild forever.
-export const GENERATED_DOCS: readonly string[] = ["docs/index.html", "docs/codemode-map.svg", "docs/llms.txt"];
+/** Every file `scripts/build-docs.ts` writes. Watching one would rebuild forever. */
+export const GENERATED_DOCS: readonly string[] = [
+	"docs/index.html",
+	"docs/codemode-map.svg",
+	"docs/llms.txt",
+	"web/src/components/teach/thread-map.svg",
+];
 
 export interface WatchSpec {
 	dir: string;
@@ -26,7 +31,7 @@ export const WATCH_SPECS: readonly WatchSpec[] = [
 	{ dir: "specs/tla", filter: /\.tla$/ },
 	{ dir: "edge/tsnet-mcp", filter: /\.go$/ },
 	{ dir: "web/public", filter: /^log\.svg$/ },
-	{ dir: "web/src/components/teach", filter: /^(thread-map(?:-phone)?\.svg|graphs\.ts|scene\.ts|layout\.json)$/ },
+	{ dir: "web/src/components/teach", filter: /^(thread-map(?:\.template|-phone)\.svg|graphs\.ts|scene\.ts|layout\.json)$/ },
 	{ dir: "web/src/components", filter: /^(circuit-styles\.css|ToposShell\.tsx|Codemode\.tsx)$/ },
 	{ dir: "web/src/components/explorer", filter: /^(?!.*\.test\.ts$).*\.(ts|tsx)$/ },
 	{ dir: "web/src/lib", filter: /^(?![\w-]+\.test\.ts$)[\w-]+\.ts$/ },

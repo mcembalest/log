@@ -32,6 +32,7 @@ import { boundaryShape, laneLabels, measurePlan, multiplicityGeometry, SQL_DIMS,
 import { multiplicityTag } from "../../web/src/lib/js-dataflow-runtime.ts";
 import type { CodemodeCall, Sys1Fanout } from "../../web/src/lib/js-dataflow-types.ts";
 import type { SqlPlan, SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
+import { standaloneTokens } from "./theme.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const n2 = (v: number) => String(Math.round(v * 100) / 100);
@@ -615,8 +616,7 @@ export const codemodeFigure = (repo: string, scheme?: FigureScheme) => circuitFi
 // standalone. circuit-styles.css itself is inlined, under the docs' primary green light/dark tokens
 // (an <img> SVG sees prefers-color-scheme, not the page's classes).
 const STANDALONE_TOKENS =
-	`:root{--fg:#000000;--muted-foreground:#3f403a;--surface:#f7f7f5;--surface-2:#eff0e4;--border:#bebfb0;--accent-ink:#007854;--alert:#d62728;color:#000000}` +
-	`@media (prefers-color-scheme: dark){:root{--fg:#ffffff;--muted-foreground:#bebfb0;--surface:#103228;--surface-2:#174135;--border:rgba(220,247,234,0.23);--accent-ink:#25faa1;--alert:#ff6b6b;color:#ffffff}}` +
+	standaloneTokens() +
 	`.fig-halo{stroke:var(--circuit-surface);stroke-width:4;stroke-linejoin:round;paint-order:stroke}`;
 
 export function codemodeMapSvg(): string {
