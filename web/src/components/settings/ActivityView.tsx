@@ -161,14 +161,14 @@ export function ActivityView({ c, go }: { c: Config; go: (page: string) => void 
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-2">
         <p className="text-xs text-muted-foreground">
-          {act.activeWatchers} of {act.totalWatchers} scheduled watchers active · {act.runs7d} fires in 7d. Muting a room pauses scheduled wakes inside it while keeping manual messages working.
+          {act.activeWatchers} of {act.totalWatchers} scheduled watchers active · {act.runs7d} fires in 7d. Muting a folder pauses scheduled wakes inside it while keeping manual messages working.
         </p>
         <div className="flex flex-wrap gap-1.5">
           <Button size="xs" variant="outline" disabled={!keepFocus.size} onClick={applyFocus}>
-            {preferred.size ? "Focus rooms" : "Active in the last week"}
+            {preferred.size ? "Focus folders" : "Active in the last week"}
           </Button>
           <Button size="xs" variant="outline" disabled={!logRoom} onClick={applyLogOnly}>
-            Log room only
+            Log folder only
           </Button>
           {(act.mutedRooms.length > 0 || act.mutedThreads.length > 0) && (
             <Button size="xs" variant="ghost" onClick={unmuteAll}>
@@ -178,7 +178,7 @@ export function ActivityView({ c, go }: { c: Config; go: (page: string) => void 
         </div>
       </div>
 
-      <Section label="Rooms & scheduled wakes">
+      <Section label="Folders & scheduled wakes">
         <div className="flex flex-col divide-y divide-border/40">
           {act.tree.map((node) => (
             <NodeRow

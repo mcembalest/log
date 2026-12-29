@@ -1,4 +1,6 @@
 // Local fallback projection for #todos boundary snapshots when the server endpoint is unavailable.
+import { projectTodoLane } from "../../../todos/boundary-lane.ts"
+import { isActivePrObligation } from "../../../todos/pr-phase.ts"
 import type { ResolvedPlace } from "./active-places.ts"
 import { compactDur, type Live } from "./holdup.ts"
 import { ownerIdOf } from "./obligations.ts"
@@ -25,8 +27,6 @@ import {
   type SystemLaneId,
 } from "./todos-boundary.ts"
 
-const RECENT_REVIEW_WINDOW_MS = 48 * 3_600_000
-const ACTIVE_MOTION_WINDOW_MS = 6 * 3_600_000
 const INTERNAL_EPIC_RE = /^(fix-log|ui-coherence|num-records|how-log-works|explorer-universe|threads-design|tidy-places|audit-listeners|workers-event-sweep|scoped-mcp|providers)/i
 
 type PlaceResolver = (ownerId: number) => ResolvedPlace | undefined
@@ -57,26 +57,16 @@ function findRoomForOwner(
   return {}
 }
 
-function rawPrsOf(t: Todo, liveEntry: Live | undefined): BoundaryPrRef[] {
-  const out: BoundaryPrRef[] = []
-  if (t.prs && t.prs.length > 0) {
-    for (const p of t.prs) {
-      out.push({ repo: p.repo, number: p.number, url: p.url, state: p.state, checks: p.checks })
-    }
-    return out
-  }
-  if (liveEntry?.prs && liveEntry.prs.length > 0) {
-    for (const p of liveEntry.prs) {
-      out.push({
-        repo: p.repo,
-        number: p.number,
-        url: p.url,
-        state: p.state,
-        checks: p.checks,
-      })
-    }
-  }
-  return out
+// Older servers may only include PRs on the live line. Use the same source for lane and badge.
+function prsOf(t: Todo, line?: Live) {
+  return t.prs?.length ? t.prs : line?.prs ?? []
+}
+
+function firstPrOf(t: Todo, line?: Live): BoundaryPrRef | undefined {
+  const pr = prsOf(t, line)[0]
+  if (!pr) return
+  const { repo, number, url, state, checks } = pr
+  return { repo, number, url, state, checks }
 }
 
 function buildMetricsForTodo(
@@ -91,9 +81,8 @@ function buildMetricsForTodo(
   const dueBadge = formatDueBadge(t.due, now)
   if (dueBadge) metrics.push(dueBadge)
 
-  const prs = rawPrsOf(t, liveEntry)
-  if (prs.length > 0) {
-    const first = prs[0]
+  const first = prsOf(t, liveEntry)[0]
+  if (first) {
     const prTone: BoundaryMetricTone =
       first.checks === "fail" ? "red" : first.state === "merged" ? "accent" : "blue"
     metrics.push({
@@ -153,8 +142,7 @@ function todoToCard(
       }
     : undefined
 
-  const prs = rawPrsOf(t, liveEntry)
-  const firstPr = prs[0]
+  const firstPr = firstPrOf(t, liveEntry)
   const rawSummary =
     gate?.question ??
     (t.status === "done" ? t.outcome : undefined) ??
@@ -208,6 +196,15 @@ function sortCards(cards: BoundaryCard[]): BoundaryCard[] {
   })
 }
 
+function localCardKind(lane: SystemLaneId, t: Todo, line: Live | undefined, activePr: boolean): BoundaryCardKind {
+  switch (lane) {
+    case "your_move": return t.gate ? "gate" : "personal"
+    case "ready_for_review": return "deliverable"
+    case "in_motion": return line?.live ? "worker" : activePr ? "pr" : "turn"
+    case "interior": return INTERNAL_EPIC_RE.test(t.id) ? "epic" : "someday"
+  }
+}
+
 export function projectLocalSystemBoundary(
   todos: readonly Todo[],
   live: Record<string, Live>,
@@ -224,57 +221,20 @@ export function projectLocalSystemBoundary(
     interior: [],
   }
 
+  const completed = new Set<string>()
+  for (const t of todos) if (t.status === "done") completed.add(t.id)
   for (const t of todos) {
-    const liveEntry = live[t.id]
-    const hasOpenPr =
-      Boolean(t.prs?.some((p) => p.state === "open" || p.state === "draft" || p.deployGate?.status === "pending")) ||
-      Boolean(liveEntry?.prs?.some((p) => p.active || p.deployGate?.status === "pending" || p.state === "open" || p.state === "draft"))
-
-    if (t.status === "done") {
-      const doneAt = t.done ?? t.touched ?? 0
-      if (doneAt > 0 && now - doneAt <= RECENT_REVIEW_WINDOW_MS && (t.outcome || t.text)) {
-        lanes.ready_for_review.push(
-          todoToCard(t, "ready_for_review", "deliverable", live, catalogList, catalogRooms, now, rootId, ownerPlace),
-        )
-      }
-      continue
-    }
-
-    if (t.gate && !t.pending) {
-      lanes.your_move.push(todoToCard(t, "your_move", "gate", live, catalogList, catalogRooms, now, rootId, ownerPlace))
-      continue
-    }
-    if (t.who === "max" && !t.someday) {
-      lanes.your_move.push(todoToCard(t, "your_move", "personal", live, catalogList, catalogRooms, now, rootId, ownerPlace))
-      continue
-    }
-
-    const isInternalEpic = INTERNAL_EPIC_RE.test(t.id)
-    const isLiveNow = Boolean(liveEntry?.live || t.pending || hasOpenPr)
-    if (t.someday && !t.priority && !isLiveNow) {
-      lanes.interior.push(todoToCard(t, "interior", "someday", live, catalogList, catalogRooms, now, rootId, ownerPlace))
-      continue
-    }
-    if (isInternalEpic && !isLiveNow && !t.priority) {
-      lanes.interior.push(todoToCard(t, "interior", "epic", live, catalogList, catalogRooms, now, rootId, ownerPlace))
-      continue
-    }
-
-    if (t.outcome && !isLiveNow && !isInternalEpic) {
-      lanes.ready_for_review.push(
-        todoToCard(t, "ready_for_review", "deliverable", live, catalogList, catalogRooms, now, rootId, ownerPlace),
-      )
-      continue
-    }
-
-    const recentTouch = (t.touched ?? 0) > 0 && now - (t.touched ?? 0) <= ACTIVE_MOTION_WINDOW_MS
-    if (isLiveNow || t.priority || (t.status === "active" && recentTouch)) {
-      const kind: BoundaryCardKind = liveEntry?.live ? "worker" : hasOpenPr ? "pr" : "turn"
-      lanes.in_motion.push(todoToCard(t, "in_motion", kind, live, catalogList, catalogRooms, now, rootId, ownerPlace))
-      continue
-    }
-
-    lanes.interior.push(todoToCard(t, "interior", isInternalEpic ? "epic" : "someday", live, catalogList, catalogRooms, now, rootId, ownerPlace))
+    const line = live[t.id]
+    const prs = prsOf(t, line)
+    const lane = projectTodoLane(t, {
+      now, line, prs,
+      hasOpenParent: Boolean(t.parent && !completed.has(t.parent)),
+    })
+    if (!lane) continue
+    const kind = localCardKind(lane, t, line, lane === "in_motion" && prs.some(isActivePrObligation))
+    const card = todoToCard(t, lane, kind, live, catalogList, catalogRooms, now, rootId, ownerPlace)
+    if (t.disposition === "wont_do") card.wontDo = true
+    lanes[lane].push(card)
   }
 
   lanes.your_move = sortCards(lanes.your_move)
@@ -385,7 +345,7 @@ export function projectLocalRoomBoundary(
         kind: "shipped",
         lane: "shipped",
         title: sanitizeCardTitle(art.title),
-        summary: art.type ? `Artifact (${art.type})` : "Room artifact",
+        summary: art.type ? `File (${art.type})` : "Log file",
         metrics: art.type ? [{ label: "Type", value: art.type, tone: "neutral" }] : undefined,
         zoomable: false,
       })
@@ -404,7 +364,7 @@ export function projectLocalRoomBoundary(
     generatedAt: now,
     room: {
       id: roomId,
-      title: room?.title ?? `Room ${roomId}`,
+      title: room?.title ?? `Folder ${roomId}`,
       ancestors: [],
       memberCount,
       toposHash: `#topos/room/${roomId}`,

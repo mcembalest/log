@@ -93,7 +93,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     label: "Files",
     icon: "files",
     target: { kind: "files" },
-    hint: "Live rooms, artifacts and threads",
+    hint: "Live folders, files and threads",
     aliases: ["files", "artifacts", "folders", "rooms", "topos files"],
   },
   {
@@ -109,7 +109,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     label: "Topos",
     icon: "topos",
     target: { kind: "topos", tab: "organigram" },
-    hint: "Live organigram and room topology",
+    hint: "Live organigram and folder topology",
     aliases: ["topos", "organigram", "explorer", "map", "topology"],
   },
   {
@@ -276,7 +276,7 @@ export function normalizeSidebarTarget(raw: unknown): { target?: SidebarTarget; 
     }
     case "artifact": {
       if (typeof t.id !== "number" || !Number.isInteger(t.id) || t.id <= 0) {
-        return { error: "artifact id must be a positive integer" }
+        return { error: "File or folder ID must be a positive integer" }
       }
       return { target: { kind: "artifact", id: t.id } }
     }

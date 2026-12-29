@@ -22,30 +22,26 @@ export const isPublicMarkdown = (path: string): boolean => /^(?:README|docs\/[A-
 export interface WatchSpec {
 	dir: string;
 	filter: RegExp;
+	recursive?: boolean;
 }
 
+// Keep the public production roots and the watcher in lockstep.
+export const moduleRoots = ["server", "harness", "workers", "artifacts", "memory", "todos", "usage", "explorer", "ref", "deadman", "web/src", "web/artifact-runtime"];
+const production = /^(?!.*(?:^|\/)\.)(?!.*(?:^|\/)(?:__tests__|tests?|__fixtures__|fixtures|node_modules|dist|build)\/)(?!.*\.(?:test|spec|stories|d)\.)(?!components\/teach\/(?:check|layout)\.ts$)[A-Za-z0-9_./-]+\.(?:tsx?|mjs)$/;
+export const isModule = (path: string) => path === "log.ts" || moduleRoots.some(dir => path.startsWith(dir + "/") && production.test(path.slice(dir.length + 1)));
 export const WATCH_SPECS: readonly WatchSpec[] = [
 	{ dir: ".", filter: /^(README\.md|log\.ts)$/ },
-	{ dir: "server", filter: /\.(ts|mjs)$/ },
-	{ dir: "harness", filter: /\.(ts|mjs)$/ },
-	{ dir: "workers", filter: /\.(ts|mjs)$/ },
-	{ dir: "artifacts", filter: /\.(ts|mjs)$/ },
-	{ dir: "memory", filter: /\.(ts|mjs)$/ },
-	{ dir: "todos", filter: /\.(ts|mjs)$/ },
-	{ dir: "usage", filter: /\.(ts|mjs)$/ },
-	{ dir: "explorer", filter: /\.(ts|mjs)$/ },
-	{ dir: "ref", filter: /\.(ts|mjs)$/ },
+	...moduleRoots.map(dir => ({ dir, filter: production, recursive: true })),
+	{ dir: "web", filter: /^(package\.json|bun\.lock)$/ },
 	{ dir: "docs", filter: /\.md$/ },
 	{ dir: "scripts", filter: /^build-docs\.ts$/ },
-	{ dir: "scripts/docs", filter: /\.(ts|js|css)$/ },
+	{ dir: "scripts/docs", filter: /^(?!.*\.test\.).*\.(ts|js|mjs|css)$/ },
 	{ dir: "specs/tla", filter: /\.tla$/ },
 	{ dir: "edge/tsnet-mcp", filter: /\.go$/ },
 	{ dir: "web/public", filter: /^log\.svg$/ },
 	{ dir: "web/src", filter: /^index\.css$/ },
-	{ dir: "web/src/components/teach", filter: /^(thread-map(?:\.template|-phone)\.svg|graphs\.ts|scene\.ts|layout\.json)$/ },
-	{ dir: "web/src/components", filter: /^(circuit-styles\.css|ToposShell\.tsx|Codemode\.tsx)$/ },
-	{ dir: "web/src/components/explorer", filter: /^(?!.*\.test\.ts$).*\.(ts|tsx)$/ },
-	{ dir: "web/src/lib", filter: /^(?![\w-]+\.test\.ts$)[\w-]+\.ts$/ },
+	{ dir: "web/src/components/teach", filter: /^(thread-map(?:\.template|-phone)\.svg|layout\.json)$/ },
+	{ dir: "web/src/components", filter: /^(circuit-styles\.css)$/ },
 ];
 
 export function matchesDocsInput(relPath: string): boolean {
@@ -54,7 +50,7 @@ export function matchesDocsInput(relPath: string): boolean {
 	const dir = slash === -1 ? "." : clean.slice(0, slash);
 	const base = slash === -1 ? clean : clean.slice(slash + 1);
 	for (const spec of WATCH_SPECS) {
-		if (spec.dir === dir && spec.filter.test(base)) return true;
+		if (spec.recursive ? clean.startsWith(spec.dir + "/") && spec.filter.test(clean.slice(spec.dir.length + 1)) : spec.dir === dir && spec.filter.test(base)) return true;
 	}
 	return false;
 }

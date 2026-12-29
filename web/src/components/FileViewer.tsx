@@ -759,7 +759,7 @@ function Contents({ scroller }: { scroller: React.RefObject<HTMLDivElement | nul
 // refused (the toast says).
 async function asArtifact(path: string) {
   const r = await fetch("/api/artifacts", { method: "POST", body: JSON.stringify({ path }), headers: { "content-type": "application/json" } }).catch(() => undefined)
-  if (!r?.ok) return void toast.error("Can't open as artifact", { description: r ? await r.text() : "Can't reach log." })
+  if (!r?.ok) return void toast.error("Can’t open as a Log file", { description: r ? await r.text() : "Can't reach log." })
   const a: { id: number; readOnly?: boolean } = await r.json()
   openArtifact(a.id)
   if (a.readOnly) toast("Opened read-only", { description: "log can't write this file." })
@@ -925,7 +925,7 @@ export default function FileViewer({
       )}
       {/* A text file opens as an artifact: its own thread to edit it, each version written back (artifacts.ts). */}
       {offerArtifact && meta && (["markdown", "code", "text", "json", "csv", "tsv"].includes(meta.kind) || /\.svg$/i.test(meta.path)) && (
-        <Button variant="ghost" size="icon" onClick={() => asArtifact(meta.path)} title="Open as artifact" aria-label="Open as artifact" data-open-artifact className={icon}>
+        <Button variant="ghost" size="icon" onClick={() => asArtifact(meta.path)} title="Open as Log file" aria-label="Open as Log file" data-open-artifact className={icon}>
           <SquarePen />
         </Button>
       )}

@@ -275,7 +275,7 @@ export const homePath = (rooms: RoomItem[], list: ArtifactItem[], id: number): R
 // A row for a member, in the list and in a room: a folder for a room, the type's icon for an artifact.
 export function MemberRow({ m, rooms, list, compact }: { m: Member; rooms: RoomItem[]; list: ArtifactItem[]; compact?: boolean }) {
   const count = m.kind === "room" ? membersOf(list, rooms, m.item.id).length : 0
-  const sub = m.kind === "room" ? `room · ${count} ${count === 1 ? "item" : "items"}` : `${m.item.type} · v${m.item.version}`
+  const sub = m.kind === "room" ? `folder · ${count} ${count === 1 ? "item" : "items"}` : `${m.item.type} · v${m.item.version}`
   const tone = m.kind === "room" ? (m.item.title === "Archive" ? "slate" : "sky") : (ARTIFACT_META[m.item.type]?.tone ?? "slate")
   return (
     <span className="flex min-w-0 flex-1 items-center gap-3" data-member={m.item.id}>
@@ -423,7 +423,7 @@ function Tile({ m }: { m: Member }) {
   const file = m.kind === "artifact" ? m.item.path : undefined
   const tone = m.kind === "room" ? (m.item.title === "Archive" ? "slate" : "sky") : (ARTIFACT_META[m.item.type]?.tone ?? "slate")
   const tag = m.kind === "artifact" ? ARTIFACT_META[m.item.type]?.tag : undefined
-  const hint = [m.kind === "room" ? "room" : `${m.item.type} · v${m.item.version}`, file].filter(Boolean).join(" · ")
+  const hint = [m.kind === "room" ? "folder" : `${m.item.type} · v${m.item.version}`, file].filter(Boolean).join(" · ")
   return (
     <PreviewTrigger m={m}>
       <button
@@ -511,7 +511,7 @@ export function MoreMenu({ m, ask, className }: { m: Member; ask: (a: Act) => vo
         {m.kind === "room" && (
           <DropdownMenuItem onSelect={() => ask({ m, what: "room" })} data-member-newroom={m.item.id}>
             <FolderPlus />
-            New room here
+            New folder here
           </DropdownMenuItem>
         )}
         <DropdownMenuItem onSelect={() => ask({ m, what: "move" })} data-member-move={m.item.id}>
@@ -520,7 +520,7 @@ export function MoreMenu({ m, ask, className }: { m: Member; ask: (a: Act) => vo
         </DropdownMenuItem>
         <DropdownMenuItem variant="destructive" onSelect={() => ask({ m, what: "delete" })} data-member-delete={m.item.id}>
           <Trash2 />
-          Delete{m.kind === "room" ? " room" : ""}
+          Delete{m.kind === "room" ? " folder" : ""}
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -548,7 +548,7 @@ function DeleteDialog({ m, onDone }: { m: Member | null; onDone: () => void }) {
     <AlertDialog open={!!m} onOpenChange={(o) => !o && !busy && onDone()}>
       <AlertDialogContent data-delete-dialog={m?.item.id}>
         <AlertDialogHeader>
-          <AlertDialogTitle className="break-words">{m && `Delete ${m.kind === "room" ? "room " : ""}“${m.item.title}”?`}</AlertDialogTitle>
+          <AlertDialogTitle className="break-words">{m && `Delete ${m.kind === "room" ? "folder " : ""}“${m.item.title}”?`}</AlertDialogTitle>
           <AlertDialogDescription>
             {m?.kind === "room"
               ? `It leaves the list, but its thread stays in the history. Its members move up to ${home}.`
@@ -602,7 +602,7 @@ function RenameDialog({ m, onDone }: { m: Member | null; onDone: () => void }) {
           }}
         >
           <DialogHeader>
-            <DialogTitle>Rename {m?.kind === "room" ? "room" : "artifact"}</DialogTitle>
+            <DialogTitle>Rename {m?.kind === "room" ? "folder" : "file"}</DialogTitle>
           </DialogHeader>
           <Input key={m?.item.id} name="title" defaultValue={m?.item.title} autoFocus onFocus={(e) => e.currentTarget.select()} disabled={busy} aria-label="Title" />
           <DialogFooter>
@@ -649,7 +649,7 @@ function NewRoomDialog({ m, onDone }: { m: Member | null; onDone: () => void }) 
           }}
         >
           <DialogHeader>
-            <DialogTitle className="break-words">New room in {m?.item.title}</DialogTitle>
+            <DialogTitle className="break-words">New folder in {m?.item.title}</DialogTitle>
           </DialogHeader>
           <Input key={m?.item.id} name="title" autoFocus placeholder="Title" disabled={busy} aria-label="Title" />
           {error && <p className="text-note text-destructive">{error}</p>}
@@ -658,7 +658,7 @@ function NewRoomDialog({ m, onDone }: { m: Member | null; onDone: () => void }) 
               Cancel
             </Button>
             <Button type="submit" disabled={busy} data-newroom-make>
-              Make room
+              Create folder
             </Button>
           </DialogFooter>
         </form>
@@ -712,7 +712,7 @@ function MoveDialog({ m, onDone }: { m: Member | null; onDone: () => void }) {
         <DialogHeader>
           <DialogTitle className="break-words">Move “{m?.item.title}” to…</DialogTitle>
         </DialogHeader>
-        <div className="-mx-2 min-h-0 flex-1 overflow-y-auto" role="listbox" aria-label="Rooms">
+        <div className="-mx-2 min-h-0 flex-1 overflow-y-auto" role="listbox" aria-label="Folders">
           {tree.map(({ room, depth }) => {
             const off = room.id === home || inside(room.id)
             return (

@@ -66,9 +66,9 @@ export function QuickAddBar({
           placeholder={
             fixedRoom
               ? `Add to ${fixedRoom.title} queue…`
-              : "Add personal task or dispatch to a room…"
+              : "Add a personal task or send one to a folder…"
           }
-          aria-label={fixedRoom ? `Add task to ${fixedRoom.title}` : "Add task or dispatch to a room"}
+          aria-label={fixedRoom ? `Add task to ${fixedRoom.title}` : "Add a personal task or send one to a folder"}
           className="kb-input h-8 w-full min-w-0 rounded-md pr-2.5 pl-8 text-xs placeholder:text-muted-foreground/75 focus:outline-none"
         />
       </div>

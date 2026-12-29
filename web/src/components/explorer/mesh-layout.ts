@@ -230,24 +230,24 @@ export const CANONICAL_ORGAN_NAMES: Record<string, string> = {
   ui: "UI",
   todos: "Todos",
   workers: "Workers",
-  artifacts: "Artifacts",
+  artifacts: "Files",
   ref: "Library",
   usage: "Usage",
   memory: "Memory",
-  room: "Log room",
+  room: "Log folder",
 }
 
 const ORGAN_DESCRIPTIONS: Record<string, string> = {
-  log: "Log artifact (server, docs, deploy)",
+  log: "Log file (server, docs, deploy)",
   mesh: "Membrane and scoped boundary",
   ui: "Web app, Topos, and Design Kit",
   todos: "Open obligations and gates",
   workers: "Execution substrate and containers",
-  artifacts: "Threads, rooms, and clothes",
+  artifacts: "Threads, folders, and clothes",
   ref: "Sources, papers, and provenance",
   usage: "Billing, quotas, and balancing",
   memory: "Durable topics and recall",
-  room: "Organs room",
+  room: "Organs folder",
 }
 
 const ORGAN_VSM: Record<string, string> = {
@@ -257,7 +257,7 @@ const ORGAN_VSM: Record<string, string> = {
   ui: "S1 Surface",
   todos: "S3* Obligations",
   workers: "S1 Compute",
-  artifacts: "S2 Rooms",
+  artifacts: "S2 Folders",
   ref: "Sources",
   usage: "S3* Audit",
   memory: "Memory",
@@ -486,7 +486,7 @@ export function buildMeshGraph(
       id: LOG_ENCLOSURE_ID,
       label: "Log",
       sub: "all threads",
-      role: "Whole Log enclosure (all rooms and threads)",
+      role: "All Log folders and threads",
       zone: "enclosure",
       shape: "portal",
       x: LOG_ENCLOSURE_ANCHOR.x,
@@ -554,10 +554,10 @@ export function buildMeshGraph(
     const kids = childCounts.get(rm.id) ?? 0
     nodes.push({
       id,
-      label: clipText(rm.title || `Room ${rm.id}`, 13),
+      label: clipText(rm.title || `Folder ${rm.id}`, 13),
       sub: kids > 0 ? `${kids} ${kids === 1 ? "thread" : "threads"}` : undefined,
-      role: `Project room (${kids} direct ${kids === 1 ? "thread" : "threads"})`,
-      vsm: "Room",
+      role: `Project folder (${kids} direct ${kids === 1 ? "thread" : "threads"})`,
+      vsm: "Folder",
       zone: "room",
       shape: "room",
       x: slot.x,

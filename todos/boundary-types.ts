@@ -20,20 +20,20 @@ import {
 	type TodoStatus,
 } from "./todos.ts";
 
-export const DEFAULT_MOTION_DECAY_MS = 6 * 3_600_000; // 6h: quiet work decays back into interior
-export const DEFAULT_REVIEW_WINDOW_MS = 48 * 3_600_000; // 48h: freshly landed deliverables stay reviewable
+export {
+	DEFAULT_MOTION_DECAY_MS, DEFAULT_REVIEW_WINDOW_MS, hasReadyReviewSignal, isUserBlocked, type BoundaryLane,
+} from "./boundary-lane.ts";
+import type { BoundaryLane } from "./boundary-lane.ts";
 export const DEFAULT_STALL_MS = 48 * 3_600_000; // 48h: open goals without a real move surface as stalled
 export const DISMISSED_REVIEW_TTL_MS = 14 * 86_400_000; // 14d retention for synthetic review dismissals
 export const MAX_SYNTHETIC_DELIVERABLES = 4;
 export const MAX_ROOM_SHIPPED = 30;
 export const DUE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const READY_REVIEW_RE = /\bready for (?:(?:max(?:'s)?|your|the user(?:'s)?)\s+)?(?:review|feedback|eyes)\b/i;
 export const DELIVERABLE_EXT_RE = /\.(?:pdf|png|jpg|jpeg|webp|mp4|mov|html|svg)$/i;
 const SYSTEM_TODO_ID_RE =
 	/^(?:fix-log|scoped-mcp|mcp-|loggpt-|mesh-|todos-|ui-|usage-|workers-|audit-listeners|cf-cleanup|tidy-places|providers|browser|anthropic-reauth|queue-steer|threads-design|num-records|how-log-works|explorer-universe|moments-review|codemode-reliability|share-setup|share-writeup|scan-|voice-inbox|local-models|workflows)\b/i;
 const SYSTEM_ROOM_TITLE_RE = /^log(?:\s+room)?$/i;
 
-export type BoundaryLane = "your_move" | "in_motion" | "ready_for_review" | "interior";
 export type RoomBoundaryLane = "shipped" | "your_review" | "queued" | "pruned";
 export type BoundaryCardKind = "todo" | "room_motion" | "deliverable" | "commit" | "job";
 export type InteriorReason = "quiet" | "someday" | "quieted" | "wont_do";
@@ -599,15 +599,6 @@ export const subsiteOfRoom = (roomId: number, idx: PlaceIndex): Set<number> => {
 export const dayIso = (ms: number): string => {
 	const d = new Date(ms);
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
-
-export const isUserBlocked = (line: LiveLine | undefined): boolean =>
-	line?.state === "blocked" && line.recipient === "user";
-
-export const hasReadyReviewSignal = (t: TodoItem, activePrs: readonly PrProjection[]): boolean => {
-	if (activePrs.some((p) => p.phase === "ready-review" && p.whoseMove === "max")) return true;
-	const hay = `${t.text} ${t.next ?? ""} ${t.outcome ?? ""}`;
-	return READY_REVIEW_RE.test(hay);
 };
 
 export const extractCommitHint = (text: string | undefined): string | undefined => {

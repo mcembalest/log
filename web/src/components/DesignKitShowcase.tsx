@@ -194,7 +194,7 @@ export function DesignKitShowcase() {
                 },
                 {
                   id: "runtime",
-                  label: "Artifact map",
+                  label: "File map",
                   value: "ui.js",
                   delta: "offline",
                   tone: "up",

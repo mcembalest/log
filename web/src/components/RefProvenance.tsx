@@ -109,7 +109,7 @@ export function RefProvenance({ path, className, jump }: { path: string; classNa
               <div className="space-y-1 border-t pt-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                   <FileText className="size-3" />
-                  <span>Artifacts</span>
+                  <span>Log files</span>
                 </div>
                 <div className="space-y-0.5">
                   {data.artifacts.map((a) => (

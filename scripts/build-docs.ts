@@ -5,7 +5,7 @@
 // Every reference section is derived directly from live code so the docs never drift:
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
 //   - Models & Workers:   `harness/model-catalog.ts` (MODELS, WORKER_MODELS)
-//   - Source index:       file paths across the documented source directories; no inferred API from comments
+//   - Module reference:   stable web TypeScript compiler over public production sources
 //   - Thread diagram:     `web/src/components/teach/thread-map.svg`, compiled from thread-map.template.svg
 //   - Colors and fonts:   `scripts/docs/theme.ts`, for the page and both generated pictures; code colors from
 //                         web/src/index.css (`scripts/docs/highlight.ts`); icons from `scripts/docs/icons.ts`
@@ -27,8 +27,9 @@
 //                                       no middot chains outside the verbatim quotes; every figure draws its whole
 //                                       graph or script with its evidence and keeps 11px words at 320px (verifyFigures);
 //                                       docs/llms.txt keeps its format, allowlist and privacy rules (llmsProblems)
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -53,7 +54,8 @@ const { MODELS, WORKER_MODELS } = await import("../harness/model-catalog.ts");
 const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import("./docs/capabilities.ts");
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
 const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
-const { GENERATED_DOCS } = await import("./docs/inputs.ts");
+const { compileReference } = await import("./docs/module-reference.ts");
+const { GENERATED_DOCS, isModule, matchesDocsInput } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
 const { icon, iconCss } = await import("./docs/icons.ts");
 const { compileHeadlineSvg, docsThemeCss } = await import("./docs/theme.ts");
@@ -81,7 +83,7 @@ const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 	},
 	{
 		id: "artifacts",
-		title: "Artifacts & Rooms",
+		title: "Files and folders",
 		dir: "artifacts",
 	},
 	{
@@ -109,17 +111,10 @@ const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 		title: "Files & Library",
 		dir: "ref",
 	},
+	{ id: "deadman", title: "Watchdog", dir: "deadman" },
+	{ id: "web", title: "Web interface", dir: "web/src" },
+	{ id: "artifact-runtime", title: "Artifact runtime", dir: "web/artifact-runtime" },
 ];
-
-const EXCLUDE_FILES = new Set([
-	"server/google.ts",
-	"server/tweets.ts",
-	"server/scan.ts",
-	"server/voice.ts",
-	"server/sharing.ts",
-	"server/backup.ts",
-	"workers/gws-guard",
-]);
 
 const esc = (s: string): string =>
 	s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -139,18 +134,18 @@ const sanitizeDoc = (raw: string): string => {
 		.replace(/\s+·\s+/g, ", ");
 };
 
-interface ModuleDoc { path: string }
-
-const collectModules = (dir: string): ModuleDoc[] => {
-	const full = join(ROOT, dir);
-	if (!existsSync(full)) return [];
-	return readdirSync(full, { withFileTypes: true })
-		.filter((f) => f.isFile() && /\.(ts|mjs)$/.test(f.name) && !/\.test\.(ts|mjs)$/.test(f.name))
-		.map((f) => dir + "/" + f.name)
-		.filter((path) => !EXCLUDE_FILES.has(path))
-		.sort()
-		.map((path) => ({ path }));
-};
+// Read tracked paths only. Local scratch modules, private instances and symlinks are not compiler inputs.
+function publicModules() {
+	const files = new Map<string, string>();
+	const tracked = execFileSync("git", ["-C", ROOT, "ls-files", "--cached", "-z"], { encoding: "utf8" });
+	for (const path of tracked.split("\0").filter(isModule).sort()) {
+		const file = join(ROOT, path);
+		if (!existsSync(file)) continue;
+		if (realpathSync(file) !== join(realpathSync(ROOT), path) || !matchesDocsInput(path)) throw new Error("Unsafe or unwatched module: " + path);
+		files.set(path, readFileSync(file, "utf8"));
+	}
+	return compileReference(files);
+}
 
 const repo = "https://github.com/mcembalest/log";
 const read = (file: string) => readFileSync(join(ROOT, file), "utf8");
@@ -178,7 +173,9 @@ const rowId = (group: string, name: string) => group + "-" + name.replace(/[^a-z
 const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const groups = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
 	const entries = Object.entries(SCHEMA);
-	const systems = SUBSYSTEMS.map((s) => ({ ...s, modules: collectModules(s.dir) }));
+	const refs = publicModules();
+	const systems = SUBSYSTEMS.map(s => ({ ...s, modules: refs.filter(m => m.path.startsWith(s.dir + "/") || (s.id === "server" && m.path === "log.ts")) }));
+	if (systems.flatMap(s => s.modules).length !== refs.length || !refs.some(m => m.path === "log.ts")) throw new Error("Incomplete module coverage");
 	CIRCUIT_FIGS.length = 0;
 	const knownAnchors = new Set<string>([
 		"introduction",
@@ -286,7 +283,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
-	const [roomsOuter, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
+	const [roomsOuter, roomsSingle, fileDevelopment, roomsMail] = paragraphs(design, "Folders and threads");
 	const goalProse = paragraphs(design, "Work and decisions");
 	const [access, accounts, permissions] = paragraphs(design, "Connecting accounts and devices");
 	const [historyLead, workingMemory, library] = paragraphs(design, "History and memory");
@@ -395,11 +392,12 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		`
  ${heading("main-chat", "Main chat")}
  ${prose(roomsOuter)}
- ${heading("rooms", "Threads and rooms")}
+ ${heading("rooms", "Threads and folders")}
  ${prose(roomsSingle)}
  <span id="view-room-artifact"></span>
- ${heading("files-artifacts", "Files and artifact development")}
- ${teachFigure(teachFig.artifacts, "artifacts", repo, "An artifact can be developed in its thread and referenced from other rooms.")}
+ ${heading("files-artifacts", "Files and their development")}
+ ${prose(fileDevelopment)}
+ ${teachFigure(teachFig.artifacts, "artifacts", repo, "A file can be developed in its thread and referenced from other folders.")}
  ${heading("thread-map", "Communication between threads")}
  ${prose(roomsMail)}
  <span id="activity"></span>
@@ -502,7 +500,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"api-reference",
 		"API Reference",
 		`
- <div class="links"><a href="#mcp-reference">MCP tools</a><a href="#codemode-reference">Native thread and Code Mode tools</a><a href="${repo}/blob/main/docs/scoped-mcp.md">MCP setup and events</a><a href="#system-map">System map</a><a href="${repo}/blob/main/log.ts">HTTP handlers (source)</a><a href="#settings">Configuration schema</a><a href="#module-reference">Source modules</a><a href="${repo}/blob/main/docs/mcp-gateway.md">MCP gateway</a><a href="${repo}/blob/main/docs/mcp-tsnet-edge.md">MCP tsnet edge</a></div>`,
+ <div class="links"><a href="#mcp-reference">MCP tools</a><a href="#codemode-reference">Native thread and Code Mode tools</a><a href="${repo}/blob/main/docs/scoped-mcp.md">MCP setup and events</a><a href="#system-map">System map</a><a href="#log.ts">Server entrypoint</a><a href="#settings">Configuration schema</a><a href="#module-reference">Module reference</a><a href="${repo}/blob/main/docs/mcp-gateway.md">MCP gateway</a><a href="${repo}/blob/main/docs/mcp-tsnet-edge.md">MCP tsnet edge</a></div>`,
 		"docs/scoped-mcp.md",
 	);
 	page(
@@ -511,6 +509,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"MCP tools",
 		`
  <p class="lead">${mcpTools.size} tools from SDK discovery under synthetic grants</p>
+ <p>Existing tool and route identifiers retain <code>room</code> for folders and <code>artifact</code> for versioned Log files; these names remain stable for clients.</p>
  <p>Availability depends on the authenticated grant and enabled features. These input schemas are emitted by <code>tools/list</code>; additional authorization and cross-field validation run on the server. Result schemas appear only where declared.</p>
  ${related(`<a href="${repo}/blob/main/docs/scoped-mcp.md">Setup, permissions and events</a>`)}
  ${mcpReference}
@@ -566,20 +565,30 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	page(
 		modules,
 		"module-reference",
-		"Source index",
-		`<p class="lead">${count} source files in ${systems.length} subsystems</p>
- <div class="links">${systems.map((s) => `<a href="#mod-${s.id}">${esc(s.title)}<span>${s.modules.length} modules in <code>${esc(s.dir)}/</code></span></a>`).join("")}</div>`,
+		"Module reference",
+		`<p class="lead">${count} modules across ${systems.length} subsystems. Search by file, component, declaration or member.</p>
+ <div class="links">${systems.map(s => `<a href="#mod-${s.id}">${esc(s.title)}<span>${s.modules.length} modules in <code>${esc(s.dir)}/</code></span></a>`).join("")}</div>
+ <h2 id="module-coverage">Coverage</h2>
+ <p>The reference includes <a href="#log.ts">log.ts</a> and tracked TypeScript, TSX and MJS in the directories above, including nested folders. It excludes tests, fixtures, stories, declarations, build output, dependencies and the two Teach build helpers. Scripts, demos, Vite configuration, specifications, private installations and other languages are outside this reference.</p>
+ <p>TypeScript 5.8.3 reads top-level declarations and local links. Inferred signatures use project sources, standard libraries and React types. External package types may be unresolved. An ellipsis marks an abbreviated type. Descriptions come from short JSDoc comments. Private fields and implementation bodies are omitted.</p>`,
 	);
 	for (const s of systems) {
-		page(
-			modules,
-			"mod-" + s.id,
-			s.title,
-			`<p class="lead">${s.modules.length} source files in <code>${esc(s.dir)}/</code></p>
- <table data-group="source"><thead><tr><th>File</th><th>Source</th></tr></thead><tbody>${s.modules.map((m) => `<tr id="${esc(m.path)}"><td><code>${esc(m.path)}</code></td><td>${source(m.path)}</td></tr>`).join("")}</tbody></table>`,
-			s.dir,
-		);
+		page(modules, "mod-" + s.id, s.title,
+			`<p class="lead"><a href="#module-reference">Module reference</a> / ${s.modules.length} files</p>
+ <div class="module-list">${s.modules.map(m => {
+				const exposed = m.declarations.filter(d => d.exported);
+				const examples = [...new Set(exposed.map(d => d.name === "*" ? d.target ?? d.signature : d.name))].slice(0, 4);
+				return `<a id="${m.path}" href="#${m.path}"><code>${m.path}</code><span>${examples.length ? examples.map(esc).join(", ") : "Internal module"}${exposed.length > examples.length ? " …" : ""}</span></a>`;
+			}).join("")}</div>`, s.dir);
 	}
+	// Standalone file previews work offline. Each inert record is parsed only on navigation.
+	const data = refs.map(m => {
+		const item = (d: typeof m.declarations[number] | import("./docs/module-reference.ts").Member) =>
+			[d.name, d.signature, d.note || "", d.inferred ? 1 : 0];
+		const entries = m.declarations.map(d => [...item(d), d.kind, d.exported ? 1 : 0, d.members?.map(item), d.target]);
+		const payload = JSON.stringify([entries, m.imports, m.reexports]).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
+		return `<script type="application/json" data-module="${m.path}">${payload}</script>`;
+	}).join("\n");
 	const chapters = new Set(["introduction", "running-your-own", "architecture", "history-memory-library", "codemode", "models", "config-reference", "api-reference"]);
 	const nav = pages.filter((p) => chapters.has(p.id))
 		.map((p) => `<a href="#${p.id}">${esc(p.title)}</a>`)
@@ -610,6 +619,7 @@ ${read("web/src/components/circuit-styles.css")}</style><noscript><style>main se
 </div></header>
 <div class="wrap layout"><nav aria-label="Docs">${nav}</nav><main>${bodies}</main><aside></aside></div>
 <dialog aria-label="Search documentation"><input autofocus type="search" aria-label="Search docs" placeholder="Search guides, settings, models, exports…"><div id="results"></div></dialog>
+${data}
 <script>${read("scripts/docs/client.js")}</script></body></html>
 `;
 };
@@ -634,7 +644,8 @@ interface CanonicalPassage {
 const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
-	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point. Rooms can contain artifacts and other rooms." },
+	{ id: "file-development", editorial: true, original: "A file’s location and its thread are independent. Log can store a file’s contents in its database or link the file to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread." },
+	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point. Folders contain files and other folders." },
 	{ id: "access", editorial: true, original: "The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host." },
 	{ id: "accounts", editorial: true, original: "Models and harnesses determine how agents run; accounts and payers determine what access and billing are available. Automatic recovery checks the authorized route before switching." },
 	{ id: "permissions", editorial: true, original: "With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions." },
@@ -680,14 +691,14 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "rooms-durable-threads",
 		original:
 			"It seems that what we really want is rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread",
-		edited: "Each room and artifact has a durable thread.",
+		edited: "Each folder and each file developed in Log has a durable thread.",
 		requiredQualifiers: ["durable thread"],
 	},
 	{
 		id: "artifacts-as-dirs",
 		original: "artifacts live in rooms as files live in dirs, rooms are recursive as dirs are",
-		edited: "Artifacts live in rooms as files live in folders; rooms are recursive.",
-		requiredQualifiers: ["files live in folders", "recursive"],
+		edited: "Folders are recursive.",
+		requiredQualifiers: ["recursive"],
 	},
 	{
 		id: "codemode-connective-tissue",
@@ -700,16 +711,16 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "main-outer-room",
 		original:
 			"Thus we have main chat corresponding to the overall “room” if you will, then all other rooms are implicitly inside this outer room",
-		edited: "Main chat is the outer room. All other rooms are inside it.",
-		requiredQualifiers: ["outer room"],
+		edited: "Main chat sits at the root of the folder tree.",
+		requiredQualifiers: ["root of the folder tree"],
 	},
 	{
 		id: "artifact-single-room",
 		original:
 			"I think something like an artifact can only concretely exist in one room but its existence can be referenced in all rooms, and ownership can indeed be shared when necessary",
 		edited:
-			"An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.",
-		requiredQualifiers: ["when necessary"],
+			"A file lives in one folder and can be referenced from other folders.",
+		requiredQualifiers: ["one folder", "referenced from other folders"],
 	},
 	{
 		id: "context-on-disk",
@@ -826,7 +837,7 @@ function quoteProblems(): string[] {
 	};
 	const items = [
 		...extractAuthorProse("README.md", ["How it works", "Primitives"]),
-		...extractAuthorProse("docs/Log.md", ["Connecting accounts and devices", "Rooms and threads", "History and memory", "Code Mode", "Work and decisions", "Workers and the multiplexer", "Configuration and extensions"]),
+		...extractAuthorProse("docs/Log.md", ["Connecting accounts and devices", "Folders and threads", "History and memory", "Code Mode", "Work and decisions", "Workers and the multiplexer", "Configuration and extensions"]),
 	];
 	const aiBoilerplate =
 		/\b(?:not competing networks|gives private network access|gives authorized programmatic access|owns the experience of working across threads|interfaces and substrate)\b/i;
@@ -930,6 +941,7 @@ function privateReads(): string[] {
 		if (bad) out.push(`${relative(ROOT, file)}: ${bad[0]} (a docs module reads nothing private)`);
 		for (const m of src.matchAll(/(?:from|import)\s*\(?\s*"(\.\.?\/[^"]+\.ts)"/g)) visit(resolve(file, "..", m[1]), words);
 	};
+	visit(join(ROOT, "scripts/docs/module-reference.ts"));
 	visit(join(ROOT, "scripts/docs/pilot.ts"));
 	if (seen.size < 8) out.push(`scripts/docs/pilot.ts: only ${seen.size} modules followed; expected the teach scene and the js-dataflow pipeline`);
 	visit(join(ROOT, "scripts/docs/llms.ts"));

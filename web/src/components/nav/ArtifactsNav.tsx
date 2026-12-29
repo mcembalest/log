@@ -83,7 +83,7 @@ export function ArtifactsNav({
   return (
     <NavShell
       organ="artifacts"
-      sub={`${n} ${n === 1 ? "artifact" : "artifacts"} · ${r} ${r === 1 ? "room" : "rooms"}`}
+      sub={`${n} ${n === 1 ? "file" : "files"} · ${r} ${r === 1 ? "folder" : "folders"}`}
       lesson="artifacts"
       q={q}
       setQ={setQ}
@@ -104,7 +104,7 @@ export function ArtifactsNav({
             {searching ? (
               <Hits q={q} order={order} />
             ) : (
-              <RoomTree room={rootOf(rooms)} label="Main chat" empty="No artifacts yet. Ask log for a page, a diagram or a document, or open a file as one." />
+              <RoomTree room={rootOf(rooms)} label="Main chat" empty="No Log files yet. Ask Log to create a document, diagram or page, or open a text file from Library as a Log file." />
             )}
           </MemberOrder.Provider>
         </div>

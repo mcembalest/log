@@ -893,7 +893,7 @@ export function OrganigramView({
               data-truncation-badge
               className="mesh-pill"
               data-tone="amber"
-              title="Global 7d query is capped; zoom into any room to inspect its full pre-cap subsite"
+              title="The seven-day view is limited. Open a folder to see its full activity."
             >
               {globalTruncationNotice}
             </span>
@@ -1745,7 +1745,7 @@ export function OrganigramView({
                 <span>{latestWire.text}</span>
               </>
             ) : (
-              "Select any organ, room, account, or device to inspect scope, obligations, and traffic"
+              "Select any organ, folder, account, or device to inspect scope, obligations, and traffic"
             )}
           </span>
           <span className="mesh-wire-toggle">

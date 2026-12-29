@@ -82,7 +82,7 @@ export function TodosThreadPane({
       <div className="flex min-w-0 items-center gap-1.5">
         <MessageSquare className="size-3.5 shrink-0 text-foreground/75" />
         <span className="truncate font-medium text-foreground">
-          {target === "room" && hasRoomThread ? `${roomTitle ?? `Room ${roomId}`} thread` : "Todos ⟲ Topos"}
+          {target === "room" && hasRoomThread ? `${roomTitle ?? `Folder ${roomId}`} thread` : "Todos ⟲ Topos"}
         </span>
         {isBusy && (
           <span
@@ -119,9 +119,9 @@ export function TodosThreadPane({
                 "max-w-24 cursor-pointer truncate rounded px-1.5 py-0.5 transition-colors",
                 target === "room" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
               )}
-              title={roomTitle ?? `Room ${roomId}`}
+              title={roomTitle ?? `Folder ${roomId}`}
             >
-              {roomTitle ?? "Room"}
+              {roomTitle ?? "Folder"}
             </button>
           </div>
         )}

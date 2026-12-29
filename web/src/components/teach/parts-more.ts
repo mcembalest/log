@@ -31,14 +31,14 @@ export const MORE: Part[] = [
     id: "artifacts/share",
     name: "a share",
     sub: "a page others can read",
-    lines: ["The user shares an artifact: a Cloudflare Pages project behind an email gate, with key links for readers; Sync publishes the version they pick, so readers see that one, not the newest."],
+    lines: ["Share a chosen version of a Log file through a private Cloudflare Pages site. Readers use an email code or a key link."],
     links: [{ file: "server/integrations.ts", sym: "sharingSettings", does: "optional sharing plugin settings" }, { file: "server/optional.ts", sym: "shareLine", does: "active share summary line" }],
   },
   {
     id: "artifacts/reader-note",
     name: "a reader's note",
     sub: "on a block of the page",
-    lines: ["A reader notes a block; the note waits in Cloudflare KV until log polls it, then reaches the artifact's thread as a [feedback] entry."],
+    lines: ["A reader’s note waits in Cloudflare KV until Log checks for it. It then appears in the file’s thread as a [feedback] entry."],
     links: [{ file: "usage/feedback.ts", sym: "line", does: "formats the note" }, { file: "usage/feedback.ts", sym: "startFeedback", does: "delivers it" }],
   },
   {
@@ -67,7 +67,7 @@ export const MORE: Part[] = [
     id: "usage/pills",
     name: "cost pills",
     sub: "only where the user goes looking",
-    lines: ["Every job, todo, artifact and room has one cost, shown as ¢ to $$$$ in a preview or Info, never in a default list; ! at $100 shows anywhere until acknowledged."],
+    lines: ["Every job, todo, file and folder has one cost, shown as ¢ to $$$$ in a preview or Info, never in a default list; ! at $100 shows anywhere until acknowledged."],
     links: [{ file: "usage/cost-items.ts", sym: "costItems", does: "one cost per item" }, { file: "web/src/components/CostPill.tsx", sym: "CostPill", does: "the pill" }],
   },
   {
@@ -82,7 +82,7 @@ export const MORE: Part[] = [
     name: "the Usage thread",
     sub: "tracks, balances, refactors",
     lines: ["Every number is a named view (usage/views.sql) served at /api/q, its rows a tap away; the Usage thread owns cost, bottleneck concentration, traffic balancing, and refactoring PRs.", "At 06:00 each thread past a rule's line gets that rule's reaction by mail (structural cache, mail, hub-concentration, and Copy: waste alerts route to Usage itself); a week later the same measure is taken again."],
-    links: [{ file: "usage/flow.ts", does: "the daily flow reading and its triggers" }, { file: "usage/qcache.ts", sym: "qCached", does: "caches /api/q (today 60 s, past days 1 h)" }, { file: "usage/reactions.ts", sym: "usageOwner", does: "routes structural reactions to Usage instead of the coordinating room" }, { file: "usage/moments-review.ts", sym: "evaluateMomentsReview", does: "checks daily and weekly freshness of named timeline moments" }, { file: "usage/fkit-promote.ts", sym: "rankPromotionCandidates", does: "ranks repeated bash and codemode clusters for fkit promotion" }, { memo: "~/Artifacts/Log/Usage.md" }],
+    links: [{ file: "usage/flow.ts", does: "the daily flow reading and its triggers" }, { file: "usage/qcache.ts", sym: "qCached", does: "caches /api/q (today 60 s, past days 1 h)" }, { file: "usage/reactions.ts", sym: "usageOwner", does: "routes structural reactions to Usage instead of the coordinating folder" }, { file: "usage/moments-review.ts", sym: "evaluateMomentsReview", does: "checks daily and weekly freshness of named timeline moments" }, { file: "usage/fkit-promote.ts", sym: "rankPromotionCandidates", does: "ranks repeated bash and codemode clusters for fkit promotion" }, { memo: "~/Artifacts/Log/Usage.md" }],
   },
   {
     id: "usage/calls",
@@ -156,7 +156,7 @@ export const MORE: Part[] = [
     id: "usage/use",
     name: "use",
     sub: "log_state",
-    lines: ["One line per open, tap, or media watch event (video/audio playback across FileViewer, garments, live blocks and artifacts), read by Usage to see what is used and watched."],
+    lines: ["One line per open, tap, or media watch event (video/audio playback across FileViewer, garments, live blocks and files), read by Usage to see what is used and watched."],
     links: [{ file: "usage/use-api.ts", sym: "handleUse", does: "appends each event" }, { file: "web/src/lib/media-use.ts", sym: "normalizeMediaTarget", does: "normalizes media playback targets and observes embedded players" }, { part: "ui/use" }],
   },
   // ---- The background services ----
@@ -178,7 +178,7 @@ export const MORE: Part[] = [
     id: "services/embed",
     name: "embed origin",
     sub: "isolated frames",
-    lines: ["A separate origin (:4748 locally) serving rendered artifact frames and active media files so untrusted HTML runs without access to the app's origin or cookies."],
+    lines: ["A separate origin (:4748 locally) serving rendered file frames and active media files so untrusted HTML runs without access to the app's origin or cookies."],
     links: [{ file: "server/origin.ts", sym: "embedServe", does: "embed server handler" }],
   },
 ]

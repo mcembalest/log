@@ -26,11 +26,11 @@ const BODIES: Record<Tab, () => React.ReactNode> = {
 }
 
 const orientation: Record<Exclude<Tab, "explorer">, string> = {
-  log: "Log is a multithread system for personal work. Start at Main and browse like a filesystem. Every folder and file has a conversation you can return to.",
-  library: "Library keeps the sources behind a project. A thread checking a claim can go back to the original page.",
+  log: "Start at Main. In Files, each Log file and folder has a thread you can return to.",
+  library: "Library holds ordinary files. Open a supported text file as a Log file to give it a thread and version history.",
   memory: "History keeps what happened. Memory helps each thread bring relevant facts and instructions into its next turn.",
   todos: "A todo records who owns the work. When a decision needs you, your answer returns to that owner.",
-  artifacts: "A room holds related work. An artifact keeps the versions of a document and its own conversation.",
+  artifacts: "A Log folder groups files and other folders. Each has its own thread. Log keeps every file version, even without a linked file on disk.",
   workers: "A thread can send independent jobs to Workers in parallel. The thread receives the results and decides what to use.",
   services: "Background services keep Log running between conversations.",
   usage: "Usage connects recorded model calls and job costs to the threads doing the work.",
@@ -42,9 +42,9 @@ export default function Lessons({ topic }: { topic: Topic }) {
   if (topic === "explorer") return <Lesson />
   const picture = <figure>
     <div className="overflow-hidden rounded-lg border bg-white p-1" tabIndex={0} aria-label="How threads work together">
-      <img src={mapUrl} className="mx-auto block h-auto w-full max-w-[760px]" alt="One human across personal devices reaching Log through the web UI over a private network or through authorized MCP clients; inside Log, chronological thread histories branch from Main into recursive directory-like rooms and file-backed artifact threads paired with honed artifact snapshots, connected by typed mail, while Rex runs single, parallel and dependent workers in a shared layer below the threads and returns each result to the thread that asked" />
+      <img src={mapUrl} className="mx-auto block h-auto w-full max-w-[760px]" alt="Main chat branches into nested folders and versioned Log files. Each has a thread. Threads exchange messages and receive results from workers." />
     </div>
-    <figcaption className="mt-2 text-sm text-muted-foreground">Start at Main and organize work into rooms and artifacts. Every node carries its own conversation, messages cross branches, and temporary workers return results to the thread that asked.</figcaption>
+    <figcaption className="mt-2 text-sm text-muted-foreground">Folders hold Log files and other folders. Each has its own thread. Threads can exchange messages and ask workers for help.</figcaption>
   </figure>
   return <>
     <div className="mb-5 space-y-3">

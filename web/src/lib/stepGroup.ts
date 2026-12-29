@@ -14,10 +14,33 @@ const KINDS: Record<string, Kind> = {
   codemode: { verb: "ran", one: "a script", many: "scripts" },
   tell: { verb: "told", one: "a thread", many: "threads" },
   flag: { verb: "flagged", one: "one thing for the user", many: "things for the user" },
-  artifact: { verb: "updated", one: "an artifact", many: "artifacts" },
+  folderList: { verb: "listed", one: "a folder", many: "folders" },
+  folderCreate: { verb: "created", one: "a folder", many: "folders" },
+  fileCreate: { verb: "created", one: "a file", many: "files" },
+  fileOpen: { verb: "opened", one: "a file", many: "files" },
+  itemUpdate: { verb: "updated", one: "an item", many: "items" },
+  itemRead: { verb: "read", one: "an item", many: "items" },
+  itemMove: { verb: "moved", one: "an item", many: "items" },
+  itemDelete: { verb: "removed", one: "an item", many: "items" },
+  viewUpdate: { verb: "updated", one: "a view", many: "views" },
 }
 
-const kindOf = (t: Call): string => (t.name === "artifact" && (t.artifact?.action === "tell" || t.artifact?.action === "flag") ? t.artifact.action : t.name)
+function kindOf(t: Call): string {
+  if (t.name !== "artifact") return t.name
+  switch (t.artifact?.action) {
+    case "tell": case "flag": return t.artifact.action
+    case "room": return "folderCreate"
+    case "list": return "folderList"
+    case "create": return t.summary.startsWith("open ") ? "fileOpen" : "fileCreate"
+    // A read, rename or move can target either a folder or a file.
+    case "update": return "itemUpdate"
+    case "read": return "itemRead"
+    case "move": return "itemMove"
+    case "delete": return "itemDelete"
+    case "wear": case "panel": return "viewUpdate"
+    default: return t.name
+  }
+}
 
 export function stepGroupLine(tools: Call[]): string {
   const groups = new Map<string, { n: number; files: Set<string> }>()

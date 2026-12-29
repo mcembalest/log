@@ -342,10 +342,10 @@ export function projectLocalGoals(
     const links: BoundaryJumpLink[] = []
     if (c.ownerId) links.push({ kind: "thread", label: c.ownerTitle ?? "Thread", targetId: c.ownerId })
     if (c.artifactId && c.artifactId !== c.ownerId) {
-      links.push({ kind: "artifact", label: "Artifact", targetId: c.artifactId })
+      links.push({ kind: "artifact", label: "File", targetId: c.artifactId })
     }
     if (c.roomId) {
-      links.push({ kind: "room_todos", label: c.roomTitle ?? "Room", targetId: c.roomId })
+      links.push({ kind: "room_todos", label: c.roomTitle ?? "Folder", targetId: c.roomId })
       links.push({ kind: "room_topos", label: "Topos", targetId: c.roomId, hash: `#topos/room/${c.roomId}` })
     }
     if (c.pr?.url) links.push({ kind: "pr", label: `PR #${c.pr.number}`, url: c.pr.url })

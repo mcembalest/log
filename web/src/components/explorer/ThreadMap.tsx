@@ -64,7 +64,7 @@ export function ThreadMap({
   }
 
   const root = data.threads.find((t) => t.home == null)
-  if (!root) return <p>No rooms to show yet.</p>
+  if (!root) return <p>No folders to show yet.</p>
 
   const path = (t: ExplorerThread) => {
     const lineage = [t]
@@ -305,13 +305,13 @@ export function ThreadMap({
           </label>
         </div>
         <p className="border-b pb-2 text-xs text-muted-foreground">
-          Main is the root. Folders are rooms, files are artifacts, each with its own conversation.{" "}
+          Main is the root. Each folder and file in Log has its own thread.{" "}
           <span className="hidden md:inline">Bars show model turns; costs roll up by branch. </span>
           Short-lived workers report back to the thread that started them.
         </p>
         {!hasRuns && <p className="pt-2 text-xs text-muted-foreground">This server does not list structured Worker runs here. Job counts cover legacy jobs only.</p>}
         {q && !matches.length ? (
-          <p className="py-6">No matches. Try a room, file path, document, todo, wait key or memory topic.</p>
+          <p className="py-6">No matches. Try a folder, file path, document, todo, wait key or memory topic.</p>
         ) : (
           <div className="grid gap-4 pt-3 md:grid-cols-[1fr_1fr]">
             <div className="max-h-[36vh] min-w-0 overflow-auto md:max-h-[62vh]">
@@ -325,7 +325,7 @@ export function ThreadMap({
               </div>
               <div className="flex flex-wrap gap-4">
                 <button type="button" className="font-medium text-teal-700 underline underline-offset-4 dark:text-teal-300" onClick={() => openThread(current.id)}>
-                  {current === root ? "Resume Main" : current.room ? "Open room conversation" : "Resume artifact conversation"}
+                  {current === root ? "Resume Main" : current.room ? "Open folder thread" : "Resume file thread"}
                 </button>
                 <button type="button" className="underline underline-offset-4" onClick={() => onTape(current.id)}>
                   Follow in Tape

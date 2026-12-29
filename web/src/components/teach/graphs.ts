@@ -89,7 +89,7 @@ export const labelSize = (e: GEdge) => {
 const log: Graph = {
   id: "log",
   label:
-    "The user asks the main chat, and it answers them. Library, Memory, Todos and Artifacts hang from the main chat; it sets Workers a job only for long or parallel work, and the report comes back to it. UI and Usage cut across all of it.",
+    "The main chat connects to Library, Memory, Todos and Files. Workers handle long or parallel jobs and report back to the thread that asked.",
   // The user's drawing (~/Artifacts/Log/drawing.jpg): the user over the main chat, the organs hanging from it, Workers at the end
   // of its line. UI and Usage cut across everything, so they are the tab's one line, not peers in the graph.
   elk: { "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.spacing.nodeNode": "22" },
@@ -99,7 +99,7 @@ const log: Graph = {
     { id: "ref", name: "Library", topic: "library", p: 2 },
     { id: "memory", name: "Memory", topic: "memory", p: 2 },
     { id: "todos", name: "Todos", topic: "todos", p: 2 },
-    { id: "artifacts", name: "Artifacts", topic: "artifacts", p: 2 },
+    { id: "artifacts", name: "Files", topic: "artifacts", p: 2 },
     { id: "workers", name: "Workers", topic: "workers", p: 3 },
   ],
   edges: [
@@ -298,13 +298,13 @@ const todoLife: Graph = {
 const artifacts: Graph = {
   id: "artifacts",
   label:
-    "The user talks to an artifact's thread, which writes a version into the artifact; every version is kept, v1, v2, v3, and a file in ~/Artifacts can back them. The artifact's home is a room, whose home is the main chat; a flag climbs that tree, up one room at a time.",
+    "Each Log file has a thread and a version history. A file can also link to a copy on disk. A flag travels up the folder tree to Main.",
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "artifacts/max", p: 0 },
     { id: "main", name: "the main chat", part: "log/main", p: 1 },
-    { id: "room", name: "a room", part: "artifacts/room", p: 2 },
-    { id: "room2", name: "another room", part: "artifacts/room", p: 2 },
-    { id: "artifact", name: "an artifact", sees: true, part: "artifacts/artifact", p: 3 },
+    { id: "room", name: "a folder", part: "artifacts/room", p: 2 },
+    { id: "room2", name: "another folder", part: "artifacts/room", p: 2 },
+    { id: "artifact", name: "a Log file", sees: true, part: "artifacts/artifact", p: 3 },
     { id: "thread", name: "its thread", part: "artifacts/thread", p: 3 },
     { id: "versions", name: "v1 · v2 · v3", mono: true, size: SIZE.small, part: "artifacts/doc", p: 4 },
     { id: "file", name: "~/Artifacts", mono: true, size: SIZE.small, part: "artifacts/files", p: 4 },
@@ -314,7 +314,7 @@ const artifacts: Graph = {
     { from: "max", to: "thread", label: "talks", part: "artifacts/max", trip: 1, ev: [{ rel: "data", pin: "server/inputs.ts#userInput", level: "tested", witness: "harness/parallel-intents.test.ts#userInput" }] },
     { from: "thread", to: "artifact", label: "a version", part: "artifacts/versions", trip: 2, ev: [{ rel: "effect", pin: "artifacts/rooms.ts#version", level: "declared" }] },
     { from: "artifact", to: "versions", label: "keeps", part: "artifacts/doc", trip: 3, ev: [{ rel: "data", pin: "artifacts/docs.ts#ArtifactIndex", level: "tested", witness: "artifacts/core.test.ts#ArtifactIndex" }] },
-    { from: "versions", to: "file", label: "a file", dotted: true, both: true, part: "artifacts/file-backed", trip: 4, ev: [{ rel: "effect", pin: "artifacts/filebacked.ts#writeThrough", level: "declared" }, { rel: "data", pin: "artifacts/filebacked.ts#fileInfo", level: "tested", witness: "artifacts/core.test.ts#fileInfo" }] },
+    { from: "versions", to: "file", label: "on disk", dotted: true, both: true, part: "artifacts/file-backed", trip: 4, ev: [{ rel: "effect", pin: "artifacts/filebacked.ts#writeThrough", level: "declared" }, { rel: "data", pin: "artifacts/filebacked.ts#fileInfo", level: "tested", witness: "artifacts/core.test.ts#fileInfo" }] },
     { from: "artifact", to: "room", label: "flags", part: "artifacts/tell", trip: 5, ev: [{ rel: "control", pin: "artifacts/rooms.ts#flagUp", level: "declared" }] },
     // Every room's home climbs to the main chat.
     { from: "room", to: "main", label: "home", part: "artifacts/view", trip: 6, ev: [{ rel: "containment", pin: "artifacts/rooms.ts#roomOf", level: "declared" }] },
@@ -550,7 +550,7 @@ const change: Graph = {
 const note: Graph = {
   id: "note",
   label:
-    "A reader's note: the user shares an artifact, Sync publishes the version they pick, a reader notes a block; the note is kept on Cloudflare, a copy is mailed to the artifact's thread, and Log's view shows it under its block, to resolve.",
+    "A reader can leave a note on a shared version. Log sends the note to the file’s thread and shows it below the relevant block until resolved.",
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "artifacts/max", p: 0 },
     { id: "share", name: "a share", part: "artifacts/share", p: 1 },
@@ -579,7 +579,7 @@ const note: Graph = {
 const servicesIn: Graph = {
   id: "services-in",
   elk: { "elk.layered.crossingMinimization.forceNodeModelOrder": "true", "elk.spacing.nodeNode": "18", "elk.layered.spacing.edgeEdgeBetweenLayers": "4" },
-  label: "Reaching the server: clients connect locally or over a private proxy to log.server (:4747) for the app and API, while embedded artifact frames load from the isolated embed origin (:4748).",
+  label: "Clients connect to Log locally or through a private proxy on port 4747. Embedded Log files load from a separate origin on port 4748.",
   nodes: [
     { id: "max", name: "User", sees: true, size: SIZE.max, part: "log/max", p: 0 },
     { id: "tailnet", name: "private proxy", mono: true, part: "services/tailnet", p: 1 },

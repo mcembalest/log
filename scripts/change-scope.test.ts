@@ -38,10 +38,10 @@ describe("change scope policy", () => {
 
 	const FULL: Record<string, string[]> = {
 		"docs generator code": ["scripts/build-docs.ts", "scripts/docs/theme.ts", "scripts/docs/inputs.ts", "scripts/docs/client.js", "scripts/docs/style.css", "scripts/docs/dev.mjs"],
-		"code the docs are generated from": ["web/src/lib/visual-tokens.ts", "web/src/components/teach/graphs.ts", "web/src/components/teach/scene.ts", "web/src/components/teach/thread-map-phone.svg", "web/src/index.css", "server/config.ts", "harness/model-catalog.ts", "log.ts", "docs/.hidden.md"],
+		"code the docs are generated from": ["web/src/App.tsx", "web/src/components/teach/lessons.tsx", "usage/audit/lib.ts", "web/src/lib/visual-tokens.ts", "web/src/components/teach/graphs.ts", "web/src/components/teach/scene.ts", "web/src/components/teach/thread-map-phone.svg", "web/src/index.css", "server/config.ts", "harness/model-catalog.ts", "log.ts", "docs/.hidden.md"],
 		"CI or tooling": ["scripts/check-public.sh", "scripts/change-scope.ts", "scripts/fast-edit.ts", "scripts/devloop-trace.ts", ".github/dependabot.yml"],
 		"protected path": [".github/workflows/public.yml", "package.json", "bun.lock", "web/package.json", "web/bun.lock", "scripts/deploy.ts", "server/mcp-edge.ts", "server/auth.ts", "edge/tsnet-mcp/main.go"],
-		"outside the docs allowlist": ["web/src/App.tsx", "web/src/components/teach/lessons.tsx", "docs/mcp-gateway.example.json", "docs/sub/page.md", "readme.md", "docs/README.md.ts", ".gitignore", "server/README.md"],
+		"outside the docs allowlist": ["docs/mcp-gateway.example.json", "docs/sub/page.md", "readme.md", "docs/README.md.ts", ".gitignore", "server/README.md"],
 	};
 	for (const [why, paths] of Object.entries(FULL))
 		test(`full: ${why}`, () => {
@@ -200,7 +200,8 @@ describe("change scope over real git history", () => {
 	test("check-public.sh auto lands real docs edits on the fast path and everything else on the full one", (t) => {
 		const { dir, repo, base } = repoCopy();
 		t.after(() => rmSync(dir, { recursive: true, force: true }));
-		// Real docs checks; package installs, web builds and full-suite steps are only recorded.
+		// Reuse the locked compiler in this throwaway checkout. Installs and web builds here are stubs.
+		symlinkSync(join(ROOT, "web/node_modules"), join(repo, "web/node_modules"), "dir");
 		const bin = join(dir, "bin");
 		const log = join(dir, "steps.log");
 		mkdirSync(bin);

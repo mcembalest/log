@@ -228,8 +228,8 @@ export const OBJECTIVE_RECIPES: readonly ObjectiveRecipe[] = [
   },
   {
     id: "artifacts",
-    label: "Artifact Focus",
-    summary: "Generous document & thread split inside Artifacts / Files",
+    label: "File focus",
+    summary: "More space for the document and thread in Files",
     spec: {
       weights: { readingComfort: 1.2, boardThroughput: 0.7, mobileErgonomics: 0.9, overflowSafety: 1.5, informationDensity: 0.7 },
       focusSurface: "artifacts",

@@ -277,7 +277,7 @@ export function ArtifactsColumns({
   }, [path, columns])
 
   if (!list.length && !rooms.some((r) => r.home != null)) {
-    return <div className="px-4 py-12 text-center text-note text-muted-foreground">No artifacts yet. Ask log for a page, a diagram or a document, or open a file as one.</div>
+    return <div className="px-4 py-12 text-center text-note text-muted-foreground">No Log files yet. Ask Log to create a document, diagram or page, or open a text file from Library as a Log file.</div>
   }
 
   // ---- Mobile: single-column drill-down with breadcrumb bar ----
@@ -336,8 +336,8 @@ export function ArtifactsColumns({
               <Button
                 variant="ghost"
                 size="icon-xs"
-                title="New room"
-                aria-label="New room"
+                title="New folder"
+                aria-label="New folder"
                 onClick={() => setPending({ m: { kind: "room", item: rootRoom }, what: "room" })}
                 className="shrink-0 text-muted-foreground"
               >
@@ -350,11 +350,11 @@ export function ArtifactsColumns({
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain py-1">
           {currentCol.members.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-4 py-12 text-center text-xs text-muted-foreground">
-              <span>Empty room</span>
+              <span>Empty folder</span>
               {currentRoom && (
                 <Button variant="outline" size="sm" onClick={() => setPending({ m: { kind: "room", item: currentRoom }, what: "room" })}>
                   <FolderPlus className="size-3.5" />
-                  New room here
+                  New folder here
                 </Button>
               )}
             </div>
@@ -422,7 +422,7 @@ export function ArtifactsColumns({
                   {/* Column header */}
                   <div className="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-border/60 bg-muted/20 px-2.5">
                     <span className="truncate text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                      {col.room ? col.room.title : "Rooms"}
+                      {col.room ? col.room.title : "Folders"}
                     </span>
                     <div className="flex shrink-0 items-center gap-0.5">
                       {col.room ? (
@@ -432,8 +432,8 @@ export function ArtifactsColumns({
                           <Button
                             variant="ghost"
                             size="icon-xs"
-                            title="New room"
-                            aria-label="New room"
+                            title="New folder"
+                            aria-label="New folder"
                             onClick={() => setPending({ m: { kind: "room", item: rootRoom }, what: "room" })}
                             className="size-6 rounded text-muted-foreground hover:text-foreground"
                           >
@@ -451,12 +451,12 @@ export function ArtifactsColumns({
                         <span>Empty</span>
                         {col.room && (
                           <Button variant="ghost" size="xs" onClick={() => setPending({ m: { kind: "room", item: col.room! }, what: "room" })}>
-                            New room
+                            New folder
                           </Button>
                         )}
                       </div>
                     ) : (
-                      <ul className="flex flex-col gap-0.5" role="listbox" aria-label={col.room ? col.room.title : "Rooms"}>
+                      <ul className="flex flex-col gap-0.5" role="listbox" aria-label={col.room ? col.room.title : "Folders"}>
                         {col.members.map((m) => {
                           const isPicked = m.item.id === pickedId
                           const isActive = isPicked && isActiveCol
@@ -575,7 +575,7 @@ export function ArtifactsColumns({
           />
         ) : (
           <div className="flex min-h-0 flex-1 items-center justify-center text-xs text-muted-foreground">
-            Select a room or artifact to open its live thread and document here.
+            Select a file to see its versions and thread, or a folder to see its contents and thread.
           </div>
         )}
       </div>
@@ -630,7 +630,7 @@ export function ArtifactsColumns({
           )}
           <button
             onClick={() => openFile("~/Artifacts")}
-            title="Browse raw ~/Artifacts folder on disk"
+            title="Browse ~/Artifacts on disk"
             className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <HardDrive className="size-3" />
@@ -727,14 +727,14 @@ function LiveWorkspace({
                     mode === m ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {m}
+                  {m === "artifact" ? "File" : m}
                 </button>
               ))}
             </div>
           )}
           {isArt && selected.item.path && (
             <Button variant="ghost" size="xs" onClick={() => openFile(selected.item.path!)} className="hidden h-6.5 px-2 text-[11px] text-muted-foreground xl:inline-flex">
-              Raw file
+              Disk file
             </Button>
           )}
           <Button

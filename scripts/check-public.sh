@@ -11,7 +11,15 @@ state=$(mktemp -d)
 trap 'rm -rf "$state"' EXIT
 export LOG_HOME="$state"
 
+# Docs use the web lockfile's stable TypeScript API even on the prose-only path.
+prepare_docs() {
+	if [ ! -f web/node_modules/typescript/lib/typescript.js ] || [ ! -f web/node_modules/@types/react/index.d.ts ]; then
+		(cd web && bun install --frozen-lockfile --ignore-scripts)
+	fi
+}
+
 run_docs_web() {
+	prepare_docs
 	bun run docs:check
 	bun run test:inventory
 	bun install --frozen-lockfile --ignore-scripts
@@ -49,6 +57,7 @@ run_bun_tests() {
 }
 
 run_all() {
+	prepare_docs
 	bun run docs:check
 	bun run test:inventory
 	bun install --frozen-lockfile --ignore-scripts
@@ -74,6 +83,7 @@ run_all() {
 }
 
 run_docs_prose() {
+	prepare_docs
 	bun run docs:check
 	bun run test:inventory
 	bun test scripts/docs/

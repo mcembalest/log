@@ -18,7 +18,7 @@ export * from "./todos-goals.ts"
 export type CatalogArtifactLike = { id: number; title: string; room?: number | null; type?: string; updatedAt?: number }
 export type CatalogRoomLike = { id: number; title: string; room?: number | null; updatedAt?: number }
 
-export type SystemLaneId = "your_move" | "in_motion" | "ready_for_review" | "interior"
+export type SystemLaneId = import("../../../todos/boundary-lane.ts").BoundaryLane
 export type RoomLaneId = "shipped" | "your_review" | "queued" | "pruned"
 export type BoundaryLaneId = SystemLaneId | RoomLaneId
 
@@ -687,7 +687,7 @@ export function normalizeRoomBoundary(raw: unknown, fallbackRoomId: number): Roo
 
   const roomRaw = isRecord(raw.room) ? raw.room : {}
   const id = num(roomRaw.id) ?? fallbackRoomId
-  const title = str(roomRaw.title) ?? `Room ${id}`
+  const title = str(roomRaw.title) ?? `Folder ${id}`
   const ancestors = asArray<unknown>(roomRaw.ancestors)
     .map((a) => (isRecord(a) && num(a.id) != null && str(a.title) ? { id: num(a.id)!, title: str(a.title)! } : null))
     .filter((a): a is { id: number; title: string } => a !== null)

@@ -139,8 +139,8 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
     const q = wsQuery.trim().toLowerCase()
     const roomRows = rooms
       .filter((r) => r.home != null)
-      .map((r) => ({ id: r.id, title: r.title || `Room ${r.id}`, kind: "room" as const }))
-    const artRows = artifacts.map((a) => ({ id: a.id, title: a.title || `Artifact ${a.id}`, kind: "artifact" as const }))
+      .map((r) => ({ id: r.id, title: r.title || `Folder ${r.id}`, kind: "room" as const }))
+    const artRows = artifacts.map((a) => ({ id: a.id, title: a.title || `File ${a.id}`, kind: "artifact" as const }))
     const all = [...roomRows, ...artRows]
     const filtered = q ? all.filter((x) => x.title.toLowerCase().includes(q) || String(x.id).includes(q)) : all
     return filtered.slice(0, 18)
@@ -527,7 +527,7 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
               className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline-offset-4 hover:underline"
             >
               <Plus className="size-3.5" />
-              {addOpen ? "Hide custom add" : "Pin room, artifact, or link"}
+              {addOpen ? "Hide custom add" : "Pin a folder, file or link"}
             </button>
           </div>
 
@@ -541,7 +541,7 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
                   className="h-7 px-2.5 text-xs"
                   onClick={() => setAddTab("workspace")}
                 >
-                  Rooms &amp; Artifacts
+                  Folders &amp; Files
                 </Button>
                 <Button
                   type="button"
@@ -559,12 +559,12 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
                   <Input
                     value={wsQuery}
                     onChange={(e) => setWsQuery(e.target.value)}
-                    placeholder="Filter rooms or artifacts by name or ID…"
+                    placeholder="Filter folders or files by name or ID…"
                     className="h-8 text-xs"
                   />
                   <div className="max-h-36 overflow-y-auto divide-y divide-border/60 rounded-md border border-border bg-background">
                     {workspaceHits.length === 0 ? (
-                      <p className="px-2.5 py-2 text-xs text-muted-foreground">No matching rooms or artifacts.</p>
+                      <p className="px-2.5 py-2 text-xs text-muted-foreground">No matching folders or files.</p>
                     ) : (
                       workspaceHits.map((entry) => {
                         const pinned = draft.some(

@@ -59,10 +59,13 @@ describe("scripts/fast-edit.ts eligibility guard", () => {
 	test("fast-tracks tiny reversible web UI edits", () => {
 		const r = classifyFastTrack(["web/src/components/ToposShell.tsx"], 24);
 		assert.equal(r.eligible, true);
-		assert.equal(r.kind, "docs"); // grounded docs input too
+		assert.equal(r.kind, "web"); // grounded docs input still needs runtime checks
 		const r2 = classifyFastTrack(["web/src/components/App.tsx"], 24);
 		assert.equal(r2.eligible, true);
 		assert.equal(r2.kind, "web");
+		assert.equal(classifyFastTrack(["web/src/components/App.tsx", "docs/index.html"], 24).kind, "web");
+		assert.equal(classifyFastTrack(["server/listeners.ts", "docs/index.html"], 24).kind, "server");
+		assert.equal(classifyFastTrack(["web/src/components/App.tsx", "server/listeners.ts"], 24).kind, "mixed");
 	});
 
 	test("refuses fast-track for protected CI, auth, edge, lockfile, or oversized changes", () => {

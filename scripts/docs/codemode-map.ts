@@ -723,7 +723,7 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 
 	const out: string[] = [
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="log-circuit" role="img" aria-labelledby="cm-title cm-desc">`,
-		`<title id="cm-title">A closer look at one room, and an artifact being made in it</title>`,
+		`<title id="cm-title">A closer look at one folder and a file being developed in it</title>`,
 		`<desc id="cm-desc">${esc(DESCRIPTION)}</desc>`,
 		`<style>${style}</style>`,
 		`<rect x="0.75" y="0.75" width="${W - 1.5}" height="${H - 1.5}" rx="16" fill="${c("log")}" stroke="${c("logLine")}" stroke-width="1.35"/>`,
@@ -757,11 +757,11 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	// 4. The room, and what is in it
 	out.push(`<g data-place="room"><rect x="${ROOM.x}" y="${ROOM.y}" width="${ROOM.w}" height="${n1(roomBottom - ROOM.y)}" rx="14" fill="${c("room")}" stroke="${c("outline")}" stroke-width="1.4"/>`);
 	out.push(tab(ROOM.x, ROOM.y, ROOM.w, TAB_H, 14, "roomTab", "roomLine"), `<rect x="${ROOM.x}" y="${ROOM.y}" width="${ROOM.w}" height="${n1(roomBottom - ROOM.y)}" rx="14" fill="none" stroke="${c("outline")}" stroke-width="1.4"/>`);
-	out.push(folder(ROOM.x + 15, ROOM.y + 6.5), word("Room", ROOM.x + 41, ROOM.y + 17, 12.5, c("ink"), 'font-weight="650"'));
+	out.push(folder(ROOM.x + 15, ROOM.y + 6.5), word("Folder", ROOM.x + 41, ROOM.y + 17, 12.5, c("ink"), 'font-weight="650"'));
 	// Its own thread
 	const sub = { x: COL.x, y: told + 40, w: COL.w, h: 236 };
 	out.push(`<path d="M${line} ${rootY + 12}V${n1(roomBottom - 12)}" stroke="${c("roomTime")}" stroke-width="2" stroke-linecap="round"/>`);
-	out.push(roomMark(line, rootY), word("Room thread", COL.x, rootY + 34, 10.4, c("ink"), 'font-weight="600"'));
+	out.push(roomMark(line, rootY), word("Folder thread", COL.x, rootY + 34, 10.4, c("ink"), 'font-weight="600"'));
 	out.push(turn(line, rootY + 26, true, 52, 15), turn(line, told - 9, false, 54, 18));
 	out.push(turns(line, sub.y + sub.h + 12, roomBottom - 14, 36, [52, 46, 54], [54, 48], [15, 20]));
 
@@ -781,7 +781,7 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	out.push(`<g data-place="artifact"><rect x="${OPEN.x}" y="${OPEN.y}" width="${OPEN.w}" height="${openBottom - OPEN.y}" rx="12" fill="${c("surface")}" stroke="${c("outline")}" stroke-width="1.4"/>`);
 	out.push(`<path d="M${SPLIT} ${OPEN.y + TAB_H}V${openBottom}H${OPEN.x + OPEN.w - 12}q12 0 12 -12V${OPEN.y + TAB_H}Z" fill="${c("room")}"/>`);
 	out.push(tab(OPEN.x, OPEN.y, OPEN.w, TAB_H, 12, "windowBar", "windowLine"), `<path d="M${SPLIT} ${OPEN.y}V${openBottom}" stroke="${c("windowLine")}"/><rect x="${OPEN.x}" y="${OPEN.y}" width="${OPEN.w}" height="${openBottom - OPEN.y}" rx="12" fill="none" stroke="${c("outline")}" stroke-width="1.4"/>`);
-	out.push(docMark(OPEN.x + 20, OPEN.y + 5), word("Artifact thread", OPEN.x + 34, OPEN.y + 16.6, 12, c("ink"), 'font-weight="650"'), word("Artifact", PANE.x, OPEN.y + 16.6, 12, c("ink"), 'font-weight="650"'));
+	out.push(docMark(OPEN.x + 20, OPEN.y + 5), word("File thread", OPEN.x + 34, OPEN.y + 16.6, 12, c("ink"), 'font-weight="650"'), word("File", PANE.x, OPEN.y + 16.6, 12, c("ink"), 'font-weight="650"'));
 	// The version switcher, at the newest
 	const vs = FORMS.map((_, i) => i + 1);
 	const sw = PANE.x + PANE.w - vs.length * 28;
@@ -827,9 +827,9 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 }
 
 const DESCRIPTION =
-	"The headline diagram, small, with a box around one room and Main chat beside it; the rest is that box enlarged. " +
-	"The room holds its own thread, a smaller room with an artifact thread of its own, and one artifact open, its thread on the left and its versions on the right. " +
-	"The artifact is drawn four times, in a richer form each time: v1, an outline with a place left for its data; v2, the data in a table; v3, a chart of it with controls, every point checked and the unsure ones ringed; v4, a fitted curve, a schematic, a grid and a full table. " +
+	"The headline diagram, small, with a box around one folder and Main chat beside it; the rest is that box enlarged. " +
+	"The folder holds its own thread, a smaller folder with a file thread of its own, and one open file, its thread on the left and its versions on the right. " +
+	"The file is drawn four times, in a richer form each time: v1, an outline with a place left for its data; v2, the data in a table; v3, a chart of it with controls, every point checked and the unsure ones ringed; v4, a fitted curve, a schematic, a grid and a full table. " +
 	"Its thread has three short scripts, each beside its circuit. The first reads entries from the log and files in parallel, and writes v2. " +
 	"The second classifies every part on three questions, sends only the unsure few to a second model, and writes v3. " +
 	"The third reads v3, makes a recursive call whose children run circuits of their own, and writes v4.";
