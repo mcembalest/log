@@ -3,14 +3,16 @@
 //   "passive" nobody's model runs, however the job ended. The record (jobs/<id>.json) and a blackboard receipt say so,
 //             and the receipt marks an end that needs attention. The sender has to look.
 //   "waiter"  a parked await_signal({kind:"job"}) is the notice; wake the owner only if it had none parked.
+//   "fail"    a routine end (DONE, VERIFIED) leaves only the blackboard receipt. Any other end (FAILED, ASKING,
+//             STOPPED, ...) wakes the owner like "wake": only what needs attention costs a turn.
 // Every path signals the job's parked waiters. When the owner's own waiter took the news its script resumes, so it gets
 // no second turn, whatever the intent. Another thread's waiter doesn't count for an owner.
 //
 // A retry of the same settle reuses durable waiter delivery evidence, the receipt, or the wake's requestId.
 import { publish, query } from "../server/blackboard.ts";
 
-export type JobNotify = "wake" | "passive" | "waiter";
-export const JOB_NOTIFY = ["wake", "passive", "waiter"] as const satisfies readonly JobNotify[];
+export type JobNotify = "wake" | "passive" | "waiter" | "fail";
+export const JOB_NOTIFY = ["wake", "passive", "waiter", "fail"] as const satisfies readonly JobNotify[];
 export const parseNotify = (v: unknown): JobNotify | undefined => {
 	if (v === undefined || v === null || v === "") return undefined;
 	if (JOB_NOTIFY.includes(v as JobNotify)) return v as JobNotify;
@@ -24,6 +26,7 @@ export type JobNoticeJob = { id: string; name: string; outcome: string; result?:
 // `resumed`: the owner's parked waiter took this settle. `quiet` is the night-routine rule for jobs without an owner.
 export const planJobNotice = (job: JobNoticeJob, o: { resumed: boolean; quiet: boolean }): "wake" | "receipt" => {
 	if (job.notify === "passive" || o.resumed) return "receipt";
+	if (job.notify === "fail") return ROUTINE_OUTCOMES.has(job.outcome) ? "receipt" : "wake";
 	return !job.notify && !job.from && o.quiet && ROUTINE_OUTCOMES.has(job.outcome) ? "receipt" : "wake";
 };
 

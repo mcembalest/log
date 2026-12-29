@@ -67,11 +67,12 @@ The usual worker rules decide when it starts: upstream jobs, memory, disk, model
 
 Retry a lost reply with the same nonce and arguments to get the same job. The same nonce with other arguments is a conflict, and so is a second job for a todo that already has one in flight, unless it waits for that job or sets `parallel`. Refusals read `denied: reason` or `conflict: reason`.
 
-`notify` says whether the job's end starts a turn in its thread, so `wake` and `waiter` need a thread. It is part of what the nonce names, so changing it is a conflict.
+`notify` says whether the job's end starts a turn in its thread, so `wake`, `waiter` and `fail` need a thread. It is part of what the nonce names, so changing it is a conflict.
 
 - `passive` (default): no model runs, however the job ends. A job that failed or is asking waits for you to look.
 - `wake`: the thread gets the result and runs a turn.
 - `waiter`: a script in that thread parked on `await_signal` for this job resumes. If none is parked, the thread wakes.
+- `fail`: a job that ends DONE or VERIFIED leaves only its receipt. Any other end (failed, asking, stopped) wakes the thread.
 
 A thread whose own parked script took the result isn't woken as well. If the thread is gone, nobody else is woken for it. Jobs that threads start themselves (`rexcel run`) wake their thread unless started with `--notify`.
 

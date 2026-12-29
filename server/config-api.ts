@@ -380,6 +380,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 				identity,
 				activeSchemeId: identity.preset,
 				schemes,
+				organigram: conf("visual.organigram", o.home),
 				css: renderVisualCss(identity, { scope: "root", schemes }),
 				surfaceCss: renderVisualCss(identity, { scope: "surface" }),
 				hostCss: renderVisualCss(identity, { scope: "host", schemes }),

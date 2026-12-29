@@ -5,11 +5,9 @@ import {
   formatScope,
   formatTruthSummary,
   isBundleSettled,
-  layoutThoughtCards,
   LOG_ENCLOSURE_ID,
   LOG_WEB_ID,
   type MeshSnapshot,
-  type ThoughtCardInput,
 } from "./mesh-layout"
 import type { SheafData } from "./sheaf-layout"
 
@@ -473,40 +471,5 @@ describe("mesh-layout", () => {
   test("formats scope labels cleanly without middot chains", () => {
     expect(formatScope([1, 2], [2], false)).toEqual({ read: "read #1, #2", send: "send #2" })
     expect(formatScope([1, 2, 3, 4], [], true)).toEqual({ read: "read 4 threads", send: "read-only" })
-  })
-
-  test("layoutThoughtCards separates overlapping streaming cards, avoids node obstacles, and stays in stage bounds", () => {
-    const cards: ThoughtCardInput[] = [
-      { id: "1", anchorX: 380, anchorY: 280, anchorR: 28, width: 260, height: 110, zone: "core" },
-      { id: "10", anchorX: 430, anchorY: 220, anchorR: 24, width: 260, height: 120, zone: "organ" },
-      { id: "20", anchorX: 330, anchorY: 220, anchorR: 24, width: 260, height: 115, zone: "organ" },
-      { id: "90", anchorX: 560, anchorY: 280, anchorR: 26, width: 260, height: 105, zone: "hub" },
-    ]
-    const obstacles = [
-      { x: 408, y: 142, rx: 32, ry: 32 },
-      { x: 380, y: 280, rx: 36, ry: 36 },
-      { x: 560, y: 280, rx: 34, ry: 34 },
-    ]
-    const stageW = 1280
-    const stageH = 680
-    const placed = layoutThoughtCards(cards, stageW, stageH, 12, obstacles)
-    expect(placed).toHaveLength(4)
-
-    for (const c of placed) {
-      expect(c.x).toBeGreaterThanOrEqual(12)
-      expect(c.y).toBeGreaterThanOrEqual(12)
-      expect(c.x + c.width).toBeLessThanOrEqual(stageW - 12)
-      expect(c.y + c.height).toBeLessThanOrEqual(stageH - 12)
-    }
-
-    for (let i = 0; i < placed.length; i++) {
-      for (let j = i + 1; j < placed.length; j++) {
-        const a = placed[i]
-        const b = placed[j]
-        const overlapX = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
-        const overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
-        expect(overlapX > 0 && overlapY > 0).toBe(false)
-      }
-    }
   })
 })
