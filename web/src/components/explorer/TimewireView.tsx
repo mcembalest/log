@@ -20,6 +20,7 @@ import {
   type DayLinkEntry,
   type HitPoint,
 } from "@/components/explorer/timewire-canvas"
+import { useTimewireData } from "@/components/explorer/timewire-data"
 import { TimewireDrilldown } from "@/components/explorer/TimewireDrilldown"
 import {
   buildBondsByDay,
@@ -33,7 +34,6 @@ import {
   SHIELD_COLOR_LIGHT,
   type DayBond,
   type PlacedFiber,
-  type TimewireData,
   type TimewireLink,
 } from "@/components/explorer/timewire-model"
 import { MAIN } from "@/lib/instance"
@@ -47,9 +47,6 @@ export type SharedTimeFocus = {
 
 type SlicePreset = "whole" | "14" | "3"
 
-const TIMEWIRE_CACHE_TTL_MS = 30_000
-let cachedTimewire: { data: TimewireData; at: number } | null = null
-
 const openThreadOrMain = (id: number, root = MAIN) => {
   if (id === root || id === MAIN) closeAll()
   else openArtifact(id)
@@ -61,46 +58,6 @@ function prefersReducedMotion(): boolean {
     document.documentElement.hasAttribute("data-reduce-motion") ||
     window.matchMedia("(prefers-reduced-motion: reduce)").matches
   )
-}
-
-function useTimewireData(nonce: number) {
-  const [data, setData] = useState<TimewireData | null>(() => cachedTimewire?.data ?? null)
-  const [loading, setLoading] = useState(!cachedTimewire)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    const fresh = nonce > 0
-    if (!fresh && cachedTimewire && Date.now() - cachedTimewire.at < TIMEWIRE_CACHE_TTL_MS) {
-      setData(cachedTimewire.data)
-      setLoading(false)
-      return
-    }
-    const ctrl = new AbortController()
-    setLoading(true)
-    setError(null)
-    fetch(fresh ? "/api/explorer/timewire?fresh=1" : "/api/explorer/timewire", { signal: ctrl.signal })
-      .then(async (res) => {
-        if (!res.ok) {
-          const msg = await res.text().catch(() => "")
-          throw new Error(msg || `HTTP ${res.status}`)
-        }
-        return (await res.json()) as TimewireData
-      })
-      .then((json) => {
-        if (ctrl.signal.aborted) return
-        cachedTimewire = { data: json, at: Date.now() }
-        setData(json)
-        setLoading(false)
-      })
-      .catch((err) => {
-        if (ctrl.signal.aborted) return
-        setError(err instanceof Error ? err.message : String(err))
-        setLoading(false)
-      })
-    return () => ctrl.abort()
-  }, [nonce])
-
-  return { data, loading, error }
 }
 
 export function TimewireView({

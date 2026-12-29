@@ -42,6 +42,7 @@ export function TimeBrushBar({
   window: win,
   bins,
   warp,
+  daily = false,
   lod,
   hydrating = false,
   onChange,
@@ -54,6 +55,8 @@ export function TimeBrushBar({
   window: TimeWindow
   bins: ActivityBin[]
   warp: number
+  /** Daily counts have one bar per day and no time squeeze. */
+  daily?: boolean
   lod?: TimeWindowLod
   hydrating?: boolean
   onChange: (next: TimeWindow) => void
@@ -250,7 +253,7 @@ export function TimeBrushBar({
         </div>
 
         {/* Continuous Linear ↔ Flex squeeze slider (fixed-width labels so the range track never shifts under the pointer) */}
-        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5" data-time-warp-control>
+        <div className={cn("flex shrink-0 items-center gap-1 sm:gap-1.5", daily && "hidden")} data-time-warp-control>
           <button
             type="button"
             onClick={() => {

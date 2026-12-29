@@ -1,0 +1,40 @@
+/* Daily Timeweave: ink first, colour only for rooms. Each room group sets --room-light and --room-dark. */
+.tw-days {
+  --tw-surface: var(--surface, var(--background));
+  --tw-ink: var(--fg, var(--foreground));
+  --tw-soft: var(--muted-foreground);
+  --tw-axis: color-mix(in oklab, var(--tw-ink) 28%, var(--tw-surface));
+  --tw-wash: color-mix(in oklab, var(--tw-ink) 9%, transparent);
+  background: var(--tw-surface);
+  color: var(--tw-ink);
+  font-variant-numeric: tabular-nums;
+}
+.tw-days [data-room-hue] { --room: var(--room-light); }
+.dark .tw-days [data-room-hue] { --room: var(--room-dark); }
+.tw-days svg { display: block; user-select: none; -webkit-user-select: none; }
+.tw-days text { font-size: 10.5px; fill: var(--tw-ink); }
+.tw-days text.soft { font-size: 10px; fill: var(--tw-soft); }
+.tw-days text.strong { font-weight: 600; }
+.tw-days text.halo { font-weight: 600; paint-order: stroke; stroke: var(--tw-surface); stroke-width: 3.5px; stroke-linejoin: round; }
+.tw-days .axis { stroke: var(--tw-axis); stroke-width: 1; fill: none; }
+.tw-days .bars { stroke: var(--tw-ink); fill: none; }
+.tw-days .under { fill: var(--tw-surface); }
+.tw-days .area { fill: var(--room); fill-opacity: 0.36; }
+.tw-days .ridge { stroke: var(--room); stroke-width: 1; stroke-linejoin: round; fill: none; }
+.tw-days .room-mark { fill: var(--room); }
+.tw-days .wash { fill: var(--tw-wash); }
+.tw-days .cross { stroke: var(--tw-ink); stroke-width: 1; fill: none; }
+.tw-days .weft { stroke: var(--tw-ink); stroke-width: 0.7; stroke-opacity: 0.16; fill: none; }
+.tw-days .weft-on { stroke: var(--tw-ink); stroke-width: 0.9; fill: none; }
+.tw-days .weft-end { fill: var(--tw-ink); }
+.tw-days .name-back { fill: var(--tw-surface); }
+.tw-days .thumb { stroke: var(--tw-ink); stroke-width: 3; stroke-linecap: round; }
+.tw-days .scrub { position: absolute; touch-action: none; outline: none; border-radius: 3px; cursor: ew-resize; }
+.tw-days .scrub[aria-orientation="vertical"] { cursor: ns-resize; }
+.tw-days .scrub:focus-visible { box-shadow: inset 0 0 0 2px var(--tw-ink); }
+.tw-days .rail-line { position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--tw-axis); }
+.tw-days .rail-thumb { position: absolute; left: 50%; width: 4px; margin-left: -2px; border-radius: 2px; background: var(--tw-ink); }
+@media (forced-colors: active) {
+  .tw-days .ridge { stroke: CanvasText; }
+  .tw-days .room-mark { fill: CanvasText; }
+}

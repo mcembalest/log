@@ -17,10 +17,15 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BrandMarkSvg } from "@/components/BrandMarks"
 import { openThread } from "@/components/explorer/types"
 import { SheafDetailBar, type SheafTarget } from "@/components/explorer/SheafDetailBar"
+import { SheafLegendBar } from "@/components/explorer/SheafLegendBar"
+import { TimeweaveDays } from "@/components/explorer/TimeweaveDays"
+import { TimeweaveQueryBar } from "@/components/explorer/TimeweaveQueryBar"
+import { dailyBins, DAY_MS, isLongWindow, wantsDetailSlice } from "@/components/explorer/timeweave-days"
+import { useTimewireData } from "@/components/explorer/timewire-data"
+import { useRoomParam } from "@/components/explorer/use-room-param"
 import type { SharedTimeFocus } from "@/components/explorer/TimewireView"
 import {
   buildSheafLayout,
-  STATE_META,
   trunc,
   TRUTH_META,
   useExplorerBounds,
@@ -35,7 +40,6 @@ import {
   classifyTimelineWheel,
   parseSheafSpan,
   parseTimelineQuery,
-  removeQueryChip,
   selectActivityHistogram,
   sheafSpanDurationMs,
   slideTimeWindow,
@@ -51,14 +55,6 @@ import "@/components/explorer/mesh-styles.css"
 import { openModal } from "@/lib/modals"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
-
-const QUICK_FILTERS: { label: string; key: string; value: string }[] = [
-  { label: "Request", key: "kind", value: "request" },
-  { label: "Support", key: "kind", value: "support" },
-  { label: "Workers", key: "has", value: "workers" },
-  { label: "ChatGPT", key: "app", value: "chatgpt" },
-  { label: "Claude", key: "app", value: "claude" },
-]
 
 const localIsoDay = (ms: number): string => {
   const dt = new Date(ms)
@@ -141,10 +137,11 @@ export function SheafView({
     },
     [setSavedWarp],
   )
+  const [roomId, clearRoom] = useRoomParam()
   const subDayMs = sheafSpanDurationMs(span)
   const days = span === "all" ? 90 : subDayMs != null ? 1 : Number(span)
 
-  const { bounds: globalBounds, loading: boundsLoading, failed: boundsFailed } = useExplorerBounds(nonce, null, span === "all")
+  const { bounds: globalBounds, loading: boundsLoading, failed: boundsFailed } = useExplorerBounds(nonce, roomId, span === "all")
   const subDayRange = useMemo<TimeWindow | null>(() => {
     if (subDayMs == null) return null
     const end = Math.round(Date.now() / 15_000) * 15_000
@@ -155,10 +152,23 @@ export function SheafView({
     [span, globalBounds],
   )
   const baseRange = subDayRange ?? allRange
-  const baseEnabled = span !== "all" || Boolean(allRange) || boundsFailed
-  const { data: baseData, loading: baseLoading, failed } = useSheaf(days, nonce, null, baseRange, baseEnabled)
-  const { data: sliceData, loading: sliceLoading } = useSheaf(days, 0, null, hydratedRange, Boolean(hydratedRange), true)
-  const loading = baseLoading || (span === "all" && boundsLoading && !baseData)
+  // Spans over 7 days draw daily counts; event detail loads only once a short window is brushed inside them.
+  const longRange = useMemo<TimeWindow | null>(() => {
+    if (span === "all") return isLongWindow(allRange) ? allRange : null
+    if (subDayMs != null || days <= 7) return null
+    const end = Math.round(Date.now() / 15_000) * 15_000
+    return { start: end - days * DAY_MS, end }
+  }, [span, allRange, subDayMs, days, nonce])
+  const detailWanted = !longRange || (timeWindow != null && !isLongWindow(timeWindow))
+  const baseEnabled = detailWanted && (span !== "all" || Boolean(allRange) || boundsFailed)
+  const { data: baseData, loading: baseLoading, failed, notFound } = useSheaf(days, nonce, roomId, baseRange, baseEnabled)
+  const { data: sliceData, loading: sliceLoading } = useSheaf(days, 0, roomId, hydratedRange, Boolean(hydratedRange), true)
+  const daily = useTimewireData(nonce, roomId, Boolean(longRange))
+  const roomTitle = roomId != null ? daily.data?.scope.title : undefined
+  useEffect(() => {
+    if (notFound || daily.missingRoom) clearRoom()
+  }, [notFound, daily.missingRoom, clearRoom])
+  const loading = (longRange ? daily.loading : false) || baseLoading || (span === "all" && boundsLoading && !baseData)
 
   const data = useMemo(() => {
     if (
@@ -168,13 +178,15 @@ export function SheafView({
       timeWindow.start >= sliceData.since - 60_000 &&
       timeWindow.end <= sliceData.now + 60_000
     ) return sliceData
+    if (!baseData && longRange && sliceData && timeWindow && timeWindow.start < sliceData.now && timeWindow.end > sliceData.since) return sliceData
     return baseData
-  }, [baseData, hydratedRange, sliceData, timeWindow])
+  }, [baseData, hydratedRange, longRange, sliceData, timeWindow])
 
   const bounds = useMemo<TimeWindow | null>(() => {
+    if (longRange) return longRange
     if (baseData) return { start: baseData.since, end: baseData.now }
     return baseRange
-  }, [baseData, baseRange])
+  }, [baseData, baseRange, longRange])
 
   const activeWindow = useMemo<TimeWindow | null>(() => {
     if (!bounds) return null
@@ -183,6 +195,8 @@ export function SheafView({
     const end = Math.min(bounds.end, Math.max(start + 60_000, timeWindow.end))
     return { start, end }
   }, [bounds, timeWindow])
+  // The width of the window decides the view. The sparklines stay up until the first event detail has arrived.
+  const showDays = isLongWindow(activeWindow) || Boolean(longRange && !data && !failed)
 
   useEffect(() => {
     setTimeWindow(null)
@@ -195,15 +209,14 @@ export function SheafView({
     const dur = Math.min(bounds.end - bounds.start, Math.max(60_000, parsedQuery.lastMs))
     const next = { start: Math.round(bounds.end - dur), end: bounds.end }
     setTimeWindow(next)
-    if (dur < (bounds.end - bounds.start) * 0.65) setHydratedRange(next)
+    if (wantsDetailSlice(next, bounds, 0.65)) setHydratedRange(next)
   }, [bounds, parsedQuery.lastMs])
 
   const scheduleHydrate = useCallback(
     (next: TimeWindow) => {
       if (hydrateTimerRef.current) clearTimeout(hydrateTimerRef.current)
       if (!bounds) return
-      const fullSpan = Math.max(1, bounds.end - bounds.start)
-      if (next.end - next.start >= fullSpan * 0.68) {
+      if (!wantsDetailSlice(next, bounds, 0.68)) {
         setHydratedRange(null)
         return
       }
@@ -220,7 +233,10 @@ export function SheafView({
     setHydratedRange(null)
   }, [])
 
-  const histBins = useMemo(() => selectActivityHistogram(baseData, 72), [baseData])
+  const histBins = useMemo(
+    () => (longRange ? dailyBins(daily.data, longRange) : selectActivityHistogram(baseData, 72)),
+    [baseData, daily.data, longRange],
+  )
   const effectiveDays = useMemo(
     () => (activeWindow ? Math.max(1, Math.round((activeWindow.end - activeWindow.start) / 86_400_000)) : days),
     [activeWindow, days],
@@ -241,7 +257,7 @@ export function SheafView({
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
+  }, [showDays])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -395,8 +411,11 @@ export function SheafView({
   }, [pinned, onFocusChange])
 
   useEffect(() => {
-    if (!timeWindow || !onFocusChange) return
-    onFocusChange({ dayIso: localIsoDay((timeWindow.start + timeWindow.end) / 2) })
+    if (!timeWindow || !onFocusChange || isLongWindow(timeWindow)) return
+    const dayIso = localIsoDay((timeWindow.start + timeWindow.end) / 2)
+    // Our own report must not come back as a request to zoom to that single day.
+    appliedSharedDayRef.current = dayIso
+    onFocusChange({ dayIso })
   }, [timeWindow, onFocusChange])
 
   useEffect(() => {
@@ -405,13 +424,15 @@ export function SheafView({
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayIso)
     if (!m) return
     appliedSharedDayRef.current = dayIso
+    // Over long spans the shared day moves the day scrubber instead of zooming in.
+    if (longRange) return
     const start = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0).getTime()
     const end = start + 86_400_000
     const clampedStart = Math.max(bounds.start, Math.min(bounds.end - 3_600_000, start))
     const clampedEnd = Math.min(bounds.end, Math.max(clampedStart + 3_600_000, end))
     setTimeWindow({ start: clampedStart, end: clampedEnd })
     setHydratedRange({ start: clampedStart, end: clampedEnd })
-  }, [sharedFocus?.dayIso, bounds])
+  }, [sharedFocus?.dayIso, bounds, longRange])
 
   const activeTarget = hovered ?? pinned
   const focusNodeId =
@@ -434,7 +455,24 @@ export function SheafView({
     openModal({ kind: "sheet", cel: w.cel ? { label: w.cel } : { worker: w.name } })
   }
 
+  const pinThread = useCallback((id: number | null) => setPinned(id != null ? { kind: "node", id } : null), [])
+  const shareDay = useCallback(
+    (dayIso: string) => {
+      appliedSharedDayRef.current = dayIso
+      onFocusChange?.({ dayIso })
+    },
+    [onFocusChange],
+  )
+  const zoomToDays = useCallback(
+    (next: TimeWindow) => {
+      setTimeWindow(next)
+      setHydratedRange(next)
+    },
+    [],
+  )
+
   const activeMobileFilterCount =
+    (roomId != null ? 1 : 0) +
     (query.trim() ? 1 : 0) +
     (stateFilter ? 1 : 0) +
     (truthFilter ? 1 : 0) +
@@ -508,7 +546,7 @@ export function SheafView({
         <div
           className={cn(
             "w-full flex-wrap items-center gap-1.5 pt-0.5 sm:mr-auto sm:w-auto sm:gap-2 sm:pt-0",
-            mobileControlsOpen ? "flex" : "hidden sm:flex",
+            showDays ? "hidden" : mobileControlsOpen ? "flex" : "hidden sm:flex",
           )}
         >
             <ToggleGroup
@@ -598,54 +636,16 @@ export function SheafView({
         </div>
       </div>
 
-      {/* General Query quick-filter chips + active parsed query tokens */}
-      <div
-        className={cn(
-          "flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-background/80 px-3 py-1 text-[11px] sm:px-5",
-          mobileControlsOpen ? "flex" : "hidden sm:flex",
-        )}
-        data-timeline-query-bar
-      >
-        <div className="flex flex-wrap items-center gap-1">
-          <span className="mr-1 font-mono text-[9.5px] uppercase tracking-wider text-muted-foreground">Query</span>
-          {QUICK_FILTERS.map((qf) => {
-            const on = parsedQuery.chips.some((c) => c.key === qf.key && c.value.toLowerCase() === qf.value)
-            return (
-              <button
-                key={`${qf.key}:${qf.value}`}
-                type="button"
-                data-query-preset={`${qf.key}:${qf.value}`}
-                onClick={() => setQuery((prev) => toggleQueryToken(prev, qf.key, qf.value))}
-                className={cn(
-                  "cursor-pointer rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors",
-                  on
-                    ? "border-foreground/50 bg-foreground text-background"
-                    : "border-border/70 bg-background text-muted-foreground hover:border-foreground/40 hover:text-foreground",
-                )}
-              >
-                {qf.label}
-              </button>
-            )
-          })}
-          {parsedQuery.chips
-            .filter((ch) => !QUICK_FILTERS.some((qf) => qf.key === ch.key && qf.value === ch.value.toLowerCase()))
-            .map((ch) => (
-              <button
-                key={ch.raw}
-                type="button"
-                onClick={() => setQuery((prev) => removeQueryChip(prev, ch.raw))}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-foreground/40 bg-foreground/10 px-1.5 py-0.5 font-mono text-[10px] text-foreground"
-                title="Click to remove filter"
-              >
-                <span>{ch.key}:{ch.value}</span>
-                <X className="size-2.5" />
-              </button>
-            ))}
-        </div>
-        <span className="font-mono text-[10px] text-muted-foreground" data-flexible-time-note>
-          {warp <= 0.05 ? "time → linear clock" : "time → spacing not to scale"}
-        </span>
-      </div>
+      <TimeweaveQueryBar
+        query={query}
+        setQuery={setQuery}
+        parsed={parsedQuery}
+        daily={showDays}
+        warp={warp}
+        open={mobileControlsOpen}
+        roomScope={roomId != null ? (roomTitle ?? `#${roomId}`) : null}
+        onClearRoom={clearRoom}
+      />
 
       {/* Smooth 60fps interactive Time Brush Slider + Linear↔Flex squeeze control */}
       {bounds && activeWindow && (
@@ -654,8 +654,9 @@ export function SheafView({
           window={activeWindow}
           bins={histBins}
           warp={warp}
-          lod={data?.lod}
-          hydrating={Boolean(hydratedRange && sliceLoading)}
+          daily={showDays}
+          lod={showDays ? undefined : data?.lod}
+          hydrating={Boolean(hydratedRange && sliceLoading) || (showDays && baseLoading)}
           onChange={(next) => setTimeWindow(next)}
           onCommit={scheduleHydrate}
           onWarpChange={handleWarpChange}
@@ -664,82 +665,37 @@ export function SheafView({
         />
       )}
 
-      {/* Tufte legend & clickable state / delivery filters */}
-      {data && (
-        <div
-          className={cn(
-            "flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-b bg-muted/20 px-3 py-1.5 text-[11px] sm:px-5",
-            mobileControlsOpen ? "flex" : "hidden sm:flex",
-          )}
-        >
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">Nodes</span>
-            {(["running", "gated", "blocked", "idle", "muted"] as SheafState[]).map((st) => {
-              const n = data.counts.states[st]
-              if (st === "muted" && !showAll && stateFilter !== "muted") return null
-              const on = stateFilter === st
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStateFilter(on ? null : st)}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors",
-                    on ? "bg-foreground text-background" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  <span className={cn("size-2 rounded-full", on ? "bg-background" : STATE_META[st].dot)} />
-                  <span>{STATE_META[st].label}</span>
-                  <span className="font-mono text-[10px] tabular-nums opacity-75">{n}</span>
-                </button>
-              )
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1">
-            <span className="mr-1 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">delivery</span>
-            {(["incorporated", "read", "submitted", "queued"] as OmegaTruth[]).map((tr) => {
-              const n = data.counts.truths[tr]
-              const on = truthFilter === tr
-              const meta = TRUTH_META[tr]
-              return (
-                <button
-                  key={tr}
-                  type="button"
-                  title={`${meta.label}: ${meta.desc}`}
-                  onClick={() => setTruthFilter(on ? null : tr)}
-                  className={cn(
-                    "inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 transition-colors",
-                    on ? "bg-foreground text-background" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  <svg width="16" height="8" viewBox="0 0 16 8" className="shrink-0">
-                    <line
-                      x1="0"
-                      y1="4"
-                      x2="11"
-                      y2="4"
-                      stroke={on ? "currentColor" : meta.stroke}
-                      strokeWidth="1.75"
-                      strokeDasharray={meta.dash}
-                    />
-                    {meta.capDot ? (
-                      <circle cx="13" cy="4" r="2" fill="var(--background)" stroke={on ? "currentColor" : meta.stroke} strokeWidth="1.5" />
-                    ) : meta.filledHead ? (
-                      <path d="M15.5 4L10 1.2v5.6z" fill={on ? "currentColor" : meta.stroke} />
-                    ) : (
-                      <path d="M10.5 1.5L14.5 4L10.5 6.5" fill="none" stroke={on ? "currentColor" : meta.stroke} strokeWidth="1.5" />
-                    )}
-                  </svg>
-                  <span>{meta.label}</span>
-                  <span className="font-mono text-[10px] tabular-nums opacity-75">{n}</span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
+      {data && !showDays && (
+        <SheafLegendBar
+          data={data}
+          showAll={showAll}
+          open={mobileControlsOpen}
+          stateFilter={stateFilter}
+          setStateFilter={setStateFilter}
+          truthFilter={truthFilter}
+          setTruthFilter={setTruthFilter}
+        />
       )}
 
+      {showDays && activeWindow && bounds ? (
+        <TimeweaveDays
+          data={daily.data}
+          loading={daily.loading}
+          error={daily.error}
+          nonce={nonce}
+          roomId={roomId}
+          window={activeWindow}
+          bounds={bounds}
+          query={parsedQuery}
+          focusDay={sharedFocus?.dayIso}
+          focusThread={focusNodeId}
+          onFocusDay={shareDay}
+          onFocusThread={pinThread}
+          onScopeRoom={(title) => setQuery((prev) => toggleQueryToken(prev, "room", title))}
+          onZoom={zoomToDays}
+        />
+      ) : (
+        <>
       {/* Interactive SVG Sheaf canvas */}
       <div
         ref={canvasRef}
@@ -1591,6 +1547,8 @@ export function SheafView({
         visibleRows={layout?.rows.length ?? 0}
         openWorker={openWorker}
       />
+        </>
+      )}
     </div>
   )
 }
