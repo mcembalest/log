@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { openStore } from "../workers/jobs-store.ts";
-import { landMcpJob, type PrRequest } from "./mcp-job-land.ts";
+import { ghPublish, landMcpJob, type PrRequest } from "./mcp-job-land.ts";
 import { listener } from "./scoped-mcp.ts";
 import { stateDb } from "./state.ts";
 
@@ -58,7 +58,7 @@ test("check reports what a land would do and changes nothing", async (t) => {
 	assert.deepEqual(got.files, ["a.txt"]);
 	assert.deepEqual(got.conflicts, []);
 	assert.deepEqual(got.check, { ran: true, ok: true, command: "#!/bin/sh" });
-	assert.equal(got.mode, "check", "a repo with no remote checks by default too");
+	assert.equal(got.mode, "check", "check is the mode asked for");
 	assert.equal((await landMcpJob(r.ctx, { id: ID })).mode, "check");
 	assert.equal(r.main(), r.base, "main is untouched");
 	assert.equal(git(r.repo, ["rev-parse", `job/${ID}`]), git(r.wt, ["rev-parse", "HEAD"]), "the branch is untouched");
@@ -85,13 +85,15 @@ test("check names a conflict with main and a failing repo check", async (t) => {
 	assert.match(String((bad.check as { why: string }).why), /the check failed/);
 });
 
-test("pr is the default with a GitHub remote: pushes the rebased branch once, opens one attributed PR, never touches main", async (t) => {
+test("pr pushes the rebased branch once, opens one PR that tells nothing private, never touches main", async (t) => {
 	const r = rig(t, { remote: true });
 	writeFileSync(join(r.repo, "b.txt"), "x\n");
 	git(r.repo, ["add", "b.txt"]);
 	git(r.repo, ["commit", "-q", "-m", "main moved, no conflict"]);
 	const before = r.main();
-	const [one, two] = await Promise.all([landMcpJob(r.ctx, { id: ID }), landMcpJob(r.ctx, { id: ID })]);
+	assert.equal((await landMcpJob(r.ctx, { id: ID })).mode, "check", "publishing is never the default");
+	assert.equal(r.prs.length, 0);
+	const [one, two] = await Promise.all([landMcpJob(r.ctx, { id: ID, mode: "pr" }), landMcpJob(r.ctx, { id: ID, mode: "pr" })]);
 	assert.equal(one.mode, "pr");
 	assert.deepEqual(one.pr, { url: "https://github.com/acme/widgets/pull/7", number: 7, repo: "acme/widgets", head: r.prs[0].head, branch: `job/${ID}` });
 	assert.equal(one.replayed, false);
@@ -103,9 +105,9 @@ test("pr is the default with a GitHub remote: pushes the rebased branch once, op
 	assert.equal(p.base, "main");
 	assert.equal(p.parent, before, "the PR's head is rebased onto main");
 	assert.throws(() => git(r.repo, ["cat-file", "-t", p.head]), "the rebased commit never enters the repo");
-	assert.match(p.title, new RegExp(`job ${ID}, via mcp:direct`));
-	assert.match(p.body, /\nJob: run-20261229-120000-abcdef\nTodo: ship$/);
-	assert.match(p.body, /Not merged/);
+	assert.equal(p.title, "the job's work", "the commit's own subject");
+	assert.match(p.body, /\nJob: run-20261229-120000-abcdef$/);
+	assert.doesNotMatch(p.title + p.body, /flaky|direct|ship|opus|\bap\b|thread|todo/i, "no job name, app, todo, thread or payer");
 	assert.equal(r.main(), before, "main is untouched");
 	assert.equal(r.store.read(ID).pr.url, "https://github.com/acme/widgets/pull/7");
 	assert.equal(r.store.read(ID).events.at(-1).kind, "pr");
@@ -118,11 +120,63 @@ test("pr refuses a conflict and a repo without a GitHub remote; land refuses a r
 	const r = rig(t, { remote: true });
 	writeFileSync(join(r.repo, "a.txt"), "3\n");
 	git(r.repo, ["commit", "-q", "-am", "main moved"]);
-	await assert.rejects(landMcpJob(r.ctx, { id: ID }), { message: "denied: conflicts_with_main" });
+	await assert.rejects(landMcpJob(r.ctx, { id: ID, mode: "pr" }), { message: "denied: conflicts_with_main" });
 	await assert.rejects(landMcpJob(r.ctx, { id: ID, mode: "land" }), { message: "denied: repo_has_a_remote" });
 	assert.equal(r.prs.length, 0);
 	const n = rig(t);
 	await assert.rejects(landMcpJob(n.ctx, { id: ID, mode: "pr" }), { message: "denied: no_github_remote" });
+});
+
+test("pr needs a passing repo check or unverified, a grant that still stands, and never leaks a git error", async (t) => {
+	const r = rig(t, { remote: true });
+	writeFileSync(join(r.wt, "a.txt"), "broken\n");
+	git(r.wt, ["commit", "-q", "-am", "break it"]);
+	await assert.rejects(landMcpJob(r.ctx, { id: ID, mode: "pr" }), /^Error: denied: repo_check_failed/);
+	const gone = { ...r.ctx, authorize: () => { throw Error("Unauthorized"); } };
+	await assert.rejects(landMcpJob(gone, { id: ID, mode: "pr", unverified: true }), { message: "Unauthorized" });
+	assert.equal(r.prs.length, 0);
+	const leaky = { ...r.ctx, publish: async () => { throw Error("fatal: https://user:hunter2@github.com/acme/widgets.git"); } };
+	const log = console.log;
+	const lines: string[] = [];
+	console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+	try {
+		await assert.rejects(landMcpJob(leaky, { id: ID, mode: "pr", unverified: true }), { message: "denied: publish_failed" });
+	} finally {
+		console.log = log;
+	}
+	assert.doesNotMatch(lines.join(), /hunter2/);
+	await landMcpJob(r.ctx, { id: ID, mode: "pr", unverified: true });
+	assert.match(r.prs[0].body, /unverified until CI/);
+	assert.match(r.prs[0].body, /- the job's work\n- break it/);
+});
+
+test("ghPublish creates or matches the exact branch and PR, never overwrites one", async () => {
+	const req: PrRequest = { repo: "acme/widgets", remote: "REMOTE", dir: "/d", head: "a".repeat(40), branch: `job/${ID}`, base: "main", title: "t", body: "b" };
+	const other = "b".repeat(40);
+	const rigged = (prs: object[], at = "") => {
+		const calls: string[][] = [];
+		return { calls, run: async (cmd: string, args: string[]) => {
+			calls.push([cmd, ...args]);
+			if (args[1] === "list") return JSON.stringify(prs);
+			if (args.includes("ls-remote")) return at && `${at}\trefs/heads/${req.branch}\n`;
+			return args[1] === "create" ? "https://github.com/acme/widgets/pull/9\n" : "";
+		} };
+	};
+	const pushed = (c: string[][]) => c.find((x) => x.includes("push"));
+	const fresh = rigged([]);
+	assert.deepEqual(await ghPublish(req, fresh.run), { url: "https://github.com/acme/widgets/pull/9", number: 9 });
+	assert.ok(pushed(fresh.calls)!.includes(`--force-with-lease=refs/heads/${req.branch}:`), "only if the branch does not exist");
+	assert.ok(!pushed(fresh.calls)!.some((x) => x.startsWith("+") || x === "--force"));
+	const half = rigged([], req.head); // pushed before, PR never opened
+	assert.equal((await ghPublish(req, half.run)).number, 9);
+	assert.equal(pushed(half.calls), undefined);
+	const pr = { url: "https://github.com/acme/widgets/pull/4", number: 4, headRefOid: req.head, baseRefName: "main" };
+	assert.equal((await ghPublish(req, rigged([pr]).run)).number, 4);
+	for (const [prs, at, code] of [[[{ ...pr, headRefOid: other }], "", "remote_pr_differs"], [[{ ...pr, baseRefName: "dev" }], "", "remote_pr_differs"], [[], other, "remote_branch_differs"]] as const) {
+		const x = rigged([...prs], at);
+		await assert.rejects(ghPublish(req, x.run), { message: `denied: ${code}` });
+		assert.equal(pushed(x.calls), undefined);
+	}
 });
 
 test("land is landJob for a repo with no remote, and says so again on a retry", async (t) => {
@@ -178,7 +232,7 @@ test("job_land is an owner-tier tool, as job_submit is", async (t) => {
 	const refused = await rpc(scoped, "tools/call", { name: "job_land", arguments: { id: ID } });
 	assert.ok(refused.error || refused.result?.isError, "a scoped app cannot call it");
 	assert.equal(r.prs.length, 0);
-	const ok = await call(admin, { id: ID });
+	const ok = await call(admin, { id: ID, mode: "pr" });
 	assert.equal(ok.structuredContent.pr.number, 7);
 	assert.equal((await call(admin, { id: ID, mode: "land" })).structuredContent.replayed, true, "a PR'd job is not landed again");
 	const bad = await call(admin, { id: "run-20261229-120000-000000" });

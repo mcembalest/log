@@ -1,17 +1,19 @@
 // job_land: an owner app lands a finished direct worker job's branch over MCP, so no thread takes a turn to run
 // `rexcel land` (docs/scoped-mcp.md). Only a direct MCP agent job (via "mcp:") that ended DONE.
 //
-//   check  what a land would do: branch, commits, files, the repo's check, conflicts with main. Changes nothing.
-//   pr     the rebased branch pushed to the repo's GitHub remote as job/<id>, and a pull request opened for it. The
-//          default for a repo with a GitHub remote. Never merges, never deploys; main is untouched.
+//   check  the default. What a land would do: branch, commits, files, the repo's check, conflicts with main. Changes
+//          nothing.
+//   pr     only when asked for: the rebased branch pushed to the repo's GitHub remote as job/<id>, and a pull request
+//          opened for it. The repo may be public, so the PR says only what its commits say, plus the job ID: never the
+//          job's name (it can be task text), thread, todo, app or payer. A repo check that did not pass refuses it
+//          unless `unverified` says to go on. Never merges, never deploys; main is untouched.
 //   land   `rexcel land`: landJob, the one landing path. Only for a repo with no remote, so a protected main is never
 //          moved behind its remote's back.
 //
 // check and pr are landJob's own dry run (workers/jobs-worktree.ts { dryRun }): the same lock, the same clean repo
 // (safegit fresh; a contained job's commits read from its git dir only by jobRef and fetchShas), the same rebase and
 // repo check, stopped before anything is written. pr pushes from that clean repo, which holds only objects hashed on
-// arrival: never from the job's worktree or git dir. The push and `gh pr create` are behind `publish` (injectable);
-// the default below needs the network and a GitHub sign-in on the host, and is not exercised by the tests.
+// arrival: never from the job's worktree or git dir. The push and `gh pr create` are behind `publish` (injectable).
 //
 // Replies never carry a host path, a remote URL or the check's raw environment: reasons and output go through redact.
 // A PR is recorded on the job (pr), so a second call returns it; calls for one job run one at a time.
@@ -28,10 +30,12 @@ const execFileAsync = promisify(execFile);
 
 export const jobLandInput = z.strictObject({
 	id: z.string().regex(/^run-\d{8}-\d{6}-[0-9a-f]{6}$/),
-	/** Absent: pr for a repo with a GitHub remote, else check. */
-	mode: z.enum(["check", "pr", "land"]).optional(),
+	/** Absent: check. Publishing is always asked for by name. */
+	mode: z.enum(["check", "pr", "land"]).default("check"),
+	/** pr only: open it although the repo's check did not pass here (its own CI will judge). */
+	unverified: z.boolean().default(false),
 });
-export type JobLandInput = z.output<typeof jobLandInput>;
+export type JobLandInput = z.input<typeof jobLandInput>;
 
 export interface PrRequest {
 	/** owner/name on GitHub. */
@@ -49,19 +53,26 @@ export interface PrRequest {
 export type Publish = (r: PrRequest) => Promise<{ url: string; number: number }>;
 
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/;
-const gh = async (args: string[]) => (await execFileAsync("gh", args, { encoding: "utf8", timeout: 60_000 })).stdout;
-/** UNTESTED (the tests use a fake): needs the network and the host's git and gh sign-ins. An existing PR for the head
- * branch (any state) is returned as is. The push forces only job/<id>, the job's own branch, never a base branch. */
-export const ghPublish: Publish = async (r) => {
-	const found = JSON.parse((await gh(["pr", "list", "--repo", r.repo, "--head", r.branch, "--state", "all", "--json", "url,number", "--limit", "1"])) || "[]")[0];
-	if (found?.url) return { url: found.url, number: found.number };
+export type Run = (cmd: "git" | "gh", args: string[], timeout: number) => Promise<string>;
+const run: Run = async (cmd, args, timeout) => (await execFileAsync(cmd, args, { encoding: "utf8", timeout })).stdout;
+/** The real push and PR. It creates job/<id> on the remote or finds it already at this head: a branch or an open or past
+ * PR at any other head is refused, never overwritten or adopted. The tests give it a fake `run`; the real one needs the
+ * network and the host's git and gh sign-ins. */
+export const ghPublish = async (r: PrRequest, exec: Run = run): Promise<{ url: string; number: number }> => {
+	type Found = { url: string; number: number; headRefOid: string; baseRefName: string };
+	const found: Found[] = JSON.parse((await exec("gh", ["pr", "list", "--repo", r.repo, "--head", r.branch, "--state", "all", "--json", "url,number,headRefOid,baseRefName", "--limit", "20"], 60_000)) || "[]");
+	const same = found.find((f) => f.headRefOid === r.head && f.baseRefName === r.base);
+	if (same) return { url: same.url, number: same.number };
+	if (found.length) return deny("remote_pr_differs");
+	const ref = `refs/heads/${r.branch}`;
+	const at = (await exec("git", ["-C", r.dir, "ls-remote", r.remote, ref], 60_000)).split(/\s/)[0];
+	if (at && at !== r.head) return deny("remote_branch_differs");
 	// From the clean repo: --template= made it, so it has no hooks or config of its own; the host's own git config
-	// supplies the sign-in.
-	await execFileAsync("git", ["-C", r.dir, "-c", "core.hooksPath=/dev/null", "push", "-q", "--no-verify", r.remote, `+${r.head}:refs/heads/${r.branch}`], { timeout: 300_000 });
-	const out = await gh(["pr", "create", "--repo", r.repo, "--head", r.branch, "--base", r.base, "--title", r.title, "--body", r.body]);
+	// supplies the sign-in. The empty lease means "only if the branch does not exist", checked by the remote.
+	if (!at) await exec("git", ["-C", r.dir, "-c", "core.hooksPath=/dev/null", "push", "-q", "--no-verify", `--force-with-lease=${ref}:`, r.remote, `${r.head}:${ref}`], 300_000);
+	const out = await exec("gh", ["pr", "create", "--repo", r.repo, "--head", r.branch, "--base", r.base, "--title", r.title, "--body", r.body], 60_000);
 	const m = out.match(PR_URL);
-	if (!m) throw new Error("gh pr create gave no URL");
-	return { url: m[0], number: Number(m[1]) };
+	return m ? { url: m[0], number: Number(m[1]) } : deny("publish_failed");
 };
 
 /** Server-wide follow-up, set once by log.ts: a new PR goes to the PR reconciler, which links it to its todo. */
@@ -73,10 +84,13 @@ export interface JobLandContext {
 	publish?: Publish;
 	follow?: (job: JobPrReceipt) => Promise<unknown>;
 	now?: () => number;
+	/** Throws if the app may no longer do this. Asked again right before anything is published or landed. */
+	authorize?: () => void;
 }
 
+class Denied extends Error {}
 const deny = (code: string): never => {
-	throw new Error(`denied: ${code}`);
+	throw new Denied(`denied: ${code}`);
 };
 const oneLine = (s: string) => redact(s).split("\n")[0].slice(0, 300);
 
@@ -137,13 +151,14 @@ async function landOne(ctx: JobLandContext, a: JobLandInput): Promise<Record<str
 	if (job.end === undefined || job.outcome !== "DONE") return deny("job_not_done");
 	if (job.data || !job.repo || !job.branch) return deny("job_has_no_branch");
 	const remotes = remotesOf(job.repo);
-	const mode = a.mode ?? (remotes.slug ? "pr" : "check");
+	const mode = a.mode ?? "check";
 	const base = { id: job.id, mode, branch: job.branch };
 	if (job.pr) return { ...base, replayed: true, pr: prOf(job.pr) };
 	if (job.landed) return { ...base, replayed: true, landed: { commit: job.landed.commit, onto: job.landed.onto, commits: job.landed.count ?? 0 } };
 
 	if (mode === "land") {
 		if (remotes.any) return deny("repo_has_a_remote");
+		ctx.authorize?.();
 		const r: Candidate = landJob(store, job);
 		if (!r.ok) return deny(`not_landed (${oneLine(r.reason)})`);
 		return { ...base, replayed: false, landed: { commit: r.commit, onto: r.onto, commits: r.count } };
@@ -157,20 +172,22 @@ async function landOne(ctx: JobLandContext, a: JobLandInput): Promise<Record<str
 		if (seen.conflicts.length) return deny("conflicts_with_main");
 		if (!c.ok) return deny(`not_landable (${seen.reason})`);
 		if (!c.count) return deny("nothing_to_land");
-		const name = String(job.name ?? job.id).replace(/\s+/g, " ").trim();
-		const by = String(job.via);
+		if (!seen.check.ok && !a.unverified) return deny("repo_check_failed (fix it, or pass unverified to let the repo's CI judge)");
+		const subjects = sgit(c.dir, ["log", "--reverse", "--format=%s", `${c.rebased}~${c.count}..${c.rebased}`]).out.split("\n").filter(Boolean);
 		const body = [
-			`Work of direct worker job ${job.id}, submitted by MCP app ${by.slice(4)}${job.from ? ` for thread ${job.from}` : ""}; opened by job_land (MCP app ${ctx.app}). Not merged: merging and deploying are a person's call.`,
-			"",
-			`- ${c.count} commit${c.count === 1 ? "" : "s"}, rebased onto ${c.onto}; ${seen.filesChanged} file${seen.filesChanged === 1 ? "" : "s"} changed`,
-			`- Repo check: ${!seen.check.ran ? "none declared" : seen.check.ok ? "passed" : `failed${"why" in seen.check ? ` (${seen.check.why})` : ""}`}`,
-			`- Model: ${job.model ?? "unknown"}, account: ${job.account ?? "unknown"}`,
+			...(subjects.length > 1 ? [...subjects.map((x) => `- ${oneLine(x)}`), ""] : []),
+			`Opened by \`job_land\` from a worker's branch, rebased onto ${c.onto}. Repo check before opening: ${!seen.check.ran ? "none declared" : seen.check.ok ? "passed" : "not passed, so this is unverified until CI has run"}.`,
 			"",
 			`Job: ${job.id}`,
-			...(job.todo ? [`Todo: ${job.todo}`] : []),
 		].join("\n");
-		const req: PrRequest = { repo: remotes.slug!, remote: remotes.url!, dir: c.dir, head: c.rebased, branch: job.branch, base: c.onto, title: `${name} (job ${job.id}, via ${by})`.slice(0, 200), body };
-		const got = await (ctx.publish ?? ghPublish)(req);
+		const req: PrRequest = { repo: remotes.slug!, remote: remotes.url!, dir: c.dir, head: c.rebased, branch: job.branch, base: c.onto, title: oneLine(subjects[0] ?? `Worker job ${job.id}`).slice(0, 200), body };
+		ctx.authorize?.();
+		// git and gh errors can quote a remote with credentials in it: the caller gets a code, the host's log the redacted line.
+		const got = await (ctx.publish ?? ((q: PrRequest) => ghPublish(q)))(req).catch((e: any) => {
+			if (e instanceof Denied) throw e;
+			console.log("log: job_land publish failed", job.id, oneLine(String(e?.stderr || e?.message || e)).replace(/\/\/[^\s/@]+@/g, "//"));
+			return deny("publish_failed");
+		});
 		const pr = { url: got.url, number: got.number, repo: req.repo, head: req.head, branch: req.branch, base: req.base, by: `mcp:${ctx.app}`, at: (ctx.now ?? Date.now)() };
 		const rec = store.read(job.id) ?? job;
 		rec.pr = pr;

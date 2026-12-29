@@ -322,11 +322,14 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 				}, a);
 			});
 		adminTool("job_land",
-			"Land a direct worker job that ended DONE, with no thread turn. mode check reports its branch, commits, files, the repo's check and any conflict with main, and changes nothing. mode pr (the default for a repo with a GitHub remote) pushes the branch rebased onto main and opens a pull request, returning its URL; it never merges or deploys. mode land fast-forwards main, only in a repo with no remote. A second call returns the same pull request.",
+			"Land a direct worker job that ended DONE, with no thread turn. mode check (the default) reports its branch, commits, files, the repo's check and any conflict with main, and changes nothing. mode pr publishes to the repo's GitHub remote, which may be public: it pushes the branch rebased onto main and opens a pull request, returning its URL; it never merges or deploys. It refuses a repo check that did not pass unless unverified is true. mode land fast-forwards main, only in a repo with no remote. A second call returns the same pull request.",
 			jobLandInput, (a, g) => {
-				const now = auth();
-				if (now.app !== g.app || !isPrincipalAdmin(now) || !now.jobs) throw Error("Unauthorized");
-				return landMcpJob({ home: c.home, app: g.app, ...((c as { mcpJobLand?: object }).mcpJobLand) }, a);
+				const authorize = () => {
+					const now = auth();
+					if (now.app !== g.app || !isPrincipalAdmin(now) || !now.jobs) throw Error("Unauthorized");
+				};
+				authorize();
+				return landMcpJob({ home: c.home, app: g.app, authorize, ...((c as { mcpJobLand?: object }).mcpJobLand) }, a);
 			});
 		adminTool("grants_list", "List configured MCP client grants and effective tiers (redacts all hashes/tokens).",
 			z.strictObject({}),
