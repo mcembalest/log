@@ -1329,7 +1329,7 @@ if (import.meta.main) {
 				} catch {}
 			}
 		}
-		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...] [--publish-from SRC --publish-to DST] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--notify wake|passive|waiter] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]; rexcel metrics");
+		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...] [--publish-from SRC --publish-to DST] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--notify wake|passive|waiter|fail] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]; rexcel metrics");
 	} catch (e: any) {
 		console.error(`? ${e?.message ?? e}`);
 		process.exit(1);

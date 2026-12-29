@@ -31,10 +31,58 @@ const rig = (t: { after: (fn: () => void) => void }, o: { took?: Took[]; quiet?:
 };
 const OWNER: Took = { conversationId: 7, result: "delivered" };
 
-test("parseNotify accepts the three intents and rejects the rest", () => {
+test("parseNotify accepts the four intents and rejects the rest", () => {
 	assert.equal(parseNotify(undefined), undefined);
-	assert.equal(parseNotify("passive"), "passive");
-	assert.throws(() => parseNotify("mute"));
+	assert.equal(parseNotify(""), undefined);
+	for (const v of ["wake", "passive", "waiter", "fail"]) assert.equal(parseNotify(v), v);
+	assert.throws(() => parseNotify("mute"), /wake, passive, waiter, fail/);
+	assert.throws(() => parseNotify("FAIL"));
+});
+
+test("fail plans a receipt for a routine end or a resumed owner, and a wake for anything else", () => {
+	for (const quiet of [false, true])
+		for (const from of ["7", undefined]) {
+			const plan = (outcome: string, resumed = false) => planJobNotice(job({ notify: "fail", outcome, from }), { resumed, quiet });
+			for (const outcome of ["DONE", "VERIFIED"]) assert.equal(plan(outcome), "receipt", outcome);
+			for (const outcome of ["FAILED", "ASKING", "asking", "STOPPED", "stopped", "replaced", "error"]) {
+				assert.equal(plan(outcome), "wake", outcome);
+				assert.equal(plan(outcome, true), "receipt", `${outcome} resumed`);
+			}
+		}
+});
+
+test("fail leaves one idempotent receipt for DONE and VERIFIED without waking", async (t) => {
+	for (const outcome of ["DONE", "VERIFIED"]) {
+		const r = rig(t);
+		assert.equal(await noticeJob(job({ notify: "fail", outcome }), r.deps), "receipt");
+		assert.equal(await noticeJob(job({ notify: "fail", outcome }), r.deps), "receipt");
+		assert.deepEqual([r.calls.wakes.length, r.calls.signals], [0, 2]);
+		const rows = r.rows();
+		assert.equal(rows.length, 1);
+		assert.deepEqual([rows[0].status, rows[0].fromThread, rows[0].toThread, rows[0].payload], ["plugged", 7, null, { outcome, notify: "fail", needsAttention: false }]);
+	}
+});
+
+test("fail wakes the owner for FAILED, ASKING and STOPPED unless its own waiter resumed", async (t) => {
+	for (const outcome of ["FAILED", "asking", "stopped"]) {
+		const r = rig(t);
+		assert.equal(await noticeJob(job({ notify: "fail", outcome }), r.deps), "wake", outcome);
+		assert.deepEqual([r.calls.wakes, r.rows().length], [["job:run-1:1000"], 0]);
+
+		const parked = rig(t, { took: [OWNER] });
+		assert.equal(await noticeJob(job({ notify: "fail", outcome }), parked.deps), "receipt", `${outcome} resumed`);
+		assert.deepEqual([parked.calls.wakes.length, parked.rows().length], [0, 1]);
+		assert.equal((parked.rows()[0].payload as { needsAttention: boolean }).needsAttention, true);
+
+		// Another thread's waiter doesn't stand in for the owner.
+		const elsewhere = rig(t, { took: [{ conversationId: 9, result: "delivered" }] });
+		assert.equal(await noticeJob(job({ notify: "fail", outcome }), elsewhere.deps), "wake");
+
+		// Nobody to wake: the receipt stands in, marked for attention.
+		const gone = rig(t, { wake: () => false });
+		assert.equal(await noticeJob(job({ notify: "fail", outcome }), gone.deps), "receipt");
+		assert.equal((gone.rows()[0].payload as { needsAttention: boolean }).needsAttention, true);
+	}
 });
 
 test("without a notify a job wakes its owner, with a requestId a retry repeats", async (t) => {
@@ -68,7 +116,7 @@ test("passive never wakes, whatever the outcome, and its receipt says what needs
 });
 
 test("the owner's parked waiter takes the place of a wake, for any intent", async (t) => {
-	for (const notify of [undefined, "wake", "waiter", "passive"] as const)
+	for (const notify of [undefined, "wake", "waiter", "passive", "fail"] as const)
 		for (const result of ["delivered", "duplicate"]) {
 			const r = rig(t, { took: [{ conversationId: 7, result }] });
 			assert.equal(await noticeJob(job({ notify, outcome: "FAILED" }), r.deps), "receipt");
