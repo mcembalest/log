@@ -1,10 +1,10 @@
-web/node_modules/
+web/node_modules
 web/dist/
 web/dist-demo/
 .DS_Store
 *.log
 web/dist-runtime/
-/node_modules/
+/node_modules
 share/.wrangler/
 share/out/
 

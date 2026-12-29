@@ -12,6 +12,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { classifyWorktree, isProtectedPath, type ScopeResult } from "./change-scope.ts";
 import { GENERATED_DOCS, matchesDocsInput } from "./docs/inputs.ts";
 import { formatSummaryLine, readEvents, recordStage, summarizeTrace } from "./devloop-trace.ts";
 
@@ -20,17 +21,6 @@ const ROOT = resolve(import.meta.dirname, "..");
 export const MAX_FAST_FILES = 8;
 export const MAX_FAST_LINES = 300;
 export const MAX_UNTRACKED_BYTES = 256 * 1024;
-
-const PROTECTED_PATTERNS = [
-	/^\.github\/workflows\//,
-	/^package\.json$/,
-	/^web\/package\.json$/,
-	/^bun\.lock$/,
-	/^web\/bun\.lock$/,
-	/^server\/(mcp-edge|mcp-gateway|scoped-mcp|secrets|auth)/,
-	/^edge\//,
-	/^scripts\/deploy\.ts$/,
-];
 
 export interface FastTrackEligibility {
 	eligible: boolean;
@@ -47,7 +37,7 @@ export function classifyFastTrack(files: string[], changedLines: number): FastTr
 		return { eligible: false, kind: "mixed", reason: `diff too large (${changedLines} > ${MAX_FAST_LINES} lines)` };
 	}
 	for (const f of files) {
-		if (PROTECTED_PATTERNS.some((re) => re.test(f))) {
+		if (isProtectedPath(f)) {
 			return { eligible: false, kind: "mixed", reason: `protected path requires full review: ${f}` };
 		}
 	}
@@ -75,6 +65,8 @@ export interface WorktreeInspection {
 	changedLines: number;
 	earliestEditMtimeMs?: number;
 	diffStat: string;
+	/** What landing this diff will run (`scripts/change-scope.ts`), measured against the merge base with main. */
+	scope?: ScopeResult;
 	error?: string;
 }
 
@@ -115,6 +107,7 @@ export interface PreviewResult {
 	previewMs: number | null;
 	checkMs: number;
 	diffStat: string;
+	scope?: ScopeResult;
 	previewHint: string;
 	error?: string;
 }
@@ -160,6 +153,48 @@ export function listRegisteredWorktrees(repoRoot: string): WorktreeEntry[] {
 	}
 	if (cur?.path) entries.push(cur as WorktreeEntry);
 	return entries;
+}
+
+/** The main checkout behind any checkout of the repo (git lists it first), so this script works from inside a worktree. */
+export const mainCheckout = (dir: string): string => listRegisteredWorktrees(dir)[0]?.path ?? dir;
+
+const commitOf = (repo: string, ref: string): string | null => {
+	try {
+		return git(repo, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`);
+	} catch {
+		return null;
+	}
+};
+
+const isAncestor = (repo: string, a: string, b: string): boolean =>
+	spawnSync("git", ["-C", repo, "merge-base", "--is-ancestor", a, b], { stdio: "ignore" }).status === 0;
+
+const LOCAL_MAIN = "refs/heads/main";
+const REMOTE_MAIN = "refs/remotes/origin/main";
+
+/** Where a new edit starts: origin/main as last fetched, unless local main already contains it. */
+export function defaultBase(repo: string): string {
+	const local = commitOf(repo, LOCAL_MAIN);
+	const remote = commitOf(repo, REMOTE_MAIN);
+	return remote && !(local && isAncestor(repo, remote, local)) ? remote : (local ?? "main");
+}
+
+/** The commit a worktree's own work starts from: its newest merge base with main or origin/main, so a stale local main
+ * doesn't count commits that already landed. */
+export function worktreeBase(repo: string): string {
+	let base: string | null = null;
+	for (const ref of [REMOTE_MAIN, LOCAL_MAIN]) {
+		const tip = commitOf(repo, ref);
+		if (!tip) continue;
+		let found: string;
+		try {
+			found = git(repo, "merge-base", tip, "HEAD");
+		} catch {
+			continue; // unrelated history
+		}
+		if (!base || isAncestor(repo, base, found)) base = found;
+	}
+	return base ?? "HEAD";
 }
 
 export function verifyIsolatedWorktree(
@@ -211,8 +246,14 @@ export function verifyIsolatedWorktree(
 	}
 
 	if (opts?.repoRoot) {
-		const realRepoRoot = safeRealpath(opts.repoRoot);
-		if (!realRepoRoot) return { ok: false, error: `invalid repoRoot: ${opts.repoRoot}` };
+		if (!safeRealpath(opts.repoRoot)) return { ok: false, error: `invalid repoRoot: ${opts.repoRoot}` };
+		let realRepoRoot: string | null;
+		try {
+			realRepoRoot = safeRealpath(mainCheckout(opts.repoRoot));
+		} catch {
+			realRepoRoot = null;
+		}
+		if (!realRepoRoot) return { ok: false, error: `repoRoot is not a valid git repository: ${opts.repoRoot}` };
 		if (realWorktree === realRepoRoot) {
 			return { ok: false, error: `refusing to reuse main repository root as worktree: ${worktreeDir}` };
 		}
@@ -254,6 +295,7 @@ export function startFastWorktree(
 		recordStage(opts.traceId, "request", { ts: opts.requestTs, label: slug, file: opts.traceFile });
 	}
 	const t0 = performance.now();
+	repoRoot = mainCheckout(repoRoot);
 	const branch = `fast/${slug}`;
 	const expectedRef = `refs/heads/${branch}`;
 	const baseDir = opts?.baseDir ?? "/tmp";
@@ -280,7 +322,7 @@ export function startFastWorktree(
 		if (branchInUse) {
 			throw new Error(`branch ${branch} is already checked out at ${branchInUse.path}`);
 		}
-		execFileSync("git", ["-C", repoRoot, "worktree", "add", "-b", branch, wt, opts?.baseRef ?? "main"], {
+		execFileSync("git", ["-C", repoRoot, "worktree", "add", "--no-track", "-b", branch, wt, opts?.baseRef ?? defaultBase(repoRoot)], {
 			stdio: "pipe",
 		});
 		const verified = verifyIsolatedWorktree(wt, { repoRoot, expectedBranch: expectedRef });
@@ -486,15 +528,8 @@ export function inspectWorktreeChanges(worktreeDir: string): WorktreeInspection 
 		}
 	}
 
-	// Inspect staged, unstaged, combined HEAD, and any branch commits ahead of main so no edit evades the cap.
-	let baseRef = "HEAD";
-	try {
-		const mainSha = git(worktreeDir, "rev-parse", "--verify", "main");
-		const mb = git(worktreeDir, "merge-base", mainSha, "HEAD");
-		if (mb) baseRef = mb;
-	} catch {
-		baseRef = "HEAD";
-	}
+	// Inspect staged, unstaged, combined HEAD, and any branch commits ahead of its base so no edit evades the cap.
+	const baseRef = worktreeBase(worktreeDir);
 	const baseNumstat = parseNumstatZ(gitRaw(worktreeDir, "diff", "--numstat", "-z", baseRef));
 	const headNumstat = baseRef === "HEAD" ? baseNumstat : parseNumstatZ(gitRaw(worktreeDir, "diff", "--numstat", "-z", "HEAD"));
 	const stagedNumstat = parseNumstatZ(gitRaw(worktreeDir, "diff", "--cached", "--numstat", "-z"));
@@ -586,7 +621,7 @@ export function inspectWorktreeChanges(worktreeDir: string): WorktreeInspection 
 	const untrackedSummary = untracked.length > 0 ? `untracked (${untracked.length}): ${untracked.join(", ")}` : "";
 	const diffStat = [headStat, untrackedSummary].filter(Boolean).join("\n");
 
-	return { ok: true, files, changedLines, earliestEditMtimeMs, diffStat };
+	return { ok: true, files, changedLines, earliestEditMtimeMs, diffStat, scope: classifyWorktree(worktreeDir, baseRef, untracked) };
 }
 
 export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOptions): PreviewResult {
@@ -626,6 +661,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 			previewMs: null,
 			checkMs: 0,
 			diffStat: inspected.diffStat,
+			scope: inspected.scope,
 			previewHint: "",
 			error: inspected.error ?? "worktree inspection failed",
 		};
@@ -645,6 +681,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 			previewMs: null,
 			checkMs: 0,
 			diffStat: inspected.diffStat,
+			scope: inspected.scope,
 			previewHint: "",
 			error: cls.reason ?? "ineligible for fast-track",
 		};
@@ -688,6 +725,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 				previewMs,
 				checkMs: 0,
 				diffStat: inspected.diffStat,
+				scope: inspected.scope,
 				previewHint,
 				error: (r.stderr || r.stdout || "docs preview failed").trim(),
 			};
@@ -708,6 +746,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 				previewMs,
 				checkMs: 0,
 				diffStat: inspected.diffStat,
+				scope: inspected.scope,
 				previewHint,
 				error: `invalid docs --preview JSON receipt: ${r.stdout.trim().slice(0, 120)}`,
 			};
@@ -733,6 +772,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 				previewMs,
 				checkMs: 0,
 				diffStat: inspected.diffStat,
+				scope: inspected.scope,
 				previewHint,
 				error: `incomplete docs --preview receipt: ${r.stdout.trim().slice(0, 120)}`,
 			};
@@ -752,6 +792,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 				previewMs,
 				checkMs: 0,
 				diffStat: inspected.diffStat,
+				scope: inspected.scope,
 				previewHint,
 				error: "docs --preview must write an immutable temporary snapshot, never tracked docs/index.html",
 			};
@@ -796,7 +837,15 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 	if (opts?.traceId) {
 		recordStage(opts.traceId, "check", {
 			file: opts.traceFile,
-			meta: { ok: c.status === 0, checkMs, kind: cls.kind, hasPreviewArtifact },
+			meta: {
+				ok: c.status === 0,
+				scope: inspected.scope?.mode,
+				scopeReason: inspected.scope?.reason,
+				previewMs,
+				checkMs,
+				kind: cls.kind,
+				hasPreviewArtifact,
+			},
 		});
 	}
 	if (c.status !== 0) {
@@ -812,6 +861,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 			previewMs,
 			checkMs,
 			diffStat: inspected.diffStat,
+			scope: inspected.scope,
 			previewHint,
 			error: (c.stderr || c.stdout || "focused check failed").trim(),
 		};
@@ -829,6 +879,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 		previewMs,
 		checkMs,
 		diffStat: inspected.diffStat,
+		scope: inspected.scope,
 		previewHint,
 	};
 }
@@ -878,6 +929,7 @@ if (isMain) {
 		console.log(
 			`fast-edit: ok (${res.kind}, ${res.files.length} files, ${res.changedLines} lines, ${previewPart}, check=${res.checkMs}ms)`,
 		);
+		if (res.scope) console.log(`scope: ${res.scope.mode} (${res.scope.reason}); after committing, land with \`bash scripts/check-public.sh auto\``);
 		console.log(`preview: ${res.previewHint}`);
 		if (res.previewReceipt) console.log(`receipt: ${JSON.stringify(res.previewReceipt)}`);
 		if (res.diffStat) console.log(res.diffStat);

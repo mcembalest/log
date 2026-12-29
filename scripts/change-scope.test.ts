@@ -1,0 +1,330 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { describe, test } from "node:test";
+import { classifyChanges, classifyRange, parseRawDiff, type ChangeEntry } from "./change-scope.ts";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const TEMPLATE = "web/src/components/teach/thread-map.template.svg";
+const THREAD_MAP = "web/src/components/teach/thread-map.svg";
+const ZERO = "0".repeat(40);
+const GIT_ENV = {
+	...process.env,
+	GIT_AUTHOR_NAME: "Test",
+	GIT_AUTHOR_EMAIL: "test@example.com",
+	GIT_COMMITTER_NAME: "Test",
+	GIT_COMMITTER_EMAIL: "test@example.com",
+};
+const git = (cwd: string, ...args: string[]): string =>
+	execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: GIT_ENV, stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+const edit = (path: string, more: Partial<ChangeEntry> = {}): ChangeEntry => ({ status: "M", path, oldMode: "100644", newMode: "100644", ...more });
+const scopeOf = (...paths: string[]) => classifyChanges(paths.map((p) => edit(p))).mode;
+
+describe("change scope policy", () => {
+	test("docs-prose: public markdown and the generated docs", () => {
+		for (const p of ["README.md", "docs/Log.md", "docs/mcp-gateway.md", "docs/index.html", "docs/llms.txt", "docs/codemode-map.svg"]) assert.equal(scopeOf(p), "docs-prose", p);
+		assert.equal(scopeOf("README.md", "docs/Log.md", "docs/index.html", "docs/llms.txt", "docs/codemode-map.svg"), "docs-prose");
+		assert.equal(classifyChanges([edit("docs/new-guide.md", { status: "A", oldMode: "000000" })]).mode, "docs-prose");
+	});
+
+	test("docs-diagram-asset: either headline SVG, alone or with docs", () => {
+		assert.equal(scopeOf(TEMPLATE), "docs-diagram-asset");
+		assert.equal(scopeOf(THREAD_MAP), "docs-diagram-asset");
+		assert.equal(scopeOf("README.md", "docs/index.html", "docs/codemode-map.svg", TEMPLATE, THREAD_MAP), "docs-diagram-asset");
+	});
+
+	const FULL: Record<string, string[]> = {
+		"docs generator code": ["scripts/build-docs.ts", "scripts/docs/theme.ts", "scripts/docs/inputs.ts", "scripts/docs/client.js", "scripts/docs/style.css", "scripts/docs/dev.mjs"],
+		"code the docs are generated from": ["web/src/lib/visual-tokens.ts", "web/src/components/teach/graphs.ts", "web/src/components/teach/scene.ts", "web/src/components/teach/thread-map-phone.svg", "web/src/index.css", "server/config.ts", "harness/model-catalog.ts", "log.ts", "docs/.hidden.md"],
+		"CI or tooling": ["scripts/check-public.sh", "scripts/change-scope.ts", "scripts/fast-edit.ts", "scripts/devloop-trace.ts", ".github/dependabot.yml"],
+		"protected path": [".github/workflows/public.yml", "package.json", "bun.lock", "web/package.json", "web/bun.lock", "scripts/deploy.ts", "server/mcp-edge.ts", "server/auth.ts", "edge/tsnet-mcp/main.go"],
+		"outside the docs allowlist": ["web/src/App.tsx", "web/src/components/teach/lessons.tsx", "docs/mcp-gateway.example.json", "docs/sub/page.md", "readme.md", "docs/README.md.ts", ".gitignore", "server/README.md"],
+	};
+	for (const [why, paths] of Object.entries(FULL))
+		test(`full: ${why}`, () => {
+			for (const p of paths) {
+				const alone = classifyChanges([edit(p)]);
+				assert.equal(alone.mode, "full", p);
+				assert.ok(alone.reason.startsWith(why) && alone.reason.includes(p), alone.reason);
+				for (const order of [["README.md", p, TEMPLATE], [p, "README.md"]]) {
+					const mixed = classifyChanges(order.map((x) => edit(x)));
+					assert.equal(mixed.mode, "full", p);
+					assert.match(mixed.reason, /^mixed diff, /);
+				}
+			}
+		});
+
+	test("full: any status, mode or content that isn't a plain text edit", () => {
+		const cases: [ChangeEntry, RegExp][] = [
+			[edit("docs/b.md", { status: "R100", oldPath: "docs/a.md" }), /^rename/],
+			[edit("docs/b.md", { status: "C80", oldPath: "docs/a.md" }), /^copy/],
+			[edit("docs/a.md", { status: "D", newMode: "000000" }), /^deletion/],
+			[edit("README.md", { status: "T", newMode: "120000" }), /^typechange/],
+			[edit("README.md", { status: "U" }), /^unmerged/],
+			[edit("README.md", { status: "X" }), /^unknown status/],
+			[edit("docs/a.md", { newMode: "160000" }), /^submodule/],
+			[edit("docs/a.md", { status: "A", oldMode: "000000", newMode: "120000" }), /^file mode/],
+			[edit("README.md", { newMode: "100755" }), /^file mode/],
+			[edit(TEMPLATE, { unsafeContent: "binary content" }), /^binary content/],
+			[edit(TEMPLATE, { status: "A", oldMode: "000000" }), /^unexpected new file/],
+		];
+		for (const [entry, why] of cases) {
+			const r = classifyChanges([edit("README.md"), entry]);
+			assert.equal(r.mode, "full");
+			assert.match(r.reason, why);
+		}
+	});
+
+	test("full: hostile paths, with a one-line reason", () => {
+		for (const p of ["docs/../server/x.md", "../README.md", "/docs/a.md", "docs//a.md", "./README.md", "docs\\a.md", "", "docs/a\n.md", "docs/a.md\nmode=docs-prose", "docs/\u007f.md", "docs/a\u2028.md"]) {
+			const r = classifyChanges([edit(p)]);
+			assert.equal(r.mode, "full", JSON.stringify(p));
+			assert.match(r.reason, /^[\x20-\x7e]+$/);
+		}
+		assert.equal(classifyChanges([edit("docs/b.md", { status: "R100", oldPath: "../a.md" })]).mode, "full");
+	});
+
+	test("full: empty diff; the parser throws on anything it doesn't know", () => {
+		assert.deepEqual(classifyChanges([]), { mode: "full", reason: "empty diff", files: [] });
+		for (const raw of ["garbage\0", ":100644 100644 a b M\0", ":100644 100644 aa bb M\0README.md", ":100644 100644 aa bb m\0README.md\0"]) assert.throws(() => parseRawDiff(Buffer.from(raw)));
+	});
+});
+
+/** A repo holding this checkout's tracked and new files, committed on main, with full history. */
+function repoCopy(): { dir: string; repo: string; base: string } {
+	const dir = mkdtempSync(join(tmpdir(), "change-scope-"));
+	const repo = join(dir, "repo");
+	const listed = execFileSync("git", ["-C", ROOT, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { encoding: "utf8", maxBuffer: 1 << 26 });
+	for (const f of new Set(listed.split("\0").filter(Boolean))) {
+		mkdirSync(dirname(join(repo, f)), { recursive: true });
+		cpSync(join(ROOT, f), join(repo, f), { verbatimSymlinks: true });
+	}
+	git(repo, "init", "-q", "-b", "main");
+	return { dir, repo, base: commit(repo) };
+}
+function commit(repo: string): string {
+	git(repo, "add", "-A");
+	git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "change");
+	return git(repo, "rev-parse", "HEAD");
+}
+const replaceIn = (repo: string, file: string, from: string, to: string) => {
+	const text = readFileSync(join(repo, file), "utf8");
+	assert.ok(text.includes(from), `${file} no longer has ${JSON.stringify(from)}`);
+	writeFileSync(join(repo, file), text.replace(from, to));
+};
+
+describe("change scope over real git history", () => {
+	test("statuses, content, bases and history", (t) => {
+		const { dir, repo, base } = repoCopy();
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		// Each case is one commit on base.
+		const after = (change: () => void) => {
+			git(repo, "checkout", "-q", "--detach", base);
+			change();
+			const head = commit(repo);
+			return { head, ...classifyRange(repo, base, head) };
+		};
+		const append = (file: string, text: string | Buffer = "\nMore.\n") => writeFileSync(join(repo, file), Buffer.concat([readFileSync(join(repo, file)), Buffer.from(text)]));
+
+		const prose = after(() => append("docs/observe.md"));
+		assert.deepEqual([prose.mode, prose.files], ["docs-prose", ["docs/observe.md"]]);
+		assert.equal(after(() => append(TEMPLATE, "<!-- note -->\n")).mode, "docs-diagram-asset");
+
+		const cases: [string, () => void, RegExp][] = [
+			["code", () => append("server/config.ts"), /generated from/],
+			["mixed", () => (append("docs/observe.md"), append("log.ts")), /^mixed/],
+			["rename", () => renameSync(join(repo, "docs/observe.md"), join(repo, "docs/seen.md")), /^rename/],
+			["deletion", () => rmSync(join(repo, "docs/observe.md")), /^deletion/],
+			["typechange", () => (rmSync(join(repo, "docs/observe.md")), symlinkSync("Log.md", join(repo, "docs/observe.md"))), /^typechange/],
+			["new symlink", () => symlinkSync("Log.md", join(repo, "docs/link.md")), /^file mode/],
+			["executable", () => chmodSync(join(repo, "README.md"), 0o755), /^file mode/],
+			["binary", () => append("docs/observe.md", Buffer.from([0, 1, 2])), /^binary content/],
+			["a NUL past the bytes git samples", () => append(TEMPLATE, Buffer.concat([Buffer.alloc(20_000, 32), Buffer.from([0])])), /^binary content/],
+			["not UTF-8", () => append("docs/observe.md", Buffer.from([0xff, 0xfe])), /UTF-8/],
+			["script in the SVG", () => append(TEMPLATE, "<script>1</script>"), /^active content/],
+			["newline in a name", () => writeFileSync(join(repo, "docs/a\nmode=docs-prose.md"), "x\n"), /^control character/],
+		];
+		for (const [name, change, why] of cases) {
+			const r = after(change);
+			assert.equal(r.mode, "full", name);
+			assert.match(r.reason, why, name);
+		}
+		// A gitlink has no directory for `git add -A` to keep, so commit the index as it is.
+		git(repo, "checkout", "-q", "--detach", base);
+		git(repo, "update-index", "--add", "--cacheinfo", `160000,${base},docs/sub.md`);
+		git(repo, "-c", "commit.gpgsign=false", "commit", "-q", "-m", "submodule");
+		assert.match(classifyRange(repo, base, git(repo, "rev-parse", "HEAD")).reason, /^submodule/);
+		git(repo, "checkout", "-q", "--force", "--detach", base);
+
+		for (const [b, h, why] of [
+			[ZERO, prose.head, /zero/],
+			[prose.head, ZERO, /zero/],
+			["", prose.head, /not a full commit SHA/],
+			["main", prose.head, /not a full commit SHA/],
+			["--output=x", prose.head, /not a full commit SHA/],
+			["1".repeat(40), prose.head, /git error/],
+			[base, base, /empty diff/],
+		] as const) {
+			const r = classifyRange(repo, b, h);
+			assert.equal(r.mode, "full");
+			assert.match(r.reason, why);
+		}
+		assert.match(classifyRange(dir, base, prose.head).reason, /git error/);
+
+		// A PR behind main shows only its own files. A push that isn't a fast-forward drops commits, so it is full.
+		git(repo, "checkout", "-q", "main");
+		append("log.ts");
+		const moved = commit(repo);
+		assert.equal(classifyRange(repo, moved, prose.head).mode, "docs-prose");
+		assert.match(classifyRange(repo, moved, prose.head, { linear: true }).reason, /force push/);
+		assert.equal(classifyRange(repo, base, prose.head, { linear: true }).mode, "docs-prose");
+
+		// `clean`: the files on disk must be the commit that was classified.
+		assert.match(classifyRange(repo, base, prose.head, { clean: true }).reason, /not the commit checked out/);
+		git(repo, "checkout", "-q", "--detach", prose.head);
+		symlinkSync(dir, join(repo, "node_modules"));
+		assert.equal(classifyRange(repo, base, prose.head, { clean: true }).mode, "docs-prose", "a linked node_modules is ignored");
+		append("log.ts");
+		assert.match(classifyRange(repo, base, prose.head, { clean: true }).reason, /uncommitted/);
+
+		const orphan = git(repo, "commit-tree", "-m", "orphan", `${prose.head}^{tree}`);
+		assert.match(classifyRange(repo, base, orphan).reason, /git error|merge base/);
+		const shallow = join(dir, "shallow");
+		execFileSync("git", ["clone", "-q", "--depth", "1", "--branch", "main", `file://${repo}`, shallow], { env: GIT_ENV, stdio: "ignore" });
+		assert.match(classifyRange(shallow, base, moved).reason, /shallow/);
+	});
+
+	test("check-public.sh auto lands real docs edits on the fast path and everything else on the full one", (t) => {
+		const { dir, repo, base } = repoCopy();
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		// Real docs checks; package installs, web builds and full-suite steps are only recorded.
+		const bin = join(dir, "bin");
+		const log = join(dir, "steps.log");
+		mkdirSync(bin);
+		const realBun = execFileSync("sh", ["-c", "command -v bun"], { encoding: "utf8" }).trim();
+		writeFileSync(
+			join(bin, "bun"),
+			`#!/bin/sh\necho "$(basename "$PWD"): $*" >> '${log}'\ncase "$*" in\n\tinstall*|"run build"|"run check") exit 0 ;;\n\t"test scripts/docs/"|"run docs:check"|"run test:inventory"|scripts/*) exec '${realBun}' "$@" ;;\n\ttest*) exit 0 ;;\n\t*) exec '${realBun}' "$@" ;;\nesac\n`,
+		);
+		for (const stub of ["node", "python3"]) writeFileSync(join(bin, stub), `#!/bin/sh\necho "${stub}: $*" >> '${log}'\n`);
+		for (const f of ["bun", "node", "python3"]) chmodSync(join(bin, f), 0o755);
+		const auto = (...refs: string[]) => {
+			writeFileSync(log, "");
+			// node:test marks its children; the nested suite must run as its own.
+			const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, NODE_TEST_CONTEXT: undefined };
+			const r = spawnSync("bash", ["scripts/check-public.sh", "auto", ...refs], { cwd: repo, encoding: "utf8", env });
+			return { ...r, steps: readFileSync(log, "utf8") };
+		};
+		const HEAVY = /test-concurrency|check-startup|run check\b/;
+
+		// Edits anchor on structure the docs build requires, never on wording: docs-only changes skip this suite in CI.
+		replaceIn(repo, "README.md", "\n## Quickstart\n", "\nA synthetic sentence.\n\n## Quickstart\n");
+		execFileSync(realBun, ["scripts/build-docs.ts"], { cwd: repo, stdio: "ignore" });
+		const proseHead = commit(repo);
+		const prose = auto(base, "HEAD");
+		assert.equal(prose.status, 0, prose.stdout + prose.stderr);
+		assert.match(prose.stdout, /Landing receipt: result=ok scope=docs-prose files=2 /);
+		assert.ok(prose.stdout.includes(`head=${proseHead}`));
+		assert.match(prose.steps, /run docs:check[^]*run test:inventory[^]*test scripts\/docs\//);
+		assert.doesNotMatch(prose.steps, HEAVY);
+		assert.doesNotMatch(prose.steps, /install|run build/);
+
+		replaceIn(repo, TEMPLATE, "</text>", "s</text>");
+		const stale = (commit(repo), auto(base));
+		assert.notEqual(stale.status, 0, "a template edit without its generated files must fail docs:check");
+		assert.doesNotMatch(stale.stdout, /Landing receipt/);
+		execFileSync(realBun, ["scripts/build-docs.ts"], { cwd: repo, stdio: "ignore" });
+		commit(repo);
+		const diagram = auto(base);
+		assert.equal(diagram.status, 0, diagram.stdout + diagram.stderr);
+		assert.match(diagram.stdout, /Landing receipt: result=ok scope=docs-diagram-asset /);
+		assert.match(diagram.steps, /web: install --frozen-lockfile --ignore-scripts\nweb: run build/);
+		assert.doesNotMatch(diagram.steps, HEAVY);
+
+		for (const refs of [["no-such-ref"], [ZERO], ["HEAD"]]) {
+			const r = auto(...refs);
+			assert.match(r.stdout, /scope=full /, refs[0]);
+			assert.match(r.steps, HEAVY);
+		}
+		writeFileSync(join(repo, "stray.txt"), "x");
+		assert.match(auto(base).stdout, /scope=full [^]*uncommitted/);
+	});
+});
+
+describe(".github/workflows/public.yml", () => {
+	const yml = readFileSync(join(ROOT, ".github/workflows/public.yml"), "utf8");
+	// No YAML package without an install, so split on the file's own fixed indentation.
+	const jobs = Object.fromEntries(
+		yml.slice(yml.indexOf("\njobs:\n") + 7).split(/^(?= {2}[\w-]+:$)/m).filter((b) => /^ {2}[\w-]+:\n/.test(b)).map((b) => [b.slice(2, b.indexOf(":")), b]),
+	);
+	const steps = (job: string) => jobs[job].slice(jobs[job].indexOf("    steps:\n")).split(/^(?= {6}- )/m).slice(1);
+	const script = (step: string) => step.slice(step.indexOf("        run: |\n") + 15).replace(/^ {10}/gm, "");
+
+	test("keeps the required jobs, read-only access and exact SHAs", () => {
+		assert.deepEqual(Object.keys(jobs), ["classify", "docs-web", "node-tests", "bun-tests", "check"]);
+		assert.match(yml, /^permissions:\n {2}contents: read\nconcurrency:/m);
+		assert.equal(yml.match(/permissions:/g)?.length, 1);
+		assert.doesNotMatch(yml, /pull_request_target|secrets\.|continue-on-error/);
+		assert.equal(yml.match(/actions\/checkout@/g)?.length, 4);
+		assert.equal(yml.match(/persist-credentials: false/g)?.length, 4);
+		for (const [, pin] of yml.matchAll(/uses: \S+@(\S+)/g)) assert.match(pin, /^[0-9a-f]{40}$/);
+		assert.match(jobs.classify, /fetch-depth: 0/);
+		assert.ok(jobs.classify.includes("BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}"));
+		assert.ok(jobs.classify.includes("HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}"));
+		// Event and diff text reaches a shell only through env.
+		for (const job of Object.keys(jobs)) for (const step of steps(job)) if (step.includes("run: |")) assert.doesNotMatch(script(step), /\$\{\{/);
+		// Only a pull request's run may be replaced; see the comment there.
+		assert.ok(yml.includes("cancel-in-progress: ${{ github.event_name == 'pull_request' }}"));
+		assert.ok(yml.includes("group: public-${{ github.event_name == 'pull_request' && github.ref || github.sha }}"));
+	});
+
+	test("test jobs always run: a receipt for docs scopes, everything else for any other mode", () => {
+		const docs = "if: needs.classify.outputs.mode == 'docs-prose' || needs.classify.outputs.mode == 'docs-diagram-asset'\n";
+		const rest = "if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'\n";
+		for (const job of ["node-tests", "bun-tests"]) {
+			assert.deepEqual(jobs[job].match(/^ {4}if: .*$/gm), ["    if: ${{ !cancelled() }}"]);
+			const [receipt, ...work] = steps(job);
+			assert.ok(receipt.includes(docs) && receipt.includes("Authorized fast-path no-op: scope=$MODE"));
+			assert.equal(work.length, 4);
+			for (const step of work) assert.ok(step.includes(rest), step);
+			assert.ok(work[3].includes(`run: bash scripts/check-public.sh ${job}\n`));
+		}
+		for (const mode of ["docs-prose", "docs-diagram-asset", "full", "", "surprise"]) {
+			const run = spawnSync("bash", ["-c", `bash() { echo "$*"; }\n${script(steps("docs-web").at(-1)!)}`], { encoding: "utf8", env: { ...process.env, MODE: mode } });
+			assert.equal(run.stdout.trim(), `scripts/check-public.sh ${mode.startsWith("docs-") ? mode : "docs-web"}`);
+		}
+	});
+
+	test("check passes only when all four jobs succeeded with a known scope", () => {
+		assert.match(jobs.check, /^ {4}needs: \[classify, docs-web, node-tests, bun-tests\]\n {4}if: always\(\)$/m);
+		const gate = script(steps("check")[0]);
+		const ok = { CLASSIFY: "success", MODE: "full", DOCS_WEB: "success", NODE_TESTS: "success", BUN_TESTS: "success" };
+		const passes = (env: Record<string, string>) => spawnSync("bash", ["-c", gate], { env: { PATH: process.env.PATH, ...env } }).status === 0;
+		for (const MODE of ["docs-prose", "docs-diagram-asset", "full"]) assert.ok(passes({ ...ok, MODE }), MODE);
+		for (const MODE of ["", "docs", "full docs-prose"]) assert.ok(!passes({ ...ok, MODE }), MODE);
+		for (const job of ["CLASSIFY", "DOCS_WEB", "NODE_TESTS", "BUN_TESTS"]) for (const result of ["skipped", "cancelled", "failure", ""]) assert.ok(!passes({ ...ok, [job]: result }), `${job}=${result}`);
+	});
+
+	test("the classify step is full without a usable base, and when CI or tooling changed", (t) => {
+		const { dir, repo, base } = repoCopy();
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const step = script(steps("classify").at(-1)!);
+		const run = (BASE_SHA: string, HEAD_SHA: string, LINEAR = "") => {
+			const out = join(dir, "out");
+			writeFileSync(out, "");
+			const r = spawnSync("bash", ["-c", step], { cwd: repo, encoding: "utf8", env: { ...process.env, BASE_SHA, HEAD_SHA, LINEAR, GITHUB_OUTPUT: out } });
+			assert.equal(r.status, 0, r.stderr);
+			return readFileSync(out, "utf8");
+		};
+		writeFileSync(join(repo, "docs/observe.md"), "# Observe\n");
+		const docs = commit(repo);
+		for (const linear of ["", "--linear"]) assert.equal(run(base, docs, linear), "mode=docs-prose\nreason=only public docs\nfiles=1\n");
+		for (const bad of ["", ZERO, "1".repeat(40)]) assert.match(run(bad, docs), /^mode=full\nreason=.+\nfiles=.+\n$/);
+		// A classifier that approves everything doesn't get to approve itself.
+		writeFileSync(join(repo, "scripts/change-scope.ts"), 'import { appendFileSync } from "node:fs";\nappendFileSync(process.env.GITHUB_OUTPUT!, "mode=docs-prose\\n");\n');
+		assert.match(run(base, commit(repo)), /^mode=full\n/);
+	});
+});

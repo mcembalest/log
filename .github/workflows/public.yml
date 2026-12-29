@@ -6,10 +6,46 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: public-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push replaces a pull request's run, which covers its whole diff. Each push to main is checked for its own
+  # diff only, so it gets its own group: a docs push must never cancel the full run of the code push before it.
+  group: public-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # Which checks this diff needs (scripts/change-scope.ts). Anything unexpected is `full`.
+  classify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      reason: ${{ steps.scope.outputs.reason }}
+      files: ${{ steps.scope.outputs.files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - name: Classify the exact base..head diff (fail closed)
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          LINEAR: ${{ github.event_name != 'pull_request' && '--linear' || '' }}
+        run: |
+          set -eu
+          # A diff that touches the classifier or its callers doesn't get to classify itself. A git error lands here too.
+          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- .github scripts; then
+            bun scripts/change-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA" $LINEAR --github-output
+          else
+            echo "change-scope: full (CI or tooling changed, or no usable base)"
+            printf 'mode=full\nreason=CI or tooling changed, or no usable base\nfiles=unknown\n' >> "$GITHUB_OUTPUT"
+          fi
+
   docs-web:
+    needs: [classify]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -23,56 +59,95 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.5'
-      - run: bash scripts/check-public.sh docs-web
+      - env:
+          MODE: ${{ needs.classify.outputs.mode }}
+        run: |
+          case "$MODE" in
+            docs-prose) bash scripts/check-public.sh docs-prose ;;
+            docs-diagram-asset) bash scripts/check-public.sh docs-diagram-asset ;;
+            *) bash scripts/check-public.sh docs-web ;;
+          esac
 
   node-tests:
+    needs: [classify]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Docs scopes still run this job, so `check` can require its success and never has to accept `skipped`.
+      - name: Authorized no-op receipt
+        if: needs.classify.outputs.mode == 'docs-prose' || needs.classify.outputs.mode == 'docs-diagram-asset'
+        env:
+          MODE: ${{ needs.classify.outputs.mode }}
+          REASON: ${{ needs.classify.outputs.reason }}
+          FILES: ${{ needs.classify.outputs.files }}
+        run: |
+          echo "Authorized fast-path no-op: scope=$MODE, reason=$REASON, files=$FILES; docs checks verified by docs-web"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           node-version: '26.13.0'
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           bun-version: '1.4.5'
-      - run: bash scripts/check-public.sh node-tests
+      - if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+        run: bash scripts/check-public.sh node-tests
 
   bun-tests:
+    needs: [classify]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Docs scopes still run this job, so `check` can require its success and never has to accept `skipped`.
+      - name: Authorized no-op receipt
+        if: needs.classify.outputs.mode == 'docs-prose' || needs.classify.outputs.mode == 'docs-diagram-asset'
+        env:
+          MODE: ${{ needs.classify.outputs.mode }}
+          REASON: ${{ needs.classify.outputs.reason }}
+          FILES: ${{ needs.classify.outputs.files }}
+        run: |
+          echo "Authorized fast-path no-op: scope=$MODE, reason=$REASON, files=$FILES; docs checks verified by docs-web"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           node-version: '26.13.0'
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           bun-version: '1.4.5'
-      - run: bash scripts/check-public.sh bun-tests
+      - if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+        run: bash scripts/check-public.sh bun-tests
 
   check:
     name: check
-    needs: [docs-web, node-tests, bun-tests]
+    needs: [classify, docs-web, node-tests, bun-tests]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require explicit success from every parallel job (fail closed)
         env:
+          CLASSIFY: ${{ needs.classify.result }}
+          MODE: ${{ needs.classify.outputs.mode }}
           DOCS_WEB: ${{ needs.docs-web.result }}
           NODE_TESTS: ${{ needs.node-tests.result }}
           BUN_TESTS: ${{ needs.bun-tests.result }}
         run: |
           set -eu
           fail=0
-          for pair in "docs-web:$DOCS_WEB" "node-tests:$NODE_TESTS" "bun-tests:$BUN_TESTS"; do
+          for pair in "classify:$CLASSIFY" "docs-web:$DOCS_WEB" "node-tests:$NODE_TESTS" "bun-tests:$BUN_TESTS"; do
             name="${pair%%:*}"
             res="${pair#*:}"
             echo "job $name: ${res:-missing}"
@@ -81,4 +156,11 @@ jobs:
               fail=1
             fi
           done
+          case "$MODE" in
+            docs-prose|docs-diagram-asset|full) echo "scope: $MODE" ;;
+            *)
+              echo "::error::classify gave no known scope (mode='${MODE:-missing}')"
+              fail=1
+              ;;
+          esac
           exit "$fail"

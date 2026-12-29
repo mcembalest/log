@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { readEvents } from "./devloop-trace.ts";
+import { formatSummaryLine, readEvents, summarizeTrace } from "./devloop-trace.ts";
 import {
 	classifyFastTrack,
 	inspectWorktreeChanges,
@@ -313,6 +313,12 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		assert.ok(firstEdit && firstEdit.ts === pastMs);
 		assert.ok(preview && preview.ts === Date.parse(readyIso), "preview stage must use receipt ready timestamp");
 		assert.ok(check && check.meta?.hasPreviewArtifact === true);
+		// The exact landing scope and both measured durations are in the ledger.
+		assert.equal(res.scope?.mode, "docs-prose");
+		assert.equal(check.meta?.scope, "docs-prose");
+		assert.equal(check.meta?.previewMs, res.previewMs);
+		assert.equal(check.meta?.checkMs, res.checkMs);
+		assert.match(formatSummaryLine(summarizeTrace(events, "t-docs")), /scope=docs-prose preview-run=\S+ check-run=\S+$/);
 
 		// Invalid --preview receipt fails closed
 		const badRes = runFastPreviewAndCheck(wt, {
@@ -327,5 +333,78 @@ describe("scripts/fast-edit.ts runner regression tests (runFastPreviewAndCheck +
 		assert.equal(ins.ok, true);
 		assert.deepEqual(ins.files, ["README.md"]);
 		assert.equal(ins.changedLines, 1);
+	});
+
+	// main is one commit behind origin/main, as in a checkout that fetched but never pulled.
+	function staleMain(slug: string) {
+		const t = makeTempRepoWithWorktree(slug);
+		const old = git(t.repo, "rev-parse", "main");
+		for (let i = 0; i < 12; i++) writeFileSync(join(t.repo, "scripts", `landed-${i}.ts`), `export const n = ${i};\n`);
+		git(t.repo, "add", ".");
+		git(t.repo, "commit", "-m", "landed");
+		const landed = git(t.repo, "rev-parse", "HEAD");
+		git(t.repo, "update-ref", "refs/remotes/origin/main", landed);
+		git(t.repo, "reset", "--hard", old);
+		return { ...t, old, landed };
+	}
+
+	test("start uses origin/main when it is newer, and local main when that is ahead", (t) => {
+		const { dir, repo, old, landed } = staleMain("stale-start");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const { worktree } = startFastWorktree(repo, "fresh", { baseDir: dir });
+		assert.equal(git(worktree, "rev-parse", "HEAD"), landed);
+		assert.throws(() => git(worktree, "rev-parse", "--abbrev-ref", "@{upstream}"), "must not track main");
+
+		git(repo, "update-ref", "refs/remotes/origin/main", old);
+		git(repo, "commit", "--allow-empty", "-m", "local only");
+		const ahead = startFastWorktree(repo, "ahead", { baseDir: dir });
+		assert.equal(git(ahead.worktree, "rev-parse", "HEAD"), git(repo, "rev-parse", "main"));
+	});
+
+	test("preview counts only the worktree's own changes when local main is stale and node_modules is linked", (t) => {
+		const { dir, repo } = staleMain("stale-preview");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		const { worktree } = startFastWorktree(repo, "count", { baseDir: dir });
+		for (const sub of ["", "web"]) {
+			mkdirSync(join(repo, sub, "node_modules"), { recursive: true });
+			symlinkSync(join(repo, sub, "node_modules"), join(worktree, sub, "node_modules"));
+		}
+		assert.deepEqual(inspectWorktreeChanges(worktree).files, []);
+		writeFileSync(join(worktree, "README.md"), "# Log\nOne line.\n");
+		assert.deepEqual(inspectWorktreeChanges(worktree).files, ["README.md"]);
+		// Committing must not hide the edit from the cap or the scope.
+		git(worktree, "commit", "-am", "edit");
+		const committed = inspectWorktreeChanges(worktree);
+		assert.deepEqual(committed.files, ["README.md"]);
+		assert.equal(committed.scope?.mode, "docs-prose");
+	});
+
+	test("start and preview work from inside a worktree, and still refuse the main checkout", (t) => {
+		const { dir, repo, wt } = makeTempRepoWithWorktree("inside");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		assert.equal(startFastWorktree(wt, "inside", { baseDir: dir }).reused, true);
+		assert.equal(startFastWorktree(wt, "sibling", { baseDir: dir }).reused, false);
+		writeFileSync(join(wt, "scripts", "helper.ts"), "export const x = 2;\n");
+		const runCmd: RunCmdFn = () => ({ status: 0, stdout: "", stderr: "" });
+		assert.equal(runFastPreviewAndCheck(wt, { repoRoot: wt, runCmd }).ok, true);
+		assert.match(runFastPreviewAndCheck(repo, { repoRoot: wt, runCmd }).error ?? "", /main repository/i);
+	});
+
+	test("the CLI previews its own worktree from any cwd", (t) => {
+		const { dir, repo } = makeTempRepoWithWorktree("cli");
+		t.after(() => rmSync(dir, { recursive: true, force: true }));
+		// The script run is the worktree's own copy, so its root is the worktree. A failing check proves it got that far.
+		const src = resolve(import.meta.dirname);
+		for (const f of ["fast-edit.ts", "change-scope.ts", "devloop-trace.ts", "docs/inputs.ts"]) cpSync(join(src, f), join(repo, "scripts", f));
+		cpSync(join(src, "../server/home.ts"), join(repo, "server/home.ts"));
+		writeFileSync(join(repo, "package.json"), '{"scripts":{"check":"echo focused-check-ran >&2; exit 1"}}\n');
+		git(repo, "add", ".");
+		git(repo, "commit", "-m", "tools");
+		const { worktree } = startFastWorktree(repo, "cli-run", { baseDir: dir });
+		writeFileSync(join(worktree, "scripts", "helper.ts"), "export const x = 2;\n");
+		for (const [cwd, arg] of [[worktree, "."], [join(worktree, "scripts"), ".."], [realpathSync(tmpdir()), worktree]]) {
+			const run = spawnSync("bun", [join(worktree, "scripts/fast-edit.ts"), "preview", arg], { cwd, encoding: "utf8", env: { ...process.env, LOG_HOME: join(dir, "home") } });
+			assert.match(run.stderr, /eligible=true\).*focused-check-ran/s, `from ${cwd}`);
+		}
 	});
 });

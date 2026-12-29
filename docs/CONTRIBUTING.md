@@ -18,6 +18,14 @@ Open a focused pull request with a reproduction and the smallest applicable test
 
 Run `bash scripts/check-public.sh` in a clean checkout with Bun and Node 24 or newer. It checks frozen installs, the server type baseline, generated docs, harness behavior, worker processes and the web build. Worker tests use isolated processes. Changes to the Rex adapter also need a smoke test with Rex installed.
 
+Once a change is committed, `bash scripts/check-public.sh auto` runs only what its diff from `origin/main` needs and prints a landing receipt. [change-scope.ts](../scripts/change-scope.ts) decides, here and in CI:
+
+| Scope | Diff | Checks |
+| --- | --- | --- |
+| `docs-prose` | README.md, markdown in `docs/`, and the generated files there | Docs, test inventory, docs tests |
+| `docs-diagram-asset` | The same plus `thread-map.template.svg` or `thread-map.svg` | Those and the web build |
+| `full` | Anything else, including the docs generator, renames, deletions and any diff it can’t read | Everything |
+
 ## Change a dependency
 
 Update the directly imported Pi packages together and commit the lockfile. Log carries one Pi Durable patch for per-script model concurrency. Keep the behavior covered by `harness/codemode.test.ts`. On each upgrade try the unpatched release first. Retire the patch when the same concurrency and budget tests pass. Send reusable fixes upstream with a standalone reproduction.

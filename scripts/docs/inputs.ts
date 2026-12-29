@@ -10,6 +10,15 @@ export const GENERATED_DOCS: readonly string[] = [
 	"web/src/components/teach/thread-map.svg",
 ];
 
+/** The headline diagram: its source and the compiled copy that `teach/lessons.tsx` imports, so a change needs a web build. */
+export const DIAGRAM_ASSETS: readonly string[] = [
+	"web/src/components/teach/thread-map.template.svg",
+	"web/src/components/teach/thread-map.svg",
+];
+
+/** Public markdown: README.md and the files directly in docs/. No app code imports or reads these. */
+export const isPublicMarkdown = (path: string): boolean => /^(?:README|docs\/[A-Za-z0-9][\w.-]*)\.md$/.test(path);
+
 export interface WatchSpec {
 	dir: string;
 	filter: RegExp;
