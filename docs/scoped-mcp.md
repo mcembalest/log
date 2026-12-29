@@ -34,7 +34,7 @@ message_submit takes thread, nonce (1–64 letters, digits, hyphens or underscor
 
 ## Direct worker jobs
 
-A principal-admin app can start a worker without asking a thread to do it. Off by default, and only the host can turn it on: add `jobs` to the app's entry in mcp-grants.json. `grants_set` can't add it, and revoking an app removes it.
+A principal-admin app can start a worker without asking a thread to do it. Direct worker access follows the owner tier. By default the named `log` workspace is the configured Log checkout, either account can be named explicitly, and up to two jobs per app can be in flight. Scoped clients do not receive these tools. The host can override this policy in an existing grant; `grants_set` cannot add a workspace.
 
     "jobs": {
       "workspaces": { "log": "/path/to/repo" },
@@ -42,9 +42,9 @@ A principal-admin app can start a worker without asking a thread to do it. Off b
       "maxActive": 2
     }
 
-A workspace is the top of a git repository, and callers only see its name. `accounts` is the required payer allowlist. A change to `workers.account` does not change this grant. `maxActive` caps the app's jobs in flight, from 1 to 8.
+A workspace is the top of a git repository, and callers only see its name. `accounts` is the payer allowlist for an explicit override. A change to `workers.account` does not change it. `maxActive` caps the app's jobs in flight, from 1 to 8.
 
-`job_submit` takes nonce, thread, todo, base (the revision `todos_list` returned), workspace, task, model, account and optionally host, after (job IDs to wait for, from this app or this thread) and notify. The todo must be open, unchanged since base, free of a pending decision and owned by that thread. The task is instructions for a contained agent in its own worktree. There is no field for a command or a path, and a task that contains a credential or a host path is refused. Its commits stay on the job's branch until someone lands them.
+`job_submit` takes nonce, thread, todo, base (the revision `todos_list` returned), workspace, task, model, account and optionally host, after (existing job IDs to wait for) and notify. The todo must be open, unchanged since base, free of a pending decision and owned by that thread. The task is instructions for a contained agent in its own worktree. There is no field for a command or a path, and a task that contains a credential or a host path is refused. Its commits stay on the job's branch until someone lands them.
 
 The usual worker rules decide when it starts: upstream jobs, memory, disk, model quota and the signed-in account. The model and account are always the ones named, never a fallback. A job registers before the call returns, so a restart doesn't lose it.
 
@@ -60,7 +60,7 @@ A thread whose own parked script took the result isn't woken as well. If the thr
 
 A settled job always leaves its record. Unless it woke the thread, it also leaves one receipt on the blackboard, marked if it needs attention. A passive job that names a pull request still updates its todo, without waking anyone. The pull request's later news and its overdue reminder still go out as usual.
 
-`job_receipt` takes a nonce or a job ID and reads only jobs this app submitted. Any other ID reads as `denied: unknown_job`. Poll it to follow a passive job, because `message.created` doesn't report one. It returns:
+`job_receipt` reads direct worker jobs across owner apps by job ID. A nonce is specific to the submitting app. Unknown IDs and shell jobs read as `denied: unknown_job`. Poll it to follow a passive job, because `message.created` doesn't report one. It returns:
 
 - the state (admitted, queued, running, asking or completed), outcome and times
 - `requested`: the model and account asked for

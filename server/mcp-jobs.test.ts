@@ -43,6 +43,8 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"'"$(cat "$
 `);
 	chmodSync(join(bin, "claude"), 0o755);
 	const path = process.env.PATH;
+	const oldRepo = process.env.LOG_REPO;
+	process.env.LOG_REPO = repo;
 	process.env.PATH = `${bin}:${path}`;
 	stateDb(home).exec("CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, conversation_id INTEGER, commit_seq INTEGER, record TEXT)");
 
@@ -97,6 +99,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"'"$(cat "$
 		srv.close();
 		db.close();
 		process.env.PATH = path;
+		if (oldRepo === undefined) delete process.env.LOG_REPO; else process.env.LOG_REPO = oldRepo;
 		rmSync(home, { recursive: true, force: true });
 	});
 	const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
@@ -281,24 +284,31 @@ test("refusals start nothing and say why", async (t) => {
 	}
 });
 
-test("only a principal-admin app the host opted in can submit, and revoking wins mid-request", async (t) => {
+test("all owner apps get direct workers by default, scoped apps cannot submit, and revocation wins mid-request", async (t) => {
 	const r = await rig(t);
 	assert.ok((await r.tools(r.admin)).includes("job_submit"));
-	for (const tok of [r.plain, r.scoped]) {
+	assert.ok((await r.tools(r.plain)).includes("job_receipt"));
+	assert.ok((await r.tools(r.plain)).includes("job_submit"));
+	for (const tok of [r.scoped]) {
 		assert.ok(!(await r.tools(tok)).includes("job_receipt"));
 		assert.ok(!(await r.tools(tok)).includes("job_submit"));
 		assert.equal((await r.call("job_submit", ask(), tok)).ok, false);
 	}
 	assert.equal((await r.call("job_receipt", { id: "run-20260101-000000-abcdef" }, r.scoped)).ok, false);
-	// No app can opt itself or another in.
+	// No app can modify the host-specific workspace policy.
 	assert.equal((await r.call("grants_set", { app: "plain", jobs: { workspaces: { log: r.repo } } })).ok, false);
 	// Another app's nonce names nothing of this one's.
 	const mine = await r.call("job_submit", ask());
-	assert.equal((await r.call("job_receipt", { id: mine.id }, r.plain)).ok, false);
+	assert.equal((await r.call("job_receipt", { id: mine.id }, r.plain)).id, mine.id);
+	assert.equal((await r.call("job_receipt", { nonce: "n1" }, r.plain)).ok, false);
 	assert.notEqual(jobKey("direct", "n1"), jobKey("plain", "n1"));
 	await waitRun(mine.id, r.home, { timeoutMs: 10_000 });
 
-	r.setOnTodos(() => r.grant(null));
+	r.setOnTodos(() => {
+		const gs = JSON.parse(readFileSync(r.file, "utf8"));
+		gs[0].tier = "scoped";
+		writeFileSync(r.file, JSON.stringify(gs), { mode: 0o600 });
+	});
 	assert.equal((await r.call("job_submit", ask({ nonce: "n2", todo: "two" }))).ok, false);
 	assert.equal(listRuns(r.home).length, 1);
 	r.setOnTodos(() => {});
@@ -308,9 +318,16 @@ test("only a principal-admin app the host opted in can submit, and revoking wins
 	assert.deepEqual(listed.grants[0].jobWorkspaces, ["log", "gone", "sub"]);
 	assert.ok(!JSON.stringify(listed).includes(r.repo));
 	await r.call("grants_set", { app: "direct", revoke: true }, r.plain);
+	assert.ok(!(await r.tools(r.admin)).includes("job_submit"), "a revoked owner cannot submit");
 	await r.call("grants_set", { app: "direct", tier: "principal-admin" }, r.plain);
-	assert.ok(!(await r.tools(r.admin)).includes("job_submit"), "a revoked opt-in doesn't come back with the tier");
+	assert.ok((await r.tools(r.admin)).includes("job_submit"), "explicit owner reauthorization restores defaults");
 	assert.equal(JSON.parse(readFileSync(r.file, "utf8"))[0].jobs, undefined);
+	const defaultJob = await r.call("job_submit", ask({ nonce: "default", todo: "two" }), r.plain);
+	assert.equal(defaultJob.ok, true);
+	assert.equal(defaultJob.notify, "passive");
+	assert.equal(r.started.at(-1)?.cwd, r.repo);
+	assert.equal(r.turns(), 0);
+	await waitRun(defaultJob.id, r.home, { timeoutMs: 10000 });
 });
 
 test("an admitted job survives a crash before launch, and quota holds it without changing the model or payer", async (t) => {
@@ -395,7 +412,7 @@ test("wake wakes once, and a script parked in the thread takes the place of the 
 	assert.deepEqual(await run("w6", "ship", "passive", 9), { wakes: 0, signals: 1, receipts: 1 });
 });
 
-test("a receipt reads only this app's jobs, and says nothing about the rest", async (t) => {
+test("owner receipts work across apps by ID but nonces and shell jobs retain their boundaries", async (t) => {
 	const r = await rig(t);
 	const other = randomBytes(24).toString("hex");
 	const grants = JSON.parse(readFileSync(r.file, "utf8"));
@@ -403,12 +420,13 @@ test("a receipt reads only this app's jobs, and says nothing about the rest", as
 	const mine = await r.call("job_submit", ask());
 	const theirs = startRun({ home: r.home, cwd: r.home, cmd: "true", from: "1" });
 	const never = "run-20260101-000000-abcdef";
-	for (const [args, tok] of [[{ id: mine.id }, other], [{ nonce: "n1" }, other], [{ id: theirs.id }, r.admin], [{ id: never }, r.admin]] as const)
+	for (const [args, tok] of [[{ nonce: "n1" }, other], [{ id: theirs.id }, r.admin], [{ id: never }, r.admin]] as const)
 		assert.equal((await r.call("job_receipt", args, tok)).error, "denied: unknown_job");
 	assert.equal((await r.call("job_receipt", { id: mine.id })).id, mine.id);
-	// The same nonce from another app is other work. Nor can it wait on a job it may not read.
+	assert.equal((await r.call("job_receipt", { id: mine.id }, other)).id, mine.id);
+	// The same nonce from another app is other work. Owner jobs can depend across threads.
 	assert.match((await r.call("job_submit", ask(), other)).error, /^conflict: todo ship already has job/);
-	assert.equal((await r.call("job_submit", ask({ nonce: "n2", todo: "two", after: [theirs.id] }))).error, "denied: unknown_upstream_job");
+	assert.equal((await r.call("job_submit", ask({ nonce: "n2", todo: "two", after: [theirs.id] }))).ok, true);
 	assert.equal((await r.call("job_receipt", { nonce: "n1", id: mine.id })).ok, false);
 	// A shell job that borrows the key isn't a receipt either.
 	startRun({ home: r.home, cwd: r.home, cmd: "true", from: "1", requestKey: jobKey("direct", "forged") });
