@@ -1,6 +1,9 @@
 // Canonical registry of every input directory/pattern that feeds `scripts/build-docs.ts`,
 // `scripts/docs/pilot.ts`, and `scripts/docs/capabilities.ts`.
-// Never match generated outputs (`docs/index.html`, `docs/codemode-map.svg`), `node_modules`, or user state.
+// Never match GENERATED_DOCS, `node_modules`, or user state.
+
+// Every file `scripts/build-docs.ts` writes. Watching one would rebuild forever.
+export const GENERATED_DOCS: readonly string[] = ["docs/index.html", "docs/codemode-map.svg", "docs/llms.txt"];
 
 export interface WatchSpec {
 	dir: string;

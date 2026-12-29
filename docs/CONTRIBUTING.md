@@ -34,10 +34,11 @@ For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1
 | Guide prose and runtime table | [docs/Log.md](Log.md). Arrange author prose as ordinary paragraphs under its existing heading (no `> ` blockquote chrome). |
 | Code Mode circuits and the docs’ figures | [pilot.ts](../scripts/docs/pilot.ts) (synthetic scripts, drawn by the app’s parser; the teach graphs come from [graphs.ts](../web/src/components/teach/graphs.ts)) |
 | Page order, headings, captions and links | [build-docs.ts](../scripts/build-docs.ts) |
+| [llms.txt](llms.txt) file list and descriptions | [llms.ts](../scripts/docs/llms.ts) (an explicit allowlist of public markdown) |
 | Search, navigation and styling | [client.js](../scripts/docs/client.js) and [style.css](../scripts/docs/style.css) |
 | Settings, models and modules | [Config schema](../server/config.ts), [model catalog](../harness/model-catalog.ts), or the module’s leading comments and exports |
 
-For a one-off build, run `bun run docs:build`. Commit the source edits and the resulting `docs/index.html` together. Run `bun run docs:check` with Bun and Node 24+ to check the generated files, quotes, anchors, figures and scripts without starting Log or installing packages.
+For a one-off build, run `bun run docs:build`. Commit the source edits and the generated files it reports together. Run `bun run docs:check` with Bun and Node 24+ to check the generated files, quotes, anchors, figures and scripts without starting Log or installing packages.
 
 ## Personal installations
 

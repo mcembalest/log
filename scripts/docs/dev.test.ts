@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { CAPABILITIES } from "./capabilities.ts";
-import { matchesDocsInput } from "./inputs.ts";
+import { GENERATED_DOCS, matchesDocsInput } from "./inputs.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -41,6 +41,7 @@ describe("scripts/docs/dev.mjs build-input watcher", () => {
 			"scripts/build-docs.ts",
 			"scripts/docs/pilot.ts",
 			"scripts/docs/capabilities.ts",
+			"scripts/docs/llms.ts",
 			"scripts/docs/style.css",
 			"scripts/docs/client.js",
 			"specs/tla/TodoLifecycle.tla",
@@ -62,8 +63,8 @@ describe("scripts/docs/dev.mjs build-input watcher", () => {
 
 	test("never watches generated outputs or test files that could cause loops", () => {
 		const ignored = [
-			"docs/index.html",
-			"docs/codemode-map.svg",
+			...GENERATED_DOCS,
+			"docs/llms.txt",
 			"web/src/lib/js-dataflow.test.ts",
 			"web/src/components/explorer/mesh-layout.test.ts",
 			"node_modules/pkg/index.ts",
