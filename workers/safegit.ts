@@ -144,8 +144,8 @@
 //   workers/contained                       none                              -                         mounts only
 //   workers/web-build.sh                    log's checkout; a Mac temp        the temp worktree of a    hardened sgit()
 //                                           worktree of main's sha            landed sha
-//   memory.ts, artifacts.ts (commits)     the staging tree                  the same                  -5: stagedGitAsync
-//   artifacts.ts commitWriter, inRepo      a data repo's file: stagedGit;    -                         refused when sealed, in another
+//   memory.ts, files/files.ts (commits)     the staging tree                  the same                  -5: stagedGitAsync
+//   files/files.ts commitWriter, inRepo      a data repo's file: stagedGit;    -                         refused when sealed, in another
 //                                           else the file's folder                                      writable root (inWritable) or by
 //                                                                                                       repoGuard; HARD_FLAGS
 //   todos.ts, backup.ts                   a data repo: stagedGit(Async)     -                         HARD_FLAGS; another writable root:
@@ -204,7 +204,7 @@ export const SAFE_FLAGS = Object.freeze([
 	"-c", "core.attributesFile=/dev/null",
 	"-c", "advice.graftFileDeprecated=false",
 ]);
-// The defence-in-depth flags for git the Mac runs outside this file (memory.ts, artifacts.ts,
+// The defence-in-depth flags for git the Mac runs outside this file (memory.ts, files/files.ts,
 // todos.ts, events.ts, backup.ts, log.ts): the same, less the ones only
 // a fetch needs. Callers add --no-ext-diff and --ignore-submodules=all on the commands that take them (status, diff,
 // diff-files, log -p, show); hardEnv() is their environment (no system attributes; global config kept, for identity).
@@ -224,7 +224,7 @@ export const hardEnv = (env = process.env) => ({ ...env, GIT_ATTR_NOSYSTEM: "1",
 
 // ---- Trees a container writes ----
 // Data-repo jobs write ~/Artifacts (everything but their top .git, an empty read-only mount), and the Mac
-// runs git over them (memory.ts and artifacts.ts commits, todos.ts and backup.ts history). The hole: a nested repo
+// runs git over them (memory.ts and files/files.ts commits, todos.ts and backup.ts history). The hole: a nested repo
 // a container makes there
 // (sub/.git, a folder or a gitdir file) has a config of its own, and a status or diff that looks inside it (git -C <data repo>
 // add sub, then status --ignore-submodules=none, or a .gitmodules with ignore = none, either of which beats
@@ -245,7 +245,7 @@ export const hardEnv = (env = process.env) => ({ ...env, GIT_ATTR_NOSYSTEM: "1",
 // tree never holds a .git, .gitmodules or .gitattributes, so no nested repo's config and no attribute of the
 // container's is ever read.
 //
-// Every Mac git on a container-writable tree: memory.ts, artifacts.ts
+// Every Mac git on a container-writable tree: memory.ts, files/files.ts
 // (versionCommits; commitWriter and inRepo for a data repo's file), todos.ts and backup.ts on ~/Artifacts:
 // stagedGit(Async). jobs.ts landJob (main's checkout, checkoutWhy, before the fast-forward writes it).
 // (Long-term memory was a data repo too made it rows of log.sqlite.)
@@ -379,7 +379,7 @@ export const checkoutWhy = (repo, home = homedir()) => {
 	}
 	return refusal(top, found);
 };
-// For a history-only git started in folder cwd (artifacts.ts commitWriter, inRepo: log, show, rev-parse; no work tree
+// For a history-only git started in folder cwd (files/files.ts commitWriter, inRepo: log, show, rev-parse; no work tree
 // read): the repo git would find there, walking up as git does (lstat of <dir>/.git, which the disk matches as git's own
 // open does). undefined when it may run, else why not: a repo found at or below a writable root is the container's,
 // except a data repo's top, whose .git is the Mac's (a nested repo below it is found first, on the way up). Git that

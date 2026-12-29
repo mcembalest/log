@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { Artifact, type ArtifactDoc } from "../artifacts/docs.ts";
+import { Artifact, type ArtifactDoc } from "../files/docs.ts";
 import { ensureMemory, topicHistory } from "../memory/memtable.ts";
 import { Todos, type TodosDoc } from "../todos/todos.ts";
 import { readMcpClients } from "./mesh-stream.ts";

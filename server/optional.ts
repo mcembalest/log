@@ -18,7 +18,7 @@ export type InstanceCore = {
 	secrets: typeof import("./secrets.ts");
 	safegit: typeof import("../workers/safegit.ts");
 	night: typeof import("./night.ts");
-	reading: typeof import("../ref/reading.ts");
+	reading: typeof import("../library/reading.ts");
 	feedback: typeof import("../usage/feedback.ts");
 };
 
@@ -43,7 +43,7 @@ const buildCore = async (dir: string, instanceDir: string): Promise<InstanceCore
 		import(pathToFileURL(join(dir, "server/secrets.ts")).href),
 		import(pathToFileURL(join(dir, "workers/safegit.ts")).href),
 		import(pathToFileURL(join(dir, "server/night.ts")).href),
-		import(pathToFileURL(join(dir, "ref/reading.ts")).href),
+		import(pathToFileURL(join(dir, "library/reading.ts")).href),
 		import(pathToFileURL(join(dir, "usage/feedback.ts")).href),
 	]);
 	return { dir, instanceDir, home: logHome, places, integrations, state, secrets, safegit, night, reading, feedback };

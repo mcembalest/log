@@ -1,4 +1,4 @@
-// The Check button's state and output, for a file-backed artifact with an executable `check` beside it (artifacts.ts).
+// The Check button's state and output, for a file-backed artifact with an executable `check` beside it (files/files.ts).
 import { useEffect, useState, type RefObject } from "react";
 import { toast } from "sonner";
 import type { ArtifactMeta } from "@/components/ArtifactCard";
@@ -8,7 +8,7 @@ type Draft = { text: string; base: number; from: string };
 type Args = { artifact: ArtifactMeta; draft?: Draft; setDraft: (d?: Draft) => void; dirty: boolean; edit: (on: boolean) => Promise<void>; editor: RefObject<HTMLTextAreaElement | null> };
 
 export function useCheck({ artifact, draft, setDraft, dirty, edit, editor }: Args) {
-  // A file-backed artifact with an executable `check` beside it (artifacts.ts): a Check button that saves the draft
+  // A file-backed artifact with an executable `check` beside it (files/files.ts): a Check button that saves the draft
   // (staying in Edit) and shows the checker's output under the source. Such an artifact opens straight in Edit.
   const [checkable, setCheckable] = useState(false);
   const [checking, setChecking] = useState(false);

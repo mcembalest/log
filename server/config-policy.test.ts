@@ -9,7 +9,7 @@ import { change, conf, SCHEMA, type Path } from "./config.ts";
 import { recent } from "./messages.ts";
 import { capHead, capTail } from "../harness/codemode.ts";
 import { verbatimBlock } from "../harness/compaction.ts";
-import { flagRetryMs } from "../artifacts/rooms.ts";
+import { flagRetryMs } from "../files/folders.ts";
 import { pendingMs, prOverdueMs, staleMs } from "../todos/todos.ts";
 
 const OLD: Partial<Record<Path, number>> = {

@@ -54,8 +54,9 @@ const { MODELS, WORKER_MODELS } = await import("../harness/model-catalog.ts");
 const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import("./docs/capabilities.ts");
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
 const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
+const { modules: vocabulary } = await import("../web/src/lib/vocabulary.ts");
 const { compileReference } = await import("./docs/module-reference.ts");
-const { GENERATED_DOCS, isModule, matchesDocsInput } = await import("./docs/inputs.ts");
+const { GENERATED_DOCS, isModule, matchesDocsInput, SUBSYSTEMS, moduleAliases } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
 const { icon, iconCss } = await import("./docs/icons.ts");
 const { compileHeadlineSvg, docsThemeCss } = await import("./docs/theme.ts");
@@ -65,57 +66,6 @@ const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
 const LLMS_OUT = join(ROOT, "docs", "llms.txt");
 const HEADLINE = "web/src/components/teach/thread-map.svg";
 const HEADLINE_TEMPLATE = "web/src/components/teach/thread-map.template.svg";
-
-const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
-	{
-		id: "server",
-		title: "Server & Config",
-		dir: "server",
-	},
-	{
-		id: "harness",
-		title: "Harness & Models",
-		dir: "harness",
-	},
-	{
-		id: "workers",
-		title: "Workers & Containment",
-		dir: "workers",
-	},
-	{
-		id: "artifacts",
-		title: "Files and folders",
-		dir: "artifacts",
-	},
-	{
-		id: "memory",
-		title: "Memory & Standing",
-		dir: "memory",
-	},
-	{
-		id: "todos",
-		title: "Todos & Gates",
-		dir: "todos",
-	},
-	{
-		id: "usage",
-		title: "Usage & Telemetry",
-		dir: "usage",
-	},
-	{
-		id: "explorer",
-		title: "Explorer & Topos",
-		dir: "explorer",
-	},
-	{
-		id: "ref",
-		title: "Files & Library",
-		dir: "ref",
-	},
-	{ id: "deadman", title: "Watchdog", dir: "deadman" },
-	{ id: "web", title: "Web interface", dir: "web/src" },
-	{ id: "artifact-runtime", title: "Artifact runtime", dir: "web/artifact-runtime" },
-];
 
 const esc = (s: string): string =>
 	s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -427,9 +377,9 @@ const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): s
  <span id="view-pi-vs-durable"></span>
  ${teachFigure(teachFig.message, "message", repo, "Durable turn execution: recall, tools, mail, and streamed reply over log.sqlite.")}
  ${deepFig("What enters a turn from log.sqlite", teachFigure(teachFig.memory, "memory", repo, "Rows of log.sqlite assembled into each turn and updated by the thread."))}
- ${heading("library", "Library")}
+ ${heading("library", vocabulary.library.title)}
  ${prose(library)}
- ${related(`<a href="#mod-memory">Memory &amp; Standing</a>`, `<a href="#mod-ref">Files and library</a>`)}`,
+ ${related(`<a href="#mod-memory">Memory &amp; Standing</a>`, `<a href="#mod-${vocabulary.library.id}">${esc(vocabulary.library.title)}</a>`)}`,
 		"docs/Log.md",
 	);
 	page(
@@ -628,6 +578,7 @@ ${read("web/src/components/circuit-styles.css")}</style><noscript><style>main se
 <div class="wrap layout"><nav aria-label="Docs">${nav}</nav><main>${bodies}</main><aside></aside></div>
 <dialog aria-label="Search documentation"><input autofocus type="search" aria-label="Search docs" placeholder="Search guides, settings, models, exports…"><div id="results"></div></dialog>
 ${data}
+<script type="application/json" id="module-aliases">${JSON.stringify(moduleAliases(refs.map(m => m.path)))}</script>
 <script>${read("scripts/docs/client.js")}</script></body></html>
 `;
 };

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { compileReference } from "./module-reference.ts";
-import { isModule, matchesDocsInput } from "./inputs.ts";
+import { isModule, matchesDocsInput, moduleAliases } from "./inputs.ts";
 
 test("compiler resolves public declarations, overloads, local edges, typed React props and scope without executing source", { timeout: 30_000 }, () => {
 	const files = new Map([
@@ -51,11 +51,21 @@ test("compiler resolves public declarations, overloads, local edges, typed React
 });
 
 test("reference and recursive watcher agree on public inputs", () => {
-	for (const p of ["log.ts", "usage/audit/lib.ts", "deadman/worker.ts", "web/src/main.tsx", "web/artifact-runtime/ui.ts", "web/src/components/ui/button.tsx", "workers/container/egress.mjs"]) {
+	for (const p of ["log.ts", "files/files.ts", "files/folders.ts", "library/files.ts", "web/src/lib/vocabulary.ts", "usage/audit/lib.ts", "deadman/worker.ts", "web/src/main.tsx", "web/file-runtime/ui.ts", "web/src/components/ui/button.tsx", "workers/container/egress.mjs"]) {
 		assert.ok(isModule(p) && matchesDocsInput(p), p);
 	}
 	for (const p of ["instance/keys.ts", "server/.private/x.ts", "web/src/x.test.tsx", "web/src/test/x.ts", "usage/audit/dist/x.ts", "server/fixtures/example.ts", "web/src/x.d.ts", "web/src/components/teach/layout.ts"]) {
 		assert.equal(isModule(p), false, p);
 		assert.equal(matchesDocsInput(p), false, p);
 	}
+});
+
+test("old reference links point to current modules only, including both files.ts modules", () => {
+	const aliases = moduleAliases(["files/files.ts", "files/folders.ts", "files/render.ts", "library/files.ts", "web/file-runtime/ui.ts", "explorer/threads.ts"]);
+	assert.deepEqual(aliases, {
+		"mod-artifacts": "mod-files", "mod-ref": "mod-library", "mod-explorer": "mod-topos", "mod-artifact-runtime": "mod-file-runtime",
+		"artifacts/artifacts.ts": "files/files.ts", "artifacts/rooms.ts": "files/folders.ts", "artifacts/render.ts": "files/render.ts",
+		"ref/files.ts": "library/files.ts", "web/artifact-runtime/ui.ts": "web/file-runtime/ui.ts", "explorer/atlas.ts": "explorer/threads.ts",
+	});
+	for (const path of Object.keys(aliases)) if (path.endsWith(".ts") && !path.startsWith("explorer/")) assert.equal(isModule(path), false);
 });

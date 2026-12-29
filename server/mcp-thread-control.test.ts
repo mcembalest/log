@@ -12,7 +12,7 @@ import { createRegistry, Harness, InboxDoc, LiveDoc } from "@earendil-works/pi-d
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { threadControl, threadState } from "./mcp-thread-control.ts";
 import { listener } from "./scoped-mcp.ts";
-import { thirdInput } from "../artifacts/docs.ts";
+import { thirdInput } from "../files/docs.ts";
 import { promoteAged } from "./steer.ts";
 import { userInput } from "./inputs.ts";
 

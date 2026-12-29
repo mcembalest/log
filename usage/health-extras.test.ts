@@ -85,7 +85,7 @@ test("empty-turns SQL view excludes folded turns that performed edits or tells",
 	}
 });
 
-test("artifacts/render.ts CSP permits same-origin media playback for tracked artifact video/audio", () => {
-	const src = readFileSync(new URL("../artifacts/render.ts", import.meta.url), "utf8");
+test("files/render.ts CSP permits same-origin media playback for tracked artifact video/audio", () => {
+	const src = readFileSync(new URL("../files/render.ts", import.meta.url), "utf8");
 	assert.match(src, /media-src data: blob: \$\{ORIGIN\};/);
 });

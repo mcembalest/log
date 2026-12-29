@@ -210,12 +210,14 @@ function showPage(page) {
 	aside.append(source);
 	aside.scrollTop = 0;
 }
+const aliases = new Map(Object.entries(JSON.parse($("#module-aliases").textContent)));
 let moduleFocus;
 function route() {
 	let id = location.hash.slice(1);
 	try { id = decodeURIComponent(id); } catch {}
-	if (id === "explorer/atlas.ts") id = "explorer/threads.ts";
-	const path = id.split(":")[0];
+	const requested = id.split(":")[0];
+	const path = aliases.get(requested) ?? requested;
+	id = path + id.slice(requested.length);
 	if (records.has(path)) renderModule(path);
 	const target = records.has(path) ? (id === path ? view : document.getElementById(id) || view) : document.getElementById(id);
 	for (let n = target; n; n = n.parentElement) if (n.tagName === "DETAILS") n.open = true;

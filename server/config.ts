@@ -7,6 +7,7 @@
 //
 // State is not config: conversations, memory, todos, artifacts and threads' own watchers (listeners.ts) stay in their
 // tables. A secret is only ever named here (its Keychain item), never held.
+import { names } from "../web/src/lib/vocabulary.ts";
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { append, get, getDoc, stateDb } from "./state.ts";
@@ -40,7 +41,7 @@ export const GROUPS = {
 	backups: { label: "Backups", help: "Daily local snapshots and encrypted off-machine R2 backups" },
 	wiring: { label: "Connections", help: "The outside services Log is wired to" },
 	system: { label: "System", help: "Plugins, ports, timezone, Rex session and deploys" },
-	places: { label: "Folders", help: "Where Log's files live, relative to your home folder" },
+	places: { label: names.folders, help: "Where Log's files live, relative to your home folder" },
 	organs: { label: "Organ threads", help: "Which thread ID plays each organ's role (0 = unset)" },
 } as const;
 export type Group = keyof typeof GROUPS;
@@ -227,9 +228,9 @@ export const SCHEMA = {
 	"system.prSyncTtlMin": { group: "system", type: "number", default: 15, min: 1, max: 120, unit: "minutes", label: "PR reconcile interval", help: "Minutes between automatic GitHub PR state refreshes." },
 
 	"places.state": { group: "places", type: "text", default: ".log-server", match: REL_PATH, applies: "restart", label: "State folder", help: "Relative to ~: holds log.sqlite, config.json, backups." },
-	"places.library": { group: "places", type: "text", default: ".log-server/library", match: REL_PATH, applies: "restart", label: "Library folder", help: "Relative to ~: reading material, docs and library files (default .log-server/library; falls back to ~/Ref if present before migration)." },
-	"places.ref": { group: "places", type: "text", default: "", match: REL_PATH, applies: "restart", label: "Legacy Ref folder", help: "Optional legacy override for the Library folder (prefer places.library)." },
-	"places.artifacts": { group: "places", type: "text", default: "Artifacts", match: REL_PATH, applies: "restart", label: "Artifacts", help: "Relative to ~: file-backed artifacts and memos." },
+	"places.library": { group: "places", type: "text", default: ".log-server/library", match: REL_PATH, applies: "restart", label: `${names.library} folder`, help: "Relative to ~: reading material, docs and library files (default .log-server/library; falls back to ~/Ref if present before migration)." },
+	"places.ref": { group: "places", type: "text", default: "", match: REL_PATH, applies: "restart", label: `Legacy ${names.library} folder`, help: "Optional legacy override for the Library folder (prefer places.library)." },
+	"places.artifacts": { group: "places", type: "text", default: "Artifacts", match: REL_PATH, applies: "restart", label: names.files, help: "Relative to ~: versioned files and memos." },
 	"places.shopping": { group: "places", type: "text", default: "Artifacts/Shopping", match: REL_PATH, applies: "restart", label: "Shopping", help: "Relative to ~: shopping lists and collages." },
 	"places.log": { group: "places", type: "text", default: "Code/log", match: REL_PATH, applies: "restart", label: "Log codebase", help: "Relative to ~: this repository." },
 	"places.code": { group: "places", type: "text", default: "Code", match: REL_PATH, applies: "restart", label: "Code folder", help: "Relative to ~: repos indexed for backups and viewer." },
@@ -240,8 +241,8 @@ export const SCHEMA = {
 	"organs.log": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Log organ", help: "Design memo thread ID (0 = unset)." },
 	"organs.workers": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Workers organ", help: "Workers thread ID (0 = unset)." },
 	"organs.todos": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Todos organ", help: "Todos thread ID (0 = unset)." },
-	"organs.artifacts": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Artifacts organ", help: "Artifacts thread ID (0 = unset)." },
-	"organs.ref": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Library organ", help: "Library thread ID (0 = unset)." },
+	"organs.artifacts": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: `${names.files} organ`, help: `${names.files} thread ID (0 = unset).` },
+	"organs.ref": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: `${names.library} organ`, help: `${names.library} thread ID (0 = unset).` },
 	"organs.usage": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Usage organ", help: "Daily usage reports and reactions can wake threads. Set a Usage thread ID to enable them (0 = off)." },
 	"organs.ui": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "UI organ", help: "UI thread ID (0 = unset)." },
 	"organs.memory": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Memory organ", help: "Memory thread ID (0 = unset)." },

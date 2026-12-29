@@ -61,7 +61,7 @@ export const prune = (c: any, now = Date.now()) => {
 	return garments.length === c.garments.length ? c : { ...c, garments };
 };
 
-// Who hears a change (artifacts.ts sends it down every view's stream as artifact:clothes).
+// Who hears a change (files/files.ts sends it down every view's stream as artifact:clothes).
 const hears = new Set<(thread: number, clothes: any) => void>();
 export const onClothes = (f: (thread: number, clothes: any) => void) => (hears.add(f), () => hears.delete(f));
 export const told = (thread: number | string, clothes: any) => {

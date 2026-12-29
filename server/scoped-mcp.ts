@@ -30,8 +30,8 @@ import {
 import { jobReceiptInput, jobsGrant, jobSubmit, ownerJobsGrant, readReceipt, submitJob } from "./mcp-jobs.ts";
 import { jobLandInput, landMcpJob } from "./mcp-job-land.ts";
 import { Todos } from "../todos/todos.ts";
-import { Artifact } from "../artifacts/docs.ts";
-import { AttachmentError } from "../artifacts/media.ts";
+import { Artifact } from "../files/docs.ts";
+import { AttachmentError } from "../files/media.ts";
 import { resolveTitles } from "../usage/congestion.ts";
 
 type Item = { id: number; title?: string; home?: number | null };

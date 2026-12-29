@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { thirdInput, type ThirdAttachment } from "../artifacts/docs.ts";
+import { thirdInput, type ThirdAttachment } from "../files/docs.ts";
 import {
 	AttachmentError,
 	loadStoredAttachment,
@@ -11,7 +11,7 @@ import {
 	type AttachmentMeta,
 	type PreparedAttachment,
 	type StoredAttachment,
-} from "../artifacts/media.ts";
+} from "../files/media.ts";
 import { entryText } from "../memory/history.ts";
 import { checkSubmitted, inputReceipt, scopedRequestId, submitOnce } from "./nonce.ts";
 import type { Context } from "@earendil-works/chord/context";

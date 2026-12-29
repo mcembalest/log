@@ -1,20 +1,21 @@
 // GET /api/ui/studio: live snapshot for the UI Organ Studio — every dressed thread's clothes & palette,
 // the newest visual sweep contact sheet, live deploy hash, and UI's open todos. Read-only, <5 ms.
+import { names } from "../web/src/lib/vocabulary.ts";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { prune } from "../artifacts/clothes.ts";
+import { prune } from "../files/clothes.ts";
 
 const SURFACES: { name: string; label: string; hash: string }[] = [
 	{ name: "main", label: "Main", hash: "" },
-	{ name: "topos", label: "Topos", hash: "#topos" },
-	{ name: "artifacts", label: "Files", hash: "#topos/files" },
+	{ name: "topos", label: names.topos, hash: "#topos" },
+	{ name: "artifacts", label: names.files, hash: "#topos/files" },
 	{ name: "threads", label: "Threads", hash: "#topos/threads" },
 	{ name: "todos", label: "Todos", hash: "#todos" },
-	{ name: "library", label: "Library", hash: "#library" },
+	{ name: "library", label: names.library, hash: "#library" },
 	{ name: "system", label: "System", hash: "#system" },
 	{ name: "memory", label: "Memory", hash: "#system/memory" },
-	{ name: "sheet", label: "Plex", hash: "#plex" },
+	{ name: "sheet", label: names.plex, hash: "#plex" },
 	{ name: "design", label: "Design Kit", hash: "#system/design" },
 	{ name: "usage", label: "Usage", hash: "#cost" },
 	{ name: "teach", label: "How Log works", hash: "#teach/log" },

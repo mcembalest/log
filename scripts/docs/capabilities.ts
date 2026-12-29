@@ -2,6 +2,7 @@
 // ground it in live code. build-docs.ts renders it (renderSystemMapTable) and --check proves every source and grounding
 // token still exists, both badges stay, external apps stay delegated clients (never principals), and no middot chains.
 import { existsSync, readFileSync } from "node:fs";
+import { modules, names } from "../../web/src/lib/vocabulary.ts";
 import { join } from "node:path";
 
 export type CapabilityStatus = "implemented" | "proposed";
@@ -43,17 +44,17 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 	},
 	{
 		id: "rooms-artifacts",
-		name: "Rooms & Artifacts",
+		name: `${names.files} & ${names.folders}`,
 		status: "implemented",
 		mode: "default",
-		sources: ["artifacts/rooms.ts", "artifacts/artifacts.ts", "artifacts/filebacked.ts"],
-		anchor: "mod-artifacts",
+		sources: ["files/folders.ts", "files/files.ts", "files/filebacked.ts"],
+		anchor: "mod-" + modules.files.id,
 		inputs: "artifact tool calls, disk file-watch events",
-		outputs: "Recursive directory-like rooms with dedicated threads, file-backed artifacts with dedicated threads, sandboxed runtime frames",
+		outputs: "Folders and versioned files with their own threads, sandboxed file previews",
 		invariants: "One home room per artifact; references cross rooms; server never commits git",
 		grounding: [
-			{ file: "artifacts/filebacked.ts", token: "export const OUTSIDE" },
-			{ file: "artifacts/artifacts.ts", token: "ArtifactDoc" },
+			{ file: "files/filebacked.ts", token: "export const OUTSIDE" },
+			{ file: "files/files.ts", token: "ArtifactDoc" },
 		],
 	},
 	{
@@ -120,11 +121,11 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 	},
 	{
 		id: "topos-mesh",
-		name: "Topos Organigram, Room Zoom & Mesh Membrane",
+		name: `${names.topos} Organigram, Folder Zoom & Mesh Membrane`,
 		status: "implemented",
 		mode: "default",
 		sources: ["explorer/sheaf.ts", "explorer/sheaf-scope.ts", "server/mesh-stream.ts", "server/organs.ts", "web/src/components/ToposShell.tsx", "web/src/components/explorer/RoomLocalChart.tsx"],
-		anchor: "mod-explorer",
+		anchor: "mod-" + modules.topos.id,
 		inputs: "GET /api/explorer/sheaf?days=N&room=ID, GET /api/mesh/snapshot, GET /api/mesh/stream SSE",
 		outputs: "Todos ⟲ Topos 4-surface shell, #topos/room/<id> room zoom with breadcrumbs, crossing-edge boundary stubs, truncation notices and multi-line tail stream",
 		invariants: "Room subsite restricts SQL before edge/worker/overlap caps; crossing edges keep stable IDs and count once; SSE cursors isolate per subscriber; TODO_ORGAN_ROLES allowlist keeps new organs and Mesh fail-closed without todo access",

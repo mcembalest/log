@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { CAPABILITIES } from "./capabilities.ts";
-import { GENERATED_DOCS, matchesDocsInput } from "./inputs.ts";
+import { GENERATED_DOCS, matchesDocsInput, SUBSYSTEMS } from "./inputs.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -21,12 +21,17 @@ describe("scripts/docs/dev.mjs build-input watcher", () => {
 		assert.deepEqual(missed, [], `watcher misses build inputs: ${missed.join(", ")}`);
 	});
 
-	test("watches phone SVG, Explorer sources, subsystem modules, and prose docs", () => {
+	test("watches phone SVG, Topos sources, subsystem modules, and prose docs", () => {
 		const requiredInputs = [
 			"README.md",
 			"log.ts",
 			"docs/Log.md",
 			"docs/scoped-mcp.md",
+			"files/files.ts",
+			"files/folders.ts",
+			"library/reading.ts",
+			"web/file-runtime/ui.ts",
+			"web/src/lib/vocabulary.ts",
 			"explorer/sheaf.ts",
 			"explorer/sheaf-scope.ts",
 			"web/src/components/teach/thread-map.template.svg",
@@ -54,11 +59,10 @@ describe("scripts/docs/dev.mjs build-input watcher", () => {
 		}
 	});
 
-	test("watches every SUBSYSTEMS dir declared in scripts/build-docs.ts", () => {
-		const buildSrc = readFileSync(join(ROOT, "scripts/build-docs.ts"), "utf8");
-		const dirs = [...buildSrc.matchAll(/dir:\s*"([a-z0-9_-]+)"/g)].map((m) => m[1]);
-		assert.ok(dirs.length >= 8, `expected >= 8 subsystem dirs, found ${dirs.length}`);
-		for (const dir of dirs) {
+	test("watches every module reference directory on disk", () => {
+		assert.ok(SUBSYSTEMS.length >= 8);
+		for (const { dir } of SUBSYSTEMS) {
+			assert.ok(statSync(join(ROOT, dir)).isDirectory(), dir);
 			assert.equal(matchesDocsInput(`${dir}/sample.ts`), true, `watcher missing subsystem dir ${dir}/`);
 		}
 	});

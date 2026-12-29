@@ -5,7 +5,7 @@
 // leaves a plugged blackboard receipt for that organ instead of waking it (threads.organFeedback, "direct" restores).
 import { InboxDoc, type Conversation } from "@earendil-works/pi-durable";
 import type { Context } from "@earendil-works/chord/context";
-import { THIRD, thirdInput } from "../artifacts/docs.ts";
+import { THIRD, thirdInput } from "../files/docs.ts";
 import { randomUUID } from "node:crypto";
 import { get, stateDb } from "./state.ts";
 import { publish, query } from "./blackboard.ts";

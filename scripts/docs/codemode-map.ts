@@ -5,7 +5,7 @@
 //   - The artifact's thread: three blocks, each a few lines of script beside its circuit. No story: the work is Log's own,
 //     on entries, files and parts of a document, and turns are the headline's blank bubbles.
 //   - The versions: one artifact drawn from one set of points (POINTS), in a richer form each time. artifact create makes v1
-//     and the thread with it (artifacts/tool.ts createIn), so the thread's three scripts write v2, v3 and v4 (updateIn;
+//     and the thread with it (files/tool.ts createIn), so the thread's three scripts write v2, v3 and v4 (updateIn;
 //     base is the version a change was made from). Each dashed arrow runs from the circuit node that wrote a version to it.
 //   - The other lines are containment: Main chat to the room it opened, and the room to the artifact and the room inside it.
 //   - Every circuit is its block's whole script (the lines shown are an excerpt of it, "…" where some is left out), parsed by
@@ -962,5 +962,5 @@ export function codemodeMapProblems(svg: string, headline: string): string[] {
 	}
 	return errors;
 }
-/** Calls Log's scripts have (harness/sql.ts, llm-query.ts, artifacts/tool.ts, and pi-durable's read and classify). */
+/** Calls Log's scripts have (harness/sql.ts, llm-query.ts, files/tool.ts, and pi-durable's read and classify). */
 const CALLS = new Set(["tools.sql", "tools.read", "tools.artifact", "tools.llm_query", "models.classify"]);
