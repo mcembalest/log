@@ -111,6 +111,8 @@ Set `LOG_MCP_EVENTS=1` and `LOG_MCP_JOB_EVENTS=1` before starting the listener. 
 
 Capture a cursor first, then take the snapshot and poll from that cursor to cover changes during the read. Each receipt carries `thread`, `changeSeq`, `jobId` and `status`. Each filter has its own cursor, event IDs and sequence, independent of Pi Durable commit numbers. Use one global poll for cross-thread ordering. Upgrading preserves existing thread cursors. Global order starts with the first new change because previous thread histories have no shared order. A status such as `DONE` reports a worker outcome and says nothing about review or landing.
 
+Legacy clients using `initialize`, including Claude Desktop stdio bridges, can call the read-only `job_events_poll` tool with the same flags and thread permissions. Pass `{"thread":2,"maxEvents":25}` to start or `{}` for the owner feed. On subsequent calls include the returned `cursor` and keep the same thread filter. The page is returned as JSON text and structured content. Cursors work interchangeably with modern `events/poll` for the same filter. The OpenAI webhook profile is excluded. Clients must initiate each poll.
+
 The first opt-in installs persistent SQLite triggers on `runs`. They record the initial status and subsequent changes in `run_status_changes` in the same transaction, including changes from other processes. Recording begins at opt-in. Unchanged progress, result edits and delivery acknowledgments produce no receipt. History accumulates across restarts and listener downtime. Removing the flag hides polling and leaves local recording and history in place. This feed never sends a message, wakes a thread or supports webhook delivery.
 
 ### Polling cursors
