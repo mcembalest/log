@@ -121,6 +121,7 @@ export const SCHEMA = {
 	"threads.verbatimMaxTokens": { group: "threads", type: "number", default: 4_000, min: 500, max: 32_000, step: 500, unit: "tokens", label: "Your words kept at compaction", help: "How much of your own messages a compaction keeps verbatim; past it the newest are kept and older ones are counted." },
 	"threads.initialTurns": { group: "threads", type: "number", default: 24, min: 4, max: 200, unit: "turns", label: "Turns sent to a new view", help: "How many recent turns a newly opened thread view gets before Show earlier." },
 	"threads.heldNoticeMin": { group: "threads", type: "number", default: 5, min: 1, max: 120, unit: "minutes", label: "Held message notice", help: "Minutes a user message may sit unanswered in the inbox before Log alerts you once." },
+	"threads.promoteAfterSec": { group: "threads", type: "number", default: 120, min: 0, max: 3600, step: 10, unit: "seconds", label: "Busy thread mail waits at most", help: "Mail from threads and MCP apps to a busy thread waits for its turn to end; after this long it is placed at the next tool call instead. Nothing is interrupted. 0 turns this off." },
 	"threads.acpIdleMin": { group: "threads", type: "number", default: 10, min: 1, max: 240, unit: "minutes", label: "ACP idle close", help: "Minutes an idle ACP thread process stays warm before closing (resumes via session/load)." },
 
 	"workers.model": { group: "workers", type: "choice", default: "sonnet", options: JOB_MODELS, pick: "workers", label: "Model", help: "What a job runs on when it doesn't name a model." },

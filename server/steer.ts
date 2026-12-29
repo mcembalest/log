@@ -3,7 +3,8 @@
 // - a running tool call is aborted as its own task; the model sees an aborted result and the round ends at once;
 // - a streaming answer is cut: the stream ends early and is handed back as a finished answer of what had streamed
 //   (text only), so the run's final boundary places the steer and the next run starts with it.
-import { InboxDoc, ProviderDoc } from "@earendil-works/pi-durable";
+import { DatabaseSync } from "node:sqlite";
+import { InboxDoc, LiveDoc, ProviderDoc } from "@earendil-works/pi-durable";
 import type { BusyMode } from "./inputs.ts";
 
 export type CutBySession = (sessionId: string | undefined) => boolean;
@@ -206,4 +207,81 @@ export const switchQueuedMode = async (opts: {
 	if ((await harness.abortSubmission(item.id, ctx, conversationId)) !== "aborted") return { status: "already_placed" };
 	if ((await resubmit(item, mode)) === "conflict") return { status: "conflict" };
 	return { status: "switched", id: item.id, mode };
+};
+
+// A routine message to a busy thread (thread mail, an MCP app, a note) is queued as "followUp": it waits for the whole
+// turn. promoteAged turns each one still queued after `afterMs` into a "steer", so it is placed at the run's next tool
+// boundary instead; nothing is interrupted. The change is made in place, in one commit per conversation: the item keeps
+// its submission ID, position and receipt, and a crash can neither lose nor duplicate it. Per conversation it only acts
+// while a run is in progress (it never starts a turn), walks the queue oldest first and stops at the first item not yet
+// due, and leaves alone the user's own words (log.user: a followUp there was his choice) and items he held
+// (entry.data.held, set when he switched one to followUp). A steer queued after an item (not one promoted here) keeps it
+// waiting until that steer is placed, so routine mail never goes in ahead of it.
+// It adds data.promoted = {at, waitedMs} to the entry (queryable in log.sqlite, usage/views.sql `promoted`).
+// Its state is the inbox itself: running it again, or after a restart, finds nothing left to do.
+// The user's own switch to followUp marks the entry held, so promoteAged leaves it until the turn ends.
+export const heldEntry = (entry: any, mode: BusyMode): any =>
+	mode === "followUp" && entry && typeof entry === "object" ? { ...entry, data: { ...(entry.data ?? {}), held: true } } : entry;
+export type Promoted = { conversationId: number; id: number | string; waitedMs: number };
+
+// The queued items to promote now, oldest first. `seen` gives an item without a time of its own the time first seen.
+const dueItems = (items: any[], now: number, afterMs: number, limit: number, seen: Map<number | string, number>) => {
+	const due: Array<{ item: any; waitedMs: number }> = [];
+	const from = items.findLastIndex((i: any) => i.mode === "steer" && !i.entry?.data?.promoted) + 1;
+	for (let n = from; n < items.length && due.length < limit; n++) {
+		const item = items[n];
+		const data = item.entry?.data;
+		if (item.mode !== "followUp" || item.entry?.kind === "log.user" || data?.held === true) continue;
+		if (!seen.has(item.id)) seen.set(item.id, now);
+		const waitedMs = now - (typeof data?.at === "number" ? data.at : seen.get(item.id)!);
+		if (waitedMs < afterMs) break;
+		due.push({ item, waitedMs });
+	}
+	return due;
+};
+
+export const promoteAged = async (opts: {
+	harness: any;
+	ctx: any;
+	conversations: Iterable<number>;
+	afterMs: number;
+	now?: number;
+	limit?: number;
+	seen?: Map<number | string, number>;
+}): Promise<Promoted[]> => {
+	const { harness, ctx, afterMs, now = Date.now(), limit = 20, seen = new Map() } = opts;
+	const out: Promoted[] = [];
+	if (!(afterMs > 0)) return out;
+	for (const conversationId of opts.conversations) {
+		const room = limit - out.length;
+		if (room <= 0) break;
+		// Cheap reads first; the commit below checks both again.
+		const live = await harness.snapshot(LiveDoc, conversationId, ctx).catch(() => undefined);
+		if (live?.run === undefined) continue;
+		const queued = await harness.snapshot(InboxDoc, conversationId, ctx).catch(() => undefined);
+		if (!dueItems(queued?.items ?? [], now, afterMs, room, seen).length) continue;
+		const conv = await harness.conversation(conversationId, ctx);
+		const done: Promoted[] = await conv.commit(async (tx: any) => {
+			if ((await tx.doc(LiveDoc, conversationId)).run === undefined) return [];
+			const inbox = await tx.doc(InboxDoc, conversationId);
+			return dueItems(inbox.items, now, afterMs, room, seen).map(({ item, waitedMs }) => {
+				item.mode = "steer";
+				if (item.entry) item.entry.data = { ...(item.entry.data ?? {}), promoted: { at: now, waitedMs } };
+				return { conversationId, id: item.id, waitedMs };
+			});
+		}, ctx);
+		for (const p of done) seen.delete(p.id);
+		out.push(...done);
+	}
+	return out;
+};
+
+// Conversations with an input queued, oldest first, read-only from log.sqlite: what promoteAged looks at.
+export const queuedConversations = (dbPath: string, limit = 50): number[] => {
+	const db = new DatabaseSync(dbPath, { readOnly: true, timeout: 1000 });
+	try {
+		return (db.prepare("select conversation_id c, min(id) m from submissions where status = 'queued' group by c order by m limit ?").all(limit) as any[]).map((r) => Number(r.c));
+	} finally {
+		db.close();
+	}
 };

@@ -146,7 +146,7 @@ test("synthetic acceptance: busy thread queues routine FYI (no mid-turn steer) w
 	assert.equal(fyiSubmits[0].draft.entry.data.steer, undefined);
 	const fyiOut = fyiRes.output[0].text;
 	assert.match(fyiOut, /25243 \("UI"\)/);
-	assert.match(fyiOut, /delivery: queued followUp, no mid-turn steer/);
+	assert.match(fyiOut, /delivery: queued followUp, no mid-turn interrupt/);
 	assert.match(fyiOut, /handling: pending/);
 	assert.deepEqual(fyiDetails[0], { tell: { id: 25243, title: "UI", delivery: "queued_followUp", handling: "pending" } });
 
