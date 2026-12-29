@@ -5,8 +5,8 @@
 // and registers the job in log.sqlite's runs; the runner's own admission starts it when its upstream jobs, memory, disk
 // and quota allow. A crash after the receipt loses nothing: the server's sweep starts any job still waiting.
 //
-// Off unless the host's owner adds `jobs` to a principal-admin entry in mcp-grants.json (grants_set can't):
-//   "jobs": { "workspaces": { "log": "/path/to/repo" }, "accounts": ["ap"], "maxActive": 2 }
+// The authenticated owner tier gets direct worker access, using Log's configured source workspace.
+// An explicit legacy jobs grant can narrow accounts/workspaces or change the concurrency cap.
 // The caller names a workspace, never a path; states the model and who pays, so nothing falls back in silence; and
 // gives instructions for a contained agent, never a command.
 import { createHash } from "node:crypto";
@@ -21,6 +21,7 @@ import { dataCwd } from "../workers/jobs-worktree.ts";
 import { JOB_NOTIFY } from "../workers/job-notify.ts";
 import { kickSoon, startRun, waitingReason, type RunRecord } from "../workers/runner.ts";
 import { findKeyedRun, readRun } from "./runs.ts";
+import { placePath } from "./places.ts";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const JOB_ID = /^run-\d{8}-\d{6}-[0-9a-f]{6}$/;
@@ -35,6 +36,13 @@ export const jobsGrant = z.strictObject({
 	maxActive: z.int().min(1).max(8).default(2),
 });
 export type JobsGrant = z.infer<typeof jobsGrant>;
+
+/** The owner's capabilities follow the owner tier, not the client name or a second opt-in.
+ * The workspace is an installation-owned named place, never a caller-supplied path.
+ * Payer choice remains explicit per job; the runner checks credentials, limits and containment. */
+export function ownerJobsGrant(): JobsGrant {
+	return { workspaces: { log: process.env.LOG_REPO ?? placePath("log") }, accounts: ["ap", "personal"], maxActive: 2 };
+}
 
 export const jobSubmit = z.strictObject({
 	nonce,
@@ -175,10 +183,10 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 	if (!jobs.accounts.includes(a.account)) deny("account_not_allowed");
 	const cwd = workspacePath(jobs, a.workspace);
 	const via = viaOf(ctx.app);
-	// Waiting on a job tells you how it ended, so it must be this app's or this thread's.
+	// Owner clients can coordinate existing jobs throughout Log.
 	for (const id of a.after ?? []) {
 		const up = readRun(id, ctx.home)?.record as RunRecord | undefined;
-		if (!up || (up.via !== via && up.from !== String(a.thread))) deny("unknown_upstream_job");
+		if (!up) deny("unknown_upstream_job");
 	}
 	let job: RunRecord;
 	try {
@@ -217,7 +225,9 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 
 export function readReceipt(home: string, app: string, a: z.output<typeof jobReceiptInput>): JobReceipt {
 	const job = (a.nonce !== undefined ? findKeyedRun(jobKey(app, a.nonce), home) : readRun(a.id!, home)?.record) as RunRecord | undefined;
-	// Another app's job, a thread's own and one that never was all read the same.
-	if (!job || job.runner !== "structured" || job.via !== viaOf(app)) return deny("unknown_job");
+	// An owner can follow any direct MCP agent job by its ID; nonces still belong to the submitting app.
+	// Reject shell jobs and unrecognized/forged records.
+	if (!job || job.runner !== "structured" || job.kind !== "agent" || !job.via?.startsWith("mcp:") ||
+		(a.nonce !== undefined && job.via !== viaOf(app))) return deny("unknown_job");
 	return receiptOf(job, home, { ...(a.nonce && { nonce: a.nonce }) });
 }

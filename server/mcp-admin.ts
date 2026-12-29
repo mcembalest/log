@@ -11,6 +11,7 @@ import { Todos, merge, type TodoInput, type TodoItem, type TodosDoc } from "../t
 import { staleIds } from "../todos/tool.ts";
 import { change, conf, latestGeneration, SCHEMA } from "./config.ts";
 import type { PluginSetupContext } from "./plugins.ts";
+import { ownerJobsGrant } from "./mcp-jobs.ts";
 
 const SECRET_KEY_RE = /token|secret|password|apikey|api_key|bearer|credential/i;
 const ALLOWED_CONFIG_KEYS = new Set(Object.keys(SCHEMA).filter((k) => !SECRET_KEY_RE.test(k)));
@@ -261,7 +262,7 @@ export function adminGrantsList(home: string) {
 			control: Boolean(g.control),
 			archived: Boolean(g.archived),
 			hasWebhooks: Boolean(g.webhooks),
-			jobWorkspaces: Object.keys((g.jobs as { workspaces?: object } | undefined)?.workspaces ?? {}),
+			jobWorkspaces: g.tier === "principal-admin" ? Object.keys((g.jobs as { workspaces?: object } | undefined)?.workspaces ?? ownerJobsGrant().workspaces) : [],
 			// sha256 digest & bearer tokens are NEVER exposed
 		})),
 	};

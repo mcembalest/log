@@ -24,7 +24,7 @@ import {
 	adminGrantsSetSchema, adminJobControl, adminMemoryArchive, adminMemoryWrite, adminRoomCreate,
 	adminRoomMute, adminTodoPatch, adminTodoUpdate,
 } from "./mcp-admin.ts";
-import { jobReceiptInput, jobsGrant, jobSubmit, readReceipt, submitJob } from "./mcp-jobs.ts";
+import { jobReceiptInput, jobsGrant, jobSubmit, ownerJobsGrant, readReceipt, submitJob } from "./mcp-jobs.ts";
 import { Todos } from "../todos/todos.ts";
 import { Artifact } from "../artifacts/docs.ts";
 import { AttachmentError } from "../artifacts/media.ts";
@@ -50,7 +50,7 @@ const grant = z.strictObject({
 }).refine(g => g.tier === "principal-admin" || g.threads === "*" || g.threads.length >= 0);
 type Grant = z.infer<typeof grant>;
 const normalizeGrant = (g: Grant): Grant => g.tier === "principal-admin"
-	? { ...g, threads: "*", send: "*", usage: "*", attach: "*", observe: true, control: true, archived: true }
+	? { ...g, threads: "*", send: "*", usage: "*", attach: "*", observe: true, control: true, archived: true, jobs: g.jobs ?? ownerJobsGrant() }
 	: g;
 const STANDARD_MAX_BODY = 32_768;
 const ATTACH_MAX_BODY = 6 * 1024 * 1024;
@@ -294,12 +294,12 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		adminTool("job_control", "Attributed worker job control (stop or reply; no shell execution or secrets).",
 			z.strictObject({ id: z.string().min(1).max(64), action: z.enum(["stop", "reply"]), text: z.string().max(2000).optional() }),
 			(a, g) => adminJobControl(g.app, a, (c as any).mcpJobRunner));
-		if (principal.jobs) adminTool("job_receipt", "Read a job this app submitted, by nonce or job id: its state (admitted, queued, running, asking or completed), outcome, times, and what the agent reported (unverified). Starts no turn.",
+		adminTool("job_receipt", "Read a direct worker job by ID, or one this app submitted by nonce: its state (admitted, queued, running, asking or completed), outcome, times, and what the agent reported (unverified). Starts no turn.",
 			jobReceiptInput, (a, g) => {
 				if (!g.jobs) throw Error("Unauthorized");
 				return readReceipt(c.home, g.app, a);
 			}, { readOnlyHint: true });
-		if (principal.jobs) adminTool("job_submit",
+		adminTool("job_submit",
 			"Start one contained worker job directly, with no thread turn. Name an allowed workspace, the owning thread and its open todo, the todos revision you read (base), the task, and the model and account to use. Returns a receipt at once; follow it with job_receipt, and use job_control to reply or stop. Retry with the same nonce and arguments: it never starts twice. notify says whether its end starts a turn in the thread: passive (default) never does, even if the job fails or asks; wake does; waiter resumes a script parked on the job there, or wakes the thread if none is.",
 			jobSubmit, (a, g) => {
 				const grantNow = () => {

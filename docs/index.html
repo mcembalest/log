@@ -2804,11 +2804,11 @@ synthetic-only disposable-bearer canary mode with per-principal TTL and instant 
   <p>Direct worker jobs over MCP: job_submit admits one agent job, job_receipt reads one. No thread turn to
 start one, and none when it ends unless the caller asked (notify).</p><p>Nothing here schedules or launches. startRun (workers/runner.ts) checks the host, the model's sign-in and who pays,
 and registers the job in log.sqlite's runs; the runner's own admission starts it when its upstream jobs, memory, disk
-and quota allow. A crash after the receipt loses nothing: the server's sweep starts any job still waiting.</p><p>Off unless the host's owner adds <code>jobs</code> to a principal-admin entry in mcp-grants.json (grants_set can't):
-  &quot;jobs&quot;: { &quot;workspaces&quot;: { &quot;log&quot;: &quot;/path/to/repo&quot; }, &quot;accounts&quot;: [&quot;ap&quot;], &quot;maxActive&quot;: 2 }
+and quota allow. A crash after the receipt loses nothing: the server's sweep starts any job still waiting.</p><p>The authenticated owner tier gets direct worker access, using Log's configured source workspace.
+An explicit legacy jobs grant can narrow accounts/workspaces or change the concurrency cap.
 The caller names a workspace, never a path; states the model and who pays, so nothing falls back in silence; and
 gives instructions for a contained agent, never a command.</p>
-  <details><summary>Exports (13)</summary><code>jobsGrant</code> <code>JobsGrant</code> <code>jobSubmit</code> <code>JobSubmit</code> <code>jobReceiptInput</code> <code>redact</code> <code>jobKey</code> <code>JobState</code> <code>receiptOf</code> <code>JobReceipt</code> <code>JobContext</code> <code>submitJob</code> <code>readReceipt</code></details>
+  <details><summary>Exports (14)</summary><code>jobsGrant</code> <code>JobsGrant</code> <code>ownerJobsGrant</code> <code>jobSubmit</code> <code>JobSubmit</code> <code>jobReceiptInput</code> <code>redact</code> <code>jobKey</code> <code>JobState</code> <code>receiptOf</code> <code>JobReceipt</code> <code>JobContext</code> <code>submitJob</code> <code>readReceipt</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/server/mcp-jobs.ts">View source</a></article>
 <article>
   <h2 id="server/mesh-stream.ts"><a href="#server/mesh-stream.ts">server/mesh-stream.ts</a></h2>
