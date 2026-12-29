@@ -199,6 +199,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"system-map",
 		"quickstart",
 		"running-your-own",
+		"history-memory-library",
+		"api-reference",
 		"architecture",
 		"codemode",
 		"activity",
@@ -374,21 +376,17 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	);
 	page(
 		start,
-		"system-map",
-		"System map",
-		`
- ${wholeFigure(repo)}
- ${renderSystemMapTable(knownAnchors)}
- ${source("scripts/docs/capabilities.ts")}`,
-		"scripts/docs/capabilities.ts",
-	);
-	page(
-		start,
 		"running-your-own",
-		"Running your own",
+		"Connecting accounts and devices",
 		`
- <span id="runtime"></span>
+ ${heading("accounts", "Accounts and models")}
+ ${related(`<a href="${repo}/blob/main/docs/account-routing.md">Account routing</a>`, `<a href="#cfg-threads">Thread configuration</a>`, `<a href="#cfg-workers">Worker configuration</a>`)}
+ ${heading("thread-models", "Thread models")}
+ ${related(`<a href="#threads.model">${esc(sanitizeDoc(GROUPS.threads.help))}</a>`, `<a href="#cfg-backup">${esc(GROUPS.backup.label)}</a>`)}
+ <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
+ ${heading("runtime", "Devices and access")}
  <p><a href="#quickstart">Quickstart</a></p>
+ ${related(`<a href="${repo}/blob/main/docs/instances.md">Instances</a>`, `<a href="${repo}/blob/main/docs/scoped-mcp.md">MCP</a>`)}
  ${runtimeLead ? `<p>${esc(runtimeLead)}</p>` : ""}
  <table><tbody>${runtime}</tbody></table>
  ${deepFig(
@@ -403,7 +401,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	page(
 		guides,
 		"architecture",
-		"Architecture",
+		"Chat, threads and files",
 		`
  ${prose(roomsIntro, true)}
  ${prose(roomsPrinciples)}
@@ -415,19 +413,28 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  ${teachFigure(teachFig.artifacts, "artifacts", repo, "One home room per artifact; references and flags cross the room tree.")}
  ${heading("thread-map", "How threads work together")}
  ${prose(roomsMail)}
- <span id="view-thread-worker"></span>
- ${teachFigure(teachFig.workers, "workers", repo, "Threads dispatch contained jobs and land verified commits on main.")}
- ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "Written, started, contained, recorded, reported back, landed."))}
+ <span id="activity"></span>
+ ${prose(proactiveGoal)}
+ ${heading("mute", "Global activity")}
+ <p class="prose">${esc(sanitizeDoc(GROUPS.activity.help))}</p>
+ ${related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>')}
+ ${heading("decisions", "Work and decisions")}
+ ${prose(hiddenDetail)}
+ ${goalProse.map((text) => prose(text)).join("\n")}
+ ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
+		"docs/Log.md",
+	);
+	page(
+		guides,
+		"history-memory-library",
+		"Context, memory and library",
+		`
  ${heading("history", "History and memory")}
  ${passage("History and memory")}
  <span id="view-pi-vs-durable"></span>
  ${teachFigure(teachFig.message, "message", repo, "Durable turn execution: recall, tools, mail, and streamed reply over log.sqlite.")}
  ${deepFig("What enters a turn from log.sqlite", teachFigure(teachFig.memory, "memory", repo, "Rows of log.sqlite assembled into each turn and updated by the thread."))}
- ${heading("decisions", "Work and decisions")}
- ${prose(harnessTension)}
- ${prose(hiddenDetail)}
- ${goalProse.map((text) => prose(text)).join("\n")}
- ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
+ ${related(`<a href="#mod-memory">Memory &amp; Standing</a>`, `<a href="${repo}/tree/main/ref">Files and library</a>`)}`,
 		"docs/Log.md",
 	);
 	page(
@@ -466,29 +473,13 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	);
 	page(
 		guides,
-		"activity",
-		"Activity and plugins",
-		`
- ${prose(proactiveGoal, true)}
- ${heading("mute", "Global activity")}
- <p class="prose">${esc(sanitizeDoc(GROUPS.activity.help))}</p>
- ${related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>')}
- ${heading("plugins", "Plugins")}
- ${prose(pluginMindset)}
- ${designProse.map((text) => prose(text)).join("\n")}
- <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
- <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>`,
-		"server/activity.ts",
-	);
-	page(
-		guides,
 		"models",
-		"Models and workers",
+		"Workers and the multiplexer",
 		`
  ${prose(harnessTension, true)}
- ${heading("thread-models", "Thread models")}
- ${related(`<a href="#threads.model">${esc(sanitizeDoc(GROUPS.threads.help))}</a>`, `<a href="#cfg-backup">${esc(GROUPS.backup.label)}</a>`)}
- <table data-group="thread"><thead><tr><th>Alias</th><th>Provider</th><th>Model ID</th></tr></thead><tbody>${threadModelRows}</tbody></table>
+ <span id="view-thread-worker"></span>
+ ${teachFigure(teachFig.workers, "workers", repo, "Threads dispatch contained jobs and land verified commits on main.")}
+ ${deepFig("Worker lifecycle step by step", teachFigure(teachFig.job, "job", repo, "Written, started, contained, recorded, reported back, landed."))}
  ${heading("worker-models", "Worker and nightly models")}
  ${related(`<a href="#cfg-workers">${esc(GROUPS.workers.label)}</a>`, `<a href="#cfg-nightly">${esc(GROUPS.nightly.label)}</a>`)}
  <table data-group="worker"><thead><tr><th>ID</th><th>Name</th><th>Harness</th><th>Accounts</th></tr></thead><tbody>${workerModelRows}</tbody></table>
@@ -498,16 +489,39 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	page(
 		config,
 		"config-reference",
-		"Configuration reference",
+		"Configuration",
 		`
  <p class="lead"><code>config.json</code>: ${entries.length} settings</p>
  ${prose(configDesign)}
  ${heading("manage", "Manage versions")}
  ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
+ ${heading("plugins", "Plugins")}
+ ${prose(pluginMindset)}
+ ${designProse.map((text) => prose(text)).join("\n")}
+ <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
+ <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>
  ${heading("settings", "Settings by group")}
  <div class="links">${groups.map((g) => `<a href="#cfg-${g}">${esc(GROUPS[g].label)}<span>${esc(sanitizeDoc(GROUPS[g].help))}</span></a>`).join("")}</div>`,
 		"server/config.ts",
+	);
+	page(
+		modules,
+		"api-reference",
+		"API Reference",
+		`
+ <div class="links"><a href="${repo}/blob/main/docs/scoped-mcp.md">MCP</a><a href="#system-map">System map and HTTP interfaces</a><a href="#settings">Configuration schema</a><a href="#module-reference">Source modules</a><a href="${repo}/blob/main/docs/mcp-gateway.md">MCP gateway</a><a href="${repo}/blob/main/docs/mcp-tsnet-edge.md">MCP tsnet edge</a></div>`,
+		"docs/scoped-mcp.md",
+	);
+	page(
+		modules,
+		"system-map",
+		"System map",
+		`
+ ${wholeFigure(repo)}
+ ${renderSystemMapTable(knownAnchors)}
+ ${source("scripts/docs/capabilities.ts")}`,
+		"scripts/docs/capabilities.ts",
 	);
 	for (const g of groups) {
 		page(
@@ -560,15 +574,13 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 			s.dir,
 		);
 	}
-	const nav = pages
-		.map(
-			(p, i) =>
-				`${pages[i - 1]?.group !== p.group ? `<strong>${p.group}</strong>` : ""}<a href="#${p.id}">${esc(p.title)}</a>`,
-		)
+	const chapters = new Set(["introduction", "running-your-own", "architecture", "history-memory-library", "codemode", "models", "config-reference", "api-reference"]);
+	const nav = pages.filter((p) => chapters.has(p.id))
+		.map((p) => `<a href="#${p.id}">${esc(p.title)}</a>`)
 		.join("\n");
 	const bodies = pages
 		.map(
-			(p, i) => `<section id="${p.id}" data-file="${p.file}"${i ? " hidden" : ""}>
+			(p, i) => `<section id="${p.id}" data-file="${p.file}" data-nav="${chapters.has(p.id) ? p.id : p.id.startsWith("cfg-") ? "config-reference" : "api-reference"}"${i ? " hidden" : ""}>
  <div class="eyebrow">${p.group}</div><h1 tabindex="-1">${esc(p.title)}</h1>
  ${p.body}
  <footer>${i ? `<a href="#${pages[i - 1].id}">${icon("arrow-left")}${esc(pages[i - 1].title)}</a>` : ""}
