@@ -6,7 +6,8 @@
 import { type ReactNode, useMemo, useState } from "react"
 import { ChevronDown, ChevronUp, Copy, ExternalLink, Plus, RotateCcw, Trash2, Undo2 } from "lucide-react"
 import { change, goBackTo, useConfig } from "@/components/settings/config"
-import { useVisualIdentity } from "@/lib/visual"
+import { applyLiveToScheme, GeometrySlidersPanel } from "@/components/GeometrySlidersPanel"
+import { clearVisualPreview, useVisualIdentity } from "@/lib/visual"
 import {
   FONT_CHOICES,
   parseVisualSchemes,
@@ -14,25 +15,12 @@ import {
   schemeRankLabel,
   schemeToJson,
   type ProviderColorKey,
-  type VisualDensity,
   type VisualFonts,
   type VisualIdentity,
-  type VisualLayout,
   type VisualPalette,
   type VisualScheme,
 } from "@/lib/visual-tokens"
 import { cn } from "@/lib/utils"
-
-const LAYOUTS: { id: VisualLayout; label: string }[] = [
-  { id: "editorial", label: "Editorial" },
-  { id: "compact", label: "Compact" },
-  { id: "gallery", label: "Gallery" },
-]
-const DENSITIES: { id: VisualDensity; label: string }[] = [
-  { id: "compact", label: "Compact" },
-  { id: "comfortable", label: "Normal" },
-  { id: "spacious", label: "Spacious" },
-]
 
 const VISUAL_OVERRIDE_KEYS = [
   "visual.layout",
@@ -40,6 +28,11 @@ const VISUAL_OVERRIDE_KEYS = [
   "visual.radius",
   "visual.hairline",
   "visual.scale",
+  "visual.geometry.minLaneW",
+  "visual.geometry.laneGap",
+  "visual.geometry.maxBoardW",
+  "visual.geometry.maxChatW",
+  "visual.geometry.railW",
   "visual.font.display",
   "visual.font.body",
   "visual.font.mono",
@@ -201,8 +194,32 @@ export function VisualIdentityStudio() {
     "visual.schemes": list.length ? JSON.stringify(list.map(schemeToJson)) : null,
   })
 
-  const applyScheme = (schemeId: string) => void commit({ "visual.preset": schemeId, ...resetPatch() })
-  const resetOverrides = () => void commit(resetPatch())
+  const applyScheme = (schemeId: string) => {
+    clearVisualPreview()
+    void commit({ "visual.preset": schemeId, ...resetPatch() })
+  }
+  const resetOverrides = () => {
+    clearVisualPreview()
+    void commit(resetPatch())
+  }
+
+  const laneGapRaw = cfg?.settings.find((s) => s.path === "visual.geometry.laneGap")?.value
+  const laneGapIsAutoInConfig =
+    laneGapRaw === undefined || laneGapRaw === null || Number(laneGapRaw) < 0
+
+  const saveGeometryLive = async (
+    patch: Record<string, unknown>,
+    live: VisualIdentity,
+    laneGapAuto: boolean,
+  ) => {
+    if (!editingCustom) {
+      await commit(patch)
+      return
+    }
+    const next = configSchemes.map((s) => (s.id === active ? applyLiveToScheme(structuredClone(s), live, laneGapAuto) : s))
+    const clearKeys = Object.fromEntries(Object.keys(patch).map((k) => [k, null]))
+    await commit({ ...schemesPatch(next), ...clearKeys })
+  }
 
   // Edit one field: in place on a custom scheme (clearing the matching override), otherwise as a visual.* override.
   const editField = (overrideKey: string, value: unknown, mutate: (s: VisualScheme) => VisualScheme) => {
@@ -283,9 +300,6 @@ export function VisualIdentityStudio() {
 
   const updateFont = (slot: keyof VisualFonts, value: string) =>
     editField(`visual.font.${slot}`, value, (s) => ({ ...s, fonts: { ...s.fonts, [slot]: value } }))
-
-  const updateGeometry = <K extends "layout" | "density" | "radius" | "hairline" | "scale">(key: K, value: VisualScheme[K]) =>
-    editField(`visual.${key}`, value, (s) => ({ ...s, [key]: value }))
 
   return (
     <section className="flex flex-col gap-3" data-visual-identity-studio>
@@ -448,104 +462,13 @@ export function VisualIdentityStudio() {
             </span>
           </div>
 
-          {/* Arrangement */}
-          <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5">
-            <div className="text-[10px] font-medium tracking-[0.08em] text-muted-foreground uppercase">
-              Arrangement &amp; Geometry
-            </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-muted-foreground">Style</span>
-                <div className="flex rounded border border-border/70 p-0.5">
-                  {LAYOUTS.map((l) => (
-                    <button
-                      key={l.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => updateGeometry("layout", l.id)}
-                      className={cn(
-                        "min-w-0 flex-1 truncate rounded-[3px] px-1.5 py-1 text-[11px] transition-colors",
-                        id.layout === l.id
-                          ? "bg-foreground text-background font-medium"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {l.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="flex flex-col gap-1">
-                <span className="text-[11px] text-muted-foreground">Density</span>
-                <div className="flex rounded border border-border/70 p-0.5">
-                  {DENSITIES.map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => updateGeometry("density", d.id)}
-                      className={cn(
-                        "min-w-0 flex-1 truncate rounded-[3px] px-1.5 py-1 text-[11px] transition-colors",
-                        id.density === d.id
-                          ? "bg-foreground text-background font-medium"
-                          : "text-muted-foreground hover:text-foreground",
-                      )}
-                    >
-                      {d.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 gap-2 pt-0.5 font-mono text-[11px] tabular-nums">
-              <label className="flex flex-col gap-1">
-                <span className="flex justify-between font-sans text-muted-foreground">
-                  <span>Radius</span>
-                  <span className="font-mono">{id.radius}px</span>
-                </span>
-                <input
-                  type="range"
-                  min={0}
-                  max={10}
-                  step={1}
-                  value={id.radius}
-                  onChange={(e) => updateGeometry("radius", Number(e.target.value))}
-                  className="accent-foreground"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="flex justify-between font-sans text-muted-foreground">
-                  <span>Hairline</span>
-                  <span className="font-mono">{id.hairline}px</span>
-                </span>
-                <input
-                  type="range"
-                  min={0.5}
-                  max={2}
-                  step={0.5}
-                  value={id.hairline}
-                  onChange={(e) => updateGeometry("hairline", Number(e.target.value))}
-                  className="accent-foreground"
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="flex justify-between font-sans text-muted-foreground">
-                  <span>Scale</span>
-                  <span className="font-mono">{id.scale.toFixed(2)}×</span>
-                </span>
-                <input
-                  type="range"
-                  min={0.85}
-                  max={1.2}
-                  step={0.05}
-                  value={id.scale}
-                  onChange={(e) => updateGeometry("scale", Number(e.target.value))}
-                  className="accent-foreground"
-                />
-              </label>
-            </div>
-          </div>
+          {/* Live-Morphing Calculus-of-Interfaces Sliders */}
+          <GeometrySlidersPanel
+            visual={visual}
+            busy={busy}
+            laneGapIsAutoInConfig={laneGapIsAutoInConfig}
+            onSave={saveGeometryLive}
+          />
 
           {/* Typography */}
           <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5">

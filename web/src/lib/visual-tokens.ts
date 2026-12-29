@@ -619,6 +619,18 @@ const layoutGeometryVars = (g: VisualGeometry): string[] => [
 	`--visual-rail-w:${g.railW}px`,
 ];
 
+const hostVisualMetricsVars = (id: VisualIdentity): string[] => {
+	const d = densityMetrics(id.density);
+	return [
+		`--visual-radius:${id.radius}px`,
+		`--visual-hairline:${id.hairline}px`,
+		`--visual-scale:${id.scale}`,
+		`--visual-pad:${d.pad}`,
+		`--visual-gap:${d.gap}`,
+		`--visual-lh:${d.lineHeight}`,
+	];
+};
+
 // Semantic model-provider colors shared across Usage, artifacts, live blocks, and host UI.
 const providerVars = (p: VisualPalette): string[] =>
 	PROVIDER_KEYS.flatMap((k) => [
@@ -748,7 +760,7 @@ export const renderVisualCss = (
 
 	if (scope === "host") {
 		return [
-			`:where(:root){${[...circuitPaletteVars(id.light), ...providerVars(id.light), ...circuitGeometryVars(id), ...layoutGeometryVars(id.geometry)].join(";")}}`,
+			`:where(:root){${[...circuitPaletteVars(id.light), ...providerVars(id.light), ...circuitGeometryVars(id), ...layoutGeometryVars(id.geometry), ...hostVisualMetricsVars(id)].join(";")}}`,
 			`:where(:root.dark,:root[data-theme="dark"]){${[...circuitPaletteVars(id.dark), ...providerVars(id.dark)].join(";")}}`,
 			...schemes,
 		].join("\n");
