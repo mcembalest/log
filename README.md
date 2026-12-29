@@ -12,7 +12,7 @@ Rooms which can contain artifacts (each of which has a durable thread) and the r
 
 Codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.
 
-![A closer look at Main chat, enlarged from the diagram above: a question told in pictures (refunds are rising), then four short scripts, each beside its circuit, from one database query to files read in parallel, notes classified with only the unsure few escalated, and a recursive call with circuits inside circuits, down to the answer; along the way mail arrives from a Room thread and goes back to its mailbox, and one worker in the work multiplex below is started, steered and reports back](docs/codemode-map.svg)
+![A closer look at Main chat, enlarged from the diagram above: one message answered in four short scripts, each beside its circuit, from a SQL query over the log to files read in parallel, records classified with only the unsure few escalated, and a recursive call with circuits inside circuits; along the way mail arrives from a Room thread and goes back to its mailbox, and one worker in the work multiplex below is started, steered and reports back](docs/codemode-map.svg)
 
 - [Documentation](https://mcembalest.github.io/log/)
 - [System design](docs/Log.md)
