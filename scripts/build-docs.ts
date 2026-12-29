@@ -279,7 +279,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
 	const codemodeMapRef = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="codemode-map.svg"${mapDims}></figure>`;
 	const threads = opening ? " " + authorParts(opening).map(passageSpan).join(" ") : "";
-	const [rooms] = paragraphs(readme, "How it works");
+	const [rooms, workerLead] = paragraphs(readme, "How it works");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
@@ -287,11 +287,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const goalProse = paragraphs(design, "Work and decisions");
 	const [access, accounts, permissions] = paragraphs(design, "Connecting accounts and devices");
 	const [historyLead, workingMemory, library] = paragraphs(design, "History and memory");
-	const [workerLead, workerParallel] = paragraphs(design, "Workers and the multiplexer");
+	const [workerParallel] = paragraphs(design, "Workers and the multiplexer");
 	required(roomsOuter, "docs/Log.md — room hierarchy");
 	required(roomsSingle, "docs/Log.md — artifact scope");
 	required(roomsMail, "docs/Log.md — thread communication");
-	required(workerLead, "docs/Log.md — workers");
+	required(workerLead, "README.md — workers");
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
@@ -352,6 +352,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  <p id="open">${linked(quick.split("\n").at(-1)!)}</p>
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
+ ${prose(workerLead)}
  ${codemodeMap}
  <span id="primitives"></span>`,
 		"README.md",
@@ -645,7 +646,8 @@ const FILLER_SCAFFOLDING =
 	/\b(?:if you will|ideally|in general|indeed|we need to be clear that|it seems that|a bunch of|just clearly|really anything that literally)\b/i;
 const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	{ id: "file-development", editorial: true, original: "A file’s location and its thread are independent. Log can store a file’s contents in its database or link the file to a text file on disk. Its thread follows the development of the file through its versions. Library files can be kept as reference material without a thread." },
-	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point. Folders contain files and other folders." },
+	{ id: "home-rooms", editorial: true, original: "Main chat is the starting point." },
+	{ id: "worker-model-harness-plan", original: "Workers are different from threads though, and both are driven by a model + harness (eg claude code va agy vs pi) + plan (eg pro vs api key), these selections need to be done intelligently and cleanly and compactly", edited: "Workers are different from threads, and both are driven by a model + harness + plan.", requiredQualifiers: ["different from threads", "model + harness + plan"] },
 	{ id: "access", editorial: true, original: "The same Log can be accessed from different devices through its web interface, or by AI clients through MCP. Tailscale can connect devices privately to the Log host." },
 	{ id: "accounts", editorial: true, original: "Models and harnesses determine how agents run; accounts and payers determine what access and billing are available. Automatic recovery checks the authorized route before switching." },
 	{ id: "permissions", editorial: true, original: "With an owner grant, MCP clients can address threads and control workers directly. Scoped grants limit other clients to particular threads and actions." },

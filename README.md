@@ -19,7 +19,9 @@ Open [localhost:4747](http://localhost:4747).
 
 ## How it works
 
-Main chat is the starting point. Folders contain files and other folders. Each folder and each file developed in Log has a durable thread. Threads can communicate while staying focused on their own goals.
+Main chat is the starting point. Each folder and each file developed in Log has a durable thread. Threads can communicate while staying focused on their own goals.
+
+Workers are different from threads, and both are driven by a model + harness + plan. A thread can delegate work without losing focus on its own goals. The multiplexer runs work across available machines, with results recorded against the originating work.
 
 ![A folder containing other folders and a file thread. Code and diagrams show successive circuits developing four increasingly elaborate versions of the file.](docs/codemode-map.svg)
 
