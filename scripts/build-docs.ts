@@ -278,7 +278,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const mapDims = mapVb ? ` width="${mapVb[1]}" height="${mapVb[2]}"` : "";
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
 	const codemodeMapRef = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="codemode-map.svg"${mapDims}></figure>`;
-	const threads = authorParts(required(opening, "README opening prose")).map(passageSpan).join(" ");
+	const threads = opening ? " " + authorParts(opening).map(passageSpan).join(" ") : "";
 	const [rooms] = paragraphs(readme, "How it works");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
@@ -343,7 +343,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"introduction",
 		"Introduction",
 		`
- <p class="lead prose">${esc(required(intro, "README introduction"))} ${threads}</p>
+ <p class="lead prose">${esc(required(intro, "README introduction"))}${threads}</p>
  ${map}
  ${heading("quickstart", "Quickstart")}
  <p>${linked(quick.split("\n")[0])}</p>
