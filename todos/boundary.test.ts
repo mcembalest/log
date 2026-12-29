@@ -820,11 +820,11 @@ test("Global boundary folds active descendant sub-rooms into surviving parent ro
 	const snap = projectGlobalBoundary({
 		todos: [],
 		rooms: [
-			{ id: 300, title: "Graceland", home: 1 },
-			{ id: 301, title: "Track 1", home: 300 },
-			{ id: 302, title: "Track 2", home: 300 },
-			{ id: 400, title: "Research", home: 1 },
-			{ id: 401, title: "Codemode", home: 400 },
+			{ id: 300, title: "Graceland", room: 1 },
+			{ id: 301, title: "Track 1", room: 300 },
+			{ id: 302, title: "Track 2", room: 300 },
+			{ id: 400, title: "Research", room: 1 },
+			{ id: 401, title: "Codemode", room: 400 },
 		],
 		artifacts: [],
 		sheaf: {

@@ -747,11 +747,11 @@ export function TodosBoundaryBoard({
               type="button"
               onClick={() => setActiveModal("rooms")}
               data-kb-open-rooms
-              title="Zoom into a room Kanban board"
+              title="Open a folder Kanban board"
               className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium"
             >
               <Folder className="size-3.5 opacity-75" />
-              <span>Rooms</span>
+              <span>Folders</span>
               <span className="kb-count tabular-nums">{quickRooms.length}</span>
             </button>
           )}

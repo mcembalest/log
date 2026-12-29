@@ -512,7 +512,7 @@ export function CardInspectorModal({
                   className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium"
                 >
                   <Folder className="size-3.5 opacity-75" />
-                  <span>{card.roomTitle ? `${card.roomTitle} board` : "Room board"}</span>
+                  <span>{card.roomTitle ? `${card.roomTitle} board` : "Folder board"}</span>
                 </button>
               )}
               {jumpLinks

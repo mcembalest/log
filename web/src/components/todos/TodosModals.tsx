@@ -146,13 +146,13 @@ export function RoomsPickerModal({
     <TodosModalFrame
       open={open}
       onClose={onClose}
-      title="Rooms"
-      subtitle="Zoom into any room's Kanban board, map, or files"
+      title="Folders"
+      subtitle="Open any folder's Kanban board, map, or files"
       size="sm"
       testId="rooms-picker"
     >
       {rooms.length === 0 ? (
-        <div className="py-8 text-center text-xs text-muted-foreground">No active rooms in this scope.</div>
+        <div className="py-8 text-center text-xs text-muted-foreground">No active folders in this scope.</div>
       ) : (
         <div className="flex flex-col divide-y divide-border/50">
           {rooms.map((r) => (
