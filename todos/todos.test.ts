@@ -635,3 +635,48 @@ test("discoverRepos deduplicates linked worktrees and symlinks, preferring prima
 	}
 });
 
+
+test("organ is a passive link: merge normalizes, carries and clears it; schema and patch handle it", () => {
+	const [a] = merge([], [{ id: "x", text: "X", status: "pending", organ: "UI" }], 1, 500);
+	assert.equal(a.organ, "ui");
+	assert.equal(a.owner, 500);
+	const [b] = merge([a], [{ id: "x", text: "X", status: "active" }], 2);
+	assert.equal(b.organ, "ui");
+	const [c] = merge([b], [{ id: "x", text: "X", status: "active", organ: "25243" }], 3);
+	assert.equal(c.organ, 25243);
+	assert.notEqual(c.touched, b.touched);
+	const [d] = merge([c], [{ id: "x", text: "X", status: "active", organ: null }], 4);
+	assert.equal(d.organ, undefined);
+	assert.equal(merge([], [{ id: "y", text: "Y", status: "pending", organ: "bad;value" }])[0].organ, undefined);
+	const schema = (todoTool as unknown as { parameters: { properties: { items: { items: { properties: Record<string, unknown> } } } } }).parameters;
+	assert.ok(schema.properties.items.items.properties.organ);
+	assert.match((todoTool as unknown as { description: string }).description, /organ/);
+});
+
+test("todoTool: owner threads add self-owned todos linked to a passive organ without bouncing through Todos", async () => {
+	const { call, docFor } = makeTodoHarness({
+		1: { items: [{ id: "mine", text: "Mine", status: "active", owner: 500 }, { id: "theirs", text: "Theirs", status: "active", owner: "main" }], rev: 1, revs: {} },
+	});
+	const ownedBy = (id: number) => new Set(docFor(1).items.filter((t) => t.status !== "done" && t.owner === id).map((t) => t.id));
+	await withSharedList({ root: 1, threads: [16694], ids: () => new Set(docFor(1).items.map((t) => t.id)), ownedBy }, async () => {
+		const added = await call(500, { set: [{ id: "new-1", text: "Fix chart", status: "pending", organ: "usage" }] });
+		assert.match(added, /new-1\. Fix chart \(organ usage\)/);
+		const item = docFor(1).items.find((t) => t.id === "new-1");
+		assert.equal(item?.owner, 500);
+		assert.equal(item?.organ, "usage");
+		// The organ link can be cleared by patch; it never transfers ownership.
+		await call(500, { set: [{ id: "new-1", organ: null }] });
+		assert.equal(docFor(1).items.find((t) => t.id === "new-1")?.organ, undefined);
+		// A new todo is always the caller's; someone else's item is still refused, with no pointer to Todos.
+		const elsewhere = await call(500, { set: [{ id: "new-2", text: "For UI", status: "pending", owner: 25243 }] });
+		assert.match(elsewhere, /Refused: a todo this thread adds is its own/);
+		const refused = await call(500, { set: [{ id: "theirs", next: "hijack" }] });
+		assert.match(refused, /theirs isn't yours: tell the owner, or add your own/);
+		assert.doesNotMatch(refused, /ask Todos/);
+		// A thread that owns nothing yet can still start its own.
+		const fresh = await call(600, { set: [{ id: "n600", text: "Own work", status: "active", organ: 16694 }] });
+		assert.match(fresh, /n600\. Own work \(organ 16694\)/);
+		assert.equal(docFor(1).items.find((t) => t.id === "n600")?.owner, 600);
+		assert.equal(docFor(600).items.length, 0);
+	});
+});

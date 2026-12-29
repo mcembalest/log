@@ -58,6 +58,8 @@ export type TodoItem = {
 	created?: number;
 	done?: number;
 	owner?: TodoOwner;
+	// The organ view this todo relates to (a thread id, or a role like "ui"): a passive link for that view, never its owner.
+	organ?: string | number;
 	outcome?: string;
 	detail?: string;
 	retry?: TodoRetry;
@@ -95,6 +97,7 @@ export type TodoInput = {
 	someday?: boolean;
 	review?: unknown[];
 	owner?: string | number | null;
+	organ?: string | number | null;
 	outcome?: string | null;
 	detail?: string | null;
 	retry?: { why?: unknown; n?: unknown } | null;
@@ -178,6 +181,14 @@ export const ownerOf = (v: unknown, main: number = sharedList.root ?? 1): TodoOw
 	if (v === "main" || (v != null && v !== "" && Number(v) === main)) return "main";
 	return /^\d+$/.test(String(v ?? "")) ? Number(v) : undefined;
 };
+// A related organ as stored: a thread id (positive integer) or a short role name ("ui", "todos"); undefined otherwise.
+export const organOf = (v: unknown): string | number | undefined => {
+	if (typeof v === "number") return Number.isInteger(v) && v > 0 ? v : undefined;
+	if (typeof v !== "string") return undefined;
+	const s = v.trim();
+	if (/^[1-9]\d{0,14}$/.test(s)) return Number(s);
+	return /^[A-Za-z][\w -]{0,39}$/.test(s) ? s.toLowerCase() : undefined;
+};
 // The owner as a conversation id (main chat -> its id), to compare with the thread that acts.
 export const ownerId = <M extends number = number>(o: TodoOwner | undefined, main: M = (sharedList.root ?? 1) as M): number | undefined =>
 	o === "main" ? main : o;
@@ -251,6 +262,9 @@ export const merge = (old: TodoItem[], incoming: TodoInput[], now = Date.now(), 
 		// Owner: kept like the other carried fields; a new item defaults to the thread that wrote it.
 		const owner = ownerOf(t.owner) ?? ownerOf(prev?.owner) ?? (prev ? undefined : ownerOf(creator));
 		if (owner !== undefined) item.owner = owner;
+		// Related organ: a passive view link, carried like owner; null clears it. Never makes that organ the coordinator.
+		const organ = t.organ === null ? undefined : (organOf(t.organ) ?? prev?.organ);
+		if (organ !== undefined) item.organ = organ;
 		const outcome = String(t.outcome ?? "").trim() || prev?.outcome;
 		if (outcome) item.outcome = outcome;
 		// A detail (markdown): an incoming one is always kept, with or without a gate. Omitted, it is carried like outcome,
@@ -569,7 +583,7 @@ export const strayCopy = (conversationId: ConversationId, items: readonly { id?:
 export const strayGates = (conversationId: ConversationId, items: readonly Record<string, unknown>[] | undefined): string[] =>
 	!privatePlan(conversationId) ? [] : (items ?? []).filter((t) => String(t?.gate ?? "").trim() || t?.who === "max").map((t) => String(t?.id ?? t?.text ?? ""));
 
-const SHOWN: readonly (keyof TodoItem)[] = ["owner", "text", "status", "disposition", "boundary", "scope", "parent", "next", "worker", "gate", "choices", "outcome", "detail", "who", "due", "someday", "priority", "review", "reviewed", "cap", "waits", "retry", "prs"];
+const SHOWN: readonly (keyof TodoItem)[] = ["owner", "organ", "text", "status", "disposition", "boundary", "scope", "parent", "next", "worker", "gate", "choices", "outcome", "detail", "who", "due", "someday", "priority", "review", "reviewed", "cap", "waits", "retry", "prs"];
 export const same = (a: TodoItem | undefined, b: TodoItem | undefined): boolean =>
 	(!a && !b) || (!!a && !!b && SHOWN.every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null)));
 

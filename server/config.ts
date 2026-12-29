@@ -107,6 +107,7 @@ export const SCHEMA = {
 	"visual.dark.provider.local": { group: "visual", type: "text", default: "", match: SAFE_COLOR_RE, label: "Dark Local model color", help: "Dark model-provider color --provider-local (empty uses preset violet)." },
 
 	"threads.feedbackIndex": { group: "threads", type: "choice", default: "copy", options: { copy: "Send copy", passive: "Passive pointer" }, label: "Feedback index", help: "Passive mode records an owner pointer without waking the coordinating room." },
+	"threads.organFeedback": { group: "threads", type: "choice", default: "main", options: { main: "Main, organ stays passive", direct: "Wake the organ" }, label: "Organ screen feedback", help: "Something's wrong on an organ's screen (Topos, Todos, Usage, Workers, Library, Files, System) goes to the main chat tagged with the related organ, plus a read-only blackboard receipt; the organ thread is not woken. Wake the organ restores direct delivery." },
 	"threads.model": { group: "threads", type: "choice", default: "Opus", options: THREAD_MODELS, pick: "threads", label: "Model", help: "Every thread runs on it from its next turn." },
 	"threads.account": { group: "threads", type: "choice", default: "ap", options: ACCOUNT, pick: "threads", label: "Claude account", help: "Whose Claude plan pays for threads." },
 	"threads.neonPlan": { group: "threads", type: "choice", default: "pro", options: { pro: "AI Pro plan", key: "API key" }, pick: "threads", label: "Neon through agy: plan", help: "What pays when Neon runs through agy." },
