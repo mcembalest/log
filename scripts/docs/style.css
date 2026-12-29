@@ -608,7 +608,8 @@ h2:target a {
 	overflow: hidden;
 }
 /* codemode-map.svg draws its own card: a second frame would double its edge and clip its corners. */
-.hero-figure[data-diagram="codemode-map"] {
+.hero-figure[data-diagram="codemode-map"],
+.hero-figure[data-diagram="thread-overview"] {
 	border: 0;
 	border-radius: 0;
 	background: none;

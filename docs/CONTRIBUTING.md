@@ -41,7 +41,7 @@ For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1
 | Intro, setup commands and opening prose | [README.md](../README.md) |
 | Guide prose and runtime table | [docs/Log.md](Log.md). Arrange author prose as ordinary paragraphs under its existing heading (no `> ` blockquote chrome). |
 | Code Mode circuits and the docs’ figures | [pilot.ts](../scripts/docs/pilot.ts) (synthetic scripts, drawn by the app’s parser; the teach graphs come from [graphs.ts](../web/src/components/teach/graphs.ts)) |
-| The Code Mode guide’s thread, up close | [codemode-map.ts](../scripts/docs/codemode-map.ts) (its scripts, versions and wires; the small diagram in its corner is the headline itself) |
+| The introduction’s compact thread overview and the Code Mode guide’s detail | [codemode-map.ts](../scripts/docs/codemode-map.ts) (its scripts, versions and wires; the small diagram in its corner is the headline itself) |
 | Page order, headings, captions and links | [build-docs.ts](../scripts/build-docs.ts) |
 | [llms.txt](llms.txt) file list and descriptions | [llms.ts](../scripts/docs/llms.ts) (an explicit allowlist of public markdown) |
 | Search, navigation and styling | [client.js](../scripts/docs/client.js) and [style.css](../scripts/docs/style.css) |
@@ -50,7 +50,7 @@ For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1
 | The headline diagram | [thread-map.template.svg](../web/src/components/teach/thread-map.template.svg), which the build compiles to `thread-map.svg` |
 | Settings, models and modules | [Config schema](../server/config.ts), [model catalog](../harness/model-catalog.ts), or the module’s declarations and JSDoc. [The compiler pass](../scripts/docs/module-reference.ts) builds the reference without executing the modules |
 
-For a one-off build, run `bun run docs:build`. Commit the source edits and the generated files it reports (`docs/index.html`, `docs/codemode-map.svg`, `docs/llms.txt` and `thread-map.svg`) together. Run `bun run docs:check` with Bun and Node 24+ to check the generated files, quotes, anchors, figures and scripts without starting Log or installing packages.
+For a one-off build, run `bun run docs:build`. Commit the source edits and the generated files it reports (`docs/index.html`, `docs/codemode-map.svg`, `docs/thread-overview.svg`, `docs/llms.txt` and `thread-map.svg`) together. Run `bun run docs:check` with Bun and Node 24+ to check the generated files, quotes, anchors, figures and scripts without starting Log or installing packages.
 
 ## Personal installations
 

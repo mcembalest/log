@@ -6,6 +6,7 @@
 export const GENERATED_DOCS: readonly string[] = [
 	"docs/index.html",
 	"docs/codemode-map.svg",
+	"docs/thread-overview.svg",
 	"docs/llms.txt",
 	"web/src/components/teach/thread-map.svg",
 ];

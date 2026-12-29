@@ -197,6 +197,35 @@ describe("headline diagram", () => {
 	});
 });
 
+test("the compact thread and its Code Mode zoom share all three circuits", () => {
+	const headline = compileHeadlineSvg(template);
+	const original = codemodeMapSvg(headline);
+	const nodesAndWires = (s: string) => [...s.matchAll(/data-(?:node|wire)="[^"]+"/g)].map(m => m[0]);
+	for (const view of ["overview", "detail"] as const) {
+		const svg = codemodeMapSvg(headline, PROFILE, view);
+		assert.equal(svg, codemodeMapSvg(headline, PROFILE, view));
+		assert.deepEqual(codemodeMapProblems(svg, headline), []);
+		assert.deepEqual(nodesAndWires(svg), nodesAndWires(original));
+		assert.equal(svg.match(/data-pane="diagram"/g)?.length, 3);
+		if (view === "overview") {
+			assert.match(svg, /data-place="subroom"/);
+			assert.match(svg, /data-input="sibling"/);
+			assert.equal(svg.match(/data-compact-circuit="0.43"/g)?.length, 3);
+			assert.equal(svg.match(/data-dialogue=/g)?.length, 9);
+			assert.equal(svg.match(/data-action="file"/g)?.length, 3);
+			assert.equal(svg.match(/data-version="/g)?.length, 4);
+			assert.doesNotMatch(svg, /data-pane="code"|JavaScript|models.classify/);
+			const labeled = svg.replace('<g data-pane="diagram">', '$&<text>read</text>');
+			assert.ok(codemodeMapProblems(labeled, headline).length);
+		} else {
+			assert.doesNotMatch(svg, /data-inset|data-place=/);
+			assert.equal(svg.match(/data-pane="code"/g)?.length, 3);
+			assert.match(svg, /models.classify/);
+		}
+	}
+	assert.equal(codemodeMapSvg(headline), original);
+});
+
 describe("one identity", () => {
 	const svg = compileHeadlineSvg(template);
 
@@ -218,7 +247,7 @@ describe("one identity", () => {
 		assert.doesNotMatch(read("scripts/docs/codemode-map.ts"), /["'`(:]#[0-9a-f]{6}\b/i);
 		// The old palette's colors may stay only where the template has them as literals (vendor marks and the miniature
 		// artifact pictures are artwork), and in the copy of that artwork inside codemode-map.svg.
-		const map = read("docs/codemode-map.svg");
+		const map = read("docs/thread-overview.svg");
 		assert.ok(map.includes(headlineInset(svg)));
 		const own = map.replace(headlineInset(svg), "");
 		for (const old of ["Geist", "#24303a", "#0d6e66", "#c04a22", "#2b5c8f", "#fcfaf7", "#006adc"]) {
@@ -242,13 +271,14 @@ describe("one identity", () => {
 			for (const v of [PROFILE.docs[0].light.accent, PROFILE.docs[0].light.surface]) assert.ok(!out.includes(v), `${name} still has ${v}`);
 		}
 		// Drawing another profile leaves no trace: the published one compiles as before.
-		assert.equal(codemodeMapSvg(svg), read("docs/codemode-map.svg"));
+		assert.equal(codemodeMapSvg(svg, PROFILE, "detail"), read("docs/codemode-map.svg"));
+		assert.equal(codemodeMapSvg(svg, PROFILE, "overview"), read("docs/thread-overview.svg"));
 	});
 
 	test("only public scheme names, and no home path or credential, in the docs' source or output", () => {
 		const files = [
 			...readdirSync(join(ROOT, "scripts/docs")).filter((f) => !f.endsWith(".test.ts")).map((f) => `scripts/docs/${f}`),
-			"docs/index.html", "docs/codemode-map.svg", "docs/llms.txt", `${TEACH}/thread-map.svg`, `${TEACH}/thread-map.template.svg`,
+			"docs/index.html", "docs/codemode-map.svg", "docs/thread-overview.svg", "docs/llms.txt", `${TEACH}/thread-map.svg`, `${TEACH}/thread-map.template.svg`,
 		];
 		const secrets = [/\/Users\/\w/, /\/home\/[a-z]\w*\//, /\b(?:sk|xox[abp]|gh[pousr])[-_][A-Za-z0-9]{16,}/, /\bAKIA[0-9A-Z]{16}\b/, /-----BEGIN [A-Z ]*PRIVATE KEY/];
 		for (const file of files) for (const secret of secrets) assert.doesNotMatch(read(file), secret, file);

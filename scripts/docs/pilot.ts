@@ -32,7 +32,7 @@ import { boundaryShape, laneLabels, multiplicityGeometry, SQL_DIMS, SYS1_DIMS, T
 import { multiplicityTag } from "../../web/src/lib/js-dataflow-runtime.ts";
 import type { CodemodeCall, Sys1Fanout } from "../../web/src/lib/js-dataflow-types.ts";
 import type { SqlPlan, SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
-import { codemodeMapProblems, drawCodemodeMap } from "./codemode-map.ts";
+import { codemodeMapProblems, drawCodemodeMap, type MapView } from "./codemode-map.ts";
 import { placeSqlPlan, placeSys1Heads, role } from "./placement.ts";
 import { codeLines, highlightJs } from "./highlight.ts";
 import { docsThemeCss, PROFILE, type PublicationProfile, standaloneTokens } from "./theme.ts";
@@ -556,12 +556,12 @@ export const codemodeFigure = (repo: string, scheme?: FigureScheme) => circuitFi
 
 // docs/codemode-map.svg: README.md's second picture (codemode-map.ts), with circuit-styles.css inlined under the headline
 // diagram's colors.
-export function codemodeMapSvg(headline: string, profile: PublicationProfile = PROFILE): string {
+export function codemodeMapSvg(headline: string, profile: PublicationProfile = PROFILE, view: MapView = "full"): string {
 	const css = readFileSync(join(ROOT, "web/src/components/circuit-styles.css"), "utf8")
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/\n\s*\n+/g, "\n")
 		.trim();
-	return drawCodemodeMap(headline, `${css}\n${standaloneTokens(profile)}`, profile);
+	return drawCodemodeMap(headline, `${css}\n${standaloneTokens(profile)}`, profile, view);
 }
 
 // ---- Verification (build-docs.ts --check) ----

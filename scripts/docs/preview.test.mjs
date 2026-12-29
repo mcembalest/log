@@ -37,6 +37,9 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 		const codemodeMap = readFileSync(new URL("codemode-map.svg", url));
 		assert.ok(codemodeMap.length);
 		assert.ok(page.includes(codemodeMap.toString("base64")));
+		const overview = readFileSync(new URL("thread-overview.svg", url));
+		assert.ok(page.includes(overview.toString("base64")));
+		assert.equal((page.toString().match(/<figure class="hero-figure" data-diagram="thread-overview"/g) ?? []).length, 1);
 		assert.equal((page.toString().match(/<figure class="hero-figure" data-diagram="codemode-map"/g) ?? []).length, 1);
 		const text = page.toString("utf8");
 		const modules = new Map([...text.matchAll(/<script type="application\/json" data-module="([^"]+)">([^<]*)<\/script>/g)].map(m => [m[1], JSON.parse(m[2])]));

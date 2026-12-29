@@ -230,11 +230,12 @@ const whole = (s: string, fits: boolean) => {
 const label = (n: DataflowNode) => (n.kind === "tool" ? (n.toolName ?? n.opLabel) : n.opLabel).replace(/\s*·\s*/g, ", ");
 
 /** A script's circuit, laid out by the app and mapped into a box w wide. ids: the prefix of its nodes' data-node. */
-function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: string): Picture {
+function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: string, compact: boolean): Picture {
 	const g = parseStep(spec);
 	if (!g.parsed) throw new Error(`codemode-map.ts: ${ids} doesn't parse`);
 	const L = layoutCircuit(g, depth ? 420 : 520);
-	const st = STYLES[Math.min(depth, STYLES.length - 1)];
+	const base = STYLES[Math.min(depth, STYLES.length - 1)];
+	const st = compact ? { ...base, sy: base.sy * 0.72 } : base;
 	const front = (p: CircuitLayout["placedNodes"][number]) => ({ x: p.x, y: p.y + p.padT, w: p.w - p.padR, h: p.h - p.padT - p.padB });
 
 	const recursive = L.placedNodes.find((p) => p.node.multiplicity?.kind === "recursive");
@@ -242,13 +243,13 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 	const stretches: Stretch[] = [];
 	let inner: Picture[] = [];
 	const innerPad = 10;
-	const title = st.font + 9;
+	const title = compact ? 6 : st.font + 9;
 	if (recursive && kids.length) {
 		// A child that recurses again needs more room
 		const parts = kids.map((k) => (k.children ? 1.2 : 1));
 		const share = parts.map((k) => k / parts.reduce<number>((a, b) => a + b, 0));
 		const room = w - 2 * innerPad - (kids.length - 1) * innerPad;
-		inner = kids.map((k, i) => circuitPicture(k, room * share[i], depth + 1, `${ids}.${i + 1}`));
+		inner = kids.map((k, i) => circuitPicture(k, room * share[i], depth + 1, `${ids}.${i + 1}`, compact));
 		const f = front(recursive);
 		stretches.push({ from: f.y, to: f.y + f.h, px: title + 2 * st.frameGap + Math.max(...inner.map((p) => p.h)) + 4 });
 	}
@@ -256,7 +257,7 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 		if (p.node.call?.sys1Fanout) {
 			const f = front(p);
 			const { heads } = placeSys1Heads(p.node.call.sys1Fanout.heads.length, f.x, f.y, f.w, f.h);
-			stretches.push({ from: heads[0].y, to: heads[0].y + heads[0].h, px: HEAD_ROOM });
+			stretches.push({ from: heads[0].y, to: heads[0].y + heads[0].h, px: compact ? 17 : HEAD_ROOM });
 			// The route row under the heads is empty here
 			stretches.push({ from: heads[0].y + heads[0].h + SYS1_DIMS.FAN_H, to: f.y + f.h - 8, px: 3 });
 		}
@@ -357,7 +358,7 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 				const bx = ox + 1;
 				const bw = w - 2;
 				o.push(`<rect x="${n1(bx)}" y="${n1(upper)}" width="${n1(bw)}" height="${n1(lower - upper)}" rx="${8 - depth * 2}" class="cx-f-surface"/><rect x="${n1(bx)}" y="${n1(upper)}" width="${n1(bw)}" height="${n1(lower - upper)}" rx="${8 - depth * 2}" class="cx-f-role-soft cx-s-role" stroke-width="${st.stroke * 1.2}" data-frame="${depth + 1}"/>`);
-				o.push(word(label(n), bx + 9, upper + st.font + 4, st.font, c("return"), 'font-weight="600"'));
+				if (!compact) o.push(word(label(n), bx + 9, upper + st.font + 4, st.font, c("return"), 'font-weight="600"'));
 				let kx = ox + innerPad;
 				const kTop = upper + title + st.frameGap;
 				const kBot = lower - st.frameGap - 4;
@@ -386,7 +387,7 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 					// The lanes left out are ticks, so the width still reads as many
 					if (l.ellipsis) for (let i = 0; i < 8; i++) o.push(`<path d="M${n1(lx + (lw * (i + 1)) / 9)} ${n1(ly - 2.5)}v5" class="cx-s-muted" stroke-width="0.9"/>`);
 					else if (!sparse) {
-						const name = n.batchCalls && n.batchCalls.length <= 4 && depth === 0 ? fitMono(l.label, lw, 8.5) : "";
+						const name = !compact && n.batchCalls && n.batchCalls.length <= 4 && depth === 0 ? fitMono(l.label, lw, 8.5) : "";
 						o.push(name ? word(name, lx + lw / 2, ly + 3, 8.5, c("muted"), `text-anchor="middle" ${mono}`) : `<path d="M${n1(lx + 4)} ${n1(ly)}H${n1(lx + lw * 0.68)}" class="cx-s-muted" stroke-width="1" stroke-opacity="0.6"/>`);
 					}
 				}
@@ -407,24 +408,25 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 			const fan = n.call?.sys1Fanout;
 			if (plan && f.h > SQL_DIMS.SQL_HEADER_H + SQL_DIMS.OP_H) {
 				const { ops, wires } = placeSqlPlan(plan, f.x, f.y, f.w);
-				o.push(word(label(n), left + 7, upper + st.font + 0.4, st.font, c("ink"), 'font-weight="600"'));
+				if (!compact) o.push(word(label(n), left + 7, upper + st.font + 0.4, st.font, c("ink"), 'font-weight="600"'));
 				for (const e of wires) o.push(`<path d="${mapPath(`M${e.x1} ${e.y1}C${e.x1} ${e.y1 + 10} ${e.x2} ${e.y2 - 10} ${e.x2} ${e.y2}`)}" class="cx-wire" data-role="structure" fill="none" stroke-width="${st.stroke}"/>`);
 				for (const op of ops) {
 					o.push(box(op.x, op.y, op.w, op.h, `rx="3" class="cx-f-surface cx-s-role" stroke-width="${st.stroke * 0.8}"`));
+					if (compact) continue;
 					const full = depth ? op.node.sym : `${op.node.sym} ${op.node.label.replace(/\s*·\s*/g, ", ")}`;
 					const text = whole(full, full.length * SQL_FONT * 0.61 + 6 <= op.w * sx);
 					o.push(word(text, X(op.x + op.w / 2), (Y(op.y) + Y(op.y + op.h)) / 2 + st.font * 0.27, SQL_FONT, c("ink"), `text-anchor="middle" ${mono}`));
 				}
 			} else if (fan) {
 				const at = placeSys1Heads(fan.heads.length, f.x, f.y, f.w, f.h);
-				o.push(word(label(n), left + 8, upper + st.font + 1.4, st.font, c("return"), 'font-weight="600"'));
+				if (!compact) o.push(word(label(n), left + 8, upper + st.font + 1.4, st.font, c("return"), 'font-weight="600"'));
 				fan.heads.forEach((hd, q) => {
 					const b = at.heads[q];
 					const hx = b.x + b.w / 2;
 					o.push(`<path d="${mapPath(`M${at.cx} ${at.busTopY + 8}C${at.cx} ${b.y - 6} ${hx} ${b.y - 8} ${hx} ${b.y}`)}" class="cx-wire" data-role="model" fill="none" stroke-width="${st.stroke}"/>`);
 					o.push(`<path d="${mapPath(`M${hx} ${b.y + b.h}C${hx} ${b.y + b.h + 12} ${at.cx} ${b.y + b.h + 6} ${at.cx} ${f.y + f.h}`)}" class="cx-wire" data-role="model" fill="none" stroke-width="${st.stroke}"/>`);
 					o.push(box(b.x, b.y, b.w, b.h, `rx="4" class="cx-f-surface cx-s-role" stroke-width="${st.stroke * 0.8}"`));
-					o.push(word(hd.id, X(hx), Y(b.y) + 11, 9, c("ink"), 'text-anchor="middle"'));
+					if (!compact) o.push(word(hd.id, X(hx), Y(b.y) + 11, 9, c("ink"), 'text-anchor="middle"'));
 					// One dot for each record's answer: yes, no, or not sure
 					const items = fan.items ?? [];
 					const cols = PARTS / 2;
@@ -433,12 +435,12 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 					const paint: Record<"yes" | "no" | "unsure", string[]> = { yes: [], no: [], unsure: [] };
 					items.forEach((it, i) => {
 						const pr = it.sys1.answers?.[hd.id]?.probability ?? 0;
-						paint[pr > 0.25 && pr < 0.75 ? "unsure" : pr >= 0.5 ? "yes" : "no"].push(`M${n1(left0 + (i % cols) * pitch)} ${n1(Y(b.y) + 17.4 + Math.floor(i / cols) * 5.8)}h0`);
+						paint[pr > 0.25 && pr < 0.75 ? "unsure" : pr >= 0.5 ? "yes" : "no"].push(`M${n1(left0 + (i % cols) * pitch)} ${n1(Y(b.y) + (compact ? 5.6 : 17.4) + Math.floor(i / cols) * 5.8)}h0`);
 					});
 					for (const [k, cls, sw] of [["no", "cx-s-border", 3.2], ["yes", "cx-s-accent", 3.5], ["unsure", "cx-s-alert", 4.6]] as const)
 						if (paint[k].length) o.push(`<path d="${paint[k].join("")}" class="${cls}" data-answers="${k}" stroke-width="${sw}" stroke-linecap="round"${k === "no" ? ' stroke-opacity="0.45"' : ""}/>`);
 				});
-			} else {
+			} else if (!compact) {
 				const text = whole(label(n), label(n).length * st.font * 0.56 + 6 <= right - left - (shape ? 8 : 0) && lower - upper >= st.font + 0.6);
 				o.push(word(text, mid, (upper + lower) / 2 + st.font * 0.34, st.font, /^sys/.test(r) ? c("return") : c("ink"), `text-anchor="middle"${n.kind === "tool" ? ' font-weight="600"' : ""}`));
 			}
@@ -516,7 +518,7 @@ const POINTS = Array.from({ length: PARTS }, (_, i) => {
 const FORMS = ["outline", "data", "checked", "final"];
 
 /** One version, w by h: an outline; then its data, in a table; then a chart of it, checked, with controls; then all of it, whole. */
-function versionCard(n: number, x: number, y: number, w: number, h: number): string {
+function versionCard(n: number, x: number, y: number, w: number, h: number, compact: boolean): string {
 	const live = n === FORMS.length;
 	const o: string[] = [`<g data-version="${n}"><rect x="${x}" y="${n1(y)}" width="${w}" height="${n1(h)}" rx="7" fill="${c("surface")}" stroke="${live ? c("return") : c("edge")}" stroke-width="${live ? 1.7 : 1.1}"/>`];
 	const l = x + 14;
@@ -526,7 +528,7 @@ function versionCard(n: number, x: number, y: number, w: number, h: number): str
 	/** What this version added, down its margin. */
 	const added = (y1: number, y2: number) => o.push(`<path d="M${x + 6} ${n1(y1)}V${n1(y2)}" stroke="${c("return")}" stroke-width="2" stroke-linecap="round" data-added="${n}"/>`);
 	o.push(word(`v${n}`, l, y + 17, 12, live ? c("return") : c("ink"), 'font-weight="700"'));
-	o.push(word(FORMS[n - 1], r, y + 16.4, 9.6, c("muted"), 'text-anchor="end"'));
+	if (!compact) o.push(word(FORMS[n - 1], r, y + 16.4, 9.6, c("muted"), 'text-anchor="end"'));
 	rule(l + 24, y + 13, [40, 48, 58, 66][n - 1], n === 1 ? "textLine" : "ink", 2.6);
 
 	/** Rows of the data, th tall in all. rows added since the last version are tinted. */
@@ -620,17 +622,11 @@ function versionCard(n: number, x: number, y: number, w: number, h: number): str
 
 // ---- The picture ----
 
-const { W, EDGE, TURN } = LAYOUT;
+const { EDGE, TURN } = LAYOUT;
 const INSET = { x: EDGE, y: EDGE, w: LAYOUT.SIDE_W, h: Math.round(((LAYOUT.SIDE_W - 8) * 920) / 1300) + 8 };
 const MAIN = { x: EDGE, y: EDGE + INSET.h + 16, w: LAYOUT.SIDE_W };
-const ROOM = { x: LAYOUT.ROOM_X, y: EDGE, w: W - EDGE - LAYOUT.ROOM_X };
-const COL = { x: ROOM.x + 12, w: LAYOUT.COL_W };
 const TAB_H = 24;
-const OPEN = { x: LAYOUT.OPEN_X, y: ROOM.y + TAB_H + 12, w: ROOM.x + ROOM.w - 12 - LAYOUT.OPEN_X };
 const PAD = 12;
-const PANE = { x: OPEN.x + OPEN.w - PAD - LAYOUT.PANE_W, w: LAYOUT.PANE_W };
-/** Where the artifact's thread ends and its versions begin. */
-const SPLIT = PANE.x - PAD;
 const HEAD_H = 20;
 const BUBBLE_H = 24;
 
@@ -667,16 +663,27 @@ const roomMark = (x: number, y: number, s = 12) => `<rect x="${n1(x - s / 2)}" y
 const docMark = (x: number, y: number) => `<path d="M${n1(x - 6)} ${n1(y)}h8l4.2 4.2v10.8h-12.2z" fill="${c("ink")}"/><path d="M${n1(x + 2)} ${n1(y)}v4.2h4.2" fill="${c("edge")}"/>`;
 const tab = (x: number, y: number, w: number, h: number, r: number, fill: string, stroke: string) => `<path d="M${x + r} ${n1(y)}H${x + w - r}q${r} 0 ${r} ${r}V${n1(y + h)}H${x}V${n1(y + r)}q0 ${-r} ${r} ${-r}Z" fill="${c(fill)}" stroke="${c(stroke)}"/>`;
 
-/** style: circuit-styles.css under the headline's colors, inlined (a picture in a README has no site CSS). */
-export function drawCodemodeMap(headline: string, style: string, profile: PublicationProfile = PROFILE): string {
+// "full" keeps the published composition. The overview drops script panes and labels.
+// The detail reuses the original code and circuit blocks at full reading width.
+export type MapView = "full" | "overview" | "detail";
+
+/** style: circuit-styles.css under the headline's colors, inlined for standalone images. */
+export function drawCodemodeMap(headline: string, style: string, profile: PublicationProfile = PROFILE, view: MapView = "full"): string {
 	T = headlineTokens(profile);
+	const compact = view === "overview";
+	const W = compact ? 982 : LAYOUT.W;
+	const ROOM = { x: LAYOUT.ROOM_X, y: EDGE, w: W - EDGE - LAYOUT.ROOM_X };
+	const COL = { x: ROOM.x + 12, w: LAYOUT.COL_W };
+	const OPEN = { x: LAYOUT.OPEN_X, y: ROOM.y + TAB_H + 12, w: ROOM.x + ROOM.w - 12 - LAYOUT.OPEN_X };
+	const PANE = { x: OPEN.x + OPEN.w - PAD - LAYOUT.PANE_W, w: LAYOUT.PANE_W };
+	const SPLIT = PANE.x - PAD; // Where the thread ends and its versions begin.
 	// 1. The artifact's thread, top to bottom
 	const inX = OPEN.x + PAD;
 	const inW = SPLIT - LAYOUT.GUTTER + PAD - inX;
 	const right = inX + inW;
-	const diagX = inX + Math.round(inW * LAYOUT.CODE);
+	const diagX = compact ? inX : inX + Math.round(inW * LAYOUT.CODE);
 	const diagW = right - diagX;
-	const cx = diagX;
+	const cx = compact ? inX + Math.round(diagW / 2) : diagX;
 	const picPad = 12;
 	const items: string[] = [];
 	const blocks: { y: number; h: number; spot: { x: number; y: number; w: number; h: number } }[] = [];
@@ -685,32 +692,70 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	items.push(pictures("ask", [ICONS.lines(96, 1, "ownerText")], cx + 8, y, true));
 	y += BUBBLE_H + 15;
 	THREAD.steps.forEach((step, i) => {
-		const pic = circuitPicture(step, diagW - 2 * picPad, 0, step.id);
+		const pic = circuitPicture(step, diagW - 2 * picPad, 0, step.id, compact);
 		const lines = step.shown.split("\n");
-		const body = Math.max(lines.length * CODE_LH + 14, pic.h + 16);
-		const h = HEAD_H + body;
-		const picY = y + HEAD_H + (body - pic.h) / 2;
+		// Leave room for the chart, checks and comparison matrix beside the smaller circuits.
+		const body = compact ? Math.max(pic.h + 16, [136, 140, 161][i]) : Math.max(lines.length * CODE_LH + 14, pic.h + 16);
+		if (compact) {
+			// In the system overview, a circuit is one occasional block in a conversation.
+			const scale = 0.43;
+			const w = (diagW - 2 * picPad) * scale;
+			const h = body;
+			const x = cx + 14;
+			const top = y + 48;
+			const mid = x + pic.port * scale;
+			const bottom = top + pic.h * scale;
+			const replyY = y + h + 17;
+			const replyX = cx - 18;
+			const ax = cx - 79, ay = y + 57;
+			const o = [`<g data-step="${step.id}" data-block="diagram">`,
+				`<g data-dialogue="user">${turn(cx, y + 2, true, 88, 17)}</g>`,
+				`<g data-dialogue="agent">${turn(cx, y + 23, false, 100, 18)}</g>`,
+				// A small separate ordinary file action, not another circuit.
+				`<g data-action="file"><rect x="${ax}" y="${ay}" width="70" height="23" rx="5" fill="${c("surface")}" stroke="${c("windowLine")}"/><path d="M${ax + 8} ${ay + 6}h7l3 3v8h-10Z" fill="none" stroke="${c("muted")}" stroke-width="1.1"/>${ICONS.lines(34, 1).draw(ax + 26, ay + 12)}</g>`,
+				`<path d="M${cx} ${n1(y + 43)}H${n1(mid)}V${n1(top)}" stroke="${c("edge")}" stroke-width="1" fill="none"/>`,
+				`<rect x="${x - 5}" y="${top - 5}" width="${n1(w + 10)}" height="${n1(pic.h * scale + 10)}" rx="6" fill="${c("surface")}" stroke="${c("windowLine")}"/>`,
+				`<g data-pane="diagram"><g data-compact-circuit="0.43" transform="translate(${x} ${top}) scale(${scale})">${pic.draw(0, 0)}</g></g>`,
+				`<path d="M${n1(mid)} ${n1(bottom)}V${n1(replyY - 7)}q0 7 -7 7H${replyX + 1}" stroke="${c("return")}" stroke-width="1.3" fill="none"/>`, arrowLeft(replyX - 7, replyY, c("return")),
+				`<g data-dialogue="user">${turn(cx, y + h - 21, true, 75, 15)}</g>`,
+				pictures(step.id, [ICONS.version(step.version), ICONS.lines(58)], replyX - 8, replyY - BUBBLE_H / 2, false), "</g>"];
+			items.push(o.join(""));
+			const spot = pic.spots.get("artifact");
+			if (!spot) throw new Error(`codemode-map.ts: ${step.id} has no file update`);
+			blocks.push({ y, h, spot: { x: x + spot.x * scale, y: top + spot.y * scale, w: spot.w * scale, h: spot.h * scale } });
+			y += h + (i < THREAD.steps.length - 1 ? TURN : 17 + BUBBLE_H / 2 + 10);
+			return;
+		}
+		const bar = compact ? 0 : HEAD_H;
+		const h = bar + body;
+		const picY = y + bar + (body - pic.h) / 2;
 		// The lines sit level with the circuit beside them
 		const codeY = y + HEAD_H + (body - lines.length * CODE_LH) / 2 + 13.4;
-		const o = [`<g data-step="${step.id}" data-block="both">`];
+		const o = [`<g data-step="${step.id}" data-block="${compact ? "diagram" : "both"}">`];
 		o.push(dot(cx, y - 8, c("request")), `<path d="M${cx} ${n1(y - 8)}V${n1(y)}" stroke="${c("request")}" stroke-width="1.6"/>`);
 		o.push(`<rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="${c("surface")}"/>`);
-		o.push(`<path d="M${inX} ${n1(y + HEAD_H)}H${diagX}V${n1(y + h)}H${inX + 9}q-9 0 -9 -9Z" fill="${c("windowPane")}"/>`);
-		// The block's bar, as in the chat
-		o.push(`<path d="M${inX} ${n1(y + HEAD_H)}V${n1(y + 9)}q0 -9 9 -9H${inX + inW - 9}q9 0 9 9V${n1(y + HEAD_H)}Z" fill="${c("windowBar")}"/>`);
-		o.push(word("{ }", inX + 12, y + 14, 11, c("return"), `font-weight="700" ${mono}`), word("JavaScript", inX + 38, y + 14, 10.2, c("windowLabel")));
-		const tabs = inX + inW - 152;
-		o.push(`<rect x="${tabs}" y="${n1(y + 2.5)}" width="144" height="15" rx="5" fill="${c("workLayer")}" stroke="${c("windowLine")}" stroke-width="0.8"/><rect x="${tabs + 44}" y="${n1(y + 3.5)}" width="42" height="13" rx="4" fill="${c("surface")}" stroke="${c("windowLine")}" stroke-width="0.8"/>`);
-		for (const [t, at] of [["Code", 22], ["Both", 65], ["Diagram", 115]] as const) o.push(word(t, tabs + at, y + 13.4, 9.4, t === "Both" ? c("ink") : c("muted"), `text-anchor="middle"${t === "Both" ? ' font-weight="600"' : ""}`));
-		o.push(`<path d="M${inX} ${n1(y + HEAD_H)}h${inW}M${diagX} ${n1(y + HEAD_H)}V${n1(y + h)}" stroke="${c("windowLine")}"/><rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="none" stroke="${c("edge")}" stroke-width="1.1"/>`);
-		o.push(`<g data-pane="code">${codeSvg(step.shown, inX + 12, codeY)}</g>`);
+		if (compact) {
+			o.push(`<rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="none" stroke="${c("windowLine")}"/>`);
+		} else {
+			o.push(`<path d="M${inX} ${n1(y + HEAD_H)}H${diagX}V${n1(y + h)}H${inX + 9}q-9 0 -9 -9Z" fill="${c("windowPane")}"/>`);
+			// The block's bar, as in the chat
+			o.push(`<path d="M${inX} ${n1(y + HEAD_H)}V${n1(y + 9)}q0 -9 9 -9H${inX + inW - 9}q9 0 9 9V${n1(y + HEAD_H)}Z" fill="${c("windowBar")}"/>`);
+			o.push(word("{ }", inX + 12, y + 14, 11, c("return"), `font-weight="700" ${mono}`), word("JavaScript", inX + 38, y + 14, 10.2, c("windowLabel")));
+			const tabs = inX + inW - 152;
+			o.push(`<rect x="${tabs}" y="${n1(y + 2.5)}" width="144" height="15" rx="5" fill="${c("workLayer")}" stroke="${c("windowLine")}" stroke-width="0.8"/><rect x="${tabs + 44}" y="${n1(y + 3.5)}" width="42" height="13" rx="4" fill="${c("surface")}" stroke="${c("windowLine")}" stroke-width="0.8"/>`);
+			for (const [t, at] of [["Code", 22], ["Both", 65], ["Diagram", 115]] as const) o.push(word(t, tabs + at, y + 13.4, 9.4, t === "Both" ? c("ink") : c("muted"), `text-anchor="middle"${t === "Both" ? ' font-weight="600"' : ""}`));
+			o.push(`<path d="M${inX} ${n1(y + HEAD_H)}h${inW}M${diagX} ${n1(y + HEAD_H)}V${n1(y + h)}" stroke="${c("windowLine")}"/><rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="none" stroke="${c("edge")}" stroke-width="1.1"/>`);
+			o.push(`<g data-pane="code">${codeSvg(step.shown, inX + 12, codeY)}</g>`);
+		}
 		// From the pane's own top edge into the circuit, and out of it to the reply
 		const mid = diagX + picPad + pic.port;
-		o.push(`<path d="M${n1(mid)} ${n1(y + HEAD_H)}V${n1(picY + 0.5)}" class="cx-s-ink" stroke-width="1"/>`);
+		const entry = compact ? `M${cx} ${n1(y)}L${n1(mid)} ${n1(picY + 0.5)}` : `M${n1(mid)} ${n1(y + bar)}V${n1(picY + 0.5)}`;
+		o.push(`<path d="${entry}" class="cx-s-ink" stroke-width="1"/>`);
 		o.push(`<g data-pane="diagram">${pic.draw(diagX + picPad, picY)}</g>`);
 		const replyY = y + h + 17;
-		o.push(`<path d="M${n1(mid)} ${n1(picY + pic.h - 0.5)}V${n1(replyY - 7)}q0 7 -7 7H${cx + 1}" stroke="${c("return")}" stroke-width="1.7" fill="none"/>`, arrowLeft(cx - 7, replyY, c("return")));
-		o.push(pictures(step.id, [ICONS.version(step.version), ICONS.lines(58)], cx - 8, replyY - BUBBLE_H / 2, false), "</g>");
+		const replyX = compact ? cx - 18 : cx;
+		o.push(`<path d="M${n1(mid)} ${n1(picY + pic.h - 0.5)}V${n1(replyY - 7)}q0 7 -7 7H${replyX + 1}" stroke="${c("return")}" stroke-width="1.7" fill="none"/>`, arrowLeft(replyX - 7, replyY, c("return")));
+		o.push(pictures(step.id, [ICONS.version(step.version), ICONS.lines(58)], replyX - 8, replyY - BUBBLE_H / 2, false), "</g>");
 		items.push(o.join(""));
 		const spot = pic.spots.get("artifact");
 		if (!spot) throw new Error(`codemode-map.ts: ${step.id} has no artifact call`);
@@ -720,11 +765,24 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	const openBottom = Math.round(y);
 	const roomBottom = openBottom + 12;
 	const H = roomBottom + EDGE;
+	if (view === "detail") {
+		// The exact same blocks at reading size, without the surrounding room or file columns.
+		const width = inW + 2 * PAD;
+		const height = openBottom - threadTop + PAD;
+		return [
+			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${inX - PAD} ${threadTop - PAD} ${width} ${height}" width="${width}" height="${height}" class="log-circuit" data-view="detail" role="img" aria-labelledby="cm-title cm-desc">`,
+			'<title id="cm-title">Code Mode in a file thread</title>',
+			`<desc id="cm-desc">${esc(STEPS)}</desc><style>${style}</style>`,
+			`<rect x="${inX - PAD}" y="${threadTop - PAD}" width="${width}" height="${height}" rx="12" fill="${c("room")}"/>`,
+			`<path d="M${cx} ${threadTop}V${openBottom - 10}" stroke="${c("artifactTime")}" stroke-width="2"/>`,
+			...items, "</svg>", "",
+		].join("\n");
+	}
 
 	const out: string[] = [
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="log-circuit" role="img" aria-labelledby="cm-title cm-desc">`,
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="log-circuit"${view === "full" ? "" : ` data-view="${view}"`} role="img" aria-labelledby="cm-title cm-desc">`,
 		`<title id="cm-title">A closer look at one folder and a file being developed in it</title>`,
-		`<desc id="cm-desc">${esc(DESCRIPTION)}</desc>`,
+		`<desc id="cm-desc">${esc(CONTEXT + (compact ? "Three circuits show the work behind the updates. " : "Its thread has three short scripts, each beside its circuit. ") + STEPS)}</desc>`,
 		`<style>${style}</style>`,
 		`<rect x="0.75" y="0.75" width="${W - 1.5}" height="${H - 1.5}" rx="16" fill="${c("log")}" stroke="${c("logLine")}" stroke-width="1.35"/>`,
 	];
@@ -757,11 +815,11 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	// 4. The room, and what is in it
 	out.push(`<g data-place="room"><rect x="${ROOM.x}" y="${ROOM.y}" width="${ROOM.w}" height="${n1(roomBottom - ROOM.y)}" rx="14" fill="${c("room")}" stroke="${c("outline")}" stroke-width="1.4"/>`);
 	out.push(tab(ROOM.x, ROOM.y, ROOM.w, TAB_H, 14, "roomTab", "roomLine"), `<rect x="${ROOM.x}" y="${ROOM.y}" width="${ROOM.w}" height="${n1(roomBottom - ROOM.y)}" rx="14" fill="none" stroke="${c("outline")}" stroke-width="1.4"/>`);
-	out.push(folder(ROOM.x + 15, ROOM.y + 6.5), word("Folder", ROOM.x + 41, ROOM.y + 17, 12.5, c("ink"), 'font-weight="650"'));
+	if (!compact) out.push(folder(ROOM.x + 15, ROOM.y + 6.5), word("Folder", ROOM.x + 41, ROOM.y + 17, 12.5, c("ink"), 'font-weight="650"'));
 	// Its own thread
 	const sub = { x: COL.x, y: told + 40, w: COL.w, h: 236 };
 	out.push(`<path d="M${line} ${rootY + 12}V${n1(roomBottom - 12)}" stroke="${c("roomTime")}" stroke-width="2" stroke-linecap="round"/>`);
-	out.push(roomMark(line, rootY), word("Folder thread", COL.x, rootY + 34, 10.4, c("ink"), 'font-weight="600"'));
+	if (!compact) out.push(roomMark(line, rootY), word("Folder thread", COL.x, rootY + 34, 10.4, c("ink"), 'font-weight="600"'));
 	out.push(turn(line, rootY + 26, true, 52, 15), turn(line, told - 9, false, 54, 18));
 	out.push(turns(line, sub.y + sub.h + 12, roomBottom - 14, 36, [52, 46, 54], [54, 48], [15, 20]));
 
@@ -769,10 +827,13 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	const subLine = sub.x + 38;
 	const sibLine = sub.x + 98;
 	const subTop = sub.y + 30;
-	out.push(`<g data-place="subroom"><rect x="${sub.x}" y="${n1(sub.y)}" width="${sub.w}" height="${sub.h}" rx="10" fill="${c("subroom")}" stroke="${c("subroomLine")}" stroke-width="1.1"/>`, tab(sub.x, sub.y, sub.w, 20, 10, "subroomTab", "subroomLine"), folder(sub.x + 10, sub.y + 5, 0.8), ICONS.lines(26, 1).draw(sub.x + 31, sub.y + 10.5));
+	out.push(`<g data-place="subroom"><rect x="${sub.x}" y="${n1(sub.y)}" width="${sub.w}" height="${sub.h}" rx="10" fill="${c("subroom")}" stroke="${c("subroomLine")}" stroke-width="1.1"/>`, tab(sub.x, sub.y, sub.w, 20, 10, "subroomTab", "subroomLine"));
+	if (!compact) out.push(folder(sub.x + 10, sub.y + 5, 0.8), ICONS.lines(26, 1).draw(sub.x + 31, sub.y + 10.5));
 	out.push(`<path d="M${subLine} ${n1(subTop + 10)}C${subLine} ${n1(subTop + 20)} ${sibLine} ${n1(subTop + 6)} ${sibLine} ${n1(subTop + 22)}" fill="none" stroke="${c("edge")}" stroke-width="1.3"/>`);
 	out.push(`<path d="M${subLine} ${n1(subTop + 10)}V${n1(sub.y + sub.h - 10)}M${sibLine} ${n1(subTop + 36)}V${n1(sub.y + sub.h - 10)}" stroke="${c("subroomTime")}" stroke-width="1.6" stroke-linecap="round"/>`);
-	out.push(roomMark(subLine, subTop, 10), docMark(sibLine, subTop + 22));
+	if (compact) {
+		out.push(`<path d="M${subLine} ${subTop}v10M${sibLine - 8} ${subTop + 23}h16v12h-16ZM${sibLine - 8} ${subTop + 29}h16M${sibLine} ${subTop + 23}v12" fill="none" stroke="${c("muted")}" stroke-width="1.5"/>`);
+	} else out.push(roomMark(subLine, subTop, 10), docMark(sibLine, subTop + 22));
 	out.push(turns(subLine, subTop + 34, sub.y + sub.h - 10, 27, [22], [24], [11, 14]));
 	out.push(turns(sibLine, subTop + 46, sub.y + sub.h - 8, 27, [28], [24], [11, 14]));
 	out.push("</g></g>");
@@ -781,7 +842,7 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	out.push(`<g data-place="artifact"><rect x="${OPEN.x}" y="${OPEN.y}" width="${OPEN.w}" height="${openBottom - OPEN.y}" rx="12" fill="${c("surface")}" stroke="${c("outline")}" stroke-width="1.4"/>`);
 	out.push(`<path d="M${SPLIT} ${OPEN.y + TAB_H}V${openBottom}H${OPEN.x + OPEN.w - 12}q12 0 12 -12V${OPEN.y + TAB_H}Z" fill="${c("room")}"/>`);
 	out.push(tab(OPEN.x, OPEN.y, OPEN.w, TAB_H, 12, "windowBar", "windowLine"), `<path d="M${SPLIT} ${OPEN.y}V${openBottom}" stroke="${c("windowLine")}"/><rect x="${OPEN.x}" y="${OPEN.y}" width="${OPEN.w}" height="${openBottom - OPEN.y}" rx="12" fill="none" stroke="${c("outline")}" stroke-width="1.4"/>`);
-	out.push(docMark(OPEN.x + 20, OPEN.y + 5), word("File thread", OPEN.x + 34, OPEN.y + 16.6, 12, c("ink"), 'font-weight="650"'), word("File", PANE.x, OPEN.y + 16.6, 12, c("ink"), 'font-weight="650"'));
+	if (!compact) out.push(docMark(OPEN.x + 20, OPEN.y + 5), word("File thread", OPEN.x + 34, OPEN.y + 16.6, 12, c("ink"), 'font-weight="650"'), word("File", PANE.x, OPEN.y + 16.6, 12, c("ink"), 'font-weight="650"'));
 	// The version switcher, at the newest
 	const vs = FORMS.map((_, i) => i + 1);
 	const sw = PANE.x + PANE.w - vs.length * 28;
@@ -791,12 +852,12 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	out.push(...items);
 	const between = 20;
 	// v1 at the top, then each beside the script that wrote it
-	const first = { y: OPEN.y + TAB_H + 10, h: 104 };
+	const first = { y: OPEN.y + TAB_H + 10, h: compact ? 74 : 104 };
 	const tops = [first.y, ...blocks.map((b, i) => (i ? b.y - 4 : first.y + first.h + between))];
 	const cards = tops.map((top, i) => ({ y: top, h: (i < tops.length - 1 ? tops[i + 1] - between : openBottom - 12) - top }));
 	const pmid = PANE.x + PANE.w / 2;
 	cards.forEach((card, i) => {
-		out.push(versionCard(i + 1, PANE.x, card.y, PANE.w, card.h));
+		out.push(versionCard(i + 1, PANE.x, card.y, PANE.w, card.h, compact));
 		if (i) out.push(`<path d="M${pmid} ${n1(card.y - between + 2)}V${n1(card.y - 3)}" stroke="${c("outline")}" stroke-width="1.4" stroke-dasharray="3 2.5"/><path d="M${pmid - 4.5} ${n1(card.y - 8)}l4.5 5.5l4.5 -5.5" fill="none" stroke="${c("outline")}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>`);
 	});
 	// Each script's update, to the version it made
@@ -816,6 +877,14 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	wires.push(`<path d="M${MAIN.x + 112} ${MAIN.y + 17}H${gutter - 8}q8 0 8 -8V${rootY + 14}q0 -8 8 -8H${line - 7}M${line + 7} ${rootY + 6}H${OPEN.x}" fill="none" stroke="${c("edge")}" stroke-width="1.5"/>`);
 	wires.push(`<path d="M${line} ${n1(told + 14)}V${n1(sub.y)}" stroke="${c("roomTime")}" stroke-width="2"/>`);
 	wires.push("</g>");
+	if (compact) {
+		// Close the gap occupied by the room glyph in the full drawing.
+		wires.push(`<path d="M${line - 7} ${rootY + 6}h14M${line} ${rootY + 6}v6" stroke="${c("edge")}" stroke-width="1.5"/>`);
+		const input = subTop + 68;
+		const receive = blocks[0].y + 68;
+		const target = cx - 79;
+		wires.push(dot(sibLine, input, c("ink")), `<path data-input="sibling" d="M${sibLine} ${input}H${sibLine + 33}C${inX - 17} ${input} ${target - 20} ${receive} ${target - 7} ${receive}" stroke="${c("ink")}" stroke-width="1.7" fill="none"/>`, arrowRight(target, receive, c("ink")));
+	}
 	out.push(...wires);
 
 	// The enlargement, over everything it opens onto
@@ -826,23 +895,31 @@ export function drawCodemodeMap(headline: string, style: string, profile: Public
 	return out.join("\n") + "\n";
 }
 
-const DESCRIPTION =
+const CONTEXT =
 	"The headline diagram, small, with a box around one folder and Main chat beside it; the rest is that box enlarged. " +
 	"The folder holds its own thread, a smaller folder with a file thread of its own, and one open file, its thread on the left and its versions on the right. " +
-	"The file is drawn four times, in a richer form each time: v1, an outline with a place left for its data; v2, the data in a table; v3, a chart of it with controls, every point checked and the unsure ones ringed; v4, a fitted curve, a schematic, a grid and a full table. " +
-	"Its thread has three short scripts, each beside its circuit. The first reads entries from the log and files in parallel, and writes v2. " +
+	"The file is drawn four times, in a richer form each time: v1, an outline with a place left for its data; v2, the data in a table; v3, a chart of it with controls, every point checked and the unsure ones ringed; v4, a fitted curve, a schematic, a grid and a full table. ";
+const STEPS =
+	"The first reads entries from the log and files in parallel, and writes v2. " +
 	"The second classifies every part on three questions, sends only the unsure few to a second model, and writes v3. " +
 	"The third reads v3, makes a recursive call whose children run circuits of their own, and writes v4.";
 
 /** What docs:check proves about the picture, from the file: the inset is the headline, each block is its script, and each version has its step. */
 export function codemodeMapProblems(svg: string, headline: string): string[] {
 	const errors: string[] = [];
+	const compact = svg.includes('data-view="overview"');
+	const detail = svg.includes('data-view="detail"');
 	const bad = (why: string) => errors.push(`docs/codemode-map.svg: ${why}`);
 	if (!svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')) bad("not a standalone svg with xmlns");
 	if (!/ width="\d+" height="\d+"/.test(svg)) bad("no intrinsic size");
 	if (/\s·\s/.test(svg)) bad("a middot chain");
 	if (/NaN|undefined|Infinity/.test(svg)) bad("a coordinate that isn't a number");
-	if (!svg.includes(headlineInset(headline))) bad("the inset isn't thread-map.svg");
+	if (compact) {
+		const panes = svg.split('<g data-pane="diagram">').slice(1);
+		if (panes.length !== THREAD.steps.length || svg.includes('data-pane="code"') || panes.some(p => p.split('<g data-says=', 1)[0].includes("<text")))
+			bad("the compact circuits must be shapes only");
+	}
+	if (!detail && !svg.includes(headlineInset(headline))) bad("the inset isn't thread-map.svg");
 	if (/data:image\/(?:png|jpe?g)/.test(svg)) bad("a screenshot where a drawing should be");
 	const ids = [...svg.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
 	if (new Set(ids).size !== ids.length) bad("two elements share an id");
@@ -872,10 +949,11 @@ export function codemodeMapProblems(svg: string, headline: string): string[] {
 		for (const l of lines) if (l.length > MAX_LINE) bad(`${s.id}: a line too long for the code pane: ${l}`);
 		for (const t of s.expect.tools) if (!g.nodes.some((n) => n.toolName === t)) bad(`${s.id}: draws no ${t} call`);
 		for (const k of s.expect.multiplicity) if (!g.nodes.some((n) => n.multiplicity?.kind === k)) bad(`${s.id}: no ${k} primitive`);
-		if (!svg.includes(`data-step="${s.id}" data-block="both"`) || !svg.includes(`data-says="${s.id}"`)) bad(`${s.id}: no block or reply`);
+		if (!svg.includes(`data-step="${s.id}" data-block="${compact ? "diagram" : "both"}"`) || !svg.includes(`data-says="${s.id}"`)) bad(`${s.id}: no block or reply`);
 		// The version it names: drawn, tied to it, and the one its script writes, from the one before it
 		const n = s.version;
-		if (!svg.includes(`data-version="${n}"`) || !svg.includes(`data-version-wire="${s.id}:${n}"`)) bad(`${s.id}: v${n} isn't drawn, or isn't tied to it`);
+		if (!detail && (!svg.includes(`data-version="${n}"`) || !svg.includes(`data-version-wire="${s.id}:${n}"`))) bad(`${s.id}: v${n} isn't drawn, or isn't tied to it`);
+		if (detail && !svg.includes(`>v${n}</text>`)) bad(`${s.id}: missing v${n} reply`);
 		if (!s.script.includes('tools.artifact({ action: "update"') || !s.script.includes(`base: ${n - 1} }`)) bad(`${s.id}: its script doesn't write v${n}`);
 		const at = svg.indexOf(`data-step="${s.id}"`);
 		if (at < before) bad(`${s.id}: out of order`);
