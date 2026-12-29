@@ -3444,7 +3444,7 @@ At most 4 classify/generateImages calls run at once; more wait.</p><p class="met
       &quot;description&quot;: &quot;Optional system instruction.&quot;
     },
     &quot;model&quot;: {
-      &quot;description&quot;: &quot;Chat model: alias ('Opus', 'Sonnet', 'Haiku', 'Fable', 'Neon', 'NeonApi', 'Helium', 'GPT', 'Local'), 'provider/id', bare id, or { provider, id }. Defaults to thread's active model (skipping tripped providers).&quot;
+      &quot;description&quot;: &quot;Chat model: alias ('Opus', 'Sonnet', 'Haiku', 'Fable', 'Neon', 'NeonApi', 'Helium', 'GPT', 'Local'), 'provider/id', bare id, or { provider, id }. Defaults to the active thread model. If unavailable, choose explicitly.&quot;
     },
     &quot;reasoning&quot;: {
       &quot;type&quot;: &quot;string&quot;,
