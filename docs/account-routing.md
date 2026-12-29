@@ -1,9 +1,6 @@
 # Account-aware routing
 
-`harness/account-routing.ts` is a pure, declarative layer that answers one question without spending anything:
-*for this data domain and request, which model, on whose account, paid by what, on which host — and why not the
-others?* It reads no config, auth store, Keychain, clock or network, writes nothing, and never sends a probe. Nothing
-calls it yet; the seams below are where later increments can hook it in.
+Dry-run planner: `harness/account-routing.ts`. No config, auth store, Keychain, clock or network reads; no writes or probes. Not in the execution path.
 
 ## The six axes
 
