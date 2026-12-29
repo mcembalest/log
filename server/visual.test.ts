@@ -364,4 +364,72 @@ describe("root visual identity", () => {
 			rmSync(home, { recursive: true, force: true });
 		}
 	});
+
+	test("centralized model provider colors default to Gemini blue / Anthropic orange and cascade across root, surface, host, and config", async () => {
+		for (const preset of ["editorial", "studio", "high-contrast"] as const) {
+			const id = resolveVisualIdentity({ "visual.preset": preset });
+			for (const mode of ["light", "dark"] as const) {
+				const p = id[mode].providers;
+				assert.ok(p.gemini && p.anthropic && p.openai && p.local, `${preset}.${mode} missing provider colors`);
+				assert.notEqual(p.gemini, p.anthropic);
+			}
+		}
+
+		const id = resolveVisualIdentity({
+			"visual.preset": "studio",
+			"visual.light.provider.gemini": "#1d4ed8",
+			"visual.light.provider.anthropic": "#ea580c",
+			"visual.dark.provider.gemini": "#60a5fa",
+			"visual.dark.provider.anthropic": "#fb923c",
+			"visual.light.provider.openai": "red; background:url(x)",
+		});
+		assert.equal(id.light.providers.gemini, "#1d4ed8");
+		assert.equal(id.light.providers.anthropic, "#ea580c");
+		assert.equal(id.dark.providers.gemini, "#60a5fa");
+		assert.equal(id.dark.providers.anthropic, "#fb923c");
+		assert.equal(id.light.providers.openai, "#10a37f");
+
+		for (const scope of ["root", "surface", "host"] as const) {
+			const css = renderVisualCss(id, { scope });
+			assert.ok(css.includes("--provider-gemini:#1d4ed8"), `${scope} missing light gemini`);
+			assert.ok(css.includes("--provider-gemini-alt:color-mix("), `${scope} missing gemini-alt`);
+			assert.ok(css.includes("--provider-anthropic:#ea580c"), `${scope} missing light anthropic`);
+			assert.ok(css.includes("--provider-anthropic-alt:color-mix("), `${scope} missing anthropic-alt`);
+			assert.ok(css.includes("--provider-gemini:#60a5fa"), `${scope} missing dark gemini`);
+			assert.ok(css.includes("--provider-anthropic:#fb923c"), `${scope} missing dark anthropic`);
+			assert.ok(css.includes("--provider-openai:#10a37f"), `${scope} missing openai`);
+			assert.ok(css.includes("--provider-local:#7c5cbf"), `${scope} missing local`);
+		}
+
+		assert.equal(
+			visualSchemesProblem([{ id: "custom-p", light: { providers: { gemini: "#2563eb", anthropic: "#d9622b" } } }]),
+			undefined,
+		);
+		assert.ok(visualSchemesProblem([{ id: "bad-p", light: { providers: { unknown: "#111" } } }]));
+		assert.ok(visualSchemesProblem([{ id: "bad-c", dark: { providers: { gemini: "blue;}" } } }]));
+
+		const home = mkdtempSync(join(tmpdir(), "log-visual-providers-"));
+		try {
+			const route = makeRoute(home);
+			const set = await runRoute(route, "POST", "/api/config", {
+				set: {
+					"visual.light.provider.gemini": "#1e40af",
+					"visual.light.provider.anthropic": "#c2410c",
+				},
+			});
+			assert.equal(set.status, 200);
+			const j = JSON.parse((await runRoute(route, "GET", "/api/visual/tokens.json")).text);
+			assert.equal(j.identity.light.providers.gemini, "#1e40af");
+			assert.equal(j.identity.light.providers.anthropic, "#c2410c");
+			assert.ok(j.css.includes("--provider-gemini:#1e40af"));
+			assert.ok(j.hostCss.includes("--provider-anthropic:#c2410c"));
+
+			const bad = await runRoute(route, "POST", "/api/config", {
+				set: { "visual.light.provider.gemini": "blue; }" },
+			});
+			assert.equal(bad.status, 400);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
 });

@@ -47,6 +47,12 @@
     --color-chart-3: var(--chart-3);
     --color-chart-2: var(--chart-2);
     --color-chart-1: var(--chart-1);
+    --color-provider-gemini: var(--provider-gemini);
+    --color-provider-gemini-alt: var(--provider-gemini-alt);
+    --color-provider-anthropic: var(--provider-anthropic);
+    --color-provider-anthropic-alt: var(--provider-anthropic-alt);
+    --color-provider-openai: var(--provider-openai);
+    --color-provider-local: var(--provider-local);
     --color-ring: var(--ring);
     --color-input: var(--input);
     --color-border: var(--border);
@@ -72,6 +78,28 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:where(:root) {
+    --provider-gemini: #2563eb;
+    --provider-gemini-alt: color-mix(in oklab, var(--provider-gemini) 62%, #ffffff);
+    --provider-anthropic: #d9622b;
+    --provider-anthropic-alt: color-mix(in oklab, var(--provider-anthropic) 62%, #ffffff);
+    --provider-openai: #10a37f;
+    --provider-openai-alt: color-mix(in oklab, var(--provider-openai) 62%, #ffffff);
+    --provider-local: #7c5cbf;
+    --provider-local-alt: color-mix(in oklab, var(--provider-local) 62%, #ffffff);
+}
+
+:where(.dark) {
+    --provider-gemini: #4b8bff;
+    --provider-gemini-alt: color-mix(in oklab, var(--provider-gemini) 62%, #ffffff);
+    --provider-anthropic: #ec7a47;
+    --provider-anthropic-alt: color-mix(in oklab, var(--provider-anthropic) 62%, #ffffff);
+    --provider-openai: #2cc99b;
+    --provider-openai-alt: color-mix(in oklab, var(--provider-openai) 62%, #ffffff);
+    --provider-local: #a78bfa;
+    --provider-local-alt: color-mix(in oklab, var(--provider-local) 62%, #ffffff);
 }
 
 :root {

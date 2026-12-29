@@ -170,10 +170,10 @@ export function SpentOn({ children }: { children: ReactNode }) {
 type StackMode = "provider" | "anatomy"
 
 const PROVIDER_STACK = [
-  { key: "anthropic", label: "Anthropic threads", short: "Anthropic", fill: "fill-viz-model", dot: "bg-viz-model" },
-  { key: "claudeCode", label: "Claude Code", short: "Claude Code", fill: "fill-viz-other", dot: "bg-viz-other" },
-  { key: "geminiApi", label: "AP Gemini API", short: "Gemini API", fill: "fill-viz-tool", dot: "bg-viz-tool" },
-  { key: "geminiPro", label: "Personal Gemini", short: "Gemini Pro", fill: "fill-viz-c4", dot: "bg-viz-c4" },
+  { key: "geminiApi", label: "AP Gemini API", short: "Gemini API", fill: "fill-provider-gemini", dot: "bg-provider-gemini" },
+  { key: "geminiPro", label: "Personal Gemini", short: "Gemini Pro", fill: "fill-provider-gemini-alt", dot: "bg-provider-gemini-alt" },
+  { key: "anthropic", label: "Anthropic threads", short: "Anthropic", fill: "fill-provider-anthropic", dot: "bg-provider-anthropic" },
+  { key: "claudeCode", label: "Claude Code", short: "Claude Code", fill: "fill-provider-anthropic-alt", dot: "bg-provider-anthropic-alt" },
 ] as const
 
 const ANATOMY_STACK = [

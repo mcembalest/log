@@ -16,6 +16,14 @@ export type VisualLayout = "editorial" | "compact" | "gallery";
 export type VisualDensity = "comfortable" | "compact" | "spacious";
 export type VisualSchemeSource = "builtin" | "instance" | "config";
 export type VizSeries = [string, string, string, string, string, string, string];
+export const PROVIDER_KEYS = ["gemini", "anthropic", "openai", "local"] as const;
+export type ProviderColorKey = (typeof PROVIDER_KEYS)[number];
+export type ProviderColors = Record<ProviderColorKey, string>;
+
+export const DEFAULT_PROVIDER_COLORS: Readonly<{ light: Readonly<ProviderColors>; dark: Readonly<ProviderColors> }> = {
+	light: { gemini: "#2563eb", anthropic: "#d9622b", openai: "#10a37f", local: "#7c5cbf" },
+	dark: { gemini: "#4b8bff", anthropic: "#ec7a47", openai: "#2cc99b", local: "#a78bfa" },
+};
 
 export interface VisualPalette {
 	surface: string;
@@ -28,6 +36,7 @@ export interface VisualPalette {
 	alert: string;
 	alertInk: string;
 	viz: VizSeries;
+	providers: ProviderColors;
 }
 
 export interface VisualFonts {
@@ -108,6 +117,7 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			alert: "#c81e1e",
 			alertInk: "#991b1b",
 			viz: ["#1f4e79", "#b5382a", "#2e6f56", "#b87a14", "#6b4c8a", "#3d7a80", "#8a5a3c"],
+			providers: { gemini: "#1d5bbf", anthropic: "#c95826", openai: "#177f62", local: "#6e4fa8" },
 		},
 		dark: {
 			surface: "#15171a",
@@ -120,6 +130,7 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			alert: "#ff6b6b",
 			alertInk: "#ffa3a3",
 			viz: ["#5c9ce6", "#e06d5e", "#4eb58c", "#e0a540", "#a685cc", "#5db5bd", "#c9926b"],
+			providers: { gemini: "#5b9bff", anthropic: "#ee7e4e", openai: "#3cc89e", local: "#a78bfa" },
 		},
 		fonts: {
 			display: '"Iowan Old Style", "Palatino Linotype", Georgia, serif',
@@ -149,6 +160,7 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			alert: "#c81e1e",
 			alertInk: "#991b1b",
 			viz: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6"],
+			providers: { ...DEFAULT_PROVIDER_COLORS.light },
 		},
 		dark: {
 			surface: "#1a1b1e",
@@ -161,6 +173,7 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			alert: "#ff6b6b",
 			alertInk: "#ffa3a3",
 			viz: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#22a055", "#9085e9"],
+			providers: { ...DEFAULT_PROVIDER_COLORS.dark },
 		},
 		fonts: {
 			display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
@@ -190,6 +203,7 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			alert: "#c81e1e",
 			alertInk: "#991b1b",
 			viz: ["#0044cc", "#c81e1e", "#046c4e", "#9f580a", "#6c2bd9", "#036672", "#99154b"],
+			providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
 		},
 		dark: {
 			surface: "#0a0a0a",
@@ -202,6 +216,7 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			alert: "#ff6b6b",
 			alertInk: "#ffa3a3",
 			viz: ["#66a3ff", "#ff6b6b", "#34d399", "#fbbf24", "#c084fc", "#22d3ee", "#f472b6"],
+			providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
 		},
 		fonts: {
 			display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
@@ -280,6 +295,16 @@ const cleanText = (v: unknown, max: number): string | undefined => {
 	return t ? t.slice(0, max) : undefined;
 };
 
+const cleanProviders = (v: unknown, fallback: ProviderColors): ProviderColors => {
+	const r = isObj(v) ? v : {};
+	return {
+		gemini: cleanColor(r.gemini, fallback.gemini),
+		anthropic: cleanColor(r.anthropic, fallback.anthropic),
+		openai: cleanColor(r.openai, fallback.openai),
+		local: cleanColor(r.local, fallback.local),
+	};
+};
+
 // Accent/alert inks follow their base color unless the base color itself was overridden.
 const mergePalette = (raw: unknown, base: VisualPalette): VisualPalette => {
 	const r = isObj(raw) ? raw : {};
@@ -296,6 +321,7 @@ const mergePalette = (raw: unknown, base: VisualPalette): VisualPalette => {
 		alert,
 		alertInk: cleanColor(r.alertInk, alert === base.alert ? base.alertInk : alert),
 		viz: cleanViz(r.viz, base.viz),
+		providers: cleanProviders(r.providers, base.providers),
 	};
 };
 
@@ -399,6 +425,12 @@ export const visualSchemesProblem = (raw: unknown): string | undefined => {
 			for (const [k, c] of Object.entries(p)) {
 				if (k === "viz") {
 					if (!isSafeColorList(c)) return `${s.id}: ${mode}.viz must list 1–7 colors`;
+				} else if (k === "providers") {
+					if (!isObj(c)) return `${s.id}: ${mode}.providers must be an object`;
+					for (const [pk, pv] of Object.entries(c)) {
+						if (!(PROVIDER_KEYS as readonly string[]).includes(pk)) return `${s.id}: unknown provider "${pk}"`;
+						if (!isSafeColor(pv)) return `${s.id}: ${mode}.providers.${pk} is not a color`;
+					}
 				} else if (!isSafeColor(c)) return `${s.id}: ${mode}.${k} is not a color`;
 			}
 		}
@@ -460,7 +492,9 @@ export const resolveVisualIdentity = (
 				: fallback;
 
 	const palette = (mode: "light" | "dark"): VisualPalette => {
-		const over: Record<string, unknown> = { viz: raw[`visual.${mode}.viz`] };
+		const providers: Record<string, unknown> = {};
+		for (const k of PROVIDER_KEYS) providers[k] = raw[`visual.${mode}.provider.${k}`];
+		const over: Record<string, unknown> = { viz: raw[`visual.${mode}.viz`], providers };
 		for (const k of PALETTE_KEYS) over[k] = raw[`visual.${mode}.${k}`];
 		return mergePalette(over, base[mode]);
 	};
@@ -500,6 +534,13 @@ const circuitGeometryVars = (g: { radius: number; hairline: number }): string[] 
 	`--circuit-hairline:${g.hairline}px`,
 ];
 
+// Semantic model-provider colors shared across Usage, artifacts, live blocks, and host UI.
+const providerVars = (p: VisualPalette): string[] =>
+	PROVIDER_KEYS.flatMap((k) => [
+		`--provider-${k}:${p.providers[k]}`,
+		`--provider-${k}-alt:color-mix(in oklab,${p.providers[k]} 62%,#ffffff)`,
+	]);
+
 const paletteVars = (p: VisualPalette): string =>
 	[
 		`--surface:${p.surface}`,
@@ -512,6 +553,7 @@ const paletteVars = (p: VisualPalette): string =>
 		`--alert:${p.alert}`,
 		`--alert-ink:${p.alertInk}`,
 		...p.viz.map((c, i) => `--viz-${i + 1}:${c}`),
+		...providerVars(p),
 		...circuitPaletteVars(p),
 		// Map shadcn / @log/ui tokens so React artifacts inherit root identity seamlessly
 		`--background:${p.surface}`,
@@ -619,8 +661,8 @@ export const renderVisualCss = (
 
 	if (scope === "host") {
 		return [
-			`:where(:root){${[...circuitPaletteVars(id.light), ...circuitGeometryVars(id)].join(";")}}`,
-			`:where(:root.dark,:root[data-theme="dark"]){${circuitPaletteVars(id.dark).join(";")}}`,
+			`:where(:root){${[...circuitPaletteVars(id.light), ...providerVars(id.light), ...circuitGeometryVars(id)].join(";")}}`,
+			`:where(:root.dark,:root[data-theme="dark"]){${[...circuitPaletteVars(id.dark), ...providerVars(id.dark)].join(";")}}`,
 			...schemes,
 		].join("\n");
 	}
@@ -677,8 +719,8 @@ export const schemeToJson = (s: VisualScheme): Omit<VisualScheme, "source"> => (
 	radius: s.radius,
 	hairline: s.hairline,
 	scale: s.scale,
-	light: { ...s.light, viz: [...s.light.viz] as VizSeries },
-	dark: { ...s.dark, viz: [...s.dark.viz] as VizSeries },
+	light: { ...s.light, viz: [...s.light.viz] as VizSeries, providers: { ...s.light.providers } },
+	dark: { ...s.dark, viz: [...s.dark.viz] as VizSeries, providers: { ...s.dark.providers } },
 	fonts: { ...s.fonts },
 });
 
