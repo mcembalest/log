@@ -10,7 +10,7 @@ import { openAbout } from "@/lib/about"
 import { MainHelp } from "@/components/Dispatch"
 import { QuickJump } from "@/components/QuickJump"
 import type { Todo } from "@/components/TodoModal"
-import { gatesOf, overdueOf } from "@/components/TodosList"
+import { badgeItemsOf } from "@/components/TodosList"
 import { CardBody } from "@/components/settings/CardBody"
 import { configChanged } from "@/components/settings/config"
 import { eventsUrl } from "@/lib/push"
@@ -351,12 +351,24 @@ function SidebarNavButton({
 }) {
   const isTodos = item.target.kind === "todos"
   // Overdue items (a due date passed) count with the gates, as /api/needs counts them.
-  const gates = isTodos ? gatesOf(todos).length + overdueOf(todos).filter((t) => !gatesOf([t]).length).length : 0
+  const waiting = isTodos ? badgeItemsOf(todos) : []
+  const gates = waiting.length
   const done = todos.filter((t) => t.status === "done").length
   const working = isTodos && !gates && todos.length > 0 && done < todos.length
   const displayName = isTodos && item.label === "Todos" ? (face === "topos" ? "Topos" : "Todos") : item.label
   const iconName = isTodos && item.icon === "todos" && face === "topos" ? "topos" : item.icon
-  const label = gates ? `${displayName}: ${gates} waiting on you` : working ? `${displayName}: ${done} of ${todos.length} done` : displayName
+  const waitingSummary =
+    waiting.length > 0
+      ? waiting
+          .slice(0, 3)
+          .map((t) => t.id)
+          .join(", ") + (waiting.length > 3 ? ` +${waiting.length - 3}` : "")
+      : ""
+  const label = gates
+    ? `${displayName}: ${gates} waiting (${waitingSummary})`
+    : working
+      ? `${displayName}: ${done} of ${todos.length} done`
+      : displayName
   const sysName = legacySystemName(item)
   return (
     <Button

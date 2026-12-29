@@ -1,6 +1,6 @@
-// Embedded live Todos thread workspace docked beside the #todos Kanban board.
-// Lets the user talk directly to the Todos organ thread (or the zoomed room's thread) to move goals along,
-// triage todos, ask how to navigate #todos, or ask Todos to reconfigure the UI.
+// Embedded live Todos ⟲ Topos dual-identity thread docked beside BOTH faces of the #todos / #topos workspace.
+// Integration across the total topos produces todos; this single thread stays mounted across face flips so the user
+// can steer goals, navigate the topos, switch to a zoomed room's thread, or ask Todos ⟲ Topos to reconfigure the UI.
 import { useEffect, useMemo, useState } from "react"
 import { ArrowUpRight, MessageSquare, PanelLeftClose } from "lucide-react"
 import { openArtifact, setInlineArtifact, useArtifactCatalog, useArtifactThread } from "@/components/ArtifactCard"
@@ -82,7 +82,7 @@ export function TodosThreadPane({
       <div className="flex min-w-0 items-center gap-1.5">
         <MessageSquare className="size-3.5 shrink-0 text-foreground/75" />
         <span className="truncate font-medium text-foreground">
-          {target === "room" && hasRoomThread ? `${roomTitle ?? `Room ${roomId}`} thread` : "Todos thread"}
+          {target === "room" && hasRoomThread ? `${roomTitle ?? `Room ${roomId}`} thread` : "Todos ⟲ Topos"}
         </span>
         {isBusy && (
           <span
@@ -139,8 +139,8 @@ export function TodosThreadPane({
           <button
             type="button"
             onClick={onCollapse}
-            title="Hide Todos thread"
-            aria-label="Hide Todos thread"
+            title="Hide Todos ⟲ Topos thread"
+            aria-label="Hide Todos ⟲ Topos thread"
             data-todos-thread-hide
             className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
@@ -157,7 +157,7 @@ export function TodosThreadPane({
         key={activeThreadId}
         owner={activeThreadId}
         head={head}
-        emptyText="Ask Todos to move goals along, explain this view, or change how Todos works."
+        emptyText="Talk to Todos ⟲ Topos — steer goals, navigate the topos, or reconfigure this view."
         onSettled={onSettled}
       />
     </div>

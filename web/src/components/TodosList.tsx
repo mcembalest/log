@@ -37,6 +37,13 @@ export const gatesOf = (todos: Todo[]) => todos.filter((t) => t.gate && t.status
 
 export const overdueOf = (todos: Todo[], now = Date.now()) => todos.filter((t) => open(t) && t.due && t.due < today(now))
 
+// The exact items counted by the amber sidebar badge and /api/needs: unparked open gates + overdue open todos.
+export const badgeItemsOf = (todos: Todo[], now = Date.now()): Todo[] => {
+  const gs = gatesOf(todos)
+  const ids = new Set(gs.map((t) => t.id))
+  return [...gs, ...overdueOf(todos, now).filter((t) => !ids.has(t.id))]
+}
+
 // The due chip: "by Wed Jan 2 · 2 days", "· today", "· 1 day late" (red once passed).
 export function Due({ due, now = Date.now() }: { due?: string; now?: number }) {
   if (!due || !/^\d{4}-\d{2}-\d{2}/.test(due)) return null

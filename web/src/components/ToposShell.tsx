@@ -10,7 +10,7 @@ import { useArtifactCatalog, useArtifactThread } from "@/components/ArtifactCard
 import { useTodosLive } from "@/components/HoldupLine"
 import { Modal } from "@/components/Modal"
 import { SystemIcon } from "@/components/systems"
-import { gatesOf, overdueOf, todosLiveKey } from "@/components/TodosList"
+import { badgeItemsOf, todosLiveKey } from "@/components/TodosList"
 import { TodosBoundaryBoard } from "@/components/todos/TodosBoundaryBoard"
 import { TodosThreadPane } from "@/components/todos/TodosThreadPane"
 import type { Todo } from "@/components/TodoModal"
@@ -80,7 +80,7 @@ export function ToposShell({
   const [todosRoomId, setTodosRoomId] = useState<number | null>(initialTodosRoomId ?? null)
   const [ownerFilter, setOwnerFilter] = useState<{ id: number; label: string } | null>(null)
   const [threadOpen, setThreadOpen] = useView<boolean>("todos.thread.open", true)
-  const [mobileTodosPane, setMobileTodosPane] = useState<"board" | "thread">("board")
+  const [mobileThreadOpen, setMobileThreadOpen] = useState(false)
   const [threadRefreshTick, setThreadRefreshTick] = useState(0)
 
   const { list: catalogList, rooms: catalogRooms, open: streamingId } = useArtifactCatalog()
@@ -91,9 +91,10 @@ export function ToposShell({
   const topModal = modalStack[modalStack.length - 1]?.modal
   const isTopShell = topModal?.kind === "todos" || topModal?.kind === "topos"
   const todosThreadBusy = hasTodosThread && streamingId === todosThreadId && streamingThread.live.busy
-  const activeTodosRoomTitle = useMemo(
-    () => (todosRoomId != null ? catalogRooms.find((r) => r.id === todosRoomId)?.title : undefined),
-    [catalogRooms, todosRoomId],
+  const activeZoomRoomId = face === "todos" ? todosRoomId : roomId
+  const activeZoomRoomTitle = useMemo(
+    () => (activeZoomRoomId != null ? catalogRooms.find((r) => r.id === activeZoomRoomId)?.title : undefined),
+    [catalogRooms, activeZoomRoomId],
   )
   const handleThreadSettled = useCallback(() => setThreadRefreshTick((n) => n + 1), [])
 
@@ -133,10 +134,7 @@ export function ToposShell({
     [catalogList, catalogRooms, organLabels],
   )
 
-  const gateCount = useMemo(
-    () => gatesOf(todos).length + overdueOf(todos).filter((t) => !gatesOf([t]).length).length,
-    [todos],
-  )
+  const gateCount = useMemo(() => badgeItemsOf(todos).length, [todos])
 
   const pickTab = (next: ToposTab) => {
     setTab(next)
@@ -220,6 +218,27 @@ export function ToposShell({
   const activeTabMeta = TABS.find((t) => t.id === tab) ?? TABS[0]
   const lesson: Topic = face === "todos" ? "todos" : activeTabMeta.lesson
 
+  const desktopThreadBtn =
+    !mobile && hasTodosThread ? (
+      <button
+        type="button"
+        data-todos-thread-toggle
+        aria-pressed={threadOpen}
+        onClick={() => setThreadOpen(!threadOpen)}
+        title={threadOpen ? "Hide Todos ⟲ Topos thread" : "Show Todos ⟲ Topos thread"}
+        className={cn(
+          "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors",
+          threadOpen
+            ? "border-foreground/30 bg-background text-foreground shadow-xs"
+            : "border-border/90 bg-muted/40 text-muted-foreground hover:border-foreground/40 hover:bg-muted hover:text-foreground",
+        )}
+      >
+        <MessageSquare className="size-3.5 shrink-0" />
+        <span>Thread</span>
+        {todosThreadBusy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />}
+      </button>
+    ) : undefined
+
   const switcher =
     face === "topos" ? (
       <div
@@ -228,11 +247,11 @@ export function ToposShell({
         data-topos-tabs
         className={cn(
           "inline-flex items-center rounded-lg border bg-muted/40 p-0.5",
-          mobile && "grid w-full grid-cols-2",
+          mobile && (hasTodosThread ? "grid w-full grid-cols-3" : "grid w-full grid-cols-2"),
         )}
       >
         {TABS.map(({ id, label, Icon }) => {
-          const on = tab === id || (tab === "almanac" && id === "organigram")
+          const on = (!mobile || !mobileThreadOpen) && (tab === id || (tab === "almanac" && id === "organigram"))
           return (
             <button
               key={id}
@@ -240,7 +259,10 @@ export function ToposShell({
               role="tab"
               aria-selected={on}
               data-topos-tab-btn={id}
-              onClick={() => pickTab(id)}
+              onClick={() => {
+                setMobileThreadOpen(false)
+                pickTab(id)
+              }}
               className={cn(
                 "inline-flex cursor-pointer items-center justify-center rounded-md transition-colors",
                 mobile ? "h-8 gap-1.5 px-2 text-xs" : "h-7 gap-1.5 px-2.5 text-xs",
@@ -252,31 +274,30 @@ export function ToposShell({
             </button>
           )
         })}
-      </div>
-    ) : undefined
-
-  const todosActions =
-    face === "todos" ? (
-      <div className="flex items-center gap-1.5">
-        {!mobile && hasTodosThread && (
+        {mobile && hasTodosThread && (
           <button
             type="button"
-            data-todos-thread-toggle
-            aria-pressed={threadOpen}
-            onClick={() => setThreadOpen(!threadOpen)}
-            title={threadOpen ? "Hide Todos thread" : "Show Todos thread beside the board"}
+            role="tab"
+            aria-selected={mobileThreadOpen}
+            data-todos-mobile-tab="thread"
+            onClick={() => setMobileThreadOpen(true)}
             className={cn(
-              "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors",
-              threadOpen
-                ? "border-foreground/30 bg-background text-foreground shadow-xs"
-                : "border-border/90 bg-muted/40 text-muted-foreground hover:border-foreground/40 hover:bg-muted hover:text-foreground",
+              "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-colors",
+              mobileThreadOpen ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
             )}
           >
             <MessageSquare className="size-3.5 shrink-0" />
-            <span>Thread</span>
+            <span className="truncate">Thread</span>
             {todosThreadBusy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />}
           </button>
         )}
+      </div>
+    ) : undefined
+
+  const headerActions =
+    face === "todos" ? (
+      <div className="flex items-center gap-1.5">
+        {desktopThreadBtn}
         {todosRoomId == null && (
           <button
             type="button"
@@ -289,6 +310,11 @@ export function ToposShell({
             <span>Files</span>
           </button>
         )}
+      </div>
+    ) : !mobile ? (
+      <div className="flex items-center gap-1.5">
+        {desktopThreadBtn}
+        {switcher}
       </div>
     ) : undefined
 
@@ -303,12 +329,12 @@ export function ToposShell({
         <button
           type="button"
           role="tab"
-          aria-selected={mobileTodosPane === "board"}
+          aria-selected={!mobileThreadOpen}
           data-todos-mobile-tab="board"
-          onClick={() => setMobileTodosPane("board")}
+          onClick={() => setMobileThreadOpen(false)}
           className={cn(
             "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-colors",
-            mobileTodosPane === "board" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+            !mobileThreadOpen ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
           )}
         >
           <LayoutGrid className="size-3.5 shrink-0" />
@@ -317,24 +343,87 @@ export function ToposShell({
         <button
           type="button"
           role="tab"
-          aria-selected={mobileTodosPane === "thread"}
+          aria-selected={mobileThreadOpen}
           data-todos-mobile-tab="thread"
-          onClick={() => setMobileTodosPane("thread")}
+          onClick={() => setMobileThreadOpen(true)}
           className={cn(
             "inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs transition-colors",
-            mobileTodosPane === "thread" ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
+            mobileThreadOpen ? "bg-background font-medium text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground",
           )}
         >
           <MessageSquare className="size-3.5 shrink-0" />
-          <span>Todos thread</span>
+          <span>Thread</span>
           {todosThreadBusy && <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-500" />}
         </button>
       </div>
     ) : undefined
 
   const modalKind = face === "todos" ? "todos" : "topos"
-  const todosThreadVisible = hasTodosThread && (mobile ? mobileTodosPane === "thread" : threadOpen)
-  const todosThreadStreamActive = face === "todos" && isTopShell && hasTodosThread && (mobile || threadOpen)
+  const todosThreadVisible = hasTodosThread && (mobile ? mobileThreadOpen : threadOpen)
+  const todosThreadStreamActive = isTopShell && hasTodosThread && (mobile || threadOpen)
+
+  const faceWorkspace =
+    face === "todos" ? (
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="mx-auto w-full max-w-[var(--visual-max-board-w,1440px)]">
+          <TodosBoundaryBoard
+            todos={todos}
+            live={todosLive}
+            roomId={todosRoomId}
+            ownerFilter={ownerFilter?.id ?? null}
+            ownerFilterLabel={ownerFilter?.label}
+            onClearOwnerFilter={ownerFilter ? () => setOwnerFilter(null) : undefined}
+            ownerPlace={ownerPlace}
+            onZoomRoom={handleZoomTodosRoom}
+            onExitRoom={handleExitTodosRoom}
+            onOpenToposRoom={handleZoomRoom}
+            onOpenInFiles={openFilesAt}
+            send={send}
+            refreshTick={threadRefreshTick}
+          />
+        </div>
+      </div>
+    ) : tab === "timeline" ? (
+      <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeline…</div>}>
+        <SheafView />
+      </Suspense>
+    ) : tab === "almanac" ? (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center gap-2 border-b px-4 py-2 text-xs">
+          <button
+            type="button"
+            onClick={() => pickTab("organigram")}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted"
+          >
+            <ArrowLeft className="size-3" />
+            <span>Organigram</span>
+          </button>
+          <span className="text-muted-foreground">Almanac &amp; Tape broadsheet</span>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[var(--log-almanac-px,12px)] py-4" style={layoutVars as CSSProperties}>
+          <div className="mx-auto w-full max-w-[var(--log-almanac-max-w,1152px)]">
+            <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Almanac…</div>}>
+              <ExplorerLesson />
+            </Suspense>
+          </div>
+        </div>
+      </div>
+    ) : (
+      <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Organigram…</div>}>
+        <OrganigramView
+          todos={todos}
+          todosLive={todosLive}
+          initialFocus={focus}
+          roomId={roomId}
+          onZoomRoom={handleZoomRoom}
+          onZoomTodosRoom={handleZoomTodosRoom}
+          onExitRoom={handleExitRoom}
+          onFlipToOwnerTodos={handleFlipToOwnerTodos}
+          onOpenAlmanac={() => setTab("almanac")}
+          onOpenInFiles={openFilesAt}
+        />
+      </Suspense>
+    )
 
   return (
     <Modal
@@ -343,7 +432,7 @@ export function ToposShell({
       title={<ToFlipSwitch face={face} onFlip={flipFace} gateCount={gateCount} />}
       icon={<SystemIcon name={face === "todos" ? "Todos" : "Topos"} />}
       lesson={lesson}
-      actions={face === "todos" ? todosActions : !mobile ? switcher : undefined}
+      actions={headerActions}
       under={
         mobile && (mobileTodosSwitcher || switcher) ? (
           <div className="px-1 pb-1">{mobileTodosSwitcher ?? switcher}</div>
@@ -354,125 +443,44 @@ export function ToposShell({
       data-todos-topos-face={face}
       data-topos-tab={face === "topos" ? tab : undefined}
     >
-      {face === "todos" ? (
-        mobile ? (
-          <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-todos-workspace="mobile">
+      {mobile ? (
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-todos-workspace="mobile">
+          <div className={cn("flex min-h-0 flex-1 flex-col overflow-hidden", mobileThreadOpen && "hidden")}>
+            {faceWorkspace}
+          </div>
+          {hasTodosThread && (
             <div
-              className={cn(
-                "min-h-0 flex-1 overflow-y-auto overscroll-contain",
-                mobileTodosPane !== "board" && "hidden",
-              )}
+              className={cn("flex min-h-0 flex-1 flex-col", !mobileThreadOpen && "hidden")}
+              data-todos-thread-pane
             >
-              <div className="mx-auto w-full max-w-[var(--visual-max-board-w,1440px)]">
-                <TodosBoundaryBoard
-                  todos={todos}
-                  live={todosLive}
-                  roomId={todosRoomId}
-                  ownerFilter={ownerFilter?.id ?? null}
-                  ownerFilterLabel={ownerFilter?.label}
-                  onClearOwnerFilter={ownerFilter ? () => setOwnerFilter(null) : undefined}
-                  ownerPlace={ownerPlace}
-                  onZoomRoom={handleZoomTodosRoom}
-                  onExitRoom={handleExitTodosRoom}
-                  onOpenToposRoom={handleZoomRoom}
-                  onOpenInFiles={openFilesAt}
-                  send={send}
-                  refreshTick={threadRefreshTick}
-                />
-              </div>
+              <TodosThreadPane
+                roomId={activeZoomRoomId}
+                roomTitle={activeZoomRoomTitle}
+                streamActive={todosThreadStreamActive}
+                onSettled={handleThreadSettled}
+              />
             </div>
-            {hasTodosThread && (
-              <div
-                className={cn("flex min-h-0 flex-1 flex-col", mobileTodosPane !== "thread" && "hidden")}
-                data-todos-thread-pane
-              >
-                <TodosThreadPane
-                  roomId={todosRoomId}
-                  roomTitle={activeTodosRoomTitle}
-                  streamActive={todosThreadStreamActive}
-                  onSettled={handleThreadSettled}
-                />
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="flex min-h-0 flex-1 overflow-hidden" data-todos-workspace="desktop">
-            {todosThreadVisible && (
-              <aside
-                aria-label="Todos thread"
-                data-todos-thread-pane
-                className="flex w-[clamp(320px,31%,420px)] shrink-0 flex-col border-r bg-background/60"
-              >
-                <TodosThreadPane
-                  roomId={todosRoomId}
-                  roomTitle={activeTodosRoomTitle}
-                  streamActive={todosThreadStreamActive}
-                  onCollapse={() => setThreadOpen(false)}
-                  onSettled={handleThreadSettled}
-                />
-              </aside>
-            )}
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <div className="mx-auto w-full max-w-[var(--visual-max-board-w,1440px)]">
-                <TodosBoundaryBoard
-                  todos={todos}
-                  live={todosLive}
-                  roomId={todosRoomId}
-                  ownerFilter={ownerFilter?.id ?? null}
-                  ownerFilterLabel={ownerFilter?.label}
-                  onClearOwnerFilter={ownerFilter ? () => setOwnerFilter(null) : undefined}
-                  ownerPlace={ownerPlace}
-                  onZoomRoom={handleZoomTodosRoom}
-                  onExitRoom={handleExitTodosRoom}
-                  onOpenToposRoom={handleZoomRoom}
-                  onOpenInFiles={openFilesAt}
-                  send={send}
-                  refreshTick={threadRefreshTick}
-                />
-              </div>
-            </div>
-          </div>
-        )
-      ) : tab === "timeline" ? (
-        <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Timeline…</div>}>
-          <SheafView />
-        </Suspense>
-      ) : tab === "almanac" ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex items-center gap-2 border-b px-4 py-2 text-xs">
-            <button
-              type="button"
-              onClick={() => pickTab("organigram")}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-muted"
-            >
-              <ArrowLeft className="size-3" />
-              <span>Organigram</span>
-            </button>
-            <span className="text-muted-foreground">Almanac &amp; Tape broadsheet</span>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-[var(--log-almanac-px,12px)] py-4" style={layoutVars as CSSProperties}>
-            <div className="mx-auto w-full max-w-[var(--log-almanac-max-w,1152px)]">
-              <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Almanac…</div>}>
-                <ExplorerLesson />
-              </Suspense>
-            </div>
-          </div>
+          )}
         </div>
       ) : (
-        <Suspense fallback={<div className="py-12 text-center text-xs text-muted-foreground">Loading Organigram…</div>}>
-          <OrganigramView
-            todos={todos}
-            todosLive={todosLive}
-            initialFocus={focus}
-            roomId={roomId}
-            onZoomRoom={handleZoomRoom}
-            onZoomTodosRoom={handleZoomTodosRoom}
-            onExitRoom={handleExitRoom}
-            onFlipToOwnerTodos={handleFlipToOwnerTodos}
-            onOpenAlmanac={() => setTab("almanac")}
-            onOpenInFiles={openFilesAt}
-          />
-        </Suspense>
+        <div className="flex min-h-0 flex-1 overflow-hidden" data-todos-workspace="desktop">
+          {todosThreadVisible && (
+            <aside
+              aria-label="Todos ⟲ Topos thread"
+              data-todos-thread-pane
+              className="flex w-[clamp(320px,31%,420px)] shrink-0 flex-col border-r bg-background/60"
+            >
+              <TodosThreadPane
+                roomId={activeZoomRoomId}
+                roomTitle={activeZoomRoomTitle}
+                streamActive={todosThreadStreamActive}
+                onCollapse={() => setThreadOpen(false)}
+                onSettled={handleThreadSettled}
+              />
+            </aside>
+          )}
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{faceWorkspace}</div>
+        </div>
       )}
     </Modal>
   )
