@@ -447,7 +447,9 @@ describe("release reliability (disposable harness)", () => {
 		assert.equal(realpathSync(fx.paths.live), v1Dir);
 	});
 
-	test("failed frontend (build failure & runtime asset 404) rolls back complete release with v1 assets intact", async () => {
+	// These scenarios span multiple promotions. Bun’s 5s default can release the fixture while
+	// a rollback is still running and leak its restart into the next test. Keep each gate’s own deadline.
+	test("failed frontend (build failure & runtime asset 404) rolls back complete release with v1 assets intact", { timeout: 30_000 }, async () => {
 		const fx = await makeFixture();
 		process.env.LOG_RESTART_CMD = fx.restartCmd;
 		const sha1 = fx.commitRelease("v1");
@@ -490,7 +492,7 @@ describe("release reliability (disposable harness)", () => {
 		assert.ok(rt.includes('runtimeVer = "v1"'));
 	});
 
-	test("simultaneous promotions are serialized through restart by deploy.lock", async () => {
+	test("simultaneous promotions are serialized through restart by deploy.lock", { timeout: 30_000 }, async () => {
 		const fx = await makeFixture();
 		process.env.LOG_RESTART_CMD = fx.restartCmd;
 		const sha1 = fx.commitRelease("v1");
