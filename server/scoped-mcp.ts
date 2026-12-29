@@ -25,6 +25,7 @@ import {
 	adminRoomMute, adminTodoPatch, adminTodoUpdate,
 } from "./mcp-admin.ts";
 import { jobReceiptInput, jobsGrant, jobSubmit, ownerJobsGrant, readReceipt, submitJob } from "./mcp-jobs.ts";
+import { jobLandInput, landMcpJob } from "./mcp-job-land.ts";
 import { Todos } from "../todos/todos.ts";
 import { Artifact } from "../artifacts/docs.ts";
 import { AttachmentError } from "../artifacts/media.ts";
@@ -319,6 +320,16 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 					todos: () => c.harness.snapshot(Todos, tree().root, c.ctx),
 					...((c as { mcpJobStart?: object }).mcpJobStart),
 				}, a);
+			});
+		adminTool("job_land",
+			"Land a direct worker job that ended DONE, with no thread turn. mode check (the default) reports its branch, commits, files, the repo's check and any conflict with main, and changes nothing. mode pr publishes to the repo's GitHub remote, which may be public: it pushes the branch rebased onto main and opens a pull request, returning its URL; it never merges or deploys. It refuses a repo check that did not pass unless unverified is true. mode land fast-forwards main, only in a repo with no remote. A second call returns the same pull request.",
+			jobLandInput, (a, g) => {
+				const authorize = () => {
+					const now = auth();
+					if (now.app !== g.app || !isPrincipalAdmin(now) || !now.jobs) throw Error("Unauthorized");
+				};
+				authorize();
+				return landMcpJob({ home: c.home, app: g.app, authorize, ...((c as { mcpJobLand?: object }).mcpJobLand) }, a);
 			});
 		adminTool("grants_list", "List configured MCP client grants and effective tiers (redacts all hashes/tokens).",
 			z.strictObject({}),

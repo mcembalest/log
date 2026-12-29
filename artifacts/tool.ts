@@ -504,7 +504,7 @@ export const executeTell = async (
 		const sub = await conv.submit({ ...draft, whenBusy, ...(requestId ? { requestId } : {}) } as any, context);
 		if (sub?.status === "queued") {
 			if (steer) return finish("queued_steer", `Steered ${label} mid-turn (delivery: queued steer; handling: pending next tool-round boundary).`);
-			return finish("queued_followUp", `Queued follow-up for ${label} (delivery: queued followUp, no mid-turn steer; handling: pending until current turn finishes).`);
+			return finish("queued_followUp", `Queued follow-up for ${label} (delivery: queued followUp, no mid-turn interrupt; handling: pending until the current turn finishes, or its next tool call after threads.promoteAfterSec).`);
 		}
 		return finish("placed", `Delivered to ${label} now (delivery: placed/wake; handling: pending).`);
 	}
@@ -513,7 +513,7 @@ export const executeTell = async (
 	try {
 		await conv.submit({ ...draft, whenBusy, whenIdle: "reject", ...(requestId ? { requestId } : {}) } as any, context);
 		if (steer) return finish("queued_steer", `Steered ${label} mid-turn (delivery: queued steer; handling: pending next tool-round boundary).`);
-		return finish("queued_followUp", `Queued follow-up for ${label} (delivery: queued followUp, no mid-turn steer; handling: pending until current turn finishes).`);
+		return finish("queued_followUp", `Queued follow-up for ${label} (delivery: queued followUp, no mid-turn interrupt; handling: pending until the current turn finishes, or its next tool call after threads.promoteAfterSec).`);
 	} catch (e) {
 		const err = e as { name?: string; message?: string } | null;
 		if (err?.name !== "ConversationIdle" && !/idle/i.test(String(err?.message))) throw e;

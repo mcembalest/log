@@ -218,15 +218,22 @@ export const landCheck = (repo: string, mainSha: string, job: any, checkDir?: st
 	if (r.error?.code === "ETIMEDOUT") return { cmd, ok: false, out, why: `the check ran over ${CHECK_MS / 1000} s` };
 	return { cmd, ok: r.status === 0, out, ...(r.status !== 0 && { why: `the check failed (exit ${r.status})` }) };
 };
-export const landJob = (store, job, at = Date.now()) => {
+// { dryRun: true } (MCP job_land check and pr, server/mcp-job-land.ts) is the same path up to the line "Nothing writes the
+// job's git dir or worktree from here on", and stops there: no container stopped, nothing fetched into the repo, main
+// and the branch untouched, no event recorded. A failed repo check is reported (check) rather than returned; a conflict
+// names its files (conflicts). It returns the rebased candidate (rebased; tip when there is nothing to rebase), the
+// files it changes, and with keep: true the clean repo holding it (dir), which the caller then drops (safegit drop).
+export const landJob = (store, job, at = Date.now(), { dryRun = false, keep = false } = {}) => {
 	if (job.landed) return { ok: true, commit: job.landed.commit, onto: job.landed.onto, count: job.landed.count, already: true };
 	// A data-repo job's land is its commit only (landData); nothing is checked out anywhere.
+	if (job.data && dryRun) return { ok: false, reason: `job ${job.id} is a data-repo job: its land is its commit` };
 	if (job.data) return landData(store, job, at);
 	if (!job.worktree || !job.branch || !job.repo) return { ok: false, reason: `job ${job.id} has no worktree (set without --worktree)` };
 	// A worktree of a data repo or of any tree a container writes: never fast-forwarded.
 	const tw = landTargetWhy(job.repo);
 	if (tw) {
 		const why = `not landed: ${tw}. Its branch ${job.branch} is kept; set the job again (it runs as a data-repo job now)`;
+		if (dryRun) return { ok: false, reason: why.replace(/^not landed: /, "") };
 		const rec = store.read(job.id) ?? job;
 		rec.events = [...(rec.events ?? []), { at, kind: "land", text: why }];
 		store.write(rec);
@@ -240,6 +247,7 @@ export const landJob = (store, job, at = Date.now()) => {
 	if (noWt && !job.cleaned?.branchInRepo) return { ok: false, reason: `its worktree went at its close and its branch ${job.branch} was not kept in ${tilde(job.repo)} (${(job.cleaned?.stayed ?? []).join("; ") || "merged or gone"})` };
 	let gone = false;
 	let checked;
+	let kept = false;
 	const r = withLock(job.repo, () => {
 		const { repo, worktree: wt, branch } = job;
 		if (!noWt && !existsSync(wt)) return { ok: false, reason: `its worktree ${wt} is gone` };
@@ -270,13 +278,17 @@ export const landJob = (store, job, at = Date.now()) => {
 			const cg = (args) => sgit(c.dir, args);
 			const count = Number(cg(["rev-list", "--count", `${mainSha}..${tip}`]).out) || 0;
 			let res;
+			if (!count && dryRun) {
+				kept = keep;
+				return { ok: true, dryRun, onto: main, count: 0, tip, rebased: tip, files: [], ...(keep && { dir: c.dir }) };
+			}
 			if (!count) res = { ok: true, commit: mainSha, onto: main, count: 0, tip };
 			else {
 				if (!cg(["checkout", "-q", "--detach", tip]).ok) return { ok: false, reason: `checking out ${short(tip)} in a clean repo failed; ${branch} is kept` };
 				const rb = cg(["rebase", mainSha]);
 				if (!rb.ok) {
 					const files = cg(["diff", "--no-ext-diff", "--ignore-submodules=all", "--name-only", "--diff-filter=U"]).out.split("\n").filter(Boolean);
-					return { ok: false, reason: `conflict rebasing ${branch} onto ${main}${files.length ? ` in ${files.join(", ")}` : `: ${rb.err.split("\n")[0]}`}; ${branch} is kept` };
+					return { ok: false, reason: `conflict rebasing ${branch} onto ${main}${files.length ? ` in ${files.join(", ")}` : `: ${rb.err.split("\n")[0]}`}; ${branch} is kept`, conflicts: files, count };
 				}
 				const rebased = refSha(c.dir, "HEAD");
 				if (!rebased) return { ok: false, reason: `rebasing ${branch} gave no commit; ${branch} is kept` };
@@ -288,21 +300,26 @@ export const landJob = (store, job, at = Date.now()) => {
 						// the container worktree is stale relative to the combined candidate — fail closed.
 						if (rebased !== tip) {
 							checked = { cmd, ok: false, out: "", why: `base ${main} moved (${short(mainSha)}); contained job cannot validate rebased combined candidate` };
-							return { ok: false, reason: `${checked.why} (${cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept` };
+							if (!dryRun) return { ok: false, reason: `${checked.why} (${cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept` };
 						}
-						const chk = landCheck(repo, mainSha, job);
-						checked = chk;
-						if (!chk.ok) return { ok: false, reason: `${chk.why} (${chk.cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept\n${chk.out}` };
+						if (rebased === tip) checked = landCheck(repo, mainSha, job);
+						const chk = checked;
+						if (!chk.ok && !dryRun) return { ok: false, reason: `${chk.why} (${chk.cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept\n${chk.out}` };
 					} else {
 						const chk = landCheck(repo, mainSha, job, c.dir);
 						checked = chk;
-						if (!chk.ok) return { ok: false, reason: `${chk.why} (${chk.cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept\n${chk.out}` };
+						if (!chk.ok && !dryRun) return { ok: false, reason: `${chk.why} (${chk.cmd.split("\n")[0].slice(0, 80)}); ${branch} is kept\n${chk.out}` };
 					}
 				}
 				// Re-check that base did not move while validation ran; fail closed and retain branch if it did.
 				const mainAfterCheck = refSha(repo, `refs/heads/${main}`);
 				if (mainAfterCheck !== mainSha) {
 					return { ok: false, reason: `${main} moved during check (${short(mainSha)} -> ${short(mainAfterCheck ?? "")}); re-run land to validate combined candidate; ${branch} is kept` };
+				}
+				if (dryRun) {
+					const files = cg(["diff", "--no-ext-diff", "--name-only", "--no-renames", `${mainSha}..${rebased}`]).out.split("\n").filter(Boolean);
+					kept = keep;
+					return { ok: true, dryRun, onto: main, count, tip, rebased, files, ...(checked && { check: checked }), ...(keep && { dir: c.dir }) };
 				}
 				// Nothing writes the job's git dir or worktree from here on.
 				if (own && job.contained) removeContainer(job);
@@ -342,9 +359,10 @@ export const landJob = (store, job, at = Date.now()) => {
 			}
 			return res;
 		} finally {
-			drop(c.dir);
+			if (!kept) drop(c.dir);
 		}
 	});
+	if (dryRun) return checked && !(r as any).check ? { ...r, check: checked } : r;
 	const rec = store.read(job.id) ?? job;
 	if (r.ok) {
 		let rm = r.rm ?? { ok: true };

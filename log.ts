@@ -36,7 +36,7 @@ import { createMeshStream } from "./server/mesh-stream.ts";
 import { openRecall, withRecall } from "./memory/recall.ts";
 import { dispatchFeedback } from "./server/dispatch.ts";
 import { checkSubmitted, senderScope, submitOnce } from "./server/nonce.ts";
-import { cancelQueued, conversationCutter, cuttable, findQueuedItem, queueSignature, steerQueued, switchQueuedMode } from "./server/steer.ts";
+import { cancelQueued, conversationCutter, cuttable, findQueuedItem, heldEntry, promoteAged, queuedConversations, queueSignature, steerQueued, switchQueuedMode } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
 import { noticeJob } from "./workers/job-notify.ts";
 import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
@@ -64,6 +64,7 @@ import { createPluginRegistry } from "./server/plugins.ts";
 import { scopedMcp } from "./server/scoped-mcp.ts";
 import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
 import { createGithubPrReader, createPrReconciler, gitOriginRepoSlug, type PrReconciler } from "./server/pr-reconcile.ts";
+import { jobLandHooks } from "./server/mcp-job-land.ts";
 import { rawView } from "./artifacts/raw.ts";
 import { contextView } from "./harness/context.ts";
 import { CLI as TAILSCALE, startTailnet } from "./server/tailnet.ts";
@@ -519,7 +520,8 @@ const view = await root.watch(ctx);
 for (const entry of await entriesAfter(0)) addEntry(entry);
 let viewValue = view.value;
 // Inputs sent while log is busy wait in pi.inbox until placed: follow-ups when the run answers, steers after
-// the current tool round (a Steer click also ends the current step at once, see steer()).
+// the current tool round (a Steer click also ends the current step at once, see steer()). A follow-up that is not the
+// user's own waits at most threads.promoteAfterSec before it becomes a steer (steer.ts promoteAged).
 const inbox = (value) => (value.docs["pi.inbox"]?.items ?? []).filter((item) => item.mode !== "write");
 // What waits in a conversation's inbox, as the view shows it (QueuedBubble); an artifact's thread uses it too.
 const queueOf = (value) =>
@@ -800,6 +802,7 @@ prReconciler = createPrReconciler({
 		return slug ? [slug] : [];
 	},
 });
+jobLandHooks.follow = (job) => prReconciler!.onJobDone(job, { quiet: true });
 setTimeout(() => {
 	prReconciler?.drainPending().catch((e) => console.log("log: pr pending drain failed", e));
 	prReconciler?.reconcile({ includeGithub: true }).catch((e) => console.log("log: pr reconcile (startup) failed", e));
@@ -1180,7 +1183,7 @@ const serve = async (req, res) => {
 			conversationId: root.id,
 			ctx,
 			resubmit: async (queued, nextMode) => {
-				const input = queued.entry ? { type: "input", content: queued.content, entry: queued.entry } : userInput(text(queued));
+				const input = queued.entry ? { type: "input", content: queued.content, entry: heldEntry(queued.entry, nextMode) } : userInput(text(queued));
 				const sub = await submitOnce(root, { ...input, whenBusy: nextMode }, idemp);
 				return sub.status === "conflict" ? "conflict" : "ok";
 			},
@@ -1409,6 +1412,21 @@ setInterval(() => {
 			"quarantined",
 		);
 }, 5000).unref();
+// Routine mail to a busy thread waits at most threads.promoteAfterSec, then goes in at the next tool call (steer.ts).
+{
+	const seen = new Map();
+	let sweeping = false;
+	setInterval(() => {
+		const afterMs = conf("threads.promoteAfterSec", home) * 1000;
+		if (sweeping || healing || harness.failure || !(afterMs > 0)) return;
+		sweeping = true;
+		Promise.resolve()
+			.then(() => promoteAged({ harness, ctx, conversations: queuedConversations(dbPath), afterMs, seen }))
+			.then((done) => { for (const p of done) console.log(`log: promoted queued ${p.id} in ${p.conversationId} to steer after ${Math.round(p.waitedMs / 1000)}s`); })
+			.catch((e) => console.log("log: promote sweep failed", e?.message ?? e))
+			.finally(() => { sweeping = false; if (seen.size > 1000) seen.clear(); });
+	}, 15_000).unref();
+}
 // A message that waits too long (and two
 // copies of the 14:11 choice to 17:15, while the Session was dead): after threads.heldNoticeMin in the inbox, the user is told once, with why.
 const heldTold = new Set();

@@ -30,7 +30,7 @@ Compare user and MCP message counts separately. Attribution follows stored roles
 
 Leave LOG_MCP_FOLLOW_UP unset for read-only use. A host operator may explicitly enable normal model turns (which can incur costs) with LOG_MCP_FOLLOW_UP=1 and an additional send array of conversation IDs on the app grant. Both threads and send must include the target, which must be currently listed. App IDs must be unique and stable across token rotations. Never reuse an app ID for another principal.
 
-message_submit takes thread, nonce (1–64 letters, digits, hyphens or underscores), kind (send, request or reply), text and, only for replies, replyTo (entry ID). Retry lost acknowledgements with identical arguments. message_status takes thread and nonce. The returned submissionId is native to Log. The delivery field reflects Pi Durable input state. Review and work completion remain unknown. Messages are third-person follow-ups and subject to normal host policy. No additional permissions are conferred. To prevent cross-app ping-pong loops, consecutive MCP-app turns and MCP-app replyTo chains are bounded to 6 hops (reset by any human or visible assistant entry) and new submissions are capped at 10 per app per thread per minute (idempotent nonce retries remain unaffected).
+message_submit takes thread, nonce (1–64 letters, digits, hyphens or underscores), kind (send, request or reply), text and, only for replies, replyTo (entry ID). Retry lost acknowledgements with identical arguments. message_status takes thread and nonce. The returned submissionId is native to Log. The delivery field reflects Pi Durable input state. Review and work completion remain unknown. Messages are third-person follow-ups and subject to normal host policy. A message to a busy thread waits for its turn to end, but at most threads.promoteAfterSec (default 120 seconds; 0 turns it off): then it is placed at the next tool call, without interrupting anything, and message_status follows it under the same nonce. No additional permissions are conferred. To prevent cross-app ping-pong loops, consecutive MCP-app turns and MCP-app replyTo chains are bounded to 6 hops (reset by any human or visible assistant entry) and new submissions are capped at 10 per app per thread per minute (idempotent nonce retries remain unaffected).
 
 ## Direct worker jobs
 
@@ -43,7 +43,7 @@ A principal-admin app can start a worker without asking a thread to do it. Direc
 
 A workspace is the top of a git repository, and callers only see its name. `accounts` is the payer allowlist for an explicit override. A change to `workers.account` does not change it. Add `maxActive` only to cap the app's jobs in flight.
 
-`job_submit` takes nonce, workspace, task, model and account. Optional: thread, todo, base (the revision `todos_list` returned), parallel, host, after (existing job IDs to wait for) and notify. A job needs no thread or todo. A named todo needs its thread and base, and must be open, unchanged since base, free of a pending decision and owned by that thread. The task is instructions for a contained agent in its own worktree. There is no field for a command or a path, and a task that contains a credential or a host path is refused. Its commits stay on the job's branch until someone lands them.
+`job_submit` takes nonce, workspace, task, model and account. Optional: thread, todo, base (the revision `todos_list` returned), parallel, host, after (existing job IDs to wait for) and notify. A job needs no thread or todo. A named todo needs its thread and base, and must be open, unchanged since base, free of a pending decision and owned by that thread. The task is instructions for a contained agent in its own worktree. There is no field for a command or a path, and a task that contains a credential or a host path is refused. Its commits stay on the job's branch until someone lands them, which `job_land` does without a thread turn.
 
 The usual worker rules decide when it starts: upstream jobs, memory, disk, model quota and the signed-in account. The model and account are always the ones named, never a fallback. A job registers before the call returns, so a restart doesn't lose it.
 
@@ -68,6 +68,14 @@ A settled job always leaves its record. Unless it woke the thread, it also leave
 - `reportedUsd`: the cost its program reported, if any
 
 Use `job_control` to reply or stop.
+
+`job_land` takes a job ID and a mode. It acts only on a direct MCP agent job (submitted through any owner app) that ended DONE. Any other job reads as `denied: unknown_job` or `denied: job_not_done`. Every mode goes through the same `rexcel land` code (landJob in `workers/jobs-worktree.ts`): the same lock, the same clean repo, the same rebase and the same repo check. `check` and `pr` stop before anything is written.
+
+- `check` reports the branch, the commits and files it would land, the repo's own check (`land-check` in package.json or land-check.sh, as on main) and any conflict with main, as `canLand`. It changes nothing. It is the default.
+- `pr` publishes, so it must be asked for by name. It pushes the branch, rebased onto main, from the clean repo to `job/<id>` on the GitHub `origin` and opens a pull request. The repo may be public: the title and body hold only the commits' own subjects, whether the repo check passed and the job ID, never the job's name, thread, todo, app or payer. It returns the URL, records the pull request on the job and passes it to the PR reconciler, so the todo tracks it without waking anyone. A conflict with main is `denied: conflicts_with_main`. A repo check that didn't pass is `denied: repo_check_failed` unless `unverified` is true. A remote branch or pull request of that name at another commit is `denied: remote_branch_differs` or `denied: remote_pr_differs`, never overwritten. It never merges and never deploys.
+- `land` fast-forwards main, as `rexcel land` does. It only works in a repo with no remote (`denied: repo_has_a_remote`), so it never moves a protected main behind its remote's back.
+
+A second call for the same job returns the same pull request or land, marked `replayed`. Calls for one job run one at a time. Replies never contain a host path, the remote's URL or credentials. The app's grant is checked again right before anything is published. The push and `gh pr create` use the host's own git and GitHub sign-in; if they fail, the reply is only `denied: publish_failed` and the reason goes to the host's log. The tests replace GitHub with a fake.
 
 The OAuth gateway doesn't expose any of these tools.
 

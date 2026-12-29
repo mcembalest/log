@@ -190,6 +190,15 @@ from l.entries where conversation_id = :thread and id >= :min_id and json_extrac
   and not (json_extract(record,'$.kind') = 'log.third' and json_extract(record,'$.data.by') = 'mail' and json_extract(record,'$.byTaskId') is not null)
   and json_extract(record,'$.data.at') >= :from and json_extract(record,'$.data.at') < :to order by id;
 
+-- promoted: queued follow-ups to a busy thread that waited past threads.promoteAfterSec and went in at the next tool call
+-- (server/steer.ts promoteAged), with how long each waited. Rows are entries (e); a message still queued has none yet.
+-- @name promoted
+select id e, conversation_id thread, datetime(json_extract(record,'$.data.promoted.at')/1000, 'unixepoch', 'localtime') at,
+  round(json_extract(record,'$.data.promoted.waitedMs')/1000.0) waited_s,
+  coalesce(json_extract(record,'$.data.by'), json_extract(record,'$.kind')) src, substr(json_extract(record,'$.data.text'), 1, 80) text
+from l.entries where id >= :min_id and json_extract(record,'$.data.promoted.at') >= :from and json_extract(record,'$.data.promoted.at') < :to
+order by id;
+
 -- thread-message-count: how many messages woke one thread in the window (the node sheet's "N messages in this week").
 -- Rows: thread-messages.
 -- @name thread-message-count  @rows thread-messages
