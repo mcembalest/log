@@ -4,13 +4,7 @@
 
 ## Rooms and threads
 
-Multi-device, multi-account reality into a multithread system.
-
-Organs are designed to orient, select, coordinate, adapt, and record.
-
 Main chat is the outer room. All other rooms are inside it.
-
-The whole multithread system as a filesystem or interactive mereotopological explorer.
 
 An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.
 
@@ -20,39 +14,23 @@ Third-person mail is when Log reaches into an artifact thread and drops a messag
 
 Solid history, liquid agent. Log accumulates context on disk.
 
-Active context is short-term working memory; Memory is long-term memory and file curation on disk.
-
-Log’s historical capture is passive and accurate; organizing the stuff we care about on disk is more active and selective.
+Active context is short-term working memory; Memory is long-term memory and file curation on disk. Log’s historical capture is passive and accurate; organizing the stuff we care about on disk is more active and selective.
 
 ## Code Mode
 
 Code Mode treats code as possible actions: connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.
 
-Code Mode keeps processing out of context until a model needs to make the next judgment itself. If it already knows the known unknowns, it can express them in code.
-
-Each step in a sequence of actions, whether from a model or a machine or both, can scale its speed, spend and sophistication.
+Code Mode keeps processing out of context until a model needs to make the next judgment itself. If it already knows the known unknowns, it can express them in code. Each step in a sequence of actions, whether from a model or a machine or both, can scale its speed, spend and sophistication.
 
 ## Work and decisions
 
 A thread harness aims to be efficient yet observant and recollective. These goals are in tension: stay cost-conscious while investing where returns compound.
 
-Proactive threads react to context and suggest work that aligns with my goals.
-
-Choices that need my attention should carry ready-but-hidden-by-default detail, since I often lack context.
-
-Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement. Goal orientation early and often.
+Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement.
 
 ## Configuration and extensions
 
-Log = f(config). Proper, clean nixification reveals arbitrary rigid rules, hardcoded constants, and overfittings; the general shape of Log works regardless.
-
-Plugin mindset and Liquid UI.
-
-Look and feel must never calcify.
-
-A design system driven by centralized config includes colors, fonts, and ways of arranging things spatially.
-
-Less is more when it comes to text and annotations shown by default: progressive discovery.
+Log = f(config). A design system driven by centralized config includes colors, fonts, and ways of arranging things spatially.
 
 ## Running your own
 

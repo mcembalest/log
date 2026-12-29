@@ -45,10 +45,14 @@ const ROOT = resolve(import.meta.dirname, "..");
 const NO_HOME = join(ROOT, "docs", ".no-private-home");
 for (const k of ["HOME", "LOG_HOME", "REXCEL_HOME", "LOG_INSTANCE"]) process.env[k] = NO_HOME;
 const { GROUPS, PLUGIN_OPTIONS, SCHEMA } = await import("../server/config.ts");
+const { mcpToolReference } = await import("../server/scoped-mcp.ts");
+const mcpProfiles = await mcpToolReference();
+const { codemodeReference } = await import("./docs/codemode-reference.ts");
+const nativeTools = codemodeReference();
 const { MODELS, WORKER_MODELS } = await import("../harness/model-catalog.ts");
 const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import("./docs/capabilities.ts");
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
-const { llmsProblems, renderLlms } = await import("./docs/llms.ts");
+const { llmsProblems, renderLlms, readmeSummary } = await import("./docs/llms.ts");
 const { GENERATED_DOCS } = await import("./docs/inputs.ts");
 const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
 const { icon, iconCss } = await import("./docs/icons.ts");
@@ -183,6 +187,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"running-your-own",
 		"history-memory-library",
 		"api-reference",
+		"mcp-reference",
+		"codemode-reference",
 		"architecture",
 		"codemode",
 		"activity",
@@ -241,24 +247,24 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		if (!lines.length) throw new Error("Expected prose paragraph in " + (md === design ? "docs/Log.md" : "README.md") + " under ## " + name);
 		return lines;
 	}
-	const prose = (text: string, lead = false) => {
-		const raw = required(text, "author prose");
+	const passageSpan = (raw: string) => {
 		const { passage: p } = proseProvenance(raw);
-		const cls = lead ? "lead prose" : "prose";
-		const attr = p ? ` data-passage="${esc(p.id)}"` : "";
-		return `<p class="${cls}"${attr}>${esc(raw)}</p>`;
+		return p ? `<span data-passage="${esc(p.id)}">${esc(raw)}</span>` : esc(raw);
 	};
+	const prose = (text: string, lead = false) =>
+		`<p class="${lead ? "lead prose" : "prose"}">${authorParts(required(text, "author prose")).map(passageSpan).join(" ")}</p>`;
 	const passage = (name: string) =>
 		paragraphs(design, name)
 			.map((text) => prose(text))
 			.join("\n");
-	const [intro, ...openingAndDiagram] = readme
+	const openingAndDiagram = readme
 		.split(/^## /m)[0]
 		.replace(/^# Log\s+/, "")
 		.trim()
 		.split(/\n\n+/);
 	const diagram = openingAndDiagram.pop();
-	const opening = openingAndDiagram;
+	const intro = readmeSummary(readme);
+	const opening = openingAndDiagram.join("\n\n").slice(intro.length).trim();
 	const alt = required(
 		diagram?.match(/^!\[(.+)\]\(web\/src\/components\/teach\/thread-map\.svg\)$/)?.[1]
 			?? diagram?.match(/<img\s+[^>]*alt="([^"]+)"[^>]*src="web\/src\/components\/teach\/thread-map\.svg"/)?.[1]
@@ -274,38 +280,20 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const mapDims = mapVb ? ` width="${mapVb[1]}" height="${mapVb[2]}"` : "";
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
 	const codemodeMapRef = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="codemode-map.svg"${mapDims}></figure>`;
-	const threads = opening.map((text) => prose(text)).join("\n");
-	required(threads, "README opening prose");
+	const threads = authorParts(required(opening, "README opening prose")).map(passageSpan).join(" ");
 	const [rooms] = paragraphs(readme, "How it works");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
-	const [roomsIntro, roomsPrinciples, roomsOuter, roomsFilesystem, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
-	const [harnessTension, proactiveGoal, hiddenDetail, ...goalProse] = paragraphs(design, "Work and decisions");
-	const [configDesign, pluginMindset, ...designProse] = paragraphs(design, "Configuration and extensions");
-	required(roomsIntro, "docs/Log.md — opening paragraph under ## Rooms and threads");
-	required(roomsFilesystem, "docs/Log.md — filesystem paragraph under ## Rooms and threads");
-	required(harnessTension, "docs/Log.md — harness tension under ## Work and decisions");
-	required(proactiveGoal, "docs/Log.md — proactive goal under ## Work and decisions");
-	required(hiddenDetail, "docs/Log.md — hidden detail under ## Work and decisions");
-	required(configDesign, "docs/Log.md — config design under ## Configuration and extensions");
-	required(pluginMindset, "docs/Log.md — plugin mindset under ## Configuration and extensions");
+	const [roomsOuter, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
+	const [harnessTension, ...goalProse] = paragraphs(design, "Work and decisions");
+	required(roomsOuter, "docs/Log.md — room hierarchy");
+	required(roomsSingle, "docs/Log.md — artifact scope");
+	required(roomsMail, "docs/Log.md — thread communication");
+	required(harnessTension, "docs/Log.md — harness tension");
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
-	const primitivesRaw = section(readme, "Primitives").trim();
-	const primitiveItems = primitivesRaw
-		.split("\n")
-		.map((l) => l.trim())
-		.filter((l) => l.startsWith("- "))
-		.map((l) =>
-			esc(l.slice(2)).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>"),
-		);
-	const primitivesList = primitiveItems.length ? `<ul>${primitiveItems.map((i) => `<li>${i}</li>`).join("")}</ul>` : "";
-	const primitivesProse = paragraphs(readme, "Primitives")
-		.map((p) => prose(p))
-		.join("\n");
-	const primitivesHtml = [primitivesList, primitivesProse].filter(Boolean).join("\n");
 	const setup = required(quick.match(/`{3}sh\n([^]*?)`{3}/)?.[1], "README quickstart");
 	const linked = (line: string) => esc(line).replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2">$1</a>');
 	const runtimeSection = section(design, "Running your own");
@@ -335,14 +323,26 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		)?.[1],
 		"Code Mode test",
 	).replace(/^\t\t/gm, "");
+
+	const mcpTools = new Map<string, Map<string, { tool: (typeof mcpProfiles)[number]["tools"][number]; profiles: string[] }>>();
+	for (const profile of mcpProfiles) for (const tool of profile.tools) {
+		const variants = mcpTools.get(tool.name) ?? new Map();
+		const key = JSON.stringify(tool);
+		const variant = variants.get(key) ?? { tool, profiles: [] };
+		variant.profiles.push(profile.label);
+		variants.set(key, variant); mcpTools.set(tool.name, variants);
+	}
+	const mcpReference = [...mcpTools].sort(([a], [b]) => a.localeCompare(b, "en")).map(([name, variants]) =>
+		`<article>${heading("mcp-" + name, name)}${[...variants.values()].map(({tool, profiles}, i) =>
+			`<p>${esc(tool.description ?? "")}</p><p class="meta">${esc(profiles.join(", "))}${tool.annotations?.readOnlyHint === true ? " — Read-only" : ""}</p><details><summary>Input schema</summary>${block("JSON Schema", JSON.stringify(tool.inputSchema, null, 2))}</details>${tool.outputSchema ? `<details><summary>Result schema</summary>${block("JSON Schema", JSON.stringify(tool.outputSchema, null, 2))}</details>` : ""}`
+		).join("")}</article>`).join("");
 	const count = systems.reduce((sum, s) => sum + s.modules.length, 0);
 	page(
 		start,
 		"introduction",
 		"Introduction",
 		`
- <p class="lead">${esc(required(intro, "README introduction"))}</p>
- ${threads}
+ <p class="lead prose">${esc(required(intro, "README introduction"))} ${threads}</p>
  ${map}
  ${heading("quickstart", "Quickstart")}
  <p>${linked(quick.split("\n")[0])}</p>
@@ -352,8 +352,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
  ${codemodeMap}
- ${heading("primitives", "Primitives")}
- ${primitivesHtml}`,
+ <span id="primitives"></span>`,
 		"README.md",
 	);
 	page(
@@ -385,23 +384,18 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"architecture",
 		"Chat, threads and files",
 		`
- ${prose(roomsIntro, true)}
- ${prose(roomsPrinciples)}
  ${heading("rooms", "Rooms and threads")}
  ${prose(roomsOuter)}
- ${prose(roomsFilesystem)}
  ${prose(roomsSingle)}
  <span id="view-room-artifact"></span>
  ${teachFigure(teachFig.artifacts, "artifacts", repo, "One home room per artifact; references and flags cross the room tree.")}
  ${heading("thread-map", "How threads work together")}
  ${prose(roomsMail)}
  <span id="activity"></span>
- ${prose(proactiveGoal)}
  ${heading("mute", "Global activity")}
  <p class="prose">${esc(sanitizeDoc(GROUPS.activity.help))}</p>
  ${related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>')}
  ${heading("decisions", "Work and decisions")}
- ${prose(hiddenDetail)}
  ${goalProse.map((text) => prose(text)).join("\n")}
  ${related('<a href="#system-map">System map</a>', '<a href="#mod-todos">Todos &amp; Gates</a>', '<a href="#mod-memory">Memory &amp; Standing</a>')}`,
 		"docs/Log.md",
@@ -474,13 +468,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"Configuration",
 		`
  <p class="lead"><code>config.json</code>: ${entries.length} settings</p>
- ${prose(configDesign)}
+ ${passage("Configuration and extensions")}
  ${heading("manage", "Manage versions")}
  ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
  ${heading("plugins", "Plugins")}
- ${prose(pluginMindset)}
- ${designProse.map((text) => prose(text)).join("\n")}
  <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
  <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>
  ${heading("settings", "Settings by group")}
@@ -492,8 +484,31 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"api-reference",
 		"API Reference",
 		`
- <div class="links"><a href="${repo}/blob/main/docs/scoped-mcp.md">MCP</a><a href="#system-map">System map and HTTP interfaces</a><a href="#settings">Configuration schema</a><a href="#module-reference">Source modules</a><a href="${repo}/blob/main/docs/mcp-gateway.md">MCP gateway</a><a href="${repo}/blob/main/docs/mcp-tsnet-edge.md">MCP tsnet edge</a></div>`,
+ <div class="links"><a href="#mcp-reference">MCP tools</a><a href="#codemode-reference">Native thread and Code Mode tools</a><a href="${repo}/blob/main/docs/scoped-mcp.md">MCP setup and events</a><a href="#system-map">System map</a><a href="${repo}/blob/main/log.ts">HTTP handlers (source)</a><a href="#settings">Configuration schema</a><a href="#module-reference">Source modules</a><a href="${repo}/blob/main/docs/mcp-gateway.md">MCP gateway</a><a href="${repo}/blob/main/docs/mcp-tsnet-edge.md">MCP tsnet edge</a></div>`,
 		"docs/scoped-mcp.md",
+	);
+	page(
+		modules,
+		"mcp-reference",
+		"MCP tools",
+		`
+ <p class="lead">${mcpTools.size} tools from SDK discovery under synthetic grants</p>
+ <p>Availability depends on the authenticated grant and enabled features. These input schemas are emitted by <code>tools/list</code>; additional authorization and cross-field validation run on the server. Result schemas appear only where declared.</p>
+ ${related(`<a href="${repo}/blob/main/docs/scoped-mcp.md">Setup, permissions and events</a>`)}
+ ${mcpReference}
+ ${source("server/scoped-mcp.ts")}`,
+		"server/scoped-mcp.ts",
+	);
+	page(
+		modules,
+		"codemode-reference",
+		"Native thread and Code Mode tools",
+		`
+ <p class="lead">${nativeTools.length} built-in tool definitions</p>
+ <p>Defined by Log and Pi Durable; a thread's available tools vary with its harness, policy, and installed plugins. These are native tool schemas, not MCP or HTTP endpoints.</p>
+ ${related(`<a href="#codemode">Code Mode</a>`, `<a href="${repo}/blob/main/harness/core-tools.ts">Core tools</a>`)}
+ ${nativeTools.map(t => `<article>${heading("native-" + t.name, t.name)}${t.description ? `<p>${inline(noMiddot(t.description))}</p>` : ""}${t.callers ? `<p class="meta">${esc(t.callers.join(", "))}</p>` : ""}<details><summary>Input schema</summary>${block("JSON Schema", JSON.stringify(t.parameters, null, 2))}</details>${t.structuredOutputSchema ? `<details><summary>Result schema</summary>${block("JSON Schema", JSON.stringify(t.structuredOutputSchema, null, 2))}</details>` : ""}</article>`).join("")}`,
+		"harness/core-tools.ts",
 	);
 	page(
 		modules,
@@ -620,8 +635,8 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	{
 		id: "goal-orientation",
 		original: "it should help the AI itself in every thread realize that despite its training, it is best being constantly steered and reoriented towards the user’s goals and not towads maximizing engagement. Also, the user’s goals are not always well expressed, and the models can really often just run away and be harmfully cluttering and not helpfully proactive, so goal orientation early and often is just basic sense",
-		edited: "Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement. Goal orientation early and often.",
-		requiredQualifiers: ["user’s goals", "not towards maximizing engagement", "Goal orientation early and often"],
+		edited: "Every thread should be steered and reoriented towards the user’s goals, not towards maximizing engagement.",
+		requiredQualifiers: ["user’s goals", "not towards maximizing engagement"],
 	},
 	{
 		id: "liquid-look-and-feel",
@@ -653,7 +668,7 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		id: "rooms-durable-threads",
 		original:
 			"It seems that what we really want is rooms which can contain artifacts (each of which has a durable thread) and the room itself then has a durable thread",
-		edited: "Rooms can contain artifacts. Each room and artifact has a durable thread.",
+		edited: "Each room and artifact has a durable thread.",
 		requiredQualifiers: ["durable thread"],
 	},
 	{
@@ -771,8 +786,8 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		original:
 			"Log = f(config); Proper and clean nixification should reveal all of this: arbitrary rigid rules, hardcoded constants, overfittings; the general shape of Log works regardless since we are making a nice general design",
 		edited:
-			"Log = f(config). Proper, clean nixification reveals arbitrary rigid rules, hardcoded constants, and overfittings; the general shape of Log works regardless.",
-		requiredQualifiers: ["Log = f(config)", "nixification", "general shape of Log"],
+			"Log = f(config).",
+		requiredQualifiers: ["Log = f(config)"],
 	},
 	{
 		id: "plugin-liquid-ui",
@@ -813,6 +828,16 @@ function proseProvenance(text: string, passages: readonly CanonicalPassage[] = C
 	return { passage };
 }
 
+function authorParts(text: string): string[] {
+	const raw = text.trim();
+	if (proseProvenance(raw).passage) return [raw];
+	for (const p of CANONICAL_PUBLIC_PASSAGES) {
+		const prefix = (p.edited ?? p.original).trim();
+		if (raw.startsWith(prefix + " ")) return [prefix, ...authorParts(raw.slice(prefix.length+1))];
+	}
+	return [raw];
+}
+
 const threadMapSvg = headlineSvg();
 const mapSvg = codemodeMapSvg(threadMapSvg);
 const html = buildHtml(threadMapSvg, mapSvg).replace(/[ \t]+$/gm, "");
@@ -841,7 +866,8 @@ function quoteProblems(): string[] {
 		const res: { f: string; q: string }[] = [];
 		if (file === "README.md") {
 			const top = md.split(/^## /m)[0].replace(/^# Log\s+/, "").trim().split(/\n\n+/);
-			for (const p of top.slice(1, -1)) res.push({ f: file, q: p.trim() });
+			const rest = top.slice(0, -1).join("\n\n").slice(readmeSummary(md).length).trim();
+			for (const q of authorParts(rest)) if (q) res.push({ f: file, q });
 		}
 		for (const name of sections) {
 			const part = md.split(/^## /m).find((s) => s.startsWith(name + "\n"));
@@ -849,7 +875,7 @@ function quoteProblems(): string[] {
 			for (const p of part.slice(name.length).trim().split(/\n\n+/)) {
 				const t = p.trim();
 				if (!t || t.startsWith("<") || t.startsWith("![") || t.startsWith("- ") || t.startsWith("|") || t.startsWith("```") || t.startsWith("[")) continue;
-				res.push({ f: file, q: t });
+				for (const q of authorParts(t)) res.push({ f: file, q });
 			}
 		}
 		return res;

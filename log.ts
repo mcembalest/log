@@ -20,15 +20,15 @@ import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodingTools } from "@earendil-works/pi-durable/tools";
 import { COMPACT_AT, CONTEXT_LIMIT, compaction, recordUsageDaily, readSnapshots, stream, usageReport } from "./usage/cost.ts";
-import { compactionHook, compactionText, handoffTool, threadTodos } from "./harness/compaction.ts";
+import { compactionHook, compactionText, threadTodos } from "./harness/compaction.ts";
+import { coreTools } from "./harness/core-tools.ts";
 import { createFailoverController, resolveModelChoice } from "./harness/failover.ts";
 import { createSignalBroker } from "./harness/signals.ts";
 import { viewHook } from "./harness/view.ts";
 import { mailer, pendingMail } from "./harness/mail.ts";
-import { incidentTool } from "./memory/incident.ts";
-import { standingForPrompt, standingSection, standingTool } from "./memory/standing.ts";
-import { keysSection, keysTool, openKeys } from "./memory/keys.ts";
-import { memoryDb, memoryTool, onTopicWrite, readTopic, stringOf } from "./memory/memtable.ts";
+import { standingForPrompt, standingSection } from "./memory/standing.ts";
+import { keysSection, openKeys } from "./memory/keys.ts";
+import { memoryDb, onTopicWrite, readTopic, stringOf } from "./memory/memtable.ts";
 import { handleExplorer, hear } from "./explorer/http.ts";
 import { sheaf } from "./explorer/sheaf.ts";
 import { observe } from "./server/observe.ts";
@@ -36,7 +36,6 @@ import { createMeshStream } from "./server/mesh-stream.ts";
 import { openRecall, withRecall } from "./memory/recall.ts";
 import { dispatchFeedback } from "./server/dispatch.ts";
 import { checkSubmitted, senderScope, submitOnce } from "./server/nonce.ts";
-import { historyTool } from "./memory/history.ts";
 import { cancelQueued, conversationCutter, cuttable, findQueuedItem, queueSignature, steerQueued, switchQueuedMode } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
 import { noticeJob } from "./workers/job-notify.ts";
@@ -57,7 +56,7 @@ import { costHistory } from "./usage/costhistory.ts";
 import { claudeCodeCalls } from "./usage/claudecode.ts";
 import { costGates, WORKERS_THREAD } from "./usage/cost-items.ts";
 import { MAIN, ORGAN_THREADS, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
-import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, pendingMs, projectTodoPrs, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoTool, todoView, withError, withPending, withPriority, type TodoItem } from "./todos/todos.ts";
+import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, pendingMs, projectTodoPrs, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoView, withError, withPending, withPriority, type TodoItem } from "./todos/todos.ts";
 import { applyBoundaryCommitOnDoc, boundaryView, type BoundaryCommitResult } from "./todos/boundary-http.ts";
 import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
@@ -299,7 +298,7 @@ const liveSections = async (cid: number): Promise<Record<string, string | null>>
 };
 registry.install(defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],
-		tools: [todoTool, handoffTool(), historyTool({ harness: () => harness }), standingTool({ harness: () => harness, home }), keysTool({ db: keysDb }), memoryTool({ db: memDb }), incidentTool({ harness: () => harness }), listenerTool, sqlTool({ defaultDb: dbPath, recordPlan: createSqlPlanStore(dbPath) }), tracepressTool()],
+		tools: coreTools({ harness: () => harness, home, keysDb, memDb, listenerTool, dbPath, recordPlan: createSqlPlanStore(dbPath) }),
 		// Every compaction, in every thread, is lossless and makes no model call: pi's verbatim tail plus a fixed text of
 		// the thread's open todos and the user's own messages from the replaced range (compaction.ts); scripts search the
 		// rest, verbatim in log.sqlite, with tools.history (history.ts).

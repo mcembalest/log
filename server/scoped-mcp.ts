@@ -3,7 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { McpServer, createMcpHandler } from "@modelcontextprotocol/server";
+import { InMemoryTransport, McpServer, createMcpHandler } from "@modelcontextprotocol/server";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { z } from "zod";
 import type { LogPlugin, PluginSetupContext } from "./plugins.ts";
@@ -56,9 +56,9 @@ const STANDARD_MAX_BODY = 32_768;
 const ATTACH_MAX_BODY = 6 * 1024 * 1024;
 const isPrincipalAdmin = (g: Grant) => g.tier === "principal-admin";
 const hasThreadObserve = (g: Grant) => isPrincipalAdmin(g) || isWildcard(g.threads) || g.observe;
-const hasAttachAuthority = (g: Grant) =>
-	(isPrincipalAdmin(g) || process.env.LOG_MCP_FOLLOW_UP === "1") &&
-	process.env.LOG_MCP_ATTACH === "1" &&
+const featureFlags = () => ({ followUp: process.env.LOG_MCP_FOLLOW_UP === "1", attach: process.env.LOG_MCP_ATTACH === "1" });
+const hasAttachAuthority = (g: Grant, features = featureFlags()) =>
+	(isPrincipalAdmin(g) || features.followUp) && features.attach &&
 	intersects(g.attach, g.send) &&
 	intersects(g.attach, g.threads);
 const thread = z.strictObject({ thread: id });
@@ -92,7 +92,7 @@ function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 	return result;
 }
 
-function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Grant, events?: ReturnType<typeof polling>) {
+function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Grant, events?: ReturnType<typeof polling>, features = featureFlags()) {
 	const principal = auth();
 	const extensions: ReturnType<typeof polling>[] = events ? [events] : [];
 	const server = new McpServer({ name: "log", version: "1.0.0" }, { extensions });
@@ -329,8 +329,8 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			(a, g) => adminGrantsSet(c.home, g.app, a));
 	}
 	// Only advertise writes when both the host (or principal-admin) and the authenticated app opt in.
-	if ((isPrincipalAdmin(principal) || process.env.LOG_MCP_FOLLOW_UP === "1") && intersects(principal.send, principal.threads)) {
-		const attachEnabled = hasAttachAuthority(principal);
+	if ((isPrincipalAdmin(principal) || features.followUp) && intersects(principal.send, principal.threads)) {
+		const attachEnabled = hasAttachAuthority(principal, features);
 		const mediaDir = join(c.home, "media");
 		const messageInput = isPrincipalAdmin(principal)
 			? (attachEnabled ? messageWithAttachments : message).extend({ steer: z.boolean().default(false) })
@@ -404,6 +404,62 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 			inputSchema: receipt, annotations: { readOnlyHint: true } }, dispatch);
 	}
 	return server;
+}
+
+/** Public contract only: use the same SDK registration as the listener, with synthetic grants and
+ * in-memory transport. No real credentials, database, home, socket, tools/call or model invocation. */
+export async function mcpToolReference() {
+	const base = { app: "example", sha256: "0".repeat(64), threads: [1, 2] };
+	const owner = normalizeGrant(grant.parse({ ...base, tier: "principal-admin",
+		jobs: { workspaces: { log: "/example/repository" }, accounts: ["ap", "personal"], maxActive: 2 } }));
+	const scopedRead = grant.parse(base);
+	const scopedObserve = grant.parse({ ...base, observe: true, usage: [1, 2] });
+	const scopedSend = grant.parse({ ...base, observe: true, usage: [1, 2], send: [1, 2], attach: [1, 2] });
+	const profiles = [
+		{ id: "scoped-read", label: "Scoped read", principal: scopedRead, features: { followUp: false, attach: false } },
+		{ id: "scoped-observe", label: "Scoped observability and usage", principal: scopedObserve, features: { followUp: false, attach: false } },
+		{ id: "scoped-send", label: "Scoped follow-ups", principal: scopedSend, features: { followUp: true, attach: false } },
+		{ id: "scoped-attach", label: "Scoped follow-ups with attachments", principal: scopedSend, features: { followUp: true, attach: true } },
+		{ id: "owner", label: "Owner", principal: owner, features: { followUp: false, attach: false } },
+		{ id: "owner-attach", label: "Owner with attachments", principal: owner, features: { followUp: false, attach: true } },
+	];
+	const unavailable = () => { throw new Error("Reference discovery cannot execute tools or access installation state"); };
+	const context = new Proxy({ home: "/example/log" }, { get: (obj, key) => key === "home" ? obj.home : unavailable() }) as unknown as PluginSetupContext;
+	const db = new Proxy({}, { get: unavailable }) as unknown as DatabaseSync;
+	type Tool = { name: string; description?: string; inputSchema: Record<string, unknown>; outputSchema?: Record<string, unknown>; annotations?: Record<string, unknown> };
+	const results: { id: string; label: string; tools: Tool[] }[] = [];
+	for (const {id, label, principal, features} of profiles) {
+		const server = api(context, unavailable, db, () => principal, undefined, features);
+		const [serverTransport, client] = InMemoryTransport.createLinkedPair();
+		await server.connect(serverTransport);
+		await client.start();
+		let requestId = 0;
+		const rpc = (method: "initialize" | "tools/list", params: Record<string, unknown>) =>
+			new Promise<any>((resolve, reject) => {
+				const id = ++requestId;
+				const timer = setTimeout(() => reject(new Error("MCP reference discovery timed out: " + method)), 3000);
+				client.onmessage = (message: any) => {
+					if (message.id !== id) return;
+					clearTimeout(timer);
+					if ("error" in message) reject(new Error(JSON.stringify(message.error)));
+					else resolve(message.result);
+				};
+				client.send({ jsonrpc: "2.0", id, method, params }).catch(err => { clearTimeout(timer); reject(err); });
+			});
+		try {
+			await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "log-docs", version: "1" } });
+			await client.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+			const tools: Tool[] = [];
+			let cursor: string | undefined;
+			do {
+				const result = await rpc("tools/list", cursor ? { cursor } : {});
+				if (!Array.isArray(result.tools)) throw new Error("No MCP tools in reference discovery");
+				tools.push(...JSON.parse(JSON.stringify(result.tools))); cursor = result.nextCursor;
+			} while (cursor);
+			results.push({ id, label, tools: tools.sort((a,b) => a.name.localeCompare(b.name, "en")) });
+		} finally { await server.close(); await client.close(); }
+	}
+	return results;
 }
 
 function digestMatch(hex: string, expected: Buffer) {
