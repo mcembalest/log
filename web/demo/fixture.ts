@@ -49,8 +49,9 @@ export type DemoTodo = {
 }
 
 export const rooms: DemoRoom[] = [
-  { id: 100, title: "Workspace", home: null, updatedAt: NOW - 15 * 60_000 },
-  { id: 101, title: "Research", home: null, updatedAt: NOW - 45 * 60_000 },
+  { id: 1, title: "Main chat", home: null, updatedAt: NOW },
+  { id: 100, title: "Workspace", home: 1, updatedAt: NOW - 15 * 60_000 },
+  { id: 101, title: "Research", home: 1, updatedAt: NOW - 45 * 60_000 },
 ]
 
 export const artifacts: DemoArtifact[] = [
@@ -119,7 +120,12 @@ export const sources: Record<number, Record<number, { title: string; type: strin
   },
 }
 
-export const metaOf = (id: number) => artifacts.find((a) => a.id === id) ?? null
+export const metaOf = (id: number) => {
+  const item = artifacts.find((a) => a.id === id)
+  if (!item) return null
+  const versions = Object.entries(sources[id]).map(([n, v]) => ({ n: Number(n), at: v.at }))
+  return { ...item, versions }
+}
 
 export const frameOf = (id: number, version: number): string | null => {
   const rec = sources[id]?.[version]
@@ -139,7 +145,7 @@ export const mainMessages: DemoMessage[] = [
   {
     id: 10_002,
     role: "assistant",
-    text: "Demo mode is running locally with a deterministic fixture and fail-closed API/media guards. Open Topos (`#topos/organigram` or `#topos/timeline`) or any artifact to inspect.",
+    text: "Demo mode is running locally with a deterministic fixture and fail-closed API/media guards. Open Topos (`#topos/organigram` or `#topos/timeline`) or a Log file to inspect.",
     at: NOW - 17 * 60_000,
     cost: 0.004,
   },

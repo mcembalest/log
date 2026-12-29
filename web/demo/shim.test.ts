@@ -15,6 +15,15 @@ describe("demo fixture and fail-closed shim", () => {
     expect(sheaf.nodes.length).toBeGreaterThan(0)
   })
 
+  test("Files has one root, reachable folders and version metadata for every preview", () => {
+    expect(F.rooms.filter(r => r.home === null).map(r => r.id)).toEqual([1])
+    for (const item of F.artifacts) {
+      expect(F.rooms.find(r => r.id === item.home)?.home).toBe(1)
+      expect(F.metaOf(item.id)?.versions.map(v => v.n)).toContain(item.version)
+    }
+    expect(F.metaOf(201)?.versions.map(v => v.n)).toEqual([1, 2])
+  })
+
   test("classifyDemoRequest separates api, media, external, and same-origin assets", () => {
     expect(classifyDemoRequest("/api/health", ORIGIN).kind).toBe("api")
     expect(classifyDemoRequest("/media/secret.png", ORIGIN).kind).toBe("media")
