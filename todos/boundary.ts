@@ -2,16 +2,23 @@
 // Pure, zero-I/O composition over canonical TodosDoc + liveLines + observe + sheaf + workspace rooms/artifacts.
 import { projectTodoPrs } from "./prs.ts";
 import { lastSeen, ownerId, type TodoItem } from "./todos.ts";
+import { projectGoals } from "./boundary-goals.ts";
 import {
+	buildCardLinks,
 	buildGateInfo,
 	buildPlaceIndex,
+	classifyRoomScope,
+	classifyTodoScope,
+	countOpenTodosByOwner,
 	dayIso,
 	DEFAULT_MOTION_DECAY_MS,
 	DEFAULT_REVIEW_WINDOW_MS,
+	DEFAULT_STALL_MS,
 	DELIVERABLE_EXT_RE,
 	enclosingRoomOf,
 	extractCommitHint,
 	formatMotionLabel,
+	hasDedicatedOwnerMotion,
 	hasReadyReviewSignal,
 	isUserBlocked,
 	MAX_SYNTHETIC_DELIVERABLES,
@@ -25,10 +32,12 @@ import {
 } from "./boundary-types.ts";
 
 export { applyBoundaryAction } from "./boundary-actions.ts";
+export { parseGoalsMarkdown, projectGoals, projectRoomGoal, type MemoryGoalSeed } from "./boundary-goals.ts";
 export { projectRoomBoundary } from "./boundary-room.ts";
 export {
 	DEFAULT_MOTION_DECAY_MS,
 	DEFAULT_REVIEW_WINDOW_MS,
+	DEFAULT_STALL_MS,
 	type ApplyBoundaryActionResult,
 	type BoundaryAction,
 	type BoundaryArtifactInput,
@@ -38,6 +47,11 @@ export {
 	type BoundaryCommitInput,
 	type BoundaryDispatch,
 	type BoundaryGateInfo,
+	type BoundaryGoal,
+	type BoundaryGoalSource,
+	type BoundaryGoalStatus,
+	type BoundaryJumpLink,
+	type BoundaryJumpLinkKind,
 	type BoundaryLane,
 	type BoundaryMotionInfo,
 	type BoundaryObserveInput,
@@ -66,6 +80,7 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 	const today = dayIso(now);
 
 	const byId = new Map(input.todos.map((t) => [t.id, t]));
+	const openByOwner = countOpenTodosByOwner(input.todos, idx.rootId);
 	const your_move: BoundaryCard[] = [];
 	const in_motion: BoundaryCard[] = [];
 	const ready_for_review: BoundaryCard[] = [];
@@ -81,15 +96,26 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 		const rid = enclosingRoomOf(oid, idx);
 		const ownerLabel = idx.titles.get(oid) ?? (oid === idx.rootId ? "Main" : String(oid));
 		const roomTitle = rid !== undefined ? idx.titles.get(rid) : undefined;
-		return { oid, rid, ownerLabel, roomTitle };
+		const scope = classifyTodoScope(t, oid, idx, byId);
+		return { oid, rid, ownerLabel, roomTitle, scope };
 	};
 
 	for (const t of input.todos) {
-		const { oid, rid, ownerLabel, roomTitle } = ownerMeta(t);
+		const { oid, rid, ownerLabel, roomTitle, scope } = ownerMeta(t);
 		const line = live[t.id];
 		const allPrs = projectTodoPrs(t, now);
 		const activePrs = allPrs.filter((p) => p.active);
 		const updatedAt = Math.max(lastSeen(t), line?.at ?? 0);
+		const lastRealMoveAt = updatedAt > 0 ? updatedAt : null;
+		const links = buildCardLinks({
+			todoId: t.id,
+			ownerId: oid,
+			ownerLabel,
+			roomId: rid,
+			roomTitle,
+			prs: allPrs,
+			rootId: idx.rootId,
+		});
 
 		// ---- Done items ----
 		if (t.status === "done") {
@@ -98,6 +124,7 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 					id: `todo:${t.id}`,
 					kind: "todo",
 					lane: "interior",
+					scope,
 					title: t.text,
 					...(t.outcome ? { subtitle: t.outcome } : {}),
 					todoId: t.id,
@@ -107,6 +134,8 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 					status: "done",
 					disposition: "wont_do",
 					interiorReason: "wont_do",
+					lastRealMoveAt,
+					links,
 					actions: ["reopen", "open"],
 					updatedAt,
 				});
@@ -124,6 +153,7 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 					id: `todo:${t.id}`,
 					kind: "todo",
 					lane: "ready_for_review",
+					scope,
 					title: t.text,
 					subtitle: summary,
 					todoId: t.id,
@@ -138,6 +168,8 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 						at: doneAt,
 						...(commit ? { commit } : {}),
 					},
+					lastRealMoveAt: doneAt,
+					links,
 					actions: ["dismiss_review", "open", ...(rid && rid !== idx.rootId ? (["zoom_room"] as const) : [])],
 					updatedAt: doneAt,
 				});
@@ -165,6 +197,7 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 				id: `todo:${t.id}`,
 				kind: "todo",
 				lane: "your_move",
+				scope,
 				title: t.text,
 				...(t.next && !gate ? { subtitle: t.next } : {}),
 				todoId: t.id,
@@ -190,6 +223,8 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 							},
 						}
 					: {}),
+				lastRealMoveAt,
+				links,
 				actions,
 				updatedAt,
 			});
@@ -213,6 +248,7 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 				id: `todo:${t.id}`,
 				kind: "todo",
 				lane: "ready_for_review",
+				scope,
 				title: t.text,
 				subtitle: summary,
 				todoId: t.id,
@@ -227,20 +263,23 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 					summary,
 					at: reviewAt,
 				},
+				lastRealMoveAt,
+				links,
 				actions: ["dismiss_review", "done", "wont_do", "open", ...(rid && rid !== idx.rootId ? (["zoom_room"] as const) : [])],
 				updatedAt,
 			});
 			continue;
 		}
 
-		// 3. IN MOTION: live workers, open PRs/deploy gates, pending user taps, pinned items, active owner threads, or fresh motion within decayMs.
-		const ownerTurns = idx.activeTurns.get(oid) ?? 0;
-		const ownerWorkers = idx.activeWorkers.get(oid) ?? 0;
-		const ownerActive = ownerTurns > 0 || ownerWorkers > 0;
-		// Only count recent motion within decayMs (stale yesterday CI timestamps do NOT keep an idle epic in motion).
+		// 3. IN MOTION: ONLY todo-scoped evidence — live worker for THIS todo, open PR/deploy gate, pending user tap,
+		// explicit pin/star, fresh todo touch within decayMs, or a dedicated single-todo project room/thread.
+		// Never mark untouched todos "in motion" just because Main or a shared organ thread is busy elsewhere.
+		const dedicatedActive = hasDedicatedOwnerMotion(oid, idx, openByOwner);
+		const dedicatedTurns = dedicatedActive ? (idx.activeTurns.get(oid) ?? 0) : 0;
+		const dedicatedWorkers = dedicatedActive ? (idx.activeWorkers.get(oid) ?? 0) : 0;
 		const recentTouch = (t.touched ?? 0) >= now - decayMs;
 		const recentLine = Boolean(line?.live) || (typeof line?.at === "number" && line.at >= now - decayMs && line.state !== "idle");
-		const freshActiveMotion = t.status === "active" && !t.someday && (recentTouch || recentLine || ownerActive);
+		const freshActiveMotion = t.status === "active" && !t.someday && (recentTouch || recentLine || dedicatedActive);
 
 		if (t.boundary !== "interior" && (hasLiveWorker || hasActivePr || Boolean(t.pending) || isPinned || freshActiveMotion)) {
 			if (rid !== undefined) roomsWithMotionTodo.add(rid);
@@ -256,9 +295,10 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 					? line.state
 					: hasActivePr
 						? activePrs[0].phase
-						: ownerActive
+						: dedicatedActive
 							? "working"
 							: "active";
+			const label = formatMotionLabel(t, line, activePrs, dedicatedActive);
 			const actions: BoundaryCardAction[] = [
 				t.boundary === "pinned" ? "unpin" : "pin",
 				"quiet",
@@ -271,8 +311,9 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 				id: `todo:${t.id}`,
 				kind: "todo",
 				lane: "in_motion",
+				scope,
 				title: t.text,
-				subtitle: formatMotionLabel(t, line, activePrs, ownerActive),
+				subtitle: label,
 				todoId: t.id,
 				...(rid !== undefined ? { roomId: rid, roomTitle } : {}),
 				ownerId: oid,
@@ -284,13 +325,15 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 				...(overdue ? { overdue: true } : {}),
 				motion: {
 					state: motionState,
-					label: formatMotionLabel(t, line, activePrs, ownerActive),
+					label,
 					at: motionAt || now,
-					live: hasLiveWorker || ownerActive || Boolean(t.pending),
-					activeTurns: ownerTurns,
-					activeWorkers: ownerWorkers + (hasLiveWorker ? 1 : 0),
+					live: hasLiveWorker || dedicatedActive || Boolean(t.pending),
+					activeTurns: dedicatedTurns,
+					activeWorkers: dedicatedWorkers + (hasLiveWorker ? 1 : 0),
 					...(activePrs.length ? { prs: activePrs } : {}),
 				},
+				lastRealMoveAt: motionAt > 0 ? motionAt : lastRealMoveAt,
+				links,
 				actions,
 				updatedAt: Math.max(updatedAt, motionAt),
 			});
@@ -304,6 +347,7 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			id: `todo:${t.id}`,
 			kind: "todo",
 			lane: "interior",
+			scope,
 			title: t.text,
 			...(t.next ? { subtitle: t.next } : {}),
 			todoId: t.id,
@@ -316,7 +360,9 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			...(t.due ? { due: t.due } : {}),
 			...(overdue ? { overdue: true } : {}),
 			interiorReason,
-			actions: [t.boundary === "interior" ? "unpin" : "pin", "start", "done", "wont_do", "open"],
+			lastRealMoveAt,
+			links,
+			actions: [t.boundary === "interior" ? "unpin" : "pin", "advance", "start", "done", "wont_do", "open"],
 			updatedAt,
 		});
 	}
@@ -387,6 +433,7 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			rooms.push({
 				roomId,
 				title,
+				scope: classifyRoomScope(roomId, idx),
 				toposHash: `#topos/room/${roomId}`,
 				inMotion: rInMotion,
 				yourReview: rYourReview,
@@ -418,10 +465,12 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 		if (r.activeTurns > 0) parts.push(`${r.activeTurns} active ${r.activeTurns === 1 ? "turn" : "turns"}`);
 		if (r.activeWorkers > 0) parts.push(`${r.activeWorkers} running ${r.activeWorkers === 1 ? "worker" : "workers"}`);
 		const label = parts.length ? parts.join(" · ") : "Recently active room";
+		const topArtifact = (idx.artifactsByRoom.get(r.roomId) ?? [])[0];
 		in_motion.push({
 			id: `room:${r.roomId}`,
 			kind: "room_motion",
 			lane: "in_motion",
+			scope: classifyRoomScope(r.roomId, idx),
 			title: r.title,
 			subtitle: label,
 			roomId: r.roomId,
@@ -436,7 +485,17 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 				activeTurns: r.activeTurns,
 				activeWorkers: r.activeWorkers,
 			},
-			actions: ["zoom_room", "open"],
+			lastRealMoveAt: r.lastAt,
+			links: buildCardLinks({
+				ownerId: r.roomId,
+				ownerLabel: r.title,
+				roomId: r.roomId,
+				roomTitle: r.title,
+				artifactId: topArtifact?.id,
+				artifactTitle: topArtifact?.title,
+				rootId: idx.rootId,
+			}),
+			actions: ["zoom_room", "advance", "open"],
 			updatedAt: r.lastAt ?? now,
 		});
 	}
@@ -466,6 +525,7 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			id: `artifact:${a.id}`,
 			kind: "deliverable",
 			lane: "ready_for_review",
+			scope: rid !== undefined ? classifyRoomScope(rid, idx) : "goal",
 			title: a.title,
 			subtitle: a.path,
 			...(rid !== undefined ? { roomId: rid, roomTitle } : {}),
@@ -478,6 +538,17 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 				path: a.path,
 				artifactId: a.id,
 			},
+			lastRealMoveAt: at,
+			links: buildCardLinks({
+				ownerId: a.id,
+				ownerLabel: a.title,
+				roomId: rid,
+				roomTitle,
+				artifactId: a.id,
+				artifactTitle: a.title,
+				path: a.path,
+				rootId: idx.rootId,
+			}),
 			actions: ["dismiss_review", "open", ...(rid && rid !== idx.rootId ? (["zoom_room"] as const) : [])],
 			updatedAt: at,
 		});
@@ -529,6 +600,21 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			(b.lastAt ?? 0) - (a.lastAt ?? 0),
 	);
 
+	const goals = projectGoals({
+		input,
+		idx,
+		byId,
+		live,
+		openByOwner,
+		now,
+		decayMs,
+		reviewWindowMs,
+		stallMs: input.stallMs,
+	});
+
+	const allBoundaryCards = [...your_move, ...in_motion, ...ready_for_review, ...interior];
+	const systemCount = allBoundaryCards.filter((c) => c.scope === "system").length;
+
 	return {
 		version: 1,
 		at: now,
@@ -541,7 +627,13 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 			interior: interior.length,
 			gates: openGateCount,
 			activeRooms: rooms.filter((r) => r.inMotion > 0 || r.activeTurns > 0 || r.activeWorkers > 0).length,
+			goals: goals.length,
+			goalsNeedsYou: goals.filter((g) => g.status === "needs_you").length,
+			goalsInMotion: goals.filter((g) => g.status === "in_motion").length,
+			goalsStalled: goals.filter((g) => g.status === "stalled").length,
+			system: systemCount,
 		},
+		goals,
 		lanes: { your_move, in_motion, ready_for_review, interior },
 		rooms,
 	};

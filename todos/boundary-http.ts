@@ -57,6 +57,9 @@ export type BoundaryHttpOptions = {
 	jobs: () => readonly JobRecord[];
 	rooms: () => readonly BoundaryRoomSource[];
 	artifacts: () => readonly BoundaryArtifactSource[];
+	goalsMarkdown?: () => string | undefined;
+	systemRoomIds?: () => readonly number[] | undefined;
+	systemOwnerIds?: () => readonly number[] | undefined;
 	stuck?: (block?: string) => StuckRecord | undefined;
 	observe: (now: number) => BoundaryObserveInput | undefined;
 	sheaf: (opts: { days: number; room?: number; now: number }) => BoundarySheafInput | undefined;
@@ -123,6 +126,9 @@ export function parseBoundaryAction(
 			if (raw.kind !== undefined && raw.kind !== "personal" && raw.kind !== "room") {
 				return { ok: false, error: "kind must be personal or room" };
 			}
+			if (raw.scope !== undefined && raw.scope !== "goal" && raw.scope !== "system") {
+				return { ok: false, error: "scope must be goal or system" };
+			}
 			const owner = parseOwner(raw.owner);
 			if (owner === "invalid") return { ok: false, error: "owner must be 'main' or a positive integer" };
 			let roomId: number | undefined;
@@ -147,6 +153,7 @@ export function parseBoundaryAction(
 					action: "quick_add",
 					text,
 					...(raw.kind !== undefined ? { kind: raw.kind } : {}),
+					...(raw.scope !== undefined ? { scope: raw.scope } : {}),
 					...(owner !== undefined ? { owner } : {}),
 					...(roomId !== undefined ? { roomId } : {}),
 					...(typeof raw.due === "string" && raw.due.trim() ? { due: raw.due.trim() } : {}),
@@ -193,6 +200,39 @@ export function parseBoundaryAction(
 			return {
 				ok: true,
 				value: { action: "dismiss_review", ...(id ? { id } : {}), ...(cardId ? { cardId } : {}) },
+			};
+		}
+		case "advance": {
+			const id = nonEmpty(raw.id);
+			const goalId = nonEmpty(raw.goalId);
+			const prompt = nonEmpty(raw.prompt);
+			const title = nonEmpty(raw.title);
+			const target = parseOwner(raw.target);
+			if (target === "invalid") return { ok: false, error: "target must be 'main' or a positive integer" };
+			let roomId: number | undefined;
+			if (raw.roomId !== undefined && raw.roomId !== null) {
+				if (typeof raw.roomId !== "number" || !Number.isInteger(raw.roomId) || raw.roomId <= 0) {
+					return { ok: false, error: "roomId must be a positive integer" };
+				}
+				roomId = raw.roomId;
+			}
+			if (!id && target === undefined && roomId === undefined) {
+				return { ok: false, error: "id, target, or roomId is required for advance" };
+			}
+			if (!id && !prompt && !title) {
+				return { ok: false, error: "prompt or title is required for advance" };
+			}
+			return {
+				ok: true,
+				value: {
+					action: "advance",
+					...(id ? { id } : {}),
+					...(goalId ? { goalId } : {}),
+					...(roomId !== undefined ? { roomId } : {}),
+					...(target !== undefined ? { target } : {}),
+					...(prompt ? { prompt } : {}),
+					...(title ? { title } : {}),
+				},
 			};
 		}
 		default:
@@ -319,6 +359,9 @@ export function boundaryView(opts: BoundaryHttpOptions) {
 		const live = liveLines(todos as TodoItem[], jobs as JobRecord[], now, taskTitle, { stuck: opts.stuck });
 		const obs = opts.observe(now);
 		const sh = opts.sheaf({ days, now });
+		const goalsMarkdown = opts.goalsMarkdown?.();
+		const systemRoomIds = opts.systemRoomIds?.();
+		const systemOwnerIds = opts.systemOwnerIds?.();
 		return projectGlobalBoundary({
 			todos,
 			live,
@@ -327,6 +370,9 @@ export function boundaryView(opts: BoundaryHttpOptions) {
 			rooms: mapRooms(),
 			artifacts: mapArtifacts(),
 			dismissedReviews: opts.dismissedReviews?.(),
+			...(goalsMarkdown !== undefined ? { goalsMarkdown } : {}),
+			...(systemRoomIds ? { systemRoomIds } : {}),
+			...(systemOwnerIds ? { systemOwnerIds } : {}),
 			rootId: opts.root,
 			now,
 		});
@@ -339,6 +385,9 @@ export function boundaryView(opts: BoundaryHttpOptions) {
 		const live = liveLines(todos as TodoItem[], jobs as JobRecord[], now, taskTitle, { stuck: opts.stuck });
 		const obs = opts.observe(now);
 		const sh = opts.sheaf({ days, room: roomId, now });
+		const goalsMarkdown = opts.goalsMarkdown?.();
+		const systemRoomIds = opts.systemRoomIds?.();
+		const systemOwnerIds = opts.systemOwnerIds?.();
 		return projectRoomBoundary({
 			roomId,
 			todos,
@@ -348,6 +397,9 @@ export function boundaryView(opts: BoundaryHttpOptions) {
 			rooms: mapRooms(),
 			artifacts: mapArtifacts(),
 			dismissedReviews: opts.dismissedReviews?.(),
+			...(goalsMarkdown !== undefined ? { goalsMarkdown } : {}),
+			...(systemRoomIds ? { systemRoomIds } : {}),
+			...(systemOwnerIds ? { systemOwnerIds } : {}),
 			jobs,
 			rootId: opts.root,
 			now,
@@ -431,8 +483,10 @@ export function boundaryView(opts: BoundaryHttpOptions) {
 				changed: result.changed,
 				rev: result.rev ?? 0,
 				...(result.todoId ? { todoId: result.todoId } : {}),
+				...(result.goalId ? { goalId: result.goalId } : {}),
+				...(result.roomId !== undefined ? { roomId: result.roomId } : {}),
 				...(result.cardId ? { cardId: result.cardId } : {}),
-				...(result.dispatch ? { dispatched } : {}),
+				...(result.dispatch ? { dispatched, dispatchTarget: result.dispatch.target } : {}),
 			});
 			return true;
 		}

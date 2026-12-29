@@ -70,12 +70,19 @@ export function applyBoundaryAction(
 						: action.roomId
 					: "main");
 			const due = action.due && DUE_RE.test(action.due.trim()) ? action.due.trim() : undefined;
+			const scope =
+				action.scope === "goal" || action.scope === "system"
+					? action.scope
+					: kind === "personal"
+						? "goal"
+						: undefined;
 			const item: TodoItem = {
 				id,
 				text,
 				status: kind === "room" ? "active" : "pending",
 				who: kind === "room" ? "log" : "max",
 				owner,
+				...(scope ? { scope } : {}),
 				...(due ? { due } : {}),
 				...(action.priority ? { priority: true } : {}),
 				...(kind === "room" ? { spans: [[now, null]] } : {}),
@@ -263,6 +270,82 @@ export function applyBoundaryAction(
 				...(next.who !== "max"
 					? { dispatch: { target: next.owner ?? "main", kind: "start", todoId: cur.id, text: `Start ${cur.id}: ${cur.text}` } }
 					: {}),
+			};
+		}
+
+		case "advance": {
+			const prompt = action.prompt?.trim();
+			const todoId = action.id?.trim();
+			if (todoId) {
+				const idx = items.findIndex((t) => t.id === todoId);
+				if (idx < 0) return { ok: false, error: `todo not found: ${todoId}`, doc, changed: false };
+				const cur = items[idx];
+				const next: TodoItem = {
+					...cur,
+					status: "active",
+					spans: openSpan(cur.spans, now),
+					touched: now,
+				};
+				delete next.done;
+				delete next.disposition;
+				delete next.someday;
+				if (next.boundary === "interior") delete next.boundary;
+				items[idx] = next;
+				const target: TodoOwner =
+					ownerOf(action.target, rootId) ??
+					(typeof action.roomId === "number" && Number.isInteger(action.roomId) && action.roomId > 0
+						? action.roomId === rootId
+							? "main"
+							: action.roomId
+						: undefined) ??
+					next.owner ??
+					"main";
+				const text = prompt || next.next?.trim() || `Advance ${cur.id}: ${cur.text}`;
+				return {
+					ok: true,
+					doc: bumpDoc(doc, items, cur.id),
+					changed: true,
+					todoId: cur.id,
+					...(action.goalId ? { goalId: action.goalId } : {}),
+					...(action.roomId ? { roomId: action.roomId } : {}),
+					cardId: action.goalId || `todo:${cur.id}`,
+					dispatch: {
+						target,
+						kind: "advance",
+						todoId: cur.id,
+						...(action.goalId ? { goalId: action.goalId } : {}),
+						...(action.roomId ? { roomId: action.roomId } : {}),
+						text,
+					},
+				};
+			}
+
+			const target: TodoOwner | undefined =
+				ownerOf(action.target, rootId) ??
+				(typeof action.roomId === "number" && Number.isInteger(action.roomId) && action.roomId > 0
+					? action.roomId === rootId
+						? "main"
+						: action.roomId
+					: undefined);
+			if (target === undefined) {
+				return { ok: false, error: "id, target, or roomId is required for advance", doc, changed: false };
+			}
+			const text = prompt || (action.title?.trim() ? `Advance goal "${action.title.trim()}"` : "");
+			if (!text) return { ok: false, error: "prompt or title is required for advance", doc, changed: false };
+			return {
+				ok: true,
+				doc,
+				changed: false,
+				...(action.goalId ? { goalId: action.goalId } : {}),
+				...(action.roomId ? { roomId: action.roomId } : {}),
+				...(action.goalId ? { cardId: action.goalId } : action.roomId ? { cardId: `room:${action.roomId}` } : {}),
+				dispatch: {
+					target,
+					kind: "advance",
+					...(action.goalId ? { goalId: action.goalId } : {}),
+					...(action.roomId ? { roomId: action.roomId } : {}),
+					text,
+				},
 			};
 		}
 	}

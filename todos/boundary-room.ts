@@ -1,16 +1,22 @@
 // Slice 2: Fractal Room Kanban projection (shipped | your_review | queued | pruned) scoped to a room subsite.
 import { projectTodoPrs, shortSha } from "./prs.ts";
 import { lastSeen, ownerId } from "./todos.ts";
+import { projectRoomGoal } from "./boundary-goals.ts";
 import {
 	ancestorsOfRoom,
+	buildCardLinks,
 	buildGateInfo,
 	buildPlaceIndex,
+	classifyRoomScope,
+	classifyTodoScope,
+	countOpenTodosByOwner,
 	dayIso,
 	DEFAULT_MOTION_DECAY_MS,
 	DEFAULT_REVIEW_WINDOW_MS,
 	DELIVERABLE_EXT_RE,
 	extractCommitHint,
 	formatMotionLabel,
+	hasDedicatedOwnerMotion,
 	hasReadyReviewSignal,
 	isUserBlocked,
 	MAX_ROOM_SHIPPED,
@@ -45,6 +51,9 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 		activeWorkers += idx.activeWorkers.get(mid) ?? 0;
 	}
 
+	const byId = new Map(input.todos.map((t) => [t.id, t]));
+	const openByOwner = countOpenTodosByOwner(input.todos, idx.rootId);
+	const roomScope = classifyRoomScope(roomId, idx);
 	const shipped: RoomCard[] = [];
 	const your_review: RoomCard[] = [];
 	const queued: RoomCard[] = [];
@@ -58,11 +67,22 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 		if (oid === undefined || !members.has(oid)) continue;
 		roomTodoIds.add(t.id);
 		const ownerLabel = idx.titles.get(oid) ?? String(oid);
+		const scope = classifyTodoScope(t, oid, idx, byId);
 		const line = live[t.id];
 		const allPrs = projectTodoPrs(t, now);
 		const activePrs = allPrs.filter((p) => p.active);
 		const updatedAt = Math.max(lastSeen(t), line?.at ?? 0);
+		const lastRealMoveAt = updatedAt > 0 ? updatedAt : null;
 		const overdue = Boolean(t.due && t.due < today);
+		const links = buildCardLinks({
+			todoId: t.id,
+			ownerId: oid,
+			ownerLabel,
+			roomId,
+			roomTitle: title,
+			prs: allPrs,
+			rootId: idx.rootId,
+		});
 
 		for (const p of allPrs) if (p.mergeSha) coveredCommits.add(p.mergeSha.slice(0, 7));
 
@@ -73,6 +93,7 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 					id: `todo:${t.id}`,
 					kind: "todo",
 					lane: "pruned",
+					scope,
 					title: t.text,
 					...(t.outcome ? { subtitle: t.outcome } : {}),
 					todoId: t.id,
@@ -83,6 +104,8 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 					status: "done",
 					disposition: "wont_do",
 					interiorReason: "wont_do",
+					lastRealMoveAt,
+					links,
 					actions: ["reopen", "open"],
 					updatedAt,
 				});
@@ -95,6 +118,7 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 					id: `todo:${t.id}`,
 					kind: "todo",
 					lane: "shipped",
+					scope,
 					title: t.text,
 					...(t.outcome ? { subtitle: t.outcome } : {}),
 					todoId: t.id,
@@ -105,6 +129,8 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 					status: "done",
 					disposition: "done",
 					...(commitHash ? { commit: { hash: shortSha(commitHash) } } : {}),
+					lastRealMoveAt: doneAt > 0 ? doneAt : null,
+					links,
 					actions: ["open", "reopen"],
 					updatedAt: doneAt,
 				});
@@ -131,6 +157,7 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 				id: `todo:${t.id}`,
 				kind: "todo",
 				lane: "your_review",
+				scope,
 				title: t.text,
 				...(t.next && !gate ? { subtitle: t.next } : {}),
 				todoId: t.id,
@@ -151,12 +178,14 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 								label: formatMotionLabel(t, line, activePrs, false),
 								at: updatedAt,
 								live: Boolean(line?.live),
-								activeTurns: idx.activeTurns.get(oid) ?? 0,
-								activeWorkers: idx.activeWorkers.get(oid) ?? 0,
+								activeTurns: 0,
+								activeWorkers: line?.live ? 1 : 0,
 								prs: activePrs,
 							},
 						}
 					: {}),
+				lastRealMoveAt,
+				links,
 				actions,
 				updatedAt,
 			});
@@ -168,6 +197,7 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 				id: `todo:${t.id}`,
 				kind: "todo",
 				lane: "pruned",
+				scope,
 				title: t.text,
 				...(t.next ? { subtitle: t.next } : {}),
 				todoId: t.id,
@@ -179,25 +209,28 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 				...(t.boundary ? { boundary: t.boundary } : {}),
 				...(t.someday ? { someday: true } : {}),
 				interiorReason: t.boundary === "interior" ? "quieted" : "someday",
-				actions: ["start", "open", "wont_do"],
+				lastRealMoveAt,
+				links,
+				actions: ["advance", "start", "open", "wont_do"],
 				updatedAt,
 			});
 			continue;
 		}
 
-		const ownerActive = (idx.activeTurns.get(oid) ?? 0) > 0 || (idx.activeWorkers.get(oid) ?? 0) > 0;
+		const dedicatedActive = hasDedicatedOwnerMotion(oid, idx, openByOwner);
 		const inMotion =
 			Boolean(line?.live) ||
 			activePrs.length > 0 ||
 			Boolean(t.pending) ||
-			(t.status === "active" && ((t.touched ?? 0) >= now - decayMs || ownerActive));
+			(t.status === "active" && ((t.touched ?? 0) >= now - decayMs || dedicatedActive));
 
 		queued.push({
 			id: `todo:${t.id}`,
 			kind: "todo",
 			lane: "queued",
+			scope,
 			title: t.text,
-			subtitle: inMotion ? formatMotionLabel(t, line, activePrs, ownerActive) : t.next,
+			subtitle: inMotion ? formatMotionLabel(t, line, activePrs, dedicatedActive) : t.next,
 			todoId: t.id,
 			roomId,
 			roomTitle: title,
@@ -212,17 +245,19 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 			...(inMotion
 				? {
 						motion: {
-							state: line?.live ? line.state : activePrs[0]?.phase ?? "active",
-							label: formatMotionLabel(t, line, activePrs, ownerActive),
+							state: line?.live ? line.state : activePrs[0]?.phase ?? (dedicatedActive ? "working" : "active"),
+							label: formatMotionLabel(t, line, activePrs, dedicatedActive),
 							at: updatedAt,
-							live: Boolean(line?.live) || ownerActive,
-							activeTurns: idx.activeTurns.get(oid) ?? 0,
-							activeWorkers: idx.activeWorkers.get(oid) ?? 0,
+							live: Boolean(line?.live) || dedicatedActive || Boolean(t.pending),
+							activeTurns: dedicatedActive ? (idx.activeTurns.get(oid) ?? 0) : 0,
+							activeWorkers: (dedicatedActive ? (idx.activeWorkers.get(oid) ?? 0) : 0) + (line?.live ? 1 : 0),
 							...(activePrs.length ? { prs: activePrs } : {}),
 						},
 					}
 				: {}),
-			actions: [...(t.status !== "active" ? (["start"] as const) : []), "done", "wont_do", "open"],
+			lastRealMoveAt,
+			links,
+			actions: ["advance", ...(t.status !== "active" ? (["start"] as const) : []), "done", "wont_do", "open"],
 			updatedAt,
 		});
 	}
@@ -238,12 +273,15 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 			id: `commit:${short}`,
 			kind: "commit",
 			lane: "shipped",
+			scope: roomScope,
 			title: c.subject,
 			subtitle: c.repo ? `${c.repo} · ${short}` : short,
 			...(c.todoId ? { todoId: c.todoId } : {}),
 			roomId,
 			roomTitle: title,
 			commit: { hash: short, ...(c.repo ? { repo: c.repo } : {}) },
+			lastRealMoveAt: c.at,
+			links: buildCardLinks({ todoId: c.todoId, roomId, roomTitle: title, rootId: idx.rootId }),
 			actions: ["open"],
 			updatedAt: c.at,
 		});
@@ -261,6 +299,7 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 			id: `job:${j.id ?? endAt}`,
 			kind: "job",
 			lane: "shipped",
+			scope: roomScope,
 			title: j.name || j.brief || j.id || "Completed job",
 			...(j.result ? { subtitle: String(j.result).slice(0, 140) } : {}),
 			...(j.todo ? { todoId: j.todo } : {}),
@@ -268,6 +307,15 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 			roomTitle: title,
 			...(fromId !== undefined ? { ownerId: fromId, ownerLabel: idx.titles.get(fromId) } : {}),
 			...(j.id ? { jobId: j.id } : {}),
+			lastRealMoveAt: endAt,
+			links: buildCardLinks({
+				todoId: j.todo,
+				ownerId: fromId,
+				ownerLabel: fromId !== undefined ? idx.titles.get(fromId) : undefined,
+				roomId,
+				roomTitle: title,
+				rootId: idx.rootId,
+			}),
 			actions: ["open"],
 			updatedAt: endAt,
 		});
@@ -284,6 +332,7 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 			id: cid,
 			kind: "deliverable",
 			lane: "your_review",
+			scope: roomScope,
 			title: a.title,
 			subtitle: a.path,
 			roomId,
@@ -291,6 +340,17 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 			ownerId: a.id,
 			ownerLabel: a.title,
 			review: { kind: "artifact", summary: a.path, at, path: a.path, artifactId: a.id },
+			lastRealMoveAt: at,
+			links: buildCardLinks({
+				ownerId: a.id,
+				ownerLabel: a.title,
+				roomId,
+				roomTitle: title,
+				artifactId: a.id,
+				artifactTitle: a.title,
+				path: a.path,
+				rootId: idx.rootId,
+			}),
 			actions: ["dismiss_review", "open"],
 			updatedAt: at,
 		});
@@ -302,6 +362,20 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 	pruned.sort((a, b) => b.updatedAt - a.updatedAt);
 
 	const cappedShipped = shipped.slice(0, MAX_ROOM_SHIPPED);
+	const goal = projectRoomGoal({
+		roomId,
+		input,
+		idx,
+		byId,
+		live,
+		openByOwner,
+		now,
+		decayMs,
+		reviewWindowMs,
+		stallMs: input.stallMs,
+		jobs: input.jobs,
+		commits: input.commits,
+	});
 
 	return {
 		version: 1,
@@ -309,12 +383,14 @@ export function projectRoomBoundary(input: RoomBoundaryInput): RoomBoundarySnaps
 		room: {
 			id: roomId,
 			title,
+			scope: roomScope,
 			ancestors,
 			memberCount: members.size,
 			activeTurns,
 			activeWorkers,
 			toposHash: `#topos/room/${roomId}`,
 		},
+		...(goal ? { goal } : {}),
 		counts: {
 			shipped: cappedShipped.length,
 			your_review: your_review.length,

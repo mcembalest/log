@@ -29,6 +29,7 @@ import { normalizeTodoPrs, projectTodoPrs, shortSha, type PrProjection, type Tod
 export type TodoStatus = "pending" | "active" | "done";
 export type TodoDisposition = "done" | "wont_do";
 export type TodoBoundary = "pinned" | "interior";
+export type TodoScope = "goal" | "system";
 export type TodoWho = "max" | "log";
 export type TodoOwner = "main" | number;
 export type TodoSpan = [number, number | null];
@@ -41,6 +42,7 @@ export type TodoItem = {
 	status: TodoStatus;
 	disposition?: TodoDisposition;
 	boundary?: TodoBoundary;
+	scope?: TodoScope;
 	reviewDismissedAt?: number;
 	parent?: string;
 	next?: string;
@@ -79,6 +81,7 @@ export type TodoInput = {
 	status: TodoStatus;
 	disposition?: TodoDisposition | null;
 	boundary?: TodoBoundary | null;
+	scope?: TodoScope | null;
 	reviewDismissedAt?: number | null;
 	parent?: string | null;
 	next?: string | null;
@@ -209,6 +212,9 @@ export const merge = (old: TodoItem[], incoming: TodoInput[], now = Date.now(), 
 					: t.boundary === null
 						? undefined
 						: prev?.boundary;
+		const scope: TodoScope | undefined =
+			t.scope === "goal" || t.scope === "system" ? t.scope : t.scope === null ? undefined : prev?.scope;
+		if (scope) item.scope = scope;
 		// Someday: kept on the list, folded under Quiet, off the weekly review's "keep" pile.
 		// Priority (a star user taps in the modal): kept while open; starred items are never parked, so priority wins over someday.
 		// Omitted, it is carried from prev (the model rewriting the list must not drop the user's star); false clears; an explicit someday without priority parks it.
@@ -558,7 +564,7 @@ export const strayCopy = (conversationId: ConversationId, items: readonly { id?:
 export const strayGates = (conversationId: ConversationId, items: readonly Record<string, unknown>[] | undefined): string[] =>
 	!privatePlan(conversationId) ? [] : (items ?? []).filter((t) => String(t?.gate ?? "").trim() || t?.who === "max").map((t) => String(t?.id ?? t?.text ?? ""));
 
-const SHOWN: readonly (keyof TodoItem)[] = ["owner", "text", "status", "disposition", "boundary", "parent", "next", "worker", "gate", "choices", "outcome", "detail", "who", "due", "someday", "priority", "review", "reviewed", "cap", "waits", "retry", "prs"];
+const SHOWN: readonly (keyof TodoItem)[] = ["owner", "text", "status", "disposition", "boundary", "scope", "parent", "next", "worker", "gate", "choices", "outcome", "detail", "who", "due", "someday", "priority", "review", "reviewed", "cap", "waits", "retry", "prs"];
 export const same = (a: TodoItem | undefined, b: TodoItem | undefined): boolean =>
 	(!a && !b) || (!!a && !!b && SHOWN.every((k) => JSON.stringify(a[k] ?? null) === JSON.stringify(b[k] ?? null)));
 
@@ -599,6 +605,7 @@ export {
 	applyBoundaryAction,
 	DEFAULT_MOTION_DECAY_MS,
 	DEFAULT_REVIEW_WINDOW_MS,
+	DEFAULT_STALL_MS,
 	projectGlobalBoundary,
 	projectRoomBoundary,
 	type ApplyBoundaryActionResult,
@@ -609,6 +616,11 @@ export {
 	type BoundaryCardKind,
 	type BoundaryCommitInput,
 	type BoundaryDispatch,
+	type BoundaryGoal,
+	type BoundaryGoalSource,
+	type BoundaryGoalStatus,
+	type BoundaryJumpLink,
+	type BoundaryJumpLinkKind,
 	type BoundaryLane,
 	type BoundaryObserveInput,
 	type BoundaryRoomInput,

@@ -508,4 +508,279 @@ test("merge() preserves disposition, boundary, and reviewDismissedAt without bum
 	assert.equal(reopened[0].status, "pending");
 	assert.equal(reopened[0].disposition, undefined);
 	assert.equal(DEFAULT_REVIEW_WINDOW_MS, 48 * HOUR);
+
+	// scope is preserved when omitted and cleared on explicit null
+	const scoped = merge([], [{ id: "t3", text: "Core goal", status: "active", scope: "goal" }], NOW);
+	assert.equal(scoped[0].scope, "goal");
+	const kept = merge(scoped, [{ id: "t3", text: "Core goal", status: "active" }], NOW + HOUR);
+	assert.equal(kept[0].scope, "goal");
+	const cleared = merge(kept, [{ id: "t3", text: "Core goal", status: "active", scope: null }], NOW + 2 * HOUR);
+	assert.equal(cleared[0].scope, undefined);
+});
+
+test("Goal Engine: false-positive ownerActive spam is suppressed for shared Main/organ threads, while todo-scoped and dedicated project motion surfaces", () => {
+	const rooms = [
+		{ id: 100, title: "Log room", room: 1 },
+		{ id: 200, title: "Research", room: 1 },
+		{ id: 210, title: "Leibnix", room: 200 },
+	];
+	const artifacts = [
+		{ id: 101, title: "UI", room: 100, type: "markdown" },
+		{ id: 102, title: "Log", room: 100, type: "markdown" },
+		{ id: 211, title: "Leibnix memo", room: 210, type: "markdown", updatedAt: NOW - 4 * DAY },
+	];
+	const todos: TodoItem[] = [
+		// Untouched todos owned by Main (1) and UI (101) — must NOT enter in_motion when Main/UI are busy!
+		{ id: "tidy-places", text: "Reorganize places", status: "active", owner: "main", touched: NOW - 3 * DAY },
+		{ id: "ui-coherence", text: "Daily UI sweep", status: "active", owner: 101, touched: NOW - 2 * DAY },
+		{ id: "num-records", text: "Clickable numbers", status: "active", owner: 101, touched: NOW - 5 * DAY },
+		// System todo with a real todo-scoped live worker -> DOES enter in_motion
+		{ id: "fix-log", text: "Clean repo", status: "active", owner: 102, touched: NOW - 4 * DAY },
+		// Dedicated single-todo project room (Leibnix 210) running -> DOES enter in_motion
+		{ id: "leibnix", text: "Leibnix OS experiments", status: "active", owner: 210, touched: NOW - 4 * DAY },
+	];
+	const live: Record<string, LiveLine> = {
+		"fix-log": { live: true, state: "running", doing: "Running typecheck", at: NOW - 60_000 },
+	};
+	const observe = {
+		threads: [
+			{ id: 1, title: "Main", state: "placed" },
+			{ id: 101, title: "UI", state: "placed" },
+			{ id: 102, title: "Log", state: "placed" },
+			{ id: 210, title: "Leibnix", state: "placed" },
+		],
+		workers: [{ id: "w-ui", owner: 101, outcome: "running", ageMs: 10_000 }],
+	};
+
+	const snap = projectGlobalBoundary({
+		todos,
+		live,
+		observe,
+		rooms,
+		artifacts,
+		systemRoomIds: [100],
+		now: NOW,
+	});
+
+	const motionIds = snap.lanes.in_motion.map((c) => c.todoId).filter(Boolean);
+	assert.ok(!motionIds.includes("tidy-places"), "busy Main must not falsely mark untouched Main todos in_motion");
+	assert.ok(!motionIds.includes("ui-coherence"), "busy UI organ must not falsely mark untouched UI todos in_motion");
+	assert.ok(!motionIds.includes("num-records"), "busy UI organ must not falsely mark untouched UI todos in_motion");
+	assert.ok(motionIds.includes("fix-log"), "todo-scoped live worker keeps todo in_motion");
+	assert.ok(motionIds.includes("leibnix"), "dedicated single-todo project room keeps todo in_motion");
+
+	for (const c of snap.lanes.in_motion) {
+		assert.notEqual(c.motion?.label, "Owner thread active");
+	}
+
+	// Verify scope classification: Log room + plumbing ids are "system", Leibnix is "goal"
+	const byCardId = new Map([...snap.lanes.in_motion, ...snap.lanes.interior].map((c) => [c.todoId, c]));
+	assert.equal(byCardId.get("tidy-places")?.scope, "system");
+	assert.equal(byCardId.get("ui-coherence")?.scope, "system");
+	assert.equal(byCardId.get("fix-log")?.scope, "system");
+	assert.equal(byCardId.get("leibnix")?.scope, "goal");
+	assert.ok(snap.counts.system >= 4);
+
+	// Room Kanban also suppresses false ownerActive inMotion on shared organ rooms
+	const logRoomSnap = projectRoomBoundary({
+		roomId: 100,
+		todos,
+		live,
+		observe,
+		rooms,
+		artifacts,
+		systemRoomIds: [100],
+		now: NOW,
+	});
+	assert.ok(logRoomSnap);
+	assert.equal(logRoomSnap.room.scope, "system");
+	const uiCard = logRoomSnap.lanes.queued.find((c) => c.todoId === "ui-coherence");
+	assert.equal(uiCard?.inMotion, false);
+	const fixCard = logRoomSnap.lanes.queued.find((c) => c.todoId === "fix-log");
+	assert.equal(fixCard?.inMotion, true);
+});
+
+test("Goal Engine: synthesizes first-class Goals from goals/index + active project rooms + goal todos with honest movement, links, and 1-tap advance", () => {
+	const rooms = [
+		{ id: 100, title: "Log room", room: 1 },
+		{ id: 200, title: "Research", room: 1 },
+		{ id: 210, title: "Codemode", room: 200 },
+		{ id: 211, title: "Context Allocation", room: 210 }, // Depth 3 sub-room rolls up into Codemode
+		{ id: 220, title: "Leibnix", room: 200 },
+		{ id: 300, title: "Music Videos", room: 1 },
+		{ id: 310, title: "Graceland", room: 300 },
+	];
+	const artifacts = [
+		{ id: 102, title: "Log", room: 100, type: "markdown", path: "~/Artifacts/Log/Log.md", updatedAt: NOW - 2 * HOUR },
+		{ id: 212, title: "Paper Draft", room: 210, type: "markdown", path: "~/Code/cm/paper.md", updatedAt: NOW - HOUR },
+		{ id: 221, title: "Leibnix memo", room: 220, type: "markdown", path: "~/Artifacts/Research/Leibnix.md", updatedAt: NOW - 5 * DAY },
+		{ id: 311, title: "Track 5", room: 310, type: "markdown", updatedAt: NOW - 30 * 60_000 },
+	];
+	const sheaf = {
+		root: 1,
+		nodes: [
+			{ id: 1, title: "Main", home: null, room: true, state: "working", lastAt: NOW - 10_000 },
+			{ id: 100, title: "Log room", home: 1, room: true, state: "idle", lastAt: NOW - HOUR },
+			{ id: 200, title: "Research", home: 1, room: true, state: "idle", lastAt: NOW - HOUR },
+			{ id: 210, title: "Codemode", home: 200, room: true, state: "idle", turnCount: 120, lastAt: NOW - HOUR },
+			{ id: 211, title: "Context Allocation", home: 210, room: true, state: "idle", turnCount: 7, lastAt: NOW - 2 * HOUR },
+			{ id: 220, title: "Leibnix", home: 200, room: true, state: "idle", turnCount: 25, lastAt: NOW - 5 * DAY },
+			{ id: 300, title: "Music Videos", home: 1, room: true, state: "idle", lastAt: NOW - 30 * 60_000 },
+			{ id: 310, title: "Graceland", home: 300, room: true, state: "idle", turnCount: 80, lastAt: NOW - 30 * 60_000 },
+		],
+	};
+	const goalsMarkdown = [
+		"# Goals",
+		"",
+		"- **Log: Personal log and design** (artifact 102).",
+		"  - **Log lives primarily as a design, not a codebase**.",
+		"- **Austrian citizenship** — life goal. Todo: austria.",
+		"- **Leibnix: the best possible OS** — tailor the OS for any job.",
+		"- **Start a newspaper called The Charitable Reader** — life goal, no details yet.",
+	].join("\n");
+
+	const todos: TodoItem[] = [
+		{
+			id: "austria",
+			text: "Austrian citizenship: make real progress",
+			status: "pending",
+			owner: "main",
+			gate: "Tap Ready when you have 10 minutes",
+			choices: ["Ready now", "Later"],
+			gateAt: NOW - 3 * DAY,
+			touched: NOW - 3 * DAY,
+		},
+		{
+			id: "leibnix",
+			text: "Leibnix OS experiments",
+			status: "active",
+			owner: 220,
+			next: "Run 500-crash benchmark in cel 1.111",
+			touched: NOW - 5 * DAY,
+		},
+		{
+			id: "bitb-s1",
+			text: "The Boy in the Bubble v4, ready for Max's feedback",
+			status: "active",
+			owner: 300,
+			next: "Watch v4 and steer",
+			touched: NOW - 4 * DAY,
+		},
+		{
+			id: "fix-log-ts",
+			text: "Pay down TS debt",
+			status: "active",
+			owner: 102,
+			touched: NOW - 3 * DAY,
+		},
+	];
+
+	const snap = projectGlobalBoundary({
+		todos,
+		rooms,
+		artifacts,
+		sheaf,
+		goalsMarkdown,
+		systemRoomIds: [100],
+		now: NOW,
+	});
+
+	const byGoalId = new Map(snap.goals.map((g) => [g.id, g]));
+	// Depth-2 project rooms surface; Depth-3 sub-room & Depth-1 containers do not duplicate as separate goals
+	assert.ok(byGoalId.has("goal:room:210"), "Codemode Depth-2 room surfaces as a first-class Goal");
+	assert.ok(!byGoalId.has("goal:room:211"), "Depth-3 sub-room rolls up into Codemode");
+	assert.ok(!byGoalId.has("goal:room:200"), "Depth-1 container Research does not duplicate Codemode/Leibnix");
+	assert.ok(byGoalId.has("goal:room:220"), "Leibnix room merges with memory seed + leibnix todo");
+	assert.ok(byGoalId.has("goal:todo:austria"), "Austrian citizenship merges with austria todo");
+	assert.ok(byGoalId.has("goal:todo:bitb-s1"), "bitb-s1 surfaces as standalone goal");
+	assert.ok(byGoalId.has("goal:room:100"), "Log-as-design seeded from memory surfaces cleanly");
+	assert.ok(byGoalId.has("goal:mem:start-a-newspaper-called-the-charita"), "Memory-only life goal surfaces as someday");
+	assert.ok(!byGoalId.has("goal:todo:fix-log-ts"), "Internal system plumbing todo does not crowd Goals");
+
+	// Austria has open unparked gate -> needs_you, inline gate, advance disabledReason points to gate
+	const austriaGoal = byGoalId.get("goal:todo:austria")!;
+	assert.equal(austriaGoal.status, "needs_you");
+	assert.ok(austriaGoal.gate);
+	assert.equal(austriaGoal.nextMove.who, "max");
+	assert.ok(austriaGoal.advance.disabledReason);
+
+	// Codemode is in_motion with redundant jump links (thread, artifact, room_todos, room_topos)
+	const cmGoal = byGoalId.get("goal:room:210")!;
+	assert.equal(cmGoal.status, "in_motion");
+	assert.equal(cmGoal.primaryArtifactId, 212);
+	const cmLinkKinds = new Set(cmGoal.links.map((l) => l.kind));
+	assert.ok(cmLinkKinds.has("thread") && cmLinkKinds.has("artifact") && cmLinkKinds.has("room_todos") && cmLinkKinds.has("room_topos"));
+
+	// Leibnix is stalled (5d old) with concrete nextMove and 1-tap advance to room 220
+	const leibGoal = byGoalId.get("goal:room:220")!;
+	assert.equal(leibGoal.status, "stalled");
+	assert.equal(leibGoal.stalledDays, 5);
+	assert.equal(leibGoal.advance.target, 220);
+	assert.match(leibGoal.advance.prompt, /500-crash/);
+
+	// bitb-s1 does NOT borrow Graceland's Track 5 artifact or activity
+	const bitbGoal = byGoalId.get("goal:todo:bitb-s1")!;
+	assert.equal(bitbGoal.status, "ready_for_review");
+	assert.notEqual(bitbGoal.primaryArtifactId, 311);
+	assert.equal(bitbGoal.lastRealMoveAt, NOW - 4 * DAY);
+
+	// Room Kanban carries its goal header
+	const cmRoomSnap = projectRoomBoundary({
+		roomId: 210,
+		todos,
+		rooms,
+		artifacts,
+		sheaf,
+		goalsMarkdown,
+		systemRoomIds: [100],
+		now: NOW,
+	});
+	assert.equal(cmRoomSnap?.goal?.id, "goal:room:210");
+	assert.equal(cmRoomSnap?.goal?.advance.target, 210);
+});
+
+test("Direct-manipulation advance action handles both todo-backed and room-backed goals", () => {
+	const doc: TodosDoc = {
+		rev: 10,
+		items: [
+			{ id: "leibnix", text: "Leibnix OS experiments", status: "pending", owner: 220, someday: true, next: "Run Exp 1" },
+		],
+	};
+
+	// 1. Todo-backed advance activates todo, clears someday, and returns dispatch
+	const r1 = applyBoundaryAction(
+		doc,
+		{ action: "advance", id: "leibnix", goalId: "goal:room:220", roomId: 220 },
+		NOW,
+	);
+	assert.equal(r1.ok, true);
+	assert.equal(r1.changed, true);
+	assert.equal(r1.doc.items[0].status, "active");
+	assert.equal(r1.doc.items[0].someday, undefined);
+	assert.equal(r1.dispatch?.kind, "advance");
+	assert.equal(r1.dispatch?.target, 220);
+	assert.equal(r1.dispatch?.todoId, "leibnix");
+	assert.equal(r1.dispatch?.text, "Run Exp 1");
+
+	// 2. Room-backed goal advance (no todo) dispatches cleanly without mutating TodosDoc
+	const r2 = applyBoundaryAction(
+		r1.doc,
+		{ action: "advance", goalId: "goal:room:210", roomId: 210, target: 210, prompt: "Draft §3 of Codemode paper" },
+		NOW + 1000,
+	);
+	assert.equal(r2.ok, true);
+	assert.equal(r2.changed, false);
+	assert.equal(r2.dispatch?.kind, "advance");
+	assert.equal(r2.dispatch?.target, 210);
+	assert.equal(r2.dispatch?.goalId, "goal:room:210");
+	assert.equal(r2.dispatch?.text, "Draft §3 of Codemode paper");
+
+	// 3. Personal quick_add defaults to scope: "goal"
+	const r3 = applyBoundaryAction(
+		r2.doc,
+		{ action: "quick_add", text: "Call embassy about apostille", kind: "personal" },
+		NOW + 2000,
+	);
+	assert.equal(r3.ok, true);
+	assert.equal(r3.doc.items.find((t) => t.id === r3.todoId)?.scope, "goal");
 });
