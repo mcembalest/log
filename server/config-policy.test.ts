@@ -9,20 +9,37 @@ import { change, conf, SCHEMA, type Path } from "./config.ts";
 import { recent } from "./messages.ts";
 import { capHead, capTail } from "../harness/codemode.ts";
 import { verbatimBlock } from "../harness/compaction.ts";
+import { flagRetryMs } from "../artifacts/rooms.ts";
+import { pendingMs, prOverdueMs, staleMs } from "../todos/todos.ts";
 
 const OLD: Partial<Record<Path, number>> = {
 	"threads.verbatimMaxTokens": 4_000,
 	"threads.initialTurns": 24,
+	"threads.heldNoticeMin": 5,
+	"threads.acpIdleMin": 10,
+	"backup.retryGuardSec": 60,
+	"backup.agyRetryMin": 10,
 	"codemode.bashInlineBytes": 16_000,
 	"codemode.bashInlineLines": 400,
 	"codemode.readInlineBytes": 16_000,
+	"codemode.readInlineLines": 400,
 	"codemode.bashTimeoutSec": 300,
 	"codemode.sqlDefaultLimit": 200,
 	"codemode.llmMaxInputChars": 200_000,
+	"limits.todoMotionDecayHours": 6,
+	"limits.todoReviewWindowHours": 48,
+	"limits.todoStallHours": 48,
+	"limits.todoStaleMin": 30,
+	"limits.todoPendingMin": 30,
+	"limits.prOverdueHours": 6,
+	"limits.flagRetrySec": 120,
 	"memory.recallSnippetChars": 260,
 	"memory.recallClassifyFailLimit": 2,
 	"memory.recallCooldownMin": 15,
 	"memory.standingCapTokens": 6_000,
+	"system.writerJobWindowMin": 5,
+	"system.writerCommitWindowMin": 15,
+	"system.prSyncTtlMin": 15,
 };
 
 const withHome = (fn: (home: string) => void) => {
@@ -57,11 +74,26 @@ test("policy overrides take effect live", () =>
 		assert.equal(capTail(big).truncated, true); // 1000 lines > 400
 		assert.equal(capHead(big).truncated, true);
 
-		const set = { "threads.initialTurns": 5, "threads.verbatimMaxTokens": 32_000, "codemode.bashInlineLines": 2_000, "codemode.readInlineBytes": 1_000 };
+		const set = {
+			"threads.initialTurns": 5,
+			"threads.verbatimMaxTokens": 32_000,
+			"codemode.bashInlineLines": 2_000,
+			"codemode.readInlineBytes": 1_000,
+			"codemode.readInlineLines": 20,
+			"limits.todoStaleMin": 45,
+			"limits.todoPendingMin": 15,
+			"limits.prOverdueHours": 12,
+			"limits.flagRetrySec": 90,
+		};
 		change({ set }, "test", home);
 		for (const [p, v] of Object.entries(set)) assert.equal(conf(p as Path), v, p);
 		assert.equal(recent(msgs).messages.length, 5);
 		assert.ok(verbatimBlock(words).kept > before);
 		assert.equal(capTail(big).truncated, false);
 		assert.ok(Buffer.byteLength(capHead(big).text, "utf8") <= 1_000);
+		assert.ok(capHead(big, 100_000).text.split("\n").length <= 20);
+		assert.equal(staleMs(home), 45 * 60_000);
+		assert.equal(pendingMs(home), 15 * 60_000);
+		assert.equal(prOverdueMs(home), 12 * 3_600_000);
+		assert.equal(flagRetryMs(home), 90 * 1_000);
 	}));

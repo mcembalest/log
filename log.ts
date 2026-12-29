@@ -55,7 +55,7 @@ import { costHistory } from "./usage/costhistory.ts";
 import { claudeCodeCalls } from "./usage/claudecode.ts";
 import { costGates, WORKERS_THREAD } from "./usage/cost-items.ts";
 import { MAIN, ORGAN_THREADS, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
-import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, PENDING_MS, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoTool, todoView, withError, withPending, withPriority } from "./todos/todos.ts";
+import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, pendingMs, projectTodoPrs, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoTool, todoView, withError, withPending, withPriority, type TodoItem } from "./todos/todos.ts";
 import { applyBoundaryCommitOnDoc, boundaryView, type BoundaryCommitResult } from "./todos/boundary-http.ts";
 import { startPush } from "./server/push.ts";
 import { secrets } from "./server/secrets.ts";
@@ -801,15 +801,15 @@ const sweep = async () => {
 	}, ctx);
 	await prReconciler?.reconcile({ includeGithub: false });
 };
-// The user's taps the Todos thread left PENDING_MS without acting on turn into "not handled" (expirePending, todos.ts).
+// The user's taps the Todos thread left past limits.todoPendingMin without acting on turn into "not handled" (expirePending, todos.ts).
 const expire = () =>
 	todos.some((t) => t.pending) &&
 	root.commit(async (tx) => {
 		const doc = await tx.doc(Todos, root.id);
-		const r = expirePending(doc.items ?? []);
+		const r = expirePending(doc.items ?? [], Date.now(), pendingMs(home));
 		if (r.changed) doc.items = r.items;
 	}, ctx);
-setInterval(() => Promise.resolve(expire()).catch((e) => console.log("log: pending expiry failed", e)), Math.min(60_000, Math.max(1000, PENDING_MS / 3))).unref();
+setInterval(() => Promise.resolve(expire()).catch((e) => console.log("log: pending expiry failed", e)), Math.min(60_000, Math.max(1000, pendingMs(home) / 3))).unref();
 setTimeout(() => sweep().catch((e) => console.log("log: gate sweep failed", e)), 60_000).unref();
 setInterval(() => sweep().catch((e) => console.log("log: gate sweep failed", e)), 600_000).unref();
 
@@ -866,7 +866,22 @@ const configApi = configRoutes({
 		const m = set["threads.model"] === undefined ? undefined : resolveModelChoice(String(set["threads.model"]), { authPath, home });
 		return m && !m.ok ? m.error : notReady(set, authPath, (a) => hasKey(a === "personal" ? PERSONAL_KEY_ITEM : AP_KEY_ITEM), (a) => hasKey(a === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM), home);
 	},
-	effects: async (paths) => { const r = paths.includes("threads.model") ? await setModel(conf("threads.model", home)) : { ok: true as const }; if (!r.ok) throw new Error(r.error); broadcast({ type: "config" }); },
+	effects: async (paths) => {
+		const r = paths.includes("threads.model") ? await setModel(conf("threads.model", home)) : { ok: true as const };
+		if (!r.ok) throw new Error(r.error);
+		if (paths.some((p) => p.startsWith("limits.todo") || p === "limits.prOverdueHours")) invalidateBoundary?.();
+		broadcast({ type: "config" });
+	},
+	evidence: {
+		stalls: () => {
+			const now = Date.now();
+			const stallMs = conf("limits.todoStallHours", home) * 3_600_000;
+			const open = (todos as TodoItem[]).filter((t: TodoItem) => t.status !== "done" && !t.someday);
+			const stalledGoals = open.filter((t: TodoItem) => (t.scope ?? "goal") === "goal" && now - (t.touched ?? t.created ?? now) >= stallMs).length;
+			const overduePrs = open.reduce((n: number, t: TodoItem) => n + projectTodoPrs(t, now).filter((p) => p.overdue).length, 0);
+			return { openTodos: open.length, openGates: openGates(todos).length, stalledGoals, overduePrs };
+		},
+	},
 });
 await configApi.reconcileStartup().then((r) => !r.ok && console.log(`log: startup config reconciliation skipped (${r.stage}): ${r.error}`));
 const todoDetail = todoView({ todos: () => todos, messages: () => messages, threadMessages: (id) => artifacts.threadMessages(id ?? TODOS_THREAD), dbPath, jobs: () => jobStore.all() });
@@ -906,6 +921,7 @@ const todoWord = async (id, said, draft, { mark = true, note, idempotency }: any
 	return true;
 };
 const todoBoundary = boundaryView({
+	home,
 	root: root.id,
 	todos: () => todos,
 	dismissedReviews: () => dismissedReviews,
@@ -1371,16 +1387,16 @@ setInterval(() => {
 		);
 }, 5000).unref();
 // A message that waits too long (and two
-// copies of the 14:11 choice to 17:15, while the Session was dead): after HELD_MS in the inbox, the user is told once, with why.
-const HELD_MS = 5 * 60_000;
+// copies of the 14:11 choice to 17:15, while the Session was dead): after threads.heldNoticeMin in the inbox, the user is told once, with why.
 const heldTold = new Set();
 setInterval(() => {
 	const now = Date.now();
+	const heldMs = conf("threads.heldNoticeMin", home) * 60_000;
 	// Only while the chat is silent too: a long run that is working keeps its queue, as it should.
-	if ((healing && !held) || now - lastActivity < HELD_MS) return; // a hold keeps watching: the user hears by push
+	if ((healing && !held) || now - lastActivity < heldMs) return; // a hold keeps watching: the user hears by push
 	for (const item of inbox(viewValue)) {
 		const at = item.entry?.data?.at;
-		if (item.entry?.kind !== USER || !at || now - at < HELD_MS || heldTold.has(item.id)) continue;
+		if (item.entry?.kind !== USER || !at || now - at < heldMs || heldTold.has(item.id)) continue;
 		heldTold.add(item.id);
 		const t = item.entry.data.text ?? "";
 		const why = harness.failure

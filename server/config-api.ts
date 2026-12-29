@@ -27,6 +27,13 @@ import {
 } from "../web/src/lib/sidebar-config.ts";
 import { runSidebarAi, type SidebarAiComplete } from "./sidebar-ai.ts";
 import {
+	buildConfigEvidence,
+	buildPolicySummary,
+	recordViewportSample,
+	type EvidenceStallsInput,
+	type EvidenceUsageInput,
+} from "./config-evidence.ts";
+import {
 	applyConfig,
 	type ApplyOutcome,
 	type Ask,
@@ -66,6 +73,11 @@ type Options = {
 	instanceDefaultScheme?: string;
 	// Optional fast LLM completion callback for POST /api/sidebar/ai.
 	sidebarAiComplete?: SidebarAiComplete;
+	// Optional live evidence hooks for GET /api/config/evidence.
+	evidence?: {
+		usage?: (days: number) => EvidenceUsageInput | undefined;
+		stalls?: () => EvidenceStallsInput | undefined;
+	};
 };
 export type SyncStatus = {
 	desired: number;
@@ -125,6 +137,7 @@ export const configView = ({
 		}),
 		generations: log.slice(0, SHOWN),
 		watchers: allWatchers.map((w) => ({ id: w.id, thread: w.thread, title: threadTitle?.(w.thread), name: w.name, source: w.source, every: w.every, cap: w.cap, on: !w.paused, capped: w.paused === 2, last: w.last_run })),
+		policies: buildPolicySummary({ home, watchers: allWatchers, threadTitle }),
 		...(tree && { activity: buildActivitySnapshot({ home, tree: tree(), watchers: allWatchers }) }),
 	};
 };
@@ -412,6 +425,36 @@ export const configRoutes = (o: Options): ConfigHandler => {
 			if (!outcome.ok) return fail(outcome.error, 400);
 			res.setHeader("cache-control", "no-store");
 			return o.json(req, res, outcome), true;
+		}
+		if (url.pathname === "/api/config/evidence" && req.method === "GET") {
+			const rawDays = Number(url.searchParams.get("days") ?? "7");
+			const days = Number.isFinite(rawDays) && rawDays >= 1 ? Math.min(30, Math.round(rawDays)) : 7;
+			res.setHeader("cache-control", "no-store");
+			return (
+				o.json(
+					req,
+					res,
+					buildConfigEvidence({
+						home: o.home,
+						days,
+						usage: o.evidence?.usage?.(days),
+						stalls: o.evidence?.stalls?.(),
+					}),
+				),
+				true
+			);
+		}
+		if ((url.pathname === "/api/config/evidence/viewport" || url.pathname === "/api/config/evidence") && req.method === "POST") {
+			let payload: unknown;
+			try {
+				payload = JSON.parse(await o.body(req));
+			} catch (e) {
+				return fail(e instanceof Error ? e.message : String(e));
+			}
+			const recorded = recordViewportSample(o.home, payload);
+			if (!recorded.ok) return fail(recorded.error, 400);
+			res.setHeader("cache-control", "no-store");
+			return o.json(req, res, recorded), true;
 		}
 		if (url.pathname === "/api/config/file" && req.method === "GET") {
 			return o.json(req, res, exportConfig(o.home, { full: url.searchParams.get("all") === "1" })), true;

@@ -4,10 +4,11 @@
 // and every routine handoff uses whenBusy: "followUp" (never "steer").
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { conf } from "./config.ts";
 import {
-	DEFAULT_PR_OVERDUE_MS,
 	normalizeRepo,
 	prKey,
+	prOverdueMs,
 	prTransitionKey,
 	reconcilePrs,
 	type PrAction,
@@ -35,7 +36,6 @@ const execFileAsync = promisify(execFile);
 export const PR_INTENT_LISTENER_ID = 0;
 
 const GH_LIST_FIELDS = "number,headRefOid,headRefName,title,url,body,state,isDraft,mergeCommit,statusCheckRollup,reviewDecision,reviews,commits";
-const DEFAULT_GH_TTL_MS = 15 * 60_000;
 const DEFAULT_GH_MIN_FORCE_MS = 15_000;
 const DEFAULT_GH_TIMEOUT_MS = 8_000;
 const DEFAULT_GH_LIMIT = 30;
@@ -318,7 +318,7 @@ export interface GithubPrReader {
 }
 
 export const createGithubPrReader = ({
-	ttlMs = DEFAULT_GH_TTL_MS,
+	ttlMs = conf("system.prSyncTtlMin") * 60_000,
 	minForceMs = DEFAULT_GH_MIN_FORCE_MS,
 	timeoutMs = DEFAULT_GH_TIMEOUT_MS,
 	limit = DEFAULT_GH_LIMIT,
@@ -584,7 +584,7 @@ export const createPrReconciler = ({
 	defaultRepos = () => [],
 	repoSlugOf = (dir?: string) => gitOriginRepoSlug(dir),
 	now = Date.now,
-	overdueMs = DEFAULT_PR_OVERDUE_MS,
+	overdueMs = prOverdueMs(),
 	triageTarget,
 	log = (s: string) => console.log(s),
 }: {

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { closeSync, openSync, readSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
+import { conf } from "../server/config.ts";
 import { ROOT as CLAUDE_PROJECTS, readSession, sessionsSince } from "../usage/claudecode.ts";
 import { openStore } from "../workers/jobs.ts";
 import { dataRootOf, HARD_FLAGS, hardEnv, inWritable, repoGuard, sealed, stagedGit } from "../workers/safegit.ts";
@@ -16,9 +17,9 @@ import { dataRootOf, HARD_FLAGS, hardEnv, inWritable, repoGuard, sealed, stagedG
 //     write, so an unknown version in a repo is looked at again (RECHECK) and its writer filled in once one lands. In
 //     memory only: a restart in between leaves it unknown.
 // The job is the better answer (who typed it, not who committed it), so it is tried first.
-const JOB_WINDOW = 5 * 60_000;
-const COMMIT_WINDOW = 15 * 60_000;
-export const RECHECK = [15_000, 60_000, 3 * 60_000, COMMIT_WINDOW];
+const jobWindowMs = (home?: string): number => conf("system.writerJobWindowMin", home) * 60_000;
+const commitWindowMs = (home?: string): number => conf("system.writerCommitWindowMin", home) * 60_000;
+export const RECHECK = [15_000, 60_000, 3 * 60_000, 15 * 60_000];
 const WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const TAIL = 8 << 20;
 
@@ -68,7 +69,7 @@ export const jobWriter = (
 	mtime: number,
 	{ home, projects = process.env.REXCEL_CLAUDE_PROJECTS || CLAUDE_PROJECTS }: { home?: string; projects?: string },
 ): { kind: "job"; id: string; cel?: string } | undefined => {
-	const from = mtime - JOB_WINDOW;
+	const from = mtime - jobWindowMs(home);
 	const to = mtime + 5_000;
 	const jobs = (openStore(home).all() as JobLike[]).filter(
 		(j) => j.kind === "agent" && j.block && j.start && j.start <= to && (j.end ?? j.closed ?? Infinity) >= from,
@@ -110,10 +111,10 @@ const git = (path: string, mk: (rel: string, lit: string) => string[]): string |
 	}
 };
 
-export const commitWriter = (path: string, mtime: number, source: string): { kind: "commit"; hash: string } | undefined => {
+export const commitWriter = (path: string, mtime: number, source: string, home?: string): { kind: "commit"; hash: string } | undefined => {
 	const [hash, ct] = (git(path, (_rel, lit) => ["log", "-1", "--format=%H%x09%ct", "--", lit]) ?? "").trim().split("\t");
 	const at = Number(ct) * 1000;
-	if (!hash || !(at >= Math.floor(mtime / 1000) * 1000 && at <= mtime + COMMIT_WINDOW)) return undefined;
+	if (!hash || !(at >= Math.floor(mtime / 1000) * 1000 && at <= mtime + commitWindowMs(home))) return undefined;
 	return git(path, (rel) => ["show", `${hash}:${rel}`]) === source ? { kind: "commit", hash } : undefined;
 };
 
@@ -123,4 +124,4 @@ export const outsideWriter = (
 	mtime: number,
 	source: string,
 	opts: { home?: string; projects?: string },
-): OutsideWriter | undefined => jobWriter(path, mtime, opts) ?? commitWriter(path, mtime, source);
+): OutsideWriter | undefined => jobWriter(path, mtime, opts) ?? commitWriter(path, mtime, source, opts.home);

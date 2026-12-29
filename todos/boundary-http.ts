@@ -2,6 +2,7 @@
 // Composes existing canonical TodosDoc + liveLines + observe + sheaf with zero duplicate stores.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { SheafRoomNotFoundError } from "../explorer/sheaf-scope.ts";
+import { conf } from "../server/config.ts";
 import { taskTitle } from "../workers/sheet.ts";
 import {
 	applyBoundaryAction,
@@ -69,6 +70,10 @@ export type BoundaryHttpOptions = {
 		meta: { req: IncomingMessage; item?: TodoItem },
 	) => Promise<boolean>;
 	now?: () => number;
+	home?: string;
+	motionDecayMs?: () => number;
+	reviewWindowMs?: () => number;
+	stallMs?: () => number;
 	cacheTtlMs?: number;
 	staleMaxMs?: number;
 };
@@ -352,6 +357,10 @@ export function boundaryView(opts: BoundaryHttpOptions) {
 					: {}),
 		}));
 
+	const motionDecayMs = () => opts.motionDecayMs?.() ?? conf("limits.todoMotionDecayHours", opts.home) * 3_600_000;
+	const reviewWindowMs = () => opts.reviewWindowMs?.() ?? conf("limits.todoReviewWindowHours", opts.home) * 3_600_000;
+	const stallMs = () => opts.stallMs?.() ?? conf("limits.todoStallHours", opts.home) * 3_600_000;
+
 	const computeGlobal = (days: number): GlobalBoundarySnapshot => {
 		const now = nowFn();
 		const todos = opts.todos();
@@ -373,6 +382,9 @@ export function boundaryView(opts: BoundaryHttpOptions) {
 			...(goalsMarkdown !== undefined ? { goalsMarkdown } : {}),
 			...(systemRoomIds ? { systemRoomIds } : {}),
 			...(systemOwnerIds ? { systemOwnerIds } : {}),
+			motionDecayMs: motionDecayMs(),
+			reviewWindowMs: reviewWindowMs(),
+			stallMs: stallMs(),
 			rootId: opts.root,
 			now,
 		});
@@ -400,6 +412,9 @@ export function boundaryView(opts: BoundaryHttpOptions) {
 			...(goalsMarkdown !== undefined ? { goalsMarkdown } : {}),
 			...(systemRoomIds ? { systemRoomIds } : {}),
 			...(systemOwnerIds ? { systemOwnerIds } : {}),
+			motionDecayMs: motionDecayMs(),
+			reviewWindowMs: reviewWindowMs(),
+			stallMs: stallMs(),
 			jobs,
 			rootId: opts.root,
 			now,

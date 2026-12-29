@@ -24,10 +24,10 @@ export type FailoverPolicy = {
 	autoFailover: boolean;
 	switchAll: boolean;
 	cooldownMs: number;
+	retryGuardMs: number;
 };
 
 const HEALTH_STORE = "provider_health";
-const RETRY_GUARD_MS = 60_000;
 
 const HALT_PATTERNS: readonly RegExp[] = [
 	/\b(401|402|403)\b/,
@@ -119,7 +119,13 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 	const lastNotifyByProvider = new Map<string, number>();
 
 	const readPolicy = (): FailoverPolicy => {
-		return { chain: conf("backup.chain", home), autoFailover: conf("backup.on", home), switchAll: conf("backup.all", home), cooldownMs: conf("backup.cooldown", home) * 60_000 };
+		return {
+			chain: conf("backup.chain", home),
+			autoFailover: conf("backup.on", home),
+			switchAll: conf("backup.all", home),
+			cooldownMs: conf("backup.cooldown", home) * 60_000,
+			retryGuardMs: conf("backup.retryGuardSec", home) * 1_000,
+		};
 	};
 
 	const readHealthMap = (): Record<string, ProviderHealthEntry> => {
@@ -201,7 +207,7 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 
 		const at = clock();
 		const prevAt = lastFailoverByConv.get(conversationId) ?? 0;
-		if (at - prevAt < RETRY_GUARD_MS) return undefined;
+		if (at - prevAt < policy.retryGuardMs) return undefined;
 
 		const failedProvider = provider || opts.currentModel()?.provider || "";
 		if (!failedProvider) return undefined;

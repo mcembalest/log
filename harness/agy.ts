@@ -113,18 +113,18 @@ export const isExhaustion = (text: unknown) => {
 	const t = String(text);
 	return /individual quota reached|resource_exhausted/i.test(t) || (/\b429\b/.test(t) && /quota/i.test(t));
 };
-const RETRY_MS = 10 * 60_000;
 // An agy answer that says the quota is used up: one "exhausted" row per plan per reset window, with the reset time as
-// an absolute ms. Retries (same plan, same reset time, or within 10 min) return the existing row. Returns the row, or
-// undefined for any other text.
+// an absolute ms. Retries (same plan, same reset time, or within backup.agyRetryMin) return the existing row. Returns
+// the row, or undefined for any other text.
 export const recordExhausted = (home: string, text: unknown, at = Date.now()) => {
 	if (!isExhaustion(text)) return;
 	const ms = parseReset(text);
 	const plan = neonPlan(home);
 	const resetsAt = ms !== undefined ? at + ms : undefined;
+	const retryMs = conf("backup.agyRetryMin", home) * 60_000;
 	const prior = readQuota(home).findLast((r: any) => r.kind === "exhausted" && r.plan === plan);
 	if (prior) {
-		const sameWindow = resetsAt !== undefined && prior.resetsAt !== undefined ? Math.abs(resetsAt - prior.resetsAt) < RETRY_MS : at - prior.at < RETRY_MS || (resetsAt === undefined && prior.resetsAt > at);
+		const sameWindow = resetsAt !== undefined && prior.resetsAt !== undefined ? Math.abs(resetsAt - prior.resetsAt) < retryMs : at - prior.at < retryMs || (resetsAt === undefined && prior.resetsAt > at);
 		if (sameWindow) return prior;
 	}
 	try {

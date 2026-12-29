@@ -341,6 +341,7 @@ export const overdueOf = (items: TodoItem[], now = Date.now()): TodoItem[] =>
 // shown activity (an event, its start) in the last STALE_MS; otherwise the line reads "no worker · quiet <age>", the
 // age from the latest of the job's activity and the item's own (lastSeen).
 export const STALE_MS = 30 * 60_000;
+export const staleMs = (home?: string): number => conf("limits.todoStaleMin", home) * 60_000;
 const jobSeen = (j: JobRecord): number =>
 	Math.max(j.set ?? 0, j.start ?? 0, j.end ?? 0, j.closed ?? 0, ...(j.events ?? []).map((e) => e.at ?? 0), ...(j.runs ?? []).flatMap((r) => [r.start ?? 0, r.end ?? 0]));
 // shortModel("anthropic/claude-sonnet-5-5") -> "Sonnet": the model's family for a holdup line; a clean fallback otherwise.
@@ -389,7 +390,7 @@ export const liveLines = (
 			mine.findLast((x) => !x.closed && (x.outcome === "running" || x.outcome === "asking" || x.outcome === "blocked")) ??
 			mine.at(-1);
 		const last = mine.at(-1);
-		const fresh = !!j && !j.closed && now - jobSeen(j) < STALE_MS;
+		const fresh = !!j && !j.closed && now - jobSeen(j) < staleMs();
 		const at = Math.max(lastSeen(t), j ? jobSeen(j) : 0);
 		const stuck = j && !j.closed ? (j.stuck ?? opts.stuck?.(j.block)) : undefined;
 		const askingOrBlocked = !!j && isAskingOrBlocked(j, stuck);
@@ -427,6 +428,7 @@ export const liveLines = (
 const UNCHANGED_KEYS = ["gate", "status", "next", "text"] as const;
 const unchanged = (a: TodoItem, b: TodoItem): boolean => UNCHANGED_KEYS.every((k) => (a[k] ?? "") === (b[k] ?? ""));
 export const PENDING_MS = Number(process.env.REXCEL_PENDING_MS) || 30 * 60_000;
+export const pendingMs = (home?: string): number => Number(process.env.REXCEL_PENDING_MS) || conf("limits.todoPendingMin", home) * 60_000;
 // The list with id's pending set to { text, at } (a new tap replaces the last, and clears a "not handled"). Only a tap
 // counts: text that is not one of the todo's current choices (exact, trimmed; "Approve" when it has none, as the modal's
 // button) is talk, and leaves the item as it was.
@@ -456,7 +458,7 @@ export const withPriority = (
 	return { items: items.map((t) => (t.id === id ? item : t)), changed: true, prev, item, wasSomeday: !!prev.someday };
 };
 // Pending taps older than ms turn into unhandled ("not handled").
-export const expirePending = (items: TodoItem[], now = Date.now(), ms = PENDING_MS): { items: TodoItem[]; changed: boolean } => {
+export const expirePending = (items: TodoItem[], now = Date.now(), ms = pendingMs()): { items: TodoItem[]; changed: boolean } => {
 	let changed = false;
 	const next = items.map((t) => {
 		if (!t.pending || now - t.pending.at < ms) return t;
@@ -570,6 +572,7 @@ export const same = (a: TodoItem | undefined, b: TodoItem | undefined): boolean 
 
 export {
 	DEFAULT_PR_OVERDUE_MS,
+	prOverdueMs,
 	extractTodoIdsFromPr,
 	isActivePrObligation,
 	normalizeRepo,
