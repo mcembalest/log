@@ -432,4 +432,75 @@ describe("root visual identity", () => {
 			rmSync(home, { recursive: true, force: true });
 		}
 	});
+
+	test("continuous visual.geometry.* parameters resolve with sentinels, density-derived laneGap, CSS vars, and scheme validation", async () => {
+		// Defaults derive laneGap from density when sentinel -1 or omitted
+		const compact = resolveVisualIdentity({ "visual.density": "compact", "visual.geometry.laneGap": -1, "visual.geometry.minLaneW": 0 });
+		assert.deepEqual(compact.geometry, { minLaneW: 240, laneGap: 8, maxBoardW: 1440, maxChatW: 1600, railW: 76 });
+
+		const spacious = resolveVisualIdentity({ "visual.density": "spacious" });
+		assert.equal(spacious.geometry.laneGap, 16);
+
+		// Flush laneGap = 0 is honored (not treated as sentinel) and explicit overrides clamp to bounds
+		const custom = resolveVisualIdentity({
+			"visual.geometry.minLaneW": 280,
+			"visual.geometry.laneGap": 0,
+			"visual.geometry.maxBoardW": 1920,
+			"visual.geometry.maxChatW": 1200,
+			"visual.geometry.railW": 64,
+		});
+		assert.deepEqual(custom.geometry, { minLaneW: 280, laneGap: 0, maxBoardW: 1920, maxChatW: 1200, railW: 64 });
+
+		for (const scope of ["root", "surface", "host"] as const) {
+			const css = renderVisualCss(custom, { scope });
+			assert.ok(css.includes("--visual-min-lane-w:280px"), `${scope} missing min-lane-w`);
+			assert.ok(css.includes("--visual-lane-gap:0px"), `${scope} missing lane-gap`);
+			assert.ok(css.includes("--visual-max-board-w:1920px"), `${scope} missing max-board-w`);
+			assert.ok(css.includes("--visual-max-chat-w:1200px"), `${scope} missing max-chat-w`);
+			assert.ok(css.includes("--visual-rail-w:64px"), `${scope} missing rail-w`);
+		}
+
+		// Custom schemes support optional geometry and reject bad keys / out-of-range values
+		assert.equal(
+			visualSchemesProblem([{ id: "wide-deck", geometry: { minLaneW: 300, laneGap: 0, maxBoardW: 2000, railW: 80 } }]),
+			undefined,
+		);
+		assert.ok(visualSchemesProblem([{ id: "bad-geom-key", geometry: { unknown: 10 } }]));
+		assert.ok(visualSchemesProblem([{ id: "bad-geom-min", geometry: { minLaneW: 20 } }]));
+		assert.ok(visualSchemesProblem([{ id: "bad-geom-max", geometry: { laneGap: 100 } }]));
+
+		const parsedSchemes = parseVisualSchemes([{ id: "wide-deck", geometry: { minLaneW: 300, maxBoardW: 1800 } }]);
+		const fromScheme = resolveVisualIdentity({ "visual.preset": "wide-deck" }, parsedSchemes);
+		assert.equal(fromScheme.geometry.minLaneW, 300);
+		assert.equal(fromScheme.geometry.maxBoardW, 1800);
+		assert.equal(fromScheme.geometry.railW, 76);
+
+		// End-to-end config route persistence & /api/visual/tokens.json exposure
+		const home = mkdtempSync(join(tmpdir(), "log-visual-geometry-"));
+		try {
+			const route = makeRoute(home);
+			const set = await runRoute(route, "POST", "/api/config", {
+				set: {
+					"visual.geometry.minLaneW": 272,
+					"visual.geometry.laneGap": 0,
+					"visual.geometry.maxBoardW": 1680,
+					"visual.geometry.maxChatW": 1440,
+					"visual.geometry.railW": 68,
+				},
+			});
+			assert.equal(set.status, 200);
+			const j = JSON.parse((await runRoute(route, "GET", "/api/visual/tokens.json")).text);
+			assert.deepEqual(j.identity.geometry, { minLaneW: 272, laneGap: 0, maxBoardW: 1680, maxChatW: 1440, railW: 68 });
+			assert.ok(j.css.includes("--visual-min-lane-w:272px"));
+			assert.ok(j.hostCss.includes("--visual-rail-w:68px"));
+			assert.ok(j.hostCss.includes("--visual-lane-gap:0px"));
+
+			const bad = await runRoute(route, "POST", "/api/config", {
+				set: { "visual.geometry.railW": 999 },
+			});
+			assert.equal(bad.status, 400);
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
 });
