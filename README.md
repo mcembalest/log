@@ -20,7 +20,7 @@ Rooms can contain artifacts. Each room and artifact has a durable thread.
 
 Tailscale gives private network access. MCP gives authorized programmatic access to threads and tools. Pi Durable defines multithread history. Rex defines the multiplexer.
 
-Web and MCP are interfaces, not competing networks. Authenticated MCP runs over localhost or a private network transport. Rooms nest like directories, artifacts live as files (each with a dedicated thread), and workers run below threads.
+Web and MCP are interfaces, not competing networks. Authenticated MCP runs over localhost or a private network transport. Artifacts live in rooms as files live in directories; rooms are recursive as directories are, and workers run below threads.
 
 ## Quickstart
 
