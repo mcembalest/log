@@ -13,7 +13,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSyn
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyWorktree, isProtectedPath, type ScopeResult } from "./change-scope.ts";
-import { GENERATED_DOCS, matchesDocsInput } from "./docs/inputs.ts";
+import { DIAGRAM_ASSETS, GENERATED_DOCS, isPublicMarkdown, matchesDocsInput } from "./docs/inputs.ts";
 import { formatSummaryLine, readEvents, recordStage, summarizeTrace } from "./devloop-trace.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -41,11 +41,15 @@ export function classifyFastTrack(files: string[], changedLines: number): FastTr
 			return { eligible: false, kind: "mixed", reason: `protected path requires full review: ${f}` };
 		}
 	}
-	const docsOnly = files.every((f) => GENERATED_DOCS.includes(f) || matchesDocsInput(f));
-	if (docsOnly) return { eligible: true, kind: "docs" };
-	const webOnly = files.every((f) => f.startsWith("web/"));
+	// Being a reference-generation input does not make production code documentation.
+	// Keep the runtime check even when a source edit also changes generated docs.
+	const documentation = (f: string) => GENERATED_DOCS.includes(f) || DIAGRAM_ASSETS.includes(f) ||
+		isPublicMarkdown(f) || f === "scripts/build-docs.ts" || (f.startsWith("scripts/docs/") && matchesDocsInput(f));
+	const runtime = files.filter(f => !documentation(f));
+	if (!runtime.length) return { eligible: true, kind: "docs" };
+	const webOnly = runtime.every((f) => f.startsWith("web/"));
 	if (webOnly) return { eligible: true, kind: "web" };
-	const serverOnly = files.every((f) => !f.startsWith("web/"));
+	const serverOnly = runtime.every((f) => !f.startsWith("web/"));
 	if (serverOnly) return { eligible: true, kind: "server" };
 	return { eligible: true, kind: "mixed" };
 }
@@ -707,7 +711,7 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 	let previewMs: number | null = null;
 	let previewHint = `diff-only check in ${wtCheck.realWorktree} (no preview artifact generated)`;
 
-	if (cls.kind === "docs") {
+	if (cls.kind === "docs" || inspected.files.some(matchesDocsInput)) {
 		const tp = performance.now();
 		// Consume PR #110's immutable `--preview` receipt without mutating tracked `docs/index.html`.
 		const r = runCmd(process.execPath, ["scripts/build-docs.ts", "--preview"], wtCheck.realWorktree);
@@ -823,16 +827,18 @@ export function runFastPreviewAndCheck(worktreeDir: string, opts?: PreviewOption
 	}
 
 	const tc = performance.now();
-	let checkCmd: [string, string[], string];
-	if (cls.kind === "docs") {
-		// `--preview` already ran every build-docs.ts invariant without mutating tracked HTML; verify client/dev JS syntax.
-		checkCmd = ["node", ["--check", "scripts/docs/client.js"], wtCheck.realWorktree];
-	} else if (cls.kind === "web") {
-		checkCmd = [process.execPath, ["test", "src"], join(wtCheck.realWorktree, "web")];
-	} else {
-		checkCmd = [process.execPath, ["run", "check"], wtCheck.realWorktree];
+	const checks: [string, string[], string][] = [];
+	if (cls.kind === "docs" || hasPreviewArtifact) {
+		// `--preview` covers the build invariants; also verify client syntax.
+		checks.push(["node", ["--check", "scripts/docs/client.js"], wtCheck.realWorktree]);
 	}
-	const c = runCmd(checkCmd[0], checkCmd[1], checkCmd[2]);
+	if (cls.kind === "server" || cls.kind === "mixed") checks.push([process.execPath, ["run", "check"], wtCheck.realWorktree]);
+	if (cls.kind === "web" || cls.kind === "mixed") checks.push([process.execPath, ["test", "src"], join(wtCheck.realWorktree, "web")]);
+	let c: CmdResult = { status: 0, stdout: "", stderr: "" };
+	for (const [cmd, args, cwd] of checks) {
+		c = runCmd(cmd, args, cwd);
+		if (c.status !== 0) break;
+	}
 	const checkMs = Math.round(performance.now() - tc);
 	if (opts?.traceId) {
 		recordStage(opts.traceId, "check", {
