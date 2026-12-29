@@ -55,6 +55,9 @@ test("automatic context removes proven duplicate boilerplate while preserving ev
 	assert.match(harness, /```live HTML\/SVG\/JS/);
 	assert.match(harness, /--viz-1\.\.7/);
 	assert.match(harness, /onTheme/);
+	assert.match(harness, /ephemeral.*Qcards/i);
+	assert.match(harness, /Grant Sanderson/i);
+	assert.match(harness, /setPointerCapture/);
 
 	// bashCap keeps the 300s cap without duplicating rexcelText's --key / --heavy flags.
 	const wrap = (bashCap.wraps as any[])[0];
