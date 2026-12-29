@@ -210,6 +210,7 @@ function showPage(page) {
 	aside.append(source);
 	aside.scrollTop = 0;
 }
+let moduleFocus;
 function route() {
 	let id = location.hash.slice(1);
 	try { id = decodeURIComponent(id); } catch {}
@@ -219,6 +220,10 @@ function route() {
 	const target = records.has(path) ? (id === path ? view : document.getElementById(id) || view) : document.getElementById(id);
 	for (let n = target; n; n = n.parentElement) if (n.tagName === "DETAILS") n.open = true;
 	const page = target?.closest("section") || pages[0];
+	// A lazy declaration may not exist when the browser computes :target.
+	moduleFocus?.classList.remove("module-focus");
+	moduleFocus = page === view && target !== view ? target : undefined;
+	moduleFocus?.classList.add("module-focus");
 	showPage(page);
 	if (target && target !== page && page.contains(target)) target.scrollIntoView();
 	else window.scrollTo(0, 0);

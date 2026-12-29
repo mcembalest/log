@@ -985,5 +985,5 @@ p.fig-pins {
 .module-signature { display: block; padding: 12px; font: 13px/1.65 var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .module-member { padding: 0 0 12px 12px; border-left: 2px solid var(--line); }
 .module-view p { margin: 10px 0 0; color: var(--ink); }
-.module-view article:target, .module-member:target { background: var(--wash); }
+.module-view .module-focus { background: var(--wash); }
 .module-view [id] { scroll-margin-top: 76px; }

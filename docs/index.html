@@ -1049,7 +1049,7 @@ p.fig-pins {
 .module-signature { display: block; padding: 12px; font: 13px/1.65 var(--font-code); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink); }
 .module-member { padding: 0 0 12px 12px; border-left: 2px solid var(--line); }
 .module-view p { margin: 10px 0 0; color: var(--ink); }
-.module-view article:target, .module-member:target { background: var(--wash); }
+.module-view .module-focus { background: var(--wash); }
 .module-view [id] { scroll-margin-top: 76px; }
 .hljs-comment, .hljs-quote { color: color-mix(in oklab, #6a737d 82%, var(--ink)); font-style: italic; }
 .hljs-keyword, .hljs-selector-tag, .hljs-literal, .hljs-built_in, .hljs-doctag { color: color-mix(in oklab, #c2255c 82%, var(--ink)); }
@@ -7228,6 +7228,7 @@ function showPage(page) {
 	aside.append(source);
 	aside.scrollTop = 0;
 }
+let moduleFocus;
 function route() {
 	let id = location.hash.slice(1);
 	try { id = decodeURIComponent(id); } catch {}
@@ -7237,6 +7238,10 @@ function route() {
 	const target = records.has(path) ? (id === path ? view : document.getElementById(id) || view) : document.getElementById(id);
 	for (let n = target; n; n = n.parentElement) if (n.tagName === "DETAILS") n.open = true;
 	const page = target?.closest("section") || pages[0];
+	// A lazy declaration may not exist when the browser computes :target.
+	moduleFocus?.classList.remove("module-focus");
+	moduleFocus = page === view && target !== view ? target : undefined;
+	moduleFocus?.classList.add("module-focus");
 	showPage(page);
 	if (target && target !== page && page.contains(target)) target.scrollIntoView();
 	else window.scrollTo(0, 0);
