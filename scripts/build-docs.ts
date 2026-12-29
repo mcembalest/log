@@ -5,7 +5,7 @@
 // Every reference section is derived directly from live code so the docs never drift:
 //   - Settings Reference: `server/config.ts` (GROUPS, SCHEMA, PLUGIN_OPTIONS)
 //   - Models & Workers:   `harness/model-catalog.ts` (MODELS, WORKER_MODELS)
-//   - Module Reference:   leading docstrings (`// ...`) and exported symbols across the core directories
+//   - Source index:       file paths across the documented source directories; no inferred API from comments
 //   - Thread diagram:     `web/src/components/teach/thread-map.svg`, compiled from thread-map.template.svg
 //   - Colors and fonts:   `scripts/docs/theme.ts`, for the page and both generated pictures; code colors from
 //                         web/src/index.css (`scripts/docs/highlight.ts`); icons from `scripts/docs/icons.ts`
@@ -100,6 +100,11 @@ const SUBSYSTEMS: { id: string; title: string; dir: string }[] = [
 		title: "Explorer & Topos",
 		dir: "explorer",
 	},
+	{
+		id: "ref",
+		title: "Files & Library",
+		dir: "ref",
+	},
 ];
 
 const EXCLUDE_FILES = new Set([
@@ -130,40 +135,17 @@ const sanitizeDoc = (raw: string): string => {
 		.replace(/\s+·\s+/g, ", ");
 };
 
-interface ModuleDoc {
-	path: string;
-	doc: string;
-	exports: string[];
-}
-
-const extractModule = (absPath: string): ModuleDoc | undefined => {
-	const rel = relative(ROOT, absPath);
-	if (EXCLUDE_FILES.has(rel) || rel.endsWith(".test.ts") || rel.endsWith(".test.mjs")) return undefined;
-	const src = readFileSync(absPath, "utf8");
-	// Read just the leading comment block before scanning for exports.
-	const docLines: string[] = [];
-	for (const match of src.matchAll(/^.*$/gm)) {
-		const line = match[0];
-		if (match.index === 0 && line.startsWith("#!")) continue;
-		if (line.startsWith("//")) docLines.push(line.replace(/^\/\/\s?/, ""));
-		else if (docLines.length || line.trim()) break;
-	}
-	const doc = sanitizeDoc(docLines.join("\n").trim());
-	if (!doc) return undefined;
-	const exports = [
-		...src.matchAll(/^export\s+(?:async\s+)?(?:const|function|class|type|interface)\s+([A-Za-z0-9_]+)/gm),
-	].map((m) => m[1]);
-	return { path: rel, doc, exports: [...new Set(exports)] };
-};
+interface ModuleDoc { path: string }
 
 const collectModules = (dir: string): ModuleDoc[] => {
 	const full = join(ROOT, dir);
 	if (!existsSync(full)) return [];
-	return readdirSync(full)
-		.filter((f) => /\.(ts|mjs)$/.test(f) && !f.endsWith(".test.ts"))
+	return readdirSync(full, { withFileTypes: true })
+		.filter((f) => f.isFile() && /\.(ts|mjs)$/.test(f.name) && !/\.test\.(ts|mjs)$/.test(f.name))
+		.map((f) => dir + "/" + f.name)
+		.filter((path) => !EXCLUDE_FILES.has(path))
 		.sort()
-		.map((f) => extractModule(join(full, f)))
-		.filter((x): x is ModuleDoc => Boolean(x));
+		.map((path) => ({ path }));
 };
 
 const repo = "https://github.com/mcembalest/log";
@@ -434,7 +416,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  <span id="view-pi-vs-durable"></span>
  ${teachFigure(teachFig.message, "message", repo, "Durable turn execution: recall, tools, mail, and streamed reply over log.sqlite.")}
  ${deepFig("What enters a turn from log.sqlite", teachFigure(teachFig.memory, "memory", repo, "Rows of log.sqlite assembled into each turn and updated by the thread."))}
- ${related(`<a href="#mod-memory">Memory &amp; Standing</a>`, `<a href="${repo}/tree/main/ref">Files and library</a>`)}`,
+ ${related(`<a href="#mod-memory">Memory &amp; Standing</a>`, `<a href="#mod-ref">Files and library</a>`)}`,
 		"docs/Log.md",
 	);
 	page(
@@ -536,13 +518,12 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
    ${heading(key, key)}
    <p>${inline(sanitizeDoc(f.help))}</p>
    <div class="meta">Type <code>${esc(f.type)}</code> Default <code>${esc(JSON.stringify(f.default))}</code>${"applies" in f && f.applies === "restart" ? " <strong>Restart required</strong>" : ""}</div>
-   ${
-			"options" in f
-				? `<div class="meta">Options ${Object.keys(f.options)
-						.map((o) => `<code>${esc(o)}</code>`)
-						.join(" ")}</div>`
-				: ""
-		}
+   ${"min" in f ? `<div class="meta">Range <code>${f.min}</code> to <code>${f.max}</code>${"unit" in f && f.unit ? ` <code>${esc(f.unit)}</code>` : ""}${"step" in f && f.step !== undefined ? ` (UI step <code>${f.step}</code>)` : ""}</div>` : ""}
+   ${f.type === "text" ? `<div class="meta">Maximum length <code>${"max" in f && f.max ? f.max : 500}</code>${"match" in f && f.match ? ` Pattern (non-empty) <code>${esc(String(f.match))}</code>` : ""}${"problem" in f ? ` <a href="${repo}/blob/main/server/config.ts">Custom validation</a>` : ""}</div>` : ""}
+   ${"options" in f ? `<dl class="meta">${Object.entries(f.options).map(([key, label]) => `<dt><code>${esc(key)}</code></dt><dd>${esc(String(label))}</dd>`).join("")}</dl>` : ""}
+   ${f.type === "list" ? `<div class="meta">${"ordered" in f && f.ordered ? "Ordered" : "Schema order"}; unique choices</div>` : ""}
+   ${f.type === "ids" ? '<div class="meta">Positive integer IDs; deduplicated and sorted</div>' : ""}
+   ${f.type === "time" ? '<div class="meta">24-hour time <code>HH:MM</code></div>' : ""}
    </article>`,
 					)
 					.join("\n"),
@@ -552,8 +533,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	page(
 		modules,
 		"module-reference",
-		"Module reference",
-		`<p class="lead">${count} modules in ${systems.length} subsystems</p>
+		"Source index",
+		`<p class="lead">${count} source files in ${systems.length} subsystems</p>
  <div class="links">${systems.map((s) => `<a href="#mod-${s.id}">${esc(s.title)}<span>${s.modules.length} modules in <code>${esc(s.dir)}/</code></span></a>`).join("")}</div>`,
 	);
 	for (const s of systems) {
@@ -561,16 +542,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 			modules,
 			"mod-" + s.id,
 			s.title,
-			`<p class="lead">${s.modules.length} modules in <code>${esc(s.dir)}/</code></p>` +
-				s.modules
-					.map(
-						(m) => `<article>
-  ${heading(m.path, m.path)}
-  <p>${inline(m.doc).replace(/\n\n+/g, "</p><p>")}</p>
-  ${m.exports.length ? `<details><summary>Exports (${m.exports.length})</summary>${m.exports.map((e) => `<code>${esc(e)}</code>`).join(" ")}</details>` : ""}
-  ${source(m.path)}</article>`,
-					)
-					.join("\n"),
+			`<p class="lead">${s.modules.length} source files in <code>${esc(s.dir)}/</code></p>
+ <table data-group="source"><thead><tr><th>File</th><th>Source</th></tr></thead><tbody>${s.modules.map((m) => `<tr id="${esc(m.path)}"><td><code>${esc(m.path)}</code></td><td>${source(m.path)}</td></tr>`).join("")}</tbody></table>`,
 			s.dir,
 		);
 	}

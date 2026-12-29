@@ -34,6 +34,7 @@ export const WATCH_SPECS: readonly WatchSpec[] = [
 	{ dir: "todos", filter: /\.(ts|mjs)$/ },
 	{ dir: "usage", filter: /\.(ts|mjs)$/ },
 	{ dir: "explorer", filter: /\.(ts|mjs)$/ },
+	{ dir: "ref", filter: /\.(ts|mjs)$/ },
 	{ dir: "docs", filter: /\.md$/ },
 	{ dir: "scripts", filter: /^build-docs\.ts$/ },
 	{ dir: "scripts/docs", filter: /\.(ts|js|css)$/ },
