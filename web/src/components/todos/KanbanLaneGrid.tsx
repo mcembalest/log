@@ -34,11 +34,114 @@ type DragMeta = {
 
 const INTERACTIVE_SELECTOR = "a, input, textarea, select, [data-no-drag], button:not([data-kb-card-toggle])"
 
+export function MobileKanbanView<Id extends KanbanLaneId>({
+  mode,
+  ariaLabel,
+  lanes,
+  selectedId,
+  onSelect,
+  onInspect,
+  onGateChoice,
+  onTriage,
+  onAdvance,
+  onZoomRoom,
+  onOpenToposRoom,
+  onOpenInFiles,
+}: {
+  mode: "system" | "room"
+  ariaLabel: string
+  lanes: readonly (KanbanLaneColumn<Id> & { readonly mobileLabel: string })[]
+  selectedId: Id
+  onSelect: (id: Id) => void
+  onInspect?: (card: BoundaryCard) => void
+  onGateChoice: (card: BoundaryCard, choice: string) => Promise<BoundaryAck>
+  onTriage: (card: BoundaryCard, action: TriageAction) => Promise<boolean>
+  onAdvance?: (card: BoundaryCard) => Promise<AdvanceAck>
+  onZoomRoom?: (roomId: number) => void
+  onOpenToposRoom?: (roomId: number) => void
+  onOpenInFiles?: (targetId?: number) => void
+}) {
+  const active = lanes.find((l) => l.id === selectedId) ?? lanes[0]
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div
+        role="tablist"
+        aria-label={ariaLabel}
+        data-kb-mobile-tabs={mode}
+        className={cn(
+          "kb-mobile-tabs grid w-full gap-1 rounded-xl p-1",
+          lanes.length === 4 ? "grid-cols-4" : "grid-cols-3",
+        )}
+      >
+        {lanes.map((lane) => {
+          const selected = lane.id === active.id
+          return (
+            <button
+              key={lane.id}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              data-kb-mobile-tab={lane.id}
+              onClick={() => onSelect(lane.id)}
+              className={cn(
+                "kb-mobile-tab flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-[11px] font-medium transition-colors",
+                selected && "kb-mobile-tab-on",
+              )}
+            >
+              <span className="truncate">{lane.mobileLabel}</span>
+              <span className="kb-count shrink-0 tabular-nums">{lane.cards.length}</span>
+            </button>
+          )
+        })}
+      </div>
+
+      <section
+        aria-label={active.label}
+        data-kb-lane-col={active.id}
+        className="kb-lane flex min-w-0 flex-col gap-2.5 rounded-2xl p-3"
+      >
+        <header className="kb-lane-head flex items-center justify-between gap-2 px-1 pb-2">
+          <div className="flex items-center gap-2">
+            <span className={cn("kb-dot size-2 rounded-full", laneDotClass(active.tone))} />
+            <h3 className="text-[12.5px] font-semibold tracking-tight text-foreground/90">
+              {active.label}
+            </h3>
+          </div>
+          <span className="kb-count tabular-nums">{active.cards.length}</span>
+        </header>
+        {active.cards.length === 0 ? (
+          <div className="kb-empty rounded-xl px-3 py-8 text-center text-xs text-muted-foreground">
+            {active.empty}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {active.cards.map((card) => (
+              <BoundaryCardView
+                key={card.id}
+                card={card}
+                mode={mode}
+                onInspect={onInspect}
+                onGateChoice={onGateChoice}
+                onTriage={onTriage}
+                onAdvance={onAdvance}
+                onZoomRoom={onZoomRoom}
+                onOpenToposRoom={onOpenToposRoom}
+                onOpenInFiles={onOpenInFiles}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}
+
 export function KanbanLaneGrid<Id extends KanbanLaneId>({
   mode,
   cols,
   gridStyle,
   lanes,
+  onInspect,
   onGateChoice,
   onTriage,
   onAdvance,
@@ -50,6 +153,7 @@ export function KanbanLaneGrid<Id extends KanbanLaneId>({
   cols: number
   gridStyle: CSSProperties
   lanes: readonly KanbanLaneColumn<Id>[]
+  onInspect?: (card: BoundaryCard) => void
   onGateChoice: (card: BoundaryCard, choice: string) => Promise<BoundaryAck>
   onTriage: (card: BoundaryCard, action: TriageAction) => Promise<boolean>
   onAdvance?: (card: BoundaryCard) => Promise<AdvanceAck>
@@ -148,14 +252,14 @@ export function KanbanLaneGrid<Id extends KanbanLaneId>({
               data-kb-lane-col={lane.id}
               data-d2-drop-active={isDropTarget || undefined}
               className={cn(
-                "kb-lane flex min-w-0 flex-col gap-2 rounded-xl p-2.5 transition-[box-shadow,border-color,background-color] duration-150",
+                "kb-lane flex min-w-0 flex-col gap-2.5 rounded-2xl p-3 transition-[box-shadow,border-color,background-color] duration-150",
                 isDropTarget && "ring-2 ring-brand/70 bg-brand/[0.04]",
               )}
             >
-              <header className="kb-lane-head flex items-center justify-between gap-2 px-0.5 pb-1.5">
+              <header className="kb-lane-head flex items-center justify-between gap-2 px-1 pb-2">
                 <div className="flex min-w-0 items-center gap-2">
                   <span className={cn("kb-dot size-2 shrink-0 rounded-full", laneDotClass(lane.tone))} />
-                  <h3 className="truncate text-xs font-semibold tracking-wide text-foreground uppercase">
+                  <h3 className="truncate text-[12.5px] font-semibold tracking-tight text-foreground/90">
                     {lane.label}
                   </h3>
                 </div>
@@ -205,6 +309,7 @@ export function KanbanLaneGrid<Id extends KanbanLaneId>({
                         <BoundaryCardView
                           card={card}
                           mode={mode}
+                          onInspect={onInspect}
                           onGateChoice={onGateChoice}
                           onTriage={onTriage}
                           onAdvance={onAdvance}

@@ -815,3 +815,36 @@ test("Parked gate goal keeps max as nextMove owner, names parked gate in bottlen
 	assert.match(g.bottleneck ?? "", /Parked gate \(18d\): Birth certificate/);
 	assert.equal(g.advance.disabledReason, "Choose an option on the parked gate above");
 });
+
+test("Global boundary folds active descendant sub-rooms into surviving parent room motion", () => {
+	const snap = projectGlobalBoundary({
+		todos: [],
+		rooms: [
+			{ id: 300, title: "Graceland", home: 1 },
+			{ id: 301, title: "Track 1", home: 300 },
+			{ id: 302, title: "Track 2", home: 300 },
+			{ id: 400, title: "Research", home: 1 },
+			{ id: 401, title: "Codemode", home: 400 },
+		],
+		artifacts: [],
+		sheaf: {
+			nodes: [
+				{ id: 300, title: "Graceland", home: 1, room: true, lastAt: NOW - 10 * 60_000 },
+				{ id: 301, title: "Track 1", home: 300, room: true, lastAt: NOW - 5 * 60_000 },
+				{ id: 302, title: "Track 2", home: 300, room: true, lastAt: NOW - 8 * 60_000 },
+				// Research has no direct motion, only child Codemode does
+				{ id: 400, title: "Research", home: 1, room: true, lastAt: NOW - 48 * 3600_000 },
+				{ id: 401, title: "Codemode", home: 400, room: true, lastAt: NOW - 15 * 60_000 },
+			],
+		},
+		now: NOW,
+	});
+	const motionIds = snap.lanes.in_motion.map((c) => c.id);
+	assert.ok(motionIds.includes("room:300"), "surviving parent Graceland stays on global boundary");
+	assert.ok(!motionIds.includes("room:301"), "child Track 1 folds into Graceland");
+	assert.ok(!motionIds.includes("room:302"), "child Track 2 folds into Graceland");
+	assert.ok(!motionIds.includes("room:400"), "passive umbrella Research defers to Codemode");
+	assert.ok(motionIds.includes("room:401"), "active child Codemode surfaces when parent is quiet");
+	const graceland = snap.lanes.in_motion.find((c) => c.id === "room:300")!;
+	assert.match(graceland.subtitle ?? "", /2 active sub-rooms/);
+});

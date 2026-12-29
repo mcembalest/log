@@ -8,11 +8,13 @@ import { cn } from "@/lib/utils"
 export function QuickAddBar({
   rooms,
   fixedRoom,
+  autoFocus = false,
   onSubmit,
 }: {
   rooms: readonly BoundaryRoomOption[]
   /** When zoomed into a room (Slice 2), quick-add defaults and scopes directly to that room. */
   fixedRoom?: { id: number; title: string } | null
+  autoFocus?: boolean
   onSubmit: (payload: QuickAddPayload) => Promise<boolean>
 }) {
   const [text, setText] = useState("")
@@ -24,6 +26,10 @@ export function QuickAddBar({
   useEffect(() => {
     setTarget(fixedRoom ? `room:${fixedRoom.id}` : "personal")
   }, [fixedRoom?.id])
+
+  useEffect(() => {
+    if (autoFocus) inputRef.current?.focus()
+  }, [autoFocus])
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
