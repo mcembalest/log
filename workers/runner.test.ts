@@ -11,7 +11,7 @@ import { append, stateDb } from "../server/state.ts";
 import { readRun, unsettledRuns } from "../server/runs.ts";
 import { openStore } from "./jobs-store.ts";
 import { isJobWakeEvent, watchJobEvents, type JobEventsSpawn } from "./rex-events.ts";
-import { AP_KEY_ITEM, assertPinnedHost, claudeOpenCommand, CLAUDE_OPEN_SCRIPT, currentHostId, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, startSweep, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
+import { AP_KEY_ITEM, assertPinnedHost, claudeOpenCommand, CLAUDE_OPEN_SCRIPT, currentHostId, detachedBlockRequest, execRun, formatOsc7501, kickDependents, launchCommand, openRun, replyRun, schedulerMetrics, startSweep, waitingReason, depState, extractVerdict, parseStreamLine, startRun, stopRun, sweepRuns, waitRun } from "./runner.ts";
 import { detectWorkerOrphans, pgidAlive } from "./process-tree.ts";
 
 test("parseStreamLine: init, assistant tools/usage, result, and ignores non-JSON", () => {
@@ -1369,3 +1369,59 @@ test("startSweep: coalesces concurrent wake events without overlap and closes wa
 		handle.stop();
 	}
 });
+
+test("detachedBlockRequest: configures shell=none, login=false, zero quick-exit linger, and bounded idempotency key", () => {
+	const req = detachedBlockRequest("deploy: build/verify!", "/tmp/repo", ["env", "A=1", "bun", "run"], {
+		idempotencyKey: "run-20261229-000001-abcdef:run-0",
+	});
+	assert.deepEqual(req, {
+		flavor: "com.superlogical.terminal.shell",
+		label: "deploy  build verify",
+		idempotency_key: "run-20261229-000001-abcdef:run-0",
+		options: {
+			shell: "none",
+			login: false,
+			cwd: "/tmp/repo",
+			exit: { on_completion: true, quick_exit_threshold_ms: 0 },
+			command: ["env", "A=1", "bun", "run"],
+		},
+	});
+
+	const noKey = detachedBlockRequest("!!!", "/tmp", ["/usr/bin/true"]);
+	assert.equal(noKey.label, "job");
+	assert.equal("idempotency_key" in noKey, false);
+
+	const longKey = detachedBlockRequest("x", "/tmp", ["/usr/bin/true"], { idempotencyKey: "k".repeat(200) });
+	assert.equal(longKey.idempotency_key?.length, 128);
+});
+
+test("execRun: preserves initial queueMs on resumed runs instead of counting inter-turn idle time", async () => {
+	const home = mkdtempSync(join(tmpdir(), "runner-queuems-"));
+	try {
+		const store = openStore(home);
+		const oldSet = Date.now() - 3_600_000; // 1 hour earlier
+		store.write({
+			id: "run-20261229-000001-qms001",
+			runner: "structured",
+			kind: "shell",
+			name: "resumed-queuems",
+			cwd: home,
+			cmd: 'echo "DONE: resumed ok"',
+			formula: 'echo "DONE: resumed ok"',
+			outcome: "queued",
+			set: oldSet,
+			queueMs: 142,
+			logFile: join(home, "jobs", "run-20261229-000001-qms001.log"),
+			runs: [{ start: oldSet + 142, end: oldSet + 5_000, outcome: "DONE", result: "first run" }],
+			events: [],
+		});
+		const settled = await execRun("run-20261229-000001-qms001", home);
+		assert.equal(settled.outcome, "DONE");
+		assert.equal(settled.queueMs, 142, "must preserve initial queueMs rather than recomputing start - set");
+		const metrics = schedulerMetrics(home);
+		assert.equal(metrics.queueMs.byId["run-20261229-000001-qms001"], 142);
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
