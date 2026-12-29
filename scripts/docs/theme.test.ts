@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { parseVisualSchemes, visualSchemesProblem } from "../../web/src/lib/visual-tokens.ts";
+import { parseVisualSchemes, VISUAL_PRESETS, visualSchemesProblem } from "../../web/src/lib/visual-tokens.ts";
+import { codeLines, highlightJs, syntaxCss } from "./highlight.ts";
+import { iconCss } from "./icons.ts";
 import { compileHeadlineSvg, docsThemeCss, headlineTokens, PROFILE, profileProblem, standaloneTokens, type PublicationProfile } from "./theme.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -34,6 +36,7 @@ describe("publication profile", () => {
 			[/headline: extra\.light\.log is not a color/, (p) => { p.headline.extra.light.log = "url(https://example.com)"; }],
 			[/docs: fonts\.body is not a safe font stack/, (p) => { p.docs[0].fonts.body = "x</style>"; }],
 			[/docs: extra\.dark\.tint is missing/, (p) => { delete p.docs[0].extra.dark.tint; }],
+			[/docs-contrast: extra\.light\.card is missing/, (p) => { delete p.docs[1].extra.light.card; }],
 		];
 		for (const [want, edit] of cases) {
 			const p = copy();
@@ -41,6 +44,47 @@ describe("publication profile", () => {
 			assert.match(profileProblem(p) ?? "", want);
 			assert.throws(() => docsThemeCss(p), want);
 		}
+	});
+});
+
+describe("the docs wear the app's stock look", () => {
+	const index = read("web/src/index.css");
+	// The one rule of index.css with this selector that declares the token.
+	const token = (selector: string, name: string) => {
+		const values = [...index.matchAll(new RegExp(`^${selector.replace(/[.:]/g, "\\$&")} \\{\\n([^}]*)\\}`, "gm"))].flatMap((m) => [...m[1].matchAll(new RegExp(`^\\s*${name}: ([^;]+);`, "gm"))].map((d) => d[1]));
+		assert.equal(values.length, 1, `web/src/index.css: ${selector} ${name}`);
+		return values[0];
+	};
+
+	test("the primary scheme is web/src/index.css's own tokens, verbatim", () => {
+		const [primary] = PROFILE.docs;
+		for (const [mode, selector, brand] of [["light", ":root", "@theme"], ["dark", ".dark", ".dark"]] as const) {
+			const want = { surface: "--background", surface2: "--muted", fg: "--foreground", muted: "--muted-foreground", border: "--border", alert: "--destructive" } as const;
+			for (const [key, name] of Object.entries(want)) assert.equal(primary[mode][key as keyof typeof want], token(selector, name), `${mode} ${key} is ${name}`);
+			assert.equal(primary[mode].accent, token(brand, "--color-brand-text"), `${mode} accent`);
+			assert.equal(primary.extra[mode].card, token(selector, "--card"), `${mode} card`);
+		}
+		assert.equal(`${primary.radius! / 16}rem`, token(":root", "--radius"));
+	});
+
+	test("the secondary scheme is the built-in High-Contrast", () => {
+		for (const mode of ["light", "dark"] as const) assert.deepEqual(PROFILE.docs[1][mode], VISUAL_PRESETS["high-contrast"][mode]);
+	});
+
+	test("code takes index.css's syntax colors, light and dark, and keeps its exact text", () => {
+		const css = syntaxCss(index);
+		assert.equal(css.trim().split("\n").length, index.match(/^(?:\.dark )?\.hljs-/gm)!.length);
+		assert.ok(read("docs/index.html").includes(css));
+		assert.throws(() => syntaxCss(".hljs-string { color: #2b8a3e; }"), /no dark/);
+
+		const src = 'const n = await tools.read({ path: "a<b" }); // x\nreturn xs.map((x) => x.id > 0.6);';
+		const html = highlightJs(src);
+		for (const span of ['keyword">await', 'title function_">read', 'attr">path', 'string">&quot;a&lt;b&quot;', 'comment">// x', 'params">x', 'property">id', 'number">0.6'])
+			assert.ok(html.includes(`<span class="hljs-${span}</span>`), span);
+		const text = (h: string) => h.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+		assert.equal(text(html), src);
+		assert.equal(text(codeLines(html)), src);
+		assert.equal(codeLines(html).match(/class="ln"/g)!.length, 2);
 	});
 });
 
@@ -57,7 +101,7 @@ describe("docs CSS variables", () => {
 		] as const) {
 			const vars = css.get(selector)!;
 			const p = scheme[mode];
-			const want = { bg: p.surface, ink: p.fg, muted: p.muted, panel: p.surface2, line: p.border, accent: p.accent, tint: scheme.extra[mode].tint, alert: p.alert };
+			const want = { bg: p.surface, ink: p.fg, muted: p.muted, panel: p.surface2, line: p.border, accent: p.accent, tint: scheme.extra[mode].tint, card: scheme.extra[mode].card, alert: p.alert };
 			for (const [name, value] of Object.entries(want)) assert.equal(vars.get(`--${name}`), value, `${selector} --${name}`);
 			assert.equal(vars.get("color-scheme"), mode);
 		}
@@ -69,7 +113,7 @@ describe("docs CSS variables", () => {
 		const style = read("scripts/docs/style.css");
 		const theme = blocks(docsThemeCss()).get(":root")!;
 		for (const name of theme.keys()) if (name.startsWith("--")) assert.doesNotMatch(style, new RegExp(`^\\s*${name}:`, "m"));
-		const own = new Set([...style.matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]));
+		const own = new Set([...(iconCss() + style).matchAll(/^\s*(--[\w-]+):/gm)].map((m) => m[1]));
 		for (const [, name] of style.matchAll(/var\((--[\w-]+)/g)) assert.ok(theme.has(name) || own.has(name), `${name} is defined nowhere`);
 		assert.ok(read("docs/index.html").includes(docsThemeCss()));
 		assert.ok(read("docs/codemode-map.svg").includes(standaloneTokens()));

@@ -7,7 +7,8 @@
 //   - Models & Workers:   `harness/model-catalog.ts` (MODELS, WORKER_MODELS)
 //   - Module Reference:   leading docstrings (`// ...`) and exported symbols across the core directories
 //   - Thread diagram:     `web/src/components/teach/thread-map.svg`, compiled from thread-map.template.svg
-//   - Colors and fonts:   `scripts/docs/theme.ts`, for the page and both generated pictures
+//   - Colors and fonts:   `scripts/docs/theme.ts`, for the page and both generated pictures; code colors from
+//                         web/src/index.css (`scripts/docs/highlight.ts`); icons from `scripts/docs/icons.ts`
 //   - Capabilities:       `scripts/docs/capabilities.ts` (the #system-map table, each row grounded in live code)
 //   - Figures:            `scripts/docs/pilot.ts`: How Log works' graphs (web/src/components/teach/graphs.ts) through
 //                         teach/scene.ts for #system-map and the #architecture viewpoints, and synthetic Code Mode
@@ -49,6 +50,8 @@ const { CAPABILITIES, renderSystemMapTable, verifyCapabilities } = await import(
 const { CIRCUITS, circuitFigure, classifySpec, codemodeFigure, codemodeMapSvg, noMiddot, TEACH_FIGURES, teachFigure, verifyFigures, wholeFigure } = await import("./docs/pilot.ts");
 const { llmsProblems, renderLlms } = await import("./docs/llms.ts");
 const { GENERATED_DOCS } = await import("./docs/inputs.ts");
+const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts");
+const { icon, iconCss } = await import("./docs/icons.ts");
 const { compileHeadlineSvg, docsThemeCss } = await import("./docs/theme.ts");
 const OUT = join(ROOT, "docs", "index.html");
 const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
@@ -169,12 +172,12 @@ const svg = (source: string) => "data:image/svg+xml;base64," + Buffer.from(sourc
 const logo = svg(read("web/public/log.svg"));
 // Both compiled in memory, so a preview shows them without writing the checkout.
 const headlineSvg = () => compileHeadlineSvg(read(HEADLINE_TEMPLATE));
-const docsCss = () => docsThemeCss() + read("scripts/docs/style.css");
+const docsCss = () => docsThemeCss() + iconCss() + read("scripts/docs/style.css") + syntaxCss(read("web/src/index.css"));
 const inline = (text: string) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
-const block = (label: string, code: string) =>
-	`<div class="snippet"><div>${label}<button type="button" data-copy>Copy</button></div><pre><code>${esc(code.trim())}</code></pre></div>`;
+const block = (label: string, code: string, js = false) =>
+	`<div class="snippet"><div>${label}<button type="button" data-copy>Copy</button></div><pre><code>${js ? codeLines(highlightJs(code.trim())) : esc(code.trim())}</code></pre></div>`;
 const heading = (id: string, label: string) => `<h2 id="${id}"><a href="#${id}">${esc(label)}</a></h2>`;
-const source = (path: string) => `<a class="source" href="${repo}/blob/main/${esc(path)}">View source ↗</a>`;
+const source = (path: string) => `<a class="source ext" href="${repo}/blob/main/${esc(path)}">View source</a>`;
 // Related links, as a list (never a middot chain).
 const related = (...links: string[]) => `<ul class="related">${links.map((l) => `<li>${l}</li>`).join("")}</ul>`;
 // The figures each page draws, by id, so --check can prove every one is there once (verifyFigures).
@@ -430,7 +433,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 			circuitFig("fig-sys1", CIRCUITS.sys1) +
 			`<h3 id="classify">models.classify &amp; models.complete</h3>` +
 			circuitFig("fig-classify", classifySpec(example)) +
-			block(exampleFile, example) +
+			block(exampleFile, example, true) +
 			`<h3 id="codemode-recursive">Recursive sub-calls</h3>` +
 			circuitFig("fig-recursive", CIRCUITS.recursive) +
 			`<span id="codemode-live-wiring"></span><h3 id="codemode-pilot">Parsed from a script</h3>` +
@@ -544,8 +547,8 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 			(p, i) => `<section id="${p.id}" data-file="${p.file}"${i ? " hidden" : ""}>
  <div class="eyebrow">${p.group}</div><h1 tabindex="-1">${esc(p.title)}</h1>
  ${p.body}
- <footer>${i ? `<a href="#${pages[i - 1].id}">← ${esc(pages[i - 1].title)}</a>` : ""}
- ${pages[i + 1] ? `<a class="next" href="#${pages[i + 1].id}">${esc(pages[i + 1].title)} →</a>` : ""}</footer></section>`,
+ <footer>${i ? `<a href="#${pages[i - 1].id}">${icon("arrow-left")}${esc(pages[i - 1].title)}</a>` : ""}
+ ${pages[i + 1] ? `<a class="next" href="#${pages[i + 1].id}">${esc(pages[i + 1].title)}${icon("arrow-right")}</a>` : ""}</footer></section>`,
 		)
 		.join("\n");
 	return `<!doctype html>
@@ -557,11 +560,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 ${read("web/src/components/circuit-styles.css")}</style><noscript><style>main section[hidden] { display: block; } .fig-views { display: none; }</style></noscript></head>
 <body>
 <header><div class="wrap">
-<button id="menu" aria-label="Toggle navigation" aria-expanded="false">☰</button>
-<a class="brand" href="#introduction"><img src="${logo}" width="34" height="34" alt="">Log <span>Docs</span></a>
-<button id="search"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="8" cy="8" r="6"/><path d="M13 13l5 5"/></svg>Search docs<kbd>⌘ K</kbd></button>
-<a href="${repo}">GitHub ↗</a>
-<button id="theme" aria-label="Switch color theme">◐</button>
+<button id="menu" aria-label="Toggle navigation" aria-expanded="false">${icon("menu", 18)}</button>
+<a class="brand" href="#introduction"><img src="${logo}" width="28" height="28" alt="">Log <span>Docs</span></a>
+<button id="search" aria-label="Search docs">${icon("search")}<span>Search docs</span><kbd>⌘ K</kbd></button>
+<a class="ext" href="${repo}">GitHub</a>
+<button id="theme" aria-label="Switch color theme">${icon("sun", 18)}${icon("moon", 18)}</button>
 </div></header>
 <div class="wrap layout"><nav aria-label="Docs">${nav}</nav><main>${bodies}</main><aside></aside></div>
 <dialog aria-label="Search documentation"><input autofocus type="search" aria-label="Search docs" placeholder="Search guides, settings, models, exports…"><div id="results"></div></dialog>
@@ -852,6 +855,7 @@ function privateReads(): string[] {
 	if (seen.size < 8) out.push(`scripts/docs/pilot.ts: only ${seen.size} modules followed; expected the teach scene and the js-dataflow pipeline`);
 	visit(join(ROOT, "scripts/docs/llms.ts"));
 	visit(join(ROOT, "scripts/docs/theme.ts"));
+	visit(join(ROOT, "scripts/docs/icons.ts"));
 	if (!seen.has(join(ROOT, "web/src/lib/visual-tokens.ts"))) out.push("scripts/docs/theme.ts: no longer compiles through web/src/lib/visual-tokens.ts");
 	visit(join(ROOT, "scripts/docs/capabilities.ts"), false);
 	return out;

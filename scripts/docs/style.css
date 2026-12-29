@@ -1,15 +1,23 @@
 * {
 	box-sizing: border-box;
 }
-/* Colors and font stacks come from scripts/docs/theme.ts, which build-docs.ts compiles ahead of this file. */
+/* The app's look (web/src/index.css and its components), on a page. Colors, font stacks and --radius come from
+   scripts/docs/theme.ts and the icons from scripts/docs/icons.ts, which build-docs.ts compiles ahead of this file; the
+   syntax colors after it are web/src/index.css's own. The radius steps are the app's: sm 0.6, md 0.8, lg 1, xl 1.4. */
 :root {
+	--radius-sm: calc(var(--radius) * 0.6);
+	--radius-md: calc(var(--radius) * 0.8);
+	--radius-xl: calc(var(--radius) * 1.4);
+	/* A code block's surface over the page (CodemodeScriptView.tsx) */
+	--code: color-mix(in oklab, var(--ink) 3%, transparent);
 	--gap: clamp(30px, 4.6vw, 76px);
 }
 body {
 	margin: 0;
 	color: var(--ink);
 	background: var(--bg);
-	font: 16px/1.68 var(--font-text);
+	font: 16px/1.65 var(--font-text);
+	-webkit-font-smoothing: antialiased;
 	overflow-wrap: anywhere;
 }
 a {
@@ -34,7 +42,42 @@ button:hover,
 nav a:hover,
 aside a:hover {
 	background: var(--panel);
-	color: var(--accent);
+	color: var(--ink);
+}
+button,
+a,
+summary,
+#results a {
+	transition: color 0.15s, background-color 0.15s, border-color 0.15s;
+}
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+.icon {
+	display: block;
+	flex-shrink: 0;
+}
+/* A link out of the docs, and the marks this file draws: the icon as a mask, in the text's color. */
+.ext::after,
+.links a::after,
+.deep-figure > summary::before,
+.fig-details > summary::before,
+article > details > summary::before {
+	content: "";
+	display: inline-block;
+	flex-shrink: 0;
+	width: 14px;
+	height: 14px;
+	background: currentColor;
+	-webkit-mask: var(--icon-chevron-right) center / contain no-repeat;
+	mask: var(--icon-chevron-right) center / contain no-repeat;
+}
+.ext::after {
+	margin-left: 4px;
+	vertical-align: -2px;
+	-webkit-mask-image: var(--icon-arrow-up-right);
+	mask-image: var(--icon-arrow-up-right);
 }
 .wrap {
 	width: min(1360px, 94%);
@@ -56,8 +99,8 @@ footer,
 	align-items: center;
 }
 header .wrap {
-	height: 68px;
-	gap: 24px;
+	height: 56px;
+	gap: 8px;
 	font-size: 14px;
 	font-weight: 500;
 }
@@ -71,42 +114,64 @@ h2 a {
 	text-decoration: none;
 }
 .brand {
-	font-size: 23px;
-	letter-spacing: -1px;
-	font-weight: 700;
+	font-size: 17px;
+	letter-spacing: -0.015em;
+	font-weight: 600;
 	gap: 9px;
 }
 .brand span {
-	font: 500 15px var(--font-label);
+	font: 400 14px var(--font-label);
 	color: var(--muted);
 	letter-spacing: 0;
 	border-left: 1px solid var(--line);
-	padding-left: 13px;
-	margin-left: 5px;
+	padding-left: 12px;
+	margin-left: 3px;
 }
 #search {
 	margin-left: auto;
-	background: var(--panel);
-	width: min(320px, 30vw);
+	width: min(280px, 30vw);
+	height: 32px;
 	border: 1px solid var(--line);
-	border-radius: 9px;
-	padding: 6px 10px;
-	gap: 10px;
+	border-radius: var(--radius);
+	padding: 0 6px 0 10px;
+	gap: 8px;
 	color: var(--muted);
 	font-weight: 400;
 }
 kbd {
 	margin-left: auto;
-	font: 12px var(--font-label);
-	border: 1px solid var(--line);
-	border-radius: 5px;
-	padding: 1px 5px;
-	background: var(--bg);
+	font: 11px/18px var(--font-label);
+	border-radius: var(--radius-sm);
+	padding: 0 5px;
+	background: var(--panel);
 }
 #theme,
 #menu {
-	font-size: 21px;
-	line-height: 1.6;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border-radius: var(--radius);
+	color: var(--muted);
+}
+header a.ext {
+	display: flex;
+	align-items: center;
+	height: 32px;
+	padding: 0 10px;
+	border-radius: var(--radius);
+}
+header a.ext:hover {
+	background: var(--panel);
+}
+/* The icon of the mode the button switches to */
+#theme {
+	display: flex;
+}
+:root.dark .icon-moon,
+:root:not(.dark) .icon-sun {
+	display: none;
 }
 #menu {
 	display: none;
@@ -119,11 +184,11 @@ kbd {
 nav,
 aside {
 	position: sticky;
-	top: 69px;
-	height: calc(100dvh - 69px);
+	top: 57px;
+	height: calc(100dvh - 57px);
 	overflow: auto;
 	scrollbar-width: thin;
-	padding: 42px 0 50px;
+	padding: 32px 0 50px;
 	font-size: 14px;
 	color: var(--muted);
 }
@@ -134,10 +199,10 @@ nav {
 nav strong,
 aside strong {
 	display: block;
-	margin: 24px 0 7px;
+	margin: 24px 0 6px;
 	color: var(--ink);
 	font-size: 13px;
-	font-weight: 620;
+	font-weight: 600;
 }
 nav strong {
 	padding-left: 12px;
@@ -150,23 +215,25 @@ nav a,
 aside a {
 	display: block;
 	padding: 5px 12px;
-	border-radius: 7px;
-	line-height: 1.55;
+	border-radius: var(--radius-md);
+	line-height: 1.5;
 }
 nav a[aria-current],
 #results a:focus {
 	color: var(--accent);
 	background: var(--tint);
-	font-weight: 550;
+	font-weight: 500;
 }
 aside {
 	font-size: 13px;
 }
 aside a {
-	padding: 5px 0;
+	padding: 4px 8px;
+	margin-left: -8px;
 }
 aside a.active {
-	color: var(--accent);
+	color: var(--ink);
+	font-weight: 500;
 }
 aside hr {
 	border: none;
@@ -175,32 +242,34 @@ aside hr {
 }
 main {
 	min-width: 0;
-	padding: 42px 0 70px;
+	padding: 36px 0 70px;
 }
 section,
 h2,
 tr {
-	scroll-margin-top: 95px;
+	scroll-margin-top: 80px;
 }
 .eyebrow {
-	font-weight: 600;
-	color: var(--accent);
-	font-size: 14px;
+	font-weight: 500;
+	color: var(--muted);
+	font-size: 13px;
 }
 h1,
 h2 {
-	line-height: 1.2;
-	letter-spacing: -0.035em;
+	font-family: var(--font-label);
+	font-weight: 600;
+	line-height: 1.25;
+	letter-spacing: -0.018em;
 	text-wrap: balance;
 }
 h1 {
-	font-size: clamp(34px, 3.4vw, 46px);
-	margin: 9px 0 18px;
+	font-size: clamp(28px, 2.6vw, 34px);
+	margin: 6px 0 14px;
 	outline: none;
 }
 h2 {
-	margin: 38px 0 14px;
-	font-size: 26px;
+	margin: 40px 0 12px;
+	font-size: 21px;
 }
 h2 a:hover {
 	color: var(--accent);
@@ -214,15 +283,15 @@ p {
 	margin: 12px 0;
 }
 .lead {
-	font-size: 19px;
+	font-size: 17px;
 	line-height: 1.55;
 	color: var(--muted);
-	margin: 0 0 26px;
+	margin: 0 0 24px;
 }
 figure {
-	margin: 25px 0;
-	border: 1px solid var(--line);
-	border-radius: 14px;
+	margin: 24px 0;
+	border: 1px solid var(--frame);
+	border-radius: var(--radius-xl);
 	overflow: auto;
 }
 figure picture {
@@ -242,21 +311,21 @@ figure img {
 }
 .links a {
 	position: relative;
-	padding: 16px 30px 16px 18px;
+	padding: 13px 36px 13px 16px;
 	border: 1px solid var(--line);
-	border-radius: 10px;
-	font-weight: 600;
+	border-radius: var(--radius);
+	background: var(--card);
+	font-size: 15px;
+	font-weight: 500;
 }
-.links a:after {
-	content: "→";
+.links a::after {
 	position: absolute;
-	top: 14px;
-	right: 15px;
-	color: var(--accent);
+	top: 18px;
+	right: 14px;
+	color: var(--muted);
 }
 .links a:hover {
 	background: var(--panel);
-	border-color: var(--accent);
 	text-decoration: none;
 }
 .links span,
@@ -264,16 +333,26 @@ figure img {
 small {
 	display: block;
 	color: var(--muted);
-	font-size: 14px;
+	font-size: 13px;
 	font-weight: 400;
 }
 footer {
 	border-top: 1px solid var(--line);
 	margin-top: 48px;
-	padding-top: 20px;
+	padding-top: 16px;
 	font-size: 14px;
+	font-weight: 500;
 	gap: 20px;
+}
+footer a {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 32px;
+}
+footer a:hover {
 	color: var(--accent);
+	text-decoration: none;
 }
 .next {
 	margin-left: auto;
@@ -284,7 +363,8 @@ article {
 	padding: 25px 0;
 }
 article h2 {
-	font: 600 18px/1.5 var(--font-code);
+	font: 600 15px/1.5 var(--font-code);
+	letter-spacing: 0;
 	margin: 0;
 }
 details,
@@ -294,9 +374,9 @@ details,
 	margin: 12px 0;
 }
 code {
-	font: 0.88em/1.6 var(--font-code);
-	border-radius: 5px;
-	padding: 2px 5px;
+	font: 0.85em/1.6 var(--font-code);
+	border-radius: 4px;
+	padding: 1px 5px;
 	background: var(--panel);
 	color: var(--ink);
 }
@@ -305,33 +385,64 @@ code {
 }
 .snippet {
 	margin: 18px 0;
-	background: #0b241d;
-	color: #f0faf5;
-	border: 1px solid rgba(220, 247, 234, 0.22);
-	border-radius: 11px;
+	background: var(--code);
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
 	overflow: hidden;
 }
 .snippet > div {
-	padding: 8px 17px;
-	border-bottom: 1px solid rgba(220, 247, 234, 0.18);
-	color: #bebfb0;
-	font-size: 13px;
+	min-height: 36px;
+	padding: 0 8px 0 16px;
+	border-bottom: 1px solid var(--line);
+	background: var(--bg);
+	color: var(--muted);
+	font: 500 12px var(--font-code);
 	justify-content: space-between;
 }
 .snippet button {
-	border: 1px solid rgba(220, 247, 234, 0.3);
-	border-radius: 5px;
+	height: 24px;
+	padding: 0 8px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-sm);
+	background: var(--bg);
+	font-size: 11px;
+}
+.snippet button:hover {
+	background: var(--panel);
 }
 pre {
-	padding: 18px;
+	padding: 14px 16px;
 	margin: 0;
 	overflow: auto;
-	font-size: 15px;
+	font-size: 13px;
+	line-height: 1.65;
 }
 pre code {
 	color: inherit;
 	background: none;
 	padding: 0;
+	font-size: inherit;
+	line-height: inherit;
+}
+/* A script's lines, numbered as in the app: the number is drawn, never selected or copied. */
+pre:has(.ln) {
+	counter-reset: line;
+}
+.ln {
+	display: block;
+	position: relative;
+	padding-left: 28px;
+}
+.ln::before {
+	counter-increment: line;
+	content: counter(line);
+	position: absolute;
+	left: 0;
+	width: 15px;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 21px;
+	text-align: right;
 }
 table {
 	border-collapse: collapse;
@@ -342,40 +453,51 @@ td,
 th {
 	border-bottom: 1px solid var(--line);
 	text-align: left;
-	padding: 10px 6px;
+	padding: 9px 8px;
+	/* Words stay whole; only one longer than its cell breaks */
+	overflow-wrap: break-word;
 }
 th {
-	color: var(--muted);
+	font-weight: 500;
+}
+tbody tr:hover {
+	background: color-mix(in oklab, var(--panel) 50%, transparent);
+}
+tbody tr:last-child > * {
+	border-bottom: 0;
 }
 dialog {
 	margin: 12vh auto 0;
 	width: min(600px, 92vw);
 	padding: 0;
 	border: 1px solid var(--line);
-	border-radius: 14px;
-	background: var(--bg);
+	border-radius: var(--radius-xl);
+	background: var(--card);
 	color: inherit;
-	box-shadow: 0 20px 80px #0003;
+	box-shadow: 0 20px 60px rgb(0 0 0 / 0.2);
 }
 dialog::backdrop {
-	background: #08191499;
+	background: rgb(0 0 0 / 0.35);
+	backdrop-filter: blur(4px);
 }
 dialog input {
 	width: 100%;
-	padding: 16px;
+	padding: 14px 18px;
 	outline: none;
 	border-bottom: 1px solid var(--line);
 }
 #results {
 	overflow: auto;
 	max-height: 54dvh;
-	padding: 10px;
+	padding: 6px;
 }
 #results a {
 	display: block;
-	padding: 10px;
-	border-radius: 7px;
+	padding: 8px 12px;
+	border-radius: var(--radius-md);
 	color: inherit;
+	font-size: 15px;
+	line-height: 1.45;
 	text-decoration: none;
 }
 #results a:hover {
@@ -404,46 +526,66 @@ dialog input {
 		padding: 20px;
 		background: var(--bg);
 		z-index: 2;
-		box-shadow: 8px 20px 35px #0002;
+		box-shadow: 8px 20px 35px rgb(0 0 0 / 0.13);
 	}
-	nav.open,
-	#menu {
+	nav.open {
 		display: block;
 	}
-	header .wrap {
-		gap: 10px;
-		font-size: 13px;
+	#menu {
+		display: flex;
+		margin-left: -9px;
 	}
-	.brand span,
+	header .wrap {
+		gap: 4px;
+	}
+	#theme,
+	#menu,
+	header a.ext,
+	#search {
+		height: 36px;
+	}
+	#theme,
+	#menu,
+	#search {
+		width: 36px;
+	}
+	#theme {
+		margin-right: -9px;
+	}
+	.brand > span,
+	#search > span,
 	kbd {
 		display: none;
 	}
 	#search {
-		font-size: 0;
-		width: auto;
-		gap: 0;
+		justify-content: center;
+		padding: 0;
+		border: 0;
+	}
+	.fig-views button {
+		min-height: 34px;
 	}
 	main {
 		padding: 26px 0;
 	}
 	.lead {
-		font-size: 17px;
+		font-size: 16px;
 	}
 	.links {
 		grid-template-columns: 1fr;
 	}
 	td,
 	th {
-		padding: 8px 3px;
-		font-size: 12px;
+		padding: 8px 4px;
+		font-size: 13px;
 	}
 }
 @media (max-width: 760px) {
 	pre {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		padding: 14px;
-		font-size: 14px;
+		padding: 12px 14px;
+		font-size: 13px;
 	}
 }
 tr:target {
@@ -454,8 +596,8 @@ h2:target a {
 }
 .prose {
 	max-width: 65ch;
-	margin: 1.15em 0;
-	line-height: 1.72;
+	margin: 1.1em 0;
+	line-height: 1.7;
 	color: var(--ink);
 }
 .lead.prose {
@@ -465,9 +607,15 @@ h2:target a {
 	margin: 24px 0 32px;
 	padding: 0;
 	border: 1px solid var(--line);
-	border-radius: 12px;
-	background: #ffffff;
+	border-radius: var(--radius-xl);
+	background: var(--paper);
 	overflow: hidden;
+}
+/* codemode-map.svg draws its own card: a second frame would double its edge and clip its corners. */
+.hero-figure[data-diagram="codemode-map"] {
+	border: 0;
+	border-radius: 0;
+	background: none;
 }
 .hero-figure img {
 	display: block;
@@ -482,25 +630,30 @@ h2:target a {
 }
 .deep-figure > summary {
 	font-size: 14px;
-	font-weight: 550;
+	font-weight: 500;
 	color: var(--muted);
 	list-style: none;
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 }
-.deep-figure > summary::-webkit-details-marker {
+summary::-webkit-details-marker {
 	display: none;
 }
-.deep-figure > summary::before {
-	content: "▸";
-	font-size: 12px;
-	color: var(--accent);
+.deep-figure > summary::before,
+.fig-details > summary::before,
+article > details > summary::before {
+	transition: transform 0.15s;
 }
-.deep-figure[open] > summary::before {
-	content: "▾";
+.fig-details > summary,
+article > details > summary {
+	list-style: none;
+	gap: 6px;
 }
-.deep-figure > summary:hover {
+details[open] > summary::before {
+	transform: rotate(90deg);
+}
+summary:hover {
 	color: var(--ink);
 }
 .table-scroll {
@@ -531,7 +684,7 @@ h2:target a {
 	margin-top: 6px;
 }
 .cap-k {
-	font: 600 11px ui-monospace, monospace;
+	font: 500 11px var(--font-code);
 	text-transform: uppercase;
 	color: var(--muted);
 	margin-right: 4px;
@@ -552,16 +705,16 @@ h2:target a {
 .status-tag {
 	display: inline-block;
 	white-space: nowrap;
-	padding: 2px 8px;
+	padding: 0 8px;
 	border-radius: 999px;
 	font-size: 12px;
-	font-weight: 600;
+	font-weight: 500;
+	line-height: 20px;
 	border: 1px solid var(--line);
 }
-/* Ink and one accent, as the figures: implemented is solid ink, proposed a dashed accent outline. */
+/* The app's badge: implemented is a quiet outline, proposed a dashed accent one. */
 .status-impl {
 	color: var(--ink);
-	border-color: var(--ink);
 }
 .status-prop {
 	color: var(--accent);
@@ -572,7 +725,8 @@ h2:target a {
 /* The figures (scripts/docs/pilot.ts): the app's own drawings, inline. Each figure is a size container: its
    wide drawing shows only where its smallest word is at least 11px (a per-figure @container rule), its ladder
    everywhere else, so nothing scrolls sideways at 320px. The SVGs read --fg, --muted, --accent, --border, --surface
-   and --alert (currentColor without them); the Code Mode circuit uses circuit-styles.css's own tokens. */
+   and --alert (currentColor without them); the Code Mode circuit uses circuit-styles.css's own tokens.
+   A figure on the secondary scheme recolors its drawing; its frame keeps the page's hairline (--frame). */
 .fig {
 	container-type: inline-size;
 	background: var(--bg);
@@ -585,6 +739,10 @@ h2:target a {
 	display: block;
 	width: 100%;
 	height: auto;
+}
+.fig > .fig-wide,
+.fig > .fig-narrow {
+	padding: 14px 0;
 }
 .fig-wide {
 	display: none;
@@ -613,45 +771,51 @@ h2:target a {
    size container, so the 11px rule above measures the room the diagram really has. */
 .fig-bar {
 	display: flex;
+	background: var(--bg);
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px 12px;
-	padding: 8px 12px 8px 16px;
-	border-bottom: 1px solid var(--line);
+	padding: 7px 8px 7px 16px;
+	border-bottom: 1px solid var(--frame);
 }
 .fig-bar-label {
 	min-width: 0;
 	overflow-wrap: anywhere;
-	color: var(--muted);
-	font-size: 13px;
-	font-weight: 600;
+	color: var(--ink);
+	font: 500 12px/1.5 var(--font-code);
 }
 .fig-views {
 	display: inline-flex;
 	flex-shrink: 0;
-	border: 1px solid var(--line);
-	border-radius: 8px;
-	overflow: hidden;
+	gap: 2px;
+	padding: 2px;
+	border: 1px solid var(--frame);
+	border-radius: var(--radius-md);
+	background: color-mix(in oklab, var(--panel) 40%, transparent);
 }
 .fig-views button {
-	min-height: 36px;
-	padding: 0 13px;
+	min-height: 24px;
+	padding: 0 10px;
 	border: 0;
-	border-left: 1px solid var(--line);
+	border-radius: var(--radius-sm);
 	background: none;
 	color: var(--muted);
-	font: inherit;
-	font-size: 13px;
+	font: 12px var(--font-code);
 	cursor: pointer;
 }
-.fig-views button:first-child {
-	border-left: 0;
+.fig-views button:hover {
+	color: var(--ink);
 }
 .fig-views button[aria-pressed="true"] {
-	background: var(--panel);
+	background: var(--bg);
 	color: var(--ink);
-	font-weight: 600;
+	font-weight: 500;
+	box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+}
+:root.dark .fig-views button[aria-pressed="true"] {
+	background: color-mix(in oklab, var(--ink) 12%, transparent);
+	box-shadow: none;
 }
 .fig-views button:focus-visible {
 	outline: 2px solid var(--accent);
@@ -663,20 +827,21 @@ h2:target a {
 }
 .fig-pane-code {
 	min-width: 0;
-	border-bottom: 1px solid var(--line);
-	background: var(--panel);
+	border-bottom: 1px solid var(--frame);
+	background: var(--code);
 }
 .fig-pane-code pre {
 	margin: 0;
 	padding: 14px 16px;
-	font-size: 13px;
-	line-height: 1.55;
+	font-size: 12.5px;
+	line-height: 1.65;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
 .fig-pane-diagram {
 	container-type: inline-size;
 	min-width: 0;
+	padding: 14px 0;
 	align-self: center;
 }
 .fig[data-mode="diagram"] .fig-pane-code,
@@ -692,7 +857,7 @@ h2:target a {
 	}
 	.fig[data-mode="both"] .fig-pane-code {
 		border-bottom: 0;
-		border-right: 1px solid var(--line);
+		border-right: 1px solid var(--frame);
 	}
 }
 .fig-halo {
@@ -703,19 +868,22 @@ h2:target a {
 }
 .fig figcaption {
 	padding: 13px 16px;
-	border-top: 1px solid var(--line);
+	border-top: 1px solid var(--frame);
 	color: var(--muted);
-	font-size: 14px;
+	font-size: 13px;
+	line-height: 1.55;
 }
 .fig-details {
-	border-top: 1px solid var(--line);
+	margin: 0;
+	border-top: 1px solid var(--frame);
 }
 .fig-details summary {
 	display: flex;
 	align-items: center;
 	min-height: 44px;
 	padding: 0 16px;
-	font-weight: 600;
+	font-size: 13px;
+	font-weight: 500;
 }
 .fig-details h3 {
 	margin: 14px 16px 4px;
@@ -728,7 +896,7 @@ h2:target a {
 .fig-list li {
 	min-height: 44px;
 	padding: 10px 0;
-	border-bottom: 1px solid var(--line);
+	border-bottom: 1px solid var(--frame);
 }
 .fig-list span + span {
 	margin-left: 0.6em;

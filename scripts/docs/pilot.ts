@@ -34,7 +34,8 @@ import type { CodemodeCall, Sys1Fanout } from "../../web/src/lib/js-dataflow-typ
 import type { SqlPlan, SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
 import { codemodeMapProblems, drawCodemodeMap } from "./codemode-map.ts";
 import { placeSqlPlan, placeSys1Heads, role } from "./placement.ts";
-import { standaloneTokens } from "./theme.ts";
+import { codeLines, highlightJs } from "./highlight.ts";
+import { docsThemeCss, standaloneTokens } from "./theme.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const n2 = (v: number) => String(Math.round(v * 100) / 100);
@@ -61,7 +62,7 @@ const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: str
 	const body = code
 		? `<div class="fig-bar"><span class="fig-bar-label">${esc(code.label)}</span><div class="fig-views" role="group" aria-label="Show">` +
 			FIGURE_VIEWS.map((v) => `<button type="button" data-view="${v}" aria-pressed="${v === "both"}">${v[0].toUpperCase()}${v.slice(1)}</button>`).join("") +
-			`</div></div><div class="fig-split"><div class="fig-pane-code" data-pane="code"><pre><code>${esc(code.source)}</code></pre></div><div class="fig-pane-diagram" data-pane="diagram">${drawing}</div></div>`
+			`</div></div><div class="fig-split"><div class="fig-pane-code" data-pane="code"><pre><code>${codeLines(highlightJs(code.source))}</code></pre></div><div class="fig-pane-diagram" data-pane="diagram">${drawing}</div></div>`
 		: drawing;
 	return (
 		`<figure class="fig" id="${id}" data-fig="${kind}" data-legible-px="${legiblePx}"${code ? ' data-mode="both"' : ""}${scheme ? ` data-scheme="${scheme}"` : ""}>` +
@@ -616,10 +617,10 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 	if (!/@media \(min-width: 780px\) \{\s*\.fig\[data-mode="both"\] \.fig-split \{/.test(styleCss)) errors.push("style.css: Both no longer stacks below 780px");
 	if (!/\.fig-pane-code pre \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/.test(styleCss)) errors.push("style.css: the code pane no longer wraps (it would scroll sideways at 320px)");
 	for (const m of ["diagram", "code"]) if (!styleCss.includes(`.fig[data-mode="${m}"]`)) errors.push(`style.css: no ${m}-only rule`);
-	// Visual identity: primary green globally (dark green default), secondary high-contrast red/blue on opted-in figures.
-	for (const tok of ["#103228", "#25faa1", "#f7f7f5", "#007854", '[data-scheme="secondary"]', "#0a0a0a", "#66a3ff", "#ff5a5a"])
-		if (!styleCss.includes(tok)) errors.push(`style.css: missing visual scheme token ${tok}`);
-	if (!html.includes('<html lang="en" class="dark">')) errors.push('docs/index.html: dark green primary should be the default on <html>');
+	// Visual identity: the profile's compiled variables (theme.ts), whole, and the retired docs-only green gone.
+	if (!styleCss.includes(docsThemeCss())) errors.push("docs CSS: scripts/docs/theme.ts's compiled variables are missing");
+	for (const old of ["#103228", "#25faa1", "#007854", "#0b241d"]) if (styleCss.includes(old)) errors.push(`docs CSS: ${old} is the retired docs green, not one of the app's colors`);
+	if (!html.includes('<html lang="en" class="dark">')) errors.push('docs/index.html: dark should be the default on <html>');
 	const planned = [...plan.teach.map((t) => t.id), ...plan.circuits.map((c) => c.id)];
 	const found = figureIds(html);
 	for (const id of found) if (!planned.includes(id)) errors.push(`figure ${id}: not in the plan (TEACH_FIGURES or the circuits build-docs.ts places)`);
@@ -676,7 +677,7 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 		if (!fig.includes(' data-mode="both"')) errors.push(`figure ${c.id}: no data-mode="both" default`);
 		for (const v of FIGURE_VIEWS) if (!new RegExp(`<button type="button" data-view="${v}" aria-pressed="${v === "both"}">`).test(fig)) errors.push(`figure ${c.id}: no ${v} toggle`);
 		const pane = /<div class="fig-pane-code" data-pane="code"><pre><code>([\s\S]*?)<\/code><\/pre><\/div>/.exec(fig)?.[1];
-		if (pane !== esc(c.spec.script)) errors.push(`figure ${c.id}: its script isn't shown inline in the code pane`);
+		if (pane?.replace(/<\/?span\b[^>]*>/g, "") !== esc(c.spec.script)) errors.push(`figure ${c.id}: its script isn't shown inline in the code pane`);
 		if (!/<div class="fig-pane-diagram" data-pane="diagram"><div class="fig-wide">/.test(fig)) errors.push(`figure ${c.id}: no diagram pane`);
 		const wantSecondary = (c.scheme ?? c.spec.scheme) === "secondary";
 		const hasSecondary = fig.includes(' data-scheme="secondary"');
@@ -685,8 +686,8 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 		const legible = Number(/data-legible-px="(\d+)"/.exec(fig)?.[1]);
 		if (!(cap >= legible)) errors.push(`figure ${c.id}: its wide drawing is capped at ${cap}px, under its legible ${legible}px`);
 	}
-	if (!plan.circuits.some((c) => (c.scheme ?? c.spec.scheme) === "secondary")) errors.push("figures: expected at least one circuit on the secondary red/blue scheme");
-	if (!plan.circuits.some((c) => !(c.scheme ?? c.spec.scheme))) errors.push("figures: expected at least one circuit on the primary green scheme");
+	if (!plan.circuits.some((c) => (c.scheme ?? c.spec.scheme) === "secondary")) errors.push("figures: expected at least one circuit on the secondary high-contrast scheme");
+	if (!plan.circuits.some((c) => !(c.scheme ?? c.spec.scheme))) errors.push("figures: expected at least one circuit on the primary scheme");
 	const sql = plan.circuits.find((c) => c.spec === CIRCUITS.sql);
 	if (sql && !figureHtml(html, sql.id)?.includes("data-plan=")) errors.push(`figure ${sql.id}: the SQL call's relational plan isn't listed`);
 	const replay = plan.circuits.find((c) => c.spec === CIRCUITS.replay);
