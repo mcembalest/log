@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
 import { parseVisualSchemes, VISUAL_PRESETS, visualSchemesProblem } from "../../web/src/lib/visual-tokens.ts";
 import { codeLines, highlightJs, syntaxCss } from "./highlight.ts";
 import { iconCss } from "./icons.ts";
+import { codemodeMapProblems, headlineInset } from "./codemode-map.ts";
+import { codemodeMapSvg } from "./pilot.ts";
 import { compileHeadlineSvg, docsThemeCss, headlineTokens, PROFILE, profileProblem, standaloneTokens, type PublicationProfile } from "./theme.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -20,7 +22,8 @@ const blocks = (css: string) =>
 describe("publication profile", () => {
 	test("passes the shared strict scheme validation and survives parsing unchanged", () => {
 		assert.equal(profileProblem(PROFILE), undefined);
-		const schemes = [...PROFILE.docs, PROFILE.headline];
+		assert.deepEqual(Object.keys(PROFILE), ["docs"]);
+		const schemes = [...PROFILE.docs];
 		assert.equal(visualSchemesProblem(schemes), undefined);
 		for (const [i, parsed] of parseVisualSchemes(schemes).entries()) {
 			assert.equal(parsed.id, schemes[i].id);
@@ -30,41 +33,55 @@ describe("publication profile", () => {
 		}
 	});
 
-	test("rejects an unsafe color, extra color or font, and a missing tint", () => {
+	test("rejects an unsafe color or font, and a light color the diagrams can't mix", () => {
 		const cases: [RegExp, (p: PublicationProfile) => void][] = [
 			[/docs: light\.accent is not a color/, (p) => { p.docs[0].light.accent = "red;}body{display:none"; }],
-			[/headline: extra\.light\.log is not a color/, (p) => { p.headline.extra.light.log = "url(https://example.com)"; }],
+			[/docs: dark\.providers\.local is not a color/, (p) => { p.docs[0].dark.providers!.local = "url(https://example.com)"; }],
 			[/docs: fonts\.body is not a safe font stack/, (p) => { p.docs[0].fonts.body = "x</style>"; }],
-			[/docs: extra\.dark\.tint is missing/, (p) => { delete p.docs[0].extra.dark.tint; }],
-			[/docs-contrast: extra\.light\.card is missing/, (p) => { delete p.docs[1].extra.light.card; }],
+			[/docs: light\.accent must be #rrggbb/, (p) => { p.docs[0].light.accent = "var(--accent)"; }],
+			[/docs: light\.border must be #rrggbb/, (p) => { p.docs[0].light.border = "rgba(0,0,0,0.2)"; }],
+			[/docs: light\.providers\.gemini must be #rrggbb/, (p) => { delete p.docs[0].light.providers; }],
 		];
 		for (const [want, edit] of cases) {
 			const p = copy();
 			edit(p);
 			assert.match(profileProblem(p) ?? "", want);
-			assert.throws(() => docsThemeCss(p), want);
+			for (const compile of [docsThemeCss, headlineTokens, standaloneTokens]) assert.throws(() => compile(p), want);
 		}
 	});
 });
 
-describe("the docs wear the app's stock look", () => {
+describe("the docs wear Log's one public look", () => {
 	const index = read("web/src/index.css");
-	// The one rule of index.css with this selector that declares the token.
-	const token = (selector: string, name: string) => {
-		const values = [...index.matchAll(new RegExp(`^${selector.replace(/[.:]/g, "\\$&")} \\{\\n([^}]*)\\}`, "gm"))].flatMap((m) => [...m[1].matchAll(new RegExp(`^\\s*${name}: ([^;]+);`, "gm"))].map((d) => d[1]));
-		assert.equal(values.length, 1, `web/src/index.css: ${selector} ${name}`);
-		return values[0];
-	};
 
-	test("the primary scheme is web/src/index.css's own tokens, verbatim", () => {
-		const [primary] = PROFILE.docs;
-		for (const [mode, selector, brand] of [["light", ":root", "@theme"], ["dark", ".dark", ".dark"]] as const) {
-			const want = { surface: "--background", surface2: "--muted", fg: "--foreground", muted: "--muted-foreground", border: "--border", alert: "--destructive" } as const;
-			for (const [key, name] of Object.entries(want)) assert.equal(primary[mode][key as keyof typeof want], token(selector, name), `${mode} ${key} is ${name}`);
-			assert.equal(primary[mode].accent, token(brand, "--color-brand-text"), `${mode} accent`);
-			assert.equal(primary.extra[mode].card, token(selector, "--card"), `${mode} card`);
-		}
-		assert.equal(`${primary.radius! / 16}rem`, token(":root", "--radius"));
+	test("the primary scheme is warm paper, forest green and the system faces, compact", () => {
+		const mono = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
+		assert.deepEqual(PROFILE.docs[0], {
+			id: "docs",
+			label: "Log public",
+			layout: "compact",
+			density: "compact",
+			light: {
+				surface: "#F7F7F5", surface2: "#FFFFFF", fg: "#000000", muted: "#3F403A", border: "#BEBFB0", accent: "#007854", alert: "#c81e1e",
+				viz: ["#007854", "#103228", "#11A271", "#3F403A", "#7F8075", "#007854", "#103228"],
+				providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
+			},
+			dark: {
+				surface: "#103228", surface2: "#0B251D", fg: "#FFFFFF", muted: "#BEBFB0", border: "rgba(220,247,234,0.23)", accent: "#25FAA1", alert: "#ff6b6b",
+				viz: ["#25FAA1", "#11A271", "#DCF7EA", "#9CBBAE", "#BEBFB0", "#25FAA1", "#11A271"],
+				providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
+			},
+			fonts: {
+				display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
+				body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+				mono,
+				ai: mono,
+			},
+			radius: 8,
+			hairline: 1,
+			scale: 0.85,
+		});
+		assert.deepEqual(PROFILE.docs[1].fonts, PROFILE.docs[0].fonts);
 	});
 
 	test("the secondary scheme is the built-in High-Contrast", () => {
@@ -101,12 +118,15 @@ describe("docs CSS variables", () => {
 		] as const) {
 			const vars = css.get(selector)!;
 			const p = scheme[mode];
-			const want = { bg: p.surface, ink: p.fg, muted: p.muted, panel: p.surface2, line: p.border, accent: p.accent, tint: scheme.extra[mode].tint, card: scheme.extra[mode].card, alert: p.alert };
+			const want = { bg: p.surface, ink: p.fg, muted: p.muted, panel: p.surface2, line: p.border, accent: p.accent, tint: `color-mix(in oklab, ${p.accent} 8%, transparent)`, alert: p.alert };
 			for (const [name, value] of Object.entries(want)) assert.equal(vars.get(`--${name}`), value, `${selector} --${name}`);
 			assert.equal(vars.get("color-scheme"), mode);
 		}
 		assert.equal(css.get(":root")!.get("--font-text"), primary.fonts.body);
 		assert.equal(css.get(":root")!.get("--font-code"), primary.fonts.mono);
+		assert.equal(css.get(":root")!.get("--radius"), "8px");
+		assert.equal(css.get(":root")!.get("--scale"), "0.85");
+		assert.equal(css.get(":root")!.get("--paper"), primary.light.surface);
 	});
 
 	test("are the only source: style.css declares no theme variable and reads none that is missing", () => {
@@ -134,17 +154,15 @@ describe("headline diagram", () => {
 		const used = new Set([...template.matchAll(/\{\{([^{}]*)\}\}/g)].map((m) => m[1]));
 		assert.deepEqual([...used].sort(), Object.keys(headlineTokens()).sort());
 		assert.throws(() => compileHeadlineSvg("<svg fill=\"{{color.nope}}\"/>"), /unknown token \{\{color\.nope\}\}/);
-		const p = copy();
-		p.headline.light.accent = "var(--accent)";
-		assert.throws(() => compileHeadlineSvg(template, p), /left unresolved/);
+		assert.throws(() => compileHeadlineSvg('<svg fill="var(--accent)"/>'), /left unresolved/);
 	});
 
 	test("a new theme recolors the diagram but never the vendor marks or artifact pictures", () => {
 		const p = copy();
-		for (const k of ["surface", "surface2", "fg", "muted", "border", "accent", "alert"] as const) p.headline.light[k] = "#010203";
-		p.headline.light.viz = ["#010203"];
-		for (const k of Object.keys(p.headline.extra.light)) p.headline.extra.light[k] = "#010203";
-		p.headline.fonts.body = '"My Font", serif';
+		const { light } = p.docs[0];
+		for (const k of ["surface", "surface2", "fg", "muted", "border", "accent", "alert"] as const) light[k] = "#010203";
+		for (const k of ["gemini", "anthropic"] as const) light.providers![k] = "#010203";
+		p.docs[0].fonts.body = '"My Font", serif';
 		const themed = compileHeadlineSvg(template, p);
 		assert.ok(themed.includes('font-family="&quot;My Font&quot;, serif"'));
 
@@ -176,6 +194,65 @@ describe("headline diagram", () => {
 		let rest = themed.replace(/<radialGradient[\s\S]*?<\/radialGradient>/, "");
 		for (const piece of art) rest = rest.replace(piece, "");
 		assert.deepEqual([...new Set([...rest.matchAll(/(?:fill|stroke|stop-color)="(#[^"]*)"/g)].map((m) => m[1]))], ["#010203"]);
+	});
+});
+
+describe("one identity", () => {
+	const svg = compileHeadlineSvg(template);
+
+	test("the diagrams' fonts and core colors are the primary scheme's own", () => {
+		const { light, fonts } = PROFILE.docs[0];
+		const t = headlineTokens();
+		const want = { paper: light.surface, surface: light.surface2, ink: light.fg, muted: light.muted, logLine: light.border, return: light.accent, request: light.alert, mcp: light.providers!.gemini, ownerText: light.providers!.anthropic };
+		for (const [name, value] of Object.entries(want)) assert.equal(t[`color.${name}`], value, name);
+		assert.equal(t["font.body"], fonts.body);
+		for (const [name, value] of Object.entries(t)) if (name.startsWith("color.")) assert.match(value, /^#[0-9a-f]{6}$/i, name);
+		const css = standaloneTokens();
+		for (const v of [light.surface, light.surface2, light.fg, light.muted, light.border, light.accent, light.alert, fonts.body, fonts.mono]) assert.ok(css.includes(`:${v};`), v);
+	});
+
+	test("theme.ts names no color or font outside the two docs schemes, and no picture keeps the old palette", () => {
+		const theme = read("scripts/docs/theme.ts");
+		const after = theme.slice(theme.indexOf("/** Why a profile"));
+		assert.doesNotMatch(after, /#[0-9a-f]{3,8}\b/i);
+		assert.doesNotMatch(read("scripts/docs/codemode-map.ts"), /["'`(:]#[0-9a-f]{6}\b/i);
+		// The old palette's colors may stay only where the template has them as literals (vendor marks and the miniature
+		// artifact pictures are artwork), and in the copy of that artwork inside codemode-map.svg.
+		const map = read("docs/codemode-map.svg");
+		assert.ok(map.includes(headlineInset(svg)));
+		const own = map.replace(headlineInset(svg), "");
+		for (const old of ["Geist", "#24303a", "#0d6e66", "#c04a22", "#2b5c8f", "#fcfaf7", "#006adc"]) {
+			const count = (text: string) => text.toLowerCase().split(old.toLowerCase()).length - 1;
+			assert.equal(count(svg), count(template), `thread-map.svg ${old}`);
+			for (const [file, text] of [["theme.ts", theme], ["index.html", read("docs/index.html")], ["codemode-map.svg", own]]) assert.equal(count(text), 0, `${file} ${old}`);
+		}
+		assert.doesNotMatch(template, /Geist/);
+	});
+
+	test("changing the primary scheme recolors the page, thread-map.svg and codemode-map.svg together", () => {
+		const p = copy();
+		p.docs[0].light.accent = "#7a0b8f";
+		p.docs[0].light.surface = "#fdf1e3";
+		p.docs[0].fonts.body = '"My Font", serif';
+		const themed = compileHeadlineSvg(template, p);
+		const map = codemodeMapSvg(themed, p);
+		assert.deepEqual(codemodeMapProblems(map, themed), []);
+		for (const [name, out, font] of [["docs CSS", docsThemeCss(p), '"My Font"'], ["thread-map.svg", themed, "&quot;My Font&quot;"], ["codemode-map.svg", map, '"My Font"']]) {
+			for (const v of ["#7a0b8f", "#fdf1e3", font]) assert.ok(out.includes(v), `${name}: ${v}`);
+			for (const v of [PROFILE.docs[0].light.accent, PROFILE.docs[0].light.surface]) assert.ok(!out.includes(v), `${name} still has ${v}`);
+		}
+		// Drawing another profile leaves no trace: the published one compiles as before.
+		assert.equal(codemodeMapSvg(svg), read("docs/codemode-map.svg"));
+	});
+
+	test("only public scheme names, and no home path or credential, in the docs' source or output", () => {
+		const files = [
+			...readdirSync(join(ROOT, "scripts/docs")).filter((f) => !f.endsWith(".test.ts")).map((f) => `scripts/docs/${f}`),
+			"docs/index.html", "docs/codemode-map.svg", "docs/llms.txt", `${TEACH}/thread-map.svg`, `${TEACH}/thread-map.template.svg`,
+		];
+		const secrets = [/\/Users\/\w/, /\/home\/[a-z]\w*\//, /\b(?:sk|xox[abp]|gh[pousr])[-_][A-Za-z0-9]{16,}/, /\bAKIA[0-9A-Z]{16}\b/, /-----BEGIN [A-Z ]*PRIVATE KEY/];
+		for (const file of files) for (const secret of secrets) assert.doesNotMatch(read(file), secret, file);
+		assert.deepEqual(PROFILE.docs.map((s) => [s.id, s.label]), [["docs", "Log public"], ["docs-contrast", "High-Contrast"]]);
 	});
 });
 

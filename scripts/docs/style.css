@@ -1,22 +1,26 @@
 * {
 	box-sizing: border-box;
 }
-/* The app's look (web/src/index.css and its components), on a page. Colors, font stacks and --radius come from
-   scripts/docs/theme.ts and the icons from scripts/docs/icons.ts, which build-docs.ts compiles ahead of this file; the
-   syntax colors after it are web/src/index.css's own. The radius steps are the app's: sm 0.6, md 0.8, lg 1, xl 1.4. */
+/* The app's components, on a page. Colors, font stacks, --radius and --scale come from the public scheme in
+   scripts/docs/theme.ts, and the icons from scripts/docs/icons.ts, which build-docs.ts compiles ahead of this file; the
+   syntax colors after it are web/src/index.css's own. The radius steps are the app's: sm 0.6, md 0.8, lg 1, xl 1.4.
+   The scheme is compact: spacing between blocks is multiplied by --scale, and type runs 15px body, 13px chrome, 12px
+   code labels. Nothing that is read goes under 11px, and everything tapped on a phone is 44px tall. */
 :root {
 	--radius-sm: calc(var(--radius) * 0.6);
 	--radius-md: calc(var(--radius) * 0.8);
 	--radius-xl: calc(var(--radius) * 1.4);
-	/* A code block's surface over the page (CodemodeScriptView.tsx) */
-	--code: color-mix(in oklab, var(--ink) 3%, transparent);
-	--gap: clamp(30px, 4.6vw, 76px);
+	/* A code block's surface: the scheme's second one, white on paper and deep green on forest */
+	--code: var(--panel);
+	/* Under a pointer, and behind inline code: ink over whatever surface is there */
+	--wash: color-mix(in oklab, var(--ink) 6%, transparent);
+	--gap: calc(clamp(30px, 4.6vw, 76px) * var(--scale));
 }
 body {
 	margin: 0;
 	color: var(--ink);
 	background: var(--bg);
-	font: 16px/1.65 var(--font-text);
+	font: 15px/1.6 var(--font-text);
 	-webkit-font-smoothing: antialiased;
 	overflow-wrap: anywhere;
 }
@@ -41,7 +45,7 @@ summary {
 button:hover,
 nav a:hover,
 aside a:hover {
-	background: var(--panel);
+	background: var(--wash);
 	color: var(--ink);
 }
 button,
@@ -99,9 +103,9 @@ footer,
 	align-items: center;
 }
 header .wrap {
-	height: 56px;
+	height: 48px;
 	gap: 8px;
-	font-size: 14px;
+	font-size: 13px;
 	font-weight: 500;
 }
 header a,
@@ -114,13 +118,13 @@ h2 a {
 	text-decoration: none;
 }
 .brand {
-	font-size: 17px;
+	font-size: 16px;
 	letter-spacing: -0.015em;
 	font-weight: 600;
 	gap: 9px;
 }
 .brand span {
-	font: 400 14px var(--font-label);
+	font: 400 13px var(--font-label);
 	color: var(--muted);
 	letter-spacing: 0;
 	border-left: 1px solid var(--line);
@@ -143,7 +147,7 @@ kbd {
 	font: 11px/18px var(--font-label);
 	border-radius: var(--radius-sm);
 	padding: 0 5px;
-	background: var(--panel);
+	background: var(--wash);
 }
 #theme,
 #menu {
@@ -163,7 +167,7 @@ header a.ext {
 	border-radius: var(--radius);
 }
 header a.ext:hover {
-	background: var(--panel);
+	background: var(--wash);
 }
 /* The icon of the mode the button switches to */
 #theme {
@@ -184,12 +188,12 @@ header a.ext:hover {
 nav,
 aside {
 	position: sticky;
-	top: 57px;
-	height: calc(100dvh - 57px);
+	top: 49px;
+	height: calc(100dvh - 49px);
 	overflow: auto;
 	scrollbar-width: thin;
-	padding: 32px 0 50px;
-	font-size: 14px;
+	padding: calc(32px * var(--scale)) 0 50px;
+	font-size: 13px;
 	color: var(--muted);
 }
 nav {
@@ -199,9 +203,9 @@ nav {
 nav strong,
 aside strong {
 	display: block;
-	margin: 24px 0 6px;
+	margin: calc(24px * var(--scale)) 0 4px;
 	color: var(--ink);
-	font-size: 13px;
+	font-size: 12px;
 	font-weight: 600;
 }
 nav strong {
@@ -214,7 +218,7 @@ aside strong:first-child {
 nav a,
 aside a {
 	display: block;
-	padding: 5px 12px;
+	padding: 4px 12px;
 	border-radius: var(--radius-md);
 	line-height: 1.5;
 }
@@ -225,7 +229,7 @@ nav a[aria-current],
 	font-weight: 500;
 }
 aside {
-	font-size: 13px;
+	font-size: 12px;
 }
 aside a {
 	padding: 4px 8px;
@@ -242,12 +246,12 @@ aside hr {
 }
 main {
 	min-width: 0;
-	padding: 36px 0 70px;
+	padding: calc(36px * var(--scale)) 0 60px;
 }
 section,
 h2,
 tr {
-	scroll-margin-top: 80px;
+	scroll-margin-top: 66px;
 }
 .eyebrow {
 	font-weight: 500;
@@ -263,13 +267,13 @@ h2 {
 	text-wrap: balance;
 }
 h1 {
-	font-size: clamp(28px, 2.6vw, 34px);
-	margin: 6px 0 14px;
+	font-size: clamp(26px, 2.2vw, 30px);
+	margin: 4px 0 calc(14px * var(--scale));
 	outline: none;
 }
 h2 {
-	margin: 40px 0 12px;
-	font-size: 21px;
+	margin: calc(40px * var(--scale)) 0 calc(12px * var(--scale));
+	font-size: 19px;
 }
 h2 a:hover {
 	color: var(--accent);
@@ -280,16 +284,16 @@ h2 a:hover:after {
 	opacity: 0.6;
 }
 p {
-	margin: 12px 0;
+	margin: calc(12px * var(--scale)) 0;
 }
 .lead {
-	font-size: 17px;
+	font-size: 16px;
 	line-height: 1.55;
 	color: var(--muted);
-	margin: 0 0 24px;
+	margin: 0 0 calc(24px * var(--scale));
 }
 figure {
-	margin: 24px 0;
+	margin: calc(24px * var(--scale)) 0;
 	border: 1px solid var(--frame);
 	border-radius: var(--radius-xl);
 	overflow: auto;
@@ -306,26 +310,26 @@ figure img {
 .links {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
-	gap: 12px;
-	margin-top: 20px;
+	gap: calc(12px * var(--scale));
+	margin-top: calc(20px * var(--scale));
 }
 .links a {
 	position: relative;
-	padding: 13px 36px 13px 16px;
+	padding: 11px 36px 11px 14px;
 	border: 1px solid var(--line);
 	border-radius: var(--radius);
-	background: var(--card);
-	font-size: 15px;
+	background: var(--panel);
+	font-size: 14px;
 	font-weight: 500;
 }
 .links a::after {
 	position: absolute;
-	top: 18px;
+	top: 15px;
 	right: 14px;
 	color: var(--muted);
 }
 .links a:hover {
-	background: var(--panel);
+	background: var(--wash);
 	text-decoration: none;
 }
 .links span,
@@ -338,9 +342,9 @@ small {
 }
 footer {
 	border-top: 1px solid var(--line);
-	margin-top: 48px;
-	padding-top: 16px;
-	font-size: 14px;
+	margin-top: calc(48px * var(--scale));
+	padding-top: 12px;
+	font-size: 13px;
 	font-weight: 500;
 	gap: 20px;
 }
@@ -360,39 +364,39 @@ footer a:hover {
 }
 article {
 	border-top: 1px solid var(--line);
-	padding: 25px 0;
+	padding: calc(25px * var(--scale)) 0;
 }
 article h2 {
-	font: 600 15px/1.5 var(--font-code);
+	font: 600 14px/1.5 var(--font-code);
 	letter-spacing: 0;
 	margin: 0;
 }
 details,
 .meta {
-	font-size: 14px;
+	font-size: 13px;
 	color: var(--muted);
-	margin: 12px 0;
+	margin: calc(12px * var(--scale)) 0;
 }
 code {
 	font: 0.85em/1.6 var(--font-code);
 	border-radius: 4px;
 	padding: 1px 5px;
-	background: var(--panel);
+	background: var(--wash);
 	color: var(--ink);
 }
 .meta code {
 	margin-right: 10px;
 }
 .snippet {
-	margin: 18px 0;
+	margin: calc(18px * var(--scale)) 0;
 	background: var(--code);
 	border: 1px solid var(--line);
 	border-radius: var(--radius);
 	overflow: hidden;
 }
 .snippet > div {
-	min-height: 36px;
-	padding: 0 8px 0 16px;
+	min-height: 34px;
+	padding: 0 6px 0 14px;
 	border-bottom: 1px solid var(--line);
 	background: var(--bg);
 	color: var(--muted);
@@ -408,14 +412,14 @@ code {
 	font-size: 11px;
 }
 .snippet button:hover {
-	background: var(--panel);
+	background: var(--wash);
 }
 pre {
-	padding: 14px 16px;
+	padding: 12px 14px;
 	margin: 0;
 	overflow: auto;
-	font-size: 13px;
-	line-height: 1.65;
+	font-size: 12.5px;
+	line-height: 1.6;
 }
 pre code {
 	color: inherit;
@@ -441,19 +445,19 @@ pre:has(.ln) {
 	width: 15px;
 	color: var(--muted);
 	font-size: 11px;
-	line-height: 21px;
+	line-height: 20px;
 	text-align: right;
 }
 table {
 	border-collapse: collapse;
 	width: 100%;
-	font-size: 14px;
+	font-size: 13px;
 }
 td,
 th {
 	border-bottom: 1px solid var(--line);
 	text-align: left;
-	padding: 9px 8px;
+	padding: 7px 8px;
 	/* Words stay whole; only one longer than its cell breaks */
 	overflow-wrap: break-word;
 }
@@ -461,7 +465,7 @@ th {
 	font-weight: 500;
 }
 tbody tr:hover {
-	background: color-mix(in oklab, var(--panel) 50%, transparent);
+	background: var(--wash);
 }
 tbody tr:last-child > * {
 	border-bottom: 0;
@@ -472,7 +476,7 @@ dialog {
 	padding: 0;
 	border: 1px solid var(--line);
 	border-radius: var(--radius-xl);
-	background: var(--card);
+	background: var(--panel);
 	color: inherit;
 	box-shadow: 0 20px 60px rgb(0 0 0 / 0.2);
 }
@@ -496,12 +500,12 @@ dialog input {
 	padding: 8px 12px;
 	border-radius: var(--radius-md);
 	color: inherit;
-	font-size: 15px;
+	font-size: 14px;
 	line-height: 1.45;
 	text-decoration: none;
 }
 #results a:hover {
-	background: var(--panel);
+	background: var(--wash);
 }
 @media (max-width: 1100px) {
 	aside {
@@ -533,24 +537,24 @@ dialog input {
 	}
 	#menu {
 		display: flex;
-		margin-left: -9px;
+		margin-left: -13px;
 	}
 	header .wrap {
-		gap: 4px;
+		gap: 0;
 	}
 	#theme,
 	#menu,
 	header a.ext,
 	#search {
-		height: 36px;
+		height: 44px;
 	}
 	#theme,
 	#menu,
 	#search {
-		width: 36px;
+		width: 44px;
 	}
 	#theme {
-		margin-right: -9px;
+		margin-right: -13px;
 	}
 	.brand > span,
 	#search > span,
@@ -562,14 +566,8 @@ dialog input {
 		padding: 0;
 		border: 0;
 	}
-	.fig-views button {
-		min-height: 34px;
-	}
 	main {
 		padding: 26px 0;
-	}
-	.lead {
-		font-size: 16px;
 	}
 	.links {
 		grid-template-columns: 1fr;
@@ -584,8 +582,6 @@ dialog input {
 	pre {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-		padding: 12px 14px;
-		font-size: 13px;
 	}
 }
 tr:target {
@@ -596,15 +592,15 @@ h2:target a {
 }
 .prose {
 	max-width: 65ch;
-	margin: 1.1em 0;
-	line-height: 1.7;
+	margin: calc(1.1em * var(--scale)) 0;
+	line-height: 1.65;
 	color: var(--ink);
 }
 .lead.prose {
 	color: var(--muted);
 }
 .hero-figure {
-	margin: 24px 0 32px;
+	margin: calc(24px * var(--scale)) 0 calc(32px * var(--scale));
 	padding: 0;
 	border: 1px solid var(--line);
 	border-radius: var(--radius-xl);
@@ -624,12 +620,12 @@ h2:target a {
 	max-width: 100%;
 }
 .deep-figure {
-	margin: 18px 0 24px;
+	margin: calc(18px * var(--scale)) 0 calc(24px * var(--scale));
 	border-top: 1px solid var(--line);
-	padding-top: 12px;
+	padding-top: 10px;
 }
 .deep-figure > summary {
-	font-size: 14px;
+	font-size: 13px;
 	font-weight: 500;
 	color: var(--muted);
 	list-style: none;
@@ -662,7 +658,7 @@ summary:hover {
 .system-map th,
 .system-map td {
 	vertical-align: top;
-	padding: 12px 8px;
+	padding: 10px 8px;
 	overflow-wrap: break-word;
 	word-break: normal;
 }
@@ -776,7 +772,7 @@ summary:hover {
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px 12px;
-	padding: 7px 8px 7px 16px;
+	padding: 6px 7px 6px 14px;
 	border-bottom: 1px solid var(--frame);
 }
 .fig-bar-label {
@@ -792,7 +788,7 @@ summary:hover {
 	padding: 2px;
 	border: 1px solid var(--frame);
 	border-radius: var(--radius-md);
-	background: color-mix(in oklab, var(--panel) 40%, transparent);
+	background: var(--wash);
 }
 .fig-views button {
 	min-height: 24px;
@@ -808,7 +804,7 @@ summary:hover {
 	color: var(--ink);
 }
 .fig-views button[aria-pressed="true"] {
-	background: var(--bg);
+	background: var(--panel);
 	color: var(--ink);
 	font-weight: 500;
 	box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
@@ -832,9 +828,9 @@ summary:hover {
 }
 .fig-pane-code pre {
 	margin: 0;
-	padding: 14px 16px;
-	font-size: 12.5px;
-	line-height: 1.65;
+	padding: 12px 14px;
+	font-size: 12px;
+	line-height: 20px;
 	white-space: pre-wrap;
 	overflow-wrap: anywhere;
 }
@@ -867,7 +863,7 @@ summary:hover {
 	paint-order: stroke;
 }
 .fig figcaption {
-	padding: 13px 16px;
+	padding: 11px 14px;
 	border-top: 1px solid var(--frame);
 	color: var(--muted);
 	font-size: 13px;
@@ -881,7 +877,7 @@ summary:hover {
 	display: flex;
 	align-items: center;
 	min-height: 44px;
-	padding: 0 16px;
+	padding: 0 14px;
 	font-size: 13px;
 	font-weight: 500;
 }
@@ -935,4 +931,41 @@ p.fig-pins {
 	padding: 0;
 	margin: 18px 0;
 	list-style: none;
+}
+/* Tapped, not clicked: 44px each. Last, so it wins over the rules above. */
+@media (max-width: 760px) {
+	.brand,
+	nav a,
+	.links a,
+	footer a,
+	a.source,
+	.cap-head a,
+	.related a,
+	.cap-sources a,
+	#results a,
+	.fig-views button,
+	.snippet button,
+	.deep-figure > summary,
+	article > details > summary {
+		min-height: 44px;
+	}
+	nav a,
+	a.source,
+	.related a,
+	.cap-head a,
+	.cap-sources a,
+	article > details > summary {
+		display: flex;
+		align-items: center;
+	}
+	.fig-views button,
+	.snippet button {
+		min-width: 44px;
+	}
+	.snippet button {
+		margin: 4px 0;
+		height: 44px;
+		padding: 0 14px;
+		font-size: 12px;
+	}
 }
