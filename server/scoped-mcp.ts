@@ -11,7 +11,10 @@ import { transport } from "./mcp-callback.ts";
 import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
+import { enableJobHistory } from "./runs.ts";
 import { polling } from "./mcp-events.ts";
+import { threadState as projectThreadState, treeInput, treeOutput } from "./mcp-thread-state.ts";
+import { threadControl, threadControlInput, threadState, threadStateInput } from "./mcp-thread-control.ts";
 import { usageSummary } from "./mcp-usage.ts";
 import { mailbox, message, messageWithAttachments, receipt, visibleAttachments, visibleMessage } from "./mcp-mail.ts";
 import {
@@ -98,11 +101,13 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 	const extensions: ReturnType<typeof polling>[] = events ? [events] : [];
 	const server = new McpServer({ name: "log", version: "1.0.0" }, { extensions });
 	function read<S extends z.ZodObject>(name: string, description: string, inputSchema: S,
-		run: (a: z.output<S>, items: ReturnType<typeof index>, grant: Grant) => Promise<Record<string, unknown>>) {
-		server.registerTool(name, { description, inputSchema: inputSchema as z.ZodObject, annotations: { readOnlyHint: true } }, async (args) => {
+		run: (a: z.output<S>, items: ReturnType<typeof index>, grant: Grant) => Promise<Record<string, unknown>>,
+		options?: { outputSchema: z.ZodObject; authorize: (a: z.output<S>, g: Grant) => void }) {
+		server.registerTool(name, { description, inputSchema: inputSchema as z.ZodObject, ...(options && { outputSchema: options.outputSchema }), annotations: { readOnlyHint: true } }, async (args) => {
 			try {
 				const g = auth();
 				const a = args as z.output<S> & { thread?: number; archived?: boolean };
+				options?.authorize(a, g);
 				const items = index(tree, g, db, !!a.archived);
 				if (a.thread && !items.has(a.thread)) throw Error();
 				const data = await run(a, items, g);
@@ -117,8 +122,16 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		});
 	}
 	const archive = { archived: z.boolean().default(false) };
-	read("thread_tree", "Granted conversations (supports wildcard '*' grants). Archived threads require opt-in.", z.strictObject(archive),
-		async (_, items) => ({ threads: [...items.values()] }));
+	read("thread_tree", "Granted conversations. Archived requires opt-in. For live threads use projection=state with observe access. Optional threads filter, limit up to 200, repeat after=sample.nextAfter. Independent Pi live and inbox samples, durable entry watermark, up to two reported runs (open first, no liveness guarantee). todos=true adds persisted Web obligations for principal-admin only. The first unfiltered principal-admin state page includes unthreaded directJobs. Missing groups are empty unless unavailable or todosRevision is null.",
+		treeInput, async (a, items, g) => a.projection ? projectThreadState(c, db, items, tree().root, a, isPrincipalAdmin(g)) : { threads: [...items.values()] },
+		{ outputSchema: treeOutput, authorize(a, g) {
+			if (!a.projection) {
+				if (a.threads || a.limit || a.after || a.todos !== undefined) throw Error();
+				return;
+			}
+			if (a.archived || !hasThreadObserve(g) || !hasScope(g.threads) || (a.todos && !isPrincipalAdmin(g)) ||
+				a.threads?.some(cid => !allowsId(g.threads, cid))) throw Error();
+		} });
 	if (hasScope(principal.usage)) read("usage_summary",
 		"Usage per granted thread and traffic between them. Mail edges require both endpoints. Up to 500 owned entries newest first. Optional window is [fromMs, toMs) in Unix milliseconds. Repeat with before until absent, even for empty pages. MCP attribution is recorded provenance. Assistant calls are not turns. Token and cost reports may be partial. Recorded USD is not an invoice.",
 		z.strictObject({
@@ -256,6 +269,14 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 				}
 			});
 		}
+		const ownerOfThread = (thread: number) => () => {
+			const g = auth();
+			if (g.app !== principal.app || !isPrincipalAdmin(g) || !index(tree, g, db, false).has(thread)) throw Error("Unavailable");
+		};
+		adminTool("thread_state", "Read active or failed task, pending queue and control revision for Main, a file or a folder. Continue pages with nextOffset and the same revision. Starts no turn.",
+			threadStateInput, a => threadState(c, a, ownerOfThread(a.thread)), { readOnlyHint: true });
+		adminTool("thread_control", "Use thread_state revision and exact taskId (stop/retry) or submissionId (cancel/mode). Retry alone admits a continue, only after failure with an empty queue. Repeat identical arguments and nonce after a lost response.",
+			threadControlInput, (a, g) => threadControl(c, a, g.app, ownerOfThread(a.thread)));
 		adminTool("todo_update", "Attributed, CAS-checked reversible todo update (patch/append/soft-archive; no hard drop).",
 			z.strictObject({ set: z.array(adminTodoPatch).max(40).optional(), archive: z.array(z.string().min(1).max(80)).max(40).optional(), base: z.int().nonnegative().optional() }),
 			(a, g) => adminTodoUpdate(c, tree().root, g.app, a));
@@ -484,6 +505,8 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 		if (new Set(all.map(g => g.app)).size !== all.length || new Set(all.map(g => g.sha256)).size !== all.length) throw Error();
 		return all;
 	};
+	const jobEvents = process.env.LOG_MCP_EVENTS === "1" && process.env.LOG_MCP_JOB_EVENTS === "1";
+	if (jobEvents) enableJobHistory(c.home);
 	const hooks = process.env.LOG_MCP_EVENTS === "1" && process.env.LOG_MCP_WEBHOOKS === "1"
 		? webhooks(c.home + "/mcp-webhooks.sqlite", db, (owner, id, url) => {
 			const g = grants().find(g => g.app === owner.app && g.sha256 === owner.sha256);
@@ -501,15 +524,17 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 		const hasEventsCap = !!caps?.extensions?.["io.modelcontextprotocol/events"];
 		return {
 			principal: principal.app,
-			allowed: (threadId: number) => {
+			allowed: (threadId: number | undefined) => {
 				if (!hasEventsCap) return false;
 				try {
 					const g = auth();
-					return g.app === principal.app && index(tree, g, db, false).has(threadId);
+					if (g.app !== principal.app) return false;
+					if (threadId === undefined) return isPrincipalAdmin(principal) && isPrincipalAdmin(g);
+					return index(tree, g, db, false).has(threadId);
 				} catch { return false; }
 			},
 		};
-	});
+	}, jobEvents);
 	const buildHandlers = (maxRequestBodySize: number) => {
 		const mcp = createMcpHandler(({ authInfo, era }) => {
 			const auth = authInfo?.extra?.auth as (() => Grant) | undefined;
@@ -583,12 +608,12 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 	return http;
 }
 
-export const scopedMcp = (tree: Tree): LogPlugin => ({
+export const scopedMcp = (tree: Tree, onThreadStopped?: (thread: number) => void): LogPlugin => ({
 	name: "scoped-mcp",
 	setup(c) {
 		const port = z.coerce.number().int().min(1024).max(65535).parse(process.env.LOG_MCP_PORT);
 		const db = new DatabaseSync(c.home + "/log.sqlite", { readOnly: true });
-		const http = listener(c, tree, db);
+		const http = listener({ ...c, onThreadStopped }, tree, db);
 		http.once("error", () => console.warn("scoped-mcp listener unavailable"));
 		http.listen(port, "127.0.0.1");
 		return { stop: () => { http.close(); db.close(); } };

@@ -14,6 +14,24 @@ Use thread_tree to find granted IDs, thread_activity for local counts, job_statu
 - **Locked hygiene boundaries:** raw Keychain secrets and token digests are never exposed over MCP; mutations default to soft-delete/archive and versioned reversibility; public OAuth/Funnel ingress (`server/mcp-gateway.ts`) stays decoupled and never exposes `principal-admin` control tools.
 - **`tier: "scoped"` (default)** keeps the per-ID grant engine intact for non-owner principals and narrowed probes. Clients with `"threads": "*"` or `"observe": true` receive read-only observability without admin control tools.
 
+## Read current thread state
+
+Call `thread_tree` with `{"projection":"state"}` for the current granted tree. This requires thread observability. To focus the read, add `threads` with up to 200 live IDs. One ungranted or unlisted ID fails the request. Archived conversations remain available through the ordinary listing.
+
+Each sample covers up to 200 threads in ascending ID order and 64 KiB of structured JSON. Pass a smaller `limit` if needed. Repeat the same call with `after` set to `sample.nextAfter` until absent. Pages are fresh reads. The sources can change between `sample.fromMs` and `sample.toMs` or between pages. Times are Unix milliseconds.
+
+- `active` means a Pi run is present. Its `taskId` can change between generations. `queued` counts waiting inputs, including during active work. Without a run the state is `queued` or `idle`. Check `unknown` and `unavailable` before assuming a thread is free.
+- `latest` identifies the newest owned entry by ID and commit sequence, including internal progress. Source time is optional. A watermark can advance without a visible reply. Keep Events cursors separate.
+- `runs` reports up to two worker mirror rows, open work first. Their update times and supersession flags cannot establish process liveness. Check `moreRuns` per thread and `sample.runsTruncated` if the 4,096 newest matching rows by insertion could omit older work. Use `job_status` for more detail.
+- The first unfiltered principal-admin state page includes `directJobs` for MCP agents submitted without a thread. It shows up to eight jobs, open work first, with the mirror status and admission, update and closure times where known. Use `job_receipt` by ID for details. A null summary means unavailable. Check `truncated` for overflow or an incomplete scan of recent unthreaded runs.
+- Principal-admin clients can add `"todos":true` to include persisted Web obligations by owner, with child folding, separate someday counts and up to two priority IDs. This uses the shared Todo document without live worker enrichment. A null `sample.todosRevision` means the document or projection was unavailable, including lists over 5,000 items. No Todo text, worker commands or spending is included.
+
+## Control a thread
+
+An owner app can call `thread_state` with a thread ID to inspect its active task, failed task and pending inputs without starting a turn. Read further queue pages with `offset` and the same `revision`.
+
+Use `thread_control` with that revision, an exact task or submission ID, and a unique `nonce`. `stop` marks the named active task for abort; `retry` admits a continuation of a retryable failure only when its queue is empty. `cancel` removes an input still queued; `mode` chooses `steer` or `followUp` without replacing the submission. Explicit `followUp` holds the input against automatic promotion. A stale revision or target fails rather than affecting a successor. Replay the identical request with the same nonce after a lost response.
+
 ## Usage by thread
 
 Main, other rooms and artifact threads are direct targets. Use `thread_tree` to look up their IDs. Reading the conversation named Usage is separate from querying usage metrics.
@@ -59,7 +77,7 @@ A thread whose own parked script took the result isn't woken as well. If the thr
 
 A settled job always leaves its record. Unless it woke the thread, it also leaves one receipt on the blackboard, marked if it needs attention. A passive job that names a pull request still updates its todo, without waking anyone. The pull request's later news and its overdue reminder still go out as usual.
 
-`job_receipt` reads direct worker jobs across owner apps by job ID. A nonce is specific to the submitting app. Unknown IDs and shell jobs read as `denied: unknown_job`. Poll it to follow a passive job, because `message.created` doesn't report one. It returns:
+`job_receipt` reads direct worker jobs across owner apps by job ID. A nonce is specific to the submitting app. Unknown IDs and shell jobs read as `denied: unknown_job`. Use it for a snapshot of a passive job. With worker status polling enabled, owners can also follow transitions across jobs using a single cursor. It returns:
 
 - the state (admitted, queued, running, asking or completed), outcome and times
 - `requested`: the model and account asked for
@@ -83,6 +101,19 @@ The OAuth gateway doesn't expose any of these tools.
 
 LOG_MCP_EVENTS=1 enables SDK Events polling for modern clients declaring the io.modelcontextprotocol/events extension. Use events/list and events/poll with a granted, listed thread. message.created covers visible user, third-person (log.third) and textual assistant entries matching entry_read and history_search, excluding the polling app's own attributed log.third entries so scheduled pollers never self-trigger. artifact.version_created reports version changes. Payloads contain IDs, commit sequence and version only, with stored ISO timestamps for maxAgeMs filtering when available. A message uses its entry ID and version zero. An artifact uses its document ID.
 
+### Worker status polling
+
+Set `LOG_MCP_EVENTS=1` and `LOG_MCP_JOB_EVENTS=1` before starting the listener. Modern clients can call `events/poll` with `name` set to `job.status_changed` and one of two argument shapes.
+
+- `{"thread":2}` follows jobs in one granted, listed thread. Read `job_status` for the current snapshot. Every scoped app must supply a thread, including apps with wildcard thread access.
+- `{}` is for principal-admin apps only. One cursor follows all threaded jobs plus direct MCP agent jobs submitted without a thread. Those jobs have `thread` set to `null`. Threadless shell jobs and other local runs are excluded. Read `jobs_list` for recent jobs or `job_receipt` by ID for a direct job from any owner app. Nonces remain app-specific.
+
+Capture a cursor first, then take the snapshot and poll from that cursor to cover changes during the read. Each receipt carries `thread`, `changeSeq`, `jobId` and `status`. Each filter has its own cursor, event IDs and sequence, independent of Pi Durable commit numbers. Use one global poll for cross-thread ordering. Upgrading preserves existing thread cursors. Global order starts with the first new change because previous thread histories have no shared order. A status such as `DONE` reports a worker outcome and says nothing about review or landing.
+
+The first opt-in installs persistent SQLite triggers on `runs`. They record the initial status and subsequent changes in `run_status_changes` in the same transaction, including changes from other processes. Recording begins at opt-in. Unchanged progress, result edits and delivery acknowledgments produce no receipt. History accumulates across restarts and listener downtime. Removing the flag hides polling and leaves local recording and history in place. This feed never sends a message, wakes a thread or supports webhook delivery.
+
+### Polling cursors
+
 Omit the cursor to start now. Persist the returned cursor per thread and event name. Deduplicate by eventId, drain hasMore and refresh from the read tools on truncated. Polling alone uses stored commits and makes no outgoing network calls.
 
 ## Optional webhook delivery
@@ -100,6 +131,6 @@ Example additional grant field for a synthetic receiver
 
 The thread must also be in threads and currently listed. Only default HTTPS port, public DNS hostnames, exact URL matches or strict trailing-slash path prefixes are accepted. Each verification and event POST uses the SDK's restricted sender with no trusted-origin exemptions, no redirects, public-address checks and a pinned connection. A short-lived signed challenge verifies the callback. Remove a URL, URL prefix, thread or app grant to stop delivery. Rotating the bearer credential invalidates existing subscriptions. Early cleanup uses events/unsubscribe with the original name, arguments and delivery.url.
 
-The standard profile adds webhook to modern Events alongside poll. A separate openai grant profile implements the [ChatGPT webhook draft](https://developers.openai.com/plugins/build/mcp-events) for both initialize and server/discover. It declares top-level events, advertises webhook alone, uses eventId as webhook-id and omits gap and termination POSTs. Profile selection is local to the grant. This does not connect ChatGPT or enable inbound network access.
+The standard profile adds webhook delivery for message.created and artifact.version_created alongside polling. A separate openai grant profile implements the [ChatGPT webhook draft](https://developers.openai.com/plugins/build/mcp-events) for both initialize and server/discover. It declares top-level events, advertises webhook alone, uses eventId as webhook-id and omits gap and termination POSTs. Profile selection is local to the grant. This does not connect ChatGPT or enable inbound network access.
 
 A private mode-0600 mcp-webhooks.sqlite in the Log home contains signing secrets, callback URLs, subscription leases, acknowledged cursors and a single pending signed-delivery body per subscription. Protect it and any backups like credentials. Delivery carries IDs and timestamps only. A request by an app does not wake that app on its own attributed message. TTL is clamped to one second through one day. Acknowledged progress survives refresh and restart. Rotation dual-signs for one minute. Deduplicate per subscription by eventId. Delivery retries after 1, 5, 30, 120 and 600 seconds and then waits for refresh. HTTP 410 and 413 abandon one delivery. The cursor in an event is the last acknowledged position before that event. On a replay gap, reconcile with the read tools.

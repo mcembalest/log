@@ -1000,7 +1000,7 @@ onTopicWrite((topic) => {
 	if (topic === "goals/index") invalidateBoundary?.();
 });
 const plugins = createPluginRegistry()
-	.registerAll(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree)] : [])
+	.registerAll(process.env.LOG_MCP_PORT ? [scopedMcp(workspaceTree, id => harnesses.stop(id))] : [])
 	.registerAll(personalPlugins)
 	.start({ home, dir, port: PORT, harness, thirdInput, ctx, token: API_TOKEN, submitUser: (text, from) => root.submit(userInput(text, from), ctx), note: (text) => root.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx) });
 for (const ext of plugins.extensions()) registry.install(ext);
