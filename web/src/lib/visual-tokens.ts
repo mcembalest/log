@@ -46,6 +46,36 @@ export interface VisualFonts {
 	ai: string;
 }
 
+export interface VisualGeometry {
+	minLaneW: number;
+	laneGap: number;
+	maxBoardW: number;
+	maxChatW: number;
+	railW: number;
+}
+
+export const VISUAL_GEOMETRY_BOUNDS = {
+	minLaneW: [120, 600] as const,
+	laneGap: [0, 48] as const,
+	maxBoardW: [640, 3200] as const,
+	maxChatW: [640, 3200] as const,
+	railW: [48, 200] as const,
+} as const;
+
+export const VISUAL_GEOMETRY_KEYS = ["minLaneW", "laneGap", "maxBoardW", "maxChatW", "railW"] as const;
+export type VisualGeometryKey = (typeof VISUAL_GEOMETRY_KEYS)[number];
+
+export const DEFAULT_VISUAL_GEOMETRY: Readonly<VisualGeometry> = Object.freeze({
+	minLaneW: 240,
+	laneGap: 12,
+	maxBoardW: 1440,
+	maxChatW: 1600,
+	railW: 76,
+});
+
+export const densityDefaultLaneGap = (density: VisualDensity): number =>
+	density === "compact" ? 8 : density === "spacious" ? 16 : 12;
+
 export interface VisualIdentity {
 	preset: VisualPresetId;
 	layout: VisualLayout;
@@ -53,16 +83,18 @@ export interface VisualIdentity {
 	radius: number;
 	hairline: number;
 	scale: number;
+	geometry: VisualGeometry;
 	light: VisualPalette;
 	dark: VisualPalette;
 	fonts: VisualFonts;
 }
 
-export interface VisualScheme extends Omit<VisualIdentity, "preset"> {
+export interface VisualScheme extends Omit<VisualIdentity, "preset" | "geometry"> {
 	id: VisualPresetId;
 	label: string;
 	tagline?: string;
 	source?: VisualSchemeSource;
+	geometry?: Partial<VisualGeometry>;
 }
 
 /** @deprecated Use VisualScheme. */
@@ -286,6 +318,37 @@ const cleanViz = (v: unknown, fallback: VizSeries): VizSeries => {
 const clampNum = (v: unknown, min: number, max: number, fallback: number): number =>
 	typeof v === "number" && Number.isFinite(v) && v >= min ? Math.min(max, v) : fallback;
 
+const parseGeometryPartial = (raw: unknown, base?: Partial<VisualGeometry>): Partial<VisualGeometry> | undefined => {
+	const out: Partial<VisualGeometry> = base ? { ...base } : {};
+	if (isObj(raw)) {
+		for (const k of VISUAL_GEOMETRY_KEYS) {
+			const v = raw[k];
+			const [min, max] = VISUAL_GEOMETRY_BOUNDS[k];
+			if (typeof v === "number" && Number.isFinite(v) && v >= min) out[k] = Math.min(max, v);
+		}
+	}
+	return Object.keys(out).length ? out : undefined;
+};
+
+const resolveGeometry = (
+	density: VisualDensity,
+	schemeGeometry?: Partial<VisualGeometry>,
+	raw: Record<string, unknown> = {},
+): VisualGeometry => {
+	const baseMinLaneW = schemeGeometry?.minLaneW ?? DEFAULT_VISUAL_GEOMETRY.minLaneW;
+	const baseLaneGap = schemeGeometry?.laneGap ?? densityDefaultLaneGap(density);
+	const baseMaxBoardW = schemeGeometry?.maxBoardW ?? DEFAULT_VISUAL_GEOMETRY.maxBoardW;
+	const baseMaxChatW = schemeGeometry?.maxChatW ?? DEFAULT_VISUAL_GEOMETRY.maxChatW;
+	const baseRailW = schemeGeometry?.railW ?? DEFAULT_VISUAL_GEOMETRY.railW;
+	return {
+		minLaneW: clampNum(raw["visual.geometry.minLaneW"], ...VISUAL_GEOMETRY_BOUNDS.minLaneW, baseMinLaneW),
+		laneGap: clampNum(raw["visual.geometry.laneGap"], ...VISUAL_GEOMETRY_BOUNDS.laneGap, baseLaneGap),
+		maxBoardW: clampNum(raw["visual.geometry.maxBoardW"], ...VISUAL_GEOMETRY_BOUNDS.maxBoardW, baseMaxBoardW),
+		maxChatW: clampNum(raw["visual.geometry.maxChatW"], ...VISUAL_GEOMETRY_BOUNDS.maxChatW, baseMaxChatW),
+		railW: clampNum(raw["visual.geometry.railW"], ...VISUAL_GEOMETRY_BOUNDS.railW, baseRailW),
+	};
+};
+
 const isLayout = (v: unknown): v is VisualLayout => v === "editorial" || v === "compact" || v === "gallery";
 const isDensity = (v: unknown): v is VisualDensity => v === "comfortable" || v === "compact" || v === "spacious";
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -361,6 +424,7 @@ export const parseVisualSchemes = (raw: unknown, source: VisualSchemeSource = "c
 			VISUAL_PRESETS.editorial;
 		const fonts = isObj(entry.fonts) ? entry.fonts : {};
 		const tagline = cleanText(entry.tagline, 200);
+		const geometry = parseGeometryPartial(entry.geometry, base.geometry);
 		seen.add(id);
 		out.push({
 			id,
@@ -372,6 +436,7 @@ export const parseVisualSchemes = (raw: unknown, source: VisualSchemeSource = "c
 			radius: clampNum(entry.radius, 0, 10, base.radius),
 			hairline: clampNum(entry.hairline, 0.5, 2, base.hairline),
 			scale: clampNum(entry.scale, 0.85, 1.2, base.scale),
+			...(geometry ? { geometry } : {}),
 			light: mergePalette(entry.light, base.light),
 			dark: mergePalette(entry.dark, base.dark),
 			fonts: {
@@ -417,6 +482,16 @@ export const visualSchemesProblem = (raw: unknown): string | undefined => {
 		for (const [k, min, max] of [["radius", 0, 10], ["hairline", 0.5, 2], ["scale", 0.85, 1.2]] as const) {
 			const n = s[k];
 			if (n !== undefined && (typeof n !== "number" || !Number.isFinite(n) || n < min || n > max)) return `${s.id}: ${k} must be ${min}–${max}`;
+		}
+		if (s.geometry !== undefined) {
+			if (!isObj(s.geometry)) return `${s.id}: geometry must be an object`;
+			for (const [gk, gv] of Object.entries(s.geometry)) {
+				if (!(VISUAL_GEOMETRY_KEYS as readonly string[]).includes(gk)) return `${s.id}: unknown geometry "${gk}"`;
+				const [min, max] = VISUAL_GEOMETRY_BOUNDS[gk as VisualGeometryKey];
+				if (typeof gv !== "number" || !Number.isFinite(gv) || gv < min || gv > max) {
+					return `${s.id}: geometry.${gk} must be ${min}–${max}`;
+				}
+			}
 		}
 		for (const mode of ["light", "dark"] as const) {
 			const p = s[mode];
@@ -499,13 +574,15 @@ export const resolveVisualIdentity = (
 		return mergePalette(over, base[mode]);
 	};
 
+	const density: VisualDensity = isDensity(raw["visual.density"]) ? raw["visual.density"] : base.density;
 	return {
 		preset: base.id,
 		layout: isLayout(raw["visual.layout"]) ? raw["visual.layout"] : base.layout,
-		density: isDensity(raw["visual.density"]) ? raw["visual.density"] : base.density,
+		density,
 		radius: clampNum(raw["visual.radius"], 0, 10, base.radius),
 		hairline: clampNum(raw["visual.hairline"], 0.5, 2, base.hairline),
 		scale: clampNum(raw["visual.scale"], 0.85, 1.2, base.scale),
+		geometry: resolveGeometry(density, base.geometry, raw),
 		light: palette("light"),
 		dark: palette("dark"),
 		fonts: {
@@ -532,6 +609,14 @@ const circuitPaletteVars = (p: VisualPalette): string[] => [
 const circuitGeometryVars = (g: { radius: number; hairline: number }): string[] => [
 	`--circuit-radius:${g.radius}px`,
 	`--circuit-hairline:${g.hairline}px`,
+];
+
+const layoutGeometryVars = (g: VisualGeometry): string[] => [
+	`--visual-min-lane-w:${g.minLaneW}px`,
+	`--visual-lane-gap:${g.laneGap}px`,
+	`--visual-max-board-w:${g.maxBoardW}px`,
+	`--visual-max-chat-w:${g.maxChatW}px`,
+	`--visual-rail-w:${g.railW}px`,
 ];
 
 // Semantic model-provider colors shared across Usage, artifacts, live blocks, and host UI.
@@ -580,11 +665,12 @@ const layoutMetrics = (layout: VisualLayout) =>
 			? { maxW: "1120px", headingWeight: "500", headingTracking: "-0.01em", sectionRule: "none" }
 			: { maxW: "780px", headingWeight: "600", headingTracking: "-0.018em", sectionRule: "var(--hairline) solid var(--fg)" };
 
-type Geometry = Omit<VisualIdentity, "preset" | "light" | "dark">;
+type Geometry = Omit<VisualIdentity, "preset" | "light" | "dark" | "geometry"> & { geometry?: Partial<VisualGeometry> };
 
 const sharedVars = (id: Geometry): string => {
 	const d = densityMetrics(id.density);
 	const l = layoutMetrics(id.layout);
+	const g = resolveGeometry(id.density, id.geometry);
 	return [
 		`--font-display:${id.fonts.display}`,
 		`--font-body:${id.fonts.body}`,
@@ -594,6 +680,7 @@ const sharedVars = (id: Geometry): string => {
 		`--radius:${id.radius}px`,
 		`--hairline:${id.hairline}px`,
 		...circuitGeometryVars(id),
+		...layoutGeometryVars(g),
 		`--visual-scale:${id.scale}`,
 		`--visual-pad:${d.pad}`,
 		`--visual-gap:${d.gap}`,
@@ -661,7 +748,7 @@ export const renderVisualCss = (
 
 	if (scope === "host") {
 		return [
-			`:where(:root){${[...circuitPaletteVars(id.light), ...providerVars(id.light), ...circuitGeometryVars(id)].join(";")}}`,
+			`:where(:root){${[...circuitPaletteVars(id.light), ...providerVars(id.light), ...circuitGeometryVars(id), ...layoutGeometryVars(id.geometry)].join(";")}}`,
 			`:where(:root.dark,:root[data-theme="dark"]){${[...circuitPaletteVars(id.dark), ...providerVars(id.dark)].join(";")}}`,
 			...schemes,
 		].join("\n");
@@ -719,6 +806,7 @@ export const schemeToJson = (s: VisualScheme): Omit<VisualScheme, "source"> => (
 	radius: s.radius,
 	hairline: s.hairline,
 	scale: s.scale,
+	...(s.geometry ? { geometry: { ...s.geometry } } : {}),
 	light: { ...s.light, viz: [...s.light.viz] as VizSeries, providers: { ...s.light.providers } },
 	dark: { ...s.dark, viz: [...s.dark.viz] as VizSeries, providers: { ...s.dark.providers } },
 	fonts: { ...s.fonts },

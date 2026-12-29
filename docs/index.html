@@ -1333,7 +1333,7 @@ return { draft, escalated };</code></pre></div><div class="fig-pane-diagram" dat
 <section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code>: 146 settings</p>
+ <p class="lead"><code>config.json</code>: 151 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -1405,6 +1405,36 @@ bun server/config.ts apply my.json</code></pre></div>
 <article>
    <h2 id="visual.scale"><a href="#visual.scale">visual.scale</a></h2>
    <p>Base type multiplier (0.85–1.2; 0 uses preset).</p>
+   <div class="meta">Type <code>number</code> Default <code>0</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.geometry.minLaneW"><a href="#visual.geometry.minLaneW">visual.geometry.minLaneW</a></h2>
+   <p>Minimum readable Kanban lane width before dropping columns (120–600 px; 0 uses default 240 px).</p>
+   <div class="meta">Type <code>number</code> Default <code>0</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.geometry.laneGap"><a href="#visual.geometry.laneGap">visual.geometry.laneGap</a></h2>
+   <p>Horizontal gap between Kanban lanes (0–48 px; -1 derives from density, 0 allows flush).</p>
+   <div class="meta">Type <code>number</code> Default <code>-1</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.geometry.maxBoardW"><a href="#visual.geometry.maxBoardW">visual.geometry.maxBoardW</a></h2>
+   <p>Maximum #todos/#topos board width (640–3200 px; 0 uses default 1440 px).</p>
+   <div class="meta">Type <code>number</code> Default <code>0</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.geometry.maxChatW"><a href="#visual.geometry.maxChatW">visual.geometry.maxChatW</a></h2>
+   <p>Maximum chat column width (640–3200 px; 0 uses default 1600 px).</p>
+   <div class="meta">Type <code>number</code> Default <code>0</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.geometry.railW"><a href="#visual.geometry.railW">visual.geometry.railW</a></h2>
+   <p>Desktop left rail width (48–200 px; 0 uses default 76 px).</p>
    <div class="meta">Type <code>number</code> Default <code>0</code></div>
 
    </article>
