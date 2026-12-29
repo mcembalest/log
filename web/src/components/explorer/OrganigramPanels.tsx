@@ -2,7 +2,7 @@
 // 1. OrganInspector: node inspector (McCallum real counts, VSM role, live scopes, declared device links, obligations, thinking, traffic)
 // 2. OrganigramMatrix: Obligations x Organs matrix drawer (rows = open todos/PRs, columns = owning organs)
 import { useMemo } from "react"
-import { ArrowUpRight, FileText, Folder, FolderTree, Layers, ListTodo, X } from "lucide-react"
+import { ArrowUpRight, FileText, Folder, FolderTree, GitPullRequest, Layers, ListTodo, MessageSquare, X } from "lucide-react"
 import { openArtifact, useArtifactCatalog } from "@/components/ArtifactCard"
 import { BrandMark } from "@/components/BrandMarks"
 import {
@@ -58,6 +58,7 @@ export function OrganInspector({
   labelFor,
   onClose,
   onZoomIn,
+  onZoomTodosRoom,
   onFilterTodos,
   onOpenInFiles,
 }: {
@@ -69,6 +70,7 @@ export function OrganInspector({
   labelFor: (id: string) => string
   onClose: () => void
   onZoomIn: (cid: number) => void
+  onZoomTodosRoom?: (roomId: number) => void
   onFilterTodos: (ownerId: number, label: string) => void
   onOpenInFiles?: (targetId: number) => void
 }) {
@@ -90,6 +92,23 @@ export function OrganInspector({
       .map((a) => ({ id: a.id, title: a.title, kind: "artifact" as const }))
     return [...subRooms, ...arts].slice(0, 10)
   }, [node.cid, list, rooms])
+  const primaryArtifact = useMemo(
+    () => roomChildren.find((c) => c.kind === "artifact"),
+    [roomChildren],
+  )
+  const latestPr = useMemo(() => {
+    for (const row of bucket?.rows ?? []) {
+      const pr = row.prs[0]
+      if (pr && pr.repo && pr.number) {
+        return {
+          repo: pr.repo,
+          number: pr.number,
+          url: `https://github.com/${pr.repo}/pull/${pr.number}`,
+        }
+      }
+    }
+    return undefined
+  }, [bucket])
 
   return (
     <aside className="mesh-inspector" aria-label={`${node.label} inspector`} data-mesh-inspector>
@@ -146,6 +165,80 @@ export function OrganInspector({
           </button>
         </div>
       </div>
+
+      {/* Direct 1-click jump bar (Thread, Primary Artifact, Room Goals/Kanban, Files, Latest PR) */}
+      {node.cid && (
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-border/70 px-3 py-2" data-inspector-jumps={node.cid}>
+          <button
+            type="button"
+            className="mesh-btn mesh-btn-outline"
+            onClick={() => openThreadId(node.cid!)}
+            data-inspector-jump="thread"
+          >
+            <MessageSquare className="size-3" />
+            <span>Thread</span>
+          </button>
+          {primaryArtifact && (
+            <button
+              type="button"
+              className="mesh-btn mesh-btn-outline"
+              onClick={() => openArtifact(primaryArtifact.id)}
+              title={`Open ${primaryArtifact.title}`}
+              data-inspector-jump="artifact"
+            >
+              <FileText className="size-3" />
+              <span className="max-w-28 truncate">{primaryArtifact.title}</span>
+            </button>
+          )}
+          {node.room && onZoomTodosRoom ? (
+            <button
+              type="button"
+              className="mesh-btn mesh-btn-outline"
+              onClick={() => onZoomTodosRoom(node.cid!)}
+              title={`Open ${node.label} Room Goals & Kanban`}
+              data-inspector-jump="room-todos"
+            >
+              <ListTodo className="size-3" />
+              <span>Room Goals</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="mesh-btn mesh-btn-outline"
+              onClick={() => onFilterTodos(node.cid!, node.label)}
+              title={`Filter Todos to ${node.label}`}
+              data-inspector-jump="owner-todos"
+            >
+              <ListTodo className="size-3" />
+              <span>Goals</span>
+            </button>
+          )}
+          {node.cid !== 1 && onOpenInFiles && (
+            <button
+              type="button"
+              className="mesh-btn mesh-btn-outline"
+              onClick={() => onOpenInFiles(node.cid!)}
+              data-inspector-jump="files"
+            >
+              <FolderTree className="size-3" />
+              <span>Files</span>
+            </button>
+          )}
+          {latestPr?.url && (
+            <a
+              href={latestPr.url}
+              target="_blank"
+              rel="noreferrer"
+              className="mesh-btn mesh-btn-outline"
+              data-inspector-jump="pr"
+            >
+              <GitPullRequest className="size-3" />
+              <span>PR #{latestPr.number}</span>
+              <ArrowUpRight className="size-3" />
+            </a>
+          )}
+        </div>
+      )}
 
       {/* Separate Read / Send scope rows (read != send) + config error surfacing */}
       {(node.scopeRead || node.scopeSend || node.configError) && (

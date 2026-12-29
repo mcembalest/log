@@ -3,8 +3,8 @@
 // (stable IDs, each edge counted once), honest cutoff notice when server truncation reports cut, and 1-click
 // Files / Open thread / Todos actions while keeping the surrounding Organigram toolbar & ActivePlacesStrip visible.
 import { useMemo, useState } from "react"
-import { ArrowLeft, ArrowUpRight, ChevronRight, Folder, FolderTree, Layers, ListTodo, RefreshCw, X } from "lucide-react"
-import { openArtifact } from "@/components/ArtifactCard"
+import { ArrowLeft, ArrowUpRight, ChevronRight, FileText, Folder, FolderTree, Layers, ListTodo, RefreshCw, X } from "lucide-react"
+import { openArtifact, useArtifactCatalog } from "@/components/ArtifactCard"
 import { buildRoomChartLayout, type RoomChartNode, type RoomChartStub } from "@/components/explorer/room-chart-layout"
 import { formatTruncationNotice, useSheaf } from "@/components/explorer/sheaf-layout"
 import { quadPath } from "@/components/explorer/mesh-layout"
@@ -33,6 +33,7 @@ export function RoomLocalChart({
   days = 7,
   onExitRoom,
   onZoomRoom,
+  onZoomTodosRoom,
   onOpenInFiles,
   onFlipToOwnerTodos,
 }: {
@@ -40,12 +41,21 @@ export function RoomLocalChart({
   days?: number
   onExitRoom: () => void
   onZoomRoom: (nextRoomId: number) => void
+  onZoomTodosRoom?: (roomId: number) => void
   onOpenInFiles?: (targetId?: number) => void
   onFlipToOwnerTodos: (ownerId: number, label: string) => void
 }) {
   const [nonce, setNonce] = useState(0)
   const [selection, setSelection] = useState<Selection>(null)
   const { data, loading, failed, notFound } = useSheaf(days, nonce, roomId)
+  const { list: catalogList } = useArtifactCatalog()
+  const primaryArtifact = useMemo(
+    () =>
+      catalogList
+        .filter((a) => a.home === roomId)
+        .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0],
+    [catalogList, roomId],
+  )
 
   const layout = useMemo(() => (data ? buildRoomChartLayout(data, roomId) : null), [data, roomId])
   const ancestors = data?.scope?.kind === "room" ? data.scope.ancestors : [{ id: 1, title: "Main" }, { id: roomId, title: layout?.title ?? `#${roomId}` }]
@@ -131,15 +141,40 @@ export function RoomLocalChart({
           >
             <RefreshCw className="size-3" />
           </button>
-          {totalOpenTodos > 0 && (
+          {onZoomTodosRoom ? (
             <button
               type="button"
               className="mesh-btn mesh-btn-outline"
-              onClick={() => onFlipToOwnerTodos(roomId, layout?.title ?? `Room #${roomId}`)}
-              title="View open todos for this room"
+              onClick={() => onZoomTodosRoom(roomId)}
+              title="Open this room's Goals & Kanban board"
+              data-room-open-goals={roomId}
             >
               <ListTodo className="size-3" />
-              <span>{totalOpenTodos}</span>
+              <span>{totalOpenTodos > 0 ? `Room Goals (${totalOpenTodos})` : "Room Goals"}</span>
+            </button>
+          ) : (
+            totalOpenTodos > 0 && (
+              <button
+                type="button"
+                className="mesh-btn mesh-btn-outline"
+                onClick={() => onFlipToOwnerTodos(roomId, layout?.title ?? `Room #${roomId}`)}
+                title="View open todos for this room"
+              >
+                <ListTodo className="size-3" />
+                <span>{totalOpenTodos}</span>
+              </button>
+            )
+          )}
+          {primaryArtifact && (
+            <button
+              type="button"
+              className="mesh-btn mesh-btn-outline"
+              onClick={() => openArtifact(primaryArtifact.id)}
+              title={`Open primary artifact ${primaryArtifact.title}`}
+              data-room-open-artifact={primaryArtifact.id}
+            >
+              <FileText className="size-3" />
+              <span className="max-w-28 truncate">{primaryArtifact.title}</span>
             </button>
           )}
           {onOpenInFiles && (
