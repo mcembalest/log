@@ -67,7 +67,7 @@ describe("the docs wear Log's one public look", () => {
 				providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
 			},
 			dark: {
-				surface: "#103228", surface2: "#0B251D", fg: "#FFFFFF", muted: "#BEBFB0", border: "rgba(220,247,234,0.23)", accent: "#25FAA1", alert: "#ff6b6b",
+				surface: "#0B251D", surface2: "#103228", fg: "#FFFFFF", muted: "#BEBFB0", border: "rgba(220,247,234,0.23)", accent: "#25FAA1", alert: "#ff6b6b",
 				viz: ["#25FAA1", "#11A271", "#DCF7EA", "#9CBBAE", "#BEBFB0", "#25FAA1", "#11A271"],
 				providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
 			},
