@@ -11,6 +11,7 @@ import { transport } from "./mcp-callback.ts";
 import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
+import { enableJobHistory } from "./runs.ts";
 import { polling } from "./mcp-events.ts";
 import { threadState as projectThreadState, treeInput, treeOutput } from "./mcp-thread-state.ts";
 import { threadControl, threadControlInput, threadState, threadStateInput } from "./mcp-thread-control.ts";
@@ -504,6 +505,8 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 		if (new Set(all.map(g => g.app)).size !== all.length || new Set(all.map(g => g.sha256)).size !== all.length) throw Error();
 		return all;
 	};
+	const jobEvents = process.env.LOG_MCP_EVENTS === "1" && process.env.LOG_MCP_JOB_EVENTS === "1";
+	if (jobEvents) enableJobHistory(c.home);
 	const hooks = process.env.LOG_MCP_EVENTS === "1" && process.env.LOG_MCP_WEBHOOKS === "1"
 		? webhooks(c.home + "/mcp-webhooks.sqlite", db, (owner, id, url) => {
 			const g = grants().find(g => g.app === owner.app && g.sha256 === owner.sha256);
@@ -521,15 +524,17 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 		const hasEventsCap = !!caps?.extensions?.["io.modelcontextprotocol/events"];
 		return {
 			principal: principal.app,
-			allowed: (threadId: number) => {
+			allowed: (threadId: number | undefined) => {
 				if (!hasEventsCap) return false;
 				try {
 					const g = auth();
-					return g.app === principal.app && index(tree, g, db, false).has(threadId);
+					if (g.app !== principal.app) return false;
+					if (threadId === undefined) return isPrincipalAdmin(principal) && isPrincipalAdmin(g);
+					return index(tree, g, db, false).has(threadId);
 				} catch { return false; }
 			},
 		};
-	});
+	}, jobEvents);
 	const buildHandlers = (maxRequestBodySize: number) => {
 		const mcp = createMcpHandler(({ authInfo, era }) => {
 			const auth = authInfo?.extra?.auth as (() => Grant) | undefined;

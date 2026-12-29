@@ -40,7 +40,7 @@ export function registerWebhookControls(mcp: McpServer, owner: Owner, hooks: Ret
 	}
 	server.use("events/list", async (request, ctx, next) => {
 		const result = await next(request, ctx);
-		if (Array.isArray(result.events)) result.events = result.events.map(event => ({ ...event, delivery: ["poll", "webhook"] }));
+		if (Array.isArray(result.events)) result.events = result.events.map(event => Object.hasOwn(descriptions, event.name) ? { ...event, delivery: ["poll", "webhook"] } : event);
 		return result;
 	});
 	for (const method of ["events/subscribe", "events/unsubscribe"]) {
