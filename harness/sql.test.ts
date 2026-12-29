@@ -1,16 +1,29 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { sqlTool, tempDirStmt } from "./sql.ts";
+import { resolveDuckDB, sqlTool, tempDirStmt } from "./sql.ts";
 
 test("tempDirStmt quotes and escapes SQL temp_directory path", () => {
 	assert.equal(tempDirStmt("/tmp/log-sql-abc"), "SET temp_directory = '/tmp/log-sql-abc';");
 	assert.equal(tempDirStmt("/tmp/o'reilly/sql"), "SET temp_directory = '/tmp/o''reilly/sql';");
 });
 
-const HAS_DUCKDB = existsSync("/opt/homebrew/bin/duckdb");
+test("DuckDB honors an executable absolute override and rejects invalid paths or directories", () => {
+	const dir = mkdtempSync(join(tmpdir(), "log-duckdb-bin-"));
+	try {
+		const file = join(dir, "duckdb");
+		writeFileSync(file, "#!/bin/sh\n", { mode: 0o700 });
+		assert.equal(resolveDuckDB({ LOG_DUCKDB_BIN: file }), file);
+		assert.equal(resolveDuckDB({ LOG_DUCKDB_BIN: "./duckdb" }), undefined);
+		assert.equal(resolveDuckDB({ LOG_DUCKDB_BIN: dir }), undefined);
+		chmodSync(file, 0o600);
+		assert.equal(resolveDuckDB({ LOG_DUCKDB_BIN: file }), undefined);
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+const HAS_DUCKDB = !!resolveDuckDB();
 
 test("sqlTool routes DuckDB temp_directory into per-query os.tmpdir and cleans up without touching cwd/.tmp", { skip: !HAS_DUCKDB }, async () => {
 	const prevCwd = process.cwd();

@@ -11,6 +11,7 @@ import { MainHelp } from "@/components/Dispatch"
 import { QuickJump } from "@/components/QuickJump"
 import type { Todo } from "@/components/TodoModal"
 import { badgeItemsOf } from "@/components/TodosList"
+import { FirstRun } from "@/components/FirstRun"
 import { CardBody } from "@/components/settings/CardBody"
 import { configChanged } from "@/components/settings/config"
 import { eventsUrl } from "@/lib/push"
@@ -703,6 +704,7 @@ export default function App() {
           className={cn("flex-1 overflow-y-auto [overflow-anchor:none]", mobile && "touch-pan-x touch-pan-y overscroll-contain", rawOn && "hidden")}
         >
           <div ref={content} className={cn(column, "flex flex-col gap-2 py-4", !wear.plain && wear.outfit?.garments.some((g) => g.where === "float") && "pb-14")}>
+            {connected && !messages.length && !more && !live.busy && !queue.length && <FirstRun />}
             <Transcript t={t} live={live} queue={queue} retry={retry} queueActions={queueActions} />
           </div>
         </main>

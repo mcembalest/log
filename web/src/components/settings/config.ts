@@ -67,15 +67,15 @@ const put = (c: Config) => {
   visualChanged()
   sidebarChanged()
 }
-const load = () =>
+export const refreshConfig = () =>
   fetch("/api/config")
     .then((r) => (r.ok ? r.json() : undefined))
-    .then((c) => c && put(c), () => {})
+    .then((c) => { if (c) put(c); return !!c }, () => false)
 // The stream said something changed: refetch, and always refresh visual tokens and sidebar for open views.
 export const configChanged = () => {
   visualChanged()
   sidebarChanged()
-  if (subs.size) void load()
+  if (subs.size) void refreshConfig()
 }
 
 const post = async (url: string, body: object): Promise<boolean> => {
@@ -105,7 +105,7 @@ export const goBackTo = undo
 export const watch = (id: number, on: boolean) => void post("/api/watchers", { id, on })
 
 export function useConfig(): Config | undefined {
-  useEffect(() => void load(), [])
+  useEffect(() => void refreshConfig(), [])
   return useSyncExternalStore(
     (f) => (subs.add(f), () => void subs.delete(f)),
     () => config,

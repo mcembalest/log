@@ -1,7 +1,8 @@
-"""Boot a fresh Log in isolation and exercise the app and media endpoints."""
+"""Smoke test the built host. Add --setup to time installation from committed HEAD with an empty package cache."""
 import hashlib
 import http.client
 import json
+import os
 import pathlib
 import plistlib
 import secrets
@@ -20,6 +21,53 @@ def port():
         return sock.getsockname()[1]
 
 
+def check_setup(repo, host, env, home):
+    """Opt-in install benchmark of committed HEAD. No prebuilt UI, user config or existing node_modules."""
+    clone = home / "source"
+    env = dict(env, LOG_HOME=str(home / ".log-server"), BUN_INSTALL_CACHE_DIR=str(home / "packages"),
+               PATH=env["PATH"] + os.pathsep + str(pathlib.Path(shutil.which("git")).parent))
+    subprocess.run(["git", "clone", "--quiet", "--no-hardlinks", "--single-branch", str(repo), str(clone)],
+                   check=True, env=env)
+    assert not (clone / "node_modules").exists() and not (clone / "web/dist").exists()
+    state = pathlib.Path(env["LOG_HOME"])
+    runtime = clone / "web/dist-runtime/ui.js"
+    for name in ("cold", "repeat", "repair"):
+        if name == "repair":
+            runtime.write_bytes(b"damaged fixture")
+        out = home / (name + ".log")
+        start = time.monotonic()
+        with out.open("wb") as log:
+            args = [*host, "setup"] + ([] if name == "cold" else ["--offline"])
+            proc = subprocess.Popen(args, cwd=clone, env=env, stdout=log, stderr=log)
+        try:
+            while "session and UI ready" not in out.read_text():
+                if proc.poll() is not None or time.monotonic() - start > 240:
+                    raise RuntimeError(f"{name} setup failed: {out.read_text()[-1400:]}")
+                time.sleep(.025)
+            elapsed = time.monotonic() - start
+            assert ("Verified the existing web build" in out.read_text()) == (name == "repeat")
+            assert runtime.stat().st_size > 100
+            status = subprocess.check_output([*host, "status"], cwd=clone, env=env, text=True, timeout=15)
+            assert f"PID {proc.pid}" in status
+            config = json.loads((state / "config.json").read_text())
+            if name == "cold":
+                initial = config
+            assert config == initial and config["nightly.on"] is False
+            print(f"{name} setup ready in {elapsed:.3f}s", flush=True)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+        with sqlite3.connect((state / "log.sqlite").as_uri() + "?mode=ro", uri=True) as db:
+            assert db.execute("SELECT count(*) FROM submissions").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM tasks WHERE kind = 'pi.generation'").fetchone()[0] == 0
+            assert db.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+
+
 def check():
     repo = pathlib.Path(__file__).resolve().parents[1]
     executable = shutil.which("bun")
@@ -33,10 +81,12 @@ def check():
         while main == embed:
             embed = port()
         # Exercise the default home before pinning the same path for the server.
-        env = dict(HOME=folder, TMPDIR=folder,
+        env = dict(HOME=folder, TMPDIR=folder, LOG_INSTANCE=str(state / "instance"),
                    LOG_TOKEN_FILE=str(home / "token"), LOG_SECRET_REXCEL_VAPID=secrets.token_urlsafe(32),
                    PATH=str(pathlib.Path(executable).parent),
                    REXCEL_PORT=str(main), EMBED_PORT=str(embed), REXCEL_SESSION="smoke-test")
+        if sys.argv[1:] == ["--setup"]:
+            return check_setup(repo, host, env, home)
         def cli(command):
             return subprocess.check_output([*host, command], cwd=repo, env=env, text=True, timeout=15)
 
@@ -101,6 +151,10 @@ def check():
                 raise RuntimeError("server failed to become ready")
             status = cli("status")
             assert f"127.0.0.1:{main}/" in status and f"PID {process.pid}" in status
+            assert "Model access has not been tested" in status and "DuckDB" in status
+            # A second setup must report the running writer without rebuilding assets underneath it.
+            assert f"PID {process.pid}" in cli("setup")
+            assert json.loads(config.read_text()) == json.loads(settings)
             assert (home / "token").stat().st_mode & 0o077 == 0
             # Simulate both Serve routes without Tailscale, device lookup or a real account.
             forwarded = {"Host": "log.example.ts.net", "X-Forwarded-For": "100.64.0.12",
