@@ -2,7 +2,7 @@
 // that owns the screen, which answers them and passes it to the Log room when it isn't theirs or spans systems
 // (the screen's owner first). Every report but the main chat's also goes to the
 // Log room as a one-line copy, so it can watch for repeats and drift; it does not route.
-// Organ screens (Topos, Todos, Usage, Workers, Library, Files, System) name their organ here, but the server
+// Organ screens (Topos, Todos, Usage, Plex (workers), Library, Files, System) name their organ here, but the server
 // (server/dispatch.ts, threads.organFeedback) delivers those reports to the main chat and leaves the organ a passive
 // blackboard receipt instead of waking it; an open artifact's own chat still gets its report directly.
 //
@@ -20,7 +20,7 @@ export const LOG_ROOM = organ("room")
 // Each window's owner thread. An open artifact goes to its own thread (whereOf).
 export const OWNERS = {
   topos: { screen: "Topos", to: organ("ui") },
-  sheet: { screen: "Workers", to: organ("workers") },
+  plex: { screen: "Plex (workers)", to: organ("workers") },
   todos: { screen: "Todos", to: organ("todos") },
   todo: { screen: "Todos", to: organ("todos") },
   file: { screen: "Library", to: organ("ref") },
@@ -42,9 +42,9 @@ export function whereOf(m: Modal | undefined): Where {
   switch (m.kind) {
     case "artifact":
       return { screen: "an artifact", to: m.id, item: `artifact ${m.id}` }
-    case "sheet": {
+    case "plex": {
       const cel = m.cel?.label ?? m.cel?.worker
-      return { ...OWNERS.sheet, item: cel ? `cel ${cel}` : undefined }
+      return { ...OWNERS.plex, item: cel ? `cel ${cel}` : undefined }
     }
     case "topos":
       if (m.tab === "files") return OWNERS.artifacts
@@ -55,7 +55,6 @@ export function whereOf(m: Modal | undefined): Where {
       return { ...OWNERS.todo, item: `todo ${m.id}` }
     case "system":
       if (m.tab === "memory") return OWNERS.memory
-      if (m.tab === "workers") return OWNERS.sheet
       if (m.tab === "design") return { screen: "Design Kit", to: organ("ui") }
       return OWNERS.system
     case "file":

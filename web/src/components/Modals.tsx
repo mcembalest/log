@@ -9,6 +9,7 @@ import type { MarkdownSetup } from "@/components/FileViewer"
 import { SecretsModal } from "@/components/SecretsModal"
 import { navOn, threadOf, todoOwners, todoThreadOn } from "@/components/nav/flag"
 import { refollow } from "@/components/ArtifactCard"
+import { PlexModal } from "@/components/PlexModal"
 import { SystemModal } from "@/components/SystemModal"
 import { ToposShell } from "@/components/ToposShell"
 import { ArtifactsNav } from "@/components/nav/ArtifactsNav"
@@ -78,8 +79,8 @@ function One({ e, md, todos, send, jump, connected, busy, step }: Props & { e: E
     case "topos":
       if (m.tab === "files") return <ArtifactsNav onClose={close} />
       return <ToposShell todos={todos} send={send} initialFace="topos" initialTab={m.tab} initialFocus={m.focus} initialRoomId={m.roomId} onClose={close} />
-    case "sheet":
-      return <SystemModal initialTab="workers" cel={m.cel} connected={connected} busy={busy} step={step} md={md} send={send} onClose={close} />
+    case "plex":
+      return <PlexModal cel={m.cel} onClose={close} />
     case "file":
       if (m.owner) return <Doc owner={m.owner} path={m.path} md={md} jump={jump} onClose={close} />
       if (navOn && m.path === LIBRARY && !m.line) return <LibraryNav onClose={close} />

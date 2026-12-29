@@ -3,7 +3,7 @@
 // Zero DOM, React, or Node imports so server/config.ts, server/sidebar-ai.ts, and web/src share one truth.
 
 export type ToposSidebarTab = "organigram" | "timeweave" | "timewire" | "timetube" | "timeline" | "files" | "threads" | "almanac"
-export type SystemSidebarTab = "settings" | "memory" | "workers" | "design"
+export type SystemSidebarTab = "settings" | "memory" | "design"
 
 export type SidebarTarget =
   | { kind: "main" }
@@ -12,6 +12,7 @@ export type SidebarTarget =
   | { kind: "topos"; tab?: ToposSidebarTab; focus?: "membrane"; roomId?: number }
   | { kind: "library" }
   | { kind: "system"; tab?: SystemSidebarTab }
+  | { kind: "plex"; cel?: string } // the live workers and their terminals; cel: an address (1.0) or a worker
   | { kind: "usage"; span?: "workers" }
   | { kind: "artifact"; id: number }
   | { kind: "file"; path: string }
@@ -29,6 +30,7 @@ export const SIDEBAR_ICON_NAMES = [
   "system",
   "memory",
   "workers",
+  "plex",
   "design",
   "usage",
   "folder",
@@ -77,7 +79,8 @@ const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const SAFE_HASH_RE = /^#[a-z][a-z0-9/_:?=&.%~+-]{0,200}$/i
 const ICON_SET = new Set<string>(SIDEBAR_ICON_NAMES)
 const TOPOS_TABS = new Set<string>(["organigram", "timeweave", "timewire", "timetube", "timeline", "files", "threads", "almanac"])
-const SYSTEM_TABS = new Set<string>(["settings", "memory", "workers", "design"])
+const SYSTEM_TABS = new Set<string>(["settings", "memory", "design"])
+const SAFE_CEL_RE = /^[A-Za-z0-9._-]{1,64}$/
 
 export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
   {
@@ -149,7 +152,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     label: "System",
     icon: "system",
     target: { kind: "system" },
-    hint: "Settings, memory, workers and Design Kit",
+    hint: "Settings, memory and Design Kit",
     aliases: ["system", "settings", "config", "preferences"],
   },
   {
@@ -161,12 +164,12 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     aliases: ["memory", "context", "pins", "knowledge"],
   },
   {
-    id: "workers",
-    label: "Workers",
-    icon: "workers",
-    target: { kind: "system", tab: "workers" },
-    hint: "Rexcel cels and background runs",
-    aliases: ["workers", "rex", "rexcel", "cels", "jobs"],
+    id: "plex",
+    label: "Plex",
+    icon: "plex",
+    target: { kind: "plex" },
+    hint: "Workers, Rexcel jobs and Rex terminals",
+    aliases: ["plex", "multiplexer", "workers", "worker", "rex", "rexcel", "cels", "jobs", "terminals"],
   },
   {
     id: "design",
@@ -187,10 +190,21 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
 ] as const
 
 const presetById = new Map<string, SidebarPreset>(SIDEBAR_PRESETS.map((p) => [p.id, p]))
+// Ids presets used to have: "workers" was System's Workers tab, now Plex.
+const LEGACY_PRESET_IDS: Record<string, string> = { workers: "plex" }
+export const presetOf = (id: string): SidebarPreset | undefined => presetById.get(id) ?? presetById.get(LEGACY_PRESET_IDS[id] ?? "")
+
+// What a sidebar item says on hover and to a screen reader; the rail itself shows only the short label.
+export const PLEX_SUBTITLE = "Workers & Terminals"
+export function sidebarItemTitle(item: Pick<SidebarItem, "label" | "target">): string {
+  if (item.target.kind === "plex") return item.label === "Plex" ? `Plex — ${PLEX_SUBTITLE}` : `${item.label} — Plex, ${PLEX_SUBTITLE}`
+  return item.label
+}
 
 export const DEFAULT_SIDEBAR_ITEMS: readonly SidebarItem[] = [
   { id: "todos", label: "Todos", icon: "todos", target: { kind: "todos" } },
   { id: "files", label: "Files", icon: "files", target: { kind: "files" } },
+  { id: "plex", label: "Plex", icon: "plex", target: { kind: "plex" } },
   { id: "library", label: "Library", icon: "library", target: { kind: "library" } },
   { id: "system", label: "System", icon: "system", target: { kind: "system" } },
   { id: "usage", label: "Usage", icon: "usage", target: { kind: "usage" } },
@@ -205,7 +219,7 @@ export function cloneSidebarItems(items: readonly SidebarItem[]): SidebarItem[] 
 }
 
 export function presetItem(id: string): SidebarItem | undefined {
-  const p = presetById.get(id)
+  const p = presetOf(id)
   if (!p) return undefined
   return { id: p.id, label: p.label, icon: p.icon, target: { ...p.target } }
 }
@@ -266,7 +280,14 @@ export function normalizeSidebarTarget(raw: unknown): { target?: SidebarTarget; 
       }
       return { target: out }
     }
+    case "plex": {
+      if (t.cel === undefined) return { target: { kind: "plex" } }
+      if (typeof t.cel !== "string" || !SAFE_CEL_RE.test(t.cel.trim())) return { error: "invalid plex cel" }
+      return { target: { kind: "plex", cel: t.cel.trim() } }
+    }
     case "system": {
+      // Workers left System for Plex: a saved { kind: "system", tab: "workers" } opens Plex.
+      if (t.tab === "workers") return { target: { kind: "plex" } }
       const out: Extract<SidebarTarget, { kind: "system" }> = { kind: "system" }
       if (t.tab !== undefined) {
         if (typeof t.tab !== "string" || !SYSTEM_TABS.has(t.tab)) return { error: "invalid system tab" }
@@ -414,6 +435,8 @@ export function describeSidebarTarget(target: SidebarTarget): string {
       return "#library"
     case "system":
       return target.tab && target.tab !== "settings" ? `#system/${target.tab}` : "#system"
+    case "plex":
+      return target.cel ? `#plex/${encodeURIComponent(target.cel)}` : "#plex"
     case "usage":
       return target.span ? `#cost/${target.span}` : "#cost"
     case "artifact":
@@ -500,21 +523,26 @@ function matchScore(target: SidebarTarget, top: ActiveModalShape): number {
       return 0
     case "system": {
       if (target.tab === "memory" && (top.kind === "memory" || (top.kind === "system" && top.tab === "memory"))) return 92
-      if (target.tab === "workers" && (top.kind === "sheet" || (top.kind === "system" && top.tab === "workers"))) return 92
       if (target.tab && top.kind === "system" && top.tab === target.tab) return 92
-      if (!target.tab && (top.kind === "system" || top.kind === "memory" || top.kind === "sheet" || top.kind === "secrets")) return 60
+      if (!target.tab && (top.kind === "system" || top.kind === "memory" || top.kind === "secrets")) return 60
       if (
         !target.tab &&
         top.kind === "teach" &&
         top.topic !== "artifacts" &&
         top.topic !== "todos" &&
         top.topic !== "library" &&
-        top.topic !== "usage"
+        top.topic !== "usage" &&
+        top.topic !== "workers"
       ) {
         return 40
       }
       return 0
     }
+    case "plex":
+      if (target.cel && top.kind === "plex" && top.hash === `#plex/${encodeURIComponent(target.cel)}`) return 100
+      if (top.kind === "plex") return target.cel ? 85 : 90
+      if (top.kind === "teach" && top.topic === "workers") return 40
+      return 0
     case "usage":
       if (target.span === "workers" && top.kind === "cost" && top.span === "workers") return 92
       if (top.kind === "cost" || top.kind === "q") return 60

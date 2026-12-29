@@ -3,12 +3,14 @@
 // It prints a link. Open it on any device; if the browser then lands on a 127.0.0.1:1455 page that won't load (the
 // sign-in ran on another machine), paste that page's whole address here.
 import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import { hostname } from "node:os";
 import { createInterface } from "node:readline/promises";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { ANTHROPIC_PERSONAL_KEY, credentialStore } from "../harness/models.ts";
+import { ANTHROPIC_PERSONAL_KEY, authPath, credentialStore } from "../harness/models.ts";
 
 const PROVIDERS: Record<string, { factory: () => any; providerId: string; slot?: string }> = {
 	openai: { factory: openaiProvider, providerId: "openai" },
@@ -18,6 +20,7 @@ const PROVIDERS: Record<string, { factory: () => any; providerId: string; slot?:
 const id = process.argv[2] ?? "";
 const spec = PROVIDERS[id];
 if (!spec) throw new Error(`usage: bun scripts/login.ts ${Object.keys(PROVIDERS).join("|")}`);
+mkdirSync(dirname(authPath), { recursive: true, mode: 0o700 });
 // An explicit login pins its destination even if threads currently use the sibling account.
 const slotCreds = credentialStore(id === "anthropic-personal" ? "personal" : "ap");
 const models = createModels({ credentials: slotCreds });

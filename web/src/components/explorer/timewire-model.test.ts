@@ -5,14 +5,21 @@ import {
   buildBondsByDay,
   buildCableGeometry,
   buildGroupShades,
+  cableLowerEnvelope,
   cableRadiusScale,
   computeStrandAnalysis,
+  dayToX,
   doubleHelixPosition,
   fiberPosition,
   fitCamera,
   formatIsoDay,
   formatMomentLabel,
+  placeAxisLabels,
   projectPoint,
+  projectRing,
+  shieldJobsAt,
+  shieldJobsSummary,
+  type LabelBox,
   type TimewireData,
 } from "./timewire-model"
 
@@ -268,5 +275,83 @@ describe("timewire-model", () => {
       expect(a[1] + b[1]).toBeCloseTo(0, 6)
       expect(Math.hypot(a[0], a[1])).toBeCloseTo(0.36, 6)
     }
+  })
+})
+
+describe("timewire shield split", () => {
+  it("keeps AI worker jobs and shell jobs separate", () => {
+    const daily = { runsAgent: [2, 0, 1], runsShell: [0, 5, 3] }
+    expect(shieldJobsAt(daily, 0)).toEqual({ agent: 2, shell: 0 })
+    expect(shieldJobsAt(daily, 1)).toEqual({ agent: 0, shell: 5 })
+    expect(shieldJobsAt(daily, 9)).toEqual({ agent: 0, shell: 0 })
+    expect(shieldJobsSummary(shieldJobsAt(daily, 2))).toBe(
+      "1 AI worker job (gold shield) and 3 shell jobs (faint grey shield)",
+    )
+  })
+})
+
+describe("timewire axis labels", () => {
+  const D = 62
+  const days = Array.from({ length: D }, (_, i) => new Date(Date.UTC(2026, 9, 29 + i)).toISOString().slice(0, 10))
+  const bornFrac = Array.from({ length: D + 1 }, (_, d) => Math.min(1, 0.05 + d / 30))
+  const overlaps = (a: LabelBox, b: LabelBox) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]
+
+  const layout = (W: number, H: number, yaw: number, pitch: number, win: number, cutT = D - 0.1) => {
+    const radius = (d: number) => 0.665 * cableRadiusScale(bornFrac, d, D) + 0.055
+    const cam = fitCamera(W, H, yaw, pitch, win, D, radius)
+    const s0 = win >= D ? 0 : cutT - win
+    const ringAt = (d: number) => projectRing(dayToX(d, cutT, win, D), radius(d), cam)
+    const rings = Array.from({ length: 73 }, (_, i) => ringAt(s0 + ((cutT - s0) * i) / 72))
+    const inputs = axisTickDays(days, cutT, win).map((day) => ({
+      day,
+      text: formatIsoDay(days[day]),
+      width: 38,
+      ring: ringAt(Math.max(day, s0)),
+    }))
+    return { rings, inputs, labels: placeAxisLabels(inputs, cableLowerEnvelope(rings, W), W, H) }
+  }
+
+  it("clears the whole silhouette and stays in the canvas at every camera angle", () => {
+    for (const [W, H] of [[1024, 460], [366, 320]]) {
+      for (const win of [D, 14, 3]) {
+        for (let yaw = 0; yaw <= 360; yaw += 12) {
+          for (let pitch = -70; pitch <= 70; pitch += 14) {
+            const { rings, labels } = layout(W, H, yaw, pitch, win)
+            const at = `${W}x${H} win=${win} yaw=${yaw} pitch=${pitch}`
+            expect(labels.length, at).toBeGreaterThan(0)
+            labels.forEach(({ box }, i) => {
+              expect(box[0], at).toBeGreaterThanOrEqual(0)
+              expect(box[2], at).toBeLessThanOrEqual(W)
+              expect(box[3], at).toBeLessThanOrEqual(H)
+              const below = rings.flat().filter((p) => p[0] >= box[0] && p[0] <= box[2] && p[1] > box[1])
+              expect(below.length, at).toBe(0)
+              for (const other of labels.slice(i + 1)) expect(overlaps(box, other.box), at).toBe(false)
+            })
+          }
+        }
+      }
+    }
+  })
+
+  it("shows the first day and the month start at the default angle on desktop and phone", () => {
+    for (const [W, H] of [[1024, 460], [366, 320]]) {
+      expect(layout(W, H, 48, 16, D).labels.map((l) => l.text)).toEqual(["Oct 29", "Dec 1"])
+    }
+  })
+
+  it("shifts off an occupied box, and drops a label with no clean spot", () => {
+    const env = new Array<number>(200).fill(50)
+    const input = { day: 0, text: "Dec 1", width: 32, ring: [[100, 40], [100, 50]] as Array<[number, number]> }
+    const [free] = placeAxisLabels([input], env, 200, 100)
+    expect(free.x).toBe(100)
+    const blocker: LabelBox = [110, 50, 130, 80]
+    const [moved] = placeAxisLabels([input], env, 200, 100, [blocker])
+    expect(moved.x).toBeLessThan(100)
+    expect(overlaps(moved.box, blocker)).toBe(false)
+    expect(placeAxisLabels([input], env, 200, 100, [[0, 40, 200, 100]])).toEqual([])
+    expect(placeAxisLabels([input], env, 200, 100, [[80, 57, 130, 80]])).toHaveLength(1)
+    const pair = placeAxisLabels([input, { ...input, day: 1 }], env, 200, 100)
+    expect(pair).toHaveLength(2)
+    expect(overlaps(pair[0].box, pair[1].box)).toBe(false)
   })
 })

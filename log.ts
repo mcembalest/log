@@ -95,6 +95,7 @@ import { COMPACTION, liveThinking, initialTurns, recent, text, toMessage } from 
 import { readToolImage } from "./server/tool-image.ts";
 import { startFlow } from "./usage/daily-flow.ts";
 import { body, buildId, json, readBuilt, send, TYPES } from "./server/http.ts";
+import { ensureRuns } from "./server/runs.ts";
 import { serveHealth } from "./server/health.ts";
 import { startEmbed } from "./server/embed.ts";
 
@@ -140,8 +141,9 @@ migrateSideFiles(home);
 // state-changing request; the file is outside ~/.log, which the contained shell can read.
 configureOrigins({ file: readOriginsFile(home) });
 const API_TOKEN = ensureToken(tokenFile());
+const tailnetEnabled = process.env.LOG_TAILNET !== "0";
 // Tailscale may be stopped at boot (tailnet.ts starts it): asked again every minute until it answers with a name.
-{
+if (tailnetEnabled) {
 	let tries = 0;
 	const learn = () =>
 		execFile(TAILSCALE, ["status", "--json"], { timeout: 10_000, maxBuffer: 8e6 }, (e, out) => {
@@ -808,6 +810,7 @@ setTimeout(() => {
 	prReconciler?.reconcile({ includeGithub: true }).catch((e) => console.log("log: pr reconcile (startup) failed", e));
 }, 5_000).unref();
 
+ensureRuns(home);
 const jobsSweep = startSweep(async (job) => {
 	await tellJob(job);
 	if (job.outcome === "DONE") {
@@ -840,7 +843,7 @@ setTimeout(() => sweep().catch((e) => console.log("log: gate sweep failed", e)),
 setInterval(() => sweep().catch((e) => console.log("log: gate sweep failed", e)), 600_000).unref();
 
 // Tailnet guard (tailnet.ts): every 5 min, if Tailscale is Stopped run `up` once and drop one [event] note into the main chat.
-startTailnet({
+if (tailnetEnabled) startTailnet({
 	every: 300_000,
 	tell: (note) => root.submit({ type: "input", content: note, entry: { kind: EVENT, data: { text: note, at: Date.now() } }, whenBusy: "followUp" }, ctx),
 });

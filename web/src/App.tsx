@@ -22,8 +22,8 @@ import { ToFlipWord, type TodosToposFace } from "@/components/ToFlipWord"
 import { useMobile } from "@/lib/mobile"
 import { useLogLayoutCssVars } from "@/lib/use-log-layout"
 import { RawBar, RawLog, useRaw } from "@/components/RawView"
-import { closeAll, hashOf, LIBRARY, type Modal, openModal, parse as parseModalHash, useModals } from "@/lib/modals"
-import { activeSidebarId, type ActiveModalShape, type SidebarItem } from "@/lib/sidebar-config"
+import { celOf, closeAll, hashOf, LIBRARY, type Modal, openModal, parse as parseModalHash, useModals } from "@/lib/modals"
+import { activeSidebarId, type ActiveModalShape, type SidebarItem, sidebarItemTitle } from "@/lib/sidebar-config"
 import { useSidebar } from "@/lib/sidebar"
 import {
   isTodosToposShellModal,
@@ -327,6 +327,8 @@ function sidebarTargetModal(t: SidebarItem["target"], rememberedTodosTopos?: Mod
       return { kind: "file", path: LIBRARY }
     case "system":
       return { kind: "system", tab: t.tab }
+    case "plex":
+      return { kind: "plex", cel: t.cel ? celOf(t.cel) : undefined }
     case "usage":
       return { kind: "cost", span: t.span }
     case "artifact":
@@ -348,6 +350,8 @@ const legacySystemName = (item: SidebarItem): string | undefined => {
       return "Library"
     case "system":
       return !item.target.tab ? "System" : undefined
+    case "plex":
+      return !item.target.cel ? "Plex" : undefined
     case "usage":
       return !item.target.span ? "Usage" : undefined
     default:
@@ -385,7 +389,9 @@ function SidebarNavButton({
     ? `${displayName}: ${gates} waiting (${waitingSummary})`
     : working
       ? `${displayName}: ${done} of ${todos.length} done`
-      : displayName
+      : isTodos
+        ? displayName
+        : sidebarItemTitle(item)
   const sysName = legacySystemName(item)
   return (
     <Button

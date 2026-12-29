@@ -3,6 +3,7 @@
 import {
   activityAt,
   axisTickDays,
+  cableLowerEnvelope,
   buildGroupShades,
   cableRadiusScale,
   dayToX,
@@ -11,15 +12,22 @@ import {
   fitCamera,
   formatIsoDay,
   mixRgb,
+  placeAxisLabels,
   projectPoint,
+  projectRing,
+  SHELL_SHIELD_COLOR_DARK,
+  SHELL_SHIELD_COLOR_LIGHT,
   SHIELD_COLOR_DARK,
   SHIELD_COLOR_LIGHT,
   sameRoomPartnerRgb,
+  shieldJobsAt,
   smoothActivityAt,
   TAU,
   type CableGeometry,
+  type CameraFit,
   type DayBond,
   type GroupShades,
+  type LabelBox,
   type PlacedFiber,
   type Rgb,
   type TimewireData,
@@ -142,6 +150,57 @@ function drawBasePairRung(
   ctx.restore()
 }
 
+/** Draw the date axis under the cable's real bottom edge, over everything else, so no strand can hide it. */
+function drawAxisLabels(args: {
+  ctx: CanvasRenderingContext2D
+  W: number
+  H: number
+  days: string[]
+  s0: number
+  e: number
+  win: number
+  cam: CameraFit
+  X: (day: number) => number
+  /** Outer radius of everything drawn at `day`. */
+  radiusAt: (day: number) => number
+  occupied: LabelBox[]
+  gap: number
+  bgRgb: Rgb
+  inkRgb: Rgb
+}) {
+  const { ctx, W, H, days, s0, e, win, cam, X, radiusAt, occupied, gap, bgRgb, inkRgb } = args
+  const ringAt = (day: number) => projectRing(X(day), radiusAt(day), cam)
+  const n = Math.max(1, Math.min(72, Math.ceil((e - s0) * 2)))
+  const rings = Array.from({ length: n + 1 }, (_, i) => ringAt(s0 + ((e - s0) * i) / n))
+  const inputs = axisTickDays(days, e, win)
+    .filter((m) => m <= e - 1 || m === 0)
+    .map((day) => {
+      const text = formatIsoDay(days[day])
+      return { day, text, width: ctx.measureText(text).width, ring: ringAt(Math.min(e, Math.max(day, s0))) }
+    })
+  const color = mixRgb(inkRgb, bgRgb, 0.18)
+  ctx.save()
+  ctx.globalAlpha = 1
+  ctx.textAlign = "center"
+  ctx.textBaseline = "middle"
+  ctx.lineWidth = 1
+  ctx.lineCap = "butt"
+  for (const { text, x, y, box, tick } of placeAxisLabels(inputs, cableLowerEnvelope(rings, W), W, H, occupied, gap)) {
+    ctx.strokeStyle = mixRgb(inkRgb, bgRgb, 0.5)
+    ctx.beginPath()
+    ctx.moveTo(tick.x0, tick.y0)
+    ctx.lineTo(tick.x1, tick.y1)
+    ctx.stroke()
+    ctx.fillStyle = `rgba(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]},0.88)`
+    ctx.beginPath()
+    ctx.roundRect(box[0], box[1], box[2] - box[0], box[3] - box[1], 4)
+    ctx.fill()
+    ctx.fillStyle = color
+    ctx.fillText(text, x, y)
+  }
+  ctx.restore()
+}
+
 function drawDoubleHelixPair(args: {
   ctx: CanvasRenderingContext2D
   W: number
@@ -152,6 +211,7 @@ function drawDoubleHelixPair(args: {
   shades: GroupShades[]
   bgRgb: Rgb
   ink: string
+  inkRgb: Rgb
   sub: string
   dark: boolean
   cutT: number
@@ -172,6 +232,7 @@ function drawDoubleHelixPair(args: {
     shades,
     bgRgb,
     ink,
+    inkRgb,
     sub,
     dark,
     cutT,
@@ -189,7 +250,9 @@ function drawDoubleHelixPair(args: {
   const step = win < 8 ? 0.1 : win < 30 ? 0.18 : 0.3
   const s0 = win >= totalDays - 0.5 ? 0 : Math.max(0, Math.ceil((e - win) / step) * step)
 
-  const cam = fitCamera(W, H, yawDeg, pitchDeg, win, totalDays)
+  const pairRadius = 0.36
+  // Slightly wider than the helix, so its end caps and the dates below them stay in frame when seen end-on.
+  const cam = fitCamera(W, H, yawDeg, pitchDeg, win, totalDays, () => pairRadius + 0.08)
   const X = (day: number) => dayToX(day, cutT, win, totalDays)
   const P = (xPos: number, y: number, z: number) => projectPoint(xPos, y, z, cam)
 
@@ -207,7 +270,6 @@ function drawDoubleHelixPair(args: {
     }
   }
 
-  const pairRadius = 0.36
   const maxTD = geom.maxRenderedDaily
   const queue: Array<[number, () => void]> = []
   const fiberHits: HitPoint[] = []
@@ -343,6 +405,7 @@ function drawDoubleHelixPair(args: {
   // End caps + crisp strand labels at the cut point `e`
   ctx.globalAlpha = 1
   const pillBg = `rgba(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]},0.88)`
+  const strandLabelBoxes: LabelBox[] = []
   for (const { fiber, slot, shade } of pairEntries) {
     if (fiber.thread.firstDay > e) continue
     const o = doubleHelixPosition(slot, e, lay, pairRadius)
@@ -361,6 +424,7 @@ function drawDoubleHelixPair(args: {
     const ly = Math.max(12, Math.min(H - 22, pt[1]))
     ctx.fillStyle = pillBg
     ctx.fillRect(lx - tw / 2 - 4, ly - 9, tw + 8, 18)
+    strandLabelBoxes.push([lx - tw / 2 - 4, ly - 9, lx + tw / 2 + 4, ly + 9])
     ctx.fillStyle = shade.q[5]
     ctx.textAlign = "center"
     ctx.textBaseline = "middle"
@@ -368,16 +432,23 @@ function drawDoubleHelixPair(args: {
     fiberHits.push({ x: pt[0], y: pt[1], z: 99, fiber, radius: 12 })
   }
 
-  // Axis date ticks
-  ctx.fillStyle = sub
-  ctx.textAlign = "center"
-  ctx.textBaseline = "middle"
-  const ticks = axisTickDays(data.days, e, win)
-  for (const m of ticks) {
-    if (m > e - 1 && m > 0) continue
-    const p = P(X(Math.max(m, s0)), -0.58, 0)
-    ctx.fillText(formatIsoDay(data.days[m]), Math.max(28, Math.min(W - 28, p[0])), Math.min(H - 10, p[1]))
-  }
+  // Gap clears the end caps and backbone stroke width, which extend past the helix radius.
+  drawAxisLabels({
+    ctx,
+    W,
+    H,
+    days: data.days,
+    s0,
+    e,
+    win,
+    cam,
+    X,
+    radiusAt: () => pairRadius,
+    occupied: strandLabelBoxes,
+    gap: 11,
+    bgRgb,
+    inkRgb,
+  })
 
   return { fibers: fiberHits, bonds: bondHits }
 }
@@ -436,6 +507,7 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
   const ink = `rgb(${inkRgb[0]},${inkRgb[1]},${inkRgb[2]})`
   const sub = `rgb(${subRgb[0]},${subRgb[1]},${subRgb[2]})`
   const shieldHex = dark ? SHIELD_COLOR_DARK : SHIELD_COLOR_LIGHT
+  const shellHex = dark ? SHELL_SHIELD_COLOR_DARK : SHELL_SHIELD_COLOR_LIGHT
   const shades = buildGroupShades(geom.groups, bgRgb, dark)
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
@@ -455,6 +527,7 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
       shades,
       bgRgb,
       ink,
+      inkRgb,
       sub,
       dark,
       cutT,
@@ -473,10 +546,12 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
   const dIdx = Math.max(0, Math.min(totalDays - 1, Math.floor(e)))
   const roll = 0
 
-  const cam = fitCamera(W, H, yawDeg, pitchDeg, win, totalDays)
+  const K = (day: number) => cableRadiusScale(geom.bornFrac, day, totalDays)
+  // Outermost thing drawn at a day: the shell-job dots just outside the cut disc.
+  const outerRadius = (day: number) => 0.665 * K(day) + 0.055
+  const cam = fitCamera(W, H, yawDeg, pitchDeg, win, totalDays, outerRadius)
   const X = (day: number) => dayToX(day, cutT, win, totalDays)
   const P = (xPos: number, y: number, z: number) => projectPoint(xPos, y, z, cam)
-  const K = (day: number) => cableRadiusScale(geom.bornFrac, day, totalDays)
 
   const circ = (day: number, y: number, z: number, r: number) => {
     ctx.beginPath()
@@ -722,35 +797,68 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
     }
   }
 
+  // Shell jobs first and slightly further back, so gold always paints over grey where the braids meet.
+  const shieldDim = !!focusFiber || isoGroup !== null
+  const shieldLayers = [
+    {
+      kind: "shell" as const,
+      color: shellHex,
+      radius: 0.685,
+      phase: 1.1,
+      depth: -0.05,
+      alpha: 0.36,
+      dimAlpha: 0.05,
+      width: 0.006,
+      minWidth: 0.7,
+      dot: 0.0075,
+      minDot: 1,
+      dotAlpha: 0.6,
+    },
+    {
+      kind: "agent" as const,
+      color: shieldHex,
+      radius: 0.665,
+      phase: 0,
+      depth: 0,
+      alpha: 0.82,
+      dimAlpha: 0.1,
+      width: 0.0085,
+      minWidth: 0.8,
+      dot: 0.009,
+      minDot: 1.1,
+      dotAlpha: 1,
+    },
+  ]
   if (shield) {
-    const jobs = data.daily.runsAgent
-    for (let d = 0; d < totalDays; d++) {
-      const n = jobs[d] ?? 0
-      if (n <= 0 || d > e || d + 1 < s0) continue
-      const cap = Math.min(n, 220)
-      for (let i = 0; i < cap; i++) {
-        const u = d + ((i * 0.7548) % 1) * 0.95
-        if (u > e || u < s0) continue
-        const dir = i % 2 ? 1 : -1
-        const an = i * 2.39996 + d * 1.3 + roll
-        const len = 0.42
-        const R = 0.665
-        const k = K(u)
-        const p0 = P(X(u), R * k * Math.cos(an), R * k * Math.sin(an))
-        const p1 = P(X(Math.min(e, u + len)), R * k * Math.cos(an + dir * 0.17), R * k * Math.sin(an + dir * 0.17))
-        queue.push([
-          (p0[2] + p1[2]) / 2,
-          () => {
-            ctx.globalAlpha = focusFiber || isoGroup !== null ? 0.1 : 0.82
-            ctx.strokeStyle = shieldHex
-            ctx.lineCap = "round"
-            ctx.lineWidth = Math.max(0.8, 0.0085 * p0[3])
-            ctx.beginPath()
-            ctx.moveTo(p0[0], p0[1])
-            ctx.lineTo(p1[0], p1[1])
-            ctx.stroke()
-          },
-        ])
+    for (const layer of shieldLayers) {
+      for (let d = 0; d < totalDays; d++) {
+        const n = shieldJobsAt(data.daily, d)[layer.kind]
+        if (n <= 0 || d > e || d + 1 < s0) continue
+        const cap = Math.min(n, 220)
+        for (let i = 0; i < cap; i++) {
+          const u = d + ((i * 0.7548) % 1) * 0.95
+          if (u > e || u < s0) continue
+          const dir = i % 2 ? 1 : -1
+          const an = i * 2.39996 + d * 1.3 + layer.phase + roll
+          const len = 0.42
+          const R = layer.radius
+          const k = K(u)
+          const p0 = P(X(u), R * k * Math.cos(an), R * k * Math.sin(an))
+          const p1 = P(X(Math.min(e, u + len)), R * k * Math.cos(an + dir * 0.17), R * k * Math.sin(an + dir * 0.17))
+          queue.push([
+            (p0[2] + p1[2]) / 2 + layer.depth,
+            () => {
+              ctx.globalAlpha = shieldDim ? layer.dimAlpha : layer.alpha
+              ctx.strokeStyle = layer.color
+              ctx.lineCap = "round"
+              ctx.lineWidth = Math.max(layer.minWidth, layer.width * p0[3])
+              ctx.beginPath()
+              ctx.moveTo(p0[0], p0[1])
+              ctx.lineTo(p1[0], p1[1])
+              ctx.stroke()
+            },
+          ])
+        }
       }
     }
   }
@@ -774,18 +882,21 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
   ctx.fill()
 
   if (shield) {
-    const n = data.daily.runsAgent[dIdx] ?? 0
-    if (n > 0) {
-      const cap = Math.min(n, 240)
-      ctx.fillStyle = shieldHex
+    for (const layer of shieldLayers) {
+      const cap = Math.min(shieldJobsAt(data.daily, dIdx)[layer.kind], 240)
+      // Gold sits on the disc's inner edge; grey sits just outside the grey rim, where it stays visible.
+      const r = layer.kind === "agent" ? Rcut * 0.975 : Rcut + 0.044
+      ctx.fillStyle = layer.color
+      ctx.globalAlpha = shieldDim ? layer.dimAlpha * 2.5 : layer.dotAlpha
       for (let i = 0; i < cap; i++) {
         const g = (i * TAU) / cap + roll
-        const p = P(X(e), Rcut * 0.975 * Math.cos(g), Rcut * 0.975 * Math.sin(g))
+        const p = P(X(e), r * Math.cos(g), r * Math.sin(g))
         ctx.beginPath()
-        ctx.arc(p[0], p[1], Math.max(1.1, 0.009 * p[3]), 0, TAU)
+        ctx.arc(p[0], p[1], Math.max(layer.minDot, layer.dot * p[3]), 0, TAU)
         ctx.fill()
       }
     }
+    ctx.globalAlpha = 1
   }
 
   const labels: Array<[string, [number, number, number, number]]> = []
@@ -869,7 +980,7 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
   ctx.globalAlpha = 1
   ctx.textBaseline = "middle"
   const origin = P(X(e), 0, 0)
-  const usedBoxes: Array<[number, number, number, number]> = []
+  const usedBoxes: LabelBox[] = []
   if (cam.sy >= 0) {
     const pillBg = `rgba(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]},0.84)`
     for (const [label, pt] of labels) {
@@ -878,7 +989,7 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
       let lx = pt[0] + (dx > 8 ? tw / 2 : dx < -8 ? -tw / 2 : 0)
       lx = Math.max(tw / 2 + 4, Math.min(W - tw / 2 - 4, lx))
       const ly = Math.max(10, Math.min(H - 10, pt[1]))
-      const box: [number, number, number, number] = [lx - tw / 2 - 3, ly - 8, lx + tw / 2 + 3, ly + 8]
+      const box: LabelBox = [lx - tw / 2 - 3, ly - 8, lx + tw / 2 + 3, ly + 8]
       if (usedBoxes.some((u) => box[0] < u[2] && box[2] > u[0] && box[1] < u[3] && box[3] > u[1])) continue
       usedBoxes.push(box)
       ctx.fillStyle = pillBg
@@ -889,14 +1000,22 @@ export function drawTimewireCanvas(args: TimewireDrawArgs): TimewireHitResult {
     }
   }
 
-  ctx.fillStyle = sub
-  ctx.textAlign = "center"
-  const ticks = axisTickDays(data.days, e, win)
-  for (const m of ticks) {
-    if (m > e - 1 && m > 0) continue
-    const p = P(X(Math.max(m, s0)), -0.72 * K(m) - 0.12, 0)
-    ctx.fillText(formatIsoDay(data.days[m]), Math.max(28, Math.min(W - 28, p[0])), Math.min(H - 10, p[1]))
-  }
+  drawAxisLabels({
+    ctx,
+    W,
+    H,
+    days: data.days,
+    s0,
+    e,
+    win,
+    cam,
+    X,
+    radiusAt: outerRadius,
+    occupied: usedBoxes,
+    gap: 6,
+    bgRgb,
+    inkRgb,
+  })
 
   return { fibers: fiberHits, bonds: bondHits }
 }

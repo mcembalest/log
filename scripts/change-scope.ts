@@ -1,6 +1,6 @@
 // Which checks a diff needs. CI (`.github/workflows/public.yml`), `scripts/check-public.sh auto` and
 // `scripts/fast-edit.ts` all ask here, so there is one allowlist. Three scopes:
-//   docs-prose          only public markdown and the generated files in docs/
+//   docs-prose          only public markdown, validated overview dimensions and generated files in docs/
 //   docs-diagram-asset  the same plus the headline SVG, which the web app imports, so the web build runs too
 //   full                everything else
 // Fails closed: a path, status, file mode or git answer it doesn't recognize is `full`, with the reason.
@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DIAGRAM_ASSETS, GENERATED_DOCS, isPublicMarkdown, matchesDocsInput } from "./docs/inputs.ts";
+import { DIAGRAM_ASSETS, GENERATED_DOCS, isPublicMarkdown, matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./docs/inputs.ts";
 
 export const CHANGE_SCOPES = ["docs-prose", "docs-diagram-asset", "full"] as const;
 export type ChangeScope = (typeof CHANGE_SCOPES)[number];
@@ -43,6 +43,8 @@ export interface ChangeEntry {
 	newMode: string;
 	/** Not plain text, or an SVG with active content. */
 	unsafeContent?: string;
+	/** Raw candidate text, never the settings imported from the classifier's checkout. */
+	layoutText?: string;
 }
 
 export interface ScopeResult {
@@ -68,7 +70,7 @@ const STATUS_NAMES: Record<string, string> = { R: "rename", C: "copy", D: "delet
 function pathScope(path: string): { mode: ChangeScope; why?: string } {
 	if (isProtectedPath(path)) return { mode: "full", why: "protected path" };
 	if (DIAGRAM_ASSETS.includes(path)) return { mode: "docs-diagram-asset" };
-	if (isPublicMarkdown(path) || (path.startsWith("docs/") && GENERATED_DOCS.includes(path))) return { mode: "docs-prose" };
+	if (path === OVERVIEW_LAYOUT || isPublicMarkdown(path) || (path.startsWith("docs/") && GENERATED_DOCS.includes(path))) return { mode: "docs-prose" };
 	if (path === "scripts/build-docs.ts" || path.startsWith("scripts/docs/")) return { mode: "full", why: "docs generator code" };
 	if (/^(?:\.github|scripts)\//.test(path)) return { mode: "full", why: "CI or tooling" };
 	if (matchesDocsInput(path)) return { mode: "full", why: "code the docs are generated from" };
@@ -90,6 +92,7 @@ export function classifyChanges(entries: readonly ChangeEntry[]): ScopeResult {
 		if (e.newMode !== "100644" || e.oldMode !== (e.status === "A" ? "000000" : "100644"))
 			return full(`file mode ${quote(`${e.oldMode} to ${e.newMode}`)}: ${quote(e.path)}`, files);
 		if (e.unsafeContent) return full(`${e.unsafeContent}: ${quote(e.path)}`, files);
+		if (e.path === OVERVIEW_LAYOUT && !overviewLayout(e.layoutText ?? "")) return full("invalid or missing overview layout", files);
 		const scope = pathScope(e.path);
 		if (scope.mode === "full") blocked ??= `${scope.why}: ${quote(e.path)}`;
 		else {
@@ -160,7 +163,11 @@ function diffEntries(repo: string, range: string[], read: (path: string) => Buff
 	for (const e of entries) {
 		if (binary.has(e.path)) e.unsafeContent = "binary content";
 		// Only a file that could be allowed is worth reading.
-		else if (e.newMode === "100644" && !badPath(e.path) && pathScope(e.path).mode !== "full") e.unsafeContent = contentProblem(e.path, read(e.path));
+		else if (e.newMode === "100644" && !badPath(e.path) && pathScope(e.path).mode !== "full") {
+			const content = read(e.path);
+			e.unsafeContent = contentProblem(e.path, content);
+			if (e.path === OVERVIEW_LAYOUT && content.length <= 256) e.layoutText = content.toString("utf8");
+		}
 	}
 	return entries;
 }

@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
 import { withFiles, withImages, type MediaFile, type MediaImage } from "../artifacts/media.ts";
 import { CLI as TAILSCALE } from "./tailnet.ts";
 
@@ -92,15 +93,15 @@ const deviceName = (ip: string): Promise<string> => {
 		);
 	return devices.get(ip)!;
 };
-let headersLogged = false;
 export const sender = async (req: IncomingMessage): Promise<string> => {
 	const fwd = req.headers["x-forwarded-for"];
 	const ip = (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim();
 	if (!ip && !req.headers["tailscale-user-login"]) return "Mac (menu bar)";
-	if (!headersLogged) {
-		headersLogged = true;
-		console.log("log: forwarded request headers", JSON.stringify(req.headers));
-	}
-	return ip ? deviceName(ip) : "tailnet";
+	// Device attribution is optional. Never log forwarded headers or require a working CLI to submit.
+	if (!ip || !isIP(ip) || process.env.LOG_TAILNET === "0") return "tailnet";
+	return deviceName(ip).catch(() => {
+		devices.delete(ip);
+		return ip;
+	});
 };
 

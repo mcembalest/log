@@ -483,7 +483,31 @@ export function TimeweaveView({
   const named = useMemo(() => (L ? namedRows(L, focus, totals) : new Set<number>()), [L, focus, totals])
   // The more lines, the fainter each one, so bars stay readable; the bar under the pointer keeps its lines dark.
   const lineInk = Math.min(0.6, 14 / Math.max(1, marks.length))
-  const dot = Math.min(2.2, Math.max(1.1, (plotW / Math.max(1, edges.length)) * 0.2))
+  const nearFrom = hoverBin >= 0 ? edges[hoverBin] : Infinity
+  const nearTo = hoverBin >= 0 ? edges[hoverBin + 1] : Infinity
+  // Lines of one look are one path, so a whole history of messages costs a handful of elements.
+  const ink = useMemo(() => {
+    const by = new Map<string, { key: string; kind: string; open: boolean; near: boolean; lines: string; dots: string }>()
+    if (!L || !focusRow) return []
+    const dot = Math.min(2.2, Math.max(1.1, (plotW / Math.max(1, edges.length)) * 0.2))
+    for (const m of marks) {
+      const a = indexOf.get(m.from)
+      const b = indexOf.get(m.to)
+      if (a === undefined || b === undefined) continue
+      const open = m.truth === "queued" || m.truth === "submitted"
+      const near = nearFrom <= m.x && m.x < nearTo
+      const key = `${near ? 1 : 0}:${m.kind}:${open ? 1 : 0}`
+      let g = by.get(key)
+      if (!g) by.set(key, (g = { key, kind: m.kind, open, near, lines: "", dots: "" }))
+      // Sent leans left and received leans right, so an exchange inside one bar shows as two lines.
+      const x = Math.min(x0 + plotW - 2, Math.max(x0 + 2, xOf(m.x))) + (m.from === focusRow.key ? -1.5 : 1.5)
+      const y = baseline(L, b)
+      const r = near ? 2.8 : b === focus ? dot * 0.6 : dot
+      g.lines += `M${x.toFixed(1)} ${baseline(L, a).toFixed(1)}V${y.toFixed(1)}`
+      g.dots += `M${(x - r).toFixed(1)} ${y.toFixed(1)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`
+    }
+    return [...by.values()].sort((p, q) => p.key.localeCompare(q.key))
+  }, [L, marks, indexOf, focus, focusRow, xOf, x0, plotW, edges, nearFrom, nearTo])
 
   return (
     <div className="tw log-mesh flex min-h-0 flex-1 flex-col" data-timeweave data-bin={binMs} data-rows={rows.length}>
@@ -640,21 +664,12 @@ export function TimeweaveView({
                     </g>
                   )
                 })}
-                {marks.map((m) => {
-                  const a = indexOf.get(m.from)
-                  const b = indexOf.get(m.to)
-                  if (a === undefined || b === undefined) return null
-                  // Sent leans left and received leans right, so an exchange inside one bar shows as two lines.
-                  const x = Math.min(L.x0 + L.plotW - 2, Math.max(L.x0 + 2, xOf(m.x))) + (m.from === focusRow.key ? -1.5 : 1.5)
-                  const waiting = m.truth === "queued" || m.truth === "submitted"
-                  const near = hoverBin >= 0 && edges[hoverBin] <= m.x && m.x < edges[hoverBin + 1]
-                  return (
-                    <g key={`${m.x}:${m.from}:${m.to}:${m.kind}`}>
-                      <line className="tw-link" data-kind={m.kind} x1={x} x2={x} y1={baseline(L, a)} y2={baseline(L, b)} strokeOpacity={near ? 0.85 : lineInk} strokeWidth={Math.min(2.5, 0.7 + 0.3 * Math.sqrt(m.count))} />
-                      <circle className="tw-end" data-kind={m.kind} data-open={waiting || undefined} cx={x} cy={baseline(L, b)} r={near ? 2.8 : b === focus ? dot * 0.6 : dot} />
-                    </g>
-                  )
-                })}
+                {ink.map((k) => (
+                  <g key={k.key}>
+                    <path className="tw-link" data-kind={k.kind} d={k.lines} strokeOpacity={k.near ? 0.85 : lineInk} strokeWidth={k.near ? 1.4 : 1} />
+                    <path className="tw-end" data-kind={k.kind} data-open={k.open || undefined} d={k.dots} />
+                  </g>
+                ))}
                 {hoverBin >= 0 && !drag.dragging && <line className="tw-hair" x1={(xs[hoverBin] + xs[hoverBin + 1]) / 2} x2={(xs[hoverBin] + xs[hoverBin + 1]) / 2} y1={0} y2={L.bodyH} />}
               </svg>
             </div>
@@ -720,7 +735,7 @@ export function TimeweaveView({
                 type="button"
                 onClick={() => {
                   const w = jobsShown[jobsShown.length - 1]
-                  openModal({ kind: "sheet", cel: w.cel ? { label: w.cel } : { worker: w.name } })
+                  openModal({ kind: "plex", cel: w.cel ? { label: w.cel } : { worker: w.name } })
                 }}
                 className="hidden h-7 shrink-0 cursor-pointer items-center rounded-md border bg-background px-2.5 font-medium hover:bg-muted sm:inline-flex"
               >
