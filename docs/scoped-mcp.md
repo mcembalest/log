@@ -1,6 +1,10 @@
 # Scoped local MCP
 
-Tailscale gives private network access. MCP gives authorized programmatic access to threads and tools. Pi Durable defines multithread history. Rex defines the multiplexer. Web (`:4747`, isolated embed `:4748`) and MCP (`:4749/mcp`) are interfaces, not competing networks: authenticated MCP runs over localhost or a separately authorized private network transport, and reaching the web UI from a tailnet browser does not give vendor clouds private tailnet access.
+| Endpoint | Access |
+| --- | --- |
+| Web UI `:4747` (embed `:4748`) | Localhost or private Tailscale Serve |
+| MCP `:4749/mcp` | Authenticated loopback; [private `tsnet` edge](mcp-tsnet-edge.md) optional |
+| Remote vendor-cloud MCP | [OAuth gateway](mcp-gateway.md) plus operator-approved HTTPS transport; local tailnet access alone is insufficient |
 
 Disabled by default. Use an isolated Log home for testing. Set LOG_MCP_PORT to an unused port above 1023 and include scoped-mcp if LOG_PLUGINS is a named allowlist. Restart Log. Only POST to http://127.0.0.1:PORT/mcp is served (other methods return 405 with Allow: POST; unauthorized calls return 401 with WWW-Authenticate: Bearer). Keep this endpoint local. Never proxy Log's UI or ACP port.
 

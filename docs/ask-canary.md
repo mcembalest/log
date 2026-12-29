@@ -1,6 +1,6 @@
 # Queued asks by owner
 
-The existing artifact tell target stays authoritative. Main is the front door for ambiguous work. Route to one accountable owner directly. Suggested ownership boundaries are Core for server and harness, UI for screens and artifacts, Operations for workers and recovery, and Knowledge for memory. Bind existing IDs after review. Keep active jobs, replies and aliases pinned to their original destinations. This policy changes delivery timing only. No thread is merged, moved or deleted.
+The existing artifact tell target stays authoritative. Keep active jobs, replies and aliases pinned to their original destinations. This policy changes delivery timing only.
 
 ## Trial
 

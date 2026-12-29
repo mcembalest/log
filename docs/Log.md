@@ -56,8 +56,6 @@ Less is more when it comes to text and annotations shown by default: progressive
 
 ## Running your own
 
-Tailscale gives private network access. MCP gives authorized programmatic access to threads and tools. Pi Durable defines multithread history. Rex defines the multiplexer.
-
 | | |
 | --- | --- |
 | Web UI | `bun log.ts` on loopback [localhost:4747](http://localhost:4747) (isolated embed `:4748`), optional private Tailscale Serve |

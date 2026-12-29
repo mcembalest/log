@@ -1,7 +1,5 @@
 # Where a change belongs
 
-Log owns the experience of working across threads. Main carries intent, rooms and artifacts keep context, and Workers execute jobs and bring evidence back.
-
 | Change | Home |
 | --- | --- |
 | Thread routing, context selection, memory, work scheduling, UI | Log, in this repository |
@@ -12,7 +10,7 @@ Log owns the experience of working across threads. Main carries intent, rooms an
 
 ## Contribute
 
-Shared changes start here. A private installation can pin a tested commit and add its own integrations downstream. Never merge a private branch into this repository.
+Pin a tested commit for private installations. Never merge a private branch into this repository.
 
 Open a focused pull request with a reproduction and the smallest applicable test. Use synthetic conversations and a temporary Log home. Keep local accounts, credentials, transcripts and machine configuration outside the repository.
 
