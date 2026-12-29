@@ -40,8 +40,6 @@ Todos track the work and decisions associated with threads. Every thread should 
 
 ## Workers and the multiplexer
 
-A thread can delegate work without losing focus on its own goals. The multiplexer runs work across available machines, with results recorded against the originating work.
-
 Workers can run in parallel or wait for the results of other workers. Their model, account and execution host can be chosen separately.
 
 ## Configuration and extensions
