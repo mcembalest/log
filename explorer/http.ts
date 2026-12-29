@@ -217,11 +217,11 @@ export const handleExplorer = async (req: any, res: any, url: URL, c: Ctx) => {
 			throw e;
 		}
 	}
-	if (p === "/api/explorer/timewire") {
+	if (p === "/api/explorer/timetube" || p === "/api/explorer/timewire") {
 		const roomParsed = parseRoom(url);
 		if (!roomParsed.ok) return bad(res, roomParsed.error);
 		const room = roomParsed.room;
-		const key = room !== undefined ? `timewire:r${room}` : "timewire:all";
+		const key = room !== undefined ? `timetube:r${room}` : "timetube:all";
 		try {
 			const { value, state, ms } = await swr(key, 15_000, fresh, () =>
 				timewire({
