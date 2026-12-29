@@ -3,19 +3,26 @@
 // - Slice 2 (Fractal Room Zoom): clicking any room card/pill zooms into that room's 4-lane Kanban
 //   (Shipped & Synced | Your Review | Queued Options | collapsed Pruned / Won't Do) with breadcrumb & #topos/room/<id> jump.
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowLeft, ChevronRight, Eye, EyeOff, Folder, FolderTree, Network, RefreshCw, X } from "lucide-react"
+import { ArrowLeft, ChevronRight, Compass, Folder, FolderTree, Inbox, Network, Plus, RefreshCw, X } from "lucide-react"
 import { toast } from "sonner"
 import type { ResolvedPlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog } from "@/components/ArtifactCard"
 import { BadgeDecisionStrip } from "@/components/todos/BadgeDecisionStrip"
-import { BoundaryCardView } from "@/components/todos/BoundaryCardView"
-import { GoalDeck, RoomGoalBanner } from "@/components/todos/GoalDeck"
-import { KanbanLaneGrid } from "@/components/todos/KanbanLaneGrid"
-import { QuickAddBar } from "@/components/todos/QuickAddBar"
+import { CardInspectorModal } from "@/components/todos/CardInspectorModal"
+import { RoomGoalBanner } from "@/components/todos/GoalDeck"
+import { KanbanLaneGrid, MobileKanbanView } from "@/components/todos/KanbanLaneGrid"
+import { TodosModalFrame } from "@/components/todos/TodosModalFrame"
+import {
+  GoalsOverviewModal,
+  InteriorModal,
+  QuickAddModal,
+  RoomsPickerModal,
+} from "@/components/todos/TodosModals"
 import { badgeItemsOf } from "@/components/TodosList"
 import type { Live, Todo } from "@/components/TodoModal"
 import { useMobile } from "@/lib/mobile"
 import { useLogLayout } from "@/lib/use-log-layout"
+import { useView } from "@/lib/view"
 import {
   advanceBoundaryTarget,
   answerBoundaryGate,
@@ -44,7 +51,6 @@ import { cn } from "@/lib/utils"
 import {
   applyOptimistic,
   emptyOptimistic,
-  laneDotClass,
   ROOM_LANES,
   SYSTEM_LANES,
   type OptimisticState,
@@ -88,11 +94,14 @@ export function TodosBoundaryBoard({
   const [serverSystem, setServerSystem] = useState<SystemBoundaryData | null>(null)
   const [serverRoom, setServerRoom] = useState<RoomBoundaryData | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const [showFourthLane, setShowFourthLane] = useState(false)
-  const [scopeFilter, setScopeFilter] = useState<BoundaryScopeFilter>("goal")
+  const [scopeFilter, setScopeFilter] = useView<BoundaryScopeFilter>("todos.scope.v1", "goal")
   const [mobileSystemLane, setMobileSystemLane] = useState<SystemLaneId>("your_move")
   const [mobileRoomLane, setMobileRoomLane] = useState<RoomLaneId>("your_review")
   const [opt, setOpt] = useState<OptimisticState>(emptyOptimistic)
+  const [inspectedCardId, setInspectedCardId] = useState<string | null>(null)
+  const [activeModal, setActiveModal] = useState<
+    null | "quick_add" | "goals" | "rooms" | "interior" | "room_goal"
+  >(null)
 
   // Calm relative-time ticker.
   useEffect(() => {
@@ -147,7 +156,8 @@ export function TodosBoundaryBoard({
   // Clear stale room data when switching rooms.
   useEffect(() => {
     setServerRoom((prev) => (prev && prev.room.id === roomId ? prev : null))
-    setShowFourthLane(false)
+    setInspectedCardId(null)
+    setActiveModal(null)
   }, [roomId])
 
   const localSystem = useMemo(
@@ -427,8 +437,28 @@ export function TodosBoundaryBoard({
       .slice(0, 8)
   }, [activeSystem, scopeFilter])
 
+  const inspectedCard = useMemo<BoundaryCard | null>(() => {
+    if (!inspectedCardId) return null
+    const pool: BoundaryCard[] = activeRoom
+      ? [
+          ...activeRoom.lanes.shipped,
+          ...activeRoom.lanes.your_review,
+          ...activeRoom.lanes.queued,
+          ...activeRoom.lanes.pruned,
+        ]
+      : [
+          ...activeSystem.lanes.your_move,
+          ...activeSystem.lanes.in_motion,
+          ...activeSystem.lanes.ready_for_review,
+          ...activeSystem.lanes.interior,
+        ]
+    return pool.find((c) => c.id === inspectedCardId) ?? null
+  }, [inspectedCardId, activeRoom, activeSystem])
+
+  const openInspector = useCallback((card: BoundaryCard) => setInspectedCardId(card.id), [])
+
   // ---------- SLICE 2: ROOM KANBAN ----------
-  const boardLayout = useLogLayout({ showFourthLane })
+  const boardLayout = useLogLayout({ showFourthLane: false })
   const desktopGridStyle = useMemo(
     () => ({
       gridTemplateColumns: `repeat(${boardLayout.cols}, minmax(0, 1fr))`,
@@ -438,27 +468,26 @@ export function TodosBoundaryBoard({
   )
 
   if (activeRoom) {
-    const visibleDesktopLanes = showFourthLane ? ROOM_LANES : ROOM_LANES.slice(0, 3)
-    const activeMobileSpec = ROOM_LANES.find((l) => l.id === mobileRoomLane) ?? ROOM_LANES[0]
+    const visibleDesktopLanes = ROOM_LANES.slice(0, 3)
 
     return (
       <div
         data-todos-boundary="room"
         data-todos-room-id={activeRoom.room.id}
         data-todos-source={activeRoom.source}
-        className={cn("kb-shell flex w-full min-w-0 flex-col gap-3", mobile && "pb-16")}
+        className={cn("kb-shell flex w-full min-w-0 flex-col gap-3.5", mobile && "pb-16")}
       >
-        {/* Breadcrumb & 1-tap jumps */}
+        {/* Single serene room header bar */}
         <div className="kb-room-header flex flex-wrap items-center justify-between gap-2 pb-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={onExitRoom}
               data-kb-breadcrumb-back
-              className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium"
+              className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-xs font-medium"
             >
               <ArrowLeft className="size-3.5" />
-              <span>Boundary</span>
+              <span>All</span>
             </button>
             {activeRoom.room.ancestors.map((anc) => (
               <span key={anc.id} className="inline-flex items-center gap-1">
@@ -466,44 +495,39 @@ export function TodosBoundaryBoard({
                 <button
                   type="button"
                   onClick={() => onZoomRoom(anc.id)}
-                  className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center rounded-md px-2 text-xs font-medium"
+                  className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center rounded-lg px-2 text-xs font-medium"
                 >
                   {anc.title}
                 </button>
               </span>
             ))}
             <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
-            <h2 className="truncate text-sm font-semibold tracking-tight text-foreground" data-kb-room-title>
+            <h2 className="truncate text-[14px] font-semibold tracking-tight text-foreground" data-kb-room-title>
               {activeRoom.room.title}
             </h2>
             {activeRoom.room.sha && (
-              <span className="kb-chip kb-chip-accent font-mono text-[11px]">{activeRoom.room.sha}</span>
-            )}
-            {activeRoom.room.activeWorkers != null && activeRoom.room.activeWorkers > 0 && (
-              <span className="kb-chip kb-chip-accent text-[11px] tabular-nums">
-                {activeRoom.room.activeWorkers} live
-              </span>
-            )}
-            {activeRoom.room.memberCount != null && activeRoom.room.memberCount > 0 && (
-              <span className="kb-chip kb-chip-neutral text-[11px] tabular-nums">
-                {activeRoom.room.memberCount} {activeRoom.room.memberCount === 1 ? "item" : "items"}
-              </span>
+              <span className="font-mono text-[11px] text-muted-foreground">{activeRoom.room.sha}</span>
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
-            {!mobile && (
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveModal("quick_add")}
+              data-kb-open-quick-add
+              className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium"
+            >
+              <Plus className="size-3.5" />
+              <span>New</span>
+            </button>
+            {activeRoom.counts.pruned > 0 && (
               <button
                 type="button"
-                onClick={() => setShowFourthLane((v) => !v)}
-                aria-pressed={showFourthLane}
+                onClick={() => setActiveModal("interior")}
                 data-kb-toggle-pruned
-                className={cn(
-                  "kb-btn inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium",
-                  showFourthLane ? "kb-btn-blue" : "kb-btn-ghost",
-                )}
+                className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium"
               >
-                {showFourthLane ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                <Inbox className="size-3.5 opacity-75" />
                 <span>Pruned</span>
                 <span className="kb-count tabular-nums">{activeRoom.counts.pruned}</span>
               </button>
@@ -512,10 +536,10 @@ export function TodosBoundaryBoard({
               type="button"
               onClick={() => onOpenToposRoom(activeRoom.room.id)}
               data-kb-jump-topos-room={activeRoom.room.id}
-              title={`Open ${activeRoom.room.title} in Topos Organigram`}
-              className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-medium"
+              title={`Open ${activeRoom.room.title} in Topos`}
+              className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium"
             >
-              <Network className="size-3.5" />
+              <Network className="size-3.5 opacity-75" />
               <span>Topos</span>
             </button>
             <button
@@ -523,103 +547,46 @@ export function TodosBoundaryBoard({
               onClick={() => onOpenInFiles(activeRoom.room.id)}
               data-kb-jump-files-room={activeRoom.room.id}
               title={`Open ${activeRoom.room.title} in Files`}
-              className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2.5 text-xs font-medium"
+              className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium"
             >
-              <FolderTree className="size-3.5" />
+              <FolderTree className="size-3.5 opacity-75" />
               <span>Files</span>
             </button>
           </div>
         </div>
 
-        {/* Room-scoped Goal Banner when this room backs a goal */}
+        {/* Quiet 1-line Room Goal bar (click for full goal details & Advance modal) */}
         {activeRoom.goal && (
-          <RoomGoalBanner
-            goal={activeRoom.goal}
-            now={now}
-            onAdvance={handleAdvanceGoal}
-            onGateChoice={handleGoalGateChoice}
-            handlers={jumpHandlers}
-            inRoomId={activeRoom.room.id}
-          />
+          <button
+            type="button"
+            onClick={() => setActiveModal("room_goal")}
+            data-kb-room-goal={activeRoom.goal.id}
+            className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/25 px-3.5 py-2 text-left text-xs transition-colors hover:border-border hover:bg-muted/45"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Compass className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate font-medium text-foreground">{activeRoom.goal.nextMove.text}</span>
+            </span>
+            <span className="shrink-0 text-[11px] font-medium text-muted-foreground">Goal details</span>
+          </button>
         )}
 
-        {/* Room-scoped quick add */}
-        <QuickAddBar
-          rooms={activeSystem.rooms}
-          fixedRoom={{ id: activeRoom.room.id, title: activeRoom.room.title }}
-          onSubmit={handleQuickAdd}
-        />
-
-        {/* Mobile segmented lane tabs */}
+        {/* Mobile segmented lane tabs vs Desktop 3-lane board */}
         {mobile ? (
-          <div className="flex flex-col gap-2.5">
-            <div
-              role="tablist"
-              aria-label="Folder board lanes"
-              data-kb-mobile-tabs="room"
-              className="kb-mobile-tabs grid w-full grid-cols-4 gap-1 rounded-lg p-1"
-            >
-              {ROOM_LANES.map((lane) => {
-                const selected = mobileRoomLane === lane.id
-                const count = activeRoom.counts[lane.id]
-                return (
-                  <button
-                    key={lane.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    data-kb-mobile-tab={lane.id}
-                    onClick={() => setMobileRoomLane(lane.id)}
-                    className={cn(
-                      "kb-mobile-tab flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors",
-                      selected && "kb-mobile-tab-on",
-                    )}
-                  >
-                    <span className="truncate">{lane.mobileLabel}</span>
-                    <span className="kb-count shrink-0 tabular-nums">{count}</span>
-                  </button>
-                )
-              })}
-            </div>
-
-            <section
-              aria-label={activeMobileSpec.label}
-              data-kb-lane-col={activeMobileSpec.id}
-              className="kb-lane flex min-w-0 flex-col gap-2 rounded-xl p-2.5"
-            >
-              <header className="flex items-center justify-between gap-2 px-0.5 pb-1">
-                <div className="flex items-center gap-2">
-                  <span className={cn("kb-dot size-2 rounded-full", laneDotClass(activeMobileSpec.tone))} />
-                  <h3 className="text-xs font-semibold tracking-wide text-foreground uppercase">
-                    {activeMobileSpec.label}
-                  </h3>
-                </div>
-                <span className="kb-count tabular-nums">{activeRoom.counts[activeMobileSpec.id]}</span>
-              </header>
-              {activeRoom.lanes[activeMobileSpec.id].length === 0 ? (
-                <div className="kb-empty rounded-lg px-3 py-6 text-center text-xs text-muted-foreground">
-                  {activeMobileSpec.empty}
-                </div>
-              ) : (
-                <div className="flex flex-col gap-2">
-                  {activeRoom.lanes[activeMobileSpec.id].map((card) => (
-                    <BoundaryCardView
-                      key={card.id}
-                      card={card}
-                      mode="room"
-                      onGateChoice={handleGateChoice}
-                      onTriage={handleTriage}
-                      onAdvance={handleAdvanceCard}
-                      onOpenToposRoom={onOpenToposRoom}
-                      onOpenInFiles={onOpenInFiles}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
+          <MobileKanbanView
+            mode="room"
+            ariaLabel="Folder board lanes"
+            lanes={ROOM_LANES.map((lane) => ({ ...lane, cards: activeRoom.lanes[lane.id] }))}
+            selectedId={mobileRoomLane}
+            onSelect={setMobileRoomLane}
+            onInspect={openInspector}
+            onGateChoice={handleGateChoice}
+            onTriage={handleTriage}
+            onAdvance={handleAdvanceCard}
+            onOpenToposRoom={onOpenToposRoom}
+            onOpenInFiles={onOpenInFiles}
+          />
         ) : (
-          /* Desktop algebraic-IR grid with D2 declarative dragging */
           <KanbanLaneGrid
             mode="room"
             cols={boardLayout.cols}
@@ -628,6 +595,7 @@ export function TodosBoundaryBoard({
               ...lane,
               cards: activeRoom.lanes[lane.id],
             }))}
+            onInspect={openInspector}
             onGateChoice={handleGateChoice}
             onTriage={handleTriage}
             onAdvance={handleAdvanceCard}
@@ -635,243 +603,220 @@ export function TodosBoundaryBoard({
             onOpenInFiles={onOpenInFiles}
           />
         )}
+
+        {/* Progressive-discovery modals for Room Kanban */}
+        <CardInspectorModal
+          card={inspectedCard}
+          mode="room"
+          now={now}
+          onClose={() => setInspectedCardId(null)}
+          onGateChoice={handleGateChoice}
+          onTriage={handleTriage}
+          onAdvance={handleAdvanceCard}
+          onOpenToposRoom={onOpenToposRoom}
+          onOpenInFiles={onOpenInFiles}
+        />
+        <QuickAddModal
+          open={activeModal === "quick_add"}
+          onClose={() => setActiveModal(null)}
+          rooms={activeSystem.rooms}
+          fixedRoom={{ id: activeRoom.room.id, title: activeRoom.room.title }}
+          onSubmit={handleQuickAdd}
+        />
+        <InteriorModal
+          open={activeModal === "interior"}
+          onClose={() => setActiveModal(null)}
+          title={`Pruned · ${activeRoom.room.title}`}
+          subtitle="Parked or won't-do items in this room"
+          cards={activeRoom.lanes.pruned}
+          onInspect={openInspector}
+          onTriage={handleTriage}
+        />
+        {activeRoom.goal && (
+          <TodosModalFrame
+            open={activeModal === "room_goal"}
+            onClose={() => setActiveModal(null)}
+            title={activeRoom.goal.title}
+            subtitle="Room goal & next move"
+            size="md"
+            testId="room-goal-detail"
+          >
+            <RoomGoalBanner
+              goal={activeRoom.goal}
+              now={now}
+              onAdvance={handleAdvanceGoal}
+              onGateChoice={handleGoalGateChoice}
+              handlers={jumpHandlers}
+              inRoomId={activeRoom.room.id}
+            />
+          </TodosModalFrame>
+        )}
       </div>
     )
   }
 
   // ---------- SLICE 1: SYSTEM BOUNDARY KANBAN ----------
-  const visibleDesktopLanes = showFourthLane ? SYSTEM_LANES : SYSTEM_LANES.slice(0, 3)
-  const activeMobileSpec = SYSTEM_LANES.find((l) => l.id === mobileSystemLane) ?? SYSTEM_LANES[0]
+  const visibleDesktopLanes = SYSTEM_LANES.slice(0, 3)
   const badgeItems = useMemo(() => badgeItemsOf(todos, now), [todos, now])
+  const activeGoalCount = useMemo(
+    () => activeSystem.goals.filter((g) => g.status !== "someday").length,
+    [activeSystem.goals],
+  )
+  const stalledGoalCount = useMemo(
+    () => activeSystem.goals.filter((g) => g.status === "stalled").length,
+    [activeSystem.goals],
+  )
 
   return (
     <div
       data-todos-boundary="system"
       data-todos-source={activeSystem.source}
-      className={cn("kb-shell flex w-full min-w-0 flex-col gap-3", mobile && "pb-16")}
+      className={cn("kb-shell flex w-full min-w-0 flex-col gap-3.5", mobile && "pb-16")}
     >
-      {/* Top decision callout: exact 1:1 match with the amber sidebar badge */}
+      {/* Top decision callout: exact 1:1 match with the amber sidebar badge (0px when clear) */}
       {badgeItems.length > 0 && <BadgeDecisionStrip items={badgeItems} onGateChoice={handleGateChoice} />}
 
-      {/* Top toolbar: quick-add + Interior toggle + refresh */}
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <QuickAddBar rooms={activeSystem.rooms} onSubmit={handleQuickAdd} />
-          </div>
-
-          {!mobile && (
-            <div className="flex shrink-0 items-center gap-1.5">
+      {/* Single serene toolbar: scope segmented control + progressive-discovery modal triggers */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          role="radiogroup"
+          aria-label="Scope filter"
+          data-kb-scope-switch
+          className="inline-flex items-center rounded-xl border border-border/70 bg-muted/40 p-0.5"
+        >
+          {(
+            [
+              { id: "goal" as const, label: "Focus" },
+              { id: "all" as const, label: "All" },
+              { id: "system" as const, label: "System" },
+            ] as const
+          ).map((optItem) => {
+            const on = scopeFilter === optItem.id
+            return (
               <button
+                key={optItem.id}
                 type="button"
-                onClick={() => setShowFourthLane((v) => !v)}
-                aria-pressed={showFourthLane}
-                data-kb-toggle-interior
-                title={showFourthLane ? "Collapse Interior / Won't Do off boundary" : "Expand Interior / Won't Do lane"}
+                role="radio"
+                aria-checked={on}
+                data-kb-scope={optItem.id}
+                onClick={() => setScopeFilter(optItem.id)}
                 className={cn(
-                  "kb-btn inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors",
-                  showFourthLane ? "kb-btn-blue" : "kb-btn-ghost",
+                  "inline-flex h-7 cursor-pointer items-center rounded-lg px-3 text-xs font-medium transition-colors",
+                  on
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {showFourthLane ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-                <span>Interior</span>
-                <span className="kb-count tabular-nums">{activeSystem.counts.interior}</span>
+                {optItem.label}
               </button>
-
-              <button
-                type="button"
-                onClick={() => void loadBoundary(undefined, true)}
-                disabled={refreshing}
-                aria-label="Refresh boundary"
-                title="Refresh live boundary projection"
-                className="kb-icon-btn inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
-              >
-                <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
-              </button>
-            </div>
-          )}
+            )
+          })}
         </div>
 
-        {/* 1-tap Goals | All | System scope switch (defaults to Goals; never hides open gates or starred items) */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div
-            role="radiogroup"
-            aria-label="Goal scope filter"
-            data-kb-scope-switch
-            className="inline-flex items-center rounded-lg border border-border/80 bg-muted/45 p-0.5"
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveModal("quick_add")}
+            data-kb-open-quick-add
+            title="Add task or dispatch to a room"
+            className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2.5 text-xs font-medium"
           >
-            {(
-              [
-                { id: "goal" as const, label: "Goals", count: activeSystem.goalCounts.goals },
-                { id: "all" as const, label: "All", count: activeSystem.goalCounts.goals + activeSystem.goalCounts.system },
-                { id: "system" as const, label: "System", count: activeSystem.goalCounts.system },
-              ] as const
-            ).map((optItem) => {
-              const on = scopeFilter === optItem.id
-              return (
-                <button
-                  key={optItem.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={on}
-                  data-kb-scope={optItem.id}
-                  onClick={() => setScopeFilter(optItem.id)}
-                  className={cn(
-                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors",
-                    on
-                      ? "bg-background text-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  <span>{optItem.label}</span>
-                  <span className="kb-count tabular-nums">{optItem.count}</span>
-                </button>
-              )
-            })}
-          </div>
-          {mobile && (
+            <Plus className="size-3.5" />
+            <span>New</span>
+          </button>
+
+          {activeSystem.goals.length > 0 && (
             <button
               type="button"
-              onClick={() => void loadBoundary(undefined, true)}
-              disabled={refreshing}
-              aria-label="Refresh boundary"
-              className="kb-icon-btn inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+              onClick={() => setActiveModal("goals")}
+              data-kb-open-goals
+              title="Open Goals overview"
+              className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium"
             >
-              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+              <Compass className="size-3.5 opacity-75" />
+              <span>Goals</span>
+              <span className="kb-count tabular-nums">{activeGoalCount}</span>
+              {stalledGoalCount > 0 && (
+                <span className="size-1.5 rounded-full bg-amber-500" title={`${stalledGoalCount} stalled`} />
+              )}
+            </button>
+          )}
+
+          {quickRooms.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setActiveModal("rooms")}
+              data-kb-open-rooms
+              title="Open a folder Kanban board"
+              className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+            >
+              <Folder className="size-3.5 opacity-75" />
+              <span>Folders</span>
+              <span className="kb-count tabular-nums">{quickRooms.length}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setActiveModal("interior")}
+            data-kb-toggle-interior
+            title="View tucked-away Interior & Someday items"
+            className="kb-btn kb-btn-ghost inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium"
+          >
+            <Inbox className="size-3.5 opacity-75" />
+            <span>Interior</span>
+            <span className="kb-count tabular-nums">{activeSystem.counts.interior}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void loadBoundary(undefined, true)}
+            disabled={refreshing}
+            aria-label="Refresh boundary"
+            title="Refresh"
+            className="kb-icon-btn inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+          </button>
+        </div>
+      </div>
+
+      {/* Optional owner filter chip (when flipped from Organigram) */}
+      {ownerFilter != null && (
+        <div
+          data-kb-owner-filter
+          className="kb-chip kb-chip-blue flex w-fit items-center gap-2 px-2.5 py-1 text-xs"
+        >
+          <span>Filtered to {ownerFilterLabel ?? `thread ${ownerFilter}`}</span>
+          {onClearOwnerFilter && (
+            <button
+              type="button"
+              onClick={onClearOwnerFilter}
+              className="inline-flex cursor-pointer items-center gap-0.5 font-semibold hover:underline"
+            >
+              <X className="size-3" />
+              <span>All</span>
             </button>
           )}
         </div>
-
-        {/* Optional owner filter chip (when flipped from Organigram) */}
-        {ownerFilter != null && (
-          <div
-            data-kb-owner-filter
-            className="kb-chip kb-chip-blue flex w-fit items-center gap-2 px-2.5 py-1 text-xs"
-          >
-            <span>Filtered to {ownerFilterLabel ?? `thread ${ownerFilter}`}</span>
-            {onClearOwnerFilter && (
-              <button
-                type="button"
-                onClick={onClearOwnerFilter}
-                className="inline-flex cursor-pointer items-center gap-0.5 font-semibold hover:underline"
-              >
-                <X className="size-3" />
-                <span>All</span>
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Fractal room zoom ribbon */}
-        {quickRooms.length > 0 && (
-          <nav
-            aria-label="Open folder board"
-            data-kb-room-ribbon
-            className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain px-0.5 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-          >
-            <span className="shrink-0 font-mono text-[10px] tracking-wider text-muted-foreground uppercase">
-              Folders
-            </span>
-            {quickRooms.map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => onZoomRoom(r.id)}
-                data-kb-room-pill={r.id}
-                title={`Zoom into ${r.title} Kanban board`}
-                className="kb-room-pill inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium transition-colors"
-              >
-                <Folder className="size-3 shrink-0 opacity-75" />
-                <span className="max-w-32 truncate">{r.title}</span>
-                {r.active > 0 && <span className="kb-count tabular-nums">{r.active}</span>}
-              </button>
-            ))}
-          </nav>
-        )}
-      </div>
-
-      {/* Goals-first centerpiece deck (Outcome, Last Movement, Next Move, Bottleneck, Advance now, 1-click jumps) */}
-      {activeSystem.goals.length > 0 && (
-        <GoalDeck
-          goals={activeSystem.goals}
-          now={now}
-          onAdvance={handleAdvanceGoal}
-          onGateChoice={handleGoalGateChoice}
-          onDone={(g) => handleGoalTriage(g, "done")}
-          onPark={(g) => handleGoalTriage(g, "quiet")}
-          handlers={jumpHandlers}
-        />
       )}
 
-      {/* Responsive Board: Mobile segmented column tabs vs Desktop 3/4-column grid */}
+      {/* Main Kanban Board: immediately above the fold, airy, minimum necessary cards */}
       {mobile ? (
-        <div className="flex flex-col gap-2.5">
-          <div
-            role="tablist"
-            aria-label="Boundary Kanban lanes"
-            data-kb-mobile-tabs="system"
-            className="kb-mobile-tabs grid w-full grid-cols-4 gap-1 rounded-lg p-1"
-          >
-            {SYSTEM_LANES.map((lane) => {
-              const selected = mobileSystemLane === lane.id
-              const count = activeSystem.counts[lane.id]
-              return (
-                <button
-                  key={lane.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  data-kb-mobile-tab={lane.id}
-                  onClick={() => setMobileSystemLane(lane.id)}
-                  className={cn(
-                    "kb-mobile-tab flex min-w-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors",
-                    selected && "kb-mobile-tab-on",
-                  )}
-                >
-                  <span className="truncate">{lane.mobileLabel}</span>
-                  <span className="kb-count shrink-0 tabular-nums">{count}</span>
-                </button>
-              )
-            })}
-          </div>
-
-          <section
-            aria-label={activeMobileSpec.label}
-            data-kb-lane-col={activeMobileSpec.id}
-            className="kb-lane flex min-w-0 flex-col gap-2 rounded-xl p-2.5"
-          >
-            <header className="kb-lane-head flex items-center justify-between gap-2 px-0.5 pb-1.5">
-              <div className="flex items-center gap-2">
-                <span className={cn("kb-dot size-2 rounded-full", laneDotClass(activeMobileSpec.tone))} />
-                <h3 className="text-xs font-semibold tracking-wide text-foreground uppercase">
-                  {activeMobileSpec.label}
-                </h3>
-              </div>
-              <span className="kb-count tabular-nums">{activeSystem.counts[activeMobileSpec.id]}</span>
-            </header>
-            {activeSystem.lanes[activeMobileSpec.id].length === 0 ? (
-              <div className="kb-empty rounded-lg px-3 py-6 text-center text-xs text-muted-foreground">
-                {activeMobileSpec.empty}
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                {activeSystem.lanes[activeMobileSpec.id].map((card) => (
-                  <BoundaryCardView
-                    key={card.id}
-                    card={card}
-                    mode="system"
-                    onGateChoice={handleGateChoice}
-                    onTriage={handleTriage}
-                    onAdvance={handleAdvanceCard}
-                    onZoomRoom={onZoomRoom}
-                    onOpenToposRoom={onOpenToposRoom}
-                    onOpenInFiles={onOpenInFiles}
-                  />
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
+        <MobileKanbanView
+          mode="system"
+          ariaLabel="Boundary Kanban lanes"
+          lanes={SYSTEM_LANES.slice(0, 3).map((lane) => ({ ...lane, cards: activeSystem.lanes[lane.id] }))}
+          selectedId={mobileSystemLane}
+          onSelect={setMobileSystemLane}
+          onInspect={openInspector}
+          onGateChoice={handleGateChoice}
+          onTriage={handleTriage}
+          onAdvance={handleAdvanceCard}
+          onZoomRoom={onZoomRoom}
+          onOpenToposRoom={onOpenToposRoom}
+          onOpenInFiles={onOpenInFiles}
+        />
       ) : (
         <KanbanLaneGrid
           mode="system"
@@ -881,6 +826,7 @@ export function TodosBoundaryBoard({
             ...lane,
             cards: activeSystem.lanes[lane.id],
           }))}
+          onInspect={openInspector}
           onGateChoice={handleGateChoice}
           onTriage={handleTriage}
           onAdvance={handleAdvanceCard}
@@ -889,6 +835,54 @@ export function TodosBoundaryBoard({
           onOpenInFiles={onOpenInFiles}
         />
       )}
+
+      {/* Progressive-discovery modals */}
+      <CardInspectorModal
+        card={inspectedCard}
+        mode="system"
+        now={now}
+        onClose={() => setInspectedCardId(null)}
+        onGateChoice={handleGateChoice}
+        onTriage={handleTriage}
+        onAdvance={handleAdvanceCard}
+        onZoomRoom={onZoomRoom}
+        onOpenToposRoom={onOpenToposRoom}
+        onOpenInFiles={onOpenInFiles}
+      />
+      <QuickAddModal
+        open={activeModal === "quick_add"}
+        onClose={() => setActiveModal(null)}
+        rooms={activeSystem.rooms}
+        onSubmit={handleQuickAdd}
+      />
+      <GoalsOverviewModal
+        open={activeModal === "goals"}
+        onClose={() => setActiveModal(null)}
+        goals={activeSystem.goals}
+        now={now}
+        onAdvance={handleAdvanceGoal}
+        onGateChoice={handleGoalGateChoice}
+        onDone={(g) => handleGoalTriage(g, "done")}
+        onPark={(g) => handleGoalTriage(g, "quiet")}
+        handlers={jumpHandlers}
+      />
+      <RoomsPickerModal
+        open={activeModal === "rooms"}
+        onClose={() => setActiveModal(null)}
+        rooms={quickRooms}
+        onZoomRoom={onZoomRoom}
+        onOpenToposRoom={onOpenToposRoom}
+        onOpenInFiles={onOpenInFiles}
+      />
+      <InteriorModal
+        open={activeModal === "interior"}
+        onClose={() => setActiveModal(null)}
+        title="Interior"
+        subtitle="Quiet epics, someday items, and won't-do"
+        cards={activeSystem.lanes.interior}
+        onInspect={openInspector}
+        onTriage={handleTriage}
+      />
     </div>
   )
 }

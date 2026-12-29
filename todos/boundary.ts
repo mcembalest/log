@@ -393,20 +393,34 @@ export function projectGlobalBoundary(input: GlobalBoundaryInput): GlobalBoundar
 		}
 	}
 
-	// Prefer the most specific active room: skip a parent room_motion card when a child room in its subsite
-	// already carries motion (via todo or room_motion) and the parent has no direct motion of its own.
+	// 1) Skip passive umbrella parent rooms when a child room already carries motion and the parent has no direct motion.
 	const activeChildRoomIds = new Set<number>([...roomsWithMotionTodo, ...candidateMotionRooms.map((r) => r.roomId)]);
-	for (const r of candidateMotionRooms) {
+	const survivingMotionRooms = candidateMotionRooms.filter((r) => {
 		const hasActiveChildRoom = [...r.members].some((mid) => mid !== r.roomId && idx.isRoom.has(mid) && activeChildRoomIds.has(mid));
 		const directMotion =
 			(idx.activeTurns.get(r.roomId) ?? 0) > 0 ||
 			(idx.activeWorkers.get(r.roomId) ?? 0) > 0 ||
 			(idx.lastAt.get(r.roomId) ?? 0) >= now - decayMs;
-		if (hasActiveChildRoom && !directMotion) continue;
+		return !(hasActiveChildRoom && !directMotion);
+	});
+	// 2) Fold active descendant sub-rooms into their surviving parent room on the global boundary
+	// (e.g. Track 1..5 fold into Graceland; zooming into Graceland shows them on its room Kanban).
+	const foldedChildrenByParent = new Map<number, number>();
+	const topLevelMotionRooms = survivingMotionRooms.filter((r) => {
+		const enclosingParent = survivingMotionRooms.find((p) => p.roomId !== r.roomId && p.members.has(r.roomId));
+		if (enclosingParent) {
+			foldedChildrenByParent.set(enclosingParent.roomId, (foldedChildrenByParent.get(enclosingParent.roomId) ?? 0) + 1);
+			return false;
+		}
+		return true;
+	});
+	for (const r of topLevelMotionRooms) {
 		const parts: string[] = [];
 		if (r.activeTurns > 0) parts.push(`${r.activeTurns} active ${r.activeTurns === 1 ? "turn" : "turns"}`);
 		if (r.activeWorkers > 0) parts.push(`${r.activeWorkers} running ${r.activeWorkers === 1 ? "worker" : "workers"}`);
-		const label = parts.length ? parts.join(" · ") : "Recently active room";
+		const foldedChildren = foldedChildrenByParent.get(r.roomId) ?? 0;
+		if (foldedChildren > 0) parts.push(`${foldedChildren} active ${foldedChildren === 1 ? "sub-room" : "sub-rooms"}`);
+		const label = parts.length ? parts.join(" · ") : "Recently active";
 		const topArtifact = (idx.artifactsByRoom.get(r.roomId) ?? [])[0];
 		in_motion.push({
 			id: `room:${r.roomId}`,

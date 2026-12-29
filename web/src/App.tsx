@@ -25,6 +25,14 @@ import { RawBar, RawLog, useRaw } from "@/components/RawView"
 import { closeAll, hashOf, LIBRARY, type Modal, openModal, parse as parseModalHash, useModals } from "@/lib/modals"
 import { activeSidebarId, type ActiveModalShape, type SidebarItem } from "@/lib/sidebar-config"
 import { useSidebar } from "@/lib/sidebar"
+import {
+  isTodosToposShellModal,
+  rememberedHashForModal,
+  resolveRememberedTodosTopos,
+  resolveTodosSidebarFace,
+  TODOS_TOPOS_LAST_KEY,
+} from "@/lib/todos-topos-state"
+import { useView } from "@/lib/view"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { initialDraft, submit, Composer, type ComposerHandle } from "@/components/Composer"
 import { useThreadQueue } from "@/lib/useQueue"
@@ -279,9 +287,6 @@ function ExpandButton() {
 const retry = () => void fetch("/api/retry", { method: "POST" })
 // The configurable sidebar and phone tab bar (lib/sidebar), defaulting to the four canonical surfaces.
 // Todos (⟲ Topos) carries the number of gates waiting on the user and overdue items (/api/needs), or a ring of progress.
-const isToposModal = (top: Modal | undefined): boolean =>
-  (top?.kind === "topos" && top.tab !== "files") || top?.kind === "explore"
-
 const modalShapeOf = (entry: { hash: string; modal: Modal } | undefined): ActiveModalShape | undefined => {
   if (!entry) return undefined
   const m = entry.modal
@@ -298,12 +303,12 @@ const modalShapeOf = (entry: { hash: string; modal: Modal } | undefined): Active
   }
 }
 
-function sidebarTargetModal(t: SidebarItem["target"]): Modal | undefined {
+function sidebarTargetModal(t: SidebarItem["target"], rememberedTodosTopos?: Modal): Modal | undefined {
   switch (t.kind) {
     case "files":
       return { kind: "artifacts" }
     case "todos":
-      return { kind: "todos" }
+      return rememberedTodosTopos ?? { kind: "todos" }
     case "topos":
       return t.tab === "files" ? { kind: "artifacts" } : { kind: "topos", tab: t.tab, focus: t.focus, roomId: t.roomId }
     case "library":
@@ -517,6 +522,13 @@ export default function App() {
     () => (sidebarOpen ? undefined : activeSidebarId(sidebar.visibleItems, modalShapeOf(topEntry))),
     [sidebar.visibleItems, topEntry, sidebarOpen],
   )
+  const [savedTodosToposHash, setSavedTodosToposHash] = useView<string>(TODOS_TOPOS_LAST_KEY, "#todos")
+  const rememberedTodosTopos = useMemo(() => resolveRememberedTodosTopos(savedTodosToposHash), [savedTodosToposHash])
+  useEffect(() => {
+    const remembered = rememberedHashForModal(top)
+    if (remembered && remembered !== savedTodosToposHash) setSavedTodosToposHash(remembered)
+  }, [top, savedTodosToposHash, setSavedTodosToposHash])
+
   const onSidebarNavigate = useCallback(
     (item: SidebarItem) => {
       const wasSidebarOpen = sidebarOpen
@@ -530,18 +542,18 @@ export default function App() {
         window.open(t.url, "_blank", "noopener,noreferrer")
         return
       }
-      const m = sidebarTargetModal(t)
+      const m = sidebarTargetModal(t, rememberedTodosTopos)
       if (!m) return
       // Re-tapping the already-open root surface toggles cleanly back to main chat.
-      if (!wasSidebarOpen && (topEntry?.hash === hashOf(m) || (t.kind === "todos" && isToposModal(top) && activeNavId === item.id))) {
+      if (!wasSidebarOpen && (topEntry?.hash === hashOf(m) || (t.kind === "todos" && isTodosToposShellModal(top) && activeNavId === item.id))) {
         closeAll()
         return
       }
       openModal(m)
     },
-    [sidebarOpen, topEntry?.hash, top, activeNavId],
+    [sidebarOpen, topEntry?.hash, top, activeNavId, rememberedTodosTopos],
   )
-  const todosFace: TodosToposFace = isToposModal(top) ? "topos" : "todos"
+  const todosFace: TodosToposFace = resolveTodosSidebarFace(top, savedTodosToposHash)
   const tabBar = mobile && !short
   const rail = !mobile
   const inWindow = useInWindow()
