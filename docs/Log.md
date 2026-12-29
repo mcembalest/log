@@ -4,13 +4,13 @@
 
 ## Rooms and threads
 
-Log turns a multi-device, multi-account reality into a multithread system.
+Multi-device, multi-account reality into a multithread system.
 
 Organs are designed to orient, select, coordinate, adapt, and record.
 
 Main chat is the outer room. All other rooms are inside it.
 
-Artifacts live in rooms as files live in directories; rooms nest recursively. The whole multithread system works as a filesystem or an interactive mereotopological explorer.
+The whole multithread system as a filesystem or interactive mereotopological explorer.
 
 An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.
 
@@ -46,7 +46,7 @@ Every thread should be steered and reoriented towards the user’s goals, not to
 
 Log = f(config). Proper, clean nixification reveals arbitrary rigid rules, hardcoded constants, and overfittings; the general shape of Log works regardless.
 
-Log follows a plugin mindset with a Liquid UI.
+Plugin mindset and Liquid UI.
 
 Look and feel must never calcify.
 
@@ -56,8 +56,6 @@ Less is more when it comes to text and annotations shown by default: progressive
 
 ## Running your own
 
-Tailscale gives private network access. MCP gives authorized programmatic access to threads and tools. Pi Durable defines multithread history. Rex defines the multiplexer.
-
 | | |
 | --- | --- |
 | Web UI | `bun log.ts` on loopback [localhost:4747](http://localhost:4747) (isolated embed `:4748`), optional private Tailscale Serve |
@@ -66,7 +64,7 @@ Tailscale gives private network access. MCP gives authorized programmatic access
 | Histories and state | Pi Durable in `LOG_HOME` (`log.sqlite` for Main, recursive rooms with dedicated threads, and file-backed artifacts with dedicated threads), `organs.json` |
 | Time zone | `LOG_TZ` |
 | Configuration | [config.json](../server/config.ts), [Keychain](../server/secrets.ts) |
-| Workers | Rex multiplexer below threads, Apple containers by default |
+| Workers | Rex multiplexer, Apple containers by default |
 | Installation | [Quickstart](../README.md#quickstart), [Instances](instances.md) |
 
 ## Sources

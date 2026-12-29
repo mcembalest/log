@@ -161,7 +161,7 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
 		anchor: "server/mcp-gateway.ts",
 		inputs: "Private network transport (dedicated tsnet :443 node or approved tunnel) -> 127.0.0.1:4750",
 		outputs: "Validated JWT/introspected delegated client calls forwarded to 127.0.0.1:4749/mcp",
-		invariants: "Off by default; Tailscale gives private network access without public Funnel or touching :4747/:4748; deny-all path/method allowlist; strips browser/proxy headers; rejects :4747/:4748",
+		invariants: "Off by default; private tsnet :443 access without public Funnel or touching :4747/:4748; deny-all path/method allowlist; strips browser/proxy headers; rejects :4747/:4748",
 		grounding: [
 			{ file: "server/mcp-gateway.ts", token: "oauth-protected-resource" },
 			{ file: "edge/tsnet-mcp/config.go", token: "4747" },
