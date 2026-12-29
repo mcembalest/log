@@ -61,6 +61,7 @@ export type TodosBoundaryBoardProps = {
   onOpenToposRoom: (roomId: number) => void
   onOpenInFiles: (targetId?: number) => void
   send?: (text: string) => Promise<unknown>
+  refreshTick?: number
 }
 
 export function TodosBoundaryBoard({
@@ -76,6 +77,7 @@ export function TodosBoundaryBoard({
   onOpenToposRoom,
   onOpenInFiles,
   send,
+  refreshTick = 0,
 }: TodosBoundaryBoardProps) {
   const mobile = useMobile()
   const { list: catalogList, rooms: catalogRooms } = useArtifactCatalog()
@@ -127,10 +129,10 @@ export function TodosBoundaryBoard({
     [roomId],
   )
 
-  // Fetch immediately on mount / room switch / todos update, plus calm 15s polling while visible.
+  // Fetch immediately on mount / room switch / todos update / embedded thread turn settle, plus calm 15s polling while visible.
   useEffect(() => {
     const ac = new AbortController()
-    void loadBoundary(ac.signal)
+    void loadBoundary(ac.signal, refreshTick > 0)
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") void loadBoundary(ac.signal)
     }, 15_000)
@@ -138,7 +140,7 @@ export function TodosBoundaryBoard({
       ac.abort()
       clearInterval(timer)
     }
-  }, [loadBoundary, todosRevisionKey])
+  }, [loadBoundary, todosRevisionKey, refreshTick])
 
   // Clear stale room data when switching rooms.
   useEffect(() => {

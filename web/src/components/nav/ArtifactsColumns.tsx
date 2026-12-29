@@ -151,8 +151,8 @@ export function ArtifactsColumns({
   // Stream the selected room/artifact live over pi-durable SSE while browsing on desktop.
   const selectedId = !mobile ? selected?.item.id : undefined
   useEffect(() => {
-    setInlineArtifact(selectedId)
-    return () => setInlineArtifact(undefined)
+    setInlineArtifact(selectedId, "files")
+    return () => setInlineArtifact(undefined, "files")
   }, [selectedId])
 
   const selectAt = useCallback(

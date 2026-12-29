@@ -11,7 +11,7 @@ import { PendingMailStrip } from "@/components/PendingMailStrip"
 import { NewMessagePill, Transcript, useTranscript } from "@/components/Transcript"
 import { Replies } from "@/components/Message"
 import { Sender } from "@/components/Prose"
-import { useArtifacts } from "@/components/ArtifactCard"
+import { earlierArtifact, useArtifactCatalog, useArtifactThread, type ThreadState } from "@/components/ArtifactCard"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useMobile } from "@/lib/mobile"
 import { stripLibraryPrefix } from "@/lib/reading"
@@ -57,11 +57,52 @@ const names = (path: string) => {
   return [path, bare, rel, ...(stem.length >= 12 ? [stem] : [])]
 }
 
-export function OwnerThread({ owner, path, prefill, lastId, head }: { owner: number; path?: string; prefill?: boolean; lastId?: number; head?: ReactNode }) {
-  const { thread, list, rooms } = useArtifacts()
+const EMPTY_THREAD: ThreadState = {
+  messages: [],
+  live: { busy: false, text: "" },
+  queue: [],
+  pendingMail: [],
+}
+
+export function OwnerThread({
+  owner,
+  path,
+  prefill,
+  lastId,
+  head,
+  emptyText,
+  onSettled,
+}: {
+  owner: number
+  path?: string
+  prefill?: boolean
+  lastId?: number
+  head?: ReactNode
+  emptyText?: string
+  onSettled?: () => void
+}) {
+  const { list, rooms, open } = useArtifactCatalog()
+  const liveThread = useArtifactThread()
   const mobile = useMobile()
-  const { messages, live, queue, pendingMail } = thread
-  const t = useTranscript({ messages, live, queue })
+  const lastOwnRef = useRef<{ owner: number; thread: ThreadState }>({ owner, thread: EMPTY_THREAD })
+  if (lastOwnRef.current.owner !== owner) {
+    lastOwnRef.current = { owner, thread: EMPTY_THREAD }
+  }
+  if (open === owner) {
+    lastOwnRef.current = { owner, thread: liveThread }
+  }
+  const activeThread = open === owner ? liveThread : lastOwnRef.current.thread
+  const { messages, more, live, queue, pendingMail } = activeThread
+  const onEarlier = useCallback((all?: boolean) => earlierArtifact(owner, all), [owner])
+  const t = useTranscript({ messages, live, queue, more, earlier: onEarlier })
+  const wasBusyRef = useRef(false)
+  const onSettledRef = useRef(onSettled)
+  onSettledRef.current = onSettled
+  useEffect(() => {
+    if (open !== owner) return
+    if (wasBusyRef.current && !live.busy) onSettledRef.current?.()
+    wasBusyRef.current = live.busy
+  }, [live.busy, open, owner])
   const input = useRef<HTMLTextAreaElement>(null)
   const composerRef = useRef<ComposerHandle>(null)
   // A file's draft is its own (per file in this thread), started with its path when asked: once, before the Composer
@@ -120,7 +161,9 @@ export function OwnerThread({ owner, path, prefill, lastId, head }: { owner: num
           <div className="flex min-h-9 items-center border-b px-3 py-1 text-xs text-muted-foreground">{head ?? <span className="truncate">{who}'s thread</span>}</div>
           <div ref={t.main} onScroll={t.onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]">
             <div ref={t.content} className="flex flex-col gap-2 px-3 py-4">
-              {!t.turns.length && !live.busy && !queue.length && !pendingMail.length && <div className="py-8 text-center text-sm text-muted-foreground">Nothing here yet.</div>}
+              {!t.turns.length && !live.busy && !queue.length && !pendingMail.length && (
+                <div className="py-8 text-center text-sm text-muted-foreground">{emptyText ?? "Nothing here yet."}</div>
+              )}
               <Transcript t={t} live={live} queue={queue} retry={onRetry} queueActions={queueActions} />
               <PendingMailStrip mail={pendingMail} busy={live.busy} onDeliver={onDeliverMail} />
             </div>
