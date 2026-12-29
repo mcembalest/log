@@ -156,6 +156,7 @@ export const todoTool = defineTool({
 						outcome: { type: "string" },
 						detail: { type: "string" },
 						who: { anyOf: WHO.map((w) => ({ type: "string", const: w })) },
+						scope: { type: "string", enum: ["goal", "system"], description: "goal: user/research/life/project goal; system: internal Log maintenance plumbing" },
 						due: { type: "string", description: "YYYY-MM-DD" },
 						someday: { type: "boolean" },
 						priority: { type: "boolean", description: "true: the user starred this as high priority (floats to Today / top of Log's move; cleared when done)" },
@@ -277,6 +278,7 @@ export const todoTool = defineTool({
 					if (fields.prs === null) item.prs = null;
 					if (fields.disposition === null) item.disposition = null;
 					if (fields.boundary === null) item.boundary = null;
+					if (fields.scope === null) item.scope = null;
 					if (fields.reviewDismissedAt === null) item.reviewDismissedAt = null;
 					// Clearing a gate in patch mode drops the old gate's detail (matching merge's whole-list rule) unless a new detail was explicitly sent.
 					if ((fields.gate === null || fields.gate === "") && !("detail" in fields)) delete item.detail;

@@ -343,3 +343,76 @@ test("boundaryView composes real sheaf() and observe() against a live SQLite fix
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("boundaryView parses advance action, propagates goalsMarkdown/systemRoomIds, and returns truthful dispatched receipt", async () => {
+	const now = 1_798_600_000_000;
+	const doc: TodosDoc = {
+		rev: 1,
+		items: [
+			{ id: "leibnix", text: "Leibnix experiments", status: "pending", owner: 220, next: "Run Exp 1", touched: now - 3 * 86_400_000 },
+		],
+	};
+
+	// parseBoundaryAction validates advance payloads
+	assert.equal(parseBoundaryAction({ action: "advance" }).ok, false);
+	assert.equal(parseBoundaryAction({ action: "advance", roomId: 220 }).ok, false);
+	const parsed = parseBoundaryAction({ action: "advance", roomId: 220, goalId: "goal:room:220", prompt: "Run Exp 1" });
+	assert.equal(parsed.ok, true);
+
+	let shouldSucceed = true;
+	const dispatchedCalls: unknown[] = [];
+	const view = boundaryView({
+		root: 1,
+		todos: () => doc.items,
+		jobs: () => [],
+		rooms: () => [
+			{ id: 100, title: "Log room", home: 1 },
+			{ id: 200, title: "Research", home: 1 },
+			{ id: 220, title: "Leibnix", home: 200 },
+		],
+		artifacts: () => [],
+		goalsMarkdown: () => "- **Leibnix: best possible OS** — tailor OS per job.",
+		systemRoomIds: () => [100],
+		observe: () => ({ threads: [], workers: [] }),
+		sheaf: () => ({ root: 1, nodes: [] }),
+		commitAction: async (action, t) => applyBoundaryCommitOnDoc(doc, action, t, 1),
+		dispatch: async (d) => {
+			dispatchedCalls.push(d);
+			if (!shouldSucceed) throw new Error("target unavailable");
+			return true;
+		},
+		now: () => now,
+	});
+
+	const snapRes = await callRoute(view.handle, "GET", "/api/todos/boundary");
+	assert.equal(snapRes.status, 200);
+	const snap = snapRes.json as GlobalBoundarySnapshot;
+	assert.ok(snap.goals.some((g) => g.id === "goal:room:220" && g.source.includes("memory")));
+
+	// Confirmed dispatch returns dispatched: true + dispatchTarget
+	const okAdv = await callRoute(view.handle, "POST", "/api/todos/boundary/action", {
+		action: "advance",
+		id: "leibnix",
+		goalId: "goal:room:220",
+		roomId: 220,
+	});
+	assert.equal(okAdv.status, 200);
+	assert.equal((okAdv.json as Record<string, unknown>).ok, true);
+	assert.equal((okAdv.json as Record<string, unknown>).dispatched, true);
+	assert.equal((okAdv.json as Record<string, unknown>).dispatchTarget, 220);
+	assert.equal(dispatchedCalls.length, 1);
+
+	// Throwing dispatch preserves truthful dispatched: false receipt (PR #146 semantics)
+	shouldSucceed = false;
+	const failAdv = await callRoute(view.handle, "POST", "/api/todos/boundary/action", {
+		action: "advance",
+		goalId: "goal:room:220",
+		roomId: 220,
+		target: 220,
+		prompt: "Retry Exp 1",
+	});
+	assert.equal(failAdv.status, 200);
+	assert.equal((failAdv.json as Record<string, unknown>).ok, true);
+	assert.equal((failAdv.json as Record<string, unknown>).dispatched, false);
+	assert.equal((failAdv.json as Record<string, unknown>).dispatchTarget, 220);
+});
