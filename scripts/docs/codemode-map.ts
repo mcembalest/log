@@ -1,10 +1,16 @@
-// README.md's second picture (docs/codemode-map.svg): one moment of the headline diagram's Main chat, enlarged. The
-// strip on top is that diagram itself (headlineExcerpt cuts it out of the compiled thread-map.svg, element for
-// element). Below it is one ordinary thread: a question, five blocks with the script on the left and its circuit on the
-// right, what each script returned, a reply after each, and the answer. The rail on the right follows it down.
+// README.md's second picture (docs/codemode-map.svg): the headline diagram's Main chat, enlarged, with what reaches into it.
+//   - Top left, the headline itself (headlineInset: the compiled thread-map.svg, line for line), and the part enlarged.
+//   - Main chat: a question, four blocks with the script on the left and its circuit on the right, what each returned, a
+//     reply after each in pictures, and the answer. The rail on the right follows it down.
+//   - A Room thread beside it and the work multiplex below, as in the headline. Every wire between them leaves from the
+//     line of script that sends it, or lands on the turn it becomes:
+//       mail in     another thread's tell. Main is busy, so it queues as a follow-up turn (artifacts/tool.ts executeTell).
+//       mail out    tools.tell. The Room thread is idle, so it waits in the mailbox until its next wake (harness/mail.ts).
+//       job, steer  `rexcel run`, then `rexcel reply` to the same worker (workers/runner.ts replyRun: run_steer, SIGUSR1).
+//       done        the job's end, a follow-up turn in the thread that started it (log.ts tellJob). It isn't mail.
 //   - Every circuit is its block's own script, parsed by js-dataflow.ts and laid out by dataflow-layout.ts, with
-//     circuit-geometry.ts's lanes, slots, heads and operators. Only the scale differs: a recursive call's box and a
-//     classifier's heads are stretched (Stretch) to hold the scripts its children run and one dot for each record.
+//     circuit-geometry.ts's lanes, slots, heads and operators. Only the scale differs: rows sit closer than in the app,
+//     and a recursive call's box and a classifier's heads are stretched (Stretch) to hold what is inside them.
 //   - Every color and font is the headline profile's (theme.ts), so this reads as the same picture, closer.
 // Synthetic scripts and calls: no real paths, people or data. Deterministic: no clock, no randomness. Pure.
 import {
@@ -45,148 +51,153 @@ export type ThreadScript = {
 	/** The scripts a recursive call's children run, one circuit each, drawn inside its box. */
 	children?: ThreadScript[];
 };
-export type ThreadStep = ThreadScript & { id: string; reply: string[]; expect: { tools: string[]; multiplicity: string[] } };
+export type ThreadStep = ThreadScript & { id: string; expect: { tools: string[]; multiplicity: string[] } };
 
 const HEADS = ["cracked", "leaking", "late"];
 const RECORDS = 60;
 // The records the classifier is unsure of, and the question it is unsure about.
 const UNSURE = new Map([[4, 0], [9, 1], [13, 0], [18, 2], [22, 1], [27, 0], [31, 0], [36, 2], [41, 1], [44, 1], [50, 0], [57, 2]]);
+const saidYes = (i: number, q: number) => UNSURE.get(i) !== q && (i * 7 + q * 5) % 11 < 7 - 3 * q;
 const questions = Object.fromEntries(HEADS.map((h) => [h, { type: "bool" as const }]));
-const readAll = (dir: string, n: number, names?: string[]) => wave(10, n, "read", (i) => ({ path: `${dir}/${names?.[i] ?? i}` }), () => ({ effect: "read" }));
+const readAll = (dir: string, n: number) => wave(10, n, "read", (i) => ({ path: `${dir}/${i}` }), () => ({ effect: "read" }));
 
-const SQL = `select product, count(*) from refunds
-  join orders using (order_id)
-  where month = 'this' group by product`;
+// What the scripts assume: shop.db (refunds, orders, stock, lids), a notes folder under git, returns.txt with a note a line; load("lids") is
+// what an earlier script stored, a classifier and its three yes-or-no questions (HEADS); the worker's id is the one
+// `rexcel run` printed. Every call is one Log has, with arguments it takes: tools.sql, bash, read, tell and llm_query,
+// and models.classify. How deep a recursive call goes is up to its children, so it has no argument for it.
+const SQL = `select product, count(*)
+    from refunds
+    join orders using (order_id)
+    where month = 11 group by product`;
+const RUN = "run-20261204-091500-4c1e2b";
 
-export const THREAD: { ask: string[]; steps: ThreadStep[]; answer: string[] } = {
-	ask: ["Why are refunds up this month?"],
+export const THREAD: { steps: ThreadStep[] } = {
 	steps: [
 		{
 			id: "query",
-			script: `const rows = await tools.sql({ query: \`
-  ${SQL}
-\` });
+			script: `const { rows } = await tools.sql({ db: "shop.db",
+  query: \`${SQL}\` });
 return { rows };`,
-			calls: [call(1, "sql", { query: SQL }, { effect: "read" })],
-			reply: ["Almost all one product, the large jar.", "Let me see what changed."],
+			calls: [call(1, "sql", { db: "shop.db", query: SQL }, { effect: "read" })],
 			expect: { tools: ["sql"], multiplicity: [] },
 		},
 		{
 			id: "gather",
-			script: `const list = await tools.bash({
+			script: `const found = await tools.bash({
   command: "rg -l 'large jar' notes" });
-const paths = list.split("\\n");
+const paths = found.output.trim().split("\\n");
 const [files, logs] = await Promise.all([
   Promise.all(paths.map((path) =>
     tools.read({ path }))),
   Promise.all(paths.map((path) =>
-    tools.bash({ command: "git log -p " + path }))),
+    tools.bash({ command: "git log " + path }))),
 ]);
-const edits = files.map((f, i) => diff(f, logs[i]));
-return { edits };`,
+const job = await tools.bash({ command:
+  "rexcel run '> drop-test the new lid'" });
+const edits = files.map((f, i) => [f, logs[i]]);
+return { edits, job: job.output };`,
 			calls: [
 				call(1, "bash", { command: "rg" }, { effect: "read" }),
 				...readAll("notes", 24),
-				...wave(50, 24, "bash", (i) => ({ command: `git log -p notes/${i}` }), () => ({ effect: "read" })),
+				...wave(50, 24, "bash", (i) => ({ command: `git log notes/${i}` }), () => ({ effect: "read" })),
+				call(90, "bash", { command: "rexcel run '> drop-test the new lid'" }, { effect: "write" }),
 			],
-			reply: ["The lid was swapped in March.", "I’ll look at the returned jars."],
 			expect: { tools: ["bash", "read"], multiplicity: ["parallel-1d"] },
 		},
 		{
 			id: "classify",
-			script: `const photos = await tools.read({ path: "returns" });
-const questions = { cracked, leaking, late };
-const seen = await Promise.all(photos.map((state) =>
-  models.classify(fast, { state, questions })));
-const unsure = seen.filter((s) => s.conf < 0.6);
-const second = await Promise.all(unsure.map((u) =>
-  tools.llm_query({ prompt: look, image: u.state })));
-return { causes: tally(seen, second) };`,
+			script: `const file = await tools.read({
+  path: "returns.txt" });
+const { m, questions } = load("lids");
+const seen = await Promise.all(
+  file.split("\\n").map(async (note) => {
+    const { answers } = await models.classify(m,
+      { state: { note }, questions });
+    return { note, answers };
+  }));
+const unsure = seen.filter((s) =>
+  Object.values(s.answers).some((a) =>
+    Math.abs(a.probability - 0.5) < 0.2));
+const second = await Promise.all(unsure.map((s) =>
+  tools.llm_query({ prompt: "Why? " + s.note })));
+await tools.bash({ command: "rexcel reply " +
+  "${RUN} 'and the hinge'" });
+return { second, yes: Object.keys(questions).map(
+  (q) => seen.filter((s) =>
+    s.answers[q].probability > 0.5).length) };`,
 			calls: [
-				call(1, "read", { path: "returns" }, { effect: "read" }),
+				call(1, "read", { path: "returns.txt" }, { effect: "read" }),
 				...wave(10, RECORDS, "models.classify", (i) => ({ item: i }), (i) => ({
 					effect: "model",
 					sys1: {
-						model: "sys1", hasImages: true, imageCount: 1, stateBytes: 64, questions,
-						answers: Object.fromEntries(HEADS.map((h, q) => [h, { type: "bool" as const, probability: UNSURE.get(i) === q ? 0.5 : (i * 7 + q * 5) % 11 < 7 - 3 * q ? 0.97 : 0.03 }])),
+						model: "sys1", hasImages: false, imageCount: 0, stateBytes: 64, questions,
+						answers: Object.fromEntries(HEADS.map((h, q) => [h, { type: "bool" as const, probability: UNSURE.get(i) === q ? 0.5 : saidYes(i, q) ? 0.97 : 0.03 }])),
 					},
 				})),
-				...wave(100, UNSURE.size, "llm_query", (i) => ({ prompt: `look ${i}` }), () => ({ effect: "model" })),
+				...wave(100, UNSURE.size, "llm_query", (i) => ({ prompt: `Why? ${i}` }), () => ({ effect: "model" })),
+				call(120, "bash", { command: `rexcel reply ${RUN}` }, { effect: "write" }),
 			],
-			reply: ["The new lids crack.", "Now every supplier thread, to the bottom."],
-			expect: { tools: ["read", "models.classify", "llm_query"], multiplicity: ["tensor-2d", "sparse"] },
+			expect: { tools: ["read", "models.classify", "llm_query", "bash"], multiplicity: ["tensor-2d", "sparse"] },
 		},
 		{
 			id: "recurse",
-			script: `const rooms = await tools.bash({
-  command: "ls suppliers" });
-const trail = await tools.llm_query({
-  prompt: "Trace the cracked lids: " + rooms,
-  recursive: true, depth: 3, branching: 2 });
-return { source: JSON.parse(trail) };`,
-			calls: [call(1, "bash", { command: "ls suppliers" }, { effect: "read" }), call(2, "llm_query", { recursive: true }, { effect: "model" })],
+			script: `const test = await tools.read({
+  path: "jobs/${RUN}.json" });
+const { parsed } = await tools.llm_query({
+  prompt: "Whose lids crack? " + test,
+  recursive: true, json: true });
+await tools.tell({ to: "suppliers",
+  text: "Hold batch " + parsed.batch });
+return parsed;`,
+			calls: [
+				call(1, "read", { path: `jobs/${RUN}.json` }, { effect: "read" }),
+				call(2, "llm_query", { recursive: true }, { effect: "model" }),
+				call(3, "tell", { to: "suppliers" }, { effect: "write" }),
+			],
 			children: [
 				{
-					script: `const mail = await Promise.all(threads.map((path) => tools.read({ path })));
-const trail = await tools.llm_query({ prompt: mail.join(), recursive: true, depth: 2, branching: 2 });
-return { trail };`,
+					script: `const mail = await Promise.all(paths.map((path) => tools.read({ path })));
+const { text } = await tools.llm_query({ prompt: mail.join(), recursive: true });
+return text;`,
 					calls: [...readAll("mail", 16), call(90, "llm_query", { recursive: true }, { effect: "model" })],
 					children: [
 						{
-							script: `const batch = await tools.read({ path });
+							script: `const batch = await tools.read({ path: "batch.md" });
 const lots = batch.split("\\n");
-const claim = await tools.llm_query({ prompt: lots });
-return { claim };`,
-							calls: [call(1, "read", { path: "batch" }, { effect: "read" }), call(2, "llm_query", {}, { effect: "model" })],
+const { text } = await tools.llm_query({ prompt: lots.join() });
+return text;`,
+							calls: [call(1, "read", { path: "batch.md" }, { effect: "read" }), call(2, "llm_query", {}, { effect: "model" })],
 						},
 						{
-							script: `const [spec, test] = await Promise.all([tools.read({ path: a }), tools.read({ path: b })]);
-const gap = spec.filter((s) => !test.includes(s));
-return { gap };`,
-							calls: [call(1, "read", { path: "a" }, { effect: "read" }), call(2, "read", { path: "b" }, { effect: "read" })],
+							script: `const [spec, test] = await Promise.all([tools.read({ path: "spec.md" }), tools.read({ path: "test.md" })]);
+const gap = spec.split("\\n").filter((s) => !test.includes(s));
+return gap;`,
+							calls: [call(1, "read", { path: "spec.md" }, { effect: "read" }), call(2, "read", { path: "test.md" }, { effect: "read" })],
 						},
 					],
 				},
 				{
-					script: `const seen = await tools.sql({ query: "select lot from stock join lids using (lot) where cracked" });
-let note = seen.map((s) => s.lot);
+					script: `const { rows } = await tools.sql({ db: "shop.db", query: "select lot from stock join lids using (lot) where cracked" });
+let note = rows.map((s) => s.lot).join();
 for (let i = 0; i < 3; i++) {
-  note = await tools.llm_query({ prompt: note });
+  note = (await tools.llm_query({ prompt: note })).text;
 }
-return { note };`,
+return note;`,
 					calls: [
 						call(1, "sql", { query: "select lot from stock join lids using (lot) where cracked" }, { effect: "read" }),
 						...[2, 3, 4].map((i) => call(i, "llm_query", { prompt: `note ${i}` }, { effect: "model" })),
 					],
 				},
 			],
-			reply: ["One supplier’s batch, start to finish.", "Checking it against everything so far."],
-			expect: { tools: ["bash", "llm_query"], multiplicity: ["recursive"] },
-		},
-		{
-			id: "check",
-			script: `const kept = ["product", "date", "cause", "source"];
-const [found, stock] = await Promise.all([
-  Promise.all(kept.map((path) =>
-    tools.read({ path }))),
-  tools.sql({ query:
-    "select lot from stock join lids using (lot)" }),
-]);
-const agree = found.filter((f) =>
-  stock.some((s) => s.lot === f.lot));
-const doubt = await tools.llm_query({
-  prompt: "Refute this: " + agree });
-return { agree, doubt };`,
-			calls: [
-				...wave(1, 4, "read", (i) => ({ path: ["product", "date", "cause", "source"][i] }), () => ({ effect: "read" })),
-				call(20, "sql", { query: "select lot from stock join lids using (lot)" }, { effect: "read" }),
-				call(21, "llm_query", { prompt: "Refute this" }, { effect: "model" }),
-			],
-			reply: [],
-			expect: { tools: ["read", "sql", "llm_query"], multiplicity: ["parallel-1d"] },
+			expect: { tools: ["read", "llm_query", "tell"], multiplicity: ["recursive"] },
 		},
 	],
-	answer: ["The large jar got a new lid in March, and one", "supplier’s batch of them cracks in transit.", "Hold that batch and refunds should settle."],
+};
+/** The line of a script that starts with, or first contains, some text. */
+const lineOf = (id: string, text: string) => {
+	const i = THREAD.steps.find((s) => s.id === id)?.script.split("\n").findIndex((l) => l.includes(text)) ?? -1;
+	if (i < 0) throw new Error(`codemode-map.ts: no line of ${id} has ${text}`);
+	return i;
 };
 
 export const parseStep = (s: ThreadScript): JsDataflowGraph => buildJsDataflow(s.script, s.calls);
@@ -196,12 +207,14 @@ export const parseStep = (s: ThreadScript): JsDataflowGraph => buildJsDataflow(s
 type Style = { sy: number; font: number; stroke: number; frameGap: number };
 // Depth 0 is a block's own circuit, 1 and 2 the scripts its recursive call's children run.
 const STYLES: Style[] = [
-	{ sy: 0.42, font: 10.2, stroke: 1, frameGap: 12 },
-	{ sy: 0.36, font: 8.8, stroke: 0.85, frameGap: 9 },
-	{ sy: 0.33, font: 8, stroke: 0.75, frameGap: 7 },
+	{ sy: 0.38, font: 10.4, stroke: 1, frameGap: 9 },
+	{ sy: 0.35, font: 9, stroke: 0.85, frameGap: 7 },
+	{ sy: 0.33, font: 8.2, stroke: 0.75, frameGap: 5 },
 ];
+/** How much closer the rows sit than the nodes' own scale. The way out of the last one needs more for its curve. */
+const ROW_GAP = 0.5;
 const MAX_SX = 0.86;
-const HEAD_ROOM = 38;
+const HEAD_ROOM = 36;
 
 /** port: the x its script starts at and returns from. */
 type Picture = { w: number; h: number; port: number; draw: (x: number, y: number) => string };
@@ -256,15 +269,16 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 	const x1 = Math.max(...xs);
 	const sx = Math.min(MAX_SX, (w - 4) / (x1 - x0));
 	const top = 20; // TERM_Y: where the entry wires start
-	const mapY = (y: number) => {
-		let out = (Math.min(y, stretches[0]?.from ?? y) - top) * st.sy;
-		stretches.forEach((s, i) => {
-			if (y > s.from) out += Math.min(1, (y - s.from) / (s.to - s.from)) * s.px;
-			const next = stretches[i + 1]?.from ?? Infinity;
-			if (y > s.to) out += (Math.min(y, next) - s.to) * st.sy;
-		});
-		return out;
-	};
+	const covers = L.placedNodes.map((p) => [p.y, p.y + p.h] as const);
+	const cuts = [...new Set([top, L.retY, ...covers.flat(), ...stretches.flatMap((s) => [s.from, s.to])])].filter((y) => y >= top).sort((a, b) => a - b);
+	const last = Math.max(...covers.map(([, b]) => b));
+	const spans = cuts.slice(1).map((to, i) => {
+		const from = cuts[i];
+		const mid = (from + to) / 2;
+		const s = stretches.find((k) => mid > k.from && mid < k.to);
+		return { from, to, k: s ? s.px / (s.to - s.from) : covers.some(([a, b]) => mid > a && mid < b) ? st.sy : st.sy * (from >= last ? 0.7 : ROW_GAP) };
+	});
+	const mapY = (y: number) => (y < top ? (y - top) * st.sy : spans.reduce((sum, s) => sum + Math.max(0, Math.min(y, s.to) - s.from) * s.k, 0));
 	const h = mapY(L.retY);
 	const port = w / 2 + (L.cx - (x0 + x1) / 2) * sx;
 
@@ -283,8 +297,16 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 		for (const lp of L.placedLoops) out.push(box(lp.x, lp.y, lp.w, lp.h, `rx="5" class="cx-f-none cx-s-muted" stroke-width="${st.stroke * 0.8}" stroke-dasharray="3 2.5"`));
 
 		// Effects are the order calls ran in, not data
+		const reached = new Set(L.wires.filter((w) => w.kind !== "effect").map((w) => w.to));
+		const hung = new Set<string>();
 		for (const wr of L.wires) {
-			if (wr.kind === "effect") continue;
+			// ... but a call nothing else reaches hangs from the one before it
+			if (wr.kind === "effect") {
+				if (reached.has(wr.to) || hung.has(wr.to)) continue;
+				hung.add(wr.to);
+				out.push(`<path d="${mapPath(wr.d)}" class="cx-wire" data-wire="${ids}:${esc(wr.id)}" data-role="gate" fill="none" stroke-width="${st.stroke * 0.9}" stroke-dasharray="2.5 2.5"/>`);
+				continue;
+			}
 			const from = byId.get(wr.from);
 			const r = wr.kind === "return" ? "return" : from && /^sys/.test(role(from)) ? "model" : "structure";
 			const ghost = wr.strand === "ghost";
@@ -305,7 +327,8 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 
 		function node(p: CircuitLayout["placedNodes"][number]): string {
 			const n = p.node;
-			const r = role(n);
+			// Mail between threads is ink here, as its wire is; the app paints any call that acts on the world alike
+			const r = n.toolName === "tell" ? "structure" : role(n);
 			const f = front(p);
 			const inLoop = L.placedLoops.some((lp) => lp.loopNode.id === n.id);
 			const spec2 = renderedMultiplicity(n, inLoop);
@@ -417,10 +440,10 @@ function circuitPicture(spec: ThreadScript, w: number, depth: number, ids: strin
 
 // ---- Code ----
 
-const CODE_FONT = 10.8;
-const CODE_LH = 16;
-// At a wide monospace's 0.62em, what the code pane holds
-const MAX_LINE = 55;
+const CODE_FONT = 10.6;
+const CODE_LH = 14;
+// At SF Mono's 0.645em, what the code pane holds
+const MAX_LINE = 50;
 const TOKEN = /(`[^`]*`|"[^"]*"|'[^']*')|\b(const|let|await|return|for|true|false)\b|\b((?:tools|models)\.\w+)/g;
 /** The script, colored: strings, keywords, and the calls that leave the thread. A template string may span lines. */
 function codeSvg(script: string, x: number, y: number): string {
@@ -443,7 +466,7 @@ function codeSvg(script: string, x: number, y: number): string {
 
 // ---- What each script returned ----
 
-const CHIP_H = 34;
+const CHIP_H = 32;
 const bar = (x: number, y: number, w: number, fill: string, h = 5) => `<rect x="${n1(x)}" y="${n1(y)}" width="${n1(w)}" height="${h}" rx="${h / 2}" fill="${fill}"/>`;
 const CHIPS: Record<string, { w: number; draw: (x: number, y: number) => string }> = {
 	// The top row of the table
@@ -466,30 +489,64 @@ const CHIPS: Record<string, { w: number; draw: (x: number, y: number) => string 
 	classify: {
 		w: 190,
 		draw: (x, y) =>
-			[["cracked", 92], ["leaking", 34], ["late", 9]].map(([t, w], i) => word(t as string, x + 12, y + 11 + i * 9.4, 8.6, i ? c("muted") : c("ink"), i ? "" : 'font-weight="600"') + bar(x + 58, y + 5.4 + i * 9.4, w as number, i ? c("roomLine") : c("return"))).join(""),
+			HEADS.map((t, i) => word(t, x + 12, y + 10.4 + i * 9, 8.6, i ? c("muted") : c("ink"), i ? "" : 'font-weight="600"') + bar(x + 58, y + 4.8 + i * 9, Array.from({ length: RECORDS }, (_, r) => saidYes(r, i)).filter(Boolean).length * 2.9, i ? c("roomLine") : c("return"))).join(""),
 	},
 	// The path to the source
 	recurse: {
-		w: 200,
+		w: 172,
 		draw: (x, y) =>
 			[["supplier", 12, 52], ["batch", 78, 40], ["lid", 132, 28]].map(([t, dx, w], i) => {
 				const bx = x + (dx as number);
 				return (
-					`<rect x="${bx}" y="${y + 9}" width="${w}" height="16" rx="4" fill="${i === 1 ? c("return") : c("room")}" stroke="${i === 1 ? c("return") : c("roomLine")}"/>` +
-					word(t as string, bx + (w as number) / 2, y + 20.5, 9.6, i === 1 ? c("surface") : c("ink"), `text-anchor="middle"${i === 1 ? ' font-weight="600"' : ""}`) +
-					(i < 2 ? `<path d="M${bx + (w as number) + 2} ${y + 17}h10" stroke="${c("return")}" stroke-width="1.3"/>` : "")
+					`<rect x="${bx}" y="${y + 8}" width="${w}" height="16" rx="4" fill="${i === 1 ? c("return") : c("room")}" stroke="${i === 1 ? c("return") : c("roomLine")}"/>` +
+					word(t as string, bx + (w as number) / 2, y + 19.5, 9.6, i === 1 ? c("surface") : c("ink"), `text-anchor="middle"${i === 1 ? ' font-weight="600"' : ""}`) +
+					(i < 2 ? `<path d="M${bx + (w as number) + 2} ${y + 16}h10" stroke="${c("return")}" stroke-width="1.3"/>` : "")
 				);
-			}).join("") + `<path d="M${x + 170} ${y + 17}l5 5l10 -11" fill="none" stroke="${c("return")}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`,
-	},
-	// The four findings, each checked
-	check: {
-		w: 238,
-		draw: (x, y) =>
-			["product", "date", "cause", "source"].map((t, i) => {
-				const bx = x + 12 + [0, 62, 108, 162][i];
-				return `<path d="M${bx} ${y + 17}l3 3.2l5.6 -6.6" fill="none" stroke="${c("return")}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>` + word(t, bx + 12, y + 20.8, 10.4, c("ink"));
 			}).join(""),
 	},
+};
+
+// ---- What people and threads say, in pictures ----
+
+type Icon = { w: number; draw: (x: number, y: number) => string };
+/** Each icon is drawn around its left end and its middle. */
+const ICONS = {
+	jar: (lid: "old" | "new", cracked = false): Icon => ({
+		w: 18,
+		draw: (x, y) =>
+			`<rect x="${x + 2.5}" y="${y - 11.5}" width="13" height="4.6" rx="1.4" fill="${lid === "old" ? c("edge") : c("mcp")}"/>` +
+			`<path d="M${x + 4} ${y - 6.4}h10q3.4 1.8 3.4 5.4v8.4q0 3 -3 3h-10.8q-3 0 -3 -3v-8.4q0 -3.6 3.4 -5.4Z" fill="${c("log")}" stroke="${c("logLabel")}" stroke-width="1.1"/>` +
+			(cracked
+				? `<path d="M${x + 8} ${y - 6}l3.4 4.6l-5 2.8l5.2 3.4l-2.6 5" fill="none" stroke="${c("request")}" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>`
+				: `<path d="M${x + 4.5} ${y + 0.4}h9M${x + 4.5} ${y + 4}h9" stroke="${c("logLine")}" stroke-width="1.2"/>`),
+	}),
+	// Refunds by month
+	bars: (heights: number[], from: number, fill: string): Icon => ({
+		w: heights.length * 6 - 1.5,
+		draw: (x, y) => heights.map((h, i) => `<rect x="${n1(x + i * 6)}" y="${n1(y + 10 - h)}" width="4.5" height="${h}" rx="1" fill="${i < from ? c("textLine") : fill}"/>`).join(""),
+	}),
+	crate: {
+		w: 22,
+		draw: (x, y) =>
+			`<rect x="${x + 0.5}" y="${y - 9}" width="21" height="19" rx="1.6" fill="${c("log")}" stroke="${c("logLabel")}" stroke-width="1.1"/>` +
+			`<path d="M${x + 0.5} ${y - 3}h21M${x + 0.5} ${y + 4}h21M${x + 5} ${y - 9}v19M${x + 17} ${y - 9}v19" stroke="${c("logTop")}" stroke-width="1"/>`,
+	} as Icon,
+	mail: { w: 18, draw: (x, y) => `<rect x="${x + 0.5}" y="${y - 6}" width="17" height="12" rx="1.8" fill="${c("surface")}" stroke="${c("ink")}" stroke-width="1.2"/><path d="M${x + 1.4} ${y - 5}l7.6 6l7.6 -6" fill="none" stroke="${c("ink")}" stroke-width="1.2" stroke-linejoin="round"/>` } as Icon,
+	// The headline's worker, small
+	worker: { w: 30, draw: (x, y) => `<rect x="${x + 0.5}" y="${y - 5.5}" width="29" height="11" rx="3" fill="${c("surface")}" stroke="${c("ink")}" stroke-width="1" stroke-dasharray="3 2"/><path d="M${x + 5} ${y}h14" stroke="${c("edge")}"/><circle cx="${x + 24.5}" cy="${y}" r="2.2" fill="${c("return")}"/>` } as Icon,
+	arrow: { w: 18, draw: (x, y) => `<path d="M${x} ${y}h14" stroke="${c("muted")}" stroke-width="1.3"/><path d="M${x + 18} ${y}l-6 -3.2v6.4Z" fill="${c("muted")}"/>` } as Icon,
+	ask: { w: 9, draw: (x, y) => word("?", x, y + 6.5, 18, c("ink"), 'font-weight="600"') } as Icon,
+	/** What it also says, left as lines. */
+	lines: (w: number, n = 2, color = "textLine"): Icon => ({ w, draw: (x, y) => Array.from({ length: n }, (_, i) => `<path d="M${x} ${n1(y + (i - (n - 1) / 2) * 7)}h${n1(i ? w * 0.62 : w)}" stroke="${c(color)}" stroke-width="1.8" stroke-linecap="round"/>`).join("") }),
+};
+const UP = [5, 6, 8, 14, 17, 20];
+const SAY: Record<"ask" | "query" | "gather" | "classify" | "recurse" | "answer", Icon[]> = {
+	ask: [ICONS.bars(UP, 3, c("ink")), ICONS.ask, ICONS.lines(46, 1, "ownerText")],
+	query: [ICONS.jar("old"), ICONS.bars(UP, 3, c("ink")), ICONS.lines(50)],
+	gather: [ICONS.jar("old"), ICONS.arrow, ICONS.jar("new"), ICONS.lines(50)],
+	classify: [ICONS.jar("new"), ICONS.jar("new", true), ICONS.jar("new"), ICONS.jar("new", true), ICONS.lines(50)],
+	recurse: [ICONS.crate, ICONS.arrow, ICONS.jar("new", true), ICONS.lines(50)],
+	answer: [ICONS.crate, ICONS.arrow, ICONS.jar("new", true), ICONS.arrow, ICONS.jar("old"), ICONS.bars([20, 17, 12, 8, 6, 5], 3, c("return")), ICONS.lines(84)],
 };
 
 // ---- The rail: each step's shape, and every shape before it still in hand ----
@@ -552,10 +609,10 @@ function signature(step: ThreadStep, x: number, y: number, w: number): string {
 			o.push(line(`M${gate} ${y}H${x}`, "cx-s-accent", 1.5));
 		}
 	} else if (step.id === "recurse") {
-		// Boxes in boxes, as deep and as wide as the call allows
-		const m = kinds.find((k) => k.kind === "recursive");
-		const depth = (m?.kind === "recursive" && m.depth) || 1;
-		const branching = (m?.kind === "recursive" && m.branching) || 1;
+		// Boxes in boxes, as deep and as wide as its children went
+		const levels = (s: ThreadScript): number => (s.children ? 1 + Math.max(...s.children.map(levels)) : 0);
+		const depth = levels(step);
+		const branching = step.children?.length ?? 1;
 		const nest = (bx: number, by: number, bw: number, bh: number, d: number) => {
 			o.push(`<rect x="${n1(bx)}" y="${n1(by)}" width="${n1(bw)}" height="${n1(bh)}" rx="${3 + d}" class="cx-f-accent-soft cx-s-accent" stroke-width="${n1(0.6 + d * 0.2)}"/>`);
 			if (d <= 1) return o.push(line(`M${n1(bx + 5)} ${n1(by + bh / 2)}h${n1(bw - 10)}`, "cx-s-accent", 1));
@@ -569,178 +626,241 @@ function signature(step: ThreadStep, x: number, y: number, w: number): string {
 		};
 		nest(x + 34, y - 62, w - 34, 124, depth + 1);
 		o.push(line(`M${x + 34} ${y}H${x}`, "cx-s-accent", 1.5));
-	} else {
-		// Everything found so far, meeting in one place
-		const m = kinds.find((k) => k.kind === "parallel-1d");
-		const n = m?.kind === "parallel-1d" ? m.count : 0;
-		for (let i = 0; i < n; i++) {
-			const fy = y + (i - (n - 1) / 2) * 25;
-			o.push(line(into(x + 128, fy, x + 58, y), "cx-s-accent", 1.2), glyph(i, x + 142, fy));
-		}
-		o.push(`<circle cx="${x + 58}" cy="${y}" r="9" class="cx-f-surface cx-s-accent" stroke-width="1.4"/>`, `<path d="M${x + 53.6} ${y + 0.4}l3.2 3.4l6 -7" fill="none" class="cx-s-accent" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`);
-		o.push(line(`M${x + 49} ${y}H${x}`, "cx-s-accent", 1.5));
 	}
 	o.push("</g>");
 	return o.join("");
 }
-/** The four earlier signatures, tiny: a table, a fan, a lattice, a nest. */
-function glyph(i: number, x: number, y: number): string {
-	const f = `<rect x="${x - 13}" y="${y - 9}" width="26" height="18" rx="3" class="cx-f-surface cx-s-accent" stroke-width="1"/>`;
-	if (i === 0) return f + line(`M${x - 13} ${y - 3}h26M${x - 13} ${y + 3}h26M${x - 4} ${y - 9}v18`, "cx-s-accent", 0.7);
-	if (i === 1) return f + line([-6, -3, 0, 3, 6].map((d) => `M${x + 8} ${y + d}C${x} ${y + d} ${x} ${y} ${x - 8} ${y}`).join(""), "cx-s-accent", 0.8);
-	if (i === 2) return f + dots(Array.from({ length: 15 }, (_, k) => [x - 8 + (k % 5) * 4, y - 4 + Math.floor(k / 5) * 4] as [number, number]), "cx-s-accent", 2.3);
-	return f + `<rect x="${x - 9}" y="${y - 6}" width="18" height="12" rx="2" class="cx-f-none cx-s-accent" stroke-width="0.9"/><rect x="${x - 5}" y="${y - 3}" width="10" height="6" rx="1" class="cx-f-none cx-s-accent" stroke-width="0.9"/>`;
-}
+// ---- The headline diagram, small ----
 
-// ---- The headline diagram, cut out ----
+/** What is enlarged, on the headline: a Room thread, Main chat, and the workers below. */
+export const LENS = { x: 178, y: 190, w: 456, h: 658 };
 
-export const CROP = { x: 20, y: 175, w: 1080, h: 201 };
-/** The moment enlarged: a message in Main chat, the request it sends, and the reply. */
-export const LENS = { x: 494, y: 288, w: 132, h: 48 };
-
-/** The headline's own elements inside CROP: Log's frame, Main chat and the rooms beside it. */
-export function headlineExcerpt(headline: string): { defs: string; body: string[] } {
-	const lines = headline.split("\n");
-	const at = (start: string) => {
-		const i = lines.findIndex((l) => l.trim().startsWith(start));
-		if (i < 0) throw new Error(`codemode-map.ts: thread-map.svg has no line starting ${start}`);
-		return i;
-	};
-	const block = (start: string, end: string) => {
-		const i = at(start);
-		return lines.slice(i, lines.findIndex((l, k) => k > i && l === end) + 1).join("\n");
-	};
-	const defs = block('<radialGradient id="log-face-hero"', "    </radialGradient>") + block('<g id="mark-log"', "    </g>");
-	const body = lines.slice(at('<rect x="24" y="184"'), at('<rect x="42" y="716"')).filter((l) => {
-		// Bubbles, documents and dots wholly below the cut
-		const y = /^(?:<g>)?<path d="M[\d.]+ ([\d.]+) [Hh]/.exec(l)?.[1] ?? /^<circle cx="[\d.]+" cy="([\d.]+)" r="[\d.]+" [^>]*\/>$/.exec(l)?.[1];
-		return y === undefined || Number(y) < CROP.y + CROP.h;
-	});
-	return { defs, body };
+/** All of the compiled thread-map.svg but its outer tag, title and description, with its ids made this file's own. */
+export function headlineInset(headline: string): string {
+	const from = headline.indexOf("<defs>");
+	const to = headline.lastIndexOf("</svg>");
+	if (from < 0 || to < 0) throw new Error("codemode-map.ts: thread-map.svg has no <defs> or no end");
+	return headline.slice(from, to).trim().replace(/(\bid="|href="#|url\(#)/g, "$1cm-");
 }
 
 // ---- The picture ----
 
-const W = 1240;
-const EDGE = 26;
-const THREAD_W = 926;
-const RAIL_X = EDGE + THREAD_W + 40;
-const PAD = 16;
-const CODE_W = 382;
+const W = 1440;
+const EDGE = 20;
+const INSET = { x: EDGE, y: EDGE, w: 234, h: 166 };
+const ROOM = { x: EDGE, w: 178, y: EDGE + INSET.h + 24 };
+const MAIN = { x: 276, y: EDGE, w: 902 };
+const PAD = 14;
+const CODE_W = 366;
+const HEAD_H = 24;
+const RAIL_X = MAIN.x + MAIN.w + 28;
+// Between the Room thread and Main chat, one lane a wire: the earlier it leaves, the further out, so none cross
+const LANE = { job: 220, steer: 231, done: 242 };
+const BUBBLE_H = 34;
 
-function bubble(x: number, y: number, lines: string[], own: boolean, size = 13.5): { svg: string; w: number; h: number } {
-	const w = Math.max(...lines.map((l) => l.length)) * size * 0.53 + 30;
-	const lh = size * 1.42;
-	const h = lines.length * lh + 15;
-	const r = 11;
-	const bx = own ? x : x - w;
+const bubblePath = (x: number, y: number, w: number, h: number, own: boolean, r = 10) =>
 	// The headline's bubble: the corner nearest the thread's line is the sharp one
-	const d = own
-		? `M${n1(bx + 3)} ${y}H${n1(bx + w - r)}q${r} 0 ${r} ${r}V${n1(y + h - r)}q0 ${r} ${-r} ${r}H${n1(bx + r)}q${-r} 0 ${-r} ${-r}V${y + 3}q0 -3 3 -3Z`
-		: `M${n1(bx + r)} ${y}H${n1(bx + w - 3)}q3 0 3 3V${n1(y + h - r)}q0 ${r} ${-r} ${r}H${n1(bx + r)}q${-r} 0 ${-r} ${-r}V${y + r}q0 ${-r} ${r} ${-r}Z`;
-	return {
-		w, h,
-		svg: `<path d="${d}" fill="${own ? c("ownerBubble") : c("replyBubble")}" stroke="${own ? c("ownerBubbleLine") : c("replyBubbleLine")}"/>` + lines.map((l, i) => word(l, bx + 15, y + 8 + lh * (i + 0.74), size, c("ink"))).join(""),
-	};
+	own
+		? `M${n1(x + 3)} ${n1(y)}H${n1(x + w - r)}q${r} 0 ${r} ${r}V${n1(y + h - r)}q0 ${r} ${-r} ${r}H${n1(x + r)}q${-r} 0 ${-r} ${-r}V${n1(y + 3)}q0 -3 3 -3Z`
+		: `M${n1(x + r)} ${n1(y)}H${n1(x + w - 3)}q3 0 3 3V${n1(y + h - r)}q0 ${r} ${-r} ${r}H${n1(x + r)}q${-r} 0 ${-r} ${-r}V${n1(y + r)}q0 ${-r} ${r} ${-r}Z`;
+
+/** A message told in icons. x is the end nearest the thread's line. */
+function pictures(id: string, icons: Icon[], x: number, y: number, own: boolean, h = BUBBLE_H): { svg: string; x: number; w: number } {
+	const gap = 9;
+	const w = icons.reduce((sum, i) => sum + i.w + gap, -gap) + 28;
+	const bx = own ? x : x - w;
+	let at = bx + 14;
+	const drawn = icons.map((i) => {
+		const one = i.draw(at, y + h / 2);
+		at += i.w + gap;
+		return one;
+	});
+	return { x: bx, w, svg: `<g data-says="${id}"><path d="${bubblePath(bx, y, w, h, own)}" fill="${own ? c("ownerBubble") : c("replyBubble")}" stroke="${own ? c("ownerBubbleLine") : c("replyBubbleLine")}"/>${drawn.join("")}</g>` };
 }
+
+const arrowRight = (x: number, y: number, fill: string) => `<path d="M${n1(x)} ${n1(y)}l-9 -4.4v8.8Z" fill="${fill}"/>`;
+const arrowLeft = (x: number, y: number, fill: string) => `<path d="M${n1(x)} ${n1(y)}l9 -4.4v8.8Z" fill="${fill}"/>`;
+const dot = (x: number, y: number, fill: string) => `<circle cx="${n1(x)}" cy="${n1(y)}" r="3.4" fill="${fill}"/>`;
 
 /** style: circuit-styles.css under the headline's colors, inlined (a picture in a README has no site CSS). */
 export function drawCodemodeMap(headline: string, style: string): string {
-	const out: string[] = [];
-	const cx = EDGE + THREAD_W / 2;
-	const zoom = 0.82;
-	const sx = cx - (LENS.x + LENS.w / 2 - CROP.x) * zoom;
-	const sy = 22;
-	const lens = { x: sx + (LENS.x - CROP.x) * zoom, y: sy + (LENS.y - CROP.y) * zoom, w: LENS.w * zoom, h: LENS.h * zoom };
-	const threadY = sy + CROP.h * zoom + 34;
+	const cx = MAIN.x + MAIN.w / 2;
+	const right = MAIN.x + MAIN.w;
 
-	// 1. The thread, top to bottom
-	const inX = EDGE + PAD;
-	const inW = THREAD_W - 2 * PAD;
+	// 1. Main chat, top to bottom
+	const inX = MAIN.x + PAD;
+	const inW = MAIN.w - 2 * PAD;
 	const diagX = inX + CODE_W;
 	const diagW = inW - CODE_W;
-	const picPad = 14;
+	const picPad = 12;
 	const items: string[] = [];
-	const marks: { y: number; h: number; id: string }[] = [];
-	let answer = { x: 0, y: 0 };
-	let y = threadY + 22;
-	const ask = bubble(cx + 8, y, THREAD.ask, true, 14.5);
+	const marks: { y: number; h: number }[] = [];
+	const lineY = new Map<string, number>();
+	let y = MAIN.y + 12;
+	const ask = pictures("ask", SAY.ask, cx + 8, y, true);
 	items.push(ask.svg);
-	y += ask.h + 20;
-	THREAD.steps.forEach((step, k) => {
+	y += BUBBLE_H + 19;
+	/** A turn that came from outside the thread, at the edge its wire comes in by, a little after the reply on its right. */
+	const arrival = (id: string, icon: Icon): number => {
+		const w = icon.w + 78;
+		const mid = y - 25;
+		items.push(`<g data-turn="${id}"><rect x="${inX}" y="${n1(mid - 12)}" width="${w}" height="24" rx="8" fill="${c("replyBubble")}" stroke="${c("replyBubbleLine")}"/>${icon.draw(inX + 11, mid)}${ICONS.lines(44, 1).draw(inX + 22 + icon.w, mid)}</g>`);
+		return mid;
+	};
+	let mailIn = 0;
+	let done = 0;
+	THREAD.steps.forEach((step) => {
+		if (step.id === "gather") mailIn = arrival("mail", ICONS.mail);
+		if (step.id === "recurse") done = arrival("job", ICONS.worker);
 		const pic = circuitPicture(step, diagW - 2 * picPad, 0, step.id);
-		const codeH = step.script.split("\n").length * CODE_LH + 24;
-		const h = Math.max(codeH, pic.h + 14);
-		const picY = y + (h - pic.h) / 2;
+		const lines = step.script.split("\n");
+		const body = Math.max(lines.length * CODE_LH + 14, pic.h + 8);
+		const h = HEAD_H + body;
+		const picY = y + HEAD_H + (body - pic.h) / 2;
+		const codeY = y + HEAD_H + 18;
+		lines.forEach((_, i) => lineY.set(`${step.id}:${i}`, codeY + i * CODE_LH - 3.6));
 		const o = [`<g data-step="${step.id}" data-block="both">`];
-		o.push(`<circle cx="${cx}" cy="${n1(y - 10)}" r="3.4" fill="${c("request")}"/>`, `<path d="M${cx} ${n1(y - 10)}V${n1(y)}" stroke="${c("request")}" stroke-width="1.6"/>`);
-		o.push(`<rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="10" fill="${c("surface")}"/>`);
-		o.push(`<path d="M${inX + 10} ${n1(y)}H${diagX}V${n1(y + h)}H${inX + 10}q-10 0 -10 -10V${n1(y + 10)}q0 -10 10 -10Z" fill="${c("windowPane")}"/>`);
-		o.push(`<path d="M${diagX} ${n1(y)}V${n1(y + h)}" stroke="${c("windowLine")}"/><rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="10" fill="none" stroke="${c("edge")}" stroke-width="1.1"/>`);
-		o.push(`<g data-pane="code">${codeSvg(step.script, inX + 14, y + 25)}</g>`);
+		o.push(dot(cx, y - 10, c("request")), `<path d="M${cx} ${n1(y - 10)}V${n1(y)}" stroke="${c("request")}" stroke-width="1.6"/>`);
+		o.push(`<rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="${c("surface")}"/>`);
+		o.push(`<path d="M${inX} ${n1(y + HEAD_H)}H${diagX}V${n1(y + h)}H${inX + 9}q-9 0 -9 -9Z" fill="${c("windowPane")}"/>`);
+		// The block's bar, as in the chat
+		o.push(`<path d="M${inX} ${n1(y + HEAD_H)}V${n1(y + 9)}q0 -9 9 -9H${inX + inW - 9}q9 0 9 9V${n1(y + HEAD_H)}Z" fill="${c("windowBar")}"/>`);
+		o.push(word("{ }", inX + 12, y + 16, 11, c("return"), `font-weight="700" ${mono}`), word("JavaScript", inX + 38, y + 16, 10.4, c("windowLabel")));
+		const tabs = inX + inW - 152;
+		o.push(`<rect x="${tabs}" y="${n1(y + 4)}" width="144" height="16" rx="5" fill="${c("workLayer")}" stroke="${c("windowLine")}" stroke-width="0.8"/><rect x="${tabs + 44}" y="${n1(y + 5)}" width="42" height="14" rx="4" fill="${c("surface")}" stroke="${c("windowLine")}" stroke-width="0.8"/>`);
+		for (const [t, at] of [["Code", 22], ["Both", 65], ["Diagram", 115]] as const) o.push(word(t, tabs + at, y + 15.5, 9.4, t === "Both" ? c("ink") : c("muted"), `text-anchor="middle"${t === "Both" ? ' font-weight="600"' : ""}`));
+		o.push(`<path d="M${inX} ${n1(y + HEAD_H)}h${inW}M${diagX} ${n1(y + HEAD_H)}V${n1(y + h)}" stroke="${c("windowLine")}"/><rect x="${inX}" y="${n1(y)}" width="${inW}" height="${n1(h)}" rx="9" fill="none" stroke="${c("edge")}" stroke-width="1.1"/>`);
+		o.push(`<g data-pane="code">${codeSvg(step.script, inX + 14, codeY)}</g>`);
 		// From the pane's own top edge into the circuit, and out of it to what it returned
 		const mid = diagX + picPad + pic.port;
 		const chip = CHIPS[step.id];
-		const chipY = y + h + 16;
-		o.push(`<path d="M${n1(mid)} ${n1(y)}V${n1(picY + 0.5)}" class="cx-s-ink" stroke-width="1"/>`);
+		const chipY = Math.round(y + h + 9);
+		o.push(`<path d="M${n1(mid)} ${n1(y + HEAD_H)}V${n1(picY + 0.5)}" class="cx-s-ink" stroke-width="1"/>`);
 		o.push(`<g data-pane="diagram">${pic.draw(diagX + picPad, picY)}</g>`);
-		o.push(`<path d="M${n1(mid)} ${n1(picY + pic.h - 0.5)}V${n1(chipY)}" stroke="${c("return")}" stroke-width="1.7" fill="none"/>`);
+		o.push(`<path d="M${n1(mid)} ${n1(picY + pic.h - 0.5)}V${chipY}" stroke="${c("return")}" stroke-width="1.7" fill="none"/>`);
 		const chipX = Math.round(mid - chip.w / 2);
-		o.push(`<g data-returned="${step.id}"><rect x="${chipX}" y="${n1(chipY)}" width="${chip.w}" height="${CHIP_H}" rx="8" fill="${c("surface")}" stroke="${c("return")}" stroke-width="1.3"/>${chip.draw(chipX, Math.round(chipY))}</g>`);
-		const last = k === THREAD.steps.length - 1;
-		const reply = bubble(cx - 8, Math.round(chipY + (last ? 6 : -4)), last ? THREAD.answer : step.reply, false, last ? 14.5 : 13.5);
+		o.push(`<g data-returned="${step.id}"><rect x="${chipX}" y="${chipY}" width="${chip.w}" height="${CHIP_H}" rx="8" fill="${c("surface")}" stroke="${c("return")}" stroke-width="1.3"/>${chip.draw(chipX, chipY)}</g>`);
 		const wireY = chipY + CHIP_H / 2;
-		o.push(`<path d="M${chipX} ${n1(wireY)}H${cx - 1}" stroke="${c("return")}" stroke-width="1.7"/><path d="M${cx - 7} ${n1(wireY)}l8 -4.2v8.4Z" fill="${c("return")}"/>`);
-		o.push(reply.svg, "</g>");
+		o.push(`<path d="M${chipX} ${wireY}H${cx + 1}" stroke="${c("return")}" stroke-width="1.7"/>`, arrowLeft(cx - 7, wireY, c("return")));
+		o.push(pictures(step.id, SAY[step.id as keyof typeof SAY], cx - 8, wireY - BUBBLE_H / 2, false).svg, "</g>");
 		items.push(o.join(""));
-		marks.push({ y, h, id: step.id });
-		answer = { x: chipX + chip.w, y: wireY };
-		y = Math.max(chipY + CHIP_H, chipY + (last ? 6 : -4) + reply.h) + (last ? 20 : 25);
+		marks.push({ y, h });
+		y = chipY + CHIP_H + 23;
 	});
-	const threadH = y - threadY;
-	const H = Math.ceil(threadY + threadH + 24);
+	const answerY = y + 7;
+	items.push(pictures("answer", SAY.answer, cx - 8, answerY - 20, false, 40).svg);
+	const mainBottom = answerY + 31;
+	const layer = { x: MAIN.x, y: mainBottom + 12, w: MAIN.w, h: 68 };
+	const H = layer.y + layer.h + EDGE - 2;
+	const at = (id: string, text: string) => lineY.get(`${id}:${lineOf(id, text)}`) ?? 0;
 
-	out.push(
+	const out: string[] = [
 		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="log-circuit" role="img" aria-labelledby="cm-title cm-desc">`,
-		`<title id="cm-title">A closer look at one moment in Main chat</title>`,
+		`<title id="cm-title">A closer look at Main chat, and what reaches into it</title>`,
 		`<desc id="cm-desc">${esc(DESCRIPTION)}</desc>`,
 		`<style>${style}</style>`,
-	);
-	const { defs, body } = headlineExcerpt(headline);
-	const own = (s: string) => s.replace(/(id="|href="#|url\(#)(log-face-hero|mark-log)/g, "$1cm-$2");
-	out.push(
-		`<defs>${own(defs)}<linearGradient id="cm-cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${c("ownerBubble")}" stop-opacity="0.85"/><stop offset="1" stop-color="${c("ownerBubble")}" stop-opacity="0.25"/></linearGradient></defs>`,
 		`<rect x="0.75" y="0.75" width="${W - 1.5}" height="${H - 1.5}" rx="16" fill="${c("log")}" stroke="${c("logLine")}" stroke-width="1.35"/>`,
-	);
-	// 2. The headline, and the moment opened out of it
-	const strip = `x="${n1(sx)}" y="${sy}" width="${n1(CROP.w * zoom)}" height="${n1(CROP.h * zoom)}"`;
-	out.push(`<svg ${strip} viewBox="${CROP.x} ${CROP.y} ${CROP.w} ${CROP.h}" data-excerpt="thread-map.svg">${own(body.join("\n"))}</svg>`);
-	out.push(`<path d="M${n1(sx)} ${n1(sy + CROP.h * zoom)}h${n1(CROP.w * zoom)}" stroke="${c("logLine")}" stroke-dasharray="3 3"/>`);
-	out.push(
-		`<path d="M${n1(lens.x)} ${n1(lens.y + lens.h - 2)}L${EDGE + 6} ${n1(threadY + 4)}H${EDGE + THREAD_W - 6}L${n1(lens.x + lens.w)} ${n1(lens.y + lens.h - 2)}Z" fill="url(#cm-cone)"/>`,
-		`<path d="M${n1(lens.x)} ${n1(lens.y + lens.h - 2)}L${EDGE + 6} ${n1(threadY + 4)}M${n1(lens.x + lens.w)} ${n1(lens.y + lens.h - 2)}L${EDGE + THREAD_W - 6} ${n1(threadY + 4)}" stroke="${c("outline")}" stroke-width="1.1"/>`,
-		`<rect x="${n1(lens.x)}" y="${n1(lens.y)}" width="${n1(lens.w)}" height="${n1(lens.h)}" rx="8" fill="none" stroke="${c("outline")}" stroke-width="2"/>`,
-	);
-	out.push(`<rect x="${EDGE}" y="${n1(threadY)}" width="${THREAD_W}" height="${n1(threadH)}" rx="14" fill="${c("surface")}" stroke="${c("outline")}" stroke-width="1.4"/>`);
-	out.push(`<path d="M${cx} ${n1(threadY + 12)}V${n1(threadY + threadH - 12)}" stroke="${c("mainTime")}" stroke-width="2" stroke-linecap="round"/>`);
+	];
+
+	// 2. The headline, and the part of it that is enlarged
+	// As the browser fits it: centered, at the smaller of the two scales
+	const k = Math.min((INSET.w - 8) / 1300, (INSET.h - 8) / 920);
+	const lens = { x: INSET.x + (INSET.w - 1300 * k) / 2 + LENS.x * k, y: INSET.y + (INSET.h - 920 * k) / 2 + LENS.y * k, w: LENS.w * k, h: LENS.h * k };
+	out.push(`<rect x="${INSET.x}" y="${INSET.y}" width="${INSET.w}" height="${INSET.h}" rx="8" fill="${c("surface")}" stroke="${c("logLine")}"/>`);
+	out.push(`<svg x="${INSET.x + 4}" y="${INSET.y + 4}" width="${INSET.w - 8}" height="${INSET.h - 8}" viewBox="0 0 1300 920" aria-hidden="true" data-inset="thread-map.svg">\n${headlineInset(headline)}\n</svg>`);
+	const zoom = (x1: number, y1: number, x2: number, y2: number) => `M${n1(x1)} ${n1(y1)}L${n1(x2)} ${n1(y2)}`;
+	out.push(`<path d="${zoom(lens.x + lens.w, lens.y, MAIN.x, MAIN.y + 10)}${zoom(lens.x, lens.y + lens.h, ROOM.x + 6, ROOM.y)}${zoom(lens.x + lens.w, lens.y + lens.h, ROOM.x + ROOM.w - 6, ROOM.y)}" stroke="${c("request")}" stroke-width="1" stroke-opacity="0.6" stroke-dasharray="4 3.5"/>`);
+	out.push(`<rect x="${n1(lens.x)}" y="${n1(lens.y)}" width="${n1(lens.w)}" height="${n1(lens.h)}" rx="4" fill="${c("request")}" fill-opacity="0.05" stroke="${c("request")}" stroke-width="1.8"/>`);
+
+	// 3. The three places: a Room thread, Main chat, the workers
+	const line = ROOM.x + ROOM.w / 2;
+	const mailOut = at("recurse", "tools.tell");
+	const tray = { x: ROOM.x + 20, y: mailOut + 34, w: ROOM.w - 40, h: 52 };
+	const from = mailIn - 14;
+	const room: string[] = [`<g data-place="room">`];
+	room.push(`<rect x="${ROOM.x}" y="${ROOM.y}" width="${ROOM.w}" height="${n1(mainBottom - ROOM.y)}" rx="12" fill="${c("room")}" stroke="${c("roomLine")}" stroke-width="1.1"/>`);
+	room.push(`<path d="M${ROOM.x + 12} ${ROOM.y}H${ROOM.x + ROOM.w - 12}q12 0 12 12V${ROOM.y + 30}H${ROOM.x}V${ROOM.y + 12}q0 -12 12 -12Z" fill="${c("roomTab")}" stroke="${c("roomLine")}"/>`);
+	room.push(`<path d="M${ROOM.x + 13} ${ROOM.y + 9.5}h5l2 2.4h8.5q1.5 0 1.5 1.5v7q0 1.5 -1.5 1.5h-15.5q-1.5 0 -1.5 -1.5v-9.4q0 -1.5 1.5 -1.5Z" fill="${c("surface")}" stroke="${c("ink")}" stroke-width="1.2"/>`, word("Room thread", ROOM.x + 38, ROOM.y + 20, 12, c("ink"), 'font-weight="600"'));
+	const rest = tray.y - 70;
+	const wake = tray.y + tray.h + 26;
+	room.push(`<path d="M${line} ${ROOM.y + 42}V${n1(rest)}M${line} ${n1(wake)}V${n1(mainBottom - 14)}" stroke="${c("roomTime")}" stroke-width="2" stroke-linecap="round"/><path d="M${line} ${n1(rest)}V${n1(wake)}" stroke="${c("roomTime")}" stroke-width="2" stroke-dasharray="2 5"/>`);
+	const turn = (ty: number, own: boolean, w: number) => {
+		const bx = own ? line + 7 : line - 7 - w;
+		const bh = own ? 15 : 20;
+		room.push(`<path d="${bubblePath(bx, ty, w, bh, own, 6)}" fill="${own ? c("ownerBubble") : c("surface")}" stroke="${own ? c("ownerBubbleLine") : c("replyBubbleLine")}"/>`, (own ? ICONS.lines(w - 22, 1, "ownerText") : ICONS.lines(w - 20, 2)).draw(bx + 9, ty + bh / 2));
+	};
+	for (let ty = ROOM.y + 54, i = 0; ty < rest - 24; ty += 37, i++) {
+		const own = i % 2 === 0;
+		// The turn the mail leaves from has that side of the line to itself
+		if (!own || Math.abs(ty + 8 - from) > 26) turn(ty, own, own ? [62, 54, 66][i % 3] : [66, 58, 70][i % 3]);
+	}
+	room.push(`<g data-mailbox="room"><rect x="${tray.x}" y="${n1(tray.y)}" width="${tray.w}" height="${tray.h}" rx="7" fill="${c("surface")}" stroke="${c("roomTime")}" stroke-width="1.2"/>`);
+	room.push([0, 1, 2].map((i) => ICONS.mail.draw(tray.x + tray.w / 2 - 34 + i * 25, tray.y + 18)).join(""), word("mail waits if idle", line, tray.y + 42, 10, c("muted"), 'text-anchor="middle"'), "</g>");
+	// It wakes, reads, and goes on
+	for (let ty = wake + 12, i = 0; ty < mainBottom - 34; ty += 37, i++) {
+		const own = i % 2 === 1;
+		if (i) turn(ty, own, own ? 58 : 66);
+		else room.push(`<path d="${bubblePath(line - 73, ty, 66, 22, false, 6)}" fill="${c("surface")}" stroke="${c("replyBubbleLine")}"/>`, ICONS.mail.draw(line - 65, ty + 11), ICONS.lines(26, 1).draw(line - 40, ty + 11));
+	}
+	room.push("</g>");
+	out.push(...room);
+
+	out.push(`<rect x="${MAIN.x}" y="${MAIN.y}" width="${MAIN.w}" height="${n1(mainBottom - MAIN.y)}" rx="14" fill="${c("surface")}" stroke="${c("outline")}" stroke-width="1.4"/>`);
+	out.push(`<path d="M${inX + 4} ${MAIN.y + 13}h17v12h-10l-4.5 4.5v-4.5h-2.5Z" fill="none" stroke="${c("ink")}" stroke-width="1.6" stroke-linejoin="round"/>`, word("Main chat", inX + 30, MAIN.y + 25, 15, c("ink"), 'font-weight="650"'));
+	out.push(`<path d="M${cx} ${MAIN.y + 12}V${n1(mainBottom - 10)}" stroke="${c("mainTime")}" stroke-width="2" stroke-linecap="round"/>`);
 	out.push(...items);
 
-	// 3. The rail: one more strand in hand after each step
+	const slotY = layer.y + 34;
+	const slot = { x: 336, w: 236, h: 24 };
+	const cy = slotY + slot.h / 2;
+	out.push(`<g data-place="workers"><rect x="${layer.x}" y="${n1(layer.y)}" width="${layer.w}" height="${layer.h}" rx="12" fill="${c("workLayer")}" stroke="${c("workLayerLine")}" stroke-width="1.15"/>`);
+	const worker = (x: number, w: number, live: boolean) =>
+		out.push(`<g data-worker="${live ? "active" : "other"}"${live ? "" : ' opacity="0.55"'}><rect x="${x}" y="${n1(slotY)}" width="${w}" height="${slot.h}" rx="6" fill="${c("surface")}" stroke="${c("ink")}" stroke-width="${live ? 1.4 : 1.05}" stroke-dasharray="4 3"/><path d="M${x + 12} ${n1(cy)}H${x + w - 24}" stroke="${c("edge")}" stroke-width="1.2" stroke-linecap="round"/><circle cx="${x + w - 12}" cy="${n1(cy)}" r="3" fill="${live ? c("return") : c("surface")}" stroke="${c("return")}" stroke-width="1.2"/></g>`);
+	worker(slot.x, slot.w, true);
+	for (const x of [640, 818, 996]) worker(x, 150, false);
+	out.push("</g>");
+	out.push(`<use href="#cm-mark-rex" x="0" y="0" transform="translate(${ROOM.x + 26} ${n1(layer.y + 24)}) scale(0.92)"/>`, word("Work multiplex", ROOM.x + 56, layer.y + 39, 11.5, c("ink"), 'font-weight="600"'));
+
+	// 4. The wires between them, each at its moment
+	const wires: string[] = [`<g data-wires="between">`];
+	const strand = (id: string, d: string, color: string, extra = "") => wires.push(`<path d="${d}" fill="none" stroke="${c("log")}" stroke-width="5"/><path data-message="${id}" d="${d}" fill="none" stroke="${color}" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"${extra}/>`);
+	const name = (s: string, ly: number, color: string) => wires.push(word(s, 246, ly - 5, 10, color, 'font-weight="600"'));
+	const q = 7;
+	const down = (lane: number, y1: number, y2: number, x2: number) => `M${inX} ${n1(y1)}H${lane + q}Q${lane} ${n1(y1)} ${lane} ${n1(y1 + q)}V${n1(y2 - q)}Q${lane} ${n1(y2)} ${lane + q} ${n1(y2)}H${x2}`;
+	const jobY = at("gather", "rexcel run");
+	const steerY = at("classify", "rexcel reply");
+	const steerX = slot.x + 96;
+	const doneX = slot.x + slot.w + 18;
+	strand("job", down(LANE.job, jobY, cy, slot.x - 3), c("request"));
+	strand("steer", `${down(LANE.steer, steerY, layer.y + 23, steerX - q)}Q${steerX} ${n1(layer.y + 23)} ${steerX} ${n1(layer.y + 23 + q)}V${n1(slotY - 3)}`, c("request"), ' stroke-dasharray="5 4"');
+	strand("done", `M${slot.x + slot.w} ${n1(cy)}H${doneX - q}Q${doneX} ${n1(cy)} ${doneX} ${n1(cy - q)}V${n1(layer.y + 11 + q)}Q${doneX} ${n1(layer.y + 11)} ${doneX - q} ${n1(layer.y + 11)}H${LANE.done + q}Q${LANE.done} ${n1(layer.y + 11)} ${LANE.done} ${n1(layer.y + 11 - q)}V${n1(done + q)}Q${LANE.done} ${n1(done)} ${LANE.done + q} ${n1(done)}H${inX - 4}`, c("return"));
+	wires.push(dot(inX, jobY, c("request")), dot(inX, steerY, c("request")), arrowRight(slot.x, cy, c("request")), `<path d="M${steerX} ${n1(slotY)}l-4.4 -8.6h8.8Z" fill="${c("request")}"/>`, arrowRight(inX, done, c("return")));
+	name("job", jobY, c("request"));
+	name("steer", steerY, c("request"));
+	name("done", done, c("return"));
+	strand("mail-in", `M${line} ${n1(from)}C${line + 96} ${n1(from)} ${inX - 74} ${n1(mailIn)} ${inX - 6} ${n1(mailIn)}`, c("ink"));
+	strand("mail-out", `M${inX} ${n1(mailOut)}C${inX - 60} ${n1(mailOut)} ${tray.x + tray.w + 52} ${n1(tray.y + 18)} ${tray.x + tray.w + 6} ${n1(tray.y + 18)}`, c("ink"));
+	wires.push(dot(line, from, c("ink")), arrowRight(inX, mailIn, c("ink")), dot(inX, mailOut, c("ink")), arrowLeft(tray.x + tray.w, tray.y + 18, c("ink")));
+	name("mail", mailIn + 22, c("ink"));
+	name("mail", mailOut, c("ink"));
+	wires.push("</g>");
+	out.push(...wires);
+
+	// 5. The rail: one more strand in hand after each step, all of them in the answer
 	const rail: string[] = [`<g data-rail="evolution">`];
 	const gap = 4;
-	marks.forEach((m, k) => {
-		const my = m.y + m.h / 2;
-		const x = RAIL_X + (k - marks.length + 1) * gap;
-		// They meet again at the last result
-		const ey = answer.y + (k - (marks.length - 1) / 2) * gap;
-		rail.push(`<path d="M${EDGE + THREAD_W} ${n1(my)}H${n1(x)}" stroke="${c("bracket")}" stroke-width="1" stroke-dasharray="2 3"/>`);
-		rail.push(`<path d="M${x} ${n1(my)}V${n1(ey - 14)}Q${x} ${n1(ey)} ${x - 14} ${n1(ey)}H${n1(answer.x + 120)}C${n1(answer.x + 70)} ${n1(ey)} ${n1(answer.x + 60)} ${n1(answer.y)} ${n1(answer.x + 10)} ${n1(answer.y)}" fill="none" class="cx-s-accent" stroke-width="1.5"/>`);
-	});
-	rail.push(`<path d="M${n1(answer.x + 1)} ${n1(answer.y)}l9 -4.6v9.2Z" class="cx-f-accent"/>`);
-	marks.forEach((m, k) => {
+	const railX = (i: number) => RAIL_X + (i - marks.length + 1) * gap;
+	marks.forEach((m, i) => {
 		const my = Math.round(m.y + m.h / 2);
-		const x = RAIL_X + (k - marks.length + 1) * gap;
-		rail.push(signature(THREAD.steps[k], x, my, W - EDGE - x), `<circle cx="${x}" cy="${my}" r="4.6" class="cx-f-surface cx-s-accent" stroke-width="1.8"/>`);
+		const x = railX(i);
+		const ey = answerY + (marks.length - 1 - i - (marks.length - 1) / 2) * -gap;
+		rail.push(`<path d="M${right} ${my}H${x}" stroke="${c("bracket")}" stroke-width="1" stroke-dasharray="2 3"/>`);
+		rail.push(`<path d="M${x} ${my}V${n1(ey - 12)}Q${x} ${n1(ey)} ${x - 12} ${n1(ey)}H${right - 40}C${right - 80} ${n1(ey)} ${right - 90} ${n1(answerY)} ${right - 130} ${n1(answerY)}" fill="none" class="cx-s-accent" stroke-width="1.5"/>`);
+	});
+	rail.push(`<path d="M${right - 130} ${n1(answerY)}H${cx + 1}" class="cx-s-accent" stroke-width="2.2"/>`, arrowLeft(cx - 7, answerY, c("return")));
+	marks.forEach((m, i) => {
+		const my = Math.round(m.y + m.h / 2);
+		rail.push(signature(THREAD.steps[i], railX(i), my, W - EDGE - railX(i)), `<circle cx="${railX(i)}" cy="${my}" r="4.6" class="cx-f-surface cx-s-accent" stroke-width="1.8"/>`);
 	});
 	rail.push("</g>");
 	out.push(...rail, "</svg>");
@@ -748,13 +868,14 @@ export function drawCodemodeMap(headline: string, style: string): string {
 }
 
 const DESCRIPTION =
-	"A strip of the headline diagram with a lens over Main chat, opened into the thread itself. Someone asks why refunds are up this month. " +
-	"The assistant answers in five steps, each a script beside its circuit, each returning one small result to the thread: a database query; " +
-	"many files and their histories read in parallel; every photo classified on three questions, with only the unsure few sent to a second model; " +
-	"a recursive call whose children run circuits of their own; and a check that joins the four earlier findings. A reply follows each step and the last is the answer. " +
-	"On the right, a rail follows the thread down, gathering a strand and a more intricate shape at each step.";
+	"The headline diagram, small, with a box around one Room thread, Main chat and the workers below; the rest is that box enlarged. " +
+	"In Main chat someone asks, in a picture, why refunds are rising. The assistant answers in four steps, each a script beside its circuit, each returning one small result: " +
+	"a database query finds the large jar; many files and their histories read in parallel show its lid was changed; every return note classified on three questions, with only the unsure few sent to a second model, shows the new lids crack; " +
+	"and a recursive call, whose children run circuits of their own, traces them to one supplier's crate. The answer: hold that crate, go back to the good lid, and refunds settle. " +
+	"Mail from the Room thread arrives as a turn between steps. The second script starts a worker, the third steers the same worker, and its result comes back as a turn before the fourth, which sends mail to the Room thread, where it waits in a mailbox while that thread is idle. " +
+	"On the right, a rail follows the thread down, gathering a strand and a more intricate shape at each step, and all of them reach the answer.";
 
-/** What docs:check proves about the picture, from the file: the excerpt is the headline's, each block is its script. */
+/** What docs:check proves about the picture, from the file: the inset is the headline, each block is its script, and each wire has its call. */
 export function codemodeMapProblems(svg: string, headline: string): string[] {
 	const errors: string[] = [];
 	const bad = (why: string) => errors.push(`docs/codemode-map.svg: ${why}`);
@@ -762,16 +883,17 @@ export function codemodeMapProblems(svg: string, headline: string): string[] {
 	if (!/ width="\d+" height="\d+"/.test(svg)) bad("no intrinsic size");
 	if (/\s·\s/.test(svg)) bad("a middot chain");
 	if (/NaN|undefined|Infinity/.test(svg)) bad("a coordinate that isn't a number");
-	const lines = new Set(headline.split("\n"));
-	const { body } = headlineExcerpt(headline);
-	if (body.length < 60 || body.some((l) => !lines.has(l))) bad("the excerpt isn't cut from thread-map.svg");
+	if (!svg.includes(headlineInset(headline))) bad("the inset isn't thread-map.svg");
+	if (/data:image\/(?:png|jpe?g)/.test(svg)) bad("a screenshot where a drawing should be");
+	const ids = [...svg.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);
+	if (new Set(ids).size !== ids.length) bad("two elements share an id");
 	const drawn = new Set([...svg.matchAll(/ data-node="([^"]+)"/g)].map((m) => m[1]));
 	const visit = (s: ThreadScript, ids: string) => {
 		const g = parseStep(s);
 		if (!g.parsed) bad(`${ids}: its script doesn't parse`);
 		for (const n of g.nodes) if (!drawn.has(`${ids}:${n.id}`)) bad(`${ids}: node ${n.id} (${n.opLabel}) not drawn`);
-		const m = g.nodes.map((n) => n.multiplicity).find((k) => k?.kind === "recursive");
-		if (m?.kind === "recursive" && m.branching !== (s.children?.length ?? 0)) bad(`${ids}: branching ${m.branching}, but ${s.children?.length ?? 0} circuits inside`);
+		if (g.nodes.some((n) => n.multiplicity?.kind === "recursive") !== !!s.children?.length) bad(`${ids}: a recursive call and the circuits inside it don't match`);
+		for (const [, tool] of s.script.matchAll(/\b((?:tools|models)\.\w+)\(/g)) if (!CALLS.has(tool)) bad(`${ids}: ${tool} isn't a call these scripts may make`);
 		s.children?.forEach((k, i) => visit(k, `${ids}.${i + 1}`));
 		return g;
 	};
@@ -781,10 +903,13 @@ export function codemodeMapProblems(svg: string, headline: string): string[] {
 		for (const l of s.script.split("\n")) if (l.length > MAX_LINE) bad(`${s.id}: a line too long for the code pane: ${l}`);
 		for (const t of s.expect.tools) if (!g.nodes.some((n) => n.toolName === t)) bad(`${s.id}: draws no ${t} call`);
 		for (const k of s.expect.multiplicity) if (!g.nodes.some((n) => n.multiplicity?.kind === k)) bad(`${s.id}: no ${k} primitive`);
-		if (!svg.includes(`data-step="${s.id}" data-block="both"`) || !svg.includes(`data-signature="${s.id}"`) || !svg.includes(`data-returned="${s.id}"`)) bad(`${s.id}: no block, returned result or rail signature`);
+		if (!svg.includes(`data-step="${s.id}" data-block="both"`) || !svg.includes(`data-signature="${s.id}"`) || !svg.includes(`data-returned="${s.id}"`) || !svg.includes(`data-says="${s.id}"`)) bad(`${s.id}: no block, returned result, reply or rail signature`);
 		const at = svg.indexOf(`data-step="${s.id}"`);
 		if (at < before) bad(`${s.id}: out of order`);
 		before = at;
 	}
+	for (const m of ["mail-in", "job", "steer", "done", "mail-out"]) if (svg.split(`data-message="${m}"`).length !== 2) bad(`not one ${m} wire`);
 	return errors;
 }
+/** Calls Log's scripts have (harness/sql.ts, llm-query.ts, artifacts/tool.ts, and pi-durable's bash, read and classify). */
+const CALLS = new Set(["tools.sql", "tools.bash", "tools.read", "tools.tell", "tools.llm_query", "models.classify"]);
