@@ -1,0 +1,181 @@
+import { describe, expect, test } from "bun:test"
+import {
+  densityLaneGap,
+  evalDual,
+  evalExact,
+  evalInterval,
+  evalLogLayout,
+  evalSmooth,
+  findDiscontinuities,
+  LEGACY_TODOS_IR,
+  LOG_GEOMETRY_DEFAULTS,
+  LOG_LAYOUT_IR,
+  optimizeProps,
+  proveInvariant,
+  type Box,
+} from "@/lib/layout-calc"
+
+const CONTINUOUS_VIEWPORT_BOX: Box = {
+  W: [360, 2560],
+  H: [480, 1600],
+  scale: [0.85, 1.2],
+  minLaneW: [LOG_GEOMETRY_DEFAULTS.minLaneW, LOG_GEOMETRY_DEFAULTS.minLaneW],
+}
+
+describe("Calculus of Interfaces — interval-arithmetic proofs over continuous box", () => {
+  test("proves zero horizontal overflow, vertical budget, and laneWidth >= 240*scale across W∈[360,2560], H∈[480,1600], scale∈[0.85,1.2]", () => {
+    const t0 = performance.now()
+    for (const maxLanes of [3, 4] as const) {
+      for (const density of ["compact", "comfortable", "spacious"] as const) {
+        const laneGap = densityLaneGap(density)
+        const box: Box = {
+          ...CONTINUOUS_VIEWPORT_BOX,
+          maxLanes: [maxLanes, maxLanes],
+          laneGap: [laneGap, laneGap],
+        }
+
+        // 1. Zero horizontal overflow everywhere in the continuous 3D box
+        const overflow = proveInvariant(LOG_LAYOUT_IR, box, "overflowSlack")
+        expect(overflow.status).toBe("proven")
+
+        // 2. Vertical shell budget exact: headerH + tabBarH + contentH <= H everywhere
+        const vertical = proveInvariant(LOG_LAYOUT_IR, box, "verticalSlack")
+        expect(vertical.status).toBe("proven")
+
+        // 3. Minimum content height >= 372px everywhere in H∈[480,1600]
+        const iv = evalInterval(LOG_LAYOUT_IR, box)
+        expect(iv.contentH[0]).toBeGreaterThanOrEqual(372)
+
+        // 4. Every lane stays >= minLaneW * scale everywhere (ZERO squeeze zones!)
+        const lane = proveInvariant(LOG_LAYOUT_IR, box, "laneSlack")
+        expect(lane.status).toBe("proven")
+      }
+    }
+    const elapsedMs = performance.now() - t0
+    expect(elapsedMs).toBeLessThan(1500)
+  })
+
+  test("proves mobile tap target widths across W∈[360,640]", () => {
+    const mobileBox: Box = {
+      W: [360, 640],
+      H: [480, 932],
+      scale: [0.85, 1.2],
+      maxLanes: [4, 4],
+      minLaneW: [240, 240],
+      laneGap: [12, 12],
+    }
+    const iv = evalInterval(LOG_LAYOUT_IR, mobileBox)
+    expect(iv.isMobile).toEqual([1, 1])
+    expect(iv.cols).toEqual([1, 1])
+    expect(iv.mobileTabW[0]).toBeGreaterThanOrEqual(77) // >= 72px comfortable 4-tab mobile target
+    expect(iv.mobileNavW[0]).toBeGreaterThanOrEqual(68.8) // >= 56px bottom nav target
+  })
+
+  test("catches real squeeze zones in legacy Tailwind breakpoints (md:grid-cols-3 at 768px & xl:grid-cols-4 at 1280px@1.2x)", () => {
+    // 3-lane board with legacy md:grid-cols-3 crushes lanes to 206.7px at W=768px
+    const box3: Box = {
+      ...CONTINUOUS_VIEWPORT_BOX,
+      maxLanes: [3, 3],
+      laneGap: [12, 12],
+    }
+    const proof3 = proveInvariant(LEGACY_TODOS_IR, box3, "laneSlack")
+    expect(proof3.status).toBe("falsified")
+    expect(proof3.counterexample).toBeDefined()
+    expect(proof3.counterexample!.value).toBeLessThan(0)
+
+    const at768 = evalExact(LEGACY_TODOS_IR, { W: 768, H: 900, scale: 1, maxLanes: 3, minLaneW: 240, laneGap: 12 })
+    expect(at768.cols).toBe(3)
+    expect(at768.laneWidth).toBeCloseTo((768 - 76 - 48 - 24) / 3, 5) // 206.67px < 240px!
+
+    // Compiled IR fixes W=768 cleanly to 2 columns (316px each)
+    const fixed768 = evalLogLayout({ W: 768, H: 900, scale: 1, showFourthLane: false })
+    expect(fixed768.cols).toBe(2)
+    expect(fixed768.laneWidth).toBeCloseTo(316, 5)
+
+    // 4-lane board at W=1280 with scale=1.2 crushes legacy xl:grid-cols-4 below 288px
+    const legacy1280 = evalExact(LEGACY_TODOS_IR, { W: 1280, H: 900, scale: 1.2, maxLanes: 4, minLaneW: 240, laneGap: 12 })
+    expect(legacy1280.cols).toBe(4)
+    expect(legacy1280.laneSlack).toBeLessThan(0) // 280px < 288px
+
+    const fixed1280 = evalLogLayout({ W: 1280, H: 900, scale: 1.2, showFourthLane: true })
+    expect(fixed1280.cols).toBe(3)
+    expect(fixed1280.laneSlack).toBeGreaterThanOrEqual(0)
+  })
+})
+
+describe("Calculus of Interfaces — dual-number autodiff & algebraic discontinuity discovery", () => {
+  test("computes exact velocities ∂laneWidth/∂W = 1/k inside each cell and 0 past maxBoardW cap", () => {
+    const base = { H: 900, scale: 1, maxLanes: 4, minLaneW: 240, laneGap: 12 }
+
+    // 2-col cell (W=768): velocity = 1/2
+    const d2 = evalDual(LOG_LAYOUT_IR, { ...base, W: 768 }, "W")
+    expect(d2.cols[0]).toBe(2)
+    expect(d2.laneWidth[1]).toBeCloseTo(0.5, 10)
+
+    // 3-col cell (W=960): velocity = 1/3
+    const d3 = evalDual(LOG_LAYOUT_IR, { ...base, W: 960 }, "W")
+    expect(d3.cols[0]).toBe(3)
+    expect(d3.laneWidth[1]).toBeCloseTo(1 / 3, 10)
+
+    // 4-col cell (W=1300): velocity = 1/4
+    const d4 = evalDual(LOG_LAYOUT_IR, { ...base, W: 1300 }, "W")
+    expect(d4.cols[0]).toBe(4)
+    expect(d4.laneWidth[1]).toBeCloseTo(0.25, 10)
+
+    // Past max-w-[1440px] cap (W=1800 > 1440 + 76 + 48 = 1564): velocity = 0
+    const dCap = evalDual(LOG_LAYOUT_IR, { ...base, W: 1800 }, "W")
+    expect(dCap.cols[0]).toBe(4)
+    expect(dCap.boardInnerW[0]).toBe(1440)
+    expect(dCap.laneWidth[1]).toBe(0)
+  })
+
+  test("discovers all visual jumps and derivative bends along W∈[360,2000] without screen sampling", () => {
+    const env = { W: 1000, H: 900, scale: 1, maxLanes: 4, minLaneW: 240, laneGap: 12 }
+    const disc = findDiscontinuities(LOG_LAYOUT_IR, env, "W", [360, 2000], "laneWidth")
+
+    const jumps = disc.filter((d) => d.kind === "jump").map((d) => Math.round(d.x))
+    const bends = disc.filter((d) => d.kind === "bend").map((d) => Math.round(d.x))
+
+    // Exact jumps: 640 (mobile->desktop 2-col), 868 (2->3 col), 1120 (3->4 col)
+    expect(jumps).toEqual([640, 868, 1120])
+    // Exact derivative bend: 1564 (boardInnerW hits max-w-[1440px] cap, slope 0.25 -> 0)
+    expect(bends).toEqual([1564])
+    const capBend = disc.find((d) => d.kind === "bend")!
+    expect(capBend.slopeBefore).toBeCloseTo(0.25, 4)
+    expect(capBend.slopeAfter).toBeCloseTo(0, 4)
+  })
+})
+
+describe("Calculus of Interfaces — softened sigmoid & gradient descent", () => {
+  test("softened σ_τ glides smoothly through column wraps and converges to exact f as τ -> 0", () => {
+    const base = { H: 900, scale: 1, maxLanes: 4, minLaneW: 240, laneGap: 12 }
+    // At exact 2->3 wrap threshold W=868, exact jumps 2 -> 3 while soft σ_τ is strictly between 2 and 3
+    const softAtWrap = evalSmooth(LOG_LAYOUT_IR, { ...base, W: 868 }, 12)
+    expect(softAtWrap.cols).toBeGreaterThan(2.2)
+    expect(softAtWrap.cols).toBeLessThan(2.8)
+
+    // Away from discontinuities, small τ matches exact layout tightly
+    const exact1200 = evalExact(LOG_LAYOUT_IR, { ...base, W: 1200 })
+    const tight1200 = evalSmooth(LOG_LAYOUT_IR, { ...base, W: 1200 }, 0.25)
+    expect(tight1200.cols).toBeCloseTo(exact1200.cols, 6)
+    expect(tight1200.laneWidth).toBeCloseTo(exact1200.laneWidth, 4)
+  })
+
+  test("gradient descent tunes laneGap to hit a target 4-column lane width at 1440px", () => {
+    // At W=1440 desktop: boardInnerW = 1440 - 76 - 48 = 1316; 4 cols -> w4 = (1316 - 3*gap)/4 = 329 - 0.75*gap.
+    // Target laneWidth = 320px => optimal gap = 12px. Start from gap=24px and solve via autodiff!
+    const base = { W: 1440, H: 900, scale: 1, maxLanes: 4, minLaneW: 240, laneGap: 24 }
+    const { env } = optimizeProps(
+      LOG_LAYOUT_IR,
+      base,
+      { laneGap: [4, 32] },
+      (vals) => {
+        const [w, dw] = vals.laneWidth
+        const diff = w - 320
+        return [0.5 * diff * diff, diff * dw]
+      },
+      { lr: 0.4, steps: 60, tau: 2 },
+    )
+    expect(env.laneGap).toBeCloseTo(12, 2)
+  })
+})

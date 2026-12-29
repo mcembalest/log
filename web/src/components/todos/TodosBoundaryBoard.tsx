@@ -10,7 +10,9 @@ import { useArtifactCatalog } from "@/components/ArtifactCard"
 import { BoundaryCardView } from "@/components/todos/BoundaryCardView"
 import { QuickAddBar } from "@/components/todos/QuickAddBar"
 import type { Live, Todo } from "@/components/TodoModal"
-import { useMobile } from "@/lib/mobile"
+import { useMobile, useViewportSize } from "@/lib/mobile"
+import { evalLogLayout } from "@/lib/layout-calc"
+import { useVisualIdentity } from "@/lib/visual"
 import {
   answerBoundaryGate,
   fetchRoomBoundary,
@@ -184,6 +186,8 @@ export function TodosBoundaryBoard({
   send,
 }: TodosBoundaryBoardProps) {
   const mobile = useMobile()
+  const [vpW, vpH] = useViewportSize()
+  const visual = useVisualIdentity()
   const { list: catalogList, rooms: catalogRooms } = useArtifactCatalog()
 
   const [now, setNow] = useState(() => Date.now())
@@ -413,6 +417,25 @@ export function TodosBoundaryBoard({
   }, [activeSystem])
 
   // ---------- SLICE 2: ROOM KANBAN ----------
+  const boardLayout = useMemo(
+    () =>
+      evalLogLayout({
+        W: vpW,
+        H: vpH,
+        scale: visual.identity.scale,
+        density: visual.identity.density,
+        showFourthLane,
+      }),
+    [vpW, vpH, visual.identity.scale, visual.identity.density, showFourthLane],
+  )
+  const desktopGridStyle = useMemo(
+    () => ({
+      gridTemplateColumns: `repeat(${boardLayout.cols}, minmax(0, 1fr))`,
+      gap: `${boardLayout.laneGap}px`,
+    }),
+    [boardLayout.cols, boardLayout.laneGap],
+  )
+
   if (activeRoom) {
     const visibleDesktopLanes = showFourthLane ? ROOM_LANES : ROOM_LANES.slice(0, 3)
     const activeMobileSpec = ROOM_LANES.find((l) => l.id === mobileRoomLane) ?? ROOM_LANES[0]
@@ -581,13 +604,12 @@ export function TodosBoundaryBoard({
             </section>
           </div>
         ) : (
-          /* Desktop 3/4-column grid */
+          /* Desktop algebraic-IR grid (UI = f(config, W, H, scale); proven laneWidth >= 240 * scale) */
           <div
             data-kb-grid="room"
-            className={cn(
-              "grid min-w-0 items-start gap-3",
-              showFourthLane ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-4" : "grid-cols-1 md:grid-cols-3",
-            )}
+            data-kb-cols={boardLayout.cols}
+            style={desktopGridStyle}
+            className="grid min-w-0 items-start"
           >
             {visibleDesktopLanes.map((lane) => {
               const cards = activeRoom.lanes[lane.id]
@@ -801,10 +823,9 @@ export function TodosBoundaryBoard({
       ) : (
         <div
           data-kb-grid="system"
-          className={cn(
-            "grid min-w-0 items-start gap-3",
-            showFourthLane ? "grid-cols-1 md:grid-cols-2 xl:grid-cols-4" : "grid-cols-1 md:grid-cols-3",
-          )}
+          data-kb-cols={boardLayout.cols}
+          style={desktopGridStyle}
+          className="grid min-w-0 items-start"
         >
           {visibleDesktopLanes.map((lane) => {
             const cards = activeSystem.lanes[lane.id]
