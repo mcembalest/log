@@ -315,6 +315,7 @@ export function ToposShell({
             initialFocus={focus}
             roomId={roomId}
             onZoomRoom={handleZoomRoom}
+            onZoomTodosRoom={handleZoomTodosRoom}
             onExitRoom={handleExitRoom}
             onFlipToOwnerTodos={handleFlipToOwnerTodos}
             onOpenAlmanac={() => setTab("almanac")}

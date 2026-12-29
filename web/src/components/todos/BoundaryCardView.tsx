@@ -24,6 +24,7 @@ import { openFile } from "@/lib/files"
 import {
   gateLocalStateFromAck,
   resolveGatePendingView,
+  type AdvanceAck,
   type BoundaryAck,
   type BoundaryCard,
   type BoundaryMetricTone,
@@ -31,6 +32,7 @@ import {
   type ServerCardAction,
   type TriageAction,
 } from "@/lib/todos-boundary"
+import { buildFallbackLinks, JumpLinkStrip } from "@/components/todos/GoalDeck"
 import { cn } from "@/lib/utils"
 
 const DESTRUCTIVE_CHOICE_RE = /^(drop|reject|no|cancel|stop|delete|dismiss|won'?t do|skip)/i
@@ -61,19 +63,24 @@ export function BoundaryCardView({
   mode,
   onGateChoice,
   onTriage,
+  onAdvance,
   onZoomRoom,
+  onOpenToposRoom,
   onOpenInFiles,
 }: {
   card: BoundaryCard
   mode: "system" | "room"
   onGateChoice: (card: BoundaryCard, choice: string) => Promise<BoundaryAck>
   onTriage: (card: BoundaryCard, action: TriageAction) => Promise<boolean>
+  onAdvance?: (card: BoundaryCard) => Promise<AdvanceAck>
   onZoomRoom?: (roomId: number) => void
-  onOpenInFiles?: (targetId: number) => void
+  onOpenToposRoom?: (roomId: number) => void
+  onOpenInFiles?: (targetId?: number) => void
 }) {
   const [expanded, setExpanded] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [localGate, setLocalGate] = useState<GateChoiceLocalState | null>(null)
+  const [advancedState, setAdvancedState] = useState<"dispatched" | "unconfirmed" | null>(null)
 
   const gateView = resolveGatePendingView(localGate, card.gate?.pending)
   const hasDetails = Boolean(card.details || card.gate?.retry || card.pr || card.todoId || card.roomSummary || card.reviewPath || card.commit)
@@ -99,8 +106,39 @@ export function BoundaryCardView({
     setBusyAction(null)
   }
 
+  const runAdvance = async () => {
+    if (!onAdvance || busyAction) return
+    setBusyAction("advance")
+    try {
+      const ack = await onAdvance(card)
+      if (ack.ok) setAdvancedState(ack.dispatched === true ? "dispatched" : "unconfirmed")
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
   const jumpTargetId = card.artifactId ?? card.ownerId
   const canZoom = Boolean(mode === "system" && card.zoomable && card.roomId && onZoomRoom)
+  const jumpLinks = buildFallbackLinks({
+    links: card.links,
+    ownerId: card.ownerId,
+    ownerLabel: card.ownerTitle,
+    artifactId: card.artifactId,
+    roomId: canZoom ? card.roomId : undefined,
+    roomTitle: card.roomTitle,
+    pr: card.pr,
+    reviewPath: card.reviewPath,
+    todoId: card.todoId,
+  })
+  const canAdvance = Boolean(
+    onAdvance &&
+      !isShipped &&
+      !isInterior &&
+      !isReview &&
+      !card.gate &&
+      (card.todoId || card.ownerId || card.roomId) &&
+      (!card.allowedActions || card.allowedActions.includes("advance") || card.allowedActions.includes("start")),
+  )
 
   // Omit duplicate Room metric chip when we already render a dedicated zoomable Room chip.
   const visibleMetrics = (card.metrics ?? []).filter(
@@ -311,9 +349,48 @@ export function BoundaryCardView({
         </div>
       )}
 
+      {/* Direct 1-click jump strip (Thread, Artifact, Room, Topos, Files, PR/Deliverable) */}
+      {jumpLinks.length > 0 && (
+        <JumpLinkStrip
+          links={jumpLinks}
+          handlers={{ onZoomRoom, onOpenToposRoom, onOpenInFiles }}
+          compact
+          className="pl-5"
+        />
+      )}
+
       {/* Direct-manipulation triage strip */}
       <div className="flex flex-wrap items-center justify-between gap-1 pl-5 pt-0.5">
         <div className="flex flex-wrap items-center gap-1">
+          {canAdvance && (
+            advancedState === "dispatched" ? (
+              <span className="kb-chip kb-chip-accent inline-flex h-6 items-center gap-1 px-1.5 text-[10.5px] font-medium">
+                <Check className="size-3" />
+                <span>Advanced</span>
+              </span>
+            ) : advancedState === "unconfirmed" ? (
+              <span className="kb-chip kb-chip-red inline-flex h-6 items-center gap-1 px-1.5 text-[10.5px] font-medium">
+                <Clock className="size-3" />
+                <span>Unconfirmed</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => void runAdvance()}
+                data-kb-action="advance"
+                title="Kick owning thread on next concrete move"
+                className="kb-act kb-act-accent inline-flex h-6 cursor-pointer items-center gap-1 rounded px-1.5 text-[11px] font-medium transition-colors"
+              >
+                {busyAction === "advance" ? (
+                  <LoaderCircle className="size-3 animate-spin" />
+                ) : (
+                  <Play className="size-2.5 fill-current" />
+                )}
+                <span>Advance</span>
+              </button>
+            )
+          )}
           {!isInterior && !isShipped && !isReview && !isQueued && canDo("done") && (
             <button
               type="button"

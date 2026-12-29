@@ -161,6 +161,7 @@ export function OrganigramView({
   initialSelectedId,
   roomId = null,
   onZoomRoom,
+  onZoomTodosRoom,
   onExitRoom,
   onFlipToOwnerTodos,
   onOpenAlmanac,
@@ -172,6 +173,7 @@ export function OrganigramView({
   initialSelectedId?: string | null
   roomId?: number | null
   onZoomRoom?: (roomId: number) => void
+  onZoomTodosRoom?: (roomId: number) => void
   onExitRoom?: () => void
   onFlipToOwnerTodos: (ownerId: number, label: string) => void
   onOpenAlmanac?: () => void
@@ -1028,6 +1030,7 @@ export function OrganigramView({
           days={7}
           onExitRoom={() => onExitRoom?.()}
           onZoomRoom={(nextId) => onZoomRoom?.(nextId)}
+          onZoomTodosRoom={onZoomTodosRoom}
           onOpenInFiles={onOpenInFiles}
           onFlipToOwnerTodos={onFlipToOwnerTodos}
         />
@@ -1668,6 +1671,7 @@ export function OrganigramView({
               setSelectedId(null)
               onZoomRoom?.(cid)
             }}
+            onZoomTodosRoom={onZoomTodosRoom}
             onFilterTodos={onFlipToOwnerTodos}
             onOpenInFiles={onOpenInFiles}
           />

@@ -8,22 +8,28 @@ import { toast } from "sonner"
 import type { ResolvedPlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog } from "@/components/ArtifactCard"
 import { BoundaryCardView } from "@/components/todos/BoundaryCardView"
+import { GoalDeck, RoomGoalBanner } from "@/components/todos/GoalDeck"
 import { QuickAddBar } from "@/components/todos/QuickAddBar"
 import type { Live, Todo } from "@/components/TodoModal"
 import { useMobile, useViewportSize } from "@/lib/mobile"
 import { evalLogLayout } from "@/lib/layout-calc"
 import { useVisualIdentity } from "@/lib/visual"
 import {
+  advanceBoundaryTarget,
   answerBoundaryGate,
   fetchRoomBoundary,
   fetchSystemBoundary,
+  filterCardsByScope,
+  filterGoalsByScope,
   projectLocalRoomBoundary,
   projectLocalSystemBoundary,
   quickAddBoundaryItem,
   triageBoundaryCard,
+  type AdvanceAck,
   type BoundaryAck,
   type BoundaryCard,
-  type BoundaryLaneId,
+  type BoundaryGoal,
+  type BoundaryScopeFilter,
   type QuickAddPayload,
   type RoomBoundaryData,
   type RoomLaneId,
@@ -33,128 +39,14 @@ import {
 } from "@/lib/todos-boundary"
 import { cn } from "@/lib/utils"
 
-type LaneSpec<L extends string> = {
-  id: L
-  label: string
-  mobileLabel: string
-  tone: "accent" | "blue" | "green" | "muted"
-  empty: string
-}
-
-const SYSTEM_LANES: readonly LaneSpec<SystemLaneId>[] = [
-  {
-    id: "your_move",
-    label: "Your Move",
-    mobileLabel: "Move",
-    tone: "accent",
-    empty: "No open decisions or personal tasks waiting on you.",
-  },
-  {
-    id: "in_motion",
-    label: "In Motion",
-    mobileLabel: "Motion",
-    tone: "blue",
-    empty: "Nothing actively running right now.",
-  },
-  {
-    id: "ready_for_review",
-    label: "Ready for Review",
-    mobileLabel: "Review",
-    tone: "green",
-    empty: "No fresh deliverables waiting for your review.",
-  },
-  {
-    id: "interior",
-    label: "Interior / Won't Do",
-    mobileLabel: "Interior",
-    tone: "muted",
-    empty: "No internal epics or quiet items.",
-  },
-]
-
-const ROOM_LANES: readonly LaneSpec<RoomLaneId>[] = [
-  {
-    id: "shipped",
-    label: "Shipped & Synced",
-    mobileLabel: "Shipped",
-    tone: "green",
-    empty: "Nothing shipped yet in this room.",
-  },
-  {
-    id: "your_review",
-    label: "Your Review",
-    mobileLabel: "Review",
-    tone: "accent",
-    empty: "Nothing waiting on your review in this room.",
-  },
-  {
-    id: "queued",
-    label: "Queued Options",
-    mobileLabel: "Queued",
-    tone: "blue",
-    empty: "No queued options in this room.",
-  },
-  {
-    id: "pruned",
-    label: "Pruned / Won't Do",
-    mobileLabel: "Pruned",
-    tone: "muted",
-    empty: "Nothing pruned or won't-do.",
-  },
-]
-
-type OptimisticState = {
-  hiddenIds: Set<string>
-  laneMoves: Map<string, BoundaryLaneId>
-  pinOverrides: Map<string, boolean>
-}
-
-const emptyOptimistic = (): OptimisticState => ({
-  hiddenIds: new Set(),
-  laneMoves: new Map(),
-  pinOverrides: new Map(),
-})
-
-function applyOptimistic<L extends BoundaryLaneId>(
-  lanes: Record<L, BoundaryCard[]>,
-  laneIds: readonly L[],
-  opt: OptimisticState,
-  ownerFilter: number | null,
-): Record<L, BoundaryCard[]> {
-  const out = {} as Record<L, BoundaryCard[]>
-  for (const id of laneIds) out[id] = []
-
-  const laneSet = new Set<string>(laneIds)
-  for (const laneId of laneIds) {
-    for (const card of lanes[laneId]) {
-      if (opt.hiddenIds.has(card.id)) continue
-      if (ownerFilter != null && card.ownerId !== ownerFilter && card.roomId !== ownerFilter) continue
-      const moved = opt.laneMoves.get(card.id)
-      const dest: L = moved && laneSet.has(moved) ? (moved as L) : laneId
-      const pinOverride = opt.pinOverrides.get(card.id)
-      const nextCard: BoundaryCard = {
-        ...card,
-        lane: dest,
-        ...(pinOverride !== undefined ? { priority: pinOverride } : {}),
-      }
-      out[dest].push(nextCard)
-    }
-  }
-  return out
-}
-
-function laneDotClass(tone: LaneSpec<string>["tone"]): string {
-  switch (tone) {
-    case "accent":
-      return "kb-dot-accent"
-    case "blue":
-      return "kb-dot-blue"
-    case "green":
-      return "kb-dot-green"
-    default:
-      return "kb-dot-muted"
-  }
-}
+import {
+  applyOptimistic,
+  emptyOptimistic,
+  laneDotClass,
+  ROOM_LANES,
+  SYSTEM_LANES,
+  type OptimisticState,
+} from "@/components/todos/boundary-board-lanes"
 
 export type TodosBoundaryBoardProps = {
   todos: Todo[]
@@ -195,6 +87,7 @@ export function TodosBoundaryBoard({
   const [serverRoom, setServerRoom] = useState<RoomBoundaryData | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [showFourthLane, setShowFourthLane] = useState(false)
+  const [scopeFilter, setScopeFilter] = useState<BoundaryScopeFilter>("goal")
   const [mobileSystemLane, setMobileSystemLane] = useState<SystemLaneId>("your_move")
   const [mobileRoomLane, setMobileRoomLane] = useState<RoomLaneId>("your_review")
   const [opt, setOpt] = useState<OptimisticState>(emptyOptimistic)
@@ -272,16 +165,29 @@ export function TodosBoundaryBoard({
     const base = serverSystem ?? localSystem
     // Merge catalog rooms if server didn't send a rooms list.
     const rooms = base.rooms.length > 0 ? base.rooms : localSystem.rooms
-    const lanes = applyOptimistic(
+    const rawLanes = applyOptimistic(
       base.lanes,
       ["your_move", "in_motion", "ready_for_review", "interior"] as const,
       opt,
       ownerFilter,
     )
+    const lanes: Record<SystemLaneId, BoundaryCard[]> = {
+      your_move: filterCardsByScope(rawLanes.your_move, scopeFilter),
+      in_motion: filterCardsByScope(rawLanes.in_motion, scopeFilter),
+      ready_for_review: filterCardsByScope(rawLanes.ready_for_review, scopeFilter),
+      interior: filterCardsByScope(rawLanes.interior, scopeFilter),
+    }
+    const goals = filterGoalsByScope(
+      ownerFilter != null
+        ? base.goals.filter((g) => g.ownerId === ownerFilter || g.roomId === ownerFilter)
+        : base.goals,
+      scopeFilter,
+    )
     return {
       ...base,
       rooms,
       lanes,
+      goals,
       counts: {
         your_move: lanes.your_move.length,
         in_motion: lanes.in_motion.length,
@@ -289,7 +195,7 @@ export function TodosBoundaryBoard({
         interior: lanes.interior.length,
       },
     }
-  }, [serverSystem, localSystem, opt, ownerFilter])
+  }, [serverSystem, localSystem, opt, ownerFilter, scopeFilter])
 
   const activeRoom: RoomBoundaryData | null = useMemo(() => {
     if (roomId == null) return null
@@ -394,6 +300,102 @@ export function TodosBoundaryBoard({
       return true
     },
     [roomId, send, loadBoundary],
+  )
+
+  const handleAdvanceGoal = useCallback(
+    async (goal: BoundaryGoal): Promise<AdvanceAck> => {
+      const ack = await advanceBoundaryTarget(
+        {
+          id: goal.advance.todoId ?? goal.primaryTodoId,
+          goalId: goal.id,
+          roomId: goal.advance.roomId ?? goal.roomId,
+          target: goal.advance.target,
+          prompt: goal.advance.prompt,
+          title: goal.title,
+        },
+        send,
+      )
+      if (!ack.ok) {
+        if (ack.uncertain) void loadBoundary(undefined, true)
+        toast.error(ack.uncertain ? "Dispatch unconfirmed. Check the board before retrying." : "Could not advance goal")
+        return ack
+      }
+      if (ack.dispatched === true) toast.success(`Dispatched to ${goal.advance.targetLabel}`)
+      else toast.warning("Saved. Thread dispatch unconfirmed.")
+      void loadBoundary(undefined, true)
+      return ack
+    },
+    [send, loadBoundary],
+  )
+
+  const handleAdvanceCard = useCallback(
+    async (card: BoundaryCard): Promise<AdvanceAck> => {
+      const target: "main" | number = card.ownerId ?? card.roomId ?? "main"
+      const targetLabel = card.ownerTitle ?? card.roomTitle ?? "Main"
+      const ack = await advanceBoundaryTarget(
+        {
+          id: card.todoId ?? card.id,
+          roomId: card.roomId,
+          target,
+          prompt: `Advance ${card.title}: ${card.summary ?? "take the next concrete move"}`,
+          title: card.title,
+        },
+        send,
+      )
+      if (!ack.ok) {
+        if (ack.uncertain) void loadBoundary(undefined, true)
+        toast.error(ack.uncertain ? "Dispatch unconfirmed. Check the board before retrying." : "Could not advance item")
+        return ack
+      }
+      if (ack.dispatched === true) toast.success(`Dispatched to ${targetLabel}`)
+      else toast.warning("Saved. Thread dispatch unconfirmed.")
+      void loadBoundary(undefined, true)
+      return ack
+    },
+    [send, loadBoundary],
+  )
+
+  const handleGoalGateChoice = useCallback(
+    async (goal: BoundaryGoal, choice: string): Promise<BoundaryAck> => {
+      const synthetic: BoundaryCard = {
+        id: goal.primaryTodoId ?? goal.id,
+        todoId: goal.primaryTodoId,
+        roomId: goal.roomId,
+        ownerId: goal.ownerId,
+        kind: "gate",
+        lane: "your_move",
+        title: goal.title,
+        gate: goal.gate,
+      }
+      return handleGateChoice(synthetic, choice)
+    },
+    [handleGateChoice],
+  )
+
+  const handleGoalTriage = useCallback(
+    async (goal: BoundaryGoal, action: "done" | "quiet"): Promise<boolean> => {
+      if (!goal.primaryTodoId) return false
+      const synthetic: BoundaryCard = {
+        id: goal.primaryTodoId,
+        todoId: goal.primaryTodoId,
+        roomId: goal.roomId,
+        ownerId: goal.ownerId,
+        kind: "todo",
+        lane: "your_move",
+        title: goal.title,
+      }
+      return handleTriage(synthetic, action)
+    },
+    [handleTriage],
+  )
+
+  const jumpHandlers = useMemo(
+    () => ({
+      onZoomRoom,
+      onOpenToposRoom,
+      onOpenInFiles,
+    }),
+    [onZoomRoom, onOpenToposRoom, onOpenInFiles],
   )
 
   // Quick-zoom room pills surfaced from server room summaries + active boundary cards.
@@ -530,6 +532,17 @@ export function TodosBoundaryBoard({
           </div>
         </div>
 
+        {/* Room-scoped Goal Banner when this room backs a goal */}
+        {activeRoom.goal && (
+          <RoomGoalBanner
+            goal={activeRoom.goal}
+            now={now}
+            onAdvance={handleAdvanceGoal}
+            onGateChoice={handleGoalGateChoice}
+            handlers={jumpHandlers}
+          />
+        )}
+
         {/* Room-scoped quick add */}
         <QuickAddBar
           rooms={activeSystem.rooms}
@@ -596,6 +609,8 @@ export function TodosBoundaryBoard({
                       mode="room"
                       onGateChoice={handleGateChoice}
                       onTriage={handleTriage}
+                      onAdvance={handleAdvanceCard}
+                      onOpenToposRoom={onOpenToposRoom}
                       onOpenInFiles={onOpenInFiles}
                     />
                   ))}
@@ -642,6 +657,8 @@ export function TodosBoundaryBoard({
                           mode="room"
                           onGateChoice={handleGateChoice}
                           onTriage={handleTriage}
+                          onAdvance={handleAdvanceCard}
+                          onOpenToposRoom={onOpenToposRoom}
                           onOpenInFiles={onOpenInFiles}
                         />
                       ))}
@@ -705,6 +722,56 @@ export function TodosBoundaryBoard({
           )}
         </div>
 
+        {/* 1-tap Goals | All | System scope switch (defaults to Goals; never hides open gates or starred items) */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            role="radiogroup"
+            aria-label="Goal scope filter"
+            data-kb-scope-switch
+            className="inline-flex items-center rounded-lg border border-border/80 bg-muted/45 p-0.5"
+          >
+            {(
+              [
+                { id: "goal" as const, label: "Goals", count: activeSystem.goalCounts.goals },
+                { id: "all" as const, label: "All", count: activeSystem.goalCounts.goals + activeSystem.goalCounts.system },
+                { id: "system" as const, label: "System", count: activeSystem.goalCounts.system },
+              ] as const
+            ).map((optItem) => {
+              const on = scopeFilter === optItem.id
+              return (
+                <button
+                  key={optItem.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  data-kb-scope={optItem.id}
+                  onClick={() => setScopeFilter(optItem.id)}
+                  className={cn(
+                    "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition-colors",
+                    on
+                      ? "bg-background text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  <span>{optItem.label}</span>
+                  <span className="kb-count tabular-nums">{optItem.count}</span>
+                </button>
+              )
+            })}
+          </div>
+          {mobile && (
+            <button
+              type="button"
+              onClick={() => void loadBoundary(undefined, true)}
+              disabled={refreshing}
+              aria-label="Refresh boundary"
+              className="kb-icon-btn inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:text-foreground"
+            >
+              <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
+            </button>
+          )}
+        </div>
+
         {/* Optional owner filter chip (when flipped from Organigram) */}
         {ownerFilter != null && (
           <div
@@ -752,6 +819,19 @@ export function TodosBoundaryBoard({
           </nav>
         )}
       </div>
+
+      {/* Goals-first centerpiece deck (Outcome, Last Movement, Next Move, Bottleneck, Advance now, 1-click jumps) */}
+      {activeSystem.goals.length > 0 && (
+        <GoalDeck
+          goals={activeSystem.goals}
+          now={now}
+          onAdvance={handleAdvanceGoal}
+          onGateChoice={handleGoalGateChoice}
+          onDone={(g) => handleGoalTriage(g, "done")}
+          onPark={(g) => handleGoalTriage(g, "quiet")}
+          handlers={jumpHandlers}
+        />
+      )}
 
       {/* Responsive Board: Mobile segmented column tabs vs Desktop 3/4-column grid */}
       {mobile ? (
@@ -812,7 +892,9 @@ export function TodosBoundaryBoard({
                     mode="system"
                     onGateChoice={handleGateChoice}
                     onTriage={handleTriage}
+                    onAdvance={handleAdvanceCard}
                     onZoomRoom={onZoomRoom}
+                    onOpenToposRoom={onOpenToposRoom}
                     onOpenInFiles={onOpenInFiles}
                   />
                 ))}
@@ -858,7 +940,9 @@ export function TodosBoundaryBoard({
                         mode="system"
                         onGateChoice={handleGateChoice}
                         onTriage={handleTriage}
+                        onAdvance={handleAdvanceCard}
                         onZoomRoom={onZoomRoom}
+                        onOpenToposRoom={onOpenToposRoom}
                         onOpenInFiles={onOpenInFiles}
                       />
                     ))}
