@@ -1185,11 +1185,13 @@ echo "end:$1" >> "${join(home, "fkit.log")}"
 // rexcel open of an AP job: the window's shell reads the job's Keychain token into CLAUDE_CODE_OAUTH_TOKEN itself, so
 // the resumed conversation bills AP (not whoever ~/.claude is signed in as) and the secret never reaches argv.
 test("claudeOpenCommand: personal resumes in its own config dir; AP reads its Keychain token inside sh -c", () => {
-	assert.deepEqual(claudeOpenCommand("personal", "sess-p"), ["env", `CLAUDE_CONFIG_DIR=${PERSONAL_CLAUDE_DIR}`, "claude", "--no-chrome", "--resume", "sess-p"]);
+	const personal = claudeOpenCommand("personal", "sess-p");
+	assert.deepEqual(personal.slice(-3), [PERSONAL_CLAUDE_DIR, "claude", "sess-p"]);
+	assert.match(personal[2], /unset .*CLAUDE_CODE_OAUTH_TOKEN/);
 	const ap = claudeOpenCommand("ap", "sess-a");
 	assert.deepEqual(ap, ["sh", "-c", CLAUDE_OPEN_SCRIPT, "_", AP_KEY_ITEM, "claude", "sess-a"]);
-	assert.deepEqual(claudeOpenCommand(undefined, "sess-u"), ap.map((a) => (a === "sess-a" ? "sess-u" : a)), "a job without an account is AP");
-	assert.ok(!ap.some((a) => a.includes("CLAUDE_CONFIG_DIR")), "AP never points at the personal config dir");
+	assert.throws(() => claudeOpenCommand(undefined, "sess-u"), /account/);
+	assert.ok(!ap.includes(PERSONAL_CLAUDE_DIR));
 	assert.match(CLAUDE_OPEN_SCRIPT, /security find-generic-password -s "\$1" -w/);
 	assert.match(CLAUDE_OPEN_SCRIPT, /exec "\$2" --no-chrome --resume "\$3"/);
 });
@@ -1202,15 +1204,15 @@ const runOpenScript = (token: string | null) => {
 		const out = join(dir, "out");
 		// A fake Keychain that knows only AP_KEY_ITEM, and a fake claude that records its env token and argv.
 		writeFileSync(join(bin, "security"), token === null ? "#!/bin/sh\nexit 44\n" : `#!/bin/sh\n[ "$1 $2 $3 $4" = "find-generic-password -s ${AP_KEY_ITEM} -w" ] && printf '%s\\n' '${token}'\n`);
-		writeFileSync(join(bin, "fake-claude"), `#!/bin/sh\nprintf 'token=%s\\nset=%s\\nargs=%s\\n' "$CLAUDE_CODE_OAUTH_TOKEN" "\${CLAUDE_CODE_OAUTH_TOKEN+yes}" "$*" > "${out}"\n`);
+		writeFileSync(join(bin, "fake-claude"), `#!/bin/sh\n[ -z "$ANTHROPIC_OAUTH_TOKEN$ANTHROPIC_FEDERATION_RULE_ID" ] || exit 2\nprintf 'token=%s\\nset=%s\\nargs=%s\\n' "$CLAUDE_CODE_OAUTH_TOKEN" "\${CLAUDE_CODE_OAUTH_TOKEN+yes}" "$*" > "${out}"\n`);
 		chmodSync(join(bin, "security"), 0o755);
 		chmodSync(join(bin, "fake-claude"), 0o755);
 		const [cmd, ...args] = claudeOpenCommand("ap", "sess-42", join(bin, "fake-claude"));
 		const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:/usr/bin:/bin` };
-		delete env.CLAUDE_CODE_OAUTH_TOKEN;
+		env.CLAUDE_CODE_OAUTH_TOKEN = env.ANTHROPIC_OAUTH_TOKEN = env.ANTHROPIC_FEDERATION_RULE_ID = "unrelated-fixture";
 		const r = spawnSync(cmd, args, { env, encoding: "utf8" });
-		assert.equal(r.status, 0, r.stderr);
-		return { argv: [cmd, ...args], out: readFileSync(out, "utf8"), stdout: r.stdout + r.stderr };
+		assert.equal(r.status, token ? 0 : 1, r.stderr);
+		return { argv: [cmd, ...args], out: existsSync(out) ? readFileSync(out, "utf8") : "", stdout: r.stdout + r.stderr };
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -1224,12 +1226,16 @@ test("claudeOpenCommand AP: token reaches claude's env only, never argv or outpu
 	assert.ok(!r.stdout.includes("fixture-secret"));
 });
 
-test("claudeOpenCommand AP: no Keychain token falls back to plain claude, with no empty token set", () => {
+test("claudeOpenCommand AP: missing selected credential never launches plain Claude", () => {
 	for (const token of [null, ""]) {
 		const r = runOpenScript(token);
-		assert.match(r.out, /^set=$/m, "CLAUDE_CODE_OAUTH_TOKEN stays unset");
-		assert.match(r.out, /^args=--no-chrome --resume sess-42$/m);
+		assert.equal(r.out, "");
+		assert.match(r.stdout, /Missing selected worker credential/);
 	}
+});
+
+inHome("startRun rejects unknown account instead of routing it to AP", async (home) => {
+	assert.throws(() => startRun({ home, cwd: home, kind: "agent", account: "other" as any, uncontained: true, prompt: "fixture" }), /account/);
 });
 
 test("isJobWakeEvent: matches Rex 1.1.0 terminal/exit/close envelopes and ignores noisy events", () => {
@@ -1425,3 +1431,20 @@ test("execRun: preserves initial queueMs on resumed runs instead of counting int
 	}
 });
 
+inHome("execRun settles an unbound agent or a shared Pi auth override without spawning", async (home) => {
+	const store = openStore(home);
+	mkdirSync(join(home, "pi-worker"));
+	writeFileSync(join(home, "pi-worker", "auth.json"), JSON.stringify({ google: { type: "api_key", key: "synthetic" } }));
+	for (const account of [undefined, "personal"]) {
+		const id = account ? "run-shared-override" : "run-no-account";
+		store.write({
+			id, runner: "structured", kind: "agent", prompt: "fixture", model: "helium", account,
+			name: id, cwd: home, outcome: "queued", set: Date.now(), logFile: join(home, id + ".log"),
+			events: [], runs: [], progress: { turns: 0 },
+		});
+		const result = await execRun(id, home);
+		assert.equal(result.outcome, "FAILED");
+		assert.equal(result.child, undefined);
+		assert.match(result.result ?? "", account ? /Shared Pi worker auth/ : /account/);
+	}
+});

@@ -20,7 +20,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { conf } from "../server/config.ts";
-import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerSelection } from "../harness/drivers.ts";
+import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerAccountConflict, workerSelection } from "../harness/drivers.ts";
 import { GEMINI_4_HELIUM } from "../harness/google-decisions.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
 import { hasSecretSync, readSecretSync } from "../server/secrets.ts";
@@ -69,6 +69,16 @@ export const PI_MODELS_JSON = JSON.stringify({
 const ensurePiAgentDir = (home: string): string => {
 	const dir = join(home, "pi-worker");
 	mkdirSync(dir, { recursive: true });
+	// Stored Pi auth takes precedence over the per-job environment key.
+	const authPath = join(dir, "auth.json");
+	if (existsSync(authPath)) {
+		let empty = false;
+		try {
+			const stored = JSON.parse(readFileSync(authPath, "utf8"));
+			empty = !!stored && typeof stored === "object" && !Array.isArray(stored) && !Object.keys(stored).length;
+		} catch {}
+		if (!empty) throw new Error("Shared Pi worker auth would override the selected account");
+	}
 	const p = join(dir, "models.json");
 	if (!existsSync(p) || readFileSync(p, "utf8") !== PI_MODELS_JSON) writeFileSync(p, PI_MODELS_JSON);
 	return dir;
@@ -471,6 +481,23 @@ export const kickSoon = (home = logHome()) => {
 		.unref();
 };
 
+const accountOfJob = (account: RunRecord["account"]) => {
+	if (account !== "ap" && account !== "personal") throw new Error("Worker account must be ap or personal");
+	return account;
+};
+
+// Agent launches and interactive resumes must not inherit a competing provider login.
+const ambientAuth = [
+	"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN_FILE_DESCRIPTOR",
+	"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "ANTHROPIC_OAUTH_TOKEN",
+	"ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_IDENTITY_TOKEN_FILE", "ANTHROPIC_ORGANIZATION_ID",
+	"ANTHROPIC_SERVICE_ACCOUNT_ID", "ANTHROPIC_WORKSPACE_ID",
+	"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+	"GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_GENAI_USE_VERTEXAI",
+];
+const clearAuth = `unset ${ambientAuth.join(" ")};`;
+const requireKey = 't="$(security find-generic-password -s "$1" -w 2>/dev/null)" && [ -n "$t" ] || { echo "Missing selected worker credential" >&2; exit 1; };';
+
 // What a job runs: its program, its environment, and what goes in on stdin.
 const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; args: string[]; env: NodeJS.ProcessEnv; input?: string } => {
 	const baseEnv: NodeJS.ProcessEnv = { ...process.env, PATH: workerPath(process.env.PATH), LOG_HOME: home, REXCEL_HOME: home, REXCEL_JOB: job.id };
@@ -483,8 +510,10 @@ const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; a
 			? { bin: "/usr/bin/nice", args: ["-n", "5", "sh", ...args], env }
 			: { bin: "sh", args, env };
 	}
+	for (const name of ambientAuth) delete baseEnv[name];
+	for (const name of Object.keys(baseEnv)) if (name.startsWith("LOG_SECRET_")) delete baseEnv[name];
 	const modelId = job.model ?? conf("workers.model", home);
-	const personal = job.account === "personal";
+	const personal = accountOfJob(job.account) === "personal";
 	if (isGeminiWorkerModel(modelId)) {
 		const gModel = geminiWorkerModelId(modelId);
 		const keyItem = personal ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
@@ -496,21 +525,29 @@ const commandOf = (store: Store, job: RunRecord, home: string): { bin: string; a
 		const sessDir = join(home, "jobs", "pi-sessions", job.id);
 		mkdirSync(sessDir, { recursive: true });
 		const gKey = readKey(keyItem);
+		if (!gKey) throw new Error("Missing selected Gemini worker credential");
 		return {
 			bin: PI_BIN,
 			args: ["--agent-dir", agentDir, "--session-dir", sessDir, ...piArgs],
-			env: gKey ? { ...baseEnv, GEMINI_API_KEY: gKey } : baseEnv,
+			env: { ...baseEnv, GEMINI_API_KEY: gKey },
 			input: job.prompt,
 		};
 	}
+	const conflict = workerAccountConflict(accountOfJob(job.account), !job.contained);
+	if (conflict) throw new Error(conflict);
 	const model = ["--model", modelId, "--append-system-prompt", RULES];
 	const resume = job.resume ? ["--resume", job.resume] : [];
 	if (job.contained) return { bin: CONTAINED_BIN, args: [join(store.dir, `${job.id}.json`), "--headless", ...model, ...resume], env: { ...baseEnv, LOG_WORKER_KEY: personal ? PERSONAL_KEY_ITEM : AP_KEY_ITEM }, input: job.prompt };
-	const apToken = personal ? undefined : readKey(AP_KEY_ITEM);
+	if (personal) baseEnv.CLAUDE_CONFIG_DIR = PERSONAL_CLAUDE_DIR;
+	else {
+		const token = readKey(AP_KEY_ITEM);
+		if (!token) throw new Error("Missing selected AP Claude worker credential");
+		baseEnv.CLAUDE_CODE_OAUTH_TOKEN = token;
+	}
 	return {
 		bin: "claude",
 		args: ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto", ...model, ...resume],
-		env: personal ? { ...baseEnv, CLAUDE_CONFIG_DIR: PERSONAL_CLAUDE_DIR } : apToken ? { ...baseEnv, CLAUDE_CODE_OAUTH_TOKEN: apToken } : baseEnv,
+		env: baseEnv,
 		input: job.prompt,
 	};
 };
@@ -679,7 +716,13 @@ export const execRun = (id: string, home = logHome()): Promise<RunRecord> => {
 
 		const launch = () => {
 			if (ended || stopping) return;
-			const { bin, args, env, input } = commandOf(store, job, home);
+			let command: ReturnType<typeof commandOf>;
+			try {
+				command = commandOf(store, job, home);
+			} catch (error) {
+				return end("FAILED", error instanceof Error ? error.message : "Worker command unavailable");
+			}
+			const { bin, args, env, input } = command;
 			const child = spawn(bin, args, { cwd: job.cwd, env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
 			childPid = child.pid;
 			job.child = child.pid;
@@ -841,7 +884,7 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		name: opts.name?.trim() || oneLine(text, 40),
 		cwd,
 		host: pinnedHost,
-		...(kind === "agent" ? { prompt: text, formula: `> ${text}`, model: opts.model ?? worker.model, account: opts.account ?? worker.account } : { cmd: text, formula: text }),
+		...(kind === "agent" ? { prompt: text, formula: `> ${text}`, model: opts.model ?? worker.model, account: accountOfJob(opts.account ?? worker.account) } : { cmd: text, formula: text }),
 		...(opts.brief && { brief: resolve(opts.brief) }),
 		...(opts.from && { from: String(opts.from) }),
 		...(opts.notify && { notify: parseNotify(opts.notify) }),
@@ -871,6 +914,10 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 	};
 
 	const gemini = kind === "agent" && isGeminiWorkerModel(job.model);
+	if (kind === "agent" && !gemini) {
+		const conflict = workerAccountConflict(accountOfJob(job.account), !!opts.uncontained);
+		if (conflict) throw new Error(conflict);
+	}
 	if (kind === "agent" && !opts.uncontained) {
 		if (gemini) {
 			const item = job.account === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM;
@@ -976,7 +1023,7 @@ export const openRun = (id: string, home = logHome(), opts?: { host?: string }) 
 	if (!job?.progress?.sessionId || job.contained) throw new Error(`${id} has no conversation to open`);
 	assertPinnedHost(job, opts?.host);
 	if (!job.end) throw new Error(`${id} is ${job.outcome}: rexcel stop it first`);
-	const personal = job.account === "personal";
+	const personal = accountOfJob(job.account) === "personal";
 	if (isGeminiWorkerModel(job.model)) {
 		const agentDir = ensurePiAgentDir(home);
 		const sessDir = join(home, "jobs", "pi-sessions", job.id);
@@ -984,28 +1031,30 @@ export const openRun = (id: string, home = logHome(), opts?: { host?: string }) 
 		return openWindow(`${job.name} (open)`, job.cwd, [
 			"sh",
 			"-c",
-			'GEMINI_API_KEY="$(security find-generic-password -s "$1" -w)" exec "$2" --agent-dir "$3" --session-dir "$4" --session "$5"',
+			`${clearAuth} ${requireKey} export GEMINI_API_KEY="$t"; unset t; exec "$2" --provider google --model "$6" --agent-dir "$3" --session-dir "$4" --session "$5"`,
 			"_",
 			item,
 			PI_BIN,
 			agentDir,
 			sessDir,
 			job.progress.sessionId,
+			geminiWorkerModelId(job.model!),
 		]);
 	}
+	const conflict = workerAccountConflict(accountOfJob(job.account), true);
+	if (conflict) throw new Error(conflict);
 	trustWorktree(job.cwd, personal ? join(PERSONAL_CLAUDE_DIR, ".claude.json") : undefined);
 	return openWindow(`${job.name} (open)`, job.cwd, claudeOpenCommand(job.account, job.progress.sessionId));
 };
 
 // The command that resumes a Claude job's conversation interactively, on the plan that paid for it. Personal: its own
 // config dir. AP: the job's Keychain token, read by the window's own shell into CLAUDE_CODE_OAUTH_TOKEN, so the secret
-// is never in argv or on disk and the conversation doesn't fall through to whoever ~/.claude is signed in as. With no
-// token (not set up), plain claude, as before.
+// is never in argv or on disk and the conversation doesn't fall through to whoever ~/.claude is signed in as.
 export const CLAUDE_OPEN_SCRIPT =
-	't="$(security find-generic-password -s "$1" -w 2>/dev/null)"; if [ -n "$t" ]; then export CLAUDE_CODE_OAUTH_TOKEN="$t"; fi; unset t; exec "$2" --no-chrome --resume "$3"';
+	`${clearAuth} ${requireKey} export CLAUDE_CODE_OAUTH_TOKEN="$t"; unset t; exec "$2" --no-chrome --resume "$3"`;
 export const claudeOpenCommand = (account: RunRecord["account"], sessionId: string, bin = "claude"): string[] =>
-	account === "personal"
-		? ["env", `CLAUDE_CONFIG_DIR=${PERSONAL_CLAUDE_DIR}`, bin, "--no-chrome", "--resume", sessionId]
+	accountOfJob(account) === "personal"
+		? ["sh", "-c", `${clearAuth} export CLAUDE_CONFIG_DIR="$1"; exec "$2" --no-chrome --resume "$3"`, "_", PERSONAL_CLAUDE_DIR, bin, sessionId]
 		: ["sh", "-c", CLAUDE_OPEN_SCRIPT, "_", AP_KEY_ITEM, bin, sessionId];
 
 export const waitRun = async (id: string, home = logHome(), opts?: { timeoutMs?: number }): Promise<RunRecord> => {

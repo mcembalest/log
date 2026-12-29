@@ -891,7 +891,7 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 			}
 
 			const anthropicOverage = Boolean(quota?.anthropic?.overageInUse);
-			const anthropicVerified = Boolean(quota?.anthropic?.windows?.["5h"] || quota?.anthropic?.windows?.["7d"]);
+			// Provider-wide quota does not verify any specific account or harness.
 			const order = ["anthropic-threads", "anthropic-threads-personal", "anthropic-cc", "anthropic-cc-personal", "google-api", "google-api-personal", "google-helium", "google-helium-personal", "google-decision", "agy-key", "agy-pro", "openai"];
 			const payers = [...payerMap.values()]
 				.sort((a, b) => (order.indexOf(a.id) + 1 || 99) - (order.indexOf(b.id) + 1 || 99))
@@ -901,7 +901,7 @@ export function createOverview({ home, getQuota, getTree }: { home: string; getQ
 						id: p.id,
 						usd: p.usd,
 						overageActive: isAnthropic && anthropicOverage,
-						entitlementVerified: isAnthropic && anthropicVerified,
+						entitlementVerified: false,
 						now,
 					});
 					const { cacheWriteUnknown, ...rest } = p;

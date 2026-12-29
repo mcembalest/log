@@ -76,3 +76,54 @@ describe("harness/models effectiveAnthropicAuth & Keychain fallback", () => {
 		assert.equal(effNone.label, "sign in needed");
 	});
 });
+
+import { createModels } from "@earendil-works/pi-ai/models";
+import { piAdapters } from "./models.ts";
+
+it("Pi cannot replace missing selected Anthropic or Google credentials with ambient credentials", async () => {
+	const models = createModels({ authContext: { env: async () => "synthetic-ambient", fileExists: async () => false } });
+	for (const { provider } of piAdapters()) {
+		if (!["anthropic", "google"].includes(provider.id)) continue;
+		models.setProvider(provider);
+		assert.equal(await models.getAuth(provider.id), undefined);
+		assert.ok(await models.getAuth(provider.id, { apiKey: "synthetic-explicit" }));
+	}
+});
+
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { credentialStore } from "./models.ts";
+
+it("Pi serializes same-slot refresh, preserves no-ops and pins explicit login and logout", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "pi-accounts-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const path = join(home, "auth.json");
+	const ap = credentialStore("ap", path);
+	const personal = credentialStore("personal", path);
+	const expired = { type: "oauth", access: "fixture", refresh: "old", expires: 1 };
+	const fresh = { ...expired, access: "new", expires: Date.now() + 600_000 };
+	const sibling = { type: "api_key", key: "sibling" };
+	await ap.modify("anthropic", async () => expired);
+	await personal.modify("anthropic", async () => sibling);
+	const updated = ap.modify("anthropic", async (old) => {
+		assert.deepEqual(old, expired);
+		await Promise.resolve();
+		return fresh;
+	});
+	const noop = ap.modify("anthropic", async (old) => {
+		assert.deepEqual(old, fresh);
+		return undefined;
+	});
+	assert.deepEqual(await Promise.all([updated, noop]), [fresh, fresh]);
+	assert.deepEqual(await personal.read("anthropic"), sibling);
+	assert.equal(await ap.read("anthropic-personal"), undefined);
+	await assert.rejects(ap.modify("anthropic-personal", async () => fresh), /provider/);
+	await personal.delete("anthropic");
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { anthropic: fresh });
+	await assert.rejects(ap.modify("anthropic", async () => {
+		writeFileSync(path, JSON.stringify({ anthropic: sibling }));
+		return fresh;
+	}), /changed during update/);
+	assert.deepEqual(await ap.read("anthropic"), sibling);
+});

@@ -25,6 +25,7 @@ test("failover trips halted Gemini provider, switches to Opus, continues turn, a
 	const authPath = join(home, "auth.json");
 	writeFileSync(authPath, JSON.stringify({ anthropic: { type: "oauth", access: "tok" }, google: { type: "api_key", key: "k" } }));
 	try {
+		change({ set: { "routing.defaultDomain": "work" } }, "test", home);
 		let now = 1_000_000;
 		let current: ModelRef = MODELS.NeonApi;
 		const switchedAll: ModelRef[] = [];
@@ -35,6 +36,7 @@ test("failover trips halted Gemini provider, switches to Opus, continues turn, a
 			home,
 			authPath,
 			now: () => now,
+			entitlements: () => ({ "work-sub": { status: "verified" } }),
 			currentModel: () => current,
 			switchAll: async (ref) => {
 				switchedAll.push(ref);
@@ -147,4 +149,61 @@ test("resolveModelChoice and HTTP switch reject unsigned-in/unknown models clear
 	} finally {
 		rmSync(home, { recursive: true, force: true });
 	}
+});
+
+test("automatic recovery checks every candidate including index zero against the selected slot and affected domains", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "log-guard-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const authPath = join(home, "auth.json");
+	const auth = { type: "api_key", key: "synthetic" };
+	writeFileSync(authPath, JSON.stringify({ anthropic: auth, google: auth }));
+	change({ set: { "threads.account": "personal", "backup.chain": ["Opus", "NeonApi"], "routing.defaultDomain": "personal" } }, "test", home);
+	assert.equal(resolveModelChoice("Opus", { home, authPath }).ok, false);
+	assert.equal(resolveModelChoice("Opus", { home, authPath, account: "ap" }).ok, true);
+	assert.equal(resolveModelChoice("anthropic/claude-opus-5-6", { home, authPath }).ok, false);
+	writeFileSync(authPath, JSON.stringify({ "anthropic-personal": auth, google: auth }));
+	assert.equal(resolveModelChoice("Opus", { home, authPath }).ok, true);
+	let verified = false;
+	const actions: string[] = [];
+	const ctrl = createFailoverController({
+		home, authPath, currentModel: () => MODELS.GPT,
+		entitlements: () => verified ? { "personal-sub": { status: "verified" }, "work-api": { status: "verified" } } : undefined,
+		switchAll: async () => { actions.push("all"); },
+		switchThread: async () => { actions.push("thread"); return false; },
+		continueThread: async () => { actions.push("continue"); },
+	});
+	const failure = { conversationId: 7, provider: "openai", detail: "401" };
+	assert.equal(await ctrl.handleRunFailure(failure), undefined);
+	verified = true;
+	assert.equal(ctrl.pickFallback("openai")?.evidence[0].effectivePayer, "personal-sub");
+	change({ set: { "routing.workThreads": [8] } }, "test", home);
+	assert.equal(await ctrl.handleRunFailure(failure), undefined);
+	assert.deepEqual(actions, []);
+	change({ set: { "backup.all": false } }, "test", home);
+	assert.equal(ctrl.pickFallback("openai", Date.now(), 8)?.alias, "NeonApi");
+	assert.equal(await ctrl.handleRunFailure(failure), undefined);
+	assert.deepEqual(actions, ["thread"], "failed switch must never resume");
+});
+
+test("without verified remote entitlement only configured loopback recovery is eligible and a failed continuation is never reported as success", async (t) => {
+	const home = mkdtempSync(join(tmpdir(), "log-loopback-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const authPath = join(home, "auth.json");
+	writeFileSync(authPath, JSON.stringify({ anthropic: { type: "api_key", key: "synthetic" } }));
+	change({ set: { "backup.chain": ["Opus", "Local"], "local.model": "fixture", "local.url": "https://example.invalid/v1" } }, "test", home);
+	const notices: string[] = [];
+	let attempted: ModelRef | undefined;
+	const ctrl = createFailoverController({
+		home, authPath, currentModel: () => MODELS.GPT,
+		switchAll: async () => {},
+		switchThread: async () => true,
+		continueThread: async (_, expected) => { attempted = expected; return false; },
+		notify: (s) => { notices.push(s); },
+	});
+	assert.equal(ctrl.pickFallback("openai"), undefined);
+	change({ set: { "local.url": "http://127.0.0.1:8080/v1" } }, "test", home);
+	assert.equal(ctrl.pickFallback("openai")?.evidence[0].entitlementStatus, "verified");
+	assert.equal(await ctrl.handleRunFailure({ conversationId: 7, provider: "openai", detail: "401" }), undefined);
+	assert.deepEqual(attempted, { provider: "local", modelId: "fixture" });
+	assert.match(notices[0], /Could not confirm continuation/);
 });

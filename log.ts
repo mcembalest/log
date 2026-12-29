@@ -415,9 +415,16 @@ const applyModelRef = async (ref: any) => {
 };
 const setModel = async (name: string) => { const r = resolveModelChoice(name, { authPath, home }); if (!r.ok) return r; await applyModelRef(r.ref); failover.resetProvider(r.ref.provider); return r; };
 const failover = createFailoverController({
-	home, authPath, currentModel: () => model, switchAll: applyModelRef,
-	switchThread: async (tid, ref) => { const c = await harness.conversation(tid, ctx).catch(() => undefined); if (!c) return false; await c.configure({ model: ref }, ctx); if (Number(tid) === Number(root.id)) model = (await root.agent(ctx)).model; return true; },
-	continueThread: async (tid) => { const c = await harness.conversation(tid, ctx).catch(() => undefined); if (c) await c.submit({ type: "continue" }, ctx); },
+	home, authPath, tree: () => workspaceTree(), currentModel: () => model, switchAll: applyModelRef,
+	switchThread: async (tid, ref) => { const c = await harness.conversation(tid as typeof root.id, ctx).catch(() => undefined); if (!c) return false; await c.configure({ model: ref }, ctx); if (Number(tid) === Number(root.id)) model = (await root.agent(ctx)).model; return true; },
+	continueThread: async (tid, expected) => {
+		const c = await harness.conversation(tid as typeof root.id, ctx);
+		if (!c) return false;
+		const actual = (await c.agent(ctx)).model;
+		if (actual?.provider !== expected.provider || actual?.modelId !== expected.modelId) return false;
+		await c.submit({ type: "continue" }, ctx);
+		return true;
+	},
 	notify: async (text) => { tellPush(text); await root.submit({ type: "input", content: text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx).catch(() => {}); },
 });
 registry.install(failover.extension());
@@ -880,7 +887,7 @@ const configApi = configRoutes({
 	sidebarAiComplete: makeSidebarAiComplete({ models, activeModel: () => model, isTripped: (p) => failover?.isTripped(p) ?? false }),
 	picks: async () => (await warmAccounts(authPath), drivers({ home, models: MODELS, model: modelName(model), neonPlan: neonPlan(home), plans: PLANS, authPath, workerReady: { ap: hasKey(AP_KEY_ITEM), personal: hasKey(PERSONAL_KEY_ITEM) }, geminiReady: { ap: hasKey(AP_GEMINI_KEY_ITEM), personal: hasKey(PERSONAL_GEMINI_KEY_ITEM) } })),
 	refuse: (set) => {
-		const m = set["threads.model"] === undefined ? undefined : resolveModelChoice(String(set["threads.model"]), { authPath, home });
+		const m = set["threads.model"] === undefined ? undefined : resolveModelChoice(String(set["threads.model"]), { authPath, home, account: set["threads.account"] as "ap" | "personal" | undefined });
 		return m && !m.ok ? m.error : notReady(set, authPath, (a) => hasKey(a === "personal" ? PERSONAL_KEY_ITEM : AP_KEY_ITEM), (a) => hasKey(a === "personal" ? PERSONAL_GEMINI_KEY_ITEM : AP_GEMINI_KEY_ITEM), home);
 	},
 	effects: async (paths) => {

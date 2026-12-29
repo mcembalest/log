@@ -1349,7 +1349,7 @@ p.fig-pins {
 <a href="#cfg-workers">Workers</a>
 <a href="#cfg-nightly">Nightly jobs</a>
 <a href="#cfg-backup">When a model is down</a>
-<a href="#cfg-routing">Account routing (shadow)</a>
+<a href="#cfg-routing">Account routing</a>
 <a href="#cfg-codemode">Codemode &amp; sub-calls</a>
 <a href="#cfg-limits">Limits and alerts</a>
 <a href="#cfg-memory">Memory</a>
@@ -1577,7 +1577,7 @@ bun log.ts</code></pre></div>
 bun server/config.ts apply my.json</code></pre></div>
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
  <h2 id="settings"><a href="#settings">Settings by group</a></h2>
- <div class="links"><a href="#cfg-activity">Global activity<span>Which rooms, threads, plugins and nightly jobs run on their own</span></a><a href="#cfg-visual">Visual identity<span>Root colors, typography, and arrangement style shared by all artifacts, live blocks, and Design Kit</span></a><a href="#cfg-threads">Threads<span>What answers you, here and in every thread</span></a><a href="#cfg-workers">Workers<span>What runs a job that doesn't say, and when the host has room for it</span></a><a href="#cfg-nightly">Nightly jobs<span>The jobs Log starts on its own each night</span></a><a href="#cfg-backup">When a model is down<span>Which model takes over, and for how long</span></a><a href="#cfg-routing">Account routing (shadow)<span>Shadow-only domain assignment for Usage and dry-run routing plans; never switches live models or runs probes</span></a><a href="#cfg-codemode">Codemode &amp; sub-calls<span>Budgets and parallelism for scripts and child models</span></a><a href="#cfg-limits">Limits and alerts<span>How much waits on you, and what counts as expensive</span></a><a href="#cfg-memory">Memory<span>What Log looks up before it answers</span></a><a href="#cfg-local">Local model<span>A model running on your own machine</span></a><a href="#cfg-backups">Backups<span>Daily local snapshots and encrypted off-machine R2 backups</span></a><a href="#cfg-wiring">Connections<span>The outside services Log is wired to</span></a><a href="#cfg-system">System<span>Plugins, ports, timezone, Rex session and deploys</span></a><a href="#cfg-places">Folders<span>Where Log's files live, relative to your home folder</span></a><a href="#cfg-organs">Organ threads<span>Which thread ID plays each organ's role (0 = unset)</span></a></div>
+ <div class="links"><a href="#cfg-activity">Global activity<span>Which rooms, threads, plugins and nightly jobs run on their own</span></a><a href="#cfg-visual">Visual identity<span>Root colors, typography, and arrangement style shared by all artifacts, live blocks, and Design Kit</span></a><a href="#cfg-threads">Threads<span>What answers you, here and in every thread</span></a><a href="#cfg-workers">Workers<span>What runs a job that doesn't say, and when the host has room for it</span></a><a href="#cfg-nightly">Nightly jobs<span>The jobs Log starts on its own each night</span></a><a href="#cfg-backup">When a model is down<span>Which model takes over, and for how long</span></a><a href="#cfg-routing">Account routing<span>Domain assignments constrain automatic recovery. Usage can also preview routing decisions.</span></a><a href="#cfg-codemode">Codemode &amp; sub-calls<span>Budgets and parallelism for scripts and child models</span></a><a href="#cfg-limits">Limits and alerts<span>How much waits on you, and what counts as expensive</span></a><a href="#cfg-memory">Memory<span>What Log looks up before it answers</span></a><a href="#cfg-local">Local model<span>A model running on your own machine</span></a><a href="#cfg-backups">Backups<span>Daily local snapshots and encrypted off-machine R2 backups</span></a><a href="#cfg-wiring">Connections<span>The outside services Log is wired to</span></a><a href="#cfg-system">System<span>Plugins, ports, timezone, Rex session and deploys</span></a><a href="#cfg-places">Folders<span>Where Log's files live, relative to your home folder</span></a><a href="#cfg-organs">Organ threads<span>Which thread ID plays each organ's role (0 = unset)</span></a></div>
  <footer><a href="#models"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Models and workers</a>
  <a class="next" href="#cfg-activity">Global activity<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="cfg-activity" data-file="server/config.ts" hidden>
@@ -2024,13 +2024,13 @@ bun server/config.ts apply my.json</code></pre></div>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">When a model is down</h1>
  <p class="lead">Which model takes over, and for how long</p><article>
    <h2 id="backup.on"><a href="#backup.on">backup.on</a></h2>
-   <p>When a provider refuses (no credit, signed out), threads move to the next model and finish the turn.</p>
+   <p>On a provider halt, switch only to a verified backup allowed for the affected threads. Otherwise pause and notify.</p>
    <div class="meta">Type <code>switch</code> Default <code>true</code></div>
 
    </article>
 <article>
    <h2 id="backup.chain"><a href="#backup.chain">backup.chain</a></h2>
-   <p>Tried from the top; one that isn't signed in is skipped.</p>
+   <p>Tried in order. A sign-in alone cannot verify the payer. Without remote verification only a configured loopback Local model qualifies.</p>
    <div class="meta">Type <code>list</code> Default <code>[&quot;NeonApi&quot;,&quot;Opus&quot;,&quot;Fable&quot;,&quot;Neon&quot;,&quot;GPT&quot;,&quot;Local&quot;]</code></div>
    <div class="meta">Options <code>Opus</code> <code>Fable</code> <code>NeonApi</code> <code>Neon</code> <code>GPT</code> <code>Local</code></div>
    </article>
@@ -2059,10 +2059,10 @@ bun server/config.ts apply my.json</code></pre></div>
 
    </article>
  <footer><a href="#cfg-nightly"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Nightly jobs</a>
- <a class="next" href="#cfg-routing">Account routing (shadow)<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
+ <a class="next" href="#cfg-routing">Account routing<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="cfg-routing" data-file="server/config.ts" hidden>
- <div class="eyebrow">Configuration</div><h1 tabindex="-1">Account routing (shadow)</h1>
- <p class="lead">Shadow-only domain assignment for Usage and dry-run routing plans; never switches live models or runs probes</p><article>
+ <div class="eyebrow">Configuration</div><h1 tabindex="-1">Account routing</h1>
+ <p class="lead">Domain assignments constrain automatic recovery. Usage can also preview routing decisions.</p><article>
    <h2 id="routing.mode"><a href="#routing.mode">routing.mode</a></h2>
    <p>Evaluates domain and billing plans passively in Usage without switching live models or sending probes.</p>
    <div class="meta">Type <code>choice</code> Default <code>&quot;shadow&quot;</code></div>
@@ -2186,7 +2186,7 @@ bun server/config.ts apply my.json</code></pre></div>
    <div class="meta">Type <code>number</code> Default <code>200000</code></div>
 
    </article>
- <footer><a href="#cfg-routing"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Account routing (shadow)</a>
+ <footer><a href="#cfg-routing"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Account routing</a>
  <a class="next" href="#cfg-limits">Limits and alerts<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="cfg-limits" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Limits and alerts</h1>
@@ -3122,13 +3122,13 @@ GET /api/artifacts/&lt;id&gt;/context (a thread). Read-only.
 nightly jobs run on. Each option is one model, whose account pays (AP or Personal, with the email), and how (plan or
 key, through which harness), read here and sent to the UI as finished phrases with the settings it stands for (<code>set</code>,
 server/config.ts), which choosing it changes together.</p>
-  <details><summary>Exports (14)</summary><code>PERSONAL_CLAUDE_DIR</code> <code>PERSONAL_CLAUDE_JSON</code> <code>WORKER_MODELS</code> <code>WORKER_HARNESS</code> <code>isGeminiWorkerModel</code> <code>geminiWorkerModelId</code> <code>workerSelection</code> <code>piPayer</code> <code>signedIn</code> <code>claudeCodePayer</code> <code>warmAccounts</code> <code>orgBadge</code> <code>drivers</code> <code>notReady</code></details>
+  <details><summary>Exports (15)</summary><code>PERSONAL_CLAUDE_DIR</code> <code>PERSONAL_CLAUDE_JSON</code> <code>WORKER_MODELS</code> <code>WORKER_HARNESS</code> <code>isGeminiWorkerModel</code> <code>geminiWorkerModelId</code> <code>workerSelection</code> <code>piPayer</code> <code>signedIn</code> <code>claudeCodePayer</code> <code>warmAccounts</code> <code>orgBadge</code> <code>drivers</code> <code>workerAccountConflict</code> <code>notReady</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/harness/drivers.ts">View source</a></article>
 <article>
   <h2 id="harness/failover.ts"><a href="#harness/failover.ts">harness/failover.ts</a></h2>
   <p>Multi-provider health, holiday failover, and zero-friction switching (Pi Durable 1.11 GenerationTask onRunEnd).
 When a provider hits a fatal auth/quota/billing halt (e.g. AP's Gemini key halting date – date), this trips
-a persistent circuit breaker, switches to the first healthy signed-in fallback (e.g. Opus), continues the
+a persistent circuit breaker, switches to the first verified, authorized and signed-in fallback, continues the
 interrupted turn automatically, and notifies the user once instead of failing silently.</p>
   <details><summary>Exports (8)</summary><code>ProviderHealthEntry</code> <code>FailoverPolicy</code> <code>isProviderHaltError</code> <code>ResolvedModel</code> <code>resolveModelChoice</code> <code>FailoverSwitchEvent</code> <code>FailoverControllerOptions</code> <code>createFailoverController</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/harness/failover.ts">View source</a></article>

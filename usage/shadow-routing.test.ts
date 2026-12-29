@@ -543,6 +543,7 @@ test("createOverview refuses to promise $0 cash when paidContinuation and scoped
 		const goog = ov.payers.find((p: any) => p.id === "google-api");
 		// Without verified paidContinuation=off and fresh scoped auth provenance, Anthropic plan row CANNOT promise $0 cash
 		assert.equal(anth?.fundingCategory, "plan_included");
+		assert.notEqual(anth?.entitlementStatus, "verified");
 		assert.equal(anth?.paidContinuation, "unknown");
 		assert.equal(anth?.authFreshness, "unknown");
 		assert.equal(anth?.netCashUsd, "unknown");
@@ -607,6 +608,7 @@ test("shadow failover rejects mixed work/personal switchAll, falling back per-th
 	assert.equal(workDecision.effectiveScope, "thread");
 	assert.equal(workDecision.selectedModelId, "Opus");
 	assert.equal(workDecision.selectedPayerId, "work-sub");
+	assert.equal(workDecision.selectedEntitlementStatus, "verified");
 	assert.equal(workDecision.selectedAccountId, "work");
 	assert.equal(workDecision.selectedHealthKey, "anthropic:work");
 
@@ -630,6 +632,7 @@ test("shadow failover rejects mixed work/personal switchAll, falling back per-th
 	assert.equal(personalDecision.effectiveScope, "none");
 	assert.equal(personalDecision.selectedModelId, null);
 	assert.equal(personalDecision.selectedPayerId, null);
+	assert.equal(personalDecision.selectedEntitlementStatus, null);
 	assert.ok(personalDecision.blockReasons.length > 0);
 	assert.equal(liveSwitchAllCalls, 0);
 	assert.equal(liveSwitchThreadCalls, 0);
@@ -795,4 +798,12 @@ test("immutable shadow attempt receipts cover threads, nested llm_query calls, a
 
 	// (d) routing.mode stays strictly "off" | "shadow" and liveSwitchingEnabled remains false.
 	assert.throws(() => checked("routing.mode", "live"), /one of off, shadow/);
+});
+
+test("attempt evidence distinguishes declared primary, rejected recovery and verified recovery", () => {
+	const request = { domainId: "work" as const, switchAll: false, chain: ["Opus"], providerAccounts: { anthropic: "work" } };
+	assert.equal(evaluateShadowFailoverDecision(request).selectedEntitlementStatus, "declared");
+	const recovery = { ...request, failedProvider: "google" };
+	assert.equal(evaluateShadowFailoverDecision(recovery).selectedEntitlementStatus, null);
+	assert.equal(evaluateShadowFailoverDecision({ ...recovery, entitlements: { "work-sub": { status: "verified" } } }).selectedEntitlementStatus, "verified");
 });

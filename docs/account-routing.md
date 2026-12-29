@@ -1,6 +1,6 @@
 # Account-aware routing
 
-Dry-run planner: `harness/account-routing.ts`. No config, auth store, Keychain, clock or network reads; no writes or probes. Not in the execution path.
+The planner in `harness/account-routing.ts` reads no credentials and makes no network calls. Usage reports its decisions and automatic recovery checks them before switching.
 
 ## The six axes
 
@@ -200,26 +200,30 @@ returns `{ promote, recommendedMode: "shadow" | "active", checks, counts }`. The
 `quotaPressureFromPlanStates(plans)` turns `usage/quota.ts` `planStates()` output into a `QuotaPressureEntry` map:
 `claude` → `anthropic` and `ai-pro` → `agy`, only for values starting with `capped`.
 
-## Integration seams (non-invasive, for sequential review)
+## Automatic recovery and credentials
 
-None of these are wired yet. Each one is a read-only call site.
+The controller in `harness/failover.ts` sets `fallbackOnly` because every candidate after a halt is a
+replacement, including the first entry of `backup.chain`. It checks the configured Claude account and
+the affected domains before selecting a signed-in candidate. A fleet switch includes the default domain
+and both sets of overrides. A single-thread switch resolves thread and room policy and holds on conflicts.
+A failed switch never continues the turn.
 
-- **`harness/drivers.ts`**: annotate `drivers()` options with `planRoute(...).candidates`, matching routes by
-  `<alias>:<account>` and `worker:<id>:<account>`. Have `notReady()` consult `requested_payer_not_authorized`, and
-  pass `providerAccountsForSelection("thread", anthropicAccount())` so `threads.account` stays Anthropic-only.
-- **`harness/failover.ts`**: before `pickFallback()` switches, run `guardFailoverChain` over `backup.chain` with
-  `switchAll: backup.all`, `runtime.health = readHealthMap()` and `runtime.failover = readPolicy()`. Take only an
-  `allowed` hop. The circuit breaker and health store don't change.
-- **`workers/capacity.ts`**: `hostCapacity(home)` gives `runtime.hosts.local` and `readQuotaPressure(home)` gives
-  `runtime.quotas`. `admissionBlockers()` and `claimWaiting` stay the admission gate.
-- **`usage/quota.ts`**: `quotaPressureFromPlanStates(quotaReport(...).plans)` feeds quota pressure. The telemetry token
-  sums and `NEON_KEY_PRICES` feed `ObservedExecution.tokens` / `prices`, which become a valuation only, never a
-  balance.
-- **`server/config.ts`**: `threads.*`, `workers.*` and `backup.chain` / `backup.all` map onto `RouteRequest` and
-  `FailoverChainRequest`. Future `routing.*` paths could hold domain policies and the shadow/active mode chosen by the
-  evidence gate.
+The controller accepts trusted payer observations through `entitlements`. Production supplies none today.
+Consequently automatic recovery can only choose a configured IP-loopback Local endpoint. If none is available,
+the controller reports a hold. Explicit model choices remain available. The Usage shadow setting controls
+reporting independently of this safety check.
 
-## Not in this increment
+Pi resolves Anthropic through the selected account slot and its matching Keychain item. The Anthropic
+and Google thread adapters decline ambient credentials if their slot is empty. Changing the Claude account
+does not change the Google payer. A provider quota window cannot verify the entitlement of a specific payer.
+A selected entitlement describes the plan. Only an observed execution can establish what actually ran.
 
-No live wiring, no new scheduler, no new credential store, no persistence of plans or shadow records, no
-entitlement or balance verification (both arrive only as runtime observations).
+The login command pins the named Claude slot even when the active thread uses the other account.
+Concurrent refreshes preserve the latest slot on a no-op. A failed switch or unconfirmed continuation
+does not count as a successful recovery. Implicit nested calls and sidebar AI pause when their active
+model is unavailable. Explicit nested model choices still work.
+
+Agent jobs require a recorded account. An observed contradictory Claude organization blocks launch
+where that evidence is available. The cache is process-local and does not establish identity in every
+child process. AP Claude and Gemini launches and resumes require the selected credential. Personal
+interactive Claude uses its dedicated configuration directory. Shell jobs keep their existing environment.

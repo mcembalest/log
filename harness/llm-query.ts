@@ -40,7 +40,6 @@ export const liveSys2Streams = new Map<string, LiveSys2Stream>();
 
 const REASONING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh"] as const;
 const REASONING_LEVELS = new Set<string>(["off", "none", "minimal", "low", "medium", "high", "xhigh"]);
-const PREFERRED_FALLBACK_ORDER = ["Fable", "Opus", "NeonApi", "GPT", "Local"] as const;
 
 const EXTRA_MODEL_ALIASES: Record<string, { provider: string; id: string }> = {
 	neon: { provider: "google", id: "gemini-4-neon" },
@@ -93,7 +92,7 @@ const LlmQueryParams = obj(
 		model: opt(
 			unknown({
 				description:
-					"Chat model: alias ('Opus', 'Sonnet', 'Haiku', 'Fable', 'Neon', 'NeonApi', 'Helium', 'GPT', 'Local'), 'provider/id', bare id, or { provider, id }. Defaults to thread's active model (skipping tripped providers).",
+					"Chat model: alias ('Opus', 'Sonnet', 'Haiku', 'Fable', 'Neon', 'NeonApi', 'Helium', 'GPT', 'Local'), 'provider/id', bare id, or { provider, id }. Defaults to the active thread model. If unavailable, choose explicitly.",
 			}),
 		),
 		reasoning: opt(str({ description: "Reasoning effort: off | minimal | low | medium | high | xhigh (clamped safely to each model's minimum supported level, e.g. 'low' on gemini-4-neon)." })),
@@ -397,20 +396,10 @@ export const resolveChatModel = async (
 		return resolved;
 	}
 
-	// Default model: conversation's active model (if direct pi-ai chat & healthy), else first healthy in fallback order.
-	if (opts.threadModel?.provider && opts.threadModel?.modelId && !isTripped(opts.threadModel.provider)) {
-		const active = models.getModelOfType("chat", opts.threadModel.provider, opts.threadModel.modelId);
-		if (active && available.some((m) => m.provider === active.provider && m.id === active.id)) return active;
-	}
-	for (const alias of PREFERRED_FALLBACK_ORDER) {
-		const ref = lookupAlias(alias);
-		if (!ref || isTripped(ref.provider)) continue;
-		const found = healthy.find((m) => m.provider === ref.provider && m.id === ref.id);
-		if (found) return found;
-	}
-	if (healthy.length > 0) return healthy[0];
-	if (available.length > 0) return available[0];
-	throw new Error("llm_query: no configured chat models available.");
+	// An implicit nested call must not change payers when the active model is unavailable.
+	const active = healthy.find((m) => m.provider === opts.threadModel?.provider && m.id === opts.threadModel?.modelId);
+	if (active) return active;
+	throw new Error(`llm_query: active model unavailable or halted. Select a model explicitly. ${hint()}`);
 };
 
 const flattenContent = (content: unknown): { text: string; images: ImageContent[] } => {

@@ -1,14 +1,17 @@
 // Multi-provider health, holiday failover, and zero-friction switching (Pi Durable 1.11 GenerationTask onRunEnd).
 // When a provider hits a fatal auth/quota/billing halt (e.g. AP's Gemini key halting Dec 23 – Jan 1), this trips
-// a persistent circuit breaker, switches to the first healthy signed-in fallback (e.g. Opus), continues the
+// a persistent circuit breaker, switches to the first verified, authorized and signed-in fallback, continues the
 // interrupted turn automatically, and notifies the user once instead of failing silently.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { defineExtension, GenerationTask, hook, type Extension } from "@earendil-works/pi-durable";
 import { conf } from "../server/config.ts";
 import { get, set } from "../server/state.ts";
+import { readShadowDomainConfig, resolveThreadDomain } from "../usage/shadow-routing.ts";
+import type { WorkspaceTree } from "../server/activity.ts";
+import { buildDefaultRegistrySnapshot, guardFailoverChain, providerAccountsForSelection, type FailoverHopDomain, type RuntimeState } from "./account-routing.ts";
 import { signedIn } from "./drivers.ts";
 import { LOCAL_PROVIDER_ID, localModelRef, readLocalConfig } from "./local.ts";
-import { authPath as defaultAuthPath, modelName, MODELS, type ModelRef } from "./models.ts";
+import { authPath as defaultAuthPath, anthropicAccount, threadAuthSlot, ANTHROPIC_PERSONAL_KEY, type AnthropicAccount, modelName, MODELS, type ModelRef } from "./models.ts";
 
 export type ProviderHealthEntry = {
 	status: "healthy" | "tripped";
@@ -65,7 +68,7 @@ export type ResolvedModel =
 
 export const resolveModelChoice = (
 	spec: string,
-	{ authPath = defaultAuthPath, home }: { authPath?: string; home?: string } = {},
+	{ authPath = defaultAuthPath, home, account }: { authPath?: string; home?: string; account?: AnthropicAccount } = {},
 ): ResolvedModel => {
 	const s = String(spec ?? "").trim();
 	if (!s) return { ok: false, error: "model name is required" };
@@ -76,15 +79,16 @@ export const resolveModelChoice = (
 	}
 	if (Object.hasOwn(MODELS, s)) {
 		const ref = MODELS[s as keyof typeof MODELS];
-		if (ref.provider !== "agy" && !signedIn(authPath, ref.provider, home)) {
+		if (ref.provider !== "agy" && !signedIn(authPath, threadAuthSlot(ref.provider, home, account), home)) {
 			return { ok: false, error: `provider '${ref.provider}' (${s}) is not signed in` };
 		}
 		return { ok: true, alias: s, ref };
 	}
 	const slash = s.indexOf("/");
 	if (slash > 0) {
+		if (s.slice(0, slash) === ANTHROPIC_PERSONAL_KEY) return { ok: false, error: "Select the Claude account separately" };
 		const ref: ModelRef = { provider: s.slice(0, slash), modelId: s.slice(slash + 1) };
-		if (ref.provider !== "agy" && !signedIn(authPath, ref.provider, home)) {
+		if (ref.provider !== "agy" && !signedIn(authPath, threadAuthSlot(ref.provider, home, account), home)) {
 			return { ok: false, error: `provider '${ref.provider}' is not signed in` };
 		}
 		return { ok: true, alias: modelName(ref) || s, ref };
@@ -94,20 +98,23 @@ export const resolveModelChoice = (
 
 export type FailoverSwitchEvent = {
 	fromProvider: string;
-	to: { alias: string; ref: ModelRef };
+	to: { alias: string; ref: ModelRef; evidence: FailoverHopDomain[] };
 	scope: "all" | "thread";
 	threadId: number;
 	reason: string;
 };
 
 export type FailoverControllerOptions = {
+	tree?: () => WorkspaceTree;
+	/** Trusted payer-specific observations only. Sign-in and provider quota are not evidence. */
+	entitlements?: () => RuntimeState["entitlements"];
 	home?: string;
 	authPath?: string;
 	now?: () => number;
 	currentModel: () => ModelRef | undefined;
 	switchAll: (ref: ModelRef) => Promise<void>;
 	switchThread: (threadId: number, ref: ModelRef) => Promise<boolean>;
-	continueThread: (threadId: number) => Promise<void>;
+	continueThread: (threadId: number, expected: ModelRef) => Promise<void | boolean>;
 	notify?: (text: string) => void | Promise<void>;
 };
 
@@ -178,16 +185,38 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 		writeHealthMap(map);
 	};
 
-	const pickFallback = (failedProvider: string, at = clock()): { alias: string; ref: ModelRef } | undefined => {
-		const policy = readPolicy();
-		for (const candidate of policy.chain) {
-			const resolved = resolveModelChoice(candidate, { authPath, home });
-			if (!resolved.ok) continue;
-			if (resolved.ref.provider === failedProvider) continue;
-			if (isTripped(resolved.ref.provider, at)) continue;
-			return { alias: resolved.alias, ref: resolved.ref };
+	const pickFallback = (failedProvider: string, at = clock(), conversationId?: number, policy = readPolicy()) => {
+		const cfg = readShadowDomainConfig(home);
+		const domains = new Set<string>();
+		if (policy.switchAll) {
+			// Conservative superset, including new threads and configured overrides.
+			domains.add(cfg.defaultDomain);
+			if (cfg.workRooms.length || cfg.workThreads.length) domains.add("work");
+			if (cfg.personalRooms.length || cfg.personalThreads.length) domains.add("personal");
+		} else {
+			if (!conversationId || !Number.isSafeInteger(conversationId)) return;
+			const tree = cfg.workRooms.length || cfg.personalRooms.length ? opts.tree?.() : undefined;
+			if (!tree && (cfg.workRooms.length || cfg.personalRooms.length)) return;
+			const domain = resolveThreadDomain(conversationId, cfg, tree);
+			if (domain.conflict) return;
+			domains.add(domain.domainId);
 		}
-		return undefined;
+		const guard = guardFailoverChain(buildDefaultRegistrySnapshot(), {
+			chain: policy.chain, fallbackOnly: true, role: "thread",
+			switchAll: policy.switchAll, domainIds: [...domains],
+			providerAccounts: providerAccountsForSelection("thread", anthropicAccount(home)),
+		}, { now: at, entitlements: opts.entitlements?.(), health: readHealthMap(), failover: policy });
+		for (const hop of guard.hops) {
+			if (!hop.allowed) continue;
+			const resolved = resolveModelChoice(hop.modelId, { authPath, home });
+			if (!resolved.ok || resolved.ref.provider === failedProvider || isTripped(resolved.ref.provider, at)) continue;
+			// Local is registry-verified only for owned hardware, not arbitrary compatible remote APIs.
+			if (resolved.ref.provider === LOCAL_PROVIDER_ID) {
+				const url = URL.parse(conf("local.url", home));
+				if (!url || !["http:", "https:"].includes(url.protocol) || !["127.0.0.1", "[::1]"].includes(url.hostname)) continue;
+			}
+			return { alias: resolved.alias, ref: resolved.ref, evidence: hop.domains };
+		}
 	};
 
 	const handleRunFailure = async ({
@@ -213,10 +242,10 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 		if (!failedProvider) return undefined;
 
 		recordFailure(failedProvider, String(detail ?? reason ?? "provider halt"), at);
-		const target = pickFallback(failedProvider, at);
+		const target = pickFallback(failedProvider, at, conversationId, policy);
 		const canNotify = (p: string) => !lastNotifyByProvider.has(p) || at - lastNotifyByProvider.get(p)! > policy.cooldownMs;
 		if (!target) {
-			const msg = `[event · provider halt] ${failedProvider} halted (${String(detail ?? reason).slice(0, 140)}), and no healthy signed-in fallback is available.`;
+			const msg = `[event · provider halt] ${failedProvider} halted (${String(detail ?? reason).slice(0, 140)}), and no verified, domain-authorized, healthy signed-in fallback is available.`;
 			if (canNotify(failedProvider)) {
 				lastNotifyByProvider.set(failedProvider, at);
 				await opts.notify?.(msg);
@@ -227,17 +256,22 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 		lastFailoverByConv.set(conversationId, at);
 		const scope: "all" | "thread" = policy.switchAll ? "all" : "thread";
 		if (scope === "all") await opts.switchAll(target.ref);
-		else await opts.switchThread(conversationId, target.ref);
+		else if (!await opts.switchThread(conversationId, target.ref)) return undefined;
 
-		await opts.continueThread(conversationId).catch((e: unknown) => {
-			console.error(`failover: continue thread ${conversationId} failed:`, e instanceof Error ? e.message : String(e));
-		});
+		const continued = await opts.continueThread(conversationId, target.ref).catch(() => false);
+		if (continued === false) {
+			if (canNotify(failedProvider)) {
+				lastNotifyByProvider.set(failedProvider, at);
+				await opts.notify?.(`[event · provider halt] Could not confirm continuation of thread ${conversationId} on ${target.alias}. Check the thread before retrying.`);
+			}
+			return undefined;
+		}
 
 		if (canNotify(failedProvider)) {
 			lastNotifyByProvider.set(failedProvider, at);
 			const shortErr = String(detail ?? reason ?? "provider halt").replace(/\s+/g, " ").slice(0, 140);
 			await opts.notify?.(
-				`[event · provider failover] ${failedProvider} halted (${shortErr}); switched ${scope === "all" ? "all threads" : `thread ${conversationId}`} to ${target.alias} (${target.ref.provider}/${target.ref.modelId}) and continued the turn. Reset at POST /api/providers/reset.`,
+				`[event · provider failover] ${failedProvider} halted (${shortErr}); submitted continuation of thread ${conversationId} on ${target.alias} (${target.ref.provider}/${target.ref.modelId}). Reset at POST /api/providers/reset.`,
 			);
 		}
 		return { fromProvider: failedProvider, to: target, scope, threadId: conversationId, reason: String(detail ?? reason ?? "") };
@@ -260,7 +294,7 @@ export const createFailoverController = (opts: FailoverControllerOptions) => {
 			return {
 				id,
 				aliases,
-				signedIn: id === "agy" ? true : signedIn(authPath, id, home),
+				signedIn: id === "agy" ? true : signedIn(authPath, threadAuthSlot(id, home), home),
 				status: tripped ? ("tripped" as const) : ("healthy" as const),
 				...(tripped && h?.reason ? { reason: h.reason } : {}),
 				...(tripped && h?.trippedAt ? { trippedAt: h.trippedAt } : {}),
