@@ -1333,7 +1333,7 @@ return { draft, escalated };</code></pre></div><div class="fig-pane-diagram" dat
 <section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code>: 138 settings</p>
+ <p class="lead"><code>config.json</code>: 146 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -1481,6 +1481,30 @@ bun server/config.ts apply my.json</code></pre></div>
 
    </article>
 <article>
+   <h2 id="visual.light.provider.gemini"><a href="#visual.light.provider.gemini">visual.light.provider.gemini</a></h2>
+   <p>Light model-provider color --provider-gemini (empty uses preset blue).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.provider.anthropic"><a href="#visual.light.provider.anthropic">visual.light.provider.anthropic</a></h2>
+   <p>Light model-provider color --provider-anthropic (empty uses preset orange).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.provider.openai"><a href="#visual.light.provider.openai">visual.light.provider.openai</a></h2>
+   <p>Light model-provider color --provider-openai (empty uses preset green).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.light.provider.local"><a href="#visual.light.provider.local">visual.light.provider.local</a></h2>
+   <p>Light model-provider color --provider-local (empty uses preset violet).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
    <h2 id="visual.dark.surface"><a href="#visual.dark.surface">visual.dark.surface</a></h2>
    <p>Dark page background color (empty uses preset).</p>
    <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
@@ -1525,6 +1549,30 @@ bun server/config.ts apply my.json</code></pre></div>
 <article>
    <h2 id="visual.dark.viz"><a href="#visual.dark.viz">visual.dark.viz</a></h2>
    <p>Comma-separated dark chart colors --viz-1..7 (empty uses preset).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.provider.gemini"><a href="#visual.dark.provider.gemini">visual.dark.provider.gemini</a></h2>
+   <p>Dark model-provider color --provider-gemini (empty uses preset blue).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.provider.anthropic"><a href="#visual.dark.provider.anthropic">visual.dark.provider.anthropic</a></h2>
+   <p>Dark model-provider color --provider-anthropic (empty uses preset orange).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.provider.openai"><a href="#visual.dark.provider.openai">visual.dark.provider.openai</a></h2>
+   <p>Dark model-provider color --provider-openai (empty uses preset green).</p>
+   <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
+
+   </article>
+<article>
+   <h2 id="visual.dark.provider.local"><a href="#visual.dark.provider.local">visual.dark.provider.local</a></h2>
+   <p>Dark model-provider color --provider-local (empty uses preset violet).</p>
    <div class="meta">Type <code>text</code> Default <code>&quot;&quot;</code></div>
 
    </article>

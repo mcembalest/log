@@ -148,6 +148,10 @@ const VISUAL_SUFFIXES = [
 	"light.accent",
 	"light.alert",
 	"light.viz",
+	"light.provider.gemini",
+	"light.provider.anthropic",
+	"light.provider.openai",
+	"light.provider.local",
 	"dark.surface",
 	"dark.surface2",
 	"dark.fg",
@@ -156,6 +160,10 @@ const VISUAL_SUFFIXES = [
 	"dark.accent",
 	"dark.alert",
 	"dark.viz",
+	"dark.provider.gemini",
+	"dark.provider.anthropic",
+	"dark.provider.openai",
+	"dark.provider.local",
 ] as const;
 
 const readVisualConfig = (home: string, defaultScheme?: string): Record<string, unknown> => {

@@ -13,6 +13,7 @@ import {
   schemeRankAlias,
   schemeRankLabel,
   schemeToJson,
+  type ProviderColorKey,
   type VisualDensity,
   type VisualFonts,
   type VisualIdentity,
@@ -51,6 +52,10 @@ const VISUAL_OVERRIDE_KEYS = [
   "visual.light.accent",
   "visual.light.alert",
   "visual.light.viz",
+  "visual.light.provider.gemini",
+  "visual.light.provider.anthropic",
+  "visual.light.provider.openai",
+  "visual.light.provider.local",
   "visual.dark.surface",
   "visual.dark.surface2",
   "visual.dark.fg",
@@ -59,6 +64,10 @@ const VISUAL_OVERRIDE_KEYS = [
   "visual.dark.accent",
   "visual.dark.alert",
   "visual.dark.viz",
+  "visual.dark.provider.gemini",
+  "visual.dark.provider.anthropic",
+  "visual.dark.provider.openai",
+  "visual.dark.provider.local",
 ] as const
 const NOT_OVERRIDES = new Set(["visual.preset", "visual.schemes"])
 
@@ -71,6 +80,13 @@ const COLOR_SLOTS: { key: ColorSlot; label: string }[] = [
   { key: "border", label: "Rule" },
   { key: "accent", label: "Accent" },
   { key: "alert", label: "Alert" },
+]
+
+const PROVIDER_SLOTS: { key: ProviderColorKey; label: string }[] = [
+  { key: "gemini", label: "Gemini" },
+  { key: "anthropic", label: "Anthropic" },
+  { key: "openai", label: "OpenAI" },
+  { key: "local", label: "Local" },
 ]
 
 const SOURCE_TAG: Record<string, string> = { instance: "Instance", config: "Custom", builtin: "Built-in" }
@@ -258,6 +274,12 @@ export function VisualIdentityStudio() {
     next[idx] = value
     editField(`visual.${mode}.viz`, next.join(","), (s) => ({ ...s, [mode]: { ...s[mode], viz: next } }))
   }
+
+  const updateProvider = (slot: ProviderColorKey, value: string) =>
+    editField(`visual.${mode}.provider.${slot}`, value.trim() || null, (s) => ({
+      ...s,
+      [mode]: { ...s[mode], providers: { ...s[mode].providers, [slot]: value } },
+    }))
 
   const updateFont = (slot: keyof VisualFonts, value: string) =>
     editField(`visual.font.${slot}`, value, (s) => ({ ...s, fonts: { ...s.fonts, [slot]: value } }))
@@ -631,6 +653,36 @@ export function VisualIdentityStudio() {
                 ))}
               </div>
             </div>
+
+            {/* Model provider swatches */}
+            <div className="flex flex-col gap-1">
+              <span className="text-[10px] text-muted-foreground">Model providers (--provider-*)</span>
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                {PROVIDER_SLOTS.map(({ key, label }) => {
+                  const val = palette.providers[key]
+                  return (
+                    <label
+                      key={key}
+                      className="flex items-center gap-1.5 rounded border border-border/60 px-1.5 py-1"
+                      title={`--provider-${key}: ${val}`}
+                    >
+                      <input
+                        type="color"
+                        aria-label={`${mode} provider ${label}`}
+                        value={toPickerHex(val)}
+                        disabled={busy}
+                        onChange={(e) => updateProvider(key, e.target.value)}
+                        className="size-4 shrink-0 cursor-pointer border-0 bg-transparent p-0"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[10px] leading-tight text-muted-foreground">{label}</span>
+                        <span className="block truncate font-mono text-[10px]">{val}</span>
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -706,6 +758,33 @@ export function VisualIdentityStudio() {
                 Q4
               </text>
             </svg>
+
+            {/* Model provider tokens preview */}
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "10px",
+                fontSize: "10px",
+                fontFamily: "var(--font-mono)",
+                color: "var(--muted)",
+              }}
+            >
+              {PROVIDER_SLOTS.map(({ key, label }) => (
+                <span key={key} style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                  <span
+                    style={{
+                      width: "8px",
+                      height: "8px",
+                      borderRadius: "2px",
+                      background: `var(--provider-${key})`,
+                      display: "inline-block",
+                    }}
+                  />
+                  {label}
+                </span>
+              ))}
+            </div>
 
             {/* Tabular editorial table */}
             <table style={{ fontSize: "0.82em" }}>

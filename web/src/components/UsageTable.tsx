@@ -261,6 +261,16 @@ function ShadowRoutingStrip({ shadow }: { shadow: ShadowRoutingSnapshot }) {
   )
 }
 
+const providerDotClass = (id: string): string => {
+  if (id === "agy-pro") return "bg-provider-gemini-alt"
+  if (id.startsWith("google-") || id.startsWith("agy-")) return "bg-provider-gemini"
+  if (id.startsWith("anthropic-cc")) return "bg-provider-anthropic-alt"
+  if (id.startsWith("anthropic-")) return "bg-provider-anthropic"
+  if (id.startsWith("openai")) return "bg-provider-openai"
+  if (id.startsWith("local")) return "bg-provider-local"
+  return "bg-muted-foreground/50"
+}
+
 export function UsageTable({ payers, dayName, shadow }: { payers: PayerRow[]; dayName: string; shadow?: ShadowRoutingSnapshot }) {
   if (!payers.length && !shadow) return null
   return (
@@ -293,7 +303,10 @@ export function UsageTable({ payers, dayName, shadow }: { payers: PayerRow[]; da
                   className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2.5 sm:grid-cols-[minmax(0,1.65fr)_9.5rem_3.5rem_5.25rem_minmax(0,1.35fr)_6rem]"
                 >
                   <div className="flex min-w-0 flex-col">
-                    <span className="truncate font-medium text-foreground">{p.label}</span>
+                    <span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground">
+                      <span className={cn("size-2 shrink-0 rounded-xs", providerDotClass(p.id))} aria-hidden="true" />
+                      <span className="truncate">{p.label}</span>
+                    </span>
                     <span className="truncate text-meta text-muted-foreground">
                       {p.model} · {p.harness} · {detail}
                     </span>

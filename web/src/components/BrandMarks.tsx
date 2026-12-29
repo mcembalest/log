@@ -44,7 +44,7 @@ function MarkGlyph({
     return (
       <path
         fill="none"
-        stroke={mono ? "currentColor" : "#D97757"}
+        stroke={mono ? "currentColor" : "var(--provider-anthropic, #D97757)"}
         strokeWidth={2}
         strokeLinecap="round"
         d={CLAUDE_PATH}
