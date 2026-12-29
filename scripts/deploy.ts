@@ -56,11 +56,11 @@ export {
 	runCanary,
 	verifyLiveRelease,
 };
+import { clientManifest } from "./client-manifest.ts";
 import {
 	checkDbSchema,
 	type ClientManifest,
 	type DepsManifest,
-	hashTree,
 	type PatchDigest,
 	readActiveSettings,
 	readReleaseManifest,
@@ -342,34 +342,7 @@ const verifyAndBuildClient = (stage: string): ClientManifest => {
 	if (r.status !== 0 || r.error) {
 		throw new Error(`frontend build failed: ${String(r.error ?? (r.stderr || r.stdout)).trim().split("\n").slice(-10).join("\n")}`);
 	}
-	const distDir = join(webDir, "dist");
-	const runtimeDir = join(webDir, "dist-runtime");
-	const indexPath = join(distDir, "index.html");
-	if (!existsSync(indexPath)) throw new Error("frontend build produced no web/dist/index.html");
-	const html = readFileSync(indexPath, "utf8");
-	const buildId = html.match(/assets\/(index-[^"]+\.js)/)?.[1];
-	if (!buildId) throw new Error("web/dist/index.html does not reference assets/index-*.js");
-	const assetsDir = join(distDir, "assets");
-	if (!existsSync(join(assetsDir, buildId))) throw new Error(`referenced client entry assets/${buildId} missing from web/dist`);
-	const assetCount = existsSync(assetsDir) ? readdirSync(assetsDir).filter((n) => !n.startsWith(".")).length : 0;
-	const minAssets = Number(process.env.LOG_MIN_CLIENT_ASSETS) || 5;
-	if (assetCount < minAssets) throw new Error(`frontend build produced only ${assetCount} assets in web/dist/assets (min ${minAssets})`);
-	if (!existsSync(runtimeDir)) throw new Error("frontend build produced no web/dist-runtime");
-	const distTree = hashTree(distDir);
-	const runtimeTree = hashTree(runtimeDir);
-	if (runtimeTree.count === 0) throw new Error("frontend build produced empty web/dist-runtime");
-	const runtimeProbe = runtimeTree.files.includes("ui.js")
-		? "ui.js"
-		: runtimeTree.files.find((f) => f.endsWith(".js")) ?? runtimeTree.files[0];
-	return {
-		buildId,
-		distCount: distTree.count,
-		assetCount,
-		distSha256: distTree.sha256,
-		runtimeCount: runtimeTree.count,
-		runtimeSha256: runtimeTree.sha256,
-		runtimeProbe,
-	};
+	return clientManifest(webDir, Number(process.env.LOG_MIN_CLIENT_ASSETS) || 5);
 };
 
 const checkServerCandidate = (stage: string): void => {

@@ -2,7 +2,7 @@
 // A supervisor runs the same process as a foreground start. Log owns its lock, token and SQLite lifecycle.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readdirSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, readdirSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { logHome } from "../server/home.ts";
@@ -10,7 +10,7 @@ import { logHome } from "../server/home.ts";
 const root = resolve(import.meta.dirname, "..");
 const home = resolve(logHome());
 const cli = "bun scripts/host.ts";
-const usage = `Usage: ${cli} setup [--offline] | install [--offline] | configure | run | status | service`;
+const usage = `Usage: ${cli} setup [--offline | --prebuilt] | install [--offline] | configure | run | status | service`;
 
 // A repeat setup may reuse the exact UI from a clean Git checkout. Customized builds and
 // missing Git metadata always rebuild. Keep the receipt outside the publicly served asset trees.
@@ -38,9 +38,20 @@ function bundleDigest(web: string) {
 	return hash.digest("hex");
 }
 
-function install(offline: boolean, reuse: boolean) {
+async function install(offline: boolean, reuse: boolean, prebuilt: boolean) {
 	const web = join(root, "web");
 	const receipt = join(web, "node_modules", ".log-build");
+	// A local fallback must not write through a pre-existing output link.
+	if (prebuilt) {
+		const inspect = (path: string) => {
+			const st = lstatSync(path, { throwIfNoEntry: false });
+			if (st?.isSymbolicLink()) throw Error("Linked web output. Use a fresh checkout.");
+			if (st?.isDirectory()) for (const entry of readdirSync(path)) inspect(join(path, entry));
+		};
+		if (lstatSync(web).isSymbolicLink()) throw Error("Linked web root. Use a fresh checkout.");
+		inspect(join(web, "dist"));
+		inspect(join(web, "dist-runtime"));
+	}
 	console.log("Installing pinned host and web dependencies…");
 	for (const cwd of [root, web]) {
 		const args = ["install", "--frozen-lockfile", "--ignore-scripts", ...(offline ? ["--offline"] : [])];
@@ -55,6 +66,18 @@ function install(offline: boolean, reuse: boolean) {
 				return;
 			}
 		} catch { /* Missing or incomplete assets need a rebuild. */ }
+	}
+	if (prebuilt && key) {
+		console.log("Checking GitHub for an immutable UI release matching this commit…");
+		try {
+			await (await import("./web-bundle.ts")).installWeb(root);
+			if (key === buildKey(web)) {
+				writeFileSync(receipt, key + "/" + bundleDigest(web));
+				console.log("Verified the immutable web release.");
+				return;
+			}
+		} catch { /* A release is optional. Never log a signed redirect URL. */ }
+		console.log("No matching verified UI release. Building locally.");
 	}
 	console.log("Building the UI and preview runtime…");
 	const result = spawnSync(process.execPath, ["--bun", "run", "--shell=bun", "build"], { cwd: web, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
@@ -173,7 +196,8 @@ To stop automatic startup, move ${path} out of LaunchAgents.`);
 async function main() {
 	const [cmd, ...opts] = process.argv.slice(2);
 	const setup = cmd === "setup";
-	if (opts.length && !((setup || cmd === "install") && opts.length === 1 && opts[0] === "--offline")) throw Error(usage);
+	const prebuilt = setup && opts.length === 1 && opts[0] === "--prebuilt";
+	if (opts.length && !prebuilt && !((setup || cmd === "install") && opts.length === 1 && opts[0] === "--offline")) throw Error(usage);
 	if (setup || cmd === "install") {
 		const db = join(home, "log.sqlite");
 		if (existsSync(db) && existsSync(realpathSync(db) + ".writer.json")) {
@@ -187,7 +211,7 @@ async function main() {
 				}
 			}
 		}
-		install(opts.length > 0, setup);
+		await install(opts[0] === "--offline", setup, prebuilt);
 		if (!setup) return;
 	}
 	if (cmd === "status") return status();
