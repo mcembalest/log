@@ -19,7 +19,8 @@ The record is `~/.log/jobs/JOB.json` (`~/.rexcel` is the same folder), with a ro
 A prompt runs in an Apple container (`contained`, container/README.md) that sees its own git worktree, a git dir of its
 own and `/scratch`; `--uncontained` runs it on the Mac. The worktree is made when the job starts, so a job that waited
 sees what landed meanwhile. `rexcel land JOB` rebases its commits onto main and moves main forward, one landing per repo
-at a time. A conflict, or uncommitted changes to a file the job changed, refuses it. A job in `~/Artifacts` has no
+at a time. A conflict, or uncommitted changes to a file the job changed, refuses it. An owner MCP app lands a direct
+job with `job_land` (docs/scoped-mcp.md): the same path, run dry to check or to open a pull request, never a second one. A job in `~/Artifacts` has no
 worktree: the Mac commits what it changed when it ends, and `rexcel revert JOB` undoes that.
 
 A job cleans up after itself when it closes: landed, everything; DONE and not landed, all but its worktree and git dir;

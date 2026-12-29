@@ -64,6 +64,7 @@ import { createPluginRegistry } from "./server/plugins.ts";
 import { scopedMcp } from "./server/scoped-mcp.ts";
 import { LISTENER_TOOL, listenerOp, openListenerStore, dailySource, softwareSource, startListeners } from "./server/listeners.ts";
 import { createGithubPrReader, createPrReconciler, gitOriginRepoSlug, type PrReconciler } from "./server/pr-reconcile.ts";
+import { jobLandHooks } from "./server/mcp-job-land.ts";
 import { rawView } from "./artifacts/raw.ts";
 import { contextView } from "./harness/context.ts";
 import { CLI as TAILSCALE, startTailnet } from "./server/tailnet.ts";
@@ -801,6 +802,7 @@ prReconciler = createPrReconciler({
 		return slug ? [slug] : [];
 	},
 });
+jobLandHooks.follow = (job) => prReconciler!.onJobDone(job, { quiet: true });
 setTimeout(() => {
 	prReconciler?.drainPending().catch((e) => console.log("log: pr pending drain failed", e));
 	prReconciler?.reconcile({ includeGithub: true }).catch((e) => console.log("log: pr reconcile (startup) failed", e));
