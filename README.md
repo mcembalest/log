@@ -10,7 +10,7 @@ I factor my work into threads and rooms. Threads must be able to communicate and
 
 Rooms can contain artifacts. Each room and artifact has a durable thread.
 
-![A closer look at Main chat, enlarged from the diagram above: one message answered in four short scripts, each beside its circuit, from a SQL query over the log to files read in parallel, records classified with only the unsure few escalated, and a recursive call with circuits inside circuits; along the way mail arrives from a Room thread and goes back to its mailbox, and one worker in the multiplexer below is started, steered and reports back](docs/codemode-map.svg)
+![A closer look at one room, enlarged from the diagram above: its own thread, a smaller room inside it, and one artifact open with its thread beside its versions, each a richer form than the last, from v1, an outline, to v2 with its data, v3 charted and checked, and v4, complete; in the thread three short scripts, each beside its circuit, write one version each, from entries and files read in parallel, then every part classified with only the unsure few sent to a second model, then a recursive call with circuits inside circuits](docs/codemode-map.svg)
 
 - [Documentation](https://mcembalest.github.io/log/)
 - [System design](docs/Log.md)
