@@ -34,6 +34,8 @@ export interface DevloopSummary {
 	id: string;
 	label?: string;
 	timestamps: Partial<Record<DevloopStage, number>>;
+	/** From the latest `check`: its change scope (`scripts/change-scope.ts`) and how long the preview and check commands ran. */
+	measured?: { scope?: string; previewMs?: number; checkMs?: number };
 	deltasMs: {
 		requestToAdmit?: number;
 		admitToFirstEdit?: number;
@@ -111,6 +113,12 @@ export const summarizeTrace = (events: DevloopEvent[], id: string): DevloopSumma
 			if (timestamps[ev.stage] === undefined || ev.ts > timestamps[ev.stage]!) timestamps[ev.stage] = ev.ts;
 		}
 	}
+	const check = events.findLast((ev) => ev.id === id && ev.stage === "check" && ev.ts === timestamps.check)?.meta;
+	const measured = {
+		...(typeof check?.scope === "string" ? { scope: check.scope } : {}),
+		...(typeof check?.previewMs === "number" ? { previewMs: check.previewMs } : {}),
+		...(typeof check?.checkMs === "number" ? { checkMs: check.checkMs } : {}),
+	};
 	// Never substitute `admit` for `request`: request-anchored metrics stay undefined when `request` is missing.
 	const req = timestamps.request;
 	const end =
@@ -124,6 +132,7 @@ export const summarizeTrace = (events: DevloopEvent[], id: string): DevloopSumma
 		id,
 		...(label ? { label } : {}),
 		timestamps,
+		...(Object.keys(measured).length ? { measured } : {}),
 		deltasMs: {
 			requestToAdmit: diff(req, timestamps.admit),
 			admitToFirstEdit: diff(timestamps.admit, timestamps.first_edit),
@@ -165,6 +174,9 @@ export const formatSummaryLine = (s: DevloopSummary): string => {
 		`merge=${formatDuration(d.prOpenToMerge)}`,
 		`publish=${formatDuration(d.mergeToPublish)}`,
 		`total=${formatDuration(d.total)}`,
+		...(s.measured?.scope ? [`scope=${s.measured.scope}`] : []),
+		...(s.measured?.previewMs !== undefined ? [`preview-run=${formatDuration(s.measured.previewMs)}`] : []),
+		...(s.measured?.checkMs !== undefined ? [`check-run=${formatDuration(s.measured.checkMs)}`] : []),
 	].join(" ");
 };
 
