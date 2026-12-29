@@ -11,7 +11,7 @@ import {
 	type SignalResult,
 	type SignalToken,
 } from "@earendil-works/pi-durable";
-import { del, entries, set } from "../server/state.ts";
+import { del, entries, get, set } from "../server/state.ts";
 
 export type SignalKind = "gate" | "job" | "custom";
 
@@ -47,6 +47,9 @@ export type SignalWaiter = {
 	createdAt: number;
 	until?: number;
 };
+
+/** What became of one parked waiter, and the thread it was parked in. */
+export type SignalDelivery = { taskId: string; conversationId: number; result: SignalResult };
 
 export const GateDecision = defineSignal({
 	name: "log.gate.decision",
@@ -99,6 +102,10 @@ export const CustomSignal = defineSignal({
 }) as SignalToken<CustomSignalPayload>;
 
 const STORE = "signal_waiters";
+const JOB_DELIVERIES = "signal_job_deliveries";
+const deliveryPrefix = (id: string, at: number) => `${id}:${at}:`;
+const deliveryKey = (id: string, at: number, taskId: string) => `${deliveryPrefix(id, at)}${taskId}`;
+type JobDelivery = { taskId: string; conversationId: number; result: "pending" | "delivered" | "duplicate" };
 const DEFAULT_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const MAX_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -139,15 +146,35 @@ export const createSignalBroker = ({ home, harness, ctx }: SignalBrokerOptions) 
 	const saveWaiter = (w: SignalWaiter) => set(STORE, rowKey(w.kind, w.id, w.taskId), w, home, w.createdAt);
 	const dropWaiter = (kind: SignalKind, id: string, taskId: string) => del(STORE, rowKey(kind, id, taskId), home);
 
-	const deliver = async <T>(kind: SignalKind, id: string, value: T): Promise<{ delivered: number; results: { taskId: string; result: SignalResult }[] }> => {
+	// For an actual worker settlement the durable record is keyed by job + end, not poll time.
+	// Save intent before dispatch; the resumed script records receipt before removing its waiter.
+	const deliveriesFor = (id: string, at: number): SignalDelivery[] => entries(JOB_DELIVERIES, home)
+		.filter(([k, v]) => k.startsWith(deliveryPrefix(id, at)) && (v.result === "delivered" || v.result === "duplicate"))
+		.map(([, v]) => v);
+	const clearJobDeliveries = (id: string, at: number) => {
+		for (const [k] of entries(JOB_DELIVERIES, home)) if (k.startsWith(deliveryPrefix(id, at))) del(JOB_DELIVERIES, k, home);
+	};
+	const deliver = async <T>(kind: SignalKind, id: string, value: T, trackedAt?: number): Promise<{ delivered: number; results: SignalDelivery[] }> => {
 		const token = tokenFor(kind);
 		const matching = listWaiters({ kind, id });
-		const results: { taskId: string; result: SignalResult }[] = [];
+		const results: SignalDelivery[] = trackedAt === undefined ? [] : deliveriesFor(id, trackedAt);
 		let delivered = 0;
 		for (const w of matching) {
+			if (results.some((r) => r.taskId === w.taskId)) {
+				dropWaiter(w.kind, w.id, w.taskId);
+				continue;
+			}
+			const delivery = trackedAt === undefined ? undefined : deliveryKey(id, trackedAt, w.taskId);
+			if (delivery) set(JOB_DELIVERIES, delivery, { taskId: w.taskId, conversationId: w.conversationId, result: "pending" }, home);
 			const res = await harness().signal(w.taskId, token, w.key, value, ctx);
-			results.push({ taskId: w.taskId, result: res });
+			const saved = delivery ? get(JOB_DELIVERIES, delivery, undefined, home) as JobDelivery | undefined : undefined;
+			// A script can resume before signal() returns. Its delivery evidence wins over a closed task result.
+			const effective = saved?.result === "delivered" || saved?.result === "duplicate" ? saved.result : res;
+			const row: SignalDelivery = { taskId: w.taskId, conversationId: w.conversationId, result: effective };
+			results.push(row);
 			if (res === "delivered") delivered++;
+			if (delivery && (effective === "delivered" || effective === "duplicate")) set(JOB_DELIVERIES, delivery, row, home);
+			else if (delivery && (res === "closed" || res === "not_found")) del(JOB_DELIVERIES, delivery, home);
 			if (res === "delivered" || res === "closed" || res === "not_found" || res === "duplicate") {
 				dropWaiter(w.kind, w.id, w.taskId);
 			}
@@ -158,8 +185,10 @@ export const createSignalBroker = ({ home, harness, ctx }: SignalBrokerOptions) 
 	const deliverGate = (todoId: string, payload: Omit<GateDecisionPayload, "todoId" | "at"> & { at?: number }) =>
 		deliver<GateDecisionPayload>("gate", todoId, { todoId, at: payload.at ?? Date.now(), choice: payload.choice, ...(payload.text !== undefined ? { text: payload.text } : {}), ...(payload.by !== undefined ? { by: payload.by } : {}) });
 
-	const deliverJob = (jobId: string, payload: Omit<JobSettledPayload, "jobId" | "at"> & { at?: number }) =>
-		deliver<JobSettledPayload>("job", jobId, { jobId, at: payload.at ?? Date.now(), outcome: payload.outcome, ...(payload.cel !== undefined ? { cel: payload.cel } : {}), ...(payload.result !== undefined ? { result: payload.result } : {}) });
+	const deliverJob = (jobId: string, payload: Omit<JobSettledPayload, "jobId" | "at"> & { at?: number }, tracked = false) => {
+		const at = payload.at ?? Date.now();
+		return deliver<JobSettledPayload>("job", jobId, { jobId, at, outcome: payload.outcome, ...(payload.cel !== undefined ? { cel: payload.cel } : {}), ...(payload.result !== undefined ? { result: payload.result } : {}) }, tracked ? at : undefined);
+	};
 
 	const deliverCustom = (topic: string, payload: unknown, from?: string, at = Date.now()) =>
 		deliver<CustomSignalPayload>("custom", topic, { topic, payload, at, ...(from !== undefined ? { from } : {}) });
@@ -201,6 +230,12 @@ export const createSignalBroker = ({ home, harness, ctx }: SignalBrokerOptions) 
 
 			const existing = await api.readSignal(token, key, callCtx);
 			if (existing) {
+				if (args.kind === "job" && existing.kind === "value") {
+					const value = existing.value as JobSettledPayload;
+					const key = deliveryKey(args.id, value.at, String(api.taskId));
+					const pending = get(JOB_DELIVERIES, key, undefined, home) as JobDelivery | undefined;
+					if (pending?.result === "pending") set(JOB_DELIVERIES, key, { ...pending, result: "delivered" }, home);
+				}
 				dropWaiter(args.kind, args.id, String(api.taskId));
 				if (existing.kind === "value") {
 					const out = { status: "delivered" as const, kind: args.kind, id: args.id, signal: existing.value };
@@ -276,5 +311,5 @@ export const createSignalBroker = ({ home, harness, ctx }: SignalBrokerOptions) 
 		return false;
 	};
 
-	return { extension, listWaiters, deliverGate, deliverJob, deliverCustom, handle };
+	return { extension, listWaiters, deliverGate, deliverJob, clearJobDeliveries, deliverCustom, handle };
 };

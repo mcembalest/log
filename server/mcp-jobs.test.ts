@@ -1,0 +1,428 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Todos, type TodosDoc } from "../todos/todos.ts";
+import { AP_KEY_ITEM, kickDependents, startRun, stopRun, sweepRuns, waitRun, replyRun, type RunRecord, type StartRunOptions } from "../workers/runner.ts";
+import { createSignalBroker } from "../harness/signals.ts";
+import { noticeJob } from "../workers/job-notify.ts";
+import { query } from "./blackboard.ts";
+import { jobKey, redact } from "./mcp-jobs.ts";
+import { listRuns, readRun } from "./runs.ts";
+import { listener } from "./scoped-mcp.ts";
+import { secretEnvName } from "./secrets.ts";
+import { set, stateDb } from "./state.ts";
+
+// Every job here is synthetic: a fake `claude` on PATH, run through the real runner. No container, model or network.
+process.env.LOG_RUN_LAUNCH = "direct";
+process.env[secretEnvName(AP_KEY_ITEM)] = "synthetic";
+process.env.LOG_MIN_FREE_MEM_MIB = "0";
+process.env.LOG_MIN_FREE_DISK_MIB = "0";
+
+const sha = (s: string) => createHash("sha256").update(s).digest("hex");
+
+async function rig(t: { after: (fn: () => void) => void }, jobs: Record<string, unknown> | null = {}, opts: { kick?: boolean } = {}) {
+	const home = realpathSync(mkdtempSync(join(tmpdir(), "mcp-jobs-")));
+	const repo = join(home, "repo");
+	const bin = join(home, "bin");
+	mkdirSync(repo);
+	mkdirSync(bin);
+	execFileSync("git", ["init", "-q", repo]);
+	writeFileSync(join(bin, "claude"), `#!/bin/sh
+cat > "$LOG_HOME/prompt.txt"
+echo x >> "$LOG_HOME/starts"
+echo "$@" > "$LOG_HOME/argv"
+i=0; while [ -f "$LOG_HOME/hold" ] && [ $i -lt 200 ]; do i=$((i+1)); sleep 0.05; done
+echo '{"type":"system","subtype":"init","session_id":"s-1"}'
+echo '{"type":"result","subtype":"success","is_error":false,"result":"'"$(cat "$LOG_HOME/say" 2>/dev/null || echo "DONE: synthetic result")"'","num_turns":1,"total_cost_usd":0,"session_id":"s-1"}'
+`);
+	chmodSync(join(bin, "claude"), 0o755);
+	const path = process.env.PATH;
+	process.env.PATH = `${bin}:${path}`;
+	stateDb(home).exec("CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY, conversation_id INTEGER, commit_seq INTEGER, record TEXT)");
+
+	const [admin, plain, scoped] = [0, 1, 2].map(() => randomBytes(24).toString("hex"));
+	const file = join(home, "mcp-grants.json");
+	const grant = (jobsGrant: unknown) => writeFileSync(file, JSON.stringify([
+		{ app: "direct", sha256: sha(admin), tier: "principal-admin", ...(jobsGrant ? { jobs: jobsGrant } : {}) },
+		{ app: "plain", sha256: sha(plain), tier: "principal-admin" },
+		{ app: "scoped", sha256: sha(scoped), threads: "*", jobs: { workspaces: { log: repo }, accounts: ["ap"] } },
+	]), { mode: 0o600 });
+	const full = { workspaces: { log: repo, gone: join(home, "gone"), sub: bin }, accounts: ["ap"], ...jobs };
+	grant(jobs && full);
+
+	const todos: TodosDoc = {
+		rev: 5,
+		revs: { ship: 3, moved: 5 },
+		items: [
+			{ id: "ship", text: "Ship it", status: "active", owner: 2 },
+			{ id: "two", text: "Second", status: "active", owner: 2 },
+			{ id: "three", text: "Third", status: "active", owner: 2 },
+			{ id: "moved", text: "Moved", status: "active", owner: 2 },
+			{ id: "mine", text: "Main's", status: "active", owner: "main" },
+			{ id: "nobody", text: "Unowned", status: "active" },
+			{ id: "gated", text: "Gated", status: "active", owner: 2, gate: "Merge?" },
+			{ id: "finished", text: "Finished", status: "done", owner: 2 },
+		],
+	};
+	let turns = 0;
+	let onTodos = () => {};
+	const db = new DatabaseSync(join(home, "log.sqlite"), { readOnly: true });
+	const started: StartRunOptions[] = [];
+	const srv = listener(
+		{
+			home,
+			harness: {
+				snapshot: async (def: unknown) => (assert.equal(def, Todos), onTodos(), todos),
+				conversation: async () => (turns++, assert.fail("a direct job must not open a thread")),
+			},
+			mcpJobStart: {
+				// The one difference from production: uncontained, so the fake claude runs.
+				start: (o: StartRunOptions) => (started.push(o), startRun({ ...o, uncontained: true })),
+				...(opts.kick === false && { kick: () => {} }),
+			},
+		} as never,
+		() => ({ root: 1, rooms: [{ id: 2, title: "Room" }], artifacts: [] }),
+		db,
+	);
+	srv.listen(0, "127.0.0.1");
+	await once(srv, "listening");
+	t.after(() => {
+		for (const r of listRuns(home)) if (!r.ended) try { stopRun(r.id, home); } catch {}
+		srv.close();
+		db.close();
+		process.env.PATH = path;
+		rmSync(home, { recursive: true, force: true });
+	});
+	const url = `http://127.0.0.1:${(srv.address() as { port: number }).port}/mcp`;
+	const rpc = async (tok: string, method: string, params: object) => {
+		const res = await fetch(url, {
+			method: "POST",
+			headers: { authorization: `Bearer ${tok}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+		});
+		const raw = await res.text();
+		return JSON.parse(raw.split("\n").find((l) => l.startsWith("data:"))?.slice(5) ?? raw);
+	};
+	const call = async (name: string, args: object, tok = admin) => {
+		const r = await rpc(tok, "tools/call", { name, arguments: args });
+		const text = r.result?.content?.[0]?.text ?? r.error?.message;
+		return r.result && !r.result.isError ? { ok: true as const, ...r.result.structuredContent } : { ok: false as const, error: String(text) };
+	};
+	const tools = async (tok: string) => (await rpc(tok, "tools/list", {})).result.tools.map((x: { name: string }) => x.name) as string[];
+	return { home, repo, admin, plain, scoped, call, tools, grant, full, todos, started, turns: () => turns, setOnTodos: (f: () => void) => { onTodos = f; }, file };
+}
+const ask = (more: object = {}) => ({ nonce: "n1", thread: 2, todo: "ship", base: 5, workspace: "log", task: "Fix the flaky test in server/foo.test.ts", model: "opus", account: "ap", ...more });
+/** What the server does with settled jobs: the sweep, the real signal broker and noticeJob. Only the harness is fake. */
+const settle = (home: string) => {
+	const wakes: { id: string; requestId: string }[] = [];
+	const signalled: string[] = [];
+	const broker = createSignalBroker({ home, ctx: {}, harness: () => ({ signal: async (task) => (signalled.push(String(task)), "delivered" as const) }) });
+	const tell = (job: RunRecord) => noticeJob(job, { home, quiet: false, deliverJob: (id, p) => broker.deliverJob(id, p, true), clearJobDeliveries: broker.clearJobDeliveries, wake: async (_t, requestId) => void wakes.push({ id: job.id, requestId }) });
+	const park = (id: string, conversationId: number, taskId = "t1") =>
+		set("signal_waiters", `job:${id}:${taskId}`, { taskId, conversationId, kind: "job", id, key: `job:${id}`, createdAt: 1 }, home, 1);
+	return { wakes, signalled, park, sweep: () => sweepRuns(tell, home), receipts: () => query({ topic: "job" }, home) };
+};
+const starts = (home: string) => (existsSync(join(home, "starts")) ? readFileSync(join(home, "starts"), "utf8").trim().split("\n").length : 0);
+
+test("a direct job runs from admission to a result with no thread turn, and reports its times", async (t) => {
+	const r = await rig(t);
+	const t0 = performance.now();
+	const first = await r.call("job_submit", ask());
+	const receiptMs = Math.round(performance.now() - t0);
+	assert.equal(first.ok, true, first.error);
+	assert.equal(first.state, "admitted");
+	assert.equal(first.replayed, false);
+	assert.deepEqual([first.thread, first.todo, first.workspace, first.requested, first.credential, first.notify, first.by], [2, "ship", "log", { model: "opus", account: "ap" }, "Claude sign-in", "passive", "mcp:direct"]);
+
+	await waitRun(first.id, r.home, { timeoutMs: 10_000 });
+	const end = await r.call("job_receipt", { nonce: "n1" });
+	assert.deepEqual([end.id, end.state, end.outcome, end.reported], [first.id, "completed", "DONE", "synthetic result"]);
+	assert.deepEqual(Object.keys(end.times), ["admitted", "queued", "started", "ended"]);
+	assert.deepEqual((await r.call("job_receipt", { id: first.id })).reported, "synthetic result");
+	assert.equal(r.turns(), 0);
+	t.diagnostic(`synthetic latency: request to receipt ${receiptMs}ms, admitted to started ${end.admittedToStartedMs}ms, started to ended ${end.startedToEndedMs}ms`);
+
+	// The agent got attributed instructions; nobody gets the prompt, paths or environment back.
+	assert.match(readFileSync(join(r.home, "prompt.txt"), "utf8"), /^\[Task from MCP app direct, not the user\. Todo: ship\. Thread: 2\.\]\nFix the flaky test/);
+	assert.match(readFileSync(join(r.home, "argv"), "utf8"), /--model opus/);
+	for (const x of [first, end]) assert.ok(!JSON.stringify(x).includes(r.home) && !JSON.stringify(x).includes("flaky"));
+	// What production would run: contained, with no extra hosts.
+	assert.ok(!("uncontained" in r.started[0]) && !("allow" in r.started[0]) && !("cmd" in r.started[0]));
+
+	// Its end wakes nobody, and leaves one receipt however often the sweep runs.
+	const n = settle(r.home);
+	await n.sweep();
+	await n.sweep();
+	assert.deepEqual(n.wakes, []);
+	const rows = n.receipts();
+	assert.deepEqual(rows.map((x) => [x.key, x.fromThread, x.toThread, x.status, x.payload]), [[`${first.id}:${readRun(first.id, r.home)!.record.end}`, 2, null, "plugged", { outcome: "DONE", notify: "passive", needsAttention: false }]]);
+});
+
+test("a retry never starts a second job, at once or later, and other arguments conflict", async (t) => {
+	const r = await rig(t);
+	const all = await Promise.all(Array.from({ length: 12 }, () => r.call("job_submit", ask())));
+	assert.equal(new Set(all.map((x) => x.id)).size, 1, JSON.stringify(all.find((x) => !x.ok)));
+	assert.equal(all.filter((x) => x.replayed === false).length, 1);
+	const { id } = all[0];
+	await waitRun(id, r.home, { timeoutMs: 10_000 });
+	// Launching rewrites a job's folder and prompt, and the todo moves on. The retry still matches.
+	r.todos.items[0].status = "done";
+	r.todos.rev = 400;
+	const late = await r.call("job_submit", ask());
+	assert.deepEqual([late.id, late.replayed, late.state], [id, true, "completed"]);
+	assert.equal((await r.call("job_submit", ask({ notify: "passive" }))).id, id, "the default and the word are one request");
+	assert.equal(starts(r.home), 1);
+	for (const other of [{ task: "Something else" }, { model: "sonnet" }, { thread: 1 }, { todo: "two" }, { after: [id] }, { account: "personal" }, { notify: "wake" }, { notify: "waiter" }])
+		assert.match((await r.call("job_submit", ask(other))).error, /^conflict: nonce already names different work/, JSON.stringify(other));
+	assert.equal(listRuns(r.home).length, 1);
+});
+
+test("separate processes with one key register one job", async (t) => {
+	const r = await rig(t);
+	const script = `import { startRun } from ${JSON.stringify(join(import.meta.dirname, "../workers/runner.ts"))};
+const [home, cwd, key, todo] = process.argv.slice(1);
+try { console.log(startRun({ home, cwd, kind: "agent", prompt: "x", model: "opus", account: "ap", uncontained: true, from: "2", todo, requestKey: key, requestDigest: "d", via: "mcp:direct", admit: { todo, except: [], via: "mcp:direct", maxActive: 8 }, defer: true }).id); } catch (e) { console.log(e.message); }`;
+	const { execFile } = await import("node:child_process");
+	const { promisify } = await import("node:util");
+	const run = async (key: string, todo: string) => (await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script, r.home, r.repo, key, todo])).stdout.trim().split("\n").at(-1)!;
+	const [a, b, c] = await Promise.all([run("k1", "ship"), run("k1", "ship"), run("k1", "ship")]);
+	assert.match(a, /^run-/);
+	assert.deepEqual([b, c], [a, a]);
+	// Different keys racing for one todo: one wins, the other names it.
+	const race = await Promise.all([run("k2", "two"), run("k3", "two")]);
+	const won = race.find((x) => x.startsWith("run-"))!;
+	assert.deepEqual(race.filter((x) => x !== won), [`conflict: todo two already has job ${won}`]);
+});
+
+test("one job per todo and a cap per app, with a follow-on job allowed to wait", async (t) => {
+	const r = await rig(t, { maxActive: 2 });
+	writeFileSync(join(r.home, "hold"), "");
+	const a = await r.call("job_submit", ask());
+	assert.equal(a.ok, true, a.error);
+	assert.equal((await r.call("job_submit", ask({ nonce: "n2" }))).error, `conflict: todo ship already has job ${a.id}`);
+	const next = await r.call("job_submit", ask({ nonce: "n3", after: [a.id] }));
+	assert.equal(next.state, "admitted");
+	assert.equal(next.reason, `Waiting for ${a.id}`);
+	assert.match((await r.call("job_submit", ask({ nonce: "n4", todo: "two" }))).error, /^conflict: 2 of this app's jobs are in flight \(limit 2\)/);
+	rmSync(join(r.home, "hold"));
+	await waitRun(next.id, r.home, { timeoutMs: 15_000 });
+	assert.equal((await r.call("job_receipt", { id: next.id })).outcome, "DONE");
+	assert.equal(starts(r.home), 2);
+
+	// A thread's own job for the todo counts too: nobody repeats work already under way.
+	const theirs = startRun({ home: r.home, cwd: r.home, cmd: "sleep 5", from: "2", todo: "three" });
+	assert.equal((await r.call("job_submit", ask({ nonce: "n5", todo: "three" }))).error, `conflict: todo three already has job ${theirs.id}`);
+});
+
+test("refusals start nothing and say why", async (t) => {
+	const r = await rig(t);
+	const cases: [object, RegExp][] = [
+		[{ workspace: "other" }, /^denied: workspace_not_allowed$/],
+		[{ workspace: "constructor" }, /^denied: workspace_not_allowed$/],
+		[{ workspace: "gone" }, /^denied: workspace_unavailable$/],
+		[{ workspace: "sub" }, /^denied: workspace_unavailable$/],
+		[{ thread: 99 }, /^denied: unknown_thread$/],
+		[{ thread: 1 }, /^denied: todo_not_owned_by_thread$/],
+		[{ todo: "mine" }, /^denied: todo_not_owned_by_thread$/],
+		[{ todo: "nobody" }, /^denied: todo_not_owned_by_thread$/],
+		[{ todo: "nope" }, /^denied: unknown_todo$/],
+		[{ todo: "finished" }, /^denied: todo_done$/],
+		[{ todo: "gated" }, /^denied: todo_waits_on_a_decision$/],
+		[{ todo: "moved", base: 4 }, /^conflict: stale base 4/],
+		[{ base: 6 }, /^conflict: stale base 6/],
+		[{ account: "personal" }, /^denied: account_not_allowed$/],
+		[{ host: "elsewhere.local" }, /^denied: host_mismatch$/],
+		[{ after: ["run-20260101-000000-abcdef"] }, /^denied: unknown_upstream_job$/],
+		[{ task: `Use ${"ghp_"}${"a".repeat(36)} to push` }, /^denied: task_has_a_secret$/],
+		[{ task: "password: hunter2hunter2" }, /^denied: task_has_a_secret$/],
+		[{ task: "Read ~/.ssh/config" }, /^denied: task_has_a_host_path$/],
+		[{ task: "Edit /Users/someone/file" }, /^denied: task_has_a_host_path$/],
+		// Not in the schema at all.
+		[{ cmd: "rm -rf /" }, /./],
+		[{ cwd: "/tmp" }, /./],
+		[{ uncontained: true }, /./],
+		[{ allow: ["example.com"] }, /./],
+		[{ workspace: "../repo" }, /./],
+		[{ model: "gpt" }, /./],
+		[{ model: undefined }, /./],
+		[{ account: undefined }, /./],
+		[{ nonce: "a b" }, /./],
+		[{ notify: "mute" }, /./],
+		[{ task: "x".repeat(8001) }, /./],
+		[{ task: "  " }, /./],
+	];
+	for (const [more, why] of cases) {
+		const got = await r.call("job_submit", ask(more));
+		assert.equal(got.ok, false, JSON.stringify(more));
+		assert.match(got.error, why, JSON.stringify(more).slice(0, 80));
+		assert.ok(!got.error.includes(r.home), "no host path in a refusal");
+	}
+	// Relative paths and routes are ordinary task text.
+	assert.equal((await r.call("job_submit", ask({ task: "Fix GET /api/home and import ../lib/x.ts" }))).ok, true);
+	assert.equal(listRuns(r.home).length, 1);
+	assert.equal(r.turns(), 0);
+
+	// No key for the account named: refused, never moved to another payer.
+	const key = secretEnvName(AP_KEY_ITEM);
+	r.grant({ ...r.full, accounts: ["ap", "personal"] });
+	const { PERSONAL_KEY_ITEM } = await import("../workers/runner.ts");
+	assert.equal(process.env[secretEnvName(PERSONAL_KEY_ITEM)], undefined);
+	delete process.env[key];
+	try {
+		if (process.platform !== "darwin") assert.equal((await r.call("job_submit", ask({ nonce: "nk", todo: "two" }))).error, "denied: account_not_signed_in");
+	} finally {
+		process.env[key] = "synthetic";
+	}
+});
+
+test("only a principal-admin app the host opted in can submit, and revoking wins mid-request", async (t) => {
+	const r = await rig(t);
+	assert.ok((await r.tools(r.admin)).includes("job_submit"));
+	for (const tok of [r.plain, r.scoped]) {
+		assert.ok(!(await r.tools(tok)).includes("job_receipt"));
+		assert.ok(!(await r.tools(tok)).includes("job_submit"));
+		assert.equal((await r.call("job_submit", ask(), tok)).ok, false);
+	}
+	assert.equal((await r.call("job_receipt", { id: "run-20260101-000000-abcdef" }, r.scoped)).ok, false);
+	// No app can opt itself or another in.
+	assert.equal((await r.call("grants_set", { app: "plain", jobs: { workspaces: { log: r.repo } } })).ok, false);
+	// Another app's nonce names nothing of this one's.
+	const mine = await r.call("job_submit", ask());
+	assert.equal((await r.call("job_receipt", { id: mine.id }, r.plain)).ok, false);
+	assert.notEqual(jobKey("direct", "n1"), jobKey("plain", "n1"));
+	await waitRun(mine.id, r.home, { timeoutMs: 10_000 });
+
+	r.setOnTodos(() => r.grant(null));
+	assert.equal((await r.call("job_submit", ask({ nonce: "n2", todo: "two" }))).ok, false);
+	assert.equal(listRuns(r.home).length, 1);
+	r.setOnTodos(() => {});
+
+	r.grant(r.full);
+	const listed = await r.call("grants_list", {});
+	assert.deepEqual(listed.grants[0].jobWorkspaces, ["log", "gone", "sub"]);
+	assert.ok(!JSON.stringify(listed).includes(r.repo));
+	await r.call("grants_set", { app: "direct", revoke: true }, r.plain);
+	await r.call("grants_set", { app: "direct", tier: "principal-admin" }, r.plain);
+	assert.ok(!(await r.tools(r.admin)).includes("job_submit"), "a revoked opt-in doesn't come back with the tier");
+	assert.equal(JSON.parse(readFileSync(r.file, "utf8"))[0].jobs, undefined);
+});
+
+test("an admitted job survives a crash before launch, and quota holds it without changing the model or payer", async (t) => {
+	const r = await rig(t, {}, { kick: false });
+	const { append } = await import("./state.ts");
+	const now = Date.now();
+	append("quota", { kind: "exhausted", provider: "anthropic", reason: "5h cap", resetsAt: now + 60_000, at: now }, r.home, now);
+	const job = await r.call("job_submit", ask());
+	assert.equal(job.state, "admitted");
+	assert.match(job.reason, /quota/);
+	kickDependents(r.home);
+	const held = await r.call("job_receipt", { nonce: "n1" });
+	assert.deepEqual([held.state, held.requested], ["admitted", { model: "opus", account: "ap" }]);
+	assert.equal(starts(r.home), 0);
+	append("quota", { kind: "cleared", provider: "anthropic", at: now + 1 }, r.home, now + 1);
+	// Nothing kicked it: the server's next sweep does.
+	await sweepRuns(async () => {}, r.home);
+	await waitRun(job.id, r.home, { timeoutMs: 10_000 });
+	assert.equal((await r.call("job_receipt", { nonce: "n1" })).outcome, "DONE");
+});
+
+test("a passive job never wakes anyone, through asking, a reply, a stop and a resume", async (t) => {
+	const r = await rig(t);
+	const n = settle(r.home);
+	const receipt = () => r.call("job_receipt", { nonce: "n1" });
+	writeFileSync(join(r.home, "say"), "ASK: Which branch?");
+	const { id } = await r.call("job_submit", ask());
+	await waitRun(id, r.home, { timeoutMs: 10_000 });
+	await n.sweep();
+	const asking = await receipt();
+	assert.deepEqual([asking.state, asking.outcome, asking.reported], ["asking", undefined, "Which branch?"]);
+	// Still in flight, so nobody starts the todo again.
+	assert.equal((await r.call("job_submit", ask({ nonce: "n2" }))).error, `conflict: todo ship already has job ${id}`);
+
+	// Answered: the same job goes on, and a retried submit is still that job.
+	writeFileSync(join(r.home, "say"), "DONE: used main");
+	replyRun(id, "main", r.home);
+	assert.equal((await r.call("job_submit", ask())).id, id);
+	await waitRun(id, r.home, { timeoutMs: 10_000 });
+	await n.sweep();
+	assert.deepEqual([(await receipt()).state, (await receipt()).reported], ["completed", "used main"]);
+
+	// Resumed after it ended, then stopped.
+	writeFileSync(join(r.home, "hold"), "");
+	replyRun(id, "one more thing", r.home);
+	for (let i = 0; i < 100 && starts(r.home) < 3; i++) await new Promise((ok) => setTimeout(ok, 50));
+	assert.equal((await receipt()).state, "running");
+	stopRun(id, r.home);
+	await waitRun(id, r.home, { timeoutMs: 10_000 });
+	await n.sweep();
+	const stopped = await receipt();
+	assert.deepEqual([stopped.id, stopped.state, stopped.outcome], [id, "completed", "stopped"]);
+
+	assert.deepEqual(n.wakes, []);
+	assert.deepEqual(n.receipts().map((x) => x.payload).reverse(), [
+		{ outcome: "asking", notify: "passive", needsAttention: true },
+		{ outcome: "DONE", notify: "passive", needsAttention: false },
+		{ outcome: "stopped", notify: "passive", needsAttention: true },
+	]);
+	assert.equal(r.turns(), 0);
+	assert.equal(listRuns(r.home).length, 1);
+});
+
+test("wake wakes once, and a script parked in the thread takes the place of the turn", async (t) => {
+	const r = await rig(t);
+	const n = settle(r.home);
+	const run = async (nonce: string, todo: string, notify: string, waiterIn?: number) => {
+		const { id, notify: got } = await r.call("job_submit", ask({ nonce, todo, notify }));
+		assert.equal(got, notify);
+		if (waiterIn) n.park(id, waiterIn);
+		await waitRun(id, r.home, { timeoutMs: 10_000 });
+		n.wakes.length = n.signalled.length = 0;
+		await n.sweep();
+		await n.sweep();
+		return { wakes: n.wakes.filter((w) => w.id === id).length, signals: n.signalled.length, receipts: n.receipts().filter((x) => x.key!.startsWith(id)).length };
+	};
+	assert.deepEqual(await run("w1", "ship", "wake"), { wakes: 1, signals: 0, receipts: 0 });
+	assert.deepEqual(await run("w2", "ship", "wake", 2), { wakes: 0, signals: 1, receipts: 1 });
+	assert.deepEqual(await run("w3", "ship", "wake", 9), { wakes: 1, signals: 1, receipts: 0 });
+	assert.deepEqual(await run("w4", "ship", "waiter", 2), { wakes: 0, signals: 1, receipts: 1 });
+	assert.deepEqual(await run("w5", "ship", "waiter"), { wakes: 1, signals: 0, receipts: 0 });
+	assert.deepEqual(await run("w6", "ship", "passive", 9), { wakes: 0, signals: 1, receipts: 1 });
+});
+
+test("a receipt reads only this app's jobs, and says nothing about the rest", async (t) => {
+	const r = await rig(t);
+	const other = randomBytes(24).toString("hex");
+	const grants = JSON.parse(readFileSync(r.file, "utf8"));
+	writeFileSync(r.file, JSON.stringify([...grants, { app: "other", sha256: sha(other), tier: "principal-admin", jobs: r.full }]), { mode: 0o600 });
+	const mine = await r.call("job_submit", ask());
+	const theirs = startRun({ home: r.home, cwd: r.home, cmd: "true", from: "1" });
+	const never = "run-20260101-000000-abcdef";
+	for (const [args, tok] of [[{ id: mine.id }, other], [{ nonce: "n1" }, other], [{ id: theirs.id }, r.admin], [{ id: never }, r.admin]] as const)
+		assert.equal((await r.call("job_receipt", args, tok)).error, "denied: unknown_job");
+	assert.equal((await r.call("job_receipt", { id: mine.id })).id, mine.id);
+	// The same nonce from another app is other work. Nor can it wait on a job it may not read.
+	assert.match((await r.call("job_submit", ask(), other)).error, /^conflict: todo ship already has job/);
+	assert.equal((await r.call("job_submit", ask({ nonce: "n2", todo: "two", after: [theirs.id] }))).error, "denied: unknown_upstream_job");
+	assert.equal((await r.call("job_receipt", { nonce: "n1", id: mine.id })).ok, false);
+	// A shell job that borrows the key isn't a receipt either.
+	startRun({ home: r.home, cwd: r.home, cmd: "true", from: "1", requestKey: jobKey("direct", "forged") });
+	assert.equal((await r.call("job_receipt", { nonce: "forged" })).error, "denied: unknown_job");
+});
+
+test("a receipt drops credentials and host paths from what the agent said", async (t) => {
+	const r = await rig(t);
+	const token = `${"ghp_"}${"a".repeat(36)}`;
+	writeFileSync(join(r.home, "say"), `DONE: pushed with ${token} from /Users/someone/repo/x.ts, see https://github.com/a/b/pull/7`);
+	const { id } = await r.call("job_submit", ask());
+	await waitRun(id, r.home, { timeoutMs: 10_000 });
+	assert.equal((await r.call("job_receipt", { id })).reported, "pushed with [redacted] from [host path], see https://github.com/a/b/pull/7");
+	assert.equal(redact(`k -----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY----- z`), "k [redacted] z");
+	assert.equal(redact("(~/.ssh/config) file:///etc/hosts `/private/tmp/x`"), "([host path]) [host path] `[host path]`");
+	assert.equal(redact("GET /api/home, ../lib/x.ts, src/tmp/a.ts, DONE"), "GET /api/home, ../lib/x.ts, src/tmp/a.ts, DONE");
+});

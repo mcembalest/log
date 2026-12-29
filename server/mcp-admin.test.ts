@@ -216,6 +216,10 @@ test("principal-admin tier exposes full observability + attributed reversible co
 	})).result;
 	assert.equal(jobBad.isError, true);
 
+	// Direct jobs need the host's own opt-in; without it the tools aren't there.
+	assert.ok(!adminTools.includes("job_submit"));
+	assert.ok(!adminTools.includes("job_receipt") && !scopedTools.includes("job_receipt"));
+
 	// 7. grants_list redacts digests; grants_set preserves sha256 atomically with mode 0600
 	const gListRaw = (await rpc(adminTok, "tools/call", { name: "grants_list", arguments: {} })).result.content[0].text;
 	assert.doesNotMatch(gListRaw, new RegExp(adminDigest));

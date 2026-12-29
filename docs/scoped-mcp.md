@@ -32,6 +32,46 @@ Leave LOG_MCP_FOLLOW_UP unset for read-only use. A host operator may explicitly 
 
 message_submit takes thread, nonce (1–64 letters, digits, hyphens or underscores), kind (send, request or reply), text and, only for replies, replyTo (entry ID). Retry lost acknowledgements with identical arguments. message_status takes thread and nonce. The returned submissionId is native to Log. The delivery field reflects Pi Durable input state. Review and work completion remain unknown. Messages are third-person follow-ups and subject to normal host policy. No additional permissions are conferred. To prevent cross-app ping-pong loops, consecutive MCP-app turns and MCP-app replyTo chains are bounded to 6 hops (reset by any human or visible assistant entry) and new submissions are capped at 10 per app per thread per minute (idempotent nonce retries remain unaffected).
 
+## Direct worker jobs
+
+A principal-admin app can start a worker without asking a thread to do it. Off by default, and only the host can turn it on: add `jobs` to the app's entry in mcp-grants.json. `grants_set` can't add it, and revoking an app removes it.
+
+    "jobs": {
+      "workspaces": { "log": "/path/to/repo" },
+      "accounts": ["ap"],
+      "maxActive": 2
+    }
+
+A workspace is the top of a git repository, and callers only see its name. `accounts` is the required payer allowlist. A change to `workers.account` does not change this grant. `maxActive` caps the app's jobs in flight, from 1 to 8.
+
+`job_submit` takes nonce, thread, todo, base (the revision `todos_list` returned), workspace, task, model, account and optionally host, after (job IDs to wait for, from this app or this thread) and notify. The todo must be open, unchanged since base, free of a pending decision and owned by that thread. The task is instructions for a contained agent in its own worktree. There is no field for a command or a path, and a task that contains a credential or a host path is refused. Its commits stay on the job's branch until someone lands them.
+
+The usual worker rules decide when it starts: upstream jobs, memory, disk, model quota and the signed-in account. The model and account are always the ones named, never a fallback. A job registers before the call returns, so a restart doesn't lose it.
+
+Retry a lost reply with the same nonce and arguments to get the same job. The same nonce with other arguments is a conflict, and so is a second job for a todo that already has one in flight, unless it waits for that job. Refusals read `denied: reason` or `conflict: reason`.
+
+`notify` says whether the job's end starts a turn in its thread. It is part of what the nonce names, so changing it is a conflict.
+
+- `passive` (default): no model runs, however the job ends. A job that failed or is asking waits for you to look.
+- `wake`: the thread gets the result and runs a turn.
+- `waiter`: a script in that thread parked on `await_signal` for this job resumes. If none is parked, the thread wakes.
+
+A thread whose own parked script took the result isn't woken as well. If the thread is gone, nobody else is woken for it. Jobs that threads start themselves (`rexcel run`) wake their thread unless started with `--notify`.
+
+A settled job always leaves its record. Unless it woke the thread, it also leaves one receipt on the blackboard, marked if it needs attention. A passive job that names a pull request still updates its todo, without waking anyone. The pull request's later news and its overdue reminder still go out as usual.
+
+`job_receipt` takes a nonce or a job ID and reads only jobs this app submitted. Any other ID reads as `denied: unknown_job`. Poll it to follow a passive job, because `message.created` doesn't report one. It returns:
+
+- the state (admitted, queued, running, asking or completed), outcome and times
+- `requested`: the model and account asked for
+- `credential`: the kind of sign-in the job runs on, which doesn't prove who was charged
+- `reported`: the agent's own last words, unverified, with anything that looks like a credential or a host path removed
+- `reportedUsd`: the cost its program reported, if any
+
+Use `job_control` to reply or stop.
+
+The OAuth gateway doesn't expose any of these tools.
+
 ## Local event polling
 
 LOG_MCP_EVENTS=1 enables SDK Events polling for modern clients declaring the io.modelcontextprotocol/events extension. Use events/list and events/poll with a granted, listed thread. message.created covers visible user, third-person (log.third) and textual assistant entries matching entry_read and history_search, excluding the polling app's own attributed log.third entries so scheduled pollers never self-trigger. artifact.version_created reports version changes. Payloads contain IDs, commit sequence and version only, with stored ISO timestamps for maxAgeMs filtering when available. A message uses its entry ID and version zero. An artifact uses its document ID.

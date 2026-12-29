@@ -9,6 +9,7 @@
 //
 // A job settles DONE, VERIFIED, FAILED, stopped, or "asking": its last line was ASK:, the record stays open, and
 // replyRun resumes the same conversation with the answer.
+import { parseNotify, type JobNotify } from "./job-notify.ts";
 import { admissionBlockers, computeCommand, hostCapacity, shellEnvironment, workerPath } from "./capacity.ts";
 import { installation } from "../server/installation.ts";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -23,7 +24,7 @@ import { geminiWorkerModelId, isGeminiWorkerModel, PERSONAL_CLAUDE_DIR, workerSe
 import { GEMINI_4_HELIUM } from "../harness/google-decisions.ts";
 import { logHome, worktreeRoot } from "../server/places.ts";
 import { hasSecretSync, readSecretSync } from "../server/secrets.ts";
-import { claimPublish, claimWaiting, listRuns, markRunStale, peekRunSteers, putJobRun, queueRunSteer, readRun, registerWaiting, runStaleState, supersedeLane, takeRunSteers, unsettledRuns, waitingRuns } from "../server/runs.ts";
+import { claimPublish, claimWaiting, listRuns, markRunStale, peekRunSteers, putJobRun, queueRunSteer, readRun, registerWaiting, runStaleState, supersedeLane, takeRunSteers, unsettledRuns, waitingRuns, type AdmitGuard } from "../server/runs.ts";
 import { cleanupJob, installHook, toplevel } from "./jobs-lifecycle.ts";
 import { containerOf, trustWorktree } from "./jobs-shared.ts";
 import { FAIL, OK, openStore as openJobs } from "./jobs-store.ts";
@@ -97,11 +98,15 @@ export interface RunRecord {
 	formula?: string;
 	model?: string;
 	from?: string;
+	notify?: JobNotify; // how its settle reaches the owner (job-notify.ts); absent = wake
 	todo?: string;
 	parent?: string;
 	dependsOn?: string[];
 	heavy?: boolean;
 	requestKey?: string;
+	requestDigest?: string; // the keyed request as sent; a launched job's cwd and prompt are no longer what was asked
+	via?: string; // who submitted it directly ("mcp:APP"); only that app may read its receipt
+	workspace?: string; // the name a direct submission used for its folder
 	lane?: string;
 	supersedes?: string;
 	replacedBy?: { job: string; at: number };
@@ -157,6 +162,11 @@ export interface StartRunOptions {
 	dependsOn?: string[];
 	heavy?: boolean;
 	requestKey?: string;
+	requestDigest?: string; // required with a key on an agent job
+	via?: string;
+	workspace?: string;
+	admit?: AdmitGuard;
+	defer?: boolean; // register it and return; kickSoon or the server's sweep starts it
 	lane?: string;
 	supersedes?: string;
 	checkpoint?: { path: string; inputs?: string[] };
@@ -164,6 +174,7 @@ export interface StartRunOptions {
 	parent?: string;
 	todo?: string;
 	from?: string;
+	notify?: JobNotify;
 	allow?: string[];
 	uncontained?: boolean;
 	home?: string;
@@ -416,6 +427,14 @@ export const kickDependents = (home = logHome()) => {
 		event(job, "admitted");
 		launch(store, job, home);
 	}
+};
+
+// The same from a process of its own: making a worktree and a window takes a while, and the server answers meanwhile.
+// If it never runs, the server's next sweep does the work.
+export const kickSoon = (home = logHome()) => {
+	spawn(process.execPath, [SELF, "kick", "--home", home], { detached: true, stdio: "ignore", env: { ...process.env, LOG_HOME: home, REXCEL_HOME: home } })
+		.on("error", () => {})
+		.unref();
 };
 
 // What a job runs: its program, its environment, and what goes in on stdin.
@@ -767,7 +786,8 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 	const home = opts.home ?? logHome();
 	const store = openStore(home);
 	const kind: RunKind = opts.kind ?? (opts.cmd && !opts.prompt ? "shell" : "agent");
-	if ((opts.heavy || opts.requestKey !== undefined) && kind !== "shell") throw new Error("--heavy and --key apply to shell jobs");
+	if ((opts.heavy || (opts.requestKey !== undefined && !opts.requestDigest)) && kind !== "shell") throw new Error("--heavy and --key apply to shell jobs");
+	if (opts.defer && !opts.requestKey) throw new Error("a deferred job needs a key");
 	if (opts.requestKey !== undefined && !/^[a-zA-Z0-9_.:-]{1,128}$/.test(opts.requestKey)) throw new Error("Use a short --key with letters, digits, dots, hyphens, underscores or colons");
 	const text = (kind === "agent" ? opts.prompt : opts.cmd)?.trim();
 	if (!text) throw new Error(`a ${kind} job needs ${kind === "agent" ? "a prompt" : "a command"}`);
@@ -789,10 +809,14 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		...(kind === "agent" ? { prompt: text, formula: `> ${text}`, model: opts.model ?? worker.model, account: opts.account ?? worker.account } : { cmd: text, formula: text }),
 		...(opts.brief && { brief: resolve(opts.brief) }),
 		...(opts.from && { from: String(opts.from) }),
+		...(opts.notify && { notify: parseNotify(opts.notify) }),
 		...(opts.todo && { todo: opts.todo }),
 		...(opts.parent && { parent: opts.parent }),
 		...(kind === "shell" && (opts.heavy ?? computeCommand(text)) && { heavy: true }),
 		...(opts.requestKey && { requestKey: opts.requestKey }),
+		...(opts.requestDigest && { requestDigest: opts.requestDigest }),
+		...(opts.via && { via: opts.via }),
+		...(opts.workspace && { workspace: opts.workspace }),
 		...(opts.lane && { lane: opts.lane.trim() }),
 		...(opts.supersedes && { supersedes: opts.supersedes }),
 		...(opts.checkpoint && {
@@ -841,11 +865,12 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 	const needsQueue = Boolean(job.dependsOn || job.heavy || job.requestKey || job.checkpoint || blockers.length);
 	if (job.requestKey) {
 		job.outcome = "waiting";
-		const registered = registerWaiting(job, store.write, home);
+		const registered = registerWaiting(job, store.write, home, opts.admit);
 		if (registered.id !== id) {
 			const spec = (r: RunRecord) =>
-				JSON.stringify([r.cmd, r.cwd, r.brief, r.todo, r.heavy, r.lane, r.checkpoint?.path, r.publish?.to, [...(r.dependsOn ?? [])].sort()]);
-			if (spec(registered) !== spec(job)) throw new Error(`Key ${job.requestKey} already names different work (${registered.id}). Use a new key for a new attempt.`);
+				JSON.stringify([r.cmd, r.cwd, r.brief, r.todo, r.heavy, r.lane, r.checkpoint?.path, r.publish?.to, [...(r.dependsOn ?? [])].sort(), r.notify ?? "wake"]);
+			const same = job.requestDigest || registered.requestDigest ? job.requestDigest === registered.requestDigest : spec(registered) === spec(job);
+			if (!same) throw new Error(`Key ${job.requestKey} already names different work (${registered.id}). Use a new key for a new attempt.`);
 			return store.read(registered.id) ?? registered;
 		}
 		registeredId = registered.id;
@@ -857,6 +882,7 @@ export const startRun = (opts: StartRunOptions): RunRecord => {
 		}
 	}
 
+	if (opts.defer) return store.read(registeredId) ?? job;
 	if (!needsQueue) return launch(store, job, home);
 	if (!job.requestKey) {
 		job.outcome = "waiting";
@@ -1132,7 +1158,7 @@ if (import.meta.main) {
 			home: { type: "string" }, name: { type: "string" }, cwd: { type: "string" }, model: { type: "string" }, todo: { type: "string" }, from: { type: "string" },
 			heavy: { type: "boolean" }, light: { type: "boolean" }, key: { type: "string" }, lane: { type: "string" }, supersedes: { type: "string" },
 			checkpoint: { type: "string" }, input: { type: "string", multiple: true }, "publish-from": { type: "string" }, "publish-to": { type: "string" },
-			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, host: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
+			task: { type: "string" }, after: { type: "string", multiple: true }, allow: { type: "string", multiple: true }, account: { type: "string" }, host: { type: "string" }, notify: { type: "string" }, uncontained: { type: "boolean" }, wait: { type: "boolean" },
 		},
 	});
 	const home = f.home ?? logHome();
@@ -1161,6 +1187,7 @@ if (import.meta.main) {
 			await execRun(a, home);
 			process.exit(0);
 		}
+		else if (cmd === "kick") kickDependents(home);
 		else if (cmd === "run") {
 			const agent = a.startsWith(">");
 			if (f.light && (agent || f.heavy)) throw Error("--light requires a shell job without --heavy");
@@ -1179,6 +1206,7 @@ if (import.meta.main) {
 				model: f.model,
 				todo: f.todo,
 				from: owner,
+				notify: parseNotify(f.notify),
 				heavy: f.light ? false : f.heavy,
 				requestKey: f.key,
 				lane: f.lane,
@@ -1217,7 +1245,7 @@ if (import.meta.main) {
 				} catch {}
 			}
 		}
-		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...] [--publish-from SRC --publish-to DST] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]; rexcel metrics");
+		else throw new Error("usage: rexcel run '> prompt' | 'command' [--cwd DIR] [--model M] [--name N] [--todo ID] [--from THREAD] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...] [--publish-from SRC --publish-to DST] [--after JOB]... [--heavy|--light] [--key KEY] [--allow HOST]... [--task FILE] [--account ap|personal] [--notify wake|passive|waiter] [--uncontained] [--wait]; rexcel reply JOB TEXT; rexcel status|open|log|stop|land JOB; rexcel jobs [N]; rexcel metrics");
 	} catch (e: any) {
 		console.error(`? ${e?.message ?? e}`);
 		process.exit(1);

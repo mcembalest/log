@@ -150,3 +150,34 @@ test("await_signal returns expired on timeout wake and handles job + HTTP delive
 		rmSync(home, { recursive: true, force: true });
 	}
 });
+
+
+test("tracked job settlement survives a crash after the waiter resumes before the owner receipt", async () => {
+	const home = mkdtempSync(join(tmpdir(), "log-signals-job-receipt-"));
+	try {
+		let calls = 0;
+		const args = { kind: "job", id: "run-1" };
+		const base = { taskId: "task-1", conversationId: 7, wake: undefined, checkpoint: undefined, now: () => 1000, readSignal: async () => undefined };
+		let resume: (value: unknown) => Promise<unknown>;
+		const first = createSignalBroker({ home, ctx, harness: () => ({ signal: async (_task, _token, _key, value) => {
+			calls++;
+			await resume(value);
+			// The resumed task already finished, before the broker got its acknowledgement.
+			throw new Error("crash after waiter resumed");
+		} }) });
+		const tool = first.extension().tools?.[0] as any;
+		const park = await tool.execute(args, base, ctx);
+		resume = (value) => tool.execute(args, { ...base, checkpoint: park.checkpoint, wake: { reason: "signal" }, readSignal: async () => ({ kind: "value", value }) }, ctx);
+		const payload = { at: 2000, outcome: "DONE", result: "ok" };
+		await assert.rejects(first.deliverJob(args.id, payload, true), /crash after waiter resumed/);
+		assert.equal(first.listWaiters().length, 0);
+		// A new broker after a process crash has the same delivery evidence without signalling twice.
+		const restarted = createSignalBroker({ home, ctx, harness: () => ({ signal: async () => { calls++; return "duplicate"; } }) });
+		const retry = await restarted.deliverJob(args.id, payload, true);
+		assert.deepEqual(retry.results, [{ taskId: "task-1", conversationId: 7, result: "delivered" }]);
+		assert.equal(calls, 1);
+		assert.deepEqual((await restarted.deliverJob(args.id, { ...payload, at: 3000 }, true)).results, []);
+		restarted.clearJobDeliveries(args.id, payload.at);
+		assert.deepEqual((await restarted.deliverJob(args.id, payload, true)).results, []);
+	} finally { rmSync(home, { recursive: true, force: true }); }
+});

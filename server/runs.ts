@@ -109,18 +109,46 @@ export const listRuns = (home = logHome(), { limit = 50, kind, status }: { limit
 	return db(home).prepare(sql).all(...params).map(parseRow).filter((x: ReturnType<typeof parseRow>): x is NonNullable<ReturnType<typeof parseRow>> => x !== undefined);
 };
 
+/** What a direct submission (server/mcp-jobs.ts) must hold when it registers. Checked in the registering transaction, so
+ * two requests at once can't both pass. */
+export interface AdmitGuard {
+	/** No other job of this todo may be in flight, except the ones this job waits for. */
+	todo: string;
+	except: string[];
+	/** The submitting app, and how many jobs it may have in flight. */
+	via: string;
+	maxActive: number;
+}
+const IN_FLIGHT = "kind = 'run' AND status IN ('waiting','queued','running','asking')";
+const checkAdmit = (d: ReturnType<typeof stateDb>, g: AdmitGuard) => {
+	const busy = (d.prepare(`SELECT id FROM runs WHERE ${IN_FLIGHT} AND todo = ? ORDER BY started`).all(g.todo) as { id: string }[])
+		.find((r) => !g.except.includes(r.id));
+	if (busy) throw new Error(`conflict: todo ${g.todo} already has job ${busy.id}`);
+	const { n } = d.prepare(`SELECT count(*) AS n FROM runs WHERE ${IN_FLIGHT} AND json_extract(record, '$.via') = ?`).get(g.via) as { n: number };
+	if (n >= g.maxActive) throw new Error(`conflict: ${n} of this app's jobs are in flight (limit ${g.maxActive})`);
+};
+
+const KEYED = "SELECT record FROM runs WHERE kind = 'run' AND json_extract(record, '$.requestKey') = ?";
+/** The job a key names, whichever thread asked. For keys that carry their own scope, as an MCP app's do. */
+export const findKeyedRun = (key: string, home: string): unknown => {
+	if (!existsSync(`${home}/log.sqlite`)) return undefined;
+	const hit = db(home).prepare(`${KEYED} LIMIT 1`).get(key) as { record: string } | undefined;
+	return hit && JSON.parse(hit.record);
+};
+
 // Serialize a keyed submission across independent Rex processes. The key belongs
-// to the requesting thread and survives a lost response or a completed job.
+// to the requesting thread (with a guard, to the app) and survives a lost response or a completed job.
 export function registerWaiting<T extends { id: string; from?: string; requestKey?: string }>(
-	job: T, save: (job: T) => unknown, home: string,
+	job: T, save: (job: T) => unknown, home: string, guard?: AdmitGuard,
 ): T {
 	const d = db(home);
 	d.exec("BEGIN IMMEDIATE");
 	try {
-		const hit = job.requestKey && d.prepare(
-			"SELECT record FROM runs WHERE kind = 'run' AND thread IS ? AND json_extract(record, '$.requestKey') = ? LIMIT 1",
-		).get(job.from ?? null, job.requestKey);
+		const hit = job.requestKey && (guard
+			? d.prepare(`${KEYED} LIMIT 1`).get(job.requestKey)
+			: d.prepare(`${KEYED} AND thread IS ? LIMIT 1`).get(job.requestKey, job.from ?? null)) as { record: string } | undefined;
 		if (!hit) {
+			if (guard) checkAdmit(d, guard);
 			save(job);
 			if (!d.prepare("SELECT 1 FROM runs WHERE id = ?").get(job.id)) throw new Error("Job registration failed");
 		}

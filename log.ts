@@ -39,6 +39,7 @@ import { checkSubmitted, senderScope, submitOnce } from "./server/nonce.ts";
 import { historyTool } from "./memory/history.ts";
 import { cancelQueued, conversationCutter, cuttable, findQueuedItem, queueSignature, steerQueued, switchQueuedMode } from "./server/steer.ts";
 import { loadOptionalModules } from "./server/optional.ts";
+import { noticeJob } from "./workers/job-notify.ts";
 import { AP_GEMINI_KEY_ITEM, AP_KEY_ITEM, hasKey, PERSONAL_GEMINI_KEY_ITEM, PERSONAL_KEY_ITEM, startSweep } from "./workers/runner.ts";
 import { handleJobs, handleWhy, openStore } from "./workers/jobs.ts";
 import { handleFiles } from "./ref/files.ts";
@@ -730,17 +731,24 @@ startFlow({ dir, home, harness, ctx });
 const rex = watchRex({ onChange: () => broadcast({ type: "sheet" }) });
 
 const jobStore = openStore(home);
-// A job (workers/runner.ts) writes its own record. How it ended is one note to the thread that ran it (its from); the
-// Workers thread hears the rest, or the main chat if either is gone. The view shows it as a grey system line.
+// A job (workers/runner.ts) writes its own record. Its sender chose whether the end wakes anyone (job-notify.ts). A wake is
+// one note to the thread that ran it (its from); the Workers thread hears the rest, or the main chat if either is gone.
+// The view shows it as a grey system line.
 const tellJob = async (job) => {
-	const line = `[job · ${new Date(job.end).toTimeString().slice(0, 5)} · ${job.name}${job.todo ? ` · todo ${job.todo}` : ""}] ${job.outcome}: ${job.result}`;
-	signals.deliverJob(job.id, { cel: job.name, outcome: job.outcome, result: line, at: Date.now() }).catch(() => {});
-	if (!job.from && quietNight(job)) return;
 	const find = (id) => harness.conversation(Number(id), ctx).catch(() => undefined);
-	const own = job.from && (Number(job.from) === root.id ? root : await find(job.from));
-	const workers = !own && (await find(WORKERS_THREAD));
-	const text = `${line}\n(A job, not the user. Record: jobs/${job.id}.json)`;
-	await (own || workers || root).submit({ type: "input", content: workers ? `${text}\n${WORKERS_ROLE}` : text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp" }, ctx);
+	await noticeJob(job, {
+		home,
+		quiet: quietNight(job),
+		deliverJob: (id, p) => signals.deliverJob(id, p, true),
+		clearJobDeliveries: signals.clearJobDeliveries,
+		wake: async (line, requestId) => {
+			const own = job.from && (Number(job.from) === root.id ? root : await find(job.from));
+			if (!own && job.via) return false; // submitted over MCP for a thread that is gone: a receipt, never another thread's turn
+			const workers = !own && (await find(WORKERS_THREAD));
+			const text = `${line}\n(A job, not the user. Record: jobs/${job.id}.json)`;
+			await (own || workers || root).submit({ type: "input", content: workers ? `${text}\n${WORKERS_ROLE}` : text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp", requestId }, ctx);
+		},
+	});
 };
 // A todo whose jobs keep failing is marked #ERR, and a success clears it (errorAfter, todos.ts).
 const markTodo = async (job) => {
@@ -786,7 +794,7 @@ const jobsSweep = startSweep(async (job) => {
 	await tellJob(job);
 	if (job.outcome === "DONE") {
 		landRoutine(job, home);
-		await prReconciler?.onJobDone(job).catch((e) => console.log("log: pr reconcile (job) failed", e));
+		await prReconciler?.onJobDone(job, { quiet: job.notify === "passive" }).catch((e) => console.log("log: pr reconcile (job) failed", e));
 	}
 	await markTodo(job);
 }, home);
