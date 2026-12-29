@@ -6,8 +6,8 @@ import { openModal } from "@/lib/modals"
 export type CelTarget = { block?: string; label?: string; worker?: string }
 export type SheetTarget = { cel?: CelTarget }
 
-// It opens at /#sheet, or on one cel: /#sheet/1.0 (an address), /#sheet/maestro (a worker) (lib/modals).
-export const openSheet = (t: SheetTarget = {}) => openModal({ kind: "sheet", cel: t.cel })
+// It opens in Plex at /#plex, or on one cel: /#plex/1.0 (an address), /#plex/maestro (a worker) (lib/modals).
+export const openSheet = (t: SheetTarget = {}) => openModal({ kind: "plex", cel: t.cel })
 export const openCel = (cel: CelTarget) => openSheet({ cel })
 
 // cel(0.10), cel(10.1), cel(.) as written in the chat and in event notes.

@@ -1,5 +1,6 @@
-// Every modal in log's view is an entry on one stack, and every entry is a hash: #sheet, #library, #artifacts,
-// #todos (the four systems in the top bar), and #sheet/<cel>, #file/<path>, #artifact/<id>, #todo/<id>,
+// Every modal in log's view is an entry on one stack, and every entry is a hash: #plex, #library, #artifacts,
+// #todos (the systems in the sidebar), and #plex/<cel> (the workers and their terminals; the legacy #sheet, #workers
+// and #system/workers open it too), #file/<path>, #artifact/<id>, #todo/<id>,
 // #teach/<topic>, #teach/<topic>/<part> (a part of a picture), #cost (#cost/workers), #memory, #doc/<owner>/<path> (a file beside its owner thread). Opening pushes
 // a history entry whose hash is the new top, so the address restores the top modal, a reload restores the whole stack
 // (it is kept in history.state), and Back, a phone's back gesture or the browser's, closes the top one. A modal
@@ -12,11 +13,11 @@ import { REF } from "@/lib/instance"
 
 export type ToposTab = "organigram" | "timeweave" | "timewire" | "files"
 export type ToposFocus = "membrane" | "obligations" | "threads"
-export type SystemTab = "settings" | "memory" | "workers" | "design"
+export type SystemTab = "settings" | "memory" | "design"
 
 export type Modal =
   | { kind: "topos"; tab?: ToposTab; focus?: ToposFocus; roomId?: number }
-  | { kind: "sheet"; cel?: CelTarget }
+  | { kind: "plex"; cel?: CelTarget } // Plex: the live workers and their terminals (legacy #sheet, #workers, #system/workers)
   | { kind: "file"; path: string; line?: number; owner?: number } // ~/Ref is the Library; owner: beside that thread (#doc)
   | { kind: "artifacts"; focusId?: number }
   | { kind: "artifact"; id: number }
@@ -35,9 +36,9 @@ export const LIBRARY = REF
 
 export function hashOf(m: Modal): string {
   switch (m.kind) {
-    case "sheet": {
+    case "plex": {
       const c = m.cel?.label ?? m.cel?.worker
-      return c ? `#sheet/${encodeURIComponent(c)}` : "#sheet"
+      return c ? `#plex/${encodeURIComponent(c)}` : "#plex"
     }
     case "file":
       // A Memory or Library file opened from the nav shell (components/nav, flag nav), beside its organ's owner thread.
@@ -73,6 +74,9 @@ export function hashOf(m: Modal): string {
   }
 }
 
+// A cel named in a link: an address (1.0, macro) or a worker's name.
+export const celOf = (arg: string): CelTarget => (/^[01.]+$|^macro$/.test(arg) ? { label: arg } : { worker: arg })
+
 export function parse(hash: string): Modal | undefined {
   const m = /^#([a-z]+)(?:\/(.+))?$/.exec(hash)
   if (!m) return undefined
@@ -83,8 +87,10 @@ export function parse(hash: string): Modal | undefined {
     return undefined
   }
   switch (m[1]) {
-    case "sheet":
-      return { kind: "sheet", cel: arg ? (/^[01.]+$|^macro$/.test(arg) ? { label: arg } : { worker: arg }) : undefined }
+    case "plex":
+    case "sheet": // legacy
+    case "workers": // legacy
+      return { kind: "plex", cel: arg ? celOf(arg) : undefined }
     case "library":
       return { kind: "file", path: LIBRARY }
     case "file": {
@@ -124,9 +130,14 @@ export function parse(hash: string): Modal | undefined {
       return undefined
     }
     case "system":
+      if (arg && (arg === "workers" || arg.startsWith("workers/"))) {
+        // Workers left System for Plex; an old link (and its cel) still lands there.
+        const cel = arg.slice("workers/".length)
+        return { kind: "plex", cel: cel ? celOf(cel) : undefined }
+      }
       return !arg
         ? { kind: "system" }
-        : arg === "settings" || arg === "memory" || arg === "workers" || arg === "design"
+        : arg === "settings" || arg === "memory" || arg === "design"
           ? { kind: "system", tab: arg }
           : undefined
     case "files": {
@@ -182,7 +193,13 @@ const subs = new Set<() => void>()
 
 const stateOf = (): State | undefined => {
   const s = history.state as Partial<State> | null
-  return Array.isArray(s?.modals) ? { modals: s.modals.filter((h) => parse(h)), base: s.base ?? 0 } : undefined
+  if (!Array.isArray(s?.modals)) return undefined
+  // Each kept hash in its current form, so a stack saved with a legacy one (#sheet) comes back as it is now (#plex).
+  const hashes = s.modals.flatMap((h) => {
+    const m = typeof h === "string" ? parse(h) : undefined
+    return m ? [hashOf(m)] : []
+  })
+  return { modals: hashes, base: s.base ?? 0 }
 }
 
 const sameToposShell = (a: Modal, b: Modal): boolean =>

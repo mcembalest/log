@@ -6,9 +6,14 @@ import {
   interpretSidebarCommand,
   isDefaultSidebar,
   normalizeSidebarItems,
+  normalizeSidebarTarget,
   parseSidebarConfig,
+  presetItem,
   serializeSidebarConfig,
   sidebarConfigProblem,
+  sidebarItemTitle,
+  SIDEBAR_ICON_NAMES,
+  SIDEBAR_PRESETS,
   type SidebarItem,
   type SidebarWorkspaceContext,
 } from "./sidebar-config"
@@ -28,7 +33,7 @@ describe("sidebar-config validation & serialization", () => {
   test("empty string parses to the canonical defaults (including Files) and serializes back to empty", () => {
     const items = parseSidebarConfig("")
     expect(items).toEqual(cloneSidebarItems(DEFAULT_SIDEBAR_ITEMS))
-    expect(items.map((i) => i.id)).toEqual(["todos", "files", "library", "system", "usage"])
+    expect(items.map((i) => i.id)).toEqual(["todos", "files", "plex", "library", "system", "usage"])
     expect(isDefaultSidebar(items)).toBe(true)
     expect(serializeSidebarConfig(items)).toBe("")
     expect(sidebarConfigProblem("")).toBeUndefined()
@@ -108,7 +113,7 @@ describe("interpretSidebarCommand deterministic instant interpreter", () => {
     const res = interpretSidebarCommand("add Main chat and Files at the top", DEFAULT_SIDEBAR_ITEMS, WORKSPACE)
     expect(res.confidence).toBe("exact")
     expect(res.changed).toBe(true)
-    expect(res.items.map((i) => i.id)).toEqual(["main", "files", "todos", "library", "system", "usage"])
+    expect(res.items.map((i) => i.id)).toEqual(["main", "files", "todos", "plex", "library", "system", "usage"])
   })
 
   test("pins a workspace room or artifact by title", () => {
@@ -153,5 +158,50 @@ describe("interpretSidebarCommand deterministic instant interpreter", () => {
     const res = interpretSidebarCommand("build me a minimalist morning focus layout", DEFAULT_SIDEBAR_ITEMS, WORKSPACE)
     expect(res.confidence).toBe("none")
     expect(res.changed).toBe(false)
+  })
+})
+
+describe("Plex: the workers' own sidebar surface", () => {
+  test("defaults carry Plex between Files and Library, with the multiplexer icon", () => {
+    const plex = DEFAULT_SIDEBAR_ITEMS.find((i) => i.id === "plex")
+    expect(plex).toEqual({ id: "plex", label: "Plex", icon: "plex", target: { kind: "plex" } })
+    expect(SIDEBAR_ICON_NAMES).toContain("plex")
+  })
+
+  test("hover and aria label say it is the workers' place; the rail keeps the short label", () => {
+    expect(sidebarItemTitle({ label: "Plex", target: { kind: "plex" } })).toBe("Plex — Workers & Terminals")
+    expect(sidebarItemTitle({ label: "Rex", target: { kind: "plex" } })).toBe("Rex — Plex, Workers & Terminals")
+    expect(sidebarItemTitle({ label: "System", target: { kind: "system" } })).toBe("System")
+  })
+
+  test("the Plex preset, found by its aliases and by the legacy workers id", () => {
+    const p = SIDEBAR_PRESETS.find((x) => x.id === "plex")!
+    expect(p.label).toBe("Plex")
+    expect(p.icon).toBe("plex")
+    expect(p.hint).toBe("Workers, Rexcel jobs and Rex terminals")
+    for (const a of ["plex", "multiplexer", "workers", "rex", "rexcel", "cels", "jobs", "terminals"]) expect(p.aliases).toContain(a)
+    expect(SIDEBAR_PRESETS.find((x) => x.id === "system")!.hint).toBe("Settings, memory and Design Kit")
+    expect(presetItem("workers")).toEqual({ id: "plex", label: "Plex", icon: "plex", target: { kind: "plex" } })
+    const r = interpretSidebarCommand("add workers", [{ id: "main", label: "Main chat", icon: "message", target: { kind: "main" } }])
+    expect(r.items.map((i) => i.target)).toContainEqual({ kind: "plex" })
+  })
+
+  test("a saved System · Workers button becomes Plex; a cel target validates", () => {
+    expect(normalizeSidebarTarget({ kind: "system", tab: "workers" })).toEqual({ target: { kind: "plex" } })
+    expect(normalizeSidebarTarget({ kind: "plex", cel: "1.0" })).toEqual({ target: { kind: "plex", cel: "1.0" } })
+    expect(normalizeSidebarTarget({ kind: "plex", cel: "../x y" }).error).toBeTruthy()
+    const items = parseSidebarConfig(JSON.stringify([{ id: "workers", label: "Workers", icon: "workers", target: { kind: "system", tab: "workers" } }]))
+    expect(items).toEqual([{ id: "workers", label: "Workers", icon: "workers", target: { kind: "plex" } }])
+  })
+
+  test("Plex lights on #plex (and the legacy hashes, which parse to it); System does not", () => {
+    const items = cloneSidebarItems(DEFAULT_SIDEBAR_ITEMS)
+    expect(activeSidebarId(items, { kind: "plex", hash: "#plex" })).toBe("plex")
+    expect(activeSidebarId(items, { kind: "plex", hash: "#plex/1.0" })).toBe("plex")
+    expect(activeSidebarId(items, { kind: "teach", topic: "workers" })).toBe("plex")
+    expect(activeSidebarId(items, { kind: "system", tab: "settings" })).toBe("system")
+    const pinned: SidebarItem[] = [...items, { id: "cel-1-0", label: "Cel 1.0", icon: "terminal", target: { kind: "plex", cel: "1.0" } }]
+    expect(activeSidebarId(pinned, { kind: "plex", hash: "#plex/1.0" })).toBe("cel-1-0")
+    expect(activeSidebarId(pinned, { kind: "plex", hash: "#plex" })).toBe("plex")
   })
 })

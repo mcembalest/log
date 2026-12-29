@@ -1,8 +1,9 @@
-// Unified System shell: Settings (Log's single config via CardBody, zero parallel store), Global Memory & Context,
-// Workers (operational cels & runs), and the generic Design Kit (tokens, primitives, thread wardrobe, runtime switches).
-// Legacy hashes (#system, #memory, #sheet, #sheet/<cel>) all route cleanly here.
+// Unified System shell: Settings (Log's single config via CardBody, zero parallel store, the workers' config
+// included), Global Memory & Context, and the generic Design Kit (tokens, primitives, thread wardrobe, runtime
+// switches). Legacy #memory routes here; the live workers and their terminals are in Plex (components/PlexModal),
+// where #sheet and #system/workers now go.
 import { lazy, Suspense, useEffect, useState } from "react"
-import { Brain, LayoutGrid, Palette, SlidersHorizontal } from "lucide-react"
+import { Brain, Palette, SlidersHorizontal } from "lucide-react"
 import type { Step } from "@/components/ChatChrome"
 import type { MarkdownSetup } from "@/components/FileViewer"
 import { Modal } from "@/components/Modal"
@@ -11,25 +12,21 @@ import { MemoryNav } from "@/components/nav/MemoryNav"
 import { navOn } from "@/components/nav/flag"
 import { CardBody } from "@/components/settings/CardBody"
 import { SystemIcon } from "@/components/systems"
-import type { CelTarget } from "@/lib/cels"
 import { useMobile } from "@/lib/mobile"
 import type { SystemTab } from "@/lib/modals"
 import type { Topic } from "@/lib/teach"
 import { cn } from "@/lib/utils"
 
-const SheetViewer = lazy(() => import("@/components/Sheet"))
 const UiStudio = lazy(() => import("@/components/UiStudio"))
 
 const TABS: { id: SystemTab; label: string; short: string; Icon: typeof SlidersHorizontal; lesson: Topic }[] = [
   { id: "settings", label: "Settings", short: "Settings", Icon: SlidersHorizontal, lesson: "log" },
   { id: "memory", label: "Memory", short: "Memory", Icon: Brain, lesson: "memory" },
-  { id: "workers", label: "Workers", short: "Workers", Icon: LayoutGrid, lesson: "workers" },
   { id: "design", label: "Design Kit", short: "Design", Icon: Palette, lesson: "ui" },
 ]
 
 export function SystemModal({
   initialTab = "settings",
-  cel,
   connected,
   busy,
   step,
@@ -38,7 +35,6 @@ export function SystemModal({
   onClose,
 }: {
   initialTab?: SystemTab
-  cel?: CelTarget
   connected: boolean
   busy: boolean
   step?: Step
@@ -61,7 +57,7 @@ export function SystemModal({
       data-system-tabs
       className={cn(
         "inline-flex items-center rounded-lg border bg-muted/40 p-0.5",
-        mobile && "grid w-full grid-cols-4",
+        mobile && "grid w-full grid-cols-3",
       )}
     >
       {TABS.map(({ id, label, short, Icon }) => {
@@ -98,7 +94,7 @@ export function SystemModal({
       actions={!mobile ? switcher : undefined}
       under={mobile ? <div className="px-1 pb-1">{switcher}</div> : undefined}
       onClose={onClose}
-      data-modal={tab === "memory" ? "memory" : tab === "workers" ? "sheet" : "system"}
+      data-modal={tab === "memory" ? "memory" : "system"}
       data-system-tab={tab}
     >
       {tab === "settings" ? (
@@ -113,10 +109,6 @@ export function SystemModal({
         ) : (
           <MemoryModal md={md} send={send} onClose={onClose} />
         )
-      ) : tab === "workers" ? (
-        <Suspense fallback={<div className="grid h-40 place-items-center text-xs text-muted-foreground">Loading Workers…</div>}>
-          <SheetViewer target={{ cel }} onClose={onClose} embedded />
-        </Suspense>
       ) : (
         <Suspense fallback={<div className="grid h-40 place-items-center text-xs text-muted-foreground">Loading Design Kit…</div>}>
           <UiStudio embedded />
