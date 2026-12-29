@@ -17,14 +17,14 @@ for (const [k, v] of Object.entries({ GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL:
 const git = (cwd: string, args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const ID = "run-20261229-120000-abcdef";
 
-function rig(t: { after: (fn: () => void) => void }, { remote = false, job = {} as Record<string, unknown> } = {}) {
+function rig(t: { after: (fn: () => void) => void }, { remote = false, check = true, job = {} as Record<string, unknown> } = {}) {
 	const home = realpathSync(mkdtempSync(join(tmpdir(), "mcp-job-land-")));
 	t.after(() => rmSync(home, { recursive: true, force: true }));
 	const repo = join(home, "repo");
 	mkdirSync(repo);
 	git(repo, ["init", "-q", "-b", "main"]);
 	writeFileSync(join(repo, "a.txt"), "1\n");
-	writeFileSync(join(repo, "land-check.sh"), "#!/bin/sh\ngrep -qv broken a.txt\n", { mode: 0o755 });
+	if (check) writeFileSync(join(repo, "land-check.sh"), "#!/bin/sh\ngrep -qv broken a.txt\n", { mode: 0o755 });
 	git(repo, ["add", "."]);
 	git(repo, ["commit", "-q", "-m", "base"]);
 	const base = git(repo, ["rev-parse", "HEAD"]);
@@ -208,7 +208,7 @@ test("only a direct MCP agent job that ended DONE", async (t) => {
 });
 
 test("job_land is an owner-tier tool, as job_submit is", async (t) => {
-	const r = rig(t, { remote: true });
+	const r = rig(t, { remote: true, check: false });
 	const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 	const [admin, scoped] = [0, 1].map(() => randomBytes(24).toString("hex"));
 	writeFileSync(join(r.home, "mcp-grants.json"), JSON.stringify([
@@ -234,6 +234,41 @@ test("job_land is an owner-tier tool, as job_submit is", async (t) => {
 	const refused = await rpc(scoped, "tools/call", { name: "job_land", arguments: { id: ID } });
 	assert.ok(refused.error || refused.result?.isError, "a scoped app cannot call it");
 	assert.equal(r.prs.length, 0);
+	const original = r.store.read(ID);
+	const native = {
+		...original, via: "thread:2", workspace: "log",
+		contained: { name: "log-" + ID, image: "log-worker" },
+		requestKey: "thread.2." + "1".repeat(32), requestDigest: "2".repeat(64),
+		gitDir: join(r.home, "contained", ID, "git"),
+	};
+	r.store.write(native);
+	const receipt = (tok: string, args: object) => rpc(tok, "tools/call", { name: "job_receipt", arguments: args });
+	const denied = await receipt(scoped, { id: ID });
+	assert.ok(denied.error || denied.result?.isError);
+	const read = (await receipt(admin, { id: ID })).result.structuredContent;
+	assert.equal(read.by, "thread:2");
+	assert.equal(read.thread, 2);
+	assert.equal(read.contained, true);
+	assert.equal((await receipt(admin, { nonce: "unrelated" })).result.content[0].text, "denied: unknown_job");
+	for (const change of [{ via: "thread:02" }, { via: "mcp:direct" }, { from: "3" }, { requestKey: "thread.3." + "1".repeat(32) },
+		{ requestDigest: undefined }, { contained: undefined }, { kind: "shell" }, { workspace: "other" }, { todo: undefined }]) {
+		r.store.write({ ...native, ...change });
+		assert.equal((await receipt(admin, { id: ID })).result.content[0].text, "denied: unknown_job");
+		assert.equal((await call(admin, { id: ID })).content[0].text, "denied: unknown_job");
+	}
+	// Exercise the contained read path using a local bare copy with no configured check or container.
+	git(r.home, ["clone", "--bare", "--no-hardlinks", r.repo, native.gitDir]);
+	r.store.write({ ...native, gitDir: undefined });
+	assert.equal((await call(admin, { id: ID })).content[0].text, "denied: unknown_job");
+	r.store.write(native);
+	const checked = (await call(admin, { id: ID })).structuredContent;
+	assert.equal(checked.mode, "check");
+	assert.equal(checked.canLand, true);
+	assert.deepEqual(checked.files, ["a.txt"]);
+	for (const mode of ["pr", "land"]) assert.equal((await call(admin, { id: ID, mode })).content[0].text, "denied: native_check_only");
+	assert.equal(r.prs.length, 0);
+	assert.equal(r.main(), r.base);
+	r.store.write(original);
 	const ok = await call(admin, { id: ID, mode: "pr" });
 	assert.equal(ok.structuredContent.pr.number, 7);
 	assert.equal((await call(admin, { id: ID, mode: "land" })).structuredContent.replayed, true, "a PR'd job is not landed again");

@@ -12,7 +12,7 @@ import { callbackUrlAllowed, webhookGrant, webhooks } from "./mcp-webhooks.ts";
 import { registerWebhookControls } from "./mcp-webhook-controls.ts";
 import type { WebhookSender } from "@modelcontextprotocol/server/ext/events";
 import { enableJobHistory } from "./runs.ts";
-import { polling } from "./mcp-events.ts";
+import { polling, replayJobs } from "./mcp-events.ts";
 import { threadState as projectThreadState, treeInput, treeOutput } from "./mcp-thread-state.ts";
 import { threadControl, threadControlInput, threadState, threadStateInput } from "./mcp-thread-control.ts";
 import { usageSummary } from "./mcp-usage.ts";
@@ -96,7 +96,8 @@ function index(tree: Tree, g: Grant, db: DatabaseSync, archived: boolean) {
 	return result;
 }
 
-function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Grant, events?: ReturnType<typeof polling>, features = featureFlags()) {
+function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Grant, events?: ReturnType<typeof polling>,
+	features: ReturnType<typeof featureFlags> & { legacyJobPoll?: boolean } = featureFlags()) {
 	const principal = auth();
 	const extensions: ReturnType<typeof polling>[] = events ? [events] : [];
 	const server = new McpServer({ name: "log", version: "1.0.0" }, { extensions });
@@ -156,6 +157,15 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		tasks: db.prepare("SELECT id, status FROM tasks WHERE conversation_id=? ORDER BY id DESC LIMIT ?").all(a.thread, a.limit),
 		jobs: db.prepare("SELECT id, kind, status, started FROM runs WHERE thread=? AND kind IN ('job','run') ORDER BY started DESC,id DESC LIMIT ?").all(String(a.thread), a.limit),
 	}));
+	// Pre-2026-07-28 clients can call tools but cannot negotiate Events.
+	if (features.legacyJobPoll) read("job_events_poll",
+		"Poll job.status_changed. Omit cursor to start now, then pass back cursor and drain hasMore. Deduplicate by eventId. On truncated, refresh job_status or jobs_list. Only owners may omit thread to include all threads and direct threadless jobs.",
+		z.strictObject({ thread: isPrincipalAdmin(principal) ? id.optional() : id, cursor: z.string().min(1).max(128).optional(),
+			maxEvents: z.int().min(1).max(100).default(100) }),
+		async (a, _, g) => {
+			if (a.thread === undefined && (!isPrincipalAdmin(principal) || !isPrincipalAdmin(g))) throw Error();
+			return replayJobs(db, a.thread, a.cursor ?? null, a.maxEvents);
+		});
 	read("artifact_versions", "Artifact version numbers and dates.", thread.extend({ limit: page }), async (a, items) => {
 		if (items.get(a.thread)?.kind !== "artifact") throw Error();
 		const doc = await c.harness.snapshot(Artifact, a.thread, c.ctx);
@@ -316,7 +326,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 		adminTool("job_control", "Attributed worker job control (stop or reply; no shell execution or secrets).",
 			z.strictObject({ id: z.string().min(1).max(64), action: z.enum(["stop", "reply"]), text: z.string().max(2000).optional() }),
 			(a, g) => adminJobControl(g.app, a, (c as any).mcpJobRunner));
-		adminTool("job_receipt", "Read a direct worker job by ID, or one this app submitted by nonce: its state (admitted, queued, running, asking or completed), outcome, times, and what the agent reported (unverified). Starts no turn.",
+		adminTool("job_receipt", "Read a direct MCP or contained native thread job by exact ID, or one this app submitted by nonce: its state (admitted, queued, running, asking or completed), outcome, times, and what the agent reported (unverified). Starts no turn.",
 			jobReceiptInput, (a, g) => {
 				if (!g.jobs) throw Error("Unauthorized");
 				return readReceipt(c.home, g.app, a);
@@ -343,7 +353,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 				}, a);
 			});
 		adminTool("job_land",
-			"Land a direct worker job that ended DONE, with no thread turn. mode check (the default) reports its branch, commits, files, the repo's check and any conflict with main, and changes nothing. mode pr publishes to the repo's GitHub remote, which may be public: it pushes the branch rebased onto main and opens a pull request, returning its URL; it never merges or deploys. It refuses a repo check that did not pass unless unverified is true. mode land fast-forwards main, only in a repo with no remote. A second call returns the same pull request.",
+			"Inspect a finished direct job (DONE). Contained native thread jobs support check only. For direct MCP jobs, mode check (the default) reports its branch, commits, files, the repo's check and any conflict with main, and changes nothing. mode pr publishes to the repo's GitHub remote, which may be public: it pushes the branch rebased onto main and opens a pull request, returning its URL; it never merges or deploys. It refuses a repo check that did not pass unless unverified is true. mode land fast-forwards main, only in a repo with no remote. A second call returns the same pull request.",
 			jobLandInput, (a, g) => {
 				const authorize = () => {
 					const now = auth();
@@ -454,6 +464,8 @@ export async function mcpToolReference() {
 		{ id: "scoped-attach", label: "Scoped follow-ups with attachments", principal: scopedSend, features: { followUp: true, attach: true } },
 		{ id: "owner", label: "Owner", principal: owner, features: { followUp: false, attach: false } },
 		{ id: "owner-attach", label: "Owner with attachments", principal: owner, features: { followUp: false, attach: true } },
+		{ id: "scoped-legacy-jobs", label: "Scoped legacy job polling", principal: scopedRead, features: { followUp: false, attach: false, legacyJobPoll: true } },
+		{ id: "owner-legacy-jobs", label: "Owner legacy job polling", principal: owner, features: { followUp: false, attach: false, legacyJobPoll: true } },
 	];
 	const unavailable = () => { throw new Error("Reference discovery cannot execute tools or access installation state"); };
 	const context = new Proxy({ home: "/example/log" }, { get: (obj, key) => key === "home" ? obj.home : unavailable() }) as unknown as PluginSetupContext;
@@ -541,7 +553,8 @@ export function listener(c: PluginSetupContext, tree: Tree, db: DatabaseSync, se
 			if (!auth) throw Error("Unauthorized");
 			const g = auth();
 			const profile = hooks && g.webhooks?.profile;
-			const server = api(c, tree, db, auth, process.env.LOG_MCP_EVENTS === "1" && profile !== "openai" ? getEvents() : undefined);
+			const events = process.env.LOG_MCP_EVENTS === "1" && profile !== "openai" ? getEvents() : undefined;
+			const server = api(c, tree, db, auth, events, { ...featureFlags(), legacyJobPoll: era === "legacy" && !!events && jobEvents });
 			if (hooks && profile && (era === "modern" || profile === "openai"))
 				registerWebhookControls(server, { app: g.app, sha256: g.sha256, profile }, hooks);
 			return server;

@@ -55,7 +55,7 @@ import { handleView } from "./server/view.ts";
 import { costHistory } from "./usage/costhistory.ts";
 import { claudeCodeCalls } from "./usage/claudecode.ts";
 import { costGates, WORKERS_THREAD } from "./usage/cost-items.ts";
-import { MAIN, ORGAN_THREADS, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
+import { MAIN, MEMBRANE_THREADS, ORGAN_THREADS, ORGANS, TODO_ORGAN_THREADS } from "./server/organs.ts";
 import { errorAfter, closedPerDay, expirePending, overdueOf, gateConfig, gateCount, openGates, ownerId, pendingMs, projectTodoPrs, sharedList, sweepGates, todoLine, todoNamespace, Todos, todoView, withError, withPending, withPriority, type TodoItem } from "./todos/todos.ts";
 import { applyBoundaryCommitOnDoc, boundaryView, type BoundaryCommitResult } from "./todos/boundary-http.ts";
 import { startPush } from "./server/push.ts";
@@ -301,7 +301,10 @@ const liveSections = async (cid: number): Promise<Record<string, string | null>>
 };
 registry.install(defineExtension({
 		name: "rexcel", namespaces: [todoNamespace],
-		tools: coreTools({ harness: () => harness, home, keysDb, memDb, listenerTool, dbPath, recordPlan: createSqlPlanStore(dbPath) }),
+		tools: coreTools({
+			harness: () => harness, home, keysDb, memDb, listenerTool, dbPath, recordPlan: createSqlPlanStore(dbPath),
+			worker: { live: id => !MEMBRANE_THREADS.has(id) && (id === root.id || !!artifacts.title(id)) },
+		}),
 		// Every compaction, in every thread, is lossless and makes no model call: pi's verbatim tail plus a fixed text of
 		// the thread's open todos and the user's own messages from the replaced range (compaction.ts); scripts search the
 		// rest, verbatim in log.sqlite, with tools.history (history.ts).
