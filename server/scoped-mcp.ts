@@ -300,7 +300,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 				return readReceipt(c.home, g.app, a);
 			}, { readOnlyHint: true });
 		adminTool("job_submit",
-			"Start one contained worker job directly, with no thread turn. Name an allowed workspace, the owning thread and its open todo, the todos revision you read (base), the task, and the model and account to use. Returns a receipt at once; follow it with job_receipt, and use job_control to reply or stop. Retry with the same nonce and arguments: it never starts twice. notify says whether its end starts a turn in the thread: passive (default) never does, even if the job fails or asks; wake does; waiter resumes a script parked on the job there, or wakes the thread if none is.",
+			"Start one contained worker job directly, with no thread turn. Name an allowed workspace, the task, and the model and account to use. There is no cap on jobs in flight unless the host set one: submit independent work in parallel. Optionally name the thread it belongs to, and that thread's open todo with the todos revision you read (base); a todo takes one job at a time unless parallel is true. Returns a receipt at once; follow it with job_receipt, and use job_control to reply or stop. Retry with the same nonce and arguments: it never starts twice. notify says whether its end starts a turn in the thread: passive (default) never does, even if the job fails or asks; wake does; waiter resumes a script parked on the job there, or wakes the thread if none is.",
 			jobSubmit, (a, g) => {
 				const grantNow = () => {
 					const now = auth();
@@ -411,7 +411,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 export async function mcpToolReference() {
 	const base = { app: "example", sha256: "0".repeat(64), threads: [1, 2] };
 	const owner = normalizeGrant(grant.parse({ ...base, tier: "principal-admin",
-		jobs: { workspaces: { log: "/example/repository" }, accounts: ["ap", "personal"], maxActive: 2 } }));
+		jobs: { workspaces: { log: "/example/repository" }, accounts: ["ap", "personal"] } }));
 	const scopedRead = grant.parse(base);
 	const scopedObserve = grant.parse({ ...base, observe: true, usage: [1, 2] });
 	const scopedSend = grant.parse({ ...base, observe: true, usage: [1, 2], send: [1, 2], attach: [1, 2] });

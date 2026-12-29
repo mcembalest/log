@@ -6,7 +6,7 @@
 // and quota allow. A crash after the receipt loses nothing: the server's sweep starts any job still waiting.
 //
 // The authenticated owner tier gets direct worker access, using Log's configured source workspace.
-// An explicit legacy jobs grant can narrow accounts/workspaces or change the concurrency cap.
+// An explicit legacy jobs grant can narrow accounts/workspaces or add a concurrency cap.
 // The caller names a workspace, never a path; states the model and who pays, so nothing falls back in silence; and
 // gives instructions for a contained agent, never a command.
 import { createHash } from "node:crypto";
@@ -32,8 +32,8 @@ export const jobsGrant = z.strictObject({
 	workspaces: z.record(z.string().regex(NAME), z.string().max(512).refine(isAbsolute)),
 	/** Explicit, stable payer allowlist; a later preference change cannot expand authorization. */
 	accounts: z.array(account).min(1),
-	/** This app's jobs in flight at once. */
-	maxActive: z.int().min(1).max(8).default(2),
+	/** An optional cap on this app's jobs in flight. Without it, only the machine and the accounts limit them. */
+	maxActive: z.int().min(1).optional(),
 });
 export type JobsGrant = z.infer<typeof jobsGrant>;
 
@@ -41,14 +41,18 @@ export type JobsGrant = z.infer<typeof jobsGrant>;
  * The workspace is an installation-owned named place, never a caller-supplied path.
  * Payer choice remains explicit per job; the runner checks credentials, limits and containment. */
 export function ownerJobsGrant(): JobsGrant {
-	return { workspaces: { log: process.env.LOG_REPO ?? placePath("log") }, accounts: ["ap", "personal"], maxActive: 2 };
+	return { workspaces: { log: process.env.LOG_REPO ?? placePath("log") }, accounts: ["ap", "personal"] };
 }
 
 export const jobSubmit = z.strictObject({
 	nonce,
-	thread: z.int().positive(),
-	todo: z.string().min(1).max(80),
-	base: z.int().nonnegative(),
+	/** Whose work this is. Without it the job belongs to the app alone. */
+	thread: z.int().positive().optional(),
+	/** The todo it serves, with the todos revision the caller read. */
+	todo: z.string().min(1).max(80).optional(),
+	base: z.int().nonnegative().optional(),
+	/** Allow it beside other jobs of the same todo. */
+	parallel: z.boolean().default(false),
 	workspace: z.string().regex(NAME),
 	task: z.string().trim().min(1).max(8000),
 	model: z.enum(WORKER_MODELS.map((m) => m.id) as [string, ...string[]]),
@@ -57,7 +61,9 @@ export const jobSubmit = z.strictObject({
 	after: z.array(z.string().regex(JOB_ID)).max(8).optional(),
 	/** Whether the job's end starts a turn in `thread` (workers/job-notify.ts). An app follows its own job, so nobody is woken unless it asks. */
 	notify: z.enum(JOB_NOTIFY).default("passive"),
-});
+})
+	.refine((a) => a.todo === undefined || (a.thread !== undefined && a.base !== undefined), "a todo needs its thread and base")
+	.refine((a) => a.notify === "passive" || a.thread !== undefined, "notify needs a thread");
 export type JobSubmit = z.output<typeof jobSubmit>;
 export const jobReceiptInput = z.strictObject({ nonce: nonce.optional(), id: z.string().regex(JOB_ID).optional() })
 	.refine((a) => (a.nonce === undefined) !== (a.id === undefined));
@@ -83,7 +89,7 @@ const viaOf = (app: string): string => `mcp:${app}`;
 /** One key per app and nonce, whichever thread it names. */
 export const jobKey = (app: string, n: string): string => `mcp.${app}.${createHash("sha256").update(n).digest("hex").slice(0, 32)}`;
 const digestOf = (a: JobSubmit): string =>
-	createHash("sha256").update(JSON.stringify([a.thread, a.todo, a.workspace, a.task, a.model, a.account, a.host?.toLowerCase() ?? null, [...new Set(a.after ?? [])].sort(), a.notify])).digest("hex");
+	createHash("sha256").update(JSON.stringify([a.thread, a.todo, a.workspace, a.task, a.model, a.account, a.host?.toLowerCase() ?? null, [...new Set(a.after ?? [])].sort(), a.notify, ...(a.parallel ? ["parallel"] : [])])).digest("hex");
 
 export type JobState = "admitted" | "queued" | "running" | "asking" | "completed";
 
@@ -136,7 +142,7 @@ export interface JobContext {
 	kick?: typeof kickSoon;
 }
 
-function checkTodo(doc: Partial<TodosDoc> | undefined, a: JobSubmit, root: number): TodoItem {
+function checkTodo(doc: Partial<TodosDoc> | undefined, a: JobSubmit & { todo: string; base: number }, root: number): TodoItem {
 	const item = doc?.items?.find((t) => t.id === a.todo) ?? deny("unknown_todo");
 	const rev = doc?.rev ?? 0;
 	const changed = doc?.revs?.[a.todo];
@@ -173,13 +179,14 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 	if (again) return again;
 	if (SECRET.test(a.task)) deny("task_has_a_secret");
 	if (HOST_PATH.test(a.task)) deny("task_has_a_host_path");
-	const doc = await ctx.todos();
+	const { todo, base } = a;
+	const doc = todo === undefined ? undefined : await ctx.todos();
 	// No waits from here to the registration.
 	const { jobs, live } = ctx.authorize();
 	const raced = keyed(ctx, a);
 	if (raced) return raced;
-	if (!live(a.thread)) deny("unknown_thread");
-	const item = checkTodo(doc, a, ctx.root);
+	if (a.thread !== undefined && !live(a.thread)) deny("unknown_thread");
+	const item = todo === undefined || base === undefined ? undefined : checkTodo(doc, { ...a, todo, base }, ctx.root);
 	if (!jobs.accounts.includes(a.account)) deny("account_not_allowed");
 	const cwd = workspacePath(jobs, a.workspace);
 	const via = viaOf(ctx.app);
@@ -195,12 +202,12 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 			cwd,
 			kind: "agent",
 			// The first line says whose words these are, and keeps a task from opening with a slash command.
-			prompt: `[Task from MCP app ${ctx.app}, not the user. Todo: ${a.todo}. Thread: ${a.thread}.]\n${a.task}`,
-			name: item.text.replace(/\s+/g, " ").slice(0, 40),
+			prompt: `[Task from MCP app ${ctx.app}, not the user.${todo === undefined ? "" : ` Todo: ${todo}.`}${a.thread === undefined ? "" : ` Thread: ${a.thread}.`}]\n${a.task}`,
+			name: (item?.text ?? a.task).replace(/\s+/g, " ").slice(0, 40),
 			model: a.model,
 			account: a.account,
-			from: String(a.thread),
-			todo: a.todo,
+			...(a.thread !== undefined && { from: String(a.thread) }),
+			...(todo !== undefined && { todo }),
 			notify: a.notify,
 			...(a.host && { host: a.host }),
 			...(a.after?.length && { dependsOn: a.after }),
@@ -208,7 +215,7 @@ export async function submitJob(ctx: JobContext, a: JobSubmit): Promise<JobRecei
 			requestDigest: digestOf(a),
 			via,
 			workspace: a.workspace,
-			admit: { todo: a.todo, except: a.after ?? [], via, maxActive: jobs.maxActive },
+			admit: { ...(todo !== undefined && !a.parallel && { todo }), except: a.after ?? [], via, ...(jobs.maxActive !== undefined && { maxActive: jobs.maxActive }) },
 			defer: true,
 		});
 	} catch (e) {

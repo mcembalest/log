@@ -203,7 +203,7 @@ try { console.log(startRun({ home, cwd, kind: "agent", prompt: "x", model: "opus
 	assert.deepEqual(race.filter((x) => x !== won), [`conflict: todo two already has job ${won}`]);
 });
 
-test("one job per todo and a cap per app, with a follow-on job allowed to wait", async (t) => {
+test("one job per todo and a host-set cap per app, with a follow-on job allowed to wait", async (t) => {
 	const r = await rig(t, { maxActive: 2 });
 	writeFileSync(join(r.home, "hold"), "");
 	const a = await r.call("job_submit", ask());
@@ -221,6 +221,30 @@ test("one job per todo and a cap per app, with a follow-on job allowed to wait",
 	// A thread's own job for the todo counts too: nobody repeats work already under way.
 	const theirs = startRun({ home: r.home, cwd: r.home, cmd: "sleep 5", from: "2", todo: "three" });
 	assert.equal((await r.call("job_submit", ask({ nonce: "n5", todo: "three" }))).error, `conflict: todo three already has job ${theirs.id}`);
+});
+
+test("an owner has no cap, and needs no thread or todo", async (t) => {
+	const r = await rig(t);
+	writeFileSync(join(r.home, "hold"), "");
+	const free = { nonce: "f0", workspace: "log", task: "Independent work", model: "opus", account: "ap" };
+	const jobs = await Promise.all(Array.from({ length: 12 }, (_, i) => r.call("job_submit", { ...free, nonce: `f${i}` }, r.plain)));
+	assert.deepEqual(jobs.filter((x) => !x.ok), []);
+	assert.equal(new Set(jobs.map((x) => x.id)).size, 12);
+	assert.deepEqual([jobs[0].thread, jobs[0].todo], [undefined, undefined]);
+	assert.equal(r.started[0].prompt, "[Task from MCP app plain, not the user.]\nIndependent work");
+	assert.equal((await r.call("job_submit", free, r.plain)).id, jobs[0].id, "a retry is still one job");
+
+	// Two arms on one todo, when asked for.
+	const one = await r.call("job_submit", ask({ nonce: "p1" }), r.plain);
+	assert.match((await r.call("job_submit", ask({ nonce: "p2" }), r.plain)).error, /^conflict: todo ship already has job/);
+	const two = await r.call("job_submit", ask({ nonce: "p2", parallel: true }), r.plain);
+	assert.equal(two.ok, true, two.error);
+	assert.notEqual(two.id, one.id);
+
+	// Half a todo, or a wake with nobody to wake, is refused.
+	for (const bad of [{ todo: "two" }, { todo: "two", thread: 2 }, { notify: "wake" }])
+		assert.equal((await r.call("job_submit", { ...free, nonce: "bad", ...bad }, r.plain)).ok, false, JSON.stringify(bad));
+	assert.equal(r.turns(), 0);
 });
 
 test("refusals start nothing and say why", async (t) => {
