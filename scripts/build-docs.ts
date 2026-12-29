@@ -292,11 +292,16 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
 	required(codeIntro, "docs/Log.md — opening paragraph under ## Code Mode");
 	if (!codeBody.length) throw new Error("Expected follow-up prose paragraph in docs/Log.md under ## Code Mode");
-	const [roomsPrinciples, roomsOuter, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
+	const [roomsIntro, roomsPrinciples, roomsOuter, roomsFilesystem, roomsSingle, roomsMail] = paragraphs(design, "Rooms and threads");
 	const [harnessTension, proactiveGoal, hiddenDetail] = paragraphs(design, "Work and decisions");
+	const [configDesign, pluginMindset] = paragraphs(design, "Configuration and extensions");
+	required(roomsIntro, "docs/Log.md — opening paragraph under ## Rooms and threads");
+	required(roomsFilesystem, "docs/Log.md — filesystem paragraph under ## Rooms and threads");
 	required(harnessTension, "docs/Log.md — harness tension under ## Work and decisions");
 	required(proactiveGoal, "docs/Log.md — proactive goal under ## Work and decisions");
 	required(hiddenDetail, "docs/Log.md — hidden detail under ## Work and decisions");
+	required(configDesign, "docs/Log.md — config design under ## Configuration and extensions");
+	required(pluginMindset, "docs/Log.md — plugin mindset under ## Configuration and extensions");
 	const deepFig = (summary: string, inner: string, id?: string) =>
 		`<details class="deep-figure"${id ? ` id="${esc(id)}"` : ""}><summary>${esc(summary)}</summary>${inner}</details>`;
 	const quick = section(readme, "Quickstart");
@@ -387,9 +392,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"architecture",
 		"Architecture",
 		`
- ${prose(roomsPrinciples, true)}
+ ${prose(roomsIntro, true)}
+ ${prose(roomsPrinciples)}
  ${heading("rooms", "Rooms and threads")}
  ${prose(roomsOuter)}
+ ${prose(roomsFilesystem)}
  ${prose(roomsSingle)}
  <span id="view-room-artifact"></span>
  ${teachFigure(teachFig.artifacts, "artifacts", repo, "One home room per artifact; references and flags cross the room tree.")}
@@ -453,6 +460,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  <p class="prose">${esc(sanitizeDoc(GROUPS.activity.help))}</p>
  ${related('<a href="#activity.mutedRooms">activity.mutedRooms</a>', '<a href="#activity.mutedThreads">activity.mutedThreads</a>')}
  ${heading("plugins", "Plugins")}
+ ${prose(pluginMindset)}
  <p class="prose"><a href="#system.plugins"><code>system.plugins</code></a>: ${esc(sanitizeDoc(SCHEMA["system.plugins"].help))}</p>
  <table data-group="plugin"><thead><tr><th>Plugin ID</th><th>Surface</th></tr></thead><tbody>${pluginRows}</tbody></table>`,
 		"server/activity.ts",
@@ -478,6 +486,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"Configuration reference",
 		`
  <p class="lead"><code>config.json</code>: ${entries.length} settings</p>
+ ${prose(configDesign)}
  ${heading("manage", "Manage versions")}
  ${block("Terminal", "bun server/config.ts export > my.json\nbun server/config.ts apply my.json")}
  <p><code>bun server/config.ts rollback &lt;generation&gt;</code></p>
@@ -606,12 +615,26 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 		requiredQualifiers: ["durable thread"],
 	},
 	{
+		id: "multi-device-reality",
+		original: "Multi device x multi account reality into a multi thread system for linked devices",
+		edited: "Log turns a multi-device, multi-account reality into a multithread system.",
+		requiredQualifiers: ["multi-device", "multithread system"],
+	},
+	{
+		id: "filesystem-explorer",
+		original:
+			"artifacts live in rooms as files live in dirs, rooms are recursive as dirs are; the whole multithread system (threads, rooms, artifacts) as a filesystem, or as an interactive mereotopological explorer",
+		edited:
+			"Artifacts live in rooms as files live in directories; rooms nest recursively. The whole multithread system works as a filesystem or an interactive mereotopological explorer.",
+		requiredQualifiers: ["recursive", "mereotopological explorer"],
+	},
+	{
 		id: "codemode-connective-tissue",
 		original:
-			"codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.",
+			"Code as possible actions: codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.",
 		edited:
-			"Code Mode makes code connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.",
-		requiredQualifiers: ["connective tissue between an agent's thoughts"],
+			"Code Mode treats code as possible actions: connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.",
+		requiredQualifiers: ["code as possible actions", "connective tissue between an agent's thoughts"],
 	},
 	{
 		id: "organs-loop",
@@ -649,9 +672,9 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 	},
 	{
 		id: "context-on-disk",
-		original: "I am a massive believer in the value of context accumulation on disk",
-		edited: "Log accumulates context on disk.",
-		requiredQualifiers: ["context", "on disk"],
+		original: "solid history liquid agent (harness); I am a massive believer in the value of context accumulation on disk",
+		edited: "Solid history, liquid agent. Log accumulates context on disk.",
+		requiredQualifiers: ["solid history", "liquid agent", "on disk"],
 	},
 	{
 		id: "context-vs-memory",
@@ -695,6 +718,20 @@ const CANONICAL_PUBLIC_PASSAGES: readonly CanonicalPassage[] = [
 			"Often i would prefer a bunch of ready-but-hidden-by-default extra detail and explanation for the choices that need my attention, i will often lack context",
 		edited: "Choices that need my attention should carry ready-but-hidden-by-default detail, since I often lack context.",
 		requiredQualifiers: ["ready-but-hidden-by-default", "lack context"],
+	},
+	{
+		id: "log-f-config",
+		original:
+			"Log = f(config); Proper and clean nixification should reveal all of this: arbitrary rigid rules, hardcoded constants, overfittings; the general shape of Log works regardless since we are making a nice general design",
+		edited:
+			"Log = f(config). Proper, clean nixification reveals arbitrary rigid rules, hardcoded constants, and overfittings; the general shape of Log works regardless.",
+		requiredQualifiers: ["Log = f(config)", "nixification", "general shape of Log"],
+	},
+	{
+		id: "plugin-liquid-ui",
+		original: "Follow a plugin mindset paired with a Liquid UI across interfaces and extensions",
+		edited: "Log follows a plugin mindset with a Liquid UI.",
+		requiredQualifiers: ["plugin mindset", "Liquid UI"],
 	},
 ];
 // Hidden provenance check: every narrative paragraph in README.md and docs/Log.md must match one canonical passage's
@@ -772,7 +809,7 @@ function quoteProblems(): string[] {
 	};
 	const items = [
 		...extractAuthorProse("README.md", ["How it works"]),
-		...extractAuthorProse("docs/Log.md", ["Rooms and threads", "History and memory", "Code Mode", "Work and decisions"]),
+		...extractAuthorProse("docs/Log.md", ["Rooms and threads", "History and memory", "Code Mode", "Work and decisions", "Configuration and extensions"]),
 	];
 	if (!items.length) out.push("README.md and docs/Log.md: no canonical author prose left");
 	// Reject visible blockquote / abridged excerpt chrome across docs sources and output.

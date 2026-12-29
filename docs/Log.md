@@ -4,9 +4,13 @@
 
 ## Rooms and threads
 
+Log turns a multi-device, multi-account reality into a multithread system.
+
 Organs are designed to orient, select, coordinate, adapt, and record.
 
 Main chat is the outer room. All other rooms are inside it.
+
+Artifacts live in rooms as files live in directories; rooms nest recursively. The whole multithread system works as a filesystem or an interactive mereotopological explorer.
 
 An artifact exists in one room, can be referenced in any room, and can share ownership when necessary.
 
@@ -14,13 +18,13 @@ Third-person mail is when Log reaches into an artifact thread and drops a messag
 
 ## History and memory
 
-Log accumulates context on disk.
+Solid history, liquid agent. Log accumulates context on disk.
 
 Active context is short-term working memory; Memory is long-term memory and file curation on disk.
 
 ## Code Mode
 
-Code Mode makes code connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.
+Code Mode treats code as possible actions: connective tissue between an agent's thoughts, an upgrade over the context-heavy tool-use paradigm.
 
 Code Mode keeps processing out of context until a model needs to make the next judgment itself. If it already knows the known unknowns, it can express them in code.
 
@@ -31,6 +35,12 @@ A thread harness aims to be efficient yet observant and recollective. These goal
 Proactive threads react to context and suggest work that aligns with my goals.
 
 Choices that need my attention should carry ready-but-hidden-by-default detail, since I often lack context.
+
+## Configuration and extensions
+
+Log = f(config). Proper, clean nixification reveals arbitrary rigid rules, hardcoded constants, and overfittings; the general shape of Log works regardless.
+
+Log follows a plugin mindset with a Liquid UI.
 
 ## Running your own
 
