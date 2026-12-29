@@ -198,6 +198,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 		"introduction",
 		"system-map",
 		"quickstart",
+		"running-your-own",
 		"architecture",
 		"codemode",
 		"activity",
@@ -359,6 +360,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  <p class="lead">${esc(required(intro, "README introduction"))}</p>
  ${threads}
  ${map}
+ ${heading("quickstart", "Quickstart")}
+ <p>${linked(quick.split("\n")[0])}</p>
+ <span id="install"></span>
+ ${block("Terminal", setup)}
+ <p id="open">${linked(quick.split("\n").at(-1)!)}</p>
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
  ${codemodeMap}
@@ -378,15 +384,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	);
 	page(
 		start,
-		"quickstart",
-		"Quickstart",
+		"running-your-own",
+		"Running your own",
 		`
- <p class="lead">${linked(quick.split("\n")[0])}</p>
- ${heading("install", "Install and run")}
- ${block("Terminal", setup)}
- ${heading("open", "Open Log")}
- <p>${linked(quick.split("\n").at(-1)!)}</p>
- ${heading("runtime", "Running your own")}
+ <span id="runtime"></span>
+ <p><a href="#quickstart">Quickstart</a></p>
  ${runtimeLead ? `<p>${esc(runtimeLead)}</p>` : ""}
  <table><tbody>${runtime}</tbody></table>
  ${deepFig(
