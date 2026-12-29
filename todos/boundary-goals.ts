@@ -740,11 +740,17 @@ function materializeGoal(
 		bottleneck = `Deploy gate pending on PR #${pendingDeployPr.number}: ${pendingDeployPr.deployGate.summary}`;
 		nextMoveText = pendingDeployPr.deployGate.summary;
 		nextMoveWho = "log";
+	} else if (gateInfo?.parked) {
+		bottleneck =
+			status === "stalled"
+				? `Parked gate (${Math.floor(stalledMs / 86_400_000)}d): ${gateInfo.text}`
+				: `Parked gate: ${gateInfo.text}`;
+		nextMoveText = gateInfo.text;
+		nextMoveWho = "max";
 	} else if (primaryTodo?.next?.trim()) {
 		nextMoveText = primaryTodo.next.trim();
 		nextMoveWho = primaryTodo.who === "max" ? "max" : "log";
 		if (status === "stalled") bottleneck = `No real move in ${Math.floor(stalledMs / 86_400_000)}d`;
-		else if (gateInfo?.parked) bottleneck = `Parked gate: ${gateInfo.text}`;
 	} else if (primaryArtifact) {
 		nextMoveText = sameArtTitle
 			? `Review ${cand.title} and execute its next concrete milestone.`
@@ -838,7 +844,13 @@ function materializeGoal(
 			prompt: advancePrompt,
 			...(primaryTodo ? { todoId: primaryTodo.id } : {}),
 			...(cand.roomId !== undefined ? { roomId: cand.roomId } : {}),
-			...(gateInfo && !gateInfo.parked ? { disabledReason: "Choose an option on the open gate above" } : {}),
+			...(gateInfo
+				? {
+						disabledReason: gateInfo.parked
+							? "Choose an option on the parked gate above"
+							: "Choose an option on the open gate above",
+					}
+				: {}),
 		},
 		...(priority ? { priority: true } : {}),
 	};

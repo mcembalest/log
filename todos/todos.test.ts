@@ -308,6 +308,33 @@ test("liveLines computes holdup states and precedence accurately", () => {
 	assert.equal(live["t-quiet"], undefined);
 });
 
+test("liveLines orders jobs chronologically and clears stale failed jobs once todo is touched", () => {
+	const now = 50_000_000;
+	const items: TodoItem[] = [
+		{ id: "t-reordered", text: "Out-of-order jobs", status: "active", touched: now - 100_000 },
+		{ id: "t-resolved", text: "Resolved after transient fail", status: "active", touched: now - 10_000 },
+		{ id: "t-still-failed", text: "Unresolved failed job", status: "active", touched: now - 60_000 },
+		{ id: "t-explicit-err", text: "Explicit error stays failed", status: "active", touched: now - 1000, error: { why: "persistent", at: now - 50_000 } },
+	];
+	const jobs: JobRecord[] = [
+		// Newer DONE listed before older FAILED (unsorted input)
+		{ id: "j-newer-done", todo: "t-reordered", outcome: "DONE", end: now - 5000, closed: now - 5000 },
+		{ id: "j-older-fail", todo: "t-reordered", outcome: "FAILED", result: "check fail", end: now - 50_000, closed: now - 50_000 },
+		// Transient fail followed by newer todo touch (e.g. deployGate satisfied)
+		{ id: "j-transient-fail", todo: "t-resolved", outcome: "FAILED", result: "LIVE SHA MISMATCH", end: now - 20_000, closed: now - 20_000 },
+		// Unresolved fail after last todo touch
+		{ id: "j-live-fail", todo: "t-still-failed", outcome: "FAILED", result: "exit 1", end: now - 5000, closed: now - 5000 },
+	];
+	const live = liveLines(items, jobs, now);
+	assert.equal(live["t-reordered"]?.state, "idle");
+	assert.equal(live["t-reordered"]?.outcome, "DONE");
+	assert.equal(live["t-resolved"]?.state, "idle");
+	assert.equal(live["t-still-failed"]?.state, "failed");
+	assert.equal(live["t-still-failed"]?.why, "exit 1");
+	assert.equal(live["t-explicit-err"]?.state, "failed");
+	assert.equal(live["t-explicit-err"]?.why, "persistent");
+});
+
 test("briefing groupTodos folds idle someday+active items into Someday and promotes only user-targeted blockers, gates, or who:max", async () => {
 	const modPath = "../web/src/lib/briefing.ts";
 	const { groupTodos, simpleGroups, briefing } = (await import(modPath)) as {

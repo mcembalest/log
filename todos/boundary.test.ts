@@ -784,3 +784,34 @@ test("Direct-manipulation advance action handles both todo-backed and room-backe
 	assert.equal(r3.ok, true);
 	assert.equal(r3.doc.items.find((t) => t.id === r3.todoId)?.scope, "goal");
 });
+
+test("Parked gate goal keeps max as nextMove owner, names parked gate in bottleneck, and guards 1-tap advance", () => {
+	const snap = projectGlobalBoundary({
+		todos: [
+			{
+				id: "austria",
+				text: "Austrian citizenship: make real progress",
+				status: "pending",
+				owner: "main",
+				who: "log",
+				next: "On Ready now, main runs vitalchek-fill.sh",
+				gate: "Birth certificate (Austria): tap Ready when you have 10 minutes",
+				choices: ["Ready now", "Placed it", "After the trip"],
+				gateAt: NOW - 18 * DAY,
+				parked: true,
+			},
+		],
+		rooms: [],
+		artifacts: [],
+		goalsMarkdown: "- **Austrian citizenship** — life goal. Todo: austria.\n",
+		now: NOW,
+	});
+	const g = snap.goals.find((x) => x.id === "goal:todo:austria")!;
+	assert.ok(g);
+	assert.equal(g.status, "stalled");
+	assert.equal(g.counts.gates, 0);
+	assert.equal(g.nextMove.who, "max");
+	assert.match(g.nextMove.text, /Birth certificate/);
+	assert.match(g.bottleneck ?? "", /Parked gate \(18d\): Birth certificate/);
+	assert.equal(g.advance.disabledReason, "Choose an option on the parked gate above");
+});
