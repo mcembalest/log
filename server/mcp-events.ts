@@ -52,8 +52,6 @@ function isoTimestamp(raw: number | string | null | undefined): string | undefin
 }
 
 export function replay(db: DatabaseSync, name: Name, thread: number, cursor: string | null, limit: number, opts?: { excludeApp?: string; stopAtGap?: boolean }) {
-	const prefix = name + "/" + thread + "/";
-	const marker = (row: Row) => prefix + row.seq + "/" + row.entity;
 	const selfPrefix = name === "message.created" && opts?.excludeApp ? "MCP app " + opts.excludeApp + " / " : undefined;
 	const sourceSql = selfPrefix
 		? sources[name] + " AND NOT (json_extract(record,'$.kind')='log.third' AND substr(coalesce(json_extract(record,'$.data.by'),''),1,length(?))=?)"
@@ -61,8 +59,30 @@ export function replay(db: DatabaseSync, name: Name, thread: number, cursor: str
 	const baseArgs: (number | string)[] = selfPrefix ? [thread, selfPrefix, selfPrefix] : [thread];
 	const query = "WITH changes AS (" + sourceSql + ") SELECT * FROM changes WHERE version " +
 		(name === "message.created" ? "=0" : ">0");
+	return readPage(db, name, thread, cursor, limit, query, baseArgs, opts?.stopAtGap,
+		(row: Row) => ({ thread, commitSeq: row.seq, entityId: row.entity, version: row.version }));
+}
+
+const jobEvent = "job.status_changed";
+type JobRow = { seq: number; entity: number; jobId: string; status: string; at: number; thread: string };
+export function replayJobs(db: DatabaseSync, thread: number | undefined, cursor: string | null, limit: number) {
+	// Keep the original per-thread counter and cursor, independent of both
+	// owner order and Pi's commit sequence. The outer seek always uses the projected seq.
+	const order = thread === undefined ? "owner_seq" : "seq";
+	const filter = thread === undefined ? "seq IS NOT NULL" : "thread=?";
+	const query = `SELECT * FROM (SELECT ${order} AS seq, marker AS entity, job_id AS jobId, status, at, thread
+		FROM run_status_changes) WHERE ${filter}`;
+	return readPage(db, jobEvent, thread ?? "all", cursor, limit, query, thread === undefined ? [] : [String(thread)], false,
+		(row: JobRow) => ({ thread: row.thread === "" ? null : Number(row.thread),
+			changeSeq: row.seq, jobId: row.jobId, status: row.status }));
+}
+
+function readPage<R extends Row | JobRow, D>(db: DatabaseSync, name: Name | typeof jobEvent, thread: number | "all",
+	cursor: string | null, limit: number, query: string, baseArgs: (number | string)[], stopAtGap: boolean | undefined, payload: (row: R) => D) {
+	const prefix = name + "/" + thread + "/";
+	const marker = (row: R) => prefix + row.seq + "/" + row.entity;
 	if (cursor === null) {
-		const end = db.prepare(query + " ORDER BY seq DESC, entity DESC LIMIT 1").get(...baseArgs) as Row | undefined;
+		const end = db.prepare(query + " ORDER BY seq DESC, entity DESC LIMIT 1").get(...baseArgs) as R | undefined;
 		return { events: [], cursor: end ? marker(end) : prefix + "0/0" };
 	}
 	const [seq, entity] = cursor.slice(prefix.length).split("/").map(Number);
@@ -70,15 +90,18 @@ export function replay(db: DatabaseSync, name: Name, thread: number, cursor: str
 		(seq === 0 && entity !== 0) || cursor !== prefix + seq + "/" + entity)
 		throw new EventsError("invalidParams", "Invalid cursor");
 	const bound = Math.max(1, Math.min(100, Math.floor(limit)));
+	// Job sequence numbers are unique within a thread. Include a replacement at the
+	// same sequence even if its new marker sorts before the pre-restore cursor.
+	const seekEntity = name === jobEvent ? 0 : entity;
 	const rows = db.prepare(query + " AND (seq,entity)>=(?,?) ORDER BY seq,entity LIMIT ?")
-		.all(...baseArgs, seq, entity, bound + 2) as Row[];
+		.all(...baseArgs, seq, seekEntity, bound + 2) as R[];
 	const found = rows.length > 0 && marker(rows[0]) === cursor;
 	if (found) rows.shift();
 	// A restored database may end before the supplied cursor. Anchor a reset
 	// strictly before the missing marker, never past a surviving successor.
-	if (!found && seq !== 0 && (!rows.length || opts?.stopAtGap)) {
+	if (!found && seq !== 0 && (!rows.length || stopAtGap)) {
 		const before = db.prepare(query + " AND (seq,entity)<(?,?) ORDER BY seq DESC,entity DESC LIMIT 1")
-			.get(...baseArgs, seq, entity) as Row | undefined;
+			.get(...baseArgs, seq, seekEntity) as R | undefined;
 		return { events: [], cursor: before ? marker(before) : prefix + "0/0", truncated: true, hasMore: rows.length > 0 };
 	}
 	const events = rows.slice(0, bound).map(row => {
@@ -86,17 +109,17 @@ export function replay(db: DatabaseSync, name: Name, thread: number, cursor: str
 		return {
 			eventId: marker(row),
 			...(timestamp !== undefined && { timestamp }),
-			data: { thread, commitSeq: row.seq, entityId: row.entity, version: row.version },
+			data: payload(row),
 		};
 	});
 	return { events, cursor: events.at(-1)?.eventId ?? cursor, truncated: seq !== 0 && !found, hasMore: rows.length > bound };
 }
 
-export type EventAccess = { principal: string; allowed: (thread: number) => boolean };
+export type EventAccess = { principal: string; allowed: (thread: number | undefined) => boolean };
 export type EventAuthRequest = { authInfo?: { extra?: Record<string, unknown> }; envelope?: Record<string, unknown> };
 
-export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => EventAccess | null) {
-	const accessBySignal = new WeakMap<AbortSignal, (thread: number) => boolean>();
+export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => EventAccess | null, jobs = false) {
+	const accessBySignal = new WeakMap<AbortSignal, EventAccess["allowed"]>();
 	const events = new EventsExtension({
 		getPrincipal: (requestCtx) => {
 			const access = authorize({
@@ -108,6 +131,13 @@ export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => 
 			return access.principal;
 		},
 	});
+	const check = <T>(signal: AbortSignal, thread: number | undefined, read: () => T) => {
+		const allowed = accessBySignal.get(signal);
+		if (!allowed?.(thread)) throw new EventsError("forbidden", "Unavailable");
+		const page = read();
+		if (!allowed(thread)) throw new EventsError("forbidden", "Unavailable");
+		return page;
+	};
 	for (const name of Object.keys(sources) as Name[]) {
 		events.registerEvent(name, {
 			description: descriptions[name],
@@ -115,13 +145,18 @@ export function polling(db: DatabaseSync, authorize: (req: EventAuthRequest) => 
 			inputSchema: z.strictObject({ thread: z.int().positive() }),
 			payloadSchema: z.strictObject({ thread: z.int(), commitSeq: z.int(), entityId: z.int(), version: z.int() }),
 			check(ctx, { thread }, cursor) {
-				const allowed = accessBySignal.get(ctx.signal);
-				if (!allowed?.(thread)) throw new EventsError("forbidden", "Unavailable");
-				const page = replay(db, name, thread, cursor, ctx.maxEvents ?? 100, { excludeApp: ctx.principal ?? undefined });
-				if (!allowed(thread)) throw new EventsError("forbidden", "Unavailable");
-				return page;
+				return check(ctx.signal, thread, () => replay(db, name, thread, cursor, ctx.maxEvents ?? 100, { excludeApp: ctx.principal ?? undefined }));
 			},
 		});
 	}
+	if (jobs) events.registerEvent(jobEvent, {
+		description: "Poll a granted thread. Only principal-admin may omit thread for all threads and direct MCP jobs without a thread. Persist a separate cursor per filter.",
+		delivery: { push: false, webhook: false },
+		inputSchema: z.strictObject({ thread: z.int().positive().optional() }),
+		payloadSchema: z.strictObject({ thread: z.int().nullable(), changeSeq: z.int(), jobId: z.string(), status: z.string() }),
+		check(ctx, { thread }, cursor) {
+			return check(ctx.signal, thread, () => replayJobs(db, thread, cursor, ctx.maxEvents ?? 100));
+		},
+	});
 	return events;
 }

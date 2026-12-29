@@ -31,6 +31,52 @@ const db = (home: string) => {
 	return d;
 };
 
+// Opt in once, before serving job polls. Separate Rex processes also write runs, including
+// direct SQL claims and replacements. Capture only the status edge in the writer's transaction.
+// The triggers persist across listener downtime. No backfill from mutable current state.
+export function enableJobHistory(home: string) {
+	const d = db(home);
+	// Existing thread polls cover job_status. Without a thread only a direct agent
+	// job eligible for job_receipt by ID may enter the owner's feed.
+	const receipt = `NEW.kind IN ('run','job') AND NEW.status IS NOT NULL AND NEW.id IS NOT NULL
+		AND CASE WHEN NEW.thread IS NOT NULL THEN
+			CAST(NEW.thread AS INTEGER) BETWEEN 1 AND 9007199254740991 AND CAST(CAST(NEW.thread AS INTEGER) AS TEXT)=NEW.thread
+		WHEN NEW.kind='run' AND json_valid(NEW.record) THEN
+			json_extract(NEW.record,'$.runner')='structured' AND json_extract(NEW.record,'$.kind')='agent'
+			AND substr(json_extract(NEW.record,'$.via'),1,4)='mcp:' ELSE 0 END
+		BEGIN
+			INSERT INTO run_status_changes(thread,seq,marker,job_id,status,at,owner_seq)
+			SELECT coalesce(NEW.thread,''), coalesce(max(seq),0)+1, (random() & 4503599627370495)+1, NEW.id, NEW.status, NEW.at,
+				(SELECT coalesce(max(owner_seq),0)+1 FROM run_status_changes)
+			FROM run_status_changes WHERE thread=coalesce(NEW.thread,'');
+		END;`;
+	// Each thread owns its counter. A persisted random marker distinguishes a reused sequence after restore.
+	// The empty key cannot be requested as a thread. Never expose owner_seq in a scoped page.
+	d.exec("BEGIN IMMEDIATE");
+	try {
+		d.exec(`CREATE TABLE IF NOT EXISTS run_status_changes (
+			thread TEXT NOT NULL, seq INTEGER NOT NULL, marker INTEGER NOT NULL,
+			job_id TEXT NOT NULL, status TEXT NOT NULL, at INTEGER NOT NULL, owner_seq INTEGER,
+			PRIMARY KEY(thread,seq)) WITHOUT ROWID`);
+		// Old per-thread markers remain valid. Earlier changes have no recoverable
+		// cross-thread order, so global history begins with the first new receipt.
+		if (!d.prepare("SELECT 1 FROM pragma_table_info('run_status_changes') WHERE name='owner_seq'").get()) {
+			d.exec(`ALTER TABLE run_status_changes ADD COLUMN owner_seq INTEGER;
+				DROP TRIGGER IF EXISTS run_status_insert;
+				DROP TRIGGER IF EXISTS run_status_update`);
+		}
+		d.exec(`CREATE UNIQUE INDEX IF NOT EXISTS run_status_order ON run_status_changes(owner_seq);
+			CREATE TRIGGER IF NOT EXISTS run_status_insert AFTER INSERT ON runs WHEN ${receipt}
+			CREATE TRIGGER IF NOT EXISTS run_status_update AFTER UPDATE OF status,thread,kind ON runs
+			WHEN (OLD.status IS NOT NEW.status OR OLD.thread IS NOT NEW.thread OR OLD.kind NOT IN ('run','job'))
+			AND ${receipt}`);
+		d.exec("COMMIT");
+	} catch (error) {
+		d.exec("ROLLBACK");
+		throw error;
+	}
+}
+
 // parent: what the record continues, else what an earlier row's replacedBy names, kept once known.
 const UPSERT = `INSERT INTO runs (id, kind, thread, todo, place, status, started, ended, cost, result, checks, record, at, parent, depends_on)
 	VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)

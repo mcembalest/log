@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { replay } from "./mcp-events.ts";
+import { replay, replayJobs } from "./mcp-events.ts";
+import { claimWaiting, enableJobHistory, putJobRun, registerWaiting } from "./runs.ts";
 
 test("events skip private records and replay across restart with ties, gaps and regressing clocks", () => {
 	const dir = mkdtempSync(tmpdir() + "/log-events-");
@@ -163,4 +165,154 @@ test("a missing tail cursor cannot wedge future polling after restore", () => {
 		db.exec("DELETE FROM entries");
 		assert.equal(read(reset.cursor).cursor, "message.created/2/0/0");
 	} finally { db.close(); }
+});
+
+test("job receipts follow committed run changes across writers, retries, rollback, restart and restore", () => {
+	const home = mkdtempSync(tmpdir() + "/log-job-receipts-");
+	const file = home + "/log.sqlite";
+	let reader = new DatabaseSync(file);
+	const writer = new DatabaseSync(file);
+	try {
+		const job = { id: "sample", from: "2", runner: "structured", outcome: "waiting", requestKey: "nonce", result: "private" };
+		const save = (j: typeof job) => putJobRun(j, home);
+		save({ ...job, id: "before", requestKey: "older" });
+		assert.equal(reader.prepare("SELECT 1 FROM sqlite_master WHERE name='run_status_changes'").get(), undefined);
+		enableJobHistory(home);
+		const poll = (cursor: string | null, limit = 2) => replayJobs(reader, 2, cursor, limit);
+		const start = poll(null).cursor;
+		assert.equal(start, "job.status_changed/2/0/0");
+		assert.throws(() => registerWaiting(job, j => { save(j); throw Error("abort"); }, home), /abort/);
+		assert.equal(poll(start).events.length, 0);
+		registerWaiting(job, save, home);
+		assert.equal(registerWaiting({ ...job, id: "retry" }, save, home).id, job.id);
+		assert.ok(claimWaiting(job.id, false, home));
+		assert.equal(claimWaiting(job.id, false, home), false);
+		save({ ...job, id: "other", from: "3", outcome: "FAILED" });
+		putJobRun({ id: "unowned", runner: "structured", outcome: "DONE" }, home);
+		assert.equal(writer.prepare("SELECT 1 FROM run_status_changes WHERE job_id='unowned'").get(), undefined);
+		writer.exec("BEGIN; UPDATE runs SET status='running',at=10 WHERE id='sample'");
+		const first = poll(start);
+		assert.equal(first.hasMore, false);
+		assert.deepEqual(first.events.map(e => e.data), [
+			{ thread: 2, changeSeq: 1, jobId: "sample", status: "waiting" },
+			{ thread: 2, changeSeq: 2, jobId: "sample", status: "queued" },
+		]);
+		writer.exec("COMMIT; UPDATE runs SET status='running',result='private' WHERE id='sample'");
+		writer.exec("UPDATE runs SET status='asking',at=1 WHERE id='sample'");
+		save({ ...job, outcome: "running" });
+		save({ ...job, outcome: "DONE" });
+		save({ ...job, outcome: "DONE", result: "retry" });
+		const second = poll(first.cursor);
+		assert.equal(second.hasMore, true);
+		assert.deepEqual(second.events.map(e => e.data.status), ["running", "asking"]);
+		assert.ok(second.events[0].timestamp! > second.events[1].timestamp!);
+		// A separate writer exits with its last update uncommitted. A fresh reader
+		// must recover the exact same page and never see that rolled-back edge.
+		const crash = spawnSync(process.execPath, ["--input-type=module", "-e", `
+			import { DatabaseSync } from "node:sqlite";
+			const db = new DatabaseSync(process.argv[1]);
+			db.exec("BEGIN IMMEDIATE; UPDATE runs SET status='crashed' WHERE id='sample'");
+			process.exit(17);
+		`, file]);
+		assert.equal(crash.status, 17, crash.stderr.toString());
+		reader.close();
+		reader = new DatabaseSync(file, { readOnly: true });
+		enableJobHistory(home);
+		assert.deepEqual(poll(first.cursor), second);
+		const last = poll(second.cursor);
+		assert.deepEqual(last.events.map(e => e.data.status), ["running", "DONE"]);
+		assert.equal(last.hasMore, false);
+		assert.equal(last.cursor, poll(null).cursor);
+		assert.deepEqual(poll(last.cursor), { cursor: last.cursor, events: [], hasMore: false, truncated: false });
+		const all = poll(start, 100);
+		assert.equal(new Set(all.events.map(e => e.eventId)).size, 6);
+		assert.doesNotMatch(JSON.stringify(all), /private|retry|nonce|other|FAILED/);
+		assert.throws(() => replayJobs(reader, 3, last.cursor, 1));
+		assert.throws(() => poll("message.created/2/0/0"));
+		// A restored backup can reuse a previously observed sequence number.
+		writer.exec("DELETE FROM run_status_changes WHERE thread='2' AND seq>=6");
+		const gap = poll(last.cursor);
+		assert.equal(gap.truncated, true);
+		assert.equal(gap.cursor, last.events[0].eventId);
+		save({ ...job, outcome: "FAILED" });
+		const restored = poll(last.cursor);
+		assert.equal(restored.truncated, true);
+		assert.equal(restored.events[0].data.status, "FAILED");
+		assert.notEqual(restored.cursor, last.cursor);
+		assert.deepEqual(poll(gap.cursor).events, restored.events);
+		writer.exec("BEGIN");
+		const update = writer.prepare("UPDATE runs SET status=? WHERE id='sample'");
+		for (let i = 0; i < 101; i++) update.run(i % 2 ? "asking" : "running");
+		writer.exec("COMMIT");
+		const bounded = poll(restored.cursor, 999);
+		assert.equal(bounded.events.length, 100);
+		assert.equal(bounded.hasMore, true);
+		assert.equal(poll(bounded.cursor).events.length, 1);
+	} finally {
+		reader.close();
+		writer.close();
+		rmSync(home, { recursive: true, force: true });
+	}
+});
+
+test("adding owner order preserves old thread cursors and replays interleaved receipts after restart", () => {
+	const home = mkdtempSync(tmpdir() + "/log-job-order-");
+	const file = home + "/log.sqlite";
+	const db = new DatabaseSync(file);
+	try {
+		const job = { id: "a", from: "2", outcome: "waiting", runner: "structured", kind: "agent", via: "mcp:one" };
+		putJobRun(job, home);
+		db.exec(`CREATE TABLE run_status_changes (
+			thread TEXT NOT NULL, seq INTEGER NOT NULL, marker INTEGER NOT NULL,
+			job_id TEXT NOT NULL, status TEXT NOT NULL, at INTEGER NOT NULL,
+			PRIMARY KEY(thread,seq)) WITHOUT ROWID;
+			INSERT INTO run_status_changes VALUES('2',1,99,'a','waiting',100);
+			CREATE TRIGGER run_status_insert AFTER INSERT ON runs BEGIN SELECT RAISE(ABORT,'old insert'); END;
+			CREATE TRIGGER run_status_update AFTER UPDATE ON runs BEGIN SELECT RAISE(ABORT,'old update'); END;`);
+		const local = "job.status_changed/2/1/99";
+		enableJobHistory(home);
+		assert.equal(replayJobs(db, 2, null, 1).cursor, local);
+		const poll = (cursor: string | null) => replayJobs(db, undefined, cursor, 10);
+		const start = poll(null).cursor;
+		assert.equal(start, "job.status_changed/all/0/0");
+		const free = { ...job, id: "b", from: undefined, via: "mcp:two" };
+		putJobRun({ ...free, id: "shell", kind: "shell" }, home);
+		putJobRun({ ...free, id: "local", via: "other" }, home);
+		putJobRun({ ...free, id: "legacy", runner: "legacy" }, home);
+		assert.deepEqual(poll(start).events, []);
+		db.exec("BEGIN; UPDATE runs SET status='failed' WHERE id='a'; ROLLBACK");
+		putJobRun(free, home);
+		db.exec("UPDATE runs SET status='running',at=40 WHERE id='a'");
+		db.exec("UPDATE runs SET status='queued',at=30 WHERE id='b'");
+		putJobRun({ ...job, from: "3", id: "c", outcome: "asking" }, home);
+		putJobRun({ ...free, outcome: "DONE" }, home);
+		putJobRun({ ...free, outcome: "DONE", result: "retry" }, home);
+		const page = poll(start);
+		assert.deepEqual(page.events.map(e => [e.data.changeSeq, e.data.thread, e.data.jobId, e.data.status]), [
+			[1, null, "b", "waiting"], [2, 2, "a", "running"], [3, null, "b", "queued"],
+			[4, 3, "c", "asking"], [5, null, "b", "DONE"],
+		]);
+		const next = replayJobs(db, 2, local, 1);
+		assert.equal(next.truncated, false);
+		assert.deepEqual(next.events.map(e => e.data), [{ thread: 2, changeSeq: 2, jobId: "a", status: "running" }]);
+		assert.equal(poll(null).cursor, page.cursor);
+		const restart = spawnSync(process.execPath, ["--input-type=module", "-e", `
+			import { DatabaseSync } from "node:sqlite";
+			import { replayJobs } from ${JSON.stringify(new URL("./mcp-events.ts", import.meta.url).href)};
+			const db = new DatabaseSync(process.argv[1], { readOnly: true });
+			console.log(JSON.stringify(replayJobs(db, undefined, process.argv[2], 10)));
+		`, file, start]);
+		assert.equal(restart.status, 0, restart.stderr.toString());
+		assert.deepEqual(JSON.parse(restart.stdout.toString()), page);
+		db.exec("DELETE FROM run_status_changes WHERE owner_seq=5");
+		assert.equal(poll(page.cursor).truncated, true);
+		putJobRun({ ...job, outcome: "DONE" }, home);
+		const replaced = poll(page.cursor);
+		assert.equal(replaced.truncated, true);
+		assert.equal(replaced.events[0].data.jobId, "a");
+		assert.notEqual(replaced.cursor, page.cursor);
+	} finally {
+		db.close();
+		rmSync(home, { recursive: true, force: true });
+	}
 });

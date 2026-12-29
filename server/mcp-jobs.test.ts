@@ -118,7 +118,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"result":"'"$(cat "$
 		return r.result && !r.result.isError ? { ok: true as const, ...r.result.structuredContent } : { ok: false as const, error: String(text) };
 	};
 	const tools = async (tok: string) => (await rpc(tok, "tools/list", {})).result.tools.map((x: { name: string }) => x.name) as string[];
-	return { home, repo, admin, plain, scoped, call, tools, grant, full, todos, started, turns: () => turns, setOnTodos: (f: () => void) => { onTodos = f; }, file };
+	return { home, repo, url, admin, plain, scoped, call, tools, grant, full, todos, started, turns: () => turns, setOnTodos: (f: () => void) => { onTodos = f; }, file };
 }
 const ask = (more: object = {}) => ({ nonce: "n1", thread: 2, todo: "ship", base: 5, workspace: "log", task: "Fix the flaky test in server/foo.test.ts", model: "opus", account: "ap", ...more });
 /** What the server does with settled jobs: the sweep, the real signal broker and noticeJob. Only the harness is fake. */
@@ -221,6 +221,66 @@ test("one job per todo and a host-set cap per app, with a follow-on job allowed 
 	// A thread's own job for the todo counts too: nobody repeats work already under way.
 	const theirs = startRun({ home: r.home, cwd: r.home, cmd: "sleep 5", from: "2", todo: "three" });
 	assert.equal((await r.call("job_submit", ask({ nonce: "n5", todo: "three" }))).error, `conflict: todo three already has job ${theirs.id}`);
+});
+
+test("one owner cursor covers direct jobs across apps, including passive jobs with no thread", async t => {
+	for (const key of ["LOG_MCP_EVENTS", "LOG_MCP_JOB_EVENTS"]) {
+		const old = process.env[key];
+		process.env[key] = "1";
+		t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
+	}
+	const r = await rig(t);
+	const poll = async (key: string, cursor?: string, thread?: number, maxEvents = 100) => {
+		const name = "job.status_changed", version = "2026-07-28", method = "events/poll";
+		const _meta = { "io.modelcontextprotocol/protocolVersion": version,
+			"io.modelcontextprotocol/clientCapabilities": { extensions: { "io.modelcontextprotocol/events": {} } } };
+		const res = await fetch(r.url, { method: "POST", headers: {
+			authorization: "Bearer " + key, "content-type": "application/json", accept: "application/json, text/event-stream",
+			"Mcp-Method": method, "Mcp-Name": name, "MCP-Protocol-Version": version,
+		}, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { _meta, name, arguments: { thread }, cursor, maxEvents } }) });
+		const text = await res.text();
+		assert.doesNotMatch(text, /Independent work|synthetic result|requestKey|nonce|mcp:plain/);
+		return JSON.parse(text.match(/^data: (.*)$/m)?.[1] ?? text);
+	};
+	const start = (await poll(r.admin)).result.cursor;
+	assert.equal(start, "job.status_changed/all/0/0");
+	const local = (await poll(r.scoped, undefined, 2)).result.cursor;
+	assert.ok((await poll(r.scoped)).error, "wildcard thread access is not owner access");
+	const free = { nonce: "free", workspace: "log", task: "Independent work", model: "opus", account: "ap" };
+	const first = await r.call("job_submit", free, r.plain);
+	assert.equal(first.ok, true, first.error);
+	await waitRun(first.id, r.home, { timeoutMs: 10_000 });
+	assert.equal((await r.call("job_submit", free, r.plain)).id, first.id);
+	assert.equal((await r.call("job_receipt", { id: first.id }, r.admin)).outcome, "DONE");
+	assert.equal((await r.call("job_receipt", { nonce: free.nonce }, r.admin)).ok, false);
+	const second = await r.call("job_submit", ask());
+	await waitRun(second.id, r.home, { timeoutMs: 10_000 });
+	const all = (await poll(r.admin, start)).result;
+	assert.deepEqual((await poll(r.plain, start)).result, all);
+	const data = all.events.map((e: any) => e.data);
+	assert.deepEqual([...new Set(data.map((d: any) => d.jobId))], [first.id, second.id]);
+	assert.deepEqual(data.map((d: any) => d.changeSeq), data.map((_: unknown, i: number) => i+1));
+	assert.deepEqual(data.filter((d: any) => d.status === "DONE").map((d: any) => d.thread), [null, 2]);
+	assert.equal(data.filter((d: any) => d.jobId === first.id && d.status === "waiting").length, 1);
+	const page = (await poll(r.admin, start, undefined, 2)).result;
+	assert.equal(page.hasMore, true);
+	assert.deepEqual([...page.events, ...(await poll(r.admin, page.cursor)).result.events], all.events);
+	assert.deepEqual((await poll(r.admin, all.cursor)).result.events, []);
+	const filtered = (await poll(r.scoped, local, 2)).result;
+	assert.deepEqual((await poll(r.admin, local, 2)).result, filtered);
+	assert.equal(filtered.events[0].data.changeSeq, 1);
+	assert.ok(filtered.events.every((e: any) => e.data.thread === 2 && e.data.jobId === second.id));
+	assert.ok((await poll(r.scoped, start)).error);
+	assert.ok((await poll(r.scoped, all.cursor, 2)).error);
+	assert.ok((await poll(r.admin, local)).error);
+	const grants = JSON.parse(readFileSync(r.file, "utf8"));
+	writeFileSync(r.file, JSON.stringify(grants.map((g: any) => g.app === "direct" ? { ...g, tier: "scoped", threads: "*" } : g)));
+	assert.ok((await poll(r.admin, start)).error);
+	assert.deepEqual((await poll(r.admin, local, 2)).result, filtered);
+	const n = settle(r.home);
+	await n.sweep();
+	assert.deepEqual(n.wakes, []);
+	assert.equal(r.turns(), 0);
 });
 
 test("an owner has no cap, and needs no thread or todo", async (t) => {

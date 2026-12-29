@@ -2,18 +2,19 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { once } from "node:events";
 import { setTimeout as wait } from "node:timers/promises";
+import { putJobRun } from "./runs.ts";
 import { listener } from "./scoped-mcp.ts";
 
 test("authenticated HTTP webhook controls and listener-owned delivery across both profiles", async t => {
 	const home = mkdtempSync(tmpdir() + "/log-hooks-");
-	const db = new DatabaseSync(":memory:");
+	const db = new DatabaseSync(home + "/log.sqlite");
 	db.exec("CREATE TABLE entries(id,conversation_id,commit_seq,record)");
 	const env = { ...process.env };
-	process.env.LOG_MCP_EVENTS = process.env.LOG_MCP_WEBHOOKS = "1";
+	process.env.LOG_MCP_EVENTS = process.env.LOG_MCP_WEBHOOKS = process.env.LOG_MCP_JOB_EVENTS = "1";
 	const url = "https://receiver.example/cb";
 	const keys = ["standard", "openai", "read"].map(app => ({ app, key: randomBytes(32).toString("hex") }));
 	writeFileSync(home + "/mcp-grants.json", JSON.stringify(keys.map(({ app, key }) => ({
@@ -21,7 +22,11 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 		...(app !== "read" && { webhooks: { profile: app, urls: [url, url + "/failed"], threads: [1] } }),
 	}))));
 	const posts: string[] = [];
-	const http = listener({ home } as any, () => ({ root: 1, rooms: [{ id: 2 }], artifacts: [] }), db, async req => {
+	let revoke = false;
+	const http = listener({ home } as any, () => {
+		if (revoke) writeFileSync(home + "/mcp-grants.json", "[]");
+		return { root: 1, rooms: [{ id: 2 }, { id: 3 }], artifacts: [] };
+	}, db, async req => {
 		if (req.url.endsWith("/failed")) return { status: 200, body: '{"challenge":"incorrect"}' };
 		if (JSON.parse(req.body).type !== "verification") posts.push(req.body);
 		return { status: 200, body: req.body };
@@ -29,7 +34,7 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 	t.after(async () => {
 		await new Promise<void>(resolve => http.close(() => resolve()));
 		db.close();
-		for (const key of ["LOG_MCP_EVENTS", "LOG_MCP_WEBHOOKS"]) {
+		for (const key of ["LOG_MCP_EVENTS", "LOG_MCP_WEBHOOKS", "LOG_MCP_JOB_EVENTS"]) {
 			if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
 		}
 		rmSync(home, { recursive: true });
@@ -47,10 +52,11 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 				"io.modelcontextprotocol/clientCapabilities": i === 0 ? { extensions: { "io.modelcontextprotocol/events": {} } } : {} };
 			const r = await fetch(endpoint, { method: "POST", headers: {
 				authorization: "Bearer " + keys[i].key, accept: "application/json, text/event-stream", "content-type": "application/json",
-				...(modern && { "MCP-Protocol-Version": version, "Mcp-Method": method, ...("name" in params && { "Mcp-Name": name }) }),
+				...(modern && { "MCP-Protocol-Version": version, "Mcp-Method": method, ...("name" in params && { "Mcp-Name": String(params.name) }) }),
 			}, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: { ...params, ...(modern && { _meta }) } }) });
 			const raw = await r.text();
 			assert.ok(!raw.includes(secret));
+			assert.doesNotMatch(raw, /other-job|private-result/);
 			const data = JSON.parse(raw.match(/^data: (.*)$/m)?.[1] ?? raw);
 			if (denied) assert.ok(data.error, raw); else assert.ok(data.result, raw);
 			return denied ? data.error : data.result;
@@ -62,6 +68,31 @@ test("authenticated HTTP webhook controls and listener-owned delivery across bot
 		assert.equal(!!info.capabilities.extensions?.["io.modelcontextprotocol/events"], i !== 1);
 		const list = await rpc("events/list", {});
 		assert.deepEqual(list.events[0].delivery, i === 1 ? ["webhook"] : i === 0 ? ["poll","webhook"] : ["poll"]);
+		const jobs = list.events.find((e: { name: string }) => e.name === "job.status_changed");
+		if (i === 1) assert.equal(jobs, undefined);
+		else assert.deepEqual(jobs.delivery, ["poll"]);
+		if (i === 0) {
+			const poll = { name: jobs.name, arguments: { thread: 1 } };
+			const { cursor } = await rpc("events/poll", poll);
+			putJobRun({ id: "sample", from: 1, outcome: "running", result: "private-result" }, home);
+			putJobRun({ id: "other-job", from: 3, outcome: "FAILED" }, home);
+			putJobRun({ id: "sample", from: 1, outcome: "DONE" }, home);
+			const page = await rpc("events/poll", { ...poll, cursor, maxEvents: 1 });
+			assert.deepEqual(page.events.map((e: any) => e.data), [{ thread: 1, changeSeq: 1, jobId: "sample", status: "running" }]);
+			assert.ok(page.hasMore);
+			assert.deepEqual(await rpc("events/poll", { ...poll, cursor, maxEvents: 1 }), page);
+			const next = await rpc("events/poll", { ...poll, cursor: page.cursor });
+			assert.equal(next.events[0].data.status, "DONE");
+			assert.deepEqual((await rpc("events/poll", { ...poll, cursor: next.cursor })).events, []);
+			await rpc("events/poll", { ...poll, arguments: { thread: 3 } }, true);
+			await rpc("events/subscribe", { ...sub, name: jobs.name }, true);
+			assert.equal((db.prepare("SELECT count(*) AS n FROM entries").get() as { n: number }).n, 0);
+			const grants = readFileSync(home + "/mcp-grants.json");
+			revoke = true;
+			await rpc("events/poll", { ...poll, cursor }, true);
+			revoke = false;
+			writeFileSync(home + "/mcp-grants.json", grants);
+		}
 		await rpc("events/subscribe", { ...sub, arguments: { thread: 2 } }, true);
 		if (i === 2) { await rpc("events/subscribe", sub, true); continue; }
 		const failure = await rpc("events/subscribe", { ...sub, delivery: { ...sub.delivery, url: url + "/failed" } }, true);
