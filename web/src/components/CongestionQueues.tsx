@@ -1,4 +1,4 @@
-// Compact graphical per-owner congestion queues shared by Usage and Explorer (GET /api/usage/congestion).
+// Compact graphical per-owner congestion queues shared by Usage and Workers (GET /api/usage/congestion).
 import { useEffect, useId, useMemo, useState } from "react"
 import { AlertTriangle, ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, ChevronRight, Clock } from "lucide-react"
 import { openThread } from "@/components/explorer/types"
@@ -253,7 +253,7 @@ export function OwnerQueueRow({
   )
 }
 
-export function CongestionQueues({ surface, compact = false, nonce = 0, data: injected }: { surface: "usage" | "explorer" | "workers"; compact?: boolean; nonce?: number; data?: CongestionSnapshot | null }) {
+export function CongestionQueues({ surface, compact = false, nonce = 0, data: injected }: { surface: "usage" | "workers"; compact?: boolean; nonce?: number; data?: CongestionSnapshot | null }) {
   const uid = useId()
   const fetched = useCongestion(nonce, injected === undefined)
   const data = injected !== undefined ? injected : fetched

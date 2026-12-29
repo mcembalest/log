@@ -1,7 +1,6 @@
 // How Log works' tab bodies, one lazy chunk: each tab's pictures and words (lib/teach has their labels).
 import { type Tab, type Topic } from "@/lib/teach"
 import mapUrl from "./thread-map.svg"
-import ExplorerLesson from "./explorer"
 import LogLesson from "./log"
 import LibraryLesson from "./ref"
 import MemoryLesson from "./memory"
@@ -13,7 +12,6 @@ import UsageLesson from "./usage"
 import UiLesson from "./ui"
 
 const BODIES: Record<Tab, () => React.ReactNode> = {
-  explorer: ExplorerLesson,
   log: LogLesson,
   library: LibraryLesson,
   memory: MemoryLesson,
@@ -25,7 +23,7 @@ const BODIES: Record<Tab, () => React.ReactNode> = {
   ui: UiLesson,
 }
 
-const orientation: Record<Exclude<Tab, "explorer">, string> = {
+const orientation: Record<Tab, string> = {
   log: "Start at Main. In Files, each Log file and folder has a thread you can return to.",
   library: "Library holds ordinary files. Open a supported text file as a Log file to give it a thread and version history.",
   memory: "History keeps what happened. Memory helps each thread bring relevant facts and instructions into its next turn.",
@@ -39,7 +37,6 @@ const orientation: Record<Exclude<Tab, "explorer">, string> = {
 
 export default function Lessons({ topic }: { topic: Topic }) {
   const Lesson = BODIES[topic]
-  if (topic === "explorer") return <Lesson />
   const picture = <figure>
     <div className="overflow-hidden rounded-lg border bg-white p-1" tabIndex={0} aria-label="How threads work together">
       <img src={mapUrl} className="mx-auto block h-auto w-full max-w-[760px]" alt="Main chat branches into nested folders and versioned Log files. Each has a thread. Threads exchange messages and receive results from workers." />

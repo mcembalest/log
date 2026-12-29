@@ -40,6 +40,8 @@ describe("Topos URL room routing (#topos/room/<id>) and legacy routes", () => {
     expect(parse("#mesh")).toEqual({ kind: "topos", tab: "organigram", focus: "membrane" })
     expect(parse("#artifacts")).toEqual({ kind: "artifacts" })
     expect(parse("#explorer")).toEqual({ kind: "topos", tab: "organigram" })
+    for (const old of ["#topos/almanac", "#teach/explorer", "#topos/threads"]) expect(parse(old)).toEqual({ kind: "topos", tab: "organigram", focus: "threads" })
+    expect(hashOf({ kind: "topos", tab: "organigram", focus: "threads" })).toBe("#topos/threads")
   })
 })
 

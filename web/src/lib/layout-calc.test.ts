@@ -256,7 +256,6 @@ const SHELL_INVARIANTS = [
   "pageNarrowOverflowSlack",
   "modalInnerReadableSlack",
   "toposBodySlack",
-  "almanacOverflowSlack",
 ] as const
 
 describe("Calculus of Interfaces — chat column, Modal bounds and ToposShell geometry", () => {
@@ -316,9 +315,6 @@ describe("Calculus of Interfaces — chat column, Modal bounds and ToposShell ge
     expect(phone.pageNarrowW).toBeCloseTo(390, 9)
     expect(phone.toposHeaderH).toBeCloseTo(92, 9)
     expect(phone.toposBodyH).toBeCloseTo(844 - 52 - 56 - 92, 9)
-    expect(phone.almanacPadX).toBeCloseTo(12, 9)
-    expect(phone.almanacInnerW).toBeCloseTo(366, 9)
-    expect(phone.almanacOverflowSlack).toBeCloseTo(0, 9)
 
     const laptop = evalLogLayout({ W: 1280, H: 800 })
     expect(laptop.contentW).toBeCloseTo(1204, 9)
@@ -335,8 +331,6 @@ describe("Calculus of Interfaces — chat column, Modal bounds and ToposShell ge
     expect(laptop.toposHeaderH).toBeCloseTo(52, 9)
     expect(laptop.toposBodyH).toBeCloseTo(800 - 52 - 52, 9)
     expect(laptop.toposBodySlack).toBeCloseTo(800 - 52 - 52 - 240, 9)
-    expect(laptop.almanacPadX).toBeCloseTo(24, 9)
-    expect(laptop.almanacInnerW).toBeCloseTo(1152, 9)
 
     const wide = evalLogLayout({ W: 2560, H: 1600 })
     expect(wide.chatPadX).toBeCloseTo(48, 9)
@@ -347,7 +341,6 @@ describe("Calculus of Interfaces — chat column, Modal bounds and ToposShell ge
     expect(wide.modalWideH).toBeCloseTo(1100, 9)
     expect(wide.modalNarrowH).toBeCloseTo(860, 9)
     expect(wide.modalWideVerticalSlack).toBeCloseTo(500, 9)
-    expect(wide.almanacOverflowSlack).toBeCloseTo(2484 - 1152 - 48, 9)
   })
 
   test("logLayoutCssVars emits the compiled geometry as px custom properties", () => {
@@ -358,8 +351,6 @@ describe("Calculus of Interfaces — chat column, Modal bounds and ToposShell ge
       "--log-modal-narrow-w": "720px",
       "--log-modal-narrow-h": "860px",
       "--log-page-narrow-w": "768px",
-      "--log-almanac-max-w": "1152px",
-      "--log-almanac-px": "24px",
       "--log-content-w": "2484px",
       "--log-content-h": "1548px",
       "--log-files-col-w": "192px",
@@ -380,8 +371,6 @@ describe("Calculus of Interfaces — chat column, Modal bounds and ToposShell ge
       "--log-modal-narrow-w": "366.6px",
       "--log-modal-narrow-h": "759.6px",
       "--log-page-narrow-w": "390px",
-      "--log-almanac-max-w": "366px",
-      "--log-almanac-px": "12px",
       "--log-content-w": "390px",
       "--log-content-h": "736px",
       "--log-files-col-w": "192px",

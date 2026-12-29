@@ -256,10 +256,10 @@ export default function UiStudio({ threadId, embedded }: { threadId?: number; em
           </button>
           <button
             type="button"
-            onClick={() => openModal({ kind: "teach", topic: "explorer" })}
+            onClick={() => openModal({ kind: "topos", tab: "organigram" })}
             className="inline-flex items-center gap-1 rounded-md border border-border/70 px-2 py-0.5 font-sans text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
-            <Compass className="size-3" /> Explorer
+            <Compass className="size-3" /> Topos
           </button>
           <button
             type="button"

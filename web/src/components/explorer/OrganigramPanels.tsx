@@ -13,6 +13,9 @@ import {
 } from "@/components/explorer/mesh-layout"
 import { openTodo } from "@/components/TodoModal"
 import { closeAll, openModal } from "@/lib/modals"
+import { Spark } from "@/components/explorer/ThreadLedger"
+import { fmtCount, fmtUsd, useExplorerThreads } from "@/components/explorer/types"
+import { partnersOf, spendOf, threadName } from "@/lib/thread-ledger"
 import type { ObligationRow, ObligationTone, OwnerObligations } from "@/lib/obligations"
 
 export interface InspectorHistoryItem {
@@ -47,6 +50,65 @@ const rowStateLabel = (row: ObligationRow): string => {
 const openThreadId = (cid: number) => {
   if (cid === 1) closeAll()
   else openModal({ kind: "artifact", id: cid })
+}
+
+// One thread's last 7 days: what it cost, what it did, who it talks to and what memory it is cited in.
+function InspectorWeek({ id }: { id: number }) {
+  const { data } = useExplorerThreads(7)
+  const byId = useMemo(() => new Map(data?.threads.map((t) => [t.id, t])), [data])
+  const partners = useMemo(() => partnersOf(data?.edges ?? [], id).filter((p) => byId.has(p.id)).slice(0, 5), [data, id, byId])
+  const t = byId.get(id)
+  if (!t || (!t.turns && !t.said && !t.jobs.n && !spendOf(t) && !partners.length && !t.knows.length)) return null
+  const facts: [string, string, string][] = [
+    ["Spend", fmtUsd(spendOf(t)), t.jobs.usd > 0 ? `${fmtUsd(t.jobs.usd)} on workers` : ""],
+    ["Turns", fmtCount(t.turns), t.said ? `${fmtCount(t.said)} from you` : ""],
+    ["Workers", fmtCount(t.jobs.n), ""],
+  ]
+  return (
+    <div data-inspector-week={id}>
+      <div className="mesh-sec-label">Last 7 days</div>
+      <dl className="mesh-week">
+        {facts.map(([label, value, note]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+            {note && <dd className="mesh-week-note">{note}</dd>}
+          </div>
+        ))}
+      </dl>
+      <Spark values={t.spark} className="mesh-week-spark" />
+      {partners.length > 0 && (
+        <table className="mesh-week-mail">
+          <thead>
+            <tr>
+              <th>Talks to</th>
+              <th>Sent</th>
+              <th>Received</th>
+            </tr>
+          </thead>
+          <tbody>
+            {partners.map((p) => (
+              <tr key={p.id}>
+                <td>
+                  <button type="button" onClick={() => openThreadId(p.id)}>
+                    {threadName(byId.get(p.id)!)}
+                  </button>
+                </td>
+                <td>{p.sent || "–"}</td>
+                <td>{p.received || "–"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {t.knows.length > 0 && (
+        <p className="mesh-week-knows">
+          Cited in memory: {t.knows.slice(0, 6).join(", ")}
+          {t.knows.length > 6 ? ` and ${t.knows.length - 6} more` : ""}
+        </p>
+      )}
+    </div>
+  )
 }
 
 export function OrganInspector({
@@ -134,18 +196,6 @@ export function OrganInspector({
             >
               <Layers className="size-3" />
               <span>Zoom</span>
-            </button>
-          )}
-          {node.cid && node.cid !== 1 && onOpenInFiles && (
-            <button
-              type="button"
-              className="mesh-btn mesh-btn-outline"
-              onClick={() => onOpenInFiles(node.cid!)}
-              title={`Open ${node.label} in Files`}
-              data-inspector-files={node.cid}
-            >
-              <FolderTree className="size-3" />
-              <span>Files</span>
             </button>
           )}
           {node.cid && (
@@ -294,6 +344,7 @@ export function OrganInspector({
       </div>
 
       <div className="mesh-ins-body">
+        {node.cid ? <InspectorWeek id={node.cid} /> : null}
         {roomChildren.length > 0 && (
           <div>
             <div className="mesh-sec-label">Places inside ({roomChildren.length})</div>

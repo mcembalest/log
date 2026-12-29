@@ -27,7 +27,7 @@ const SYSTEM_ENTRIES: Entry[] = [
   { id: "sys:topos-timeweave", group: "Systems", title: "Topos Timeweave", hint: "Live thread-map, stalks, workers & delivery", modal: { kind: "topos", tab: "timeweave" } },
   { id: "sys:topos-timewire", group: "Systems", title: "Topos Timewire", hint: "4D braided cable of Log's full history", modal: { kind: "topos", tab: "timewire" } },
   { id: "sys:artifacts", group: "Systems", title: "Files", hint: "Browse folders, files and their threads", modal: { kind: "artifacts" } },
-  { id: "sys:explorer", group: "Systems", title: "Topos Almanac", hint: "Broadsheet Almanac & Tape", modal: { kind: "topos", tab: "almanac" } },
+  { id: "sys:threads", group: "Systems", title: "Topos Threads", hint: "Turns, spend and who talks to whom", modal: { kind: "topos", tab: "organigram", focus: "threads" } },
   { id: "sys:todos", group: "Systems", title: "Todos", hint: "Open list & gates waiting on you", modal: { kind: "todos" } },
   { id: "sys:library", group: "Systems", title: "Library", hint: "Papers, books & long-term files", modal: { kind: "file", path: LIBRARY } },
   { id: "sys:settings", group: "Systems", title: "System · Settings", hint: "Config, schedules, plugins & server", modal: { kind: "system", tab: "settings" } },
@@ -211,7 +211,7 @@ export function QuickJump({ todos }: { todos: Todo[] }) {
                         )
                       ) : item.id === "sys:workers" ? (
                         <Terminal className="size-4 shrink-0 text-muted-foreground" />
-                      ) : item.id === "sys:explorer" ? (
+                      ) : item.id === "sys:threads" ? (
                         <Compass className="size-4 shrink-0 text-muted-foreground" />
                       ) : (
                         <Layers className="size-4 shrink-0 text-muted-foreground" />

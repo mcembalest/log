@@ -41,9 +41,6 @@ export const LOG_GEOMETRY_DEFAULTS = {
   toposModalHeaderH: 52,
   toposMobileSwitcherH: 40,
   minToposBodyH: 240,
-  almanacPadMobile: 12,
-  almanacPadDesktop: 24,
-  almanacMaxW: 1152,
   filesColWBase: 192,
   filesColMinW: 144,
   filesColMaxW: 320,
@@ -103,10 +100,7 @@ export type LogLayoutOutput =
   | "modalInnerReadableSlack"
   | "toposHeaderH"
   | "toposBodyH"
-  | "almanacPadX"
-  | "almanacInnerW"
   | "toposBodySlack"
-  | "almanacOverflowSlack"
   | "filesColW"
   | "filesRailMaxW"
   | "filesWorkspaceSlack"
@@ -176,14 +170,9 @@ function buildLogLayoutIR(legacyFixedBreakpoints: boolean): LayoutProgram<LogLay
   const pageNarrowOverflowSlack = b.sub(contentW, pageNarrowW, "pageNarrowOverflowSlack")
   const modalInnerReadableSlack = b.lin([[1, modalNarrowW]], -D.minModalReadableW, "modalInnerReadableSlack")
 
-  // ToposShell.tsx: page header (+ mobile lens switcher row), body, and Almanac broadsheet wrapper
   const toposHeaderH = b.lin([[D.toposMobileSwitcherH, isMobile]], D.toposModalHeaderH, "toposHeaderH")
   const toposBodyH = b.sub(contentH, toposHeaderH, "toposBodyH")
   const toposBodySlack = b.lin([[1, toposBodyH]], -D.minToposBodyH, "toposBodySlack")
-  const almanacPadX = b.lin([[D.almanacPadMobile - D.almanacPadDesktop, isMobile]], D.almanacPadDesktop, "almanacPadX")
-  const almanacAvail = b.lin([[1, contentW], [-2, almanacPadX]], 0, "almanacAvail")
-  const almanacInnerW = b.min(almanacAvail, b.const(D.almanacMaxW), "almanacInnerW")
-  const almanacOverflowSlack = b.lin([[1, contentW], [-1, almanacInnerW], [-2, almanacPadX]], 0, "almanacOverflowSlack")
 
   // TodosBoundaryBoard container (ToposShell.tsx:269 --visual-max-board-w, px-4 / sm:px-6)
   const boardPadX = b.lin([[8, isDesktop]], 16, "boardPadX")
@@ -373,10 +362,7 @@ function buildLogLayoutIR(legacyFixedBreakpoints: boolean): LayoutProgram<LogLay
     modalInnerReadableSlack,
     toposHeaderH,
     toposBodyH,
-    almanacPadX,
-    almanacInnerW,
     toposBodySlack,
-    almanacOverflowSlack,
     filesColW,
     filesRailMaxW,
     filesWorkspaceSlack,
@@ -457,8 +443,6 @@ export type LogLayoutCssVars = {
   "--log-modal-narrow-w": string
   "--log-modal-narrow-h": string
   "--log-page-narrow-w": string
-  "--log-almanac-max-w": string
-  "--log-almanac-px": string
   "--log-content-w": string
   "--log-content-h": string
   "--log-files-col-w": string
@@ -485,8 +469,6 @@ export function logLayoutCssVars(
     | "modalNarrowW"
     | "modalNarrowH"
     | "pageNarrowW"
-    | "almanacInnerW"
-    | "almanacPadX"
     | "contentW"
     | "contentH"
     | "filesColW"
@@ -508,8 +490,6 @@ export function logLayoutCssVars(
     "--log-modal-narrow-w": px(layout.modalNarrowW),
     "--log-modal-narrow-h": px(layout.modalNarrowH),
     "--log-page-narrow-w": px(layout.pageNarrowW),
-    "--log-almanac-max-w": px(layout.almanacInnerW),
-    "--log-almanac-px": px(layout.almanacPadX),
     "--log-content-w": px(layout.contentW),
     "--log-content-h": px(layout.contentH),
     "--log-files-col-w": px(layout.filesColW),

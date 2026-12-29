@@ -314,6 +314,7 @@ function sidebarTargetModal(t: SidebarItem["target"], rememberedTodosTopos?: Mod
     case "todos":
       return rememberedTodosTopos ?? { kind: "todos" }
     case "topos":
+      if (t.tab === "threads" || t.tab === "almanac") return { kind: "topos", tab: "organigram", focus: "threads" }
       return t.tab === "files"
         ? { kind: "artifacts" }
         : {

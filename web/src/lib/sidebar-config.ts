@@ -2,7 +2,7 @@
 // active-item matching, and a fast deterministic NL command interpreter.
 // Zero DOM, React, or Node imports so server/config.ts, server/sidebar-ai.ts, and web/src share one truth.
 
-export type ToposSidebarTab = "organigram" | "timeweave" | "timewire" | "timetube" | "timeline" | "files" | "almanac"
+export type ToposSidebarTab = "organigram" | "timeweave" | "timewire" | "timetube" | "timeline" | "files" | "threads" | "almanac"
 export type SystemSidebarTab = "settings" | "memory" | "workers" | "design"
 
 export type SidebarTarget =
@@ -76,7 +76,7 @@ export const MAX_SIDEBAR_LABEL = 24
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/
 const SAFE_HASH_RE = /^#[a-z][a-z0-9/_:?=&.%~+-]{0,200}$/i
 const ICON_SET = new Set<string>(SIDEBAR_ICON_NAMES)
-const TOPOS_TABS = new Set<string>(["organigram", "timeweave", "timewire", "timetube", "timeline", "files", "almanac"])
+const TOPOS_TABS = new Set<string>(["organigram", "timeweave", "timewire", "timetube", "timeline", "files", "threads", "almanac"])
 const SYSTEM_TABS = new Set<string>(["settings", "memory", "workers", "design"])
 
 export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
@@ -483,6 +483,7 @@ function matchScore(target: SidebarTarget, top: ActiveModalShape): number {
     case "topos": {
       if (target.roomId && top.kind === "topos" && top.roomId === target.roomId) return 100
       if (target.focus === "membrane" && top.kind === "topos" && top.focus === "membrane") return 95
+      if ((target.tab === "threads" || target.tab === "almanac") && top.kind === "topos" && top.focus === "threads") return 95
       if (target.tab === "files" && (top.kind === "artifacts" || (top.kind === "topos" && top.tab === "files"))) return 92
       if (target.tab && top.kind === "topos" && top.tab === target.tab && !top.focus && !top.roomId) return 90
       if (!target.tab && top.kind === "topos") return 70
@@ -491,7 +492,7 @@ function matchScore(target: SidebarTarget, top: ActiveModalShape): number {
     case "todos":
       if (top.kind === "todos" || top.kind === "todo") return 80
       if ((top.kind === "topos" && top.tab !== "files") || top.kind === "explore") return 50
-      if (top.kind === "teach" && (top.topic === "explorer" || top.topic === "todos")) return 40
+      if (top.kind === "teach" && top.topic === "todos") return 40
       return 0
     case "library":
       if (top.kind === "file") return 60
@@ -505,7 +506,6 @@ function matchScore(target: SidebarTarget, top: ActiveModalShape): number {
       if (
         !target.tab &&
         top.kind === "teach" &&
-        top.topic !== "explorer" &&
         top.topic !== "artifacts" &&
         top.topic !== "todos" &&
         top.topic !== "library" &&
