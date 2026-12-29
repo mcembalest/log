@@ -112,6 +112,7 @@ export function useVisualIdentity(): VisualSnapshot {
   return useSyncExternalStore(
     (fn) => (subs.add(fn), () => void subs.delete(fn)),
     () => snapshot,
+    () => snapshot,
   )
 }
 
