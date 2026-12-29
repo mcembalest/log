@@ -1,7 +1,7 @@
 // 4D Timewire history view inside Topos (#topos/timewire).
 // Renders Log's full history as a braided fiber-optic cable on live data from GET /api/explorer/timewire:
 // Main chat is the core fiber, top-level rooms are outer wire bundles, threads are phyllotaxis fibers,
-// AI worker jobs form the outer amber shield, and cross-talk arcs bridge active fibers on the cut face.
+// AI worker jobs form the gold shield, shell jobs a faint grey braid outside it, and cross-talk arcs bridge active fibers on the cut face.
 import {
   useCallback,
   useEffect,
@@ -30,8 +30,12 @@ import {
   formatMomentLabel,
   groupHueRgb,
   rawCountAt,
+  SHELL_SHIELD_COLOR_DARK,
+  SHELL_SHIELD_COLOR_LIGHT,
   SHIELD_COLOR_DARK,
   SHIELD_COLOR_LIGHT,
+  shieldJobsAt,
+  shieldJobsSummary,
   type DayBond,
   type PlacedFiber,
   type TimewireLink,
@@ -524,7 +528,7 @@ export function TimewireView({
   const activeDay = Math.max(0, Math.min(maxDay, cutDay))
   const dayLabel = data ? formatIsoDay(data.days[activeDay]) : "—"
   const dayUser = data?.daily.user[activeDay] ?? 0
-  const dayJobs = data?.daily.runsAgent[activeDay] ?? 0
+  const dayJobs = data ? shieldJobsAt(data.daily, activeDay) : { agent: 0, shell: 0 }
   const dayThreads = data?.daily.activeThreads[activeDay] ?? 0
   const dayCrossTalk = (linksByDay.get(activeDay) ?? []).reduce((sum, l) => sum + l.count, 0)
   const activeFiberCount = activeFiber ? rawCountAt(activeFiber.thread, activeDay) : 0
@@ -534,7 +538,7 @@ export function TimewireView({
     typeof document !== "undefined" && document.documentElement.classList.contains("dark")
 
   const ariaSummary = data
-    ? `Timewire: Log as a braided cable, cut open at ${dayLabel}: ${dayUser} messages from Max, ${dayJobs} AI worker jobs in the shield, ${dayThreads} active threads.`
+    ? `Timewire: Log as a braided cable, cut open at ${dayLabel}: ${dayUser} messages from Max, ${shieldJobsSummary(dayJobs)}, ${dayThreads} active threads.`
     : "Timewire braided cable visualization of Log history"
 
   return (
@@ -678,7 +682,15 @@ export function TimewireView({
                       className="inline-block size-2.5 shrink-0 rounded-full"
                       style={{ backgroundColor: isDark ? SHIELD_COLOR_DARK : SHIELD_COLOR_LIGHT }}
                     />
-                    <span>AI worker jobs (shield)</span>
+                    <span>AI worker jobs (gold shield)</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
+                    {/* Hollow, so it can't be mistaken for the solid grey "Other" room dot. */}
+                    <span
+                      className="inline-block size-2.5 shrink-0 rounded-full border-[1.5px] border-dotted"
+                      style={{ borderColor: isDark ? SHELL_SHIELD_COLOR_DARK : SHELL_SHIELD_COLOR_LIGHT }}
+                    />
+                    <span>Shell jobs (faint grey shield)</span>
                   </span>
                   <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
                     <Dna className="size-3 shrink-0 opacity-80" />
@@ -777,7 +789,7 @@ export function TimewireView({
 
               {/* Tufte hairline typographic readout (no boxed stat cards) */}
               <div
-                className="grid grid-cols-2 gap-x-4 gap-y-2 border-y border-border/70 py-2.5 sm:grid-cols-5"
+                className="grid grid-cols-2 gap-x-4 gap-y-2 border-y border-border/70 py-2.5 sm:grid-cols-3 lg:grid-cols-6"
                 data-timewire-stats
               >
                 <div>
@@ -790,7 +802,11 @@ export function TimewireView({
                 </div>
                 <div>
                   <span className="block text-meta text-muted-foreground">AI worker jobs</span>
-                  <strong className="block truncate text-lg font-medium tabular-nums">{dayJobs}</strong>
+                  <strong className="block truncate text-lg font-medium tabular-nums">{dayJobs.agent}</strong>
+                </div>
+                <div>
+                  <span className="block text-meta text-muted-foreground">Shell jobs</span>
+                  <strong className="block truncate text-lg font-medium tabular-nums">{dayJobs.shell}</strong>
                 </div>
                 <div>
                   <span className="block text-meta text-muted-foreground">Active threads</span>
@@ -803,7 +819,7 @@ export function TimewireView({
                     )}
                   </strong>
                 </div>
-                <div className="col-span-2 sm:col-span-1">
+                <div>
                   <span className="block text-meta text-muted-foreground">Strand</span>
                   {activeFiber ? (
                     <button
