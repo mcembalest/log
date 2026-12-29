@@ -1,0 +1,522 @@
+// Pure 4D Timewire cable geometry, room grouping, projection, and color math (zero DOM/React deps).
+// Matches GET /api/explorer/timewire (explorer/timewire.ts): Main at the core, real top-level rooms
+// as outer wire bundles twisting along time, threads as phyllotaxis fibers inside their room bundle,
+// AI worker jobs as the outer braided shield, and cross-talk arcs on the cut cross-section.
+
+export type TimewireRoom = {
+  id: number
+  title: string
+  home: number | null
+  topRoomId: number
+  depth: number
+  isOrganRoom: boolean
+}
+
+export type TimewireThread = {
+  id: number
+  title: string
+  home: number | null
+  topRoomId: number | null
+  isRoom: boolean
+  isOrgan: boolean
+  organRole?: string
+  deleted?: boolean
+  firstDay: number
+  lastDay: number
+  total: number
+  maxDaily: number
+  /** Daily entry counts starting at `firstDay` (`counts[i]` = day `firstDay + i`). */
+  counts: number[]
+}
+
+export type TimewireDaily = {
+  user: number[]
+  assistant: number[]
+  third: number[]
+  event: number[]
+  total: number[]
+  activeThreads: number[]
+  newThreads: number[]
+  runsAgent: number[]
+  runsShell: number[]
+  runsOther: number[]
+}
+
+export type TimewireLink = {
+  from: number | string
+  fromKind: "thread" | "mcp"
+  to: number
+  day: number
+  count: number
+}
+
+export type TimewireMoment = {
+  id: "first_wire" | "peak_shield" | "peak_crosstalk" | "peak_user" | "peak_active"
+  day: number
+  date: string
+  label: string
+  value: number
+}
+
+export type TimewireData = {
+  root: number
+  tz: string
+  generatedAt: number
+  lastEntryId: number
+  scope: { roomId: number | null; title: string }
+  days: string[]
+  maxThreadDaily: number
+  rooms: TimewireRoom[]
+  threads: TimewireThread[]
+  daily: TimewireDaily
+  links: TimewireLink[]
+  moments: TimewireMoment[]
+}
+
+export type TimewireGroup = {
+  id: number
+  title: string
+  kind: "core" | "room" | "other"
+  threadCount: number
+}
+
+export type Rgb = [number, number, number]
+
+export type CableBundle = {
+  groupIndex: number
+  group: TimewireGroup
+  n: number
+  /** Radial offset from cable center (0 for core). */
+  p: number
+  /** Base angular phase around core (radians). */
+  a: number
+  /** Bundle radius in cable-normalized units. */
+  r: number
+  /** Earliest `firstDay` among fibers in this bundle. */
+  firstBorn: number
+}
+
+export type PlacedFiber = {
+  thread: TimewireThread
+  /** Index into `bundles[]` (0 = Main core). */
+  groupIndex: number
+  /** Radial offset inside its bundle. */
+  r: number
+  /** Angular offset inside its bundle (phyllotaxis). */
+  a: number
+}
+
+export type CableGeometry = {
+  fiberRadius: number
+  groups: TimewireGroup[]
+  bundles: CableBundle[]
+  fibers: PlacedFiber[]
+  fiberById: Map<number, PlacedFiber>
+  maxRenderedDaily: number
+  /** Fraction of rendered fibers born on or before day `d`, length `D + 1`. */
+  bornFrac: number[]
+}
+
+export type CameraFit = {
+  cy: number
+  sy: number
+  cp: number
+  sp: number
+  scale: number
+  ox: number
+  oy: number
+}
+
+export const TAU = Math.PI * 2
+const GOLDEN_ANGLE = 2.399963229728653
+const DEFAULT_MAX_FIBERS = 48
+const MAX_OUTER_ROOMS = 6
+
+const OUTER_HUES_DARK: Rgb[] = [
+  [230, 104, 62],  // warm vermilion
+  [48, 212, 152],  // luminous mint-emerald
+  [84, 166, 244],  // clear cobalt-sky
+  [232, 106, 150], // rose
+  [160, 144, 242], // iris violet
+  [158, 204, 78],  // chartreuse
+  [92, 200, 214],  // cyan
+]
+
+const OUTER_HUES_LIGHT: Rgb[] = [
+  [208, 82, 42],   // vermilion
+  [18, 148, 106],  // emerald
+  [42, 122, 206],  // cobalt
+  [198, 68, 114],  // rose
+  [116, 102, 206], // violet
+  [106, 148, 36],  // olive-green
+  [20, 138, 156],  // teal
+]
+
+export const OTHER_HUE_DARK: Rgb = [156, 160, 152]
+export const OTHER_HUE_LIGHT: Rgb = [124, 126, 120]
+export const SHIELD_COLOR_DARK = "#F5AE3D"
+export const SHIELD_COLOR_LIGHT = "#C97B12"
+
+export function groupHueRgb(group: TimewireGroup, index: number, dark: boolean): Rgb {
+  if (group.kind === "core" || index === 0) return dark ? [238, 240, 234] : [32, 34, 33]
+  if (group.kind === "other") return dark ? OTHER_HUE_DARK : OTHER_HUE_LIGHT
+  const table = dark ? OUTER_HUES_DARK : OUTER_HUES_LIGHT
+  return table[(index - 1) % table.length]
+}
+
+export function mixRgb(a: Rgb, b: Rgb, t: number): string {
+  const m = Math.max(0, Math.min(1, t))
+  return `rgb(${Math.round(a[0] + (b[0] - a[0]) * m)},${Math.round(a[1] + (b[1] - a[1]) * m)},${Math.round(a[2] + (b[2] - a[2]) * m)})`
+}
+
+export type GroupShades = {
+  /** 6-step luminance ramp from dim (index 0) to full saturation (index 5). */
+  q: string[]
+  /** Edge outline color. */
+  e: string
+  /** Specular highlight color. */
+  h: string
+  /** Pure RGB base hue. */
+  rgb: Rgb
+}
+
+export function buildGroupShades(groups: TimewireGroup[], bg: Rgb, dark: boolean): GroupShades[] {
+  return groups.map((g, idx) => {
+    const rgb = groupHueRgb(g, idx, dark)
+    return {
+      rgb,
+      q: [0.66, 0.5, 0.34, 0.18, 0.06, 0].map((m) => mixRgb(rgb, bg, m)),
+      e: mixRgb(rgb, [0, 0, 0], dark ? 0.72 : 0.42),
+      h: mixRgb(rgb, [255, 255, 255], 0.5),
+    }
+  })
+}
+
+/** Parse YYYY-MM-DD in local calendar without UTC day-shift. */
+export function formatIsoDay(iso: string | undefined | null): string {
+  if (!iso) return "—"
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso)
+  if (!m) return iso
+  const dt = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
+  return dt.toLocaleDateString("en-US", { month: "short", day: "numeric" })
+}
+
+export function rawCountAt(thread: TimewireThread, dayIndex: number): number {
+  const idx = Math.floor(dayIndex) - thread.firstDay
+  if (idx < 0 || idx >= thread.counts.length) return 0
+  return thread.counts[idx] ?? 0
+}
+
+/** Perceptually normalized [0, 1] activity on integer day `dayIndex`. */
+export function activityAt(thread: TimewireThread, dayIndex: number, maxThreadDay: number): number {
+  const raw = rawCountAt(thread, dayIndex)
+  if (raw <= 0) return 0
+  return Math.min(1, Math.sqrt(raw / Math.max(1, maxThreadDay)))
+}
+
+/** Linearly smoothed [0, 1] activity at fractional day `d`. */
+export function smoothActivityAt(thread: TimewireThread, d: number, maxThreadDay: number): number {
+  const i = Math.floor(d - 0.5)
+  const u = d - 0.5 - i
+  return activityAt(thread, i, maxThreadDay) * (1 - u) + activityAt(thread, i + 1, maxThreadDay) * u
+}
+
+/** Derive real top-level room groups from `data.rooms` + `data.threads`, keeping Main at core index 0. */
+function deriveGroupsAndThreads(
+  data: TimewireData,
+  maxFibers: number,
+): { groups: TimewireGroup[]; selected: Array<{ thread: TimewireThread; groupIndex: number }> } {
+  const root = data.root || 1
+  const sorted = [...data.threads].sort((a, b) =>
+    a.id === root ? -1 : b.id === root ? 1 : b.total - a.total || a.id - b.id,
+  )
+  const picked = sorted.slice(0, Math.max(1, maxFibers))
+
+  const roomById = new Map<number, TimewireRoom>()
+  for (const r of data.rooms) roomById.set(r.id, r)
+
+  const roomTotals = new Map<number, { total: number; count: number; title: string; isOrganRoom: boolean }>()
+  for (const th of picked) {
+    if (th.id === root) continue
+    const topId = th.topRoomId
+    if (topId == null || topId === root) continue
+    const meta = roomById.get(topId)
+    const cur = roomTotals.get(topId) ?? {
+      total: 0,
+      count: 0,
+      title: meta?.title ?? `Room #${topId}`,
+      isOrganRoom: !!meta?.isOrganRoom,
+    }
+    cur.total += th.total
+    cur.count += 1
+    roomTotals.set(topId, cur)
+  }
+
+  const topRooms = [...roomTotals.entries()]
+    .sort((a, b) => {
+      if (a[1].isOrganRoom !== b[1].isOrganRoom) return a[1].isOrganRoom ? -1 : 1
+      return b[1].total - a[1].total || a[0] - b[0]
+    })
+    .slice(0, MAX_OUTER_ROOMS)
+
+  const groupIndexByRoomId = new Map<number, number>()
+  const groups: TimewireGroup[] = [{ id: root, title: "Main", kind: "core", threadCount: 0 }]
+  topRooms.forEach(([roomId, info], i) => {
+    groupIndexByRoomId.set(roomId, i + 1)
+    groups.push({ id: roomId, title: info.title, kind: "room", threadCount: 0 })
+  })
+
+  let otherIndex: number | null = null
+  const selected: Array<{ thread: TimewireThread; groupIndex: number }> = []
+  for (const th of picked) {
+    let gIdx: number
+    if (th.id === root) {
+      gIdx = 0
+    } else if (th.topRoomId != null && groupIndexByRoomId.has(th.topRoomId)) {
+      gIdx = groupIndexByRoomId.get(th.topRoomId)!
+    } else {
+      if (otherIndex === null) {
+        otherIndex = groups.length
+        groups.push({ id: -1, title: "Other", kind: "other", threadCount: 0 })
+      }
+      gIdx = otherIndex
+    }
+    groups[gIdx].threadCount += 1
+    selected.push({ thread: th, groupIndex: gIdx })
+  }
+
+  return { groups, selected }
+}
+
+export function buildCableGeometry(data: TimewireData, maxFibers = DEFAULT_MAX_FIBERS): CableGeometry {
+  const D = Math.max(1, data.days.length)
+  const { groups, selected } = deriveGroupsAndThreads(data, maxFibers)
+
+  const countsByGroup = new Array<number>(groups.length).fill(0)
+  const firstBornByGroup = new Array<number>(groups.length).fill(D)
+  let maxRenderedDaily = 0
+  for (const { thread, groupIndex } of selected) {
+    countsByGroup[groupIndex]++
+    if (thread.firstDay < firstBornByGroup[groupIndex]) firstBornByGroup[groupIndex] = thread.firstDay
+    if (thread.maxDaily > maxRenderedDaily) maxRenderedDaily = thread.maxDaily
+  }
+
+  const B = 0.6
+  const outerCount = Math.max(0, groups.length - 1)
+  let f = 0.06
+  let bundles: CableBundle[] = []
+
+  for (let iter = 0; iter < 60; iter++) {
+    bundles = groups.map((group, g) => {
+      const n = Math.max(1, countsByGroup[g])
+      return {
+        groupIndex: g,
+        group,
+        n: countsByGroup[g],
+        p: 0,
+        a: 0,
+        r: g === 0 ? 0.105 : 1.17 * f * Math.sqrt(n) + f * 0.55,
+        firstBorn: firstBornByGroup[g] < D ? firstBornByGroup[g] : 0,
+      }
+    })
+
+    if (outerCount === 0) break
+
+    let sum = 0
+    let minClearance = Infinity
+    for (let g = 1; g < bundles.length; g++) {
+      const w = bundles[g]
+      w.p = Math.max(0.14, B - w.r)
+      const ratio = Math.min(1, w.r / Math.max(0.01, w.p))
+      sum += 2 * Math.asin(ratio)
+      minClearance = Math.min(minClearance, w.p - w.r)
+    }
+
+    if ((sum < TAU * 0.97 && minClearance > 0.115) || f <= 0.009) {
+      const gap = Math.max(0, (TAU - sum) / outerCount)
+      let a = -0.6
+      for (let g = 1; g < bundles.length; g++) {
+        const w = bundles[g]
+        const h = Math.asin(Math.min(1, w.r / Math.max(0.01, w.p)))
+        a += h
+        w.a = a
+        a += h + gap
+      }
+      break
+    }
+    f -= 0.001
+  }
+
+  const byGroup = new Map<number, TimewireThread[]>()
+  for (const { thread, groupIndex } of selected) {
+    let arr = byGroup.get(groupIndex)
+    if (!arr) {
+      arr = []
+      byGroup.set(groupIndex, arr)
+    }
+    arr.push(thread)
+  }
+
+  const fibers: PlacedFiber[] = []
+  const fiberById = new Map<number, PlacedFiber>()
+  for (const [g, list] of byGroup) {
+    list.sort((a, b) => b.total - a.total || a.id - b.id)
+    list.forEach((thread, idx) => {
+      const r = g === 0 ? (idx === 0 ? 0 : 0.048 * Math.sqrt(idx)) : 1.17 * f * Math.sqrt(idx + 0.5)
+      const a = idx * GOLDEN_ANGLE
+      const placed: PlacedFiber = { thread, groupIndex: g, r, a }
+      fibers.push(placed)
+      fiberById.set(thread.id, placed)
+    })
+  }
+
+  fibers.sort((a, b) => (a.groupIndex === 0 ? -1 : b.groupIndex === 0 ? 1 : b.thread.total - a.thread.total))
+
+  const denom = Math.max(1, fibers.length)
+  const bornFrac = Array.from({ length: D + 1 }, (_, d) => {
+    let c = 0
+    for (const fi of fibers) if (fi.thread.firstDay <= d) c++
+    return Math.max(1 / denom, c / denom)
+  })
+
+  return {
+    fiberRadius: f,
+    groups,
+    bundles,
+    fibers,
+    fiberById,
+    maxRenderedDaily: Math.max(1, maxRenderedDaily || data.maxThreadDaily),
+    bornFrac,
+  }
+}
+
+/** Smooth cable thickness scale K(d) in [0.36, 1.0]. */
+export function cableRadiusScale(bornFrac: number[], d: number, totalDays: number): number {
+  const maxIdx = Math.max(0, totalDays - 1)
+  let m = 0
+  let w = 0
+  const center = Math.round(d)
+  for (let i = -3; i <= 3; i++) {
+    const j = Math.max(0, Math.min(maxIdx, center + i))
+    const k = 1 / (1 + Math.abs(d - j))
+    m += (bornFrac[j] ?? 1) * k
+    w += k
+  }
+  return 0.36 + 0.64 * Math.sqrt(m / Math.max(1e-6, w))
+}
+
+export function cableHalfLength(win: number, totalDays: number): number {
+  const D = Math.max(1, totalDays)
+  return 0.3 + 1.45 * Math.sqrt(Math.min(win, D) / D)
+}
+
+export function dayToX(d: number, cutT: number, win: number, totalDays: number): number {
+  const D = Math.max(1, totalDays)
+  const len = cableHalfLength(win, D)
+  if (win >= D - 0.5) return ((d / D) * 2 - 1) * len
+  return (((d - cutT) / Math.max(1, win)) * 2 + 1) * len
+}
+
+export function fiberPosition(
+  fiber: PlacedFiber,
+  bundles: CableBundle[],
+  d: number,
+  k: number,
+  lay: number,
+  roll: number,
+): [number, number] {
+  const g = Math.max(0, Math.min(bundles.length - 1, fiber.groupIndex))
+  const w = bundles[g]
+  const an = w.a + roll + lay * d * 0.17
+  const b = fiber.a - lay * d * 0.42
+  return [(w.p * Math.cos(an) + fiber.r * Math.cos(b)) * k, (w.p * Math.sin(an) + fiber.r * Math.sin(b)) * k]
+}
+
+export function rawProject(
+  X: number,
+  y: number,
+  z: number,
+  cy: number,
+  sy: number,
+  cp: number,
+  sp: number,
+): [number, number, number, number] {
+  const a = X * cy - z * sy
+  const b = X * sy + z * cy
+  const h = y * cp - b * sp
+  const e = y * sp + b * cp
+  const q = 5 / Math.max(0.5, 5 - e)
+  return [a * q, -h * q, e, q]
+}
+
+export function fitCamera(
+  width: number,
+  height: number,
+  yawDeg: number,
+  pitchDeg: number,
+  win: number,
+  totalDays: number,
+): CameraFit {
+  const cy = Math.cos((yawDeg * TAU) / 360)
+  const sy = Math.sin((yawDeg * TAU) / 360)
+  const cp = Math.cos((pitchDeg * TAU) / 360)
+  const sp = Math.sin((pitchDeg * TAU) / 360)
+  const D = Math.max(1, totalDays)
+  const len = cableHalfLength(win, D)
+  const whole = win >= D - 0.5
+  const r0 = whole ? 0.3 : 0.72
+
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+
+  for (const [qx, r] of [
+    [-len, r0],
+    [len, 0.72],
+  ] as const) {
+    for (let i = 0; i < 12; i++) {
+      const a = (i * TAU) / 12
+      const p = rawProject(qx, r * Math.cos(a), r * Math.sin(a), cy, sy, cp, sp)
+      if (p[0] < minX) minX = p[0]
+      if (p[0] > maxX) maxX = p[0]
+      if (p[1] < minY) minY = p[1]
+      if (p[1] > maxY) maxY = p[1]
+    }
+  }
+
+  const spanX = Math.max(0.2, maxX - minX)
+  const spanY = Math.max(0.2, maxY - minY)
+  const scale = Math.min(Math.max(10, width - 28) / spanX, Math.max(10, height - 48) / spanY)
+  const ox = width / 2 - ((minX + maxX) / 2) * scale
+  const oy = height / 2 - ((minY + maxY) / 2) * scale
+  return { cy, sy, cp, sp, scale, ox, oy }
+}
+
+export function projectPoint(X: number, y: number, z: number, cam: CameraFit): [number, number, number, number] {
+  const p = rawProject(X, y, z, cam.cy, cam.sy, cam.cp, cam.sp)
+  return [p[0] * cam.scale + cam.ox, p[1] * cam.scale + cam.oy, p[2], p[3] * cam.scale]
+}
+
+/** Pick clean axis date ticks along the cable without hardcoded day numbers. */
+export function axisTickDays(days: string[], cutE: number, win: number): number[] {
+  const D = days.length
+  if (D === 0) return []
+  if (win < D - 0.5) {
+    return [Math.max(0, Math.round(cutE - win))]
+  }
+  const ticks: number[] = [0]
+  const minGap = Math.max(6, Math.round(D / 6))
+  for (let i = 1; i < D; i++) {
+    if (i > cutE - 2) break
+    if (days[i].endsWith("-01") && i - ticks[ticks.length - 1] >= minGap) {
+      ticks.push(i)
+    }
+  }
+  return ticks
+}
+
+/** Format a server-derived moment cleanly as "Nov 14: thickest shield". */
+export function formatMomentLabel(m: TimewireMoment): string {
+  return `${formatIsoDay(m.date)}: ${m.label.toLowerCase()}`
+}

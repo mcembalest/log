@@ -1,4 +1,4 @@
-// Topos Timeline lens (formerly "Sheaf"): brings web/src/components/teach/thread-map.svg to life on live Log data.
+// Topos Timeweave lens (formerly "Timeline" / "Sheaf"): brings web/src/components/teach/thread-map.svg to life on live Log data.
 // Left spine = threads (Main -> nested rooms as open squares -> artifacts as solid sheets, collapsible).
 // Right field = conversation stalks/fibers (turns above/below axis), temporary worker spurs (dashed out, solid return),
 // and cross-branch curves styled by delivery state (incorporated | read | submitted | queued).
@@ -17,6 +17,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { BrandMarkSvg } from "@/components/BrandMarks"
 import { openThread } from "@/components/explorer/types"
 import { SheafDetailBar, type SheafTarget } from "@/components/explorer/SheafDetailBar"
+import type { SharedTimeFocus } from "@/components/explorer/TimewireView"
 import {
   buildSheafLayout,
   STATE_META,
@@ -59,7 +60,18 @@ const QUICK_FILTERS: { label: string; key: string; value: string }[] = [
   { label: "Claude", key: "app", value: "claude" },
 ]
 
-export function SheafView() {
+const localIsoDay = (ms: number): string => {
+  const dt = new Date(ms)
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`
+}
+
+export function SheafView({
+  sharedFocus,
+  onFocusChange,
+}: {
+  sharedFocus?: SharedTimeFocus
+  onFocusChange?: (patch: Partial<SharedTimeFocus>) => void
+} = {}) {
   const [savedSpan, setSpan] = useView<string>("sheaf.days", "1")
   const [savedMode, setMode] = useView<string>("sheaf.mode", "scroll")
   const [savedWarp, setSavedWarp] = useView<number>("sheaf.warp", 1)
@@ -77,7 +89,10 @@ export function SheafView() {
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false)
   const [nonce, setNonce] = useState(0)
   const [hovered, setHovered] = useState<SheafTarget>(null)
-  const [pinned, setPinned] = useState<SheafTarget>(null)
+  const [pinned, setPinned] = useState<SheafTarget>(() =>
+    sharedFocus?.threadId != null ? { kind: "node", id: sharedFocus.threadId } : null,
+  )
+  const appliedSharedDayRef = useRef<string | null>(null)
   const [viewport, setViewport] = useState<{ w: number; h: number }>({ w: 1120, h: 620 })
   const [timeWindow, setTimeWindow] = useState<TimeWindow | null>(null)
   const [hydratedRange, setHydratedRange] = useState<TimeWindow | null>(null)
@@ -371,6 +386,33 @@ export function SheafView() {
     [activeWindow, scheduleHydrate],
   )
 
+  // Propagate pinned thread and brushed day to ToposShell so switching Timeweave ⟲ Timewire keeps place.
+  useEffect(() => {
+    if (!onFocusChange) return
+    if (pinned?.kind === "node") onFocusChange({ threadId: pinned.id })
+    else if (pinned?.kind === "worker") onFocusChange({ threadId: pinned.worker.thread })
+    else if (pinned === null) onFocusChange({ threadId: null })
+  }, [pinned, onFocusChange])
+
+  useEffect(() => {
+    if (!timeWindow || !onFocusChange) return
+    onFocusChange({ dayIso: localIsoDay((timeWindow.start + timeWindow.end) / 2) })
+  }, [timeWindow, onFocusChange])
+
+  useEffect(() => {
+    const dayIso = sharedFocus?.dayIso
+    if (!dayIso || appliedSharedDayRef.current === dayIso || !bounds) return
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayIso)
+    if (!m) return
+    appliedSharedDayRef.current = dayIso
+    const start = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0).getTime()
+    const end = start + 86_400_000
+    const clampedStart = Math.max(bounds.start, Math.min(bounds.end - 3_600_000, start))
+    const clampedEnd = Math.min(bounds.end, Math.max(clampedStart + 3_600_000, end))
+    setTimeWindow({ start: clampedStart, end: clampedEnd })
+    setHydratedRange({ start: clampedStart, end: clampedEnd })
+  }, [sharedFocus?.dayIso, bounds])
+
   const activeTarget = hovered ?? pinned
   const focusNodeId =
     activeTarget?.kind === "node"
@@ -453,8 +495,8 @@ export function SheafView() {
             <button
               type="button"
               onClick={() => setNonce((n) => n + 1)}
-              title="Refresh live timeline"
-              aria-label="Refresh live timeline"
+              title="Refresh live Timeweave"
+              aria-label="Refresh live Timeweave"
               className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
@@ -547,8 +589,8 @@ export function SheafView() {
           <button
             type="button"
             onClick={() => setNonce((n) => n + 1)}
-            title="Refresh live timeline"
-            aria-label="Refresh live timeline"
+            title="Refresh live Timeweave"
+            aria-label="Refresh live Timeweave"
             className="hidden size-7 shrink-0 cursor-pointer items-center justify-center rounded-md border text-muted-foreground hover:bg-muted hover:text-foreground sm:flex"
           >
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
@@ -767,7 +809,7 @@ export function SheafView() {
                 panning ? "cursor-grabbing" : "",
               )}
               role="img"
-              aria-label="Topos Timeline: thread hierarchy, conversation stalks, Rex worker spurs, and typed request/support curves over flexible time"
+              aria-label="Topos Timeweave: thread hierarchy, conversation stalks, Rex worker spurs, and typed request/support curves over flexible time"
               onClick={() => setPinned(null)}
               onWheel={onSvgWheel}
               onPointerDown={onSvgPointerDown}

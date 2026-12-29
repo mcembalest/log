@@ -1,0 +1,223 @@
+import { describe, expect, it } from "bun:test"
+import {
+  activityAt,
+  axisTickDays,
+  buildCableGeometry,
+  buildGroupShades,
+  cableRadiusScale,
+  fiberPosition,
+  fitCamera,
+  formatIsoDay,
+  formatMomentLabel,
+  projectPoint,
+  type TimewireData,
+} from "./timewire-model"
+
+const sampleData = (): TimewireData => ({
+  root: 1,
+  tz: "America/New_York",
+  generatedAt: 1700000000000,
+  lastEntryId: 999,
+  scope: { roomId: null, title: "All" },
+  days: [
+    "2026-10-29",
+    "2026-10-30",
+    "2026-10-31",
+    "2026-11-01",
+    "2026-11-02",
+    "2026-11-03",
+    "2026-11-04",
+    "2026-11-05",
+    "2026-11-06",
+    "2026-11-07",
+    "2026-11-08",
+    "2026-11-09",
+  ],
+  maxThreadDaily: 100,
+  rooms: [
+    { id: 100, title: "Log", home: 1, topRoomId: 100, depth: 0, isOrganRoom: true },
+    { id: 200, title: "Research", home: 1, topRoomId: 200, depth: 0, isOrganRoom: false },
+  ],
+  threads: [
+    {
+      id: 1,
+      title: "Main",
+      home: null,
+      topRoomId: 1,
+      isRoom: true,
+      isOrgan: false,
+      firstDay: 0,
+      lastDay: 11,
+      total: 240,
+      maxDaily: 100,
+      counts: [100, 40, 20, 15, 10, 10, 10, 10, 5, 10, 5, 5],
+    },
+    {
+      id: 101,
+      title: "UI",
+      home: 100,
+      topRoomId: 100,
+      isRoom: false,
+      isOrgan: true,
+      organRole: "ui",
+      firstDay: 3,
+      lastDay: 9,
+      total: 90,
+      maxDaily: 25,
+      counts: [25, 15, 10, 20, 5, 5, 10],
+    },
+    {
+      id: 102,
+      title: "Todos",
+      home: 100,
+      topRoomId: 100,
+      isRoom: false,
+      isOrgan: true,
+      organRole: "todos",
+      firstDay: 4,
+      lastDay: 10,
+      total: 50,
+      maxDaily: 10,
+      counts: [10, 10, 10, 5, 5, 5, 5],
+    },
+    {
+      id: 201,
+      title: "Paper",
+      home: 200,
+      topRoomId: 200,
+      isRoom: false,
+      isOrgan: false,
+      firstDay: 5,
+      lastDay: 8,
+      total: 40,
+      maxDaily: 16,
+      counts: [16, 12, 8, 4],
+    },
+    {
+      id: 301,
+      title: "Loose note",
+      home: 1,
+      topRoomId: null,
+      isRoom: false,
+      isOrgan: false,
+      firstDay: 6,
+      lastDay: 8,
+      total: 20,
+      maxDaily: 9,
+      counts: [9, 6, 5],
+    },
+  ],
+  daily: {
+    user: [10, 20, 5, 12, 8, 15, 22, 30, 4, 18, 9, 14],
+    assistant: [10, 20, 5, 12, 8, 15, 22, 30, 4, 18, 9, 14],
+    third: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10, 3],
+    event: [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+    total: [20, 40, 10, 25, 17, 31, 45, 61, 9, 37, 29, 32],
+    activeThreads: [1, 1, 1, 2, 3, 4, 4, 3, 3, 4, 4, 4],
+    newThreads: [1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0],
+    runsAgent: [0, 0, 0, 2, 5, 19, 4, 0, 1, 8, 3, 2],
+    runsShell: [0, 0, 0, 0, 1, 2, 0, 0, 0, 1, 0, 0],
+    runsOther: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  },
+  links: [
+    { from: 101, fromKind: "thread", to: 102, day: 10, count: 6 },
+    { from: 1, fromKind: "thread", to: 101, day: 10, count: 4 },
+    { from: "chatgpt", fromKind: "mcp", to: 1, day: 11, count: 2 },
+  ],
+  moments: [
+    { id: "first_wire", day: 3, date: "2026-11-01", label: "First wire joins", value: 1 },
+    { id: "peak_shield", day: 5, date: "2026-11-03", label: "Thickest shield", value: 19 },
+    { id: "peak_crosstalk", day: 10, date: "2026-11-08", label: "Most cross-talk", value: 10 },
+  ],
+})
+
+describe("timewire-model", () => {
+  it("formats ISO dates in local calendar without UTC shift", () => {
+    expect(formatIsoDay("2026-10-29")).toBe("Oct 29")
+    expect(formatIsoDay("2026-12-25")).toBe("Dec 25")
+    expect(formatIsoDay(null)).toBe("—")
+  })
+
+  it("derives groups from real rooms + topRoomId with Main at core and Other for ungrouped", () => {
+    const data = sampleData()
+    const geom = buildCableGeometry(data)
+    expect(geom.groups.map((g) => g.title)).toEqual(["Main", "Log", "Research", "Other"])
+    expect(geom.bundles.length).toBe(4)
+    expect(geom.bundles[0].p).toBe(0)
+    expect(geom.fibers.length).toBe(5)
+    for (let g = 1; g < geom.bundles.length; g++) {
+      const b = geom.bundles[g]
+      expect(b.p - b.r).toBeGreaterThan(0.11)
+      expect(Number.isFinite(b.a)).toBe(true)
+    }
+  })
+
+  it("handles minimal single-day single-thread database cleanly", () => {
+    const minimal: TimewireData = {
+      root: 1,
+      tz: "UTC",
+      generatedAt: 0,
+      lastEntryId: 1,
+      scope: { roomId: null, title: "All" },
+      days: ["2026-12-29"],
+      maxThreadDaily: 1,
+      rooms: [],
+      threads: [
+        {
+          id: 1,
+          title: "Main",
+          home: null,
+          topRoomId: 1,
+          isRoom: true,
+          isOrgan: false,
+          firstDay: 0,
+          lastDay: 0,
+          total: 1,
+          maxDaily: 1,
+          counts: [1],
+        },
+      ],
+      daily: {
+        user: [1],
+        assistant: [0],
+        third: [0],
+        event: [0],
+        total: [1],
+        activeThreads: [1],
+        newThreads: [1],
+        runsAgent: [0],
+        runsShell: [0],
+        runsOther: [0],
+      },
+      links: [],
+      moments: [],
+    }
+    const geom = buildCableGeometry(minimal)
+    expect(geom.bundles.length).toBe(1)
+    expect(geom.fibers.length).toBe(1)
+    const cam = fitCamera(390, 360, 48, 16, 1, 1)
+    expect(Number.isFinite(cam.scale)).toBe(true)
+    const pos = fiberPosition(geom.fibers[0], geom.bundles, 0, cableRadiusScale(geom.bornFrac, 0, 1), 0.6, 0)
+    const pt = projectPoint(0, pos[0], pos[1], cam)
+    expect(pt.every(Number.isFinite)).toBe(true)
+  })
+
+  it("normalizes activity with sqrt curve and formats server moments", () => {
+    const data = sampleData()
+    expect(activityAt(data.threads[0], 0, 100)).toBeCloseTo(1, 5)
+    expect(activityAt(data.threads[1], 3, 100)).toBeCloseTo(0.5, 5)
+    expect(activityAt(data.threads[1], 2, 100)).toBe(0)
+    expect(formatMomentLabel(data.moments[1])).toBe("Nov 3: thickest shield")
+  })
+
+  it("computes theme shades and dynamic axis ticks across phone widths", () => {
+    const data = sampleData()
+    const geom = buildCableGeometry(data)
+    const darkShades = buildGroupShades(geom.groups, [16, 50, 40], true)
+    const lightShades = buildGroupShades(geom.groups, [247, 247, 245], false)
+    expect(darkShades.length).toBe(geom.groups.length)
+    expect(lightShades[0].q.length).toBe(6)
+    expect(axisTickDays(data.days, 11.9, 12)[0]).toBe(0)
+    expect(axisTickDays(data.days, 11.9, 3)).toEqual([9])
+  })
+})

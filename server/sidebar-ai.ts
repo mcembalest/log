@@ -80,7 +80,7 @@ const SYSTEM_PROMPT = [
 	`  {"kind":"main"} (Main chat)`,
 	`  {"kind":"files"} (Files: rooms, artifacts & live threads)`,
 	`  {"kind":"todos"} (Todos ⟲ Topos)`,
-	`  {"kind":"topos","tab"?: "organigram"|"timeline"|"almanac","focus"?: "membrane","roomId"?: positiveInt}`,
+	`  {"kind":"topos","tab"?: "organigram"|"timeweave"|"timewire"|"almanac","focus"?: "membrane","roomId"?: positiveInt}`,
 	`  {"kind":"library"}`,
 	`  {"kind":"system","tab"?: "settings"|"memory"|"workers"|"design"}`,
 	`  {"kind":"usage","span"?: "workers"}`,
