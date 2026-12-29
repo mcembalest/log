@@ -671,14 +671,6 @@ export function OrganigramView({
   const stageOffX = (stageSize.w - vb.w * fitScale) / 2
   const stageOffY = (stageSize.h - vb.h * fitScale) / 2
 
-  const worldToScreen = useCallback(
-    (wx: number, wy: number): Point => ({
-      x: stageOffX + (wx * view.scale + view.tx - vb.x) * fitScale,
-      y: stageOffY + (wy * view.scale + view.ty - vb.y) * fitScale,
-    }),
-    [fitScale, stageOffX, stageOffY, vb.x, vb.y, view.scale, view.tx, view.ty],
-  )
-
   const zoomAt = useCallback(
     (factor: number, screenX?: number, screenY?: number) => {
       setView((prev) => {
