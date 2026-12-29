@@ -1,18 +1,21 @@
 import { useRef, type ReactNode } from "react"
 import { useWear } from "@/components/Clothes"
+import { useLogLayout } from "@/lib/use-log-layout"
 import { useView } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
-// Desktop: the thread and its artifact share the window as the thread's outfit says (layout: split, side, stack), and
-// The user can drag the divider anywhere (kept per thread; a double-click hands it back to the thread).
+// Desktop: the thread and its artifact share the window as the thread's outfit says (layout: split, side, stack),
+// defaulting to the compiled layout IR share (`artifactThreadShare`) so neither pane squeezes on narrow or ultra-wide
+// viewports; the user can drag the divider anywhere (kept per thread; double-click hands it back).
 export function Liquid({ id, thread, panel }: { id: number; thread: ReactNode; panel: ReactNode }) {
   const wear = useWear(id)
+  const layout = useLogLayout()
   const l = wear.plain ? undefined : wear.outfit?.layout
   const [mine, setMine] = useView<number | null>(`artifact.${id}.split`, null)
   const box = useRef<HTMLDivElement>(null)
   const stack = !!l?.stack
   const right = l?.side === "right"
-  const share = Math.min(0.85, Math.max(0.15, mine ?? l?.split ?? 0.38))
+  const share = Math.min(0.85, Math.max(0.15, mine ?? l?.split ?? layout.artifactThreadShare))
   const drag = (e: React.PointerEvent) => {
     const el = box.current
     if (!el) return

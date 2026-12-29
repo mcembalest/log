@@ -12,6 +12,7 @@ import { openArtifact, useArtifactCatalog, useRootRoomId } from "@/components/Ar
 import type { Todo } from "@/components/TodoModal"
 import { embedFetch } from "@/lib/embed"
 import { parseArtifactScheme, stripMarkdownFrontmatter } from "@/lib/artifact-scheme"
+import { useLogLayout } from "@/lib/use-log-layout"
 import { syncFrameVisual, useVisualIdentity } from "@/lib/visual"
 import { useView } from "@/lib/view"
 import { MEDIA_OBSERVER_SCRIPT } from "@/lib/media-use"
@@ -516,6 +517,7 @@ function ArtifactBody({ id, version, type, height, bridgeMesh }: { id: number; v
   const frameRef = useRef<HTMLIFrameElement | null>(null)
   const snapRef = useRef<unknown>(null)
   const visual = useVisualIdentity()
+  const layout = useLogLayout()
   const [meshActive, setMeshActive] = useState(!!bridgeMesh)
   useEffect(() => {
     setMeshActive(!!bridgeMesh)
@@ -532,7 +534,7 @@ function ArtifactBody({ id, version, type, height, bridgeMesh }: { id: number; v
     if (!framed || !v) return
     const push = () => {
       const dark = document.documentElement.classList.contains("dark")
-      syncFrameVisual(frameRef.current, visual, dark)
+      syncFrameVisual(frameRef.current, visual, dark, layout)
     }
     push()
     const obs = new MutationObserver(push)
@@ -543,7 +545,7 @@ function ArtifactBody({ id, version, type, height, bridgeMesh }: { id: number; v
       obs.disconnect()
       el?.removeEventListener("load", push)
     }
-  }, [framed, v, visual])
+  }, [framed, v, visual, layout])
   // Read-only Mesh SSE -> postMessage bridge (sandbox="allow-scripts" & connect-src 'none' remain intact).
   useEffect(() => {
     if (!framed || !v) return

@@ -4,6 +4,7 @@
 // [data-scheme="<id>"] scope with its rank alias. Interactive sliders call setVisualPreview() for 60fps zero-reload
 // morphing of the running Log UI before atomic Save to config.json or 1-tap Revert.
 import { useEffect, useSyncExternalStore } from "react"
+import { logLayoutFrameCss, logLayoutSnapshot, type LogLayout } from "@/lib/log-layout-ir"
 import {
   BUILTIN_SCHEMES,
   DEFAULT_VISUAL_IDENTITY,
@@ -246,6 +247,7 @@ export function syncFrameVisual(
   iframe: HTMLIFrameElement | null,
   visual: VisualSnapshot,
   dark?: boolean,
+  layout?: LogLayout,
 ) {
   const win = iframe?.contentWindow
   if (!win) return
@@ -257,6 +259,7 @@ export function syncFrameVisual(
         layout: visual.identity.layout,
         density: visual.identity.density,
         scheme: visual.activeSchemeId,
+        ...(layout ? { layoutCss: logLayoutFrameCss(layout), geometry: logLayoutSnapshot(layout) } : {}),
       },
       "*",
     )

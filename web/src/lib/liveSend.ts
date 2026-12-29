@@ -70,15 +70,21 @@ export function safeLiveHref(raw: unknown, baseHref: string): string | undefined
 // pixel height it comes to for a view of a given height (the bench's check).
 export const LIVE_CAP = 0.6
 export const MAX_ASK = 100_000 // a number no block needs; keeps a huge or odd ask out of the CSS
-export const liveHeight = (asked: number, mobile = false) =>
-  `min(${Math.max(0, Math.min(MAX_ASK, Math.ceil(asked)))}px, ${LIVE_CAP * 100}${mobile ? "dvh" : "vh"})`
+export const liveHeight = (asked: number, mobile = false, maxH?: number) => {
+  const capped = Math.max(0, Math.min(MAX_ASK, Math.ceil(asked)))
+  if (typeof maxH === "number" && Number.isFinite(maxH) && maxH > 0) {
+    return `min(${capped}px, ${Math.round(maxH * 100) / 100}px)`
+  }
+  return `min(${capped}px, ${LIVE_CAP * 100}${mobile ? "dvh" : "vh"})`
+}
 export const liveHeightPx = (asked: number, viewport: number) => Math.min(Math.max(0, Math.ceil(asked)), Math.floor(LIVE_CAP * viewport))
 
 // Injected ahead of every ```live block: Log's light/dark design tokens plus every coexisting `[data-scheme="<id>"]`
 // scope and rank alias (`primary`, `secondary`, `tertiary`, ...) so a block can mix schemes per element, clean
-// `:where(...)` base styles the block can override freely, the activation-gated `window.log` bridge (`send`, `open`,
-// `expand`, `resize`, `theme`, `mobile`, `scheme`, `onTheme`), link forwarding, auto-sizing, and a quiet inline error
-// note if the block throws.
+// `:where(...)` base styles the block can override freely, compiled layout geometry custom properties (`--log-*`),
+// the activation-gated `window.log` bridge (`send`, `open`, `expand`, `resize`, `theme`, `mobile`, `scheme`, `layout`,
+// `onTheme`, `onLayout`), link forwarding, auto-sizing, and a quiet inline error note if the block throws.
+import type { LogLayoutSnapshot } from "./log-layout-ir.ts"
 import { MEDIA_OBSERVER_SCRIPT } from "./media-use.ts"
 import { BUILTIN_SCHEMES, DEFAULT_VISUAL_IDENTITY, renderVisualCss, SAFE_SCHEME_ID_RE } from "./visual-tokens.ts"
 
@@ -86,6 +92,8 @@ export function buildLiveBridge({
   dark = false,
   mobile = false,
   visualCss,
+  layoutCss = "",
+  geometry,
   layout,
   density,
   scheme,
@@ -93,6 +101,10 @@ export function buildLiveBridge({
   dark?: boolean
   mobile?: boolean
   visualCss?: string
+  /** Compiled `:where(:root){--log-...}` geometry stylesheet from `logLayoutFrameCss`. */
+  layoutCss?: string
+  /** Compiled responsive geometry snapshot exposed read-only as `window.log.layout`. */
+  geometry?: LogLayoutSnapshot
   layout?: string
   density?: string
   /** Active scheme id, exposed read-only as `log.scheme` and `data-active-scheme` on the root. */
@@ -106,7 +118,10 @@ export function buildLiveBridge({
   const tokensCss = (
     visualCss || renderVisualCss(DEFAULT_VISUAL_IDENTITY, { scope: "root", schemes: BUILTIN_SCHEMES })
   ).replace(/<\/style/gi, "<\\/style")
+  const safeLayoutCss = layoutCss.replace(/<\/style/gi, "<\\/style")
+  const initGeometry = geometry ? JSON.stringify(geometry).replace(/</g, "\\u003c") : "null"
   return `<style id="log-visual-tokens">\n${tokensCss}\n</style>
+<style id="log-layout-vars">${safeLayoutCss}</style>
 <style>
 :where(*,*::before,*::after){box-sizing:border-box}
 :where(html){background:transparent;color:var(--fg);font:14px/1.4 var(--font-sans);-webkit-font-smoothing:antialiased}
@@ -120,8 +135,10 @@ html{overscroll-behavior:auto}
 (() => {
   const root = document.documentElement;
   const listeners = new Set();
+  const layoutListeners = new Set();
   let theme = ${JSON.stringify(initTheme)};
   let isMobile = ${initMobile};
+  let layoutSnap = ${initGeometry};
   root.dataset.visualLayout = ${JSON.stringify(initLayout)};
   root.dataset.visualDensity = ${JSON.stringify(initDensity)};
   root.dataset.activeScheme = ${JSON.stringify(initScheme)};
@@ -147,6 +164,18 @@ html{overscroll-behavior:auto}
         const s = document.getElementById("log-visual-tokens");
         if (s) s.textContent = m.css;
       }
+      if (typeof m.layoutCss === "string") {
+        const ls = document.getElementById("log-layout-vars");
+        if (ls) ls.textContent = m.layoutCss;
+      }
+      if (m.geometry && typeof m.geometry === "object") {
+        layoutSnap = m.geometry;
+        if (typeof m.geometry.mobile === "boolean") {
+          isMobile = m.geometry.mobile;
+          root.dataset.mobile = isMobile ? "1" : "0";
+        }
+        for (const fn of layoutListeners) { try { fn(layoutSnap); } catch {} }
+      }
       if (typeof m.layout === "string") root.dataset.visualLayout = m.layout;
       if (typeof m.density === "string") root.dataset.visualDensity = m.density;
       if (typeof m.scheme === "string" && /^[a-z0-9][a-z0-9_-]{0,47}$/.test(m.scheme)) root.dataset.activeScheme = m.scheme;
@@ -166,11 +195,18 @@ html{overscroll-behavior:auto}
     get theme() { return theme; },
     get mobile() { return isMobile; },
     get scheme() { return root.dataset.activeScheme; },
+    get layout() { return layoutSnap; },
     onTheme: (fn) => {
       if (typeof fn !== "function") return () => {};
       listeners.add(fn);
       try { fn(theme, { dark: theme === "dark", mobile: isMobile }); } catch {}
       return () => listeners.delete(fn);
+    },
+    onLayout: (fn) => {
+      if (typeof fn !== "function") return () => {};
+      layoutListeners.add(fn);
+      if (layoutSnap) { try { fn(layoutSnap); } catch {} }
+      return () => layoutListeners.delete(fn);
     },
     send: (text) => parent.postMessage({ type: "log:send", text: String(text), act: act() }, "*"),
     open: (href) => parent.postMessage({ type: "log:open", href: String(href), act: act() }, "*"),

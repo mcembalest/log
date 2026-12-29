@@ -50,7 +50,9 @@ export default function Demo() {
 		for (const doc of [reactHtml, rawHtml, svgHtml]) {
 			assert.ok(doc, "expected rendered frame");
 			assert.ok(doc.includes('href="__ARTIFACT_ORIGIN__/api/visual/tokens.css"'));
+			assert.ok(doc.includes('id="log-layout-vars"'));
 			assert.ok(doc.includes('d.type==="log:visual"'));
+			assert.ok(doc.includes("window.logLayout=d.geometry"));
 			assert.ok(doc.includes("r.dataset.activeScheme=d.scheme"));
 			assert.ok(doc.startsWith("<!doctype html><html>"), "default artifacts omit data-scheme to inherit root primary");
 		}

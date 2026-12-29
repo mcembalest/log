@@ -29,6 +29,8 @@ import { mountTimeline } from "@/lib/timeline"
 import { mountToc } from "@/lib/toc"
 import "@/lib/toc.css"
 import { buildLiveBridge, liveHeight, mayExpand, mayOpen, maySend, safeLiveHref, touchCounts } from "@/lib/liveSend"
+import { logLayoutFrameCss, logLayoutSnapshot, type LogLayoutSnapshot } from "@/lib/log-layout-ir"
+import { useLogLayout } from "@/lib/use-log-layout"
 import { syncFrameVisual, useVisualIdentity } from "@/lib/visual"
 
 // Where a live block's log.send goes: the main chat, unless the block is inside an artifact's thread (ArtifactView
@@ -78,7 +80,19 @@ const ownModal = (href?: string) => {
   }
 }
 const LOCAL_SERVER = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1):4747(?=[/"'?#)\s]|$)/g
-const withBridge = (html: string, opts: { dark: boolean; mobile: boolean; visualCss: string; layout: string; density: string; scheme?: string }) => {
+const withBridge = (
+  html: string,
+  opts: {
+    dark: boolean
+    mobile: boolean
+    visualCss: string
+    layoutCss: string
+    geometry: LogLayoutSnapshot
+    layout: string
+    density: string
+    scheme?: string
+  },
+) => {
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html)?.[0] ?? ""
   return doctype + buildLiveBridge(opts) + html.slice(doctype.length).replace(LOCAL_SERVER, location.origin)
 }
@@ -98,10 +112,13 @@ function LiveBlock({ html }: { html: string }) {
   const sizedByBlock = useRef(false)
   const mobile = useMobile()
   const visual = useVisualIdentity()
+  const layout = useLogLayout()
   const initOpts = useRef({
     dark: document.documentElement.classList.contains("dark"),
     mobile,
     visualCss: visual.css,
+    layoutCss: logLayoutFrameCss(layout),
+    geometry: logLayoutSnapshot(layout),
     layout: visual.identity.layout,
     density: visual.identity.density,
     scheme: visual.activeSchemeId,
@@ -111,12 +128,12 @@ function LiveBlock({ html }: { html: string }) {
   // The parent's own record of the user's last click or key into this frame (lib/liveSend.ts): what lets a send through.
   const touchedAt = useRef<number | undefined>(undefined)
 
-  // Keep the sandboxed block synced with Log's theme, mobile state, and root visual identity without reloading its iframe.
+  // Keep the sandboxed block synced with Log's theme, mobile state, root visual identity, and compiled layout IR without reloading its iframe.
   useEffect(() => {
     const sync = () => {
       const dark = document.documentElement.classList.contains("dark")
       frame.current?.contentWindow?.postMessage({ type: "log:theme", dark, mobile }, "*")
-      syncFrameVisual(frame.current, visual)
+      syncFrameVisual(frame.current, visual, undefined, layout)
     }
     sync()
     const obs = new MutationObserver(sync)
@@ -127,7 +144,7 @@ function LiveBlock({ html }: { html: string }) {
       obs.disconnect()
       el?.removeEventListener("load", sync)
     }
-  }, [mobile, visual])
+  }, [mobile, visual, layout])
 
   useEffect(() => {
     const activation = () => ({
@@ -208,7 +225,7 @@ function LiveBlock({ html }: { html: string }) {
   }, [expanded])
 
   return (
-    <div style={{ minHeight: expanded ? liveHeight(height, mobile) : undefined }}>
+    <div style={{ minHeight: expanded ? liveHeight(height, mobile, layout.liveMaxH) : undefined }}>
       <div ref={box} popover="manual" className="live group">
         <iframe
           ref={frame}
@@ -216,10 +233,10 @@ function LiveBlock({ html }: { html: string }) {
           data-use-where="live"
           sandbox="allow-scripts"
           srcDoc={srcDoc}
-          // Never taller than its slot (lib/liveSend.ts liveHeight: what it asks, at most 60% of the view; its overflow
+          // Never taller than its compiled vertical budget (log-layout-ir liveMaxH = min(0.6·H, contentH); its overflow
           // scrolls inside the frame, and hands off to the chat at its ends: overscroll auto on the frame and its document,
           // never contain), whatever log:resize says.
-          style={{ height: expanded ? "100%" : liveHeight(height, mobile) }}
+          style={{ height: expanded ? "100%" : liveHeight(height, mobile, layout.liveMaxH) }}
           className="block w-full overscroll-auto border-0"
         />
         {!expanded && !mobile && (
