@@ -1,20 +1,38 @@
-// Client store for Log's root visual identity (GET /api/visual/tokens.json).
+// Client store for Log's root visual identity (GET /api/visual/tokens.json) with transactional live-morph previewing.
 // One live stylesheet in <head> (#log-visual-surface) carries [data-visual-surface] (Markdown artifacts & Design Kit
-// previews), namespaced --circuit-* tokens on the host root, and every coexisting [data-scheme="<id>"] scope with its
-// rank alias (primary / secondary / tertiary / scheme-<n>), so host components (circuits, Topos, artifacts, modals)
-// inherit config -> CSS directly. Plus a live postMessage helper for chat `live` blocks and sandboxed artifact iframes.
+// previews), namespaced --circuit-* / --provider-* / --visual-* tokens on the host root, and every coexisting
+// [data-scheme="<id>"] scope with its rank alias. Interactive sliders call setVisualPreview() for 60fps zero-reload
+// morphing of the running Log UI before atomic Save to config.json or 1-tap Revert.
 import { useEffect, useSyncExternalStore } from "react"
 import {
   BUILTIN_SCHEMES,
   DEFAULT_VISUAL_IDENTITY,
+  VISUAL_GEOMETRY_BOUNDS,
+  densityDefaultLaneGap,
   renderVisualCss,
+  type VisualDensity,
+  type VisualGeometry,
   type VisualIdentity,
+  type VisualLayout,
   type VisualScheme,
 } from "@/lib/visual-tokens"
+
+export type VisualLiveDraft = {
+  layout?: VisualLayout
+  density?: VisualDensity
+  radius?: number
+  hairline?: number
+  scale?: number
+  geometry?: Partial<VisualGeometry>
+  /** True when laneGap should derive from density (-1 sentinel in config.json) rather than an explicit px override. */
+  laneGapAuto?: boolean
+}
 
 export type VisualSnapshot = {
   generation: number
   identity: VisualIdentity
+  committedIdentity: VisualIdentity
+  previewing: boolean
   /** The ordered scheme registry (custom first, then built-ins); index = rank. */
   schemes: VisualScheme[]
   activeSchemeId: string
@@ -24,23 +42,102 @@ export type VisualSnapshot = {
   ready: boolean
 }
 
+const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+
+export function applyVisualDraft(base: VisualIdentity, draft: VisualLiveDraft): VisualIdentity {
+  const density = draft.density ?? base.density
+  const layout = draft.layout ?? base.layout
+  const radius = draft.radius !== undefined ? clamp(draft.radius, 0, 10) : base.radius
+  const hairline = draft.hairline !== undefined ? clamp(draft.hairline, 0.5, 2) : base.hairline
+  const scale = draft.scale !== undefined ? clamp(draft.scale, 0.85, 1.2) : base.scale
+  const g = draft.geometry ?? {}
+  const laneGap = draft.laneGapAuto
+    ? densityDefaultLaneGap(density)
+    : g.laneGap !== undefined
+      ? clamp(g.laneGap, VISUAL_GEOMETRY_BOUNDS.laneGap[0], VISUAL_GEOMETRY_BOUNDS.laneGap[1])
+      : draft.density !== undefined && base.geometry.laneGap === densityDefaultLaneGap(base.density)
+        ? densityDefaultLaneGap(density)
+        : base.geometry.laneGap
+
+  const geometry: VisualGeometry = {
+    minLaneW: clamp(
+      g.minLaneW ?? base.geometry.minLaneW,
+      VISUAL_GEOMETRY_BOUNDS.minLaneW[0],
+      VISUAL_GEOMETRY_BOUNDS.minLaneW[1],
+    ),
+    laneGap,
+    maxBoardW: clamp(
+      g.maxBoardW ?? base.geometry.maxBoardW,
+      VISUAL_GEOMETRY_BOUNDS.maxBoardW[0],
+      VISUAL_GEOMETRY_BOUNDS.maxBoardW[1],
+    ),
+    maxChatW: clamp(
+      g.maxChatW ?? base.geometry.maxChatW,
+      VISUAL_GEOMETRY_BOUNDS.maxChatW[0],
+      VISUAL_GEOMETRY_BOUNDS.maxChatW[1],
+    ),
+    railW: clamp(g.railW ?? base.geometry.railW, VISUAL_GEOMETRY_BOUNDS.railW[0], VISUAL_GEOMETRY_BOUNDS.railW[1]),
+  }
+
+  return {
+    ...base,
+    layout,
+    density,
+    radius,
+    hairline,
+    scale,
+    geometry,
+  }
+}
+
 const build = (identity: VisualIdentity, schemes: VisualScheme[]) => ({
   css: renderVisualCss(identity, { scope: "root", schemes }),
   surfaceCss: renderVisualCss(identity, { scope: "surface" }),
   hostCss: renderVisualCss(identity, { scope: "host", schemes }),
 })
 
-let snapshot: VisualSnapshot = {
+let committedSnapshot: VisualSnapshot = {
   generation: 0,
   identity: DEFAULT_VISUAL_IDENTITY,
+  committedIdentity: DEFAULT_VISUAL_IDENTITY,
+  previewing: false,
   schemes: [...BUILTIN_SCHEMES],
   activeSchemeId: DEFAULT_VISUAL_IDENTITY.preset,
   ...build(DEFAULT_VISUAL_IDENTITY, [...BUILTIN_SCHEMES]),
   ready: false,
 }
 
+let liveDraft: VisualLiveDraft | null = null
+let snapshot: VisualSnapshot = committedSnapshot
+
 const subs = new Set<() => void>()
 let loading = false
+
+const applyRootMorph = (s: VisualSnapshot) => {
+  if (typeof document === "undefined") return
+  const root = document.documentElement
+  const id = s.identity
+  root.dataset.visualDensity = id.density
+  root.dataset.visualLayout = id.layout
+  if (s.previewing) {
+    root.dataset.visualPreview = "1"
+  } else {
+    delete root.dataset.visualPreview
+  }
+  if (s.ready || s.previewing) {
+    root.style.setProperty("--radius", `${id.radius}px`)
+    root.style.setProperty("--hairline", `${id.hairline}px`)
+    if (s.previewing && liveDraft?.scale !== undefined) {
+      root.style.fontSize = Math.abs(id.scale - 1) < 1e-4 ? "" : `${(16 * id.scale).toFixed(2)}px`
+    } else if (Math.abs(id.scale - 1) < 1e-4) {
+      root.style.fontSize = ""
+    } else if (s.previewing) {
+      root.style.fontSize = `${(16 * id.scale).toFixed(2)}px`
+    } else {
+      root.style.fontSize = ""
+    }
+  }
+}
 
 const applySurfaceStyle = (s: VisualSnapshot) => {
   if (typeof document === "undefined") return
@@ -52,13 +149,39 @@ const applySurfaceStyle = (s: VisualSnapshot) => {
     document.head.appendChild(el)
   }
   if (el.textContent !== css) el.textContent = css
+  applyRootMorph(s)
 }
 
-const commit = (next: VisualSnapshot) => {
-  snapshot = next
-  applySurfaceStyle(next)
+const recomputeAndNotify = () => {
+  if (!liveDraft) {
+    snapshot = committedSnapshot
+  } else {
+    const morphed = applyVisualDraft(committedSnapshot.identity, liveDraft)
+    const rendered = build(morphed, committedSnapshot.schemes)
+    snapshot = {
+      ...committedSnapshot,
+      identity: morphed,
+      committedIdentity: committedSnapshot.identity,
+      previewing: true,
+      ...rendered,
+    }
+  }
+  applySurfaceStyle(snapshot)
   subs.forEach((fn) => fn())
 }
+
+export const setVisualPreview = (draft: VisualLiveDraft | null) => {
+  liveDraft = draft
+  recomputeAndNotify()
+}
+
+export const clearVisualPreview = () => {
+  if (!liveDraft) return
+  liveDraft = null
+  recomputeAndNotify()
+}
+
+export const getVisualSnapshot = (): VisualSnapshot => snapshot
 
 type TokensPayload = {
   generation?: number
@@ -81,16 +204,19 @@ export const loadVisualIdentity = () => {
         if (!d?.identity) return
         const schemes = Array.isArray(d.schemes) && d.schemes.length ? d.schemes : [...BUILTIN_SCHEMES]
         const local = build(d.identity, schemes)
-        commit({
-          generation: typeof d.generation === "number" ? d.generation : snapshot.generation,
+        committedSnapshot = {
+          generation: typeof d.generation === "number" ? d.generation : committedSnapshot.generation,
           identity: d.identity,
+          committedIdentity: d.identity,
+          previewing: false,
           schemes,
           activeSchemeId: typeof d.activeSchemeId === "string" ? d.activeSchemeId : d.identity.preset,
           css: typeof d.css === "string" ? d.css : local.css,
           surfaceCss: typeof d.surfaceCss === "string" ? d.surfaceCss : local.surfaceCss,
           hostCss: typeof d.hostCss === "string" ? d.hostCss : local.hostCss,
           ready: true,
-        })
+        }
+        recomputeAndNotify()
       },
       () => {},
     )
