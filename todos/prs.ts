@@ -1,5 +1,6 @@
 // Canonical PR obligation model, pure reconciliation, and projection helpers for TodoItem.prs.
 // Reuses the canonical Todos list (no parallel PR database, no per-turn polls, no automatic merges).
+import { conf } from "../server/config.ts";
 import { ORGANS } from "../server/organs.ts";
 import type { TodoItem, TodoOwner } from "./todos.ts";
 
@@ -156,6 +157,7 @@ export type ReconcilePrsResult = {
 };
 
 export const DEFAULT_PR_OVERDUE_MS = 6 * 3_600_000;
+export const prOverdueMs = (home?: string): number => conf("limits.prOverdueHours", home) * 3_600_000;
 
 const PR_STATES: readonly TodoPrState[] = ["open", "draft", "merged", "closed"];
 const PR_CHECKS: readonly TodoPrChecks[] = ["pending", "pass", "fail", "unknown"];
@@ -350,7 +352,7 @@ const AUTO_OVERDUE_PHASES = new Set<string>([
 	"checks-fail",
 ]);
 
-export const prOverdueAt = (pr: TodoPr, overdueMs = DEFAULT_PR_OVERDUE_MS): number | undefined => {
+export const prOverdueAt = (pr: TodoPr, overdueMs = prOverdueMs()): number | undefined => {
 	if (!isActivePrObligation(pr)) return undefined;
 	if (pr.deadlineAt != null) return pr.deadlineAt;
 	const phase = prPhase(pr);
@@ -359,7 +361,7 @@ export const prOverdueAt = (pr: TodoPr, overdueMs = DEFAULT_PR_OVERDUE_MS): numb
 	return since != null ? since + overdueMs : undefined;
 };
 
-export const projectPr = (pr: TodoPr, now = Date.now(), overdueMs = DEFAULT_PR_OVERDUE_MS): PrProjection => {
+export const projectPr = (pr: TodoPr, now = Date.now(), overdueMs = prOverdueMs()): PrProjection => {
 	const phase = prPhase(pr);
 	const key = prKey(pr.repo, pr.number);
 	const headShort = shortSha(pr.head);
@@ -447,7 +449,7 @@ export const projectPr = (pr: TodoPr, now = Date.now(), overdueMs = DEFAULT_PR_O
 	};
 };
 
-export const projectTodoPrs = (todo: Pick<TodoItem, "prs">, now = Date.now(), overdueMs = DEFAULT_PR_OVERDUE_MS): PrProjection[] =>
+export const projectTodoPrs = (todo: Pick<TodoItem, "prs">, now = Date.now(), overdueMs = prOverdueMs()): PrProjection[] =>
 	(todo.prs ?? []).map((pr) => projectPr(pr, now, overdueMs));
 
 export const normalizeTodoPr = (raw: TodoPrInput, prev: TodoPr | undefined, now: number): TodoPr | undefined => {
@@ -703,7 +705,7 @@ export const reconcilePrs = (
 ): ReconcilePrsResult => {
 	const opts: ReconcilePrsOptions = typeof optsOrNow === "number" ? { now: optsOrNow } : optsOrNow;
 	const now = opts.now ?? Date.now();
-	const overdueMs = opts.overdueMs ?? DEFAULT_PR_OVERDUE_MS;
+	const overdueMs = opts.overdueMs ?? prOverdueMs();
 	const defaultOwner: TodoOwner = opts.defaultOwner ?? "main";
 	const triageTarget: TodoOwner = opts.triageTarget ?? (ORGANS.todos ?? "main");
 

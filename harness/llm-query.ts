@@ -11,18 +11,18 @@ import { CODEMODE_TOOL_NAME, type CodemodeGlobal } from "@earendil-works/pi-dura
 import { arr, bool, lit, num, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import { localModelRef, LOCAL_PROVIDER_ID } from "./local.ts";
 import { MODELS } from "./models.ts";
-import { conf } from "../server/config.ts";
+import { conf, SCHEMA } from "../server/config.ts";
 
 export const LLM_QUERY_TOOL = "llm_query";
-export const LLM_QUERY_CONCURRENCY_DEFAULT = 8;
-export const LLM_QUERY_CONCURRENCY_MAX = 16;
-export const LLM_QUERY_MAX_CALLS_DEFAULT = 64;
-export const LLM_QUERY_MAX_CALLS_CAP = 256;
-export const LLM_QUERY_MAX_USD_DEFAULT = 5.0;
-export const LLM_QUERY_MAX_TOKENS_DEFAULT = 2048;
-export const LLM_QUERY_MAX_TOKENS_CAP = 16_384;
-export const LLM_QUERY_RECURSIVE_TURNS_DEFAULT = 8;
-export const LLM_QUERY_RECURSIVE_TURNS_CAP = 24;
+export const LLM_QUERY_CONCURRENCY_DEFAULT = SCHEMA["codemode.llmConcurrency"].default;
+export const LLM_QUERY_CONCURRENCY_MAX = SCHEMA["codemode.llmConcurrency"].max;
+export const LLM_QUERY_MAX_CALLS_DEFAULT = SCHEMA["codemode.llmMaxCalls"].default;
+export const LLM_QUERY_MAX_CALLS_CAP = SCHEMA["codemode.llmMaxCalls"].max;
+export const LLM_QUERY_MAX_USD_DEFAULT = SCHEMA["codemode.llmMaxUsd"].default;
+export const LLM_QUERY_MAX_TOKENS_DEFAULT = SCHEMA["codemode.llmMaxTokens"].default;
+export const LLM_QUERY_MAX_TOKENS_CAP = SCHEMA["codemode.llmMaxTokens"].max;
+export const LLM_QUERY_RECURSIVE_TURNS_DEFAULT = SCHEMA["codemode.recursiveTurns"].default;
+export const LLM_QUERY_RECURSIVE_TURNS_CAP = SCHEMA["codemode.recursiveTurns"].max;
 
 export type LiveSys2Stream = {
 	callId: string;
@@ -110,7 +110,7 @@ const LlmQueryParams = obj(
 		),
 		maxTurns: opt(
 			num({
-				description: `The user model turns inside a recursive child universe (default ${LLM_QUERY_RECURSIVE_TURNS_DEFAULT}, cap ${LLM_QUERY_RECURSIVE_TURNS_CAP}). Ignored unless recursive is true.`,
+				description: `Maximum model turns inside a recursive child universe (default ${LLM_QUERY_RECURSIVE_TURNS_DEFAULT}, cap ${LLM_QUERY_RECURSIVE_TURNS_CAP}). Ignored unless recursive is true.`,
 			}),
 		),
 	},

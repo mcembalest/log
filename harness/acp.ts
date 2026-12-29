@@ -43,6 +43,7 @@
 // thoughtTokens), priced by preset.priceUsage. `usage_update.used`, the last model call's context occupancy, is stored
 // as totalTokens so pi-durable's compaction check measures the real context size.
 import { spawn } from "node:child_process";
+import { conf } from "../server/config.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -58,10 +59,9 @@ export const PLUGIN = "log";
 export const SERVER = "log";
 export const allowOf = (tool: string) => `mcp(${PLUGIN}_${SERVER}/${tool})`;
 export const ACP_CAPABILITIES = Object.freeze({ loop: "external" as const, ownsSession: true, caching: "implicit" as const, measuresModelCalls: false, nativeTools: true });
-const SETTLE_MS = 40; // MCP calls arriving together end one response together
+const SETTLE_MS = 40; // protocol invariant: MCP calls arriving together end one response together
 const WATCH_MS = 30_000;
-const IDLE_MS = 10 * 60_000; // close an idle thread's ACP process after 10 min; next turn resumes via session/load
-const CANCEL_KILL_MS = 3_000; // if session/cancel doesn't settle a prompt promptly, recycle the process
+const CANCEL_KILL_MS = 3_000; // protocol invariant: if session/cancel doesn't settle a prompt promptly, recycle the process
 const TERMINAL = new Set(["completed", "failed", "cancelled", "error"]);
 
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -282,7 +282,7 @@ class Turn {
 // The payload from onPayload carries `thread` and `run` (pi.live's run.first, harness.ts), which a Turn keeps.
 export const createAcpAdapter = (
 	preset: any,
-	{ home, bin, mcpUrl, mcpTokenFile, node, shim, idleMs = IDLE_MS, log = (s: string) => console.log(s), isRunning, env = process.env, onPermission, promptMax = DEFAULT_PROMPT_MAX }: Record<string, any> = {},
+	{ home, bin, mcpUrl, mcpTokenFile, node, shim, idleMs, log = (s: string) => console.log(s), isRunning, env = process.env, onPermission, promptMax = DEFAULT_PROMPT_MAX }: Record<string, any> = {},
 ) => {
 	const { id: harnessId, providerId, label = preset.id, api } = preset;
 	const capabilities = { ...ACP_CAPABILITIES, ...preset.capabilities };
@@ -462,14 +462,15 @@ export const createAcpAdapter = (
 
 	const armIdle = (thread: string, conn?: AcpConn) => {
 		clearTimeout(conn?.idleTimer);
-		if (idleMs <= 0 || !conn || conn.exited) return;
+		const waitMs = idleMs ?? conf("threads.acpIdleMin", home) * 60_000;
+		if (waitMs <= 0 || !conn || conn.exited) return;
 		conn.idleTimer = setTimeout(() => {
 			if (conn.activeTurn || sessions.get(thread) !== conn) return;
 			const sid = conn.sessionId;
 			sessions.delete(thread);
 			if (sid) conn.call("session/close", { sessionId: sid }).catch(() => {}).finally(() => conn.kill());
 			else conn.kill();
-		}, idleMs);
+		}, waitMs);
 		conn.idleTimer.unref?.();
 	};
 

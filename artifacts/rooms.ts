@@ -1,4 +1,5 @@
 import type { IncomingMessage } from "node:http";
+import { conf } from "../server/config.ts";
 import { sameOrigin, tokenFile } from "../server/origin.ts";
 import { MEMBRANE_THREADS, TODO_ORGAN_THREADS } from "../server/organs.ts";
 import { namedTodos, ownerId, todoLine, type TodoItem } from "../todos/todos.ts";
@@ -366,6 +367,7 @@ export interface FlagEnv {
 // in between drops the retry. The model still decides what the flag means. flagEnv is set by startArtifacts.
 export const flagEnv: FlagEnv = { ctx: undefined, conversation: undefined, note: undefined, index: undefined, home: undefined };
 export const FLAG_RETRY_MS = Number(process.env.REXCEL_FLAG_RETRY_MS) || 120_000;
+export const flagRetryMs = (home?: string): number => Number(process.env.REXCEL_FLAG_RETRY_MS) || conf("limits.flagRetrySec", home) * 1_000;
 // The error a submission's run ended in, or undefined when it was answered (or the user stopped it).
 export const runError = async (sub: any, ctx: any): Promise<string | undefined> => {
 	const rec = await sub.wait(ctx);
@@ -385,7 +387,7 @@ export interface GuardFlagArgs {
 	ms?: number;
 }
 // conversation(): the flag's thread, for the retry; note(text): one line to the main chat.
-export const guardFlag = async ({ sub, draft, from, to, ctx, conversation, note, wait = (ms) => new Promise((r) => setTimeout(r, ms)), ms = FLAG_RETRY_MS }: GuardFlagArgs): Promise<"handled" | "retried" | "noted"> => {
+export const guardFlag = async ({ sub, draft, from, to, ctx, conversation, note, wait = (ms) => new Promise((r) => setTimeout(r, ms)), ms = flagRetryMs() }: GuardFlagArgs): Promise<"handled" | "retried" | "noted"> => {
 	if (!(await runError(sub, ctx))) return "handled";
 	await wait(ms);
 	const error = await runError(await (await conversation()).submit(draft, ctx), ctx);

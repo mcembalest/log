@@ -1531,7 +1531,7 @@ bun log.ts</code></pre></div>
 <section id="config-reference" data-file="server/config.ts" hidden>
  <div class="eyebrow">Configuration</div><h1 tabindex="-1">Configuration reference</h1>
 
- <p class="lead"><code>config.json</code>: 151 settings</p>
+ <p class="lead"><code>config.json</code>: 166 settings</p>
  <h2 id="manage"><a href="#manage">Manage versions</a></h2>
  <div class="snippet"><div>Terminal<button type="button" data-copy>Copy</button></div><pre><code>bun server/config.ts export &gt; my.json
 bun server/config.ts apply my.json</code></pre></div>
@@ -1892,6 +1892,18 @@ bun server/config.ts apply my.json</code></pre></div>
    <div class="meta">Type <code>number</code> Default <code>24</code></div>
 
    </article>
+<article>
+   <h2 id="threads.heldNoticeMin"><a href="#threads.heldNoticeMin">threads.heldNoticeMin</a></h2>
+   <p>Minutes a user message may sit unanswered in the inbox before Log alerts you once.</p>
+   <div class="meta">Type <code>number</code> Default <code>5</code></div>
+
+   </article>
+<article>
+   <h2 id="threads.acpIdleMin"><a href="#threads.acpIdleMin">threads.acpIdleMin</a></h2>
+   <p>Minutes an idle ACP thread process stays warm before closing (resumes via session/load).</p>
+   <div class="meta">Type <code>number</code> Default <code>10</code></div>
+
+   </article>
  <footer><a href="#cfg-visual"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Visual identity</a>
  <a class="next" href="#cfg-workers">Workers<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="cfg-workers" data-file="server/config.ts" hidden>
@@ -1916,19 +1928,19 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
 <article>
    <h2 id="workers.minFreeMemMiB"><a href="#workers.minFreeMemMiB">workers.minFreeMemMiB</a></h2>
-   <p>Below this, heavy and contained jobs wait and worker threads shrink (LOG_MIN_FREE_MEM_MIB overrides).</p>
+   <p>Below this, heavy and contained jobs wait and worker threads shrink (env LOG_MIN_FREE_MEM_MIB is test/harness override only).</p>
    <div class="meta">Type <code>number</code> Default <code>512</code></div>
 
    </article>
 <article>
    <h2 id="workers.minFreeDiskMiB"><a href="#workers.minFreeDiskMiB">workers.minFreeDiskMiB</a></h2>
-   <p>Below this, heavy, contained, checkpoint and publish jobs wait (LOG_MIN_FREE_DISK_MIB overrides).</p>
+   <p>Below this, heavy, contained, checkpoint and publish jobs wait (env LOG_MIN_FREE_DISK_MIB is test/harness override only).</p>
    <div class="meta">Type <code>number</code> Default <code>1024</code></div>
 
    </article>
 <article>
    <h2 id="workers.maxQuotaUtilPct"><a href="#workers.maxQuotaUtilPct">workers.maxQuotaUtilPct</a></h2>
-   <p>Agent jobs wait while a provider's reported quota use is at or above this (LOG_MAX_QUOTA_UTILIZATION overrides as a fraction).</p>
+   <p>Agent jobs wait while a provider's reported quota use is at or above this (env LOG_MAX_QUOTA_UTILIZATION is test/harness override only).</p>
    <div class="meta">Type <code>number</code> Default <code>98</code></div>
 
    </article>
@@ -1994,6 +2006,18 @@ bun server/config.ts apply my.json</code></pre></div>
    <div class="meta">Type <code>number</code> Default <code>30</code></div>
 
    </article>
+<article>
+   <h2 id="backup.retryGuardSec"><a href="#backup.retryGuardSec">backup.retryGuardSec</a></h2>
+   <p>Minimum seconds between automatic failover re-submits on the same thread.</p>
+   <div class="meta">Type <code>number</code> Default <code>60</code></div>
+
+   </article>
+<article>
+   <h2 id="backup.agyRetryMin"><a href="#backup.agyRetryMin">backup.agyRetryMin</a></h2>
+   <p>Minutes within which repeated agy quota-exhaustion notices collapse into one event.</p>
+   <div class="meta">Type <code>number</code> Default <code>10</code></div>
+
+   </article>
  <footer><a href="#cfg-nightly"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Nightly jobs</a>
  <a class="next" href="#cfg-routing">Account routing (shadow)<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="cfg-routing" data-file="server/config.ts" hidden>
@@ -2046,25 +2070,25 @@ bun server/config.ts apply my.json</code></pre></div>
    </article>
 <article>
    <h2 id="codemode.modelConcurrency"><a href="#codemode.modelConcurrency">codemode.modelConcurrency</a></h2>
-   <p>The user concurrent classify / image-generation calls inside one script.</p>
+   <p>Maximum concurrent classify / image-generation calls inside one script (env LOG_CODEMODE_MODEL_CONCURRENCY is test/harness override only).</p>
    <div class="meta">Type <code>number</code> Default <code>16</code> <strong>Restart required</strong></div>
 
    </article>
 <article>
    <h2 id="codemode.llmMaxUsd"><a href="#codemode.llmMaxUsd">codemode.llmMaxUsd</a></h2>
-   <p>The user dollars one codemode script may spend on llm_query / models.complete.</p>
+   <p>Maximum dollars one codemode script may spend on llm_query / models.complete (env LOG_LLM_QUERY_MAX_USD is test/harness override only).</p>
    <div class="meta">Type <code>number</code> Default <code>5</code></div>
 
    </article>
 <article>
    <h2 id="codemode.llmMaxCalls"><a href="#codemode.llmMaxCalls">codemode.llmMaxCalls</a></h2>
-   <p>The user System Two sub-calls allowed in one codemode script.</p>
+   <p>Maximum System Two sub-calls allowed in one codemode script (env LOG_LLM_QUERY_MAX_CALLS is test/harness override only).</p>
    <div class="meta">Type <code>number</code> Default <code>64</code></div>
 
    </article>
 <article>
    <h2 id="codemode.llmConcurrency"><a href="#codemode.llmConcurrency">codemode.llmConcurrency</a></h2>
-   <p>The user concurrent System Two sub-calls per script.</p>
+   <p>Maximum concurrent System Two sub-calls per script (env LOG_LLM_QUERY_CONCURRENCY is test/harness override only).</p>
    <div class="meta">Type <code>number</code> Default <code>8</code></div>
 
    </article>
@@ -2096,6 +2120,12 @@ bun server/config.ts apply my.json</code></pre></div>
    <h2 id="codemode.readInlineBytes"><a href="#codemode.readInlineBytes">codemode.readInlineBytes</a></h2>
    <p>Bytes of a top-level read without a limit kept in context (the head).</p>
    <div class="meta">Type <code>number</code> Default <code>16000</code></div>
+
+   </article>
+<article>
+   <h2 id="codemode.readInlineLines"><a href="#codemode.readInlineLines">codemode.readInlineLines</a></h2>
+   <p>Lines of a top-level read without a limit kept in context (the head).</p>
+   <div class="meta">Type <code>number</code> Default <code>400</code></div>
 
    </article>
 <article>
@@ -2136,6 +2166,48 @@ bun server/config.ts apply my.json</code></pre></div>
    <h2 id="limits.alertUsd"><a href="#limits.alertUsd">limits.alertUsd</a></h2>
    <p>A todo's total, or a thread's week. The ! on a cost stays at $100.</p>
    <div class="meta">Type <code>number</code> Default <code>100</code></div>
+
+   </article>
+<article>
+   <h2 id="limits.todoMotionDecayHours"><a href="#limits.todoMotionDecayHours">limits.todoMotionDecayHours</a></h2>
+   <p>Hours before quiet active work decays back into the interior on #todos.</p>
+   <div class="meta">Type <code>number</code> Default <code>6</code></div>
+
+   </article>
+<article>
+   <h2 id="limits.todoReviewWindowHours"><a href="#limits.todoReviewWindowHours">limits.todoReviewWindowHours</a></h2>
+   <p>Hours freshly landed deliverables stay reviewable on #todos.</p>
+   <div class="meta">Type <code>number</code> Default <code>48</code></div>
+
+   </article>
+<article>
+   <h2 id="limits.todoStallHours"><a href="#limits.todoStallHours">limits.todoStallHours</a></h2>
+   <p>Hours without a real move before an open goal surfaces as stalled.</p>
+   <div class="meta">Type <code>number</code> Default <code>48</code></div>
+
+   </article>
+<article>
+   <h2 id="limits.todoStaleMin"><a href="#limits.todoStaleMin">limits.todoStaleMin</a></h2>
+   <p>Minutes without job activity before a todo's live line shows quiet.</p>
+   <div class="meta">Type <code>number</code> Default <code>30</code></div>
+
+   </article>
+<article>
+   <h2 id="limits.todoPendingMin"><a href="#limits.todoPendingMin">limits.todoPendingMin</a></h2>
+   <p>Minutes before an unhandled gate tap marks as not handled (env REXCEL_PENDING_MS is test/harness override only).</p>
+   <div class="meta">Type <code>number</code> Default <code>30</code></div>
+
+   </article>
+<article>
+   <h2 id="limits.prOverdueHours"><a href="#limits.prOverdueHours">limits.prOverdueHours</a></h2>
+   <p>Hours after a PR review request before it surfaces as overdue.</p>
+   <div class="meta">Type <code>number</code> Default <code>6</code></div>
+
+   </article>
+<article>
+   <h2 id="limits.flagRetrySec"><a href="#limits.flagRetrySec">limits.flagRetrySec</a></h2>
+   <p>Seconds before a failed room flag retries once before escalating to main (env REXCEL_FLAG_RETRY_MS is test/harness override only).</p>
+   <div class="meta">Type <code>number</code> Default <code>120</code></div>
 
    </article>
 <article>
@@ -2386,6 +2458,24 @@ bun server/config.ts apply my.json</code></pre></div>
    <div class="meta">Type <code>number</code> Default <code>60</code></div>
 
    </article>
+<article>
+   <h2 id="system.writerJobWindowMin"><a href="#system.writerJobWindowMin">system.writerJobWindowMin</a></h2>
+   <p>Minutes before an external file edit to attribute it to an open worker job.</p>
+   <div class="meta">Type <code>number</code> Default <code>5</code></div>
+
+   </article>
+<article>
+   <h2 id="system.writerCommitWindowMin"><a href="#system.writerCommitWindowMin">system.writerCommitWindowMin</a></h2>
+   <p>Minutes after an external file edit to attribute it to a matching git commit.</p>
+   <div class="meta">Type <code>number</code> Default <code>15</code></div>
+
+   </article>
+<article>
+   <h2 id="system.prSyncTtlMin"><a href="#system.prSyncTtlMin">system.prSyncTtlMin</a></h2>
+   <p>Minutes between automatic GitHub PR state refreshes.</p>
+   <div class="meta">Type <code>number</code> Default <code>15</code></div>
+
+   </article>
  <footer><a href="#cfg-wiring"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Connections</a>
  <a class="next" href="#cfg-places">Folders<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="cfg-places" data-file="server/config.ts" hidden>
@@ -2512,13 +2602,13 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">131 modules in 8 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>36 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>23 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>11 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
+ <p class="lead">132 modules in 8 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>37 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>23 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>11 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
  <footer><a href="#cfg-organs"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="mod-server" data-file="server" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Server &amp; Config</h1>
- <p class="lead">36 modules in <code>server/</code></p><article>
+ <p class="lead">37 modules in <code>server/</code></p><article>
   <h2 id="server/activity.ts"><a href="#server/activity.ts">server/activity.ts</a></h2>
   <p>Global activity control: declarative room/thread muting (<code>activity.mutedRooms</code>, <code>activity.mutedThreads</code> in
 server/config.ts) plus the unified hierarchical snapshot of every scheduled watcher, plugin and nightly job.
@@ -2555,6 +2645,13 @@ Reads stay strictly observational. Every mutation — UI edit, declarative repla
 runs through one validation (<code>refuse</code>) and effects path and tracks desired vs applied generations.</p>
   <details><summary>Exports (4)</summary><code>SyncStatus</code> <code>ConfigHandler</code> <code>configView</code> <code>configRoutes</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/server/config-api.ts">View source</a></article>
+<article>
+  <h2 id="server/config-evidence.ts"><a href="#server/config-evidence.ts">server/config-evidence.ts</a></h2>
+  <p>Unified non-secret policy read model (for GET /api/config) and cybernetic evidence hook
+(GET /api/config/evidence + POST /api/config/evidence/viewport) linking real viewport telemetry,
+recent usage/stall signals, and concrete reviewable config.json diff proposals.</p>
+  <details><summary>Exports (14)</summary><code>PolicyWatcherRow</code> <code>McpPolicyClient</code> <code>PolicyReadModel</code> <code>buildPolicySummary</code> <code>ViewportSample</code> <code>Quantiles</code> <code>normalizeViewportSample</code> <code>readViewportSamples</code> <code>recordViewportSample</code> <code>EvidenceUsageInput</code> <code>EvidenceStallsInput</code> <code>ConfigProposal</code> <code>ConfigEvidenceSnapshot</code> <code>buildConfigEvidence</code></details>
+  <a class="source ext" href="https://github.com/mcembalest/log/blob/main/server/config-evidence.ts">View source</a></article>
 <article>
   <h2 id="server/config.ts"><a href="#server/config.ts">server/config.ts</a></h2>
   <p>Log is a function of one config. Every setting is a line in SCHEMA with its default; code reads it with
@@ -3734,7 +3831,7 @@ sharedList.ownedBy, edits only its own items on the user's list, with no relay t
   <h2 id="todos/prs.ts"><a href="#todos/prs.ts">todos/prs.ts</a></h2>
   <p>Canonical PR obligation model, pure reconciliation, and projection helpers for TodoItem.prs.
 Reuses the canonical Todos list (no parallel PR database, no per-turn polls, no automatic merges).</p>
-  <details><summary>Exports (31)</summary><code>TodoPrState</code> <code>TodoPrChecks</code> <code>TodoPrReviewStatus</code> <code>TodoPrReview</code> <code>TodoPrDeployGate</code> <code>TodoPr</code> <code>TodoPrInput</code> <code>PrObservation</code> <code>PrWhoseMove</code> <code>PrProjection</code> <code>PrActionKind</code> <code>PrAction</code> <code>ReconcilePrsOptions</code> <code>ReconcilePrsResult</code> <code>DEFAULT_PR_OVERDUE_MS</code> <code>normalizeRepo</code> <code>prKey</code> <code>shortSha</code> <code>sameHead</code> <code>prPhase</code> <code>prTransitionKey</code> <code>sameTransitionKey</code> <code>prOverdueKey</code> <code>isActivePrObligation</code> <code>prOverdueAt</code> <code>projectPr</code> <code>projectTodoPrs</code> <code>normalizeTodoPr</code> <code>normalizeTodoPrs</code> <code>extractTodoIdsFromPr</code> <code>reconcilePrs</code></details>
+  <details><summary>Exports (32)</summary><code>TodoPrState</code> <code>TodoPrChecks</code> <code>TodoPrReviewStatus</code> <code>TodoPrReview</code> <code>TodoPrDeployGate</code> <code>TodoPr</code> <code>TodoPrInput</code> <code>PrObservation</code> <code>PrWhoseMove</code> <code>PrProjection</code> <code>PrActionKind</code> <code>PrAction</code> <code>ReconcilePrsOptions</code> <code>ReconcilePrsResult</code> <code>DEFAULT_PR_OVERDUE_MS</code> <code>prOverdueMs</code> <code>normalizeRepo</code> <code>prKey</code> <code>shortSha</code> <code>sameHead</code> <code>prPhase</code> <code>prTransitionKey</code> <code>sameTransitionKey</code> <code>prOverdueKey</code> <code>isActivePrObligation</code> <code>prOverdueAt</code> <code>projectPr</code> <code>projectTodoPrs</code> <code>normalizeTodoPr</code> <code>normalizeTodoPrs</code> <code>extractTodoIdsFromPr</code> <code>reconcilePrs</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/todos/prs.ts">View source</a></article>
 <article>
   <h2 id="todos/todos.ts"><a href="#todos/todos.ts">todos/todos.ts</a></h2>
@@ -3755,7 +3852,7 @@ keep/someday/drop asker.</p><p>The user's tap, shown at once: <code>pending</cod
 status, next and text are unchanged, and drops it once any of them changes. Left PENDING_MS (30 min) with no change,
 it turns into <code>unhandled</code> (same shape, expirePending), so a stuck thread shows; that lasts until the item changes or he
 taps again. A gate with pending no longer waits on the user: out of openGates, gateCount and /api/needs.</p>
-  <details><summary>Exports (49)</summary><code>TodoStatus</code> <code>TodoDisposition</code> <code>TodoBoundary</code> <code>TodoScope</code> <code>TodoWho</code> <code>TodoOwner</code> <code>TodoSpan</code> <code>TodoRetry</code> <code>TodoPending</code> <code>TodoError</code> <code>TodoItem</code> <code>TodoInput</code> <code>TodoPatch</code> <code>TodosDoc</code> <code>BlockedRecipient</code> <code>JobRecord</code> <code>StuckRecord</code> <code>PendingRestart</code> <code>LiveLine</code> <code>Todos</code> <code>ownerOf</code> <code>ownerId</code> <code>merge</code> <code>namedTodos</code> <code>todoLine</code> <code>lastSeen</code> <code>localDay</code> <code>overdueOf</code> <code>STALE_MS</code> <code>shortModel</code> <code>liveLines</code> <code>PENDING_MS</code> <code>withPending</code> <code>withPriority</code> <code>expirePending</code> <code>HOME</code> <code>gateConfig</code> <code>openGates</code> <code>gateCount</code> <code>withError</code> <code>errorAfter</code> <code>sweepGates</code> <code>closedPerDay</code> <code>sharedList</code> <code>listOwner</code> <code>privatePlan</code> <code>strayCopy</code> <code>strayGates</code> <code>same</code></details>
+  <details><summary>Exports (51)</summary><code>TodoStatus</code> <code>TodoDisposition</code> <code>TodoBoundary</code> <code>TodoScope</code> <code>TodoWho</code> <code>TodoOwner</code> <code>TodoSpan</code> <code>TodoRetry</code> <code>TodoPending</code> <code>TodoError</code> <code>TodoItem</code> <code>TodoInput</code> <code>TodoPatch</code> <code>TodosDoc</code> <code>BlockedRecipient</code> <code>JobRecord</code> <code>StuckRecord</code> <code>PendingRestart</code> <code>LiveLine</code> <code>Todos</code> <code>ownerOf</code> <code>ownerId</code> <code>merge</code> <code>namedTodos</code> <code>todoLine</code> <code>lastSeen</code> <code>localDay</code> <code>overdueOf</code> <code>STALE_MS</code> <code>staleMs</code> <code>shortModel</code> <code>liveLines</code> <code>PENDING_MS</code> <code>pendingMs</code> <code>withPending</code> <code>withPriority</code> <code>expirePending</code> <code>HOME</code> <code>gateConfig</code> <code>openGates</code> <code>gateCount</code> <code>withError</code> <code>errorAfter</code> <code>sweepGates</code> <code>closedPerDay</code> <code>sharedList</code> <code>listOwner</code> <code>privatePlan</code> <code>strayCopy</code> <code>strayGates</code> <code>same</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/todos/todos.ts">View source</a></article>
 <article>
   <h2 id="todos/tool.ts"><a href="#todos/tool.ts">todos/tool.ts</a></h2>

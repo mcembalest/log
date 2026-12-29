@@ -120,13 +120,15 @@ export const SCHEMA = {
 	"threads.coldGapMin": { group: "threads", type: "number", default: 60, min: 5, max: 1440, step: 5, unit: "minutes", label: "Cold gap before trimming", help: "Idle minutes before the trim boundary advances (protects warm prompt caches)." },
 	"threads.verbatimMaxTokens": { group: "threads", type: "number", default: 4_000, min: 500, max: 32_000, step: 500, unit: "tokens", label: "Your words kept at compaction", help: "How much of your own messages a compaction keeps verbatim; past it the newest are kept and older ones are counted." },
 	"threads.initialTurns": { group: "threads", type: "number", default: 24, min: 4, max: 200, unit: "turns", label: "Turns sent to a new view", help: "How many recent turns a newly opened thread view gets before Show earlier." },
+	"threads.heldNoticeMin": { group: "threads", type: "number", default: 5, min: 1, max: 120, unit: "minutes", label: "Held message notice", help: "Minutes a user message may sit unanswered in the inbox before Log alerts you once." },
+	"threads.acpIdleMin": { group: "threads", type: "number", default: 10, min: 1, max: 240, unit: "minutes", label: "ACP idle close", help: "Minutes an idle ACP thread process stays warm before closing (resumes via session/load)." },
 
 	"workers.model": { group: "workers", type: "choice", default: "sonnet", options: JOB_MODELS, pick: "workers", label: "Model", help: "What a job runs on when it doesn't name a model." },
 	"workers.account": { group: "workers", type: "choice", default: "ap", options: ACCOUNT, pick: "workers", label: "Account", help: "Whose account pays for jobs (AP or Personal)." },
 	"workers.strategy": { group: "workers", type: "text", default: "Coordinate Opus workers for bounded parallel/deep work; compose dual-RLM circuits (code + Sys1 + Opus) for max leverage per token & second.", label: "Worker strategy", help: "Compact strategy shown live to every thread so you can control how workers are deployed." },
-	"workers.minFreeMemMiB": { group: "workers", type: "number", default: 512, min: 0, max: 65_536, step: 64, unit: "MiB", label: "Free memory floor", help: "Below this, heavy and contained jobs wait and worker threads shrink (LOG_MIN_FREE_MEM_MIB overrides)." },
-	"workers.minFreeDiskMiB": { group: "workers", type: "number", default: 1024, min: 0, max: 1_048_576, step: 256, unit: "MiB", label: "Free disk floor", help: "Below this, heavy, contained, checkpoint and publish jobs wait (LOG_MIN_FREE_DISK_MIB overrides)." },
-	"workers.maxQuotaUtilPct": { group: "workers", type: "number", default: 98, min: 50, max: 100, unit: "percent", label: "Model quota ceiling", help: "Agent jobs wait while a provider's reported quota use is at or above this (LOG_MAX_QUOTA_UTILIZATION overrides as a fraction)." },
+	"workers.minFreeMemMiB": { group: "workers", type: "number", default: 512, min: 0, max: 65_536, step: 64, unit: "MiB", label: "Free memory floor", help: "Below this, heavy and contained jobs wait and worker threads shrink (env LOG_MIN_FREE_MEM_MIB is test/harness override only)." },
+	"workers.minFreeDiskMiB": { group: "workers", type: "number", default: 1024, min: 0, max: 1_048_576, step: 256, unit: "MiB", label: "Free disk floor", help: "Below this, heavy, contained, checkpoint and publish jobs wait (env LOG_MIN_FREE_DISK_MIB is test/harness override only)." },
+	"workers.maxQuotaUtilPct": { group: "workers", type: "number", default: 98, min: 50, max: 100, unit: "percent", label: "Model quota ceiling", help: "Agent jobs wait while a provider's reported quota use is at or above this (env LOG_MAX_QUOTA_UTILIZATION is test/harness override only)." },
 
 	"nightly.on": { group: "nightly", type: "switch", default: true, label: "Run every night", help: "Off, nothing starts until you turn it on again." },
 	"nightly.time": { group: "nightly", type: "time", default: "23:30", label: "Start at", help: "The mini's time. Changing it to a time already past today starts tonight's run now if it hasn't run." },
@@ -138,6 +140,8 @@ export const SCHEMA = {
 	"backup.chain": { group: "backup", type: "list", ordered: true, default: ["NeonApi", "Opus", "Fable", "Neon", "GPT", "Local"], options: THREAD_MODELS, label: "Order", help: "Tried from the top; one that isn't signed in is skipped." },
 	"backup.all": { group: "backup", type: "switch", default: true, label: "Move every thread", help: "Off, only the thread that failed moves." },
 	"backup.cooldown": { group: "backup", type: "number", default: 30, min: 1, max: 1440, unit: "minutes", label: "Try it again after", help: "How long a provider that refused is left alone." },
+	"backup.retryGuardSec": { group: "backup", type: "number", default: 60, min: 10, max: 600, step: 10, unit: "seconds", label: "Failover retry guard", help: "Minimum seconds between automatic failover re-submits on the same thread." },
+	"backup.agyRetryMin": { group: "backup", type: "number", default: 10, min: 1, max: 120, unit: "minutes", label: "agy quota dedup window", help: "Minutes within which repeated agy quota-exhaustion notices collapse into one event." },
 
 	"routing.mode": { group: "routing", type: "choice", default: "shadow", options: { off: "Off", shadow: "Shadow only" }, label: "Shadow planner", help: "Evaluates domain and billing plans passively in Usage without switching live models or sending probes." },
 	"routing.defaultDomain": { group: "routing", type: "choice", default: "personal", options: { work: "Work", personal: "Personal" }, label: "Default domain", help: "Fallback domain for threads with no room or thread override." },
@@ -147,15 +151,16 @@ export const SCHEMA = {
 	"routing.personalThreads": { group: "routing", type: "ids", default: [] as readonly number[], label: "Personal threads", help: "Individual thread overrides for the personal domain (overrides room assignment)." },
 
 	"codemode.maxOutputTokens": { group: "codemode", type: "number", default: 4_000, min: 500, max: 32_000, step: 500, unit: "tokens", applies: "restart", label: "Script return cap", help: "Default max tokens one codemode script returns to its parent model." },
-	"codemode.modelConcurrency": { group: "codemode", type: "number", default: 16, min: 1, max: 24, applies: "restart", label: "System One parallelism", help: "The user concurrent classify / image-generation calls inside one script." },
-	"codemode.llmMaxUsd": { group: "codemode", type: "number", default: 5, min: 0.05, max: 25, step: 0.5, unit: "dollars", label: "Sub-call spend cap", help: "The user dollars one codemode script may spend on llm_query / models.complete." },
-	"codemode.llmMaxCalls": { group: "codemode", type: "number", default: 64, min: 1, max: 256, unit: "calls", label: "Sub-call count cap", help: "The user System Two sub-calls allowed in one codemode script." },
-	"codemode.llmConcurrency": { group: "codemode", type: "number", default: 8, min: 1, max: 16, label: "Sub-call parallelism", help: "The user concurrent System Two sub-calls per script." },
+	"codemode.modelConcurrency": { group: "codemode", type: "number", default: 16, min: 1, max: 24, applies: "restart", label: "System One parallelism", help: "Maximum concurrent classify / image-generation calls inside one script (env LOG_CODEMODE_MODEL_CONCURRENCY is test/harness override only)." },
+	"codemode.llmMaxUsd": { group: "codemode", type: "number", default: 5, min: 0.05, max: 25, step: 0.5, unit: "dollars", label: "Sub-call spend cap", help: "Maximum dollars one codemode script may spend on llm_query / models.complete (env LOG_LLM_QUERY_MAX_USD is test/harness override only)." },
+	"codemode.llmMaxCalls": { group: "codemode", type: "number", default: 64, min: 1, max: 256, unit: "calls", label: "Sub-call count cap", help: "Maximum System Two sub-calls allowed in one codemode script (env LOG_LLM_QUERY_MAX_CALLS is test/harness override only)." },
+	"codemode.llmConcurrency": { group: "codemode", type: "number", default: 8, min: 1, max: 16, label: "Sub-call parallelism", help: "Maximum concurrent System Two sub-calls per script (env LOG_LLM_QUERY_CONCURRENCY is test/harness override only)." },
 	"codemode.llmMaxTokens": { group: "codemode", type: "number", default: 2048, min: 256, max: 16_384, step: 256, unit: "tokens", label: "Default sub-call output", help: "Default max output tokens for an llm_query call that doesn't specify one." },
 	"codemode.recursiveTurns": { group: "codemode", type: "number", default: 8, min: 1, max: 24, unit: "turns", label: "Recursive child turns", help: "Default max turns for a recursive llm_query child." },
 	"codemode.bashInlineBytes": { group: "codemode", type: "number", default: 16_000, min: 1_000, max: 1_000_000, step: 1_000, unit: "bytes", label: "Inline bash output cap", help: "Bytes of a top-level bash result kept in context; the rest is spilled to a file. Calls inside codemode are not capped." },
 	"codemode.bashInlineLines": { group: "codemode", type: "number", default: 400, min: 20, max: 20_000, step: 20, unit: "lines", label: "Inline bash line cap", help: "Lines of a top-level bash result kept in context (the tail)." },
 	"codemode.readInlineBytes": { group: "codemode", type: "number", default: 16_000, min: 1_000, max: 1_000_000, step: 1_000, unit: "bytes", label: "Inline read cap", help: "Bytes of a top-level read without a limit kept in context (the head)." },
+	"codemode.readInlineLines": { group: "codemode", type: "number", default: 400, min: 20, max: 20_000, step: 20, unit: "lines", label: "Inline read line cap", help: "Lines of a top-level read without a limit kept in context (the head)." },
 	"codemode.bashTimeoutSec": { group: "codemode", type: "number", default: 300, min: 10, max: 3_600, step: 10, unit: "seconds", label: "Inline bash time cap", help: "A thread's bash stops after this whatever timeout it asks for; longer work goes to a job." },
 	"codemode.sqlDefaultLimit": { group: "codemode", type: "number", default: 200, min: 1, max: 2_000, unit: "rows", label: "SQL rows returned", help: "Rows tools.sql returns when a query doesn't give a limit (at most 2,000)." },
 	"codemode.llmMaxInputChars": { group: "codemode", type: "number", default: 200_000, min: 1_000, max: 2_000_000, step: 1_000, unit: "chars", label: "Sub-call input cap", help: "Longest prompt plus system text one llm_query call accepts." },
@@ -163,6 +168,13 @@ export const SCHEMA = {
 	"limits.gates": { group: "limits", type: "number", default: 8, min: 1, max: 50, unit: "decisions", label: "Waiting on you, at most", help: "Threads hold back new questions past this many." },
 	"limits.parkDays": { group: "limits", type: "number", default: 7, min: 1, max: 60, unit: "days", label: "Put away a question after", help: "Unanswered this long, it leaves your list until the weekly review." },
 	"limits.alertUsd": { group: "limits", type: "number", default: 100, min: 5, max: 10_000, step: 5, unit: "dollars", label: "Tell me when something passes", help: "A todo's total, or a thread's week. The ! on a cost stays at $100." },
+	"limits.todoMotionDecayHours": { group: "limits", type: "number", default: 6, min: 1, max: 168, unit: "hours", label: "Todo motion decay", help: "Hours before quiet active work decays back into the interior on #todos." },
+	"limits.todoReviewWindowHours": { group: "limits", type: "number", default: 48, min: 6, max: 336, step: 6, unit: "hours", label: "Deliverable review window", help: "Hours freshly landed deliverables stay reviewable on #todos." },
+	"limits.todoStallHours": { group: "limits", type: "number", default: 48, min: 6, max: 336, step: 6, unit: "hours", label: "Goal stall threshold", help: "Hours without a real move before an open goal surfaces as stalled." },
+	"limits.todoStaleMin": { group: "limits", type: "number", default: 30, min: 5, max: 240, step: 5, unit: "minutes", label: "Worker quiet threshold", help: "Minutes without job activity before a todo's live line shows quiet." },
+	"limits.todoPendingMin": { group: "limits", type: "number", default: 30, min: 5, max: 240, step: 5, unit: "minutes", label: "Gate tap expiry", help: "Minutes before an unhandled gate tap marks as not handled (env REXCEL_PENDING_MS is test/harness override only)." },
+	"limits.prOverdueHours": { group: "limits", type: "number", default: 6, min: 1, max: 168, unit: "hours", label: "PR review overdue", help: "Hours after a PR review request before it surfaces as overdue." },
+	"limits.flagRetrySec": { group: "limits", type: "number", default: 120, min: 10, max: 1_800, step: 10, unit: "seconds", label: "Flag retry wait", help: "Seconds before a failed room flag retries once before escalating to main (env REXCEL_FLAG_RETRY_MS is test/harness override only)." },
 	"limits.listenersPerThread": { group: "limits", type: "number", default: 10, min: 1, max: 100, unit: "listeners", label: "Listeners per thread", help: "The most watchers one thread may keep." },
 	"limits.listenerDailyCap": { group: "limits", type: "number", default: 20, min: 1, max: 500, unit: "notes", label: "Listener notes a day", help: "A new listener's daily cap when it doesn't name one." },
 	"limits.listenerKeepDays": { group: "limits", type: "number", default: 30, min: 1, max: 365, unit: "days", label: "Keep listener runs", help: "How long a listener's run history (its dedupe rows) is kept." },
@@ -206,6 +218,9 @@ export const SCHEMA = {
 	"system.healLoopMin": { group: "system", type: "number", default: 5, min: 1, max: 120, unit: "minutes", label: "Loop run under", help: "A run that ended unplanned sooner than this may be a loop's: the next restart notice waits past its length." },
 	"system.healHoldMin": { group: "system", type: "number", default: 15, min: 1, max: 240, unit: "minutes", label: "Hold a braked loop", help: "A braked run that fails the same way again waits this long before exiting." },
 	"system.healKeepRuns": { group: "system", type: "number", default: 60, min: 5, max: 1_000, unit: "runs", label: "Runs remembered", help: "How many runs the self-heal ledger keeps." },
+	"system.writerJobWindowMin": { group: "system", type: "number", default: 5, min: 1, max: 60, unit: "minutes", label: "Writer job attribution", help: "Minutes before an external file edit to attribute it to an open worker job." },
+	"system.writerCommitWindowMin": { group: "system", type: "number", default: 15, min: 1, max: 120, unit: "minutes", label: "Writer commit attribution", help: "Minutes after an external file edit to attribute it to a matching git commit." },
+	"system.prSyncTtlMin": { group: "system", type: "number", default: 15, min: 1, max: 120, unit: "minutes", label: "PR reconcile interval", help: "Minutes between automatic GitHub PR state refreshes." },
 
 	"places.state": { group: "places", type: "text", default: ".log-server", match: REL_PATH, applies: "restart", label: "State folder", help: "Relative to ~: holds log.sqlite, config.json, backups." },
 	"places.library": { group: "places", type: "text", default: ".log-server/library", match: REL_PATH, applies: "restart", label: "Library folder", help: "Relative to ~: reading material, docs and library files (default .log-server/library; falls back to ~/Ref if present before migration)." },
@@ -228,6 +243,10 @@ export const SCHEMA = {
 	"organs.memory": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Memory organ", help: "Memory thread ID (0 = unset)." },
 	"organs.mesh": { group: "organs", type: "number", default: 0, min: 0, max: 100_000_000, applies: "restart", label: "Mesh organ", help: "Mesh membrane thread ID (0 = unset)." },
 } as const satisfies Record<string, Field>;
+
+// Physical & protocol safety invariants intentionally stay hardcoded in their modules (never in SCHEMA):
+// ACP settle/cancel timers (40 ms / 3 s), compaction hold poll (1 s), HTTP/MCP body & attachment caps
+// (16 KiB secrets, 2 MiB MCP file, 8000 px image), replay-nonce bounds (64 / 512), and hard schema upper caps.
 
 export type Path = keyof typeof SCHEMA;
 type Widen<T> = T extends boolean ? boolean : T extends number ? number : T extends readonly number[] ? number[] : T extends readonly string[] ? string[] : string;

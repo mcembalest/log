@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import vm from "node:vm";
 import { byteLen } from "../server/codemode-calls.ts";
-import { conf } from "../server/config.ts";
+import { conf, SCHEMA } from "../server/config.ts";
 export { createLlmQuery, LLM_QUERY_TOOL } from "./llm-query.ts";
 
 // Code mode: the model may write one JavaScript script that calls these same tools (await tools.bash({ command }), ...)
@@ -93,12 +93,10 @@ export const replaySafe = defineExtension({
 
 // Context-boundary membrane for direct top-level tool calls (nested calls inside codemode keep full output out of
 // context — up to 1 MiB for bash — so scripts can filter without extra round-trips).
-// Byte/line/time caps are codemode.bashInlineBytes, codemode.bashInlineLines, codemode.readInlineBytes and
-// codemode.bashTimeoutSec in server/config.ts, read live.
-export const READ_INLINE_LINES = 400;
-export const CODEMODE_MAX_OUTPUT_TOKENS = 4_000;
-export const CODEMODE_MODEL_CONCURRENCY_DEFAULT = 16;
-export const CODEMODE_MODEL_CONCURRENCY_MAX = 24;
+// Byte/line/time caps are codemode.bashInlineBytes, codemode.bashInlineLines, codemode.readInlineBytes,
+// codemode.readInlineLines and codemode.bashTimeoutSec in server/config.ts, read live.
+export const CODEMODE_MODEL_CONCURRENCY_DEFAULT = SCHEMA["codemode.modelConcurrency"].default;
+export const CODEMODE_MODEL_CONCURRENCY_MAX = SCHEMA["codemode.modelConcurrency"].max;
 
 export const codemodeModelConcurrency = (raw = process.env.LOG_CODEMODE_MODEL_CONCURRENCY): number => {
 	const base = conf("codemode.modelConcurrency");
@@ -119,7 +117,7 @@ export const capTail = (text: string, maxBytes = conf("codemode.bashInlineBytes"
 	return { text: out, truncated: out.length < text.length, totalBytes: Buffer.byteLength(text, "utf8"), totalLines: lines.length };
 };
 
-export const capHead = (text: string, maxBytes = conf("codemode.readInlineBytes"), maxLines = READ_INLINE_LINES) => {
+export const capHead = (text: string, maxBytes = conf("codemode.readInlineBytes"), maxLines = conf("codemode.readInlineLines")) => {
 	const lines = text.split("\n");
 	const kept: string[] = [];
 	let bytes = 0;
