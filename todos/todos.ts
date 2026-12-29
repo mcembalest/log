@@ -384,7 +384,9 @@ export const liveLines = (
 	for (const t of items) {
 		if (t.status === "done") continue;
 		// Prefer an open user-targeted blocker, then an open running/asking/blocked job, else the latest.
-		const mine = jobs.filter((x) => x.todo === t.id || (t.worker && x.name === t.worker));
+		const mine = jobs
+			.filter((x) => x.todo === t.id || (t.worker && x.name === t.worker))
+			.sort((a, b) => jobSeen(a) - jobSeen(b));
 		const j =
 			mine.findLast(isUserBlocked) ??
 			mine.findLast((x) => !x.closed && (x.outcome === "running" || x.outcome === "asking" || x.outcome === "blocked")) ??
@@ -399,7 +401,8 @@ export const liveLines = (
 			? { live: true, cel: j.addr, block: j.block, doing: (j.brief && title(j.brief)) || j.name, outcome: j.outcome, at: jobSeen(j), since: j.start ?? j.set, ...(recipient && { recipient }) }
 			: { live: false, at, ...(j && { cel: j.addr, block: j.block, outcome: j.outcome }), ...(recipient && { recipient }) };
 		const model = shortModel(j?.model);
-		const failedJob = last && isFailedJob(last) && !(fresh && !isFailedJob(j)) ? last : undefined;
+		const failedJob =
+			last && isFailedJob(last) && !(fresh && !isFailedJob(j)) && lastSeen(t) <= jobSeen(last) ? last : undefined;
 		const activePrs = projectTodoPrs(t, now).filter((p) => p.active);
 		let e: LiveLine;
 		if (t.error || failedJob) {
