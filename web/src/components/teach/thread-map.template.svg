@@ -94,7 +94,7 @@
       <path d="M4.2 9L14.2 4.6L11.2 13.8L8.8 10.2L4.2 9Z" fill="{{color.mcp}}"/>
     </g>
   </defs>
-<rect width="1300" height="920" fill="{{color.surface}}"/>
+<rect width="1300" height="920" fill="{{color.paper}}"/>
 <g aria-label="Private network membership of the devices and Log host">
 <rect x="409" y="44" width="302" height="29" rx="9" fill="{{color.network}}" stroke="{{color.networkLine}}" stroke-width="1.05" stroke-dasharray="3 3"/>
 <path d="M711 58H1096Q1108 58 1108 70V246H1096 M1108 132H1116" fill="none" stroke="{{color.networkLine}}" stroke-width="1.1" stroke-dasharray="3 3" stroke-linecap="round" stroke-linejoin="round"/>

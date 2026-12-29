@@ -12,7 +12,7 @@
 //   - Every circuit is its block's whole script (the lines shown are an excerpt of it, "…" where some is left out), parsed by js-dataflow.ts and laid out by dataflow-layout.ts, with
 //     circuit-geometry.ts's lanes, slots, heads and operators. Only the scale differs: rows sit closer than in the app,
 //     and a recursive call's box and a classifier's heads are stretched (Stretch) to hold what is inside them.
-//   - Every color and font is the headline profile's (theme.ts), so this reads as the same picture, closer.
+//   - Every color and font is the headline's (theme.ts headlineTokens), so this reads as the same picture, closer.
 // Synthetic scripts and calls: no real paths, people or data. Deterministic: no clock, no randomness. Pure.
 import {
 	boundaryShape,
@@ -27,9 +27,10 @@ import { layoutCircuit, nodeDepthVariant, renderedMultiplicity, type CircuitLayo
 import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "../../web/src/lib/js-dataflow.ts";
 import type { CodemodeCall } from "../../web/src/lib/js-dataflow-types.ts";
 import { placeSqlPlan, placeSys1Heads, role } from "./placement.ts";
-import { headlineTokens } from "./theme.ts";
+import { headlineTokens, PROFILE, type PublicationProfile } from "./theme.ts";
 
-const T = headlineTokens();
+// The profile being drawn: drawCodemodeMap sets it, and draws in one synchronous pass.
+let T = headlineTokens();
 const c = (name: string) => {
 	const v = T[`color.${name}`];
 	if (!v) throw new Error(`codemode-map.ts: theme.ts has no headline color ${name}`);
@@ -677,7 +678,8 @@ const arrowLeft = (x: number, y: number, fill: string) => `<path d="M${n1(x)} ${
 const dot = (x: number, y: number, fill: string) => `<circle cx="${n1(x)}" cy="${n1(y)}" r="3.4" fill="${fill}"/>`;
 
 /** style: circuit-styles.css under the headline's colors, inlined (a picture in a README has no site CSS). */
-export function drawCodemodeMap(headline: string, style: string): string {
+export function drawCodemodeMap(headline: string, style: string, profile: PublicationProfile = PROFILE): string {
+	T = headlineTokens(profile);
 	const cx = MAIN.x + MAIN.w / 2;
 	const right = MAIN.x + MAIN.w;
 

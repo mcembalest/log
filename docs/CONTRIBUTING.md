@@ -37,7 +37,7 @@ For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1
 | Page order, headings, captions and links | [build-docs.ts](../scripts/build-docs.ts) |
 | [llms.txt](llms.txt) file list and descriptions | [llms.ts](../scripts/docs/llms.ts) (an explicit allowlist of public markdown) |
 | Search, navigation and styling | [client.js](../scripts/docs/client.js) and [style.css](../scripts/docs/style.css) |
-| Colors and fonts, for the page and its pictures | [theme.ts](../scripts/docs/theme.ts). The page’s are the app’s own, from [index.css](../web/src/index.css); a test fails if they differ. |
+| Colors and fonts, for the page and its pictures | [theme.ts](../scripts/docs/theme.ts). One public scheme colors all of them; the pictures mix their colors from it. |
 | Code colors and icons | [highlight.ts](../scripts/docs/highlight.ts) (the colors are read from index.css) and [icons.ts](../scripts/docs/icons.ts) (Lucide) |
 | The headline diagram | [thread-map.template.svg](../web/src/components/teach/thread-map.template.svg), which the build compiles to `thread-map.svg` |
 | Settings, models and modules | [Config schema](../server/config.ts), [model catalog](../harness/model-catalog.ts), or the module’s leading comments and exports |

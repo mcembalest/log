@@ -35,7 +35,7 @@ import type { SqlPlan, SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
 import { codemodeMapProblems, drawCodemodeMap } from "./codemode-map.ts";
 import { placeSqlPlan, placeSys1Heads, role } from "./placement.ts";
 import { codeLines, highlightJs } from "./highlight.ts";
-import { docsThemeCss, standaloneTokens } from "./theme.ts";
+import { docsThemeCss, PROFILE, type PublicationProfile, standaloneTokens } from "./theme.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const n2 = (v: number) => String(Math.round(v * 100) / 100);
@@ -556,12 +556,12 @@ export const codemodeFigure = (repo: string, scheme?: FigureScheme) => circuitFi
 
 // docs/codemode-map.svg: README.md's second picture (codemode-map.ts), with circuit-styles.css inlined under the headline
 // diagram's colors.
-export function codemodeMapSvg(headline: string): string {
+export function codemodeMapSvg(headline: string, profile: PublicationProfile = PROFILE): string {
 	const css = readFileSync(join(ROOT, "web/src/components/circuit-styles.css"), "utf8")
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/\n\s*\n+/g, "\n")
 		.trim();
-	return drawCodemodeMap(headline, `${css}\n${standaloneTokens()}`);
+	return drawCodemodeMap(headline, `${css}\n${standaloneTokens(profile)}`, profile);
 }
 
 // ---- Verification (build-docs.ts --check) ----
@@ -617,9 +617,8 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 	if (!/@media \(min-width: 780px\) \{\s*\.fig\[data-mode="both"\] \.fig-split \{/.test(styleCss)) errors.push("style.css: Both no longer stacks below 780px");
 	if (!/\.fig-pane-code pre \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/.test(styleCss)) errors.push("style.css: the code pane no longer wraps (it would scroll sideways at 320px)");
 	for (const m of ["diagram", "code"]) if (!styleCss.includes(`.fig[data-mode="${m}"]`)) errors.push(`style.css: no ${m}-only rule`);
-	// Visual identity: the profile's compiled variables (theme.ts), whole, and the retired docs-only green gone.
+	// Visual identity: the profile's compiled variables (theme.ts), whole.
 	if (!styleCss.includes(docsThemeCss())) errors.push("docs CSS: scripts/docs/theme.ts's compiled variables are missing");
-	for (const old of ["#103228", "#25faa1", "#007854", "#0b241d"]) if (styleCss.includes(old)) errors.push(`docs CSS: ${old} is the retired docs green, not one of the app's colors`);
 	if (!html.includes('<html lang="en" class="dark">')) errors.push('docs/index.html: dark should be the default on <html>');
 	const planned = [...plan.teach.map((t) => t.id), ...plan.circuits.map((c) => c.id)];
 	const found = figureIds(html);
