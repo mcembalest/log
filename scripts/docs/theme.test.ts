@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 import { parseVisualSchemes, VISUAL_PRESETS, visualSchemesProblem } from "../../web/src/lib/visual-tokens.ts";
 import { codeLines, highlightJs, syntaxCss } from "./highlight.ts";
 import { iconCss } from "./icons.ts";
+import { matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./inputs.ts";
 import { codemodeMapProblems, headlineInset } from "./codemode-map.ts";
 import { codemodeMapSvg } from "./pilot.ts";
 import { compileHeadlineSvg, docsThemeCss, headlineTokens, PROFILE, profileProblem, standaloneTokens, type PublicationProfile } from "./theme.ts";
@@ -197,6 +198,21 @@ describe("headline diagram", () => {
 	});
 });
 
+test("only bounded inert overview dimensions are valid", () => {
+	assert.ok(matchesDocsInput(OVERVIEW_LAYOUT));
+	for (const scalePercent of [38, 45]) for (const turnGap of [44, 55]) {
+		const layout = { scalePercent, turnGap };
+		assert.deepEqual(overviewLayout(JSON.stringify(layout)), layout);
+	}
+	for (const value of [null, [], {}, { scalePercent: 43 }, { scalePercent: 43, turnGap: 47, onload: "alert(1)" },
+		...[37, 46, 43.1, "43", "<script/>", true, {}].map(scalePercent => ({ scalePercent, turnGap: 47 })),
+		...[43, 56, 47.5, null].map(turnGap => ({ scalePercent: 43, turnGap }))]) {
+		assert.equal(overviewLayout(JSON.stringify(value)), undefined);
+	}
+	for (const text of ["{", '{"scalePercent":43,"scalePercent":42,"turnGap":47}', '{"scalePercent":43,"turnGap":47,"__proto__":{}}', " ".repeat(257) + read(OVERVIEW_LAYOUT)])
+		assert.equal(overviewLayout(text), undefined);
+});
+
 test("the compact thread and its Code Mode zoom share all three circuits", () => {
 	const headline = compileHeadlineSvg(template);
 	const original = codemodeMapSvg(headline);
@@ -210,7 +226,9 @@ test("the compact thread and its Code Mode zoom share all three circuits", () =>
 		if (view === "overview") {
 			assert.match(svg, /data-place="subroom"/);
 			assert.match(svg, /data-input="sibling"/);
-			assert.equal(svg.match(/data-compact-circuit="0.43"/g)?.length, 3);
+			const scale = overviewLayout(read(OVERVIEW_LAYOUT))!.scalePercent / 100;
+			const transforms = [...svg.matchAll(/data-compact-circuit="([^"]+)" transform="translate\([^)]+\) scale\(([^)]+)\)"/g)];
+			assert.deepEqual(transforms.map(m => [Number(m[1]), Number(m[2])]), Array(3).fill([scale, scale]));
 			assert.equal(svg.match(/data-dialogue=/g)?.length, 9);
 			assert.equal(svg.match(/data-action="file"/g)?.length, 3);
 			assert.equal(svg.match(/data-version="/g)?.length, 4);

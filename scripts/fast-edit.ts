@@ -13,7 +13,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, statSync, symlinkSyn
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classifyWorktree, isProtectedPath, type ScopeResult } from "./change-scope.ts";
-import { DIAGRAM_ASSETS, GENERATED_DOCS, isPublicMarkdown, matchesDocsInput } from "./docs/inputs.ts";
+import { DIAGRAM_ASSETS, GENERATED_DOCS, isPublicMarkdown, matchesDocsInput, OVERVIEW_LAYOUT } from "./docs/inputs.ts";
 import { formatSummaryLine, readEvents, recordStage, summarizeTrace } from "./devloop-trace.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
@@ -44,7 +44,7 @@ export function classifyFastTrack(files: string[], changedLines: number): FastTr
 	// Being a reference-generation input does not make production code documentation.
 	// Keep the runtime check even when a source edit also changes generated docs.
 	const documentation = (f: string) => GENERATED_DOCS.includes(f) || DIAGRAM_ASSETS.includes(f) ||
-		isPublicMarkdown(f) || f === "scripts/build-docs.ts" || (f.startsWith("scripts/docs/") && matchesDocsInput(f));
+		isPublicMarkdown(f) || f === OVERVIEW_LAYOUT || f === "scripts/build-docs.ts" || (f.startsWith("scripts/docs/") && matchesDocsInput(f));
 	const runtime = files.filter(f => !documentation(f));
 	if (!runtime.length) return { eligible: true, kind: "docs" };
 	const webOnly = runtime.every((f) => f.startsWith("web/"));

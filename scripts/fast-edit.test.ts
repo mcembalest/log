@@ -53,6 +53,8 @@ describe("scripts/fast-edit.ts eligibility guard", () => {
 		const r = classifyFastTrack(["web/src/components/teach/thread-map.template.svg", "web/src/components/teach/thread-map.svg", "docs/index.html"], 18);
 		assert.equal(r.eligible, true);
 		assert.equal(r.kind, "docs");
+		assert.equal(classifyFastTrack(["docs/thread-overview.layout.json", "docs/thread-overview.svg", "docs/index.html"], 12).kind, "docs");
+		assert.equal(classifyFastTrack(["docs/other.json"], 1).kind, "server");
 		assert.equal(classifyFastTrack(["README.md", "docs/index.html", "docs/llms.txt"], 6).kind, "docs");
 	});
 
