@@ -13,7 +13,7 @@
 //   - Figures:            `scripts/docs/pilot.ts`: How Log works' graphs (web/src/components/teach/graphs.ts) through
 //                         teach/scene.ts for #system-map and the #architecture viewpoints, and synthetic Code Mode
 //                         scripts through the real web/src/lib/js-dataflow.ts for #introduction, #codemode and
-//                         docs/codemode-map.svg (Code Mode guide)
+//                         docs/thread-overview.svg (README and introduction) and docs/codemode-map.svg (Code Mode guide)
 //   - docs/llms.txt:      `scripts/docs/llms.ts` (README.md's first sentence and an allowlist of public markdown)
 //
 // Usage:
@@ -60,6 +60,7 @@ const { codeLines, highlightJs, syntaxCss } = await import("./docs/highlight.ts"
 const { icon, iconCss } = await import("./docs/icons.ts");
 const { compileHeadlineSvg, docsThemeCss } = await import("./docs/theme.ts");
 const OUT = join(ROOT, "docs", "index.html");
+const THREAD_OVERVIEW_OUT = join(ROOT, "docs", "thread-overview.svg");
 const CODEMODE_SVG_OUT = join(ROOT, "docs", "codemode-map.svg");
 const LLMS_OUT = join(ROOT, "docs", "llms.txt");
 const HEADLINE = "web/src/components/teach/thread-map.svg";
@@ -170,7 +171,7 @@ const circuitFig = (id: string, spec: (typeof CIRCUITS)[string], scheme?: "secon
 	return circuitFigure(id, spec, repo, resolved);
 };
 const rowId = (group: string, name: string) => group + "-" + name.replace(/[^a-z0-9-]/gi, "-");
-const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
+const buildHtml = (threadMapSvg: string, mapSvg: string, overviewSvg: string): string => {
 	const groups = Object.keys(GROUPS) as (keyof typeof GROUPS)[];
 	const entries = Object.entries(SCHEMA);
 	const refs = publicModules();
@@ -271,9 +272,11 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
 	);
 	const map = `<figure class="hero-figure"><img alt="${esc(alt)}" src="${svg(threadMapSvg)}"></figure>`;
 	const codemodeAlt = "A thread uses successive code and circuit blocks to develop a file.";
-	const mapVb = mapSvg.match(/viewBox="0 0 (\d+) (\d+)"/);
+	const mapVb = mapSvg.match(/viewBox="[-\d.]+ [-\d.]+ (\d+) (\d+)"/);
 	const mapDims = mapVb ? ` width="${mapVb[1]}" height="${mapVb[2]}"` : "";
 	const codemodeMap = `<figure class="hero-figure" data-diagram="codemode-map"><img alt="${esc(codemodeAlt)}" src="${svg(mapSvg)}"${mapDims}></figure>`;
+	const overviewAlt = required(readme.match(/^!\[(.+)\]\(docs\/thread-overview\.svg\)$/m)?.[1], "README thread overview");
+	const overview = `<figure class="hero-figure" data-diagram="thread-overview"><img alt="${esc(overviewAlt)}" src="${svg(overviewSvg)}"></figure>`;
 	const threads = opening ? " " + authorParts(opening).map(passageSpan).join(" ") : "";
 	const [rooms, workerLead] = paragraphs(readme, "How it works");
 	const [codeIntro, ...codeBody] = paragraphs(design, "Code Mode");
@@ -349,6 +352,7 @@ const buildHtml = (threadMapSvg: string, mapSvg: string): string => {
  ${heading("workspace", "How it works")}
  ${prose(rooms)}
  ${prose(workerLead)}
+ ${overview}
  <span id="primitives"></span>`,
 		"README.md",
 	);
@@ -791,8 +795,9 @@ function authorParts(text: string): string[] {
 }
 
 const threadMapSvg = headlineSvg();
-const mapSvg = codemodeMapSvg(threadMapSvg);
-const html = buildHtml(threadMapSvg, mapSvg).replace(/[ \t]+$/gm, "");
+const mapSvg = codemodeMapSvg(threadMapSvg, undefined, "detail");
+const overviewSvg = codemodeMapSvg(threadMapSvg, undefined, "overview");
+const html = buildHtml(threadMapSvg, mapSvg, overviewSvg).replace(/[ \t]+$/gm, "");
 const llms = renderLlms(read("README.md"));
 // Keep deep links valid as the schema, modules and guide content change.
 const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
@@ -807,6 +812,7 @@ for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) {
 const outputs: { path: string; content: string }[] = [
 	{ path: join(ROOT, HEADLINE), content: threadMapSvg },
 	{ path: CODEMODE_SVG_OUT, content: mapSvg },
+	{ path: THREAD_OVERVIEW_OUT, content: overviewSvg },
 	{ path: LLMS_OUT, content: llms },
 	{ path: OUT, content: html },
 ];
@@ -886,7 +892,8 @@ function readmeProblems(): string[] {
 	}
 	if (!threadMapSvg.includes("M420 280H280V140H0V0H420V280Z")) out.push(`${HEADLINE}: must use the official unmodified Earendil Pi mark`);
 	if (!threadMapSvg.includes("https://www.superlogical.com/Icon@2x.webp") || !threadMapSvg.includes("<image href=\"data:image/webp;base64,")) out.push(`${HEADLINE}: must use the official Superlogical Rex icon`);
-	if (readme.includes("codemode-map.svg")) out.push("README.md must not render Code Mode imagery");
+	if (readme.includes("codemode-map.svg")) out.push("README.md must not render the detailed Code Mode imagery");
+	if (!readme.includes("(docs/thread-overview.svg)")) out.push("README.md must render the compact overview");
 	if (readme.includes("·")) out.push("README.md must not use middot separator chains");
 	return out;
 }
@@ -952,11 +959,15 @@ function privateReads(): string[] {
 if (check || preview) {
 	const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 	const againThreadMap = headlineSvg();
-	const againMap = codemodeMapSvg(againThreadMap);
-	const again = buildHtml(againThreadMap, againMap).replace(/[ \t]+$/gm, "");
+	const againMap = codemodeMapSvg(againThreadMap, undefined, "detail");
+	const againOverview = codemodeMapSvg(againThreadMap, undefined, "overview");
+	const again = buildHtml(againThreadMap, againMap, againOverview).replace(/[ \t]+$/gm, "");
 	const problems = [
 		...(sha(again) === sha(html) ? [] : ["docs/index.html: two builds differ (a clock, randomness or a private read crept in)"]),
 		...(againMap === mapSvg ? [] : ["docs/codemode-map.svg: two builds differ"]),
+		...(againOverview === overviewSvg ? [] : ["docs/thread-overview.svg: two builds differ"]),
+		...(html.includes(svg(overviewSvg)) ? [] : ["docs/index.html: must embed the generated overview"]),
+		...((html.match(/<figure class="hero-figure" data-diagram="thread-overview"/g) ?? []).length === 1 ? [] : ["Thread overview must appear once"]),
 		...(againThreadMap === threadMapSvg ? [] : [`${HEADLINE}: two builds differ`]),
 		...(html.includes(svg(mapSvg)) ? [] : ["docs/index.html: must embed the generated docs/codemode-map.svg"]),
 		...((html.match(/<figure class="hero-figure" data-diagram="codemode-map"/g) ?? []).length === 1 ? [] : ["Code Mode diagram must appear once"]),
@@ -971,6 +982,7 @@ if (check || preview) {
 		...middotProblems(),
 		...verifyCapabilities(ROOT),
 		...verifyFigures(html, docsCss(), { teach: TEACH_FIGURES, circuits: CIRCUIT_FIGS }, mapSvg, threadMapSvg),
+		...verifyFigures(html, docsCss(), { teach: TEACH_FIGURES, circuits: CIRCUIT_FIGS }, overviewSvg, threadMapSvg),
 	];
 	for (const p of problems) console.error(`docs check: ${p}`);
 	if (problems.length) process.exitCode = 1;
@@ -979,6 +991,7 @@ if (check || preview) {
 		const dir = mkdtempSync(join(tmpdir(), "log-docs-"));
 		const page = join(dir, "index.html");
 		writeFileSync(join(dir, "codemode-map.svg"), mapSvg);
+		writeFileSync(join(dir, "thread-overview.svg"), overviewSvg);
 		writeFileSync(join(dir, "llms.txt"), llms);
 		writeFileSync(join(dir, "thread-map.svg"), threadMapSvg);
 		writeFileSync(page, html);
