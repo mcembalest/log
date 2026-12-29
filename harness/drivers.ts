@@ -310,7 +310,7 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 						ready,
 					};
 				}
-				const ready = isAp ? apReady : personalReady;
+				const ready = (isAp ? apReady : personalReady) && orgCheck[acct].state !== "mismatch";
 				const how = ready ? "Claude plan · Claude Code" : "Claude plan · sign in needed";
 				const plain = isAp ? (ccIsAp ? (ccEmail ?? "") : `Keychain ${installation.claudeWork}`) : pccEmail || `Keychain ${installation.claudePersonal}`;
 				return {
@@ -340,6 +340,22 @@ export const drivers = ({ home, models, model, neonPlan, plans, authPath, claude
 	};
 };
 
+// Reuse existing observations only. A contradiction stays a veto even when stale.
+export const workerAccountConflict = (
+	account: AnthropicAccount,
+	interactivePersonal = false,
+	orgs: WorkerOrgs = cachedWorkerOrgs(),
+	claudeJson?: string,
+	personalJson = PERSONAL_CLAUDE_JSON,
+): string | undefined => {
+	const personal = readSignIn(personalJson);
+	if (interactivePersonal && account === "personal") {
+		return accountOfEmail(personal.email) === "ap" ? "Personal Claude directory is signed in to AP" : undefined;
+	}
+	const verdict = checkWorkerOrg(account, orgs, knownOrgs([readSignIn(claudeJson), { ...personal, fallback: "personal" }]));
+	return verdict.state === "mismatch" ? `Claude worker account mismatch: ${verdict.reason}` : undefined;
+};
+
 // Why these settings can't be used yet (an account that isn't signed in), or undefined when they can.
 export const notReady = (
 	set: Partial<Record<Path, unknown>>,
@@ -348,6 +364,8 @@ export const notReady = (
 	hasGeminiKey: (account: AnthropicAccount) => boolean = () => true,
 	home?: string,
 ): string | undefined => {
+	if (set["threads.account"] === "ap" && !signedIn(authPath, "anthropic"))
+		return "AP Claude isn't signed in for threads yet: bun scripts/login.ts anthropic";
 	if (set["threads.account"] === "personal" && !signedIn(authPath, ANTHROPIC_PERSONAL_KEY))
 		return "Personal Claude isn't signed in for threads yet: bun scripts/login.ts anthropic-personal";
 	for (const g of ["workers", "nightly"] as const) {
@@ -363,6 +381,8 @@ export const notReady = (
 			}
 			continue;
 		}
+		const conflict = workerAccountConflict(targetAcct);
+		if (conflict) return conflict;
 		if (targetAcct === "ap" && !hasWorkerKey("ap"))
 			return `AP jobs aren't signed in yet (no Keychain item ${installation.claudeWork}, from claude setup-token)`;
 		if (g === "workers" && targetAcct === "personal" && !existsSync(PERSONAL_CLAUDE_JSON))

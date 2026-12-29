@@ -995,10 +995,10 @@ export const buildShadowRoutingSnapshot = (opts: ShadowSnapshotOptions = {}): Sh
 					? {
 							source: "passive_observation",
 							at: now,
-							payerId: plan.effectivePayer ?? undefined,
-							hostId: plan.route.hostId,
+							payerId: mapped.payerId,
 							tokens: row.tokens,
-							result: { ok: true, verified: row.entitlementStatus === "verified" },
+							// A spend bucket does not establish an execution outcome.
+							result: { ok: true, verified: false },
 						}
 					: undefined,
 			);
@@ -1093,6 +1093,7 @@ export interface ShadowFailoverDecision {
 	readonly selectedModelId: string | null;
 	readonly selectedRouteId: string | null;
 	readonly selectedPayerId: string | null;
+	readonly selectedEntitlementStatus: EntitlementStatus | null;
 	readonly selectedAccountId: string | null;
 	readonly selectedProvider: string | null;
 	readonly selectedHealthKey: string | null;
@@ -1297,6 +1298,7 @@ export const evaluateShadowFailoverDecision = (input: ShadowFailoverDecisionInpu
 			selectedModelId: null,
 			selectedRouteId: null,
 			selectedPayerId: null,
+			selectedEntitlementStatus: null,
 			selectedAccountId: null,
 			selectedProvider: null,
 			selectedHealthKey: null,
@@ -1315,7 +1317,7 @@ export const evaluateShadowFailoverDecision = (input: ShadowFailoverDecisionInpu
 				role,
 				requestedModel: selected.modelId,
 				providerAccounts: input.providerAccounts,
-				fallbackHop: selected.index > 0,
+				fallbackHop: Boolean(input.failedProvider) || selected.index > 0,
 			},
 			runtime,
 		);
@@ -1325,6 +1327,7 @@ export const evaluateShadowFailoverDecision = (input: ShadowFailoverDecisionInpu
 			selectedModelId: selected.modelId,
 			selectedRouteId: route?.routeId ?? null,
 			selectedPayerId: payer?.payerId ?? null,
+			selectedEntitlementStatus: plan.funding?.entitlement.status ?? null,
 			selectedAccountId: payer?.accountId ?? null,
 			selectedProvider: payer?.provider ?? null,
 			selectedHealthKey: payer ? providerAccountHealthKey(payer.provider, payer.accountId) : null,
@@ -1336,7 +1339,7 @@ export const evaluateShadowFailoverDecision = (input: ShadowFailoverDecisionInpu
 	let switchAllRejectionCodes: string[] = [];
 
 	if (input.switchAll) {
-		const affected = input.affectedDomains?.length ? [...input.affectedDomains] : [resolvedDomain];
+		const affected = [...new Set([resolvedDomain, ...(input.affectedDomains ?? [])])];
 		const hasUnknownAffected = affected.some((d) => !isKnownDomain(d, registry));
 		if (hasUnknownAffected) {
 			switchAllRejected = true;
@@ -1346,6 +1349,7 @@ export const evaluateShadowFailoverDecision = (input: ShadowFailoverDecisionInpu
 				registry,
 				{
 					chain: chainList,
+					fallbackOnly: Boolean(input.failedProvider),
 					domainIds: affected as DomainId[],
 					switchAll: true,
 					role,
@@ -1382,6 +1386,7 @@ export const evaluateShadowFailoverDecision = (input: ShadowFailoverDecisionInpu
 		registry,
 		{
 			chain: chainList,
+			fallbackOnly: Boolean(input.failedProvider),
 			domainIds: [resolvedDomain],
 			switchAll: false,
 			role,
@@ -1426,6 +1431,7 @@ export const evaluateShadowFailoverDecision = (input: ShadowFailoverDecisionInpu
 		selectedModelId: null,
 		selectedRouteId: null,
 		selectedPayerId: null,
+		selectedEntitlementStatus: null,
 		selectedAccountId: null,
 		selectedProvider: null,
 		selectedHealthKey: null,

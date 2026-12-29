@@ -799,6 +799,8 @@ export interface FailoverChainGuard {
 }
 
 export interface FailoverChainRequest {
+	/** A live recovery search has no primary hop, even at index zero. */
+	fallbackOnly?: boolean;
 	/** Model ids in order, e.g. MODELS aliases from backup.chain. chain[0] is the current/primary model. */
 	chain: string[];
 	/** Domains of the threads that would move. With switchAll (backup.all) a hop must be allowed in every one. */
@@ -816,7 +818,7 @@ export interface FailoverChainRequest {
 export const guardFailoverChain = (registry: RoutingRegistry, req: FailoverChainRequest, runtime: RuntimeState = {}): FailoverChainGuard => {
 	const domainIds = req.switchAll ? uniqSorted(req.domainIds) : req.domainIds.slice(0, 1);
 	const hops: FailoverHop[] = req.chain.map((modelId, index): FailoverHop => {
-		const fallback = index > 0;
+		const fallback = req.fallbackOnly === true || index > 0;
 		const domains = domainIds.map((domainId): FailoverHopDomain => {
 			const plan = planRoute(registry, { domainId, role: req.role, requiredCapabilities: req.requiredCapabilities, providerAccounts: req.providerAccounts, requestedModel: modelId, fallbackHop: fallback }, runtime);
 			const mine = plan.candidates.filter((c) => c.modelId === modelId);

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { drivers, geminiWorkerModelId, isGeminiWorkerModel, notReady, piPayer, signedIn } from "./drivers.ts";
+import { workerAccountConflict, drivers, geminiWorkerModelId, isGeminiWorkerModel, notReady, piPayer, signedIn } from "./drivers.ts";
 import { ANTHROPIC_PERSONAL_KEY, MODELS, resolveAnthropicCredential } from "./models.ts";
 
 test("workers and nightly include Claude (AP/Personal) and Gemini Helium/Neon (AP/Personal) with accurate badges and readiness", () => {
@@ -127,6 +127,8 @@ test("drivers surfaces verified vs unverified/stale org tags and flags org misma
 			geminiReady: { ap: true, personal: true },
 			workerOrgs: { ap: "11111111-aaaa-bbbb-cccc-000000000001" },
 		});
+		assert.equal(bad.workers.options.find((o) => o.id === "opus:ap")?.ready, false);
+		assert.match(workerAccountConflict("ap", false, { ap: { org: "11111111-aaaa-bbbb-cccc-000000000001", fresh: false } }, claudeJson, personalJson) ?? "", /mismatch/);
 		const opusApBad = bad.workers.options.find((o) => o.id === "opus:ap") as { email?: string; how?: string; warning?: string } | undefined;
 		assert.match(opusApBad?.email ?? "", /^Org mismatch · Keychain .* · org 11111111 · same org as the Personal Claude sign-in$/);
 		assert.match(opusApBad?.how ?? "", /^org mismatch · /);

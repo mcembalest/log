@@ -23,7 +23,7 @@ export type SidebarAiComplete = (args: {
 	maxTokens: number;
 }) => Promise<{ text: string; model?: string }>;
 
-/** Build a SidebarAiComplete adapter over pi-ai's Models registry, preferring the active direct chat model. */
+/** Build a SidebarAiComplete adapter over pi-ai's Models registry, using only the active direct chat model. */
 export function makeSidebarAiComplete(opts: {
 	models: Pick<Models, "getAvailableOfType" | "completeSimple">;
 	activeModel: () => { provider?: string; modelId?: string } | undefined;
@@ -34,8 +34,8 @@ export function makeSidebarAiComplete(opts: {
 			(m) => m.provider !== "agy" && !(opts.isTripped?.(m.provider) ?? false),
 		);
 		const cur = opts.activeModel();
-		const chosen = available.find((m) => m.provider === cur?.provider && m.id === cur?.modelId) ?? available[0];
-		if (!chosen) throw new Error("no direct chat model configured");
+		const chosen = available.find((m) => m.provider === cur?.provider && m.id === cur?.modelId);
+		if (!chosen) throw new Error("active direct chat model unavailable or halted");
 		const msg = await opts.models.completeSimple(
 			chosen,
 			{ systemPrompt: system, messages: [{ role: "user", content: prompt, timestamp: Date.now() }] },

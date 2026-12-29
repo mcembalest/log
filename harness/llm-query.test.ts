@@ -69,7 +69,7 @@ test("normalizeModelsCompleteArgs supports model+prompt, context object, message
 	);
 });
 
-test("resolveChatModel resolves aliases, objects, skips tripped providers on default, and refuses tripped explicit provider", async () => {
+test("resolveChatModel resolves aliases, objects, holds tripped defaults, and refuses tripped explicit provider", async () => {
 	const catalog = [
 		fakeModel("google", "gemini-4-neon"),
 		fakeModel("anthropic", "claude-fable-5-2"),
@@ -83,13 +83,11 @@ test("resolveChatModel resolves aliases, objects, skips tripped providers on def
 	const byObj = await resolveChatModel({ provider: "google", id: "gemini-4-neon" }, models, {});
 	assert.equal(byObj.id, "gemini-4-neon");
 
-	// Active thread model is google, but google is tripped -> falls back to healthy Fable
-	const fallback = await resolveChatModel(undefined, models, {
-		threadModel: { provider: "google", modelId: "gemini-4-neon" },
-		isTripped: (p) => p === "google",
-	});
-	assert.equal(fallback.provider, "anthropic");
-	assert.equal(fallback.id, "claude-fable-5-2");
+	const threadModel = { provider: "google", modelId: "gemini-4-neon" };
+	assert.equal((await resolveChatModel(undefined, models, { threadModel })).provider, "google");
+	await assert.rejects(resolveChatModel(undefined, models, { threadModel, isTripped: (p) => p === "google" }), /Select a model explicitly/);
+	await assert.rejects(resolveChatModel(undefined, models, { threadModel, isTripped: () => true }), /Select a model explicitly/);
+	await assert.rejects(resolveChatModel(undefined, models, {}), /Select a model explicitly/);
 
 	// Explicit tripped model rejects clearly
 	await assert.rejects(

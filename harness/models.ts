@@ -1,6 +1,6 @@
 import { installation } from "../server/installation.ts";
 import { readSecretSync } from "../server/secrets.ts";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { DEFAULT_EFFORT, neonEffort } from "./agy.ts";
 
@@ -82,6 +82,8 @@ export const effectiveAnthropicAuth = ({
 	now?: number;
 }): EffectiveAnthropicAuth => {
 	const slot = account === "personal" ? ANTHROPIC_PERSONAL_KEY : "anthropic";
+	const value = saved?.type === "oauth" ? saved.access : saved?.type === "api_key" ? saved.key : undefined;
+	if (typeof value !== "string" || !value.trim()) saved = undefined;
 	const oauthExpired = isExpiredOAuth(saved, now);
 	if (saved && !oauthExpired) {
 		const isOAuth = saved.type === "oauth";
@@ -142,63 +144,105 @@ export const effectiveAnthropicAuth = ({
 export const resolveAnthropicCredential = (saved: any, keychainToken: string | undefined, now = Date.now()): any => {
 	const eff = effectiveAnthropicAuth({ account: "ap", saved, hasKeychainFallback: Boolean(keychainToken), now });
 	if (eff.source === "keychain_fallback" && keychainToken) return { type: "api_key", key: keychainToken };
-	return saved;
+	return eff.signedIn ? saved : undefined;
 };
-const authSlot = (id: string) => (id === "anthropic" && anthropicAccount() === "personal" ? ANTHROPIC_PERSONAL_KEY : id);
+export const threadAuthSlot = (id: string, home?: string, proposed?: AnthropicAccount) =>
+	id === "anthropic" && (proposed ?? anthropicAccount(home)) === "personal" ? ANTHROPIC_PERSONAL_KEY : id;
 
 // Share pi's auth.json, so refreshed tokens reach pi too; Keychain keys/setup-tokens never touch disk.
-const loadAuth = (): Record<string, any> => {
+const loadAuth = (path: string): Record<string, any> => {
 	try {
-		return JSON.parse(readFileSync(authPath, "utf8"));
-	} catch {
-		return {};
+		const data = JSON.parse(readFileSync(path, "utf8"));
+		if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid Pi credential store");
+		return data;
+	} catch (e) {
+		if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
+		throw new Error("Cannot read Pi credential store");
 	}
 };
-export const credentials = {
-	read: async (id: string) => {
-		const auth = loadAuth();
-		const saved = auth[authSlot(id)];
-		if (id === "anthropic") return resolveAnthropicCredential(saved, anthropicKeychainToken());
-		if (saved) return saved;
-		if (id === "google") {
-			const key = googleApiKey();
-			if (key) return { type: "api_key", key };
-		}
-		if (id === "typesafe") {
-			const key = typesafeApiKey();
-			if (key) return { type: "api_key", key };
-		}
-		if (id === "cloudflare-workers-ai") {
-			const key = cloudflareApiKey();
-			if (key) return { type: "api_key", key, env: { CLOUDFLARE_ACCOUNT_ID } };
-		}
-		if (id === LOCAL_PROVIDER_ID) {
-			const cfg = readLocalConfig();
-			if (cfg) return { type: "api_key", key: cfg.apiKey ?? "local" };
-		}
-		return undefined;
-	},
-	list: async () => {
-		const auth = loadAuth();
-		const list = Object.entries(auth).map(([providerId, c]: [string, any]) => ({ providerId, type: c.type }));
-		if (!auth[authSlot("anthropic")] && anthropicKeychainToken()) list.push({ providerId: "anthropic", type: "api_key" });
-		if (!auth.google && googleApiKey()) list.push({ providerId: "google", type: "api_key" });
-		if (!auth.typesafe && typesafeApiKey()) list.push({ providerId: "typesafe", type: "api_key" });
-		if (!auth["cloudflare-workers-ai"] && cloudflareApiKey()) list.push({ providerId: "cloudflare-workers-ai", type: "api_key" });
-		if (!auth[LOCAL_PROVIDER_ID] && readLocalConfig()) list.push({ providerId: LOCAL_PROVIDER_ID, type: "api_key" });
-		return list;
-	},
-	modify: async (id: string, fn: (c: any) => any) => {
-		const slot = authSlot(id);
-		const auth = loadAuth();
-		const next = await fn(auth[slot]);
-		if (next === undefined) delete auth[slot];
-		else auth[slot] = next;
-		writeFileSync(authPath, JSON.stringify(auth, null, 2), { mode: 0o600 });
-		return next;
-	},
-	delete: async (id: string) => credentials.modify(id, async () => undefined),
+
+// Pi's modify callback returns undefined for a no-op (including when another refresh won).
+// Serialize refreshes in this process. Hold the short file lock only for the final compare and replace.
+let writes: Promise<unknown> = Promise.resolve();
+export const credentialStore = (account?: AnthropicAccount, path = authPath) => {
+	const selectedAnthropic = (auth: Record<string, any>) => {
+		const selected = account ?? anthropicAccount();
+		const saved = auth[threadAuthSlot("anthropic", undefined, selected)];
+		return account ? saved : resolveAnthropicCredential(saved, anthropicKeychainToken(selected));
+	};
+	const update = (id: string, fn?: (c: any) => any, signal?: AbortSignal) => {
+		if (id === ANTHROPIC_PERSONAL_KEY) return Promise.reject(new Error("Expected a provider, not a credential slot"));
+		const slot = threadAuthSlot(id, undefined, account);
+		const op = writes.then(async () => {
+			signal?.throwIfAborted();
+			const current = loadAuth(path)[slot];
+			const before = JSON.stringify(current);
+			const next = await fn?.(current);
+			signal?.throwIfAborted();
+			if (slot !== threadAuthSlot(id, undefined, account)) throw new Error("Selected account changed during credential update");
+			if (fn && next === undefined) return loadAuth(path)[slot];
+			const tmp = path + ".log-update";
+			writeFileSync(tmp, "", { flag: "wx", mode: 0o600 });
+			try {
+				const auth = loadAuth(path);
+				if (JSON.stringify(auth[slot]) !== before) throw new Error("Pi credential changed during update");
+				if (fn) auth[slot] = next;
+				else delete auth[slot];
+				writeFileSync(tmp, JSON.stringify(auth, null, 2), { mode: 0o600 });
+				renameSync(tmp, path);
+			} catch (error) {
+				unlinkSync(tmp);
+				throw error;
+			}
+			return next;
+		});
+		writes = op.catch(() => {});
+		return op;
+	};
+	return {
+		read: async (id: string) => {
+			const auth = loadAuth(path);
+			if (id === "anthropic") return selectedAnthropic(auth);
+			if (id === ANTHROPIC_PERSONAL_KEY) return undefined;
+			const saved = auth[id];
+			if (saved) return saved;
+			if (id === "google") {
+				const key = googleApiKey();
+				if (key) return { type: "api_key", key };
+			}
+			if (id === "typesafe") {
+				const key = typesafeApiKey();
+				if (key) return { type: "api_key", key };
+			}
+			if (id === "cloudflare-workers-ai") {
+				const key = cloudflareApiKey();
+				if (key) return { type: "api_key", key, env: { CLOUDFLARE_ACCOUNT_ID } };
+			}
+			if (id === LOCAL_PROVIDER_ID) {
+				const cfg = readLocalConfig();
+				if (cfg) return { type: "api_key", key: cfg.apiKey ?? "local" };
+			}
+			return undefined;
+		},
+		list: async () => {
+			const auth = loadAuth(path);
+			// Pi requests the logical provider. Never advertise the sibling account as available.
+			const selected = selectedAnthropic(auth);
+			delete auth.anthropic;
+			delete auth[ANTHROPIC_PERSONAL_KEY];
+			if (selected) auth.anthropic = selected;
+			const list = Object.entries(auth).map(([providerId, c]: [string, any]) => ({ providerId, type: c.type }));
+			if (!auth.google && googleApiKey()) list.push({ providerId: "google", type: "api_key" });
+			if (!auth.typesafe && typesafeApiKey()) list.push({ providerId: "typesafe", type: "api_key" });
+			if (!auth["cloudflare-workers-ai"] && cloudflareApiKey()) list.push({ providerId: "cloudflare-workers-ai", type: "api_key" });
+			if (!auth[LOCAL_PROVIDER_ID] && readLocalConfig()) list.push({ providerId: LOCAL_PROVIDER_ID, type: "api_key" });
+			return list;
+		},
+		modify: (id: string, fn: (c: any) => any, opts?: { signal?: AbortSignal }) => update(id, fn, opts?.signal),
+		delete: async (id: string, opts?: { signal?: AbortSignal }) => { await update(id, undefined, opts?.signal); },
+	};
 };
+export const credentials = credentialStore();
 
 // The direct-API providers log's threads run on, each a pi-ai adapter for harness.ts's registry: Anthropic, Google
 // (Gemini API key in Keychain, with neonEffort reasoning default), and OpenAI through Sign in with ChatGPT.
@@ -230,6 +274,23 @@ export const signForeignCalls = (model: any, context: any) => {
 	});
 	return { ...context, messages };
 };
+// Pi normally checks ambient env / federation when the store has no credential.
+// Those sources have no Log account binding and must not rescue a missing slot.
+const slotOnly = (provider: ReturnType<typeof anthropicProvider | typeof googleProvider>) => {
+	const apiKey = provider.auth.apiKey!;
+	return {
+		...provider,
+		auth: {
+			...provider.auth,
+			apiKey: {
+				...apiKey,
+				resolve: async (input: Parameters<typeof apiKey.resolve>[0]) =>
+					input.credential?.key?.trim() ? apiKey.resolve(input) : undefined,
+			},
+		},
+	};
+};
+
 export const piAdapters = (home?: string): any[] => {
 	const google = googleProvider();
 	const innerSimple = google.streamSimple;
@@ -241,7 +302,7 @@ export const piAdapters = (home?: string): any[] => {
 		id: google.id,
 		name: google.name,
 		baseUrl: google.baseUrl,
-		auth: google.auth,
+		auth: slotOnly(google).auth,
 		models: [...baseModels, ...(hasHelium ? [] : [GEMINI_4_HELIUM]), ...(hasDecision ? [] : [GEMINI_DECISION_2]), ...extraImages],
 		api: {
 			stream: (model: any, context: any, options: any = {}) => google.stream(model, signForeignCalls(model, context), options),
@@ -266,7 +327,7 @@ export const piAdapters = (home?: string): any[] => {
 			})
 		: tsBase;
 	return [
-		piAiAdapter({ provider: anthropicProvider(), models: [{ alias: "Opus", ...MODELS.Opus }, { alias: "Fable", ...MODELS.Fable }] } as any),
+		piAiAdapter({ provider: slotOnly(anthropicProvider()), models: [{ alias: "Opus", ...MODELS.Opus }, { alias: "Fable", ...MODELS.Fable }] } as any),
 		piAiAdapter({
 			id: "pi-ai-google",
 			provider: googleWithExtras,

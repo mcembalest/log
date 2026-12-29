@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { configRoutes } from "./config-api.ts";
 import { configFile } from "./config.ts";
-import { runSidebarAi } from "./sidebar-ai.ts";
+import { makeSidebarAiComplete, runSidebarAi } from "./sidebar-ai.ts";
 import { DEFAULT_SIDEBAR_ITEMS, serializeSidebarConfig } from "../web/src/lib/sidebar-config.ts";
 
 const withHome = async (fn: (home: string) => Promise<void> | void) => {
@@ -170,3 +170,15 @@ test("configRoutes serves /api/sidebar, previews via /api/sidebar/ai, persists v
 		assert.equal(resetRes.status, 200);
 		assert.equal(JSON.parse((await runRoute(route, "GET", "/api/sidebar")).text).isDefault, true);
 	}));
+
+test("sidebar holds a halted active model instead of sending the prompt to another provider", async () => {
+	const complete = makeSidebarAiComplete({
+		activeModel: () => ({ provider: "google", modelId: "current" }),
+		isTripped: (p) => p === "google",
+		models: {
+			getAvailableOfType: async () => [{ provider: "anthropic", id: "other" }, { provider: "google", id: "current" }] as any,
+			completeSimple: async () => assert.fail("unexpected completion"),
+		},
+	});
+	await assert.rejects(complete({ system: "", prompt: "fixture", maxTokens: 1 }), /active direct chat model unavailable/);
+});
