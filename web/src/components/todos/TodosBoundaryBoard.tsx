@@ -9,6 +9,7 @@ import type { ResolvedPlace } from "@/components/ActivePlacesStrip"
 import { useArtifactCatalog } from "@/components/ArtifactCard"
 import { BoundaryCardView } from "@/components/todos/BoundaryCardView"
 import { GoalDeck, RoomGoalBanner } from "@/components/todos/GoalDeck"
+import { KanbanLaneGrid } from "@/components/todos/KanbanLaneGrid"
 import { QuickAddBar } from "@/components/todos/QuickAddBar"
 import type { Live, Todo } from "@/components/TodoModal"
 import { useMobile } from "@/lib/mobile"
@@ -614,55 +615,21 @@ export function TodosBoundaryBoard({
             </section>
           </div>
         ) : (
-          /* Desktop algebraic-IR grid (UI = f(config, W, H, scale); proven laneWidth >= 240 * scale) */
-          <div
-            data-kb-grid="room"
-            data-kb-cols={boardLayout.cols}
-            style={desktopGridStyle}
-            className="grid min-w-0 items-start"
-          >
-            {visibleDesktopLanes.map((lane) => {
-              const cards = activeRoom.lanes[lane.id]
-              return (
-                <section
-                  key={lane.id}
-                  aria-label={lane.label}
-                  data-kb-lane-col={lane.id}
-                  className="kb-lane flex min-w-0 flex-col gap-2 rounded-xl p-2.5"
-                >
-                  <header className="kb-lane-head flex items-center justify-between gap-2 px-0.5 pb-1.5">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className={cn("kb-dot size-2 shrink-0 rounded-full", laneDotClass(lane.tone))} />
-                      <h3 className="truncate text-xs font-semibold tracking-wide text-foreground uppercase">
-                        {lane.label}
-                      </h3>
-                    </div>
-                    <span className="kb-count shrink-0 tabular-nums">{cards.length}</span>
-                  </header>
-                  {cards.length === 0 ? (
-                    <div className="kb-empty rounded-lg px-3 py-6 text-center text-xs text-muted-foreground">
-                      {lane.empty}
-                    </div>
-                  ) : (
-                    <div className="flex flex-col gap-2">
-                      {cards.map((card) => (
-                        <BoundaryCardView
-                          key={card.id}
-                          card={card}
-                          mode="room"
-                          onGateChoice={handleGateChoice}
-                          onTriage={handleTriage}
-                          onAdvance={handleAdvanceCard}
-                          onOpenToposRoom={onOpenToposRoom}
-                          onOpenInFiles={onOpenInFiles}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </section>
-              )
-            })}
-          </div>
+          /* Desktop algebraic-IR grid with D2 declarative dragging */
+          <KanbanLaneGrid
+            mode="room"
+            cols={boardLayout.cols}
+            gridStyle={desktopGridStyle}
+            lanes={visibleDesktopLanes.map((lane) => ({
+              ...lane,
+              cards: activeRoom.lanes[lane.id],
+            }))}
+            onGateChoice={handleGateChoice}
+            onTriage={handleTriage}
+            onAdvance={handleAdvanceCard}
+            onOpenToposRoom={onOpenToposRoom}
+            onOpenInFiles={onOpenInFiles}
+          />
         )}
       </div>
     )
@@ -898,55 +865,21 @@ export function TodosBoundaryBoard({
           </section>
         </div>
       ) : (
-        <div
-          data-kb-grid="system"
-          data-kb-cols={boardLayout.cols}
-          style={desktopGridStyle}
-          className="grid min-w-0 items-start"
-        >
-          {visibleDesktopLanes.map((lane) => {
-            const cards = activeSystem.lanes[lane.id]
-            return (
-              <section
-                key={lane.id}
-                aria-label={lane.label}
-                data-kb-lane-col={lane.id}
-                className="kb-lane flex min-w-0 flex-col gap-2 rounded-xl p-2.5"
-              >
-                <header className="kb-lane-head flex items-center justify-between gap-2 px-0.5 pb-1.5">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className={cn("kb-dot size-2 shrink-0 rounded-full", laneDotClass(lane.tone))} />
-                    <h3 className="truncate text-xs font-semibold tracking-wide text-foreground uppercase">
-                      {lane.label}
-                    </h3>
-                  </div>
-                  <span className="kb-count shrink-0 tabular-nums">{cards.length}</span>
-                </header>
-                {cards.length === 0 ? (
-                  <div className="kb-empty rounded-lg px-3 py-6 text-center text-xs text-muted-foreground">
-                    {lane.empty}
-                  </div>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {cards.map((card) => (
-                      <BoundaryCardView
-                        key={card.id}
-                        card={card}
-                        mode="system"
-                        onGateChoice={handleGateChoice}
-                        onTriage={handleTriage}
-                        onAdvance={handleAdvanceCard}
-                        onZoomRoom={onZoomRoom}
-                        onOpenToposRoom={onOpenToposRoom}
-                        onOpenInFiles={onOpenInFiles}
-                      />
-                    ))}
-                  </div>
-                )}
-              </section>
-            )
-          })}
-        </div>
+        <KanbanLaneGrid
+          mode="system"
+          cols={boardLayout.cols}
+          gridStyle={desktopGridStyle}
+          lanes={visibleDesktopLanes.map((lane) => ({
+            ...lane,
+            cards: activeSystem.lanes[lane.id],
+          }))}
+          onGateChoice={handleGateChoice}
+          onTriage={handleTriage}
+          onAdvance={handleAdvanceCard}
+          onZoomRoom={onZoomRoom}
+          onOpenToposRoom={onOpenToposRoom}
+          onOpenInFiles={onOpenInFiles}
+        />
       )}
     </div>
   )

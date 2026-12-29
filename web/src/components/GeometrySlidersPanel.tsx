@@ -4,6 +4,7 @@
 // Optimize for my devices (optimizeProps), and commits atomically to config.json or reverts instantaneously.
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { AlertTriangle, Check, RotateCcw, Save, SlidersHorizontal, Wand2 } from "lucide-react"
+import { DesignCalculusStudio } from "@/components/DesignCalculusStudio"
 import { evalLogLayout } from "@/lib/layout-calc"
 import {
   evalDeviceSnapshots,
@@ -385,6 +386,13 @@ export function GeometrySlidersPanel({
           </div>
         </div>
       )}
+
+      {/* Direct-manipulation inverse-render miniature (d.vary) + composable differentiable objectives & evolution */}
+      <DesignCalculusStudio
+        identity={id}
+        liveViewport={[vpW, vpH]}
+        onPatchLive={patchLive}
+      />
 
       {/* Style & Density live-morph switches */}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
