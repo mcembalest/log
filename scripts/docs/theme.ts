@@ -1,7 +1,7 @@
 // The docs' one declarative color and font profile, compiled through Log's own visual identity compiler
 // (web/src/lib/visual-tokens.ts). Edit PROFILE, then run `bun run docs:build`. It feeds:
 //   - docs/index.html: the light, dark and [data-scheme="secondary"] variables and the font stacks (docsThemeCss)
-//   - docs/codemode-map.svg: the same docs palette, standalone (standaloneTokens)
+//   - docs/codemode-map.svg: the headline's palette, since it enlarges the headline (headlineTokens, standaloneTokens)
 //   - web/src/components/teach/thread-map.svg: thread-map.template.svg with every {{color.*}} and {{font.*}} resolved
 //     to a literal (compileHeadlineSvg), because GitHub renders the README's picture without any site CSS
 // Vendor marks and the miniature artifact pictures are literal in the template: they are artwork, not theme.
@@ -190,12 +190,10 @@ export function docsThemeCss(profile: PublicationProfile = PROFILE): string {
 	].join("");
 }
 
-/** The primary docs palette under circuit-styles.css's names, for docs/codemode-map.svg, which follows the reader's scheme. */
+/** The headline's palette under circuit-styles.css's names, for docs/codemode-map.svg: like the headline, one look in light and dark. */
 export function standaloneTokens(profile: PublicationProfile = PROFILE): string {
-	const { identity } = resolve(profile, profile.docs[0]);
-	const root = (p: VisualPalette) =>
-		`:root{--fg:${p.fg};--muted-foreground:${p.muted};--surface:${p.surface};--surface-2:${p.surface2};--border:${p.border};--accent-ink:${p.accent};--alert:${p.alert};color:${p.fg}}`;
-	return `${root(identity.light)}@media (prefers-color-scheme: dark){${root(identity.dark)}}`;
+	const { light: p, fonts } = resolve(profile, profile.headline).identity;
+	return `:root{--fg:${p.fg};--muted-foreground:${p.muted};--surface:${p.surface};--surface-2:${p.surface2};--border:${p.border};--accent-ink:${p.accent};--alert:${p.alert};--font-body:${fonts.body};--font-mono:${fonts.mono};color:${p.fg};color-scheme:light}`;
 }
 
 /** Every value thread-map.template.svg may name. */
