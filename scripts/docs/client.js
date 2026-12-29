@@ -49,7 +49,7 @@ function buildIndex() {
 			add(h.id, h.textContent, title, text);
 		}
 		for (const row of page.querySelectorAll("table[data-group] tbody tr")) {
-			add(row.id, row.cells[0].textContent, title, [...row.cells].map((c) => c.textContent).join(" "));
+			add(row.id, (row.cells[0].querySelector("a, code") ?? row.cells[0]).textContent, title, [...row.cells].map((c) => c.textContent).join(" "));
 		}
 	}
 	return entries;
@@ -92,7 +92,8 @@ function showPage(page) {
 		label.textContent = "On this page";
 		aside.append(label, ...outline.map((item) => item.link), document.createElement("hr"));
 	}
-	const source = link("View source ↗", "");
+	const source = link("View source", "");
+	source.className = "ext";
 	source.href =
 		"https://github.com/mcembalest/log/" +
 		(page.dataset.file.includes(".") ? "blob" : "tree") +

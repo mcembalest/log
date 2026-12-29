@@ -31,6 +31,7 @@ export const WATCH_SPECS: readonly WatchSpec[] = [
 	{ dir: "specs/tla", filter: /\.tla$/ },
 	{ dir: "edge/tsnet-mcp", filter: /\.go$/ },
 	{ dir: "web/public", filter: /^log\.svg$/ },
+	{ dir: "web/src", filter: /^index\.css$/ },
 	{ dir: "web/src/components/teach", filter: /^(thread-map(?:\.template|-phone)\.svg|graphs\.ts|scene\.ts|layout\.json)$/ },
 	{ dir: "web/src/components", filter: /^(circuit-styles\.css|ToposShell\.tsx|Codemode\.tsx)$/ },
 	{ dir: "web/src/components/explorer", filter: /^(?!.*\.test\.ts$).*\.(ts|tsx)$/ },

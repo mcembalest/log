@@ -11,6 +11,7 @@ import {
 	parseVisualSchemes,
 	resolveVisualIdentity,
 	schemeRankAlias,
+	VISUAL_PRESETS,
 	visualSchemesProblem,
 	type VisualFonts,
 	type VisualIdentity,
@@ -27,6 +28,7 @@ export interface PublicationScheme {
 	light: CorePalette;
 	dark: CorePalette;
 	fonts: VisualFonts;
+	radius?: number;
 	extra: Record<Mode, Record<string, string>>;
 }
 
@@ -37,12 +39,20 @@ export interface PublicationProfile {
 	headline: PublicationScheme;
 }
 
+// The docs wear the app's stock look. Its page chrome is web/src/index.css's :root and .dark, which this file can't read
+// (it is pure), so the values are here verbatim and theme.test.ts fails if one drifts:
+//   surface --background, surface2 --muted, fg --foreground, muted --muted-foreground, border --border,
+//   accent --color-brand-text, alert --destructive, card --card, radius --radius (0.625rem)
+// Type is the built-in Studio scheme's, behind the app's Geist where a reader has it: the page embeds no font file.
+const STUDIO = VISUAL_PRESETS.studio;
+const HIGH_CONTRAST = VISUAL_PRESETS["high-contrast"];
 const DOCS_FONTS: VisualFonts = {
-	display: "system-ui",
-	body: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
-	mono: "ui-monospace, monospace",
-	ai: "ui-monospace, monospace",
+	...STUDIO.fonts,
+	display: `"Geist Variable", Geist, ${STUDIO.fonts.display}`,
+	body: `"Geist Variable", Geist, ${STUDIO.fonts.body}`,
 };
+// circuit-styles.css's --circuit-accent-soft. Accent text keeps AA on it.
+const tint = (accent: string) => `color-mix(in oklab, ${accent} 8%, transparent)`;
 
 const HEADLINE_FONT = "Geist Variable,-apple-system,BlinkMacSystemFont,Segoe UI,Arial,sans-serif";
 const HEADLINE_PALETTE: CorePalette = {
@@ -108,20 +118,41 @@ export const PROFILE: PublicationProfile = {
 	docs: [
 		{
 			id: "docs",
-			label: "Docs green",
-			light: { surface: "#f7f7f5", surface2: "#eff0e4", fg: "#000000", muted: "#3f403a", border: "#bebfb0", accent: "#007854", alert: "#d62728" },
-			dark: { surface: "#103228", surface2: "#174135", fg: "#ffffff", muted: "#bebfb0", border: "rgba(220,247,234,0.23)", accent: "#25faa1", alert: "#ff6b6b" },
+			label: "Log app",
+			light: {
+				surface: "oklch(1 0 0)",
+				surface2: "oklch(0.97 0 0)",
+				fg: "oklch(0.145 0 0)",
+				muted: "oklch(0.535 0 0)",
+				border: "oklch(0.922 0 0)",
+				accent: "#006adc",
+				alert: "oklch(0.577 0.245 27.325)",
+			},
+			dark: {
+				surface: "oklch(0.145 0 0)",
+				surface2: "oklch(0.269 0 0)",
+				fg: "oklch(0.985 0 0)",
+				muted: "oklch(0.708 0 0)",
+				border: "oklch(1 0 0 / 10%)",
+				accent: "#3d9bff",
+				alert: "oklch(0.704 0.191 22.216)",
+			},
 			fonts: DOCS_FONTS,
-			extra: { light: { tint: "#dff2ea" }, dark: { tint: "rgba(37,250,161,0.14)" } },
+			radius: 10,
+			extra: { light: { tint: tint("#006adc"), card: "oklch(1 0 0)" }, dark: { tint: tint("#3d9bff"), card: "oklch(0.205 0 0)" } },
 		},
 		{
-			// High-contrast red and blue, for figures that benefit from crisp two-accent separation.
+			// The built-in High-Contrast scheme, for figures that benefit from crisp blue and red separation. Its surfaces
+			// are the app's own white and near-black, so these figures sit on the page like the others.
 			id: "docs-contrast",
-			label: "Docs red and blue",
-			light: { surface: "#ffffff", surface2: "#f5f5f5", fg: "#0a0a0a", muted: "#525252", border: "#d4d4d4", accent: "#1f5fd6", alert: "#d62728" },
-			dark: { surface: "#0a0a0a", surface2: "#141414", fg: "#f5f5f5", muted: "#a0a0a0", border: "#2a2a2a", accent: "#66a3ff", alert: "#ff5a5a" },
+			label: "High-Contrast",
+			light: HIGH_CONTRAST.light,
+			dark: HIGH_CONTRAST.dark,
 			fonts: DOCS_FONTS,
-			extra: { light: { tint: "#e8f0fe" }, dark: { tint: "rgba(102,163,255,0.16)" } },
+			extra: {
+				light: { tint: tint(HIGH_CONTRAST.light.accent), card: HIGH_CONTRAST.light.surface },
+				dark: { tint: tint(HIGH_CONTRAST.dark.accent), card: HIGH_CONTRAST.dark.surface2 },
+			},
 		},
 	],
 	headline: {
@@ -140,7 +171,7 @@ export function profileProblem(profile: PublicationProfile): string | undefined 
 	const all = [...profile.docs, profile.headline];
 	const problem = visualSchemesProblem(all);
 	if (problem) return problem;
-	for (const s of profile.docs) for (const mode of ["light", "dark"] as const) if (!s.extra[mode].tint) return `${s.id}: extra.${mode}.tint is missing`;
+	for (const s of profile.docs) for (const mode of ["light", "dark"] as const) for (const k of ["tint", "card"]) if (!s.extra[mode][k]) return `${s.id}: extra.${mode}.${k} is missing`;
 	for (const s of all)
 		for (const mode of ["light", "dark"] as const)
 			for (const [k, c] of Object.entries(s.extra[mode])) if (!isSafeColor(c)) return `${s.id}: extra.${mode}.${k} is not a color`;
@@ -166,6 +197,7 @@ const docsVars = ({ identity, extra }: Resolved, mode: Mode): string[] => {
 		`--line: ${p.border}`,
 		`--accent: ${p.accent}`,
 		`--tint: ${extra[mode].tint}`,
+		`--card: ${extra[mode].card}`,
 		`--alert: ${p.alert}`,
 		`color-scheme: ${mode}`,
 	];
@@ -181,10 +213,14 @@ const rule = (selector: string, decls: string[]) => `${selector} {\n${decls.map(
 /** The variable blocks scripts/docs/style.css builds on; build-docs.ts puts them ahead of it in docs/index.html. */
 export function docsThemeCss(profile: PublicationProfile = PROFILE): string {
 	const [primary, secondary] = profile.docs.map((s) => resolve(profile, s));
+	// The page's one geometry, and the paper the headline picture is drawn on (light in both modes, like the picture).
+	const page = [`--radius: ${primary.identity.radius}px`, `--paper: ${profile.headline.light.surface}`];
+	// The page's hairline, which a figure's frame keeps when its drawing takes the secondary scheme.
+	const frame = (mode: Mode) => `--frame: ${primary.identity[mode].border}`;
 	const scoped = `[data-scheme="${schemeRankAlias(1)}"]`;
 	return [
-		rule(":root", [...docsVars(primary, "light"), ...fontVars(primary)]),
-		rule(":root.dark", docsVars(primary, "dark")),
+		rule(":root", [...docsVars(primary, "light"), ...fontVars(primary), ...page, frame("light")]),
+		rule(":root.dark", [...docsVars(primary, "dark"), frame("dark")]),
 		rule(scoped, [...docsVars(secondary, "light"), ...fontVars(secondary)]),
 		rule(`:root.dark ${scoped}`, docsVars(secondary, "dark")),
 	].join("");
