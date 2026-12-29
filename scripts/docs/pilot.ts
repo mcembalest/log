@@ -5,8 +5,8 @@
 //     #system-map; the #architecture viewpoints draw the canonical graphs for their subject (TEACH_FIGURES).
 //   - Code Mode circuits: synthetic scripts and synthetic calls (CIRCUITS), parsed by the real web/src/lib/js-dataflow.ts,
 //     laid out by dataflow-layout.ts, their multiplicity marks from circuit-geometry.ts (#73's grammar), in
-//     circuit-styles.css's classes (ink, --accent for model calls, --alert for writes and gates). docs/codemode-map.svg
-//     (README.md) is CODEMODE_FIXTURE's circuit as a standalone SVG with its own light and dark tokens.
+//     circuit-styles.css's classes (ink, --accent for model calls, --alert for writes and gates). codemode-map.ts
+//     draws docs/codemode-map.svg (README.md) from scripts of its own.
 // Each figure is inline SVG plus a <details> text alternative (names, lines, evidence pins), and a ladder for narrow
 // frames, so no word is under 11px at 320px and nothing scrolls sideways. The docs never chain words with middots: a
 // source's " · " list (a graph name, a SQL plan label) is drawn with commas (noMiddot). Deterministic: no clock, no
@@ -28,10 +28,12 @@ import {
 } from "../../web/src/components/teach/scene.ts";
 import { buildJsDataflow, type DataflowNode, type JsDataflowGraph } from "../../web/src/lib/js-dataflow.ts";
 import { layoutCircuit, nodeDepthVariant, renderedMultiplicity, type CircuitLayout } from "../../web/src/lib/dataflow-layout.ts";
-import { boundaryShape, laneLabels, measurePlan, multiplicityGeometry, SQL_DIMS, SYS1_DIMS, sys1HeadGrid, TRAP_INSET, trapezoidPath } from "../../web/src/lib/circuit-geometry.ts";
+import { boundaryShape, laneLabels, multiplicityGeometry, SQL_DIMS, SYS1_DIMS, TRAP_INSET, trapezoidPath } from "../../web/src/lib/circuit-geometry.ts";
 import { multiplicityTag } from "../../web/src/lib/js-dataflow-runtime.ts";
 import type { CodemodeCall, Sys1Fanout } from "../../web/src/lib/js-dataflow-types.ts";
 import type { SqlPlan, SqlPlanNode } from "../../web/src/lib/sql-plan.ts";
+import { codemodeMapProblems, drawCodemodeMap } from "./codemode-map.ts";
+import { placeSqlPlan, placeSys1Heads, role } from "./placement.ts";
 import { standaloneTokens } from "./theme.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
@@ -297,17 +299,6 @@ export function circuitGraph(spec: CircuitSpec): { g: JsDataflowGraph; L: Circui
 export const codemodeGraph = () => circuitGraph(CIRCUITS.pilot);
 
 const FONT = 13;
-const role = (n: DataflowNode): string => {
-	if (n.kind === "tool") {
-		const eff = n.call?.effect;
-		if (n.call?.sys1Fanout || /classify/i.test(n.toolName ?? "")) return "sys1";
-		if (/llm_query|complete/i.test(n.toolName ?? "")) return "sys2";
-		return eff === "write" ? "write" : eff === "model" ? "model" : "structure";
-	}
-	if (n.kind === "gate" || n.opClass === "chow") return "gate";
-	if (n.kind === "loop") return "loop";
-	return "structure";
-};
 const effectOf = (n: DataflowNode) => (n.kind === "tool" ? (n.call?.effect ?? (role(n) === "write" ? "write" : "read")) : "pure");
 const title = (n: DataflowNode) => noMiddot(n.kind === "tool" ? (n.toolName ?? n.opLabel) : n.opLabel);
 // A call that didn't finish (a replay's interrupted write): its status, drawn under its name and in the list.
@@ -427,51 +418,18 @@ function nodeSvg(p: CircuitLayout["placedNodes"][number], loopHasEnclosure: bool
 
 // Nested SQL relational-algebra operator DAG inside a sql compound node, using circuit-geometry.ts's SQL_DIMS + measurePlan.
 function sqlBodySvg(plan: SqlPlan, x: number, y: number, w: number, label: string): string[] {
-	const { SQL_HEADER_H, OP_H, LAYER_GAP, SIBLING_GAP, PAD_X, PAD_TOP, MIN_LEAF_W, MAX_NODE_W } = SQL_DIMS;
-	const { maxDepth, minInnerW, reqW } = measurePlan(plan.root);
-	const innerW = Math.max(minInnerW, w - PAD_X * 2);
-	const startX = x + (w - innerW) / 2;
-	const startY = y + SQL_HEADER_H + PAD_TOP;
-	const placed: { node: SqlPlanNode; x: number; y: number; w: number; h: number }[] = [];
-	const byNode = new Map<SqlPlanNode, (typeof placed)[number]>();
-	const place = (op: SqlPlanNode, slotL: number, slotR: number, layer: number) => {
-		const slotW = slotR - slotL;
-		const desiredW = op.children.length > 1 ? Math.min(MAX_NODE_W, Math.max(MIN_LEAF_W, slotW * 0.68)) : Math.min(MAX_NODE_W, Math.max(MIN_LEAF_W, slotW));
-		const ow = Math.min(slotW, desiredW);
-		const p = { node: op, x: (slotL + slotR - ow) / 2, y: startY + layer * (OP_H + LAYER_GAP), w: ow, h: OP_H };
-		placed.push(p);
-		byNode.set(op, p);
-		if (op.children.length) {
-			const avail = Math.max(0, slotW - SIBLING_GAP * (op.children.length - 1));
-			const sumReq = op.children.reduce((s, c) => s + (reqW.get(c) ?? MIN_LEAF_W), 0);
-			const extra = Math.max(0, avail - sumReq);
-			let curL = slotL;
-			for (const c of op.children) {
-				const cw = sumReq > 0 ? (reqW.get(c) ?? MIN_LEAF_W) + extra * ((reqW.get(c) ?? MIN_LEAF_W) / sumReq) : avail / op.children.length;
-				place(c, curL, curL + cw, Math.max(0, layer - 1));
-				curL += cw + SIBLING_GAP;
-			}
-		}
-	};
-	place(plan.root, startX, startX + innerW, maxDepth);
+	const { SQL_HEADER_H } = SQL_DIMS;
+	const { ops, wires } = placeSqlPlan(plan, x, y, w);
 	const out: string[] = [
 		`<text x="${n2(x + 12)}" y="${n2(y + 21)}" font-size="${FONT}" class="cx-f-ink" font-weight="600">${esc(label)}</text>`,
 		`<text x="${n2(x + w - 12)}" y="${n2(y + 21)}" font-size="${FONT}" text-anchor="end" class="cx-f-muted cx-mono">${esc(plan.engine)}</text>`,
 		`<line x1="${n2(x + 8)}" y1="${n2(y + SQL_HEADER_H)}" x2="${n2(x + w - 8)}" y2="${n2(y + SQL_HEADER_H)}" class="cx-s-border" stroke-width="1"/>`,
 	];
-	for (const p of placed) {
-		p.node.children.forEach((kid, idx) => {
-			const kp = byNode.get(kid);
-			if (!kp) return;
-			const x1 = kp.x + kp.w / 2;
-			const y1 = kp.y + kp.h;
-			const x2 = p.x + p.w * (p.node.children.length === 1 ? 0.5 : (idx + 0.65) / (p.node.children.length + 0.3));
-			const y2 = p.y;
-			const dy = Math.max(6, (y2 - y1) * 0.55);
-			out.push(`<path d="M${n2(x1)} ${n2(y1)}C${n2(x1)} ${n2(y1 + dy)} ${n2(x2)} ${n2(y2 - dy)} ${n2(x2)} ${n2(y2)}" class="cx-wire" data-role="structure" fill="none" stroke-width="1.2"/>`);
-		});
+	for (const { x1, y1, x2, y2 } of wires) {
+		const dy = Math.max(6, (y2 - y1) * 0.55);
+		out.push(`<path d="M${n2(x1)} ${n2(y1)}C${n2(x1)} ${n2(y1 + dy)} ${n2(x2)} ${n2(y2 - dy)} ${n2(x2)} ${n2(y2)}" class="cx-wire" data-role="structure" fill="none" stroke-width="1.2"/>`);
 	}
-	for (const p of placed) {
+	for (const p of ops) {
 		const dash = p.node.op === "filter" ? ' stroke-dasharray="3 2"' : p.node.op === "sort" || p.node.op === "limit" ? ' stroke-dasharray="1.5 2"' : "";
 		const txt = `${p.node.sym} ${noMiddot(p.node.label)}`;
 		out.push(`<rect x="${n2(p.x)}" y="${n2(p.y)}" width="${n2(p.w)}" height="${n2(p.h)}" rx="6" class="cx-f-surface cx-s-role" stroke-width="1"${dash}/>`);
@@ -482,25 +440,15 @@ function sqlBodySvg(plan: SqlPlan, x: number, y: number, w: number, label: strin
 
 // Nested System One parallel question heads inside a models.classify compound node, using circuit-geometry.ts's SYS1_DIMS + sys1HeadGrid.
 function sys1BodySvg(fan: Sys1Fanout, x: number, y: number, w: number, h: number, label: string, tag: string): string[] {
-	const { HEADER_H, FAN_H, HEAD_H, ROW_GAP, COL_GAP } = SYS1_DIMS;
-	const nHeads = Math.max(1, fan.heads.length);
-	const { cols, cellW } = sys1HeadGrid(nHeads, w);
-	const cx = x + w / 2;
-	const gridTop = y + HEADER_H + FAN_H;
-	const busTopY = y + HEADER_H + 2;
-	const busBotY = y + h - 8;
+	const { HEADER_H, HEAD_H } = SYS1_DIMS;
+	const { cx, busTopY, busBotY, fanH: FAN_H, heads } = placeSys1Heads(fan.heads.length, x, y, w, h);
 	const out: string[] = [
 		`<text x="${n2(x + 12)}" y="${n2(y + 21)}" font-size="${FONT}" class="cx-f-ink" font-weight="600">${esc(label)}</text>`,
 		`<text x="${n2(x + w - 12)}" y="${n2(y + 21)}" font-size="${FONT}" text-anchor="end" class="cx-f-muted cx-mono">${esc(`Sys1 ${tag}`.trim())}</text>`,
 		`<line x1="${n2(x + 8)}" y1="${n2(y + HEADER_H)}" x2="${n2(x + w - 8)}" y2="${n2(y + HEADER_H)}" class="cx-s-border" stroke-width="1"/>`,
 	];
 	fan.heads.forEach((hd, idx) => {
-		const r = Math.floor(idx / cols);
-		const c = idx % cols;
-		const rowItems = Math.min(cols, nHeads - r * cols);
-		const rowW = rowItems * cellW + (rowItems - 1) * COL_GAP;
-		const hx = cx - rowW / 2 + c * (cellW + COL_GAP);
-		const hy = gridTop + r * (HEAD_H + ROW_GAP);
+		const { x: hx, y: hy, w: cellW } = heads[idx];
 		const hcx = hx + cellW / 2;
 		out.push(`<path d="M${n2(cx)} ${n2(busTopY)}C${n2(cx)} ${n2(busTopY + FAN_H * 0.55)} ${n2(hcx)} ${n2(hy - FAN_H * 0.45)} ${n2(hcx)} ${n2(hy)}" class="cx-wire" data-role="model" fill="none" stroke-width="1.15"/>`);
 		out.push(`<path d="M${n2(hcx)} ${n2(hy + HEAD_H)}C${n2(hcx)} ${n2(hy + HEAD_H + FAN_H * 0.5)} ${n2(cx)} ${n2(busBotY - FAN_H * 0.45)} ${n2(cx)} ${n2(busBotY)}" class="cx-wire" data-role="model" fill="none" stroke-width="1.15"/>`);
@@ -512,9 +460,7 @@ function sys1BodySvg(fan: Sys1Fanout, x: number, y: number, w: number, h: number
 	return out;
 }
 
-export type CircuitSvgOptions = { label: string; standalone?: string };
-// standalone: the circuit as a file of its own (docs/codemode-map.svg), with this stylesheet inlined and a frame round
-// the script, the context it runs outside of.
+export type CircuitSvgOptions = { label: string };
 export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix: string, opts: CircuitSvgOptions): { svg: string; vbW: number; minFont: number } {
 	const id = safeId(idPrefix);
 	const xs: number[] = [];
@@ -524,7 +470,7 @@ export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix:
 	for (const wr of L.wires) for (const [px, py] of pathPoints(wr.d)) xs.push(px), ys.push(py);
 	ys.push(L.retY + 18);
 	const x0 = Math.floor(Math.min(...xs) - 14);
-	const y0 = Math.floor(Math.min(...ys) - (opts.standalone ? 30 : 22));
+	const y0 = Math.floor(Math.min(...ys) - 22);
 	const vbW = Math.ceil(Math.max(...xs) + 14 - x0);
 	const vbH = Math.ceil(Math.max(...ys) + 10 - y0);
 	const loopIds = new Set(L.placedLoops.map((lp) => lp.loopNode.id));
@@ -532,16 +478,11 @@ export function renderCircuitSvg(g: JsDataflowGraph, L: CircuitLayout, idPrefix:
 	const out: string[] = [];
 	// Inline, a circuit is drawn at most a little over its own size (a three-node script isn't blown up to the column),
 	// never under its legible width (verifyFigures checks).
-	const size = opts.standalone ? ` width="${vbW}" height="${vbH}"` : ` style="max-width: ${Math.round(vbW * 1.2)}px"`;
+	const size = ` style="max-width: ${Math.round(vbW * 1.2)}px"`;
 	out.push(
 		`<svg xmlns="http://www.w3.org/2000/svg" id="${id}" class="log-circuit fig-circuit" viewBox="${x0} ${y0} ${vbW} ${vbH}"${size} role="img" aria-labelledby="${id}-title" data-vbw="${vbW}" data-min-font="${FONT}" data-legible-px="${legibleWidth(vbW, FONT)}">`,
 		`<title id="${id}-title">${esc(`Code Mode circuit of a ${opts.label}: ${g.nodes.length} nodes and ${new Set(L.wires.map((w) => w.id.split("~")[0])).size} wires, parsed by js-dataflow.ts and laid out by dataflow-layout.ts`)}</title>`,
 	);
-	if (opts.standalone) {
-		out.push(`<style>${opts.standalone}</style>`, `<rect x="${x0}" y="${y0}" width="${vbW}" height="${vbH}" rx="12" class="cx-f-surface cx-s-border" stroke-width="1"/>`);
-		out.push(`<rect x="${n2(x0 + 4)}" y="${n2(y0 + 24)}" width="${n2(vbW - 8)}" height="${n2(L.retY - y0 - 32)}" rx="10" class="cx-f-none cx-s-muted" stroke-width="1" stroke-dasharray="6 5" data-boundary="context"/>`);
-		out.push(`<text x="${n2(x0 + vbW - 10)}" y="${n2(y0 + 17)}" font-size="${FONT}" text-anchor="end" class="cx-f-muted cx-mono">outside the thread’s context</text>`);
-	}
 	for (const lp of L.placedLoops)
 		out.push(
 			`<g data-loop="${esc(lp.loopNode.id)}" data-role="loop" data-multiplicity="sequential"><rect x="${n2(lp.x)}" y="${n2(lp.y)}" width="${n2(lp.w)}" height="${n2(lp.h)}" rx="10" class="cx-f-none cx-s-role" stroke-width="1" stroke-dasharray="5 4"/></g>`,
@@ -612,20 +553,14 @@ export function circuitFigure(figId: string, spec: CircuitSpec, repo: string, sc
 
 export const codemodeFigure = (repo: string, scheme?: FigureScheme) => circuitFigure("pilot-codemode", CIRCUITS.pilot, repo, scheme);
 
-// docs/codemode-map.svg: README.md's Code Mode picture, CODEMODE_FIXTURE's circuit drawn exactly as the docs draw it,
-// standalone. circuit-styles.css itself is inlined, under the docs' primary green light/dark tokens
-// (an <img> SVG sees prefers-color-scheme, not the page's classes).
-const STANDALONE_TOKENS =
-	standaloneTokens() +
-	`.fig-halo{stroke:var(--circuit-surface);stroke-width:4;stroke-linejoin:round;paint-order:stroke}`;
-
-export function codemodeMapSvg(): string {
-	const { g, L } = codemodeGraph();
+// docs/codemode-map.svg: README.md's second picture (codemode-map.ts), with circuit-styles.css inlined under the headline
+// diagram's colors.
+export function codemodeMapSvg(headline: string): string {
 	const css = readFileSync(join(ROOT, "web/src/components/circuit-styles.css"), "utf8")
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/\n\s*\n+/g, "\n")
 		.trim();
-	return renderCircuitSvg(g, L, "codemode-map", { label: CIRCUITS.pilot.label, standalone: `${css}\n${STANDALONE_TOKENS}` }).svg + "\n";
+	return drawCodemodeMap(headline, `${css}\n${standaloneTokens()}`);
 }
 
 // ---- Verification (build-docs.ts --check) ----
@@ -671,8 +606,8 @@ export type FigurePlan = { teach: readonly { id: string; graph: string }[]; circ
 // What --check proves about the figures, from the built HTML: every planned figure there once, every node of its canonical
 // graph or parsed script drawn and listed, every typed evidence pin shown, every line's glyph true to the edge (— for a
 // plain home, ↔ both ways, → a flow), each script's claimed tools, primitives and effects drawn, no figure that
-// isn't planned, the font floor kept, and docs/codemode-map.svg standalone and self-styled.
-export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, mapSvg: string): string[] {
+// isn't planned, the font floor kept, and docs/codemode-map.svg true to its scripts and to the headline it enlarges.
+export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, mapSvg: string, headline: string): string[] {
 	const errors: string[] = [];
 	if (!/@media \(max-width: 760px\) \{\s*\.wrap \{\s*width: 91%;/.test(styleCss)) errors.push("style.css no longer makes .wrap 91% wide under 760px: update frameAt in scripts/docs/pilot.ts");
 	if (!/figure \{[^}]*border: 1px solid/.test(styleCss)) errors.push("style.css figure border is no longer 1px: update frameAt in scripts/docs/pilot.ts");
@@ -761,13 +696,6 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 	const floors = fontFloor(html);
 	for (const f of floors) if (f.px < FONT_FLOOR_PX - 1e-9) errors.push(`${f.svg}: smallest word ${f.px.toFixed(2)}px in a ${f.shownAt}px frame at ${NARROW_VIEWPORT}px (floor ${FONT_FLOOR_PX}px)`);
 	if (floors.length !== 2 * planned.length) errors.push(`figures: expected ${2 * planned.length} svgs with sized words, found ${floors.length}`);
-	// docs/codemode-map.svg: a file of its own that renders on GitHub in light and dark, from the same circuit.
-	if (!mapSvg.startsWith('<svg xmlns="http://www.w3.org/2000/svg"')) errors.push("docs/codemode-map.svg: not a standalone svg with xmlns");
-	if (!mapSvg.includes("prefers-color-scheme: dark")) errors.push("docs/codemode-map.svg: no dark scheme");
-	if (!/ width="\d+" height="\d+"/.test(mapSvg)) errors.push("docs/codemode-map.svg: no intrinsic size");
-	if (!mapSvg.includes('data-boundary="context"') || !mapSvg.includes("outside the thread’s context")) errors.push("docs/codemode-map.svg: the context boundary isn't drawn");
-	const mapNodes = new Set(attrAll(mapSvg, "data-node"));
-	for (const n of codemodeGraph().g.nodes) if (!mapNodes.has(n.id)) errors.push(`docs/codemode-map.svg: node ${n.id} not drawn`);
-	if (/\s·\s/.test(mapSvg)) errors.push("docs/codemode-map.svg: a middot chain");
+	errors.push(...codemodeMapProblems(mapSvg, headline));
 	return errors;
 }

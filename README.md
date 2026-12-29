@@ -12,7 +12,7 @@ Rooms which can contain artifacts (each of which has a durable thread) and the r
 
 Codemode makes code a connective tissue between an agent's thoughts, a wonderful design upgrade over the context-heavy 'tool usage' paradigm in agent design.
 
-![Code Mode: thread model sends JavaScript into a sandbox; tool calls run outside thread context and return a compact summary](docs/codemode-map.svg)
+![A closer look at one moment in Main chat, opened out of the diagram above: someone asks why refunds are up this month, and the assistant works through five short scripts, each beside its circuit, from one database query to files read in parallel, photos classified with only the unsure few escalated, a recursive call with circuits inside circuits, and a final check that joins the findings; each returns one small result to the thread, and the last reply is the answer](docs/codemode-map.svg)
 
 - [Documentation](https://mcembalest.github.io/log/)
 - [System design](docs/Log.md)

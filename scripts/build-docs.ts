@@ -700,9 +700,9 @@ function proseProvenance(text: string, passages: readonly CanonicalPassage[] = C
 }
 
 const html = buildHtml().replace(/[ \t]+$/gm, "");
-const mapSvg = codemodeMapSvg();
 const llms = renderLlms(read("README.md"));
 const threadMapSvg = headlineSvg();
+const mapSvg = codemodeMapSvg(threadMapSvg);
 // Keep deep links valid as the schema, modules and guide content change.
 const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
 const targets = new Set<string>();
@@ -851,7 +851,7 @@ if (check || preview) {
 	const again = buildHtml().replace(/[ \t]+$/gm, "");
 	const problems = [
 		...(sha(again) === sha(html) ? [] : ["docs/index.html: two builds differ (a clock, randomness or a private read crept in)"]),
-		...(codemodeMapSvg() === mapSvg ? [] : ["docs/codemode-map.svg: two builds differ"]),
+		...(codemodeMapSvg(headlineSvg()) === mapSvg ? [] : ["docs/codemode-map.svg: two builds differ"]),
 		...(headlineSvg() === threadMapSvg ? [] : [`${HEADLINE}: two builds differ`]),
 		...(outputs.map((o) => relative(ROOT, o.path)).sort().join() === [...GENERATED_DOCS].sort().join() ? [] : ["scripts/docs/inputs.ts: GENERATED_DOCS must list every file this build writes"]),
 		...llmsProblems(llms, (file) => (existsSync(join(ROOT, file)) ? read(file) : undefined)),
@@ -863,7 +863,7 @@ if (check || preview) {
 		...systemMapProblems(),
 		...middotProblems(),
 		...verifyCapabilities(ROOT),
-		...verifyFigures(html, docsCss(), { teach: TEACH_FIGURES, circuits: CIRCUIT_FIGS }, mapSvg),
+		...verifyFigures(html, docsCss(), { teach: TEACH_FIGURES, circuits: CIRCUIT_FIGS }, mapSvg, threadMapSvg),
 	];
 	for (const p of problems) console.error(`docs check: ${p}`);
 	if (problems.length) process.exitCode = 1;
