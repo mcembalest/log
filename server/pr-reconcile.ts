@@ -570,7 +570,8 @@ export const deliverPendingPrIntents = async (
 
 export interface PrReconciler {
 	drainPending: () => Promise<{ delivered: number; pending: number; failed: number }>;
-	onJobDone: (job: JobPrReceipt) => Promise<{ changed: boolean; actions: PrAction[] }>;
+	/** `quiet`: the sender asked for no wake. The Todo still records the PR, but this receipt itself notifies nobody. */
+	onJobDone: (job: JobPrReceipt, opts?: { quiet?: boolean }) => Promise<{ changed: boolean; actions: PrAction[] }>;
 	reconcile: (opts?: { includeGithub?: boolean; forceGithub?: boolean; repos?: readonly string[]; observations?: readonly PrObservation[] }) => Promise<{ changed: boolean; actions: PrAction[] }>;
 }
 
@@ -605,7 +606,10 @@ export const createPrReconciler = ({
 
 	const MAX_CAS_ATTEMPTS = 4;
 
-	const applyAndDeliver = async (observations: readonly PrObservation[]): Promise<{ changed: boolean; actions: PrAction[] }> => {
+	const applyAndDeliver = async (observations: readonly PrObservation[], quiet = false): Promise<{ changed: boolean; actions: PrAction[] }> => {
+		// Quiet covers only the PRs observed here. An overdue escalation, or another PR's news, still goes out.
+		const observed = new Set(observations.map((o) => prKey(normalizeRepo(o.repo), o.number)));
+		const silent = (a: PrAction) => quiet && a.kind !== "overdue" && observed.has(prKey(a.repo, a.number));
 		const t = now();
 		// Resolve any leftover prepared intents from an earlier crash before reconciling new transitions.
 		await reconcilePreparedPrIntents(store, rootId, readTodos);
@@ -690,7 +694,9 @@ export const createPrReconciler = ({
 					const eventId = prIntentEventId(a);
 					committedLinkedIds.add(eventId);
 					await retryBusy(() => store.promote(PR_INTENT_LISTENER_ID, eventId));
-				} else {
+					if (silent(a)) await retryBusy(() => store.confirm(PR_INTENT_LISTENER_ID, eventId));
+				} else if (!silent(a)) {
+					// A silent one isn't staged, so the periodic GitHub check can still raise an unowned PR.
 					unlinkedActions.push(a);
 				}
 			}
@@ -716,7 +722,7 @@ export const createPrReconciler = ({
 		return deliverPendingPrIntents(store, rootId, deliver, log);
 	};
 
-	const onJobDone = async (job: JobPrReceipt): Promise<{ changed: boolean; actions: PrAction[] }> => {
+	const onJobDone = async (job: JobPrReceipt, { quiet = false }: { quiet?: boolean } = {}): Promise<{ changed: boolean; actions: PrAction[] }> => {
 		if (job.outcome && job.outcome !== "DONE") return { changed: false, actions: [] };
 		const fallbackSlug = await repoSlugOf(job.repo);
 		const hints = parsePrHintsFromJob(job, fallbackSlug);
@@ -747,7 +753,7 @@ export const createPrReconciler = ({
 			}
 		}
 		if (!obs.length) return { changed: false, actions: [] };
-		return applyAndDeliver(obs);
+		return applyAndDeliver(obs, quiet);
 	};
 
 	const reconcile: PrReconciler["reconcile"] = async ({

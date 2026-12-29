@@ -2642,13 +2642,13 @@ bun server/config.ts apply my.json</code></pre></div>
  <a class="next" href="#module-reference">Module reference<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="module-reference" data-file="scripts/build-docs.ts" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Module reference</h1>
- <p class="lead">132 modules in 8 subsystems</p>
- <div class="links"><a href="#mod-server">Server &amp; Config<span>37 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>23 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>18 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>11 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
+ <p class="lead">134 modules in 8 subsystems</p>
+ <div class="links"><a href="#mod-server">Server &amp; Config<span>38 modules in <code>server/</code></span></a><a href="#mod-harness">Harness &amp; Models<span>23 modules in <code>harness/</code></span></a><a href="#mod-workers">Workers &amp; Containment<span>19 modules in <code>workers/</code></span></a><a href="#mod-artifacts">Artifacts &amp; Rooms<span>7 modules in <code>artifacts/</code></span></a><a href="#mod-memory">Memory &amp; Standing<span>7 modules in <code>memory/</code></span></a><a href="#mod-todos">Todos &amp; Gates<span>11 modules in <code>todos/</code></span></a><a href="#mod-usage">Usage &amp; Telemetry<span>23 modules in <code>usage/</code></span></a><a href="#mod-explorer">Explorer &amp; Topos<span>6 modules in <code>explorer/</code></span></a></div>
  <footer><a href="#cfg-organs"><svg class="icon icon-arrow-left" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>Organ threads</a>
  <a class="next" href="#mod-server">Server &amp; Config<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="mod-server" data-file="server" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Server &amp; Config</h1>
- <p class="lead">37 modules in <code>server/</code></p><article>
+ <p class="lead">38 modules in <code>server/</code></p><article>
   <h2 id="server/activity.ts"><a href="#server/activity.ts">server/activity.ts</a></h2>
   <p>Global activity control: declarative room/thread muting (<code>activity.mutedRooms</code>, <code>activity.mutedThreads</code> in
 server/config.ts) plus the unified hierarchical snapshot of every scheduled watcher, plugin and nightly job.
@@ -2800,6 +2800,17 @@ synthetic-only disposable-bearer canary mode with per-principal TTL and instant 
   <details><summary>Exports (16)</summary><code>SYNTHETIC_CANARY_ENV</code> <code>SYNTHETIC_CANARY_ACK</code> <code>canaryPrincipalSchema</code> <code>CanaryPrincipal</code> <code>canaryStateSchema</code> <code>CanaryState</code> <code>edgeConfig</code> <code>EdgeConfig</code> <code>readPrivateJson</code> <code>writePrivateJsonAtomic</code> <code>loadEdgeConfig</code> <code>loadCanaryState</code> <code>hasActiveCanaryPrincipal</code> <code>revokeCanaryPrincipals</code> <code>EdgeOptions</code> <code>mcpEdge</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/server/mcp-edge.ts">View source</a></article>
 <article>
+  <h2 id="server/mcp-jobs.ts"><a href="#server/mcp-jobs.ts">server/mcp-jobs.ts</a></h2>
+  <p>Direct worker jobs over MCP: job_submit admits one agent job, job_receipt reads one. No thread turn to
+start one, and none when it ends unless the caller asked (notify).</p><p>Nothing here schedules or launches. startRun (workers/runner.ts) checks the host, the model's sign-in and who pays,
+and registers the job in log.sqlite's runs; the runner's own admission starts it when its upstream jobs, memory, disk
+and quota allow. A crash after the receipt loses nothing: the server's sweep starts any job still waiting.</p><p>Off unless the host's owner adds <code>jobs</code> to a principal-admin entry in mcp-grants.json (grants_set can't):
+  &quot;jobs&quot;: { &quot;workspaces&quot;: { &quot;log&quot;: &quot;/path/to/repo&quot; }, &quot;accounts&quot;: [&quot;ap&quot;], &quot;maxActive&quot;: 2 }
+The caller names a workspace, never a path; states the model and who pays, so nothing falls back in silence; and
+gives instructions for a contained agent, never a command.</p>
+  <details><summary>Exports (13)</summary><code>jobsGrant</code> <code>JobsGrant</code> <code>jobSubmit</code> <code>JobSubmit</code> <code>jobReceiptInput</code> <code>redact</code> <code>jobKey</code> <code>JobState</code> <code>receiptOf</code> <code>JobReceipt</code> <code>JobContext</code> <code>submitJob</code> <code>readReceipt</code></details>
+  <a class="source ext" href="https://github.com/mcembalest/log/blob/main/server/mcp-jobs.ts">View source</a></article>
+<article>
   <h2 id="server/mesh-stream.ts"><a href="#server/mesh-stream.ts">server/mesh-stream.ts</a></h2>
   <p>Live Mesh intranet stream: GET /api/mesh/snapshot and GET /api/mesh/stream (SSE).
 Read-only view over log.sqlite + public grant metadata (client names &amp; thread ids only; never tokens or hashes)
@@ -2926,7 +2937,7 @@ moves here: jobs-store writes each record through to its row (record: the whole 
   place: &quot;container&quot; | &quot;mac&quot;; checks: JSON list of the commits it landed or named; parent: the run it continued or
   replaced. Every attempt stays a row, failed and replaced too: the archive a self-improving loop samples from
   (Darwin Gödel Machine, arXiv 2505.22,954, main 12-07). Nothing prunes it.</p>
-  <details><summary>Exports (17)</summary><code>putJobRun</code> <code>readRun</code> <code>listRuns</code> <code>registerWaiting</code> <code>waitingRuns</code> <code>claimWaiting</code> <code>markRunStale</code> <code>supersedeLane</code> <code>runStaleState</code> <code>claimPublish</code> <code>findValidatedCheckpoints</code> <code>ACTIVE_RUN_WHERE</code> <code>QueuedRunSteer</code> <code>queueRunSteer</code> <code>peekRunSteers</code> <code>takeRunSteers</code> <code>unsettledRuns</code></details>
+  <details><summary>Exports (19)</summary><code>putJobRun</code> <code>readRun</code> <code>listRuns</code> <code>AdmitGuard</code> <code>findKeyedRun</code> <code>registerWaiting</code> <code>waitingRuns</code> <code>claimWaiting</code> <code>markRunStale</code> <code>supersedeLane</code> <code>runStaleState</code> <code>claimPublish</code> <code>findValidatedCheckpoints</code> <code>ACTIVE_RUN_WHERE</code> <code>QueuedRunSteer</code> <code>queueRunSteer</code> <code>peekRunSteers</code> <code>takeRunSteers</code> <code>unsettledRuns</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/server/runs.ts">View source</a></article>
 <article>
   <h2 id="server/secrets.ts"><a href="#server/secrets.ts">server/secrets.ts</a></h2>
@@ -3232,7 +3243,7 @@ taking the sender's word. Kinds: commit:&lt;hash&gt;[@&lt;repo dir&gt;], entry:&
 A codemode script or tool can call <code>await_signal({ kind, id, timeoutMs })</code> to durably park its task (releasing
 the QuickJS sandbox and surviving server restarts) until a todo gate decision, a worker job settlement, or a
 custom signal arrives via <code>deliverGate</code> / <code>deliverJob</code> / <code>deliverCustom</code> or POST /api/signal.</p>
-  <details><summary>Exports (11)</summary><code>SignalKind</code> <code>GateDecisionPayload</code> <code>JobSettledPayload</code> <code>CustomSignalPayload</code> <code>SignalWaiter</code> <code>GateDecision</code> <code>JobSettled</code> <code>CustomSignal</code> <code>SignalHarness</code> <code>SignalBrokerOptions</code> <code>createSignalBroker</code></details>
+  <details><summary>Exports (12)</summary><code>SignalKind</code> <code>GateDecisionPayload</code> <code>JobSettledPayload</code> <code>CustomSignalPayload</code> <code>SignalWaiter</code> <code>SignalDelivery</code> <code>GateDecision</code> <code>JobSettled</code> <code>CustomSignal</code> <code>SignalHarness</code> <code>SignalBrokerOptions</code> <code>createSignalBroker</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/harness/signals.ts">View source</a></article>
 <article>
   <h2 id="harness/sql.ts"><a href="#harness/sql.ts">harness/sql.ts</a></h2>
@@ -3276,7 +3287,7 @@ The config's threads.trim turns it off.</p>
  <a class="next" href="#mod-workers">Workers &amp; Containment<svg class="icon icon-arrow-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></a></footer></section>
 <section id="mod-workers" data-file="workers" hidden>
  <div class="eyebrow">Modules</div><h1 tabindex="-1">Workers &amp; Containment</h1>
- <p class="lead">18 modules in <code>workers/</code></p><article>
+ <p class="lead">19 modules in <code>workers/</code></p><article>
   <h2 id="workers/capacity.ts"><a href="#workers/capacity.ts">workers/capacity.ts</a></h2>
   <p>A budget is advisory. The shared CPU slot itself is enforced by claimWaiting.
 Admission pressure also accounts for free memory, disk space, and local provider quota state.
@@ -3284,6 +3295,18 @@ Floors and the quota ceiling come from server/config.ts (workers.*); explicit op
 Disk is also sensed as a trend (burn rate and time to exhaustion) so callers can see trouble coming; it never blocks.</p>
   <details><summary>Exports (15)</summary><code>QuotaPressureEntry</code> <code>HostCapacity</code> <code>CapacityOptions</code> <code>DiskTrend</code> <code>maxQuotaUtil</code> <code>sampleDisk</code> <code>resetDiskSamples</code> <code>readQuotaPressure</code> <code>threadBudget</code> <code>hostCapacity</code> <code>providerOfJob</code> <code>admissionBlockers</code> <code>computeCommand</code> <code>workerPath</code> <code>shellEnvironment</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/workers/capacity.ts">View source</a></article>
+<article>
+  <h2 id="workers/job-notify.ts"><a href="#workers/job-notify.ts">workers/job-notify.ts</a></h2>
+  <p>How a settled job reaches its owner. The sender picks it per job (RunRecord.notify), never a classifier:
+  &quot;wake&quot;    (default): the owner thread gets an EVENT and runs a turn. Without an owner, Workers or main does.
+  &quot;passive&quot; nobody's model runs, however the job ended. The record (jobs/&lt;id&gt;.json) and a blackboard receipt say so,
+            and the receipt marks an end that needs attention. The sender has to look.
+  &quot;waiter&quot;  a parked await_signal({kind:&quot;job&quot;}) is the notice; wake the owner only if it had none parked.
+Every path signals the job's parked waiters. When the owner's own waiter took the news its script resumes, so it gets
+no second turn, whatever the intent. Another thread's waiter doesn't count for an owner.</p><p>A retry of the same settle (the sweep retries until this succeeds) reuses the receipt, or the wake's requestId. One
+gap: a crash after the waiter resumed but before its receipt was written ends in a wake. Twice is better than never.</p>
+  <details><summary>Exports (8)</summary><code>JobNotify</code> <code>JOB_NOTIFY</code> <code>parseNotify</code> <code>JobNoticeJob</code> <code>planJobNotice</code> <code>recordJobReceipt</code> <code>JobNoticeDeps</code> <code>noticeJob</code></details>
+  <a class="source ext" href="https://github.com/mcembalest/log/blob/main/workers/job-notify.ts">View source</a></article>
 <article>
   <h2 id="workers/jobs-lifecycle.ts"><a href="#workers/jobs-lifecycle.ts">workers/jobs-lifecycle.ts</a></h2>
   <p>Containers, a job's residue, browsers it started, job-end cleanup, tidy, the Job trailer and /api/why (see the head of jobs-store.ts).</p>
@@ -3442,7 +3465,7 @@ exit code.</p><p>  startRun   writes the record (&lt;home&gt;/jobs/ID.json, and 
   execRun    is that window's program: it runs Claude or a command, prints readable lines, and settles the record.
   sweepRuns  is the server's part: it tells the thread that set a job how it ended, and closes a job whose process died.</p><p>A job settles DONE, VERIFIED, FAILED, stopped, or &quot;asking&quot;: its last line was ASK:, the record stays open, and
 replyRun resumes the same conversation with the answer.</p>
-  <details><summary>Exports (33)</summary><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>PI_MODELS_JSON</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>currentHostId</code> <code>assertPinnedHost</code> <code>makeRunId</code> <code>extractVerdict</code> <code>DepCheck</code> <code>depState</code> <code>launchCommand</code> <code>waitingReason</code> <code>kickDependents</code> <code>Osc7501State</code> <code>Osc7501Options</code> <code>formatOsc7501</code> <code>execRun</code> <code>hasKey</code> <code>startRun</code> <code>replyRun</code> <code>openRun</code> <code>CLAUDE_OPEN_SCRIPT</code> <code>claudeOpenCommand</code> <code>waitRun</code> <code>stopRun</code> <code>sweepRuns</code> <code>schedulerMetrics</code> <code>StartSweepOptions</code> <code>startSweep</code></details>
+  <details><summary>Exports (34)</summary><code>PERSONAL_KEY_ITEM</code> <code>AP_GEMINI_KEY_ITEM</code> <code>PERSONAL_GEMINI_KEY_ITEM</code> <code>PI_MODELS_JSON</code> <code>RunKind</code> <code>RunProgress</code> <code>RunRecord</code> <code>StartRunOptions</code> <code>currentHostId</code> <code>assertPinnedHost</code> <code>makeRunId</code> <code>extractVerdict</code> <code>DepCheck</code> <code>depState</code> <code>launchCommand</code> <code>waitingReason</code> <code>kickDependents</code> <code>kickSoon</code> <code>Osc7501State</code> <code>Osc7501Options</code> <code>formatOsc7501</code> <code>execRun</code> <code>hasKey</code> <code>startRun</code> <code>replyRun</code> <code>openRun</code> <code>CLAUDE_OPEN_SCRIPT</code> <code>claudeOpenCommand</code> <code>waitRun</code> <code>stopRun</code> <code>sweepRuns</code> <code>schedulerMetrics</code> <code>StartSweepOptions</code> <code>startSweep</code></details>
   <a class="source ext" href="https://github.com/mcembalest/log/blob/main/workers/runner.ts">View source</a></article>
 <article>
   <h2 id="workers/safegit.ts"><a href="#workers/safegit.ts">workers/safegit.ts</a></h2>

@@ -224,6 +224,7 @@ export type BlackboardSummary = {
 	gateCostUsd: number;
 };
 
+// Mail only: job receipts (workers/job-notify.ts) never went through the gate.
 export const summary = (home = logHome()): BlackboardSummary => {
 	const r: any = db(home)
 		.prepare(
@@ -237,7 +238,7 @@ export const summary = (home = logHome()): BlackboardSummary => {
 				sum(CASE WHEN status = 'submitted' THEN 1 ELSE 0 END) AS submitted_n,
 				sum(CASE WHEN status = 'read' THEN 1 ELSE 0 END) AS read_n,
 				coalesce(sum(gate_cost), 0) AS gate_cost
-			FROM blackboard`,
+			FROM blackboard WHERE topic != 'job'`,
 		)
 		.get();
 	const total = Number(r?.total ?? 0);

@@ -141,6 +141,43 @@ describe("pr-reconcile lifecycle, durability, caching, and bounded escalation", 
 		});
 	});
 
+	it("a passive job's PR lands on its Todo without waking anyone; other news still goes out", async () => {
+		await withStore(async (dbPath, home) => {
+			let t = 1_798_388_000_000;
+			const store = openListenerStore(dbPath, { home });
+			let items: TodoItem[] = [{ id: "ship", text: "Ship", status: "active", owner: 7 }];
+			const delivered: string[] = [];
+			const rec = createPrReconciler({
+				store,
+				rootId: 1,
+				readTodos: () => items,
+				commitTodos: async (fn) => {
+					const r = fn(items);
+					if (r.changed) items = r.items;
+				},
+				deliver: async (thread, text) => (delivered.push(`${thread} ${text}`), { status: "delivered" }),
+				now: () => t,
+				log: () => {},
+			});
+			const job = { id: "job-1", outcome: "DONE", todo: "ship", result: "Opened https://github.com/o/r/pull/31 at 131777c, CI green." };
+			assert.equal((await rec.onJobDone(job, { quiet: true })).changed, true);
+			assert.deepEqual([items[0].prs?.[0].number, items[0].prs?.[0].checks], [31, "pass"]);
+			// Nor does the periodic check send it late.
+			await rec.drainPending();
+			await rec.reconcile();
+			assert.deepEqual(delivered, []);
+			// A PR with no todo isn't sent to the triage thread, and isn't marked as sent.
+			await rec.onJobDone({ ...job, todo: undefined, result: "Opened https://github.com/o/r/pull/32 at 231777c, CI green." }, { quiet: true });
+			assert.deepEqual(delivered, []);
+			// New news about the same PR is its own event.
+			t += 60_000;
+			await rec.onJobDone({ ...job, result: "Pushed https://github.com/o/r/pull/31 at 331777c, CI green." });
+			assert.equal(delivered.length, 1);
+			assert.match(delivered[0], /^7 .*o\/r#31/s);
+			store.close();
+		});
+	});
+
 	it("recovers crashed/pending PR handoff intents idempotently with identical requestId", async () => {
 		await withStore(async (dbPath, home) => {
 			const t = 1_798_388_000_000;

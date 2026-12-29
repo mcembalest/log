@@ -731,8 +731,9 @@ startFlow({ dir, home, harness, ctx });
 const rex = watchRex({ onChange: () => broadcast({ type: "sheet" }) });
 
 const jobStore = openStore(home);
-// A job (workers/runner.ts) writes its own record. How it ended is one note to the thread that ran it (its from); the
-// Workers thread hears the rest, or the main chat if either is gone. The view shows it as a grey system line.
+// A job (workers/runner.ts) writes its own record. Its sender chose whether the end wakes anyone (job-notify.ts). A wake is
+// one note to the thread that ran it (its from); the Workers thread hears the rest, or the main chat if either is gone.
+// The view shows it as a grey system line.
 const tellJob = async (job) => {
 	const find = (id) => harness.conversation(Number(id), ctx).catch(() => undefined);
 	await noticeJob(job, {
@@ -741,6 +742,7 @@ const tellJob = async (job) => {
 		deliverJob: (id, p) => signals.deliverJob(id, p),
 		wake: async (line, requestId) => {
 			const own = job.from && (Number(job.from) === root.id ? root : await find(job.from));
+			if (!own && job.via) return false; // submitted over MCP for a thread that is gone: a receipt, never another thread's turn
 			const workers = !own && (await find(WORKERS_THREAD));
 			const text = `${line}\n(A job, not the user. Record: jobs/${job.id}.json)`;
 			await (own || workers || root).submit({ type: "input", content: workers ? `${text}\n${WORKERS_ROLE}` : text, entry: { kind: EVENT, data: { text, at: Date.now() } }, whenBusy: "followUp", requestId }, ctx);
@@ -791,7 +793,7 @@ const jobsSweep = startSweep(async (job) => {
 	await tellJob(job);
 	if (job.outcome === "DONE") {
 		landRoutine(job, home);
-		await prReconciler?.onJobDone(job).catch((e) => console.log("log: pr reconcile (job) failed", e));
+		await prReconciler?.onJobDone(job, { quiet: job.notify === "passive" }).catch((e) => console.log("log: pr reconcile (job) failed", e));
 	}
 	await markTodo(job);
 }, home);

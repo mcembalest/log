@@ -261,6 +261,7 @@ export function adminGrantsList(home: string) {
 			control: Boolean(g.control),
 			archived: Boolean(g.archived),
 			hasWebhooks: Boolean(g.webhooks),
+			jobWorkspaces: Object.keys((g.jobs as { workspaces?: object } | undefined)?.workspaces ?? {}),
 			// sha256 digest & bearer tokens are NEVER exposed
 		})),
 	};
@@ -295,6 +296,7 @@ export function adminGrantsSet(home: string, callerApp: string, args: z.output<t
 		next.observe = false;
 		next.control = false;
 		next.archived = false;
+		delete next.jobs; // or a later tier change would bring it back
 	} else {
 		for (const k of ["tier", "threads", "send", "usage", "attach", "observe", "control", "archived"] as const) {
 			if (args[k] !== undefined) next[k] = args[k];

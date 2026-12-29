@@ -3,7 +3,8 @@
 #
 #   rexcel run '> PROMPT' | 'COMMAND' [--cwd DIR] [--model haiku|sonnet|opus] [--name NAME] [--todo ID] [--from THREAD]
 #              [--heavy|--light] [--key KEY] [--lane LANE] [--supersedes JOB] [--checkpoint PATH [--input PATH]...]
-#              [--publish-from SRC --publish-to DST] [--after JOB]... [--task FILE] [--allow HOST]... [--account ap|personal] [--uncontained] [--wait]
+#              [--publish-from SRC --publish-to DST] [--after JOB]... [--task FILE] [--allow HOST]... [--account ap|personal] [--uncontained]
+#              [--notify wake|passive|waiter] [--wait]
 #                  one job: a program Rex starts, in a window of its `jobs` session (workers/runner.ts). A prompt runs
 #                  Claude in a container on its own worktree of the repo DIR is in; --uncontained runs it on the Mac.
 #                  --after waits for other jobs and fails if one of them did
@@ -12,6 +13,8 @@
 #                  --key KEY repeats a shell submission safely within the originating thread
 #                  --lane LANE supersedes earlier unsettled runs in the same lane before they publish
 #                  --checkpoint PATH reuses validated outputs whose digest and inputs still match
+#                  --notify says how its end reaches the thread: wake (default) starts a turn; passive never does, even if it
+#                  fails or asks, so check it with status; waiter resumes a parked await_signal, or wakes if none is parked
 #   rexcel status JOB          outcome, owner and what the job is waiting for
 #   rexcel metrics             queue time, wasted work, checkpoint savings and recovery counts
 #   rexcel jobs [N]              the latest jobs

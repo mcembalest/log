@@ -48,6 +48,9 @@ export type SignalWaiter = {
 	until?: number;
 };
 
+/** What became of one parked waiter, and the thread it was parked in. */
+export type SignalDelivery = { taskId: string; conversationId: number; result: SignalResult };
+
 export const GateDecision = defineSignal({
 	name: "log.gate.decision",
 	version: 1,
@@ -139,14 +142,14 @@ export const createSignalBroker = ({ home, harness, ctx }: SignalBrokerOptions) 
 	const saveWaiter = (w: SignalWaiter) => set(STORE, rowKey(w.kind, w.id, w.taskId), w, home, w.createdAt);
 	const dropWaiter = (kind: SignalKind, id: string, taskId: string) => del(STORE, rowKey(kind, id, taskId), home);
 
-	const deliver = async <T>(kind: SignalKind, id: string, value: T): Promise<{ delivered: number; results: { taskId: string; result: SignalResult }[] }> => {
+	const deliver = async <T>(kind: SignalKind, id: string, value: T): Promise<{ delivered: number; results: SignalDelivery[] }> => {
 		const token = tokenFor(kind);
 		const matching = listWaiters({ kind, id });
-		const results: { taskId: string; result: SignalResult }[] = [];
+		const results: SignalDelivery[] = [];
 		let delivered = 0;
 		for (const w of matching) {
 			const res = await harness().signal(w.taskId, token, w.key, value, ctx);
-			results.push({ taskId: w.taskId, result: res });
+			results.push({ taskId: w.taskId, conversationId: w.conversationId, result: res });
 			if (res === "delivered") delivered++;
 			if (res === "delivered" || res === "closed" || res === "not_found" || res === "duplicate") {
 				dropWaiter(w.kind, w.id, w.taskId);

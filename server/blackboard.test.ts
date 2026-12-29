@@ -178,6 +178,7 @@ test("harness/mail integration: fyi & low-pWake reports plug into blackboard wit
 		assert.equal(woken.length, 1);
 		assert.equal(cloudCalls, 1);
 
+		publish({ topic: "job", key: "run-1:1", fromThread: 1, kind: "report", text: "x" }, { home, status: "plugged" }); // a job receipt is not mail
 		const s = summary(home);
 		assert.equal(s.plugged, 2);
 		assert.equal(s.pluggedLocal, 1);
