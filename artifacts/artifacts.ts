@@ -24,7 +24,7 @@ import { basename, dirname, extname, join, normalize } from "node:path";
 import { locate, serveFile } from "../ref/files.ts";
 import { artifactPdf, fileName as pdfName } from "./pdf.ts";
 import { heldDataDirs } from "../workers/jobs.ts";
-import { cancelQueued, findQueuedItem, queueSignature, steerQueued, switchQueuedMode } from "../server/steer.ts";
+import { cancelQueued, findQueuedItem, heldEntry, queueSignature, steerQueued, switchQueuedMode } from "../server/steer.ts";
 import { checkSubmitted, senderScope, submitOnce } from "../server/nonce.ts";
 import { Todos } from "../todos/todos.ts";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
@@ -811,7 +811,7 @@ export const startArtifacts = async ({
 				conversationId: numId,
 				ctx,
 				resubmit: async (q, nextMode) => {
-					const sub = await submitOnce(conv, { type: "input", content: q.content, entry: q.entry, whenBusy: nextMode }, idemp);
+					const sub = await submitOnce(conv, { type: "input", content: q.content, entry: heldEntry(q.entry, nextMode), whenBusy: nextMode }, idemp);
 					return sub.status === "conflict" ? "conflict" : "ok";
 				},
 			});

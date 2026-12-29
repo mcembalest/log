@@ -13,12 +13,16 @@ import { createIn } from "../artifacts/tool.ts";
 import { mailer, pendingMail, post } from "../harness/mail.ts";
 import { normalizeWhenBusy, userInput } from "./inputs.ts";
 import { toMessage } from "./messages.ts";
-import { checkSubmitted, submitOnce } from "./nonce.ts";
+import { thirdInput } from "../artifacts/docs.ts";
+import { checkSubmitted, inputReceipt, scopedRequestId, submitOnce } from "./nonce.ts";
 import {
 	cancelQueued,
 	conversationCutter,
 	cuttable,
+	heldEntry,
 	interrupt,
+	promoteAged,
+	queuedConversations,
 	queueSignature,
 	switchQueuedMode,
 } from "./steer.ts";
@@ -650,6 +654,108 @@ test("artifact threads have full queue/steer/cancel/mode/mail-deliver parity and
 			await until(async () => (await h.snapshot(LiveDoc, artB.id, ctx))?.run === undefined);
 		} finally {
 			releaseB.resolve();
+			await h.close(ctx);
+		}
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("promoteAged moves aged mail on a busy thread to steer, keeping order, receipt and holds, without interrupting", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "log-promote-aged-"));
+	const dbPath = join(dir, "log.sqlite");
+	try {
+		const started = deferred<void>();
+		const release = deferred<void>();
+		let streamAborted = false;
+		let longStarted = false;
+		const models: any = createModels({});
+		models.getModel = (provider: string, id: string) =>
+			provider === TEST_MODEL.provider && id === TEST_MODEL.id ? TEST_MODEL : undefined;
+		models.streamSimple = (_model: any, context: any, options?: any) => {
+			const long = flattenText(context.messages ?? []).includes("LONG-RUN") && !longStarted;
+			const done = long
+				? new Promise<any>((resolve) => {
+					longStarted = true;
+					started.resolve();
+					options?.signal?.addEventListener("abort", () => { streamAborted = true; resolve(mkAssistant("aborted", "aborted")); }, { once: true });
+					release.promise.then(() => resolve(mkAssistant("finished LONG-RUN", "stop")));
+				})
+				: Promise.resolve(mkAssistant("ok", "stop"));
+			return {
+				async *[Symbol.asyncIterator]() {
+					const msg = await done;
+					yield { type: "done", reason: msg.stopReason, message: msg };
+				},
+				result: () => done,
+			};
+		};
+		const h = await Harness.open(await openNodeSqliteStorage(dbPath), { models, registry: createRegistry() }, ctx);
+		h.resume();
+		try {
+			const root = await h.root(ctx);
+			await root.configure({ model: { provider: TEST_MODEL.provider, modelId: TEST_MODEL.id } }, ctx);
+			const now = Date.now();
+			const old = now - 10 * 60_000;
+			const items = async () => ((await h.snapshot(InboxDoc, root.id, ctx))?.items ?? []) as any[];
+			const byText = async (t: string) => (await items()).find((i) => i.entry?.data?.text === t);
+
+			// Idle: nothing to do, and nothing starts a turn.
+			assert.deepEqual(await promoteAged({ harness: h, ctx, conversations: [root.id], afterMs: 120_000, now }), []);
+			assert.equal((await h.snapshot(LiveDoc, root.id, ctx))?.run, undefined);
+
+			await root.submit(userInput("LONG-RUN"), ctx);
+			await started.promise;
+			const mailIdemp = { scope: "mcp", sender: "app", nonce: "n1", payload: { text: "mail A" }, ctx };
+			await submitOnce(root, { ...thirdInput("mail A", "MCP app app / send", old), whenBusy: "followUp" }, mailIdemp);
+			await root.submit(userInput("my own later", "Mac", old, undefined, [], [], undefined, "followUp"), ctx);
+			await root.submit({ ...thirdInput("held B", "thread 7", old), entry: heldEntry(thirdInput("held B", "thread 7", old).entry, "followUp"), whenBusy: "followUp" } as any, ctx);
+			await root.submit({ ...thirdInput("young C", "thread 7", now), whenBusy: "followUp" } as any, ctx);
+			await root.submit({ ...thirdInput("old D", "thread 7", old), whenBusy: "followUp" } as any, ctx);
+			await until(async () => (await items()).length === 5);
+			const first = await byText("mail A");
+			const receiptBefore = await inputReceipt(root, scopedRequestId("mcp", "app", "n1"), ctx);
+			assert.equal(receiptBefore.submissionId, first.id);
+
+			assert.deepEqual(queuedConversations(dbPath), [root.id]);
+			assert.deepEqual(await promoteAged({ harness: h, ctx, conversations: [root.id], afterMs: 0, now }), []);
+			const done = await promoteAged({ harness: h, ctx, conversations: [root.id], afterMs: 120_000, now });
+			// A is promoted; the user's own followUp and the held one stay; young C is not due, so D behind it waits too.
+			assert.deepEqual(done.map((p) => [p.id, p.waitedMs]), [[first.id, 10 * 60_000]]);
+			const a = await byText("mail A");
+			assert.equal(a.mode, "steer");
+			assert.equal(a.id, first.id, "changed in place, never withdrawn and resubmitted");
+			assert.equal(a.entry.kind, "log.third");
+			assert.equal(a.entry.data.by, "MCP app app / send");
+			assert.equal(a.entry.data.at, old);
+			assert.deepEqual(a.entry.data.promoted, { at: now, waitedMs: 10 * 60_000 });
+			for (const t of ["my own later", "held B", "young C", "old D"]) assert.equal((await byText(t)).mode, "followUp", t);
+			assert.equal(streamAborted, false, "promotion must not interrupt the running step");
+			// The receipt follows the message; the nonce still deduplicates a retry.
+			const receipt = await inputReceipt(root, scopedRequestId("mcp", "app", "n1"), ctx);
+			assert.equal(receipt.submissionId, receiptBefore.submissionId);
+			assert.equal(receipt.delivery, "queued");
+			assert.equal((await submitOnce(root, { ...thirdInput("mail A", "MCP app app / send", old), whenBusy: "followUp" }, mailIdemp)).status, "duplicate");
+
+			// Idempotent: a second sweep (as after a restart, with a fresh memory) finds nothing more to do.
+			assert.deepEqual(await promoteAged({ harness: h, ctx, conversations: [root.id], afterMs: 120_000, now }), []);
+
+			// Later C is due too: C then D, in order, bounded by limit.
+			const later = now + 5 * 60_000;
+			assert.equal((await promoteAged({ harness: h, ctx, conversations: [root.id], afterMs: 120_000, now: later, limit: 1 })).length, 1);
+			assert.equal((await byText("young C")).mode, "steer");
+			assert.equal((await byText("old D")).mode, "followUp");
+			assert.equal((await promoteAged({ harness: h, ctx, conversations: [root.id], afterMs: 120_000, now: later })).length, 1);
+			// A steer the user queued after old mail keeps that mail waiting, so it never goes in ahead of his steer.
+			await root.submit({ ...thirdInput("old E", "thread 7", old), whenBusy: "followUp" } as any, ctx);
+			await root.submit(userInput("steer after E", "Mac", later), ctx);
+			await until(async () => (await items()).length === 7);
+			assert.deepEqual(await promoteAged({ harness: h, ctx, conversations: [root.id], afterMs: 120_000, now: later }), []);
+			const steers = (await items()).filter((i) => i.mode === "steer").map((i) => i.entry?.data?.text);
+			assert.deepEqual(steers, ["mail A", "young C", "old D", "steer after E"]);
+			assert.equal(streamAborted, false);
+		} finally {
+			release.resolve();
 			await h.close(ctx);
 		}
 	} finally {
