@@ -2,11 +2,12 @@
 // (GET /api/config/evidence + POST /api/config/evidence/viewport).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { configRoutes } from "./config-api.ts";
-import { buildConfigEvidence, buildPolicySummary, recordViewportSample } from "./config-evidence.ts";
+import { buildConfigEvidence, buildPolicySummary, custodianDiagnostics, recordViewportSample } from "./config-evidence.ts";
+import { RECEIPTS_FILE, type CustodianEvidence } from "./custodian.ts";
 import { change, conf } from "./config.ts";
 
 const makeHome = (t: test.TestContext): string => {
@@ -199,4 +200,60 @@ test("GET /api/config exposes registered plugin manifests, and a failing registr
 	const broken = await makeClient(home, { plugins: () => { throw new Error("not ready"); } })("GET", "/api/config");
 	assert.equal(broken.status, 200);
 	assert.equal("plugins" in broken.json, false);
+});
+
+const custodianSnap = (over: Partial<CustodianEvidence> = {}): CustodianEvidence => ({
+	at: "2026-12-30T12:00:00.000Z",
+	pressure: "nominal",
+	loadPerCore: 0.2,
+	diskFreePct: 42.5,
+	orphanCount: 0,
+	scratchSpillCount: 0,
+	reapedLast24h: { pids: 0, spills: 0, runs: 0 },
+	shouldShed: false,
+	lastReceiptAt: null,
+	...over,
+});
+
+test("evidence carries injected custodian vitals and no diagnostics when the host is calm", (t) => {
+	const home = makeHome(t);
+	const c = custodianSnap({ pressure: "elevated", loadPerCore: 0.9 });
+	const snap = buildConfigEvidence({ home, custodian: c });
+	assert.deepEqual(snap.custodian, c);
+	assert.deepEqual(snap.diagnostics, []);
+	assert.equal(snap.proposals.some((p) => p.id.startsWith("custodian")), false, "custodian never proposes a config diff");
+});
+
+test("shedding/critical pressure and orphans each emit a structured, non-mutating diagnostic", (t) => {
+	const home = makeHome(t);
+	const shedding = buildConfigEvidence({ home, custodian: custodianSnap({ pressure: "shedding", loadPerCore: 2, shouldShed: true, shedReason: "host shedding: load/core 2.00 (shedding at 1.5)" }) });
+	assert.deepEqual(shedding.diagnostics.map((d) => [d.id, d.severity]), [["custodian-pressure", "warn"]]);
+	assert.match(shedding.diagnostics[0].reason, /load\/core 2\.00/);
+	assert.deepEqual(shedding.diagnostics[0].evidence, { pressure: "shedding", loadPerCore: 2, diskFreePct: 42.5 });
+
+	const critical = buildConfigEvidence({ home, custodian: custodianSnap({ pressure: "critical", diskFreePct: null, orphanCount: 3, scratchSpillCount: 1, reapedLast24h: { pids: 4, spills: 0, runs: 1 }, shouldShed: true }) });
+	assert.deepEqual(critical.diagnostics.map((d) => [d.id, d.severity]), [["custodian-pressure", "critical"], ["custodian-orphans", "warn"]]);
+	assert.deepEqual(critical.diagnostics[0].evidence, { pressure: "critical", loadPerCore: 0.2 });
+	assert.deepEqual(critical.diagnostics[1].evidence, { orphanCount: 3, scratchSpillCount: 1, reapedPids24h: 4 });
+	assert.match(critical.diagnostics[1].title, /^3 orphaned Log test runners/);
+
+	const one = custodianDiagnostics(custodianSnap({ orphanCount: 1 }));
+	assert.deepEqual(one.map((d) => d.id), ["custodian-orphans"]);
+	assert.match(one[0].title, /runner on the host$/);
+	assert.deepEqual(custodianDiagnostics(null), []);
+});
+
+test("GET /api/config/evidence samples the custodian by default, read-only", async (t) => {
+	const home = makeHome(t);
+	const ev = await makeClient(home)("GET", "/api/config/evidence");
+	assert.equal(ev.status, 200);
+	assert.ok(ev.json.custodian, "custodian telemetry present with no config-api change");
+	assert.ok(["nominal", "elevated", "shedding", "critical"].includes(ev.json.custodian.pressure));
+	assert.equal(typeof ev.json.custodian.orphanCount, "number");
+	assert.ok(Array.isArray(ev.json.diagnostics));
+	assert.equal(existsSync(join(home, RECEIPTS_FILE)), false, "evidence never reaps or writes receipts");
+	// An explicit null (sampling unavailable) is carried through without diagnostics.
+	const none = buildConfigEvidence({ home, custodian: null });
+	assert.equal(none.custodian, null);
+	assert.deepEqual(none.diagnostics, []);
 });

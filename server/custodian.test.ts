@@ -6,6 +6,10 @@ import test from "node:test";
 import {
 	appendCustodianReceipt,
 	classifyPressure,
+	custodianEvidenceSnapshot,
+	pressureDeferral,
+	samplePressure,
+	shouldShedBackground,
 	findLogTestOrphans,
 	findScratchSpills,
 	insideTempRoot,
@@ -14,6 +18,8 @@ import {
 	RECEIPTS_FILE,
 	sampleHostVitals,
 	type CustodianReceipt,
+	type HostStats,
+	type HostVitals,
 	type PsRow,
 	type ScratchFs,
 } from "./custodian.ts";
@@ -230,4 +236,123 @@ test("sampleHostVitals returns a well-formed snapshot on this host", () => {
 		assert.ok(Array.isArray(v.orphans) && Array.isArray(v.scratchSpills));
 		assert.ok(!v.orphans.some((o) => o.home === home));
 	} finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+const hostStats = (loadPerCore: number, freeFrac = 0.5): HostStats => ({
+	cpus: 8, load1: loadPerCore * 8, load5: loadPerCore * 8, load15: loadPerCore * 8, loadPerCore,
+	freeMemBytes: 8 * GB, totalMemBytes: 16 * GB, diskFreeBytes: freeFrac * 1000 * GB, diskTotalBytes: 1000 * GB,
+});
+const vitalsOf = (loadPerCore: number, freeFrac = 0.5, extra: Partial<HostVitals> = {}): HostVitals => {
+	const host = hostStats(loadPerCore, freeFrac);
+	return { at: new Date(NOW).toISOString(), host, pressure: classifyPressure(host), orphans: [], scratchSpills: [], ...extra };
+};
+
+test("shouldShedBackground sheds only in the shedding and critical zones, naming the cause", () => {
+	const nominal = shouldShedBackground(vitalsOf(0.2));
+	assert.deepEqual(nominal, { shed: false, pressure: "nominal" });
+	const elevated = shouldShedBackground(vitalsOf(1.0));
+	assert.deepEqual(elevated, { shed: false, pressure: "elevated" });
+	const elevatedDisk = shouldShedBackground(vitalsOf(0.1, 0.12));
+	assert.deepEqual(elevatedDisk, { shed: false, pressure: "elevated" });
+
+	const shedLoad = shouldShedBackground(vitalsOf(2.0));
+	assert.equal(shedLoad.shed, true);
+	assert.equal(shedLoad.pressure, "shedding");
+	assert.match(shedLoad.reason!, /load\/core 2\.00/);
+	assert.doesNotMatch(shedLoad.reason!, /free disk/);
+
+	const shedDisk = shouldShedBackground(vitalsOf(0.1, 0.05));
+	assert.equal(shedDisk.shed, true);
+	assert.equal(shedDisk.pressure, "shedding");
+	assert.match(shedDisk.reason!, /free disk 5\.0%/);
+	assert.doesNotMatch(shedDisk.reason!, /load/);
+
+	const critical = shouldShedBackground(vitalsOf(4.0, 0.02));
+	assert.equal(critical.shed, true);
+	assert.equal(critical.pressure, "critical");
+	assert.match(critical.reason!, /^host critical: /);
+	assert.match(critical.reason!, /load\/core 4\.00/);
+	assert.match(critical.reason!, /free disk 2\.0%/);
+
+	// The zone given is trusted even when thresholds can't name a cause.
+	const opaque = shouldShedBackground({ pressure: "critical", host: hostStats(0.1, 0.5) });
+	assert.equal(opaque.shed, true);
+	assert.match(opaque.reason!, /pressure zone/);
+});
+
+test("samplePressure is cheap and well-formed on this host", () => {
+	const v = samplePressure({ home: tmpdir() });
+	assert.ok(["nominal", "elevated", "shedding", "critical"].includes(v.pressure));
+	assert.ok(v.host.cpus >= 1);
+	assert.equal(v.pressure, classifyPressure(v.host));
+});
+
+test("pressureDeferral defers only daily, caches its sample for at least 30s, and lets go when pressure drops", () => {
+	let t = NOW;
+	let load = 2.0;
+	let samples = 0;
+	const defer = pressureDeferral({ now: () => t, ttlMs: 1, sample: () => { samples++; return vitalsOf(load); } });
+	assert.equal(defer("software"), undefined);
+	assert.equal(defer("mesh"), undefined);
+	assert.equal(samples, 0, "non-daily sources never sample");
+	assert.match(defer("daily")!, /shedding/);
+	assert.equal(samples, 1);
+	load = 0.2;
+	t += 29_000;
+	assert.match(defer("daily")!, /shedding/, "still cached inside 30s (ttl floor)");
+	assert.equal(samples, 1);
+	t += 1_000;
+	assert.equal(defer("daily"), undefined);
+	assert.equal(samples, 2);
+	// A failing sampler never defers.
+	const broken = pressureDeferral({ sample: () => { throw new Error("no statfs"); } });
+	assert.equal(broken("daily"), undefined);
+});
+
+test("custodianEvidenceSnapshot summarises vitals and the last 24h of real reaps, read-only and path-free", () => {
+	const home = mkdtempSync(join(tmpdir(), "log-custodian-ev-"));
+	try {
+		const iso = (ms: number) => new Date(ms).toISOString();
+		const receipts: CustodianReceipt[] = [
+			{ at: iso(NOW - 1 * H), dryRun: false, reapedPids: [11, 12], skippedPids: [], removedSpills: ["/tmp/duckdb_temp_a"], errors: [] },
+			{ at: iso(NOW - 5 * H), dryRun: false, reapedPids: [], skippedPids: [13], removedSpills: ["/tmp/log-sql-x", "/tmp/log-sql-y"], errors: [] },
+			{ at: iso(NOW - 30 * 60_000), dryRun: true, reapedPids: [], skippedPids: [14], removedSpills: [], errors: [], pendingSpills: ["/tmp/log-sql-z"] },
+			{ at: iso(NOW - 30 * H), dryRun: false, reapedPids: [15], skippedPids: [], removedSpills: [], errors: [] },
+			{ at: "not a date", dryRun: false, reapedPids: [16], skippedPids: [], removedSpills: [], errors: [] },
+		];
+		const sample = vitalsOf(2.0, 0.5, {
+			orphans: [{ pid: 101, home: "/tmp/log-gone", reason: "home-missing" }, { pid: 102, home: "/tmp/log-old", reason: "home-stale" }],
+			scratchSpills: [{ path: "/tmp/duckdb_temp_q", kind: "duckdb-temp", ageMs: 2 * H }],
+		});
+		const ev = custodianEvidenceSnapshot(home, { sample, receipts, now: NOW });
+		assert.deepEqual(ev, {
+			at: iso(NOW),
+			pressure: "shedding",
+			loadPerCore: 2,
+			diskFreePct: 50,
+			orphanCount: 2,
+			scratchSpillCount: 1,
+			reapedLast24h: { pids: 2, spills: 3, runs: 2 },
+			shouldShed: true,
+			shedReason: ev.shedReason,
+			lastReceiptAt: iso(NOW - 30 * 60_000),
+		});
+		assert.match(ev.shedReason!, /load\/core/);
+		assert.doesNotMatch(JSON.stringify(ev), /\/tmp\//, "no paths leak into evidence");
+		assert.equal(existsSync(join(home, RECEIPTS_FILE)), false, "reading never writes a receipt");
+
+		const calm = custodianEvidenceSnapshot(home, { sample: vitalsOf(0.1, 0.5, { host: { ...hostStats(0.1), diskTotalBytes: 0, diskFreeBytes: 0 } }), receipts: [], now: NOW });
+		assert.equal(calm.shouldShed, false);
+		assert.equal(calm.shedReason, undefined);
+		assert.equal(calm.diskFreePct, null);
+		assert.equal(calm.lastReceiptAt, null);
+		assert.deepEqual(calm.reapedLast24h, { pids: 0, spills: 0, runs: 0 });
+
+		// Without injected receipts it reads <home>/custodian-receipts.jsonl.
+		appendCustodianReceipt(home, receipts[0]);
+		const fromDisk = custodianEvidenceSnapshot(home, { sample, now: NOW });
+		assert.deepEqual(fromDisk.reapedLast24h, { pids: 2, spills: 1, runs: 1 });
+	} finally {
+		rmSync(home, { recursive: true, force: true });
+	}
 });

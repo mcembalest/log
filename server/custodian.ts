@@ -195,17 +195,11 @@ function disk(path: string): { diskFreeBytes: number; diskTotalBytes: number } {
 
 export function sampleHostVitals(opts: { home?: string; maxAgeMs?: number; scratchTtlMs?: number; now?: number } = {}): HostVitals {
 	const now = opts.now ?? Date.now();
-	const n = Math.max(1, cpus().length);
-	const [load1, load5, load15] = loadavg();
-	const host: HostStats = {
-		cpus: n, load1, load5, load15, loadPerCore: load1 / n,
-		freeMemBytes: freemem(), totalMemBytes: totalmem(),
-		...disk(opts.home && existsSync(opts.home) ? opts.home : tmpdir()),
-	};
+	const { host, pressure } = samplePressure({ home: opts.home });
 	return {
 		at: new Date(now).toISOString(),
 		host,
-		pressure: classifyPressure(host),
+		pressure,
 		orphans: findLogTestOrphans(listProcesses(), existsSync, statSync, now, defaultTempRoots(), { maxAgeMs: opts.maxAgeMs, liveHome: opts.home }),
 		scratchSpills: findScratchSpills(tmpdir(), now, opts.scratchTtlMs),
 	};
@@ -303,4 +297,109 @@ export function readCustodianReceipts(home: string, limit = 20): CustodianReceip
 		try { out.push(JSON.parse(line) as CustodianReceipt); } catch {}
 	}
 	return out;
+}
+
+// ---- Backpressure ----
+
+/** The cheap half of sampleHostVitals: load and disk only (no `ps`, no temp-dir scan), for hot paths like a scheduler tick. */
+export function samplePressure(opts: { home?: string } = {}): Pick<HostVitals, "pressure" | "host"> {
+	const n = Math.max(1, cpus().length);
+	const [load1, load5, load15] = loadavg();
+	const host: HostStats = {
+		cpus: n, load1, load5, load15, loadPerCore: load1 / n,
+		freeMemBytes: freemem(), totalMemBytes: totalmem(),
+		...disk(opts.home && existsSync(opts.home) ? opts.home : tmpdir()),
+	};
+	return { host, pressure: classifyPressure(host) };
+}
+
+const diskFreeFraction = (h: Pick<HostStats, "diskFreeBytes" | "diskTotalBytes">): number | undefined =>
+	h.diskTotalBytes > 0 ? h.diskFreeBytes / h.diskTotalBytes : undefined;
+
+/**
+ * Whether background work (a daily round, a sweep) should wait: true in the shedding and critical zones. The reason
+ * names what put the host there, load per core and/or free disk, with the numbers.
+ */
+export function shouldShedBackground(vitals: Pick<HostVitals, "pressure" | "host">, t: PressureThresholds = DEFAULT_THRESHOLDS): { shed: boolean; pressure: Pressure; reason?: string } {
+	const { pressure, host } = vitals;
+	if (pressure !== "shedding" && pressure !== "critical") return { shed: false, pressure };
+	const parts: string[] = [];
+	if (host.loadPerCore >= t.load.shedding) parts.push(`load/core ${host.loadPerCore.toFixed(2)} (shedding at ${t.load.shedding})`);
+	const free = diskFreeFraction(host);
+	if (free !== undefined && free <= t.diskFree.shedding) parts.push(`free disk ${(free * 100).toFixed(1)}% (shedding at ${t.diskFree.shedding * 100}%)`);
+	return { shed: true, pressure, reason: `host ${pressure}: ${parts.length ? parts.join(", ") : "pressure zone"}` };
+}
+
+/**
+ * A shouldDefer for startListeners: defers `daily` rounds while the host sheds, sampling pressure at most once per
+ * ttlMs (so a tick stays cheap) and only when a daily listener is about to run. Other sources are never deferred.
+ */
+export function pressureDeferral(opts: { home?: string; ttlMs?: number; now?: () => number; sample?: () => Pick<HostVitals, "pressure" | "host"> } = {}): (source: string) => string | undefined {
+	const ttlMs = Math.max(30_000, opts.ttlMs ?? 30_000);
+	const now = opts.now ?? Date.now;
+	const sample = opts.sample ?? (() => samplePressure({ home: opts.home }));
+	let cached: { at: number; verdict: ReturnType<typeof shouldShedBackground> } | undefined;
+	return (source) => {
+		if (source !== "daily") return undefined;
+		const t = now();
+		let c = cached;
+		if (!c || t - c.at >= ttlMs) {
+			let verdict: ReturnType<typeof shouldShedBackground>;
+			try { verdict = shouldShedBackground(sample()); } catch { verdict = { shed: false, pressure: "nominal" }; }
+			cached = c = { at: t, verdict };
+		}
+		return c.verdict.shed ? c.verdict.reason : undefined;
+	};
+}
+
+// ---- Evidence ----
+
+export interface CustodianEvidence {
+	at: string;
+	pressure: Pressure;
+	loadPerCore: number;
+	/** Free disk as a percentage, or null when the disk couldn't be read. */
+	diskFreePct: number | null;
+	orphanCount: number;
+	scratchSpillCount: number;
+	reapedLast24h: { pids: number; spills: number; runs: number };
+	shouldShed: boolean;
+	shedReason?: string;
+	lastReceiptAt: string | null;
+}
+
+/**
+ * A compact, read-only summary for evidence surfaces: counts only (no paths, no commands, no home names). It samples
+ * and reads receipts; it never reaps, kills, removes or writes anything.
+ */
+export function custodianEvidenceSnapshot(home: string, opts: { sample?: HostVitals; receipts?: CustodianReceipt[]; now?: number } = {}): CustodianEvidence {
+	const now = opts.now ?? Date.now();
+	const v = opts.sample ?? sampleHostVitals({ home, now });
+	const receipts = opts.receipts ?? readCustodianReceipts(home, RECEIPTS_KEEP);
+	const since = now - 24 * 60 * 60_000;
+	const reapedLast24h = { pids: 0, spills: 0, runs: 0 };
+	let last: number | undefined;
+	for (const r of receipts) {
+		const at = Date.parse(r.at);
+		if (!Number.isFinite(at)) continue;
+		if (last === undefined || at > last) last = at;
+		if (r.dryRun || at < since || at > now + 60_000) continue;
+		reapedLast24h.runs++;
+		reapedLast24h.pids += r.reapedPids?.length ?? 0;
+		reapedLast24h.spills += r.removedSpills?.length ?? 0;
+	}
+	const free = diskFreeFraction(v.host);
+	const shed = shouldShedBackground(v);
+	return {
+		at: v.at,
+		pressure: v.pressure,
+		loadPerCore: Math.round(v.host.loadPerCore * 100) / 100,
+		diskFreePct: free === undefined ? null : Math.round(free * 1000) / 10,
+		orphanCount: v.orphans.length,
+		scratchSpillCount: v.scratchSpills.length,
+		reapedLast24h,
+		shouldShed: shed.shed,
+		...(shed.reason ? { shedReason: shed.reason } : {}),
+		lastReceiptAt: last === undefined ? null : new Date(last).toISOString(),
+	};
 }

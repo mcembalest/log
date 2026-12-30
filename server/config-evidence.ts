@@ -1,11 +1,12 @@
 // Unified non-secret policy read model (for GET /api/config) and cybernetic evidence hook
 // (GET /api/config/evidence + POST /api/config/evidence/viewport) linking real viewport telemetry,
-// recent usage/stall signals, and concrete reviewable config.json diff proposals.
+// recent usage/stall signals, host custodian vitals (custodian.ts), and concrete reviewable config.json diff proposals.
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readQuotaPressure } from "../workers/capacity.ts";
 import { readSnapshots, usageReport } from "../usage/cost.ts";
 import { conf, type Group, type Path } from "./config.ts";
+import { custodianEvidenceSnapshot, type CustodianEvidence } from "./custodian.ts";
 import { configHttp } from "./config-http.ts";
 import { readMcpClients } from "./mesh-stream.ts";
 import { getDoc, setDoc } from "./state.ts";
@@ -251,6 +252,16 @@ export type ConfigProposal = {
 	set: Partial<Record<Path, unknown>>;
 };
 
+// A non-mutating observation that needs no config change (proposals are for config diffs): it names what was seen and
+// what would act on it, and nothing here acts.
+export type EvidenceDiagnostic = {
+	id: string;
+	severity: "info" | "warn" | "critical";
+	title: string;
+	reason: string;
+	evidence: Record<string, number | string>;
+};
+
 export type ConfigEvidenceSnapshot = {
 	at: number;
 	windowDays: number;
@@ -304,7 +315,42 @@ export type ConfigEvidenceSnapshot = {
 			};
 		};
 	};
+	/** Host custodian vitals (counts only), or null when they couldn't be sampled. */
+	custodian: CustodianEvidence | null;
+	diagnostics: EvidenceDiagnostic[];
 	proposals: ConfigProposal[];
+};
+
+const safeCustodian = (home: string, now: number): CustodianEvidence | null => {
+	try {
+		return custodianEvidenceSnapshot(home, { now });
+	} catch {
+		return null;
+	}
+};
+
+export const custodianDiagnostics = (c: CustodianEvidence | null): EvidenceDiagnostic[] => {
+	if (!c) return [];
+	const out: EvidenceDiagnostic[] = [];
+	if (c.pressure === "shedding" || c.pressure === "critical") {
+		out.push({
+			id: "custodian-pressure",
+			severity: c.pressure === "critical" ? "critical" : "warn",
+			title: `Host is ${c.pressure}: daily background rounds are deferred`,
+			reason: `${c.shedReason ?? `host ${c.pressure}`}. Listeners hold due daily rounds until pressure drops; nothing is changed.`,
+			evidence: { pressure: c.pressure, loadPerCore: c.loadPerCore, ...(c.diskFreePct !== null ? { diskFreePct: c.diskFreePct } : {}) },
+		});
+	}
+	if (c.orphanCount > 0) {
+		out.push({
+			id: "custodian-orphans",
+			severity: "warn",
+			title: `${c.orphanCount} orphaned Log test runner${c.orphanCount === 1 ? "" : "s"} on the host`,
+			reason: "PPID-1 workers/runner.ts exec processes whose temp home is gone or stale. The watchdog's custodian reaps them on its next minute; this read reaps nothing.",
+			evidence: { orphanCount: c.orphanCount, scratchSpillCount: c.scratchSpillCount, reapedPids24h: c.reapedLast24h.pids },
+		});
+	}
+	return out;
 };
 
 const deriveUsageFromSnapshots = (home: string, windowDays: number, now: number): EvidenceUsageInput => {
@@ -336,12 +382,14 @@ export const buildConfigEvidence = ({
 	now = Date.now(),
 	usage,
 	stalls,
+	custodian,
 }: {
 	home: string;
 	days?: number;
 	now?: number;
 	usage?: EvidenceUsageInput;
 	stalls?: EvidenceStallsInput;
+	custodian?: CustodianEvidence | null;
 }): ConfigEvidenceSnapshot => {
 	const windowDays = Math.max(1, Math.min(configHttp.window.max, Math.round(days)));
 	const cutoff = now - windowDays * 86_400_000;
@@ -451,6 +499,9 @@ export const buildConfigEvidence = ({
 		});
 	}
 
+	// 5. Host custodian vitals + non-mutating diagnostics
+	const cust = custodian !== undefined ? custodian : safeCustodian(home, now);
+
 	return {
 		at: now,
 		windowDays,
@@ -488,6 +539,8 @@ export const buildConfigEvidence = ({
 			},
 		},
 		current: { visual: currentVisual },
+		custodian: cust,
+		diagnostics: custodianDiagnostics(cust),
 		proposals,
 	};
 };
