@@ -167,28 +167,35 @@ type Questions = NonNullable<CodemodeCall["sys1"]>["questions"];
 const sys1 = (id: number, questions: Questions, extra: Partial<CodemodeCall> = {}) =>
 	call(id, "models.classify", { item: id }, { effect: "model", sys1: { model: "sys1", hasImages: false, imageCount: 0, stateBytes: 64, questions }, ...extra });
 
+const triageQuestions = `  urgent: { type: "bool", instructions: "Urgent?", criteria: { true: "Now", false: "Later" } },
+  topic: { type: "choice", instructions: "Pick a topic",
+    criteria: { bug: "Defect", idea: "Suggestion", chore: "Maintenance" } }`;
+
 // Synthetic and public: no real paths, people or data. It exercises fork/join (Promise.all over reads), a parallel
 // Sys1 classify that is a tensor (items × questions), a sequential refinement loop, a write, and a sparse escalation
 // of the uncertain cases only (a confidence threshold, Chow's rule), each a primitive of #73's grammar.
 export const CODEMODE_FIXTURE = `const paths = ["notes/a.md", "notes/b.md", "notes/c.md"];
 const docs = await Promise.all(paths.map((p) => tools.read({ path: p })));
 const items = docs.flatMap((d) => d.split("\\n\\n"));
-const qs = { urgent: { type: "bool" }, topic: { type: "choice", labels: ["bug", "idea", "chore"] } };
-const scored = await Promise.all(items.map((it) => models.classify(m, { state: it, questions: qs })));
-let draft = scored.map((s) => s.topic).join("\\n");
+const qs = {
+${triageQuestions}
+};
+const scored = await Promise.all(items.map((it) => models.classify(m, { state: { item: it }, questions: qs })));
+let draft = scored.map((s) => s.answers.topic.choice).join("\\n");
 for (let round = 0; round < 3; round++) {
   draft = await tools.llm_query({ prompt: "refine: " + draft });
 }
 await tools.write({ path: "triage.md", content: draft });
-const hard = scored.filter((s) => s.conf < 0.6);
-const escalated = await Promise.all(hard.map((h) => tools.llm_query({ prompt: h.state })));
+const topics = scored.map((s, i) => ({ item: items[i], ...s.answers.topic }));
+const hard = topics.filter((t) => t.confidence < 0.6);
+const escalated = await Promise.all(hard.map((t) => tools.llm_query({ prompt: t.item })));
 return { draft, escalated };`;
 
 const QUESTIONS: Questions = { urgent: { type: "bool" }, topic: { type: "choice", labels: ["bug", "idea", "chore"] } };
 // The calls a run of the fixture would record, with fixed ids and times (no clock).
 export const CODEMODE_CALLS: CodemodeCall[] = [
 	...[1, 2, 3].map((i) => call(i, "read", { path: `notes/${"abc"[i - 1]}.md` }, { effect: "read", start: 0, end: 10 })),
-	...[4, 5, 6, 7, 8, 9].map((i) => sys1(i, QUESTIONS)),
+	...[4, 5, 6, 7, 8, 9].map((i) => sys1(i, QUESTIONS, { start: 10, end: 20 })),
 	...[20, 21, 22].map((i) => call(i, "llm_query", { prompt: `refine ${i - 19}` }, { effect: "model" })),
 	call(30, "write", { path: "triage.md" }, { effect: "write" }),
 	...[40, 41].map((i) => call(i, "llm_query", { prompt: `item ${i - 39}` }, { effect: "model", start: 400, end: 430 })),
@@ -231,13 +238,17 @@ return { top };`,
 	sys1: {
 		label: "System One typed questions",
 		script: `const items = await tools.read({ path: "inbox.json" }).then(JSON.parse);
-const qs = { urgent: { type: "bool" }, topic: { type: "choice", labels: ["bug", "idea", "chore"] }, effort: { type: "score" } };
-const answers = await Promise.all(items.map((it) => models.classify(m, { state: it, questions: qs })));
-const ranked = answers.sort((a, b) => b.urgent - a.urgent).slice(0, 5);
+const qs = {
+${triageQuestions},
+  effort: { type: "score", instructions: "Estimate effort", criteria: ["Small", "Medium", "Large"] }
+};
+const answers = await Promise.all(items.map((it) => models.classify(m, { state: { item: it }, questions: qs })));
+const ranked = items.map((item, i) => ({ item, ...answers[i].answers }))
+  .sort((a, b) => b.urgent.probability - a.urgent.probability).slice(0, 5);
 return { ranked };`,
 		calls: [
 			call(1, "read", { path: "inbox.json" }, { effect: "read" }),
-			...[2, 3, 4, 5].map((i) => sys1(i, { urgent: { type: "bool" }, topic: { type: "choice", labels: ["bug", "idea", "chore"] }, effort: { type: "score" } })),
+			...[2, 3, 4, 5].map((i) => sys1(i, { ...QUESTIONS, effort: { type: "score" } }, { start: 20, end: 30 })),
 		],
 		caption: "Ask three independent questions about every item: System One answers each item and question, a tensor of typed answers and probabilities, and the script ranks the records by them.",
 		expect: { tools: ["models.classify"], multiplicity: ["tensor-2d"], effects: ["model"] },
@@ -620,12 +631,48 @@ export function fontFloor(html: string, viewport = NARROW_VIEWPORT): { svg: stri
 
 export type FigurePlan = { teach: readonly { id: string; graph: string }[]; circuits: readonly { id: string; spec: CircuitSpec; scheme?: FigureScheme }[] };
 
+// One logical edge can fan out into several SVG paths. Compare its endpoints and
+// kind, including the narrow ladder, without fixing the number of drawn lanes.
+export function circuitWireProblems(fig: string, g: JsDataflowGraph): string[] {
+	const [wide = "", narrow = ""] = svgsIn(fig);
+	const errors: string[] = [];
+	const expected = new Map(g.edges.map(e => [e.id, `${e.from}>${e.to}:${e.kind}`]));
+	const seen = new Set<string>();
+	for (const [, id, from, to, kind] of wide.matchAll(/<g data-wire="([^"]+)" data-from="([^"]*)" data-to="([^"]*)" data-kind="([^"]+)"/g)) {
+		if (/^(entry_|ret_)/.test(id)) continue;
+		const key = id.split("~")[0];
+		if (expected.get(key) !== `${from}>${to}:${kind}`) errors.push(`unexpected wire ${id} (${from}>${to}:${kind})`);
+		seen.add(key);
+	}
+	for (const id of expected.keys()) if (!seen.has(id)) errors.push("missing wire " + id);
+	const ladder = [...narrow.matchAll(/<g data-edge="([^"]+)" data-role="([^"]+)"/g)].map(([, pair, kind]) => pair.replace("&gt;", ">") + ":" + kind);
+	if (ladder.sort().join() !== [...expected.values()].sort().join()) errors.push("narrow wiring differs from the parsed circuit");
+	return errors;
+}
+
+// The guide is one offline document. Check the rendered references that a
+// fragment-only link check misses, including SVG labels and diagram ink.
+export function visualProblems(html: string, css: string): string[] {
+	const errors: string[] = [];
+	const ids = new Set(attrAll(html, "id"));
+	for (const [, refs] of html.matchAll(/ aria-(?:labelledby|describedby|controls)="([^"]+)"/g))
+		for (const ref of refs.split(/\s+/)) if (!ids.has(ref)) errors.push("missing accessible target #" + ref);
+	for (const [img] of html.matchAll(/<img\b[^>]*>/g)) {
+		const data = / src="data:image\/svg\+xml;base64,([A-Za-z0-9+/]+=*)"/.exec(img)?.[1];
+		if (!data || !/<svg\b[^>]*>[\s\S]*<\/svg>/.test(Buffer.from(data, "base64").toString())) errors.push("missing or invalid embedded SVG");
+	}
+	const roles = new Set([...html.matchAll(/var\((--d-[\w-]+)\)/g)].map(m => m[1]));
+	for (const role of roles)
+		if (!css.includes(role + ":")) errors.push("undefined diagram role " + role);
+	return errors;
+}
+
 // What --check proves about the figures, from the built HTML: every planned figure there once, every node of its canonical
 // graph or parsed script drawn and listed, every typed evidence pin shown, every line's glyph true to the edge (— for a
 // plain home, ↔ both ways, → a flow), each script's claimed tools, primitives and effects drawn, no figure that
 // isn't planned, the font floor kept, and docs/codemode-map.svg true to its scripts and to the headline it enlarges.
 export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, mapSvg: string, headline: string): string[] {
-	const errors: string[] = [];
+	const errors = visualProblems(html, styleCss);
 	if (!/@media \(max-width: 760px\) \{\s*\.wrap \{\s*width: 91%;/.test(styleCss)) errors.push("style.css no longer makes .wrap 91% wide under 760px: update frameAt in scripts/docs/pilot.ts");
 	if (!/\bfigure \{[^}]*border: var\(--hairline\) solid var\(--frame\)/.test(styleCss)) errors.push("style.css: figure border must use the scheme hairline measured by frameAt");
 	// The diagram pane measures its own width for the 11px rule, the code wraps
@@ -672,6 +719,7 @@ export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, 
 		// Raw source → normalized graph → rendered node ids: parse the script again and find every node in the figure.
 		const g = buildJsDataflow(c.spec.script, c.spec.calls);
 		if (!g.parsed) errors.push(`figure ${c.id}: its script no longer parses`);
+		errors.push(...circuitWireProblems(fig, g).map(e => `figure ${c.id}: ${e}`));
 		const [wide] = svgsIn(fig);
 		const inWide = new Set(attrAll(wide ?? "", "data-node"));
 		const listed = new Set(attrAll(fig.slice(fig.indexOf("<details")), "data-node"));

@@ -107,7 +107,8 @@ describe("docs data modules", () => {
 		assert.ok(html.includes('href="#mcp-job_receipt"'));
 		assert.ok(!html.includes("#mcp-unknown"));
 		assert.ok(html.includes("&lt;script&gt;") && !html.includes("<script>"));
-		for (const bad of ["<script>x</script>", "![image](https://example.org)", "[click](javascript:alert)"])
+		assert.ok(renderMarkdown("`Explorer` and `artifact.version_created`", tools).includes("<code>Explorer</code>"));
+		for (const bad of ["Explorer’s timestamped inputs", "other rooms and artifact threads", "<script>x</script>", "![image](https://example.org)", "[click](javascript:alert)"])
 			assert.throws(() => renderMarkdown(bad, tools));
 	});
 
