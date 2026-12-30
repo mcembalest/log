@@ -42,6 +42,12 @@ test("docs preview returns distinct verified snapshots without writing tracked o
 		assert.equal((page.toString().match(/<figure class="hero-figure" data-diagram="thread-overview"/g) ?? []).length, 1);
 		assert.equal((page.toString().match(/<figure class="hero-figure" data-diagram="codemode-map"/g) ?? []).length, 1);
 		const text = page.toString("utf8");
+		assert.ok(text.includes('href="#http-reference"'));
+		const http = text.split('<section id="http-reference"')[1]?.split("</section>")[0];
+		assert.ok(http);
+		for (const word of ["GET /api/mesh/snapshot", "GET /api/mesh/stream", "mesh:snapshot", "mesh:event", "lastEntryId: number", "live?: boolean", "entryId?: number", "MeshClientGrant"])
+			assert.ok(http.includes(word), word);
+		assert.doesNotMatch(http, /\[(type omitted|unresolved)\]/);
 		const modules = new Map([...text.matchAll(/<script type="application\/json" data-module="([^"]+)">([^<]*)<\/script>/g)].map(m => [m[1], JSON.parse(m[2])]));
 		const aliases = JSON.parse(text.match(/<script type="application\/json" id="module-aliases">([^<]*)<\/script>/)[1]);
 		assert.equal(aliases["artifacts/rooms.ts"], "files/folders.ts");

@@ -3,34 +3,37 @@
 // plus live streaming thinking deltas forwarded from Main and open artifact threads.
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { meshHttp } from "./mesh-http.ts";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { organNamesFor, readOrgans } from "./organs.ts";
 
 export type MeshPacketKind = "mcp" | "ask" | "report" | "fyi" | "worker";
 
-export type MeshEvent =
-	| {
-			type: "packet";
-			entryId?: number;
-			from: string;
-			to: string;
-			kind: MeshPacketKind;
-			text: string;
-			t: string;
-			at: number;
-	  }
-	| {
-			type: "think";
-			entryId?: number;
-			live?: boolean;
-			node: string;
-			headline: string;
-			text: string;
-			tool?: string;
-			t: string;
-			at: number;
-	  };
+export type MeshPacket = {
+	type: "packet";
+	entryId?: number;
+	from: string;
+	to: string;
+	kind: MeshPacketKind;
+	text: string;
+	t: string;
+	at: number;
+};
+
+export type MeshThought = {
+	type: "think";
+	entryId?: number;
+	live?: boolean;
+	node: string;
+	headline: string;
+	text: string;
+	tool?: string;
+	t: string;
+	at: number;
+};
+
+export type MeshEvent = MeshPacket | MeshThought;
 
 export interface MeshClientGrant {
 	id: string;
@@ -80,7 +83,6 @@ export interface MeshSnapshot {
 type JsonHelper = (req: IncomingMessage, res: ServerResponse, data: unknown) => void;
 
 const POLL_MS = 750;
-const HEARTBEAT_MS = 25_000;
 const LIVE_THROTTLE_MS = 250;
 const MAX_PACKET_TEXT = 800;
 const MAX_THINK_TEXT = 3200;
@@ -351,7 +353,7 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 		}
 	};
 
-	const broadcast = (payload: unknown, entryId?: number): void => {
+	const broadcast = (payload: { type: typeof meshHttp.update; event: MeshEvent }, entryId?: number): void => {
 		if (!clients.size) return;
 		const frame = `data: ${JSON.stringify(payload)}\n\n`;
 		for (const [res, seenId] of clients) {
@@ -370,7 +372,7 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 	};
 
 	// Pure read-only snapshot: computes its own maxId watermark without ever mutating the SSE poller's pollCursor.
-	const snapshot = (limit = 32): MeshSnapshot => {
+	const snapshot = (limit: number = meshHttp.recent): MeshSnapshot => {
 		const conn = getDb();
 		const events: MeshEvent[] = [];
 		let maxId = 0;
@@ -436,7 +438,7 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 			for (const row of rows) {
 				if (pollCursor === null || row.id > pollCursor) pollCursor = row.id;
 				const ev = entryToMeshEvent(row);
-				if (ev) broadcast({ type: "mesh:event", event: ev }, row.id);
+				if (ev) broadcast({ type: meshHttp.update, event: ev }, row.id);
 			}
 		} catch {
 			// Ignore transient SQLite busy errors; next tick resumes from pollCursor.
@@ -461,7 +463,7 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 					stopTimers();
 					pollCursor = null;
 				}
-			}, HEARTBEAT_MS);
+			}, meshHttp.heartbeatMs);
 			heartbeatTimer.unref?.();
 		}
 	};
@@ -485,7 +487,7 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 		liveThrottle.set(cid, { at: now, lastLen: thinking.length });
 		const { headline, text } = parseThinking(thinking);
 		broadcast({
-			type: "mesh:event",
+			type: meshHttp.update,
 			event: {
 				type: "think",
 				live: true,
@@ -499,19 +501,19 @@ export const createMeshStream = ({ home, pollMs = POLL_MS }: { home: string; roo
 	};
 
 	const handle = (req: IncomingMessage, res: ServerResponse, url: URL, { json }: { json: JsonHelper }): boolean => {
-		if (req.method !== "GET") return false;
-		if (url.pathname === "/api/mesh/snapshot") {
+		if (req.method !== meshHttp.method) return false;
+		if (url.pathname === meshHttp.snapshot) {
 			json(req, res, snapshot());
 			return true;
 		}
-		if (url.pathname === "/api/mesh/stream") {
+		if (url.pathname === meshHttp.stream) {
 			res.writeHead(200, {
 				"content-type": "text/event-stream",
 				"cache-control": "no-cache",
 				connection: "keep-alive",
 			});
 			const snap = snapshot();
-			res.write(`data: ${JSON.stringify({ type: "mesh:snapshot", ...snap })}\n\n`);
+			res.write(`data: ${JSON.stringify({ type: meshHttp.initial, ...snap })}\n\n`);
 			const wasEmpty = clients.size === 0;
 			clients.set(res, snap.lastEntryId);
 			if (wasEmpty) pollCursor = snap.lastEntryId;
