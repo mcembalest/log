@@ -10,7 +10,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react"
-import { Dna, Info, Pause, Play, RefreshCw, RotateCcw, Shield, ShieldOff } from "lucide-react"
+import { ArrowLeftRight, Cpu, Info, Pause, Play, RefreshCw, RotateCcw } from "lucide-react"
 import { openArtifact } from "@/components/ArtifactCard"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
@@ -538,8 +538,8 @@ export function TimewireView({
     typeof document !== "undefined" && document.documentElement.classList.contains("dark")
 
   const ariaSummary = data
-    ? `Timewire: Log as a braided cable, cut open at ${dayLabel}: ${dayUser} messages from Max, ${shieldJobsSummary(dayJobs)}, ${dayThreads} active threads.`
-    : "Timewire braided cable visualization of Log history"
+    ? `Timewire: Log activity over time, focused on ${dayLabel}: ${dayUser} messages from Max, ${shieldJobsSummary(dayJobs)}, ${dayThreads} active threads.`
+    : "Timewire: Log activity over time"
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-timewire>
@@ -561,7 +561,7 @@ export function TimewireView({
             className="[&_button]:h-7 [&_button]:px-2 [&_button]:text-meta sm:[&_button]:px-2.5 sm:[&_button]:text-xs"
             data-timewire-slice
           >
-            <ToggleGroupItem value="whole">Whole cable</ToggleGroupItem>
+            <ToggleGroupItem value="whole">All time</ToggleGroupItem>
             <ToggleGroupItem value="14" disabled={D < 4}>
               2 weeks
             </ToggleGroupItem>
@@ -581,6 +581,7 @@ export function TimewireView({
               if (!playRef.current) drawFrame()
             }}
             aria-pressed={bondsOn}
+            title="Show or hide messages between threads"
             data-timewire-bonds
             className={cn(
               "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-meta font-medium transition-colors sm:px-2.5 sm:text-xs",
@@ -589,8 +590,8 @@ export function TimewireView({
                 : "border-border text-muted-foreground hover:text-foreground",
             )}
           >
-            <Dna className="size-3.5 shrink-0" />
-            <span>{bondsOn ? "DNA bonds" : "Bonds off"}</span>
+            <ArrowLeftRight className="size-3.5 shrink-0" />
+            <span>{bondsOn ? "Messages" : "Messages off"}</span>
           </button>
 
           <button
@@ -602,6 +603,7 @@ export function TimewireView({
               if (!playRef.current) drawFrame()
             }}
             aria-pressed={shieldOn}
+            title="Show or hide background worker activity"
             data-timewire-shield
             className={cn(
               "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-meta font-medium transition-colors sm:px-2.5 sm:text-xs",
@@ -610,8 +612,8 @@ export function TimewireView({
                 : "border-border text-muted-foreground hover:text-foreground",
             )}
           >
-            {shieldOn ? <Shield className="size-3.5 shrink-0" /> : <ShieldOff className="size-3.5 shrink-0" />}
-            <span>{shieldOn ? "Shield on" : "Shield off"}</span>
+            <Cpu className={cn("size-3.5 shrink-0", !shieldOn && "opacity-50")} />
+            <span>{shieldOn ? "Workers" : "Workers off"}</span>
           </button>
 
           <button
@@ -682,7 +684,7 @@ export function TimewireView({
                       className="inline-block size-2.5 shrink-0 rounded-full"
                       style={{ backgroundColor: isDark ? SHIELD_COLOR_DARK : SHIELD_COLOR_LIGHT }}
                     />
-                    <span>AI worker jobs (gold shield)</span>
+                    <span>AI workers</span>
                   </span>
                   <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
                     {/* Hollow, so it can't be mistaken for the solid grey "Other" room dot. */}
@@ -690,19 +692,19 @@ export function TimewireView({
                       className="inline-block size-2.5 shrink-0 rounded-full border-[1.5px] border-dotted"
                       style={{ borderColor: isDark ? SHELL_SHIELD_COLOR_DARK : SHELL_SHIELD_COLOR_LIGHT }}
                     />
-                    <span>Shell jobs (faint grey shield)</span>
+                    <span>Shell tasks</span>
                   </span>
                   <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
-                    <Dna className="size-3 shrink-0 opacity-80" />
-                    <span>Base-pair rungs (cross-talk over time; twin = bidirectional)</span>
+                    <ArrowLeftRight className="size-3 shrink-0 opacity-80" />
+                    <span>Thread messages (double line = both ways)</span>
                   </span>
                 </div>
 
                 <p className="flex items-start gap-1.5 text-meta leading-snug text-muted-foreground" data-timewire-missing-note>
                   <Info className="mt-0.5 size-3 shrink-0 opacity-75" />
                   <span>
-                    Cross-talk rungs recover links back to Nov 8 and are uniform from Dec 25 onward — earlier gaps reflect
-                    missing sender metadata, not absence of messaging.
+                    Messages between threads go back to Nov 8 and are complete from Dec 25 onward — earlier gaps are
+                    missing sender metadata, not silence.
                   </span>
                 </p>
               </div>
@@ -729,7 +731,7 @@ export function TimewireView({
                     className="pointer-events-none absolute top-2 right-2 inline-flex max-w-[min(320px,88%)] items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground shadow-xs backdrop-blur-xs"
                     data-timewire-bond-pill
                   >
-                    <Dna className="size-3 shrink-0 text-muted-foreground" />
+                    <ArrowLeftRight className="size-3 shrink-0 text-muted-foreground" />
                     <span className="truncate font-medium">
                       {geom.fiberById.get(hoveredBond.a)?.thread.title ?? `#${hoveredBond.a}`} ⇄{" "}
                       {geom.fiberById.get(hoveredBond.b)?.thread.title ?? `#${hoveredBond.b}`}
@@ -744,7 +746,7 @@ export function TimewireView({
                     onClick={() => selectStrandForAnalysis(activeFiber, partnerFiber, helixMode)}
                     className="absolute top-2 right-2 inline-flex max-w-[min(300px,88%)] cursor-pointer items-center gap-1.5 rounded-md border bg-background/90 px-2.5 py-1 text-xs text-foreground shadow-xs backdrop-blur-xs hover:bg-muted"
                     data-timewire-hover-pill
-                    title="Inspect this strand's DNA interactions"
+                    title="Inspect this thread's history"
                   >
                     <span className="truncate font-medium">{activeFiber.thread.title}</span>
                     {activeFiberGroup && (
@@ -801,11 +803,11 @@ export function TimewireView({
                   <strong className="block truncate text-lg font-medium tabular-nums">{dayUser}</strong>
                 </div>
                 <div>
-                  <span className="block text-meta text-muted-foreground">AI worker jobs</span>
+                  <span className="block text-meta text-muted-foreground">AI workers</span>
                   <strong className="block truncate text-lg font-medium tabular-nums">{dayJobs.agent}</strong>
                 </div>
                 <div>
-                  <span className="block text-meta text-muted-foreground">Shell jobs</span>
+                  <span className="block text-meta text-muted-foreground">Shell tasks</span>
                   <strong className="block truncate text-lg font-medium tabular-nums">{dayJobs.shell}</strong>
                 </div>
                 <div>
@@ -814,25 +816,25 @@ export function TimewireView({
                     {dayThreads}
                     {dayCrossTalk > 0 && (
                       <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                        {dayCrossTalk} arcs
+                        {dayCrossTalk} links
                       </span>
                     )}
                   </strong>
                 </div>
                 <div>
-                  <span className="block text-meta text-muted-foreground">Strand</span>
+                  <span className="block text-meta text-muted-foreground">Selected</span>
                   {activeFiber ? (
                     <button
                       type="button"
                       onClick={() => selectStrandForAnalysis(activeFiber, partnerFiber, helixMode)}
                       className="inline-flex max-w-full cursor-pointer items-center gap-1 text-left text-lg font-medium text-foreground hover:underline"
-                      title="Inspect strand interactions in place"
+                      title="Inspect this thread here"
                     >
                       <span className="truncate">{activeFiber.thread.title}</span>
                     </button>
                   ) : (
                     <strong className="block truncate text-sm font-normal leading-7 text-muted-foreground">
-                      Click strand or bond
+                      Click any thread
                     </strong>
                   )}
                 </div>
@@ -850,7 +852,7 @@ export function TimewireView({
                   <span>{playing ? "Pause" : "Play"}</span>
                 </button>
                 <label htmlFor="tw-cut" className="shrink-0">
-                  Cut at
+                  Date
                 </label>
                 <input
                   id="tw-cut"
@@ -953,7 +955,7 @@ export function TimewireView({
               )}
 
               <p className="text-meta text-muted-foreground">
-                Showing {geom.fibers.length} busiest threads of {data.threads.length} across {data.days.length} days ({formatIsoDay(data.days[0])} – {formatIsoDay(data.days[data.days.length - 1])}). Drag to orbit; click any strand or base-pair rung to drill into its interactions in place.
+                Showing {geom.fibers.length} busiest threads of {data.threads.length} across {data.days.length} days ({formatIsoDay(data.days[0])} – {formatIsoDay(data.days[data.days.length - 1])}). Drag to rotate. Click any thread or connecting line to inspect its history here.
               </p>
             </>
           ) : (

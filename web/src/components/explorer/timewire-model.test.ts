@@ -285,7 +285,7 @@ describe("timewire shield split", () => {
     expect(shieldJobsAt(daily, 1)).toEqual({ agent: 0, shell: 5 })
     expect(shieldJobsAt(daily, 9)).toEqual({ agent: 0, shell: 0 })
     expect(shieldJobsSummary(shieldJobsAt(daily, 2))).toBe(
-      "1 AI worker job (gold shield) and 3 shell jobs (faint grey shield)",
+      "1 AI worker job and 3 shell tasks",
     )
   })
 })
