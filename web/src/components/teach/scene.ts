@@ -226,7 +226,7 @@ const textEl = (t: SceneText, cls: string, extra: Record<string, string | number
 const sceneStyle = (id: string) =>
   `<style>#${id}{font-family:var(--font-sans,system-ui,-apple-system,"Segoe UI",sans-serif);color:var(--fg,currentColor)}` +
   `#${id} .ts-fg{fill:var(--fg,currentColor)}#${id} .ts-muted{fill:var(--muted,currentColor)}#${id} .ts-sees{fill:var(--accent,currentColor)}` +
-  `#${id} .ts-mono{font-family:${MONO}}#${id} .ts-line{fill:none;stroke:var(--fg,currentColor);stroke-opacity:.4;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}` +
+  `#${id} .ts-mono{font-family:var(--font-mono,${MONO})}#${id} .ts-line{fill:none;stroke:var(--fg,currentColor);stroke-opacity:.4;stroke-width:1.1;stroke-linecap:round;stroke-linejoin:round}` +
   `#${id} .ts-dotted{stroke-dasharray:2 4}#${id} .ts-arrow{fill:var(--fg,currentColor);fill-opacity:.55}` +
   `#${id} .ts-label{stroke:var(--surface,Canvas);stroke-width:5;stroke-linejoin:round;paint-order:stroke}` +
   `#${id} .ts-group{fill:none;stroke:var(--border,currentColor);stroke-width:1.1}#${id} .ts-divider{stroke-dasharray:2 4;stroke-linecap:round}` +

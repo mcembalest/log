@@ -103,27 +103,35 @@ export type VisualPreset = VisualScheme;
 export const SAFE_SCHEME_ID_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 export const MAX_VISUAL_SCHEMES = 64;
 
+const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
+const SYSTEM_FONTS = {
+	display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
+	body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
+	mono: MONO,
+	ai: MONO,
+} as const satisfies VisualFonts;
+
 export const FONT_CHOICES = {
 	display: [
 		{ label: "Editorial Serif (Iowan / Georgia)", value: '"Iowan Old Style", "Palatino Linotype", Georgia, serif' },
 		{ label: "Classic Charter", value: 'Charter, "Bitstream Charter", Georgia, serif' },
-		{ label: "Swiss Sans (SF Pro / System)", value: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif' },
+		{ label: "Swiss Sans (SF Pro / System)", value: SYSTEM_FONTS.display },
 		{ label: "Geometric (Avenir / Inter)", value: '"Avenir Next", Inter, -apple-system, system-ui, sans-serif' },
 	],
 	body: [
-		{ label: "Swiss Sans (SF Pro / System)", value: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif' },
+		{ label: "Swiss Sans (SF Pro / System)", value: SYSTEM_FONTS.body },
 		{ label: "Editorial Serif (Charter / Georgia)", value: 'Charter, "Iowan Old Style", Georgia, serif' },
 		{ label: "Humanist Sans (Optima / Gill)", value: 'Optima, "Segoe UI", -apple-system, system-ui, sans-serif' },
 	],
 	mono: [
-		{ label: "SF Mono / Tabular", value: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace' },
+		{ label: "SF Mono / Tabular", value: MONO },
 		{ label: "Menlo / Consolas", value: 'Menlo, Monaco, Consolas, ui-monospace, monospace' },
 	],
 	ai: [
 		{ label: "Same as Body", value: 'var(--font-body)' },
-		{ label: "Distinct Mono Note", value: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace' },
+		{ label: "Distinct Mono Note", value: MONO },
 		{ label: "Italic Serif Note", value: 'Charter, Georgia, "Times New Roman", serif' },
-		{ label: "Clean UI Sans", value: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif' },
+		{ label: "Clean UI Sans", value: SYSTEM_FONTS.body },
 	],
 } as const;
 
@@ -166,9 +174,9 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 		},
 		fonts: {
 			display: '"Iowan Old Style", "Palatino Linotype", Georgia, serif',
-			body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-			mono: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
-			ai: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
+			body: SYSTEM_FONTS.body,
+			mono: MONO,
+			ai: MONO,
 		},
 	},
 	studio: {
@@ -207,12 +215,7 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			viz: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#22a055", "#9085e9"],
 			providers: { ...DEFAULT_PROVIDER_COLORS.dark },
 		},
-		fonts: {
-			display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
-			body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-			mono: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
-			ai: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-		},
+		fonts: { ...SYSTEM_FONTS, ai: SYSTEM_FONTS.body },
 	},
 	"high-contrast": {
 		id: "high-contrast",
@@ -250,13 +253,48 @@ export const VISUAL_PRESETS: Readonly<Record<BuiltinSchemeId, VisualScheme>> = {
 			viz: ["#66a3ff", "#ff6b6b", "#34d399", "#fbbf24", "#c084fc", "#22d3ee", "#f472b6"],
 			providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
 		},
-		fonts: {
-			display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
-			body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-			mono: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
-			ai: 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace',
-		},
+		fonts: { ...SYSTEM_FONTS },
 	},
+};
+
+// Opt in explicitly. Keeping the public scheme outside the built-ins preserves scheme ranks,
+// default selection and the meaning of an instance's own "docs" ID.
+export const LOG_PUBLIC_SCHEME: VisualScheme = {
+	// Warm paper and forest green
+	id: "docs",
+	label: "Log public",
+	layout: "compact",
+	density: "compact",
+	light: {
+		surface: "#F7F7F5",
+		surface2: "#FFFFFF",
+		fg: "#000000",
+		muted: "#3F403A",
+		border: "#BEBFB0",
+		accent: "#007854",
+		accentInk: "#007854",
+		alert: "#c81e1e",
+		alertInk: "#991b1b",
+		viz: ["#007854", "#103228", "#11A271", "#3F403A", "#7F8075", "#007854", "#103228"],
+		providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
+	},
+	dark: {
+		surface: "#0B251D",
+		surface2: "#103228",
+		fg: "#FFFFFF",
+		muted: "#BEBFB0",
+		border: "rgba(220,247,234,0.23)",
+		accent: "#25FAA1",
+		accentInk: "#25FAA1",
+		alert: "#ff6b6b",
+		alertInk: "#ffa3a3",
+		viz: ["#25FAA1", "#11A271", "#DCF7EA", "#9CBBAE", "#BEBFB0", "#25FAA1", "#11A271"],
+		providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
+	},
+	fonts: { ...SYSTEM_FONTS },
+	radius: 8,
+	hairline: 1,
+	scale: 0.85,
 };
 
 export const BUILTIN_SCHEMES: readonly VisualScheme[] = Object.freeze(Object.values(VISUAL_PRESETS));

@@ -47,7 +47,7 @@ For live editing, run `bun run docs:dev` and open [the preview](http://127.0.0.1
 | [llms.txt](llms.txt) file list and descriptions | [llms-data.ts](../scripts/docs/llms-data.ts) (an explicit allowlist of public markdown; its rules are in [llms.ts](../scripts/docs/llms.ts)) |
 | The system map's capability rows | [capabilities-data.ts](../scripts/docs/capabilities-data.ts) (each row's sources and grounding tokens; [capabilities.ts](../scripts/docs/capabilities.ts) checks and renders them) |
 | Search, navigation and styling | [client.js](../scripts/docs/client.js) and [style.css](../scripts/docs/style.css) |
-| Colors and fonts, for the page and its pictures | [theme.ts](../scripts/docs/theme.ts). One public scheme colors all of them; the pictures mix their colors from it. |
+| Colors and fonts, for the page and its pictures | [LOG_PUBLIC_SCHEME](../web/src/lib/visual-tokens.ts) via [theme.ts](../scripts/docs/theme.ts). |
 | Code colors and icons | [highlight.ts](../scripts/docs/highlight.ts) (the colors are read from index.css) and [icons.ts](../scripts/docs/icons.ts) (Lucide) |
 | The headline diagram | [thread-map.template.svg](../web/src/components/teach/thread-map.template.svg), which the build compiles to `thread-map.svg` |
 | Settings, models and modules | [Config schema](../server/config.ts), [model catalog](../harness/model-catalog.ts), or the module’s declarations and JSDoc. [The compiler pass](../scripts/docs/module-reference.ts) builds the reference without executing the modules |

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, test } from "node:test";
-import { parseVisualSchemes, VISUAL_PRESETS, visualSchemesProblem } from "../../web/src/lib/visual-tokens.ts";
+import { BUILTIN_SCHEMES, LOG_PUBLIC_SCHEME, parseVisualSchemes, renderVisualCss, resolveVisualIdentity, VISUAL_PRESETS, visualSchemesProblem } from "../../web/src/lib/visual-tokens.ts";
 import { codeLines, highlightJs, syntaxCss } from "./highlight.ts";
 import { iconCss } from "./icons.ts";
 import { matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./inputs.ts";
@@ -34,6 +34,23 @@ describe("publication profile", () => {
 		}
 	});
 
+	test("the public scheme compiles verbatim in the app without changing preset selection", () => {
+		assert.equal(PROFILE.docs[0], LOG_PUBLIC_SCHEME);
+		assert.ok(matchesDocsInput("web/src/lib/visual-tokens.ts"));
+		assert.deepEqual(BUILTIN_SCHEMES.map(s => s.id), ["editorial", "studio", "high-contrast"]);
+		const raw = { "visual.preset": LOG_PUBLIC_SCHEME.id };
+		assert.deepEqual(resolveVisualIdentity(raw), resolveVisualIdentity({}));
+		const instance = parseVisualSchemes([{ id: "docs", radius: 3 }], "instance");
+		assert.equal(resolveVisualIdentity(raw, instance).radius, 3);
+		const app = resolveVisualIdentity(raw, [LOG_PUBLIC_SCHEME]);
+		assert.deepEqual(app, resolveVisualIdentity(raw, parseVisualSchemes(PROFILE.docs)));
+		const css = renderVisualCss(app);
+		for (const key of ["light", "dark", "radius", "hairline", "scale", "fonts", "density", "layout"] as const)
+			assert.deepEqual(app[key], LOG_PUBLIC_SCHEME[key]);
+		for (const value of [app.light.accent, app.dark.accent, app.fonts.mono, app.fonts.body])
+			assert.ok(css.includes(value));
+	});
+
 	test("rejects an unsafe color or font, and a light color the diagrams can't mix", () => {
 		const cases: [RegExp, (p: PublicationProfile) => void][] = [
 			[/docs: light\.accent is not a color/, (p) => { p.docs[0].light.accent = "red;}body{display:none"; }],
@@ -63,12 +80,12 @@ describe("the docs wear Log's one public look", () => {
 			layout: "compact",
 			density: "compact",
 			light: {
-				surface: "#F7F7F5", surface2: "#FFFFFF", fg: "#000000", muted: "#3F403A", border: "#BEBFB0", accent: "#007854", alert: "#c81e1e",
+				surface: "#F7F7F5", surface2: "#FFFFFF", fg: "#000000", muted: "#3F403A", border: "#BEBFB0", accent: "#007854", accentInk: "#007854", alert: "#c81e1e", alertInk: "#991b1b",
 				viz: ["#007854", "#103228", "#11A271", "#3F403A", "#7F8075", "#007854", "#103228"],
 				providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
 			},
 			dark: {
-				surface: "#0B251D", surface2: "#103228", fg: "#FFFFFF", muted: "#BEBFB0", border: "rgba(220,247,234,0.23)", accent: "#25FAA1", alert: "#ff6b6b",
+				surface: "#0B251D", surface2: "#103228", fg: "#FFFFFF", muted: "#BEBFB0", border: "rgba(220,247,234,0.23)", accent: "#25FAA1", accentInk: "#25FAA1", alert: "#ff6b6b", alertInk: "#ffa3a3",
 				viz: ["#25FAA1", "#11A271", "#DCF7EA", "#9CBBAE", "#BEBFB0", "#25FAA1", "#11A271"],
 				providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
 			},
@@ -128,6 +145,29 @@ describe("docs CSS variables", () => {
 		assert.equal(css.get(":root")!.get("--radius"), "8px");
 		assert.equal(css.get(":root")!.get("--scale"), "0.85");
 		assert.equal(css.get(":root")!.get("--paper"), primary.light.surface);
+	});
+
+	test("controls, code and scoped circuits follow the same geometry and fonts", () => {
+		const profile = copy();
+		Object.assign(profile.docs[0], { radius: 6, hairline: 2, scale: 1.1 });
+		const css = blocks(docsThemeCss(profile)).get(":root")!;
+		assert.equal(css.get("--radius"), "6px");
+		assert.equal(css.get("--hairline"), "2px");
+		assert.equal(css.get("--scale"), "1.1");
+		const style = read("scripts/docs/style.css");
+		assert.doesNotMatch(style, /1px solid var\(--(?:line|frame)\)|border-radius: 4px/);
+		assert.ok(style.includes("--font-sans: var(--font-text)"));
+		assert.ok(style.includes("--font-mono: var(--font-code)"));
+		const guide = read("docs/index.html");
+		assert.match(guide, /\.ts-mono\{font-family:var\(--font-mono,/);
+		assert.doesNotMatch(guide, /\.ts-mono\{font-family:ui-monospace/);
+		assert.ok(style.includes("--circuit-font-body: var(--font-text)"));
+		assert.ok(style.includes("--circuit-font-mono: var(--font-code)"));
+		const index = read("web/src/index.css");
+		for (const step of ["sm", "md", "xl"]) {
+			const rule = index.split("\n").find(line => line.trim().startsWith("--radius-" + step + ":"));
+			assert.ok(rule && style.includes(rule.trim()), step);
+		}
 	});
 
 	test("are the only source: style.css declares no theme variable and reads none that is missing", () => {
@@ -260,8 +300,7 @@ describe("one identity", () => {
 
 	test("theme.ts names no color or font outside the two docs schemes, and no picture keeps the old palette", () => {
 		const theme = read("scripts/docs/theme.ts");
-		const after = theme.slice(theme.indexOf("/** Why a profile"));
-		assert.doesNotMatch(after, /#[0-9a-f]{3,8}\b/i);
+		assert.doesNotMatch(theme, /#[0-9a-f]{3,8}\b/i);
 		assert.doesNotMatch(read("scripts/docs/codemode-map.ts"), /["'`(:]#[0-9a-f]{6}\b/i);
 		// The old palette's colors may stay only where the template has them as literals (vendor marks and the miniature
 		// artifact pictures are artwork), and in the copy of that artwork inside codemode-map.svg.
