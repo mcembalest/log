@@ -36,7 +36,7 @@ import { OVERVIEW_LAYOUT, overviewLayout } from "./inputs.ts";
 import { codemodeMapProblems, drawCodemodeMap, type MapView } from "./codemode-map.ts";
 import { placeSqlPlan, placeSys1Heads, role } from "./placement.ts";
 import { codeLines, highlightJs } from "./highlight.ts";
-import { docsThemeCss, PROFILE, type PublicationProfile, standaloneTokens } from "./theme.ts";
+import { docsThemeCss, FRAME_EDGE, PROFILE, type PublicationProfile, standaloneTokens } from "./theme.ts";
 
 const ROOT = join(import.meta.dirname, "../..");
 const n2 = (v: number) => String(Math.round(v * 100) / 100);
@@ -45,10 +45,10 @@ export const noMiddot = (s: string) => s.replace(/\s*·\s*/g, ", ");
 
 // ---- Shared: a figure with a wide drawing, a narrow ladder, and its text alternative ----
 
-// The docs frame at a 320px viewport: .wrap is 91% wide under 760px (style.css), main has no side padding, and the
-// figure's border is 1px each side. verifyFigures fails if style.css stops saying so.
+// The docs frame at a 320px viewport: .wrap is 91% wide under 760px (style.css), main has no side padding, and
+// the scheme's hairline takes one edge on either side. verifyFigures checks the CSS uses the same token.
 export const NARROW_VIEWPORT = 320;
-export const frameAt = (viewport: number) => Math.floor(viewport * 0.91) - 2;
+export const frameAt = (viewport: number) => Math.floor(viewport * 0.91) - 2 * FRAME_EDGE;
 
 // A Code Mode figure also shows its script: a header bar of Both | Diagram | Code toggles (client.js flips data-mode),
 // the source left of the diagram in Both on a wide screen, stacked on a narrow one, each alone at full width otherwise.
@@ -61,9 +61,9 @@ export type FigureScheme = "secondary";
 // own legible width (so the wide drawing, not the ladder, shows beside the code). Narrower, the code stacks above a
 // full-width diagram. One rule per figure, because each circuit's legible width is its own.
 export const CODE_MIN_PX = 280;
-export const sideBySideAt = (legiblePx: number) => Math.max(640, CODE_MIN_PX + legiblePx + 1);
+export const sideBySideAt = (legiblePx: number) => Math.max(640, CODE_MIN_PX + legiblePx + FRAME_EDGE);
 const bothRule = (id: string, legiblePx: number) =>
-	`@container (min-width: ${sideBySideAt(legiblePx)}px) { #${id}[data-mode="both"] .fig-split { grid-template-columns: minmax(${CODE_MIN_PX}px, 2fr) minmax(${legiblePx}px, 3fr); } #${id}[data-mode="both"] .fig-pane-code { border-bottom: 0; border-right: 1px solid var(--frame); } }`;
+	`@container (min-width: ${sideBySideAt(legiblePx)}px) { #${id}[data-mode="both"] .fig-split { grid-template-columns: minmax(${CODE_MIN_PX}px, 2fr) minmax(${legiblePx}px, 3fr); } #${id}[data-mode="both"] .fig-pane-code { border-bottom: 0; border-right: var(--hairline) solid var(--frame); } }`;
 
 const figure = (id: string, kind: "teach" | "circuit", wide: string, narrow: string, legiblePx: number, details: string, caption?: string, code?: FigureCode, scheme?: FigureScheme) => {
 	// The wide drawing only where its smallest word is at least 11px (measured on its own pane); the ladder elsewhere.
@@ -620,7 +620,7 @@ export type FigurePlan = { teach: readonly { id: string; graph: string }[]; circ
 export function verifyFigures(html: string, styleCss: string, plan: FigurePlan, mapSvg: string, headline: string): string[] {
 	const errors: string[] = [];
 	if (!/@media \(max-width: 760px\) \{\s*\.wrap \{\s*width: 91%;/.test(styleCss)) errors.push("style.css no longer makes .wrap 91% wide under 760px: update frameAt in scripts/docs/pilot.ts");
-	if (!/figure \{[^}]*border: 1px solid/.test(styleCss)) errors.push("style.css figure border is no longer 1px: update frameAt in scripts/docs/pilot.ts");
+	if (!/\bfigure \{[^}]*border: var\(--hairline\) solid var\(--frame\)/.test(styleCss)) errors.push("style.css: figure border must use the scheme hairline measured by frameAt");
 	// The diagram pane measures its own width for the 11px rule, the code wraps
 	if (!/\.fig-pane-diagram \{[^}]*container-type: inline-size;/.test(styleCss)) errors.push("style.css: .fig-pane-diagram is no longer a size container (the 11px rule would measure the whole figure)");
 	if (!/\.fig-pane-code pre \{[^}]*white-space: pre-wrap;[^}]*overflow-wrap: anywhere;/.test(styleCss)) errors.push("style.css: the code pane no longer wraps (it would scroll sideways at 320px)");

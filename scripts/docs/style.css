@@ -1,7 +1,7 @@
 * {
 	box-sizing: border-box;
 }
-/* The app's components, on a page. Colors, font stacks, --radius and --scale come from the public scheme in
+/* The app's components, on a page. Colors, type and geometry come from LOG_PUBLIC_SCHEME via
    scripts/docs/theme.ts, and the icons from scripts/docs/icons.ts, which build-docs.ts compiles ahead of this file; the
    syntax colors after it are web/src/index.css's own. The radius steps are the app's: sm 0.6, md 0.8, lg 1, xl 1.4.
    The scheme is compact: spacing between blocks is multiplied by --scale, and type runs 15px body, 13px chrome, 12px
@@ -91,7 +91,7 @@ header {
 	position: sticky;
 	top: 0;
 	background: var(--bg);
-	border-bottom: 1px solid var(--line);
+	border-bottom: var(--hairline) solid var(--line);
 	z-index: 3;
 }
 header .wrap,
@@ -127,7 +127,7 @@ h2 a {
 	font: 400 13px var(--font-label);
 	color: var(--muted);
 	letter-spacing: 0;
-	border-left: 1px solid var(--line);
+	border-left: var(--hairline) solid var(--line);
 	padding-left: 12px;
 	margin-left: 3px;
 }
@@ -135,7 +135,7 @@ h2 a {
 	margin-left: auto;
 	width: min(280px, 30vw);
 	height: 32px;
-	border: 1px solid var(--line);
+	border: var(--hairline) solid var(--line);
 	border-radius: var(--radius);
 	padding: 0 6px 0 10px;
 	gap: 8px;
@@ -197,7 +197,7 @@ aside {
 	color: var(--muted);
 }
 nav {
-	border-right: 1px solid var(--line);
+	border-right: var(--hairline) solid var(--line);
 	padding-right: 18px;
 }
 nav strong,
@@ -241,7 +241,7 @@ aside a.active {
 }
 aside hr {
 	border: none;
-	border-top: 1px solid var(--line);
+	border-top: var(--hairline) solid var(--line);
 	margin: 20px 0;
 }
 main {
@@ -294,7 +294,7 @@ p {
 }
 figure {
 	margin: calc(24px * var(--scale)) 0;
-	border: 1px solid var(--frame);
+	border: var(--hairline) solid var(--frame);
 	border-radius: var(--radius-xl);
 	overflow: auto;
 }
@@ -316,7 +316,7 @@ figure img {
 .links a {
 	position: relative;
 	padding: 11px 36px 11px 14px;
-	border: 1px solid var(--line);
+	border: var(--hairline) solid var(--line);
 	border-radius: var(--radius);
 	background: var(--panel);
 	font-size: 14px;
@@ -341,7 +341,7 @@ small {
 	font-weight: 400;
 }
 footer {
-	border-top: 1px solid var(--line);
+	border-top: var(--hairline) solid var(--line);
 	margin-top: calc(48px * var(--scale));
 	padding-top: 12px;
 	font-size: 13px;
@@ -363,7 +363,7 @@ footer a:hover {
 	text-align: right;
 }
 article {
-	border-top: 1px solid var(--line);
+	border-top: var(--hairline) solid var(--line);
 	padding: calc(25px * var(--scale)) 0;
 }
 article h2 {
@@ -379,7 +379,7 @@ details,
 }
 code {
 	font: 0.85em/1.6 var(--font-code);
-	border-radius: 4px;
+	border-radius: calc(var(--radius) * 0.5);
 	padding: 1px 5px;
 	background: var(--wash);
 	color: var(--ink);
@@ -390,14 +390,14 @@ code {
 .snippet {
 	margin: calc(18px * var(--scale)) 0;
 	background: var(--code);
-	border: 1px solid var(--line);
+	border: var(--hairline) solid var(--line);
 	border-radius: var(--radius);
 	overflow: hidden;
 }
 .snippet > div {
 	min-height: 34px;
 	padding: 0 6px 0 14px;
-	border-bottom: 1px solid var(--line);
+	border-bottom: var(--hairline) solid var(--line);
 	background: var(--bg);
 	color: var(--muted);
 	font: 500 12px var(--font-code);
@@ -406,7 +406,7 @@ code {
 .snippet button {
 	height: 24px;
 	padding: 0 8px;
-	border: 1px solid var(--line);
+	border: var(--hairline) solid var(--line);
 	border-radius: var(--radius-sm);
 	background: var(--bg);
 	font-size: 11px;
@@ -455,7 +455,7 @@ table {
 }
 td,
 th {
-	border-bottom: 1px solid var(--line);
+	border-bottom: var(--hairline) solid var(--line);
 	text-align: left;
 	padding: 7px 8px;
 	/* Words stay whole; only one longer than its cell breaks */
@@ -474,7 +474,7 @@ dialog {
 	margin: 12vh auto 0;
 	width: min(600px, 92vw);
 	padding: 0;
-	border: 1px solid var(--line);
+	border: var(--hairline) solid var(--line);
 	border-radius: var(--radius-xl);
 	background: var(--panel);
 	color: inherit;
@@ -488,7 +488,7 @@ dialog input {
 	width: 100%;
 	padding: 14px 18px;
 	outline: none;
-	border-bottom: 1px solid var(--line);
+	border-bottom: var(--hairline) solid var(--line);
 }
 #results {
 	overflow: auto;
@@ -602,7 +602,7 @@ h2:target a {
 .hero-figure {
 	margin: calc(24px * var(--scale)) 0 calc(32px * var(--scale));
 	padding: 0;
-	border: 1px solid var(--line);
+	border: var(--hairline) solid var(--line);
 	border-radius: var(--radius-xl);
 	background: var(--paper);
 	overflow: hidden;
@@ -634,7 +634,7 @@ h2:target a {
 }
 .deep-figure {
 	margin: calc(18px * var(--scale)) 0 calc(24px * var(--scale));
-	border-top: 1px solid var(--line);
+	border-top: var(--hairline) solid var(--line);
 	padding-top: 10px;
 }
 .deep-figure > summary {
@@ -719,7 +719,7 @@ summary:hover {
 	font-size: 12px;
 	font-weight: 500;
 	line-height: 20px;
-	border: 1px solid var(--line);
+	border: var(--hairline) solid var(--line);
 }
 /* The app's badge: implemented is a quiet outline, proposed a dashed accent one. */
 .status-impl {
@@ -768,6 +768,8 @@ summary:hover {
 }
 .fig .log-circuit,
 [data-roles="diagram"] .log-circuit {
+	--circuit-font-body: var(--font-text);
+	--circuit-font-mono: var(--font-code);
 	--circuit-ink: var(--ink);
 	--circuit-muted: var(--muted);
 	--circuit-surface: var(--bg);
@@ -788,7 +790,7 @@ summary:hover {
 	justify-content: space-between;
 	gap: 8px 12px;
 	padding: 6px 7px 6px 14px;
-	border-bottom: 1px solid var(--frame);
+	border-bottom: var(--hairline) solid var(--frame);
 }
 .fig-bar-label {
 	min-width: 0;
@@ -801,7 +803,7 @@ summary:hover {
 	flex-shrink: 0;
 	gap: 2px;
 	padding: 2px;
-	border: 1px solid var(--frame);
+	border: var(--hairline) solid var(--frame);
 	border-radius: var(--radius-md);
 	background: var(--wash);
 }
@@ -838,7 +840,7 @@ summary:hover {
 }
 .fig-pane-code {
 	min-width: 0;
-	border-bottom: 1px solid var(--frame);
+	border-bottom: var(--hairline) solid var(--frame);
 	background: var(--code);
 }
 .fig-pane-code pre {
@@ -870,14 +872,14 @@ summary:hover {
 }
 .fig figcaption {
 	padding: 11px 14px;
-	border-top: 1px solid var(--frame);
+	border-top: var(--hairline) solid var(--frame);
 	color: var(--muted);
 	font-size: 13px;
 	line-height: 1.55;
 }
 .fig-details {
 	margin: 0;
-	border-top: 1px solid var(--frame);
+	border-top: var(--hairline) solid var(--frame);
 }
 .fig-details summary {
 	display: flex;
@@ -898,7 +900,7 @@ summary:hover {
 .fig-list li {
 	min-height: 44px;
 	padding: 10px 0;
-	border-bottom: 1px solid var(--frame);
+	border-bottom: var(--hairline) solid var(--frame);
 }
 .fig-list span + span {
 	margin-left: 0.6em;
@@ -978,7 +980,7 @@ p.fig-pins {
 
 /* Source reference. Long paths and type expressions wrap within the reading column. */
 .module-list { display: grid; gap: 0; margin: 1rem 0; }
-.module-list a { display: grid; min-height: 44px; padding: 10px 0; border-bottom: 1px solid var(--line); align-content: center; }
+.module-list a { display: grid; min-height: 44px; padding: 10px 0; border-bottom: var(--hairline) solid var(--line); align-content: center; }
 .module-list code, .module-path { padding: 0; background: transparent; font-size: 13px; }
 .module-list span, .module-path, .module-note, .module-kind { color: var(--muted); font: 12px/1.6 var(--font-text); }
 .module-list a:hover { background: var(--wash); }

@@ -1,5 +1,5 @@
 // Log's one public look: a declarative color, font and geometry scheme, compiled through Log's own visual identity compiler
-// (web/src/lib/visual-tokens.ts). Edit PROFILE.docs[0], then run `bun run docs:build`: the page and every picture on it
+// (web/src/lib/visual-tokens.ts). Edit LOG_PUBLIC_SCHEME, then run `bun run docs:build`: the page and every picture on it
 // change together, because each is compiled from that same scheme:
 //   - docs/index.html: the light, dark and [data-scheme="secondary"] variables and the font stacks (docsThemeCss)
 //   - web/src/components/teach/thread-map.svg: thread-map.template.svg with every {{color.*}} and {{font.*}} resolved
@@ -12,34 +12,24 @@
 // not theme. Pure: no file, environment or home-folder reads.
 import {
 	isSafeColor,
+	LOG_PUBLIC_SCHEME,
 	parseVisualSchemes,
 	resolveVisualIdentity,
 	schemeRankAlias,
 	VISUAL_PRESETS,
 	visualSchemesProblem,
-	type VisualDensity,
-	type VisualFonts,
 	type VisualIdentity,
-	type VisualLayout,
+	type VisualScheme,
 	type VisualPalette,
 } from "../../web/src/lib/visual-tokens.ts";
 
 type Mode = "light" | "dark";
 type CorePalette = Pick<VisualPalette, "surface" | "surface2" | "fg" | "muted" | "border" | "accent" | "alert"> & Partial<Pick<VisualPalette, "viz" | "providers">>;
 
-/** A VisualScheme entry: the shape an instance's own "visual.schemes" takes. */
-export interface PublicationScheme {
-	id: string;
-	label: string;
-	layout?: VisualLayout;
-	density?: VisualDensity;
-	light: CorePalette;
-	dark: CorePalette;
-	fonts: VisualFonts;
-	radius?: number;
-	hairline?: number;
-	scale?: number;
-}
+// Publication needs the core colors. The visual compiler fills in optional scheme fields.
+export type PublicationScheme = Pick<VisualScheme, "id" | "label" | "fonts">
+	& Partial<Pick<VisualScheme, "layout" | "density" | "radius" | "hairline" | "scale">>
+	& Record<Mode, CorePalette>;
 
 export interface PublicationProfile {
 	/** In rank order: the first is :root and both standalone pictures, the second [data-scheme="secondary"]. */
@@ -47,60 +37,23 @@ export interface PublicationProfile {
 }
 
 const HIGH_CONTRAST = VISUAL_PRESETS["high-contrast"];
-// The reader's own system faces: SF Pro and SF Mono on Apple devices. No font file to load, on the page or on GitHub.
-const MONO = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace';
-const FONTS: VisualFonts = {
-	display: '-apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif',
-	body: '-apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif',
-	mono: MONO,
-	ai: MONO,
-};
 
 export const PROFILE: PublicationProfile = {
 	docs: [
-		{
-			// Warm paper and forest green
-			id: "docs",
-			label: "Log public",
-			layout: "compact",
-			density: "compact",
-			light: {
-				surface: "#F7F7F5",
-				surface2: "#FFFFFF",
-				fg: "#000000",
-				muted: "#3F403A",
-				border: "#BEBFB0",
-				accent: "#007854",
-				alert: "#c81e1e",
-				viz: ["#007854", "#103228", "#11A271", "#3F403A", "#7F8075", "#007854", "#103228"],
-				providers: { gemini: "#0044cc", anthropic: "#b8440c", openai: "#046c4e", local: "#6c2bd9" },
-			},
-			dark: {
-				surface: "#0B251D",
-				surface2: "#103228",
-				fg: "#FFFFFF",
-				muted: "#BEBFB0",
-				border: "rgba(220,247,234,0.23)",
-				accent: "#25FAA1",
-				alert: "#ff6b6b",
-				viz: ["#25FAA1", "#11A271", "#DCF7EA", "#9CBBAE", "#BEBFB0", "#25FAA1", "#11A271"],
-				providers: { gemini: "#66a3ff", anthropic: "#ff8a4c", openai: "#34d399", local: "#c084fc" },
-			},
-			fonts: FONTS,
-			radius: 8,
-			hairline: 1,
-			scale: 0.85,
-		},
+		LOG_PUBLIC_SCHEME,
 		{
 			// The built-in High-Contrast scheme, for figures that benefit from crisp blue and red separation
 			id: "docs-contrast",
 			label: "High-Contrast",
 			light: HIGH_CONTRAST.light,
 			dark: HIGH_CONTRAST.dark,
-			fonts: FONTS,
+			fonts: LOG_PUBLIC_SCHEME.fonts,
 		},
 	],
 };
+
+// Reserve a whole CSS pixel for a fractional edge when planning the narrowest legible figure.
+export const FRAME_EDGE = Math.ceil(LOG_PUBLIC_SCHEME.hairline);
 
 // What the diagrams mix: the primary scheme's light colors, which must be plain hex, because a standalone SVG has no
 // color-mix() to lean on everywhere GitHub shows it.
@@ -146,7 +99,7 @@ const docsVars = (identity: VisualIdentity, mode: Mode): string[] => {
 		`color-scheme: ${mode}`,
 	];
 };
-// Named apart from the compiler's --font-body and --font-mono, which circuit-styles.css would pick up from :root.
+// Each drawing takes these aliases from its nearest scheme scope.
 const fontVars = ({ fonts }: VisualIdentity): string[] => [
 	`--font-text: ${fonts.body}`,
 	`--font-label: ${fonts.display}`,
@@ -158,8 +111,7 @@ const rule = (selector: string, decls: string[]) => `${selector} {\n${decls.map(
 export function docsThemeCss(profile: PublicationProfile = PROFILE): string {
 	const [primary, secondary] = profile.docs.map((s) => resolve(profile, s));
 	// The page's one geometry, and the paper the headline picture is drawn on (light in both modes, like the picture).
-	// The hairline is the scheme's 1px, written out in style.css because the figure planner measures against it.
-	const page = [`--radius: ${primary.radius}px`, `--scale: ${primary.scale}`, `--paper: ${primary.light.surface}`];
+	const page = [`--radius: ${primary.radius}px`, `--hairline: ${primary.hairline}px`, `--scale: ${primary.scale}`, `--paper: ${primary.light.surface}`];
 	// The page's hairline, which a figure's frame keeps when its drawing takes the secondary scheme.
 	const frame = (mode: Mode) => `--frame: ${primary[mode].border}`;
 	const scoped = `[data-scheme="${schemeRankAlias(1)}"]`;
