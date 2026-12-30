@@ -404,29 +404,39 @@ export const tidyWorktrees = (store, macrosText, now = Date.now()) => {
 		// past its age limit, whose container isn't running (contained) or whose agent's pid is gone (uncontained: whatever
 		// its age, a live agentPid keeps it), and whose residue no open record holds.
 		if (!j.closed || now - j.closed < TIDY_AFTER) continue;
-		if (heldBy(store, residueOf(j), logHome()) || (j.contained && mayRun(j, running === false ? (running = runningContainers()) : running)) || agentPidLives(j)) continue;
-		const fresh = store.read(j.id) ?? j;
-		if (j.gitDir) {
-			const t = tidyOwn(j);
-			fresh.tidied = { at: now, ...t };
-			fresh.events = [...(fresh.events ?? []), { at: now, kind: "tidied", text: `worktree ${t.worktree}; git dir ${t.gitDir}; branch ${j.branch} ${t.branch}` }];
-			store.write(fresh);
-			out.push(fresh);
-			continue;
-		}
-		// rmSync, not `git worktree remove` (git status in the worktree, through a .git file an older contained job could write).
-		const rm = existsSync(j.worktree) ? rmJobDir(j.worktree) : { ok: true };
-		git(j.repo, ["worktree", "prune"]);
-		untrustWorktree(j.worktree);
-		const onto = git(j.repo, ["symbolic-ref", "--short", "HEAD"]).out || "HEAD";
-		const exists = git(j.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${j.branch}`]).ok;
-		const merged = exists && git(j.repo, ["merge-base", "--is-ancestor", j.branch, onto]).ok;
-		const del = merged ? git(j.repo, ["branch", "-d", j.branch]) : { ok: false };
-		const branch = !exists ? "gone" : del.ok ? "deleted (merged)" : "kept (not merged)";
-		fresh.tidied = { at: now, worktree: rm.ok ? "removed" : `kept: ${rm.err.split("\n")[0]}`, branch };
-		fresh.events = [...(fresh.events ?? []), { at: now, kind: "tidied", text: `worktree ${fresh.tidied.worktree}; branch ${j.branch} ${branch}` }];
-		store.write(fresh);
-		out.push(fresh);
+		if (!j.repo) continue;
+		// Don't race a landing or another tidy. Busy, dirty or unverifiable jobs can retry next time.
+		const result = withLock(j.repo, () => {
+			const rec = store.read(j.id);
+			if (!rec || rec.repo !== j.repo || rec.worktree !== j.worktree || rec.gitDir !== j.gitDir || rec.branch !== j.branch ||
+				rec.closed !== j.closed || rec.landed || rec.tidied || rec.cleaned?.worktreeGone) return;
+			if (heldBy(store, residueOf(rec), logHome()) || agentPidLives(rec)) return;
+			if (rec.contained && mayRun(rec, running === false ? (running = runningContainers()) : running)) return;
+			if (rec.gitDir) {
+				const t = tidyOwn(rec, { keepDirty: true });
+				// A tidied marker lets tidyContainers discard the git dir on this same run.
+				if (t.worktree !== "removed" || t.gitDir !== "removed") return;
+				rec.tidied = { at: now, ...t };
+			} else {
+				// Hash through a clean repo. Never run Git in a job's worktree.
+				if (existsSync(rec.worktree) && dirtyWorktree(rec, undefined).length) return;
+				if (!rmJobDir(rec.worktree).ok) return;
+				git(rec.repo, ["worktree", "prune"]);
+				untrustWorktree(rec.worktree);
+				const onto = git(rec.repo, ["symbolic-ref", "--short", "HEAD"]).out || "HEAD";
+				const exists = git(rec.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${rec.branch}`]).ok;
+				const merged = exists && git(rec.repo, ["merge-base", "--is-ancestor", rec.branch, onto]).ok;
+				const del = merged ? git(rec.repo, ["branch", "-d", rec.branch]) : { ok: false };
+				const branch = !exists ? "gone" : del.ok ? "deleted (merged)" : "kept (not merged)";
+				rec.tidied = { at: now, worktree: "removed", branch };
+			}
+			const t = rec.tidied;
+			const text = `worktree ${t.worktree}; ${t.gitDir ? `git dir ${t.gitDir}; ` : ""}branch ${rec.branch} ${t.branch}`;
+			rec.events = [...(rec.events ?? []), { at: now, kind: "tidied", text }];
+			store.write(rec);
+			return rec;
+		}, { waitMs: 0 });
+		if (result?.tidied) out.push(result);
 	}
 	return out;
 };
@@ -434,15 +444,15 @@ export const tidyWorktrees = (store, macrosText, now = Date.now()) => {
 // A contained job's leftovers, 7 days after it ended unlanded (its container went at close): a branch not merged into the
 // repo's checked-out branch is kept in the repo (refs/heads/job/<id>, fetched by sha from its git dir through a clean
 // repo, as it stayed there), then the worktree and the git dir go by rmSync.
-// keepDirty (job-end cleanup): a worktree with uncommitted changes against its tip stays, and its git dir with it.
+// keepDirty (job-end cleanup and aged jobs): a worktree with uncommitted changes against its tip stays, and its git dir with it.
 // keepBranch false (a checker's): the branch isn't kept in the repo; it goes with the git dir.
 const tidyOwn = (j, { keepDirty = false, keepBranch = true, onlyIfMerged = false } = {}) => {
 	let branch = "gone";
-	let dirty = [];
+	let dirty: string[] = [];
 	const tip = existsSync(j.gitDir) ? jobRef(j.gitDir, `refs/heads/${j.branch}`) : null;
 	const main = mainBranch(j.repo);
 	const mainSha = main && refSha(j.repo, `refs/heads/${main}`);
-	if (onlyIfMerged && (!tip || !mainSha)) return { worktree: "kept: until it lands", gitDir: "kept with its worktree", branch: "not checked" };
+	if ((onlyIfMerged || keepDirty) && (!tip || !mainSha)) return { worktree: "kept: until it lands", gitDir: "kept with its worktree", branch: "not checked" };
 	if (tip && mainSha) {
 		const c = fresh(j.repo, [mainSha], { prefix: "rexcel-tidy-" });
 		try {
@@ -463,9 +473,10 @@ const tidyOwn = (j, { keepDirty = false, keepBranch = true, onlyIfMerged = false
 		}
 	}
 	if (dirty.length) return { worktree: `kept: uncommitted changes (${dirty.slice(0, 3).join(", ")})`, gitDir: "kept with its worktree", branch };
-	if (onlyIfMerged && branch !== "deleted (merged)") return { worktree: `kept: ${branch}`, gitDir: "kept with its worktree", branch };
 	const keep = branch.startsWith("not kept");
+	if ((keepDirty && keep) || (onlyIfMerged && branch !== "deleted (merged)")) return { worktree: `kept: ${branch}`, gitDir: "kept with its worktree", branch };
 	const wt = rmJobDir(j.worktree);
+	if (!wt.ok && keepDirty) return { worktree: `kept: ${wt.err}`, gitDir: "kept with its worktree", branch };
 	const gd = keep ? { ok: false, err: "kept: its branch couldn't be kept in the repo" } : rmJobDir(j.gitDir);
 	untrustWorktree(j.worktree);
 	return { worktree: wt.ok ? "removed" : `kept: ${wt.err}`, gitDir: gd.ok ? "removed" : gd.err, branch };
