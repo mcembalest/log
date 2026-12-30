@@ -156,6 +156,24 @@ def check():
             assert f"PID {process.pid}" in cli("setup")
             assert json.loads(config.read_text()) == json.loads(settings)
             assert (home / "token").stat().st_mode & 0o077 == 0
+            # Exercise the documented read-only Mesh routes through the actual front door.
+            status, headers, raw = get("/api/mesh/snapshot")
+            assert status == 200 and headers.get_content_type() == "application/json"
+            snap = json.loads(raw)
+            assert {"at", "lastEntryId", "organs", "organNames", "labels", "clients", "events"} <= snap.keys()
+            assert len(snap["events"]) <= 32 and token.encode() not in raw and b"sha256" not in raw
+            conn = http.client.HTTPConnection("127.0.0.1", main, timeout=5)
+            try:
+                conn.request("GET", "/api/mesh/stream", headers={"Last-Event-ID": "123"})
+                with conn.getresponse() as stream:
+                    assert stream.status == 200 and stream.headers.get_content_type() == "text/event-stream"
+                    first = stream.readline()
+                    assert first.startswith(b"data: ") and stream.readline() == b"\n"
+                    frame = json.loads(first[6:])
+                    assert frame.pop("type") == "mesh:snapshot" and frame.keys() == snap.keys()
+                    assert token.encode() not in first and b"sha256" not in first
+            finally:
+                conn.close()
             # Simulate both Serve routes without Tailscale, device lookup or a real account.
             forwarded = {"Host": "log.example.ts.net", "X-Forwarded-For": "100.64.0.12",
                          "Cookie": "fixture=header-canary", "Sec-Fetch-Site": "same-origin"}
@@ -206,7 +224,7 @@ def check():
                 status, headers, data = get("/api/file?path=/media/" + fixture.name,
                                             {"Range": "bytes=-4", "Sec-Fetch-Dest": "empty"})
                 assert status == 206 and data == b"tail" and headers["Content-Length"] == "4", (status, ext)
-            print("Fresh host, UI, read-only MCP, rooms, history and media ranges passed")
+            print("Fresh host, UI, Mesh JSON/SSE, read-only MCP, rooms, history and media ranges passed")
         finally:
             if process.poll() is None:
                 process.terminate()

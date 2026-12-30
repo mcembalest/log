@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
@@ -93,18 +93,24 @@ test("Priority 1: two synthetic PNGs + text submit natively, dedup on retry, con
 
 	const keyAlpha = randomBytes(32).toString("hex");
 	const keyTextOnly = randomBytes(32).toString("hex");
+	const keyOwner = randomBytes(32).toString("hex");
 	const keyBeta = randomBytes(32).toString("hex");
 	const grantsPath = join(home, "mcp-grants.json");
 	const writeGrants = (list: unknown[]) => writeFileSync(grantsPath, JSON.stringify(list));
 	writeGrants([
+		{ app: "owner", tier: "principal-admin", sha256: sha(keyOwner) },
 		{ app: "alpha", sha256: sha(keyAlpha), threads: [threadA.id, threadB.id], send: [threadA.id, threadB.id], attach: [threadA.id, threadB.id] },
 		{ app: "textonly", sha256: sha(keyTextOnly), threads: [threadA.id], send: [threadA.id] },
 		{ app: "beta", sha256: sha(keyBeta), threads: [threadB.id], send: [threadB.id], attach: [threadB.id] },
 	]);
 
+	let fault: (() => void) | undefined;
 	const http = listener(
 		{ home, harness, ctx: BACKGROUND_CONTEXT } as any,
-		() => ({ root: threadA.id, rooms: [{ id: threadB.id, title: "Thread B", home: threadA.id }], artifacts: [] }),
+		() => {
+			fault?.();
+			return { root: threadA.id, rooms: [{ id: threadB.id, title: "Thread B", home: threadA.id }], artifacts: [] };
+		},
 		db,
 	);
 	t.after(async () => {
@@ -117,15 +123,20 @@ test("Priority 1: two synthetic PNGs + text submit natively, dedup on retry, con
 	await once(http, "listening");
 	const url = `http://127.0.0.1:${(http.address() as { port: number }).port}/mcp`;
 
-	const rpc = async (key: string, method: string, params: object, expectStatus = 200) => {
+	const rpc = async (key: string, method: string, params: object, expectStatus = 200, version?: string) => {
+		const modern = version === "2026-07-28";
 		const res = await fetch(url, {
 			method: "POST",
 			headers: {
 				authorization: "Bearer " + key,
+				...(version && { "Mcp-Protocol-Version": version }),
+				...(modern && { "Mcp-Method": method, "Mcp-Name": (params as { name: string }).name }),
 				accept: "application/json, text/event-stream",
 				"content-type": "application/json",
 			},
-			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+			body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: modern
+				? { ...params, _meta: { "io.modelcontextprotocol/protocolVersion": version, "io.modelcontextprotocol/clientCapabilities": {} } }
+				: params }),
 		});
 		assert.equal(res.status, expectStatus, `expected HTTP ${expectStatus} for ${method}`);
 		if (expectStatus !== 200) return undefined;
@@ -360,6 +371,86 @@ test("Priority 1: two synthetic PNGs + text submit natively, dedup on retry, con
 	});
 	assert.equal(symRes.isError, true);
 	assert.equal(symRes.content[0].text, "Unavailable");
+
+	await t.test("owner reads only committed, verified attachment bytes after interrupted sends", async () => {
+		const name = "attachment_read";
+		const listed = (list: any) => list.tools.find((x: any) => x.name === name);
+		assert.equal(listed(alphaTools), undefined);
+		process.env.LOG_MCP_ATTACH = "0";
+		assert.equal(listed(await rpc(keyOwner, "tools/list", {})), undefined);
+		process.env.LOG_MCP_ATTACH = "1";
+		process.env.LOG_MCP_FOLLOW_UP = "0";
+		const ownerTools = await rpc(keyOwner, "tools/list", {});
+		assert.ok(listed(ownerTools)?.annotations.readOnlyHint);
+		assert.ok(listed(ownerTools).outputSchema.properties.data);
+		assert.ok(ownerTools.tools.find((x: any) => x.name === "message_submit").inputSchema.properties.attachments);
+		const thread = threadA.id;
+		const bytes = Buffer.from("π".repeat(4100));
+		const sha256 = sha(bytes);
+		const file = join(home, "media", sha256 + ".txt");
+		const nonce = "owner-file";
+		const input = { thread, nonce, kind: "send", text: "Read this", attachments: [
+			{ type: "inline", name: "note.txt", mimeType: "text/plain", data: bytes.toString("base64") },
+		] };
+		const submit = () => call(keyOwner, "message_submit", input);
+		const status = () => call(keyOwner, "message_status", { thread, nonce });
+		const count = () => db.prepare("SELECT count(*) AS n FROM submissions").get()!.n;
+		const before = Number(count());
+		// Fail after publication but before admit. A disk blob alone confers no read authority.
+		fault = () => { if (existsSync(file)) throw Error(); };
+		assert.ok((await submit()).isError);
+		fault = undefined;
+		assert.ok(existsSync(file));
+		assert.equal(count(), before);
+		assert.ok((await status()).isError);
+		const read = (args: object) => call(keyOwner, name, args);
+		const wrong = { thread, id: entryId, sha256 };
+		assert.equal((await read(wrong)).content[0].text, "Unavailable");
+		// Lose the acknowledgement after commit, then reconcile via native status and retry.
+		fault = () => { if (Number(count()) > before) throw Error(); };
+		assert.ok((await submit()).isError);
+		fault = undefined;
+		const receipt = (await status()).structuredContent;
+		assert.equal(receipt.review, "unknown");
+		assert.equal(receipt.completion, "unknown");
+		assert.deepEqual((await submit()).structuredContent, { ...receipt, acceptance: "duplicate" });
+		const args = { thread, id: receipt.entry, sha256 };
+		const activity = () => db.prepare("SELECT (SELECT count(*) FROM tasks) AS tasks, (SELECT count(*) FROM entries) AS entries").get();
+		const initial = activity();
+		const first = (await read(args)).structuredContent;
+		assert.ok(first.nextOffset > 0 && first.nextOffset < bytes.length);
+		assert.equal(first.bytes, bytes.length);
+		for (const version of ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"]) {
+			const r = await rpc(keyOwner, "tools/call", { name, arguments: args }, 200, version);
+			assert.deepEqual(JSON.parse(r.content[0].text), first);
+			assert.ok(JSON.stringify(r).length < 18000);
+			assert.ok(!JSON.stringify(r).includes(home));
+		}
+		const last = (await read({ ...args, offset: first.nextOffset })).structuredContent;
+		assert.equal(last.nextOffset, undefined);
+		assert.deepEqual(Buffer.from(first.data + last.data, "base64"), bytes);
+		const photo = (await read({ thread, id: jpegRead.id, sha256: jpegRead.attachments[0].sha256 })).structuredContent;
+		assert.equal(sha(Buffer.from(photo.data, "base64")), jpegRead.attachments[0].sha256);
+		assert.equal((await read({ thread, id: entryId, sha256: h1 })).structuredContent.data, b64_1);
+		for (const bad of [wrong, { ...args, thread: threadB.id }, { ...args, offset: bytes.length }])
+			assert.equal((await read(bad)).content[0].text, "Unavailable");
+		process.env.LOG_MCP_FOLLOW_UP = "1";
+		const denied = await call(keyAlpha, name, args);
+		assert.ok(denied.error || denied.isError);
+		writeFileSync(file, Buffer.alloc(bytes.length));
+		assert.equal((await read(args)).content[0].text, "Unavailable");
+		rmSync(file);
+		const copy = join(home, "copy.txt");
+		writeFileSync(copy, bytes);
+		symlinkSync(copy, file);
+		assert.equal((await read(args)).content[0].text, "Unavailable");
+		assert.deepEqual(activity(), initial);
+		assert.equal(count(), before + 1);
+		assert.deepEqual((await status()).structuredContent, receipt);
+		fault = () => writeGrants([{ app: "owner", sha256: sha(keyOwner), threads: "*", send: "*", attach: "*" }]);
+		assert.equal((await read({ thread, id: entryId, sha256: h1 })).content[0].text, "Unavailable");
+		fault = undefined;
+	});
 
 	// 10. Revoking attach grant rejects attachments immediately while text-only send still works.
 	writeGrants([

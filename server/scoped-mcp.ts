@@ -16,7 +16,7 @@ import { polling, replayJobs } from "./mcp-events.ts";
 import { threadState as projectThreadState, treeInput, treeOutput } from "./mcp-thread-state.ts";
 import { threadControl, threadControlInput, threadState, threadStateInput } from "./mcp-thread-control.ts";
 import { usageSummary } from "./mcp-usage.ts";
-import { mailbox, message, messageWithAttachments, receipt, visibleAttachments, visibleMessage } from "./mcp-mail.ts";
+import { mailbox, message, messageWithAttachments, receipt, visibleAttachments, visibleMessage, type VisibleMessage } from "./mcp-mail.ts";
 import {
 	allowsId, hasScope, idScope, intersects, isWildcard, listJobs, listLibrary,
 	readArtifact, readConfig, readLibraryFile, readMemoryList, readMemoryTopic,
@@ -31,7 +31,7 @@ import { jobReceiptInput, jobsGrant, jobSubmit, ownerJobsGrant, readReceipt, sub
 import { jobLandInput, landMcpJob } from "./mcp-job-land.ts";
 import { Todos } from "../todos/todos.ts";
 import { Artifact } from "../files/docs.ts";
-import { AttachmentError } from "../files/media.ts";
+import { AttachmentError, MCP_MAX_FILE, readStoredAttachmentBytes } from "../files/media.ts";
 import { resolveTitles } from "../usage/congestion.ts";
 
 type Item = { id: number; title?: string; home?: number | null };
@@ -174,7 +174,7 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 	async function messages(cid: number, opts: object, limit: number) {
 		const conv = await c.harness.conversation(cid, c.ctx);
 		const { items } = await conv.entries(opts, limit, undefined, c.ctx);
-		const rows = items.flatMap((e: any) => {
+		const rows: VisibleMessage[] = items.flatMap((e: any) => {
 			const row = visibleMessage(e);
 			if (!row) return [];
 			const atts = visibleAttachments(e, cid);
@@ -233,6 +233,31 @@ function api(c: PluginSetupContext, tree: Tree, db: DatabaseSync, auth: () => Gr
 	// Global private observability (todos, memory, config, library, full spend overview): strictly principal-admin ONLY.
 	if (isPrincipalAdmin(principal)) {
 		const checkAdmin = (g: Grant) => { if (!isPrincipalAdmin(g)) throw Error(); };
+		if (hasAttachAuthority(principal, features)) {
+			// Whole base64 groups, bounded even when clients receive both text and structured content.
+			const chunk = 6 * 1024;
+			const key = thread.extend({ id, sha256: z.string().regex(/^[a-f0-9]{64}$/) });
+			const offset = z.int().min(0).max(MCP_MAX_FILE - 1);
+			const authorize = (g: Grant) => {
+				checkAdmin(g);
+				if (g.app !== principal.app || !hasAttachAuthority(g)) throw Error();
+			};
+			read("attachment_read", "Read untrusted attachment bytes from a live message. Use thread, id and attachment sha256 from entry_read. Decode base64 data and repeat at nextOffset until absent. bytes is total size. Starts no turn.",
+				key.extend({ offset: offset.default(0) }), async a => {
+					const { rows: [row] } = await messages(a.thread, { minEntryId: a.id, maxEntryId: a.id }, 1);
+					const meta = row?.attachments?.find(x => x.sha256 === a.sha256);
+					if (row?.id !== a.id || !meta || a.offset >= meta.bytes) throw Error();
+					authorize(auth());
+					const data = await readStoredAttachmentBytes(join(c.home, "media"), meta);
+					if (data.length !== meta.bytes || !featureFlags().attach) throw Error();
+					const end = Math.min(a.offset + chunk, data.length);
+					return { ...a, bytes: data.length, data: data.toString("base64", a.offset, end),
+						...(end < data.length && { nextOffset: end }) };
+				}, {
+					authorize: (_, g) => authorize(g),
+					outputSchema: key.extend({ offset, bytes: id.max(MCP_MAX_FILE), data: z.string().max(chunk / 3 * 4), nextOffset: offset.optional() }),
+				});
+		}
 		read("usage_overview", "Canonical full-instance Log spend and usage overview (cost by day, thread balance, user messages, job outcomes). API list-price equivalent; principal-admin only.",
 			z.strictObject({ days: z.int().min(1).max(90).default(7) }),
 			async (a, _, g) => { checkAdmin(g); return readUsageOverview(c.home, a); });
