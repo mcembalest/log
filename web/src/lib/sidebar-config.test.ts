@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  describeSidebarTarget,
   activeSidebarId,
   cloneSidebarItems,
   DEFAULT_SIDEBAR_ITEMS,
@@ -30,7 +31,7 @@ const WORKSPACE: SidebarWorkspaceContext = {
 }
 
 describe("sidebar-config validation & serialization", () => {
-  test("empty string parses to the canonical defaults (including Files) and serializes back to empty", () => {
+  test("empty string parses to the canonical defaults (including Folders) and serializes back to empty", () => {
     const items = parseSidebarConfig("")
     expect(items).toEqual(cloneSidebarItems(DEFAULT_SIDEBAR_ITEMS))
     expect(items.map((i) => i.id)).toEqual(["todos", "files", "plex", "library", "system", "usage"])
@@ -154,6 +155,29 @@ describe("interpretSidebarCommand deterministic instant interpreter", () => {
     expect(isDefaultSidebar(r8.items)).toBe(true)
   })
 
+  test("the files surface is labelled Folders by default; Folders and Files commands both resolve to it", () => {
+    const files = DEFAULT_SIDEBAR_ITEMS.find((i) => i.id === "files")
+    expect(files).toEqual({ id: "files", label: "Folders", icon: "files", target: { kind: "files" } })
+    expect(SIDEBAR_PRESETS.find((p) => p.id === "files")?.label).toBe("Folders")
+    expect(describeSidebarTarget({ kind: "files" })).toBe("#files")
+
+    for (const word of ["Folders", "Files"]) {
+      const add = interpretSidebarCommand(`add Main chat and ${word} at the top`, DEFAULT_SIDEBAR_ITEMS)
+      expect(add.confidence).toBe("exact")
+      expect(add.items.map((i) => i.id)).toEqual(["main", "files", "todos", "plex", "library", "system", "usage"])
+      expect(add.items.find((i) => i.id === "files")?.label).toBe("Folders")
+
+      const added = interpretSidebarCommand(`add ${word}`, [{ id: "main", label: "Main chat", icon: "message", target: { kind: "main" } }])
+      expect(added.confidence).toBe("exact")
+      expect(added.items.map((i) => i.id)).toEqual(["main", "files"])
+      expect(added.items[1].label).toBe("Folders")
+
+      const hide = interpretSidebarCommand(`hide ${word}`, DEFAULT_SIDEBAR_ITEMS)
+      expect(hide.confidence).toBe("exact")
+      expect(hide.items.find((i) => i.id === "files")?.hidden).toBe(true)
+    }
+  })
+
   test("defers open-ended requests to the LLM tier", () => {
     const res = interpretSidebarCommand("build me a minimalist morning focus layout", DEFAULT_SIDEBAR_ITEMS, WORKSPACE)
     expect(res.confidence).toBe("none")
@@ -162,7 +186,7 @@ describe("interpretSidebarCommand deterministic instant interpreter", () => {
 })
 
 describe("Plex: the workers' own sidebar surface", () => {
-  test("defaults carry Plex between Files and Library, with the multiplexer icon", () => {
+  test("defaults carry Plex between Folders and Library, with the multiplexer icon", () => {
     const plex = DEFAULT_SIDEBAR_ITEMS.find((i) => i.id === "plex")
     expect(plex).toEqual({ id: "plex", label: "Plex", icon: "plex", target: { kind: "plex" } })
     expect(SIDEBAR_ICON_NAMES).toContain("plex")

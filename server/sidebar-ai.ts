@@ -78,7 +78,7 @@ const SYSTEM_PROMPT = [
 	`- Each item: {"id": slug, "label": 1..${MAX_SIDEBAR_LABEL} chars, "icon": one of ${SIDEBAR_ICON_NAMES.join("|")}, "target": SidebarTarget, "hidden"?: true}.`,
 	`- Allowed SidebarTarget shapes:`,
 	`  {"kind":"main"} (Main chat)`,
-	`  {"kind":"files"} (Files: rooms, artifacts & live threads)`,
+	`  {"kind":"files"} (Folders: rooms, artifacts & live threads; users may also call it "Files")`,
 	`  {"kind":"todos"} (Todos ⟲ Topos)`,
 	`  {"kind":"topos","tab"?: "organigram"|"timeweave"|"timewire"|"threads","focus"?: "membrane","roomId"?: positiveInt}`,
 	`  {"kind":"library"}`,
@@ -90,7 +90,7 @@ const SYSTEM_PROMPT = [
 	`  {"kind":"hash","hash": "#..."}`,
 	`  {"kind":"url","url": "https://..."}`,
 	`- Preserve existing items the user did not ask to remove or reorder.`,
-	`- Use short crisp labels (e.g. "Main chat", "Files", "Todos", "Memory"). Zero emojis.`,
+	`- Use short crisp labels (e.g. "Main chat", "Folders", "Todos", "Memory"). Zero emojis.`,
 	`- If the user asks to reset or restore defaults, output the default surfaces.`,
 ].join("\n");
 
@@ -182,6 +182,6 @@ export async function runSidebarAi(input: SidebarAiInput): Promise<SidebarAiOutc
 	}
 	return {
 		ok: false,
-		error: "Try a direct command like 'add Main chat and Files at the top', 'hide Usage', or 'reset defaults'.",
+		error: "Try a direct command like 'add Main chat and Folders at the top', 'hide Usage', or 'reset defaults'.",
 	};
 }
