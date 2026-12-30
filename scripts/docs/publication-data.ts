@@ -7,7 +7,7 @@ export const PUBLICATION: Publication = {
 	chapters: [
 		{ id: "introduction", title: "Introduction", figures: ["headline", "overview"], parts: ["system-map"] },
 		{ id: "running-your-own", title: "Devices & accounts", parts: ["account-routing"] },
-		{ id: "architecture", title: "Chat & threads", parts: ["history-memory-library", "codemode"] },
+		{ id: "architecture", title: "Chat & threads", figures: ["todos", "usage"], parts: ["history-memory-library", "codemode"] },
 		{ id: "files-folders", title: "Files & folders" },
 		{ id: "models", title: "Multiplexer" },
 		{ id: "plugins", title: "Plugins", parts: ["private-plugins"] },

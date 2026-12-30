@@ -122,6 +122,7 @@ export const PARTS: Part[] = [
       "todo edits the user's list only for explicitly allowlisted organs (TODO_ORGAN_ROLES) or a thread's own todos; new organs and membrane threads start without it.",
     ],
     links: [
+      { file: "harness/core-tools.ts", does: "native tool selection" },
       { file: "todos/tool.ts", sym: "todoTool", does: "the todo tool" }, { file: "todos/owners.ts", sym: "ownersKeepTodos", does: "a thread that owns a todo edits its own items, no relay" },
       { file: "server/organs.ts", sym: "TODO_ORGAN_ROLES", does: "explicit organ allowlist for shared todo access" },
       { file: "files/tool.ts", sym: "artifactTool", does: "the artifact tool" },
@@ -135,6 +136,8 @@ export const PARTS: Part[] = [
     sub: "tell · flag · job notes · listener events",
     lines: ["Threads exchange messages with references. A flag travels up the folder tree to Main. Job notes and listener events return to the thread that requested them.", "A working thread reads mail at once; an idle one at its next wake, or now when it can't wait."],
     links: [
+      { file: "server/mcp-thread-state.ts", does: "active turn and pending queue" },
+      { file: "server/mcp-thread-control.ts", does: "owner controls" },
       { part: "artifacts/tell" },
       { part: "workers/notes" },
       { part: "log/listeners" },
@@ -474,8 +477,10 @@ export const PARTS: Part[] = [
     id: "todos/list",
     name: "Todos",
     sub: "by whose move it is",
-    lines: ["Your move holds the gates and what only the user can do; Log's move, what log or a worker is on, each with its holdup line.", "Someday folds away; done items fold into Done today and the Logbook."],
+    lines: ["Focus groups work into Your Move, In Motion and Ready for Review. The owner opens in Topos. Completed work needs a recent outcome or merged PR to appear for review."],
     links: [
+      { file: "todos/boundary-lane.ts", does: "shared lane selection" },
+      { file: "todos/pr-phase.ts", does: "PR state" },
       { part: "todos/todo" },
       { file: "todos/boundary.ts", sym: "projectGlobalBoundary", does: "Global Inner Boundary projection for #todos" },
       { file: "todos/boundary-goals.ts", sym: "projectGoals", does: "Goal Deck projection over memory goals, folders and todos" },
@@ -673,9 +678,9 @@ export const PARTS: Part[] = [
   {
     id: "artifacts/view",
     name: "Files and folders",
-    sub: "inside Topos",
+    sub: "Folders",
     lines: ["Browse folders from Main. A preview shows the cost of the selected file or folder."],
-    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "Topos in the sidebar" }, { part: "artifacts/room" }],
+    links: [{ file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "Folders in the sidebar" }, { part: "artifacts/room" }],
   },
   {
     id: "artifacts/artifact",
@@ -808,8 +813,8 @@ export const PARTS: Part[] = [
     id: "workers/asker",
     name: "a thread",
     sub: "the one that ran the job",
-    lines: ["The thread holding the context does its own work, and runs a job only for long or parallel work. It lands the job, and the result reaches the user through it."],
-    links: [{ part: "workers/notes" }, { part: "workers/ask" }, { part: "log/bus" }],
+    lines: ["A thread can work directly or delegate. With job_submit it names its open Todo, revision, task, model and account. The job returns to that thread by default."],
+    links: [{ file: "harness/worker.ts", sym: "workerTool", does: "job_submit" }, { file: "server/mcp-jobs.ts", sym: "submitJob", does: "shared job admission" }, { part: "workers/notes" }, { part: "workers/ask" }, { part: "log/bus" }],
   },
   {
     id: "workers/set",
@@ -821,12 +826,12 @@ export const PARTS: Part[] = [
     id: "workers/program",
     name: "runner.ts",
     sub: "the program a job is",
-    lines: ["One program per job. It gives Claude the prompt on stdin, reads its structured output, and writes the record as it goes. Nothing is typed into a terminal or read off a screen."],
+    lines: ["One program per job. It runs the selected agent or a shell command and updates the job record."],
     links: [{ file: "workers/runner.ts", sym: "execRun", does: "one job, start to end" }, { part: "workers/jobs" }],
   },
   {
     id: "workers/agent",
-    name: "Claude",
+    name: "Worker",
     sub: "contained by default",
     lines: ["By default it works in an Apple container that sees only its worktree, its brief and a scratch folder; its network reaches only the model API.", "--uncontained runs it on the Mac, for jobs that need it."],
     links: [{ file: "workers/contained", does: "starts the container" }, { file: "workers/container/README.md", does: "the container" }],
@@ -894,7 +899,7 @@ export const PARTS: Part[] = [
   {
     id: "workers/end",
     name: "a result",
-    lines: ["Read from the last line of Claude's answer: DONE: or FAILED:. An error, or no answer, is FAILED. Then its container goes; a worktree stays only to be landed."],
+    lines: ["Read from the last line of the agent's answer: DONE: or FAILED:. An error, or no answer, is FAILED. Then its container goes; a worktree stays only to be landed."],
     links: [{ file: "workers/runner.ts", sym: "extractVerdict", does: "reads the line" }, { file: "workers/jobs-lifecycle.ts", sym: "cleanupJob", does: "the cleanup" }],
   },
 
@@ -902,13 +907,18 @@ export const PARTS: Part[] = [
   {
     id: "ui/bar",
     name: "the sidebar",
-    lines: [
-      "Five default surfaces: Todos ⟲ Topos, Files, Library, System (Settings, Memory, Workers, Design Kit) and Usage, plus a programmable sidebar editor (GUI + AI modal).",
-      "Switch between Todos and Topos (Organigram, Timeweave, and Timewire) to see the same folder in context. Open Files directly from the sidebar.",
-    ],
+    lines: ["Todos and Topos share a switch in the sidebar. Folders, Multiplexer, Library, System and Usage open directly.", "Organigram shows the current arrangement. Timeweave shows messages and jobs by thread. Timewire follows the threads through days. Mesh shows access at the boundary."],
     links: [
-      { file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the core surface icons (Todos ⟲ Topos, Library, System, Usage)" },
-      { file: "web/src/lib/sidebar-config.ts", sym: "SIDEBAR_PRESETS", does: "programmable sidebar items, defaults (incl. standalone Files) and presets" },
+      { file: "web/src/components/PlexModal.tsx", does: "Rex terminals and workers" },
+      { file: "explorer/topos-entities.ts", does: "the shared catalogue" },
+      { file: "web/src/components/explorer/topos-types.ts", does: "sources, organs and threads" },
+      { file: "web/src/lib/organigram-layout.ts", does: "the ring layout" },
+      { file: "explorer/weave.ts", does: "Timeweave activity" },
+      { file: "web/src/components/explorer/weave-types.ts", does: "messages by hour and minute" },
+      { file: "explorer/timewire.ts", does: "daily thread and worker counts" },
+      { file: "explorer/event-index.ts", does: "indexed history" },
+      { file: "web/src/components/systems.tsx", sym: "SYSTEMS", does: "the core surface icons" },
+      { file: "web/src/lib/sidebar-config.ts", sym: "SIDEBAR_PRESETS", does: "programmable sidebar items, defaults (incl. standalone Folders) and presets" },
       { file: "server/sidebar-ai.ts", sym: "runSidebarAi", does: "natural-language sidebar customization backed by visual.sidebar" },
       { file: "web/src/components/ToposShell.tsx", sym: "ToposShell", does: "Todos and Topos faces (Organigram, Timeweave, and Timewire)" },
       { file: "web/src/components/ActivePlacesStrip.tsx", sym: "ActivePlacesStrip", does: "one-click jump to active folders and threads" },
@@ -932,8 +942,13 @@ export const PARTS: Part[] = [
   {
     id: "ui/theme",
     name: "one accent",
-    lines: ["The shadcn theme's colours, light and dark, plus one accent, brand, on few things; one type scale with nothing under 11px."],
-    links: [{ file: "web/src/index.css", does: "the theme, the accent and the type scale" }, { memo: "~/Artifacts/Log/UI.md" }],
+    lines: ["Log’s visual compiler resolves colors, type and geometry. The docs use its public scheme."],
+    links: [
+      { file: "web/src/lib/visual-tokens.ts", does: "schemes and CSS" },
+      { file: "web/src/lib/layout-calc-core.ts", does: "layout evaluation" },
+      { file: "server/define-log.ts", does: "configuration" },
+      { file: "server/config-ir.ts", does: "compiled configuration" },
+      { file: "web/src/index.css", does: "the theme, the accent and the type scale" }, { memo: "~/Artifacts/Log/UI.md" }],
   },
   {
     id: "ui/teach",
