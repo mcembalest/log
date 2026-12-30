@@ -1,6 +1,6 @@
 // The typed authoring SDK for <home>/log.config.ts, and the loader that turns any declarative source into a ConfigIR.
 //
-//   import { defineLog } from "<log checkout>/server/define-log.ts";
+//   import { defineLog } from "./live/server/define-log.ts"; // or <log checkout>/server/define-log.ts
 //   export default defineLog({
 //     visual: { preset: "ap-green", scale: 0.9 },
 //     threads: { model: "NeonApi", compactAt: 300_000 },
@@ -12,7 +12,7 @@
 // `nix eval --json` output) compile through the same compileConfigIR() in config-ir.ts.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { logHome } from "./home.ts";
 import {
@@ -95,7 +95,9 @@ export const loadConfigSource = async (home = logHome()): Promise<LoadedConfigSo
 	if (kind === "json") value = JSON.parse(bytes.toString("utf8"));
 	else {
 		const hash = createHash("sha256").update(bytes).digest("hex").slice(0, 12);
-		const mod = (await import(`${pathToFileURL(path).href}?t=${Math.trunc(mtime)}&h=${hash}`)) as Record<string, unknown>;
+		// Bun ignores the query on a file: URL and would serve the first version forever; it honors it on a plain path.
+		const specifier = process.versions.bun ? resolve(path) : pathToFileURL(path).href;
+		const mod = (await import(`${specifier}?t=${Math.trunc(mtime)}&h=${hash}`)) as Record<string, unknown>;
 		value = mod.default ?? mod.config;
 		if (typeof value === "function" && value.length === 0) value = await (value as () => unknown)();
 		if (value === undefined) throw new Error(`${path}: export the config as default (export default defineLog({ … })) or as \`config\``);
@@ -105,6 +107,11 @@ export const loadConfigSource = async (home = logHome()): Promise<LoadedConfigSo
 
 // Where defineLog lives, for the import line of a rendered log.config.ts.
 export const DEFINE_LOG_MODULE = fileURLToPath(import.meta.url);
+const LIVE_DEFINE_LOG = "live/server/define-log.ts";
+// A deployed Log runs from an immutable release that is pruned later, so a config directly in home imports through the
+// <home>/live link instead, which every deploy moves. Anything else imports this module by its absolute path.
+export const defineLogImport = (home: string, targetPath: string): string =>
+	dirname(targetPath) === home && existsSync(join(home, LIVE_DEFINE_LOG)) ? `./${LIVE_DEFINE_LOG}` : DEFINE_LOG_MODULE;
 
 export type ConfigSourceMeta = {
 	version: typeof CONFIG_IR_VERSION;
@@ -167,7 +174,7 @@ export type BakeResult = {
 
 // Folds the live config (authored layer + generations) into clean log.config.ts source. dryRun previews only;
 // otherwise writes atomically and adopts it, so the file and the live config agree with no drift.
-export const bakeLogConfig = async (home = logHome(), { dryRun = false, importFrom = DEFINE_LOG_MODULE } = {}): Promise<BakeResult> => {
+export const bakeLogConfig = async (home = logHome(), { dryRun = false, importFrom }: { dryRun?: boolean; importFrom?: string } = {}): Promise<BakeResult> => {
 	const file = resolveConfigFile(home);
 	let compiled: CompiledConfig | undefined;
 	try {
@@ -180,8 +187,8 @@ export const bakeLogConfig = async (home = logHome(), { dryRun = false, importFr
 	const constraints = compiled?.constraints ?? [];
 	const dropped = [...constraints, ...plugins.flatMap((p) => p.constraints ?? [])].filter((c) => c.check).map((c) => c.name);
 	// Plugin defaults are already part of the live values; keep the declarations (and their JSON-able constraints) only.
-	const source = renderLogConfigTs(live, { importFrom, plugins: plugins.map(({ defaults: _, ...p }) => p), constraints });
 	const path = file.kind === "ts" && file.exists ? file.path : join(home, "log.config.ts");
+	const source = renderLogConfigTs(live, { importFrom: importFrom ?? defineLogImport(home, path), plugins: plugins.map(({ defaults: _, ...p }) => p), constraints });
 	const changes = diffOverrides(compiled?.values ?? {}, live);
 	const kept = constraints.filter((c) => !c.check);
 	const { errors } = compileConfigIR({ values: live, version: CONFIG_IR_VERSION, sourceKind: "ts", constraints: kept, plugins: plugins.map(({ defaults: _, ...p }) => p) });

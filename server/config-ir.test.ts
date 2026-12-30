@@ -2,11 +2,11 @@
 // live edits are generations on top of an authored source and never rewrite it; bake folds them back on demand.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkConstraints, compileConfigIR, composeConfigs, renderLogConfigTs } from "./config-ir.ts";
-import { DEFINE_LOG_MODULE, defineLog, definePlugin, loadConfigSource, resolveConfigFile } from "./define-log.ts";
+import { bakeLogConfig, DEFINE_LOG_MODULE, defineLog, definePlugin, loadConfigSource, resolveConfigFile } from "./define-log.ts";
 import { configRoutes } from "./config-api.ts";
 import { conf, configFile, exportConfig, generations, inspectFile, inspectFileAsync, reconcileFile } from "./config.ts";
 
@@ -323,6 +323,39 @@ test("Two-Layer: live edits never rewrite log.config.ts, authored edits apply as
 	assert.equal(readFileSync(ts, "utf8"), dry.json.bake.source);
 	await call("POST", "/api/config/reconcile", { reset: true });
 	assert.equal(conf("limits.gates", home), 18);
+});
+
+test("bake imports defineLog through <home>/live when it exists, else from this checkout", async (t) => {
+	const home = tempHome(t);
+	const importOf = (source: string) => source.match(/^import \{ defineLog \} from (".*");$/m)?.[1];
+
+	// No live link: the absolute path of the running module.
+	assert.equal(importOf((await bakeLogConfig(home, { dryRun: true })).source), JSON.stringify(DEFINE_LOG_MODULE));
+
+	// Deployed layout: live -> releases/<id>. The baked file goes through the link, never the release path, and loads.
+	const release = join(home, "releases", "r1", "server");
+	mkdirSync(release, { recursive: true });
+	writeFileSync(join(release, "define-log.ts"), `export * from ${JSON.stringify(DEFINE_LOG_MODULE)};\n`);
+	symlinkSync(join("releases", "r1"), join(home, "live"));
+	const baked = await bakeLogConfig(home);
+	assert.equal(baked.written, true);
+	assert.equal(importOf(baked.source), `"./live/server/define-log.ts"`);
+	assert.equal((await loadConfigSource(home))?.compiled.ok, true);
+
+	// An explicit importFrom always wins.
+	assert.equal(importOf((await bakeLogConfig(home, { dryRun: true, importFrom: "./mine.ts" })).source), `"./mine.ts"`);
+
+	// A config outside home can't use the home-relative path.
+	const env = { home: process.env.LOG_HOME, config: process.env.LOG_CONFIG };
+	const restore = (k: "LOG_HOME" | "LOG_CONFIG", v: string | undefined) => (v === undefined ? delete process.env[k] : (process.env[k] = v));
+	t.after(() => (restore("LOG_HOME", env.home), restore("LOG_CONFIG", env.config)));
+	const elsewhere = join(tempHome(t, false), "log.config.ts");
+	writeFileSync(elsewhere, tsSource("{}"));
+	process.env.LOG_HOME = home;
+	process.env.LOG_CONFIG = elsewhere;
+	const outside = await bakeLogConfig(home, { dryRun: true });
+	assert.equal(outside.path, elsewhere);
+	assert.equal(importOf(outside.source), JSON.stringify(DEFINE_LOG_MODULE));
 });
 
 test("config.json stays the legacy mirrored source, and a JSON IR envelope there is never mirrored over", async (t) => {

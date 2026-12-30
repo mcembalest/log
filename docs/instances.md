@@ -37,7 +37,7 @@ Values may be nested by group (`{ "visual": { "preset": "ap-green" } }`) or flat
 The config file is `$LOG_CONFIG`, else `<home>/log.config.ts` when it exists, else `<home>/config.json`. `log.config.ts` is plain TypeScript with no dependencies, typed from `SCHEMA` by `server/define-log.ts`:
 
 ```ts
-import { defineLog } from "/path/to/log/server/define-log.ts";
+import { defineLog } from "./live/server/define-log.ts";
 
 export default defineLog({
 	visual: { preset: "ap-green", scale: 0.9 },
@@ -46,7 +46,9 @@ export default defineLog({
 });
 ```
 
-It may also export `config`, or a zero-argument factory. It is imported fresh whenever its bytes change. `composeConfigs(base, plugin, local)` layers configs deterministically, and `definePlugin()` declares a reusable layer.
+On a deployed host, `"./live/server/define-log.ts"` follows the current release; bake writes it by default when that file exists. From a checkout, import `server/define-log.ts` by its absolute path. Never import from `releases/<id>/`, which is pruned.
+
+The file may also export `config`, or a zero-argument factory. It is imported fresh whenever its bytes change. `composeConfigs(base, plugin, local)` layers configs deterministically, and `definePlugin()` declares a reusable layer.
 
 **Two layers.** Effective state is the authored source plus the live generations in `log.sqlite`. With `log.config.ts` (or a JSON `ConfigIR` envelope) active, edits from the app or `POST /api/config` record generations as usual and never rewrite the file. Reconciling the file at startup, or with `POST /api/config/reconcile` or `POST /api/config/file`, applies only the keys its author changed since it was last adopted, so live edits to other keys survive restarts. `{ "reset": true }` replaces the live config with the file. `GET /api/config` (`ir`) and `GET /api/config/file` (`$ir`) show the source kind, IR version, path, constraint results against the live config, `authoredOverrides`, and `driftedFromAuthored` with the drift itself. `POST /api/config/bake` folds live edits back into clean `log.config.ts` source, grouped by schema group with defaults omitted. `{ "dryRun": true }` previews it. Bake writes atomically, refuses when the result would break its own constraints, and keeps declarative constraints. TypeScript `check` functions can't be rendered, so bake lists them in `dropped`. A plain flat `config.json` keeps its old behavior: it is mirrored on every edit and reconciled whole.
 
