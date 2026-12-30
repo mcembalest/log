@@ -12,6 +12,7 @@ const TEMPLATE = "web/src/components/teach/thread-map.template.svg";
 const THREAD_MAP = "web/src/components/teach/thread-map.svg";
 const CAPS_DATA = "scripts/docs/capabilities-data.ts";
 const PUBLICATION_DATA = "scripts/docs/publication-data.ts";
+const HTTP_DATA = "scripts/docs/http-data.ts";
 const ZERO = "0".repeat(40);
 const GIT_ENV = {
 	...process.env,
@@ -48,15 +49,31 @@ describe("change scope policy", () => {
 		return text.replace(from, to);
 	};
 
-	test("docs-data: either data module, alone or with docs and generated files", () => {
-		assert.deepEqual([...DOCS_DATA.keys()], [CAPS_DATA, PUBLICATION_DATA]);
-		for (const path of [CAPS_DATA, PUBLICATION_DATA]) assert.equal(classifyChanges([data(path)]).mode, "docs-data", path);
+	test("docs-data: any data module, alone or with docs and generated files", () => {
+		assert.deepEqual([...DOCS_DATA.keys()], [CAPS_DATA, PUBLICATION_DATA, HTTP_DATA]);
+		for (const path of [CAPS_DATA, PUBLICATION_DATA, HTTP_DATA]) assert.equal(classifyChanges([data(path)]).mode, "docs-data", path);
 		const both = classifyChanges([data(CAPS_DATA), data(PUBLICATION_DATA), edit("docs/Log.md"), edit("docs/index.html"), edit("docs/llms.txt"), edit("README.md")]);
 		assert.deepEqual([both.mode, both.reason], ["docs-data", "only public docs and docs data"]);
 		// A new row, comments, trailing commas, quoted keys and vocabulary names all stay data.
 		const row = '\n\t{ "id": "x", name: names.plex + " " + modules.runtime.title, status: "proposed", mode: "design", sources: ["log.ts",], inputs: "a", outputs: "b", invariants: "c", }, // a row\n];';
 		assert.equal(classifyChanges([data(CAPS_DATA, swap(CAPS_DATA, "\n];", row))]).mode, "docs-data");
 		assert.equal(classifyChanges([data(PUBLICATION_DATA, swap(PUBLICATION_DATA, 'title: "Overview",', '// first\n\t\ttitle: "Overview", // still data')) ]).mode, "docs-data");
+	});
+
+	// The HTTP reference's tables take the fast path; its parser and renderer, which hold the allowlists, never do.
+	test("docs-data: the HTTP tables alone, while the HTTP parser and renderer stay full", () => {
+		const alone = classifyChanges([data(HTTP_DATA, swap(HTTP_DATA, '"/api/q/": "{name}",', '"/api/q/": "{name}",\n\t\t"/api/x/": "{id}", // new'))]);
+		assert.deepEqual([alone.mode, alone.reason, alone.files], ["docs-data", "only public docs and docs data", [HTTP_DATA]]);
+		assert.equal(classifyChanges([data(HTTP_DATA), edit("docs/index.html"), edit("docs/llms.txt")]).mode, "docs-data");
+		for (const code of ["scripts/docs/http-index.ts", "scripts/docs/http-render.ts", "scripts/docs/http.ts"]) {
+			const r = classifyChanges([edit(code)]);
+			assert.deepEqual([r.mode, r.reason], ["full", `docs generator code: "${code}"`], code);
+			assert.match(classifyChanges([data(HTTP_DATA), edit(code)]).reason, /^mixed diff, docs generator code/);
+		}
+		const bad = classifyChanges([data(HTTP_DATA, swap(HTTP_DATA, 'conventional: "*",', 'conventional: String.fromCharCode(42),'))]);
+		assert.equal(bad.mode, "full");
+		assert.match(bad.reason, /^invalid docs data \([\x20-\x7e]+\): "scripts\/docs\/http-data\.ts"$/);
+		assert.match(classifyChanges([edit(HTTP_DATA)]).reason, /^invalid docs data/);
 	});
 
 	test("full: docs data with the headline diagram, or without its candidate text", () => {
@@ -146,7 +163,7 @@ describe("change scope policy", () => {
 	const FULL: Record<string, string[]> = {
 		"docs generator code": ["scripts/build-docs.ts", "scripts/docs/theme.ts", "scripts/docs/inputs.ts", "scripts/docs/client.js", "scripts/docs/style.css", "scripts/docs/dev.mjs", "scripts/docs/capabilities.ts", "scripts/docs/llms.ts", "scripts/docs/pilot.ts", "scripts/docs/module-reference.ts", "scripts/docs/data.test.ts", "scripts/docs/capabilities-data.test.ts"],
 		"code the docs are generated from": ["web/src/App.tsx", "web/src/components/teach/lessons.tsx", "usage/audit/lib.ts", "web/src/lib/visual-tokens.ts", "web/src/components/teach/graphs.ts", "web/src/components/teach/scene.ts", "web/src/components/teach/thread-map-phone.svg", "web/src/index.css", "server/config.ts", "harness/model-catalog.ts", "log.ts", "docs/.hidden.md"],
-		"CI or tooling": ["scripts/check-public.sh", "scripts/change-scope.ts", "scripts/fast-edit.ts", "scripts/devloop-trace.ts", ".github/dependabot.yml"],
+		"CI or tooling": ["scripts/check-public.sh", "scripts/change-scope.ts", "scripts/fast-edit.ts", "scripts/devloop-trace.ts", "scripts/timeit-loop.ts", ".github/dependabot.yml"],
 		"protected path": [".github/workflows/public.yml", "package.json", "bun.lock", "web/package.json", "web/bun.lock", "scripts/deploy.ts", "server/mcp-edge.ts", "server/auth.ts", "edge/tsnet-mcp/main.go"],
 		"outside the docs allowlist": ["docs/mcp-gateway.example.json", "docs/sub/page.md", "readme.md", "docs/README.md.ts", ".gitignore", "server/README.md"],
 	};
