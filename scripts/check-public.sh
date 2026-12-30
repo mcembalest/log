@@ -1,8 +1,8 @@
 #!/bin/bash
 # Run from a clean copy. Keep test state separate from any installed Log.
-# Usage: bash scripts/check-public.sh [all|docs-web|node-tests|bun-tests|docs-prose|docs-diagram-asset]
+# Usage: bash scripts/check-public.sh [all|docs-web|node-tests|bun-tests|docs-prose|docs-data|docs-diagram-asset]
 #        bash scripts/check-public.sh auto [base] [head]
-# docs-prose and docs-diagram-asset cover only the diffs scripts/change-scope.ts gives those names. `auto` asks it
+# docs-prose, docs-data and docs-diagram-asset cover only the diffs scripts/change-scope.ts gives those names. `auto` asks it
 # about the committed diff (default origin/main to HEAD), runs what the diff needs and prints a landing receipt.
 set -eu
 cd "$(dirname "$0")/.."
@@ -90,6 +90,13 @@ run_docs_prose() {
 	bun test scripts/docs/
 }
 
+# The docs data modules: docs:check also holds them to data only and type-checks them. The classifier's policy tests
+# run too, since its allowlist names those files.
+run_docs_data() {
+	run_docs_prose
+	node --test --test-name-pattern='^change scope policy' scripts/change-scope.test.ts
+}
+
 # The app imports the headline SVG, so build it too.
 run_docs_diagram_asset() {
 	run_docs_prose
@@ -107,6 +114,7 @@ run_auto() {
 	files=$(sed -n 's/^files=//p' "$state/scope")
 	case "$scope" in
 		docs-prose) run_docs_prose ;;
+		docs-data) run_docs_data ;;
 		docs-diagram-asset) run_docs_diagram_asset ;;
 		*) scope=full; run_all ;;
 	esac
@@ -132,6 +140,9 @@ case "$mode" in
 	docs-prose)
 		run_docs_prose
 		;;
+	docs-data)
+		run_docs_data
+		;;
 	docs-diagram-asset)
 		run_docs_diagram_asset
 		;;
@@ -139,7 +150,7 @@ case "$mode" in
 		run_auto "${2:-}" "${3:-}"
 		;;
 	*)
-		echo "Unknown check mode: $mode (expected all|docs-web|node-tests|bun-tests|docs-prose|docs-diagram-asset|auto)" >&2
+		echo "Unknown check mode: $mode (expected all|docs-web|node-tests|bun-tests|docs-prose|docs-data|docs-diagram-asset|auto)" >&2
 		exit 2
 		;;
 esac

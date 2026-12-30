@@ -35,8 +35,10 @@ jobs:
           LINEAR: ${{ github.event_name != 'pull_request' && '--linear' || '' }}
         run: |
           set -eu
-          # A diff that touches the classifier or its callers doesn't get to classify itself. A git error lands here too.
-          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- .github scripts; then
+          # A diff that touches the classifier, its callers or anything Bun loads to run it (bunfig.toml, the vocabulary
+          # inputs.ts imports) doesn't get to classify itself. A git error lands here too. The docs data modules are
+          # exempt: the classifier never imports them and reads them only as text (docsDataProblem).
+          if git diff --quiet "$BASE_SHA...$HEAD_SHA" -- .github scripts bunfig.toml web/src/lib/vocabulary.ts ':(exclude)scripts/docs/capabilities-data.ts' ':(exclude)scripts/docs/llms-data.ts'; then
             bun scripts/change-scope.ts --base "$BASE_SHA" --head "$HEAD_SHA" $LINEAR --github-output
           else
             echo "change-scope: full (CI or tooling changed, or no usable base)"
@@ -64,6 +66,7 @@ jobs:
         run: |
           case "$MODE" in
             docs-prose) bash scripts/check-public.sh docs-prose ;;
+            docs-data) bash scripts/check-public.sh docs-data ;;
             docs-diagram-asset) bash scripts/check-public.sh docs-diagram-asset ;;
             *) bash scripts/check-public.sh docs-web ;;
           esac
@@ -81,7 +84,7 @@ jobs:
     steps:
       # Docs scopes still run this job, so `check` can require its success and never has to accept `skipped`.
       - name: Authorized no-op receipt
-        if: needs.classify.outputs.mode == 'docs-prose' || needs.classify.outputs.mode == 'docs-diagram-asset'
+        if: needs.classify.outputs.mode == 'docs-prose' || needs.classify.outputs.mode == 'docs-data' || needs.classify.outputs.mode == 'docs-diagram-asset'
         env:
           MODE: ${{ needs.classify.outputs.mode }}
           REASON: ${{ needs.classify.outputs.reason }}
@@ -89,19 +92,19 @@ jobs:
         run: |
           echo "Authorized fast-path no-op: scope=$MODE, reason=$REASON, files=$FILES; docs checks verified by docs-web"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-data' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-data' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           node-version: '26.13.0'
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-data' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           bun-version: '1.4.5'
-      - if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+      - if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-data' && needs.classify.outputs.mode != 'docs-diagram-asset'
         env:
           NODE_TEST_SHARD: ${{ matrix.shard }}
         run: bash scripts/check-public.sh node-tests
@@ -114,7 +117,7 @@ jobs:
     steps:
       # Docs scopes still run this job, so `check` can require its success and never has to accept `skipped`.
       - name: Authorized no-op receipt
-        if: needs.classify.outputs.mode == 'docs-prose' || needs.classify.outputs.mode == 'docs-diagram-asset'
+        if: needs.classify.outputs.mode == 'docs-prose' || needs.classify.outputs.mode == 'docs-data' || needs.classify.outputs.mode == 'docs-diagram-asset'
         env:
           MODE: ${{ needs.classify.outputs.mode }}
           REASON: ${{ needs.classify.outputs.reason }}
@@ -122,19 +125,19 @@ jobs:
         run: |
           echo "Authorized fast-path no-op: scope=$MODE, reason=$REASON, files=$FILES; docs checks verified by docs-web"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-data' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-data' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           node-version: '26.13.0'
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+        if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-data' && needs.classify.outputs.mode != 'docs-diagram-asset'
         with:
           bun-version: '1.4.5'
-      - if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-diagram-asset'
+      - if: needs.classify.outputs.mode != 'docs-prose' && needs.classify.outputs.mode != 'docs-data' && needs.classify.outputs.mode != 'docs-diagram-asset'
         run: bash scripts/check-public.sh bun-tests
 
   check:
@@ -164,7 +167,7 @@ jobs:
             fi
           done
           case "$MODE" in
-            docs-prose|docs-diagram-asset|full) echo "scope: $MODE" ;;
+            docs-prose|docs-data|docs-diagram-asset|full) echo "scope: $MODE" ;;
             *)
               echo "::error::classify gave no known scope (mode='${MODE:-missing}')"
               fail=1
