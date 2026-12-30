@@ -41,6 +41,9 @@ describe("demo fixture and fail-closed shim", () => {
       "/api/todos",
       "/api/needs",
       "/api/explorer/sheaf",
+      "/api/explorer/topos",
+      "/api/explorer/weave",
+      "/api/explorer/weave/minutes",
       "/api/explorer/window",
       "/api/explorer/threads",
       "/api/explorer/atlas",
@@ -51,6 +54,17 @@ describe("demo fixture and fail-closed shim", () => {
       const data = (await res.json()) as Record<string, unknown>
       expect(data).toBeTruthy()
       if (p === "/api/explorer/threads") expect(data.threads).toBeInstanceOf(Array)
+    }
+  })
+
+  test("Timeweave's minutes add up to its hours", () => {
+    const weave = F.buildWeave()
+    expect(weave).toEqual(F.buildWeave())
+    const minutes = F.buildWeaveMinutes(weave.bounds.minAt, F.NOW)
+    const total = (cells: number[]) => cells.reduce((n, v, i) => (i % 3 ? n + v : n), 0)
+    for (const t of weave.threads) {
+      expect(total(t.hours)).toBeGreaterThan(10)
+      expect(total(minutes.threads[t.id])).toBe(total(t.hours))
     }
   })
 

@@ -4,13 +4,15 @@
 import {
   DEFAULT_ORGANIGRAM_STAGE,
   evalOrganigram,
-  openFolderSlots,
+  folderGaps,
   orderOrgans,
   ringPoint,
   type OrganigramGeometry,
   type OrganigramShape,
   type OrganigramStage,
 } from "@/lib/organigram-layout"
+import { recentVolume, seatThreads, shownSources } from "@/components/explorer/topos-ring"
+import type { ToposEntities } from "@/components/explorer/topos-types"
 import type { MereoOverlap, OmegaTruth, SheafClient, SheafData, SheafNode } from "@/components/explorer/sheaf-layout"
 import {
   classifyFlowKind,
@@ -143,6 +145,10 @@ export interface MeshNode {
   status: MeshNodeStatus
   scopeRead?: string
   scopeSend?: string
+  /** Messages a device or account sent: all of them, and by day for the last month, oldest first. */
+  volume?: { total: number; days: number[] }
+  /** For "Other": the threads gathered there, busiest first. */
+  gathered?: { id: number; title: string; total: number; deleted?: boolean }[]
   /** Set when send is configured without read (config error — no active send edge emitted). */
   configError?: string
   clientId?: string
@@ -352,11 +358,22 @@ const cleanDisplaySub = (raw?: string): string | undefined => {
   return stripped || undefined
 }
 
+/** The seat for folders that got no place of their own, and for loose and deleted threads. */
+export const OTHER_FOLDERS_ID = "other"
+
+/** Until the shared list has loaded, the window's own threads stand in for it. */
+const listFromSheaf = (organs: Record<string, number>, sheaf: SheafData | null) => ({
+  root: 1,
+  organs: Object.entries(organs).flatMap(([role, id]) => (role === "room" ? [] : [{ role, id, label: normalizeOrganLabel(role) }])),
+  ...(organs.room ? { organRoom: organs.room } : {}),
+  threads: (sheaf?.nodes ?? []).map((n) => ({ id: n.id, title: n.title || `#${n.id}`, home: n.home, room: n.room, total: n.turnCount || Number(n.openTodos > 0) })),
+})
+
 export function buildMeshGraph(
   snapshot: MeshSnapshot | null,
   windowOrgans: Partial<Record<string, number>> = {},
   sheaf: SheafData | null = null,
-  opts: { includeHistorical?: boolean; stage?: OrganigramStage } = {},
+  opts: { includeHistorical?: boolean; stage?: OrganigramStage; topos?: ToposEntities | null } = {},
 ): MeshGraph {
   const mergedOrgans: Record<string, number> = {}
   for (const [k, v] of Object.entries(windowOrgans)) {
@@ -482,47 +499,32 @@ export function buildMeshGraph(
     })
   }
 
-  // Active non-organ top-level folders from /api/explorer/sheaf fill the free gaps of the outer ring, busiest first.
-  const orgRoomId = mergedOrgans.room
+  // Who sits where comes from the shared ring, so a cut through Timewire shows the same picture.
   const stage = opts.stage ?? DEFAULT_ORGANIGRAM_STAGE
-  const organOrder = orderOrgans(nodes.flatMap((n) => n.organKey ?? []), stage.config?.order)
-  // Rex hangs off Workers, on the side of Log when the two are neighbours.
-  const workersSlot = Math.max(0, organOrder.indexOf("workers"))
-  const rexSlot = workersSlot + (organOrder[(workersSlot + 1) % organOrder.length] === "log" ? 0.5 : -0.5)
-  // The ring does not depend on what the rails hold, so folder places are known before the apps are.
-  const ring = evalOrganigram({ organs: organOrder.length, apps: 1, idleApps: 0, devices: 1 }, stage)
-  const folderSlots = openFolderSlots(ring, organOrder.length, [rexSlot])
-  const extraRooms = (sheaf?.nodes ?? [])
-    .filter(
-      (n) =>
-        n.room &&
-        n.home === 1 &&
-        n.id !== orgRoomId &&
-        !placedIds.has(String(n.id)) &&
-        (n.turnCount > 0 || n.openTodos > 0 || (childCounts.get(n.id) ?? 0) > 0),
-    )
-    .sort((a, b) => b.openTodos * 6 + b.turnCount - (a.openTodos * 6 + a.turnCount))
-    .slice(0, folderSlots.length)
+  const { seats, organOrder, rexSlot } = seatThreads(opts.topos ?? listFromSheaf(mergedOrgans, sheaf), stage.config?.order)
+  const places = organOrder.length >= 3 && folderGaps(organOrder.length, [rexSlot]).length ? seats.filter((s) => s.ring === "outer") : []
+  const extraRooms = places.map((s) => ({ id: s.id === null ? OTHER_FOLDERS_ID : String(s.id), cid: s.id, slot: s.slot, title: s.title, threads: s.threads, folders: s.folders }))
 
-  extraRooms.forEach((rm) => {
-    const id = String(rm.id)
-    placedIds.add(id)
-    const kids = childCounts.get(rm.id) ?? 0
+  for (const rm of extraRooms) {
+    placedIds.add(rm.id)
+    const count = `${rm.threads.length} ${rm.threads.length === 1 ? "thread" : "threads"}`
     nodes.push({
-      id,
-      label: clipText(rm.title || `Folder ${rm.id}`, 13),
-      sub: kids > 0 ? `${kids} ${kids === 1 ? "thread" : "threads"}` : undefined,
-      role: `Project folder (${kids} direct ${kids === 1 ? "thread" : "threads"})`,
+      id: rm.id,
+      label: clipText(rm.title, 13),
+      sub: count,
+      role: rm.cid === null
+        ? `${rm.folders ? `${rm.folders} smaller ${rm.folders === 1 ? "folder" : "folders"}, ` : ""}loose and deleted threads (${count} with messages)`
+        : `Project folder (${count} with messages)`,
       vsm: "Folder",
       zone: "room",
       shape: "room",
       ...UNPLACED,
-      cid: rm.id,
+      ...(rm.cid === null ? { gathered: rm.threads } : { cid: rm.cid }),
       room: true,
-      status: rm.state === "running" ? "active" : "idle",
-      metrics: metricsOf(rm.id),
+      status: rm.cid !== null && sheafById.get(rm.cid)?.state === "running" ? "active" : "idle",
+      metrics: metricsOf(rm.cid ?? undefined),
     })
-  })
+  }
 
   // Execution substrate node (strictly internal compute rail, never an external account).
   const workersId = mergedOrgans.workers ? String(mergedOrgans.workers) : undefined
@@ -678,7 +680,7 @@ export function buildMeshGraph(
       const grant = clientById.get(grantKey)
       if (grant) claimedClients.add(grant.id)
       const inferred = inferClientBrand(grantKey, spec.label, spec.kind)
-      const safeLabel = inferred.brand ? inferred.productName : spec.label.replace(/\bloggpt\b/gi, "ChatGPT").replace(/\blog-?claude\b/gi, "Claude")
+      const safeLabel = spec.label.replace(/\bloggpt\b/gi, "ChatGPT").replace(/\blog-?claude\b/gi, "Claude")
 
       if (spec.kind === "host") {
         activeAccounts.push({
@@ -1015,7 +1017,21 @@ export function buildMeshGraph(
       .replace(/reaching\s+mesh(?:\s+and\s+log)?\s+via\s+(?:pwa|web(?:\s+ui)?)/gi, "reaching Log web UI directly")
       .replace(/\bpwa\b/gi, "web UI")
 
-  const deviceSpecs = snapshot?.devices?.length ? snapshot.devices : defaultDevices
+  const sources = new Map(shownSources(opts.topos ?? { sources: [] }).map((x) => [x.key, x]))
+  const listed = snapshot?.devices?.length ? snapshot.devices : sources.size ? [] : defaultDevices
+  const named = new Set(listed.map((dev) => `device:${dev.id}`))
+  // Devices nobody configured but that wrote to Log. All of them go through its web address.
+  const met = [...sources.values()]
+    .filter((x) => x.kind === "device" && !named.has(x.key))
+    .map((x): MeshDeviceSpec => ({ id: x.key, label: x.label, role: `${x.label}: seen in messages, not configured`, links: [{ to: LOG_WEB_ID, kind: "direct" }] }))
+  const deviceSpecs = [...listed, ...met]
+  const volumeOf = (key: string): Pick<MeshNode, "volume"> => {
+    const x = sources.get(key)
+    return x ? { volume: { total: x.total, days: recentVolume(x, opts.topos!.at, 86_400_000, 30) } } : {}
+  }
+  for (const n of nodes) {
+    if (n.zone === "external" || n.zone === "host" || n.zone === "unconnected") Object.assign(n, volumeOf(`app:${n.clientId ?? snapshot?.accounts?.find((x) => x.id === n.id)?.clientId ?? n.id}`))
+  }
 
   const nodeIdsNow = new Set(nodes.map((n) => n.id))
   deviceSpecs.forEach((dev) => {
@@ -1030,6 +1046,7 @@ export function buildMeshGraph(
       ...UNPLACED,
       external: true,
       status: "active",
+      ...volumeOf(dev.id.startsWith("device:") ? dev.id : `device:${dev.id}`),
     })
     nodeIdsNow.add(dev.id)
   })
@@ -1081,7 +1098,7 @@ export function buildMeshGraph(
   for (const n of nodes) {
     if (n.organKey) place(n.id, { ...ringPoint(g, shape.organs, organOrder.indexOf(n.organKey), "organ"), r: g.organR })
   }
-  extraRooms.forEach((rm, i) => place(String(rm.id), { ...ringPoint(g, shape.organs, folderSlots[i], "outer"), ...folder }))
+  for (const rm of extraRooms) place(rm.id, { ...ringPoint(g, shape.organs, rm.slot, "outer"), ...folder })
   place("rexcel", { ...ringPoint(g, shape.organs, rexSlot, "outer"), r: g.organR * 0.9 })
   place(LOG_ENCLOSURE_ID, { x: g.portalX, y: g.cy, r: g.portalR })
   activeAccounts.forEach((a, i) =>

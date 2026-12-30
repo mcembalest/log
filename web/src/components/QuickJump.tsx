@@ -25,7 +25,7 @@ type Entry = {
 const SYSTEM_ENTRIES: Entry[] = [
   { id: "sys:topos", group: "Systems", title: `${names.topos} Organigram`, hint: "Live organigram, Mesh membrane, obligations & folders", modal: { kind: "topos", tab: "organigram" } },
   { id: "sys:topos-mesh", group: "Systems", title: `${names.topos} Mesh`, hint: "Live membrane, Devices × Accounts & SSE traffic", modal: { kind: "topos", tab: "organigram", focus: "membrane" } },
-  { id: "sys:topos-timeweave", group: "Systems", title: `${names.topos} Timeweave`, hint: "Live thread-map, stalks, workers & delivery", modal: { kind: "topos", tab: "timeweave" } },
+  { id: "sys:topos-timeweave", group: "Systems", title: `${names.topos} Timeweave`, hint: "Every thread against time, at any zoom", modal: { kind: "topos", tab: "timeweave" } },
   { id: "sys:topos-timewire", group: "Systems", title: `${names.topos} Timewire`, hint: "4D braided cable of Log's full history", modal: { kind: "topos", tab: "timewire" } },
   { id: "sys:artifacts", group: "Systems", title: names.files, hint: "Browse folders, files and their threads", modal: { kind: "artifacts" } },
   { id: "sys:threads", group: "Systems", title: `${names.topos} Threads`, hint: "Turns, spend and who talks to whom", modal: { kind: "topos", tab: "organigram", focus: "threads" } },
