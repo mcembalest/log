@@ -50,8 +50,10 @@ Only `name` and `setup` are required, so older `{ name, required?, setup }` plug
 `createPluginRegistry()` collects plugins with `register` or `registerAll`, then `start(ctx)` runs each `setup`. It exposes:
 
 - `manifests()`: frozen public metadata for each enabled plugin (name, required, kind, description, version, ui, docThread and setting paths). It never includes handlers, context or secrets. `/api/config` returns it as `plugins`.
-- `configSchemas()`: each enabled plugin's declared settings, by plugin name, as frozen JSON copies with validators removed.
-- `status()` and `failed()`: whether each plugin started, with its error and extension names. `/api/health` reports these.
+- `configSchemas()`: each enabled plugin's declared settings, by plugin name, as frozen JSON copies with validators removed. `/api/config` returns it as `pluginSchemas`.
+- `status()` and `failed()`: whether each plugin started, with its error and extension names. `/api/health` reports these, and `/api/config` returns `status()` as `pluginStatuses`.
+
+Each of the three is read separately on every `/api/config` request, so a registry that throws leaves out only its own part. The contact card's Plugins page (`web/src/components/settings/PluginsView.tsx`) lists them. An optional plugin named in `system.plugins`' options gets a switch. Each plugin opens to its declared settings: a live control when the core schema has the path, otherwise the declaration shown read-only. The activity snapshot (`/api/activity`) lists the registered plugins too, and falls back to the bundled options only when none are registered.
 - `extensions()`, `names()`, `handle()`, `ownsAuth()`, `isSpaPath()` and `stop()`.
 
 ## Fault isolation

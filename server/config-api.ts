@@ -32,7 +32,7 @@ import {
 	type SidebarItem,
 } from "../web/src/lib/sidebar-config.ts";
 import { runSidebarAi, type SidebarAiComplete } from "./sidebar-ai.ts";
-import type { PluginManifest } from "./plugins.ts";
+import type { PluginManifest, PluginStatus } from "./plugins.ts";
 import { bakeLogConfig, configSourceMeta, type ConfigSourceMeta } from "./define-log.ts";
 import {
 	buildConfigEvidence,
@@ -64,6 +64,7 @@ import {
 	reconcileFile,
 	type Refuser,
 	SCHEMA,
+	type SettingDef,
 } from "./config.ts";
 
 type Watcher = { id: number; thread: number; name: string; source: string; every: number; cap: number; paused: number; last_run: number | null };
@@ -84,6 +85,10 @@ type Options = {
 	instanceDefaultScheme?: string;
 	// Public metadata of the registered plugins (plugins.ts manifests()), shown as ConfigRead.plugins when given.
 	plugins?: () => readonly PluginManifest[];
+	// Each registered plugin's declared settings (plugins.ts configSchemas()), shown as ConfigRead.pluginSchemas.
+	pluginSchemas?: () => Record<string, Record<string, SettingDef>>;
+	// Live setup outcome of each plugin (plugins.ts status()), shown as ConfigRead.pluginStatuses.
+	pluginStatuses?: () => readonly PluginStatus[];
 	// Optional fast LLM completion callback for POST /api/sidebar/ai.
 	sidebarAiComplete?: SidebarAiComplete;
 	// Optional live evidence hooks for GET /api/config/evidence.
@@ -122,6 +127,8 @@ export type ConfigRead = {
 	ir: ConfigSourceMeta;
 	picks?: unknown;
 	plugins?: PluginManifest[];
+	pluginSchemas?: Record<string, Record<string, SettingDef>>;
+	pluginStatuses?: PluginStatus[];
 };
 export type ConfigSetting = Omit<(typeof SCHEMA)[Path], "match" | "problem"> & {
 	path: Path; value: unknown; last?: { n: number; at: number; by: string }; waiting?: boolean;
@@ -137,6 +144,15 @@ const defaultSyncStatus = (home: string, refuse?: Refuser): SyncStatus => {
 	return { desired, applied: desired, inSync, pendingRestart: [], file };
 };
 
+// Calls an optional plugin-registry callback without ever letting it (not ready, or throwing) break a read.
+const safely = <T>(f: (() => T) | undefined): T | undefined => {
+	try {
+		return f?.();
+	} catch {
+		return undefined;
+	}
+};
+
 export const configView = ({
 	home,
 	watchers,
@@ -144,7 +160,8 @@ export const configView = ({
 	tree,
 	refuse,
 	sync,
-}: Partial<Pick<Options, "watchers" | "threadTitle" | "tree" | "refuse">> & { home: string; sync?: SyncStatus }) => {
+	plugins,
+}: Partial<Pick<Options, "watchers" | "threadTitle" | "tree" | "refuse" | "plugins">> & { home: string; sync?: SyncStatus }) => {
 	const gens = generations(home, 1000), values = config(home);
 	const log = gens.map((g, i) => ({ n: g.n, at: g.at, by: g.by, why: g.why, changes: changesOf(g, gens[i + 1]) }));
 	const allWatchers = watchers?.all() ?? [];
@@ -170,7 +187,7 @@ export const configView = ({
 		generations: log.slice(0, configHttp.generations),
 		watchers: allWatchers.map((w) => ({ id: w.id, thread: w.thread, title: threadTitle?.(w.thread), name: w.name, source: w.source, every: w.every, cap: w.cap, on: !w.paused, capped: w.paused === 2, last: w.last_run })),
 		policies: buildPolicySummary({ home, watchers: allWatchers, threadTitle }),
-		...(tree && { activity: buildActivitySnapshot({ home, tree: tree(), watchers: allWatchers }) }),
+		...(tree && { activity: buildActivitySnapshot({ home, tree: tree(), watchers: allWatchers, plugins: safely(plugins) }) }),
 	};
 };
 
@@ -395,16 +412,20 @@ export const configRoutes = (o: Options): ConfigHandler => {
 	// Evaluates an authored source first (so the sync file status is current), then adds its IR metadata.
 	const view = async () => {
 		await inspectFileAsync(o.home, o.refuse);
-		return { ...configView({ ...o, sync: syncStatus() }), ir: await configSourceMeta(o.home), ...pluginManifests() };
+		return { ...configView({ ...o, sync: syncStatus() }), ir: await configSourceMeta(o.home), ...pluginParts() };
 	};
-	// Never lets a plugin registry that is not ready (or throws) break the config read.
-	const pluginManifests = (): { plugins?: PluginManifest[] } => {
-		try {
-			const list = o.plugins?.();
-			return list ? { plugins: list.map((m) => ({ ...m, settings: [...m.settings], ...(m.ui && { ui: { ...m.ui } }) })) } : {};
-		} catch {
-			return {};
-		}
+	// Never lets a plugin registry that is not ready (or throws) break the config read: each part is isolated, plain
+	// JSON copies of what the registry hands out.
+	const pluginParts = (): Pick<ConfigRead, "plugins" | "pluginSchemas" | "pluginStatuses"> => {
+		const list = safely(o.plugins);
+		const schemas = safely(o.pluginSchemas);
+		const statuses = safely(o.pluginStatuses);
+		const copy = <T>(v: T): T | undefined => safely(() => JSON.parse(JSON.stringify(v)) as T);
+		return {
+			...(list && { plugins: safely(() => list.map((m) => ({ ...m, settings: [...m.settings], ...(m.ui && { ui: { ...m.ui } }) }))) }),
+			...(schemas && { pluginSchemas: copy(schemas) }),
+			...(statuses && { pluginStatuses: copy([...statuses]) }),
+		};
 	};
 
 	const handler = (async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
@@ -553,7 +574,7 @@ export const configRoutes = (o: Options): ConfigHandler => {
 		}
 		if (url.pathname === "/api/activity" && req.method === "GET") {
 			const tree = o.tree?.() ?? { root: 1, rooms: [], artifacts: [] };
-			return o.json(req, res, buildActivitySnapshot({ home: o.home, tree, watchers: o.watchers?.all() ?? [] })), true;
+			return o.json(req, res, buildActivitySnapshot({ home: o.home, tree, watchers: o.watchers?.all() ?? [], plugins: safely(o.plugins) })), true;
 		}
 		if (url.pathname === configHttp.view && req.method === configHttp.method) {
 			const data: ConfigRead = { ...(await view()), picks: await o.picks?.() };

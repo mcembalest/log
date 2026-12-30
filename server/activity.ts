@@ -5,7 +5,8 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { conf, PLUGIN_OPTIONS } from "./config.ts";
+import { allPluginsListed, conf, PLUGIN_OPTIONS } from "./config.ts";
+import type { PluginKind, PluginManifest } from "./plugins.ts";
 import { logHome } from "./home.ts";
 import { uiPrefs } from "./installation.ts";
 
@@ -62,6 +63,14 @@ export interface ActivityNode {
 	runs7d: number;
 	children: ActivityNode[];
 }
+// One plugin as the activity view shows it. `kind` and `required` appear when it comes from a registered manifest.
+export interface ActivityPlugin {
+	id: string;
+	label: string;
+	on: boolean;
+	kind?: PluginKind;
+	required?: boolean;
+}
 export interface ActivitySnapshot {
 	mutedRooms: number[];
 	mutedThreads: number[];
@@ -69,7 +78,7 @@ export interface ActivitySnapshot {
 	activeWatchers: number;
 	totalWatchers: number;
 	runs7d: number;
-	plugins: { id: string; label: string; on: boolean }[];
+	plugins: ActivityPlugin[];
 	nightly: { on: boolean; time: string; model: string; account: string; jobs: string[] };
 	tree: ActivityNode[];
 }
@@ -141,11 +150,14 @@ export const buildActivitySnapshot = ({
 	home = logHome(),
 	tree,
 	watchers,
+	plugins,
 	now = Date.now(),
 }: {
 	home?: string;
 	tree: WorkspaceTree;
 	watchers: WatcherRef[];
+	// The registered plugins (plugins.ts manifests()); without any, the bundled PLUGIN_OPTIONS stand in.
+	plugins?: readonly PluginManifest[];
 	now?: number;
 }): ActivitySnapshot => {
 	const mutedRooms = conf("activity.mutedRooms", home);
@@ -228,7 +240,9 @@ export const buildActivitySnapshot = ({
 	for (const r of roots) roll(r);
 	roots.sort((a, b) => Number(a.kind !== "main") - Number(b.kind !== "main") || b.activeWatchers - a.activeWatchers || b.totalWatchers - a.totalWatchers || a.title.localeCompare(b.title));
 
-	const enabledPlugins = new Set(conf("system.plugins", home));
+	const listed = conf("system.plugins", home);
+	const enabledPlugins = new Set(listed.map((s) => String(s).trim().toLowerCase()));
+	const everyPlugin = allPluginsListed(listed);
 	return {
 		mutedRooms,
 		mutedThreads,
@@ -236,7 +250,15 @@ export const buildActivitySnapshot = ({
 		activeWatchers: roots.reduce((s, r) => s + r.activeWatchers, 0),
 		totalWatchers: roots.reduce((s, r) => s + r.totalWatchers, 0),
 		runs7d: roots.reduce((s, r) => s + r.runs7d, 0),
-		plugins: Object.entries(PLUGIN_OPTIONS).map(([id, label]) => ({ id, label, on: enabledPlugins.has(id) })),
+		plugins: plugins?.length
+			? plugins.map((m) => ({
+				id: m.name,
+				label: m.ui?.label ?? m.name,
+				on: m.required || everyPlugin || enabledPlugins.has(m.name.toLowerCase()),
+				...(m.kind !== undefined && { kind: m.kind }),
+				required: !!m.required,
+			}))
+			: Object.entries(PLUGIN_OPTIONS).map(([id, label]) => ({ id, label, on: enabledPlugins.has(id) })),
 		nightly: {
 			on: conf("nightly.on", home),
 			time: conf("nightly.time", home),
