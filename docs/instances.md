@@ -2,6 +2,16 @@
 
 This repository (`mcembalest/log`) is the single shared codebase for Log. Personal configuration, plugins, and credentials stay completely outside the repository.
 
+## Prebuilt setup
+
+For a fresh checkout of a published [immutable web release](https://github.com/mcembalest/log/releases), use the checkout command in its release notes, then:
+
+```sh
+bun scripts/host.ts setup --prebuilt
+```
+
+Setup installs the locked dependencies and verifies the release's exact Git commit, Bun version, lockfiles, asset digest and both UI trees. If verification fails or no matching release exists, it builds locally. Existing hosts and customized checkouts continue to use the normal setup and release commands.
+
 ## State and instance directories
 
 - **State folder (`LOG_HOME`):** defaults to `~/.log-server` (avoiding generic `~/.log` collisions on shared or fresh machines). Holds `log.sqlite`, `config.json` (or an authored `log.config.ts`, see below), `jobs/`, `media/`, `worktrees/`, `deps/`, and immutable `releases/`. Existing installations can point `LOG_HOME` at any directory explicitly.
