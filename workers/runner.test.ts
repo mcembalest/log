@@ -159,6 +159,14 @@ test("depState: ready, wait, and fail-closed on upstream failure", () => {
 });
 
 process.env.LOG_RUN_LAUNCH = "direct"; // each job is its own process here too, only without a Rex window
+const running = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+/** Stops every job a test left going, so none outlives its home. */
+const endRunners = async (home: string) => {
+	const pids = openStore(home).all().filter((j) => !j.end && j.pid && j.pid !== process.pid && running(j.pid)).map((j) => j.pid!);
+	for (const pid of pids) try { process.kill(pid, "SIGTERM"); } catch {}
+	for (let i = 0; i < 100 && pids.some(running); i++) await new Promise((r) => setTimeout(r, 50));
+	for (const pid of pids.filter(running)) try { process.kill(pid, "SIGKILL"); } catch {}
+};
 const inHome = (name: string, body: (home: string) => Promise<void>) =>
 	test(name, async () => {
 		const home = mkdtempSync(join(tmpdir(), "runner-"));
@@ -166,6 +174,7 @@ const inHome = (name: string, body: (home: string) => Promise<void>) =>
 		try {
 			await body(home);
 		} finally {
+			await endRunners(home);
 			rmSync(home, { recursive: true, force: true });
 		}
 	});
@@ -173,6 +182,22 @@ const until = async (ok: () => boolean) => {
 	for (let i = 0; i < 100 && !ok(); i++) await new Promise((r) => setTimeout(r, 50));
 	assert.ok(ok());
 };
+
+for (const [how, cmd, stopIt] of [["while its program runs", "sleep 0.5; echo late", false], ["right after a stop", "sleep 30", true]] as const) {
+	inHome(`a runner whose home is deleted ${how} exits, and so does its program`, async (home) => {
+		const store = openStore(home);
+		const job = startRun({ home, cwd: home, name: "homeless", cmd });
+		await until(() => Boolean(store.read(job.id)?.child));
+		const { pid, child } = store.read(job.id)!;
+		if (stopIt) stopRun(job.id, home);
+		rmSync(home, { recursive: true, force: true });
+		try {
+			await until(() => !running(pid!) && !running(child!));
+		} finally {
+			for (const p of [pid!, child!]) if (running(p)) process.kill(p, "SIGKILL");
+		}
+	});
+}
 
 inHome("dependents start when their upstream is done, and fail when it failed", async (home) => {
 	const order = join(home, "order.txt");
