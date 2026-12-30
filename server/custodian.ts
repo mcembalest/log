@@ -1,0 +1,306 @@
+// Device custodian: host vitals, pressure zones, and a narrowly scoped reaper for what Log itself leaves behind.
+// It reaps only two things, both Log-owned and both in the OS temp directory:
+//   - test orphans: PPID-1 `workers/runner.ts exec` processes whose `--home` is strictly inside a temp root and is
+//     gone or older than maxAgeMs (a test's temp home whose runner outlived the test);
+//   - scratch spills: `duckdb_temp_*` files and `log-sql-*` directories at the top level of the temp dir, past a TTL.
+// Nothing else: never the configured home's workers, never another program, never user files, repos, worktrees or the
+// SQLite database. Each real reap leaves a receipt in <home>/custodian-receipts.jsonl (bounded).
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync, statfsSync, statSync, writeFileSync } from "node:fs";
+import { cpus, freemem, loadavg, tmpdir, totalmem } from "node:os";
+import { join, resolve, sep } from "node:path";
+import { parsePsOutput } from "../workers/process-tree.ts";
+
+export type Pressure = "nominal" | "elevated" | "shedding" | "critical";
+
+export interface HostStats {
+	cpus: number;
+	load1: number;
+	load5: number;
+	load15: number;
+	loadPerCore: number;
+	freeMemBytes: number;
+	totalMemBytes: number;
+	diskFreeBytes: number;
+	diskTotalBytes: number;
+}
+
+export interface OrphanCandidate {
+	pid: number;
+	home: string;
+	reason: "home-missing" | "home-stale";
+	ageMs?: number;
+}
+
+export interface ScratchCandidate {
+	path: string;
+	kind: "duckdb-temp" | "log-sql";
+	ageMs: number;
+}
+
+export interface HostVitals {
+	at: string;
+	host: HostStats;
+	pressure: Pressure;
+	orphans: OrphanCandidate[];
+	scratchSpills: ScratchCandidate[];
+}
+
+export interface CustodianReceipt {
+	at: string;
+	dryRun: boolean;
+	reapedPids: number[];
+	skippedPids: number[];
+	removedSpills: string[];
+	errors: string[];
+	/** Dry run only: the spills a real run would remove. */
+	pendingSpills?: string[];
+}
+
+export interface PressureThresholds {
+	/** loadPerCore at or above which each zone begins. */
+	load: { elevated: number; shedding: number; critical: number };
+	/** Free-disk fraction at or below which each zone begins. */
+	diskFree: { elevated: number; shedding: number; critical: number };
+}
+
+export const DEFAULT_THRESHOLDS: PressureThresholds = {
+	load: { elevated: 0.75, shedding: 1.5, critical: 3 },
+	diskFree: { elevated: 0.15, shedding: 0.08, critical: 0.03 },
+};
+export const DEFAULT_ORPHAN_MAX_AGE_MS = 2 * 60 * 60_000;
+export const DEFAULT_SCRATCH_TTL_MS = 60 * 60_000;
+export const RECEIPTS_FILE = "custodian-receipts.jsonl";
+const RECEIPTS_MAX = 500, RECEIPTS_KEEP = 250;
+const ZONES: Pressure[] = ["nominal", "elevated", "shedding", "critical"];
+
+// ---- Pressure ----
+
+export function classifyPressure(v: Pick<HostStats, "loadPerCore" | "diskFreeBytes" | "diskTotalBytes">, t: PressureThresholds = DEFAULT_THRESHOLDS): Pressure {
+	const byLoad = v.loadPerCore >= t.load.critical ? 3 : v.loadPerCore >= t.load.shedding ? 2 : v.loadPerCore >= t.load.elevated ? 1 : 0;
+	let byDisk = 0;
+	if (v.diskTotalBytes > 0) {
+		const free = v.diskFreeBytes / v.diskTotalBytes;
+		byDisk = free <= t.diskFree.critical ? 3 : free <= t.diskFree.shedding ? 2 : free <= t.diskFree.elevated ? 1 : 0;
+	}
+	return ZONES[Math.max(byLoad, byDisk)];
+}
+
+// ---- Temp roots ----
+
+/** The system temp roots: os.tmpdir() (and its realpath) plus the standard prefixes. */
+export function defaultTempRoots(): string[] {
+	const roots = new Set<string>([resolve(tmpdir()), "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"]);
+	try { roots.add(realpathSync(tmpdir())); } catch {}
+	return [...roots];
+}
+
+/** True only when p is strictly below one of the roots (never the root itself). */
+export function insideTempRoot(p: string, roots: string[]): boolean {
+	if (!p.startsWith("/")) return false;
+	const abs = resolve(p);
+	return roots.some((r) => {
+		const root = resolve(r);
+		return abs !== root && abs.startsWith(root.endsWith(sep) ? root : root + sep);
+	});
+}
+
+// ---- Orphans ----
+
+export interface PsRow { pid: number; ppid: number; command: string; ageMs?: number }
+
+const RUNNER_EXEC = /(?:^|[\s/])workers\/runner\.ts\s+exec(?:\s|$)/;
+
+export function parseHomeArg(command: string): string | undefined {
+	const m = /(?:^|\s)--home(?:=|\s+)(\S+)/.exec(command);
+	return m?.[1];
+}
+
+/**
+ * Pure core: which rows are Log test-runner orphans. A row matches only when ALL hold: ppid === 1; the command is
+ * `workers/runner.ts exec`; its `--home` is strictly inside a temp root and isn't the live home; and that home is
+ * missing or its mtime is older than maxAgeMs.
+ */
+export function findLogTestOrphans(
+	psRows: PsRow[],
+	existsSyncFn: (p: string) => boolean,
+	statSyncFn: (p: string) => { mtimeMs: number },
+	nowMs: number,
+	tempRoots: string[],
+	opts: { maxAgeMs?: number; liveHome?: string } = {},
+): OrphanCandidate[] {
+	const maxAgeMs = opts.maxAgeMs ?? DEFAULT_ORPHAN_MAX_AGE_MS;
+	const live = opts.liveHome ? resolve(opts.liveHome) : undefined;
+	const out: OrphanCandidate[] = [];
+	for (const row of psRows) {
+		if (row.ppid !== 1 || !Number.isInteger(row.pid) || row.pid <= 1) continue;
+		if (!RUNNER_EXEC.test(row.command)) continue;
+		const home = parseHomeArg(row.command);
+		if (!home || !insideTempRoot(home, tempRoots)) continue;
+		const abs = resolve(home);
+		if (live && (abs === live || live.startsWith(abs + sep))) continue;
+		let reason: OrphanCandidate["reason"] | undefined;
+		try {
+			if (!existsSyncFn(abs)) reason = "home-missing";
+			else if (nowMs - statSyncFn(abs).mtimeMs > maxAgeMs) reason = "home-stale";
+		} catch { continue; }
+		if (reason) out.push({ pid: row.pid, home: abs, reason, ...(row.ageMs !== undefined ? { ageMs: row.ageMs } : {}) });
+	}
+	return out;
+}
+
+/** The real `ps` adapter: every process with ppid, command and age (empty when ps isn't available). */
+export function listProcesses(): PsRow[] {
+	const r = spawnSync("ps", ["-ww", "-eo", "pid=,ppid=,pgid=,uid=,etime=,args="], { encoding: "utf8", timeout: 3_000, maxBuffer: 8 << 20, env: { ...process.env, LC_ALL: "C" } });
+	if (r.status !== 0 || r.error) return [];
+	return parsePsOutput(r.stdout ?? "").map(({ pid, ppid, command, ageMs }) => ({ pid, ppid, command, ageMs }));
+}
+
+// ---- Scratch spills ----
+
+export interface ScratchFs {
+	readdirSync: (p: string) => string[];
+	lstatSync: (p: string) => { mtimeMs: number; isFile(): boolean; isDirectory(): boolean; isSymbolicLink(): boolean };
+}
+const realScratchFs: ScratchFs = { readdirSync: (p) => readdirSync(p), lstatSync: (p) => lstatSync(p) };
+
+/** Top-level `duckdb_temp_*` files and `log-sql-*` directories in tmpRoot older than ttlMs. Symlinks are never followed. */
+export function findScratchSpills(tmpRoot: string, nowMs: number, ttlMs = DEFAULT_SCRATCH_TTL_MS, fs: ScratchFs = realScratchFs): ScratchCandidate[] {
+	let names: string[];
+	try { names = fs.readdirSync(tmpRoot); } catch { return []; }
+	const out: ScratchCandidate[] = [];
+	for (const name of names) {
+		const kind = name.startsWith("duckdb_temp_") ? "duckdb-temp" : name.startsWith("log-sql-") ? "log-sql" : undefined;
+		if (!kind || name.includes("/") || name.includes(sep)) continue;
+		const path = join(tmpRoot, name);
+		try {
+			const st = fs.lstatSync(path);
+			if (st.isSymbolicLink()) continue;
+			if (kind === "duckdb-temp" ? !st.isFile() : !st.isDirectory()) continue;
+			const ageMs = nowMs - st.mtimeMs;
+			if (ageMs > ttlMs) out.push({ path, kind, ageMs });
+		} catch {}
+	}
+	return out;
+}
+
+// ---- Vitals ----
+
+function disk(path: string): { diskFreeBytes: number; diskTotalBytes: number } {
+	try {
+		const s = statfsSync(path);
+		return { diskFreeBytes: s.bavail * s.bsize, diskTotalBytes: s.blocks * s.bsize };
+	} catch { return { diskFreeBytes: 0, diskTotalBytes: 0 }; }
+}
+
+export function sampleHostVitals(opts: { home?: string; maxAgeMs?: number; scratchTtlMs?: number; now?: number } = {}): HostVitals {
+	const now = opts.now ?? Date.now();
+	const n = Math.max(1, cpus().length);
+	const [load1, load5, load15] = loadavg();
+	const host: HostStats = {
+		cpus: n, load1, load5, load15, loadPerCore: load1 / n,
+		freeMemBytes: freemem(), totalMemBytes: totalmem(),
+		...disk(opts.home && existsSync(opts.home) ? opts.home : tmpdir()),
+	};
+	return {
+		at: new Date(now).toISOString(),
+		host,
+		pressure: classifyPressure(host),
+		orphans: findLogTestOrphans(listProcesses(), existsSync, statSync, now, defaultTempRoots(), { maxAgeMs: opts.maxAgeMs, liveHome: opts.home }),
+		scratchSpills: findScratchSpills(tmpdir(), now, opts.scratchTtlMs),
+	};
+}
+
+// ---- Reaping ----
+
+export interface ReapDeps {
+	listProcesses: () => PsRow[];
+	exists: (p: string) => boolean;
+	stat: (p: string) => { mtimeMs: number };
+	kill: (pid: number, signal: NodeJS.Signals | 0) => void;
+	rm: (path: string) => void;
+	sleep: (ms: number) => Promise<void>;
+	now: () => number;
+	tempRoots: string[];
+	tmpRoot: string;
+	scratchFs: ScratchFs;
+}
+
+const realDeps = (): ReapDeps => ({
+	listProcesses,
+	exists: existsSync,
+	stat: statSync,
+	kill: (pid, sig) => { process.kill(pid, sig); },
+	rm: (p) => rmSync(p, { recursive: true, force: true }),
+	sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+	now: Date.now,
+	tempRoots: defaultTempRoots(),
+	tmpRoot: tmpdir(),
+	scratchFs: realScratchFs,
+});
+
+const alive = (kill: ReapDeps["kill"], pid: number): boolean => {
+	try { kill(pid, 0); return true; } catch { return false; }
+};
+
+/**
+ * Find and (unless dryRun, the default) reap verified orphans and scratch spills. Each orphan is re-verified against a
+ * fresh process list right before it's signalled: SIGTERM, then up to graceMs of polling, then SIGKILL. When `home`
+ * is given and the receipt records anything, it is appended to <home>/custodian-receipts.jsonl.
+ */
+export async function reapCustodian(opts: { dryRun?: boolean; maxAgeMs?: number; home?: string; scratchTtlMs?: number; graceMs?: number; deps?: Partial<ReapDeps> } = {}): Promise<CustodianReceipt> {
+	const d: ReapDeps = { ...realDeps(), ...opts.deps };
+	const dryRun = opts.dryRun ?? true;
+	const graceMs = opts.graceMs ?? 2_000;
+	const find = (): OrphanCandidate[] => findLogTestOrphans(d.listProcesses(), d.exists, d.stat, d.now(), d.tempRoots, { maxAgeMs: opts.maxAgeMs, liveHome: opts.home });
+	const receipt: CustodianReceipt = { at: new Date(d.now()).toISOString(), dryRun, reapedPids: [], skippedPids: [], removedSpills: [], errors: [] };
+	const orphans = find();
+	const spills = findScratchSpills(d.tmpRoot, d.now(), opts.scratchTtlMs, d.scratchFs);
+	if (dryRun) {
+		receipt.skippedPids = orphans.map((o) => o.pid);
+		if (spills.length) receipt.pendingSpills = spills.map((s) => s.path);
+	} else {
+		const still = new Set(orphans.length ? find().map((o) => o.pid) : []);
+		for (const o of orphans) {
+			if (!still.has(o.pid)) { receipt.skippedPids.push(o.pid); continue; }
+			try {
+				d.kill(o.pid, "SIGTERM");
+				for (let waited = 0; waited < graceMs && alive(d.kill, o.pid); waited += 100) await d.sleep(100);
+				if (alive(d.kill, o.pid)) d.kill(o.pid, "SIGKILL");
+				receipt.reapedPids.push(o.pid);
+			} catch (e) {
+				receipt.errors.push(`kill ${o.pid}: ${(e as Error).message}`);
+			}
+		}
+		for (const s of spills) {
+			if (!insideTempRoot(s.path, [d.tmpRoot])) continue;
+			try { d.rm(s.path); receipt.removedSpills.push(s.path); } catch (e) { receipt.errors.push(`rm ${s.path}: ${(e as Error).message}`); }
+		}
+	}
+	const eventful = receipt.reapedPids.length + receipt.skippedPids.length + receipt.removedSpills.length + receipt.errors.length + (receipt.pendingSpills?.length ?? 0) > 0;
+	if (opts.home && eventful) {
+		try { appendCustodianReceipt(opts.home, receipt); } catch (e) { receipt.errors.push(`receipt: ${(e as Error).message}`); }
+	}
+	return receipt;
+}
+
+// ---- Receipts ----
+
+export function appendCustodianReceipt(home: string, receipt: CustodianReceipt): void {
+	const file = join(home, RECEIPTS_FILE);
+	appendFileSync(file, JSON.stringify(receipt) + "\n");
+	const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
+	if (lines.length > RECEIPTS_MAX) writeFileSync(file, lines.slice(-RECEIPTS_KEEP).join("\n") + "\n");
+}
+
+/** The most recent receipts, newest first. */
+export function readCustodianReceipts(home: string, limit = 20): CustodianReceipt[] {
+	let raw: string;
+	try { raw = readFileSync(join(home, RECEIPTS_FILE), "utf8"); } catch { return []; }
+	const out: CustodianReceipt[] = [];
+	for (const line of raw.split("\n").filter(Boolean).reverse()) {
+		if (out.length >= limit) break;
+		try { out.push(JSON.parse(line) as CustodianReceipt); } catch {}
+	}
+	return out;
+}
