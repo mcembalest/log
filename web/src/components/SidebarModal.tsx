@@ -55,8 +55,8 @@ type ProposalBanner = {
 }
 
 const EXAMPLE_PROMPTS = [
-  "Add Main chat and Files at the top",
-  "Only Main chat, Files, Todos, System",
+  "Add Main chat and Folders at the top",
+  "Only Main chat, Folders, Todos, System",
   "Reset defaults",
 ] as const
 
@@ -382,7 +382,7 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
                 ref={aiInputRef}
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="Add Main chat and Files at the top…"
+                placeholder="Add Main chat and Folders at the top…"
                 aria-label="Program sidebar with AI"
                 data-sidebar-ai-input
                 className="h-9 pl-8 text-sm"
@@ -484,7 +484,7 @@ export function SidebarModal({ open, onClose }: { open: boolean; onClose: () => 
           </div>
         </section>
 
-        {/* Quick-add built-in surfaces (Main chat & Files first) */}
+        {/* Quick-add built-in surfaces (Main chat & Folders first) */}
         <section className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-medium text-foreground">Quick-add surfaces</h3>

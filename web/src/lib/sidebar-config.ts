@@ -94,11 +94,11 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
   },
   {
     id: "files",
-    label: names.files,
+    label: names.folders,
     icon: "files",
     target: { kind: "files" },
     hint: "Live folders, files and threads",
-    aliases: ["files", "artifacts", "folders", "rooms", "topos files"],
+    aliases: ["folders", "files", "artifacts", "rooms", "topos files"],
   },
   {
     id: "todos",
@@ -170,7 +170,7 @@ export const SIDEBAR_PRESETS: readonly SidebarPreset[] = [
     icon: "plex",
     target: { kind: "plex" },
     hint: "Workers, Rexcel jobs and Rex terminals",
-    aliases: ["plex", "multiplexer", "workers", "worker", "rex", "rexcel", "cels", "jobs", "terminals"],
+    aliases: ["multiplexer", "plex", "workers", "worker", "rex", "rexcel", "cels", "jobs", "terminals"],
   },
   {
     id: "design",
@@ -204,7 +204,7 @@ export function sidebarItemTitle(item: Pick<SidebarItem, "label" | "target">): s
 
 export const DEFAULT_SIDEBAR_ITEMS: readonly SidebarItem[] = [
   { id: "todos", label: "Todos", icon: "todos", target: { kind: "todos" } },
-  { id: "files", label: names.files, icon: "files", target: { kind: "files" } },
+  { id: "files", label: names.folders, icon: "files", target: { kind: "files" } },
   { id: "plex", label: names.plex, icon: "plex", target: { kind: "plex" } },
   { id: "library", label: names.library, icon: "library", target: { kind: "library" } },
   { id: "system", label: "System", icon: "system", target: { kind: "system" } },
