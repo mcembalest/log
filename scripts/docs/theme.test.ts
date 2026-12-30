@@ -8,7 +8,7 @@ import { codeLines, highlightJs, syntaxCss } from "./highlight.ts";
 import { iconCss } from "./icons.ts";
 import { matchesDocsInput, OVERVIEW_LAYOUT, overviewLayout } from "./inputs.ts";
 import { codemodeMapProblems, headlineInset } from "./codemode-map.ts";
-import { CIRCUITS, circuitGraph, circuitWireProblems, codemodeMapSvg, visualProblems } from "./pilot.ts";
+import { CIRCUITS, circuitGraph, circuitWireProblems, codemodeMapSvg, frameAt, NARROW_VIEWPORT, visualProblems } from "./pilot.ts";
 import { compileHeadlineSvg, docsThemeCss, headlineTokens, PROFILE, profileProblem, standaloneTokens, type PublicationProfile } from "./theme.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
@@ -291,6 +291,16 @@ test("triage and ranking use typed answers and retain the original inputs", asyn
 	await run(CIRCUITS.pilot.script);
 	assert.equal(prompts[0], "refine: " + Array(6).fill("bug").join("\n"));
 	assert.deepEqual(prompts.slice(3), ["1", "2"]);
+});
+
+test("scatter, escalation and replay keep the full wiring diagram on a phone", () => {
+	const html = read("docs/index.html");
+	for (const id of ["fig-parallel", "fig-branch", "fig-replay"]) {
+		const fig = html.split(`id="${id}"`)[1].split("</figure>")[0];
+		const threshold = Number(/data-legible-px="(\d+)"/.exec(fig)?.[1]);
+		assert.ok(threshold <= frameAt(NARROW_VIEWPORT), `${id} would switch to the ladder`);
+		assert.ok(fig.includes(`@container (min-width: ${threshold}px) { #${id} .fig-wide { display: block; }`));
+	}
 });
 
 test("the escalation circuit sends only low-confidence inputs to the second model", async () => {

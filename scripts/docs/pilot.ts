@@ -201,7 +201,7 @@ export const CODEMODE_CALLS: CodemodeCall[] = [
 	...[40, 41].map((i) => call(i, "llm_query", { prompt: `item ${i - 39}` }, { effect: "model", start: 400, end: 430 })),
 ];
 
-export type CircuitSpec = { script: string; calls: CodemodeCall[]; caption: string; label: string; scheme?: FigureScheme; expect: { tools: string[]; multiplicity?: string[]; effects?: string[] } };
+export type CircuitSpec = { script: string; calls: CodemodeCall[]; caption: string; label: string; maxNodeWidth?: number; scheme?: FigureScheme; expect: { tools: string[]; multiplicity?: string[]; effects?: string[] } };
 
 // The Code Mode guide's circuits, one per section (build-docs.ts places each under its heading). Every caption says
 // what the parsed circuit shows; --check proves each script still parses and draws what its caption claims (expect).
@@ -255,6 +255,8 @@ return { ranked };`,
 	},
 	branch: {
 		label: "escalate only uncertain cases",
+		// Keep both fan-outs in the same circuit view as scatter and replay at the 320px font floor.
+		maxNodeWidth: 228,
 		script: `const items = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const keep = { type: "bool", instructions: "Keep this item?",
   criteria: { true: "Useful", false: "Irrelevant" } };
@@ -319,7 +321,7 @@ export const classifySpec = (script: string): CircuitSpec => ({
 
 export function circuitGraph(spec: CircuitSpec): { g: JsDataflowGraph; L: CircuitLayout } {
 	const g = buildJsDataflow(spec.script, spec.calls);
-	return { g, L: layoutCircuit(g, 900, undefined, false) };
+	return { g, L: layoutCircuit(g, 900, undefined, false, spec.maxNodeWidth) };
 }
 export const codemodeGraph = () => circuitGraph(CIRCUITS.pilot);
 
