@@ -171,7 +171,9 @@ export function renderedMultiplicity(n: DataflowNode, loopHasEnclosure = false):
 
 export type CircuitLayout = ReturnType<typeof layoutCircuit>
 
-export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summary?: CodemodeSummary, spacious = false) {
+// Static figures can cap the preferred compound and lane widths before routing.
+// The app leaves this unset so its interactive canvas retains the full layout.
+export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summary?: CodemodeSummary, spacious = false, maxNodeWidth = Infinity) {
   const { nodes, edges, returns, outDegree } = graph
   const byId = new Map<string, DataflowNode>()
   const srcIdxMap = new Map<string, number>()
@@ -277,7 +279,7 @@ export function layoutCircuit(graph: JsDataflowGraph, containerW: number, summar
 
   // 2. Build layer buckets + virtual dummy waypoints for edges spanning Δlayer > 1
   const layers: LayoutItem[][] = Array.from({ length: maxLayer + 1 }, () => [])
-  const maxRoom = Math.max(360, Math.min(containerW, spacious ? 1800 : MAX_W))
+  const maxRoom = Math.min(maxNodeWidth, Math.max(360, Math.min(containerW, spacious ? 1800 : MAX_W)))
   const itemById = new Map<string, LayoutItem>()
 
   // Track which loop nodes have a multi-node body eligible for a 3D stacked Loop Deck enclosure
