@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
+import { classifyPressure, pressureDeferral, type HostStats } from "./custodian.ts";
 import { dailySource, listenerRequestId, openListenerStore, startListeners, type ListenerDeliverMeta, type ListenerSource } from "./listeners.ts";
 
 const makeDb = () => {
@@ -320,5 +321,94 @@ describe("startListeners durable pending-intent handoff", () => {
 			assert.equal(store.stats(lid).pending, 0);
 			store.close();
 		});
+	});
+});
+
+describe("startListeners backpressure", () => {
+	const countingSource = (polls: string[], name: string): ListenerSource => ({
+		describe: () => name,
+		checkParams: (p) => p,
+		start: async () => "c0",
+		poll: async (_p, cursor) => {
+			polls.push(name);
+			return { ids: [`${name}-${polls.length}`], cursor: `${cursor}+` };
+		},
+		event: async (id) => ({ id, from: name, subject: id, snippet: "", date: "2026-12-30" }),
+		body: async () => "",
+		note: (l, ev) => `[event · listener ${l.name}] ${ev.id}`,
+		latest: async () => [],
+	});
+
+	it("defers due daily rounds under shedding pressure without touching cursor, last_run or paused, and runs them once pressure drops", async () => {
+		const home = mkdtempSync(join(tmpdir(), "log-listener-pressure-"));
+		try {
+			const t = 1_700_000_000_000;
+			const store = openListenerStore(join(home, "log.sqlite"), { home });
+			const daily = store.add({ thread: 1, name: "daily-round", source: "daily", params: {}, action: "note", every: 60_000, cap: 20 }, t);
+			const sw = store.add({ thread: 2, name: "sw", source: "software", params: {}, action: "note", every: 60_000, cap: 20 }, t);
+			store.setCursor(daily, "d0");
+			store.setCursor(sw, "s0");
+			const polls: string[] = [];
+			const delivered: string[] = [];
+			const logs: string[] = [];
+			let reason: string | undefined = "host shedding: load/core 2.00 (shedding at 1.5)";
+			const asked: string[] = [];
+			const sched = startListeners({
+				store,
+				sources: { daily: countingSource(polls, "daily"), software: countingSource(polls, "software") },
+				deliver: async (_thread, text) => { delivered.push(text); return { status: "placed" }; },
+				shouldDefer: (source) => { asked.push(source); return reason; },
+				now: () => t,
+				log: (s) => logs.push(s),
+				timer: false,
+			});
+			await sched.tick();
+			await sched.tick();
+			assert.deepEqual(polls, ["software"], "only the non-daily listener ran");
+			assert.ok(asked.every((s) => s === "daily"));
+			const held = store.get(daily)!;
+			assert.equal(held.cursor, "d0");
+			assert.equal(held.last_run, null);
+			assert.equal(held.paused, 0);
+			assert.equal(logs.filter((s) => s.includes("deferred")).length, 1, "logged once per stretch");
+
+			reason = undefined;
+			await sched.tick();
+			assert.deepEqual(polls, ["software", "daily"]);
+			assert.equal(store.get(daily)!.cursor, "d0+");
+			assert.equal(store.get(daily)!.last_run, t);
+			assert.ok(delivered.some((s) => s.includes("daily-1") || s.includes("daily-2")));
+			store.close();
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
+	});
+
+	it("runs daily rounds normally under nominal pressure through the custodian's pressureDeferral", async () => {
+		const home = mkdtempSync(join(tmpdir(), "log-listener-nominal-"));
+		try {
+			const t = 1_700_000_000_000;
+			const store = openListenerStore(join(home, "log.sqlite"), { home });
+			const daily = store.add({ thread: 1, name: "daily-round", source: "daily", params: {}, action: "note", every: 60_000, cap: 20 }, t);
+			store.setCursor(daily, "d0");
+			const polls: string[] = [];
+			const calm: HostStats = { cpus: 8, load1: 1, load5: 1, load15: 1, loadPerCore: 0.125, freeMemBytes: 1, totalMemBytes: 2, diskFreeBytes: 500, diskTotalBytes: 1000 };
+			assert.equal(classifyPressure(calm), "nominal");
+			const sched = startListeners({
+				store,
+				sources: { daily: countingSource(polls, "daily") },
+				deliver: async () => ({ status: "placed" }),
+				shouldDefer: pressureDeferral({ now: () => t, sample: () => ({ host: calm, pressure: classifyPressure(calm) }) }),
+				now: () => t,
+				log: () => {},
+				timer: false,
+			});
+			await sched.tick();
+			assert.deepEqual(polls, ["daily"]);
+			assert.equal(store.get(daily)!.cursor, "d0+");
+			store.close();
+		} finally {
+			rmSync(home, { recursive: true, force: true });
+		}
 	});
 });

@@ -17,6 +17,9 @@
 //   day, newest entry id and time, so a restart doesn't refire). Every day one latent `[event · daily round]` note: a wake against the
 //   thread's goals (its standing asks, the todos it owns, its memo), with what arrived since its previous round when anything did
 //   Rows come from scripts/organ-daily-seed.ts (organs and every thread with goals); a thread may also add its own wakes.
+// - Backpressure (shouldDefer, default custodian.ts pressureDeferral): while the host is in the shedding or critical zone a
+//   due `daily` round is deferred: that tick doesn't run it, and its last_run, cursor and paused state are left alone, so
+//   it runs at the first tick after pressure drops. Other sources are never deferred.
 // - software (softwareSource, updateSoftware): params {tool}; each poll (default every 1d) runs ~/Ref/software/<tool>/update.sh
 //   in a temp copy, diffs it against the folder, swaps it in, and for a change writes /media/software-<tool>-DATE-HHMM.md (files,
 //   diffstat, the diff cut at 200 lines) and returns one event; no change, no event; a failed script swaps nothing, is reduced to
@@ -33,6 +36,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { gzipSync } from "node:zlib";
 import { conf } from "./config.ts";
+import { pressureDeferral } from "./custodian.ts";
 import { logHome, placed, placePath, tilde } from "./places.ts";
 
 export type ListenerParams = Record<string, unknown>;
@@ -807,12 +811,15 @@ const capText = (l: Listener, eid: string, noun = "event"): string =>
 
 // ---- The scheduler ----
 
-// sources: {name: source}; deliver(thread, text) queues a note to that thread. Returns { tick, stop }.
+// sources: {name: source}; deliver(thread, text) queues a note to that thread. shouldDefer(source) returns a reason to
+// hold a due listener back this tick (see Backpressure above). Returns { tick, stop }.
 export const startListeners = ({
 	store,
 	sources,
 	deliver,
 	shouldSkip,
+	shouldDefer,
+	home,
 	now = Date.now,
 	every = TICK_MS,
 	log = (s: string) => console.log(s),
@@ -822,6 +829,8 @@ export const startListeners = ({
 	sources: Record<string, ListenerSource>;
 	deliver: (thread: number, text: string, meta?: ListenerDeliverMeta) => Promise<unknown>;
 	shouldSkip?: (l: Listener) => boolean;
+	shouldDefer?: (source: string) => string | undefined;
+	home?: string;
 	now?: () => number;
 	every?: number;
 	log?: (s: string) => void;
@@ -829,6 +838,12 @@ export const startListeners = ({
 }) => {
 	const failing = new Map<number, number>(); // listener id -> consecutive poll failures (sources with failTell)
 	const recovered = new Set<number>(); // listeners whose persisted pending intents were drained after startup
+	const held = new Set<number>(); // listeners deferred by backpressure (logged once per stretch)
+	const deferOf = shouldDefer ?? pressureDeferral({ home: home ?? logHome(), now });
+	const deferral = (source: string): string | undefined => {
+		if (source !== "daily") return undefined; // never urgent, user or PR sources
+		try { return deferOf(source); } catch { return undefined; }
+	};
 	let busy = false;
 	const deliverStaged = async (l: Listener, eventId: string, noteText: string, requestId: string): Promise<"delivered" | "pending" | "failed"> => {
 		try {
@@ -911,6 +926,13 @@ export const startListeners = ({
 					}
 					continue;
 				}
+				const why = deferral(l.source);
+				if (why) {
+					if (!held.has(l.id)) log(`log: listener ${l.id}: deferred (${why})`);
+					held.add(l.id);
+					continue;
+				}
+				if (held.delete(l.id)) log(`log: listener ${l.id}: pressure eased, running`);
 				recovered.add(l.id);
 				await retryBusy(() => store.setLastRun(l.id, t)).then(() => pollOne(l)).then(
 					() => failing.delete(l.id),
