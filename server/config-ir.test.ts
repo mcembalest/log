@@ -383,3 +383,54 @@ test("config.json stays the legacy mirrored source, and a JSON IR envelope there
 	assert.equal(readFileSync(json, "utf8"), envelope);
 	assert.equal(conf("limits.gates", home), 15);
 });
+
+test("bake reports unsafe input or lost checks without touching source or generations", async (t) => {
+	const home = tempHome(t);
+	const path = join(home, "log.config.ts");
+	const { call, route } = harness(home);
+	writeFileSync(path, tsSource("{visual:{scale:0.85}}"));
+	assert.equal((await route.reconcileStartup()).ok, true);
+	assert.equal((await call("POST", "/api/config", { set: { "visual.scale": 0.9 } })).status, 200);
+	const before = generations(home);
+	for (const [src, dropped] of [
+		['throw new Error("fixture unavailable"); export default {};', []],
+		[tsSource("{visual:{scale:777}}"), []],
+		[tsSource('{constraints:[{name:"rule",check:()=>true}]}'), ["rule"]],
+		[tsSource('{plugins:[{name:"fixture",constraints:[{name:"inside",check:()=>true}]}]}'), ["inside"]],
+	] as const) {
+		writeFileSync(path, src);
+		for (const dryRun of [true, false]) {
+			const { status, json } = await call("POST", "/api/config/bake", { dryRun });
+			assert.equal(status, dryRun ? 200 : 409);
+			assert.equal(json.bake.ok, false);
+			assert.equal(json.bake.written, false);
+			assert.deepEqual(json.bake.dropped, dropped);
+			assert.equal(readFileSync(path, "utf8"), src);
+			assert.deepEqual(generations(home), before);
+			assert.equal(conf("visual.scale", home), 0.9);
+		}
+	}
+});
+
+test("bake leaves a linked source and an independently selected output untouched", async t => {
+	const home = tempHome(t);
+	const ts = join(home, "log.config.ts");
+	const other = join(home, "authored.ts");
+	writeFileSync(other, tsSource("{}"));
+	symlinkSync(other, ts);
+	assert.equal((await bakeLogConfig(home)).ok, false);
+	assert.equal(readFileSync(ts, "utf8"), tsSource("{}"));
+	unlinkSync(ts);
+	const prior = { home: process.env.LOG_HOME, config: process.env.LOG_CONFIG };
+	try {
+		process.env.LOG_HOME = home;
+		process.env.LOG_CONFIG = join(home, "config.json");
+		writeFileSync(process.env.LOG_CONFIG, "{}");
+		writeFileSync(ts, "preserve this unrelated file");
+		assert.equal((await bakeLogConfig(home)).ok, false);
+		assert.equal(readFileSync(ts, "utf8"), "preserve this unrelated file");
+	} finally {
+		if (prior.home === undefined) delete process.env.LOG_HOME; else process.env.LOG_HOME = prior.home;
+		if (prior.config === undefined) delete process.env.LOG_CONFIG; else process.env.LOG_CONFIG = prior.config;
+	}
+});
